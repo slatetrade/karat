@@ -1004,3 +1004,375 @@ macro_rules! nonzero_division {
 nonzero_division!(Div div, DivAssign div_assign, 0);
 nonzero_division!(Rem rem, RemAssign rem_assign, 1);
 
+/// Implements `|` of the non-zero integer `$name` with itself, with its integer `$integer` and of
+/// the integer with it, in the four forms of values and references each, with the non-zero
+/// integer as the result, and `|=` of `$name` by both, for a value and a reference. The storages of
+/// `$repr` are the non-zero ones, of `$core` the sealed trait of their integer, and of `$integer`,
+/// `$inline` and `$repr_mut` the integer's own. A value that is not zero has a one, which `|`
+/// keeps, so nothing panics, and as for the native integers the methods are not `#[track_caller]`.
+/// The forms on two references combine the storages that the non-zero storages lend, for every
+/// storage; the forms with an owned operand, for a storage whose integer holds the value inline,
+/// pass references; and the compound assignments, for a storage whose integer holds the value in
+/// place, store the result. Each impl is keyed on the storage of its `Self` type.
+macro_rules! nonzero_bitor {
+  (
+    $name:ident, $repr:ident, $core:ident;
+    $integer:ident: $integer_repr:ident, $inline:ident, $repr_mut:ident
+  ) => {
+    impl<B: FitsBits<R::Integer>, R: $repr> BitOr<&$name<B, R>> for &$name<B, R> {
+      type Output = $name<B, R>;
+
+      #[inline]
+      fn bitor(self, rhs: &$name<B, R>) -> $name<B, R> {
+        let or = <R::Integer as $core>::with_nonzero(
+          &self.value.repr,
+          |lhs| {
+            <R::Integer as $core>::with_nonzero(
+              &rhs.value.repr,
+              |rhs| lhs.or(rhs, Token::new()),
+              Token::new(),
+            )
+          },
+          Token::new(),
+        );
+        $name {
+          value: $integer::wrap(or.known_nonzero(Token::new())),
+        }
+      }
+    }
+
+    impl<B: FitsBits<R::Integer>, R: $repr> BitOr<$name<B, R>> for $name<B, R>
+    where
+      R::Integer: $inline,
+    {
+      type Output = Self;
+
+      #[inline]
+      fn bitor(self, rhs: Self) -> Self {
+        BitOr::bitor(&self, &rhs)
+      }
+    }
+
+    impl<B: FitsBits<R::Integer>, R: $repr> BitOr<&$name<B, R>> for $name<B, R>
+    where
+      R::Integer: $inline,
+    {
+      type Output = Self;
+
+      #[inline]
+      fn bitor(self, rhs: &Self) -> Self {
+        BitOr::bitor(&self, rhs)
+      }
+    }
+
+    impl<B: FitsBits<R::Integer>, R: $repr> BitOr<$name<B, R>> for &$name<B, R>
+    where
+      R::Integer: $inline,
+    {
+      type Output = $name<B, R>;
+
+      #[inline]
+      fn bitor(self, rhs: $name<B, R>) -> $name<B, R> {
+        BitOr::bitor(self, &rhs)
+      }
+    }
+
+    impl<B: FitsBits<R::Integer>, R: $repr> BitOr<&$integer<B, R::Integer>> for &$name<B, R> {
+      type Output = $name<B, R>;
+
+      #[inline]
+      fn bitor(self, rhs: &$integer<B, R::Integer>) -> $name<B, R> {
+        let or = <R::Integer as $core>::with_nonzero(
+          &self.value.repr,
+          |lhs| lhs.or(&rhs.repr, Token::new()),
+          Token::new(),
+        );
+        $name {
+          value: $integer::wrap(or.known_nonzero(Token::new())),
+        }
+      }
+    }
+
+    impl<B: FitsBits<R::Integer>, R: $repr> BitOr<$integer<B, R::Integer>> for $name<B, R>
+    where
+      R::Integer: $inline,
+    {
+      type Output = Self;
+
+      #[inline]
+      fn bitor(self, rhs: $integer<B, R::Integer>) -> Self {
+        BitOr::bitor(&self, &rhs)
+      }
+    }
+
+    impl<B: FitsBits<R::Integer>, R: $repr> BitOr<&$integer<B, R::Integer>> for $name<B, R>
+    where
+      R::Integer: $inline,
+    {
+      type Output = Self;
+
+      #[inline]
+      fn bitor(self, rhs: &$integer<B, R::Integer>) -> Self {
+        BitOr::bitor(&self, rhs)
+      }
+    }
+
+    impl<B: FitsBits<R::Integer>, R: $repr> BitOr<$integer<B, R::Integer>> for &$name<B, R>
+    where
+      R::Integer: $inline,
+    {
+      type Output = $name<B, R>;
+
+      #[inline]
+      fn bitor(self, rhs: $integer<B, R::Integer>) -> $name<B, R> {
+        BitOr::bitor(self, &rhs)
+      }
+    }
+
+    impl<B: FitsBits<R>, R: $integer_repr> BitOr<&$name<B, <R as $integer_repr>::NonZero>>
+      for &$integer<B, R>
+    {
+      type Output = $name<B, <R as $integer_repr>::NonZero>;
+
+      #[inline]
+      fn bitor(
+        self,
+        rhs: &$name<B, <R as $integer_repr>::NonZero>,
+      ) -> $name<B, <R as $integer_repr>::NonZero> {
+        let or = R::with_nonzero(
+          &rhs.value.repr,
+          |rhs| self.repr.or(rhs, Token::new()),
+          Token::new(),
+        );
+        $name {
+          value: $integer::wrap(or.known_nonzero(Token::new())),
+        }
+      }
+    }
+
+    impl<B: FitsBits<R>, R: $inline> BitOr<$name<B, <R as $integer_repr>::NonZero>>
+      for $integer<B, R>
+    {
+      type Output = $name<B, <R as $integer_repr>::NonZero>;
+
+      #[inline]
+      fn bitor(
+        self,
+        rhs: $name<B, <R as $integer_repr>::NonZero>,
+      ) -> $name<B, <R as $integer_repr>::NonZero> {
+        BitOr::bitor(&self, &rhs)
+      }
+    }
+
+    impl<B: FitsBits<R>, R: $inline> BitOr<&$name<B, <R as $integer_repr>::NonZero>>
+      for $integer<B, R>
+    {
+      type Output = $name<B, <R as $integer_repr>::NonZero>;
+
+      #[inline]
+      fn bitor(
+        self,
+        rhs: &$name<B, <R as $integer_repr>::NonZero>,
+      ) -> $name<B, <R as $integer_repr>::NonZero> {
+        BitOr::bitor(&self, rhs)
+      }
+    }
+
+    impl<B: FitsBits<R>, R: $inline> BitOr<$name<B, <R as $integer_repr>::NonZero>>
+      for &$integer<B, R>
+    {
+      type Output = $name<B, <R as $integer_repr>::NonZero>;
+
+      #[inline]
+      fn bitor(
+        self,
+        rhs: $name<B, <R as $integer_repr>::NonZero>,
+      ) -> $name<B, <R as $integer_repr>::NonZero> {
+        BitOr::bitor(self, &rhs)
+      }
+    }
+
+    impl<B: FitsBits<R::Integer>, R: $repr> BitOrAssign<$name<B, R>> for $name<B, R>
+    where
+      R::Integer: $repr_mut,
+    {
+      #[inline]
+      fn bitor_assign(&mut self, rhs: Self) {
+        BitOrAssign::bitor_assign(self, &rhs);
+      }
+    }
+
+    impl<B: FitsBits<R::Integer>, R: $repr> BitOrAssign<&$name<B, R>> for $name<B, R>
+    where
+      R::Integer: $repr_mut,
+    {
+      #[inline]
+      fn bitor_assign(&mut self, rhs: &Self) {
+        let or = BitOr::bitor(&*self, rhs);
+        *self = or;
+      }
+    }
+
+    impl<B: FitsBits<R::Integer>, R: $repr> BitOrAssign<$integer<B, R::Integer>> for $name<B, R>
+    where
+      R::Integer: $repr_mut,
+    {
+      #[inline]
+      fn bitor_assign(&mut self, rhs: $integer<B, R::Integer>) {
+        BitOrAssign::bitor_assign(self, &rhs);
+      }
+    }
+
+    impl<B: FitsBits<R::Integer>, R: $repr> BitOrAssign<&$integer<B, R::Integer>> for $name<B, R>
+    where
+      R::Integer: $repr_mut,
+    {
+      #[inline]
+      fn bitor_assign(&mut self, rhs: &$integer<B, R::Integer>) {
+        let or = BitOr::bitor(&*self, rhs);
+        *self = or;
+      }
+    }
+  };
+}
+
+nonzero_bitor!(NonZeroUint, NonZeroUintRepr, UintCore; Uint: UintRepr, InlineUintRepr, UintReprMut);
+nonzero_bitor!(NonZeroInt, NonZeroIntRepr, IntCore; Int: IntRepr, InlineIntRepr, IntReprMut);
+
+// As for `Int`, the negation of a reference computes for every storage, and the negation of a
+// value, for a storage whose integer holds it inline, passes a reference. `-MIN` overflows as a
+// native negation does: with overflow checks it panics, reporting the caller, and without them it
+// returns `MIN`.
+impl<B: FitsBits<R::Integer>, R: NonZeroIntRepr> Neg for NonZeroInt<B, R>
+where
+  R::Integer: InlineIntRepr,
+{
+  type Output = Self;
+
+  #[inline]
+  #[track_caller]
+  fn neg(self) -> Self {
+    Neg::neg(&self)
+  }
+}
+
+impl<B: FitsBits<R::Integer>, R: NonZeroIntRepr> Neg for &NonZeroInt<B, R> {
+  type Output = NonZeroInt<B, R>;
+
+  #[inline]
+  #[track_caller]
+  fn neg(self) -> NonZeroInt<B, R> {
+    let (negated, overflow) = SignedNonZero::overflowing_neg(self);
+    if overflow {
+      overflow::forward_neg();
+    }
+    negated
+  }
+}
+
+/// The value of a non-zero integer as the integer that may be zero, and the non-zero integer of a
+/// value that is not zero, for the generic implementations of the traits, over every storage.
+// No width: the casts build the non-zero integer of the other sign, whose storage has a width
+// relation of its own, which `FitsBits` of the storage of `Self` does not imply.
+pub(crate) trait Parts: Sized {
+  /// The integer that may be zero, of the same width and storage.
+  type Integer;
+
+  /// The value, as the integer. It clones the storage.
+  fn integer(&self) -> Self::Integer;
+
+  /// A clone of `self`.
+  fn duplicate(&self) -> Self;
+
+  /// The non-zero integer of `value`, which is not zero, as every non-zero result of the rows is.
+  fn known(value: Self::Integer) -> Self;
+}
+
+impl<B, R: NonZeroUintRepr> Parts for NonZeroUint<B, R> {
+  type Integer = Uint<B, R::Integer>;
+
+  #[inline]
+  fn integer(&self) -> Uint<B, R::Integer> {
+    Uint::wrap(<R::Integer as UintCore>::from_nonzero(
+      self.value.repr.clone(),
+      Token::new(),
+    ))
+  }
+
+  #[inline]
+  fn duplicate(&self) -> Self {
+    self.clone()
+  }
+
+  #[inline]
+  fn known(value: Uint<B, R::Integer>) -> Self {
+    Self {
+      value: Uint::wrap(value.repr.known_nonzero(Token::new())),
+    }
+  }
+}
+
+impl<B, R: NonZeroIntRepr> Parts for NonZeroInt<B, R> {
+  type Integer = Int<B, R::Integer>;
+
+  #[inline]
+  fn integer(&self) -> Int<B, R::Integer> {
+    Int::wrap(<R::Integer as IntCore>::from_nonzero(
+      self.value.repr.clone(),
+      Token::new(),
+    ))
+  }
+
+  #[inline]
+  fn duplicate(&self) -> Self {
+    self.clone()
+  }
+
+  #[inline]
+  fn known(value: Int<B, R::Integer>) -> Self {
+    Self {
+      value: Int::wrap(value.repr.known_nonzero(Token::new())),
+    }
+  }
+}
+
+/// The bound of the range that a saturating row of a non-zero integer returns, over every storage.
+pub(crate) trait Saturated: Sized {
+  /// `MAX` if `max`, and `MIN` otherwise. A saturating row of `NonZeroUint` passes only `MAX`, and
+  /// one signed bit holds only -1, which is both.
+  fn saturated(max: bool) -> Self;
+}
+
+// The limits come from the sealed storage methods, without a constant.
+impl<B: FitsBits<R::Integer>, R: NonZeroUintRepr> Saturated for NonZeroUint<B, R> {
+  #[inline]
+  fn saturated(_: bool) -> Self {
+    let max = <R::Integer as UintCore>::zero(Token::new()).not_bits(B::U32, Token::new());
+    Self::known(Uint::wrap(max))
+  }
+}
+
+impl<B: FitsBits<R::Integer>, R: NonZeroIntRepr> Saturated for NonZeroInt<B, R> {
+  #[inline]
+  fn saturated(max: bool) -> Self {
+    let bits = B::U32;
+    // The sign bit alone, which sign-extends to `MIN`. A value exists from one bit up.
+    let min = match <R::Integer as IntCore>::zero(Token::new()).with_bit(
+      bits.wrapping_sub(1),
+      true,
+      bits,
+      Token::new(),
+    ) {
+      Some(min) => min,
+      None => zero(),
+    };
+    // `MAX` is `!MIN` from two bits; one bit holds only -1 and 0, so its largest non-zero value is
+    // -1, `MIN`.
+    let bound = if max && bits > 1 {
+      min.not_bits(bits, Token::new())
+    } else {
+      min
+    };
+    Self::known(Int::wrap(bound))
+  }
+}
