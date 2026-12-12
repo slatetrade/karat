@@ -51,6 +51,8 @@ pub(crate) mod heap;
 mod literal;
 mod ops;
 pub(crate) mod repr;
+#[cfg(feature = "serde")]
+mod serde;
 mod width;
 
 #[cfg(test)]

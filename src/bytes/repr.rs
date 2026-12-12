@@ -27,7 +27,7 @@ mod sealed {
   pub trait BytesCore: Sized {
     /// The inline storage that computes operations for this storage (`Self` for inline storages,
     /// `[L; N]` for heap storages).
-    type Inline: BytesCore;
+    type Inline: BytesCore + Copy;
 
     /// Borrows the value in its inline storage.
     fn inline(&self, token: Token) -> &Self::Inline;
@@ -59,6 +59,11 @@ mod sealed {
     /// any leading storage bytes zero.
     fn repeat_byte(byte: u8, bits: u32, token: Token) -> Self;
 
+    /// Borrows the canonical big-endian wire bytes directly when the storage holds them
+    /// contiguously in wire order (`[u8; N]` and its heap wrappers).
+    #[cfg(feature = "serde")]
+    fn as_be_slice(&self, bits: u32, token: Token) -> Option<&[u8]>;
+
     /// Writes `out.len()` (`== ceil(bits / 8)`) canonical big-endian wire bytes into `out`.
     fn write_be_bytes(&self, out: &mut [u8], token: Token);
 
@@ -75,7 +80,7 @@ mod sealed {
 
     /// Builds a value of `bits` bits whose canonical big-endian wire bytes `0..ceil(bits / 8)`
     /// (`0` = MSB) are provided by `byte_at`, masking any bits at or above `bits` to zero.
-    fn from_be_byte_fn(bits: u32, byte_at: impl Fn(usize) -> u8, token: Token) -> Self;
+    fn from_be_byte_fn(bits: u32, byte_at: impl FnMut(usize) -> u8, token: Token) -> Self;
 
     /// Returns the 64-bit word at `index` (LSB-first: bits `64 * index..64 * index + 64`), or
     /// zero beyond the storage.
@@ -504,6 +509,12 @@ macro_rules! native_bytes_repr {
           repeat_byte(byte, byte_count(bits))
         }
 
+        #[cfg(feature = "serde")]
+        #[inline(always)]
+        fn as_be_slice(&self, _: u32, _: Token) -> Option<&[u8]> {
+          None
+        }
+
         #[inline]
         fn write_be_bytes(&self, out: &mut [u8], _: Token) {
           write_be_bytes_slice(*self, out);
@@ -527,7 +538,7 @@ macro_rules! native_bytes_repr {
         }
 
         #[inline]
-        fn from_be_byte_fn(bits: u32, byte_at: impl Fn(usize) -> u8, _: Token) -> Self {
+        fn from_be_byte_fn(bits: u32, mut byte_at: impl FnMut(usize) -> u8, _: Token) -> Self {
           let bytes = byte_count(bits);
           let mut raw = [0u8; size_of::<$native>()];
           let offset = raw.len() - bytes;
@@ -1113,6 +1124,8 @@ macro_rules! array_bytes_repr {
           repeat_byte(byte, byte_count(bits))
         }
 
+        array_bytes_repr!(@as_be_slice $hash_kind);
+
         #[inline]
         fn write_be_bytes(&self, out: &mut [u8], _: Token) {
           write_be_bytes_slice(self, out);
@@ -1134,7 +1147,7 @@ macro_rules! array_bytes_repr {
         }
 
         #[inline]
-        fn from_be_byte_fn(bits: u32, byte_at: impl Fn(usize) -> u8, _: Token) -> Self {
+        fn from_be_byte_fn(bits: u32, mut byte_at: impl FnMut(usize) -> u8, _: Token) -> Self {
           let bytes = byte_count(bits);
           if bytes == 0 {
             return [0; N];
@@ -1478,6 +1491,20 @@ macro_rules! array_bytes_repr {
           offset += chunk;
         }
       }
+    }
+  };
+  (@as_be_slice direct_u8) => {
+    #[cfg(feature = "serde")]
+    #[inline(always)]
+    fn as_be_slice(&self, bits: u32, _: Token) -> Option<&[u8]> {
+      Some(&self[N - byte_count(bits)..])
+    }
+  };
+  (@as_be_slice word_be) => {
+    #[cfg(feature = "serde")]
+    #[inline(always)]
+    fn as_be_slice(&self, _: u32, _: Token) -> Option<&[u8]> {
+      None
     }
   };
   (@hash direct_u8) => {
