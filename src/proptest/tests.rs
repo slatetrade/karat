@@ -5,6 +5,7 @@ use core::{fmt::Debug, marker::PhantomData};
 use std::{
   format,
   string::{String, ToString},
+  vec,
   vec::Vec,
 };
 
@@ -17,13 +18,20 @@ use ::proptest::{
 use num_bigint::{BigInt, Sign};
 use typenum::{U0, U8, U10, U18, U307, U308};
 
-use super::{DecimalStrategy, DecimalValueTree};
+use super::{
+  DecimalStrategy, DecimalValueTree, FixedBytesStrategy, FixedBytesValueTree, FixedHashStrategy,
+  FixedHashValueTree,
+};
 use crate::{
-  Decimal, RoundingMode, i1024,
+  B8, B32, B160, B256, B520, B2048, Decimal, FixedByteSeq, FixedBytes, FixedHash, H1, H20, H160,
+  H256, H520, RoundingMode, i1024,
   layout::{InlineStorage, Layout, LayoutDigits},
   sample::{
     Chain, MODES,
-    tests::{SAMPLES, big, candidates, check_values, for_each_type, samples},
+    tests::{
+      SAMPLES, big, bytes_candidates, candidates, check_bytes_values, check_values, for_each_type,
+      samples,
+    },
   },
   u1024,
 };
@@ -351,6 +359,24 @@ fn strategy_and_tree_impls_need_no_bounds_on_the_digit_counts() {
     clone_and_format(&tree),
     "DecimalValueTree { parent: -5, current: -5, cursor: None, exhausted: false }"
   );
+
+  let fb_strategy = FixedBytesStrategy::<Bare, Bare> { bytes: PhantomData };
+  assert_eq!(clone_and_format(&fb_strategy), "FixedBytesStrategy");
+  let fb_tree = FixedBytesValueTree::<Bare, u64>::new(0x1234);
+  assert_eq!(
+    clone_and_format(&fb_tree),
+    "FixedBytesValueTree { parent: 4660, current: 4660, cursor: None, exhausted: false }"
+  );
+  let fh_strategy = FixedHashStrategy::<Bare, Bare> { inner: fb_strategy };
+  assert_eq!(clone_and_format(&fh_strategy), "FixedHashStrategy");
+  let fh_tree = FixedHashValueTree { inner: fb_tree };
+  assert_eq!(
+    clone_and_format(&fh_tree),
+    concat!(
+      "FixedHashValueTree { inner: FixedBytesValueTree { ",
+      "parent: 4660, current: 4660, cursor: None, exhausted: false } }"
+    )
+  );
 }
 
 #[test]
@@ -399,4 +425,188 @@ fn the_tree_ends_where_quickcheck_shrinking_ends() {
     }
   }
   assert!(compared.iter().all(|&count| count > 0), "{compared:?}");
+}
+
+#[test]
+fn fixed_bytes_and_hash_drawn_values_cover_boundaries() {
+  use typenum::{U1, U7, U12};
+
+  macro_rules! check_drawn {
+    ($t:ty) => {{
+      let mut runner = runner();
+      let strategy = any::<$t>();
+      let values: Vec<$t> = (0..SAMPLES)
+        .map(|_| strategy.new_tree(&mut runner).expect("a tree").current())
+        .collect();
+      check_bytes_values(stringify!($t), &values);
+    }};
+  }
+
+  check_drawn!(FixedBytes<U0>);
+  check_drawn!(FixedHash<U0>);
+  check_drawn!(FixedBytes<U1>);
+  check_drawn!(H1);
+  check_drawn!(FixedBytes<U7>);
+  check_drawn!(B8);
+  check_drawn!(FixedBytes<U12>);
+  check_drawn!(H20);
+  check_drawn!(B32);
+  check_drawn!(B160);
+  check_drawn!(H160);
+  check_drawn!(B256);
+  check_drawn!(H256);
+  check_drawn!(B520);
+  check_drawn!(H520);
+  check_drawn!(B2048);
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn fixed_bytes_and_hash_heap_proptest() {
+  use std::{boxed::Box, rc::Rc};
+
+  use typenum::U256;
+
+  use crate::{BytesRepr, FitsBytes, web3::BoxedBloom};
+
+  fn check_heap<B: FitsBytes<R>, R: BytesRepr>(name: &str) {
+    let mut runner = runner();
+    let fb_strat = any::<FixedBytes<B, R>>();
+    let fb_vals: Vec<_> = (0..SAMPLES)
+      .map(|_| fb_strat.new_tree(&mut runner).expect("a tree").current())
+      .collect();
+    check_bytes_values(name, &fb_vals);
+
+    let fh_strat = any::<FixedHash<B, R>>();
+    let fh_vals: Vec<_> = (0..SAMPLES)
+      .map(|_| fh_strat.new_tree(&mut runner).expect("a tree").current())
+      .collect();
+    check_bytes_values(name, &fh_vals);
+  }
+
+  let mut r = runner();
+  let bloom_strat = any::<BoxedBloom>();
+  let blooms: Vec<_> = (0..SAMPLES)
+    .map(|_| bloom_strat.new_tree(&mut r).expect("a tree").current())
+    .collect();
+  check_bytes_values("BoxedBloom", &blooms);
+
+  check_heap::<U256, Box<[u64; 4]>>("Box<[u64; 4]>");
+  check_heap::<U256, Rc<[u64; 4]>>("Rc<[u64; 4]>");
+
+  #[cfg(target_has_atomic = "ptr")]
+  {
+    use std::sync::Arc;
+    check_heap::<U256, Arc<[u64; 4]>>("Arc<[u64; 4]>");
+  }
+
+  #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+  {
+    use triomphe::Arc as TriompheArc;
+    check_heap::<U256, TriompheArc<[u64; 4]>>("triomphe::Arc<[u64; 4]>");
+  }
+}
+
+/// Drives a `ValueTree` for `FixedBytes` / `FixedHash` against `fails` on canonical big-endian
+/// bytes, returning the final failing bytes and checking the bound.
+fn shrink_bytes_tree<T: FixedByteSeq, VT: ValueTree<Value = T>>(
+  mut tree: VT,
+  fails: fn(&[u8]) -> bool,
+) -> Vec<u8> {
+  let max_steps = (T::BYTES + 8) * (T::BITS as usize + 2) + 4;
+  let mut steps = 0;
+  let mut buf = vec![0u8; T::BYTES];
+  loop {
+    steps += 1;
+    assert!(steps <= max_steps, "shrinking exceeded {max_steps} steps");
+    tree.current().copy_be_bytes_to(&mut buf);
+    if fails(&buf) {
+      if !tree.simplify() {
+        break;
+      }
+    } else if !tree.complicate() {
+      break;
+    }
+  }
+  tree.current().copy_be_bytes_to(&mut buf);
+  buf
+}
+
+#[test]
+fn fixed_bytes_and_hash_shrinking_protocol_and_examples() {
+  use typenum::{U1, U12, U32};
+
+  let failures: [fn(&[u8]) -> bool; 4] = [
+    |b| b.iter().any(|&x| x != 0),
+    |b| b.iter().filter(|&&x| x != 0).count() >= 2,
+    |b| b.last().copied().unwrap_or(0) != 0,
+    |b| b.iter().map(|x| x.count_ones()).sum::<u32>() >= 3,
+  ];
+
+  // Exhaustive shrinking verification on `B32`, `H20`, `H160`, `H256`, and partial `U1`/`U12`.
+  macro_rules! check_shrink {
+    ($t:ty) => {{
+      let mut runner = runner();
+      let strategy = any::<$t>();
+      for _ in 0..128 {
+        let tree = strategy.new_tree(&mut runner).expect("a tree");
+        let mut start = vec![0u8; <$t>::BYTES];
+        tree.current().copy_be_bytes_to(&mut start);
+        for fails in failures {
+          if fails(&start) {
+            let end = shrink_bytes_tree(tree.clone(), fails);
+            assert!(fails(&end), "{end:?} from {start:?} passes");
+            for cand in bytes_candidates(&end) {
+              assert!(!fails(&cand), "{end:?} has failing candidate {cand:?}");
+            }
+          }
+        }
+      }
+    }};
+  }
+
+  check_shrink!(FixedBytes<U1>);
+  check_shrink!(FixedBytes<U12>);
+  check_shrink!(H20);
+  check_shrink!(B32);
+  check_shrink!(H160);
+  check_shrink!(H256);
+
+  // Concrete shrinking examples on `B32`.
+  let end = shrink_bytes_tree(FixedBytesValueTree::<U32, u32>::new(0xdead_beef), |b| {
+    b.iter().any(|&x| x != 0)
+  });
+  assert_eq!(end, [0x80, 0x00, 0x00, 0x00]);
+
+  let end = shrink_bytes_tree(FixedBytesValueTree::<U32, u32>::new(0x0012_0056), |b| {
+    b[3] != 0
+  });
+  assert_eq!(end, [0x00, 0x12, 0x00, 0x40]);
+
+  // `complicate` until `false` restores failing parent; further calls stay put.
+  let mut tree = FixedBytesValueTree::<U32, u32>::new(0xdead_beef);
+  assert!(tree.simplify());
+  assert_eq!(tree.current(), B32::ZERO);
+  while tree.complicate() {}
+  assert_eq!(tree.current(), B32::from_be_bytes([0xde, 0xad, 0xbe, 0xef]));
+  assert!(!tree.simplify());
+  assert!(!tree.complicate());
+
+  // `U0` tree is immediately exhausted.
+  let mut z0 = FixedBytesValueTree::<U0, [u8; 0]>::new([]);
+  assert!(!z0.simplify());
+  assert!(!z0.complicate());
+  assert_eq!(z0.current(), FixedBytes::<U0>::ZERO);
+
+  // Real `TestRunner::run` failing run on `H160` shrinks to a minimal non-zero hash.
+  let res = runner().run(&any::<H160>(), |h| {
+    prop_assert!(h.is_zero());
+    Ok(())
+  });
+  match res {
+    Err(TestError::Fail(_, value)) => {
+      assert_eq!(value.count_ones(), 1, "shrunk to single set bit: {value}");
+    }
+    other => panic!("expected failure, got {other:?}"),
+  }
 }
