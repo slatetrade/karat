@@ -25,9 +25,6 @@ use crate::{
   width::{FitsBits, UintRepr},
 };
 
-#[cfg(test)]
-mod tests;
-
 /// Lowercase ASCII hexadecimal digits.
 const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
 

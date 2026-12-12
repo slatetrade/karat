@@ -1,28 +1,27 @@
+//! Integration tests for deterministic `serde` support on `FixedBytes`, `FixedHash`, and
+//! `FixedBits` (default impls, `fixed_hex`, `raw_bytes`, and `hex_no_prefix`).
+
+#![cfg(feature = "serde")]
+
 use core::{
   fmt::{Debug, Display},
   str::FromStr,
 };
-use std::{
-  format, io,
-  string::{String, ToString},
-  vec::Vec,
-};
+use std::io;
 
+use numo::{
+  B8, B32, B128, B160, B256, B512, B520, B768, B1024, B2048, FixedBits, FixedByteSeq, FixedBytes,
+  FixedBytesArray, FixedHash, H1, H8, H20, H128, H160, H256, H768, H2048, HashBytesArray, b0, b1,
+  b16, b256, b2048, b4096,
+  serde::{fixed_hex, hex_no_prefix, raw_bytes},
+  web3::{Address, BlockNonce, Bloom, CompressedPubkey, EthSignature, Selector, Signature, TxHash},
+};
 use serde_core::{Serialize, de::DeserializeOwned};
 use serde_json::error::Category;
 use serde_test::{
   Compact, Configure, Readable, Token, assert_de_tokens, assert_de_tokens_error, assert_tokens,
 };
 use typenum::{Add1, U0, U1, U12, U20, U64, U130, U160, U256, U8192, U65536};
-
-use crate::{
-  B8, B32, B128, B160, B256, B512, B520, B768, B1024, B2048, FixedBits, FixedByteSeq, FixedBytes,
-  FixedBytesArray, FixedHash, H1, H8, H20, H128, H160, H256, H768, H2048, HashBytesArray, b0, b1,
-  b16, b256, b2048, b4096,
-  integer::byte_count,
-  serde::{fixed_hex, hex_no_prefix, raw_bytes},
-  web3::{Address, BlockNonce, Bloom, CompressedPubkey, EthSignature, Selector, Signature, TxHash},
-};
 
 const HEX_EXPECTED: &str = "expected a hexadecimal string";
 const BYTES_EXPECTED: &str = "expected an array of bytes";
@@ -57,9 +56,9 @@ impl io::Read for FailingReader {
 #[derive(Clone, Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
 #[serde(crate = "serde_full", bound = "")]
 struct FixedHexWrap<T: fixed_hex::FixedHex> {
-  #[serde(with = "crate::serde::fixed_hex::required")]
+  #[serde(with = "numo::serde::fixed_hex::required")]
   req: T,
-  #[serde(default, with = "crate::serde::fixed_hex::optional")]
+  #[serde(default, with = "numo::serde::fixed_hex::optional")]
   opt: Option<T>,
 }
 
@@ -67,9 +66,9 @@ struct FixedHexWrap<T: fixed_hex::FixedHex> {
 #[derive(Clone, Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
 #[serde(crate = "serde_full", bound = "")]
 struct RawBytesWrap<T: raw_bytes::RawBytes> {
-  #[serde(with = "crate::serde::raw_bytes::required")]
+  #[serde(with = "numo::serde::raw_bytes::required")]
   req: T,
-  #[serde(default, with = "crate::serde::raw_bytes::optional")]
+  #[serde(default, with = "numo::serde::raw_bytes::optional")]
   opt: Option<T>,
 }
 
@@ -77,9 +76,9 @@ struct RawBytesWrap<T: raw_bytes::RawBytes> {
 #[derive(Clone, Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
 #[serde(crate = "serde_full", bound = "")]
 struct HexNoPrefixWrap<T: hex_no_prefix::HexNoPrefix> {
-  #[serde(with = "crate::serde::hex_no_prefix::required")]
+  #[serde(with = "numo::serde::hex_no_prefix::required")]
   req: T,
-  #[serde(default, with = "crate::serde::hex_no_prefix::optional")]
+  #[serde(default, with = "numo::serde::hex_no_prefix::optional")]
   opt: Option<T>,
 }
 
@@ -330,7 +329,7 @@ where
 
 /// Builds deterministic big-endian bytes of length `ceil(bits / 8)`, masking bits above `bits`.
 fn pattern_bytes(bits: u32) -> Vec<u8> {
-  let len = byte_count(bits);
+  let len = bits.div_ceil(8) as usize;
   let mut out: Vec<u8> = (0..len)
     .map(|i| ((i.wrapping_mul(37)).wrapping_add(0xa5)) as u8)
     .collect();
@@ -799,9 +798,9 @@ fn fixed_bits_raw_bytes_and_hex_no_prefix_match_fixed_bytes() {
 #[cfg(any(feature = "std", feature = "alloc"))]
 #[test]
 fn round_trip_heap_storages() {
-  use std::{boxed::Box, rc::Rc};
+  use std::rc::Rc;
 
-  use crate::web3::BoxedBloom;
+  use numo::web3::BoxedBloom;
 
   let p2048 = pattern_bytes(2048);
   check_all_surfaces(BoxedBloom::try_from_slice(&p2048).unwrap(), &p2048);
@@ -887,9 +886,9 @@ fn untagged_enum_and_flattened_struct_round_trip() {
     Hash(H256),
     Selector(B32),
     Raw {
-      #[serde(with = "crate::serde::raw_bytes::required")]
+      #[serde(with = "numo::serde::raw_bytes::required")]
       data: H160,
-      #[serde(default, with = "crate::serde::raw_bytes::optional")]
+      #[serde(default, with = "numo::serde::raw_bytes::optional")]
       extra: Option<B32>,
     },
     Text(String),
@@ -923,9 +922,9 @@ fn untagged_enum_and_flattened_struct_round_trip() {
   #[serde(crate = "serde_full")]
   struct Inner {
     hash: H256,
-    #[serde(with = "crate::serde::raw_bytes::required")]
+    #[serde(with = "numo::serde::raw_bytes::required")]
     raw: B32,
-    #[serde(with = "crate::serde::hex_no_prefix::optional")]
+    #[serde(with = "numo::serde::hex_no_prefix::optional")]
     bare: Option<H160>,
   }
 
