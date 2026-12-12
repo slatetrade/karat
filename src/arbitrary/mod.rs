@@ -1,15 +1,18 @@
-//! `arbitrary` support: a decimal and a rounding mode from unstructured bytes, for fuzzing.
+//! `arbitrary` support: [`Decimal`], [`RoundingMode`], [`FixedBytes`], and [`FixedHash`] from
+//! unstructured bytes, for fuzzing.
 //!
-//! Each choice of the generator reads one byte through `Unstructured::int_in_range`, or two for a
-//! choice among more than 256 values, which only a type of more than 256 digits makes. It maps the
-//! bytes to a choice by their remainder, so a choice among `n` values is exactly uniform only when
-//! `n` divides 256, or 65536 for two bytes. Which bytes give which value is not stable, as for
-//! `arbitrary` itself.
+//! Each choice of the generator reads the minimal number of bytes through
+//! `Unstructured::int_in_range` (zero bytes for one value, one byte for up to 256 values, two
+//! bytes for up to 65536 values, and so on). It maps the bytes to a choice by their remainder, so
+//! a choice among `n` values is exactly uniform only when `n` divides a power of 256. Which bytes
+//! give which value is not stable, as for `arbitrary` itself.
 
 use ::arbitrary::{Arbitrary, Error, Result, Unstructured};
 
 use crate::{
-  Decimal, RoundingMode,
+  BytesRepr, Decimal, FitsBytes, FixedBytes, FixedHash, RoundingMode,
+  bytes::repr::BytesCore,
+  integer::byte_count,
   layout::{Layout, LayoutDigits, Storage, Token},
   sample::{self, Source},
 };
@@ -34,8 +37,10 @@ impl Bytes<'_, '_> {
 
 impl Source for Bytes<'_, '_> {
   fn below(&mut self, n: u32) -> u32 {
-    // `int_in_range` reads one byte for at most 256 values, and two for more, up to the 512 of a
-    // choice.
+    self.below_wide(n)
+  }
+
+  fn below_wide(&mut self, n: u32) -> u32 {
     match self.data.int_in_range(0..=n - 1) {
       Ok(value) => value,
       Err(error) => {
@@ -98,6 +103,84 @@ impl<'a> Arbitrary<'a> for RoundingMode {
   fn size_hint(depth: usize) -> (usize, Option<usize>) {
     let _ = depth;
     (1, Some(1))
+  }
+}
+
+/// Minimal number of bytes that `Unstructured::int_in_range(0..=n - 1)` reads for `n >= 1`.
+const fn choice_bytes(n: u32) -> usize {
+  if n <= 1 {
+    0
+  } else {
+    (u32::BITS - (n - 1).leading_zeros()).div_ceil(8) as usize
+  }
+}
+
+/// Exact `(lower, upper)` byte consumption bounds for generating a `bits`-bit `FixedBytes` or
+/// `FixedHash`.
+const fn bytes_size_hint(bits: u32) -> (usize, Option<usize>) {
+  if bits == 0 {
+    return (0, Some(0));
+  }
+  let bytes = byte_count(bits);
+  let uniform = bytes.checked_add(1);
+  let single_bit = choice_bytes(bits).checked_add(2);
+  let edge_zeros = if bytes >= 2 {
+    // Branch (1) + edge kind (1) + zero-count choice + at most `bytes - 1` payload bytes.
+    bytes
+      .checked_add(1)
+      .and_then(|n| n.checked_add(choice_bytes((bytes - 1) as u32)))
+  } else {
+    Some(2)
+  };
+  let upper = match (uniform, single_bit, edge_zeros) {
+    (Some(a), Some(b), Some(c)) => {
+      let ab = if a > b { a } else { b };
+      Some(if ab > c { ab } else { c })
+    }
+    _ => None,
+  };
+  (2, upper)
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "arbitrary")))]
+impl<'a, B, R> Arbitrary<'a> for FixedBytes<B, R>
+where
+  B: FitsBytes<R>,
+  R: BytesRepr,
+{
+  /// Draws a `FixedBytes` with probability 1/8 structured boundary values (`ZERO`, `!ZERO`,
+  /// single-bit flags, `0x55..` / `0xaa..`, leading/trailing zero-byte prefixes) and probability
+  /// 7/8 uniform bytes with unused top bits masked to `0`.
+  fn arbitrary(u: &mut Unstructured<'a>) -> Result<Self> {
+    let mut source = Bytes {
+      data: u,
+      error: None,
+    };
+    let inline = sample::bytes::<B, R>(&mut source);
+    source
+      .finish(inline)
+      .map(|value| FixedBytes::wrap(R::from_inline(value, Token::new())))
+  }
+
+  fn size_hint(depth: usize) -> (usize, Option<usize>) {
+    let _ = depth;
+    bytes_size_hint(B::U32)
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "arbitrary")))]
+impl<'a, B, R> Arbitrary<'a> for FixedHash<B, R>
+where
+  B: FitsBytes<R>,
+  R: BytesRepr,
+{
+  /// Draws a `FixedHash` with the same boundary and uniform distribution as [`FixedBytes`].
+  fn arbitrary(u: &mut Unstructured<'a>) -> Result<Self> {
+    FixedBytes::<B, R>::arbitrary(u).map(Self::from_fixed_bytes)
+  }
+
+  fn size_hint(depth: usize) -> (usize, Option<usize>) {
+    FixedBytes::<B, R>::size_hint(depth)
   }
 }
 

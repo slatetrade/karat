@@ -608,7 +608,7 @@
 //!
 //! The `serde` feature implements `Serialize` and `Deserialize` for [`Decimal`], [`Scaled`],
 //! [`RoundingMode`], the integers [`Uint`], [`Int`], [`NonZeroUint`] and [`NonZeroInt`], their
-//! [`Wrapping`] and [`Saturating`] wrappers, and [`FixedBits`]. The
+//! [`Wrapping`] and [`Saturating`] wrappers, [`FixedBits`], [`FixedBytes`], and [`FixedHash`]. The
 //! impls are written against `serde_core`, whose traits `serde` re-exports from version 1.0.220 on,
 //! so they need a build whose `serde` is 1.0.220 or later; an older `serde` defines traits of its
 //! own. The feature enables `serde_core` without its default features and nothing else, so it turns
@@ -630,10 +630,12 @@
 //! human-readable format, a value of up to 64 or of more than 128 bits reads from any integer that
 //! the format gives and from a decimal string, and one of 65 to 128 bits from a 128-bit integer, as
 //! `u128` reads; in other formats each class reads through its own method. A non-zero integer is
-//! written and read as its integer, and zero does not read. [`FixedBits`] is written and read as
-//! its fixed-width `0x` hexadecimal string (`0x` followed by `2 * BYTES` digits) in every format,
-//! human-readable or binary, and is also accepted by `numo::serde::{fixed_hex, be_bytes,
-//! le_bytes}`. The forms, the formats and the limits are in [`serde`](Uint#serde).
+//! written and read as its integer, and zero does not read. [`FixedBits`], [`FixedBytes`], and
+//! [`FixedHash`] are written and read as fixed-width `0x` lowercase hexadecimal strings (`0x`
+//! followed by `2 * BYTES` digits) in every format, human-readable or binary, and are also
+//! accepted by `numo::serde::{fixed_hex, raw_bytes, hex_no_prefix}` (with `numo::serde::{be_bytes,
+//! le_bytes}` also accepting [`FixedBits`]). The forms, the formats and the limits are in
+//! [`serde`](Uint#serde).
 //!
 //! No error that numo builds names the rejected input. When it reads a decimal or a `Scaled`, every
 //! input but a string, such as a number, gets the fixed message
@@ -652,10 +654,11 @@
 //! # `arbitrary`, `proptest` and `quickcheck`
 //!
 //! The `arbitrary`, `proptest` and `quickcheck` features implement the `Arbitrary` trait of each
-//! crate for [`Decimal`] and [`RoundingMode`], for fuzzing and property tests. All three draw a
-//! decimal the same way. With probability 1/8 it is an edge value: zero, one unit in the last
-//! place, one when `Integral` is nonzero, `MAX`, or a coefficient of `10^k`, `10^k - 1`, `5 * 10^k`
-//! or `15 * 10^k` for a uniform `k`, the last two being rounding ties. Otherwise the number of
+//! crate for [`Decimal`], [`RoundingMode`], [`FixedBytes`], and [`FixedHash`], for fuzzing and
+//! property tests. All three draw a decimal the same way. With probability 1/8 it is an edge
+//! value: zero, one unit in the last place, one when `Integral` is nonzero, `MAX`, or a
+//! coefficient of `10^k`, `10^k - 1`, `5 * 10^k` or `15 * 10^k` for a uniform `k`, the last two
+//! being rounding ties. Otherwise the number of
 //! digits of its coefficient is uniform between one and `Integral + Fraction`, and the coefficient
 //! is uniform among the numbers with that many digits, so small amounts, values with few fraction
 //! digits and values of full width are all common. With probability 1/4, a uniform number of its
@@ -692,8 +695,12 @@
 //! first digit, its first two digits, and so on, and continue from the first candidate that fails.
 //! They stop at a failing value none of whose candidates fail, which is not necessarily the
 //! smallest failing value. A rounding mode shrinks toward [`RoundingMode::Down`], which truncates.
-//! The `proptest` feature enables the `std` feature of `proptest` and adds the module
-//! `numo::proptest`, with the strategy and value tree of a decimal.
+//! [`FixedBytes`] and [`FixedHash`] draw structured boundary values (`ZERO`, `!ZERO`, single-bit
+//! flags, `0x55..`/`0xaa..`, and leading/trailing zero-byte prefixes) with probability 1/8 and
+//! uniform canonical bytes with probability 7/8, shrinking by clearing trailing non-zero bytes and
+//! bits toward zero. The `proptest` feature enables the `std` feature of `proptest` and adds the
+//! module `numo::proptest`, with the strategies and value trees for decimals, `FixedBytes`, and
+//! `FixedHash`.
 //!
 //! ```
 //! # #[cfg(feature = "proptest")]

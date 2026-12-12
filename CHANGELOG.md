@@ -912,3 +912,19 @@ FEATURES
   `BlockHash`, `StorageKey`, `Selector`, `BlockNonce`, `Bloom`, `BoxedBloom` under `std`/`alloc`,
   `CompressedPubkey`, `EthSignature`, `Pubkey`, `Signature`, `U256`, `I256`) and macro/type
   re-exports (`b!`, `h!`, `n!`, `dec!`, `FixedBytes`, `FixedHash`, `FixedBytesN`, `HashBytes`).
+- Deterministic `serde` (`serde_core`) and property-test/fuzzing generators for `FixedBytes` and
+  `FixedHash` across all inline and heap storages (`Box`, `Rc`, `Arc`, `triomphe::Arc`):
+  - Default `Serialize` and `Deserialize` write and read `"0x"`-prefixed fixed-width lowercase
+    hexadecimal strings identically across all formats (with a direct stack-buffer fast path up to
+    520 bits / 65 bytes and streaming `collect_str` above, zero `is_human_readable()` branching,
+    and zero heap allocations on deserialization error).
+  - Extended `numo::serde::fixed_hex` (`required` and `optional`) to accept `FixedBytes` and
+    `FixedHash`, and added `numo::serde::raw_bytes` (big-endian `serialize_bytes` and
+    `deserialize_bytes` accepting byte slices/buffers and byte sequences such as JSON arrays) and
+    `numo::serde::hex_no_prefix` (bare lowercase hex on write, bare or `0x`/`0X`-prefixed hex on
+    read) for `FixedBytes`, `FixedHash`, and `FixedBits`.
+  - Implemented `Arbitrary` for `FixedBytes` and `FixedHash` under `arbitrary`, `proptest` (with
+    `numo::proptest::{FixedBytesStrategy, FixedBytesValueTree, FixedHashStrategy,
+    FixedHashValueTree}`), and `quickcheck`, drawing structured boundary values with probability
+    1/8 and uniform canonical bytes with probability 7/8, shrinking trailing non-zero bytes and
+    bits toward zero.

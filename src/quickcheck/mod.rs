@@ -1,4 +1,5 @@
-//! `quickcheck` support: generation and shrinking for a decimal and a rounding mode.
+//! `quickcheck` support: generation and shrinking for [`Decimal`], [`RoundingMode`],
+//! [`FixedBytes`], and [`FixedHash`].
 //!
 //! The choices come from `Gen::choose` over an identity table, which is uniform and stable across
 //! `quickcheck` 1.x, not from the `Arbitrary` impls of the integers, which return extreme values a
@@ -15,9 +16,10 @@ use std::boxed::Box;
 use ::quickcheck::{Arbitrary, Gen};
 
 use crate::{
-  Decimal, RoundingMode,
+  BytesRepr, Decimal, FitsBytes, FixedBytes, FixedHash, RoundingMode,
+  bytes::repr::BytesCore,
   layout::{Layout, Storage, Token},
-  sample::{self, Chain, MODES, Source},
+  sample::{self, BytesChain, Chain, MODES, Source},
 };
 
 /// `0..=511` in order, so that `Gen::choose` picks a uniform value below `n` from `INDEX[..n]`.
@@ -84,6 +86,49 @@ impl Arbitrary for RoundingMode {
       .copied()
       .take_while(move |&other| other != mode);
     Box::new(before)
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "quickcheck")))]
+impl<B, R> Arbitrary for FixedBytes<B, R>
+where
+  B: FitsBytes<R> + 'static,
+  R: BytesRepr + 'static,
+{
+  /// Draws a `FixedBytes` with probability 1/8 structured boundary values and probability 7/8
+  /// uniform canonical bytes. The size of `g` is not used.
+  fn arbitrary(g: &mut Gen) -> Self {
+    let inline = sample::bytes::<B, R>(&mut Choices(g));
+    FixedBytes::wrap(R::from_inline(inline, Token::new()))
+  }
+
+  /// Shrinks toward zero by clearing trailing non-zero bytes and trailing set bits of the last
+  /// non-zero byte.
+  fn shrink(&self) -> Box<dyn Iterator<Item = Self>> {
+    Box::new(BytesChain::<B, R, R::Inline>::new(
+      *self.repr.inline(Token::new()),
+    ))
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "quickcheck")))]
+impl<B, R> Arbitrary for FixedHash<B, R>
+where
+  B: FitsBytes<R> + 'static,
+  R: BytesRepr + 'static,
+{
+  /// Draws a `FixedHash` with the same boundary and uniform distribution as [`FixedBytes`].
+  fn arbitrary(g: &mut Gen) -> Self {
+    Self::from_fixed_bytes(FixedBytes::<B, R>::arbitrary(g))
+  }
+
+  /// Shrinks toward zero by clearing trailing non-zero bytes and trailing set bits of the last
+  /// non-zero byte.
+  fn shrink(&self) -> Box<dyn Iterator<Item = Self>> {
+    Box::new(
+      BytesChain::<B, R, R::Inline>::new(*self.bytes.repr.inline(Token::new()))
+        .map(Self::from_fixed_bytes),
+    )
   }
 }
 
