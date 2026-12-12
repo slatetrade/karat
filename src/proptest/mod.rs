@@ -28,7 +28,6 @@ use ::proptest::{
 
 use crate::{
   BytesRepr, Decimal, FitsBytes, FixedBytes, FixedHash, RoundingMode,
-  bytes::repr::BytesCore,
   layout::{Layout, Storage, Token},
   sample::{self, BytesMarker, Chain, DecimalMarker, MODES, Source, bytes_shrink_candidate},
 };

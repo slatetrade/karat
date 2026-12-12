@@ -10,9 +10,7 @@ use std::{
 
 use serde_core::{Serialize, de::DeserializeOwned};
 use serde_json::error::Category;
-use serde_test::{
-  Compact, Readable, Token, assert_de_tokens, assert_de_tokens_error, assert_tokens,
-};
+use serde_test::{Configure, Token, assert_de_tokens, assert_de_tokens_error, assert_tokens};
 use typenum::{Add1, U0, U1, U12, U20, U64, U130, U160, U256, U8192, U65536};
 
 use crate::{
@@ -54,7 +52,7 @@ impl io::Read for FailingReader {
 }
 
 /// Wrapper struct exercising `numo::serde::fixed_hex::{required, optional}`.
-#[derive(Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
 #[serde(crate = "serde_full", bound = "")]
 struct FixedHexWrap<T: fixed_hex::FixedHex> {
   #[serde(with = "crate::serde::fixed_hex::required")]
@@ -64,7 +62,7 @@ struct FixedHexWrap<T: fixed_hex::FixedHex> {
 }
 
 /// Wrapper struct exercising `numo::serde::raw_bytes::{required, optional}`.
-#[derive(Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
 #[serde(crate = "serde_full", bound = "")]
 struct RawBytesWrap<T: raw_bytes::RawBytes> {
   #[serde(with = "crate::serde::raw_bytes::required")]
@@ -74,7 +72,7 @@ struct RawBytesWrap<T: raw_bytes::RawBytes> {
 }
 
 /// Wrapper struct exercising `numo::serde::hex_no_prefix::{required, optional}`.
-#[derive(Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
 #[serde(crate = "serde_full", bound = "")]
 struct HexNoPrefixWrap<T: hex_no_prefix::HexNoPrefix> {
   #[serde(with = "crate::serde::hex_no_prefix::required")]
@@ -369,33 +367,33 @@ where
 fn serde_test_tokens_across_modes_and_helpers() {
   // Zero bits (`U0`).
   assert_tokens(&FixedBytes::<U0>::ZERO, &[Token::Str("0x")]);
-  assert_tokens(&Readable(FixedHash::<U0>::ZERO), &[Token::Str("0x")]);
-  assert_tokens(&Compact(FixedHash::<U0>::ZERO), &[Token::Str("0x")]);
+  assert_tokens(&FixedHash::<U0>::ZERO.readable(), &[Token::Str("0x")]);
+  assert_tokens(&FixedHash::<U0>::ZERO.compact(), &[Token::Str("0x")]);
   assert_de_tokens(&FixedBytes::<U0>::ZERO, &[Token::BorrowedStr("0X")]);
   assert_de_tokens(&FixedHash::<U0>::ZERO, &[Token::String("0x")]);
 
   // Partial width (`H20`) and whole-byte widths (`B32`, `H160`, `H256`, `H520`, `B2048`).
   let h20 = H20::try_from_slice(&[0x0a, 0xbc, 0xde]).unwrap();
   assert_tokens(&h20, &[Token::Str("0x0abcde")]);
-  assert_tokens(&Readable(h20), &[Token::Str("0x0abcde")]);
-  assert_tokens(&Compact(h20), &[Token::Str("0x0abcde")]);
+  assert_tokens(&h20.readable(), &[Token::Str("0x0abcde")]);
+  assert_tokens(&h20.compact(), &[Token::Str("0x0abcde")]);
   assert_de_tokens(&h20, &[Token::String("0X0ABCDE")]);
 
   let sel = B32::from_be_bytes([0xa9, 0x05, 0x9c, 0xbb]);
   assert_tokens(&sel, &[Token::Str("0xa9059cbb")]);
-  assert_tokens(&Readable(sel), &[Token::Str("0xa9059cbb")]);
-  assert_tokens(&Compact(sel), &[Token::Str("0xa9059cbb")]);
+  assert_tokens(&sel.readable(), &[Token::Str("0xa9059cbb")]);
+  assert_tokens(&sel.compact(), &[Token::Str("0xa9059cbb")]);
 
   let addr = Address::repeat_byte(0x12);
   const ADDR_HEX: &str = "0x1212121212121212121212121212121212121212";
   const ADDR_BARE: &str = "1212121212121212121212121212121212121212";
   assert_tokens(&addr, &[Token::Str(ADDR_HEX)]);
-  assert_tokens(&Compact(addr), &[Token::Str(ADDR_HEX)]);
+  assert_tokens(&addr.compact(), &[Token::Str(ADDR_HEX)]);
 
   let h256 = H256::repeat_byte(0xab);
   const H256_HEX: &str = "0xabababababababababababababababababababababababababababababababab";
   assert_tokens(&h256, &[Token::Str(H256_HEX)]);
-  assert_tokens(&Compact(h256), &[Token::Str(H256_HEX)]);
+  assert_tokens(&h256.compact(), &[Token::Str(H256_HEX)]);
 
   let sig65 = EthSignature::repeat_byte(0x5a);
   const SIG65_HEX: &str = concat!(
@@ -404,7 +402,7 @@ fn serde_test_tokens_across_modes_and_helpers() {
     "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
   );
   assert_tokens(&sig65, &[Token::Str(SIG65_HEX)]);
-  assert_tokens(&Compact(sig65), &[Token::Str(SIG65_HEX)]);
+  assert_tokens(&sig65.compact(), &[Token::Str(SIG65_HEX)]);
 
   // `fixed_hex` helper (`Some`, `None`, `Unit`).
   let fh_some = FixedHexWrap {
@@ -536,8 +534,8 @@ fn serde_test_tokens_across_modes_and_helpers() {
     Token::StructEnd,
   ];
   assert_tokens(&rb_some, &rb_tokens);
-  assert_tokens(&Readable(&rb_some), &rb_tokens);
-  assert_tokens(&Compact(&rb_some), &rb_tokens);
+  assert_tokens(&rb_some.clone().readable(), &rb_tokens);
+  assert_tokens(&rb_some.clone().compact(), &rb_tokens);
   assert_de_tokens(
     &rb_some,
     &[

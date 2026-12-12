@@ -11,7 +11,6 @@ use ::arbitrary::{Arbitrary, Error, Result, Unstructured};
 
 use crate::{
   BytesRepr, Decimal, FitsBytes, FixedBytes, FixedHash, RoundingMode,
-  bytes::repr::BytesCore,
   integer::byte_count,
   layout::{Layout, LayoutDigits, Storage, Token},
   sample::{self, Source},
@@ -126,9 +125,10 @@ const fn bytes_size_hint(bits: u32) -> (usize, Option<usize>) {
   let single_bit = choice_bytes(bits).checked_add(2);
   let edge_zeros = if bytes >= 2 {
     // Branch (1) + edge kind (1) + zero-count choice + at most `bytes - 1` payload bytes.
-    bytes
-      .checked_add(1)
-      .and_then(|n| n.checked_add(choice_bytes((bytes - 1) as u32)))
+    match bytes.checked_add(1) {
+      Some(n) => n.checked_add(choice_bytes((bytes - 1) as u32)),
+      None => None,
+    }
   } else {
     Some(2)
   };

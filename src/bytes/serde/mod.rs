@@ -12,8 +12,7 @@ use serde_core::{
 };
 
 use super::{
-  BytesRepr, FitsBytes, FixedBytes, ParseBytesError, TryFromSliceError,
-  repr::{BytesCore, check_hex_str},
+  BytesRepr, FitsBytes, FixedBytes, ParseBytesError, TryFromSliceError, repr::check_hex_str,
 };
 use crate::{
   FixedBits, FixedHash, Uint, format,
@@ -23,7 +22,7 @@ use crate::{
     Expected, FixedHexCore, HexNoPrefixCore, RawBytesCore, fixed_hex::FixedHex,
     hex_no_prefix::HexNoPrefix, raw_bytes::RawBytes, read, reject_inputs,
   },
-  width::{FitsBits, UintCore, UintRepr},
+  width::{FitsBits, UintRepr},
 };
 
 #[cfg(test)]

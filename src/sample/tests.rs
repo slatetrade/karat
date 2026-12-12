@@ -21,9 +21,7 @@ use super::{Chain, bytes_shrink_candidate};
 use super::{MODES, Source, bytes, coefficient, generate};
 use crate::{
   B8, B32, B160, B256, B520, B2048, BytesRepr, Decimal, FitsBytes, FixedByteSeq, FixedBytes,
-  FixedHash, H1, H20, H160, H256, RoundingMode, bigint,
-  bytes::repr::BytesCore,
-  i256, i512, i1024,
+  FixedHash, H1, H20, H160, H256, RoundingMode, bigint, i256, i512, i1024,
   integer::byte_count,
   layout::{InlineStorage, Layout, LayoutDigits, Storage, Token},
   u256, u512, u1024,

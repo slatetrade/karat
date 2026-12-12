@@ -17,7 +17,6 @@ use ::quickcheck::{Arbitrary, Gen};
 
 use crate::{
   BytesRepr, Decimal, FitsBytes, FixedBytes, FixedHash, RoundingMode,
-  bytes::repr::BytesCore,
   layout::{Layout, Storage, Token},
   sample::{self, BytesChain, Chain, MODES, Source},
 };
