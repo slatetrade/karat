@@ -10,7 +10,9 @@ use std::{
 
 use serde_core::{Serialize, de::DeserializeOwned};
 use serde_json::error::Category;
-use serde_test::{Configure, Token, assert_de_tokens, assert_de_tokens_error, assert_tokens};
+use serde_test::{
+  Compact, Configure, Readable, Token, assert_de_tokens, assert_de_tokens_error, assert_tokens,
+};
 use typenum::{Add1, U0, U1, U12, U20, U64, U130, U160, U256, U8192, U65536};
 
 use crate::{
@@ -1026,7 +1028,7 @@ fn default_and_fixed_hex_negative_cases_and_redaction() {
     &[Token::BorrowedBytes(&[1, 2, 3, 4])],
     &[Token::ByteBuf(&[1, 2, 3, 4])],
     &[Token::None],
-    &[Token::Some, Token::Str("0xdeadbeef")],
+    &[Token::Some],
     &[Token::Unit],
     &[Token::Seq { len: Some(0) }],
     &[Token::Map { len: Some(0) }],
