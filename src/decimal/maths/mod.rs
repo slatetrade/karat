@@ -365,7 +365,7 @@ where
   (I, F): Layout<R>,
 {
   let (neg, mag) = bf
-    .to_decimal_mag_sign(
+    .round_to_decimal_mag_sign(
       Decimal::<I, F, R>::FRACTION,
       Decimal::<I, F, R>::DIGITS,
       mode,

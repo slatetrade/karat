@@ -78,11 +78,11 @@ fn standard_traits_and_accessors() {
 
   let mut r: R = "12.34".parse().unwrap();
   assert_eq!(*r.as_inner(), dec!(12.34 as Cents));
-  assert_eq!(r.borrow(), &dec!(12.34 as Cents));
+  assert_eq!(<R as Borrow<Cents>>::borrow(&r), &dec!(12.34 as Cents));
   assert_eq!(r.as_ref(), &dec!(12.34 as Cents));
   *r.as_inner_mut() = dec!(56.78);
   assert_eq!(r, R::from(dec!(56.78 as Cents)));
-  *r.borrow_mut() = dec!(-1.50);
+  *<R as BorrowMut<Cents>>::borrow_mut(&mut r) = dec!(-1.50);
   assert_eq!(r.to_string(), "-1.5");
   assert_eq!(format!("{r:?}"), "-1.5");
   assert_eq!(format!("{r:e}"), "-1.5e0");

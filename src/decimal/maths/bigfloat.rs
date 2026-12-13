@@ -611,7 +611,7 @@ impl BigFloat {
 
   /// Rounds `self * 10^frac` to a decimal coefficient magnitude in `[u64; 16]` under `mode`,
   /// returning `None` if the magnitude exceeds `max_digits` decimal digits (or 1024 bits).
-  pub(super) fn to_decimal_mag_sign(
+  pub(super) fn round_to_decimal_mag_sign(
     &self,
     frac: u32,
     max_digits: u32,
