@@ -24,16 +24,16 @@
 //!
 //! ```
 //! # use serde_full as serde;
-//! use numo::{Int, Uint, typenum::U100};
+//! use karat::{Int, Uint, typenum::U100};
 //! use serde::{Deserialize, Serialize};
 //!
 //! #[derive(Serialize, Deserialize, Debug, PartialEq)]
 //! # #[serde(crate = "serde")]
 //! struct Account {
-//!   #[serde(with = "numo::serde::decimal::required")]
+//!   #[serde(with = "karat::serde::decimal::required")]
 //!   balance: Uint<U100>,
 //!   // `default` reads a missing field as `None`.
-//!   #[serde(default, with = "numo::serde::decimal::optional")]
+//!   #[serde(default, with = "karat::serde::decimal::optional")]
 //!   change: Option<Int<U100>>,
 //! }
 //!
@@ -58,13 +58,13 @@ use super::DecimalStringCore;
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 #[diagnostic::on_unimplemented(
-  message = "`numo::serde::decimal` takes an integer of numo or a native integer",
+  message = "`karat::serde::decimal` takes an integer of karat or a native integer",
   note = "`Decimal` writes its decimal text already; this module is for the integers",
-  note = "an `Option` field takes `numo::serde::decimal::optional`"
+  note = "an `Option` field takes `karat::serde::decimal::optional`"
 )]
 pub trait DecimalString: DecimalStringCore {}
 
-/// The leaf for a field of an integer, `#[serde(with = "numo::serde::decimal::required")]`.
+/// The leaf for a field of an integer, `#[serde(with = "karat::serde::decimal::required")]`.
 pub mod required {
   use serde_core::{Deserializer, Serializer};
 
@@ -95,7 +95,7 @@ pub mod required {
 }
 
 /// The leaf for an `Option` field of an integer,
-/// `#[serde(default, with = "numo::serde::decimal::optional")]`, where `default` reads a missing
+/// `#[serde(default, with = "karat::serde::decimal::optional")]`, where `default` reads a missing
 /// field as `None`.
 pub mod optional {
   use serde_core::{Deserializer, Serializer};

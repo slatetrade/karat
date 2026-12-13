@@ -350,7 +350,7 @@ array_literals!(
 /// `&Self`, such as `x.checked_add(&n!(5))`, does.
 ///
 /// ```
-/// use numo::{NonZeroU7, i7, i24, n, u7, u256};
+/// use karat::{NonZeroU7, i7, i24, n, u7, u256};
 ///
 /// const P: u256 = n!(
 ///   0xffff_ffff_0000_0001_0000_0000_0000_0000_0000_0000_ffff_ffff_ffff_ffff_ffff_ffff
@@ -375,7 +375,7 @@ array_literals!(
 /// integer:
 ///
 /// ```compile_fail
-/// use numo::{n, u7};
+/// use karat::{n, u7};
 ///
 /// const OVER: u7 = n!(128);
 /// assert_eq!(OVER.value(), 128);
@@ -414,7 +414,7 @@ array_literals!(
 /// literal in a function that returns `Self` takes that type.
 ///
 /// ```
-/// use numo::{n, u7};
+/// use karat::{n, u7};
 ///
 /// let count: u7 = n!(100);
 /// assert_eq!(count.checked_add(&n!(20)), Some(n!(120 as u7)));
@@ -425,7 +425,7 @@ array_literals!(
 /// Without the type of the binding, the literal has none:
 ///
 /// ```compile_fail
-/// use numo::n;
+/// use karat::n;
 ///
 /// let count = n!(100);
 /// let _ = count;
@@ -434,7 +434,7 @@ array_literals!(
 /// Nor has an operand beside an operator without `as`:
 ///
 /// ```compile_fail
-/// use numo::{n, u7};
+/// use karat::{n, u7};
 ///
 /// let count: u7 = n!(100);
 /// let sum = count + n!(7);

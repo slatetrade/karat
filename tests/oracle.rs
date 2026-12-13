@@ -32,8 +32,7 @@
 #![cfg(not(all(miri, target_pointer_width = "32")))]
 
 use bigdecimal::BigDecimal;
-use num_bigint::{BigInt, Sign};
-use numo::{
+use karat::{
   ConvertError, Decimal, DivideError, ParseErrorKind, QuantizeError, RoundingMode, i192, i256,
   i320, i384, i448, i512, i576, i768, i1024,
   typenum::{
@@ -43,6 +42,7 @@ use numo::{
   },
   u192, u256, u320, u384, u448, u512, u576, u768, u1024,
 };
+use num_bigint::{BigInt, Sign};
 use proptest::{prelude::*, test_runner::RngSeed};
 
 fn config() -> ProptestConfig {
