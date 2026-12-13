@@ -615,7 +615,7 @@ fn floats_are_the_inherent_ones() {
 }
 
 /// The example of [`DecimalFloat`] in its docs, which no local build compiles: the same
-/// statements, with `crate::` for `numo::`, and the float compared by its bits.
+/// statements, with `crate::` for `karat::`, and the float compared by its bits.
 #[test]
 fn the_example_of_decimal_float_in_the_docs() -> Result<(), Box<dyn core::error::Error>> {
   // The mean of the values, as an `f64`.

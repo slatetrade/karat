@@ -1,4 +1,4 @@
-use numo::{Uint, typenum::U256};
+use karat::{Uint, typenum::U256};
 
 fn main() {
   // A heap storage has no constants: `FixedInteger::zero` and the other functions give the values.

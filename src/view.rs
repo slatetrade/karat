@@ -404,7 +404,7 @@ macro_rules! transparent_views {
       /// copying.
       ///
       /// ```
-      #[doc = concat!("use numo::{", $imports, "};")]
+      #[doc = concat!("use karat::{", $imports, "};")]
       ///
       #[doc = concat!("const RAW: ", $doc_inner, " = ", $a, ";")]
       #[doc = concat!("const VIEW: &", $doc_ty, " = ", stringify!($wrapper), "::from_ref(&RAW);")]
@@ -420,7 +420,7 @@ macro_rules! transparent_views {
       /// without copying.
       ///
       /// ```
-      #[doc = concat!("use numo::{", $imports, "};")]
+      #[doc = concat!("use karat::{", $imports, "};")]
       ///
       #[doc = concat!("let mut value = ", $a, ";")]
       #[doc = concat!("*", stringify!($wrapper), "::from_mut(&mut value) = ", $wb, ";")]
@@ -435,7 +435,7 @@ macro_rules! transparent_views {
       /// Views a shared slice of inner values as a shared slice of `Self` without copying.
       ///
       /// ```
-      #[doc = concat!("use numo::{", $imports, "};")]
+      #[doc = concat!("use karat::{", $imports, "};")]
       ///
       #[doc = concat!("const RAW: [", $doc_inner, "; 2] = [", $a, ", ", $b, "];")]
       #[doc = concat!(
@@ -456,7 +456,7 @@ macro_rules! transparent_views {
       /// Views an exclusive slice of inner values as an exclusive slice of `Self` without copying.
       ///
       /// ```
-      #[doc = concat!("use numo::{", $imports, "};")]
+      #[doc = concat!("use karat::{", $imports, "};")]
       ///
       #[doc = concat!("let mut values = [", $a, ", ", $b, "];")]
       #[doc = concat!(stringify!($wrapper), "::from_slice_mut(&mut values)[0] = ", $wb, ";")]
@@ -472,7 +472,7 @@ macro_rules! transparent_views {
       /// without copying.
       ///
       /// ```
-      #[doc = concat!("use numo::{", $imports, "};")]
+      #[doc = concat!("use karat::{", $imports, "};")]
       ///
       #[doc = concat!("const RAW: [", $doc_inner, "; 2] = [", $a, ", ", $b, "];")]
       #[doc = concat!(
@@ -494,7 +494,7 @@ macro_rules! transparent_views {
       /// `Self` without copying.
       ///
       /// ```
-      #[doc = concat!("use numo::{", $imports, "};")]
+      #[doc = concat!("use karat::{", $imports, "};")]
       ///
       #[doc = concat!("let mut values = [", $a, ", ", $b, "];")]
       #[doc = concat!(stringify!($wrapper), "::from_array_mut(&mut values)[1] = ", $wa, ";")]
@@ -509,7 +509,7 @@ macro_rules! transparent_views {
       /// Views a shared slice of `Self` as a shared slice of the inner type without copying.
       ///
       /// ```
-      #[doc = concat!("use numo::{", $imports, "};")]
+      #[doc = concat!("use karat::{", $imports, "};")]
       ///
       #[doc = concat!("const WRAPPED: [", $doc_ty, "; 2] = [", $wa, ", ", $wb, "];")]
       #[doc = concat!(
@@ -531,7 +531,7 @@ macro_rules! transparent_views {
       /// copying.
       ///
       /// ```
-      #[doc = concat!("use numo::{", $imports, "};")]
+      #[doc = concat!("use karat::{", $imports, "};")]
       ///
       #[doc = concat!("let mut values = [", $wa, ", ", $wb, "];")]
       #[doc = concat!(stringify!($wrapper), "::as_inner_slice_mut(&mut values)[0] = ", $b, ";")]
@@ -547,7 +547,7 @@ macro_rules! transparent_views {
       /// without copying.
       ///
       /// ```
-      #[doc = concat!("use numo::{", $imports, "};")]
+      #[doc = concat!("use karat::{", $imports, "};")]
       ///
       #[doc = concat!("const WRAPPED: [", $doc_ty, "; 2] = [", $wa, ", ", $wb, "];")]
       #[doc = concat!(
@@ -569,7 +569,7 @@ macro_rules! transparent_views {
       /// type without copying.
       ///
       /// ```
-      #[doc = concat!("use numo::{", $imports, "};")]
+      #[doc = concat!("use karat::{", $imports, "};")]
       ///
       #[doc = concat!("let mut values = [", $wa, ", ", $wb, "];")]
       #[doc = concat!(stringify!($wrapper), "::as_inner_array_mut(&mut values)[1] = ", $a, ";")]
@@ -585,7 +585,7 @@ macro_rules! transparent_views {
       /// copying, preserving its address, length and capacity.
       ///
       /// ```
-      #[doc = concat!("use numo::{", $imports, "};")]
+      #[doc = concat!("use karat::{", $imports, "};")]
       ///
       #[doc = concat!("let values = vec![", $a, ", ", $b, "];")]
       #[doc = concat!("let wrapped = ", stringify!($wrapper), "::from_vec(values);")]
@@ -603,7 +603,7 @@ macro_rules! transparent_views {
       /// or copying, preserving its address, length and capacity.
       ///
       /// ```
-      #[doc = concat!("use numo::{", $imports, "};")]
+      #[doc = concat!("use karat::{", $imports, "};")]
       ///
       #[doc = concat!("let wrapped = vec![", $wa, ", ", $wb, "];")]
       #[doc = concat!("let values = ", stringify!($wrapper), "::into_inner_vec(wrapped);")]
@@ -621,7 +621,7 @@ macro_rules! transparent_views {
       /// or copying.
       ///
       /// ```
-      #[doc = concat!("use numo::{", $imports, "};")]
+      #[doc = concat!("use karat::{", $imports, "};")]
       ///
       #[doc = concat!("let values: Box<[", $doc_inner, "]> = Box::from([", $a, ", ", $b, "]);")]
       #[doc = concat!("let wrapped = ", stringify!($wrapper), "::from_boxed_slice(values);")]
@@ -639,7 +639,7 @@ macro_rules! transparent_views {
       /// reallocating or copying.
       ///
       /// ```
-      #[doc = concat!("use numo::{", $imports, "};")]
+      #[doc = concat!("use karat::{", $imports, "};")]
       ///
       #[doc = concat!("let wrapped: Box<[", $doc_ty, "]> = Box::from([", $wa, ", ", $wb, "]);")]
       #[doc = concat!("let values = ", stringify!($wrapper), "::into_inner_boxed_slice(wrapped);")]
@@ -660,7 +660,7 @@ macro_rules! transparent_views {
       /// ```
       /// use std::rc::Rc;
       ///
-      #[doc = concat!("use numo::{", $imports, "};")]
+      #[doc = concat!("use karat::{", $imports, "};")]
       ///
       #[doc = concat!("let values: Rc<[", $doc_inner, "]> = Rc::from([", $a, ", ", $b, "]);")]
       #[doc = concat!("let wrapped = ", stringify!($wrapper), "::from_rc_slice(values);")]
@@ -681,7 +681,7 @@ macro_rules! transparent_views {
       /// ```
       /// use std::rc::Rc;
       ///
-      #[doc = concat!("use numo::{", $imports, "};")]
+      #[doc = concat!("use karat::{", $imports, "};")]
       ///
       #[doc = concat!("let wrapped: Rc<[", $doc_ty, "]> = Rc::from([", $wa, ", ", $wb, "]);")]
       #[doc = concat!("let values = ", stringify!($wrapper), "::into_inner_rc_slice(wrapped);")]
@@ -702,7 +702,7 @@ macro_rules! transparent_views {
       /// ```
       /// use std::sync::Arc;
       ///
-      #[doc = concat!("use numo::{", $imports, "};")]
+      #[doc = concat!("use karat::{", $imports, "};")]
       ///
       #[doc = concat!("let values: Arc<[", $doc_inner, "]> = Arc::from([", $a, ", ", $b, "]);")]
       #[doc = concat!("let wrapped = ", stringify!($wrapper), "::from_arc_slice(values);")]
@@ -726,7 +726,7 @@ macro_rules! transparent_views {
       /// ```
       /// use std::sync::Arc;
       ///
-      #[doc = concat!("use numo::{", $imports, "};")]
+      #[doc = concat!("use karat::{", $imports, "};")]
       ///
       #[doc = concat!("let wrapped: Arc<[", $doc_ty, "]> = Arc::from([", $wa, ", ", $wb, "]);")]
       #[doc = concat!("let values = ", stringify!($wrapper), "::into_inner_arc_slice(wrapped);")]

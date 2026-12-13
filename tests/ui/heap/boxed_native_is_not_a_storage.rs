@@ -1,4 +1,4 @@
-use numo::{Uint, typenum::U64};
+use karat::{Uint, typenum::U64};
 
 fn main() {
   // A heap storage boxes an array of limbs, not a native integer.

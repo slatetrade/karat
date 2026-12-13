@@ -1,4 +1,4 @@
-use numo::i1;
+use karat::i1;
 
 fn main() {
   // One bit holds only -1 and 0, so `Int` of one bit has no `ONE`, and no `Product`, which

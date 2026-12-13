@@ -324,7 +324,7 @@ fn const_evaluated_views_match_expected_values() {
 
 #[test]
 fn reference_slice_and_array_views_across_native_array_and_zst_storages() {
-  // Native primitives (`u8`, `u64`, `i64`) and native-storage numo integers (`u7`, `i7`, `b8`,
+  // Native primitives (`u8`, `u64`, `i64`) and native-storage karat integers (`u7`, `i7`, `b8`,
   // `b64`, `Uint<U64>`, `Int<U64>`).
   check_const_views!(Wrapping<u8>, u8, [0, 1, 127, 255], Wrapping);
   check_const_views!(Saturating<u8>, u8, [0, 1, 127, 255], Saturating);
@@ -928,7 +928,7 @@ mod heap_views {
 
   #[test]
   fn heap_views_across_native_array_and_zero_sized_types() {
-    // Native primitives and native-backed numo integers.
+    // Native primitives and native-backed karat integers.
     check_all_heap_views!(Wrapping<u8>, u8, |i: usize| (i as u8) * 17 + 3, Wrapping);
     check_all_heap_views!(
       Saturating<u8>,

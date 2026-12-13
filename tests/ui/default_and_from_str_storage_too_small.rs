@@ -1,4 +1,4 @@
-use numo::{
+use karat::{
   Decimal, ParseError,
   typenum::{U8, U10},
 };

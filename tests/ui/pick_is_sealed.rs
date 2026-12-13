@@ -1,4 +1,4 @@
-use numo::{Pick, typenum::B0};
+use karat::{Pick, typenum::B0};
 
 // The seal of `Pick` holds only for the digit counts of the crate, so no other type can be picked
 // for, even a local one.

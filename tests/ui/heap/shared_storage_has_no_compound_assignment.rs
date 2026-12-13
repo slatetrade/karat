@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use numo::{Uint, typenum::U256};
+use karat::{Uint, typenum::U256};
 
 fn main() {
   // A shared storage never writes the value that it holds, so its integer has no compound
