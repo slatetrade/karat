@@ -1,4 +1,4 @@
-use numo::{Int, typenum::U16, u7};
+use karat::{Int, typenum::U16, u7};
 
 fn main() {
   // `widen` and `truncate` keep the sign; the casts convert between the signs.

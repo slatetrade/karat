@@ -12,8 +12,8 @@ error[E0599]: the associated function or constant `MAX` exists for struct `Uint<
  ::: $CARGO/typenum-$VERSION/src/gen/generic_const_mappings.rs
   |
   | pub struct Const<const N: usize>;
-  | -------------------------------- doesn't satisfy `numo::typenum::Const<1025>: ToUInt`
+  | -------------------------------- doesn't satisfy `karat::typenum::Const<1025>: ToUInt`
   |
   = note: the following trait bounds were not satisfied:
-          `numo::typenum::Const<1025>: ToUInt`
+          `karat::typenum::Const<1025>: ToUInt`
           which is required by `UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>: FitsBits<[u8; 1025]>`

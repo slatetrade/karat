@@ -1,4 +1,4 @@
-use numo::{Uint, typenum::U4294967296};
+use karat::{Uint, typenum::U4294967296};
 
 fn main() {
   // 2^26 limbs hold 2^32 bits, but the `u32` of `BITS` does not.

@@ -708,7 +708,7 @@ macro_rules! limb_layer_tests {
         for base in [two_top, high_top, ones_below::<N>(len), draw] {
           let big_base = bigint::from_limbs(&base, false);
           for exp in [2, 3, 5, 6, 7, 13, 64, 1000] {
-            let need = overflowing_pow_need(len, exp, N, THRESHOLDS);
+            let need = overflowing_pow_need(significant_bits(&base, len), exp, N, THRESHOLDS);
             let mut ones = vec![Limb::MAX; need];
             let (power, overflow) = overflowing_pow_in(&base, len, exp, &mut ones, THRESHOLDS);
             assert_eq!(
@@ -722,7 +722,7 @@ macro_rules! limb_layer_tests {
       for k in 1..N {
         let base = boundary::<N>(k);
         let exp = (N / k + 1) as u32;
-        let need = overflowing_pow_need(k + 1, exp, N, THRESHOLDS);
+        let need = overflowing_pow_need(significant_bits(&base, k + 1), exp, N, THRESHOLDS);
         let mut ones = vec![Limb::MAX; need];
         assert_eq!(
           overflowing_pow_in(&base, k + 1, exp, &mut ones, THRESHOLDS),
@@ -839,6 +839,79 @@ macro_rules! limb_layer_tests {
             }
             assert_eq!(ones, zeros, "{la} * {lb}");
           }
+        }
+      }
+    }
+
+    /// Strongly asymmetric overflowing products use piecewise low multiplication with scratch
+    /// proportional to the shorter operand rather than full-width Mulders scratch, verified in a
+    /// prime-length storage of 17 limbs (`r != 0` tail branches) and for wide `8192 * k` shapes.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn asymmetric_overflowing_mul_uses_piecewise_low_product() {
+      let k = THRESHOLDS.karatsuba;
+      assert!(
+        overflowing_mul_need(8192, k, 8192, THRESHOLDS) < low_product_need(8192, THRESHOLDS) / 32,
+        "8192 * {k} should not request full-width low_product scratch"
+      );
+      assert_eq!(
+        overflowing_mul_need(8192, k, 8192, THRESHOLDS),
+        overflowing_mul_need(k, 8192, 8192, THRESHOLDS)
+      );
+      assert_eq!(
+        overflowing_mul_need(96, 96, 190, THRESHOLDS),
+        192 + multiply_need(96, 96, THRESHOLDS)
+      );
+      assert!(
+        overflowing_mul_need(96, 96, 190, THRESHOLDS) < low_product_need(190, THRESHOLDS)
+      );
+      assert_eq!(
+        overflowing_mul_need(140, 137, 274, THRESHOLDS),
+        multiply_need(137, 137, THRESHOLDS)
+      );
+      assert!(
+        overflowing_mul_need(140, 137, 274, THRESHOLDS) < 137 + low_product_need(137, THRESHOLDS)
+      );
+      let mut rng = Rng(0x0f17_a51c);
+      let max = bigint::from_limbs(&[Limb::MAX; 17], false);
+      let modulus = &max + 1u8;
+      let to_limbs = |value: &BigInt| bigint::to_limbs_of::<Limb, 17>(value, false).expect("fits");
+      for t in LOWERED {
+        for (la, lb) in [
+          (17, t.karatsuba),
+          (t.karatsuba, 17),
+          (17, 5),
+          (14, 5),
+          (15, 5),
+          (16, 6),
+          (13, 6),
+          (15, 7),
+          (17, 8),
+          (16, 8),
+          (11, 8),
+          (9, 10),
+          (10, 10),
+        ] {
+          if la.min(lb) < t.karatsuba {
+            continue;
+          }
+          let (lhs, rhs) = (rng.significant::<17>(la), rng.significant::<17>(lb));
+          let product = bigint::from_limbs(&lhs, false) * bigint::from_limbs(&rhs, false);
+          let expected = (to_limbs(&(&product % &modulus)), product > max);
+          let need = overflowing_mul_need(la, lb, 17, t);
+          let mut ones = vec![Limb::MAX; need];
+          let mut zeros = vec![0; need];
+          for work in [&mut ones, &mut zeros] {
+            assert_eq!(
+              overflowing_mul_in(&lhs, &rhs, la, lb, work, t),
+              expected,
+              "N=17 {la} * {lb}"
+            );
+          }
+          assert_eq!(ones, zeros, "N=17 {la} * {lb}");
         }
       }
     }
@@ -3388,6 +3461,133 @@ macro_rules! limb_layer_tests {
         }
         assert!(bound <= exact_quotient_arrays(n) * n, "{n} limbs");
       }
+    }
+
+    /// Divisors below `hensel_halves` take zero recursion scratch in Hensel division at any
+    /// quotient length, bit-based power sizing keeps small-base powers inside `LOCAL_LIMBS`, and
+    /// the bounded-memory fallbacks match the standard kernels.
+    #[test]
+    fn short_exact_divisors_and_single_array_fallbacks() {
+      for m in 1..THRESHOLDS.hensel_halves {
+        assert_eq!(exact_divide_need(1024, m, THRESHOLDS), 0, "m={m}");
+      }
+      assert_eq!(exact_quotient_need(512, 1, false, THRESHOLDS), 0);
+      assert_eq!(exact_quotient_need(512, 1, true, THRESHOLDS), 0);
+
+      // Small-bit base power stays in the local buffer rather than using width-sized scratch.
+      assert!(overflowing_pow_need(2, 16, 512, THRESHOLDS) <= LOCAL_LIMBS);
+      assert!(overflowing_pow_need(2, 64, 512, THRESHOLDS) <= LOCAL_LIMBS);
+      assert_eq!(overflowing_pow_need(8 * B as u64, 2, 512, THRESHOLDS), 16);
+      assert!(overflowing_pow_need(8 * B as u64, 3, 512, THRESHOLDS) <= LOCAL_LIMBS);
+      assert!(overflowing_pow_need(8 * B as u64, 4, 512, THRESHOLDS) <= LOCAL_LIMBS);
+      assert_eq!(div_rem_need(500, 250, PLAIN), 751);
+
+      // Local-buffer widening multiplication for both `la + lb <= N` and `la + lb > N`.
+      let mut rng = Rng(0x16b1_7fa1);
+      for (la, lb) in [(8, 8), (12, 10), (16, 16)] {
+        let a = rng.significant::<16>(la);
+        let b = rng.significant::<16>(lb);
+        let need = multiply_need(la, lb, THRESHOLDS);
+        assert!(la + lb + need <= LOCAL_LIMBS);
+        assert_eq!(
+          widening_mul_local(&a, &b, la, lb, need),
+          widening_mul(&a, &b),
+          "widening_mul_local {la} * {lb}"
+        );
+      }
+
+      // Exact division by one and by a power of two above `hensel_halves`.
+      let mut dividend = rng.significant::<200>(200);
+      let unit = one::<200>();
+      assert_eq!(exact_quotient(&dividend, &unit), dividend);
+      dividend[0] &= !0b111;
+      let mut eight = [0; 200];
+      eight[0] = 8;
+      assert_eq!(exact_quotient(&dividend, &eight), shr(&dividend, 3));
+
+      // Single-array division fallback: `ln == N` with normalization carry (`top != 0`),
+      // `dn == 2`, `dn == N`, `2 < dn < N`, `high_borrow`, `ln < N`, and `top == 0`.
+      const MAX: Limb = Limb::MAX;
+      let cases_4: [([Limb; 4], [Limb; 4]); 6] = [
+        ([MAX, MAX, MAX, MAX], [1, 1, 0, 0]),
+        ([MAX, 0, MAX, HIGH], [MAX, 0, 1, 0]),
+        ([MAX, MAX, MAX, MAX], [MAX, 0, 0, 1]),
+        ([0, 0, 0, HIGH], [HIGH >> 1, 0, HIGH >> 1, 0]),
+        ([MAX, MAX, MAX, 0], [1, 1, 0, 0]),
+        ([MAX, MAX, MAX, MAX], [1, HIGH, 0, 0]),
+      ];
+      for (a, b) in cases_4 {
+        let (ln, dn) = (significant_limbs(&a), significant_limbs(&b));
+        assert!(div_rem_takes_work(&a, &b, ln, dn));
+        let expected = div_rem(&a, &b);
+        assert_eq!(div_rem_single_arrays(&a, &b, ln, dn), expected);
+        assert_eq!(
+          div_rem_local(&a, &b, ln, dn, div_rem_need(ln, dn, PLAIN), PLAIN),
+          expected
+        );
+      }
+      let draw_count = if cfg!(miri) { 8 } else { 64 };
+      for _ in 0..draw_count {
+        let dn = 2 + (rng.next() as usize % 5);
+        let ln = dn + (rng.next() as usize % (7 - dn));
+        let a = rng.significant::<6>(ln);
+        let b = rng.significant::<6>(dn);
+        if div_rem_takes_work(&a, &b, ln, dn) {
+          assert_eq!(div_rem_single_arrays(&a, &b, ln, dn), div_rem(&a, &b));
+        }
+      }
+
+      // Single-array power fallback: exact fits, wrapping overflow, and wrap-to-zero bases.
+      let mut half_pow2 = [0; 4];
+      half_pow2[2] = 1;
+      let mut high_pow2 = [0; 4];
+      high_pow2[3] = HIGH;
+      for base in [
+        [2, 0, 0, 0],
+        [3, 1, 0, 0],
+        half_pow2,
+        high_pow2,
+        [MAX, MAX, MAX, MAX],
+        rng.significant::<4>(3),
+      ] {
+        let length = significant_limbs(&base);
+        let bits = significant_bits(&base, length);
+        for exp in [2u32, 3, 4, 5, 17] {
+          let expected = overflowing_pow(&base, exp);
+          assert_eq!(
+            overflowing_pow_rows(&base, exp),
+            expected,
+            "base={base:x?}, exp={exp}"
+          );
+          let plain_need = overflowing_pow_need(bits, exp, 4, PLAIN);
+          assert_eq!(
+            overflowing_pow_local(&base, length, exp, plain_need, PLAIN),
+            expected,
+            "plain base={base:x?}, exp={exp}"
+          );
+        }
+      }
+
+      // Plain-threshold Hensel fallback in a single storage array.
+      let mut work = [0; 8];
+      let q = rng.significant::<8>(4);
+      let mut d = [0; 8];
+      d[0] = 6;
+      d[1] = 5;
+      d[2] = 3;
+      let prod = mul(&q, &d);
+      let shift = lowest_one(&d).expect("nonzero");
+      let (nn, dn) = (shifted_limbs(&prod, shift), shifted_limbs(&d, shift));
+      let qn = nn - dn + 1;
+      let dl = smaller(dn, qn);
+      assert_eq!(
+        exact_quotient_in(&prod, &d, shift, qn, dl, &mut work, PLAIN),
+        q
+      );
+      assert_eq!(
+        exact_quotient_local(&prod, &d, shift, qn, dl, dl, PLAIN),
+        q
+      );
     }
 
     /// Checks `checked_read_digits` at each width of `widths::<N>()` against the model, at every
