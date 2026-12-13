@@ -4204,6 +4204,159 @@ mod fixed_hash {
       assert!(res.is_err());
       assert_eq!(boxed_seq_counts, inline_seq_counts);
     }
+
+    #[cfg(any(feature = "eip55", feature = "bs58"))]
+    #[test]
+    fn web3_codec_allocations() {
+      #[cfg(feature = "eip55")]
+      {
+        const VITALIK: &str = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
+        const VITALIK_LOWER: &str = "0xd8da6bf26964af9d7eed9e03e53415d37aa96045";
+        const VITALIK_BAD_MIXED: &str = "0xd8da6BF26964aF9D7eEd9e03E53415D37aA96045";
+        type BoxH160Words = FixedHash<U160, Box<[u64; 3]>>;
+
+        let addr = allocates!(1, 0; BoxH160::from_eip55_str(black_box(VITALIK))).unwrap();
+        let addr_w = allocates!(1, 0; BoxH160Words::from_eip55_str(black_box(VITALIK))).unwrap();
+        assert_eq!(allocates!(0, 0; addr.to_eip55()).as_str(), VITALIK);
+        assert_eq!(allocates!(0, 0; addr_w.to_eip55()).as_str(), VITALIK);
+        assert_eq!(
+          allocates!(1, 0; BoxH160::from_eip55_str_lenient(black_box(VITALIK_LOWER))).unwrap(),
+          addr
+        );
+
+        for bad in [
+          &VITALIK[2..],
+          "0x1234",
+          "0xd8da6bf26964af9d7eed9e03e53415d37aa9604g",
+          VITALIK_LOWER,
+          VITALIK_BAD_MIXED,
+        ] {
+          assert!(allocates!(0, 0; BoxH160::from_eip55_str(black_box(bad))).is_err());
+          assert!(allocates!(0, 0; BoxH160Words::from_eip55_str(black_box(bad))).is_err());
+        }
+        for bad in [
+          &VITALIK[2..],
+          "0x1234",
+          "0xd8da6bf26964af9d7eed9e03e53415d37aa9604g",
+          VITALIK_BAD_MIXED,
+        ] {
+          assert!(allocates!(0, 0; BoxH160::from_eip55_str_lenient(black_box(bad))).is_err());
+        }
+
+        #[cfg(feature = "serde")]
+        {
+          use numo::serde::{eip55, eip55_strict};
+
+          #[derive(Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
+          #[serde(crate = "serde_full", bound = "")]
+          struct Eip55Wrap<T: eip55::Eip55>(#[serde(with = "numo::serde::eip55::required")] T);
+
+          #[derive(Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
+          #[serde(crate = "serde_full", bound = "")]
+          struct StrictWrap<T: eip55_strict::Eip55Strict>(
+            #[serde(with = "numo::serde::eip55_strict::required")] T,
+          );
+
+          let mut wire = [0u8; 64];
+          let wrapped = Eip55Wrap(addr.clone());
+          let len = allocates!(0, 0; postcard::to_slice(&wrapped, &mut wire).unwrap().len());
+          assert_eq!(
+            allocates!(1, 0; postcard::from_bytes::<Eip55Wrap<BoxH160>>(&wire[..len]).unwrap()).0,
+            addr
+          );
+          assert_eq!(
+            allocates!(1, 0; postcard::from_bytes::<StrictWrap<BoxH160>>(&wire[..len]).unwrap()).0,
+            addr
+          );
+
+          let bad_wire = postcard::to_stdvec(VITALIK_BAD_MIXED).unwrap();
+          let lower_wire = postcard::to_stdvec(VITALIK_LOWER).unwrap();
+          assert!(allocates!(0, 0; postcard::from_bytes::<Eip55Wrap<BoxH160>>(&bad_wire)).is_err());
+          assert!(
+            allocates!(0, 0; postcard::from_bytes::<StrictWrap<BoxH160>>(&lower_wire)).is_err()
+          );
+        }
+      }
+
+      #[cfg(feature = "bs58")]
+      {
+        const TOKEN: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+        const U130_OK: &str = "2zup8XQppfmaf5iy4tTFMG5";
+        const U130_OVER: &str = "3BSygqzdMNCizMyKyy8YUNj";
+
+        let pk = allocates!(1, 0; BoxH256::from_base58_str(black_box(TOKEN))).unwrap();
+        let pk_bytes =
+          allocates!(1, 0; FixedBytes::<U256, Box<[u64; 4]>>::from_base58_str(black_box(TOKEN)))
+            .unwrap();
+        assert_eq!(
+          allocates!(1, 0; BoxH130::from_base58_str(black_box(U130_OK)))
+            .unwrap()
+            .to_string(),
+          "0x03aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        );
+        assert_eq!(
+          allocates!(0, 0; BoxH0::from_base58_str(black_box(""))).unwrap(),
+          BoxH0::zero()
+        );
+
+        let mut out = String::with_capacity(400);
+        allocates!(0, 0; write!(&mut out, "{}", pk.fmt_base58()).unwrap());
+        assert_eq!(out, TOKEN);
+        out.clear();
+        allocates!(0, 0; write!(&mut out, "{}", pk_bytes.fmt_base58()).unwrap());
+        assert_eq!(out, TOKEN);
+
+        let bloom = black_box(BoxedBloom::repeat_byte(0x5a));
+        out.clear();
+        allocates!(0, 0; write!(&mut out, "{}", bloom.fmt_base58()).unwrap());
+        assert_eq!(
+          allocates!(1, 0; BoxedBloom::from_base58_str(black_box(&out))).unwrap(),
+          bloom
+        );
+
+        let rep33 = "1".repeat(33);
+        let rep44 = "z".repeat(44);
+        let rep255 = "1".repeat(255);
+        for bad in ["0OIl", "111", rep33.as_str(), rep44.as_str()] {
+          assert!(allocates!(0, 0; BoxH256::from_base58_str(black_box(bad))).is_err());
+          assert!(
+            allocates!(0, 0; FixedBytes::<U256, Box<[u64; 4]>>::from_base58_str(black_box(bad)))
+              .is_err()
+          );
+        }
+        assert!(allocates!(0, 0; BoxH130::from_base58_str(black_box(U130_OVER))).is_err());
+        assert!(allocates!(0, 0; BoxedBloom::from_base58_str(black_box("1110"))).is_err());
+        assert!(allocates!(0, 0; BoxedBloom::from_base58_str(black_box(&rep255))).is_err());
+
+        #[cfg(feature = "serde")]
+        {
+          use numo::serde::base58;
+
+          #[derive(Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
+          #[serde(crate = "serde_full", bound = "")]
+          struct B58Wrap<T: base58::Base58>(#[serde(with = "numo::serde::base58::required")] T);
+
+          let mut wire = [0u8; 64];
+          let wrapped = B58Wrap(pk.clone());
+          let len = allocates!(0, 0; postcard::to_slice(&wrapped, &mut wire).unwrap().len());
+          assert_eq!(
+            allocates!(1, 0; postcard::from_bytes::<B58Wrap<BoxH256>>(&wire[..len]).unwrap()).0,
+            pk
+          );
+
+          let mut json_buf = [0u8; 400];
+          let bloom_wrap = B58Wrap(bloom);
+          allocates!(0, 0; serde_json::to_writer(&mut json_buf[..], &bloom_wrap).unwrap());
+
+          let bad_char = postcard::to_stdvec("Tokenkeg0").unwrap();
+          let bad_len = postcard::to_stdvec("111").unwrap();
+          let bad_ov = postcard::to_stdvec(U130_OVER).unwrap();
+          assert!(allocates!(0, 0; postcard::from_bytes::<B58Wrap<BoxH256>>(&bad_char)).is_err());
+          assert!(allocates!(0, 0; postcard::from_bytes::<B58Wrap<BoxH256>>(&bad_len)).is_err());
+          assert!(allocates!(0, 0; postcard::from_bytes::<B58Wrap<BoxH130>>(&bad_ov)).is_err());
+        }
+      }
+    }
   }
 
   macro_rules! shared_fixed_hash {
@@ -4269,6 +4422,45 @@ mod fixed_hash {
             assert!(allocates!(0, 0; postcard::from_bytes::<SharedH256>(&bad)).is_err());
             let bad_ov = postcard::to_stdvec(HEX_OVERFLOW_130).unwrap();
             assert!(allocates!(0, 0; postcard::from_bytes::<SharedH130>(&bad_ov)).is_err());
+          }
+
+          #[cfg(feature = "eip55")]
+          {
+            use numo::typenum::U160;
+
+            const VITALIK: &str = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
+            const VITALIK_LOWER: &str = "0xd8da6bf26964af9d7eed9e03e53415d37aa96045";
+            const VITALIK_BAD: &str = "0xd8da6BF26964aF9D7eEd9e03E53415D37aA96045";
+            type SharedH160 = FixedHash<U160, $pointer<[u8; 20]>>;
+
+            let addr = allocates!(1, 0; SharedH160::from_eip55_str(black_box(VITALIK))).unwrap();
+            assert_eq!(allocates!(0, 0; addr.to_eip55()).as_str(), VITALIK);
+            assert_eq!(
+              allocates!(1, 0; SharedH160::from_eip55_str_lenient(black_box(VITALIK_LOWER)))
+                .unwrap(),
+              addr
+            );
+            assert!(
+              allocates!(0, 0; SharedH160::from_eip55_str(black_box(VITALIK_LOWER))).is_err()
+            );
+            assert!(allocates!(0, 0; SharedH160::from_eip55_str(black_box(VITALIK_BAD))).is_err());
+            assert!(
+              allocates!(0, 0; SharedH160::from_eip55_str_lenient(black_box(VITALIK_BAD))).is_err()
+            );
+          }
+
+          #[cfg(feature = "bs58")]
+          {
+            const TOKEN: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+            const U130_OVER: &str = "3BSygqzdMNCizMyKyy8YUNj";
+
+            let pk = allocates!(1, 0; SharedH256::from_base58_str(black_box(TOKEN))).unwrap();
+            let mut b58_out = String::with_capacity(64);
+            allocates!(0, 0; write!(&mut b58_out, "{}", pk.fmt_base58()).unwrap());
+            assert_eq!(b58_out, TOKEN);
+            assert!(allocates!(0, 0; SharedH256::from_base58_str(black_box("0OIl"))).is_err());
+            assert!(allocates!(0, 0; SharedH256::from_base58_str(black_box("111"))).is_err());
+            assert!(allocates!(0, 0; SharedH130::from_base58_str(black_box(U130_OVER))).is_err());
           }
         }
       }
