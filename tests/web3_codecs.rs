@@ -671,11 +671,11 @@ mod eip55_serde {
     opt: Option<T>,
   }
 
-  #[derive(Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
+  #[derive(Clone, Copy, Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
   #[serde(crate = "serde_full")]
   struct SingleLenient(#[serde(with = "numo::serde::eip55::required")] H160);
 
-  #[derive(Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
+  #[derive(Clone, Copy, Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
   #[serde(crate = "serde_full")]
   struct SingleStrict(#[serde(with = "numo::serde::eip55_strict::required")] H160);
 
@@ -1026,7 +1026,7 @@ mod base58_serde {
     opt: Option<T>,
   }
 
-  #[derive(Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
+  #[derive(Clone, Copy, Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
   #[serde(crate = "serde_full", bound = "")]
   struct SingleBase58<T: base58::Base58>(#[serde(with = "numo::serde::base58::required")] T);
 

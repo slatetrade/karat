@@ -65,7 +65,7 @@ jobs:
     - name: Apply clippy lints
       run: |
         cargo hack clippy --each-feature
-        cargo clippy --tests --features serde,eip55,bs58
+        cargo clippy --lib --test web3_codecs --features serde,eip55,bs58
 
   # Run tests on some extra platforms
   cross:
