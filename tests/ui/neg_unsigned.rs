@@ -1,4 +1,4 @@
-use numo::{Decimal, typenum::U2};
+use karat::{Decimal, typenum::U2};
 
 fn main() {
   let value = Decimal::<U2, U2, u16>::ONE;

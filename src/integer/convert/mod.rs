@@ -12,7 +12,7 @@
 //! Each conversion goes through the casts, and the errors are the values of
 //! `core::num::TryFromIntError` that the native conversions return: the type has no public
 //! constructor and its conversions are not `const`, so cold functions make them at run time from
-//! the native conversions themselves. Between numo integers, the casts are the conversions: `From`
+//! the native conversions themselves. Between karat integers, the casts are the conversions: `From`
 //! and `TryFrom` between them would overlap the implementations of the standard library from a type
 //! to itself and from every `From`.
 

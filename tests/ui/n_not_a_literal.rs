@@ -1,4 +1,4 @@
-use numo::{n, u256};
+use karat::{n, u256};
 
 // The macro reads one literal token with an optional `-` before it: not a `+`, not an identifier,
 // and not two tokens.

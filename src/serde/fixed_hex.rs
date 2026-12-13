@@ -28,15 +28,15 @@
 //!
 //! ```
 //! # use serde_full as serde;
-//! use numo::{Int, Uint, typenum::U12};
+//! use karat::{Int, Uint, typenum::U12};
 //! use serde::{Deserialize, Serialize};
 //!
 //! #[derive(Serialize, Deserialize, Debug, PartialEq)]
 //! # #[serde(crate = "serde")]
 //! struct Sample {
-//!   #[serde(with = "numo::serde::fixed_hex::required")]
+//!   #[serde(with = "karat::serde::fixed_hex::required")]
 //!   level: Int<U12>,
-//!   #[serde(with = "numo::serde::fixed_hex::required")]
+//!   #[serde(with = "karat::serde::fixed_hex::required")]
 //!   mask: Uint<U12>,
 //! }
 //!
@@ -60,12 +60,12 @@ use super::FixedHexCore;
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 #[diagnostic::on_unimplemented(
-  message = "`numo::serde::fixed_hex` takes an integer of numo or a native integer",
-  note = "an `Option` field takes `numo::serde::fixed_hex::optional`"
+  message = "`karat::serde::fixed_hex` takes an integer of karat or a native integer",
+  note = "an `Option` field takes `karat::serde::fixed_hex::optional`"
 )]
 pub trait FixedHex: FixedHexCore {}
 
-/// The leaf for a field of an integer, `#[serde(with = "numo::serde::fixed_hex::required")]`.
+/// The leaf for a field of an integer, `#[serde(with = "karat::serde::fixed_hex::required")]`.
 pub mod required {
   use serde_core::{Deserializer, Serializer};
 
@@ -97,7 +97,7 @@ pub mod required {
 }
 
 /// The leaf for an `Option` field of an integer,
-/// `#[serde(default, with = "numo::serde::fixed_hex::optional")]`, where `default` reads a missing
+/// `#[serde(default, with = "karat::serde::fixed_hex::optional")]`, where `default` reads a missing
 /// field as `None`.
 pub mod optional {
   use serde_core::{Deserializer, Serializer};

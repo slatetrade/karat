@@ -1,4 +1,4 @@
-use numo::{Int, NonZeroI256, NonZeroU7, i7, n, typenum::U8, u0, u7, u256};
+use karat::{Int, NonZeroI256, NonZeroU7, i7, n, typenum::U8, u0, u7, u256};
 
 // A literal that its type does not hold fails to compile with one of the four messages, here with
 // `as Type` so that a check evaluates each constant; the first one compiles.

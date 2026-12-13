@@ -585,7 +585,7 @@ macro_rules! byte_methods {
 /// code calls the methods with the trait in scope.
 ///
 /// ```
-/// use numo::{Int, IntegerBytes, Uint, i7, typenum::U200};
+/// use karat::{Int, IntegerBytes, Uint, i7, typenum::U200};
 ///
 /// // The bytes of a value, most significant first, as hexadecimal digits.
 /// fn hex<T: IntegerBytes>(value: &T) -> String {
@@ -594,12 +594,12 @@ macro_rules! byte_methods {
 ///   buf[..len].iter().map(|byte| format!("{byte:02x}")).collect()
 /// }
 ///
-/// assert_eq!(hex(&Uint::<numo::typenum::U12>::MAX), "0fff");
+/// assert_eq!(hex(&Uint::<karat::typenum::U12>::MAX), "0fff");
 /// assert_eq!(hex(&i7::new(-1)), "ff");
 /// assert_eq!(hex(&Uint::<U200>::MAX), "ff".repeat(25));
 /// // A slice of any length, whose value decides: 0xfff is 4095, which 12 signed bits do not hold.
-/// type U12 = Uint<numo::typenum::U12>;
-/// type I12 = Int<numo::typenum::U12>;
+/// type U12 = Uint<karat::typenum::U12>;
+/// type I12 = Int<karat::typenum::U12>;
 /// assert_eq!(<U12 as IntegerBytes>::checked_from_le_slice(&[0xff, 0x0f, 0]), Some(U12::MAX));
 /// assert_eq!(<I12 as IntegerBytes>::checked_from_le_slice(&[0xff, 0x0f]), None);
 /// assert_eq!(<I12 as IntegerBytes>::wrapping_from_le_slice(&[0x80]), I12::new(-128));
@@ -756,7 +756,7 @@ pub trait IntegerBytes: Sealed + Sized {
 /// stop at 8192 bits.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   ByteArray, Int, Uint,
 ///   typenum::{U12, U24},
 /// };
@@ -812,7 +812,7 @@ pub trait ByteArray: IntegerBytes {
 /// The methods are the inherent items of the same names, which never fail.
 ///
 /// ```
-/// use numo::{FromByteArray, Int, Uint, typenum::U24};
+/// use karat::{FromByteArray, Int, Uint, typenum::U24};
 ///
 /// // A value from the bytes of the network order, most significant first.
 /// fn from_network<T: FromByteArray>(bytes: T::Bytes) -> T {
@@ -850,7 +850,7 @@ pub trait FromByteArray: ByteArray {
 /// storage is, to return the value itself where the order is that of the target.
 ///
 /// ```
-/// use numo::{BitWidth, IntegerByteOrder, Uint, WholeBytes, typenum::U24};
+/// use karat::{BitWidth, IntegerByteOrder, Uint, WholeBytes, typenum::U24};
 ///
 /// fn reversed<B: BitWidth + WholeBytes>(value: &Uint<B>) -> Uint<B> {
 ///   value.swap_bytes()
@@ -1056,7 +1056,7 @@ macro_rules! byte_traits {
       /// complement, whose top bit is the sign. The length is never above `BYTES`.
       ///
       /// ```
-      /// use numo::{Int, Uint, i7, typenum::U16};
+      /// use karat::{Int, Uint, i7, typenum::U16};
       ///
       /// assert_eq!(Uint::<U16>::new(0x80).to_le_bytes_trimmed_vec(), [0x80]);
       /// assert_eq!(Int::<U16>::new(128).to_le_bytes_trimmed_vec(), [0x80, 0x00]);

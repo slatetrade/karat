@@ -24,15 +24,15 @@
 //!
 //! ```
 //! # use serde_full as serde;
-//! use numo::u256;
+//! use karat::u256;
 //! use serde::{Deserialize, Serialize};
 //!
 //! #[derive(Serialize, Deserialize, Debug, PartialEq)]
 //! # #[serde(crate = "serde")]
 //! struct Block {
-//!   #[serde(with = "numo::serde::quantity::required")]
+//!   #[serde(with = "karat::serde::quantity::required")]
 //!   number: u64,
-//!   #[serde(with = "numo::serde::quantity::required")]
+//!   #[serde(with = "karat::serde::quantity::required")]
 //!   difficulty: u256,
 //! }
 //!
@@ -57,14 +57,14 @@ use super::QuantityCore;
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 #[diagnostic::on_unimplemented(
-  message = "`numo::serde::quantity` takes an unsigned integer",
+  message = "`karat::serde::quantity` takes an unsigned integer",
   note = "a QUANTITY has no sign: it takes `Uint`, `NonZeroUint`, `u8` to `u128` and their `NonZero`",
-  note = "an `Option` field takes `numo::serde::quantity::optional`"
+  note = "an `Option` field takes `karat::serde::quantity::optional`"
 )]
 pub trait Quantity: QuantityCore {}
 
 /// The leaf for a field of an unsigned integer,
-/// `#[serde(with = "numo::serde::quantity::required")]`.
+/// `#[serde(with = "karat::serde::quantity::required")]`.
 pub mod required {
   use serde_core::{Deserializer, Serializer};
 
@@ -94,7 +94,7 @@ pub mod required {
 }
 
 /// The leaf for an `Option` field of an unsigned integer,
-/// `#[serde(default, with = "numo::serde::quantity::optional")]`, where `default` reads a missing
+/// `#[serde(default, with = "karat::serde::quantity::optional")]`, where `default` reads a missing
 /// field as `None`.
 pub mod optional {
   use serde_core::{Deserializer, Serializer};
