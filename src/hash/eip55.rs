@@ -13,9 +13,7 @@ use sha3::{Digest as _, Keccak256};
 use typenum::U160;
 
 use crate::{
-  BytesRepr, FitsBytes, FixedBytes, FixedHash,
-  bytes::repr::{BytesCore, decode_hex_nibble},
-  layout::Token,
+  BytesRepr, FitsBytes, FixedBytes, FixedHash, bytes::repr::decode_hex_nibble, layout::Token,
 };
 
 /// Lowercase ASCII hexadecimal digits.

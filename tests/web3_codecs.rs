@@ -189,8 +189,8 @@ mod eip55_codec {
 
     // `Deref<Target = str>`, `AsRef<str>`, `AsRef<[u8]>`, `Borrow<str>`, `Display`, `Debug`.
     assert_eq!(&*ea, "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed");
-    assert_eq!(ea.as_ref() as &str, ea.as_str());
-    assert_eq!(ea.as_ref() as &[u8], ea.as_bytes());
+    assert_eq!(AsRef::<str>::as_ref(&ea), ea.as_str());
+    assert_eq!(AsRef::<[u8]>::as_ref(&ea), ea.as_bytes());
     let borrowed: &str = ea.borrow();
     assert_eq!(borrowed, ea.as_str());
     assert_eq!(format!("{ea}"), ea.as_str());

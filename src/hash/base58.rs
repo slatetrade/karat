@@ -9,8 +9,7 @@
 use core::fmt;
 
 use crate::{
-  BytesRepr, FitsBytes, FixedBytes, FixedHash, TryFromSliceError, bytes::repr::BytesCore, format,
-  layout::Token,
+  BytesRepr, FitsBytes, FixedBytes, FixedHash, TryFromSliceError, format, layout::Token,
 };
 
 /// Maximum byte width handled directly in the inline fast path (`520` bits / `65` bytes).
@@ -127,8 +126,12 @@ fn encode_slice_with<T, E>(
   on_str: impl FnOnce(&str) -> Result<T, E>,
   on_err: impl FnOnce() -> E,
 ) -> Result<T, E> {
-  let len = bs58::encode(slice).onto(&mut *out).map_err(|_| on_err())?;
-  let text = core::str::from_utf8(&out[..len]).map_err(|_| on_err())?;
+  let Ok(len) = bs58::encode(slice).onto(&mut *out) else {
+    return Err(on_err());
+  };
+  let Ok(text) = core::str::from_utf8(&out[..len]) else {
+    return Err(on_err());
+  };
   on_str(text)
 }
 
@@ -527,7 +530,6 @@ mod serde_impl {
   use super::{STACK_FAST_BASE58, STACK_FAST_BYTES};
   use crate::{
     BytesRepr, FitsBytes, FixedBytes, FixedHash,
-    bytes::repr::BytesCore,
     layout::Token,
     serde::{Base58Core, base58::Base58, read_str, read_str_option},
   };
