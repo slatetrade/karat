@@ -57,7 +57,7 @@ mod sealed {
 /// Code generic over a width `B: BitWidth` states the bound on the integer that it extracts:
 ///
 /// ```
-/// use numo::{BitWidth, FieldOf, IntegerBits, Uint, u7};
+/// use karat::{BitWidth, FieldOf, IntegerBits, Uint, u7};
 ///
 /// fn unpack_from_u32<B>(word: u32, start_bit: u32) -> Uint<B>
 /// where
@@ -67,7 +67,7 @@ mod sealed {
 ///   Uint::<B>::extract_u32(word, start_bit)
 /// }
 ///
-/// assert_eq!(unpack_from_u32::<numo::typenum::U7>(0b101_0110_0000, 4), u7::new(0b101_0110));
+/// assert_eq!(unpack_from_u32::<karat::typenum::U7>(0b101_0110_0000, 4), u7::new(0b101_0110));
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.

@@ -101,7 +101,7 @@ mod traits;
 /// [`Decimal`](crate::Decimal):
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal, Uint,
 ///   typenum::{U7, U18, U24, U59, U200},
 ///   u7, u256,
@@ -204,7 +204,7 @@ mod traits;
 /// ```
 /// # #[cfg(any(feature = "std", feature = "alloc"))]
 /// # {
-/// use numo::{ArrayInteger, FixedInteger, Uint, typenum::U4096};
+/// use karat::{ArrayInteger, FixedInteger, Uint, typenum::U4096};
 ///
 /// type U4096x64 = Uint<U4096, Box<[u64; 64]>>;
 ///
@@ -251,7 +251,7 @@ mod traits;
 /// # {
 /// use std::rc::Rc;
 ///
-/// use numo::{ArrayInteger, IntegerBits, Uint, typenum::U256};
+/// use karat::{ArrayInteger, IntegerBits, Uint, typenum::U256};
 ///
 /// type Shared = Uint<U256, Rc<[u64; 4]>>;
 ///
@@ -345,7 +345,7 @@ mod traits;
 /// value, such as `A.bitand(B)`, calls them also where `core::ops::BitAnd` is in scope.
 ///
 /// ```
-/// use numo::{Uint, i7, typenum::U200, u7};
+/// use karat::{Uint, i7, typenum::U200, u7};
 ///
 /// assert_eq!(u7::MAX.checked_add(&u7::ONE), None);
 /// assert_eq!(u7::MAX.wrapping_add(&u7::ONE), u7::ZERO);
@@ -437,7 +437,7 @@ mod traits;
 /// Montgomery forms.
 ///
 /// ```
-/// use numo::{Uint, typenum::U200, u7};
+/// use karat::{Uint, typenum::U200, u7};
 ///
 /// let m = u7::new(101);
 /// assert_eq!(u7::new(3).pow_mod(&u7::new(100), &m), u7::ONE);
@@ -518,7 +518,7 @@ mod traits;
 /// ```
 /// use core::num::IntErrorKind;
 ///
-/// use numo::{
+/// use karat::{
 ///   Uint,
 ///   typenum::{U12, U200},
 ///   u7,
@@ -609,7 +609,7 @@ mod traits;
 /// generic code the methods.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Uint,
 ///   typenum::{U12, U24},
 /// };
@@ -697,7 +697,7 @@ mod traits;
 /// `Uint::from_str_radix(..)` is; the other methods are one item for every storage.
 ///
 /// ```
-/// use numo::{Uint, typenum::U100, u7};
+/// use karat::{Uint, typenum::U100, u7};
 ///
 /// assert_eq!(u7::checked_from_radix_be(&[1, 2, 7], 10), Some(u7::new(127)));
 /// assert_eq!(u7::checked_from_radix_le(&[7, 2, 1], 10), Some(u7::new(127)));
@@ -768,7 +768,7 @@ mod traits;
 /// the target and `NegOverflow` below it. No signed integer converts into a `Uint` by `From`, and a
 /// literal without a suffix is an `i32`: `u256::from(5)` fails to compile, while `u256::from(5u64)`
 /// compiles. `From<bool>` converts `false` and `true` to zero and one, from one bit, and `TryFrom`
-/// into `bool` converts zero and one back. Between numo integers, the casts are the conversions:
+/// into `bool` converts zero and one back. Between karat integers, the casts are the conversions:
 /// `From` and `TryFrom` there would overlap the standard implementations from a type to itself.
 ///
 /// The values compare with the native integers, both ways: `PartialEq` and `PartialOrd` with each
@@ -779,12 +779,12 @@ mod traits;
 /// from that integer, as in `n == m.into()`, `n == x.try_into().unwrap()`,
 /// `n == s.parse().unwrap()`, `n == v.iter().sum()`, `n == Default::default()` or a generic call in
 /// that place: such a comparison names the type, as in `n == u64::from(m)` or
-/// `n == s.parse::<u64>().unwrap()`, and so does one with a numo integer. Integers of two numo
+/// `n == s.parse::<u64>().unwrap()`, and so does one with a karat integer. Integers of two karat
 /// types do not compare: a cast converts one to the type of the other, as in
 /// `a.widen::<T>() == b`.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   CheckedCastFrom, NonZeroUint, Uint, i7,
 ///   typenum::{U16, U200},
 ///   u7, u256,
@@ -847,7 +847,7 @@ mod traits;
 /// generic code.
 ///
 /// ```
-/// use numo::{FromFloatError, RoundingMode, Uint, typenum::U53, u7};
+/// use karat::{FromFloatError, RoundingMode, Uint, typenum::U53, u7};
 ///
 /// assert_eq!(u7::MAX.to_f64(), 127.0);
 /// assert_eq!(f64::from(Uint::<U53>::MAX), 9_007_199_254_740_991.0);
@@ -870,10 +870,10 @@ mod traits;
 /// same in every build. The operators `+`, `-` and `*`, [`pow`](Self::pow),
 /// [`next_multiple_of`](Self::next_multiple_of) and [`next_power_of_two`](Self::next_power_of_two)
 /// forward the overflow to a native operation: the last two to an addition, which is how the native
-/// methods overflow, and `pow` to an exponentiation. With one profile for the build, numo's
+/// methods overflow, and `pow` to an exponentiation. With one profile for the build, karat's
 /// `overflow-checks` and yours agree and they behave as the native integers do. With a per-package
 /// override, which setting applies depends on where the code is generated: an unoptimized build
-/// follows numo's setting; an optimized build panics only when both numo's and your crate's checks
+/// follows karat's setting; an optimized build panics only when both karat's and your crate's checks
 /// are on. `pow` follows your crate's setting in an unoptimized build too, as the native `pow`
 /// does, since that is the operation it repeats, and in a constant an overflowing `pow` fails to
 /// compile in every build. At zero bits, which hold no one, `pow(0)` and the next power of two of
@@ -893,7 +893,7 @@ mod traits;
 /// of zero or to a base below 2, and a root of degree zero panic in every build, as for the native
 /// integers. A bit index of `Bits` or more panics in [`set_bit`](Self::set_bit), in every build.
 /// [`div_exact`](Self::div_exact) panics on a zero divisor with the message of the remainder: the
-/// native `div_exact` is unstable, and numo follows what it does, which computes the remainder
+/// native `div_exact` is unstable, and karat follows what it does, which computes the remainder
 /// first, rather than its documentation. Every panic reports the caller, where the native methods
 /// sometimes report a line in `core`, except that of `pow`, which reports the line in `core` that
 /// the native `pow` reports.
@@ -904,7 +904,7 @@ mod traits;
 /// and its value, never on its storage. Up to 128 bits it is a number, written through the method
 /// of the smallest native integer of its sign that holds `Bits` bits, so that every format writes
 /// it as that native integer of the same value; above 128 bits it is its decimal text, the text of
-/// `Display`, written through `collect_str`, which numo streams with no buffer and no allocation:
+/// `Display`, written through `collect_str`, which karat streams with no buffer and no allocation:
 ///
 /// | `Bits` | `Uint` | `Int` |
 /// |---|---|---|
@@ -924,8 +924,8 @@ mod traits;
 /// native integer of the class, so `u7` rejects 128. Every other input, a float included, gets the
 /// fixed message `expected an integer`; a number outside the range gets the text of std's
 /// [`TryFromIntError`](core::num::TryFromIntError), and a string that does not parse the text of
-/// std's [`ParseIntError`](core::num::ParseIntError). No error that numo builds names the input; an
-/// error that a format builds without numo's description of the expected input passes through as
+/// std's [`ParseIntError`](core::num::ParseIntError). No error that karat builds names the input; an
+/// error that a format builds without karat's description of the expected input passes through as
 /// the format wrote it.
 ///
 /// The defaults have these limits:
@@ -937,7 +937,7 @@ mod traits;
 ///   number outside the 128-bit range that a 64-bit float prints with the same digits, such as 1
 ///   followed by 39 zeros. Quote such a value, or use [`decimal`]. With the feature, serde_json
 ///   hands such a number over as a map of one entry, whose key is a token private to serde_json;
-///   numo reads a map of that one entry as the integer that its value writes, in every format and
+///   karat reads a map of that one entry as the integer that its value writes, in every format and
 ///   every build, and rejects it if serde_json changes the token.
 /// - A format that infers the type of a value from its text, as csv does, gives a value outside the
 ///   128-bit range as a float, so a type above 128 bits does not read such a value back from it.
@@ -950,7 +950,7 @@ mod traits;
 ///   does, since serde's buffer holds no 128-bit integer. [`decimal`] writes a string, which reads
 ///   there.
 /// - serde_test's bare deserializer panics when it is asked whether it is human-readable, so a test
-///   wraps a value of 0 to 64 or of more than 128 bits with `readable()` or `compact()`. And a numo
+///   wraps a value of 0 to 64 or of more than 128 bits with `readable()` or `compact()`. And a karat
 ///   integer takes a decimal string, so in an untagged enum of an integer and a string, the JSON
 ///   string `"5"` selects the integer, where a native integer leaves it to the string.
 ///
@@ -964,7 +964,7 @@ mod traits;
 /// ```
 /// # #[cfg(feature = "serde")]
 /// # {
-/// use numo::{Int, i7, typenum::U100, u256};
+/// use karat::{Int, i7, typenum::U100, u256};
 ///
 /// // A number up to 128 bits, written as the native integer of the class, and a string above.
 /// assert_eq!(serde_json::to_string(&i7::new(-5)).unwrap(), "-5");
@@ -1024,7 +1024,7 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// they hold a value of `Bits` bits. Values compare, hash and format by their numeric value.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Int, i7, i256,
 ///   typenum::{U7, U24, U100},
 /// };
@@ -1125,7 +1125,7 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// bitwise `const fn`s are those of [`Uint`].
 ///
 /// ```
-/// use numo::{i7, u7};
+/// use karat::{i7, u7};
 ///
 /// assert_eq!(i7::MIN.checked_neg(), None);
 /// assert_eq!(i7::MIN.wrapping_abs(), i7::MIN);
@@ -1190,7 +1190,7 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// private key: `crypto-bigint` has constant-time modular arithmetic.
 ///
 /// ```
-/// use numo::i7;
+/// use karat::i7;
 ///
 /// assert_eq!(i7::new(-3).reduce_mod(&i7::new(5)), i7::new(2));
 /// assert_eq!(i7::new(-3).reduce_mod(&i7::new(-5)), i7::new(2));
@@ -1228,7 +1228,7 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// ```
 /// use core::num::IntErrorKind;
 ///
-/// use numo::{Int, i7, typenum::U7, u7};
+/// use karat::{Int, i7, typenum::U7, u7};
 ///
 /// assert_eq!(i7::from_str_radix("-40", 16), Ok(i7::MIN));
 /// assert_eq!("-0".parse::<i7>(), Ok(i7::ZERO));
@@ -1271,7 +1271,7 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// `[0x80, 0x00]`, least significant first, for 128.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Int, i7,
 ///   typenum::{U12, U24},
 /// };
@@ -1318,7 +1318,7 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// `Int::<U7>::new(-1) < 0u8`.
 ///
 /// ```
-/// use numo::{Int, i7, i256, typenum::U12, u7};
+/// use karat::{Int, i7, i256, typenum::U12, u7};
 ///
 /// let x = i7::new(-5);
 /// assert_eq!(x.checked_cast::<u8>(), None);
@@ -1347,7 +1347,7 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// `-0.0` to zero and reports `-0.5` as inexact from one bit, where it is in the range.
 ///
 /// ```
-/// use numo::{FromFloatError, Int, RoundingMode, i7, typenum::U54};
+/// use karat::{FromFloatError, Int, RoundingMode, i7, typenum::U54};
 ///
 /// assert_eq!(i7::MIN.to_f32(), -64.0);
 /// assert_eq!(f64::from(Int::<U54>::MIN), -9_007_199_254_740_992.0);
@@ -1364,13 +1364,13 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// The `checked_*`, `wrapping_*`, `overflowing_*`, `saturating_*` and `strict_*` methods behave the
 /// same in every build. The operators `+`, `-` and `*`, the negation `-`, [`pow`](Self::pow) and
 /// [`next_multiple_of`](Self::next_multiple_of) forward the overflow to a native operation, as for
-/// [`Uint`]. With one profile for the build, numo's `overflow-checks` and yours agree and they
+/// [`Uint`]. With one profile for the build, karat's `overflow-checks` and yours agree and they
 /// behave as the native integers do. With a per-package override, which setting applies depends on
-/// where the code is generated: an unoptimized build follows numo's setting; an optimized build
-/// panics only when both numo's and your crate's checks are on; `pow` follows your crate's setting,
+/// where the code is generated: an unoptimized build follows karat's setting; an optimized build
+/// panics only when both karat's and your crate's checks are on; `pow` follows your crate's setting,
 /// and fails to compile in a constant, as for [`Uint`]. [`abs`](Self::abs) handles `MIN` in the
 /// same way, as the native `abs` does; in a constant, where `abs` is the only method other than
-/// `pow` that forwards an overflow, numo's setting applies and the error names the native value
+/// `pow` that forwards an overflow, karat's setting applies and the error names the native value
 /// (`i8::MIN`). One bit holds -1 and 0 and no one, so `MIN.pow(0)`, which is one, overflows to -1:
 /// it panics with overflow checks and returns -1 without them, `saturating_pow(0)` returns `MAX`,
 /// which is zero, and `checked_pow(0)` returns `None`, while `MIN.pow(3)` is -1; zero bits overflow
@@ -1459,7 +1459,7 @@ pub struct Int<Bits, Repr = <Bits as BitWidth>::Signed> {
 /// ```
 /// use core::num::NonZero;
 ///
-/// use numo::{
+/// use karat::{
 ///   NonZeroUint, Uint,
 ///   typenum::{U7, U200},
 ///   u7,
@@ -1519,7 +1519,7 @@ pub struct Int<Bits, Repr = <Bits as BitWidth>::Signed> {
 /// storage, as in `NonZeroUint::<U7>::new(..)`.
 ///
 /// ```
-/// use numo::{NonZeroInt, NonZeroUint, i7, typenum::U7, u7};
+/// use karat::{NonZeroInt, NonZeroUint, i7, typenum::U7, u7};
 ///
 /// let ten = NonZeroUint::<U7>::new(u7::new(10)).unwrap();
 /// let twenty = ten.checked_add(&u7::new(10)).unwrap();
@@ -1554,20 +1554,20 @@ pub struct Int<Bits, Repr = <Bits as BitWidth>::Signed> {
 /// [`strict_cast`](Self::strict_cast), the `unsafe` [`unchecked_cast`](Self::unchecked_cast),
 /// [`widen`](Self::widen), [`truncate`](Self::truncate),
 /// [`checked_truncate`](Self::checked_truncate) and
-/// [`saturating_truncate`](Self::saturating_truncate). A non-zero integer, numo's or a native
+/// [`saturating_truncate`](Self::saturating_truncate). A non-zero integer, karat's or a native
 /// `NonZero`, is also the target of the casts that check, which treat zero apart: `checked_cast`
 /// returns `None`, `strict_cast` panics with the text of the error of the kind `Zero`, and
 /// `unchecked_cast`, whose caller guarantees a value that is not zero, checks it in every build and
 /// panics. It is the target of `widen` from a non-zero integer of the same sign that is at most as
 /// wide, as the native `From` converts between the `NonZero` integers, and not of the wrapping,
-/// saturating and truncating casts, whose value may be zero. Between numo's non-zero integers, the
+/// saturating and truncating casts, whose value may be zero. Between karat's non-zero integers, the
 /// casts are the conversions, as between the integers, and `widen` converts one losslessly into a
 /// native `NonZero`, as in `x.widen::<NonZero<u64>>()`.
 ///
 /// ```
 /// use core::num::NonZero;
 ///
-/// use numo::{
+/// use karat::{
 ///   NonZeroUint,
 ///   typenum::{U7, U16},
 ///   u7,
@@ -1657,7 +1657,7 @@ pub struct NonZeroUint<Bits, Repr = <Bits as BitWidth>::NonZeroUnsigned> {
 /// give generic code the methods and the limits.
 ///
 /// ```
-/// use numo::{NonZeroInt, i7, typenum::U7, u7};
+/// use karat::{NonZeroInt, i7, typenum::U7, u7};
 ///
 /// let min = NonZeroInt::<U7>::MIN;
 /// assert!(min.is_negative());
@@ -1669,7 +1669,7 @@ pub struct NonZeroUint<Bits, Repr = <Bits as BitWidth>::NonZeroUnsigned> {
 /// assert_eq!(min.saturating_mul(&three), min);
 ///
 /// // One bit holds only -1.
-/// type I1 = NonZeroInt<numo::typenum::U1>;
+/// type I1 = NonZeroInt<karat::typenum::U1>;
 /// assert_eq!(I1::MIN, I1::MAX);
 /// assert_eq!(I1::MIN.checked_mul(&I1::MIN), None);
 /// assert_eq!(I1::MIN.saturating_neg(), I1::MIN);
@@ -1688,7 +1688,7 @@ pub struct NonZeroUint<Bits, Repr = <Bits as BitWidth>::NonZeroUnsigned> {
 /// ```
 /// use core::num::NonZero;
 ///
-/// use numo::{
+/// use karat::{
 ///   NonZeroInt, NonZeroUint, i7,
 ///   typenum::{U7, U16},
 /// };
@@ -2545,7 +2545,7 @@ array_integers! {
   u64, 64, b64, b64;
   Uint: {
     /// ```
-    /// use numo::{Uint, typenum::U65};
+    /// use karat::{Uint, typenum::U65};
     ///
     /// type U65x2 = Uint<U65, [u64; 2]>;
     ///
@@ -2560,7 +2560,7 @@ array_integers! {
   }
   Int: {
     /// ```
-    /// use numo::{Int, typenum::U7};
+    /// use karat::{Int, typenum::U7};
     ///
     /// type I7 = Int<U7, [u64; 1]>;
     ///
@@ -2578,7 +2578,7 @@ array_integers! {
   u8, 8, b8, b8;
   Uint: {
     /// ```
-    /// use numo::{Uint, typenum::U12};
+    /// use karat::{Uint, typenum::U12};
     ///
     /// type U12x2 = Uint<U12, [u8; 2]>;
     ///
@@ -2590,7 +2590,7 @@ array_integers! {
   }
   Int: {
     /// ```
-    /// use numo::{Int, typenum::U12};
+    /// use karat::{Int, typenum::U12};
     ///
     /// type I12x2 = Int<U12, [u8; 2]>;
     ///
@@ -2608,7 +2608,7 @@ array_integers! {
   u16, 16, b16, b16;
   Uint: {
     /// ```
-    /// use numo::{Uint, typenum::U20};
+    /// use karat::{Uint, typenum::U20};
     ///
     /// type U20x2 = Uint<U20, [u16; 2]>;
     ///
@@ -2620,7 +2620,7 @@ array_integers! {
   }
   Int: {
     /// ```
-    /// use numo::{Int, typenum::U20};
+    /// use karat::{Int, typenum::U20};
     ///
     /// type I20x2 = Int<U20, [u16; 2]>;
     ///
@@ -2637,7 +2637,7 @@ array_integers! {
   u32, 32, b32, b32;
   Uint: {
     /// ```
-    /// use numo::{Uint, typenum::U33};
+    /// use karat::{Uint, typenum::U33};
     ///
     /// type U33x2 = Uint<U33, [u32; 2]>;
     ///
@@ -2649,7 +2649,7 @@ array_integers! {
   }
   Int: {
     /// ```
-    /// use numo::{Int, typenum::U40};
+    /// use karat::{Int, typenum::U40};
     ///
     /// type I40x2 = Int<U40, [u32; 2]>;
     ///
@@ -2666,7 +2666,7 @@ array_integers! {
   u128, 128, b128, b128;
   Uint: {
     /// ```
-    /// use numo::{Uint, typenum::U129};
+    /// use karat::{Uint, typenum::U129};
     ///
     /// type U129x2 = Uint<U129, [u128; 2]>;
     ///
@@ -2681,7 +2681,7 @@ array_integers! {
   }
   Int: {
     /// ```
-    /// use numo::{Int, typenum::U7};
+    /// use karat::{Int, typenum::U7};
     ///
     /// type I7 = Int<U7, [u128; 1]>;
     ///
