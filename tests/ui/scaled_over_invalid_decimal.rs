@@ -1,4 +1,4 @@
-use numo::{
+use karat::{
   Decimal, Scaled,
   typenum::{U8, U10},
 };
@@ -7,5 +7,5 @@ use numo::{
 // constants: 18 digits do not fit an `i32`.
 fn main() {
   let _ = Scaled::<Decimal<U10, U8, i32>>::parse("1");
-  let _ = <Scaled<Decimal<U10, U8, i32>> as numo::ConstFixedDecimal>::ZERO;
+  let _ = <Scaled<Decimal<U10, U8, i32>> as karat::ConstFixedDecimal>::ZERO;
 }

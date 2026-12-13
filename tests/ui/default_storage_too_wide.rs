@@ -1,4 +1,4 @@
-use numo::{Uint, typenum::U100000};
+use karat::{Uint, typenum::U100000};
 
 // 100000 bits have no default storage.
 fn too_wide(_: Uint<U100000>) {}
