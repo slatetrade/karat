@@ -9,7 +9,7 @@
 //! never negative.
 //!
 //! ```
-//! use numo::{
+//! use karat::{
 //!   Decimal,
 //!   typenum::{U8, U10, U12},
 //! };
@@ -26,7 +26,7 @@
 //!
 //! // Sums are checked against the decimal range, not only the storage range.
 //! assert_eq!(Price::MAX.checked_add(&price), None);
-//! # Ok::<(), numo::ParseError>(())
+//! # Ok::<(), karat::ParseError>(())
 //! ```
 //!
 //! Every operation is exact: it returns the exact result or reports failure, and nothing rounds,
@@ -81,7 +81,7 @@
 //! bound `Scaled<D>: FixedDecimal`.
 //!
 //! ```
-//! use numo::{
+//! use karat::{
 //!   Decimal, FixedDecimal, Scaled,
 //!   typenum::{U8, U10},
 //! };
@@ -96,7 +96,7 @@
 //! assert_eq!(price, "64250.5".parse()?);
 //! let tick: Price = "0.10".parse()?;
 //! assert_eq!(price.checked_add(&tick).unwrap().to_string(), "64250.60000");
-//! # Ok::<(), numo::ParseError>(())
+//! # Ok::<(), karat::ParseError>(())
 //! ```
 //!
 //! # Wide storage
@@ -120,7 +120,7 @@
 //! with an exponent gives the same value:
 //!
 //! ```
-//! use numo::{
+//! use karat::{
 //!   Decimal,
 //!   typenum::{U18, U60},
 //!   u320,
@@ -135,7 +135,7 @@
 //! let amount = TokenAmount::from_repr(u320::from_limbs([l0, l1, l2, l3, 0])).unwrap();
 //! assert_eq!(amount.to_string(), "18.446744073709551621");
 //! assert_eq!("18446744073709551621e-18".parse::<TokenAmount>()?, amount);
-//! # Ok::<(), numo::ParseError>(())
+//! # Ok::<(), karat::ParseError>(())
 //! ```
 //!
 //! With the `std` or the `alloc` feature, the storage of a decimal can also be a wide integer of
@@ -239,8 +239,8 @@
 //! wide and `truncate`, with its checked and saturating forms, into one that is at most as wide,
 //! the widths compared at compile time, and the checked, saturating and strict casts between
 //! `Uint` and `Int` of the same width (see [Conversions](Uint#conversions)). With the native
-//! integers, `From` converts into a numo integer whose width holds every value of the native
-//! integer, and `TryFrom` converts a `usize` or an `isize` into any width and a numo integer into
+//! integers, `From` converts into a karat integer whose width holds every value of the native
+//! integer, and `TryFrom` converts a `usize` or an `isize` into any width and a karat integer into
 //! each native integer, with the error of the native conversions, [`core::num::TryFromIntError`];
 //! `bool` converts both ways. `PartialEq` and `PartialOrd` compare the integers with each native
 //! integer, both ways, as integers, whatever the widths and the signs; a comparison of a native
@@ -276,7 +276,7 @@
 //! `const fn`s, which a concrete type reaches without importing a trait.
 //!
 //! ```
-//! use numo::{
+//! use karat::{
 //!   BitWidth, CheckedCastFrom, CheckedOps, FixedInteger, Int, RoundingMode, Uint, i256,
 //!   typenum::{U7, U24, U200},
 //!   u7,
@@ -380,7 +380,7 @@
 //! [`IntegerByteOrder`] gives them the byte order, as it gives the integers.
 //!
 //! ```
-//! use numo::{NonZeroOf, NonZeroUint, typenum::U7, u7};
+//! use karat::{NonZeroOf, NonZeroUint, typenum::U7, u7};
 //!
 //! let parts = NonZeroUint::<U7>::new(u7::new(4)).unwrap();
 //! assert_eq!(u7::new(100) / parts, u7::new(25));
@@ -416,7 +416,7 @@
 //! impls are written against `serde_core`, whose traits `serde` re-exports from version 1.0.220 on,
 //! so they need a build whose `serde` is 1.0.220 or later; an older `serde` defines traits of its
 //! own. The feature enables `serde_core` without its default features and nothing else, so it turns
-//! on no feature in any other crate of a build, and it needs no allocation in numo.
+//! on no feature in any other crate of a build, and it needs no allocation in karat.
 //!
 //! A decimal is written as a string, the text that `Display` writes, and read from a string in the
 //! syntax of [`parse`](Decimal::parse), in every format, human-readable or binary. Reading
@@ -437,11 +437,11 @@
 //! written and read as its integer, and zero does not read. The forms, the formats and the limits
 //! are in [`serde`](Uint#serde).
 //!
-//! No error that numo builds names the rejected input. When it reads a decimal or a `Scaled`, every
+//! No error that karat builds names the rejected input. When it reads a decimal or a `Scaled`, every
 //! input but a string, such as a number, gets the fixed message
 //! `expected a decimal value as a string`, and when it reads an integer, every input but an integer
 //! or a decimal string gets `expected an integer`; the fixed message also replaces an error that
-//! the format builds from numo's description of the expected input. An error that a format builds
+//! the format builds from karat's description of the expected input. An error that a format builds
 //! without that description, such as ciborium's type errors, passes through as the format wrote it,
 //! and so does every other error of the format, such as the end of the input, an I/O error or a
 //! missing field. A string that does not parse as a decimal reports its [`ParseError`], and an
@@ -472,7 +472,7 @@
 //! # #[cfg(feature = "arbitrary")]
 //! # {
 //! use arbitrary::{Arbitrary, Unstructured};
-//! use numo::{
+//! use karat::{
 //!   Decimal,
 //!   typenum::{U8, U10},
 //! };
@@ -492,12 +492,12 @@
 //! They stop at a failing value none of whose candidates fail, which is not necessarily the
 //! smallest failing value. A rounding mode shrinks toward [`RoundingMode::Down`], which truncates.
 //! The `proptest` feature enables the `std` feature of `proptest` and adds the module
-//! `numo::proptest`, with the strategy and value tree of a decimal.
+//! `karat::proptest`, with the strategy and value tree of a decimal.
 //!
 //! ```
 //! # #[cfg(feature = "proptest")]
 //! # {
-//! use numo::{
+//! use karat::{
 //!   Decimal, RoundingMode,
 //!   typenum::{U8, U10},
 //! };
@@ -520,7 +520,7 @@
 //! ```
 //! # #[cfg(feature = "quickcheck")]
 //! # {
-//! use numo::{
+//! use karat::{
 //!   Decimal,
 //!   typenum::{U8, U10},
 //! };
