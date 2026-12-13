@@ -1,4 +1,4 @@
-use numo::{ConstFixedInteger, FixedInteger};
+use karat::{ConstFixedInteger, FixedInteger};
 
 // `FixedInteger` has the smallest value as the function `min_value`, not as a constant, and zero
 // and the largest value likewise.

@@ -1,4 +1,4 @@
-use numo::{Int, Uint, typenum::U1};
+use karat::{Int, Uint, typenum::U1};
 
 // An array of no limbs holds zero bits only: a wider integer stored in it has no constants and no
 // `Default`.

@@ -12,10 +12,10 @@ error[E0599]: the associated function or constant `ZERO` exists for struct `Uint
  ::: $CARGO/typenum-$VERSION/src/bit.rs
   |
   | pub struct B0;
-  | ------------- doesn't satisfy `B0: numo::width::sealed::BitsFit`
+  | ------------- doesn't satisfy `B0: karat::width::sealed::BitsFit`
   |
   = note: the following trait bounds were not satisfied:
-          `B0: numo::width::sealed::BitsFit`
+          `B0: karat::width::sealed::BitsFit`
           which is required by `UInt<UTerm, B1>: FitsBits<[u64; 0]>`
 
 error[E0277]: the storage cannot hold `Bits` bits
@@ -24,13 +24,13 @@ error[E0277]: the storage cannot hold `Bits` bits
 7 |   let _: Int<U1, [u8; 0]> = Default::default();
   |                             ^^^^^^^^^^^^^^^^^^ `Bits` is greater than the bits of the storage
   |
-  = help: the trait `numo::width::sealed::BitsFit` is not implemented for `B0`
+  = help: the trait `karat::width::sealed::BitsFit` is not implemented for `B0`
   = note: `[u8; N]`, `[u16; N]`, `[u32; N]`, `[u64; N]` and `[u128; N]` hold `8 * N`, `16 * N`, `32 * N`, `64 * N` and `128 * N` bits
-help: the trait `numo::width::sealed::BitsFit` is implemented for `B1`
+help: the trait `karat::width::sealed::BitsFit` is implemented for `B1`
  --> src/width/mod.rs
   |
   |   impl BitsFit for typenum::B1 {}
   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  = note: required for `UInt<UTerm, B1>` to implement `numo::width::sealed::BitsOf<[u8; 0]>`
+  = note: required for `UInt<UTerm, B1>` to implement `karat::width::sealed::BitsOf<[u8; 0]>`
   = note: required for `UInt<UTerm, B1>` to implement `FitsBits<[u8; 0]>`
-  = note: required for `numo::Int<UInt<UTerm, B1>, [u8; 0]>` to implement `Default`
+  = note: required for `karat::Int<UInt<UTerm, B1>, [u8; 0]>` to implement `Default`

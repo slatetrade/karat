@@ -1964,7 +1964,7 @@ fn the_parser_of_the_shortest_text_reads_one_form() {
 }
 
 /// The example of `from_f64_shortest` in its docs, which no local build compiles: the same
-/// statements, with `crate::` for `numo::`.
+/// statements, with `crate::` for `karat::`.
 #[test]
 fn the_example_of_from_f64_shortest_in_the_docs() -> Result<(), Box<dyn core::error::Error>> {
   type Fine = Decimal<U10, U28>;
@@ -1997,7 +1997,7 @@ fn the_example_of_from_f64_shortest_in_the_docs() -> Result<(), Box<dyn core::er
 }
 
 /// The example of `from_f32_shortest` in its docs, which no local build compiles: the same
-/// statements, with `crate::` for `numo::`.
+/// statements, with `crate::` for `karat::`.
 #[test]
 fn the_example_of_from_f32_shortest_in_the_docs() -> Result<(), Box<dyn core::error::Error>> {
   type Fine = Decimal<U10, U28>;
@@ -2012,7 +2012,7 @@ fn the_example_of_from_f32_shortest_in_the_docs() -> Result<(), Box<dyn core::er
 }
 
 /// The example of the section on the floats in the docs of `Decimal`, which no local build
-/// compiles: the same statements, with `crate::` for `numo::`, and the floats compared by their
+/// compiles: the same statements, with `crate::` for `karat::`, and the floats compared by their
 /// bits.
 #[test]
 fn the_example_of_the_floats_in_the_docs() -> Result<(), Box<dyn core::error::Error>> {

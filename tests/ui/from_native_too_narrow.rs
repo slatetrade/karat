@@ -1,4 +1,4 @@
-use numo::u7;
+use karat::u7;
 
 fn main() {
   // `From` converts into a width that holds every value of the native integer, and so does the

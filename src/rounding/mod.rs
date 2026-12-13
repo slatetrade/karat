@@ -34,7 +34,7 @@ use core::cmp::Ordering;
 /// | -5.5 | -6 | -5 | -5 | -6 | -6 | -5 | -6 | -6 |
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal, RoundingMode,
 ///   typenum::{U0, U1},
 /// };
@@ -49,7 +49,7 @@ use core::cmp::Ordering;
 /// [`Up05`](Self::Up05):
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal, RoundingMode,
 ///   typenum::{U1, U2, U3},
 /// };

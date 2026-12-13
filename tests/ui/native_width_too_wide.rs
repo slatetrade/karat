@@ -1,4 +1,4 @@
-use numo::{
+use karat::{
   FillsRepr, Int, Uint,
   typenum::{U9, U129},
 };

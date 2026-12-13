@@ -11,7 +11,7 @@ error[E0277]: `u8` is not a storage of `Int`
             i32
             i64
             i8
-  = note: required for `numo::Int<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, u8>` to implement `Default`
+  = note: required for `karat::Int<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, u8>` to implement `Default`
 
 error[E0599]: the associated function or constant `MAX` exists for struct `Uint<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, i8>`, but its trait bounds were not satisfied
  --> tests/ui/native_sign_mismatch.rs:6:30

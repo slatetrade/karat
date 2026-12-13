@@ -1,4 +1,4 @@
-use numo::{
+use karat::{
   Uint,
   typenum::{Shleft, U6, U288230376151711744},
 };

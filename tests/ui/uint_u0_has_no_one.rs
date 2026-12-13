@@ -1,4 +1,4 @@
-use numo::u0;
+use karat::u0;
 
 fn main() {
   // Zero bits hold only zero, so `Uint` of zero bits has no `ONE`, and no `Product`, which

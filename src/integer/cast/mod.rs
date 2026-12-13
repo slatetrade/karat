@@ -166,7 +166,7 @@ mod sealed {
 /// ([#157388](https://github.com/rust-lang/rust/issues/157388)).
 ///
 /// The target implements this trait, as it implements `TryFrom`, so that a native integer converts
-/// to a numo integer and back alike, and generic code bounded by `T: CheckedCastFrom<S>` takes
+/// to a karat integer and back alike, and generic code bounded by `T: CheckedCastFrom<S>` takes
 /// every pair:
 ///
 /// | Target | Source | Checked at compile time |
@@ -185,13 +185,13 @@ mod sealed {
 /// too, as in `u8::checked_cast_from(&x)`, which leaves `x` to its owner.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   CheckedCastFrom, Int, NonZeroUint, i7,
 ///   typenum::{U7, U200},
 ///   u7,
 /// };
 ///
-/// // A native integer converts to a numo integer and back.
+/// // A native integer converts to a karat integer and back.
 /// assert_eq!(u7::checked_cast_from(100u64), Some(u7::new(100)));
 /// assert_eq!(u7::checked_cast_from(128u64), None);
 /// assert_eq!(u8::checked_cast_from(i7::new(-1)), None);
@@ -200,7 +200,7 @@ mod sealed {
 /// // SAFETY: 100 is in the range of `u7`, so `checked_cast_from` would return `Some`.
 /// assert_eq!(unsafe { u7::unchecked_cast_from(100u64) }, u7::new(100));
 ///
-/// // Numo integers convert between any widths and signs, also from a reference.
+/// // Karat integers convert between any widths and signs, also from a reference.
 /// let wide = Int::<U200>::checked_cast_from(u7::MAX).unwrap();
 /// assert_eq!(wide.to_string(), "127");
 /// assert_eq!(u7::checked_cast_from(&wide), Some(u7::MAX));
@@ -271,7 +271,7 @@ pub trait CheckedCastFrom<S>: CastPair<S> + Sized {
 /// ```
 /// use core::num::NonZero;
 ///
-/// use numo::{BoundedCastFrom, Int, i7, typenum::U12, u7};
+/// use karat::{BoundedCastFrom, Int, i7, typenum::U12, u7};
 ///
 /// // A wrapping cast keeps the low bits of the value, which may all be zero.
 /// assert_eq!(u7::wrapping_cast_from(300u16), u7::new(44));
@@ -330,7 +330,7 @@ pub trait BoundedCastFrom<S>: CheckedCastFrom<S> {
 /// ```
 /// use core::num::NonZero;
 ///
-/// use numo::{
+/// use karat::{
 ///   Int, Uint, WidenFrom, i7,
 ///   typenum::{U16, U200},
 ///   u7,
@@ -376,7 +376,7 @@ pub trait WidenFrom<S>: CastPair<S> + Sized {
 /// ```
 /// use core::num::NonZero;
 ///
-/// use numo::{Int, TruncateFrom, typenum::U12, u7};
+/// use karat::{Int, TruncateFrom, typenum::U12, u7};
 ///
 /// assert_eq!(u7::truncate_from(300u16), u7::new(44));
 /// assert_eq!(u7::checked_truncate_from(300u16), None);

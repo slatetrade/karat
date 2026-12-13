@@ -1,4 +1,4 @@
-use numo::{
+use karat::{
   Decimal,
   typenum::{U2, U10},
 };
@@ -7,7 +7,7 @@ use numo::{
 #[derive(serde_full::Serialize, serde_full::Deserialize)]
 #[serde(crate = "serde_full")]
 struct Price {
-  #[serde(with = "numo::serde::decimal::required")]
+  #[serde(with = "karat::serde::decimal::required")]
   amount: Decimal<U10, U2>,
 }
 

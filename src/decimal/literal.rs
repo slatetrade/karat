@@ -63,7 +63,7 @@ pub(super) const fn reject(kind: ParseErrorKind) -> ! {
 /// scale of the literal, as its `parse` does: `dec!(1.50)` writes `1.50`.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal, Scaled, dec,
 ///   typenum::{U8, U10},
 /// };
@@ -84,7 +84,7 @@ pub(super) const fn reject(kind: ParseErrorKind) -> ! {
 /// a type of eight:
 ///
 /// ```compile_fail
-/// use numo::{
+/// use karat::{
 ///   Decimal, Scaled, dec,
 ///   typenum::{U8, U10},
 /// };
@@ -125,7 +125,7 @@ pub(super) const fn reject(kind: ParseErrorKind) -> ! {
 /// literal in a function that returns `Self` takes that type.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal, dec,
 ///   typenum::{U8, U10},
 /// };
@@ -141,7 +141,7 @@ pub(super) const fn reject(kind: ParseErrorKind) -> ! {
 /// Without the type of the binding, the literal has none:
 ///
 /// ```compile_fail
-/// use numo::{
+/// use karat::{
 ///   Decimal, dec,
 ///   typenum::{U8, U10},
 /// };
@@ -157,7 +157,7 @@ pub(super) const fn reject(kind: ParseErrorKind) -> ! {
 /// Nor has a left operand without `as`:
 ///
 /// ```compile_fail
-/// use numo::{
+/// use karat::{
 ///   Decimal, dec,
 ///   typenum::{U8, U10},
 /// };

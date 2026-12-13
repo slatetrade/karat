@@ -343,7 +343,7 @@ macro_rules! digit_methods {
 /// base outside its range panics, reporting the caller.
 ///
 /// ```
-/// use numo::{UnsignedDigits, u7};
+/// use karat::{UnsignedDigits, u7};
 ///
 /// // The value of digits in a base, read back from those of the value.
 /// fn again<T: UnsignedDigits>(value: &T, base: u64) -> Option<T> {
@@ -528,7 +528,7 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
   /// for each such run.
   ///
   /// ```
-  /// use numo::u7;
+  /// use karat::u7;
   ///
   /// assert_eq!(u7::checked_from_base_be([1, 2, 7], 10), Some(u7::new(127)));
   /// assert_eq!(u7::checked_from_base_be([0, 0, 1, 2, 7], 10), Some(u7::new(127)));
@@ -555,7 +555,7 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
   /// [`to_base_le`](Self::to_base_le) reads back.
   ///
   /// ```
-  /// use numo::u7;
+  /// use karat::u7;
   ///
   /// assert_eq!(u7::checked_from_base_le([7, 2, 1], 10), Some(u7::new(127)));
   /// assert_eq!(u7::checked_from_base_le([7, 2, 1, 0, 0], 10), Some(u7::new(127)));
@@ -581,7 +581,7 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
   /// digits.
   ///
   /// ```
-  /// use numo::{Uint, typenum::U100, u7};
+  /// use karat::{Uint, typenum::U100, u7};
   ///
   /// assert_eq!(u7::new(100).to_base_le(10).collect::<Vec<u64>>(), [0, 0, 1]);
   /// assert_eq!(u7::ZERO.to_base_le(10).count(), 0);
@@ -607,7 +607,7 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
   /// backwards.
   ///
   /// ```
-  /// use numo::u7;
+  /// use karat::u7;
   ///
   /// assert_eq!(u7::new(100).to_base_be(10).collect::<Vec<u64>>(), [1, 0, 0]);
   /// assert_eq!(u7::ZERO.to_base_be(10).count(), 0);
@@ -635,7 +635,7 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
   /// above it. The `Vec` is allocated once, with the capacity that the digits need.
   ///
   /// ```
-  /// use numo::u7;
+  /// use karat::u7;
   ///
   /// assert_eq!(u7::new(100).to_radix_be(10), [1, 0, 0]);
   /// assert_eq!(u7::ZERO.to_radix_be(10), [0]);
@@ -663,7 +663,7 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
   /// for zero, and those of [`to_radix_be`](Self::to_radix_be) in reverse order.
   ///
   /// ```
-  /// use numo::u7;
+  /// use karat::u7;
   ///
   /// assert_eq!(u7::new(100).to_radix_le(10), [0, 0, 1]);
   /// assert_eq!(u7::ZERO.to_radix_le(256), [0]);

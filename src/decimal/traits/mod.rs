@@ -120,7 +120,7 @@ mod sealed {
 /// `for<'a> &'a T: Add<&'a T, Output = T>`.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal, FixedDecimal,
 ///   typenum::{U2, U8, U10},
 /// };
@@ -160,7 +160,7 @@ mod sealed {
 /// assert_eq!(padded(&prices[1]), "0.25000000");
 /// assert_eq!(padded(&"1.5".parse::<Fee>()?), "1.50");
 /// assert!(!<Fee as FixedDecimal>::SIGNED);
-/// # Ok::<(), numo::ParseError>(())
+/// # Ok::<(), karat::ParseError>(())
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
@@ -345,7 +345,7 @@ pub trait FixedDecimal:
 /// requires this trait.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal, DecimalAssign,
 ///   typenum::{U8, U10},
 /// };
@@ -363,7 +363,7 @@ pub trait FixedDecimal:
 ///
 /// let prices: [Price; 2] = ["64250.5".parse()?, "0.25".parse()?];
 /// assert_eq!(total(&prices), "64250.75".parse()?);
-/// # Ok::<(), numo::ParseError>(())
+/// # Ok::<(), karat::ParseError>(())
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
@@ -395,7 +395,7 @@ where
 /// as it implements [`FixedDecimal`]; a heap storage has no constants.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   ConstFixedDecimal, Decimal,
 ///   typenum::{U2, U8, U10},
 /// };
@@ -419,7 +419,7 @@ where
 /// assert_eq!(FEES, [Fee::ZERO, Fee::ZERO, Fee::MAX]);
 /// let price: Price = "1.5".parse()?;
 /// assert_eq!(with_repr(price), (150_000_000, price));
-/// # Ok::<(), numo::ParseError>(())
+/// # Ok::<(), karat::ParseError>(())
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
@@ -449,7 +449,7 @@ pub trait ConstFixedDecimal: DecimalAssign + FixedDecimal<Inline = Self> + Copy 
 /// [`neg`](Self::neg), which takes a reference; both return the same value.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal, SignedFixedDecimal,
 ///   typenum::{U8, U10},
 /// };
@@ -469,7 +469,7 @@ pub trait ConstFixedDecimal: DecimalAssign + FixedDecimal<Inline = Self> + Copy 
 /// assert_eq!(negatives(&changes), 1);
 /// assert_eq!(distance(&changes[0], &changes[1]), Some("1.75".parse()?));
 /// assert_eq!(distance(&Change::MIN, &Change::MAX), None);
-/// # Ok::<(), numo::ParseError>(())
+/// # Ok::<(), karat::ParseError>(())
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
@@ -500,7 +500,7 @@ pub trait SignedFixedDecimal: FixedDecimal + Neg<Output = Self> {
 /// [`checked_sub`](FixedDecimal::checked_sub) returns `None` below zero.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal, UnsignedFixedDecimal,
 ///   typenum::{U8, U10},
 /// };
@@ -515,7 +515,7 @@ pub trait SignedFixedDecimal: FixedDecimal + Neg<Output = Self> {
 /// let budget: Amount = "100".parse()?;
 /// assert_eq!(remaining(&budget, &"64.5".parse()?), Some("35.5".parse()?));
 /// assert_eq!(remaining(&budget, &"100.01".parse()?), None);
-/// # Ok::<(), numo::ParseError>(())
+/// # Ok::<(), karat::ParseError>(())
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
@@ -534,7 +534,7 @@ pub trait UnsignedFixedDecimal: FixedDecimal {}
 /// which also requires `Product`.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal, DecimalOne,
 ///   typenum::{U2, U8, U10},
 /// };
@@ -549,7 +549,7 @@ pub trait UnsignedFixedDecimal: FixedDecimal {}
 /// assert_eq!(successor(&"1.5".parse::<Price>()?), Some("2.5".parse()?));
 /// assert_eq!(successor(&Price::MAX), None);
 /// assert_eq!(<Decimal<U2, U2, u16> as DecimalOne>::one().to_string(), "1");
-/// # Ok::<(), numo::ParseError>(())
+/// # Ok::<(), karat::ParseError>(())
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
@@ -569,7 +569,7 @@ pub trait DecimalOne: FixedDecimal {
 /// implements [`DecimalOne`]; a heap storage has no constants.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   ConstDecimalOne, Decimal,
 ///   typenum::{U8, U10},
 /// };
@@ -612,7 +612,7 @@ pub trait ConstDecimalOne: DecimalOne + ConstFixedDecimal {
 /// the type.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal, DecimalFloat, FromFloatError, RoundingMode, Scaled,
 ///   typenum::{U2, U8, U10},
 /// };
@@ -709,7 +709,7 @@ pub trait DecimalFloat: FixedDecimal {
 /// `Scaled` with the product of their decimals and the sum of their scales, saturating at 65535.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal, ExactMul, FixedDecimal,
 ///   typenum::{U8, U10, U12, U16, U22},
 /// };
@@ -730,7 +730,7 @@ pub trait DecimalFloat: FixedDecimal {
 /// ];
 /// let total: Decimal<U22, U16> = notional(&fills).unwrap();
 /// assert_eq!(total.to_string(), "160.62675");
-/// # Ok::<(), numo::ParseError>(())
+/// # Ok::<(), karat::ParseError>(())
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
@@ -753,7 +753,7 @@ pub trait ExactMul<Rhs = Self>: SealedPair<Rhs> {
 /// storage is. A [`Scaled`] widens to a `Scaled` with its scale.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal, WidenTo,
 ///   typenum::{U2, U4, U8, U10, U18, U20},
 /// };
@@ -768,7 +768,7 @@ pub trait ExactMul<Rhs = Self>: SealedPair<Rhs> {
 /// let fee: Decimal<U2, U4, u32> = "1.25".parse()?;
 /// let change: Decimal<U10, U8> = "-64250.5".parse()?;
 /// assert_eq!(sum(fee, change), Some("-64249.25".parse()?));
-/// # Ok::<(), numo::ParseError>(())
+/// # Ok::<(), karat::ParseError>(())
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
@@ -787,7 +787,7 @@ pub trait WidenTo<T>: SealedPair<T> {
 /// `round_to` gives the fraction digits of `T` as the scale.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   ConvertError, ConvertTo, Decimal, RoundingMode,
 ///   typenum::{U2, U8, U10},
 /// };
@@ -809,7 +809,7 @@ pub trait WidenTo<T>: SealedPair<T> {
 /// assert_eq!(cents(price), Ok("2.34".parse()?));
 /// let fee: Decimal<U2, U2, u16> = "0.5".parse()?;
 /// assert_eq!(exact_cents(fee), Ok("0.5".parse()?));
-/// # Ok::<(), numo::ParseError>(())
+/// # Ok::<(), karat::ParseError>(())
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
@@ -843,7 +843,7 @@ pub trait ConvertTo<T>: SealedPair<T> {
 /// a `Scaled` into a `Scaled` whose scale is the fraction digits of `Out`.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal, DivRound, DivideError, RoundingMode,
 ///   typenum::{U2, U8, U10, U12},
 /// };

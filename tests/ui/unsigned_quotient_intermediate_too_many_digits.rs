@@ -1,4 +1,4 @@
-use numo::{
+use karat::{
   Decimal, RoundingMode,
   typenum::{U8, U10, U11, U18, U290},
   u1024,

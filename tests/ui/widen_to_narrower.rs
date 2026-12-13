@@ -1,4 +1,4 @@
-use numo::{Uint, typenum::U9, u7};
+use karat::{Uint, typenum::U9, u7};
 
 fn main() {
   // `widen` takes a target at least as wide as the source.

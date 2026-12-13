@@ -2,7 +2,7 @@ error[E0080]: evaluation panicked: the decimal literal has more fraction digits 
  --> src/decimal/storage.rs
   |
   |           Err(error) => literal::reject(error.kind()),
-  |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `numo::decimal::storage::<impl numo::__private::DecimalLiteral<_::__Literal> for numo::Decimal<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, i8>>::VALUE` failed here
+  |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `karat::decimal::storage::<impl karat::__private::DecimalLiteral<_::__Literal> for karat::Decimal<karat::typenum::UInt<karat::typenum::UTerm, karat::typenum::B1>, karat::typenum::UInt<karat::typenum::UTerm, karat::typenum::B1>, i8>>::VALUE` failed here
 ...
   | / storage_decimal!(
   | |   i8: signed native,
@@ -27,7 +27,7 @@ error[E0080]: evaluation panicked: the decimal literal is out of range of the ty
  --> src/decimal/storage.rs
   |
   |           Err(error) => literal::reject(error.kind()),
-  |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `numo::decimal::storage::<impl numo::__private::DecimalLiteral<_::__Literal> for numo::Decimal<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, i8>>::VALUE` failed here
+  |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `karat::decimal::storage::<impl karat::__private::DecimalLiteral<_::__Literal> for karat::Decimal<karat::typenum::UInt<karat::typenum::UTerm, karat::typenum::B1>, karat::typenum::UInt<karat::typenum::UTerm, karat::typenum::B1>, i8>>::VALUE` failed here
 ...
   | / storage_decimal!(
   | |   i8: signed native,
@@ -52,7 +52,7 @@ error[E0080]: evaluation panicked: the decimal literal is negative, and the type
  --> src/decimal/storage.rs
   |
   |           Err(error) => literal::reject(error.kind()),
-  |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `numo::decimal::storage::<impl numo::__private::DecimalLiteral<_::__Literal> for numo::Decimal<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, u8>>::VALUE` failed here
+  |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `karat::decimal::storage::<impl karat::__private::DecimalLiteral<_::__Literal> for karat::Decimal<karat::typenum::UInt<karat::typenum::UTerm, karat::typenum::B1>, karat::typenum::UInt<karat::typenum::UTerm, karat::typenum::B1>, u8>>::VALUE` failed here
 ...
   | / storage_decimal!(
   | |   i8: signed native,
@@ -77,7 +77,7 @@ error[E0080]: evaluation panicked: the literal is not a decimal number
  --> src/decimal/storage.rs
   |
   |           Err(error) => literal::reject(error.kind()),
-  |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `numo::decimal::storage::<impl numo::__private::DecimalLiteral<_::__Literal> for numo::Decimal<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, i8>>::VALUE` failed here
+  |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `karat::decimal::storage::<impl karat::__private::DecimalLiteral<_::__Literal> for karat::Decimal<karat::typenum::UInt<karat::typenum::UTerm, karat::typenum::B1>, karat::typenum::UInt<karat::typenum::UTerm, karat::typenum::B1>, i8>>::VALUE` failed here
 ...
   | / storage_decimal!(
   | |   i8: signed native,
@@ -102,7 +102,7 @@ error[E0080]: evaluation panicked: the literal is not a decimal number
  --> src/decimal/storage.rs
   |
   |           Err(error) => literal::reject(error.kind()),
-  |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `numo::decimal::storage::<impl numo::__private::DecimalLiteral<_::__Literal> for numo::Decimal<numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, numo::typenum::UInt<numo::typenum::UTerm, numo::typenum::B1>, u8>>::VALUE` failed here
+  |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `karat::decimal::storage::<impl karat::__private::DecimalLiteral<_::__Literal> for karat::Decimal<karat::typenum::UInt<karat::typenum::UTerm, karat::typenum::B1>, karat::typenum::UInt<karat::typenum::UTerm, karat::typenum::B1>, u8>>::VALUE` failed here
 ...
   | / storage_decimal!(
   | |   i8: signed native,

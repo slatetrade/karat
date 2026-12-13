@@ -24,7 +24,7 @@ fn ui() {
     // trybuild builds the cases with the features of this test build, which it reads from the
     // fingerprint of the build, and a case can read them with `cfg(feature = "..")`, as the impl of
     // `tests/ui/fixed_non_zero_is_sealed.rs` does. Where trybuild cannot read them, it builds the
-    // cases with the default features: the serde cases fail on `numo::serde`, which needs `serde`,
+    // cases with the default features: the serde cases fail on `karat::serde`, which needs `serde`,
     // and a case that reads the features fails as well.
     #[cfg(feature = "serde")]
     cases.compile_fail("tests/ui/serde/*.rs");

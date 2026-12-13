@@ -1,4 +1,4 @@
-use numo::{Uint, typenum::U12};
+use karat::{Uint, typenum::U12};
 
 fn main() {
   // 12 bits leave four bits of the second byte unused, so not every array of bytes is a value.

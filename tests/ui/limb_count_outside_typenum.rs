@@ -1,4 +1,4 @@
-use numo::{Uint, typenum::U8};
+use karat::{Uint, typenum::U8};
 
 fn main() {
   // `typenum` has no number for 1025, so an array of 1025 limbs holds no width: the type exists,

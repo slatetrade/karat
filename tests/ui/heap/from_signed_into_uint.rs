@@ -1,4 +1,4 @@
-use numo::u256;
+use karat::u256;
 
 fn main() {
   // No signed integer converts into `Uint` by `From`.

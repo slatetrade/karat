@@ -2,7 +2,7 @@
 
 set -ex
 
-# The builds of numo's tests fill a standard runner when they keep incremental caches and full debug
+# The builds of karat's tests fill a standard runner when they keep incremental caches and full debug
 # info, so build without the caches and keep only the file and line tables that reports need.
 export CARGO_INCREMENTAL=0
 export CARGO_PROFILE_DEV_DEBUG=line-tables-only

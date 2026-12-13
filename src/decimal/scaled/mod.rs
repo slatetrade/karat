@@ -37,7 +37,7 @@ mod tests;
 /// in `Scaled { value: 0.001, scale: 8 }`.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal, FixedDecimal, Scaled,
 ///   typenum::{U8, U11},
 /// };
@@ -60,7 +60,7 @@ mod tests;
 /// // A sum takes the larger scale.
 /// let sum = padded.checked_add(&short).unwrap();
 /// assert_eq!(sum.to_string(), "0.00200000");
-/// # Ok::<(), numo::ParseError>(())
+/// # Ok::<(), karat::ParseError>(())
 /// ```
 ///
 /// # Text
@@ -144,7 +144,7 @@ mod tests;
 /// a `Scaled<Scaled<D>>`, has none of the traits.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal, ExactMul, FixedDecimal, Scaled,
 ///   typenum::{U8, U10, U12},
 /// };
@@ -176,7 +176,7 @@ mod tests;
 ///   scaled.checked_add(&scaled)
 /// }
 /// assert_eq!(doubled(bare[1], 2).unwrap().to_string(), "0.50");
-/// # Ok::<(), numo::ParseError>(())
+/// # Ok::<(), karat::ParseError>(())
 /// ```
 ///
 /// # Layout

@@ -321,7 +321,7 @@ macro_rules! float_methods {
 /// methods with the trait in scope.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   BitWidth, FromFloatError, Int, IntegerFloat, RoundingMode, Uint,
 ///   typenum::{U8, U200},
 /// };

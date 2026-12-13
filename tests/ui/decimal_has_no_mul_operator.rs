@@ -1,4 +1,4 @@
-use numo::{Decimal, typenum::U1};
+use karat::{Decimal, typenum::U1};
 
 type D = Decimal<U1, U1>;
 

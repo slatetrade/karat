@@ -1,4 +1,4 @@
-use numo::{NonZeroInt, NonZeroUint, typenum::U0};
+use karat::{NonZeroInt, NonZeroUint, typenum::U0};
 
 fn main() {
   // Zero bits hold no value but zero, so the non-zero integers of zero bits have no limits.

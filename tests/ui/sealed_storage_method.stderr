@@ -2,7 +2,7 @@ error[E0061]: this method takes 2 arguments but 1 argument was supplied
  --> tests/ui/sealed_storage_method.rs:6:22
   |
 6 |   let _product = lhs.mul(&rhs);
-  |                      ^^^------ argument #2 of type `numo::layout::sealed::Token` is missing
+  |                      ^^^------ argument #2 of type `karat::layout::sealed::Token` is missing
   |
 note: method defined here
  --> src/layout/mod.rs
@@ -14,17 +14,17 @@ help: provide the argument
 6 |   let _product = lhs.mul(&rhs, /* Token */);
   |                              +++++++++++++
 
-error[E0277]: the trait bound `numo::layout::sealed::Token: Default` is not satisfied
+error[E0277]: the trait bound `karat::layout::sealed::Token: Default` is not satisfied
   --> tests/ui/sealed_storage_method.rs:11:32
    |
 11 |   let _product = lhs.mul(&rhs, Default::default());
-   |                                ^^^^^^^^^^^^^^^^^^ the trait `Default` is not implemented for `numo::layout::sealed::Token`
+   |                                ^^^^^^^^^^^^^^^^^^ the trait `Default` is not implemented for `karat::layout::sealed::Token`
 
 error[E0061]: this method takes 1 argument but 0 arguments were supplied
   --> tests/ui/sealed_storage_method.rs:17:21
    |
 17 |   let _twin = value.twin();
-   |                     ^^^^-- argument #1 of type `numo::layout::sealed::Token` is missing
+   |                     ^^^^-- argument #1 of type `karat::layout::sealed::Token` is missing
    |
 note: method defined here
   --> src/layout/mod.rs

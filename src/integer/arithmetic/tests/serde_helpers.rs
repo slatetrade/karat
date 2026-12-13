@@ -1,4 +1,4 @@
-//! The helper modules of `numo::serde`. `decimal` writes the decimal text at every width, in every
+//! The helper modules of `karat::serde`. `decimal` writes the decimal text at every width, in every
 //! family of storages, of the native integers and of the non-zero integers, as a string in JSON and
 //! postcard, and reads it back; it reads an integer that a format gives for the request of a
 //! string, checked against the width, reads where the defaults do not, and rejects every other
@@ -10,7 +10,7 @@
 //! format for the class of the width, through a recording stand-in, JSON, postcard, a format
 //! without `deserialize_any` and serde's deserializers. `be_bytes` and `le_bytes` write the bytes
 //! of a value in either order, as a JSON array and as postcard's length and bytes, against the
-//! bytes of the native integers and numo's own, and read a byte string and a sequence of bytes
+//! bytes of the native integers and karat's own, and read a byte string and a sequence of bytes
 //! back, with the message of each rule and of a wrong element. `ruint` writes what ruint 1.21.0
 //! writes and reads what it reads, against a list of the values that ruint 1.21.0 gives, reads
 //! more than ruint where the module says so, and writes and reads back its form at every width that
@@ -2168,7 +2168,7 @@ fn bytes_of_the_native_integers() {
 /// `be_bytes` and `le_bytes` write the bytes of a value, most and least significant first, as
 /// serde's bytes, a JSON array and in postcard the length and the bytes, and read them back from
 /// both: at the four integer types of 0, 1, 7, 8, 12, 16, 64, 65, 100, 128, 129, 200, 256 and 1024
-/// bits, in an optimized build also 8192 bits, against the bytes of the native integers and numo's
+/// bits, in an optimized build also 8192 bits, against the bytes of the native integers and karat's
 /// own, and at the native integers and their `NonZero`. A negative `Int` writes its two's
 /// complement extended by copies of the sign, zero bits write no bytes, and a non-zero type
 /// rejects zero.
@@ -2683,7 +2683,7 @@ fn ruint_from_json<T: RuintForm>(json: &str) -> Result<T, String> {
 
 /// Asserts that `T` does with `ruint`, from the JSON text `json`, what ruint 1.21.0 does into its
 /// `Uint` of the same width, `ruint`: it reads the value of the same decimal text, or rejects the
-/// input with numo's own message, which names nothing of it.
+/// input with karat's own message, which names nothing of it.
 #[inline(never)]
 fn ruint_agrees<T: RuintForm + Display>(json: &str, ruint: Ruint) {
   let read = ruint_from_json::<T>(json).map(|value| value.to_string());
@@ -2710,7 +2710,7 @@ fn ruint_agrees_on_strings<T: RuintForm + Display>(cases: &[(String, Ruint)]) {
 
 /// `ruint` reads every string of the list as ruint 1.21.0 reads it into its `Uint` of the same
 /// width, at 256, 12, 1 and 0 bits and into `Uint<U64>` and `u64`, in two storages of each width,
-/// and rejects what ruint refuses with numo's own message; at zero bits, where ruint reads `"0x0"`
+/// and rejects what ruint refuses with karat's own message; at zero bits, where ruint reads `"0x0"`
 /// alone, it reads every string whose value in ruint's grammar is zero.
 #[test]
 fn ruint_reads_the_strings_that_ruint_reads() {
@@ -2738,7 +2738,7 @@ fn ruint_reads_the_strings_that_ruint_reads() {
 }
 
 /// `ruint` reads the JSON numbers that ruint 1.21.0 reads into its `Uint<256, 4>`, within the
-/// 64-bit range, and rejects what ruint refuses with numo's own message: a number beyond, which
+/// 64-bit range, and rejects what ruint refuses with karat's own message: a number beyond, which
 /// serde_json gives as a float, a float, `true` and `null` with the fixed message, a negative
 /// number with std's text of a number too small, and an array of two integers as bytes of another
 /// number than 32.

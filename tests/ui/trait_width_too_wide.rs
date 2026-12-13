@@ -1,4 +1,4 @@
-use numo::{ConstFixedInteger, Uint, typenum::U9};
+use karat::{ConstFixedInteger, Uint, typenum::U9};
 
 fn main() {
   // A constant of the trait reports the width check of the storage, as the inherent one does.

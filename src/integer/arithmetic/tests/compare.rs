@@ -1,4 +1,4 @@
-//! The comparisons of `Uint` and `Int` with the native integers: the twelve numo integers of the
+//! The comparisons of `Uint` and `Int` with the native integers: the twelve karat integers of the
 //! casts against the twelve native integers, both ways, with every comparison operator and
 //! `partial_cmp`, against the bit model; literals, mixed signs and widths; and code generic over
 //! the width. Each pair checks in an instantiation of a generic function of its own, whose frame
@@ -15,7 +15,7 @@ use super::{
   *,
 };
 
-/// The values of the native integer `N` with which every value of a numo integer is compared: the
+/// The values of the native integer `N` with which every value of a karat integer is compared: the
 /// smallest and the largest, the values next to them, and -1, 0 and 1 where `N` holds them.
 fn native_ends<N: Native>() -> Vec<N> {
   let (min, max) = (N::MIN.as_u128(), N::MAX.as_u128());
@@ -37,10 +37,10 @@ fn native_ends<N: Native>() -> Vec<N> {
   ends
 }
 
-/// The values of the numo integer `T` with which every value of a native integer is compared:
+/// The values of the karat integer `T` with which every value of a native integer is compared:
 /// zero, one where `T` holds it, every bit, which is -1 for a signed `T`, and the smallest and the
 /// largest value.
-fn numo_ends<T: Model>() -> Vec<T> {
+fn karat_ends<T: Model>() -> Vec<T> {
   let (width, signed) = (T::WIDTH, T::SIGNED);
   let mut patterns = vec![
     model::pattern(width, |_| false),
@@ -62,21 +62,21 @@ fn numo_ends<T: Model>() -> Vec<T> {
   ends
 }
 
-/// Checks the comparisons of the numo integer `T` with the native integer `N`, both ways, against
-/// the bit model: each value of `numos` with each value of `native_ends`, and each value of
-/// `numo_ends` with each value of `natives`, with `==`, `!=`, `<`, `>`, `<=`, `>=` and
+/// Checks the comparisons of the karat integer `T` with the native integer `N`, both ways, against
+/// the bit model: each value of `karats` with each value of `native_ends`, and each value of
+/// `karat_ends` with each value of `natives`, with `==`, `!=`, `<`, `>`, `<=`, `>=` and
 /// `partial_cmp`.
 #[inline(never)]
-fn check_compare<T, N>(numos: &[T], numo_ends: &[T], natives: &[N], native_ends: &[N])
+fn check_compare<T, N>(karats: &[T], karat_ends: &[T], natives: &[N], native_ends: &[N])
 where
   T: Model + PartialEq<N> + PartialOrd<N>,
   N: Native + PartialEq<T> + PartialOrd<T>,
 {
-  let pairs = numos
+  let pairs = karats
     .iter()
     .flat_map(|x| native_ends.iter().map(move |n| (x, n)))
     .chain(
-      numo_ends
+      karat_ends
         .iter()
         .flat_map(|x| natives.iter().map(move |n| (x, n))),
     );
@@ -130,27 +130,27 @@ where
   }
 }
 
-/// Checks the comparisons of each type of `$numos` with each native integer of `$natives`, at the
+/// Checks the comparisons of each type of `$karats` with each native integer of `$natives`, at the
 /// values of [`samples`] and the ends of both, each pair in an instantiation of [`check_compare`]
 /// of its own.
 macro_rules! compare_pairs {
-  ([$($numo:ty),+ $(,)?] with $natives:tt) => {$(
-    compare_pairs!(@numo $numo, $natives);
+  ([$($karat:ty),+ $(,)?] with $natives:tt) => {$(
+    compare_pairs!(@karat $karat, $natives);
   )+};
-  (@numo $numo:ty, [$($native:ty),+ $(,)?]) => {{
-    let (numos, ends) = (samples::<$numo>(), numo_ends::<$numo>());
+  (@karat $karat:ty, [$($native:ty),+ $(,)?]) => {{
+    let (karats, ends) = (samples::<$karat>(), karat_ends::<$karat>());
     $(
-      check_compare::<$numo, $native>(&numos, &ends, &samples::<$native>(), &native_ends());
+      check_compare::<$karat, $native>(&karats, &ends, &samples::<$native>(), &native_ends());
     )+
   }};
 }
 
-/// The comparisons of the twelve numo integers of the casts, of widths from zero bits to 200 and of
+/// The comparisons of the twelve karat integers of the casts, of widths from zero bits to 200 and of
 /// every kind of storage, with every native integer, both ways, against the bit model: every value
-/// of [`samples`] of the numo integer with the ends of the native integer, and the ends of the numo
+/// of [`samples`] of the karat integer with the ends of the native integer, and the ends of the karat
 /// integer with every value of [`samples`] of the native integer.
 #[test]
-fn numo_integers_compare_with_native_integers() {
+fn karat_integers_compare_with_native_integers() {
   compare_pairs!(
     [
       Uint<U0>,

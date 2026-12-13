@@ -1,4 +1,4 @@
-use numo::{LimbArray, typenum::U1};
+use karat::{LimbArray, typenum::U1};
 
 // The seal of `LimbArray` holds for every width, even a local type.
 struct Local;

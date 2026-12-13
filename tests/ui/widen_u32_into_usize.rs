@@ -1,4 +1,4 @@
-use numo::{
+use karat::{
   Uint, WidenFrom,
   typenum::{U16, U17},
 };

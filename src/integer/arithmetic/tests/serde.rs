@@ -1205,7 +1205,7 @@ fn csv_error<T: DeserializeOwned + Debug>(text: &str) -> String {
 
 /// csv infers the type of a field from its text, so the default of a type above 128 bits reads a
 /// value that a 128-bit integer holds and rejects one beyond, which csv gives as a float, with the
-/// fixed message, also the text that numo writes for `u256::MAX`; the request of a 128-bit integer
+/// fixed message, also the text that karat writes for `u256::MAX`; the request of a 128-bit integer
 /// takes the hexadecimal digits after `0x`, which the inference does not; and an empty field is
 /// `None`.
 #[test]
@@ -1361,7 +1361,7 @@ enum NumberOrText<T> {
 
 /// Through serde's buffer, as in untagged enums, flattened structs and internally tagged enums, the
 /// defaults read numbers and strings at 0 to 64 bits and above 128 bits, and fail at 65 to 128 bits
-/// as a field of `u128` or `i128` does. In an untagged enum of a number or a string, a numo integer
+/// as a field of `u128` or `i128` does. In an untagged enum of a number or a string, a karat integer
 /// takes the string `"5"`, which the native `u8` leaves to the string.
 #[test]
 fn serde_buffers_untagged_enums_and_flattened_structs() {

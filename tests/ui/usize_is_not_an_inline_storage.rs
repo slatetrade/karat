@@ -1,4 +1,4 @@
-use numo::InlineStorage;
+use karat::InlineStorage;
 
 fn inline_storage<R: InlineStorage>() {}
 

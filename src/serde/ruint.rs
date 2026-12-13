@@ -43,13 +43,13 @@
 //!
 //! ```
 //! # use serde_full as serde;
-//! use numo::u256;
+//! use karat::u256;
 //! use serde::{Deserialize, Serialize};
 //!
 //! #[derive(Serialize, Deserialize, Debug, PartialEq)]
 //! # #[serde(crate = "serde")]
 //! struct Transfer {
-//!   #[serde(with = "numo::serde::ruint::required")]
+//!   #[serde(with = "karat::serde::ruint::required")]
 //!   amount: u256,
 //! }
 //!
@@ -75,12 +75,12 @@ use super::RuintFormCore;
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 #[diagnostic::on_unimplemented(
-  message = "`numo::serde::ruint` takes an unsigned integer",
-  note = "an `Option` field takes `numo::serde::ruint::optional`"
+  message = "`karat::serde::ruint` takes an unsigned integer",
+  note = "an `Option` field takes `karat::serde::ruint::optional`"
 )]
 pub trait RuintForm: RuintFormCore {}
 
-/// The leaf for a field of an unsigned integer, `#[serde(with = "numo::serde::ruint::required")]`.
+/// The leaf for a field of an unsigned integer, `#[serde(with = "karat::serde::ruint::required")]`.
 pub mod required {
   use serde_core::{Deserializer, Serializer};
 
@@ -112,7 +112,7 @@ pub mod required {
 }
 
 /// The leaf for an `Option` field of an unsigned integer,
-/// `#[serde(default, with = "numo::serde::ruint::optional")]`, where `default` reads a missing
+/// `#[serde(default, with = "karat::serde::ruint::optional")]`, where `default` reads a missing
 /// field as `None`.
 pub mod optional {
   use serde_core::{Deserializer, Serializer};

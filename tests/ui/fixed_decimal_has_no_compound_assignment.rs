@@ -1,4 +1,4 @@
-use numo::{ConstFixedDecimal, FixedDecimal};
+use karat::{ConstFixedDecimal, FixedDecimal};
 
 // `FixedDecimal` has the operators on values but not their compound assignments, which
 // `DecimalAssign` adds for a storage that holds the value in place.

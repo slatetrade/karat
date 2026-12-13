@@ -7,10 +7,10 @@ error[E0599]: the associated function or constant `MAX` exists for struct `NonZe
  ::: $CARGO/typenum-$VERSION/src/uint.rs
   |
   | pub struct UTerm;
-  | ---------------- doesn't satisfy `UTerm: numo::typenum::NonZero`
+  | ---------------- doesn't satisfy `UTerm: karat::typenum::NonZero`
   |
   = note: the following trait bounds were not satisfied:
-          `UTerm: numo::typenum::NonZero`
+          `UTerm: karat::typenum::NonZero`
 
 error[E0599]: the associated function or constant `MIN` exists for struct `NonZeroInt<UTerm, [u64; 0]>`, but its trait bounds were not satisfied
  --> tests/ui/nonzero_u0_has_no_limits.rs:6:32
@@ -21,7 +21,7 @@ error[E0599]: the associated function or constant `MIN` exists for struct `NonZe
  ::: $CARGO/typenum-$VERSION/src/uint.rs
   |
   | pub struct UTerm;
-  | ---------------- doesn't satisfy `UTerm: numo::typenum::NonZero`
+  | ---------------- doesn't satisfy `UTerm: karat::typenum::NonZero`
   |
   = note: the following trait bounds were not satisfied:
-          `UTerm: numo::typenum::NonZero`
+          `UTerm: karat::typenum::NonZero`

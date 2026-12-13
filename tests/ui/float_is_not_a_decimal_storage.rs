@@ -1,4 +1,4 @@
-use numo::Storage;
+use karat::Storage;
 
 fn storage<R: Storage>() {}
 

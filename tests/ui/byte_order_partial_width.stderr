@@ -118,7 +118,7 @@ help: the trait `WholeBytes` is implemented for `UInt<UInt<UInt<U, B0>, B0>, B0>
    |
    | impl<U: Unsigned> WholeBytes for UInt<UInt<UInt<U, B0>, B0>, B0> {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-note: required by a bound in `numo::Int::<B, i8>::swap_bytes`
+note: required by a bound in `karat::Int::<B, i8>::swap_bytes`
   --> src/integer/bytes/mod.rs
    |
    |       pub const fn swap_bytes(&self) -> Self

@@ -405,10 +405,10 @@ fn native_widen_and_truncate_match_the_native_conversions() {
   );
 }
 
-/// The casts from twelve numo integers, of widths from zero bits to 200 and of every kind of
+/// The casts from twelve karat integers, of widths from zero bits to 200 and of every kind of
 /// storage, into every native integer, from the values of [`samples`], against the bit model.
 #[test]
-fn numo_integers_cast_into_native_integers() {
+fn karat_integers_cast_into_native_integers() {
   cast_pairs!(
     check_cast: [
       Uint<U0>,
@@ -427,11 +427,11 @@ fn numo_integers_cast_into_native_integers() {
   );
 }
 
-/// The casts from every native integer into the twelve numo integers of
-/// [`numo_integers_cast_into_native_integers`], from the values of [`samples`], against the bit
+/// The casts from every native integer into the twelve karat integers of
+/// [`karat_integers_cast_into_native_integers`], from the values of [`samples`], against the bit
 /// model.
 #[test]
-fn native_integers_cast_into_numo_integers() {
+fn native_integers_cast_into_karat_integers() {
   cast_pairs!(
     check_cast: [u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize] => [
       Uint<U0>,
@@ -450,11 +450,11 @@ fn native_integers_cast_into_numo_integers() {
   );
 }
 
-/// `widen` and `truncate` between numo integers and the native integers, both ways, at the pairs of
+/// `widen` and `truncate` between karat integers and the native integers, both ways, at the pairs of
 /// the same sign whose widths the bounds accept, `usize` and `isize` among them as 16 bits, against
 /// the bit model.
 #[test]
-fn numo_and_native_integers_widen_and_truncate() {
+fn karat_and_native_integers_widen_and_truncate() {
   pairs!(check_widen:
     Uint<U0> => u8, u64, usize, Uint<U7, u8>;
     Uint<U7, u8> => u8, u16, u32, u64, u128, usize;
@@ -492,12 +492,12 @@ fn numo_and_native_integers_widen_and_truncate() {
   );
 }
 
-/// The casts between numo integers of the same storage and other widths, of native and array
+/// The casts between karat integers of the same storage and other widths, of native and array
 /// storages, of each limb type and another, of both signs both ways, of zero bits and one signed
 /// bit, from the values of [`samples`], against the bit model, and in an optimized build also
 /// those of 256 and 1024 bits.
 #[test]
-fn numo_integers_cast_between_widths_storages_and_signs() {
+fn karat_integers_cast_between_widths_storages_and_signs() {
   pairs!(check_cast:
     // The same storage at another width.
     Uint<U7, u8> => Uint<U5, u8>, Uint<U8, u8>;
@@ -543,7 +543,7 @@ fn numo_integers_cast_between_widths_storages_and_signs() {
 }
 
 /// The inherent casts of `Uint` and `Int` give what the traits of the target give, and infer the
-/// target from the expected type: between numo integers of both signs, and with the native
+/// target from the expected type: between karat integers of both signs, and with the native
 /// integers, `usize` included.
 #[test]
 fn inherent_casts_agree_with_the_traits() {
@@ -606,7 +606,7 @@ fn inherent_casts_agree_with_the_traits() {
 
 /// `strict_cast`, inherent and through `CheckedCastFrom`, panics in every build on a value outside
 /// the range of the target, with the message of the native `strict_cast`, and reports the caller:
-/// between numo integers of both signs, and with the native integers both ways.
+/// between karat integers of both signs, and with the native integers both ways.
 #[test]
 fn strict_casts_panic_outside_the_range() {
   let message = "attempt to cast integer with overflow".to_string();
@@ -967,11 +967,11 @@ fn check_try_from<S: Model, T: Model + TryFrom<S, Error = TryFromIntError>>(samp
   }
 }
 
-/// `From` from each native integer of up to 128 bits into numo integers of each kind of storage
+/// `From` from each native integer of up to 128 bits into karat integers of each kind of storage
 /// whose width holds every value of it: at least its width for an integer of the same sign, and one
 /// bit more for an unsigned native integer into `Int`.
 #[test]
-fn native_integers_convert_into_numo_integers_where_lossless() {
+fn native_integers_convert_into_karat_integers_where_lossless() {
   pairs!(check_from:
     u8 => Uint<U8, u8>, Uint<U8, [u8; 1]>, Uint<U200, [u64; 4]>, Int<U9, i16>, Int<U9, [u16; 1]>;
     u16 => Uint<U16, [u8; 2]>, Uint<U33, [u32; 2]>, Int<U17, i32>, Int<U129, [u64; 3]>;
@@ -987,10 +987,10 @@ fn native_integers_convert_into_numo_integers_where_lossless() {
 }
 
 /// `TryFrom` from `usize` and `isize` into `Uint` and `Int` of every width, zero bits included,
-/// and from numo integers into each native integer, against the bit model, with the errors of the
+/// and from karat integers into each native integer, against the bit model, with the errors of the
 /// native conversions.
 #[test]
-fn numo_and_native_integers_try_from_each_other() {
+fn karat_and_native_integers_try_from_each_other() {
   pairs!(check_try_from:
     usize => Uint<U0>, Uint<U7, u8>, Uint<U16, [u8; 2]>, Uint<U64, u64>, Uint<U200, [u64; 4]>,
       Int<U0, [u8; 0]>, Int<U7, i8>, Int<U64, i64>, Int<U65, [u64; 2]>;
@@ -1163,9 +1163,9 @@ where
 }
 
 /// Each function of the four cast traits gives with a reference to the source what it gives with
-/// the source, at the values of [`samples`]: from numo integers of each kind of storage into a
-/// native integer and into numo integers of other widths, storages and signs, from the native
-/// integers into numo integers, and in `widen` and `truncate` both ways.
+/// the source, at the values of [`samples`]: from karat integers of each kind of storage into a
+/// native integer and into karat integers of other widths, storages and signs, from the native
+/// integers into karat integers, and in `widen` and `truncate` both ways.
 #[test]
 fn the_casts_take_a_borrowed_source() {
   cast_pairs!(

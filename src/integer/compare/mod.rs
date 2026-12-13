@@ -7,7 +7,7 @@
 //! `usize` and `isize` under the assertion of the casts that they have at most 128 bits, and passes
 //! it to the sealed `compare_u128` or `compare_i128` of the storage: a native storage widens its
 //! value as well, and an array compares its limbs above 128 bits with zero or the copies of its
-//! sign, then its low 128 bits. Integers of different numo types do not compare: a comparison
+//! sign, then its low 128 bits. Integers of different karat types do not compare: a comparison
 //! between them would take the place of the comparison of a type with itself, so the casts convert
 //! one of them first.
 

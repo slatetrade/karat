@@ -8,5 +8,5 @@ error[E0368]: binary assignment operation `+=` cannot be applied to type `Decima
    |
 help: consider further restricting type parameter `R` with trait `MutableStorage`
    |
- 8 |   R: Storage + numo::MutableStorage,
-   |              ++++++++++++++++++++++
+ 8 |   R: Storage + karat::MutableStorage,
+   |              +++++++++++++++++++++++

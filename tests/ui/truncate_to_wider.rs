@@ -1,4 +1,4 @@
-use numo::{TruncateFrom, u7};
+use karat::{TruncateFrom, u7};
 
 fn main() {
   // `truncate` takes a target at most as wide as the source.

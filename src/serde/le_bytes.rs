@@ -30,15 +30,15 @@
 //!
 //! ```
 //! # use serde_full as serde;
-//! use numo::{Int, Uint, typenum::U12};
+//! use karat::{Int, Uint, typenum::U12};
 //! use serde::{Deserialize, Serialize};
 //!
 //! #[derive(Serialize, Deserialize, Debug, PartialEq)]
 //! # #[serde(crate = "serde")]
 //! struct Sample {
-//!   #[serde(with = "numo::serde::le_bytes::required")]
+//!   #[serde(with = "karat::serde::le_bytes::required")]
 //!   level: Int<U12>,
-//!   #[serde(with = "numo::serde::le_bytes::required")]
+//!   #[serde(with = "karat::serde::le_bytes::required")]
 //!   mask: Uint<U12>,
 //! }
 //!
@@ -64,12 +64,12 @@ use super::LeBytesCore;
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 #[diagnostic::on_unimplemented(
-  message = "`numo::serde::le_bytes` takes an integer of numo or a native integer",
-  note = "an `Option` field takes `numo::serde::le_bytes::optional`"
+  message = "`karat::serde::le_bytes` takes an integer of karat or a native integer",
+  note = "an `Option` field takes `karat::serde::le_bytes::optional`"
 )]
 pub trait LeBytes: LeBytesCore {}
 
-/// The leaf for a field of an integer, `#[serde(with = "numo::serde::le_bytes::required")]`.
+/// The leaf for a field of an integer, `#[serde(with = "karat::serde::le_bytes::required")]`.
 pub mod required {
   use serde_core::{Deserializer, Serializer};
 
@@ -101,7 +101,7 @@ pub mod required {
 }
 
 /// The leaf for an `Option` field of an integer,
-/// `#[serde(default, with = "numo::serde::le_bytes::optional")]`, where `default` reads a missing
+/// `#[serde(default, with = "karat::serde::le_bytes::optional")]`, where `default` reads a missing
 /// field as `None`.
 pub mod optional {
   use serde_core::{Deserializer, Serializer};

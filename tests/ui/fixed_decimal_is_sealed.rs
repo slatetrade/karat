@@ -5,7 +5,7 @@ use core::{
   str::FromStr,
 };
 
-use numo::{
+use karat::{
   ConvertError, Decimal, FixedDecimal, ParseError, QuantizeError, RoundingMode,
   typenum::{U0, U1},
 };

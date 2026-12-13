@@ -1,4 +1,4 @@
-use numo::{FitsBits, Uint, typenum::Unsigned};
+use karat::{FitsBits, Uint, typenum::Unsigned};
 
 // The bounds of a generic caller do not prove that the width fills the limbs.
 fn from_limbs<B: FitsBits<[u64; 4]>>(limbs: [u64; 4]) -> Uint<B, [u64; 4]> {

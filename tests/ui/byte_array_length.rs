@@ -1,4 +1,4 @@
-use numo::u256;
+use karat::u256;
 
 fn main() {
   // 256 bits have 32 bytes, which is the length of the type of their array.

@@ -1,4 +1,4 @@
-use numo::{Decimal, FixedDecimal, MutableStorage, Storage};
+use karat::{Decimal, FixedDecimal, MutableStorage, Storage};
 
 // `+=` stores into the storage of its target, so it needs a storage that holds the coefficient in
 // place, which `Storage` alone does not promise. The bound on the decimal of the inline twin is

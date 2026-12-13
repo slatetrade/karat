@@ -94,7 +94,7 @@ macro_rules! storage_decimal {
       /// assert_eq!(kind("1e1"), Err(ParseErrorKind::OutOfRange));
       /// assert_eq!(kind(&format!("0.{}", "0".repeat(65535))).map(|zero| zero.scale()), Ok(65535));
       /// assert_eq!(kind(&format!("0.{}", "0".repeat(65536))), Err(ParseErrorKind::ScaleTooLarge));
-      /// # Ok::<(), numo::ParseError>(())
+      /// # Ok::<(), karat::ParseError>(())
       /// ```
       pub const fn parse(s: &str) -> Result<Self, ParseError> {
         let input = s.as_bytes();
@@ -543,7 +543,7 @@ macro_rules! storage_decimal {
       /// assert_eq!(kind("0.05"), Err(ParseErrorKind::Inexact));
       /// // Out of range and inexact at once.
       /// assert_eq!(kind("10.05"), Err(ParseErrorKind::OutOfRange));
-      /// # Ok::<(), numo::ParseError>(())
+      /// # Ok::<(), karat::ParseError>(())
       /// ```
       pub const fn parse(s: &str) -> Result<Self, ParseError> {
         let input = s.as_bytes();
@@ -932,7 +932,7 @@ macro_rules! storage_decimal {
       /// assert_eq!(kind("0.05"), Err(ParseErrorKind::Inexact));
       /// // Out of range and inexact at once.
       /// assert_eq!(kind("10.05"), Err(ParseErrorKind::OutOfRange));
-      /// # Ok::<(), numo::ParseError>(())
+      /// # Ok::<(), karat::ParseError>(())
       /// ```
       pub const fn parse(s: &str) -> Result<Self, ParseError> {
         let input = s.as_bytes();
@@ -1417,13 +1417,13 @@ macro_rules! storage_decimal {
 
   // The imports of an example, the listed items of the crate and the storage, in `rustfmt` order.
   (@use $items:literal, $sign:ident native $repr:ident) => {
-    concat!("use numo::{", $items, ", typenum::U1};")
+    concat!("use karat::{", $items, ", typenum::U1};")
   };
   (@use $items:literal, signed wide $repr:ident) => {
-    concat!("use numo::{", $items, ", ", stringify!($repr), ", typenum::U1};")
+    concat!("use karat::{", $items, ", ", stringify!($repr), ", typenum::U1};")
   };
   (@use $items:literal, unsigned wide $repr:ident) => {
-    concat!("use numo::{", $items, ", typenum::U1, ", stringify!($repr), "};")
+    concat!("use karat::{", $items, ", typenum::U1, ", stringify!($repr), "};")
   };
 
   // A native coefficient compares with an integer literal, a wide one through its text.

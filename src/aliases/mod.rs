@@ -24,8 +24,8 @@
 //! 16, 32, 64 and 128, whose names `core::num` already uses for its own types: its `NonZeroU8` is
 //! `NonZero<u8>`, a different type from `NonZeroUint<U8, NonZero<u8>>`.
 //!
-//! The crate root re-exports every alias, so `numo::u7` and `numo::aliases::u7` are the same type,
-//! and so are `numo::NonZeroU7` and `numo::aliases::NonZeroU7`.
+//! The crate root re-exports every alias, so `karat::u7` and `karat::aliases::u7` are the same type,
+//! and so are `karat::NonZeroU7` and `karat::aliases::NonZeroU7`.
 
 // The aliases follow the names of the primitive integers.
 #![allow(non_camel_case_types)]

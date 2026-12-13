@@ -12,13 +12,13 @@ error[E0599]: the associated function or constant `MAX` exists for struct `Uint<
  ::: $CARGO/typenum-$VERSION/src/bit.rs
   |
   | pub struct B0;
-  | ------------- doesn't satisfy `B0: numo::width::sealed::BitsFit`
+  | ------------- doesn't satisfy `B0: karat::width::sealed::BitsFit`
   |
   = note: the following trait bounds were not satisfied:
-          `B0: numo::width::sealed::BitsFit`
+          `B0: karat::width::sealed::BitsFit`
           which is required by `UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B1>, B0>, B1>, B1>, B0>, B0>: FitsBits<[u64; 4]>`
 
-error[E0599]: the associated function or constant `MIN` exists for struct `numo::Int<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B1>, [u64; 1]>`, but its trait bounds were not satisfied
+error[E0599]: the associated function or constant `MIN` exists for struct `karat::Int<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B1>, [u64; 1]>`, but its trait bounds were not satisfied
  --> tests/ui/width_too_wide.rs:9:36
   |
 9 |   let _min = Int::<U65, [u64; 1]>::MIN;
@@ -32,8 +32,8 @@ error[E0599]: the associated function or constant `MIN` exists for struct `numo:
  ::: $CARGO/typenum-$VERSION/src/bit.rs
   |
   | pub struct B0;
-  | ------------- doesn't satisfy `B0: numo::width::sealed::BitsFit`
+  | ------------- doesn't satisfy `B0: karat::width::sealed::BitsFit`
   |
   = note: the following trait bounds were not satisfied:
-          `B0: numo::width::sealed::BitsFit`
+          `B0: karat::width::sealed::BitsFit`
           which is required by `UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B1>: FitsBits<[u64; 1]>`

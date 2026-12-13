@@ -1,4 +1,4 @@
-use numo::{Int, Uint, typenum::U7};
+use karat::{Int, Uint, typenum::U7};
 
 fn main() {
   // `Int` stores a signed native integer, and `Uint` an unsigned one.

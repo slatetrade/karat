@@ -7,18 +7,18 @@ error[E0599]: the associated function or constant `ONE` exists for struct `Uint<
  ::: $CARGO/typenum-$VERSION/src/uint.rs
   |
   | pub struct UTerm;
-  | ---------------- doesn't satisfy `UTerm: numo::typenum::NonZero`
+  | ---------------- doesn't satisfy `UTerm: karat::typenum::NonZero`
   |
   = note: the following trait bounds were not satisfied:
-          `UTerm: numo::typenum::NonZero`
+          `UTerm: karat::typenum::NonZero`
 
-error[E0277]: the trait bound `UTerm: numo::typenum::NonZero` is not satisfied
+error[E0277]: the trait bound `UTerm: karat::typenum::NonZero` is not satisfied
  --> tests/ui/uint_u0_has_no_one.rs:7:45
   |
 7 |   let _product: u0 = [u0::ZERO].into_iter().product();
-  |                                             ^^^^^^^ the trait `numo::typenum::NonZero` is not implemented for `UTerm`
+  |                                             ^^^^^^^ the trait `karat::typenum::NonZero` is not implemented for `UTerm`
   |
-help: the following other types implement trait `numo::typenum::NonZero`
+help: the following other types implement trait `karat::typenum::NonZero`
  --> $CARGO/typenum-$VERSION/src/uint.rs
   |
   | impl<U: Unsigned, B: Bit> NonZero for UInt<U, B> {}

@@ -1,4 +1,4 @@
-use numo::{
+use karat::{
   Limbs,
   typenum::{Sum, U1, U200, U65536},
 };

@@ -1,4 +1,4 @@
-use numo::{Uint, typenum::U17};
+use karat::{Uint, typenum::U17};
 
 fn main() {
   // The obligation of `Default` reports the diagnostic of the width check.

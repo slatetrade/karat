@@ -1,4 +1,4 @@
-use numo::UintRepr;
+use karat::UintRepr;
 
 // A bound `R: UintRepr` reaches the methods of its sealed supertrait, which take a token that only
 // the crate can make.

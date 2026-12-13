@@ -1,24 +1,24 @@
-error[E0277]: cannot divide `numo::Int<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, i8>` by `NonZeroInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, std::num::NonZero<i8>>`
+error[E0277]: cannot divide `karat::Int<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, i8>` by `NonZeroInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, std::num::NonZero<i8>>`
  --> tests/ui/int_div_nonzero_int.rs:8:27
   |
 8 |   let _quotient = i7::MIN / divisor;
-  |                           ^ no implementation for `numo::Int<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, i8> / NonZeroInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, std::num::NonZero<i8>>`
+  |                           ^ no implementation for `karat::Int<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, i8> / NonZeroInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, std::num::NonZero<i8>>`
   |
-  = help: the trait `Div<NonZeroInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, std::num::NonZero<i8>>>` is not implemented for `numo::Int<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, i8>`
+  = help: the trait `Div<NonZeroInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, std::num::NonZero<i8>>>` is not implemented for `karat::Int<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, i8>`
 help: the following other types implement trait `Div<Rhs>`
  --> src/integer/arithmetic/mod.rs
   |
   |       impl<B: FitsBits<R>, R: $repr> $op for $type<B, R> {
-  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `numo::Int<B, R>` implements `Div`
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `karat::Int<B, R>` implements `Div`
 ...
   |       impl<B: FitsBits<R>, R: $repr> $op<&$type<B, R>> for $type<B, R> {
-  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `numo::Int<B, R>` implements `Div<&numo::Int<B, R>>`
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `karat::Int<B, R>` implements `Div<&karat::Int<B, R>>`
 ...
   |       impl<B: FitsBits<R>, R: $repr> $op<$type<B, R>> for &$type<B, R> {
-  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&numo::Int<B, R>` implements `Div<numo::Int<B, R>>`
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&karat::Int<B, R>` implements `Div<karat::Int<B, R>>`
 ...
   |       impl<B: FitsBits<R>, R: $repr> $op<&$type<B, R>> for &$type<B, R> {
-  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&numo::Int<B, R>` implements `Div`
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&karat::Int<B, R>` implements `Div`
 ...
   | / division_operator!(
   | |   Int: IntRepr, IntReprMut;

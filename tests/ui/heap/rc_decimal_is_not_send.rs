@@ -1,6 +1,6 @@
 use std::{rc::Rc, thread};
 
-use numo::{
+use karat::{
   Decimal, Uint,
   typenum::{U18, U60, U320},
 };

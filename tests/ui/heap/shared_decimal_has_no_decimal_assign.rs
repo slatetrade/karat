@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use numo::{
+use karat::{
   Decimal, DecimalAssign, Uint,
   typenum::{U18, U60, U320},
 };

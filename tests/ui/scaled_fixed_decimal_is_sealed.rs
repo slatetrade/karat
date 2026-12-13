@@ -1,4 +1,4 @@
-use numo::{
+use karat::{
   Decimal, FixedDecimal, Scaled,
   typenum::{U0, U1},
 };
@@ -62,8 +62,8 @@ impl FixedDecimal for Scaled<Local> {
     None
   }
 
-  fn quantize(&self, _: &Self, _: numo::RoundingMode) -> Result<Self, numo::QuantizeError> {
-    Err(numo::QuantizeError::InvalidStep)
+  fn quantize(&self, _: &Self, _: karat::RoundingMode) -> Result<Self, karat::QuantizeError> {
+    Err(karat::QuantizeError::InvalidStep)
   }
 
   fn is_multiple_of(&self, _: &Self) -> bool {
