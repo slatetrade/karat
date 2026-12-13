@@ -41,7 +41,7 @@ use std::{
   thread::LocalKey,
 };
 
-use numo::{
+use karat::{
   ArrayInteger, CheckedCastFrom, CheckedOps, FixedInteger, FixedNonZero, FromLimbs, Int,
   IntegerBits, IntegerByteOrder, IntegerFloat, IntegerMath, IntegerOne, NonZeroInt, NonZeroLimits,
   NonZeroUint, SaturatingOps, SignedBits, SignedFixedInteger, SignedNonZero, Uint, UnsignedBits,
@@ -1331,7 +1331,7 @@ macro_rules! heap_decimal {
       num::NonZero,
     };
 
-    use numo::{
+    use karat::{
       Decimal, DecimalFloat, DecimalOne, FixedDecimal, RoundingMode, Scaled, SignedFixedDecimal,
       typenum::{U8, U10, U18, U58, U60, U320},
     };

@@ -1,4 +1,4 @@
-use numo::Storage;
+use karat::Storage;
 
 // Code generic over the storage of a decimal.
 fn storage<R: Storage>() {}
