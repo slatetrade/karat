@@ -27,7 +27,7 @@ use ::proptest::{
 };
 
 use crate::{
-  BytesRepr, Decimal, FitsBytes, FixedBytes, FixedHash, RoundingMode,
+  BytesRepr, Decimal, FitsBytes, FixedBytes, FixedHash, Rounded, RoundingMode,
   layout::{Layout, Storage, Token},
   sample::{self, BytesMarker, Chain, DecimalMarker, MODES, Source, bytes_shrink_candidate},
 };
@@ -555,6 +555,110 @@ where
   fn arbitrary_with(_: ()) -> FixedHashStrategy<B, R> {
     FixedHashStrategy {
       inner: FixedBytesStrategy { bytes: PhantomData },
+    }
+  }
+}
+
+/// The strategy of [`Rounded<D, P>`](Rounded), returned by `any::<Rounded<D, P>>()`.
+///
+/// It delegates generation and shrinking to the strategy `S` of the wrapped type `D`.
+#[must_use = "strategies do nothing unless used"]
+pub struct RoundedStrategy<S, P> {
+  inner: S,
+  _policy: PhantomData<fn() -> P>,
+}
+
+impl<S: fmt::Debug, P> fmt::Debug for RoundedStrategy<S, P> {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.debug_struct("RoundedStrategy")
+      .field("inner", &self.inner)
+      .finish()
+  }
+}
+
+impl<S: Clone, P> Clone for RoundedStrategy<S, P> {
+  fn clone(&self) -> Self {
+    Self {
+      inner: self.inner.clone(),
+      _policy: PhantomData,
+    }
+  }
+}
+
+impl<S: Copy, P> Copy for RoundedStrategy<S, P> {}
+
+impl<S, P> Strategy for RoundedStrategy<S, P>
+where
+  S: Strategy,
+{
+  type Tree = RoundedValueTree<S::Tree, P>;
+  type Value = Rounded<S::Value, P>;
+
+  fn new_tree(&self, runner: &mut TestRunner) -> NewTree<Self> {
+    self.inner.new_tree(runner).map(|inner| RoundedValueTree {
+      inner,
+      _policy: PhantomData,
+    })
+  }
+}
+
+/// The value tree of [`Rounded<D, P>`](Rounded), delegating shrinking to the inner value tree `T`.
+pub struct RoundedValueTree<T, P> {
+  inner: T,
+  _policy: PhantomData<fn() -> P>,
+}
+
+impl<T: fmt::Debug, P> fmt::Debug for RoundedValueTree<T, P> {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.debug_struct("RoundedValueTree")
+      .field("inner", &self.inner)
+      .finish()
+  }
+}
+
+impl<T: Clone, P> Clone for RoundedValueTree<T, P> {
+  fn clone(&self) -> Self {
+    Self {
+      inner: self.inner.clone(),
+      _policy: PhantomData,
+    }
+  }
+}
+
+impl<T: Copy, P> Copy for RoundedValueTree<T, P> {}
+
+impl<T, P> ValueTree for RoundedValueTree<T, P>
+where
+  T: ValueTree,
+{
+  type Value = Rounded<T::Value, P>;
+
+  fn current(&self) -> Rounded<T::Value, P> {
+    Rounded::new(self.inner.current())
+  }
+
+  fn simplify(&mut self) -> bool {
+    self.inner.simplify()
+  }
+
+  fn complicate(&mut self) -> bool {
+    self.inner.complicate()
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "proptest")))]
+impl<D, P> Arbitrary for Rounded<D, P>
+where
+  D: Arbitrary,
+  P: 'static,
+{
+  type Parameters = D::Parameters;
+  type Strategy = RoundedStrategy<D::Strategy, P>;
+
+  fn arbitrary_with(args: Self::Parameters) -> Self::Strategy {
+    RoundedStrategy {
+      inner: D::arbitrary_with(args),
+      _policy: PhantomData,
     }
   }
 }

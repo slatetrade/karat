@@ -10,8 +10,15 @@ use core::{
 
 use typenum::{And, Diff, Max, Maximum, Sum};
 
+#[cfg(feature = "maths")]
+#[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
+pub use error::MathsError;
 pub use error::{ConvertError, DivideError, ParseError, ParseErrorKind, QuantizeError};
 pub use literal::{DecimalLiteral, LiteralText};
+#[cfg(feature = "maths")]
+#[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
+pub use maths::DecimalMaths;
+pub use rounded::Rounded;
 pub use scaled::Scaled;
 pub use traits::{
   ConstDecimalOne, ConstFixedDecimal, ConvertTo, DecimalAssign, DecimalFloat, DecimalOne, DivRound,
@@ -37,8 +44,11 @@ mod format;
 ))]
 mod heap;
 mod literal;
+#[cfg(feature = "maths")]
+mod maths;
 mod ops;
 mod parse;
+mod rounded;
 mod scaled;
 mod storage;
 mod traits;

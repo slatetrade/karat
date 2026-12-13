@@ -216,6 +216,18 @@ impl<D> Scaled<D> {
   pub const fn scale(&self) -> u16 {
     self.scale
   }
+
+  /// Borrows the wrapped decimal mutably for crate-internal wrappers such as `Rounded`.
+  #[inline]
+  pub(super) const fn value_mut(&mut self) -> &mut D {
+    &mut self.value
+  }
+
+  /// Updates the scale for crate-internal wrappers such as `Rounded`.
+  #[inline]
+  pub(super) const fn set_scale(&mut self, scale: u16) {
+    self.scale = scale;
+  }
 }
 
 // Not `const`: stable Rust rejects a `const fn` that moves a field out of a value of a generic
@@ -347,7 +359,7 @@ where
 
 /// The scale of a value rounded or divided into `T`: the fraction digits of `T`, which a `u16`
 /// always holds.
-fn fraction_scale<T: FixedDecimal>() -> u16 {
+pub(super) fn fraction_scale<T: FixedDecimal>() -> u16 {
   u16::try_from(T::FRACTION).unwrap_or(u16::MAX)
 }
 
