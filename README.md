@@ -1,15 +1,18 @@
-# karat
+<div align="center">
 
-> Exact fixed-point decimals and arbitrary-width integers for Rust — compile-time capacity checks, selectable inline or heap storage, `no_std` without allocation.
+<h1>karat</h1>
 
-[![Crates.io](https://img.shields.io/crates/v/karat?style=flat-square&label=crates.io&labelColor=0F172A&color=0284C7)][crates-url]
-[![Docs.rs](https://img.shields.io/docsrs/karat?style=flat-square&label=docs.rs&labelColor=0F172A&color=0F766E)][docs-url]
-[![CI](https://img.shields.io/github/actions/workflow/status/slatetrade/karat/ci.yml?branch=main&style=flat-square&label=ci&labelColor=0F172A)][ci-url]
-[![Coverage](https://img.shields.io/codecov/c/github/slatetrade/karat?style=flat-square&label=coverage&labelColor=0F172A)][codecov-url]
-![no_std](https://img.shields.io/badge/no__std-zero--alloc-0F766E?style=flat-square&labelColor=0F172A)
-[![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-334155?style=flat-square&labelColor=0F172A)](#license)
+**A unified, compile-time-checked numeric and fixed-width primitive suite for Rust.**
 
-[Overview](#overview) · [Quick Start](#quick-start) · [Decimal & Scaled](#decimal--scaled) · [Integers & Non-Zero](#integers--non-zero) · [Storage Model](#storage-model) · [Serde & Testing](#serde--testing) · [Features](#features) · [License](#license)
+Exact fixed-point decimals up to 308 digits, arbitrary-width integers and non-zero types, selectable inline or off-stack storage, and an expanding family of fixed-width bit, byte, hash, floating-point, and atomic primitives — built on a zero-allocation `no_std` core for financial engines, cryptography, protocol codecs, and embedded systems.
+
+[![Crates.io][crates-badge]][crates-url]
+[![Docs.rs][docs-badge]][docs-url]
+[![CI][ci-badge]][ci-url]
+[![Coverage][codecov-badge]][codecov-url]
+[![License][license-badge]](#license)
+
+</div>
 
 ---
 
@@ -31,8 +34,9 @@
 | `Scaled<D>` | Presentation-scale wrapper over `Decimal` preserving input trailing fraction digits while comparing and hashing by value | Available |
 | `Uint<Bits, Repr>` / `Int<Bits, Repr>` | Arbitrary-width unsigned and two's-complement integers (0–65536 bits default storage, unlimited explicit storage), aliases `u0`–`u1024`, `i0`–`i1024`, `u2048`, `u4096`, `i2048`, `i4096` | Available |
 | `NonZeroUint<Bits, Repr>` / `NonZeroInt<Bits, Repr>` | Non-zero arbitrary-width integers with `Option` niche optimization on native and heap storages, panic-free `Uint / NonZeroUint` division | Available |
-| Standard floating-point formats | `f16`, `bf16`, `f128` and IEEE 754 interchange formats | Planned |
-| Atomic integers | Atomic counterparts for fixed-width integer types | Planned |
+| `FixedBits`, `FixedBytes`, `FixedHash` | Fixed-width bit arrays, byte arrays, hashes, compile-time literals, and protocol/Web3 codecs (`eip55`, `bs58`, etc.) | In Progress |
+| `Rounded<D, P>`, `maths`, modular & subquadratic math | Policy-rounded decimals, `no_std` transcendental/elementary functions, modular arithmetic, GCD/LCM, and Karatsuba/Toom-Cook/Hensel acceleration | In Progress |
+| Standard floating-point & atomic integers | IEEE 754 interchange formats (`f16`, `bf16`, `f128`) and atomic counterparts for fixed-width integers | Planned |
 
 ---
 
@@ -291,6 +295,12 @@ The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, Decim
 See [LICENSE-APACHE](LICENSE-APACHE) and [LICENSE-MIT](LICENSE-MIT) for details.
 
 Copyright (c) 2026 SlateTrade Authors.
+
+[crates-badge]: https://img.shields.io/crates/v/karat?style=flat-square&logo=rust&logoColor=38BDF8&label=crates.io&labelColor=0E1520&color=0EA5E9
+[docs-badge]: https://img.shields.io/docsrs/karat?style=flat-square&logo=docsdotrs&logoColor=38BDF8&label=docs.rs&labelColor=0E1520&color=0284C7
+[ci-badge]: https://img.shields.io/github/actions/workflow/status/slatetrade/karat/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=38BDF8&label=ci&labelColor=0E1520
+[codecov-badge]: https://img.shields.io/codecov/c/github/slatetrade/karat?style=flat-square&logo=codecov&logoColor=2DD4BF&label=coverage&labelColor=0E1520
+[license-badge]: https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-2E425B?style=flat-square&labelColor=0E1520
 
 [crates-url]: https://crates.io/crates/karat
 [docs-url]: https://docs.rs/karat
