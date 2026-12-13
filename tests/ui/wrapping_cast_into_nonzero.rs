@@ -1,6 +1,6 @@
 use core::num::NonZero;
 
-use numo::{NonZeroUint, typenum::U8, u7};
+use karat::{NonZeroUint, typenum::U8, u7};
 
 fn main() {
   // A wrapped or saturated value may be zero, so a non-zero integer is a target of the casts that

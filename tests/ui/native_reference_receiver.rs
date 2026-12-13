@@ -1,4 +1,4 @@
-use numo::CheckedOps;
+use karat::CheckedOps;
 
 // With `CheckedOps` in scope, a method call on a reference `&u8` resolves to
 // `<u8 as CheckedOps>::checked_add(&self, &u8)` at the first probe step (`&u8`), before

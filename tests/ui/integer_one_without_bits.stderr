@@ -1,10 +1,10 @@
-error[E0277]: the trait bound `UTerm: numo::typenum::NonZero` is not satisfied
+error[E0277]: the trait bound `UTerm: karat::typenum::NonZero` is not satisfied
   --> tests/ui/integer_one_without_bits.rs:12:25
    |
 12 |   let _unsigned = one::<Uint<U0>>();
-   |                         ^^^^^^^^ the trait `numo::typenum::NonZero` is not implemented for `UTerm`
+   |                         ^^^^^^^^ the trait `karat::typenum::NonZero` is not implemented for `UTerm`
    |
-help: the following other types implement trait `numo::typenum::NonZero`
+help: the following other types implement trait `karat::typenum::NonZero`
   --> $CARGO/typenum-$VERSION/src/uint.rs
    |
    | impl<U: Unsigned, B: Bit> NonZero for UInt<U, B> {}
@@ -34,7 +34,7 @@ error[E0271]: type mismatch resolving `<UInt<UTerm, B1> as IsGreater>::Output ==
 14 |   let _signed = one::<Int<U1>>();
    |                       ^^^^^^^ expected `B1`, found `B0`
    |
-   = note: required for `numo::Int<UInt<UTerm, B1>, i8>` to implement `IntegerOne`
+   = note: required for `karat::Int<UInt<UTerm, B1>, i8>` to implement `IntegerOne`
 note: required by a bound in `one`
   --> tests/ui/integer_one_without_bits.rs:6:11
    |

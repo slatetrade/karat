@@ -725,7 +725,7 @@ fn partial_widths_and_stepwise_folds() {
   );
 }
 
-/// Compares `numo::Wrapping` and `numo::Saturating` at the five full native widths (`U8`, `U16`,
+/// Compares `karat::Wrapping` and `karat::Saturating` at the five full native widths (`U8`, `U16`,
 /// `U32`, `U64`, `U128`), unsigned and signed, directly against `core::num::Wrapping` and
 /// `core::num::Saturating`.
 #[test]

@@ -1,4 +1,4 @@
-use numo::{
+use karat::{
   ConvertTo, Decimal, DivRound, ExactMul, Scaled, WidenTo,
   typenum::{U2, U4, U8, U10},
 };

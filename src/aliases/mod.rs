@@ -32,12 +32,12 @@
 //! native widths 8 to 128 have aliases too, since no primitive type is named `b8`; any other width
 //! is written out, as in `FixedBits<U24>`. Note the case difference from `typenum`'s type-level
 //! bits: lowercase [`b0`] and [`b1`] are value types (`FixedBits` of zero bits and of one bit),
-//! whereas uppercase [`typenum::B0`] and [`typenum::B1`] (exported in [`numo::typenum`](typenum))
+//! whereas uppercase [`typenum::B0`] and [`typenum::B1`] (exported in [`karat::typenum`](typenum))
 //! are `typenum`'s type-level bit types.
 //!
-//! The crate root re-exports every alias, so `numo::u7` and `numo::aliases::u7` are the same type,
-//! and so are `numo::NonZeroU7`, `numo::aliases::NonZeroU7`, `numo::b256` and
-//! `numo::aliases::b256`.
+//! The crate root re-exports every alias, so `karat::u7` and `karat::aliases::u7` are the same type,
+//! and so are `karat::NonZeroU7`, `karat::aliases::NonZeroU7`, `karat::b256` and
+//! `karat::aliases::b256`.
 
 // The aliases follow the names of the primitive integers.
 #![allow(non_camel_case_types)]
