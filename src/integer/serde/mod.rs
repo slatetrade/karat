@@ -15,9 +15,9 @@
 //! number token, a map of one entry through which serde_json with `arbitrary_precision` hands over
 //! a number outside the 64-bit range. Every other input gets the fixed message
 //! `expected an integer`, and a rejected value the text of the error of the casts or of `FromStr`,
-//! so that no error that numo builds names the input.
+//! so that no error that karat builds names the input.
 //!
-//! The helper modules of `numo::serde` write and read through the same paths, each with a fixed
+//! The helper modules of `karat::serde` write and read through the same paths, each with a fixed
 //! message of its own: `decimal` writes the decimal text and reads with the visitor of the
 //! defaults, without serde_json's number token; `quantity` writes the text of `{:#x}` and
 //! `fixed_hex` the digits of the words of the casts, and both read their grammars on the bytes of a
@@ -32,7 +32,7 @@
 //! bytes as `be_bytes` reads them, and ruint's grammar, decoding the digits of a radix that is a
 //! power of two into the array of the bytes, and copying decimal digits into a buffer of the width
 //! for `FromStr`. The sealed trait of each helper is implemented here for every type that its paths
-//! take, and its public trait for numo's integers and the native integers that it serves.
+//! take, and its public trait for karat's integers and the native integers that it serves.
 
 use core::{
   fmt,
@@ -384,7 +384,7 @@ where
 
   // serde_json's number token, where the visitor reads it: one entry, whose key is the token and
   // whose value is the text of the number. A map without an entry, with another key or with a
-  // second entry is rejected; numo cannot tell the token from a map of that one entry.
+  // second entry is rejected; karat cannot tell the token from a map of that one entry.
   fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
     let expected = self.expected;
     if !self.token {
@@ -661,10 +661,10 @@ helper! {
   read(CheckedTarget + FromStr<Err = ParseIntError>) with drive_decimal, DecimalOption;
 }
 
-/// Implements the public trait of a helper module for numo's integers over every storage of their
+/// Implements the public trait of a helper module for karat's integers over every storage of their
 /// storage traits, written `Trait for Integer: Repr, ..`, for the non-zero integers, written
 /// `Trait for nonzero Name: Repr, ..`, and for native integers and their `NonZero`, written
-/// `Trait for natives native, ..`; and for the widths of numo's integers and of the non-zero
+/// `Trait for natives native, ..`; and for the widths of karat's integers and of the non-zero
 /// integers that have an array of bytes, up to 8192 bits, written
 /// `Trait for bytes Integer: Repr, ..` and `Trait for bytes nonzero Name: Repr, ..`.
 macro_rules! helper_impls {
@@ -1101,7 +1101,7 @@ helper_impls!(Typed for Uint: UintRepr, Int: IntRepr);
 helper_impls!(Typed for nonzero NonZeroUint: NonZeroUintRepr, NonZeroInt: NonZeroIntRepr);
 
 /// The array of the bytes of a value of a type, `[u8; BYTES]`, through which the bytes helpers
-/// write a value and read a sequence of bytes: for numo's integers the array of the width that
+/// write a value and read a sequence of bytes: for karat's integers the array of the width that
 /// `u8: LimbArray<B>` names, as for `ByteArray`, which exists up to 8192 bits, and for a native
 /// integer and its `NonZero` the array of its size.
 trait ByteBuffer {
@@ -1112,7 +1112,7 @@ trait ByteBuffer {
   fn zero_bytes() -> Self::Bytes;
 }
 
-/// Implements [`ByteBuffer`] for numo's integers, written `Integer, ..`, and for native integers
+/// Implements [`ByteBuffer`] for karat's integers, written `Integer, ..`, and for native integers
 /// and their `NonZero`, written `natives native, ..`.
 macro_rules! byte_buffers {
   (natives $($native:ident),+) => {$(
@@ -1509,7 +1509,7 @@ helper_impls!(LeBytes for natives u8, u16, u32, u64, u128, i8, i16, i32, i64, i1
 
 /// The buffer of the decimal digits of a value of a type, through which `ruint` reads a decimal
 /// string: `[[u8; 3]; BYTES]`, three bytes for each byte of the width, which hold the digits of
-/// every value of the width, as a byte adds at most 2.41 decimal digits. For numo's unsigned
+/// every value of the width, as a byte adds at most 2.41 decimal digits. For karat's unsigned
 /// integers `BYTES` is the length of the array that `u8: LimbArray<B>` names, which exists up to
 /// 8192 bits, and for an unsigned native integer and its `NonZero` the bytes of its size.
 trait DigitBuffer {
@@ -1520,7 +1520,7 @@ trait DigitBuffer {
   fn zero_digits() -> Self::Digits;
 }
 
-/// Implements [`DigitBuffer`] for numo's unsigned integers, written `Integer, ..`, and for unsigned
+/// Implements [`DigitBuffer`] for karat's unsigned integers, written `Integer, ..`, and for unsigned
 /// native integers and their `NonZero`, written `natives native, ..`.
 macro_rules! digit_buffers {
   (natives $($native:ident),+) => {$(

@@ -3,7 +3,7 @@
 //!
 //! The impls are written against `serde_core`, whose traits `serde` re-exports from version
 //! 1.0.220 on, so they need a build whose `serde` is 1.0.220 or later. The feature turns on no
-//! feature of any other crate, and numo allocates nothing to write or read a value.
+//! feature of any other crate, and karat allocates nothing to write or read a value.
 //!
 //! # The forms of the types
 //!
@@ -30,19 +30,19 @@
 //! The table of the classes and the details are in [`serde`](crate::Uint#serde).
 //!
 //! The text of an integer above 128 bits, and of a `Scaled` whose scale is above the fraction
-//! digits of its decimal, is written through `collect_str`, which numo streams with no buffer and
+//! digits of its decimal, is written through `collect_str`, which karat streams with no buffer and
 //! no allocation. A format that keeps serde's default `collect_str`, such as bincode, ciborium,
 //! rmp-serde or toml, collects the text in a `String` of its own.
 //!
 //! # Errors
 //!
-//! No error that numo builds names the rejected input. An input of the wrong kind gets the fixed
+//! No error that karat builds names the rejected input. An input of the wrong kind gets the fixed
 //! message of its path, such as `expected an integer` for the default of an integer, and so does an
-//! error that the format builds from numo's description of the expected input. An input of the
-//! right kind that numo rejects gets the text of std's error of its path: the text of
+//! error that the format builds from karat's description of the expected input. An input of the
+//! right kind that karat rejects gets the text of std's error of its path: the text of
 //! [`TryFromIntError`](core::num::TryFromIntError) for a number outside the range of an integer,
 //! that of [`ParseIntError`](core::num::ParseIntError) for a string that does not parse as one, and
-//! the [`ParseError`] of a decimal. An error that a format builds without numo's description of the
+//! the [`ParseError`] of a decimal. An error that a format builds without karat's description of the
 //! expected input passes through as the format wrote it and may name the input: ciborium's type
 //! errors, toml's line of the value, and serde's buffer of untagged enums and flattened structs
 //! when it meets a 128-bit integer. So does every other error of the format, such as the end of the
@@ -61,7 +61,7 @@
 //!   number outside the 128-bit range that a 64-bit float prints with the same digits, such as 1
 //!   followed by 39 zeros. Quote such a value, or use [`decimal`]. With the feature, serde_json
 //!   hands such a number over as a map of one entry, whose key is a token private to serde_json;
-//!   numo reads a map of that one entry as the integer that its value writes, in every format and
+//!   karat reads a map of that one entry as the integer that its value writes, in every format and
 //!   every build, and rejects it if serde_json changes the token.
 //! - A JSON number above 2^53 loses its exact value in a reader whose numbers are 64-bit floats,
 //!   such as JavaScript. [`decimal`] writes a string.
@@ -76,13 +76,13 @@
 //!   reads every value there but one of 65 to 128 bits.
 //! - serde_test's bare deserializer panics when it is asked whether it is human-readable, so a test
 //!   wraps a value of 0 to 64 or of more than 128 bits with `readable()` or `compact()`.
-//! - A numo integer takes a decimal string, so in an untagged enum of an integer and a string, the
+//! - A karat integer takes a decimal string, so in an untagged enum of an integer and a string, the
 //!   JSON string `"5"` selects the integer, where a native integer leaves it to the string.
 //!
 //! # Helpers
 //!
 //! A helper is a module with two leaves, `required` for a field of an integer and `optional` for an
-//! `Option` of it, which a field names in `#[serde(with = "...")]`. Each takes numo's integers and
+//! `Option` of it, which a field names in `#[serde(with = "...")]`. Each takes karat's integers and
 //! the native integers through a sealed trait, and each but `ruint`, whose form is ruint's, writes
 //! the same form in every format:
 //!
@@ -121,16 +121,16 @@
 //!
 //! ```
 //! # use serde_full as serde;
-//! use numo::u256;
+//! use karat::u256;
 //! use serde::{Deserialize, Serialize};
 //!
 //! #[derive(Serialize, Deserialize)]
 //! # #[serde(crate = "serde")]
 //! struct Transaction {
-//!   #[serde(with = "numo::serde::quantity::required")]
+//!   #[serde(with = "karat::serde::quantity::required")]
 //!   value: u256,
 //!   // `default` reads a missing field as `None`; the field is always written, `null` in JSON.
-//!   #[serde(default, with = "numo::serde::quantity::optional")]
+//!   #[serde(default, with = "karat::serde::quantity::optional")]
 //!   gas: Option<u256>,
 //! }
 //!
@@ -145,12 +145,12 @@
 //! written in names its fields, as JSON, TOML and YAML do: a positional format, such as postcard,
 //! bincode or MessagePack's arrays, reads the next field in the place of a skipped one.
 //!
-//! # `use numo::*`
+//! # `use karat::*`
 //!
-//! A crate that imports all of numo with `use numo::*` brings this module into scope, where its
+//! A crate that imports all of karat with `use karat::*` brings this module into scope, where its
 //! name collides with the `serde` crate: `use serde::Serialize` is then ambiguous, and
 //! `use ::serde::Serialize` compiles. As features unify, such a crate breaks as soon as any crate
-//! of its build turns the `serde` feature of numo on. Import numo's items by name, or through
+//! of its build turns the `serde` feature of karat on. Import karat's items by name, or through
 //! [`aliases`](crate::aliases).
 
 use core::{

@@ -30,14 +30,14 @@ error[E0283]: type annotations needed
    |
    = note: the type must implement `PartialOrd<Decimal<UInt<UTerm, B1>, UInt<UTerm, B1>, i8>>`
 
-error[E0277]: the trait bound `T: numo::__private::DecimalLiteral<generic::__Literal>` is not satisfied
+error[E0277]: the trait bound `T: karat::__private::DecimalLiteral<generic::__Literal>` is not satisfied
   --> tests/ui/dec_needs_a_type.rs:21:3
    |
 21 |   dec!(0.5)
-   |   ^^^^^^^^^ the trait `numo::__private::DecimalLiteral<generic::__Literal>` is not implemented for `T`
+   |   ^^^^^^^^^ the trait `karat::__private::DecimalLiteral<generic::__Literal>` is not implemented for `T`
    |
    = note: this error originates in the macro `$crate::dec` which comes from the expansion of the macro `dec` (in Nightly builds, run with -Z macro-backtrace for more info)
 help: consider further restricting type parameter `T` with trait `DecimalLiteral`
    |
-20 | fn generic<T: FixedDecimal + numo::__private::DecimalLiteral<generic::__Literal>>() -> T {
-   |                            +++++++++++++++++++++++++++++++++++++++++++++++++++++
+20 | fn generic<T: FixedDecimal + karat::__private::DecimalLiteral<generic::__Literal>>() -> T {
+   |                            ++++++++++++++++++++++++++++++++++++++++++++++++++++++

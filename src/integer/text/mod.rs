@@ -35,7 +35,7 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
   /// `Display`'s text whose digits are on the heap.
   ///
   /// ```
-  /// use numo::{Uint, typenum::U200, u7};
+  /// use karat::{Uint, typenum::U200, u7};
   ///
   /// assert_eq!(u7::new(100).to_str_radix(36), "2s");
   /// assert_eq!(u7::ZERO.to_str_radix(2), "0");
@@ -71,7 +71,7 @@ impl<B: FitsBits<R>, R: IntRepr> Int<B, R> {
   /// `String` is allocated once, with the capacity that the digits and the sign need.
   ///
   /// ```
-  /// use numo::i7;
+  /// use karat::i7;
   ///
   /// assert_eq!(i7::new(-1).to_str_radix(16), "-1");
   /// assert_eq!(format!("{:x}", i7::new(-1)), "7f");
