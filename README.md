@@ -2,15 +2,17 @@
 
 <h1>karat</h1>
 
-**A unified, compile-time-checked numeric and fixed-width primitive suite for Rust.**
-
-Exact fixed-point decimals up to 308 digits, arbitrary-width integers and non-zero types, selectable inline or off-stack storage, and an expanding family of fixed-width bit, byte, hash, floating-point, and atomic primitives — built on a zero-allocation `no_std` core for financial engines, cryptography, protocol codecs, and embedded systems.
-
 [![Crates.io][crates-badge]][crates-url]
 [![Docs.rs][docs-badge]][docs-url]
 [![CI][ci-badge]][ci-url]
 [![Coverage][codecov-badge]][codecov-url]
 [![License][license-badge]](#license)
+
+**A unified, compile-time-checked numeric and fixed-width primitive suite for Rust.**
+
+Exact fixed-point decimals up to 308 digits, arbitrary-width integers and non-zero types, selectable inline or off-stack storage, and an expanding family of fixed-width bit, byte, hash, floating-point, and atomic primitives — built on a zero-allocation `no_std` core for financial engines, cryptography, protocol codecs, and embedded systems.
+
+
 
 </div>
 
