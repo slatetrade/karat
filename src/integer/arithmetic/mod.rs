@@ -2486,7 +2486,7 @@ widening_mul! {
   /// `Sum<B, B2>: BitWidth`, which the bound `B: BitWidth` of the operands does not give:
   ///
   /// ```
-  /// use numo::{
+  /// use karat::{
   ///   BitWidth, Uint,
   ///   typenum::{self, U14, U64, U71},
   ///   u7, u256, u512,
@@ -2533,7 +2533,7 @@ widening_mul! {
   /// `Sum<B, B2>: BitWidth`, which the bound `B: BitWidth` of the operands does not give:
   ///
   /// ```
-  /// use numo::{
+  /// use karat::{
   ///   BitWidth, Int, i7,
   ///   typenum::{self, U14},
   /// };

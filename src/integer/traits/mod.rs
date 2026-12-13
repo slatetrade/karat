@@ -92,7 +92,7 @@ mod sealed {
 /// `FixedInteger::zero()`.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   BitWidth, FixedInteger, Int, Uint, u256,
 ///   typenum::{U7, U200},
 /// };
@@ -224,7 +224,7 @@ pub trait FixedInteger:
 /// ```
 /// use core::ops::AddAssign;
 ///
-/// use numo::{IntegerAssign, Uint, i7, typenum::U200, u7};
+/// use karat::{IntegerAssign, Uint, i7, typenum::U200, u7};
 ///
 /// // The sum of the values, each added by reference.
 /// fn total<T: IntegerAssign + for<'a> AddAssign<&'a T>>(values: &[T]) -> T {
@@ -276,7 +276,7 @@ pub trait IntegerAssign:
 /// `Int<B>`, as it provides [`FixedInteger`].
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   ConstFixedInteger, Int, Uint,
 ///   typenum::U7,
 ///   u7,
@@ -321,7 +321,7 @@ pub trait ConstFixedInteger: IntegerAssign + Copy {
 /// compute numbers of several digits of `Bits` bits, the least significant digit first, as below.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   BitWidth, FixedInteger, Uint, UnsignedFixedInteger, i7,
 ///   typenum::{U7, U200},
 ///   u7,
@@ -337,7 +337,7 @@ pub trait ConstFixedInteger: IntegerAssign + Copy {
 /// }
 ///
 /// assert!(is_min(smallest::<U7>()) && is_min(smallest::<U200>()));
-/// assert!(!is_min(numo::u256::MAX));
+/// assert!(!is_min(karat::u256::MAX));
 ///
 /// // Two numbers of two digits each, the least significant digit first.
 /// fn sum<B: BitWidth>(a: [Uint<B>; 2], b: [Uint<B>; 2]) -> ([Uint<B>; 2], bool) {
@@ -390,7 +390,7 @@ pub trait UnsignedFixedInteger: Sealed + Sized {
 /// as for the native integers.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   BitWidth, Int, SignedFixedInteger, Uint, i7, i256,
 ///   typenum::U7,
 ///   u7,
@@ -449,7 +449,7 @@ pub trait SignedFixedInteger: Sealed + Sized + Neg<Output = Self> {
 /// `B: IsGreater<U1, Output = True>` for `Int<B>`.
 ///
 /// ```
-/// use numo::{BitWidth, CheckedOps, IntegerOne, Uint, typenum::NonZero, u7};
+/// use karat::{BitWidth, CheckedOps, IntegerOne, Uint, typenum::NonZero, u7};
 ///
 /// fn successor<B: BitWidth + NonZero>(value: Uint<B>) -> Option<Uint<B>> {
 ///   value.checked_add(&Uint::<B>::ONE)
@@ -485,7 +485,7 @@ pub trait IntegerOne: FixedInteger + Product {
 /// those of [`IntegerOne`], and every integer that implements it implements this trait too.
 ///
 /// ```
-/// use numo::{ConstIntegerOne, Int, Uint, typenum::U7};
+/// use karat::{ConstIntegerOne, Int, Uint, typenum::U7};
 ///
 /// // Zero and one, in a constant context.
 /// const fn units<T: ConstIntegerOne>() -> [T; 2] {
@@ -517,7 +517,7 @@ pub trait ConstIntegerOne: IntegerOne + ConstFixedInteger {
 /// constants.
 ///
 /// ```
-/// use numo::{Int, NativeInteger, Uint, typenum::U7};
+/// use karat::{Int, NativeInteger, Uint, typenum::U7};
 ///
 /// fn doubled<T: NativeInteger<Native = u8>>(value: T) -> Option<T> {
 ///   T::try_new(value.value().checked_mul(2)?).ok()
@@ -566,7 +566,7 @@ pub trait NativeInteger: ConstFixedInteger {
 /// an array and put it in an allocation of its own.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   ArrayInteger, Int, i256,
 ///   typenum::{U100, U200},
 /// };
@@ -650,7 +650,7 @@ pub trait ArrayInteger: Sealed + Sized {
 /// storage of one.
 ///
 /// ```
-/// use numo::{FromLimbs, Uint, u256, typenum::U24};
+/// use karat::{FromLimbs, Uint, u256, typenum::U24};
 ///
 /// fn from_bytes<T: FromLimbs<Array = [u8; 3]>>(bytes: [u8; 3]) -> T {
 ///   T::from_limbs(bytes)
@@ -680,7 +680,7 @@ pub trait FromLimbs: ArrayInteger {
 /// trait in scope.
 ///
 /// ```
-/// use numo::{BitWidth, OverflowingOps, Uint, u7};
+/// use karat::{BitWidth, OverflowingOps, Uint, u7};
 ///
 /// fn wrapped_sum<B: BitWidth>(a: Uint<B>, b: Uint<B>) -> (Uint<B>, bool) {
 ///   a.overflowing_add(&b)
@@ -706,7 +706,7 @@ pub trait OverflowingOps: Sealed + Sized {
 /// trait in scope.
 ///
 /// ```
-/// use numo::{BitWidth, CheckedOps, Uint, u7};
+/// use karat::{BitWidth, CheckedOps, Uint, u7};
 ///
 /// fn total<B: BitWidth>(values: &[Uint<B>]) -> Option<Uint<B>> {
 ///   values.iter().try_fold(Uint::<B>::ZERO, |sum, value| sum.checked_add(value))
@@ -731,7 +731,7 @@ pub trait CheckedOps: Sealed + Sized {
 /// trait in scope.
 ///
 /// ```
-/// use numo::{BitWidth, Int, WrappingOps, i7};
+/// use karat::{BitWidth, Int, WrappingOps, i7};
 ///
 /// // The sum of the values modulo `2^Bits`.
 /// fn checksum<B: BitWidth>(values: &[Int<B>]) -> Int<B> {
@@ -757,7 +757,7 @@ pub trait WrappingOps: Sealed + Sized {
 /// trait in scope.
 ///
 /// ```
-/// use numo::{BitWidth, SaturatingOps, Uint, u7};
+/// use karat::{BitWidth, SaturatingOps, Uint, u7};
 ///
 /// fn clamped_total<B: BitWidth>(values: &[Uint<B>]) -> Uint<B> {
 ///   values.iter().fold(Uint::<B>::ZERO, |sum, value| sum.saturating_add(value))
@@ -782,7 +782,7 @@ pub trait SaturatingOps: Sealed + Sized {
 /// `B: BitWidth`, calls the methods with this trait in scope.
 ///
 /// ```
-/// use numo::{BitWidth, StrictOps, Uint, u7};
+/// use karat::{BitWidth, StrictOps, Uint, u7};
 ///
 /// // Panics if the total does not fit in `B` bits.
 /// fn total<B: BitWidth>(values: &[Uint<B>]) -> Uint<B> {
@@ -810,7 +810,7 @@ pub trait StrictOps: Sealed + Sized {
 /// [`SignedFixedInteger`].
 ///
 /// ```
-/// use numo::{BitWidth, UncheckedOps, Uint, u7};
+/// use karat::{BitWidth, UncheckedOps, Uint, u7};
 ///
 /// // The distance between two values, the larger minus the smaller.
 /// fn distance<B: BitWidth>(a: Uint<B>, b: Uint<B>) -> Uint<B> {
@@ -846,7 +846,7 @@ pub trait UncheckedOps: Sealed + Sized {
 /// values, use a constant-time crate such as `crypto-bigint`.
 ///
 /// ```
-/// use numo::{BitWidth, Int, IntegerMath, Uint, i7, u7};
+/// use karat::{BitWidth, Int, IntegerMath, Uint, i7, u7};
 ///
 /// // The number of decimal digits of a value.
 /// fn digits<B: BitWidth>(value: Uint<B>) -> u32 {
@@ -900,7 +900,7 @@ pub trait IntegerMath: Sealed + Sized {
 /// crate such as `crypto-bigint`.
 ///
 /// ```
-/// use numo::{ExtendedGcd, i7};
+/// use karat::{ExtendedGcd, i7};
 ///
 /// // The Bezout coefficients of two values of any width, through the trait.
 /// fn bezout<T: ExtendedGcd>(a: &T, b: &T) -> (T::Magnitude, T::Coefficient, T::Coefficient) {
@@ -939,7 +939,7 @@ pub trait ExtendedGcd: IntegerMath {
 /// forms.
 ///
 /// ```
-/// use numo::{BitWidth, Uint, UnsignedMath, u7};
+/// use karat::{BitWidth, Uint, UnsignedMath, u7};
 ///
 /// // The capacity of a buffer for `len` elements, a power of two.
 /// fn capacity<B: BitWidth>(len: Uint<B>) -> Option<Uint<B>> {
@@ -984,7 +984,7 @@ pub trait UnsignedMath: Sealed + Sized {
 /// same names, which a concrete type reaches without this trait, also in constant contexts.
 ///
 /// ```
-/// use numo::{BitWidth, Int, SignedMath, i7};
+/// use karat::{BitWidth, Int, SignedMath, i7};
 ///
 /// fn root<B: BitWidth>(value: Int<B>) -> Option<Int<B>> {
 ///   value.checked_isqrt()
@@ -1039,7 +1039,7 @@ pub trait SignedMath: Sealed + Sized {
 /// `crypto-bigint` for constant-time modular arithmetic.
 ///
 /// ```
-/// use numo::{BitWidth, ModularOps, Uint, i7, u7};
+/// use karat::{BitWidth, ModularOps, Uint, i7, u7};
 ///
 /// fn power<B: BitWidth>(base: Uint<B>, exp: Uint<B>, modulus: Uint<B>) -> Uint<B> {
 ///   base.pow_mod(&exp, &modulus)
@@ -1102,7 +1102,7 @@ pub trait ModularOps: Sealed + Sized {
 /// families, beside the other operations of their forms.
 ///
 /// ```
-/// use numo::{BitWidth, IntegerBits, Uint, i7, u7};
+/// use karat::{BitWidth, IntegerBits, Uint, i7, u7};
 ///
 /// // The number of ones of the values.
 /// fn ones<B: BitWidth>(values: &[Uint<B>]) -> u32 {
@@ -1137,7 +1137,7 @@ pub trait IntegerBits: Sealed + Sized {
 /// of the same width in a storage of the same size.
 ///
 /// ```
-/// use numo::{BitWidth, Int, Uint, UnsignedBits, i7, u7};
+/// use karat::{BitWidth, Int, Uint, UnsignedBits, i7, u7};
 ///
 /// // The bits of an unsigned value read in two's complement.
 /// fn signed<B: BitWidth>(value: Uint<B>) -> Int<B> {
@@ -1162,7 +1162,7 @@ pub trait UnsignedBits: Sealed + Sized + UnsignedFixedInteger {
 /// same width in a storage of the same size.
 ///
 /// ```
-/// use numo::{BitWidth, Int, SignedBits, Uint, i7, u7};
+/// use karat::{BitWidth, Int, SignedBits, Uint, i7, u7};
 ///
 /// // The bits of a signed value, its two's complement, read unsigned.
 /// fn unsigned<B: BitWidth>(value: Int<B>) -> Uint<B> {
@@ -1198,7 +1198,7 @@ pub trait SignedBits: Sealed + Sized + IntegerMath {
 /// write what the integer of the same value writes.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   BitWidth, FixedNonZero, NonZeroUint,
 ///   typenum::{U7, U200},
 ///   u7,
@@ -1316,7 +1316,7 @@ pub trait FixedNonZero:
 /// width and the cast to [`NonZeroInt`].
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   NonZeroInt, NonZeroUint, UnsignedNonZero,
 ///   typenum::U7,
 ///   i7, u7,
@@ -1352,7 +1352,7 @@ pub trait UnsignedNonZero: FixedNonZero {
 /// in their forms, `unsigned_abs` and the cast to [`NonZeroUint`].
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   NonZeroInt, SignedNonZero,
 ///   typenum::U7,
 ///   u7,
@@ -1389,7 +1389,7 @@ pub trait SignedNonZero: FixedNonZero {
 /// Generic code over `B: BitWidth` adds `B: NonZero`.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   BitWidth, NonZeroInt, NonZeroLimits,
 ///   typenum::{NonZero, U7},
 ///   i7,
@@ -1431,7 +1431,7 @@ pub trait NonZeroLimits: FixedNonZero {
 /// supertrait `Copy` lets generic code use a value again without cloning it.
 ///
 /// ```
-/// use numo::{ConstNonZeroLimits, NonZeroInt, NonZeroUint, typenum::U7};
+/// use karat::{ConstNonZeroLimits, NonZeroInt, NonZeroUint, typenum::U7};
 ///
 /// // The limits, in a constant context.
 /// const fn limits<T: ConstNonZeroLimits>() -> [T; 2] {
@@ -1458,7 +1458,7 @@ pub trait ConstNonZeroLimits: NonZeroLimits + Copy {
 /// non-zero storage of its storage, which [`NonZeroOf`] names.
 ///
 /// ```
-/// use numo::{FixedNonZero, IntegerNonZero, NonZeroOf, i256, u7};
+/// use karat::{FixedNonZero, IntegerNonZero, NonZeroOf, i256, u7};
 ///
 /// const FIVE: NonZeroOf<u7> = NonZeroOf::<u7>::new(u7::new(5)).unwrap();
 ///
