@@ -1,4 +1,4 @@
-use numo::{ConstFixedInteger, Uint, typenum::U256};
+use karat::{ConstFixedInteger, Uint, typenum::U256};
 
 // The const layer needs `Copy` and the constants, which an integer in a heap storage does not have.
 fn zero<T: ConstFixedInteger>() -> T {

@@ -409,7 +409,7 @@ pub trait FitsDigits<Repr>: DigitsOf<Repr> {}
 /// uses the other items:
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal, Layout, Storage,
 ///   typenum::{U2, U4},
 /// };

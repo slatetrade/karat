@@ -1,4 +1,4 @@
-use numo::{
+use karat::{
   Int, IntegerOne, Uint,
   typenum::{U0, U1},
 };

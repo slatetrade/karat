@@ -1,14 +1,14 @@
-error[E0277]: `numo::serde::decimal` takes an integer of numo or a native integer
+error[E0277]: `karat::serde::decimal` takes an integer of karat or a native integer
   --> tests/ui/serde/decimal_of_decimal.rs:7:10
    |
  7 | #[derive(serde_full::Serialize, serde_full::Deserialize)]
    |          ^^^^^^^^^^^^^^^^^^^^^ the trait `DecimalString` is not implemented for `Decimal<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, UInt<UInt<UTerm, B1>, B0>, i64>`
 ...
-10 |   #[serde(with = "numo::serde::decimal::required")]
-   |                  -------------------------------- required by a bound introduced by this call
+10 |   #[serde(with = "karat::serde::decimal::required")]
+   |                  --------------------------------- required by a bound introduced by this call
    |
    = note: `Decimal` writes its decimal text already; this module is for the integers
-   = note: an `Option` field takes `numo::serde::decimal::optional`
+   = note: an `Option` field takes `karat::serde::decimal::optional`
    = help: the following other types implement trait `DecimalString`:
              NonZeroInt<B, R>
              NonZeroUint<B, R>
@@ -19,7 +19,7 @@ error[E0277]: `numo::serde::decimal` takes an integer of numo or a native intege
              i64
              i8
            and $N others
-note: required by a bound in `numo::serde::decimal::required::serialize`
+note: required by a bound in `karat::serde::decimal::required::serialize`
   --> src/serde/decimal.rs
    |
    |   pub fn serialize<T, S>(value: &T, serializer: S) -> Result<S::Ok, S::Error>
@@ -27,14 +27,14 @@ note: required by a bound in `numo::serde::decimal::required::serialize`
    |     T: DecimalString,
    |        ^^^^^^^^^^^^^ required by this bound in `serialize`
 
-error[E0277]: `numo::serde::decimal` takes an integer of numo or a native integer
+error[E0277]: `karat::serde::decimal` takes an integer of karat or a native integer
   --> tests/ui/serde/decimal_of_decimal.rs:10:18
    |
-10 |   #[serde(with = "numo::serde::decimal::required")]
-   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `DecimalString` is not implemented for `Decimal<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, UInt<UInt<UTerm, B1>, B0>, i64>`
+10 |   #[serde(with = "karat::serde::decimal::required")]
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `DecimalString` is not implemented for `Decimal<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, UInt<UInt<UTerm, B1>, B0>, i64>`
    |
    = note: `Decimal` writes its decimal text already; this module is for the integers
-   = note: an `Option` field takes `numo::serde::decimal::optional`
+   = note: an `Option` field takes `karat::serde::decimal::optional`
    = help: the following other types implement trait `DecimalString`:
              NonZeroInt<B, R>
              NonZeroUint<B, R>
@@ -45,7 +45,7 @@ error[E0277]: `numo::serde::decimal` takes an integer of numo or a native intege
              i64
              i8
            and $N others
-note: required by a bound in `numo::serde::decimal::required::deserialize`
+note: required by a bound in `karat::serde::decimal::required::deserialize`
   --> src/serde/decimal.rs
    |
    |   pub fn deserialize<'de, T, D>(deserializer: D) -> Result<T, D::Error>
