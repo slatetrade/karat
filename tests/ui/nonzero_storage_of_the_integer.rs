@@ -1,4 +1,4 @@
-use numo::{NonZeroUint, typenum::U7, u7};
+use karat::{NonZeroUint, typenum::U7, u7};
 
 // The storage of `NonZeroUint` is a non-zero storage, such as `core::num::NonZero<u8>`, not the
 // storage of its integer: `NonZeroUint<U7, u8>` has no constructor and no methods.

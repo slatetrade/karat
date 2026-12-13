@@ -1,4 +1,4 @@
-use numo::{
+use karat::{
   Decimal, SignedFixedDecimal,
   typenum::{U9, U10},
 };
