@@ -4,8 +4,8 @@ error[E0277]: an array of limbs computed from a width has 0 to 1024 limbs
 4 | #[derive(serde_full::Serialize, serde_full::Deserialize)]
   |          ^^^^^^^^^^^^^^^^^^^^^ the number of limbs is greater than 1024
 ...
-7 |   #[serde(with = "numo::serde::be_bytes::required")]
-  |                  --------------------------------- required by a bound introduced by this call
+7 |   #[serde(with = "karat::serde::be_bytes::required")]
+  |                  ---------------------------------- required by a bound introduced by this call
   |
   = help: the trait `ArraySize` is not implemented for `UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>`
   = note: `Limbs<Bits, L>` exists for 0 to 8192 bits in `u8` limbs, 16384 in `u16`, 32768 in `u32`, 65536 in `u64` and 131072 in `u128`
@@ -22,7 +22,7 @@ error[E0277]: an array of limbs computed from a width has 0 to 1024 limbs
           and $N others
   = note: required for `u8` to implement `LimbArray<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>>`
   = note: required for `Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 256]>` to implement `BeBytes`
-note: required by a bound in `numo::serde::be_bytes::required::serialize`
+note: required by a bound in `karat::serde::be_bytes::required::serialize`
  --> src/serde/be_bytes.rs
   |
   |   pub fn serialize<T, S>(value: &T, serializer: S) -> Result<S::Ok, S::Error>
@@ -33,8 +33,8 @@ note: required by a bound in `numo::serde::be_bytes::required::serialize`
 error[E0277]: an array of limbs computed from a width has 0 to 1024 limbs
  --> tests/ui/serde/bytes_too_wide.rs:7:18
   |
-7 |   #[serde(with = "numo::serde::be_bytes::required")]
-  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the number of limbs is greater than 1024
+7 |   #[serde(with = "karat::serde::be_bytes::required")]
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the number of limbs is greater than 1024
   |
   = help: the trait `ArraySize` is not implemented for `UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>`
   = note: `Limbs<Bits, L>` exists for 0 to 8192 bits in `u8` limbs, 16384 in `u16`, 32768 in `u32`, 65536 in `u64` and 131072 in `u128`
@@ -51,7 +51,7 @@ error[E0277]: an array of limbs computed from a width has 0 to 1024 limbs
           and $N others
   = note: required for `u8` to implement `LimbArray<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>>`
   = note: required for `Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 256]>` to implement `BeBytes`
-note: required by a bound in `numo::serde::be_bytes::required::deserialize`
+note: required by a bound in `karat::serde::be_bytes::required::deserialize`
  --> src/serde/be_bytes.rs
   |
   |   pub fn deserialize<'de, T, D>(deserializer: D) -> Result<T, D::Error>
