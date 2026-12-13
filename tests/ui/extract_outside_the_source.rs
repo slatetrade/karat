@@ -1,4 +1,4 @@
-use numo::{i7, u7};
+use karat::{i7, u7};
 
 // A bit field past the bits of the source, or a bit pattern outside `Bits`, fails in a constant.
 const UNSIGNED_PAST_END: u7 = u7::extract_u8(0xff, 2);

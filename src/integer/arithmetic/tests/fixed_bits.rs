@@ -1132,7 +1132,7 @@ fn heap_storages_semantics_and_copy_on_write() {
 }
 
 /// `Serialize` and `Deserialize` (identical fixed-width `0x` string in JSON and postcard) and
-/// `numo::serde::{fixed_hex, be_bytes, le_bytes}` (`required` and `optional`), plus preserved
+/// `karat::serde::{fixed_hex, be_bytes, le_bytes}` (`required` and `optional`), plus preserved
 /// rejection messages across all grammar rules and `NonZeroUint` under `fixed_hex`.
 #[cfg(feature = "serde")]
 #[test]

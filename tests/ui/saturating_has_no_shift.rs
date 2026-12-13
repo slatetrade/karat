@@ -1,4 +1,4 @@
-use numo::{Saturating, Wrapping, i7, u7};
+use karat::{Saturating, Wrapping, i7, u7};
 
 fn main() {
   // `Wrapping` shifts by `u32`, negates both `Uint` and `Int`, and has `next_power_of_two`.

@@ -86,12 +86,12 @@ use crate::{
 ///   `core::num::Wrapping`);
 /// - compile-time integer literals through [`n!`](crate::n) whenever `T` supports them;
 /// - transparent `Serialize` and `Deserialize` under the `serde` feature (the helper modules of
-///   `numo::serde` take the integer itself).
+///   `karat::serde` take the integer itself).
 ///
 /// ```
 /// use core::ops::Add;
 ///
-/// use numo::{Wrapping, i7, n, u7, u256};
+/// use karat::{Wrapping, i7, n, u7, u256};
 ///
 /// let mut w = Wrapping(u7::MAX);
 /// w += u7::ONE;
@@ -179,12 +179,12 @@ pub struct Wrapping<T>(
 ///   `core::num::Saturating`);
 /// - compile-time integer literals through [`n!`](crate::n) whenever `T` supports them;
 /// - transparent `Serialize` and `Deserialize` under the `serde` feature (the helper modules of
-///   `numo::serde` take the integer itself).
+///   `karat::serde` take the integer itself).
 ///
 /// ```
 /// use core::ops::Add;
 ///
-/// use numo::{Saturating, i7, n, u7, u256};
+/// use karat::{Saturating, i7, n, u7, u256};
 ///
 /// let mut s = Saturating(u7::new(100));
 /// s += u7::new(50);
@@ -1073,7 +1073,7 @@ macro_rules! shared_inherent_items {
       /// The smallest value that can be represented by this integer type.
       ///
       /// ```
-      #[doc = concat!("use numo::{", stringify!($wrapper), ", i7};")]
+      #[doc = concat!("use karat::{", stringify!($wrapper), ", i7};")]
       ///
       #[doc = concat!("let min = ", stringify!($wrapper), "::<i7>::MIN;")]
       #[doc = concat!("assert_eq!(min, ", stringify!($wrapper), "(i7::MIN));")]
@@ -1083,7 +1083,7 @@ macro_rules! shared_inherent_items {
       /// The largest value that can be represented by this integer type.
       ///
       /// ```
-      #[doc = concat!("use numo::{", stringify!($wrapper), ", u7};")]
+      #[doc = concat!("use karat::{", stringify!($wrapper), ", u7};")]
       ///
       #[doc = concat!("let max = ", stringify!($wrapper), "::<u7>::MAX;")]
       #[doc = concat!("assert_eq!(max, ", stringify!($wrapper), "(u7::MAX));")]
@@ -1095,7 +1095,7 @@ macro_rules! shared_inherent_items {
       /// The size of this integer type in bits.
       ///
       /// ```
-      #[doc = concat!("use numo::{", stringify!($wrapper), ", u256};")]
+      #[doc = concat!("use karat::{", stringify!($wrapper), ", u256};")]
       ///
       #[doc = concat!("assert_eq!(", stringify!($wrapper), "::<u256>::BITS, 256);")]
       /// ```
@@ -1106,7 +1106,7 @@ macro_rules! shared_inherent_items {
       /// Returns the number of ones in the `Bits`-bit binary representation of `self`.
       ///
       /// ```
-      #[doc = concat!("use numo::{", stringify!($wrapper), ", i7};")]
+      #[doc = concat!("use karat::{", stringify!($wrapper), ", i7};")]
       ///
       #[doc = concat!("assert_eq!(", stringify!($wrapper), "(i7::new(-1)).count_ones(), 7);")]
       /// ```
@@ -1119,7 +1119,7 @@ macro_rules! shared_inherent_items {
       /// Returns the number of zeros in the `Bits`-bit binary representation of `self`.
       ///
       /// ```
-      #[doc = concat!("use numo::{", stringify!($wrapper), ", u7};")]
+      #[doc = concat!("use karat::{", stringify!($wrapper), ", u7};")]
       ///
       #[doc = concat!("assert_eq!(", stringify!($wrapper), "(u7::MAX).count_zeros(), 0);")]
       /// ```
@@ -1132,7 +1132,7 @@ macro_rules! shared_inherent_items {
       /// Returns the number of leading zeros in the `Bits`-bit binary representation of `self`.
       ///
       /// ```
-      #[doc = concat!("use numo::{", stringify!($wrapper), ", u7};")]
+      #[doc = concat!("use karat::{", stringify!($wrapper), ", u7};")]
       ///
       #[doc = concat!("assert_eq!(", stringify!($wrapper), "(u7::ONE).leading_zeros(), 6);")]
       /// ```
@@ -1145,7 +1145,7 @@ macro_rules! shared_inherent_items {
       /// Returns the number of trailing zeros in the `Bits`-bit binary representation of `self`.
       ///
       /// ```
-      #[doc = concat!("use numo::{", stringify!($wrapper), ", u7};")]
+      #[doc = concat!("use karat::{", stringify!($wrapper), ", u7};")]
       ///
       #[doc = concat!("assert_eq!(", stringify!($wrapper), "(u7::new(8)).trailing_zeros(), 3);")]
       /// ```
@@ -1158,7 +1158,7 @@ macro_rules! shared_inherent_items {
       /// Shifts the `Bits` bits to the left by `n` places, wrapping the truncated bits to the end.
       ///
       /// ```
-      #[doc = concat!("use numo::{", stringify!($wrapper), ", u7};")]
+      #[doc = concat!("use karat::{", stringify!($wrapper), ", u7};")]
       ///
       #[doc = concat!("let x = ", stringify!($wrapper), "(u7::new(0b100_0001));")]
       #[doc = concat!("assert_eq!(x.rotate_left(1), ", stringify!($wrapper), "(u7::new(3)));")]
@@ -1173,7 +1173,7 @@ macro_rules! shared_inherent_items {
       /// beginning.
       ///
       /// ```
-      #[doc = concat!("use numo::{", stringify!($wrapper), ", u7};")]
+      #[doc = concat!("use karat::{", stringify!($wrapper), ", u7};")]
       ///
       #[doc = concat!("let x = ", stringify!($wrapper), "(u7::new(0b000_0011));")]
       #[doc = concat!("assert_eq!(x.rotate_right(1), ", stringify!($wrapper), "(u7::new(65)));")]
@@ -1187,7 +1187,7 @@ macro_rules! shared_inherent_items {
       /// Reverses the order of the `Bits` bits in the integer.
       ///
       /// ```
-      #[doc = concat!("use numo::{", stringify!($wrapper), ", u7};")]
+      #[doc = concat!("use karat::{", stringify!($wrapper), ", u7};")]
       ///
       #[doc = concat!("let x = ", stringify!($wrapper), "(u7::ONE);")]
       #[doc = concat!("assert_eq!(x.reverse_bits(), ", stringify!($wrapper), "(u7::new(64)));")]
@@ -1203,7 +1203,7 @@ macro_rules! shared_inherent_items {
       /// Reverses the byte order of the integer, at a width of whole bytes.
       ///
       /// ```
-      #[doc = concat!("use numo::{Uint, ", stringify!($wrapper), ", typenum::U24};")]
+      #[doc = concat!("use karat::{Uint, ", stringify!($wrapper), ", typenum::U24};")]
       ///
       #[doc = concat!("let x = ", stringify!($wrapper), "(Uint::<U24>::new(0x01_0203));")]
       #[doc = concat!("let y = ", stringify!($wrapper), "(Uint::<U24>::new(0x03_0201));")]
@@ -1218,7 +1218,7 @@ macro_rules! shared_inherent_items {
       /// Converts `self` to big-endian from the target's endianness.
       ///
       /// ```
-      #[doc = concat!("use numo::{Uint, ", stringify!($wrapper), ", typenum::U16};")]
+      #[doc = concat!("use karat::{Uint, ", stringify!($wrapper), ", typenum::U16};")]
       ///
       #[doc = concat!("let x = ", stringify!($wrapper), "(Uint::<U16>::new(0x0102));")]
       #[doc = concat!("assert_eq!(", stringify!($wrapper), "::from_be(x.to_be()), x);")]
@@ -1232,7 +1232,7 @@ macro_rules! shared_inherent_items {
       /// Converts `self` to little-endian from the target's endianness.
       ///
       /// ```
-      #[doc = concat!("use numo::{Uint, ", stringify!($wrapper), ", typenum::U16};")]
+      #[doc = concat!("use karat::{Uint, ", stringify!($wrapper), ", typenum::U16};")]
       ///
       #[doc = concat!("let x = ", stringify!($wrapper), "(Uint::<U16>::new(0x0102));")]
       #[doc = concat!("assert_eq!(", stringify!($wrapper), "::from_le(x.to_le()), x);")]
@@ -1246,7 +1246,7 @@ macro_rules! shared_inherent_items {
       /// Converts an integer from big-endian to the target's endianness.
       ///
       /// ```
-      #[doc = concat!("use numo::{Uint, ", stringify!($wrapper), ", typenum::U16};")]
+      #[doc = concat!("use karat::{Uint, ", stringify!($wrapper), ", typenum::U16};")]
       ///
       #[doc = concat!("let x = ", stringify!($wrapper), "(Uint::<U16>::new(0x0102));")]
       #[doc = concat!("assert_eq!(", stringify!($wrapper), "::from_be(x), x.to_be());")]
@@ -1260,7 +1260,7 @@ macro_rules! shared_inherent_items {
       /// Converts an integer from little-endian to the target's endianness.
       ///
       /// ```
-      #[doc = concat!("use numo::{Uint, ", stringify!($wrapper), ", typenum::U16};")]
+      #[doc = concat!("use karat::{Uint, ", stringify!($wrapper), ", typenum::U16};")]
       ///
       #[doc = concat!("let x = ", stringify!($wrapper), "(Uint::<U16>::new(0x0102));")]
       #[doc = concat!("assert_eq!(", stringify!($wrapper), "::from_le(x), x.to_le());")]
@@ -1281,7 +1281,7 @@ impl<T: WrappingOps> Wrapping<T> {
   /// Raises `self` to the power of `exp`, wrapping modulo `2^Bits`.
   ///
   /// ```
-  /// use numo::{Wrapping, u7};
+  /// use karat::{Wrapping, u7};
   ///
   /// assert_eq!(Wrapping(u7::new(3)).pow(5), Wrapping(u7::new(115)));
   /// ```
@@ -1296,7 +1296,7 @@ impl<T: SaturatingOps> Saturating<T> {
   /// Raises `self` to the power of `exp`, saturating at the numeric bounds instead of overflowing.
   ///
   /// ```
-  /// use numo::{Saturating, i7, u7};
+  /// use karat::{Saturating, i7, u7};
   ///
   /// assert_eq!(Saturating(u7::new(3)).pow(5), Saturating(u7::MAX));
   /// assert_eq!(Saturating(i7::new(-3)).pow(5), Saturating(i7::MIN));
@@ -1312,7 +1312,7 @@ impl<T: SignedFixedInteger> Wrapping<T> {
   /// Wrapping (modular) absolute value: `MIN.abs()` wraps back to `MIN`.
   ///
   /// ```
-  /// use numo::{Wrapping, i7};
+  /// use karat::{Wrapping, i7};
   ///
   /// assert_eq!(Wrapping(i7::new(-5)).abs(), Wrapping(i7::new(5)));
   /// assert_eq!(Wrapping(i7::MIN).abs(), Wrapping(i7::MIN));
@@ -1327,7 +1327,7 @@ impl<T: SignedFixedInteger> Wrapping<T> {
   /// positive.
   ///
   /// ```
-  /// use numo::{Wrapping, i7};
+  /// use karat::{Wrapping, i7};
   ///
   /// assert_eq!(Wrapping(i7::MIN).signum(), Wrapping(i7::new(-1)));
   /// assert_eq!(Wrapping(i7::ZERO).signum(), Wrapping(i7::ZERO));
@@ -1341,7 +1341,7 @@ impl<T: SignedFixedInteger> Wrapping<T> {
   /// Returns `true` if `self` is positive and `false` if the number is zero or negative.
   ///
   /// ```
-  /// use numo::{Wrapping, i7};
+  /// use karat::{Wrapping, i7};
   ///
   /// assert!(Wrapping(i7::ONE).is_positive());
   /// assert!(!Wrapping(i7::ZERO).is_positive());
@@ -1355,7 +1355,7 @@ impl<T: SignedFixedInteger> Wrapping<T> {
   /// Returns `true` if `self` is negative and `false` if the number is zero or positive.
   ///
   /// ```
-  /// use numo::{Wrapping, i7};
+  /// use karat::{Wrapping, i7};
   ///
   /// assert!(Wrapping(i7::MIN).is_negative());
   /// assert!(!Wrapping(i7::ZERO).is_negative());
@@ -1371,7 +1371,7 @@ impl<T: SignedFixedInteger> Saturating<T> {
   /// Saturating absolute value: `MIN.abs()` saturates to `MAX` instead of overflowing.
   ///
   /// ```
-  /// use numo::{Saturating, i7};
+  /// use karat::{Saturating, i7};
   ///
   /// assert_eq!(Saturating(i7::new(-5)).abs(), Saturating(i7::new(5)));
   /// assert_eq!(Saturating(i7::MIN).abs(), Saturating(i7::MAX));
@@ -1386,7 +1386,7 @@ impl<T: SignedFixedInteger> Saturating<T> {
   /// positive.
   ///
   /// ```
-  /// use numo::{Saturating, i7};
+  /// use karat::{Saturating, i7};
   ///
   /// assert_eq!(Saturating(i7::MIN).signum(), Saturating(i7::new(-1)));
   /// assert_eq!(Saturating(i7::ZERO).signum(), Saturating(i7::ZERO));
@@ -1400,7 +1400,7 @@ impl<T: SignedFixedInteger> Saturating<T> {
   /// Returns `true` if `self` is positive and `false` if the number is zero or negative.
   ///
   /// ```
-  /// use numo::{Saturating, i7};
+  /// use karat::{Saturating, i7};
   ///
   /// assert!(Saturating(i7::ONE).is_positive());
   /// assert!(!Saturating(i7::ZERO).is_positive());
@@ -1414,7 +1414,7 @@ impl<T: SignedFixedInteger> Saturating<T> {
   /// Returns `true` if `self` is negative and `false` if the number is zero or positive.
   ///
   /// ```
-  /// use numo::{Saturating, i7};
+  /// use karat::{Saturating, i7};
   ///
   /// assert!(Saturating(i7::MIN).is_negative());
   /// assert!(!Saturating(i7::ZERO).is_negative());
@@ -1430,7 +1430,7 @@ impl<T: UnsignedMath> Wrapping<T> {
   /// Returns `true` if and only if `self == 2^k` for some `k`.
   ///
   /// ```
-  /// use numo::{Wrapping, u7};
+  /// use karat::{Wrapping, u7};
   ///
   /// assert!(Wrapping(u7::new(64)).is_power_of_two());
   /// assert!(!Wrapping(u7::new(65)).is_power_of_two());
@@ -1445,7 +1445,7 @@ impl<T: UnsignedMath> Wrapping<T> {
   /// power of two is greater than `MAX`.
   ///
   /// ```
-  /// use numo::{Wrapping, u7};
+  /// use karat::{Wrapping, u7};
   ///
   /// assert_eq!(Wrapping(u7::new(33)).next_power_of_two(), Wrapping(u7::new(64)));
   /// assert_eq!(Wrapping(u7::new(65)).next_power_of_two(), Wrapping(u7::ZERO));
@@ -1461,7 +1461,7 @@ impl<T: UnsignedMath> Saturating<T> {
   /// Returns `true` if and only if `self == 2^k` for some `k`.
   ///
   /// ```
-  /// use numo::{Saturating, u7};
+  /// use karat::{Saturating, u7};
   ///
   /// assert!(Saturating(u7::new(64)).is_power_of_two());
   /// assert!(!Saturating(u7::new(65)).is_power_of_two());

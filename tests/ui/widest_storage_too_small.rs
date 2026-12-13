@@ -1,4 +1,4 @@
-use numo::{
+use karat::{
   Decimal,
   typenum::{U0, U2, U309},
   u1024,

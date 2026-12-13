@@ -1,8 +1,8 @@
-error[E0277]: the trait bound `Decimal<UInt<UTerm, B1>, UTerm, i8>: numo::decimal::traits::sealed::SealedPair<Local>` is not satisfied
+error[E0277]: the trait bound `Decimal<UInt<UTerm, B1>, UTerm, i8>: karat::decimal::traits::sealed::SealedPair<Local>` is not satisfied
  --> tests/ui/widen_to_is_sealed.rs:9:25
   |
 9 | impl WidenTo<Local> for Decimal<U1, U0> {
-  |                         ^^^^^^^^^^^^^^^ the trait `numo::decimal::traits::sealed::SealedPair<Local>` is not implemented for `Decimal<UInt<UTerm, B1>, UTerm, i8>`
+  |                         ^^^^^^^^^^^^^^^ the trait `karat::decimal::traits::sealed::SealedPair<Local>` is not implemented for `Decimal<UInt<UTerm, B1>, UTerm, i8>`
   |
 help: the trait `SealedPair<Local>` is not implemented for `Decimal<UInt<UTerm, B1>, UTerm, i8>`
       but trait `SealedPair<Decimal<_, _, _>>` is implemented for it
@@ -16,7 +16,7 @@ note: required by a bound in `WidenTo`
   |
   | pub trait WidenTo<T>: SealedPair<T> {
   |                       ^^^^^^^^^^^^^ required by this bound in `WidenTo`
-  = note: `WidenTo` is a "sealed trait", because to implement it you also need to implement `numo::decimal::traits::sealed::SealedPair`, which is not accessible; this is usually done to force you to use one of the provided types that already implement it
+  = note: `WidenTo` is a "sealed trait", because to implement it you also need to implement `karat::decimal::traits::sealed::SealedPair`, which is not accessible; this is usually done to force you to use one of the provided types that already implement it
   = help: the following types implement the trait:
-            numo::Decimal<I, F, R>
-            numo::Scaled<D>
+            karat::Decimal<I, F, R>
+            karat::Scaled<D>

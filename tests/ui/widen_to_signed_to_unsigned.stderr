@@ -6,15 +6,15 @@ error[E0277]: `widen` cannot convert from a signed storage to an unsigned storag
    |                                         |
    |                                         required by a bound introduced by this call
    |
-   = help: the trait `numo::layout::sealed::SignKept` is not implemented for `B0`
+   = help: the trait `karat::layout::sealed::SignKept` is not implemented for `B0`
    = note: use `try_convert` for a conversion that can fail
    = note: the compiler writes `u192` to `u1024` as `Uint` with the limbs `[u64; 3]` to `[u64; 16]`, one limb for each 64 bits, and `i192` to `i1024` as `Int` with the same limbs
-help: the trait `numo::layout::sealed::SignKept` is implemented for `B1`
+help: the trait `karat::layout::sealed::SignKept` is implemented for `B1`
   --> src/layout/mod.rs
    |
    |   impl SignKept for typenum::B1 {}
    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = note: required for `i16` to implement `numo::layout::sealed::ReprWidensTo<u32>`
+   = note: required for `i16` to implement `karat::layout::sealed::ReprWidensTo<u32>`
    = note: required for `i16` to implement `WidenRepr<u32>`
    = note: required for `Decimal<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UTerm, B1>, B0>, i16>` to implement `WidenTo<Decimal<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UInt<UTerm, B1>, B0>, B0>, u32>>`
 note: required by a bound in `widen`

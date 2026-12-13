@@ -577,7 +577,7 @@ table_frame!(table_u65536, Uint<U65536>, 65536, 256);
 
 /// Checks `pow_mod` on a 4096-bit modulus with exponents of 17, 256 and 4096 bits via `both!`,
 /// exercising heap windows of 2, 5 and 7 bits against the 64-entry stack table when run under
-/// `numo_work_stack = "0"` and `small-stack`.
+/// `karat_work_stack = "0"` and `small-stack`.
 #[inline(never)]
 fn table_u4096_windows() {
   let m_big: BigInt = (BigInt::from(1u8) << 4095u32)

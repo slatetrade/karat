@@ -1,6 +1,6 @@
 use std::{rc::Rc, thread};
 
-use numo::{Uint, typenum::U256};
+use karat::{Uint, typenum::U256};
 
 fn main() {
   // An integer in an `Rc` is neither `Send` nor `Sync`, as the `Rc` is not: an `Arc` shares a

@@ -90,10 +90,10 @@ use crate::{
 /// against `Bits` bits (as in `const MASK: b256 = n!(0xff);`, or `bits & n!(0x0f as b8)` beside an
 /// operator). With the `serde` feature, `Serialize` and `Deserialize` use the fixed-width `0x`
 /// hexadecimal string in every format (human-readable and binary alike), and
-/// `numo::serde::{fixed_hex, be_bytes, le_bytes}` also accept `FixedBits`.
+/// `karat::serde::{fixed_hex, be_bytes, le_bytes}` also accept `FixedBits`.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   FixedBits, ParseBitsError, Uint, Wrapping, b0, b32, b256, n,
 ///   typenum::U12,
 /// };
@@ -133,7 +133,7 @@ impl<B, R> FixedBits<B, R> {
   /// Wraps `uint` as a bit array of the same width and storage.
   ///
   /// ```
-  /// use numo::{FixedBits, Uint, typenum::U12};
+  /// use karat::{FixedBits, Uint, typenum::U12};
   ///
   /// const MASK: FixedBits<U12> = FixedBits::from_uint(Uint::<U12>::MAX);
   /// assert_eq!(MASK.as_uint().value(), 0xfff);
@@ -147,7 +147,7 @@ impl<B, R> FixedBits<B, R> {
   /// Borrows the underlying [`Uint`].
   ///
   /// ```
-  /// use numo::{FixedBits, Uint, typenum::U16};
+  /// use karat::{FixedBits, Uint, typenum::U16};
   ///
   /// const BITS: FixedBits<U16> = FixedBits::from_uint(Uint::<U16>::new(0x1234));
   /// const VALUE: u16 = BITS.as_uint().value();
@@ -162,7 +162,7 @@ impl<B, R> FixedBits<B, R> {
   /// Mutably borrows the underlying [`Uint`].
   ///
   /// ```
-  /// use numo::{Uint, b8};
+  /// use karat::{Uint, b8};
   ///
   /// let mut bits = b8::ZERO;
   /// *bits.as_uint_mut() = Uint::new(0xa5);
@@ -180,7 +180,7 @@ impl<B, R> FixedBits<B, R> {
   /// (`*bits.as_uint()`).
   ///
   /// ```
-  /// use numo::{FixedBits, Uint, typenum::U16};
+  /// use karat::{FixedBits, Uint, typenum::U16};
   ///
   /// let bits = FixedBits::from_uint(Uint::<U16>::new(0xabcd));
   /// assert_eq!(bits.into_uint(), Uint::<U16>::new(0xabcd));
@@ -295,7 +295,7 @@ impl<B: FitsBits<R>, R: UintRepr> FixedBits<B, R> {
   /// The number of bits, `Bits`.
   ///
   /// ```
-  /// use numo::b256;
+  /// use karat::b256;
   ///
   /// assert_eq!(b256::BITS, 256);
   /// ```
@@ -304,7 +304,7 @@ impl<B: FitsBits<R>, R: UintRepr> FixedBits<B, R> {
   /// The number of bytes, `ceil(Bits / 8)`.
   ///
   /// ```
-  /// use numo::{FixedBits, b0, b256, typenum::U12};
+  /// use karat::{FixedBits, b0, b256, typenum::U12};
   ///
   /// assert_eq!(b0::BYTES, 0);
   /// assert_eq!(FixedBits::<U12>::BYTES, 2);
@@ -317,7 +317,7 @@ impl<B: FitsBits<R>, R: InlineUintRepr> FixedBits<B, R> {
   /// All zero bits.
   ///
   /// ```
-  /// use numo::b32;
+  /// use karat::b32;
   ///
   /// assert_eq!(b32::ZERO.to_string(), "0x00000000");
   /// ```
@@ -486,7 +486,7 @@ where
   /// Returns the bit at `index` (from `0`, least significant, up), or `false` if `index >= Bits`.
   ///
   /// ```
-  /// use numo::{b8, n};
+  /// use karat::{b8, n};
   ///
   /// let bits: b8 = n!(0b0010_0100);
   /// assert!(bits.bit(2) && bits.bit(5));
@@ -507,7 +507,7 @@ where
   /// Panics if `index >= Bits`, reporting the caller.
   ///
   /// ```
-  /// use numo::{b8, n};
+  /// use karat::{b8, n};
   ///
   /// let mut bits = b8::ZERO;
   /// bits.set_bit(4, true);
@@ -522,7 +522,7 @@ where
   /// Returns the number of ones in the `Bits` bits of `self`.
   ///
   /// ```
-  /// use numo::{FixedBits, n, typenum::U12};
+  /// use karat::{FixedBits, n, typenum::U12};
   ///
   /// let bits: FixedBits<U12> = n!(0xfff);
   /// assert_eq!(bits.count_ones(), 12);
@@ -536,7 +536,7 @@ where
   /// Returns the number of zeros in the `Bits` bits of `self`.
   ///
   /// ```
-  /// use numo::{FixedBits, n, typenum::U12};
+  /// use karat::{FixedBits, n, typenum::U12};
   ///
   /// let bits: FixedBits<U12> = n!(0x00f);
   /// assert_eq!(bits.count_zeros(), 8);
@@ -551,7 +551,7 @@ where
   /// (`Bits` when `self` is all zeros).
   ///
   /// ```
-  /// use numo::{FixedBits, n, typenum::U12};
+  /// use karat::{FixedBits, n, typenum::U12};
   ///
   /// let bits: FixedBits<U12> = n!(0x00f);
   /// assert_eq!(bits.leading_zeros(), 8);
@@ -566,7 +566,7 @@ where
   /// zeros).
   ///
   /// ```
-  /// use numo::{b16, n};
+  /// use karat::{b16, n};
   ///
   /// let bits: b16 = n!(0x0100);
   /// assert_eq!(bits.trailing_zeros(), 8);
@@ -580,7 +580,7 @@ where
   /// Returns the number of leading ones in the `Bits` bits of `self`, from bit `Bits - 1` down.
   ///
   /// ```
-  /// use numo::{FixedBits, n, typenum::U12};
+  /// use karat::{FixedBits, n, typenum::U12};
   ///
   /// let bits: FixedBits<U12> = n!(0xf00);
   /// assert_eq!(bits.leading_ones(), 4);
@@ -594,7 +594,7 @@ where
   /// Returns the number of trailing ones of `self`, from bit `0` up.
   ///
   /// ```
-  /// use numo::{b16, n};
+  /// use karat::{b16, n};
   ///
   /// let bits: b16 = n!(0x003f);
   /// assert_eq!(bits.trailing_ones(), 6);
@@ -608,7 +608,7 @@ where
   /// Returns the index of the most significant one bit in `self`, or `None` if `self` is all zeros.
   ///
   /// ```
-  /// use numo::{b16, n};
+  /// use karat::{b16, n};
   ///
   /// assert_eq!(b16::ZERO.highest_one(), None);
   /// assert_eq!(n!(0x0081 as b16).highest_one(), Some(7));
@@ -623,7 +623,7 @@ where
   /// zeros.
   ///
   /// ```
-  /// use numo::{b16, n};
+  /// use karat::{b16, n};
   ///
   /// assert_eq!(b16::ZERO.lowest_one(), None);
   /// assert_eq!(n!(0x0084 as b16).lowest_one(), Some(2));
@@ -638,7 +638,7 @@ where
   /// width (including widths that are not a multiple of 8).
   ///
   /// ```
-  /// use numo::{FixedBits, n, typenum::U7};
+  /// use karat::{FixedBits, n, typenum::U7};
   ///
   /// let bits: FixedBits<U7> = n!(0b000_0001);
   /// assert_eq!(bits.reverse_bits(), n!(0b100_0000 as FixedBits<U7>));
@@ -652,7 +652,7 @@ where
   /// Rotates the `Bits` bits of `self` left by `n` places modulo `Bits`.
   ///
   /// ```
-  /// use numo::{FixedBits, n, typenum::U7};
+  /// use karat::{FixedBits, n, typenum::U7};
   ///
   /// let bits: FixedBits<U7> = n!(0b100_0001);
   /// assert_eq!(bits.rotate_left(1), n!(0b000_0011 as FixedBits<U7>));
@@ -666,7 +666,7 @@ where
   /// Rotates the `Bits` bits of `self` right by `n` places modulo `Bits`.
   ///
   /// ```
-  /// use numo::{FixedBits, n, typenum::U7};
+  /// use karat::{FixedBits, n, typenum::U7};
   ///
   /// let bits: FixedBits<U7> = n!(0b000_0011);
   /// assert_eq!(bits.rotate_right(1), n!(0b100_0001 as FixedBits<U7>));
@@ -686,7 +686,7 @@ where
   /// Any bits of the first byte above `Bits` are zeros.
   ///
   /// ```
-  /// use numo::{b32, n};
+  /// use karat::{b32, n};
   ///
   /// let bits: b32 = n!(0x0102_0304);
   /// assert_eq!(bits.to_be_bytes(), [1, 2, 3, 4]);
@@ -701,7 +701,7 @@ where
   /// Any bits of the last byte above `Bits` are zeros.
   ///
   /// ```
-  /// use numo::{b32, n};
+  /// use karat::{b32, n};
   ///
   /// let bits: b32 = n!(0x0102_0304);
   /// assert_eq!(bits.to_le_bytes(), [4, 3, 2, 1]);
@@ -716,7 +716,7 @@ where
   /// byte at `Bits` or above is non-zero.
   ///
   /// ```
-  /// use numo::{FixedBits, n, typenum::U12};
+  /// use karat::{FixedBits, n, typenum::U12};
   ///
   /// assert_eq!(FixedBits::<U12>::checked_from_be_bytes([0x0f, 0xff]), Some(n!(0xfff)));
   /// assert_eq!(FixedBits::<U12>::checked_from_be_bytes([0x1f, 0xff]), None);
@@ -731,7 +731,7 @@ where
   /// byte at `Bits` or above is non-zero.
   ///
   /// ```
-  /// use numo::{FixedBits, n, typenum::U12};
+  /// use karat::{FixedBits, n, typenum::U12};
   ///
   /// assert_eq!(FixedBits::<U12>::checked_from_le_bytes([0xff, 0x0f]), Some(n!(0xfff)));
   /// assert_eq!(FixedBits::<U12>::checked_from_le_bytes([0xff, 0x1f]), None);
@@ -751,7 +751,7 @@ where
   /// big-endian byte array.
   ///
   /// ```
-  /// use numo::{b32, n};
+  /// use karat::{b32, n};
   ///
   /// assert_eq!(b32::from_be_bytes([0xde, 0xad, 0xbe, 0xef]), n!(0xdead_beef as b32));
   /// ```
@@ -765,7 +765,7 @@ where
   /// little-endian byte array.
   ///
   /// ```
-  /// use numo::{b32, n};
+  /// use karat::{b32, n};
   ///
   /// assert_eq!(b32::from_le_bytes([0xef, 0xbe, 0xad, 0xde]), n!(0xdead_beef as b32));
   /// ```
@@ -783,7 +783,7 @@ where
   /// Reverses the byte order of `self`, at a width of whole bytes.
   ///
   /// ```
-  /// use numo::{b32, n};
+  /// use karat::{b32, n};
   ///
   /// assert_eq!(n!(0x0102_0304 as b32).swap_bytes(), n!(0x0403_0201 as b32));
   /// ```
@@ -802,7 +802,7 @@ where
   /// `None` if any bit at `Bits` or above is non-zero.
   ///
   /// ```
-  /// use numo::{FixedBits, n, typenum::U12};
+  /// use karat::{FixedBits, n, typenum::U12};
   ///
   /// assert_eq!(FixedBits::<U12>::checked_from_be_slice(&[0, 0x0f, 0xff]), Some(n!(0xfff)));
   /// assert_eq!(FixedBits::<U12>::checked_from_be_slice(&[0x10, 0x00]), None);
@@ -817,7 +817,7 @@ where
   /// returning `None` if any bit at `Bits` or above is non-zero.
   ///
   /// ```
-  /// use numo::{FixedBits, n, typenum::U12};
+  /// use karat::{FixedBits, n, typenum::U12};
   ///
   /// assert_eq!(FixedBits::<U12>::checked_from_le_slice(&[0xff, 0x0f, 0]), Some(n!(0xfff)));
   /// assert_eq!(FixedBits::<U12>::checked_from_le_slice(&[0x00, 0x10]), None);
@@ -836,7 +836,7 @@ where
   /// Panics if `buf.len() < BYTES`, reporting the caller.
   ///
   /// ```
-  /// use numo::{b16, n};
+  /// use karat::{b16, n};
   ///
   /// let mut buf = [0xff; 4];
   /// assert_eq!(n!(0x1234 as b16).copy_be_bytes_to(&mut buf), 2);
@@ -856,7 +856,7 @@ where
   /// Panics if `buf.len() < BYTES`, reporting the caller.
   ///
   /// ```
-  /// use numo::{b16, n};
+  /// use karat::{b16, n};
   ///
   /// let mut buf = [0xff; 4];
   /// assert_eq!(n!(0x1234 as b16).copy_le_bytes_to(&mut buf), 2);
@@ -876,7 +876,7 @@ where
   /// Panics if `index >= BYTES`, reporting the caller.
   ///
   /// ```
-  /// use numo::{b32, n};
+  /// use karat::{b32, n};
   ///
   /// let bits: b32 = n!(0x0102_0304);
   /// assert_eq!(bits.byte(0), 4);
@@ -893,7 +893,7 @@ where
   /// every width (including above 8192 bits).
   ///
   /// ```
-  /// use numo::{b32, n};
+  /// use karat::{b32, n};
   ///
   /// assert_eq!(n!(0x0102_0304 as b32).to_be_bytes_vec(), [1, 2, 3, 4]);
   /// ```
@@ -909,7 +909,7 @@ where
   /// at every width (including above 8192 bits).
   ///
   /// ```
-  /// use numo::{b32, n};
+  /// use karat::{b32, n};
   ///
   /// assert_eq!(n!(0x0102_0304 as b32).to_le_bytes_vec(), [4, 3, 2, 1]);
   /// ```

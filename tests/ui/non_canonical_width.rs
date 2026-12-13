@@ -1,4 +1,4 @@
-use numo::{
+use karat::{
   Int, Limbs, Uint,
   typenum::{B0, B1, UInt, UTerm},
 };
