@@ -1,4 +1,4 @@
-use numo::{
+use karat::{
   Decimal, DivRound, DivideError, RoundingMode, Scaled,
   typenum::{U0, U1},
 };

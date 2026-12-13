@@ -9,7 +9,7 @@
 //! never negative.
 //!
 //! ```
-//! use numo::{
+//! use karat::{
 //!   Decimal,
 //!   typenum::{U8, U10, U12},
 //! };
@@ -26,7 +26,7 @@
 //!
 //! // Sums are checked against the decimal range, not only the storage range.
 //! assert_eq!(Price::MAX.checked_add(&price), None);
-//! # Ok::<(), numo::ParseError>(())
+//! # Ok::<(), karat::ParseError>(())
 //! ```
 //!
 //! Every operation is exact: it returns the exact result or reports failure, and nothing rounds,
@@ -81,7 +81,7 @@
 //! bound `Scaled<D>: FixedDecimal`.
 //!
 //! ```
-//! use numo::{
+//! use karat::{
 //!   Decimal, FixedDecimal, Scaled,
 //!   typenum::{U8, U10},
 //! };
@@ -96,7 +96,7 @@
 //! assert_eq!(price, "64250.5".parse()?);
 //! let tick: Price = "0.10".parse()?;
 //! assert_eq!(price.checked_add(&tick).unwrap().to_string(), "64250.60000");
-//! # Ok::<(), numo::ParseError>(())
+//! # Ok::<(), karat::ParseError>(())
 //! ```
 //!
 //! # Wide storage
@@ -120,7 +120,7 @@
 //! with an exponent gives the same value:
 //!
 //! ```
-//! use numo::{
+//! use karat::{
 //!   Decimal,
 //!   typenum::{U18, U60},
 //!   u320,
@@ -135,7 +135,7 @@
 //! let amount = TokenAmount::from_repr(u320::from_limbs([l0, l1, l2, l3, 0])).unwrap();
 //! assert_eq!(amount.to_string(), "18.446744073709551621");
 //! assert_eq!("18446744073709551621e-18".parse::<TokenAmount>()?, amount);
-//! # Ok::<(), numo::ParseError>(())
+//! # Ok::<(), karat::ParseError>(())
 //! ```
 //!
 //! With the `std` or the `alloc` feature, the storage of a decimal can also be a wide integer of
@@ -243,8 +243,8 @@
 //! wide and `truncate`, with its checked and saturating forms, into one that is at most as wide,
 //! the widths compared at compile time, and the checked, saturating and strict casts between
 //! `Uint` and `Int` of the same width (see [Conversions](Uint#conversions)). With the native
-//! integers, `From` converts into a numo integer whose width holds every value of the native
-//! integer, and `TryFrom` converts a `usize` or an `isize` into any width and a numo integer into
+//! integers, `From` converts into a karat integer whose width holds every value of the native
+//! integer, and `TryFrom` converts a `usize` or an `isize` into any width and a karat integer into
 //! each native integer, with the error of the native conversions, [`core::num::TryFromIntError`];
 //! `bool` converts both ways. `PartialEq` and `PartialOrd` compare the integers with each native
 //! integer, both ways, as integers, whatever the widths and the signs; a comparison of a native
@@ -282,7 +282,7 @@
 //! `const fn`s, which a concrete type reaches without importing a trait.
 //!
 //! ```
-//! use numo::{
+//! use karat::{
 //!   BitWidth, CheckedCastFrom, CheckedOps, FixedInteger, Int, RoundingMode, Uint, i256,
 //!   typenum::{U7, U24, U200},
 //!   u7,
@@ -387,7 +387,7 @@
 //! [`IntegerByteOrder`] gives them the byte order, as it gives the integers.
 //!
 //! ```
-//! use numo::{NonZeroOf, NonZeroUint, typenum::U7, u7};
+//! use karat::{NonZeroOf, NonZeroUint, typenum::U7, u7};
 //!
 //! let parts = NonZeroUint::<U7>::new(u7::new(4)).unwrap();
 //! assert_eq!(u7::new(100) / parts, u7::new(25));
@@ -423,25 +423,25 @@
 //!
 //! [`WORK_STACK`] defaults to `1024` bytes (1 KiB) on `target_os = "none"` and
 //! `target_os = "espidf"`, and `65_536` bytes (64 KiB) elsewhere, and can be overridden at build
-//! time via `--cfg numo_work_stack="..."` with `"0"`, `"256"`, `"512"`, `"1k"`, `"2k"`, `"4k"`,
+//! time via `--cfg karat_work_stack="..."` with `"0"`, `"256"`, `"512"`, `"1k"`, `"2k"`, `"4k"`,
 //! `"8k"`, `"16k"`, `"32k"`, `"64k"`, `"128k"`, `"256k"`, or `"max"` (`usize::MAX`) in `RUSTFLAGS`
 //! or `.cargo/config.toml`:
 //!
 //! ```toml
 //! [target.thumbv7em-none-eabihf]
-//! rustflags = ["--cfg", 'numo_work_stack="2k"']
+//! rustflags = ["--cfg", 'karat_work_stack="2k"']
 //! ```
 //!
 //! Because `rustc` does not reject an unknown cfg value in `RUSTFLAGS`, an application can assert
-//! the expected byte limit with `const _: () = assert!(numo::WORK_STACK == 2048);`. Setting
-//! `numo_work_stack` in `RUSTFLAGS` follows the same convention as `getrandom`'s backend cfg
+//! the expected byte limit with `const _: () = assert!(karat::WORK_STACK == 2048);`. Setting
+//! `karat_work_stack` in `RUSTFLAGS` follows the same convention as `getrandom`'s backend cfg
 //! (including if `rustc` begins checking `--cfg` arguments in other crates of a build).
 //!
 //! Enabling `small-stack` obeys Cargo feature unification across the build graph: if any crate
 //! turns `small-stack` on with `std` or `alloc`, trait, operator, and non-`const` `widening_mul`
 //! calls on **every** crate's inline array integers above `WORK_STACK` place working space on the
 //! heap. Libraries should leave `small-stack` off and let the binary choose it; code that must
-//! never allocate can call the inherent `const fn` methods or set `numo_work_stack = "max"`. Under
+//! never allocate can call the inherent `const fn` methods or set `karat_work_stack = "max"`. Under
 //! either target default, integers of at most 256 bits and all decimals never allocate working
 //! space.
 //!
@@ -485,7 +485,7 @@
 //! impls are written against `serde_core`, whose traits `serde` re-exports from version 1.0.220 on,
 //! so they need a build whose `serde` is 1.0.220 or later; an older `serde` defines traits of its
 //! own. The feature enables `serde_core` without its default features and nothing else, so it turns
-//! on no feature in any other crate of a build, and it needs no allocation in numo.
+//! on no feature in any other crate of a build, and it needs no allocation in karat.
 //!
 //! A decimal is written as a string, the text that `Display` writes, and read from a string in the
 //! syntax of [`parse`](Decimal::parse), in every format, human-readable or binary. Reading
@@ -506,11 +506,11 @@
 //! written and read as its integer, and zero does not read. The forms, the formats and the limits
 //! are in [`serde`](Uint#serde).
 //!
-//! No error that numo builds names the rejected input. When it reads a decimal or a `Scaled`, every
+//! No error that karat builds names the rejected input. When it reads a decimal or a `Scaled`, every
 //! input but a string, such as a number, gets the fixed message
 //! `expected a decimal value as a string`, and when it reads an integer, every input but an integer
 //! or a decimal string gets `expected an integer`; the fixed message also replaces an error that
-//! the format builds from numo's description of the expected input. An error that a format builds
+//! the format builds from karat's description of the expected input. An error that a format builds
 //! without that description, such as ciborium's type errors, passes through as the format wrote it,
 //! and so does every other error of the format, such as the end of the input, an I/O error or a
 //! missing field. A string that does not parse as a decimal reports its [`ParseError`], and an
@@ -541,7 +541,7 @@
 //! # #[cfg(feature = "arbitrary")]
 //! # {
 //! use arbitrary::{Arbitrary, Unstructured};
-//! use numo::{
+//! use karat::{
 //!   Decimal,
 //!   typenum::{U8, U10},
 //! };
@@ -561,12 +561,12 @@
 //! They stop at a failing value none of whose candidates fail, which is not necessarily the
 //! smallest failing value. A rounding mode shrinks toward [`RoundingMode::Down`], which truncates.
 //! The `proptest` feature enables the `std` feature of `proptest` and adds the module
-//! `numo::proptest`, with the strategy and value tree of a decimal.
+//! `karat::proptest`, with the strategy and value tree of a decimal.
 //!
 //! ```
 //! # #[cfg(feature = "proptest")]
 //! # {
-//! use numo::{
+//! use karat::{
 //!   Decimal, RoundingMode,
 //!   typenum::{U8, U10},
 //! };
@@ -589,7 +589,7 @@
 //! ```
 //! # #[cfg(feature = "quickcheck")]
 //! # {
-//! use numo::{
+//! use karat::{
 //!   Decimal,
 //!   typenum::{U8, U10},
 //! };
@@ -669,7 +669,7 @@ const fn cap_work_stack(bytes: u32) -> usize {
   bytes as usize
 }
 
-/// The target default working-space budget in bytes when `numo_work_stack` is not set.
+/// The target default working-space budget in bytes when `karat_work_stack` is not set.
 const DEFAULT_WORK_STACK: usize = if cfg!(any(target_os = "none", target_os = "espidf")) {
   1024
 } else {
@@ -677,10 +677,10 @@ const DEFAULT_WORK_STACK: usize = if cfg!(any(target_os = "none", target_os = "e
 };
 
 /// Maximum working space, in bytes, that an arithmetic operation places on the stack when a heap
-/// allocator is enabled, set by `--cfg numo_work_stack="..."`.
+/// allocator is enabled, set by `--cfg karat_work_stack="..."`.
 ///
 /// The default is `1024` (1 KiB) on `target_os = "none"` and `target_os = "espidf"`, and `65_536`
-/// (64 KiB) on every other target. Supported `--cfg numo_work_stack="..."` values are `"0"`,
+/// (64 KiB) on every other target. Supported `--cfg karat_work_stack="..."` values are `"0"`,
 /// `"256"`, `"512"`, `"1k"`, `"2k"`, `"4k"`, `"8k"`, `"16k"`, `"32k"`, `"64k"`, `"128k"`,
 /// `"256k"`, and `"max"` (`usize::MAX`).
 ///
@@ -690,9 +690,9 @@ const DEFAULT_WORK_STACK: usize = if cfg!(any(target_os = "none", target_os = "e
 ///
 /// ```
 /// if cfg!(any(target_os = "none", target_os = "espidf")) {
-///   assert_eq!(numo::WORK_STACK, 1024);
+///   assert_eq!(karat::WORK_STACK, 1024);
 /// } else {
-///   assert_eq!(numo::WORK_STACK, 65_536);
+///   assert_eq!(karat::WORK_STACK, 65_536);
 /// }
 /// ```
 ///
@@ -700,34 +700,34 @@ const DEFAULT_WORK_STACK: usize = if cfg!(any(target_os = "none", target_os = "e
 /// time:
 ///
 /// ```ignore
-/// // Built with RUSTFLAGS='--cfg numo_work_stack="4k"'
-/// const _: () = assert!(numo::WORK_STACK == 4096);
+/// // Built with RUSTFLAGS='--cfg karat_work_stack="4k"'
+/// const _: () = assert!(karat::WORK_STACK == 4096);
 /// ```
-pub const WORK_STACK: usize = if cfg!(numo_work_stack = "0") {
+pub const WORK_STACK: usize = if cfg!(karat_work_stack = "0") {
   0
-} else if cfg!(numo_work_stack = "256") {
+} else if cfg!(karat_work_stack = "256") {
   256
-} else if cfg!(numo_work_stack = "512") {
+} else if cfg!(karat_work_stack = "512") {
   512
-} else if cfg!(numo_work_stack = "1k") {
+} else if cfg!(karat_work_stack = "1k") {
   1024
-} else if cfg!(numo_work_stack = "2k") {
+} else if cfg!(karat_work_stack = "2k") {
   2048
-} else if cfg!(numo_work_stack = "4k") {
+} else if cfg!(karat_work_stack = "4k") {
   4096
-} else if cfg!(numo_work_stack = "8k") {
+} else if cfg!(karat_work_stack = "8k") {
   8192
-} else if cfg!(numo_work_stack = "16k") {
+} else if cfg!(karat_work_stack = "16k") {
   16_384
-} else if cfg!(numo_work_stack = "32k") {
+} else if cfg!(karat_work_stack = "32k") {
   32_768
-} else if cfg!(numo_work_stack = "64k") {
+} else if cfg!(karat_work_stack = "64k") {
   cap_work_stack(65_536)
-} else if cfg!(numo_work_stack = "128k") {
+} else if cfg!(karat_work_stack = "128k") {
   cap_work_stack(131_072)
-} else if cfg!(numo_work_stack = "256k") {
+} else if cfg!(karat_work_stack = "256k") {
   cap_work_stack(262_144)
-} else if cfg!(numo_work_stack = "max") {
+} else if cfg!(karat_work_stack = "max") {
   usize::MAX
 } else {
   DEFAULT_WORK_STACK
@@ -737,15 +737,15 @@ pub const WORK_STACK: usize = if cfg!(numo_work_stack = "0") {
 /// algorithms and low-stack fallbacks. Under `"0"` and `"max"`, it falls back to the target
 /// default (`1024` on bare-metal/ESP-IDF, `65_536` elsewhere) because stack-only paths still run
 /// without a heap or inside `const` evaluation.
-pub(crate) const TABLE_BUDGET: usize = if cfg!(any(numo_work_stack = "0", numo_work_stack = "max"))
-{
-  DEFAULT_WORK_STACK
-} else {
-  WORK_STACK
-};
+pub(crate) const TABLE_BUDGET: usize =
+  if cfg!(any(karat_work_stack = "0", karat_work_stack = "max")) {
+    DEFAULT_WORK_STACK
+  } else {
+    WORK_STACK
+  };
 
 /// Maximum local buffer, in bytes, used by working-space kernels for short operands of wide
-/// storages: at most `1024` bytes, capped at `WORK_STACK` so `numo_work_stack = "0"` keeps short
+/// storages: at most `1024` bytes, capped at `WORK_STACK` so `karat_work_stack = "0"` keeps short
 /// stack scratch off the stack when spilling to the heap is enabled.
 pub(crate) const LOCAL_WORK: usize = if WORK_STACK < 1024 { WORK_STACK } else { 1024 };
 
