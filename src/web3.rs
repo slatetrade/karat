@@ -90,3 +90,9 @@ pub use crate::{
   B32, B64, B128, B160, B256, B512, B2048, FixedBytes, FixedBytesArray, FixedBytesN, FixedHash,
   H32, H64, H128, H160, H256, H264, H512, H520, HashBytes, HashBytesArray, b, dec, h, n,
 };
+#[cfg(feature = "bs58")]
+#[cfg_attr(docsrs, doc(cfg(feature = "bs58")))]
+pub use crate::{Base58Display, ParseBase58Error};
+#[cfg(feature = "eip55")]
+#[cfg_attr(docsrs, doc(cfg(feature = "eip55")))]
+pub use crate::{Eip55Address, ParseEip55Error};
