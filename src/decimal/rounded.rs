@@ -377,7 +377,7 @@ pub(super) fn mul_wide_16(a: &[u64; 16], b: &[u64; 16]) -> [u64; 32] {
 
 /// Computes `lhs * rhs` rounded once under `mode` to the type `Decimal<I, F, R>`, returning the
 /// inline coefficient or `None` on overflow.
-fn mul_round_coeff<I, F, R>(
+pub(crate) fn mul_round_coeff<I, F, R>(
   lhs: R::Inline,
   rhs: R::Inline,
   mode: RoundingMode,
@@ -454,7 +454,7 @@ where
 }
 
 #[inline]
-fn decimal_fraction_scale<I, F, R>() -> u16
+pub(crate) fn decimal_fraction_scale<I, F, R>() -> u16
 where
   (I, F): Layout<R>,
 {

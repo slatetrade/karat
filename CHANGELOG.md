@@ -967,3 +967,33 @@ FEATURES
     `powi` / `powu` / `powd` / `powf`, `exp` / `exp_m1`, `ln` / `log10` / `log2`, Payne-Hanek
     `sin` / `cos` / `tan` / `sin_cos`, and mathematical constants `try_pi`, `try_tau`, `try_e`,
     `try_ln2`, `try_ln10`, and `try_sqrt2`.
+- Optional pure `no_std` `num-traits` (`0.2`, `default-features = false`, `std` weakly forwarding
+  `num-traits?/std`) integration across all inline and heap storages:
+  - `Uint` and `Int` implement `Zero`, `ConstZero`, `One`, `ConstOne`, `Bounded`, `Num`,
+    `Unsigned` / `Signed`, `Checked*`, `Euclid` (single-pass `div_rem_euclid`), `CheckedEuclid`
+    (single-pass `checked_div_rem_euclid`), `Saturating`, `SaturatingAdd` / `Sub` / `Mul`,
+    `WrappingAdd` / `Sub` / `Mul` / `Neg` / `Shl` / `Shr`, 4-form `Pow<u32>`, `ToPrimitive`,
+    `FromPrimitive`, and bidirectional `AsPrimitive` across native primitives and inline `Uint` /
+    `Int` types.
+  - `Wrapping` and `Saturating` implement `Zero`, `ConstZero`, `One`, `ConstOne`, `Bounded`,
+    `Num`, `Unsigned`, `Signed`, wrapping / saturating arithmetic traits, 4-form `Pow<u32>`,
+    `ToPrimitive`, and `FromPrimitive`.
+  - Bare `Decimal` and `Scaled` implement the traits that do not require an in-type
+    `Mul<Self, Output = Self>` (`Zero`, `ConstZero`, `Bounded`, `CheckedAdd` / `Sub` / `Neg`,
+    `Saturating`, `SaturatingAdd` / `Sub`, `ToPrimitive`, and `FromPrimitive`), while
+    `Rounded<Decimal, P>` and `Rounded<Scaled<Decimal>, P>` add the closed-ring traits (`One`,
+    `ConstOne`, `Num`, `Signed`, `Unsigned`, `CheckedMul` / `Div` / `Rem`, `SaturatingMul`, and
+    deterministic 4-form `Pow<u32>` independent of `maths`).
+  - `NumCast` is omitted on wide types to prevent silent lossy conversions through `f64` or `u64`,
+    and `Zero` is omitted on non-numeric `FixedBits`, `FixedBytes`, and `FixedHash`.
+- Optional pure `no_std` `rand` (`0.10`, `default-features = false`, `alloc` and `std` weakly
+  forwarding `rand?/alloc` and `rand?/std`) integration across all inline and heap storages:
+  - `Distribution<T>` for `StandardUniform` on `Uint`, `Int`, `NonZeroUint` (`B: NonZero`),
+    `NonZeroInt` (`B: NonZero`), `FixedBits`, `FixedBytes`, `FixedHash`, `Decimal`, `Wrapping`,
+    `Saturating`, and `Rounded`, enforcing canonical unused-bit masking and zero RNG draws at zero
+    bits.
+  - Public `karat::rand` module exposing `UniformUint`, `UniformInt`, `UniformDecimal`,
+    `UniformWrapping`, `UniformSaturating`, and `UniformRounded` implementing `SampleUniform` and
+    `UniformSampler` with strictly unbiased arbitrary-width bit-masked rejection sampling (handling
+    empty ranges, zero bits, `Int<U1>`, single-value ranges, and full `MIN..=MAX` spans without
+    overflow or modulo bias).

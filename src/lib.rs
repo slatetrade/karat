@@ -774,6 +774,37 @@
 //! `log2`, `sin`, `cos`, `tan`, `sin_cos`, and mathematical constants (`try_pi`, `try_tau`,
 //! `try_e`, `try_ln2`, `try_ln10`, `try_sqrt2`) across all 1–308 digits and every storage on
 //! [`Decimal`], [`Scaled`], [`Rounded`], and via the sealed `DecimalMaths` trait.
+//!
+//! # Optional `num-traits` and `rand` integrations
+//!
+//! Both `num-traits` (`0.2`) and `rand` (`0.10`) are pure `no_std` optional features that turn on
+//! neither `std` nor `alloc`; `std` forwards `num-traits?/std` and `rand?/std`, and `alloc`
+//! forwards `rand?/alloc`.
+//!
+//! - `num-traits` implements the `num-traits` numeric traits across [`Uint`], [`Int`],
+//!   [`Wrapping`], [`Saturating`], [`Decimal`], [`Scaled`], and [`Rounded`], across all inline and
+//!   heap storages:
+//!   - [`Uint`] and [`Int`] implement `Zero`, `ConstZero`, `One`, `ConstOne`, `Bounded`, `Num`,
+//!     `Unsigned` / `Signed`, `Checked*`, `Euclid`, `CheckedEuclid`, `Saturating`, `Saturating*`,
+//!     `Wrapping*`, `Pow<u32>`, `ToPrimitive`, `FromPrimitive`, and bidirectional `AsPrimitive`
+//!     (including cross-width and cross-sign casts among inline `Uint` and `Int` types).
+//!   - [`Wrapping`] and [`Saturating`] implement the corresponding wrapper traits (`Zero`,
+//!     `ConstZero`, `One`, `ConstOne`, `Bounded`, `Num`, `Unsigned`, `Signed`, wrapping/saturating
+//!     arithmetic, `Pow<u32>`, `ToPrimitive`, and `FromPrimitive`).
+//!   - Bare [`Decimal`] and [`Scaled`] implement only traits that do not require an in-type
+//!     `Mul<Self, Output = Self>` (`Zero`, `ConstZero`, `Bounded`, `CheckedAdd`, `CheckedSub`,
+//!     `CheckedNeg`, `Saturating`, `SaturatingAdd`, `SaturatingSub`, `ToPrimitive`, and
+//!     `FromPrimitive`). [`Rounded`] adds the closed-ring traits (`One`, `ConstOne`, `Num`,
+//!     `Signed`, `Unsigned`, `CheckedMul`, `CheckedDiv`, `CheckedRem`, `SaturatingMul`, and
+//!     `Pow<u32>`).
+//!   - `NumCast` is omitted on wide types because `num-traits` routes it through `f64` or `u64`,
+//!     which loses precision or returns `None` above 64 bits.
+//! - `rand` implements `Distribution<T>` for `StandardUniform` on [`Uint`], [`Int`],
+//!   [`NonZeroUint`], [`NonZeroInt`], [`FixedBits`], [`FixedBytes`], [`FixedHash`], [`Decimal`],
+//!   [`Wrapping`], [`Saturating`], and [`Rounded`], and exposes unbiased arbitrary-width uniform
+//!   range samplers in `karat::rand` (`UniformUint`, `UniformInt`, `UniformDecimal`,
+//!   `UniformWrapping`, `UniformSaturating`, and `UniformRounded`) implementing `SampleUniform`
+//!   and `UniformSampler`.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(docsrs, allow(unused_attributes))]
@@ -945,11 +976,17 @@ mod hash;
 mod int;
 mod integer;
 mod layout;
+#[cfg(feature = "num-traits")]
+#[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
+mod num_traits;
 #[cfg(feature = "proptest")]
 #[cfg_attr(docsrs, doc(cfg(feature = "proptest")))]
 pub mod proptest;
 #[cfg(feature = "quickcheck")]
 mod quickcheck;
+#[cfg(feature = "rand")]
+#[cfg_attr(docsrs, doc(cfg(feature = "rand")))]
+pub mod rand;
 pub mod rounding;
 #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
 mod sample;

@@ -219,13 +219,13 @@ impl<D> Scaled<D> {
 
   /// Borrows the wrapped decimal mutably for crate-internal wrappers such as `Rounded`.
   #[inline]
-  pub(super) const fn value_mut(&mut self) -> &mut D {
+  pub(crate) const fn value_mut(&mut self) -> &mut D {
     &mut self.value
   }
 
   /// Updates the scale for crate-internal wrappers such as `Rounded`.
   #[inline]
-  pub(super) const fn set_scale(&mut self, scale: u16) {
+  pub(crate) const fn set_scale(&mut self, scale: u16) {
     self.scale = scale;
   }
 }
