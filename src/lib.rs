@@ -777,7 +777,7 @@
 //!
 //! # Optional `num-traits` and `rand` integrations
 //!
-//! Both `num-traits` (`0.2`) and `rand` (`0.9`) are pure `no_std` optional features that turn on
+//! Both `num-traits` (`0.2`) and `rand` (`0.10`) are pure `no_std` optional features that turn on
 //! neither `std` nor `alloc`; `std` forwards `num-traits?/std` and `rand?/std`, and `alloc`
 //! forwards `rand?/alloc`.
 //!
