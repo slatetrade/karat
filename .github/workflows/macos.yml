@@ -98,7 +98,7 @@ jobs:
         cargo hack build --feature-powerset --depth 2 \
           --group-features sqlx,sqlx-postgres,sqlx-mysql,sqlx-sqlite \
           --group-features diesel,diesel-postgres,diesel-mysql,diesel-sqlite \
-          --group-features alloy-primitives,async-graphql
+          --group-features alloy-primitives,async-graphql,wasm
 
   test:
     name: test

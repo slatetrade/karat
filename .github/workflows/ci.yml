@@ -95,6 +95,9 @@ jobs:
         cargo clippy --lib --test async_graphql --features async-graphql,triomphe
         cargo clippy --lib --test async_graphql --no-default-features --features async-graphql
         cargo clippy --lib --test async_graphql --no-default-features --features alloc,async-graphql
+        cargo clippy --lib --test wasm --features wasm,triomphe
+        cargo clippy --lib --test wasm --no-default-features --features wasm
+        cargo clippy --lib --test wasm --no-default-features --features alloc,wasm
 
   # Run tests on some extra platforms
   cross:
@@ -176,6 +179,8 @@ jobs:
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,small-stack,zeroize
               cargo build --target ${{ matrix.target }} --no-default-features --features alloy-primitives
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,alloy-primitives
+              cargo build --target ${{ matrix.target }} --no-default-features --features wasm
+              cargo build --target ${{ matrix.target }} --no-default-features --features alloc,wasm
               ;;
             wasm32-unknown-unknown)
               cargo build --target ${{ matrix.target }}
@@ -183,6 +188,9 @@ jobs:
               cargo build --target ${{ matrix.target }} --no-default-features --features sqlx
               cargo build --target ${{ matrix.target }} --features alloy-primitives
               cargo build --target ${{ matrix.target }} --no-default-features --features alloy-primitives
+              cargo build --target ${{ matrix.target }} --features wasm
+              cargo build --target ${{ matrix.target }} --no-default-features --features wasm
+              cargo build --target ${{ matrix.target }} --no-default-features --features alloc,wasm
               ;;
             *)
               cargo build --target ${{ matrix.target }}
@@ -244,21 +252,21 @@ jobs:
             exit 1
           fi
         done
-        for feature in small-stack serde arbitrary proptest quickcheck triomphe eip55 bs58 maths num-traits rand borsh schemars postgres-types sqlx sqlx-postgres sqlx-mysql sqlx-sqlite diesel diesel-postgres diesel-mysql diesel-sqlite zeroize alloy-primitives async-graphql; do
+        for feature in small-stack serde arbitrary proptest quickcheck triomphe eip55 bs58 maths num-traits rand borsh schemars postgres-types sqlx sqlx-postgres sqlx-mysql sqlx-sqlite diesel diesel-postgres diesel-mysql diesel-sqlite zeroize alloy-primitives async-graphql wasm; do
           lines=$(packages "$feature")
           if listing 'std|alloc' <<<"${lines%%$'\n'*}"; then
             echo "::error::the feature $feature turns on a tier of this crate"
             exit 1
           fi
         done
-        for feature in eip55 bs58 maths num-traits rand borsh zeroize; do
+        for feature in eip55 bs58 maths num-traits rand borsh zeroize wasm; do
           lines=$(packages "$feature")
           if listing 'std|alloc' <<<"$lines"; then
             echo "::error::the feature $feature turns on std or alloc in a dependency"
             exit 1
           fi
         done
-        for features in '' small-stack alloc alloc,small-stack serde alloc,serde triomphe alloc,serde,triomphe eip55 bs58 eip55,bs58 serde,eip55,bs58 alloc,eip55 alloc,bs58 alloc,serde,eip55,bs58 maths alloc,maths serde,maths alloc,serde,maths num-traits alloc,num-traits rand alloc,rand num-traits,rand alloc,num-traits,rand borsh alloc,borsh schemars alloc,schemars borsh,schemars alloc,borsh,schemars zeroize alloc,zeroize alloc,small-stack,zeroize alloy-primitives alloc,alloy-primitives; do
+        for features in '' small-stack alloc alloc,small-stack serde alloc,serde triomphe alloc,serde,triomphe eip55 bs58 eip55,bs58 serde,eip55,bs58 alloc,eip55 alloc,bs58 alloc,serde,eip55,bs58 maths alloc,maths serde,maths alloc,serde,maths num-traits alloc,num-traits rand alloc,rand num-traits,rand alloc,num-traits,rand borsh alloc,borsh schemars alloc,schemars borsh,schemars alloc,borsh,schemars zeroize alloc,zeroize alloc,small-stack,zeroize alloy-primitives alloc,alloy-primitives wasm alloc,wasm; do
           lines=$(packages "$features")
           if listing std <<<"$lines"; then
             echo "::error::a build with the features '$features' has a std feature on"
@@ -325,69 +333,83 @@ jobs:
           echo "::error::--features std,alloy-primitives does not turn on std of alloy-primitives"
           exit 1
         fi
+        lines=$(packages std,wasm)
+        if ! grep -E '^wasm-bindgen v' <<<"$lines" | listing std; then
+          echo "::error::--features std,wasm does not turn on std of wasm-bindgen"
+          exit 1
+        fi
+        if ! grep -E '^js-sys v' <<<"$lines" | listing std; then
+          echo "::error::--features std,wasm does not turn on std of js-sys"
+          exit 1
+        fi
         lines=$(packages std)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|sqlx|diesel|zeroize|alloy-primitives|async-graphql|bytes) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|sqlx|diesel|zeroize|alloy-primitives|async-graphql|bytes|wasm-bindgen|js-sys) v' <<<"$lines"; then
           echo "::error::--features std pulls an optional dependency"
           exit 1
         fi
         lines=$(packages alloc)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|sqlx|diesel|zeroize|alloy-primitives|async-graphql|bytes) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|sqlx|diesel|zeroize|alloy-primitives|async-graphql|bytes|wasm-bindgen|js-sys) v' <<<"$lines"; then
           echo "::error::--features alloc pulls an optional dependency"
           exit 1
         fi
         lines=$(packages maths)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|sqlx|diesel|zeroize|alloy-primitives|async-graphql|bytes|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|sqlx|diesel|zeroize|alloy-primitives|async-graphql|bytes|wasm-bindgen|js-sys|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features maths pulls an optional dependency"
           exit 1
         fi
         lines=$(packages num-traits)
-        if grep -E '^(triomphe|sha3|bs58|rand|borsh|schemars|postgres-types|sqlx|diesel|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|rand|borsh|schemars|postgres-types|sqlx|diesel|zeroize|alloy-primitives|async-graphql|wasm-bindgen|js-sys|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features num-traits pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages rand)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|borsh|schemars|postgres-types|sqlx|diesel|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|borsh|schemars|postgres-types|sqlx|diesel|zeroize|alloy-primitives|async-graphql|wasm-bindgen|js-sys|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features rand pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages borsh)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|schemars|postgres-types|sqlx|diesel|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|schemars|postgres-types|sqlx|diesel|zeroize|alloy-primitives|async-graphql|wasm-bindgen|js-sys|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features borsh pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages schemars)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|postgres-types|sqlx|diesel|zeroize|alloy-primitives|async-graphql|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|postgres-types|sqlx|diesel|zeroize|alloy-primitives|async-graphql|wasm-bindgen|js-sys|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features schemars pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages postgres-types)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|borsh|schemars|sqlx|diesel|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|borsh|schemars|sqlx|diesel|zeroize|alloy-primitives|async-graphql|wasm-bindgen|js-sys|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features postgres-types pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages sqlx)
-        if grep -E '^(sqlx-postgres|sqlx-mysql|sqlx-sqlite|diesel|postgres-types|zeroize|alloy-primitives|async-graphql|triomphe|sha3|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(sqlx-postgres|sqlx-mysql|sqlx-sqlite|diesel|postgres-types|zeroize|alloy-primitives|async-graphql|wasm-bindgen|js-sys|triomphe|sha3|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features sqlx pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages diesel)
-        if grep -E '^(sqlx|postgres-types|libsqlite3-sys|zeroize|alloy-primitives|async-graphql|triomphe|sha3|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(sqlx|postgres-types|libsqlite3-sys|zeroize|alloy-primitives|async-graphql|wasm-bindgen|js-sys|triomphe|sha3|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features diesel pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages zeroize)
-        if grep -E '^(sqlx|diesel|postgres-types|alloy-primitives|async-graphql|triomphe|sha3|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(sqlx|diesel|postgres-types|alloy-primitives|async-graphql|wasm-bindgen|js-sys|triomphe|sha3|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features zeroize pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages alloy-primitives)
-        if grep -E '^(async-graphql|sqlx|diesel|postgres-types|zeroize|triomphe|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(async-graphql|wasm-bindgen|js-sys|sqlx|diesel|postgres-types|zeroize|triomphe|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features alloy-primitives pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages async-graphql)
-        if grep -E '^(alloy-primitives|sqlx|diesel|postgres-types|zeroize|triomphe|sha3|bs58|rand|borsh|schemars|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(alloy-primitives|wasm-bindgen|js-sys|sqlx|diesel|postgres-types|zeroize|triomphe|sha3|bs58|rand|borsh|schemars|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features async-graphql pulls an unrelated optional dependency"
+          exit 1
+        fi
+        lines=$(packages wasm)
+        if grep -E '^(alloy-primitives|async-graphql|sqlx|diesel|postgres-types|zeroize|triomphe|sha3|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+          echo "::error::--features wasm pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(
@@ -420,7 +442,7 @@ jobs:
         cargo hack build --feature-powerset --depth 2 \
           --group-features sqlx,sqlx-postgres,sqlx-mysql,sqlx-sqlite \
           --group-features diesel,diesel-postgres,diesel-mysql,diesel-sqlite \
-          --group-features alloy-primitives,async-graphql
+          --group-features alloy-primitives,async-graphql,wasm
   
   test:
     name: test
@@ -548,6 +570,13 @@ jobs:
         cargo test --lib --no-default-features --features async-graphql db::text
         cargo test --doc --features alloy-primitives
         cargo test --doc --features async-graphql
+    - name: Run wasm pure-Rust unit tests and doctests
+      run: |
+        cargo test --lib --features wasm,triomphe wasm
+        cargo test --lib --no-default-features --features wasm wasm
+        cargo test --lib --no-default-features --features alloc,wasm wasm
+        cargo test --lib --no-default-features --features wasm,triomphe wasm
+        cargo test --doc --features wasm
     - name: Run the arithmetic tests without overflow checks and the Full tier of the integer serde and triomphe tests
       run: cargo test --release --lib --features serde,triomphe integer::arithmetic
     # A process of its own, with the features of the step before, so that nothing is built again:
@@ -564,6 +593,70 @@ jobs:
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --features small-stack,zeroize --test allocations
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="1k"' cargo test --lib -- integer::arithmetic products_within_their_bound
   
+  # JavaScript-calling wasm-bindgen tests only execute on a Wasm runtime; on the host `test` job
+  # only the pure-Rust UTF-16 validation and parsing/formatting helpers run. `wasm-bindgen-cli`
+  # must match the `wasm-bindgen` version resolved in `Cargo.lock`, so the lockfile is generated
+  # first and the exact CLI version is read from `cargo metadata`.
+  wasm:
+    name: wasm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache cargo build and registry
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-wasm-${{ hashFiles('**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-wasm-
+      - name: Install Rust and wasm32-unknown-unknown
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup component add clippy
+          rustup target add wasm32-unknown-unknown
+          node --version
+      - name: Resolve wasm-bindgen version
+        id: wb
+        run: |
+          cargo generate-lockfile
+          ver=$(cargo metadata --format-version 1 | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version' | head -n 1)
+          if [ -z "$ver" ] || [ "$ver" = "null" ]; then
+            echo "::error::could not resolve wasm-bindgen version from cargo metadata"
+            exit 1
+          fi
+          echo "Resolved wasm-bindgen: $ver"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+      - name: Install wasm-bindgen-cli
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@${{ steps.wb.outputs.version }}
+      - name: cargo clippy --lib --target wasm32-unknown-unknown (each tier)
+        run: |
+          cargo clippy --lib --target wasm32-unknown-unknown --no-default-features --features wasm -- -D warnings
+          cargo clippy --lib --target wasm32-unknown-unknown --no-default-features --features alloc,wasm -- -D warnings
+          cargo clippy --lib --target wasm32-unknown-unknown --no-default-features --features std,wasm -- -D warnings
+          cargo clippy --lib --target wasm32-unknown-unknown --features wasm,triomphe -- -D warnings
+      - name: cargo test --target wasm32-unknown-unknown --test wasm (std,wasm)
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+        run: cargo test --target wasm32-unknown-unknown --features wasm --test wasm
+      - name: cargo test --target wasm32-unknown-unknown --test wasm (alloc,wasm)
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+        run: cargo test --target wasm32-unknown-unknown --no-default-features --features alloc,wasm --test wasm
+      - name: cargo test --target wasm32-unknown-unknown --test wasm (wasm only)
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+        run: cargo test --target wasm32-unknown-unknown --no-default-features --features wasm --test wasm
+      - name: cargo test --target wasm32-unknown-unknown --test wasm (std,wasm,triomphe)
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+        run: cargo test --target wasm32-unknown-unknown --features wasm,triomphe --test wasm
+
   sanitizer:
     name: sanitizer-${{ matrix.sanitizer }}
     strategy:
@@ -693,6 +786,7 @@ jobs:
       - build
       - cross
       - test
+      - wasm
       - sanitizer
     steps:
       - uses: actions/checkout@v7
