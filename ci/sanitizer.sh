@@ -40,10 +40,19 @@ case "$1" in
   # without optimization, the memory sanitizer's build of the long exhaustive arithmetic tests uses
   # ever more stack as they run, and exhausts even a 64 MiB thread stack. Optimization level 1 keeps
   # the debug assertions and the overflow checks of the test profile.
-  memory | thread)
+  # Under MSan, skip live C-FFI SQLite tests (`sqlite_*`) because bundled `sqlite3.c` is built by
+  # the system C compiler without `-fsanitize=memory` and triggers false positives on C allocations.
+  memory)
     export CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_TEST_OPT_LEVEL=1
 
-    RUSTFLAGS="-Z sanitizer=$1 --cfg all_tests" \
+    RUSTFLAGS="-Z sanitizer=memory --cfg all_tests" \
+    cargo -Zbuild-std test --tests --target x86_64-unknown-linux-gnu --all-features -- --skip sqlite_
+    ;;
+
+  thread)
+    export CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_TEST_OPT_LEVEL=1
+
+    RUSTFLAGS="-Z sanitizer=thread --cfg all_tests" \
     cargo -Zbuild-std test --tests --target x86_64-unknown-linux-gnu --all-features
     ;;
 

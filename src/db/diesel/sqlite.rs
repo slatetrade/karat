@@ -1,4 +1,9 @@
 //! `diesel` SQLite (`Sqlite`) `ToSql` and `FromSql` implementations (zero `unsafe`).
+//!
+//! Note: SQLite columns declared with `NUMERIC` affinity coerce non-`i64` decimal strings to lossy
+//! 64-bit `REAL` (`f64`) on insert. Declare SQLite DDL columns storing exact decimals or
+//! `> 63`/`64`-bit integers with `TEXT` affinity (even when mapped to Diesel `Numeric`) so SQLite
+//! preserves the bound text verbatim.
 
 use core::fmt::{self, Write as _};
 

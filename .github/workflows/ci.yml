@@ -511,10 +511,10 @@ jobs:
         if: matrix.sanitizer == 'memory' || matrix.sanitizer == 'thread'
         run: rustup component add rust-src
       - name: Install SQLite development headers
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends libsqlite3-dev
-    # A build that exhausts the memory of the runner stops the runner without a message, so the
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libsqlite3-dev
+      # A build that exhausts the memory of the runner stops the runner without a message, so the
       # runner gets more swap space, and the next step keeps a record of the memory in use.
       - name: Add swap space
         run: |
@@ -629,10 +629,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-coverage-cargo-
       - name: Install SQLite development headers
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends libsqlite3-dev
-    # A build that exhausts the memory of the runner stops the runner without a message, so the
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libsqlite3-dev
+      # A build that exhausts the memory of the runner stops the runner without a message, so the
       # runner gets more swap space, and the next step keeps a record of the memory in use.
       - name: Add swap space
         run: |

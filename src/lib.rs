@@ -877,10 +877,10 @@
 //!   - [`FixedBytes`], [`FixedHash`], and [`FixedBits`]: driver-generic binary (`BYTEA` / `BLOB`)
 //!     exact `BYTES` big-endian wire bytes with strict length and unused high-bit validation, plus
 //!     `PgHasArrayType` (`BYTEA[]`).
-//!   - [`Decimal`], [`Scaled`], and [`Rounded`]: PostgreSQL binary and text `NUMERIC` / `NUMERIC[]`;
-//!     MySQL exact ASCII decimal text; SQLite and `Any` canonical `TEXT` encode with exact `TEXT`
-//!     and lossless `INTEGER` decode (rejecting `REAL` / `DOUBLE` on [`Decimal`] and [`Scaled`],
-//!     and rounding excess digits or floats once under `P::MODE` on [`Rounded`]).
+//!   - [`Decimal`], [`Scaled`], and [`Rounded`]: PostgreSQL binary and text `NUMERIC` and
+//!     `NUMERIC[]`; MySQL exact ASCII decimal text; SQLite and `Any` canonical `TEXT` encode with
+//!     exact `TEXT` and lossless `INTEGER` decode (rejecting `REAL` / `DOUBLE` on [`Decimal`] and
+//!     [`Scaled`], and rounding excess digits or floats once under `P::MODE` on [`Rounded`]).
 //!   - [`Uint`], [`Int`], [`NonZeroUint`], and [`NonZeroInt`]: lossless native SQL integers where
 //!     the width fits (`INT2` / `INT4` / `INT8` on PostgreSQL, signed and unsigned up to 64 bits on
 //!     MySQL, `INTEGER` on SQLite) and `NUMERIC` / decimal text for wider types, with polymorphic
@@ -889,8 +889,8 @@
 //! - `diesel` (`diesel`, `diesel-postgres`, `diesel-mysql`, `diesel-sqlite`) implements
 //!   `AsExpression`, `ToSql`, `FromSql`, and `Queryable` (unlocking `FromSqlRow`) across all
 //!   inline and heap storages:
-//!   - [`Decimal`], [`Scaled`], and [`Rounded`]: `Numeric` across `Pg`, `Mysql`, and `Sqlite`, plus
-//!     `Text` on `Sqlite`, enforcing exactness on [`Decimal`] / [`Scaled`] and exact single-rounding
+//!   - [`Decimal`], [`Scaled`], and [`Rounded`]: `Numeric` across `Pg`, `Mysql`, and `Sqlite`,
+//!     plus `Text` on `Sqlite`, enforcing exactness on [`Decimal`] / [`Scaled`] and single-rounding
 //!     (including SQLite `REAL` via `P::MODE`) on [`Rounded`].
 //!   - [`FixedBytes`], [`FixedHash`], and [`FixedBits`]: `Binary` across `Pg`, `Mysql`, and
 //!     `Sqlite` as exact `BYTES` big-endian wire bytes.

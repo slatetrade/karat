@@ -578,10 +578,7 @@ fn pg_int_array_compatible(bits: u32, ty: &PgTypeInfo) -> bool {
 }
 
 #[inline]
-fn decode_pg_uint<'r, B, R>(
-  value: PgValueRef<'r>,
-  reject_zero: bool,
-) -> Result<Uint<B, R>, BoxDynError>
+fn decode_pg_uint<B, R>(value: PgValueRef<'_>, reject_zero: bool) -> Result<Uint<B, R>, BoxDynError>
 where
   B: FitsBits<R>,
   R: UintRepr,
@@ -603,10 +600,7 @@ where
 }
 
 #[inline]
-fn decode_pg_int<'r, B, R>(
-  value: PgValueRef<'r>,
-  reject_zero: bool,
-) -> Result<Int<B, R>, BoxDynError>
+fn decode_pg_int<B, R>(value: PgValueRef<'_>, reject_zero: bool) -> Result<Int<B, R>, BoxDynError>
 where
   B: FitsBits<R>,
   R: IntRepr,

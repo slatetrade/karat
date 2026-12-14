@@ -277,8 +277,8 @@ fn mysql_int_type_info(bits: u32) -> MySqlTypeInfo {
 }
 
 #[inline]
-fn decode_mysql_uint<'r, B, R>(
-  value: MySqlValueRef<'r>,
+fn decode_mysql_uint<B, R>(
+  value: MySqlValueRef<'_>,
   reject_zero: bool,
 ) -> Result<Uint<B, R>, BoxDynError>
 where
@@ -288,15 +288,15 @@ where
   let kind = classify_mysql_int(value.type_info().as_ref());
   match kind {
     MySqlIntKind::Unsigned => {
-      let v = <u64 as Decode<'r, MySql>>::decode(value)?;
+      let v = <u64 as Decode<'_, MySql>>::decode(value)?;
       decode_uint_u64(v, reject_zero).map_err(box_err)
     }
     MySqlIntKind::Signed => {
-      let v = <i64 as Decode<'r, MySql>>::decode(value)?;
+      let v = <i64 as Decode<'_, MySql>>::decode(value)?;
       decode_uint_i64(v, reject_zero).map_err(box_err)
     }
     MySqlIntKind::Text => {
-      let s = <&'r str as Decode<'r, MySql>>::decode(value)?;
+      let s = <&str as Decode<'_, MySql>>::decode(value)?;
       decode_uint_str(s, reject_zero).map_err(box_err)
     }
     MySqlIntKind::Other => Err(box_err(DbDecodeError::UnsupportedType)),
@@ -304,8 +304,8 @@ where
 }
 
 #[inline]
-fn decode_mysql_int<'r, B, R>(
-  value: MySqlValueRef<'r>,
+fn decode_mysql_int<B, R>(
+  value: MySqlValueRef<'_>,
   reject_zero: bool,
 ) -> Result<Int<B, R>, BoxDynError>
 where
@@ -315,15 +315,15 @@ where
   let kind = classify_mysql_int(value.type_info().as_ref());
   match kind {
     MySqlIntKind::Unsigned => {
-      let v = <u64 as Decode<'r, MySql>>::decode(value)?;
+      let v = <u64 as Decode<'_, MySql>>::decode(value)?;
       decode_int_u64(v, reject_zero).map_err(box_err)
     }
     MySqlIntKind::Signed => {
-      let v = <i64 as Decode<'r, MySql>>::decode(value)?;
+      let v = <i64 as Decode<'_, MySql>>::decode(value)?;
       decode_int_i64(v, reject_zero).map_err(box_err)
     }
     MySqlIntKind::Text => {
-      let s = <&'r str as Decode<'r, MySql>>::decode(value)?;
+      let s = <&str as Decode<'_, MySql>>::decode(value)?;
       decode_int_str(s, reject_zero).map_err(box_err)
     }
     MySqlIntKind::Other => Err(box_err(DbDecodeError::UnsupportedType)),

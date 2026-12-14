@@ -505,7 +505,7 @@ mod sqlite_tests {
   use super::{assert_from_sql_only, assert_sql_round_trip};
 
   ::diesel::table! {
-    sqlite_items (id) {
+    diesel_items (id) {
       id -> Integer,
       txt -> Nullable<Text>,
       num -> Nullable<Numeric>,
@@ -519,10 +519,10 @@ mod sqlite_tests {
   fn open_memory() -> SqliteConnection {
     let mut conn = SqliteConnection::establish(":memory:").expect("open in-memory SQLite");
     ::diesel::sql_query(
-      "CREATE TABLE sqlite_items (\
+      "CREATE TABLE diesel_items (\
         id INTEGER PRIMARY KEY, \
         txt TEXT, \
-        num NUMERIC, \
+        num TEXT, \
         bin BLOB, \
         i16_col INTEGER, \
         i32_col INTEGER, \
@@ -568,70 +568,70 @@ mod sqlite_tests {
     let max308 = Decimal::<U308, U0, u1024>::MAX;
 
     // Insert via `Text` and `Numeric` columns (owned, borrowed, and `NULL`).
-    ::diesel::insert_into(sqlite_items::table)
+    ::diesel::insert_into(diesel_items::table)
       .values((
-        sqlite_items::id.eq(1),
-        sqlite_items::txt.eq(d1),
-        sqlite_items::num.eq(&d2),
+        diesel_items::id.eq(1),
+        diesel_items::txt.eq(d1),
+        diesel_items::num.eq(&d2),
       ))
       .execute(&mut conn)
       .unwrap();
-    ::diesel::insert_into(sqlite_items::table)
+    ::diesel::insert_into(diesel_items::table)
       .values((
-        sqlite_items::id.eq(2),
-        sqlite_items::txt.eq(s1),
-        sqlite_items::num.eq(None::<D10x2>),
+        diesel_items::id.eq(2),
+        diesel_items::txt.eq(s1),
+        diesel_items::num.eq(None::<D10x2>),
       ))
       .execute(&mut conn)
       .unwrap();
-    ::diesel::insert_into(sqlite_items::table)
-      .values((sqlite_items::id.eq(3), sqlite_items::txt.eq(tok)))
+    ::diesel::insert_into(diesel_items::table)
+      .values((diesel_items::id.eq(3), diesel_items::txt.eq(tok)))
       .execute(&mut conn)
       .unwrap();
-    ::diesel::insert_into(sqlite_items::table)
-      .values((sqlite_items::id.eq(4), sqlite_items::txt.eq(max308)))
+    ::diesel::insert_into(diesel_items::table)
+      .values((diesel_items::id.eq(4), diesel_items::txt.eq(max308)))
       .execute(&mut conn)
       .unwrap();
 
-    let got_d1: Option<D10x2> = sqlite_items::table
-      .filter(sqlite_items::txt.eq(&d1))
-      .select(sqlite_items::txt)
+    let got_d1: Option<D10x2> = diesel_items::table
+      .filter(diesel_items::txt.eq(&d1))
+      .select(diesel_items::txt)
       .first(&mut conn)
       .unwrap();
     assert_eq!(got_d1, Some(d1));
 
-    let got_d2: Option<D10x2> = sqlite_items::table
-      .filter(sqlite_items::id.eq(1))
-      .select(sqlite_items::num)
+    let got_d2: Option<D10x2> = diesel_items::table
+      .filter(diesel_items::id.eq(1))
+      .select(diesel_items::num)
       .first(&mut conn)
       .unwrap();
     assert_eq!(got_d2, Some(d2));
 
-    let got_s1: Option<S10x4> = sqlite_items::table
-      .filter(sqlite_items::id.eq(2))
-      .select(sqlite_items::txt)
+    let got_s1: Option<S10x4> = diesel_items::table
+      .filter(diesel_items::id.eq(2))
+      .select(diesel_items::txt)
       .first(&mut conn)
       .unwrap();
     assert_eq!(got_s1, Some(s1));
     assert_eq!(got_s1.unwrap().scale(), 6);
 
-    let got_null: Option<D10x2> = sqlite_items::table
-      .filter(sqlite_items::id.eq(2))
-      .select(sqlite_items::num)
+    let got_null: Option<D10x2> = diesel_items::table
+      .filter(diesel_items::id.eq(2))
+      .select(diesel_items::num)
       .first(&mut conn)
       .unwrap();
     assert_eq!(got_null, None);
 
-    let got_tok: Option<TokenAmount> = sqlite_items::table
-      .filter(sqlite_items::id.eq(3))
-      .select(sqlite_items::txt)
+    let got_tok: Option<TokenAmount> = diesel_items::table
+      .filter(diesel_items::id.eq(3))
+      .select(diesel_items::txt)
       .first(&mut conn)
       .unwrap();
     assert_eq!(got_tok, Some(tok));
 
-    let got_max308: Option<Decimal<U308, U0, u1024>> = sqlite_items::table
-      .filter(sqlite_items::id.eq(4))
-      .select(sqlite_items::txt)
+    let got_max308: Option<Decimal<U308, U0, u1024>> = diesel_items::table
+      .filter(diesel_items::id.eq(4))
+      .select(diesel_items::txt)
       .first(&mut conn)
       .unwrap();
     assert_eq!(got_max308, Some(max308));
@@ -728,65 +728,65 @@ mod sqlite_tests {
     let bits256 = b256::from_uint(u256::from_be_bytes(pk.to_be_bytes()));
 
     // Binary columns (`FixedBytes`, `FixedHash`, `FixedBits`), integer columns, and text wide ints.
-    ::diesel::insert_into(sqlite_items::table)
+    ::diesel::insert_into(diesel_items::table)
       .values((
-        sqlite_items::id.eq(1),
-        sqlite_items::txt.eq(u256::MAX),
-        sqlite_items::num.eq(i256::MIN),
-        sqlite_items::bin.eq(&addr),
-        sqlite_items::i16_col.eq(u15::MAX),
-        sqlite_items::i32_col.eq(u31::MAX),
-        sqlite_items::i64_col.eq(u63::MAX),
+        diesel_items::id.eq(1),
+        diesel_items::txt.eq(u256::MAX),
+        diesel_items::num.eq(i256::MIN),
+        diesel_items::bin.eq(&addr),
+        diesel_items::i16_col.eq(u15::MAX),
+        diesel_items::i32_col.eq(u31::MAX),
+        diesel_items::i64_col.eq(u63::MAX),
       ))
       .execute(&mut conn)
       .unwrap();
 
-    let got_addr: Option<Address> = sqlite_items::table
-      .filter(sqlite_items::bin.eq(&addr))
-      .select(sqlite_items::bin)
+    let got_addr: Option<Address> = diesel_items::table
+      .filter(diesel_items::bin.eq(&addr))
+      .select(diesel_items::bin)
       .first(&mut conn)
       .unwrap();
     assert_eq!(got_addr, Some(addr));
 
-    let got_u15: Option<u15> = sqlite_items::table
-      .filter(sqlite_items::id.eq(1))
-      .select(sqlite_items::i16_col)
+    let got_u15: Option<u15> = diesel_items::table
+      .filter(diesel_items::id.eq(1))
+      .select(diesel_items::i16_col)
       .first(&mut conn)
       .unwrap();
     assert_eq!(got_u15, Some(u15::MAX));
 
-    let got_u31: Option<u31> = sqlite_items::table
-      .filter(sqlite_items::id.eq(1))
-      .select(sqlite_items::i32_col)
+    let got_u31: Option<u31> = diesel_items::table
+      .filter(diesel_items::id.eq(1))
+      .select(diesel_items::i32_col)
       .first(&mut conn)
       .unwrap();
     assert_eq!(got_u31, Some(u31::MAX));
 
-    let got_u63: Option<u63> = sqlite_items::table
-      .filter(sqlite_items::id.eq(1))
-      .select(sqlite_items::i64_col)
+    let got_u63: Option<u63> = diesel_items::table
+      .filter(diesel_items::id.eq(1))
+      .select(diesel_items::i64_col)
       .first(&mut conn)
       .unwrap();
     assert_eq!(got_u63, Some(u63::MAX));
 
-    let got_u256: Option<u256> = sqlite_items::table
-      .filter(sqlite_items::id.eq(1))
-      .select(sqlite_items::txt)
+    let got_u256: Option<u256> = diesel_items::table
+      .filter(diesel_items::id.eq(1))
+      .select(diesel_items::txt)
       .first(&mut conn)
       .unwrap();
     assert_eq!(got_u256, Some(u256::MAX));
 
-    let got_i256: Option<i256> = sqlite_items::table
-      .filter(sqlite_items::id.eq(1))
-      .select(sqlite_items::num)
+    let got_i256: Option<i256> = diesel_items::table
+      .filter(diesel_items::id.eq(1))
+      .select(diesel_items::num)
       .first(&mut conn)
       .unwrap();
     assert_eq!(got_i256, Some(i256::MIN));
 
     // Polymorphic `INTEGER` -> `u256` and `TEXT` -> `u7`.
-    let poly_u256: Option<u256> = sqlite_items::table
-      .filter(sqlite_items::id.eq(1))
-      .select(sqlite_items::i64_col)
+    let poly_u256: Option<u256> = diesel_items::table
+      .filter(diesel_items::id.eq(1))
+      .select(diesel_items::i64_col)
       .first(&mut conn)
       .unwrap();
     assert_eq!(poly_u256, Some(u256::from(i64::MAX as u64)));
@@ -802,69 +802,69 @@ mod sqlite_tests {
     let wide_be: Vec<u8> = (0..512u32).map(|i| (i as u8).wrapping_mul(19)).collect();
     let bits4096 = b4096::from_uint(u4096::checked_from_be_slice(&wide_be).unwrap());
 
-    ::diesel::insert_into(sqlite_items::table)
+    ::diesel::insert_into(diesel_items::table)
       .values((
-        sqlite_items::id.eq(2),
-        sqlite_items::txt.eq(u4096::MAX),
-        sqlite_items::num.eq(i4096::MIN),
-        sqlite_items::bin.eq(b256_val),
-        sqlite_items::i16_col.eq(i15::MIN),
-        sqlite_items::i32_col.eq(i31::MIN),
-        sqlite_items::i64_col.eq(Int::<U64>::MIN),
+        diesel_items::id.eq(2),
+        diesel_items::txt.eq(u4096::MAX),
+        diesel_items::num.eq(i4096::MIN),
+        diesel_items::bin.eq(b256_val),
+        diesel_items::i16_col.eq(i15::MIN),
+        diesel_items::i32_col.eq(i31::MIN),
+        diesel_items::i64_col.eq(Int::<U64>::MIN),
       ))
       .execute(&mut conn)
       .unwrap();
-    ::diesel::insert_into(sqlite_items::table)
+    ::diesel::insert_into(diesel_items::table)
       .values((
-        sqlite_items::id.eq(3),
-        sqlite_items::txt.eq(Wrapping(NonZeroU256::MAX)),
-        sqlite_items::num.eq(Saturating(NonZeroI256::MIN)),
-        sqlite_items::bin.eq(bits256),
-        sqlite_items::i16_col.eq(NonZeroI1::MIN),
-        sqlite_items::i32_col.eq(NonZeroU1::ONE),
-        sqlite_items::i64_col.eq(NonZeroI63::MAX),
+        diesel_items::id.eq(3),
+        diesel_items::txt.eq(Wrapping(NonZeroU256::MAX)),
+        diesel_items::num.eq(Saturating(NonZeroI256::MIN)),
+        diesel_items::bin.eq(bits256),
+        diesel_items::i16_col.eq(NonZeroI1::MIN),
+        diesel_items::i32_col.eq(NonZeroU1::ONE),
+        diesel_items::i64_col.eq(NonZeroI63::MAX),
       ))
       .execute(&mut conn)
       .unwrap();
-    ::diesel::insert_into(sqlite_items::table)
+    ::diesel::insert_into(diesel_items::table)
       .values((
-        sqlite_items::id.eq(4),
-        sqlite_items::bin.eq(fb12),
-        sqlite_items::i16_col.eq(u0::ZERO),
-        sqlite_items::i32_col.eq(i0::ZERO),
-        sqlite_items::i64_col.eq(NonZeroU63::MAX),
+        diesel_items::id.eq(4),
+        diesel_items::bin.eq(fb12),
+        diesel_items::i16_col.eq(u0::ZERO),
+        diesel_items::i32_col.eq(i0::ZERO),
+        diesel_items::i64_col.eq(NonZeroU63::MAX),
       ))
       .execute(&mut conn)
       .unwrap();
-    ::diesel::insert_into(sqlite_items::table)
-      .values((sqlite_items::id.eq(5), sqlite_items::bin.eq(bits4096)))
+    ::diesel::insert_into(diesel_items::table)
+      .values((diesel_items::id.eq(5), diesel_items::bin.eq(bits4096)))
       .execute(&mut conn)
       .unwrap();
-    ::diesel::insert_into(sqlite_items::table)
+    ::diesel::insert_into(diesel_items::table)
       .values((
-        sqlite_items::id.eq(6),
-        sqlite_items::bin.eq(FixedBytes::<U0>::ZERO),
+        diesel_items::id.eq(6),
+        diesel_items::bin.eq(FixedBytes::<U0>::ZERO),
       ))
       .execute(&mut conn)
       .unwrap();
-    ::diesel::insert_into(sqlite_items::table)
+    ::diesel::insert_into(diesel_items::table)
       .values((
-        sqlite_items::id.eq(7),
-        sqlite_items::bin.eq(b1::from_uint(u1::ONE)),
+        diesel_items::id.eq(7),
+        diesel_items::bin.eq(b1::from_uint(u1::ONE)),
       ))
       .execute(&mut conn)
       .unwrap();
 
     assert_eq!(
-      sqlite_items::table
-        .filter(sqlite_items::id.eq(2))
+      diesel_items::table
+        .filter(diesel_items::id.eq(2))
         .select((
-          sqlite_items::txt,
-          sqlite_items::num,
-          sqlite_items::bin,
-          sqlite_items::i16_col,
-          sqlite_items::i32_col,
-          sqlite_items::i64_col,
+          diesel_items::txt,
+          diesel_items::num,
+          diesel_items::bin,
+          diesel_items::i16_col,
+          diesel_items::i32_col,
+          diesel_items::i64_col,
         ))
         .first::<(
           Option<u4096>,
@@ -885,15 +885,15 @@ mod sqlite_tests {
       )
     );
     assert_eq!(
-      sqlite_items::table
-        .filter(sqlite_items::id.eq(3))
+      diesel_items::table
+        .filter(diesel_items::id.eq(3))
         .select((
-          sqlite_items::txt,
-          sqlite_items::num,
-          sqlite_items::bin,
-          sqlite_items::i16_col,
-          sqlite_items::i32_col,
-          sqlite_items::i64_col,
+          diesel_items::txt,
+          diesel_items::num,
+          diesel_items::bin,
+          diesel_items::i16_col,
+          diesel_items::i32_col,
+          diesel_items::i64_col,
         ))
         .first::<(
           Option<Wrapping<NonZeroU256>>,
@@ -914,13 +914,13 @@ mod sqlite_tests {
       )
     );
     assert_eq!(
-      sqlite_items::table
-        .filter(sqlite_items::id.eq(4))
+      diesel_items::table
+        .filter(diesel_items::id.eq(4))
         .select((
-          sqlite_items::bin,
-          sqlite_items::i16_col,
-          sqlite_items::i32_col,
-          sqlite_items::i64_col,
+          diesel_items::bin,
+          diesel_items::i16_col,
+          diesel_items::i32_col,
+          diesel_items::i64_col,
         ))
         .first::<(
           Option<FixedBytes<U12>>,
@@ -937,25 +937,25 @@ mod sqlite_tests {
       )
     );
     assert_eq!(
-      sqlite_items::table
-        .filter(sqlite_items::id.eq(5))
-        .select(sqlite_items::bin)
+      diesel_items::table
+        .filter(diesel_items::id.eq(5))
+        .select(diesel_items::bin)
         .first::<Option<b4096>>(&mut conn)
         .unwrap(),
       Some(bits4096)
     );
     assert_eq!(
-      sqlite_items::table
-        .filter(sqlite_items::id.eq(6))
-        .select(sqlite_items::bin)
+      diesel_items::table
+        .filter(diesel_items::id.eq(6))
+        .select(diesel_items::bin)
         .first::<Option<b0>>(&mut conn)
         .unwrap(),
       Some(b0::ZERO)
     );
     assert_eq!(
-      sqlite_items::table
-        .filter(sqlite_items::id.eq(7))
-        .select(sqlite_items::bin)
+      diesel_items::table
+        .filter(diesel_items::id.eq(7))
+        .select(diesel_items::bin)
         .first::<Option<H1>>(&mut conn)
         .unwrap(),
       Some(H1::from_fixed_bytes(
@@ -1046,29 +1046,29 @@ mod sqlite_tests {
 
       let inline_d: Decimal<U60, U18, u320> = "42.125".parse().unwrap();
       let box_d = BoxDec::from_inline(inline_d);
-      ::diesel::insert_into(sqlite_items::table)
-        .values((sqlite_items::id.eq(10), sqlite_items::txt.eq(&box_d)))
+      ::diesel::insert_into(diesel_items::table)
+        .values((diesel_items::id.eq(10), diesel_items::txt.eq(&box_d)))
         .execute(&mut conn)
         .unwrap();
       assert_eq!(
-        sqlite_items::table
-          .filter(sqlite_items::id.eq(10))
-          .select(sqlite_items::txt)
+        diesel_items::table
+          .filter(diesel_items::id.eq(10))
+          .select(diesel_items::txt)
           .first::<Option<BoxDec>>(&mut conn)
           .unwrap(),
         Some(box_d)
       );
 
-      let box_u: Option<BoxU256> = sqlite_items::table
-        .filter(sqlite_items::id.eq(1))
-        .select(sqlite_items::txt)
+      let box_u: Option<BoxU256> = diesel_items::table
+        .filter(diesel_items::id.eq(1))
+        .select(diesel_items::txt)
         .first(&mut conn)
         .unwrap();
       assert!(box_u.is_some());
 
-      let rc_i: Option<RcI256> = sqlite_items::table
-        .filter(sqlite_items::id.eq(1))
-        .select(sqlite_items::num)
+      let rc_i: Option<RcI256> = diesel_items::table
+        .filter(diesel_items::id.eq(1))
+        .select(diesel_items::num)
         .first(&mut conn)
         .unwrap();
       assert!(rc_i.is_some());
@@ -1080,9 +1080,9 @@ mod sqlite_tests {
         type ArcDec = Decimal<U60, U18, Uint<U320, Arc<[u64; 5]>>>;
         let arc_d = ArcDec::from_inline(inline_d);
         assert_eq!(
-          sqlite_items::table
-            .filter(sqlite_items::id.eq(10))
-            .select(sqlite_items::txt)
+          diesel_items::table
+            .filter(diesel_items::id.eq(10))
+            .select(diesel_items::txt)
             .first::<Option<ArcDec>>(&mut conn)
             .unwrap(),
           Some(arc_d)
@@ -1097,14 +1097,14 @@ mod sqlite_tests {
       type TriDec = Decimal<U60, U18, Uint<U320, triomphe::Arc<[u64; 5]>>>;
       let inline_d: Decimal<U60, U18, u320> = "42.125".parse().unwrap();
       let tri_d = TriDec::from_inline(inline_d);
-      ::diesel::insert_into(sqlite_items::table)
-        .values((sqlite_items::id.eq(11), sqlite_items::txt.eq(&tri_d)))
+      ::diesel::insert_into(diesel_items::table)
+        .values((diesel_items::id.eq(11), diesel_items::txt.eq(&tri_d)))
         .execute(&mut conn)
         .unwrap();
       assert_eq!(
-        sqlite_items::table
-          .filter(sqlite_items::id.eq(11))
-          .select(sqlite_items::txt)
+        diesel_items::table
+          .filter(diesel_items::id.eq(11))
+          .select(diesel_items::txt)
           .first::<Option<TriDec>>(&mut conn)
           .unwrap(),
         Some(tri_d)

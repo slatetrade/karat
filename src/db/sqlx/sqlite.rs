@@ -8,6 +8,10 @@
 //! - [`Uint`], [`Int`], [`NonZeroUint`], and [`NonZeroInt`]: encode as `INTEGER` (`i64`) where
 //!   lossless (`<= 63` bits unsigned, `<= 64` bits signed) and `TEXT` above; decode polymorphically
 //!   from both `INTEGER` and `TEXT`.
+//!
+//! Note: SQLite columns declared with `NUMERIC` affinity coerce non-`i64` decimal strings to lossy
+//! 64-bit `REAL` (`f64`) on insert. Declare SQLite DDL columns storing exact decimals or
+//! `> 63`/`64`-bit integers with `TEXT` affinity so SQLite preserves the bound text verbatim.
 
 use ::sqlx::{
   Decode, Encode, Type, TypeInfo, ValueRef,
@@ -320,8 +324,8 @@ fn sqlite_int_type_info(bits: u32) -> SqliteTypeInfo {
 }
 
 #[inline]
-fn decode_sqlite_uint<'r, B, R>(
-  value: SqliteValueRef<'r>,
+fn decode_sqlite_uint<B, R>(
+  value: SqliteValueRef<'_>,
   reject_zero: bool,
 ) -> Result<Uint<B, R>, BoxDynError>
 where
@@ -331,11 +335,11 @@ where
   let kind = classify_sqlite(value.type_info().as_ref());
   match kind {
     SqliteKind::Integer => {
-      let v = <i64 as Decode<'r, Sqlite>>::decode(value)?;
+      let v = <i64 as Decode<'_, Sqlite>>::decode(value)?;
       decode_uint_i64(v, reject_zero).map_err(box_err)
     }
     SqliteKind::Text => {
-      let s = <&'r str as Decode<'r, Sqlite>>::decode(value)?;
+      let s = <&str as Decode<'_, Sqlite>>::decode(value)?;
       decode_uint_str(s, reject_zero).map_err(box_err)
     }
     SqliteKind::Real | SqliteKind::Other => Err(box_err(DbDecodeError::UnsupportedType)),
@@ -343,8 +347,8 @@ where
 }
 
 #[inline]
-fn decode_sqlite_int<'r, B, R>(
-  value: SqliteValueRef<'r>,
+fn decode_sqlite_int<B, R>(
+  value: SqliteValueRef<'_>,
   reject_zero: bool,
 ) -> Result<Int<B, R>, BoxDynError>
 where
@@ -354,11 +358,11 @@ where
   let kind = classify_sqlite(value.type_info().as_ref());
   match kind {
     SqliteKind::Integer => {
-      let v = <i64 as Decode<'r, Sqlite>>::decode(value)?;
+      let v = <i64 as Decode<'_, Sqlite>>::decode(value)?;
       decode_int_i64(v, reject_zero).map_err(box_err)
     }
     SqliteKind::Text => {
-      let s = <&'r str as Decode<'r, Sqlite>>::decode(value)?;
+      let s = <&str as Decode<'_, Sqlite>>::decode(value)?;
       decode_int_str(s, reject_zero).map_err(box_err)
     }
     SqliteKind::Real | SqliteKind::Other => Err(box_err(DbDecodeError::UnsupportedType)),

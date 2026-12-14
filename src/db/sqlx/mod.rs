@@ -721,8 +721,8 @@ fn any_int_type_info(bits: u32) -> AnyTypeInfo {
 }
 
 #[inline]
-fn decode_any_uint<'r, B, R>(
-  value: AnyValueRef<'r>,
+fn decode_any_uint<B, R>(
+  value: AnyValueRef<'_>,
   reject_zero: bool,
 ) -> Result<Uint<B, R>, BoxDynError>
 where
@@ -732,11 +732,11 @@ where
   let kind = value.type_info().kind();
   match kind {
     AnyTypeInfoKind::SmallInt | AnyTypeInfoKind::Integer | AnyTypeInfoKind::BigInt => {
-      let v = <i64 as Decode<'r, Any>>::decode(value)?;
+      let v = <i64 as Decode<'_, Any>>::decode(value)?;
       decode_uint_i64(v, reject_zero).map_err(box_err)
     }
     AnyTypeInfoKind::Text => {
-      let s = <&'r str as Decode<'r, Any>>::decode(value)?;
+      let s = <&str as Decode<'_, Any>>::decode(value)?;
       decode_uint_str(s, reject_zero).map_err(box_err)
     }
     _ => Err(box_err(DbDecodeError::UnsupportedType)),
@@ -744,10 +744,7 @@ where
 }
 
 #[inline]
-fn decode_any_int<'r, B, R>(
-  value: AnyValueRef<'r>,
-  reject_zero: bool,
-) -> Result<Int<B, R>, BoxDynError>
+fn decode_any_int<B, R>(value: AnyValueRef<'_>, reject_zero: bool) -> Result<Int<B, R>, BoxDynError>
 where
   B: FitsBits<R>,
   R: IntRepr,
@@ -755,11 +752,11 @@ where
   let kind = value.type_info().kind();
   match kind {
     AnyTypeInfoKind::SmallInt | AnyTypeInfoKind::Integer | AnyTypeInfoKind::BigInt => {
-      let v = <i64 as Decode<'r, Any>>::decode(value)?;
+      let v = <i64 as Decode<'_, Any>>::decode(value)?;
       decode_int_i64(v, reject_zero).map_err(box_err)
     }
     AnyTypeInfoKind::Text => {
-      let s = <&'r str as Decode<'r, Any>>::decode(value)?;
+      let s = <&str as Decode<'_, Any>>::decode(value)?;
       decode_int_str(s, reject_zero).map_err(box_err)
     }
     _ => Err(box_err(DbDecodeError::UnsupportedType)),
