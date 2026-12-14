@@ -1,8 +1,10 @@
-//! Integration tests for the `rand` (`0.9`, `no_std`) feature.
+//! Integration tests for the `rand` (`0.10`, `no_std`) feature.
 #![cfg(feature = "rand")]
 
+use core::convert::Infallible;
+
 use ::rand::{
-  Rng, RngCore,
+  Rng, RngExt, TryRng,
   distr::{
     Distribution, StandardUniform, Uniform,
     uniform::{Error, UniformSampler},
@@ -19,7 +21,7 @@ use karat::{
   u0, u1, u7, u200, u256, u320, u1024, u4096,
 };
 
-/// Deterministic SplitMix64 RNG implementing pure `no_std` `rand::RngCore`, counting draw calls.
+/// Deterministic SplitMix64 RNG implementing pure `no_std` `rand::TryRng`, counting draw calls.
 struct SplitMix64 {
   state: u64,
   u32_draws: usize,
@@ -48,18 +50,20 @@ impl SplitMix64 {
   }
 }
 
-impl RngCore for SplitMix64 {
-  fn next_u32(&mut self) -> u32 {
+impl TryRng for SplitMix64 {
+  type Error = Infallible;
+
+  fn try_next_u32(&mut self) -> Result<u32, Infallible> {
     self.u32_draws += 1;
-    (self.step() >> 32) as u32
+    Ok((self.step() >> 32) as u32)
   }
 
-  fn next_u64(&mut self) -> u64 {
+  fn try_next_u64(&mut self) -> Result<u64, Infallible> {
     self.u64_draws += 1;
-    self.step()
+    Ok(self.step())
   }
 
-  fn fill_bytes(&mut self, dst: &mut [u8]) {
+  fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Infallible> {
     let mut chunks = dst.chunks_exact_mut(8);
     for chunk in &mut chunks {
       chunk.copy_from_slice(&self.next_u64().to_le_bytes());
@@ -69,6 +73,7 @@ impl RngCore for SplitMix64 {
       let bytes = self.next_u64().to_le_bytes();
       rem.copy_from_slice(&bytes[..rem.len()]);
     }
+    Ok(())
   }
 }
 
@@ -84,24 +89,27 @@ impl<'a> ScriptedU32Rng<'a> {
   }
 }
 
-impl RngCore for ScriptedU32Rng<'_> {
-  fn next_u32(&mut self) -> u32 {
+impl TryRng for ScriptedU32Rng<'_> {
+  type Error = Infallible;
+
+  fn try_next_u32(&mut self) -> Result<u32, Infallible> {
     let v = self.words[self.pos];
     self.pos += 1;
-    v
+    Ok(v)
   }
 
-  fn next_u64(&mut self) -> u64 {
+  fn try_next_u64(&mut self) -> Result<u64, Infallible> {
     let lo = u64::from(self.next_u32());
     let hi = u64::from(self.next_u32());
-    lo | (hi << 32)
+    Ok(lo | (hi << 32))
   }
 
-  fn fill_bytes(&mut self, dst: &mut [u8]) {
+  fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Infallible> {
     for chunk in dst.chunks_mut(4) {
       let bytes = self.next_u32().to_le_bytes();
       chunk.copy_from_slice(&bytes[..chunk.len()]);
     }
+    Ok(())
   }
 }
 
@@ -453,7 +461,7 @@ fn uniform_ranges_edge_cases_and_sampler_traits() {
     let _ = i4096_full.sample(&mut rng);
   }
 
-  // `Rng::random_range` and `sample_single` / `sample_single_inclusive`.
+  // `RngExt::random_range` and `sample_single` / `sample_single_inclusive`.
   for _ in 0..32 {
     let v = rng.random_range(u7::new(10)..u7::new(20));
     assert!((u7::new(10)..u7::new(20)).contains(&v));
