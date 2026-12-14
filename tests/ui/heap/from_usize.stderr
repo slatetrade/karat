@@ -11,25 +11,25 @@ error[E0277]: the trait bound `Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt
             `Uint<B, Box<[L; N]>>` implements `From<Box<[L; N]>>`
             `Uint<B, R>` implements `From<FixedBits<B, R>>`
             `Uint<B, R>` implements `From<bool>`
-            `Uint<B, R>` implements `From<numo::Saturating<Uint<B, R>>>`
-            `Uint<B, R>` implements `From<numo::Wrapping<Uint<B, R>>>`
+            `Uint<B, R>` implements `From<karat::Saturating<Uint<B, R>>>`
+            `Uint<B, R>` implements `From<karat::Wrapping<Uint<B, R>>>`
             `Uint<B, R>` implements `From<u128>`
           and $N others
 
-error[E0277]: the trait bound `numo::Int<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 4]>: From<isize>` is not satisfied
+error[E0277]: the trait bound `karat::Int<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 4]>: From<isize>` is not satisfied
  --> tests/ui/heap/from_usize.rs:6:11
   |
 6 |   let _ = i256::from(-5isize);
   |           ^^^^ unsatisfied trait bound
   |
-  = help: the trait `From<isize>` is not implemented for `numo::Int<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 4]>`
+  = help: the trait `From<isize>` is not implemented for `karat::Int<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 4]>`
   = help: the following other types implement trait `From<T>`:
-            `numo::Int<B, <R as NonZeroIntRepr>::Integer>` implements `From<NonZeroInt<B, R>>`
-            `numo::Int<B, Arc<[L; N]>>` implements `From<Arc<[L; N]>>`
-            `numo::Int<B, Box<[L; N]>>` implements `From<Box<[L; N]>>`
-            `numo::Int<B, R>` implements `From<bool>`
-            `numo::Int<B, R>` implements `From<i128>`
-            `numo::Int<B, R>` implements `From<i16>`
-            `numo::Int<B, R>` implements `From<i32>`
-            `numo::Int<B, R>` implements `From<i64>`
+            `karat::Int<B, <R as NonZeroIntRepr>::Integer>` implements `From<NonZeroInt<B, R>>`
+            `karat::Int<B, Arc<[L; N]>>` implements `From<Arc<[L; N]>>`
+            `karat::Int<B, Box<[L; N]>>` implements `From<Box<[L; N]>>`
+            `karat::Int<B, R>` implements `From<bool>`
+            `karat::Int<B, R>` implements `From<i128>`
+            `karat::Int<B, R>` implements `From<i16>`
+            `karat::Int<B, R>` implements `From<i32>`
+            `karat::Int<B, R>` implements `From<i64>`
           and $N others

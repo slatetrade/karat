@@ -209,7 +209,7 @@ where
 /// Any violation is a compile-time error (`E0080`).
 ///
 /// ```
-/// use numo::{B32, B160, FixedBytes, b, typenum::{U0, U12}};
+/// use karat::{B32, B160, FixedBytes, b, typenum::{U0, U12}};
 ///
 /// const TRANSFER_SIG: B32 = b!("0xa905_9cbb");
 /// const SAME_SIG: B32 = b!(0xa905_9cbb);
@@ -229,7 +229,7 @@ where
 /// An invalid digit, wrong length, or high-bit overflow fails to compile:
 ///
 /// ```compile_fail
-/// use numo::{B32, b};
+/// use karat::{B32, b};
 ///
 /// const BAD: B32 = b!("0xdeadbeeg");
 /// let _ = BAD;
@@ -272,7 +272,7 @@ macro_rules! b {
 /// Any violation is a compile-time error (`E0080`).
 ///
 /// ```
-/// use numo::{H20, H32, H160, h};
+/// use karat::{H20, H32, H160, h};
 ///
 /// const VITALIK: H160 = h!("d8dA6BF26964aF9D7eEd9e03E53415D37aA96045");
 /// assert_eq!(VITALIK.abbr().to_string(), "0xd8da6bf2..7aa96045");
@@ -287,7 +287,7 @@ macro_rules! b {
 /// A partial-width literal that sets bits above `Bits` fails to compile:
 ///
 /// ```compile_fail
-/// use numo::{H20, h};
+/// use karat::{H20, h};
 ///
 /// const OVER: H20 = h!("0x1abcde");
 /// let _ = OVER;

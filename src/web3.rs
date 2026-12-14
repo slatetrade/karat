@@ -5,7 +5,7 @@
 //! and [`dec!`].
 //!
 //! ```
-//! use numo::web3::{Address, Selector, TxHash, U256, b, h, n};
+//! use karat::web3::{Address, Selector, TxHash, U256, b, h, n};
 //!
 //! const VITALIK: Address = h!("0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045");
 //! const TRANSFER: Selector = b!("0xa905_9cbb");

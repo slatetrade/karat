@@ -1,4 +1,4 @@
-use numo::{
+use karat::{
   BitWidth, Int, IntegerBits, Uint,
   typenum::{U9, U256},
 };

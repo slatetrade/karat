@@ -26,7 +26,7 @@ const STACK_FAST_BASE58: usize = 96;
 /// `Overflow`), so an input breaking multiple rules reports the first.
 ///
 /// ```
-/// use numo::{FixedBytes, H256, ParseBase58Error, typenum::U12};
+/// use karat::{FixedBytes, H256, ParseBase58Error, typenum::U12};
 ///
 /// assert_eq!(H256::from_base58_str("0OIl"), Err(ParseBase58Error::InvalidCharacter));
 /// assert_eq!(H256::from_base58_str("1111"), Err(ParseBase58Error::Length));
@@ -68,7 +68,7 @@ impl core::error::Error for ParseBase58Error {}
 /// alignment.
 ///
 /// ```
-/// use numo::H256;
+/// use karat::H256;
 ///
 /// let zero = H256::ZERO;
 /// assert_eq!(format!("{}", zero.fmt_base58()), "11111111111111111111111111111111");
@@ -401,7 +401,7 @@ impl<B: FitsBytes<R>, R: BytesRepr> FixedBytes<B, R> {
   /// formats zero-bit values as `""`.
   ///
   /// ```
-  /// use numo::{B32, b};
+  /// use karat::{B32, b};
   ///
   /// let val: B32 = b!("0x00000001");
   /// assert_eq!(format!("{}", val.fmt_base58()), "1112");
@@ -415,7 +415,7 @@ impl<B: FitsBytes<R>, R: BytesRepr> FixedBytes<B, R> {
   /// Encodes the canonical big-endian wire bytes of `self` as a Base58 `String`.
   ///
   /// ```
-  /// use numo::{B32, b};
+  /// use karat::{B32, b};
   ///
   /// let val: B32 = b!("0x00000001");
   /// assert_eq!(val.to_base58_string(), "1112");
@@ -448,7 +448,7 @@ impl<B: FitsBytes<R>, R: BytesRepr> FixedBytes<B, R> {
   /// allocations on error even for heap storages (up to `65536` bits).
   ///
   /// ```
-  /// use numo::{B32, ParseBase58Error, b};
+  /// use karat::{B32, ParseBase58Error, b};
   ///
   /// assert_eq!(B32::from_base58_str("1112"), Ok(b!("0x00000001")));
   /// assert_eq!(B32::from_base58_str("1110"), Err(ParseBase58Error::InvalidCharacter));
@@ -469,7 +469,7 @@ impl<B: FitsBytes<R>, R: BytesRepr> FixedHash<B, R> {
   /// and formats zero-bit values as `""`.
   ///
   /// ```
-  /// use numo::{H256, h};
+  /// use karat::{H256, h};
   ///
   /// let token: H256 = h!("0x06ddf6e1d765a193d9cbe146ceeb79ac1cb485ed5f5b37913a8cf5857eff00a9");
   /// assert_eq!(
@@ -486,7 +486,7 @@ impl<B: FitsBytes<R>, R: BytesRepr> FixedHash<B, R> {
   /// Encodes the canonical big-endian wire bytes of `self` as a Base58 `String`.
   ///
   /// ```
-  /// use numo::{H256, h};
+  /// use karat::{H256, h};
   ///
   /// let token: H256 = h!("0x06ddf6e1d765a193d9cbe146ceeb79ac1cb485ed5f5b37913a8cf5857eff00a9");
   /// assert_eq!(token.to_base58_string(), "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
@@ -509,7 +509,7 @@ impl<B: FitsBytes<R>, R: BytesRepr> FixedHash<B, R> {
   /// allocations on error even for heap storages (up to `65536` bits).
   ///
   /// ```
-  /// use numo::{H256, h};
+  /// use karat::{H256, h};
   ///
   /// let parsed = H256::from_base58_str("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA").unwrap();
   /// assert_eq!(

@@ -14,15 +14,15 @@
 //!
 //! ```
 //! # use serde_full as serde;
-//! use numo::{H160, h};
+//! use karat::{H160, h};
 //! use serde::{Deserialize, Serialize};
 //!
 //! #[derive(Serialize, Deserialize, Debug, PartialEq)]
 //! # #[serde(crate = "serde")]
 //! struct Vault {
-//!   #[serde(with = "numo::serde::eip55_strict::required")]
+//!   #[serde(with = "karat::serde::eip55_strict::required")]
 //!   owner: H160,
-//!   #[serde(default, with = "numo::serde::eip55_strict::optional")]
+//!   #[serde(default, with = "karat::serde::eip55_strict::optional")]
 //!   guardian: Option<H160>,
 //! }
 //!
@@ -50,12 +50,12 @@ use super::Eip55StrictCore;
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 #[diagnostic::on_unimplemented(
-  message = "`numo::serde::eip55_strict` takes `FixedHash<U160, R>` (`H160` / `web3::Address`)",
-  note = "an `Option` field takes `numo::serde::eip55_strict::optional`"
+  message = "`karat::serde::eip55_strict` takes `FixedHash<U160, R>` (`H160` / `web3::Address`)",
+  note = "an `Option` field takes `karat::serde::eip55_strict::optional`"
 )]
 pub trait Eip55Strict: Eip55StrictCore {}
 
-/// The leaf for a required field, `#[serde(with = "numo::serde::eip55_strict::required")]`.
+/// The leaf for a required field, `#[serde(with = "karat::serde::eip55_strict::required")]`.
 pub mod required {
   use serde_core::{Deserializer, Serializer};
 
@@ -85,7 +85,7 @@ pub mod required {
 }
 
 /// The leaf for an `Option` field,
-/// `#[serde(default, with = "numo::serde::eip55_strict::optional")]`, where `default` reads a
+/// `#[serde(default, with = "karat::serde::eip55_strict::optional")]`, where `default` reads a
 /// missing field as `None`.
 pub mod optional {
   use serde_core::{Deserializer, Serializer};

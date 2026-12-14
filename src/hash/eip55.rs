@@ -27,7 +27,7 @@ const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
 /// `Checksum`), so an input breaking multiple rules reports the first.
 ///
 /// ```
-/// use numo::{H160, ParseEip55Error};
+/// use karat::{H160, ParseEip55Error};
 ///
 /// assert_eq!(
 ///   H160::from_eip55_str("5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"),
@@ -78,7 +78,7 @@ impl core::error::Error for ParseEip55Error {}
 /// [`Debug`](fmt::Debug), with `Eq`, `Ord`, and `Hash` matching `str`.
 ///
 /// ```
-/// use numo::{Eip55Address, H160, h};
+/// use karat::{Eip55Address, H160, h};
 ///
 /// const VITALIK: H160 = h!("0xd8da6bf26964af9d7eed9e03e53415d37aa96045");
 /// let checksummed: Eip55Address = VITALIK.to_eip55();
@@ -245,7 +245,7 @@ where
   /// [`Eip55Address`] without heap allocation.
   ///
   /// ```
-  /// use numo::{H160, h};
+  /// use karat::{H160, h};
   ///
   /// let addr: H160 = h!("0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed");
   /// assert_eq!(addr.to_eip55().as_str(), "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed");
@@ -264,7 +264,7 @@ where
   /// Encodes this 20-byte hash as an EIP-55 mixed-case checksummed address `String`.
   ///
   /// ```
-  /// use numo::{H160, h};
+  /// use karat::{H160, h};
   ///
   /// let addr: H160 = h!("0xd8da6bf26964af9d7eed9e03e53415d37aa96045");
   /// assert_eq!(addr.to_eip55_string(), "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045");
@@ -287,7 +287,7 @@ where
   /// allocations on error even for heap storages.
   ///
   /// ```
-  /// use numo::{H160, ParseEip55Error};
+  /// use karat::{H160, ParseEip55Error};
   ///
   /// let ok = H160::from_eip55_str("0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed").unwrap();
   /// assert_eq!(ok.to_eip55().as_str(), "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed");
@@ -311,7 +311,7 @@ where
   /// allocations on error even for heap storages.
   ///
   /// ```
-  /// use numo::{H160, ParseEip55Error};
+  /// use karat::{H160, ParseEip55Error};
   ///
   /// let lower =
   ///   H160::from_eip55_str_lenient("0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed").unwrap();

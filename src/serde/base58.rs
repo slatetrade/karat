@@ -16,7 +16,7 @@
 //!
 //! ```
 //! # use serde_full as serde;
-//! use numo::{
+//! use karat::{
 //!   h,
 //!   web3::{Pubkey, Signature},
 //! };
@@ -25,9 +25,9 @@
 //! #[derive(Serialize, Deserialize, Debug, PartialEq)]
 //! # #[serde(crate = "serde")]
 //! struct SolanaTx {
-//!   #[serde(with = "numo::serde::base58::required")]
+//!   #[serde(with = "karat::serde::base58::required")]
 //!   program_id: Pubkey,
-//!   #[serde(default, with = "numo::serde::base58::optional")]
+//!   #[serde(default, with = "karat::serde::base58::optional")]
 //!   signature: Option<Signature>,
 //! }
 //!
@@ -50,12 +50,12 @@ use super::Base58Core;
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 #[diagnostic::on_unimplemented(
-  message = "`numo::serde::base58` takes `FixedBytes` or `FixedHash`",
-  note = "an `Option` field takes `numo::serde::base58::optional`"
+  message = "`karat::serde::base58` takes `FixedBytes` or `FixedHash`",
+  note = "an `Option` field takes `karat::serde::base58::optional`"
 )]
 pub trait Base58: Base58Core {}
 
-/// The leaf for a required field, `#[serde(with = "numo::serde::base58::required")]`.
+/// The leaf for a required field, `#[serde(with = "karat::serde::base58::required")]`.
 pub mod required {
   use serde_core::{Deserializer, Serializer};
 
@@ -85,7 +85,7 @@ pub mod required {
   }
 }
 
-/// The leaf for an `Option` field, `#[serde(default, with = "numo::serde::base58::optional")]`,
+/// The leaf for an `Option` field, `#[serde(default, with = "karat::serde::base58::optional")]`,
 /// where `default` reads a missing field as `None`.
 pub mod optional {
   use serde_core::{Deserializer, Serializer};

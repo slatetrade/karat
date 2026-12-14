@@ -403,7 +403,7 @@ impl<'de, B: FitsBytes<R>, R: BytesRepr> Deserialize<'de> for FixedHash<B, R> {
 }
 
 // ============================================================================
-// `numo::serde::fixed_hex` extension for `FixedBytes` and `FixedHash`
+// `karat::serde::fixed_hex` extension for `FixedBytes` and `FixedHash`
 // ============================================================================
 
 impl<B: FitsBytes<R>, R: BytesRepr> FixedHexCore for FixedBytes<B, R> {
@@ -484,7 +484,7 @@ impl<B: FitsBytes<R>, R: BytesRepr> FixedHex for FixedBytes<B, R> {}
 impl<B: FitsBytes<R>, R: BytesRepr> FixedHex for FixedHash<B, R> {}
 
 // ============================================================================
-// `numo::serde::hex_no_prefix` for `FixedBytes`, `FixedHash`, and `FixedBits`
+// `karat::serde::hex_no_prefix` for `FixedBytes`, `FixedHash`, and `FixedBits`
 // ============================================================================
 
 impl<B: FitsBytes<R>, R: BytesRepr> HexNoPrefixCore for FixedBytes<B, R> {
@@ -600,7 +600,7 @@ impl<B: FitsBytes<R>, R: BytesRepr> HexNoPrefix for FixedHash<B, R> {}
 impl<B: FitsBits<R>, R: UintRepr> HexNoPrefix for FixedBits<B, R> {}
 
 // ============================================================================
-// `numo::serde::raw_bytes` for `FixedBytes`, `FixedHash`, and `FixedBits`
+// `karat::serde::raw_bytes` for `FixedBytes`, `FixedHash`, and `FixedBits`
 // ============================================================================
 
 #[inline(never)]

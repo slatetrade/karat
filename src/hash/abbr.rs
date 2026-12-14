@@ -20,7 +20,7 @@ const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
 /// alignment without heap allocation.
 ///
 /// ```
-/// use numo::{H64, H160, h};
+/// use karat::{H64, H160, h};
 ///
 /// let addr: H160 = h!("0xd8da6bf26964af9d7eed9e03e53415d37aa96045");
 /// assert_eq!(addr.abbr().to_string(), "0xd8da6bf2..7aa96045");

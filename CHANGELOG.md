@@ -151,16 +151,16 @@ FEATURES
     of the truncated result is 0 or 5. Its name is `up05` and its predicate `is_up05`.
 - The `serde` feature: `Decimal` is written as its text and read from a string, never from a number,
   in every format, `Scaled` likewise with the scale of its text, and `RoundingMode` as its lowercase
-  name, read leniently, without allocation in numo. A `Scaled` whose scale is above the fraction
+  name, read leniently, without allocation in karat. A `Scaled` whose scale is above the fraction
   digits of its decimal is written through `collect_str`, as an integer above 128 bits is, and any
-  other through a buffer on the stack, as a `Decimal` is. No error that numo builds names the input:
+  other through a buffer on the stack, as a `Decimal` is. No error that karat builds names the input:
   every input but a string gets the fixed message `expected a decimal value as a string`, which also
-  replaces a format error built from numo's description of the expected input; an error that a
-  format builds without numo's description of the expected input passes through as the format wrote
+  replaces a format error built from karat's description of the expected input; an error that a
+  format builds without karat's description of the expected input passes through as the format wrote
   it, and every other format error keeps its category. The impls use `serde_core`, so they need
   `serde` 1.0.220 or later in the build; the feature enables no feature of any other crate.
 - The `serde` feature implements `Serialize` and `Deserialize` for `Uint`, `Int`, `NonZeroUint` and
-  `NonZeroInt`, at every width and in every storage, without allocation in numo. A value of up to
+  `NonZeroInt`, at every width and in every storage, without allocation in karat. A value of up to
   128 bits is written as a number through the method of the smallest native integer of its sign
   that holds the width, `u8` or `i8` from zero to 8 bits up to `u128` or `i128` from 65 to 128, and
   a wider one as its decimal text, in every format; the form depends only on the width, the sign and
@@ -172,19 +172,19 @@ FEATURES
   number outside the 64-bit range only in a build whose serde_json has `arbitrary_precision`; even
   then, not from a `serde_json::Value` when the number is outside the 128-bit range and a 64-bit
   float prints the same digits. Floats never read. A non-zero integer is written as its integer, and
-  zero does not read. No error that numo builds names the input; an error that a format builds
-  without numo's description of the expected input passes through as the format wrote it.
-- The public module `numo::serde`, with helpers for `#[serde(with = "...")]`, each a module with the
+  zero does not read. No error that karat builds names the input; an error that a format builds
+  without karat's description of the expected input passes through as the format wrote it.
+- The public module `karat::serde`, with helpers for `#[serde(with = "...")]`, each a module with the
   leaves `required`, for a field of the type, and `optional`, for an `Option` of it, which take
-  numo's integers and the native integers through a sealed trait: `decimal` writes and reads the
+  karat's integers and the native integers through a sealed trait: `decimal` writes and reads the
   decimal text at every width; `quantity` Ethereum's JSON-RPC QUANTITY, `0x` and the lowercase
   hexadecimal digits without leading zeros, for unsigned integers, read as go-ethereum's `hexutil`
   decodes a number; `fixed_hex` `0x` and two hexadecimal digits for each byte of the width, a
   negative `Int` as the pattern of its `Bits` bits; `typed` writes the default form and reads only
   that form, by the type in every format: for formats that cannot describe their values, and for
   fields that must not take the other form.
-- `numo::serde::be_bytes` and `le_bytes` write and read the bytes of a value, most or least
-  significant first, in two's complement for `Int`, up to 8192 bits; `numo::serde::ruint` writes
+- `karat::serde::be_bytes` and `le_bytes` write and read the bytes of a value, most or least
+  significant first, in two's complement for `Int`, up to 8192 bits; `karat::serde::ruint` writes
   the form of ruint's `Uint`, its hexadecimal text in a human-readable format and its big-endian
   bytes in another, and reads everything that ruint 1.21 reads.
 - Heap storages, with the `std` feature or the `alloc` feature: `Uint`, `Int`, `NonZeroUint` and
@@ -210,7 +210,7 @@ FEATURES
   `Sync`, and one in an `Rc` is neither.
 - Runtime working-space placement policy: public `WORK_STACK` constant (`1024` bytes on
   `target_os = "none"` / `"espidf"`, `65_536` bytes elsewhere), configurable via
-  `--cfg numo_work_stack="..."` (`"0"`, `"256"`, `"512"`, `"1k"`..`"256k"`, `"max"`), `small-stack`
+  `--cfg karat_work_stack="..."` (`"0"`, `"256"`, `"512"`, `"1k"`..`"256k"`, `"max"`), `small-stack`
   feature extending the policy to inline array integers' trait methods and operators when `std` or
   `alloc` is enabled, local stack scratch for short operands, and low-stack basecase fallbacks in
   stack-only product `const` shells when fast working arrays exceed the stack budget.
@@ -233,7 +233,7 @@ FEATURES
   powers of ten, runs of nines and the rounding ties `5 * 10^k` and `15 * 10^k`), and otherwise a
   number of digits chosen uniformly and then uniform digits, with trailing zeros one time in four,
   so that every magnitude is common. `proptest` and `quickcheck` shrink a decimal by truncating its
-  digits and a rounding mode toward `Down`. The `proptest` feature adds `numo::proptest`, with
+  digits and a rounding mode toward `Down`. The `proptest` feature adds `karat::proptest`, with
   `DecimalStrategy` and `DecimalValueTree`, and the `quickcheck` feature allocates only the boxed
   iterator that its trait requires shrinking to return.
 - `Uint<Bits, Repr>` and `Int<Bits, Repr>`: integers of any width `Bits`, stored in a native
@@ -273,14 +273,14 @@ FEATURES
     storage: `x == n`, `n == x`, `x < n` and `n < x` compare the values as integers, whatever the
     widths and the signs, so that `Int::<U7>::new(-1) < 0u8`, `u7::new(5) == 5i8` and
     `u256::MAX > u128::MAX`, and a literal without a suffix on either side compares as an `i32`.
-    They cost inference: in every crate whose build loads numo, one that uses it and one that
+    They cost inference: in every crate whose build loads karat, one that uses it and one that
     depends on a crate that uses it, a comparison `n == e`, `n < e` or `assert_eq!(n, e)` of a
     native integer `n` with an expression `e` whose type is inferred from `n`, such as
     `n == m.into()`, `n == x.try_into().unwrap()`, `n == s.parse().unwrap()`,
     `n == v.iter().sum()`, `n == Default::default()` or a generic call in that place, no longer
     infers (E0283) and needs the type named, as in `n == u64::from(m)` or
-    `n == s.parse::<u64>().unwrap()`, and so does such a comparison of a numo integer. Literals,
-    `as`, `From` and the other forms compare as before. Integers of two numo types do not compare:
+    `n == s.parse::<u64>().unwrap()`, and so does such a comparison of a karat integer. Literals,
+    `as`, `From` and the other forms compare as before. Integers of two karat types do not compare:
     a cast converts one to the type of the other.
   - The text of the native integers at the width `Bits`. `from_str_radix`, a `const fn` of every
     storage for the radixes 2 to 36, and `FromStr`, for decimal, read an optional `+`, or `-` for
@@ -558,7 +558,7 @@ FEATURES
     native conversions, `core::num::TryFromIntError`, of the kind `PosOverflow` above the range and
     `NegOverflow` below it; and `From<bool>` from one bit for `Uint` and from two for `Int`, with
     `TryFrom` into `bool`. A literal without a suffix is an `i32`, so `u256::from(5)` does not
-    compile and `u256::from(5u64)` does, while `i256::from(5)` compiles. Between numo integers the
+    compile and `u256::from(5u64)` does, while `i256::from(5)` compiles. Between karat integers the
     casts are the conversions: `From` and `TryFrom` there would overlap the standard
     implementations from a type to itself.
   - The conversions with the floats, as `const fn`s of every storage: `to_f64` and `to_f32`, which
@@ -720,7 +720,7 @@ FEATURES
     `TryFrom` that the standard library derives from it; `TryFrom` from `NonZero<usize>` and
     `NonZero<isize>` at every width; and `TryFrom` into the `NonZero` of each of the twelve native
     integers at every width, with the errors of the kinds `PosOverflow` and `NegOverflow`. Between
-    numo's non-zero integers, the casts are the conversions, as between the integers.
+    karat's non-zero integers, the casts are the conversions, as between the integers.
   - The casts with the non-zero integers: `NonZeroUint`, `NonZeroInt` and the native `NonZero`
     integers are sources of every cast, which converts them as the integers of the same values, and
     targets of the casts that check, those of `CheckedCastFrom`, which return `None` for zero,
@@ -815,7 +815,7 @@ FEATURES
   - Under the `serde` feature, `Serialize` and `Deserialize` through `serde_core` using the
     fixed-width `0x` hexadecimal string in every format (human-readable and binary alike, rejecting
     non-string inputs with `"expected a hexadecimal string"`), and `FixedBits` support in
-    `numo::serde::{fixed_hex, be_bytes, le_bytes}` (`required` and `optional`).
+    `karat::serde::{fixed_hex, be_bytes, le_bytes}` (`required` and `optional`).
 - Zero-copy transparent views on `Wrapping<T>`, `Saturating<T>` (over `T`) and
   `FixedBits<Bits, Repr>` (over `Uint<Bits, Repr>`), with no public bounds on their type
   parameters:
@@ -918,17 +918,17 @@ FEATURES
     hexadecimal strings identically across all formats (with a direct stack-buffer fast path up to
     520 bits / 65 bytes and streaming `collect_str` above, zero `is_human_readable()` branching,
     and zero heap allocations on deserialization error).
-  - Extended `numo::serde::fixed_hex` (`required` and `optional`) to accept `FixedBytes` and
-    `FixedHash`, and added `numo::serde::raw_bytes` (big-endian `serialize_bytes` and
+  - Extended `karat::serde::fixed_hex` (`required` and `optional`) to accept `FixedBytes` and
+    `FixedHash`, and added `karat::serde::raw_bytes` (big-endian `serialize_bytes` and
     `deserialize_bytes` accepting byte slices/buffers and byte sequences such as JSON arrays) and
-    `numo::serde::hex_no_prefix` (bare lowercase hex on write, bare or `0x`/`0X`-prefixed hex on
+    `karat::serde::hex_no_prefix` (bare lowercase hex on write, bare or `0x`/`0X`-prefixed hex on
     read) for `FixedBytes`, `FixedHash`, and `FixedBits`.
   - Implemented `Arbitrary` for `FixedBytes` and `FixedHash` under `arbitrary`, `proptest` (with
-    `numo::proptest::{FixedBytesStrategy, FixedBytesValueTree, FixedHashStrategy,
+    `karat::proptest::{FixedBytesStrategy, FixedBytesValueTree, FixedHashStrategy,
     FixedHashValueTree}`), and `quickcheck`, drawing structured boundary values with probability
     1/8 and uniform canonical bytes with probability 7/8, shrinking trailing non-zero bytes and
     bits toward zero.
-- Optional `no_std` Web3 codecs (`eip55` and `bs58`) and their deterministic `numo::serde` helper
+- Optional `no_std` Web3 codecs (`eip55` and `bs58`) and their deterministic `karat::serde` helper
   modules:
   - `eip55` (`sha3` with `default-features = false`, `std` weakly forwarding `sha3?/std`):
     stack-allocated `Eip55Address` (`[u8; 42]`, `Copy`, `Eq`, `Ord`, `Hash` matching `str`,
@@ -943,7 +943,7 @@ FEATURES
     to 65 bytes (`520` bits) and tiered `#[inline(never)]` buffers above, preserving leading `'1'`
     zero bytes and performing zero heap allocation on error.
   - Re-exported `Eip55Address`, `ParseEip55Error`, `Base58Display`, and `ParseBase58Error` at the
-    crate root and in `numo::web3`.
-  - Added `numo::serde::eip55::{required, optional}`, `numo::serde::eip55_strict::{required,
-    optional}`, and `numo::serde::base58::{required, optional}` without `is_human_readable()`
+    crate root and in `karat::web3`.
+  - Added `karat::serde::eip55::{required, optional}`, `karat::serde::eip55_strict::{required,
+    optional}`, and `karat::serde::base58::{required, optional}` without `is_human_readable()`
     branching or heap allocation on normal widths.

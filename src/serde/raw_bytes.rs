@@ -17,17 +17,17 @@
 //!
 //! ```
 //! # use serde_full as serde;
-//! use numo::{B32, H160, b16, h, n};
+//! use karat::{B32, H160, b16, h, n};
 //! use serde::{Deserialize, Serialize};
 //!
 //! #[derive(Serialize, Deserialize, Debug, PartialEq)]
 //! # #[serde(crate = "serde")]
 //! struct Packet {
-//!   #[serde(with = "numo::serde::raw_bytes::required")]
+//!   #[serde(with = "karat::serde::raw_bytes::required")]
 //!   selector: B32,
-//!   #[serde(with = "numo::serde::raw_bytes::required")]
+//!   #[serde(with = "karat::serde::raw_bytes::required")]
 //!   sender: H160,
-//!   #[serde(default, with = "numo::serde::raw_bytes::optional")]
+//!   #[serde(default, with = "karat::serde::raw_bytes::optional")]
 //!   flags: Option<b16>,
 //! }
 //!
@@ -50,12 +50,12 @@ use super::RawBytesCore;
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 #[diagnostic::on_unimplemented(
-  message = "`numo::serde::raw_bytes` takes `FixedBytes`, `FixedHash`, or `FixedBits`",
-  note = "an `Option` field takes `numo::serde::raw_bytes::optional`"
+  message = "`karat::serde::raw_bytes` takes `FixedBytes`, `FixedHash`, or `FixedBits`",
+  note = "an `Option` field takes `karat::serde::raw_bytes::optional`"
 )]
 pub trait RawBytes: RawBytesCore {}
 
-/// The leaf for a required field, `#[serde(with = "numo::serde::raw_bytes::required")]`.
+/// The leaf for a required field, `#[serde(with = "karat::serde::raw_bytes::required")]`.
 pub mod required {
   use serde_core::{Deserializer, Serializer};
 
@@ -85,7 +85,7 @@ pub mod required {
   }
 }
 
-/// The leaf for an `Option` field, `#[serde(default, with = "numo::serde::raw_bytes::optional")]`,
+/// The leaf for an `Option` field, `#[serde(default, with = "karat::serde::raw_bytes::optional")]`,
 /// where `default` reads a missing field as `None`.
 pub mod optional {
   use serde_core::{Deserializer, Serializer};

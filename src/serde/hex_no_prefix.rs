@@ -14,15 +14,15 @@
 //!
 //! ```
 //! # use serde_full as serde;
-//! use numo::{B32, H256, b, h};
+//! use karat::{B32, H256, b, h};
 //! use serde::{Deserialize, Serialize};
 //!
 //! #[derive(Serialize, Deserialize, Debug, PartialEq)]
 //! # #[serde(crate = "serde")]
 //! struct Record {
-//!   #[serde(with = "numo::serde::hex_no_prefix::required")]
+//!   #[serde(with = "karat::serde::hex_no_prefix::required")]
 //!   selector: B32,
-//!   #[serde(default, with = "numo::serde::hex_no_prefix::optional")]
+//!   #[serde(default, with = "karat::serde::hex_no_prefix::optional")]
 //!   digest: Option<H256>,
 //! }
 //!
@@ -48,12 +48,12 @@ use super::HexNoPrefixCore;
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 #[diagnostic::on_unimplemented(
-  message = "`numo::serde::hex_no_prefix` takes `FixedBytes`, `FixedHash`, or `FixedBits`",
-  note = "an `Option` field takes `numo::serde::hex_no_prefix::optional`"
+  message = "`karat::serde::hex_no_prefix` takes `FixedBytes`, `FixedHash`, or `FixedBits`",
+  note = "an `Option` field takes `karat::serde::hex_no_prefix::optional`"
 )]
 pub trait HexNoPrefix: HexNoPrefixCore {}
 
-/// The leaf for a required field, `#[serde(with = "numo::serde::hex_no_prefix::required")]`.
+/// The leaf for a required field, `#[serde(with = "karat::serde::hex_no_prefix::required")]`.
 pub mod required {
   use serde_core::{Deserializer, Serializer};
 
@@ -85,7 +85,7 @@ pub mod required {
 }
 
 /// The leaf for an `Option` field,
-/// `#[serde(default, with = "numo::serde::hex_no_prefix::optional")]`, where `default` reads a
+/// `#[serde(default, with = "karat::serde::hex_no_prefix::optional")]`, where `default` reads a
 /// missing field as `None`.
 pub mod optional {
   use serde_core::{Deserializer, Serializer};
