@@ -863,6 +863,41 @@
 //!   `INT4`, `INT8`, and `NUMERIC` at every width, enforcing sign, range, integrality, and
 //!   non-zero invariants.
 //! - [`Wrapping`] and [`Saturating`]: transparent delegation to the inner type.
+//!
+//! # Optional `sqlx` and `diesel` integrations
+//!
+//! Both `sqlx` (`0.9`, `default-features = false`, `features = ["any"]`) and `diesel` (`2.2`,
+//! `default-features = false`) are hosted optional features that turn on neither `std` nor `alloc`
+//! of this crate. Their PostgreSQL features (`sqlx-postgres`, `diesel-postgres`) reuse the same
+//! pure-`core` stack `NUMERIC` codec and `PgNumericError` as `postgres-types`, and all Diesel
+//! implementations are written without `unsafe`.
+//!
+//! - `sqlx` (`sqlx`, `sqlx-postgres`, `sqlx-mysql`, `sqlx-sqlite`) implements `Type`, `Encode`,
+//!   `Decode`, and (on PostgreSQL) `PgHasArrayType` across all inline and heap storages:
+//!   - [`FixedBytes`], [`FixedHash`], and [`FixedBits`]: driver-generic binary (`BYTEA` / `BLOB`)
+//!     exact `BYTES` big-endian wire bytes with strict length and unused high-bit validation, plus
+//!     `PgHasArrayType` (`BYTEA[]`).
+//!   - [`Decimal`], [`Scaled`], and [`Rounded`]: PostgreSQL binary and text `NUMERIC` / `NUMERIC[]`;
+//!     MySQL exact ASCII decimal text; SQLite and `Any` canonical `TEXT` encode with exact `TEXT`
+//!     and lossless `INTEGER` decode (rejecting `REAL` / `DOUBLE` on [`Decimal`] and [`Scaled`],
+//!     and rounding excess digits or floats once under `P::MODE` on [`Rounded`]).
+//!   - [`Uint`], [`Int`], [`NonZeroUint`], and [`NonZeroInt`]: lossless native SQL integers where
+//!     the width fits (`INT2` / `INT4` / `INT8` on PostgreSQL, signed and unsigned up to 64 bits on
+//!     MySQL, `INTEGER` on SQLite) and `NUMERIC` / decimal text for wider types, with polymorphic
+//!     decode across integer and numeric/text wire types plus matching `PgHasArrayType`.
+//!   - [`Wrapping`] and [`Saturating`]: transparent delegation.
+//! - `diesel` (`diesel`, `diesel-postgres`, `diesel-mysql`, `diesel-sqlite`) implements
+//!   `AsExpression`, `ToSql`, `FromSql`, and `Queryable` (unlocking `FromSqlRow`) across all
+//!   inline and heap storages:
+//!   - [`Decimal`], [`Scaled`], and [`Rounded`]: `Numeric` across `Pg`, `Mysql`, and `Sqlite`, plus
+//!     `Text` on `Sqlite`, enforcing exactness on [`Decimal`] / [`Scaled`] and exact single-rounding
+//!     (including SQLite `REAL` via `P::MODE`) on [`Rounded`].
+//!   - [`FixedBytes`], [`FixedHash`], and [`FixedBits`]: `Binary` across `Pg`, `Mysql`, and
+//!     `Sqlite` as exact `BYTES` big-endian wire bytes.
+//!   - [`Uint`], [`Int`], [`NonZeroUint`], and [`NonZeroInt`]: `Numeric` at every width, `Text` on
+//!     `Sqlite`, lossless `SmallInt` / `Integer` / `BigInt` where the width fits, and lossless
+//!     `TinyInt` / `Unsigned<...>` on `Mysql`, with polymorphic `FromSql`.
+//!   - [`Wrapping`] and [`Saturating`]: transparent delegation.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(docsrs, allow(unused_attributes))]
@@ -888,8 +923,19 @@ pub use bytes::{
   FitsBytes, FixedByteSeq, FixedBytes, FixedBytesArray, FixedBytesN, InlineBytesRepr,
   ParseBytesError, TryFromSliceError,
 };
-#[cfg(feature = "postgres-types")]
-#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
+#[cfg(any(
+  feature = "postgres-types",
+  feature = "sqlx-postgres",
+  feature = "diesel-postgres"
+))]
+#[cfg_attr(
+  docsrs,
+  doc(cfg(any(
+    feature = "postgres-types",
+    feature = "sqlx-postgres",
+    feature = "diesel-postgres"
+  )))
+)]
 pub use db::PgNumericError;
 pub use decimal::{
   ConstDecimalOne, ConstFixedDecimal, ConvertError, ConvertTo, Decimal, DecimalAssign,
@@ -1034,8 +1080,7 @@ mod arbitrary;
 #[cfg_attr(docsrs, doc(cfg(feature = "borsh")))]
 mod borsh;
 mod bytes;
-#[cfg(feature = "postgres-types")]
-#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
+#[cfg(any(feature = "postgres-types", feature = "sqlx", feature = "diesel"))]
 mod db;
 mod decimal;
 mod format;

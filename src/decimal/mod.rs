@@ -14,6 +14,8 @@ use typenum::{And, Diff, Max, Maximum, Sum};
 #[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
 pub use error::MathsError;
 pub use error::{ConvertError, DivideError, ParseError, ParseErrorKind, QuantizeError};
+#[cfg(any(feature = "sqlx", feature = "diesel-sqlite"))]
+pub(crate) use float::round_from_f64_generic;
 pub use literal::{DecimalLiteral, LiteralText};
 #[cfg(feature = "maths")]
 #[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
@@ -21,7 +23,11 @@ pub use maths::DecimalMaths;
 #[cfg(feature = "num-traits")]
 pub(crate) use ops::overflow;
 pub use rounded::Rounded;
-#[cfg(feature = "postgres-types")]
+#[cfg(any(
+  feature = "postgres-types",
+  feature = "sqlx-postgres",
+  feature = "diesel-postgres"
+))]
 pub(crate) use rounded::extract_coeff_mag_sign;
 #[cfg(feature = "num-traits")]
 pub(crate) use rounded::{decimal_fraction_scale, mul_round_coeff};
