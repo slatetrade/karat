@@ -15,7 +15,7 @@ help: the trait `DivIntermediate<B0>` is not implemented for `UInt<UInt<UInt<UIn
    | impl DivIntermediate<B1> for typenum::consts::U308 {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = help: for that trait implementation, expected `B1`, found `B0`
-   = note: required for `Decimal<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B1>, B0>, B0>, B0>, B0>, B1>, UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B1>, B0>, numo::Int<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 16]>>` to implement `DivRound<Decimal<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, i64>, Decimal<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B1>, i128>>`
+   = note: required for `Decimal<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B1>, B0>, B0>, B0>, B0>, B1>, UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B1>, B0>, karat::Int<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 16]>>` to implement `DivRound<Decimal<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, i64>, Decimal<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B1>, i128>>`
 note: required by a bound in `quotient`
   --> tests/ui/div_round_intermediate_too_many_digits.rs:6:16
    |

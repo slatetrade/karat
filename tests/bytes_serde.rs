@@ -9,7 +9,7 @@ use core::{
 };
 use std::io;
 
-use numo::{
+use karat::{
   B8, B32, B128, B160, B256, B512, B520, B768, B1024, B2048, FixedBits, FixedByteSeq, FixedBytes,
   FixedBytesArray, FixedHash, H1, H8, H20, H128, H160, H256, H768, H2048, HashBytesArray, b0, b1,
   b16, b256, b2048, b4096,
@@ -52,33 +52,33 @@ impl io::Read for FailingReader {
   }
 }
 
-/// Wrapper struct exercising `numo::serde::fixed_hex::{required, optional}`.
+/// Wrapper struct exercising `karat::serde::fixed_hex::{required, optional}`.
 #[derive(Clone, Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
 #[serde(crate = "serde_full", bound = "")]
 struct FixedHexWrap<T: fixed_hex::FixedHex> {
-  #[serde(with = "numo::serde::fixed_hex::required")]
+  #[serde(with = "karat::serde::fixed_hex::required")]
   req: T,
-  #[serde(default, with = "numo::serde::fixed_hex::optional")]
+  #[serde(default, with = "karat::serde::fixed_hex::optional")]
   opt: Option<T>,
 }
 
-/// Wrapper struct exercising `numo::serde::raw_bytes::{required, optional}`.
+/// Wrapper struct exercising `karat::serde::raw_bytes::{required, optional}`.
 #[derive(Clone, Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
 #[serde(crate = "serde_full", bound = "")]
 struct RawBytesWrap<T: raw_bytes::RawBytes> {
-  #[serde(with = "numo::serde::raw_bytes::required")]
+  #[serde(with = "karat::serde::raw_bytes::required")]
   req: T,
-  #[serde(default, with = "numo::serde::raw_bytes::optional")]
+  #[serde(default, with = "karat::serde::raw_bytes::optional")]
   opt: Option<T>,
 }
 
-/// Wrapper struct exercising `numo::serde::hex_no_prefix::{required, optional}`.
+/// Wrapper struct exercising `karat::serde::hex_no_prefix::{required, optional}`.
 #[derive(Clone, Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
 #[serde(crate = "serde_full", bound = "")]
 struct HexNoPrefixWrap<T: hex_no_prefix::HexNoPrefix> {
-  #[serde(with = "numo::serde::hex_no_prefix::required")]
+  #[serde(with = "karat::serde::hex_no_prefix::required")]
   req: T,
-  #[serde(default, with = "numo::serde::hex_no_prefix::optional")]
+  #[serde(default, with = "karat::serde::hex_no_prefix::optional")]
   opt: Option<T>,
 }
 
@@ -122,7 +122,7 @@ where
   assert_eq!(postcard::from_bytes::<T>(&wire).unwrap(), *value);
 }
 
-/// Checks `numo::serde::fixed_hex::{required, optional}` across JSON and postcard.
+/// Checks `karat::serde::fixed_hex::{required, optional}` across JSON and postcard.
 #[inline(never)]
 fn check_fixed_hex_helper<T>(value: T)
 where
@@ -187,7 +187,7 @@ where
   );
 }
 
-/// Checks `numo::serde::hex_no_prefix::{required, optional}` across JSON and postcard.
+/// Checks `karat::serde::hex_no_prefix::{required, optional}` across JSON and postcard.
 #[inline(never)]
 fn check_hex_no_prefix_helper<T>(value: T, expected_bare: &str)
 where
@@ -268,7 +268,7 @@ where
   );
 }
 
-/// Checks `numo::serde::raw_bytes::{required, optional}` across JSON (`[u8, ...]`), `Value`,
+/// Checks `karat::serde::raw_bytes::{required, optional}` across JSON (`[u8, ...]`), `Value`,
 /// and `postcard`.
 #[inline(never)]
 fn check_raw_bytes_helper<T>(value: T, expected_bytes: &[u8])
@@ -800,7 +800,7 @@ fn fixed_bits_raw_bytes_and_hex_no_prefix_match_fixed_bytes() {
 fn round_trip_heap_storages() {
   use std::rc::Rc;
 
-  use numo::web3::BoxedBloom;
+  use karat::web3::BoxedBloom;
 
   let p2048 = pattern_bytes(2048);
   check_all_surfaces(BoxedBloom::try_from_slice(&p2048).unwrap(), &p2048);
@@ -886,9 +886,9 @@ fn untagged_enum_and_flattened_struct_round_trip() {
     Hash(H256),
     Selector(B32),
     Raw {
-      #[serde(with = "numo::serde::raw_bytes::required")]
+      #[serde(with = "karat::serde::raw_bytes::required")]
       data: H160,
-      #[serde(default, with = "numo::serde::raw_bytes::optional")]
+      #[serde(default, with = "karat::serde::raw_bytes::optional")]
       extra: Option<B32>,
     },
     Text(String),
@@ -922,9 +922,9 @@ fn untagged_enum_and_flattened_struct_round_trip() {
   #[serde(crate = "serde_full")]
   struct Inner {
     hash: H256,
-    #[serde(with = "numo::serde::raw_bytes::required")]
+    #[serde(with = "karat::serde::raw_bytes::required")]
     raw: B32,
-    #[serde(with = "numo::serde::hex_no_prefix::optional")]
+    #[serde(with = "karat::serde::hex_no_prefix::optional")]
     bare: Option<H160>,
   }
 

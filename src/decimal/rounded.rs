@@ -71,7 +71,7 @@ use crate::{
 /// unwrapped decimal `D`, and `&D` over every [`MutableStorage`].
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal, HalfEven, Rounded, dec,
 ///   typenum::{U2, U10},
 /// };

@@ -32,14 +32,14 @@
 //! native widths 8 to 128 have aliases too, since no primitive type is named `b8`; any other width
 //! is written out, as in `FixedBits<U24>`. Note the case difference from `typenum`'s type-level
 //! bits: lowercase [`b0`] and [`b1`] are value types (`FixedBits` of zero bits and of one bit),
-//! whereas uppercase [`typenum::B0`] and [`typenum::B1`] (exported in [`numo::typenum`](typenum))
+//! whereas uppercase [`typenum::B0`] and [`typenum::B1`] (exported in [`karat::typenum`](typenum))
 //! are `typenum`'s type-level bit types.
 //!
 //! [`FixedBytes`] has twenty-nine uppercase aliases in the optimal default storage of each width:
 //! [`B8`], [`B16`], [`B24`], [`B32`], [`B40`], [`B48`], [`B56`], [`B64`], [`B72`], [`B80`],
 //! [`B88`], [`B96`], [`B104`], [`B112`], [`B120`], [`B128`], [`B160`], [`B192`], [`B224`],
 //! [`B256`], [`B264`], [`B320`], [`B384`], [`B448`], [`B512`], [`B520`], [`B768`], [`B1024`] and
-//! [`B2048`]. `B0` and `B1` are intentionally omitted so `use numo::{*, typenum::*};` never
+//! [`B2048`]. `B0` and `B1` are intentionally omitted so `use karat::{*, typenum::*};` never
 //! collides with [`typenum::B0`] and [`typenum::B1`]; zero-bit and one-bit byte sequences are
 //! spelled `FixedBytes<U0>` and `FixedBytes<U1>`.
 //!
@@ -48,9 +48,9 @@
 //! [`H96`], [`H128`], [`H160`], [`H192`], [`H224`], [`H256`], [`H264`], [`H320`], [`H384`],
 //! [`H448`], [`H512`], [`H520`], [`H768`], [`H1024`] and [`H2048`].
 //!
-//! The crate root re-exports every alias, so `numo::u7` and `numo::aliases::u7` are the same type,
-//! and so are `numo::NonZeroU7`, `numo::aliases::NonZeroU7`, `numo::b256`, `numo::aliases::b256`,
-//! `numo::B256`, `numo::aliases::B256`, `numo::H256` and `numo::aliases::H256`.
+//! The crate root re-exports every alias, so `karat::u7` and `karat::aliases::u7` are the same type,
+//! and so are `karat::NonZeroU7`, `karat::aliases::NonZeroU7`, `karat::b256`, `karat::aliases::b256`,
+//! `karat::B256`, `karat::aliases::B256`, `karat::H256` and `karat::aliases::H256`.
 
 // The aliases follow the names of the primitive integers.
 #![allow(non_camel_case_types)]

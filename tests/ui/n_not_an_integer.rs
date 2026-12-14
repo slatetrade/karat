@@ -1,6 +1,6 @@
-use numo::n;
+use karat::n;
 
-// `n!` is implemented for numo's inline integers and the ten native integers, not for floats or
+// `n!` is implemented for karat's inline integers and the ten native integers, not for floats or
 // booleans.
 const _: f64 = n!(5 as f64);
 

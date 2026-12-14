@@ -294,10 +294,10 @@ jobs:
       run: |
         free -h
         df -h / /mnt
-        sudo fallocate -l 16G /mnt/numo-swap
-        sudo chmod 600 /mnt/numo-swap
-        sudo mkswap /mnt/numo-swap
-        sudo swapon /mnt/numo-swap
+        sudo fallocate -l 16G /mnt/karat-swap
+        sudo chmod 600 /mnt/karat-swap
+        sudo mkswap /mnt/karat-swap
+        sudo swapon /mnt/karat-swap
         free -h
     - name: Run test
       run: |
@@ -324,10 +324,10 @@ jobs:
       run: cargo test --release --lib --features serde,triomphe -- decimal::tests::operators decimal::tests::floats decimal::tests::heap
     - name: Run the working-space tests under small stack limits
       run: |
-        RUSTFLAGS='-Dwarnings --cfg numo_work_stack="0"' cargo test --test allocations
-        RUSTFLAGS='-Dwarnings --cfg numo_work_stack="0"' cargo test --features small-stack --lib integer::arithmetic
-        RUSTFLAGS='-Dwarnings --cfg numo_work_stack="0"' cargo test --features small-stack --test allocations
-        RUSTFLAGS='-Dwarnings --cfg numo_work_stack="1k"' cargo test --lib -- integer::arithmetic products_within_their_bound
+        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --test allocations
+        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --features small-stack --lib integer::arithmetic
+        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --features small-stack --test allocations
+        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="1k"' cargo test --lib -- integer::arithmetic products_within_their_bound
   
   sanitizer:
     name: sanitizer-${{ matrix.sanitizer }}
@@ -362,10 +362,10 @@ jobs:
         run: |
           free -h
           df -h / /mnt
-          sudo fallocate -l 16G /mnt/numo-swap
-          sudo chmod 600 /mnt/numo-swap
-          sudo mkswap /mnt/numo-swap
-          sudo swapon /mnt/numo-swap
+          sudo fallocate -l 16G /mnt/karat-swap
+          sudo chmod 600 /mnt/karat-swap
+          sudo mkswap /mnt/karat-swap
+          sudo swapon /mnt/karat-swap
           free -h
       - name: ${{ matrix.sanitizer }} sanitizer (Linux)
         run: |
@@ -476,10 +476,10 @@ jobs:
         run: |
           free -h
           df -h / /mnt
-          sudo fallocate -l 16G /mnt/numo-swap
-          sudo chmod 600 /mnt/numo-swap
-          sudo mkswap /mnt/numo-swap
-          sudo swapon /mnt/numo-swap
+          sudo fallocate -l 16G /mnt/karat-swap
+          sudo chmod 600 /mnt/karat-swap
+          sudo mkswap /mnt/karat-swap
+          sudo swapon /mnt/karat-swap
           free -h
       - name: Run LLVM coverage
         run: |

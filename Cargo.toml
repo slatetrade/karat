@@ -1,13 +1,15 @@
 [package]
-name = "numo"
+name = "karat"
 version = "0.0.0"
 edition = "2024"
 repository = "https://github.com/slatetrade/karat"
-documentation = "https://docs.rs/numo"
-description = "Exact fixed-point decimal numbers of up to 307 digits, or 308 with u1024, with type-level digit counts and selectable integer storage, for no_std without allocation"
+homepage = "https://github.com/slatetrade/karat"
+documentation = "https://docs.rs/karat"
+readme = "README.md"
+description = "Exact fixed-point decimals (up to 308 digits) and arbitrary-width integers (Uint, Int, NonZero) with type-level widths and selectable storage, for no_std"
 license = "MIT OR Apache-2.0"
-keywords = ["decimal", "fixed-point", "exact", "typenum", "no-std"]
-categories = ["mathematics", "no-std"]
+keywords = ["decimal", "fixed-point", "bigint", "typenum", "no-std"]
+categories = ["mathematics", "data-structures", "no-std", "no-std::no-alloc"]
 
 [[bench]]
 path = "benches/foo.rs"
@@ -98,7 +100,7 @@ single_use_lifetimes = "warn"
 unsafe_op_in_unsafe_fn = "deny"
 unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(all_tests)',
-  'cfg(numo_work_stack, values("0", "256", "512", "1k", "2k", "4k", "8k", "16k", "32k", "64k", "128k", "256k", "max"))',
+  'cfg(karat_work_stack, values("0", "256", "512", "1k", "2k", "4k", "8k", "16k", "32k", "64k", "128k", "256k", "max"))',
 ] }
 
 [workspace.lints.clippy]

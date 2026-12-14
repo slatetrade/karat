@@ -81,7 +81,7 @@ mod tests;
 /// of `Repr`.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal,
 ///   typenum::{U8, U9, U10, U12, U18, U60},
 ///   u320,
@@ -107,7 +107,7 @@ mod tests;
 /// its constants and constructors fail to compile, so no value of the type can be created.
 ///
 /// ```compile_fail
-/// use numo::{
+/// use karat::{
 ///   Decimal,
 ///   typenum::{U8, U10},
 /// };
@@ -143,7 +143,7 @@ mod tests;
 /// digits of the type:
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal, FixedDecimal,
 ///   typenum::{U2, U8, U10},
 /// };
@@ -165,7 +165,7 @@ mod tests;
 /// let fees: [Decimal<U10, U2, u64>; 2] = ["0.5".parse()?, "1".parse()?];
 /// assert_eq!(total(&fees).as_deref(), Some("1.50"));
 /// assert_eq!(total(&[Decimal::<U10, U2, u64>::MAX; 2]), None);
-/// # Ok::<(), numo::ParseError>(())
+/// # Ok::<(), karat::ParseError>(())
 /// ```
 ///
 /// # Operations
@@ -191,7 +191,7 @@ mod tests;
 /// `+=` and `-=` (see [Heap storages](#heap-storages)).
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal,
 ///   typenum::{U8, U10},
 /// };
@@ -218,7 +218,7 @@ mod tests;
 /// assert_eq!(Price::MAX.checked_add(&tick), None);
 /// assert_eq!(Price::MAX.saturating_add(&tick), Price::MAX);
 /// assert_eq!(Price::MIN.saturating_sub(&tick), Price::MIN);
-/// # Ok::<(), numo::ParseError>(())
+/// # Ok::<(), karat::ParseError>(())
 /// ```
 ///
 /// With a signed `Repr`, negation always succeeds because the range is symmetric, so
@@ -252,7 +252,7 @@ mod tests;
 /// ```
 /// use core::num::NonZero;
 ///
-/// use numo::{
+/// use karat::{
 ///   ConvertError, Decimal, RoundingMode,
 ///   typenum::{U8, U10},
 /// };
@@ -295,7 +295,7 @@ mod tests;
 /// digits, fits a [`u320`](crate::u320):
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal,
 ///   typenum::{U18, U60},
 ///   u320,
@@ -311,14 +311,14 @@ mod tests;
 ///
 /// // The same amount from its decimal digits and an exponent.
 /// assert_eq!("1500000000000000000e-18".parse::<TokenAmount>()?, amount);
-/// # Ok::<(), numo::ParseError>(())
+/// # Ok::<(), karat::ParseError>(())
 /// ```
 ///
 /// Methods whose behavior depends only on the storage are `const fn`, generated for each inline
 /// storage, so values can be computed at compile time:
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal,
 ///   typenum::{U8, U10},
 /// };
@@ -389,7 +389,7 @@ mod tests;
 /// </div>
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal,
 ///   typenum::{U4, U6},
 /// };
@@ -404,13 +404,13 @@ mod tests;
 /// assert_eq!(format!("{amount:>8}"), "   -1.25");
 /// assert_eq!(format!("{amount:08.3}"), "-001.250");
 /// assert_eq!(format!("{:+}", amount.abs()), "+1.25");
-/// # Ok::<(), numo::ParseError>(())
+/// # Ok::<(), karat::ParseError>(())
 /// ```
 ///
 /// Scientific and engineering notation take the same flags and precision:
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal,
 ///   typenum::{U8, U10},
 /// };
@@ -433,7 +433,7 @@ mod tests;
 /// assert_eq!(format!("{:#E}", "12345678".parse::<Price>()?), "12.345678E6");
 /// assert_eq!(format!("{:#.2e}", "100".parse::<Price>()?), "100.00e0");
 /// assert_eq!(format!("{price:#e}").parse::<Price>()?, price);
-/// # Ok::<(), numo::ParseError>(())
+/// # Ok::<(), karat::ParseError>(())
 /// ```
 ///
 /// # Bytes
@@ -452,7 +452,7 @@ mod tests;
 /// with the same `Fraction`, and read with another `Fraction` the value is off by a power of ten.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal,
 ///   typenum::{U8, U10, U18, U60},
 ///   u320,
@@ -471,7 +471,7 @@ mod tests;
 ///
 /// // `u320::MAX` has 97 digits, more than `TokenAmount` holds.
 /// assert_eq!(TokenAmount::from_repr(u320::from_le_bytes([0xff; 40])), None);
-/// # Ok::<(), numo::ParseError>(())
+/// # Ok::<(), karat::ParseError>(())
 /// ```
 ///
 /// # Floats
@@ -500,7 +500,7 @@ mod tests;
 /// rounds below the smallest normal one.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   Decimal, FromFloatError, RoundingMode,
 ///   typenum::{U1, U2, U10, U26, U28},
 /// };
@@ -573,7 +573,7 @@ mod tests;
 /// ```
 /// # #[cfg(any(feature = "std", feature = "alloc"))]
 /// # {
-/// use numo::{
+/// use karat::{
 ///   Decimal, Uint, dec,
 ///   typenum::{U18, U60, U320},
 ///   u320,
@@ -589,7 +589,7 @@ mod tests;
 /// assert_eq!(sum.to_inline(), dec!(2 as Amount));
 /// assert_eq!(size_of::<Boxed>(), size_of::<usize>());
 /// # }
-/// # Ok::<(), numo::ParseError>(())
+/// # Ok::<(), karat::ParseError>(())
 /// ```
 #[repr(transparent)]
 pub struct Decimal<Integral, Fraction, Repr = <Sum<Integral, Fraction> as DigitCount>::Signed> {
@@ -640,7 +640,7 @@ where
   /// [`try_convert`](Self::try_convert) can narrow an operand first.
   ///
   /// ```
-  /// use numo::{
+  /// use karat::{
   ///   Decimal, i256,
   ///   typenum::{U8, U9, U10, U11, U12, U16, U17, U19, U21, U22, U38},
   /// };
@@ -660,7 +660,7 @@ where
   /// let large: Decimal<U19, U19> = "-1e18".parse()?;
   /// let square: Decimal<U38, U38, i256> = large.exact_mul(&large);
   /// assert_eq!(square.to_string(), "1000000000000000000000000000000000000");
-  /// # Ok::<(), numo::ParseError>(())
+  /// # Ok::<(), karat::ParseError>(())
   /// ```
   #[must_use]
   #[expect(
@@ -724,7 +724,7 @@ where
   /// [`try_convert`](Self::try_convert) instead. An unsigned storage converts to any storage.
   ///
   /// ```
-  /// use numo::{
+  /// use karat::{
   ///   Decimal,
   ///   typenum::{U2, U4, U8, U10},
   /// };
@@ -736,7 +736,7 @@ where
   /// let unsigned: Decimal<U2, U4, u32> = "12.5".parse()?;
   /// let signed: Decimal<U10, U8> = unsigned.widen();
   /// assert_eq!(signed.repr(), 1_250_000_000);
-  /// # Ok::<(), numo::ParseError>(())
+  /// # Ok::<(), karat::ParseError>(())
   /// ```
   #[must_use]
   pub fn widen<I2, F2, R2>(self) -> Decimal<I2, F2, R2>
@@ -769,7 +769,7 @@ where
   /// as for `-0.5` with no fraction digits.
   ///
   /// ```
-  /// use numo::{
+  /// use karat::{
   ///   ConvertError, Decimal,
   ///   typenum::{U0, U2, U3, U4, U10},
   /// };
@@ -799,7 +799,7 @@ where
   ///   precise.try_convert::<U2, U2, i16>(),
   ///   Err(ConvertError::Inexact)
   /// );
-  /// # Ok::<(), numo::ParseError>(())
+  /// # Ok::<(), karat::ParseError>(())
   /// ```
   pub fn try_convert<I2, F2, R2>(self) -> Result<Decimal<I2, F2, R2>, ConvertError>
   where
@@ -871,7 +871,7 @@ where
   /// of range.
   ///
   /// ```
-  /// use numo::{
+  /// use karat::{
   ///   ConvertError, Decimal, RoundingMode,
   ///   typenum::{U0, U1, U2, U4, U10},
   /// };
@@ -959,7 +959,7 @@ where
   /// unsigned, which a quotient that rounds to zero is not.
   ///
   /// ```
-  /// use numo::{
+  /// use karat::{
   ///   Decimal, DivideError, RoundingMode,
   ///   typenum::{U0, U1, U2, U4, U8, U10, U12, U19, U20},
   /// };
@@ -1152,7 +1152,7 @@ where
   /// rounded value is for an unsigned storage.
   ///
   /// ```
-  /// use numo::{
+  /// use karat::{
   ///   Decimal, FromFloatError, RoundingMode,
   ///   typenum::{U2, U8, U10, U28},
   /// };
@@ -1197,7 +1197,7 @@ where
   /// Returns the errors of `from_f64_shortest`.
   ///
   /// ```
-  /// use numo::{
+  /// use karat::{
   ///   Decimal, RoundingMode,
   ///   typenum::{U10, U28},
   /// };

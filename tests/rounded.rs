@@ -7,7 +7,7 @@ use core::{
 };
 use std::collections::hash_map::DefaultHasher;
 
-use numo::{
+use karat::{
   Ceiling, Decimal, Down, Floor, HalfDown, HalfEven, HalfUp, Rounded, RoundingMode, RoundingPolicy,
   Scaled, Up, Up05, dec, i1024,
   rounding::{
@@ -405,7 +405,7 @@ fn rem_by_zero_panics() {
 #[cfg(any(feature = "std", feature = "alloc"))]
 #[test]
 fn heap_storages_rounded() {
-  use numo::{Int, typenum::U256};
+  use karat::{Int, typenum::U256};
   use std::{boxed::Box, rc::Rc, sync::Arc};
 
   type BoxD = Decimal<U20, U56, Int<U256, Box<[u64; 4]>>>;
@@ -433,7 +433,7 @@ fn heap_storages_rounded() {
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 #[test]
 fn triomphe_storage_rounded() {
-  use numo::{Int, typenum::U256};
+  use karat::{Int, typenum::U256};
   type TriD = Decimal<U20, U56, Int<U256, triomphe::Arc<[u64; 4]>>>;
   let a: Rounded<TriD, HalfEven> = "1.5".parse().unwrap();
   let b: Rounded<TriD, HalfEven> = "2.0".parse().unwrap();
@@ -515,7 +515,7 @@ fn rounded_mode_free_maths() {
     R::new(dec!(2)).checked_sqrt().unwrap().to_string(),
     "1.41421356"
   );
-  assert_eq!(R::new(dec!(-1)).try_sqrt(), Err(numo::MathsError::Domain));
+  assert_eq!(R::new(dec!(-1)).try_sqrt(), Err(karat::MathsError::Domain));
   assert_eq!(
     R::new(dec!(1)).checked_exp().unwrap().to_string(),
     "2.71828183"

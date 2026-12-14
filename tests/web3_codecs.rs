@@ -1,4 +1,4 @@
-//! Integration tests for optional Web3 codecs (`eip55`, `bs58`) and their `numo::serde` helper
+//! Integration tests for optional Web3 codecs (`eip55`, `bs58`) and their `karat::serde` helper
 //! modules (`eip55`, `eip55_strict`, `base58`).
 
 #![cfg(any(feature = "eip55", feature = "bs58"))]
@@ -11,7 +11,7 @@ mod eip55_codec {
   };
   use std::collections::{HashMap, hash_map::DefaultHasher};
 
-  use numo::{
+  use karat::{
     Eip55Address, FixedHash, H160, ParseEip55Error, h,
     typenum::U160,
     web3::{Address, Eip55Address as Web3Eip55Address, ParseEip55Error as Web3ParseEip55Error},
@@ -269,7 +269,7 @@ mod eip55_codec {
 
 #[cfg(feature = "bs58")]
 mod base58_codec {
-  use numo::{
+  use karat::{
     B8, B32, B128, B2048, FixedBytes, FixedHash, H1, H20, H160, H256, H264, H512, H520,
     ParseBase58Error, b, h,
     typenum::{U0, U1, U12, U130, U256, U8192, U65536},
@@ -576,7 +576,7 @@ mod base58_codec {
     {
       use std::{rc::Rc, sync::Arc};
 
-      use numo::web3::BoxedBloom;
+      use karat::web3::BoxedBloom;
 
       let bbloom = BoxedBloom::from_base58_str(&bloom_str).unwrap();
       assert_eq!(bbloom.to_base58_string(), bloom_str);
@@ -634,7 +634,7 @@ mod serde_support {
 mod eip55_serde {
   use std::io;
 
-  use numo::{
+  use karat::{
     FixedHash, H160, h,
     serde::{eip55, eip55_strict},
     typenum::U160,
@@ -656,28 +656,28 @@ mod eip55_serde {
   #[derive(Clone, Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
   #[serde(crate = "serde_full", bound = "")]
   struct LenientWrap<T: eip55::Eip55> {
-    #[serde(with = "numo::serde::eip55::required")]
+    #[serde(with = "karat::serde::eip55::required")]
     req: T,
-    #[serde(default, with = "numo::serde::eip55::optional")]
+    #[serde(default, with = "karat::serde::eip55::optional")]
     opt: Option<T>,
   }
 
   #[derive(Clone, Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
   #[serde(crate = "serde_full", bound = "")]
   struct StrictWrap<T: eip55_strict::Eip55Strict> {
-    #[serde(with = "numo::serde::eip55_strict::required")]
+    #[serde(with = "karat::serde::eip55_strict::required")]
     req: T,
-    #[serde(default, with = "numo::serde::eip55_strict::optional")]
+    #[serde(default, with = "karat::serde::eip55_strict::optional")]
     opt: Option<T>,
   }
 
   #[derive(Clone, Copy, Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
   #[serde(crate = "serde_full")]
-  struct SingleLenient(#[serde(with = "numo::serde::eip55::required")] H160);
+  struct SingleLenient(#[serde(with = "karat::serde::eip55::required")] H160);
 
   #[derive(Clone, Copy, Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
   #[serde(crate = "serde_full")]
-  struct SingleStrict(#[serde(with = "numo::serde::eip55_strict::required")] H160);
+  struct SingleStrict(#[serde(with = "karat::serde::eip55_strict::required")] H160);
 
   #[test]
   fn eip55_lenient_and_strict_round_trip() {
@@ -809,8 +809,8 @@ mod eip55_serde {
     #[derive(Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
     #[serde(crate = "serde_full", untagged)]
     enum Entry {
-      Strict(#[serde(with = "numo::serde::eip55_strict::required")] H160),
-      Lenient(#[serde(with = "numo::serde::eip55::required")] H160),
+      Strict(#[serde(with = "karat::serde::eip55_strict::required")] H160),
+      Lenient(#[serde(with = "karat::serde::eip55::required")] H160),
       Other(String),
     }
 
@@ -831,7 +831,7 @@ mod eip55_serde {
     #[derive(Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
     #[serde(crate = "serde_full")]
     struct Inner {
-      #[serde(with = "numo::serde::eip55::optional")]
+      #[serde(with = "karat::serde::eip55::optional")]
       addr: Option<H160>,
     }
 
@@ -996,7 +996,7 @@ mod base58_serde {
   use core::fmt::Debug;
   use std::io;
 
-  use numo::{
+  use karat::{
     B32, B2048, FixedBytes, FixedHash, H1, H20, H160, H256, H512, H520, b, h,
     serde::base58,
     typenum::{U0, U1, U12},
@@ -1020,15 +1020,15 @@ mod base58_serde {
   #[derive(Clone, Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
   #[serde(crate = "serde_full", bound = "")]
   struct Base58Wrap<T: base58::Base58> {
-    #[serde(with = "numo::serde::base58::required")]
+    #[serde(with = "karat::serde::base58::required")]
     req: T,
-    #[serde(default, with = "numo::serde::base58::optional")]
+    #[serde(default, with = "karat::serde::base58::optional")]
     opt: Option<T>,
   }
 
   #[derive(Clone, Copy, Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
   #[serde(crate = "serde_full", bound = "")]
-  struct SingleBase58<T: base58::Base58>(#[serde(with = "numo::serde::base58::required")] T);
+  struct SingleBase58<T: base58::Base58>(#[serde(with = "karat::serde::base58::required")] T);
 
   #[inline(never)]
   fn check_base58_helper<T>(value: T, expected: &str)
@@ -1131,7 +1131,7 @@ mod base58_serde {
 
     #[cfg(any(feature = "std", feature = "alloc"))]
     {
-      use numo::web3::BoxedBloom;
+      use karat::web3::BoxedBloom;
 
       let bbloom = BoxedBloom::repeat_byte(0x5a);
       check_base58_helper(bbloom, &bloom_b58);
@@ -1146,7 +1146,7 @@ mod base58_serde {
     #[derive(Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
     #[serde(crate = "serde_full", untagged)]
     enum KeyOrText {
-      Key(#[serde(with = "numo::serde::base58::required")] Pubkey),
+      Key(#[serde(with = "karat::serde::base58::required")] Pubkey),
       Text(String),
     }
 
@@ -1162,7 +1162,7 @@ mod base58_serde {
     #[derive(Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
     #[serde(crate = "serde_full")]
     struct Inner {
-      #[serde(with = "numo::serde::base58::optional")]
+      #[serde(with = "karat::serde::base58::optional")]
       key: Option<H160>,
     }
 

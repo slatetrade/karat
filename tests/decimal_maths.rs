@@ -1,7 +1,7 @@
 //! Integration tests for the pure `no_std` `maths` feature on `Decimal` and `Scaled`.
 #![cfg(feature = "maths")]
 
-use numo::{
+use karat::{
   Decimal, DecimalMaths, MathsError, RoundingMode, Scaled, dec, i192, i256, i384, i512, i1024,
   typenum::{
     U0, U1, U2, U3, U4, U6, U8, U10, U18, U20, U21, U28, U50, U51, U53, U56, U100, U101, U201,
@@ -984,7 +984,7 @@ fn scaled_unsigned_and_trait_dispatch() {
 #[cfg(any(feature = "std", feature = "alloc"))]
 #[test]
 fn heap_storages_maths() {
-  use numo::{Int, typenum::U256};
+  use karat::{Int, typenum::U256};
   use std::{boxed::Box, rc::Rc, sync::Arc};
 
   type BoxD = Decimal<U20, U56, Int<U256, Box<[u64; 4]>>>;
@@ -1011,7 +1011,7 @@ fn heap_storages_maths() {
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 #[test]
 fn triomphe_storage_maths() {
-  use numo::{Int, typenum::U256};
+  use karat::{Int, typenum::U256};
   type TriD = Decimal<U20, U56, Int<U256, triomphe::Arc<[u64; 4]>>>;
   let t: TriD = "2".parse().unwrap();
   assert_eq!(
