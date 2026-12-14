@@ -959,8 +959,8 @@
 //!     where `Const<BITS>: ToUInt` and `Const<LIMBS>: ToUInt` (`0..=1024` plus powers of two and
 //!     `2^k - 1` up to `65536`).
 //!   - [`FixedBytes`] and [`FixedHash`] <-> `alloy_primitives::FixedBytes<N>` for every matching
-//!     byte width `Bits == 8 * N` (including `karat::web3::Selector` <-> `alloy_primitives::Selector`
-//!     and `karat::web3::BlockNonce` <-> `alloy_primitives::B64`).
+//!     byte width `Bits == 8 * N` (including `karat::web3::Selector` <->
+//!     `alloy_primitives::Selector` and `karat::web3::BlockNonce` <-> `alloy_primitives::B64`).
 //!   - `FixedHash<U160, R>` (`H160` / `karat::web3::Address`) <-> `alloy_primitives::Address`, and
 //!     `FixedBytes<U2048, R>` (`B2048` / `karat::web3::Bloom` / `karat::web3::BoxedBloom`) <->
 //!     `alloy_primitives::Bloom`.

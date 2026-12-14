@@ -7,8 +7,8 @@
 //!
 //! - [`FixedHash`] (`H{BITS}`), [`FixedBytes`] (`B{BITS}`), and [`FixedBits`] (`Bits{BITS}`):
 //!   accept both `Value::String` (`0x`-prefixed or bare fixed-width hexadecimal) and
-//!   `Value::Binary` (exact `BYTES` big-endian wire bytes), and always emit `Value::String("0x...")`
-//!   (`"0x"` at zero bits).
+//!   `Value::Binary` (exact `BYTES` big-endian wire bytes), and always emit
+//!   `Value::String("0x...")` (`"0x"` at zero bits).
 //! - [`Uint`] (`U{BITS}`), [`Int`] (`I{BITS}`), [`NonZeroUint`] (`NonZeroU{BITS}`), and
 //!   [`NonZeroInt`] (`NonZeroI{BITS}`): accept decimal or `0x`-prefixed hexadecimal
 //!   `Value::String` and exact integer `Value::Number` (rejecting floats); emit `Value::Number`
