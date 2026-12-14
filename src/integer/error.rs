@@ -78,7 +78,7 @@ impl core::error::Error for FromFloatError {}
 /// variants, so a text that breaks more than one rule reports the first.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   FixedBits, ParseBitsError,
 ///   typenum::{U12, U32},
 /// };

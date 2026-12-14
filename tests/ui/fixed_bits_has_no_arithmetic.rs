@@ -1,4 +1,4 @@
-use numo::{FixedBits, b32, n, typenum::U12};
+use karat::{FixedBits, b32, n, typenum::U12};
 
 fn main() {
   let a: b32 = n!(0xdead_beef);
