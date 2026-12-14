@@ -70,7 +70,8 @@ mod sealed {
       feature = "sqlx",
       feature = "diesel-postgres",
       feature = "diesel-mysql",
-      feature = "diesel-sqlite"
+      feature = "diesel-sqlite",
+      feature = "wasm"
     ))]
     fn as_be_slice(&self, bits: u32, token: Token) -> Option<&[u8]>;
 
@@ -538,7 +539,8 @@ macro_rules! native_bytes_repr {
           feature = "sqlx",
           feature = "diesel-postgres",
           feature = "diesel-mysql",
-          feature = "diesel-sqlite"
+          feature = "diesel-sqlite",
+          feature = "wasm"
         ))]
         #[inline(always)]
         fn as_be_slice(&self, _: u32, _: Token) -> Option<&[u8]> {
@@ -1539,7 +1541,8 @@ macro_rules! array_bytes_repr {
       feature = "sqlx",
       feature = "diesel-postgres",
       feature = "diesel-mysql",
-      feature = "diesel-sqlite"
+      feature = "diesel-sqlite",
+      feature = "wasm"
     ))]
     #[inline(always)]
     fn as_be_slice(&self, bits: u32, _: Token) -> Option<&[u8]> {
@@ -1556,7 +1559,8 @@ macro_rules! array_bytes_repr {
       feature = "sqlx",
       feature = "diesel-postgres",
       feature = "diesel-mysql",
-      feature = "diesel-sqlite"
+      feature = "diesel-sqlite",
+      feature = "wasm"
     ))]
     #[inline(always)]
     fn as_be_slice(&self, _: u32, _: Token) -> Option<&[u8]> {
