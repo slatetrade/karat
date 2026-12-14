@@ -986,7 +986,7 @@ FEATURES
     deterministic 4-form `Pow<u32>` independent of `maths`).
   - `NumCast` is omitted on wide types to prevent silent lossy conversions through `f64` or `u64`,
     and `Zero` is omitted on non-numeric `FixedBits`, `FixedBytes`, and `FixedHash`.
-- Optional pure `no_std` `rand` (`0.9`, `default-features = false`, `alloc` and `std` weakly
+- Optional pure `no_std` `rand` (`0.10`, `default-features = false`, `alloc` and `std` weakly
   forwarding `rand?/alloc` and `rand?/std`) integration across all inline and heap storages:
   - `Distribution<T>` for `StandardUniform` on `Uint`, `Int`, `NonZeroUint` (`B: NonZero`),
     `NonZeroInt` (`B: NonZero`), `FixedBits`, `FixedBytes`, `FixedHash`, `Decimal`, `Wrapping`,
