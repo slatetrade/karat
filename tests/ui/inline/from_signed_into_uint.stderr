@@ -9,8 +9,8 @@ error[E0277]: the trait bound `Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt
             `Uint<B, <R as NonZeroUintRepr>::Integer>` implements `From<NonZeroUint<B, R>>`
             `Uint<B, R>` implements `From<FixedBits<B, R>>`
             `Uint<B, R>` implements `From<bool>`
-            `Uint<B, R>` implements `From<numo::Saturating<Uint<B, R>>>`
-            `Uint<B, R>` implements `From<numo::Wrapping<Uint<B, R>>>`
+            `Uint<B, R>` implements `From<karat::Saturating<Uint<B, R>>>`
+            `Uint<B, R>` implements `From<karat::Wrapping<Uint<B, R>>>`
             `Uint<B, R>` implements `From<u128>`
             `Uint<B, R>` implements `From<u16>`
             `Uint<B, R>` implements `From<u32>`
@@ -27,8 +27,8 @@ error[E0277]: the trait bound `Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt
              `Uint<B, <R as NonZeroUintRepr>::Integer>` implements `From<NonZeroUint<B, R>>`
              `Uint<B, R>` implements `From<FixedBits<B, R>>`
              `Uint<B, R>` implements `From<bool>`
-             `Uint<B, R>` implements `From<numo::Saturating<Uint<B, R>>>`
-             `Uint<B, R>` implements `From<numo::Wrapping<Uint<B, R>>>`
+             `Uint<B, R>` implements `From<karat::Saturating<Uint<B, R>>>`
+             `Uint<B, R>` implements `From<karat::Wrapping<Uint<B, R>>>`
              `Uint<B, R>` implements `From<u128>`
              `Uint<B, R>` implements `From<u16>`
              `Uint<B, R>` implements `From<u32>`

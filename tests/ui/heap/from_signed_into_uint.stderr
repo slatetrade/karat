@@ -11,8 +11,8 @@ error[E0277]: the trait bound `Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt
             `Uint<B, Box<[L; N]>>` implements `From<Box<[L; N]>>`
             `Uint<B, R>` implements `From<FixedBits<B, R>>`
             `Uint<B, R>` implements `From<bool>`
-            `Uint<B, R>` implements `From<numo::Saturating<Uint<B, R>>>`
-            `Uint<B, R>` implements `From<numo::Wrapping<Uint<B, R>>>`
+            `Uint<B, R>` implements `From<karat::Saturating<Uint<B, R>>>`
+            `Uint<B, R>` implements `From<karat::Wrapping<Uint<B, R>>>`
             `Uint<B, R>` implements `From<u128>`
           and $N others
 
@@ -29,7 +29,7 @@ error[E0277]: the trait bound `Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt
              `Uint<B, Box<[L; N]>>` implements `From<Box<[L; N]>>`
              `Uint<B, R>` implements `From<FixedBits<B, R>>`
              `Uint<B, R>` implements `From<bool>`
-             `Uint<B, R>` implements `From<numo::Saturating<Uint<B, R>>>`
-             `Uint<B, R>` implements `From<numo::Wrapping<Uint<B, R>>>`
+             `Uint<B, R>` implements `From<karat::Saturating<Uint<B, R>>>`
+             `Uint<B, R>` implements `From<karat::Wrapping<Uint<B, R>>>`
              `Uint<B, R>` implements `From<u128>`
            and $N others

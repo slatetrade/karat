@@ -23,20 +23,20 @@
 //! request of an integer, as toml does, and `serde_json::Value` in a build with
 //! `arbitrary_precision`; and above 128 bits a decimal string alone.
 //!
-//! It takes numo's integers alone: a native integer reads by its type already, through its own
+//! It takes karat's integers alone: a native integer reads by its type already, through its own
 //! `Deserialize`.
 //!
 //! ```
 //! # use serde_full as serde;
-//! use numo::{u7, u256};
+//! use karat::{u7, u256};
 //! use serde::{Deserialize, Serialize};
 //!
 //! #[derive(Serialize, Deserialize, Debug, PartialEq)]
 //! # #[serde(crate = "serde")]
 //! struct Limits {
-//!   #[serde(with = "numo::serde::typed::required")]
+//!   #[serde(with = "karat::serde::typed::required")]
 //!   level: u7,
-//!   #[serde(with = "numo::serde::typed::required")]
+//!   #[serde(with = "karat::serde::typed::required")]
 //!   total: u256,
 //! }
 //!
@@ -59,13 +59,13 @@ use super::TypedCore;
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 #[diagnostic::on_unimplemented(
-  message = "`numo::serde::typed` takes an integer of numo",
+  message = "`karat::serde::typed` takes an integer of karat",
   note = "the native integers read by type already, through their own `Deserialize`",
-  note = "an `Option` field takes `numo::serde::typed::optional`"
+  note = "an `Option` field takes `karat::serde::typed::optional`"
 )]
 pub trait Typed: TypedCore {}
 
-/// The leaf for a field of an integer, `#[serde(with = "numo::serde::typed::required")]`.
+/// The leaf for a field of an integer, `#[serde(with = "karat::serde::typed::required")]`.
 pub mod required {
   use serde_core::{Deserializer, Serializer};
 
@@ -97,7 +97,7 @@ pub mod required {
 }
 
 /// The leaf for an `Option` field of an integer,
-/// `#[serde(default, with = "numo::serde::typed::optional")]`, where `default` reads a missing
+/// `#[serde(default, with = "karat::serde::typed::optional")]`, where `default` reads a missing
 /// field as `None`.
 pub mod optional {
   use serde_core::{Deserializer, Serializer};

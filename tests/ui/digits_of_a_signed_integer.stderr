@@ -6,7 +6,7 @@ error[E0277]: the digits in a base are those of an unsigned integer
   |           |
   |           required by a bound introduced by this call
   |
-  = help: the trait `UnsignedDigits` is not implemented for `numo::Int<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, i8>`
+  = help: the trait `UnsignedDigits` is not implemented for `karat::Int<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, i8>`
   = note: an `Int` gives the digits of its magnitude through `unsigned_abs`, and those of its bits through `cast_unsigned`
   = help: the following other types implement trait `UnsignedDigits`:
             Uint<B, R>

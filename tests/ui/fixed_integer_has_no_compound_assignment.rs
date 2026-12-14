@@ -1,4 +1,4 @@
-use numo::{FixedInteger, IntegerAssign};
+use karat::{FixedInteger, IntegerAssign};
 
 // `FixedInteger` has the operators on values but not their compound assignments, which
 // `IntegerAssign` adds for a storage that holds the value in place.

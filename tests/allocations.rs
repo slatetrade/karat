@@ -41,7 +41,7 @@ use std::{
   thread::LocalKey,
 };
 
-use numo::{
+use karat::{
   ArrayInteger, B256, CheckedCastFrom, CheckedOps, ExtendedGcd, FixedBits, FixedByteSeq,
   FixedBytes, FixedInteger, FixedNonZero, FromLimbs, Int, IntegerBits, IntegerByteOrder,
   IntegerFloat, IntegerMath, IntegerOne, ModularOps, NonZeroInt, NonZeroLimits, NonZeroUint,
@@ -151,7 +151,7 @@ macro_rules! allocates {
 /// Heap working-space allocations per spilling call when `WORK_STACK` is zero and an allocator
 /// feature is enabled.
 const WORK: usize =
-  (numo::WORK_STACK == 0 && cfg!(any(feature = "std", feature = "alloc"))) as usize;
+  (karat::WORK_STACK == 0 && cfg!(any(feature = "std", feature = "alloc"))) as usize;
 
 /// The inline twin of `Boxed` and of each `Shared`.
 type Inline = Uint<U256, [u64; 4]>;
@@ -2497,7 +2497,7 @@ macro_rules! heap_decimal {
       num::NonZero,
     };
 
-    use numo::{
+    use karat::{
       Decimal, DecimalFloat, DecimalOne, FixedDecimal, RoundingMode, Scaled, SignedFixedDecimal,
       typenum::{U8, U10, U18, U58, U60, U320},
     };
@@ -2933,7 +2933,7 @@ shared_decimal!(arc_decimal, Arc);
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 shared_decimal!(triomphe_arc_decimal, TriompheArc);
 
-/// `WORK_STACK` matches `--cfg numo_work_stack` and the target default.
+/// `WORK_STACK` matches `--cfg karat_work_stack` and the target default.
 #[test]
 fn work_stack_matches_cfg() {
   let default = if cfg!(any(target_os = "none", target_os = "espidf")) {
@@ -2941,43 +2941,43 @@ fn work_stack_matches_cfg() {
   } else {
     usize::try_from(65_536u32).unwrap_or(usize::MAX)
   };
-  let expected = if cfg!(numo_work_stack = "0") {
+  let expected = if cfg!(karat_work_stack = "0") {
     0
-  } else if cfg!(numo_work_stack = "256") {
+  } else if cfg!(karat_work_stack = "256") {
     256
-  } else if cfg!(numo_work_stack = "512") {
+  } else if cfg!(karat_work_stack = "512") {
     512
-  } else if cfg!(numo_work_stack = "1k") {
+  } else if cfg!(karat_work_stack = "1k") {
     1024
-  } else if cfg!(numo_work_stack = "2k") {
+  } else if cfg!(karat_work_stack = "2k") {
     2048
-  } else if cfg!(numo_work_stack = "4k") {
+  } else if cfg!(karat_work_stack = "4k") {
     4096
-  } else if cfg!(numo_work_stack = "8k") {
+  } else if cfg!(karat_work_stack = "8k") {
     8192
-  } else if cfg!(numo_work_stack = "16k") {
+  } else if cfg!(karat_work_stack = "16k") {
     16_384
-  } else if cfg!(numo_work_stack = "32k") {
+  } else if cfg!(karat_work_stack = "32k") {
     32_768
-  } else if cfg!(numo_work_stack = "64k") {
+  } else if cfg!(karat_work_stack = "64k") {
     usize::try_from(65_536u32).unwrap_or(usize::MAX)
-  } else if cfg!(numo_work_stack = "128k") {
+  } else if cfg!(karat_work_stack = "128k") {
     usize::try_from(131_072u32).unwrap_or(usize::MAX)
-  } else if cfg!(numo_work_stack = "256k") {
+  } else if cfg!(karat_work_stack = "256k") {
     usize::try_from(262_144u32).unwrap_or(usize::MAX)
-  } else if cfg!(numo_work_stack = "max") {
+  } else if cfg!(karat_work_stack = "max") {
     usize::MAX
   } else {
     default
   };
-  assert_eq!(black_box(numo::WORK_STACK), expected);
+  assert_eq!(black_box(karat::WORK_STACK), expected);
 }
 
 /// Working-space allocation contract checks on `Box` storages (including storage-direct and
 /// cross-width calls) and inline twin comparisons under `small-stack`.
 #[cfg(any(feature = "std", feature = "alloc"))]
 mod working_space {
-  use numo::{
+  use karat::{
     OverflowingOps,
     typenum::{U2048, U4096, U65536},
   };
@@ -3021,7 +3021,7 @@ mod working_space {
 
   /// Products and powers on `Box`: short operands allocate no working space, while wide Karatsuba
   /// products, powers, `Product` folds, and storage-direct trait methods allocate one block under
-  /// `numo_work_stack = "0"`.
+  /// `karat_work_stack = "0"`.
   #[test]
   fn boxed_multiplication_working_space() {
     let (a256, b256) = (boxed256([1_000_000, 0, 0, 0]), boxed256([7, 0, 0, 0]));
@@ -3057,7 +3057,7 @@ mod working_space {
 
   /// Divisions, remainders, non-zero divisors, and `is_multiple_of` on `Box`: one-limb divisors,
   /// shorter dividends, and zero divisors allocate no working space, while multi-limb divisors
-  /// allocate one block under `numo_work_stack = "0"`.
+  /// allocate one block under `karat_work_stack = "0"`.
   #[test]
   fn boxed_division_working_space() {
     let div_a = boxed256([5, 0, 0, 1]);
@@ -3106,7 +3106,7 @@ mod working_space {
 
   /// `gcd`, `lcm`, `checked_lcm` and `extended_gcd` on `Box`: zero operands and operands of at
   /// most 128 bits allocate no working space, while operands above 128 bits allocate one block
-  /// under `numo_work_stack = "0"`, freed before returning `Some`, `None`, or the Bézout triple.
+  /// under `karat_work_stack = "0"`, freed before returning `Some`, `None`, or the Bézout triple.
   #[test]
   fn boxed_gcd_working_space() {
     let zero256 = black_box(<Boxed256 as FixedInteger>::zero());
@@ -3139,7 +3139,7 @@ mod working_space {
   /// `inv_ring`, `mul_redc`, `checked_mul_redc`, `square_redc` and `checked_square_redc` on `Box`:
   /// even inputs, wrong `inv`, zero operands and 256-bit CIOS allocate no working space, while odd
   /// multi-limb `inv_ring`, `square_redc` and 4096-bit `mul_redc` allocate one block under
-  /// `numo_work_stack = "0"`.
+  /// `karat_work_stack = "0"`.
   #[test]
   fn boxed_montgomery_working_space() {
     let zero256 = black_box(<Boxed256 as FixedInteger>::zero());
@@ -3178,7 +3178,7 @@ mod working_space {
   /// `ModularOps` on `Box`: zero-modulus checked forms allocate nothing; operands below the
   /// modulus in `add_mod`, `sub_mod` and `neg_mod`, and one-limb or shorter `reduce_mod`, allocate
   /// only the result; multi-limb reductions, `mul_mod`, `pow_mod` (`exp >= 3` bits) and `inv_mod`
-  /// above 128 bits allocate one working-space block under `numo_work_stack = "0"`, and 65536-bit
+  /// above 128 bits allocate one working-space block under `karat_work_stack = "0"`, and 65536-bit
   /// `pow_mod` allocates one working-space block even under the default stack limit.
   #[test]
   fn boxed_modular_working_space() {
@@ -3287,15 +3287,15 @@ mod working_space {
     let limit64k = usize::try_from(65_536u32).unwrap_or(usize::MAX);
     if !cfg!(miri)
       && !cfg!(debug_assertions)
-      && numo::WORK_STACK < usize::MAX
-      && numo::WORK_STACK <= limit64k
+      && karat::WORK_STACK < usize::MAX
+      && karat::WORK_STACK <= limit64k
     {
       let base65536 = boxed65536(0x1234_5678_9abc_def1, 0, 0x7fff_ffff_ffff_ffff);
       let exp65536 = boxed65536(0xd1b5_4a32_d192_ed03, 0x9e37_79b9_7f4a_7c15, 0);
       let odd65536 = boxed65536(0xd1b5_4a32_d192_ed03, 0, 0x9000_0000_0000_0001);
       let even_val65536 = boxed65536(10, 0, 0x4000_0000_0000_0000);
       let even_mod65536 = boxed65536(6, 0, 0x9000_0000_0000_0000);
-      let gcd64k_work = (numo::WORK_STACK < limit48k) as usize;
+      let gcd64k_work = (karat::WORK_STACK < limit48k) as usize;
       allocates!(1 + gcd64k_work, gcd64k_work; base65536.gcd(&odd65536));
       allocates!(4, 1; base65536.extended_gcd(&odd65536));
       assert!(allocates!(2, 1; base65536.inv_mod(&odd65536)).is_some());
@@ -3385,7 +3385,7 @@ mod working_space {
 
   /// `Wrapping` and `Saturating` pass `Token::with_heap(R::HEAP)` on every `*`, `/`, `%` and
   /// `Product`: `Box` storages spill working space above `WORK_STACK` even without `small-stack`
-  /// (including under `--cfg numo_work_stack = "0"` and at 65536 bits), while inline storages spill
+  /// (including under `--cfg karat_work_stack = "0"` and at 65536 bits), while inline storages spill
   /// only under `small-stack`.
   #[test]
   fn wrapper_working_space() {
@@ -3396,8 +3396,8 @@ mod working_space {
     //   (2048 bytes), spilling whenever `WORK_STACK < 2048`.
     // - `pow(2)` on a 32-limb base needs 448 limbs (3584 bytes > `LOCAL_WORK`) and 7 arrays (3584
     //   bytes), spilling whenever `WORK_STACK < 3584`.
-    let low_mul4096_work = (numo::WORK_STACK < 2048) as usize;
-    let pow4096_work = (numo::WORK_STACK < 3584) as usize;
+    let low_mul4096_work = (karat::WORK_STACK < 2048) as usize;
+    let pow4096_work = (karat::WORK_STACK < 3584) as usize;
     let a32 = Wrapping(boxed4096(32, 3));
     let b32 = Wrapping(boxed4096(32, 5));
     allocates!(1 + WORK, WORK; &a32 * &b32);
@@ -3512,10 +3512,10 @@ mod working_space {
     let limit64k = usize::try_from(65_536u32).unwrap_or(usize::MAX);
     if !cfg!(miri)
       && !cfg!(debug_assertions)
-      && numo::WORK_STACK < usize::MAX
-      && numo::WORK_STACK <= limit64k
+      && karat::WORK_STACK < usize::MAX
+      && karat::WORK_STACK <= limit64k
     {
-      let work32k = (numo::WORK_STACK < limit32k) as usize;
+      let work32k = (karat::WORK_STACK < limit32k) as usize;
       let w64_a = Wrapping(make65536(3, 7, 1));
       let w64_b = Wrapping(make65536(5, 11, 0));
       allocates!(1 + work32k, work32k; &w64_a * &w64_b);
@@ -3560,7 +3560,7 @@ mod fixed_bytes {
 
   #[cfg(any(feature = "std", feature = "alloc"))]
   mod boxed {
-    use numo::typenum::U160;
+    use karat::typenum::U160;
 
     use super::*;
 
@@ -3899,7 +3899,7 @@ mod fixed_hash {
   #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
   use std::sync::Arc;
 
-  use numo::{
+  use karat::{
     FixedHash,
     typenum::{U130, U256},
   };
@@ -3922,7 +3922,7 @@ mod fixed_hash {
 
   #[cfg(any(feature = "std", feature = "alloc"))]
   mod boxed {
-    use numo::{
+    use karat::{
       FixedByteSeq, FixedBytes, H256,
       typenum::{U0, U128, U160},
       web3::BoxedBloom,
@@ -4093,23 +4093,27 @@ mod fixed_hash {
     #[cfg(feature = "serde")]
     #[test]
     fn serde_allocations() {
-      use numo::{
+      use karat::{
         B2048,
         serde::{fixed_hex, hex_no_prefix, raw_bytes},
       };
 
       #[derive(Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
       #[serde(crate = "serde_full", bound = "")]
-      struct RawWrap<T: raw_bytes::RawBytes>(#[serde(with = "numo::serde::raw_bytes::required")] T);
+      struct RawWrap<T: raw_bytes::RawBytes>(
+        #[serde(with = "karat::serde::raw_bytes::required")] T,
+      );
 
       #[derive(Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
       #[serde(crate = "serde_full", bound = "")]
-      struct HexWrap<T: fixed_hex::FixedHex>(#[serde(with = "numo::serde::fixed_hex::required")] T);
+      struct HexWrap<T: fixed_hex::FixedHex>(
+        #[serde(with = "karat::serde::fixed_hex::required")] T,
+      );
 
       #[derive(Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
       #[serde(crate = "serde_full", bound = "")]
       struct BareWrap<T: hex_no_prefix::HexNoPrefix>(
-        #[serde(with = "numo::serde::hex_no_prefix::required")] T,
+        #[serde(with = "karat::serde::hex_no_prefix::required")] T,
       );
 
       let (a, _) = pair();
