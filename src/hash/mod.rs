@@ -23,6 +23,10 @@ use core::{
 use typenum::{Diff, Sum};
 
 pub use abbr::Abbr;
+#[cfg(feature = "bs58")]
+pub use base58::{Base58Display, ParseBase58Error};
+#[cfg(feature = "eip55")]
+pub use eip55::{Eip55Address, ParseEip55Error};
 
 use crate::{
   BitWidth, ByteWidth, ByteWidthOf, BytesRepr, BytesReprMut, ConstFixedByteSeq, FillsBytes,
@@ -34,6 +38,10 @@ use crate::{
 };
 
 mod abbr;
+#[cfg(feature = "bs58")]
+mod base58;
+#[cfg(feature = "eip55")]
+mod eip55;
 #[cfg(any(
   feature = "std",
   feature = "alloc",

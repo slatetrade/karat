@@ -634,8 +634,10 @@
 //! [`FixedHash`] are written and read as fixed-width `0x` lowercase hexadecimal strings (`0x`
 //! followed by `2 * BYTES` digits) in every format, human-readable or binary, and are also
 //! accepted by `karat::serde::{fixed_hex, raw_bytes, hex_no_prefix}` (with `karat::serde::{be_bytes,
-//! le_bytes}` also accepting [`FixedBits`]). The forms, the formats and the limits are in
-//! [`serde`](Uint#serde).
+//! le_bytes}` also accepting [`FixedBits`], `karat::serde::{eip55, eip55_strict}` accepting
+//! `FixedHash<U160, R>` under the `eip55` feature, and `karat::serde::base58` accepting
+//! [`FixedBytes`] and [`FixedHash`] under the `bs58` feature). The forms, the formats and the
+//! limits are in [`serde`](Uint#serde).
 //!
 //! No error that karat builds names the rejected input. When it reads a decimal or a `Scaled`, every
 //! input but a string, such as a number, gets the fixed message
@@ -746,6 +748,19 @@
 //!
 //! The three frameworks use `std`, so these features need a target that has it, and none of them
 //! turns on the `std` or the `alloc` feature of this crate.
+//!
+//! # Optional Web3 codecs (`eip55` and `bs58`)
+//!
+//! The `eip55` and `bs58` features are pure `no_std` and turn on neither `std` nor `alloc`:
+//!
+//! - `eip55` enables Keccak-256 EIP-55 mixed-case address encoding (`to_eip55` returning a
+//!   stack-allocated `Eip55Address`, plus `to_eip55_string` under `std` or `alloc`) and strict or
+//!   lenient parsing (`from_eip55_str`, `from_eip55_str_lenient`, `ParseEip55Error`) on
+//!   `FixedHash<U160, R>`, plus `karat::serde::{eip55, eip55_strict}` when `serde` is also enabled.
+//! - `bs58` enables Base58 formatting (`fmt_base58` returning `Base58Display`, plus
+//!   `to_base58_string` under `std` or `alloc`) and exact-width big-endian parsing
+//!   (`from_base58_str`, `ParseBase58Error`) on [`FixedBytes`] and [`FixedHash`], plus
+//!   `karat::serde::base58` when `serde` is also enabled.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(docsrs, allow(unused_attributes))]
@@ -777,6 +792,12 @@ pub use decimal::{
   ParseErrorKind, QuantizeError, Scaled, SignedFixedDecimal, UnsignedFixedDecimal, WidenTo,
 };
 pub use hash::{Abbr, FixedHash, HashBytes, HashBytesArray};
+#[cfg(feature = "bs58")]
+#[cfg_attr(docsrs, doc(cfg(feature = "bs58")))]
+pub use hash::{Base58Display, ParseBase58Error};
+#[cfg(feature = "eip55")]
+#[cfg_attr(docsrs, doc(cfg(feature = "eip55")))]
+pub use hash::{Eip55Address, ParseEip55Error};
 pub use integer::{
   ArrayInteger, BoundedCastFrom, ByteArray, CheckedCastFrom, CheckedOps, ConstFixedInteger,
   ConstIntegerOne, ConstNonZeroLimits, ExtendedGcd, FieldOf, FixedBits, FixedInteger, FixedNonZero,

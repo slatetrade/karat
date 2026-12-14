@@ -61,7 +61,7 @@ mod sealed {
 
     /// Borrows the canonical big-endian wire bytes directly when the storage holds them
     /// contiguously in wire order (`[u8; N]` and its heap wrappers).
-    #[cfg(feature = "serde")]
+    #[cfg(any(feature = "serde", feature = "eip55", feature = "bs58"))]
     fn as_be_slice(&self, bits: u32, token: Token) -> Option<&[u8]>;
 
     /// Writes `out.len()` (`== ceil(bits / 8)`) canonical big-endian wire bytes into `out`.
@@ -509,7 +509,7 @@ macro_rules! native_bytes_repr {
           repeat_byte(byte, byte_count(bits))
         }
 
-        #[cfg(feature = "serde")]
+        #[cfg(any(feature = "serde", feature = "eip55", feature = "bs58"))]
         #[inline(always)]
         fn as_be_slice(&self, _: u32, _: Token) -> Option<&[u8]> {
           None
@@ -1494,14 +1494,14 @@ macro_rules! array_bytes_repr {
     }
   };
   (@as_be_slice direct_u8) => {
-    #[cfg(feature = "serde")]
+    #[cfg(any(feature = "serde", feature = "eip55", feature = "bs58"))]
     #[inline(always)]
     fn as_be_slice(&self, bits: u32, _: Token) -> Option<&[u8]> {
       Some(&self[N - byte_count(bits)..])
     }
   };
   (@as_be_slice word_be) => {
-    #[cfg(feature = "serde")]
+    #[cfg(any(feature = "serde", feature = "eip55", feature = "bs58"))]
     #[inline(always)]
     fn as_be_slice(&self, _: u32, _: Token) -> Option<&[u8]> {
       None

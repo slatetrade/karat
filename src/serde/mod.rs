@@ -114,6 +114,15 @@
 //! - [`hex_no_prefix`]: `2 * BYTES` lowercase hexadecimal digits without a `0x` prefix, reading
 //!   either bare hex digits or `0x`/`0X`-prefixed hex digits. Its trait
 //!   [`HexNoPrefix`](hex_no_prefix::HexNoPrefix) takes `FixedBytes`, `FixedHash`, and `FixedBits`.
+//! - `eip55` (requires the `eip55` feature): EIP-55 mixed-case checksummed `"0x..."` Ethereum
+//!   addresses, accepting all-lowercase, all-uppercase, or valid mixed-case on read while
+//!   rejecting bad mixed-case checksums. Its trait `eip55::Eip55` takes `FixedHash<U160, R>`.
+//! - `eip55_strict` (requires the `eip55` feature): EIP-55 mixed-case checksummed `"0x..."`
+//!   Ethereum addresses requiring exact EIP-55 capitalization on read. Its trait
+//!   `eip55_strict::Eip55Strict` takes `FixedHash<U160, R>`.
+//! - `base58` (requires the `bs58` feature): Base58 text (Bitcoin/Solana alphabet, preserving
+//!   leading `0x00` bytes as `'1'`s) via a stack buffer up to 65 bytes and `collect_str` above.
+//!   Its trait `base58::Base58` takes `FixedBytes` and `FixedHash`.
 //! - [`typed`]: the form of the defaults, read alone and by its type in every format: up to 128
 //!   bits the native integer of the class of the width, and above a decimal string. Its trait
 //!   [`Typed`](typed::Typed) takes `Uint`, `Int`, `NonZeroUint` and `NonZeroInt`.
@@ -189,13 +198,26 @@ use crate::{
   width::{Array, ArrayLength, ArraySize},
 };
 
+#[cfg(feature = "bs58")]
+pub(crate) use sealed::Base58Core;
 pub(crate) use sealed::{
   BeBytesCore, DecimalStringCore, FixedHexCore, HexNoPrefixCore, LeBytesCore, QuantityCore,
   RawBytesCore, RuintFormCore, TypedCore,
 };
+#[cfg(feature = "eip55")]
+pub(crate) use sealed::{Eip55Core, Eip55StrictCore};
 
+#[cfg(feature = "bs58")]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "serde", feature = "bs58"))))]
+pub mod base58;
 pub mod be_bytes;
 pub mod decimal;
+#[cfg(feature = "eip55")]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "serde", feature = "eip55"))))]
+pub mod eip55;
+#[cfg(feature = "eip55")]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "serde", feature = "eip55"))))]
+pub mod eip55_strict;
 pub mod fixed_hex;
 pub mod hex_no_prefix;
 pub mod le_bytes;
@@ -263,6 +285,17 @@ mod sealed {
     LeBytesCore: le_bytes::LeBytes;
     RawBytesCore: raw_bytes::RawBytes;
     RuintFormCore: ruint::RuintForm;
+  }
+
+  #[cfg(feature = "bs58")]
+  cores! {
+    Base58Core: base58::Base58;
+  }
+
+  #[cfg(feature = "eip55")]
+  cores! {
+    Eip55Core: eip55::Eip55;
+    Eip55StrictCore: eip55_strict::Eip55Strict;
   }
 }
 
@@ -455,6 +488,166 @@ macro_rules! reject_inputs {
 }
 
 pub(crate) use reject_inputs;
+
+/// Reads a string value of type `T` parsed by `parse`, rejecting non-string inputs with the fixed
+/// message of `expected`.
+#[cfg(any(feature = "eip55", feature = "bs58"))]
+struct ParsedStrVisitor<'a, T, Err> {
+  expected: Expected<'a>,
+  parse: fn(&str) -> Result<T, Err>,
+}
+
+#[cfg(any(feature = "eip55", feature = "bs58"))]
+impl<'de, T, Err> Visitor<'de> for ParsedStrVisitor<'_, T, Err> {
+  type Value = Result<T, Err>;
+
+  fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    self.expected.describe(f)
+  }
+
+  fn visit_str<E: de::Error>(self, text: &str) -> Result<Self::Value, E> {
+    Ok((self.parse)(text))
+  }
+
+  // `visit_borrowed_str` and (when `serde_core` has `alloc`) `visit_string` forward to
+  // `visit_str`. Every other kind of input is rejected with the fixed message.
+  reject_inputs! {
+    visit_bool(bool),
+    visit_i64(i64),
+    visit_i128(i128),
+    visit_u64(u64),
+    visit_u128(u128),
+    visit_f64(f64),
+    visit_char(char),
+    visit_bytes(&[u8]),
+    visit_borrowed_bytes(&'de [u8]),
+  }
+
+  fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+    Err(self.expected.reject())
+  }
+
+  fn visit_some<D: Deserializer<'de>>(self, _: D) -> Result<Self::Value, D::Error> {
+    Err(self.expected.reject())
+  }
+
+  fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+    Err(self.expected.reject())
+  }
+
+  fn visit_newtype_struct<D: Deserializer<'de>>(self, _: D) -> Result<Self::Value, D::Error> {
+    Err(self.expected.reject())
+  }
+
+  fn visit_seq<A: SeqAccess<'de>>(self, _: A) -> Result<Self::Value, A::Error> {
+    Err(self.expected.reject())
+  }
+
+  fn visit_map<A: MapAccess<'de>>(self, _: A) -> Result<Self::Value, A::Error> {
+    Err(self.expected.reject())
+  }
+
+  fn visit_enum<A: EnumAccess<'de>>(self, _: A) -> Result<Self::Value, A::Error> {
+    Err(self.expected.reject())
+  }
+}
+
+/// Reads an `Option<T>` encoded as a string: `None` from none or unit, and `Some` via
+/// [`ParsedStrVisitor`].
+#[cfg(any(feature = "eip55", feature = "bs58"))]
+struct ParsedStrOption<'a, T, Err> {
+  expected: Expected<'a>,
+  parse: fn(&str) -> Result<T, Err>,
+}
+
+#[cfg(any(feature = "eip55", feature = "bs58"))]
+impl<'de, T, Err> Visitor<'de> for ParsedStrOption<'_, T, Err> {
+  type Value = Result<Option<T>, Err>;
+
+  fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    self.expected.describe(f)
+  }
+
+  fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+    Ok(Ok(None))
+  }
+
+  fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+    Ok(Ok(None))
+  }
+
+  fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+    Ok(
+      deserializer
+        .deserialize_str(ParsedStrVisitor {
+          expected: self.expected,
+          parse: self.parse,
+        })?
+        .map(Some),
+    )
+  }
+
+  reject_inputs! {
+    visit_bool(bool),
+    visit_i64(i64),
+    visit_i128(i128),
+    visit_u64(u64),
+    visit_u128(u128),
+    visit_f64(f64),
+    visit_char(char),
+    visit_str(&str),
+    visit_bytes(&[u8]),
+    visit_borrowed_bytes(&'de [u8]),
+  }
+
+  fn visit_newtype_struct<D: Deserializer<'de>>(self, _: D) -> Result<Self::Value, D::Error> {
+    Err(self.expected.reject())
+  }
+
+  fn visit_seq<A: SeqAccess<'de>>(self, _: A) -> Result<Self::Value, A::Error> {
+    Err(self.expected.reject())
+  }
+
+  fn visit_map<A: MapAccess<'de>>(self, _: A) -> Result<Self::Value, A::Error> {
+    Err(self.expected.reject())
+  }
+
+  fn visit_enum<A: EnumAccess<'de>>(self, _: A) -> Result<Self::Value, A::Error> {
+    Err(self.expected.reject())
+  }
+}
+
+/// Reads a string-encoded value of type `T` parsed by `parse` through [`read`].
+#[cfg(any(feature = "eip55", feature = "bs58"))]
+pub(crate) fn read_str<'de, T, Err, D>(
+  deserializer: D,
+  description: &'static str,
+  parse: fn(&str) -> Result<T, Err>,
+) -> Result<T, D::Error>
+where
+  Err: fmt::Display,
+  D: Deserializer<'de>,
+{
+  read(deserializer, description, |deserializer, expected| {
+    deserializer.deserialize_str(ParsedStrVisitor { expected, parse })
+  })
+}
+
+/// Reads an `Option<T>` string-encoded value parsed by `parse` through [`read`].
+#[cfg(any(feature = "eip55", feature = "bs58"))]
+pub(crate) fn read_str_option<'de, T, Err, D>(
+  deserializer: D,
+  description: &'static str,
+  parse: fn(&str) -> Result<T, Err>,
+) -> Result<Option<T>, D::Error>
+where
+  Err: fmt::Display,
+  D: Deserializer<'de>,
+{
+  read(deserializer, description, |deserializer, expected| {
+    deserializer.deserialize_option(ParsedStrOption { expected, parse })
+  })
+}
 
 impl<'de, T> Visitor<'de> for TextVisitor<'_, T>
 where

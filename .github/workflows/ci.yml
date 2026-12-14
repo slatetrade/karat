@@ -63,7 +63,9 @@ jobs:
     - name: Install cargo-hack
       run: cargo install cargo-hack
     - name: Apply clippy lints
-      run: cargo hack clippy --each-feature
+      run: |
+        cargo hack clippy --each-feature
+        cargo clippy --lib --test web3_codecs --features serde,eip55,bs58
 
   # Run tests on some extra platforms
   cross:
@@ -123,6 +125,9 @@ jobs:
               cargo build --target ${{ matrix.target }} --no-default-features --features triomphe
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,triomphe
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,serde,triomphe
+              cargo build --target ${{ matrix.target }} --no-default-features --features eip55,bs58
+              cargo build --target ${{ matrix.target }} --no-default-features --features serde,eip55,bs58
+              cargo build --target ${{ matrix.target }} --no-default-features --features alloc,serde,eip55,bs58
               ;;
             *)
               cargo build --target ${{ matrix.target }}
@@ -180,14 +185,21 @@ jobs:
             exit 1
           fi
         done
-        for feature in small-stack serde arbitrary proptest quickcheck triomphe; do
+        for feature in small-stack serde arbitrary proptest quickcheck triomphe eip55 bs58; do
           lines=$(packages "$feature")
           if listing 'std|alloc' <<<"${lines%%$'\n'*}"; then
             echo "::error::the feature $feature turns on a tier of this crate"
             exit 1
           fi
         done
-        for features in '' small-stack alloc alloc,small-stack serde alloc,serde triomphe alloc,serde,triomphe; do
+        for feature in eip55 bs58; do
+          lines=$(packages "$feature")
+          if listing 'std|alloc' <<<"$lines"; then
+            echo "::error::the feature $feature turns on std or alloc in a dependency"
+            exit 1
+          fi
+        done
+        for features in '' small-stack alloc alloc,small-stack serde alloc,serde triomphe alloc,serde,triomphe eip55 bs58 eip55,bs58 serde,eip55,bs58 alloc,eip55 alloc,bs58 alloc,serde,eip55,bs58; do
           lines=$(packages "$features")
           if listing std <<<"$lines"; then
             echo "::error::a build with the features '$features' has a std feature on"
@@ -199,9 +211,29 @@ jobs:
           echo "::error::--features std,triomphe does not turn on std of triomphe"
           exit 1
         fi
+        lines=$(packages std,eip55)
+        if ! grep -E '^sha3 v' <<<"$lines" | listing std; then
+          echo "::error::--features std,eip55 does not turn on std of sha3"
+          exit 1
+        fi
+        lines=$(packages std,bs58)
+        if ! grep -E '^bs58 v' <<<"$lines" | listing std; then
+          echo "::error::--features std,bs58 does not turn on std of bs58"
+          exit 1
+        fi
+        lines=$(packages alloc,bs58)
+        if ! grep -E '^bs58 v' <<<"$lines" | listing alloc; then
+          echo "::error::--features alloc,bs58 does not turn on alloc of bs58"
+          exit 1
+        fi
         lines=$(packages std)
-        if grep -E '^triomphe v' <<<"$lines"; then
-          echo "::error::--features std turns on triomphe"
+        if grep -E '^(triomphe|sha3|bs58) v' <<<"$lines"; then
+          echo "::error::--features std pulls an optional dependency"
+          exit 1
+        fi
+        lines=$(packages alloc)
+        if grep -E '^(triomphe|sha3|bs58) v' <<<"$lines"; then
+          echo "::error::--features alloc pulls an optional dependency"
           exit 1
         fi
         lines=$(
@@ -263,6 +295,13 @@ jobs:
       run: |
         (while sleep 30; do free -m | awk '/^Mem:/ { used = $3 } /^Swap:/ { print "memory in use: " used " MiB, swap in use: " $3 " MiB" }'; done) &
         cargo hack test --each-feature
+    - name: Run Web3 codec and serde integration tests
+      run: |
+        cargo test --test web3_codecs --features serde,eip55,bs58
+        cargo test --test web3_codecs --no-default-features --features serde,eip55,bs58
+        cargo test --test web3_codecs --no-default-features --features alloc,serde,eip55,bs58
+        cargo test --test allocations --features serde,eip55,bs58,triomphe -- fixed_bytes fixed_hash
+        cargo test --doc --features serde,eip55,bs58 -- serde::eip55 serde::base58
     - name: Run the arithmetic tests without overflow checks and the Full tier of the integer serde and triomphe tests
       run: cargo test --release --lib --features serde,triomphe integer::arithmetic
     # A process of its own, with the features of the step before, so that nothing is built again:

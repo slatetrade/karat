@@ -928,3 +928,22 @@ FEATURES
     FixedHashValueTree}`), and `quickcheck`, drawing structured boundary values with probability
     1/8 and uniform canonical bytes with probability 7/8, shrinking trailing non-zero bytes and
     bits toward zero.
+- Optional `no_std` Web3 codecs (`eip55` and `bs58`) and their deterministic `karat::serde` helper
+  modules:
+  - `eip55` (`sha3` with `default-features = false`, `std` weakly forwarding `sha3?/std`):
+    stack-allocated `Eip55Address` (`[u8; 42]`, `Copy`, `Eq`, `Ord`, `Hash` matching `str`,
+    `Deref<Target = str>`, `Borrow<str>`, `AsRef<str>`, `AsRef<[u8]>`, `Display`, `Debug`),
+    `ParseEip55Error` (`Prefix`, `Length`, `InvalidDigit`, `Checksum`), and `to_eip55`,
+    `to_eip55_string` (`std`/`alloc`), `from_eip55_str`, and `from_eip55_str_lenient` on
+    `FixedHash<U160, R>` across all inline and heap storages with zero heap allocation on error.
+  - `bs58` (`bs58` with `default-features = false`, `alloc` and `std` weakly forwarding
+    `bs58?/alloc` and `bs58?/std`): `Base58Display`, `ParseBase58Error` (`InvalidCharacter`,
+    `Length`, `Overflow`), and `fmt_base58`, `to_base58_string` (`std`/`alloc`), and
+    `from_base58_str` on both `FixedBytes<B, R>` and `FixedHash<B, R>` with a stack fast path up
+    to 65 bytes (`520` bits) and tiered `#[inline(never)]` buffers above, preserving leading `'1'`
+    zero bytes and performing zero heap allocation on error.
+  - Re-exported `Eip55Address`, `ParseEip55Error`, `Base58Display`, and `ParseBase58Error` at the
+    crate root and in `karat::web3`.
+  - Added `karat::serde::eip55::{required, optional}`, `karat::serde::eip55_strict::{required,
+    optional}`, and `karat::serde::base58::{required, optional}` without `is_human_readable()`
+    branching or heap allocation on normal widths.
