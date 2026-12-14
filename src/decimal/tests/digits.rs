@@ -878,7 +878,7 @@ fn engineering_notation_with_precision_and_flags() {
 }
 
 /// The example of the parts and the digits of a value in the docs of `Decimal`, which no local
-/// build compiles: the same statements, with `crate::` for `numo::`.
+/// build compiles: the same statements, with `crate::` for `karat::`.
 #[test]
 fn the_example_of_the_parts_and_the_digits_in_the_docs() -> Result<(), Box<dyn core::error::Error>>
 {
@@ -909,7 +909,7 @@ fn the_example_of_the_parts_and_the_digits_in_the_docs() -> Result<(), Box<dyn c
 }
 
 /// The example of scientific and engineering notation in the docs of `Decimal`, which no local
-/// build compiles: the same statements, with `crate::` for `numo::`.
+/// build compiles: the same statements, with `crate::` for `karat::`.
 #[test]
 fn the_example_of_the_exponent_formats_in_the_docs() -> Result<(), crate::ParseError> {
   type Price = Decimal<U10, U8>;

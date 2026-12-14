@@ -2,7 +2,7 @@
 
 set -ex
 
-# The builds of numo's tests fill a standard runner when they keep incremental caches, full debug
+# The builds of karat's tests fill a standard runner when they keep incremental caches, full debug
 # info, or parallel test-binary rustc jobs at once, so build without the caches, serialize rustc
 # jobs, and keep only the file and line tables that reports need.
 export CARGO_INCREMENTAL=0

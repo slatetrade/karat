@@ -1365,13 +1365,13 @@ mod sealed {
 /// them:
 ///
 /// ```
-/// use numo::{FitsBits, Uint};
+/// use karat::{FitsBits, Uint};
 ///
 /// fn largest<B: FitsBits<[u64; 2]>>() -> Uint<B, [u64; 2]> {
 ///   Uint::<B, [u64; 2]>::MAX
 /// }
 ///
-/// assert_eq!(largest::<numo::typenum::U100>().to_string(), "1267650600228229401496703205375");
+/// assert_eq!(largest::<karat::typenum::U100>().to_string(), "1267650600228229401496703205375");
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
@@ -4203,7 +4203,7 @@ limb_arrays!(
 /// implemented outside this crate.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   BitWidth, Int, Uint,
 ///   typenum::{Sum, U0, U1, U7, U24, U200, U1024},
 /// };

@@ -1,4 +1,4 @@
-use numo::{FixedInteger, n, u256};
+use karat::{FixedInteger, n, u256};
 
 // A literal takes its type from its context, and these contexts give it none: no expected type,
 // either side of `+` (two forms take a value on the left, `Add<Self>` and `Add<&Self>`), a

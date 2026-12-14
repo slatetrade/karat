@@ -1,4 +1,4 @@
-use numo::{FixedDecimal, Scaled};
+use karat::{FixedDecimal, Scaled};
 
 // A `Scaled` over a type of another crate is not a decimal: the type is not one, and nothing gives
 // the `Scaled` the `FromStr` that a decimal needs.

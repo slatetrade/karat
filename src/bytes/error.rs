@@ -13,7 +13,7 @@ use core::fmt;
 /// variants, so a text that breaks more than one rule reports the first.
 ///
 /// ```
-/// use numo::{
+/// use karat::{
 ///   FixedBytes, ParseBytesError,
 ///   typenum::{U12, U32},
 /// };
@@ -55,7 +55,7 @@ impl core::error::Error for ParseBytesError {}
 /// copying into a destination slice of the wrong length.
 ///
 /// ```
-/// use numo::{B32, FixedBytes, TryFromSliceError, typenum::U12};
+/// use karat::{B32, FixedBytes, TryFromSliceError, typenum::U12};
 ///
 /// assert_eq!(B32::try_from_slice(&[1, 2]), Err(TryFromSliceError::Length));
 /// assert_eq!(FixedBytes::<U12>::try_from_slice(&[0x10, 0x00]), Err(TryFromSliceError::Overflow));

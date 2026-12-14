@@ -6,9 +6,9 @@ error[E0277]: `widen` cannot reduce the number of integral digits
    |                                          |
    |                                          required by a bound introduced by this call
    |
-   = help: the trait `numo::layout::sealed::IntegralNotReduced` is not implemented for `B0`
+   = help: the trait `karat::layout::sealed::IntegralNotReduced` is not implemented for `B0`
    = note: use `try_convert` for a conversion that can fail
-help: the trait `numo::layout::sealed::IntegralNotReduced` is implemented for `B1`
+help: the trait `karat::layout::sealed::IntegralNotReduced` is implemented for `B1`
   --> src/layout/mod.rs
    |
    |   impl IntegralNotReduced for typenum::B1 {}
@@ -29,9 +29,9 @@ error[E0277]: `widen` cannot reduce the number of fraction digits
    |                                           |
    |                                           required by a bound introduced by this call
    |
-   = help: the trait `numo::layout::sealed::FractionNotReduced` is not implemented for `B0`
+   = help: the trait `karat::layout::sealed::FractionNotReduced` is not implemented for `B0`
    = note: use `try_convert` for a conversion that can fail
-help: the trait `numo::layout::sealed::FractionNotReduced` is implemented for `B1`
+help: the trait `karat::layout::sealed::FractionNotReduced` is implemented for `B1`
   --> src/layout/mod.rs
    |
    |   impl FractionNotReduced for typenum::B1 {}

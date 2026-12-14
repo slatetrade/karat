@@ -1,10 +1,10 @@
-error[E0277]: the trait bound `UTerm: numo::typenum::NonZero` is not satisfied
+error[E0277]: the trait bound `UTerm: karat::typenum::NonZero` is not satisfied
   --> tests/ui/const_decimal_one_without_integral.rs:12:20
    |
 12 |   let _one = one::<Decimal<U0, U2>>();
-   |                    ^^^^^^^^^^^^^^^ the trait `numo::typenum::NonZero` is not implemented for `UTerm`
+   |                    ^^^^^^^^^^^^^^^ the trait `karat::typenum::NonZero` is not implemented for `UTerm`
    |
-help: the following other types implement trait `numo::typenum::NonZero`
+help: the following other types implement trait `karat::typenum::NonZero`
   --> $CARGO/typenum-$VERSION/src/uint.rs
    |
    | impl<U: Unsigned, B: Bit> NonZero for UInt<U, B> {}

@@ -1,4 +1,4 @@
-use numo::{NonZeroUint, Uint, n, typenum::U256};
+use karat::{NonZeroUint, Uint, n, typenum::U256};
 
 type Boxed = Uint<U256, Box<[u64; 4]>>;
 type BoxedNonZero = NonZeroUint<U256, Box<[u64; 4]>>;

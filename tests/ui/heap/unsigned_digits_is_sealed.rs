@@ -1,6 +1,6 @@
 use core::iter::FusedIterator;
 
-use numo::UnsignedDigits;
+use karat::UnsignedDigits;
 
 // The seal of `UnsignedDigits` holds even for a type with every item.
 struct Local;
