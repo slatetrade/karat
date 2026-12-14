@@ -28,8 +28,12 @@
 //! [`Wrapping<T>`](crate::Wrapping) and [`Saturating<T>`](crate::Saturating) serialize and
 //! deserialize transparently as `T`, while the helper modules below take the integer itself; and
 //! [`FixedBits`](crate::FixedBits) is written and read as its fixed-width `0x` hexadecimal text in
-//! every format (human-readable and binary alike), with [`fixed_hex`], [`be_bytes`] and
-//! [`le_bytes`] also accepting it.
+//! every format (human-readable and binary alike), with [`fixed_hex`], [`be_bytes`], [`le_bytes`],
+//! [`raw_bytes`], and [`hex_no_prefix`] also accepting it; and [`FixedBytes`](crate::FixedBytes)
+//! and [`FixedHash`](crate::FixedHash) likewise serialize and deserialize deterministically as
+//! fixed-width `0x` lowercase hexadecimal strings in every format (via an inline stack buffer up
+//! to 520 bits and `collect_str` above), with [`fixed_hex`], [`raw_bytes`], and [`hex_no_prefix`]
+//! also accepting them.
 //! The table of the classes and the details are in [`serde`](crate::Uint#serde).
 //!
 //! The text of [`FixedBits`](crate::FixedBits), of an integer above 128 bits, and of a `Scaled`
@@ -99,9 +103,17 @@
 //!   `u128`, and their `NonZero`.
 //! - [`fixed_hex`]: `0x` and two lowercase hexadecimal digits for each byte of the width, the
 //!   pattern of the `Bits` bits of a negative `Int` and the default form of
-//!   [`FixedBits`](crate::FixedBits). Its trait [`FixedHex`](fixed_hex::FixedHex) takes `Uint`,
-//!   `Int`, `NonZeroUint`, `NonZeroInt` and `FixedBits`, the native integers from `u8` to `u128`
-//!   and from `i8` to `i128`, and their `NonZero`.
+//!   [`FixedBits`](crate::FixedBits), [`FixedBytes`](crate::FixedBytes), and
+//!   [`FixedHash`](crate::FixedHash). Its trait [`FixedHex`](fixed_hex::FixedHex) takes `Uint`,
+//!   `Int`, `NonZeroUint`, `NonZeroInt`, `FixedBits`, `FixedBytes`, `FixedHash`, the native
+//!   integers from `u8` to `u128` and from `i8` to `i128`, and their `NonZero`.
+//! - [`raw_bytes`]: canonical big-endian wire bytes via `serialize_bytes` / `deserialize_bytes`
+//!   (accepting byte slices/buffers and byte sequences such as JSON `[u8, ...]` arrays) at every
+//!   width and in every storage. Its trait [`RawBytes`](raw_bytes::RawBytes) takes `FixedBytes`,
+//!   `FixedHash`, and `FixedBits`.
+//! - [`hex_no_prefix`]: `2 * BYTES` lowercase hexadecimal digits without a `0x` prefix, reading
+//!   either bare hex digits or `0x`/`0X`-prefixed hex digits. Its trait
+//!   [`HexNoPrefix`](hex_no_prefix::HexNoPrefix) takes `FixedBytes`, `FixedHash`, and `FixedBits`.
 //! - [`typed`]: the form of the defaults, read alone and by its type in every format: up to 128
 //!   bits the native integer of the class of the width, and above a decimal string. Its trait
 //!   [`Typed`](typed::Typed) takes `Uint`, `Int`, `NonZeroUint` and `NonZeroInt`.
@@ -178,14 +190,17 @@ use crate::{
 };
 
 pub(crate) use sealed::{
-  BeBytesCore, DecimalStringCore, FixedHexCore, LeBytesCore, QuantityCore, RuintFormCore, TypedCore,
+  BeBytesCore, DecimalStringCore, FixedHexCore, HexNoPrefixCore, LeBytesCore, QuantityCore,
+  RawBytesCore, RuintFormCore, TypedCore,
 };
 
 pub mod be_bytes;
 pub mod decimal;
 pub mod fixed_hex;
+pub mod hex_no_prefix;
 pub mod le_bytes;
 pub mod quantity;
+pub mod raw_bytes;
 pub mod ruint;
 #[cfg(test)]
 mod tests;
@@ -242,9 +257,11 @@ mod sealed {
     DecimalStringCore: decimal::DecimalString;
     QuantityCore: quantity::Quantity;
     FixedHexCore: fixed_hex::FixedHex;
+    HexNoPrefixCore: hex_no_prefix::HexNoPrefix;
     TypedCore: typed::Typed;
     BeBytesCore: be_bytes::BeBytes;
     LeBytesCore: le_bytes::LeBytes;
+    RawBytesCore: raw_bytes::RawBytes;
     RuintFormCore: ruint::RuintForm;
   }
 }

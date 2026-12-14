@@ -13,18 +13,39 @@
 #[cfg(any(feature = "proptest", feature = "quickcheck"))]
 use core::marker::PhantomData;
 
-#[cfg(any(feature = "proptest", feature = "quickcheck"))]
-use crate::Decimal;
 use crate::{
+  BytesRepr, FitsBytes,
+  bytes::repr::BytesCore,
+  integer::byte_count,
   layout::{DigitBuf, InlineCore, InlineStorage, Layout, LayoutDigits, Storage, Token},
   rounding::RoundingMode,
 };
+#[cfg(any(feature = "proptest", feature = "quickcheck"))]
+use crate::{Decimal, FixedBytes};
 
 /// A source of random choices: the bytes of `arbitrary`, or the random number generator of
 /// `proptest` or `quickcheck`.
 pub(crate) trait Source {
   /// Returns a value in `0..n`. Requires `1 <= n <= 512`.
   fn below(&mut self, n: u32) -> u32;
+
+  /// Returns a value in `0..n` for any `n >= 1`.
+  fn below_wide(&mut self, n: u32) -> u32 {
+    if n <= 512 {
+      self.below(n)
+    } else {
+      let mut bits = 0u32;
+      for _ in 0..4 {
+        bits = (bits << 8) | self.below(256);
+      }
+      ((u64::from(bits) * u64::from(n)) >> 32) as u32
+    }
+  }
+
+  /// Returns a uniform byte in `0..=255`.
+  fn byte(&mut self) -> u8 {
+    self.below(256) as u8
+  }
 }
 
 /// Every rounding mode. `Down` comes first, so that shrinking moves toward it: it truncates, which
@@ -279,6 +300,234 @@ where
     self.next += 1;
     // A candidate has at most the digits of the value, so it is in the range of the type.
     Some(Decimal::from_coeff(R::from_twin(candidate, Token::new())))
+  }
+}
+
+/// Returns a canonical inline value of `FixedBytes<B, R>` (and `FixedHash<B, R>`): with
+/// probability 1/8 a structured boundary value (`ZERO`, `!ZERO`, single-bit flag `1 << k`,
+/// alternating `0x55..` / `0xaa..`, or leading/trailing zero-byte prefix/suffix), and with
+/// probability 7/8 uniform `BYTES` bytes with top `8 * BYTES - Bits` bits masked to `0`.
+pub(crate) fn bytes<B, R>(source: &mut impl Source) -> R::Inline
+where
+  B: FitsBytes<R>,
+  R: BytesRepr,
+{
+  bytes_generate::<R::Inline>(source, B::U32)
+}
+
+/// Structured boundary kinds for `FixedBytes` and `FixedHash`.
+#[derive(Clone, Copy)]
+enum BytesEdge {
+  /// All zero bits (`ZERO`).
+  Zero,
+  /// All active bits set (`!ZERO`).
+  AllOnes,
+  /// Single set bit `1 << k` for uniform `k` in `0..Bits`.
+  SingleBit,
+  /// Alternating nibble pattern `0x55..` masked to `Bits`.
+  Alt55,
+  /// Alternating nibble pattern `0xaa..` masked to `Bits`.
+  AltAa,
+  /// Leading zero-byte prefix of `1..BYTES` bytes followed by a non-zero byte and uniform bytes.
+  LeadingZeroBytes,
+  /// Trailing zero-byte suffix of `1..BYTES` bytes preceded by uniform bytes ending in a non-zero
+  /// byte.
+  TrailingZeroBytes,
+}
+
+impl BytesEdge {
+  const ALL: [Self; 7] = [
+    Self::Zero,
+    Self::AllOnes,
+    Self::SingleBit,
+    Self::Alt55,
+    Self::AltAa,
+    Self::LeadingZeroBytes,
+    Self::TrailingZeroBytes,
+  ];
+
+  const fn applies(self, byte_len: usize) -> bool {
+    match self {
+      Self::LeadingZeroBytes | Self::TrailingZeroBytes => byte_len >= 2,
+      _ => true,
+    }
+  }
+}
+
+/// Generates a canonical `bits`-bit value in inline storage `V`.
+fn bytes_generate<V: BytesCore>(source: &mut impl Source, bits: u32) -> V {
+  if bits == 0 {
+    return V::zero(Token::new());
+  }
+  if source.below(8) == 0 {
+    bytes_edge(source, bits)
+  } else {
+    V::from_be_byte_fn(bits, |_| source.byte(), Token::new())
+  }
+}
+
+/// Generates a structured boundary value of `bits >= 1` bits in inline storage `V`.
+fn bytes_edge<V: BytesCore>(source: &mut impl Source, bits: u32) -> V {
+  let byte_len = byte_count(bits);
+  let mut kinds = [BytesEdge::Zero; BytesEdge::ALL.len()];
+  let mut count = 0;
+  for kind in BytesEdge::ALL {
+    if kind.applies(byte_len) {
+      kinds[count] = kind;
+      count += 1;
+    }
+  }
+  match kinds[source.below(count as u32) as usize] {
+    BytesEdge::Zero => V::zero(Token::new()),
+    BytesEdge::AllOnes => V::zero(Token::new()).not_bits(bits, Token::new()),
+    BytesEdge::SingleBit => {
+      let bit = source.below_wide(bits);
+      let target = byte_len - 1 - (bit / 8) as usize;
+      let mask = 1u8 << (bit % 8);
+      V::from_be_byte_fn(bits, |i| if i == target { mask } else { 0 }, Token::new())
+    }
+    BytesEdge::Alt55 => V::from_be_byte_fn(bits, |_| 0x55, Token::new()),
+    BytesEdge::AltAa => V::from_be_byte_fn(bits, |_| 0xaa, Token::new()),
+    BytesEdge::LeadingZeroBytes => {
+      let zeros = 1 + source.below_wide((byte_len - 1) as u32) as usize;
+      V::from_be_byte_fn(
+        bits,
+        |i| {
+          if i < zeros {
+            0
+          } else if i == zeros {
+            1 + source.below(255) as u8
+          } else {
+            source.byte()
+          }
+        },
+        Token::new(),
+      )
+    }
+    BytesEdge::TrailingZeroBytes => {
+      let zeros = 1 + source.below_wide((byte_len - 1) as u32) as usize;
+      let keep = byte_len - zeros;
+      let rem = bits % 8;
+      V::from_be_byte_fn(
+        bits,
+        |i| {
+          if i + 1 < keep {
+            source.byte()
+          } else if i + 1 == keep {
+            if keep == 1 && rem != 0 {
+              let max_nonzero = (1u32 << rem) - 1;
+              1 + source.below(max_nonzero) as u8
+            } else {
+              1 + source.below(255) as u8
+            }
+          } else {
+            0
+          }
+        },
+        Token::new(),
+      )
+    }
+  }
+}
+
+/// Marks a type that produces `FixedBytes<B, R>` values without holding one.
+#[cfg(any(feature = "proptest", feature = "quickcheck"))]
+pub(crate) type BytesMarker<B, R> = PhantomData<fn() -> FixedBytes<B, R>>;
+
+/// Returns shrinking candidate `index` for `value` (`bits` active bits), or `None` past the last
+/// candidate.
+///
+/// For a non-zero value with rightmost non-zero big-endian byte at `last_nz`, candidates are in
+/// order: `ZERO`, each non-zero prefix `bytes[0..=i]` (`i < last_nz` with `bytes[i] != 0`, zeroing
+/// trailing bytes `i + 1..`), and then `value` with trailing set bits of `bytes[last_nz]` cleared
+/// (keeping the top `1, 2, ..., popcount(bytes[last_nz]) - 1` set bits of `bytes[last_nz]`).
+/// Every candidate is strictly simpler in `(nonzero, last_nz, popcount(bytes[last_nz]))` and
+/// strictly reduces `count_ones` toward `ZERO`, preserving zero unused bits above `bits`.
+#[cfg(any(feature = "proptest", feature = "quickcheck"))]
+pub(crate) fn bytes_shrink_candidate<V: BytesCore + Copy>(
+  value: &V,
+  bits: u32,
+  index: usize,
+) -> Option<V> {
+  if bits == 0 || value.is_zero(Token::new()) {
+    return None;
+  }
+  if index == 0 {
+    return Some(V::zero(Token::new()));
+  }
+  let byte_len = byte_count(bits);
+  let tz = value.trailing_zeros_bits(bits, Token::new());
+  let last_nz = byte_len - 1 - (tz / 8) as usize;
+  let mut seen = 0usize;
+  for i in 0..last_nz {
+    if value.be_byte_at(i, bits, Token::new()) != 0 {
+      seen += 1;
+      if seen == index {
+        let shift = ((byte_len - 1 - i) * 8) as u32;
+        return Some(
+          value
+            .shr_bits(shift, bits, Token::new())
+            .shl_bits(shift, bits, Token::new()),
+        );
+      }
+    }
+  }
+  let bit_index = index - 1 - seen;
+  let last_byte = value.be_byte_at(last_nz, bits, Token::new());
+  let ones = last_byte.count_ones() as usize;
+  if bit_index + 1 >= ones {
+    return None;
+  }
+  let keep_ones = bit_index + 1;
+  let mut rem = last_byte;
+  let mut kept = 0u8;
+  for _ in 0..keep_ones {
+    let bit = 0x80u8 >> rem.leading_zeros();
+    kept |= bit;
+    rem &= !bit;
+  }
+  let byte_shift = ((byte_len - 1 - last_nz) * 8) as u32;
+  let bit_shift = byte_shift + kept.trailing_zeros();
+  Some(
+    value
+      .shr_bits(bit_shift, bits, Token::new())
+      .shl_bits(bit_shift, bits, Token::new()),
+  )
+}
+
+/// Iterator yielding shrinking candidates of a [`FixedBytes<B, R>`] value toward `ZERO`.
+#[cfg(feature = "quickcheck")]
+pub(crate) struct BytesChain<B, R, V> {
+  value: V,
+  next: usize,
+  bytes: BytesMarker<B, R>,
+}
+
+#[cfg(feature = "quickcheck")]
+impl<B, R, V> BytesChain<B, R, V> {
+  /// Returns the shrinking iterator for `value` in inline storage `V`.
+  pub(crate) fn new(value: V) -> Self {
+    Self {
+      value,
+      next: 0,
+      bytes: PhantomData,
+    }
+  }
+}
+
+#[cfg(feature = "quickcheck")]
+impl<B, R, V> Iterator for BytesChain<B, R, V>
+where
+  B: FitsBytes<R>,
+  R: BytesRepr + BytesCore<Inline = V>,
+  V: BytesCore + Copy,
+{
+  type Item = FixedBytes<B, R>;
+
+  fn next(&mut self) -> Option<FixedBytes<B, R>> {
+    let candidate = bytes_shrink_candidate(&self.value, B::U32, self.next)?;
+    self.next += 1;
+    Some(FixedBytes::wrap(R::from_inline(candidate, Token::new())))
   }
 }
 

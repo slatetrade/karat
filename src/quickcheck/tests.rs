@@ -1,18 +1,22 @@
 //! Tests of the `quickcheck` impls: values drawn from a seeded generator, shrinking, and the impl
 //! of a rounding mode.
 
-use std::vec::Vec;
+use std::{vec, vec::Vec};
 
 use ::quickcheck::{Arbitrary, Gen};
 use num_bigint::BigInt;
 use typenum::{U0, U18, U307, U308};
 
 use crate::{
-  Decimal, RoundingMode, i1024,
+  B8, B32, B160, B256, B520, B2048, Decimal, FixedByteSeq, FixedBytes, FixedHash, H1, H20, H160,
+  H256, H520, RoundingMode, i1024,
   layout::{InlineStorage, Layout, LayoutDigits},
   sample::{
     MODES,
-    tests::{SAMPLES, big, candidates, check_values, for_each_type, samples},
+    tests::{
+      SAMPLES, big, bytes_candidates, candidates, check_bytes_values, check_values, for_each_type,
+      samples,
+    },
   },
   u1024,
 };
@@ -130,5 +134,104 @@ fn modes_are_uniform_choices_that_shrink_toward_down() {
   for (index, &mode) in MODES.iter().enumerate() {
     let shrunk: Vec<RoundingMode> = mode.shrink().collect();
     assert_eq!(shrunk, MODES[..index], "{mode:?}");
+  }
+}
+
+/// Checks `quickcheck::Arbitrary` generation and shrinking for a `FixedBytes` / `FixedHash` type.
+#[inline(never)]
+fn check_qc_bytes<T>(name: &str)
+where
+  T: FixedByteSeq + Arbitrary,
+{
+  let mut g = seeded();
+  let values: Vec<T> = (0..SAMPLES).map(|_| T::arbitrary(&mut g)).collect();
+  check_bytes_values(name, &values);
+
+  let mut buf = vec![0u8; T::BYTES];
+  let mut cand_buf = vec![0u8; T::BYTES];
+  for value in values.iter().take(128) {
+    value.copy_be_bytes_to(&mut buf);
+    let expected = bytes_candidates(&buf);
+    let shrunk: Vec<Vec<u8>> = value
+      .shrink()
+      .take(T::BYTES + 16)
+      .map(|cand| {
+        assert_ne!(cand, *value, "{name}: shrink yielded self");
+        cand.copy_be_bytes_to(&mut cand_buf);
+        assert_eq!(
+          T::try_from_slice(&cand_buf).as_ref(),
+          Ok(&cand),
+          "{name}: non-canonical shrink candidate"
+        );
+        cand_buf.clone()
+      })
+      .collect();
+    assert_eq!(shrunk, expected, "{name}: {value}");
+  }
+}
+
+#[test]
+fn fixed_bytes_and_hash_quickcheck_and_shrinking() {
+  use typenum::{U1, U7, U12};
+
+  check_qc_bytes::<FixedBytes<U0>>("FixedBytes<U0>");
+  check_qc_bytes::<FixedHash<U0>>("FixedHash<U0>");
+  check_qc_bytes::<FixedBytes<U1>>("FixedBytes<U1>");
+  check_qc_bytes::<H1>("H1");
+  check_qc_bytes::<FixedBytes<U7>>("FixedBytes<U7>");
+  check_qc_bytes::<B8>("B8");
+  check_qc_bytes::<FixedBytes<U12>>("FixedBytes<U12>");
+  check_qc_bytes::<H20>("H20");
+  check_qc_bytes::<B32>("B32");
+  check_qc_bytes::<B160>("B160");
+  check_qc_bytes::<H160>("H160");
+  check_qc_bytes::<B256>("B256");
+  check_qc_bytes::<H256>("H256");
+  check_qc_bytes::<B520>("B520");
+  check_qc_bytes::<H520>("H520");
+  check_qc_bytes::<B2048>("B2048");
+
+  // Greedy shrinking converges to a minimal failing value whose candidates all pass.
+  let mut value = B32::from_be_bytes([0xde, 0xad, 0xbe, 0xef]);
+  let fails = |v: &B32| !v.is_zero();
+  let mut cands = value.shrink();
+  while let Some(cand) = cands.next() {
+    if fails(&cand) {
+      value = cand;
+      cands = value.shrink();
+    }
+  }
+  assert_eq!(value, B32::from_be_bytes([0x80, 0x00, 0x00, 0x00]));
+  assert!(value.shrink().all(|c| !fails(&c)));
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn fixed_bytes_and_hash_heap_quickcheck() {
+  use std::{boxed::Box, rc::Rc};
+
+  use typenum::U256;
+
+  use crate::{BytesRepr, FitsBytes, web3::BoxedBloom};
+
+  fn check_heap<B: FitsBytes<R> + 'static, R: BytesRepr + 'static>(name: &str) {
+    check_qc_bytes::<FixedBytes<B, R>>(name);
+    check_qc_bytes::<FixedHash<B, R>>(name);
+  }
+
+  check_qc_bytes::<BoxedBloom>("BoxedBloom");
+  check_heap::<U256, Box<[u64; 4]>>("Box<[u64; 4]>");
+  check_heap::<U256, Rc<[u64; 4]>>("Rc<[u64; 4]>");
+
+  #[cfg(target_has_atomic = "ptr")]
+  {
+    use std::sync::Arc;
+    check_heap::<U256, Arc<[u64; 4]>>("Arc<[u64; 4]>");
+  }
+
+  #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+  {
+    use triomphe::Arc as TriompheArc;
+    check_heap::<U256, TriompheArc<[u64; 4]>>("triomphe::Arc<[u64; 4]>");
   }
 }

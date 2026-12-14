@@ -4089,6 +4089,125 @@ mod fixed_hash {
       let (boxed_text, counts) = counted(|| a.to_string());
       assert_eq!((boxed_text, counts), (inline_text, expected));
     }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn serde_allocations() {
+      use karat::{
+        B2048,
+        serde::{fixed_hex, hex_no_prefix, raw_bytes},
+      };
+
+      #[derive(Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
+      #[serde(crate = "serde_full", bound = "")]
+      struct RawWrap<T: raw_bytes::RawBytes>(
+        #[serde(with = "karat::serde::raw_bytes::required")] T,
+      );
+
+      #[derive(Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
+      #[serde(crate = "serde_full", bound = "")]
+      struct HexWrap<T: fixed_hex::FixedHex>(
+        #[serde(with = "karat::serde::fixed_hex::required")] T,
+      );
+
+      #[derive(Debug, PartialEq, Eq, serde_full::Serialize, serde_full::Deserialize)]
+      #[serde(crate = "serde_full", bound = "")]
+      struct BareWrap<T: hex_no_prefix::HexNoPrefix>(
+        #[serde(with = "karat::serde::hex_no_prefix::required")] T,
+      );
+
+      let (a, _) = pair();
+      let bloom = black_box(BoxedBloom::repeat_byte(0x5a));
+      let hex_a = HexWrap(a.clone());
+      let bare_a = BareWrap(a.clone());
+      let raw_a = RawWrap(a.clone());
+      let raw_bloom = RawWrap(bloom.clone());
+      let bare_bloom = BareWrap(bloom.clone());
+      let mut wire = [0u8; 600];
+
+      // Stack fast-path `Serialize` (`<= 65` B) and tiered `raw_bytes` (`<= 256` B) allocate zero
+      // times on the heap.
+      let used_def = allocates!(0, 0; postcard::to_slice(&a, &mut wire).unwrap().len());
+      let used_hex = allocates!(0, 0; postcard::to_slice(&hex_a, &mut wire).unwrap().len());
+      let used_bare = allocates!(0, 0; postcard::to_slice(&bare_a, &mut wire).unwrap().len());
+      let used_raw = allocates!(0, 0; postcard::to_slice(&raw_a, &mut wire).unwrap().len());
+      let used_bloom_raw =
+        allocates!(0, 0; postcard::to_slice(&raw_bloom, &mut wire).unwrap().len());
+      assert!(used_def > 0 && used_hex > 0 && used_bare > 0 && used_raw > 0 && used_bloom_raw > 0);
+
+      // `serde_json::to_writer` streams `BoxedBloom` (`256` B, `collect_str`) with zero heap
+      // allocations.
+      let mut json_buf = [0u8; 600];
+      allocates!(0, 0; serde_json::to_writer(&mut json_buf[..], &bloom).unwrap());
+      allocates!(0, 0; serde_json::to_writer(&mut json_buf[..], &bare_bloom).unwrap());
+
+      // `postcard::from_bytes` allocates once on valid input and zero times on `U0` or error.
+      let def_wire = postcard::to_stdvec(&a).unwrap();
+      let bare_wire = postcard::to_stdvec(&bare_a).unwrap();
+      let raw_wire = postcard::to_stdvec(&raw_a).unwrap();
+      let bloom_raw_wire = postcard::to_stdvec(&raw_bloom).unwrap();
+      let z0_wire = postcard::to_stdvec(&BoxH0::zero()).unwrap();
+
+      assert_eq!(
+        allocates!(1, 0; postcard::from_bytes::<BoxH256>(&def_wire).unwrap()),
+        a
+      );
+      assert_eq!(
+        allocates!(1, 0; postcard::from_bytes::<HexWrap<BoxH256>>(&def_wire).unwrap()).0,
+        a
+      );
+      assert_eq!(
+        allocates!(1, 0; postcard::from_bytes::<BareWrap<BoxH256>>(&bare_wire).unwrap()).0,
+        a
+      );
+      assert_eq!(
+        allocates!(1, 0; postcard::from_bytes::<RawWrap<BoxH256>>(&raw_wire).unwrap()).0,
+        a
+      );
+      assert_eq!(
+        allocates!(1, 0; postcard::from_bytes::<RawWrap<BoxedBloom>>(&bloom_raw_wire).unwrap()).0,
+        bloom
+      );
+      assert_eq!(
+        allocates!(0, 0; postcard::from_bytes::<BoxH0>(&z0_wire).unwrap()),
+        BoxH0::zero()
+      );
+
+      // Error paths allocate zero times on heap storages.
+      let bad_prefix = postcard::to_stdvec(HEX_A_BARE).unwrap();
+      let bad_digit = postcard::to_stdvec(HEX_BAD_DIGIT).unwrap();
+      let bad_overflow = postcard::to_stdvec(HEX_OVERFLOW_130).unwrap();
+      let bad_raw_len = postcard::to_stdvec(&RawWrap(BoxH160::zero())).unwrap();
+      let mut bad_raw_overflow = postcard::to_stdvec(&RawWrap(
+        FixedHash::<U130>::try_from_slice(&OK_130).unwrap(),
+      ))
+      .unwrap();
+      bad_raw_overflow[1] = 0x04;
+
+      assert!(allocates!(0, 0; postcard::from_bytes::<BoxH256>(&bad_prefix)).is_err());
+      assert!(allocates!(0, 0; postcard::from_bytes::<BoxH256>(&bad_digit)).is_err());
+      assert!(allocates!(0, 0; postcard::from_bytes::<BoxH130>(&bad_overflow)).is_err());
+      assert!(allocates!(0, 0; postcard::from_bytes::<BareWrap<BoxH130>>(&bad_overflow)).is_err());
+      assert!(allocates!(0, 0; postcard::from_bytes::<RawWrap<BoxH256>>(&bad_raw_len)).is_err());
+      assert!(
+        allocates!(0, 0; postcard::from_bytes::<RawWrap<BoxH130>>(&bad_raw_overflow)).is_err()
+      );
+
+      // JSON error paths allocate the exact same count as the inline twin (zero extra heap
+      // storage allocations on error).
+      let zeros = "00".repeat(255);
+      let bloom_json_bad = format!("\"0x{zeros}0g\"");
+      let (_, inline_err_counts) = counted(|| serde_json::from_str::<B2048>(&bloom_json_bad));
+      let (res, boxed_err_counts) = counted(|| serde_json::from_str::<BoxedBloom>(&bloom_json_bad));
+      assert!(res.is_err());
+      assert_eq!(boxed_err_counts, inline_err_counts);
+
+      let bad_seq = "[1,2,3]";
+      let (_, inline_seq_counts) = counted(|| serde_json::from_str::<RawWrap<H256>>(bad_seq));
+      let (res, boxed_seq_counts) = counted(|| serde_json::from_str::<RawWrap<BoxH256>>(bad_seq));
+      assert!(res.is_err());
+      assert_eq!(boxed_seq_counts, inline_seq_counts);
+    }
   }
 
   macro_rules! shared_fixed_hash {
@@ -4141,6 +4260,20 @@ mod fixed_hash {
           let mut out = String::with_capacity(64);
           allocates!(0, 0; write!(&mut out, "{}", a.abbr()).unwrap());
           assert_eq!(out, "0x01234567..ddeeff00");
+
+          #[cfg(feature = "serde")]
+          {
+            let mut wire = [0u8; 128];
+            let len = allocates!(0, 0; postcard::to_slice(&a, &mut wire).unwrap().len());
+            assert_eq!(
+              allocates!(1, 0; postcard::from_bytes::<SharedH256>(&wire[..len]).unwrap()),
+              a
+            );
+            let bad = postcard::to_stdvec(HEX_BAD_DIGIT).unwrap();
+            assert!(allocates!(0, 0; postcard::from_bytes::<SharedH256>(&bad)).is_err());
+            let bad_ov = postcard::to_stdvec(HEX_OVERFLOW_130).unwrap();
+            assert!(allocates!(0, 0; postcard::from_bytes::<SharedH130>(&bad_ov)).is_err());
+          }
         }
       }
     };

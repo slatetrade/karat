@@ -54,13 +54,14 @@
 use super::FixedHexCore;
 
 /// The types that [`fixed_hex`](self) writes and reads: [`Uint`](crate::Uint),
-/// [`Int`](crate::Int), [`NonZeroUint`](crate::NonZeroUint), [`NonZeroInt`](crate::NonZeroInt) and
-/// [`FixedBits`](crate::FixedBits) at every width and in every storage, the native integers from
+/// [`Int`](crate::Int), [`NonZeroUint`](crate::NonZeroUint), [`NonZeroInt`](crate::NonZeroInt),
+/// [`FixedBits`](crate::FixedBits), [`FixedBytes`](crate::FixedBytes), and
+/// [`FixedHash`](crate::FixedHash) at every width and in every storage, the native integers from
 /// `u8` to `u128` and from `i8` to `i128`, and their `NonZero`.
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 #[diagnostic::on_unimplemented(
-  message = "`karat::serde::fixed_hex` takes an integer of karat or a native integer",
+  message = "`karat::serde::fixed_hex` takes a fixed-width integer, bit, byte, or hash type",
   note = "an `Option` field takes `karat::serde::fixed_hex::optional`"
 )]
 pub trait FixedHex: FixedHexCore {}

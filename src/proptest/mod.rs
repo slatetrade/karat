@@ -1,5 +1,5 @@
-//! `proptest` support: [`Arbitrary`] for [`Decimal`] and [`RoundingMode`], and the strategy and
-//! value tree of a decimal.
+//! `proptest` support: [`Arbitrary`] for [`Decimal`], [`RoundingMode`], [`FixedBytes`], and
+//! [`FixedHash`], together with their strategies and value trees.
 //!
 //! `any::<Decimal<I, F, R>>()` returns a [`DecimalStrategy`], which draws values from the runner's
 //! random number generator as the [crate documentation](crate#arbitrary-proptest-and-quickcheck)
@@ -9,6 +9,11 @@
 //! Shrinking stops at a failing value none of whose candidates fail, which is not necessarily the
 //! smallest failing value. `any::<RoundingMode>()` chooses a mode uniformly and shrinks toward
 //! [`Down`](RoundingMode::Down).
+//!
+//! `any::<FixedBytes<B, R>>()` and `any::<FixedHash<B, R>>()` return [`FixedBytesStrategy`] and
+//! [`FixedHashStrategy`], drawing structured boundary values with probability 1/8 and uniform
+//! canonical bytes with probability 7/8. [`FixedBytesValueTree`] and [`FixedHashValueTree`] shrink
+//! failing values by clearing trailing non-zero bytes and bits toward zero.
 //!
 //! The feature enables the `std` feature of `proptest`.
 
@@ -22,9 +27,9 @@ use ::proptest::{
 };
 
 use crate::{
-  Decimal, RoundingMode,
+  BytesRepr, Decimal, FitsBytes, FixedBytes, FixedHash, RoundingMode,
   layout::{Layout, Storage, Token},
-  sample::{self, Chain, DecimalMarker, MODES, Source},
+  sample::{self, BytesMarker, Chain, DecimalMarker, MODES, Source, bytes_shrink_candidate},
 };
 
 /// The strategy of [`Decimal<I, F, R>`](Decimal), which `any::<Decimal<I, F, R>>()` returns.
@@ -83,6 +88,18 @@ impl Source for Runner<'_> {
   fn below(&mut self, n: u32) -> u32 {
     match (0..n as usize).new_tree(self.runner) {
       Ok(tree) => tree.current() as u32,
+      Err(reason) => {
+        if self.reason.is_none() {
+          self.reason = Some(reason);
+        }
+        0
+      }
+    }
+  }
+
+  fn below_wide(&mut self, n: u32) -> u32 {
+    match (0..n).new_tree(self.runner) {
+      Ok(tree) => tree.current(),
       Err(reason) => {
         if self.reason.is_none() {
           self.reason = Some(reason);
@@ -251,6 +268,294 @@ impl Arbitrary for RoundingMode {
   /// `Up`, `Ceiling`, `Floor`, `HalfUp`, `HalfDown`, `HalfEven`, `Up05`.
   fn arbitrary_with(_: ()) -> Select<RoundingMode> {
     select(&MODES[..])
+  }
+}
+
+/// The strategy of [`FixedBytes<B, R>`](FixedBytes), returned by `any::<FixedBytes<B, R>>()`.
+///
+/// It draws structured boundary values with probability 1/8 and uniform canonical bytes with
+/// probability 7/8, and its value tree is a [`FixedBytesValueTree`].
+#[must_use = "strategies do nothing unless used"]
+pub struct FixedBytesStrategy<B, R> {
+  bytes: BytesMarker<B, R>,
+}
+
+impl<B, R> fmt::Debug for FixedBytesStrategy<B, R> {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str("FixedBytesStrategy")
+  }
+}
+
+impl<B, R> Clone for FixedBytesStrategy<B, R> {
+  fn clone(&self) -> Self {
+    *self
+  }
+}
+
+impl<B, R> Copy for FixedBytesStrategy<B, R> {}
+
+impl<B, R> Strategy for FixedBytesStrategy<B, R>
+where
+  B: FitsBytes<R>,
+  R: BytesRepr,
+{
+  type Tree = FixedBytesValueTree<B, R>;
+  type Value = FixedBytes<B, R>;
+
+  fn new_tree(&self, runner: &mut TestRunner) -> NewTree<Self> {
+    let mut source = Runner {
+      runner,
+      reason: None,
+    };
+    let inline = sample::bytes::<B, R>(&mut source);
+    match source.reason {
+      Some(reason) => Err(reason),
+      None => Ok(FixedBytesValueTree::new(R::from_inline(
+        inline,
+        Token::new(),
+      ))),
+    }
+  }
+}
+
+/// The value tree of [`FixedBytes<B, R>`](FixedBytes), which shrinks by clearing trailing non-zero
+/// bytes and then trailing set bits of the last non-zero byte toward zero.
+pub struct FixedBytesValueTree<B, R> {
+  /// The last value known to fail.
+  parent: R,
+  current: R,
+  /// The index of `current` among the candidates for `parent`, or `None` when `current` is
+  /// `parent`.
+  cursor: Option<usize>,
+  /// `true` once every candidate for `parent` has passed.
+  exhausted: bool,
+  bytes: BytesMarker<B, R>,
+}
+
+impl<B, R> FixedBytesValueTree<B, R>
+where
+  R: Clone,
+{
+  /// Returns a tree that starts from canonical representation `repr`.
+  pub(crate) fn new(repr: R) -> Self {
+    Self {
+      parent: repr.clone(),
+      current: repr,
+      cursor: None,
+      exhausted: false,
+      bytes: PhantomData,
+    }
+  }
+}
+
+impl<B, R> FixedBytesValueTree<B, R>
+where
+  B: FitsBytes<R>,
+  R: BytesRepr,
+{
+  /// Moves to the candidate for `parent` at `index` and returns `true`, or, past the last
+  /// candidate, back to `parent`, which is then exhausted, and returns `false`.
+  fn move_to(&mut self, index: usize) -> bool {
+    match bytes_shrink_candidate(self.parent.inline(Token::new()), B::U32, index) {
+      Some(candidate) => {
+        self.current = R::from_inline(candidate, Token::new());
+        self.cursor = Some(index);
+        true
+      }
+      None => {
+        self.current = self.parent.clone();
+        self.cursor = None;
+        self.exhausted = true;
+        false
+      }
+    }
+  }
+}
+
+impl<B, R> fmt::Debug for FixedBytesValueTree<B, R>
+where
+  R: fmt::Debug,
+{
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.debug_struct("FixedBytesValueTree")
+      .field("parent", &self.parent)
+      .field("current", &self.current)
+      .field("cursor", &self.cursor)
+      .field("exhausted", &self.exhausted)
+      .finish()
+  }
+}
+
+impl<B, R> Clone for FixedBytesValueTree<B, R>
+where
+  R: Clone,
+{
+  fn clone(&self) -> Self {
+    Self {
+      parent: self.parent.clone(),
+      current: self.current.clone(),
+      cursor: self.cursor,
+      exhausted: self.exhausted,
+      bytes: PhantomData,
+    }
+  }
+}
+
+impl<B, R> Copy for FixedBytesValueTree<B, R> where R: Copy {}
+
+impl<B, R> ValueTree for FixedBytesValueTree<B, R>
+where
+  B: FitsBytes<R>,
+  R: BytesRepr,
+{
+  type Value = FixedBytes<B, R>;
+
+  fn current(&self) -> FixedBytes<B, R> {
+    FixedBytes::wrap(self.current.clone())
+  }
+
+  fn simplify(&mut self) -> bool {
+    let first = if self.cursor.is_some() {
+      // Zero comes first among the candidates of every non-zero value and was already tried on
+      // the first level.
+      self.parent = self.current.clone();
+      self.exhausted = false;
+      1
+    } else if self.exhausted {
+      return false;
+    } else {
+      0
+    };
+    self.move_to(first)
+  }
+
+  fn complicate(&mut self) -> bool {
+    match self.cursor {
+      Some(cursor) => {
+        self.move_to(cursor + 1);
+        true
+      }
+      None => false,
+    }
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "proptest")))]
+impl<B, R> Arbitrary for FixedBytes<B, R>
+where
+  B: FitsBytes<R>,
+  R: BytesRepr,
+{
+  type Parameters = ();
+  type Strategy = FixedBytesStrategy<B, R>;
+
+  fn arbitrary_with(_: ()) -> FixedBytesStrategy<B, R> {
+    FixedBytesStrategy { bytes: PhantomData }
+  }
+}
+
+/// The strategy of [`FixedHash<B, R>`](FixedHash), returned by `any::<FixedHash<B, R>>()`.
+///
+/// It draws structured boundary values with probability 1/8 and uniform canonical bytes with
+/// probability 7/8, and its value tree is a [`FixedHashValueTree`].
+#[must_use = "strategies do nothing unless used"]
+pub struct FixedHashStrategy<B, R> {
+  inner: FixedBytesStrategy<B, R>,
+}
+
+impl<B, R> fmt::Debug for FixedHashStrategy<B, R> {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str("FixedHashStrategy")
+  }
+}
+
+impl<B, R> Clone for FixedHashStrategy<B, R> {
+  fn clone(&self) -> Self {
+    *self
+  }
+}
+
+impl<B, R> Copy for FixedHashStrategy<B, R> {}
+
+impl<B, R> Strategy for FixedHashStrategy<B, R>
+where
+  B: FitsBytes<R>,
+  R: BytesRepr,
+{
+  type Tree = FixedHashValueTree<B, R>;
+  type Value = FixedHash<B, R>;
+
+  fn new_tree(&self, runner: &mut TestRunner) -> NewTree<Self> {
+    self
+      .inner
+      .new_tree(runner)
+      .map(|inner| FixedHashValueTree { inner })
+  }
+}
+
+/// The value tree of [`FixedHash<B, R>`](FixedHash), delegating shrinking to
+/// [`FixedBytesValueTree`].
+pub struct FixedHashValueTree<B, R> {
+  inner: FixedBytesValueTree<B, R>,
+}
+
+impl<B, R> fmt::Debug for FixedHashValueTree<B, R>
+where
+  R: fmt::Debug,
+{
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.debug_struct("FixedHashValueTree")
+      .field("inner", &self.inner)
+      .finish()
+  }
+}
+
+impl<B, R> Clone for FixedHashValueTree<B, R>
+where
+  R: Clone,
+{
+  fn clone(&self) -> Self {
+    Self {
+      inner: self.inner.clone(),
+    }
+  }
+}
+
+impl<B, R> Copy for FixedHashValueTree<B, R> where R: Copy {}
+
+impl<B, R> ValueTree for FixedHashValueTree<B, R>
+where
+  B: FitsBytes<R>,
+  R: BytesRepr,
+{
+  type Value = FixedHash<B, R>;
+
+  fn current(&self) -> FixedHash<B, R> {
+    FixedHash::from_fixed_bytes(self.inner.current())
+  }
+
+  fn simplify(&mut self) -> bool {
+    self.inner.simplify()
+  }
+
+  fn complicate(&mut self) -> bool {
+    self.inner.complicate()
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "proptest")))]
+impl<B, R> Arbitrary for FixedHash<B, R>
+where
+  B: FitsBytes<R>,
+  R: BytesRepr,
+{
+  type Parameters = ();
+  type Strategy = FixedHashStrategy<B, R>;
+
+  fn arbitrary_with(_: ()) -> FixedHashStrategy<B, R> {
+    FixedHashStrategy {
+      inner: FixedBytesStrategy { bytes: PhantomData },
+    }
   }
 }
 

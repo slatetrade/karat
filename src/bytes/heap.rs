@@ -146,6 +146,12 @@ macro_rules! heap_bytes_storage {
         Self::new(<[L; N] as BytesCore>::repeat_byte(byte, bits, token))
       }
 
+      #[cfg(feature = "serde")]
+      #[inline(always)]
+      fn as_be_slice(&self, bits: u32, token: Token) -> Option<&[u8]> {
+        <[L; N] as BytesCore>::as_be_slice(self.borrow(), bits, token)
+      }
+
       #[inline]
       fn write_be_bytes(&self, out: &mut [u8], token: Token) {
         <[L; N] as BytesCore>::write_be_bytes(self.borrow(), out, token);
@@ -167,7 +173,7 @@ macro_rules! heap_bytes_storage {
       }
 
       #[inline]
-      fn from_be_byte_fn(bits: u32, byte_at: impl Fn(usize) -> u8, token: Token) -> Self {
+      fn from_be_byte_fn(bits: u32, byte_at: impl FnMut(usize) -> u8, token: Token) -> Self {
         Self::new(<[L; N] as BytesCore>::from_be_byte_fn(
           bits, byte_at, token,
         ))
