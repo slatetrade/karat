@@ -26,6 +26,8 @@ std = [
   "bs58?/std",
   "num-traits?/std",
   "rand?/std",
+  "borsh?/std",
+  "schemars?/std",
 ]
 # Moves working space above `WORK_STACK` for inline integers' operators and trait methods onto the
 # heap when `std` or `alloc` is also enabled.
@@ -59,6 +61,12 @@ num-traits = ["dep:num-traits"]
 # `rand` without its default features: pure `no_std` `StandardUniform` and unbiased `SampleUniform`
 # / `UniformSampler` implementations. `alloc` and `std` forward `rand?/alloc` and `rand?/std`.
 rand = ["dep:rand"]
+# `borsh` (`1`) without its default features: fixed-size binary serialization for `no_std` +
+# `alloc`. `std` forwards `borsh?/std`.
+borsh = ["dep:borsh"]
+# `schemars` (`1`) without its default features: JSON Schema generation for `no_std` + `alloc` on
+# targets with atomic pointers. `std` forwards `schemars?/std`.
+schemars = ["dep:schemars"]
 
 [dependencies]
 derive_more = { version = "2", default-features = false, features = ["is_variant", "display"] }
@@ -66,6 +74,7 @@ thiserror = { version = "2", default-features = false }
 typenum = { version = "1.20", features = ["const-generics"] }
 
 arbitrary = { version = "1", optional = true }
+borsh = { version = "1", default-features = false, optional = true }
 bs58 = { version = "0.5", default-features = false, optional = true }
 num-traits = { version = "0.2", default-features = false, optional = true }
 proptest = { version = "1", default-features = false, features = ["std"], optional = true }
@@ -74,9 +83,10 @@ rand = { version = "0.9", default-features = false, optional = true }
 serde_core = { version = "1", default-features = false, optional = true }
 sha3 = { version = "0.10", default-features = false, optional = true }
 
-# `triomphe` builds only where pointers are atomic, so the dependency exists only there: on
-# another target the `triomphe` feature turns nothing on.
+# `schemars` and `triomphe` build only where pointers are atomic, so those dependencies exist only
+# there: on another target those features turn nothing on.
 [target.'cfg(target_has_atomic = "ptr")'.dependencies]
+schemars = { version = "1", default-features = false, optional = true }
 triomphe = { version = "0.1", default-features = false, optional = true }
 
 [dev-dependencies]

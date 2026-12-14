@@ -21,6 +21,8 @@ pub use error::{FromFloatError, ParseBitsError, TryNewError};
 pub use fixed_bits::FixedBits;
 pub use float::IntegerFloat;
 pub use literal::IntegerLiteral;
+#[cfg(feature = "borsh")]
+pub(crate) use nonzero::Parts;
 #[cfg(feature = "num-traits")]
 pub(crate) use text::check_radix;
 pub use traits::{

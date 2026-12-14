@@ -805,6 +805,40 @@
 //!   range samplers in `karat::rand` (`UniformUint`, `UniformInt`, `UniformDecimal`,
 //!   `UniformWrapping`, `UniformSaturating`, and `UniformRounded`) implementing `SampleUniform`
 //!   and `UniformSampler`.
+//!
+//! # Optional `borsh` and `schemars` integrations
+//!
+//! Both `borsh` (`1`) and `schemars` (`1`) are `no_std` + `alloc` optional features that turn on
+//! neither `std` nor `alloc` of this crate (`std` weakly forwards `borsh?/std` and
+//! `schemars?/std`). Because `schemars` requires atomic pointers, its dependency and
+//! implementations are enabled only on `cfg(target_has_atomic = "ptr")`.
+//!
+//! - `borsh` implements `BorshSerialize` and `BorshDeserialize` across all inline and heap
+//!   storages with fixed-size, length-prefix-free encodings:
+//!   - [`FixedBytes`] and [`FixedHash`] encode as exact `BYTES` big-endian wire bytes (`0` bytes
+//!     at zero bits), matching `[u8; 20]` and `[u8; 32]` byte-for-byte, and reject non-zero unused
+//!     high bits on decode.
+//!   - [`Uint`], [`Int`], [`NonZeroUint`], [`NonZeroInt`], and [`FixedBits`] encode as exact
+//!     `BYTES` little-endian bytes (`0` bytes at zero bits), validating unused high bits and
+//!     rejecting zero on non-zero types.
+//!   - [`Decimal`] encodes as the canonical little-endian coefficient of `R::Inline` and validates
+//!     `|c| <= 10^(Integral + Fraction) - 1`; [`Scaled`] appends `scale: u16` in little-endian.
+//!   - [`Rounded`], [`Wrapping`], and [`Saturating`] delegate transparently to their inner values,
+//!     and [`RoundingMode`] encodes as a deterministic single-byte tag (`0..=7`).
+//! - `schemars` implements `JsonSchema` aligned with karat's canonical `serde` serialization
+//!   output regardless of `generator.contract()`:
+//!   - [`Decimal`] and [`Scaled`] emit `"type": "string"` with exact bounded (or unbounded
+//!     fractional for `Scaled`) decimal patterns, `"x-rust-type"`, `"x-karat-digits"`, and
+//!     distinct signed/unsigned schema names and IDs.
+//!   - [`FixedBits`], [`FixedBytes`], and [`FixedHash`] emit `"type": "string"` matching `"^0x$"`
+//!     at zero bits or `"^0x[0-9a-fA-F]{2*BYTES}$"` with exact `minLength` / `maxLength`.
+//!   - [`Uint`], [`Int`], [`NonZeroUint`], and [`NonZeroInt`] emit `"type": "integer"` with exact
+//!     `minimum` / `maximum` up to 64 bits (and `not: {"const": 0}` on signed non-zero from 2
+//!     bits, `[-1, -1]` at 1 bit, and `false` at 0 bits for non-zero), `"type": "integer"` with
+//!     `"format": "uint128"` / `"int128"` for 65–128 bits, and `"type": "string"` decimal patterns
+//!     above 128 bits.
+//!   - [`Rounded`], [`Wrapping`], and [`Saturating`] delegate transparently, and [`RoundingMode`]
+//!     emits its lowercase string enum.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(docsrs, allow(unused_attributes))]
@@ -969,6 +1003,9 @@ pub mod aliases;
 #[cfg(feature = "arbitrary")]
 #[cfg_attr(docsrs, doc(cfg(feature = "arbitrary")))]
 mod arbitrary;
+#[cfg(feature = "borsh")]
+#[cfg_attr(docsrs, doc(cfg(feature = "borsh")))]
+mod borsh;
 mod bytes;
 mod decimal;
 mod format;
@@ -990,6 +1027,9 @@ pub mod rand;
 pub mod rounding;
 #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
 mod sample;
+#[cfg(all(feature = "schemars", target_has_atomic = "ptr"))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "schemars", target_has_atomic = "ptr"))))]
+mod schemars;
 #[cfg(feature = "serde")]
 #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
 pub mod serde;
