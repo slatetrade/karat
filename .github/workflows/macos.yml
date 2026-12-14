@@ -93,7 +93,11 @@ jobs:
         path: ~/.cargo
         key: ${{ runner.os }}-coverage-dotcargo
     - name: Run build
-      run: cargo hack build --feature-powerset --depth 2
+      run: |
+        cargo hack build --each-feature
+        cargo hack build --feature-powerset --depth 2 \
+          --group-features sqlx,sqlx-postgres,sqlx-mysql,sqlx-sqlite \
+          --group-features diesel,diesel-postgres,diesel-mysql,diesel-sqlite
 
   test:
     name: test

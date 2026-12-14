@@ -62,6 +62,10 @@ jobs:
       run: rustup update stable --no-self-update && rustup default stable
     - name: Install cargo-hack
       run: cargo install cargo-hack
+    - name: Install SQLite development headers
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends libsqlite3-dev
     - name: Apply clippy lints
       run: |
         cargo hack clippy --each-feature
@@ -75,6 +79,12 @@ jobs:
         cargo clippy --lib --test postgres_types --features postgres-types,triomphe
         cargo clippy --lib --test postgres_types --no-default-features --features postgres-types
         cargo clippy --lib --test postgres_types --no-default-features --features alloc,postgres-types
+        cargo clippy --lib --test sqlx --features sqlx,sqlx-postgres,sqlx-mysql,sqlx-sqlite,triomphe
+        cargo clippy --lib --test sqlx --no-default-features --features sqlx,sqlx-postgres,sqlx-mysql,sqlx-sqlite
+        cargo clippy --lib --test sqlx --no-default-features --features alloc,sqlx,sqlx-postgres,sqlx-mysql,sqlx-sqlite
+        cargo clippy --lib --test diesel --features diesel,diesel-postgres,diesel-mysql,diesel-sqlite,triomphe
+        cargo clippy --lib --test diesel --no-default-features --features diesel,diesel-postgres,diesel-mysql,diesel-sqlite
+        cargo clippy --lib --test diesel --no-default-features --features alloc,diesel,diesel-postgres,diesel-mysql,diesel-sqlite
 
   # Run tests on some extra platforms
   cross:
@@ -152,6 +162,11 @@ jobs:
               cargo build --target ${{ matrix.target }} --no-default-features --features borsh,schemars
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,borsh,schemars
               ;;
+            wasm32-unknown-unknown)
+              cargo build --target ${{ matrix.target }}
+              cargo build --target ${{ matrix.target }} --features sqlx
+              cargo build --target ${{ matrix.target }} --no-default-features --features sqlx
+              ;;
             *)
               cargo build --target ${{ matrix.target }}
               ;;
@@ -185,6 +200,10 @@ jobs:
       with:
         path: ~/.cargo
         key: ${{ runner.os }}-coverage-dotcargo
+    - name: Install SQLite development headers
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends libsqlite3-dev
     # A tier turns on its own feature, the feature of an optional dependency turns on no tier of
     # this crate, a build without `std` has no `std` feature of any crate on, `std` forwards to
     # `triomphe` only where `triomphe` is on, and `triomphe` is a dependency only on a target with
@@ -208,7 +227,7 @@ jobs:
             exit 1
           fi
         done
-        for feature in small-stack serde arbitrary proptest quickcheck triomphe eip55 bs58 maths num-traits rand borsh schemars postgres-types; do
+        for feature in small-stack serde arbitrary proptest quickcheck triomphe eip55 bs58 maths num-traits rand borsh schemars postgres-types sqlx sqlx-postgres sqlx-mysql sqlx-sqlite diesel diesel-postgres diesel-mysql diesel-sqlite; do
           lines=$(packages "$feature")
           if listing 'std|alloc' <<<"${lines%%$'\n'*}"; then
             echo "::error::the feature $feature turns on a tier of this crate"
@@ -275,43 +294,53 @@ jobs:
           exit 1
         fi
         lines=$(packages std)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|sqlx|diesel) v' <<<"$lines"; then
           echo "::error::--features std pulls an optional dependency"
           exit 1
         fi
         lines=$(packages alloc)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|sqlx|diesel) v' <<<"$lines"; then
           echo "::error::--features alloc pulls an optional dependency"
           exit 1
         fi
         lines=$(packages maths)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|sqlx|diesel|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features maths pulls an optional dependency"
           exit 1
         fi
         lines=$(packages num-traits)
-        if grep -E '^(triomphe|sha3|bs58|rand|borsh|schemars|postgres-types|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|rand|borsh|schemars|postgres-types|sqlx|diesel|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features num-traits pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages rand)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|borsh|schemars|postgres-types|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|borsh|schemars|postgres-types|sqlx|diesel|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features rand pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages borsh)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|schemars|postgres-types|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|schemars|postgres-types|sqlx|diesel|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features borsh pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages schemars)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|postgres-types|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|postgres-types|sqlx|diesel|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features schemars pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages postgres-types)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|borsh|schemars|sqlx|diesel|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features postgres-types pulls an unrelated optional dependency"
+          exit 1
+        fi
+        lines=$(packages sqlx)
+        if grep -E '^(sqlx-postgres|sqlx-mysql|sqlx-sqlite|diesel|postgres-types|triomphe|sha3|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+          echo "::error::--features sqlx pulls an unrelated optional dependency"
+          exit 1
+        fi
+        lines=$(packages diesel)
+        if grep -E '^(sqlx|postgres-types|libsqlite3-sys|triomphe|sha3|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+          echo "::error::--features diesel pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(
@@ -331,7 +360,11 @@ jobs:
           exit 1
         fi
     - name: Run build
-      run: cargo hack build --feature-powerset --depth 2
+      run: |
+        cargo hack build --each-feature
+        cargo hack build --feature-powerset --depth 2 \
+          --group-features sqlx,sqlx-postgres,sqlx-mysql,sqlx-sqlite \
+          --group-features diesel,diesel-postgres,diesel-mysql,diesel-sqlite
   
   test:
     name: test
@@ -366,6 +399,10 @@ jobs:
       with:
         path: ~/.cargo
         key: ${{ runner.os }}-coverage-dotcargo
+    - name: Install SQLite development headers
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends libsqlite3-dev
     # A build that exhausts the memory of the runner stops the runner without a message, so the
     # runner gets more swap space, and the next step keeps a record of the memory in use.
     - name: Add swap space
@@ -418,6 +455,20 @@ jobs:
         cargo test --test postgres_types --no-default-features --features postgres-types
         cargo test --test postgres_types --no-default-features --features alloc,postgres-types
         cargo test --test postgres_types --no-default-features --features postgres-types,triomphe
+    - name: Run sqlx and diesel integration tests
+      run: |
+        cargo test --test sqlx --features sqlx,sqlx-postgres,sqlx-mysql,sqlx-sqlite,triomphe
+        cargo test --test sqlx --no-default-features --features sqlx
+        cargo test --test sqlx --no-default-features --features alloc,sqlx
+        cargo test --test sqlx --no-default-features --features sqlx,sqlx-postgres,sqlx-mysql,sqlx-sqlite
+        cargo test --test sqlx --no-default-features --features alloc,sqlx,sqlx-postgres,sqlx-mysql,sqlx-sqlite
+        cargo test --test sqlx --no-default-features --features sqlx,sqlx-postgres,sqlx-mysql,sqlx-sqlite,triomphe
+        cargo test --test diesel --features diesel,diesel-postgres,diesel-mysql,diesel-sqlite,triomphe
+        cargo test --test diesel --no-default-features --features diesel
+        cargo test --test diesel --no-default-features --features alloc,diesel
+        cargo test --test diesel --no-default-features --features diesel,diesel-postgres,diesel-mysql,diesel-sqlite
+        cargo test --test diesel --no-default-features --features alloc,diesel,diesel-postgres,diesel-mysql,diesel-sqlite
+        cargo test --test diesel --no-default-features --features diesel,diesel-postgres,diesel-mysql,diesel-sqlite,triomphe
     - name: Run the arithmetic tests without overflow checks and the Full tier of the integer serde and triomphe tests
       run: cargo test --release --lib --features serde,triomphe integer::arithmetic
     # A process of its own, with the features of the step before, so that nothing is built again:
@@ -459,7 +510,11 @@ jobs:
       - name: Install rust-src
         if: matrix.sanitizer == 'memory' || matrix.sanitizer == 'thread'
         run: rustup component add rust-src
-      # A build that exhausts the memory of the runner stops the runner without a message, so the
+      - name: Install SQLite development headers
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends libsqlite3-dev
+    # A build that exhausts the memory of the runner stops the runner without a message, so the
       # runner gets more swap space, and the next step keeps a record of the memory in use.
       - name: Add swap space
         run: |
@@ -573,7 +628,11 @@ jobs:
           key: ${{ runner.os }}-coverage-cargo-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-coverage-cargo-
-      # A build that exhausts the memory of the runner stops the runner without a message, so the
+      - name: Install SQLite development headers
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends libsqlite3-dev
+    # A build that exhausts the memory of the runner stops the runner without a message, so the
       # runner gets more swap space, and the next step keeps a record of the memory in use.
       - name: Add swap space
         run: |

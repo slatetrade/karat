@@ -1034,3 +1034,34 @@ FEATURES
     at every width, while `FromSql` polymorphically decodes `INT2`, `INT4`, `INT8`, and `NUMERIC`
     at every width with sign, range, integrality, and non-zero validation.
   - `Wrapping` and `Saturating` delegate transparently to their inner types.
+- Optional `sqlx` (`0.9`, `default-features = false`, `features = ["any"]`) integration
+  (`sqlx`, `sqlx-postgres`, `sqlx-mysql`, `sqlx-sqlite`) across all inline and heap storages,
+  turning on neither `std` nor `alloc` of this crate:
+  - `FixedBytes`, `FixedHash`, and `FixedBits` implement driver-generic `Type`, `Encode`, and
+    `Decode` as exact `BYTES` big-endian wire bytes with strict length and unused high-bit
+    validation, plus PostgreSQL `PgHasArrayType` (`BYTEA[]`).
+  - `Decimal`, `Scaled`, and `Rounded` map to PostgreSQL binary and text `NUMERIC` / `NUMERIC[]`
+    (reusing the shared stack `NUMERIC` codec and `PgNumericError`), MySQL exact ASCII decimal
+    text, and SQLite / `Any` canonical `TEXT` (accepting lossless `INTEGER`, rejecting `REAL` /
+    `DOUBLE` on `Decimal` and `Scaled`, and single-rounding excess digits or floats under `P::MODE`
+    on `Rounded`).
+  - `Uint`, `Int`, `NonZeroUint`, and `NonZeroInt` encode losslessly to native SQL integers where
+    the width fits (`INT2` / `INT4` / `INT8` on PostgreSQL, signed and unsigned up to 64 bits on
+    MySQL, `INTEGER` on SQLite) and `NUMERIC` / decimal text for wider types, with polymorphic
+    decode and matching `PgHasArrayType`.
+  - `Wrapping` and `Saturating` delegate transparently across `Type`, `Encode`, `Decode`, and
+    `PgHasArrayType`.
+- Optional `diesel` (`2.2`, `default-features = false`) integration (`diesel`, `diesel-postgres`,
+  `diesel-mysql`, `diesel-sqlite`) across all inline and heap storages, with zero `unsafe` and
+  turning on neither `std` nor `alloc` of this crate:
+  - `Decimal`, `Scaled`, and `Rounded` implement `AsExpression`, `ToSql`, `FromSql`, and
+    `Queryable` (unlocking `FromSqlRow`) for `Numeric` (`Pg`, `Mysql`, `Sqlite`) and `Text`
+    (`Sqlite`), reusing the shared stack PostgreSQL `NUMERIC` codec and enforcing exactness on
+    `Decimal` / `Scaled` and single-rounding (including SQLite `REAL` via `P::MODE`) on `Rounded`.
+  - `FixedBytes`, `FixedHash`, and `FixedBits` implement `AsExpression<Binary>`, `ToSql`,
+    `FromSql`, and `Queryable` across `Pg`, `Mysql`, and `Sqlite` as exact `BYTES` big-endian wire
+    bytes.
+  - `Uint`, `Int`, `NonZeroUint`, and `NonZeroInt` support `Numeric` at every width, `Text` on
+    `Sqlite`, lossless `SmallInt` / `Integer` / `BigInt` where the width fits, and lossless
+    `TinyInt` / `Unsigned<...>` on `Mysql`, with polymorphic `FromSql`.
+  - `Wrapping` and `Saturating` delegate transparently.

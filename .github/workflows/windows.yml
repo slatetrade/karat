@@ -96,7 +96,11 @@ jobs:
         path: ~/.cargo
         key: ${{ runner.os }}-coverage-dotcargo
     - name: Run build
-      run: cargo hack build --feature-powerset --depth 2
+      run: |
+        cargo hack build --each-feature
+        cargo hack build --feature-powerset --depth 2 \
+          --group-features sqlx,sqlx-postgres,sqlx-mysql,sqlx-sqlite \
+          --group-features diesel,diesel-postgres,diesel-mysql,diesel-sqlite
 
   test:
     name: test
@@ -128,7 +132,9 @@ jobs:
         path: ~/.cargo
         key: ${{ runner.os }}-coverage-dotcargo
     - name: Run test
-      run: cargo hack test --each-feature
+      run: |
+        cargo hack test --each-feature --exclude-features diesel-sqlite
+        cargo test --test diesel --features diesel-sqlite,sqlx-sqlite
     - name: Run the arithmetic tests without overflow checks and the Full tier of the integer serde and triomphe tests
       run: cargo test --release --lib --features serde,triomphe integer::arithmetic
     # A process of its own, with the features of the step before, so that nothing is built again:
