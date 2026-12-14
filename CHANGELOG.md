@@ -1077,3 +1077,31 @@ FEATURES
   - Wraps multi-limb working-space buffers in RAII guards whose `Drop` volatile-zeroes every
     working limb (and any spare capacity) before deallocation on both normal return and panic
     unwind without adding heap allocations or altering public APIs.
+- Optional `no_std` `alloy-primitives` (`1`, `default-features = false`, target-gated on
+  `cfg(target_has_atomic = "ptr")`, `std` weakly forwarding `alloy-primitives?/std`) lossless
+  bidirectional `From` conversions across all inline and heap storages:
+  - `Uint<B, R>` <-> `alloy_primitives::Uint<BITS, LIMBS>`, `Int<B, R>` <->
+    `alloy_primitives::Signed<BITS, LIMBS>` (with exact top-limb masking and sign-extension on
+    partial widths), and `FixedBits<B, R>` <-> `alloy_primitives::ruint::Bits<BITS, LIMBS>`.
+  - `FixedBytes<B, R>` and `FixedHash<B, R>` <-> `alloy_primitives::FixedBytes<N>` at every
+    matching byte width (including `web3::Selector` <-> `alloy_primitives::Selector` and
+    `web3::BlockNonce` <-> `alloy_primitives::B64`).
+  - Dedicated wrappers `FixedHash<U160, R>` (`H160` / `web3::Address`) <->
+    `alloy_primitives::Address` and `FixedBytes<U2048, R>` (`B2048` / `web3::Bloom` /
+    `web3::BoxedBloom`) <-> `alloy_primitives::Bloom`.
+- Optional `async-graphql` (`7.2`, `default-features = false`, requires Rust 1.89+) collision-free
+  scalar integrations across all `Send + Sync` storages (inline, `Box`, `Arc`, `triomphe::Arc`),
+  compatible with `async-graphql/boxed-trait` and turning on neither `std` nor `alloc` of this
+  crate:
+  - `FixedHash` (`H{BITS}`), `FixedBytes` (`B{BITS}`), and `FixedBits` (`Bits{BITS}`): accept both
+    `Value::String` (`0x`-prefixed or bare hex) and `Value::Binary` (exact `BYTES` big-endian wire
+    bytes), and emit canonical `Value::String("0x...")` (`"0x"` at zero bits).
+  - `Uint` (`U{BITS}`), `Int` (`I{BITS}`), `NonZeroUint` (`NonZeroU{BITS}`), and `NonZeroInt`
+    (`NonZeroI{BITS}`): accept decimal or `0x`-prefixed hex `Value::String` and exact integer
+    `Value::Number` (rejecting floats); emit `Value::Number` when the type fits signed 32-bit
+    GraphQL `Int` (`Uint`/`NonZeroUint` `<= 31` bits, `Int`/`NonZeroInt` `<= 32` bits) and decimal
+    `Value::String` for wider types.
+  - `Decimal` (`Decimal_{I}_{F}` / `UnsignedDecimal_{I}_{F}`) and `Scaled` (`ScaledDecimal_{I}_{F}`
+    / `UnsignedScaledDecimal_{I}_{F}`): accept exact `Value::String` and exact integer
+    `Value::Number` (rejecting floats) and always emit exact `Value::String`.
+  - `Rounded`, `Wrapping`, and `Saturating`: delegate transparently to their inner type.
