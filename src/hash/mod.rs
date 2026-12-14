@@ -61,7 +61,7 @@ mod tests;
 /// - `8193..=65536` bits and not a multiple of 64: `[u64; ceil(Bits / 64)]`.
 ///
 /// ```
-/// use numo::{H160, H256, HashBytes, h};
+/// use karat::{H160, H256, HashBytes, h};
 ///
 /// const ZERO_ADDR: H160 = h!("0x0000000000000000000000000000000000000000");
 /// const VITALIK: HashBytes<20> = h!("d8dA6BF26964aF9D7eEd9e03E53415D37aA96045");

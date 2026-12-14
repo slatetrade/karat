@@ -1,4 +1,4 @@
-use numo::{
+use karat::{
   B8, B32, FixedBytes, FixedHash, H1, H8, H20, H32, H160, b, h,
   typenum::{U0, U12},
 };

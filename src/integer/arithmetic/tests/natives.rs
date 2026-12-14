@@ -1779,7 +1779,7 @@ fn generic_functions_work_across_native_subwidth_wide_and_heap_integers() {
   assert_eq!(i8::saturating_cast_from(200u16), i8::MAX);
 }
 
-/// `numo::Wrapping<u64>` and `numo::Saturating<i64>` gain their trait-bounded inherent constants
+/// `karat::Wrapping<u64>` and `karat::Saturating<i64>` gain their trait-bounded inherent constants
 /// and methods automatically through the native integer trait implementations.
 #[test]
 fn wrapping_and_saturating_inherent_items_work_on_native_integers() {

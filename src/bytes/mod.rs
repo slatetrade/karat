@@ -107,7 +107,7 @@ mod sealed {
 /// can never set unused high padding bits on partial-byte widths.
 ///
 /// ```
-/// use numo::{B32, B160, B256, FixedBytes, FixedBytesN, ParseBytesError, typenum::U12};
+/// use karat::{B32, B160, B256, FixedBytes, FixedBytesN, ParseBytesError, typenum::U12};
 ///
 /// const SEL: B32 = B32::from_be_bytes([0xa9, 0x05, 0x9c, 0xbb]);
 /// assert_eq!(SEL.to_string(), "0xa9059cbb");

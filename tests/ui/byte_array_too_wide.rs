@@ -1,4 +1,4 @@
-use numo::{Uint, typenum::U16384};
+use karat::{Uint, typenum::U16384};
 
 fn main() {
   // The arrays of bytes stop at 8192 bits; a wider value copies its bytes to a buffer.

@@ -1,4 +1,4 @@
-use numo::{i7, u7};
+use karat::{i7, u7};
 
 // `new` panics for a value that does not fit, and in a constant the panic fails to compile.
 const TOO_LARGE: u7 = u7::new(128);
