@@ -650,7 +650,6 @@ where
 impl<D, P> Arbitrary for Rounded<D, P>
 where
   D: Arbitrary,
-  P: 'static,
 {
   type Parameters = D::Parameters;
   type Strategy = RoundedStrategy<D::Strategy, P>;

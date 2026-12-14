@@ -48,7 +48,7 @@ fn round_up_mant(m: &mut [u64; MAX_PREC], prec: usize, exp2: &mut i64) {
       m[i] = (m[i] >> 1) | ((m[i + 1] & 1) << 63);
     }
     m[prec - 1] = (m[prec - 1] >> 1) | (1u64 << 63);
-    *exp2 += 1;
+    *exp2 = exp2.saturating_add(1);
   }
 }
 
@@ -125,7 +125,7 @@ impl BigFloat {
     let hi = hi - 1;
     let lz = limbs[hi].leading_zeros();
     let bit_len = ((hi + 1) as i64) * 64 - i64::from(lz);
-    let mut exp2 = bit_len + base_exp2;
+    let mut exp2 = bit_len.saturating_add(base_exp2);
     let mut mant = [0u64; MAX_PREC];
     for (dst, slot) in mant.iter_mut().enumerate().take(prec) {
       let offset = prec - 1 - dst;
@@ -249,7 +249,7 @@ impl BigFloat {
       } else {
         (other, self)
       };
-      let shift_i64 = a.exp2 - b.exp2;
+      let shift_i64 = a.exp2.saturating_sub(b.exp2);
       if shift_i64 >= (64 * prec + 2) as i64 {
         return *a;
       }
@@ -292,7 +292,7 @@ impl BigFloat {
           res[i] = (res[i] >> 1) | ((res[i + 1] & 1) << 63);
         }
         res[prec - 1] = (res[prec - 1] >> 1) | (1u64 << 63);
-        exp2 += 1;
+        exp2 = exp2.saturating_add(1);
       }
       Self {
         neg: a.neg,
@@ -307,7 +307,7 @@ impl BigFloat {
         Ordering::Greater => (self, other),
         Ordering::Less => (other, self),
       };
-      let shift_i64 = a.exp2 - b.exp2;
+      let shift_i64 = a.exp2.saturating_sub(b.exp2);
       if shift_i64 >= (64 * prec + 2) as i64 {
         return *a;
       }
@@ -362,7 +362,7 @@ impl BigFloat {
         &full[..=prec],
         a.neg,
         prec,
-        a.exp2 - (64 * (prec + 1)) as i64,
+        a.exp2.saturating_sub((64 * (prec + 1)) as i64),
       )
     }
   }
@@ -404,7 +404,7 @@ impl BigFloat {
       for (i, slot) in mant.iter_mut().enumerate().take(prec) {
         *slot = (prod[prec + i] << 1) | (prod[prec + i - 1] >> 63);
       }
-      exp2 -= 1;
+      exp2 = exp2.saturating_sub(1);
       (prod[prec - 1] >> 62) & 1
     };
     if rnd != 0 {
@@ -438,7 +438,7 @@ impl BigFloat {
       &prod[..=prec],
       self.neg,
       prec,
-      self.exp2 - (64 * prec) as i64,
+      self.exp2.saturating_sub((64 * prec) as i64),
     )
   }
 
@@ -464,7 +464,7 @@ impl BigFloat {
       &q[..=prec],
       self.neg,
       prec,
-      self.exp2 - (64 * (prec + 1)) as i64,
+      self.exp2.saturating_sub((64 * (prec + 1)) as i64),
     )
   }
 
@@ -584,7 +584,10 @@ impl BigFloat {
     let (g_int, g_exp) = if (self.exp2 & 1) == 0 {
       (top128.isqrt() as u64, self.exp2 >> 1)
     } else {
-      ((top128 >> 1).isqrt() as u64, ((self.exp2 - 1) >> 1) + 1)
+      (
+        (top128 >> 1).isqrt() as u64,
+        (self.exp2.saturating_sub(1) >> 1) + 1,
+      )
     };
     let mut mant = [0u64; MAX_PREC];
     mant[prec - 1] = g_int;
@@ -731,7 +734,7 @@ pub(super) fn exp_m1_small(r: &BigFloat) -> BigFloat {
   let mut total = rp;
   let mut k = 2u64;
   let limit = -((64 * prec) as i64) - 8;
-  while !term.is_zero && (term.exp2 - total.exp2) >= limit {
+  while !term.is_zero && term.exp2.saturating_sub(total.exp2) >= limit {
     term = term.mul(&rp).div_u64(k);
     total = total.add(&term);
     k += 1;
@@ -811,7 +814,7 @@ pub(super) fn ln_from_dec(mag: &[u64; 16], frac: u32, prec: usize) -> BigFloat {
     let mut term = t;
     let mut total = t;
     let mut denom = 3u64;
-    while !term.is_zero && (term.exp2 - total.exp2) >= limit {
+    while !term.is_zero && term.exp2.saturating_sub(total.exp2) >= limit {
       term = term.mul(&t2);
       total = total.add(&term.div_u64(denom));
       denom += 2;
@@ -840,7 +843,7 @@ pub(super) fn ln_from_dec(mag: &[u64; 16], frac: u32, prec: usize) -> BigFloat {
   let mut term = t;
   let mut total = t;
   let mut denom = 3u64;
-  while !term.is_zero && (term.exp2 - total.exp2) >= limit {
+  while !term.is_zero && term.exp2.saturating_sub(total.exp2) >= limit {
     term = term.mul(&t2);
     total = total.add(&term.div_u64(denom));
     denom += 2;
@@ -877,16 +880,16 @@ pub(super) fn sin_cos_from_dec(
   {
     (BigFloat::from_decimal(mag, false, frac, prec), 0u8)
   } else {
-    let ibits = (integral as usize * 3322).div_ceil(1000);
-    let fbits = (frac as usize * 3322).div_ceil(1000);
-    let ph_limbs = ((2 * ibits + fbits + 256) / 64 + 2).clamp(8, consts::TWO_OVER_PI.len());
+    let ibits = (integral * 3322).div_ceil(1000) as usize;
+    let fbits = (frac * 3322).div_ceil(1000) as usize;
+    let ph_limbs = ((3 * ibits + fbits + 256) / 64 + 2).clamp(8, consts::TWO_OVER_PI.len());
     let mut c_len = 16;
     while c_len > 0 && mag[c_len - 1] == 0 {
       c_len -= 1;
     }
     let sl = &consts::TWO_OVER_PI[consts::TWO_OVER_PI.len() - ph_limbs..];
     let prod_len = c_len + ph_limbs;
-    let mut prod = [0u64; 53];
+    let mut prod = [0u64; 70];
     for i in 0..c_len {
       let ai = u128::from(mag[i]);
       if ai == 0 {
@@ -943,7 +946,7 @@ pub(super) fn sin_cos_from_dec(
   let mut s_term = rp;
   let mut sin_v = rp;
   let mut k = 1u64;
-  while !s_term.is_zero && (s_term.exp2 - sin_v.exp2) >= limit {
+  while !s_term.is_zero && s_term.exp2.saturating_sub(sin_v.exp2) >= limit {
     s_term = s_term.mul(&rp2).div_u64((2 * k) * (2 * k + 1)).negated();
     sin_v = sin_v.add(&s_term);
     k += 1;
@@ -952,7 +955,7 @@ pub(super) fn sin_cos_from_dec(
   let mut c_term = one;
   let mut cos_v = one;
   let mut k = 1u64;
-  while !c_term.is_zero && (c_term.exp2 - cos_v.exp2) >= limit {
+  while !c_term.is_zero && c_term.exp2.saturating_sub(cos_v.exp2) >= limit {
     c_term = c_term.mul(&rp2).div_u64((2 * k - 1) * (2 * k)).negated();
     cos_v = cos_v.add(&c_term);
     k += 1;

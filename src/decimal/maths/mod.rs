@@ -10,7 +10,7 @@ use bigfloat::BigFloat;
 use super::{Decimal, FixedDecimal, MathsError, Scaled, rounded, scaled};
 use crate::{
   int::{self, unsigned::b64},
-  layout::{InlineCore, Layout, Storage, Token},
+  layout::{InlineCore, Layout, Storage, StorageCore, Token},
   rounding::{self, RoundingMode},
 };
 
@@ -87,7 +87,7 @@ pub trait DecimalMaths: sealed::SealedMaths + FixedDecimal {
   /// error or overflow.
   #[must_use]
   #[inline]
-  fn checked_powd(&self, exp: &Self, mode: RoundingMode) -> Option<Self> {
+  fn checked_powd<E: FixedDecimal>(&self, exp: &E, mode: RoundingMode) -> Option<Self> {
     self.try_powd(exp, mode).ok()
   }
 
@@ -98,7 +98,7 @@ pub trait DecimalMaths: sealed::SealedMaths + FixedDecimal {
   /// Returns [`MathsError::Domain`] if `self` is zero with negative `exp`, or negative with a
   /// non-integer `exp`; returns [`MathsError::Overflow`] if the rounded result exceeds the range
   /// of `Self`.
-  fn try_powd(&self, exp: &Self, mode: RoundingMode) -> Result<Self, MathsError>;
+  fn try_powd<E: FixedDecimal>(&self, exp: &E, mode: RoundingMode) -> Result<Self, MathsError>;
 
   /// Raises `self` to an `f64` power `exp`, rounded under `mode`, or returns `None` on non-finite
   /// exponent, domain error, or overflow.
@@ -436,6 +436,25 @@ fn strip_trailing_pow10(mut mag: [u64; 16]) -> ([u64; 16], u32) {
   }
 }
 
+/// If `mag == 5^b` for `b >= 1`, returns `Some(b)`.
+fn exact_pow5_exp(mut mag: [u64; 16]) -> Option<u32> {
+  if b64::is_zero(&mag) || b64::is_one(&mag) {
+    return None;
+  }
+  let mut exp = 0u32;
+  loop {
+    if b64::is_one(&mag) {
+      return Some(exp);
+    }
+    let (q, r) = b64::div_rem_limb(&mag, 5);
+    if r != 0 {
+      return None;
+    }
+    mag = q;
+    exp += 1;
+  }
+}
+
 /// If `mag == 10^m`, returns `Some(m)`.
 fn exact_pow10_exp(mut mag: [u64; 16]) -> Option<u32> {
   let mut exp = 0u32;
@@ -533,47 +552,75 @@ where
   finish_inline::<I, F, R>(false, &mag_out)
 }
 
-/// Evaluates `x^(-0.5)` for positive `x`, using an exact division path when `x * 10^frac` is a
-/// perfect square and falling back to `exp(-0.5 * ln(x))` otherwise.
-fn inv_sqrt_inline<I, F, R>(
-  mag: &[u64; 16],
+/// Scales a positive 2048-bit integer `pow_mag` by `10^shift`, rounds under `mode`, and builds
+/// `Decimal<I, F, R::Inline>`.
+fn finish_pos_pow32<I, F, R>(
+  res_neg: bool,
+  pow_mag: &[u64; 32],
+  shift: i128,
   mode: RoundingMode,
 ) -> Result<Decimal<I, F, R::Inline>, MathsError>
 where
   R: Storage,
   (I, F): Layout<R>,
 {
-  let frac = Decimal::<I, F, R>::FRACTION;
-  let s: [u64; 32] = if frac == 0 {
-    b64::resize(mag)
-  } else {
-    let p10: [u64; 16] = b64::pow10(frac);
-    rounded::mul_wide_16(mag, &p10)
-  };
-  let r_wide = b64::isqrt(&s);
-  let r: [u64; 16] = b64::resize(&r_wide);
-  if b64::eq(&rounded::mul_wide_16(&r, &r), &s) {
-    let num: [u64; 32] = b64::pow10(2 * frac);
-    let (quot, rem) = b64::div_rem(&num, &r_wide);
-    let away = b64::rounds_away(&quot, &rem, &r_wide, false, mode);
+  if shift >= 0 {
+    if shift > 616 {
+      return Err(MathsError::Overflow);
+    }
+    let val = b64::checked_mul_pow10(pow_mag, shift as u32).ok_or(MathsError::Overflow)?;
+    let out: [u64; 16] = b64::checked_resize(&val).ok_or(MathsError::Overflow)?;
+    return finish_inline::<I, F, R>(res_neg, &out);
+  }
+  let drop = shift.unsigned_abs();
+  if drop <= 616 {
+    let divisor: [u64; 32] = b64::pow10(drop as u32);
+    let (quot, rem) = b64::div_rem(pow_mag, &divisor);
+    let away = b64::rounds_away(&quot, &rem, &divisor, res_neg, mode);
     let rounded_q = if away {
       b64::checked_add(&quot, &b64::one()).ok_or(MathsError::Overflow)?
     } else {
       quot
     };
-    let mag_out: [u64; 16] = b64::checked_resize(&rounded_q).ok_or(MathsError::Overflow)?;
-    return finish_inline::<I, F, R>(false, &mag_out);
+    let out: [u64; 16] = b64::checked_resize(&rounded_q).ok_or(MathsError::Overflow)?;
+    return finish_inline::<I, F, R>(res_neg, &out);
   }
-  let prec = bigfloat::prec_for_digits(Decimal::<I, F, R>::DIGITS);
-  let t = bigfloat::ln_from_dec(mag, frac, prec).shl_exp(-1).negated();
-  eval_exp_signed_inline::<I, F, R>(&t, false, mode)
+  if drop == 617 {
+    // `2^2048 / 10^617 ~= 3.23`, so divide by `10^616` first and split the last decimal digit.
+    let divisor: [u64; 32] = b64::pow10(616);
+    let (quot, rem) = b64::div_rem(pow_mag, &divisor);
+    let q_u64 = quot[0];
+    let q0 = q_u64 / 10;
+    let d = q_u64 % 10;
+    let rem_is_zero = d == 0 && b64::is_zero(&rem);
+    let half = match d.cmp(&5) {
+      Ordering::Less => Ordering::Less,
+      Ordering::Greater => Ordering::Greater,
+      Ordering::Equal => {
+        if b64::is_zero(&rem) {
+          Ordering::Equal
+        } else {
+          Ordering::Greater
+        }
+      }
+    };
+    let odd = (q0 & 1) == 1;
+    let ends_0_5 = matches!(mode, RoundingMode::Up05) && q0.is_multiple_of(5);
+    let away = rounding::increments(mode, res_neg, rem_is_zero, half, odd, ends_0_5);
+    let mut out = [0u64; 16];
+    out[0] = q0 + u64::from(away);
+    return finish_inline::<I, F, R>(res_neg, &out);
+  }
+  // `pow_mag < 2^2048 < 0.324 * 10^618`, so `0 < pow_mag / 10^drop < 0.5`.
+  round_epsilon_inline::<I, F, R>(res_neg, &[0; 16], true, mode)
 }
 
-/// Evaluates `x^(signed_exp)` using an exact 2048-bit integer path whenever the reduced power
-/// fits, and falling back to `exp(exp * ln(|x|))` otherwise.
-fn pow_signed_inline<I, F, R>(
+/// Evaluates `((-1)^neg * mag / 10^orig_frac)^(signed_exp)` using an exact 2048-bit integer path
+/// whenever the reduced power fits, and falling back to `exp(exp * ln(|x|))` otherwise.
+fn pow_signed_from_dec<I, F, R>(
   neg: bool,
   mag: &[u64; 16],
+  orig_frac: u32,
   exp_neg: bool,
   exp_abs: u64,
   mode: RoundingMode,
@@ -592,25 +639,21 @@ where
       Ok(zero_inline::<I, F, R>())
     };
   }
-  if exp_abs == 1 && !exp_neg {
+  let out_frac = Decimal::<I, F, R>::FRACTION;
+  if exp_abs == 1 && !exp_neg && orig_frac == out_frac {
     return finish_inline::<I, F, R>(neg, mag);
   }
-  let frac = Decimal::<I, F, R>::FRACTION;
   let digits = Decimal::<I, F, R>::DIGITS;
   let res_neg = neg && (exp_abs & 1) == 1;
-  let p10: [u64; 16] = b64::pow10(frac);
-  if b64::eq(mag, &p10) {
-    return finish_inline::<I, F, R>(res_neg, &p10);
-  }
   let (c_s, zeros) = strip_trailing_pow10(*mag);
-  let e_base = i64::from(zeros) - i64::from(frac);
+  let e_base = i64::from(zeros) - i64::from(orig_frac);
   if b64::is_one(&c_s) {
     let signed_prod = if exp_neg {
       i128::from(e_base).saturating_mul(-i128::from(exp_abs))
     } else {
       i128::from(e_base).saturating_mul(i128::from(exp_abs))
     };
-    let target_exp = signed_prod.saturating_add(i128::from(frac));
+    let target_exp = signed_prod.saturating_add(i128::from(out_frac));
     if target_exp >= i128::from(digits) {
       return Err(MathsError::Overflow);
     }
@@ -620,36 +663,42 @@ where
     }
     return round_epsilon_inline::<I, F, R>(res_neg, &[0; 16], true, mode);
   }
+  if exp_neg {
+    if let Some(b) = exact_pow5_exp(c_s) {
+      let total_bits = u128::from(b) * u128::from(exp_abs);
+      if total_bits < 2048 {
+        let pow_mag: [u64; 32] = b64::pow2(total_bits as u32);
+        let inv_e = -i128::from(b) - i128::from(e_base);
+        let shift = inv_e
+          .saturating_mul(i128::from(exp_abs))
+          .saturating_add(i128::from(out_frac));
+        return finish_pos_pow32::<I, F, R>(res_neg, &pow_mag, shift, mode);
+      }
+    } else if b64::count_ones(&c_s) == 1 {
+      let a = b64::checked_ilog2(&c_s).unwrap_or(0);
+      let total_exp = u128::from(a) * u128::from(exp_abs);
+      if total_exp <= 882 {
+        let mut five = [0u64; 16];
+        five[0] = 5;
+        if let Some(pow_mag) = checked_pow_limbs32(&five, total_exp as u64) {
+          let inv_e = -i128::from(a) - i128::from(e_base);
+          let shift = inv_e
+            .saturating_mul(i128::from(exp_abs))
+            .saturating_add(i128::from(out_frac));
+          return finish_pos_pow32::<I, F, R>(res_neg, &pow_mag, shift, mode);
+        }
+      }
+    }
+  }
   if let Some(pow_mag) = checked_pow_limbs32(&c_s, exp_abs) {
     if !exp_neg {
       let shift = i128::from(e_base)
         .saturating_mul(i128::from(exp_abs))
-        .saturating_add(i128::from(frac));
-      if shift >= 0 {
-        if shift > 616 {
-          return Err(MathsError::Overflow);
-        }
-        let val = b64::checked_mul_pow10(&pow_mag, shift as u32).ok_or(MathsError::Overflow)?;
-        let out: [u64; 16] = b64::checked_resize(&val).ok_or(MathsError::Overflow)?;
-        return finish_inline::<I, F, R>(res_neg, &out);
-      }
-      let drop = shift.unsigned_abs();
-      if drop <= 616 {
-        let divisor: [u64; 32] = b64::pow10(drop as u32);
-        let (quot, rem) = b64::div_rem(&pow_mag, &divisor);
-        let away = b64::rounds_away(&quot, &rem, &divisor, res_neg, mode);
-        let rounded_q = if away {
-          b64::checked_add(&quot, &b64::one()).ok_or(MathsError::Overflow)?
-        } else {
-          quot
-        };
-        let out: [u64; 16] = b64::checked_resize(&rounded_q).ok_or(MathsError::Overflow)?;
-        return finish_inline::<I, F, R>(res_neg, &out);
-      }
-      return round_epsilon_inline::<I, F, R>(res_neg, &[0; 16], true, mode);
+        .saturating_add(i128::from(out_frac));
+      return finish_pos_pow32::<I, F, R>(res_neg, &pow_mag, shift, mode);
     }
     let num_exp =
-      i128::from(frac).saturating_sub(i128::from(e_base).saturating_mul(i128::from(exp_abs)));
+      i128::from(out_frac).saturating_sub(i128::from(e_base).saturating_mul(i128::from(exp_abs)));
     if num_exp < 0 {
       return round_epsilon_inline::<I, F, R>(res_neg, &[0; 16], true, mode);
     }
@@ -667,11 +716,192 @@ where
     }
   }
   let prec = bigfloat::prec_for_digits(digits);
-  let mut t = bigfloat::ln_from_dec(mag, frac, prec).mul_u64(exp_abs);
+  let mut t = bigfloat::ln_from_dec(mag, orig_frac, prec).mul_u64(exp_abs);
   if exp_neg {
     t = t.negated();
   }
   eval_exp_signed_inline::<I, F, R>(&t, res_neg, mode)
+}
+
+/// Evaluates `x^(signed_exp)` for `x` at the scale of `Decimal<I, F, R>`.
+#[inline]
+fn pow_signed_inline<I, F, R>(
+  neg: bool,
+  mag: &[u64; 16],
+  exp_neg: bool,
+  exp_abs: u64,
+  mode: RoundingMode,
+) -> Result<Decimal<I, F, R::Inline>, MathsError>
+where
+  R: Storage,
+  (I, F): Layout<R>,
+{
+  pow_signed_from_dec::<I, F, R>(
+    neg,
+    mag,
+    Decimal::<I, F, R>::FRACTION,
+    exp_neg,
+    exp_abs,
+    mode,
+  )
+}
+
+/// If positive `mag_x / 10^frac_x` has an exact rational `q`-th root (`2 <= q <= 1023`), evaluates
+/// `(mag_x / 10^frac_x)^(±p / q)` via exact integer arithmetic. Returns `None` when the `q`-th
+/// root is irrational.
+fn try_exact_rational_pow<I, F, R>(
+  mag_x: &[u64; 16],
+  frac_x: u32,
+  exp_neg: bool,
+  p: u64,
+  q: u32,
+  mode: RoundingMode,
+) -> Option<Result<Decimal<I, F, R::Inline>, MathsError>>
+where
+  R: Storage,
+  (I, F): Layout<R>,
+{
+  debug_assert!(q >= 2 && !b64::is_zero(mag_x));
+  let mut num = *mag_x;
+  let tz2 = b64::lowest_one(&num).unwrap_or(0).min(frac_x);
+  if tz2 > 0 {
+    num = b64::shift_right(&num, tz2);
+  }
+  let a_x = frac_x - tz2;
+  if !a_x.is_multiple_of(q) {
+    return None;
+  }
+  let mut b_x = frac_x;
+  while b_x > 0 {
+    let (quot, rem) = b64::div_rem_limb(&num, 5);
+    if rem == 0 {
+      num = quot;
+      b_x -= 1;
+    } else {
+      break;
+    }
+  }
+  if !b_x.is_multiple_of(q) {
+    return None;
+  }
+  let n = b64::nth_root(&num, q);
+  let (pow_n, ovf) = b64::overflowing_pow(&n, q);
+  if ovf || !b64::eq(&pow_n, &num) {
+    return None;
+  }
+  let a_r = a_x / q;
+  let b_r = b_x / q;
+  let f_r = a_r.max(b_r);
+  let mut n_dec = if f_r > a_r {
+    b64::shift_left(&n, f_r - a_r)
+  } else {
+    n
+  };
+  let mut rem_5 = f_r - b_r;
+  while rem_5 > 0 {
+    let step = rem_5.min(27);
+    let mul = u128::from(5u64.pow(step));
+    let mut carry = 0u128;
+    for limb in &mut n_dec {
+      let val = u128::from(*limb) * mul + carry;
+      *limb = val as u64;
+      carry = val >> 64;
+    }
+    debug_assert_eq!(carry, 0);
+    rem_5 -= step;
+  }
+  Some(pow_signed_from_dec::<I, F, R>(
+    false, &n_dec, f_r, exp_neg, p, mode,
+  ))
+}
+
+/// Evaluates `((-1)^neg_x * mag_x / 10^F)^((-1)^neg_y * mag_y / 10^frac_y)` for an exponent of
+/// any decimal layout `(frac_y, digits_y)`.
+fn powd_parts_inline<I, F, R>(
+  neg_x: bool,
+  mag_x: &[u64; 16],
+  neg_y: bool,
+  mag_y: &[u64; 16],
+  frac_y: u32,
+  digits_y: u32,
+  mode: RoundingMode,
+) -> Result<Decimal<I, F, R::Inline>, MathsError>
+where
+  R: Storage,
+  (I, F): Layout<R>,
+{
+  if b64::is_zero(mag_y) {
+    return one_inline::<I, F, R>();
+  }
+  if b64::is_zero(mag_x) {
+    return if neg_y {
+      Err(MathsError::Domain)
+    } else {
+      Ok(zero_inline::<I, F, R>())
+    };
+  }
+  let frac_x = Decimal::<I, F, R>::FRACTION;
+  let p10_x: [u64; 16] = b64::pow10(frac_x);
+  let (y_int, y_rem) = if frac_y == 0 {
+    (*mag_y, [0u64; 16])
+  } else {
+    let p10_y: [u64; 16] = b64::pow10(frac_y);
+    b64::div_rem(mag_y, &p10_y)
+  };
+  if b64::is_zero(&y_rem) {
+    let fits_u64 = y_int[1..].iter().all(|&limb| limb == 0);
+    if fits_u64 {
+      return pow_signed_from_dec::<I, F, R>(neg_x, mag_x, frac_x, neg_y, y_int[0], mode);
+    }
+    let res_neg = neg_x && (y_int[0] & 1) == 1;
+    if b64::eq(mag_x, &p10_x) {
+      return finish_inline::<I, F, R>(res_neg, &p10_x);
+    }
+    let prec = bigfloat::prec_for_digits(Decimal::<I, F, R>::DIGITS.max(digits_y));
+    let ln_x = bigfloat::ln_from_dec(mag_x, frac_x, prec);
+    let y_bf = BigFloat::from_limbs_slice(&y_int, neg_y, prec, 0);
+    let t = y_bf.mul(&ln_x);
+    return eval_exp_signed_inline::<I, F, R>(&t, res_neg, mode);
+  }
+  if neg_x {
+    return Err(MathsError::Domain);
+  }
+  if b64::eq(mag_x, &p10_x) {
+    return one_inline::<I, F, R>();
+  }
+  let mut p_limbs = *mag_y;
+  let tz2 = b64::lowest_one(&p_limbs).unwrap_or(0).min(frac_y);
+  if tz2 > 0 {
+    p_limbs = b64::shift_right(&p_limbs, tz2);
+  }
+  let a_y = frac_y - tz2;
+  let mut b_y = frac_y;
+  while b_y > 0 {
+    let (quot, rem) = b64::div_rem_limb(&p_limbs, 5);
+    if rem == 0 {
+      p_limbs = quot;
+      b_y -= 1;
+    } else {
+      break;
+    }
+  }
+  if a_y <= 9 && b_y <= 4 {
+    let q = (1u32 << a_y) * 5u32.pow(b_y);
+    if q <= 1023 && p_limbs[1..].iter().all(|&limb| limb == 0) {
+      let p = p_limbs[0];
+      if q == 2 && !neg_y && p == 1 {
+        return sqrt_inline::<I, F, R>(false, mag_x, mode);
+      }
+      if let Some(res) = try_exact_rational_pow::<I, F, R>(mag_x, frac_x, neg_y, p, q, mode) {
+        return res;
+      }
+    }
+  }
+  let prec = bigfloat::prec_for_digits(Decimal::<I, F, R>::DIGITS.max(digits_y));
+  let ln_x = bigfloat::ln_from_dec(mag_x, frac_x, prec);
+  let y_bf = BigFloat::from_decimal(mag_y, neg_y, frac_y, prec);
+  let t = y_bf.mul(&ln_x);
+  eval_exp_signed_inline::<I, F, R>(&t, false, mode)
 }
 
 /// Rounds a precomputed irrational constant table entry to `Decimal<I, F, R::Inline>`.
@@ -797,7 +1027,15 @@ where
   /// error or overflow.
   #[must_use]
   #[inline]
-  pub fn checked_powd(&self, exp: &Self, mode: RoundingMode) -> Option<Self> {
+  pub fn checked_powd<I2, F2, R2>(
+    &self,
+    exp: &Decimal<I2, F2, R2>,
+    mode: RoundingMode,
+  ) -> Option<Self>
+  where
+    R2: Storage,
+    (I2, F2): Layout<R2>,
+  {
     self.try_powd(exp, mode).ok()
   }
 
@@ -808,61 +1046,27 @@ where
   /// Returns [`MathsError::Domain`] if `self` is zero with negative `exp`, or negative with a
   /// non-integer `exp`; returns [`MathsError::Overflow`] if the rounded result exceeds the range
   /// of `Self`.
-  pub fn try_powd(&self, exp: &Self, mode: RoundingMode) -> Result<Self, MathsError> {
+  pub fn try_powd<I2, F2, R2>(
+    &self,
+    exp: &Decimal<I2, F2, R2>,
+    mode: RoundingMode,
+  ) -> Result<Self, MathsError>
+  where
+    R2: Storage,
+    (I2, F2): Layout<R2>,
+  {
     let (neg_x, mag_x) = rounded::extract_mag_sign(self);
     let (neg_y, mag_y) = rounded::extract_mag_sign(exp);
-    if b64::is_zero(&mag_y) {
-      return one_inline::<I, F, R>().map(Self::from_inline);
-    }
-    if b64::is_zero(&mag_x) {
-      return if neg_y {
-        Err(MathsError::Domain)
-      } else {
-        Ok(Self::from_inline(zero_inline::<I, F, R>()))
-      };
-    }
-    let frac = Self::FRACTION;
-    let p10: [u64; 16] = b64::pow10(frac);
-    let (y_int, y_rem) = if frac == 0 {
-      (mag_y, [0u64; 16])
-    } else {
-      b64::div_rem(&mag_y, &p10)
-    };
-    let y_is_int = b64::is_zero(&y_rem);
-    if y_is_int {
-      let fits_u64 = y_int[1..].iter().all(|&limb| limb == 0);
-      if fits_u64 {
-        return pow_signed_inline::<I, F, R>(neg_x, &mag_x, neg_y, y_int[0], mode)
-          .map(Self::from_inline);
-      }
-      let res_neg = neg_x && (y_int[0] & 1) == 1;
-      if b64::eq(&mag_x, &p10) {
-        return finish_inline::<I, F, R>(res_neg, &p10).map(Self::from_inline);
-      }
-      let prec = bigfloat::prec_for_digits(Self::DIGITS);
-      let ln_x = bigfloat::ln_from_dec(&mag_x, frac, prec);
-      let y_bf = BigFloat::from_limbs_slice(&y_int, neg_y, prec, 0);
-      let t = y_bf.mul(&ln_x);
-      return eval_exp_signed_inline::<I, F, R>(&t, res_neg, mode).map(Self::from_inline);
-    }
-    if neg_x {
-      return Err(MathsError::Domain);
-    }
-    if frac > 0 && b64::is_zero(&y_int) {
-      let (twice_rem, ovf) = b64::overflowing_add(&y_rem, &y_rem);
-      if !ovf && b64::eq(&twice_rem, &p10) {
-        return if neg_y {
-          inv_sqrt_inline::<I, F, R>(&mag_x, mode).map(Self::from_inline)
-        } else {
-          sqrt_inline::<I, F, R>(false, &mag_x, mode).map(Self::from_inline)
-        };
-      }
-    }
-    let prec = bigfloat::prec_for_digits(Self::DIGITS);
-    let ln_x = bigfloat::ln_from_dec(&mag_x, frac, prec);
-    let y_bf = BigFloat::from_decimal(&mag_y, neg_y, frac, prec);
-    let t = y_bf.mul(&ln_x);
-    eval_exp_signed_inline::<I, F, R>(&t, false, mode).map(Self::from_inline)
+    powd_parts_inline::<I, F, R>(
+      neg_x,
+      &mag_x,
+      neg_y,
+      &mag_y,
+      Decimal::<I2, F2, R2>::FRACTION,
+      Decimal::<I2, F2, R2>::DIGITS,
+      mode,
+    )
+    .map(Self::from_inline)
   }
 
   /// Raises `self` to an `f64` power `exp`, rounded under `mode`, or returns `None` on non-finite
@@ -920,11 +1124,23 @@ where
     if neg_x {
       return Err(MathsError::Domain);
     }
-    if exp.to_bits() == 0.5_f64.to_bits() {
+    let p10: [u64; 16] = b64::pow10(frac);
+    if b64::eq(&mag_x, &p10) {
+      return one_inline::<I, F, R>().map(Self::from_inline);
+    }
+    let tz = parts.significand.trailing_zeros();
+    let sig = parts.significand >> tz;
+    let e2 = parts.exponent + tz as i32;
+    debug_assert!(e2 < 0);
+    let k = (-e2) as u32;
+    if k == 1 && !parts.negative && sig == 1 {
       return sqrt_inline::<I, F, R>(false, &mag_x, mode).map(Self::from_inline);
     }
-    if exp.to_bits() == (-0.5_f64).to_bits() {
-      return inv_sqrt_inline::<I, F, R>(&mag_x, mode).map(Self::from_inline);
+    if k <= 9
+      && let Some(res) =
+        try_exact_rational_pow::<I, F, R>(&mag_x, frac, parts.negative, sig, 1u32 << k, mode)
+    {
+      return res.map(Self::from_inline);
     }
     let prec = bigfloat::prec_for_digits(Self::DIGITS);
     let ln_x = bigfloat::ln_from_dec(&mag_x, frac, prec);
@@ -1279,8 +1495,12 @@ where
   }
 
   #[inline]
-  fn try_powd(&self, exp: &Self, mode: RoundingMode) -> Result<Self, MathsError> {
-    Self::try_powd(self, exp, mode)
+  fn try_powd<E: FixedDecimal>(&self, exp: &E, mode: RoundingMode) -> Result<Self, MathsError> {
+    let (neg_x, mag_x) = rounded::extract_mag_sign(self);
+    let repr = FixedDecimal::repr(exp.to_inline());
+    let (neg_y, mag_y) = rounded::extract_coeff_mag_sign(StorageCore::twin(&repr, Token::new()));
+    powd_parts_inline::<I, F, R>(neg_x, &mag_x, neg_y, &mag_y, E::FRACTION, E::DIGITS, mode)
+      .map(Self::from_inline)
   }
 
   #[inline]
@@ -1389,8 +1609,8 @@ where
   }
 
   #[inline]
-  fn try_powd(&self, exp: &Self, mode: RoundingMode) -> Result<Self, MathsError> {
-    let val = self.value().try_powd(exp.value(), mode)?;
+  fn try_powd<E: FixedDecimal>(&self, exp: &E, mode: RoundingMode) -> Result<Self, MathsError> {
+    let val = self.value().try_powd(exp, mode)?;
     Ok(Self::new(val, scaled::fraction_scale::<Self>()))
   }
 
@@ -1572,7 +1792,7 @@ where
   /// error or overflow.
   #[must_use]
   #[inline]
-  pub fn checked_powd(&self, exp: &Self, mode: RoundingMode) -> Option<Self> {
+  pub fn checked_powd<E: FixedDecimal>(&self, exp: &E, mode: RoundingMode) -> Option<Self> {
     <Self as DecimalMaths>::checked_powd(self, exp, mode)
   }
 
@@ -1584,7 +1804,7 @@ where
   /// non-integer `exp`; returns [`MathsError::Overflow`] if the rounded result exceeds the range
   /// of `D`.
   #[inline]
-  pub fn try_powd(&self, exp: &Self, mode: RoundingMode) -> Result<Self, MathsError> {
+  pub fn try_powd<E: FixedDecimal>(&self, exp: &E, mode: RoundingMode) -> Result<Self, MathsError> {
     <Self as DecimalMaths>::try_powd(self, exp, mode)
   }
 

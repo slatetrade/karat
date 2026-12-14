@@ -406,11 +406,10 @@ fn rem_by_zero_panics() {
 #[test]
 fn heap_storages_rounded() {
   use karat::{Int, typenum::U256};
-  use std::{boxed::Box, rc::Rc, sync::Arc};
+  use std::{boxed::Box, rc::Rc};
 
   type BoxD = Decimal<U20, U56, Int<U256, Box<[u64; 4]>>>;
   type RcD = Decimal<U20, U56, Int<U256, Rc<[u64; 4]>>>;
-  type ArcD = Decimal<U20, U56, Int<U256, Arc<[u64; 4]>>>;
 
   let mut a: Rounded<BoxD, HalfEven> = "12.5".parse().unwrap();
   let b: Rounded<BoxD, HalfEven> = "2.5".parse().unwrap();
@@ -425,9 +424,14 @@ fn heap_storages_rounded() {
   let r2: Rounded<RcD, HalfUp> = "4".parse().unwrap();
   assert_eq!((&r1 / &r2).to_string(), "0.25");
 
-  let a1: Rounded<ArcD, Down> = "10".parse().unwrap();
-  let a2: Rounded<ArcD, Down> = "3".parse().unwrap();
-  assert!((&a1 / &a2).to_string().starts_with("3.3333333333"));
+  #[cfg(target_has_atomic = "ptr")]
+  {
+    use std::sync::Arc;
+    type ArcD = Decimal<U20, U56, Int<U256, Arc<[u64; 4]>>>;
+    let a1: Rounded<ArcD, Down> = "10".parse().unwrap();
+    let a2: Rounded<ArcD, Down> = "3".parse().unwrap();
+    assert!((&a1 / &a2).to_string().starts_with("3.3333333333"));
+  }
 }
 
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
@@ -574,4 +578,25 @@ fn rounded_mode_free_maths() {
   let r_pi = RS::try_pi().unwrap();
   assert_eq!(r_pi.to_string(), "3.14159266");
   assert_eq!(r_pi.as_inner().scale(), 8);
+
+  // Cross-layout Rounded::checked_powd / try_powd across distinct storage and policy types.
+  use karat::typenum::U1;
+  type UnsignedR = Rounded<Decimal<U10, U8, u64>, HalfEven>;
+  type SignedExpR = Rounded<Decimal<U2, U0>, Down>;
+  assert_eq!(
+    UnsignedR::new(dec!(2))
+      .try_powd(&SignedExpR::new(dec!(-3)))
+      .unwrap()
+      .to_string(),
+    "0.125"
+  );
+  type IntCeilR = Rounded<Decimal<U10, U0>, Ceiling>;
+  type FracExpR = Rounded<Decimal<U2, U1>, HalfEven>;
+  assert_eq!(
+    IntCeilR::new(dec!(4))
+      .checked_powd(&FracExpR::new(dec!(1.5)))
+      .unwrap()
+      .to_string(),
+    "8"
+  );
 }

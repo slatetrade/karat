@@ -480,7 +480,7 @@ fn pow_all_variants_and_edge_cases() {
     Err(MathsError::Domain)
   );
   assert_eq!(
-    D28::ZERO.try_powd(&dec!(-0.5), RoundingMode::HalfEven),
+    D28::ZERO.try_powd(&dec!(-0.5 as D28), RoundingMode::HalfEven),
     Err(MathsError::Domain)
   );
   assert_eq!(
@@ -490,7 +490,7 @@ fn pow_all_variants_and_edge_cases() {
 
   // Negative base with non-integer exponent -> Domain; non-finite f64 -> NonFiniteExponent.
   assert_eq!(
-    dec!(-2 as D28).try_powd(&dec!(0.5), RoundingMode::HalfEven),
+    dec!(-2 as D28).try_powd(&dec!(0.5 as D28), RoundingMode::HalfEven),
     Err(MathsError::Domain)
   );
   assert_eq!(
@@ -585,7 +585,7 @@ fn pow_all_variants_and_edge_cases() {
   // Fractional powd and powf, including exact 0.5 / -0.5.
   assert_eq!(
     dec!(4 as D28)
-      .try_powd(&dec!(-0.5), RoundingMode::HalfEven)
+      .try_powd(&dec!(-0.5 as D28), RoundingMode::HalfEven)
       .unwrap(),
     dec!(0.5)
   );
@@ -597,21 +597,21 @@ fn pow_all_variants_and_edge_cases() {
   );
   assert_eq!(
     dec!(2 as D28)
-      .try_powd(&dec!(1.5), RoundingMode::HalfEven)
+      .try_powd(&dec!(1.5 as D28), RoundingMode::HalfEven)
       .unwrap()
       .to_string(),
     "2.8284271247461900976033774484"
   );
   assert_eq!(
     dec!(3.5 as D28)
-      .try_powd(&dec!(2.25), RoundingMode::HalfEven)
+      .try_powd(&dec!(2.25 as D28), RoundingMode::HalfEven)
       .unwrap()
       .to_string(),
     "16.7553343983754108060189284262"
   );
   assert_eq!(
     dec!(2 as D28)
-      .try_powd(&dec!(-1.25), RoundingMode::HalfEven)
+      .try_powd(&dec!(-1.25 as D28), RoundingMode::HalfEven)
       .unwrap()
       .to_string(),
     "0.4204482076268572715155627381"
@@ -625,7 +625,7 @@ fn pow_all_variants_and_edge_cases() {
   );
   assert_eq!(
     dec!(-2 as D28)
-      .try_powd(&dec!(3), RoundingMode::HalfEven)
+      .try_powd(&dec!(3 as D28), RoundingMode::HalfEven)
       .unwrap(),
     dec!(-8)
   );
@@ -981,15 +981,227 @@ fn scaled_unsigned_and_trait_dispatch() {
   assert!(!MathsError::NonFiniteExponent.to_string().is_empty());
 }
 
+#[test]
+fn exact_representable_powers_all_modes() {
+  type D8 = Decimal<U10, U8>;
+
+  let powd_cases = [
+    ("4", "1.5", "8"),
+    ("9", "1.5", "27"),
+    ("32", "0.2", "2"),
+    ("81", "0.75", "27"),
+    ("2.25", "1.5", "3.375"),
+    ("0.0625", "0.25", "0.5"),
+    ("625", "0.25", "5"),
+    ("1024", "0.1", "2"),
+    ("0.25", "-1.5", "8"),
+    ("0.0625", "-0.75", "8"),
+  ];
+  for (base_s, exp_s, expected) in powd_cases {
+    let base: D8 = base_s.parse().unwrap();
+    let exp: D8 = exp_s.parse().unwrap();
+    for mode in ALL_MODES {
+      assert_eq!(
+        base.try_powd(&exp, mode).unwrap().to_string(),
+        expected,
+        "{base_s}^{exp_s} mode={mode}"
+      );
+    }
+  }
+
+  let powf_cases = [
+    ("4", 1.5_f64, "8"),
+    ("9", 1.5_f64, "27"),
+    ("2.25", 1.5_f64, "3.375"),
+    ("0.0625", 0.25_f64, "0.5"),
+    ("0.25", -1.5_f64, "8"),
+  ];
+  for (base_s, exp_f, expected) in powf_cases {
+    let base: D8 = base_s.parse().unwrap();
+    for mode in ALL_MODES {
+      assert_eq!(
+        base.try_powf(exp_f, mode).unwrap().to_string(),
+        expected,
+        "{base_s}^{exp_f} mode={mode}"
+      );
+    }
+  }
+
+  // Exact negative power of a base whose reduced mantissa is 5: 0.50^-1000 == 2^1000.
+  type D305 = Decimal<U305, U2, i1024>;
+  let half: D305 = "0.50".parse().unwrap();
+  let pow2_1000 = "\
+10715086071862673209484250490600018105614048117055336074437503883703510511249361\
+22493198378815695858127594672917553146825187145285692314043598457757469857480393\
+45677748242309854210746050623711418779541821530464749835819412673987675591655439\
+46077062914571196477686542167660429831652624386837205668069376";
+  for mode in ALL_MODES {
+    assert_eq!(
+      half.try_powi(-1000, mode).unwrap().to_string(),
+      pow2_1000,
+      "0.50^-1000 mode={mode}"
+    );
+  }
+
+  // Exact negative power of a base whose reduced mantissa is 2: 0.2^-439 == 5^439.
+  use karat::typenum::U307;
+  type D307 = Decimal<U307, U1, u1024>;
+  let fifth: D307 = "0.2".parse().unwrap();
+  let pow5_439 = "\
+70442036573682676549979635333990733626164350281192871361559135791038285753487543\
+20407683252191444984251679748026716820348830581495335264327008768397087534125607\
+70096255606550173694274849035492314362157712176657223641317643810720045951941052\
+4798611893137624690778533960433538396728181396611034870147705078125";
+  for mode in ALL_MODES {
+    assert_eq!(
+      fifth.try_powi(-439, mode).unwrap().to_string(),
+      pow5_439,
+      "0.2^-439 mode={mode}"
+    );
+  }
+}
+
+#[test]
+fn cross_layout_powd() {
+  use karat::FixedDecimal;
+
+  fn pow_generic<T: DecimalMaths, E: FixedDecimal>(x: &T, exp: &E, mode: RoundingMode) -> T {
+    x.try_powd(exp, mode).unwrap()
+  }
+
+  // Unsigned base raised to a negative signed exponent.
+  type UnsignedD = Decimal<U10, U8, u64>;
+  type SignedIntExp = Decimal<U2, U0>;
+  for mode in ALL_MODES {
+    assert_eq!(
+      dec!(2 as UnsignedD)
+        .try_powd(&dec!(-3 as SignedIntExp), mode)
+        .unwrap()
+        .to_string(),
+      "0.125"
+    );
+  }
+  assert_eq!(
+    pow_generic(
+      &dec!(2 as UnsignedD),
+      &dec!(-3 as SignedIntExp),
+      RoundingMode::HalfEven
+    )
+    .to_string(),
+    "0.125"
+  );
+
+  // Pure-fraction base (INTEGRAL == 0) raised to an exponent >= 1.
+  type Discount = Decimal<U0, U8>;
+  type Years = Decimal<U4, U1>;
+  assert_eq!(
+    dec!(0.95 as Discount)
+      .try_powd(&dec!(12.5 as Years), RoundingMode::HalfEven)
+      .unwrap()
+      .to_string(),
+    "0.52667786"
+  );
+
+  // Pure-integer base (FRACTION == 0) raised to fractional exponents.
+  type IntD = Decimal<U10, U0>;
+  type FracExp = Decimal<U2, U1>;
+  for mode in ALL_MODES {
+    assert_eq!(
+      dec!(4 as IntD)
+        .try_powd(&dec!(0.5 as FracExp), mode)
+        .unwrap()
+        .to_string(),
+      "2"
+    );
+    assert_eq!(
+      dec!(4 as IntD)
+        .try_powd(&dec!(1.5 as FracExp), mode)
+        .unwrap()
+        .to_string(),
+      "8"
+    );
+  }
+  let half_tie_expected = [
+    (RoundingMode::Up, "1"),
+    (RoundingMode::Down, "0"),
+    (RoundingMode::Ceiling, "1"),
+    (RoundingMode::Floor, "0"),
+    (RoundingMode::HalfUp, "1"),
+    (RoundingMode::HalfDown, "0"),
+    (RoundingMode::HalfEven, "0"),
+    (RoundingMode::Up05, "1"),
+  ];
+  for (mode, expected) in half_tie_expected {
+    assert_eq!(
+      dec!(4 as IntD)
+        .try_powd(&dec!(-0.5 as FracExp), mode)
+        .unwrap()
+        .to_string(),
+      expected,
+      "4^-0.5 on IntD mode={mode}"
+    );
+  }
+
+  // Scaled cross-layout powd with both bare Decimal and Scaled exponents.
+  type SUnsigned = Scaled<UnsignedD>;
+  let sb: SUnsigned = "2.0".parse().unwrap();
+  let r1 = sb
+    .try_powd(&dec!(-3 as SignedIntExp), RoundingMode::HalfEven)
+    .unwrap();
+  assert_eq!(r1.to_string(), "0.12500000");
+  assert_eq!(r1.scale(), 8);
+  let se: Scaled<SignedIntExp> = "-3".parse().unwrap();
+  let r2 = sb.try_powd(&se, RoundingMode::HalfEven).unwrap();
+  assert_eq!(r2.to_string(), "0.12500000");
+  assert_eq!(r2.scale(), 8);
+}
+
+#[test]
+fn tan_convergents_near_pi_over_2() {
+  use karat::{
+    i576,
+    typenum::{U7, U150, U300},
+  };
+
+  type D150 = Decimal<U150, U10, i576>;
+  let x150: D150 = "\
+560219497580947057306773633539996755265808961197716652143547400795416199119304\
+244301217303604639042434558619309009200178983897773604265856872012543833"
+    .parse()
+    .unwrap();
+  assert_eq!(
+    x150.try_tan(RoundingMode::HalfEven).unwrap().to_string(),
+    "\
+-946868119415161689720259272044113678988391503851784812235062518363973115825679\
+366799744734078870066785725279707314417546168197067580816218220039741997.0414018593"
+  );
+
+  type D300 = Decimal<U300, U7, i1024>;
+  let x300: D300 = "\
+219447912624940484398761823140896675503531936692212883190492145302809473295183\
+278827692883602268851497005685565410108046733653940445218472946432586924572909\
+932047904306028850762089979592367259028683904661530649454960148191802406089151\
+60275700679157944912620668398103078409210240256854194720076369274"
+    .parse()
+    .unwrap();
+  assert_eq!(
+    x300.try_tan(RoundingMode::HalfEven).unwrap().to_string(),
+    "\
+406208524478409897633292836974554746046526855485458532546913334968990987769520\
+391333426195496774829226380530703537226008169254190247264042263970932663697092\
+131693548982316421250564971156495363632440782682345901212909158772187979271634\
+88769637291472899319249945040285170411666790079379961004801725003.2778745"
+  );
+}
+
 #[cfg(any(feature = "std", feature = "alloc"))]
 #[test]
 fn heap_storages_maths() {
   use karat::{Int, typenum::U256};
-  use std::{boxed::Box, rc::Rc, sync::Arc};
+  use std::{boxed::Box, rc::Rc};
 
   type BoxD = Decimal<U20, U56, Int<U256, Box<[u64; 4]>>>;
   type RcD = Decimal<U20, U56, Int<U256, Rc<[u64; 4]>>>;
-  type ArcD = Decimal<U20, U56, Int<U256, Arc<[u64; 4]>>>;
 
   let b: BoxD = "2".parse().unwrap();
   assert_eq!(
@@ -1001,11 +1213,16 @@ fn heap_storages_maths() {
     r.try_exp(RoundingMode::HalfEven).unwrap().to_string(),
     "2.71828182845904523536028747135266249775724709369995957497"
   );
-  let a: ArcD = "2".parse().unwrap();
-  assert_eq!(
-    a.try_ln(RoundingMode::HalfEven).unwrap().to_string(),
-    "0.69314718055994530941723212145817656807550013436025525412"
-  );
+  #[cfg(target_has_atomic = "ptr")]
+  {
+    use std::sync::Arc;
+    type ArcD = Decimal<U20, U56, Int<U256, Arc<[u64; 4]>>>;
+    let a: ArcD = "2".parse().unwrap();
+    assert_eq!(
+      a.try_ln(RoundingMode::HalfEven).unwrap().to_string(),
+      "0.69314718055994530941723212145817656807550013436025525412"
+    );
+  }
 }
 
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]

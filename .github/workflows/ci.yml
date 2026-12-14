@@ -66,7 +66,7 @@ jobs:
       run: |
         cargo hack clippy --each-feature
         cargo clippy --lib --test web3_codecs --features serde,eip55,bs58
-        cargo clippy --lib --test decimal_maths --test rounded --features serde,maths
+        cargo clippy --lib --test decimal_maths --test rounded --test allocations --features serde,maths,arbitrary,proptest,quickcheck,triomphe
 
   # Run tests on some extra platforms
   cross:

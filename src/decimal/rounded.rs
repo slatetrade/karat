@@ -1282,7 +1282,10 @@ where
   /// error or overflow.
   #[must_use]
   #[inline]
-  pub fn checked_powd(&self, exp: &Self) -> Option<Self> {
+  pub fn checked_powd<E, P2>(&self, exp: &Rounded<E, P2>) -> Option<Self>
+  where
+    E: FixedDecimal,
+  {
     self.inner.checked_powd(&exp.inner, P::MODE).map(Self::new)
   }
 
@@ -1294,7 +1297,10 @@ where
   /// non-integer `exp`; returns [`MathsError::Overflow`] if the rounded result exceeds the range
   /// of `D`.
   #[inline]
-  pub fn try_powd(&self, exp: &Self) -> Result<Self, MathsError> {
+  pub fn try_powd<E, P2>(&self, exp: &Rounded<E, P2>) -> Result<Self, MathsError>
+  where
+    E: FixedDecimal,
+  {
     self.inner.try_powd(&exp.inner, P::MODE).map(Self::new)
   }
 

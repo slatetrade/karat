@@ -1,6 +1,6 @@
 //! Precomputed high-precision mathematical constants for `Decimal` maths.
 //!
-//! All constants are generated and cross-verified to 800 decimal digits against independent
+//! All constants are generated and cross-verified to 1300 decimal digits against independent
 //! derivations (`pi` via Machin and Gauss-Legendre AGM; `e`, `ln(2)`, `ln(10)`, `sqrt(2)` via
 //! series/integer root and exponential identities).
 
@@ -85,9 +85,27 @@ pub(super) const PI_OVER_2_MANT: [u64; 20] = [
 /// Top 64 bits of `sqrt(2) / 2` (`floor(sqrt(2)/2 * 2^64)`), used for `ln` normalization.
 pub(super) const SQRT_2_OVER_2_TOP: u64 = 0xb504f333f9de6484;
 
-/// `floor((2 / pi) * 2^(64 * 37))` in little-endian 64-bit limbs (2368 bits, ~712 digits).
-/// Used for Payne-Hanek trigonometric range reduction across all 1..=308 decimal digits.
-pub(super) const TWO_OVER_PI: [u64; 37] = [
+/// `floor((2 / pi) * 2^(64 * 54))` in little-endian 64-bit limbs (3456 bits, ~1040 digits).
+/// Used for Payne-Hanek trigonometric range reduction across all 1..=308 decimal digits, including
+/// `tan` near odd multiples of `pi / 2`.
+pub(super) const TWO_OVER_PI: [u64; 54] = [
+  0x1df35be01834132e,
+  0x08cb7de050c017a7,
+  0x4d58e232cac616e3,
+  0x9bde2822d2e88628,
+  0x5dd7de16de3b5892,
+  0xcdc4ef09366cd43f,
+  0x652289e83260bfe6,
+  0x9947fbacd87f7eb7,
+  0xff319f6a1e666157,
+  0x1f001b0af1dfce19,
+  0x24778ad623545ab9,
+  0xd9d63b3884a7cb23,
+  0xb07ae715175649c0,
+  0x64abd770f87c6357,
+  0x1810a3fc764d2a9d,
+  0xa7b4d55537f63ed7,
+  0x9b0062337cd2b497,
   0x467d862d71e39ac6,
   0xc4ad414d2c5d000c,
   0x15c614b59d19c3c2,
