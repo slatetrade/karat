@@ -4657,3 +4657,158 @@ mod decimal_maths {
   #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
   heap_maths!(triomphe_arc, TriompheArc);
 }
+
+#[cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc")))]
+mod zeroize_allocations {
+  use ::zeroize::{Zeroize, Zeroizing};
+  use karat::{
+    Decimal, FixedDecimal, FixedHash, HalfEven, Rounded, Scaled,
+    typenum::{U20, U56, U160, U4096},
+    web3::BoxedBloom,
+  };
+
+  use super::*;
+
+  #[test]
+  fn boxed_zeroize_is_in_place_and_preserves_allocation_counts() {
+    type BoxU256 = Uint<U256, Box<[u64; 4]>>;
+    type BoxI256 = Int<U256, Box<[u64; 4]>>;
+    type BoxU4096 = Uint<U4096, Box<[u64; 64]>>;
+    type BoxBits256 = FixedBits<U256, Box<[u64; 4]>>;
+    type BoxBytes256 = FixedBytes<U256, Box<[u64; 4]>>;
+    type BoxHash256 = FixedHash<U256, Box<[u64; 4]>>;
+    type BoxHash160 = FixedHash<U160, Box<[u8; 20]>>;
+    type BoxDec = Decimal<U20, U56, Int<U256, Box<[u64; 4]>>>;
+
+    let mut u256 = black_box(BoxU256::from_limbs([1, 2, 3, u64::MAX]));
+    let addr = address(&u256);
+    allocates!(0, 0; u256.zeroize());
+    assert!(u256.is_zero());
+    assert_eq!(address(&u256), addr);
+
+    let mut u4096 = black_box(BoxU4096::from_limbs([0xa5a5_5a5a_u64; 64]));
+    let addr = address(&u4096);
+    allocates!(0, 0; u4096.zeroize());
+    assert!(u4096.is_zero());
+    assert_eq!(address(&u4096), addr);
+
+    let mut i256 = black_box(BoxI256::from_limbs([u64::MAX; 4]));
+    let addr = address(&i256);
+    allocates!(0, 0; i256.zeroize());
+    assert!(i256.is_zero());
+    assert_eq!(address(&i256), addr);
+
+    let mut bits = black_box(BoxBits256::from_uint(BoxU256::from_limbs([0x55; 4])));
+    let addr = address(bits.as_uint());
+    allocates!(0, 0; bits.zeroize());
+    assert!(bits.as_uint().is_zero());
+    assert_eq!(bits.count_ones(), 0);
+    assert_eq!(address(bits.as_uint()), addr);
+
+    let mut bytes = black_box(BoxBytes256::repeat_byte(0xab));
+    let addr = std::ptr::from_ref(bytes.as_words());
+    allocates!(0, 0; bytes.zeroize());
+    assert!(bytes.is_zero());
+    assert_eq!(std::ptr::from_ref(bytes.as_words()), addr);
+
+    let mut bloom = black_box(BoxedBloom::repeat_byte(0x7f));
+    let addr = std::ptr::from_ref(bloom.as_words());
+    allocates!(0, 0; bloom.zeroize());
+    assert!(bloom.is_zero());
+    assert_eq!(std::ptr::from_ref(bloom.as_words()), addr);
+
+    let mut hash256 = black_box(BoxHash256::repeat_byte(0xde));
+    let addr = std::ptr::from_ref(hash256.as_words());
+    allocates!(0, 0; hash256.zeroize());
+    assert!(hash256.is_zero());
+    assert_eq!(std::ptr::from_ref(hash256.as_words()), addr);
+
+    let mut hash160 = black_box(BoxHash160::repeat_byte(0x33));
+    let addr = std::ptr::from_ref(hash160.as_words());
+    allocates!(0, 0; hash160.zeroize());
+    assert!(hash160.is_zero());
+    assert_eq!(std::ptr::from_ref(hash160.as_words()), addr);
+
+    let raw_dec = black_box(Box::new([123_456u64, 789, 0, 0]));
+    let addr = std::ptr::from_ref(&*raw_dec);
+    let mut dec = black_box(BoxDec::from_repr(BoxI256::from(raw_dec)).unwrap());
+    allocates!(0, 0; dec.zeroize());
+    assert!(dec.is_zero());
+    assert_eq!(address(&dec.repr()), addr);
+
+    let raw_scaled = black_box(Box::new([222_333u64, 444, 0, 0]));
+    let addr = std::ptr::from_ref(&*raw_scaled);
+    let mut scaled = black_box(Scaled::new(
+      BoxDec::from_repr(BoxI256::from(raw_scaled)).unwrap(),
+      8,
+    ));
+    allocates!(0, 0; scaled.zeroize());
+    assert!(scaled.value().is_zero());
+    assert_eq!(scaled.scale(), 0);
+    assert_eq!(address(&scaled.into_value().repr()), addr);
+
+    let raw_rounded = black_box(Box::new([555_666u64, 777, 0, 0]));
+    let addr = std::ptr::from_ref(&*raw_rounded);
+    let mut rounded: Rounded<BoxDec, HalfEven> = black_box(Rounded::new(
+      BoxDec::from_repr(BoxI256::from(raw_rounded)).unwrap(),
+    ));
+    allocates!(0, 0; rounded.zeroize());
+    assert!(rounded.as_inner().is_zero());
+    assert_eq!(address(&rounded.into_inner().repr()), addr);
+
+    let mut wrap = black_box(Wrapping(BoxU256::from_limbs([9, 8, 7, 6])));
+    let addr = address(&wrap.0);
+    allocates!(0, 0; wrap.zeroize());
+    assert!(wrap.0.is_zero());
+    assert_eq!(address(&wrap.0), addr);
+
+    let mut sat = black_box(Saturating(BoxI256::from_limbs([u64::MAX; 4])));
+    let addr = address(&sat.0);
+    allocates!(0, 0; sat.zeroize());
+    assert!(sat.0.is_zero());
+    assert_eq!(address(&sat.0), addr);
+
+    // Dropping `Zeroizing<BoxU256>` zeroes in place and frees once without allocating.
+    let secret = black_box(Zeroizing::new(BoxU256::from_limbs([0xdead_beef; 4])));
+    allocates!(0, 1; drop(secret));
+  }
+
+  #[test]
+  fn working_space_drop_zeroize_adds_zero_allocations() {
+    type BoxU256 = Uint<U256, Box<[u64; 4]>>;
+    type BoxU4096 = Uint<U4096, Box<[u64; 64]>>;
+
+    let div_a = black_box(BoxU256::from_limbs([5, 0, 0, 1]));
+    let div_b = black_box(BoxU256::from_limbs([3, 1, 0, 0]));
+    let one_limb = black_box(BoxU256::from_limbs([7, 0, 0, 0]));
+    let coprime = black_box(BoxU256::from_limbs([5, 0, 2, 0]));
+    let no_inv = black_box(BoxU256::from_limbs([3, 0, 6, 0]));
+    let mod_odd = black_box(BoxU256::from_limbs([3, 0, 12, 0]));
+    let wide_g1 = black_box(BoxU256::from_limbs([0, 0, 6, 0]));
+    let wide_g2 = black_box(BoxU256::from_limbs([0, 0, 10, 0]));
+
+    let mut pow_res = allocates!(1 + WORK, WORK; div_a.pow_mod(&one_limb, &mod_odd));
+    allocates!(0, 0; pow_res.zeroize());
+    assert!(pow_res.is_zero());
+
+    let mut inv_res = allocates!(1 + WORK, WORK; coprime.inv_mod(&mod_odd)).unwrap();
+    allocates!(0, 0; inv_res.zeroize());
+    assert!(inv_res.is_zero());
+
+    assert!(allocates!(WORK, WORK; no_inv.inv_mod(&mod_odd)).is_none());
+    allocates!(1 + WORK, WORK; div_a.mul_mod(&div_b, &mod_odd));
+    allocates!(1 + WORK, WORK; wide_g1.gcd(&wide_g2));
+    allocates!(3 + WORK, WORK; wide_g1.extended_gcd(&wide_g2));
+
+    let mut limbs_a = [0u64; 64];
+    let mut limbs_b = [0u64; 64];
+    limbs_a[..32].fill(3);
+    limbs_b[..32].fill(5);
+    let a4096 = black_box(BoxU4096::from_limbs(limbs_a));
+    let b4096 = black_box(BoxU4096::from_limbs(limbs_b));
+    let odd4096 = black_box(<BoxU4096 as FixedInteger>::max_value());
+    allocates!(1 + WORK, WORK; &a4096 * &b4096);
+    allocates!(1 + WORK, WORK; a4096.mul_redc(&b4096, &odd4096, 1));
+    allocates!(1 + WORK, WORK; a4096.square_redc(&odd4096, 1));
+  }
+}
