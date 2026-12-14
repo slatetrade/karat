@@ -747,7 +747,7 @@ impl<D: ToPrimitive, P> ToPrimitive for Rounded<D, P> {
 }
 
 #[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
-impl<D: FromPrimitive, P> FromPrimitive for Rounded<D, P> {
+impl<D: FromPrimitive + DecimalFloat, P: RoundingPolicy> FromPrimitive for Rounded<D, P> {
   #[inline]
   fn from_isize(n: isize) -> Option<Self> {
     D::from_isize(n).map(Self::new)
@@ -810,12 +810,16 @@ impl<D: FromPrimitive, P> FromPrimitive for Rounded<D, P> {
 
   #[inline]
   fn from_f32(n: f32) -> Option<Self> {
-    D::from_f32(n).map(Self::new)
+    <D as DecimalFloat>::round_from_f32(n, P::MODE)
+      .ok()
+      .map(Self::new)
   }
 
   #[inline]
   fn from_f64(n: f64) -> Option<Self> {
-    D::from_f64(n).map(Self::new)
+    <D as DecimalFloat>::round_from_f64(n, P::MODE)
+      .ok()
+      .map(Self::new)
   }
 }
 

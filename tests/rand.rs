@@ -10,8 +10,8 @@ use ::rand::{
 };
 use karat::{
   B32, B160, B256, B2048, Decimal, FixedBits, FixedBytes, FixedHash, H1, H160, H256, H2048,
-  HalfEven, Int, NonZeroInt, NonZeroUint, Rounded, Saturating, Uint, Wrapping, dec, i0, i1, i7,
-  i200, i256, i1024, i4096,
+  HalfEven, Int, Layout, NonZeroInt, NonZeroUint, Rounded, Saturating, Storage, Uint, Wrapping,
+  dec, i0, i1, i7, i200, i256, i1024, i4096,
   rand::{
     UniformDecimal, UniformInt, UniformRounded, UniformSaturating, UniformUint, UniformWrapping,
   },
@@ -115,6 +115,16 @@ fn chi_squared_uniform(counts: &[usize], total: usize) -> f64 {
       (diff * diff) / expected
     })
     .sum()
+}
+
+/// Verifies `StandardUniform` on `Decimal` compiles under minimal bounds (`R: Storage`,
+/// `(I, F): Layout<R>`) without requiring `FixedDecimal`.
+fn sample_decimal_minimal_bounds<I, F, R>(rng: &mut impl Rng) -> Decimal<I, F, R>
+where
+  R: Storage,
+  (I, F): Layout<R>,
+{
+  rng.random()
 }
 
 /// Verifies `Clone`, `PartialEq`, `Eq`, and `Debug` on any sampler.
@@ -306,15 +316,15 @@ fn standard_uniform_fixed_bits_bytes_hashes_decimals_and_wrappers() {
   type MaxSigned = Decimal<U307, U0, i1024>;
 
   for _ in 0..32 {
-    let p: Price = rng.random();
+    let p: Price = sample_decimal_minimal_bounds(&mut rng);
     assert!((Price::MIN..=Price::MAX).contains(&p));
-    let f: PureFrac = rng.random();
+    let f: PureFrac = sample_decimal_minimal_bounds(&mut rng);
     assert!((PureFrac::MIN..=PureFrac::MAX).contains(&f));
-    let t: TokenAmt = rng.random();
+    let t: TokenAmt = sample_decimal_minimal_bounds(&mut rng);
     assert!((TokenAmt::MIN..=TokenAmt::MAX).contains(&t));
-    let mu: MaxUnsigned = rng.random();
+    let mu: MaxUnsigned = sample_decimal_minimal_bounds(&mut rng);
     assert!((MaxUnsigned::MIN..=MaxUnsigned::MAX).contains(&mu));
-    let ms: MaxSigned = rng.random();
+    let ms: MaxSigned = sample_decimal_minimal_bounds(&mut rng);
     assert!((MaxSigned::MIN..=MaxSigned::MAX).contains(&ms));
   }
 
@@ -584,7 +594,7 @@ fn heap_storages_rand() {
   let _fb: BoxFb256 = rng.random();
   let _fby: BoxFby256 = rng.random();
   let _fh: RcFh256 = rng.random();
-  let d: BoxDec = rng.random();
+  let d: BoxDec = sample_decimal_minimal_bounds(&mut rng);
   assert!((BoxDec::min_value()..=BoxDec::max_value()).contains(&d));
   let rd: Rounded<RcDec, HalfEven> = rng.random();
   assert!((RcDec::min_value()..=RcDec::max_value()).contains(rd.as_inner()));

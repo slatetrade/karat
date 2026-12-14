@@ -8,8 +8,8 @@ use ::num_traits::{
   Unsigned, WrappingAdd, WrappingMul, WrappingNeg, WrappingShl, WrappingShr, WrappingSub, Zero,
 };
 use karat::{
-  Decimal, Down, HalfEven, HalfUp, Int, ParseErrorKind, Rounded, Saturating, Scaled, Uint, Up,
-  Wrapping, dec, i0, i1, i7, i200, i256, i1024, n,
+  Decimal, Down, Floor, HalfEven, HalfUp, Int, ParseErrorKind, Rounded, Saturating, Scaled, Uint,
+  Up, Wrapping, dec, i0, i1, i7, i200, i256, i1024, n,
   typenum::{U0, U2, U8, U10, U64, U256, U307, U308},
   u0, u1, u7, u200, u256, u1024, u2048,
 };
@@ -843,7 +843,11 @@ fn rounded_decimal_and_scaled_closed_ring() {
   assert_eq!(sp2.as_inner().scale(), 2);
   assert_eq!(sp2.to_string(), "2.25");
 
-  // `ToPrimitive` / `FromPrimitive` on `Rounded`.
+  // `ToPrimitive` / `FromPrimitive` on `Rounded`: floats honor the static policy `P::MODE`.
+  type RFloor = Rounded<Decimal<U10, U2>, Floor>;
+  type RScaledUp = Rounded<Scaled<Decimal<U10, U2>>, Up>;
+  type RScaledFloor = Rounded<Scaled<Decimal<U10, U2>>, Floor>;
+
   assert_eq!(ToPrimitive::to_i32(&R::new(dec!(-9.99))), Some(-9i32));
   assert_eq!(
     <R as FromPrimitive>::from_i32(-9),
@@ -853,6 +857,48 @@ fn rounded_decimal_and_scaled_closed_ring() {
     <R as FromPrimitive>::from_f64(1.125),
     Some(R::new(dec!(1.12)))
   );
+  assert_eq!(
+    <RUp as FromPrimitive>::from_f64(1.125),
+    Some(RUp::new(dec!(1.13)))
+  );
+  assert_eq!(
+    <RUp as FromPrimitive>::from_f32(1.125),
+    Some(RUp::new(dec!(1.13)))
+  );
+  assert_eq!(
+    <RUp as FromPrimitive>::from_f64(-1.125),
+    Some(RUp::new(dec!(-1.13)))
+  );
+  assert_eq!(
+    <RFloor as FromPrimitive>::from_f64(1.375),
+    Some(RFloor::new(dec!(1.37)))
+  );
+  assert_eq!(
+    <RFloor as FromPrimitive>::from_f32(-1.125),
+    Some(RFloor::new(dec!(-1.13)))
+  );
+  assert_eq!(
+    <RFrac as FromPrimitive>::from_f64(0.129),
+    Some(RFrac::new(dec!(0.12)))
+  );
+  assert_eq!(
+    <RFrac as FromPrimitive>::from_f32(-0.125),
+    Some(RFrac::new(dec!(-0.12)))
+  );
+  let scaled_up_f64 = <RScaledUp as FromPrimitive>::from_f64(1.125).unwrap();
+  assert_eq!(scaled_up_f64.to_string(), "1.13");
+  assert_eq!(scaled_up_f64.as_inner().scale(), 2);
+  let scaled_up_f32 = <RScaledUp as FromPrimitive>::from_f32(-1.125).unwrap();
+  assert_eq!(scaled_up_f32.to_string(), "-1.13");
+  assert_eq!(scaled_up_f32.as_inner().scale(), 2);
+  let scaled_floor_f64 = <RScaledFloor as FromPrimitive>::from_f64(1.375).unwrap();
+  assert_eq!(scaled_floor_f64.to_string(), "1.37");
+  assert_eq!(scaled_floor_f64.as_inner().scale(), 2);
+  assert_eq!(<RUp as FromPrimitive>::from_f64(f64::NAN), None);
+  assert_eq!(<RUp as FromPrimitive>::from_f64(f64::INFINITY), None);
+  assert_eq!(<RFloor as FromPrimitive>::from_f32(f32::NEG_INFINITY), None);
+  assert_eq!(<RScaledUp as FromPrimitive>::from_f64(f64::NAN), None);
+  assert_eq!(<RScaledUp as FromPrimitive>::from_f32(f32::INFINITY), None);
 }
 
 #[test]

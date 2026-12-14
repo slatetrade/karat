@@ -35,9 +35,9 @@ use ::rand::{
 use typenum::{NonZero, Sum};
 
 use crate::{
-  BitWidth, BytesRepr, Decimal, DigitCount, FitsBits, FitsBytes, FixedBits, FixedBytes,
-  FixedDecimal, FixedHash, FixedNonZero, Int, IntRepr, NonZeroInt, NonZeroIntRepr, NonZeroUint,
-  NonZeroUintRepr, Rounded, Saturating, Uint, UintRepr, Wrapping,
+  BitWidth, BytesRepr, Decimal, DigitCount, FitsBits, FitsBytes, FixedBits, FixedBytes, FixedHash,
+  FixedNonZero, Int, IntRepr, NonZeroInt, NonZeroIntRepr, NonZeroUint, NonZeroUintRepr, Rounded,
+  Saturating, Uint, UintRepr, Wrapping,
   bytes::repr::BytesCore,
   i1024,
   integer::byte_count,
@@ -414,26 +414,31 @@ impl<I, F, R> Distribution<Decimal<I, F, R>> for StandardUniform
 where
   R: Storage,
   (I, F): Layout<R>,
-  Decimal<I, F, R::Inline>: FixedDecimal,
 {
   #[inline]
   fn sample<RngT: Rng + ?Sized>(&self, rng: &mut RngT) -> Decimal<I, F, R> {
-    let min = <Decimal<I, F, R::Inline> as FixedDecimal>::min_value().repr;
-    let max = <Decimal<I, F, R::Inline> as FixedDecimal>::max_value().repr;
-    let span: u1024 = if R::SIGNED {
-      let lo: i1024 = min.convert(Token::new());
-      let hi: i1024 = max.convert(Token::new());
-      hi.cast_unsigned().wrapping_sub(&lo.cast_unsigned())
+    // Signed layouts hold at most 307 digits (`2 * (10^307 - 1) < 2^1024`), and unsigned layouts
+    // at most 308 digits (`10^308 - 1 < 2^1024`).
+    let (max_u, span, span_bits): (u1024, u1024, u32) = const {
+      let max_u = crate::int::u1024::max_magnitude(Decimal::<I, F, R>::DIGITS);
+      let span = if R::SIGNED {
+        max_u.wrapping_add(&max_u)
+      } else {
+        max_u
+      };
+      let span_bits = match span.highest_one() {
+        Some(idx) => idx + 1,
+        None => 0,
+      };
+      (max_u, span, span_bits)
+    };
+    let offset = Uint::wrap(sample_uint_offset_inclusive(&span.repr, span_bits, rng));
+    let coeff: R::Inline = if R::SIGNED {
+      let lo: i1024 = max_u.cast_signed().wrapping_neg();
+      lo.wrapping_add_unsigned(&offset).convert(Token::new())
     } else {
-      let lo: u1024 = min.convert(Token::new());
-      let hi: u1024 = max.convert(Token::new());
-      hi.wrapping_sub(&lo)
+      offset.convert(Token::new())
     };
-    let span_bits = match span.repr.highest_one_bits(1024, Token::new()) {
-      Some(idx) => idx + 1,
-      None => 0,
-    };
-    let coeff = sample_decimal_coeff_inclusive::<R, RngT>(min, max, span_bits, rng);
     Decimal::from_coeff(R::from_twin(coeff, Token::new()))
   }
 }
