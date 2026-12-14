@@ -8,10 +8,10 @@ use core::{
 use typenum::{B0, B1, IsLessOrEqual, LeEq, Or, Sum, Unsigned};
 
 use sealed::{
-  ConvertFrom, DigitsOf, FractionNotReduced, HasDivIntermediate, InPlace, IntegralNotReduced,
-  ReprWidensTo, SignKept, SignPick, WidensTo,
+  ConvertFrom, DigitsOf, FractionNotReduced, HasDivIntermediate, IntegralNotReduced, ReprWidensTo,
+  SignKept, SignPick, WidensTo,
 };
-pub(crate) use sealed::{InlineCore, LayoutDigits, StorageCore, Token, Work};
+pub(crate) use sealed::{InPlace, InlineCore, LayoutDigits, StorageCore, Token, Work};
 
 use crate::{
   Int, Uint, i192, i256, i320, i384, i448, i512, i576, i640, i704, i768, i832, i896, i960, i1024,
@@ -254,7 +254,11 @@ mod sealed {
 
   /// Seals [`MutableStorage`](super::MutableStorage): the storages that hold the coefficient in
   /// place, which every inline storage does.
-  pub trait InPlace {}
+  pub trait InPlace {
+    /// Securely zeroes the stored coefficient in place without reallocating.
+    #[cfg(feature = "zeroize")]
+    fn zeroize_storage(&mut self, token: Token);
+  }
 
   /// Seals [`FitsDigits`](super::FitsDigits).
   pub trait DigitsOf<Repr> {}
@@ -798,7 +802,13 @@ macro_rules! impl_storage {
       }
     }
 
-    impl InPlace for $repr {}
+    impl InPlace for $repr {
+      #[cfg(feature = "zeroize")]
+      #[inline]
+      fn zeroize_storage(&mut self, _: Token) {
+        ::zeroize::Zeroize::zeroize(self);
+      }
+    }
 
     impl Storage for $repr {
       type Inline = Self;

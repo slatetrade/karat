@@ -102,6 +102,11 @@ macro_rules! decimal_storages {
       B: FillsRepr<[u64; N]>,
       $integer<B, [u64; N]>: InlineStorage,
     {
+      #[cfg(feature = "zeroize")]
+      #[inline]
+      fn zeroize_storage(&mut self, _: Token) {
+        ::zeroize::Zeroize::zeroize(self);
+      }
     }
 
     #[cfg_attr(docsrs, doc(cfg($cfg)))]

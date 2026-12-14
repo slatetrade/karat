@@ -24,13 +24,13 @@ pub(crate) use array_size::{Array, ArrayLength};
 ))]
 pub(crate) use heap::{ArrayLimb, ArrayRepr};
 pub(crate) use sealed::{
-  Canonical, InlineIntConsts, InlineUintConsts, IntCore, IntWidth, ReprLimb, TypenumNumber,
-  UintCore, UintWidth, View,
+  Canonical, InlineIntConsts, InlineUintConsts, IntCore, IntWidth, MutableRepr, ReprLimb,
+  TypenumNumber, UintCore, UintWidth, View,
 };
 
 use sealed::{
-  BitsBelow2Pow32, BitsFill, BitsFit, BitsOf, DefaultArray, DefaultRepr, LimbFor, MutableRepr,
-  NativeBitsFit, NativeReprFilled, NonZeroRepr, ReprFilled, Width,
+  BitsBelow2Pow32, BitsFill, BitsFit, BitsOf, DefaultArray, DefaultRepr, LimbFor, NativeBitsFit,
+  NativeReprFilled, NonZeroRepr, ReprFilled, Width,
 };
 
 use crate::{
@@ -158,7 +158,11 @@ mod sealed {
   /// Seals [`UintReprMut`](super::UintReprMut) and [`IntReprMut`](super::IntReprMut): the
   /// storages that hold the value in place, which every native integer and every array of limbs
   /// does.
-  pub trait MutableRepr {}
+  pub trait MutableRepr {
+    /// Securely zeroes all bits of this storage in place without reallocating.
+    #[cfg(feature = "zeroize")]
+    fn zeroize_repr(&mut self, token: Token);
+  }
 
   /// Seals [`LimbArray`](super::LimbArray). Each impl requires `Bits: Unsigned`, which `typenum`
   /// seals, so that no other crate can implement `LimbArray` for a limb type with a width of its
@@ -2817,7 +2821,13 @@ macro_rules! array_storage {
       type Unsigned = Self;
     }
 
-    impl<const N: usize> MutableRepr for [$limb; N] {}
+    impl<const N: usize> MutableRepr for [$limb; N] {
+      #[cfg(feature = "zeroize")]
+      #[inline]
+      fn zeroize_repr(&mut self, _: Token) {
+        ::zeroize::Zeroize::zeroize(self.as_mut_slice());
+      }
+    }
 
     impl<const N: usize> UintReprMut for [$limb; N] {}
 
@@ -4037,9 +4047,21 @@ macro_rules! native_storage {
       type Unsigned = core::num::NonZero<$uint>;
     }
 
-    impl MutableRepr for $uint {}
+    impl MutableRepr for $uint {
+      #[cfg(feature = "zeroize")]
+      #[inline]
+      fn zeroize_repr(&mut self, _: Token) {
+        ::zeroize::Zeroize::zeroize(self);
+      }
+    }
 
-    impl MutableRepr for $int {}
+    impl MutableRepr for $int {
+      #[cfg(feature = "zeroize")]
+      #[inline]
+      fn zeroize_repr(&mut self, _: Token) {
+        ::zeroize::Zeroize::zeroize(self);
+      }
+    }
 
     impl UintReprMut for $uint {}
 

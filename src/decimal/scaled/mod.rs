@@ -228,6 +228,13 @@ impl<D> Scaled<D> {
   pub(crate) const fn set_scale(&mut self, scale: u16) {
     self.scale = scale;
   }
+
+  /// Borrows the scale mutably for volatile zeroization.
+  #[cfg(feature = "zeroize")]
+  #[inline]
+  pub(crate) const fn scale_mut(&mut self) -> &mut u16 {
+    &mut self.scale
+  }
 }
 
 // Not `const`: stable Rust rejects a `const fn` that moves a field out of a value of a generic

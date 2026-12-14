@@ -898,6 +898,54 @@
 //!     `Sqlite`, lossless `SmallInt` / `Integer` / `BigInt` where the width fits, and lossless
 //!     `TinyInt` / `Unsigned<...>` on `Mysql`, with polymorphic `FromSql`.
 //!   - [`Wrapping`] and [`Saturating`]: transparent delegation.
+//!
+//! # Optional `zeroize` integration
+//!
+//! The `zeroize` (`1`, `default-features = false`) feature is pure `no_std` and turns on neither
+//! `std` nor `alloc`; `alloc` weakly forwards `zeroize?/alloc`, and `std` weakly forwards
+//! `zeroize?/std`.
+//!
+//! - Implements `zeroize::Zeroize` across all mutable inline storages (`u8`..`u128`,
+//!   `i8`..`i128`, `[L; N]`) and `Box<[L; N]>` heap storages (wiping the boxed array in place
+//!   without reallocating or dropping the `Box`):
+//!   - [`Uint`] and [`FixedBits`] (`R:` [`UintReprMut`]), [`Int`] (`R:` [`IntReprMut`]),
+//!     [`FixedBytes`] and [`FixedHash`] (`R:` [`BytesReprMut`]), and [`Decimal`] (`R:`
+//!     [`MutableStorage`]).
+//!   - [`Scaled`] (zeroizing both its inner decimal and its `scale`), [`Rounded`], [`Wrapping`],
+//!     and [`Saturating`] (whenever their inner type implements `zeroize::Zeroize`).
+//!   - Every implementing type automatically works with `zeroize::Zeroizing<T>` for automatic
+//!     zeroization on drop (`ZeroizeOnDrop`).
+//! - [`NonZeroUint`], [`NonZeroInt`], and shared immutable heap storages (`Rc`, `Arc`, and
+//!   `triomphe::Arc`) intentionally do not implement `zeroize::Zeroize` because zero violates the
+//!   non-zero invariant and shared allocations cannot be mutated exclusively.
+//! - **Working-space `Drop` zeroization:** When `std` or `alloc` is also enabled, temporary
+//!   working-space buffers allocated by wide-integer operations (`*`, `/`, `%`, `pow`, `gcd`,
+//!   `extended_gcd`, `inv_ring`, `mul_redc`, `square_redc`, and [`ModularOps`] such as `pow_mod`,
+//!   `inv_mod`, and `mul_mod`) are held in an RAII guard whose `Drop` volatile-zeroes the buffer
+//!   before deallocation on both normal return and panic unwind, with zero extra heap allocations.
+//! - **Compiler stack-spill caveat:** Rust compilers may spill register or stack temporaries
+//!   across stack frames during moves or stack-only computations. For secret key material, prefer
+//!   `Box<[u64; N]>` heap storages wrapped in `zeroize::Zeroizing<...>` and build with
+//!   `--cfg karat_work_stack="0"` so multi-limb arithmetic spills working space onto the
+//!   drop-zeroized heap buffer instead of stack scratch arrays.
+//!
+//! ```
+//! # #[cfg(feature = "zeroize")]
+//! # {
+//! use karat::{Decimal, Scaled, typenum::{U8, U10}, u256};
+//! use zeroize::{Zeroize, Zeroizing};
+//!
+//! let mut secret = Zeroizing::new(u256::from(0xdead_beef_u64));
+//! assert!(!secret.is_zero());
+//! secret.zeroize();
+//! assert!(secret.is_zero());
+//!
+//! let mut amount: Scaled<Decimal<U10, U8>> = "123.4500".parse().unwrap();
+//! amount.zeroize();
+//! assert!(amount.value().is_zero());
+//! assert_eq!(amount.scale(), 0);
+//! # }
+//! ```
 #![cfg_attr(not(feature = "std"), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(docsrs, allow(unused_attributes))]
@@ -1111,6 +1159,9 @@ pub mod serde;
 mod view;
 pub mod web3;
 mod width;
+#[cfg(feature = "zeroize")]
+#[cfg_attr(docsrs, doc(cfg(feature = "zeroize")))]
+mod zeroize;
 
 /// The items that the expansions of [`dec!`], [`n!`], [`b!`] and [`h!`] name from the crate that
 /// calls them. They are not part of the API, and may change in any release.
