@@ -946,6 +946,75 @@
 //! assert_eq!(amount.scale(), 0);
 //! # }
 //! ```
+//!
+//! # Optional `alloy-primitives` and `async-graphql` integrations
+//!
+//! - `alloy-primitives` (`1`, `default-features = false`, `target_has_atomic = "ptr"`, `std`
+//!   weakly forwarding `alloy-primitives?/std`) implements lossless bidirectional `From`
+//!   conversions across all inline and heap storages without turning on `std` or `alloc` of this
+//!   crate:
+//!   - [`Uint`] <-> `alloy_primitives::Uint<BITS, LIMBS>`, [`Int`] <->
+//!     `alloy_primitives::Signed<BITS, LIMBS>`, and [`FixedBits`] <->
+//!     `alloy_primitives::ruint::Bits<BITS, LIMBS>` for all matching `(Bits, BITS, LIMBS)` widths
+//!     where `Const<BITS>: ToUInt` and `Const<LIMBS>: ToUInt` (`0..=1024` plus powers of two and
+//!     `2^k - 1` up to `65536`).
+//!   - [`FixedBytes`] and [`FixedHash`] <-> `alloy_primitives::FixedBytes<N>` for every matching
+//!     byte width `Bits == 8 * N` (including `karat::web3::Selector` <-> `alloy_primitives::Selector`
+//!     and `karat::web3::BlockNonce` <-> `alloy_primitives::B64`).
+//!   - `FixedHash<U160, R>` (`H160` / `karat::web3::Address`) <-> `alloy_primitives::Address`, and
+//!     `FixedBytes<U2048, R>` (`B2048` / `karat::web3::Bloom` / `karat::web3::BoxedBloom`) <->
+//!     `alloy_primitives::Bloom`.
+//! - `async-graphql` (`7.2`, `default-features = false`, requires Rust 1.89+) implements
+//!   `TypeName`, `ScalarType`, `InputType`, and `OutputType` (compatible with
+//!   `async-graphql/boxed-trait`) across all `Send + Sync` storages (inline, `Box`, `Arc`,
+//!   `triomphe::Arc`) with collision-free GraphQL scalar names without turning on `std` or `alloc`
+//!   of this crate:
+//!   - [`FixedHash`] (`H{BITS}`), [`FixedBytes`] (`B{BITS}`), and [`FixedBits`] (`Bits{BITS}`):
+//!     accept both `Value::String` (`0x`-prefixed or bare fixed-width hex) and `Value::Binary`
+//!     (exact `BYTES` big-endian wire bytes), and always emit `Value::String("0x...")` (`"0x"` at
+//!     zero bits).
+//!   - [`Uint`] (`U{BITS}`), [`Int`] (`I{BITS}`), [`NonZeroUint`] (`NonZeroU{BITS}`), and
+//!     [`NonZeroInt`] (`NonZeroI{BITS}`): accept decimal or `0x`-prefixed hexadecimal
+//!     `Value::String` and exact integer `Value::Number` (rejecting floats); emit `Value::Number`
+//!     when the type fits signed 32-bit GraphQL `Int` (`Uint`/`NonZeroUint` `<= 31` bits,
+//!     `Int`/`NonZeroInt` `<= 32` bits) and decimal `Value::String` for wider types.
+//!   - [`Decimal`] (`Decimal_{I}_{F}` / `UnsignedDecimal_{I}_{F}`) and [`Scaled`]
+//!     (`ScaledDecimal_{I}_{F}` / `UnsignedScaledDecimal_{I}_{F}`): accept exact `Value::String`
+//!     and exact integer `Value::Number` (rejecting floats) and always emit exact `Value::String`.
+//!   - [`Rounded`], [`Wrapping`], and [`Saturating`]: delegate transparently to their inner type.
+//!
+//! ```
+//! # #[cfg(all(feature = "alloy-primitives", target_has_atomic = "ptr"))]
+//! # {
+//! use karat::web3::{Address, U256, h, n};
+//!
+//! let addr: Address = h!("0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045");
+//! let alloy_addr = alloy_primitives::Address::from(addr);
+//! assert_eq!(Address::from(alloy_addr), addr);
+//!
+//! let wei: U256 = n!(1_000_000_000_000_000_000);
+//! let alloy_wei = alloy_primitives::U256::from(wei);
+//! assert_eq!(U256::from(alloy_wei), wei);
+//! # }
+//! ```
+//!
+//! ```
+//! # #[cfg(feature = "async-graphql")]
+//! # {
+//! use async_graphql::{InputType, OutputType, ScalarType, Value};
+//! use karat::{Decimal, H160, h, typenum::{U8, U10}, u256};
+//!
+//! assert_eq!(<H160 as InputType>::type_name(), "H160");
+//! assert_eq!(<u256 as OutputType>::type_name(), "U256");
+//! assert_eq!(<Decimal<U10, U8> as InputType>::type_name(), "Decimal_10_8");
+//!
+//! let addr: H160 = h!("0xd8da6bf26964af9d7eed9e03e53415d37aa96045");
+//! assert_eq!(
+//!   <H160 as ScalarType>::parse(Value::String(addr.to_string())).unwrap(),
+//!   addr
+//! );
+//! # }
+//! ```
 #![cfg_attr(not(feature = "std"), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(docsrs, allow(unused_attributes))]
@@ -953,11 +1022,17 @@
 
 // `std` names the standard library with the `std` feature, and the `alloc` crate in a `no_std`
 // build with the `alloc` feature, so that heap code spells its paths through `std` in every build
-// that has a heap. A unit-test build always has the standard library, which the tests use.
-#[cfg(all(not(feature = "std"), not(test), feature = "alloc"))]
+// that has a heap. Unit tests and `async-graphql` (whose `#[Scalar]` expansion references
+// `::std::*` items that `alloc` does not provide) always link the standard library.
+#[cfg(all(
+  not(feature = "std"),
+  not(test),
+  not(feature = "async-graphql"),
+  feature = "alloc"
+))]
 extern crate alloc as std;
 
-#[cfg(any(feature = "std", test))]
+#[cfg(any(feature = "std", test, feature = "async-graphql"))]
 extern crate std;
 
 #[cfg(test)]
@@ -1121,6 +1196,12 @@ pub(crate) const TABLE_BUDGET: usize =
 pub(crate) const LOCAL_WORK: usize = if WORK_STACK < 1024 { WORK_STACK } else { 1024 };
 
 pub mod aliases;
+#[cfg(all(feature = "alloy-primitives", target_has_atomic = "ptr"))]
+#[cfg_attr(
+  docsrs,
+  doc(cfg(all(feature = "alloy-primitives", target_has_atomic = "ptr")))
+)]
+mod alloy;
 #[cfg(feature = "arbitrary")]
 #[cfg_attr(docsrs, doc(cfg(feature = "arbitrary")))]
 mod arbitrary;
@@ -1128,10 +1209,18 @@ mod arbitrary;
 #[cfg_attr(docsrs, doc(cfg(feature = "borsh")))]
 mod borsh;
 mod bytes;
-#[cfg(any(feature = "postgres-types", feature = "sqlx", feature = "diesel"))]
+#[cfg(any(
+  feature = "postgres-types",
+  feature = "sqlx",
+  feature = "diesel",
+  feature = "async-graphql"
+))]
 mod db;
 mod decimal;
 mod format;
+#[cfg(feature = "async-graphql")]
+#[cfg_attr(docsrs, doc(cfg(feature = "async-graphql")))]
+mod graphql;
 mod hash;
 mod int;
 mod integer;

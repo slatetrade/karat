@@ -19,12 +19,14 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DbDecodeError {
   /// The database text does not match a valid decimal integer.
+  #[cfg(any(feature = "sqlx", feature = "diesel-mysql", feature = "diesel-sqlite"))]
   InvalidSyntax,
   /// A negative value cannot be represented in an unsigned target type.
   NegativeUnsigned,
   /// Zero cannot be represented in a non-zero integer (`NonZeroUint` or `NonZeroInt`).
   ZeroForNonZero,
   /// A non-zero fractional part cannot be represented without precision loss.
+  #[cfg(any(feature = "sqlx", feature = "diesel-mysql", feature = "diesel-sqlite"))]
   PrecisionLoss,
   /// The value exceeds the representable range of the target type.
   Overflow,
@@ -39,9 +41,11 @@ pub(crate) enum DbDecodeError {
 impl fmt::Display for DbDecodeError {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     f.write_str(match self {
+      #[cfg(any(feature = "sqlx", feature = "diesel-mysql", feature = "diesel-sqlite"))]
       Self::InvalidSyntax => "invalid database numeric text syntax",
       Self::NegativeUnsigned => "negative value cannot be converted to an unsigned target type",
       Self::ZeroForNonZero => "zero value cannot be converted to a non-zero integer type",
+      #[cfg(any(feature = "sqlx", feature = "diesel-mysql", feature = "diesel-sqlite"))]
       Self::PrecisionLoss => "database numeric value cannot be represented without precision loss",
       Self::Overflow => "database value is out of range of the target type",
       #[cfg(any(feature = "sqlx", feature = "diesel-sqlite"))]
@@ -312,7 +316,7 @@ where
 }
 
 /// Decodes an exact signed 64-bit integer into [`Decimal<I, F, R>`].
-#[cfg(any(feature = "sqlx", feature = "diesel-sqlite"))]
+#[cfg(any(feature = "sqlx", feature = "diesel-sqlite", feature = "async-graphql"))]
 pub(crate) fn decode_decimal_i64<I, F, R>(value: i64) -> Result<Decimal<I, F, R>, DbDecodeError>
 where
   R: Storage,
@@ -342,7 +346,27 @@ where
   Ok(Decimal::from_coeff(R::from_twin(coeff, Token::new())))
 }
 
+/// Decodes an exact unsigned 64-bit integer into [`Decimal<I, F, R>`].
+#[cfg(feature = "async-graphql")]
+pub(crate) fn decode_decimal_u64<I, F, R>(value: u64) -> Result<Decimal<I, F, R>, DbDecodeError>
+where
+  R: Storage,
+  (I, F): Layout<R>,
+{
+  if value == 0 {
+    let zero: R::Inline = 0u64.convert(Token::new());
+    return Ok(Decimal::from_coeff(R::from_twin(zero, Token::new())));
+  }
+  if value.ilog10() + 1 > Decimal::<I, F, R>::INTEGRAL {
+    return Err(DbDecodeError::Overflow);
+  }
+  let pos: R::Inline = value.convert(Token::new());
+  let scaled = pos.mul_pow10(Decimal::<I, F, R>::FRACTION, Token::new());
+  Ok(Decimal::from_coeff(R::from_twin(scaled, Token::new())))
+}
+
 /// Decodes a signed 64-bit integer into [`Uint<B, R>`].
+#[cfg(any(feature = "sqlx", feature = "diesel-mysql", feature = "diesel-sqlite"))]
 pub(crate) fn decode_uint_i64<B, R>(
   value: i64,
   reject_zero: bool,
@@ -404,7 +428,11 @@ where
 }
 
 /// Decodes an unsigned 64-bit integer into [`Uint<B, R>`].
-#[cfg(any(feature = "sqlx-mysql", feature = "diesel-mysql"))]
+#[cfg(any(
+  feature = "sqlx-mysql",
+  feature = "diesel-mysql",
+  feature = "async-graphql"
+))]
 pub(crate) fn decode_uint_u64<B, R>(
   value: u64,
   reject_zero: bool,
@@ -429,7 +457,11 @@ where
 }
 
 /// Decodes an unsigned 64-bit integer into [`Int<B, R>`].
-#[cfg(any(feature = "sqlx-mysql", feature = "diesel-mysql"))]
+#[cfg(any(
+  feature = "sqlx-mysql",
+  feature = "diesel-mysql",
+  feature = "async-graphql"
+))]
 pub(crate) fn decode_int_u64<B, R>(
   value: u64,
   reject_zero: bool,
@@ -455,6 +487,7 @@ where
 
 /// Parses an integer decimal string (allowing optional trailing `.000...` fractional zeros,
 /// rejecting non-zero fractional digits with [`DbDecodeError::PrecisionLoss`]).
+#[cfg(any(feature = "sqlx", feature = "diesel-mysql", feature = "diesel-sqlite"))]
 fn parse_integer_text(s: &str) -> Result<(bool, &[u8]), DbDecodeError> {
   let bytes = s.as_bytes();
   if bytes.is_empty() {
@@ -489,6 +522,7 @@ fn parse_integer_text(s: &str) -> Result<(bool, &[u8]), DbDecodeError> {
 
 /// Accumulates a validated non-empty ASCII decimal digit slice (no leading zeros) into `U` bounded
 /// to `max_bits` bits.
+#[cfg(any(feature = "sqlx", feature = "diesel-mysql", feature = "diesel-sqlite"))]
 fn accumulate_uint_ascii<U: UintCore>(digits: &[u8], max_bits: u32) -> Result<U, DbDecodeError> {
   if max_bits == 0 {
     return Err(DbDecodeError::Overflow);
@@ -522,6 +556,7 @@ fn accumulate_uint_ascii<U: UintCore>(digits: &[u8], max_bits: u32) -> Result<U,
 }
 
 /// Decodes an integer decimal string into [`Uint<B, R>`].
+#[cfg(any(feature = "sqlx", feature = "diesel-mysql", feature = "diesel-sqlite"))]
 pub(crate) fn decode_uint_str<B, R>(s: &str, reject_zero: bool) -> Result<Uint<B, R>, DbDecodeError>
 where
   B: FitsBits<R>,
@@ -542,6 +577,7 @@ where
 }
 
 /// Decodes an integer decimal string into [`Int<B, R>`].
+#[cfg(any(feature = "sqlx", feature = "diesel-mysql", feature = "diesel-sqlite"))]
 pub(crate) fn decode_int_str<B, R>(s: &str, reject_zero: bool) -> Result<Int<B, R>, DbDecodeError>
 where
   B: FitsBits<R>,
@@ -623,19 +659,12 @@ mod tests {
   use std::{format, string::ToString};
 
   use crate::{
-    Decimal, Int, ParseErrorKind, RoundingMode, Scaled, dec, i0, i1, i7, i65, i256, i4096,
-    typenum::{U0, U1, U2, U4, U7, U63, U64, U65, U128, U256, U308, U4096},
-    u0, u7, u63, u256, u1024, u4096,
+    Decimal, ParseErrorKind, RoundingMode, Scaled, dec,
+    typenum::{U0, U2, U4, U308},
+    u1024,
   };
 
-  #[cfg(any(feature = "sqlx", feature = "diesel-sqlite"))]
-  use super::decode_decimal_i64;
-  use super::{
-    DbDecodeError, decode_decimal_str, decode_int_i64, decode_int_str, decode_scaled_str,
-    decode_uint_i64, decode_uint_str,
-  };
-  #[cfg(any(feature = "sqlx-mysql", feature = "diesel-mysql"))]
-  use super::{decode_int_u64, decode_uint_u64};
+  use super::{DbDecodeError, decode_decimal_str, decode_scaled_str};
 
   #[test]
   fn decimal_str_exact_and_errors() {
@@ -850,6 +879,7 @@ mod tests {
   #[cfg(any(feature = "sqlx", feature = "diesel-sqlite"))]
   #[test]
   fn decimal_from_i64_exact() {
+    use super::decode_decimal_i64;
     use crate::typenum::{U10, U19};
 
     type D19x2 = Decimal<U19, U2>;
@@ -885,8 +915,45 @@ mod tests {
     assert!(!DbDecodeError::UnsupportedType.to_string().is_empty());
   }
 
+  #[cfg(feature = "async-graphql")]
+  #[test]
+  fn decimal_from_u64_exact() {
+    use super::{decode_decimal_i64, decode_decimal_u64};
+    use crate::typenum::{U10, U19, U20};
+
+    assert_eq!(
+      decode_decimal_u64::<U20, U2, i128>(0).unwrap(),
+      Decimal::<U20, U2, i128>::ZERO
+    );
+    assert_eq!(
+      decode_decimal_u64::<U20, U2, i128>(u64::MAX)
+        .unwrap()
+        .to_string(),
+      "18446744073709551615"
+    );
+    assert_eq!(
+      decode_decimal_u64::<U19, U0, u64>(u64::MAX).unwrap_err(),
+      DbDecodeError::Overflow
+    );
+    assert_eq!(
+      decode_decimal_u64::<U0, U2, i16>(1).unwrap_err(),
+      DbDecodeError::Overflow
+    );
+    assert_eq!(
+      decode_decimal_i64::<U10, U2, u64>(-1).unwrap_err(),
+      DbDecodeError::NegativeUnsigned
+    );
+  }
+
+  #[cfg(any(feature = "sqlx", feature = "diesel-mysql", feature = "diesel-sqlite"))]
   #[test]
   fn integer_str_and_i64_codecs() {
+    use super::{decode_int_i64, decode_int_str, decode_uint_i64, decode_uint_str};
+    use crate::{
+      Int, i0, i1, i7, i65, i256, i4096,
+      typenum::{U1, U7, U63, U64, U65, U128, U256, U4096},
+      u0, u7, u63, u256, u4096,
+    };
     assert_eq!(
       decode_uint_str::<U0, [u64; 0]>("0", false).unwrap(),
       u0::ZERO
@@ -1010,10 +1077,18 @@ mod tests {
     assert!(!DbDecodeError::InvalidSyntax.to_string().is_empty());
   }
 
-  #[cfg(any(feature = "sqlx-mysql", feature = "diesel-mysql"))]
+  #[cfg(any(
+    feature = "sqlx-mysql",
+    feature = "diesel-mysql",
+    feature = "async-graphql"
+  ))]
   #[test]
   fn integer_u64_codecs() {
-    use crate::{Uint, typenum::U38};
+    use super::{decode_int_u64, decode_uint_u64};
+    use crate::{
+      Int, Uint, i0, i65,
+      typenum::{U1, U7, U38, U64, U65},
+    };
 
     assert_eq!(
       decode_uint_u64::<U64, u64>(u64::MAX, true).unwrap(),
