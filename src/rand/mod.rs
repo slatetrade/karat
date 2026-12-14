@@ -1,4 +1,4 @@
-//! `rand` (`0.9`, `no_std`) distributions and unbiased uniform range samplers for karat's types.
+//! `rand` (`0.10`, `no_std`) distributions and unbiased uniform range samplers for karat's types.
 //!
 //! All implementations depend only on `rand` with `default-features = false` (`rand_core` in
 //! `core`), work on 16-, 32-, and 64-bit targets, and never introduce modulo bias:
@@ -13,7 +13,7 @@
 //! - [`StandardUniform`] samples [`Wrapping`], [`Saturating`], and [`Rounded`] by delegating to
 //!   their inner types.
 //! - [`SampleUniform`] and [`UniformSampler`] (backing `rand::distr::Uniform` and
-//!   `Rng::random_range`) are implemented for [`Uint`], [`Int`], [`Decimal`], [`Wrapping`],
+//!   `RngExt::random_range`) are implemented for [`Uint`], [`Int`], [`Decimal`], [`Wrapping`],
 //!   [`Saturating`], and [`Rounded`] using bit-masked rejection sampling over the exact span
 //!   `high - low` (handling full-width `MIN..=MAX` spans without overflow, single-value ranges
 //!   with zero RNG draws, and returning [`Error::EmptyRange`] on empty intervals).
