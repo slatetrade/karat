@@ -1023,10 +1023,10 @@
 //! `alloc` builds without enabling `std` or `alloc` of this crate (`std` weakly forwards
 //! `wasm-bindgen?/std` and `js-sys?/std`). No value is coerced through lossy IEEE-754 `Number`:
 //!
-//! - **Strict UTF-16 validation:** [`wasm::validate_utf16`], [`wasm::decode_utf16_strict`], and
-//!   [`wasm::js_string_to_string`] scan UTF-16 code units and reject unpaired surrogates
-//!   (`0xD800..=0xDFFF`) with [`InvalidUtf16`] / [`WasmError`] (convertible to `JsError` and
-//!   `JsValue`) instead of silently substituting `U+FFFD`.
+//! - **Strict UTF-16 validation:** `karat::wasm::validate_utf16`,
+//!   `karat::wasm::decode_utf16_strict`, and `karat::wasm::js_string_to_string` scan UTF-16 code
+//!   units and reject unpaired surrogates (`0xD800..=0xDFFF`) with `InvalidUtf16` / `WasmError`
+//!   (convertible to `JsError` and `JsValue`) instead of silently substituting `U+FFFD`.
 //! - [`Decimal`], [`Scaled`], and [`Rounded`] <-> `js_sys::JsString`: exact decimal text on write
 //!   (preserving trailing zeros on [`Scaled`]) and strict UTF-16 validation plus exact parsing on
 //!   read across all inline and heap storages.

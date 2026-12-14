@@ -28,8 +28,12 @@
 //! every value must also read back, with a sign, zero padding and extra fraction digits.
 
 // Under Miri on a 32-bit target, the `num-bigint` and `proptest` allocations of this suite use up
-// Miri's 32-bit address space. It still runs natively, and under Miri on the 64-bit targets.
-#![cfg(not(all(miri, target_pointer_width = "32")))]
+// Miri's 32-bit address space. On `wasm32`, `proptest` is omitted from dev-dependencies because
+// its `rand`/`getrandom` backend does not target `wasm32-unknown-unknown`.
+#![cfg(all(
+  not(target_arch = "wasm32"),
+  not(all(miri, target_pointer_width = "32"))
+))]
 
 use bigdecimal::BigDecimal;
 use karat::{

@@ -529,6 +529,7 @@ fn trait_conversions_compile_across_types_wrappers_and_storages() {
   assert_roundtrip::<b0, Uint8Array>();
   assert_roundtrip::<b32, Uint8Array>();
   assert_roundtrip::<b256, Uint8Array>();
+  assert_roundtrip::<b4096, Uint8Array>();
   assert_roundtrip::<FixedHash<U0>, JsString>();
   assert_roundtrip::<FixedHash<U160, [u8; 20]>, JsString>();
   assert_roundtrip::<H160, JsString>();

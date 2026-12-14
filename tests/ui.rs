@@ -13,6 +13,8 @@
 //! `tests/ui/heap` also holds the cases that implement a trait whose items the `std` or the `alloc`
 //! feature adds, which need those items to print one error.
 
+#![cfg(not(target_arch = "wasm32"))]
+
 use std::process::Command;
 
 #[test]
