@@ -43,6 +43,9 @@ eip55 = ["dep:sha3"]
 # `bs58` without its default features: pure `no_std` Base58 encoding and decoding on `FixedBytes`
 # and `FixedHash`. `alloc` and `std` forward `bs58?/alloc` and `bs58?/std`.
 bs58 = ["dep:bs58"]
+# Pure `no_std` mathematical functions (`sqrt`, `pow*`, `exp`, `ln`, `log10`, `log2`, `sin`, `cos`,
+# `tan`, and constants) on `Decimal`, `Scaled`, and `Rounded`, with zero external dependencies.
+maths = []
 
 [dependencies]
 derive_more = { version = "2", default-features = false, features = ["is_variant", "display"] }

@@ -947,3 +947,23 @@ FEATURES
   - Added `karat::serde::eip55::{required, optional}`, `karat::serde::eip55_strict::{required,
     optional}`, and `karat::serde::base58::{required, optional}` without `is_human_readable()`
     branching or heap allocation on normal widths.
+- `Rounded<D, P>` static rounding-policy wrapper and sealed `RoundingPolicy` trait (re-exported in
+  `pub mod rounding` and at the crate root alongside policy markers `Up`, `Down`, `Ceiling`,
+  `Floor`, `HalfUp`, `HalfDown`, `HalfEven`, and `Up05`):
+  - `#[repr(transparent)]` over `D` with zero trait bounds on the struct definition, private inner
+    field, `const fn` accessors (`new`, `as_inner`, `as_inner_mut`, `mode`), `into_inner`, standard
+    forwarding traits (`Borrow`/`BorrowMut`/`AsRef`/`AsMut`, `Clone`, `Copy`, `Default`, `Eq`,
+    `Ord`, `Hash`, `Display`, `Debug`, `LowerExp`, `UpperExp`, `FromStr`, `From`), and no `Deref`.
+  - Closed rounding arithmetic (`+`, `-`, `*`, `/`, `%`, unary `-`, compound assignments,
+    `checked_*`, `Sum`, `Product`) on `Rounded<Decimal<I, F, R>, P>` and
+    `Rounded<Scaled<Decimal<I, F, R>>, P>` across all 1..=308 digits and all inline and heap
+    storages (`Box` in-place reuse, zero allocation on `None`), plus transparent `serde` and
+    `arbitrary` / `proptest` (`RoundedStrategy`, `RoundedValueTree`) / `quickcheck` support.
+- Optional pure `no_std` `maths` feature (zero external dependencies, turns on neither `std` nor
+  `alloc`) across all 1..=308 digits and all inline and heap storages:
+  - `MathsError` (`Domain`, `Overflow`, `NonFiniteExponent`), sealed `DecimalMaths` trait, inherent
+    methods on `Decimal` and `Scaled`, and mode-free delegators on `Rounded<D, P>`.
+  - Stack-only kernels with zero heap allocation on error: exact 0.5-ULP single-rounding `sqrt`,
+    `powi` / `powu` / `powd` / `powf`, `exp` / `exp_m1`, `ln` / `log10` / `log2`, Payne-Hanek
+    `sin` / `cos` / `tan` / `sin_cos`, and mathematical constants `try_pi`, `try_tau`, `try_e`,
+    `try_ln2`, `try_ln10`, and `try_sqrt2`.

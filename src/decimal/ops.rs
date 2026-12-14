@@ -30,6 +30,34 @@ pub(super) mod overflow {
   pub(crate) const fn sub() -> ! {
     panic!("attempt to subtract with overflow")
   }
+
+  /// Panics as the native `*` does where it checks for overflow.
+  #[cold]
+  #[track_caller]
+  pub(crate) const fn mul() -> ! {
+    panic!("attempt to multiply with overflow")
+  }
+
+  /// Panics as the native `/` does where it checks for overflow.
+  #[cold]
+  #[track_caller]
+  pub(crate) const fn div() -> ! {
+    panic!("attempt to divide with overflow")
+  }
+
+  /// Panics as the native `/` does for a zero divisor.
+  #[cold]
+  #[track_caller]
+  pub(crate) const fn div_by_zero() -> ! {
+    panic!("attempt to divide by zero")
+  }
+
+  /// Panics as the native `%` does for a zero divisor.
+  #[cold]
+  #[track_caller]
+  pub(crate) const fn rem_by_zero() -> ! {
+    panic!("attempt to calculate the remainder with a divisor of zero")
+  }
 }
 
 impl<I, F, R> Add for Decimal<I, F, R>

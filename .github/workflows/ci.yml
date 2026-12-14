@@ -66,6 +66,7 @@ jobs:
       run: |
         cargo hack clippy --each-feature
         cargo clippy --lib --test web3_codecs --features serde,eip55,bs58
+        cargo clippy --lib --test decimal_maths --test rounded --test allocations --features serde,maths,arbitrary,proptest,quickcheck,triomphe
 
   # Run tests on some extra platforms
   cross:
@@ -128,6 +129,8 @@ jobs:
               cargo build --target ${{ matrix.target }} --no-default-features --features eip55,bs58
               cargo build --target ${{ matrix.target }} --no-default-features --features serde,eip55,bs58
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,serde,eip55,bs58
+              cargo build --target ${{ matrix.target }} --no-default-features --features maths
+              cargo build --target ${{ matrix.target }} --no-default-features --features alloc,maths
               ;;
             *)
               cargo build --target ${{ matrix.target }}
@@ -185,21 +188,21 @@ jobs:
             exit 1
           fi
         done
-        for feature in small-stack serde arbitrary proptest quickcheck triomphe eip55 bs58; do
+        for feature in small-stack serde arbitrary proptest quickcheck triomphe eip55 bs58 maths; do
           lines=$(packages "$feature")
           if listing 'std|alloc' <<<"${lines%%$'\n'*}"; then
             echo "::error::the feature $feature turns on a tier of this crate"
             exit 1
           fi
         done
-        for feature in eip55 bs58; do
+        for feature in eip55 bs58 maths; do
           lines=$(packages "$feature")
           if listing 'std|alloc' <<<"$lines"; then
             echo "::error::the feature $feature turns on std or alloc in a dependency"
             exit 1
           fi
         done
-        for features in '' small-stack alloc alloc,small-stack serde alloc,serde triomphe alloc,serde,triomphe eip55 bs58 eip55,bs58 serde,eip55,bs58 alloc,eip55 alloc,bs58 alloc,serde,eip55,bs58; do
+        for features in '' small-stack alloc alloc,small-stack serde alloc,serde triomphe alloc,serde,triomphe eip55 bs58 eip55,bs58 serde,eip55,bs58 alloc,eip55 alloc,bs58 alloc,serde,eip55,bs58 maths alloc,maths serde,maths alloc,serde,maths; do
           lines=$(packages "$features")
           if listing std <<<"$lines"; then
             echo "::error::a build with the features '$features' has a std feature on"
@@ -234,6 +237,11 @@ jobs:
         lines=$(packages alloc)
         if grep -E '^(triomphe|sha3|bs58) v' <<<"$lines"; then
           echo "::error::--features alloc pulls an optional dependency"
+          exit 1
+        fi
+        lines=$(packages maths)
+        if grep -E '^(triomphe|sha3|bs58|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+          echo "::error::--features maths pulls an optional dependency"
           exit 1
         fi
         lines=$(
@@ -302,6 +310,11 @@ jobs:
         cargo test --test web3_codecs --no-default-features --features alloc,serde,eip55,bs58
         cargo test --test allocations --features serde,eip55,bs58,triomphe -- fixed_bytes fixed_hash
         cargo test --doc --features serde,eip55,bs58 -- serde::eip55 serde::base58
+    - name: Run maths and Rounded integration tests
+      run: |
+        cargo test --test decimal_maths --features maths,triomphe
+        cargo test --test rounded --features serde,maths,arbitrary,proptest,quickcheck,triomphe
+        cargo test --test allocations --features maths,triomphe -- decimal_maths rounded_decimal
     - name: Run the arithmetic tests without overflow checks and the Full tier of the integer serde and triomphe tests
       run: cargo test --release --lib --features serde,triomphe integer::arithmetic
     # A process of its own, with the features of the step before, so that nothing is built again:

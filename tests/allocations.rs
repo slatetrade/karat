@@ -4480,3 +4480,180 @@ mod fixed_hash {
   #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
   shared_fixed_hash!(triomphe_arc, TriompheArc);
 }
+
+mod rounded_decimal {
+  use karat::{
+    Decimal, HalfEven, Rounded,
+    typenum::{U20, U56},
+  };
+
+  use super::*;
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  #[test]
+  fn box_rounded_reuses_allocation_and_zero_alloc_on_none() {
+    type BoxD = Decimal<U20, U56, Int<U256, Box<[u64; 4]>>>;
+    type R = Rounded<BoxD, HalfEven>;
+
+    let mk = |s: &str| black_box(s.parse::<R>().unwrap());
+    let (a, b) = (mk("12.5"), mk("2.5"));
+    allocates!(0, 1; a * b);
+    let (a, b) = (mk("12.5"), mk("2.5"));
+    allocates!(0, 0; a * &b);
+    let (a, b) = (mk("12.5"), mk("2.5"));
+    allocates!(0, 0; &a * b);
+    let (a, b) = (mk("12.5"), mk("2.5"));
+    allocates!(1, 0; &a * &b);
+
+    let (mut a, b) = (mk("12.5"), mk("2.5"));
+    allocates!(0, 0; a *= &b);
+    allocates!(0, 0; a /= &b);
+    allocates!(0, 0; a += &b);
+    allocates!(0, 0; a -= &b);
+    allocates!(0, 0; a %= &b);
+
+    let zero = mk("0");
+    let big = mk("99999999999999999999");
+    assert!(allocates!(0, 0; a.checked_div(&zero)).is_none());
+    assert!(allocates!(0, 0; big.checked_mul(&big)).is_none());
+    assert!(allocates!(1, 0; a.checked_mul(&b)).is_some());
+
+    let items = [mk("2"), mk("3"), mk("4")];
+    let prod = allocates!(0, 2; items.into_iter().product::<R>());
+    assert_eq!(prod.to_string(), "24");
+  }
+
+  macro_rules! shared_rounded_decimal {
+    ($module:ident, $pointer:ident) => {
+      mod $module {
+        use super::*;
+
+        type SharedD = Decimal<U20, U56, Int<U256, $pointer<[u64; 4]>>>;
+        type R = Rounded<SharedD, HalfEven>;
+
+        #[test]
+        fn shared_rounded_allocates_once_and_zero_on_none() {
+          let a = black_box("12.5".parse::<R>().unwrap());
+          let b = black_box("2.5".parse::<R>().unwrap());
+          let zero = black_box("0".parse::<R>().unwrap());
+          allocates!(1, 0; &a * &b);
+          allocates!(1, 0; &a / &b);
+          assert!(allocates!(0, 0; a.checked_div(&zero)).is_none());
+        }
+      }
+    };
+  }
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  shared_rounded_decimal!(rc, Rc);
+
+  #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
+  shared_rounded_decimal!(arc, Arc);
+
+  #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+  shared_rounded_decimal!(triomphe_arc, TriompheArc);
+}
+
+#[cfg(feature = "maths")]
+mod decimal_maths {
+  use karat::{
+    Decimal, RoundingMode, i1024,
+    typenum::{U20, U56, U207},
+  };
+
+  use super::*;
+
+  #[test]
+  fn inline_307_digit_maths_never_allocates() {
+    type Big = Decimal<U100, U207, i1024>;
+    let x = black_box("2.5".parse::<Big>().unwrap());
+    let half = black_box("0.5".parse::<Big>().unwrap());
+    let m = RoundingMode::HalfEven;
+
+    assert!(allocates!(0, 0; x.try_sqrt(m)).is_ok());
+    assert!(allocates!(0, 0; x.try_exp(m)).is_ok());
+    assert!(allocates!(0, 0; x.try_exp_m1(m)).is_ok());
+    assert!(allocates!(0, 0; x.try_ln(m)).is_ok());
+    assert!(allocates!(0, 0; x.try_log10(m)).is_ok());
+    assert!(allocates!(0, 0; x.try_log2(m)).is_ok());
+    assert!(allocates!(0, 0; x.try_powu(7, m)).is_ok());
+    assert!(allocates!(0, 0; x.try_powi(-3, m)).is_ok());
+    assert!(allocates!(0, 0; x.try_powd(&half, m)).is_ok());
+    assert!(allocates!(0, 0; x.try_powf(1.5, m)).is_ok());
+    assert!(allocates!(0, 0; x.try_sin(m)).is_ok());
+    assert!(allocates!(0, 0; x.try_cos(m)).is_ok());
+    assert!(allocates!(0, 0; x.try_tan(m)).is_ok());
+    assert!(allocates!(0, 0; x.try_sin_cos(m)).is_ok());
+    assert!(allocates!(0, 0; Big::try_pi(m)).is_some());
+    assert!(allocates!(0, 0; Big::try_tau(m)).is_some());
+    assert!(allocates!(0, 0; Big::try_e(m)).is_some());
+    assert!(allocates!(0, 0; Big::try_ln2(m)).is_some());
+    assert!(allocates!(0, 0; Big::try_ln10(m)).is_some());
+    assert!(allocates!(0, 0; Big::try_sqrt2(m)).is_some());
+  }
+
+  macro_rules! heap_maths {
+    ($module:ident, $pointer:ident) => {
+      mod $module {
+        use super::*;
+
+        type HeapD = Decimal<U20, U56, Int<U256, $pointer<[u64; 4]>>>;
+        type ZeroIntD = Decimal<U0, U56, Int<U256, $pointer<[u64; 4]>>>;
+
+        #[test]
+        fn allocates_once_on_ok_and_zero_on_err() {
+          let m = RoundingMode::HalfEven;
+          let pos = black_box("2.5".parse::<HeapD>().unwrap());
+          let half = black_box("0.5".parse::<HeapD>().unwrap());
+          let neg = black_box("-2.5".parse::<HeapD>().unwrap());
+          let zero = black_box("0".parse::<HeapD>().unwrap());
+          let huge = black_box("1000".parse::<HeapD>().unwrap());
+          let z_frac = black_box("0".parse::<ZeroIntD>().unwrap());
+
+          // Success paths: 1 allocation for single result, 2 for (sin, cos).
+          assert!(allocates!(1, 0; pos.try_sqrt(m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_exp(m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_exp_m1(m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_ln(m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_log10(m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_log2(m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_powu(3, m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_powi(-2, m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_powd(&half, m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_powf(1.5, m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_sin(m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_cos(m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_tan(m)).is_ok());
+          assert!(allocates!(2, 0; pos.try_sin_cos(m)).is_ok());
+          assert!(allocates!(1, 0; HeapD::try_pi(m)).is_some());
+
+          // Error / None paths: 0 allocations, 0 frees.
+          assert!(allocates!(0, 0; neg.try_sqrt(m)).is_err());
+          assert!(allocates!(0, 0; zero.try_ln(m)).is_err());
+          assert!(allocates!(0, 0; zero.try_log10(m)).is_err());
+          assert!(allocates!(0, 0; zero.try_log2(m)).is_err());
+          assert!(allocates!(0, 0; zero.try_powi(-1, m)).is_err());
+          assert!(allocates!(0, 0; neg.try_powd(&half, m)).is_err());
+          assert!(allocates!(0, 0; pos.try_powf(f64::NAN, m)).is_err());
+          assert!(allocates!(0, 0; huge.try_exp(m)).is_err());
+          assert!(allocates!(0, 0; huge.try_exp_m1(m)).is_err());
+          assert!(allocates!(0, 0; z_frac.try_cos(m)).is_err());
+          assert!(allocates!(0, 0; z_frac.try_sin_cos(m)).is_err());
+          assert!(allocates!(0, 0; ZeroIntD::try_pi(m)).is_none());
+        }
+      }
+    };
+  }
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  heap_maths!(boxed, Box);
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  heap_maths!(rc, Rc);
+
+  #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
+  heap_maths!(arc, Arc);
+
+  #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+  heap_maths!(triomphe_arc, TriompheArc);
+}

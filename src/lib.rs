@@ -761,6 +761,19 @@
 //!   `to_base58_string` under `std` or `alloc`) and exact-width big-endian parsing
 //!   (`from_base58_str`, `ParseBase58Error`) on [`FixedBytes`] and [`FixedHash`], plus
 //!   `karat::serde::base58` when `serde` is also enabled.
+//!
+//! # Static rounding policy (`Rounded`) and optional `maths`
+//!
+//! [`Rounded<D, P>`](Rounded) wraps a [`Decimal`] or [`Scaled`] decimal with a type-level
+//! [`RoundingPolicy`] (`P` in [`Up`], [`Down`], [`Ceiling`], [`Floor`], [`HalfUp`], [`HalfDown`],
+//! [`HalfEven`], [`Up05`]) to opt into closed rounding `*`, `/`, `%`, `Product`, and compound
+//! assignments under `P::MODE`.
+//!
+//! The `maths` feature is pure `no_std` with zero external dependencies and turns on neither `std`
+//! nor `alloc`. It adds `sqrt`, `powi`, `powu`, `powd`, `powf`, `exp`, `exp_m1`, `ln`, `log10`,
+//! `log2`, `sin`, `cos`, `tan`, `sin_cos`, and mathematical constants (`try_pi`, `try_tau`,
+//! `try_e`, `try_ln2`, `try_ln10`, `try_sqrt2`) across all 1–308 digits and every storage on
+//! [`Decimal`], [`Scaled`], [`Rounded`], and via the sealed `DecimalMaths` trait.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(docsrs, allow(unused_attributes))]
@@ -789,8 +802,12 @@ pub use bytes::{
 pub use decimal::{
   ConstDecimalOne, ConstFixedDecimal, ConvertError, ConvertTo, Decimal, DecimalAssign,
   DecimalFloat, DecimalOne, DivRound, DivideError, ExactMul, FixedDecimal, ParseError,
-  ParseErrorKind, QuantizeError, Scaled, SignedFixedDecimal, UnsignedFixedDecimal, WidenTo,
+  ParseErrorKind, QuantizeError, Rounded, Scaled, SignedFixedDecimal, UnsignedFixedDecimal,
+  WidenTo,
 };
+#[cfg(feature = "maths")]
+#[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
+pub use decimal::{DecimalMaths, MathsError};
 pub use hash::{Abbr, FixedHash, HashBytes, HashBytesArray};
 #[cfg(feature = "bs58")]
 #[cfg_attr(docsrs, doc(cfg(feature = "bs58")))]
@@ -812,7 +829,9 @@ pub use layout::{
   DigitCount, DivIntermediate, FitsDigits, InlineStorage, Layout, MutableStorage, Pick, Storage,
   Widen, WidenRepr,
 };
-pub use rounding::RoundingMode;
+pub use rounding::{
+  Ceiling, Down, Floor, HalfDown, HalfEven, HalfUp, RoundingMode, RoundingPolicy, Up, Up05,
+};
 pub use width::{
   ArraySize, BitWidth, FillsRepr, FitsBits, InlineIntRepr, InlineUintRepr, IntRepr, IntReprMut,
   LimbArray, Limbs, NonZeroIntRepr, NonZeroUintRepr, UintRepr, UintReprMut, WholeBytes,
@@ -931,7 +950,7 @@ mod layout;
 pub mod proptest;
 #[cfg(feature = "quickcheck")]
 mod quickcheck;
-mod rounding;
+pub mod rounding;
 #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
 mod sample;
 #[cfg(feature = "serde")]

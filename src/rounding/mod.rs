@@ -128,6 +128,57 @@ impl RoundingMode {
   }
 }
 
+mod sealed {
+  /// Seals [`RoundingPolicy`](super::RoundingPolicy) so only this crate's policy markers implement
+  /// it.
+  pub trait SealedRoundingPolicy {}
+}
+
+/// A type-level rounding policy fixing a [`RoundingMode`] in [`Rounded`](crate::Rounded).
+///
+/// The eight unit marker types — [`Up`], [`Down`], [`Ceiling`], [`Floor`], [`HalfUp`],
+/// [`HalfDown`], [`HalfEven`], and [`Up05`] — each implement this trait with their corresponding
+/// [`RoundingMode`] variant.
+///
+/// This trait is sealed and cannot be implemented outside this crate.
+pub trait RoundingPolicy: sealed::SealedRoundingPolicy {
+  /// The [`RoundingMode`] applied by this policy.
+  const MODE: RoundingMode;
+}
+
+macro_rules! rounding_policies {
+  ($($(#[doc = $doc:literal])+ $name:ident => $mode:ident),+ $(,)?) => {$(
+    $(#[doc = $doc])+
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    pub struct $name;
+
+    impl sealed::SealedRoundingPolicy for $name {}
+
+    impl RoundingPolicy for $name {
+      const MODE: RoundingMode = RoundingMode::$mode;
+    }
+  )+};
+}
+
+rounding_policies! {
+  /// Rounding policy for [`RoundingMode::Up`] (away from zero).
+  Up => Up,
+  /// Rounding policy for [`RoundingMode::Down`] (toward zero).
+  Down => Down,
+  /// Rounding policy for [`RoundingMode::Ceiling`] (toward positive infinity).
+  Ceiling => Ceiling,
+  /// Rounding policy for [`RoundingMode::Floor`] (toward negative infinity).
+  Floor => Floor,
+  /// Rounding policy for [`RoundingMode::HalfUp`] (nearest, ties away from zero).
+  HalfUp => HalfUp,
+  /// Rounding policy for [`RoundingMode::HalfDown`] (nearest, ties toward zero).
+  HalfDown => HalfDown,
+  /// Rounding policy for [`RoundingMode::HalfEven`] (nearest, ties to even; banker's rounding).
+  HalfEven => HalfEven,
+  /// Rounding policy for [`RoundingMode::Up05`] (away from zero if the last kept digit is 0 or 5).
+  Up05 => Up05,
+}
+
 /// Returns `true` if `mode` rounds a quotient one step away from zero.
 ///
 /// The quotient is that of a division rounded toward zero, so the exact value lies between it and
