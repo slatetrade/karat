@@ -8,6 +8,10 @@ use core::{
   num::ParseIntError,
 };
 
+#[cfg(feature = "num-traits")]
+pub(crate) use arithmetic::{
+  domain, overflow, signed_inline_one, signed_one, unsigned_inline_one, unsigned_one,
+};
 pub use bits::FieldOf;
 pub(crate) use bytes::byte_count;
 pub use bytes::{ByteArray, FromByteArray, IntegerByteOrder, IntegerBytes};
@@ -17,6 +21,8 @@ pub use error::{FromFloatError, ParseBitsError, TryNewError};
 pub use fixed_bits::FixedBits;
 pub use float::IntegerFloat;
 pub use literal::IntegerLiteral;
+#[cfg(feature = "num-traits")]
+pub(crate) use text::check_radix;
 pub use traits::{
   ArrayInteger, CheckedOps, ConstFixedInteger, ConstIntegerOne, ConstNonZeroLimits, ExtendedGcd,
   FixedInteger, FixedNonZero, FromLimbs, IntegerAssign, IntegerBits, IntegerMath, IntegerNonZero,

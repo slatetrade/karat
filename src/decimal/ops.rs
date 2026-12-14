@@ -16,7 +16,7 @@ use super::{Decimal, FixedDecimal};
 use crate::layout::{MutableStorage, Storage, Token};
 
 /// The panics of the operators of a decimal, with the messages of the native integers.
-pub(super) mod overflow {
+pub(crate) mod overflow {
   /// Panics as the native `+` does where it checks for overflow.
   #[cold]
   #[track_caller]

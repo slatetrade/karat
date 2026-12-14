@@ -18,8 +18,15 @@ harness = false
 
 [features]
 default = ["std"]
-alloc = ["bs58?/alloc"]
-std = ["thiserror/default", "triomphe?/std", "sha3?/std", "bs58?/std"]
+alloc = ["bs58?/alloc", "rand?/alloc"]
+std = [
+  "thiserror/default",
+  "triomphe?/std",
+  "sha3?/std",
+  "bs58?/std",
+  "num-traits?/std",
+  "rand?/std",
+]
 # Moves working space above `WORK_STACK` for inline integers' operators and trait methods onto the
 # heap when `std` or `alloc` is also enabled.
 small-stack = []
@@ -46,6 +53,12 @@ bs58 = ["dep:bs58"]
 # Pure `no_std` mathematical functions (`sqrt`, `pow*`, `exp`, `ln`, `log10`, `log2`, `sin`, `cos`,
 # `tan`, and constants) on `Decimal`, `Scaled`, and `Rounded`, with zero external dependencies.
 maths = []
+# `num-traits` without its default features: pure `no_std` numeric trait implementations. `std`
+# forwards `num-traits?/std`.
+num-traits = ["dep:num-traits"]
+# `rand` without its default features: pure `no_std` `StandardUniform` and unbiased `SampleUniform`
+# / `UniformSampler` implementations. `alloc` and `std` forward `rand?/alloc` and `rand?/std`.
+rand = ["dep:rand"]
 
 [dependencies]
 derive_more = { version = "2", default-features = false, features = ["is_variant", "display"] }
@@ -54,8 +67,10 @@ typenum = { version = "1.20", features = ["const-generics"] }
 
 arbitrary = { version = "1", optional = true }
 bs58 = { version = "0.5", default-features = false, optional = true }
+num-traits = { version = "0.2", default-features = false, optional = true }
 proptest = { version = "1", default-features = false, features = ["std"], optional = true }
 quickcheck = { version = "1", default-features = false, optional = true }
+rand = { version = "0.9", default-features = false, optional = true }
 serde_core = { version = "1", default-features = false, optional = true }
 sha3 = { version = "0.10", default-features = false, optional = true }
 
