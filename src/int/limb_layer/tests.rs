@@ -1935,7 +1935,7 @@ macro_rules! limb_layer_tests {
       check_equal_length_draws::<8>(&mut rng, &mut step, draws);
     }
 
-    /// `div_rem_in` in a slice of exactly `div_rem_need(ln, dn)` limbs, in a storage of 8 limbs,
+    /// `div_rem_in` in a slice of exactly `div_rem_need` limbs, in a storage of 8 limbs,
     /// for every divisor length `dn` from 2 to 8 and dividend length `ln` from `dn` to 8, against
     /// `num-bigint`. Run once in a slice of all ones and once in a slice of zeros, it gives the
     /// same results and leaves the same limbs: it writes every limb of its need, and reads none
@@ -1974,7 +1974,8 @@ macro_rules! limb_layer_tests {
               bigint::from_limbs(&rhs, false),
             );
             let expected = (&big_lhs / &big_rhs, &big_lhs % &big_rhs);
-            let need = div_rem_need(ln, dn, THRESHOLDS);
+            let carry = div_rem_carries(&lhs, &rhs, ln, dn);
+            let need = div_rem_need(ln, dn, carry, THRESHOLDS);
             let mut ones = vec![Limb::MAX; need];
             let mut zeros = vec![0; need];
             for work in [&mut ones, &mut zeros] {
@@ -2006,19 +2007,23 @@ macro_rules! limb_layer_tests {
     fn division_working_space_within_its_bound() {
       assert_eq!(div_rem_bound(0, THRESHOLDS), 0);
       assert_eq!(div_rem_bound(1, THRESHOLDS), 0);
+      // The larger need of the two lengths of the normalized dividend.
+      let need = |ln: usize, dn: usize| {
+        div_rem_need(ln, dn, false, THRESHOLDS).max(div_rem_need(ln, dn, true, THRESHOLDS))
+      };
       let widest = if cfg!(miri) { 64 } else { 1024 };
       let mut largest: usize = 0;
       let dh = THRESHOLDS.division_halves;
       for n in 0..=widest {
         for dn in 2..dh.min(n + 1) {
-          largest = largest.max(div_rem_need(n, dn, THRESHOLDS));
+          largest = largest.max(need(n, dn));
         }
         if n >= dh {
           for dn in (dh..=n).step_by(7) {
-            largest = largest.max(div_rem_need(n, dn, THRESHOLDS));
+            largest = largest.max(need(n, dn));
           }
           if n - dh >= 2 {
-            largest = largest.max(div_rem_need(n, n - dh, THRESHOLDS));
+            largest = largest.max(need(n, n - dh));
           }
         }
         assert!(largest <= div_rem_bound(n, THRESHOLDS), "{n} limbs");
@@ -2030,7 +2035,7 @@ macro_rules! limb_layer_tests {
       for n in (1024..=8192).step_by(37) {
         for dn in [2, n / 2, n - 1, n] {
           assert!(
-            div_rem_need(n, dn, THRESHOLDS) <= div_rem_bound(n, THRESHOLDS),
+            need(n, dn) <= div_rem_bound(n, THRESHOLDS),
             "{n} limbs by {dn}"
           );
         }
@@ -2148,7 +2153,10 @@ macro_rules! limb_layer_tests {
 
     /// `div_rem_in` in a storage of 80 limbs at each set of [`LOWERED`], for divisors from the
     /// set's threshold to 30 limbs and dividends of 8 to 30 limbs more, in a slice of exactly
-    /// `div_rem_need` limbs in all ones and in zeros, against `num-bigint`.
+    /// `div_rem_need` limbs in all ones and in zeros, against `num-bigint`. The divisors' top
+    /// limbs take the shifts 0, `B - 1`, 0 and `B / 2`, and as drawn, and the dividends' are as
+    /// drawn, 1, out of which no shift carries, and `MAX`, out of which every shift above zero
+    /// carries, so that the normalized dividend takes both of its lengths.
     #[test]
     #[cfg_attr(
       all(miri, target_pointer_width = "32"),
@@ -2163,6 +2171,7 @@ macro_rules! limb_layer_tests {
         Some(Limb::MAX >> (B / 2)),
         None,
       ];
+      let dividend_tops = [None, Some(1), Some(Limb::MAX)];
       let step = if cfg!(miri) { 7 } else { 1 };
       for t in LOWERED {
         for dn in (t.division_halves..=30).step_by(step) {
@@ -2172,13 +2181,16 @@ macro_rules! limb_layer_tests {
             if let Some(top) = tops[(dn + ln) % tops.len()] {
               rhs[dn - 1] = top;
             }
-            let lhs = rng.significant::<80>(ln);
+            let mut lhs = rng.significant::<80>(ln);
+            if let Some(top) = dividend_tops[ln % dividend_tops.len()] {
+              lhs[ln - 1] = top;
+            }
             let (big_lhs, big_rhs) = (
               bigint::from_limbs(&lhs, false),
               bigint::from_limbs(&rhs, false),
             );
             let expected = (&big_lhs / &big_rhs, &big_lhs % &big_rhs);
-            let need = div_rem_need(ln, dn, t);
+            let need = div_rem_need(ln, dn, div_rem_carries(&lhs, &rhs, ln, dn), t);
             for mut work in [vec![Limb::MAX; need], vec![0; need]] {
               let (quotient, remainder) = div_rem_in(&lhs, &rhs, ln, dn, &mut work, t);
               assert_eq!(
@@ -2234,6 +2246,69 @@ macro_rules! limb_layer_tests {
     )]
     fn division_by_halves_at_the_real_thresholds() {
       check_division_by_halves_at_256();
+    }
+
+    /// Checks `div_rem` in 4096 limbs of 16 bits on a dividend of 192 limbs by a divisor of 112
+    /// whose top limb is `HIGH >> 1`, which a shift of one bit normalizes. Out of a dividend's top
+    /// limb `HIGH` the shift carries, and the normalized dividend of 193 limbs needs at most the
+    /// local buffer's 512 limbs; out of a top limb 1 it carries nothing, and the 192 limbs need
+    /// more, which take the arrays. Each division in exactly its need, in all ones and in zeros,
+    /// and through `div_rem`, against `num-bigint`. An array of 4096 limbs of 16 bits is 8 KiB,
+    /// which this function holds in its own frame.
+    #[inline(never)]
+    fn check_normalized_dividends() {
+      const N: usize = 4096;
+      let (ln, dn) = (192, 112);
+      let mut rng = Rng(0x0192_0112);
+      let mut rhs = rng.significant::<N>(dn);
+      rhs[dn - 1] = HIGH >> 1;
+      let drawn = rng.significant::<N>(ln);
+      for (top, carry) in [(HIGH, true), (1, false)] {
+        let mut lhs = drawn;
+        lhs[ln - 1] = top;
+        assert_eq!(
+          div_rem_carries(&lhs, &rhs, ln, dn),
+          carry,
+          "top limb {top:#x}"
+        );
+        let need = div_rem_need(ln, dn, carry, THRESHOLDS);
+        assert_eq!(need <= LOCAL_LIMBS, carry, "{need} limbs, carry {carry}");
+        let (big_lhs, big_rhs) = (
+          bigint::from_limbs(&lhs, false),
+          bigint::from_limbs(&rhs, false),
+        );
+        let expected = (&big_lhs / &big_rhs, &big_lhs % &big_rhs);
+        let mut ones = vec![Limb::MAX; need];
+        let mut zeros = vec![0; need];
+        for work in [&mut ones, &mut zeros] {
+          let (quotient, remainder) = div_rem_in(&lhs, &rhs, ln, dn, work, THRESHOLDS);
+          assert_eq!(
+            (
+              bigint::from_limbs(&quotient, false),
+              bigint::from_limbs(&remainder, false)
+            ),
+            expected,
+            "carry {carry}, in its need"
+          );
+        }
+        assert_eq!(ones, zeros, "carry {carry}");
+        check_division(&lhs, &rhs);
+      }
+    }
+
+    /// The working space of a division follows the length of the normalized dividend, so that a
+    /// long division of a wide storage whose shift carries takes the local buffer: 192 limbs by
+    /// 112 in 4096 limbs of 16 bits, against `num-bigint`.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn normalized_dividends_of_a_wide_storage() {
+      // The needs are those of limbs of 16 bits, whose local buffer holds 512.
+      if B == 16 {
+        check_normalized_dividends();
+      }
     }
 
     /// Checks `round_div(value, divisor, mode)` against rounding by distance.
@@ -3489,7 +3564,9 @@ macro_rules! limb_layer_tests {
       assert_eq!(overflowing_pow_need(8 * B as u64, 2, 512, THRESHOLDS), 0);
       assert!(overflowing_pow_need(8 * B as u64, 3, 512, THRESHOLDS) <= LOCAL_LIMBS);
       assert!(overflowing_pow_need(8 * B as u64, 4, 512, THRESHOLDS) <= LOCAL_LIMBS);
-      assert_eq!(div_rem_need(500, 250, PLAIN), 751);
+      for carry in [false, true] {
+        assert_eq!(div_rem_need(500, 250, carry, PLAIN), 751);
+      }
 
       // Local-buffer widening multiplication for both `la + lb <= N` and `la + lb > N`.
       let mut rng = Rng(0x16b1_7fa1);
@@ -3530,10 +3607,8 @@ macro_rules! limb_layer_tests {
         assert!(div_rem_takes_work(&a, &b, ln, dn));
         let expected = div_rem(&a, &b);
         assert_eq!(div_rem_single_arrays(&a, &b, ln, dn), expected);
-        assert_eq!(
-          div_rem_local(&a, &b, ln, dn, div_rem_need(ln, dn, PLAIN), PLAIN),
-          expected
-        );
+        let plain_need = div_rem_need(ln, dn, div_rem_carries(&a, &b, ln, dn), PLAIN);
+        assert_eq!(div_rem_local(&a, &b, ln, dn, plain_need, PLAIN), expected);
       }
       let draw_count = if cfg!(miri) { 8 } else { 64 };
       for _ in 0..draw_count {
