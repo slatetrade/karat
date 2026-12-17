@@ -665,13 +665,35 @@ macro_rules! limb_layer_tests {
       }
     }
 
-    /// Checks `overflowing_pow_in` in a storage of `N` limbs in exactly `overflowing_pow_need`,
-    /// at `THRESHOLDS`, against `num-bigint`, including bases `2^(B * k)` that wrap to zero and
-    /// cubes and fourth powers whose last product just fits the storage or just passes it.
+    /// Checks `overflowing_pow_in` in a storage of `N` limbs at `t` against `num-bigint`, in a
+    /// slice of exactly `overflowing_pow_need` limbs, run once in all ones and once in zeros,
+    /// including bases `2^(B * k)` that wrap to zero and cubes and fourth powers whose last product
+    /// just fits the storage or just passes it. The two slices are not compared: the need bounds
+    /// the run's regions by bit lengths and by `product_bound`, so a run leaves the limbs past
+    /// those it reaches as they were.
     #[inline(never)]
-    fn check_powers_in_exactly_their_working_space<const N: usize>() {
+    fn check_powers_in_exactly_their_working_space<const N: usize>(t: Thresholds) {
       let mut rng = Rng(0x90a1_b2c3 ^ N as u64);
       let max = bigint::max(B * N as u32, false);
+      let check = |base: &[Limb; N], len: usize, exp: u32| {
+        let expected = bigint::pow_bits(
+          &bigint::from_limbs(base, false),
+          exp,
+          B * N as u32,
+          &BigInt::ZERO,
+          &max,
+        );
+        let need = overflowing_pow_need(significant_bits(base, len), exp, N, t);
+        for fill in [Limb::MAX, 0] {
+          let mut work = vec![fill; need];
+          let (power, overflow) = overflowing_pow_in(base, len, exp, &mut work, t);
+          assert_eq!(
+            (bigint::from_limbs(&power, false), overflow),
+            expected,
+            "{base:x?}^{exp} in {fill:#x}"
+          );
+        }
+      };
       let mut lengths = vec![1, 2, N / 4, N / 2, N];
       lengths.retain(|&len| (1..=N).contains(&len));
       lengths.sort_unstable();
@@ -686,29 +708,13 @@ macro_rules! limb_layer_tests {
           draw[0] = 3;
         }
         for base in [two_top, high_top, ones_below::<N>(len), draw] {
-          let big_base = bigint::from_limbs(&base, false);
           for exp in [2, 3, 5, 6, 7, 13, 64, 1000] {
-            let need = overflowing_pow_need(significant_bits(&base, len), exp, N, THRESHOLDS);
-            let mut ones = vec![Limb::MAX; need];
-            let (power, overflow) = overflowing_pow_in(&base, len, exp, &mut ones, THRESHOLDS);
-            assert_eq!(
-              (bigint::from_limbs(&power, false), overflow),
-              bigint::pow_bits(&big_base, exp, B * N as u32, &BigInt::ZERO, &max),
-              "len={len}, exp={exp}"
-            );
+            check(&base, len, exp);
           }
         }
       }
       for k in 1..N {
-        let base = boundary::<N>(k);
-        let exp = (N / k + 1) as u32;
-        let need = overflowing_pow_need(significant_bits(&base, k + 1), exp, N, THRESHOLDS);
-        let mut ones = vec![Limb::MAX; need];
-        assert_eq!(
-          overflowing_pow_in(&base, k + 1, exp, &mut ones, THRESHOLDS),
-          ([0; N], true),
-          "2^({B} * {k})^{exp}"
-        );
+        check(&boundary::<N>(k), k + 1, (N / k + 1) as u32);
       }
       // All-ones bases, whose squares and products reach the bit lengths that the layout bounds,
       // within a limb of the bit length at which the last product of a cube or of a fourth power
@@ -719,49 +725,39 @@ macro_rules! limb_layer_tests {
         let high = (fill + B).min(B * N as u32 - 1);
         for bits in (low..=high).filter(|bits| bits % (B / 2) <= 1) {
           let base = overflowing_sub(&pow2::<N>(bits), &one()).0;
-          let len = significant_limbs(&base);
-          let need = overflowing_pow_need(significant_bits(&base, len), exp, N, THRESHOLDS);
-          let mut ones = vec![Limb::MAX; need];
-          let (power, overflow) = overflowing_pow_in(&base, len, exp, &mut ones, THRESHOLDS);
-          assert_eq!(
-            (bigint::from_limbs(&power, false), overflow),
-            bigint::pow_bits(
-              &bigint::from_limbs(&base, false),
-              exp,
-              B * N as u32,
-              &BigInt::ZERO,
-              &max
-            ),
-            "(2^{bits} - 1)^{exp}"
-          );
+          check(&base, significant_limbs(&base), exp);
         }
       }
     }
 
-    /// `overflowing_pow_in` in storages of 8 and 64 limbs (8 under Miri) in exactly
-    /// `overflowing_pow_need`, at `THRESHOLDS`, against `num-bigint`.
+    /// `overflowing_pow_in` in exactly `overflowing_pow_need`, against `num-bigint`, in storages
+    /// of 8 and 64 limbs (8 under Miri) at `THRESHOLDS` and at `PLAIN`. The layout bounds the
+    /// scratch of the later squares and products by `product_bound`, which holds at those
+    /// thresholds and not at [`LOWERED`]'s.
     #[test]
     #[cfg_attr(
       all(miri, target_pointer_width = "32"),
       ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
     )]
     fn powers_in_exactly_their_working_space() {
-      check_powers_in_exactly_their_working_space::<8>();
-      if !cfg!(miri) {
-        check_powers_in_exactly_their_working_space::<64>();
+      for t in [THRESHOLDS, PLAIN] {
+        check_powers_in_exactly_their_working_space::<8>(t);
+        if !cfg!(miri) {
+          check_powers_in_exactly_their_working_space::<64>(t);
+        }
       }
     }
 
     /// Checks `(2^1407)^3` and `(2^1024)^4` in 512 limbs of 128 bits, whose last products, a
-    /// multiply of 11 limbs by 22 and a square of 17, fit the storage and are written into the
-    /// result: the working space then needs at most 55 and 35 limbs, which the local buffer of 64
+    /// multiply of 22 limbs by 11 and a square of 17, fit the storage and are written into the
+    /// result: the working space then needs at most 44 and 35 limbs, which the local buffer of 64
     /// holds. Each power in exactly its need and through `overflowing_pow`, against `num-bigint`.
     /// An array of 512 limbs of 128 bits is 8 KiB, which this function holds in its own frame.
     #[inline(never)]
     fn check_last_products_in_the_result() {
       const N: usize = 512;
       let max = bigint::max(B * N as u32, false);
-      for (top, exp, most) in [(1407, 3, 55), (1024, 4, 35)] {
+      for (top, exp, most) in [(1407, 3, 44), (1024, 4, 35)] {
         let base = pow2::<N>(top);
         let len = significant_limbs(&base);
         let need = overflowing_pow_need(significant_bits(&base, len), exp, N, THRESHOLDS);
@@ -827,6 +823,66 @@ macro_rules! limb_layer_tests {
       assert_eq!(overflowing_pow(&[0; 4], 7), ([0; 4], false));
       assert_eq!(overflowing_pow(&[1, 0, 0, 0], 100), ([1, 0, 0, 0], false));
       assert_eq!(overflowing_pow(&[5, 0, 0, 0], 1), ([5, 0, 0, 0], false));
+    }
+
+    /// `2^65535` in the storage of 65536 bits, and `4^32768`, which wraps it to zero. An array of
+    /// 65536 bits is 8 KiB, which this function holds in its own frame.
+    #[inline(never)]
+    fn check_the_widest_power_of_two() {
+      const N: usize = 65536 / B as usize;
+      assert_eq!(
+        overflowing_pow(&pow2::<N>(1), 65535),
+        (pow2::<N>(65535), false)
+      );
+      assert_eq!(overflowing_pow(&pow2::<N>(2), 32768), ([0; N], true));
+    }
+
+    /// A base of one limb with one bit set, `2^k`, raised by a shift: at every `k` below `B` (three
+    /// under Miri) in a storage of three limbs, against `num-bigint`, at the exponents on either
+    /// side of the one from which the power passes the storage, and at `u32::MAX`, where `k * exp`
+    /// passes `u32`; `2^65535` in the storage of 65536 bits; `(2^(B - 1))^2`, which fits two
+    /// limbs, and `(2^(B - 1))^3`, which wraps them to zero. The base one stays one, and the
+    /// exponent zero gives one, `0^0` too.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn powers_of_two_by_a_shift() {
+      let max = bigint::max(3 * B, false);
+      let ks: Vec<u32> = if cfg!(miri) {
+        vec![1, 2, B - 1]
+      } else {
+        (1..B).collect()
+      };
+      for k in ks {
+        let mut base = [0; 3];
+        base[0] = 1 << k;
+        let passes = (3 * B).div_ceil(k);
+        for exp in [2, 3, passes - 1, passes, passes + 1, u32::MAX] {
+          let (power, overflow) = overflowing_pow(&base, exp);
+          assert_eq!(
+            (bigint::from_limbs(&power, false), overflow),
+            bigint::pow_bits(
+              &bigint::from_limbs(&base, false),
+              exp,
+              3 * B,
+              &BigInt::ZERO,
+              &max
+            ),
+            "(2^{k})^{exp}"
+          );
+        }
+      }
+      check_the_widest_power_of_two();
+      assert_eq!(overflowing_pow(&[HIGH, 0], 2), ([0, 1 << (B - 2)], false));
+      assert_eq!(overflowing_pow(&[HIGH, 0], 3), ([0, 0], true));
+      for exp in [0, 1, 2, 3, B, u32::MAX] {
+        assert_eq!(overflowing_pow(&[1, 0], exp), ([1, 0], false), "1^{exp}");
+      }
+      for base in [[0, 0], [2, 0], [HIGH, 0]] {
+        assert_eq!(overflowing_pow(&base, 0), ([1, 0], false), "{base:x?}^0");
+      }
     }
 
     /// `low_product` against the low limbs of `multiply` at every length from 1 to 40 at each set
