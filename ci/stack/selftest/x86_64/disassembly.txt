@@ -1,0 +1,159 @@
+karat_stack_probes-f56b4cf3e1110dad.karat_stack_probes.fccdf1f37e39fabd-cgu.0.rcgu.o:	file format elf64-x86-64
+
+Disassembly of section .text._RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary11tail_target:
+
+0000000000000000 <_RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary11tail_target>:
+       0:      	subq	$0x588, %rsp            # imm = 0x588
+       7:      	movl	%edi, %eax
+       9:      	leaq	-0x78(%rsp), %rcx
+       e:      	movq	%rcx, -0x80(%rsp)
+      13:      	leaq	-0x80(%rsp), %rcx
+      18:      	xorl	$0x1, %eax
+      1b:      	addq	$0x588, %rsp            # imm = 0x588
+      22:      	retq
+
+Disassembly of section .text._RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary4ping:
+
+0000000000000000 <_RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary4ping>:
+       0:      	pushq	%rbx
+       1:      	subq	$0x30, %rsp
+       5:      	leaq	0x10(%rsp), %rbx
+       a:      	movq	%rbx, 0x8(%rsp)
+       f:      	leaq	0x8(%rsp), %rax
+      14:      	testl	%edi, %edi
+      16:      	je	0x23 <_RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary4ping+0x23>
+      18:      	decl	%edi
+      1a:      	callq	0x1f <_RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary4ping+0x1f>
+		000000000000001b:  R_X86_64_PLT32	.text._RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary4pong-0x4
+      1f:      	incl	%eax
+      21:      	jmp	0x28 <_RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary4ping+0x28>
+      23:      	movl	$0x1, %eax
+      28:      	movq	%rbx, 0x8(%rsp)
+      2d:      	leaq	0x8(%rsp), %rcx
+      32:      	addq	$0x30, %rsp
+      36:      	popq	%rbx
+      37:      	retq
+
+Disassembly of section .text._RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary4pong:
+
+0000000000000000 <_RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary4pong>:
+       0:      	pushq	%rbx
+       1:      	subq	$0x40, %rsp
+       5:      	leaq	0x10(%rsp), %rbx
+       a:      	movq	%rbx, 0x8(%rsp)
+       f:      	leaq	0x8(%rsp), %rax
+      14:      	testl	%edi, %edi
+      16:      	je	0x24 <_RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary4pong+0x24>
+      18:      	decl	%edi
+      1a:      	callq	0x1f <_RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary4pong+0x1f>
+		000000000000001b:  R_X86_64_PLT32	.text._RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary4ping-0x4
+      1f:      	addl	$0x2, %eax
+      22:      	jmp	0x29 <_RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary4pong+0x29>
+      24:      	movl	$0x2, %eax
+      29:      	movq	%rbx, 0x8(%rsp)
+      2e:      	leaq	0x8(%rsp), %rcx
+      33:      	addq	$0x40, %rsp
+      37:      	popq	%rbx
+      38:      	retq
+
+Disassembly of section .text._RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary7recurse:
+
+0000000000000000 <_RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary7recurse>:
+       0:      	pushq	%r14
+       2:      	pushq	%rbx
+       3:      	subq	$0x48, %rsp
+       7:      	movl	%edi, %ebx
+       9:      	leaq	0x8(%rsp), %r14
+       e:      	movq	%r14, (%rsp)
+      12:      	movq	%rsp, %rax
+      15:      	testl	%edi, %edi
+      17:      	je	0x23 <_RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary7recurse+0x23>
+      19:      	leal	-0x1(%rbx), %edi
+      1c:      	callq	0x0 <_RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary7recurse>
+      21:      	jmp	0x25 <_RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary7recurse+0x25>
+      23:      	xorl	%eax, %eax
+      25:      	movq	%r14, (%rsp)
+      29:      	movq	%rsp, %rcx
+      2c:      	addl	%ebx, %eax
+      2e:      	addq	$0x48, %rsp
+      32:      	popq	%rbx
+      33:      	popq	%r14
+      35:      	retq
+
+Disassembly of section .text.karat_probe__canary__indirect:
+
+0000000000000000 <karat_probe__canary__indirect>:
+       0:      	subq	$0x18, %rsp
+       4:      	movq	$0x0, 0x10(%rsp)
+		0000000000000009:  R_X86_64_32S	.text._RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary6target
+       d:      	leaq	0x10(%rsp), %rax
+      12:      	movl	%edi, 0xc(%rsp)
+      16:      	leaq	0xc(%rsp), %rax
+      1b:      	movl	0xc(%rsp), %edi
+      1f:      	callq	*0x10(%rsp)
+      23:      	incl	%eax
+      25:      	addq	$0x18, %rsp
+      29:      	retq
+
+Disassembly of section .text.karat_probe__canary__inner:
+
+0000000000000000 <karat_probe__canary__inner>:
+       0:      	subq	$0x388, %rsp            # imm = 0x388
+       7:      	leaq	-0x78(%rsp), %rax
+       c:      	movq	%rax, -0x80(%rsp)
+      11:      	leaq	-0x80(%rsp), %rax
+      16:      	addq	$0x388, %rsp            # imm = 0x388
+      1d:      	retq
+
+Disassembly of section .text.karat_probe__canary__mutual:
+
+0000000000000000 <karat_probe__canary__mutual>:
+       0:      	pushq	%rax
+       1:      	movl	%edi, 0x4(%rsp)
+       5:      	leaq	0x4(%rsp), %rax
+       a:      	movl	0x4(%rsp), %edi
+       e:      	callq	0x13 <karat_probe__canary__mutual+0x13>
+		000000000000000f:  R_X86_64_PLT32	.text._RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary4ping-0x4
+      13:      	popq	%rcx
+      14:      	retq
+
+Disassembly of section .text.karat_probe__canary__outer:
+
+0000000000000000 <karat_probe__canary__outer>:
+       0:      	pushq	%rbx
+       1:      	subq	$0x810, %rsp            # imm = 0x810
+       8:      	leaq	0x10(%rsp), %rbx
+       d:      	movq	%rbx, 0x8(%rsp)
+      12:      	leaq	0x8(%rsp), %rax
+      17:      	callq	0x1c <karat_probe__canary__outer+0x1c>
+		0000000000000018:  R_X86_64_PLT32	karat_probe__canary__inner-0x4
+      1c:      	movq	%rbx, 0x8(%rsp)
+      21:      	leaq	0x8(%rsp), %rax
+      26:      	addq	$0x810, %rsp            # imm = 0x810
+      2d:      	popq	%rbx
+      2e:      	retq
+
+Disassembly of section .text.karat_probe__canary__recursive:
+
+0000000000000000 <karat_probe__canary__recursive>:
+       0:      	pushq	%rax
+       1:      	movl	%edi, 0x4(%rsp)
+       5:      	leaq	0x4(%rsp), %rax
+       a:      	movl	0x4(%rsp), %edi
+       e:      	callq	0x13 <karat_probe__canary__recursive+0x13>
+		000000000000000f:  R_X86_64_PLT32	.text._RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary7recurse-0x4
+      13:      	popq	%rcx
+      14:      	retq
+
+Disassembly of section .text.karat_probe__canary__tail:
+
+0000000000000000 <karat_probe__canary__tail>:
+       0:      	pushq	%rax
+       1:      	movl	%edi, 0x4(%rsp)
+       5:      	leaq	0x4(%rsp), %rax
+       a:      	movl	0x4(%rsp), %eax
+       e:      	leal	(%rax,%rax,2), %edi
+      11:      	callq	0x16 <karat_probe__canary__tail+0x16>
+		0000000000000012:  R_X86_64_PLT32	.text._RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary11tail_target-0x4
+      16:      	popq	%rcx
+      17:      	retq

@@ -1,0 +1,43 @@
+[package]
+name = "karat-stack-probes"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Probes for the CI job that measures the stack of karat's operations. Never run."
+
+[lib]
+path = "src/lib.rs"
+crate-type = ["staticlib"]
+test = false
+doctest = false
+bench = false
+
+# A workspace of its own: karat's manifest is a workspace root, and this package is not one of its
+# members.
+[workspace]
+
+[features]
+# The heap storages, and with them the probes of the heap build.
+alloc = ["karat/alloc"]
+
+[dependencies]
+karat = { path = "../..", default-features = false }
+
+# A check of this `no_std` library in the default profile needs no unwinding either.
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+# Each cell sets its level through CARGO_PROFILE_RELEASE_OPT_LEVEL.
+opt-level = "s"
+codegen-units = 1
+lto = "fat"
+panic = "abort"
+
+[lints.rust]
+rust_2018_idioms = { level = "warn", priority = -1 }
+single_use_lifetimes = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
