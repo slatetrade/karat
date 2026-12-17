@@ -27,7 +27,8 @@ pub use literal::IntegerLiteral;
   feature = "sqlx",
   feature = "diesel-postgres",
   feature = "diesel-mysql",
-  feature = "diesel-sqlite"
+  feature = "diesel-sqlite",
+  feature = "async-graphql"
 ))]
 pub(crate) use nonzero::Parts;
 #[cfg(feature = "num-traits")]

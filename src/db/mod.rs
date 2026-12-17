@@ -10,7 +10,12 @@ pub(crate) mod pg_numeric;
 #[cfg(any(feature = "sqlx-postgres", feature = "diesel-postgres"))]
 pub(crate) mod pg_wire;
 
-#[cfg(any(feature = "sqlx", feature = "diesel-mysql", feature = "diesel-sqlite"))]
+#[cfg(any(
+  feature = "sqlx",
+  feature = "diesel-mysql",
+  feature = "diesel-sqlite",
+  feature = "async-graphql"
+))]
 pub(crate) mod text;
 
 #[cfg(feature = "postgres-types")]
@@ -35,7 +40,8 @@ pub use pg_numeric::PgNumericError;
   feature = "sqlx",
   feature = "diesel-postgres",
   feature = "diesel-mysql",
-  feature = "diesel-sqlite"
+  feature = "diesel-sqlite",
+  feature = "async-graphql"
 ))]
 #[inline]
 pub(crate) fn decode_fixed_bits_slice<B, R>(

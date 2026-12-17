@@ -89,6 +89,12 @@ jobs:
         cargo clippy --lib --test zeroize --no-default-features --features zeroize
         cargo clippy --lib --test zeroize --no-default-features --features alloc,zeroize
         cargo clippy --lib --test allocations --features zeroize,small-stack,triomphe
+        cargo clippy --lib --test alloy_primitives --features alloy-primitives,triomphe
+        cargo clippy --lib --test alloy_primitives --no-default-features --features alloy-primitives
+        cargo clippy --lib --test alloy_primitives --no-default-features --features alloc,alloy-primitives
+        cargo clippy --lib --test async_graphql --features async-graphql,triomphe
+        cargo clippy --lib --test async_graphql --no-default-features --features async-graphql
+        cargo clippy --lib --test async_graphql --no-default-features --features alloc,async-graphql
 
   # Run tests on some extra platforms
   cross:
@@ -168,11 +174,15 @@ jobs:
               cargo build --target ${{ matrix.target }} --no-default-features --features zeroize
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,zeroize
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,small-stack,zeroize
+              cargo build --target ${{ matrix.target }} --no-default-features --features alloy-primitives
+              cargo build --target ${{ matrix.target }} --no-default-features --features alloc,alloy-primitives
               ;;
             wasm32-unknown-unknown)
               cargo build --target ${{ matrix.target }}
               cargo build --target ${{ matrix.target }} --features sqlx
               cargo build --target ${{ matrix.target }} --no-default-features --features sqlx
+              cargo build --target ${{ matrix.target }} --features alloy-primitives
+              cargo build --target ${{ matrix.target }} --no-default-features --features alloy-primitives
               ;;
             *)
               cargo build --target ${{ matrix.target }}
@@ -234,7 +244,7 @@ jobs:
             exit 1
           fi
         done
-        for feature in small-stack serde arbitrary proptest quickcheck triomphe eip55 bs58 maths num-traits rand borsh schemars postgres-types sqlx sqlx-postgres sqlx-mysql sqlx-sqlite diesel diesel-postgres diesel-mysql diesel-sqlite zeroize; do
+        for feature in small-stack serde arbitrary proptest quickcheck triomphe eip55 bs58 maths num-traits rand borsh schemars postgres-types sqlx sqlx-postgres sqlx-mysql sqlx-sqlite diesel diesel-postgres diesel-mysql diesel-sqlite zeroize alloy-primitives async-graphql; do
           lines=$(packages "$feature")
           if listing 'std|alloc' <<<"${lines%%$'\n'*}"; then
             echo "::error::the feature $feature turns on a tier of this crate"
@@ -248,7 +258,7 @@ jobs:
             exit 1
           fi
         done
-        for features in '' small-stack alloc alloc,small-stack serde alloc,serde triomphe alloc,serde,triomphe eip55 bs58 eip55,bs58 serde,eip55,bs58 alloc,eip55 alloc,bs58 alloc,serde,eip55,bs58 maths alloc,maths serde,maths alloc,serde,maths num-traits alloc,num-traits rand alloc,rand num-traits,rand alloc,num-traits,rand borsh alloc,borsh schemars alloc,schemars borsh,schemars alloc,borsh,schemars zeroize alloc,zeroize alloc,small-stack,zeroize; do
+        for features in '' small-stack alloc alloc,small-stack serde alloc,serde triomphe alloc,serde,triomphe eip55 bs58 eip55,bs58 serde,eip55,bs58 alloc,eip55 alloc,bs58 alloc,serde,eip55,bs58 maths alloc,maths serde,maths alloc,serde,maths num-traits alloc,num-traits rand alloc,rand num-traits,rand alloc,num-traits,rand borsh alloc,borsh schemars alloc,schemars borsh,schemars alloc,borsh,schemars zeroize alloc,zeroize alloc,small-stack,zeroize alloy-primitives alloc,alloy-primitives; do
           lines=$(packages "$features")
           if listing std <<<"$lines"; then
             echo "::error::a build with the features '$features' has a std feature on"
@@ -310,59 +320,74 @@ jobs:
           echo "::error::--features alloc,zeroize does not turn on alloc of zeroize"
           exit 1
         fi
+        lines=$(packages std,alloy-primitives)
+        if ! grep -E '^alloy-primitives v' <<<"$lines" | listing std; then
+          echo "::error::--features std,alloy-primitives does not turn on std of alloy-primitives"
+          exit 1
+        fi
         lines=$(packages std)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|sqlx|diesel|zeroize) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|sqlx|diesel|zeroize|alloy-primitives|async-graphql|bytes) v' <<<"$lines"; then
           echo "::error::--features std pulls an optional dependency"
           exit 1
         fi
         lines=$(packages alloc)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|sqlx|diesel|zeroize) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|sqlx|diesel|zeroize|alloy-primitives|async-graphql|bytes) v' <<<"$lines"; then
           echo "::error::--features alloc pulls an optional dependency"
           exit 1
         fi
         lines=$(packages maths)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|sqlx|diesel|zeroize|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|sqlx|diesel|zeroize|alloy-primitives|async-graphql|bytes|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features maths pulls an optional dependency"
           exit 1
         fi
         lines=$(packages num-traits)
-        if grep -E '^(triomphe|sha3|bs58|rand|borsh|schemars|postgres-types|sqlx|diesel|zeroize|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|rand|borsh|schemars|postgres-types|sqlx|diesel|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features num-traits pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages rand)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|borsh|schemars|postgres-types|sqlx|diesel|zeroize|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|borsh|schemars|postgres-types|sqlx|diesel|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features rand pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages borsh)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|schemars|postgres-types|sqlx|diesel|zeroize|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|schemars|postgres-types|sqlx|diesel|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features borsh pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages schemars)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|postgres-types|sqlx|diesel|zeroize|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|postgres-types|sqlx|diesel|zeroize|alloy-primitives|async-graphql|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features schemars pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages postgres-types)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|borsh|schemars|sqlx|diesel|zeroize|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|borsh|schemars|sqlx|diesel|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features postgres-types pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages sqlx)
-        if grep -E '^(sqlx-postgres|sqlx-mysql|sqlx-sqlite|diesel|postgres-types|zeroize|triomphe|sha3|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(sqlx-postgres|sqlx-mysql|sqlx-sqlite|diesel|postgres-types|zeroize|alloy-primitives|async-graphql|triomphe|sha3|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features sqlx pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages diesel)
-        if grep -E '^(sqlx|postgres-types|libsqlite3-sys|zeroize|triomphe|sha3|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(sqlx|postgres-types|libsqlite3-sys|zeroize|alloy-primitives|async-graphql|triomphe|sha3|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features diesel pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages zeroize)
-        if grep -E '^(sqlx|diesel|postgres-types|triomphe|sha3|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(sqlx|diesel|postgres-types|alloy-primitives|async-graphql|triomphe|sha3|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features zeroize pulls an unrelated optional dependency"
+          exit 1
+        fi
+        lines=$(packages alloy-primitives)
+        if grep -E '^(async-graphql|sqlx|diesel|postgres-types|zeroize|triomphe|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+          echo "::error::--features alloy-primitives pulls an unrelated optional dependency"
+          exit 1
+        fi
+        lines=$(packages async-graphql)
+        if grep -E '^(alloy-primitives|sqlx|diesel|postgres-types|zeroize|triomphe|sha3|bs58|rand|borsh|schemars|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+          echo "::error::--features async-graphql pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(
@@ -381,12 +406,21 @@ jobs:
           echo "::error::--features schemars turns on schemars on a target without atomic pointers"
           exit 1
         fi
+        lines=$(
+          cargo tree -e no-dev,no-build,no-proc-macro --prefix none -f '{p} [{f}]' \
+            --no-default-features --features alloy-primitives --target thumbv6m-none-eabi
+        )
+        if grep -E '^alloy-primitives v' <<<"$lines"; then
+          echo "::error::--features alloy-primitives turns on alloy-primitives on a target without atomic pointers"
+          exit 1
+        fi
     - name: Run build
       run: |
         cargo hack build --each-feature
         cargo hack build --feature-powerset --depth 2 \
           --group-features sqlx,sqlx-postgres,sqlx-mysql,sqlx-sqlite \
-          --group-features diesel,diesel-postgres,diesel-mysql,diesel-sqlite
+          --group-features diesel,diesel-postgres,diesel-mysql,diesel-sqlite \
+          --group-features alloy-primitives,async-graphql
   
   test:
     name: test
@@ -501,6 +535,19 @@ jobs:
         cargo test --lib --no-default-features --features alloc,zeroize int::work
         cargo test --test allocations --features zeroize,triomphe -- zeroize_allocations
         cargo test --doc --features zeroize
+    - name: Run alloy-primitives and async-graphql integration tests
+      run: |
+        cargo test --test alloy_primitives --features alloy-primitives,triomphe
+        cargo test --test alloy_primitives --no-default-features --features alloy-primitives
+        cargo test --test alloy_primitives --no-default-features --features alloc,alloy-primitives
+        cargo test --test alloy_primitives --no-default-features --features alloy-primitives,triomphe
+        cargo test --test async_graphql --features async-graphql,triomphe
+        cargo test --test async_graphql --no-default-features --features async-graphql
+        cargo test --test async_graphql --no-default-features --features alloc,async-graphql
+        cargo test --test async_graphql --no-default-features --features async-graphql,triomphe
+        cargo test --lib --no-default-features --features async-graphql db::text
+        cargo test --doc --features alloy-primitives
+        cargo test --doc --features async-graphql
     - name: Run the arithmetic tests without overflow checks and the Full tier of the integer serde and triomphe tests
       run: cargo test --release --lib --features serde,triomphe integer::arithmetic
     # A process of its own, with the features of the step before, so that nothing is built again:
