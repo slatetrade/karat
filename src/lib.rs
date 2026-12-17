@@ -1015,6 +1015,42 @@
 //! );
 //! # }
 //! ```
+//!
+//! # Optional `wasm` integration
+//!
+//! The `wasm` feature (`wasm-bindgen` `0.2.130` with `strict-macro` and `js-sys` `0.3.107`, both
+//! with `default-features = false`) provides lossless JavaScript interoperability for `no_std` +
+//! `alloc` builds without enabling `std` or `alloc` of this crate (`std` weakly forwards
+//! `wasm-bindgen?/std` and `js-sys?/std`). No value is coerced through lossy IEEE-754 `Number`:
+//!
+//! - **Strict UTF-16 validation:** `karat::wasm::validate_utf16`,
+//!   `karat::wasm::decode_utf16_strict`, and `karat::wasm::js_string_to_string` scan UTF-16 code
+//!   units and reject unpaired surrogates (`0xD800..=0xDFFF`) with `InvalidUtf16` / `WasmError`
+//!   (convertible to `JsError` and `JsValue`) instead of silently substituting `U+FFFD`.
+//! - [`Decimal`], [`Scaled`], and [`Rounded`] <-> `js_sys::JsString`: exact decimal text on write
+//!   (preserving trailing zeros on [`Scaled`]) and strict UTF-16 validation plus exact parsing on
+//!   read across all inline and heap storages.
+//! - [`Uint`], [`Int`], [`NonZeroUint`], and [`NonZeroInt`] <-> `js_sys::BigInt`: lossless
+//!   arbitrary-precision conversion across all widths (0 to 65536 bits and wider explicit
+//!   storages), with fast ABI paths up to 128 bits and radix-16 exact conversion above, enforcing
+//!   sign, width range, and non-zero invariants.
+//! - [`FixedBytes`] and [`FixedBits`] <-> `js_sys::Uint8Array`: exact `BYTES` big-endian wire
+//!   bytes without intermediate Rust heap allocation for byte-slice storages and widths up to 4096
+//!   bits, rejecting wrong lengths and non-zero unused high bits.
+//! - [`FixedHash`] <-> `js_sys::JsString` (`"0x..."` fixed-width lowercase hex, `"0x"` at zero
+//!   bits) plus inherent `to_uint8_array` and `try_from_uint8_array` byte helpers.
+//! - [`Wrapping`] and [`Saturating`]: transparent delegation to the inner type.
+//!
+//! ```
+//! # #[cfg(feature = "wasm")]
+//! # {
+//! use karat::wasm::{InvalidUtf16, decode_utf16_strict, validate_utf16};
+//!
+//! assert_eq!(validate_utf16(&[0x0031, 0x0032, 0x002E, 0x0035]), Ok(4));
+//! assert_eq!(decode_utf16_strict(&[0x0031, 0x0032, 0x002E, 0x0035]), Ok(String::from("12.5")));
+//! assert_eq!(validate_utf16(&[0x0031, 0xD800]), Err(InvalidUtf16::new(1, 0xD800)));
+//! # }
+//! ```
 #![cfg_attr(not(feature = "std"), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(docsrs, allow(unused_attributes))]
@@ -1093,6 +1129,9 @@ pub use layout::{
 pub use rounding::{
   Ceiling, Down, Floor, HalfDown, HalfEven, HalfUp, RoundingMode, RoundingPolicy, Up, Up05,
 };
+#[cfg(feature = "wasm")]
+#[cfg_attr(docsrs, doc(cfg(feature = "wasm")))]
+pub use wasm::{InvalidUtf16, WasmError};
 pub use width::{
   ArraySize, BitWidth, FillsRepr, FitsBits, InlineIntRepr, InlineUintRepr, IntRepr, IntReprMut,
   LimbArray, Limbs, NonZeroIntRepr, NonZeroUintRepr, UintRepr, UintReprMut, WholeBytes,
@@ -1246,6 +1285,9 @@ mod schemars;
 #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
 pub mod serde;
 mod view;
+#[cfg(feature = "wasm")]
+#[cfg_attr(docsrs, doc(cfg(feature = "wasm")))]
+pub mod wasm;
 pub mod web3;
 mod width;
 #[cfg(feature = "zeroize")]

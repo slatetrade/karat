@@ -4,6 +4,7 @@ use core::{
 };
 use std::{collections::hash_map::RandomState, format, string::ToString, vec, vec::Vec};
 
+#[cfg(not(target_arch = "wasm32"))]
 use ::proptest::{prelude::*, test_runner::RngSeed};
 use num_bigint::{BigInt, Sign};
 use typenum::{
@@ -549,6 +550,7 @@ fn the_largest_width_is_u32_max() {
 
 /// The proptest configuration: the default, or under Miri a few cases from a fixed seed, written
 /// to no file.
+#[cfg(not(target_arch = "wasm32"))]
 fn config() -> ProptestConfig {
   if cfg!(miri) {
     ProptestConfig {
@@ -732,6 +734,7 @@ macro_rules! width_tests {
 
       $(width_tests!(@$full);)?
 
+      #[cfg(not(target_arch = "wasm32"))]
       proptest! {
         #![proptest_config(config())]
 
@@ -1537,6 +1540,7 @@ macro_rules! native_tests {
 
       $(native_tests!(@$partial);)?
 
+      #[cfg(not(target_arch = "wasm32"))]
       proptest! {
         #![proptest_config(config())]
 

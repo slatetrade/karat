@@ -1105,3 +1105,21 @@ FEATURES
     / `UnsignedScaledDecimal_{I}_{F}`): accept exact `Value::String` and exact integer
     `Value::Number` (rejecting floats) and always emit exact `Value::String`.
   - `Rounded`, `Wrapping`, and `Saturating`: delegate transparently to their inner type.
+- Optional `no_std` + `alloc` `wasm` (`wasm-bindgen` `0.2.130` with `strict-macro` and `js-sys`
+  `0.3.107`, both with `default-features = false`, `std` weakly forwarding `wasm-bindgen?/std` and
+  `js-sys?/std`) lossless JavaScript interoperability across all inline and heap storages:
+  - Public `karat::wasm` module and root re-exports `InvalidUtf16` and `WasmError` (`Display`,
+    `core::error::Error`, `IsVariant` predicates, accessors, and `From` into `JsError` and
+    `JsValue`), plus pure-Rust `validate_utf16`, `decode_utf16_strict`, and `js_string_to_string`
+    rejecting isolated UTF-16 surrogates (`0xD800..=0xDFFF`) instead of substituting `U+FFFD`.
+  - `Decimal`, `Scaled` (preserving trailing zeros), and `Rounded` <-> `js_sys::JsString` with
+    strict UTF-16 validation and exact decimal parsing (zero lossy IEEE-754 `Number` coercion).
+  - `Uint`, `Int`, `NonZeroUint`, and `NonZeroInt` <-> `js_sys::BigInt` across all widths (`0` to
+    `65536` bits and wider explicit storages), using fast 64/128-bit ABI paths and exact radix-16
+    conversion above with sign, range, and non-zero validation.
+  - `FixedBytes` and `FixedBits` <-> `js_sys::Uint8Array` as exact `BYTES` big-endian wire bytes
+    with zero intermediate Rust heap allocation for byte-slice storages and widths up to 4096 bits,
+    rejecting wrong lengths and non-zero unused high bits.
+  - `FixedHash` <-> `js_sys::JsString` (`"0x..."` fixed-width lowercase hex, `"0x"` at zero bits)
+    plus inherent `to_uint8_array` and `try_from_uint8_array` byte helpers.
+  - `Wrapping` and `Saturating` delegate transparently to their inner types.

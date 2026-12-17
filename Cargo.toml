@@ -30,6 +30,8 @@ std = [
   "schemars?/std",
   "zeroize?/std",
   "alloy-primitives?/std",
+  "wasm-bindgen?/std",
+  "js-sys?/std",
 ]
 # Moves working space above `WORK_STACK` for inline integers' operators and trait methods onto the
 # heap when `std` or `alloc` is also enabled.
@@ -101,6 +103,10 @@ alloy-primitives = ["dep:alloy-primitives"]
 # `async-graphql` (`7.2`) without its default features: collision-free GraphQL scalar
 # implementations on hosted targets (requires Rust 1.89+).
 async-graphql = ["dep:async-graphql", "dep:bytes"]
+# `wasm-bindgen` (`0.2.130`) and `js-sys` (`0.3.107`) without default features: lossless
+# JavaScript conversions (`JsString`, `BigInt`, `Uint8Array`) and strict UTF-16 validation for
+# `no_std` + `alloc`. `std` forwards `wasm-bindgen?/std` and `js-sys?/std`.
+wasm = ["dep:wasm-bindgen", "dep:js-sys"]
 
 [dependencies]
 derive_more = { version = "2", default-features = false, features = ["is_variant", "display"] }
@@ -113,6 +119,7 @@ borsh = { version = "1", default-features = false, optional = true }
 bs58 = { version = "0.5", default-features = false, optional = true }
 bytes = { version = "1", default-features = false, optional = true }
 diesel = { version = "2.2", default-features = false, optional = true }
+js-sys = { version = "0.3.107", default-features = false, optional = true }
 num-traits = { version = "0.2", default-features = false, optional = true }
 postgres-types = { version = "0.2", default-features = false, optional = true }
 proptest = { version = "1", default-features = false, features = ["std"], optional = true }
@@ -121,6 +128,7 @@ rand = { version = "0.10", default-features = false, optional = true }
 serde_core = { version = "1", default-features = false, optional = true }
 sha3 = { version = "0.10", default-features = false, optional = true }
 sqlx = { version = "0.9", default-features = false, features = ["any"], optional = true }
+wasm-bindgen = { version = "0.2.130", default-features = false, features = ["strict-macro"], optional = true }
 zeroize = { version = "1", default-features = false, optional = true }
 
 # `alloy-primitives`, `schemars`, and `triomphe` build only where pointers are atomic, so those
@@ -132,16 +140,21 @@ triomphe = { version = "0.1", default-features = false, optional = true }
 
 [dev-dependencies]
 bigdecimal = "0.4"
-criterion = "0.8"
 num-bigint = "0.5"
 num-integer = "0.1"
 postcard = { version = "1", features = ["use-std"] }
-proptest = { version = "1", default-features = false, features = ["std"] }
 # `serde` with its derive, renamed because the crate has a feature named `serde`.
 serde_full = { package = "serde", version = "1", features = ["derive"] }
 serde_json = "1"
 serde_test = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = "0.8"
+proptest = { version = "1", default-features = false, features = ["std"] }
 trybuild = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3.80"
 
 [profile.bench]
 opt-level = 3

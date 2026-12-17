@@ -1380,3 +1380,40 @@ where
     )
   }
 }
+
+/// Parses exact decimal text for any inline or heap storage, returning the decimal and its
+/// presentation scale (`None` if the scale exceeds `u16::MAX`).
+#[cfg(feature = "wasm")]
+pub(crate) fn parse_exact_generic<I, F, R>(
+  s: &str,
+) -> Result<(Decimal<I, F, R>, Option<u16>), ParseError>
+where
+  R: Storage,
+  (I, F): Layout<R>,
+{
+  let input = s.as_bytes();
+  let digits = parse::scan(
+    input,
+    Decimal::<I, F, R>::INTEGRAL,
+    Decimal::<I, F, R>::FRACTION,
+    R::SIGNED,
+  )?;
+  let zero: R::Inline = 0u64.convert(Token::new());
+  if digits.end == 0 {
+    return Ok((
+      Decimal::from_coeff(R::from_twin(zero, Token::new())),
+      digits.text_scale,
+    ));
+  }
+  let mut coeff = zero.push_digits(input, digits.start, digits.end, Token::new());
+  coeff = coeff.mul_pow10(digits.scale, Token::new());
+  if digits.negative {
+    coeff = coeff
+      .checked_neg(Token::new())
+      .ok_or_else(|| ParseError::new(ParseErrorKind::OutOfRange))?;
+  }
+  Ok((
+    Decimal::from_coeff(R::from_twin(coeff, Token::new())),
+    digits.text_scale,
+  ))
+}
