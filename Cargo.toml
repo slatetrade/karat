@@ -18,7 +18,7 @@ harness = false
 
 [features]
 default = ["std"]
-alloc = ["bs58?/alloc", "rand?/alloc"]
+alloc = ["bs58?/alloc", "rand?/alloc", "zeroize?/alloc"]
 std = [
   "thiserror/default",
   "triomphe?/std",
@@ -28,6 +28,7 @@ std = [
   "rand?/std",
   "borsh?/std",
   "schemars?/std",
+  "zeroize?/std",
 ]
 # Moves working space above `WORK_STACK` for inline integers' operators and trait methods onto the
 # heap when `std` or `alloc` is also enabled.
@@ -89,6 +90,10 @@ diesel-postgres = ["diesel", "diesel/postgres_backend"]
 diesel-mysql = ["diesel", "diesel/mysql_backend"]
 # `diesel` SQLite backend (`TEXT`, `NUMERIC`, `BLOB`, and lossless `INTEGER`/`BIGINT`).
 diesel-sqlite = ["diesel", "diesel/sqlite"]
+# `zeroize` (`1`) without its default features: pure `no_std` volatile zeroization across all
+# mutable inline and `Box` storages, plus `Drop` zeroization of temporary working-space buffers.
+# `alloc` and `std` forward `zeroize?/alloc` and `zeroize?/std`.
+zeroize = ["dep:zeroize"]
 
 [dependencies]
 derive_more = { version = "2", default-features = false, features = ["is_variant", "display"] }
@@ -107,6 +112,7 @@ rand = { version = "0.10", default-features = false, optional = true }
 serde_core = { version = "1", default-features = false, optional = true }
 sha3 = { version = "0.10", default-features = false, optional = true }
 sqlx = { version = "0.9", default-features = false, features = ["any"], optional = true }
+zeroize = { version = "1", default-features = false, optional = true }
 
 # `schemars` and `triomphe` build only where pointers are atomic, so those dependencies exist only
 # there: on another target those features turn nothing on.

@@ -45,6 +45,8 @@ pub(crate) mod parse_errors;
 pub(crate) mod signed;
 pub(crate) mod slice;
 pub(crate) mod unsigned;
+#[cfg(any(feature = "std", feature = "alloc"))]
+pub(crate) mod work;
 
 macro_rules! native {
   (unsigned $uint:ident => $int:ident, $limbs:ident) => {

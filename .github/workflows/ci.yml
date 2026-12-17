@@ -85,6 +85,10 @@ jobs:
         cargo clippy --lib --test diesel --features diesel,diesel-postgres,diesel-mysql,diesel-sqlite,triomphe
         cargo clippy --lib --test diesel --no-default-features --features diesel,diesel-postgres,diesel-mysql,diesel-sqlite
         cargo clippy --lib --test diesel --no-default-features --features alloc,diesel,diesel-postgres,diesel-mysql,diesel-sqlite
+        cargo clippy --lib --test zeroize --features zeroize,triomphe
+        cargo clippy --lib --test zeroize --no-default-features --features zeroize
+        cargo clippy --lib --test zeroize --no-default-features --features alloc,zeroize
+        cargo clippy --lib --test allocations --features zeroize,small-stack,triomphe
 
   # Run tests on some extra platforms
   cross:
@@ -161,6 +165,9 @@ jobs:
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,schemars
               cargo build --target ${{ matrix.target }} --no-default-features --features borsh,schemars
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,borsh,schemars
+              cargo build --target ${{ matrix.target }} --no-default-features --features zeroize
+              cargo build --target ${{ matrix.target }} --no-default-features --features alloc,zeroize
+              cargo build --target ${{ matrix.target }} --no-default-features --features alloc,small-stack,zeroize
               ;;
             wasm32-unknown-unknown)
               cargo build --target ${{ matrix.target }}
@@ -227,21 +234,21 @@ jobs:
             exit 1
           fi
         done
-        for feature in small-stack serde arbitrary proptest quickcheck triomphe eip55 bs58 maths num-traits rand borsh schemars postgres-types sqlx sqlx-postgres sqlx-mysql sqlx-sqlite diesel diesel-postgres diesel-mysql diesel-sqlite; do
+        for feature in small-stack serde arbitrary proptest quickcheck triomphe eip55 bs58 maths num-traits rand borsh schemars postgres-types sqlx sqlx-postgres sqlx-mysql sqlx-sqlite diesel diesel-postgres diesel-mysql diesel-sqlite zeroize; do
           lines=$(packages "$feature")
           if listing 'std|alloc' <<<"${lines%%$'\n'*}"; then
             echo "::error::the feature $feature turns on a tier of this crate"
             exit 1
           fi
         done
-        for feature in eip55 bs58 maths num-traits rand borsh; do
+        for feature in eip55 bs58 maths num-traits rand borsh zeroize; do
           lines=$(packages "$feature")
           if listing 'std|alloc' <<<"$lines"; then
             echo "::error::the feature $feature turns on std or alloc in a dependency"
             exit 1
           fi
         done
-        for features in '' small-stack alloc alloc,small-stack serde alloc,serde triomphe alloc,serde,triomphe eip55 bs58 eip55,bs58 serde,eip55,bs58 alloc,eip55 alloc,bs58 alloc,serde,eip55,bs58 maths alloc,maths serde,maths alloc,serde,maths num-traits alloc,num-traits rand alloc,rand num-traits,rand alloc,num-traits,rand borsh alloc,borsh schemars alloc,schemars borsh,schemars alloc,borsh,schemars; do
+        for features in '' small-stack alloc alloc,small-stack serde alloc,serde triomphe alloc,serde,triomphe eip55 bs58 eip55,bs58 serde,eip55,bs58 alloc,eip55 alloc,bs58 alloc,serde,eip55,bs58 maths alloc,maths serde,maths alloc,serde,maths num-traits alloc,num-traits rand alloc,rand num-traits,rand alloc,num-traits,rand borsh alloc,borsh schemars alloc,schemars borsh,schemars alloc,borsh,schemars zeroize alloc,zeroize alloc,small-stack,zeroize; do
           lines=$(packages "$features")
           if listing std <<<"$lines"; then
             echo "::error::a build with the features '$features' has a std feature on"
@@ -293,54 +300,69 @@ jobs:
           echo "::error::--features std,schemars does not turn on std of schemars"
           exit 1
         fi
+        lines=$(packages std,zeroize)
+        if ! grep -E '^zeroize v' <<<"$lines" | listing std; then
+          echo "::error::--features std,zeroize does not turn on std of zeroize"
+          exit 1
+        fi
+        lines=$(packages alloc,zeroize)
+        if ! grep -E '^zeroize v' <<<"$lines" | listing alloc; then
+          echo "::error::--features alloc,zeroize does not turn on alloc of zeroize"
+          exit 1
+        fi
         lines=$(packages std)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|sqlx|diesel) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|sqlx|diesel|zeroize) v' <<<"$lines"; then
           echo "::error::--features std pulls an optional dependency"
           exit 1
         fi
         lines=$(packages alloc)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|sqlx|diesel) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|sqlx|diesel|zeroize) v' <<<"$lines"; then
           echo "::error::--features alloc pulls an optional dependency"
           exit 1
         fi
         lines=$(packages maths)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|sqlx|diesel|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|sqlx|diesel|zeroize|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features maths pulls an optional dependency"
           exit 1
         fi
         lines=$(packages num-traits)
-        if grep -E '^(triomphe|sha3|bs58|rand|borsh|schemars|postgres-types|sqlx|diesel|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|rand|borsh|schemars|postgres-types|sqlx|diesel|zeroize|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features num-traits pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages rand)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|borsh|schemars|postgres-types|sqlx|diesel|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|borsh|schemars|postgres-types|sqlx|diesel|zeroize|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features rand pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages borsh)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|schemars|postgres-types|sqlx|diesel|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|schemars|postgres-types|sqlx|diesel|zeroize|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features borsh pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages schemars)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|postgres-types|sqlx|diesel|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|postgres-types|sqlx|diesel|zeroize|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features schemars pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages postgres-types)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|borsh|schemars|sqlx|diesel|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|borsh|schemars|sqlx|diesel|zeroize|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features postgres-types pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages sqlx)
-        if grep -E '^(sqlx-postgres|sqlx-mysql|sqlx-sqlite|diesel|postgres-types|triomphe|sha3|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(sqlx-postgres|sqlx-mysql|sqlx-sqlite|diesel|postgres-types|zeroize|triomphe|sha3|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features sqlx pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages diesel)
-        if grep -E '^(sqlx|postgres-types|libsqlite3-sys|triomphe|sha3|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(sqlx|postgres-types|libsqlite3-sys|zeroize|triomphe|sha3|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features diesel pulls an unrelated optional dependency"
+          exit 1
+        fi
+        lines=$(packages zeroize)
+        if grep -E '^(sqlx|diesel|postgres-types|triomphe|sha3|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+          echo "::error::--features zeroize pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(
@@ -469,6 +491,16 @@ jobs:
         cargo test --test diesel --no-default-features --features diesel,diesel-postgres,diesel-mysql,diesel-sqlite
         cargo test --test diesel --no-default-features --features alloc,diesel,diesel-postgres,diesel-mysql,diesel-sqlite
         cargo test --test diesel --no-default-features --features diesel,diesel-postgres,diesel-mysql,diesel-sqlite,triomphe
+    - name: Run zeroize integration tests
+      run: |
+        cargo test --test zeroize --features zeroize,triomphe
+        cargo test --test zeroize --no-default-features --features zeroize
+        cargo test --test zeroize --no-default-features --features alloc,zeroize
+        cargo test --test zeroize --no-default-features --features zeroize,triomphe
+        cargo test --lib --features zeroize int::work
+        cargo test --lib --no-default-features --features alloc,zeroize int::work
+        cargo test --test allocations --features zeroize,triomphe -- zeroize_allocations
+        cargo test --doc --features zeroize
     - name: Run the arithmetic tests without overflow checks and the Full tier of the integer serde and triomphe tests
       run: cargo test --release --lib --features serde,triomphe integer::arithmetic
     # A process of its own, with the features of the step before, so that nothing is built again:
@@ -479,8 +511,10 @@ jobs:
     - name: Run the working-space tests under small stack limits
       run: |
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --test allocations
+        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --features zeroize --test allocations
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --features small-stack --lib integer::arithmetic
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --features small-stack --test allocations
+        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --features small-stack,zeroize --test allocations
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="1k"' cargo test --lib -- integer::arithmetic products_within_their_bound
   
   sanitizer:

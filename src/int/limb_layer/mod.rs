@@ -2968,14 +2968,18 @@ macro_rules! limb_layer {
 
     /// Calls `body` with `need` zeroed limbs of working space: from the local buffer when it holds
     /// them, and otherwise from one zeroed heap allocation freed before this call returns.
+    ///
+    /// Under the `zeroize` feature, the working slice is volatile-zeroed in [`Drop`] before
+    /// returning or unwinding.
     #[cfg(any(feature = "std", feature = "alloc"))]
     pub(crate) fn with_work<T>(need: usize, body: impl FnOnce(&mut [Limb]) -> T) -> T {
       if need <= LOCAL_LIMBS {
         let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
-        body(local.split_at_mut(need).0)
+        let mut guard = $crate::int::work::SliceGuard::new(local.split_at_mut(need).0);
+        body(guard.as_mut_slice())
       } else {
-        let mut work: $crate::std::vec::Vec<Limb> = $crate::std::vec![0; need];
-        body(&mut work)
+        let mut work = $crate::int::work::WorkBuf::new($crate::std::vec![0; need]);
+        body(work.as_mut_slice())
       }
     }
 

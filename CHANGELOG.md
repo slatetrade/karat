@@ -1065,3 +1065,15 @@ FEATURES
     `Sqlite`, lossless `SmallInt` / `Integer` / `BigInt` where the width fits, and lossless
     `TinyInt` / `Unsigned<...>` on `Mysql`, with polymorphic `FromSql`.
   - `Wrapping` and `Saturating` delegate transparently.
+- Optional pure `no_std` `zeroize` (`1`, `default-features = false`, `alloc` and `std` weakly
+  forwarding `zeroize?/alloc` and `zeroize?/std`) integration:
+  - Implements `zeroize::Zeroize` across all mutable inline storages (`u8`..`u128`, `i8`..`i128`,
+    `[L; N]`) and `Box<[L; N]>` heap storages (wiping boxed arrays in place without reallocating
+    or dropping the `Box`) for `Uint`, `Int`, `FixedBits`, `FixedBytes`, `FixedHash`, `Decimal`,
+    `Scaled` (zeroizing both inner decimal and presentation `scale`), `Rounded`, `Wrapping`, and
+    `Saturating`, automatically supporting `zeroize::Zeroizing<T>` (`ZeroizeOnDrop`).
+  - Intentionally omits `Zeroize` on `NonZeroUint`, `NonZeroInt`, and shared immutable heap
+    storages (`Rc`, `Arc`, `triomphe::Arc`).
+  - Wraps multi-limb working-space buffers in RAII guards whose `Drop` volatile-zeroes every
+    working limb (and any spare capacity) before deallocation on both normal return and panic
+    unwind without adding heap allocations or altering public APIs.

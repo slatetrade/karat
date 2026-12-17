@@ -10,8 +10,8 @@ use core::{
 use super::{ParseBytesError, TryFromSliceError};
 use crate::{integer::byte_count, layout::Token};
 
-pub(crate) use sealed::BytesCore;
-pub(super) use sealed::{BytesCoreMut, InlineBytesConsts};
+pub(super) use sealed::InlineBytesConsts;
+pub(crate) use sealed::{BytesCore, BytesCoreMut};
 
 mod sealed {
   use core::{cmp::Ordering, hash::Hasher};
@@ -156,6 +156,10 @@ mod sealed {
     /// Sets bit `index` (`0` = LSB) to `value`, panicking if `index >= bits`.
     #[track_caller]
     fn set_bit(&mut self, index: u32, value: bool, bits: u32, token: Token);
+
+    /// Securely zeroes all bytes or words of this storage in place without reallocating.
+    #[cfg(feature = "zeroize")]
+    fn zeroize_repr(&mut self, token: Token);
   }
 
   /// Seals [`InlineBytesRepr`](super::InlineBytesRepr) and supplies `const ZERO`.
@@ -466,6 +470,12 @@ macro_rules! native_bytes_repr {
           } else {
             *self &= !mask;
           }
+        }
+
+        #[cfg(feature = "zeroize")]
+        #[inline]
+        fn zeroize_repr(&mut self, _: Token) {
+          ::zeroize::Zeroize::zeroize(self);
         }
       }
 
@@ -1096,6 +1106,12 @@ macro_rules! array_bytes_repr {
           } else {
             *slot &= !mask;
           }
+        }
+
+        #[cfg(feature = "zeroize")]
+        #[inline]
+        fn zeroize_repr(&mut self, _: Token) {
+          ::zeroize::Zeroize::zeroize(self.as_mut_slice());
         }
       }
 
