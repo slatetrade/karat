@@ -1,7 +1,7 @@
 [
   {
     "FileSummary": {
-      "File": "canary-x86_64-unknown-linux-gnu.o",
+      "File": "karat_stack_probes-f56b4cf3e1110dad.karat_stack_probes.fccdf1f37e39fabd-cgu.0.rcgu.o",
       "Format": "elf64-x86-64",
       "Arch": "x86_64",
       "AddressSize": "64bit",
@@ -11,7 +11,7 @@
       {
         "Entry": {
           "Functions": [
-            "_RNvCsETIT8M8LyJ_6canary11tail_target"
+            "_RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary11tail_target"
           ],
           "Size": 1416
         }
@@ -19,7 +19,7 @@
       {
         "Entry": {
           "Functions": [
-            "_RNvCsETIT8M8LyJ_6canary4ping"
+            "_RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary4ping"
           ],
           "Size": 56
         }
@@ -27,7 +27,7 @@
       {
         "Entry": {
           "Functions": [
-            "_RNvCsETIT8M8LyJ_6canary4pong"
+            "_RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary4pong"
           ],
           "Size": 72
         }
@@ -35,7 +35,7 @@
       {
         "Entry": {
           "Functions": [
-            "_RNvCsETIT8M8LyJ_6canary7recurse"
+            "_RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary7recurse"
           ],
           "Size": 88
         }

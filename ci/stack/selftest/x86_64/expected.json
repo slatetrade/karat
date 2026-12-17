@@ -1,5 +1,5 @@
 {
-  "opt": "s",
+  "opt": "3",
   "functions": {
     "karat_probe__canary__inner": {
       "frame": 904,

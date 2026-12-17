@@ -1,7 +1,7 @@
 [
   {
     "FileSummary": {
-      "File": "canary-thumbv7em-none-eabihf.o",
+      "File": "karat_stack_probes-af487d8d3773d6be.karat_stack_probes.cf015afd7d1ea84c-cgu.0.rcgu.o",
       "Format": "elf32-littlearm",
       "Arch": "arm",
       "AddressSize": "32bit",
@@ -11,7 +11,7 @@
       {
         "Entry": {
           "Functions": [
-            "_RNvCsETIT8M8LyJ_6canary11tail_target"
+            "_RNvNtCshLSPlEJ9HGG_18karat_stack_probes6canary11tail_target"
           ],
           "Size": 1548
         }
@@ -19,7 +19,7 @@
       {
         "Entry": {
           "Functions": [
-            "_RNvCsETIT8M8LyJ_6canary4ping"
+            "_RNvNtCshLSPlEJ9HGG_18karat_stack_probes6canary4ping"
           ],
           "Size": 56
         }
@@ -27,7 +27,7 @@
       {
         "Entry": {
           "Functions": [
-            "_RNvCsETIT8M8LyJ_6canary4pong"
+            "_RNvNtCshLSPlEJ9HGG_18karat_stack_probes6canary4pong"
           ],
           "Size": 72
         }
@@ -35,7 +35,7 @@
       {
         "Entry": {
           "Functions": [
-            "_RNvCsETIT8M8LyJ_6canary7recurse"
+            "_RNvNtCshLSPlEJ9HGG_18karat_stack_probes6canary7recurse"
           ],
           "Size": 88
         }

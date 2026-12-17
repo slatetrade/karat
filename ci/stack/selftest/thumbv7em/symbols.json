@@ -1,7 +1,7 @@
 [
   {
     "FileSummary": {
-      "File": "canary-thumbv7em-none-eabihf.o",
+      "File": "karat_stack_probes-af487d8d3773d6be.karat_stack_probes.cf015afd7d1ea84c-cgu.0.rcgu.o",
       "Format": "elf32-littlearm",
       "Arch": "arm",
       "AddressSize": "32bit",
@@ -11,8 +11,8 @@
       {
         "Symbol": {
           "Name": {
-            "Name": "_RNvCsETIT8M8LyJ_6canary11tail_target",
-            "Value": 36
+            "Name": "_RNvNtCshLSPlEJ9HGG_18karat_stack_probes6canary11tail_target",
+            "Value": 479
           },
           "Value": 1,
           "Size": 26,
@@ -29,16 +29,16 @@
             "Flags": []
           },
           "Section": {
-            "Name": ".text._RNvCsETIT8M8LyJ_6canary11tail_target",
-            "Value": 3
+            "Name": ".text._RNvNtCshLSPlEJ9HGG_18karat_stack_probes6canary11tail_target",
+            "Value": 1341
           }
         }
       },
       {
         "Symbol": {
           "Name": {
-            "Name": "_RNvCsETIT8M8LyJ_6canary4ping",
-            "Value": 717
+            "Name": "_RNvNtCshLSPlEJ9HGG_18karat_stack_probes6canary4ping",
+            "Value": 55204
           },
           "Value": 1,
           "Size": 34,
@@ -55,16 +55,16 @@
             "Flags": []
           },
           "Section": {
-            "Name": ".text._RNvCsETIT8M8LyJ_6canary4ping",
-            "Value": 8
+            "Name": ".text._RNvNtCshLSPlEJ9HGG_18karat_stack_probes6canary4ping",
+            "Value": 1346
           }
         }
       },
       {
         "Symbol": {
           "Name": {
-            "Name": "_RNvCsETIT8M8LyJ_6canary4pong",
-            "Value": 627
+            "Name": "_RNvNtCshLSPlEJ9HGG_18karat_stack_probes6canary4pong",
+            "Value": 55068
           },
           "Value": 1,
           "Size": 34,
@@ -81,16 +81,16 @@
             "Flags": []
           },
           "Section": {
-            "Name": ".text._RNvCsETIT8M8LyJ_6canary4pong",
-            "Value": 14
+            "Name": ".text._RNvNtCshLSPlEJ9HGG_18karat_stack_probes6canary4pong",
+            "Value": 1352
           }
         }
       },
       {
         "Symbol": {
           "Name": {
-            "Name": "_RNvCsETIT8M8LyJ_6canary7recurse",
-            "Value": 859
+            "Name": "_RNvNtCshLSPlEJ9HGG_18karat_stack_probes6canary7recurse",
+            "Value": 55572
           },
           "Value": 1,
           "Size": 36,
@@ -107,8 +107,8 @@
             "Flags": []
           },
           "Section": {
-            "Name": ".text._RNvCsETIT8M8LyJ_6canary7recurse",
-            "Value": 25
+            "Name": ".text._RNvNtCshLSPlEJ9HGG_18karat_stack_probes6canary7recurse",
+            "Value": 1363
           }
         }
       },
@@ -116,7 +116,7 @@
         "Symbol": {
           "Name": {
             "Name": "karat_probe__canary__indirect",
-            "Value": 186
+            "Value": 675
           },
           "Value": 1,
           "Size": 34,
@@ -134,7 +134,7 @@
           },
           "Section": {
             "Name": ".text.karat_probe__canary__indirect",
-            "Value": 30
+            "Value": 1386
           }
         }
       },
@@ -142,7 +142,7 @@
         "Symbol": {
           "Name": {
             "Name": "karat_probe__canary__inner",
-            "Value": 356
+            "Value": 53470
           },
           "Value": 1,
           "Size": 22,
@@ -160,7 +160,7 @@
           },
           "Section": {
             "Name": ".text.karat_probe__canary__inner",
-            "Value": 36
+            "Value": 1392
           }
         }
       },
@@ -168,7 +168,7 @@
         "Symbol": {
           "Name": {
             "Name": "karat_probe__canary__mutual",
-            "Value": 523
+            "Value": 54465
           },
           "Value": 1,
           "Size": 20,
@@ -186,7 +186,7 @@
           },
           "Section": {
             "Name": ".text.karat_probe__canary__mutual",
-            "Value": 41
+            "Value": 1397
           }
         }
       },
@@ -194,7 +194,7 @@
         "Symbol": {
           "Name": {
             "Name": "karat_probe__canary__outer",
-            "Value": 309
+            "Value": 53423
           },
           "Value": 1,
           "Size": 36,
@@ -212,7 +212,7 @@
           },
           "Section": {
             "Name": ".text.karat_probe__canary__outer",
-            "Value": 47
+            "Value": 1403
           }
         }
       },
@@ -220,7 +220,7 @@
         "Symbol": {
           "Name": {
             "Name": "karat_probe__canary__recursive",
-            "Value": 808
+            "Value": 55395
           },
           "Value": 1,
           "Size": 20,
@@ -238,7 +238,7 @@
           },
           "Section": {
             "Name": ".text.karat_probe__canary__recursive",
-            "Value": 53
+            "Value": 1409
           }
         }
       },
@@ -246,7 +246,7 @@
         "Symbol": {
           "Name": {
             "Name": "karat_probe__canary__tail",
-            "Value": 439
+            "Value": 54217
           },
           "Value": 1,
           "Size": 24,
@@ -264,7 +264,7 @@
           },
           "Section": {
             "Name": ".text.karat_probe__canary__tail",
-            "Value": 59
+            "Value": 1415
           }
         }
       }
