@@ -3417,10 +3417,37 @@ macro_rules! limb_layer_tests {
       check::<8>();
     }
 
-    /// `exact_divide_halves` at each set of [`LOWERED`] on exact dividends built as `q * d` modulo
-    /// `2^(B * n)`, quotients of 1 to 60 limbs and divisors of 1 to `n` limbs with the low bit set
-    /// (every 7th length under Miri), in a slice of exactly `exact_divide_need` limbs in all ones
-    /// and in zeros, leaving equal slices, against `q`.
+    /// Checks `exact_divide_halves` at `t` on the exact dividend `q * d` modulo `2^(B * n)`, for a
+    /// random quotient of `n` limbs and a random divisor of `m` with the low bit set, in a slice of
+    /// exactly `exact_divide_need` limbs in all ones and in zeros, leaving equal slices, against
+    /// `q`.
+    fn check_exact_divide_halves(rng: &mut Rng, n: usize, m: usize, t: Thresholds) {
+      let q: Vec<Limb> = (0..n).map(|_| rng.limb()).collect();
+      let mut d: Vec<Limb> = (0..m).map(|_| rng.limb()).collect();
+      d[0] |= 1;
+      let product = bigint::from_limbs(&q, false) * bigint::from_limbs(&d, false);
+      let (_, mut bytes) = product.to_bytes_le();
+      bytes.resize(n * LIMB_BYTES, 0);
+      let dividend: Vec<Limb> = bytes
+        .chunks_exact(LIMB_BYTES)
+        .map(|chunk| Limb::from_le_bytes(chunk.try_into().expect("limb bytes")))
+        .collect();
+      let inverse = inverse_of_odd_limb(d[0]);
+      let need = exact_divide_need(n, m, t);
+      let mut ones = vec![Limb::MAX; need];
+      let mut zeros = vec![0; need];
+      for scratch in [&mut ones, &mut zeros] {
+        let mut np = dividend.clone();
+        exact_divide_halves(&mut np, &d, inverse, scratch, t);
+        assert_eq!(np, q, "n={n}, m={m}");
+      }
+      assert_eq!(ones, zeros, "n={n}, m={m}");
+    }
+
+    /// `exact_divide_halves` by its check: at each set of [`LOWERED`], quotients of 1 to 60 limbs
+    /// and divisors of 1 to `n` limbs (every 7th length under Miri); and at `THRESHOLDS` (not
+    /// under Miri), quotients and divisors on either side of `hensel_halves`, which take the
+    /// schoolbook form, the last block alone, a shorter block before it, and whole blocks.
     #[test]
     #[cfg_attr(
       all(miri, target_pointer_width = "32"),
@@ -3433,7 +3460,6 @@ macro_rules! limb_layer_tests {
           if cfg!(miri) && !(n - 1).is_multiple_of(7) {
             continue;
           }
-          let byte_len = n * LIMB_BYTES;
           for draw in 0..4 {
             let m = match draw {
               0 => 1,
@@ -3441,29 +3467,102 @@ macro_rules! limb_layer_tests {
               2 => n,
               _ => (rng.next() as usize % n) + 1,
             };
-            let q: Vec<Limb> = (0..n).map(|_| rng.limb()).collect();
-            let mut d: Vec<Limb> = (0..m).map(|_| rng.limb()).collect();
-            d[0] |= 1;
-            let product = bigint::from_limbs(&q, false) * bigint::from_limbs(&d, false);
-            let (_, mut bytes) = product.to_bytes_le();
-            bytes.resize(byte_len, 0);
-            let dividend: Vec<Limb> = bytes
-              .chunks_exact(LIMB_BYTES)
-              .map(|chunk| Limb::from_le_bytes(chunk.try_into().expect("limb bytes")))
-              .collect();
-            let inverse = inverse_of_odd_limb(d[0]);
-            let need = exact_divide_need(n, m, t);
-            let mut ones = vec![Limb::MAX; need];
-            let mut zeros = vec![0; need];
-            for scratch in [&mut ones, &mut zeros] {
-              let mut np = dividend.clone();
-              exact_divide_halves(&mut np, &d, inverse, scratch, t);
-              assert_eq!(np, q, "n={n}, m={m}");
-            }
-            assert_eq!(ones, zeros, "n={n}, m={m}");
+            check_exact_divide_halves(&mut rng, n, m, t);
           }
         }
       }
+      if !cfg!(miri) {
+        let h = THRESHOLDS.hensel_halves;
+        for (n, m) in [
+          (h, h - 1),
+          (h, h),
+          (h + 1, h + 1),
+          (2 * h - 1, h),
+          (2 * h, h),
+          (2 * h + 7, h + 3),
+          (3 * h, h),
+        ] {
+          check_exact_divide_halves(&mut rng, n, m, THRESHOLDS);
+        }
+      }
+    }
+
+    /// Checks `exact_divide_qr` of `np`, of `2n` limbs, by `dp`, of `n`, at `t` against
+    /// `num-bigint`, and returns its borrow. The low half becomes the quotient `q`, and the high
+    /// half `r` with the borrow `c` the remainder: `np - q * dp = 2^(B * n) * (r - c * 2^(B * n))`,
+    /// which also makes `q * dp` equal to `np` modulo `2^(B * n)`. Run in a slice of exactly
+    /// `exact_divide_qr_need` limbs in all ones and in zeros, leaving equal slices.
+    fn check_exact_divide_qr(np: &[Limb], dp: &[Limb], t: Thresholds) -> Limb {
+      let n = dp.len();
+      let modulus = BigInt::from(1u8) << (B as usize * n);
+      let need = exact_divide_qr_need(n, t);
+      let mut ones = vec![Limb::MAX; need];
+      let mut zeros = vec![0; need];
+      let mut owed = 0;
+      for scratch in [&mut ones, &mut zeros] {
+        let mut qr = np.to_vec();
+        owed = exact_divide_qr(&mut qr, dp, inverse_of_odd_limb(dp[0]), scratch, t);
+        assert!(owed <= 1, "n={n}: borrow {owed}");
+        let (q, r) = qr.split_at(n);
+        let (q, r) = (bigint::from_limbs(q, false), bigint::from_limbs(r, false));
+        assert_eq!(
+          bigint::from_limbs(np, false) - q * bigint::from_limbs(dp, false),
+          &modulus * (r - &modulus * owed),
+          "n={n}: {np:x?} / {dp:x?}"
+        );
+      }
+      assert_eq!(ones, zeros, "n={n}");
+      owed
+    }
+
+    /// `exact_divide_qr`, the quotient and the remainder, by its check: at each set of [`LOWERED`]
+    /// for every `n` from 1 to 24 (12 under Miri), and at `THRESHOLDS` at 1 and 2 limbs and on
+    /// either side of `division_halves` and of twice it (at `division_halves` alone under Miri),
+    /// which take the schoolbook form and one and two levels of the halves. The dividends and the
+    /// divisors are all ones, and draws of random, zero and all-ones limbs, one of them by a
+    /// divisor of one; both borrows occur.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn exact_divisions_with_their_remainder() {
+      let mut rng = Rng(0x9d1c_4e57);
+      let mut draw = |len: usize| -> Vec<Limb> {
+        (0..len)
+          .map(|_| match rng.next() % 4 {
+            0 => 0,
+            1 => Limb::MAX,
+            _ => rng.limb(),
+          })
+          .collect()
+      };
+      let h = THRESHOLDS.division_halves;
+      let (lowered, real) = if cfg!(miri) {
+        (12, vec![h])
+      } else {
+        (24, vec![1, 2, h - 1, h, h + 1, 2 * h - 1, 2 * h, 2 * h + 1])
+      };
+      let runs = LOWERED
+        .into_iter()
+        .flat_map(|t| (1..=lowered).map(move |n| (n, t)))
+        .chain(real.into_iter().map(|n| (n, THRESHOLDS)));
+      let mut borrows = [0usize; 2];
+      for (n, t) in runs {
+        let mut one = vec![0; n];
+        one[0] = 1;
+        let mut odd = draw(n);
+        odd[0] |= 1;
+        for (np, dp) in [
+          (vec![Limb::MAX; 2 * n], vec![Limb::MAX; n]),
+          (draw(2 * n), one),
+          (draw(2 * n), odd.clone()),
+          (draw(2 * n), odd),
+        ] {
+          borrows[check_exact_divide_qr(&np, &dp, t) as usize] += 1;
+        }
+      }
+      assert!(borrows[0] > 0 && borrows[1] > 0, "{borrows:?}");
     }
 
     /// `exact_quotient_in` through each of its three divisor arms (one limb, whole-limb shift, and
