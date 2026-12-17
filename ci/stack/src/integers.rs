@@ -1,0 +1,196 @@
+//! The probes of `Uint` and `Int` in their default storages from 64 to 65536 bits: in the inline
+//! build through the inherent `const fn`s (`inherent`) and through the operators and the traits
+//! (`operators`); in the heap build on `Box` storages from 256 bits (`box`).
+
+#[cfg(not(feature = "alloc"))]
+mod inherent {
+  use karat::{
+    Int, Uint,
+    typenum::{U64, U128, U256, U512, U1024, U2048, U4096, U8192, U16384, U32768, U65536},
+  };
+
+  /// The probes of the inherent `const fn`s of one width. No trait is imported here, so each call
+  /// is the inherent method.
+  macro_rules! widths {
+    ($($bits:literal => $u:ty, $i:ty;)+) => {$(
+      probe!("uint", "inherent", "add", $bits, l 1, p 1; fn(a: &$u, b: &$u) a.wrapping_add(b));
+      probe!("uint", "inherent", "mul", $bits, l 1, p 1; fn(a: &$u, b: &$u) a.wrapping_mul(b));
+      probe!("uint", "inherent", "div", $bits, l 2, p 1; fn(a: &$u, b: &$u) a.checked_div(b));
+      probe!("uint", "inherent", "rem", $bits, l 2, p 1; fn(a: &$u, b: &$u) a.checked_rem(b));
+      probe!("uint", "inherent", "pow", $bits, l 1, p 1; fn(a: &$u, exp: u32) a.wrapping_pow(exp));
+      probe!("uint", "inherent", "div_exact", $bits, l 1, p 1;
+        fn(a: &$u, b: &$u) a.checked_div_exact(b));
+      probe!("uint", "inherent", "isqrt", $bits, l 1, p 1; fn(a: &$u) a.isqrt());
+      probe!("uint", "inherent", "from_str_radix", $bits, l 1, p 1;
+        fn(text: &str) <$u>::from_str_radix(text, 10));
+      probe!("uint", "inherent", "from_radix_be", $bits, l 1, p 1;
+        fn(digits: &[u8]) <$u>::checked_from_radix_be(digits, 10));
+      probe!("int", "inherent", "mul", $bits, l 1, p 1; fn(a: &$i, b: &$i) a.wrapping_mul(b));
+      probe!("int", "inherent", "div", $bits, l 2, p 1; fn(a: &$i, b: &$i) a.checked_div(b));
+      probe!("int", "inherent", "rem", $bits, l 2, p 1; fn(a: &$i, b: &$i) a.checked_rem(b));
+    )+};
+  }
+
+  widths! {
+    64 => Uint<U64>, Int<U64>;
+    128 => Uint<U128>, Int<U128>;
+    256 => Uint<U256>, Int<U256>;
+    512 => Uint<U512>, Int<U512>;
+    1024 => Uint<U1024>, Int<U1024>;
+    2048 => Uint<U2048>, Int<U2048>;
+    4096 => Uint<U4096>, Int<U4096>;
+    8192 => Uint<U8192>, Int<U8192>;
+    16384 => Uint<U16384>, Int<U16384>;
+    32768 => Uint<U32768>, Int<U32768>;
+    65536 => Uint<U65536>, Int<U65536>;
+  }
+}
+
+#[cfg(not(feature = "alloc"))]
+mod operators {
+  use core::{fmt, hint::black_box};
+
+  use karat::{
+    CheckedOps, FixedInteger, Int, IntegerMath, Uint, UnsignedDigits, WrappingOps,
+    typenum::{U64, U128, U256, U512, U1024, U2048, U4096, U8192, U16384, U32768, U65536},
+  };
+
+  /// The probes of the operators, traits and methods that apply to every storage of one width.
+  macro_rules! widths {
+    ($($bits:literal => $u:ty, $i:ty;)+) => {$(
+      probe!("uint", "operators", "add", $bits, l 1, p 1; fn(a: &$u, b: &$u) a + b);
+      probe!("uint", "operators", "mul", $bits, l 1, p 1; fn(a: &$u, b: &$u) a * b);
+      probe!("uint", "operators", "div", $bits, l 2, p 1; fn(a: &$u, b: &$u) a / b);
+      probe!("uint", "operators", "rem", $bits, l 2, p 1; fn(a: &$u, b: &$u) a % b);
+      probe!("uint", "operators", "pow", $bits, l 1, p 1;
+        fn(a: &$u, exp: u32) <$u as WrappingOps>::wrapping_pow(a, exp));
+      probe!("uint", "operators", "div_exact", $bits, l 1, p 1;
+        fn(a: &$u, b: &$u) <$u as CheckedOps>::checked_div_exact(a, b));
+      probe!("uint", "operators", "isqrt", $bits, l 1, p 1;
+        fn(a: &$u) <$u as IntegerMath>::isqrt(a));
+      probe!("uint", "operators", "display", $bits, l 0, p 0;
+        fn(a: &$u, f: &mut fmt::Formatter<'_>) fmt::Display::fmt(a, f));
+      probe!("uint", "operators", "from_str_radix", $bits, l 1, p 1;
+        fn(text: &str) <$u as FixedInteger>::from_str_radix(text, 10));
+      probe!("uint", "operators", "to_base_le", $bits, l 1, p 1;
+        fn(a: &$u) {
+          for digit in a.to_base_le(10) {
+            black_box(digit);
+          }
+        });
+      probe!("uint", "operators", "from_radix_be", $bits, l 1, p 1;
+        fn(digits: &[u8]) <$u as UnsignedDigits>::checked_from_radix_be(digits, 10));
+      probe!("int", "operators", "mul", $bits, l 1, p 1; fn(a: &$i, b: &$i) a * b);
+      probe!("int", "operators", "div", $bits, l 2, p 1; fn(a: &$i, b: &$i) a / b);
+      probe!("int", "operators", "rem", $bits, l 2, p 1; fn(a: &$i, b: &$i) a % b);
+    )+};
+  }
+
+  /// `widening_mul` doubles the width, so it stops at 32768 bits.
+  macro_rules! widening {
+    ($($bits:literal => $u:ty;)+) => {$(
+      probe!("uint", "operators", "widening_mul", $bits, l 2, p 2;
+        fn(a: &$u, b: &$u) a.widening_mul(b));
+    )+};
+  }
+
+  widths! {
+    64 => Uint<U64>, Int<U64>;
+    128 => Uint<U128>, Int<U128>;
+    256 => Uint<U256>, Int<U256>;
+    512 => Uint<U512>, Int<U512>;
+    1024 => Uint<U1024>, Int<U1024>;
+    2048 => Uint<U2048>, Int<U2048>;
+    4096 => Uint<U4096>, Int<U4096>;
+    8192 => Uint<U8192>, Int<U8192>;
+    16384 => Uint<U16384>, Int<U16384>;
+    32768 => Uint<U32768>, Int<U32768>;
+    65536 => Uint<U65536>, Int<U65536>;
+  }
+
+  widening! {
+    64 => Uint<U64>;
+    128 => Uint<U128>;
+    256 => Uint<U256>;
+    512 => Uint<U512>;
+    1024 => Uint<U1024>;
+    2048 => Uint<U2048>;
+    4096 => Uint<U4096>;
+    8192 => Uint<U8192>;
+    16384 => Uint<U16384>;
+    32768 => Uint<U32768>;
+  }
+}
+
+#[cfg(feature = "alloc")]
+mod heap {
+  use core::{fmt, hint::black_box};
+  use std::boxed::Box;
+
+  use karat::{
+    CheckedOps, FixedInteger, Int, IntegerMath, Uint, UnsignedDigits, WrappingOps,
+    typenum::{U256, U512, U1024, U2048, U4096, U8192, U16384, U32768, U65536},
+  };
+
+  /// The probes of `Box` storages from 256 to 65536 bits.
+  macro_rules! widths {
+    ($($bits:literal => $u:ty, $i:ty;)+) => {$(
+      probe!("uint", "box", "add", $bits, l 1, p 0; fn(a: &$u, b: &$u) a + b);
+      probe!("uint", "box", "mul", $bits, l 1, p 0; fn(a: &$u, b: &$u) a * b);
+      probe!("uint", "box", "div", $bits, l 2, p 0; fn(a: &$u, b: &$u) a / b);
+      probe!("uint", "box", "rem", $bits, l 2, p 0; fn(a: &$u, b: &$u) a % b);
+      probe!("uint", "box", "pow", $bits, l 1, p 0;
+        fn(a: &$u, exp: u32) <$u as WrappingOps>::wrapping_pow(a, exp));
+      probe!("uint", "box", "div_exact", $bits, l 1, p 0;
+        fn(a: &$u, b: &$u) <$u as CheckedOps>::checked_div_exact(a, b));
+      probe!("uint", "box", "isqrt", $bits, l 1, p 0;
+        fn(a: &$u) <$u as IntegerMath>::isqrt(a));
+      probe!("uint", "box", "display", $bits, l 0, p 0;
+        fn(a: &$u, f: &mut fmt::Formatter<'_>) fmt::Display::fmt(a, f));
+      probe!("uint", "box", "from_str_radix", $bits, l 1, p 0;
+        fn(text: &str) <$u as FixedInteger>::from_str_radix(text, 10));
+      probe!("uint", "box", "to_base_le", $bits, l 1, p 1;
+        fn(a: &$u) {
+          for digit in a.to_base_le(10) {
+            black_box(digit);
+          }
+        });
+      probe!("uint", "box", "from_radix_be", $bits, l 1, p 0;
+        fn(digits: &[u8]) <$u as UnsignedDigits>::checked_from_radix_be(digits, 10));
+      probe!("int", "box", "mul", $bits, l 1, p 0; fn(a: &$i, b: &$i) a * b);
+      probe!("int", "box", "div", $bits, l 2, p 0; fn(a: &$i, b: &$i) a / b);
+      probe!("int", "box", "rem", $bits, l 2, p 0; fn(a: &$i, b: &$i) a % b);
+    )+};
+  }
+
+  /// `widening_mul` produces an inline double-width integer, so its probe keeps both arrays.
+  macro_rules! widening {
+    ($($bits:literal => $u:ty;)+) => {$(
+      probe!("uint", "box", "widening_mul", $bits, l 2, p 2;
+        fn(a: &$u, b: &$u) a.widening_mul(b));
+    )+};
+  }
+
+  widths! {
+    256 => Uint<U256, Box<[u64; 4]>>, Int<U256, Box<[u64; 4]>>;
+    512 => Uint<U512, Box<[u64; 8]>>, Int<U512, Box<[u64; 8]>>;
+    1024 => Uint<U1024, Box<[u64; 16]>>, Int<U1024, Box<[u64; 16]>>;
+    2048 => Uint<U2048, Box<[u64; 32]>>, Int<U2048, Box<[u64; 32]>>;
+    4096 => Uint<U4096, Box<[u64; 64]>>, Int<U4096, Box<[u64; 64]>>;
+    8192 => Uint<U8192, Box<[u64; 128]>>, Int<U8192, Box<[u64; 128]>>;
+    16384 => Uint<U16384, Box<[u64; 256]>>, Int<U16384, Box<[u64; 256]>>;
+    32768 => Uint<U32768, Box<[u64; 512]>>, Int<U32768, Box<[u64; 512]>>;
+    65536 => Uint<U65536, Box<[u64; 1024]>>, Int<U65536, Box<[u64; 1024]>>;
+  }
+
+  widening! {
+    256 => Uint<U256, Box<[u64; 4]>>;
+    512 => Uint<U512, Box<[u64; 8]>>;
+    1024 => Uint<U1024, Box<[u64; 16]>>;
+    2048 => Uint<U2048, Box<[u64; 32]>>;
+    4096 => Uint<U4096, Box<[u64; 64]>>;
+    8192 => Uint<U8192, Box<[u64; 128]>>;
+    16384 => Uint<U16384, Box<[u64; 256]>>;
+    32768 => Uint<U32768, Box<[u64; 512]>>;
+  }
+}

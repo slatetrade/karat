@@ -46,6 +46,8 @@ jobs:
       run: rustup update stable --no-self-update && rustup default stable
     - name: Check formatting
       run: cargo fmt --all -- --check
+    - name: Check the formatting of the stack probes
+      run: cargo fmt --manifest-path ci/stack/Cargo.toml -- --check
 
 
   # Apply clippy lints
