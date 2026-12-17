@@ -1020,3 +1020,17 @@ FEATURES
     up to 64 bits, `uint128`/`int128` for 65–128 bits, decimal string patterns above 128 bits, and
     `false` for zero-bit non-zero types), transparent `Rounded` / `Wrapping` / `Saturating`, and
     the lowercase string enum `RoundingMode`.
+- Optional `postgres-types` (`0.2`, `default-features = false`) integration across all inline and
+  heap storages, backed by a shared pure-`core` zero-allocation PostgreSQL binary `NUMERIC` stack
+  codec and typed `PgNumericError` reporting:
+  - `Decimal`, `Scaled`, and `Rounded` map to PostgreSQL `NUMERIC` (and `NUMERIC[]` via blanket
+    `Vec`/slice impls): strict decode on `Decimal` and `Scaled` rejecting `NaN`, `±Infinity`,
+    negative unsigned values, overflow, and precision loss; `dscale` preservation on `Scaled` (up
+    to `16383`); and exact single-rounding across all 8 rounding policies on `Rounded`.
+  - `FixedBytes`, `FixedHash`, and `FixedBits` map to PostgreSQL `BYTEA` (and `BYTEA[]`) as exact
+    `BYTES` big-endian wire bytes with strict length and unused high-bit validation.
+  - `Uint`, `Int`, `NonZeroUint`, and `NonZeroInt` encode losslessly to `INT2`/`INT4`/`INT8` where
+    the width fits (`<= 15`/`31`/`63` unsigned, `<= 16`/`32`/`64` signed) and to binary `NUMERIC`
+    at every width, while `FromSql` polymorphically decodes `INT2`, `INT4`, `INT8`, and `NUMERIC`
+    at every width with sign, range, integrality, and non-zero validation.
+  - `Wrapping` and `Saturating` delegate transparently to their inner types.

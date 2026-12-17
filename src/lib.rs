@@ -839,6 +839,30 @@
 //!     above 128 bits.
 //!   - [`Rounded`], [`Wrapping`], and [`Saturating`] delegate transparently, and [`RoundingMode`]
 //!     emits its lowercase string enum.
+//!
+//! # Optional `postgres-types` integration
+//!
+//! The `postgres-types` (`0.2`) feature targets hosted environments (where `postgres-types` links
+//! the standard library) without turning on `std` or `alloc` of this crate. It implements
+//! `postgres_types::ToSql` and `postgres_types::FromSql` across all inline and heap storages
+//! (backed by a shared zero-allocation PostgreSQL binary `NUMERIC` stack codec, with typed errors
+//! reported through `PgNumericError` and [`TryFromSliceError`]):
+//!
+//! - [`Decimal`], [`Scaled`], and [`Rounded`]: PostgreSQL `NUMERIC` (and `NUMERIC[]` via
+//!   `postgres-types`'s blanket `Vec` / slice support). Bare [`Decimal`] and [`Scaled`] decode
+//!   strictly, rejecting `NaN`, `±Infinity`, negative values for unsigned storages, overflow, and
+//!   non-zero fractional digits beyond `Fraction` (`PgNumericError::PrecisionLoss`). [`Scaled`]
+//!   preserves PostgreSQL's `dscale` (up to `16383`). [`Rounded`] performs exact single-rounding
+//!   of excess fractional digits under its [`RoundingPolicy`].
+//! - [`FixedBytes`], [`FixedHash`], and [`FixedBits`]: PostgreSQL `BYTEA` (and `BYTEA[]`),
+//!   encoded as exact `BYTES` big-endian wire bytes and validated for exact length and zero unused
+//!   high bits on decode.
+//! - [`Uint`], [`Int`], [`NonZeroUint`], and [`NonZeroInt`]: `ToSql` accepts `NUMERIC` at every
+//!   width plus `INT2`, `INT4`, and `INT8` wherever the width fits losslessly (`<= 15`/`31`/`63`
+//!   bits unsigned, `<= 16`/`32`/`64` bits signed); `FromSql` polymorphically decodes `INT2`,
+//!   `INT4`, `INT8`, and `NUMERIC` at every width, enforcing sign, range, integrality, and
+//!   non-zero invariants.
+//! - [`Wrapping`] and [`Saturating`]: transparent delegation to the inner type.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(docsrs, allow(unused_attributes))]
@@ -864,6 +888,9 @@ pub use bytes::{
   FitsBytes, FixedByteSeq, FixedBytes, FixedBytesArray, FixedBytesN, InlineBytesRepr,
   ParseBytesError, TryFromSliceError,
 };
+#[cfg(feature = "postgres-types")]
+#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
+pub use db::PgNumericError;
 pub use decimal::{
   ConstDecimalOne, ConstFixedDecimal, ConvertError, ConvertTo, Decimal, DecimalAssign,
   DecimalFloat, DecimalOne, DivRound, DivideError, ExactMul, FixedDecimal, ParseError,
@@ -1007,6 +1034,9 @@ mod arbitrary;
 #[cfg_attr(docsrs, doc(cfg(feature = "borsh")))]
 mod borsh;
 mod bytes;
+#[cfg(feature = "postgres-types")]
+#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
+mod db;
 mod decimal;
 mod format;
 mod hash;

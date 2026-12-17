@@ -72,6 +72,9 @@ jobs:
         cargo clippy --lib --test borsh --features borsh,triomphe
         cargo clippy --lib --test schemars --features schemars,serde,triomphe
         cargo clippy --lib --test schemars --features schemars,triomphe
+        cargo clippy --lib --test postgres_types --features postgres-types,triomphe
+        cargo clippy --lib --test postgres_types --no-default-features --features postgres-types
+        cargo clippy --lib --test postgres_types --no-default-features --features alloc,postgres-types
 
   # Run tests on some extra platforms
   cross:
@@ -205,7 +208,7 @@ jobs:
             exit 1
           fi
         done
-        for feature in small-stack serde arbitrary proptest quickcheck triomphe eip55 bs58 maths num-traits rand borsh schemars; do
+        for feature in small-stack serde arbitrary proptest quickcheck triomphe eip55 bs58 maths num-traits rand borsh schemars postgres-types; do
           lines=$(packages "$feature")
           if listing 'std|alloc' <<<"${lines%%$'\n'*}"; then
             echo "::error::the feature $feature turns on a tier of this crate"
@@ -272,38 +275,43 @@ jobs:
           exit 1
         fi
         lines=$(packages std)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types) v' <<<"$lines"; then
           echo "::error::--features std pulls an optional dependency"
           exit 1
         fi
         lines=$(packages alloc)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types) v' <<<"$lines"; then
           echo "::error::--features alloc pulls an optional dependency"
           exit 1
         fi
         lines=$(packages maths)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features maths pulls an optional dependency"
           exit 1
         fi
         lines=$(packages num-traits)
-        if grep -E '^(triomphe|sha3|bs58|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|rand|borsh|schemars|postgres-types|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features num-traits pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages rand)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|borsh|schemars|postgres-types|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features rand pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages borsh)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|schemars|postgres-types|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features borsh pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages schemars)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|postgres-types|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features schemars pulls an unrelated optional dependency"
+          exit 1
+        fi
+        lines=$(packages postgres-types)
+        if grep -E '^(triomphe|sha3|bs58|num-traits|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+          echo "::error::--features postgres-types pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(
@@ -404,6 +412,12 @@ jobs:
         cargo test --test schemars --no-default-features --features schemars
         cargo test --test schemars --no-default-features --features alloc,schemars
         cargo test --test schemars --no-default-features --features alloc,schemars,serde
+    - name: Run postgres-types integration tests
+      run: |
+        cargo test --test postgres_types --features postgres-types,triomphe
+        cargo test --test postgres_types --no-default-features --features postgres-types
+        cargo test --test postgres_types --no-default-features --features alloc,postgres-types
+        cargo test --test postgres_types --no-default-features --features postgres-types,triomphe
     - name: Run the arithmetic tests without overflow checks and the Full tier of the integer serde and triomphe tests
       run: cargo test --release --lib --features serde,triomphe integer::arithmetic
     # A process of its own, with the features of the step before, so that nothing is built again:

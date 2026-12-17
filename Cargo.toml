@@ -67,6 +67,10 @@ borsh = ["dep:borsh"]
 # `schemars` (`1`) without its default features: JSON Schema generation for `no_std` + `alloc` on
 # targets with atomic pointers. `std` forwards `schemars?/std`.
 schemars = ["dep:schemars"]
+# `postgres-types` (`0.2`) without its default features: PostgreSQL binary wire codecs
+# (`NUMERIC`, `BYTEA`, `INT2`/`INT4`/`INT8`, and their array types) for `postgres` and
+# `tokio-postgres` on hosted targets.
+postgres-types = ["dep:postgres-types"]
 
 [dependencies]
 derive_more = { version = "2", default-features = false, features = ["is_variant", "display"] }
@@ -77,6 +81,7 @@ arbitrary = { version = "1", optional = true }
 borsh = { version = "1", default-features = false, optional = true }
 bs58 = { version = "0.5", default-features = false, optional = true }
 num-traits = { version = "0.2", default-features = false, optional = true }
+postgres-types = { version = "0.2", default-features = false, optional = true }
 proptest = { version = "1", default-features = false, features = ["std"], optional = true }
 quickcheck = { version = "1", default-features = false, optional = true }
 rand = { version = "0.10", default-features = false, optional = true }

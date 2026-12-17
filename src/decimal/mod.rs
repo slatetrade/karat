@@ -21,6 +21,8 @@ pub use maths::DecimalMaths;
 #[cfg(feature = "num-traits")]
 pub(crate) use ops::overflow;
 pub use rounded::Rounded;
+#[cfg(feature = "postgres-types")]
+pub(crate) use rounded::extract_coeff_mag_sign;
 #[cfg(feature = "num-traits")]
 pub(crate) use rounded::{decimal_fraction_scale, mul_round_coeff};
 pub use scaled::Scaled;

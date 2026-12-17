@@ -294,7 +294,7 @@ impl<'de, D: serde_core::Deserialize<'de>, P> serde_core::Deserialize<'de> for R
 /// Extracts `(negative, magnitude_limbs)` from an inline decimal coefficient without allocating.
 ///
 /// The magnitude fits in 16 `u64` limbs (`<= 10^308 - 1 < 2^1024`).
-pub(super) fn extract_coeff_mag_sign<C: InlineCore>(coeff: C) -> (bool, [u64; 16]) {
+pub(crate) fn extract_coeff_mag_sign<C: InlineCore>(coeff: C) -> (bool, [u64; 16]) {
   let neg = coeff.is_negative(Token::new());
   let abs_coeff = if neg {
     match coeff.checked_neg(Token::new()) {
