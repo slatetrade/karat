@@ -1,0 +1,403 @@
+[
+  {
+    "FileSummary": {
+      "File": "canary-x86_64-unknown-linux-gnu.o",
+      "Format": "elf64-x86-64",
+      "Arch": "x86_64",
+      "AddressSize": "64bit",
+      "LoadName": "<Not found>"
+    },
+    "Symbols": [
+      {
+        "Symbol": {
+          "Name": {
+            "Name": ".text._RNvCsETIT8M8LyJ_6canary11tail_target",
+            "Value": 0
+          },
+          "Value": 0,
+          "Size": 0,
+          "Binding": {
+            "Name": "Local",
+            "Value": 0
+          },
+          "Type": {
+            "Name": "Section",
+            "Value": 3
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text._RNvCsETIT8M8LyJ_6canary11tail_target",
+            "Value": 3
+          }
+        }
+      },
+      {
+        "Symbol": {
+          "Name": {
+            "Name": "_RNvCsETIT8M8LyJ_6canary11tail_target",
+            "Value": 22
+          },
+          "Value": 0,
+          "Size": 33,
+          "Binding": {
+            "Name": "Local",
+            "Value": 0
+          },
+          "Type": {
+            "Name": "Function",
+            "Value": 2
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text._RNvCsETIT8M8LyJ_6canary11tail_target",
+            "Value": 3
+          }
+        }
+      },
+      {
+        "Symbol": {
+          "Name": {
+            "Name": ".text._RNvCsETIT8M8LyJ_6canary4ping",
+            "Value": 0
+          },
+          "Value": 0,
+          "Size": 0,
+          "Binding": {
+            "Name": "Local",
+            "Value": 0
+          },
+          "Type": {
+            "Name": "Section",
+            "Value": 3
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text._RNvCsETIT8M8LyJ_6canary4ping",
+            "Value": 6
+          }
+        }
+      },
+      {
+        "Symbol": {
+          "Name": {
+            "Name": "_RNvCsETIT8M8LyJ_6canary4ping",
+            "Value": 372
+          },
+          "Value": 0,
+          "Size": 52,
+          "Binding": {
+            "Name": "Local",
+            "Value": 0
+          },
+          "Type": {
+            "Name": "Function",
+            "Value": 2
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text._RNvCsETIT8M8LyJ_6canary4ping",
+            "Value": 6
+          }
+        }
+      },
+      {
+        "Symbol": {
+          "Name": {
+            "Name": "_RNvCsETIT8M8LyJ_6canary4pong",
+            "Value": 331
+          },
+          "Value": 0,
+          "Size": 53,
+          "Binding": {
+            "Name": "Local",
+            "Value": 0
+          },
+          "Type": {
+            "Name": "Function",
+            "Value": 2
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text._RNvCsETIT8M8LyJ_6canary4pong",
+            "Value": 10
+          }
+        }
+      },
+      {
+        "Symbol": {
+          "Name": {
+            "Name": ".text._RNvCsETIT8M8LyJ_6canary4pong",
+            "Value": 0
+          },
+          "Value": 0,
+          "Size": 0,
+          "Binding": {
+            "Name": "Local",
+            "Value": 0
+          },
+          "Type": {
+            "Name": "Section",
+            "Value": 3
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text._RNvCsETIT8M8LyJ_6canary4pong",
+            "Value": 10
+          }
+        }
+      },
+      {
+        "Symbol": {
+          "Name": {
+            "Name": ".text._RNvCsETIT8M8LyJ_6canary6target",
+            "Value": 0
+          },
+          "Value": 0,
+          "Size": 0,
+          "Binding": {
+            "Name": "Local",
+            "Value": 0
+          },
+          "Type": {
+            "Name": "Section",
+            "Value": 3
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text._RNvCsETIT8M8LyJ_6canary6target",
+            "Value": 14
+          }
+        }
+      },
+      {
+        "Symbol": {
+          "Name": {
+            "Name": ".text._RNvCsETIT8M8LyJ_6canary7recurse",
+            "Value": 0
+          },
+          "Value": 0,
+          "Size": 0,
+          "Binding": {
+            "Name": "Local",
+            "Value": 0
+          },
+          "Type": {
+            "Name": "Section",
+            "Value": 3
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text._RNvCsETIT8M8LyJ_6canary7recurse",
+            "Value": 17
+          }
+        }
+      },
+      {
+        "Symbol": {
+          "Name": {
+            "Name": "_RNvCsETIT8M8LyJ_6canary7recurse",
+            "Value": 450
+          },
+          "Value": 0,
+          "Size": 52,
+          "Binding": {
+            "Name": "Local",
+            "Value": 0
+          },
+          "Type": {
+            "Name": "Function",
+            "Value": 2
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text._RNvCsETIT8M8LyJ_6canary7recurse",
+            "Value": 17
+          }
+        }
+      },
+      {
+        "Symbol": {
+          "Name": {
+            "Name": "karat_probe__canary__indirect",
+            "Value": 109
+          },
+          "Value": 0,
+          "Size": 37,
+          "Binding": {
+            "Name": "Global",
+            "Value": 1
+          },
+          "Type": {
+            "Name": "Function",
+            "Value": 2
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text.karat_probe__canary__indirect",
+            "Value": 20
+          }
+        }
+      },
+      {
+        "Symbol": {
+          "Name": {
+            "Name": "karat_probe__canary__inner",
+            "Value": 201
+          },
+          "Value": 0,
+          "Size": 28,
+          "Binding": {
+            "Name": "Global",
+            "Value": 1
+          },
+          "Type": {
+            "Name": "Function",
+            "Value": 2
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text.karat_probe__canary__inner",
+            "Value": 24
+          }
+        }
+      },
+      {
+        "Symbol": {
+          "Name": {
+            "Name": "karat_probe__canary__mutual",
+            "Value": 276
+          },
+          "Value": 0,
+          "Size": 17,
+          "Binding": {
+            "Name": "Global",
+            "Value": 1
+          },
+          "Type": {
+            "Name": "Function",
+            "Value": 2
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text.karat_probe__canary__mutual",
+            "Value": 27
+          }
+        }
+      },
+      {
+        "Symbol": {
+          "Name": {
+            "Name": "karat_probe__canary__outer",
+            "Value": 168
+          },
+          "Value": 0,
+          "Size": 43,
+          "Binding": {
+            "Name": "Global",
+            "Value": 1
+          },
+          "Type": {
+            "Name": "Function",
+            "Value": 2
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text.karat_probe__canary__outer",
+            "Value": 31
+          }
+        }
+      },
+      {
+        "Symbol": {
+          "Name": {
+            "Name": "karat_probe__canary__recursive",
+            "Value": 413
+          },
+          "Value": 0,
+          "Size": 17,
+          "Binding": {
+            "Name": "Global",
+            "Value": 1
+          },
+          "Type": {
+            "Name": "Function",
+            "Value": 2
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text.karat_probe__canary__recursive",
+            "Value": 35
+          }
+        }
+      },
+      {
+        "Symbol": {
+          "Name": {
+            "Name": "karat_probe__canary__tail",
+            "Value": 239
+          },
+          "Value": 0,
+          "Size": 20,
+          "Binding": {
+            "Name": "Global",
+            "Value": 1
+          },
+          "Type": {
+            "Name": "Function",
+            "Value": 2
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text.karat_probe__canary__tail",
+            "Value": 39
+          }
+        }
+      }
+    ]
+  }
+]

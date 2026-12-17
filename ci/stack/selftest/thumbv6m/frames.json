@@ -1,0 +1,93 @@
+[
+  {
+    "FileSummary": {
+      "File": "canary-thumbv6m-none-eabi.o",
+      "Format": "elf32-littlearm",
+      "Arch": "arm",
+      "AddressSize": "32bit",
+      "LoadName": "<Not found>"
+    },
+    "StackSizes": [
+      {
+        "Entry": {
+          "Functions": [
+            "_RNvCsETIT8M8LyJ_6canary11tail_target"
+          ],
+          "Size": 1556
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "_RNvCsETIT8M8LyJ_6canary4ping"
+          ],
+          "Size": 48
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "_RNvCsETIT8M8LyJ_6canary4pong"
+          ],
+          "Size": 64
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "_RNvCsETIT8M8LyJ_6canary7recurse"
+          ],
+          "Size": 88
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "karat_probe__canary__indirect"
+          ],
+          "Size": 16
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "karat_probe__canary__inner"
+          ],
+          "Size": 1044
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "karat_probe__canary__mutual"
+          ],
+          "Size": 16
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "karat_probe__canary__outer"
+          ],
+          "Size": 2072
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "karat_probe__canary__recursive"
+          ],
+          "Size": 16
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "karat_probe__canary__tail"
+          ],
+          "Size": 16
+        }
+      }
+    ]
+  }
+]

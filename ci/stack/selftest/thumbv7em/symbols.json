@@ -1,0 +1,273 @@
+[
+  {
+    "FileSummary": {
+      "File": "canary-thumbv7em-none-eabihf.o",
+      "Format": "elf32-littlearm",
+      "Arch": "arm",
+      "AddressSize": "32bit",
+      "LoadName": "<Not found>"
+    },
+    "Symbols": [
+      {
+        "Symbol": {
+          "Name": {
+            "Name": "_RNvCsETIT8M8LyJ_6canary11tail_target",
+            "Value": 36
+          },
+          "Value": 1,
+          "Size": 26,
+          "Binding": {
+            "Name": "Local",
+            "Value": 0
+          },
+          "Type": {
+            "Name": "Function",
+            "Value": 2
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text._RNvCsETIT8M8LyJ_6canary11tail_target",
+            "Value": 3
+          }
+        }
+      },
+      {
+        "Symbol": {
+          "Name": {
+            "Name": "_RNvCsETIT8M8LyJ_6canary4ping",
+            "Value": 717
+          },
+          "Value": 1,
+          "Size": 34,
+          "Binding": {
+            "Name": "Local",
+            "Value": 0
+          },
+          "Type": {
+            "Name": "Function",
+            "Value": 2
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text._RNvCsETIT8M8LyJ_6canary4ping",
+            "Value": 8
+          }
+        }
+      },
+      {
+        "Symbol": {
+          "Name": {
+            "Name": "_RNvCsETIT8M8LyJ_6canary4pong",
+            "Value": 627
+          },
+          "Value": 1,
+          "Size": 34,
+          "Binding": {
+            "Name": "Local",
+            "Value": 0
+          },
+          "Type": {
+            "Name": "Function",
+            "Value": 2
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text._RNvCsETIT8M8LyJ_6canary4pong",
+            "Value": 14
+          }
+        }
+      },
+      {
+        "Symbol": {
+          "Name": {
+            "Name": "_RNvCsETIT8M8LyJ_6canary7recurse",
+            "Value": 859
+          },
+          "Value": 1,
+          "Size": 36,
+          "Binding": {
+            "Name": "Local",
+            "Value": 0
+          },
+          "Type": {
+            "Name": "Function",
+            "Value": 2
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text._RNvCsETIT8M8LyJ_6canary7recurse",
+            "Value": 25
+          }
+        }
+      },
+      {
+        "Symbol": {
+          "Name": {
+            "Name": "karat_probe__canary__indirect",
+            "Value": 186
+          },
+          "Value": 1,
+          "Size": 34,
+          "Binding": {
+            "Name": "Global",
+            "Value": 1
+          },
+          "Type": {
+            "Name": "Function",
+            "Value": 2
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text.karat_probe__canary__indirect",
+            "Value": 30
+          }
+        }
+      },
+      {
+        "Symbol": {
+          "Name": {
+            "Name": "karat_probe__canary__inner",
+            "Value": 356
+          },
+          "Value": 1,
+          "Size": 22,
+          "Binding": {
+            "Name": "Global",
+            "Value": 1
+          },
+          "Type": {
+            "Name": "Function",
+            "Value": 2
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text.karat_probe__canary__inner",
+            "Value": 36
+          }
+        }
+      },
+      {
+        "Symbol": {
+          "Name": {
+            "Name": "karat_probe__canary__mutual",
+            "Value": 523
+          },
+          "Value": 1,
+          "Size": 20,
+          "Binding": {
+            "Name": "Global",
+            "Value": 1
+          },
+          "Type": {
+            "Name": "Function",
+            "Value": 2
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text.karat_probe__canary__mutual",
+            "Value": 41
+          }
+        }
+      },
+      {
+        "Symbol": {
+          "Name": {
+            "Name": "karat_probe__canary__outer",
+            "Value": 309
+          },
+          "Value": 1,
+          "Size": 36,
+          "Binding": {
+            "Name": "Global",
+            "Value": 1
+          },
+          "Type": {
+            "Name": "Function",
+            "Value": 2
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text.karat_probe__canary__outer",
+            "Value": 47
+          }
+        }
+      },
+      {
+        "Symbol": {
+          "Name": {
+            "Name": "karat_probe__canary__recursive",
+            "Value": 808
+          },
+          "Value": 1,
+          "Size": 20,
+          "Binding": {
+            "Name": "Global",
+            "Value": 1
+          },
+          "Type": {
+            "Name": "Function",
+            "Value": 2
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text.karat_probe__canary__recursive",
+            "Value": 53
+          }
+        }
+      },
+      {
+        "Symbol": {
+          "Name": {
+            "Name": "karat_probe__canary__tail",
+            "Value": 439
+          },
+          "Value": 1,
+          "Size": 24,
+          "Binding": {
+            "Name": "Global",
+            "Value": 1
+          },
+          "Type": {
+            "Name": "Function",
+            "Value": 2
+          },
+          "Other": {
+            "Value": 0,
+            "Flags": []
+          },
+          "Section": {
+            "Name": ".text.karat_probe__canary__tail",
+            "Value": 59
+          }
+        }
+      }
+    ]
+  }
+]

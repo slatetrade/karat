@@ -1,0 +1,162 @@
+canary-x86_64-unknown-linux-gnu.o:	file format elf64-x86-64
+
+Disassembly of section .text._RNvCsETIT8M8LyJ_6canary11tail_target:
+
+0000000000000000 <_RNvCsETIT8M8LyJ_6canary11tail_target>:
+       0:      	subq	$0x588, %rsp            # imm = 0x588
+       7:      	movl	%edi, %eax
+       9:      	leaq	-0x78(%rsp), %rcx
+       e:      	leaq	-0x80(%rsp), %rdx
+      13:      	movq	%rcx, (%rdx)
+      16:      	xorl	$0x1, %eax
+      19:      	addq	$0x588, %rsp            # imm = 0x588
+      20:      	retq
+
+Disassembly of section .text._RNvCsETIT8M8LyJ_6canary4ping:
+
+0000000000000000 <_RNvCsETIT8M8LyJ_6canary4ping>:
+       0:      	pushq	%rbx
+       1:      	subq	$0x30, %rsp
+       5:      	leaq	0x10(%rsp), %rbx
+       a:      	leaq	0x8(%rsp), %rax
+       f:      	movq	%rbx, (%rax)
+      12:      	testl	%edi, %edi
+      14:      	je	0x21 <_RNvCsETIT8M8LyJ_6canary4ping+0x21>
+      16:      	decl	%edi
+      18:      	callq	0x1d <_RNvCsETIT8M8LyJ_6canary4ping+0x1d>
+		0000000000000019:  R_X86_64_PLT32	.text._RNvCsETIT8M8LyJ_6canary4pong-0x4
+      1d:      	incl	%eax
+      1f:      	jmp	0x26 <_RNvCsETIT8M8LyJ_6canary4ping+0x26>
+      21:      	movl	$0x1, %eax
+      26:      	leaq	0x8(%rsp), %rcx
+      2b:      	movq	%rbx, (%rcx)
+      2e:      	addq	$0x30, %rsp
+      32:      	popq	%rbx
+      33:      	retq
+
+Disassembly of section .text._RNvCsETIT8M8LyJ_6canary4pong:
+
+0000000000000000 <_RNvCsETIT8M8LyJ_6canary4pong>:
+       0:      	pushq	%rbx
+       1:      	subq	$0x40, %rsp
+       5:      	leaq	0x10(%rsp), %rbx
+       a:      	leaq	0x8(%rsp), %rax
+       f:      	movq	%rbx, (%rax)
+      12:      	testl	%edi, %edi
+      14:      	je	0x22 <_RNvCsETIT8M8LyJ_6canary4pong+0x22>
+      16:      	decl	%edi
+      18:      	callq	0x1d <_RNvCsETIT8M8LyJ_6canary4pong+0x1d>
+		0000000000000019:  R_X86_64_PLT32	.text._RNvCsETIT8M8LyJ_6canary4ping-0x4
+      1d:      	addl	$0x2, %eax
+      20:      	jmp	0x27 <_RNvCsETIT8M8LyJ_6canary4pong+0x27>
+      22:      	movl	$0x2, %eax
+      27:      	leaq	0x8(%rsp), %rcx
+      2c:      	movq	%rbx, (%rcx)
+      2f:      	addq	$0x40, %rsp
+      33:      	popq	%rbx
+      34:      	retq
+
+Disassembly of section .text._RNvCsETIT8M8LyJ_6canary7recurse:
+
+0000000000000000 <_RNvCsETIT8M8LyJ_6canary7recurse>:
+       0:      	pushq	%r14
+       2:      	pushq	%rbx
+       3:      	subq	$0x48, %rsp
+       7:      	movl	%edi, %ebx
+       9:      	leaq	0x8(%rsp), %r14
+       e:      	movq	%rsp, %rax
+      11:      	movq	%r14, (%rax)
+      14:      	testl	%edi, %edi
+      16:      	je	0x22 <_RNvCsETIT8M8LyJ_6canary7recurse+0x22>
+      18:      	leal	-0x1(%rbx), %edi
+      1b:      	callq	0x0 <_RNvCsETIT8M8LyJ_6canary7recurse>
+      20:      	jmp	0x24 <_RNvCsETIT8M8LyJ_6canary7recurse+0x24>
+      22:      	xorl	%eax, %eax
+      24:      	movq	%rsp, %rcx
+      27:      	movq	%r14, (%rcx)
+      2a:      	addl	%ebx, %eax
+      2c:      	addq	$0x48, %rsp
+      30:      	popq	%rbx
+      31:      	popq	%r14
+      33:      	retq
+
+Disassembly of section .text.karat_probe__canary__indirect:
+
+0000000000000000 <karat_probe__canary__indirect>:
+       0:      	subq	$0x18, %rsp
+       4:      	leaq	0x10(%rsp), %rax
+       9:      	movq	$0x0, (%rax)
+		000000000000000c:  R_X86_64_32S	.text._RNvCsETIT8M8LyJ_6canary6target
+      10:      	movq	(%rax), %rax
+      13:      	leaq	0xc(%rsp), %rcx
+      18:      	movl	%edi, (%rcx)
+      1a:      	movl	(%rcx), %edi
+      1c:      	callq	*%rax
+      1e:      	incl	%eax
+      20:      	addq	$0x18, %rsp
+      24:      	retq
+
+Disassembly of section .text.karat_probe__canary__inner:
+
+0000000000000000 <karat_probe__canary__inner>:
+       0:      	subq	$0x388, %rsp            # imm = 0x388
+       7:      	leaq	-0x78(%rsp), %rax
+       c:      	leaq	-0x80(%rsp), %rcx
+      11:      	movq	%rax, (%rcx)
+      14:      	addq	$0x388, %rsp            # imm = 0x388
+      1b:      	retq
+
+Disassembly of section .text.karat_probe__canary__mutual:
+
+0000000000000000 <karat_probe__canary__mutual>:
+       0:      	pushq	%rax
+       1:      	leaq	0x4(%rsp), %rax
+       6:      	movl	%edi, (%rax)
+       8:      	movl	(%rax), %edi
+       a:      	callq	0xf <karat_probe__canary__mutual+0xf>
+		000000000000000b:  R_X86_64_PLT32	.text._RNvCsETIT8M8LyJ_6canary4ping-0x4
+       f:      	popq	%rcx
+      10:      	retq
+
+Disassembly of section .text.karat_probe__canary__outer:
+
+0000000000000000 <karat_probe__canary__outer>:
+       0:      	pushq	%r14
+       2:      	pushq	%rbx
+       3:      	subq	$0x808, %rsp            # imm = 0x808
+       a:      	leaq	0x8(%rsp), %rbx
+       f:      	movq	%rsp, %r14
+      12:      	movq	%rbx, (%r14)
+      15:      	callq	0x1a <karat_probe__canary__outer+0x1a>
+		0000000000000016:  R_X86_64_PLT32	karat_probe__canary__inner-0x4
+      1a:      	movq	%rbx, (%r14)
+      1d:      	movq	%rsp, %rax
+      20:      	addq	$0x808, %rsp            # imm = 0x808
+      27:      	popq	%rbx
+      28:      	popq	%r14
+      2a:      	retq
+
+Disassembly of section .text.karat_probe__canary__recursive:
+
+0000000000000000 <karat_probe__canary__recursive>:
+       0:      	pushq	%rax
+       1:      	leaq	0x4(%rsp), %rax
+       6:      	movl	%edi, (%rax)
+       8:      	movl	(%rax), %edi
+       a:      	callq	0xf <karat_probe__canary__recursive+0xf>
+		000000000000000b:  R_X86_64_PLT32	.text._RNvCsETIT8M8LyJ_6canary7recurse-0x4
+       f:      	popq	%rcx
+      10:      	retq
+
+Disassembly of section .text.karat_probe__canary__tail:
+
+0000000000000000 <karat_probe__canary__tail>:
+       0:      	pushq	%rax
+       1:      	leaq	0x4(%rsp), %rax
+       6:      	movl	%edi, (%rax)
+       8:      	movl	(%rax), %eax
+       a:      	leal	(%rax,%rax,2), %edi
+       d:      	callq	0x12 <karat_probe__canary__tail+0x12>
+		000000000000000e:  R_X86_64_PLT32	.text._RNvCsETIT8M8LyJ_6canary11tail_target-0x4
+      12:      	popq	%rcx
+      13:      	retq

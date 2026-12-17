@@ -1,0 +1,23 @@
+[
+  {
+    "FileSummary": {
+      "File": "canary-riscv32imc-unknown-none-elf.o",
+      "Format": "elf32-littleriscv",
+      "Arch": "riscv32",
+      "AddressSize": "32bit",
+      "LoadName": "<Not found>"
+    },
+    "StackSizes": [
+      {"Entry": {"Functions": ["_RNvCs0_6canary11tail_target"], "Size": 1552}},
+      {"Entry": {"Functions": ["_RNvCs0_6canary4ping"], "Size": 48}},
+      {"Entry": {"Functions": ["_RNvCs0_6canary4pong"], "Size": 64}},
+      {"Entry": {"Functions": ["_RNvCs0_6canary7recurse"], "Size": 80}},
+      {"Entry": {"Functions": ["karat_probe__canary__indirect"], "Size": 16}},
+      {"Entry": {"Functions": ["karat_probe__canary__inner"], "Size": 1040}},
+      {"Entry": {"Functions": ["karat_probe__canary__mutual"], "Size": 16}},
+      {"Entry": {"Functions": ["karat_probe__canary__outer"], "Size": 2064}},
+      {"Entry": {"Functions": ["karat_probe__canary__recursive"], "Size": 16}},
+      {"Entry": {"Functions": ["karat_probe__canary__tail"], "Size": 16}}
+    ]
+  }
+]

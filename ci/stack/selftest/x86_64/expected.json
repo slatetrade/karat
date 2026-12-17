@@ -1,0 +1,77 @@
+{
+  "opt": "s",
+  "functions": {
+    "karat_probe__canary__inner": {
+      "frame": 904,
+      "calls": [],
+      "tail_calls": [],
+      "indirect_calls": 0
+    },
+    "karat_probe__canary__outer": {
+      "frame": 2072,
+      "calls": ["karat_probe__canary__inner"],
+      "tail_calls": [],
+      "indirect_calls": 0
+    },
+    "recurse": {
+      "frame": 88,
+      "calls": ["recurse"],
+      "tail_calls": [],
+      "indirect_calls": 0
+    },
+    "karat_probe__canary__recursive": {
+      "frame": 8,
+      "calls": ["recurse"],
+      "tail_calls": [],
+      "indirect_calls": 0
+    },
+    "ping": {
+      "frame": 56,
+      "calls": ["pong"],
+      "tail_calls": [],
+      "indirect_calls": 0
+    },
+    "pong": {
+      "frame": 72,
+      "calls": ["ping"],
+      "tail_calls": [],
+      "indirect_calls": 0
+    },
+    "karat_probe__canary__mutual": {
+      "frame": 8,
+      "calls": ["ping"],
+      "tail_calls": [],
+      "indirect_calls": 0
+    },
+    "karat_probe__canary__indirect": {
+      "frame": 24,
+      "calls": [],
+      "tail_calls": [],
+      "indirect_calls": 1
+    },
+    "tail_target": {
+      "frame": 1416,
+      "calls": [],
+      "tail_calls": [],
+      "indirect_calls": 0
+    },
+    "karat_probe__canary__tail": {
+      "frame": 8,
+      "calls": ["tail_target"],
+      "tail_calls": [],
+      "indirect_calls": 0
+    }
+  },
+  "cycles": [
+    ["ping", "pong"],
+    ["recurse"]
+  ],
+  "chains": {
+    "inner": 1032,
+    "outer": 3112,
+    "recursive": 112,
+    "mutual": 160,
+    "indirect": 32,
+    "tail": 1560
+  }
+}
