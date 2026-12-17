@@ -1,0 +1,200 @@
+karat_stack_probes-bf5ecf06a2f1b92b.karat_stack_probes.427a528f5918f69-cgu.0.rcgu.o:	file format elf32-littlearm
+
+Disassembly of section .text._RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary11tail_target:
+
+00000000 <_RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary11tail_target>:
+       0:      	push	{r4, r6, r7, lr}
+       2:      	add	r7, sp, #0x8
+       4:      	ldr	r6, [pc, #0x18]         @ 0x20 <_RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary11tail_target+0x20>
+       6:      	add	sp, r6
+       8:      	mov	r1, sp
+       a:      	ldr	r2, [pc, #0x18]         @ 0x24 <_RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary11tail_target+0x24>
+       c:      	add	r2, sp, r2
+       e:      	str	r1, [r2]
+      10:      	ldr	r1, [pc, #0x10]         @ 0x24 <_RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary11tail_target+0x24>
+      12:      	add	r1, sp, r1
+      14:      	movs	r1, #0x1
+      16:      	eors	r0, r1
+      18:      	subs	r6, r7, #0x7
+      1a:      	subs	r6, #0x1
+      1c:      	mov	sp, r6
+      1e:      	pop	{r4, r6, r7, pc}
+      20: fc f9 ff ff  	.word	0xfffff9fc
+      24: 00 06 00 00  	.word	0x00000600
+
+Disassembly of section .text._RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary4ping:
+
+00000000 <_RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary4ping>:
+       0:      	push	{r7, lr}
+       2:      	add	r7, sp, #0x0
+       4:      	sub	sp, #0x28
+       6:      	add	r1, sp, #0x4
+       8:      	str	r1, [sp, #0x24]
+       a:      	add	r1, sp, #0x24
+       c:      	cmp	r0, #0x0
+       e:      	beq	0x1a <_RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary4ping+0x1a> @ imm = #0x8
+      10:      	subs	r0, r0, #0x1
+      12:      	bl	0x12 <_RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary4ping+0x12> @ imm = #-0x4
+			00000012:  R_ARM_THM_CALL	_RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary4pong
+      16:      	adds	r0, r0, #0x1
+      18:      	b	0x1c <_RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary4ping+0x1c> @ imm = #0x0
+      1a:      	movs	r0, #0x1
+      1c:      	add	r1, sp, #0x4
+      1e:      	str	r1, [sp, #0x24]
+      20:      	add	r1, sp, #0x24
+      22:      	add	sp, #0x28
+      24:      	pop	{r7, pc}
+
+Disassembly of section .text._RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary4pong:
+
+00000000 <_RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary4pong>:
+       0:      	push	{r7, lr}
+       2:      	add	r7, sp, #0x0
+       4:      	sub	sp, #0x38
+       6:      	add	r1, sp, #0x4
+       8:      	str	r1, [sp, #0x34]
+       a:      	add	r1, sp, #0x34
+       c:      	cmp	r0, #0x0
+       e:      	beq	0x1a <_RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary4pong+0x1a> @ imm = #0x8
+      10:      	subs	r0, r0, #0x1
+      12:      	bl	0x12 <_RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary4pong+0x12> @ imm = #-0x4
+			00000012:  R_ARM_THM_CALL	_RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary4ping
+      16:      	adds	r0, r0, #0x2
+      18:      	b	0x1c <_RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary4pong+0x1c> @ imm = #0x0
+      1a:      	movs	r0, #0x2
+      1c:      	add	r1, sp, #0x4
+      1e:      	str	r1, [sp, #0x34]
+      20:      	add	r1, sp, #0x34
+      22:      	add	sp, #0x38
+      24:      	pop	{r7, pc}
+
+Disassembly of section .text._RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary7recurse:
+
+00000000 <_RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary7recurse>:
+       0:      	push	{r4, r6, r7, lr}
+       2:      	add	r7, sp, #0x8
+       4:      	sub	sp, #0x48
+       6:      	mov	r4, r0
+       8:      	add	r0, sp, #0x4
+       a:      	str	r0, [sp, #0x44]
+       c:      	add	r0, sp, #0x44
+       e:      	cmp	r4, #0x0
+      10:      	beq	0x1a <_RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary7recurse+0x1a> @ imm = #0x6
+      12:      	subs	r0, r4, #0x1
+      14:      	bl	0x0 <_RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary7recurse> @ imm = #-0x18
+      18:      	b	0x1c <_RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary7recurse+0x1c> @ imm = #0x0
+      1a:      	movs	r0, #0x0
+      1c:      	add	r1, sp, #0x4
+      1e:      	str	r1, [sp, #0x44]
+      20:      	add	r1, sp, #0x44
+      22:      	adds	r0, r0, r4
+      24:      	add	sp, #0x48
+      26:      	pop	{r4, r6, r7, pc}
+
+Disassembly of section .text.karat_probe__canary__indirect:
+
+00000000 <karat_probe__canary__indirect>:
+       0:      	push	{r7, lr}
+       2:      	add	r7, sp, #0x0
+       4:      	sub	sp, #0x8
+       6:      	ldr	r1, [pc, #0x14]         @ 0x1c <karat_probe__canary__indirect+0x1c>
+       8:      	str	r1, [sp]
+       a:      	mov	r1, sp
+       c:      	ldr	r1, [sp]
+       e:      	str	r0, [sp, #0x4]
+      10:      	add	r0, sp, #0x4
+      12:      	ldr	r0, [sp, #0x4]
+      14:      	blx	r1
+      16:      	adds	r0, r0, #0x1
+      18:      	add	sp, #0x8
+      1a:      	pop	{r7, pc}
+      1c: 00 00 00 00  	.word	0x00000000
+			0000001c:  R_ARM_ABS32	_RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary6target
+
+Disassembly of section .text.karat_probe__canary__inner:
+
+00000000 <karat_probe__canary__inner>:
+       0:      	push	{r4, r6, r7, lr}
+       2:      	add	r7, sp, #0x8
+       4:      	sub	sp, #0x1fc
+       6:      	sub	sp, #0x1fc
+       8:      	sub	sp, #0xc
+       a:      	mov	r0, sp
+       c:      	add	r1, sp, #0x384
+       e:      	str	r0, [r1, #0x7c]
+      10:      	add	r0, sp, #0x3fc
+      12:      	adds	r0, #0x4
+      14:      	subs	r6, r7, #0x7
+      16:      	subs	r6, #0x1
+      18:      	mov	sp, r6
+      1a:      	pop	{r4, r6, r7, pc}
+
+Disassembly of section .text.karat_probe__canary__mutual:
+
+00000000 <karat_probe__canary__mutual>:
+       0:      	push	{r7, lr}
+       2:      	add	r7, sp, #0x0
+       4:      	sub	sp, #0x8
+       6:      	str	r0, [sp, #0x4]
+       8:      	add	r0, sp, #0x4
+       a:      	ldr	r0, [sp, #0x4]
+       c:      	bl	0xc <karat_probe__canary__mutual+0xc> @ imm = #-0x4
+			0000000c:  R_ARM_THM_CALL	_RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary4ping
+      10:      	add	sp, #0x8
+      12:      	pop	{r7, pc}
+
+Disassembly of section .text.karat_probe__canary__outer:
+
+00000000 <karat_probe__canary__outer>:
+       0:      	push	{r4, r5, r7, lr}
+       2:      	add	r7, sp, #0x8
+       4:      	ldr	r5, [pc, #0x20]         @ 0x28 <karat_probe__canary__outer+0x28>
+       6:      	add	sp, r5
+       8:      	ldr	r4, [pc, #0x20]         @ 0x2c <karat_probe__canary__outer+0x2c>
+       a:      	add	r4, sp, r4
+       c:      	add	r5, sp, #0x4
+       e:      	str	r5, [r4]
+      10:      	ldr	r0, [pc, #0x18]         @ 0x2c <karat_probe__canary__outer+0x2c>
+      12:      	add	r0, sp, r0
+      14:      	bl	0x14 <karat_probe__canary__outer+0x14> @ imm = #-0x4
+			00000014:  R_ARM_THM_CALL	karat_probe__canary__inner
+      18:      	str	r5, [r4]
+      1a:      	ldr	r0, [pc, #0x10]         @ 0x2c <karat_probe__canary__outer+0x2c>
+      1c:      	add	r0, sp, r0
+      1e:      	subs	r5, r7, #0x7
+      20:      	subs	r5, #0x1
+      22:      	mov	sp, r5
+      24:      	pop	{r4, r5, r7, pc}
+      26:      	mov	r8, r8
+      28: f8 f7 ff ff  	.word	0xfffff7f8
+      2c: 04 08 00 00  	.word	0x00000804
+
+Disassembly of section .text.karat_probe__canary__recursive:
+
+00000000 <karat_probe__canary__recursive>:
+       0:      	push	{r7, lr}
+       2:      	add	r7, sp, #0x0
+       4:      	sub	sp, #0x8
+       6:      	str	r0, [sp, #0x4]
+       8:      	add	r0, sp, #0x4
+       a:      	ldr	r0, [sp, #0x4]
+       c:      	bl	0xc <karat_probe__canary__recursive+0xc> @ imm = #-0x4
+			0000000c:  R_ARM_THM_CALL	_RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary7recurse
+      10:      	add	sp, #0x8
+      12:      	pop	{r7, pc}
+
+Disassembly of section .text.karat_probe__canary__tail:
+
+00000000 <karat_probe__canary__tail>:
+       0:      	push	{r7, lr}
+       2:      	add	r7, sp, #0x0
+       4:      	sub	sp, #0x8
+       6:      	str	r0, [sp, #0x4]
+       8:      	add	r0, sp, #0x4
+       a:      	movs	r1, #0x3
+       c:      	ldr	r0, [sp, #0x4]
+       e:      	muls	r0, r1, r0
+      10:      	bl	0x10 <karat_probe__canary__tail+0x10> @ imm = #-0x4
+			00000010:  R_ARM_THM_CALL	_RNvNtCsm7cPXDz5LV_18karat_stack_probes6canary11tail_target
+      14:      	add	sp, #0x8
+      16:      	pop	{r7, pc}
