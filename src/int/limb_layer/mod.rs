@@ -2820,11 +2820,13 @@ macro_rules! limb_layer {
 
     /// The limbs of working space that `div_rem_in` uses for a dividend of `ln` significant limbs
     /// and a divisor of `dn`: the dividend with the limb above it, the divisor, and, for a long
-    /// divisor and a long quotient, the scratch of the division by halves, for a normalized
-    /// dividend of `ln` or `ln + 1` limbs, which the shift decides.
-    const fn div_rem_need(ln: usize, dn: usize, t: Thresholds) -> usize {
+    /// divisor and a long quotient, the scratch of the division by halves for the normalized
+    /// dividend, of `ln + 1` limbs where `carry`, the normalizing shift's carry out of the top
+    /// limb that `div_rem_carries` gives, and of `ln` otherwise.
+    const fn div_rem_need(ln: usize, dn: usize, carry: bool, t: Thresholds) -> usize {
       let halves = if dn >= t.division_halves && ln >= dn.saturating_add(t.division_halves) {
-        larger(divide_by_halves_need(ln, dn, t), divide_by_halves_need(ln + 1, dn, t))
+        let nn = if carry { ln + 1 } else { ln };
+        divide_by_halves_need(nn, dn, t)
       } else {
         0
       };
@@ -2883,6 +2885,20 @@ macro_rules! limb_layer {
         && (ln > dn
           || (ln == dn
             && rhs[dn - 1].leading_zeros() >= lhs[ln - 1].leading_zeros() + Limb::BITS / 2))
+    }
+
+    /// Returns `true` if the shift that sets the top bit of the divisor moves bits out of the
+    /// dividend's top limb, with `ln` and `dn` the significant limbs, both above zero: the
+    /// normalized dividend of `div_rem_in` then has `ln + 1` limbs, and otherwise `ln`.
+    const fn div_rem_carries<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      ln: usize,
+      dn: usize,
+    ) -> bool {
+      // The shift is the divisor's leading zeros, and it moves bits out of a limb with fewer: a
+      // shift of zero moves none.
+      lhs[ln - 1].leading_zeros() < rhs[dn - 1].leading_zeros()
     }
 
     /// The quotient and the remainder of `lhs / rhs` where the division takes no working space,
@@ -2946,13 +2962,13 @@ macro_rules! limb_layer {
     }
 
     /// The quotient and the remainder of `lhs / rhs`, with `ln` and `dn` the significant limbs of
-    /// `lhs` and `rhs`, computed in `work`, which holds at least `div_rem_need(ln, dn, t)` limbs
-    /// and is written before it is read. Both operands are shifted left into it until the high bit
-    /// of the divisor's top limb is set. A long divisor and a long quotient then divide by halves,
-    /// after Burnikel and Ziegler, in the rest of `work`; the others by `divide_schoolbook`, each
-    /// quotient limb from the top three limbs of its window by the three-by-two step of Möller and
-    /// Granlund. The remainder is shifted back. Requires `dn >= 2` and `ln >= dn`, which a dividend
-    /// that is not below the divisor has.
+    /// `lhs` and `rhs`, computed in `work`, which holds at least `div_rem_need(ln, dn, carry, t)`
+    /// limbs for the `carry` of `div_rem_carries` and is written before it is read. Both operands
+    /// are shifted left into it until the high bit of the divisor's top limb is set. A long divisor
+    /// and a long quotient then divide by halves, after Burnikel and Ziegler, in the rest of
+    /// `work`; the others by `divide_schoolbook`, each quotient limb from the top three limbs of
+    /// its window by the three-by-two step of Möller and Granlund. The remainder is shifted back.
+    /// Requires `dn >= 2` and `ln >= dn`, which a dividend that is not below the divisor has.
     const fn div_rem_in<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
@@ -2962,7 +2978,7 @@ macro_rules! limb_layer {
       t: Thresholds,
     ) -> ([Limb; N], [Limb; N]) {
       debug_assert!(
-        work.len() >= div_rem_need(ln, dn, t),
+        work.len() >= div_rem_need(ln, dn, div_rem_carries(lhs, rhs, ln, dn), t),
         "the working space is short"
       );
       // The dividend's region has one limb above its significant ones, for the bits that the shift
@@ -3109,7 +3125,7 @@ macro_rules! limb_layer {
       dn: usize,
     ) -> ([Limb; N], [Limb; N]) {
       if const { K.saturating_mul(N) > LOCAL_LIMBS } {
-        let need = div_rem_need(ln, dn, THRESHOLDS);
+        let need = div_rem_need(ln, dn, div_rem_carries(lhs, rhs, ln, dn), THRESHOLDS);
         if need <= LOCAL_LIMBS {
           return div_rem_local(lhs, rhs, ln, dn, need, THRESHOLDS);
         }
@@ -3135,11 +3151,12 @@ macro_rules! limb_layer {
       }
       #[cfg(target_pointer_width = "16")]
       {
-        let need = div_rem_need(ln, dn, THRESHOLDS);
+        let carry = div_rem_carries(lhs, rhs, ln, dn);
+        let need = div_rem_need(ln, dn, carry, THRESHOLDS);
         if need <= LOCAL_LIMBS {
           return div_rem_local(lhs, rhs, ln, dn, need, THRESHOLDS);
         }
-        let plain_need = div_rem_need(ln, dn, PLAIN);
+        let plain_need = div_rem_need(ln, dn, carry, PLAIN);
         if plain_need <= LOCAL_LIMBS {
           return div_rem_local(lhs, rhs, ln, dn, plain_need, PLAIN);
         }
@@ -3157,11 +3174,12 @@ macro_rules! limb_layer {
           assert!(div_rem_bound(N, THRESHOLDS) <= div_rem_arrays(N).saturating_mul(N))
         };
         if const { !arrays_fit_object(div_rem_arrays(N), N) } {
-          let need = div_rem_need(ln, dn, THRESHOLDS);
+          let carry = div_rem_carries(lhs, rhs, ln, dn);
+          let need = div_rem_need(ln, dn, carry, THRESHOLDS);
           if need <= LOCAL_LIMBS {
             return div_rem_local(lhs, rhs, ln, dn, need, THRESHOLDS);
           }
-          let plain_need = div_rem_need(ln, dn, PLAIN);
+          let plain_need = div_rem_need(ln, dn, carry, PLAIN);
           if plain_need <= LOCAL_LIMBS {
             return div_rem_local(lhs, rhs, ln, dn, plain_need, PLAIN);
           }
