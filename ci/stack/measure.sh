@@ -32,9 +32,10 @@ case "$target" in
     ;;
   x86_64-unknown-linux-gnu)
     arch="x86_64"
-    # Static code keeps external calls direct rather than routing them through the GOT via a
-    # register, where an indirect call would hide the callee from the call-graph walk.
-    extra_rustflags="-C relocation-model=static"
+    # Static code with PLT calls keeps external helpers (memcpy, memset, compiler_builtins)
+    # direct instead of routing them through GOT loads into registers, where an indirect call
+    # would hide the callee from the call-graph walk.
+    extra_rustflags="-C relocation-model=static -Z plt=yes"
     objdump_options=()
     ;;
   *)

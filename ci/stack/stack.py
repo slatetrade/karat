@@ -283,7 +283,7 @@ class SymbolTable:
         self.addr_names: dict[tuple[str, str, int], set[str]] = defaultdict(set)
         # member -> set of section names that have a Section symbol in that member.
         self.section_symbols: dict[str, set[str]] = defaultdict(set)
-        # Duplicate global/weak definitions flagged per section 10.1.
+        # Duplicate global/weak definitions across archive members are flagged.
         self.duplicate_globals: list[dict[str, str]] = []
         # Mapping from probe/canary raw symbol name -> canonical node key.
         self.probes: dict[str, NodeKey] = {}
@@ -1231,7 +1231,7 @@ def evaluate_canaries(
     sym_table: SymbolTable,
     evaluator: CallGraphEvaluator,
 ) -> tuple[dict[str, Any], list[str]]:
-    """Checks the six built-in canaries (section 10.7). Returns (results, errors)."""
+    """Checks the six built-in canaries. Returns (results, errors)."""
     required = ["outer", "inner", "recursive", "mutual", "indirect", "tail"]
     results: dict[str, Any] = {}
     errors: list[str] = []
@@ -1435,7 +1435,7 @@ def analyze_directory(
     if disasm.total_calls == 0:
         raise MethodBrokenError("disassembly yielded no call or tail-call edges at all")
 
-    # Check probe frame presence (section 10.7).
+    # Check that every probe has a reported stack-size frame.
     probe_keys = sym_table.probes
     if probe_keys:
         with_frame = [name for name, k in probe_keys.items() if k in frames]
