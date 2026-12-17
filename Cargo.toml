@@ -71,6 +71,24 @@ schemars = ["dep:schemars"]
 # (`NUMERIC`, `BYTEA`, `INT2`/`INT4`/`INT8`, and their array types) for `postgres` and
 # `tokio-postgres` on hosted targets.
 postgres-types = ["dep:postgres-types"]
+# `sqlx` (`0.9`) with `any` and without default features: database-agnostic binary codecs
+# (`FixedBytes`, `FixedHash`, `FixedBits`) and `sqlx::Any` implementations on hosted targets.
+sqlx = ["dep:sqlx"]
+# `sqlx` PostgreSQL backend (`NUMERIC`, `BYTEA`, `INT2`/`INT4`/`INT8`, and `PgHasArrayType`).
+sqlx-postgres = ["sqlx", "sqlx/postgres"]
+# `sqlx` MySQL backend (`DECIMAL`, `BLOB`/`BINARY`, and native integer types).
+sqlx-mysql = ["sqlx", "sqlx/mysql"]
+# `sqlx` SQLite backend (`TEXT`, `INTEGER`, `REAL` on `Rounded`, and `BLOB`).
+sqlx-sqlite = ["sqlx", "sqlx/sqlite"]
+# `diesel` (`2.2`) without default features: `AsExpression`, `ToSql<Nullable<...>>`, and
+# `Queryable` implementations on hosted targets.
+diesel = ["dep:diesel"]
+# `diesel` PostgreSQL backend (`NUMERIC`, `BYTEA`, and lossless `INT2`/`INT4`/`INT8`).
+diesel-postgres = ["diesel", "diesel/postgres_backend"]
+# `diesel` MySQL backend (`DECIMAL`, `BLOB`/`BINARY`, and lossless signed/unsigned integer types).
+diesel-mysql = ["diesel", "diesel/mysql_backend"]
+# `diesel` SQLite backend (`TEXT`, `NUMERIC`, `BLOB`, and lossless `INTEGER`/`BIGINT`).
+diesel-sqlite = ["diesel", "diesel/sqlite"]
 
 [dependencies]
 derive_more = { version = "2", default-features = false, features = ["is_variant", "display"] }
@@ -80,6 +98,7 @@ typenum = { version = "1.20", features = ["const-generics"] }
 arbitrary = { version = "1", optional = true }
 borsh = { version = "1", default-features = false, optional = true }
 bs58 = { version = "0.5", default-features = false, optional = true }
+diesel = { version = "2.2", default-features = false, optional = true }
 num-traits = { version = "0.2", default-features = false, optional = true }
 postgres-types = { version = "0.2", default-features = false, optional = true }
 proptest = { version = "1", default-features = false, features = ["std"], optional = true }
@@ -87,6 +106,7 @@ quickcheck = { version = "1", default-features = false, optional = true }
 rand = { version = "0.10", default-features = false, optional = true }
 serde_core = { version = "1", default-features = false, optional = true }
 sha3 = { version = "0.10", default-features = false, optional = true }
+sqlx = { version = "0.9", default-features = false, features = ["any"], optional = true }
 
 # `schemars` and `triomphe` build only where pointers are atomic, so those dependencies exist only
 # there: on another target those features turn nothing on.

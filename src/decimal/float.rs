@@ -319,3 +319,66 @@ pub(super) fn read_exponent_text(text: &[u8]) -> Option<(u64, i32)> {
   let exponent = written.checked_sub(count - point.unwrap_or(count))?;
   Some((digits, exponent))
 }
+
+#[cfg(any(feature = "sqlx", feature = "diesel-sqlite"))]
+trait HasPowerOfFive {
+  const VALUE: PowerOfFive<[u64; 16]>;
+}
+
+#[cfg(any(feature = "sqlx", feature = "diesel-sqlite"))]
+impl<I, F, R> HasPowerOfFive for super::Decimal<I, F, R>
+where
+  (I, F): crate::Layout<R>,
+{
+  const VALUE: PowerOfFive<[u64; 16]> = PowerOfFive::new(Self::FRACTION);
+}
+
+/// Converts the exact binary value of `value`, rounded once under `mode`, into any
+/// [`Decimal`](super::Decimal) using only the minimal `Storage` and `Layout` bounds.
+#[cfg(any(feature = "sqlx", feature = "diesel-sqlite"))]
+pub(crate) fn round_from_f64_generic<I, F, R>(
+  value: f64,
+  mode: RoundingMode,
+) -> Result<super::Decimal<I, F, R>, crate::FromFloatError>
+where
+  R: crate::Storage,
+  (I, F): crate::Layout<R>,
+{
+  use crate::{
+    FromFloatError,
+    layout::{InlineCore, Token},
+  };
+
+  let parts = crate::int::float::float_parts_f64(value)?;
+  let overflow = if parts.negative {
+    FromFloatError::NegOverflow
+  } else {
+    FromFloatError::PosOverflow
+  };
+  let mag = round_coefficient(
+    parts,
+    &<super::Decimal<I, F, R> as HasPowerOfFive>::VALUE,
+    mode,
+  )
+  .ok_or(overflow)?;
+  if mag.iter().all(|&limb| limb == 0) {
+    let zero: R::Inline = 0u64.convert(Token::new());
+    return Ok(super::Decimal::from_coeff(R::from_twin(zero, Token::new())));
+  }
+  if parts.negative && !R::SIGNED {
+    return Err(FromFloatError::NegOverflow);
+  }
+  let pos: R::Inline = R::Inline::checked_read_limbs(&mag, false, Token::new()).ok_or(overflow)?;
+  if !pos.within_layout::<(I, F), R>(Token::new()) {
+    return Err(overflow);
+  }
+  let coeff = if parts.negative {
+    pos.checked_neg(Token::new()).ok_or(overflow)?
+  } else {
+    pos
+  };
+  Ok(super::Decimal::from_coeff(R::from_twin(
+    coeff,
+    Token::new(),
+  )))
+}

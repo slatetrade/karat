@@ -151,7 +151,11 @@ macro_rules! heap_bytes_storage {
         feature = "eip55",
         feature = "bs58",
         feature = "borsh",
-        feature = "postgres-types"
+        feature = "postgres-types",
+        feature = "sqlx",
+        feature = "diesel-postgres",
+        feature = "diesel-mysql",
+        feature = "diesel-sqlite"
       ))]
       #[inline(always)]
       fn as_be_slice(&self, bits: u32, token: Token) -> Option<&[u8]> {

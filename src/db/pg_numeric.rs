@@ -113,6 +113,7 @@ impl<const MAX_GROUPS: usize> PgNumericBuf<MAX_GROUPS> {
   }
 
   /// Returns the exact binary wire length in bytes (`8 + 2 * ndigits`).
+  #[cfg(any(feature = "postgres-types", feature = "sqlx-postgres"))]
   #[inline]
   pub(crate) const fn wire_len(&self) -> usize {
     8 + 2 * (self.ndigits as usize)
@@ -120,7 +121,20 @@ impl<const MAX_GROUPS: usize> PgNumericBuf<MAX_GROUPS> {
 
   /// Streams the canonical big-endian wire bytes (8-byte header followed by `ndigits` big-endian
   /// `i16` base-`10_000` groups) to `emit` through a 64-byte stack chunk buffer.
+  #[cfg(any(feature = "postgres-types", feature = "sqlx-postgres"))]
+  #[inline]
   pub(crate) fn write_wire(&self, mut emit: impl FnMut(&[u8])) {
+    let Ok(()) = self.try_write_wire::<core::convert::Infallible>(|chunk| {
+      emit(chunk);
+      Ok(())
+    });
+  }
+
+  /// Fallible variant of [`write_wire`](Self::write_wire) for sinks such as `std::io::Write`.
+  pub(crate) fn try_write_wire<E>(
+    &self,
+    mut emit: impl FnMut(&[u8]) -> Result<(), E>,
+  ) -> Result<(), E> {
     let sign = if self.negative && self.ndigits > 0 {
       NUMERIC_NEG
     } else {
@@ -134,13 +148,13 @@ impl<const MAX_GROUPS: usize> PgNumericBuf<MAX_GROUPS> {
     let mut pos = 8usize;
     for &digit in &self.digits[..usize::from(self.ndigits)] {
       if pos == chunk.len() {
-        emit(&chunk);
+        emit(&chunk)?;
         pos = 0;
       }
       chunk[pos..pos + 2].copy_from_slice(&digit.to_be_bytes());
       pos += 2;
     }
-    emit(&chunk[..pos]);
+    emit(&chunk[..pos])
   }
 
   /// Encodes an arbitrary unsigned integer magnitude with sign `negative` and `dscale = 0` into

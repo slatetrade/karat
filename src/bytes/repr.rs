@@ -66,7 +66,11 @@ mod sealed {
       feature = "eip55",
       feature = "bs58",
       feature = "borsh",
-      feature = "postgres-types"
+      feature = "postgres-types",
+      feature = "sqlx",
+      feature = "diesel-postgres",
+      feature = "diesel-mysql",
+      feature = "diesel-sqlite"
     ))]
     fn as_be_slice(&self, bits: u32, token: Token) -> Option<&[u8]>;
 
@@ -520,7 +524,11 @@ macro_rules! native_bytes_repr {
           feature = "eip55",
           feature = "bs58",
           feature = "borsh",
-          feature = "postgres-types"
+          feature = "postgres-types",
+          feature = "sqlx",
+          feature = "diesel-postgres",
+          feature = "diesel-mysql",
+          feature = "diesel-sqlite"
         ))]
         #[inline(always)]
         fn as_be_slice(&self, _: u32, _: Token) -> Option<&[u8]> {
@@ -1511,7 +1519,11 @@ macro_rules! array_bytes_repr {
       feature = "eip55",
       feature = "bs58",
       feature = "borsh",
-      feature = "postgres-types"
+      feature = "postgres-types",
+      feature = "sqlx",
+      feature = "diesel-postgres",
+      feature = "diesel-mysql",
+      feature = "diesel-sqlite"
     ))]
     #[inline(always)]
     fn as_be_slice(&self, bits: u32, _: Token) -> Option<&[u8]> {
@@ -1524,7 +1536,11 @@ macro_rules! array_bytes_repr {
       feature = "eip55",
       feature = "bs58",
       feature = "borsh",
-      feature = "postgres-types"
+      feature = "postgres-types",
+      feature = "sqlx",
+      feature = "diesel-postgres",
+      feature = "diesel-mysql",
+      feature = "diesel-sqlite"
     ))]
     #[inline(always)]
     fn as_be_slice(&self, _: u32, _: Token) -> Option<&[u8]> {
