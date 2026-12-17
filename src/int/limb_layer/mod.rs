@@ -2831,9 +2831,11 @@ macro_rules! limb_layer {
       shifted
     }
 
-    /// The limbs of the local buffer, a kibibyte, in which `div_rem` divides short operands of a
-    /// storage whose arrays hold more: a short division in a wide storage then clears the buffer,
-    /// and not the arrays.
+    /// The limbs of the local buffer, a kibibyte, in which each shell that declares a working
+    /// space, `widening_mul`, `overflowing_mul`, `div_rem`, `exact_quotient` and `overflowing_pow`,
+    /// computes short operands of a storage whose arrays hold more: a short operation in a wide
+    /// storage then clears the buffer, and not the arrays. Where a shell declares no arrays, its
+    /// fallbacks take the buffer first.
     const LOCAL_LIMBS: usize = 1024 / LIMB_BYTES;
 
     /// The limbs of working space that `div_rem_in` uses for a dividend of `ln` significant limbs
@@ -4799,7 +4801,7 @@ macro_rules! limb_layer {
     /// nothing is estimated, normalized or corrected, and no remainder is computed. At one limb it
     /// is the limb's own division. For a pair that `rhs` does not divide, some value of `N` limbs;
     /// for a zero `rhs`, zero. The quotient is computed in place in the array that it returns, and
-    /// from 180 limbs (90 for limbs of 128 bits) by halves.
+    /// by halves from a quotient and a divisor of 180 limbs each (90 for limbs of 128 bits).
     pub(crate) const fn exact_quotient<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
