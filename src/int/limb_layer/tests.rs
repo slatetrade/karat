@@ -666,7 +666,8 @@ macro_rules! limb_layer_tests {
     }
 
     /// Checks `overflowing_pow_in` in a storage of `N` limbs in exactly `overflowing_pow_need`,
-    /// at `THRESHOLDS`, against `num-bigint`, including bases `2^(B * k)` that wrap to zero.
+    /// at `THRESHOLDS`, against `num-bigint`, including bases `2^(B * k)` that wrap to zero and
+    /// cubes and fourth powers whose last product just fits the storage or just passes it.
     #[inline(never)]
     fn check_powers_in_exactly_their_working_space<const N: usize>() {
       let mut rng = Rng(0x90a1_b2c3 ^ N as u64);
@@ -709,6 +710,32 @@ macro_rules! limb_layer_tests {
           "2^({B} * {k})^{exp}"
         );
       }
+      // All-ones bases, whose squares and products reach the bit lengths that the layout bounds,
+      // within a limb of the bit length at which the last product of a cube or of a fourth power
+      // fills the storage, on either side of each step in the limbs of its operands: the last
+      // products that fit are written into the result, and the others wrap.
+      for (exp, fill) in [(3, B * N as u32 / 3), (4, B * N as u32 / 4)] {
+        let low = fill.saturating_sub(B).max(2);
+        let high = (fill + B).min(B * N as u32 - 1);
+        for bits in (low..=high).filter(|bits| bits % (B / 2) <= 1) {
+          let base = overflowing_sub(&pow2::<N>(bits), &one()).0;
+          let len = significant_limbs(&base);
+          let need = overflowing_pow_need(significant_bits(&base, len), exp, N, THRESHOLDS);
+          let mut ones = vec![Limb::MAX; need];
+          let (power, overflow) = overflowing_pow_in(&base, len, exp, &mut ones, THRESHOLDS);
+          assert_eq!(
+            (bigint::from_limbs(&power, false), overflow),
+            bigint::pow_bits(
+              &bigint::from_limbs(&base, false),
+              exp,
+              B * N as u32,
+              &BigInt::ZERO,
+              &max
+            ),
+            "(2^{bits} - 1)^{exp}"
+          );
+        }
+      }
     }
 
     /// `overflowing_pow_in` in storages of 8 and 64 limbs (8 under Miri) in exactly
@@ -722,6 +749,60 @@ macro_rules! limb_layer_tests {
       check_powers_in_exactly_their_working_space::<8>();
       if !cfg!(miri) {
         check_powers_in_exactly_their_working_space::<64>();
+      }
+    }
+
+    /// Checks `(2^1407)^3` and `(2^1024)^4` in 512 limbs of 128 bits, whose last products, a
+    /// multiply of 11 limbs by 22 and a square of 17, fit the storage and are written into the
+    /// result: the working space then needs at most 55 and 35 limbs, which the local buffer of 64
+    /// holds. Each power in exactly its need and through `overflowing_pow`, against `num-bigint`.
+    /// An array of 512 limbs of 128 bits is 8 KiB, which this function holds in its own frame.
+    #[inline(never)]
+    fn check_last_products_in_the_result() {
+      const N: usize = 512;
+      let max = bigint::max(B * N as u32, false);
+      for (top, exp, most) in [(1407, 3, 55), (1024, 4, 35)] {
+        let base = pow2::<N>(top);
+        let len = significant_limbs(&base);
+        let need = overflowing_pow_need(significant_bits(&base, len), exp, N, THRESHOLDS);
+        assert!(
+          need <= most && need <= LOCAL_LIMBS,
+          "(2^{top})^{exp}: {need} limbs"
+        );
+        let expected = bigint::pow_bits(
+          &bigint::from_limbs(&base, false),
+          exp,
+          B * N as u32,
+          &BigInt::ZERO,
+          &max,
+        );
+        let mut ones = vec![Limb::MAX; need];
+        let (power, overflow) = overflowing_pow_in(&base, len, exp, &mut ones, THRESHOLDS);
+        assert_eq!(
+          (bigint::from_limbs(&power, false), overflow),
+          expected,
+          "(2^{top})^{exp} in its need"
+        );
+        let (power, overflow) = overflowing_pow(&base, exp);
+        assert_eq!(
+          (bigint::from_limbs(&power, false), overflow),
+          expected,
+          "(2^{top})^{exp}"
+        );
+      }
+    }
+
+    /// A power of a wide storage whose last product fits it takes the local buffer: `(2^1407)^3`
+    /// and `(2^1024)^4` in 512 limbs of 128 bits, against `num-bigint`.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn last_products_of_powers_in_the_result() {
+      // The needs are those of limbs of 128 bits.
+      if B == 128 {
+        check_last_products_in_the_result();
       }
     }
 
@@ -3400,10 +3481,12 @@ macro_rules! limb_layer_tests {
       assert_eq!(exact_quotient_need(512, 1, false, THRESHOLDS), 0);
       assert_eq!(exact_quotient_need(512, 1, true, THRESHOLDS), 0);
 
-      // Small-bit base power stays in the local buffer rather than using width-sized scratch.
+      // Small-bit base power stays in the local buffer rather than using width-sized scratch. A
+      // square of 8 limbs fits the storage and is written into the result, and below the
+      // threshold of the squares it takes no scratch.
       assert!(overflowing_pow_need(2, 16, 512, THRESHOLDS) <= LOCAL_LIMBS);
       assert!(overflowing_pow_need(2, 64, 512, THRESHOLDS) <= LOCAL_LIMBS);
-      assert_eq!(overflowing_pow_need(8 * B as u64, 2, 512, THRESHOLDS), 16);
+      assert_eq!(overflowing_pow_need(8 * B as u64, 2, 512, THRESHOLDS), 0);
       assert!(overflowing_pow_need(8 * B as u64, 3, 512, THRESHOLDS) <= LOCAL_LIMBS);
       assert!(overflowing_pow_need(8 * B as u64, 4, 512, THRESHOLDS) <= LOCAL_LIMBS);
       assert_eq!(div_rem_need(500, 250, PLAIN), 751);

@@ -4761,16 +4761,23 @@ macro_rules! limb_layer {
 
     /// Region lengths `(bases_len, powers_len, prod_len, scratch_len)` that `overflowing_pow_in`
     /// needs for a base of `bits` significant bits to the power `exp` in a storage of `n` limbs:
-    /// `exp == 2` squares `base` directly into `2 * length` limbs plus `square_need(length, t)`,
-    /// and higher exponents trace the bit bounds across the `<= 32` loop steps so small-operand
-    /// steps request no recursive scratch.
+    /// `exp == 2` squares `base` directly, with `square_need(length, t)` limbs of scratch, and
+    /// higher exponents trace the bit bounds across the `<= 32` loop steps so small-operand
+    /// steps request no recursive scratch. The last product is the power: one whose full product
+    /// fits `n` limbs is written into the result, so it takes only its scratch, and a last square
+    /// leaves no base behind.
     const fn pow_layout(bits: u64, exp: u32, n: usize, t: Thresholds) -> (usize, usize, usize, usize) {
       if exp < 2 || bits == 0 || n == 0 {
         return (0, 0, 0, 0);
       }
       if exp == 2 {
         let len = limbs_of_bits(bits, n);
-        return (0, 0, len.saturating_mul(2), square_need(len, t));
+        let product = if len.saturating_mul(2) <= n {
+          0
+        } else {
+          len.saturating_mul(2)
+        };
+        return (0, 0, product, square_need(len, t));
       }
       let mut b_bits = bits;
       let mut p_bits: u64 = 0;
@@ -4792,9 +4799,11 @@ macro_rules! limb_layer {
             has_power = true;
           } else {
             let lp = limbs_of_bits(p_bits, n);
-            prod_len = larger(prod_len, lp.saturating_add(lb));
             if smaller(lp, lb) >= t.karatsuba {
               scratch_len = larger(scratch_len, product_bound(larger(lp, lb), t));
+            }
+            if e != 1 || lp.saturating_add(lb) > n {
+              prod_len = larger(prod_len, lp.saturating_add(lb));
             }
             if e == 1 {
               break;
@@ -4804,10 +4813,14 @@ macro_rules! limb_layer {
           }
         }
         e >>= 1;
-        prod_len = larger(prod_len, lb.saturating_mul(2));
         if lb >= t.square_karatsuba {
           scratch_len = larger(scratch_len, product_bound(lb, t));
         }
+        // With no power yet, the exponent's top bit comes next, and this square is the power.
+        if e == 1 && !has_power && lb.saturating_mul(2) <= n {
+          break;
+        }
+        prod_len = larger(prod_len, lb.saturating_mul(2));
         b_bits = b_bits.saturating_mul(2);
         bases_len = larger(bases_len, limbs_of_bits(b_bits, n));
       }
@@ -4849,7 +4862,8 @@ macro_rules! limb_layer {
     /// which holds at least `overflowing_pow_need(bits, exp, N, t)` limbs. Requires `exp >= 2`
     /// and a base of `length` significant limbs, above one. Square-and-multiply from the lowest bit
     /// of `exp`, as before: every square is a factor of the power, so an overflowing square
-    /// overflows the power, and the flag is exact.
+    /// overflows the power, and the flag is exact. The last product, the power, is written into
+    /// the result where its full product fits `N` limbs, and the flag is then the earlier steps'.
     const fn overflowing_pow_in<const N: usize>(
       base: &[Limb; N],
       length: usize,
@@ -4863,12 +4877,21 @@ macro_rules! limb_layer {
         "the working space is short"
       );
       if exp == 2 {
+        if 2 * length <= N {
+          let mut power = [0; N];
+          square(
+            power.split_at_mut(2 * length).0,
+            base.split_at(length).0,
+            work,
+            t,
+          );
+          return (power, false);
+        }
         let (product, scratch) = work.split_at_mut(2 * length);
         square(product, base.split_at(length).0, scratch, t);
         let mut power = [0; N];
-        let keep = smaller(2 * length, N);
         let mut i = 0;
-        while i < keep {
+        while i < N {
           power[i] = product[i];
           i += 1;
         }
@@ -4916,6 +4939,17 @@ macro_rules! limb_layer {
               scratch.len() >= multiply_need(lp, lb, t),
               "the working space is short"
             );
+            if exp == 1 && lp + lb <= N {
+              let mut power = [0; N];
+              multiply(
+                power.split_at_mut(lp + lb).0,
+                powers.split_at(lp).0,
+                bases.split_at(lb).0,
+                scratch,
+                t,
+              );
+              return (power, overflow);
+            }
             let (into, _) = product.split_at_mut(lp + lb);
             multiply(
               into,
@@ -4926,9 +4960,8 @@ macro_rules! limb_layer {
             );
             if exp == 1 {
               let mut power = [0; N];
-              let keep = smaller(lp + lb, N);
               i = 0;
-              while i < keep {
+              while i < N {
                 power[i] = product[i];
                 i += 1;
               }
@@ -4955,6 +4988,12 @@ macro_rules! limb_layer {
           scratch.len() >= square_need(lb, t),
           "the working space is short"
         );
+        // With no power yet, the exponent's top bit comes next, and this square is the power.
+        if exp == 1 && !has_power && 2 * lb <= N {
+          let mut power = [0; N];
+          square(power.split_at_mut(2 * lb).0, bases.split_at(lb).0, scratch, t);
+          return (power, overflow);
+        }
         let (into, _) = product.split_at_mut(2 * lb);
         square(into, bases.split_at(lb).0, scratch, t);
         let (kept, carried) = keep_low::<N>(product.split_at(2 * lb).0, bases);
