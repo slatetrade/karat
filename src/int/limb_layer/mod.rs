@@ -4403,10 +4403,106 @@ macro_rules! limb_layer {
       }
     }
 
-    /// Divides `np` by `dp` modulo `2^(B * np.len())` in place, leaving the quotient in `np`, by
-    /// halves from `t.hensel_halves` limbs (GMP's `mpn_dcpi1_bdiv_q`), where `dp[0]` is odd with
-    /// `inverse` its inverse modulo `2^B`. Requires `1 <= dp.len() <= np.len()` and `scratch` to
-    /// hold at least `exact_divide_need(np.len(), dp.len(), t)` limbs.
+    /// Divides the `2 * n` limbs of `np` by the `n` limbs of `dp` from the low end, in place: the
+    /// quotient modulo `2^(B * n)` takes `np[..n]`, and `np[n..]` becomes the limbs of
+    /// `(np - quotient * dp) / 2^(B * n)`, whose borrow out of the top limb is returned (GMP's
+    /// `mpn_sbpi1_bdiv_qr`). `dp[0]` is odd, with `inverse` its inverse modulo `2^B`.
+    const fn exact_divide_qr_schoolbook(np: &mut [Limb], dp: &[Limb], inverse: Limb) -> Limb {
+      let n = dp.len();
+      debug_assert!(
+        n >= 1 && np.len() == 2 * n && dp[0].wrapping_mul(inverse) == 1,
+        "invalid exact schoolbook arguments"
+      );
+      let mut owed: Limb = 0;
+      let mut i = 0;
+      while i < n {
+        let q = np[i].wrapping_mul(inverse);
+        let high = submul_limb(np, i, dp, n, q);
+        debug_assert!(np[i] == 0, "Hensel step did not clear the limb");
+        // The step's high limb and the borrow of the step before come off the limb above the
+        // window, and at most one of the two subtractions borrows.
+        let (difference, first) = np[i + n].overflowing_sub(high);
+        let (difference, second) = difference.overflowing_sub(owed);
+        np[i + n] = difference;
+        owed = (first || second) as Limb;
+        np[i] = q;
+        i += 1;
+      }
+      owed
+    }
+
+    /// `exact_divide_qr_schoolbook` by halves from `t.division_halves` limbs (GMP's
+    /// `mpn_dcpi1_bdiv_qr_n`): the quotient's low half from the low limbs, its product by the
+    /// divisor's other limbs taken off the rest, and the same for the high half. Returns the borrow
+    /// out of the top limb, the sum of its four subtractions' borrows, and requires `scratch` to
+    /// hold at least `exact_divide_qr_need(dp.len(), t)` limbs.
+    const fn exact_divide_qr(
+      np: &mut [Limb],
+      dp: &[Limb],
+      inverse: Limb,
+      scratch: &mut [Limb],
+      t: Thresholds,
+    ) -> Limb {
+      let n = dp.len();
+      debug_assert!(n >= 1 && np.len() == 2 * n, "invalid Hensel halves lengths");
+      if n < t.division_halves || n < 2 {
+        return exact_divide_qr_schoolbook(np, dp, inverse);
+      }
+      let lo = n / 2;
+      let hi = n - lo;
+      let owed = exact_divide_qr(
+        np.split_at_mut(2 * lo).0,
+        dp.split_at(lo).0,
+        inverse,
+        scratch,
+        t,
+      );
+      let mut out;
+      {
+        let (tp, rest) = scratch.split_at_mut(n);
+        let (quotient, above) = np.split_at_mut(lo);
+        multiply(tp, quotient, dp.split_at(lo).1, rest, t);
+        out = sub_assign(above, tp) as Limb;
+        out += sub_assign(above.split_at_mut(lo).1, &[owed]) as Limb;
+      }
+      let owed = exact_divide_qr(
+        part_mut(np, lo, 2 * hi),
+        dp.split_at(hi).0,
+        inverse,
+        scratch,
+        t,
+      );
+      {
+        let (tp, rest) = scratch.split_at_mut(n);
+        let (low, above) = np.split_at_mut(n);
+        multiply(tp, low.split_at(lo).1, dp.split_at(hi).1, rest, t);
+        out += sub_assign(above, tp) as Limb;
+        out += sub_assign(above.split_at_mut(hi).1, &[owed]) as Limb;
+      }
+      out
+    }
+
+    /// At least the scratch limbs that `exact_divide_qr` touches for a divisor of `n` limbs.
+    const fn exact_divide_qr_need(n: usize, t: Thresholds) -> usize {
+      if n < t.division_halves || n < 2 {
+        0
+      } else {
+        let lo = n / 2;
+        let hi = n - lo;
+        larger(
+          larger(exact_divide_qr_need(lo, t), exact_divide_qr_need(hi, t)),
+          n.saturating_add(multiply_need(hi, lo, t)),
+        )
+      }
+    }
+
+    /// Divides `np` by `dp` modulo `2^(B * np.len())` in place, leaving the quotient in `np`, where
+    /// `dp[0]` is odd with `inverse` its inverse modulo `2^B`. From a quotient and a divisor of
+    /// `t.hensel_halves` limbs each it divides by halves (GMP's `mpn_dcpi1_bdiv_q`): blocks of the
+    /// divisor's length, each leaving the remainder that the next one divides, a shorter block of
+    /// the limbs that remain below the last `dp.len()`, and the last block's quotient alone.
+    /// Requires `1 <= dp.len() <= np.len()` and `scratch` to hold at least
+    /// `exact_divide_need(np.len(), dp.len(), t)` limbs.
     const fn exact_divide_halves(
       np: &mut [Limb],
       dp: &[Limb],
@@ -4420,47 +4516,59 @@ macro_rules! limb_layer {
         exact_divide_schoolbook(np, dp, inverse);
         return;
       }
-      // Process long quotients in divisor-sized blocks so each subproblem stays balanced.
-      if n >= m.saturating_mul(2) {
-        let mut off = 0;
-        while n - off >= m.saturating_mul(2) {
-          let (block, rest_np) = part_mut(np, off, n - off).split_at_mut(m);
-          exact_divide_halves(block, dp, inverse, scratch, t);
-          let (prod, rest_scratch) = scratch.split_at_mut(2 * m);
-          multiply(prod, block, dp, rest_scratch, t);
-          sub_assign(rest_np, part(prod, m, m));
-          off += m;
+      let mut off = 0;
+      while n - off >= 2 * m {
+        let owed = exact_divide_qr(part_mut(np, off, 2 * m), dp, inverse, scratch, t);
+        // The borrow out of `np` is dropped: the division works modulo `2^(B * n)`.
+        if off + 2 * m < n {
+          sub_assign(part_mut(np, off + 2 * m, n - off - 2 * m), &[owed]);
         }
-        let tail = part_mut(np, off, n - off);
-        exact_divide_halves(tail, dp, inverse, scratch, t);
-        return;
+        off += m;
       }
-      let h = n - n / 2;
-      let (lo, hi) = np.split_at_mut(h);
-      let len0 = smaller(m, h);
-      exact_divide_halves(lo, dp.split_at(len0).0, inverse, scratch, t);
-      // `hi` loses limbs `h..n` of `lo * dp`, split into the product by `dp[..len0]` and the low
-      // product by `dp[h..]`. Borrows out of `hi` are modulo `2^(B * n)`.
-      {
-        let (prod, rest) = scratch.split_at_mut(h + len0);
-        multiply(prod, lo, dp.split_at(len0).0, rest, t);
-        let k = smaller(len0, n - h);
-        if k > 0 {
-          sub_assign(hi, part(prod, h, k));
+      // Here `m <= n - off < 2 * m`: the limbs below the last `m` are a shorter block.
+      let rest = n - off;
+      if rest > m {
+        let k = rest - m;
+        let owed = exact_divide_qr(
+          part_mut(np, off, 2 * k),
+          dp.split_at(k).0,
+          inverse,
+          scratch,
+          t,
+        );
+        let (tp, spare) = scratch.split_at_mut(m);
+        let (quotient, above) = part_mut(np, off, rest).split_at_mut(k);
+        multiply(tp, quotient, dp.split_at(k).1, spare, t);
+        sub_assign(above, tp);
+        sub_assign(above.split_at_mut(k).1, &[owed]);
+        off += k;
+      }
+      // The last `m` limbs need the quotient alone (GMP's `mpn_dcpi1_bdiv_q_n`): the low half with
+      // its remainder, and of its product by the divisor's other limbs only the limbs below the
+      // top.
+      let mut len = m;
+      while len >= t.hensel_halves && len >= 2 {
+        let lo = len / 2;
+        let hi = len - lo;
+        let owed = exact_divide_qr(
+          part_mut(np, off, 2 * lo),
+          dp.split_at(lo).0,
+          inverse,
+          scratch,
+          t,
+        );
+        let (tp, spare) = scratch.split_at_mut(lo);
+        let (quotient, above) = part_mut(np, off, len).split_at_mut(lo);
+        low_product(tp, quotient, part(dp, hi, lo), spare, t);
+        sub_assign(above.split_at_mut(hi - lo).1, tp);
+        if lo < hi {
+          mul_limb_sub(above, quotient, dp[lo]);
+          sub_assign(above.split_at_mut(lo).1, &[owed]);
         }
+        off += lo;
+        len = hi;
       }
-      let mn = smaller(m, n);
-      let len1 = if mn > h { mn - h } else { 0 };
-      if len1 == n - h {
-        let (low, rest) = scratch.split_at_mut(n - h);
-        low_product(low, lo.split_at(n - h).0, part(dp, h, n - h), rest, t);
-        sub_assign(hi, low);
-      } else if len1 > 0 {
-        let (prod, rest) = scratch.split_at_mut(n - h + len1);
-        multiply(prod, lo.split_at(n - h).0, part(dp, h, len1), rest, t);
-        sub_assign(hi, prod.split_at(n - h).0);
-      }
-      exact_divide_halves(hi, dp.split_at(smaller(m, n - h)).0, inverse, scratch, t);
+      exact_divide_schoolbook(part_mut(np, off, len), dp.split_at(len).0, inverse);
     }
 
     /// At least the scratch limbs that `exact_divide_halves` touches for a quotient of `n` limbs
@@ -4469,38 +4577,36 @@ macro_rules! limb_layer {
       if n < t.hensel_halves || m < t.hensel_halves || m <= 1 {
         return 0;
       }
-      if n >= m.saturating_mul(2) {
-        let tail = m + (n % m);
-        return larger(
+      let mut need = 0;
+      let rest = if n >= m.saturating_mul(2) {
+        need = exact_divide_qr_need(m, t);
+        m + n % m
+      } else {
+        n
+      };
+      if rest > m {
+        let k = rest - m;
+        need = larger(
+          need,
           larger(
-            exact_divide_need(m, m, t),
-            m.saturating_mul(2)
-              .saturating_add(multiply_need(m, m, t)),
+            exact_divide_qr_need(k, t),
+            m.saturating_add(multiply_need(k, m - k, t)),
           ),
-          exact_divide_need(tail, m, t),
         );
       }
-      let h = n - n / 2;
-      let len0 = smaller(m, h);
-      let mn = smaller(m, n);
-      let len1 = if mn > h { mn - h } else { 0 };
-      let high_part = if len1 == n - h {
-        (n - h).saturating_add(low_product_need(n - h, t))
-      } else if len1 > 0 {
-        (n - h)
-          .saturating_add(len1)
-          .saturating_add(multiply_need(n - h, len1, t))
-      } else {
-        0
-      };
-      larger(
-        larger(
-          exact_divide_need(h, len0, t),
-          h.saturating_add(len0)
-            .saturating_add(multiply_need(h, len0, t)),
-        ),
-        larger(high_part, exact_divide_need(n - h, smaller(m, n - h), t)),
-      )
+      let mut len = m;
+      while len >= t.hensel_halves && len >= 2 {
+        let lo = len / 2;
+        need = larger(
+          need,
+          larger(
+            exact_divide_qr_need(lo, t),
+            lo.saturating_add(low_product_need(lo, t)),
+          ),
+        );
+        len -= lo;
+      }
+      need
     }
 
     /// The limbs of working space that `exact_quotient_in` uses for a quotient of `qn` limbs by a
