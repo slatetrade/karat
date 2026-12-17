@@ -553,9 +553,13 @@ macro_rules! limb_layer_tests {
     /// `square_need` are at most `product_bound`, `overflowing_mul`'s three cases are at most
     /// `overflowing_mul_bound`, and each bound is at most its shell's arrays; beyond, at a stride
     /// up to 8192 limbs, `multiply_need`, `square_need`, `low_product_need` and the `n + 1` case
-    /// stay within their bounds. `widening_mul_matches_big_integers` names the product with no
-    /// limbs, so that the build of the tests compiles the shell at `N = 0`, where its constants
-    /// hold.
+    /// stay within their bounds. `overflowing_mul_need` itself, in its four forms, is at most
+    /// `overflowing_mul_bound` for operands of `THRESHOLDS.karatsuba` limbs or more each, which
+    /// take the working space: up to 1024 limbs at a stride of the tier over `n`, `la` and `lb`,
+    /// with `n / 2`, `n / 2 + 1` and `n` among the operands' lengths, and beyond, not under
+    /// Miri, at the lengths of the products there. `widening_mul_matches_big_integers` names the
+    /// product with no limbs, so that the build of the tests compiles the shell at `N = 0`, where
+    /// its constants hold.
     #[test]
     fn products_within_their_bound() {
       assert_eq!(product_bound(0, THRESHOLDS), 0);
@@ -563,6 +567,11 @@ macro_rules! limb_layer_tests {
       assert_eq!(overflowing_mul_bound(0, THRESHOLDS), 0);
       assert_eq!(overflowing_pow_bound(0, THRESHOLDS), 0);
       let widest = if cfg!(miri) { 64 } else { 1024 };
+      let stride = match bigint::tier() {
+        bigint::Tier::Full => 5,
+        bigint::Tier::Debug => 13,
+        bigint::Tier::Miri => 16,
+      };
       let mut largest: usize = 0;
       let k = THRESHOLDS.karatsuba;
       for n in 0..=widest {
@@ -582,6 +591,18 @@ macro_rules! limb_layer_tests {
             ovf_largest = ovf_largest.max(n + 1 + multiply_need(la, n + 1 - la, THRESHOLDS));
           }
           assert!(ovf_largest <= ovf_bound, "{n} limbs");
+          if (n - k).is_multiple_of(stride) || n == widest {
+            let mut lengths: Vec<usize> = (k..=n).step_by(stride).collect();
+            lengths.extend([n / 2, n / 2 + 1, n].into_iter().filter(|&len| len >= k));
+            for &la in &lengths {
+              for &lb in &lengths {
+                assert!(
+                  overflowing_mul_need(la, lb, n, THRESHOLDS) <= ovf_bound,
+                  "{la} * {lb} in {n} limbs"
+                );
+              }
+            }
+          }
         }
         assert!(ovf_bound <= overflowing_mul_arrays(n) * n, "{n} limbs");
         assert!(
@@ -620,6 +641,17 @@ macro_rules! limb_layer_tests {
           n + 1 + multiply_need(n / 2, n + 1 - n / 2, THRESHOLDS) <= ovf_bound,
           "{n} limbs"
         );
+        if !cfg!(miri) {
+          let lengths = [k, n / 3, n / 2, n / 2 + 1, 2 * n / 3 + 1, 3 * n / 4 + 1, n - 1, n];
+          for la in lengths {
+            for lb in lengths {
+              assert!(
+                overflowing_mul_need(la, lb, n, THRESHOLDS) <= ovf_bound,
+                "{la} * {lb} in {n} limbs"
+              );
+            }
+          }
+        }
         assert!(ovf_bound <= overflowing_mul_arrays(n) * n, "{n} limbs");
       }
     }
