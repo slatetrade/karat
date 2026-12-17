@@ -997,3 +997,26 @@ FEATURES
     `UniformSampler` with strictly unbiased arbitrary-width bit-masked rejection sampling (handling
     empty ranges, zero bits, `Int<U1>`, single-value ranges, and full `MIN..=MAX` spans without
     overflow or modulo bias).
+- Optional `no_std` + `alloc` `borsh` (`1`, `default-features = false`, `std` weakly forwarding
+  `borsh?/std`) integration across all inline and heap storages:
+  - Fixed-size, length-prefix-free `BorshSerialize` and `BorshDeserialize` with storage-independent
+    wire bytes: exact `BYTES` big-endian wire bytes for `FixedBytes` and `FixedHash` (byte-for-byte
+    compatible with `[u8; 20]` / `[u8; 32]`), exact `BYTES` little-endian wire bytes for `Uint`,
+    `Int`, `NonZeroUint`, `NonZeroInt`, and `FixedBits`, canonical `R::Inline` little-endian
+    coefficients for `Decimal`, inner bytes plus `scale: u16` LE for `Scaled`, transparent
+    delegation for `Rounded`, `Wrapping`, and `Saturating`, and deterministic `0..=7` `u8` tags for
+    `RoundingMode`.
+  - Strict validation on decode returning `borsh::io::ErrorKind::InvalidData` (without allocating
+    heap storage on error) for non-canonical unused high bits, zero values in non-zero types,
+    out-of-range decimal coefficients, unknown rounding mode tags, and truncated inputs.
+- Optional `no_std` + `alloc` `schemars` (`1`, `default-features = false`, target-gated on
+  `cfg(target_has_atomic = "ptr")`, `std` weakly forwarding `schemars?/std`) integration across all
+  inline and heap storages:
+  - `JsonSchema` implementations aligned with karat's canonical `serde` JSON output regardless of
+    `generator.contract()`, covering `Decimal` and `Scaled` (exact signed/unsigned patterns,
+    `"x-rust-type"`, `"x-karat-digits"`, and collision-free `$defs` names/IDs), `FixedBits` /
+    `FixedBytes` / `FixedHash` (`^0x$` at zero bits and `^0x[0-9a-fA-F]{2*BYTES}$` with exact
+    `minLength` / `maxLength`), `Uint` / `Int` / `NonZeroUint` / `NonZeroInt` (exact integer bounds
+    up to 64 bits, `uint128`/`int128` for 65–128 bits, decimal string patterns above 128 bits, and
+    `false` for zero-bit non-zero types), transparent `Rounded` / `Wrapping` / `Saturating`, and
+    the lowercase string enum `RoundingMode`.

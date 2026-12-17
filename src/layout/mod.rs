@@ -222,6 +222,22 @@ mod sealed {
       signed: bool,
       token: Token,
     ) -> Option<Self>;
+
+    /// Writes this canonical inline coefficient in little-endian Borsh format.
+    #[cfg(feature = "borsh")]
+    fn borsh_serialize<W: ::borsh::io::Write>(
+      &self,
+      writer: &mut W,
+      token: Token,
+    ) -> ::borsh::io::Result<()>;
+
+    /// Reads a canonical inline coefficient in little-endian Borsh format without checking the
+    /// decimal digit-count range.
+    #[cfg(feature = "borsh")]
+    fn borsh_deserialize<Rd: ::borsh::io::Read>(
+      reader: &mut Rd,
+      token: Token,
+    ) -> ::borsh::io::Result<Self>;
   }
 
   /// Converts values of the native storage `Source` to this storage. Implemented between every
@@ -843,6 +859,7 @@ macro_rules! impl_storage {
 
     impl_storage!(@convert native $repr);
     impl_storage!(@read $sign $repr);
+    impl_storage!(@borsh);
   };
   (@wide $sign:ident $repr:ident) => {
     #[inline]
@@ -891,6 +908,7 @@ macro_rules! impl_storage {
 
     impl_storage!(@convert wide $sign);
     impl_storage!(@read $sign $repr);
+    impl_storage!(@borsh);
   };
   // A native source converts through the `ConvertFrom` of the target. A wide source lends its limbs
   // to the rows of the target, which read them as signed for a signed source.
@@ -969,6 +987,27 @@ macro_rules! impl_storage {
   };
   (@checked_resize unsigned signed $limbs:ident) => {
     int::signed::b64::checked_from_unsigned($limbs)
+  };
+  // Little-endian Borsh encoding and decoding of the inline coefficient.
+  (@borsh) => {
+    #[cfg(feature = "borsh")]
+    #[inline]
+    fn borsh_serialize<W: ::borsh::io::Write>(
+      &self,
+      writer: &mut W,
+      _: Token,
+    ) -> ::borsh::io::Result<()> {
+      ::borsh::BorshSerialize::serialize(self, writer)
+    }
+
+    #[cfg(feature = "borsh")]
+    #[inline]
+    fn borsh_deserialize<Rd: ::borsh::io::Read>(
+      reader: &mut Rd,
+      _: Token,
+    ) -> ::borsh::io::Result<Self> {
+      <Self as ::borsh::BorshDeserialize>::deserialize_reader(reader)
+    }
   };
 }
 

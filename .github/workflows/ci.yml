@@ -69,6 +69,9 @@ jobs:
         cargo clippy --lib --test decimal_maths --test rounded --test allocations --features serde,maths,arbitrary,proptest,quickcheck,triomphe
         cargo clippy --lib --test num_traits --features num-traits,triomphe
         cargo clippy --lib --test rand --features rand,triomphe
+        cargo clippy --lib --test borsh --features borsh,triomphe
+        cargo clippy --lib --test schemars --features schemars,serde,triomphe
+        cargo clippy --lib --test schemars --features schemars,triomphe
 
   # Run tests on some extra platforms
   cross:
@@ -139,6 +142,12 @@ jobs:
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,rand
               cargo build --target ${{ matrix.target }} --no-default-features --features num-traits,rand
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,num-traits,rand
+              cargo build --target ${{ matrix.target }} --no-default-features --features borsh
+              cargo build --target ${{ matrix.target }} --no-default-features --features alloc,borsh
+              cargo build --target ${{ matrix.target }} --no-default-features --features schemars
+              cargo build --target ${{ matrix.target }} --no-default-features --features alloc,schemars
+              cargo build --target ${{ matrix.target }} --no-default-features --features borsh,schemars
+              cargo build --target ${{ matrix.target }} --no-default-features --features alloc,borsh,schemars
               ;;
             *)
               cargo build --target ${{ matrix.target }}
@@ -196,21 +205,21 @@ jobs:
             exit 1
           fi
         done
-        for feature in small-stack serde arbitrary proptest quickcheck triomphe eip55 bs58 maths num-traits rand; do
+        for feature in small-stack serde arbitrary proptest quickcheck triomphe eip55 bs58 maths num-traits rand borsh schemars; do
           lines=$(packages "$feature")
           if listing 'std|alloc' <<<"${lines%%$'\n'*}"; then
             echo "::error::the feature $feature turns on a tier of this crate"
             exit 1
           fi
         done
-        for feature in eip55 bs58 maths num-traits rand; do
+        for feature in eip55 bs58 maths num-traits rand borsh; do
           lines=$(packages "$feature")
           if listing 'std|alloc' <<<"$lines"; then
             echo "::error::the feature $feature turns on std or alloc in a dependency"
             exit 1
           fi
         done
-        for features in '' small-stack alloc alloc,small-stack serde alloc,serde triomphe alloc,serde,triomphe eip55 bs58 eip55,bs58 serde,eip55,bs58 alloc,eip55 alloc,bs58 alloc,serde,eip55,bs58 maths alloc,maths serde,maths alloc,serde,maths num-traits alloc,num-traits rand alloc,rand num-traits,rand alloc,num-traits,rand; do
+        for features in '' small-stack alloc alloc,small-stack serde alloc,serde triomphe alloc,serde,triomphe eip55 bs58 eip55,bs58 serde,eip55,bs58 alloc,eip55 alloc,bs58 alloc,serde,eip55,bs58 maths alloc,maths serde,maths alloc,serde,maths num-traits alloc,num-traits rand alloc,rand num-traits,rand alloc,num-traits,rand borsh alloc,borsh schemars alloc,schemars borsh,schemars alloc,borsh,schemars; do
           lines=$(packages "$features")
           if listing std <<<"$lines"; then
             echo "::error::a build with the features '$features' has a std feature on"
@@ -252,29 +261,49 @@ jobs:
           echo "::error::--features alloc,rand does not turn on alloc of rand"
           exit 1
         fi
+        lines=$(packages std,borsh)
+        if ! grep -E '^borsh v' <<<"$lines" | listing std; then
+          echo "::error::--features std,borsh does not turn on std of borsh"
+          exit 1
+        fi
+        lines=$(packages std,schemars)
+        if ! grep -E '^schemars v' <<<"$lines" | listing std; then
+          echo "::error::--features std,schemars does not turn on std of schemars"
+          exit 1
+        fi
         lines=$(packages std)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars) v' <<<"$lines"; then
           echo "::error::--features std pulls an optional dependency"
           exit 1
         fi
         lines=$(packages alloc)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars) v' <<<"$lines"; then
           echo "::error::--features alloc pulls an optional dependency"
           exit 1
         fi
         lines=$(packages maths)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features maths pulls an optional dependency"
           exit 1
         fi
         lines=$(packages num-traits)
-        if grep -E '^(triomphe|sha3|bs58|rand|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features num-traits pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages rand)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features rand pulls an unrelated optional dependency"
+          exit 1
+        fi
+        lines=$(packages borsh)
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+          echo "::error::--features borsh pulls an unrelated optional dependency"
+          exit 1
+        fi
+        lines=$(packages schemars)
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+          echo "::error::--features schemars pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(
@@ -283,6 +312,14 @@ jobs:
         )
         if grep -E '^triomphe v' <<<"$lines"; then
           echo "::error::--features triomphe turns on triomphe on a target without atomic pointers"
+          exit 1
+        fi
+        lines=$(
+          cargo tree -e no-dev,no-build,no-proc-macro --prefix none -f '{p} [{f}]' \
+            --no-default-features --features schemars --target thumbv6m-none-eabi
+        )
+        if grep -E '^schemars v' <<<"$lines"; then
+          echo "::error::--features schemars turns on schemars on a target without atomic pointers"
           exit 1
         fi
     - name: Run build
@@ -356,6 +393,17 @@ jobs:
         cargo test --test rand --features rand,triomphe
         cargo test --test rand --no-default-features --features rand
         cargo test --test rand --no-default-features --features alloc,rand
+    - name: Run borsh and schemars integration tests
+      run: |
+        cargo test --test borsh --features borsh,triomphe
+        cargo test --test borsh --no-default-features --features borsh
+        cargo test --test borsh --no-default-features --features alloc,borsh
+        cargo test --test borsh --no-default-features --features borsh,triomphe
+        cargo test --test schemars --features schemars,serde,triomphe
+        cargo test --test schemars --features schemars,triomphe
+        cargo test --test schemars --no-default-features --features schemars
+        cargo test --test schemars --no-default-features --features alloc,schemars
+        cargo test --test schemars --no-default-features --features alloc,schemars,serde
     - name: Run the arithmetic tests without overflow checks and the Full tier of the integer serde and triomphe tests
       run: cargo test --release --lib --features serde,triomphe integer::arithmetic
     # A process of its own, with the features of the step before, so that nothing is built again:
