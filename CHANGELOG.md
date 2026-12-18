@@ -675,3 +675,6 @@ FEATURES
 - `Storage`, `InlineStorage`, `MutableStorage`, `DigitCount`, `FitsDigits`, `Layout`, `Widen`,
   `WidenRepr` and `Pick`: the type-level capacity and sign checks, with compile-time diagnostics for
   invalid digit counts and storages.
+- The section "Stack" of the crate docs: the deepest stack that each operation of the integers and
+  the decimals takes at each width, measured on CI on three bare-metal targets and on x86-64, as a
+  reference for sizing a stack.

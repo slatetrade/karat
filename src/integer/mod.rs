@@ -176,8 +176,8 @@ mod traits;
 ///
 /// Each operation computes in arrays on the stack before it stores, as on the inline storage of the
 /// same width, so a heap storage keeps the value off the stack, and not the working space of an
-/// operation: the square root of a 65536-bit integer takes about 100 KiB of stack in an optimized
-/// build.
+/// operation: the [stack table](crate#stack) gives the stack that each operation takes at each
+/// width.
 ///
 /// ```
 /// # #[cfg(any(feature = "std", feature = "alloc"))]
