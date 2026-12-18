@@ -330,6 +330,12 @@ mod sealed {
     /// itself for a native integer or an array of limbs, and the array of a heap storage.
     type Inline: UintCore;
 
+    /// The working space that the steps of a fold of products share, which
+    /// [`overflowing_mul_bits_in_fold`](Self::overflowing_mul_bits_in_fold) takes: nothing for a
+    /// native integer, and for an array of limbs at most one heap block, which the first step whose
+    /// working space spills takes and every later step computes in.
+    type ProductWork: Default;
+
     /// Whether arithmetic over this storage may place working space on the heap.
     const HEAP: bool = false;
 
@@ -456,6 +462,18 @@ mod sealed {
     /// `self * rhs` modulo `2^bits`, and whether the product is `2^bits` or more. Requires `bits`
     /// to be at most the bits of the storage and both values to have `bits` bits.
     fn overflowing_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool);
+
+    /// `self * rhs` modulo `2^bits`, and whether the product is `2^bits` or more, as
+    /// [`overflowing_mul_bits`](Self::overflowing_mul_bits) gives them, as a step of a fold of
+    /// products whose steps share `work`, so that the fold allocates at most one block of working
+    /// space. Requires what `overflowing_mul_bits` requires.
+    fn overflowing_mul_bits_in_fold(
+      &self,
+      rhs: &Self,
+      bits: u32,
+      work: &mut Self::ProductWork,
+      token: Token,
+    ) -> (Self, bool);
 
     /// `-self` modulo `2^bits`, and whether `self` is not zero. Requires `bits` to be at most the
     /// bits of the storage and the value to have `bits` bits.
@@ -757,6 +775,10 @@ mod sealed {
     /// the magnitude of a lent value without a storage of its own.
     type Inline: IntCore<Magnitude: UintCore>;
 
+    /// The working space that the steps of a fold of products share, as for
+    /// [`UintCore::ProductWork`].
+    type ProductWork: Default;
+
     /// Whether arithmetic over this storage may place working space on the heap.
     const HEAP: bool = false;
 
@@ -875,6 +897,18 @@ mod sealed {
     /// bits. Requires `bits` to be at most the bits of the storage and both values to have `bits`
     /// bits.
     fn overflowing_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool);
+
+    /// `self * rhs` wrapped to `bits` bits, and whether the product is outside the range of `bits`
+    /// bits, as [`overflowing_mul_bits`](Self::overflowing_mul_bits) gives them, as a step of a
+    /// fold of products whose steps share `work`, as for
+    /// [`UintCore::overflowing_mul_bits_in_fold`]. Requires what `overflowing_mul_bits` requires.
+    fn overflowing_mul_bits_in_fold(
+      &self,
+      rhs: &Self,
+      bits: u32,
+      work: &mut Self::ProductWork,
+      token: Token,
+    ) -> (Self, bool);
 
     /// `-self` wrapped to `bits` bits, and whether the negation is outside the range of `bits`
     /// bits, as it is only for the smallest value. Requires `bits` to be at most the bits of the
@@ -1492,6 +1526,7 @@ macro_rules! array_storage {
       type Complement = Self;
       type NonZeroStorage = Self;
       type Inline = Self;
+      type ProductWork = unsigned::$lower::ProductWork;
 
       #[inline(always)]
       fn inline(&self, _: Token) -> &Self {
@@ -1649,6 +1684,17 @@ macro_rules! array_storage {
       #[inline]
       fn overflowing_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool) {
         unsigned::$lower::overflowing_mul_bits_at(self, rhs, bits, token.place())
+      }
+
+      #[inline]
+      fn overflowing_mul_bits_in_fold(
+        &self,
+        rhs: &Self,
+        bits: u32,
+        work: &mut Self::ProductWork,
+        token: Token,
+      ) -> (Self, bool) {
+        unsigned::$lower::overflowing_mul_bits_in_fold(self, rhs, bits, token.place(), work)
       }
 
       #[inline]
@@ -1987,6 +2033,7 @@ macro_rules! array_storage {
       type Magnitude = Self;
       type NonZeroStorage = Self;
       type Inline = Self;
+      type ProductWork = unsigned::$lower::ProductWork;
 
       #[inline(always)]
       fn inline(&self, _: Token) -> &Self {
@@ -2145,6 +2192,17 @@ macro_rules! array_storage {
       #[inline]
       fn overflowing_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool) {
         signed::$upper::overflowing_mul_bits_at(self, rhs, bits, token.place())
+      }
+
+      #[inline]
+      fn overflowing_mul_bits_in_fold(
+        &self,
+        rhs: &Self,
+        bits: u32,
+        work: &mut Self::ProductWork,
+        token: Token,
+      ) -> (Self, bool) {
+        signed::$upper::overflowing_mul_bits_in_fold(self, rhs, bits, token.place(), work)
       }
 
       #[inline]
@@ -2566,6 +2624,7 @@ macro_rules! native_storage {
       type Complement = $int;
       type NonZeroStorage = core::num::NonZero<$uint>;
       type Inline = Self;
+      type ProductWork = ();
 
       #[inline(always)]
       fn inline(&self, _: Token) -> &Self {
@@ -2720,6 +2779,17 @@ macro_rules! native_storage {
 
       #[inline]
       fn overflowing_mul_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, bool) {
+        int::$uint::overflowing_mul_bits(*self, *rhs, bits)
+      }
+
+      #[inline]
+      fn overflowing_mul_bits_in_fold(
+        &self,
+        rhs: &Self,
+        bits: u32,
+        _: &mut Self::ProductWork,
+        _: Token,
+      ) -> (Self, bool) {
         int::$uint::overflowing_mul_bits(*self, *rhs, bits)
       }
 
@@ -3060,6 +3130,7 @@ macro_rules! native_storage {
       type Magnitude = $uint;
       type NonZeroStorage = core::num::NonZero<$int>;
       type Inline = Self;
+      type ProductWork = ();
 
       #[inline(always)]
       fn inline(&self, _: Token) -> &Self {
@@ -3206,6 +3277,17 @@ macro_rules! native_storage {
 
       #[inline]
       fn overflowing_mul_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, bool) {
+        int::$int::overflowing_mul_bits(*self, *rhs, bits)
+      }
+
+      #[inline]
+      fn overflowing_mul_bits_in_fold(
+        &self,
+        rhs: &Self,
+        bits: u32,
+        _: &mut Self::ProductWork,
+        _: Token,
+      ) -> (Self, bool) {
         int::$int::overflowing_mul_bits(*self, *rhs, bits)
       }
 

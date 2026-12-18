@@ -1818,7 +1818,7 @@ fn work_stack_matches_cfg() {
 mod working_space {
   use karat::{
     OverflowingOps, UnsignedMath,
-    typenum::{U2048, U4096, U8192},
+    typenum::{U2048, U4096, U8192, U16384},
   };
 
   use super::*;
@@ -1827,6 +1827,7 @@ mod working_space {
   type Boxed4096 = Uint<U4096, Box<[u64; 64]>>;
   type Boxed4096Int = Int<U4096, Box<[u64; 64]>>;
   type Boxed4096NonZero = NonZeroUint<U4096, Box<[u64; 64]>>;
+  type Boxed16384 = Uint<U16384, Box<[u64; 256]>>;
   type Inline2048 = Uint<U2048, [u64; 32]>;
   type Inline4096 = Uint<U4096, [u64; 64]>;
   type Inline8192 = Uint<U8192, [u64; 128]>;
@@ -1841,6 +1842,13 @@ mod working_space {
   /// Returns an observed 256-bit boxed integer from `limbs`.
   fn boxed256(limbs: [u64; 4]) -> Boxed256 {
     black_box(Boxed256::from_limbs(limbs))
+  }
+
+  /// Returns an observed 16384-bit boxed integer whose only nonzero limb is `value`, at `index`.
+  fn boxed16384(index: usize, value: u64) -> Boxed16384 {
+    let mut limbs = [0; 256];
+    limbs[index] = value;
+    black_box(Boxed16384::from_limbs(limbs))
   }
 
   /// Builds a 64-limb array whose significant length is `len` (`1 <= len <= 64`) with low limb
@@ -1892,6 +1900,48 @@ mod working_space {
     let szero = black_box(<Boxed4096Int as FixedInteger>::zero());
     allocates!(2 + WORK, WORK; sa.carrying_mul(&sb, &szero));
     allocates!(2 + WORK, WORK; sa.carrying_mul_add(&sb, &szero, &sb));
+  }
+
+  /// A `Product` of boxed values takes at most one block of working space for the whole fold,
+  /// under `karat_work_stack = "0"` at its first step that spills: of three values `2^5376`, of 85
+  /// limbs, whose products of 85 limbs by 85 and of 169 by 85 both spill; and of `3`, `2^5376`
+  /// and `2^5376`, whose product of one limb by 85 takes rows and whose product of 85 limbs by 85
+  /// spills. A product of short values takes none. Each of values and of references, against the
+  /// power of two or the multiple of one that the product is.
+  #[test]
+  fn product_folds_take_one_block() {
+    let powers = [boxed16384(84, 1), boxed16384(84, 1), boxed16384(84, 1)];
+    let power = boxed16384(252, 1);
+    assert_eq!(
+      allocates!(1 + WORK, WORK; powers.iter().product::<Boxed16384>()),
+      power
+    );
+    assert_eq!(
+      allocates!(WORK, 2 + WORK; powers.into_iter().product::<Boxed16384>()),
+      power
+    );
+
+    let late = [boxed16384(0, 3), boxed16384(84, 1), boxed16384(84, 1)];
+    let multiple = boxed16384(168, 3);
+    assert_eq!(
+      allocates!(1 + WORK, WORK; late.iter().product::<Boxed16384>()),
+      multiple
+    );
+    assert_eq!(
+      allocates!(WORK, 2 + WORK; late.into_iter().product::<Boxed16384>()),
+      multiple
+    );
+
+    let short = [boxed16384(0, 3), boxed16384(0, 5), boxed16384(0, 7)];
+    let small = boxed16384(0, 105);
+    assert_eq!(
+      allocates!(1, 0; short.iter().product::<Boxed16384>()),
+      small
+    );
+    assert_eq!(
+      allocates!(0, 2; short.into_iter().product::<Boxed16384>()),
+      small
+    );
   }
 
   /// Divisions, remainders, non-zero divisors, and `is_multiple_of` on `Box`: one-limb divisors,

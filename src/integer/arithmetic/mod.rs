@@ -1869,13 +1869,19 @@ pub(super) fn signed_one<B: FitsBits<R>, R: IntRepr>() -> Int<B, R> {
 /// method of the operator, and repeats the overflow of a step as the operator does. A fold of
 /// values stores the result in the first item, and gives the sealed `zero`, or `$one()`, for no
 /// item; a fold of references builds the result once, from the inline zero or `$inline_one()`.
+/// The steps of a `Product` share one working space, which takes at most one block for the fold,
+/// at its first step that spills, and frees it when the fold ends.
 macro_rules! folds {
   // The running value `$total`, an inline storage, combined with the value that `$repr` lends by
-  // the sealed storage method `$primitive`, at `$bits` bits and with placement from `$heap`, after
-  // the overflow, which `$forward` repeats.
-  (@step $total:expr, $repr:expr, $bits:expr, $heap:expr, $primitive:ident, $forward:ident) => {{
+  // the sealed storage method `$primitive`, at `$bits` bits, with placement from `$heap` and, where
+  // one is given, in the working space `$work` that the steps share, after the overflow, which
+  // `$forward` repeats.
+  (
+    @step $total:expr, $repr:expr, $bits:expr, $heap:expr, $primitive:ident, $forward:ident
+    $(, $work:expr)?
+  ) => {{
     let (total, overflow) =
-      $total.$primitive($repr.inline(Token::new()), $bits, Token::with_heap($heap));
+      $total.$primitive($repr.inline(Token::new()), $bits, $($work,)? Token::with_heap($heap));
     if overflow {
       overflow::$forward();
     }
@@ -1920,14 +1926,17 @@ macro_rules! folds {
         let Some(mut first) = iter.next() else {
           return $one();
         };
+        let mut work: <R::Inline as $core>::ProductWork = Default::default();
         // One takes the value of the first item, as zero does in the sum.
         let one = $inline_one::<B, R>();
         let mut total = folds!(
-          @step one, first.repr, Self::BITS, R::HEAP, overflowing_mul_bits, forward_mul
+          @step one, first.repr, Self::BITS, R::HEAP,
+          overflowing_mul_bits_in_fold, forward_mul, &mut work
         );
         for value in iter {
           total = folds!(
-            @step total, value.repr, Self::BITS, R::HEAP, overflowing_mul_bits, forward_mul
+            @step total, value.repr, Self::BITS, R::HEAP,
+            overflowing_mul_bits_in_fold, forward_mul, &mut work
           );
         }
         first.repr.set_inline(total, Token::new());
@@ -1937,10 +1946,12 @@ macro_rules! folds {
 
     impl<'a, B: FitsBits<R> + $($width)+, R: $repr> Product<&'a $type<B, R>> for $type<B, R> {
       fn product<I: Iterator<Item = &'a Self>>(iter: I) -> Self {
+        let mut work: <R::Inline as $core>::ProductWork = Default::default();
         let mut total = $inline_one::<B, R>();
         for value in iter {
           total = folds!(
-            @step total, value.repr, Self::BITS, R::HEAP, overflowing_mul_bits, forward_mul
+            @step total, value.repr, Self::BITS, R::HEAP,
+            overflowing_mul_bits_in_fold, forward_mul, &mut work
           );
         }
         Self::wrap(R::from_inline(total, Token::new()))

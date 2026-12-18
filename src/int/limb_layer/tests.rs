@@ -726,6 +726,84 @@ macro_rules! limb_layer_tests {
       }
     }
 
+    /// The steps of a fold of products, which share their working space, give what
+    /// `overflowing_mul` gives, against `num-bigint`, in a storage of 64 limbs placed on the stack
+    /// and on the heap: a short step first, then operands of `THRESHOLDS.karatsuba` limbs and of
+    /// the storage's 64, a short operand and a zero one after them, and products that pass the
+    /// storage. On the stack a fold takes no block. On the heap it takes one of
+    /// `overflowing_mul_bound(64, THRESHOLDS)` limbs exactly where a step would spill alone, and
+    /// keeps it for the later steps. Those compute in it however short their operands, so the
+    /// bound holds the need of an operand of fewer limbs than the threshold by any other, with no
+    /// product computed: in each storage from the threshold's limbs to 256, at a stride.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn products_of_a_fold_share_their_working_space() {
+      const N: usize = 64;
+      let mut rng = Rng(0x0f01_d640);
+      let max = bigint::from_limbs(&[Limb::MAX; N], false);
+      let modulus = &max + 1u8;
+      let k = THRESHOLDS.karatsuba;
+      for n in (k..=4 * N).step_by(k / 4 + 1) {
+        let bound = overflowing_mul_bound(n, THRESHOLDS);
+        for la in 1..k {
+          for lb in (1..=n).step_by(5).chain([n + 1 - la, n]) {
+            assert!(
+              overflowing_mul_need(la, lb, n, THRESHOLDS) <= bound,
+              "{la} * {lb} in {n} limbs"
+            );
+          }
+        }
+      }
+      let (short, long, full) = (
+        rng.significant::<N>(3),
+        rng.significant::<N>(k),
+        rng.significant::<N>(N),
+      );
+      let zero = [0; N];
+      let steps = [
+        (short, long),
+        (long, long),
+        (long, short),
+        (zero, long),
+        (long, zero),
+        (full, long),
+        (full, full),
+      ];
+      for place in [Work::Stack, Work::Heap] {
+        let mut work = ProductWork::default();
+        for (lhs, rhs) in &steps {
+          let product = bigint::from_limbs(lhs, false) * bigint::from_limbs(rhs, false);
+          let (wrapped, overflow) = overflowing_mul_in_fold(lhs, rhs, place, &mut work);
+          assert_eq!(
+            (bigint::from_limbs(&wrapped, false), overflow),
+            (&product % &modulus, product > max),
+            "{place:?}: {} * {} limbs",
+            significant_limbs(lhs),
+            significant_limbs(rhs)
+          );
+        }
+        #[cfg(any(feature = "std", feature = "alloc"))]
+        {
+          let spills_alone = |(lhs, rhs): &([Limb; N], [Limb; N])| {
+            let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+            smaller(la, lb) >= k && overflowing_mul_need(la, lb, N, THRESHOLDS) > LOCAL_LIMBS
+          };
+          let spilled = place.is_heap()
+            && spills(overflowing_mul_fast_arrays(N), N)
+            && steps.iter().any(spills_alone);
+          let block = if spilled {
+            overflowing_mul_bound(N, THRESHOLDS)
+          } else {
+            0
+          };
+          assert_eq!(work.block.len(), block, "{place:?}");
+        }
+      }
+    }
+
     /// `square` against `multiply(x, x)` and `num-bigint` at every length from 1 to 40 (12 under
     /// Miri) at each set of [`LOWERED`], in a slice of exactly `square_need(n, t)` limbs: run once
     /// in all ones and once in zeros, it gives equal slices.
