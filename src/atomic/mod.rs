@@ -2,9 +2,12 @@
 
 use core::{fmt, marker::PhantomData, sync::atomic::Ordering};
 
-use crate::{BitWidth, Int, Uint, layout::Token};
+use typenum::Sum;
+
+use crate::{BitWidth, Decimal, DigitCount, Int, Uint, layout::Token};
 
 mod cell;
+mod decimal;
 mod integer;
 #[cfg(feature = "serde")]
 mod serde;
@@ -81,10 +84,11 @@ mod sealed {
 
 /// A value type that [`Atomic`] can hold on this target.
 ///
-/// Implemented for [`Uint<B, R>`](Uint) and [`Int<B, R>`](Int) with `B >= 1` and a native storage
-/// `R` of 8 to 64 bits (`u8` to `u64` and `i8` to `i64`) whenever the target supports
-/// compare-and-swap at that width (`target_has_atomic`), and for `u128` and `i128` with the
-/// `portable-atomic` feature on targets with atomic pointers (`target_has_atomic = "ptr"`).
+/// Implemented for [`Uint<B, R>`](Uint) and [`Int<B, R>`](Int) with `B >= 1` and for
+/// [`Decimal<I, F, R>`](Decimal), over a native storage `R` of 8 to 64 bits (`u8` to `u64` and
+/// `i8` to `i64`) whenever the target supports compare-and-swap at that width
+/// (`target_has_atomic`), and over `u128` and `i128` with the `portable-atomic` feature on targets
+/// with atomic pointers (`target_has_atomic = "ptr"`).
 ///
 /// Generic code working with `Atomic<T>` bounds `T: AtomicValue`.
 ///
@@ -92,34 +96,35 @@ mod sealed {
 #[diagnostic::on_unimplemented(
   message = "`{Self}` has no atomic in karat",
   label = "not a type that `Atomic` holds on this target",
-  note = "`Atomic` holds `Uint` and `Int` of at least one bit over a native storage, `u8` to `u64` and `i8` to `i64` on a target with compare-and-swap at that width, and `u128` and `i128` with the `portable-atomic` feature on a target with atomic pointers"
+  note = "`Atomic` holds `Uint` and `Int` of at least one bit and `Decimal`, over a native storage, `u8` to `u64` and `i8` to `i64` on a target with compare-and-swap at that width, and `u128` and `i128` with the `portable-atomic` feature on a target with atomic pointers"
 )]
 pub trait AtomicValue: sealed::AtomicCell {}
 
-/// An atomic [`Uint`] or [`Int`], which threads share and change without a lock.
+/// An atomic [`Uint`], [`Int`] or [`Decimal`], which threads share and change without a lock.
 ///
-/// `Atomic<T>` wraps core's atomic cell for `T`'s native storage. The aliases [`AtomicUint`] and
-/// [`AtomicInt`] name `Atomic<Uint<Bits, Repr>>` and `Atomic<Int<Bits, Repr>>`, and
-/// [`aliases`](crate::aliases) provides width aliases from `AtomicU1` to `AtomicU63` and
-/// `AtomicI1` to `AtomicI63` (omitting the native widths 8, 16, 32 and 64, whose names core owns).
-/// Each row exists wherever `target_has_atomic` holds for its width.
+/// `Atomic<T>` wraps the atomic cell for `T`'s native storage. The aliases [`AtomicUint`],
+/// [`AtomicInt`] and [`AtomicDecimal`] name `Atomic<Uint<Bits, Repr>>`, `Atomic<Int<Bits, Repr>>`
+/// and `Atomic<Decimal<Integral, Fraction, Repr>>`, and [`aliases`](crate::aliases) provides width
+/// aliases from `AtomicU1` to `AtomicU63` and `AtomicI1` to `AtomicI63` (and `65` to `127` with
+/// `portable-atomic`, omitting the native widths 8, 16, 32, 64 and 128). Each row exists wherever
+/// its target gate holds.
 ///
 /// # Types and targets
 ///
 /// | `T` | Cell | Exists where |
 /// |---|---|---|
-/// | `Uint<B, u8>`, `Int<B, i8>` | `AtomicU8`, `AtomicI8` | `target_has_atomic = "8"` |
-/// | `Uint<B, u16>`, `Int<B, i16>` | `AtomicU16`, `AtomicI16` | `target_has_atomic = "16"` |
-/// | `Uint<B, u32>`, `Int<B, i32>` | `AtomicU32`, `AtomicI32` | `target_has_atomic = "32"` |
-/// | `Uint<B, u64>`, `Int<B, i64>` | `AtomicU64`, `AtomicI64` | `target_has_atomic = "64"` |
-/// | `Uint<B, u128>`, `Int<B, i128>` | `portable_atomic::AtomicU128`, `portable_atomic::AtomicI128` | `all(feature = "portable-atomic", target_has_atomic = "ptr")` |
+/// | `Uint<B, u8>`, `Int<B, i8>`, `Decimal<I, F, u8>`, `Decimal<I, F, i8>` | `AtomicU8`, `AtomicI8` | `target_has_atomic = "8"` |
+/// | `Uint<B, u16>`, `Int<B, i16>`, `Decimal<I, F, u16>`, `Decimal<I, F, i16>` | `AtomicU16`, `AtomicI16` | `target_has_atomic = "16"` |
+/// | `Uint<B, u32>`, `Int<B, i32>`, `Decimal<I, F, u32>`, `Decimal<I, F, i32>` | `AtomicU32`, `AtomicI32` | `target_has_atomic = "32"` |
+/// | `Uint<B, u64>`, `Int<B, i64>`, `Decimal<I, F, u64>`, `Decimal<I, F, i64>` | `AtomicU64`, `AtomicI64` | `target_has_atomic = "64"` |
+/// | `Uint<B, u128>`, `Int<B, i128>`, `Decimal<I, F, u128>`, `Decimal<I, F, i128>` | `portable_atomic::AtomicU128`, `portable_atomic::AtomicI128` | `all(feature = "portable-atomic", target_has_atomic = "ptr")` |
 ///
 /// Core gates its atomic types on `target_has_atomic_load_store` and their read-modify-writes on
 /// `target_has_atomic`, but `target_has_atomic_load_store` is unstable outside core. Every row of
 /// `Atomic` is therefore gated on `target_has_atomic`: on `thumbv6m-none-eabi`, which lacks
 /// compare-and-swap, karat provides no atomics; on `thumbv7em-none-eabihf`, there are no 64-bit
-/// atomics. Zero-bit integers, non-zero integers, array and heap storages, and native integers are
-/// not admitted.
+/// atomics. Zero-bit integers, non-zero integers, array and heap storages, wide decimals,
+/// [`Scaled`](crate::Scaled) and native integers are not admitted.
 ///
 /// ## 128 bits
 ///
@@ -185,6 +190,52 @@ pub trait AtomicValue: sealed::AtomicCell {}
 /// bits, or `Err(current)` leaving the value unchanged on overflow. `fetch_saturating_add` and
 /// `fetch_saturating_sub` clamp the result to the type's bounds and return the previous value.
 ///
+/// # Decimals
+///
+/// `Atomic<Decimal<I, F, R>>` (aliased by [`AtomicDecimal`]) stores the decimal's coefficient in
+/// its native cell, preserving the range invariant `|c| <= 10^(I + F) - 1` (or `0 <= c <= 10^(I +
+/// F) - 1` for unsigned storages) on every write. `compare_exchange` and `compare_exchange_weak`
+/// compare coefficients directly (each value has one encoding and no negative zero), and
+/// `fetch_max` and `fetch_min` use the cell's native instructions because coefficients order as
+/// values. `fetch_checked_add`, `fetch_checked_sub`, `fetch_saturating_add` and
+/// `fetch_saturating_sub` run compare-and-swap loops with the same orderings as the integers
+/// (`Release` to `Relaxed` and `AcqRel` to `Acquire` for checked forms; `Relaxed` load/failure and
+/// unconditional exchange for saturating forms).
+///
+/// Atomic decimals intentionally omit wrapping arithmetic (wrapping modulo `2^N` has no meaning
+/// for a decimal amount), bitwise operations, and multiplication or division (which require a
+/// rounding mode). They are intended for lock-free statistics and a last-price cell rather than
+/// the authoritative state of an amount.
+///
+/// ```
+/// use core::sync::atomic::Ordering;
+///
+/// use karat::{
+///   AtomicDecimal, Decimal,
+///   typenum::{U8, U10},
+/// };
+///
+/// type Price = Decimal<U10, U8>;
+///
+/// static LAST: AtomicDecimal<U10, U8> = AtomicDecimal::<U10, U8>::new(Price::ZERO);
+///
+/// let price: Price = "64250.5".parse()?;
+/// LAST.store(price, Ordering::Release);
+/// assert_eq!(LAST.load(Ordering::Acquire), price);
+///
+/// // The range of the type bounds the sum, not the 64 bits of the cell.
+/// let total = AtomicDecimal::<U10, U8>::new(Price::MAX);
+/// assert_eq!(
+///   total.fetch_checked_add(price, Ordering::AcqRel),
+///   Err(Price::MAX)
+/// );
+/// assert_eq!(
+///   total.fetch_saturating_add(price, Ordering::AcqRel),
+///   Price::MAX
+/// );
+/// # Ok::<(), karat::ParseError>(())
+/// ```
+///
 /// # Examples
 ///
 /// ```
@@ -228,6 +279,10 @@ pub type AtomicUint<Bits, Repr = <Bits as BitWidth>::Unsigned> = Atomic<Uint<Bit
 
 /// An atomic [`Int`]: `AtomicInt<U7>` is `Atomic<Int<U7, i8>>`.
 pub type AtomicInt<Bits, Repr = <Bits as BitWidth>::Signed> = Atomic<Int<Bits, Repr>>;
+
+/// An atomic [`Decimal`]: `AtomicDecimal<U10, U8>` is `Atomic<Decimal<U10, U8, i64>>`.
+pub type AtomicDecimal<Integral, Fraction, Repr = <Sum<Integral, Fraction> as DigitCount>::Signed> =
+  Atomic<Decimal<Integral, Fraction, Repr>>;
 
 /// The strongest failure ordering that `order` allows, for a compare-and-swap whose read the
 /// caller may receive without a write.

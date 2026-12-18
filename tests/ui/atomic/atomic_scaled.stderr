@@ -1,0 +1,47 @@
+error[E0277]: `Scaled<Decimal<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UTerm, B1>, B0>, i16>>` has no atomic in karat
+ --> tests/ui/atomic/atomic_scaled.rs:4:10
+  |
+4 |   let _: Option<&Atomic<Scaled<Decimal<U2, U2>>>> = None;
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not a type that `Atomic` holds on this target
+  |
+  = help: the trait `AtomicValue` is not implemented for `Scaled<Decimal<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UTerm, B1>, B0>, i16>>`
+  = note: `Atomic` holds `Uint` and `Int` of at least one bit and `Decimal`, over a native storage, `u8` to `u64` and `i8` to `i64` on a target with compare-and-swap at that width, and `u128` and `i128` with the `portable-atomic` feature on a target with atomic pointers
+  = help: the following other types implement trait `AtomicValue`:
+            Decimal<I, F, i16>
+            Decimal<I, F, i32>
+            Decimal<I, F, i64>
+            Decimal<I, F, i8>
+            Decimal<I, F, u16>
+            Decimal<I, F, u32>
+            Decimal<I, F, u64>
+            Decimal<I, F, u8>
+          and $N others
+note: required by a bound in `karat::Atomic`
+ --> src/atomic/mod.rs
+  |
+  | pub struct Atomic<T: AtomicValue> {
+  |                      ^^^^^^^^^^^ required by this bound in `Atomic`
+
+error[E0277]: `Scaled<Decimal<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UTerm, B1>, B0>, i16>>` has no atomic in karat
+ --> tests/ui/atomic/atomic_scaled.rs:4:53
+  |
+4 |   let _: Option<&Atomic<Scaled<Decimal<U2, U2>>>> = None;
+  |                                                     ^^^^ not a type that `Atomic` holds on this target
+  |
+  = help: the trait `AtomicValue` is not implemented for `Scaled<Decimal<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UTerm, B1>, B0>, i16>>`
+  = note: `Atomic` holds `Uint` and `Int` of at least one bit and `Decimal`, over a native storage, `u8` to `u64` and `i8` to `i64` on a target with compare-and-swap at that width, and `u128` and `i128` with the `portable-atomic` feature on a target with atomic pointers
+  = help: the following other types implement trait `AtomicValue`:
+            Decimal<I, F, i16>
+            Decimal<I, F, i32>
+            Decimal<I, F, i64>
+            Decimal<I, F, i8>
+            Decimal<I, F, u16>
+            Decimal<I, F, u32>
+            Decimal<I, F, u64>
+            Decimal<I, F, u8>
+          and $N others
+note: required by a bound in `karat::Atomic`
+ --> src/atomic/mod.rs
+  |
+  | pub struct Atomic<T: AtomicValue> {
+  |                      ^^^^^^^^^^^ required by this bound in `Atomic`
