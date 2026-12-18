@@ -1,0 +1,334 @@
+//! Lock-free atomic wrappers for karat's fixed-width integers.
+
+use core::{fmt, marker::PhantomData, sync::atomic::Ordering};
+
+use crate::{BitWidth, Int, Uint, layout::Token};
+
+mod cell;
+mod integer;
+
+#[cfg(test)]
+mod tests;
+
+mod sealed {
+  use core::sync::atomic::Ordering;
+
+  use crate::layout::Token;
+
+  /// An atomic cell of a native integer `Raw`, with the operations of every cell: core's atomics
+  /// of 8 to 64 bits implement it.
+  pub trait RawCell: Sized {
+    /// The integer in the cell.
+    type Raw: Copy;
+
+    /// A cell that holds `raw`.
+    fn new(raw: Self::Raw) -> Self;
+    /// The cell's `load`.
+    fn load(&self, order: Ordering) -> Self::Raw;
+    /// The cell's `store`.
+    fn store(&self, raw: Self::Raw, order: Ordering);
+    /// The cell's `swap`.
+    fn swap(&self, raw: Self::Raw, order: Ordering) -> Self::Raw;
+    /// The cell's `compare_exchange`.
+    fn compare_exchange(
+      &self,
+      current: Self::Raw,
+      new: Self::Raw,
+      success: Ordering,
+      failure: Ordering,
+    ) -> Result<Self::Raw, Self::Raw>;
+    /// The cell's `compare_exchange_weak`.
+    fn compare_exchange_weak(
+      &self,
+      current: Self::Raw,
+      new: Self::Raw,
+      success: Ordering,
+      failure: Ordering,
+    ) -> Result<Self::Raw, Self::Raw>;
+    /// Whether the cell's operations take no lock.
+    fn is_lock_free() -> bool;
+  }
+
+  /// Seals [`AtomicValue`](super::AtomicValue): the cell of a value type, and the conversions
+  /// between a value and the cell's integer, which is the value's own storage.
+  ///
+  /// A bound `T: AtomicValue` makes these methods callable from any crate, so each takes a
+  /// [`Token`]: `from_raw` requires a valid storage of `T`.
+  pub trait AtomicCell: Sized {
+    /// The cell that holds a value.
+    type Cell: RawCell;
+
+    /// The storage of `self`.
+    fn into_raw(self, token: Token) -> <Self::Cell as RawCell>::Raw;
+
+    /// The value whose storage is `raw`. Requires `raw` to be a valid storage of `Self`.
+    fn from_raw(raw: <Self::Cell as RawCell>::Raw, token: Token) -> Self;
+  }
+
+  /// Implemented only for the `typenum` numbers that are not zero: an atomic integer has at least
+  /// one bit.
+  #[diagnostic::on_unimplemented(
+    message = "an atomic integer needs at least one bit",
+    label = "`Bits` is zero",
+    note = "zero bits hold one value, which needs no atomic"
+  )]
+  pub trait AtomicBits {}
+
+  impl<U, B> AtomicBits for typenum::UInt<U, B> {}
+}
+
+/// A value type that [`Atomic`] can hold on this target.
+///
+/// Implemented for [`Uint<B, R>`](Uint) and [`Int<B, R>`](Int) with `B >= 1` and a native storage
+/// `R` of 8 to 64 bits (`u8` to `u64` and `i8` to `i64`) whenever the target supports
+/// compare-and-swap at that width (`target_has_atomic`).
+///
+/// Generic code working with `Atomic<T>` bounds `T: AtomicValue`.
+///
+/// This trait is sealed and cannot be implemented outside this crate.
+#[diagnostic::on_unimplemented(
+  message = "`{Self}` has no atomic in karat",
+  label = "not a type that `Atomic` holds on this target",
+  note = "`Atomic` holds `Uint` and `Int` of at least one bit over a native storage, `u8` to `u64` and `i8` to `i64`, on a target with compare-and-swap at that width"
+)]
+pub trait AtomicValue: sealed::AtomicCell {}
+
+/// An atomic [`Uint`] or [`Int`], which threads share and change without a lock.
+///
+/// `Atomic<T>` wraps core's atomic cell for `T`'s native storage. The aliases [`AtomicUint`] and
+/// [`AtomicInt`] name `Atomic<Uint<Bits, Repr>>` and `Atomic<Int<Bits, Repr>>`, and
+/// [`aliases`](crate::aliases) provides width aliases from `AtomicU1` to `AtomicU63` and
+/// `AtomicI1` to `AtomicI63` (omitting the native widths 8, 16, 32 and 64, whose names core owns).
+/// Each row exists wherever `target_has_atomic` holds for its width.
+///
+/// # Types and targets
+///
+/// | `T` | Cell | Exists where |
+/// |---|---|---|
+/// | `Uint<B, u8>`, `Int<B, i8>` | `AtomicU8`, `AtomicI8` | `target_has_atomic = "8"` |
+/// | `Uint<B, u16>`, `Int<B, i16>` | `AtomicU16`, `AtomicI16` | `target_has_atomic = "16"` |
+/// | `Uint<B, u32>`, `Int<B, i32>` | `AtomicU32`, `AtomicI32` | `target_has_atomic = "32"` |
+/// | `Uint<B, u64>`, `Int<B, i64>` | `AtomicU64`, `AtomicI64` | `target_has_atomic = "64"` |
+///
+/// Core gates its atomic types on `target_has_atomic_load_store` and their read-modify-writes on
+/// `target_has_atomic`, but `target_has_atomic_load_store` is unstable outside core. Every row of
+/// `Atomic` is therefore gated on `target_has_atomic`: on `thumbv6m-none-eabi`, which lacks
+/// compare-and-swap, karat provides no atomics; on `thumbv7em-none-eabihf`, there are no 64-bit
+/// atomics. Zero-bit integers, non-zero integers, array and heap storages, and native integers are
+/// not admitted.
+///
+/// # Representation
+///
+/// `Atomic<T>` is `#[repr(transparent)]` over the underlying cell, which stores `T`'s own native
+/// storage: a partial width sits in the low `Bits` bits, zero-extended for [`Uint`] and
+/// sign-extended for [`Int`]. The layout matches `T`'s, and `as_ptr` returns a `*mut T`.
+///
+/// # Orderings
+///
+/// Every method honors core's memory ordering contracts and panics on the same invalid orderings
+/// (`load` on `Release` or `AcqRel`, `store` on `Acquire` or `AcqRel`, `compare_exchange` and
+/// `compare_exchange_weak` on a failure ordering of `Release` or `AcqRel`, and `try_update` and
+/// `update` on a `fetch_order` of `Release` or `AcqRel`).
+///
+/// # Examples
+///
+/// ```
+/// use core::sync::atomic::Ordering;
+///
+/// use karat::{AtomicU7, u7};
+///
+/// static HITS: AtomicU7 = AtomicU7::new(u7::new(0));
+///
+/// HITS.store(u7::new(127), Ordering::Relaxed);
+/// assert_eq!(HITS.load(Ordering::Relaxed), u7::new(127));
+///
+/// // The cell holds the integer's own storage.
+/// assert_eq!(size_of::<AtomicU7>(), 1);
+/// ```
+#[repr(transparent)]
+pub struct Atomic<T: AtomicValue> {
+  // The cell holds the storage of a value of `T`, as `T` holds it: a partial width zero-extended
+  // (`Uint`) or sign-extended (`Int`) into the cell's high bits. Every method writes a value of
+  // `T`, so every read is one.
+  cell: <T as sealed::AtomicCell>::Cell,
+  value: PhantomData<T>,
+}
+
+/// An atomic [`Uint`]: `AtomicUint<U7>` is `Atomic<Uint<U7, u8>>`.
+pub type AtomicUint<Bits, Repr = <Bits as BitWidth>::Unsigned> = Atomic<Uint<Bits, Repr>>;
+
+/// An atomic [`Int`]: `AtomicInt<U7>` is `Atomic<Int<U7, i8>>`.
+pub type AtomicInt<Bits, Repr = <Bits as BitWidth>::Signed> = Atomic<Int<Bits, Repr>>;
+
+impl<T: AtomicValue> Atomic<T> {
+  /// Loads a value from the atomic integer.
+  ///
+  /// # Panics
+  ///
+  /// Panics if `order` is [`Ordering::Release`] or [`Ordering::AcqRel`].
+  #[must_use]
+  #[inline]
+  pub fn load(&self, order: Ordering) -> T {
+    use sealed::RawCell;
+    T::from_raw(self.cell.load(order), Token::new())
+  }
+
+  /// Stores a value into the atomic integer.
+  ///
+  /// # Panics
+  ///
+  /// Panics if `order` is [`Ordering::Acquire`] or [`Ordering::AcqRel`].
+  #[inline]
+  pub fn store(&self, value: T, order: Ordering) {
+    use sealed::RawCell;
+    self.cell.store(value.into_raw(Token::new()), order);
+  }
+
+  /// Stores a value into the atomic integer, returning the previous value.
+  #[inline]
+  pub fn swap(&self, value: T, order: Ordering) -> T {
+    use sealed::RawCell;
+    T::from_raw(
+      self.cell.swap(value.into_raw(Token::new()), order),
+      Token::new(),
+    )
+  }
+
+  /// Stores a value into the atomic integer if the current value equals `current`.
+  ///
+  /// Returns `Ok(previous)` if the exchange succeeded, or `Err(actual)` otherwise.
+  ///
+  /// # Panics
+  ///
+  /// Panics if `failure` is [`Ordering::Release`] or [`Ordering::AcqRel`].
+  #[inline]
+  pub fn compare_exchange(
+    &self,
+    current: T,
+    new: T,
+    success: Ordering,
+    failure: Ordering,
+  ) -> Result<T, T> {
+    use sealed::RawCell;
+    match self.cell.compare_exchange(
+      current.into_raw(Token::new()),
+      new.into_raw(Token::new()),
+      success,
+      failure,
+    ) {
+      Ok(previous) => Ok(T::from_raw(previous, Token::new())),
+      Err(actual) => Err(T::from_raw(actual, Token::new())),
+    }
+  }
+
+  /// Stores a value into the atomic integer if the current value equals `current`.
+  ///
+  /// Unlike [`compare_exchange`](Self::compare_exchange), this method is allowed to spuriously
+  /// fail even when the comparison succeeds.
+  ///
+  /// # Panics
+  ///
+  /// Panics if `failure` is [`Ordering::Release`] or [`Ordering::AcqRel`].
+  #[inline]
+  pub fn compare_exchange_weak(
+    &self,
+    current: T,
+    new: T,
+    success: Ordering,
+    failure: Ordering,
+  ) -> Result<T, T> {
+    use sealed::RawCell;
+    match self.cell.compare_exchange_weak(
+      current.into_raw(Token::new()),
+      new.into_raw(Token::new()),
+      success,
+      failure,
+    ) {
+      Ok(previous) => Ok(T::from_raw(previous, Token::new())),
+      Err(actual) => Err(T::from_raw(actual, Token::new())),
+    }
+  }
+
+  /// Fetches the value, passes it to `f`, and if `f` returns `Some(new)` attempts to store `new`,
+  /// retrying in a loop until the exchange succeeds or `f` returns `None`.
+  ///
+  /// Returns `Ok(previous)` if the value was updated, or `Err(current)` if `f` returned `None`.
+  ///
+  /// # Panics
+  ///
+  /// Panics if `fetch_order` is [`Ordering::Release`] or [`Ordering::AcqRel`].
+  #[inline]
+  pub fn try_update(
+    &self,
+    set_order: Ordering,
+    fetch_order: Ordering,
+    mut f: impl FnMut(T) -> Option<T>,
+  ) -> Result<T, T> {
+    use sealed::RawCell;
+    let mut current = self.cell.load(fetch_order);
+    loop {
+      let Some(new) = f(T::from_raw(current, Token::new())) else {
+        return Err(T::from_raw(current, Token::new()));
+      };
+      match self.cell.compare_exchange_weak(
+        current,
+        new.into_raw(Token::new()),
+        set_order,
+        fetch_order,
+      ) {
+        Ok(previous) => return Ok(T::from_raw(previous, Token::new())),
+        Err(actual) => current = actual,
+      }
+    }
+  }
+
+  /// Fetches the value, applies `f` to it and stores the result, retrying until the exchange
+  /// succeeds and returning the previous value.
+  ///
+  /// # Panics
+  ///
+  /// Panics if `fetch_order` is [`Ordering::Release`] or [`Ordering::AcqRel`].
+  #[inline]
+  pub fn update(&self, set_order: Ordering, fetch_order: Ordering, mut f: impl FnMut(T) -> T) -> T {
+    match self.try_update(set_order, fetch_order, |value| Some(f(value))) {
+      Ok(previous) | Err(previous) => previous,
+    }
+  }
+
+  /// Returns `true` if operations on this atomic type are lock-free on the current target.
+  ///
+  /// Always `true` for core's atomic cells.
+  #[must_use]
+  #[inline]
+  pub fn is_lock_free() -> bool {
+    use sealed::RawCell;
+    <T as sealed::AtomicCell>::Cell::is_lock_free()
+  }
+}
+
+impl<T: AtomicValue + fmt::Debug> fmt::Debug for Atomic<T> {
+  /// Formats the current value loaded with [`Ordering::Relaxed`].
+  #[inline]
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fmt::Debug::fmt(&self.load(Ordering::Relaxed), f)
+  }
+}
+
+impl<T: AtomicValue + Default> Default for Atomic<T> {
+  /// Creates an atomic holding `T::default()` (zero).
+  #[inline]
+  fn default() -> Self {
+    Self::from(T::default())
+  }
+}
+
+impl<T: AtomicValue> From<T> for Atomic<T> {
+  #[inline]
+  fn from(value: T) -> Self {
+    use sealed::RawCell;
+    Self {
+      cell: <T as sealed::AtomicCell>::Cell::new(value.into_raw(Token::new())),
+      value: PhantomData,
+    }
+  }
+}

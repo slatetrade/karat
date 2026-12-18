@@ -394,6 +394,25 @@
 //! assert_eq!(parts.widen::<u64>(), 4);
 //! ```
 //!
+//! # Atomics
+//!
+//! [`Atomic<T>`](Atomic) provides lock-free atomic integers for [`Uint`] and [`Int`] of 1 to 64
+//! bits over a native storage, backed by core's `AtomicU8` to `AtomicU64` and `AtomicI8` to
+//! `AtomicI64` wherever `target_has_atomic` holds for that width, with the aliases [`AtomicUint`],
+//! [`AtomicInt`], `AtomicU1` to `AtomicU63` and `AtomicI1` to `AtomicI63` (omitting 8, 16, 32 and
+//! 64). The cell stores the integer's own representation, so `as_ptr` points to the integer.
+//!
+//! ```
+//! use core::sync::atomic::Ordering;
+//!
+//! use karat::{AtomicU7, u7};
+//!
+//! static HITS: AtomicU7 = AtomicU7::new(u7::new(0));
+//! HITS.store(u7::new(127), Ordering::Relaxed);
+//! assert_eq!(HITS.load(Ordering::Relaxed), u7::new(127));
+//! assert_eq!(size_of::<AtomicU7>(), 1);
+//! ```
+//!
 //! # `typenum`
 //!
 //! The crate re-exports [`typenum`], so no direct dependency is needed. Digit counts are written
@@ -558,6 +577,13 @@ mod bigint;
 pub use typenum;
 
 pub use aliases::*;
+#[cfg(any(
+  target_has_atomic = "8",
+  target_has_atomic = "16",
+  target_has_atomic = "32",
+  target_has_atomic = "64"
+))]
+pub use atomic::{Atomic, AtomicInt, AtomicUint, AtomicValue};
 pub use decimal::{
   ConstDecimalOne, ConstFixedDecimal, ConvertError, ConvertTo, Decimal, DecimalAssign,
   DecimalFloat, DecimalOne, DivRound, DivideError, ExactMul, FixedDecimal, ParseError,
@@ -586,6 +612,13 @@ pub mod aliases;
 #[cfg(feature = "arbitrary")]
 #[cfg_attr(docsrs, doc(cfg(feature = "arbitrary")))]
 mod arbitrary;
+#[cfg(any(
+  target_has_atomic = "8",
+  target_has_atomic = "16",
+  target_has_atomic = "32",
+  target_has_atomic = "64"
+))]
+mod atomic;
 mod decimal;
 mod format;
 mod int;

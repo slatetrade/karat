@@ -24,6 +24,11 @@
 //! 16, 32, 64 and 128, whose names `core::num` already uses for its own types: its `NonZeroU8` is
 //! `NonZero<u8>`, a different type from `NonZeroUint<U8, NonZero<u8>>`.
 //!
+//! The atomic integers of 1 to 63 bits have aliases too: `AtomicUN` is `Atomic<uN>` and `AtomicIN`
+//! is `Atomic<iN>`, omitting the native widths 8, 16, 32 and 64, whose names `core::sync::atomic`
+//! owns, and 0 bits, which hold only zero. Each alias exists wherever the target has
+//! compare-and-swap at the width of its cell.
+//!
 //! The crate root re-exports every alias, so `karat::u7` and `karat::aliases::u7` are the same type,
 //! and so are `karat::NonZeroU7` and `karat::aliases::NonZeroU7`.
 
@@ -1161,6 +1166,22 @@ pub type NonZeroI2048 = NonZeroInt<U2048, [u64; 32]>;
 
 /// A non-zero signed 4096-bit integer, stored in `[u64; 64]` in two's complement.
 pub type NonZeroI4096 = NonZeroInt<U4096, [u64; 64]>;
+
+#[cfg(any(
+  target_has_atomic = "8",
+  target_has_atomic = "16",
+  target_has_atomic = "32",
+  target_has_atomic = "64"
+))]
+mod atomic;
+
+#[cfg(any(
+  target_has_atomic = "8",
+  target_has_atomic = "16",
+  target_has_atomic = "32",
+  target_has_atomic = "64"
+))]
+pub use atomic::*;
 
 #[cfg(test)]
 mod tests;

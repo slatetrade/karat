@@ -1,0 +1,76 @@
+//! Implementations of [`RawCell`] for core's atomic integers of 8 to 64 bits.
+
+use core::sync::atomic::Ordering;
+
+use super::sealed::RawCell;
+
+macro_rules! raw_cells {
+  ($([$($gate:tt)*] $ucell:ty: $uraw:ty, $icell:ty: $iraw:ty, lock_free: $lock_free:expr;)+) => {$(
+    raw_cells!(@cell [$($gate)*] $ucell: $uraw, lock_free: $lock_free);
+    raw_cells!(@cell [$($gate)*] $icell: $iraw, lock_free: $lock_free);
+  )+};
+  (@cell [$($gate:tt)*] $cell:ty: $raw:ty, lock_free: $lock_free:expr) => {
+    #[cfg($($gate)*)]
+    impl RawCell for $cell {
+      type Raw = $raw;
+
+      #[inline(always)]
+      fn new(raw: Self::Raw) -> Self {
+        <$cell>::new(raw)
+      }
+
+      #[inline(always)]
+      fn load(&self, order: Ordering) -> Self::Raw {
+        <$cell>::load(self, order)
+      }
+
+      #[inline(always)]
+      fn store(&self, raw: Self::Raw, order: Ordering) {
+        <$cell>::store(self, raw, order);
+      }
+
+      #[inline(always)]
+      fn swap(&self, raw: Self::Raw, order: Ordering) -> Self::Raw {
+        <$cell>::swap(self, raw, order)
+      }
+
+      #[inline(always)]
+      fn compare_exchange(
+        &self,
+        current: Self::Raw,
+        new: Self::Raw,
+        success: Ordering,
+        failure: Ordering,
+      ) -> Result<Self::Raw, Self::Raw> {
+        <$cell>::compare_exchange(self, current, new, success, failure)
+      }
+
+      #[inline(always)]
+      fn compare_exchange_weak(
+        &self,
+        current: Self::Raw,
+        new: Self::Raw,
+        success: Ordering,
+        failure: Ordering,
+      ) -> Result<Self::Raw, Self::Raw> {
+        <$cell>::compare_exchange_weak(self, current, new, success, failure)
+      }
+
+      #[inline(always)]
+      fn is_lock_free() -> bool {
+        $lock_free
+      }
+    }
+  };
+}
+
+raw_cells! {
+  [target_has_atomic = "8"] core::sync::atomic::AtomicU8: u8, core::sync::atomic::AtomicI8: i8,
+    lock_free: true;
+  [target_has_atomic = "16"] core::sync::atomic::AtomicU16: u16, core::sync::atomic::AtomicI16: i16,
+    lock_free: true;
+  [target_has_atomic = "32"] core::sync::atomic::AtomicU32: u32, core::sync::atomic::AtomicI32: i32,
+    lock_free: true;
+  [target_has_atomic = "64"] core::sync::atomic::AtomicU64: u64, core::sync::atomic::AtomicI64: i64,
+    lock_free: true;
+}
