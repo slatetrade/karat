@@ -731,6 +731,26 @@ macro_rules! limb_layer_tests {
       }
     }
 
+    /// The widening product of two operands of the widest storage, 4096 bits, takes the heap on a
+    /// 16-bit target too: its need passes the local buffer at its default kibibyte, and its closed
+    /// bound and its need fit the largest allocation of a 16-bit target, so the arm's guard holds.
+    /// With limbs of 8 bits, that is 512 limbs, a need of 1340 and a bound of 1536 bytes.
+    #[test]
+    fn widening_mul_heap_arm_fits_a_narrow_allocation() {
+      let n = 4096 / B as usize;
+      let need = multiply_need(n, n, THRESHOLDS);
+      let bound = product_bound(n, THRESHOLDS);
+      assert!(need <= bound, "{n} limbs");
+      assert!(bound <= widening_mul_fast_arrays(n) * n, "{n} limbs");
+      assert!(fits_allocation(need, i16::MAX as usize), "{need} limbs");
+      assert!(fits_allocation(bound, i16::MAX as usize), "{bound} limbs");
+      if B == 8 {
+        assert_eq!((n, need, bound), (512, 1340, 1536));
+        assert!(need > DEFAULT_LOCAL_LIMBS);
+        assert!(bound * LIMB_BYTES > 1024);
+      }
+    }
+
     /// The steps of a fold of products, which share their working space, give what
     /// `overflowing_mul` gives, against `num-bigint`, in a storage of 64 limbs placed on the stack
     /// and on the heap: a short step first, then operands of `THRESHOLDS.karatsuba` limbs and of

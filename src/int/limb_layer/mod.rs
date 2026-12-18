@@ -2021,7 +2021,7 @@ macro_rules! limb_layer {
 
     /// The arrays of the storage that `widening_mul`'s fast form uses for a storage of `n` limbs:
     /// none below the Karatsuba threshold, and three from it, which hold `product_bound`.
-    #[cfg(any(test, not(target_pointer_width = "16")))]
+    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
     const fn widening_mul_fast_arrays(n: usize) -> usize {
       if n < THRESHOLDS.karatsuba { 0 } else { 3 }
     }
@@ -2123,7 +2123,7 @@ macro_rules! limb_layer {
     /// `lhs * rhs` as `2 * N` limbs, computed in the pair that it returns, with the scratch of
     /// `multiply` in `work`, which holds at least `multiply_need(la, lb, t)` limbs and is written
     /// before it is read. Requires `la` and `lb`, the significant limbs, to be one or more.
-    #[cfg(any(test, not(target_pointer_width = "16")))]
+    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
     const fn widening_mul_in<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
@@ -2264,7 +2264,7 @@ macro_rules! limb_layer {
         return widening_mul_rows(lhs, rhs, la, lb);
       }
       let heap = place.is_heap();
-      #[cfg(all(any(feature = "std", feature = "alloc"), not(target_pointer_width = "16")))]
+      #[cfg(any(feature = "std", feature = "alloc"))]
       if heap && const { spills(widening_mul_fast_arrays(N), N) } {
         const {
           assert!(product_bound(N, THRESHOLDS) <= widening_mul_fast_arrays(N).saturating_mul(N))
@@ -2276,7 +2276,7 @@ macro_rules! limb_layer {
           });
         }
       }
-      #[cfg(not(all(any(feature = "std", feature = "alloc"), not(target_pointer_width = "16"))))]
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
       let _ = heap;
       widening_mul(lhs, rhs)
     }
