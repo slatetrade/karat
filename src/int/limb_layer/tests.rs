@@ -4744,6 +4744,40 @@ macro_rules! limb_layer_tests {
       )
     }
 
+    /// `reconstruction_limbs` at bit lengths that `FitsBits` admits below `2^32` and that sum to
+    /// `2^32` or more, which `u32` arithmetic wraps or panics on, for the lengths that the doc
+    /// comment of `bezout_coefficients` derives, written out here in `u64`: `d = other - gcd`,
+    /// `e = other + x + 1 - divisor` taken as zero where negative, and `k = min(d, e) / B + 1`.
+    #[test]
+    #[cfg(not(target_pointer_width = "16"))]
+    fn reconstruction_limbs_at_the_32_bit_boundary() {
+      let b = u64::from(B);
+      let half = 1u32 << 31;
+      // `other + x + 1 = 2^32`: `d = 2^31 - 1` and `e = 2^31`, so `d` is the bound.
+      assert_eq!(
+        reconstruction_limbs(half, 1, half - 1, half),
+        (((1u64 << 31) - 1) / b + 1) as usize
+      );
+      // `other + x + 1 = 2^32 + 1`, and `e = 2` below `d`.
+      assert_eq!(
+        reconstruction_limbs(half, 1, half, u32::MAX),
+        (2 / b + 1) as usize
+      );
+      // The sum at its widest: `d = 2^32 - 2` and `e = 2^33 - 2`.
+      assert_eq!(
+        reconstruction_limbs(u32::MAX, 1, u32::MAX, 1),
+        (((1u64 << 32) - 2) / b + 1) as usize
+      );
+      // The sum of `2^32` with a divisor of `2^32 - 1` bits: `e = 1`.
+      assert_eq!(
+        reconstruction_limbs(half, 1, half - 1, u32::MAX),
+        (1 / b + 1) as usize
+      );
+      // A negative `e` is zero, and `d` of one bit is the bound of an `e` above it.
+      assert_eq!(reconstruction_limbs(10, 1, 0, 100), 1);
+      assert_eq!(reconstruction_limbs(10, 9, 5, 1), (1 / b + 1) as usize);
+    }
+
     /// `extended_gcd` of `2^65536 - 1` and 11, in both orders, against `num-bigint`, and the limb
     /// products of its reconstruction, which `bezout_products` counts from the lengths that
     /// `bezout_lengths` gives: both operands are odd, so the steps track the coefficient of

@@ -5940,6 +5940,24 @@ macro_rules! limb_layer {
       }
     }
 
+    /// The limbs `k` of the reconstruction of `bezout_coefficients`, from the bits of `other`, of
+    /// `gcd`, of the tracked coefficient's magnitude and of `divisor`: `k = f / B + 1` for `f` the
+    /// smaller of `d = other_bits - gcd_bits` and `e = other_bits + x_bits + 1 - divisor_bits`,
+    /// with a negative `e` taken as zero, as `bezout_coefficients` derives. The sum reaches `2^32`
+    /// at widths below it, so both bounds are in `u64`, and only the bounded result narrows: `f`
+    /// is at most `d`, so `k` is at most the limbs of `other`.
+    const fn reconstruction_limbs(
+      other_bits: u32,
+      gcd_bits: u32,
+      x_bits: u32,
+      divisor_bits: u32,
+    ) -> usize {
+      let d = other_bits as u64 - gcd_bits as u64;
+      let e = (other_bits as u64 + x_bits as u64 + 1).saturating_sub(divisor_bits as u64);
+      let f = if d < e { d } else { e };
+      (f / Limb::BITS as u64 + 1) as usize
+    }
+
     /// Completes `extended_gcd_in`'s pair from the coefficient that Lehmer's steps track, the one
     /// of `other`, and returns the coefficient `y` of `divisor`: `x` holds the magnitude of the
     /// tracked one in its low `divisor.len()` limbs and zeros above, and `negative` its sign. On
@@ -5961,14 +5979,14 @@ macro_rules! limb_layer {
     ///   `e = bits(other) + bits(|x|) + 1 - bits(divisor)`.
     ///
     /// So `|y| < 2^max(1, f)` for `f` the smaller of `d` and `e`, a negative `e` taken as zero, and
-    /// `y` in two's complement takes `max(1, f) + 1` bits, which `k = f / B + 1` limbs hold. As `d`
-    /// is `bits(other >> c) - bits(gcd >> c)`, `k` is at most the significant limbs of
-    /// `other >> c`. The product, the difference and the division run modulo `2^(B * k)`, and `y`
-    /// is the integer of `k` limbs in two's complement: a short coefficient costs passes over the
-    /// limbs, not a division of the operands' length. The product takes the significant limbs of
-    /// the magnitude below `k`: a row of limb products for each of a few, and the rectangular or
-    /// Mulders' low product of `add_low_tail` for more. The product and the division take their
-    /// thresholds by `fitting` in the rest of `work`.
+    /// `y` in two's complement takes `max(1, f) + 1` bits, which `k = f / B + 1` limbs hold, as
+    /// `reconstruction_limbs` computes. As `d` is `bits(other >> c) - bits(gcd >> c)`, `k` is at
+    /// most the significant limbs of `other >> c`. The product, the difference and the division run
+    /// modulo `2^(B * k)`, and `y` is the integer of `k` limbs in two's complement: a short
+    /// coefficient costs passes over the limbs, not a division of the operands' length. The
+    /// product takes the significant limbs of the magnitude below `k`: a row of limb products for
+    /// each of a few, and the rectangular or Mulders' low product of `add_low_tail` for more. The
+    /// product and the division take their thresholds by `fitting` in the rest of `work`.
     const fn bezout_coefficients<const N: usize>(
       x: &mut [Limb; N],
       gcd: &[Limb; N],
@@ -5984,11 +6002,8 @@ macro_rules! limb_layer {
         None => 0,
       };
       let other_bits = slice_bits(other);
-      let d = other_bits - slice_bits(gcd);
       let x_bits = slice_bits(x.split_at(width).0);
-      let e = (other_bits + x_bits + 1).saturating_sub(slice_bits(divisor));
-      let f = if d < e { d } else { e };
-      let k = (f / Limb::BITS) as usize + 1;
+      let k = reconstruction_limbs(other_bits, slice_bits(gcd), x_bits, slice_bits(divisor));
       let mut y = [0; N];
       // `(gcd - other * x) >> c` modulo `2^(B * k)`, into `y[..k]`.
       {
