@@ -1,0 +1,45 @@
+error[E0277]: `NonZeroUint<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, std::num::NonZero<u8>>` has no atomic in karat
+ --> tests/ui/atomic/atomic_nonzero.rs:4:10
+  |
+4 |   let _: Option<&Atomic<karat::NonZeroU7>> = None;
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not a type that `Atomic` holds on this target
+  |
+  = help: the trait `AtomicValue` is not implemented for `NonZeroUint<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, std::num::NonZero<u8>>`
+  = note: `Atomic` holds `Uint` and `Int` of at least one bit over a native storage, `u8` to `u64` and `i8` to `i64`, on a target with compare-and-swap at that width
+  = help: the following other types implement trait `AtomicValue`:
+            Uint<B, u16>
+            Uint<B, u32>
+            Uint<B, u64>
+            Uint<B, u8>
+            karat::Int<B, i16>
+            karat::Int<B, i32>
+            karat::Int<B, i64>
+            karat::Int<B, i8>
+note: required by a bound in `karat::Atomic`
+ --> src/atomic/mod.rs
+  |
+  | pub struct Atomic<T: AtomicValue> {
+  |                      ^^^^^^^^^^^ required by this bound in `Atomic`
+
+error[E0277]: `NonZeroUint<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, std::num::NonZero<u8>>` has no atomic in karat
+ --> tests/ui/atomic/atomic_nonzero.rs:4:46
+  |
+4 |   let _: Option<&Atomic<karat::NonZeroU7>> = None;
+  |                                              ^^^^ not a type that `Atomic` holds on this target
+  |
+  = help: the trait `AtomicValue` is not implemented for `NonZeroUint<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, std::num::NonZero<u8>>`
+  = note: `Atomic` holds `Uint` and `Int` of at least one bit over a native storage, `u8` to `u64` and `i8` to `i64`, on a target with compare-and-swap at that width
+  = help: the following other types implement trait `AtomicValue`:
+            Uint<B, u16>
+            Uint<B, u32>
+            Uint<B, u64>
+            Uint<B, u8>
+            karat::Int<B, i16>
+            karat::Int<B, i32>
+            karat::Int<B, i64>
+            karat::Int<B, i8>
+note: required by a bound in `karat::Atomic`
+ --> src/atomic/mod.rs
+  |
+  | pub struct Atomic<T: AtomicValue> {
+  |                      ^^^^^^^^^^^ required by this bound in `Atomic`

@@ -675,3 +675,19 @@ FEATURES
 - `Storage`, `InlineStorage`, `MutableStorage`, `DigitCount`, `FitsDigits`, `Layout`, `Widen`,
   `WidenRepr` and `Pick`: the type-level capacity and sign checks, with compile-time diagnostics for
   invalid digit counts and storages.
+- `Atomic<T>`: atomic `Uint` and `Int` of 1 to 64 bits over a native storage, in core's atomic of
+  the storage, `AtomicU8` to `AtomicU64` and `AtomicI8` to `AtomicI64`, wherever the target has
+  compare-and-swap at that width. The cell holds the integer's own storage, so `as_ptr` points to
+  the integer.
+  - core's methods: `new`, `into_inner`, `as_ptr` and `is_always_lock_free` as `const fn`s, `load`,
+    `store`, `swap`, `compare_exchange`, `compare_exchange_weak`, `try_update`, `update`,
+    `is_lock_free`, and `fetch_add`, `fetch_sub`, `fetch_and`, `fetch_or`, `fetch_xor`,
+    `fetch_nand`, `fetch_max` and `fetch_min`, wrapping at the width; native instructions at a full
+    width and for the bitwise and order operations, compare-and-swap for `fetch_add`, `fetch_sub`
+    and an unsigned `fetch_nand` at a partial width.
+  - `fetch_checked_add` and `fetch_checked_sub`, which leave the value unchanged when the result
+    does not fit, and `fetch_saturating_add` and `fetch_saturating_sub`.
+  - `Debug`, `Default`, `From`, and with the `serde` feature `Serialize` and `Deserialize`, as the
+    value.
+  - The aliases `AtomicUint<Bits, Repr>` and `AtomicInt<Bits, Repr>`, and `AtomicU1` to `AtomicU63`
+    and `AtomicI1` to `AtomicI63` but for the native widths, whose names core has.

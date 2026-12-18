@@ -394,6 +394,29 @@
 //! assert_eq!(parts.widen::<u64>(), 4);
 //! ```
 //!
+//! # Atomics
+//!
+//! [`Atomic<T>`](Atomic) provides lock-free atomic integers for [`Uint`] and [`Int`] of 1 to 64
+//! bits over a native storage, backed by core's `AtomicU8` to `AtomicU64` and `AtomicI8` to
+//! `AtomicI64` wherever `target_has_atomic` holds for that width, with the aliases [`AtomicUint`],
+//! [`AtomicInt`], `AtomicU1` to `AtomicU63` and `AtomicI1` to `AtomicI63` (omitting 8, 16, 32 and
+//! 64). The cell stores the integer's own representation, so `as_ptr` points to the integer.
+//! Bitwise operations, `fetch_max`, `fetch_min`, and full-width `fetch_add`/`fetch_sub` use native
+//! instructions; partial-width wrapping arithmetic, partial-width unsigned `fetch_nand`, and
+//! `fetch_checked_*`/`fetch_saturating_*` use compare-and-swap loops. With the `serde` feature,
+//! `Atomic<T>` serializes and deserializes as `T`.
+//!
+//! ```
+//! use core::sync::atomic::Ordering;
+//!
+//! use karat::{AtomicI12, AtomicU7, i12, u7};
+//!
+//! let hits = AtomicU7::new(u7::new(127));
+//! assert_eq!(hits.fetch_add(u7::new(1), Ordering::Relaxed), u7::new(127));
+//! assert_eq!(hits.load(Ordering::Relaxed), u7::ZERO);
+//! assert_eq!(AtomicI12::new(i12::MAX).fetch_checked_add(i12::ONE, Ordering::AcqRel), Err(i12::MAX));
+//! ```
+//!
 //! # `typenum`
 //!
 //! The crate re-exports [`typenum`], so no direct dependency is needed. Digit counts are written
@@ -412,7 +435,8 @@
 //! # `serde`
 //!
 //! The `serde` feature implements `Serialize` and `Deserialize` for [`Decimal`], [`Scaled`],
-//! [`RoundingMode`] and the integers [`Uint`], [`Int`], [`NonZeroUint`] and [`NonZeroInt`]. The
+//! [`RoundingMode`], the integers [`Uint`], [`Int`], [`NonZeroUint`] and [`NonZeroInt`], and
+//! [`Atomic`], which is written and read as its value. The
 //! impls are written against `serde_core`, whose traits `serde` re-exports from version 1.0.220 on,
 //! so they need a build whose `serde` is 1.0.220 or later; an older `serde` defines traits of its
 //! own. The feature enables `serde_core` without its default features and nothing else, so it turns
@@ -558,6 +582,13 @@ mod bigint;
 pub use typenum;
 
 pub use aliases::*;
+#[cfg(any(
+  target_has_atomic = "8",
+  target_has_atomic = "16",
+  target_has_atomic = "32",
+  target_has_atomic = "64"
+))]
+pub use atomic::{Atomic, AtomicInt, AtomicUint, AtomicValue};
 pub use decimal::{
   ConstDecimalOne, ConstFixedDecimal, ConvertError, ConvertTo, Decimal, DecimalAssign,
   DecimalFloat, DecimalOne, DivRound, DivideError, ExactMul, FixedDecimal, ParseError,
@@ -586,6 +617,13 @@ pub mod aliases;
 #[cfg(feature = "arbitrary")]
 #[cfg_attr(docsrs, doc(cfg(feature = "arbitrary")))]
 mod arbitrary;
+#[cfg(any(
+  target_has_atomic = "8",
+  target_has_atomic = "16",
+  target_has_atomic = "32",
+  target_has_atomic = "64"
+))]
+mod atomic;
 mod decimal;
 mod format;
 mod int;
