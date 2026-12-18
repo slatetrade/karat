@@ -436,8 +436,9 @@
 //! calls on **every** crate's inline array integers above `WORK_STACK` place working space on the
 //! heap. Libraries should leave `small-stack` off and let the binary choose it; code that must
 //! never allocate can call the inherent `const fn` methods or set `karat_work_stack = "max"`. Under
-//! either target default, integers of at most 256 bits and all decimals never allocate working
-//! space.
+//! either target default, integers whose storage holds at most 256 bits and all decimals never
+//! allocate working space. A power computes at the width of its storage, so a power of an integer
+//! in a wider storage can take the working space of that width.
 //!
 //! Results are still returned by value and cross the stack, and [`Uint::isqrt`], roots,
 //! logarithms, and text formatting compute on the stack, so a heap storage does not bound total
