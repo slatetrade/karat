@@ -2,4 +2,6 @@
 
 mod basics;
 mod integers;
+#[cfg(feature = "serde")]
+mod serde;
 mod threads;

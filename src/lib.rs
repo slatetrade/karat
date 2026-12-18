@@ -403,7 +403,8 @@
 //! 64). The cell stores the integer's own representation, so `as_ptr` points to the integer.
 //! Bitwise operations, `fetch_max`, `fetch_min`, and full-width `fetch_add`/`fetch_sub` use native
 //! instructions; partial-width wrapping arithmetic, partial-width unsigned `fetch_nand`, and
-//! `fetch_checked_*`/`fetch_saturating_*` use compare-and-swap loops.
+//! `fetch_checked_*`/`fetch_saturating_*` use compare-and-swap loops. With the `serde` feature,
+//! `Atomic<T>` serializes and deserializes as `T`.
 //!
 //! ```
 //! use core::sync::atomic::Ordering;
@@ -434,7 +435,8 @@
 //! # `serde`
 //!
 //! The `serde` feature implements `Serialize` and `Deserialize` for [`Decimal`], [`Scaled`],
-//! [`RoundingMode`] and the integers [`Uint`], [`Int`], [`NonZeroUint`] and [`NonZeroInt`]. The
+//! [`RoundingMode`], the integers [`Uint`], [`Int`], [`NonZeroUint`] and [`NonZeroInt`], and
+//! [`Atomic`], which is written and read as its value. The
 //! impls are written against `serde_core`, whose traits `serde` re-exports from version 1.0.220 on,
 //! so they need a build whose `serde` is 1.0.220 or later; an older `serde` defines traits of its
 //! own. The feature enables `serde_core` without its default features and nothing else, so it turns

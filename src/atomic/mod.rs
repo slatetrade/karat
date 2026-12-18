@@ -6,6 +6,8 @@ use crate::{BitWidth, Int, Uint, layout::Token};
 
 mod cell;
 mod integer;
+#[cfg(feature = "serde")]
+mod serde;
 
 #[cfg(test)]
 mod tests;
