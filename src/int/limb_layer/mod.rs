@@ -5967,11 +5967,15 @@ macro_rules! limb_layer {
     /// `max(1, divisor / (2 * gcd))`, below `2^(B * divisor.len() - 1)`, so `x` takes its sign in
     /// those limbs.
     ///
-    /// `y = (gcd - other * x) / divisor` is an exact division, which Hensel's division computes
-    /// from the low limbs up once each term loses the factor `2^c`, for `c` the trailing zeros of
-    /// `gcd`, which both operands have and which leave `divisor >> c` odd. Two bounds give the
-    /// length of `y`, for `bits(v)` the bits of `v`, with `2^(bits(v) - 1) <= v < 2^bits(v)` for
-    /// `v > 0`:
+    /// Where `x` is zero in all of its magnitude, `gcd = divisor * y` forces `divisor = gcd` and
+    /// `y = 1`, which the function returns with `x` as it is. A truncation of `x` below `k` limbs
+    /// is no such test: a nonzero coefficient can vanish modulo `2^(B * k)`.
+    ///
+    /// Otherwise `y = (gcd - other * x) / divisor` is an exact division, which Hensel's division
+    /// computes from the low limbs up once each term loses the factor `2^c`, for `c` the trailing
+    /// zeros of `gcd`, which both operands have and which leave `divisor >> c` odd. Two bounds give
+    /// the length of `y`, for `bits(v)` the bits of `v`, with `2^(bits(v) - 1) <= v < 2^bits(v)`
+    /// for `v > 0`:
     /// - Euclid's coefficients bound `|y|` by `max(1, other / (2 * gcd))`, and
     ///   `other / (2 * gcd) < 2^d` for `d = bits(other) - bits(gcd)`.
     /// - `|y| * divisor = |gcd - other * x|`, at most `other * (1 + |x|)` as `gcd <= other`, and
@@ -5997,12 +6001,15 @@ macro_rules! limb_layer {
       t: Thresholds,
     ) -> [Limb; N] {
       let width = divisor.len();
+      let x_bits = slice_bits(x.split_at(width).0);
+      if x_bits == 0 {
+        return one();
+      }
       let c = match lowest_one(gcd) {
         Some(c) => c,
         None => 0,
       };
       let other_bits = slice_bits(other);
-      let x_bits = slice_bits(x.split_at(width).0);
       let k = reconstruction_limbs(other_bits, slice_bits(gcd), x_bits, slice_bits(divisor));
       let mut y = [0; N];
       // `(gcd - other * x) >> c` modulo `2^(B * k)`, into `y[..k]`.

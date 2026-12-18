@@ -4902,6 +4902,87 @@ macro_rules! limb_layer_tests {
       check_the_extended_gcd_of_short_coefficients();
     }
 
+    /// The reconstruction of `bezout_coefficients` for `lhs` and `rhs` of the extended greatest
+    /// common divisor `expected`, as the model of `bezout_products` counts it: whether the tracked
+    /// coefficient, the one that `bezout_lengths` picks, is zero in all of its magnitude, where
+    /// the function returns `y = 1` before it reconstructs, with no limb products; the limbs `k`
+    /// that the bounds of its doc comment give, which the reconstruction would run modulo; and the
+    /// limb products, which are those of `bezout_products` otherwise.
+    fn bezout_cost(
+      lhs: &BigInt,
+      rhs: &BigInt,
+      expected: &(BigInt, BigInt, BigInt),
+    ) -> (bool, usize, usize) {
+      let (g, x, y) = expected;
+      let c = g.trailing_zeros().unwrap();
+      let tracked = if rhs.trailing_zeros() == Some(c) { x } else { y };
+      let (k, sn, dk) = bezout_lengths(lhs, rhs, expected);
+      if *tracked == BigInt::ZERO {
+        (true, k, 0)
+      } else {
+        (false, k, bezout_products(k, sn, dk))
+      }
+    }
+
+    /// `extended_gcd` of a multiple and its divisor, in both orders, and of a value with itself, for
+    /// `2^65536 - 1` and its divisors `2^32768 - 1`, `(2^65536 - 1) / 3` and 1, and for the even
+    /// `(2^30000 - 1) * 2^50` and its divisor `(2^10000 - 1) * 2^3`: in each form against
+    /// `num-integer`, and the limb products of the reconstruction, which `bezout_cost` counts.
+    /// With the multiple as `lhs`, the steps track its coefficient, which is zero, so that the
+    /// second coefficient is 1 and the reconstruction is skipped: it would run Hensel's division of
+    /// the divisor by itself over the `k` limbs that `bezout_cost` gives, 1,971,122 limb products
+    /// at 8 bits for `2^65536 - 1` and `2^32768 - 1`. With the divisor as `lhs`, its coefficient
+    /// is 1 and `k` is one limb. An array of 65536 bits is 8 KiB, which this function holds in its
+    /// own frame.
+    #[inline(never)]
+    fn check_the_extended_gcd_of_exact_multiples() {
+      const N: usize = 65536 / B as usize;
+      let ones = |bits: u32| bigint::max(bits, false);
+      let long = ones(65536);
+      let cases = [
+        (long.clone(), ones(32768)),
+        (long.clone(), &long / 3u8),
+        (long.clone(), BigInt::from(1u8)),
+        (long.clone(), long.clone()),
+        (ones(30000) << 50u32, ones(10000) << 3u32),
+      ];
+      for (multiple, divisor) in cases {
+        for (lhs, rhs, multiple_first) in [(&multiple, &divisor, true), (&divisor, &multiple, false)]
+        {
+          let (la, ra): ([Limb; N], [Limb; N]) = (
+            bigint::to_limbs_of(lhs, false).unwrap(),
+            bigint::to_limbs_of(rhs, false).unwrap(),
+          );
+          let expected = big_extended_gcd(lhs, rhs);
+          check_the_extended_gcd_forms(&la, &ra, &expected);
+          let (zero, k, products) = bezout_cost(lhs, rhs, &expected);
+          assert!(
+            products <= 2 && (zero || k == 1),
+            "{products} limb products for {k} limbs of {} and {} bits",
+            lhs.bits(),
+            rhs.bits()
+          );
+          if multiple_first && multiple != divisor {
+            let wide = lhs.bits() - rhs.bits() >= u64::from(B);
+            assert!(
+              zero && (k > 1) == wide,
+              "{k} limbs for a tracked coefficient of {} bits over {} bits, zero: {zero}",
+              lhs.bits(),
+              rhs.bits()
+            );
+          }
+        }
+      }
+    }
+
+    /// The reconstruction of a zero tracked coefficient is skipped: see
+    /// `check_the_extended_gcd_of_exact_multiples`.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri runs the divisions of 65536-bit values slowly")]
+    fn extended_gcd_of_exact_multiples() {
+      check_the_extended_gcd_of_exact_multiples();
+    }
+
     /// The batches of Lehmer's steps that `extended_gcd_in` takes for `lhs` and `rhs`, which
     /// `simulate` gives on the 128-bit windows that the steps read, and the most limbs of a
     /// magnitude of the cosequence that the steps track, that of `lhs` where `track_lhs` and that
@@ -6339,6 +6420,74 @@ macro_rules! limb_layer_tests {
       powers_of_ten::<2>();
       powers_of_ten::<3>();
       powers_of_ten::<8>();
+    }
+
+    /// `extended_gcd` of a multiple and its divisor of either sign, in both orders, in 65536 bits:
+    /// `2^65535 - 1`, the maximum, with `2^21845 - 1` and with 1, and with itself, `MIN` with
+    /// `2^1000`, 1 and their negations, and `MIN` with itself, against `num-integer`. The unsigned
+    /// layer returns `y = 1` for a zero tracked coefficient, and each sign follows from the
+    /// operand's. An array of 65536 bits is 8 KiB, which this function holds in its own frame.
+    #[inline(never)]
+    fn check_the_extended_gcd_of_signed_multiples() {
+      use num_integer::Integer;
+      const N: usize = 65536 / B as usize;
+      let top = bigint::max(65535, true);
+      let min = bigint::min(65536, true);
+      let one = BigInt::from(1u8);
+      let power = &one << 1000u32;
+      let mut cases = Vec::new();
+      for (multiple, divisor) in [
+        (top.clone(), bigint::max(21845, false)),
+        (top.clone(), one.clone()),
+        (top.clone(), top.clone()),
+      ] {
+        for (m, d) in [
+          (multiple.clone(), divisor.clone()),
+          (-&multiple, divisor.clone()),
+          (multiple.clone(), -&divisor),
+          (-&multiple, -&divisor),
+        ] {
+          cases.push((m.clone(), d.clone()));
+          cases.push((d, m));
+        }
+      }
+      for divisor in [power.clone(), -&power, one.clone(), -&one, min.clone()] {
+        cases.push((min.clone(), divisor.clone()));
+        cases.push((divisor, min.clone()));
+      }
+      for (a, b) in &cases {
+        let x: [Limb; N] = bigint::to_limbs_of(a, true).unwrap();
+        let y: [Limb; N] = bigint::to_limbs_of(b, true).unwrap();
+        let bezout = a.extended_gcd(b);
+        assert_eq!(a * &bezout.x + b * &bezout.y, bezout.gcd);
+        let (eg, ex, ey) = extended_gcd(&x, &y);
+        assert_eq!(
+          (
+            bigint::from_limbs(&eg, false),
+            bigint::from_limbs(&ex, true),
+            bigint::from_limbs(&ey, true),
+          ),
+          (bezout.gcd, bezout.x, bezout.y),
+          "extended_gcd of {} and {} bits",
+          a.bits(),
+          b.bits()
+        );
+        assert_eq!(
+          extended_gcd_at(&x, &y, crate::layout::Work::Heap),
+          (eg, ex, ey),
+          "extended_gcd_at of {} and {} bits",
+          a.bits(),
+          b.bits()
+        );
+      }
+    }
+
+    /// The signs of the second coefficient where the tracked one is zero: see
+    /// `check_the_extended_gcd_of_signed_multiples`.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri runs the divisions of 65536-bit values slowly")]
+    fn extended_gcd_of_signed_multiples() {
+      check_the_extended_gcd_of_signed_multiples();
     }
 
     /// Checks the functions of a width that divide, round a quotient or relate two values, on `a`
