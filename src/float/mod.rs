@@ -6,11 +6,13 @@ pub use format::{
   BinaryFormat, FiniteOnly, FloatEncoding, FloatLayout, FloatRepr, Ieee, InfinityEncoding,
   NanEncoding, NanOnly, X87,
 };
+pub use traits::{BinaryFloat, FloatInfinity, FloatNan};
 
 use format::{FloatValues, Spec};
 
 mod format;
 mod storage;
+mod traits;
 mod word;
 
 /// A binary floating-point number of one of the nine standard formats, stored in `Repr`.
@@ -132,6 +134,82 @@ mod word;
 /// For [`X87`], a pseudo-denormal classifies as normal and is not canonical, while unnormals,
 /// pseudo-infinities and pseudo-NaNs classify as signaling NaNs and are not canonical.
 ///
+/// # Sign
+///
+/// The sign bit is bit [`BITS`](Self::BITS)` - 1` of the encoding, not the top bit of `Repr`
+/// (bit 5 of [`f6e2m3`](crate::f6e2m3) in a `u8`). Each storage provides the sign methods as
+/// `const fn`s, and the unary `-` operator is implemented for `Float` and `&Float`:
+///
+/// | Method | Result |
+/// |---|---|
+/// | `abs(&self)` | the bits with the sign bit cleared, for any encoding |
+/// | `neg(&self)`, `-x`, `-&x` | the bits with the sign bit flipped, for any encoding |
+/// | `copysign(&self, sign: &Self)` | the bits of `self` with the sign bit of `sign`, for any encodings |
+/// | `signum(&self)` | [`ONE`](Self::ONE) with the sign of `self` for every number (`+0` gives `1`, `-0` gives `-1`) and for `±∞`; a NaN gives itself quieted (sign and payload kept); an unsupported [`X87`] encoding gives the default NaN |
+///
+/// # Order
+///
+/// Two orders apply to floats:
+///
+/// - **Value order:** compares numbers by numeric value with `-0 < +0`, and an [`X87`]
+///   pseudo-denormal equal to the canonical normal of the same value (exponent 1, same fraction).
+/// - **Total order (`total_cmp`):** IEEE 754 `totalOrder`. For [`Ieee`], [`NanOnly`] and
+///   [`FiniteOnly`]: negative NaNs (greater magnitude bits sort lower), `-∞`, negative numbers,
+///   `-0`, `+0`, positive numbers, `+∞`, positive NaNs (ascending magnitude bits); `f8e4m3`'s NaN
+///   `0x7f` sorts above `MAX` (`0x7e`) and `0xff` below `MIN`. For [`X87`], on each sign side:
+///   finite encodings by value with each pseudo-denormal right after its canonical normal, then
+///   infinity, then every NaN-class encoding (canonical NaNs and unsupported encodings) by its 79
+///   bits below the sign ascending, with the negative side mirroring the positive side below it.
+///
+/// An unsupported [`X87`] operand takes precedence over every other operand: whatever its position
+/// and sign, `signum`, `max`, `min`, `maximum`, `minimum` and `clamp` (as `self`) return the
+/// default NaN. As a bound of `clamp`, it is a NaN and panics. `abs`, `neg`, `copysign` and
+/// `total_cmp` preserve its bits.
+///
+/// | Item | Result |
+/// |---|---|
+/// | `PartialEq::eq` | `false` if either is NaN (unsupported included); `true` for `+0` and `-0`; otherwise equal values (a pseudo-denormal equals its normal) |
+/// | `PartialOrd::partial_cmp` | `None` if either is NaN; `Some(Equal)` for two zeros; otherwise value order |
+/// | `total_cmp(&self, other: &Self)` | IEEE 754 `totalOrder` |
+/// | `max(&self, other: &Self)` | IEEE 754-2019 `maximumNumber`: one NaN gives the other unchanged; two NaNs give `self` quieted; two numbers give the greater in value order (`-0 < +0`), or `self` when equal |
+/// | `min(&self, other: &Self)` | IEEE 754-2019 `minimumNumber`, the same with the lesser |
+/// | `maximum`, `minimum` | IEEE 754-2019 `maximum` and `minimum`: a NaN operand gives the first NaN quieted; two numbers as `max` and `min` |
+/// | `clamp(&self, min: &Self, max: &Self)` | panics if `min` or `max` is NaN or `min > max` by IEEE comparison; otherwise a NaN `self` gives itself quieted; `max` if `self > max`, `min` if `self < min`, else `self` (`clamp(-0, +0, +0)` is `-0`) |
+///
+/// Like `f32` and `f64`, `Float` does not implement `Eq`, `Ord` or `Hash`.
+///
+/// # Traits
+///
+/// [`BinaryFloat`] exposes the constants, bits, classification, sign and ordering methods to
+/// generic code for every [`Float`] and for `f32` and `f64`. [`FloatNan`] adds `NAN` and
+/// `is_signaling_nan` for formats with [`NanEncoding`] (plus `f32` and `f64`), and
+/// [`FloatInfinity`] adds `INFINITY` and `NEG_INFINITY` for formats with [`InfinityEncoding`]
+/// (plus `f32` and `f64`). The single bound `(E, M, C): BinaryFormat` gives `Float<E, M, C>`
+/// [`BinaryFloat`] in its default storage:
+///
+/// ```
+/// use karat::{
+///   BinaryFloat, BinaryFormat, Float, Ieee, NanOnly,
+///   typenum::{U3, U4, U7, U8},
+/// };
+///
+/// /// Sorts the values into the total order.
+/// fn sorted<E, M, C>(values: &mut [Float<E, M, C>])
+/// where
+///   (E, M, C): BinaryFormat,
+/// {
+///   values.sort_by(|a, b| a.total_cmp(b));
+/// }
+///
+/// type Bf16 = Float<U8, U7, Ieee>;
+/// let mut values = [Bf16::ONE, Bf16::NEG_ZERO, Bf16::ZERO, Bf16::MIN];
+/// sorted(&mut values);
+/// assert_eq!(values.map(|x| x.to_bits()), [0xff7f, 0x8000, 0x0000, 0x3f80]);
+///
+/// let e4m3 = Float::<U4, U3, NanOnly>::MAX;
+/// assert!(BinaryFloat::max(&e4m3, &Float::<U4, U3, NanOnly>::from_bits(0x7f)) == e4m3);
+/// ```
+///
 /// # Generic code
 ///
 /// The single bound `(E, M, C): BinaryFormat` reaches every constant of `Float<E, M, C>` in its
@@ -189,6 +267,12 @@ mod word;
 /// let pseudo = f80::from_bits(0x0000_8000_0000_0000_0000);
 /// assert_eq!(pseudo.classify(), FpCategory::Normal);
 /// assert!(!pseudo.is_canonical());
+///
+/// // Signed zeros compare equal under `==`, while `max`, `min` and `total_cmp` order `-0 < +0`.
+/// assert!(f16::NEG_ZERO == f16::ZERO);
+/// assert_eq!(f16::NEG_ZERO.max(&f16::ZERO).to_bits(), 0x0000);
+/// assert_eq!(f16::ZERO.min(&f16::NEG_ZERO).to_bits(), 0x8000);
+/// assert!(f16::NEG_ZERO.total_cmp(&f16::ZERO).is_lt());
 /// ```
 #[repr(transparent)]
 pub struct Float<

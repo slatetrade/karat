@@ -1,11 +1,15 @@
 //! The encodings, the nine standard binary formats and the layout traits of [`Float`](super::Float).
 
-use typenum::{U1, U2, U3, U4, U5, U6, U7, U8, U10, U15, U16, U64, U80, U112, U128, Unsigned};
+use typenum::{
+  U1, U2, U3, U4, U5, U6, U7, U8, U10, U11, U15, U16, U23, U52, U64, U80, U112, U128, Unsigned,
+};
 
 use crate::{BitWidth, FitsBits};
 
 mod sealed {
   use core::marker::PhantomData;
+
+  use crate::layout::Token;
 
   /// The four kinds of encoding, which the kernels match on.
   #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::IsVariant)]
@@ -63,6 +67,18 @@ mod sealed {
   pub trait FloatCore: Copy {
     /// The value constants of the format `F` in this storage.
     type Values<F: Spec>: FloatValues<Self>;
+
+    /// The bits, zero above the format's, as a `u128`: the low 128 bits of the storage.
+    fn word(&self, token: Token) -> u128;
+
+    /// The storage of `word`, which holds the bits of a value of the format.
+    fn from_word(word: u128, token: Token) -> Self;
+
+    /// Returns `true` if every bit at index `bits` or above is zero.
+    fn fits_bits(&self, bits: u32, token: Token) -> bool;
+
+    /// The storage with every bit at index `bits` and above cleared.
+    fn zero_extend(&self, bits: u32, token: Token) -> Self;
   }
 
   /// The value constants of a format in the storage `R`, which each storage computes with its
@@ -298,7 +314,15 @@ spec! {
   (U2, U3, FiniteOnly): 0, 0, 0;
   (U3, U2, FiniteOnly): 0, 0, 1;
   (U2, U1, FiniteOnly): 0, 0, 0;
+  (U8, U23, Ieee): 6, -37, 38;
+  (U11, U52, Ieee): 15, -307, 308;
 }
+
+/// Format descriptor of IEEE 754 binary32 (`f32`) for the float kernels.
+pub(crate) type Binary32 = (U8, U23, Ieee);
+
+/// Format descriptor of IEEE 754 binary64 (`f64`) for the float kernels.
+pub(crate) type Binary64 = (U11, U52, Ieee);
 
 macro_rules! formats {
   ($(($e:ty, $m:ty, $c:ty) => $bits:ty, $repr:ty;)+) => {$(

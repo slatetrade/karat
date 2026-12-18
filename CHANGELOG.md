@@ -687,6 +687,11 @@ FEATURES
     in the three orders; and IEEE 754's classification, `is_nan` to `is_canonical`, `classify` and
     `class`, which returns the new `FloatClass`. An x87 pseudo-denormal reads as its value, and the
     unnormals, pseudo-infinities and pseudo-NaNs behave as signaling NaNs.
+  - The sign, `abs`, `neg`, `copysign` and `signum`, and the order, `total_cmp`, IEEE 754-2019's
+    `max` and `min` (`-0` below `+0`) and `maximum` and `minimum`, and `clamp`, as `const fn`s of
+    every storage, with `-`, `PartialEq` and `PartialOrd`; and the sealed traits `BinaryFloat`,
+    `FloatNan` and `FloatInfinity`, implemented for every `Float` and for `f32` and `f64`, for
+    generic code.
 - The arithmetic methods of `Decimal`, `Uint` and `Int`, inherent and in the traits, take the
   receiver and the operands by reference, as in `a.checked_add(&b)`, so that a call does not copy a
   wide value, while the operators keep the signatures of their standard traits. The casts, between
