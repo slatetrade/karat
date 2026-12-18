@@ -1818,7 +1818,7 @@ fn work_stack_matches_cfg() {
 mod working_space {
   use karat::{
     OverflowingOps, UnsignedMath,
-    typenum::{U2048, U4096},
+    typenum::{U2048, U4096, U8192},
   };
 
   use super::*;
@@ -1829,6 +1829,8 @@ mod working_space {
   type Boxed4096NonZero = NonZeroUint<U4096, Box<[u64; 64]>>;
   type Inline2048 = Uint<U2048, [u64; 32]>;
   type Inline4096 = Uint<U4096, [u64; 64]>;
+  type Inline8192 = Uint<U8192, [u64; 128]>;
+  type Inline8192Int = Int<U8192, [u64; 128]>;
 
   const INLINE_WORK: usize = if cfg!(feature = "small-stack") {
     WORK
@@ -1924,8 +1926,9 @@ mod working_space {
   }
 
   /// Mixed-width and equal-width `widening_mul` on `Box` operands delegates working space to the
-  /// heap regardless of whether the boxed storage is the left or right operand, while returning an
-  /// inline result.
+  /// heap regardless of whether the boxed storage is the left or right operand, and whether it is
+  /// the wider or the narrower one, while returning an inline result. The boxed operands have 32
+  /// significant limbs, the Karatsuba threshold, so every product here needs scratch.
   #[test]
   fn mixed_width_widening_mul_working_space() {
     let a4096 = boxed4096(32, 3);
@@ -1936,9 +1939,19 @@ mod working_space {
     allocates!(WORK, WORK; a4096.widening_mul(&inline2048));
     allocates!(WORK, WORK; inline2048.widening_mul(&a4096));
 
+    // The boxed operand is the narrower: the product is computed in the inline storage of 128
+    // limbs, and the box still places its working space on the heap.
+    let inline8192 = black_box(Inline8192::from_limbs([3u64; 128]));
+    allocates!(WORK, WORK; a4096.widening_mul(&inline8192));
+    allocates!(WORK, WORK; inline8192.widening_mul(&a4096));
+
     let sa4096 = black_box(-Boxed4096Int::from_limbs(limbs_at(32, 3)));
     let sb4096 = black_box(Boxed4096Int::from_limbs(limbs_at(32, 5)));
     allocates!(WORK, WORK; sa4096.widening_mul(&sb4096));
+
+    let signed8192 = black_box(Inline8192Int::from_limbs([3u64; 128]));
+    allocates!(WORK, WORK; sa4096.widening_mul(&signed8192));
+    allocates!(WORK, WORK; signed8192.widening_mul(&sa4096));
   }
 
   /// Inline integers' operators, trait methods, and inherent non-`const` `widening_mul` use heap

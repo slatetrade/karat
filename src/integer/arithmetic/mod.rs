@@ -1988,6 +1988,9 @@ macro_rules! widening_mul {
         typenum::Sum<B, B2>: BitWidth,
       {
         let bits = <typenum::Sum<B, B2> as typenum::Unsigned>::U32;
+        // A heap storage places the working space on the heap whichever operand it holds, the
+        // wider or the narrower.
+        let heap = R::HEAP || R2::HEAP;
         // The product is computed at the width of the wider operand, in its inline storage, which
         // holds the other operand too, and the halves are joined at that width.
         if B::U32 >= B2::U32 {
@@ -1998,8 +2001,7 @@ macro_rules! widening_mul {
             Token::new(),
           );
           let zero = <R::Inline as $core>::zero(Token::new());
-          let (low, high) =
-            wide.carrying_mul_bits(&narrow, &zero, B::U32, Token::with_heap(R::HEAP));
+          let (low, high) = wide.carrying_mul_bits(&narrow, &zero, B::U32, Token::with_heap(heap));
           $type::wrap(<<typenum::Sum<B, B2> as BitWidth>::$default as $core>::from_words(
             |index| {
               joined_word(
@@ -2023,7 +2025,7 @@ macro_rules! widening_mul {
           );
           let zero = <R2::Inline as $core>::zero(Token::new());
           let (low, high) =
-            wide.carrying_mul_bits(&narrow, &zero, B2::U32, Token::with_heap(R2::HEAP));
+            wide.carrying_mul_bits(&narrow, &zero, B2::U32, Token::with_heap(heap));
           $type::wrap(<<typenum::Sum<B, B2> as BitWidth>::$default as $core>::from_words(
             |index| {
               joined_word(
