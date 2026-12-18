@@ -79,7 +79,7 @@ macro_rules! atomic_integers {
 
       /// Returns `true` if operations on this atomic type are always lock-free on this target.
       ///
-      /// Always `true` for core's atomic cells.
+      /// Always `true` for core's cells, and `portable-atomic`'s answer for 128 bits.
       #[must_use]
       #[inline]
       pub const fn is_always_lock_free() -> bool {
@@ -243,4 +243,7 @@ atomic_integers! {
     always_lock_free: true;
   [target_has_atomic = "64"] u64 => core::sync::atomic::AtomicU64, i64 => core::sync::atomic::AtomicI64,
     always_lock_free: true;
+  [all(feature = "portable-atomic", target_has_atomic = "ptr")]
+    u128 => portable_atomic::AtomicU128, i128 => portable_atomic::AtomicI128,
+    always_lock_free: portable_atomic::AtomicU128::is_always_lock_free();
 }

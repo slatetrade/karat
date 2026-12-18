@@ -403,8 +403,12 @@
 //! 64). The cell stores the integer's own representation, so `as_ptr` points to the integer.
 //! Bitwise operations, `fetch_max`, `fetch_min`, and full-width `fetch_add`/`fetch_sub` use native
 //! instructions; partial-width wrapping arithmetic, partial-width unsigned `fetch_nand`, and
-//! `fetch_checked_*`/`fetch_saturating_*` use compare-and-swap loops. With the `serde` feature,
-//! `Atomic<T>` serializes and deserializes as `T`.
+//! `fetch_checked_*`/`fetch_saturating_*` use compare-and-swap loops. With the `portable-atomic`
+//! feature on a target with atomic pointers, 65 to 128 bits (`AtomicU65` to `AtomicU127`,
+//! `AtomicI65` to `AtomicI127`, and `u128`/`i128` storages) are backed by `portable-atomic`'s
+//! `AtomicU128` and `AtomicI128`, falling back to global locks where the target lacks 128-bit
+//! compare-and-swap (reported by `is_lock_free`). With the `serde` feature, `Atomic<T>` serializes
+//! and deserializes as `T`.
 //!
 //! ```
 //! use core::sync::atomic::Ordering;

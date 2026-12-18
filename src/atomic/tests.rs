@@ -5,3 +5,5 @@ mod integers;
 #[cfg(feature = "serde")]
 mod serde;
 mod threads;
+#[cfg(all(feature = "portable-atomic", target_has_atomic = "ptr"))]
+mod wide;
