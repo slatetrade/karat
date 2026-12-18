@@ -4731,8 +4731,20 @@ macro_rules! limb_layer {
       remainder >> shift
     }
 
+    /// The thresholds at which a kernel of the gcd family whose scratch at `t` is `need` limbs runs
+    /// in `room` limbs: `t` where they hold that scratch, and otherwise `PLAIN`, whose forms take
+    /// none. The family's needs are closed forms in its operands' lengths, while a kernel's scratch
+    /// depends on lengths that only the steps reach and is not monotone in them: the needs hold
+    /// every kernel at `THRESHOLDS`, and at lower thresholds a kernel that would pass them takes
+    /// its schoolbook form.
+    const fn fitting(need: usize, room: usize, t: Thresholds) -> Thresholds {
+      if need <= room { t } else { PLAIN }
+    }
+
     /// Replaces `(a[..an], b[..bn])` (`A >= B > 0`) with `(B, A % B)` in place, returning the new
-    /// `(an, bn)`. Requires `a.len() >= an + 1` and `b.len() >= bn`.
+    /// `(an, bn)`. Requires `a.len() >= an + 1`, `b.len() >= bn`, and `scratch` to hold the
+    /// divisor's normalized copy, `bn` limbs where `bn >= 2`. The division by halves runs where the
+    /// rest of `scratch` holds its quotient and its scratch, and schoolbook division otherwise.
     const fn rem_step_in_place(
       a: &mut [Limb],
       an: usize,
@@ -4783,9 +4795,12 @@ macro_rules! limb_layer {
       };
       a[an] = top;
       let nn = if top != 0 { an + 1 } else { an };
+      let qn = nn - bn;
       let v = reciprocal_pair(dp[bn - 1], dp[bn - 2]);
-      if bn >= t.division_halves && an >= bn + t.division_halves {
-        let qn = nn - bn;
+      if bn >= t.division_halves
+        && an >= bn + t.division_halves
+        && qn.saturating_add(divide_by_halves_need(nn, bn, t)) <= rest.len()
+      {
         let (qp, div_scratch) = rest.split_at_mut(qn);
         let _ = divide_by_halves(qp, a.split_at_mut(nn).0, dp, v, div_scratch, t);
       } else {
@@ -4804,9 +4819,13 @@ macro_rules! limb_layer {
       (bn, slice_significant(b.split_at(bn).0))
     }
 
-    /// The limbs of working space that `gcd_region` and `gcd_in` reserve for nonzero operands of
-    /// `la` and `lb` significant limbs: `a` (`n + 1`), `b` (`n`), and the division-step buffer
-    /// (`n` below the storages where the division by halves runs, and `3 * n - 1` from there).
+    /// The limbs of working space that `gcd_region` and `gcd_in` take for nonzero operands of `la`
+    /// and `lb` significant limbs, `n` the larger: `a` (`n + 1`) and `b` (`n`), and in a division
+    /// step the divisor's normalized copy, at most `n` limbs. Where a step may divide by halves,
+    /// from twice the threshold of the division by halves, `2 * n - 1` limbs more hold the
+    /// quotient and the scratch of the halves, which every step takes at `THRESHOLDS`; a step at
+    /// lower thresholds whose quotient and scratch pass them divides by schoolbook. It saturates,
+    /// and at `PLAIN`, where no step divides by halves, it is `3 * n + 1`.
     const fn gcd_need(la: usize, lb: usize, t: Thresholds) -> usize {
       let n = larger(la, lb);
       if n == 0 {
@@ -4827,7 +4846,7 @@ macro_rules! limb_layer {
     const fn gcd_bound(n: usize, t: Thresholds) -> usize {
       if (Limb::BITS as usize).saturating_mul(n) <= 128 {
         0
-      } else if n < 2 * t.division_halves {
+      } else if n < t.division_halves.saturating_mul(2) {
         n.saturating_mul(3).saturating_add(1)
       } else {
         n.saturating_mul(5)
@@ -5203,8 +5222,15 @@ macro_rules! limb_layer {
       }
     }
 
-    /// The limbs of working space that `checked_lcm_bits_in` reserves for operands of `la` and `lb`
-    /// significant limbs in a storage of `n_storage` limbs.
+    /// The limbs of working space that `checked_lcm_bits_in` takes for nonzero operands of `la`
+    /// and `lb` significant limbs in a storage of `n_storage` limbs, `n` the larger: those of
+    /// `gcd_region`; then the exact quotient of `lhs` by the greatest common divisor, at most `la`
+    /// limbs, the divisor's copy where a shift by bits makes one, and the scratch of Hensel's
+    /// division; then the product of that quotient by `rhs`, which takes `n_storage + 1` limbs
+    /// where it may pass the storage, and its scratch: below the Karatsuba threshold,
+    /// `2 * n_storage + 1` for operands whose product may pass the storage and `la` for the others,
+    /// and from it `4 * n_storage` and `la + 3 * n`. A division or a product at lower thresholds
+    /// whose scratch passes what is left takes its form at `PLAIN`. It saturates.
     const fn checked_lcm_need(la: usize, lb: usize, n_storage: usize, t: Thresholds) -> usize {
       if la == 0 || lb == 0 {
         return 0;
@@ -5234,7 +5260,7 @@ macro_rules! limb_layer {
         0
       } else if n < t.karatsuba {
         n.saturating_mul(3).saturating_add(1)
-      } else if n < 2 * t.division_halves {
+      } else if n < t.division_halves.saturating_mul(2) {
         n.saturating_mul(4)
       } else {
         n.saturating_mul(5)
@@ -5289,7 +5315,9 @@ macro_rules! limb_layer {
       let (at, sbits) = ((shift / Limb::BITS) as usize, shift % Limb::BITS);
       let (q_buf, rest) = work.split_at_mut(qn_div);
       shift_right_into(q_buf, lhs, at, sbits);
+      let hensel_need = exact_divide_need(qn_div, dl, t);
       if dl == 1 {
+        // A divisor of one limb divides by schoolbook at every threshold.
         let mut d1: [Limb; 1] = [0];
         shift_right_into(&mut d1, &out, at, sbits);
         let inv = inverse_of_odd_limb(d1[0]);
@@ -5297,12 +5325,14 @@ macro_rules! limb_layer {
       } else if sbits == 0 {
         let dp = part(&out, at, dl);
         let inv = inverse_of_odd_limb(dp[0]);
-        exact_divide_halves(q_buf, dp, inv, rest, t);
+        let hensel_t = fitting(hensel_need, rest.len(), t);
+        exact_divide_halves(q_buf, dp, inv, rest, hensel_t);
       } else {
         let (dp, div_scratch) = rest.split_at_mut(dl);
         shift_right_into(dp, &out, at, sbits);
         let inv = inverse_of_odd_limb(dp[0]);
-        exact_divide_halves(q_buf, dp, inv, div_scratch, t);
+        let hensel_t = fitting(hensel_need, div_scratch.len(), t);
+        exact_divide_halves(q_buf, dp, inv, div_scratch, hensel_t);
       }
       let lq = slice_significant(q_buf);
       if lq + lb >= N + 2 {
@@ -5310,12 +5340,21 @@ macro_rules! limb_layer {
       }
       out = [0; N];
       let (qp, rest) = work.split_at_mut(lq);
+      let product_need = multiply_need(lq, lb, t);
       if lq + lb <= N {
-        multiply(out.split_at_mut(lq + lb).0, qp, rhs.split_at(lb).0, rest, t);
+        let product_t = fitting(product_need, rest.len(), t);
+        multiply(
+          out.split_at_mut(lq + lb).0,
+          qp,
+          rhs.split_at(lb).0,
+          rest,
+          product_t,
+        );
         if fits_bits(&out, bits) { Some(out) } else { None }
       } else {
         let (wide, mul_scratch) = rest.split_at_mut(N + 1);
-        multiply(wide, qp, rhs.split_at(lb).0, mul_scratch, t);
+        let product_t = fitting(product_need, mul_scratch.len(), t);
+        multiply(wide, qp, rhs.split_at(lb).0, mul_scratch, product_t);
         if wide[N] != 0 {
           return None;
         }
@@ -5527,6 +5566,9 @@ macro_rules! limb_layer {
 
     /// Divides `a[..an]` by `b[..bn]` (`A >= B > 0`), writing the quotient into `qp` (of length
     /// `an - bn + 1`) and replacing `(a, b)` with `(B, A % B)`. Returns `(new_an, new_bn, qn)`.
+    /// Requires `a.len() >= an + 1` and `scratch` to hold the divisor's normalized copy, `bn` limbs
+    /// where `bn >= 2`. The division by halves runs where the rest of `scratch` holds its scratch,
+    /// and schoolbook division otherwise.
     const fn div_rem_step_into_qp(
       qp: &mut [Limb],
       a: &mut [Limb],
@@ -5590,7 +5632,10 @@ macro_rules! limb_layer {
       let nn = if top != 0 { an + 1 } else { an };
       let q_low = nn - bn;
       let v = reciprocal_pair(dp[bn - 1], dp[bn - 2]);
-      let high = if bn >= t.division_halves && an >= bn + t.division_halves {
+      let high = if bn >= t.division_halves
+        && an >= bn + t.division_halves
+        && divide_by_halves_need(nn, bn, t) <= halves_scratch.len()
+      {
         divide_by_halves(
           qp.split_at_mut(q_low).0,
           a.split_at_mut(nn).0,
@@ -5726,11 +5771,16 @@ macro_rules! limb_layer {
       (gcd, x, y)
     }
 
-    /// The limbs of working space that `extended_gcd_in` reserves for operands of `la` and `lb`
-    /// significant limbs: the cosequence pair lives in two of the three return arrays, while
-    /// `work` holds `a` (`n + 1`), `b` (`n`), and the step scratch in Phase 1, or, in
-    /// `bezout_coefficients`, the shifted operand and the scratch of its product, at most
-    /// `2 * n + low_product_need(n, t)` for Mulders' low product of `n` limbs.
+    /// The limbs of working space that `extended_gcd_in` takes for nonzero operands of `la` and
+    /// `lb` significant limbs, `n` the larger; the cosequence pair lives in two of the three return
+    /// arrays. Lehmer's steps take `a` (`n + 1`) and `b` (`n`), and a division step the quotient,
+    /// at most `n` limbs, then the divisor's copy and the scratch of the halves, or the cosequence
+    /// product, at most `n + 1` limbs, and its scratch: `4 * n + 2` below the thresholds of the
+    /// products and of the halves, and `6 * n` from them. `bezout_coefficients` takes the shifted
+    /// operand, at most `n` limbs, and the scratch of its product, `n + low_product_need(n, t)` for
+    /// Mulders' low product of `n` limbs, then the shifted divisor and the scratch of Hensel's
+    /// division. A division or a product at lower thresholds whose scratch passes what is left
+    /// takes its form at `PLAIN`. It saturates.
     const fn extended_gcd_need(la: usize, lb: usize, t: Thresholds) -> usize {
       if la == 0 || lb == 0 {
         return 0;
@@ -5753,7 +5803,12 @@ macro_rules! limb_layer {
     const fn extended_gcd_bound(n: usize, t: Thresholds) -> usize {
       if (Limb::BITS as usize).saturating_mul(n) <= 128 {
         0
-      } else if n < smaller(t.karatsuba, smaller(t.low_product, 2 * t.division_halves)) {
+      } else if n
+        < smaller(
+          t.karatsuba,
+          smaller(t.low_product, t.division_halves.saturating_mul(2)),
+        )
+      {
         n.saturating_mul(4).saturating_add(2)
       } else {
         n.saturating_mul(6)
@@ -5795,8 +5850,7 @@ macro_rules! limb_layer {
     /// significant limbs of the magnitude below `k`: a row of limb products for each of a few, and
     /// the rectangular or Mulders' low product of `add_low_tail` for more. A short operand or a
     /// short coefficient so costs a pass over `k` limbs, not a product and a division of `n` limbs.
-    /// The product and the division take their forms at `t` where their scratch fits the rest of
-    /// `work`, and at `PLAIN`, which takes none, otherwise.
+    /// The product and the division take their thresholds by `fitting` in the rest of `work`.
     const fn bezout_coefficients<const N: usize>(
       x: &mut [Limb; N],
       gcd: &[Limb; N],
@@ -5827,11 +5881,7 @@ macro_rules! limb_layer {
           if !negative {
             negate_in_place(low);
           }
-          let product_t = if add_low_tail_need(k, sn, t) <= scratch.len() {
-            t
-          } else {
-            PLAIN
-          };
+          let product_t = fitting(add_low_tail_need(k, sn, t), scratch.len(), t);
           add_low_tail(
             low,
             x.split_at(k).0,
@@ -5855,11 +5905,7 @@ macro_rules! limb_layer {
           "the shifted divisor is not odd"
         );
         let inverse = inverse_of_odd_limb(shifted[0]);
-        let division_t = if exact_divide_need(k, dk, t) <= scratch.len() {
-          t
-        } else {
-          PLAIN
-        };
+        let division_t = fitting(exact_divide_need(k, dk, t), scratch.len(), t);
         exact_divide_halves(
           y.split_at_mut(k).0,
           shifted.split_at(dk).0,
@@ -6025,7 +6071,14 @@ macro_rules! limb_layer {
             } else {
               debug_assert!(qn + sn <= n + 1, "cosequence product exceeds n + 1 limbs");
               let (prod, mul_scratch) = div_rest.split_at_mut(qn + sn);
-              multiply(prod, qp.split_at(qn).0, y.split_at(sn).0, mul_scratch, t);
+              let product_t = fitting(multiply_need(qn, sn, t), mul_scratch.len(), t);
+              multiply(
+                prod,
+                qp.split_at(qn).0,
+                y.split_at(sn).0,
+                mul_scratch,
+                product_t,
+              );
               if qn + sn == n + 1 {
                 debug_assert!(prod[n] == 0, "cosequence product overflowed n limbs");
               }
