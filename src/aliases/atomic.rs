@@ -54,4 +54,32 @@ atomic_aliases! {
     AtomicI53 = i53, AtomicI54 = i54, AtomicI55 = i55, AtomicI56 = i56, AtomicI57 = i57,
     AtomicI58 = i58, AtomicI59 = i59, AtomicI60 = i60, AtomicI61 = i61, AtomicI62 = i62,
     AtomicI63 = i63;
+  [all(feature = "portable-atomic", target_has_atomic = "ptr")] "`portable-atomic`'s `AtomicU128`":
+    AtomicU65 = u65, AtomicU66 = u66, AtomicU67 = u67, AtomicU68 = u68, AtomicU69 = u69,
+    AtomicU70 = u70, AtomicU71 = u71, AtomicU72 = u72, AtomicU73 = u73, AtomicU74 = u74,
+    AtomicU75 = u75, AtomicU76 = u76, AtomicU77 = u77, AtomicU78 = u78, AtomicU79 = u79,
+    AtomicU80 = u80, AtomicU81 = u81, AtomicU82 = u82, AtomicU83 = u83, AtomicU84 = u84,
+    AtomicU85 = u85, AtomicU86 = u86, AtomicU87 = u87, AtomicU88 = u88, AtomicU89 = u89,
+    AtomicU90 = u90, AtomicU91 = u91, AtomicU92 = u92, AtomicU93 = u93, AtomicU94 = u94,
+    AtomicU95 = u95, AtomicU96 = u96, AtomicU97 = u97, AtomicU98 = u98, AtomicU99 = u99,
+    AtomicU100 = u100, AtomicU101 = u101, AtomicU102 = u102, AtomicU103 = u103, AtomicU104 = u104,
+    AtomicU105 = u105, AtomicU106 = u106, AtomicU107 = u107, AtomicU108 = u108, AtomicU109 = u109,
+    AtomicU110 = u110, AtomicU111 = u111, AtomicU112 = u112, AtomicU113 = u113, AtomicU114 = u114,
+    AtomicU115 = u115, AtomicU116 = u116, AtomicU117 = u117, AtomicU118 = u118, AtomicU119 = u119,
+    AtomicU120 = u120, AtomicU121 = u121, AtomicU122 = u122, AtomicU123 = u123, AtomicU124 = u124,
+    AtomicU125 = u125, AtomicU126 = u126, AtomicU127 = u127;
+  [all(feature = "portable-atomic", target_has_atomic = "ptr")] "`portable-atomic`'s `AtomicI128`":
+    AtomicI65 = i65, AtomicI66 = i66, AtomicI67 = i67, AtomicI68 = i68, AtomicI69 = i69,
+    AtomicI70 = i70, AtomicI71 = i71, AtomicI72 = i72, AtomicI73 = i73, AtomicI74 = i74,
+    AtomicI75 = i75, AtomicI76 = i76, AtomicI77 = i77, AtomicI78 = i78, AtomicI79 = i79,
+    AtomicI80 = i80, AtomicI81 = i81, AtomicI82 = i82, AtomicI83 = i83, AtomicI84 = i84,
+    AtomicI85 = i85, AtomicI86 = i86, AtomicI87 = i87, AtomicI88 = i88, AtomicI89 = i89,
+    AtomicI90 = i90, AtomicI91 = i91, AtomicI92 = i92, AtomicI93 = i93, AtomicI94 = i94,
+    AtomicI95 = i95, AtomicI96 = i96, AtomicI97 = i97, AtomicI98 = i98, AtomicI99 = i99,
+    AtomicI100 = i100, AtomicI101 = i101, AtomicI102 = i102, AtomicI103 = i103, AtomicI104 = i104,
+    AtomicI105 = i105, AtomicI106 = i106, AtomicI107 = i107, AtomicI108 = i108, AtomicI109 = i109,
+    AtomicI110 = i110, AtomicI111 = i111, AtomicI112 = i112, AtomicI113 = i113, AtomicI114 = i114,
+    AtomicI115 = i115, AtomicI116 = i116, AtomicI117 = i117, AtomicI118 = i118, AtomicI119 = i119,
+    AtomicI120 = i120, AtomicI121 = i121, AtomicI122 = i122, AtomicI123 = i123, AtomicI124 = i124,
+    AtomicI125 = i125, AtomicI126 = i126, AtomicI127 = i127;
 }

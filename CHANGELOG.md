@@ -691,3 +691,9 @@ FEATURES
     value.
   - The aliases `AtomicUint<Bits, Repr>` and `AtomicInt<Bits, Repr>`, and `AtomicU1` to `AtomicU63`
     and `AtomicI1` to `AtomicI63` but for the native widths, whose names core has.
+- The `portable-atomic` feature: `Atomic` of 65 to 128 bits, `Uint<B, u128>` and `Int<B, i128>` in
+  `portable-atomic`'s `AtomicU128` and `AtomicI128`, on a target with atomic pointers, with the
+  aliases `AtomicU65` to `AtomicU127` and `AtomicI65` to `AtomicI127`. It turns on `portable-atomic`
+  with its `fallback` feature and nothing else, and `std` gives that crate its own `std` feature.
+  Where a target has no 128-bit compare-and-swap, `portable-atomic` takes a global lock, which
+  `is_lock_free` reports.

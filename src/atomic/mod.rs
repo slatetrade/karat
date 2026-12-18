@@ -83,7 +83,8 @@ mod sealed {
 ///
 /// Implemented for [`Uint<B, R>`](Uint) and [`Int<B, R>`](Int) with `B >= 1` and a native storage
 /// `R` of 8 to 64 bits (`u8` to `u64` and `i8` to `i64`) whenever the target supports
-/// compare-and-swap at that width (`target_has_atomic`).
+/// compare-and-swap at that width (`target_has_atomic`), and for `u128` and `i128` with the
+/// `portable-atomic` feature on targets with atomic pointers (`target_has_atomic = "ptr"`).
 ///
 /// Generic code working with `Atomic<T>` bounds `T: AtomicValue`.
 ///
@@ -91,7 +92,7 @@ mod sealed {
 #[diagnostic::on_unimplemented(
   message = "`{Self}` has no atomic in karat",
   label = "not a type that `Atomic` holds on this target",
-  note = "`Atomic` holds `Uint` and `Int` of at least one bit over a native storage, `u8` to `u64` and `i8` to `i64`, on a target with compare-and-swap at that width"
+  note = "`Atomic` holds `Uint` and `Int` of at least one bit over a native storage, `u8` to `u64` and `i8` to `i64` on a target with compare-and-swap at that width, and `u128` and `i128` with the `portable-atomic` feature on a target with atomic pointers"
 )]
 pub trait AtomicValue: sealed::AtomicCell {}
 
@@ -111,6 +112,7 @@ pub trait AtomicValue: sealed::AtomicCell {}
 /// | `Uint<B, u16>`, `Int<B, i16>` | `AtomicU16`, `AtomicI16` | `target_has_atomic = "16"` |
 /// | `Uint<B, u32>`, `Int<B, i32>` | `AtomicU32`, `AtomicI32` | `target_has_atomic = "32"` |
 /// | `Uint<B, u64>`, `Int<B, i64>` | `AtomicU64`, `AtomicI64` | `target_has_atomic = "64"` |
+/// | `Uint<B, u128>`, `Int<B, i128>` | `portable_atomic::AtomicU128`, `portable_atomic::AtomicI128` | `all(feature = "portable-atomic", target_has_atomic = "ptr")` |
 ///
 /// Core gates its atomic types on `target_has_atomic_load_store` and their read-modify-writes on
 /// `target_has_atomic`, but `target_has_atomic_load_store` is unstable outside core. Every row of
@@ -118,6 +120,23 @@ pub trait AtomicValue: sealed::AtomicCell {}
 /// compare-and-swap, karat provides no atomics; on `thumbv7em-none-eabihf`, there are no 64-bit
 /// atomics. Zero-bit integers, non-zero integers, array and heap storages, and native integers are
 /// not admitted.
+///
+/// ## 128 bits
+///
+/// The `portable-atomic` feature turns on `portable-atomic` with its `fallback` feature and
+/// nothing else (`std` forwards weakly to `portable-atomic`'s `std` feature). On x86-64 its
+/// run-time detection uses `cmpxchg16b` where the CPU supports it; AArch64 and other 64-bit
+/// targets with a native double-word instruction use it; any other target uses
+/// `portable-atomic`'s global locks, which `is_lock_free` reports as `false`. A lock-based atomic
+/// is not lock-free, so using one from a signal handler or an interrupt handler can deadlock
+/// against the code it interrupted.
+///
+/// karat never enables `portable-atomic`'s `critical-section` feature or its `unsafe-assume-*`
+/// options, which belong to the final binary. With neither enabled, the feature adds nothing on a
+/// target without atomic pointers, such as `thumbv6m-none-eabi`. Wherever core provides a cell,
+/// karat keeps core's cell regardless of features, so with `portable-atomic` enabled
+/// `thumbv7em-none-eabihf` gains `Atomic<Uint<U100>>` while still having no atomic of 33 to 64
+/// bits.
 ///
 /// # Representation
 ///
@@ -357,7 +376,7 @@ impl<T: AtomicValue> Atomic<T> {
 
   /// Returns `true` if operations on this atomic type are lock-free on the current target.
   ///
-  /// Always `true` for core's atomic cells.
+  /// Always `true` for core's cells, and `portable-atomic`'s answer for 128 bits.
   #[must_use]
   #[inline]
   pub fn is_lock_free() -> bool {

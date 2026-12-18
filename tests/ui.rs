@@ -12,7 +12,7 @@
 //! with `std` or `alloc` and without `triomphe`. A build with `triomphe` takes neither.
 //! `tests/ui/heap` also holds the cases that implement a trait whose items the `std` or the `alloc`
 //! feature adds, which need those items to print one error. The cases in `tests/ui/atomic` list
-//! the types that `Atomic` holds and run in every build.
+//! the types that `Atomic` holds and run in builds without the `portable-atomic` feature.
 
 use std::process::Command;
 
@@ -22,7 +22,9 @@ fn ui() {
   if stable_compiler() {
     let cases = trybuild::TestCases::new();
     cases.compile_fail("tests/ui/*.rs");
-    // The cases of `Atomic` list the types that it holds.
+    // The cases of `Atomic` list the types that it holds, which the `portable-atomic` feature
+    // extends with 128 bits.
+    #[cfg(not(feature = "portable-atomic"))]
     cases.compile_fail("tests/ui/atomic/*.rs");
     // trybuild builds the cases with the features of this test build, which it reads from the
     // fingerprint of the build, and a case can read them with `cfg(feature = "..")`, as the impl of

@@ -73,4 +73,7 @@ raw_cells! {
     lock_free: true;
   [target_has_atomic = "64"] core::sync::atomic::AtomicU64: u64, core::sync::atomic::AtomicI64: i64,
     lock_free: true;
+  [all(feature = "portable-atomic", target_has_atomic = "ptr")]
+    portable_atomic::AtomicU128: u128, portable_atomic::AtomicI128: i128,
+    lock_free: portable_atomic::AtomicU128::is_lock_free();
 }
