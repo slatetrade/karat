@@ -1855,8 +1855,9 @@ mod working_space {
     black_box(Boxed4096::from_limbs(limbs_at(len, low)))
   }
 
-  /// Products and powers on `Box`: short operands allocate no working space, while wide Karatsuba
-  /// products, powers, `Product` folds, and storage-direct trait methods allocate one block under
+  /// Products and powers on `Box`: short operands, and a square that the result holds, allocate no
+  /// working space, while wide Karatsuba products, a power whose last product passes the storage,
+  /// `Product` folds, and storage-direct trait methods allocate one block under
   /// `karat_work_stack = "0"`.
   #[test]
   fn boxed_multiplication_working_space() {
@@ -1879,8 +1880,8 @@ mod working_space {
     allocates!(WORK, 1 + WORK; items.into_iter().product::<Boxed4096>());
 
     allocates!(1 + WORK, WORK; OverflowingOps::overflowing_mul(&a32, &b32));
-    allocates!(1 + WORK, WORK; a32.pow(2));
-    allocates!(1 + WORK, WORK; OverflowingOps::overflowing_pow(&a32, 2));
+    allocates!(1, 0; a32.pow(2));
+    allocates!(1 + WORK, WORK; OverflowingOps::overflowing_pow(&a32, 3));
     let one4096 = black_box(Boxed4096::from(1u64));
     allocates!(1, 0; one4096.pow(5));
 

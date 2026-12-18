@@ -402,16 +402,17 @@ FEATURES
     of the remainder. An array of limbs divides by the reciprocal of the divisor's top limbs, after
     Möller and Granlund's division by invariant integers, so that `[u64; N]` takes no division of
     two limbs by one. The reciprocals of the powers of ten that a limb holds are constants, which
-    the decimal digits of an array divide by. A dividend of as many limbs as its divisor divides by
-    one division of its top limbs, and from a divisor and a quotient of 64 limbs each (32 for limbs
-    of 128 bits) an array divides by halves, after Burnikel and Ziegler.
+    the decimal digits of an array divide by. A dividend of as many limbs as its divisor, and fewer
+    than half a limb's bits more, divides by one division of its top limbs, and from a divisor and a
+    quotient of 64 limbs each (32 for limbs of 128 bits) an array divides by halves, after Burnikel
+    and Ziegler.
   - `unchecked_add`, `unchecked_sub`, `unchecked_mul`, `unchecked_div_exact`, `unchecked_shl` and
     `unchecked_shr`, and `unchecked_neg` for `Int`, as `const unsafe fn`s of every storage: the
     caller guarantees that the `checked_*` method of the same operation would return `Some`, and the
     behavior is undefined otherwise. In the array storages `unchecked_div_exact` computes the exact
     quotient by Hensel's division, from the low limbs, with no remainder, by halves from a quotient
-    of 180 limbs (90 for limbs of 128 bits), or at one limb by the limb's own division, and in the
-    native ones the checked quotient, as the native method is unstable.
+    and a divisor of 180 limbs each (90 for limbs of 128 bits), or at one limb by the limb's own
+    division, and in the native ones the checked quotient, as the native method is unstable.
   - The operators `+`, `-` and `*` in every form of values and references, `+=`, `-=` and `*=` for
     a value and a reference, `-` for `Int`, `Sum`, and `Product` where `ONE` exists, for every
     storage. On overflow they repeat a native overflow, so that `overflow-checks` decides whether
