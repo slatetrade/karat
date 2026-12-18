@@ -80,7 +80,7 @@ mod sealed {
     /// The largest finite value.
     const MAX: R;
     /// The smallest finite value, `-MAX`.
-    const MIN: R;
+    const MIN_VALUE: R;
     /// The smallest positive normal value.
     const MIN_POSITIVE: R;
     /// The smallest positive value, a subnormal.

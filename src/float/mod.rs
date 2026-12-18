@@ -283,7 +283,7 @@ where
   /// The largest finite value.
   pub const MAX: Self = Self::wrap(<R::Values<(E, M, C)> as FloatValues<R>>::MAX);
   /// The smallest finite value (`-MAX`).
-  pub const MIN: Self = Self::wrap(<R::Values<(E, M, C)> as FloatValues<R>>::MIN);
+  pub const MIN: Self = Self::wrap(<R::Values<(E, M, C)> as FloatValues<R>>::MIN_VALUE);
   /// The smallest positive normal value.
   pub const MIN_POSITIVE: Self = Self::wrap(<R::Values<(E, M, C)> as FloatValues<R>>::MIN_POSITIVE);
   /// The smallest positive value, a subnormal.

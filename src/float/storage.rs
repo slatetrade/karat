@@ -320,7 +320,7 @@ macro_rules! float_storage {
       const ONE: $repr = word::one::<F>() as $repr;
       const NEG_ONE: $repr = word::neg_one::<F>() as $repr;
       const MAX: $repr = word::max::<F>() as $repr;
-      const MIN: $repr = word::min::<F>() as $repr;
+      const MIN_VALUE: $repr = word::min::<F>() as $repr;
       const MIN_POSITIVE: $repr = word::min_positive::<F>() as $repr;
       const MIN_POSITIVE_SUBNORMAL: $repr = word::min_positive_subnormal::<F>() as $repr;
       const MAX_SUBNORMAL: $repr = word::max_subnormal::<F>() as $repr;
@@ -370,7 +370,7 @@ macro_rules! float_storage {
         int::unsigned::$layer::read_bytes(&word::neg_one::<F>().to_le_bytes(), false, 0);
       const MAX: [$limb; N] =
         int::unsigned::$layer::read_bytes(&word::max::<F>().to_le_bytes(), false, 0);
-      const MIN: [$limb; N] =
+      const MIN_VALUE: [$limb; N] =
         int::unsigned::$layer::read_bytes(&word::min::<F>().to_le_bytes(), false, 0);
       const MIN_POSITIVE: [$limb; N] =
         int::unsigned::$layer::read_bytes(&word::min_positive::<F>().to_le_bytes(), false, 0);
