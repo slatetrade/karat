@@ -4627,6 +4627,17 @@ macro_rules! limb_layer {
       n
     }
 
+    /// The number of bits of the value in `limbs`, zero for zero. Counted in `u32`, as a 16-bit
+    /// `usize` does not hold the bits of the widest storages.
+    const fn slice_bits(limbs: &[Limb]) -> u32 {
+      let n = slice_significant(limbs);
+      if n == 0 {
+        0
+      } else {
+        (n as u32 - 1) * Limb::BITS + (Limb::BITS - limbs[n - 1].leading_zeros())
+      }
+    }
+
     /// Compares two trimmed slices (`ap` and `bp` with nonzero top limbs when non-empty).
     const fn cmp_slices(ap: &[Limb], bp: &[Limb]) -> Ordering {
       if ap.len() < bp.len() {
@@ -5929,14 +5940,24 @@ macro_rules! limb_layer {
     ///
     /// `y = (gcd - other * x) / divisor` is an exact division, which Hensel's division computes
     /// from the low limbs up once each term loses the factor `2^c`, for `c` the trailing zeros of
-    /// `gcd`, which both operands have and which leave `divisor >> c` odd. Euclid's coefficients
-    /// bound `|y|` by `max(1, other / (2 * gcd))`, below `2^(B * k - 1)` for the `k` significant
-    /// limbs of `other >> c`, so the product, the difference and the division run modulo
-    /// `2^(B * k)`, and `y` is the integer of `k` limbs in two's complement. The product takes the
-    /// significant limbs of the magnitude below `k`: a row of limb products for each of a few, and
-    /// the rectangular or Mulders' low product of `add_low_tail` for more. A short operand or a
-    /// short coefficient so costs a pass over `k` limbs, not a product and a division of `n` limbs.
-    /// The product and the division take their thresholds by `fitting` in the rest of `work`.
+    /// `gcd`, which both operands have and which leave `divisor >> c` odd. Two bounds give the
+    /// length of `y`, for `bits(v)` the bits of `v`, with `2^(bits(v) - 1) <= v < 2^bits(v)` for
+    /// `v > 0`:
+    /// - Euclid's coefficients bound `|y|` by `max(1, other / (2 * gcd))`, and
+    ///   `other / (2 * gcd) < 2^d` for `d = bits(other) - bits(gcd)`.
+    /// - `|y| * divisor = |gcd - other * x|`, at most `other * (1 + |x|)` as `gcd <= other`, and
+    ///   `1 + |x| <= 2^bits(|x|)`: so `|y| < 2^e`, and `y = 0` where `e <= 0`, for
+    ///   `e = bits(other) + bits(|x|) + 1 - bits(divisor)`.
+    ///
+    /// So `|y| < 2^max(1, f)` for `f` the smaller of `d` and `e`, a negative `e` taken as zero, and
+    /// `y` in two's complement takes `max(1, f) + 1` bits, which `k = f / B + 1` limbs hold. As `d`
+    /// is `bits(other >> c) - bits(gcd >> c)`, `k` is at most the significant limbs of
+    /// `other >> c`. The product, the difference and the division run modulo `2^(B * k)`, and `y`
+    /// is the integer of `k` limbs in two's complement: a short coefficient costs passes over the
+    /// limbs, not a division of the operands' length. The product takes the significant limbs of
+    /// the magnitude below `k`: a row of limb products for each of a few, and the rectangular or
+    /// Mulders' low product of `add_low_tail` for more. The product and the division take their
+    /// thresholds by `fitting` in the rest of `work`.
     const fn bezout_coefficients<const N: usize>(
       x: &mut [Limb; N],
       gcd: &[Limb; N],
@@ -5951,13 +5972,16 @@ macro_rules! limb_layer {
         Some(c) => c,
         None => 0,
       };
+      let other_bits = slice_bits(other);
+      let d = other_bits - slice_bits(gcd);
+      let e = (other_bits + slice_bits(x.split_at(n).0) + 1).saturating_sub(slice_bits(divisor));
+      let f = if d < e { d } else { e };
+      let k = (f / Limb::BITS) as usize + 1;
       let mut y = [0; N];
       // `(gcd - other * x) >> c` modulo `2^(B * k)`, into `y[..k]`.
-      let k = {
-        let (shifted, scratch) = work.split_at_mut(other.len());
+      {
+        let (shifted, scratch) = work.split_at_mut(k);
         shift_right_padded(shifted, other, c);
-        let k = slice_significant(shifted);
-        debug_assert!(k >= 1, "the shifted operand is zero");
         let (low, _) = y.split_at_mut(k);
         shift_right_padded(low, gcd, c);
         let sn = slice_significant(x.split_at(k).0);
@@ -5968,20 +5992,12 @@ macro_rules! limb_layer {
             negate_in_place(low);
           }
           let product_t = fitting(add_low_tail_need(k, sn, t), scratch.len(), t);
-          add_low_tail(
-            low,
-            x.split_at(k).0,
-            sn,
-            shifted.split_at(k).0,
-            scratch,
-            product_t,
-          );
+          add_low_tail(low, x.split_at(k).0, sn, shifted, scratch, product_t);
           if !negative {
             negate_in_place(low);
           }
         }
-        k
-      };
+      }
       {
         let (shifted, scratch) = work.split_at_mut(k);
         shift_right_padded(shifted, divisor, c);
