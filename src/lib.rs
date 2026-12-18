@@ -416,7 +416,8 @@
 //! Without `std` or `alloc` (including with `triomphe` alone), and for inherent `const fn`s, native
 //! integers, and decimals, working space stays on the stack; above the stack budget (`WORK_STACK`,
 //! or the target default under `"0"` and `"max"`), stack-only products and `overflowing_pow` fall
-//! back to plain low-stack basecase algorithms.
+//! back to the local stack buffer where it holds their need, and otherwise to plain low-stack
+//! basecase algorithms.
 //!
 //! [`WORK_STACK`] defaults to `1024` bytes (1 KiB) on `target_os = "none"` and
 //! `target_os = "espidf"`, and `65_536` bytes (64 KiB) elsewhere, and can be overridden at build
@@ -451,7 +452,7 @@
 //! |---|---|---|---|---|
 //! | `*`, `overflowing_mul` | 4 arrays (plain fallback: 0) | 1 | never (up to 65536 bits) | above 2048 bits |
 //! | `carrying_mul`, `carrying_mul_add`, non-`const` `widening_mul` | 3 arrays (plain fallback: 0) | 2 | never (up to 65536 bits) | above 2688 bits |
-//! | `pow`, `overflowing_pow`, `checked_pow` | 7 arrays (plain fallback: 4) | 1 | never (up to 65536 bits) | from 2048 bits |
+//! | `pow`, `overflowing_pow`, `checked_pow` | 6 arrays (plain fallback: 3) | 1 | never (up to 65536 bits) | from 2048 bits |
 //! | `/`, `%`, checked/Euclidean/rounded divisions, `is_multiple_of` | 3 arrays (4 from 128 limbs) | 1–2 | never (up to 65536 bits) | above 2688 bits |
 //! | `gcd`, `lcm`, `checked_lcm` | 4 arrays (5 from 128 limbs; 0 up to 128 bits) | 1 | never (up to 65536 bits) | above 2048 bits |
 //! | `extended_gcd` | 5 arrays (6 from 32 limbs; 0 up to 128 bits) | 3 | never (up to 65536 bits) | above 1600 bits |
