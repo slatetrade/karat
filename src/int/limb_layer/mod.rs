@@ -5266,7 +5266,9 @@ macro_rules! limb_layer {
       if heap && const { spills(gcd_arrays(N), N) } {
         const { assert!(gcd_bound(N, THRESHOLDS) <= gcd_arrays(N).saturating_mul(N)) };
         let need = gcd_need(la, lb, THRESHOLDS);
-        return with_work(need, |work| gcd_in(lhs, rhs, la, lb, work, THRESHOLDS));
+        if fits_allocation(need, isize::MAX as usize) {
+          return with_work(need, |work| gcd_in(lhs, rhs, la, lb, work, THRESHOLDS));
+        }
       }
       #[cfg(not(any(feature = "std", feature = "alloc")))]
       let _ = heap;
@@ -5604,9 +5606,11 @@ macro_rules! limb_layer {
           assert!(checked_lcm_bound(N, THRESHOLDS) <= checked_lcm_arrays(N).saturating_mul(N))
         };
         let need = checked_lcm_need(la, lb, N, THRESHOLDS);
-        return with_work(need, |work| {
-          checked_lcm_bits_in(lhs, rhs, la, lb, bits, work, THRESHOLDS)
-        });
+        if fits_allocation(need, isize::MAX as usize) {
+          return with_work(need, |work| {
+            checked_lcm_bits_in(lhs, rhs, la, lb, bits, work, THRESHOLDS)
+          });
+        }
       }
       #[cfg(not(any(feature = "std", feature = "alloc")))]
       let _ = heap;
@@ -6442,9 +6446,11 @@ macro_rules! limb_layer {
           assert!(extended_gcd_bound(N, THRESHOLDS) <= extended_gcd_arrays(N).saturating_mul(N))
         };
         let need = extended_gcd_need(la, lb, THRESHOLDS);
-        return with_work(need, |work| {
-          extended_gcd_in(lhs, rhs, la, lb, work, THRESHOLDS)
-        });
+        if fits_allocation(need, isize::MAX as usize) {
+          return with_work(need, |work| {
+            extended_gcd_in(lhs, rhs, la, lb, work, THRESHOLDS)
+          });
+        }
       }
       #[cfg(not(any(feature = "std", feature = "alloc")))]
       let _ = heap;

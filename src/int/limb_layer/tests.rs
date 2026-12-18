@@ -731,6 +731,23 @@ macro_rules! limb_layer_tests {
       }
     }
 
+    /// The closed-form bounds of `gcd`, `checked_lcm_bits` and `extended_gcd` at 65536 bits, where
+    /// an array is 8 KiB and the five arrays of the first two and the six of the third pass the
+    /// 16-bit limit, 32,767 bytes, select the fallback there, and fit the host's limit.
+    #[test]
+    fn gcd_family_blocks_fit_an_allocation() {
+      let (narrow, host) = (i16::MAX as usize, isize::MAX as usize);
+      let widest = 65536 / B as usize;
+      for bound in [
+        gcd_bound(widest, THRESHOLDS),
+        checked_lcm_bound(widest, THRESHOLDS),
+        extended_gcd_bound(widest, THRESHOLDS),
+      ] {
+        assert!(!fits_allocation(bound, narrow), "{bound} limbs");
+        assert!(fits_allocation(bound, host), "{bound} limbs");
+      }
+    }
+
     /// The widening product of two operands of the widest storage, 4096 bits, takes the heap on a
     /// 16-bit target too: its need passes the local buffer at its default kibibyte, and its closed
     /// bound and its need fit the largest allocation of a 16-bit target, so the arm's guard holds.
