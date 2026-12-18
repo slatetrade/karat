@@ -404,15 +404,18 @@
 //! `Encoding` is [`Ieee`], [`X87`], [`NanOnly`] or [`FiniteOnly`], and `Repr` is an unsigned
 //! native integer (`u8` to `u128`) or an array of unsigned limbs (`[u8; N]` to `[u128; N]`), by
 //! default the smallest unsigned native integer that holds the format's bits. Every storage
-//! provides the format and value constants and `to_bits` as `const fn`s, and the single bound
-//! `(E, M, C): BinaryFormat` gives generic code every constant in the default storage.
+//! provides the format and value constants, the bits (`to_bits`, `from_bits`, `try_from_bits` and
+//! `wrapping_from_bits`) and the byte arrays in little-, big- and native-endian order as
+//! `const fn`s, and the single bound `(E, M, C): BinaryFormat` gives generic code every constant
+//! in the default storage.
 //!
 //! ```
-//! use karat::{aliases::f16, bf16, f8e4m3};
+//! use karat::{aliases::f16, bf16, f80};
 //!
 //! assert_eq!(f16::MAX.to_bits(), 0x7bff);
-//! assert_eq!(bf16::ONE.to_bits(), 0x3f80);
-//! assert_eq!(f8e4m3::MAX.to_bits(), 0x7e);
+//! assert_eq!(bf16::ONE.to_le_bytes(), [0x80, 0x3f]);
+//! let one_bytes = f80::ONE.to_le_bytes();
+//! assert_eq!(f80::from_le_bytes(one_bytes).to_bits(), f80::ONE.to_bits());
 //! ```
 //!
 //! # `typenum`

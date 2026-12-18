@@ -78,7 +78,7 @@ mod word;
 /// `Float<U15, U64, X87, [u32; 3]>` the 12-byte `long double` layout of i386 System V, and
 /// [`f80`](crate::f80)'s default `u128` the 16-byte layout of x86-64. C leaves the padding bits of
 /// a `long double` undefined, whereas `[u32; 3]` and `u128` require the bits above bit 79 to be
-/// zero.
+/// zero, so such bits enter through `wrapping_from_bits` or the byte forms.
 ///
 /// # Constants
 ///
@@ -107,6 +107,21 @@ mod word;
 /// formats whose encoding implements [`InfinityEncoding`] ([`Ieee`] and [`X87`]) provide
 /// [`INFINITY`](Self::INFINITY) and [`NEG_INFINITY`](Self::NEG_INFINITY).
 ///
+/// # Bits and bytes
+///
+/// Each storage provides `to_bits`, `from_bits`, `try_from_bits` and `wrapping_from_bits` as
+/// `const fn`s. `from_bits` panics in every build if any bit at index [`BITS`](Self::BITS) or
+/// above is set, `try_from_bits` returns [`TryNewError`](crate::TryNewError), and
+/// `wrapping_from_bits` clears every bit above the format (for padded layouts such as C's
+/// `long double`).
+///
+/// The byte forms `to_le_bytes`, `to_be_bytes`, `to_ne_bytes`, `checked_from_le_bytes`,
+/// `checked_from_be_bytes` and `checked_from_ne_bytes` read and write the `ceil(BITS / 8)` low
+/// bytes as an array `[u8; L]` whose length is inferred from the format (`10` bytes for
+/// [`f80`](crate::f80) in every storage, `1` byte for [`f6e2m3`](crate::f6e2m3)). Formats whose
+/// width is a whole number of bytes ([`WholeBytes`](crate::WholeBytes)) also provide
+/// `from_le_bytes`, `from_be_bytes` and `from_ne_bytes`, which never fail.
+///
 /// # Generic code
 ///
 /// The single bound `(E, M, C): BinaryFormat` reaches every constant of `Float<E, M, C>` in its
@@ -133,7 +148,10 @@ mod word;
 /// # Examples
 ///
 /// ```
-/// use karat::{aliases::f16, bf16, f8e4m3};
+/// use karat::{
+///   Float, X87, aliases::f16, bf16, f8e4m3,
+///   typenum::{U15, U64},
+/// };
 ///
 /// // Each format's storage is the smallest unsigned integer that holds its bits.
 /// assert_eq!(size_of::<f16>(), 2);
@@ -141,6 +159,12 @@ mod word;
 /// assert_eq!(f16::MAX.to_bits(), 0x7bff);
 /// assert_eq!(bf16::ONE.to_bits(), 0x3f80);
 /// assert_eq!(f8e4m3::MAX.to_bits(), 0x7e); // 448
+///
+/// // The x87 format in its packed layout of ten bytes.
+/// type F80Packed = Float<U15, U64, X87, [u8; 10]>;
+/// let bytes = F80Packed::ONE.to_le_bytes();
+/// assert_eq!(bytes, [0, 0, 0, 0, 0, 0, 0, 0x80, 0xff, 0x3f]);
+/// assert_eq!(F80Packed::from_le_bytes(bytes).to_bits(), bytes);
 /// ```
 #[repr(transparent)]
 pub struct Float<

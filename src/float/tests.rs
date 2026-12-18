@@ -3,11 +3,12 @@
 
 use core::fmt::Debug;
 
-use std::vec::Vec;
+use std::{vec, vec::Vec};
 
 use super::FloatRepr;
-use crate::bigint::Limb;
+use crate::bigint::{Limb, Tier, floats::Words, structured_patterns, tier};
 
+mod bits;
 mod formats;
 
 /// The encoding kind in the independent test model.
@@ -160,6 +161,73 @@ pub(super) const F6E2M3: Model = Model::new(2, 3, Kind::FiniteOnly);
 pub(super) const F6E3M2: Model = Model::new(3, 2, Kind::FiniteOnly);
 pub(super) const F4E2M1: Model = Model::new(2, 1, Kind::FiniteOnly);
 
+/// The twenty characteristic bit patterns of `f80` covering zero, subnormals, pseudo-denormals,
+/// normals, unnormals, pseudo-infinities, pseudo-NaNs, infinities and NaNs.
+pub(super) const F80_SPECIAL_PATTERNS: [u128; 20] = [
+  0x0000_0000_0000_0000_0000,
+  0x0000_0000_0000_0000_0001,
+  0x0000_7fff_ffff_ffff_ffff,
+  0x0000_8000_0000_0000_0000,
+  0x0000_ffff_ffff_ffff_ffff,
+  0x8000_8000_0000_0000_0000,
+  0x0001_8000_0000_0000_0000,
+  0x3fff_8000_0000_0000_0000,
+  0x7ffe_ffff_ffff_ffff_ffff,
+  0x0001_0000_0000_0000_0000,
+  0x3fff_0000_0000_0000_0000,
+  0xbfff_0000_0000_0000_0000,
+  0x7ffe_7fff_ffff_ffff_ffff,
+  0x7fff_0000_0000_0000_0000,
+  0x7fff_4000_0000_0000_0000,
+  0xffff_0000_0000_0000_0001,
+  0x7fff_8000_0000_0000_0000,
+  0x7fff_8000_0000_0000_0001,
+  0x7fff_c000_0000_0000_0000,
+  0x7fff_ffff_ffff_ffff_ffff,
+];
+
+/// Returns all encodings to sweep for a small format of `bits` bits (<= 16), thinned under Miri.
+pub(super) fn small_encodings(bits: u32) -> Vec<u128> {
+  let count = 1u128 << bits;
+  if tier().is_miri() {
+    let mut out = vec![
+      0,
+      1,
+      count / 2 - 1,
+      count / 2,
+      count / 2 + 1,
+      count - 2,
+      count - 1,
+    ];
+    out.retain(|&p| p < count);
+    out.sort_unstable();
+    out.dedup();
+    out
+  } else {
+    (0..count).collect()
+  }
+}
+
+/// Returns structured and tier-sized random patterns of `bits` bits (80 or 128).
+pub(super) fn wide_patterns(bits: u32) -> Vec<u128> {
+  let mask = u128::MAX >> (128 - bits);
+  let mut patterns = structured_patterns(bits);
+  if bits == 80 {
+    patterns.extend_from_slice(&F80_SPECIAL_PATTERNS);
+  }
+  let random_count = match tier() {
+    Tier::Miri => 16,
+    Tier::Debug => 4096,
+    Tier::Full => 65536,
+  };
+  let mut words = Words::new(u64::from(bits));
+  for _ in 0..random_count {
+    let pattern = (u128::from(words.next()) << 64 | u128::from(words.next())) & mask;
+    patterns.push(pattern);
+  }
+  patterns
+}
+
 /// Test-local conversion between a `u128` bit pattern and any float storage, independent of the
 /// crate's storage layer.
 pub(super) trait StoragePattern: FloatRepr + Debug + PartialEq {
@@ -168,6 +236,10 @@ pub(super) trait StoragePattern: FloatRepr + Debug + PartialEq {
 
   /// Decodes the storage into its low 128 bits, asserting every bit above bit 127 is zero.
   fn to_u128(self) -> u128;
+
+  /// Encodes `pattern` with every bit from `bits` to the top of the storage set, or `None` if
+  /// `bits` fills the storage.
+  fn with_high_junk(pattern: u128, bits: u32) -> Option<Self>;
 }
 
 macro_rules! native_storage_pattern {
@@ -179,6 +251,15 @@ macro_rules! native_storage_pattern {
 
       fn to_u128(self) -> u128 {
         u128::from(self)
+      }
+
+      fn with_high_junk(pattern: u128, bits: u32) -> Option<Self> {
+        if bits >= $ty::BITS {
+          None
+        } else {
+          let keep = $ty::MAX >> ($ty::BITS - bits);
+          Some((pattern as $ty) | !keep)
+        }
       }
     }
   )+};
@@ -218,5 +299,27 @@ where
       "high bytes above 128 bits must be zero"
     );
     u128::from_le_bytes(bytes)
+  }
+
+  fn with_high_junk(pattern: u128, bits: u32) -> Option<Self> {
+    let total = L::BITS * N as u32;
+    if bits >= total {
+      return None;
+    }
+    let mut limbs = Self::from_u128(pattern);
+    let limb_mask = u128::MAX >> (128 - L::BITS);
+    for (i, limb) in limbs.iter_mut().enumerate() {
+      let start = i as u32 * L::BITS;
+      let end = start + L::BITS;
+      if start >= bits {
+        *limb = L::MAX;
+      } else if end > bits {
+        let low = bits - start;
+        let keep = u128::MAX >> (128 - low);
+        let junk = limb_mask & !keep;
+        *limb = L::from_u128(limb.to_u128() | junk);
+      }
+    }
+    Some(limbs)
   }
 }
