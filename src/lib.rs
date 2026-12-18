@@ -411,7 +411,9 @@
 //! `None`, before `lcm`'s overflow panic, or on unwinding), while short operands whose need fits
 //! in a local stack buffer of at most 1024 bytes (capped at `WORK_STACK`) allocate nothing. An
 //! allocation failure ends as an allocation of the standard collections does: the program aborts
-//! where it links the standard library, and panics where it does not.
+//! where it links the standard library, and panics where it does not. On a target whose largest
+//! allocation, `isize::MAX` bytes, is smaller than the working space of a call, the call computes
+//! as it does without `std` or `alloc`.
 //!
 //! Without `std` or `alloc` (including with `triomphe` alone), and for inherent `const fn`s, native
 //! integers, and decimals, working space stays on the stack; above the stack budget (`WORK_STACK`,
@@ -440,8 +442,9 @@
 //! calls on **every** crate's inline array integers above `WORK_STACK` place working space on the
 //! heap. Libraries should leave `small-stack` off and let the binary choose it; code that must
 //! never allocate can call the inherent `const fn` methods or set `karat_work_stack = "max"`. Under
-//! either target default, integers of at most 256 bits and all decimals never allocate working
-//! space.
+//! either target default, integers whose storage holds at most 256 bits and all decimals never
+//! allocate working space. A power computes at the width of its storage, so a power of an integer
+//! in a wider storage can take the working space of that width.
 //!
 //! Results are still returned by value and cross the stack, and [`Uint::isqrt`], roots,
 //! logarithms, and text formatting compute on the stack, so a heap storage does not bound total
@@ -731,7 +734,9 @@ pub const WORK_STACK: usize = if cfg!(karat_work_stack = "0") {
 /// Stack budget, in bytes, used by stack-only product shells to choose between their fast
 /// algorithms and low-stack fallbacks. Under `"0"` and `"max"`, it falls back to the target
 /// default (`1024` on bare-metal/ESP-IDF, `65_536` elsewhere) because stack-only paths still run
-/// without a heap or inside `const` evaluation.
+/// without a heap or inside `const` evaluation. Only the array counts of the shells read it, and a
+/// 16-bit target, whose shells take their fallback ladders, compiles those for the tests alone.
+#[cfg(any(test, not(target_pointer_width = "16")))]
 pub(crate) const TABLE_BUDGET: usize =
   if cfg!(any(karat_work_stack = "0", karat_work_stack = "max")) {
     DEFAULT_WORK_STACK

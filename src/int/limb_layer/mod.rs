@@ -1945,15 +1945,70 @@ macro_rules! limb_layer {
           )
         };
         let need = overflowing_mul_need(la, lb, N, THRESHOLDS);
-        let mut product = [0; N];
-        let overflow = with_work(need, |work| {
-          overflowing_mul_in_into(&mut product, lhs, rhs, la, lb, work, THRESHOLDS)
-        });
-        return (product, overflow);
+        if fits_allocation(need, isize::MAX as usize) {
+          let mut product = [0; N];
+          let overflow = with_work(need, |work| {
+            overflowing_mul_in_into(&mut product, lhs, rhs, la, lb, work, THRESHOLDS)
+          });
+          return (product, overflow);
+        }
       }
       #[cfg(not(any(feature = "std", feature = "alloc")))]
       let _ = heap;
       overflowing_mul(lhs, rhs)
+    }
+
+    /// The working space that the steps of a fold of products share: no block until a step's
+    /// working space spills to the heap, and from then on one block of
+    /// `overflowing_mul_bound(N, THRESHOLDS)` limbs for a storage of `N` limbs, in which every
+    /// later step computes. Dropping it frees the block.
+    #[derive(Default)]
+    pub struct ProductWork {
+      /// The block, empty until a step takes it.
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      block: $crate::std::vec::Vec<Limb>,
+    }
+
+    /// `lhs * rhs` modulo `2^(B * N)`, and whether the product is `2^(B * N)` or more, as
+    /// `overflowing_mul_at` gives them, as a step of a fold of products whose steps share `work`.
+    /// The first step that would take a heap block of its own takes the block of `work` instead,
+    /// of `overflowing_mul_bound(N, THRESHOLDS)` limbs, which holds the need of any two values of
+    /// the width, and every later step computes in that block: a fold allocates at most one. Where
+    /// no allocation holds that block, a step that would spill computes as the const shell does.
+    pub(crate) fn overflowing_mul_in_fold<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      place: Work,
+      work: &mut ProductWork,
+    ) -> ([Limb; N], bool) {
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if place.is_heap() && const { spills(overflowing_mul_fast_arrays(N), N) } {
+        let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+        if work.block.is_empty() {
+          // A step that multiplies by rows or in the local buffer takes no block.
+          if smaller(la, lb) < THRESHOLDS.karatsuba
+            || overflowing_mul_need(la, lb, N, THRESHOLDS) <= LOCAL_LIMBS
+          {
+            return overflowing_mul_at(lhs, rhs, place);
+          }
+          let bound = overflowing_mul_bound(N, THRESHOLDS);
+          if !fits_allocation(bound, isize::MAX as usize) {
+            return overflowing_mul(lhs, rhs);
+          }
+          work.block = $crate::std::vec![0; bound];
+        }
+        // The body takes operands of one limb or more, and a zero operand gives zero.
+        if la == 0 || lb == 0 {
+          return ([0; N], false);
+        }
+        let mut product = [0; N];
+        let overflow =
+          overflowing_mul_in_into(&mut product, lhs, rhs, la, lb, &mut work.block, THRESHOLDS);
+        return (product, overflow);
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = work;
+      overflowing_mul_at(lhs, rhs, place)
     }
 
     /// `lhs * rhs` modulo `2^(B * N)`. Requires the product to be representable.
@@ -1966,7 +2021,7 @@ macro_rules! limb_layer {
 
     /// The arrays of the storage that `widening_mul`'s fast form uses for a storage of `n` limbs:
     /// none below the Karatsuba threshold, and three from it, which hold `product_bound`.
-    #[cfg(any(test, not(target_pointer_width = "16")))]
+    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
     const fn widening_mul_fast_arrays(n: usize) -> usize {
       if n < THRESHOLDS.karatsuba { 0 } else { 3 }
     }
@@ -2068,7 +2123,7 @@ macro_rules! limb_layer {
     /// `lhs * rhs` as `2 * N` limbs, computed in the pair that it returns, with the scratch of
     /// `multiply` in `work`, which holds at least `multiply_need(la, lb, t)` limbs and is written
     /// before it is read. Requires `la` and `lb`, the significant limbs, to be one or more.
-    #[cfg(any(test, not(target_pointer_width = "16")))]
+    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
     const fn widening_mul_in<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
@@ -2209,17 +2264,19 @@ macro_rules! limb_layer {
         return widening_mul_rows(lhs, rhs, la, lb);
       }
       let heap = place.is_heap();
-      #[cfg(all(any(feature = "std", feature = "alloc"), not(target_pointer_width = "16")))]
+      #[cfg(any(feature = "std", feature = "alloc"))]
       if heap && const { spills(widening_mul_fast_arrays(N), N) } {
         const {
           assert!(product_bound(N, THRESHOLDS) <= widening_mul_fast_arrays(N).saturating_mul(N))
         };
         let need = multiply_need(la, lb, THRESHOLDS);
-        return with_work(need, |work| {
-          widening_mul_in(lhs, rhs, la, lb, work, THRESHOLDS)
-        });
+        if fits_allocation(need, isize::MAX as usize) {
+          return with_work(need, |work| {
+            widening_mul_in(lhs, rhs, la, lb, work, THRESHOLDS)
+          });
+        }
       }
-      #[cfg(not(all(any(feature = "std", feature = "alloc"), not(target_pointer_width = "16"))))]
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
       let _ = heap;
       widening_mul(lhs, rhs)
     }
@@ -2964,8 +3021,17 @@ macro_rules! limb_layer {
       arrays.saturating_mul(limbs).saturating_mul(LIMB_BYTES) > $crate::WORK_STACK
     }
 
+    /// Returns `true` if `need` limbs take at most `largest` bytes. A heap arm passes the largest
+    /// allocation of the target, `isize::MAX` bytes, beyond which a block's layout is invalid and
+    /// `vec!` panics before it allocates: a need past it computes as the const shell does.
+    #[cfg(any(test, feature = "std", feature = "alloc"))]
+    const fn fits_allocation(need: usize, largest: usize) -> bool {
+      need <= largest / LIMB_BYTES
+    }
+
     /// Calls `body` with `need` zeroed limbs of working space: from the local buffer when it holds
-    /// them, and otherwise from one zeroed heap allocation freed before this call returns.
+    /// them, and otherwise from one zeroed heap allocation freed before this call returns. Requires
+    /// `need` limbs to fit an allocation, as `fits_allocation` checks.
     #[cfg(any(feature = "std", feature = "alloc"))]
     fn with_work<T>(need: usize, body: impl FnOnce(&mut [Limb]) -> T) -> T {
       if need <= LOCAL_LIMBS {
@@ -3375,7 +3441,9 @@ macro_rules! limb_layer {
         };
         let carry = div_rem_carries(lhs, rhs, ln, dn);
         let need = div_rem_need(ln, dn, carry, THRESHOLDS);
-        return with_work(need, |work| div_rem_in(lhs, rhs, ln, dn, work, THRESHOLDS));
+        if fits_allocation(need, isize::MAX as usize) {
+          return with_work(need, |work| div_rem_in(lhs, rhs, ln, dn, work, THRESHOLDS));
+        }
       }
       #[cfg(not(any(feature = "std", feature = "alloc")))]
       let _ = heap;
@@ -3772,6 +3840,20 @@ macro_rules! limb_layer {
       place: Work,
     ) -> ([Limb; N], bool) {
       let (raw, overflow) = overflowing_mul_at(lhs, rhs, place);
+      (zero_extend(&raw, bits), overflow || !fits_bits(&raw, bits))
+    }
+
+    /// `lhs * rhs` modulo `2^bits`, and whether the product is `2^bits` or more, as a step of a
+    /// fold of products whose steps share `work`, as `overflowing_mul_in_fold` computes it.
+    /// Requires `bits <= B * N` and both values below `2^bits`.
+    pub(crate) fn overflowing_mul_bits_in_fold<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      place: Work,
+      work: &mut ProductWork,
+    ) -> ([Limb; N], bool) {
+      let (raw, overflow) = overflowing_mul_in_fold(lhs, rhs, place, work);
       (zero_extend(&raw, bits), overflow || !fits_bits(&raw, bits))
     }
 
@@ -7584,9 +7666,11 @@ macro_rules! limb_layer {
           )
         };
         let need = overflowing_pow_need(significant_bits(base, length), exp, N, THRESHOLDS);
-        return with_work(need, |work| {
-          overflowing_pow_in(base, length, exp, work, THRESHOLDS)
-        });
+        if fits_allocation(need, isize::MAX as usize) {
+          return with_work(need, |work| {
+            overflowing_pow_in(base, length, exp, work, THRESHOLDS)
+          });
+        }
       }
       #[cfg(not(any(feature = "std", feature = "alloc")))]
       let _ = heap;
@@ -8640,6 +8724,23 @@ macro_rules! limb_layer {
       let negative = is_negative(lhs) != is_negative(rhs);
       let (magnitude, carried) =
         $unsigned::overflowing_mul_at(&unsigned_abs(lhs), &unsigned_abs(rhs), place);
+      finish_bits(magnitude, carried, negative, bits)
+    }
+
+    /// `lhs * rhs` wrapped to `bits` bits, and whether the product is outside the range of `bits`
+    /// bits, as a step of a fold of products whose steps share `work`: the product of the
+    /// magnitudes is the lower layer's `overflowing_mul_in_fold`. Requires `bits <= B * N` and both
+    /// values within that range.
+    pub(crate) fn overflowing_mul_bits_in_fold<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      place: Work,
+      work: &mut $unsigned::ProductWork,
+    ) -> ([Limb; N], bool) {
+      let negative = is_negative(lhs) != is_negative(rhs);
+      let (magnitude, carried) =
+        $unsigned::overflowing_mul_in_fold(&unsigned_abs(lhs), &unsigned_abs(rhs), place, work);
       finish_bits(magnitude, carried, negative, bits)
     }
 
