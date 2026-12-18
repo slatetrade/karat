@@ -4813,7 +4813,7 @@ macro_rules! limb_layer {
         0
       } else if n < 2 {
         3
-      } else if n < 2 * t.division_halves {
+      } else if n < t.division_halves.saturating_mul(2) {
         n.saturating_mul(3).saturating_add(1)
       } else {
         n.saturating_mul(5)
@@ -4823,6 +4823,7 @@ macro_rules! limb_layer {
     /// Closed-form limb bound for `gcd` in a storage of `n` limbs: zero up to 128 bits, where
     /// `gcd_u128` handles every value without working space, `3 * n + 1` below the storages where
     /// the division by halves runs, and `5 * n` from there.
+    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
     const fn gcd_bound(n: usize, t: Thresholds) -> usize {
       if (Limb::BITS as usize).saturating_mul(n) <= 128 {
         0
@@ -4836,6 +4837,7 @@ macro_rules! limb_layer {
     /// The arrays of the storage that `gcd` declares: none up to 128 bits, four below the storages
     /// where the division by halves runs (`n >= 2` holds there, so `3 * n + 1 <= 4 * n`), and five
     /// from there.
+    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
     const fn gcd_arrays(n: usize) -> usize {
       if (Limb::BITS as usize).saturating_mul(n) <= 128 {
         0
@@ -4981,8 +4983,41 @@ macro_rules! limb_layer {
       out
     }
 
-    /// `gcd_in` with `K` arrays of the storage as its working space, or with the local buffer for
-    /// short operands of a wide storage.
+    /// `gcd_in` with the local buffer alone, kept in its own frame so short operands do not
+    /// reserve full-width scratch.
+    #[inline(never)]
+    const fn gcd_local<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+      need: usize,
+      t: Thresholds,
+    ) -> [Limb; N] {
+      let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+      let (work, _) = local.split_at_mut(need);
+      gcd_in(lhs, rhs, la, lb, work, t)
+    }
+
+    /// `gcd_in` with `K` arrays of the storage as its working space, kept in its own frame so
+    /// short operands taking the local buffer never allocate `[[Limb; N]; K]`.
+    #[cfg(not(target_pointer_width = "16"))]
+    #[inline(never)]
+    const fn gcd_on_arrays<const N: usize, const K: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+      t: Thresholds,
+    ) -> [Limb; N] {
+      let mut work: [[Limb; N]; K] = [[0; N]; K];
+      gcd_in(lhs, rhs, la, lb, work.as_flattened_mut(), t)
+    }
+
+    /// `gcd_in` with `K` arrays of the storage as its working space, or, in a storage whose arrays
+    /// hold more than the local buffer, with that buffer for operands whose need it holds. `gcd`
+    /// checks that `K` arrays hold every need of the width.
+    #[cfg(not(target_pointer_width = "16"))]
     const fn gcd_on<const N: usize, const K: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
@@ -4992,20 +5027,93 @@ macro_rules! limb_layer {
       if const { K.saturating_mul(N) > LOCAL_LIMBS } {
         let need = gcd_need(la, lb, THRESHOLDS);
         if need <= LOCAL_LIMBS {
-          let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
-          return gcd_in(lhs, rhs, la, lb, local.split_at_mut(need).0, THRESHOLDS);
+          return gcd_local(lhs, rhs, la, lb, need, THRESHOLDS);
         }
       }
-      let mut work: [[Limb; N]; K] = [[0; N]; K];
-      gcd_in(lhs, rhs, la, lb, work.as_flattened_mut(), THRESHOLDS)
+      gcd_on_arrays::<N, K>(lhs, rhs, la, lb, THRESHOLDS)
+    }
+
+    /// The greatest common divisor of nonzero `lhs` and `rhs` of `la` and `lb` significant limbs
+    /// and more than 128 bits, where no object of more than one array of the storage is declared:
+    /// the steps of `gcd_region` on two arrays of the storage, the larger value in `a`, with each
+    /// division step by `div_rem`, which declares its own working space.
+    #[inline(never)]
+    const fn gcd_single_arrays<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+    ) -> [Limb; N] {
+      let (mut a, mut b, mut an, mut bn) = if matches!(cmp(lhs, rhs), Ordering::Less) {
+        (*rhs, *lhs, lb, la)
+      } else {
+        (*lhs, *rhs, la, lb)
+      };
+      // The limbs of each array above its value are zero, as `apply_matrix` reads them in `b`.
+      while bn > 0 {
+        let top_a = Limb::BITS * (an as u32 - 1) + (Limb::BITS - 1 - a[an - 1].leading_zeros());
+        if top_a < 128 {
+          let g = gcd_u128(
+            slice_to_u128(a.split_at(an).0),
+            slice_to_u128(b.split_at(bn).0),
+          );
+          return from_u128(g);
+        }
+        let offset = top_a - 127;
+        let m = simulate(
+          window(a.split_at(an).0, offset),
+          window(b.split_at(bn).0, offset),
+          false,
+        );
+        if m.steps > 0 {
+          apply_matrix(
+            a.split_at_mut(an).0,
+            b.split_at_mut(an).0,
+            m,
+            m.steps & 1 == 0,
+          );
+          let prev_len = an;
+          an = slice_significant(a.split_at(prev_len).0);
+          bn = slice_significant(b.split_at(prev_len).0);
+          if bn > 0 && matches!(cmp_slices(a.split_at(an).0, b.split_at(bn).0), Ordering::Less) {
+            (a, b, an, bn) = (b, a, bn, an);
+          }
+        } else {
+          let (_, remainder) = div_rem(&a, &b);
+          (a, b, an) = (b, remainder, bn);
+          bn = significant_limbs(&b);
+        }
+      }
+      a
+    }
+
+    /// `gcd` for nonzero operands of more than 128 bits where no arrays of the storage are
+    /// declared: in the local buffer at `THRESHOLDS` where it holds the need, then at `PLAIN`, and
+    /// otherwise in single arrays of the storage.
+    const fn gcd_bounded<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+    ) -> [Limb; N] {
+      let need = gcd_need(la, lb, THRESHOLDS);
+      if need <= LOCAL_LIMBS {
+        return gcd_local(lhs, rhs, la, lb, need, THRESHOLDS);
+      }
+      let plain_need = gcd_need(la, lb, PLAIN);
+      if plain_need <= LOCAL_LIMBS {
+        return gcd_local(lhs, rhs, la, lb, plain_need, PLAIN);
+      }
+      gcd_single_arrays(lhs, rhs, la, lb)
     }
 
     /// Greatest common divisor of `lhs` and `rhs`: `0` when both are zero, and the other operand
     /// when one is zero. Operands of at most 128 bits run Stein's binary algorithm in `u128`;
     /// wider ones run Lehmer's 128-bit reduction with division steps when a quotient exceeds 64
-    /// bits, finishing in `u128`.
+    /// bits, finishing in `u128`, in working space that this function declares: four arrays of
+    /// the storage, or five from the storages where the division by halves runs, or a local
+    /// buffer for short operands of a wide storage.
     pub(crate) const fn gcd<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> [Limb; N] {
-      const { assert!(gcd_bound(N, THRESHOLDS) <= gcd_arrays(N).saturating_mul(N)) };
       let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
       if la == 0 {
         return *rhs;
@@ -5016,10 +5124,23 @@ macro_rules! limb_layer {
       if let ((a, true), (b, true)) = (low_u128(lhs, 0), low_u128(rhs, 0)) {
         return from_u128(gcd_u128(a, b));
       }
-      if const { gcd_arrays(N) == 5 } {
-        gcd_on::<N, 5>(lhs, rhs, la, lb)
-      } else {
-        gcd_on::<N, 4>(lhs, rhs, la, lb)
+      #[cfg(target_pointer_width = "16")]
+      {
+        gcd_bounded(lhs, rhs, la, lb)
+      }
+      #[cfg(not(target_pointer_width = "16"))]
+      {
+        // The one check of the working space, as in `div_rem`. The `5` and the `4` of the calls
+        // are `gcd_arrays(N)`.
+        const { assert!(gcd_bound(N, THRESHOLDS) <= gcd_arrays(N).saturating_mul(N)) };
+        if const { !arrays_fit_object(gcd_arrays(N), N) } {
+          return gcd_bounded(lhs, rhs, la, lb);
+        }
+        if const { gcd_arrays(N) == 5 } {
+          gcd_on::<N, 5>(lhs, rhs, la, lb)
+        } else {
+          gcd_on::<N, 4>(lhs, rhs, la, lb)
+        }
       }
     }
 
@@ -5107,6 +5228,7 @@ macro_rules! limb_layer {
     /// Closed-form limb bound for `checked_lcm_bits` in a storage of `n` limbs: zero up to 128
     /// bits, `3 * n + 1` below the Karatsuba threshold, `4 * n` below the storages where the
     /// division by halves runs, and `5 * n` from there.
+    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
     const fn checked_lcm_bound(n: usize, t: Thresholds) -> usize {
       if (Limb::BITS as usize).saturating_mul(n) <= 128 {
         0
@@ -5121,6 +5243,7 @@ macro_rules! limb_layer {
 
     /// The arrays of the storage that `checked_lcm_bits` declares: none up to 128 bits, four below
     /// the storages where the division by halves runs, and five from there.
+    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
     const fn checked_lcm_arrays(n: usize) -> usize {
       gcd_arrays(n)
     }
@@ -5205,8 +5328,43 @@ macro_rules! limb_layer {
       }
     }
 
-    /// `checked_lcm_bits_in` with `K` arrays of the storage as its working space, or with the
-    /// local buffer for short operands of a wide storage.
+    /// `checked_lcm_bits_in` with the local buffer alone, kept in its own frame so short operands
+    /// do not reserve full-width scratch.
+    #[inline(never)]
+    const fn checked_lcm_bits_local<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+      bits: u32,
+      need: usize,
+      t: Thresholds,
+    ) -> Option<[Limb; N]> {
+      let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+      let (work, _) = local.split_at_mut(need);
+      checked_lcm_bits_in(lhs, rhs, la, lb, bits, work, t)
+    }
+
+    /// `checked_lcm_bits_in` with `K` arrays of the storage as its working space, kept in its own
+    /// frame so short operands taking the local buffer never allocate `[[Limb; N]; K]`.
+    #[cfg(not(target_pointer_width = "16"))]
+    #[inline(never)]
+    const fn checked_lcm_bits_on_arrays<const N: usize, const K: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+      bits: u32,
+      t: Thresholds,
+    ) -> Option<[Limb; N]> {
+      let mut work: [[Limb; N]; K] = [[0; N]; K];
+      checked_lcm_bits_in(lhs, rhs, la, lb, bits, work.as_flattened_mut(), t)
+    }
+
+    /// `checked_lcm_bits_in` with `K` arrays of the storage as its working space, or, in a storage
+    /// whose arrays hold more than the local buffer, with that buffer for operands whose need it
+    /// holds. `checked_lcm_bits` checks that `K` arrays hold every need of the width.
+    #[cfg(not(target_pointer_width = "16"))]
     const fn checked_lcm_bits_on<const N: usize, const K: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
@@ -5217,33 +5375,63 @@ macro_rules! limb_layer {
       if const { K.saturating_mul(N) > LOCAL_LIMBS } {
         let need = checked_lcm_need(la, lb, N, THRESHOLDS);
         if need <= LOCAL_LIMBS {
-          let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
-          return checked_lcm_bits_in(
-            lhs,
-            rhs,
-            la,
-            lb,
-            bits,
-            local.split_at_mut(need).0,
-            THRESHOLDS,
-          );
+          return checked_lcm_bits_local(lhs, rhs, la, lb, bits, need, THRESHOLDS);
         }
       }
-      let mut work: [[Limb; N]; K] = [[0; N]; K];
-      checked_lcm_bits_in(lhs, rhs, la, lb, bits, work.as_flattened_mut(), THRESHOLDS)
+      checked_lcm_bits_on_arrays::<N, K>(lhs, rhs, la, lb, bits, THRESHOLDS)
+    }
+
+    /// The least common multiple of nonzero `lhs` and `rhs` of more than 128 bits, checked against
+    /// `bits` bits, where no object of more than one array of the storage is declared: the
+    /// greatest common divisor by `gcd`, the exact quotient of `lhs` by it by `exact_quotient`,
+    /// and the product of that quotient and `rhs` by `overflowing_mul`, each of which declares its
+    /// own working space.
+    #[inline(never)]
+    const fn checked_lcm_bits_single_arrays<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> Option<[Limb; N]> {
+      let quotient = exact_quotient(lhs, &gcd(lhs, rhs));
+      let (product, overflow) = overflowing_mul(&quotient, rhs);
+      if overflow || !fits_bits(&product, bits) {
+        None
+      } else {
+        Some(product)
+      }
+    }
+
+    /// `checked_lcm_bits` for nonzero operands of more than 128 bits where no arrays of the
+    /// storage are declared: in the local buffer at `THRESHOLDS` where it holds the need, then at
+    /// `PLAIN`, and otherwise in single arrays of the storage.
+    const fn checked_lcm_bits_bounded<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+      bits: u32,
+    ) -> Option<[Limb; N]> {
+      let need = checked_lcm_need(la, lb, N, THRESHOLDS);
+      if need <= LOCAL_LIMBS {
+        return checked_lcm_bits_local(lhs, rhs, la, lb, bits, need, THRESHOLDS);
+      }
+      let plain_need = checked_lcm_need(la, lb, N, PLAIN);
+      if plain_need <= LOCAL_LIMBS {
+        return checked_lcm_bits_local(lhs, rhs, la, lb, bits, plain_need, PLAIN);
+      }
+      checked_lcm_bits_single_arrays(lhs, rhs, bits)
     }
 
     /// Least common multiple of `lhs` and `rhs` if it is below `2^bits`, or `None` if it is
     /// `2^bits` or more: `Some(0)` when either operand is zero. Requires `bits <= B * N` and both
-    /// values below `2^bits`.
+    /// values below `2^bits`. Operands of more than 128 bits take working space that this function
+    /// declares: four arrays of the storage, or five from the storages where the division by
+    /// halves runs, or a local buffer for short operands of a wide storage.
     pub(crate) const fn checked_lcm_bits<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
       bits: u32,
     ) -> Option<[Limb; N]> {
-      const {
-        assert!(checked_lcm_bound(N, THRESHOLDS) <= checked_lcm_arrays(N).saturating_mul(N))
-      };
       let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
       if la == 0 || lb == 0 {
         return Some([0; N]);
@@ -5251,10 +5439,25 @@ macro_rules! limb_layer {
       if let ((a, true), (b, true)) = (low_u128(lhs, 0), low_u128(rhs, 0)) {
         return checked_lcm_u128(a, b, bits);
       }
-      if const { checked_lcm_arrays(N) == 5 } {
-        checked_lcm_bits_on::<N, 5>(lhs, rhs, la, lb, bits)
-      } else {
-        checked_lcm_bits_on::<N, 4>(lhs, rhs, la, lb, bits)
+      #[cfg(target_pointer_width = "16")]
+      {
+        checked_lcm_bits_bounded(lhs, rhs, la, lb, bits)
+      }
+      #[cfg(not(target_pointer_width = "16"))]
+      {
+        // The one check of the working space, as in `div_rem`. The `5` and the `4` of the calls
+        // are `checked_lcm_arrays(N)`.
+        const {
+          assert!(checked_lcm_bound(N, THRESHOLDS) <= checked_lcm_arrays(N).saturating_mul(N))
+        };
+        if const { !arrays_fit_object(checked_lcm_arrays(N), N) } {
+          return checked_lcm_bits_bounded(lhs, rhs, la, lb, bits);
+        }
+        if const { checked_lcm_arrays(N) == 5 } {
+          checked_lcm_bits_on::<N, 5>(lhs, rhs, la, lb, bits)
+        } else {
+          checked_lcm_bits_on::<N, 4>(lhs, rhs, la, lb, bits)
+        }
       }
     }
 
@@ -5533,7 +5736,7 @@ macro_rules! limb_layer {
         return 0;
       }
       let n = larger(la, lb);
-      let phase1 = if n < smaller(t.karatsuba, 2 * t.division_halves) {
+      let phase1 = if n < smaller(t.karatsuba, t.division_halves.saturating_mul(2)) {
         n.saturating_mul(4).saturating_add(2)
       } else {
         n.saturating_mul(6)
@@ -5546,6 +5749,7 @@ macro_rules! limb_layer {
 
     /// Closed-form limb bound for `extended_gcd` in a storage of `n` limbs: zero up to 128 bits,
     /// `4 * n + 2` below the product and halves thresholds, and `6 * n` from there.
+    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
     const fn extended_gcd_bound(n: usize, t: Thresholds) -> usize {
       if (Limb::BITS as usize).saturating_mul(n) <= 128 {
         0
@@ -5559,6 +5763,7 @@ macro_rules! limb_layer {
     /// The arrays of the storage that `extended_gcd` declares: none up to 128 bits, five below the
     /// product and halves thresholds (`n >= 2` holds there, so `4 * n + 2 <= 5 * n`), and six from
     /// there.
+    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
     const fn extended_gcd_arrays(n: usize) -> usize {
       if (Limb::BITS as usize).saturating_mul(n) <= 128 {
         0
@@ -5860,8 +6065,41 @@ macro_rules! limb_layer {
       }
     }
 
-    /// `extended_gcd_in` with `K` arrays of the storage as its working space, or with the local
-    /// buffer for short operands of a wide storage.
+    /// `extended_gcd_in` with the local buffer alone, kept in its own frame so short operands do
+    /// not reserve full-width scratch.
+    #[inline(never)]
+    const fn extended_gcd_local<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+      need: usize,
+      t: Thresholds,
+    ) -> ([Limb; N], [Limb; N], [Limb; N]) {
+      let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+      let (work, _) = local.split_at_mut(need);
+      extended_gcd_in(lhs, rhs, la, lb, work, t)
+    }
+
+    /// `extended_gcd_in` with `K` arrays of the storage as its working space, kept in its own
+    /// frame so short operands taking the local buffer never allocate `[[Limb; N]; K]`.
+    #[cfg(not(target_pointer_width = "16"))]
+    #[inline(never)]
+    const fn extended_gcd_on_arrays<const N: usize, const K: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+      t: Thresholds,
+    ) -> ([Limb; N], [Limb; N], [Limb; N]) {
+      let mut work: [[Limb; N]; K] = [[0; N]; K];
+      extended_gcd_in(lhs, rhs, la, lb, work.as_flattened_mut(), t)
+    }
+
+    /// `extended_gcd_in` with `K` arrays of the storage as its working space, or, in a storage
+    /// whose arrays hold more than the local buffer, with that buffer for operands whose need it
+    /// holds. `extended_gcd` checks that `K` arrays hold every need of the width.
+    #[cfg(not(target_pointer_width = "16"))]
     const fn extended_gcd_on<const N: usize, const K: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
@@ -5871,24 +6109,142 @@ macro_rules! limb_layer {
       if const { K.saturating_mul(N) > LOCAL_LIMBS } {
         let need = extended_gcd_need(la, lb, THRESHOLDS);
         if need <= LOCAL_LIMBS {
-          let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
-          return extended_gcd_in(lhs, rhs, la, lb, local.split_at_mut(need).0, THRESHOLDS);
+          return extended_gcd_local(lhs, rhs, la, lb, need, THRESHOLDS);
         }
       }
-      let mut work: [[Limb; N]; K] = [[0; N]; K];
-      extended_gcd_in(lhs, rhs, la, lb, work.as_flattened_mut(), THRESHOLDS)
+      extended_gcd_on_arrays::<N, K>(lhs, rhs, la, lb, THRESHOLDS)
+    }
+
+    /// The extended greatest common divisor of nonzero `lhs` and `rhs` of `la` and `lb`
+    /// significant limbs and more than 128 bits, where no object of more than one array of the
+    /// storage is declared: the steps of `extended_gcd_in` on two arrays of the storage, with each
+    /// division step by `div_rem` and the product of its cosequence by `overflowing_mul`, each of
+    /// which declares its own working space, and `bezout_coefficients` at `PLAIN` in one array
+    /// more.
+    #[inline(never)]
+    const fn extended_gcd_single_arrays<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+    ) -> ([Limb; N], [Limb; N], [Limb; N]) {
+      let n = larger(la, lb);
+      let za = match lowest_one(lhs) {
+        Some(z) => z,
+        None => 0,
+      };
+      let zb = match lowest_one(rhs) {
+        Some(z) => z,
+        None => 0,
+      };
+      let c = if za < zb { za } else { zb };
+      let track_lhs = zb == c;
+      let mut x = [0; N];
+      let mut y = [0; N];
+      if track_lhs {
+        x[0] = 1;
+      } else {
+        y[0] = 1;
+      }
+      let mut even = true;
+      // The limbs of each array above its value are zero, as `apply_matrix` reads them in `b`.
+      let (mut a, mut b, mut an, mut bn) = (*lhs, *rhs, la, lb);
+      if matches!(cmp_slices(a.split_at(an).0, b.split_at(bn).0), Ordering::Less) {
+        (a, b, an, bn) = (b, a, bn, an);
+        (x, y) = (y, x);
+        even = !even;
+      }
+      while bn > 0 {
+        let top_a = Limb::BITS * (an as u32 - 1) + (Limb::BITS - 1 - a[an - 1].leading_zeros());
+        let m = if top_a < 128 {
+          simulate(
+            slice_to_u128(a.split_at(an).0),
+            slice_to_u128(b.split_at(bn).0),
+            true,
+          )
+        } else {
+          let offset = top_a - 127;
+          simulate(
+            window(a.split_at(an).0, offset),
+            window(b.split_at(bn).0, offset),
+            false,
+          )
+        };
+        if m.steps > 0 {
+          let step_even = m.steps & 1 == 0;
+          apply_matrix(a.split_at_mut(an).0, b.split_at_mut(an).0, m, step_even);
+          let prev_len = an;
+          an = slice_significant(a.split_at(prev_len).0);
+          bn = slice_significant(b.split_at(prev_len).0);
+          apply_cosequence(x.split_at_mut(n).0, y.split_at_mut(n).0, m);
+          if !step_even {
+            even = !even;
+          }
+          if bn > 0 && matches!(cmp_slices(a.split_at(an).0, b.split_at(bn).0), Ordering::Less) {
+            (a, b, an, bn) = (b, a, bn, an);
+            (x, y) = (y, x);
+            even = !even;
+          }
+        } else {
+          let (quotient, remainder) = div_rem(&a, &b);
+          (a, b, an) = (b, remainder, bn);
+          bn = significant_limbs(&b);
+          // The next cosequence value, `x + quotient * y`, is below `2^(B * n)`.
+          if slice_significant(y.split_at(n).0) > 0 {
+            let (product, overflow) = overflowing_mul(&quotient, &y);
+            debug_assert!(!overflow, "the cosequence product passed the storage");
+            let carry = add_assign(x.split_at_mut(n).0, product.split_at(n).0);
+            debug_assert!(!carry, "the cosequence addition passed n limbs");
+          }
+          (x, y) = (y, x);
+          even = !even;
+        }
+      }
+      let negative = if track_lhs { !even } else { even };
+      let (other, divisor) = if track_lhs {
+        (lhs.split_at(la).0, rhs.split_at(lb).0)
+      } else {
+        (rhs.split_at(lb).0, lhs.split_at(la).0)
+      };
+      let mut work = [0; N];
+      let derived = bezout_coefficients(&mut x, &a, other, divisor, negative, &mut work, PLAIN);
+      if track_lhs {
+        (a, x, derived)
+      } else {
+        (a, derived, x)
+      }
+    }
+
+    /// `extended_gcd` for nonzero operands of more than 128 bits where no arrays of the storage
+    /// are declared: in the local buffer at `THRESHOLDS` where it holds the need, then at `PLAIN`,
+    /// and otherwise in single arrays of the storage.
+    const fn extended_gcd_bounded<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+    ) -> ([Limb; N], [Limb; N], [Limb; N]) {
+      let need = extended_gcd_need(la, lb, THRESHOLDS);
+      if need <= LOCAL_LIMBS {
+        return extended_gcd_local(lhs, rhs, la, lb, need, THRESHOLDS);
+      }
+      let plain_need = extended_gcd_need(la, lb, PLAIN);
+      if plain_need <= LOCAL_LIMBS {
+        return extended_gcd_local(lhs, rhs, la, lb, plain_need, PLAIN);
+      }
+      extended_gcd_single_arrays(lhs, rhs, la, lb)
     }
 
     /// Extended greatest common divisor `(gcd, x, y)` of `lhs` and `rhs`, with `x` and `y` in
     /// two's complement over `N` limbs satisfying `gcd = lhs * x + rhs * y` (and `(0, 0, 0)` when
-    /// both operands are zero). Requires `B * N >= 2` when either operand is nonzero.
+    /// both operands are zero). Requires `B * N >= 2` when either operand is nonzero. Operands of
+    /// more than 128 bits take working space that this function declares: five arrays of the
+    /// storage, or six from the thresholds of the products and of the division by halves, or a
+    /// local buffer for short operands of a wide storage.
     pub(crate) const fn extended_gcd<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
     ) -> ([Limb; N], [Limb; N], [Limb; N]) {
-      const {
-        assert!(extended_gcd_bound(N, THRESHOLDS) <= extended_gcd_arrays(N).saturating_mul(N))
-      };
       let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
       if la == 0 && lb == 0 {
         return ([0; N], [0; N], [0; N]);
@@ -5902,10 +6258,25 @@ macro_rules! limb_layer {
       if let ((a, true), (b, true)) = (low_u128(lhs, 0), low_u128(rhs, 0)) {
         return extended_gcd_u128(a, b);
       }
-      if const { extended_gcd_arrays(N) == 6 } {
-        extended_gcd_on::<N, 6>(lhs, rhs, la, lb)
-      } else {
-        extended_gcd_on::<N, 5>(lhs, rhs, la, lb)
+      #[cfg(target_pointer_width = "16")]
+      {
+        extended_gcd_bounded(lhs, rhs, la, lb)
+      }
+      #[cfg(not(target_pointer_width = "16"))]
+      {
+        // The one check of the working space, as in `div_rem`. The `6` and the `5` of the calls
+        // are `extended_gcd_arrays(N)`.
+        const {
+          assert!(extended_gcd_bound(N, THRESHOLDS) <= extended_gcd_arrays(N).saturating_mul(N))
+        };
+        if const { !arrays_fit_object(extended_gcd_arrays(N), N) } {
+          return extended_gcd_bounded(lhs, rhs, la, lb);
+        }
+        if const { extended_gcd_arrays(N) == 6 } {
+          extended_gcd_on::<N, 6>(lhs, rhs, la, lb)
+        } else {
+          extended_gcd_on::<N, 5>(lhs, rhs, la, lb)
+        }
       }
     }
 
