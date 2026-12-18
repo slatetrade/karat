@@ -1945,11 +1945,13 @@ macro_rules! limb_layer {
           )
         };
         let need = overflowing_mul_need(la, lb, N, THRESHOLDS);
-        let mut product = [0; N];
-        let overflow = with_work(need, |work| {
-          overflowing_mul_in_into(&mut product, lhs, rhs, la, lb, work, THRESHOLDS)
-        });
-        return (product, overflow);
+        if fits_allocation(need, isize::MAX as usize) {
+          let mut product = [0; N];
+          let overflow = with_work(need, |work| {
+            overflowing_mul_in_into(&mut product, lhs, rhs, la, lb, work, THRESHOLDS)
+          });
+          return (product, overflow);
+        }
       }
       #[cfg(not(any(feature = "std", feature = "alloc")))]
       let _ = heap;
@@ -2215,9 +2217,11 @@ macro_rules! limb_layer {
           assert!(product_bound(N, THRESHOLDS) <= widening_mul_fast_arrays(N).saturating_mul(N))
         };
         let need = multiply_need(la, lb, THRESHOLDS);
-        return with_work(need, |work| {
-          widening_mul_in(lhs, rhs, la, lb, work, THRESHOLDS)
-        });
+        if fits_allocation(need, isize::MAX as usize) {
+          return with_work(need, |work| {
+            widening_mul_in(lhs, rhs, la, lb, work, THRESHOLDS)
+          });
+        }
       }
       #[cfg(not(all(any(feature = "std", feature = "alloc"), not(target_pointer_width = "16"))))]
       let _ = heap;
@@ -2963,8 +2967,17 @@ macro_rules! limb_layer {
       arrays.saturating_mul(limbs).saturating_mul(LIMB_BYTES) > $crate::WORK_STACK
     }
 
+    /// Returns `true` if `need` limbs take at most `largest` bytes. A heap arm passes the largest
+    /// allocation of the target, `isize::MAX` bytes, beyond which a block's layout is invalid and
+    /// `vec!` panics before it allocates: a need past it computes as the const shell does.
+    #[cfg(any(test, feature = "std", feature = "alloc"))]
+    const fn fits_allocation(need: usize, largest: usize) -> bool {
+      need <= largest / LIMB_BYTES
+    }
+
     /// Calls `body` with `need` zeroed limbs of working space: from the local buffer when it holds
-    /// them, and otherwise from one zeroed heap allocation freed before this call returns.
+    /// them, and otherwise from one zeroed heap allocation freed before this call returns. Requires
+    /// `need` limbs to fit an allocation, as `fits_allocation` checks.
     #[cfg(any(feature = "std", feature = "alloc"))]
     fn with_work<T>(need: usize, body: impl FnOnce(&mut [Limb]) -> T) -> T {
       if need <= LOCAL_LIMBS {
@@ -3374,7 +3387,9 @@ macro_rules! limb_layer {
         };
         let carry = div_rem_carries(lhs, rhs, ln, dn);
         let need = div_rem_need(ln, dn, carry, THRESHOLDS);
-        return with_work(need, |work| div_rem_in(lhs, rhs, ln, dn, work, THRESHOLDS));
+        if fits_allocation(need, isize::MAX as usize) {
+          return with_work(need, |work| div_rem_in(lhs, rhs, ln, dn, work, THRESHOLDS));
+        }
       }
       #[cfg(not(any(feature = "std", feature = "alloc")))]
       let _ = heap;
@@ -5672,9 +5687,11 @@ macro_rules! limb_layer {
           )
         };
         let need = overflowing_pow_need(significant_bits(base, length), exp, N, THRESHOLDS);
-        return with_work(need, |work| {
-          overflowing_pow_in(base, length, exp, work, THRESHOLDS)
-        });
+        if fits_allocation(need, isize::MAX as usize) {
+          return with_work(need, |work| {
+            overflowing_pow_in(base, length, exp, work, THRESHOLDS)
+          });
+        }
       }
       #[cfg(not(any(feature = "std", feature = "alloc")))]
       let _ = heap;

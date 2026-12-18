@@ -678,6 +678,54 @@ macro_rules! limb_layer_tests {
       }
     }
 
+    /// A heap arm takes a block only where its bytes fit the largest allocation: at the limit of a
+    /// 16-bit target, 32,767 bytes, and at the host's, `isize::MAX`, a need fits up to the last
+    /// whole limb and not one limb past it. At the 16-bit limit, each closed-form bound of a heap
+    /// arm, at each storage up to 65536 bits, selects the fallback exactly where its bytes pass
+    /// the limit: at 65536 bits, where an array is 8 KiB, the four arrays of the products and of
+    /// the divisions and the six of the powers pass it, and the three of the widening products
+    /// fit. The host's limit holds every bound. With limbs of 64 bits, `3^40961` in 65536 bits lays
+    /// out 1024 limbs for the power, 1280 for its products and 1920 for their scratch: 33,792
+    /// bytes, past the 16-bit limit.
+    #[test]
+    fn heap_blocks_fit_an_allocation() {
+      let (narrow, host) = (i16::MAX as usize, isize::MAX as usize);
+      for largest in [narrow, host] {
+        let most = largest / LIMB_BYTES;
+        assert!(fits_allocation(0, largest), "{largest} bytes");
+        assert!(fits_allocation(most, largest), "{largest} bytes");
+        assert!(!fits_allocation(most + 1, largest), "{largest} bytes");
+      }
+      assert!(!fits_allocation(usize::MAX, host));
+      let widest = 65536 / B as usize;
+      for n in 0..=widest {
+        for bound in [
+          overflowing_mul_bound(n, THRESHOLDS),
+          product_bound(n, THRESHOLDS),
+          div_rem_bound(n, THRESHOLDS),
+          overflowing_pow_bound(n, THRESHOLDS),
+        ] {
+          let bytes = bound as u64 * LIMB_BYTES as u64;
+          assert_eq!(
+            fits_allocation(bound, narrow),
+            bytes <= narrow as u64,
+            "{bound} limbs in {n}"
+          );
+          assert!(fits_allocation(bound, host), "{bound} limbs in {n}");
+        }
+      }
+      assert!(!fits_allocation(overflowing_mul_bound(widest, THRESHOLDS), narrow));
+      assert!(!fits_allocation(div_rem_bound(widest, THRESHOLDS), narrow));
+      assert!(!fits_allocation(overflowing_pow_bound(widest, THRESHOLDS), narrow));
+      assert!(fits_allocation(product_bound(widest, THRESHOLDS), narrow));
+      if B == 64 {
+        assert_eq!(pow_layout(2, 40961, widest, THRESHOLDS), (1024, 1280, 1920));
+        let need = overflowing_pow_need(2, 40961, widest, THRESHOLDS);
+        assert!(!fits_allocation(need, narrow));
+        assert!(fits_allocation(need, host));
+      }
+    }
+
     /// `square` against `multiply(x, x)` and `num-bigint` at every length from 1 to 40 (12 under
     /// Miri) at each set of [`LOWERED`], in a slice of exactly `square_need(n, t)` limbs: run once
     /// in all ones and once in zeros, it gives equal slices.

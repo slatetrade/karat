@@ -405,7 +405,9 @@
 //! `None` or unwinding), while short operands whose need fits in a local stack buffer of at most
 //! 1024 bytes (capped at `WORK_STACK`) allocate nothing. An allocation failure ends as an
 //! allocation of the standard collections does: the program aborts where it links the standard
-//! library, and panics where it does not.
+//! library, and panics where it does not. On a target whose largest allocation, `isize::MAX`
+//! bytes, is smaller than the working space of a call, the call computes as it does without `std`
+//! or `alloc`.
 //!
 //! Without `std` or `alloc` (including with `triomphe` alone), and for inherent `const fn`s, native
 //! integers, and decimals, working space stays on the stack; above the stack budget (`WORK_STACK`,
