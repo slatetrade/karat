@@ -1,4 +1,5 @@
-//! Aliases of [`Uint`], [`Int`], [`NonZeroUint`] and [`NonZeroInt`] for common widths.
+//! Aliases of [`Uint`](crate::Uint), [`Int`](crate::Int), [`NonZeroUint`](crate::NonZeroUint),
+//! [`NonZeroInt`](crate::NonZeroInt) and [`Float`] for common widths and formats.
 //!
 //! An alias is named after its sign and width, as the primitive integers are: `uN` is `Uint<UN>`
 //! and `iN` is `Int<UN>`, an integer of `N` bits in its default storage. `u0` to `u1024` and `i0`
@@ -24,15 +25,23 @@
 //! 16, 32, 64 and 128, whose names `core::num` already uses for its own types: its `NonZeroU8` is
 //! `NonZero<u8>`, a different type from `NonZeroUint<U8, NonZero<u8>>`.
 //!
-//! The crate root re-exports every alias, so `karat::u7` and `karat::aliases::u7` are the same type,
-//! and so are `karat::NonZeroU7` and `karat::aliases::NonZeroU7`.
+//! The binary floating-point formats of [`Float`] have aliases too: [`f16`](tyalias@f16),
+//! [`bf16`], [`f128`](tyalias@f128), [`f80`], [`f8e4m3`], [`f8e5m2`], [`f6e2m3`], [`f6e3m2`] and
+//! [`f4e2m1`]. Seven are re-exported at the crate root; [`f16`](tyalias@f16) and
+//! [`f128`](tyalias@f128) live in `karat::aliases` alone, because their names are those of Rust's
+//! primitive `f16` and `f128`: a module that imports them cannot name the primitives, which
+//! `core::primitive` does not re-export, so `use karat::*` never shadows them.
+//!
+//! The crate root re-exports every alias but [`f16`](tyalias@f16) and [`f128`](tyalias@f128), so
+//! `karat::u7` and `karat::aliases::u7` are the same type, and so are `karat::NonZeroU7` and
+//! `karat::aliases::NonZeroU7`, and `karat::bf16` and `karat::aliases::bf16`.
 
-// The aliases follow the names of the primitive integers.
+// The aliases follow the names of the primitive integers and floats.
 #![allow(non_camel_case_types)]
 
-use typenum::{U, U0, U2048, U4096};
+use typenum::{U5, U10, U15, U112};
 
-use crate::{Int, NonZeroInt, NonZeroUint, Uint};
+use crate::Float;
 
 /// Passes the aliases of the native storages to `$callback`. Each row is a sign, a native integer
 /// and the aliases that it stores, written `name nonzero_name = bits`: the integer alias and the
@@ -173,8 +182,6 @@ macro_rules! native_aliases {
     pub type $nonzero = NonZeroInt<U<$bits>, core::num::NonZero<$repr>>;
   };
 }
-
-native_alias_table!(native_aliases);
 
 /// Passes the aliases of the wide storages to `$callback`. Each row is an unsigned alias, a signed
 /// alias, the aliases of their non-zero integers, the `typenum` constant of their width, the width
@@ -1130,37 +1137,33 @@ macro_rules! wide_aliases {
   )+};
 }
 
-wide_alias_table!(wide_aliases);
+pub use root::*;
 
-/// An unsigned 0-bit integer, stored in `[u64; 0]`: it holds only 0 and is zero-sized.
-pub type u0 = Uint<U0, [u64; 0]>;
+/// An IEEE 754 binary16 floating-point number: 1 sign, 5 exponent and 10 significand bits
+/// (precision 11), stored in a `u16`.
+///
+/// Bias 15; largest finite `65504` (`0x7bff`), smallest normal `2^-14`, smallest subnormal
+/// `2^-24`. Has infinities and NaNs, quiet when the top significand bit is set.
+///
+/// This alias is in `karat::aliases` alone, not at the crate root, because its name is that of
+/// Rust's primitive `f16`: a module that imports it cannot name the primitive, which
+/// `core::primitive` does not re-export, so import it under another name, as in
+/// `use karat::aliases::f16 as kf16`, or write the path `karat::aliases::f16`.
+pub type f16 = Float<U5, U10>;
 
-/// A signed 0-bit integer, stored in `[u64; 0]`: it holds only 0 and is zero-sized.
-pub type i0 = Int<U0, [u64; 0]>;
+/// An IEEE 754 binary128 floating-point number: 1 sign, 15 exponent and 112 significand bits
+/// (precision 113), stored in a `u128`.
+///
+/// Bias 16383; largest finite `(2 - 2^-112) * 2^16383`, smallest normal `2^-16382`, smallest
+/// subnormal `2^-16494`. Has infinities and NaNs, quiet when the top significand bit is set.
+///
+/// This alias is in `karat::aliases` alone, not at the crate root, because its name is that of
+/// Rust's primitive `f128`: a module that imports it cannot name the primitive, which
+/// `core::primitive` does not re-export, so import it under another name, as in
+/// `use karat::aliases::f128 as kf128`, or write the path `karat::aliases::f128`.
+pub type f128 = Float<U15, U112>;
 
-/// A 2048-bit unsigned integer, stored in 32 64-bit limbs.
-pub type u2048 = Uint<U2048, [u64; 32]>;
-
-/// A 4096-bit unsigned integer, stored in 64 64-bit limbs.
-pub type u4096 = Uint<U4096, [u64; 64]>;
-
-/// A 2048-bit signed integer, stored in 32 64-bit limbs in two's complement.
-pub type i2048 = Int<U2048, [u64; 32]>;
-
-/// A 4096-bit signed integer, stored in 64 64-bit limbs in two's complement.
-pub type i4096 = Int<U4096, [u64; 64]>;
-
-/// A non-zero unsigned 2048-bit integer, stored in `[u64; 32]`.
-pub type NonZeroU2048 = NonZeroUint<U2048, [u64; 32]>;
-
-/// A non-zero unsigned 4096-bit integer, stored in `[u64; 64]`.
-pub type NonZeroU4096 = NonZeroUint<U4096, [u64; 64]>;
-
-/// A non-zero signed 2048-bit integer, stored in `[u64; 32]` in two's complement.
-pub type NonZeroI2048 = NonZeroInt<U2048, [u64; 32]>;
-
-/// A non-zero signed 4096-bit integer, stored in `[u64; 64]` in two's complement.
-pub type NonZeroI4096 = NonZeroInt<U4096, [u64; 64]>;
+pub(crate) mod root;
 
 #[cfg(test)]
 mod tests;

@@ -394,6 +394,27 @@
 //! assert_eq!(parts.widen::<u64>(), 4);
 //! ```
 //!
+//! # Floats
+//!
+//! [`Float<Exponent, Significand, Encoding, Repr>`](Float) represents binary floating-point
+//! numbers of nine standard formats, each with an alias: [`aliases::f16`], [`bf16`],
+//! [`aliases::f128`], [`f80`], [`f8e4m3`], [`f8e5m2`], [`f6e2m3`], [`f6e3m2`] and [`f4e2m1`].
+//! Seven aliases are re-exported at the crate root; [`aliases::f16`] and [`aliases::f128`] live in
+//! [`aliases`] alone so that `use karat::*` never shadows Rust's primitive `f16` and `f128`.
+//! `Encoding` is [`Ieee`], [`X87`], [`NanOnly`] or [`FiniteOnly`], and `Repr` is an unsigned
+//! native integer (`u8` to `u128`) or an array of unsigned limbs (`[u8; N]` to `[u128; N]`), by
+//! default the smallest unsigned native integer that holds the format's bits. Every storage
+//! provides the format and value constants and `to_bits` as `const fn`s, and the single bound
+//! `(E, M, C): BinaryFormat` gives generic code every constant in the default storage.
+//!
+//! ```
+//! use karat::{aliases::f16, bf16, f8e4m3};
+//!
+//! assert_eq!(f16::MAX.to_bits(), 0x7bff);
+//! assert_eq!(bf16::ONE.to_bits(), 0x3f80);
+//! assert_eq!(f8e4m3::MAX.to_bits(), 0x7e);
+//! ```
+//!
 //! # `typenum`
 //!
 //! The crate re-exports [`typenum`], so no direct dependency is needed. Digit counts are written
@@ -557,11 +578,18 @@ mod bigint;
 
 pub use typenum;
 
-pub use aliases::*;
+// The aliases but `f16` and `f128`, whose names are those of primitive types: `use karat::*`
+// must not shadow them.
+#[doc(no_inline)]
+pub use aliases::root::*;
 pub use decimal::{
   ConstDecimalOne, ConstFixedDecimal, ConvertError, ConvertTo, Decimal, DecimalAssign,
   DecimalFloat, DecimalOne, DivRound, DivideError, ExactMul, FixedDecimal, ParseError,
   ParseErrorKind, QuantizeError, Scaled, SignedFixedDecimal, UnsignedFixedDecimal, WidenTo,
+};
+pub use float::{
+  BinaryFormat, FiniteOnly, Float, FloatEncoding, FloatLayout, FloatRepr, Ieee, InfinityEncoding,
+  NanEncoding, NanOnly, X87,
 };
 pub use integer::{
   ArrayInteger, BoundedCastFrom, ByteArray, CheckedCastFrom, CheckedOps, ConstFixedInteger,
@@ -587,6 +615,7 @@ pub mod aliases;
 #[cfg_attr(docsrs, doc(cfg(feature = "arbitrary")))]
 mod arbitrary;
 mod decimal;
+mod float;
 mod format;
 mod int;
 mod integer;

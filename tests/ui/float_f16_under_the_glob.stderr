@@ -1,0 +1,15 @@
+error[E0658]: the type `f16` is unstable
+ --> tests/ui/float_f16_under_the_glob.rs:4:17
+  |
+4 |   let _: Option<f16> = None;
+  |                 ^^^
+  |
+  = note: see issue #116909 <https://github.com/rust-lang/rust/issues/116909> for more information
+
+error[E0658]: the type `f128` is unstable
+ --> tests/ui/float_f16_under_the_glob.rs:5:17
+  |
+5 |   let _: Option<f128> = None;
+  |                 ^^^^
+  |
+  = note: see issue #116909 <https://github.com/rust-lang/rust/issues/116909> for more information

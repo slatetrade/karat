@@ -1,0 +1,272 @@
+//! Binary floating-point numbers of the nine standard formats.
+
+use core::marker::PhantomData;
+
+pub use format::{
+  BinaryFormat, FiniteOnly, FloatEncoding, FloatLayout, FloatRepr, Ieee, InfinityEncoding,
+  NanEncoding, NanOnly, X87,
+};
+
+use format::{FloatValues, Spec};
+
+mod format;
+mod storage;
+mod word;
+
+/// A binary floating-point number of one of the nine standard formats, stored in `Repr`.
+///
+/// The encoding takes `1 + Exponent + Significand` bits: one sign bit at the top, `Exponent`
+/// biased exponent bits below it, and `Significand` stored significand bits at the bottom.
+/// `Exponent` and `Significand` are [`typenum`] numbers. `Significand` counts the significand bits
+/// stored in the encoding — the trailing significand field for encodings with an implicit leading
+/// bit, and for [`X87`] also its explicit integer bit — so the precision `p` is `Significand + 1`
+/// for [`Ieee`], [`NanOnly`] and [`FiniteOnly`], and `Significand` for [`X87`]. Only the nine
+/// standard triples `(Exponent, Significand, Encoding)` below implement [`BinaryFormat`]; any
+/// other triple is not a format and fails to compile.
+///
+/// # Formats
+///
+/// Every format has both signed zeros and gradual underflow. Its exponent bias is
+/// `2^(Exponent - 1) - 1`; `emax` is the bias for [`Ieee`] and [`X87`], whose top exponent holds
+/// special values, and `bias + 1` for [`NanOnly`] and [`FiniteOnly`], whose top exponent holds
+/// finite numbers.
+///
+/// | Alias | Type | Standard | Bits | `p` | Bias | Largest finite | Smallest subnormal | Infinity | NaN |
+/// |---|---|---|---|---|---|---|---|---|---|
+/// | [`f16`](crate::aliases::f16) | `Float<U5, U10>` | IEEE 754 binary16 | 16 | 11 | 15 | 65504 (`0x7bff`) | `2^-24` | yes | yes |
+/// | [`bf16`](crate::bf16) | `Float<U8, U7>` | bfloat16 | 16 | 8 | 127 | ~3.39e38 (`0x7f7f`) | `2^-133` | yes | yes |
+/// | [`f128`](crate::aliases::f128) | `Float<U15, U112>` | IEEE 754 binary128 | 128 | 113 | 16383 | `(2 - 2^-112) * 2^16383` | `2^-16494` | yes | yes |
+/// | [`f80`](crate::f80) | `Float<U15, U64, X87>` | x87 double extended | 80 | 64 | 16383 | `(2 - 2^-63) * 2^16383` | `2^-16445` | yes | yes |
+/// | [`f8e4m3`](crate::f8e4m3) | `Float<U4, U3, NanOnly>` | OCP OFP8 E4M3 | 8 | 4 | 7 | 448 (`0x7e`) | `2^-9` | no | `S.1111.111` only |
+/// | [`f8e5m2`](crate::f8e5m2) | `Float<U5, U2>` | OCP OFP8 E5M2 | 8 | 3 | 15 | 57344 (`0x7b`) | `2^-16` | `S.11111.00` | `S.11111.{01,10,11}` |
+/// | [`f6e2m3`](crate::f6e2m3) | `Float<U2, U3, FiniteOnly>` | OCP MX FP6 E2M3 | 6 | 4 | 1 | 7.5 (`0x1f`) | 0.125 | no | no |
+/// | [`f6e3m2`](crate::f6e3m2) | `Float<U3, U2, FiniteOnly>` | OCP MX FP6 E3M2 | 6 | 3 | 3 | 28 (`0x1f`) | 0.0625 | no | no |
+/// | [`f4e2m1`](crate::f4e2m1) | `Float<U2, U1, FiniteOnly>` | OCP MX FP4 E2M1 | 4 | 2 | 1 | 6 (`0x7`) | 0.5 | no | no |
+///
+/// # Encodings
+///
+/// | Marker | Infinity | NaN | Leading bit | Formats |
+/// |---|---|---|---|---|
+/// | [`Ieee`] | top exponent, fraction 0 | top exponent, fraction != 0; quiet if its top bit is set | implicit | [`f16`](crate::aliases::f16), [`bf16`](crate::bf16), [`f128`](crate::aliases::f128), [`f8e5m2`](crate::f8e5m2) |
+/// | [`X87`] | top exponent, `J = 1`, `F = 0` | top exponent, `J = 1`, `F != 0`; quiet if bit 62 is set; every unsupported encoding behaves as a signaling NaN | explicit | [`f80`](crate::f80) |
+/// | [`NanOnly`] | none | exponent and fraction all ones, either sign; quiet, with a zero payload | implicit | [`f8e4m3`](crate::f8e4m3) |
+/// | [`FiniteOnly`] | none | none | implicit | [`f6e2m3`](crate::f6e2m3), [`f6e3m2`](crate::f6e3m2), [`f4e2m1`](crate::f4e2m1) |
+///
+/// For [`X87`], `J` is the explicit integer bit (bit 63) and `F` is bits 62 to 0:
+///
+/// | Exponent | `J` | `F` | Class |
+/// |---|---|---|---|
+/// | 0 | 0 | 0 | zero |
+/// | 0 | 0 | != 0 | denormal (subnormal): `0.F * 2^-16382` |
+/// | 0 | 1 | any | pseudo-denormal: `1.F * 2^-16382`; normal, not canonical |
+/// | 1 to 32766 | 1 | any | normal |
+/// | 1 to 32766 | 0 | any | unnormal: unsupported, a signaling NaN, not canonical |
+/// | 32767 | 1 | 0 | infinity |
+/// | 32767 | 1 | != 0 | NaN: quiet if bit 62 is set |
+/// | 32767 | 0 | any | pseudo-infinity (`F = 0`) or pseudo-NaN: unsupported, a signaling NaN, not canonical |
+///
+/// # Storage
+///
+/// `Repr` is any [`FloatRepr`] with at least `1 + Exponent + Significand` bits: an unsigned native
+/// integer (`u8` to `u128`) or an array of unsigned limbs (`[u8; N]` to `[u128; N]`), least
+/// significant limb first. Without `Repr`, the default is the smallest unsigned native integer
+/// that holds the format's bits. The type is `#[repr(transparent)]` over `Repr`, so its size,
+/// alignment and ABI are `Repr`'s, with no niche. Every bit of `Repr` at index [`BITS`](Self::BITS)
+/// or above is zero.
+///
+/// `Float<U15, U64, X87, [u8; 10]>` is the packed 10-byte x87 layout,
+/// `Float<U15, U64, X87, [u32; 3]>` the 12-byte `long double` layout of i386 System V, and
+/// [`f80`](crate::f80)'s default `u128` the 16-byte layout of x86-64. C leaves the padding bits of
+/// a `long double` undefined, whereas `[u32; 3]` and `u128` require the bits above bit 79 to be
+/// zero.
+///
+/// # Constants
+///
+/// Every format and storage provides the format constants:
+///
+/// | Constant | Meaning |
+/// |---|---|
+/// | [`BITS`](Self::BITS) | Total bits in the encoding, `1 + EXPONENT_BITS + SIGNIFICAND_BITS` |
+/// | [`EXPONENT_BITS`](Self::EXPONENT_BITS) | Bits in the biased exponent field |
+/// | [`SIGNIFICAND_BITS`](Self::SIGNIFICAND_BITS) | Stored significand bits (trailing field, plus `J` for [`X87`]) |
+/// | [`EXPONENT_BIAS`](Self::EXPONENT_BIAS) | Exponent bias, `2^(EXPONENT_BITS - 1) - 1` |
+/// | [`RADIX`](Self::RADIX) | Base of the representation, `2` |
+/// | [`MANTISSA_DIGITS`](Self::MANTISSA_DIGITS) | Precision `p` in bits, leading bit included |
+/// | [`DIGITS`](Self::DIGITS) | Approximate significant base-10 digits, `floor((p - 1) * log10(2))` |
+/// | [`MIN_EXP`](Self::MIN_EXP) | One greater than the smallest normal exponent (`emin + 1`, matching std) |
+/// | [`MAX_EXP`](Self::MAX_EXP) | One greater than the largest finite exponent (`emax + 1`, matching std) |
+/// | [`MIN_10_EXP`](Self::MIN_10_EXP) | Smallest `x` such that `10^x` is at least the smallest normal value |
+/// | [`MAX_10_EXP`](Self::MAX_10_EXP) | Largest `x` such that `10^x` is at most the largest finite value |
+///
+/// Every format and storage also provides the value constants [`ZERO`](Self::ZERO),
+/// [`NEG_ZERO`](Self::NEG_ZERO), [`ONE`](Self::ONE), [`NEG_ONE`](Self::NEG_ONE),
+/// [`MAX`](Self::MAX), [`MIN`](Self::MIN), [`MIN_POSITIVE`](Self::MIN_POSITIVE),
+/// [`MIN_POSITIVE_SUBNORMAL`](Self::MIN_POSITIVE_SUBNORMAL),
+/// [`MAX_SUBNORMAL`](Self::MAX_SUBNORMAL) and [`EPSILON`](Self::EPSILON). Formats whose encoding
+/// implements [`NanEncoding`] ([`Ieee`], [`X87`] and [`NanOnly`]) provide [`NAN`](Self::NAN), and
+/// formats whose encoding implements [`InfinityEncoding`] ([`Ieee`] and [`X87`]) provide
+/// [`INFINITY`](Self::INFINITY) and [`NEG_INFINITY`](Self::NEG_INFINITY).
+///
+/// # Generic code
+///
+/// The single bound `(E, M, C): BinaryFormat` reaches every constant of `Float<E, M, C>` in its
+/// default storage:
+///
+/// ```
+/// use karat::{
+///   BinaryFormat, Float, Ieee, NanOnly,
+///   typenum::{U3, U4, U7, U8},
+/// };
+///
+/// /// The largest finite value of a format, in its default storage.
+/// fn largest<E, M, C>() -> Float<E, M, C>
+/// where
+///   (E, M, C): BinaryFormat,
+/// {
+///   Float::<E, M, C>::MAX
+/// }
+///
+/// assert_eq!(largest::<U8, U7, Ieee>().to_bits(), 0x7f7f); // bf16
+/// assert_eq!(largest::<U4, U3, NanOnly>().to_bits(), 0x7e); // f8e4m3
+/// ```
+///
+/// # Examples
+///
+/// ```
+/// use karat::{aliases::f16, bf16, f8e4m3};
+///
+/// // Each format's storage is the smallest unsigned integer that holds its bits.
+/// assert_eq!(size_of::<f16>(), 2);
+/// assert_eq!(size_of::<f8e4m3>(), 1);
+/// assert_eq!(f16::MAX.to_bits(), 0x7bff);
+/// assert_eq!(bf16::ONE.to_bits(), 0x3f80);
+/// assert_eq!(f8e4m3::MAX.to_bits(), 0x7e); // 448
+/// ```
+#[repr(transparent)]
+pub struct Float<
+  Exponent,
+  Significand,
+  Encoding = Ieee,
+  Repr = <(Exponent, Significand, Encoding) as BinaryFormat>::Repr,
+> {
+  // The `1 + Exponent + Significand` bits of the encoding, sign on top; every bit of `Repr` at
+  // index `BITS` or above is zero. A logical invariant, as `Uint`'s is: no `unsafe` code relies
+  // on it. Only this module and its submodules write the field.
+  pub(crate) repr: Repr,
+  format: PhantomData<(Exponent, Significand, Encoding)>,
+}
+
+impl<E, M, C, R> Float<E, M, C, R> {
+  /// Wraps a raw storage value that already satisfies the bit-width invariant.
+  #[inline(always)]
+  pub(crate) const fn wrap(repr: R) -> Self {
+    Self {
+      repr,
+      format: PhantomData,
+    }
+  }
+}
+
+impl<E, M, C, R: Clone> Clone for Float<E, M, C, R> {
+  #[inline]
+  fn clone(&self) -> Self {
+    Self::wrap(self.repr.clone())
+  }
+
+  /// Copies the bits of `source` into the storage of `self`, as the `clone_from` of the storage
+  /// does.
+  #[inline]
+  fn clone_from(&mut self, source: &Self) {
+    self.repr.clone_from(&source.repr);
+  }
+}
+
+impl<E, M, C, R: Copy> Copy for Float<E, M, C, R> {}
+
+impl<E, M, C, R> Default for Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  /// Returns positive zero (`+0`).
+  #[inline]
+  fn default() -> Self {
+    Self::ZERO
+  }
+}
+
+impl<E, M, C, R> Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  /// The width of the encoding in bits, `1 + EXPONENT_BITS + SIGNIFICAND_BITS`.
+  pub const BITS: u32 = <(E, M, C) as Spec>::BITS;
+  /// The number of bits in the biased exponent field.
+  pub const EXPONENT_BITS: u32 = <(E, M, C) as Spec>::EXPONENT_BITS;
+  /// The number of significand bits stored in the encoding (the trailing significand field, plus
+  /// the explicit integer bit for [`X87`]).
+  pub const SIGNIFICAND_BITS: u32 = <(E, M, C) as Spec>::SIGNIFICAND_BITS;
+  /// The exponent bias, `2^(EXPONENT_BITS - 1) - 1`.
+  pub const EXPONENT_BIAS: i32 = <(E, M, C) as Spec>::BIAS;
+  /// The radix (base) of the internal representation, `2`.
+  pub const RADIX: u32 = 2;
+  /// The number of significant digits in base 2, leading bit included.
+  pub const MANTISSA_DIGITS: u32 = <(E, M, C) as Spec>::PRECISION;
+  /// Approximate number of significant digits in base 10.
+  pub const DIGITS: u32 = <(E, M, C) as Spec>::DIGITS;
+  /// One greater than the minimum possible normal power of 2 exponent.
+  pub const MIN_EXP: i32 = <(E, M, C) as Spec>::EMIN + 1;
+  /// One greater than the maximum possible finite power of 2 exponent.
+  pub const MAX_EXP: i32 = <(E, M, C) as Spec>::EMAX + 1;
+  /// Minimum `x` value such that `10^x` is at least the smallest normal value.
+  pub const MIN_10_EXP: i32 = <(E, M, C) as Spec>::MIN_10_EXP;
+  /// Maximum `x` value such that `10^x` is at most the largest finite value.
+  pub const MAX_10_EXP: i32 = <(E, M, C) as Spec>::MAX_10_EXP;
+
+  /// Positive zero (`+0`).
+  pub const ZERO: Self = Self::wrap(<R::Values<(E, M, C)> as FloatValues<R>>::ZERO);
+  /// Negative zero (`-0`).
+  pub const NEG_ZERO: Self = Self::wrap(<R::Values<(E, M, C)> as FloatValues<R>>::NEG_ZERO);
+  /// Positive one (`+1`).
+  pub const ONE: Self = Self::wrap(<R::Values<(E, M, C)> as FloatValues<R>>::ONE);
+  /// Negative one (`-1`).
+  pub const NEG_ONE: Self = Self::wrap(<R::Values<(E, M, C)> as FloatValues<R>>::NEG_ONE);
+  /// The largest finite value.
+  pub const MAX: Self = Self::wrap(<R::Values<(E, M, C)> as FloatValues<R>>::MAX);
+  /// The smallest finite value (`-MAX`).
+  pub const MIN: Self = Self::wrap(<R::Values<(E, M, C)> as FloatValues<R>>::MIN);
+  /// The smallest positive normal value.
+  pub const MIN_POSITIVE: Self = Self::wrap(<R::Values<(E, M, C)> as FloatValues<R>>::MIN_POSITIVE);
+  /// The smallest positive value, a subnormal.
+  pub const MIN_POSITIVE_SUBNORMAL: Self =
+    Self::wrap(<R::Values<(E, M, C)> as FloatValues<R>>::MIN_POSITIVE_SUBNORMAL);
+  /// The largest subnormal value.
+  pub const MAX_SUBNORMAL: Self =
+    Self::wrap(<R::Values<(E, M, C)> as FloatValues<R>>::MAX_SUBNORMAL);
+  /// Machine epsilon, `2^(1 - MANTISSA_DIGITS)`.
+  pub const EPSILON: Self = Self::wrap(<R::Values<(E, M, C)> as FloatValues<R>>::EPSILON);
+}
+
+impl<E, M, C: NanEncoding, R> Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  /// The default NaN: positive, quiet, with a zero payload.
+  pub const NAN: Self = Self::wrap(<R::Values<(E, M, C)> as FloatValues<R>>::NAN);
+}
+
+impl<E, M, C: InfinityEncoding, R> Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  /// Positive infinity (`+∞`).
+  pub const INFINITY: Self = Self::wrap(<R::Values<(E, M, C)> as FloatValues<R>>::INFINITY);
+  /// Negative infinity (`-∞`).
+  pub const NEG_INFINITY: Self = Self::wrap(<R::Values<(E, M, C)> as FloatValues<R>>::NEG_INFINITY);
+}
+
+#[cfg(test)]
+mod tests;

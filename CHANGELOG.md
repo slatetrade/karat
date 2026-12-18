@@ -667,6 +667,26 @@ FEATURES
     `NonZeroI1` to `NonZeroI1024`, but for the native widths 8, 16, 32, 64 and 128, whose names
     `core::num` has, and `NonZeroU2048`, `NonZeroU4096`, `NonZeroI2048` and `NonZeroI4096`, so that
     `NonZeroU7` is `NonZeroOf<u7>`.
+- `Float<Exponent, Significand, Encoding, Repr>`: binary floating-point numbers of the formats that
+  a published standard defines, each with an alias: IEEE 754's binary16 and binary128, `f16` and
+  `f128`, bfloat16's `bf16`, the x87 double-extended `f80`, OCP's 8-bit `f8e4m3` and `f8e5m2`, and
+  OCP MX's `f6e2m3`, `f6e3m2` and `f4e2m1`. `f16` and `f128` are in `karat::aliases` alone, so that
+  `use karat::*` never shadows the primitive types of those names.
+  - `Encoding` is `Ieee`, `X87`, `NanOnly` or `FiniteOnly`, which says what special values the
+    format has, and `Repr` is an unsigned native integer or an array of unsigned limbs that holds
+    the bits, by default the smallest native one: `Float<U15, U64, X87, [u8; 10]>` is the packed x87
+    layout. The sealed traits `FloatEncoding`, `NanEncoding`, `InfinityEncoding`, `BinaryFormat`,
+    `FloatRepr` and `FloatLayout` relate them; `(E, M, C): BinaryFormat` alone bounds generic code.
+  - The constants: those of std's floats (`RADIX`, `MANTISSA_DIGITS`, `DIGITS`, `MIN_EXP`,
+    `MAX_EXP`, `MIN_10_EXP` and `MAX_10_EXP`), `BITS`, `EXPONENT_BITS`, `SIGNIFICAND_BITS` and
+    `EXPONENT_BIAS`, and the values `ZERO`, `NEG_ZERO`, `ONE`, `NEG_ONE`, `MAX`, `MIN`,
+    `MIN_POSITIVE`, `MIN_POSITIVE_SUBNORMAL`, `MAX_SUBNORMAL` and `EPSILON`, with `NAN` where the
+    encoding has NaNs and `INFINITY` and `NEG_INFINITY` where it has infinities.
+  - As `const fn`s of every storage: the bits, `to_bits`, `from_bits`, `try_from_bits` and
+    `wrapping_from_bits`, which drops the bits above the format for C's padded layouts; their bytes
+    in the three orders; and IEEE 754's classification, `is_nan` to `is_canonical`, `classify` and
+    `class`, which returns the new `FloatClass`. An x87 pseudo-denormal reads as its value, and the
+    unnormals, pseudo-infinities and pseudo-NaNs behave as signaling NaNs.
 - The arithmetic methods of `Decimal`, `Uint` and `Int`, inherent and in the traits, take the
   receiver and the operands by reference, as in `a.checked_add(&b)`, so that a call does not copy a
   wide value, while the operators keep the signatures of their standard traits. The casts, between
