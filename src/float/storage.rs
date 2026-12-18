@@ -473,6 +473,16 @@ macro_rules! float_storage {
       fn from_word(word: u128, _: Token) -> Self {
         word as $repr
       }
+
+      #[inline(always)]
+      fn fits_bits(&self, bits: u32, _: Token) -> bool {
+        int::$repr::fits_bits(*self, bits)
+      }
+
+      #[inline(always)]
+      fn zero_extend(&self, bits: u32, _: Token) -> Self {
+        int::$repr::zero_extend(*self, bits)
+      }
     }
 
     impl FloatRepr for $repr {}
@@ -535,6 +545,16 @@ macro_rules! float_storage {
       #[inline(always)]
       fn from_word(word: u128, _: Token) -> Self {
         int::unsigned::$layer::read_bytes(&word.to_le_bytes(), false, 0)
+      }
+
+      #[inline(always)]
+      fn fits_bits(&self, bits: u32, _: Token) -> bool {
+        int::unsigned::$layer::fits_bits(self, bits)
+      }
+
+      #[inline(always)]
+      fn zero_extend(&self, bits: u32, _: Token) -> Self {
+        int::unsigned::$layer::zero_extend(self, bits)
       }
     }
 

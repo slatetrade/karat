@@ -6,6 +6,7 @@ pub use format::{
   BinaryFormat, FiniteOnly, FloatEncoding, FloatLayout, FloatRepr, Ieee, InfinityEncoding,
   NanEncoding, NanOnly, X87,
 };
+pub use traits::{BinaryFloat, FloatInfinity, FloatNan};
 
 use format::{FloatValues, Spec};
 
@@ -176,6 +177,38 @@ mod word;
 /// | `clamp(&self, min: &Self, max: &Self)` | panics if `min` or `max` is NaN or `min > max` by IEEE comparison; otherwise a NaN `self` gives itself quieted; `max` if `self > max`, `min` if `self < min`, else `self` (`clamp(-0, +0, +0)` is `-0`) |
 ///
 /// Like `f32` and `f64`, `Float` does not implement `Eq`, `Ord` or `Hash`.
+///
+/// # Traits
+///
+/// [`BinaryFloat`] exposes the constants, bits, classification, sign and ordering methods to
+/// generic code for every [`Float`] and for `f32` and `f64`. [`FloatNan`] adds `NAN` and
+/// `is_signaling_nan` for formats with [`NanEncoding`] (plus `f32` and `f64`), and
+/// [`FloatInfinity`] adds `INFINITY` and `NEG_INFINITY` for formats with [`InfinityEncoding`]
+/// (plus `f32` and `f64`). The single bound `(E, M, C): BinaryFormat` gives `Float<E, M, C>`
+/// [`BinaryFloat`] in its default storage:
+///
+/// ```
+/// use karat::{
+///   BinaryFloat, BinaryFormat, Float, Ieee, NanOnly,
+///   typenum::{U3, U4, U7, U8},
+/// };
+///
+/// /// Sorts the values into the total order.
+/// fn sorted<E, M, C>(values: &mut [Float<E, M, C>])
+/// where
+///   (E, M, C): BinaryFormat,
+/// {
+///   values.sort_by(|a, b| a.total_cmp(b));
+/// }
+///
+/// type Bf16 = Float<U8, U7, Ieee>;
+/// let mut values = [Bf16::ONE, Bf16::NEG_ZERO, Bf16::ZERO, Bf16::MIN];
+/// sorted(&mut values);
+/// assert_eq!(values.map(|x| x.to_bits()), [0xff7f, 0x8000, 0x0000, 0x3f80]);
+///
+/// let e4m3 = Float::<U4, U3, NanOnly>::MAX;
+/// assert!(BinaryFloat::max(&e4m3, &Float::<U4, U3, NanOnly>::from_bits(0x7f)) == e4m3);
+/// ```
 ///
 /// # Generic code
 ///

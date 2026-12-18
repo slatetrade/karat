@@ -1,0 +1,23 @@
+error[E0277]: `FiniteOnly` has no NaN
+ --> tests/ui/float_nan_trait_without_nan.rs:6:17
+  |
+6 |   let _ = nan::<karat::f6e2m3>();
+  |                 ^^^^^^^^^^^^^ the encoding has no NaN
+  |
+  = help: the trait `NanEncoding` is not implemented for `FiniteOnly`
+  = note: `Ieee`, `X87` and `NanOnly` have NaNs; `FiniteOnly` has none
+help: the following other types implement trait `NanEncoding`
+ --> src/float/format.rs
+  |
+  | impl NanEncoding for Ieee {}
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^ `Ieee`
+  | impl NanEncoding for X87 {}
+  | ^^^^^^^^^^^^^^^^^^^^^^^^ `X87`
+  | impl NanEncoding for NanOnly {}
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `NanOnly`
+  = note: required for `karat::Float<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UTerm, B1>, B1>, FiniteOnly, u8>` to implement `FloatNan`
+note: required by a bound in `nan`
+ --> tests/ui/float_nan_trait_without_nan.rs:1:11
+  |
+1 | fn nan<T: karat::FloatNan>() -> T {
+  |           ^^^^^^^^^^^^^^^ required by this bound in `nan`

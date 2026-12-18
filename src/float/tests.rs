@@ -13,6 +13,7 @@ mod classes;
 mod formats;
 mod order;
 mod sign;
+mod traits;
 
 /// The encoding kind in the independent test model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, derive_more::IsVariant)]

@@ -21,7 +21,12 @@ struct SignOps<E, M, C, R> {
 }
 
 /// Independent model of `signum` for a format and bit pattern.
-fn model_signum(model: Model, pattern: u128, one_bits: u128, default_nan: Option<u128>) -> u128 {
+pub(super) fn model_signum(
+  model: Model,
+  pattern: u128,
+  one_bits: u128,
+  default_nan: Option<u128>,
+) -> u128 {
   let sign_bit = 1u128 << (model.bits() - 1);
   let (class, neg) = model.decode(pattern);
   match class {

@@ -408,7 +408,9 @@
 //! `wrapping_from_bits`), the byte arrays in little-, big- and native-endian order, and IEEE 754
 //! classification (`is_nan` to `is_canonical`, `classify`, and `class` returning [`FloatClass`])
 //! as `const fn`s, and the single bound `(E, M, C): BinaryFormat` gives generic code every
-//! constant in the default storage.
+//! constant in the default storage. Every storage also provides the sign and the order as `const
+//! fn`s, with `PartialEq` and `PartialOrd`, and the traits [`BinaryFloat`], [`FloatNan`] and
+//! [`FloatInfinity`] for generic code, implemented for `f32` and `f64` too.
 //!
 //! ```
 //! use karat::{FloatClass, aliases::f16, bf16, f80};
@@ -592,8 +594,8 @@ pub use decimal::{
   ParseErrorKind, QuantizeError, Scaled, SignedFixedDecimal, UnsignedFixedDecimal, WidenTo,
 };
 pub use float::{
-  BinaryFormat, FiniteOnly, Float, FloatClass, FloatEncoding, FloatLayout, FloatRepr, Ieee,
-  InfinityEncoding, NanEncoding, NanOnly, X87,
+  BinaryFloat, BinaryFormat, FiniteOnly, Float, FloatClass, FloatEncoding, FloatInfinity,
+  FloatLayout, FloatNan, FloatRepr, Ieee, InfinityEncoding, NanEncoding, NanOnly, X87,
 };
 pub use integer::{
   ArrayInteger, BoundedCastFrom, ByteArray, CheckedCastFrom, CheckedOps, ConstFixedInteger,
