@@ -1,0 +1,189 @@
+karat_stack_probes-2e36ac7916f9b2fd.karat_stack_probes.55b84acbed09114c-cgu.0.rcgu.o:	file format elf32-littleriscv
+
+Disassembly of section .text._RNvNtCs7mhFqkttg2C_18karat_stack_probes6canary11tail_target:
+
+00000000 <_RNvNtCs7mhFqkttg2C_18karat_stack_probes6canary11tail_target>:
+       0:      	addi	sp, sp, -0x610
+       4:      	c.addi4spn	a1, sp, 0xc
+       6:      	sw	a1, 0x60c(sp)
+       a:      	addi	a1, sp, 0x60c
+       e:      	xori	a0, a0, 0x1
+      12:      	addi	sp, sp, 0x610
+      16:      	c.jr	ra
+
+Disassembly of section .text._RNvNtCs7mhFqkttg2C_18karat_stack_probes6canary4ping:
+
+00000000 <_RNvNtCs7mhFqkttg2C_18karat_stack_probes6canary4ping>:
+       0:      	c.addi16sp	sp, -0x30
+       2:      	c.swsp	ra, 0x2c(sp)
+       4:      	c.swsp	s0, 0x28(sp)
+       6:      	c.addi4spn	s0, sp, 0x4
+       8:      	c.swsp	s0, 0x24(sp)
+       a:      	c.addi4spn	a1, sp, 0x24
+       c:      	c.beqz	a0, 0x1c <_RNvNtCs7mhFqkttg2C_18karat_stack_probes6canary4ping+0x1c>
+       e:      	c.addi	a0, -0x1
+      10:      	auipc	ra, 0x0
+			00000010:  R_RISCV_CALL_PLT	_RNvNtCs7mhFqkttg2C_18karat_stack_probes6canary4pong
+      14:      	jalr	ra, 0x0(ra) <_RNvNtCs7mhFqkttg2C_18karat_stack_probes6canary4ping+0x10>
+      18:      	c.addi	a0, 0x1
+      1a:      	c.j	0x1e <_RNvNtCs7mhFqkttg2C_18karat_stack_probes6canary4ping+0x1e>
+      1c:      	c.li	a0, 0x1
+      1e:      	c.swsp	s0, 0x24(sp)
+      20:      	c.addi4spn	a1, sp, 0x24
+      22:      	c.lwsp	ra, 0x2c(sp)
+      24:      	c.lwsp	s0, 0x28(sp)
+      26:      	c.addi16sp	sp, 0x30
+      28:      	c.jr	ra
+
+Disassembly of section .text._RNvNtCs7mhFqkttg2C_18karat_stack_probes6canary4pong:
+
+00000000 <_RNvNtCs7mhFqkttg2C_18karat_stack_probes6canary4pong>:
+       0:      	c.addi16sp	sp, -0x40
+       2:      	c.swsp	ra, 0x3c(sp)
+       4:      	c.swsp	s0, 0x38(sp)
+       6:      	c.addi4spn	s0, sp, 0x4
+       8:      	c.swsp	s0, 0x34(sp)
+       a:      	c.addi4spn	a1, sp, 0x34
+       c:      	c.beqz	a0, 0x1c <_RNvNtCs7mhFqkttg2C_18karat_stack_probes6canary4pong+0x1c>
+       e:      	c.addi	a0, -0x1
+      10:      	auipc	ra, 0x0
+			00000010:  R_RISCV_CALL_PLT	_RNvNtCs7mhFqkttg2C_18karat_stack_probes6canary4ping
+      14:      	jalr	ra, 0x0(ra) <_RNvNtCs7mhFqkttg2C_18karat_stack_probes6canary4pong+0x10>
+      18:      	c.addi	a0, 0x2
+      1a:      	c.j	0x1e <_RNvNtCs7mhFqkttg2C_18karat_stack_probes6canary4pong+0x1e>
+      1c:      	c.li	a0, 0x2
+      1e:      	c.swsp	s0, 0x34(sp)
+      20:      	c.addi4spn	a1, sp, 0x34
+      22:      	c.lwsp	ra, 0x3c(sp)
+      24:      	c.lwsp	s0, 0x38(sp)
+      26:      	c.addi16sp	sp, 0x40
+      28:      	c.jr	ra
+
+Disassembly of section .text._RNvNtCs7mhFqkttg2C_18karat_stack_probes6canary7recurse:
+
+00000000 <_RNvNtCs7mhFqkttg2C_18karat_stack_probes6canary7recurse>:
+       0:      	c.addi16sp	sp, -0x50
+       2:      	c.swsp	ra, 0x4c(sp)
+       4:      	c.swsp	s0, 0x48(sp)
+       6:      	c.swsp	s1, 0x44(sp)
+       8:      	c.mv	s1, sp
+       a:      	c.swsp	s1, 0x40(sp)
+       c:      	c.addi4spn	a1, sp, 0x40
+       e:      	c.mv	s0, a0
+      10:      	c.beqz	a0, 0x1e <_RNvNtCs7mhFqkttg2C_18karat_stack_probes6canary7recurse+0x1e>
+      12:      	addi	a0, s0, -0x1
+      16:      	auipc	ra, 0x0
+      1a:      	jalr	ra, -0x16(ra) <_RNvNtCs7mhFqkttg2C_18karat_stack_probes6canary7recurse>
+      1e:      	c.swsp	s1, 0x40(sp)
+      20:      	c.addi4spn	a1, sp, 0x40
+      22:      	c.add	a0, s0
+      24:      	c.lwsp	ra, 0x4c(sp)
+      26:      	c.lwsp	s0, 0x48(sp)
+      28:      	c.lwsp	s1, 0x44(sp)
+      2a:      	c.addi16sp	sp, 0x50
+      2c:      	c.jr	ra
+
+Disassembly of section .text.karat_probe__canary__indirect:
+
+00000000 <karat_probe__canary__indirect>:
+       0:      	c.addi	sp, -0x10
+       2:      	c.swsp	ra, 0xc(sp)
+       4:      	lui	a1, 0x0
+			00000004:  R_RISCV_HI20	_RNvNtCs7mhFqkttg2C_18karat_stack_probes6canary6target
+       8:      	addi	a1, a1, 0x0
+			00000008:  R_RISCV_LO12_I	_RNvNtCs7mhFqkttg2C_18karat_stack_probes6canary6target
+       c:      	c.swsp	a1, 0x4(sp)
+       e:      	c.addi4spn	a1, sp, 0x4
+      10:      	c.swsp	a0, 0x8(sp)
+      12:      	c.addi4spn	a0, sp, 0x8
+      14:      	c.lwsp	a1, 0x4(sp)
+      16:      	c.lwsp	a0, 0x8(sp)
+      18:      	c.jalr	a1
+      1a:      	c.addi	a0, 0x1
+      1c:      	c.lwsp	ra, 0xc(sp)
+      1e:      	c.addi	sp, 0x10
+      20:      	c.jr	ra
+
+Disassembly of section .text.karat_probe__canary__inner:
+
+00000000 <karat_probe__canary__inner>:
+       0:      	addi	sp, sp, -0x410
+       4:      	c.addi4spn	a0, sp, 0xc
+       6:      	sw	a0, 0x40c(sp)
+       a:      	addi	a0, sp, 0x40c
+       e:      	addi	sp, sp, 0x410
+      12:      	c.jr	ra
+
+Disassembly of section .text.karat_probe__canary__mutual:
+
+00000000 <karat_probe__canary__mutual>:
+       0:      	c.addi	sp, -0x10
+       2:      	c.swsp	ra, 0xc(sp)
+       4:      	c.addi4spn	a1, sp, 0x8
+       6:      	c.swsp	a0, 0x8(sp)
+       8:      	c.lwsp	a0, 0x8(sp)
+       a:      	auipc	ra, 0x0
+			0000000a:  R_RISCV_CALL_PLT	_RNvNtCs7mhFqkttg2C_18karat_stack_probes6canary4ping
+       e:      	jalr	ra, 0x0(ra) <karat_probe__canary__mutual+0xa>
+      12:      	c.lwsp	ra, 0xc(sp)
+      14:      	c.addi	sp, 0x10
+      16:      	c.jr	ra
+
+Disassembly of section .text.karat_probe__canary__outer:
+
+00000000 <karat_probe__canary__outer>:
+       0:      	c.addi16sp	sp, -0x100
+       2:      	c.swsp	ra, 0xfc(sp)
+       4:      	c.swsp	s0, 0xf8(sp)
+       6:      	c.swsp	s1, 0xf4(sp)
+       8:      	addi	sp, sp, -0x720
+       c:      	addi	s0, sp, 0x7ff
+      10:      	c.addi	s0, 0x11
+      12:      	c.addi4spn	s1, sp, 0x10
+      14:      	c.sw	s1, 0x0(s0)
+      16:      	addi	a0, sp, 0x7ff
+      1a:      	c.addi	a0, 0x11
+      1c:      	auipc	ra, 0x0
+			0000001c:  R_RISCV_CALL_PLT	karat_probe__canary__inner
+      20:      	jalr	ra, 0x0(ra) <karat_probe__canary__outer+0x1c>
+      24:      	c.sw	s1, 0x0(s0)
+      26:      	addi	a0, sp, 0x7ff
+      2a:      	c.addi	a0, 0x11
+      2c:      	addi	sp, sp, 0x720
+      30:      	c.lwsp	ra, 0xfc(sp)
+      32:      	c.lwsp	s0, 0xf8(sp)
+      34:      	c.lwsp	s1, 0xf4(sp)
+      36:      	c.addi16sp	sp, 0x100
+      38:      	c.jr	ra
+
+Disassembly of section .text.karat_probe__canary__recursive:
+
+00000000 <karat_probe__canary__recursive>:
+       0:      	c.addi	sp, -0x10
+       2:      	c.swsp	ra, 0xc(sp)
+       4:      	c.addi4spn	a1, sp, 0x8
+       6:      	c.swsp	a0, 0x8(sp)
+       8:      	c.lwsp	a0, 0x8(sp)
+       a:      	auipc	ra, 0x0
+			0000000a:  R_RISCV_CALL_PLT	_RNvNtCs7mhFqkttg2C_18karat_stack_probes6canary7recurse
+       e:      	jalr	ra, 0x0(ra) <karat_probe__canary__recursive+0xa>
+      12:      	c.lwsp	ra, 0xc(sp)
+      14:      	c.addi	sp, 0x10
+      16:      	c.jr	ra
+
+Disassembly of section .text.karat_probe__canary__tail:
+
+00000000 <karat_probe__canary__tail>:
+       0:      	c.addi	sp, -0x10
+       2:      	c.swsp	ra, 0xc(sp)
+       4:      	c.addi4spn	a1, sp, 0x8
+       6:      	c.swsp	a0, 0x8(sp)
+       8:      	c.lwsp	a0, 0x8(sp)
+       a:      	slli	a1, a0, 0x1
+       e:      	c.add	a0, a1
+      10:      	auipc	ra, 0x0
+			00000010:  R_RISCV_CALL_PLT	_RNvNtCs7mhFqkttg2C_18karat_stack_probes6canary11tail_target
+      14:      	jalr	ra, 0x0(ra) <karat_probe__canary__tail+0x10>
+      18:      	c.lwsp	ra, 0xc(sp)
+      1a:      	c.addi	sp, 0x10
+      1c:      	c.jr	ra

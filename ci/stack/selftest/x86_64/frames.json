@@ -1,0 +1,93 @@
+[
+  {
+    "FileSummary": {
+      "File": "karat_stack_probes-f56b4cf3e1110dad.karat_stack_probes.fccdf1f37e39fabd-cgu.0.rcgu.o",
+      "Format": "elf64-x86-64",
+      "Arch": "x86_64",
+      "AddressSize": "64bit",
+      "LoadName": "<Not found>"
+    },
+    "StackSizes": [
+      {
+        "Entry": {
+          "Functions": [
+            "_RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary11tail_target"
+          ],
+          "Size": 1416
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "_RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary4ping"
+          ],
+          "Size": 56
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "_RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary4pong"
+          ],
+          "Size": 72
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "_RNvNtCslHFGeLOTTZh_18karat_stack_probes6canary7recurse"
+          ],
+          "Size": 88
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "karat_probe__canary__indirect"
+          ],
+          "Size": 24
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "karat_probe__canary__inner"
+          ],
+          "Size": 904
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "karat_probe__canary__mutual"
+          ],
+          "Size": 8
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "karat_probe__canary__outer"
+          ],
+          "Size": 2072
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "karat_probe__canary__recursive"
+          ],
+          "Size": 8
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "karat_probe__canary__tail"
+          ],
+          "Size": 8
+        }
+      }
+    ]
+  }
+]
