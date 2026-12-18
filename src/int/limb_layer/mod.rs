@@ -5815,6 +5815,15 @@ macro_rules! limb_layer {
       }
     }
 
+    /// Swaps the low `len` limbs of `x` and `y`.
+    const fn swap_low<const N: usize>(x: &mut [Limb; N], y: &mut [Limb; N], len: usize) {
+      let mut i = 0;
+      while i < len {
+        (x[i], y[i]) = (y[i], x[i]);
+        i += 1;
+      }
+    }
+
     /// Extended greatest common divisor of `a` and `b` of at most 128 bits without working space,
     /// placing `x` and `y` in two's complement over `N` limbs.
     const fn extended_gcd_u128<const N: usize>(
@@ -5932,11 +5941,13 @@ macro_rules! limb_layer {
     }
 
     /// Completes `extended_gcd_in`'s pair from the coefficient that Lehmer's steps track, the one
-    /// of `other`, and returns the coefficient `y` of `divisor`: `x[..n]` holds the magnitude of
-    /// the tracked one, for `n` the longer operand's limbs, and `negative` its sign. On return `x`
-    /// holds that coefficient, and both are in two's complement over `N` limbs, with
+    /// of `other`, and returns the coefficient `y` of `divisor`: `x` holds the magnitude of the
+    /// tracked one in its low `divisor.len()` limbs and zeros above, and `negative` its sign. On
+    /// return `x` holds that coefficient, and both are in two's complement over `N` limbs, with
     /// `gcd = other * x + divisor * y`. `other` and `divisor` hold the operands' significant
-    /// limbs, and `work` at least `other.len()` limbs.
+    /// limbs, and `work` at least `other.len()` limbs. Euclid's coefficients bound `|x|` by
+    /// `max(1, divisor / (2 * gcd))`, below `2^(B * divisor.len() - 1)`, so `x` takes its sign in
+    /// those limbs.
     ///
     /// `y = (gcd - other * x) / divisor` is an exact division, which Hensel's division computes
     /// from the low limbs up once each term loses the factor `2^c`, for `c` the trailing zeros of
@@ -5967,14 +5978,15 @@ macro_rules! limb_layer {
       work: &mut [Limb],
       t: Thresholds,
     ) -> [Limb; N] {
-      let n = larger(other.len(), divisor.len());
+      let width = divisor.len();
       let c = match lowest_one(gcd) {
         Some(c) => c,
         None => 0,
       };
       let other_bits = slice_bits(other);
       let d = other_bits - slice_bits(gcd);
-      let e = (other_bits + slice_bits(x.split_at(n).0) + 1).saturating_sub(slice_bits(divisor));
+      let x_bits = slice_bits(x.split_at(width).0);
+      let e = (other_bits + x_bits + 1).saturating_sub(slice_bits(divisor));
       let f = if d < e { d } else { e };
       let k = (f / Limb::BITS) as usize + 1;
       let mut y = [0; N];
@@ -6018,9 +6030,9 @@ macro_rules! limb_layer {
       }
       sign_fill(&mut y, k);
       if negative {
-        negate_in_place(x.split_at_mut(n).0);
+        negate_in_place(x.split_at_mut(width).0);
       }
-      sign_fill(x, n);
+      sign_fill(x, width);
       y
     }
 
@@ -6060,6 +6072,12 @@ macro_rules! limb_layer {
       };
       let c = if za < zb { za } else { zb };
       let track_lhs = zb == c;
+      // Each step keeps `x * b + y * a` equal to the untracked operand, for `x` and `y` the
+      // magnitudes of the tracked operand's coefficients in `a` and `b`: each magnitude is at most
+      // the untracked operand over a remainder (Euclid's cofactor bound,
+      // `|s_i| <= untracked / r_(i - 1)`), so the cosequence runs over the untracked operand's
+      // `width` significant limbs.
+      let width = if track_lhs { lb } else { la };
 
       let mut gcd = [0; N];
       let mut x = [0; N];
@@ -6100,11 +6118,7 @@ macro_rules! limb_layer {
             k += 1;
           }
           (an, bn) = (bn, an);
-          let mut k = 0;
-          while k < n {
-            (x[k], y[k]) = (y[k], x[k]);
-            k += 1;
-          }
+          swap_low(&mut x, &mut y, width);
           even = !even;
         }
 
@@ -6136,7 +6150,7 @@ macro_rules! limb_layer {
             let prev_len = an;
             an = slice_significant(a.split_at(prev_len).0);
             bn = slice_significant(b.split_at(prev_len).0);
-            apply_cosequence(x.split_at_mut(n).0, y.split_at_mut(n).0, m);
+            apply_cosequence(x.split_at_mut(width).0, y.split_at_mut(width).0, m);
             if !step_even {
               even = !even;
             }
@@ -6151,11 +6165,7 @@ macro_rules! limb_layer {
                 k += 1;
               }
               (an, bn) = (bn, an);
-              let mut k = 0;
-              while k < n {
-                (x[k], y[k]) = (y[k], x[k]);
-                k += 1;
-              }
+              swap_low(&mut x, &mut y, width);
               even = !even;
             }
           } else {
@@ -6163,15 +6173,13 @@ macro_rules! limb_layer {
             let (qp, div_rest) = step_work.split_at_mut(qn_max);
             let qn;
             (an, bn, qn) = div_rem_step_into_qp(qp, a, an, b, bn, div_rest, t);
-            let sn = slice_significant(y.split_at(n).0);
-            if sn == 0 {
-              let mut k = 0;
-              while k < n {
-                (x[k], y[k]) = (y[k], x[k]);
-                k += 1;
-              }
-            } else {
-              debug_assert!(qn + sn <= n + 1, "cosequence product exceeds n + 1 limbs");
+            let sn = slice_significant(y.split_at(width).0);
+            if sn > 0 {
+              // `q * y` is at most the next magnitude `x + q * y`, below `2^(B * width)`, and a
+              // quotient of `qn` limbs times a magnitude of `sn` is at least
+              // `2^(B * (qn + sn - 2))`: the product takes at most `width + 1` limbs, the top one
+              // zero.
+              debug_assert!(qn + sn <= width + 1, "cosequence product exceeds its width");
               let (prod, mul_scratch) = div_rest.split_at_mut(qn + sn);
               let product_t = fitting(multiply_need(qn, sn, t), mul_scratch.len(), t);
               multiply(
@@ -6181,18 +6189,14 @@ macro_rules! limb_layer {
                 mul_scratch,
                 product_t,
               );
-              if qn + sn == n + 1 {
-                debug_assert!(prod[n] == 0, "cosequence product overflowed n limbs");
+              if qn + sn == width + 1 {
+                debug_assert!(prod[width] == 0, "cosequence product overflowed its width");
               }
-              let prod_len = smaller(qn + sn, n);
-              let carry = add_assign(x.split_at_mut(n).0, prod.split_at(prod_len).0);
-              debug_assert!(!carry, "cosequence addition overflowed n limbs");
-              let mut k = 0;
-              while k < n {
-                (x[k], y[k]) = (y[k], x[k]);
-                k += 1;
-              }
+              let prod_len = smaller(qn + sn, width);
+              let carry = add_assign(x.split_at_mut(width).0, prod.split_at(prod_len).0);
+              debug_assert!(!carry, "cosequence addition overflowed its width");
             }
+            swap_low(&mut x, &mut y, width);
             even = !even;
           }
         }
@@ -6204,8 +6208,8 @@ macro_rules! limb_layer {
         }
       }
 
-      // `x[..n]` holds the magnitude of the coefficient of the tracked operand, which is negative
-      // after an odd count of steps from `lhs` and an even one from `rhs`.
+      // `x[..width]` holds the magnitude of the coefficient of the tracked operand, which is
+      // negative after an odd count of steps from `lhs` and an even one from `rhs`.
       let negative = if track_lhs { !even } else { even };
       let (other, divisor) = if track_lhs {
         (lhs.split_at(la).0, rhs.split_at(lb).0)
@@ -6283,7 +6287,6 @@ macro_rules! limb_layer {
       la: usize,
       lb: usize,
     ) -> ([Limb; N], [Limb; N], [Limb; N]) {
-      let n = larger(la, lb);
       let za = match lowest_one(lhs) {
         Some(z) => z,
         None => 0,
@@ -6294,6 +6297,9 @@ macro_rules! limb_layer {
       };
       let c = if za < zb { za } else { zb };
       let track_lhs = zb == c;
+      // As in `extended_gcd_in`, no magnitude of the cosequence passes the untracked operand, and
+      // the cosequence runs over its `width` significant limbs.
+      let width = if track_lhs { lb } else { la };
       let mut x = [0; N];
       let mut y = [0; N];
       if track_lhs {
@@ -6306,7 +6312,7 @@ macro_rules! limb_layer {
       let (mut a, mut b, mut an, mut bn) = (*lhs, *rhs, la, lb);
       if matches!(cmp_slices(a.split_at(an).0, b.split_at(bn).0), Ordering::Less) {
         (a, b, an, bn) = (b, a, bn, an);
-        (x, y) = (y, x);
+        swap_low(&mut x, &mut y, width);
         even = !even;
       }
       while bn > 0 {
@@ -6331,27 +6337,30 @@ macro_rules! limb_layer {
           let prev_len = an;
           an = slice_significant(a.split_at(prev_len).0);
           bn = slice_significant(b.split_at(prev_len).0);
-          apply_cosequence(x.split_at_mut(n).0, y.split_at_mut(n).0, m);
+          apply_cosequence(x.split_at_mut(width).0, y.split_at_mut(width).0, m);
           if !step_even {
             even = !even;
           }
           if bn > 0 && matches!(cmp_slices(a.split_at(an).0, b.split_at(bn).0), Ordering::Less) {
             (a, b, an, bn) = (b, a, bn, an);
-            (x, y) = (y, x);
+            swap_low(&mut x, &mut y, width);
             even = !even;
           }
         } else {
           let (quotient, remainder) = div_rem(&a, &b);
           (a, b, an) = (b, remainder, bn);
           bn = significant_limbs(&b);
-          // The next cosequence value, `x + quotient * y`, is below `2^(B * n)`.
-          if slice_significant(y.split_at(n).0) > 0 {
+          // The next cosequence value, `x + quotient * y`, is below `2^(B * width)`.
+          if slice_significant(y.split_at(width).0) > 0 {
             let (product, overflow) = overflowing_mul(&quotient, &y);
-            debug_assert!(!overflow, "the cosequence product passed the storage");
-            let carry = add_assign(x.split_at_mut(n).0, product.split_at(n).0);
-            debug_assert!(!carry, "the cosequence addition passed n limbs");
+            debug_assert!(
+              !overflow && slice_significant(&product) <= width,
+              "the cosequence product passed its width"
+            );
+            let carry = add_assign(x.split_at_mut(width).0, product.split_at(width).0);
+            debug_assert!(!carry, "the cosequence addition passed its width");
           }
-          (x, y) = (y, x);
+          swap_low(&mut x, &mut y, width);
           even = !even;
         }
       }
