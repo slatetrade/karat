@@ -2,6 +2,7 @@
 
 <h1>karat</h1>
 
+[![GitHub][github-badge]][github-url]
 [![Crates.io][crates-badge]][crates-url]
 [![Docs.rs][docs-badge]][docs-url]
 [![CI][ci-badge]][ci-url]
@@ -299,12 +300,14 @@ See [LICENSE-APACHE](LICENSE-APACHE) and [LICENSE-MIT](LICENSE-MIT) for details.
 
 Copyright (c) 2026 SlateTrade Authors.
 
+[github-badge]: https://img.shields.io/badge/github-slatetrade%2Fkarat-1E3A5F?style=flat-square&logo=github&logoColor=38BDF8&labelColor=0E1520
 [crates-badge]: https://img.shields.io/crates/v/karat?style=flat-square&logo=rust&logoColor=38BDF8&label=crates.io&labelColor=0E1520&color=0EA5E9
 [docs-badge]: https://img.shields.io/docsrs/karat?style=flat-square&logo=docsdotrs&logoColor=38BDF8&label=docs.rs&labelColor=0E1520&color=0284C7
 [ci-badge]: https://img.shields.io/github/actions/workflow/status/slatetrade/karat/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=38BDF8&label=ci&labelColor=0E1520
 [codecov-badge]: https://img.shields.io/codecov/c/github/slatetrade/karat?style=flat-square&logo=codecov&logoColor=2DD4BF&label=coverage&labelColor=0E1520
 [license-badge]: https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-2E425B?style=flat-square&labelColor=0E1520
 
+[github-url]: https://github.com/slatetrade/karat
 [crates-url]: https://crates.io/crates/karat
 [docs-url]: https://docs.rs/karat
 [ci-url]: https://github.com/slatetrade/karat/actions/workflows/ci.yml

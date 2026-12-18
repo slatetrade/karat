@@ -1,0 +1,93 @@
+[
+  {
+    "FileSummary": {
+      "File": "karat_stack_probes-af487d8d3773d6be.karat_stack_probes.cf015afd7d1ea84c-cgu.0.rcgu.o",
+      "Format": "elf32-littlearm",
+      "Arch": "arm",
+      "AddressSize": "32bit",
+      "LoadName": "<Not found>"
+    },
+    "StackSizes": [
+      {
+        "Entry": {
+          "Functions": [
+            "_RNvNtCshLSPlEJ9HGG_18karat_stack_probes6canary11tail_target"
+          ],
+          "Size": 1548
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "_RNvNtCshLSPlEJ9HGG_18karat_stack_probes6canary4ping"
+          ],
+          "Size": 56
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "_RNvNtCshLSPlEJ9HGG_18karat_stack_probes6canary4pong"
+          ],
+          "Size": 72
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "_RNvNtCshLSPlEJ9HGG_18karat_stack_probes6canary7recurse"
+          ],
+          "Size": 88
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "karat_probe__canary__indirect"
+          ],
+          "Size": 16
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "karat_probe__canary__inner"
+          ],
+          "Size": 1036
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "karat_probe__canary__mutual"
+          ],
+          "Size": 16
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "karat_probe__canary__outer"
+          ],
+          "Size": 2072
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "karat_probe__canary__recursive"
+          ],
+          "Size": 16
+        }
+      },
+      {
+        "Entry": {
+          "Functions": [
+            "karat_probe__canary__tail"
+          ],
+          "Size": 16
+        }
+      }
+    ]
+  }
+]
