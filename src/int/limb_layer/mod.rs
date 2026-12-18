@@ -5442,6 +5442,34 @@ macro_rules! limb_layer {
       }
     }
 
+    /// Replaces `limbs` with its two's complement, `!limbs + 1`, over its length.
+    const fn negate_in_place(limbs: &mut [Limb]) {
+      let mut carry = true;
+      let mut i = 0;
+      while i < limbs.len() {
+        let (limb, next) = (!limbs[i]).overflowing_add(carry as Limb);
+        limbs[i] = limb;
+        carry = next;
+        i += 1;
+      }
+    }
+
+    /// Sets the limbs of `value` from `len` up to the sign of the two's complement integer in its
+    /// low `len` limbs: all ones where the top bit of limb `len - 1` is set, and zeros otherwise.
+    /// Requires `1 <= len <= N`.
+    const fn sign_fill<const N: usize>(value: &mut [Limb; N], len: usize) {
+      let fill = if value[len - 1] >> (Limb::BITS - 1) != 0 {
+        Limb::MAX
+      } else {
+        0
+      };
+      let mut i = len;
+      while i < N {
+        value[i] = fill;
+        i += 1;
+      }
+    }
+
     /// Extended greatest common divisor of `a` and `b` of at most 128 bits without working space,
     /// placing `x` and `y` in two's complement over `N` limbs.
     const fn extended_gcd_u128<const N: usize>(
@@ -5497,8 +5525,9 @@ macro_rules! limb_layer {
 
     /// The limbs of working space that `extended_gcd_in` reserves for operands of `la` and `lb`
     /// significant limbs: the cosequence pair lives in two of the three return arrays, while
-    /// `work` holds `a` (`n + 1`), `b` (`n`), and the step scratch in Phase 1, or the shifted
-    /// operand, low product and Mulders scratch (`2 * n + low_product_need(n, t)`) in Phase 2.
+    /// `work` holds `a` (`n + 1`), `b` (`n`), and the step scratch in Phase 1, or, in
+    /// `bezout_coefficients`, the shifted operand and the scratch of its product, at most
+    /// `2 * n + low_product_need(n, t)` for Mulders' low product of `n` limbs.
     const fn extended_gcd_need(la: usize, lb: usize, t: Thresholds) -> usize {
       if la == 0 || lb == 0 {
         return 0;
@@ -5545,10 +5574,107 @@ macro_rules! limb_layer {
       }
     }
 
+    /// Completes `extended_gcd_in`'s pair from the coefficient that Lehmer's steps track, the one
+    /// of `other`, and returns the coefficient `y` of `divisor`: `x[..n]` holds the magnitude of
+    /// the tracked one, for `n` the longer operand's limbs, and `negative` its sign. On return `x`
+    /// holds that coefficient, and both are in two's complement over `N` limbs, with
+    /// `gcd = other * x + divisor * y`. `other` and `divisor` hold the operands' significant
+    /// limbs, and `work` at least `other.len()` limbs.
+    ///
+    /// `y = (gcd - other * x) / divisor` is an exact division, which Hensel's division computes
+    /// from the low limbs up once each term loses the factor `2^c`, for `c` the trailing zeros of
+    /// `gcd`, which both operands have and which leave `divisor >> c` odd. Euclid's coefficients
+    /// bound `|y|` by `max(1, other / (2 * gcd))`, below `2^(B * k - 1)` for the `k` significant
+    /// limbs of `other >> c`, so the product, the difference and the division run modulo
+    /// `2^(B * k)`, and `y` is the integer of `k` limbs in two's complement. The product takes the
+    /// significant limbs of the magnitude below `k`: a row of limb products for each of a few, and
+    /// the rectangular or Mulders' low product of `add_low_tail` for more. A short operand or a
+    /// short coefficient so costs a pass over `k` limbs, not a product and a division of `n` limbs.
+    /// The product and the division take their forms at `t` where their scratch fits the rest of
+    /// `work`, and at `PLAIN`, which takes none, otherwise.
+    const fn bezout_coefficients<const N: usize>(
+      x: &mut [Limb; N],
+      gcd: &[Limb; N],
+      other: &[Limb],
+      divisor: &[Limb],
+      negative: bool,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> [Limb; N] {
+      let n = larger(other.len(), divisor.len());
+      let c = match lowest_one(gcd) {
+        Some(c) => c,
+        None => 0,
+      };
+      let mut y = [0; N];
+      // `(gcd - other * x) >> c` modulo `2^(B * k)`, into `y[..k]`.
+      let k = {
+        let (shifted, scratch) = work.split_at_mut(other.len());
+        shift_right_padded(shifted, other, c);
+        let k = slice_significant(shifted);
+        debug_assert!(k >= 1, "the shifted operand is zero");
+        let (low, _) = y.split_at_mut(k);
+        shift_right_padded(low, gcd, c);
+        let sn = slice_significant(x.split_at(k).0);
+        if sn > 0 {
+          // `add_low_tail` adds the product: a positive coefficient, whose product comes off, takes
+          // it between two negations.
+          if !negative {
+            negate_in_place(low);
+          }
+          let product_t = if add_low_tail_need(k, sn, t) <= scratch.len() {
+            t
+          } else {
+            PLAIN
+          };
+          add_low_tail(
+            low,
+            x.split_at(k).0,
+            sn,
+            shifted.split_at(k).0,
+            scratch,
+            product_t,
+          );
+          if !negative {
+            negate_in_place(low);
+          }
+        }
+        k
+      };
+      {
+        let (shifted, scratch) = work.split_at_mut(k);
+        shift_right_padded(shifted, divisor, c);
+        let dk = slice_significant(shifted);
+        debug_assert!(
+          dk >= 1 && shifted[0] & 1 == 1,
+          "the shifted divisor is not odd"
+        );
+        let inverse = inverse_of_odd_limb(shifted[0]);
+        let division_t = if exact_divide_need(k, dk, t) <= scratch.len() {
+          t
+        } else {
+          PLAIN
+        };
+        exact_divide_halves(
+          y.split_at_mut(k).0,
+          shifted.split_at(dk).0,
+          inverse,
+          scratch,
+          division_t,
+        );
+      }
+      sign_fill(&mut y, k);
+      if negative {
+        negate_in_place(x.split_at_mut(n).0);
+      }
+      sign_fill(x, n);
+      y
+    }
+
     /// Extended greatest common divisor `(gcd, x, y)` of `lhs` and `rhs` of `la` and `lb`
     /// significant limbs, with `x` and `y` in two's complement over `N` limbs, computed in `work`
     /// of at least `extended_gcd_need(la, lb, t)` limbs: tracks one cosequence through Lehmer's
-    /// reduction and derives the second coefficient via a low product and Hensel's exact division.
+    /// reduction and derives the second coefficient by `bezout_coefficients`.
     const fn extended_gcd_in<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
@@ -5592,7 +5718,7 @@ macro_rules! limb_layer {
       }
       let mut even = true;
 
-      let (an, bn) = {
+      {
         let (a, rest) = work.split_at_mut(n + 1);
         let (b, step_work) = rest.split_at_mut(n);
         let mut i = 0;
@@ -5716,87 +5842,22 @@ macro_rules! limb_layer {
           gcd[k] = a[k];
           k += 1;
         }
-        (an, bn)
-      };
-      let _ = bn;
-
-      // `y[..n]` holds the unsigned magnitude `|s0|` for `low_product`; `x` becomes the signed
-      // tracked coefficient in two's complement over `N` limbs.
-      let mut k = 0;
-      while k < n {
-        y[k] = x[k];
-        k += 1;
-      }
-      while k < N {
-        y[k] = 0;
-        k += 1;
-      }
-      let neg = if track_lhs { !even } else { even };
-      if neg {
-        let mut carry = true;
-        let mut i = 0;
-        while i < n {
-          let (limb, ovf) = (!x[i]).overflowing_add(carry as Limb);
-          x[i] = limb;
-          carry = ovf;
-          i += 1;
-        }
-      }
-      let fill_x = if x[n - 1] >> (Limb::BITS - 1) != 0 {
-        Limb::MAX
-      } else {
-        0
-      };
-      let mut i = n;
-      while i < N {
-        x[i] = fill_x;
-        i += 1;
       }
 
+      // `x[..n]` holds the magnitude of the coefficient of the tracked operand, which is negative
+      // after an odd count of steps from `lhs` and an even one from `rhs`.
+      let negative = if track_lhs { !even } else { even };
       let (other, divisor) = if track_lhs {
         (lhs.split_at(la).0, rhs.split_at(lb).0)
       } else {
         (rhs.split_at(lb).0, lhs.split_at(la).0)
       };
-      {
-        let (o_shifted, rest) = work.split_at_mut(n);
-        let (low, lp_scratch) = rest.split_at_mut(n);
-        shift_right_padded(o_shifted, other, c);
-        low_product(low, o_shifted, y.split_at(n).0, lp_scratch, t);
-        shift_right_padded(y.split_at_mut(n).0, gcd.split_at(an).0, c);
-        if neg {
-          add_n(y.split_at_mut(n).0, low);
-        } else {
-          sub_assign(y.split_at_mut(n).0, low);
-        }
-      }
-      {
-        let (d_buf, div_scratch) = work.split_at_mut(n);
-        shift_right_padded(d_buf, divisor, c);
-        let dn = slice_significant(d_buf);
-        debug_assert!(dn >= 1 && d_buf[0] & 1 == 1, "shifted divisor is not odd");
-        let inv = inverse_of_odd_limb(d_buf[0]);
-        exact_divide_halves(
-          y.split_at_mut(n).0,
-          d_buf.split_at(dn).0,
-          inv,
-          div_scratch,
-          t,
-        );
-      }
-      let fill_y = if y[n - 1] >> (Limb::BITS - 1) != 0 {
-        Limb::MAX
+      let derived = bezout_coefficients(&mut x, &gcd, other, divisor, negative, work, t);
+      if track_lhs {
+        (gcd, x, derived)
       } else {
-        0
-      };
-      let mut j = n;
-      while j < N {
-        y[j] = fill_y;
-        j += 1;
+        (gcd, derived, x)
       }
-      let _ = an;
-
-      if track_lhs { (gcd, x, y) } else { (gcd, y, x) }
     }
 
     /// `extended_gcd_in` with `K` arrays of the storage as its working space, or with the local

@@ -4480,6 +4480,78 @@ macro_rules! limb_layer_tests {
         check_gcd_and_lcm_at_64();
       }
     }
+
+    /// The limb products of `bezout_coefficients` at `THRESHOLDS` for a shifted operand of `k`
+    /// significant limbs, a tracked magnitude of `sn` significant limbs below `k`, and a shifted
+    /// divisor of `dk` significant limbs below `k`, where both of its kernels take their forms
+    /// without scratch, which the assertion checks: a row of `k - i` limb products for each limb
+    /// `i` of the magnitude, and for each of the `k` quotient limbs of Hensel's division a product
+    /// by the inverse and one for each limb of the divisor that the step subtracts.
+    fn bezout_products(k: usize, sn: usize, dk: usize) -> usize {
+      assert!(
+        add_low_tail_need(k, sn.max(1), THRESHOLDS) == 0
+          && exact_divide_need(k, dk, THRESHOLDS) == 0,
+        "the kernels take scratch for {k}, {sn} and {dk} limbs"
+      );
+      let rows: usize = (0..sn).map(|i| k - i).sum();
+      let steps: usize = (0..k)
+        .map(|i| 1 + if i + 1 < k { dk.min(k - i) } else { 0 })
+        .sum();
+      rows + steps
+    }
+
+    /// `extended_gcd` of `2^65536 - 1` and 11, in both orders, against `num-bigint`, and the limb
+    /// products of its reconstruction, which `bezout_products` counts from the lengths that
+    /// `bezout_coefficients` takes: both operands are odd, so the steps track the coefficient of
+    /// `lhs` and Hensel's division divides by `rhs`. With `lhs` wide, that coefficient is -4: one
+    /// row and one division step for each limb, against 2,102,098 limb products for a Mulders' low
+    /// product of 8192 limbs of 8 bits. With `lhs` 11, every value is taken modulo one limb. An
+    /// array of 65536 bits is 8 KiB, which this function holds in its own frame.
+    #[inline(never)]
+    fn check_the_reconstruction_of_a_short_operand() {
+      const N: usize = 65536 / B as usize;
+      let wide = [Limb::MAX; N];
+      let mut eleven = [0; N];
+      eleven[0] = 11;
+      for (lhs, rhs, bound) in [(&wide, &eleven, 3 * N), (&eleven, &wide, 3)] {
+        let (a, b) = (
+          bigint::from_limbs(lhs, false),
+          bigint::from_limbs(rhs, false),
+        );
+        let expected = big_extended_gcd(&a, &b);
+        let (eg, ex, ey) = extended_gcd(lhs, rhs);
+        assert_eq!(
+          (
+            bigint::from_limbs(&eg, false),
+            bigint::from_limbs(&ex, true),
+            bigint::from_limbs(&ey, true),
+          ),
+          expected,
+          "extended_gcd of {} and {} limbs",
+          significant_limbs(lhs),
+          significant_limbs(rhs)
+        );
+        let k = significant_limbs(lhs);
+        let modulus = BigInt::from(1u8) << (B as usize * k);
+        let tail = BigInt::from(expected.1.magnitude().clone()) % &modulus;
+        let sn = tail.bits().div_ceil(u64::from(B)) as usize;
+        let divisor: [Limb; N] = bigint::to_limbs_of(&(&b % &modulus), false).unwrap();
+        let dk = significant_limbs(&divisor);
+        let products = bezout_products(k, sn, dk);
+        assert!(
+          products <= bound,
+          "{products} limb products for {k}, {sn} and {dk} limbs"
+        );
+      }
+    }
+
+    /// The reconstruction of the second Bézout coefficient costs a pass over the long operand: see
+    /// `check_the_reconstruction_of_a_short_operand`.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri runs the divisions of 65536-bit values slowly")]
+    fn the_reconstruction_of_a_short_operand() {
+      check_the_reconstruction_of_a_short_operand();
+    }
   };
   (signed unsigned: $unsigned:ident) => {
     use core::cmp::Ordering;
