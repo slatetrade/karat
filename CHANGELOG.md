@@ -691,6 +691,10 @@ FEATURES
     value.
   - The aliases `AtomicUint<Bits, Repr>` and `AtomicInt<Bits, Repr>`, and `AtomicU1` to `AtomicU63`
     and `AtomicI1` to `AtomicI63` but for the native widths, whose names core has.
+  - `Decimal` over a native storage, with the alias `AtomicDecimal<Integral, Fraction, Repr>`:
+    `fetch_max` and `fetch_min`, and `fetch_checked_add`, `fetch_checked_sub`,
+    `fetch_saturating_add` and `fetch_saturating_sub` against the range of the type; no wrapping
+    arithmetic and no bit operations. Over `i128` and `u128` with the `portable-atomic` feature.
 - The `portable-atomic` feature: `Atomic` of 65 to 128 bits, `Uint<B, u128>` and `Int<B, i128>` in
   `portable-atomic`'s `AtomicU128` and `AtomicI128`, on a target with atomic pointers, with the
   aliases `AtomicU65` to `AtomicU127` and `AtomicI65` to `AtomicI127`. It turns on `portable-atomic`

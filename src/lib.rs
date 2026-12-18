@@ -407,8 +407,10 @@
 //! feature on a target with atomic pointers, 65 to 128 bits (`AtomicU65` to `AtomicU127`,
 //! `AtomicI65` to `AtomicI127`, and `u128`/`i128` storages) are backed by `portable-atomic`'s
 //! `AtomicU128` and `AtomicI128`, falling back to global locks where the target lacks 128-bit
-//! compare-and-swap (reported by `is_lock_free`). With the `serde` feature, `Atomic<T>` serializes
-//! and deserializes as `T`.
+//! compare-and-swap (reported by `is_lock_free`). [`AtomicDecimal`] provides atomic [`Decimal`]
+//! cells over native storages with `fetch_max`, `fetch_min`, `fetch_checked_*` and
+//! `fetch_saturating_*` bounded by the decimal type's range. With the `serde` feature, `Atomic<T>`
+//! serializes and deserializes as `T`.
 //!
 //! ```
 //! use core::sync::atomic::Ordering;
@@ -592,7 +594,7 @@ pub use aliases::*;
   target_has_atomic = "32",
   target_has_atomic = "64"
 ))]
-pub use atomic::{Atomic, AtomicInt, AtomicUint, AtomicValue};
+pub use atomic::{Atomic, AtomicDecimal, AtomicInt, AtomicUint, AtomicValue};
 pub use decimal::{
   ConstDecimalOne, ConstFixedDecimal, ConvertError, ConvertTo, Decimal, DecimalAssign,
   DecimalFloat, DecimalOne, DivRound, DivideError, ExactMul, FixedDecimal, ParseError,
