@@ -378,3 +378,54 @@ fn layout_const_and_aliases() {
     assert!(AtomicU48::is_always_lock_free());
   };
 }
+
+#[test]
+fn rmw_all_orderings() {
+  macro_rules! check_rmw_orders {
+    ($fn_name:ident, $atom:ty, $val:expr, $step:expr) => {
+      #[inline(never)]
+      fn $fn_name() {
+        let atom = <$atom>::new($val);
+        for order in ALL_ORDERS {
+          let _ = atom.fetch_add($step, order);
+          let _ = atom.fetch_sub($step, order);
+          let _ = atom.fetch_and($step, order);
+          let _ = atom.fetch_or($step, order);
+          let _ = atom.fetch_xor($step, order);
+          let _ = atom.fetch_nand($step, order);
+          let _ = atom.fetch_max($step, order);
+          let _ = atom.fetch_min($step, order);
+          let _ = atom.fetch_checked_add($step, order);
+          let _ = atom.fetch_checked_sub($step, order);
+          let _ = atom.fetch_saturating_add($step, order);
+          let _ = atom.fetch_saturating_sub($step, order);
+        }
+      }
+      $fn_name();
+    };
+  }
+
+  check_rmw_orders!(o_u7, AtomicU7, u7::new(10), u7::new(3));
+  check_rmw_orders!(o_i7, AtomicI7, i7::new(-5), i7::new(2));
+  check_rmw_orders!(
+    o_u8,
+    Atomic<Uint<U8, u8>>,
+    Uint::<U8, u8>::new(10),
+    Uint::<U8, u8>::new(3)
+  );
+  check_rmw_orders!(o_i12, AtomicI12, i12::new(-10), i12::new(5));
+  check_rmw_orders!(o_u24, AtomicU24, u24::new(100), u24::new(7));
+  check_rmw_orders!(o_u48, AtomicU48, u48::new(1000), u48::new(9));
+  check_rmw_orders!(
+    o_u64,
+    Atomic<Uint<U64, u64>>,
+    Uint::<U64, u64>::new(1000),
+    Uint::<U64, u64>::new(9)
+  );
+  check_rmw_orders!(
+    o_i64,
+    Atomic<Int<U64, i64>>,
+    Int::<U64, i64>::new(-1000),
+    Int::<U64, i64>::new(9)
+  );
+}

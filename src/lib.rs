@@ -401,16 +401,19 @@
 //! `AtomicI64` wherever `target_has_atomic` holds for that width, with the aliases [`AtomicUint`],
 //! [`AtomicInt`], `AtomicU1` to `AtomicU63` and `AtomicI1` to `AtomicI63` (omitting 8, 16, 32 and
 //! 64). The cell stores the integer's own representation, so `as_ptr` points to the integer.
+//! Bitwise operations, `fetch_max`, `fetch_min`, and full-width `fetch_add`/`fetch_sub` use native
+//! instructions; partial-width wrapping arithmetic, partial-width unsigned `fetch_nand`, and
+//! `fetch_checked_*`/`fetch_saturating_*` use compare-and-swap loops.
 //!
 //! ```
 //! use core::sync::atomic::Ordering;
 //!
-//! use karat::{AtomicU7, u7};
+//! use karat::{AtomicI12, AtomicU7, i12, u7};
 //!
-//! static HITS: AtomicU7 = AtomicU7::new(u7::new(0));
-//! HITS.store(u7::new(127), Ordering::Relaxed);
-//! assert_eq!(HITS.load(Ordering::Relaxed), u7::new(127));
-//! assert_eq!(size_of::<AtomicU7>(), 1);
+//! let hits = AtomicU7::new(u7::new(127));
+//! assert_eq!(hits.fetch_add(u7::new(1), Ordering::Relaxed), u7::new(127));
+//! assert_eq!(hits.load(Ordering::Relaxed), u7::ZERO);
+//! assert_eq!(AtomicI12::new(i12::MAX).fetch_checked_add(i12::ONE, Ordering::AcqRel), Err(i12::MAX));
 //! ```
 //!
 //! # `typenum`

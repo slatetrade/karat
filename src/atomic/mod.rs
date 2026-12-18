@@ -123,6 +123,24 @@ pub trait AtomicValue: sealed::AtomicCell {}
 /// storage: a partial width sits in the low `Bits` bits, zero-extended for [`Uint`] and
 /// sign-extended for [`Int`]. The layout matches `T`'s, and `as_ptr` returns a `*mut T`.
 ///
+/// # Native operations and loops
+///
+/// Every method maintains the zero- or sign-extension invariant in the cell:
+///
+/// | Operation | Implementation |
+/// |---|---|
+/// | `load`, `store`, `swap`, `compare_exchange`, `compare_exchange_weak` | native |
+/// | `fetch_and`, `fetch_or`, `fetch_xor` | native: operands are already extended and the result stays so |
+/// | `fetch_max`, `fetch_min` | native: zero- and sign-extended values order as the integer does |
+/// | `fetch_add`, `fetch_sub` (wrapping at `Bits`) | native at a full width (`Bits == storage::BITS`); compare-and-swap loop at a partial width |
+/// | `fetch_nand` | native for `Int` (any width) and full-width `Uint`; compare-and-swap loop for partial-width `Uint` |
+/// | `fetch_checked_add`, `fetch_checked_sub`, `fetch_saturating_add`, `fetch_saturating_sub` | compare-and-swap loop at every width |
+///
+/// A partial width computes `fetch_add` and `fetch_sub` by compare-and-swap, which costs about the
+/// same as the native instruction without contention and more under heavy contention on one
+/// counter; a counter that many threads update should be a full-width type, such as
+/// `Atomic<Uint<U64, u64>>` or core's `AtomicU64`, whose add is one instruction.
+///
 /// # Orderings
 ///
 /// Every method honors core's memory ordering contracts and panics on the same invalid orderings
@@ -130,17 +148,47 @@ pub trait AtomicValue: sealed::AtomicCell {}
 /// `compare_exchange_weak` on a failure ordering of `Release` or `AcqRel`, and `try_update` and
 /// `update` on a `fetch_order` of `Release` or `AcqRel`).
 ///
+/// For compare-and-swap loops, the successful exchange uses `order`:
+///
+/// - Operations that always write (`fetch_add` and `fetch_sub` at a partial width, `fetch_nand`
+///   of a partial-width `Uint`, and the saturating forms) load and fail with `Ordering::Relaxed`.
+/// - Checked forms (`fetch_checked_add` and `fetch_checked_sub`) can return what they read
+///   without writing, so they load and fail with the strongest failure ordering allowed by
+///   `order` (`Release` to `Relaxed`, `AcqRel` to `Acquire`, others unchanged).
+/// - Saturating forms always perform the exchange even when the value is already at a bound, so
+///   that they order as a single read-modify-write.
+///
+/// # Checked and saturating forms
+///
+/// `fetch_checked_add` and `fetch_checked_sub` return `Ok(previous)` if the result fits in `Bits`
+/// bits, or `Err(current)` leaving the value unchanged on overflow. `fetch_saturating_add` and
+/// `fetch_saturating_sub` clamp the result to the type's bounds and return the previous value.
+///
 /// # Examples
 ///
 /// ```
 /// use core::sync::atomic::Ordering;
 ///
-/// use karat::{AtomicU7, u7};
+/// use karat::{AtomicI12, AtomicU7, i12, u7};
 ///
 /// static HITS: AtomicU7 = AtomicU7::new(u7::new(0));
 ///
+/// // 7 bits wrap at 128, as `u7` does.
 /// HITS.store(u7::new(127), Ordering::Relaxed);
-/// assert_eq!(HITS.load(Ordering::Relaxed), u7::new(127));
+/// assert_eq!(HITS.fetch_add(u7::new(1), Ordering::Relaxed), u7::new(127));
+/// assert_eq!(HITS.load(Ordering::Relaxed), u7::ZERO);
+///
+/// // The checked form leaves the value unchanged when the result does not fit.
+/// let level = AtomicI12::new(i12::new(2040));
+/// assert_eq!(
+///   level.fetch_checked_add(i12::new(10), Ordering::AcqRel),
+///   Err(i12::new(2040))
+/// );
+/// assert_eq!(
+///   level.fetch_saturating_add(i12::new(10), Ordering::AcqRel),
+///   i12::new(2040)
+/// );
+/// assert_eq!(level.load(Ordering::Acquire), i12::MAX);
 ///
 /// // The cell holds the integer's own storage.
 /// assert_eq!(size_of::<AtomicU7>(), 1);
@@ -159,6 +207,16 @@ pub type AtomicUint<Bits, Repr = <Bits as BitWidth>::Unsigned> = Atomic<Uint<Bit
 
 /// An atomic [`Int`]: `AtomicInt<U7>` is `Atomic<Int<U7, i8>>`.
 pub type AtomicInt<Bits, Repr = <Bits as BitWidth>::Signed> = Atomic<Int<Bits, Repr>>;
+
+/// The strongest failure ordering that `order` allows, for a compare-and-swap whose read the
+/// caller may receive without a write.
+pub(super) const fn failure_ordering(order: Ordering) -> Ordering {
+  match order {
+    Ordering::Release => Ordering::Relaxed,
+    Ordering::AcqRel => Ordering::Acquire,
+    other => other,
+  }
+}
 
 impl<T: AtomicValue> Atomic<T> {
   /// Loads a value from the atomic integer.

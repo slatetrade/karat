@@ -1,9 +1,9 @@
 //! Implementations of [`AtomicValue`] and per-storage inherent methods for [`Uint`] and [`Int`].
 
-use core::marker::PhantomData;
+use core::{marker::PhantomData, sync::atomic::Ordering};
 
 use super::{
-  Atomic, AtomicValue,
+  Atomic, AtomicValue, failure_ordering,
   sealed::{AtomicBits, AtomicCell},
 };
 use crate::{FitsBits, Int, Uint, layout::Token};
@@ -13,6 +13,16 @@ macro_rules! atomic_integers {
     atomic_integers!(@impl [$($gate)*] Uint, $uint => $ucell, always_lock_free: $always);
     atomic_integers!(@impl [$($gate)*] Int, $int => $icell, always_lock_free: $always);
   )+};
+  (@fetch_nand Uint, $raw:ident, $self:ident, $value:ident, $order:ident) => {
+    if Uint::<B, $raw>::BITS == $raw::BITS {
+      Uint::wrap($self.cell.fetch_nand($value.repr, $order))
+    } else {
+      $self.update($order, Ordering::Relaxed, |current| current.bitand($value).not())
+    }
+  };
+  (@fetch_nand Int, $raw:ident, $self:ident, $value:ident, $order:ident) => {
+    Int::wrap($self.cell.fetch_nand($value.repr, $order))
+  };
   (@impl [$($gate:tt)*] $kind:ident, $raw:ident => $cell:ty, always_lock_free: $always:expr) => {
     #[cfg($($gate)*)]
     #[cfg_attr(docsrs, doc(cfg($($gate)*)))]
@@ -74,6 +84,151 @@ macro_rules! atomic_integers {
       #[inline]
       pub const fn is_always_lock_free() -> bool {
         $always
+      }
+
+      /// Adds `value` to the current value, returning the previous value.
+      ///
+      /// Wraps at `Bits` bits, as core's atomics wrap at theirs, in every build. At a full width
+      /// this executes the cell's native `fetch_add` instruction; at a partial width it runs a
+      /// compare-and-swap loop loading and failing with [`Ordering::Relaxed`] and succeeding with
+      /// `order`.
+      ///
+      /// A partial width computes `fetch_add` and `fetch_sub` by compare-and-swap, which costs
+      /// about the same as the native instruction without contention and more under heavy
+      /// contention on one counter; a counter that many threads update should be a full-width
+      /// type, such as `Atomic<Uint<U64, u64>>` or core's `AtomicU64`, whose add is one
+      /// instruction.
+      #[inline]
+      pub fn fetch_add(&self, value: $kind<B, $raw>, order: Ordering) -> $kind<B, $raw> {
+        if $kind::<B, $raw>::BITS == $raw::BITS {
+          $kind::wrap(self.cell.fetch_add(value.repr, order))
+        } else {
+          self.update(order, Ordering::Relaxed, |current| current.wrapping_add(&value))
+        }
+      }
+
+      /// Subtracts `value` from the current value, returning the previous value.
+      ///
+      /// Wraps at `Bits` bits, as core's atomics wrap at theirs, in every build. At a full width
+      /// this executes the cell's native `fetch_sub` instruction; at a partial width it runs a
+      /// compare-and-swap loop loading and failing with [`Ordering::Relaxed`] and succeeding with
+      /// `order`.
+      ///
+      /// A partial width computes `fetch_add` and `fetch_sub` by compare-and-swap, which costs
+      /// about the same as the native instruction without contention and more under heavy
+      /// contention on one counter; a counter that many threads update should be a full-width
+      /// type, such as `Atomic<Uint<U64, u64>>` or core's `AtomicU64`, whose add is one
+      /// instruction.
+      #[inline]
+      pub fn fetch_sub(&self, value: $kind<B, $raw>, order: Ordering) -> $kind<B, $raw> {
+        if $kind::<B, $raw>::BITS == $raw::BITS {
+          $kind::wrap(self.cell.fetch_sub(value.repr, order))
+        } else {
+          self.update(order, Ordering::Relaxed, |current| current.wrapping_sub(&value))
+        }
+      }
+
+      /// Bitwise "and" with the current value, returning the previous value.
+      ///
+      /// Executes the cell's native `fetch_and` at every width.
+      #[inline]
+      pub fn fetch_and(&self, value: $kind<B, $raw>, order: Ordering) -> $kind<B, $raw> {
+        $kind::wrap(self.cell.fetch_and(value.repr, order))
+      }
+
+      /// Bitwise "or" with the current value, returning the previous value.
+      ///
+      /// Executes the cell's native `fetch_or` at every width.
+      #[inline]
+      pub fn fetch_or(&self, value: $kind<B, $raw>, order: Ordering) -> $kind<B, $raw> {
+        $kind::wrap(self.cell.fetch_or(value.repr, order))
+      }
+
+      /// Bitwise "xor" with the current value, returning the previous value.
+      ///
+      /// Executes the cell's native `fetch_xor` at every width.
+      #[inline]
+      pub fn fetch_xor(&self, value: $kind<B, $raw>, order: Ordering) -> $kind<B, $raw> {
+        $kind::wrap(self.cell.fetch_xor(value.repr, order))
+      }
+
+      /// Bitwise "nand" with the current value (`!(current & value)` within `Bits` bits),
+      /// returning the previous value.
+      ///
+      /// Executes the cell's native `fetch_nand` for `Int` at every width and for full-width
+      /// `Uint`; for a partial-width `Uint` it runs a compare-and-swap loop loading and failing
+      /// with [`Ordering::Relaxed`] and succeeding with `order`.
+      #[inline]
+      pub fn fetch_nand(&self, value: $kind<B, $raw>, order: Ordering) -> $kind<B, $raw> {
+        atomic_integers!(@fetch_nand $kind, $raw, self, value, order)
+      }
+
+      /// Stores the maximum of the current value and `value`, returning the previous value.
+      ///
+      /// Executes the cell's native `fetch_max` by value at every width.
+      #[inline]
+      pub fn fetch_max(&self, value: $kind<B, $raw>, order: Ordering) -> $kind<B, $raw> {
+        $kind::wrap(self.cell.fetch_max(value.repr, order))
+      }
+
+      /// Stores the minimum of the current value and `value`, returning the previous value.
+      ///
+      /// Executes the cell's native `fetch_min` by value at every width.
+      #[inline]
+      pub fn fetch_min(&self, value: $kind<B, $raw>, order: Ordering) -> $kind<B, $raw> {
+        $kind::wrap(self.cell.fetch_min(value.repr, order))
+      }
+
+      /// Adds `value` to the current value if the sum fits in `Bits` bits.
+      ///
+      /// Returns `Ok(previous)` if the update succeeded, or `Err(current)` leaving the stored
+      /// value unchanged on overflow. Loads and fails with the strongest failure ordering allowed
+      /// by `order` (`Release` to `Relaxed`, `AcqRel` to `Acquire`, others unchanged) and
+      /// exchanges with `order`.
+      #[inline]
+      pub fn fetch_checked_add(
+        &self,
+        value: $kind<B, $raw>,
+        order: Ordering,
+      ) -> Result<$kind<B, $raw>, $kind<B, $raw>> {
+        self.try_update(order, failure_ordering(order), |current| current.checked_add(&value))
+      }
+
+      /// Subtracts `value` from the current value if the difference fits in `Bits` bits.
+      ///
+      /// Returns `Ok(previous)` if the update succeeded, or `Err(current)` leaving the stored
+      /// value unchanged on overflow. Loads and fails with the strongest failure ordering allowed
+      /// by `order` (`Release` to `Relaxed`, `AcqRel` to `Acquire`, others unchanged) and
+      /// exchanges with `order`.
+      #[inline]
+      pub fn fetch_checked_sub(
+        &self,
+        value: $kind<B, $raw>,
+        order: Ordering,
+      ) -> Result<$kind<B, $raw>, $kind<B, $raw>> {
+        self.try_update(order, failure_ordering(order), |current| current.checked_sub(&value))
+      }
+
+      /// Adds `value` to the current value, saturating at the bounds of `Bits` bits, and returns
+      /// the previous value.
+      ///
+      /// Always writes via compare-and-swap (loading and failing with [`Ordering::Relaxed`] and
+      /// succeeding with `order`), even when already at a bound, so that it orders as one
+      /// read-modify-write.
+      #[inline]
+      pub fn fetch_saturating_add(&self, value: $kind<B, $raw>, order: Ordering) -> $kind<B, $raw> {
+        self.update(order, Ordering::Relaxed, |current| current.saturating_add(&value))
+      }
+
+      /// Subtracts `value` from the current value, saturating at the bounds of `Bits` bits, and
+      /// returns the previous value.
+      ///
+      /// Always writes via compare-and-swap (loading and failing with [`Ordering::Relaxed`] and
+      /// succeeding with `order`), even when already at a bound, so that it orders as one
+      /// read-modify-write.
+      #[inline]
+      pub fn fetch_saturating_sub(&self, value: $kind<B, $raw>, order: Ordering) -> $kind<B, $raw> {
+        self.update(order, Ordering::Relaxed, |current| current.saturating_sub(&value))
       }
     }
   };
