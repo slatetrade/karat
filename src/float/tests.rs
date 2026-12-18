@@ -11,6 +11,7 @@ use crate::bigint::{Limb, Tier, floats::Words, structured_patterns, tier};
 mod bits;
 mod classes;
 mod formats;
+mod order;
 mod sign;
 
 /// The encoding kind in the independent test model.

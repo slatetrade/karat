@@ -1,7 +1,7 @@
 //! The storage trait implementations and inherent `const fn`s of [`Float`] for each native
 //! unsigned integer and array of unsigned limbs.
 
-use core::num::FpCategory;
+use core::{cmp::Ordering, num::FpCategory};
 
 use super::{
   Float, FloatClass,
@@ -181,6 +181,103 @@ macro_rules! float_sign_methods {
     #[inline]
     pub const fn signum(&self) -> Self {
       Self::of_word(kernel_word!(signum(self)))
+    }
+  };
+}
+
+/// Panics when `clamp` receives `min > max` or a NaN bound.
+#[cold]
+#[track_caller]
+pub(crate) const fn invalid_clamp() -> ! {
+  panic!("min > max, or either was NaN")
+}
+
+/// Emits the six ordering methods for a storage impl.
+macro_rules! float_order_methods {
+  () => {
+    /// Returns the ordering between `self` and `other` using the IEEE 754 `totalOrder` predicate.
+    ///
+    /// Orders negative NaNs (descending in magnitude bits), `-∞`, negative numbers, `-0`, `+0`,
+    /// positive numbers, `+∞`, and positive NaNs (ascending in magnitude bits). For
+    /// [`X87`](crate::X87), a pseudo-denormal sorts immediately after the canonical normal of the
+    /// same value on the positive side (and mirrored on the negative side), and every NaN-class
+    /// encoding (canonical NaNs and unsupported encodings) sorts by its 79 bits below the sign.
+    #[must_use]
+    #[inline]
+    pub const fn total_cmp(&self, other: &Self) -> Ordering {
+      kernel!(total_cmp(self, other))
+    }
+
+    /// Returns the maximum of `self` and `other` (IEEE 754-2019 `maximumNumber`).
+    ///
+    /// If one operand is NaN, returns the other unchanged; if both are NaN, returns `self`
+    /// quieted. Orders `-0` below `+0`, unlike std's `f32::max` and `f64::max` which leave signed
+    /// zeros unspecified. An unsupported [`X87`](crate::X87) operand takes precedence over every
+    /// other operand and returns the default NaN. A number is returned as the operand holds it: an
+    /// x87 pseudo-denormal stays one, which [`is_canonical`](Self::is_canonical) tells.
+    #[must_use]
+    #[inline]
+    pub const fn max(&self, other: &Self) -> Self {
+      Self::of_word(kernel_word!(max(self, other)))
+    }
+
+    /// Returns the minimum of `self` and `other` (IEEE 754-2019 `minimumNumber`).
+    ///
+    /// If one operand is NaN, returns the other unchanged; if both are NaN, returns `self`
+    /// quieted. Orders `-0` below `+0`, unlike std's `f32::min` and `f64::min` which leave signed
+    /// zeros unspecified. An unsupported [`X87`](crate::X87) operand takes precedence over every
+    /// other operand and returns the default NaN. A number is returned as the operand holds it: an
+    /// x87 pseudo-denormal stays one, which [`is_canonical`](Self::is_canonical) tells.
+    #[must_use]
+    #[inline]
+    pub const fn min(&self, other: &Self) -> Self {
+      Self::of_word(kernel_word!(min(self, other)))
+    }
+
+    /// Returns the maximum of `self` and `other`, propagating NaNs (IEEE 754-2019 `maximum`).
+    ///
+    /// If either operand is NaN, returns the first NaN operand, quieted. Orders `-0` below `+0`.
+    /// An unsupported [`X87`](crate::X87) operand takes precedence over every other operand and
+    /// returns the default NaN. A number is returned as the operand holds it: an x87
+    /// pseudo-denormal stays one, which [`is_canonical`](Self::is_canonical) tells.
+    #[must_use]
+    #[inline]
+    pub const fn maximum(&self, other: &Self) -> Self {
+      Self::of_word(kernel_word!(maximum(self, other)))
+    }
+
+    /// Returns the minimum of `self` and `other`, propagating NaNs (IEEE 754-2019 `minimum`).
+    ///
+    /// If either operand is NaN, returns the first NaN operand, quieted. Orders `-0` below `+0`.
+    /// An unsupported [`X87`](crate::X87) operand takes precedence over every other operand and
+    /// returns the default NaN. A number is returned as the operand holds it: an x87
+    /// pseudo-denormal stays one, which [`is_canonical`](Self::is_canonical) tells.
+    #[must_use]
+    #[inline]
+    pub const fn minimum(&self, other: &Self) -> Self {
+      Self::of_word(kernel_word!(minimum(self, other)))
+    }
+
+    /// Restricts `self` to the interval `[min, max]` using IEEE 754 comparisons.
+    ///
+    /// Returns `max` if `self > max`, `min` if `self < min`, and `self` otherwise (so
+    /// `clamp(-0, +0, +0)` is `-0`). If `self` is NaN, returns `self` quieted, or the default NaN
+    /// if `self` is an unsupported [`X87`](crate::X87) encoding. A number is returned as the
+    /// operand holds it: an x87 pseudo-denormal stays one, which
+    /// [`is_canonical`](Self::is_canonical) tells.
+    ///
+    /// # Panics
+    ///
+    /// Panics in every build if `min > max` by IEEE 754 comparison, or if either `min` or `max`
+    /// is NaN (including unsupported [`X87`](crate::X87) encodings).
+    #[must_use]
+    #[inline]
+    #[track_caller]
+    pub const fn clamp(&self, min: &Self, max: &Self) -> Self {
+      if !kernel!(clamp_bounds(min, max)) {
+        invalid_clamp();
+      }
+      Self::of_word(kernel_word!(clamp(self, min, max)))
     }
   };
 }
@@ -423,6 +520,7 @@ macro_rules! float_storage {
 
       float_classification_methods!();
       float_sign_methods!();
+      float_order_methods!();
     }
   };
   ([$limb:ident; N], $layer:ident) => {
@@ -675,6 +773,7 @@ macro_rules! float_storage {
 
       float_classification_methods!();
       float_sign_methods!();
+      float_order_methods!();
     }
   };
 }

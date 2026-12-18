@@ -146,6 +146,37 @@ mod word;
 /// | `copysign(&self, sign: &Self)` | the bits of `self` with the sign bit of `sign`, for any encodings |
 /// | `signum(&self)` | [`ONE`](Self::ONE) with the sign of `self` for every number (`+0` gives `1`, `-0` gives `-1`) and for `±∞`; a NaN gives itself quieted (sign and payload kept); an unsupported [`X87`] encoding gives the default NaN |
 ///
+/// # Order
+///
+/// Two orders apply to floats:
+///
+/// - **Value order:** compares numbers by numeric value with `-0 < +0`, and an [`X87`]
+///   pseudo-denormal equal to the canonical normal of the same value (exponent 1, same fraction).
+/// - **Total order (`total_cmp`):** IEEE 754 `totalOrder`. For [`Ieee`], [`NanOnly`] and
+///   [`FiniteOnly`]: negative NaNs (greater magnitude bits sort lower), `-∞`, negative numbers,
+///   `-0`, `+0`, positive numbers, `+∞`, positive NaNs (ascending magnitude bits); `f8e4m3`'s NaN
+///   `0x7f` sorts above `MAX` (`0x7e`) and `0xff` below `MIN`. For [`X87`], on each sign side:
+///   finite encodings by value with each pseudo-denormal right after its canonical normal, then
+///   infinity, then every NaN-class encoding (canonical NaNs and unsupported encodings) by its 79
+///   bits below the sign ascending, with the negative side mirroring the positive side below it.
+///
+/// An unsupported [`X87`] operand takes precedence over every other operand: whatever its position
+/// and sign, `signum`, `max`, `min`, `maximum`, `minimum` and `clamp` (as `self`) return the
+/// default NaN. As a bound of `clamp`, it is a NaN and panics. `abs`, `neg`, `copysign` and
+/// `total_cmp` preserve its bits.
+///
+/// | Item | Result |
+/// |---|---|
+/// | `PartialEq::eq` | `false` if either is NaN (unsupported included); `true` for `+0` and `-0`; otherwise equal values (a pseudo-denormal equals its normal) |
+/// | `PartialOrd::partial_cmp` | `None` if either is NaN; `Some(Equal)` for two zeros; otherwise value order |
+/// | `total_cmp(&self, other: &Self)` | IEEE 754 `totalOrder` |
+/// | `max(&self, other: &Self)` | IEEE 754-2019 `maximumNumber`: one NaN gives the other unchanged; two NaNs give `self` quieted; two numbers give the greater in value order (`-0 < +0`), or `self` when equal |
+/// | `min(&self, other: &Self)` | IEEE 754-2019 `minimumNumber`, the same with the lesser |
+/// | `maximum`, `minimum` | IEEE 754-2019 `maximum` and `minimum`: a NaN operand gives the first NaN quieted; two numbers as `max` and `min` |
+/// | `clamp(&self, min: &Self, max: &Self)` | panics if `min` or `max` is NaN or `min > max` by IEEE comparison; otherwise a NaN `self` gives itself quieted; `max` if `self > max`, `min` if `self < min`, else `self` (`clamp(-0, +0, +0)` is `-0`) |
+///
+/// Like `f32` and `f64`, `Float` does not implement `Eq`, `Ord` or `Hash`.
+///
 /// # Generic code
 ///
 /// The single bound `(E, M, C): BinaryFormat` reaches every constant of `Float<E, M, C>` in its
@@ -203,6 +234,12 @@ mod word;
 /// let pseudo = f80::from_bits(0x0000_8000_0000_0000_0000);
 /// assert_eq!(pseudo.classify(), FpCategory::Normal);
 /// assert!(!pseudo.is_canonical());
+///
+/// // Signed zeros compare equal under `==`, while `max`, `min` and `total_cmp` order `-0 < +0`.
+/// assert!(f16::NEG_ZERO == f16::ZERO);
+/// assert_eq!(f16::NEG_ZERO.max(&f16::ZERO).to_bits(), 0x0000);
+/// assert_eq!(f16::ZERO.min(&f16::NEG_ZERO).to_bits(), 0x8000);
+/// assert!(f16::NEG_ZERO.total_cmp(&f16::ZERO).is_lt());
 /// ```
 #[repr(transparent)]
 pub struct Float<
