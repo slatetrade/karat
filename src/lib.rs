@@ -725,7 +725,9 @@ pub const WORK_STACK: usize = if cfg!(karat_work_stack = "0") {
 /// Stack budget, in bytes, used by stack-only product shells to choose between their fast
 /// algorithms and low-stack fallbacks. Under `"0"` and `"max"`, it falls back to the target
 /// default (`1024` on bare-metal/ESP-IDF, `65_536` elsewhere) because stack-only paths still run
-/// without a heap or inside `const` evaluation.
+/// without a heap or inside `const` evaluation. Only the array counts of the shells read it, and a
+/// 16-bit target, whose shells take their fallback ladders, compiles those for the tests alone.
+#[cfg(any(test, not(target_pointer_width = "16")))]
 pub(crate) const TABLE_BUDGET: usize =
   if cfg!(any(karat_work_stack = "0", karat_work_stack = "max")) {
     DEFAULT_WORK_STACK
