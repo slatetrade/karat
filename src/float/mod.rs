@@ -122,6 +122,16 @@ mod word;
 /// width is a whole number of bytes ([`WholeBytes`](crate::WholeBytes)) also provide
 /// `from_le_bytes`, `from_be_bytes` and `from_ne_bytes`, which never fail.
 ///
+/// # Classification
+///
+/// Each storage provides the IEEE 754 classification methods as `const fn`s: `is_nan`,
+/// `is_infinite`, `is_finite`, `is_zero`, `is_normal`, `is_subnormal`, `is_sign_positive`,
+/// `is_sign_negative`, `is_signaling_nan`, `is_canonical`, `classify` (returning
+/// [`core::num::FpCategory`]) and `class` (returning [`FloatClass`]).
+///
+/// For [`X87`], a pseudo-denormal classifies as normal and is not canonical, while unnormals,
+/// pseudo-infinities and pseudo-NaNs classify as signaling NaNs and are not canonical.
+///
 /// # Generic code
 ///
 /// The single bound `(E, M, C): BinaryFormat` reaches every constant of `Float<E, M, C>` in its
@@ -148,8 +158,10 @@ mod word;
 /// # Examples
 ///
 /// ```
+/// use core::num::FpCategory;
+///
 /// use karat::{
-///   Float, X87, aliases::f16, bf16, f8e4m3,
+///   Float, FloatClass, X87, aliases::f16, bf16, f80, f8e4m3,
 ///   typenum::{U15, U64},
 /// };
 ///
@@ -160,11 +172,23 @@ mod word;
 /// assert_eq!(bf16::ONE.to_bits(), 0x3f80);
 /// assert_eq!(f8e4m3::MAX.to_bits(), 0x7e); // 448
 ///
+/// // E4M3 has no infinity, and its one NaN is all ones.
+/// assert!(f8e4m3::from_bits(0x7f).is_nan());
+/// assert!(!f8e4m3::from_bits(0x7e).is_nan());
+///
 /// // The x87 format in its packed layout of ten bytes.
 /// type F80Packed = Float<U15, U64, X87, [u8; 10]>;
 /// let bytes = F80Packed::ONE.to_le_bytes();
 /// assert_eq!(bytes, [0, 0, 0, 0, 0, 0, 0, 0x80, 0xff, 0x3f]);
-/// assert_eq!(F80Packed::from_le_bytes(bytes).to_bits(), bytes);
+/// assert_eq!(
+///   F80Packed::from_le_bytes(bytes).class(),
+///   FloatClass::PositiveNormal
+/// );
+///
+/// // A pseudo-denormal reads as its value, and is not canonical.
+/// let pseudo = f80::from_bits(0x0000_8000_0000_0000_0000);
+/// assert_eq!(pseudo.classify(), FpCategory::Normal);
+/// assert!(!pseudo.is_canonical());
 /// ```
 #[repr(transparent)]
 pub struct Float<
@@ -290,6 +314,31 @@ where
   pub const INFINITY: Self = Self::wrap(<R::Values<(E, M, C)> as FloatValues<R>>::INFINITY);
   /// Negative infinity (`-∞`).
   pub const NEG_INFINITY: Self = Self::wrap(<R::Values<(E, M, C)> as FloatValues<R>>::NEG_INFINITY);
+}
+
+/// The class of a float, as IEEE 754 §5.7.2 names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::IsVariant)]
+pub enum FloatClass {
+  /// A signaling NaN (including unsupported x87 encodings).
+  SignalingNan,
+  /// A quiet NaN.
+  QuietNan,
+  /// Negative infinity (`-∞`).
+  NegativeInfinity,
+  /// A negative normal number (including negative x87 pseudo-denormals).
+  NegativeNormal,
+  /// A negative subnormal number.
+  NegativeSubnormal,
+  /// Negative zero (`-0`).
+  NegativeZero,
+  /// Positive zero (`+0`).
+  PositiveZero,
+  /// A positive subnormal number.
+  PositiveSubnormal,
+  /// A positive normal number (including positive x87 pseudo-denormals).
+  PositiveNormal,
+  /// Positive infinity (`+∞`).
+  PositiveInfinity,
 }
 
 #[cfg(test)]

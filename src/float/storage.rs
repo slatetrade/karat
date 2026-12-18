@@ -1,12 +1,133 @@
 //! The storage trait implementations and inherent `const fn`s of [`Float`] for each native
 //! unsigned integer and array of unsigned limbs.
 
+use core::num::FpCategory;
+
 use super::{
-  Float,
+  Float, FloatClass,
   format::{BinaryFormat, FloatCore, FloatLayout, FloatRepr, FloatValues, Spec, Values},
   word,
 };
 use crate::{LimbArray, TryNewError, WholeBytes, int};
+
+/// Dispatches a classification kernel on `$value` to the `small` (`u32`) or `wide` (`u128`)
+/// family according to `Self::BITS`.
+macro_rules! kernel {
+  ($kernel:ident($value:expr)) => {
+    if Self::BITS <= u32::BITS {
+      word::small::$kernel::<(E, M, C)>($value.word() as u32)
+    } else {
+      word::wide::$kernel::<(E, M, C)>($value.word())
+    }
+  };
+}
+
+/// Emits the twelve IEEE 754 classification methods for a storage impl.
+macro_rules! float_classification_methods {
+  () => {
+    /// Returns `true` if this value is NaN.
+    ///
+    /// For [`X87`](crate::X87), unsupported encodings (unnormals, pseudo-infinities and
+    /// pseudo-NaNs) behave as signaling NaNs and return `true`.
+    #[must_use]
+    #[inline]
+    pub const fn is_nan(&self) -> bool {
+      kernel!(is_nan(self))
+    }
+
+    /// Returns `true` if this value is positive infinity or negative infinity.
+    #[must_use]
+    #[inline]
+    pub const fn is_infinite(&self) -> bool {
+      kernel!(is_infinite(self))
+    }
+
+    /// Returns `true` if this value is neither infinite nor NaN.
+    #[must_use]
+    #[inline]
+    pub const fn is_finite(&self) -> bool {
+      kernel!(is_finite(self))
+    }
+
+    /// Returns `true` if this value is positive zero or negative zero.
+    #[must_use]
+    #[inline]
+    pub const fn is_zero(&self) -> bool {
+      kernel!(is_zero(self))
+    }
+
+    /// Returns `true` if this value is normal (neither zero, subnormal, infinite nor NaN).
+    ///
+    /// For [`X87`](crate::X87), pseudo-denormals represent normal values and return `true`.
+    #[must_use]
+    #[inline]
+    pub const fn is_normal(&self) -> bool {
+      kernel!(is_normal(self))
+    }
+
+    /// Returns `true` if this value is subnormal.
+    #[must_use]
+    #[inline]
+    pub const fn is_subnormal(&self) -> bool {
+      kernel!(is_subnormal(self))
+    }
+
+    /// Returns `true` if the sign bit is clear (`+0`, positive numbers, `+∞` and NaNs with a clear
+    /// sign bit).
+    #[must_use]
+    #[inline]
+    pub const fn is_sign_positive(&self) -> bool {
+      kernel!(is_sign_positive(self))
+    }
+
+    /// Returns `true` if the sign bit is set (`-0`, negative numbers, `-∞` and NaNs with a set
+    /// sign bit).
+    #[must_use]
+    #[inline]
+    pub const fn is_sign_negative(&self) -> bool {
+      kernel!(is_sign_negative(self))
+    }
+
+    /// Returns `true` if this value is a signaling NaN.
+    ///
+    /// For [`X87`](crate::X87), unsupported encodings (unnormals, pseudo-infinities and
+    /// pseudo-NaNs) behave as signaling NaNs and return `true`. [`NanOnly`](crate::NanOnly) has
+    /// no signaling NaN and [`FiniteOnly`](crate::FiniteOnly) has no NaN at all.
+    #[must_use]
+    #[inline]
+    pub const fn is_signaling_nan(&self) -> bool {
+      kernel!(is_signaling_nan(self))
+    }
+
+    /// Returns `true` if this encoding is canonical.
+    ///
+    /// Returns `false` only for [`X87`](crate::X87) pseudo-denormals and unsupported encodings
+    /// (unnormals, pseudo-infinities and pseudo-NaNs), and `true` for every other encoding of
+    /// every format.
+    #[must_use]
+    #[inline]
+    pub const fn is_canonical(&self) -> bool {
+      kernel!(is_canonical(self))
+    }
+
+    /// Returns the floating-point category of this value.
+    ///
+    /// For [`X87`](crate::X87), pseudo-denormals classify as [`FpCategory::Normal`], and
+    /// unsupported encodings classify as [`FpCategory::Nan`].
+    #[must_use]
+    #[inline]
+    pub const fn classify(&self) -> FpCategory {
+      kernel!(classify(self))
+    }
+
+    /// Returns the IEEE 754 §5.7.2 class of this value.
+    #[must_use]
+    #[inline]
+    pub const fn class(&self) -> FloatClass {
+      kernel!(class(self))
+    }
+  };
+}
 
 /// Panics when `from_bits` receives a storage value with a bit set at index `BITS` or above.
 #[cold]
@@ -213,6 +334,12 @@ macro_rules! float_storage {
     where
       (E, M, C): FloatLayout<$repr>,
     {
+      /// The bits, zero above `BITS`, as a word of the `wide` family.
+      #[inline(always)]
+      const fn word(&self) -> u128 {
+        self.repr as u128
+      }
+
       float_storage_methods!(
         $repr,
         int::$repr::fits_bits,
@@ -221,6 +348,8 @@ macro_rules! float_storage {
         int::$repr::checked_read_bytes,
         int::$repr::wrapping_read_bytes
       );
+
+      float_classification_methods!();
     }
   };
   ([$limb:ident; N], $layer:ident) => {
@@ -266,6 +395,12 @@ macro_rules! float_storage {
     where
       (E, M, C): FloatLayout<[$limb; N]>,
     {
+      /// The bits, zero above `BITS`, as a word of the `wide` family.
+      #[inline(always)]
+      const fn word(&self) -> u128 {
+        int::unsigned::$layer::low_u128(&self.repr, 0).0
+      }
+
       /// Returns the bit pattern of the float in its storage, least significant limb first, with
       /// every bit at index [`BITS`](Self::BITS) or above cleared.
       #[must_use]
@@ -444,6 +579,8 @@ macro_rules! float_storage {
           Self::BITS,
         ))
       }
+
+      float_classification_methods!();
     }
   };
 }

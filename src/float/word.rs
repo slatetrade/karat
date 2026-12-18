@@ -120,3 +120,290 @@ pub(super) const fn infinity<F: Spec>() -> u128 {
 pub(super) const fn neg_infinity<F: Spec>() -> u128 {
   sign_bit::<F>() | infinity::<F>()
 }
+
+macro_rules! kernels {
+  ($family:ident, $word:ty) => {
+    #[doc = concat!("The kernels on the bits of a format, in a `", stringify!($word), "`.")]
+    pub(super) mod $family {
+      use core::num::FpCategory;
+
+      use super::super::{
+        FloatClass,
+        format::{Encoding, Spec},
+      };
+
+      #[inline(always)]
+      const fn sign_bit<F: Spec>() -> $word {
+        (1 as $word) << (F::BITS - 1)
+      }
+
+      #[inline(always)]
+      const fn magnitude<F: Spec>(bits: $word) -> $word {
+        bits & (sign_bit::<F>() - 1)
+      }
+
+      #[inline(always)]
+      const fn xmax<F: Spec>() -> $word {
+        ((1 as $word) << F::EXPONENT_BITS) - 1
+      }
+
+      #[inline(always)]
+      const fn sig_mask<F: Spec>() -> $word {
+        <$word>::MAX >> (<$word>::BITS - F::SIGNIFICAND_BITS)
+      }
+
+      #[inline(always)]
+      const fn inf_mag<F: Spec>() -> $word {
+        xmax::<F>() << F::SIGNIFICAND_BITS
+      }
+
+      #[inline(always)]
+      const fn min_normal_mag<F: Spec>() -> $word {
+        (1 as $word) << F::SIGNIFICAND_BITS
+      }
+
+      #[inline(always)]
+      const fn j_mask<F: Spec>() -> $word {
+        (1 as $word) << (F::SIGNIFICAND_BITS - 1)
+      }
+
+      #[inline(always)]
+      const fn quiet_mask<F: Spec>() -> $word {
+        (1 as $word) << F::QUIET_BIT
+      }
+
+      #[inline]
+      pub(in crate::float) const fn is_sign_negative<F: Spec>(bits: $word) -> bool {
+        (bits & sign_bit::<F>()) != 0
+      }
+
+      #[inline]
+      pub(in crate::float) const fn is_sign_positive<F: Spec>(bits: $word) -> bool {
+        (bits & sign_bit::<F>()) == 0
+      }
+
+      #[inline]
+      pub(in crate::float) const fn is_nan<F: Spec>(bits: $word) -> bool {
+        let m = magnitude::<F>(bits);
+        match F::ENCODING {
+          Encoding::Ieee => m > inf_mag::<F>(),
+          Encoding::NanOnly => m == sign_bit::<F>() - 1,
+          Encoding::FiniteOnly => false,
+          Encoding::X87 => {
+            let x = m >> F::SIGNIFICAND_BITS;
+            let jm = j_mask::<F>();
+            let t = bits & sig_mask::<F>();
+            let j = (t & jm) != 0;
+            let fr = t & (jm - 1);
+            if x == 0 {
+              false
+            } else if !j {
+              true
+            } else {
+              x == xmax::<F>() && fr != 0
+            }
+          }
+        }
+      }
+
+      #[inline]
+      pub(in crate::float) const fn is_signaling_nan<F: Spec>(bits: $word) -> bool {
+        let m = magnitude::<F>(bits);
+        match F::ENCODING {
+          Encoding::Ieee => m > inf_mag::<F>() && (bits & quiet_mask::<F>()) == 0,
+          Encoding::NanOnly | Encoding::FiniteOnly => false,
+          Encoding::X87 => {
+            let x = m >> F::SIGNIFICAND_BITS;
+            let jm = j_mask::<F>();
+            let t = bits & sig_mask::<F>();
+            let j = (t & jm) != 0;
+            let fr = t & (jm - 1);
+            if x == 0 {
+              false
+            } else if !j {
+              true
+            } else {
+              x == xmax::<F>() && fr != 0 && (bits & quiet_mask::<F>()) == 0
+            }
+          }
+        }
+      }
+
+      #[inline]
+      pub(in crate::float) const fn is_infinite<F: Spec>(bits: $word) -> bool {
+        let m = magnitude::<F>(bits);
+        match F::ENCODING {
+          Encoding::Ieee => m == inf_mag::<F>(),
+          Encoding::NanOnly | Encoding::FiniteOnly => false,
+          Encoding::X87 => m == (inf_mag::<F>() | j_mask::<F>()),
+        }
+      }
+
+      #[inline]
+      pub(in crate::float) const fn is_finite<F: Spec>(bits: $word) -> bool {
+        let m = magnitude::<F>(bits);
+        match F::ENCODING {
+          Encoding::Ieee => m < inf_mag::<F>(),
+          Encoding::NanOnly => m < sign_bit::<F>() - 1,
+          Encoding::FiniteOnly => true,
+          Encoding::X87 => {
+            let x = m >> F::SIGNIFICAND_BITS;
+            x == 0 || (x < xmax::<F>() && (bits & j_mask::<F>()) != 0)
+          }
+        }
+      }
+
+      #[inline]
+      pub(in crate::float) const fn is_zero<F: Spec>(bits: $word) -> bool {
+        magnitude::<F>(bits) == 0
+      }
+
+      #[inline]
+      pub(in crate::float) const fn is_subnormal<F: Spec>(bits: $word) -> bool {
+        let m = magnitude::<F>(bits);
+        match F::ENCODING {
+          Encoding::Ieee | Encoding::NanOnly | Encoding::FiniteOnly => {
+            m != 0 && m < min_normal_mag::<F>()
+          }
+          Encoding::X87 => m != 0 && m < j_mask::<F>(),
+        }
+      }
+
+      #[inline]
+      pub(in crate::float) const fn is_normal<F: Spec>(bits: $word) -> bool {
+        let m = magnitude::<F>(bits);
+        match F::ENCODING {
+          Encoding::Ieee => m >= min_normal_mag::<F>() && m < inf_mag::<F>(),
+          Encoding::NanOnly => m >= min_normal_mag::<F>() && m < sign_bit::<F>() - 1,
+          Encoding::FiniteOnly => m >= min_normal_mag::<F>(),
+          Encoding::X87 => {
+            let x = m >> F::SIGNIFICAND_BITS;
+            x < xmax::<F>() && (bits & j_mask::<F>()) != 0
+          }
+        }
+      }
+
+      #[inline]
+      pub(in crate::float) const fn is_canonical<F: Spec>(bits: $word) -> bool {
+        match F::ENCODING {
+          Encoding::Ieee | Encoding::NanOnly | Encoding::FiniteOnly => true,
+          Encoding::X87 => {
+            let x = magnitude::<F>(bits) >> F::SIGNIFICAND_BITS;
+            let j = (bits & j_mask::<F>()) != 0;
+            (x == 0) != j
+          }
+        }
+      }
+
+      #[inline]
+      pub(in crate::float) const fn classify<F: Spec>(bits: $word) -> FpCategory {
+        let m = magnitude::<F>(bits);
+        match F::ENCODING {
+          Encoding::Ieee => {
+            let i = inf_mag::<F>();
+            if m == 0 {
+              FpCategory::Zero
+            } else if m < min_normal_mag::<F>() {
+              FpCategory::Subnormal
+            } else if m < i {
+              FpCategory::Normal
+            } else if m == i {
+              FpCategory::Infinite
+            } else {
+              FpCategory::Nan
+            }
+          }
+          Encoding::NanOnly => {
+            if m == 0 {
+              FpCategory::Zero
+            } else if m < min_normal_mag::<F>() {
+              FpCategory::Subnormal
+            } else if m == sign_bit::<F>() - 1 {
+              FpCategory::Nan
+            } else {
+              FpCategory::Normal
+            }
+          }
+          Encoding::FiniteOnly => {
+            if m == 0 {
+              FpCategory::Zero
+            } else if m < min_normal_mag::<F>() {
+              FpCategory::Subnormal
+            } else {
+              FpCategory::Normal
+            }
+          }
+          Encoding::X87 => {
+            let x = m >> F::SIGNIFICAND_BITS;
+            let jm = j_mask::<F>();
+            let t = bits & sig_mask::<F>();
+            let j = (t & jm) != 0;
+            let fr = t & (jm - 1);
+            if x == 0 {
+              if j {
+                FpCategory::Normal
+              } else if fr == 0 {
+                FpCategory::Zero
+              } else {
+                FpCategory::Subnormal
+              }
+            } else if !j {
+              FpCategory::Nan
+            } else if x < xmax::<F>() {
+              FpCategory::Normal
+            } else if fr == 0 {
+              FpCategory::Infinite
+            } else {
+              FpCategory::Nan
+            }
+          }
+        }
+      }
+
+      #[inline]
+      pub(in crate::float) const fn class<F: Spec>(bits: $word) -> FloatClass {
+        let neg = is_sign_negative::<F>(bits);
+        match classify::<F>(bits) {
+          FpCategory::Nan => {
+            if is_signaling_nan::<F>(bits) {
+              FloatClass::SignalingNan
+            } else {
+              FloatClass::QuietNan
+            }
+          }
+          FpCategory::Infinite => {
+            if neg {
+              FloatClass::NegativeInfinity
+            } else {
+              FloatClass::PositiveInfinity
+            }
+          }
+          FpCategory::Normal => {
+            if neg {
+              FloatClass::NegativeNormal
+            } else {
+              FloatClass::PositiveNormal
+            }
+          }
+          FpCategory::Subnormal => {
+            if neg {
+              FloatClass::NegativeSubnormal
+            } else {
+              FloatClass::PositiveSubnormal
+            }
+          }
+          FpCategory::Zero => {
+            if neg {
+              FloatClass::NegativeZero
+            } else {
+              FloatClass::PositiveZero
+            }
+          }
+        }
+      }
+    }
+  };
+}
+
+kernels!(small, u32);
+kernels!(wide, u128);
