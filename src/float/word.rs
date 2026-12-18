@@ -172,6 +172,30 @@ macro_rules! kernels {
         (1 as $word) << F::QUIET_BIT
       }
 
+      #[inline(always)]
+      const fn is_unsupported<F: Spec>(bits: $word) -> bool {
+        match F::ENCODING {
+          Encoding::X87 => {
+            let x = magnitude::<F>(bits) >> F::SIGNIFICAND_BITS;
+            x != 0 && (bits & j_mask::<F>()) == 0
+          }
+          Encoding::Ieee | Encoding::NanOnly | Encoding::FiniteOnly => false,
+        }
+      }
+
+      #[inline(always)]
+      const fn quiet<F: Spec>(bits: $word) -> $word {
+        match F::ENCODING {
+          Encoding::Ieee | Encoding::X87 => bits | quiet_mask::<F>(),
+          Encoding::NanOnly | Encoding::FiniteOnly => bits,
+        }
+      }
+
+      #[inline(always)]
+      const fn default_nan<F: Spec>() -> $word {
+        super::nan::<F>() as $word
+      }
+
       #[inline]
       pub(in crate::float) const fn is_sign_negative<F: Spec>(bits: $word) -> bool {
         (bits & sign_bit::<F>()) != 0
@@ -400,6 +424,32 @@ macro_rules! kernels {
             }
           }
         }
+      }
+
+      #[inline]
+      pub(in crate::float) const fn abs<F: Spec>(bits: $word) -> $word {
+        bits & !sign_bit::<F>()
+      }
+
+      #[inline]
+      pub(in crate::float) const fn neg<F: Spec>(bits: $word) -> $word {
+        bits ^ sign_bit::<F>()
+      }
+
+      #[inline]
+      pub(in crate::float) const fn copysign<F: Spec>(bits: $word, sign: $word) -> $word {
+        (bits & !sign_bit::<F>()) | (sign & sign_bit::<F>())
+      }
+
+      #[inline]
+      pub(in crate::float) const fn signum<F: Spec>(bits: $word) -> $word {
+        if is_unsupported::<F>(bits) {
+          return default_nan::<F>();
+        }
+        if is_nan::<F>(bits) {
+          return quiet::<F>(bits);
+        }
+        (bits & sign_bit::<F>()) | (super::one::<F>() as $word)
       }
     }
   };

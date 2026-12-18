@@ -11,6 +11,7 @@ use format::{FloatValues, Spec};
 
 mod format;
 mod storage;
+mod traits;
 mod word;
 
 /// A binary floating-point number of one of the nine standard formats, stored in `Repr`.
@@ -131,6 +132,19 @@ mod word;
 ///
 /// For [`X87`], a pseudo-denormal classifies as normal and is not canonical, while unnormals,
 /// pseudo-infinities and pseudo-NaNs classify as signaling NaNs and are not canonical.
+///
+/// # Sign
+///
+/// The sign bit is bit [`BITS`](Self::BITS)` - 1` of the encoding, not the top bit of `Repr`
+/// (bit 5 of [`f6e2m3`](crate::f6e2m3) in a `u8`). Each storage provides the sign methods as
+/// `const fn`s, and the unary `-` operator is implemented for `Float` and `&Float`:
+///
+/// | Method | Result |
+/// |---|---|
+/// | `abs(&self)` | the bits with the sign bit cleared, for any encoding |
+/// | `neg(&self)`, `-x`, `-&x` | the bits with the sign bit flipped, for any encoding |
+/// | `copysign(&self, sign: &Self)` | the bits of `self` with the sign bit of `sign`, for any encodings |
+/// | `signum(&self)` | [`ONE`](Self::ONE) with the sign of `self` for every number (`+0` gives `1`, `-0` gives `-1`) and for `±∞`; a NaN gives itself quieted (sign and payload kept); an unsupported [`X87`] encoding gives the default NaN |
 ///
 /// # Generic code
 ///

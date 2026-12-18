@@ -8,16 +8,28 @@ use super::{
   format::{BinaryFormat, FloatCore, FloatLayout, FloatRepr, FloatValues, Spec, Values},
   word,
 };
-use crate::{LimbArray, TryNewError, WholeBytes, int};
+use crate::{LimbArray, TryNewError, WholeBytes, int, layout::Token};
 
-/// Dispatches a classification kernel on `$value` to the `small` (`u32`) or `wide` (`u128`)
+/// Dispatches a kernel on one or more float operands to the `small` (`u32`) or `wide` (`u128`)
 /// family according to `Self::BITS`.
 macro_rules! kernel {
-  ($kernel:ident($value:expr)) => {
+  ($kernel:ident($($value:expr),+)) => {
     if Self::BITS <= u32::BITS {
-      word::small::$kernel::<(E, M, C)>($value.word() as u32)
+      word::small::$kernel::<(E, M, C)>($($value.word() as u32),+)
     } else {
-      word::wide::$kernel::<(E, M, C)>($value.word())
+      word::wide::$kernel::<(E, M, C)>($($value.word()),+)
+    }
+  };
+}
+
+/// Dispatches a word-returning kernel on one or more float operands to the `small` (`u32`) or
+/// `wide` (`u128`) family, returning the result word as a `u128`.
+macro_rules! kernel_word {
+  ($kernel:ident($($value:expr),+)) => {
+    if Self::BITS <= u32::BITS {
+      word::small::$kernel::<(E, M, C)>($($value.word() as u32),+) as u128
+    } else {
+      word::wide::$kernel::<(E, M, C)>($($value.word()),+)
     }
   };
 }
@@ -125,6 +137,50 @@ macro_rules! float_classification_methods {
     #[inline]
     pub const fn class(&self) -> FloatClass {
       kernel!(class(self))
+    }
+  };
+}
+
+/// Emits the four sign methods for a storage impl.
+macro_rules! float_sign_methods {
+  () => {
+    /// Returns the absolute value of `self` by clearing the sign bit (bit `BITS - 1`), leaving
+    /// every other bit unchanged for any encoding, including NaNs and unsupported
+    /// [`X87`](crate::X87) encodings.
+    #[must_use]
+    #[inline]
+    pub const fn abs(&self) -> Self {
+      Self::of_word(kernel_word!(abs(self)))
+    }
+
+    /// Returns `-self` by flipping the sign bit (bit `BITS - 1`), leaving every other bit
+    /// unchanged for any encoding, including NaNs and unsupported [`X87`](crate::X87) encodings.
+    #[must_use]
+    #[inline]
+    pub const fn neg(&self) -> Self {
+      Self::of_word(kernel_word!(neg(self)))
+    }
+
+    /// Returns a value with the magnitude and payload bits of `self` and the sign bit (bit
+    /// `BITS - 1`) of `sign`, for any encodings, including NaNs and unsupported
+    /// [`X87`](crate::X87) encodings.
+    #[must_use]
+    #[inline]
+    pub const fn copysign(&self, sign: &Self) -> Self {
+      Self::of_word(kernel_word!(copysign(self, sign)))
+    }
+
+    /// Returns a value that represents the sign of `self`:
+    ///
+    /// - [`ONE`](Self::ONE) if `self` is `+0`, a positive number (including positive
+    ///   [`X87`](crate::X87) pseudo-denormals) or `+∞`;
+    /// - [`NEG_ONE`](Self::NEG_ONE) if `self` is `-0`, a negative number or `-∞`;
+    /// - `self` quieted (sign and payload preserved) if `self` is a NaN;
+    /// - the default NaN (`NAN`) if `self` is an unsupported [`X87`](crate::X87) encoding.
+    #[must_use]
+    #[inline]
+    pub const fn signum(&self) -> Self {
+      Self::of_word(kernel_word!(signum(self)))
     }
   };
 }
@@ -310,6 +366,16 @@ macro_rules! float_storage {
   ($repr:ident) => {
     impl FloatCore for $repr {
       type Values<F: Spec> = Values<F, $repr>;
+
+      #[inline(always)]
+      fn word(&self, _: Token) -> u128 {
+        *self as u128
+      }
+
+      #[inline(always)]
+      fn from_word(word: u128, _: Token) -> Self {
+        word as $repr
+      }
     }
 
     impl FloatRepr for $repr {}
@@ -340,6 +406,12 @@ macro_rules! float_storage {
         self.repr as u128
       }
 
+      /// Wraps the bits of a value from a word of the `wide` family.
+      #[inline(always)]
+      const fn of_word(word: u128) -> Self {
+        Self::wrap(word as $repr)
+      }
+
       float_storage_methods!(
         $repr,
         int::$repr::fits_bits,
@@ -350,11 +422,22 @@ macro_rules! float_storage {
       );
 
       float_classification_methods!();
+      float_sign_methods!();
     }
   };
   ([$limb:ident; N], $layer:ident) => {
     impl<const N: usize> FloatCore for [$limb; N] {
       type Values<F: Spec> = Values<F, [$limb; N]>;
+
+      #[inline(always)]
+      fn word(&self, _: Token) -> u128 {
+        int::unsigned::$layer::low_u128(self, 0).0
+      }
+
+      #[inline(always)]
+      fn from_word(word: u128, _: Token) -> Self {
+        int::unsigned::$layer::read_bytes(&word.to_le_bytes(), false, 0)
+      }
     }
 
     impl<const N: usize> FloatRepr for [$limb; N] {}
@@ -399,6 +482,16 @@ macro_rules! float_storage {
       #[inline(always)]
       const fn word(&self) -> u128 {
         int::unsigned::$layer::low_u128(&self.repr, 0).0
+      }
+
+      /// Wraps the bits of a value from a word of the `wide` family.
+      #[inline(always)]
+      const fn of_word(word: u128) -> Self {
+        Self::wrap(int::unsigned::$layer::read_bytes(
+          &word.to_le_bytes(),
+          false,
+          0,
+        ))
       }
 
       /// Returns the bit pattern of the float in its storage, least significant limb first, with
@@ -581,6 +674,7 @@ macro_rules! float_storage {
       }
 
       float_classification_methods!();
+      float_sign_methods!();
     }
   };
 }

@@ -7,6 +7,8 @@ use crate::{BitWidth, FitsBits};
 mod sealed {
   use core::marker::PhantomData;
 
+  use crate::layout::Token;
+
   /// The four kinds of encoding, which the kernels match on.
   #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::IsVariant)]
   pub enum Encoding {
@@ -63,6 +65,12 @@ mod sealed {
   pub trait FloatCore: Copy {
     /// The value constants of the format `F` in this storage.
     type Values<F: Spec>: FloatValues<Self>;
+
+    /// The bits, zero above the format's, as a `u128`: the low 128 bits of the storage.
+    fn word(&self, token: Token) -> u128;
+
+    /// The storage of `word`, which holds the bits of a value of the format.
+    fn from_word(word: u128, token: Token) -> Self;
   }
 
   /// The value constants of a format in the storage `R`, which each storage computes with its
