@@ -1,0 +1,14 @@
+error[E0599]: the associated function or constant `ZERO` exists for struct `karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, Ieee, u8>`, but its trait bounds were not satisfied
+ --> tests/ui/float_storage_too_small.rs:7:39
+  |
+7 |   let _ = Float::<U5, U10, Ieee, u8>::ZERO;
+  |                                       ^^^^ associated function or constant cannot be called due to unsatisfied trait bounds
+  |
+ ::: $CARGO/typenum-$VERSION/src/bit.rs
+  |
+  | pub struct B0;
+  | ------------- doesn't satisfy `B0: karat::width::sealed::NativeBitsFit`
+  |
+  = note: the following trait bounds were not satisfied:
+          `B0: karat::width::sealed::NativeBitsFit`
+          which is required by `(UInt<UInt<UInt<UTerm, B1>, B0>, B1>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, Ieee): FloatLayout<u8>`

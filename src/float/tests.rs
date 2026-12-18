@@ -1,0 +1,326 @@
+//! Tests for [`Float`](super::Float), its nine formats, its bits and bytes, and its
+//! classification.
+
+use core::fmt::Debug;
+
+use std::{vec, vec::Vec};
+
+use super::FloatRepr;
+use crate::bigint::{Limb, Tier, floats::Words, structured_patterns, tier};
+
+mod bits;
+mod classes;
+mod formats;
+
+/// The encoding kind in the independent test model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, derive_more::IsVariant)]
+pub(super) enum Kind {
+  /// IEEE 754 binary interchange.
+  Ieee,
+  /// x87 double extended, with explicit integer bit.
+  X87,
+  /// Implicit leading bit, no infinity, all-ones NaN.
+  NanOnly,
+  /// Implicit leading bit, finite values only.
+  FiniteOnly,
+}
+
+/// The class of a bit pattern decoded by the independent test model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, derive_more::IsVariant)]
+pub(super) enum Class {
+  /// Zero (`+0` or `-0`).
+  Zero,
+  /// Subnormal (denormal).
+  Subnormal,
+  /// Canonical normal.
+  Normal,
+  /// x87 pseudo-denormal (`exponent = 0, J = 1`): normal value, not canonical.
+  PseudoDenormal,
+  /// Infinity (`+inf` or `-inf`).
+  Infinity,
+  /// Quiet NaN.
+  QuietNan,
+  /// Canonical signaling NaN.
+  SignalingNan,
+  /// x87 unsupported encoding (`exponent != 0, J = 0`): behaves as signaling NaN, not canonical.
+  Unsupported,
+}
+
+/// An independent description of a binary floating-point format, derived from the specifications.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Model {
+  /// Number of exponent bits.
+  pub(super) exp_bits: u32,
+  /// Number of stored significand bits.
+  pub(super) sig_bits: u32,
+  /// Encoding kind.
+  pub(super) kind: Kind,
+}
+
+impl Model {
+  /// Constructs a format model.
+  pub(super) const fn new(exp_bits: u32, sig_bits: u32, kind: Kind) -> Self {
+    Self {
+      exp_bits,
+      sig_bits,
+      kind,
+    }
+  }
+
+  /// Total number of bits in the encoding.
+  pub(super) const fn bits(&self) -> u32 {
+    1 + self.exp_bits + self.sig_bits
+  }
+
+  /// Decodes a bit pattern in the low `self.bits()` bits of `bits` into `(class, negative)`.
+  pub(super) fn decode(&self, bits: u128) -> (Class, bool) {
+    let total = self.bits();
+    let sign = ((bits >> (total - 1)) & 1) != 0;
+    let sig_mask = u128::MAX >> (128 - self.sig_bits);
+    let exp_mask = (1u128 << self.exp_bits) - 1;
+    let exp = (bits >> self.sig_bits) & exp_mask;
+    let sig = bits & sig_mask;
+    let class = match self.kind {
+      Kind::Ieee => {
+        if exp == 0 {
+          if sig == 0 {
+            Class::Zero
+          } else {
+            Class::Subnormal
+          }
+        } else if exp < exp_mask {
+          Class::Normal
+        } else if sig == 0 {
+          Class::Infinity
+        } else if ((sig >> (self.sig_bits - 1)) & 1) != 0 {
+          Class::QuietNan
+        } else {
+          Class::SignalingNan
+        }
+      }
+      Kind::NanOnly => {
+        if exp == 0 {
+          if sig == 0 {
+            Class::Zero
+          } else {
+            Class::Subnormal
+          }
+        } else if exp == exp_mask && sig == sig_mask {
+          Class::QuietNan
+        } else {
+          Class::Normal
+        }
+      }
+      Kind::FiniteOnly => {
+        if exp == 0 {
+          if sig == 0 {
+            Class::Zero
+          } else {
+            Class::Subnormal
+          }
+        } else {
+          Class::Normal
+        }
+      }
+      Kind::X87 => {
+        let j = ((sig >> (self.sig_bits - 1)) & 1) != 0;
+        let frac_mask = u128::MAX >> (128 - (self.sig_bits - 1));
+        let frac = sig & frac_mask;
+        let quiet = ((sig >> (self.sig_bits - 2)) & 1) != 0;
+        if exp == 0 {
+          if j {
+            Class::PseudoDenormal
+          } else if frac == 0 {
+            Class::Zero
+          } else {
+            Class::Subnormal
+          }
+        } else if !j {
+          Class::Unsupported
+        } else if exp < exp_mask {
+          Class::Normal
+        } else if frac == 0 {
+          Class::Infinity
+        } else if quiet {
+          Class::QuietNan
+        } else {
+          Class::SignalingNan
+        }
+      }
+    };
+    (class, sign)
+  }
+}
+
+pub(super) const F16: Model = Model::new(5, 10, Kind::Ieee);
+pub(super) const BF16: Model = Model::new(8, 7, Kind::Ieee);
+pub(super) const F128: Model = Model::new(15, 112, Kind::Ieee);
+pub(super) const F80: Model = Model::new(15, 64, Kind::X87);
+pub(super) const F8E4M3: Model = Model::new(4, 3, Kind::NanOnly);
+pub(super) const F8E5M2: Model = Model::new(5, 2, Kind::Ieee);
+pub(super) const F6E2M3: Model = Model::new(2, 3, Kind::FiniteOnly);
+pub(super) const F6E3M2: Model = Model::new(3, 2, Kind::FiniteOnly);
+pub(super) const F4E2M1: Model = Model::new(2, 1, Kind::FiniteOnly);
+
+/// The twenty characteristic bit patterns of `f80` covering zero, subnormals, pseudo-denormals,
+/// normals, unnormals, pseudo-infinities, pseudo-NaNs, infinities and NaNs.
+pub(super) const F80_SPECIAL_PATTERNS: [u128; 20] = [
+  0x0000_0000_0000_0000_0000,
+  0x0000_0000_0000_0000_0001,
+  0x0000_7fff_ffff_ffff_ffff,
+  0x0000_8000_0000_0000_0000,
+  0x0000_ffff_ffff_ffff_ffff,
+  0x8000_8000_0000_0000_0000,
+  0x0001_8000_0000_0000_0000,
+  0x3fff_8000_0000_0000_0000,
+  0x7ffe_ffff_ffff_ffff_ffff,
+  0x0001_0000_0000_0000_0000,
+  0x3fff_0000_0000_0000_0000,
+  0xbfff_0000_0000_0000_0000,
+  0x7ffe_7fff_ffff_ffff_ffff,
+  0x7fff_0000_0000_0000_0000,
+  0x7fff_4000_0000_0000_0000,
+  0xffff_0000_0000_0000_0001,
+  0x7fff_8000_0000_0000_0000,
+  0x7fff_8000_0000_0000_0001,
+  0x7fff_c000_0000_0000_0000,
+  0x7fff_ffff_ffff_ffff_ffff,
+];
+
+/// Returns all encodings to sweep for a small format of `bits` bits (<= 16), thinned under Miri.
+pub(super) fn small_encodings(bits: u32) -> Vec<u128> {
+  let count = 1u128 << bits;
+  if tier().is_miri() {
+    let mut out = vec![
+      0,
+      1,
+      count / 2 - 1,
+      count / 2,
+      count / 2 + 1,
+      count - 2,
+      count - 1,
+    ];
+    out.retain(|&p| p < count);
+    out.sort_unstable();
+    out.dedup();
+    out
+  } else {
+    (0..count).collect()
+  }
+}
+
+/// Returns structured and tier-sized random patterns of `bits` bits (80 or 128).
+pub(super) fn wide_patterns(bits: u32) -> Vec<u128> {
+  let mask = u128::MAX >> (128 - bits);
+  let mut patterns = structured_patterns(bits);
+  if bits == 80 {
+    patterns.extend_from_slice(&F80_SPECIAL_PATTERNS);
+  }
+  let random_count = match tier() {
+    Tier::Miri => 16,
+    Tier::Debug => 4096,
+    Tier::Full => 65536,
+  };
+  let mut words = Words::new(u64::from(bits));
+  for _ in 0..random_count {
+    let pattern = (u128::from(words.next()) << 64 | u128::from(words.next())) & mask;
+    patterns.push(pattern);
+  }
+  patterns
+}
+
+/// Test-local conversion between a `u128` bit pattern and any float storage, independent of the
+/// crate's storage layer.
+pub(super) trait StoragePattern: FloatRepr + Debug + PartialEq {
+  /// Encodes `pattern` into the storage, least significant byte first.
+  fn from_u128(pattern: u128) -> Self;
+
+  /// Decodes the storage into its low 128 bits, asserting every bit above bit 127 is zero.
+  fn to_u128(self) -> u128;
+
+  /// Encodes `pattern` with every bit from `bits` to the top of the storage set, or `None` if
+  /// `bits` fills the storage.
+  fn with_high_junk(pattern: u128, bits: u32) -> Option<Self>;
+}
+
+macro_rules! native_storage_pattern {
+  ($($ty:ident),+) => {$(
+    impl StoragePattern for $ty {
+      fn from_u128(pattern: u128) -> Self {
+        pattern as $ty
+      }
+
+      fn to_u128(self) -> u128 {
+        u128::from(self)
+      }
+
+      fn with_high_junk(pattern: u128, bits: u32) -> Option<Self> {
+        if bits >= $ty::BITS {
+          None
+        } else {
+          let keep = $ty::MAX >> ($ty::BITS - bits);
+          Some((pattern as $ty) | !keep)
+        }
+      }
+    }
+  )+};
+}
+
+native_storage_pattern!(u8, u16, u32, u64, u128);
+
+impl<L, const N: usize> StoragePattern for [L; N]
+where
+  L: Limb + Debug + PartialEq,
+  [L; N]: FloatRepr,
+{
+  fn from_u128(pattern: u128) -> Self {
+    let bytes = pattern.to_le_bytes();
+    let size = (L::BITS / 8) as usize;
+    core::array::from_fn(|i| {
+      let mut buf = [0u8; 16];
+      let start = i * size;
+      if start < 16 {
+        let end = (start + size).min(16);
+        buf[..end - start].copy_from_slice(&bytes[start..end]);
+      }
+      L::from_le_slice(&buf[..size])
+    })
+  }
+
+  fn to_u128(self) -> u128 {
+    let mut out = Vec::new();
+    for limb in self {
+      limb.push_le_bytes(&mut out);
+    }
+    let len = out.len().min(16);
+    let mut bytes = [0u8; 16];
+    bytes[..len].copy_from_slice(&out[..len]);
+    assert!(
+      out[len..].iter().all(|&b| b == 0),
+      "high bytes above 128 bits must be zero"
+    );
+    u128::from_le_bytes(bytes)
+  }
+
+  fn with_high_junk(pattern: u128, bits: u32) -> Option<Self> {
+    let total = L::BITS * N as u32;
+    if bits >= total {
+      return None;
+    }
+    let mut limbs = Self::from_u128(pattern);
+    let limb_mask = u128::MAX >> (128 - L::BITS);
+    for (i, limb) in limbs.iter_mut().enumerate() {
+      let start = i as u32 * L::BITS;
+      let end = start + L::BITS;
+      if start >= bits {
+        *limb = L::MAX;
+      } else if end > bits {
+        let low = bits - start;
+        let keep = u128::MAX >> (128 - low);
+        let junk = limb_mask & !keep;
+        *limb = L::from_u128(limb.to_u128() | junk);
+      }
+    }
+    Some(limbs)
+  }
+}
