@@ -4691,12 +4691,12 @@ macro_rules! limb_layer_tests {
       }
     }
 
-    /// The limb products of `bezout_coefficients` at `THRESHOLDS` for a shifted operand of `k`
-    /// significant limbs, a tracked magnitude of `sn` significant limbs below `k`, and a shifted
-    /// divisor of `dk` significant limbs below `k`, where both of its kernels take their forms
-    /// without scratch, which the assertion checks: a row of `k - i` limb products for each limb
-    /// `i` of the magnitude, and for each of the `k` quotient limbs of Hensel's division a product
-    /// by the inverse and one for each limb of the divisor that the step subtracts.
+    /// The limb products of `bezout_coefficients` at `THRESHOLDS` for a reconstruction modulo
+    /// `2^(B * k)`, a tracked magnitude of `sn` significant limbs below `k`, and a shifted divisor
+    /// of `dk` significant limbs below `k`, where both of its kernels take their forms without
+    /// scratch, which the assertion checks: a row of `k - i` limb products for each limb `i` of
+    /// the magnitude, and for each of the `k` quotient limbs of Hensel's division a product by the
+    /// inverse and one for each limb of the divisor that the step subtracts.
     fn bezout_products(k: usize, sn: usize, dk: usize) -> usize {
       assert!(
         add_low_tail_need(k, sn.max(1), THRESHOLDS) == 0
@@ -4710,9 +4710,43 @@ macro_rules! limb_layer_tests {
       rows + steps
     }
 
+    /// The lengths that `bezout_coefficients` takes for `lhs` and `rhs` of the extended greatest
+    /// common divisor `(g, x, y)`: the steps track the coefficient of `lhs` where `rhs` has no
+    /// more trailing zeros than `lhs`, and that of `rhs` otherwise, and the reconstruction runs
+    /// modulo `2^(B * k)` for `k` the smaller of the two bounds of its doc comment. Checks that the
+    /// derived coefficient fits `k` limbs in two's complement, and returns `k`, the significant
+    /// limbs of the tracked magnitude below `k`, and those of the shifted divisor below `k`.
+    fn bezout_lengths(
+      lhs: &BigInt,
+      rhs: &BigInt,
+      (g, x, y): &(BigInt, BigInt, BigInt),
+    ) -> (usize, usize, usize) {
+      let c = g.trailing_zeros().unwrap();
+      let (other, divisor, tracked, derived) = if rhs.trailing_zeros() == Some(c) {
+        (lhs, rhs, x, y)
+      } else {
+        (rhs, lhs, y, x)
+      };
+      let d = other.bits() - g.bits();
+      let e = (other.bits() + tracked.bits() + 1).saturating_sub(divisor.bits());
+      let k = (d.min(e) / u64::from(B)) as usize + 1;
+      let modulus = BigInt::from(1u8) << (B as usize * k);
+      let half = &modulus >> 1u8;
+      assert!(
+        -&half <= *derived && *derived < half,
+        "the derived coefficient passes {k} limbs"
+      );
+      let limbs = |value: BigInt| value.bits().div_ceil(u64::from(B)) as usize;
+      (
+        k,
+        limbs(BigInt::from(tracked.magnitude().clone()) % &modulus),
+        limbs((divisor >> c) % &modulus),
+      )
+    }
+
     /// `extended_gcd` of `2^65536 - 1` and 11, in both orders, against `num-bigint`, and the limb
     /// products of its reconstruction, which `bezout_products` counts from the lengths that
-    /// `bezout_coefficients` takes: both operands are odd, so the steps track the coefficient of
+    /// `bezout_lengths` gives: both operands are odd, so the steps track the coefficient of
     /// `lhs` and Hensel's division divides by `rhs`. With `lhs` wide, that coefficient is -4: one
     /// row and one division step for each limb, against 2,102,098 limb products for a Mulders' low
     /// product of 8192 limbs of 8 bits. With `lhs` 11, every value is taken modulo one limb. An
@@ -4741,12 +4775,7 @@ macro_rules! limb_layer_tests {
           significant_limbs(lhs),
           significant_limbs(rhs)
         );
-        let k = significant_limbs(lhs);
-        let modulus = BigInt::from(1u8) << (B as usize * k);
-        let tail = BigInt::from(expected.1.magnitude().clone()) % &modulus;
-        let sn = tail.bits().div_ceil(u64::from(B)) as usize;
-        let divisor: [Limb; N] = bigint::to_limbs_of(&(&b % &modulus), false).unwrap();
-        let dk = significant_limbs(&divisor);
+        let (k, sn, dk) = bezout_lengths(&a, &b, &expected);
         let products = bezout_products(k, sn, dk);
         assert!(
           products <= bound,
@@ -4761,6 +4790,173 @@ macro_rules! limb_layer_tests {
     #[cfg_attr(miri, ignore = "Miri runs the divisions of 65536-bit values slowly")]
     fn the_reconstruction_of_a_short_operand() {
       check_the_reconstruction_of_a_short_operand();
+    }
+
+    /// Checks `extended_gcd_in` in exactly its need at `THRESHOLDS` and at `PLAIN`, the shell, and
+    /// the form in single arrays of the storage, for `lhs` and `rhs` against `expected`.
+    fn check_the_extended_gcd_forms<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      expected: &(BigInt, BigInt, BigInt),
+    ) {
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+      let check = |(g, x, y): ([Limb; N], [Limb; N], [Limb; N]), form: &str| {
+        assert_eq!(
+          (
+            bigint::from_limbs(&g, false),
+            bigint::from_limbs(&x, true),
+            bigint::from_limbs(&y, true),
+          ),
+          *expected,
+          "extended_gcd {form} of {la} and {lb} limbs"
+        );
+      };
+      for (t, form) in [(THRESHOLDS, "at THRESHOLDS"), (PLAIN, "at PLAIN")] {
+        let mut work = vec![Limb::MAX; extended_gcd_need(la, lb, t)];
+        check(extended_gcd_in(lhs, rhs, la, lb, &mut work, t), form);
+      }
+      check(extended_gcd(lhs, rhs), "in the shell");
+      check(extended_gcd_single_arrays(lhs, rhs, la, lb), "in single arrays");
+    }
+
+    /// `extended_gcd` of `3 * G` and `2 * G`, of each with itself, and of `3 * U + 1` and `U`, all
+    /// in both orders, for `G = (2^65536 - 1) / 3` and `U = 2^65530 - 1`: in each form against
+    /// `num-integer`, and the limb products of the reconstruction, which `bezout_products` counts
+    /// from the lengths that `bezout_lengths` gives. Euclid's bound holds the derived coefficient,
+    /// 1 or -1, of the multiples of `G` in one limb, and the bound by the tracked coefficient, 1,
+    /// holds the derived -3 of `3 * U + 1` and `U` in one limb, where Euclid's bound allows the
+    /// whole length: one or two limb products, against 5,488,173 for Hensel's division of 8192
+    /// limbs of 8 bits by halves, or 33,566,719 by schoolbook, at the operands' length. An array of
+    /// 65536 bits is 8 KiB, which this function holds in its own frame.
+    #[inline(never)]
+    fn check_the_extended_gcd_of_short_coefficients() {
+      const N: usize = 65536 / B as usize;
+      let g = bigint::max(65536, false) / 3u8;
+      let u = bigint::max(65530, false);
+      let three: [Limb; N] = bigint::to_limbs_of(&(&g * 3u8), false).unwrap();
+      let two: [Limb; N] = bigint::to_limbs_of(&(&g * 2u8), false).unwrap();
+      let next: [Limb; N] = bigint::to_limbs_of(&(&u * 3u8 + 1u8), false).unwrap();
+      let odd: [Limb; N] = bigint::to_limbs_of(&u, false).unwrap();
+      for (lhs, rhs) in [
+        (&three, &two),
+        (&two, &three),
+        (&three, &three),
+        (&two, &two),
+        (&next, &odd),
+        (&odd, &next),
+      ] {
+        let (a, b) = (
+          bigint::from_limbs(lhs, false),
+          bigint::from_limbs(rhs, false),
+        );
+        let expected = big_extended_gcd(&a, &b);
+        check_the_extended_gcd_forms(lhs, rhs, &expected);
+        let (k, sn, dk) = bezout_lengths(&a, &b, &expected);
+        let products = bezout_products(k, sn, dk);
+        assert!(
+          k == 1 && products <= 2,
+          "{products} limb products for {k}, {sn} and {dk} limbs"
+        );
+      }
+    }
+
+    /// The reconstruction of a short coefficient runs modulo its own length: see
+    /// `check_the_extended_gcd_of_short_coefficients`.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri runs the divisions of 65536-bit values slowly")]
+    fn extended_gcd_of_short_coefficients() {
+      check_the_extended_gcd_of_short_coefficients();
+    }
+
+    /// The batches of Lehmer's steps that `extended_gcd_in` takes for `lhs` and `rhs`, which
+    /// `simulate` gives on the 128-bit windows that the steps read, and the most limbs of a
+    /// magnitude of the cosequence that the steps track, that of `lhs` where `track_lhs` and that
+    /// of `rhs` otherwise.
+    fn lehmer_batches(lhs: &BigInt, rhs: &BigInt, track_lhs: bool) -> (usize, usize) {
+      let window = |value: &BigInt, offset: u64| {
+        u128::try_from((value >> offset) & bigint::max(128, false)).unwrap()
+      };
+      let limbs = |value: &BigInt| value.bits().div_ceil(u64::from(B)) as usize;
+      let (mut a, mut b) = (lhs.clone(), rhs.clone());
+      let (mut x, mut y) = (
+        BigInt::from(u8::from(track_lhs)),
+        BigInt::from(u8::from(!track_lhs)),
+      );
+      if a < b {
+        (a, b, x, y) = (b, a, y, x);
+      }
+      let (mut batches, mut widest) = (0, 0);
+      while b.bits() > 0 {
+        let top = a.bits() - 1;
+        let m = if top < 128 {
+          simulate(window(&a, 0), window(&b, 0), true)
+        } else {
+          simulate(window(&a, top - 127), window(&b, top - 127), false)
+        };
+        if m.steps > 0 {
+          let [u1, v1, u2, v2] = [m.u1, m.v1, m.u2, m.v2].map(BigInt::from);
+          (a, b) = if m.steps % 2 == 0 {
+            (&u1 * &a - &v1 * &b, &v2 * &b - &u2 * &a)
+          } else {
+            (&v1 * &b - &u1 * &a, &u2 * &a - &v2 * &b)
+          };
+          (x, y) = (&u1 * &x + &v1 * &y, &u2 * &x + &v2 * &y);
+          batches += 1;
+          if b.bits() > 0 && a < b {
+            (a, b, x, y) = (b, a, y, x);
+          }
+        } else {
+          let quotient = &a / &b;
+          (a, b) = (b.clone(), &a % &b);
+          (x, y) = (y.clone(), x + &quotient * &y);
+        }
+        widest = widest.max(limbs(&x)).max(limbs(&y));
+      }
+      (batches, widest)
+    }
+
+    /// `extended_gcd` of `A = (F << 61441) + F'` and `F`, for `F` and `F'` the Fibonacci numbers of
+    /// index 5900 and 5899, in both orders: in each form against `num-integer`, and the calls of
+    /// `mul_cofactor` that Lehmer's batches make on the cosequence, four for each of its limbs in
+    /// each batch, which `lehmer_batches` counts. Both operands are odd, so the steps track the
+    /// coefficient of `lhs` and run the cosequence over the significant limbs of `rhs`, and its
+    /// magnitudes reach exactly that width. With `lhs` the long `A`, the width is the 4095 bits of
+    /// `F`: 66 batches over 512 limbs of 8 bits, 135,168 calls, against 2,162,688 over the 8192
+    /// limbs of `A`. With `lhs` the short `F`, its coefficients reach the length of `A`. An array
+    /// of 65536 bits is 8 KiB, which this function holds in its own frame.
+    #[inline(never)]
+    fn check_the_extended_gcd_of_unbalanced_operands() {
+      const N: usize = 65536 / B as usize;
+      let (mut f, mut f_prev) = (BigInt::from(1u8), BigInt::ZERO);
+      for _ in 1..5900 {
+        (f, f_prev) = (&f + &f_prev, f);
+      }
+      let long: [Limb; N] = bigint::to_limbs_of(&((&f << 61441u32) + &f_prev), false).unwrap();
+      let short: [Limb; N] = bigint::to_limbs_of(&f, false).unwrap();
+      assert!(long[0] & short[0] & 1 == 1, "both operands are odd");
+      for (lhs, rhs) in [(&long, &short), (&short, &long)] {
+        let (a, b) = (
+          bigint::from_limbs(lhs, false),
+          bigint::from_limbs(rhs, false),
+        );
+        check_the_extended_gcd_forms(lhs, rhs, &big_extended_gcd(&a, &b));
+        let width = significant_limbs(rhs);
+        let (batches, widest) = lehmer_batches(&a, &b, true);
+        assert_eq!(
+          widest,
+          width,
+          "{} calls in {batches} batches over {width} limbs",
+          4 * width * batches
+        );
+      }
+    }
+
+    /// Lehmer's batches update the cosequence over the untracked operand's length: see
+    /// `check_the_extended_gcd_of_unbalanced_operands`.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri runs the divisions of 65536-bit values slowly")]
+    fn extended_gcd_of_unbalanced_operands() {
+      check_the_extended_gcd_of_unbalanced_operands();
     }
 
     /// Two values of `la` and `lb` significant limbs drawn by `rng`, with the parities that
