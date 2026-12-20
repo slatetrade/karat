@@ -538,6 +538,9 @@
 //!
 //! The three frameworks use `std`, so these features need a target that has it, and none of them
 //! turns on the `std` or the `alloc` feature of this crate.
+#![doc(
+  html_logo_url = "https://raw.githubusercontent.com/slatetrade/karat/main/art/logo-slate.png"
+)]
 #![cfg_attr(not(feature = "std"), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(docsrs, allow(unused_attributes))]
