@@ -180,9 +180,10 @@ mod traits;
 /// Results cross the stack by value, and operations whose working space is not moved under the
 /// [working-space policy](crate#working-space) — such as [`isqrt`](Self::isqrt), roots, logarithms,
 /// and text formatting — compute on the stack: the [stack table](crate#stack) gives the stack that
-/// each operation takes at each width. Multiplication, division, remainder, and exponentiation
-/// move working space above [`WORK_STACK`](crate::WORK_STACK) to the heap when `std` or `alloc` is
-/// enabled (see [Working space](crate#working-space)).
+/// the square root, the text and the other main operations take at each width. Multiplication,
+/// division, remainder, and exponentiation move working space above
+/// [`WORK_STACK`](crate::WORK_STACK) to the heap when `std` or `alloc` is enabled (see
+/// [Working space](crate#working-space)).
 ///
 /// ```
 /// # #[cfg(any(feature = "std", feature = "alloc"))]
