@@ -421,8 +421,10 @@
 //! storage in a local buffer of at most 1024 bytes and at most the budget, and the others in their
 //! arrays where these fit the budget, and by rows where they do not. The other stack-only
 //! operations keep short operands in a buffer of 1024 bytes at any limit, and the others in their
-//! arrays; `overflowing_pow` takes three arrays and plain basecase products, in place of six
-//! arrays, where six pass the budget.
+//! arrays. `overflowing_pow` takes three arrays and plain basecase products, in place of six
+//! arrays, where six pass the budget, and under a budget below 1024 bytes it takes those three in
+//! place of the buffer where they are no larger. A lower limit never takes more stack than the
+//! default.
 //!
 //! [`WORK_STACK`] defaults to `1024` bytes (1 KiB) on `target_os = "none"` and
 //! `target_os = "espidf"`, and `65_536` bytes (64 KiB) elsewhere, and can be overridden at build
@@ -749,9 +751,10 @@ pub const WORK_STACK: usize = if cfg!(karat_work_stack = "0") {
 };
 
 /// Stack budget, in bytes, of the stack-only products, for their arrays and their buffer, and of
-/// the choice between six and three arrays in `overflowing_pow`. Under `"0"` and `"max"`, it falls
-/// back to the target default (`1024` on bare-metal/ESP-IDF, `65_536` elsewhere) because
-/// stack-only paths still run without a heap or inside `const` evaluation.
+/// `overflowing_pow`, for its choice between six and three arrays and whether a buffer larger than
+/// those three is used. Under `"0"` and `"max"`, it falls back to the target default (`1024` on
+/// bare-metal/ESP-IDF, `65_536` elsewhere) because stack-only paths still run without a heap or
+/// inside `const` evaluation.
 pub(crate) const TABLE_BUDGET: usize =
   if cfg!(any(karat_work_stack = "0", karat_work_stack = "max")) {
     DEFAULT_WORK_STACK

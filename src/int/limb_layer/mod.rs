@@ -3040,7 +3040,8 @@ macro_rules! limb_layer {
     /// The limbs of the local buffer of the stack-only products, `overflowing_mul` and
     /// `widening_mul`: a kibibyte, or `TABLE_BUDGET` where that is less. It takes their short
     /// operands of a wide storage, and where their arrays pass the budget, the operands whose need
-    /// it holds, while rows, which take no working space, compute the others.
+    /// it holds, while rows, which take no working space, compute the others. Below `LOCAL_LIMBS`,
+    /// it also tells `overflowing_pow_bounded` that the budget is below a kibibyte.
     const PRODUCT_LIMBS: usize = smaller($crate::TABLE_BUDGET, 1024) / LIMB_BYTES;
 
     /// The limbs of the local buffer of a call that can take the heap, at most a kibibyte and
@@ -7636,21 +7637,26 @@ macro_rules! limb_layer {
     /// `overflowing_pow` for a power that takes the working space where the arrays of its fast
     /// form are not declared: in the local buffer at `THRESHOLDS` where it holds the need, then at
     /// `PLAIN`, and otherwise in `K` arrays of the storage at `PLAIN`, or by rows where `K` is
-    /// zero. `overflowing_pow` checks that `K` arrays hold every need of the width at `PLAIN`.
-    /// Requires `N >= 2`, `exp >= 2`, and a base of `length` significant limbs, above one.
+    /// zero. Where `TABLE_BUDGET` is below a kibibyte, arrays that are no larger than the buffer
+    /// are taken in its place. `overflowing_pow` checks that `K` arrays hold every need of the
+    /// width at `PLAIN`. Requires `N >= 2`, `exp >= 2`, and a base of `length` significant limbs,
+    /// above one.
     const fn overflowing_pow_bounded<const N: usize, const K: usize>(
       base: &[Limb; N],
       length: usize,
       exp: u32,
     ) -> ([Limb; N], bool) {
-      let bits = significant_bits(base, length);
-      let need = overflowing_pow_need(bits, exp, N, THRESHOLDS);
-      if need <= LOCAL_LIMBS {
-        return overflowing_pow_local(base, length, exp, need, THRESHOLDS);
-      }
-      let plain_need = overflowing_pow_need(bits, exp, N, PLAIN);
-      if plain_need <= LOCAL_LIMBS {
-        return overflowing_pow_local(base, length, exp, plain_need, PLAIN);
+      // The buffer is worth its stack where the budget holds it, or where the arrays take more.
+      if const { K == 0 || PRODUCT_LIMBS == LOCAL_LIMBS || K.saturating_mul(N) > LOCAL_LIMBS } {
+        let bits = significant_bits(base, length);
+        let need = overflowing_pow_need(bits, exp, N, THRESHOLDS);
+        if need <= LOCAL_LIMBS {
+          return overflowing_pow_local(base, length, exp, need, THRESHOLDS);
+        }
+        let plain_need = overflowing_pow_need(bits, exp, N, PLAIN);
+        if plain_need <= LOCAL_LIMBS {
+          return overflowing_pow_local(base, length, exp, plain_need, PLAIN);
+        }
       }
       #[cfg(not(target_pointer_width = "16"))]
       if const { K > 0 } {
