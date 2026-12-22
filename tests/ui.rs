@@ -2,7 +2,8 @@
 //!
 //! Compiler diagnostics change between releases, and nightly compilers change them first, so the
 //! snapshots are compared only on stable compilers. On nightly, beta and development compilers
-//! the test checks nothing and passes.
+//! the test checks nothing and passes. `cargo test` leaves the suite out, and CI runs it in a job
+//! of its own.
 //!
 //! Regenerate the snapshots with `TRYBUILD=overwrite cargo +stable test --test ui` after reviewing
 //! a change in the compiler output. The cases in `tests/ui/serde` need `--features serde`. The
