@@ -1804,7 +1804,7 @@ macro_rules! limb_layer {
     }
 
     /// `overflowing_mul_in_into` with the local buffer alone, kept in its own frame so wide
-    /// callers do not reserve full-width scratch when `need <= LOCAL_LIMBS`.
+    /// callers do not reserve full-width scratch when `need <= PRODUCT_LIMBS`.
     #[inline(never)]
     const fn overflowing_mul_local_into<const N: usize>(
       product: &mut [Limb; N],
@@ -1814,7 +1814,7 @@ macro_rules! limb_layer {
       lb: usize,
       need: usize,
     ) -> bool {
-      let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+      let mut local: [Limb; PRODUCT_LIMBS] = [0; PRODUCT_LIMBS];
       let (work, _) = local.split_at_mut(need);
       overflowing_mul_in_into(product, lhs, rhs, la, lb, work, THRESHOLDS)
     }
@@ -1846,9 +1846,9 @@ macro_rules! limb_layer {
       la: usize,
       lb: usize,
     ) -> bool {
-      if const { K.saturating_mul(N) > LOCAL_LIMBS } {
+      if const { K.saturating_mul(N) > PRODUCT_LIMBS } {
         let need = overflowing_mul_need(la, lb, N, THRESHOLDS);
-        if need <= LOCAL_LIMBS {
+        if need <= PRODUCT_LIMBS {
           return overflowing_mul_local_into(product, lhs, rhs, la, lb, need);
         }
       }
@@ -1865,7 +1865,7 @@ macro_rules! limb_layer {
       lb: usize,
     ) -> bool {
       let need = overflowing_mul_need(la, lb, N, THRESHOLDS);
-      if need <= LOCAL_LIMBS {
+      if need <= PRODUCT_LIMBS {
         return overflowing_mul_local_into(product, lhs, rhs, la, lb, need);
       }
       overflowing_mul_rows_into(product, lhs, rhs, la, lb)
@@ -1911,8 +1911,8 @@ macro_rules! limb_layer {
     /// the others by the kernels of `multiply`, or by Mulders' low product where the product
     /// passes the top limb by two limbs or more, in working space that this function declares:
     /// four arrays of the storage, or a local buffer for short operands of a wide storage. Where
-    /// the four arrays exceed `TABLE_BUDGET`, the local buffer takes the operands whose need it
-    /// holds, and rows the others.
+    /// the four arrays exceed `TABLE_BUDGET`, the local buffer, at most that and at most a
+    /// kibibyte, takes the operands whose need it holds, and rows the others.
     pub(crate) const fn overflowing_mul<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
@@ -2091,7 +2091,7 @@ macro_rules! limb_layer {
     /// `lhs * rhs` as `2 * N` limbs, computing both the `la + lb`-limb product and its scratch
     /// inside the local buffer and copying the result into separate `[Limb; N]` halves so no
     /// multi-array object is declared. Requires `la >= 1`, `lb >= 1`, and
-    /// `la + lb + need <= LOCAL_LIMBS` with `need >= multiply_need(la, lb, THRESHOLDS)`.
+    /// `la + lb + need <= PRODUCT_LIMBS` with `need >= multiply_need(la, lb, THRESHOLDS)`.
     #[inline(never)]
     const fn widening_mul_local<const N: usize>(
       lhs: &[Limb; N],
@@ -2100,7 +2100,7 @@ macro_rules! limb_layer {
       lb: usize,
       need: usize,
     ) -> ([Limb; N], [Limb; N]) {
-      let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+      let mut local: [Limb; PRODUCT_LIMBS] = [0; PRODUCT_LIMBS];
       let (prod, rest) = local.split_at_mut(la + lb);
       let (scratch, _) = rest.split_at_mut(need);
       multiply(prod, lhs.split_at(la).0, rhs.split_at(lb).0, scratch, THRESHOLDS);
@@ -2155,7 +2155,7 @@ macro_rules! limb_layer {
       lb: usize,
       need: usize,
     ) -> ([Limb; N], [Limb; N]) {
-      let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+      let mut local: [Limb; PRODUCT_LIMBS] = [0; PRODUCT_LIMBS];
       let (work, _) = local.split_at_mut(need);
       widening_mul_in(lhs, rhs, la, lb, work, THRESHOLDS)
     }
@@ -2185,9 +2185,9 @@ macro_rules! limb_layer {
       la: usize,
       lb: usize,
     ) -> ([Limb; N], [Limb; N]) {
-      if const { K.saturating_mul(N) > LOCAL_LIMBS } {
+      if const { K.saturating_mul(N) > PRODUCT_LIMBS } {
         let need = multiply_need(la, lb, THRESHOLDS);
-        if need <= LOCAL_LIMBS {
+        if need <= PRODUCT_LIMBS {
           return widening_mul_on_local(lhs, rhs, la, lb, need);
         }
       }
@@ -2204,7 +2204,7 @@ macro_rules! limb_layer {
       lb: usize,
     ) -> ([Limb; N], [Limb; N]) {
       let need = multiply_need(la, lb, THRESHOLDS);
-      if la.saturating_add(lb).saturating_add(need) <= LOCAL_LIMBS {
+      if la.saturating_add(lb).saturating_add(need) <= PRODUCT_LIMBS {
         return widening_mul_local(lhs, rhs, la, lb, need);
       }
       widening_mul_rows(lhs, rhs, la, lb)
@@ -2215,8 +2215,8 @@ macro_rules! limb_layer {
     /// limbs than the Karatsuba threshold multiply by rows; the others by the kernels of
     /// `multiply`, in working space that this function declares: three arrays of the storage, or a
     /// local buffer for short operands of a wide storage. Where the three arrays exceed
-    /// `TABLE_BUDGET`, the local buffer takes the operands whose product and scratch it holds, and
-    /// rows the others.
+    /// `TABLE_BUDGET`, the local buffer, at most that and at most a kibibyte, takes the operands
+    /// whose product and scratch it holds, and rows the others.
     pub(crate) const fn widening_mul<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
@@ -3029,18 +3029,23 @@ macro_rules! limb_layer {
       shifted
     }
 
-    /// The limbs of the local buffer of the stack-only shells, a kibibyte at every `WORK_STACK`,
-    /// since they cannot take the heap. Each shell that declares a working space, `widening_mul`,
-    /// `overflowing_mul`, `div_rem`, `exact_quotient`, `overflowing_pow`, `gcd`,
-    /// `checked_lcm_bits` and `extended_gcd`, computes in it short operands of a storage whose
-    /// arrays hold more: a short operation in a wide storage then clears the buffer, and neither
-    /// clears nor allocates arrays. Where a shell declares no arrays, its fallbacks take the buffer
-    /// first.
+    /// The limbs of the local buffer of the stack-only shells beside the products, a kibibyte at
+    /// every `WORK_STACK`, since they cannot take the heap. `div_rem`, `exact_quotient`,
+    /// `overflowing_pow`, `gcd`, `checked_lcm_bits` and `extended_gcd` compute in it short
+    /// operands of a storage whose arrays hold more: a short operation in a wide storage then
+    /// clears the buffer, and neither clears nor allocates arrays. Where a shell declares no
+    /// arrays, its fallbacks take the buffer first.
     const LOCAL_LIMBS: usize = 1024 / LIMB_BYTES;
 
-    /// The limbs of the local buffer of a call that can take the heap, at most a kibibyte and capped
-    /// at `WORK_STACK`: `with_work` computes in it before it allocates, and a fold of products
-    /// takes its block only for a step that needs more.
+    /// The limbs of the local buffer of the stack-only products, `overflowing_mul` and
+    /// `widening_mul`: a kibibyte, or `TABLE_BUDGET` where that is less. It takes their short
+    /// operands of a wide storage, and where their arrays pass the budget, the operands whose need
+    /// it holds, while rows, which take no working space, compute the others.
+    const PRODUCT_LIMBS: usize = smaller($crate::TABLE_BUDGET, 1024) / LIMB_BYTES;
+
+    /// The limbs of the local buffer of a call that can take the heap, at most a kibibyte and
+    /// capped at `WORK_STACK`: `with_work` computes in it before it allocates, and a fold of
+    /// products takes its block only for a step that needs more.
     #[cfg(any(feature = "std", feature = "alloc"))]
     const SPILL_LIMBS: usize = $crate::LOCAL_WORK / LIMB_BYTES;
 

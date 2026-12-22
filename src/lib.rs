@@ -734,12 +734,10 @@ pub const WORK_STACK: usize = if cfg!(karat_work_stack = "0") {
   DEFAULT_WORK_STACK
 };
 
-/// Stack budget, in bytes, used by stack-only product shells to choose between their fast
-/// algorithms and low-stack fallbacks. Under `"0"` and `"max"`, it falls back to the target
-/// default (`1024` on bare-metal/ESP-IDF, `65_536` elsewhere) because stack-only paths still run
-/// without a heap or inside `const` evaluation. Only the array counts of the shells read it, and a
-/// 16-bit target, whose shells take their fallback ladders, compiles those for the tests alone.
-#[cfg(any(test, not(target_pointer_width = "16")))]
+/// Stack budget, in bytes, of the stack-only products, for their arrays and their buffer, and of
+/// the choice between six and three arrays in `overflowing_pow`. Under `"0"` and `"max"`, it falls
+/// back to the target default (`1024` on bare-metal/ESP-IDF, `65_536` elsewhere) because
+/// stack-only paths still run without a heap or inside `const` evaluation.
 pub(crate) const TABLE_BUDGET: usize =
   if cfg!(any(karat_work_stack = "0", karat_work_stack = "max")) {
     DEFAULT_WORK_STACK
@@ -749,7 +747,7 @@ pub(crate) const TABLE_BUDGET: usize =
 
 /// The short buffer, in bytes, of the operations that can take the heap: a kibibyte, or
 /// `WORK_STACK` where that is less, so that a low limit moves their short working space to the heap
-/// too. A shell that cannot take the heap has a buffer of a kibibyte at every limit.
+/// too.
 #[cfg(any(test, feature = "std", feature = "alloc"))]
 pub(crate) const LOCAL_WORK: usize = if WORK_STACK < 1024 { WORK_STACK } else { 1024 };
 

@@ -744,8 +744,8 @@ macro_rules! limb_layer_tests {
     }
 
     /// The widening product of two operands of the widest storage, 4096 bits, takes the heap on a
-    /// 16-bit target too: its need passes a local buffer of a kibibyte, and its closed bound and its
-    /// need fit the largest allocation of a 16-bit target, so the arm's guard holds.
+    /// 16-bit target too: its need passes a local buffer of a kibibyte, and its closed bound and
+    /// its need fit the largest allocation of a 16-bit target, so the arm's guard holds.
     /// With limbs of 8 bits, that is 512 limbs, a need of 1340 and a bound of 1536 bytes.
     #[test]
     fn widening_mul_heap_arm_fits_a_narrow_allocation() {
@@ -2361,16 +2361,34 @@ macro_rules! limb_layer_tests {
       check_divisions_at_lengths(&lengths);
     }
 
-    /// The local buffer of the stack-only shells is a kibibyte under every `karat_work_stack`, and
-    /// holds the working space of each of them for operands of four limbs in a storage of 128.
+    /// Under every `karat_work_stack`, the local buffer of the stack-only shells beside the
+    /// products is a kibibyte, and neither the buffer of the products nor the arrays that they
+    /// declare pass `TABLE_BUDGET`. For operands of four limbs in a storage of 128, each buffer
+    /// holds the working space of its shells.
     #[test]
-    fn stack_only_shells_have_a_kibibyte_buffer() {
+    fn stack_only_buffers_and_their_limits() {
       assert_eq!(LOCAL_LIMBS * LIMB_BYTES, 1024);
+      assert!(PRODUCT_LIMBS <= LOCAL_LIMBS);
+      assert!(PRODUCT_LIMBS * LIMB_BYTES <= crate::TABLE_BUDGET);
+      for storage in 0..=1024 {
+        let arrays = larger(
+          overflowing_mul_arrays(storage),
+          widening_mul_arrays(storage),
+        );
+        assert!(
+          arrays * storage * LIMB_BYTES <= crate::TABLE_BUDGET,
+          "{storage} limbs"
+        );
+      }
       const N: usize = 128;
       let (t, n) = (THRESHOLDS, 4);
       for (shell, need) in [
         ("widening_mul", 2 * n + multiply_need(n, n, t)),
         ("overflowing_mul", overflowing_mul_need(n, n, N, t)),
+      ] {
+        assert!(need <= PRODUCT_LIMBS, "{shell}: {need} limbs");
+      }
+      for (shell, need) in [
         ("div_rem", div_rem_need(2 * n, n, true, t)),
         ("exact_quotient", exact_quotient_need(n, n, true, t)),
         ("overflowing_pow", overflowing_pow_need(4 * B as u64, 3, N, t)),
@@ -4036,7 +4054,7 @@ macro_rules! limb_layer_tests {
       }
 
       // Local-buffer widening multiplication for both `la + lb <= N` and `la + lb > N`: through
-      // the shell against `num-bigint`, and in the local buffer.
+      // the shell against `num-bigint`, and in the local buffer where it holds them.
       let mut rng = Rng(0x16b1_7fa1);
       let modulus = bigint::from_limbs(&[Limb::MAX; 16], false) + 1u8;
       let half = |value: &BigInt| bigint::to_limbs_of::<Limb, 16>(value, false).expect("fits");
@@ -4048,11 +4066,13 @@ macro_rules! limb_layer_tests {
         let product = bigint::from_limbs(&a, false) * bigint::from_limbs(&b, false);
         let expected = (half(&(&product % &modulus)), half(&(&product / &modulus)));
         assert_eq!(widening_mul(&a, &b), expected, "widening_mul {la} * {lb}");
-        assert_eq!(
-          widening_mul_local(&a, &b, la, lb, need),
-          expected,
-          "widening_mul_local {la} * {lb}"
-        );
+        if la + lb + need <= PRODUCT_LIMBS {
+          assert_eq!(
+            widening_mul_local(&a, &b, la, lb, need),
+            expected,
+            "widening_mul_local {la} * {lb}"
+          );
+        }
       }
 
       // Exact division by one and by a power of two above `hensel_halves`.
