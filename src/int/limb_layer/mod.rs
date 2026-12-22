@@ -4665,11 +4665,23 @@ macro_rules! limb_layer {
     }
 
     /// The low zero limbs that `lhs` and `rhs`, which are not zero, have in common. The greatest
-    /// common divisor and the least common multiple have them too, and the Bézout coefficients are
-    /// those of the operands without them. So the gcd family computes on the limbs from there up,
-    /// in working space for those limbs, and writes a result that has the common ones above them.
+    /// common divisor has them too, and the Bézout coefficients are those of the operands without
+    /// them. So `extended_gcd` computes on the limbs from there up, in working space for those
+    /// limbs, and writes the divisor above the common ones.
     const fn common_zero_limbs(lhs: &[Limb], rhs: &[Limb]) -> usize {
       smaller(zero_limbs(lhs), zero_limbs(rhs))
+    }
+
+    /// The low zero limbs that `gcd` and `checked_lcm_bits` leave out of `lhs` and of `rhs`, which
+    /// are not zero: each operand's own, as a power of two in one of them alone divides neither the
+    /// other nor their greatest common divisor. The operand with more of them keeps one, so that
+    /// the divisor's trailing zeros, fewer than `B`, stay those of the other. For `za` and `zb` the
+    /// counts and `a` and `b` the operands without them, the greatest common divisor is
+    /// `2^(B * min(za, zb)) * gcd(a, b)` and the least common multiple
+    /// `2^(B * max(za, zb)) * lcm(a, b)`.
+    const fn own_zero_limbs(lhs: &[Limb], rhs: &[Limb]) -> (usize, usize) {
+      let (za, zb) = (zero_limbs(lhs), zero_limbs(rhs));
+      (za - (za > zb) as usize, zb - (zb > za) as usize)
     }
 
     /// Compares two trimmed slices (`ap` and `bp` with nonzero top limbs when non-empty).
@@ -5227,11 +5239,10 @@ macro_rules! limb_layer {
 
     /// Greatest common divisor of `lhs` and `rhs`: `0` when both are zero, and the other operand
     /// when one is zero. Operands of at most 128 bits run Stein's binary algorithm in `u128`;
-    /// wider ones, without the low zero limbs that they have in common, run Lehmer's 128-bit
-    /// reduction with division steps when a quotient exceeds 64 bits, finishing in `u128`, in
-    /// working space that this function declares: four arrays of the storage, or five from the
-    /// storages where the division by halves runs, or a local buffer for short operands of a wide
-    /// storage.
+    /// wider ones, without their low zero limbs, run Lehmer's 128-bit reduction with division steps
+    /// when a quotient exceeds 64 bits, finishing in `u128`, in working space that this function
+    /// declares: four arrays of the storage, or five from the storages where the division by halves
+    /// runs, or a local buffer for short operands of a wide storage.
     pub(crate) const fn gcd<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> [Limb; N] {
       let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
       if la == 0 {
@@ -5243,8 +5254,9 @@ macro_rules! limb_layer {
       if let ((a, true), (b, true)) = (low_u128(lhs, 0), low_u128(rhs, 0)) {
         return from_u128(gcd_u128(a, b));
       }
-      let at = common_zero_limbs(lhs, rhs);
-      let (lhs, rhs) = (part(lhs, at, la - at), part(rhs, at, lb - at));
+      let (za, zb) = own_zero_limbs(lhs, rhs);
+      let (lhs, rhs) = (part(lhs, za, la - za), part(rhs, zb, lb - zb));
+      let at = smaller(za, zb);
       #[cfg(target_pointer_width = "16")]
       {
         gcd_bounded(lhs, rhs, at)
@@ -5285,8 +5297,9 @@ macro_rules! limb_layer {
       #[cfg(any(feature = "std", feature = "alloc"))]
       if heap && const { spills(gcd_arrays(N), N) } {
         const { assert!(gcd_bound(N, THRESHOLDS) <= gcd_arrays(N).saturating_mul(N)) };
-        let at = common_zero_limbs(lhs, rhs);
-        let (a, b) = (part(lhs, at, la - at), part(rhs, at, lb - at));
+        let (za, zb) = own_zero_limbs(lhs, rhs);
+        let (a, b) = (part(lhs, za, la - za), part(rhs, zb, lb - zb));
+        let at = smaller(za, zb);
         let need = gcd_need(a.len(), b.len(), THRESHOLDS);
         if fits_allocation(need, isize::MAX as usize) {
           return with_work(need, |work| gcd_in(a, b, at, work, THRESHOLDS));
@@ -5400,8 +5413,7 @@ macro_rules! limb_layer {
     /// `checked_lcm_need(lhs.len(), rhs.len(), N - at, t)` limbs: the greatest common divisor into
     /// `out`, the exact quotient `lhs / gcd` by Hensel's division into `work`, and, where the bit
     /// lengths do not prove that it overflows, the product `(lhs / gcd) * rhs`, whose limbs go `at`
-    /// limbs up. Requires the lowest limb of `lhs` or of `rhs` not to be zero, and both operands,
-    /// `at` limbs up, to be below `2^bits`.
+    /// limbs up. Requires the lowest limb of `lhs` or of `rhs` not to be zero, and `B * at < bits`.
     const fn checked_lcm_bits_in<const N: usize>(
       lhs: &[Limb],
       rhs: &[Limb],
@@ -5584,8 +5596,9 @@ macro_rules! limb_layer {
       if let ((a, true), (b, true)) = (low_u128(lhs, 0), low_u128(rhs, 0)) {
         return checked_lcm_u128(a, b, bits);
       }
-      let at = common_zero_limbs(lhs, rhs);
-      let (lhs, rhs) = (part(lhs, at, la - at), part(rhs, at, lb - at));
+      let (za, zb) = own_zero_limbs(lhs, rhs);
+      let (lhs, rhs) = (part(lhs, za, la - za), part(rhs, zb, lb - zb));
+      let at = larger(za, zb);
       #[cfg(target_pointer_width = "16")]
       {
         checked_lcm_bits_bounded(lhs, rhs, at, bits)
@@ -5629,8 +5642,9 @@ macro_rules! limb_layer {
         const {
           assert!(checked_lcm_bound(N, THRESHOLDS) <= checked_lcm_arrays(N).saturating_mul(N))
         };
-        let at = common_zero_limbs(lhs, rhs);
-        let (a, b) = (part(lhs, at, la - at), part(rhs, at, lb - at));
+        let (za, zb) = own_zero_limbs(lhs, rhs);
+        let (a, b) = (part(lhs, za, la - za), part(rhs, zb, lb - zb));
+        let at = larger(za, zb);
         let need = checked_lcm_need(a.len(), b.len(), N - at, THRESHOLDS);
         if fits_allocation(need, isize::MAX as usize) {
           return with_work(need, |work| checked_lcm_bits_in(a, b, at, bits, work, THRESHOLDS));

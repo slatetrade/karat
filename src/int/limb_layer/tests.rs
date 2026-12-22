@@ -4465,9 +4465,9 @@ macro_rules! limb_layer_tests {
       }
     }
 
-    /// `lhs` and `rhs`, which are not zero, as the shells of the gcd family pass them to the
-    /// bodies: the significant limbs from the lowest that is not zero in both, and the count of the
-    /// limbs below them.
+    /// `lhs` and `rhs`, which are not zero, as the shells of `extended_gcd` pass them to its body:
+    /// the significant limbs from the lowest that is not zero in both, and the count of the limbs
+    /// below them.
     fn trimmed<'a, const N: usize>(
       lhs: &'a [Limb; N],
       rhs: &'a [Limb; N],
@@ -4480,6 +4480,22 @@ macro_rules! limb_layer_tests {
       )
     }
 
+    /// `lhs` and `rhs`, which are not zero, as the shells of `gcd` and `checked_lcm_bits` pass them
+    /// to their bodies: the significant limbs above the low zero ones that each one loses, and the
+    /// counts of those.
+    fn reduced<'a, const N: usize>(
+      lhs: &'a [Limb; N],
+      rhs: &'a [Limb; N],
+    ) -> (&'a [Limb], &'a [Limb], usize, usize) {
+      let (za, zb) = own_zero_limbs(lhs, rhs);
+      (
+        &lhs[za..significant_limbs(lhs)],
+        &rhs[zb..significant_limbs(rhs)],
+        za,
+        zb,
+      )
+    }
+
     /// `gcd_in` for `lhs` and `rhs` at `t` as the shells call it, in exactly its need, filled with
     /// `fill`.
     fn gcd_in_its_need<const N: usize>(
@@ -4488,9 +4504,9 @@ macro_rules! limb_layer_tests {
       fill: Limb,
       t: Thresholds,
     ) -> [Limb; N] {
-      let (a, b, at) = trimmed(lhs, rhs);
+      let (a, b, za, zb) = reduced(lhs, rhs);
       let mut work = vec![fill; gcd_need(a.len(), b.len(), t)];
-      gcd_in(a, b, at, &mut work, t)
+      gcd_in(a, b, za.min(zb), &mut work, t)
     }
 
     /// `checked_lcm_bits_in` as `gcd_in_its_need` runs `gcd_in`.
@@ -4501,7 +4517,8 @@ macro_rules! limb_layer_tests {
       fill: Limb,
       t: Thresholds,
     ) -> Option<[Limb; N]> {
-      let (a, b, at) = trimmed(lhs, rhs);
+      let (a, b, za, zb) = reduced(lhs, rhs);
+      let at = za.max(zb);
       let mut work = vec![fill; checked_lcm_need(a.len(), b.len(), N - at, t)];
       checked_lcm_bits_in(a, b, at, bits, &mut work, t)
     }
@@ -5238,16 +5255,17 @@ macro_rules! limb_layer_tests {
         (short, [Limb::MAX; N]),
       ]);
       for (lhs, rhs) in &pairs {
-        let (a, b, at) = trimmed(lhs, rhs);
+        let (a, b, za, zb) = reduced(lhs, rhs);
+        let (c, d, at) = trimmed(lhs, rhs);
         let expected = expected_gcd_family(lhs, rhs);
         check_the_gcd_family(
           lhs,
           rhs,
           &expected,
           (
-            gcd_single_arrays(a, b, at),
-            checked_lcm_bits_single_arrays(a, b, at, bits),
-            extended_gcd_single_arrays(a, b, at),
+            gcd_single_arrays(a, b, za.min(zb)),
+            checked_lcm_bits_single_arrays(a, b, za.max(zb), bits),
+            extended_gcd_single_arrays(c, d, at),
           ),
           "single arrays",
         );
@@ -5256,9 +5274,9 @@ macro_rules! limb_layer_tests {
           rhs,
           &expected,
           (
-            gcd_bounded(a, b, at),
-            checked_lcm_bits_bounded(a, b, at, bits),
-            extended_gcd_bounded(a, b, at),
+            gcd_bounded(a, b, za.min(zb)),
+            checked_lcm_bits_bounded(a, b, za.max(zb), bits),
+            extended_gcd_bounded(c, d, at),
           ),
           "ladder",
         );
