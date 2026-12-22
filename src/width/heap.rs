@@ -280,6 +280,24 @@ macro_rules! heap_rows {
     }
 
     #[inline]
+    fn overflowing_mul_bits_in_fold(
+      &self,
+      rhs: &Self,
+      bits: u32,
+      work: &mut Self::ProductWork,
+      token: Token,
+    ) -> (Self, bool) {
+      let (value, overflow) = <[L; N] as $core>::overflowing_mul_bits_in_fold(
+        self.borrow(),
+        rhs.borrow(),
+        bits,
+        work,
+        token,
+      );
+      ($new(value), overflow)
+    }
+
+    #[inline]
     fn overflowing_neg_bits(&self, bits: u32, token: Token) -> (Self, bool) {
       let (value, overflow) = <[L; N] as $core>::overflowing_neg_bits(self.borrow(), bits, token);
       ($new(value), overflow)
@@ -661,6 +679,9 @@ macro_rules! heap_storage {
       type Complement = Self;
       type NonZeroStorage = Self;
       type Inline = [L; N];
+      type ProductWork = <[L; N] as UintCore>::ProductWork;
+
+      const HEAP: bool = true;
 
       heap_rows!(UintCore, uint, $zero);
       heap_storage!(@writes $kind, UintCore, cast_signed_bits, saturating_cast_signed_bits);
@@ -790,6 +811,9 @@ macro_rules! heap_storage {
       type Magnitude = Self;
       type NonZeroStorage = Self;
       type Inline = [L; N];
+      type ProductWork = <[L; N] as IntCore>::ProductWork;
+
+      const HEAP: bool = true;
 
       heap_rows!(IntCore, int, $zero);
       heap_storage!(@writes $kind, IntCore, cast_unsigned_bits, saturating_cast_unsigned_bits);
