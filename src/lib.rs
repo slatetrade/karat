@@ -409,11 +409,12 @@
 //! for an operator, trait, or non-`const` `widening_mul` call on an inline array storage `[L; N]`.
 //! At most one temporary block is allocated per call and freed before returning (including on
 //! `None`, before `lcm`'s overflow panic, or on unwinding), while short operands whose need fits
-//! in a local stack buffer of at most 1024 bytes (capped at `WORK_STACK`) allocate nothing. An
-//! allocation failure ends as an allocation of the standard collections does: the program aborts
-//! where it links the standard library, and panics where it does not. On a target whose largest
-//! allocation, `isize::MAX` bytes, is smaller than the working space of a call, the call computes
-//! as it does without `std` or `alloc`.
+//! in a local stack buffer of at most 1024 bytes (capped at `WORK_STACK`, whose documentation
+//! gives the exception on 16-bit targets) allocate nothing. An allocation failure ends as an
+//! allocation of the standard collections does: the program aborts where it links the standard
+//! library, and panics where it does not. On a target whose largest allocation, `isize::MAX`
+//! bytes, is smaller than the working space of a call, the call computes as it does without `std`
+//! or `alloc`.
 //!
 //! Without `std` or `alloc` (including with `triomphe` alone), and for inherent `const fn`s, native
 //! integers, and decimals, working space stays on the stack. The stack budget is `WORK_STACK`, or
@@ -714,11 +715,13 @@ const DEFAULT_WORK_STACK: usize = if cfg!(any(target_os = "none", target_os = "e
 /// A call can take the heap with `std` or `alloc`: one on a heap storage, or, with the
 /// `small-stack` feature, an operator, a trait method or the non-`const` `widening_mul` on an
 /// inline array storage. Where the closed-form byte bound of its working space exceeds
-/// `WORK_STACK`, it allocates that space on the heap and frees it before returning. An inherent
-/// `const fn`, and every call without `std` or `alloc`, computes on the stack at any limit. The
-/// products, divisions, powers and gcd family of an [`Int`] also hold the magnitudes of their
-/// operands on the stack at every limit: two arrays of the storage for a binary operation, one for
-/// a power.
+/// `WORK_STACK`, it allocates that space on the heap and frees it before returning. On a target
+/// with 16-bit pointers, the divisions, the powers and the gcd family do not keep to `"256"` and
+/// `"512"`: a call whose bound is within the limit takes its working space from a local buffer of
+/// 1024 bytes. An inherent `const fn`, and every call without `std` or `alloc`, computes on the
+/// stack at any limit. The products, divisions, powers and gcd family of an [`Int`] also hold the
+/// magnitudes of their operands on the stack at every limit: two arrays of the storage for a
+/// binary operation, one for a power.
 ///
 /// ```
 /// if cfg!(any(target_os = "none", target_os = "espidf")) {
