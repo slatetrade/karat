@@ -127,6 +127,12 @@ macro_rules! limb_layer {
       hensel_halves: usize::MAX,
     };
 
+    // `checked_lcm_bound` rests on this order: below `karatsuba` it leaves no room for the halves.
+    const _: () = assert!(
+      THRESHOLDS.karatsuba <= THRESHOLDS.division_halves.saturating_mul(2)
+        && PLAIN.karatsuba <= PLAIN.division_halves.saturating_mul(2)
+    );
+
     /// Returns `true` if `k` contiguous arrays of `n` limbs fit in one target object
     /// (`k * n * LIMB_BYTES <= isize::MAX as usize`).
     #[cfg(not(target_pointer_width = "16"))]
