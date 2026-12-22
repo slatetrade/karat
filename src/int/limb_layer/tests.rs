@@ -5263,7 +5263,7 @@ macro_rules! limb_layer_tests {
           rhs,
           &expected,
           (
-            gcd_single_arrays(a, b, za.min(zb)),
+            gcd_single_arrays(a, b, za.min(zb), 0),
             checked_lcm_bits_single_arrays(a, b, za.max(zb), bits),
             extended_gcd_single_arrays(c, d, at),
           ),
