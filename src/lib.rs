@@ -487,6 +487,21 @@
 //! [`WORK_STACK`], in those forms, and in the boxed iterator that the `quickcheck` feature returns
 //! from shrinking, as the `quickcheck` trait requires, so with no feature it never allocates.
 //!
+//! # Stack
+//!
+//! An operation on a wide integer keeps its result and copies of its operands on the stack, and its
+//! working space too wherever the build does not move it to the heap, so the stack that a thread or
+//! a task needs grows with the widths that it computes. The tables below give, for the main
+//! operations at each width, the deepest stack that one call takes, as a CI job measures it from
+//! the frame sizes that the compiler reports, on `thumbv6m-none-eabi`, `thumbv7em-none-eabihf` and
+//! `riscv32imc-unknown-none-elf` (the largest of the three) and on `x86_64-unknown-linux-gnu`. A
+//! cycle of calls counts for `ceil(log2(limbs)) + 1` levels of its frames, where `limbs` is the
+//! operand's number of limbs: the depth of a recursion that at least halves its operands, as every
+//! recursion in this crate does. The `Display` rows stop where `core::fmt` calls the sink through
+//! `&mut dyn Write`: a thread that formats needs the sink's own frames on top of them.
+//!
+#![doc = include_str!("stack.md")]
+//!
 //! # `serde`
 //!
 //! The `serde` feature implements `Serialize` and `Deserialize` for [`Decimal`], [`Scaled`],

@@ -180,11 +180,11 @@ mod traits;
 ///
 /// Results cross the stack by value, and operations whose working space is not moved under the
 /// [working-space policy](crate#working-space) — such as [`isqrt`](Self::isqrt), roots, logarithms,
-/// and text formatting — compute on the stack: the square root of a 65536-bit integer takes about
-/// 100 KiB of stack in an optimized build. Multiplication, division, remainder, exponentiation,
-/// greatest common divisor, least common multiple, and extended greatest common divisor move
-/// working space above [`WORK_STACK`](crate::WORK_STACK) to the heap when `std` or `alloc` is
-/// enabled (see [Working space](crate#working-space)).
+/// and text formatting — compute on the stack: the [stack table](crate#stack) gives the stack that
+/// the square root, the text and the other main operations take at each width. Multiplication,
+/// division, remainder, exponentiation, greatest common divisor, least common multiple, and
+/// extended greatest common divisor move working space above [`WORK_STACK`](crate::WORK_STACK) to
+/// the heap when `std` or `alloc` is enabled (see [Working space](crate#working-space)).
 ///
 /// ```
 /// # #[cfg(any(feature = "std", feature = "alloc"))]
