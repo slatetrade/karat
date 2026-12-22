@@ -1,5 +1,5 @@
-# The checks on Linux: rustfmt, clippy, build, test, cross, sanitizer, valgrind and coverage. The
-# checks on macOS are in `macos.yml`, the checks on Windows in `windows.yml`, and Miri in
+# The checks on Linux: rustfmt, clippy, build, test, ui, cross, sanitizer, valgrind and coverage.
+# The checks on macOS are in `macos.yml`, the checks on Windows in `windows.yml`, and Miri in
 # `miri.yml`.
 name: CI
 
@@ -280,6 +280,40 @@ jobs:
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="1k"' cargo test --lib -- integer::arithmetic products_within_their_bound
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --lib -- products_of_a_fold_share_their_working_space stack_only_buffers_and_their_limits
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="256"' cargo test --lib -- integer::arithmetic stack_only_buffers_and_their_limits short_exact_divisors_and_single_array_fallbacks
+
+  # The compile-fail suite, which `cargo test` leaves out: a new Rust release changes the messages
+  # that it compares. No other job has this one in its `needs`, so that a changed message holds up
+  # no other check. The cases differ between the feature sets, so each set runs.
+  ui:
+    name: ui
+    strategy:
+      matrix:
+        os:
+          - ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    # Keeps the builds of the tests smaller, as ci/sanitizer.sh does.
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    steps:
+    - uses: actions/checkout@v7
+    - name: Cache cargo build and registry
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        key: ${{ runner.os }}-ui-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-ui-
+    - name: Install Rust
+      run: rustup update stable --no-self-update && rustup default stable
+    - name: Install cargo-hack
+      run: cargo install cargo-hack
+    - name: Run the compile-fail suite
+      run: cargo hack test --each-feature --test ui
   
   sanitizer:
     name: sanitizer-${{ matrix.sanitizer }}
