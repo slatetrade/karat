@@ -5342,30 +5342,30 @@ macro_rules! limb_layer {
     }
 
     /// The limbs of working space that `checked_lcm_bits_in` takes for nonzero operands of `la`
-    /// and `lb` limbs whose multiple has `n_storage` limbs of the storage, `n` the larger: those of
-    /// `gcd_region`; then the exact quotient of `lhs` by the greatest common divisor, at most `la`
-    /// limbs, and the scratch of Hensel's division; then the product of that quotient by `rhs`,
-    /// which takes `n_storage + 1` limbs where it may pass the storage, and its scratch: below the
-    /// Karatsuba threshold, `2 * n_storage + 1` for operands whose product may pass the storage and
-    /// `la` for the others, and from it `4 * n_storage` and `la + 3 * n`. A division or a product
-    /// at lower thresholds whose scratch passes what is left takes its form at `PLAIN`. It
-    /// saturates.
+    /// and `lb` limbs whose multiple has `n_storage` limbs of the storage, `n` the larger and `m`
+    /// the smaller: those of `gcd_region`; then the exact quotient of the shorter operand by the
+    /// greatest common divisor, at most `m` limbs, and the scratch of Hensel's division; then the
+    /// product of that quotient by the longer one, which takes `n_storage + 1` limbs where it may
+    /// pass the storage, and its scratch: below the Karatsuba threshold, `2 * n_storage + 1` for
+    /// operands whose product may pass the storage and `m` for the others, and from it
+    /// `4 * n_storage` and `m + 3 * n`. A division or a product at lower thresholds whose scratch
+    /// passes what is left takes its form at `PLAIN`. It saturates.
     const fn checked_lcm_need(la: usize, lb: usize, n_storage: usize, t: Thresholds) -> usize {
       if la == 0 || lb == 0 {
         return 0;
       }
-      let n = larger(la, lb);
+      let (n, m) = (larger(la, lb), smaller(la, lb));
       let g_need = gcd_need(la, lb, t);
       let p_need = if n < t.karatsuba {
         if la + lb > n_storage {
           n_storage.saturating_mul(2).saturating_add(1)
         } else {
-          la
+          m
         }
       } else if la + lb > n_storage {
         n_storage.saturating_mul(4)
       } else {
-        la.saturating_add(n.saturating_mul(3))
+        m.saturating_add(n.saturating_mul(3))
       };
       larger(g_need, p_need)
     }
@@ -5393,6 +5393,17 @@ macro_rules! limb_layer {
       gcd_arrays(n)
     }
 
+    /// `lhs` and `rhs`, the shorter first. Their least common multiple is the quotient of either by
+    /// their greatest common divisor, times the other: that of the shorter one is the shorter
+    /// quotient, for the division and for the product.
+    const fn shorter_first<'a>(lhs: &'a [Limb], rhs: &'a [Limb]) -> (&'a [Limb], &'a [Limb]) {
+      if lhs.len() > rhs.len() {
+        (rhs, lhs)
+      } else {
+        (lhs, rhs)
+      }
+    }
+
     /// Whether the product of two nonzero factors of `a_bits` and `b_bits` bits is below `2^bits`,
     /// where those lengths decide it: the product is at least `2^(a_bits + b_bits - 2)` and below
     /// `2^(a_bits + b_bits)`, so that a sum of `bits + 1` alone leaves it to the product, `None`.
@@ -5411,9 +5422,10 @@ macro_rules! limb_layer {
     /// Least common multiple of nonzero trimmed `lhs` and `rhs`, times `2^(B * at)`, checked
     /// against `bits` bits, computed in `work` of at least
     /// `checked_lcm_need(lhs.len(), rhs.len(), N - at, t)` limbs: the greatest common divisor into
-    /// `out`, the exact quotient `lhs / gcd` by Hensel's division into `work`, and, where the bit
-    /// lengths do not prove that it overflows, the product `(lhs / gcd) * rhs`, whose limbs go `at`
-    /// limbs up. Requires the lowest limb of `lhs` or of `rhs` not to be zero, and `B * at < bits`.
+    /// `out`, by Hensel's division its exact quotient of the shorter operand into `work`, and,
+    /// where the bit lengths do not prove that it overflows, the product of that quotient and the
+    /// longer operand, whose limbs go `at` limbs up. Requires the lowest limb of `lhs` or of `rhs`
+    /// not to be zero, and `B * at < bits`.
     const fn checked_lcm_bits_in<const N: usize>(
       lhs: &[Limb],
       rhs: &[Limb],
@@ -5422,13 +5434,15 @@ macro_rules! limb_layer {
       work: &mut [Limb],
       t: Thresholds,
     ) -> Option<[Limb; N]> {
-      let (la, lb, room) = (lhs.len(), rhs.len(), N - at);
+      let room = N - at;
       debug_assert!(
-        work.len() >= checked_lcm_need(la, lb, room, t),
+        work.len() >= checked_lcm_need(lhs.len(), rhs.len(), room, t),
         "the working space is short"
       );
+      let (lhs, rhs) = shorter_first(lhs, rhs);
+      let lb = rhs.len();
       let mut out = [0; N];
-      let gn = gcd_region(out.split_at_mut(smaller(la, lb)).0, lhs, rhs, work, t);
+      let gn = gcd_region(out.split_at_mut(lhs.len()).0, lhs, rhs, work, t);
       debug_assert!(gn >= 1, "gcd of nonzero operands is zero");
       // One operand's lowest limb is not zero, nor is the divisor's then: `lhs` and the divisor
       // lose the divisor's trailing zeros, fewer than `B`, which leaves the quotient as it is.
@@ -5534,9 +5548,10 @@ macro_rules! limb_layer {
 
     /// The least common multiple of nonzero trimmed `lhs` and `rhs`, times `2^(B * at)`, checked
     /// against `bits` bits, where no object of more than one array of the storage is declared: the
-    /// greatest common divisor by `gcd_bounded`, the exact quotient of `lhs` by it by
+    /// greatest common divisor by `gcd_bounded`, its exact quotient of the shorter operand by
     /// `exact_quotient`, and, where the bit lengths do not prove that it overflows, the product of
-    /// that quotient and `rhs` by `overflowing_mul`, each of which declares its own working space.
+    /// that quotient and the longer operand by `overflowing_mul`, each of which declares its own
+    /// working space.
     #[inline(never)]
     const fn checked_lcm_bits_single_arrays<const N: usize>(
       lhs: &[Limb],
@@ -5544,6 +5559,7 @@ macro_rules! limb_layer {
       at: usize,
       bits: u32,
     ) -> Option<[Limb; N]> {
+      let (lhs, rhs) = shorter_first(lhs, rhs);
       let gcd = gcd_bounded::<N>(lhs, rhs, 0);
       let quotient = exact_quotient(&shift_right_from(lhs, lhs.len(), 0), &gcd);
       let up = at as u32 * Limb::BITS;

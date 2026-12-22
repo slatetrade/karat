@@ -5351,22 +5351,23 @@ macro_rules! limb_layer_tests {
     }
 
     /// `checked_lcm_bits_in` at `THRESHOLDS` in exactly its need, filled once with all ones and
-    /// once with zeros, and `checked_lcm_bits`, for `g * p` and `g * 3` with `p` prime to 3: the
-    /// greatest common divisor `g` is as long as the threshold of Hensel's division by halves, and
-    /// the exact quotient `p` two limbs longer, so that the division takes its halves, with `g`
-    /// odd and with `g` even, whose trailing zero both operands of the division lose. In a storage
-    /// of 512 limbs, against `num-integer`.
+    /// once with zeros, and `checked_lcm_bits`, for `g * p` and `g * (p + 1)`: the greatest common
+    /// divisor `g` is as long as the threshold of Hensel's division by halves, and the exact
+    /// quotient of either operand two limbs longer, so that the division takes its halves, with `g`
+    /// odd and with `g` even, whose trailing zero both operands of the division lose. Against
+    /// `num-integer`.
     #[test]
-    #[cfg_attr(miri, ignore = "Miri runs the gcd family of 512 limbs slowly")]
+    #[cfg_attr(miri, ignore = "Miri runs the gcd family of 512 limbs and more slowly")]
     fn lcm_by_the_halves_of_a_long_gcd() {
       check_lcm_by_the_halves_of_a_long_gcd();
     }
 
-    /// The operands of `lcm_by_the_halves_of_a_long_gcd`, in a storage of 512 limbs, an array of up
-    /// to 8 KiB, which this function holds in its own frame.
+    /// The operands of `lcm_by_the_halves_of_a_long_gcd`, in a storage that holds their multiple of
+    /// three times the threshold, 1024 limbs, or 512 of 128 bits: an array of up to 8 KiB, which
+    /// this function holds in its own frame.
     #[inline(never)]
     fn check_lcm_by_the_halves_of_a_long_gcd() {
-      const N: usize = 512;
+      const N: usize = if B == 128 { 512 } else { 1024 };
       let bits = B * N as u32;
       let h = THRESHOLDS.hensel_halves;
       let mut rng = Rng(0x11c3_9a1f);
@@ -5374,15 +5375,13 @@ macro_rules! limb_layer_tests {
         let mut g = rng.significant::<N>(h);
         g[0] |= 1;
         let g = bigint::from_limbs(&g, false) << shift;
-        let mut p = bigint::from_limbs(&rng.significant::<N>(h + 2), false);
-        if (&p % 3u8).sign() == num_bigint::Sign::NoSign {
-          p += 1u8;
-        }
+        let p = bigint::from_limbs(&rng.significant::<N>(h + 2), false);
         let a = &g * &p;
-        let b = &g * 3u8;
+        let b = &g * (&p + 1u8);
         let lhs: [Limb; N] = bigint::to_limbs_of(&a, false).unwrap();
         let rhs: [Limb; N] = bigint::to_limbs_of(&b, false).unwrap();
         let (la, lb) = (significant_limbs(&lhs), significant_limbs(&rhs));
+        assert_eq!(la, lb, "the quotients of the two operands differ in length");
         // The exact quotient of `lhs` by the greatest common divisor, both shifted by its trailing
         // zeros, and the limbs of the divisor that Hensel's division reads.
         let dn = (&g >> shift).bits().div_ceil(u64::from(B)) as usize;
