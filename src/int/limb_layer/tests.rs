@@ -4774,7 +4774,7 @@ macro_rules! limb_layer_tests {
     /// `k`, where both of its kernels take their forms without scratch, which the assertion checks:
     /// a row of `len - i` limb products for each limb `i` of the magnitude, and for each of the `k`
     /// quotient limbs of Hensel's division a product by the inverse and one for each limb of the
-    /// divisor that the step subtracts.
+    /// divisor that the step subtracts. A model counts them, not the code: see `steps_cost`.
     fn bezout_products(k: usize, len: usize, sn: usize, dk: usize) -> usize {
       assert!(
         add_low_tail_need(len, sn.max(1), THRESHOLDS) == 0
@@ -5086,7 +5086,7 @@ macro_rules! limb_layer_tests {
       (f, g)
     }
 
-    /// The work of the steps of the gcd family, as `steps_cost` counts it.
+    /// The work of the steps of the gcd family in the model of `steps_cost`.
     #[derive(Debug, Default)]
     struct StepsCost {
       /// Lehmer's batches.
@@ -5107,11 +5107,17 @@ macro_rules! limb_layer_tests {
       widest: usize,
     }
 
-    /// Follows the steps that a body of the gcd family takes on `lhs` and `rhs`, trimmed as its
+    /// A model of the steps that a body of the gcd family takes on `lhs` and `rhs`, trimmed as its
     /// shell passes them, which `simulate` gives on the 128-bit windows that the steps read: those
     /// of `gcd_steps` with `floor`, or, where `tracked`, those of `extended_gcd_steps` with the
     /// cosequence of `lhs`. Returns their cost and the greatest common divisor, or zero where the
     /// steps end at `floor`.
+    ///
+    /// The cost is that of the model and not of the code, which is `const` and cannot count at run
+    /// time: a change that makes the code run over more limbs leaves every count here as it is.
+    /// `the_cosequence_runs_over_the_limbs_of_its_magnitudes`, `the_steps_stop_at_their_floor` and
+    /// `the_reconstruction_runs_over_the_limbs_of_its_coefficient` watch the code itself, by what
+    /// it leaves in memory.
     fn steps_cost(
       lhs: &[Limb],
       rhs: &[Limb],
@@ -5221,6 +5227,187 @@ macro_rules! limb_layer_tests {
       let (a, b, _) = trimmed(lhs, rhs);
       let (other, divisor) = if tracks_lhs(a, b) { (a, b) } else { (b, a) };
       steps_cost(other, divisor, 0, true).0
+    }
+
+    /// What `extended_gcd_steps` returns for the coefficient of `tracked`, and the two values and
+    /// the two magnitudes that it leaves, called as `extended_gcd_in` calls it at `THRESHOLDS` but
+    /// for the limbs of the magnitudes from `from` up, which start as `above` and not as zeros.
+    fn extended_gcd_steps_under(
+      above: [Limb; 2],
+      from: usize,
+      tracked: &[Limb],
+      untracked: &[Limb],
+    ) -> ((usize, bool), [Vec<Limb>; 2], [Vec<Limb>; 2]) {
+      let (la, lb) = (tracked.len(), untracked.len());
+      let n = la.max(lb);
+      let (mut a, mut b): (Vec<Limb>, Vec<Limb>) = (vec![0; n + 1], vec![0; n]);
+      let (lens, in_order) = load_ordered(&mut a, &mut b, tracked, untracked);
+      let [mut x, mut y] = above.map(|limb| {
+        let mut magnitude: Vec<Limb> = vec![0; lb];
+        magnitude[from..].fill(limb);
+        magnitude
+      });
+      if in_order {
+        x[0] = 1;
+      } else {
+        y[0] = 1;
+      }
+      let step_room = extended_gcd_need(la, lb, THRESHOLDS) - (2 * n + 1);
+      let mut step_work: Vec<Limb> = vec![0; step_room];
+      let steps = extended_gcd_steps(
+        &mut a,
+        &mut b,
+        lens,
+        &mut x,
+        &mut y,
+        &mut step_work,
+        THRESHOLDS,
+      );
+      (steps, [a, b], [x, y])
+    }
+
+    /// The steps of `extended_gcd` run over the limbs that the magnitudes of the cosequence have
+    /// reached, and over none above: noise in those is unchanged at the end, and everything else is
+    /// what the steps leave with zeros in its place. This catches a batch, a product, a scan or a
+    /// swap over the whole length of the magnitudes, which gives the same results.
+    ///
+    /// The values are two factors times `2^1024 - 1`, and each magnitude is at most the factor of
+    /// the untracked value. The factors are the Fibonacci numbers `F` and `F'` of index 738 and
+    /// 737, of 512 and 511 bits, which take nine batches and then one division, and
+    /// `(F << 100) + F'` and `F`, which take one more division, before the batches. A batch runs
+    /// over the limbs of the longer magnitude and those of the 65 bits that it can add, and a
+    /// division step over at most one limb more than the next magnitude has: the noise starts
+    /// right above both.
+    #[test]
+    fn the_cosequence_runs_over_the_limbs_of_its_magnitudes() {
+      const N: usize = 2048 / B as usize;
+      let g = bigint::max(1024, false);
+      let (f_prev, f) = fibonacci(737);
+      let long = (&f << 100u32) + &f_prev;
+      let limbs = |bits: u64| bits.div_ceil(u64::from(B)) as usize;
+      for (tracked, untracked) in [(&f, &f_prev), (&f_prev, &f), (&long, &f), (&f, &long)] {
+        let lhs: [Limb; N] = bigint::to_limbs_of(&(&g * tracked), false).unwrap();
+        let rhs: [Limb; N] = bigint::to_limbs_of(&(&g * untracked), false).unwrap();
+        let (a, b, _) = trimmed(&lhs, &rhs);
+        let from = limbs(untracked.bits()) + limbs(65);
+        assert!(from < b.len(), "no limb is left for the noise");
+        // The noise of the two magnitudes differs, so that one swap of it shows.
+        let noise = [Limb::MAX, 1];
+        let mut expected = extended_gcd_steps_under([0; 2], from, a, b);
+        for (magnitude, limb) in expected.2.iter_mut().zip(noise) {
+          magnitude[from..].fill(limb);
+        }
+        assert!(
+          extended_gcd_steps_under(noise, from, a, b) == expected,
+          "the steps for factors of {} and {} bits touch the noise from limb {from} up",
+          tracked.bits(),
+          untracked.bits()
+        );
+      }
+    }
+
+    /// `gcd_steps` ends at the first step that brings its second value to `floor` bits or fewer,
+    /// and `checked_lcm_bits_in` gives its steps such a floor. The value that they leave is
+    /// unchanged where it starts at the floor, and otherwise at most 65 bits below it, as far as a
+    /// batch of quotients of 1 goes past it. This catches an exit that is missing or a batch late,
+    /// and a floor that the least common multiple does not pass on: the steps then go on to the
+    /// divisor and leave zero, and the results are the same.
+    ///
+    /// The operands are the Fibonacci numbers of index 738 and 737 times `2^200 - 1`: a divisor of
+    /// at most 128 bits would come from `gcd_u128`, which leaves the second value as it is.
+    #[test]
+    fn the_steps_stop_at_their_floor() {
+      const N: usize = 768 / B as usize;
+      let g = bigint::max(200, false);
+      let (f_prev, f) = fibonacci(737);
+      let lhs: [Limb; N] = bigint::to_limbs_of(&(&g * &f), false).unwrap();
+      let rhs: [Limb; N] = bigint::to_limbs_of(&(&g * &f_prev), false).unwrap();
+      let (a, b, _) = trimmed(&lhs, &rhs);
+      let n = a.len();
+      let check = |second: &[Limb], floor: u32, least: u32| {
+        let left = slice_bits(second);
+        assert!(
+          (least..=floor).contains(&left),
+          "{left} bits at a floor of {floor}"
+        );
+      };
+      let bits = slice_bits(b);
+      for (floor, least) in [(bits, bits), (bits - 1, bits - 66), (500, 435), (300, 235)] {
+        let (mut high, mut low): (Vec<Limb>, Vec<Limb>) = (vec![0; n + 1], vec![0; n]);
+        let (lens, _) = load_ordered(&mut high, &mut low, a, b);
+        let mut scratch: Vec<Limb> = vec![0; n];
+        let gn = gcd_steps(&mut high, &mut low, lens, &mut scratch, floor, THRESHOLDS);
+        assert_eq!(gn, 0, "a floor of {floor}");
+        check(&low, floor, least);
+      }
+      let width = B * N as u32;
+      let floor = overflowing_gcd_bits(slice_bits(a), bits, width);
+      let mut work: Vec<Limb> = vec![0; checked_lcm_need(n, b.len(), N, THRESHOLDS)];
+      let lcm = checked_lcm_bits_in::<N>(a, b, 0, width, &mut work, THRESHOLDS);
+      assert_eq!(lcm, None);
+      // The steps have the first value in the lowest `n + 1` limbs and the second in the next `n`.
+      check(&work[n + 1..2 * n + 1], floor, floor - 65);
+    }
+
+    /// `bezout_coefficients` writes the lowest `k` limbs of its working space and no others, for
+    /// the `k` that `bezout_cost` gives, and none where the tracked coefficient is zero: the rest
+    /// still holds the noise of the start. This catches a reconstruction over the length of an
+    /// operand, a `k` without the bound by the tracked coefficient, and a reconstruction where that
+    /// coefficient is zero, which all give the same coefficients. The kernels take no scratch at
+    /// these lengths, as `bezout_products` checks.
+    #[test]
+    fn the_reconstruction_runs_over_the_limbs_of_its_coefficient() {
+      const N: usize = 1536 / B as usize;
+      const NOISE: Limb = Limb::MAX / 7;
+      let third = bigint::max(1536, false) / 3u8;
+      let odd = bigint::max(1530, false);
+      let g = bigint::max(1024, false);
+      let (f_prev, f) = fibonacci(274);
+      // The operand of the tracked coefficient, then that of the derived one, which divides.
+      let cases = [
+        // The tracked coefficient is zero.
+        (&third * 3u8, third.clone()),
+        (&g * &f, g.clone()),
+        // The derived one is 1, and -3 where Euclid's bound allows the length of the operand.
+        (&third * 2u8, &third * 3u8),
+        (&odd * 3u8 + 1u8, odd.clone()),
+        // The derived one has 189 bits.
+        (&g * &f, &g * &f_prev),
+      ];
+      for (other, divisor) in &cases {
+        let expected = big_extended_gcd(other, divisor);
+        let (zero, k, _) = bezout_cost(other, divisor, &expected);
+        let (gcd, x, y) = &expected;
+        let magnitude = BigInt::from(x.magnitude().clone());
+        let [gcd, other, divisor, mut tracked]: [[Limb; N]; 4] =
+          [gcd, other, divisor, &magnitude].map(|value| bigint::to_limbs_of(value, false).unwrap());
+        let (gn, on, dn) = (
+          significant_limbs(&gcd),
+          significant_limbs(&other),
+          significant_limbs(&divisor),
+        );
+        let mut work = vec![NOISE; extended_gcd_need(on, dn, THRESHOLDS)];
+        let derived = bezout_coefficients(
+          &mut tracked,
+          &gcd[..gn],
+          &other[..on],
+          &divisor[..dn],
+          *x < BigInt::ZERO,
+          &mut work,
+          THRESHOLDS,
+        );
+        assert_eq!(bigint::from_limbs(&tracked, true), *x);
+        assert_eq!(bigint::from_limbs(&derived, true), *y);
+        let written = work
+          .iter()
+          .rposition(|&limb| limb != NOISE)
+          .map_or(0, |top| top + 1);
+        assert_eq!(
+          written,
+          if zero { 0 } else { k },
+          "limbs written for operands of {on} and {dn} limbs"
+        );
+      }
     }
 
     /// `extended_gcd` of `A = (F << 61441) + F'` and `F`, for `F` and `F'` the Fibonacci numbers of
