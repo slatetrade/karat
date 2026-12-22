@@ -4465,6 +4465,59 @@ macro_rules! limb_layer_tests {
       }
     }
 
+    /// `lhs` and `rhs`, which are not zero, as the shells of the gcd family pass them to the bodies:
+    /// the significant limbs from the lowest that is not zero in both, and the count of the limbs
+    /// below them.
+    fn trimmed<'a, const N: usize>(
+      lhs: &'a [Limb; N],
+      rhs: &'a [Limb; N],
+    ) -> (&'a [Limb], &'a [Limb], usize) {
+      let at = common_zero_limbs(lhs, rhs);
+      (
+        &lhs[at..significant_limbs(lhs)],
+        &rhs[at..significant_limbs(rhs)],
+        at,
+      )
+    }
+
+    /// `gcd_in` for `lhs` and `rhs` at `t` as the shells call it, in exactly its need, filled with
+    /// `fill`.
+    fn gcd_in_its_need<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      fill: Limb,
+      t: Thresholds,
+    ) -> [Limb; N] {
+      let (a, b, at) = trimmed(lhs, rhs);
+      let mut work = vec![fill; gcd_need(a.len(), b.len(), t)];
+      gcd_in(a, b, at, &mut work, t)
+    }
+
+    /// `checked_lcm_bits_in` as `gcd_in_its_need` runs `gcd_in`.
+    fn lcm_in_its_need<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      fill: Limb,
+      t: Thresholds,
+    ) -> Option<[Limb; N]> {
+      let (a, b, at) = trimmed(lhs, rhs);
+      let mut work = vec![fill; checked_lcm_need(a.len(), b.len(), N - at, t)];
+      checked_lcm_bits_in(a, b, at, bits, &mut work, t)
+    }
+
+    /// `extended_gcd_in` as `gcd_in_its_need` runs `gcd_in`.
+    fn extended_gcd_in_its_need<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      fill: Limb,
+      t: Thresholds,
+    ) -> ([Limb; N], [Limb; N], [Limb; N]) {
+      let (a, b, at) = trimmed(lhs, rhs);
+      let mut work = vec![fill; extended_gcd_need(a.len(), b.len(), t)];
+      extended_gcd_in(a, b, at, &mut work, t)
+    }
+
     /// Runs `gcd_in`, `checked_lcm_bits_in` and `extended_gcd_in` in 20 limbs (at least 160 bits
     /// for every limb type, above the 128-bit `u8` window of 17 limbs) on slices of exact `*_need`
     /// length filled with all ones and with zeros, at `LOWERED_GCD`, `THRESHOLDS` and `PLAIN`.
@@ -4482,22 +4535,15 @@ macro_rules! limb_layer_tests {
         // Equal values of every sampled length, exercising tie preservation.
         for len in (1..=20).step_by(step) {
           let x = rng.significant::<20>(len);
-          let need_g = gcd_need(len, len, t);
-          for mut work in [vec![Limb::MAX; need_g], vec![0; need_g]] {
-            assert_eq!(gcd_in(&x, &x, len, len, &mut work, t), x, "equal len={len}");
-          }
-          let need_l = checked_lcm_need(len, len, 20, t);
-          for mut work in [vec![Limb::MAX; need_l], vec![0; need_l]] {
+          for fill in [Limb::MAX, 0] {
+            assert_eq!(gcd_in_its_need(&x, &x, fill, t), x, "equal len={len}");
             assert_eq!(
-              checked_lcm_bits_in(&x, &x, len, len, full_bits, &mut work, t),
+              lcm_in_its_need(&x, &x, full_bits, fill, t),
               Some(x),
               "equal lcm len={len}"
             );
-          }
-          let need_e = extended_gcd_need(len, len, t);
-          for mut work in [vec![Limb::MAX; need_e], vec![0; need_e]] {
             assert_eq!(
-              extended_gcd_in(&x, &x, len, len, &mut work, t),
+              extended_gcd_in_its_need(&x, &x, fill, t),
               (x, [0; 20], one::<20>()),
               "equal extended_gcd len={len}"
             );
@@ -4536,30 +4582,23 @@ macro_rules! limb_layer_tests {
               bigint::from_limbs(&rhs, false),
             );
             let expected_g = big_gcd(&big_a, &big_b);
-            let need_g = gcd_need(la_cur, lb_cur, t);
-            for mut work in [vec![Limb::MAX; need_g], vec![0; need_g]] {
-              let got = gcd_in(&lhs, &rhs, la_cur, lb_cur, &mut work, t);
+            let exact_l = big_lcm(&big_a, &big_b);
+            let expected_l = (exact_l <= max).then_some(exact_l);
+            let expected_ext = big_extended_gcd(&big_a, &big_b);
+            for fill in [Limb::MAX, 0] {
+              let got = gcd_in_its_need(&lhs, &rhs, fill, t);
               assert_eq!(
                 bigint::from_limbs(&got, false),
                 expected_g,
                 "gcd {la} and {lb}"
               );
-            }
-            let exact_l = big_lcm(&big_a, &big_b);
-            let expected_l = (exact_l <= max).then_some(exact_l);
-            let need_l = checked_lcm_need(la_cur, lb_cur, 20, t);
-            for mut work in [vec![Limb::MAX; need_l], vec![0; need_l]] {
-              let got = checked_lcm_bits_in(&lhs, &rhs, la_cur, lb_cur, full_bits, &mut work, t);
+              let got = lcm_in_its_need(&lhs, &rhs, full_bits, fill, t);
               assert_eq!(
                 got.map(|v| bigint::from_limbs(&v, false)),
                 expected_l,
                 "lcm {la} and {lb}"
               );
-            }
-            let expected_ext = big_extended_gcd(&big_a, &big_b);
-            let need_e = extended_gcd_need(la_cur, lb_cur, t);
-            for mut work in [vec![Limb::MAX; need_e], vec![0; need_e]] {
-              let (eg, ex, ey) = extended_gcd_in(&lhs, &rhs, la_cur, lb_cur, &mut work, t);
+              let (eg, ex, ey) = extended_gcd_in_its_need(&lhs, &rhs, fill, t);
               assert_eq!(
                 (
                   bigint::from_limbs(&eg, false),
@@ -4846,11 +4885,11 @@ macro_rules! limb_layer_tests {
         );
       };
       for (t, form) in [(THRESHOLDS, "at THRESHOLDS"), (PLAIN, "at PLAIN")] {
-        let mut work = vec![Limb::MAX; extended_gcd_need(la, lb, t)];
-        check(extended_gcd_in(lhs, rhs, la, lb, &mut work, t), form);
+        check(extended_gcd_in_its_need(lhs, rhs, Limb::MAX, t), form);
       }
       check(extended_gcd(lhs, rhs), "in the shell");
-      check(extended_gcd_single_arrays(lhs, rhs, la, lb), "in single arrays");
+      let (a, b, at) = trimmed(lhs, rhs);
+      check(extended_gcd_single_arrays(a, b, at), "in single arrays");
     }
 
     /// `extended_gcd` of `3 * G` and `2 * G`, of each with itself, and of `3 * U + 1` and `U`, all
@@ -5199,16 +5238,16 @@ macro_rules! limb_layer_tests {
         (short, [Limb::MAX; N]),
       ]);
       for (lhs, rhs) in &pairs {
-        let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+        let (a, b, at) = trimmed(lhs, rhs);
         let expected = expected_gcd_family(lhs, rhs);
         check_the_gcd_family(
           lhs,
           rhs,
           &expected,
           (
-            gcd_single_arrays(lhs, rhs, la, lb),
-            checked_lcm_bits_single_arrays(lhs, rhs, bits),
-            extended_gcd_single_arrays(lhs, rhs, la, lb),
+            gcd_single_arrays(a, b, at),
+            checked_lcm_bits_single_arrays(a, b, at, bits),
+            extended_gcd_single_arrays(a, b, at),
           ),
           "single arrays",
         );
@@ -5217,9 +5256,9 @@ macro_rules! limb_layer_tests {
           rhs,
           &expected,
           (
-            gcd_bounded(lhs, rhs, la, lb),
-            checked_lcm_bits_bounded(lhs, rhs, la, lb, bits),
-            extended_gcd_bounded(lhs, rhs, la, lb),
+            gcd_bounded(a, b, at),
+            checked_lcm_bits_bounded(a, b, at, bits),
+            extended_gcd_bounded(a, b, at),
           ),
           "ladder",
         );
@@ -5234,19 +5273,15 @@ macro_rules! limb_layer_tests {
       expected: &GcdFamily,
       t: Thresholds,
     ) {
-      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
       for fill in [Limb::MAX, 0] {
-        let mut gcd_work = vec![fill; gcd_need(la, lb, t)];
-        let mut lcm_work = vec![fill; checked_lcm_need(la, lb, N, t)];
-        let mut extended_work = vec![fill; extended_gcd_need(la, lb, t)];
         check_the_gcd_family(
           lhs,
           rhs,
           expected,
           (
-            gcd_in(lhs, rhs, la, lb, &mut gcd_work, t),
-            checked_lcm_bits_in(lhs, rhs, la, lb, B * N as u32, &mut lcm_work, t),
-            extended_gcd_in(lhs, rhs, la, lb, &mut extended_work, t),
+            gcd_in_its_need(lhs, rhs, fill, t),
+            lcm_in_its_need(lhs, rhs, B * N as u32, fill, t),
+            extended_gcd_in_its_need(lhs, rhs, fill, t),
           ),
           "exactly the need",
         );
@@ -5301,8 +5336,8 @@ macro_rules! limb_layer_tests {
     /// once with zeros, and `checked_lcm_bits`, for `g * p` and `g * 3` with `p` prime to 3: the
     /// greatest common divisor `g` is as long as the threshold of Hensel's division by halves, and
     /// the exact quotient `p` two limbs longer, so that the division takes its halves, with `g`
-    /// odd, which the division reads where it is, and with `g` even, whose shifted copy it takes.
-    /// In a storage of 512 limbs, against `num-integer`.
+    /// odd and with `g` even, whose trailing zero both operands of the division lose. In a storage
+    /// of 512 limbs, against `num-integer`.
     #[test]
     #[cfg_attr(miri, ignore = "Miri runs the gcd family of 512 limbs slowly")]
     fn lcm_by_the_halves_of_a_long_gcd() {
@@ -5337,16 +5372,14 @@ macro_rules! limb_layer_tests {
         let dl = dn.min(qn);
         let hensel = exact_divide_need(qn, dl, THRESHOLDS);
         let need = checked_lcm_need(la, lb, N, THRESHOLDS);
-        let copy = if shift == 0 { 0 } else { dl };
         assert!(
-          hensel > 0 && qn + copy + hensel <= need,
+          hensel > 0 && qn + hensel <= need,
           "Hensel's division by halves of {qn} by {dl} limbs in {need}"
         );
         let expected = big_lcm(&a, &b);
         assert!(expected <= bigint::max(bits, false));
         for fill in [Limb::MAX, 0] {
-          let mut work = vec![fill; need];
-          let lcm = checked_lcm_bits_in(&lhs, &rhs, la, lb, bits, &mut work, THRESHOLDS);
+          let lcm = lcm_in_its_need(&lhs, &rhs, bits, fill, THRESHOLDS);
           assert_eq!(
             lcm.map(|lcm| bigint::from_limbs(&lcm, false)),
             Some(expected.clone()),
