@@ -6231,7 +6231,8 @@ macro_rules! limb_layer {
           let qn;
           (an, bn, qn) = div_rem_step_into_qp(qp, a, an, b, bn, rest, t);
           let sn = slice_significant(y.split_at(len).0);
-          if sn > 0 {
+          // A remainder of zero ends the steps, and nothing reads its magnitude.
+          if sn > 0 && bn > 0 {
             // `q * y` is at most the next magnitude `x + q * y`, below `2^(B * width)`, and a
             // quotient of `qn` limbs times a magnitude of `sn` is at least `2^(B * (qn + sn - 2))`:
             // the product takes at most `width + 1` limbs, the top one zero.
