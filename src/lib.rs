@@ -416,10 +416,13 @@
 //! as it does without `std` or `alloc`.
 //!
 //! Without `std` or `alloc` (including with `triomphe` alone), and for inherent `const fn`s, native
-//! integers, and decimals, working space stays on the stack; above the stack budget (`WORK_STACK`,
-//! or the target default under `"0"` and `"max"`), stack-only products and `overflowing_pow` fall
-//! back to the local stack buffer where it holds their need, and otherwise to plain low-stack
-//! basecase algorithms.
+//! integers, and decimals, working space stays on the stack. The stack budget is `WORK_STACK`, or
+//! the target default under `"0"` and `"max"`. Stack-only products compute short operands of a wide
+//! storage in a local buffer of at most 1024 bytes and at most the budget, and the others in their
+//! arrays where these fit the budget, and by rows where they do not. The other stack-only
+//! operations keep short operands in a buffer of 1024 bytes at any limit, and the others in their
+//! arrays; `overflowing_pow` takes three arrays and plain basecase products, in place of six
+//! arrays, where six pass the budget.
 //!
 //! [`WORK_STACK`] defaults to `1024` bytes (1 KiB) on `target_os = "none"` and
 //! `target_os = "espidf"`, and `65_536` bytes (64 KiB) elsewhere, and can be overridden at build
@@ -459,6 +462,12 @@
 //! | `/`, `%`, checked/Euclidean/rounded divisions, `is_multiple_of` | 3 arrays (4 from 128 limbs) | 1–2 | never (up to 65536 bits) | above 2688 bits |
 //! | `gcd`, `lcm`, `checked_lcm` | 4 arrays (5 from 128 limbs; 0 up to 128 bits) | 1 | never (up to 65536 bits) | above 2048 bits |
 //! | `extended_gcd` | 5 arrays (6 from 32 limbs; 0 up to 128 bits) | 3 | never (up to 65536 bits) | above 1600 bits |
+//!
+//! Beside the working space, and at every limit, the products, divisions, powers and functions of
+//! the gcd family of an [`Int`] hold the magnitudes of their operands on the stack: two arrays of
+//! the storage for a binary operation, one for a power. [`widening_mul`](Uint::widening_mul), of
+//! `Uint` and of `Int`, also holds two arrays of the wider operand's inline storage: the other
+//! operand at that width, and a zero carry.
 //!
 //! # `typenum`
 //!
@@ -677,17 +686,22 @@ const DEFAULT_WORK_STACK: usize = if cfg!(any(target_os = "none", target_os = "e
   cap_work_stack(65_536)
 };
 
-/// Maximum working space, in bytes, that an arithmetic operation places on the stack when a heap
-/// allocator is enabled, set by `--cfg karat_work_stack="..."`.
+/// The most bytes of working space that a call able to take the heap keeps on the stack, set by
+/// `--cfg karat_work_stack="..."`.
 ///
 /// The default is `1024` (1 KiB) on `target_os = "none"` and `target_os = "espidf"`, and `65_536`
 /// (64 KiB) on every other target. Supported `--cfg karat_work_stack="..."` values are `"0"`,
 /// `"256"`, `"512"`, `"1k"`, `"2k"`, `"4k"`, `"8k"`, `"16k"`, `"32k"`, `"64k"`, `"128k"`,
 /// `"256k"`, and `"max"` (`usize::MAX`).
 ///
-/// When an operation on a heap storage, or on any storage with the `small-stack` feature, needs a
-/// buffer whose closed-form byte bound exceeds `WORK_STACK`, it allocates that working space on the
-/// heap and frees it before returning; otherwise, or without `std` or `alloc`, it uses the stack.
+/// A call can take the heap with `std` or `alloc`: one on a heap storage, or, with the
+/// `small-stack` feature, an operator, a trait method or the non-`const` `widening_mul` on an
+/// inline array storage. Where the closed-form byte bound of its working space exceeds
+/// `WORK_STACK`, it allocates that space on the heap and frees it before returning. An inherent
+/// `const fn`, and every call without `std` or `alloc`, computes on the stack at any limit. The
+/// products, divisions, powers and gcd family of an [`Int`] also hold the magnitudes of their
+/// operands on the stack at every limit: two arrays of the storage for a binary operation, one for
+/// a power.
 ///
 /// ```
 /// if cfg!(any(target_os = "none", target_os = "espidf")) {

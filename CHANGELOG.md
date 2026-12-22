@@ -203,8 +203,10 @@ FEATURES
   array, without a copy, and `ArrayInteger` reads and builds the limbs. serde writes and reads a
   boxed integer as the inline integer of its width. `Rc<[L; N]>` and, on a target with atomic
   pointers, `Arc<[L; N]>` are storages too, read-only: a clone shares the value, a method makes at
-  most one allocation for each integer that it returns and a fold one, a method that takes a shared
-  integer by value allocates its result and gives up its share, and there is no compound assignment.
+  most one allocation for each integer that it returns and a fold one, beside the one temporary block
+  that working space above `WORK_STACK` takes for a call, a whole `Product` included; a method that
+  takes a shared integer by value allocates its result and gives up its share; and there is no
+  compound assignment.
   The `triomphe` feature adds `triomphe::Arc<[L; N]>`, a storage of the same kind without a weak
   count, on a target with atomic pointers. An integer in an `Arc` or a `triomphe::Arc` is `Send` and
   `Sync`, and one in an `Rc` is neither.

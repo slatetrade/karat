@@ -220,8 +220,11 @@ mod traits;
 /// that it returns: none where it returns the value of its operand, which it then shares, as the
 /// absolute value of a value that is not negative does. A fold makes one, and a method that takes a
 /// shared integer by value, an operator with an owned operand among them, allocates its result and
-/// gives up its share, whose allocation another owner may hold. They have no compound assignment
-/// and no [`IntegerAssign`](crate::IntegerAssign), whose `|=` would look like a write in place.
+/// gives up its share, whose allocation another owner may hold. With `std` or `alloc`, working
+/// space above [`WORK_STACK`](crate::WORK_STACK) takes one temporary block more for a call, a whole
+/// `Product` included, which is freed before the call returns. The storages have no compound
+/// assignment and no [`IntegerAssign`](crate::IntegerAssign), whose `|=` would look like a write in
+/// place.
 /// [`set_bit`](crate::IntegerBits::set_bit), which takes `&mut self` for every storage, changes the
 /// value of its target, not the allocation: it puts the changed value in a new allocation, and the
 /// other owners of the old one keep their value. An integer in an `Arc` or a `triomphe::Arc` is
