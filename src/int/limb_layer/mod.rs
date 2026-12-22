@@ -6081,9 +6081,10 @@ macro_rules! limb_layer {
     /// most the significant limbs of `other >> c`. The product, the difference and the division run
     /// modulo `2^(B * k)`, and `y` is the integer of `k` limbs in two's complement: a short
     /// coefficient costs passes over the limbs, not a division of the operands' length. The
-    /// product takes the significant limbs of the magnitude below `k`: a row of limb products for
-    /// each of a few, and the rectangular or Mulders' low product of `add_low_tail` for more. The
-    /// product and the division take their thresholds by `fitting` in the rest of `work`.
+    /// product takes the limbs of `other` above its low zero ones, one for a power of two, and the
+    /// significant limbs of the magnitude below as many: a row of limb products for each of a few,
+    /// and the rectangular or Mulders' low product of `add_low_tail` for more. The product and the
+    /// division take their thresholds by `fitting` in the rest of `work`.
     const fn bezout_coefficients<const N: usize>(
       x: &mut [Limb; N],
       gcd: &[Limb],
@@ -6108,15 +6109,25 @@ macro_rules! limb_layer {
         shift_right_padded(shifted, other, c);
         let (low, _) = y.split_at_mut(k);
         shift_right_padded(low, gcd, c);
-        let sn = slice_significant(x.split_at(k).0);
+        // The product has the low zero limbs of its operand, and starts above them.
+        let zeros = zero_limbs(shifted);
+        let len = k - zeros;
+        let sn = slice_significant(x.split_at(len).0);
         if sn > 0 {
           // `add_low_tail` adds the product: a positive coefficient, whose product comes off, takes
           // it between two negations.
           if !negative {
             negate_in_place(low);
           }
-          let product_t = fitting(add_low_tail_need(k, sn, t), scratch.len(), t);
-          add_low_tail(low, x.split_at(k).0, sn, shifted, scratch, product_t);
+          let product_t = fitting(add_low_tail_need(len, sn, t), scratch.len(), t);
+          add_low_tail(
+            low.split_at_mut(zeros).1,
+            x.split_at(len).0,
+            sn,
+            shifted.split_at(zeros).1,
+            scratch,
+            product_t,
+          );
           if !negative {
             negate_in_place(low);
           }
