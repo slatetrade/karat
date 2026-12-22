@@ -5702,6 +5702,10 @@ macro_rules! limb_layer {
       checked_lcm_bits(lhs, rhs, bits)
     }
 
+    /// The most limbs that a batch adds to the magnitudes of a cosequence: each new one is the sum
+    /// of two products by cofactors below `2^64`, at most 65 bits longer than the longer of them.
+    const BATCH_GROWTH: usize = 65u32.div_ceil(Limb::BITS) as usize;
+
     /// Applies the positive cofactor matrix `m` in place to the cosequence pair `(s0, s1)` of
     /// equal length: `(u1 * s0 + v1 * s1, u2 * s0 + v2 * s1)`.
     const fn apply_cosequence(s0: &mut [Limb], s1: &mut [Limb], m: Cofactors) {
@@ -6179,9 +6183,11 @@ macro_rules! limb_layer {
     ///
     /// Each step keeps `x * b + y * a` equal to the other operand, for `a` and `b` the two values,
     /// so that each magnitude is at most that operand over a remainder (Euclid's cofactor bound,
-    /// `|s_i| <= untracked / r_(i - 1)`): `x` and `y` have as many limbs as it has. A division step
-    /// takes its quotient in `step_work`, `an - bn + 1` limbs, and in the rest the scratch of the
-    /// halves and the product of the cosequence, where they fit it.
+    /// `|s_i| <= untracked / r_(i - 1)`): `x` and `y` have as many limbs as it has. The magnitudes
+    /// grow from one limb, and each step runs over the limbs that they have reached, which stay few
+    /// where the greatest common divisor is long. A division step takes its quotient in
+    /// `step_work`, `an - bn + 1` limbs, and in the rest the scratch of the halves and the product
+    /// of the cosequence, where they fit it.
     const fn extended_gcd_steps(
       a: &mut [Limb],
       b: &mut [Limb],
@@ -6192,6 +6198,8 @@ macro_rules! limb_layer {
       t: Thresholds,
     ) -> (usize, bool) {
       let width = x.len();
+      // The limbs of the longer magnitude: those above are zero in both.
+      let mut len = 1;
       let mut even = true;
       while bn > 0 {
         let top_a = slice_bits(a.split_at(an).0) - 1;
@@ -6211,7 +6219,10 @@ macro_rules! limb_layer {
         };
         if m.steps > 0 {
           (an, bn) = apply_batch(a, b, (an, bn), m);
-          apply_cosequence(x, y, m);
+          let grown = smaller(len + BATCH_GROWTH, width);
+          let (x_low, y_low) = (x.split_at_mut(grown).0, y.split_at_mut(grown).0);
+          apply_cosequence(x_low, y_low, m);
+          len = larger(slice_significant(x_low), slice_significant(y_low));
           if m.steps & 1 == 1 {
             even = !even;
           }
@@ -6219,15 +6230,18 @@ macro_rules! limb_layer {
           let (qp, rest) = step_work.split_at_mut(an - bn + 1);
           let qn;
           (an, bn, qn) = div_rem_step_into_qp(qp, a, an, b, bn, rest, t);
-          let sn = slice_significant(y);
+          let sn = slice_significant(y.split_at(len).0);
           if sn > 0 {
             // `q * y` is at most the next magnitude `x + q * y`, below `2^(B * width)`, and a
             // quotient of `qn` limbs times a magnitude of `sn` is at least `2^(B * (qn + sn - 2))`:
             // the product takes at most `width + 1` limbs, the top one zero.
             debug_assert!(qn + sn <= width + 1, "cosequence product exceeds its width");
             add_product(x, qp.split_at(qn).0, y.split_at(sn).0, rest, t);
+            // The magnitudes ascend, so that `x + q * y <= (q + 1) * y`, which `qn + sn` limbs
+            // hold.
+            len = slice_significant(x.split_at(smaller(qn + sn, width)).0);
           }
-          swap_low(x, y, width);
+          swap_low(x, y, len);
           even = !even;
         }
       }
