@@ -18,9 +18,9 @@ usage() {
 [ "$#" -eq 1 ] || usage
 
 case "$1" in
-  # Address sanitizer instruments every module in LLVM, which exhausts the runner's memory and swap
-  # on unoptimized builds of `--cfg all_tests`; optimization level 1 keeps debug assertions,
-  # overflow checks, and sanitizer checks within the runner's memory budget.
+  # Unoptimized builds of `--cfg all_tests` under the address and leak sanitizers exhaust the
+  # runner's memory and swap; optimization level 1 keeps debug assertions, overflow checks, and
+  # sanitizer checks within the runner's memory budget.
   address)
     export ASAN_OPTIONS="detect_odr_violation=0 detect_leaks=0"
     export CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_TEST_OPT_LEVEL=1
@@ -31,6 +31,7 @@ case "$1" in
 
   leak)
     export ASAN_OPTIONS="detect_odr_violation=0 detect_leaks=0"
+    export CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_TEST_OPT_LEVEL=1
 
     RUSTFLAGS="-Z sanitizer=leak --cfg all_tests" \
     cargo test --tests --target x86_64-unknown-linux-gnu --all-features
