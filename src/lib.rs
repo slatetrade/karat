@@ -747,9 +747,10 @@ pub(crate) const TABLE_BUDGET: usize =
     WORK_STACK
   };
 
-/// Maximum local buffer, in bytes, used by working-space kernels for short operands of wide
-/// storages: at most `1024` bytes, capped at `WORK_STACK` so `karat_work_stack = "0"` keeps short
-/// stack scratch off the stack when spilling to the heap is enabled.
+/// The short buffer, in bytes, of the operations that can take the heap: a kibibyte, or
+/// `WORK_STACK` where that is less, so that a low limit moves their short working space to the heap
+/// too. A shell that cannot take the heap has a buffer of a kibibyte at every limit.
+#[cfg(any(test, feature = "std", feature = "alloc"))]
 pub(crate) const LOCAL_WORK: usize = if WORK_STACK < 1024 { WORK_STACK } else { 1024 };
 
 pub mod aliases;

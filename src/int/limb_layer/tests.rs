@@ -34,11 +34,6 @@ macro_rules! limb_layer_tests {
     /// which divides many narrow limbs slowly, 512 for limbs narrower than 32 bits.
     const WIDEST: u32 = if B < 32 && cfg!(miri) { 512 } else { 4096 };
 
-    /// The limbs of the local buffer at its default size, a kibibyte, which a `WORK_STACK` below a
-    /// kibibyte reduces: the tests of the buffer compare their needs with it under every
-    /// `karat_work_stack`, and take the buffer itself only where `LOCAL_LIMBS` has this size.
-    const DEFAULT_LOCAL_LIMBS: usize = 1024 / LIMB_BYTES;
-
     /// `2^(B * k)`.
     fn boundary<const N: usize>(k: usize) -> [Limb; N] {
       let mut value = [0; N];
@@ -749,8 +744,8 @@ macro_rules! limb_layer_tests {
     }
 
     /// The widening product of two operands of the widest storage, 4096 bits, takes the heap on a
-    /// 16-bit target too: its need passes the local buffer at its default kibibyte, and its closed
-    /// bound and its need fit the largest allocation of a 16-bit target, so the arm's guard holds.
+    /// 16-bit target too: its need passes a local buffer of a kibibyte, and its closed bound and its
+    /// need fit the largest allocation of a 16-bit target, so the arm's guard holds.
     /// With limbs of 8 bits, that is 512 limbs, a need of 1340 and a bound of 1536 bytes.
     #[test]
     fn widening_mul_heap_arm_fits_a_narrow_allocation() {
@@ -763,7 +758,7 @@ macro_rules! limb_layer_tests {
       assert!(fits_allocation(bound, i16::MAX as usize), "{bound} limbs");
       if B == 8 {
         assert_eq!((n, need, bound), (512, 1340, 1536));
-        assert!(need > DEFAULT_LOCAL_LIMBS);
+        assert!(need > LOCAL_LIMBS);
         assert!(bound * LIMB_BYTES > 1024);
       }
     }
@@ -831,7 +826,7 @@ macro_rules! limb_layer_tests {
         {
           let spills_alone = |(lhs, rhs): &([Limb; N], [Limb; N])| {
             let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
-            smaller(la, lb) >= k && overflowing_mul_need(la, lb, N, THRESHOLDS) > LOCAL_LIMBS
+            smaller(la, lb) >= k && overflowing_mul_need(la, lb, N, THRESHOLDS) > SPILL_LIMBS
           };
           let spilled = place.is_heap()
             && spills(overflowing_mul_fast_arrays(N), N)
@@ -972,11 +967,10 @@ macro_rules! limb_layer_tests {
 
     /// Checks `(2^1407)^3` and `(2^1024)^4` in 512 limbs of 128 bits, whose last products, a
     /// multiply of 22 limbs by 11 and a square of 17, fit the storage and are written into the
-    /// result: the working space then needs at most 44 and 35 limbs, which the local buffer holds
-    /// at its default size of 64. Each power in exactly its need and through `overflowing_pow`,
-    /// against `num-bigint`, under every `karat_work_stack`, and in the local buffer where it has
-    /// that size. An array of 512 limbs of 128 bits is 8 KiB, which this function holds in its own
-    /// frame.
+    /// result: the working space then needs at most 44 and 35 limbs, which the local buffer of 64
+    /// holds. Each power in exactly its need, through `overflowing_pow` and in the local buffer,
+    /// against `num-bigint`. An array of 512 limbs of 128 bits is 8 KiB, which this function holds
+    /// in its own frame.
     #[inline(never)]
     fn check_last_products_in_the_result() {
       const N: usize = 512;
@@ -986,7 +980,7 @@ macro_rules! limb_layer_tests {
         let len = significant_limbs(&base);
         let need = overflowing_pow_need(significant_bits(&base, len), exp, N, THRESHOLDS);
         assert!(
-          need <= most && need <= DEFAULT_LOCAL_LIMBS,
+          need <= most && need <= LOCAL_LIMBS,
           "(2^{top})^{exp}: {need} limbs"
         );
         let expected = bigint::pow_bits(
@@ -1009,20 +1003,17 @@ macro_rules! limb_layer_tests {
           expected,
           "(2^{top})^{exp}"
         );
-        if LOCAL_LIMBS == DEFAULT_LOCAL_LIMBS {
-          let (power, overflow) = overflowing_pow_local(&base, len, exp, need, THRESHOLDS);
-          assert_eq!(
-            (bigint::from_limbs(&power, false), overflow),
-            expected,
-            "(2^{top})^{exp} in the local buffer"
-          );
-        }
+        let (power, overflow) = overflowing_pow_local(&base, len, exp, need, THRESHOLDS);
+        assert_eq!(
+          (bigint::from_limbs(&power, false), overflow),
+          expected,
+          "(2^{top})^{exp} in the local buffer"
+        );
       }
     }
 
-    /// A power of a wide storage whose last product fits it needs no more than the local buffer at
-    /// its default size, and takes the buffer there: `(2^1407)^3` and `(2^1024)^4` in 512 limbs of
-    /// 128 bits, against `num-bigint`.
+    /// A power of a wide storage whose last product fits it needs no more than the local buffer,
+    /// and takes it: `(2^1407)^3` and `(2^1024)^4` in 512 limbs of 128 bits, against `num-bigint`.
     #[test]
     #[cfg_attr(
       all(miri, target_pointer_width = "32"),
@@ -2363,14 +2354,32 @@ macro_rules! limb_layer_tests {
     #[test]
     fn short_operands_of_a_wide_storage() {
       let half = LOCAL_LIMBS / 2;
-      let mut lengths = vec![(2, 2), (3, 2)];
-      if half >= 2 {
-        lengths.extend([(half, half - 1), (half, half)]);
-      }
+      let mut lengths = vec![(2, 2), (3, 2), (half, half - 1), (half, half)];
       if !cfg!(miri) {
         lengths.extend([(512, 2), (512, 511), (512, 512)]);
       }
       check_divisions_at_lengths(&lengths);
+    }
+
+    /// The local buffer of the stack-only shells is a kibibyte under every `karat_work_stack`, and
+    /// holds the working space of each of them for operands of four limbs in a storage of 128.
+    #[test]
+    fn stack_only_shells_have_a_kibibyte_buffer() {
+      assert_eq!(LOCAL_LIMBS * LIMB_BYTES, 1024);
+      const N: usize = 128;
+      let (t, n) = (THRESHOLDS, 4);
+      for (shell, need) in [
+        ("widening_mul", 2 * n + multiply_need(n, n, t)),
+        ("overflowing_mul", overflowing_mul_need(n, n, N, t)),
+        ("div_rem", div_rem_need(2 * n, n, true, t)),
+        ("exact_quotient", exact_quotient_need(n, n, true, t)),
+        ("overflowing_pow", overflowing_pow_need(4 * B as u64, 3, N, t)),
+        ("gcd", gcd_need(n, n, t)),
+        ("checked_lcm_bits", checked_lcm_need(n, n, N, t)),
+        ("extended_gcd", extended_gcd_need(n, n, t)),
+      ] {
+        assert!(need <= LOCAL_LIMBS, "{shell}: {need} limbs");
+      }
     }
 
     /// `divide_by_halves` at each set of [`LOWERED`], divisors of 4 to 30 limbs with the top bit
@@ -2543,11 +2552,11 @@ macro_rules! limb_layer_tests {
     /// Checks `div_rem` in 4096 limbs of 16 bits on a dividend of 192 limbs by a divisor of 112
     /// whose top limb is `HIGH >> 1`, which a shift of one bit normalizes. Out of a dividend's top
     /// limb `HIGH` the shift carries, and the normalized dividend of 193 limbs needs at most the
-    /// 512 limbs of the local buffer at its default size; out of a top limb 1 it carries nothing,
-    /// and the 192 limbs need more, which take the arrays. Each division in exactly its need, in
-    /// all ones and in zeros, and through `div_rem`, against `num-bigint`, under every
-    /// `karat_work_stack`, and the one that carries in the local buffer where it has that size. An
-    /// array of 4096 limbs of 16 bits is 8 KiB, which this function holds in its own frame.
+    /// 512 limbs of the local buffer; out of a top limb 1 it carries nothing, and the 192 limbs
+    /// need more, which take the arrays. Each division in exactly its need, in all ones and in
+    /// zeros, and through `div_rem`, against `num-bigint`, and the one that carries in the local
+    /// buffer. An array of 4096 limbs of 16 bits is 8 KiB, which this function holds in its own
+    /// frame.
     #[inline(never)]
     fn check_normalized_dividends() {
       const N: usize = 4096;
@@ -2566,7 +2575,7 @@ macro_rules! limb_layer_tests {
         );
         let need = div_rem_need(ln, dn, carry, THRESHOLDS);
         assert_eq!(
-          need <= DEFAULT_LOCAL_LIMBS,
+          need <= LOCAL_LIMBS,
           carry,
           "{need} limbs, carry {carry}"
         );
@@ -2590,7 +2599,7 @@ macro_rules! limb_layer_tests {
         }
         assert_eq!(ones, zeros, "carry {carry}");
         check_division(&lhs, &rhs);
-        if carry && LOCAL_LIMBS == DEFAULT_LOCAL_LIMBS {
+        if carry {
           let (quotient, remainder) = div_rem_local(&lhs, &rhs, ln, dn, need, THRESHOLDS);
           assert_eq!(
             (
@@ -2605,15 +2614,15 @@ macro_rules! limb_layer_tests {
     }
 
     /// The working space of a division follows the length of the normalized dividend, so that a
-    /// long division of a wide storage whose shift carries fits the local buffer at its default
-    /// size: 192 limbs by 112 in 4096 limbs of 16 bits, against `num-bigint`.
+    /// long division of a wide storage whose shift carries fits the local buffer: 192 limbs by 112
+    /// in 4096 limbs of 16 bits, against `num-bigint`.
     #[test]
     #[cfg_attr(
       all(miri, target_pointer_width = "32"),
       ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
     )]
     fn normalized_dividends_of_a_wide_storage() {
-      // The needs are those of limbs of 16 bits, whose local buffer holds 512 at its default size.
+      // The needs are those of limbs of 16 bits, whose local buffer holds 512.
       if B == 16 {
         check_normalized_dividends();
       }
@@ -4003,9 +4012,9 @@ macro_rules! limb_layer_tests {
     }
 
     /// Divisors below `hensel_halves` take zero recursion scratch in Hensel division at any
-    /// quotient length, bit-based power sizing keeps small-base powers inside the local buffer at
-    /// its default size, and the bounded-memory fallbacks match the standard kernels, those in the
-    /// local buffer where it has that size.
+    /// quotient length, bit-based power sizing keeps small-base powers inside the local buffer, and
+    /// the bounded-memory fallbacks, those in the local buffer among them, match the standard
+    /// kernels.
     #[test]
     fn short_exact_divisors_and_single_array_fallbacks() {
       for m in 1..THRESHOLDS.hensel_halves {
@@ -4017,17 +4026,17 @@ macro_rules! limb_layer_tests {
       // Small-bit base power stays in the local buffer rather than using width-sized scratch. A
       // square of 8 limbs fits the storage and is written into the result, and below the
       // threshold of the squares it takes no scratch.
-      assert!(overflowing_pow_need(2, 16, 512, THRESHOLDS) <= DEFAULT_LOCAL_LIMBS);
-      assert!(overflowing_pow_need(2, 64, 512, THRESHOLDS) <= DEFAULT_LOCAL_LIMBS);
+      assert!(overflowing_pow_need(2, 16, 512, THRESHOLDS) <= LOCAL_LIMBS);
+      assert!(overflowing_pow_need(2, 64, 512, THRESHOLDS) <= LOCAL_LIMBS);
       assert_eq!(overflowing_pow_need(8 * B as u64, 2, 512, THRESHOLDS), 0);
-      assert!(overflowing_pow_need(8 * B as u64, 3, 512, THRESHOLDS) <= DEFAULT_LOCAL_LIMBS);
-      assert!(overflowing_pow_need(8 * B as u64, 4, 512, THRESHOLDS) <= DEFAULT_LOCAL_LIMBS);
+      assert!(overflowing_pow_need(8 * B as u64, 3, 512, THRESHOLDS) <= LOCAL_LIMBS);
+      assert!(overflowing_pow_need(8 * B as u64, 4, 512, THRESHOLDS) <= LOCAL_LIMBS);
       for carry in [false, true] {
         assert_eq!(div_rem_need(500, 250, carry, PLAIN), 751);
       }
 
       // Local-buffer widening multiplication for both `la + lb <= N` and `la + lb > N`: through
-      // the shell against `num-bigint`, and in the local buffer where it has its default size.
+      // the shell against `num-bigint`, and in the local buffer.
       let mut rng = Rng(0x16b1_7fa1);
       let modulus = bigint::from_limbs(&[Limb::MAX; 16], false) + 1u8;
       let half = |value: &BigInt| bigint::to_limbs_of::<Limb, 16>(value, false).expect("fits");
@@ -4035,17 +4044,15 @@ macro_rules! limb_layer_tests {
         let a = rng.significant::<16>(la);
         let b = rng.significant::<16>(lb);
         let need = multiply_need(la, lb, THRESHOLDS);
-        assert!(la + lb + need <= DEFAULT_LOCAL_LIMBS);
+        assert!(la + lb + need <= LOCAL_LIMBS);
         let product = bigint::from_limbs(&a, false) * bigint::from_limbs(&b, false);
         let expected = (half(&(&product % &modulus)), half(&(&product / &modulus)));
         assert_eq!(widening_mul(&a, &b), expected, "widening_mul {la} * {lb}");
-        if LOCAL_LIMBS == DEFAULT_LOCAL_LIMBS {
-          assert_eq!(
-            widening_mul_local(&a, &b, la, lb, need),
-            expected,
-            "widening_mul_local {la} * {lb}"
-          );
-        }
+        assert_eq!(
+          widening_mul_local(&a, &b, la, lb, need),
+          expected,
+          "widening_mul_local {la} * {lb}"
+        );
       }
 
       // Exact division by one and by a power of two above `hensel_halves`.
@@ -4073,10 +4080,8 @@ macro_rules! limb_layer_tests {
         assert!(div_rem_takes_work(&a, &b, ln, dn));
         let expected = div_rem(&a, &b);
         assert_eq!(div_rem_single_arrays(&a, &b, ln, dn), expected);
-        if LOCAL_LIMBS == DEFAULT_LOCAL_LIMBS {
-          let plain_need = div_rem_need(ln, dn, div_rem_carries(&a, &b, ln, dn), PLAIN);
-          assert_eq!(div_rem_local(&a, &b, ln, dn, plain_need, PLAIN), expected);
-        }
+        let plain_need = div_rem_need(ln, dn, div_rem_carries(&a, &b, ln, dn), PLAIN);
+        assert_eq!(div_rem_local(&a, &b, ln, dn, plain_need, PLAIN), expected);
       }
       let draw_count = if cfg!(miri) { 8 } else { 64 };
       for _ in 0..draw_count {
@@ -4111,14 +4116,12 @@ macro_rules! limb_layer_tests {
             expected,
             "base={base:x?}, exp={exp}"
           );
-          if LOCAL_LIMBS == DEFAULT_LOCAL_LIMBS {
-            let plain_need = overflowing_pow_need(bits, exp, 4, PLAIN);
-            assert_eq!(
-              overflowing_pow_local(&base, length, exp, plain_need, PLAIN),
-              expected,
-              "plain base={base:x?}, exp={exp}"
-            );
-          }
+          let plain_need = overflowing_pow_need(bits, exp, 4, PLAIN);
+          assert_eq!(
+            overflowing_pow_local(&base, length, exp, plain_need, PLAIN),
+            expected,
+            "plain base={base:x?}, exp={exp}"
+          );
         }
       }
 
@@ -4138,12 +4141,10 @@ macro_rules! limb_layer_tests {
         exact_quotient_in(&prod, &d, shift, qn, dl, &mut work, PLAIN),
         q
       );
-      if LOCAL_LIMBS == DEFAULT_LOCAL_LIMBS {
-        assert_eq!(
-          exact_quotient_local(&prod, &d, shift, qn, dl, dl, PLAIN),
-          q
-        );
-      }
+      assert_eq!(
+        exact_quotient_local(&prod, &d, shift, qn, dl, dl, PLAIN),
+        q
+      );
     }
 
     /// Checks `checked_read_digits` at each width of `widths::<N>()` against the model, at every

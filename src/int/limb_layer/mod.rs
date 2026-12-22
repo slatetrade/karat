@@ -1987,7 +1987,7 @@ macro_rules! limb_layer {
         if work.block.is_empty() {
           // A step that multiplies by rows or in the local buffer takes no block.
           if smaller(la, lb) < THRESHOLDS.karatsuba
-            || overflowing_mul_need(la, lb, N, THRESHOLDS) <= LOCAL_LIMBS
+            || overflowing_mul_need(la, lb, N, THRESHOLDS) <= SPILL_LIMBS
           {
             return overflowing_mul_at(lhs, rhs, place);
           }
@@ -3029,13 +3029,20 @@ macro_rules! limb_layer {
       shifted
     }
 
-    /// The limbs of the local buffer, at most a kibibyte and capped at `WORK_STACK`, in which each
-    /// shell that declares a working space, `widening_mul`, `overflowing_mul`, `div_rem`,
-    /// `exact_quotient`, `overflowing_pow`, `gcd`, `checked_lcm_bits` and `extended_gcd`, computes
-    /// short operands of a storage whose arrays hold more: a short operation in a wide storage then
-    /// clears the buffer, and neither clears nor allocates arrays. Where a shell declares no
-    /// arrays, its fallbacks take the buffer first.
-    const LOCAL_LIMBS: usize = $crate::LOCAL_WORK / LIMB_BYTES;
+    /// The limbs of the local buffer of the stack-only shells, a kibibyte at every `WORK_STACK`,
+    /// since they cannot take the heap. Each shell that declares a working space, `widening_mul`,
+    /// `overflowing_mul`, `div_rem`, `exact_quotient`, `overflowing_pow`, `gcd`,
+    /// `checked_lcm_bits` and `extended_gcd`, computes in it short operands of a storage whose
+    /// arrays hold more: a short operation in a wide storage then clears the buffer, and neither
+    /// clears nor allocates arrays. Where a shell declares no arrays, its fallbacks take the buffer
+    /// first.
+    const LOCAL_LIMBS: usize = 1024 / LIMB_BYTES;
+
+    /// The limbs of the local buffer of a call that can take the heap, at most a kibibyte and capped
+    /// at `WORK_STACK`: `with_work` computes in it before it allocates, and a fold of products
+    /// takes its block only for a step that needs more.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    const SPILL_LIMBS: usize = $crate::LOCAL_WORK / LIMB_BYTES;
 
     /// Returns `true` when `arrays` arrays of `limbs` limbs exceed `WORK_STACK` bytes, saturating
     /// so wide sizes never wrap.
@@ -3052,13 +3059,13 @@ macro_rules! limb_layer {
       need <= largest / LIMB_BYTES
     }
 
-    /// Calls `body` with `need` zeroed limbs of working space: from the local buffer when it holds
-    /// them, and otherwise from one zeroed heap allocation freed before this call returns. Requires
-    /// `need` limbs to fit an allocation, as `fits_allocation` checks.
+    /// Calls `body` with `need` zeroed limbs of working space: from a local buffer of `SPILL_LIMBS`
+    /// when it holds them, and otherwise from one zeroed heap allocation freed before this call
+    /// returns. Requires `need` limbs to fit an allocation, as `fits_allocation` checks.
     #[cfg(any(feature = "std", feature = "alloc"))]
     fn with_work<T>(need: usize, body: impl FnOnce(&mut [Limb]) -> T) -> T {
-      if need <= LOCAL_LIMBS {
-        let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+      if need <= SPILL_LIMBS {
+        let mut local: [Limb; SPILL_LIMBS] = [0; SPILL_LIMBS];
         body(local.split_at_mut(need).0)
       } else {
         let mut work: $crate::std::vec::Vec<Limb> = $crate::std::vec![0; need];
