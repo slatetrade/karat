@@ -5382,12 +5382,28 @@ macro_rules! limb_layer {
       gcd_arrays(n)
     }
 
+    /// Whether the product of two nonzero factors of `a_bits` and `b_bits` bits is below `2^bits`,
+    /// where those lengths decide it: the product is at least `2^(a_bits + b_bits - 2)` and below
+    /// `2^(a_bits + b_bits)`, so that a sum of `bits + 1` alone leaves it to the product, `None`.
+    /// The sum is in `u64`, as two lengths can pass a `u32`.
+    const fn product_fits(a_bits: u32, b_bits: u32, bits: u32) -> Option<bool> {
+      let sum = a_bits as u64 + b_bits as u64;
+      if sum <= bits as u64 {
+        Some(true)
+      } else if sum >= bits as u64 + 2 {
+        Some(false)
+      } else {
+        None
+      }
+    }
+
     /// Least common multiple of nonzero trimmed `lhs` and `rhs`, times `2^(B * at)`, checked against
     /// `bits` bits, computed in `work` of at least
     /// `checked_lcm_need(lhs.len(), rhs.len(), N - at, t)` limbs: the greatest common divisor into
-    /// `out`, the exact quotient `lhs / gcd` by Hensel's division into `work`, and the product
-    /// `(lhs / gcd) * rhs`, whose limbs go `at` limbs up. Requires the lowest limb of `lhs` or of
-    /// `rhs` not to be zero, and both operands, `at` limbs up, to be below `2^bits`.
+    /// `out`, the exact quotient `lhs / gcd` by Hensel's division into `work`, and, where the bit
+    /// lengths do not prove that it overflows, the product `(lhs / gcd) * rhs`, whose limbs go `at`
+    /// limbs up. Requires the lowest limb of `lhs` or of `rhs` not to be zero, and both operands,
+    /// `at` limbs up, to be below `2^bits`.
     const fn checked_lcm_bits_in<const N: usize>(
       lhs: &[Limb],
       rhs: &[Limb],
@@ -5419,9 +5435,17 @@ macro_rules! limb_layer {
       let hensel_t = fitting(exact_divide_need(qn, dl, t), rest.len(), t);
       exact_divide_halves(q_buf, out.split_at(dl).0, inverse, rest, hensel_t);
       let lq = slice_significant(q_buf);
-      if lq + lb >= room + 2 {
+      let up = at as u32 * Limb::BITS;
+      let fits = product_fits(slice_bits(q_buf), slice_bits(rhs), bits - up);
+      if matches!(fits, Some(false)) {
         return None;
       }
+      // Two factors of `room + 2` limbs have `B * room + 2` bits or more, which `product_fits`
+      // rejects.
+      debug_assert!(
+        lq + lb <= room + 1,
+        "the product passes the storage by two limbs"
+      );
       out = [0; N];
       let (qp, rest) = work.split_at_mut(lq);
       let product_need = multiply_need(lq, lb, t);
@@ -5441,7 +5465,11 @@ macro_rules! limb_layer {
           i += 1;
         }
       }
-      if fits_bits(&out, bits) { Some(out) } else { None }
+      if fits.is_some() || fits_bits(&out, bits) {
+        Some(out)
+      } else {
+        None
+      }
     }
 
     /// `checked_lcm_bits_in` with the local buffer alone, kept in its own frame so short operands
@@ -5497,8 +5525,8 @@ macro_rules! limb_layer {
     /// The least common multiple of nonzero trimmed `lhs` and `rhs`, times `2^(B * at)`, checked
     /// against `bits` bits, where no object of more than one array of the storage is declared: the
     /// greatest common divisor by `gcd_bounded`, the exact quotient of `lhs` by it by
-    /// `exact_quotient`, and the product of that quotient and `rhs` by `overflowing_mul`, each of
-    /// which declares its own working space.
+    /// `exact_quotient`, and, where the bit lengths do not prove that it overflows, the product of
+    /// that quotient and `rhs` by `overflowing_mul`, each of which declares its own working space.
     #[inline(never)]
     const fn checked_lcm_bits_single_arrays<const N: usize>(
       lhs: &[Limb],
@@ -5508,9 +5536,13 @@ macro_rules! limb_layer {
     ) -> Option<[Limb; N]> {
       let gcd = gcd_bounded::<N>(lhs, rhs, 0);
       let quotient = exact_quotient(&shift_right_from(lhs, lhs.len(), 0), &gcd);
-      let (product, overflow) = overflowing_mul(&quotient, &shift_right_from(rhs, rhs.len(), 0));
       let up = at as u32 * Limb::BITS;
-      if overflow || !fits_bits(&product, bits - up) {
+      let fits = product_fits(slice_bits(&quotient), slice_bits(rhs), bits - up);
+      if matches!(fits, Some(false)) {
+        return None;
+      }
+      let (product, overflow) = overflowing_mul(&quotient, &shift_right_from(rhs, rhs.len(), 0));
+      if fits.is_none() && (overflow || !fits_bits(&product, bits - up)) {
         None
       } else {
         Some(shift_left(&product, up))
