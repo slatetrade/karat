@@ -5741,9 +5741,11 @@ macro_rules! limb_layer {
 
     /// Divides `a[..an]` by `b[..bn]` (`A >= B > 0`), writing the quotient into `qp` (of length
     /// `an - bn + 1`) and replacing `(a, b)` with `(B, A % B)`. Returns `(new_an, new_bn, qn)`.
-    /// Requires `a.len() >= an` and `b.len() >= bn`. The divisor is normalized where it is, so that
-    /// the quotient and a step's scratch have the working space to themselves. The division by
-    /// halves runs where `scratch` holds its scratch, and schoolbook division otherwise.
+    /// Requires `a.len() >= an` and `b.len() >= bn`. The limbs of the dividend below the lowest
+    /// nonzero one of the divisor are the remainder's, and the limbs above them divide: a power of
+    /// two divides as one limb does. The divisor is normalized where it is, so that the quotient
+    /// and a step's scratch have the working space to themselves. The division by halves runs where
+    /// `scratch` holds its scratch, and schoolbook division otherwise.
     const fn div_rem_step_into_qp(
       qp: &mut [Limb],
       a: &mut [Limb],
@@ -5757,6 +5759,20 @@ macro_rules! limb_layer {
         an >= bn && bn >= 1 && qp.len() == an - bn + 1,
         "invalid quotient division step lengths"
       );
+      let zeros = zero_limbs(b.split_at(bn).0);
+      if zeros > 0 {
+        let (a_low, a_high) = a.split_at_mut(zeros);
+        let (b_low, b_high) = b.split_at_mut(zeros);
+        let (an, bn) = (an - zeros, bn - zeros);
+        let (an, bn, qn) = div_rem_step_into_qp(qp, a_high, an, b_high, bn, scratch, t);
+        swap_low(a_low, b_low, zeros);
+        let bn = if bn > 0 {
+          zeros + bn
+        } else {
+          slice_significant(b_low)
+        };
+        return (zeros + an, bn, qn);
+      }
       if bn == 1 {
         let d = b[0];
         let rem = div_rem_limb_in_place(a.split_at_mut(an).0, d);
