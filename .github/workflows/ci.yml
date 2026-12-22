@@ -371,10 +371,13 @@ jobs:
       - cross
       - test
       - sanitizer
+    # Nightly compilers after this one exhaust the runner's memory on these builds.
+    env:
+      nightly: nightly-2026-12-18
     steps:
       - uses: actions/checkout@v7
       - name: Install nightly Rust with LLVM tools
-        run: rustup toolchain install nightly --profile minimal --component llvm-tools-preview --no-self-update
+        run: rustup toolchain install $nightly --profile minimal --component llvm-tools-preview --no-self-update
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
       - name: Cache cargo registry and git
@@ -400,7 +403,7 @@ jobs:
       - name: Run LLVM coverage
         run: |
           (while sleep 30; do free -m | awk '/^Mem:/ { used = $3 } /^Swap:/ { print "memory in use: " used " MiB, swap in use: " $3 " MiB" }'; done) &
-          cargo +nightly llvm-cov --workspace --all-features --doctests --lcov --output-path lcov.info
+          cargo +$nightly llvm-cov --workspace --all-features --doctests --lcov --output-path lcov.info
       - name: Upload to codecov.io
         uses: codecov/codecov-action@v7
         with:
