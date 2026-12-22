@@ -10,6 +10,7 @@ description = "A unified, compile-time-checked numeric and fixed-width primitive
 license = "MIT OR Apache-2.0"
 keywords = ["decimal", "fixed-point", "bigint", "typenum", "no-std"]
 categories = ["mathematics", "data-structures", "no-std", "no-std::no-alloc"]
+exclude = ["/art/"]
 
 [[bench]]
 path = "benches/foo.rs"
