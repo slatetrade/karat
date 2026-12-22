@@ -4465,9 +4465,9 @@ macro_rules! limb_layer_tests {
       }
     }
 
-    /// `lhs` and `rhs`, which are not zero, as the shells of the gcd family pass them to the bodies:
-    /// the significant limbs from the lowest that is not zero in both, and the count of the limbs
-    /// below them.
+    /// `lhs` and `rhs`, which are not zero, as the shells of the gcd family pass them to the
+    /// bodies: the significant limbs from the lowest that is not zero in both, and the count of the
+    /// limbs below them.
     fn trimmed<'a, const N: usize>(
       lhs: &'a [Limb; N],
       rhs: &'a [Limb; N],
@@ -5395,12 +5395,13 @@ macro_rules! limb_layer_tests {
     }
 
     /// At `THRESHOLDS`, the division steps of `gcd_region` and of `extended_gcd_in` hold the
-    /// divisor's copy, the quotient and the scratch of the division by halves in what the need
-    /// leaves them, and so do the cosequence products of a quotient of one limb, of half its most
-    /// limbs and of all of them by the longest value that keeps the product within `n + 1` limbs:
-    /// so none of them takes `PLAIN` there. For the dividends of every length up to 400 limbs and
-    /// then of every 97th to 2048 (to the widest storage, 512, for limbs of 128 bits), with every
-    /// divisor below them. The needs evaluate at `PLAIN` too, where every threshold saturates.
+    /// quotient, the scratch of the division by halves and, for the first, the divisor's copy in
+    /// what the need leaves them, and so do the cosequence products of a quotient of one limb, of
+    /// half its most limbs and of all of them by the longest value that keeps the product within
+    /// `n + 1` limbs: so none of them takes `PLAIN` there. For the dividends of every length up to
+    /// 400 limbs and then of every 97th to 2048 (to the widest storage, 512, for limbs of 128
+    /// bits), with every divisor below them. The needs evaluate at `PLAIN` too, where every
+    /// threshold saturates.
     #[test]
     #[cfg_attr(miri, ignore = "Miri runs the needs of every pair of lengths slowly")]
     fn the_steps_fit_the_needs_at_the_thresholds() {
@@ -5418,7 +5419,7 @@ macro_rules! limb_layer_tests {
                 "gcd step of {nn} by {bn} limbs"
               );
               assert!(
-                (n - bn + 1) + bn + halves <= extended_room,
+                (n - bn + 1) + halves <= extended_room,
                 "extended step of {nn} by {bn} limbs"
               );
             }

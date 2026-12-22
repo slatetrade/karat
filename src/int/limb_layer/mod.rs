@@ -2736,6 +2736,29 @@ macro_rules! limb_layer {
       top as Limb
     }
 
+    /// Divides the window of the top `dp.len()` limbs of `np` with `top` above them by `dp`, as a
+    /// step of `divide_schoolbook` does, for a dividend whose storage has no limb for `top`.
+    /// Leaves the remainder in those limbs, so that `np` divides on as it stands, and returns the
+    /// quotient limb. Requires what `divide_schoolbook` does, and `top` below the top limb of `dp`.
+    const fn divide_top_window(np: &mut [Limb], top: Limb, dp: &[Limb], v: Limb) -> Limb {
+      let (nn, dn) = (np.len(), dp.len());
+      let at = nn - dn;
+      let (d1, d0) = (dp[dn - 1], dp[dn - 2]);
+      let (estimate, r1, r0) = quotient_limb(top, np[nn - 1], np[nn - 2], d1, d0, v);
+      let borrow = submul_limb(np, at, dp, dn - 2, estimate);
+      let (r0, low_borrow) = r0.overflowing_sub(borrow);
+      let (r1, high_borrow) = r1.overflowing_sub(low_borrow as Limb);
+      np[nn - 2] = r0;
+      np[nn - 1] = r1;
+      if high_borrow {
+        let carry = add_back(np, at, dp);
+        debug_assert!(carry, "the add-back cancels the borrow");
+        estimate - 1
+      } else {
+        estimate
+      }
+    }
+
     /// `qp -= 1` over `qp`; the borrow out.
     const fn decrement(qp: &mut [Limb]) -> bool {
       sub_assign(qp, &[1])
@@ -3266,23 +3289,10 @@ macro_rules! limb_layer {
       let v = reciprocal_pair(dp_slice[dn - 1], dp_slice[dn - 2]);
       let mut quotient = [0; N];
       if top != 0 && ln == N {
-        // `top < 2^shift <= 2^(B - 1) <= dp[dn - 1]`, so the top `dn` limbs are below `dp` and the
-        // first quotient limb at `j = N - dn` uses `(top, np[N - 1], np[N - 2])`.
+        // `top < 2^shift <= 2^(B - 1) <= dp[dn - 1]`, so the first quotient limb, at `j = N - dn`,
+        // is that of the window that `top` tops.
         let j = N - dn;
-        let (d1, d0) = (dp_slice[dn - 1], dp_slice[dn - 2]);
-        let (estimate, r1, r0) = quotient_limb(top, np[N - 1], np[N - 2], d1, d0, v);
-        let borrow = submul_limb(&mut np, j, dp_slice, dn - 2, estimate);
-        let (r0, low_borrow) = r0.overflowing_sub(borrow);
-        let (r1, high_borrow) = r1.overflowing_sub(low_borrow as Limb);
-        np[N - 2] = r0;
-        np[N - 1] = r1;
-        quotient[j] = if high_borrow {
-          let carry = add_back(&mut np, j, dp_slice);
-          debug_assert!(carry, "the add-back cancels the borrow");
-          estimate - 1
-        } else {
-          estimate
-        };
+        quotient[j] = divide_top_window(&mut np, top, dp_slice, v);
         let high = divide_schoolbook(&mut np, dp_slice, v);
         debug_assert!(high == 0, "remainder of top step must be below divisor");
         let mut k = 0;
@@ -4802,6 +4812,41 @@ macro_rules! limb_layer {
       );
     }
 
+    /// Replaces the values of `a[..an]` and `b[..bn]`, trimmed, with the two remainders that the
+    /// `m.steps` steps of `m`, one at least, leave, and returns their lengths. They are consecutive
+    /// remainders of the two values, the second below the first: `simulate` stops before a step
+    /// that the limbs below its windows could change. Requires `an` limbs of `b`.
+    const fn apply_batch(
+      a: &mut [Limb],
+      b: &mut [Limb],
+      (an, bn): (usize, usize),
+      m: Cofactors,
+    ) -> (usize, usize) {
+      let mut i = bn;
+      while i < an {
+        b[i] = 0;
+        i += 1;
+      }
+      apply_matrix(
+        a.split_at_mut(an).0,
+        b.split_at_mut(an).0,
+        m,
+        m.steps & 1 == 0,
+      );
+      let (an, bn) = (
+        slice_significant(a.split_at(an).0),
+        slice_significant(b.split_at(an).0),
+      );
+      debug_assert!(
+        matches!(
+          cmp_slices(a.split_at(an).0, b.split_at(bn).0),
+          Ordering::Greater
+        ),
+        "a batch left its remainders out of order"
+      );
+      (an, bn)
+    }
+
     /// Divides `value` in place by a nonzero single limb `divisor`, leaving the quotient in
     /// `value` and returning the remainder.
     const fn div_rem_limb_in_place(value: &mut [Limb], divisor: Limb) -> Limb {
@@ -4858,10 +4903,37 @@ macro_rules! limb_layer {
       if need <= room { t } else { PLAIN }
     }
 
+    /// Shifts the dividend `a[..an]` left by the `shift` bits that normalize its divisor to `dp`,
+    /// with `v` the reciprocal of the top two limbs of `dp`, and returns the count of the limbs
+    /// that are left to divide and the quotient limb above theirs. The bits that leave the top limb
+    /// take the one above it. Where `a` has none, the window that they top, below `2^shift` and so
+    /// below the top limb of `dp`, is divided here.
+    const fn shift_dividend(
+      a: &mut [Limb],
+      an: usize,
+      shift: u32,
+      dp: &[Limb],
+      v: Limb,
+    ) -> (usize, Limb) {
+      let top = if shift == 0 {
+        0
+      } else {
+        shl_assign(a.split_at_mut(an).0, shift)
+      };
+      if top == 0 {
+        (an, 0)
+      } else if an < a.len() {
+        a[an] = top;
+        (an + 1, 0)
+      } else {
+        (an, divide_top_window(a, top, dp, v))
+      }
+    }
+
     /// Replaces `(a[..an], b[..bn])` (`A >= B > 0`) with `(B, A % B)` in place, returning the new
-    /// `(an, bn)`. Requires `a.len() >= an + 1`, `b.len() >= bn`, and `scratch` to hold the
-    /// divisor's normalized copy, `bn` limbs where `bn >= 2`. The division by halves runs where the
-    /// rest of `scratch` holds its quotient and its scratch, and schoolbook division otherwise.
+    /// `(an, bn)`. Requires `a.len() >= an`, `b.len() >= bn`, and `scratch` to hold the divisor's
+    /// normalized copy, `bn` limbs where `bn >= 2`. The division by halves runs where the rest of
+    /// `scratch` holds its quotient and its scratch, and schoolbook division otherwise.
     const fn rem_step_in_place(
       a: &mut [Limb],
       an: usize,
@@ -4905,15 +4977,9 @@ macro_rules! limb_layer {
       let (dp, rest) = scratch.split_at_mut(bn);
       let lost = shift_left_into(dp, b, bn, shift);
       debug_assert!(lost == 0, "normalization dropped divisor bits");
-      let top = if shift == 0 {
-        0
-      } else {
-        shl_assign(a.split_at_mut(an).0, shift)
-      };
-      a[an] = top;
-      let nn = if top != 0 { an + 1 } else { an };
-      let qn = nn - bn;
       let v = reciprocal_pair(dp[bn - 1], dp[bn - 2]);
+      let (nn, _) = shift_dividend(a, an, shift, dp, v);
+      let qn = nn - bn;
       if bn >= t.division_halves
         && an >= bn + t.division_halves
         && qn.saturating_add(divide_by_halves_need(nn, bn, t)) <= rest.len()
@@ -4984,9 +5050,66 @@ macro_rules! limb_layer {
       }
     }
 
+    /// Writes the larger of `lhs` and `rhs`, trimmed, to the low limbs of `a` and the other to
+    /// those of `b`, with zeros above them, and returns their lengths and whether `a` holds `lhs`,
+    /// as it does for equal values.
+    const fn load_ordered(
+      a: &mut [Limb],
+      b: &mut [Limb],
+      lhs: &[Limb],
+      rhs: &[Limb],
+    ) -> ((usize, usize), bool) {
+      let in_order = !matches!(cmp_slices(lhs, rhs), Ordering::Less);
+      let (high, low) = if in_order { (lhs, rhs) } else { (rhs, lhs) };
+      shift_right_padded(a, high, 0);
+      shift_right_padded(b, low, 0);
+      ((high.len(), low.len()), in_order)
+    }
+
+    /// Reduces the values of `a[..an]` and `b[..bn]`, trimmed, the first at least the second and
+    /// neither zero, to their greatest common divisor by Lehmer's steps and by division steps:
+    /// leaves it in the low limbs of `a` and returns the count of its limbs. Requires `an` limbs of
+    /// `a` and of `b` and `bn` of `scratch`.
+    const fn gcd_steps(
+      a: &mut [Limb],
+      b: &mut [Limb],
+      (mut an, mut bn): (usize, usize),
+      scratch: &mut [Limb],
+      t: Thresholds,
+    ) -> usize {
+      while bn > 0 {
+        let top_a = slice_bits(a.split_at(an).0) - 1;
+        if top_a < 128 {
+          let g = gcd_u128(
+            slice_to_u128(a.split_at(an).0),
+            slice_to_u128(b.split_at(bn).0),
+          );
+          // The divisor is at most the smaller value, whose limbs hold it.
+          let mut i = 0;
+          while i < bn {
+            a[i] = (g >> (Limb::BITS * i as u32)) as Limb;
+            i += 1;
+          }
+          return slice_significant(a.split_at(bn).0);
+        }
+        let offset = top_a - 127;
+        let m = simulate(
+          window(a.split_at(an).0, offset),
+          window(b.split_at(bn).0, offset),
+          false,
+        );
+        (an, bn) = if m.steps > 0 {
+          apply_batch(a, b, (an, bn), m)
+        } else {
+          rem_step_in_place(a, an, b, bn, scratch, t)
+        };
+      }
+      an
+    }
+
     /// Computes `gcd(lhs, rhs)` for nonzero trimmed slices `lhs` and `rhs` into `out`, returning
     /// its significant limb count, using `work` of at least `gcd_need(lhs.len(), rhs.len(), t)`
-    /// limbs. Equal values are never swapped.
+    /// limbs.
     const fn gcd_region(
       out: &mut [Limb],
       lhs: &[Limb],
@@ -5002,95 +5125,10 @@ macro_rules! limb_layer {
       let n = larger(la, lb);
       let (a, rest) = work.split_at_mut(n + 1);
       let (b, scratch) = rest.split_at_mut(n);
-      let (mut an, mut bn) = if matches!(cmp_slices(lhs, rhs), Ordering::Less) {
-        let mut i = 0;
-        while i < lb {
-          a[i] = rhs[i];
-          i += 1;
-        }
-        while i <= n {
-          a[i] = 0;
-          i += 1;
-        }
-        let mut j = 0;
-        while j < la {
-          b[j] = lhs[j];
-          j += 1;
-        }
-        while j < n {
-          b[j] = 0;
-          j += 1;
-        }
-        (lb, la)
-      } else {
-        let mut i = 0;
-        while i < la {
-          a[i] = lhs[i];
-          i += 1;
-        }
-        while i <= n {
-          a[i] = 0;
-          i += 1;
-        }
-        let mut j = 0;
-        while j < lb {
-          b[j] = rhs[j];
-          j += 1;
-        }
-        while j < n {
-          b[j] = 0;
-          j += 1;
-        }
-        (la, lb)
-      };
-
-      while bn > 0 {
-        let top_a = Limb::BITS * (an as u32 - 1) + (Limb::BITS - 1 - a[an - 1].leading_zeros());
-        if top_a < 128 {
-          let g = gcd_u128(slice_to_u128(a.split_at(an).0), slice_to_u128(b.split_at(bn).0));
-          let mut k = 0;
-          while k < out.len() {
-            let shift = Limb::BITS * k as u32;
-            out[k] = if shift < 128 { (g >> shift) as Limb } else { 0 };
-            k += 1;
-          }
-          return slice_significant(out);
-        }
-        let offset = top_a - 127;
-        let w1 = window(a.split_at(an).0, offset);
-        let w2 = window(b.split_at(bn).0, offset);
-        let m = simulate(w1, w2, false);
-        if m.steps > 0 {
-          let mut j = bn;
-          while j < an {
-            b[j] = 0;
-            j += 1;
-          }
-          apply_matrix(a.split_at_mut(an).0, b.split_at_mut(an).0, m, m.steps & 1 == 0);
-          let prev_len = an;
-          an = slice_significant(a.split_at(prev_len).0);
-          bn = slice_significant(b.split_at(prev_len).0);
-          if bn > 0 && matches!(cmp_slices(a.split_at(an).0, b.split_at(bn).0), Ordering::Less) {
-            let mut k = 0;
-            while k < bn {
-              let ai = if k < an { a[k] } else { 0 };
-              a[k] = b[k];
-              b[k] = ai;
-              k += 1;
-            }
-            (an, bn) = (bn, an);
-          }
-        } else {
-          (an, bn) = rem_step_in_place(a, an, b, bn, scratch, t);
-        }
-      }
-
-      let mut i = 0;
-      while i < out.len() {
-        out[i] = if i < an { a[i] } else { 0 };
-        i += 1;
-      }
-      an
+      let (lens, _) = load_ordered(a, b, lhs, rhs);
+      let gn = gcd_steps(a, b, lens, scratch, t);
+      shift_right_padded(out, a.split_at(gn).0, 0);
+      gn
     }
 
     /// Greatest common divisor of nonzero trimmed `lhs` and `rhs`, times `2^(B * at)`, computed in
@@ -5157,60 +5195,20 @@ macro_rules! limb_layer {
     }
 
     /// The greatest common divisor of nonzero trimmed `lhs` and `rhs`, times `2^(B * at)`, where no
-    /// object of more than one array of the storage is declared: the steps of `gcd_region` on two
-    /// arrays of the storage, the larger value in `a`, with each division step by `div_rem`, which
-    /// declares its own working space.
+    /// object of more than one array of the storage is declared: the steps of `gcd_region`, with
+    /// the two values and the scratch of a division step in an array each.
     #[inline(never)]
     const fn gcd_single_arrays<const N: usize>(
       lhs: &[Limb],
       rhs: &[Limb],
       at: usize,
     ) -> [Limb; N] {
-      let (long, short) = if matches!(cmp_slices(lhs, rhs), Ordering::Less) {
-        (rhs, lhs)
-      } else {
-        (lhs, rhs)
-      };
-      let (mut an, mut bn) = (long.len(), short.len());
-      let mut a = shift_right_from::<N>(long, an, 0);
-      let mut b = shift_right_from::<N>(short, bn, 0);
-      let up = at as u32 * Limb::BITS;
-      // The limbs of each array above its value are zero, as `apply_matrix` reads them in `b`.
-      while bn > 0 {
-        let top_a = Limb::BITS * (an as u32 - 1) + (Limb::BITS - 1 - a[an - 1].leading_zeros());
-        if top_a < 128 {
-          let g = gcd_u128(
-            slice_to_u128(a.split_at(an).0),
-            slice_to_u128(b.split_at(bn).0),
-          );
-          return shift_left(&from_u128(g), up);
-        }
-        let offset = top_a - 127;
-        let m = simulate(
-          window(a.split_at(an).0, offset),
-          window(b.split_at(bn).0, offset),
-          false,
-        );
-        if m.steps > 0 {
-          apply_matrix(
-            a.split_at_mut(an).0,
-            b.split_at_mut(an).0,
-            m,
-            m.steps & 1 == 0,
-          );
-          let prev_len = an;
-          an = slice_significant(a.split_at(prev_len).0);
-          bn = slice_significant(b.split_at(prev_len).0);
-          if bn > 0 && matches!(cmp_slices(a.split_at(an).0, b.split_at(bn).0), Ordering::Less) {
-            (a, b, an, bn) = (b, a, bn, an);
-          }
-        } else {
-          let (_, remainder) = div_rem(&a, &b);
-          (a, b, an) = (b, remainder, bn);
-          bn = significant_limbs(&b);
-        }
-      }
-      shift_left(&a, up)
+      let (mut a, mut b, mut scratch) = ([0; N], [0; N], [0; N]);
+      let (lens, _) = load_ordered(&mut a, &mut b, lhs, rhs);
+      let gn = gcd_steps(&mut a, &mut b, lens, &mut scratch, THRESHOLDS);
+      let mut out = [0; N];
+      shift_right_padded(part_mut(&mut out, at, gn), &a, 0);
+      out
     }
 
     /// `gcd_in` where no arrays of the storage are declared: in the local buffer at `THRESHOLDS`
@@ -5397,8 +5395,8 @@ macro_rules! limb_layer {
       }
     }
 
-    /// Least common multiple of nonzero trimmed `lhs` and `rhs`, times `2^(B * at)`, checked against
-    /// `bits` bits, computed in `work` of at least
+    /// Least common multiple of nonzero trimmed `lhs` and `rhs`, times `2^(B * at)`, checked
+    /// against `bits` bits, computed in `work` of at least
     /// `checked_lcm_need(lhs.len(), rhs.len(), N - at, t)` limbs: the greatest common divisor into
     /// `out`, the exact quotient `lhs / gcd` by Hensel's division into `work`, and, where the bit
     /// lengths do not prove that it overflows, the product `(lhs / gcd) * rhs`, whose limbs go `at`
@@ -5678,9 +5676,9 @@ macro_rules! limb_layer {
 
     /// Divides `a[..an]` by `b[..bn]` (`A >= B > 0`), writing the quotient into `qp` (of length
     /// `an - bn + 1`) and replacing `(a, b)` with `(B, A % B)`. Returns `(new_an, new_bn, qn)`.
-    /// Requires `a.len() >= an + 1` and `scratch` to hold the divisor's normalized copy, `bn` limbs
-    /// where `bn >= 2`. The division by halves runs where the rest of `scratch` holds its scratch,
-    /// and schoolbook division otherwise.
+    /// Requires `a.len() >= an` and `b.len() >= bn`. The divisor is normalized where it is, so that
+    /// the quotient and a step's scratch have the working space to themselves. The division by
+    /// halves runs where `scratch` holds its scratch, and schoolbook division otherwise.
     const fn div_rem_step_into_qp(
       qp: &mut [Limb],
       a: &mut [Limb],
@@ -5732,28 +5730,24 @@ macro_rules! limb_layer {
         }
       }
       let shift = b[bn - 1].leading_zeros();
-      let (dp, halves_scratch) = scratch.split_at_mut(bn);
-      let lost = shift_left_into(dp, b, bn, shift);
-      debug_assert!(lost == 0, "normalization dropped divisor bits");
-      let top = if shift == 0 {
-        0
-      } else {
-        shl_assign(a.split_at_mut(an).0, shift)
-      };
-      a[an] = top;
-      let nn = if top != 0 { an + 1 } else { an };
-      let q_low = nn - bn;
+      if shift > 0 {
+        let lost = shl_assign(b.split_at_mut(bn).0, shift);
+        debug_assert!(lost == 0, "normalization dropped divisor bits");
+      }
+      let dp = b.split_at(bn).0;
       let v = reciprocal_pair(dp[bn - 1], dp[bn - 2]);
+      let (nn, above) = shift_dividend(a, an, shift, dp, v);
+      let q_low = nn - bn;
       let high = if bn >= t.division_halves
         && an >= bn + t.division_halves
-        && divide_by_halves_need(nn, bn, t) <= halves_scratch.len()
+        && divide_by_halves_need(nn, bn, t) <= scratch.len()
       {
         divide_by_halves(
           qp.split_at_mut(q_low).0,
           a.split_at_mut(nn).0,
           dp,
           v,
-          halves_scratch,
+          scratch,
           t,
         )
       } else {
@@ -5766,18 +5760,21 @@ macro_rules! limb_layer {
         high
       };
       if q_low < qp.len() {
-        qp[q_low] = high;
+        // One of the two is zero: the limbs left under a window divided above them have their top
+        // ones below the divisor.
+        qp[q_low] = above + high;
       } else {
         debug_assert!(high == 0, "shifted dividend produced extra quotient limb");
       }
+      // The divisor and the remainder trade places as they lose the shift.
       let mut i = 0;
       while i < bn {
-        let mut rem_limb = a[i] >> shift;
+        let (mut remainder, mut divisor) = (a[i] >> shift, b[i] >> shift);
         if shift > 0 && i + 1 < bn {
-          rem_limb |= a[i + 1] << (Limb::BITS - shift);
+          remainder |= a[i + 1] << (Limb::BITS - shift);
+          divisor |= b[i + 1] << (Limb::BITS - shift);
         }
-        a[i] = b[i];
-        b[i] = rem_limb;
+        (a[i], b[i]) = (divisor, remainder);
         i += 1;
       }
       (bn, slice_significant(b.split_at(bn).0), slice_significant(qp))
@@ -5831,7 +5828,7 @@ macro_rules! limb_layer {
     }
 
     /// Swaps the low `len` limbs of `x` and `y`.
-    const fn swap_low<const N: usize>(x: &mut [Limb; N], y: &mut [Limb; N], len: usize) {
+    const fn swap_low(x: &mut [Limb], y: &mut [Limb], len: usize) {
       let mut i = 0;
       while i < len {
         (x[i], y[i]) = (y[i], x[i]);
@@ -5895,13 +5892,13 @@ macro_rules! limb_layer {
     /// The limbs of working space that `extended_gcd_in` takes for nonzero operands of `la` and
     /// `lb` significant limbs, `n` the larger; the cosequence pair lives in two of the three return
     /// arrays. Lehmer's steps take `a` (`n + 1`) and `b` (`n`), and a division step the quotient,
-    /// at most `n` limbs, then the divisor's copy and the scratch of the halves, or the cosequence
-    /// product, at most `n + 1` limbs, and its scratch: `4 * n + 2` below the thresholds of the
-    /// products and of the halves, and `6 * n` from them. `bezout_coefficients` takes the shifted
-    /// operand, at most `n` limbs, and the scratch of its product, `n + low_product_need(n, t)` for
-    /// Mulders' low product of `n` limbs, then the shifted divisor and the scratch of Hensel's
-    /// division. A division or a product at lower thresholds whose scratch passes what is left
-    /// takes its form at `PLAIN`. It saturates.
+    /// at most `n` limbs, then the scratch of the halves, or the cosequence product, at most
+    /// `n + 1` limbs, and its scratch: `4 * n + 2` below the thresholds of the products and of the
+    /// halves, and `6 * n` from them. `bezout_coefficients` takes the shifted operand, at most `n`
+    /// limbs, and the scratch of its product, `n + low_product_need(n, t)` for Mulders' low product
+    /// of `n` limbs, then the shifted divisor and the scratch of Hensel's division. A division or a
+    /// product at lower thresholds whose scratch passes what is left takes its form at `PLAIN`. It
+    /// saturates.
     const fn extended_gcd_need(la: usize, lb: usize, t: Thresholds) -> usize {
       if la == 0 || lb == 0 {
         return 0;
@@ -6070,6 +6067,112 @@ macro_rules! limb_layer {
       y
     }
 
+    /// `acc += ap * bp` for nonzero trimmed factors and a sum that fits `acc`: the product in
+    /// `work`, at the thresholds that `fitting` finds for the rest of it, or, where `work` does not
+    /// hold the product, a row at a time into `acc`.
+    const fn add_product(
+      acc: &mut [Limb],
+      ap: &[Limb],
+      bp: &[Limb],
+      work: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let len = ap.len() + bp.len();
+      if len <= work.len() {
+        let (product, scratch) = work.split_at_mut(len);
+        let product_t = fitting(multiply_need(ap.len(), bp.len(), t), scratch.len(), t);
+        multiply(product, ap, bp, scratch, product_t);
+        debug_assert!(
+          slice_significant(product) <= acc.len(),
+          "the product passes the limbs of the sum"
+        );
+        let carry = add_assign(acc, product.split_at(smaller(len, acc.len())).0);
+        debug_assert!(!carry, "the sum passes its limbs");
+      } else {
+        let mut i = 0;
+        while i < ap.len() {
+          let carry = mul_limb_add(part_mut(acc, i, bp.len()), bp, ap[i]);
+          let over = increment(acc.split_at_mut(i + bp.len()).1, carry);
+          debug_assert!(!over, "the sum passes its limbs");
+          i += 1;
+        }
+      }
+    }
+
+    /// Whether the steps of the extended greatest common divisor of `lhs` and `rhs`, neither zero,
+    /// track the coefficient of `lhs`, and `bezout_coefficients` derives that of `rhs`, or the
+    /// other way round. The derived one is a quotient by its operand, which has to be odd once it
+    /// loses the trailing zeros of the greatest common divisor: it has no more of them than the
+    /// other operand.
+    const fn tracks_lhs(lhs: &[Limb], rhs: &[Limb]) -> bool {
+      slice_trailing_zeros(rhs) <= slice_trailing_zeros(lhs)
+    }
+
+    /// The steps of `gcd_steps` with the cosequence of the coefficients of one operand, the tracked
+    /// one, whose magnitudes for the values of `a` and `b` are in `x` and `y`: at the start 1 and 0
+    /// where that operand is in `a`, and 0 and 1 where it is in `b`. Leaves the greatest common
+    /// divisor in the low limbs of `a` and the magnitude of its coefficient in `x`, and returns the
+    /// count of the divisor's limbs and whether that of the steps is even: the coefficient of the
+    /// operand that was in `a` is negative after an odd count, and that of the other after an even
+    /// one.
+    ///
+    /// Each step keeps `x * b + y * a` equal to the other operand, for `a` and `b` the two values,
+    /// so that each magnitude is at most that operand over a remainder (Euclid's cofactor bound,
+    /// `|s_i| <= untracked / r_(i - 1)`): `x` and `y` have as many limbs as it has. A division step
+    /// takes its quotient in `step_work`, `an - bn + 1` limbs, and in the rest the scratch of the
+    /// halves and the product of the cosequence, where they fit it.
+    const fn extended_gcd_steps(
+      a: &mut [Limb],
+      b: &mut [Limb],
+      (mut an, mut bn): (usize, usize),
+      x: &mut [Limb],
+      y: &mut [Limb],
+      step_work: &mut [Limb],
+      t: Thresholds,
+    ) -> (usize, bool) {
+      let width = x.len();
+      let mut even = true;
+      while bn > 0 {
+        let top_a = slice_bits(a.split_at(an).0) - 1;
+        let m = if top_a < 128 {
+          simulate(
+            slice_to_u128(a.split_at(an).0),
+            slice_to_u128(b.split_at(bn).0),
+            true,
+          )
+        } else {
+          let offset = top_a - 127;
+          simulate(
+            window(a.split_at(an).0, offset),
+            window(b.split_at(bn).0, offset),
+            false,
+          )
+        };
+        if m.steps > 0 {
+          (an, bn) = apply_batch(a, b, (an, bn), m);
+          apply_cosequence(x, y, m);
+          if m.steps & 1 == 1 {
+            even = !even;
+          }
+        } else {
+          let (qp, rest) = step_work.split_at_mut(an - bn + 1);
+          let qn;
+          (an, bn, qn) = div_rem_step_into_qp(qp, a, an, b, bn, rest, t);
+          let sn = slice_significant(y);
+          if sn > 0 {
+            // `q * y` is at most the next magnitude `x + q * y`, below `2^(B * width)`, and a
+            // quotient of `qn` limbs times a magnitude of `sn` is at least `2^(B * (qn + sn - 2))`:
+            // the product takes at most `width + 1` limbs, the top one zero.
+            debug_assert!(qn + sn <= width + 1, "cosequence product exceeds its width");
+            add_product(x, qp.split_at(qn).0, y.split_at(sn).0, rest, t);
+          }
+          swap_low(x, y, width);
+          even = !even;
+        }
+      }
+      (an, even)
+    }
+
     /// Extended greatest common divisor `(gcd, x, y)` of nonzero trimmed `lhs` and `rhs`, the
     /// divisor times `2^(B * at)`, with `x` and `y` in two's complement over `N` limbs, computed in
     /// `work` of at least `extended_gcd_need(lhs.len(), rhs.len(), t)` limbs: tracks one cosequence
@@ -6088,151 +6191,31 @@ macro_rules! limb_layer {
         "the working space is short"
       );
       let n = larger(la, lb);
-      // The divisor of the reconstruction is odd once it loses the trailing zeros of the greatest
-      // common divisor, which the untracked operand has.
-      let track_lhs = slice_trailing_zeros(rhs) <= slice_trailing_zeros(lhs);
-      // Each step keeps `x * b + y * a` equal to the untracked operand, for `x` and `y` the
-      // magnitudes of the tracked operand's coefficients in `a` and `b`: each magnitude is at most
-      // the untracked operand over a remainder (Euclid's cofactor bound,
-      // `|s_i| <= untracked / r_(i - 1)`), so the cosequence runs over the untracked operand's
-      // `width` significant limbs.
-      let width = if track_lhs { lb } else { la };
-
-      let mut gcd = [0; N];
-      let mut x = [0; N];
-      let mut y = [0; N];
-      if track_lhs {
-        x[0] = 1;
-      } else {
-        y[0] = 1;
-      }
-      let mut even = true;
-
-      let gn;
-      {
+      let track_lhs = tracks_lhs(lhs, rhs);
+      let (other, divisor) = if track_lhs { (lhs, rhs) } else { (rhs, lhs) };
+      let width = divisor.len();
+      let (mut gcd, mut x, mut y) = ([0; N], [0; N], [0; N]);
+      let (gn, negative) = {
         let (a, rest) = work.split_at_mut(n + 1);
         let (b, step_work) = rest.split_at_mut(n);
-        let mut i = 0;
-        while i < la {
-          a[i] = lhs[i];
-          i += 1;
+        let (lens, in_order) = load_ordered(a, b, other, divisor);
+        if in_order {
+          x[0] = 1;
+        } else {
+          y[0] = 1;
         }
-        while i <= n {
-          a[i] = 0;
-          i += 1;
-        }
-        let mut j = 0;
-        while j < lb {
-          b[j] = rhs[j];
-          j += 1;
-        }
-        while j < n {
-          b[j] = 0;
-          j += 1;
-        }
-        let (mut an, mut bn) = (la, lb);
-        if matches!(cmp_slices(a.split_at(an).0, b.split_at(bn).0), Ordering::Less) {
-          let mut k = 0;
-          while k < bn {
-            (a[k], b[k]) = (b[k], a[k]);
-            k += 1;
-          }
-          (an, bn) = (bn, an);
-          swap_low(&mut x, &mut y, width);
-          even = !even;
-        }
-
-        while bn > 0 {
-          let top_a =
-            Limb::BITS * (an as u32 - 1) + (Limb::BITS - 1 - a[an - 1].leading_zeros());
-          let m = if top_a < 128 {
-            simulate(
-              slice_to_u128(a.split_at(an).0),
-              slice_to_u128(b.split_at(bn).0),
-              true,
-            )
-          } else {
-            let offset = top_a - 127;
-            simulate(
-              window(a.split_at(an).0, offset),
-              window(b.split_at(bn).0, offset),
-              false,
-            )
-          };
-          if m.steps > 0 {
-            let mut k = bn;
-            while k < an {
-              b[k] = 0;
-              k += 1;
-            }
-            let step_even = m.steps & 1 == 0;
-            apply_matrix(a.split_at_mut(an).0, b.split_at_mut(an).0, m, step_even);
-            let prev_len = an;
-            an = slice_significant(a.split_at(prev_len).0);
-            bn = slice_significant(b.split_at(prev_len).0);
-            apply_cosequence(x.split_at_mut(width).0, y.split_at_mut(width).0, m);
-            if !step_even {
-              even = !even;
-            }
-            if bn > 0
-              && matches!(cmp_slices(a.split_at(an).0, b.split_at(bn).0), Ordering::Less)
-            {
-              let mut k = 0;
-              while k < bn {
-                let ai = if k < an { a[k] } else { 0 };
-                a[k] = b[k];
-                b[k] = ai;
-                k += 1;
-              }
-              (an, bn) = (bn, an);
-              swap_low(&mut x, &mut y, width);
-              even = !even;
-            }
-          } else {
-            let qn_max = an - bn + 1;
-            let (qp, div_rest) = step_work.split_at_mut(qn_max);
-            let qn;
-            (an, bn, qn) = div_rem_step_into_qp(qp, a, an, b, bn, div_rest, t);
-            let sn = slice_significant(y.split_at(width).0);
-            if sn > 0 {
-              // `q * y` is at most the next magnitude `x + q * y`, below `2^(B * width)`, and a
-              // quotient of `qn` limbs times a magnitude of `sn` is at least
-              // `2^(B * (qn + sn - 2))`: the product takes at most `width + 1` limbs, the top one
-              // zero.
-              debug_assert!(qn + sn <= width + 1, "cosequence product exceeds its width");
-              let (prod, mul_scratch) = div_rest.split_at_mut(qn + sn);
-              let product_t = fitting(multiply_need(qn, sn, t), mul_scratch.len(), t);
-              multiply(
-                prod,
-                qp.split_at(qn).0,
-                y.split_at(sn).0,
-                mul_scratch,
-                product_t,
-              );
-              if qn + sn == width + 1 {
-                debug_assert!(prod[width] == 0, "cosequence product overflowed its width");
-              }
-              let prod_len = smaller(qn + sn, width);
-              let carry = add_assign(x.split_at_mut(width).0, prod.split_at(prod_len).0);
-              debug_assert!(!carry, "cosequence addition overflowed its width");
-            }
-            swap_low(&mut x, &mut y, width);
-            even = !even;
-          }
-        }
-
-        let mut k = 0;
-        while k < an {
-          gcd[at + k] = a[k];
-          k += 1;
-        }
-        gn = an;
-      }
-
-      // `x[..width]` holds the magnitude of the coefficient of the tracked operand, which is
-      // negative after an odd count of steps from `lhs` and an even one from `rhs`.
-      let negative = if track_lhs { !even } else { even };
-      let (other, divisor) = if track_lhs { (lhs, rhs) } else { (rhs, lhs) };
+        let (gn, even) = extended_gcd_steps(
+          a,
+          b,
+          lens,
+          x.split_at_mut(width).0,
+          y.split_at_mut(width).0,
+          step_work,
+          t,
+        );
+        shift_right_padded(part_mut(&mut gcd, at, gn), a, 0);
+        (gn, in_order != even)
+      };
       let divided = part(&gcd, at, gn);
       let derived = bezout_coefficients(&mut x, divided, other, divisor, negative, work, t);
       if track_lhs {
@@ -6290,93 +6273,45 @@ macro_rules! limb_layer {
     }
 
     /// The extended greatest common divisor of nonzero trimmed `lhs` and `rhs`, the divisor times
-    /// `2^(B * at)`, where no object of more than one array of the storage is declared: the steps
-    /// of `extended_gcd_in` on two arrays of the storage, with each division step by `div_rem` and
-    /// the product of its cosequence by `overflowing_mul`, each of which declares its own working
-    /// space, and `bezout_coefficients` at `PLAIN` in one array more.
+    /// `2^(B * at)`, where no object of more than one array of the storage is declared:
+    /// `extended_gcd_in` with the two values and the working space of a division step, which
+    /// `bezout_coefficients` takes after the steps, in an array each.
     #[inline(never)]
     const fn extended_gcd_single_arrays<const N: usize>(
       lhs: &[Limb],
       rhs: &[Limb],
       at: usize,
     ) -> ([Limb; N], [Limb; N], [Limb; N]) {
-      let (la, lb) = (lhs.len(), rhs.len());
-      let track_lhs = slice_trailing_zeros(rhs) <= slice_trailing_zeros(lhs);
-      // As in `extended_gcd_in`, no magnitude of the cosequence passes the untracked operand, and
-      // the cosequence runs over its `width` significant limbs.
-      let width = if track_lhs { lb } else { la };
-      let mut x = [0; N];
-      let mut y = [0; N];
-      if track_lhs {
+      let track_lhs = tracks_lhs(lhs, rhs);
+      let (other, divisor) = if track_lhs { (lhs, rhs) } else { (rhs, lhs) };
+      let width = divisor.len();
+      let (mut gcd, mut x, mut y) = ([0; N], [0; N], [0; N]);
+      let (mut a, mut b, mut work) = ([0; N], [0; N], [0; N]);
+      let (lens, in_order) = load_ordered(&mut a, &mut b, other, divisor);
+      if in_order {
         x[0] = 1;
       } else {
         y[0] = 1;
       }
-      let mut even = true;
-      // The limbs of each array above its value are zero, as `apply_matrix` reads them in `b`.
-      let (mut an, mut bn) = (la, lb);
-      let mut a = shift_right_from::<N>(lhs, la, 0);
-      let mut b = shift_right_from::<N>(rhs, lb, 0);
-      if matches!(cmp_slices(a.split_at(an).0, b.split_at(bn).0), Ordering::Less) {
-        (a, b, an, bn) = (b, a, bn, an);
-        swap_low(&mut x, &mut y, width);
-        even = !even;
-      }
-      while bn > 0 {
-        let top_a = Limb::BITS * (an as u32 - 1) + (Limb::BITS - 1 - a[an - 1].leading_zeros());
-        let m = if top_a < 128 {
-          simulate(
-            slice_to_u128(a.split_at(an).0),
-            slice_to_u128(b.split_at(bn).0),
-            true,
-          )
-        } else {
-          let offset = top_a - 127;
-          simulate(
-            window(a.split_at(an).0, offset),
-            window(b.split_at(bn).0, offset),
-            false,
-          )
-        };
-        if m.steps > 0 {
-          let step_even = m.steps & 1 == 0;
-          apply_matrix(a.split_at_mut(an).0, b.split_at_mut(an).0, m, step_even);
-          let prev_len = an;
-          an = slice_significant(a.split_at(prev_len).0);
-          bn = slice_significant(b.split_at(prev_len).0);
-          apply_cosequence(x.split_at_mut(width).0, y.split_at_mut(width).0, m);
-          if !step_even {
-            even = !even;
-          }
-          if bn > 0 && matches!(cmp_slices(a.split_at(an).0, b.split_at(bn).0), Ordering::Less) {
-            (a, b, an, bn) = (b, a, bn, an);
-            swap_low(&mut x, &mut y, width);
-            even = !even;
-          }
-        } else {
-          let (quotient, remainder) = div_rem(&a, &b);
-          (a, b, an) = (b, remainder, bn);
-          bn = significant_limbs(&b);
-          // The next cosequence value, `x + quotient * y`, is below `2^(B * width)`.
-          if slice_significant(y.split_at(width).0) > 0 {
-            let (product, overflow) = overflowing_mul(&quotient, &y);
-            debug_assert!(
-              !overflow && slice_significant(&product) <= width,
-              "the cosequence product passed its width"
-            );
-            let carry = add_assign(x.split_at_mut(width).0, product.split_at(width).0);
-            debug_assert!(!carry, "the cosequence addition passed its width");
-          }
-          swap_low(&mut x, &mut y, width);
-          even = !even;
-        }
-      }
-      let negative = if track_lhs { !even } else { even };
-      let (other, divisor) = if track_lhs { (lhs, rhs) } else { (rhs, lhs) };
-      let mut work = [0; N];
-      let divided = a.split_at(an).0;
-      let derived = bezout_coefficients(&mut x, divided, other, divisor, negative, &mut work, PLAIN);
-      let gcd = shift_left(&a, at as u32 * Limb::BITS);
+      let (gn, even) = extended_gcd_steps(
+        &mut a,
+        &mut b,
+        lens,
+        x.split_at_mut(width).0,
+        y.split_at_mut(width).0,
+        &mut work,
+        THRESHOLDS,
+      );
+      shift_right_padded(part_mut(&mut gcd, at, gn), &a, 0);
+      let derived = bezout_coefficients(
+        &mut x,
+        a.split_at(gn).0,
+        other,
+        divisor,
+        in_order != even,
+        &mut work,
+        THRESHOLDS,
+      );
       if track_lhs {
         (gcd, x, derived)
       } else {
