@@ -4981,10 +4981,9 @@ macro_rules! limb_layer {
             let borrow = sub_assign(a.split_at_mut(bn).0, b.split_at(bn).0);
             debug_assert!(!borrow, "same-bit-length remainder borrowed");
           } else {
-            let mut est = top_bits(a[an - 1], a[an - 2], az) / top_bits(b[bn - 1], b[bn - 2], az);
+            let est = top_bits(a[an - 1], a[an - 2], az) / top_bits(b[bn - 1], b[bn - 2], az);
             if submul_limb(a.split_at_mut(bn).0, 0, b, bn, est) != 0 {
-              est -= 1;
-              let _ = est;
+              // The estimate is one too large: add the divisor back, as only the remainder is kept.
               let carry = add_back(a.split_at_mut(bn).0, 0, b.split_at(bn).0);
               debug_assert!(carry, "the add-back cancels the borrow");
             }
