@@ -1976,7 +1976,7 @@ pub(super) fn signed_one<B: FitsBits<R>, R: IntRepr>() -> Int<B, R> {
 /// values stores the result in the first item, and gives the sealed `zero`, or `$one()`, for no
 /// item; a fold of references builds the result once, from the inline zero or `$inline_one()`.
 /// The steps of a `Product` share one working space, which takes at most one block for the fold,
-/// at its first step that spills, and frees it when the fold ends.
+/// at its first step that spills, and frees it before it stores the result.
 macro_rules! folds {
   // The running value `$total`, an inline storage, combined with the value that `$repr` lends by
   // the sealed storage method `$primitive`, at `$bits` bits, with placement from `$heap` and, where
@@ -2045,6 +2045,8 @@ macro_rules! folds {
             overflowing_mul_bits_in_fold, forward_mul, &mut work
           );
         }
+        // A store can allocate, so the block goes first.
+        drop(work);
         first.repr.set_inline(total, Token::new());
         first
       }
@@ -2060,6 +2062,7 @@ macro_rules! folds {
             overflowing_mul_bits_in_fold, forward_mul, &mut work
           );
         }
+        drop(work);
         Self::wrap(R::from_inline(total, Token::new()))
       }
     }
