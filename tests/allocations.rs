@@ -138,12 +138,17 @@ fn counted<T>(operation: impl FnOnce() -> T) -> (T, [usize; 2]) {
 /// operand that the operation does not return is freed inside the count, and a borrowed one is
 /// not.
 macro_rules! allocates {
-  ($allocations:literal, $frees:literal; $operation:expr) => {{
+  ($allocations:expr, $frees:expr; $operation:expr) => {{
     let (result, counts) = counted(|| $operation);
     assert_eq!(counts, [$allocations, $frees], "{}", stringify!($operation));
     result
   }};
 }
+
+/// Heap working-space allocations per spilling call when `WORK_STACK` is zero and an allocator
+/// feature is enabled.
+const WORK: usize =
+  (karat::WORK_STACK == 0 && cfg!(any(feature = "std", feature = "alloc"))) as usize;
 
 /// The inline twin of `Boxed` and of each `Shared`.
 type Inline = Uint<U256, [u64; 4]>;
@@ -388,7 +393,7 @@ mod boxed {
     allocates!(1, 0; &a << 7u32);
     allocates!(1, 0; &a >> 7u32);
     allocates!(1, 0; a.isqrt());
-    allocates!(1, 0; a.wrapping_pow(3));
+    allocates!(1 + WORK, WORK; a.wrapping_pow(3));
     allocates!(1, 0; a.checked_add(&b));
     allocates!(1, 0; a.wrapping_mul(&b));
     let divisor = divisor();
@@ -588,7 +593,7 @@ mod boxed {
     assert!(allocates!(0, 0; b.checked_sub(&a)).is_none());
     assert!(allocates!(0, 0; most.checked_mul(&a)).is_none());
     assert!(allocates!(0, 0; a.checked_neg()).is_none());
-    assert!(allocates!(0, 0; most.checked_pow(2)).is_none());
+    assert!(allocates!(WORK, WORK; most.checked_pow(2)).is_none());
     assert!(allocates!(0, 0; a.checked_shl(256)).is_none());
     assert!(allocates!(0, 0; a.checked_shr(256)).is_none());
     assert!(allocates!(1, 0; a.checked_sub(&b)).is_some());
@@ -605,7 +610,7 @@ mod boxed {
     allocates!(1, 0; most.saturating_add(&b));
     allocates!(1, 0; b.saturating_sub(&a));
     allocates!(1, 0; most.saturating_mul(&a));
-    allocates!(1, 0; most.saturating_pow(2));
+    allocates!(1 + WORK, WORK; most.saturating_pow(2));
     let least = smallest();
     let one = boxed_int(1);
     let minus_one = boxed_int(-1);
@@ -613,7 +618,7 @@ mod boxed {
     allocates!(1, 0; least.saturating_sub(&one));
     allocates!(1, 0; least.saturating_mul(&minus_one));
     allocates!(1, 0; least.saturating_div(&minus_one));
-    allocates!(1, 0; least.saturating_pow(3));
+    allocates!(1 + WORK, WORK; least.saturating_pow(3));
     allocates!(1, 0; least.saturating_neg());
     allocates!(1, 0; least.saturating_abs());
   }
@@ -750,8 +755,8 @@ mod boxed {
     let one = boxed(1);
     assert!(allocates!(0, 0; most.checked_mul(&most)).is_none());
     allocates!(1, 0; most.saturating_mul(&most));
-    assert!(allocates!(0, 0; most.checked_pow(2)).is_none());
-    allocates!(1, 0; most.saturating_pow(2));
+    assert!(allocates!(WORK, WORK; most.checked_pow(2)).is_none());
+    allocates!(1 + WORK, WORK; most.saturating_pow(2));
     assert!(allocates!(0, 0; most.checked_add(&one)).is_none());
     allocates!(1, 0; most.saturating_add(&one));
 
@@ -875,7 +880,7 @@ macro_rules! shared_storage {
         allocates!(1, 0; &a << 7u32);
         allocates!(1, 0; &a >> 7u32);
         allocates!(1, 0; a.isqrt());
-        allocates!(1, 0; a.wrapping_pow(3));
+        allocates!(1 + WORK, WORK; a.wrapping_pow(3));
         allocates!(1, 0; a.checked_add(&b));
         allocates!(1, 0; a.wrapping_mul(&b));
         let divisor = divisor();
@@ -1079,7 +1084,7 @@ macro_rules! shared_storage {
         assert!(allocates!(0, 0; b.checked_sub(&a)).is_none());
         assert!(allocates!(0, 0; most.checked_mul(&a)).is_none());
         assert!(allocates!(0, 0; a.checked_neg()).is_none());
-        assert!(allocates!(0, 0; most.checked_pow(2)).is_none());
+        assert!(allocates!(WORK, WORK; most.checked_pow(2)).is_none());
         assert!(allocates!(0, 0; a.checked_shl(256)).is_none());
         assert!(allocates!(0, 0; a.checked_shr(256)).is_none());
         assert!(allocates!(1, 0; a.checked_sub(&b)).is_some());
@@ -1101,7 +1106,7 @@ macro_rules! shared_storage {
         allocates!(1, 0; most.saturating_add(&b));
         allocates!(1, 0; b.saturating_sub(&a));
         allocates!(1, 0; most.saturating_mul(&a));
-        allocates!(1, 0; most.saturating_pow(2));
+        allocates!(1 + WORK, WORK; most.saturating_pow(2));
         let least = smallest();
         let one = shared_int(1);
         let minus_one = shared_int(-1);
@@ -1109,7 +1114,7 @@ macro_rules! shared_storage {
         allocates!(1, 0; least.saturating_sub(&one));
         allocates!(1, 0; least.saturating_mul(&minus_one));
         allocates!(1, 0; least.saturating_div(&minus_one));
-        allocates!(1, 0; least.saturating_pow(3));
+        allocates!(1 + WORK, WORK; least.saturating_pow(3));
         allocates!(1, 0; least.saturating_neg());
         allocates!(1, 0; least.saturating_abs());
       }
@@ -1247,8 +1252,8 @@ macro_rules! shared_storage {
         let one = shared(1);
         assert!(allocates!(0, 0; most.checked_mul(&most)).is_none());
         allocates!(1, 0; most.saturating_mul(&most));
-        assert!(allocates!(0, 0; most.checked_pow(2)).is_none());
-        allocates!(1, 0; most.saturating_pow(2));
+        assert!(allocates!(WORK, WORK; most.checked_pow(2)).is_none());
+        allocates!(1 + WORK, WORK; most.saturating_pow(2));
         assert!(allocates!(0, 0; most.checked_add(&one)).is_none());
         allocates!(1, 0; most.saturating_add(&one));
 
@@ -1766,3 +1771,257 @@ shared_decimal!(rc_decimal, Rc);
 shared_decimal!(arc_decimal, Arc);
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 shared_decimal!(triomphe_arc_decimal, TriompheArc);
+
+/// `WORK_STACK` matches `--cfg karat_work_stack` and the target default.
+#[test]
+fn work_stack_matches_cfg() {
+  let default = if cfg!(any(target_os = "none", target_os = "espidf")) {
+    1024
+  } else {
+    usize::try_from(65_536u32).unwrap_or(usize::MAX)
+  };
+  let expected = if cfg!(karat_work_stack = "0") {
+    0
+  } else if cfg!(karat_work_stack = "256") {
+    256
+  } else if cfg!(karat_work_stack = "512") {
+    512
+  } else if cfg!(karat_work_stack = "1k") {
+    1024
+  } else if cfg!(karat_work_stack = "2k") {
+    2048
+  } else if cfg!(karat_work_stack = "4k") {
+    4096
+  } else if cfg!(karat_work_stack = "8k") {
+    8192
+  } else if cfg!(karat_work_stack = "16k") {
+    16_384
+  } else if cfg!(karat_work_stack = "32k") {
+    32_768
+  } else if cfg!(karat_work_stack = "64k") {
+    usize::try_from(65_536u32).unwrap_or(usize::MAX)
+  } else if cfg!(karat_work_stack = "128k") {
+    usize::try_from(131_072u32).unwrap_or(usize::MAX)
+  } else if cfg!(karat_work_stack = "256k") {
+    usize::try_from(262_144u32).unwrap_or(usize::MAX)
+  } else if cfg!(karat_work_stack = "max") {
+    usize::MAX
+  } else {
+    default
+  };
+  assert_eq!(black_box(karat::WORK_STACK), expected);
+}
+
+/// Working-space allocation contract checks on `Box` storages (including storage-direct and
+/// cross-width calls) and inline twin comparisons under `small-stack`.
+#[cfg(any(feature = "std", feature = "alloc"))]
+mod working_space {
+  use karat::{
+    OverflowingOps, UnsignedMath,
+    typenum::{U2048, U4096, U8192, U16384},
+  };
+
+  use super::*;
+
+  type Boxed256 = Uint<U256, Box<[u64; 4]>>;
+  type Boxed4096 = Uint<U4096, Box<[u64; 64]>>;
+  type Boxed4096Int = Int<U4096, Box<[u64; 64]>>;
+  type Boxed4096NonZero = NonZeroUint<U4096, Box<[u64; 64]>>;
+  type Boxed16384 = Uint<U16384, Box<[u64; 256]>>;
+  type Inline2048 = Uint<U2048, [u64; 32]>;
+  type Inline4096 = Uint<U4096, [u64; 64]>;
+  type Inline8192 = Uint<U8192, [u64; 128]>;
+  type Inline8192Int = Int<U8192, [u64; 128]>;
+
+  const INLINE_WORK: usize = if cfg!(feature = "small-stack") {
+    WORK
+  } else {
+    0
+  };
+
+  /// Returns an observed 256-bit boxed integer from `limbs`.
+  fn boxed256(limbs: [u64; 4]) -> Boxed256 {
+    black_box(Boxed256::from_limbs(limbs))
+  }
+
+  /// Returns an observed 16384-bit boxed integer whose only nonzero limb is `value`, at `index`.
+  fn boxed16384(index: usize, value: u64) -> Boxed16384 {
+    let mut limbs = [0; 256];
+    limbs[index] = value;
+    black_box(Boxed16384::from_limbs(limbs))
+  }
+
+  /// Builds a 64-limb array whose significant length is `len` (`1 <= len <= 64`) with low limb
+  /// `low` and top limb `1`.
+  fn limbs_at(len: usize, low: u64) -> [u64; 64] {
+    let mut limbs = [0; 64];
+    limbs[0] = low;
+    limbs[len - 1] = 1;
+    limbs
+  }
+
+  /// Returns an observed 4096-bit boxed integer with `len` significant limbs.
+  fn boxed4096(len: usize, low: u64) -> Boxed4096 {
+    black_box(Boxed4096::from_limbs(limbs_at(len, low)))
+  }
+
+  /// Products and powers on `Box`: short operands, and a square that the result holds, allocate no
+  /// working space, while wide Karatsuba products, a power whose last product passes the storage,
+  /// `Product` folds, and storage-direct trait methods allocate one block under
+  /// `karat_work_stack = "0"`.
+  #[test]
+  fn boxed_multiplication_working_space() {
+    let (a256, b256) = (boxed256([1_000_000, 0, 0, 0]), boxed256([7, 0, 0, 0]));
+    allocates!(1, 0; &a256 * &b256);
+
+    let a32 = boxed4096(32, 3);
+    let b32 = boxed4096(32, 5);
+    allocates!(1 + WORK, WORK; &a32 * &b32);
+
+    let (owned_a, owned_b) = (black_box(a32.clone()), black_box(b32.clone()));
+    allocates!(WORK, 1 + WORK; owned_a * owned_b);
+    let owned_a = black_box(a32.clone());
+    allocates!(WORK, WORK; owned_a * &b32);
+    let mut mut_a = black_box(a32.clone());
+    allocates!(WORK, WORK; mut_a *= &b32);
+
+    let items = [black_box(a32.clone()), black_box(b32.clone())];
+    allocates!(1 + WORK, WORK; items.iter().product::<Boxed4096>());
+    allocates!(WORK, 1 + WORK; items.into_iter().product::<Boxed4096>());
+
+    allocates!(1 + WORK, WORK; OverflowingOps::overflowing_mul(&a32, &b32));
+    allocates!(1, 0; a32.pow(2));
+    allocates!(1 + WORK, WORK; OverflowingOps::overflowing_pow(&a32, 3));
+    let one4096 = black_box(Boxed4096::from(1u64));
+    allocates!(1, 0; one4096.pow(5));
+
+    let sa = black_box(-Boxed4096Int::from_limbs(limbs_at(32, 3)));
+    let sb = black_box(Boxed4096Int::from_limbs(limbs_at(32, 5)));
+    let szero = black_box(<Boxed4096Int as FixedInteger>::zero());
+    allocates!(2 + WORK, WORK; sa.carrying_mul(&sb, &szero));
+    allocates!(2 + WORK, WORK; sa.carrying_mul_add(&sb, &szero, &sb));
+  }
+
+  /// A `Product` of boxed values takes at most one block of working space for the whole fold,
+  /// under `karat_work_stack = "0"` at its first step that spills: of three values `2^5376`, of 85
+  /// limbs, whose products of 85 limbs by 85 and of 169 by 85 both spill; and of `3`, `2^5376`
+  /// and `2^5376`, whose product of one limb by 85 takes rows and whose product of 85 limbs by 85
+  /// spills. A product of short values takes none. Each of values and of references, against the
+  /// power of two or the multiple of one that the product is.
+  #[test]
+  fn product_folds_take_one_block() {
+    let powers = [boxed16384(84, 1), boxed16384(84, 1), boxed16384(84, 1)];
+    let power = boxed16384(252, 1);
+    assert_eq!(
+      allocates!(1 + WORK, WORK; powers.iter().product::<Boxed16384>()),
+      power
+    );
+    assert_eq!(
+      allocates!(WORK, 2 + WORK; powers.into_iter().product::<Boxed16384>()),
+      power
+    );
+
+    let late = [boxed16384(0, 3), boxed16384(84, 1), boxed16384(84, 1)];
+    let multiple = boxed16384(168, 3);
+    assert_eq!(
+      allocates!(1 + WORK, WORK; late.iter().product::<Boxed16384>()),
+      multiple
+    );
+    assert_eq!(
+      allocates!(WORK, 2 + WORK; late.into_iter().product::<Boxed16384>()),
+      multiple
+    );
+
+    let short = [boxed16384(0, 3), boxed16384(0, 5), boxed16384(0, 7)];
+    let small = boxed16384(0, 105);
+    assert_eq!(
+      allocates!(1, 0; short.iter().product::<Boxed16384>()),
+      small
+    );
+    assert_eq!(
+      allocates!(0, 2; short.into_iter().product::<Boxed16384>()),
+      small
+    );
+  }
+
+  /// Divisions, remainders, non-zero divisors, and `is_multiple_of` on `Box`: one-limb divisors,
+  /// shorter dividends, and zero divisors allocate no working space, while multi-limb divisors
+  /// allocate one block under `karat_work_stack = "0"`.
+  #[test]
+  fn boxed_division_working_space() {
+    let div_a = boxed256([5, 0, 0, 1]);
+    let div_b = boxed256([3, 1, 0, 0]);
+    let one_limb = boxed256([7, 0, 0, 0]);
+    let zero256 = black_box(<Boxed256 as FixedInteger>::zero());
+
+    allocates!(1 + WORK, WORK; &div_a / &div_b);
+    allocates!(1 + WORK, WORK; &div_a % &div_b);
+    allocates!(1, 0; &div_a / &one_limb);
+    allocates!(1, 0; &div_b / &div_a);
+
+    let (owned_a, owned_b) = (black_box(div_a.clone()), black_box(div_b.clone()));
+    allocates!(WORK, 1 + WORK; owned_a / owned_b);
+    let owned_a = black_box(div_a.clone());
+    allocates!(WORK, WORK; owned_a / &div_b);
+    let mut mut_a = black_box(div_a.clone());
+    allocates!(WORK, WORK; mut_a /= &div_b);
+    assert!(allocates!(0, 0; div_a.checked_div(&zero256)).is_none());
+
+    let div_a4096 = boxed4096(4, 5);
+    let div_b4096 = boxed4096(2, 3);
+    let nz4096 = black_box(Boxed4096NonZero::new(div_b4096.clone()).expect("not zero"));
+    allocates!(1 + WORK, WORK; &div_a4096 / &nz4096);
+    allocates!(1 + WORK, WORK; &div_a4096 % &nz4096);
+    allocates!(WORK, WORK; UnsignedMath::is_multiple_of(&div_a4096, &div_b4096));
+  }
+
+  /// Mixed-width and equal-width `widening_mul` on `Box` operands delegates working space to the
+  /// heap regardless of whether the boxed storage is the left or right operand, and whether it is
+  /// the wider or the narrower one, while returning an inline result. The boxed operands have 32
+  /// significant limbs, the Karatsuba threshold, so every product here needs scratch.
+  #[test]
+  fn mixed_width_widening_mul_working_space() {
+    let a4096 = boxed4096(32, 3);
+    let b4096 = boxed4096(32, 5);
+    allocates!(WORK, WORK; a4096.widening_mul(&b4096));
+
+    let inline2048 = black_box(Inline2048::from_limbs([3u64; 32]));
+    allocates!(WORK, WORK; a4096.widening_mul(&inline2048));
+    allocates!(WORK, WORK; inline2048.widening_mul(&a4096));
+
+    // The boxed operand is the narrower: the product is computed in the inline storage of 128
+    // limbs, and the box still places its working space on the heap.
+    let inline8192 = black_box(Inline8192::from_limbs([3u64; 128]));
+    allocates!(WORK, WORK; a4096.widening_mul(&inline8192));
+    allocates!(WORK, WORK; inline8192.widening_mul(&a4096));
+
+    let sa4096 = black_box(-Boxed4096Int::from_limbs(limbs_at(32, 3)));
+    let sb4096 = black_box(Boxed4096Int::from_limbs(limbs_at(32, 5)));
+    allocates!(WORK, WORK; sa4096.widening_mul(&sb4096));
+
+    let signed8192 = black_box(Inline8192Int::from_limbs([3u64; 128]));
+    allocates!(WORK, WORK; sa4096.widening_mul(&signed8192));
+    allocates!(WORK, WORK; signed8192.widening_mul(&sa4096));
+  }
+
+  /// Inline integers' operators, trait methods, and inherent non-`const` `widening_mul` use heap
+  /// working space under `small-stack`, while inherent `const fn` methods always keep working
+  /// space on the stack.
+  #[test]
+  fn inline_twin_working_space() {
+    let inline_a = black_box(Inline::from_limbs([5, 0, 0, 1]));
+    let inline_b = black_box(Inline::from_limbs([3, 1, 0, 0]));
+    allocates!(INLINE_WORK, INLINE_WORK; &inline_a / &inline_b);
+    allocates!(INLINE_WORK, INLINE_WORK; &inline_a % &inline_b);
+    let checked =
+      allocates!(INLINE_WORK, INLINE_WORK; CheckedOps::checked_div(&inline_a, &inline_b));
+    assert!(checked.is_some());
+    assert!(allocates!(0, 0; inline_a.checked_div(&inline_b)).is_some());
+
+    let inline32_a = black_box(Inline4096::from_limbs(limbs_at(32, 3)));
+    let inline32_b = black_box(Inline4096::from_limbs(limbs_at(32, 5)));
+    allocates!(INLINE_WORK, INLINE_WORK; &inline32_a * &inline32_b);
+    assert!(allocates!(0, 0; inline32_a.checked_mul(&inline32_b)).is_some());
+    allocates!(INLINE_WORK, INLINE_WORK; inline32_a.widening_mul(&inline32_b));
+  }
+}
