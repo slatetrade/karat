@@ -1,5 +1,11 @@
 <div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/slatetrade/karat/main/art/logo-white-ink.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/slatetrade/karat/main/art/logo-dark-ink.svg">
+  <img alt="Karat" src="https://raw.githubusercontent.com/slatetrade/karat/main/art/logo-slate.png" height="140">
+</picture>
+
 <h1>karat</h1>
 
 [![GitHub][github-badge]][github-url]
@@ -249,7 +255,7 @@ Non-zero counterparts backed by `core::num::NonZero<N>` for native storages (giv
 | `Rc<[L; N]>` / `Arc<[L; N]>` | No (trait layer) | Pointer-sized (`Arc` is `Send + Sync`) | Read-only (allocates result) | `std` or `alloc` |
 | `triomphe::Arc<[L; N]>` | No (trait layer) | Pointer-sized, no weak count (`Send + Sync`) | Read-only (allocates result) | `triomphe` (+ atomic ptrs) |
 
-Heap storages keep stored values off the stack while computing intermediates in stack arrays and allocating only on successful return (zero allocation on `None`/`Err`).
+Heap storages keep stored values off the stack while allocating only on successful return (zero allocation on `None`/`Err`). Results cross the stack by value, while multiplication, division, remainder, and exponentiation move working space larger than `WORK_STACK` (default `1024` bytes on `target_os = "none"` / `"espidf"`, `65_536` bytes elsewhere, overridable via `--cfg karat_work_stack="..."`) onto the heap when `std` or `alloc` is enabled; the `small-stack` feature extends the same limit to inline array integers' operators and trait methods.
 
 ---
 
@@ -281,13 +287,14 @@ The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, Decim
 |---|---|---|
 | `std` | Yes | Links `std`, enables `thiserror/default` and `triomphe?/std`, provides heap storages and `Vec`/`String` helpers |
 | `alloc` | No | Enables heap storages and `Vec`/`String` helpers in `no_std` builds via `alloc` |
+| `small-stack` | No | Moves working space above `WORK_STACK` for inline integers' operators and trait methods onto the heap when `std` or `alloc` is enabled |
 | `serde` | No | `Serialize` and `Deserialize` via `serde_core` plus `karat::serde` helpers; turns on no tier or dependency features |
 | `triomphe` | No | Enables `triomphe::Arc<[L; N]>` read-only heap storage on targets with atomic pointers (no-op elsewhere) |
 | `arbitrary` | No | `arbitrary::Arbitrary` for `Decimal` and `RoundingMode` (requires a `std` target) |
 | `proptest` | No | `proptest::arbitrary::Arbitrary` and `karat::proptest` strategies (uses `proptest/std`) |
 | `quickcheck` | No | `quickcheck::Arbitrary` for `Decimal` and `RoundingMode` |
 
-`std` and `alloc` are independent tiers — neither enables the other, and no optional dependency feature enables `std` or `alloc`.
+`std` and `alloc` are independent tiers — neither enables the other, `small-stack` changes nothing without `std` or `alloc`, and no optional dependency feature enables `std` or `alloc`.
 
 The stack that each operation takes at each width, measured on CI on bare-metal targets and
 x86-64, is in the [Stack](https://docs.rs/karat/latest/karat/#stack) section of the crate docs.
