@@ -292,6 +292,9 @@ jobs:
           - memory
           - thread
     runs-on: ubuntu-latest
+    # Nightly compilers after this one exhaust the runner's memory on these builds.
+    env:
+      nightly: nightly-2026-12-18
     steps:
       - uses: actions/checkout@v7
       - name: Cache cargo registry
