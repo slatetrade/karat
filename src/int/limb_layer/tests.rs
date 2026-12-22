@@ -5115,9 +5115,10 @@ macro_rules! limb_layer_tests {
     ///
     /// The cost is that of the model and not of the code, which is `const` and cannot count at run
     /// time: a change that makes the code run over more limbs leaves every count here as it is.
-    /// `the_cosequence_runs_over_the_limbs_of_its_magnitudes`, `the_steps_stop_at_their_floor` and
-    /// `the_reconstruction_runs_over_the_limbs_of_its_coefficient` watch the code itself, by what
-    /// it leaves in memory.
+    /// `the_cosequence_runs_over_the_limbs_of_its_magnitudes`, `the_steps_stop_at_their_floor`,
+    /// `the_reconstruction_runs_over_the_limbs_of_its_coefficient` and
+    /// `a_division_step_leaves_out_the_low_zero_limbs_of_its_divisor` watch the code itself, by
+    /// what it leaves in memory.
     fn steps_cost(
       lhs: &[Limb],
       rhs: &[Limb],
@@ -5406,6 +5407,37 @@ macro_rules! limb_layer_tests {
           written,
           if zero { 0 } else { k },
           "limbs written for operands of {on} and {dn} limbs"
+        );
+      }
+    }
+
+    /// `div_rem_step_into_qp` divides by the limbs of its divisor above the low zero ones, and by
+    /// no others. At `LOWERED_GCD`, a step of 12 limbs by 8 divides by halves and writes its
+    /// scratch; where the lowest six of the 8 are zero, the two above them divide by schoolbook,
+    /// and the scratch keeps its noise. This catches a division by all the limbs of the divisor,
+    /// which gives the same quotient and remainder.
+    #[test]
+    fn a_division_step_leaves_out_the_low_zero_limbs_of_its_divisor() {
+      const NOISE: Limb = Limb::MAX / 7;
+      let dividend = [Limb::MAX; 12];
+      for zeros in [0usize, 6] {
+        let mut divisor = [0; 12];
+        divisor[zeros..8].fill(Limb::MAX);
+        let (quotient, remainder) = div_rem(&dividend, &divisor);
+        let (mut a, mut b, mut qp) = (dividend, divisor, [0; 5]);
+        let mut scratch = vec![NOISE; divide_by_halves_need(12, 8, LOWERED_GCD)];
+        div_rem_step_into_qp(&mut qp, &mut a, 12, &mut b, 8, &mut scratch, LOWERED_GCD);
+        assert_eq!(
+          (&qp[..], b),
+          (&quotient[..5], remainder),
+          "{zeros} low zero limbs"
+        );
+        // The divisor without zero limbs shows that these lengths reach the scratch.
+        let untouched = scratch.iter().all(|&limb| limb == NOISE);
+        assert_eq!(
+          untouched,
+          zeros > 0,
+          "the scratch with {zeros} low zero limbs"
         );
       }
     }
