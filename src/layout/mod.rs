@@ -47,14 +47,22 @@ mod sealed {
   /// Carried inside [`Token`], through which [`UintCore`](crate::width::UintCore) and
   /// [`IntCore`](crate::width::IntCore) receive the placement of a call. A caller of their
   /// arithmetic makes it from their `HEAP` constants.
-  #[derive(Clone, Copy, PartialEq, Eq, Debug, derive_more::IsVariant)]
+  #[derive(Clone, Copy, PartialEq, Eq, Debug)]
   pub enum Work {
     /// Place working space on the stack only.
-    #[is_variant(ignore)]
     Stack,
     /// Move working space to the heap when it exceeds the crate's stack limit and an allocator is
     /// enabled.
     Heap,
+  }
+
+  impl Work {
+    /// Returns `true` if this value is of type `Heap`. Returns `false` otherwise
+    #[must_use]
+    #[inline]
+    pub const fn is_heap(&self) -> bool {
+      matches!(self, Self::Heap)
+    }
   }
 
   /// Taken by every method of [`StorageCore`], [`InlineCore`] and [`ConvertFrom`]. A bound

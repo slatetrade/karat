@@ -33,7 +33,7 @@ impl TryNewError {
 /// [`Uint`]: crate::Uint
 /// [`Int`]: crate::Int
 /// [`Decimal`]: crate::Decimal
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::IsVariant)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum FromFloatError {
   /// The float is NaN.
@@ -52,6 +52,43 @@ pub enum FromFloatError {
   /// The value is in the range of the target type and has a fraction, which only `exact_from_f64`
   /// reports.
   Inexact,
+}
+
+impl FromFloatError {
+  /// Returns `true` if this value is of type `Nan`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_nan(&self) -> bool {
+    matches!(self, Self::Nan)
+  }
+
+  /// Returns `true` if this value is of type `Infinite`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_infinite(&self) -> bool {
+    matches!(self, Self::Infinite)
+  }
+
+  /// Returns `true` if this value is of type `PosOverflow`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_pos_overflow(&self) -> bool {
+    matches!(self, Self::PosOverflow)
+  }
+
+  /// Returns `true` if this value is of type `NegOverflow`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_neg_overflow(&self) -> bool {
+    matches!(self, Self::NegOverflow)
+  }
+
+  /// Returns `true` if this value is of type `Inexact`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_inexact(&self) -> bool {
+    matches!(self, Self::Inexact)
+  }
 }
 
 impl fmt::Display for FromFloatError {

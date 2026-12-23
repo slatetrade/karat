@@ -697,3 +697,4 @@ FEATURES
 - The section "Stack" of the crate docs: the deepest stack that the main operations of the integers
   and the decimals take at each width, measured on CI on three bare-metal targets and on x86-64, as
   a reference for sizing a stack.
+- karat no longer depends on `derive_more`.
