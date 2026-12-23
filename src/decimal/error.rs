@@ -44,7 +44,7 @@ impl core::error::Error for ParseError {}
 /// [`ScaleTooLarge`](Self::ScaleTooLarge), and `Scaled`'s `parse` reports it only for a text that
 /// `Decimal::parse` accepts: the value is decided before the scale, so `1e-99999999999999999999`
 /// is inexact and `1e99999999999999999999` out of range for every type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::IsVariant)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ParseErrorKind {
   /// The input is empty.
@@ -72,18 +72,85 @@ pub enum ParseErrorKind {
   ScaleTooLarge,
 }
 
+impl ParseErrorKind {
+  /// Returns `true` if this value is of type `Empty`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_empty(&self) -> bool {
+    matches!(self, Self::Empty)
+  }
+
+  /// Returns `true` if this value is of type `InvalidSyntax`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_invalid_syntax(&self) -> bool {
+    matches!(self, Self::InvalidSyntax)
+  }
+
+  /// Returns `true` if this value is of type `NotFinite`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_not_finite(&self) -> bool {
+    matches!(self, Self::NotFinite)
+  }
+
+  /// Returns `true` if this value is of type `Negative`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_negative(&self) -> bool {
+    matches!(self, Self::Negative)
+  }
+
+  /// Returns `true` if this value is of type `OutOfRange`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_out_of_range(&self) -> bool {
+    matches!(self, Self::OutOfRange)
+  }
+
+  /// Returns `true` if this value is of type `Inexact`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_inexact(&self) -> bool {
+    matches!(self, Self::Inexact)
+  }
+
+  /// Returns `true` if this value is of type `ScaleTooLarge`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_scale_too_large(&self) -> bool {
+    matches!(self, Self::ScaleTooLarge)
+  }
+}
+
 /// The error returned by [`Decimal::try_convert`](crate::Decimal::try_convert), and by
 /// [`Decimal::round_to`](crate::Decimal::round_to), [`Decimal::floor`](crate::Decimal::floor),
 /// [`Decimal::ceil`](crate::Decimal::ceil) and
 /// [`Decimal::round_significant`](crate::Decimal::round_significant), which return only
 /// [`OutOfRange`](Self::OutOfRange).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::IsVariant)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ConvertError {
   /// The value is outside the range of the target type.
   OutOfRange,
   /// The target type has fewer fraction digits, and a dropped digit is not zero.
   Inexact,
+}
+
+impl ConvertError {
+  /// Returns `true` if this value is of type `OutOfRange`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_out_of_range(&self) -> bool {
+    matches!(self, Self::OutOfRange)
+  }
+
+  /// Returns `true` if this value is of type `Inexact`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_inexact(&self) -> bool {
+    matches!(self, Self::Inexact)
+  }
 }
 
 impl fmt::Display for ConvertError {
@@ -98,13 +165,29 @@ impl fmt::Display for ConvertError {
 impl core::error::Error for ConvertError {}
 
 /// The error returned by [`Decimal::quantize`](crate::Decimal::quantize).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::IsVariant)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum QuantizeError {
   /// The step is zero or negative.
   InvalidStep,
   /// The selected multiple of the step is outside the range of the type.
   OutOfRange,
+}
+
+impl QuantizeError {
+  /// Returns `true` if this value is of type `InvalidStep`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_invalid_step(&self) -> bool {
+    matches!(self, Self::InvalidStep)
+  }
+
+  /// Returns `true` if this value is of type `OutOfRange`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_out_of_range(&self) -> bool {
+    matches!(self, Self::OutOfRange)
+  }
 }
 
 impl fmt::Display for QuantizeError {
@@ -119,13 +202,29 @@ impl fmt::Display for QuantizeError {
 impl core::error::Error for QuantizeError {}
 
 /// The error returned by [`Decimal::div_round`](crate::Decimal::div_round).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::IsVariant)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum DivideError {
   /// The divisor is zero.
   DivisionByZero,
   /// The rounded quotient is outside the range of the target type.
   OutOfRange,
+}
+
+impl DivideError {
+  /// Returns `true` if this value is of type `DivisionByZero`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_division_by_zero(&self) -> bool {
+    matches!(self, Self::DivisionByZero)
+  }
+
+  /// Returns `true` if this value is of type `OutOfRange`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_out_of_range(&self) -> bool {
+    matches!(self, Self::OutOfRange)
+  }
 }
 
 impl fmt::Display for DivideError {

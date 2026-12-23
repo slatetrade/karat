@@ -81,7 +81,7 @@ limb!(u8, u16, u32, u64, u128);
 /// How thoroughly a sweep checks: every value, pair and pattern that is cheap enough in an
 /// optimized build, which runs them fast; fewer in an unoptimized build, which every feature
 /// combination and every sanitizer of the tests runs; and the fewest under Miri.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, derive_more::IsVariant)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tier {
   /// Under Miri.
   Miri,
@@ -89,6 +89,29 @@ pub(crate) enum Tier {
   Debug,
   /// In an optimized build.
   Full,
+}
+
+impl Tier {
+  /// Returns `true` if this value is of type `Miri`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_miri(&self) -> bool {
+    matches!(self, Self::Miri)
+  }
+
+  /// Returns `true` if this value is of type `Debug`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_debug(&self) -> bool {
+    matches!(self, Self::Debug)
+  }
+
+  /// Returns `true` if this value is of type `Full`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_full(&self) -> bool {
+    matches!(self, Self::Full)
+  }
 }
 
 /// The tier of this build. `--cfg all_tests` does not raise it: the sanitizers that set that flag
