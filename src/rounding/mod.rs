@@ -1,6 +1,6 @@
 //! Rounding modes and the rule that applies them.
 
-use core::cmp::Ordering;
+use core::{cmp::Ordering, fmt};
 
 /// How to round a value that lies between two representable results.
 ///
@@ -67,8 +67,7 @@ use core::cmp::Ordering;
 /// assert_eq!(once.to_string(), "2.4");
 /// # Ok::<(), Box<dyn core::error::Error>>(())
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::IsVariant, derive_more::Display)]
-#[display("{}", self.as_str())]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RoundingMode {
   /// Away from zero.
   Up,
@@ -100,11 +99,59 @@ pub enum RoundingMode {
   /// power of ten: `round_to`, `div_round`, `round_significant`, the two readings of a float, and
   /// `quantize` with a step `10^-k`. This makes it the mode for an intermediate result that a later
   /// step rounds again.
-  #[is_variant(ignore)]
   Up05,
 }
 
 impl RoundingMode {
+  /// Returns `true` if this value is of type `Up`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_up(&self) -> bool {
+    matches!(self, Self::Up)
+  }
+
+  /// Returns `true` if this value is of type `Down`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_down(&self) -> bool {
+    matches!(self, Self::Down)
+  }
+
+  /// Returns `true` if this value is of type `Ceiling`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_ceiling(&self) -> bool {
+    matches!(self, Self::Ceiling)
+  }
+
+  /// Returns `true` if this value is of type `Floor`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_floor(&self) -> bool {
+    matches!(self, Self::Floor)
+  }
+
+  /// Returns `true` if this value is of type `HalfUp`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_half_up(&self) -> bool {
+    matches!(self, Self::HalfUp)
+  }
+
+  /// Returns `true` if this value is of type `HalfDown`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_half_down(&self) -> bool {
+    matches!(self, Self::HalfDown)
+  }
+
+  /// Returns `true` if this value is of type `HalfEven`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_half_even(&self) -> bool {
+    matches!(self, Self::HalfEven)
+  }
+
   /// Returns the string representation of the rounding mode.
   #[inline(always)]
   pub const fn as_str(&self) -> &'static str {
@@ -125,6 +172,12 @@ impl RoundingMode {
   #[inline]
   pub const fn is_up05(&self) -> bool {
     matches!(self, Self::Up05)
+  }
+}
+
+impl fmt::Display for RoundingMode {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fmt::Display::fmt(self.as_str(), f)
   }
 }
 

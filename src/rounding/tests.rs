@@ -138,8 +138,8 @@ fn increments_per_mode() {
   }
 }
 
-/// The predicate of `Up05` is written by hand, named as `as_str` names the mode; the derived ones
-/// are false for it.
+/// The predicate of `Up05` is named as `as_str` names the mode, and the other predicates are false
+/// for it.
 #[test]
 fn up05_has_its_predicate_and_name() {
   const { assert!(RoundingMode::Up05.is_up05()) };
@@ -158,6 +158,37 @@ fn up05_has_its_predicate_and_name() {
   assert_eq!(mode.as_str(), "up05");
   assert_eq!(std::format!("{mode}"), "up05");
   assert_eq!(std::format!("{mode:?}"), "Up05");
+}
+
+#[test]
+fn each_mode_answers_its_own_predicate_alone() {
+  // In the order of `MODES`.
+  let predicates: [fn(&RoundingMode) -> bool; 8] = [
+    RoundingMode::is_up,
+    RoundingMode::is_down,
+    RoundingMode::is_ceiling,
+    RoundingMode::is_floor,
+    RoundingMode::is_half_up,
+    RoundingMode::is_half_down,
+    RoundingMode::is_half_even,
+    RoundingMode::is_up05,
+  ];
+  for (i, mode) in MODES.iter().enumerate() {
+    for (j, predicate) in predicates.iter().enumerate() {
+      assert_eq!(predicate(mode), i == j, "{mode:?}, predicate {j}");
+    }
+  }
+}
+
+/// `Display` pads the name that `as_str` returns as `str` does: to a width, with a fill, and cut to
+/// a precision.
+#[test]
+fn display_pads_and_cuts_the_name() {
+  assert_eq!(std::format!("{:8}|", RoundingMode::Up), "up      |");
+  assert_eq!(std::format!("{:>8}", RoundingMode::Down), "    down");
+  assert_eq!(std::format!("{:*^9}", RoundingMode::Floor), "**floor**");
+  assert_eq!(std::format!("{:.4}", RoundingMode::HalfEven), "half");
+  assert_eq!(std::format!("{:-<6.3}", RoundingMode::Ceiling), "cei---");
 }
 
 #[test]

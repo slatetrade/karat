@@ -46,7 +46,6 @@ quickcheck = ["dep:quickcheck"]
 triomphe = ["dep:triomphe"]
 
 [dependencies]
-derive_more = { version = "2", default-features = false, features = ["is_variant", "display"] }
 thiserror = { version = "2", default-features = false }
 typenum = { version = "1.20", features = ["const-generics"] }
 

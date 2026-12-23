@@ -13,10 +13,26 @@ use typenum::{
 };
 
 use crate::{
-  ArrayInteger, BitWidth, ConstFixedInteger, FixedInteger, Int, Limbs, TryNewError, Uint, bigint,
-  i7, i192, i256, i320, i384, i448, i512, i768, i1024, i2048, i4096, u7, u192, u256, u320, u384,
-  u448, u512, u768, u1024, u2048, u4096,
+  ArrayInteger, BitWidth, ConstFixedInteger, FixedInteger, FromFloatError, Int, Limbs, TryNewError,
+  Uint, bigint, i7, i192, i256, i320, i384, i448, i512, i768, i1024, i2048, i4096, u7, u192, u256,
+  u320, u384, u448, u512, u768, u1024, u2048, u4096,
 };
+
+#[test]
+fn each_from_float_error_answers_its_own_predicate_alone() {
+  let cases: [(FromFloatError, fn(&FromFloatError) -> bool); 5] = [
+    (FromFloatError::Nan, FromFloatError::is_nan),
+    (FromFloatError::Infinite, FromFloatError::is_infinite),
+    (FromFloatError::PosOverflow, FromFloatError::is_pos_overflow),
+    (FromFloatError::NegOverflow, FromFloatError::is_neg_overflow),
+    (FromFloatError::Inexact, FromFloatError::is_inexact),
+  ];
+  for (i, (value, _)) in cases.iter().enumerate() {
+    for (j, (_, predicate)) in cases.iter().enumerate() {
+      assert_eq!(predicate(value), i == j, "{value:?}, predicate {j}");
+    }
+  }
+}
 
 /// Records the calls that a `Hash` implementation makes.
 #[derive(Default)]
