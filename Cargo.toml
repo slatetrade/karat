@@ -16,6 +16,13 @@ path = "benches/foo.rs"
 name = "foo"
 harness = false
 
+# The compile-fail suite compares the compiler's messages, which a new Rust release changes, so
+# `cargo test` leaves it out. `cargo test --test ui` runs it, as the job `ui` of CI does: a target
+# chosen by its name ignores the flag.
+[[test]]
+name = "ui"
+test = false
+
 [features]
 default = ["std"]
 alloc = []
