@@ -27,6 +27,49 @@ use crate::{
   u512, u576, u640, u704, u768, u832, u896, u960, u1024,
 };
 
+/// Each value of `cases` answers `true` to the predicate beside it, and `false` to the others.
+fn assert_own_predicate_alone<T: Debug, const N: usize>(cases: [(T, fn(&T) -> bool); N]) {
+  for (i, (value, _)) in cases.iter().enumerate() {
+    for (j, (_, predicate)) in cases.iter().enumerate() {
+      assert_eq!(predicate(value), i == j, "{value:?}, predicate {j}");
+    }
+  }
+}
+
+#[test]
+fn each_error_variant_answers_its_own_predicate_alone() {
+  assert_own_predicate_alone::<ParseErrorKind, 7>([
+    (ParseErrorKind::Empty, ParseErrorKind::is_empty),
+    (
+      ParseErrorKind::InvalidSyntax,
+      ParseErrorKind::is_invalid_syntax,
+    ),
+    (ParseErrorKind::NotFinite, ParseErrorKind::is_not_finite),
+    (ParseErrorKind::Negative, ParseErrorKind::is_negative),
+    (ParseErrorKind::OutOfRange, ParseErrorKind::is_out_of_range),
+    (ParseErrorKind::Inexact, ParseErrorKind::is_inexact),
+    (
+      ParseErrorKind::ScaleTooLarge,
+      ParseErrorKind::is_scale_too_large,
+    ),
+  ]);
+  assert_own_predicate_alone::<ConvertError, 2>([
+    (ConvertError::OutOfRange, ConvertError::is_out_of_range),
+    (ConvertError::Inexact, ConvertError::is_inexact),
+  ]);
+  assert_own_predicate_alone::<QuantizeError, 2>([
+    (QuantizeError::InvalidStep, QuantizeError::is_invalid_step),
+    (QuantizeError::OutOfRange, QuantizeError::is_out_of_range),
+  ]);
+  assert_own_predicate_alone::<DivideError, 2>([
+    (
+      DivideError::DivisionByZero,
+      DivideError::is_division_by_zero,
+    ),
+    (DivideError::OutOfRange, DivideError::is_out_of_range),
+  ]);
+}
+
 /// `i8` at its 2-digit limit.
 type D1x1 = Decimal<U1, U1>;
 /// `i8` without integral digits.
