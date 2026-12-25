@@ -188,14 +188,18 @@ mod ordered;
 mod bytes;
 #[cfg(any(
   feature = "postgres-types",
+  feature = "sqlx-any",
+  feature = "sqlx-mysql",
   feature = "sqlx-postgres",
-  feature = "sqlx-mysql"
+  feature = "sqlx-sqlite"
 ))]
 mod number;
 #[cfg(any(
   feature = "postgres-types",
+  feature = "sqlx-any",
+  feature = "sqlx-mysql",
   feature = "sqlx-postgres",
-  feature = "sqlx-mysql"
+  feature = "sqlx-sqlite"
 ))]
 mod pg_numeric;
 #[cfg(any(feature = "postgres-types", feature = "sqlx-postgres"))]
@@ -298,4 +302,17 @@ mod sealed {
 
   #[cfg(feature = "sqlx-mysql")]
   impl FitsMysqlInteger for typenum::B1 {}
+
+  /// Implemented only for `B1`, the result of `Bits <= 63` for an unsigned integer and of
+  /// `Bits <= 64` for a signed one, whose values an `i64` holds.
+  #[cfg(any(feature = "sqlx-any", feature = "sqlx-sqlite"))]
+  #[diagnostic::on_unimplemented(
+    message = "SQLite's INTEGER holds an integer of at most 63 bits, or 64 with a sign",
+    label = "this integer has more bits",
+    note = "`OrderedBytes` and `CanonicalText` hold an integer of any width"
+  )]
+  pub trait FitsSqlInteger {}
+
+  #[cfg(any(feature = "sqlx-any", feature = "sqlx-sqlite"))]
+  impl FitsSqlInteger for typenum::B1 {}
 }

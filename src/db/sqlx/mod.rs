@@ -26,10 +26,16 @@ use crate::{
   Saturating, UintRepr, Wrapping,
 };
 
+#[cfg(feature = "sqlx-any")]
+mod any;
 #[cfg(feature = "sqlx-mysql")]
 mod mysql;
+#[cfg(any(feature = "sqlx-any", feature = "sqlx-sqlite"))]
+mod native;
 #[cfg(feature = "sqlx-postgres")]
 mod postgres;
+#[cfg(feature = "sqlx-sqlite")]
+mod sqlite;
 
 /// The driver's own error for a `NULL`, if `value` is one.
 fn refuse_null<'r, V: ValueRef<'r>>(value: &V) -> Result<(), BoxDynError> {

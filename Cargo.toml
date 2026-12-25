@@ -98,6 +98,11 @@ sqlx = ["dep:sqlx"]
 sqlx-postgres = ["sqlx", "sqlx/postgres"]
 # MySQL and MariaDB through `sqlx`: `DECIMAL`, and the integers by their width.
 sqlx-mysql = ["sqlx", "sqlx/mysql", "dep:sqlx-mysql"]
+# SQLite through `sqlx`, with the SQLite that `sqlx` brings along: integers of 64 bits, and no
+# decimal, since SQLite has none.
+sqlx-sqlite = ["sqlx", "sqlx/sqlite-bundled"]
+# The driver `Any` of `sqlx`, which is one of the others at run time: what all of them have.
+sqlx-any = ["sqlx", "sqlx/any"]
 # `zeroize` (`1`) without its default features: pure `no_std` zeroing of all mutable inline and
 # `Box` storages, and of each heap block that karat allocates for itself before it is freed.
 # `alloc` and `std` forward `zeroize?/alloc` and `zeroize?/std`.
