@@ -227,10 +227,14 @@ When `Repr` is omitted, `karat` selects the smallest signed storage that holds `
 - **Modular arithmetic (`const fn` on inline storages):** `ModularOps` for `Uint` and `Int` (`reduce_mod`, `add_mod`, `sub_mod`, `neg_mod`, `mul_mod`, `pow_mod`, `inv_mod`, each with a `checked_*` form) takes any modulus but zero, a negative one by its magnitude. Montgomery's product and square for `Uint` (`mul_redc`, `square_redc`) take the `inv` that `inv_ring` gives. The time of both depends on the values, so neither is for secrets.
 - **Full native integer parity (`const fn` on inline storages):**
   - **Arithmetic:** `checked_*`, `wrapping_*`, `overflowing_*`, `saturating_*`, `strict_*`, and `unsafe unchecked_*` forms for add, sub, mul, neg, div, rem, pow; `carrying_add`, `borrowing_sub`, `carrying_mul`, `carrying_mul_add`, `widening_mul` (up to 65536-bit product); Euclidean/floor/ceil/exact division (`div_euclid`, `rem_euclid`, `div_floor`, `div_ceil`, `div_exact`); `isqrt`, `nth_root`, `ilog`, `ilog2`, `ilog10`, `midpoint`, `abs_diff`, `next_multiple_of`, `next_power_of_two`. Limb division uses Möller–Granlund invariant reciprocals and Hensel exact division.
+  - **Mixed signs:** `*_add_signed`, `*_sub_signed` & `checked_signed_diff` on `Uint`, `*_add_unsigned` & `*_sub_unsigned` on `Int`.
   - **Bitwise & shifts:** `count_ones`, `count_zeros`, `leading_*`, `trailing_*`, `highest_one`, `lowest_one`, `isolate_*`, `reverse_bits`, `rotate_left`/`right`, `bit`, `set_bit`, `bit_width`, `is_power_of_two`, `cast_signed`/`cast_unsigned`, bounded/unbounded/exact shifts, `const fn` `bitand`/`bitor`/`bitxor`/`not`, and operators `!`, `&`, `|`, `^`, `<<`, `>>`.
+  - **Bit fields:** `extract_u8`–`extract_i128` into any width up to the source's, checked at compile time; `to_bits`, `from_bits` & `try_from_bits` on `Int` over native storages.
+  - **Literals:** `n!(0xff)` or `n!(5 as u256)`, checked against `Bits` at compile time.
   - **Text & formatting:** `const fn from_str_radix` (radixes 2–36) and `FromStr` returning `core::num::ParseIntError`; allocation-free `Display`, `Debug`, `{:b}`, `{:o}`, `{:x}`, `{:X}`, `{:e}`, `{:E}`; `to_str_radix` with `std`/`alloc`.
   - **Bytes & arbitrary-base digits:** `to_{le,be,ne}_bytes` / `checked_from_*_bytes` (typed arrays up to 8192 bits), `from_*_bytes` & `swap_bytes`/`to_be`/`to_le` for `WholeBytes`, slice conversions (`checked`/`wrapping`/`overflowing`/`saturating`/`strict_from_*_slice`), `copy_*_bytes_to`, `to_*_bytes[_trimmed]_vec` (`std`/`alloc`), and `UnsignedDigits` (`checked_from_radix_{be,le}`, `checked_from_base_{be,le}`, `to_base_le`, `to_radix_{be,le}`).
   - **Casts, native interop & floats:** `checked_cast`, `wrapping_cast`, `saturating_cast`, `strict_cast`, `unsafe unchecked_cast`, compile-time checked `widen` and `truncate`, `From`/`TryFrom` with native integers and `bool`, bidirectional cross-type `PartialEq`/`PartialOrd` with all 12 native integers, and `const fn` float conversions (`to_f64`/`f32`, `checked`/`saturating`/`strict`/`round`/`exact_from_f64`/`f32`, lossless `From` into `f64`/`f32`).
+- **Wrappers:** `Wrapping<T>` & `Saturating<T>` over these integers, and `FixedBits<Bits, Repr>`, a bit array without arithmetic, each with zero-copy views.
 
 > **Note on native integer comparisons:** Because `karat` implements `PartialEq` and `PartialOrd` between its integers and all native integer types, expressions whose type was previously inferred purely from a native integer comparison (e.g. `n == s.parse().unwrap()`) require an explicit type annotation (`n == s.parse::<u64>().unwrap()`).
 
@@ -244,6 +248,7 @@ Non-zero counterparts backed by `core::num::NonZero<N>` for native storages (giv
 - **Construction & limbs:** `NativeInteger`, `ArrayInteger`, `FromLimbs`, `ArraySize`, `LimbArray`, `Limbs`
 - **Operations:** `OverflowingOps`, `CheckedOps`, `WrappingOps`, `SaturatingOps`, `StrictOps`, `UncheckedOps`, `IntegerMath`, `UnsignedMath`, `SignedMath`, `ExtendedGcd`, `ModularOps`, `IntegerBits`, `UnsignedBits`, `SignedBits`, `IntegerBytes`, `ByteArray`, `FromByteArray`, `IntegerByteOrder`, `UnsignedDigits`
 - **Conversions & Non-Zero:** `CheckedCastFrom`, `BoundedCastFrom`, `WidenFrom`, `TruncateFrom`, `IntegerFloat`, `FixedNonZero`, `UnsignedNonZero`, `SignedNonZero`, `NonZeroLimits`, `ConstNonZeroLimits`, `IntegerNonZero`, `NonZeroOf`
+- **Native integers:** `u8`–`u128` & `i8`–`i128` implement these traits as the full-width `Uint` & `Int` do, and their `core::num::NonZero` the non-zero ones.
 
 ---
 
