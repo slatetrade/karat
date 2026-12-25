@@ -11,6 +11,8 @@ error[E0382]: use of moved value: `value`
 note: `karat::FixedDecimal::repr` takes ownership of the receiver `self`, which moves `value`
  --> src/decimal/traits/mod.rs
   |
+  | pub trait FixedDecimal:
+...
   |   fn repr(self) -> Self::Repr;
   |           ^^^^
 help: you can `clone` the value and consume it, but this might not be your desired behavior

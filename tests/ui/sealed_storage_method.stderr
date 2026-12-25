@@ -7,6 +7,8 @@ error[E0061]: this method takes 2 arguments but 1 argument was supplied
 note: method defined here
  --> src/layout/mod.rs
   |
+  |   pub trait InlineCore:
+...
   |     fn mul(&self, rhs: &Self, token: Token) -> Self;
   |        ^^^
 help: provide the argument
@@ -29,6 +31,8 @@ error[E0061]: this method takes 1 argument but 0 arguments were supplied
 note: method defined here
   --> src/layout/mod.rs
    |
+   |   pub trait StorageCore: Sized {
+...
    |     fn twin(&self, token: Token) -> Self::Twin;
    |        ^^^^
 help: provide the argument

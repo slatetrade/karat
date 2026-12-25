@@ -7,6 +7,8 @@ error[E0061]: this method takes 2 arguments but 1 argument was supplied
 note: method defined here
  --> src/width/mod.rs
   |
+  |   pub trait UintCore: Sized {
+...
   |     fn compare(&self, other: &Self, token: Token) -> Ordering;
   |        ^^^^^^^
 help: provide the argument
