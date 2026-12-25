@@ -728,7 +728,7 @@ macro_rules! limb_layer {
     }
 
     /// `acc = acc * m + c`; the carry limb.
-    #[cfg(any(test, feature = "postgres-types"))]
+    #[cfg(any(test, feature = "postgres-types", feature = "sqlx-postgres"))]
     pub(crate) const fn mul_limb_in_place(acc: &mut [Limb], m: Limb, c: Limb) -> Limb {
       let mut carry = c;
       let mut i = 0;

@@ -45,7 +45,12 @@ pub(crate) mod parse_errors;
 pub(crate) mod signed;
 pub(crate) mod slice;
 pub(crate) mod unsigned;
-#[cfg(any(feature = "std", feature = "alloc", feature = "postgres-types"))]
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  feature = "postgres-types",
+  feature = "sqlx-postgres"
+))]
 pub(crate) mod work;
 
 macro_rules! native {

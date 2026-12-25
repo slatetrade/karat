@@ -90,6 +90,12 @@ schemars = ["dep:schemars"]
 # `tokio-postgres` on hosted targets. A driver of a database: `ci/features.sh` lists them, and
 # `databases.yml` builds and tests them.
 postgres-types = ["dep:postgres-types"]
+# `sqlx` (`0.9`) without its default features, on hosted targets: the types whose column holds bytes
+# or a text, in every driver of `sqlx`. `std` forwards nothing, since `sqlx` has no such feature.
+# The features of one database each are drivers too.
+sqlx = ["dep:sqlx"]
+# PostgreSQL through `sqlx`: `NUMERIC`, `INT2`/`INT4`/`INT8`, and the arrays of every type.
+sqlx-postgres = ["sqlx", "sqlx/postgres"]
 # `zeroize` (`1`) without its default features: pure `no_std` zeroing of all mutable inline and
 # `Box` storages, and of each heap block that karat allocates for itself before it is freed.
 # `alloc` and `std` forward `zeroize?/alloc` and `zeroize?/std`.
@@ -127,6 +133,7 @@ quickcheck = { version = "1", default-features = false, optional = true }
 rand = { version = "0.10", default-features = false, optional = true }
 serde_core = { version = "1", default-features = false, optional = true }
 sha3 = { version = "0.10", default-features = false, optional = true }
+sqlx = { version = "0.9", default-features = false, optional = true }
 # `derive`, because `zerocopy` lets its traits be implemented by its derives alone.
 zerocopy = { version = "0.8", default-features = false, features = ["derive"], optional = true }
 zeroize = { version = "1", default-features = false, optional = true }

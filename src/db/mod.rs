@@ -105,15 +105,19 @@ macro_rules! held_types {
 mod coefficient;
 mod error;
 mod ordered;
-// What the drivers share, in a build that has one.
-#[cfg(feature = "postgres-types")]
+// What the drivers share, in a build that has one of those that need it.
+#[cfg(any(feature = "postgres-types", feature = "sqlx"))]
+mod bytes;
+#[cfg(any(feature = "postgres-types", feature = "sqlx-postgres"))]
 mod number;
-#[cfg(feature = "postgres-types")]
+#[cfg(any(feature = "postgres-types", feature = "sqlx-postgres"))]
 mod pg_numeric;
-#[cfg(feature = "postgres-types")]
+#[cfg(any(feature = "postgres-types", feature = "sqlx-postgres"))]
 mod pg_wire;
 #[cfg(feature = "postgres-types")]
 mod postgres_types;
+#[cfg(feature = "sqlx")]
+mod sqlx;
 mod text;
 
 #[cfg(test)]
