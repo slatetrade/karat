@@ -950,3 +950,725 @@ macro_rules! array_bytes_repr {
         }
       }
 
+      #[inline]
+      pub(in crate::bytes) const fn repeat_byte<const N: usize>(
+        byte: u8,
+        bytes: usize,
+      ) -> [$limb; N] {
+        let mut out = [0; N];
+        if bytes == 0 {
+          return out;
+        }
+        let skip = N * WORD_BYTES - bytes;
+        let (first_w, first_b) = word_and_byte(skip);
+        let mut first_buf = [0u8; WORD_BYTES];
+        let mut b = first_b;
+        while b < WORD_BYTES {
+          first_buf[b] = byte;
+          b += 1;
+        }
+        out[first_w] = <$limb>::from_be_bytes(first_buf);
+        let full = <$limb>::from_be_bytes([byte; WORD_BYTES]);
+        let mut w = first_w + 1;
+        while w < N {
+          out[w] = full;
+          w += 1;
+        }
+        out
+      }
+
+      #[inline]
+      pub(in crate::bytes) const fn to_be_bytes<const N: usize, const M: usize>(
+        words: &[$limb; N],
+      ) -> [u8; M] {
+        let mut out = [0u8; M];
+        write_be_bytes(words, &mut out);
+        out
+      }
+
+      #[inline]
+      pub(in crate::bytes) const fn checked_from_be_bytes<const N: usize, const M: usize>(
+        bytes: [u8; M],
+        bits: u32,
+      ) -> Option<[$limb; N]> {
+        if sets_unused_bits(&bytes, bits) {
+          return None;
+        }
+        Some(from_be_slice(&bytes, 0))
+      }
+
+      #[inline]
+      pub(in crate::bytes) const fn try_read_be_bytes<const N: usize>(
+        src: &[u8],
+        bits: u32,
+      ) -> Result<[$limb; N], TryFromSliceError> {
+        if src.len() != byte_count(bits) {
+          return Err(TryFromSliceError::Length);
+        }
+        if sets_unused_bits(src, bits) {
+          return Err(TryFromSliceError::Overflow);
+        }
+        Ok(from_be_slice(src, 0))
+      }
+
+      /// The index of the first word of a value of `bits` bits, and the number of the unused bits
+      /// of that word: `N` and zero for a value without bits.
+      #[inline(always)]
+      const fn top_word<const N: usize>(bits: u32) -> (usize, u32) {
+        let first = N - bits.div_ceil(WORD_BITS) as usize;
+        (first, bits.wrapping_neg() % WORD_BITS)
+      }
+
+      #[inline]
+      pub(in crate::bytes) const fn byte<const N: usize>(
+        words: &[$limb; N],
+        index: usize,
+        bits: u32,
+      ) -> u8 {
+        let (w, b) = word_and_byte(N * WORD_BYTES - byte_count(bits) + index);
+        words[w].to_be_bytes()[b]
+      }
+
+      #[inline]
+      pub(in crate::bytes) const fn bit<const N: usize>(
+        words: &[$limb; N],
+        index: u32,
+        bits: u32,
+      ) -> bool {
+        index < bits
+          && (words[N - 1 - (index / WORD_BITS) as usize] >> (index % WORD_BITS)) & 1 != 0
+      }
+
+      #[inline]
+      #[track_caller]
+      pub(in crate::bytes) const fn set_bit<const N: usize>(
+        words: &mut [$limb; N],
+        index: u32,
+        on: bool,
+        bits: u32,
+      ) {
+        if index >= bits {
+          bit_index_panic();
+        }
+        let mask = (1 as $limb) << (index % WORD_BITS);
+        let word = &mut words[N - 1 - (index / WORD_BITS) as usize];
+        if on {
+          *word |= mask;
+        } else {
+          *word &= !mask;
+        }
+      }
+
+      #[inline]
+      pub(in crate::bytes) const fn count_ones<const N: usize>(words: &[$limb; N]) -> u32 {
+        let mut count = 0;
+        let mut i = 0;
+        while i < N {
+          count += words[i].count_ones();
+          i += 1;
+        }
+        count
+      }
+
+      // Word `i` holds the bits of the value from `(N - 1 - i) * WORD_BITS` up. That index is below
+      // the width for every word that the width reaches, so the counts never leave a `u32`.
+
+      #[inline]
+      pub(in crate::bytes) const fn leading_zeros<const N: usize>(
+        words: &[$limb; N],
+        bits: u32,
+      ) -> u32 {
+        let (mut i, _) = top_word::<N>(bits);
+        while i < N {
+          if words[i] != 0 {
+            let low = (N - 1 - i) as u32 * WORD_BITS;
+            return bits - low - (WORD_BITS - words[i].leading_zeros());
+          }
+          i += 1;
+        }
+        bits
+      }
+
+      #[inline]
+      pub(in crate::bytes) const fn trailing_zeros<const N: usize>(
+        words: &[$limb; N],
+        bits: u32,
+      ) -> u32 {
+        let (first, _) = top_word::<N>(bits);
+        let mut i = N;
+        while i > first {
+          i -= 1;
+          if words[i] != 0 {
+            return (N - 1 - i) as u32 * WORD_BITS + words[i].trailing_zeros();
+          }
+        }
+        bits
+      }
+
+      #[inline]
+      pub(in crate::bytes) const fn leading_ones<const N: usize>(
+        words: &[$limb; N],
+        bits: u32,
+      ) -> u32 {
+        let (mut i, _) = top_word::<N>(bits);
+        // The bits of the value in the words from `i` on.
+        let mut left = bits;
+        while i < N {
+          let low = (N - 1 - i) as u32 * WORD_BITS;
+          let held = left - low;
+          let ones = (words[i] << (WORD_BITS - held)).leading_ones();
+          if ones < held {
+            return bits - left + ones;
+          }
+          left = low;
+          i += 1;
+        }
+        bits
+      }
+
+      #[inline]
+      pub(in crate::bytes) const fn trailing_ones<const N: usize>(
+        words: &[$limb; N],
+        bits: u32,
+      ) -> u32 {
+        let (first, _) = top_word::<N>(bits);
+        let mut i = N;
+        while i > first {
+          i -= 1;
+          let ones = words[i].trailing_ones();
+          // The unused bits of the first word are zeros, which end the ones.
+          if ones < WORD_BITS {
+            return (N - 1 - i) as u32 * WORD_BITS + ones;
+          }
+        }
+        bits
+      }
+
+      /// `words << rhs`, cut to `bits` bits.
+      #[inline]
+      const fn shl<const N: usize>(words: &[$limb; N], rhs: u32, bits: u32) -> [$limb; N] {
+        let mut out = [0; N];
+        if rhs >= bits {
+          return out;
+        }
+        let (skip, rhs) = ((rhs / WORD_BITS) as usize, rhs % WORD_BITS);
+        let mut i = 0;
+        while i + skip < N {
+          out[i] = words[i + skip] << rhs;
+          if i + skip + 1 < N {
+            // Two shifts, as in `shr_words`.
+            out[i] |= words[i + skip + 1] >> 1 >> (WORD_BITS - 1 - rhs);
+          }
+          i += 1;
+        }
+        mask_top(&mut out, bits);
+        out
+      }
+
+      #[inline]
+      const fn shr<const N: usize>(words: &[$limb; N], rhs: u32, bits: u32) -> [$limb; N] {
+        if rhs >= bits {
+          return [0; N];
+        }
+        shr_words(words, (rhs / WORD_BITS) as usize, rhs % WORD_BITS)
+      }
+
+      #[inline]
+      pub(in crate::bytes) const fn rotate_left<const N: usize>(
+        words: &[$limb; N],
+        n: u32,
+        bits: u32,
+      ) -> [$limb; N] {
+        if bits == 0 {
+          return [0; N];
+        }
+        let n = n % bits;
+        let mut out = shl(words, n, bits);
+        let low = shr(words, bits - n, bits);
+        let mut i = 0;
+        while i < N {
+          out[i] |= low[i];
+          i += 1;
+        }
+        out
+      }
+
+      #[inline]
+      pub(in crate::bytes) const fn rotate_right<const N: usize>(
+        words: &[$limb; N],
+        n: u32,
+        bits: u32,
+      ) -> [$limb; N] {
+        if bits == 0 {
+          return [0; N];
+        }
+        rotate_left(words, bits - n % bits, bits)
+      }
+
+      /// `words` shifted right by `skip` words and by `rhs` bits, fewer than a word has.
+      #[inline]
+      const fn shr_words<const N: usize>(
+        words: &[$limb; N],
+        skip: usize,
+        rhs: u32,
+      ) -> [$limb; N] {
+        let mut out = [0; N];
+        let mut i = skip;
+        while i < N {
+          out[i] = words[i - skip] >> rhs;
+          if i > skip {
+            // Two shifts, as one by all bits of a word, for `rhs` zero, overflows.
+            out[i] |= words[i - skip - 1] << 1 << (WORD_BITS - 1 - rhs);
+          }
+          i += 1;
+        }
+        out
+      }
+
+      /// The low `bits` bits of `words` in reverse order.
+      #[inline]
+      pub(in crate::bytes) const fn reverse_bits<const N: usize>(
+        words: &[$limb; N],
+        bits: u32,
+      ) -> [$limb; N] {
+        // The reversal of the whole storage has the bits at its top.
+        let mut out = [0; N];
+        let mut i = 0;
+        while i < N {
+          out[i] = words[N - 1 - i].reverse_bits();
+          i += 1;
+        }
+        let (skip, rhs) = top_word::<N>(bits);
+        shr_words(&out, skip, rhs)
+      }
+
+      /// The low `bits / 8` bytes of `words` in reverse order.
+      #[inline]
+      pub(in crate::bytes) const fn swap_bytes<const N: usize>(
+        words: &[$limb; N],
+        bits: u32,
+      ) -> [$limb; N] {
+        // As in `reverse_bits`.
+        let mut out = [0; N];
+        let mut i = 0;
+        while i < N {
+          out[i] = words[N - 1 - i].swap_bytes();
+          i += 1;
+        }
+        let (skip, rhs) = top_word::<N>(bits);
+        shr_words(&out, skip, rhs)
+      }
+
+      impl<const N: usize> BytesRepr for [$limb; N] {}
+      impl<const N: usize> BytesReprMut for [$limb; N] {}
+      impl<const N: usize> InlineBytesRepr for [$limb; N] {}
+
+      impl<const N: usize> InlineBytesConsts for [$limb; N] {
+        const ZERO: Self = [0; N];
+      }
+
+      impl<const N: usize> BytesCoreMut for [$limb; N] {
+        #[inline]
+        #[track_caller]
+        fn set_bit(&mut self, index: u32, value: bool, bits: u32, _: Token) {
+          set_bit(self, index, value, bits);
+        }
+      }
+
+      impl<const N: usize> BytesCore for [$limb; N] {
+        type Inline = Self;
+
+        #[inline(always)]
+        fn inline(&self, _: Token) -> &Self {
+          self
+        }
+
+        #[inline(always)]
+        fn from_inline(value: Self, _: Token) -> Self {
+          value
+        }
+
+        #[inline(always)]
+        fn set_inline(&mut self, value: Self, _: Token) {
+          *self = value;
+        }
+
+        #[inline]
+        fn zero(_: Token) -> Self {
+          [0; N]
+        }
+
+        #[inline]
+        fn is_zero(&self, _: Token) -> bool {
+          is_zero(self)
+        }
+
+        #[inline]
+        fn ct_eq(&self, other: &Self, _: Token) -> bool {
+          ct_eq(self, other)
+        }
+
+        #[inline]
+        fn compare(&self, other: &Self, _: Token) -> Ordering {
+          self.cmp(other)
+        }
+
+        array_bytes_repr!(@be_bytes $limb, $byte_kind);
+
+        #[inline]
+        fn repeat_byte(byte: u8, bits: u32, _: Token) -> Self {
+          repeat_byte(byte, byte_count(bits))
+        }
+
+        #[inline]
+        fn write_be_bytes(&self, out: &mut [u8], _: Token) {
+          write_be_bytes(self, out);
+        }
+
+        #[inline]
+        fn try_read_be_bytes(src: &[u8], bits: u32, _: Token) -> Result<Self, TryFromSliceError> {
+          try_read_be_bytes(src, bits)
+        }
+
+        #[inline]
+        fn from_be_slice(src: &[u8], zeros: usize, _: Token) -> Self {
+          from_be_slice(src, zeros)
+        }
+
+        #[inline]
+        fn try_from_hex_str(src: &str, bits: u32, _: Token) -> Result<Self, ParseBytesError> {
+          try_from_hex_str(src, bits)
+        }
+
+        #[inline]
+        fn be_byte_at(&self, index: usize, bits: u32, _: Token) -> u8 {
+          byte(self, index, bits)
+        }
+
+        array_bytes_repr!(@words $limb, $word_kind);
+
+        #[inline]
+        fn and(&self, rhs: &Self, _: Token) -> Self {
+          core::array::from_fn(|i| self[i] & rhs[i])
+        }
+
+        #[inline]
+        fn or(&self, rhs: &Self, _: Token) -> Self {
+          core::array::from_fn(|i| self[i] | rhs[i])
+        }
+
+        #[inline]
+        fn xor(&self, rhs: &Self, _: Token) -> Self {
+          core::array::from_fn(|i| self[i] ^ rhs[i])
+        }
+
+        #[inline]
+        fn not_bits(&self, bits: u32, _: Token) -> Self {
+          let mut out = core::array::from_fn(|i| !self[i]);
+          mask_top(&mut out, bits);
+          out
+        }
+
+        #[inline]
+        fn shl_bits(&self, rhs: u32, bits: u32, _: Token) -> Self {
+          shl(self, rhs, bits)
+        }
+
+        #[inline]
+        fn shr_bits(&self, rhs: u32, bits: u32, _: Token) -> Self {
+          shr(self, rhs, bits)
+        }
+
+        #[inline]
+        fn bit(&self, index: u32, bits: u32, _: Token) -> bool {
+          bit(self, index, bits)
+        }
+
+        #[inline]
+        fn count_ones(&self, _: Token) -> u32 {
+          count_ones(self)
+        }
+
+        #[inline]
+        fn leading_zeros_bits(&self, bits: u32, _: Token) -> u32 {
+          leading_zeros(self, bits)
+        }
+
+        #[inline]
+        fn trailing_zeros_bits(&self, bits: u32, _: Token) -> u32 {
+          trailing_zeros(self, bits)
+        }
+
+        #[inline]
+        fn leading_ones_bits(&self, bits: u32, _: Token) -> u32 {
+          leading_ones(self, bits)
+        }
+
+        #[inline]
+        fn trailing_ones_bits(&self, bits: u32, _: Token) -> u32 {
+          trailing_ones(self, bits)
+        }
+
+        #[inline]
+        fn reverse_bits_bits(&self, bits: u32, _: Token) -> Self {
+          reverse_bits(self, bits)
+        }
+
+        #[inline]
+        fn rotate_left_bits(&self, n: u32, bits: u32, _: Token) -> Self {
+          rotate_left(self, n, bits)
+        }
+
+        #[inline]
+        fn rotate_right_bits(&self, n: u32, bits: u32, _: Token) -> Self {
+          rotate_right(self, n, bits)
+        }
+
+        #[inline]
+        fn swap_bytes_bits(&self, bits: u32, _: Token) -> Self {
+          swap_bytes(self, bits)
+        }
+      }
+    }
+  )+};
+  (@byte_kernels $limb:ident, direct_u8) => {
+    #[inline(always)]
+    const fn word_and_byte(byte_pos: usize) -> (usize, usize) {
+      (byte_pos, 0)
+    }
+
+    /// Writes the last `out.len()` bytes of `bytes` to `out`.
+    #[inline]
+    pub(in crate::bytes) const fn write_be_bytes<const N: usize>(
+      bytes: &[$limb; N],
+      out: &mut [u8],
+    ) {
+      let (_, low) = bytes.split_at(N - out.len());
+      out.copy_from_slice(low);
+    }
+
+    /// The bytes `src` followed by `zeros` zero bytes, at the end of the array.
+    #[inline]
+    pub(in crate::bytes) const fn from_be_slice<const N: usize>(
+      src: &[u8],
+      zeros: usize,
+    ) -> [$limb; N] {
+      let mut out = [0; N];
+      let (_, tail) = out.split_at_mut(N - zeros - src.len());
+      let (target, _) = tail.split_at_mut(src.len());
+      target.copy_from_slice(src);
+      out
+    }
+  };
+  (@byte_kernels $limb:ident, word_be) => {
+    #[inline(always)]
+    const fn word_and_byte(byte_pos: usize) -> (usize, usize) {
+      (byte_pos / WORD_BYTES, byte_pos % WORD_BYTES)
+    }
+
+    /// Writes the low `out.len()` bytes of `words` to `out`, most significant first.
+    #[inline]
+    pub(in crate::bytes) const fn write_be_bytes<const N: usize>(
+      words: &[$limb; N],
+      out: &mut [u8],
+    ) {
+      let (mut w, mut skip) = word_and_byte(N * WORD_BYTES - out.len());
+      let mut pos = 0;
+      while w < N {
+        let raw = words[w].to_be_bytes();
+        let (_, low) = raw.split_at(skip);
+        let (_, tail) = out.split_at_mut(pos);
+        let (target, _) = tail.split_at_mut(low.len());
+        target.copy_from_slice(low);
+        pos += low.len();
+        skip = 0;
+        w += 1;
+      }
+    }
+
+    /// The words of the big-endian bytes `src` followed by `zeros` zero bytes.
+    #[inline]
+    pub(in crate::bytes) const fn from_be_slice<const N: usize>(
+      src: &[u8],
+      zeros: usize,
+    ) -> [$limb; N] {
+      let mut raw = [[0u8; WORD_BYTES]; N];
+      let start = N * WORD_BYTES - zeros - src.len();
+      let (_, tail) = raw.as_flattened_mut().split_at_mut(start);
+      let (target, _) = tail.split_at_mut(src.len());
+      target.copy_from_slice(src);
+      let mut out = [0; N];
+      let mut w = 0;
+      while w < N {
+        out[w] = <$limb>::from_be_bytes(raw[w]);
+        w += 1;
+      }
+      out
+    }
+  };
+  (@be_bytes $limb:ident, direct_u8) => {
+    #[inline]
+    fn with_be_bytes<T>(&self, bits: u32, read: impl FnOnce(&[u8]) -> T, _: Token) -> T {
+      read(&self[N - byte_count(bits)..])
+    }
+
+    #[inline]
+    fn try_from_be_bytes_with<E>(
+      bits: u32,
+      fill: impl FnOnce(&mut [u8]) -> Result<(), E>,
+      _: Token,
+    ) -> Result<Self, E> {
+      let mut out = [0; N];
+      fill(&mut out[N - byte_count(bits)..])?;
+      Ok(out)
+    }
+
+    #[inline]
+    fn with_text_buffer<T>(write: impl FnOnce(&mut [u8]) -> T, _: Token) -> T {
+      let mut text = [[0u8; 2]; N];
+      write(text.as_flattened_mut())
+    }
+  };
+  (@be_bytes $limb:ident, word_be) => {
+    #[inline]
+    fn with_be_bytes<T>(&self, bits: u32, read: impl FnOnce(&[u8]) -> T, _: Token) -> T {
+      let raw: [[u8; WORD_BYTES]; N] = core::array::from_fn(|i| self[i].to_be_bytes());
+      read(&raw.as_flattened()[N * WORD_BYTES - byte_count(bits)..])
+    }
+
+    #[inline]
+    fn try_from_be_bytes_with<E>(
+      bits: u32,
+      fill: impl FnOnce(&mut [u8]) -> Result<(), E>,
+      _: Token,
+    ) -> Result<Self, E> {
+      let mut raw = [[0u8; WORD_BYTES]; N];
+      fill(&mut raw.as_flattened_mut()[N * WORD_BYTES - byte_count(bits)..])?;
+      Ok(core::array::from_fn(|i| <$limb>::from_be_bytes(raw[i])))
+    }
+
+    #[inline]
+    fn with_text_buffer<T>(write: impl FnOnce(&mut [u8]) -> T, _: Token) -> T {
+      let mut text = [[[0u8; WORD_BYTES]; 2]; N];
+      write(text.as_flattened_mut().as_flattened_mut())
+    }
+  };
+  (@words $limb:ident, bytes) => {
+    #[inline]
+    fn le_word(&self, index: usize, _: u32, _: Token) -> u64 {
+      // The bytes of the words below `index` end the array.
+      let (head, _) = self.split_at(N.saturating_sub(index.saturating_mul(8)));
+      match head.last_chunk::<8>() {
+        Some(word) => u64::from_be_bytes(*word),
+        None => head
+          .iter()
+          .fold(0, |word, &byte| word << 8 | u64::from(byte)),
+      }
+    }
+
+    #[inline]
+    fn from_le_words(word: impl Fn(usize) -> u64, bits: u32, _: Token) -> Self {
+      let mut out = [0; N];
+      for (index, chunk) in out[N - byte_count(bits)..].rchunks_mut(8).enumerate() {
+        chunk.copy_from_slice(&word(index).to_be_bytes()[8 - chunk.len()..]);
+      }
+      mask_top(&mut out, bits);
+      out
+    }
+  };
+  (@words $limb:ident, sub64) => {
+    #[inline]
+    fn le_word(&self, index: usize, _: u32, _: Token) -> u64 {
+      match self.rchunks((64 / WORD_BITS) as usize).nth(index) {
+        Some(limbs) => limbs
+          .iter()
+          .fold(0, |word, &limb| word << WORD_BITS | u64::from(limb)),
+        None => 0,
+      }
+    }
+
+    #[inline]
+    fn from_le_words(word: impl Fn(usize) -> u64, bits: u32, _: Token) -> Self {
+      let (first, _) = top_word::<N>(bits);
+      let mut out = [0; N];
+      for (index, limbs) in out[first..]
+        .rchunks_mut((64 / WORD_BITS) as usize)
+        .enumerate()
+      {
+        let mut rest = word(index);
+        for limb in limbs.iter_mut().rev() {
+          *limb = rest as $limb;
+          rest >>= WORD_BITS;
+        }
+      }
+      mask_top(&mut out, bits);
+      out
+    }
+  };
+  (@words $limb:ident, u64) => {
+    #[inline]
+    fn le_word(&self, index: usize, _: u32, _: Token) -> u64 {
+      if index < N {
+        self[N - 1 - index]
+      } else {
+        0
+      }
+    }
+
+    #[inline]
+    fn from_le_words(word: impl Fn(usize) -> u64, bits: u32, _: Token) -> Self {
+      if bits == 0 {
+        return [0; N];
+      }
+      let active = bits.div_ceil(WORD_BITS) as usize;
+      let first = N - active;
+      let mut out = core::array::from_fn(|i| {
+        if i < first {
+          0
+        } else {
+          word(N - 1 - i)
+        }
+      });
+      mask_top(&mut out, bits);
+      out
+    }
+  };
+  (@words $limb:ident, u128) => {
+    #[inline]
+    fn le_word(&self, index: usize, _: u32, _: Token) -> u64 {
+      let from_lsb = index / 2;
+      if from_lsb < N {
+        (self[N - 1 - from_lsb] >> (64 * (index % 2))) as u64
+      } else {
+        0
+      }
+    }
+
+    #[inline]
+    fn from_le_words(word: impl Fn(usize) -> u64, bits: u32, _: Token) -> Self {
+      if bits == 0 {
+        return [0; N];
+      }
+      let active = bits.div_ceil(WORD_BITS) as usize;
+      let first = N - active;
+      let mut out = core::array::from_fn(|i| {
+        if i < first {
+          0
+        } else {
+          let from_lsb = N - 1 - i;
+          u128::from(word(2 * from_lsb)) | (u128::from(word(2 * from_lsb + 1)) << 64)
+        }
+      });
+      mask_top(&mut out, bits);
+      out
+    }
+  };
+}
+
+array_bytes_repr!(
+  u8 => array_u8, direct_u8, bytes;
+  u16 => array_u16, word_be, sub64;
+  u32 => array_u32, word_be, sub64;
+  u64 => array_u64, word_be, u64;
+  u128 => array_u128, word_be, u128;
+);
