@@ -44,9 +44,9 @@ mod sealed {
 
   /// Where a wide-integer operation places working space that exceeds the stack policy.
   ///
-  /// Carried inside [`Token`] so [`UintCore`](crate::width::UintCore) and
-  /// [`IntCore`](crate::width::IntCore) receive placement through the token without exposing any
-  /// placement constant or method on the sealed core traits.
+  /// Carried inside [`Token`], through which [`UintCore`](crate::width::UintCore) and
+  /// [`IntCore`](crate::width::IntCore) receive the placement of a call. A caller of their
+  /// arithmetic makes it from their `HEAP` constants.
   #[derive(Clone, Copy, PartialEq, Eq, Debug)]
   pub enum Work {
     /// Place working space on the stack only.
