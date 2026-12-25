@@ -82,6 +82,9 @@ jobs:
         cargo clippy --lib --test zeroize --features zeroize,triomphe
         cargo clippy --lib --test zeroize --no-default-features --features zeroize
         cargo clippy --lib --test zeroize --no-default-features --features alloc,zeroize
+        cargo clippy --lib --test bytemuck --features bytemuck,triomphe
+        cargo clippy --lib --test bytemuck --no-default-features --features bytemuck
+        cargo clippy --lib --test bytemuck --no-default-features --features alloc,bytemuck
         cargo clippy --lib --test allocations --features postgres-types,zeroize,small-stack,triomphe
         cargo clippy --lib --test alloy_primitives --features alloy-primitives,triomphe
         cargo clippy --lib --test alloy_primitives --no-default-features --features alloy-primitives
@@ -170,6 +173,8 @@ jobs:
               cargo build --target ${{ matrix.target }} --no-default-features --features zeroize
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,zeroize
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,small-stack,zeroize
+              cargo build --target ${{ matrix.target }} --no-default-features --features bytemuck
+              cargo build --target ${{ matrix.target }} --no-default-features --features alloc,bytemuck
               cargo build --target ${{ matrix.target }} --no-default-features --features alloy-primitives
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,alloy-primitives
               ;;
@@ -234,23 +239,23 @@ jobs:
             exit 1
           fi
         done
-        for feature in small-stack serde arbitrary proptest quickcheck triomphe eip55 bs58 maths num-traits rand borsh schemars postgres-types zeroize alloy-primitives async-graphql; do
+        for feature in small-stack serde arbitrary proptest quickcheck triomphe eip55 bs58 maths num-traits rand borsh schemars postgres-types zeroize bytemuck alloy-primitives async-graphql; do
           lines=$(packages "$feature")
           if listing 'std|alloc' <<<"${lines%%$'\n'*}"; then
             echo "::error::the feature $feature turns on a tier of this crate"
             exit 1
           fi
         done
-        for feature in eip55 bs58 maths num-traits rand borsh zeroize; do
+        for feature in eip55 bs58 maths num-traits rand borsh zeroize bytemuck; do
           lines=$(packages "$feature")
-          if listing 'std|alloc' <<<"$lines"; then
+          if listing 'std|alloc|extern_crate_std|extern_crate_alloc' <<<"$lines"; then
             echo "::error::the feature $feature turns on std or alloc in a dependency"
             exit 1
           fi
         done
-        for features in '' small-stack alloc alloc,small-stack serde alloc,serde triomphe alloc,serde,triomphe eip55 bs58 eip55,bs58 serde,eip55,bs58 alloc,eip55 alloc,bs58 alloc,serde,eip55,bs58 maths alloc,maths serde,maths alloc,serde,maths num-traits alloc,num-traits rand alloc,rand num-traits,rand alloc,num-traits,rand borsh alloc,borsh schemars alloc,schemars borsh,schemars alloc,borsh,schemars zeroize alloc,zeroize alloc,small-stack,zeroize alloy-primitives alloc,alloy-primitives; do
+        for features in '' small-stack alloc alloc,small-stack serde alloc,serde triomphe alloc,serde,triomphe eip55 bs58 eip55,bs58 serde,eip55,bs58 alloc,eip55 alloc,bs58 alloc,serde,eip55,bs58 maths alloc,maths serde,maths alloc,serde,maths num-traits alloc,num-traits rand alloc,rand num-traits,rand alloc,num-traits,rand borsh alloc,borsh schemars alloc,schemars borsh,schemars alloc,borsh,schemars zeroize alloc,zeroize alloc,small-stack,zeroize bytemuck alloc,bytemuck alloy-primitives alloc,alloy-primitives; do
           lines=$(packages "$features")
-          if listing std <<<"$lines"; then
+          if listing 'std|extern_crate_std' <<<"$lines"; then
             echo "::error::a build with the features '$features' has a std feature on"
             exit 1
           fi
@@ -310,63 +315,78 @@ jobs:
           echo "::error::--features alloc,zeroize does not turn on alloc of zeroize"
           exit 1
         fi
+        lines=$(packages std,bytemuck)
+        if ! grep -E '^bytemuck v' <<<"$lines" | listing extern_crate_std; then
+          echo "::error::--features std,bytemuck does not turn on extern_crate_std of bytemuck"
+          exit 1
+        fi
+        lines=$(packages alloc,bytemuck)
+        if ! grep -E '^bytemuck v' <<<"$lines" | listing extern_crate_alloc; then
+          echo "::error::--features alloc,bytemuck does not turn on extern_crate_alloc of bytemuck"
+          exit 1
+        fi
         lines=$(packages std,alloy-primitives)
         if ! grep -E '^alloy-primitives v' <<<"$lines" | listing std; then
           echo "::error::--features std,alloy-primitives does not turn on std of alloy-primitives"
           exit 1
         fi
         lines=$(packages std)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|zeroize|alloy-primitives|async-graphql) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|bytemuck|num-traits|rand|borsh|schemars|postgres-types|zeroize|alloy-primitives|async-graphql) v' <<<"$lines"; then
           echo "::error::--features std pulls an optional dependency"
           exit 1
         fi
         lines=$(packages alloc)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|zeroize|alloy-primitives|async-graphql) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|bytemuck|num-traits|rand|borsh|schemars|postgres-types|zeroize|alloy-primitives|async-graphql) v' <<<"$lines"; then
           echo "::error::--features alloc pulls an optional dependency"
           exit 1
         fi
         lines=$(packages maths)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|bytemuck|num-traits|rand|borsh|schemars|postgres-types|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features maths pulls an optional dependency"
           exit 1
         fi
         lines=$(packages num-traits)
-        if grep -E '^(triomphe|sha3|bs58|rand|borsh|schemars|postgres-types|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|bytemuck|rand|borsh|schemars|postgres-types|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features num-traits pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages rand)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|borsh|schemars|postgres-types|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|bytemuck|num-traits|borsh|schemars|postgres-types|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features rand pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages borsh)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|schemars|postgres-types|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|bytemuck|num-traits|rand|schemars|postgres-types|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features borsh pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages schemars)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|postgres-types|zeroize|alloy-primitives|async-graphql|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|bytemuck|num-traits|rand|borsh|postgres-types|zeroize|alloy-primitives|async-graphql|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features schemars pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages postgres-types)
-        if grep -E '^(triomphe|sha3|bs58|num-traits|borsh|schemars|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|bytemuck|num-traits|borsh|schemars|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features postgres-types pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages zeroize)
-        if grep -E '^(postgres-types|alloy-primitives|async-graphql|triomphe|sha3|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(postgres-types|alloy-primitives|async-graphql|triomphe|sha3|bs58|bytemuck|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features zeroize pulls an unrelated optional dependency"
           exit 1
         fi
+        lines=$(packages bytemuck)
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|borsh|schemars|postgres-types|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+          echo "::error::--features bytemuck pulls an unrelated optional dependency"
+          exit 1
+        fi
         lines=$(packages alloy-primitives)
-        if grep -E '^(async-graphql|postgres-types|zeroize|triomphe|bs58|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(async-graphql|postgres-types|zeroize|triomphe|bs58|bytemuck|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features alloy-primitives pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages async-graphql)
-        if grep -E '^(alloy-primitives|postgres-types|zeroize|triomphe|sha3|bs58|rand|borsh|schemars|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(alloy-primitives|postgres-types|zeroize|triomphe|sha3|bs58|bytemuck|rand|borsh|schemars|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features async-graphql pulls an unrelated optional dependency"
           exit 1
         fi
@@ -512,6 +532,12 @@ jobs:
         cargo test --lib --no-default-features --features alloc,zeroize int::work
         cargo test --test allocations --features postgres-types,zeroize,triomphe -- zeroize_allocations
         cargo test --doc --features zeroize
+    - name: Run bytemuck integration tests
+      if: matrix.part == 3
+      run: |
+        cargo test --test bytemuck --features bytemuck,triomphe
+        cargo test --test bytemuck --no-default-features --features bytemuck
+        cargo test --test bytemuck --no-default-features --features alloc,bytemuck
     - name: Run alloy-primitives and async-graphql integration tests
       if: matrix.part == 2
       run: |
@@ -698,6 +724,50 @@ jobs:
       - name: Miri (views)
         run: |
           bash ci/miri_views.sh ${{ matrix.target }} ${{ matrix.model }}
+
+  # Runs the tests that read and write values as raw bytes under Miri with Tree Borrows and Stacked
+  # Borrows, on 64-bit, 32-bit and big-endian Linux.
+  miri-bytes:
+    name: miri-bytes-${{ matrix.target }}-${{ matrix.model }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-unknown-linux-gnu
+          - i686-unknown-linux-gnu
+          - powerpc64-unknown-linux-gnu
+        model:
+          - tb
+          - sb
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache cargo build and registry
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-miri-bytes-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-miri-bytes-${{ matrix.target }}-
+      # The build script of `alloca`, a dependency of `criterion`, compiles C for the target, and
+      # `cargo miri test` builds the dev-dependencies.
+      - name: Install the 32-bit C headers
+        if: matrix.target == 'i686-unknown-linux-gnu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-multilib
+      - name: Install the powerpc64 C cross compiler and libc headers
+        if: matrix.target == 'powerpc64-unknown-linux-gnu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-powerpc64-linux-gnu libc6-dev-ppc64-cross
+          echo "CC_powerpc64_unknown_linux_gnu=powerpc64-linux-gnu-gcc" >> "$GITHUB_ENV"
+      - name: Miri (bytes)
+        run: |
+          bash ci/miri_bytes.sh ${{ matrix.target }} ${{ matrix.model }}
 
   coverage:
     name: coverage
