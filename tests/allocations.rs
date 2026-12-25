@@ -42,11 +42,12 @@ use std::{
 };
 
 use karat::{
-  ArrayInteger, CheckedCastFrom, CheckedOps, ExtendedGcd, FixedInteger, FixedNonZero, FromLimbs,
-  Int, IntegerBits, IntegerByteOrder, IntegerFloat, IntegerMath, IntegerOne, ModularOps,
-  NonZeroInt, NonZeroLimits, NonZeroUint, SaturatingOps, SignedBits, SignedFixedInteger,
-  SignedNonZero, Uint, UnsignedBits, UnsignedDigits, UnsignedFixedInteger, UnsignedMath,
-  UnsignedNonZero, WidenFrom, WrappingOps, typenum::U256,
+  ArrayInteger, CheckedCastFrom, CheckedOps, ExtendedGcd, FixedBits, FixedInteger, FixedNonZero,
+  FromLimbs, Int, IntegerBits, IntegerByteOrder, IntegerFloat, IntegerMath, IntegerOne, ModularOps,
+  NonZeroInt, NonZeroLimits, NonZeroUint, Saturating, SaturatingOps, SignedBits,
+  SignedFixedInteger, SignedNonZero, Uint, UnsignedBits, UnsignedDigits, UnsignedFixedInteger,
+  UnsignedMath, UnsignedNonZero, WidenFrom, Wrapping, WrappingOps,
+  typenum::{U0, U7, U12, U100, U128, U256},
 };
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
@@ -153,6 +154,197 @@ const WORK: usize =
 
 /// The inline twin of `Boxed` and of each `Shared`.
 type Inline = Uint<U256, [u64; 4]>;
+
+/// Asserts that `operation` panics without allocating or freeing any block before entering the
+/// panic machinery.
+fn assert_panics_without_allocating<T>(operation: impl FnOnce() -> T) {
+  static HOOK: std::sync::Once = std::sync::Once::new();
+  thread_local! {
+    static AT_PANIC: Cell<Option<[usize; 2]>> = const { Cell::new(None) };
+  }
+  HOOK.call_once(|| {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+      let silent = AT_PANIC.with(|slot| match slot.get() {
+        Some(_) => {
+          slot.set(Some([ALLOCATIONS.get(), FREES.get()]));
+          true
+        }
+        None => false,
+      });
+      if !silent {
+        previous(info);
+      }
+    }));
+  });
+  AT_PANIC.with(|slot| slot.set(Some([0, 0])));
+  let _ = std::panic::catch_unwind(|| black_box(Inline::MAX).strict_add(&black_box(Inline::ONE)));
+  AT_PANIC.with(|slot| slot.set(None));
+
+  AT_PANIC.with(|slot| slot.set(Some([0, 0])));
+  let before = [ALLOCATIONS.get(), FREES.get()];
+  let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation));
+  let at_panic = AT_PANIC
+    .with(|slot| slot.replace(None))
+    .expect("captured slot");
+  assert!(result.is_err(), "expected operation to panic");
+  let counts = [
+    at_panic[0].wrapping_sub(before[0]),
+    at_panic[1].wrapping_sub(before[1]),
+  ];
+  assert_eq!(counts, [0, 0], "allocated before panicking");
+}
+
+/// Asserts the allocation contract of the twenty-one mixed signed and unsigned arithmetic methods
+/// on `$uint` and `$int`: one allocation on `Some` and on the overflowing, wrapping, saturating and
+/// in-range strict forms, zero allocations on `None`, and zero allocations before a strict panic.
+macro_rules! mixed_arithmetic_allocations {
+  ($uint:ty, $int:ty, $pair:expr, $make_int:ident, $largest:expr, $smallest:expr) => {{
+    let (a, b) = $pair;
+    let most = $largest;
+    let zero = black_box(<$uint as FixedInteger>::zero());
+    let (sa, sb) = ($make_int(-1_000_000), $make_int(7));
+    let least = $smallest;
+    let greatest = black_box(<$int as FixedInteger>::max_value());
+
+    assert!(allocates!(1, 0; a.checked_add_signed(&sb)).is_some());
+    assert!(allocates!(1, 0; a.checked_add_signed(&sa)).is_some());
+    assert!(allocates!(1, 0; a.checked_sub_signed(&sb)).is_some());
+    assert!(allocates!(1, 0; a.checked_sub_signed(&sa)).is_some());
+    assert!(allocates!(1, 0; a.checked_signed_diff(&b)).is_some());
+    assert!(allocates!(1, 0; b.checked_signed_diff(&a)).is_some());
+    assert!(allocates!(1, 0; sa.checked_add_unsigned(&a)).is_some());
+    assert!(allocates!(1, 0; sb.checked_sub_unsigned(&a)).is_some());
+    assert!(allocates!(1, 0; least.checked_add_unsigned(&most)).is_some());
+    assert!(allocates!(1, 0; greatest.checked_sub_unsigned(&most)).is_some());
+
+    assert!(allocates!(0, 0; most.checked_add_signed(&sb)).is_none());
+    assert!(allocates!(0, 0; b.checked_add_signed(&sa)).is_none());
+    assert!(allocates!(0, 0; most.checked_sub_signed(&sa)).is_none());
+    assert!(allocates!(0, 0; zero.checked_sub_signed(&sb)).is_none());
+    assert!(allocates!(0, 0; most.checked_signed_diff(&zero)).is_none());
+    assert!(allocates!(0, 0; zero.checked_signed_diff(&most)).is_none());
+    assert!(allocates!(0, 0; greatest.checked_add_unsigned(&b)).is_none());
+    assert!(allocates!(0, 0; sa.checked_add_unsigned(&most)).is_none());
+    assert!(allocates!(0, 0; least.checked_sub_unsigned(&b)).is_none());
+    assert!(allocates!(0, 0; sb.checked_sub_unsigned(&most)).is_none());
+
+    let (_, flag) = allocates!(1, 0; a.overflowing_add_signed(&sb));
+    assert!(!flag);
+    let (_, flag) = allocates!(1, 0; most.overflowing_add_signed(&sb));
+    assert!(flag);
+    let (_, flag) = allocates!(1, 0; b.overflowing_add_signed(&sa));
+    assert!(flag);
+    let (_, flag) = allocates!(1, 0; a.overflowing_sub_signed(&sb));
+    assert!(!flag);
+    let (_, flag) = allocates!(1, 0; most.overflowing_sub_signed(&sa));
+    assert!(flag);
+    let (_, flag) = allocates!(1, 0; zero.overflowing_sub_signed(&sb));
+    assert!(flag);
+    let (_, flag) = allocates!(1, 0; sa.overflowing_add_unsigned(&b));
+    assert!(!flag);
+    let (_, flag) = allocates!(1, 0; greatest.overflowing_add_unsigned(&b));
+    assert!(flag);
+    let (_, flag) = allocates!(1, 0; sa.overflowing_sub_unsigned(&b));
+    assert!(!flag);
+    let (_, flag) = allocates!(1, 0; least.overflowing_sub_unsigned(&b));
+    assert!(flag);
+
+    allocates!(1, 0; a.wrapping_add_signed(&sb));
+    allocates!(1, 0; most.wrapping_add_signed(&sb));
+    allocates!(1, 0; a.wrapping_sub_signed(&sb));
+    allocates!(1, 0; zero.wrapping_sub_signed(&sb));
+    allocates!(1, 0; sa.wrapping_add_unsigned(&b));
+    allocates!(1, 0; greatest.wrapping_add_unsigned(&b));
+    allocates!(1, 0; sa.wrapping_sub_unsigned(&b));
+    allocates!(1, 0; least.wrapping_sub_unsigned(&b));
+
+    allocates!(1, 0; a.saturating_add_signed(&sb));
+    allocates!(1, 0; most.saturating_add_signed(&sb));
+    allocates!(1, 0; b.saturating_add_signed(&sa));
+    allocates!(1, 0; a.saturating_sub_signed(&sb));
+    allocates!(1, 0; most.saturating_sub_signed(&sa));
+    allocates!(1, 0; zero.saturating_sub_signed(&sb));
+    allocates!(1, 0; sa.saturating_add_unsigned(&b));
+    allocates!(1, 0; greatest.saturating_add_unsigned(&b));
+    allocates!(1, 0; sa.saturating_sub_unsigned(&b));
+    allocates!(1, 0; least.saturating_sub_unsigned(&b));
+
+    allocates!(1, 0; a.strict_add_signed(&sb));
+    allocates!(1, 0; a.strict_sub_signed(&sb));
+    allocates!(1, 0; sa.strict_add_unsigned(&b));
+    allocates!(1, 0; sa.strict_sub_unsigned(&b));
+
+    assert_panics_without_allocating(|| most.strict_add_signed(&sb));
+    assert_panics_without_allocating(|| b.strict_add_signed(&sa));
+    assert_panics_without_allocating(|| most.strict_sub_signed(&sa));
+    assert_panics_without_allocating(|| zero.strict_sub_signed(&sb));
+    assert_panics_without_allocating(|| greatest.strict_add_unsigned(&b));
+    assert_panics_without_allocating(|| least.strict_sub_unsigned(&b));
+  }};
+}
+
+/// Asserts the allocation contract of `extract_u8` through `extract_i128` on heap storages over
+/// `$pointer`: one allocation for the integer returned, and zero allocations before a panic when
+/// `start_bit + Bits` exceeds the bits of the source (including at `u32::MAX`).
+macro_rules! bit_field_allocations {
+  ($pointer:ident) => {{
+    type U0Heap = Uint<U0, $pointer<[u64; 1]>>;
+    type I0Heap = Int<U0, $pointer<[u64; 1]>>;
+    type U7Heap = Uint<U7, $pointer<[u64; 1]>>;
+    type I7Heap = Int<U7, $pointer<[u64; 1]>>;
+    type U100Heap = Uint<U100, $pointer<[u64; 2]>>;
+    type I100Heap = Int<U100, $pointer<[u64; 2]>>;
+    type U128Heap = Uint<U128, $pointer<[u64; 2]>>;
+    type I128Heap = Int<U128, $pointer<[u64; 4]>>;
+
+    allocates!(1, 0; U0Heap::extract_u8(black_box(0xff), black_box(8)));
+    allocates!(1, 0; I0Heap::extract_i128(black_box(-1), black_box(128)));
+
+    allocates!(1, 0; U7Heap::extract_u8(black_box(0xa5), black_box(1)));
+    allocates!(1, 0; U7Heap::extract_u16(black_box(0x1234), black_box(9)));
+    allocates!(1, 0; U7Heap::extract_u32(black_box(0xdead_beef), black_box(25)));
+    allocates!(1, 0; U7Heap::extract_u64(black_box(u64::MAX), black_box(57)));
+    allocates!(1, 0; U7Heap::extract_u128(black_box(u128::MAX), black_box(121)));
+    allocates!(1, 0; U7Heap::extract_i8(black_box(-5), black_box(1)));
+    allocates!(1, 0; U7Heap::extract_i16(black_box(-5), black_box(9)));
+    allocates!(1, 0; U7Heap::extract_i32(black_box(-5), black_box(25)));
+    allocates!(1, 0; U7Heap::extract_i64(black_box(-5), black_box(57)));
+    allocates!(1, 0; U7Heap::extract_i128(black_box(-5), black_box(121)));
+
+    allocates!(1, 0; I7Heap::extract_u8(black_box(0xff), black_box(1)));
+    allocates!(1, 0; I7Heap::extract_u16(black_box(0xffff), black_box(9)));
+    allocates!(1, 0; I7Heap::extract_u32(black_box(u32::MAX), black_box(25)));
+    allocates!(1, 0; I7Heap::extract_u64(black_box(u64::MAX), black_box(57)));
+    allocates!(1, 0; I7Heap::extract_u128(black_box(u128::MAX), black_box(121)));
+    allocates!(1, 0; I7Heap::extract_i8(black_box(-1), black_box(1)));
+    allocates!(1, 0; I7Heap::extract_i16(black_box(-1), black_box(9)));
+    allocates!(1, 0; I7Heap::extract_i32(black_box(-1), black_box(25)));
+    allocates!(1, 0; I7Heap::extract_i64(black_box(-1), black_box(57)));
+    allocates!(1, 0; I7Heap::extract_i128(black_box(-1), black_box(121)));
+
+    allocates!(1, 0; U100Heap::extract_u128(black_box(u128::MAX), black_box(28)));
+    allocates!(1, 0; I100Heap::extract_i128(black_box(-1), black_box(28)));
+    allocates!(1, 0; U128Heap::extract_u128(black_box(u128::MAX), black_box(0)));
+    allocates!(1, 0; I128Heap::extract_i128(black_box(i128::MIN), black_box(0)));
+
+    assert_panics_without_allocating(|| U0Heap::extract_u8(black_box(0), black_box(9)));
+    assert_panics_without_allocating(|| I0Heap::extract_i8(black_box(0), black_box(u32::MAX)));
+    assert_panics_without_allocating(|| U7Heap::extract_u8(black_box(0), black_box(2)));
+    assert_panics_without_allocating(|| I7Heap::extract_i8(black_box(-1), black_box(2)));
+    assert_panics_without_allocating(|| U7Heap::extract_u16(black_box(0), black_box(10)));
+    assert_panics_without_allocating(|| I7Heap::extract_i16(black_box(-1), black_box(10)));
+    assert_panics_without_allocating(|| U7Heap::extract_u32(black_box(0), black_box(26)));
+    assert_panics_without_allocating(|| I7Heap::extract_i32(black_box(-1), black_box(26)));
+    assert_panics_without_allocating(|| U7Heap::extract_u64(black_box(0), black_box(58)));
+    assert_panics_without_allocating(|| I7Heap::extract_i64(black_box(-1), black_box(58)));
+    assert_panics_without_allocating(|| U7Heap::extract_u128(black_box(0), black_box(122)));
+    assert_panics_without_allocating(|| I7Heap::extract_i128(black_box(-1), black_box(122)));
+    assert_panics_without_allocating(|| U7Heap::extract_u128(black_box(0), black_box(u32::MAX)));
+    assert_panics_without_allocating(|| U128Heap::extract_u128(black_box(0), black_box(1)));
+    assert_panics_without_allocating(|| I128Heap::extract_i128(black_box(0), black_box(u32::MAX)));
+  }};
+}
 
 /// The address of the limbs of `value`: that of its allocation.
 fn address<T: ArrayInteger>(value: &T) -> *const T::Array {
@@ -820,6 +1012,20 @@ mod boxed {
     allocates!(0, 0; signed_twin.widening_mul(&c));
   }
 
+  /// The mixed signed and unsigned arithmetic methods build the one integer that they return, none
+  /// for `None`, and none before a strict overflow panic.
+  #[test]
+  fn mixed_arithmetic_builds_only_what_it_returns() {
+    mixed_arithmetic_allocations!(Boxed, BoxedInt, pair(), boxed_int, largest(), smallest());
+  }
+
+  /// Bit-field extraction builds the one integer that it returns, and allocates nothing before an
+  /// out-of-range panic.
+  #[test]
+  fn bit_fields_build_only_what_they_return() {
+    bit_field_allocations!(Box);
+  }
+
   /// The exact division builds its quotient, and nothing for a division that leaves a remainder.
   #[test]
   fn exact_division_builds_only_a_quotient() {
@@ -931,6 +1137,566 @@ mod boxed {
   #[test]
   fn vectors_and_texts_are_allocated_once() {
     writes_vectors_and_text!(Boxed, BoxedInt, BoxedNonZero, BoxedNonZeroInt);
+  }
+
+  /// `Wrapping` and `Saturating` over `Box` obey the integer's allocation contract: an operator on
+  /// two references allocates once (also when saturating to a bound); an operator with an owned
+  /// operand stores its result in place in that operand (the left one when both are owned) and
+  /// frees any other owned operand; compound assignments with wrappers or bare integers store in
+  /// place without allocating; `Sum` and `Product` of values reuse the first item's allocation; and
+  /// zero-divisor `/` and `%` and `Saturating(MIN) % Saturating(-1)` allocate nothing before
+  /// panicking.
+  #[test]
+  fn wrappers_obey_the_box_allocation_contract() {
+    let (a, b) = pair();
+    let (wa, wb) = (Wrapping(a), Wrapping(b));
+    let (war, wbr) = (&wa, &wb);
+    let shift = 7u32;
+    let shift_r = &shift;
+    allocates!(1, 0; war + wbr);
+    allocates!(1, 0; war - wbr);
+    allocates!(1, 0; war * wbr);
+    allocates!(1, 0; war / wbr);
+    allocates!(1, 0; war % wbr);
+    allocates!(1, 0; war & wbr);
+    allocates!(1, 0; war | wbr);
+    allocates!(1, 0; war ^ wbr);
+    allocates!(1, 0; -war);
+    allocates!(1, 0; !war);
+    allocates!(1, 0; war << shift);
+    allocates!(1, 0; war >> shift_r);
+    allocates!(1 + WORK, WORK; wa.pow(3));
+    allocates!(1, 0; wa.rotate_left(7));
+    allocates!(1, 0; wa.reverse_bits());
+    allocates!(1, 0; wa.swap_bytes());
+    allocates!(2, 0; (wa.to_be(), wa.to_le()));
+    allocates!(1, 0; wa.next_power_of_two());
+    allocates!(0, 0; (wa.count_ones(), wa.leading_zeros(), wa.is_power_of_two()));
+
+    let (most, small) = (Wrapping(largest()), Wrapping(boxed(7)));
+    let (smost, ssmall) = (Saturating(largest()), Saturating(boxed(7)));
+    let (smostr, ssmallr) = (&smost, &ssmall);
+    allocates!(1, 0; smostr + ssmallr);
+    allocates!(1, 0; ssmallr - smostr);
+    allocates!(1, 0; smostr * ssmallr);
+    allocates!(1, 0; smostr / ssmallr);
+    allocates!(1, 0; smostr % ssmallr);
+    allocates!(1, 0; smostr & ssmallr);
+    allocates!(1, 0; smostr | ssmallr);
+    allocates!(1, 0; smostr ^ ssmallr);
+    allocates!(1, 0; !smostr);
+    allocates!(1 + WORK, WORK; smost.pow(3));
+
+    let least = smallest();
+    let m1 = boxed_int(-1);
+    let (wleast, wm1) = (Wrapping(least.clone()), Wrapping(m1.clone()));
+    let (sleast, sm1) = (Saturating(least), Saturating(m1));
+    allocates!(1, 0; &wleast / &wm1);
+    allocates!(1, 0; &wleast % &wm1);
+    allocates!(1, 0; -&wleast);
+    allocates!(1, 0; wleast.abs());
+    allocates!(1, 0; wleast.signum());
+    allocates!(1, 0; &sleast / &sm1);
+    allocates!(1, 0; -&sleast);
+    allocates!(1, 0; sleast.abs());
+    allocates!(0, 0; (sleast.is_negative(), sleast.is_positive()));
+
+    // Owned-operand reuse: `(W, W)` keeps left and frees right; `(W, &W)` keeps left; `(&W, W)`
+    // keeps right; unary and byte-order conversions by value reuse their operand.
+    let left_addr = address(&most.0);
+    let sum_owned = allocates!(0, 1; most + small);
+    assert_eq!(address(&sum_owned.0), left_addr);
+
+    let (wa, wb) = (Wrapping(boxed(1_000_000)), Wrapping(boxed(7)));
+    let left_addr = address(&wa.0);
+    let diff_lr = allocates!(0, 0; wa - &wb);
+    assert_eq!(address(&diff_lr.0), left_addr);
+
+    let right_addr = address(&wb.0);
+    let quot_rl = allocates!(0, 0; &diff_lr / wb);
+    assert_eq!(address(&quot_rl.0), right_addr);
+
+    let addr = address(&quot_rl.0);
+    let neg_owned = allocates!(0, 0; -quot_rl);
+    assert_eq!(address(&neg_owned.0), addr);
+    let sh_owned = allocates!(0, 0; neg_owned << 5u32);
+    assert_eq!(address(&sh_owned.0), addr);
+    let be_owned = allocates!(0, 0; Wrapping::from_be(sh_owned));
+    assert_eq!(address(&be_owned.0), addr);
+    let raw_back = allocates!(0, 0; Boxed::from(be_owned));
+    assert_eq!(address(&raw_back), addr);
+    let wrap_again = allocates!(0, 0; Wrapping::from(raw_back));
+    assert_eq!(address(&wrap_again.0), addr);
+
+    // Saturating owned-operand reuse, including when clamping to `MAX` or `MIN`.
+    let s_addr = address(&smost.0);
+    let clamped = allocates!(0, 1; smost + ssmall);
+    assert_eq!(address(&clamped.0), s_addr);
+    let s3 = Saturating(boxed(3));
+    let s3_addr = address(&s3.0);
+    let sub_zero = allocates!(0, 0; s3 - &clamped);
+    assert_eq!(address(&sub_zero.0), s3_addr);
+    assert_eq!(sub_zero.0, <Boxed as FixedInteger>::zero());
+    let s2 = Saturating(boxed(2));
+    let right_s_addr = address(&clamped.0);
+    let mul_clamp = allocates!(0, 0; &s2 * clamped);
+    assert_eq!(address(&mul_clamp.0), right_s_addr);
+
+    let sl_addr = address(&sleast.0);
+    let neg_clamp = allocates!(0, 0; -sleast);
+    assert_eq!(address(&neg_clamp.0), sl_addr);
+
+    // Compound assignments (`W`, `&W`, `T`, `&T`) write in place without allocating.
+    let mut target = Wrapping(boxed(1_000_000));
+    let target_addr = address(&target.0);
+    let other_raw = boxed(7);
+    let other_wrap = Wrapping(boxed(11));
+    allocates!(0, 0; target += &other_wrap);
+    allocates!(0, 0; target += &other_raw);
+    allocates!(0, 0; target -= &other_raw);
+    allocates!(0, 0; target *= &other_raw);
+    allocates!(0, 0; target /= &other_raw);
+    allocates!(0, 0; target %= &other_raw);
+    allocates!(0, 0; target &= &other_raw);
+    allocates!(0, 0; target |= &other_raw);
+    allocates!(0, 0; target ^= &other_raw);
+    allocates!(0, 0; target <<= 9u32);
+    allocates!(0, 0; target >>= shift_r);
+    allocates!(0, 1; target += other_wrap);
+    let other13 = boxed(13);
+    allocates!(0, 1; target += other13);
+    assert_eq!(address(&target.0), target_addr);
+
+    let mut starget = Saturating(largest());
+    let starget_addr = address(&starget.0);
+    allocates!(0, 0; starget += &other_raw);
+    allocates!(0, 0; starget %= &other_raw);
+    let s5 = Saturating(boxed(5));
+    allocates!(0, 1; starget += s5);
+    let raw3 = boxed(3);
+    allocates!(0, 1; starget /= raw3);
+    assert_eq!(address(&starget.0), starget_addr);
+
+    // `Sum` and `Product` reuse the first item's allocation on owned items, and allocate once on
+    // borrowed or empty iterators.
+    let w_items = [Wrapping(boxed(3)), Wrapping(boxed(5)), Wrapping(boxed(7))];
+    allocates!(1, 0; w_items.iter().sum::<Wrapping<Boxed>>());
+    allocates!(1, 0; w_items.iter().product::<Wrapping<Boxed>>());
+    let first_w = address(&w_items[0].0);
+    let w_sum = allocates!(0, 2; w_items.into_iter().sum::<Wrapping<Boxed>>());
+    assert_eq!(address(&w_sum.0), first_w);
+
+    let s_items = [
+      Saturating(largest()),
+      Saturating(boxed(5)),
+      Saturating(boxed(7)),
+    ];
+    allocates!(1, 0; s_items.iter().sum::<Saturating<Boxed>>());
+    allocates!(1, 0; s_items.iter().product::<Saturating<Boxed>>());
+    let first_s = address(&s_items[0].0);
+    let s_prod = allocates!(0, 2; s_items.into_iter().product::<Saturating<Boxed>>());
+    assert_eq!(address(&s_prod.0), first_s);
+
+    allocates!(1, 0; std::iter::empty::<Wrapping<Boxed>>().sum::<Wrapping<Boxed>>());
+    allocates!(1, 0; std::iter::empty::<Wrapping<Boxed>>().product::<Wrapping<Boxed>>());
+    allocates!(1, 0; std::iter::empty::<&Saturating<Boxed>>().sum::<Saturating<Boxed>>());
+    allocates!(1, 0; std::iter::empty::<&Saturating<Boxed>>().product::<Saturating<Boxed>>());
+
+    // Zero allocations before panicking on zero divisor or `Saturating(MIN) % Saturating(-1)`.
+    let wz = Wrapping(boxed(0));
+    let sz = Saturating(boxed(0));
+    let raw_z = boxed(0);
+    assert_panics_without_allocating(|| &wrap_again / &wz);
+    assert_panics_without_allocating(|| &wrap_again % &wz);
+    assert_panics_without_allocating(|| &mul_clamp / &sz);
+    assert_panics_without_allocating(|| &mul_clamp % &sz);
+    let mut tw = Wrapping(boxed(9));
+    assert_panics_without_allocating(|| tw /= &raw_z);
+    let mut ts = Saturating(boxed(9));
+    assert_panics_without_allocating(|| ts %= &raw_z);
+    let sleast2 = Saturating(smallest());
+    assert_panics_without_allocating(|| &sleast2 % &sm1);
+    let mut ts_min = Saturating(smallest());
+    assert_panics_without_allocating(|| ts_min %= &sm1);
+  }
+
+  /// `FixedBits` over `Box` matches `Uint`'s allocation counts: bridge conversions move the box
+  /// without allocating; reference operators and value-returning methods allocate once; owned
+  /// bitwise and shift operators (including shifts `>= Bits`) reuse the owned operand's allocation
+  /// in place (the left one when both are owned) and free any other owned operand; compound
+  /// assignments, `set_bit` and `clone_from` store in place without allocating; reads and
+  /// formatting into a sink allocate nothing; `to_be_bytes_vec` and `to_le_bytes_vec` allocate
+  /// their vector once (and nothing at zero bits); and failed parses/slice checks and out-of-range
+  /// panics allocate nothing.
+  #[test]
+  fn fixed_bits_obeys_the_box_allocation_contract() {
+    use std::{
+      fmt::{self, Write as _},
+      hash::{DefaultHasher, Hash, Hasher},
+    };
+
+    type BoxBits = FixedBits<U256, Box<[u64; 4]>>;
+    type PartialBoxBits = FixedBits<U12, Box<[u64; 1]>>;
+    type ZeroBoxBits = FixedBits<U0, Box<[u64; 0]>>;
+
+    struct Sink;
+    impl fmt::Write for Sink {
+      fn write_str(&mut self, _: &str) -> fmt::Result {
+        Ok(())
+      }
+    }
+
+    let (raw_a, raw_b) = pair();
+    let addr_a = address(&raw_a);
+    let fb_a = allocates!(0, 0; BoxBits::from_uint(raw_a));
+    assert_eq!(address(fb_a.as_uint()), addr_a);
+    let raw_a = allocates!(0, 0; fb_a.into_uint());
+    assert_eq!(address(&raw_a), addr_a);
+    let fb_a = allocates!(0, 0; BoxBits::from(raw_a));
+    assert_eq!(address(fb_a.as_uint()), addr_a);
+    let fb_b = allocates!(0, 0; BoxBits::from_uint(raw_b));
+
+    // Construction and checked / parsed failures.
+    allocates!(1, 0; BoxBits::default());
+    let hex_ok = "0x00000000000000000000000000000000000000000000000000000000deadbeef";
+    assert!(allocates!(1, 0; hex_ok.parse::<BoxBits>()).is_ok());
+    assert!(allocates!(0, 0; "deadbeef".parse::<BoxBits>()).is_err());
+    assert!(allocates!(0, 0; "0xdead".parse::<BoxBits>()).is_err());
+    assert!(allocates!(0, 0; "0x1000".parse::<PartialBoxBits>()).is_err());
+    assert!(allocates!(0, 0; "0x00gg".parse::<PartialBoxBits>()).is_err());
+    assert!(allocates!(1, 0; "0x0fff".parse::<PartialBoxBits>()).is_ok());
+    allocates!(1, 0; BoxBits::from_be_bytes([0xa5; 32]));
+    allocates!(1, 0; BoxBits::from_le_bytes([0x5a; 32]));
+    assert!(allocates!(1, 0; PartialBoxBits::checked_from_be_bytes([0x0f, 0xff])).is_some());
+    assert!(allocates!(0, 0; PartialBoxBits::checked_from_be_bytes([0x1f, 0xff])).is_none());
+    assert!(allocates!(1, 0; PartialBoxBits::checked_from_le_bytes([0xff, 0x0f])).is_some());
+    assert!(allocates!(0, 0; PartialBoxBits::checked_from_le_bytes([0xff, 0x1f])).is_none());
+    assert!(allocates!(1, 0; PartialBoxBits::checked_from_be_slice(&[0x0f, 0xff])).is_some());
+    assert!(allocates!(0, 0; PartialBoxBits::checked_from_be_slice(&[0x10, 0x00])).is_none());
+    assert!(allocates!(1, 0; PartialBoxBits::checked_from_le_slice(&[0xff, 0x0f])).is_some());
+    assert!(allocates!(0, 0; PartialBoxBits::checked_from_le_slice(&[0x00, 0x10])).is_none());
+
+    // Reads and streaming formatting allocate nothing.
+    let mut buf = [0u8; 32];
+    let mut hasher = DefaultHasher::new();
+    allocates!(0, 0; {
+      let _ = (
+        fb_a == fb_b,
+        fb_a.cmp(&fb_b),
+        fb_a.bit(4),
+        fb_a.count_ones(),
+        fb_a.count_zeros(),
+        fb_a.leading_zeros(),
+        fb_a.trailing_zeros(),
+        fb_a.leading_ones(),
+        fb_a.trailing_ones(),
+        fb_a.highest_one(),
+        fb_a.lowest_one(),
+        fb_a.byte(0),
+        fb_a.to_be_bytes(),
+        fb_a.to_le_bytes(),
+        fb_a.copy_be_bytes_to(&mut buf),
+        fb_a.copy_le_bytes_to(&mut buf),
+      );
+      fb_a.hash(&mut hasher);
+      let _ = hasher.finish();
+      write!(Sink, "{fb_a} {fb_a:?} {fb_a:#68x} {fb_a:_<68X}").expect("sink");
+    });
+
+    // Reference operators and value-returning methods allocate once.
+    let (ar, br) = (&fb_a, &fb_b);
+    let shift = 7u32;
+    let shift_r = &shift;
+    let over = 300u32;
+    let over_r = &over;
+    allocates!(1, 0; ar & br);
+    allocates!(1, 0; ar | br);
+    allocates!(1, 0; ar ^ br);
+    allocates!(1, 0; !ar);
+    allocates!(1, 0; ar << shift);
+    allocates!(1, 0; ar >> shift_r);
+    allocates!(1, 0; ar << over_r);
+    allocates!(1, 0; ar >> over);
+    allocates!(1, 0; fb_a.reverse_bits());
+    allocates!(1, 0; fb_a.rotate_left(13));
+    allocates!(1, 0; fb_a.rotate_right(13));
+    allocates!(1, 0; fb_a.swap_bytes());
+    allocates!(1, 0; fb_a.clone());
+
+    // Vec byte forms allocate once at non-zero widths, and nothing at zero bits.
+    allocates!(1, 0; fb_a.to_be_bytes_vec());
+    allocates!(1, 0; fb_a.to_le_bytes_vec());
+    let zero_bits = ZeroBoxBits::default();
+    allocates!(0, 0; zero_bits.to_be_bytes_vec());
+    allocates!(0, 0; zero_bits.to_le_bytes_vec());
+
+    // Owned-operand reuse on bitwise and shift operators (including `shift >= Bits`).
+    let left_addr = address(fb_a.as_uint());
+    let and_owned = allocates!(0, 1; fb_a & fb_b);
+    assert_eq!(address(and_owned.as_uint()), left_addr);
+
+    let other = BoxBits::from_uint(boxed(0xff));
+    let or_lr = allocates!(0, 0; and_owned | &other);
+    assert_eq!(address(or_lr.as_uint()), left_addr);
+
+    let right_addr = address(other.as_uint());
+    let xor_rl = allocates!(0, 0; &or_lr ^ other);
+    assert_eq!(address(xor_rl.as_uint()), right_addr);
+
+    let not_owned = allocates!(0, 0; !xor_rl);
+    assert_eq!(address(not_owned.as_uint()), right_addr);
+    let shl_owned = allocates!(0, 0; not_owned << 9u32);
+    assert_eq!(address(shl_owned.as_uint()), right_addr);
+    let shr_owned = allocates!(0, 0; shl_owned >> shift_r);
+    assert_eq!(address(shr_owned.as_uint()), right_addr);
+    let shl_over = allocates!(0, 0; shr_owned << 300u32);
+    assert_eq!(address(shl_over.as_uint()), right_addr);
+    assert_eq!(shl_over, BoxBits::default());
+    let shr_over = allocates!(0, 0; (!shl_over) >> over_r);
+    assert_eq!(address(shr_over.as_uint()), right_addr);
+
+    // Compound assignments, `set_bit` and `clone_from` store in place without allocating.
+    let mut target = BoxBits::from_uint(boxed(0x1234));
+    let target_addr = address(target.as_uint());
+    let rhs_ref = BoxBits::from_uint(boxed(0x00ff));
+    allocates!(0, 0; target &= &rhs_ref);
+    allocates!(0, 0; target |= &rhs_ref);
+    allocates!(0, 0; target ^= &rhs_ref);
+    allocates!(0, 0; target <<= 5u32);
+    allocates!(0, 0; target >>= shift_r);
+    allocates!(0, 0; target <<= 300u32);
+    allocates!(0, 0; target >>= over_r);
+    allocates!(0, 0; target.set_bit(42, true));
+    allocates!(0, 0; target.clone_from(&rhs_ref));
+    let rhs_and = BoxBits::from_uint(boxed(0x55));
+    let rhs_or = BoxBits::from_uint(boxed(0xaa));
+    let rhs_xor = BoxBits::from_uint(boxed(0x0f));
+    allocates!(0, 1; target &= rhs_and);
+    allocates!(0, 1; target |= rhs_or);
+    allocates!(0, 1; target ^= rhs_xor);
+    assert_eq!(address(target.as_uint()), target_addr);
+
+    // Zero allocations before panicking.
+    let mut t_bit = BoxBits::from_uint(boxed(1));
+    assert_panics_without_allocating(|| t_bit.set_bit(256, true));
+    assert_panics_without_allocating(|| target.byte(32));
+    assert_panics_without_allocating(|| {
+      let mut short = [0u8; 31];
+      target.copy_be_bytes_to(&mut short);
+    });
+    assert_panics_without_allocating(|| {
+      let mut short = [0u8; 31];
+      target.copy_le_bytes_to(&mut short);
+    });
+  }
+
+  /// Zero-copy views (`from_ref`, `from_mut`, slice/array views, `from_vec`, `into_inner_vec`,
+  /// `from_boxed_slice`, `into_inner_boxed_slice`, `from_rc_slice`, `into_inner_rc_slice`,
+  /// `from_arc_slice`, `into_inner_arc_slice`) allocate and free nothing across `Wrapping`,
+  /// `Saturating` and `FixedBits`, and dropping round-tripped collections of `Box`-backed integers
+  /// frees each inner allocation and collection buffer once.
+  #[test]
+  fn transparent_views_do_not_allocate_or_free_and_drop_once() {
+    type BoxBits = FixedBits<U256, Box<[u64; 4]>>;
+    type InlineBits = FixedBits<U256, [u64; 4]>;
+    type ZeroUint = Uint<U0, [u64; 0]>;
+    type ZeroBits = FixedBits<U0, [u64; 0]>;
+
+    // Reference, slice and array views over `Box`-backed integers allocate and free nothing.
+    let mut single = boxed(42);
+    let mut single_int = boxed_int(-42);
+    let mut arr = [boxed(1), boxed(2)];
+    let mut arr_int = [boxed_int(-1), boxed_int(2)];
+    allocates!(0, 0; {
+      let _ = Wrapping::from_ref(&single);
+      let _ = Wrapping::from_mut(&mut single);
+      let _ = Saturating::from_ref(&single_int);
+      let _ = Saturating::from_mut(&mut single_int);
+      let _ = BoxBits::from_ref(&single);
+      let _ = BoxBits::from_mut(&mut single);
+
+      let ws = Wrapping::from_slice(&arr);
+      let _ = Wrapping::as_inner_slice(ws);
+      let wsm = Wrapping::from_slice_mut(&mut arr);
+      let _ = Wrapping::as_inner_slice_mut(wsm);
+      let wa = Wrapping::from_array_ref(&arr);
+      let _ = Wrapping::as_inner_array(wa);
+      let wam = Wrapping::from_array_mut(&mut arr);
+      let _ = Wrapping::as_inner_array_mut(wam);
+
+      let ss = Saturating::from_slice(&arr_int);
+      let _ = Saturating::as_inner_slice(ss);
+      let ssm = Saturating::from_slice_mut(&mut arr_int);
+      let _ = Saturating::as_inner_slice_mut(ssm);
+      let sa = Saturating::from_array_ref(&arr_int);
+      let _ = Saturating::as_inner_array(sa);
+      let sam = Saturating::from_array_mut(&mut arr_int);
+      let _ = Saturating::as_inner_array_mut(sam);
+
+      let bs = BoxBits::from_slice(&arr);
+      let _ = BoxBits::as_inner_slice(bs);
+      let bsm = BoxBits::from_slice_mut(&mut arr);
+      let _ = BoxBits::as_inner_slice_mut(bsm);
+      let ba = BoxBits::from_array_ref(&arr);
+      let _ = BoxBits::as_inner_array(ba);
+      let bam = BoxBits::from_array_mut(&mut arr);
+      let _ = BoxBits::as_inner_array_mut(bam);
+    });
+
+    // Inline and zero-sized integers through `Vec`, `Box<[T]>`, `Rc<[T]>` and `Arc<[T]>`.
+    let inline_vec = black_box(vec![
+      Inline::from(1u64),
+      Inline::from(2u64),
+      Inline::from(3u64),
+    ]);
+    let w_in = allocates!(0, 0; Wrapping::from_vec(inline_vec));
+    let inline_vec = allocates!(0, 0; Wrapping::into_inner_vec(w_in));
+    let s_in = allocates!(0, 0; Saturating::from_vec(inline_vec));
+    let inline_vec = allocates!(0, 0; Saturating::into_inner_vec(s_in));
+    let b_in = allocates!(0, 0; InlineBits::from_vec(inline_vec));
+    let inline_vec = allocates!(0, 0; InlineBits::into_inner_vec(b_in));
+    allocates!(0, 1; drop(inline_vec));
+
+    let zst_vec = black_box(vec![ZeroUint::ZERO; 5]);
+    let w_zst = allocates!(0, 0; Wrapping::from_vec(zst_vec));
+    let zst_vec = allocates!(0, 0; Wrapping::into_inner_vec(w_zst));
+    let s_zst = allocates!(0, 0; Saturating::from_vec(zst_vec));
+    let zst_vec = allocates!(0, 0; Saturating::into_inner_vec(s_zst));
+    let b_zst = allocates!(0, 0; ZeroBits::from_vec(zst_vec));
+    allocates!(0, 0; drop(b_zst));
+
+    let small_box: Box<[Uint<U7>]> = black_box(Box::from([Uint::<U7>::new(5), Uint::<U7>::new(9)]));
+    let w_sb = allocates!(0, 0; Wrapping::from_boxed_slice(small_box));
+    let small_box = allocates!(0, 0; Wrapping::into_inner_boxed_slice(w_sb));
+    let s_sb = allocates!(0, 0; Saturating::from_boxed_slice(small_box));
+    let small_box = allocates!(0, 0; Saturating::into_inner_boxed_slice(s_sb));
+    let b_sb = allocates!(0, 0; FixedBits::from_boxed_slice(small_box));
+    let small_box = allocates!(0, 0; FixedBits::into_inner_boxed_slice(b_sb));
+    allocates!(0, 1; drop(small_box));
+
+    // `Vec` of `Box`-backed integers with `capacity > len`: `[0, 0]` across all conversions, and
+    // `[0, len + 1]` on drop (each element's `Box<[u64; 4]>` plus the `Vec` buffer).
+    let empty_vec: Vec<Boxed> = black_box(Vec::new());
+    let w_empty = allocates!(0, 0; Wrapping::from_vec(empty_vec));
+    let empty_vec = allocates!(0, 0; Wrapping::into_inner_vec(w_empty));
+    let b_empty = allocates!(0, 0; BoxBits::from_vec(empty_vec));
+    allocates!(0, 0; drop(b_empty));
+
+    let mut v = Vec::with_capacity(8);
+    v.push(boxed(10));
+    v.push(boxed(20));
+    v.push(boxed(30));
+    let v = black_box(v);
+    let buf_ptr = v.as_ptr().cast::<()>();
+    let cap = v.capacity();
+    let elem_addrs = [address(&v[0]), address(&v[1]), address(&v[2])];
+
+    let w_vec = allocates!(0, 0; Wrapping::from_vec(v));
+    assert_eq!(
+      (w_vec.as_ptr().cast::<()>(), w_vec.len(), w_vec.capacity()),
+      (buf_ptr, 3, cap)
+    );
+    let v = allocates!(0, 0; Wrapping::into_inner_vec(w_vec));
+    let s_vec = allocates!(0, 0; Saturating::from_vec(v));
+    let v = allocates!(0, 0; Saturating::into_inner_vec(s_vec));
+    let fb_vec = allocates!(0, 0; BoxBits::from_vec(v));
+    assert_eq!(
+      [
+        address(fb_vec[0].as_uint()),
+        address(fb_vec[1].as_uint()),
+        address(fb_vec[2].as_uint()),
+      ],
+      elem_addrs
+    );
+    let v = allocates!(0, 0; BoxBits::into_inner_vec(fb_vec));
+    allocates!(0, 4; drop(v));
+
+    // Direct drop in each wrapped `Vec` representation frees every element box and the buffer once.
+    let w_raw = black_box(vec![boxed(1), boxed(2), boxed(3)]);
+    let w_drop = allocates!(0, 0; Wrapping::from_vec(w_raw));
+    allocates!(0, 4; drop(w_drop));
+    let s_raw = black_box(vec![boxed_int(-1), boxed_int(2), boxed_int(-3)]);
+    let s_drop = allocates!(0, 0; Saturating::from_vec(s_raw));
+    allocates!(0, 4; drop(s_drop));
+    let mut spare = Vec::with_capacity(6);
+    spare.push(boxed(7));
+    spare.push(boxed(8));
+    let fb_drop = allocates!(0, 0; BoxBits::from_vec(black_box(spare)));
+    allocates!(0, 3; drop(fb_drop));
+
+    // `Box<[T]>` of `Box`-backed integers: `[0, 0]` across conversions, `[0, len + 1]` on drop.
+    let empty_bs: Box<[Boxed]> = black_box(Box::from([]));
+    let w_ebs = allocates!(0, 0; Wrapping::from_boxed_slice(empty_bs));
+    let empty_bs = allocates!(0, 0; Wrapping::into_inner_boxed_slice(w_ebs));
+    allocates!(0, 0; drop(empty_bs));
+
+    let bs: Box<[Boxed]> = black_box(Box::from([boxed(100), boxed(200), boxed(300)]));
+    let bs_ptr = bs.as_ptr().cast::<()>();
+    let w_bs = allocates!(0, 0; Wrapping::from_boxed_slice(bs));
+    assert_eq!(w_bs.as_ptr().cast::<()>(), bs_ptr);
+    let bs = allocates!(0, 0; Wrapping::into_inner_boxed_slice(w_bs));
+    let s_bs = allocates!(0, 0; Saturating::from_boxed_slice(bs));
+    let bs = allocates!(0, 0; Saturating::into_inner_boxed_slice(s_bs));
+    let fb_bs = allocates!(0, 0; BoxBits::from_boxed_slice(bs));
+    assert_eq!(fb_bs.as_ptr().cast::<()>(), bs_ptr);
+    allocates!(0, 4; drop(fb_bs));
+
+    let w_bs_raw: Box<[BoxedInt]> = black_box(Box::from([boxed_int(-5), boxed_int(6)]));
+    let w_bs_int = allocates!(0, 0; Wrapping::from_boxed_slice(w_bs_raw));
+    allocates!(0, 3; drop(w_bs_int));
+    let s_bs_raw: Box<[BoxedInt]> = black_box(Box::from([boxed_int(-5), boxed_int(6)]));
+    let s_bs_int = allocates!(0, 0; Saturating::from_boxed_slice(s_bs_raw));
+    allocates!(0, 3; drop(s_bs_int));
+
+    // `Rc<[T]>` of `Box`-backed integers with a second strong owner and a `Weak`: conversions and
+    // dropping the first strong owner free nothing, dropping the last strong owner frees the 2
+    // inner `Box` allocations, and dropping the `Weak` frees the 1 `RcInner` allocation.
+    let rc: Rc<[Boxed]> = black_box(Rc::from([boxed(11), boxed(22)]));
+    let rc_ptr = rc.as_ptr().cast::<()>();
+    let rc_keep = allocates!(0, 0; Rc::clone(&rc));
+    let rc_weak = allocates!(0, 0; Rc::downgrade(&rc));
+    let w_rc = allocates!(0, 0; Wrapping::from_rc_slice(rc));
+    assert_eq!(w_rc.as_ptr().cast::<()>(), rc_ptr);
+    let rc = allocates!(0, 0; Wrapping::into_inner_rc_slice(w_rc));
+    let s_rc = allocates!(0, 0; Saturating::from_rc_slice(rc));
+    let rc = allocates!(0, 0; Saturating::into_inner_rc_slice(s_rc));
+    let fb_rc = allocates!(0, 0; BoxBits::from_rc_slice(rc));
+    let rc = allocates!(0, 0; BoxBits::into_inner_rc_slice(fb_rc));
+    let fb_rc = allocates!(0, 0; BoxBits::from_rc_slice(rc));
+    assert_eq!(fb_rc.as_ptr().cast::<()>(), rc_ptr);
+    allocates!(0, 0; drop(rc_keep));
+    allocates!(0, 2; drop(fb_rc));
+    assert!(rc_weak.upgrade().is_none());
+    allocates!(0, 1; drop(rc_weak));
+
+    #[cfg(target_has_atomic = "ptr")]
+    {
+      let zst_arc: Arc<[ZeroUint]> = black_box(Arc::from([ZeroUint::ZERO, ZeroUint::ZERO]));
+      let w_za = allocates!(0, 0; Wrapping::from_arc_slice(zst_arc));
+      let zst_arc = allocates!(0, 0; Wrapping::into_inner_arc_slice(w_za));
+      let s_za = allocates!(0, 0; Saturating::from_arc_slice(zst_arc));
+      let zst_arc = allocates!(0, 0; Saturating::into_inner_arc_slice(s_za));
+      let b_za = allocates!(0, 0; ZeroBits::from_arc_slice(zst_arc));
+      allocates!(0, 1; drop(b_za));
+
+      let arc: Arc<[Boxed]> = black_box(Arc::from([boxed(33), boxed(44)]));
+      let arc_ptr = arc.as_ptr().cast::<()>();
+      let arc_keep = allocates!(0, 0; Arc::clone(&arc));
+      let arc_weak = allocates!(0, 0; Arc::downgrade(&arc));
+      let w_arc = allocates!(0, 0; Wrapping::from_arc_slice(arc));
+      assert_eq!(w_arc.as_ptr().cast::<()>(), arc_ptr);
+      let arc = allocates!(0, 0; Wrapping::into_inner_arc_slice(w_arc));
+      let s_arc = allocates!(0, 0; Saturating::from_arc_slice(arc));
+      let arc = allocates!(0, 0; Saturating::into_inner_arc_slice(s_arc));
+      let fb_arc = allocates!(0, 0; BoxBits::from_arc_slice(arc));
+      let arc = allocates!(0, 0; BoxBits::into_inner_arc_slice(fb_arc));
+      let fb_arc = allocates!(0, 0; BoxBits::from_arc_slice(arc));
+      assert_eq!(fb_arc.as_ptr().cast::<()>(), arc_ptr);
+      allocates!(0, 0; drop(arc_keep));
+      allocates!(0, 2; drop(fb_arc));
+      assert!(arc_weak.upgrade().is_none());
+      allocates!(0, 1; drop(arc_weak));
+    }
   }
 }
 
@@ -1419,6 +2185,27 @@ macro_rules! shared_storage {
         allocates!(0, 0; signed_twin.widening_mul(&c));
       }
 
+      /// The mixed signed and unsigned arithmetic methods build the one integer that they return,
+      /// none for `None`, and none before a strict overflow panic.
+      #[test]
+      fn mixed_arithmetic_builds_only_what_it_returns() {
+        mixed_arithmetic_allocations!(
+          Shared,
+          SharedInt,
+          pair(),
+          shared_int,
+          largest(),
+          smallest()
+        );
+      }
+
+      /// Bit-field extraction builds the one integer that it returns, and allocates nothing before
+      /// an out-of-range panic.
+      #[test]
+      fn bit_fields_build_only_what_they_return() {
+        bit_field_allocations!($pointer);
+      }
+
       /// The exact division builds its quotient, and nothing for a division that leaves a
       /// remainder.
       #[test]
@@ -1531,6 +2318,156 @@ macro_rules! shared_storage {
       #[test]
       fn vectors_and_texts_are_allocated_once() {
         writes_vectors_and_text!(Shared, SharedInt, SharedNonZero, SharedNonZeroInt);
+      }
+
+      /// `Wrapping` and `Saturating` over a shared pointer allocate their result once, release any
+      /// sole-owned operand share, keep shared allocations with other owners untouched, and
+      /// allocate nothing before a division or remainder panic.
+      #[test]
+      fn wrappers_obey_the_shared_allocation_contract() {
+        let (a, b) = pair();
+        let (wa, wb) = (Wrapping(a), Wrapping(b));
+        allocates!(1, 0; &wa + &wb);
+        allocates!(1, 0; &wa - &wb);
+        allocates!(1, 0; &wa * &wb);
+        allocates!(1, 0; &wa / &wb);
+        allocates!(1, 0; &wa % &wb);
+        allocates!(1, 0; &wa & &wb);
+        allocates!(1, 0; -&wa);
+        allocates!(1, 0; !&wa);
+        allocates!(1, 0; &wa << 7u32);
+        allocates!(1 + WORK, WORK; wa.pow(3));
+
+        let (smost, sb) = (Saturating(largest()), Saturating(shared(7)));
+        allocates!(1, 0; &smost + &sb);
+        allocates!(1, 0; &sb - &smost);
+        allocates!(1, 0; &smost * &sb);
+        allocates!(1, 0; &smost / &sb);
+        allocates!(1, 0; &smost % &sb);
+
+        // Owned operands release their sole share (`(1, 2)` or `(1, 1)`), and keep it when another
+        // clone exists.
+        let (a1, b1) = pair();
+        allocates!(1, 2; Wrapping(a1) + Wrapping(b1));
+        let (a2, b2) = pair();
+        let keep = black_box(a2.clone());
+        allocates!(1, 1; Wrapping(a2) + Wrapping(b2));
+        assert_eq!(keep, shared(1_000_000));
+        let (a3, b3) = pair();
+        let wb3 = Wrapping(b3);
+        allocates!(1, 1; Wrapping(a3) + &wb3);
+        let (a4, b4) = pair();
+        let wa4 = Wrapping(a4);
+        allocates!(1, 1; &wa4 + Wrapping(b4));
+        let a5 = shared(42);
+        allocates!(1, 1; -Wrapping(a5));
+        let least = smallest();
+        allocates!(1, 1; -Saturating(least));
+
+        // Byte order on shared wrappers: one direction is identity (`0, 0`) and one reverses
+        // (`1, 1`), so composing both allocates `(1, 1)`.
+        let wb_order = Wrapping(shared(7));
+        let round = allocates!(1, 1; Wrapping::from_le(Wrapping::from_be(wb_order)));
+        allocates!(1, 0; (round.to_be(), round.to_le()));
+
+        // `Sum` and `Product`.
+        let w_items = [Wrapping(shared(3)), Wrapping(shared(5)), Wrapping(shared(7))];
+        allocates!(1, 0; w_items.iter().sum::<Wrapping<Shared>>());
+        allocates!(1, 0; w_items.iter().product::<Wrapping<Shared>>());
+        allocates!(1, 3; w_items.into_iter().sum::<Wrapping<Shared>>());
+        let s_items = [Saturating(largest()), Saturating(shared(5)), Saturating(shared(7))];
+        allocates!(1, 3; s_items.into_iter().product::<Saturating<Shared>>());
+        allocates!(1, 0; std::iter::empty::<Wrapping<Shared>>().sum::<Wrapping<Shared>>());
+        allocates!(1, 0; std::iter::empty::<Saturating<Shared>>().product::<Saturating<Shared>>());
+
+        // Zero allocations before panicking.
+        let wz = Wrapping(shared(0));
+        let sz = Saturating(shared(0));
+        assert_panics_without_allocating(|| &wa / &wz);
+        assert_panics_without_allocating(|| &wa % &wz);
+        assert_panics_without_allocating(|| &smost / &sz);
+        assert_panics_without_allocating(|| &smost % &sz);
+        let sleast = Saturating(smallest());
+        let sm1 = Saturating(shared_int(-1));
+        assert_panics_without_allocating(|| &sleast % &sm1);
+      }
+
+      /// `FixedBits` over a shared pointer allocates each result once, shares on `clone` and
+      /// `clone_from`, releases sole-owned operand shares while leaving other owners untouched,
+      /// and allocates nothing on parse/checked failures or before panics.
+      #[test]
+      fn fixed_bits_obeys_the_shared_allocation_contract() {
+        type SharedBits = FixedBits<U256, $pointer<[u64; 4]>>;
+        type PartialSharedBits = FixedBits<U12, $pointer<[u64; 1]>>;
+
+        let (raw_a, raw_b) = pair();
+        let addr_a = address(&raw_a);
+        let a = allocates!(0, 0; SharedBits::from_uint(raw_a));
+        assert_eq!(address(a.as_uint()), addr_a);
+        let b = allocates!(0, 0; SharedBits::from_uint(raw_b));
+
+        allocates!(1, 0; &a & &b);
+        allocates!(1, 0; &a | &b);
+        allocates!(1, 0; &a ^ &b);
+        allocates!(1, 0; !&a);
+        allocates!(1, 0; &a << 7u32);
+        allocates!(1, 0; &a >> 7u32);
+        allocates!(1, 0; &a << 300u32);
+        allocates!(1, 0; &a >> 300u32);
+        allocates!(1, 0; a.reverse_bits());
+        allocates!(1, 0; a.rotate_left(9));
+        allocates!(1, 0; a.swap_bytes());
+        allocates!(1, 0; SharedBits::default());
+
+        // `clone`, `set_bit` copy-on-write, and `clone_from`.
+        let mut copy = allocates!(0, 0; a.clone());
+        assert_eq!(address(copy.as_uint()), address(a.as_uint()));
+        allocates!(1, 0; copy.set_bit(100, true));
+        assert_ne!(address(copy.as_uint()), address(a.as_uint()));
+        assert!(copy.bit(100) && !a.bit(100));
+        allocates!(1, 1; copy.set_bit(101, true));
+        allocates!(0, 1; copy.clone_from(&b));
+        assert_eq!(address(copy.as_uint()), address(b.as_uint()));
+
+        // Owned operands release sole shares (`(1, 2)` or `(1, 1)`) and preserve shared ones.
+        let (x1, y1) = (SharedBits::from_uint(shared(15)), SharedBits::from_uint(shared(7)));
+        allocates!(1, 2; x1 & y1);
+        let (x2, y2) = (SharedBits::from_uint(shared(15)), SharedBits::from_uint(shared(7)));
+        let keep = black_box(x2.clone());
+        allocates!(1, 1; x2 | y2);
+        assert_eq!(keep, SharedBits::from_uint(shared(15)));
+        let x3 = SharedBits::from_uint(shared(15));
+        allocates!(1, 1; x3 << 5u32);
+        let x4 = SharedBits::from_uint(shared(15));
+        allocates!(1, 1; x4 >> 300u32);
+        let x5 = SharedBits::from_uint(shared(15));
+        allocates!(1, 1; !x5);
+
+        // Parse/checked errors and panics allocate nothing.
+        assert!(allocates!(0, 0; "dead".parse::<SharedBits>()).is_err());
+        assert!(allocates!(0, 0; "0x1000".parse::<PartialSharedBits>()).is_err());
+        assert!(allocates!(1, 0; "0x0fff".parse::<PartialSharedBits>()).is_ok());
+        assert!(allocates!(0, 0; PartialSharedBits::checked_from_be_bytes([0x1f, 0xff])).is_none());
+
+        #[cfg(any(feature = "std", feature = "alloc"))]
+        {
+          allocates!(1, 0; a.to_be_bytes_vec());
+          allocates!(1, 0; a.to_le_bytes_vec());
+        }
+
+        assert_panics_without_allocating(|| {
+          let mut t = a.clone();
+          t.set_bit(256, true);
+        });
+        assert_panics_without_allocating(|| a.byte(32));
+        assert_panics_without_allocating(|| {
+          let mut short = [0u8; 31];
+          a.copy_be_bytes_to(&mut short);
+        });
+        assert_panics_without_allocating(|| {
+          let mut short = [0u8; 31];
+          a.copy_le_bytes_to(&mut short);
+        });
       }
     }
   };
@@ -2054,6 +2991,7 @@ mod working_space {
   type Boxed4096Int = Int<U4096, Box<[u64; 64]>>;
   type Boxed4096NonZero = NonZeroUint<U4096, Box<[u64; 64]>>;
   type Boxed16384 = Uint<U16384, Box<[u64; 256]>>;
+  type Boxed16384Int = Int<U16384, Box<[u64; 256]>>;
   type Inline256Int = Int<U256, [u64; 4]>;
   type Inline2048 = Uint<U2048, [u64; 32]>;
   type Inline4096 = Uint<U4096, [u64; 64]>;
@@ -2076,6 +3014,31 @@ mod working_space {
     let mut limbs = [0; 256];
     limbs[index] = value;
     black_box(Boxed16384::from_limbs(limbs))
+  }
+
+  /// Returns an observed 16384-bit boxed signed integer, the negation of the power of two whose
+  /// only nonzero limb is at `index`.
+  fn minus_boxed16384(index: usize) -> Boxed16384Int {
+    let mut limbs = [0; 256];
+    limbs[index] = 1;
+    black_box(-Boxed16384Int::from_limbs(limbs))
+  }
+
+  /// Asserts that the `Product` of three values `$item` in the wrapper `$wrapper`, by reference and
+  /// by value, takes one block of working space for the fold, and is `$product`.
+  macro_rules! fold_takes_one_block {
+    ($wrapper:ident<$ty:ty>: $item:expr, $product:expr) => {{
+      let items = [$wrapper($item), $wrapper($item), $wrapper($item)];
+      let product = $wrapper($product);
+      assert_eq!(
+        allocates!(1 + WORK, WORK; items.iter().product::<$wrapper<$ty>>()),
+        product
+      );
+      assert_eq!(
+        allocates!(WORK, 2 + WORK; items.into_iter().product::<$wrapper<$ty>>()),
+        product
+      );
+    }};
   }
 
   /// Builds a 64-limb array whose significant length is `len` (`1 <= len <= 64`) with low limb
@@ -2134,7 +3097,8 @@ mod working_space {
   /// limbs, whose products of 85 limbs by 85 and of 169 by 85 both spill; and of `3`, `2^5376`
   /// and `2^5376`, whose product of one limb by 85 takes rows and whose product of 85 limbs by 85
   /// spills. A product of short values takes none. Each of values and of references, against the
-  /// power of two or the multiple of one that the product is.
+  /// power of two or the multiple of one that the product is. The steps of a `Product` in
+  /// `Wrapping` and in `Saturating` share their working space in the same way, for both signs.
   #[test]
   fn product_folds_take_one_block() {
     let powers = [boxed16384(84, 1), boxed16384(84, 1), boxed16384(84, 1)];
@@ -2169,6 +3133,51 @@ mod working_space {
       allocates!(0, 2; short.into_iter().product::<Boxed16384>()),
       small
     );
+
+    fold_takes_one_block!(Wrapping<Boxed16384>: boxed16384(84, 1), boxed16384(252, 1));
+    fold_takes_one_block!(Saturating<Boxed16384>: boxed16384(84, 1), boxed16384(252, 1));
+    fold_takes_one_block!(Wrapping<Boxed16384Int>: minus_boxed16384(84), minus_boxed16384(252));
+    fold_takes_one_block!(Saturating<Boxed16384Int>: minus_boxed16384(84), minus_boxed16384(252));
+  }
+
+  /// A checked product and a checked power whose overflow the bit lengths of the operands prove
+  /// allocate nothing, under every limit, and the saturating ones and those of `Saturating` build
+  /// their bound alone, for both signs in a `Box`, and for an inline storage through the trait. The
+  /// wrapped product of the same operands takes a block of 136 limbs where its four arrays, of 2
+  /// KiB, pass the limit, so these counts show that none is computed.
+  #[test]
+  fn proven_overflows_take_no_working_space() {
+    let low_product = (karat::WORK_STACK < 2048) as usize;
+    let max = black_box(<Boxed4096 as FixedInteger>::max_value());
+    let wide = boxed4096(64, 3);
+    allocates!(1 + low_product, low_product; max.overflowing_mul(&wide));
+    assert!(allocates!(0, 0; max.checked_mul(&wide)).is_none());
+    assert!(allocates!(0, 0; wide.checked_pow(2)).is_none());
+    assert_eq!(allocates!(1, 0; max.saturating_mul(&wide)), max);
+    assert_eq!(allocates!(1, 0; wide.saturating_pow(2)), max);
+
+    let least = black_box(<Boxed4096Int as FixedInteger>::min_value());
+    let most = black_box(<Boxed4096Int as FixedInteger>::max_value());
+    allocates!(1 + low_product, low_product; least.overflowing_mul(&most));
+    assert!(allocates!(0, 0; least.checked_mul(&most)).is_none());
+    assert!(allocates!(0, 0; least.checked_pow(3)).is_none());
+    assert_eq!(allocates!(1, 0; least.saturating_mul(&most)), least);
+    assert_eq!(allocates!(1, 0; least.saturating_pow(3)), least);
+
+    let (s_max, s_wide) = (Saturating(max), Saturating(wide));
+    assert_eq!(allocates!(1, 0; &s_max * &s_wide), s_max);
+    assert_eq!(allocates!(1, 0; s_wide.pow(2)), s_max);
+    let mut target = black_box(s_wide.clone());
+    allocates!(0, 0; target *= &s_max);
+    assert_eq!(target, s_max);
+    let (s_least, s_most) = (Saturating(least), Saturating(most));
+    assert_eq!(allocates!(1, 0; &s_least * &s_most), s_least);
+    assert_eq!(allocates!(1, 0; s_least.pow(3)), s_least);
+
+    let inline = black_box(Inline4096::MAX);
+    assert!(allocates!(0, 0; CheckedOps::checked_mul(&inline, &inline)).is_none());
+    assert!(allocates!(0, 0; CheckedOps::checked_pow(&inline, 2)).is_none());
+    assert!(allocates!(0, 0; inline.checked_mul(&inline)).is_none());
   }
 
   /// Divisions, remainders, non-zero divisors, and `is_multiple_of` on `Box`: one-limb divisors,
@@ -2527,5 +3536,150 @@ mod working_space {
     allocates!(INLINE_WORK, INLINE_WORK; inline32_a.widening_mul(&inline32_b));
     allocates!(INLINE_WORK, INLINE_WORK; UnsignedMath::mul_redc(a32, b32, m32, 1));
     allocates!(0, 0; inline32_a.mul_redc(&inline32_b, &odd4096, 1));
+  }
+
+  /// `Wrapping` and `Saturating` pass `Token::with_heap(R::HEAP)` on every `*`, `/`, `%` and
+  /// `Product`: `Box` storages spill working space above `WORK_STACK` even without `small-stack`
+  /// (including under `--cfg karat_work_stack = "0"` and at 65536 bits), while inline storages spill
+  /// only under `small-stack`.
+  #[test]
+  fn wrapper_working_space() {
+    // 4096-bit `*`, `*=`, `Product` and `pow` on `Box`. A product of 32 limbs by 32, and of the 63
+    // limbs that it gives by 32, needs 32 limbs (256 bytes) of working space, which the local
+    // buffer holds from a `WORK_STACK` of 256 bytes up: only a limit of zero takes a block
+    // (`WORK`). The square of 32 limbs, which the result holds whole, needs none.
+    let a32 = Wrapping(boxed4096(32, 3));
+    let b32 = Wrapping(boxed4096(32, 5));
+    allocates!(1 + WORK, WORK; &a32 * &b32);
+    let (oa, ob) = (black_box(a32.clone()), black_box(b32.clone()));
+    allocates!(WORK, 1 + WORK; oa * ob);
+    let mut ma = black_box(a32.clone());
+    allocates!(WORK, WORK; ma *= &b32);
+    allocates!(WORK, WORK; ma *= &b32.0);
+    let mut ma_raw = black_box(a32.clone());
+    allocates!(WORK, WORK; ma_raw *= &b32.0);
+    let w_items = [black_box(a32.clone()), black_box(b32.clone())];
+    allocates!(1 + WORK, WORK; w_items.iter().product::<Wrapping<Boxed4096>>());
+    allocates!(WORK, 1 + WORK; w_items.into_iter().product::<Wrapping<Boxed4096>>());
+    allocates!(1, 0; a32.pow(2));
+
+    let sa32 = Saturating(boxed4096(32, 3));
+    let sb32 = Saturating(boxed4096(32, 5));
+    allocates!(1 + WORK, WORK; &sa32 * &sb32);
+    let (soa, sob) = (black_box(sa32.clone()), black_box(sb32.clone()));
+    allocates!(WORK, 1 + WORK; soa * sob);
+    let mut sma = black_box(sa32.clone());
+    allocates!(WORK, WORK; sma *= &sb32);
+    // The bit lengths prove that the product of 63 limbs by 32 overflows.
+    allocates!(0, 0; sma *= &sb32.0);
+    let s_items = [black_box(sa32.clone()), black_box(sb32.clone())];
+    allocates!(1 + WORK, WORK; s_items.iter().product::<Saturating<Boxed4096>>());
+    allocates!(WORK, 1 + WORK; s_items.into_iter().product::<Saturating<Boxed4096>>());
+    allocates!(1, 0; sa32.pow(2));
+
+    // Signed 4096-bit Karatsuba `*` and `Product` on `Wrapping` and `Saturating`.
+    let sia = Wrapping(black_box(-Boxed4096Int::from_limbs(limbs_at(32, 3))));
+    let sib = Wrapping(black_box(Boxed4096Int::from_limbs(limbs_at(32, 5))));
+    allocates!(1 + WORK, WORK; &sia * &sib);
+    let s_sia = Saturating(sia.0.clone());
+    let s_sib = Saturating(sib.0.clone());
+    allocates!(1 + WORK, WORK; &s_sia * &s_sib);
+    let si_items = [s_sia, s_sib];
+    allocates!(1 + WORK, WORK; si_items.iter().product::<Saturating<Boxed4096Int>>());
+
+    // 256-bit multi-limb `/` and `%` on `Box`: 2-limb divisors spill `WORK`, 1-limb divisors
+    // (including `MIN / -1` and `MIN % -1`) do not.
+    let div_a = Wrapping(boxed256([5, 0, 0, 1]));
+    let div_b = Wrapping(boxed256([3, 1, 0, 0]));
+    let one_limb = Wrapping(boxed256([7, 0, 0, 0]));
+    allocates!(1 + WORK, WORK; &div_a / &div_b);
+    allocates!(1 + WORK, WORK; &div_a % &div_b);
+    allocates!(1, 0; &div_a / &one_limb);
+    let mut mdiv = black_box(div_a.clone());
+    allocates!(WORK, WORK; mdiv /= &div_b);
+    allocates!(WORK, WORK; mdiv %= &div_b);
+
+    let sdiv_a = Saturating(div_a.0);
+    let sdiv_b = Saturating(div_b.0);
+    allocates!(1 + WORK, WORK; &sdiv_a / &sdiv_b);
+    allocates!(1 + WORK, WORK; &sdiv_a % &sdiv_b);
+    let mut smdiv = black_box(sdiv_a.clone());
+    allocates!(WORK, WORK; smdiv /= &sdiv_b);
+    allocates!(WORK, WORK; smdiv %= &sdiv_b);
+
+    let least256 = black_box(<Boxed256Int as FixedInteger>::min_value());
+    let m1_256 = black_box(Boxed256Int::from(-1i64));
+    let sdiv256 = black_box(-Boxed256Int::from_limbs([3, 1, 0, 0]));
+    let w_least256 = Wrapping(least256.clone());
+    let w_m1_256 = Wrapping(m1_256.clone());
+    let w_sdiv256 = Wrapping(sdiv256.clone());
+    let s_least256 = Saturating(least256);
+    let s_m1_256 = Saturating(m1_256);
+    let s_sdiv256 = Saturating(sdiv256);
+    allocates!(1, 0; &w_least256 / &w_m1_256);
+    allocates!(1, 0; &w_least256 % &w_m1_256);
+    allocates!(1, 0; &s_least256 / &s_m1_256);
+    allocates!(1 + WORK, WORK; &w_least256 / &w_sdiv256);
+    allocates!(1 + WORK, WORK; &s_least256 % &s_sdiv256);
+
+    // Inline twins spill working space only when `small-stack` is enabled (`INLINE_WORK`).
+    let in_a = Wrapping(black_box(Inline::from_limbs([5, 0, 0, 1])));
+    let in_b = Wrapping(black_box(Inline::from_limbs([3, 1, 0, 0])));
+    let (in_ar, in_br) = (&in_a, &in_b);
+    allocates!(INLINE_WORK, INLINE_WORK; in_ar / in_br);
+    allocates!(INLINE_WORK, INLINE_WORK; in_ar % in_br);
+    let sin_a = Saturating(in_a.0);
+    let sin_b = Saturating(in_b.0);
+    let (sin_ar, sin_br) = (&sin_a, &sin_b);
+    allocates!(INLINE_WORK, INLINE_WORK; sin_ar / sin_br);
+    allocates!(INLINE_WORK, INLINE_WORK; sin_ar % sin_br);
+
+    let in32_a = Wrapping(black_box(Inline4096::from_limbs(limbs_at(32, 3))));
+    let in32_b = Wrapping(black_box(Inline4096::from_limbs(limbs_at(32, 5))));
+    let (in32_ar, in32_br) = (&in32_a, &in32_b);
+    allocates!(INLINE_WORK, INLINE_WORK; in32_ar * in32_br);
+    let in32_items = [in32_a, in32_b];
+    allocates!(INLINE_WORK, INLINE_WORK; in32_items.iter().product::<Wrapping<Inline4096>>());
+    let sin32_a = Saturating(in32_items[0].0);
+    let sin32_b = Saturating(in32_items[1].0);
+    let (sin32_ar, sin32_br) = (&sin32_a, &sin32_b);
+    allocates!(INLINE_WORK, INLINE_WORK; sin32_ar * sin32_br);
+
+    // 65536-bit `Box` (`[u64; 1024]`, 8192 bytes per array): `*`, `/` and `%` declare 4 arrays
+    // (32768 bytes), spilling whenever `WORK_STACK < 32768`.
+    let make65536 = |low: u64, mid: u64, top: u64| -> Boxed65536 {
+      let limbs: Box<[u64]> = (0..1024)
+        .map(|i| match i {
+          0 => low,
+          512 => mid,
+          1023 => top,
+          _ => 0,
+        })
+        .collect();
+      let array: Box<[u64; 1024]> = limbs.try_into().expect("1024 limbs");
+      black_box(Boxed65536::from(array))
+    };
+    let limit32k = usize::try_from(32_768u32).unwrap_or(usize::MAX);
+    let limit64k = usize::try_from(65_536u32).unwrap_or(usize::MAX);
+    if !cfg!(miri)
+      && !cfg!(debug_assertions)
+      && karat::WORK_STACK < usize::MAX
+      && karat::WORK_STACK <= limit64k
+    {
+      let work32k = (karat::WORK_STACK < limit32k) as usize;
+      let w64_a = Wrapping(make65536(3, 7, 1));
+      let w64_b = Wrapping(make65536(5, 11, 0));
+      allocates!(1 + work32k, work32k; &w64_a * &w64_b);
+      allocates!(1 + work32k, work32k; &w64_a / &w64_b);
+      allocates!(1 + work32k, work32k; &w64_a % &w64_b);
+      let s64_a = Saturating(w64_a.0);
+      let s64_b = Saturating(w64_b.0);
+      // The bit lengths prove the overflow.
+      allocates!(1, 0; &s64_a * &s64_b);
+      allocates!(1 + work32k, work32k; &s64_a / &s64_b);
+      allocates!(1 + work32k, work32k; &s64_a % &s64_b);
+    } else {
+      let _ = make65536;
+    }
   }
 }

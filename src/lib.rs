@@ -172,9 +172,10 @@
 //! `u4096`, `i2048` and `i4096`, which fill their limbs. The non-zero integers have the aliases
 //! `NonZeroUN` and `NonZeroIN` for the same widths, such as [`NonZeroU7`] for
 //! `NonZeroUint<U7, NonZero<u8>>`, except zero bits, which hold no value that is not zero, and the
-//! native widths, whose names `core::num` has. Any other width or storage is written out, such as
-//! `Uint<U8192>` or `Uint<U24, [u8; 3]>`, and a width that `typenum` has no constant for is
-//! computed, as in `Uint<Sum<U1024, U476>>` for 1500 bits.
+//! native widths, whose names `core::num` has, and [`FixedBits`] has the eighteen lowercase aliases
+//! [`b0`] to [`b4096`], the native widths [`b8`] to [`b128`] included. Any other width or storage
+//! is written out, such as `Uint<U8192>` or `Uint<U24, [u8; 3]>`, and a width that `typenum` has no
+//! constant for is computed, as in `Uint<Sum<U1024, U476>>` for 1500 bits.
 //! [`FitsBits`] relates a width to the storages that hold it, [`FillsRepr`] to the storages that it
 //! fills, and [`Limbs<Bits, L>`](Limbs) names the array of limbs of type `L` that holds it.
 //!
@@ -188,7 +189,9 @@
 //! Each type has the constants `BITS`, `ZERO`, `MIN` and `MAX`, and `ONE` from one bit for `Uint`
 //! and from two bits for `Int`. In a native integer, its `const fn` constructors are `new`, which
 //! panics if the value does not fit in `Bits` bits, and `try_new`, which returns [`TryNewError`]
-//! instead, and `value` returns the value. In an array, they are `from_limbs`, for a width that
+//! instead, and `value` returns the value; for `Int` over a native integer, `to_bits`, `from_bits`
+//! and `try_from_bits` convert with the `Bits`-bit two's-complement pattern in the unsigned native
+//! integer of the same size. In an array, they are `from_limbs`, for a width that
 //! fills its limbs, `checked_from_limbs`, which checks that the limbs hold a value of `Bits` bits,
 //! and `checked_from_limbs_slice` with its wrapping, overflowing, saturating and strict forms,
 //! which read a slice of limbs of any length, and `to_limbs` and `as_limbs` return the limbs. Its
@@ -196,7 +199,9 @@
 //! `is_positive`. Values compare, hash and format by their numeric value, alike in every storage.
 //! Their text is that of the native integers at the width: `from_str_radix`, a `const fn` for the
 //! radixes 2 to 36, and `FromStr` parse it with the native error, [`core::num::ParseIntError`],
-//! `Display` writes decimal, the radix formats `{:b}`, `{:o}`, `{:x}` and `{:X}` write a negative
+//! [`n!`] writes an integer literal in decimal, `0x`, `0o` or `0b` with `_` separators in the
+//! source, checked at compile time and typed by its context or `as Type`, `Display` writes
+//! decimal, the radix formats `{:b}`, `{:o}`, `{:x}` and `{:X}` write a negative
 //! `Int` in the two's complement of its `Bits` bits, and the exponent formats `{:e}` and `{:E}`
 //! round half to even at a precision (see [Text](Uint#text)). Their bytes are the low `BYTES` bytes
 //! of the storage, in two's complement for `Int`: `to_le_bytes`, `to_be_bytes` and `to_ne_bytes`
@@ -216,8 +221,12 @@
 //! common divisor, the least common multiple and its checked form, and (for `Uint` except at one
 //! bit) the extended greatest common divisor,
 //! `carrying_mul` and `carrying_mul_add`, the low and the high half of `self * rhs + carry + add`,
-//! whose low half for `Int` is the `Uint` of the same width, `carrying_add`, `borrowing_sub`,
-//! `is_multiple_of`, the next power of two, `inv_ring` (the inverse modulo `2^Bits`),
+//! whose low half for `Int` is the `Uint` of the same width, the mixed addition and subtraction
+//! with the integer of the same width and the other sign in the `checked_*`, `wrapping_*`,
+//! `saturating_*`, `overflowing_*` and `strict_*` forms (`add_signed`, `sub_signed` and
+//! `checked_signed_diff` for `Uint`, and `add_unsigned` and `sub_unsigned` for `Int`),
+//! `carrying_add`, `borrowing_sub`, `is_multiple_of`, the next power of two, `inv_ring` (the
+//! inverse modulo `2^Bits`),
 //! Montgomery's product and square `mul_redc` and `square_redc` (with `checked_mul_redc` and
 //! `checked_square_redc`) for `Uint`, the arithmetic modulo a modulus (`reduce_mod`, `add_mod`,
 //! `sub_mod`, `neg_mod`, `mul_mod`, `pow_mod` and `inv_mod`, each with a `checked_*` form, with a
@@ -233,7 +242,9 @@
 //! storage: the product of two `u256` is a `u512`. The bit operations of the native integers work
 //! at the width too: the counts of ones and zeros, the highest and the lowest one, the bit
 //! reversal, the rotations, the shifts in every form, the unbounded and the exact shifts, a bit
-//! read and written by its index, and the casts between `Uint` and `Int` of the same width, with
+//! read and written by its index, bit fields extracted from the native integers (`extract_u8` to
+//! `extract_i128`, bounded by [`FieldOf`]), and the casts between `Uint` and `Int` of the same
+//! width, with
 //! the operators `!`, `&`, `|`, `^`, `<<` and `>>`; a shift amount is bounded by `Bits`, and
 //! `bitand`, `bitor`, `bitxor` and `not` do the bitwise operations as `const fn`s for constant
 //! contexts.
@@ -258,14 +269,16 @@
 //! [`FromFloatError`] (see [Floats](Uint#floats)).
 //!
 //! Generic code reaches the same items through traits, each with one implementation for every
-//! storage of a kind, in two layers. The general layer, [`FixedInteger`], with `BITS`, `is_zero`,
-//! `is_one`, the operators, the text and the functions `zero`, `min_value`, `max_value` and
-//! `from_str_radix`, and [`IntegerOne`], with `one`, requires `Clone` but not `Copy`, and needs of
-//! the storage only its storage trait and `Clone`: its functions `zero`, `min_value`, `max_value`
-//! and `one` compute the values of the inherent constants `ZERO`, `MIN`, `MAX` and `ONE`.
-//! [`IntegerAssign`] adds the compound assignments, for a storage that holds the value in place.
-//! The const layer, [`ConstFixedInteger`] and [`ConstIntegerOne`], adds `Copy` and these constants,
-//! which a generic `const fn` can read.
+//! storage of a kind and for the ten fixed-width native integers (`u8` to `u128` and `i8` to
+//! `i128`; `usize` and `isize` are omitted because their bit width varies with the target), in two
+//! layers. The general layer, [`FixedInteger`], with `BITS`, `SIGNED`, `is_zero`, `is_one`, the
+//! operators, the text and the functions `zero`, `min_value`, `max_value` and `from_str_radix`,
+//! and [`IntegerOne`], with `one`, requires `Clone` but not `Copy`, and needs of the storage only
+//! its storage trait and `Clone`: its functions `zero`, `min_value`, `max_value` and `one` compute
+//! the values of the inherent constants `ZERO`, `MIN`, `MAX` and `ONE`. [`IntegerAssign`] adds the
+//! compound assignments, for a storage that holds the value in place. The const layer,
+//! [`ConstFixedInteger`] and [`ConstIntegerOne`], adds `Copy` and these constants, which a generic
+//! `const fn` can read.
 //! [`UnsignedFixedInteger`] and [`SignedFixedInteger`] have the methods of each sign, the families
 //! [`OverflowingOps`], [`CheckedOps`], [`WrappingOps`], [`SaturatingOps`], [`StrictOps`] and
 //! [`UncheckedOps`] the arithmetic, [`IntegerMath`], [`ExtendedGcd`], [`UnsignedMath`] and
@@ -280,12 +293,19 @@
 //! families, the math traits ([`ExtendedGcd`] for `Int<B>` at every width and for `Uint<B>` except
 //! at one bit), [`ModularOps`], the bit traits, [`IntegerBytes`], the casts and [`IntegerFloat`];
 //! [`IntegerOne`] and [`ConstIntegerOne`] with a width that holds one; and [`IntegerByteOrder`]
-//! with `B: WholeBytes`. The trait methods are not `const`, so constant contexts call the inherent
-//! `const fn`s, which a concrete type reaches without importing a trait.
+//! with `B: WholeBytes`. On `u8` to `u128` and `i8` to `i128`, a value receiver
+//! (`x.checked_add(1)`) continues to call the standard library's inherent method; with a trait
+//! imported, a reference
+//! receiver (`r: &u8`) resolves to the `&self` trait method first (`(*r).checked_add(1)` or
+//! destructuring `|&x|` calls the inherent method, and a qualified path disambiguates when
+//! `num-traits` or `num-integer` is also in scope; see
+//! [Method resolution on native integers](FixedInteger#method-resolution-on-native-integers)). The
+//! trait methods are not `const`, so constant contexts call the inherent `const fn`s of [`Uint`]
+//! and [`Int`], which a concrete type reaches without importing a trait.
 //!
 //! ```
 //! use karat::{
-//!   BitWidth, CheckedCastFrom, CheckedOps, FixedInteger, Int, RoundingMode, Uint, i256,
+//!   BitWidth, CheckedCastFrom, CheckedOps, FixedInteger, Int, RoundingMode, Uint, i7, i256, n,
 //!   typenum::{U7, U24, U200},
 //!   u7,
 //! };
@@ -319,6 +339,7 @@
 //! assert_eq!(SMALL.wrapping_add(&u7::new(28)), u7::ZERO);
 //! assert_eq!(SMALL / u7::new(7), u7::new(14));
 //! assert_eq!(SMALL.checked_rem(&u7::ZERO), None);
+//! assert_eq!(SMALL.checked_add_signed(&i7::new(-3)), Some(u7::new(97)));
 //! assert_eq!(SMALL.isqrt(), u7::new(10));
 //! assert_eq!(SMALL.gcd(&u7::new(42)), u7::new(2));
 //!
@@ -326,10 +347,15 @@
 //! assert_eq!(SMALL.count_ones(), 3);
 //! assert_eq!(SMALL << 1u32, u7::new(72));
 //! assert_eq!(SMALL.checked_shl(7), None);
+//! assert_eq!(u7::extract_u16(0x0640, 4), SMALL);
+//! assert_eq!(i7::new(-5).to_bits(), 0x7b);
+//! assert_eq!(i7::from_bits(0x7b), i7::new(-5));
 //!
 //! // The text of 7 bits, in which 128 overflows.
 //! assert_eq!(format!("{SMALL:#b} {SMALL:x} {SMALL:e}"), "0b1100100 64 1e2");
 //! assert_eq!(u7::from_str_radix("64", 16), Ok(SMALL));
+//! assert_eq!(n!(0x64 as u7), SMALL);
+//! assert_eq!(SMALL.checked_add(&n!(27)), Some(u7::MAX));
 //! assert!("128".parse::<u7>().is_err());
 //!
 //! // The bytes of 7 bits, and of 24, a whole number of bytes, in reverse order.
@@ -369,10 +395,12 @@
 //! `core::num::NonZero<u8>`, whose niche gives `Option` the size of the integer, or the array
 //! itself. Without `Repr`, the storage is that of the default storage, so `NonZeroUint<U7>` holds a
 //! `NonZero<u8>`, and [`NonZeroOf<T>`](NonZeroOf) names the non-zero integer of the integer `T`, as
-//! in `NonZeroOf<u7>`. In each storage, `new` makes a value of the integer of the same width and
+//! in `NonZeroOf<u7>` or `NonZeroOf<u8>` (`core::num::NonZero<u8>`). In each storage, `new` makes a
+//! value of the integer of the same width and
 //! storage, returning `None` for zero, `new_unchecked`, a `const unsafe fn`, leaves that check to
 //! the caller, and `get` returns it; `from_str_radix` and `FromStr` parse a value as the integer
-//! does, with the error of the kind `Zero` for zero, as the native `NonZero` integers do, the
+//! does, with the error of the kind `Zero` for zero, as the native `NonZero` integers do, [`n!`]
+//! writes a non-zero literal at compile time (rejecting zero), the
 //! formats write what the integer writes, and at a width of whole bytes the byte order is that of
 //! the integer. The non-zero integers have the methods of the native `NonZero` integers at the
 //! width as `const fn`s, such as `checked_mul`, `ilog2` and `cast_signed`, the division and the
@@ -382,16 +410,21 @@
 //! zero, and the conversions with the native `NonZero` integers go by the directions of the
 //! integers with the native integers. The casts take them as sources, into any integer, and as
 //! targets of the casts that check, which return `None` for zero, and of `widen` from a non-zero
-//! integer (see [Conversions](NonZeroUint#conversions)). Generic code reaches them through traits
-//! in two layers, as for the integers: [`FixedNonZero`], [`UnsignedNonZero`], [`SignedNonZero`]
-//! and [`NonZeroLimits`], which every storage implements, and [`ConstNonZeroLimits`], with the
-//! constants `MIN` and `MAX`; [`IntegerNonZero`] relates an integer to its non-zero integer, and
-//! [`IntegerByteOrder`] gives them the byte order, as it gives the integers.
+//! integer (see [Conversions](NonZeroUint#conversions)). Generic code reaches them, and
+//! [`core::num::NonZero`] of `u8` to `u128` and `i8` to `i128`, through traits in two layers, as
+//! for the integers: [`FixedNonZero`], [`UnsignedNonZero`], [`SignedNonZero`] and
+//! [`NonZeroLimits`], which every storage and native `NonZero` implements, and
+//! [`ConstNonZeroLimits`], with the constants `MIN` and `MAX`; [`IntegerNonZero`] relates an
+//! integer (`Uint`, `Int`, or `u8` to `u128` and `i8` to `i128`) to its non-zero integer, and
+//! [`IntegerByteOrder`] gives all of them that are whole bytes wide the byte order, as it gives the
+//! integers.
 //!
 //! ```
-//! use karat::{NonZeroOf, NonZeroUint, typenum::U7, u7};
+//! use karat::{NonZeroOf, NonZeroUint, n, typenum::U7, u7};
 //!
 //! let parts = NonZeroUint::<U7>::new(u7::new(4)).unwrap();
+//! const PARTS: NonZeroUint<U7> = n!(4);
+//! assert_eq!(PARTS, parts);
 //! assert_eq!(u7::new(100) / parts, u7::new(25));
 //! assert_eq!(parts.checked_mul(&parts).map(|square| square.get()), Some(u7::new(16)));
 //! assert_eq!(NonZeroOf::<u7>::new(u7::ZERO), None);
@@ -401,6 +434,68 @@
 //! assert_eq!(NonZeroOf::<u7>::try_from(u7::new(4)), Ok(parts));
 //! assert_eq!(u7::ZERO.checked_cast::<NonZeroOf<u7>>(), None);
 //! assert_eq!(parts.widen::<u64>(), 4);
+//! ```
+//!
+//! [`Wrapping<T>`](Wrapping) and [`Saturating<T>`](Saturating) fix an overflow policy in the type,
+//! with `#[repr(transparent)]` and a public field (`pub T`) matching [`core::num::Wrapping`] and
+//! [`core::num::Saturating`]. Over [`Uint`] and [`Int`] for every storage, their operators and
+//! `Sum`/`Product` folds wrap or saturate in every build regardless of `overflow-checks` (compound
+//! assignments accept both wrappers and bare integers, as in `w += x`, and preserve the heap
+//! allocation and working-space contracts on `Box` and shared pointers); for the native integers,
+//! `core::num`'s wrappers provide the operators. Beyond `core::num`, they implement `From` both
+//! ways with `Uint` and `Int`, `Borrow`/`BorrowMut`/`AsRef`/`AsMut`, `FromStr`, `LowerExp` and
+//! `UpperExp` (`Debug` writes `T` directly), [`n!`] literals, zero-copy `const fn` views over
+//! references, slices and arrays (`from_ref`, `from_mut`, `from_slice`, `from_slice_mut`,
+//! `from_array_ref`, `from_array_mut`, `as_inner_slice`, `as_inner_slice_mut`, `as_inner_array`,
+//! `as_inner_array_mut`) and `std`/`alloc` in-place conversions of `Vec`, `Box<[T]>`, `Rc<[T]>`
+//! and `Arc<[T]>` (`from_vec`, `into_inner_vec`, `from_boxed_slice`, `into_inner_boxed_slice`,
+//! `from_rc_slice`, `into_inner_rc_slice`, `from_arc_slice`, `into_inner_arc_slice`), and
+//! transparent `Serialize` and `Deserialize` under `serde`.
+//!
+//! ```
+//! use karat::{Saturating, Wrapping, i7, n, u7};
+//!
+//! let mut w: Wrapping<u7> = n!(127);
+//! w += u7::ONE;
+//! assert_eq!(w, Wrapping(u7::ZERO));
+//! assert_eq!(-Wrapping(u7::ONE), Wrapping(u7::MAX));
+//! assert_eq!(Saturating(i7::MIN) / Saturating(i7::new(-1)), Saturating(i7::MAX));
+//!
+//! let mut values = [u7::new(120), u7::MAX];
+//! for item in Wrapping::from_slice_mut(&mut values) {
+//!   *item += u7::new(10);
+//! }
+//! assert_eq!(values, [u7::new(2), u7::new(9)]);
+//! ```
+//!
+//! [`FixedBits<Bits, Repr>`](FixedBits) is a fixed-width array of `Bits` bits with
+//! `#[repr(transparent)]` over [`Uint<Bits, Repr>`](Uint) and no numeric arithmetic: for hashes,
+//! keys, masks, digests and bit vectors over any inline or heap storage of `Uint` (with the
+//! eighteen lowercase aliases [`b0`] to [`b4096`], distinct from `typenum`'s uppercase type-level
+//! bits [`typenum::B0`] and [`typenum::B1`]). Its `const fn` bridge (`from_uint`, `as_uint`,
+//! `as_uint_mut`), `into_uint`, `From`, `Borrow`/`BorrowMut`/`AsRef`/`AsMut`, and the same
+//! zero-copy reference, slice, array, `Vec` and heap-slice views as `Wrapping` and `Saturating`
+//! cross with `Uint` without cloning or allocating, `Ord` compares in big-endian byte order and
+//! `Hash` matches `Uint`, `!`, `&`, `|` and `^` work at `Bits` bits, and `<<` and `>>` by `u32`
+//! shift bits out and zeros in, producing `ZERO` for any shift of `Bits` or more without
+//! overflowing. It provides bit queries, rotations, `reverse_bits`, byte arrays, slices and
+//! `swap_bytes`, [`n!`] literals, fixed-width hexadecimal text (`0x` plus `2 * BYTES` digits on
+//! `Display` and `Debug`, raw digits on `LowerHex` and `UpperHex`, all honouring width, fill and
+//! alignment, parsed by `FromStr` with [`ParseBitsError`]), and under `serde` that same
+//! fixed-width `0x` string in every format alongside `serde::{fixed_hex, be_bytes, le_bytes}`.
+//!
+//! ```
+//! use karat::{FixedBits, ParseBitsError, Uint, b32, b256, n, typenum::U12};
+//!
+//! const MASK: b256 = n!(0xff);
+//! assert_eq!((MASK >> 8u32), b256::ZERO);
+//! assert_eq!(FixedBits::from_ref(&Uint::<U12>::MAX).to_string(), "0x0fff");
+//!
+//! let word: b32 = "0xdeadbeef".parse()?;
+//! assert_eq!(word.swap_bytes().to_string(), "0xefbeadde");
+//! assert_eq!(format!("{word:_>12}"), "__0xdeadbeef");
+//! assert_eq!("0x1000".parse::<FixedBits<U12>>(), Err(ParseBitsError::Overflow));
+//! # Ok::<(), ParseBitsError>(())
 //! ```
 //!
 //! # Working space
@@ -421,6 +516,11 @@
 //! library, and panics where it does not. On a target whose largest allocation, `isize::MAX`
 //! bytes, is smaller than the working space of a call, the call computes as it does without `std`
 //! or `alloc`.
+//!
+//! A product or a power of the checked and the saturating methods, such as `checked_mul`, or of
+//! [`Saturating`] multiplies nothing, and takes no working space, where the bit lengths of its
+//! operands prove that it overflows, as they do for nearly every overflow in a storage of more than
+//! 8 limbs.
 //!
 //! Without `std` or `alloc` (including with `triomphe` alone), and for inherent `const fn`s, native
 //! integers, and decimals, working space stays on the stack. The stack budget is `WORK_STACK`, or
@@ -532,7 +632,8 @@
 //! # `serde`
 //!
 //! The `serde` feature implements `Serialize` and `Deserialize` for [`Decimal`], [`Scaled`],
-//! [`RoundingMode`] and the integers [`Uint`], [`Int`], [`NonZeroUint`] and [`NonZeroInt`]. The
+//! [`RoundingMode`], the integers [`Uint`], [`Int`], [`NonZeroUint`] and [`NonZeroInt`], their
+//! [`Wrapping`] and [`Saturating`] wrappers, and [`FixedBits`]. The
 //! impls are written against `serde_core`, whose traits `serde` re-exports from version 1.0.220 on,
 //! so they need a build whose `serde` is 1.0.220 or later; an older `serde` defines traits of its
 //! own. The feature enables `serde_core` without its default features and nothing else, so it turns
@@ -554,19 +655,24 @@
 //! human-readable format, a value of up to 64 or of more than 128 bits reads from any integer that
 //! the format gives and from a decimal string, and one of 65 to 128 bits from a 128-bit integer, as
 //! `u128` reads; in other formats each class reads through its own method. A non-zero integer is
-//! written and read as its integer, and zero does not read. The forms, the formats and the limits
-//! are in [`serde`](Uint#serde).
+//! written and read as its integer, and zero does not read. [`FixedBits`] is written and read as
+//! its fixed-width `0x` hexadecimal string (`0x` followed by `2 * BYTES` digits) in every format,
+//! human-readable or binary, and is also accepted by `karat::serde::{fixed_hex, be_bytes,
+//! le_bytes}`. The forms, the formats and the limits are in [`serde`](Uint#serde).
 //!
 //! No error that karat builds names the rejected input. When it reads a decimal or a `Scaled`, every
 //! input but a string, such as a number, gets the fixed message
-//! `expected a decimal value as a string`, and when it reads an integer, every input but an integer
-//! or a decimal string gets `expected an integer`; the fixed message also replaces an error that
+//! `expected a decimal value as a string`, when it reads an integer, every input but an integer
+//! or a decimal string gets `expected an integer`, and when it reads a [`FixedBits`], every input
+//! but a string gets `expected a hexadecimal string`; the fixed message also replaces an error that
 //! the format builds from karat's description of the expected input. An error that a format builds
 //! without that description, such as ciborium's type errors, passes through as the format wrote it,
 //! and so does every other error of the format, such as the end of the input, an I/O error or a
-//! missing field. A string that does not parse as a decimal reports its [`ParseError`], and an
-//! integer that does not fit reports std's error. This covers numbers only: reading a rounding mode
-//! reports the rejected name and the accepted ones.
+//! missing field. A string that does not parse as a decimal reports its [`ParseError`], an
+//! integer that does not fit reports std's error, and a [`FixedBits`] string that fails the
+//! fixed-width hexadecimal grammar reports the prefix, length, digit or overflow error. This covers
+//! numbers and bit arrays only: reading a rounding mode reports the rejected name and the accepted
+//! ones.
 //!
 //! # `arbitrary`, `proptest` and `quickcheck`
 //!
@@ -688,13 +794,13 @@ pub use decimal::{
 };
 pub use integer::{
   ArrayInteger, BoundedCastFrom, ByteArray, CheckedCastFrom, CheckedOps, ConstFixedInteger,
-  ConstIntegerOne, ConstNonZeroLimits, ExtendedGcd, FixedInteger, FixedNonZero, FromByteArray,
-  FromFloatError, FromLimbs, Int, IntegerAssign, IntegerBits, IntegerByteOrder, IntegerBytes,
-  IntegerFloat, IntegerMath, IntegerNonZero, IntegerOne, ModularOps, NativeInteger, NonZeroInt,
-  NonZeroLimits, NonZeroOf, NonZeroUint, OverflowingOps, SaturatingOps, SignedBits,
-  SignedFixedInteger, SignedMath, SignedNonZero, StrictOps, TruncateFrom, TryNewError, Uint,
-  UncheckedOps, UnsignedBits, UnsignedDigits, UnsignedFixedInteger, UnsignedMath, UnsignedNonZero,
-  WidenFrom, WrappingOps,
+  ConstIntegerOne, ConstNonZeroLimits, ExtendedGcd, FieldOf, FixedBits, FixedInteger, FixedNonZero,
+  FromByteArray, FromFloatError, FromLimbs, Int, IntegerAssign, IntegerBits, IntegerByteOrder,
+  IntegerBytes, IntegerFloat, IntegerMath, IntegerNonZero, IntegerOne, ModularOps, NativeInteger,
+  NonZeroInt, NonZeroLimits, NonZeroOf, NonZeroUint, OverflowingOps, ParseBitsError, Saturating,
+  SaturatingOps, SignedBits, SignedFixedInteger, SignedMath, SignedNonZero, StrictOps,
+  TruncateFrom, TryNewError, Uint, UncheckedOps, UnsignedBits, UnsignedDigits,
+  UnsignedFixedInteger, UnsignedMath, UnsignedNonZero, WidenFrom, Wrapping, WrappingOps,
 };
 pub use layout::{
   DigitCount, DivIntermediate, FitsDigits, InlineStorage, Layout, MutableStorage, Pick, Storage,
@@ -833,18 +939,22 @@ mod sample;
 #[cfg(feature = "serde")]
 #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
 pub mod serde;
+mod view;
 mod width;
 
-/// The items that the expansion of [`dec!`] names from the crate that calls it. They are not part
-/// of the API, and may change in any release.
+/// The items that the expansions of [`dec!`] and [`n!`] name from the crate that calls them. They
+/// are not part of the API, and may change in any release.
 #[doc(hidden)]
 pub mod __private {
   pub use core::{concat, primitive::str, stringify};
 
-  pub use crate::decimal::{DecimalLiteral, LiteralText};
+  pub use crate::{
+    decimal::{DecimalLiteral, LiteralText},
+    integer::IntegerLiteral,
+  };
 
-  /// A value of type `T`. The expansion of `dec!` with `as Type` gives its value the type through
-  /// this struct, outside the block whose items would shadow a name in the type.
+  /// A value of type `T`. The expansions of `dec!` and `n!` with `as Type` give their value the
+  /// type through this struct, outside the block whose items would shadow a name in the type.
   pub struct Typed<T> {
     /// The value.
     pub value: T,
