@@ -1,5 +1,7 @@
-//! The generator and the shrinking chain that the `arbitrary`, `proptest` and `quickcheck` features
-//! share. The features differ only in where the random choices come from, a [`Source`].
+//! The generators and shrinking chains of the decimals, `FixedBytes` and `FixedHash` that the
+//! `arbitrary`, `proptest` and `quickcheck` features share. Those of the floats are in
+//! `crate::float::sample`. The features differ only in where the random choices come from, a
+//! [`Source`].
 //!
 //! A coefficient is an edge value with probability 1/8. Otherwise it is built digit by digit: its
 //! number of digits is uniform in `1..=D`, where `D = Integral + Fraction`, its first digit is

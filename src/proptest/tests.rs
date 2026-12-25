@@ -20,7 +20,7 @@ use typenum::{U0, U8, U10, U18, U307, U308};
 
 use super::{
   DecimalStrategy, DecimalValueTree, FixedBytesStrategy, FixedBytesValueTree, FixedHashStrategy,
-  FixedHashValueTree,
+  FixedHashValueTree, FloatStrategy, FloatValueTree,
 };
 use crate::{
   B8, B32, B160, B256, B520, B2048, Decimal, FixedByteSeq, FixedBytes, FixedHash, H1, H20, H160,
@@ -349,7 +349,7 @@ fn clone_and_format<T: Clone + Copy + Debug>(value: &T) -> String {
 }
 
 #[test]
-fn strategy_and_tree_impls_need_no_bounds_on_the_digit_counts() {
+fn strategy_and_tree_impls_need_no_bounds() {
   let strategy = DecimalStrategy::<Bare, Bare, Bare> {
     decimal: PhantomData,
   };
@@ -358,6 +358,15 @@ fn strategy_and_tree_impls_need_no_bounds_on_the_digit_counts() {
   assert_eq!(
     clone_and_format(&tree),
     "DecimalValueTree { parent: -5, current: -5, cursor: None, exhausted: false }"
+  );
+
+  let float_strategy = FloatStrategy::<Bare, Bare, Bare, Bare> { float: PhantomData };
+  assert_eq!(clone_and_format(&float_strategy), "FloatStrategy");
+  let float_tree = FloatValueTree::<Bare, Bare, Bare, Bare>::new(5);
+  let float_tree_text = clone_and_format(&float_tree);
+  assert!(
+    float_tree_text.starts_with("FloatValueTree"),
+    "{float_tree_text}"
   );
 
   let fb_strategy = FixedBytesStrategy::<Bare, Bare> { bytes: PhantomData };

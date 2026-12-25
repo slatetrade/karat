@@ -1,5 +1,5 @@
-//! `proptest` support: [`Arbitrary`] for [`Decimal`], [`RoundingMode`], [`FixedBytes`], and
-//! [`FixedHash`], together with their strategies and value trees.
+//! `proptest` support: [`Arbitrary`] for [`Decimal`], [`Float`], [`RoundingMode`], [`FixedBytes`],
+//! and [`FixedHash`], together with their strategies and value trees.
 //!
 //! `any::<Decimal<I, F, R>>()` returns a [`DecimalStrategy`], which draws values from the runner's
 //! random number generator as the [crate documentation](crate#arbitrary-proptest-and-quickcheck)
@@ -9,6 +9,10 @@
 //! Shrinking stops at a failing value none of whose candidates fail, which is not necessarily the
 //! smallest failing value. `any::<RoundingMode>()` chooses a mode uniformly and shrinks toward
 //! [`Down`](RoundingMode::Down).
+//!
+//! `any::<Float<E, M, C, R>>()` returns a [`FloatStrategy`], whose [`FloatValueTree`] shrinks a
+//! failing float toward zero, and a number toward few significant bits and toward one, and does not
+//! try a value again that has passed.
 //!
 //! `any::<FixedBytes<B, R>>()` and `any::<FixedHash<B, R>>()` return [`FixedBytesStrategy`] and
 //! [`FixedHashStrategy`], drawing structured boundary values with probability 1/8 and uniform
@@ -27,7 +31,9 @@ use ::proptest::{
 };
 
 use crate::{
-  BytesRepr, Decimal, FitsBytes, FixedBytes, FixedHash, Rounded, RoundingMode,
+  BytesRepr, Decimal, FitsBytes, FixedBytes, FixedHash, Float, FloatLayout, FloatRepr, Rounded,
+  RoundingMode,
+  float::{self, sample::Search},
   layout::{Layout, Storage, Token},
   sample::{self, BytesMarker, Chain, DecimalMarker, MODES, Source, bytes_shrink_candidate},
 };
@@ -659,6 +665,139 @@ where
       inner: D::arbitrary_with(args),
       _policy: PhantomData,
     }
+  }
+}
+
+/// Marks a type that produces floats without holding one, as `DecimalMarker` does for the decimals.
+type FloatMarker<E, M, C, R> = PhantomData<fn() -> Float<E, M, C, R>>;
+
+/// The strategy of [`Float<E, M, C, R>`](Float), which `any::<Float<E, M, C, R>>()` returns.
+///
+/// It draws values as the [crate documentation](crate#arbitrary-proptest-and-quickcheck)
+/// describes, and its value tree is a [`FloatValueTree`].
+#[must_use = "strategies do nothing unless used"]
+pub struct FloatStrategy<E, M, C, R> {
+  float: FloatMarker<E, M, C, R>,
+}
+
+impl<E, M, C, R> fmt::Debug for FloatStrategy<E, M, C, R> {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str("FloatStrategy")
+  }
+}
+
+impl<E, M, C, R> Clone for FloatStrategy<E, M, C, R> {
+  fn clone(&self) -> Self {
+    *self
+  }
+}
+
+impl<E, M, C, R> Copy for FloatStrategy<E, M, C, R> {}
+
+impl<E, M, C, R> Strategy for FloatStrategy<E, M, C, R>
+where
+  R: FloatRepr,
+  (E, M, C): FloatLayout<R>,
+{
+  type Tree = FloatValueTree<E, M, C, R>;
+  type Value = Float<E, M, C, R>;
+
+  fn new_tree(&self, runner: &mut TestRunner) -> NewTree<Self> {
+    let mut source = Runner {
+      runner,
+      reason: None,
+    };
+    let value: Float<E, M, C, R> = float::sample::float(&mut source);
+    match source.reason {
+      Some(reason) => Err(reason),
+      None => Ok(FloatValueTree::new(value.repr.word(Token::new()))),
+    }
+  }
+}
+
+/// The value tree of [`Float<E, M, C, R>`](Float), which shrinks a float toward zero, and a number
+/// toward few significant bits and toward one.
+///
+/// Its candidates for a failing value are, in this order and without the value itself:
+///
+/// - `+0`;
+/// - for a NaN, the default NaN; for an infinity, `+∞` and then the largest number of its sign; for
+///   an [`X87`](crate::X87) pseudo-denormal, the canonical encoding of its value;
+/// - for a number, the highest set bit of its significand alone, then its two highest, and so on;
+/// - the magnitude of a negative number;
+/// - the number with the exponent 0, so that it lies between 1 and 2 in magnitude, and then with
+///   exponents ever nearer to its own, each halfway from the last one.
+///
+/// When a candidate fails, the tree continues from it, and it does not try a value again that has
+/// passed. It stops at a failing value, which is not necessarily the simplest one.
+pub struct FloatValueTree<E, M, C, R> {
+  search: Search,
+  float: FloatMarker<E, M, C, R>,
+}
+
+impl<E, M, C, R> FloatValueTree<E, M, C, R> {
+  /// Returns a tree that starts from `bits`, those of a float of the type.
+  pub(crate) const fn new(bits: u128) -> Self {
+    Self {
+      search: Search::new(bits),
+      float: PhantomData,
+    }
+  }
+}
+
+impl<E, M, C, R> fmt::Debug for FloatValueTree<E, M, C, R> {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.debug_struct("FloatValueTree")
+      .field("search", &self.search)
+      .finish()
+  }
+}
+
+impl<E, M, C, R> Clone for FloatValueTree<E, M, C, R> {
+  fn clone(&self) -> Self {
+    *self
+  }
+}
+
+impl<E, M, C, R> Copy for FloatValueTree<E, M, C, R> {}
+
+impl<E, M, C, R> ValueTree for FloatValueTree<E, M, C, R>
+where
+  R: FloatRepr,
+  (E, M, C): FloatLayout<R>,
+{
+  type Value = Float<E, M, C, R>;
+
+  fn current(&self) -> Float<E, M, C, R> {
+    Float::wrap(R::from_word(self.search.current, Token::new()))
+  }
+
+  fn simplify(&mut self) -> bool {
+    self.search.failed::<(E, M, C)>()
+  }
+
+  fn complicate(&mut self) -> bool {
+    // Past the last candidate the search steps back to the failing value, so the state changes
+    // either way. A tuple of strategies shrinks its next component only after a `true`.
+    let trying = self.search.is_trying();
+    if trying {
+      self.search.passed::<(E, M, C)>();
+    }
+    trying
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "proptest")))]
+impl<E, M, C, R> Arbitrary for Float<E, M, C, R>
+where
+  R: FloatRepr,
+  (E, M, C): FloatLayout<R>,
+{
+  type Parameters = ();
+  type Strategy = FloatStrategy<E, M, C, R>;
+
+  fn arbitrary_with(_: ()) -> FloatStrategy<E, M, C, R> {
+    FloatStrategy { float: PhantomData }
   }
 }
 

@@ -783,9 +783,9 @@
 //! # `arbitrary`, `proptest` and `quickcheck`
 //!
 //! The `arbitrary`, `proptest` and `quickcheck` features implement the `Arbitrary` trait of each
-//! crate for [`Decimal`], [`RoundingMode`], [`FixedBytes`], and [`FixedHash`], for fuzzing and
-//! property tests. All three draw a decimal the same way. With probability 1/8 it is an edge
-//! value: zero, one unit in the last place, one when `Integral` is nonzero, `MAX`, or a
+//! crate for [`Decimal`], [`Float`], [`RoundingMode`], [`FixedBytes`], and [`FixedHash`], for
+//! fuzzing and property tests. All three draw a decimal the same way. With probability 1/8 it is an
+//! edge value: zero, one unit in the last place, one when `Integral` is nonzero, `MAX`, or a
 //! coefficient of `10^k`, `10^k - 1`, `5 * 10^k` or `15 * 10^k` for a uniform `k`, the last two
 //! being rounding ties. Otherwise the number of
 //! digits of its coefficient is uniform between one and `Integral + Fraction`, and the coefficient
@@ -794,6 +794,15 @@
 //! trailing digits, fewer than all of them, is then zero, which makes values on a coarser step,
 //! such as `64250.50`, frequent. A signed storage gives a nonzero value either sign with equal
 //! probability.
+//!
+//! A float, too, is drawn the same way by all three. With probability 1/8 it is an edge value of
+//! its format, with either sign: zero, the smallest or the largest subnormal number, the smallest
+//! normal one, one, the largest number, or the default NaN or the infinity of a format that has
+//! them. Otherwise its bits are uniform, so that every encoding of the format can occur. The
+//! exponent of a number is then uniform over the whole range of the format, so two numbers of
+//! [`f80`] or [`aliases::f128`] are rarely of similar size. Half of the uniform patterns of [`f80`]
+//! would be encodings that the x87 does not support; seven in eight patterns get the integer bit
+//! that their exponent asks for, and a pseudo-denormal is one of the edge values.
 //!
 //! The `arbitrary` feature reads each choice through `Unstructured::int_in_range`: one byte, or two
 //! for a choice among more than 256 values, which only a type of more than 256 digits makes. It
@@ -828,8 +837,15 @@
 //! flags, `0x55..`/`0xaa..`, and leading/trailing zero-byte prefixes) with probability 1/8 and
 //! uniform canonical bytes with probability 7/8, shrinking by clearing trailing non-zero bytes and
 //! bits toward zero. The `proptest` feature enables the `std` feature of `proptest` and adds the
-//! module `karat::proptest`, with the strategies and value trees for decimals, `FixedBytes`, and
-//! `FixedHash`.
+//! module `karat::proptest`, with the strategies and value trees for decimals, floats, `FixedBytes`,
+//! and `FixedHash`.
+//!
+//! They shrink a failing float toward zero, and a number toward few significant bits and toward
+//! one. They try `+0`; for a NaN the default NaN, and for an infinity `+∞` and the largest number
+//! of its sign; for a number the highest set bit of its significand alone, the two highest, and so
+//! on, then its magnitude, and then the exponent 0 and exponents ever nearer to its own. `proptest`
+//! does not try a value again that has passed, and `quickcheck` starts over from each value that
+//! fails. The value that they stop at is not necessarily the simplest one that fails.
 //!
 //! ```
 //! # #[cfg(feature = "proptest")]
@@ -847,6 +863,20 @@
 //!   if let Ok(rounded) = price.quantize(&tick, mode) {
 //!     prop_assert!(rounded.is_multiple_of(&tick));
 //!   }
+//! });
+//! # }
+//! ```
+//!
+//! ```
+//! # #[cfg(feature = "proptest")]
+//! # {
+//! use karat::bf16;
+//! use proptest::prelude::*;
+//!
+//! // Every number of `bf16` is an `f32`, and comes back from it.
+//! proptest!(|(x in any::<bf16>())| {
+//!   prop_assume!(!x.is_nan());
+//!   prop_assert_eq!(bf16::from_f32(x.to_f32()).to_bits(), x.to_bits());
 //! });
 //! # }
 //! ```

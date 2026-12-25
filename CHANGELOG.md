@@ -2,6 +2,15 @@
 
 FEATURES
 
+- With the `arbitrary`, `proptest` and `quickcheck` features, every `Float` implements the
+  `Arbitrary` trait of the crate: an edge value of its format one time in eight, with either sign,
+  and otherwise uniform bits, so that every encoding can occur; seven in eight patterns of `f80` get
+  the integer bit that their exponent asks for. `proptest` and `quickcheck` shrink a float toward
+  zero, and a number by keeping its highest set bits and by moving its exponent toward 0.
+  `karat::proptest` gains `FloatStrategy` and `FloatValueTree`.
+
+FEATURES
+
 - `Decimal<Integral, Fraction, Repr>`: exact fixed-point decimal numbers with type-level digit
   counts, stored in a native integer from `i8` to `i128` or from `u8` to `u128` (up to 38 digits),
   or in a wide integer from `i192` to `i1024` or from `u192` to `u1024` (up to 307 digits, or 308 in

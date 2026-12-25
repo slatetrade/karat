@@ -21,7 +21,7 @@ mod integral;
 mod order;
 mod power;
 mod rounding;
-#[cfg(feature = "arbitrary")]
+#[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
 mod sample;
 mod shortest;
 mod sign;
