@@ -397,6 +397,14 @@ macro_rules! heap_decimals {
         <Decimal<I, F, $integer<B, [u64; N]>> as DecimalFloat>::from_f32_shortest(value, mode)
           .map(Self::from_inline)
       }
+
+      #[inline]
+      fn from_float_shortest<S: BinaryFloat>(
+        value: S,
+        mode: RoundingMode,
+      ) -> Result<Self, FromFloatError> {
+        Self::from_float_shortest(value, mode)
+      }
     }
 
     #[cfg(feature = "serde")]

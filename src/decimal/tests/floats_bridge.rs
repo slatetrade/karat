@@ -9,7 +9,11 @@ use core::any::type_name;
 use std::sync::Arc;
 #[cfg(any(feature = "std", feature = "alloc"))]
 use std::{boxed::Box, rc::Rc};
-use std::{format, string::String, vec::Vec};
+use std::{
+  format,
+  string::{String, ToString},
+  vec::Vec,
+};
 
 use num_bigint::{BigInt, Sign};
 use rustc_apfloat::{Float as _, Round, ieee};
@@ -36,10 +40,11 @@ use crate::Int;
 use crate::{
   BinaryFloat, Decimal, DecimalFloat, FixedDecimal, Float, FloatLayout, FromFloatError,
   RoundingMode, Scaled,
-  aliases::{self, bf16, f4e2m1, f6e2m3, f8e4m3, f8e5m2, f80},
+  aliases::{self, bf16, f4e2m1, f6e2m3, f6e3m2, f8e4m3, f8e5m2, f80},
   bigint::{self, MODES, Tier, floats::Words, tier},
   float::tests::{
-    BF16, Class, F8E4M3, F8E5M2, F16, F32, F64, F80, F128, Model, StoragePattern,
+    BF16, Class, F4E2M1, F6E2M3, F6E3M2, F8E4M3, F8E5M2, F16, F32, F64, F80, F128, Model,
+    StoragePattern,
     exact::{self, Exact},
   },
   i192, i256, i320, i384, i448, i512, i576, i640, i704, i768, i832, i896, i960, i1024, u192, u256,
@@ -1416,4 +1421,601 @@ fn heap_storages_round_from_float() {
   check::<Decimal<U19, U56, Int<U256, Arc<[u64; 4]>>>>();
   #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
   check::<Decimal<U19, U56, Int<U256, TriompheArc<[u64; 4]>>>>();
+}
+
+/// Oracle for `T::from_float_shortest(x, mode)` derived from `format!("{x:e}")` rounded once by
+/// `bigint::round`.
+fn expected_shortest_from_float<T: FixedDecimal, S: FloatBits>(
+  model: Model,
+  bits: u128,
+  mode: RoundingMode,
+) -> Result<T, FromFloatError> {
+  let (class, _) = model.decode(bits);
+  match class {
+    Class::QuietNan | Class::SignalingNan | Class::Unsupported => return Err(FromFloatError::Nan),
+    Class::Infinity => return Err(FromFloatError::Infinite),
+    Class::Zero => return Ok(T::zero()),
+    Class::Subnormal | Class::Normal | Class::PseudoDenormal => {}
+  }
+  let x = S::from_bits_u128(bits);
+  let text = format!("{x:e}");
+  let (negative, body) = match text.strip_prefix('-') {
+    Some(rest) => (true, rest),
+    None => (false, text.as_str()),
+  };
+  let (mantissa, exp_text) = body.split_once('e').expect("scientific text");
+  let exp: i32 = exp_text.parse().expect("exponent");
+  let (whole, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+  let digits: BigInt = format!("{whole}{frac}").parse().expect("digits");
+  if digits.sign() == Sign::NoSign {
+    return Ok(T::zero());
+  }
+  let last_exp = i64::from(exp) - frac.len() as i64;
+  let places = i64::from(T::FRACTION) + last_exp;
+  let rounded = if places >= 0 {
+    // Digit count check before building huge powers of ten (e.g. `1e4900`).
+    let digit_count = (whole.len() + frac.len()) as i64;
+    if digit_count + places > i64::from(T::DIGITS) + 2 {
+      return Err(if negative {
+        FromFloatError::NegOverflow
+      } else {
+        FromFloatError::PosOverflow
+      });
+    }
+    let val = digits * bigint::pow10(places as u32);
+    if negative { -val } else { val }
+  } else {
+    let dropped = -places;
+    if dropped > 45 {
+      // Every shortest decimal has at most 36 digits, so below `10^-9 < 1/2`.
+      let unit = if negative {
+        BigInt::from(-1i8)
+      } else {
+        BigInt::from(1u8)
+      };
+      bigint::round(&unit, &BigInt::from(10u8), mode)
+    } else {
+      let val = if negative { -digits } else { digits };
+      bigint::round(&val, &bigint::pow10(dropped as u32), mode)
+    }
+  };
+  in_type(&rounded)
+}
+
+/// `from_float_shortest` on `f64` and `f32` matches `from_f64_shortest` and `from_f32_shortest`,
+/// which read core's formatted text.
+#[test]
+fn from_float_shortest_matches_core_for_f64_and_f32() {
+  type Wide = Decimal<U38, U38, i256>;
+  let f64s = [
+    0.0,
+    -0.0,
+    0.1,
+    -0.1,
+    0.1 + 0.2,
+    2.675,
+    -2.675,
+    64250.5,
+    1e21,
+    1e-21,
+    f64::MIN_POSITIVE,
+    -f64::MIN_POSITIVE,
+    f64::from_bits(1),
+    f64::MAX,
+    f64::MIN,
+    f64::INFINITY,
+    f64::NEG_INFINITY,
+    f64::NAN,
+  ];
+  let f32s = [
+    0.0f32,
+    -0.0,
+    0.1,
+    -0.1,
+    2.675,
+    -2.675,
+    64250.5,
+    1e21,
+    f32::MIN_POSITIVE,
+    -f32::MIN_POSITIVE,
+    f32::from_bits(1),
+    f32::MAX,
+    f32::MIN,
+    f32::INFINITY,
+    f32::NEG_INFINITY,
+    f32::NAN,
+  ];
+  for mode in MODES {
+    for x in f64s {
+      assert_eq!(
+        Di64::from_float_shortest(x, mode),
+        Di64::from_f64_shortest(x, mode),
+        "f64 {x:e} into Di64 ({mode})"
+      );
+      assert_eq!(
+        Wide::from_float_shortest(x, mode),
+        Wide::from_f64_shortest(x, mode),
+        "f64 {x:e} into Wide ({mode})"
+      );
+      assert_eq!(
+        Du64::from_float_shortest(x, mode),
+        Du64::from_f64_shortest(x, mode),
+        "f64 {x:e} into Du64 ({mode})"
+      );
+    }
+    for x in f32s {
+      assert_eq!(
+        Di64::from_float_shortest(x, mode),
+        Di64::from_f32_shortest(x, mode),
+        "f32 {x:e} into Di64 ({mode})"
+      );
+      assert_eq!(
+        Wide::from_float_shortest(x, mode),
+        Wide::from_f32_shortest(x, mode),
+        "f32 {x:e} into Wide ({mode})"
+      );
+      assert_eq!(
+        Du64::from_float_shortest(x, mode),
+        Du64::from_f32_shortest(x, mode),
+        "f32 {x:e} into Du64 ({mode})"
+      );
+    }
+  }
+}
+
+/// Checks `from_float_shortest` on `patterns` of format `S` against `format!("{x:e}")` rounded by
+/// `bigint::round`, into `Di64`, `Di128`, `Decimal<U38, U38, i256>` and `D0x308`.
+#[inline(never)]
+fn check_shortest_patterns<S: FloatBits>(model: Model, patterns: &[u128]) {
+  type D38x38 = Decimal<U38, U38, i256>;
+  let modes: &[RoundingMode] = if tier().is_miri() {
+    &[RoundingMode::HalfEven, RoundingMode::Up05]
+  } else {
+    &MODES
+  };
+  for &bits in patterns {
+    let x = S::from_bits_u128(bits);
+    for &mode in modes {
+      assert_eq!(
+        Di64::from_float_shortest(x, mode),
+        expected_shortest_from_float::<Di64, S>(model, bits, mode),
+        "{bits:#x} ({}) -> Di64 ({mode})",
+        type_name::<S>()
+      );
+      assert_eq!(
+        Di128::from_float_shortest(x, mode),
+        expected_shortest_from_float::<Di128, S>(model, bits, mode),
+        "{bits:#x} ({}) -> Di128 ({mode})",
+        type_name::<S>()
+      );
+      assert_eq!(
+        D38x38::from_float_shortest(x, mode),
+        expected_shortest_from_float::<D38x38, S>(model, bits, mode),
+        "{bits:#x} ({}) -> D38x38 ({mode})",
+        type_name::<S>()
+      );
+      assert_eq!(
+        D0x308::from_float_shortest(x, mode),
+        expected_shortest_from_float::<D0x308, S>(model, bits, mode),
+        "{bits:#x} ({}) -> D0x308 ({mode})",
+        type_name::<S>()
+      );
+    }
+  }
+}
+
+/// All nine karat float formats read through `from_float_shortest` match `format!("{x:e}")`
+/// rounded by `bigint::round`: every number of the formats of 8 bits or fewer, every 61st of the
+/// 16-bit formats (all in Full), and random `f80` and `f128` values (whose shortest texts reach 36
+/// digits).
+#[test]
+fn karat_formats_from_float_shortest_match_display_text() {
+  let step_small = if tier().is_miri() { 16 } else { 1 };
+  let p8: Vec<u128> = (0..256u128).step_by(step_small).collect();
+  let p6: Vec<u128> = (0..64u128).step_by(step_small.min(8)).collect();
+  let p4: Vec<u128> = (0..16u128).collect();
+  check_shortest_patterns::<f8e4m3>(F8E4M3, &p8);
+  check_shortest_patterns::<f8e5m2>(F8E5M2, &p8);
+  check_shortest_patterns::<f6e2m3>(F6E2M3, &p6);
+  check_shortest_patterns::<f6e3m2>(F6E3M2, &p6);
+  check_shortest_patterns::<f4e2m1>(F4E2M1, &p4);
+
+  let step16 = match tier() {
+    Tier::Full => 1,
+    Tier::Debug => 61,
+    Tier::Miri => 2053,
+  };
+  let p16: Vec<u128> = (0..65536u128).step_by(step16).collect();
+  check_shortest_patterns::<aliases::f16>(F16, &p16);
+  check_shortest_patterns::<bf16>(BF16, &p16);
+
+  let wide_count = match tier() {
+    Tier::Full => 256,
+    Tier::Debug => 64,
+    Tier::Miri => 4,
+  };
+  let mut words = Words::new(0x5eed_5407);
+  let mut make_wide = |model: Model| -> Vec<u128> {
+    let sign_bit = 1u128 << (model.bits() - 1);
+    let mut out = Vec::from([
+      0u128,
+      sign_bit,
+      1u128,
+      model.max_bits(),
+      model.infinity_bits().unwrap(),
+      model.nan_bits().unwrap(),
+    ]);
+    let p = model.precision();
+    let frac_mask = (1u128 << (p - 1)) - 1;
+    let explicit_j = if model.bits() == 80 { 1u128 << 63 } else { 0 };
+    for _ in 0..wide_count {
+      // Mix of in-range exponents and full-range exponents.
+      let e = if words.next() & 1 == 0 {
+        -1000 + (words.next() % 2000) as i32
+      } else {
+        model.emin() + (words.next() % (model.emax() - model.emin() + 1) as u64) as i32
+      };
+      let biased = (e + model.bias()) as u128;
+      let r = (u128::from(words.next()) << 64) | u128::from(words.next());
+      let sign = if words.next() & 1 == 1 { sign_bit } else { 0 };
+      out.push(sign | (biased << model.sig_bits) | explicit_j | (r & frac_mask));
+    }
+    out
+  };
+  let f80s = make_wide(F80);
+  let f128s = make_wide(F128);
+  check_shortest_patterns::<f80>(F80, &f80s);
+  check_shortest_patterns::<aliases::f128>(F128, &f128s);
+}
+
+/// Direct tests of `Decimal::from_shortest` at the edges of `u128`, especially 38 vs 39 dropped
+/// digits (`10^38` fits in `u128`, `10^39` does not).
+#[test]
+fn from_shortest_at_u128_edges() {
+  type Small = Decimal<U1, U0, i8>;
+  type Full128 = Decimal<U38, U0, i128>;
+  let half_36 = 5u128 * 10u128.pow(35);
+  let nines_36 = 10u128.pow(36) - 1;
+  let half_38 = 5u128 * 10u128.pow(37);
+  let nines_38 = 10u128.pow(38) - 1;
+  let digits_list = [
+    1u128,
+    half_36,
+    nines_36,
+    half_38 - 1,
+    half_38,
+    half_38 + 1,
+    nines_38,
+    u128::MAX,
+  ];
+  let exponents = [-36i32, -37, -38, -39, -40, -41, -5000, 0];
+
+  for digits in digits_list {
+    for exponent in exponents {
+      for negative in [false, true] {
+        for mode in MODES {
+          let expected_coeff = if exponent >= 0 {
+            let v = BigInt::from(digits) * bigint::pow10(exponent as u32);
+            if negative { -v } else { v }
+          } else {
+            let dropped = exponent.unsigned_abs();
+            if dropped > 45 {
+              let unit = if negative {
+                BigInt::from(-1i8)
+              } else {
+                BigInt::from(1u8)
+              };
+              bigint::round(&unit, &BigInt::from(10u8), mode)
+            } else {
+              let v = if negative {
+                -BigInt::from(digits)
+              } else {
+                BigInt::from(digits)
+              };
+              bigint::round(&v, &bigint::pow10(dropped), mode)
+            }
+          };
+          assert_eq!(
+            Small::from_shortest(negative, digits, exponent, mode),
+            in_type::<Small>(&expected_coeff),
+            "Small from_shortest neg={negative} digits={digits} exp={exponent} mode={mode}"
+          );
+          assert_eq!(
+            Full128::from_shortest(negative, digits, exponent, mode),
+            in_type::<Full128>(&expected_coeff),
+            "Full128 from_shortest neg={negative} digits={digits} exp={exponent} mode={mode}"
+          );
+        }
+      }
+    }
+  }
+}
+
+/// Golden shortest-text readings of floats into decimals across all eight modes.
+#[test]
+fn golden_shortest_floats_into_decimals() {
+  fn assert_texts<T: DecimalFloat, S: BinaryFloat>(x: S, expected: [&str; 8], label: &str) {
+    for (mode, text) in MODES.into_iter().zip(expected) {
+      assert_eq!(
+        T::from_float_shortest(x, mode),
+        Ok(value(text)),
+        "{label} ({mode})"
+      );
+    }
+  }
+  fn assert_coeffs<T: DecimalFloat, S: BinaryFloat>(x: S, expected: [&str; 8], label: &str) {
+    for (mode, coeff) in MODES.into_iter().zip(expected) {
+      let big: BigInt = coeff.parse().expect("coefficient");
+      assert_eq!(
+        T::from_float_shortest(x, mode),
+        Ok(of_coefficient(&big)),
+        "{label} ({mode})"
+      );
+    }
+  }
+
+  type Cents = Decimal<U10, U2, i64>;
+  let f16_tenth = aliases::f16::from_bits(0x2e66);
+  assert_texts::<Di64, _>(f16_tenth, ["0.1"; 8], "f16 0x2e66 F=8");
+  assert_texts::<Cents, _>(f16_tenth, ["0.1"; 8], "f16 0x2e66 F=2");
+  assert_texts::<Di64, _>(bf16::from_bits(0x3dcd), ["0.1"; 8], "bf16 0x3dcd F=8");
+  assert_texts::<Di64, _>(
+    f80::from_bits(0x3ffb_cccc_cccc_cccc_cccd),
+    ["0.1"; 8],
+    "f80 0.1 F=8",
+  );
+  assert_texts::<Cents, _>(
+    aliases::f128::from_bits(0x3ffb_9999_9999_9999_9999_9999_9999_999a),
+    ["0.1"; 8],
+    "f128 0.1 F=2",
+  );
+  assert_texts::<Cents, _>(
+    f64::from_bits(0x4005_6666_6666_6666),
+    [
+      "2.68", "2.67", "2.68", "2.67", "2.68", "2.67", "2.68", "2.67",
+    ],
+    "f64 2.675 F=2",
+  );
+  assert_texts::<Di64, _>(aliases::f16::from_bits(0xb555), ["-0.3333"; 8], "f16 -1/3");
+  assert_texts::<Cents, _>(aliases::f16::from_bits(0x7bff), ["65500"; 8], "f16 65504");
+  assert_texts::<Cents, _>(f8e4m3::from_bits(0x7e), ["450"; 8], "f8e4m3 448");
+  assert_texts::<Cents, _>(
+    aliases::f16::from_bits(0x3000),
+    [
+      "0.13", "0.12", "0.13", "0.12", "0.13", "0.12", "0.12", "0.12",
+    ],
+    "f16 0.125 F=2",
+  );
+
+  // Coefficient rows across formats and widths.
+  assert_coeffs::<Di64, _>(aliases::f16::from_bits(0x0001), ["6"; 8], "f16 0x0001 F=8");
+  assert_coeffs::<Di64, _>(
+    aliases::f16::from_bits(0x03ff),
+    ["6100"; 8],
+    "f16 0x03ff F=8",
+  );
+  assert_coeffs::<Decimal<U10, U0, i64>, _>(
+    aliases::f16::from_bits(0x7bff),
+    ["65500"; 8],
+    "f16 0x7bff F=0",
+  );
+  assert_coeffs::<Cents, _>(bf16::from_bits(0x4049), ["314"; 8], "bf16 0x4049 F=2");
+  assert_coeffs::<Decimal<U39, U0, i192>, _>(
+    bf16::from_bits(0x7f7f),
+    ["339000000000000000000000000000000000000"; 8],
+    "bf16 0x7f7f F=0",
+  );
+  assert_coeffs::<Decimal<U5, U4, i32>, _>(f8e5m2::from_bits(0x2e), ["900"; 8], "f8e5m2 0x2e F=4");
+  assert_coeffs::<Decimal<U2, U0, i8>, _>(
+    f6e2m3::from_bits(0x3f),
+    ["-8", "-7", "-7", "-8", "-8", "-7", "-8", "-7"],
+    "f6e2m3 0x3f F=0",
+  );
+  assert_coeffs::<Decimal<U1, U18, i128>, _>(
+    f80::from_bits(0x4000_c90f_daa2_2168_c235),
+    [
+      "3141592653589793239",
+      "3141592653589793238",
+      "3141592653589793239",
+      "3141592653589793238",
+      "3141592653589793239",
+      "3141592653589793238",
+      "3141592653589793238",
+      "3141592653589793238",
+    ],
+    "f80 pi F=18",
+  );
+  assert_coeffs::<Decimal<U1, U18, i128>, _>(
+    aliases::f128::from_bits(0x4000_921f_b544_42d1_8469_898c_c517_01b8),
+    [
+      "3141592653589793239",
+      "3141592653589793238",
+      "3141592653589793239",
+      "3141592653589793238",
+      "3141592653589793238",
+      "3141592653589793238",
+      "3141592653589793238",
+      "3141592653589793238",
+    ],
+    "f128 pi F=18",
+  );
+  assert_coeffs::<Decimal<U3, U35, i128>, _>(
+    aliases::f128::from_bits(0x4000_921f_b544_42d1_8469_898c_c517_01b8),
+    ["314159265358979323846264338327950280"; 8],
+    "f128 pi F=35",
+  );
+  assert_coeffs::<Decimal<U4, U34, i128>, _>(
+    aliases::f128::from_bits(0x3ffb_9999_9999_9999_9999_9999_9999_999a),
+    ["1000000000000000000000000000000000"; 8],
+    "f128 0.1 F=34",
+  );
+  assert_coeffs::<Decimal<U3, U35, i128>, _>(
+    aliases::f128::from_bits(0x3ffb_9999_9999_9999_9999_9999_9999_999a),
+    ["10000000000000000000000000000000000"; 8],
+    "f128 0.1 F=35",
+  );
+  assert_coeffs::<D0x38, _>(
+    aliases::f128::from_bits(1),
+    ["1", "0", "1", "0", "0", "0", "0", "1"],
+    "f128 min subnormal F=38",
+  );
+  assert_coeffs::<Decimal<U38, U0, i128>, _>(
+    aliases::f128::from_bits(0x406e_0000_0000_0000_0000_0000_0000_0001),
+    [
+      "2596148429267413814265248164610049",
+      "2596148429267413814265248164610048",
+      "2596148429267413814265248164610049",
+      "2596148429267413814265248164610048",
+      "2596148429267413814265248164610049",
+      "2596148429267413814265248164610048",
+      "2596148429267413814265248164610048",
+      "2596148429267413814265248164610048",
+    ],
+    "f128 0x406e...1 F=0",
+  );
+}
+
+/// `Scaled::from_float_shortest` takes the fraction digits of the shortest text, at most those of
+/// the type.
+#[test]
+fn scaled_from_float_shortest_scales() {
+  type Fine = Scaled<Di64>;
+  type Cents = Scaled<Decimal<U10, U2, i64>>;
+  let tenth =
+    Fine::from_float_shortest(aliases::f16::from_bits(0x2e66), RoundingMode::HalfEven).unwrap();
+  assert_eq!((tenth.to_string(), tenth.scale()), (String::from("0.1"), 1));
+  let max =
+    Fine::from_float_shortest(aliases::f16::from_bits(0x7bff), RoundingMode::HalfEven).unwrap();
+  assert_eq!((max.to_string(), max.scale()), (String::from("65500"), 0));
+  let neg_zero = Fine::from_float_shortest(aliases::f16::NEG_ZERO, RoundingMode::HalfEven).unwrap();
+  assert_eq!(
+    (neg_zero.to_string(), neg_zero.scale()),
+    (String::from("0"), 0)
+  );
+  // Clamped to `FRACTION` when the shortest text has more fraction digits than the type.
+  let third =
+    Cents::from_float_shortest(aliases::f16::from_bits(0xb555), RoundingMode::HalfEven).unwrap();
+  assert_eq!(
+    (third.to_string(), third.scale()),
+    (String::from("-0.33"), 2)
+  );
+}
+
+/// Heap storages read shortest-text floats identically to their inline twin.
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+#[test]
+fn heap_storages_from_float_shortest() {
+  fn check<T: DecimalFloat>()
+  where
+    T::Inline: DecimalFloat,
+  {
+    let f16s = [
+      aliases::f16::ZERO,
+      aliases::f16::NEG_ZERO,
+      aliases::f16::from_bits(0x2e66),
+      aliases::f16::MAX,
+      aliases::f16::NAN,
+      aliases::f16::INFINITY,
+    ];
+    let f128s = [
+      aliases::f128::from_bits(0x3ffb_9999_9999_9999_9999_9999_9999_999a),
+      aliases::f128::MAX,
+      aliases::f128::NEG_INFINITY,
+    ];
+    for mode in MODES {
+      for x in f16s {
+        assert_eq!(
+          T::from_float_shortest(x, mode).map(|v| v.to_inline()),
+          <T::Inline as DecimalFloat>::from_float_shortest(x, mode)
+        );
+      }
+      for x in f128s {
+        assert_eq!(
+          T::from_float_shortest(x, mode).map(|v| v.to_inline()),
+          <T::Inline as DecimalFloat>::from_float_shortest(x, mode)
+        );
+      }
+    }
+  }
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    check::<Decimal<U19, U56, Int<U256, Box<[u64; 4]>>>>();
+    check::<Decimal<U19, U56, Int<U256, Rc<[u64; 4]>>>>();
+  }
+  #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
+  check::<Decimal<U19, U56, Int<U256, Arc<[u64; 4]>>>>();
+  #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+  check::<Decimal<U19, U56, Int<U256, TriompheArc<[u64; 4]>>>>();
+}
+
+/// Generic round-trip converting a decimal into a float and back through its shortest text.
+fn twice<D: DecimalFloat, T: BinaryFloat>(x: &D, mode: RoundingMode) -> Result<D, FromFloatError> {
+  D::from_float_shortest(T::round_from(x, mode), mode)
+}
+
+/// Converting an 18-digit decimal (or its `Scaled`) into `f128` and back through its shortest text
+/// recovers the decimal exactly, because `f128` preserves 33 decimal digits.
+#[test]
+fn generic_round_trip_through_f128() {
+  let samples = [
+    "0",
+    "0.1",
+    "-0.1",
+    "64250.5",
+    "-2.675",
+    "0.00000001",
+    "-9999999999.99999999",
+    "9999999999.99999999",
+    "1234567890.12345678",
+  ];
+  for text in samples {
+    let dec: Di64 = value(text);
+    let scaled: Scaled<Di64> = value(text);
+    assert_eq!(
+      twice::<Di64, aliases::f128>(&dec, RoundingMode::HalfEven),
+      Ok(dec)
+    );
+    assert_eq!(
+      twice::<Scaled<Di64>, aliases::f128>(&scaled, RoundingMode::HalfEven),
+      Ok(scaled)
+    );
+  }
+}
+
+/// Mirrors the new statements of the `# Floats` doc example on `Decimal`.
+#[test]
+fn the_bridge_example_in_the_docs() -> Result<(), FromFloatError> {
+  type Quote = Decimal<U10, U8>;
+
+  let tenth: Quote = value("0.1");
+  let half = aliases::f16::round_from(&tenth, RoundingMode::HalfEven);
+  assert_eq!(half.to_bits(), 0x2e66);
+  assert_eq!(
+    Quote::round_from_float(half, RoundingMode::HalfEven)?.to_string(),
+    "0.09997559"
+  );
+  assert_eq!(
+    Quote::from_float_shortest(half, RoundingMode::HalfEven)?,
+    tenth
+  );
+
+  let tie: Quote = value("1.00390625");
+  assert_eq!(
+    bf16::round_from(&tie, RoundingMode::HalfEven).to_bits(),
+    0x3f80
+  );
+  assert_eq!(
+    bf16::round_from(&tie, RoundingMode::HalfUp).to_bits(),
+    0x3f81
+  );
+  assert_eq!(
+    Quote::from_float_shortest(tenth.to_f128(), RoundingMode::Down)?,
+    tenth
+  );
+  Ok(())
 }

@@ -26,7 +26,7 @@ mod round;
 #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
 pub(crate) mod sample;
 mod storage;
-mod text;
+pub(crate) mod text;
 mod traits;
 mod word;
 
@@ -260,7 +260,9 @@ mod word;
 /// exact value of `x` once, whatever the two types are. `saturating_from`, `checked_from` and
 /// `exact_from` are the other forms of the table above, and `x.cast::<T>()` rounds to nearest,
 /// ties to even. These functions are generic, so they are not `const`; in a constant, convert
-/// through `f128`.
+/// through `f128`. A decimal reads a float back by its exact value or by its shortest text, with
+/// [`round_from_float`](crate::Decimal::round_from_float) and
+/// [`from_float_shortest`](crate::Decimal::from_float_shortest).
 ///
 /// `x.widen::<T>()` converts into a format that holds every value of the format of `x`, which the
 /// compiler checks; [`FloatWidenFrom`] lists the pairs. Between two storages of one format, such

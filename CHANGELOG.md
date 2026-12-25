@@ -59,6 +59,11 @@ FEATURES
   division toward zero, and `remainder`, that of the division to nearest; `div_euclid` and
   `rem_euclid`, each the exact value rounded once; `scalbn` and `scalbn_round`, `ilogb` and
   `frexp`. `FloatNan` has them for generic code, `rem` as `%`, and for `f32` and `f64`.
+- `Float`, the bridge with the decimals: `Decimal` and `Scaled` of every storage are
+  `FloatSource`s, so `T::round_from(&x, mode)` gives any float, and `to_f128` the nearest `f128`.
+  `round_from_float` reads the exact binary value of a float of any format, as `round_from_f128`
+  does in a `const fn`, and `from_float_shortest` its shortest text; each rounds once.
+  `DecimalFloat` has them, for generic code, for `Scaled` and for the heap storages.
 
 # 0.1.0 (December 26th, 2026)
 

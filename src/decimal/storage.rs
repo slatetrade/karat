@@ -363,6 +363,14 @@ macro_rules! storage_decimal {
       fn from_f32_shortest(value: f32, mode: RoundingMode) -> Result<Self, FromFloatError> {
         Self::from_f32_shortest(value, mode)
       }
+
+      #[inline]
+      fn from_float_shortest<S: BinaryFloat>(
+        value: S,
+        mode: RoundingMode,
+      ) -> Result<Self, FromFloatError> {
+        Self::from_float_shortest(value, mode)
+      }
     }
 
     impl<I, F, T> DecimalLiteral<T> for Decimal<I, F, $repr>

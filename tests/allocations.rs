@@ -2713,15 +2713,26 @@ macro_rules! heap_decimal {
       allocates!(1, 0; Heap::round_from_float(f128::from_f64(0.5), mode)).expect("in range");
       allocates!(1, 0; Heap::from_f64_shortest(1.5, mode)).expect("in range");
       allocates!(1, 0; Heap::from_f32_shortest(1.5, mode)).expect("in range");
+      allocates!(1, 0; Heap::from_float_shortest(f16::from_f64(0.5), mode)).expect("in range");
+      allocates!(1, 0; Heap::from_float_shortest(f128::from_f64(0.5), mode)).expect("in range");
       // The trait's readings of the shortest text, beside the inherent ones of every storage.
       allocates!(1, 0; <Heap as DecimalFloat>::from_f64_shortest(1.5, mode)).expect("in range");
       allocates!(1, 0; <Heap as DecimalFloat>::from_f32_shortest(1.5, mode)).expect("in range");
+      allocates!(1, 0; <Heap as DecimalFloat>::from_float_shortest(f16::from_f64(0.5), mode))
+        .expect("in range");
       assert!(allocates!(0, 0; Heap::round_from_f64(f64::NAN, mode)).is_err());
       assert!(allocates!(0, 0; Heap::round_from_f32(f32::INFINITY, mode)).is_err());
       assert!(allocates!(0, 0; Heap::round_from_float(f16::NAN, mode)).is_err());
       assert!(allocates!(0, 0; Heap::round_from_float(f128::INFINITY, mode)).is_err());
       assert!(allocates!(0, 0; Heap::round_from_float(f128::MAX, mode)).is_err());
       assert!(allocates!(0, 0; Heap::round_from_float(f128::MIN, mode)).is_err());
+      assert!(allocates!(0, 0; Heap::from_float_shortest(f16::NAN, mode)).is_err());
+      assert!(allocates!(0, 0; Heap::from_float_shortest(f128::INFINITY, mode)).is_err());
+      assert!(allocates!(0, 0; Heap::from_float_shortest(f128::MAX, mode)).is_err());
+      assert!(allocates!(0, 0; Heap::from_float_shortest(f128::MIN, mode)).is_err());
+      assert!(
+        allocates!(0, 0; <Heap as DecimalFloat>::from_float_shortest(f128::MAX, mode)).is_err()
+      );
       // A finite value above the range: the twin reads it, and refuses it.
       assert!(allocates!(0, 0; Heap::round_from_f64(1e300, mode)).is_err());
       assert!(allocates!(0, 0; Heap::from_f64_shortest(1e300, mode)).is_err());
