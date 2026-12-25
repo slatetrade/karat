@@ -278,7 +278,7 @@ jobs:
             exit 1
           fi
         done
-        for feature in small-stack serde arbitrary proptest quickcheck triomphe portable-atomic eip55 bs58 maths num-traits rand borsh schemars postgres-types zeroize bytemuck zerocopy alloy-primitives async-graphql; do
+        for feature in small-stack serde arbitrary proptest quickcheck triomphe portable-atomic eip55 bs58 maths num-traits rand borsh schemars postgres-types sqlx sqlx-postgres zeroize bytemuck zerocopy alloy-primitives async-graphql; do
           lines=$(packages "$feature")
           if listing 'std|alloc' <<<"${lines%%$'\n'*}"; then
             echo "::error::the feature $feature turns on a tier of this crate"
@@ -385,67 +385,74 @@ jobs:
           exit 1
         fi
         lines=$(packages std)
-        if grep -E '^(portable-atomic|triomphe|sha3|bs58|bytemuck|zerocopy|num-traits|rand|borsh|schemars|postgres-types|zeroize|alloy-primitives|async-graphql) v' <<<"$lines"; then
+        if grep -E '^(portable-atomic|triomphe|sha3|bs58|bytemuck|zerocopy|num-traits|rand|borsh|schemars|postgres-types|sqlx|zeroize|alloy-primitives|async-graphql) v' <<<"$lines"; then
           echo "::error::--features std pulls an optional dependency"
           exit 1
         fi
         lines=$(packages alloc)
-        if grep -E '^(portable-atomic|triomphe|sha3|bs58|bytemuck|zerocopy|num-traits|rand|borsh|schemars|postgres-types|zeroize|alloy-primitives|async-graphql) v' <<<"$lines"; then
+        if grep -E '^(portable-atomic|triomphe|sha3|bs58|bytemuck|zerocopy|num-traits|rand|borsh|schemars|postgres-types|sqlx|zeroize|alloy-primitives|async-graphql) v' <<<"$lines"; then
           echo "::error::--features alloc pulls an optional dependency"
           exit 1
         fi
         lines=$(packages maths)
-        if grep -E '^(portable-atomic|triomphe|sha3|bs58|bytemuck|zerocopy|num-traits|rand|borsh|schemars|postgres-types|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(portable-atomic|triomphe|sha3|bs58|bytemuck|zerocopy|num-traits|rand|borsh|schemars|postgres-types|sqlx|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features maths pulls an optional dependency"
           exit 1
         fi
         lines=$(packages num-traits)
-        if grep -E '^(portable-atomic|triomphe|sha3|bs58|bytemuck|zerocopy|rand|borsh|schemars|postgres-types|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(portable-atomic|triomphe|sha3|bs58|bytemuck|zerocopy|rand|borsh|schemars|postgres-types|sqlx|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features num-traits pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages rand)
-        if grep -E '^(portable-atomic|triomphe|sha3|bs58|bytemuck|zerocopy|num-traits|borsh|schemars|postgres-types|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(portable-atomic|triomphe|sha3|bs58|bytemuck|zerocopy|num-traits|borsh|schemars|postgres-types|sqlx|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features rand pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages borsh)
-        if grep -E '^(portable-atomic|triomphe|sha3|bs58|bytemuck|zerocopy|num-traits|rand|schemars|postgres-types|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(portable-atomic|triomphe|sha3|bs58|bytemuck|zerocopy|num-traits|rand|schemars|postgres-types|sqlx|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features borsh pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages schemars)
-        if grep -E '^(portable-atomic|triomphe|sha3|bs58|bytemuck|zerocopy|num-traits|rand|borsh|postgres-types|zeroize|alloy-primitives|async-graphql|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(portable-atomic|triomphe|sha3|bs58|bytemuck|zerocopy|num-traits|rand|borsh|postgres-types|sqlx|zeroize|alloy-primitives|async-graphql|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features schemars pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages postgres-types)
-        if grep -E '^(portable-atomic|triomphe|sha3|bs58|bytemuck|zerocopy|num-traits|borsh|schemars|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(sqlx|portable-atomic|triomphe|sha3|bs58|bytemuck|zerocopy|num-traits|borsh|schemars|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features postgres-types pulls an unrelated optional dependency"
           exit 1
         fi
+        for row in 'sqlx postgres-types|sqlx-postgres|sqlx-mysql|sqlx-sqlite' 'sqlx-postgres postgres-types|sqlx-mysql|sqlx-sqlite'; do
+          lines=$(packages "${row%% *}")
+          if grep -E "^(${row#* }) v" <<<"$lines"; then
+            echo "::error::--features ${row%% *} pulls another driver"
+            exit 1
+          fi
+        done
         lines=$(packages zeroize)
-        if grep -E '^(portable-atomic|postgres-types|alloy-primitives|async-graphql|triomphe|sha3|bs58|bytemuck|zerocopy|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(portable-atomic|postgres-types|sqlx|alloy-primitives|async-graphql|triomphe|sha3|bs58|bytemuck|zerocopy|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features zeroize pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages bytemuck)
-        if grep -E '^(portable-atomic|triomphe|sha3|bs58|zerocopy|num-traits|rand|borsh|schemars|postgres-types|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(portable-atomic|triomphe|sha3|bs58|zerocopy|num-traits|rand|borsh|schemars|postgres-types|sqlx|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features bytemuck pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages zerocopy)
-        if grep -E '^(portable-atomic|triomphe|sha3|bs58|bytemuck|num-traits|rand|borsh|schemars|postgres-types|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(portable-atomic|triomphe|sha3|bs58|bytemuck|num-traits|rand|borsh|schemars|postgres-types|sqlx|zeroize|alloy-primitives|async-graphql|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features zerocopy pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages alloy-primitives)
-        if grep -E '^(portable-atomic|async-graphql|postgres-types|zeroize|triomphe|bs58|bytemuck|zerocopy|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(portable-atomic|async-graphql|postgres-types|sqlx|zeroize|triomphe|bs58|bytemuck|zerocopy|num-traits|rand|borsh|schemars|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features alloy-primitives pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(packages async-graphql)
-        if grep -E '^(portable-atomic|alloy-primitives|postgres-types|zeroize|triomphe|sha3|bs58|bytemuck|zerocopy|rand|borsh|schemars|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+        if grep -E '^(portable-atomic|alloy-primitives|postgres-types|sqlx|zeroize|triomphe|sha3|bs58|bytemuck|zerocopy|rand|borsh|schemars|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
           echo "::error::--features async-graphql pulls an unrelated optional dependency"
           exit 1
         fi
