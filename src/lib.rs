@@ -498,6 +498,26 @@
 //! # Ok::<(), ParseBitsError>(())
 //! ```
 //!
+//! [`FixedBytes<Bits, Repr>`](FixedBytes) models big-endian wire-ordered binary data of arbitrary
+//! bit width `Bits` (`0..=65536` with the optimal default storage from [`ByteWidth`], plus
+//! byte-count aliases [`FixedBytesN<N>`](FixedBytesN) and [`FixedBytesArray<N>`](FixedBytesArray)
+//! via [`ByteCount`] and uppercase aliases [`B8`] through [`B2048`], omitting `B0` and `B1` so
+//! `typenum::B0` and `typenum::B1` never collide), and [`FixedHash<Bits, Repr>`](FixedHash) wraps
+//! it with `#[repr(transparent)]` for strongly typed digests, addresses, keys, signatures, and
+//! Kademlia DHT identifiers (with aliases [`H1`] through [`H2048`], [`HashBytes<N>`](HashBytes),
+//! [`HashBytesArray<N>`](HashBytesArray), and curated domain aliases in [`web3`]). Native
+//! registers (`u8` to `u128`) back `1..=128` bits, MSB-first `[u64; Bits / 64]` backs 64-bit
+//! multiples above 128 bits, and wire-order `[u8; ceil(Bits / 8)]` (`align = 1`, zero padding)
+//! backs non-64-bit multiples up to 8192 bits, with selectable native, array, and heap (`Box`,
+//! `Rc`, `Arc`, `triomphe::Arc`) storages. Bitwise operators, logical shifts, concatenation,
+//! splitting, zero-padding, branchless equality (`ct_eq`), `into_option`, Kademlia
+//! `xor_distance` and `common_prefix_len`, lossless `0x` fixed-width hex formatting, explicit
+//! zero-allocation abbreviated formatting ([`Abbr`]), strict `FromStr` parsing
+//! ([`ParseBytesError`]), `const fn try_from_hex_str` / `from_hex_str`, compile-time [`b!`] and
+//! [`h!`] literals, exact-length slice conversion ([`TryFromSliceError`]), explicit big-endian
+//! conversions with [`Uint`] and [`FixedBits`], and `Deref`/`DerefMut` on filled `[u8; N]`
+//! storages ([`FillsBytes`]) all keep unused bits above `Bits` canonically zero.
+//!
 //! # Working space
 //!
 //! Wide-integer multiplication, division, remainder, exponentiation, greatest common divisor,
@@ -633,7 +653,7 @@
 //!
 //! The `serde` feature implements `Serialize` and `Deserialize` for [`Decimal`], [`Scaled`],
 //! [`RoundingMode`], the integers [`Uint`], [`Int`], [`NonZeroUint`] and [`NonZeroInt`], their
-//! [`Wrapping`] and [`Saturating`] wrappers, and [`FixedBits`]. The
+//! [`Wrapping`] and [`Saturating`] wrappers, [`FixedBits`], [`FixedBytes`], and [`FixedHash`]. The
 //! impls are written against `serde_core`, whose traits `serde` re-exports from version 1.0.220 on,
 //! so they need a build whose `serde` is 1.0.220 or later; an older `serde` defines traits of its
 //! own. The feature enables `serde_core` without its default features and nothing else, so it turns
@@ -655,32 +675,40 @@
 //! human-readable format, a value of up to 64 or of more than 128 bits reads from any integer that
 //! the format gives and from a decimal string, and one of 65 to 128 bits from a 128-bit integer, as
 //! `u128` reads; in other formats each class reads through its own method. A non-zero integer is
-//! written and read as its integer, and zero does not read. [`FixedBits`] is written and read as
-//! its fixed-width `0x` hexadecimal string (`0x` followed by `2 * BYTES` digits) in every format,
-//! human-readable or binary, and is also accepted by `karat::serde::{fixed_hex, be_bytes,
-//! le_bytes}`. The forms, the formats and the limits are in [`serde`](Uint#serde).
+//! written and read as its integer, and zero does not read. [`FixedBits`], [`FixedBytes`], and
+//! [`FixedHash`] are written and read as fixed-width `0x` lowercase hexadecimal strings (`0x`
+//! followed by `2 * BYTES` digits) in every format, human-readable or binary, and are also
+//! accepted by `karat::serde::{fixed_hex, raw_bytes, hex_no_prefix}` (with `karat::serde::{be_bytes,
+//! le_bytes}` also accepting [`FixedBits`], `karat::serde::{eip55, eip55_strict}` accepting
+//! `FixedHash<U160, R>` under the `eip55` feature, and `karat::serde::base58` accepting
+//! [`FixedBytes`] and [`FixedHash`] under the `bs58` feature). The forms, the formats and the
+//! limits are in [`serde`](Uint#serde).
 //!
-//! No error that karat builds names the rejected input. When it reads a decimal or a `Scaled`, every
-//! input but a string, such as a number, gets the fixed message
-//! `expected a decimal value as a string`, when it reads an integer, every input but an integer
-//! or a decimal string gets `expected an integer`, and when it reads a [`FixedBits`], every input
-//! but a string gets `expected a hexadecimal string`; the fixed message also replaces an error that
-//! the format builds from karat's description of the expected input. An error that a format builds
-//! without that description, such as ciborium's type errors, passes through as the format wrote it,
-//! and so does every other error of the format, such as the end of the input, an I/O error or a
-//! missing field. A string that does not parse as a decimal reports its [`ParseError`], an
-//! integer that does not fit reports std's error, and a [`FixedBits`] string that fails the
-//! fixed-width hexadecimal grammar reports the prefix, length, digit or overflow error. This covers
-//! numbers and bit arrays only: reading a rounding mode reports the rejected name and the accepted
+//! No error that karat builds names the rejected input. When it reads a decimal or a `Scaled`,
+//! every input but a string, such as a number, gets the fixed message
+//! `expected a decimal value as a string`, when it reads an integer, every input but an integer or
+//! a decimal string gets `expected an integer`, and when it reads a [`FixedBits`], a [`FixedBytes`]
+//! or a [`FixedHash`], every input but a string gets `expected a hexadecimal string`; the fixed
+//! message also replaces an error that the format builds from karat's description of the expected
+//! input. An error that a format builds without that description, such as ciborium's type errors,
+//! passes through as the format wrote it, and so does every other error of the format, such as the
+//! end of the input, an I/O error or a missing field. A string that does not parse as a decimal
+//! reports its [`ParseError`], an integer that does not fit reports std's error, and a
+//! [`FixedBits`] string that fails the fixed-width hexadecimal grammar reports the prefix, length,
+//! digit or overflow error. A [`FixedBytes`] or [`FixedHash`] string reports its
+//! [`ParseBytesError`], such as `hexadecimal string does not match the width` or
+//! `hexadecimal string sets bits above the bit width`. This covers numbers, bit arrays, byte
+//! sequences and hashes only: reading a rounding mode reports the rejected name and the accepted
 //! ones.
 //!
 //! # `arbitrary`, `proptest` and `quickcheck`
 //!
 //! The `arbitrary`, `proptest` and `quickcheck` features implement the `Arbitrary` trait of each
-//! crate for [`Decimal`] and [`RoundingMode`], for fuzzing and property tests. All three draw a
-//! decimal the same way. With probability 1/8 it is an edge value: zero, one unit in the last
-//! place, one when `Integral` is nonzero, `MAX`, or a coefficient of `10^k`, `10^k - 1`, `5 * 10^k`
-//! or `15 * 10^k` for a uniform `k`, the last two being rounding ties. Otherwise the number of
+//! crate for [`Decimal`], [`RoundingMode`], [`FixedBytes`], and [`FixedHash`], for fuzzing and
+//! property tests. All three draw a decimal the same way. With probability 1/8 it is an edge
+//! value: zero, one unit in the last place, one when `Integral` is nonzero, `MAX`, or a
+//! coefficient of `10^k`, `10^k - 1`, `5 * 10^k` or `15 * 10^k` for a uniform `k`, the last two
+//! being rounding ties. Otherwise the number of
 //! digits of its coefficient is uniform between one and `Integral + Fraction`, and the coefficient
 //! is uniform among the numbers with that many digits, so small amounts, values with few fraction
 //! digits and values of full width are all common. With probability 1/4, a uniform number of its
@@ -717,8 +745,12 @@
 //! first digit, its first two digits, and so on, and continue from the first candidate that fails.
 //! They stop at a failing value none of whose candidates fail, which is not necessarily the
 //! smallest failing value. A rounding mode shrinks toward [`RoundingMode::Down`], which truncates.
-//! The `proptest` feature enables the `std` feature of `proptest` and adds the module
-//! `karat::proptest`, with the strategy and value tree of a decimal.
+//! [`FixedBytes`] and [`FixedHash`] draw structured boundary values (`ZERO`, `!ZERO`, single-bit
+//! flags, `0x55..`/`0xaa..`, and leading/trailing zero-byte prefixes) with probability 1/8 and
+//! uniform canonical bytes with probability 7/8, shrinking by clearing trailing non-zero bytes and
+//! bits toward zero. The `proptest` feature enables the `std` feature of `proptest` and adds the
+//! module `karat::proptest`, with the strategies and value trees for decimals, `FixedBytes`, and
+//! `FixedHash`.
 //!
 //! ```
 //! # #[cfg(feature = "proptest")]
@@ -764,6 +796,23 @@
 //!
 //! The three frameworks use `std`, so these features need a target that has it, and none of them
 //! turns on the `std` or the `alloc` feature of this crate.
+//!
+//! # Optional Web3 codecs (`eip55` and `bs58`)
+//!
+//! The `eip55` and `bs58` features are pure `no_std` and turn on neither `std` nor `alloc`:
+//!
+//! - `eip55` enables Keccak-256 EIP-55 mixed-case address encoding (`to_eip55` returning a
+//!   stack-allocated `Eip55Address`, plus `to_eip55_string` under `std` or `alloc`) and strict or
+//!   lenient parsing (`from_eip55_str`, `from_eip55_str_lenient`, `ParseEip55Error`) on
+//!   `FixedHash<U160, R>`, plus `karat::serde::{eip55, eip55_strict}` when `serde` is also enabled.
+//! - `bs58` enables Base58 formatting (`fmt_base58` returning `Base58Display`, plus
+//!   `to_base58_string` under `std` or `alloc`) and exact-width big-endian parsing
+//!   (`from_base58_str`, `ParseBase58Error`) on [`FixedBytes`] and [`FixedHash`], plus
+//!   `karat::serde::base58` when `serde` is also enabled. This is plain Base58, without the version
+//!   and the checksum of Base58Check, which the addresses of Bitcoin and Tron have.
+//!
+//! Only the functions and the modules of `eip55` check the EIP-55 checksum of an address:
+//! `FromStr`, [`h!`] and the default of `serde` read digits of either case.
 #![doc(
   html_logo_url = "https://raw.githubusercontent.com/slatetrade/karat/main/art/logo-slate.png"
 )]
@@ -787,11 +836,23 @@ mod bigint;
 pub use typenum;
 
 pub use aliases::*;
+pub use bytes::{
+  ByteCount, ByteWidth, ByteWidthOf, BytesRepr, BytesReprMut, ConstFixedByteSeq, FillsBytes,
+  FitsBytes, FixedByteSeq, FixedBytes, FixedBytesArray, FixedBytesN, InlineBytesRepr,
+  ParseBytesError, TryFromSliceError,
+};
 pub use decimal::{
   ConstDecimalOne, ConstFixedDecimal, ConvertError, ConvertTo, Decimal, DecimalAssign,
   DecimalFloat, DecimalOne, DivRound, DivideError, ExactMul, FixedDecimal, ParseError,
   ParseErrorKind, QuantizeError, Scaled, SignedFixedDecimal, UnsignedFixedDecimal, WidenTo,
 };
+pub use hash::{Abbr, FixedHash, HashBytes, HashBytesArray};
+#[cfg(feature = "bs58")]
+#[cfg_attr(docsrs, doc(cfg(feature = "bs58")))]
+pub use hash::{Base58Display, ParseBase58Error};
+#[cfg(feature = "eip55")]
+#[cfg_attr(docsrs, doc(cfg(feature = "eip55")))]
+pub use hash::{Eip55Address, ParseEip55Error};
 pub use integer::{
   ArrayInteger, BoundedCastFrom, ByteArray, CheckedCastFrom, CheckedOps, ConstFixedInteger,
   ConstIntegerOne, ConstNonZeroLimits, ExtendedGcd, FieldOf, FixedBits, FixedInteger, FixedNonZero,
@@ -923,8 +984,10 @@ pub mod aliases;
 #[cfg(feature = "arbitrary")]
 #[cfg_attr(docsrs, doc(cfg(feature = "arbitrary")))]
 mod arbitrary;
+mod bytes;
 mod decimal;
 mod format;
+mod hash;
 mod int;
 mod integer;
 mod layout;
@@ -940,21 +1003,24 @@ mod sample;
 #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
 pub mod serde;
 mod view;
+pub mod web3;
 mod width;
 
-/// The items that the expansions of [`dec!`] and [`n!`] name from the crate that calls them. They
-/// are not part of the API, and may change in any release.
+/// The items that the expansions of [`dec!`], [`n!`], [`b!`] and [`h!`] name from the crate that
+/// calls them. They are not part of the API, and may change in any release.
 #[doc(hidden)]
 pub mod __private {
   pub use core::{concat, primitive::str, stringify};
 
   pub use crate::{
+    bytes::{BytesLiteral, HashLiteral},
     decimal::{DecimalLiteral, LiteralText},
     integer::IntegerLiteral,
   };
 
-  /// A value of type `T`. The expansions of `dec!` and `n!` with `as Type` give their value the
-  /// type through this struct, outside the block whose items would shadow a name in the type.
+  /// A value of type `T`. The expansions of `dec!`, `n!`, `b!` and `h!` with `as Type` give their
+  /// value the type through this struct, outside the block whose items would shadow a name in the
+  /// type.
   pub struct Typed<T> {
     /// The value.
     pub value: T,

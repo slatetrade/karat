@@ -929,6 +929,20 @@ macro_rules! heap_storage {
       }
 
       #[inline]
+      fn with_be_bytes<T>(&self, bits: u32, read: impl FnOnce(&[u8]) -> T, token: Token) -> T {
+        <[L; N] as UintCore>::with_be_bytes(self.borrow(), bits, read, token)
+      }
+
+      #[inline]
+      fn try_from_be_bytes_with<E>(
+        bits: u32,
+        fill: impl FnOnce(&mut [u8]) -> Result<(), E>,
+        token: Token,
+      ) -> Result<Self, E> {
+        <[L; N] as UintCore>::try_from_be_bytes_with(bits, fill, token).map(uint)
+      }
+
+      #[inline]
       fn checked_mul_add_u64(
         &self,
         factor: u64,

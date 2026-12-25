@@ -24,13 +24,13 @@ pub(crate) use array_size::{Array, ArrayLength};
 ))]
 pub(crate) use heap::{ArrayLimb, ArrayRepr};
 pub(crate) use sealed::{
-  InlineIntConsts, InlineUintConsts, IntCore, IntWidth, ReprLimb, TypenumNumber, UintCore,
-  UintWidth, View,
+  Canonical, InlineIntConsts, InlineUintConsts, IntCore, IntWidth, ReprLimb, TypenumNumber,
+  UintCore, UintWidth, View,
 };
 
 use sealed::{
-  BitsBelow2Pow32, BitsFill, BitsFit, BitsOf, Canonical, DefaultArray, DefaultRepr, LimbFor,
-  MutableRepr, NativeBitsFit, NativeReprFilled, NonZeroRepr, ReprFilled, Width,
+  BitsBelow2Pow32, BitsFill, BitsFit, BitsOf, DefaultArray, DefaultRepr, LimbFor, MutableRepr,
+  NativeBitsFit, NativeReprFilled, NonZeroRepr, ReprFilled, Width,
 };
 
 use crate::{
@@ -40,6 +40,7 @@ use crate::{
     float::{FloatFormat, FloatParts},
     signed, unsigned,
   },
+  integer::byte_count,
   layout::Token,
 };
 
@@ -402,6 +403,21 @@ mod sealed {
     /// `big_endian`, unsigned, as an integer of `bits` bits, or `None` if it is `2^bits` or more.
     /// Requires `bits` to be at most the bits of the storage.
     fn checked_read_bytes(bytes: &[u8], big_endian: bool, bits: u32, token: Token) -> Option<Self>;
+
+    /// Calls `read` with the low `ceil(bits / 8)` bytes of the storage, most significant first, in
+    /// a buffer on the stack of the size of the inline storage. Requires `bits` to be at most the
+    /// bits of the storage.
+    fn with_be_bytes<T>(&self, bits: u32, read: impl FnOnce(&[u8]) -> T, token: Token) -> T;
+
+    /// The integer whose low `ceil(bits / 8)` bytes, most significant first, `fill` writes into a
+    /// zeroed buffer on the stack of the size of the inline storage, or the error of `fill`.
+    /// Requires `bits` to be at most the bits of the storage, and `fill` to leave the bits at index
+    /// `bits` or above zero.
+    fn try_from_be_bytes_with<E>(
+      bits: u32,
+      fill: impl FnOnce(&mut [u8]) -> Result<(), E>,
+      token: Token,
+    ) -> Result<Self, E>;
 
     /// The integer whose digits in `radix` are `digits`, most significant first if `big_endian` and
     /// least significant first otherwise, as an integer of `bits` bits, or `None` if a digit is not
@@ -1848,6 +1864,27 @@ macro_rules! array_storage {
       }
 
       #[inline]
+      fn with_be_bytes<T>(&self, bits: u32, read: impl FnOnce(&[u8]) -> T, _: Token) -> T {
+        let raw: [[u8; size_of::<$limb>()]; N] =
+          core::array::from_fn(|i| self[N - 1 - i].to_be_bytes());
+        let raw = raw.as_flattened();
+        read(&raw[raw.len() - byte_count(bits)..])
+      }
+
+      #[inline]
+      fn try_from_be_bytes_with<E>(
+        bits: u32,
+        fill: impl FnOnce(&mut [u8]) -> Result<(), E>,
+        _: Token,
+      ) -> Result<Self, E> {
+        let mut raw = [[0u8; size_of::<$limb>()]; N];
+        let bytes = raw.as_flattened_mut();
+        let offset = bytes.len() - byte_count(bits);
+        fill(&mut bytes[offset..])?;
+        Ok(core::array::from_fn(|i| <$limb>::from_be_bytes(raw[N - 1 - i])))
+      }
+
+      #[inline]
       fn checked_mul_add_u64(&self, factor: u64, addend: u64, bits: u32, _: Token) -> Option<Self> {
         unsigned::$lower::append_chunk(self, factor, addend, bits, false)
       }
@@ -3136,6 +3173,24 @@ macro_rules! native_storage {
         _: Token,
       ) -> Option<Self> {
         int::$uint::checked_read_digits(digits, big_endian, radix, bits)
+      }
+
+      #[inline]
+      fn with_be_bytes<T>(&self, bits: u32, read: impl FnOnce(&[u8]) -> T, _: Token) -> T {
+        let raw = self.to_be_bytes();
+        read(&raw[raw.len() - byte_count(bits)..])
+      }
+
+      #[inline]
+      fn try_from_be_bytes_with<E>(
+        bits: u32,
+        fill: impl FnOnce(&mut [u8]) -> Result<(), E>,
+        _: Token,
+      ) -> Result<Self, E> {
+        let mut raw = [0u8; size_of::<$uint>()];
+        let offset = raw.len() - byte_count(bits);
+        fill(&mut raw[offset..])?;
+        Ok(<$uint>::from_be_bytes(raw))
       }
 
       #[inline]
