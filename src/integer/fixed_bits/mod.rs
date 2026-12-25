@@ -149,6 +149,15 @@ use crate::{
 /// [`as_uint`]: Self::as_uint
 /// [`as_uint_mut`]: Self::as_uint_mut
 /// [`into_uint`]: Self::into_uint
+#[cfg_attr(
+  feature = "zerocopy",
+  derive(
+    zerocopy::Immutable,
+    zerocopy::IntoBytes,
+    zerocopy::KnownLayout,
+    zerocopy::Unaligned
+  )
+)]
 #[repr(transparent)]
 pub struct FixedBits<Bits, Repr = <Bits as BitWidth>::Unsigned> {
   uint: Uint<Bits, Repr>,

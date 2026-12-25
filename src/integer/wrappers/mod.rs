@@ -160,6 +160,15 @@ use crate::{
 /// [`wrapping_shl`]: WrappingOps::wrapping_shl
 /// [`wrapping_shr`]: WrappingOps::wrapping_shr
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+  feature = "zerocopy",
+  derive(
+    zerocopy::Immutable,
+    zerocopy::IntoBytes,
+    zerocopy::KnownLayout,
+    zerocopy::Unaligned
+  )
+)]
 #[repr(transparent)]
 pub struct Wrapping<T>(
   /// The wrapped value.
@@ -284,6 +293,15 @@ pub struct Wrapping<T>(
 /// [`saturating_div`]: SaturatingOps::saturating_div
 /// [`saturating_neg`]: SignedFixedInteger::saturating_neg
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+  feature = "zerocopy",
+  derive(
+    zerocopy::Immutable,
+    zerocopy::IntoBytes,
+    zerocopy::KnownLayout,
+    zerocopy::Unaligned
+  )
+)]
 #[repr(transparent)]
 pub struct Saturating<T>(
   /// The wrapped value.

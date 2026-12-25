@@ -89,6 +89,15 @@ use crate::{
 /// assert_eq!((b / a).to_string(), "2");
 /// assert_eq!(a.checked_div(&Cents::new(dec!(0))), None);
 /// ```
+#[cfg_attr(
+  feature = "zerocopy",
+  derive(
+    zerocopy::Immutable,
+    zerocopy::IntoBytes,
+    zerocopy::KnownLayout,
+    zerocopy::Unaligned
+  )
+)]
 #[repr(transparent)]
 pub struct Rounded<D, P> {
   inner: D,
