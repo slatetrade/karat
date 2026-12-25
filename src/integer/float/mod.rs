@@ -302,23 +302,23 @@ macro_rules! float_methods {
   };
 }
 
-/// The conversions of an integer with the floats: [`Uint`] and [`Int`] over every storage.
+/// The conversions of an integer with the floats: [`Uint`] and [`Int`] over every storage, and `u8`
+/// to `u128` and `i8` to `i128`.
 ///
-/// The methods are the inherent `const fn`s of the same names, which a concrete type reaches
-/// without this trait, also in constant contexts: [`to_f64`](Self::to_f64) and
-/// [`to_f32`](Self::to_f32), which round to the nearest float, ties to even, as `as` converts the
-/// native integers; [`checked_from_f64`](Self::checked_from_f64),
+/// The methods are the inherent `const fn`s of the same names on [`Uint`] and [`Int`], which a
+/// concrete type reaches without this trait, also in constant contexts: [`to_f64`](Self::to_f64)
+/// and [`to_f32`](Self::to_f32), which round to the nearest float, ties to even, as `as` converts
+/// the native integers; [`checked_from_f64`](Self::checked_from_f64),
 /// [`saturating_from_f64`](Self::saturating_from_f64) and
 /// [`strict_from_f64`](Self::strict_from_f64), which truncate a float toward zero, as the native
 /// `to_int_checked`, `to_int_saturating`, which `as` is, and `to_int_strict` do, still unstable
 /// ([#159913](https://github.com/rust-lang/rust/issues/159913));
 /// [`round_from_f64`](Self::round_from_f64), which rounds a float with a [`RoundingMode`];
 /// [`exact_from_f64`](Self::exact_from_f64), which takes a float only if it is an integer; and the
-/// `f32` form of each. The errors are those of
-/// [`FromFloatError`], which reports NaN, the infinities, a value above the range and one below it
-/// apart. The trait needs neither `Copy` nor a constant of a value, and every storage implements
-/// it, so the bound `B: BitWidth` provides it on `Uint<B>` and `Int<B>`; generic code calls the
-/// methods with the trait in scope.
+/// `f32` form of each. The errors are those of [`FromFloatError`], which reports NaN, the
+/// infinities, a value above the range and one below it apart. The trait needs neither `Copy` nor a
+/// constant of a value, and every storage implements it, so the bound `B: BitWidth` provides it on
+/// `Uint<B>` and `Int<B>`; generic code calls the methods with the trait in scope.
 ///
 /// ```
 /// use karat::{
