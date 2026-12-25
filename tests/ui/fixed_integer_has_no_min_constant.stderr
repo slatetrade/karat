@@ -1,4 +1,4 @@
-error[E0599]: no associated function or constant named `MIN` found for type parameter `T` in the current scope
+error[E0599]: no method named `MIN` found for type parameter `T` in the current scope
  --> tests/ui/fixed_integer_has_no_min_constant.rs:6:6
   |
 5 | fn smallest<T: FixedInteger>() -> T {
