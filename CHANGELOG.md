@@ -1080,6 +1080,21 @@ FEATURES
     unwinding: the working space of wide arithmetic above `WORK_STACK`, the digits behind
     `to_base_be`, and the groups of a long `NUMERIC`. Nothing on the stack is zeroed, and the
     feature does not make an operation safe for a key: its time depends on the values.
+- Optional pure `no_std` `bytemuck` (`1`, `default-features = false`, `alloc` and `std` weakly
+  forwarding `bytemuck?/extern_crate_alloc` and `bytemuck?/extern_crate_std`) integration for the
+  inline storages:
+  - `Pod` for `Uint`, `Int` and `FixedBits` at a width that fills the storage, for `FixedBytes` and
+    `FixedHash` at such a width over `u8` and `[u8; N]`, and for the `Option` of a `NonZeroUint` or
+    a `NonZeroInt` over a native storage of its width. A narrower width, whose storage has patterns
+    that are no value, has only `Zeroable`, and so has a byte sequence over words, whose memory is
+    not its bytes on a little-endian target.
+  - `Zeroable` for these types at every width and in every inline storage, and for `Decimal` and
+    `Scaled`.
+  - `NoUninit`, which writes bytes and does not read them, for `Decimal`, `NonZeroUint` and
+    `NonZeroInt`.
+  - `TransparentWrapper` for `Wrapping`, `Saturating`, `FixedBits`, `FixedHash` and `Rounded`, over
+    every storage; `Zeroable` and `Pod` for `Wrapping` and `Saturating`, and `Zeroable` and
+    `NoUninit` for `Rounded`, as for the type inside.
 - Optional `no_std` + `alloc` `alloy-primitives` (`1`, `default-features = false`, target-gated on
   `cfg(target_has_atomic = "ptr")`, `std` weakly forwarding `alloy-primitives?/std`) lossless
   bidirectional `From` conversions across all inline and heap storages:

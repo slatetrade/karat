@@ -25,12 +25,13 @@ test = false
 
 [features]
 default = ["std"]
-alloc = ["bs58?/alloc", "rand?/alloc", "zeroize?/alloc"]
+alloc = ["bs58?/alloc", "bytemuck?/extern_crate_alloc", "rand?/alloc", "zeroize?/alloc"]
 std = [
   "thiserror/default",
   "triomphe?/std",
   "sha3?/std",
   "bs58?/std",
+  "bytemuck?/extern_crate_std",
   "num-traits?/std",
   "rand?/std",
   "borsh?/std",
@@ -84,6 +85,10 @@ postgres-types = ["dep:postgres-types"]
 # `Box` storages, and of each heap block that karat allocates for itself before it is freed.
 # `alloc` and `std` forward `zeroize?/alloc` and `zeroize?/std`.
 zeroize = ["dep:zeroize"]
+# `bytemuck` (`1`) without its default features: pure `no_std` casts between the values of the
+# inline storages and raw bytes. `alloc` and `std` forward `bytemuck?/extern_crate_alloc` and
+# `bytemuck?/extern_crate_std`.
+bytemuck = ["dep:bytemuck"]
 # `alloy-primitives` (`1`) without its default features: lossless bidirectional `From` conversions
 # for `no_std` + `alloc` on targets with atomic pointers. `std` forwards `alloy-primitives?/std`.
 alloy-primitives = ["dep:alloy-primitives"]
@@ -99,6 +104,9 @@ arbitrary = { version = "1", optional = true }
 async-graphql = { version = "7", default-features = false, optional = true }
 borsh = { version = "1", default-features = false, optional = true }
 bs58 = { version = "0.5", default-features = false, optional = true }
+# `min_const_generics` gives the traits to an array of any length: without it they are on the
+# lengths up to 32 and on some greater ones.
+bytemuck = { version = "1", default-features = false, features = ["min_const_generics"], optional = true }
 num-traits = { version = "0.2", default-features = false, optional = true }
 postgres-types = { version = "0.2", default-features = false, optional = true }
 proptest = { version = "1", default-features = false, features = ["std"], optional = true }
