@@ -25,7 +25,7 @@ use crate::{
   float::format::{Binary32, Binary64, Spec},
 };
 
-const APFLOAT_MODES: [(RoundingMode, Round); 5] = [
+pub(super) const APFLOAT_MODES: [(RoundingMode, Round); 5] = [
   (RoundingMode::HalfEven, Round::NearestTiesToEven),
   (RoundingMode::HalfUp, Round::NearestTiesToAway),
   (RoundingMode::Ceiling, Round::TowardPositive),
@@ -547,7 +547,7 @@ fn decision_regions_wide_to_native() {
   );
 }
 
-fn random_source(words: &mut Words, src: Model, dst: Model, i: usize) -> u128 {
+pub(super) fn random_source(words: &mut Words, src: Model, dst: Model, i: usize) -> u128 {
   let mask = u128::MAX >> (128 - src.bits());
   let mut bits = ((u128::from(words.next()) << 64) | u128::from(words.next())) & mask;
   if i % 2 == 1 {

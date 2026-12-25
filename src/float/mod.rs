@@ -2,6 +2,7 @@
 
 use core::marker::PhantomData;
 
+pub use convert::{FloatSource, FloatWidenFrom, IntFromFloat};
 pub use format::{
   BinaryFormat, FiniteOnly, FloatEncoding, FloatLayout, FloatRepr, Ieee, InfinityEncoding,
   NanEncoding, NanOnly, X87,
@@ -10,6 +11,7 @@ pub use traits::{BinaryFloat, FloatInfinity, FloatNan};
 
 use format::{FloatValues, Spec};
 
+mod convert;
 mod format;
 mod round;
 mod storage;
@@ -228,6 +230,33 @@ mod word;
 /// twice, as through `f32`; [`f128`](crate::aliases::f128) holds every value, so a conversion
 /// through it rounds once.
 ///
+/// `T::round_from(x, mode)` converts any [`FloatSource`] into the float `T`: a [`Float`] of any
+/// format and storage, `f32`, `f64`, a native integer, or a reference to one of them. It rounds
+/// the exact value of `x` once, whatever the two types are. `saturating_from`, `checked_from` and
+/// `exact_from` are the other forms of the table above, and `x.cast::<T>()` rounds to nearest,
+/// ties to even. These functions are generic, so they are not `const`; in a constant, convert
+/// through `f128`.
+///
+/// `x.widen::<T>()` converts into a format that holds every value of the format of `x`, which the
+/// compiler checks; [`FloatWidenFrom`] lists the pairs. Between two storages of one format, such
+/// as [`f80`](crate::f80) and its packed layout, it copies the bits, those of a signaling NaN and
+/// of an unsupported [`X87`] encoding included.
+///
+/// `x.to_int_checked::<I>()`, `to_int_saturating` and `to_int_strict` truncate toward zero into a
+/// native integer, as the native methods of these names do for `f32` and `f64`, still unstable
+/// ([#159913](https://github.com/rust-lang/rust/issues/159913)).
+///
+/// `From` exists where every value converts exactly, in every storage of the `Float`:
+///
+/// | Into | From |
+/// |---|---|
+/// | `f32`, `f64` | the seven formats of 16 bits or fewer |
+/// | [`f80`](crate::f80), [`f128`](crate::aliases::f128) | `f32`, `f64`, `u8` to `u64`, `i8` to `i64` |
+/// | [`f16`](crate::aliases::f16), [`bf16`](crate::bf16) | `u8`, `i8` |
+/// | every `Float` | `bool`: `true` is `1`, `false` is `+0` |
+///
+/// Between two formats of `Float`, `widen` is the lossless conversion.
+///
 /// # Integral values and neighbors
 ///
 /// Each storage provides `round_to_integral(mode)` (IEEE 754 `roundToIntegral`), `floor`, `ceil`,
@@ -249,12 +278,13 @@ mod word;
 /// # Traits
 ///
 /// [`BinaryFloat`] exposes the constants, bits, classification, sign, ordering, the roundings to
-/// an integral value, the neighbors and the conversions into `f32`, `f64` and
-/// [`f128`](crate::aliases::f128) to generic code for every [`Float`] and for `f32` and `f64`.
-/// [`FloatNan`] adds `NAN` and `is_signaling_nan` for formats with [`NanEncoding`] (plus `f32` and
-/// `f64`), and [`FloatInfinity`] adds `INFINITY` and `NEG_INFINITY` for formats with
-/// [`InfinityEncoding`] (plus `f32` and `f64`). The single bound `(E, M, C): BinaryFormat` gives
-/// `Float<E, M, C>` [`BinaryFloat`] in its default storage:
+/// an integral value, the neighbors, the conversions into `f32`, `f64` and
+/// [`f128`](crate::aliases::f128), and the conversions from any [`FloatSource`] and into the
+/// native integers to generic code for every [`Float`] and for `f32` and `f64`. [`FloatNan`] adds
+/// `NAN` and `is_signaling_nan` for formats with [`NanEncoding`] (plus `f32` and `f64`), and
+/// [`FloatInfinity`] adds `INFINITY` and `NEG_INFINITY` for formats with [`InfinityEncoding`]
+/// (plus `f32` and `f64`). The single bound `(E, M, C): BinaryFormat` gives `Float<E, M, C>`
+/// [`BinaryFloat`] in its default storage:
 ///
 /// ```
 /// use karat::{
@@ -355,6 +385,23 @@ mod word;
 /// // Between two formats in a constant, through `f128`, with one rounding.
 /// const LARGE: bf16 = bf16::round_from_f128(f16::MAX.to_f128(), RoundingMode::Down);
 /// assert_eq!(LARGE.to_bits(), 0x477f); // 65280
+///
+/// // From any format and from the native integers, rounded once.
+/// assert_eq!(bf16::round_from(257u16, RoundingMode::Up).to_bits(), 0x4381); // 258
+/// assert_eq!(f8e4m3::saturating_from(1000, RoundingMode::HalfEven).to_bits(), 0x7e); // 448
+/// let x = f16::round_from(1003, RoundingMode::HalfEven); // exact: 1003 has 10 bits
+/// assert_eq!(x.cast::<bf16>().to_bits(), 0x447b); // 1004
+/// assert!(f8e4m3::checked_from(x, RoundingMode::HalfEven).is_none());
+///
+/// // Lossless, checked by the compiler.
+/// let wide: f80 = x.widen();
+/// assert!(bf16::exact_from(wide).is_err());
+/// assert_eq!(f32::from(x), 1003.0);
+///
+/// // Into an integer, truncated toward zero.
+/// assert_eq!(x.to_int_checked::<i16>(), Some(1003));
+/// assert_eq!(x.to_int_checked::<u8>(), None);
+/// assert_eq!(x.to_int_saturating::<u8>(), 255);
 /// ```
 #[repr(transparent)]
 pub struct Float<

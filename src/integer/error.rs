@@ -28,7 +28,9 @@ impl TryNewError {
 /// decimals' [`from_f64_shortest`](crate::Decimal::from_f64_shortest), which reads its shortest
 /// text, the integers' [`exact_from_f64`](crate::Uint::exact_from_f64), which takes only an
 /// integer, `exact_from_f32`, `exact_from_f64` and `exact_from_f128` of [`Float`], which take only
-/// a value that the format holds, and their `f32` forms.
+/// a value that the format holds, and their `f32` forms, and by `exact_from` of
+/// [`Float`](crate::Float) and [`BinaryFloat`](crate::BinaryFloat), which takes any source, a
+/// native integer included.
 ///
 /// The error does not contain the float. NaN, the infinities, a value above the range and one below
 /// it, as a negative value is for [`Uint`], are reported apart.
