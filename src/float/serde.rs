@@ -16,21 +16,22 @@ use serde_core::{
   Deserialize, Deserializer, Serialize, Serializer,
   de::{self, EnumAccess, MapAccess, SeqAccess, Visitor},
 };
-use typenum::{U44, Unsigned};
+use typenum::{U32, U44, U64, Unsigned};
 
 use super::{
   Float, ParseFloatError,
   convert::{FloatSource, holds},
-  format::{Binary32, FloatLayout, FloatRepr},
+  format::{Binary32, BinaryFormat, FloatLayout, FloatRepr},
   text::{EXPONENT_LEN, MAX_DIGITS},
   traits::BinaryFloat,
 };
 use crate::{
-  FromFloatError, RoundingMode,
+  BitWidth, BoundedCastFrom, FromFloatError, RoundingMode, Uint,
   layout::Token,
   serde::{
-    Expected, FloatTextCore, float_text::FloatText, read, read_number_token, read_str,
-    read_str_option, reject_inputs, serialize_text,
+    Expected, FloatBitsCore, FloatTextCore, TypedCore, float_bits::FloatBits,
+    float_text::FloatText, read, read_number_token, read_str, read_str_option, reject_inputs,
+    serialize_text,
   },
 };
 
@@ -263,6 +264,90 @@ impl<T: BinaryFloat> FloatTextCore for T {
   }
 }
 
+/// A float as the integer of its bits, at the width of its format, which `typed` writes and reads.
+trait Pattern: Sized {
+  /// The width of the format.
+  type Bits: BitWidth;
+
+  /// The bits of the float.
+  fn pattern(&self) -> Uint<Self::Bits>;
+
+  /// The float whose bits are `pattern`.
+  fn of_pattern(pattern: Uint<Self::Bits>) -> Self;
+}
+
+impl<E, M, C, R> Pattern for Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  type Bits = <(E, M, C) as BinaryFormat>::Bits;
+
+  // Neither cast cuts a bit: a float has zeros above its width, and at most 128 bits.
+  fn pattern(&self) -> Uint<Self::Bits> {
+    Uint::wrapping_cast_from(self.repr.word(Token::new()))
+  }
+
+  fn of_pattern(pattern: Uint<Self::Bits>) -> Self {
+    let word = <u128 as BoundedCastFrom<_>>::wrapping_cast_from(pattern);
+    Self::wrap(R::from_word(word, Token::new()))
+  }
+}
+
+impl Pattern for f32 {
+  type Bits = U32;
+
+  fn pattern(&self) -> Uint<U32> {
+    Uint::wrapping_cast_from(f32::to_bits(*self))
+  }
+
+  fn of_pattern(pattern: Uint<U32>) -> Self {
+    f32::from_bits(BoundedCastFrom::wrapping_cast_from(pattern))
+  }
+}
+
+impl Pattern for f64 {
+  type Bits = U64;
+
+  fn pattern(&self) -> Uint<U64> {
+    Uint::wrapping_cast_from(f64::to_bits(*self))
+  }
+
+  fn of_pattern(pattern: Uint<U64>) -> Self {
+    f64::from_bits(BoundedCastFrom::wrapping_cast_from(pattern))
+  }
+}
+
+impl<T: Pattern> FloatBitsCore for T {
+  #[inline]
+  fn write<S: Serializer>(&self, serializer: S, token: Token) -> Result<S::Ok, S::Error> {
+    TypedCore::write(&self.pattern(), serializer, token)
+  }
+
+  #[inline]
+  fn write_option<S: Serializer>(
+    value: &Option<Self>,
+    serializer: S,
+    token: Token,
+  ) -> Result<S::Ok, S::Error> {
+    TypedCore::write_option(&value.as_ref().map(Pattern::pattern), serializer, token)
+  }
+
+  #[inline]
+  fn read<'de, D: Deserializer<'de>>(deserializer: D, token: Token) -> Result<Self, D::Error> {
+    <Uint<T::Bits> as TypedCore>::read(deserializer, token).map(T::of_pattern)
+  }
+
+  #[inline]
+  fn read_option<'de, D: Deserializer<'de>>(
+    deserializer: D,
+    token: Token,
+  ) -> Result<Option<Self>, D::Error> {
+    let pattern = <Uint<T::Bits> as TypedCore>::read_option(deserializer, token)?;
+    Ok(pattern.map(T::of_pattern))
+  }
+}
+
 /// Implements the public trait of a helper module for every `Float`, `f32` and `f64`.
 macro_rules! helper_floats {
   ($trait:ident) => {
@@ -283,3 +368,4 @@ macro_rules! helper_floats {
 }
 
 helper_floats!(FloatText);
+helper_floats!(FloatBits);

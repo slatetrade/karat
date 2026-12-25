@@ -29,11 +29,15 @@ use crate::{
   BinaryFloat, FiniteOnly, Float, FloatLayout, Ieee, NanOnly, RoundingMode, X87,
   aliases::{self, bf16, f4e2m1, f6e2m3, f6e3m2, f8e4m3, f8e5m2, f80},
   bigint::{Tier, floats::Words, tier},
-  serde::float_text::{self, FloatText},
+  serde::{
+    float_bits::{self, FloatBits},
+    float_text::{self, FloatText},
+  },
 };
 
 const FIXED_FLOAT: &str = "expected a floating-point number";
 const FIXED_TEXT: &str = "expected a floating-point number as a string, such as \"0.1\": a number can lose digits on the way";
+const FIXED_BITS: &str = "expected an integer";
 
 const ERR_POS_OVERFLOW: &str = "number too large to fit in target type";
 const ERR_NEG_OVERFLOW: &str = "number too small to fit in target type";
@@ -120,6 +124,53 @@ struct DirectText<T>(T);
 impl<'de, T: FloatText> Deserialize<'de> for DirectText<T> {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
     float_text::required::deserialize(deserializer).map(Self)
+  }
+}
+
+/// Wrapper calling `float_bits::required::deserialize` directly without a newtype token.
+#[derive(Debug)]
+struct DirectBits<T>(T);
+
+impl<'de, T: FloatBits> Deserialize<'de> for DirectBits<T> {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    float_bits::required::deserialize(deserializer).map(Self)
+  }
+}
+
+mod with_float_bits {
+  use super::FloatBits;
+
+  #[derive(Debug, serde_full::Serialize, serde_full::Deserialize)]
+  #[serde(crate = "serde_full", bound = "")]
+  pub(super) struct Required<T: FloatBits>(
+    #[serde(with = "crate::serde::float_bits::required")] pub(super) T,
+  );
+
+  #[derive(Debug, serde_full::Serialize, serde_full::Deserialize)]
+  #[serde(crate = "serde_full", bound = "")]
+  pub(super) struct Optional<T: FloatBits>(
+    #[serde(with = "crate::serde::float_bits::optional")] pub(super) Option<T>,
+  );
+
+  #[derive(Debug, serde_full::Serialize, serde_full::Deserialize)]
+  #[serde(crate = "serde_full", bound = "")]
+  pub(super) struct Field<T: FloatBits> {
+    #[serde(with = "crate::serde::float_bits::required")]
+    pub(super) value: T,
+  }
+
+  #[derive(Debug, serde_full::Serialize, serde_full::Deserialize)]
+  #[serde(crate = "serde_full", bound = "")]
+  pub(super) struct Defaulted<T: FloatBits> {
+    #[serde(default, with = "crate::serde::float_bits::optional")]
+    pub(super) value: Option<T>,
+  }
+
+  #[derive(Debug, serde_full::Serialize, serde_full::Deserialize)]
+  #[serde(crate = "serde_full", bound = "")]
+  pub(super) struct Present<T: FloatBits> {
+    #[serde(with = "crate::serde::float_bits::optional")]
+    pub(super) value: Option<T>,
   }
 }
 
@@ -251,8 +302,9 @@ fn check_small_golden_row<T>(
   expected_json: Option<&str>,
   expected_postcard: [u8; 4],
   expected_text_json: &str,
+  expected_bits_json: &str,
 ) where
-  T: BinaryFloat + Serialize + DeserializeOwned + FloatText,
+  T: BinaryFloat + Serialize + DeserializeOwned + FloatText + FloatBits,
   T::Repr: StoragePattern,
 {
   let name = type_name::<T>();
@@ -278,59 +330,81 @@ fn check_small_golden_row<T>(
     expected_text_json,
     "{name} {bits:#x} float_text"
   );
+  let bits_json = serde_json::to_string(&with_float_bits::Required(x)).unwrap();
+  assert_eq!(bits_json, expected_bits_json, "{name} {bits:#x} float_bits");
+  let bits_back: with_float_bits::Required<T> = serde_json::from_str(&bits_json).unwrap();
+  assert_eq!(
+    T::to_bits(&bits_back.0).to_u128(),
+    bits,
+    "{name} {bits:#x} float_bits read"
+  );
 }
 
 #[test]
 fn golden_rows_small_formats() {
-  check_small_golden_row::<aliases::f16>(0x3c00, Some("1.0"), [0x00, 0x00, 0x80, 0x3f], r#""1.0""#);
+  check_small_golden_row::<aliases::f16>(
+    0x3c00,
+    Some("1.0"),
+    [0x00, 0x00, 0x80, 0x3f],
+    r#""1.0""#,
+    "15360",
+  );
   check_small_golden_row::<aliases::f16>(
     0x2e66,
     Some("0.099975586"),
     [0x00, 0xc0, 0xcc, 0x3d],
     r#""0.1""#,
+    "11878",
   );
   check_small_golden_row::<aliases::f16>(
     0x8000,
     Some("-0.0"),
     [0x00, 0x00, 0x00, 0x80],
     r#""-0.0""#,
+    "32768",
   );
   check_small_golden_row::<aliases::f16>(
     0x7bff,
     Some("65504.0"),
     [0x00, 0xe0, 0x7f, 0x47],
     r#""65500.0""#,
+    "31743",
   );
-  check_small_golden_row::<aliases::f16>(0x0001, None, [0x00, 0x00, 0x80, 0x33], r#""6e-8""#);
+  check_small_golden_row::<aliases::f16>(0x0001, None, [0x00, 0x00, 0x80, 0x33], r#""6e-8""#, "1");
   check_small_golden_row::<aliases::f16>(
     0x7c00,
     Some("null"),
     [0x00, 0x00, 0x80, 0x7f],
     r#""inf""#,
+    "31744",
   );
   check_small_golden_row::<aliases::f16>(
     0xfc00,
     Some("null"),
     [0x00, 0x00, 0x80, 0xff],
     r#""-inf""#,
+    "64512",
   );
   check_small_golden_row::<aliases::f16>(
     0x7e01,
     Some("null"),
     [0x00, 0x20, 0xc0, 0x7f],
     r#""NaN""#,
+    "32257",
   );
   check_small_golden_row::<aliases::f16>(
     0x7c01,
     Some("null"),
     [0x00, 0x20, 0xc0, 0x7f],
     r#""NaN""#,
+    "31745",
   );
   check_small_golden_row::<aliases::f16>(
     0xfe00,
     Some("null"),
     [0x00, 0x00, 0xc0, 0xff],
     r#""NaN""#,
+    "65024",
   );
 
   check_small_golden_row::<bf16>(
@@ -338,65 +412,168 @@ fn golden_rows_small_formats() {
     Some("0.100097656"),
     [0x00, 0x00, 0xcd, 0x3d],
     r#""0.1""#,
+    "15821",
   );
   check_small_golden_row::<bf16>(
     0x4049,
     Some("3.140625"),
     [0x00, 0x00, 0x49, 0x40],
     r#""3.14""#,
+    "16457",
   );
   check_small_golden_row::<bf16>(
     0xc2c8,
     Some("-100.0"),
     [0x00, 0x00, 0xc8, 0xc2],
     r#""-100.0""#,
+    "49864",
   );
-  check_small_golden_row::<bf16>(0xff80, Some("null"), [0x00, 0x00, 0x80, 0xff], r#""-inf""#);
-  check_small_golden_row::<bf16>(0x7fc0, Some("null"), [0x00, 0x00, 0xc0, 0x7f], r#""NaN""#);
-  check_small_golden_row::<bf16>(0xffa1, Some("null"), [0x00, 0x00, 0xe1, 0xff], r#""NaN""#);
+  check_small_golden_row::<bf16>(
+    0xff80,
+    Some("null"),
+    [0x00, 0x00, 0x80, 0xff],
+    r#""-inf""#,
+    "65408",
+  );
+  check_small_golden_row::<bf16>(
+    0x7fc0,
+    Some("null"),
+    [0x00, 0x00, 0xc0, 0x7f],
+    r#""NaN""#,
+    "32704",
+  );
+  check_small_golden_row::<bf16>(
+    0xffa1,
+    Some("null"),
+    [0x00, 0x00, 0xe1, 0xff],
+    r#""NaN""#,
+    "65441",
+  );
 
-  check_small_golden_row::<f8e4m3>(0x7e, Some("448.0"), [0x00, 0x00, 0xe0, 0x43], r#""450.0""#);
+  check_small_golden_row::<f8e4m3>(
+    0x7e,
+    Some("448.0"),
+    [0x00, 0x00, 0xe0, 0x43],
+    r#""450.0""#,
+    "126",
+  );
   check_small_golden_row::<f8e4m3>(
     0xfe,
     Some("-448.0"),
     [0x00, 0x00, 0xe0, 0xc3],
     r#""-450.0""#,
+    "254",
   );
   check_small_golden_row::<f8e4m3>(
     0x01,
     Some("0.001953125"),
     [0x00, 0x00, 0x00, 0x3b],
     r#""0.002""#,
+    "1",
   );
-  check_small_golden_row::<f8e4m3>(0x7f, Some("null"), [0x00, 0x00, 0xc0, 0x7f], r#""NaN""#);
-  check_small_golden_row::<f8e4m3>(0xff, Some("null"), [0x00, 0x00, 0xc0, 0xff], r#""NaN""#);
+  check_small_golden_row::<f8e4m3>(
+    0x7f,
+    Some("null"),
+    [0x00, 0x00, 0xc0, 0x7f],
+    r#""NaN""#,
+    "127",
+  );
+  check_small_golden_row::<f8e4m3>(
+    0xff,
+    Some("null"),
+    [0x00, 0x00, 0xc0, 0xff],
+    r#""NaN""#,
+    "255",
+  );
 
   check_small_golden_row::<f8e5m2>(
     0x7b,
     Some("57344.0"),
     [0x00, 0x00, 0x60, 0x47],
     r#""60000.0""#,
+    "123",
   );
-  check_small_golden_row::<f8e5m2>(0x2e, Some("0.09375"), [0x00, 0x00, 0xc0, 0x3d], r#""0.09""#);
-  check_small_golden_row::<f8e5m2>(0x7c, Some("null"), [0x00, 0x00, 0x80, 0x7f], r#""inf""#);
-  check_small_golden_row::<f8e5m2>(0x7d, Some("null"), [0x00, 0x00, 0xe0, 0x7f], r#""NaN""#);
-  check_small_golden_row::<f8e5m2>(0xfe, Some("null"), [0x00, 0x00, 0xc0, 0xff], r#""NaN""#);
+  check_small_golden_row::<f8e5m2>(
+    0x2e,
+    Some("0.09375"),
+    [0x00, 0x00, 0xc0, 0x3d],
+    r#""0.09""#,
+    "46",
+  );
+  check_small_golden_row::<f8e5m2>(
+    0x7c,
+    Some("null"),
+    [0x00, 0x00, 0x80, 0x7f],
+    r#""inf""#,
+    "124",
+  );
+  check_small_golden_row::<f8e5m2>(
+    0x7d,
+    Some("null"),
+    [0x00, 0x00, 0xe0, 0x7f],
+    r#""NaN""#,
+    "125",
+  );
+  check_small_golden_row::<f8e5m2>(
+    0xfe,
+    Some("null"),
+    [0x00, 0x00, 0xc0, 0xff],
+    r#""NaN""#,
+    "254",
+  );
 
-  check_small_golden_row::<f6e2m3>(0x1f, Some("7.5"), [0x00, 0x00, 0xf0, 0x40], r#""7.5""#);
-  check_small_golden_row::<f6e2m3>(0x3f, Some("-7.5"), [0x00, 0x00, 0xf0, 0xc0], r#""-7.5""#);
-  check_small_golden_row::<f6e2m3>(0x20, Some("-0.0"), [0x00, 0x00, 0x00, 0x80], r#""-0.0""#);
-  check_small_golden_row::<f6e2m3>(0x01, Some("0.125"), [0x00, 0x00, 0x00, 0x3e], r#""0.1""#);
+  check_small_golden_row::<f6e2m3>(
+    0x1f,
+    Some("7.5"),
+    [0x00, 0x00, 0xf0, 0x40],
+    r#""7.5""#,
+    "31",
+  );
+  check_small_golden_row::<f6e2m3>(
+    0x3f,
+    Some("-7.5"),
+    [0x00, 0x00, 0xf0, 0xc0],
+    r#""-7.5""#,
+    "63",
+  );
+  check_small_golden_row::<f6e2m3>(
+    0x20,
+    Some("-0.0"),
+    [0x00, 0x00, 0x00, 0x80],
+    r#""-0.0""#,
+    "32",
+  );
+  check_small_golden_row::<f6e2m3>(
+    0x01,
+    Some("0.125"),
+    [0x00, 0x00, 0x00, 0x3e],
+    r#""0.1""#,
+    "1",
+  );
 
-  check_small_golden_row::<f6e3m2>(0x1f, Some("28.0"), [0x00, 0x00, 0xe0, 0x41], r#""28.0""#);
+  check_small_golden_row::<f6e3m2>(
+    0x1f,
+    Some("28.0"),
+    [0x00, 0x00, 0xe0, 0x41],
+    r#""28.0""#,
+    "31",
+  );
   check_small_golden_row::<f6e3m2>(
     0x21,
     Some("-0.0625"),
     [0x00, 0x00, 0x80, 0xbd],
     r#""-0.06""#,
+    "33",
   );
 
-  check_small_golden_row::<f4e2m1>(0x7, Some("6.0"), [0x00, 0x00, 0xc0, 0x40], r#""6.0""#);
-  check_small_golden_row::<f4e2m1>(0x9, Some("-0.5"), [0x00, 0x00, 0x00, 0xbf], r#""-0.5""#);
+  check_small_golden_row::<f4e2m1>(0x7, Some("6.0"), [0x00, 0x00, 0xc0, 0x40], r#""6.0""#, "7");
+  check_small_golden_row::<f4e2m1>(
+    0x9,
+    Some("-0.5"),
+    [0x00, 0x00, 0x00, 0xbf],
+    r#""-0.5""#,
+    "9",
+  );
 }
 
 // ============================================================================
@@ -1209,9 +1386,13 @@ fn small_formats_range_ends() {
 // ============================================================================
 
 #[inline(never)]
-fn check_wide_golden_row<T>(bits: u128, expected_text: &str, read_back_bits: u128)
-where
-  T: BinaryFloat + Serialize + DeserializeOwned + FloatText,
+fn check_wide_golden_row<T>(
+  bits: u128,
+  expected_text: &str,
+  read_back_bits: u128,
+  expected_bits_json: &str,
+) where
+  T: BinaryFloat + Serialize + DeserializeOwned + FloatText + FloatBits,
   T::Repr: StoragePattern,
 {
   let name = type_name::<T>();
@@ -1245,6 +1426,15 @@ where
     read_back_bits,
     "{name} {bits:#x} helper read"
   );
+
+  let bits_json = serde_json::to_string(&with_float_bits::Required(x)).unwrap();
+  assert_eq!(bits_json, expected_bits_json, "{name} {bits:#x} float_bits");
+  let bits_back: with_float_bits::Required<T> = serde_json::from_str(&bits_json).unwrap();
+  assert_eq!(
+    T::to_bits(&bits_back.0).to_u128(),
+    bits,
+    "{name} {bits:#x} float_bits read"
+  );
 }
 
 #[test]
@@ -1253,92 +1443,110 @@ fn golden_rows_wide_formats() {
     0x3fff_8000_0000_0000_0000,
     "1.0",
     0x3fff_8000_0000_0000_0000,
+    "302222231531620438900736",
   );
   check_wide_golden_row::<f80>(
     0x3ffb_cccc_cccc_cccc_cccd,
     "0.1",
     0x3ffb_cccc_cccc_cccc_cccd,
+    "302153978578547713559757",
   );
   check_wide_golden_row::<f80>(
     0x8000_0000_0000_0000_0000,
     "-0.0",
     0x8000_0000_0000_0000_0000,
+    "604462909807314587353088",
   );
   check_wide_golden_row::<f80>(
     0x7ffe_ffff_ffff_ffff_ffff,
     "1.189731495357231765e4932",
     0x7ffe_ffff_ffff_ffff_ffff,
+    "604444463063240877801471",
   );
   check_wide_golden_row::<f80>(
     0x8000_0000_0000_0000_0001,
     "-4e-4951",
     0x8000_0000_0000_0000_0001,
+    "604462909807314587353089",
   );
   check_wide_golden_row::<f80>(
     0x7fff_8000_0000_0000_0000,
     "inf",
     0x7fff_8000_0000_0000_0000,
+    "604453686435277732577280",
   );
   check_wide_golden_row::<f80>(
     0xffff_c000_0000_0000_0001,
     "NaN",
     0x7fff_c000_0000_0000_0000,
+    "1208921207928610747318273",
   );
   check_wide_golden_row::<f80>(
     0x0000_8000_0000_0000_0000,
     "3.3621031431120935063e-4932",
     0x0001_8000_0000_0000_0000,
+    "9223372036854775808",
   );
   check_wide_golden_row::<f80>(
     0x3fff_0000_0000_0000_0000,
     "NaN",
     0x7fff_c000_0000_0000_0000,
+    "302213008159583584124928",
   );
 
   check_wide_golden_row::<aliases::f128>(
     0x3fff_0000_0000_0000_0000_0000_0000_0000,
     "1.0",
     0x3fff_0000_0000_0000_0000_0000_0000_0000,
+    "85065399433376081038215121361612832768",
   );
   check_wide_golden_row::<aliases::f128>(
     0x3ffb_9999_9999_9999_9999_9999_9999_999a,
     "0.1",
     0x3ffb_9999_9999_9999_9999_9999_9999_999a,
+    "85047745624057062624278117674093484442",
   );
   check_wide_golden_row::<aliases::f128>(
     0x8000_0000_0000_0000_0000_0000_0000_0000,
     "-0.0",
     0x8000_0000_0000_0000_0000_0000_0000_0000,
+    "170141183460469231731687303715884105728",
   );
   check_wide_golden_row::<aliases::f128>(
     0xfffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
     "-1.189731495357231765085759326628007e4932",
     0xfffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+    "340277174624079928635746076935438991359",
   );
   check_wide_golden_row::<aliases::f128>(
     0x0000_0000_0000_0000_0000_0000_0000_0001,
     "6e-4966",
     0x0000_0000_0000_0000_0000_0000_0000_0001,
+    "1",
   );
   check_wide_golden_row::<aliases::f128>(
     0x7fff_0000_0000_0000_0000_0000_0000_0000,
     "inf",
     0x7fff_0000_0000_0000_0000_0000_0000_0000,
+    "170135991163610696904058773219554885632",
   );
   check_wide_golden_row::<aliases::f128>(
     0xffff_0000_0000_0000_0000_0000_0000_0000,
     "-inf",
     0xffff_0000_0000_0000_0000_0000_0000_0000,
+    "340277174624079928635746076935438991360",
   );
   check_wide_golden_row::<aliases::f128>(
     0xffff_8000_0000_0000_0000_0000_0000_0001,
     "NaN",
     0x7fff_8000_0000_0000_0000_0000_0000_0000,
+    "340279770772509196049560342183603601409",
   );
   check_wide_golden_row::<aliases::f128>(
     0x7fff_0000_0000_0000_0000_0000_0000_0001,
     "NaN",
     0x7fff_8000_0000_0000_0000_0000_0000_0000,
+    "170135991163610696904058773219554885633",
   );
 }
 
@@ -1594,6 +1802,29 @@ fn assert_probe_float_text<T: FloatText>() {
   }
 }
 
+#[inline(never)]
+fn assert_probe_float_bits<T: FloatBits>(method: &str) {
+  let name = type_name::<T>();
+  for readable in [true, false] {
+    assert_eq!(
+      float_bits::required::deserialize::<T, _>(Probe(readable))
+        .err()
+        .unwrap()
+        .to_string(),
+      method,
+      "{name} float_bits::required readable={readable}"
+    );
+    assert_eq!(
+      float_bits::optional::deserialize::<T, _>(Probe(readable))
+        .err()
+        .unwrap()
+        .to_string(),
+      "deserialize_option",
+      "{name} float_bits::optional readable={readable}"
+    );
+  }
+}
+
 #[test]
 fn what_deserializer_method_is_asked() {
   assert_probe_default::<aliases::f16>("deserialize_any", "deserialize_f32");
@@ -1617,6 +1848,18 @@ fn what_deserializer_method_is_asked() {
   assert_probe_float_text::<aliases::f128>();
   assert_probe_float_text::<f32>();
   assert_probe_float_text::<f64>();
+
+  assert_probe_float_bits::<aliases::f16>("deserialize_u16");
+  assert_probe_float_bits::<bf16>("deserialize_u16");
+  assert_probe_float_bits::<f8e4m3>("deserialize_u8");
+  assert_probe_float_bits::<f8e5m2>("deserialize_u8");
+  assert_probe_float_bits::<f6e2m3>("deserialize_u8");
+  assert_probe_float_bits::<f6e3m2>("deserialize_u8");
+  assert_probe_float_bits::<f4e2m1>("deserialize_u8");
+  assert_probe_float_bits::<f32>("deserialize_u32");
+  assert_probe_float_bits::<f64>("deserialize_u64");
+  assert_probe_float_bits::<f80>("deserialize_u128");
+  assert_probe_float_bits::<aliases::f128>("deserialize_u128");
 }
 
 struct CsvField<'de>(&'de str);
@@ -2205,6 +2448,315 @@ fn helper_float_text_optional_and_nan_trap() {
   assert_eq!(back.value.unwrap().to_bits(), aliases::f16::NAN.to_bits());
 }
 
+#[inline(never)]
+fn check_float_bits_patterns<T, N>(patterns: &[u128], to_native: fn(u128) -> N)
+where
+  T: BinaryFloat + FloatBits,
+  T::Repr: StoragePattern,
+  N: Serialize,
+{
+  let name = type_name::<T>();
+  for &b in patterns {
+    let x = T::from_bits(T::Repr::from_u128(b));
+    let json = serde_json::to_string(&with_float_bits::Required(x)).unwrap();
+    assert_eq!(json, b.to_string(), "{name} {b:#x} json");
+    let bytes = postcard::to_stdvec(&with_float_bits::Required(x)).unwrap();
+    let expected_bytes = postcard::to_stdvec(&to_native(b)).unwrap();
+    assert_eq!(bytes, expected_bytes, "{name} {b:#x} postcard");
+
+    let from_json: with_float_bits::Required<T> = serde_json::from_str(&json).unwrap();
+    let from_bytes: with_float_bits::Required<T> = postcard::from_bytes(&bytes).unwrap();
+    assert_eq!(
+      T::to_bits(&from_json.0).to_u128(),
+      b,
+      "{name} {b:#x} json read"
+    );
+    assert_eq!(
+      T::to_bits(&from_bytes.0).to_u128(),
+      b,
+      "{name} {b:#x} postcard read"
+    );
+  }
+}
+
+#[inline(never)]
+fn check_float_bits_token_rejections<T: FloatBits + Debug>() {
+  for tokens in [
+    &[Token::F32(1.0)][..],
+    &[Token::F64(1.0)],
+    &[Token::Str("1")],
+    &[Token::None],
+    &[Token::Unit],
+    &[Token::Map { len: Some(0) }, Token::MapEnd],
+  ] {
+    assert_de_tokens_error::<Readable<DirectBits<T>>>(tokens, FIXED_BITS);
+    assert_de_tokens_error::<Compact<DirectBits<T>>>(tokens, FIXED_BITS);
+  }
+}
+
+#[inline(never)]
+fn check_float_bits_optional<T>(value: T)
+where
+  T: BinaryFloat + FloatBits,
+  T::Repr: StoragePattern,
+{
+  let expected_bits = T::to_bits(&value).to_u128();
+  let req_json = serde_json::to_string(&with_float_bits::Required(value)).unwrap();
+  let req_bytes = postcard::to_stdvec(&with_float_bits::Required(value)).unwrap();
+
+  let none = with_float_bits::Optional::<T>(None);
+  let some = with_float_bits::Optional(Some(value));
+  assert_eq!(serde_json::to_string(&none).unwrap(), "null");
+  assert_eq!(postcard::to_stdvec(&none).unwrap(), [0]);
+  assert_eq!(serde_json::to_string(&some).unwrap(), req_json);
+  let expected_some_bytes = [&[1u8][..], &req_bytes].concat();
+  assert_eq!(postcard::to_stdvec(&some).unwrap(), expected_some_bytes);
+
+  assert!(
+    serde_json::from_str::<with_float_bits::Optional<T>>("null")
+      .unwrap()
+      .0
+      .is_none()
+  );
+  assert!(
+    postcard::from_bytes::<with_float_bits::Optional<T>>(&[0])
+      .unwrap()
+      .0
+      .is_none()
+  );
+  assert_eq!(
+    T::to_bits(
+      &serde_json::from_str::<with_float_bits::Optional<T>>(&req_json)
+        .unwrap()
+        .0
+        .unwrap()
+    )
+    .to_u128(),
+    expected_bits
+  );
+  assert_eq!(
+    T::to_bits(
+      &postcard::from_bytes::<with_float_bits::Optional<T>>(&expected_some_bytes)
+        .unwrap()
+        .0
+        .unwrap()
+    )
+    .to_u128(),
+    expected_bits
+  );
+
+  assert!(
+    serde_json::from_str::<with_float_bits::Defaulted<T>>("{}")
+      .unwrap()
+      .value
+      .is_none()
+  );
+  assert!(
+    serde_json::from_str::<with_float_bits::Defaulted<T>>(r#"{"value":null}"#)
+      .unwrap()
+      .value
+      .is_none()
+  );
+  let flat_null: Flattened<with_float_bits::Defaulted<T>> =
+    serde_json::from_str(r#"{"value":null}"#).unwrap();
+  assert!(flat_null.held.value.is_none());
+
+  let missing = serde_json::from_str::<with_float_bits::Present<T>>("{}")
+    .err()
+    .unwrap();
+  assert_eq!(json_message(&missing), "missing field `value`");
+  assert!(
+    serde_json::from_str::<with_float_bits::Present<T>>(r#"{"value":null}"#)
+      .unwrap()
+      .value
+      .is_none()
+  );
+}
+
+#[test]
+fn helper_float_bits() {
+  check_float_bits_patterns::<aliases::f16, u16>(&small_sweep(16), |b| b as u16);
+  check_float_bits_patterns::<bf16, u16>(&small_sweep(16), |b| b as u16);
+  check_float_bits_patterns::<f8e4m3, u8>(&small_sweep(8), |b| b as u8);
+  check_float_bits_patterns::<f8e5m2, u8>(&small_sweep(8), |b| b as u8);
+  check_float_bits_patterns::<f6e2m3, u8>(&small_sweep(6), |b| b as u8);
+  check_float_bits_patterns::<f6e3m2, u8>(&small_sweep(6), |b| b as u8);
+  check_float_bits_patterns::<f4e2m1, u8>(&small_sweep(4), |b| b as u8);
+  check_float_bits_patterns::<f80, u128>(&wide_sweep(80), |b| b);
+  check_float_bits_patterns::<aliases::f128, u128>(&wide_sweep(128), |b| b);
+  check_float_bits_patterns::<f32, u32>(
+    &[
+      0x0000_0000,
+      0x8000_0000,
+      0x0000_0001,
+      0x3f80_0000,
+      0x7f7f_ffff,
+      0x7f80_0000,
+      0xff80_0000,
+      0x7f80_0001,
+      0xffc0_1234,
+    ],
+    |b| b as u32,
+  );
+  check_float_bits_patterns::<f64, u64>(
+    &[
+      0x0000_0000_0000_0000,
+      0x8000_0000_0000_0000,
+      0x0000_0000_0000_0001,
+      0x3ff0_0000_0000_0000,
+      0x7fef_ffff_ffff_ffff,
+      0x7ff0_0000_0000_0000,
+      0xfff0_0000_0000_0000,
+      0x7ff0_0000_0000_0001,
+      0xfff8_0000_0000_1234,
+    ],
+    |b| b as u64,
+  );
+
+  // Width checks: bits above the width and negative integers are refused with TryFromIntError.
+  let too_large = u8::try_from(256u16).unwrap_err().to_string();
+  let too_small = u8::try_from(-1i8).unwrap_err().to_string();
+
+  assert_eq!(
+    serde_json::from_str::<with_float_bits::Required<f6e2m3>>("63")
+      .unwrap()
+      .0
+      .to_bits(),
+    63
+  );
+  assert_eq!(
+    serde_json::from_str::<with_float_bits::Required<f6e3m2>>("63")
+      .unwrap()
+      .0
+      .to_bits(),
+    63
+  );
+  assert_eq!(
+    serde_json::from_str::<with_float_bits::Required<f4e2m1>>("15")
+      .unwrap()
+      .0
+      .to_bits(),
+    15
+  );
+
+  assert_eq!(
+    json_message(
+      &serde_json::from_str::<with_float_bits::Required<f6e2m3>>("64")
+        .err()
+        .unwrap()
+    ),
+    too_large
+  );
+  assert_eq!(
+    json_message(
+      &serde_json::from_str::<with_float_bits::Required<f6e3m2>>("64")
+        .err()
+        .unwrap()
+    ),
+    too_large
+  );
+  assert_eq!(
+    json_message(
+      &serde_json::from_str::<with_float_bits::Required<f4e2m1>>("16")
+        .err()
+        .unwrap()
+    ),
+    too_large
+  );
+  assert_eq!(
+    json_message(
+      &serde_json::from_str::<with_float_bits::Required<f8e4m3>>("256")
+        .err()
+        .unwrap()
+    ),
+    too_large
+  );
+  assert_eq!(
+    json_message(
+      &serde_json::from_str::<with_float_bits::Required<aliases::f16>>("65536")
+        .err()
+        .unwrap()
+    ),
+    too_large
+  );
+  let over_80 = (1u128 << 80).to_string();
+  assert_eq!(
+    json_message(
+      &serde_json::from_str::<with_float_bits::Required<f80>>(&over_80)
+        .err()
+        .unwrap()
+    ),
+    too_large
+  );
+
+  for (name, got) in [
+    (
+      "f16",
+      float_bits::required::deserialize::<aliases::f16, _>((-1i8).into_deserializer())
+        .err()
+        .unwrap()
+        .to_string(),
+    ),
+    (
+      "bf16",
+      float_bits::required::deserialize::<bf16, _>((-1i8).into_deserializer())
+        .err()
+        .unwrap()
+        .to_string(),
+    ),
+    (
+      "f8e4m3",
+      float_bits::required::deserialize::<f8e4m3, _>((-1i8).into_deserializer())
+        .err()
+        .unwrap()
+        .to_string(),
+    ),
+    (
+      "f8e5m2",
+      float_bits::required::deserialize::<f8e5m2, _>((-1i8).into_deserializer())
+        .err()
+        .unwrap()
+        .to_string(),
+    ),
+    (
+      "f6e2m3",
+      float_bits::required::deserialize::<f6e2m3, _>((-1i8).into_deserializer())
+        .err()
+        .unwrap()
+        .to_string(),
+    ),
+    (
+      "f6e3m2",
+      float_bits::required::deserialize::<f6e3m2, _>((-1i8).into_deserializer())
+        .err()
+        .unwrap()
+        .to_string(),
+    ),
+    (
+      "f4e2m1",
+      float_bits::required::deserialize::<f4e2m1, _>((-1i8).into_deserializer())
+        .err()
+        .unwrap()
+        .to_string(),
+    ),
+  ] {
+    assert_eq!(got, too_small, "{name} -1");
+  }
+
+  check_float_bits_token_rejections::<aliases::f16>();
+  check_float_bits_token_rejections::<f8e4m3>();
+  check_float_bits_token_rejections::<f6e2m3>();
+  check_float_bits_token_rejections::<f80>();
+  check_float_bits_token_rejections::<aliases::f128>();
+  check_float_bits_token_rejections::<f32>();
+  check_float_bits_token_rejections::<f64>();
+
+  check_float_bits_optional(aliases::f16::from_bits(0x7c01));
+  check_float_bits_optional(aliases::f128::from_bits(
+    0xffff_8000_0000_0000_0000_0000_0000_0001,
+  ));
+}
+
 // ============================================================================
 // Containers (serde's buffer) and storages parity
 // ============================================================================
@@ -2233,6 +2785,13 @@ fn containers_untagged_and_flattened() {
   let ft: Flattened<with_float_text::Field<aliases::f16>> = serde_json::from_str(&jt).unwrap();
   assert_eq!(ut.value.to_bits(), x16.to_bits());
   assert_eq!(ft.held.value.to_bits(), x16.to_bits());
+
+  let jb = serde_json::to_string(&with_float_bits::Field { value: x16 }).unwrap();
+  let Untagged::Held(ub) =
+    serde_json::from_str::<Untagged<with_float_bits::Field<aliases::f16>>>(&jb).unwrap();
+  let fb: Flattened<with_float_bits::Field<aliases::f16>> = serde_json::from_str(&jb).unwrap();
+  assert_eq!(ub.value.to_bits(), x16.to_bits());
+  assert_eq!(fb.held.value.to_bits(), x16.to_bits());
 }
 
 fn storage_samples(model: Model) -> Vec<u128> {
@@ -2276,7 +2835,7 @@ fn check_storage_parity<E, M, C, R>(patterns: &[u128])
 where
   (E, M, C): FloatLayout<R>,
   R: StoragePattern,
-  Float<E, M, C>: BinaryFloat + Serialize + DeserializeOwned + FloatText,
+  Float<E, M, C>: BinaryFloat + Serialize + DeserializeOwned + FloatText + FloatBits,
   <Float<E, M, C> as BinaryFloat>::Repr: StoragePattern,
 {
   type Def<E, M, C> = Float<E, M, C>;
@@ -2326,6 +2885,22 @@ where
       .map(|v| BinaryFloat::to_bits(&v.0).to_u128())
       .map_err(|e| json_message(&e));
     assert_eq!(alt_tr, def_tr);
+
+    // float_bits
+    let def_b_json = serde_json::to_string(&with_float_bits::Required(def)).unwrap();
+    let alt_b_json = serde_json::to_string(&with_float_bits::Required(alt)).unwrap();
+    assert_eq!(alt_b_json, def_b_json);
+    let def_b_pc = postcard::to_stdvec(&with_float_bits::Required(def)).unwrap();
+    let alt_b_pc = postcard::to_stdvec(&with_float_bits::Required(alt)).unwrap();
+    assert_eq!(alt_b_pc, def_b_pc);
+
+    let def_br = serde_json::from_str::<with_float_bits::Required<Def<E, M, C>>>(&def_b_json)
+      .map(|v| BinaryFloat::to_bits(&v.0).to_u128())
+      .map_err(|e| json_message(&e));
+    let alt_br = serde_json::from_str::<with_float_bits::Required<Alt<E, M, C, R>>>(&alt_b_json)
+      .map(|v| BinaryFloat::to_bits(&v.0).to_u128())
+      .map_err(|e| json_message(&e));
+    assert_eq!(alt_br, def_br);
   }
 }
 

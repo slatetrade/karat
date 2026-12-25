@@ -67,7 +67,8 @@ FEATURES
   value is beyond the finite range is an error, and so is an infinity or a NaN that the format does
   not have. JSON writes `null` for an infinity and a NaN of the former, as for an `f32`.
   `karat::serde::float_text` writes every float, `f32` and `f64` included, as its text, with `NaN`
-  and `inf` by name. No error that karat builds names the input.
+  and `inf` by name, and `karat::serde::float_bits` as the integer of its bits, which keeps every
+  encoding. No error that karat builds names the input.
 
 # 0.1.0 (December 26th, 2026)
 

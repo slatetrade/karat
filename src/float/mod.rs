@@ -470,7 +470,8 @@ mod word;
 /// not read back; into an `Option` field it reads as `None`. In a data format that keeps the bits of
 /// an `f32`, such as postcard, a NaN reads back quiet, with its sign and payload. A text has only
 /// `NaN`, which reads as [`NAN`](Self::NAN), and an unsupported [`X87`] encoding writes it too.
-/// [`float_text`] writes every float as its text, so JSON keeps the infinities and NaN.
+/// [`float_text`] writes every float as its text, so JSON keeps the infinities and NaN, and
+/// [`float_bits`] as the integer of its bits, which keeps every encoding.
 ///
 /// A number that is refused gets the text of its [`FromFloatError`](crate::FromFloatError), and a
 /// string that is refused that of its [`ParseFloatError`](crate::ParseFloatError). An input of another
@@ -481,10 +482,12 @@ mod word;
 /// In a human-readable data format, the formats of 16 bits or fewer need `deserialize_any`, which
 /// serde-json-core does not have; [`float_text`] reads there.
 ///
-// The helper module exists only with the feature; without it, its name links to the crate's
+// The helper modules exist only with the feature; without it, their names link to the crate's
 // section on the feature.
 #[cfg_attr(feature = "serde", doc = "[`float_text`]: crate::serde::float_text")]
+#[cfg_attr(feature = "serde", doc = "[`float_bits`]: crate::serde::float_bits")]
 #[cfg_attr(not(feature = "serde"), doc = "[`float_text`]: crate#serde")]
+#[cfg_attr(not(feature = "serde"), doc = "[`float_bits`]: crate#serde")]
 ///
 /// ```
 /// # #[cfg(feature = "serde")]

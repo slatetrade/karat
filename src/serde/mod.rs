@@ -120,9 +120,10 @@
 //! - [`f80`](crate::f80) and [`f128`](crate::aliases::f128) read from a string alone, `"1"` and not
 //!   `1`: a number arrives as an `f64`, which holds fewer digits than they do.
 //! - A NaN keeps its sign and its payload only in a data format that keeps the bits of an `f32`, and
-//!   a signaling NaN becomes quiet.
+//!   a signaling NaN becomes quiet. [`float_bits`] keeps every encoding.
 //! - In a human-readable data format, the formats of 16 bits or fewer need `deserialize_any`: one
-//!   without it, such as serde-json-core, does not read them. It reads [`float_text`].
+//!   without it, such as serde-json-core, does not read them. It reads both helpers, but for the
+//!   `float_bits` of 80 and 128 bits, as for `u128`.
 //! - A float of 16 bits or fewer takes a string, so in an untagged enum of a float and a string, the
 //!   JSON string `"5"` selects the float, where a native float leaves it to the string.
 //!
@@ -180,6 +181,9 @@
 //!   format, with `NaN`, `inf` and `-inf` by name. A text whose number is beyond the range is an
 //!   error. Its trait [`FloatText`](float_text::FloatText) takes every [`Float`](crate::Float), `f32`
 //!   and `f64`.
+//! - [`float_bits`]: the bits of a float as an unsigned integer, in the form that [`typed`] gives an
+//!   integer of the width of its format, which keeps every encoding. Its trait
+//!   [`FloatBits`](float_bits::FloatBits) takes the same floats.
 //!
 //! `required` on an `Option` field does not compile, with a note that names `optional`, and
 //! `optional` on a field that is not an `Option` is a mismatch of types. `optional` writes `None`
@@ -244,8 +248,8 @@ use crate::{
 #[cfg(feature = "bs58")]
 pub(crate) use sealed::Base58Core;
 pub(crate) use sealed::{
-  BeBytesCore, DecimalStringCore, FixedHexCore, FloatTextCore, HexNoPrefixCore, LeBytesCore,
-  QuantityCore, RawBytesCore, RuintFormCore, TypedCore,
+  BeBytesCore, DecimalStringCore, FixedHexCore, FloatBitsCore, FloatTextCore, HexNoPrefixCore,
+  LeBytesCore, QuantityCore, RawBytesCore, RuintFormCore, TypedCore,
 };
 #[cfg(feature = "eip55")]
 pub(crate) use sealed::{Eip55Core, Eip55StrictCore};
@@ -262,6 +266,7 @@ pub mod eip55;
 #[cfg_attr(docsrs, doc(cfg(all(feature = "serde", feature = "eip55"))))]
 pub mod eip55_strict;
 pub mod fixed_hex;
+pub mod float_bits;
 pub mod float_text;
 pub mod hex_no_prefix;
 pub mod le_bytes;
@@ -323,6 +328,7 @@ mod sealed {
     DecimalStringCore: decimal::DecimalString;
     QuantityCore: quantity::Quantity;
     FixedHexCore: fixed_hex::FixedHex;
+    FloatBitsCore: float_bits::FloatBits;
     FloatTextCore: float_text::FloatText;
     HexNoPrefixCore: hex_no_prefix::HexNoPrefix;
     TypedCore: typed::Typed;
