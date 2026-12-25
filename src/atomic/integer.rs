@@ -1,9 +1,11 @@
 //! Implementations of [`AtomicValue`] and per-storage inherent methods for [`Uint`] and [`Int`].
 
-use core::{marker::PhantomData, sync::atomic::Ordering};
+use core::sync::atomic::Ordering;
 
 use super::{
-  Atomic, AtomicValue, failure_ordering,
+  Atomic, AtomicValue,
+  cell::cells,
+  failure_ordering,
   sealed::{AtomicBits, AtomicCell},
 };
 use crate::{FitsBits, Int, Uint, layout::Token};
@@ -44,7 +46,9 @@ macro_rules! atomic_integers {
     #[cfg_attr(docsrs, doc(cfg($($gate)*)))]
     impl<B: FitsBits<$raw> + AtomicBits> AtomicValue for $kind<B, $raw> {}
 
-    #[cfg($($gate)*)]
+    // loom's cells have no `const` `new` or `into_inner` and no `as_ptr`: a test build under loom
+    // makes its cells with `From`.
+    #[cfg(all($($gate)*, not(all(test, loom))))]
     #[cfg_attr(docsrs, doc(cfg($($gate)*)))]
     impl<B: FitsBits<$raw> + AtomicBits> Atomic<$kind<B, $raw>> {
       /// Creates a new atomic integer holding `value`.
@@ -53,7 +57,7 @@ macro_rules! atomic_integers {
       pub const fn new(value: $kind<B, $raw>) -> Self {
         Self {
           cell: <$cell>::new(value.repr),
-          value: PhantomData,
+          value: core::marker::PhantomData,
         }
       }
 
@@ -84,7 +88,11 @@ macro_rules! atomic_integers {
       pub const fn as_ptr(&self) -> *mut $kind<B, $raw> {
         self.cell.as_ptr().cast()
       }
+    }
 
+    #[cfg($($gate)*)]
+    #[cfg_attr(docsrs, doc(cfg($($gate)*)))]
+    impl<B: FitsBits<$raw> + AtomicBits> Atomic<$kind<B, $raw>> {
       /// Returns `true` if operations on this atomic type are always lock-free on this target.
       ///
       /// Always `true` for core's cells, and `portable-atomic`'s answer for 128 bits.
@@ -253,13 +261,13 @@ macro_rules! atomic_integers {
 }
 
 atomic_integers! {
-  [target_has_atomic = "8"] u8 => core::sync::atomic::AtomicU8, i8 => core::sync::atomic::AtomicI8,
+  [target_has_atomic = "8"] u8 => cells::AtomicU8, i8 => cells::AtomicI8,
     always_lock_free: true;
-  [target_has_atomic = "16"] u16 => core::sync::atomic::AtomicU16, i16 => core::sync::atomic::AtomicI16,
+  [target_has_atomic = "16"] u16 => cells::AtomicU16, i16 => cells::AtomicI16,
     always_lock_free: true;
-  [target_has_atomic = "32"] u32 => core::sync::atomic::AtomicU32, i32 => core::sync::atomic::AtomicI32,
+  [target_has_atomic = "32"] u32 => cells::AtomicU32, i32 => cells::AtomicI32,
     always_lock_free: true;
-  [target_has_atomic = "64"] u64 => core::sync::atomic::AtomicU64, i64 => core::sync::atomic::AtomicI64,
+  [target_has_atomic = "64"] u64 => cells::AtomicU64, i64 => cells::AtomicI64,
     always_lock_free: true;
   [all(feature = "portable-atomic", target_has_atomic = "ptr")]
     u128 => portable_atomic::AtomicU128, i128 => portable_atomic::AtomicI128,

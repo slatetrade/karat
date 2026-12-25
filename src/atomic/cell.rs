@@ -5,6 +5,12 @@ use core::sync::atomic::Ordering;
 
 use super::sealed::RawCell;
 
+// The atomics of 8 to 64 bits that the cells are: core's, and loom's in a test build under loom.
+#[cfg(not(all(test, loom)))]
+pub(super) use core::sync::atomic as cells;
+#[cfg(all(test, loom))]
+pub(super) use loom::sync::atomic as cells;
+
 macro_rules! raw_cells {
   ($([$($gate:tt)*] $ucell:ty: $uraw:ty, $icell:ty: $iraw:ty, lock_free: $lock_free:expr;)+) => {$(
     raw_cells!(@cell [$($gate)*] $ucell: $uraw, lock_free: $lock_free);
@@ -66,13 +72,13 @@ macro_rules! raw_cells {
 }
 
 raw_cells! {
-  [target_has_atomic = "8"] core::sync::atomic::AtomicU8: u8, core::sync::atomic::AtomicI8: i8,
+  [target_has_atomic = "8"] cells::AtomicU8: u8, cells::AtomicI8: i8,
     lock_free: true;
-  [target_has_atomic = "16"] core::sync::atomic::AtomicU16: u16, core::sync::atomic::AtomicI16: i16,
+  [target_has_atomic = "16"] cells::AtomicU16: u16, cells::AtomicI16: i16,
     lock_free: true;
-  [target_has_atomic = "32"] core::sync::atomic::AtomicU32: u32, core::sync::atomic::AtomicI32: i32,
+  [target_has_atomic = "32"] cells::AtomicU32: u32, cells::AtomicI32: i32,
     lock_free: true;
-  [target_has_atomic = "64"] core::sync::atomic::AtomicU64: u64, core::sync::atomic::AtomicI64: i64,
+  [target_has_atomic = "64"] cells::AtomicU64: u64, cells::AtomicI64: i64,
     lock_free: true;
   [all(feature = "portable-atomic", target_has_atomic = "ptr")]
     portable_atomic::AtomicU128: u128, portable_atomic::AtomicI128: i128,
