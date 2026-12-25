@@ -293,6 +293,13 @@ mod sealed {
 
     /// The value that `text` writes, in any spelling that the type parses.
     fn read_text(text: &str, token: Token) -> Result<Self, DbError>;
+
+    /// The error of a value that has no text of its own, as the NaN of a float has none. A driver
+    /// asks before it writes the text.
+    #[inline]
+    fn check(&self, _: Token) -> Result<(), DbError> {
+      Ok(())
+    }
   }
 
   /// Seals [`CoefficientValue`](super::CoefficientValue) and carries the work of

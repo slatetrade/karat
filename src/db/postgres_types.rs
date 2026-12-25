@@ -623,6 +623,7 @@ impl<T: TextValue + fmt::Debug> ToSql for CanonicalText<T> {
     if !<Self as ToSql>::accepts(ty) {
       return Err(Box::new(WrongType::new::<Self>(ty.clone())));
     }
+    self.0.check(Token::new())?;
     write!(out, "{self}")?;
     Ok(IsNull::No)
   }

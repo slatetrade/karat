@@ -6,8 +6,8 @@ use core::{
 
 use super::{DbError, sealed::TextCore};
 use crate::{
-  Decimal, Int, NonZeroInt, NonZeroUint, ParseError, ParseErrorKind, Rounded, Saturating, Uint,
-  Wrapping,
+  BinaryFloat, Decimal, Float, FloatLayout, FloatRepr, Int, NonZeroInt, NonZeroUint, ParseError,
+  ParseErrorKind, ParseFloatErrorKind, Rounded, RoundingMode, Saturating, Uint, Wrapping,
   decimal::parse,
   layout::{Layout, Storage, Token},
   width::{FitsBits, IntRepr, NonZeroIntRepr, NonZeroUintRepr, UintRepr},
@@ -192,6 +192,7 @@ macro_rules! held {
 }
 
 held_types!(held);
+held! { [E, M, C, R] [Float<E, M, C, R>] [(E, M, C): FloatLayout<R>, R: FloatRepr] }
 
 /// Implements the adapter for a wrapper, whose text is that of the value in it, written
 /// `[parameters] type, constructor, wrapper => value`.
@@ -211,6 +212,12 @@ macro_rules! held_wrapper {
       #[inline]
       fn read_text(text: &str, token: Token) -> Result<Self, DbError> {
         $held::read_text(text, token).map($new)
+      }
+
+      #[inline]
+      fn check(&self, token: Token) -> Result<(), DbError> {
+        let $this = self;
+        $value.check(token)
       }
     }
 
@@ -272,6 +279,48 @@ pub(super) fn decimal_error(error: ParseError, text: &str) -> DbError {
 fn names_infinity(text: &str) -> bool {
   let name = text.strip_prefix(['+', '-']).unwrap_or(text);
   name.starts_with(['i', 'I'])
+}
+
+impl<E, M, C, R> TextCore for Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  /// The most digits of a shortest text, with a sign, a point and the longest exponent beside them.
+  const MAX_LEN: usize = match (Self::BITS, Self::EXPONENT_BITS) {
+    (128, _) => 44,
+    (80, _) => 29,
+    (16, _) => 10,
+    (8, _) | (6, 3) => 7,
+    _ => 6,
+  };
+
+  /// Writes the shortest text with an exponent. That of `Display` can have 4969 characters.
+  #[inline]
+  fn fmt_text(&self, f: &mut fmt::Formatter<'_>, _: Token) -> fmt::Result {
+    write!(f, "{self:e}")
+  }
+
+  fn read_text(text: &str, _: Token) -> Result<Self, DbError> {
+    let read = <Self as BinaryFloat>::checked_from_str(text, RoundingMode::HalfEven);
+    let value = read.map_err(|error| match error.kind() {
+      ParseFloatErrorKind::Overflow => DbError::OutOfRange,
+      // The format has no infinity, or no NaN.
+      ParseFloatErrorKind::Unrepresentable if names_infinity(text) => DbError::Infinity,
+      ParseFloatErrorKind::Unrepresentable => DbError::NotANumber,
+      _ => DbError::Malformed,
+    })?;
+    value.check(Token::new())?;
+    Ok(value)
+  }
+
+  /// A NaN has a sign and a payload, and its text shows neither.
+  fn check(&self, _: Token) -> Result<(), DbError> {
+    if BinaryFloat::is_nan(self) {
+      return Err(DbError::NotANumber);
+    }
+    Ok(())
+  }
 }
 
 /// Implements [`TextCore`] for the integer `$integer`, whose storage `$repr` holds the integers of
