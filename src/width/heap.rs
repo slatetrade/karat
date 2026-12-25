@@ -235,6 +235,13 @@ macro_rules! heap_rows {
     }
 
     #[inline]
+    fn from_field_bits(source: u128, start: u32, bits: u32, token: Token) -> Self {
+      $new(<[L; N] as $core>::from_field_bits(
+        source, start, bits, token,
+      ))
+    }
+
+    #[inline]
     fn byte_at(&self, index: usize, token: Token) -> u8 {
       <[L; N] as $core>::byte_at(self.borrow(), index, token)
     }
@@ -295,6 +302,23 @@ macro_rules! heap_rows {
         token,
       );
       ($new(value), overflow)
+    }
+
+    #[inline]
+    fn checked_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
+      <[L; N] as $core>::checked_mul_bits(self.borrow(), rhs.borrow(), bits, token).map($new)
+    }
+
+    #[inline]
+    fn checked_mul_bits_in_fold(
+      &self,
+      rhs: &Self,
+      bits: u32,
+      work: &mut Self::ProductWork,
+      token: Token,
+    ) -> Option<Self> {
+      <[L; N] as $core>::checked_mul_bits_in_fold(self.borrow(), rhs.borrow(), bits, work, token)
+        .map($new)
     }
 
     #[inline]
@@ -373,6 +397,11 @@ macro_rules! heap_rows {
       let (value, overflow) =
         <[L; N] as $core>::overflowing_pow_bits(self.borrow(), exp, bits, token);
       ($new(value), overflow)
+    }
+
+    #[inline]
+    fn checked_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Option<Self> {
+      <[L; N] as $core>::checked_pow_bits(self.borrow(), exp, bits, token).map($new)
     }
 
     #[inline]
@@ -697,6 +726,37 @@ macro_rules! heap_storage {
         <[L; N] as UintCore>::fmt_pow2(self.borrow(), shift, upper, f, token)
       }
 
+      #[inline]
+      fn add_signed_bits(
+        &self,
+        rhs: &Self::Complement,
+        bits: u32,
+        token: Token,
+      ) -> (Self::Inline, Ordering) {
+        <[L; N] as UintCore>::add_signed_bits(self.borrow(), rhs.borrow(), bits, token)
+      }
+
+      #[inline]
+      fn sub_signed_bits(
+        &self,
+        rhs: &Self::Complement,
+        bits: u32,
+        token: Token,
+      ) -> (Self::Inline, Ordering) {
+        <[L; N] as UintCore>::sub_signed_bits(self.borrow(), rhs.borrow(), bits, token)
+      }
+
+      #[inline]
+      fn checked_signed_diff_bits(
+        &self,
+        rhs: &Self,
+        bits: u32,
+        token: Token,
+      ) -> Option<Self::Complement> {
+        <[L; N] as UintCore>::checked_signed_diff_bits(self.borrow(), rhs.borrow(), bits, token)
+          .map(int)
+      }
+
       // No method of `Uint` calls the two products of a heap storage, as the rows of `Uint`
       // compute them on the arrays that the operands lend: the core requires them, and each puts
       // both halves in allocations of their own.
@@ -947,6 +1007,26 @@ macro_rules! heap_storage {
       #[inline]
       fn unsigned_abs(&self, token: Token) -> Self {
         uint(<[L; N] as IntCore>::unsigned_abs(self.borrow(), token))
+      }
+
+      #[inline]
+      fn add_unsigned_bits(
+        &self,
+        rhs: &Self::Magnitude,
+        bits: u32,
+        token: Token,
+      ) -> (Self::Inline, bool) {
+        <[L; N] as IntCore>::add_unsigned_bits(self.borrow(), rhs.borrow(), bits, token)
+      }
+
+      #[inline]
+      fn sub_unsigned_bits(
+        &self,
+        rhs: &Self::Magnitude,
+        bits: u32,
+        token: Token,
+      ) -> (Self::Inline, bool) {
+        <[L; N] as IntCore>::sub_unsigned_bits(self.borrow(), rhs.borrow(), bits, token)
       }
 
       // The low half is a magnitude in an allocation of its own, as `unsigned_abs` returns it, and
