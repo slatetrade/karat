@@ -964,4 +964,66 @@ FEATURES
   - Added `karat::serde::eip55::{required, optional}`, `karat::serde::eip55_strict::{required,
     optional}`, and `karat::serde::base58::{required, optional}` without `is_human_readable()`
     branching, and without a heap allocation at any width.
+- `Rounded<D, P>` static rounding-policy wrapper and sealed `RoundingPolicy` trait (re-exported in
+  `pub mod rounding` and at the crate root alongside policy markers `Up`, `Down`, `Ceiling`,
+  `Floor`, `HalfUp`, `HalfDown`, `HalfEven`, and `Up05`):
+  - `#[repr(transparent)]` over `D` with zero trait bounds on the struct definition, private inner
+    field, `const fn` accessors (`new`, `as_inner`, `as_inner_mut`, `mode`), `into_inner`, standard
+    forwarding traits (`Borrow`/`BorrowMut`/`AsRef`/`AsMut`, `Clone`, `Copy`, `Default`, `Eq`,
+    `Ord`, `Hash`, `Display`, `Debug`, `LowerExp`, `UpperExp`, `FromStr`, `From`), and no `Deref`.
+  - Closed rounding arithmetic (`+`, `-`, `*`, `/`, `%`, unary `-`, compound assignments,
+    `checked_*`, `Sum`, `Product`) on `Rounded<Decimal<I, F, R>, P>` and
+    `Rounded<Scaled<Decimal<I, F, R>>, P>` across all 1..=308 digits and all inline and heap
+    storages (`Box` in-place reuse, zero allocation on `None`), plus transparent `serde` and
+    `arbitrary` / `proptest` (`RoundedStrategy`, `RoundedValueTree`) / `quickcheck` support.
+- Optional pure `no_std` `maths` feature (zero external dependencies, turns on neither `std` nor
+  `alloc`) across all 1..=308 digits and all inline and heap storages:
+  - `MathsError` (`Domain`, `Overflow`, `NonFiniteExponent`), sealed `DecimalMaths` trait, inherent
+    methods on `Decimal` and `Scaled`, and mode-free delegators on `Rounded<D, P>`.
+  - Stack-only kernels with zero heap allocation on error: `sqrt`, `powi` / `powu` / `powd` /
+    `powf`, `exp` / `exp_m1`, `ln` / `log10` / `log2`, Payne-Hanek `sin` / `cos` / `tan` /
+    `sin_cos`, and mathematical constants `try_pi`, `try_tau`, `try_e`, `try_ln2`, `try_ln10`, and
+    `try_sqrt2`.
+  - Every function returns the exact result, rounded once under the mode. The square root and the
+    powers that 2048 bits hold are rounded by an exact remainder, the constants by their next digit,
+    and every other result comes from an evaluation with a proved error bound, repeated with twice
+    the precision, up to 5,120 bits, until the bound decides the rounding: about 1,000 bits more
+    than any known operand needs. A repeated evaluation, which few operands take, uses up to about
+    four times the stack of the longest first one.
+- Optional pure `no_std` `num-traits` (`0.2`, `default-features = false`, `std` weakly forwarding
+  `num-traits?/std`) integration across all inline and heap storages:
+  - `Uint` and `Int` implement `Zero`, `ConstZero`, `One`, `ConstOne`, `Bounded`, `Num`,
+    `Unsigned` / `Signed`, `Checked*`, `Euclid` (single-pass `div_rem_euclid`), `CheckedEuclid`
+    (single-pass `checked_div_rem_euclid`), `Saturating`, `SaturatingAdd` / `Sub` / `Mul`,
+    `WrappingAdd` / `Sub` / `Mul` / `Neg` / `Shl` / `Shr`, 4-form `Pow<u32>`, `ToPrimitive`,
+    `FromPrimitive`, and bidirectional `AsPrimitive` across native primitives and inline `Uint` /
+    `Int` types.
+  - `Wrapping` and `Saturating` implement `Zero`, `ConstZero`, `One`, `ConstOne`, `Bounded`,
+    `Num`, `Unsigned`, `Signed`, wrapping / saturating arithmetic traits, 4-form `Pow<u32>`,
+    `ToPrimitive`, and `FromPrimitive`.
+  - Bare `Decimal` and `Scaled` implement the traits that do not require an in-type
+    `Mul<Self, Output = Self>` (`Zero`, `ConstZero`, `Bounded`, `CheckedAdd` / `Sub` / `Neg`,
+    `Saturating`, `SaturatingAdd` / `Sub`, `ToPrimitive`, and `FromPrimitive`), while
+    `Rounded<Decimal, P>` and `Rounded<Scaled<Decimal>, P>` add the closed-ring traits (`One`,
+    `ConstOne`, `Num`, `Signed`, `Unsigned`, `CheckedMul` / `Div` / `Rem`, and `SaturatingMul`),
+    and with the `maths` feature 4-form `Pow<u32>`, which rounds the exact power once under the
+    policy.
+  - `NumCast` is on no type, because it converts through `ToPrimitive`, whose widest integers have
+    128 bits; `WrappingShl` and `WrappingShr` are not on `Wrapping`, whose shifts take a `u32`; and
+    `Zero` is not on `FixedBits`, `FixedBytes`, and `FixedHash`, which have no `Add`.
+  - The heap storages keep their allocation contract: a method builds only what it returns, and one
+    that takes its operand by value stores the result in the allocation of a `Box`.
+- Optional pure `no_std` `rand` (`0.10`, `default-features = false`, `alloc` and `std` weakly
+  forwarding `rand?/alloc` and `rand?/std`) integration across all inline and heap storages:
+  - `Distribution<T>` for `StandardUniform` on `Uint`, `Int`, `NonZeroUint` (`B: NonZero`),
+    `NonZeroInt` (`B: NonZero`), `FixedBits`, `FixedBytes`, `FixedHash`, `Decimal`, `Wrapping`,
+    `Saturating`, and `Rounded`, enforcing canonical unused-bit masking and zero RNG draws at zero
+    bits.
+  - Public `karat::rand` module exposing `UniformUint`, `UniformInt`, `UniformDecimal`,
+    `UniformWrapping`, `UniformSaturating`, and `UniformRounded` implementing `SampleUniform` and
+    `UniformSampler` with strictly unbiased arbitrary-width bit-masked rejection sampling (handling
+    empty ranges, zero bits, `Int<U1>`, single-value ranges, and full `MIN..=MAX` spans without
+    overflow or modulo bias).
+  - One state of a generator gives the same value in every storage of a type. The sequence can
+    change in any release.
 - karat no longer depends on `derive_more`.

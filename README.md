@@ -300,6 +300,9 @@ The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, Decim
 | `arbitrary` | No | `arbitrary::Arbitrary` for `Decimal` and `RoundingMode` (requires a `std` target) |
 | `proptest` | No | `proptest::arbitrary::Arbitrary` and `karat::proptest` strategies (uses `proptest/std`) |
 | `quickcheck` | No | `quickcheck::Arbitrary` for `Decimal` and `RoundingMode` |
+| `maths` | No | Roots, powers, exponentials, logarithms and trigonometric functions of `Decimal`, `Scaled` and `Rounded`, each rounded once from the exact result, in `no_std` without a dependency |
+| `num-traits` | No | The traits of `num-traits` 0.2 for the integers, their `Wrapping` and `Saturating` wrappers and the decimals; turns on no tier |
+| `rand` | No | Uniform sampling with `rand` 0.10, over every value of a type and over ranges, without a bias; turns on no tier |
 
 `std` and `alloc` are independent tiers — neither enables the other, `small-stack` changes nothing without `std` or `alloc`, and no optional dependency feature enables `std` or `alloc`.
 
