@@ -160,6 +160,10 @@ mod sealed {
     /// Sets bit `index` (`0` = LSB) to `value`, panicking if `index >= bits`.
     #[track_caller]
     fn set_bit(&mut self, index: u32, value: bool, bits: u32, token: Token);
+
+    /// Zeroes all bytes or words of this storage in place, without another allocation.
+    #[cfg(feature = "zeroize")]
+    fn zeroize_repr(&mut self, token: Token);
   }
 
   /// Seals [`InlineBytesRepr`](super::InlineBytesRepr) and supplies `const ZERO`.
@@ -567,6 +571,12 @@ macro_rules! native_bytes_repr {
         #[track_caller]
         fn set_bit(&mut self, index: u32, value: bool, bits: u32, _: Token) {
           set_bit(self, index, value, bits);
+        }
+
+        #[cfg(feature = "zeroize")]
+        #[inline]
+        fn zeroize_repr(&mut self, _: Token) {
+          ::zeroize::Zeroize::zeroize(self);
         }
       }
 
@@ -1272,6 +1282,12 @@ macro_rules! array_bytes_repr {
         #[track_caller]
         fn set_bit(&mut self, index: u32, value: bool, bits: u32, _: Token) {
           set_bit(self, index, value, bits);
+        }
+
+        #[cfg(feature = "zeroize")]
+        #[inline]
+        fn zeroize_repr(&mut self, _: Token) {
+          ::zeroize::Zeroize::zeroize(self.as_mut_slice());
         }
       }
 

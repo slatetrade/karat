@@ -248,6 +248,22 @@ mod sealed {
       signed: bool,
       token: Token,
     ) -> Option<Self>;
+
+    /// Writes this canonical inline coefficient in little-endian Borsh format.
+    #[cfg(feature = "borsh")]
+    fn borsh_serialize<W: ::borsh::io::Write>(
+      &self,
+      writer: &mut W,
+      token: Token,
+    ) -> ::borsh::io::Result<()>;
+
+    /// Reads a canonical inline coefficient in little-endian Borsh format without checking the
+    /// decimal digit-count range.
+    #[cfg(feature = "borsh")]
+    fn borsh_deserialize<Rd: ::borsh::io::Read>(
+      reader: &mut Rd,
+      token: Token,
+    ) -> ::borsh::io::Result<Self>;
   }
 
   /// Converts values of the native storage `Source` to this storage. Implemented between every
@@ -264,7 +280,11 @@ mod sealed {
 
   /// Seals [`MutableStorage`](super::MutableStorage): the storages that hold the coefficient in
   /// place, which every inline storage does.
-  pub trait InPlace {}
+  pub trait InPlace {
+    /// Zeroes the stored coefficient in place, without another allocation.
+    #[cfg(feature = "zeroize")]
+    fn zeroize_storage(&mut self, token: Token);
+  }
 
   /// Seals [`FitsDigits`](super::FitsDigits).
   pub trait DigitsOf<Repr> {}
@@ -808,7 +828,13 @@ macro_rules! impl_storage {
       }
     }
 
-    impl InPlace for $repr {}
+    impl InPlace for $repr {
+      #[cfg(feature = "zeroize")]
+      #[inline]
+      fn zeroize_storage(&mut self, _: Token) {
+        ::zeroize::Zeroize::zeroize(self);
+      }
+    }
 
     impl Storage for $repr {
       type Inline = Self;
@@ -875,6 +901,7 @@ macro_rules! impl_storage {
     impl_storage!(@convert native $repr);
     impl_storage!(@read $sign $repr);
     impl_storage!(@bits native $sign);
+    impl_storage!(@borsh);
   };
   (@wide $sign:ident $repr:ident) => {
     #[inline]
@@ -929,6 +956,7 @@ macro_rules! impl_storage {
     impl_storage!(@convert wide $sign);
     impl_storage!(@read $sign $repr);
     impl_storage!(@bits wide);
+    impl_storage!(@borsh);
   };
   // The bits of a storage as an unsigned integer: a native integer of the same width, or the
   // limbs of a wide storage.
@@ -1065,6 +1093,27 @@ macro_rules! impl_storage {
   };
   (@checked_resize unsigned signed $limbs:ident) => {
     int::signed::b64::checked_from_unsigned($limbs)
+  };
+  // Little-endian Borsh encoding and decoding of the inline coefficient.
+  (@borsh) => {
+    #[cfg(feature = "borsh")]
+    #[inline]
+    fn borsh_serialize<W: ::borsh::io::Write>(
+      &self,
+      writer: &mut W,
+      _: Token,
+    ) -> ::borsh::io::Result<()> {
+      ::borsh::BorshSerialize::serialize(self, writer)
+    }
+
+    #[cfg(feature = "borsh")]
+    #[inline]
+    fn borsh_deserialize<Rd: ::borsh::io::Read>(
+      reader: &mut Rd,
+      _: Token,
+    ) -> ::borsh::io::Result<Self> {
+      <Self as ::borsh::BorshDeserialize>::deserialize_reader(reader)
+    }
   };
 }
 

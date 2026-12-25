@@ -1,0 +1,128 @@
+//! The heap blocks that karat allocates for itself and frees: the working space of the wide
+//! arithmetic, the digits behind an iterator, and the groups of a long `NUMERIC`.
+
+extern crate alloc;
+
+use core::ops::{Deref, DerefMut};
+
+use self::alloc::vec::Vec;
+
+/// An element of a [`WorkBuf`].
+pub(crate) trait WorkLimb: Copy {
+  /// Zeroes `slice` with writes that the compiler keeps, although nothing reads them.
+  #[cfg(feature = "zeroize")]
+  fn zeroize_slice(slice: &mut [Self]);
+}
+
+macro_rules! impl_work_limb {
+  ($($limb:ty),+ $(,)?) => {$(
+    impl WorkLimb for $limb {
+      #[cfg(feature = "zeroize")]
+      #[inline]
+      fn zeroize_slice(slice: &mut [Self]) {
+        ::zeroize::Zeroize::zeroize(slice);
+      }
+    }
+  )+};
+}
+
+impl_work_limb!(u8, u16, u32, u64, u128);
+
+/// A heap block that karat allocates for itself. With the `zeroize` feature its elements are zeroed
+/// before it is freed, on return and on unwinding.
+///
+/// Only the elements that the `Vec` holds at the end are: a `Vec` that grows out of its block frees
+/// it as it is, and an element that it gives up stays in its spare capacity. So the owner reserves
+/// what it needs first, and removes nothing.
+#[derive(Default)]
+pub(crate) struct WorkBuf<L: WorkLimb> {
+  buf: Vec<L>,
+}
+
+impl<L: WorkLimb> WorkBuf<L> {
+  /// The block of `buf`, without another allocation.
+  #[inline]
+  pub(crate) fn new(buf: Vec<L>) -> Self {
+    Self { buf }
+  }
+}
+
+impl<L: WorkLimb> Deref for WorkBuf<L> {
+  type Target = [L];
+
+  #[inline]
+  fn deref(&self) -> &[L] {
+    &self.buf
+  }
+}
+
+impl<L: WorkLimb> DerefMut for WorkBuf<L> {
+  #[inline]
+  fn deref_mut(&mut self) -> &mut [L] {
+    &mut self.buf
+  }
+}
+
+#[cfg(feature = "zeroize")]
+impl<L: WorkLimb> Drop for WorkBuf<L> {
+  #[inline]
+  fn drop(&mut self) {
+    L::zeroize_slice(&mut self.buf);
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::vec;
+
+  use super::WorkBuf;
+
+  #[test]
+  fn a_work_buf_keeps_the_block_of_its_vec() {
+    let block = vec![0x1122_3344_5566_7788_u64; 32];
+    let address = block.as_ptr();
+    let mut work = WorkBuf::new(block);
+    assert_eq!(work.as_ptr(), address);
+    assert_eq!(work.len(), 32);
+    work[0] = 0xdead_beef;
+    assert_eq!(work[0], 0xdead_beef);
+  }
+
+  /// The memory of a freed block is not there to look at, so an element that counts stands in for
+  /// it. `tests/allocations.rs` looks at the blocks in its allocator.
+  #[cfg(feature = "zeroize")]
+  #[test]
+  fn a_work_buf_is_zeroed_on_return_and_on_unwinding() {
+    use core::cell::Cell;
+
+    use super::WorkLimb;
+
+    std::thread_local! {
+      static ZEROED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[derive(Clone, Copy)]
+    struct Counted(u64);
+
+    impl WorkLimb for Counted {
+      fn zeroize_slice(slice: &mut [Self]) {
+        for limb in slice.iter_mut() {
+          ::zeroize::Zeroize::zeroize(&mut limb.0);
+          assert_eq!(limb.0, 0);
+        }
+        ZEROED.set(ZEROED.get() + slice.len());
+      }
+    }
+
+    drop(WorkBuf::new(vec![Counted(0xa5a5_5a5a); 37]));
+    assert_eq!(ZEROED.get(), 37);
+
+    let unwind = std::panic::catch_unwind(|| {
+      let mut work = WorkBuf::new(vec![Counted(0x1357_9bdf); 53]);
+      work[52] = Counted(0x2468_ace0);
+      panic!("a step that panics");
+    });
+    assert!(unwind.is_err());
+    assert_eq!(ZEROED.get(), 37 + 53);
+  }
+}

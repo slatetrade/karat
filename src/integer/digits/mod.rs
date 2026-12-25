@@ -626,7 +626,8 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
     let bit_len = B::U32 - value.leading_zeros_bits(B::U32, Token::new());
     let mut digits = std::vec::Vec::with_capacity(digit_capacity(bit_len, base));
     digits.extend(BaseDigits::new(value, base));
-    digits.into_iter().rev()
+    let digits = crate::int::work::WorkBuf::new(digits);
+    (0..digits.len()).rev().map(move |index| digits[index])
   }
 
   /// The digits of the value in `radix`, a byte each, most significant first: the one digit 0 for

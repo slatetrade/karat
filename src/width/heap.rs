@@ -1213,7 +1213,16 @@ macro_rules! heap_storage {
     )+
   };
   (@mutable in_place, $pointer:ident, [$cfg:meta]) => {
-    impl<L: ArrayLimb, const N: usize> MutableRepr for $pointer<[L; N]> where [L; N]: ArrayRepr {}
+    impl<L: ArrayLimb, const N: usize> MutableRepr for $pointer<[L; N]>
+    where
+      [L; N]: ArrayRepr,
+    {
+      #[cfg(feature = "zeroize")]
+      #[inline]
+      fn zeroize_repr(&mut self, token: Token) {
+        <[L; N] as MutableRepr>::zeroize_repr(BorrowMut::<[L; N]>::borrow_mut(self), token);
+      }
+    }
 
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
     impl<L: ArrayLimb, const N: usize> UintReprMut for $pointer<[L; N]> where [L; N]: ArrayRepr {}

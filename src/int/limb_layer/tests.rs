@@ -1363,6 +1363,33 @@ macro_rules! limb_layer_tests {
       }
     }
 
+    /// `mul_limb_in_place` against `mul_add_limb`, which writes another array: over a whole value,
+    /// and over the significant limbs alone, whose carry is then the next limb.
+    #[test]
+    fn products_by_a_limb_in_place() {
+      let mut rng = Rng(0x5ca1_ab1e);
+      for len in 0..8 {
+        for _ in 0..50 {
+          let value = rng.significant::<8>(len);
+          let (m, c) = (rng.limb(), rng.limb());
+          let (product, carry) = mul_add_limb(&value, m, c);
+          let mut whole = value;
+          assert_eq!(mul_limb_in_place(&mut whole, m, c), carry);
+          assert_eq!(whole, product, "{value:x?} * {m:#x} + {c:#x}");
+          let mut limbs = value;
+          limbs[len] = mul_limb_in_place(&mut limbs[..len], m, c);
+          assert_eq!(limbs, product, "{len} limbs of {value:x?} * {m:#x} + {c:#x}");
+        }
+      }
+      // `(2^(8 * B) - 1) * (2^B - 1) + 2^B - 1` is `2^(8 * B) * (2^B - 1)`.
+      let mut largest = [Limb::MAX; 8];
+      assert_eq!(
+        mul_limb_in_place(&mut largest, Limb::MAX, Limb::MAX),
+        Limb::MAX
+      );
+      assert_eq!(largest, [0; 8]);
+    }
+
     /// `overflowing_mul_in` in a storage of 16 limbs, at each set of [`LOWERED`], for pairs of
     /// significant lengths from the set's Karatsuba threshold (including sums of 15, 16, 17 and 18)
     /// in a slice of exactly `overflowing_mul_need` limbs, in all ones and in zeros, against
