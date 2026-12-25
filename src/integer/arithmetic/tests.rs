@@ -1330,6 +1330,7 @@ macro_rules! family_results {
 macro_rules! unsigned_results {
   ($a:expr, $b:expr) => {{
     let (a, b) = ($a, $b);
+    let bs = b.cast_signed();
     vec![
       format!(
         "{:?}",
@@ -1342,6 +1343,27 @@ macro_rules! unsigned_results {
       format!(
         "{:?}",
         (a.carrying_mul(&b, &a), a.carrying_mul_add(&b, &a, &b))
+      ),
+      format!(
+        "{:?}",
+        (
+          a.checked_add_signed(&bs),
+          a.overflowing_add_signed(&bs),
+          a.wrapping_add_signed(&bs),
+          a.saturating_add_signed(&bs),
+          a.checked_add_signed(&bs).map(|_| a.strict_add_signed(&bs)),
+        )
+      ),
+      format!(
+        "{:?}",
+        (
+          a.checked_sub_signed(&bs),
+          a.overflowing_sub_signed(&bs),
+          a.wrapping_sub_signed(&bs),
+          a.saturating_sub_signed(&bs),
+          a.checked_sub_signed(&bs).map(|_| a.strict_sub_signed(&bs)),
+          a.checked_signed_diff(&b),
+        )
       ),
       format!(
         "{:?}",
@@ -1378,10 +1400,11 @@ macro_rules! unsigned_results {
   }};
 }
 
-/// The results of the methods of `Int` alone for `$a`, as [`family_results!`] gives them.
+/// The results of the methods of `Int` alone for `$a` and `$b`, as [`family_results!`] gives them.
 macro_rules! signed_results {
-  ($a:expr) => {{
-    let a = $a;
+  ($a:expr, $b:expr) => {{
+    let (a, b) = ($a, $b);
+    let bu = b.cast_unsigned();
     vec![
       format!(
         "{:?}",
@@ -1404,6 +1427,28 @@ macro_rules! signed_results {
         "{:?}",
         (a.carrying_mul(&a, &a), a.carrying_mul_add(&a, &a, &a))
       ),
+      format!(
+        "{:?}",
+        (
+          a.checked_add_unsigned(&bu),
+          a.overflowing_add_unsigned(&bu),
+          a.wrapping_add_unsigned(&bu),
+          a.saturating_add_unsigned(&bu),
+          a.checked_add_unsigned(&bu)
+            .map(|_| a.strict_add_unsigned(&bu)),
+        )
+      ),
+      format!(
+        "{:?}",
+        (
+          a.checked_sub_unsigned(&bu),
+          a.overflowing_sub_unsigned(&bu),
+          a.wrapping_sub_unsigned(&bu),
+          a.saturating_sub_unsigned(&bu),
+          a.checked_sub_unsigned(&bu)
+            .map(|_| a.strict_sub_unsigned(&bu)),
+        )
+      ),
     ]
   }};
 }
@@ -1418,7 +1463,7 @@ fn unsigned_through_traits<B: BitWidth>(a: Uint<B>, b: Uint<B>) -> Vec<String> {
 /// The results of every method of `Int<B>` for `a` and `b` through the traits.
 fn signed_through_traits<B: BitWidth>(a: Int<B>, b: Int<B>) -> Vec<String> {
   let mut results = family_results!(Int<B>; a, b);
-  results.extend(signed_results!(a));
+  results.extend(signed_results!(a, b));
   results
 }
 
@@ -1449,7 +1494,7 @@ fn generic_over_the_width() {
       for &a in &signed {
         for &b in &signed {
           let mut inherent = family_results!(I; a, b);
-          inherent.extend(signed_results!(a));
+          inherent.extend(signed_results!(a, b));
           assert_eq!(signed_through_traits::<$width>(a, b), inherent, "{a} and {b}");
         }
       }
@@ -2257,6 +2302,41 @@ fn small_values(bits: u32, signed: bool, primary: bool) -> Vec<i128> {
   }
 }
 
+/// `count` values of the sorted sample `values`, or all of a shorter one, in order: a quarter of
+/// them from each end, and the others around `zero`, or beside the lower end where that is `zero`.
+fn spread_sample<T: Copy + Ord>(values: &[T], zero: T, count: usize) -> Vec<T> {
+  if values.len() <= count {
+    return values.to_vec();
+  }
+  let end = count / 4;
+  let around = count - 2 * end;
+  let below = values.partition_point(|&value| value < zero);
+  let start = below
+    .saturating_sub(end)
+    .clamp(end, values.len() - end - around);
+  [
+    &values[..end],
+    &values[start..start + around],
+    &values[values.len() - end..],
+  ]
+  .concat()
+}
+
+/// Every pair of the sorted sample `values` in an optimized build, and of the values that
+/// [`spread_sample`] takes from it with `zero`, 16 in an unoptimized build and 8 under Miri.
+fn sample_pairs<T: Copy + Ord>(values: &[T], zero: T) -> Vec<(T, T)> {
+  let count = match tier() {
+    Tier::Full => values.len(),
+    Tier::Debug => 16,
+    Tier::Miri => 8,
+  };
+  let picked = spread_sample(values, zero, count);
+  picked
+    .iter()
+    .flat_map(|&a| picked.iter().map(move |&b| (a, b)))
+    .collect()
+}
+
 /// The pairs of values of 9 to 16 bits that a sweep checks: as many as the tier takes, `2^12` in an
 /// optimized build, `2^9` in an unoptimized one and `2^6` under Miri, at an odd step through the
 /// pairs, counted as [`every_pair`] counts them, near their number divided by the golden ratio, so
@@ -2612,15 +2692,21 @@ mod casts;
 mod compare;
 mod digits;
 mod division;
+mod fields;
+mod fixed_bits;
 mod floats;
 mod gcd;
 #[cfg(any(feature = "std", feature = "alloc"))]
 mod heap;
 mod kernels;
 mod limbs;
+mod literal;
+mod mixed;
 mod modular;
 mod modular_int;
 mod montgomery;
+mod native_nonzero;
+mod natives;
 mod nonzero;
 mod nonzero_casts;
 mod powers;
@@ -2636,4 +2722,6 @@ mod serde_helpers;
 mod shared;
 mod shifts;
 mod text;
+mod views;
 mod wide;
+mod wrappers;

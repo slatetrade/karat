@@ -475,6 +475,7 @@ macro_rules! common_rows {
       row!($core::overflowing_neg_bits(&x => a; bits));
       for exp in EXPONENTS {
         row!($core::overflowing_pow_bits(&x => a; exp, bits));
+        row!($core::checked_pow_bits(&x => a; exp, bits));
         row!($core::checked_nth_root(&x => a; exp));
       }
       row!($core::checked_isqrt(&x => a));
@@ -547,6 +548,19 @@ macro_rules! common_rows {
       row!($core::overflowing_add_bits(&x => a, &y => b; bits));
       row!($core::overflowing_sub_bits(&x => a, &y => b; bits));
       row!($core::overflowing_mul_bits(&x => a, &y => b; bits));
+      row!($core::checked_mul_bits(&x => a, &y => b; bits));
+      // The steps of a fold share a working space, and give what the rows above give.
+      let mut work: <P as $core>::ProductWork = Default::default();
+      assert_eq!(
+        $core::overflowing_mul_bits_in_fold(&x, &y, bits, &mut work, Token::new()).unbox(),
+        $core::overflowing_mul_bits(a, b, bits, Token::new()),
+        "overflowing_mul_bits_in_fold of {a:?} and {b:?}"
+      );
+      assert_eq!(
+        $core::checked_mul_bits_in_fold(&x, &y, bits, &mut work, Token::new()).unbox(),
+        $core::checked_mul_bits(a, b, bits, Token::new()),
+        "checked_mul_bits_in_fold of {a:?} and {b:?}"
+      );
       row!($core::div_rem_bits(&x => a, &y => b; bits));
       row!($core::div_rem_euclid_bits(&x => a, &y => b; bits));
       row!($core::div_floor_bits(&x => a, &y => b; bits));
@@ -590,6 +604,13 @@ macro_rules! common_rows {
       <[L; N] as $core>::from_words(scrambled, bits, Token::new()),
       "from_words of scrambled words"
     );
+    let field_bits = bits.min(128);
+    let max_start = 128 - field_bits;
+    for source in [0, 1, 0xdead_beef_cafe_babe_0123_4567_89ab_cdef, u128::MAX] {
+      for start in [0, 1.min(max_start), max_start / 2, max_start] {
+        row!($core::from_field_bits(source, start, field_bits));
+      }
+    }
     for src in ["", "+", "-", "-0", "0", "1", "-1", "z", "1_0", "-zz"] {
       for radix in [2, 16, 36] {
         row!($core::from_str_radix_bits(src.as_bytes(), radix, bits));
@@ -696,7 +717,12 @@ where
   }
   for (a, b) in &samples.pairs {
     let (x, y) = (P::new(*a), P::new(*b));
+    let b_signed = UintCore::cast_signed_bits(*b, bits, Token::new());
+    let y_signed = P::new(b_signed);
     row!(UintCore::abs_diff(&x => a, &y => b));
+    row!(UintCore::add_signed_bits(&x => a, &y_signed => &b_signed; bits));
+    row!(UintCore::sub_signed_bits(&x => a, &y_signed => &b_signed; bits));
+    row!(UintCore::checked_signed_diff_bits(&x => a, &y => b; bits));
     row!(UintCore::gcd(&x => a, &y => b));
     row!(UintCore::checked_lcm_bits(&x => a, &y => b; bits));
     row!(UintCore::extended_gcd(&x => a, &y => b));
@@ -800,7 +826,11 @@ where
   }
   for (a, b) in &samples.pairs {
     let (x, y) = (P::new(*a), P::new(*b));
+    let b_unsigned = IntCore::cast_unsigned_bits(*b, bits, Token::new());
+    let y_unsigned = P::new(b_unsigned);
     row!(IntCore::abs_diff(&x => a, &y => b));
+    row!(IntCore::add_unsigned_bits(&x => a, &y_unsigned => &b_unsigned; bits));
+    row!(IntCore::sub_unsigned_bits(&x => a, &y_unsigned => &b_unsigned; bits));
     row!(IntCore::gcd(&x => a, &y => b));
     row!(IntCore::checked_lcm_bits(&x => a, &y => b; bits));
     row!(IntCore::extended_gcd(&x => a, &y => b));
@@ -1307,11 +1337,12 @@ where
 pub(super) fn unsigned_methods<T>(a: &T, b: &T) -> Vec<String>
 where
   T: FixedInteger
-    + UnsignedFixedInteger
+    + UnsignedFixedInteger<Signed: ArrayInteger<Array: Debug>>
     + UnsignedMath
-    + UnsignedBits<Signed: ArrayInteger<Array: Debug>>
+    + UnsignedBits
     + ArrayInteger<Array: Debug>,
 {
+  let bs = b.clone().cast_signed();
   vec![
     format!(
       "{:?}",
@@ -1326,6 +1357,29 @@ where
       "{:?}",
       [a.carrying_mul(b, a), a.carrying_mul_add(b, a, b)]
         .map(|(low, high)| (limbs(low), limbs(high)))
+    ),
+    format!(
+      "{:?}",
+      (
+        a.checked_add_signed(&bs).map(limbs),
+        flagged(a.overflowing_add_signed(&bs)),
+        limbs(a.wrapping_add_signed(&bs)),
+        limbs(a.saturating_add_signed(&bs)),
+        a.checked_add_signed(&bs)
+          .map(|_| limbs(a.strict_add_signed(&bs))),
+      )
+    ),
+    format!(
+      "{:?}",
+      (
+        a.checked_sub_signed(&bs).map(limbs),
+        flagged(a.overflowing_sub_signed(&bs)),
+        limbs(a.wrapping_sub_signed(&bs)),
+        limbs(a.saturating_sub_signed(&bs)),
+        a.checked_sub_signed(&bs)
+          .map(|_| limbs(a.strict_sub_signed(&bs))),
+        a.checked_signed_diff(b).map(limbs),
+      )
     ),
     format!(
       "{:?}",
@@ -1370,18 +1424,19 @@ where
 }
 
 /// The results of the methods of `Int` alone, of `SignedFixedInteger`, `SignedMath` and
-/// `SignedBits`, and of the negation, on `a`, as the limbs of the integers that they return, each
-/// where it does not panic.
+/// `SignedBits`, and of the negation, on `a` and `b`, as the limbs of the integers that they
+/// return, each where it does not panic.
 #[inline(never)]
-pub(super) fn signed_methods<T>(a: &T) -> Vec<String>
+pub(super) fn signed_methods<T>(a: &T, b: &T) -> Vec<String>
 where
   T: FixedInteger
     + SignedFixedInteger<Unsigned: ArrayInteger<Array: Debug>>
     + SignedMath
-    + SignedBits<Magnitude: ArrayInteger<Array: Debug>>
+    + SignedBits<Magnitude = T::Unsigned>
     + CheckedOps
     + ArrayInteger<Array: Debug>,
 {
+  let bu = b.clone().cast_unsigned();
   vec![
     format!(
       "{:?}",
@@ -1419,6 +1474,28 @@ where
       "{:?}",
       [a.carrying_mul(a, a), a.carrying_mul_add(a, a, a)]
         .map(|(low, high)| (limbs(low), limbs(high)))
+    ),
+    format!(
+      "{:?}",
+      (
+        a.checked_add_unsigned(&bu).map(limbs),
+        flagged(a.overflowing_add_unsigned(&bu)),
+        limbs(a.wrapping_add_unsigned(&bu)),
+        limbs(a.saturating_add_unsigned(&bu)),
+        a.checked_add_unsigned(&bu)
+          .map(|_| limbs(a.strict_add_unsigned(&bu))),
+      )
+    ),
+    format!(
+      "{:?}",
+      (
+        a.checked_sub_unsigned(&bu).map(limbs),
+        flagged(a.overflowing_sub_unsigned(&bu)),
+        limbs(a.wrapping_sub_unsigned(&bu)),
+        limbs(a.saturating_sub_unsigned(&bu)),
+        a.checked_sub_unsigned(&bu)
+          .map(|_| limbs(a.strict_sub_unsigned(&bu))),
+      )
     ),
     format!(
       "{:?}",
@@ -1710,7 +1787,7 @@ macro_rules! int_results {
     let mut results = arithmetic_families(a, b, n);
     results.extend(math(a, b, n));
     results.extend(bit_operations(a, n));
-    results.extend(signed_methods(a));
+    results.extend(signed_methods(a, b));
     results.extend(text(a));
     results.extend(bytes(a));
     results.extend(int_conversions(a, b));
@@ -2118,7 +2195,7 @@ macro_rules! int_limits {
     let (a, b, n) = ($a, $b, $n);
     let mut results = arithmetic_families(a, b, n);
     results.extend(math(a, b, n));
-    results.extend(signed_methods(a));
+    results.extend(signed_methods(a, b));
     results
   }};
 }

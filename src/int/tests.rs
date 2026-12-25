@@ -740,8 +740,10 @@ wide_tests!(
 /// operands of its width, and in the wider types the structured operands of a few widths, against
 /// wider native integers or, for `u128` and `i128`, against `num-bigint`.
 mod arithmetic_bits {
-  use num_bigint::BigInt;
+  use core::cmp::Ordering;
   use std::{vec, vec::Vec};
+
+  use num_bigint::BigInt;
 
   use crate::{bigint, int};
 
@@ -842,6 +844,10 @@ mod arithmetic_bits {
               int::$uint::overflowing_mul_bits(x, y, bits),
               native(product)
             );
+            assert_eq!(
+              int::$uint::checked_mul_bits(x, y, bits),
+              (!product.1).then_some(product.0 as $uint)
+            );
             assert_eq!(int::$uint::overflowing_neg_bits(x, bits), native(negated));
 
             let (a, b) = (bigint::to_signed(a, bits), bigint::to_signed(b, bits));
@@ -858,6 +864,12 @@ mod arithmetic_bits {
                 "{a} {op} {b} in {bits} bits"
               );
             }
+            let (value, overflow) = wrapped(a * b, bits, true);
+            assert_eq!(
+              int::$int::checked_mul_bits(x, y, bits),
+              (!overflow).then_some(value as $int),
+              "{a} * {b} in {bits} bits"
+            );
             let (value, overflow) = wrapped(-a, bits, true);
             assert_eq!(
               int::$int::overflowing_neg_bits(x, bits),
@@ -935,6 +947,12 @@ mod arithmetic_bits {
               ] {
                 check(exact, big(computed), a, op, b);
               }
+              let product = a * b;
+              assert_eq!(
+                int::i128::checked_mul_bits(x, y, bits).map(BigInt::from),
+                (min <= product && product <= max).then_some(product),
+                "{a} * {b} in {bits} bits"
+              );
             }
           } else {
             let x = u128::try_from(a).expect("in range");
@@ -956,6 +974,12 @@ mod arithmetic_bits {
               ] {
                 check(exact, big(computed), a, op, b);
               }
+              let product = a * b;
+              assert_eq!(
+                int::u128::checked_mul_bits(x, y, bits).map(BigInt::from),
+                (product <= max).then_some(product),
+                "{a} * {b} in {bits} bits"
+              );
             }
           }
         }
@@ -1341,6 +1365,309 @@ mod arithmetic_bits {
     }
   }
 
+  /// Checks `add_signed_bits`, `sub_signed_bits` and `checked_signed_diff_bits` in `$uint`, and
+  /// `add_unsigned_bits` and `sub_unsigned_bits` in `$int`, at each width of `$widths` up to 64
+  /// bits against `i128` arithmetic: every pair of values up to `$every` bits, and otherwise the
+  /// structured operands of the width against each other. Under Miri, every 61st left operand and
+  /// every 7th right one, with the patterns of the ends.
+  macro_rules! check_native_mixed {
+    ($uint:ident, $int:ident, $widths:expr, $every:expr) => {{
+      let (left_step, right_step) = if cfg!(miri) { (61, 7) } else { (1, 1) };
+      for bits in $widths {
+        let operands: Vec<u128> = if bits <= $every {
+          (0..1u128 << bits).collect()
+        } else {
+          bigint::structured_patterns(bits)
+        };
+        let lefts = bigint::with_ends(
+          operands.iter().copied().step_by(left_step),
+          end_patterns(bits),
+        );
+        let rights = bigint::with_ends(
+          operands.iter().copied().step_by(right_step),
+          end_patterns(bits),
+        );
+        let (u_min, u_max) = range(bits, false);
+        let (s_min, s_max) = range(bits, true);
+        let order_of = |exact: i128| {
+          if exact < u_min {
+            Ordering::Less
+          } else if exact > u_max {
+            Ordering::Greater
+          } else {
+            Ordering::Equal
+          }
+        };
+        for &a in &lefts {
+          let a_u = a as i128;
+          let a_s = bigint::to_signed(a, bits);
+          let (x_u, x_s) = (a as $uint, a_s as $int);
+          for &b in &rights {
+            let b_u = b as i128;
+            let b_s = bigint::to_signed(b, bits);
+            let (y_u, y_s) = (b as $uint, b_s as $int);
+
+            let exact_add_s = a_u + b_s;
+            assert_eq!(
+              int::$uint::add_signed_bits(x_u, y_s, bits),
+              (
+                wrapped(exact_add_s, bits, false).0 as $uint,
+                order_of(exact_add_s)
+              ),
+              "{a_u} + {b_s} in {bits} bits"
+            );
+            let exact_sub_s = a_u - b_s;
+            assert_eq!(
+              int::$uint::sub_signed_bits(x_u, y_s, bits),
+              (
+                wrapped(exact_sub_s, bits, false).0 as $uint,
+                order_of(exact_sub_s)
+              ),
+              "{a_u} - {b_s} in {bits} bits"
+            );
+            let exact_diff = a_u - b_u;
+            assert_eq!(
+              int::$uint::checked_signed_diff_bits(x_u, y_u, bits),
+              (s_min <= exact_diff && exact_diff <= s_max).then_some(exact_diff as $int),
+              "{a_u} - {b_u} signed in {bits} bits"
+            );
+
+            let (val_add_u, ov_add_u) = wrapped(a_s + b_u, bits, true);
+            assert_eq!(
+              int::$int::add_unsigned_bits(x_s, y_u, bits),
+              (val_add_u as $int, ov_add_u),
+              "{a_s} + {b_u} in {bits} bits"
+            );
+            let (val_sub_u, ov_sub_u) = wrapped(a_s - b_u, bits, true);
+            assert_eq!(
+              int::$int::sub_unsigned_bits(x_s, y_u, bits),
+              (val_sub_u as $int, ov_sub_u),
+              "{a_s} - {b_u} in {bits} bits"
+            );
+          }
+        }
+      }
+    }};
+  }
+
+  #[test]
+  fn mixed_signs_match_wider_integers() {
+    check_native_mixed!(u8, i8, 0..=8, 8);
+    let widths: Vec<u32> = if cfg!(miri) {
+      vec![0, 1, 7, 8, 9, 16]
+    } else {
+      (0..=16).collect()
+    };
+    check_native_mixed!(u16, i16, widths, 8);
+    check_native_mixed!(u32, i32, [0, 1, 2, 16, 31, 32], 0);
+    check_native_mixed!(u64, i64, [0, 1, 2, 32, 63, 64], 0);
+  }
+
+  /// Mixed signed and unsigned operations of `u128` and `i128` at 128 bits and narrower widths,
+  /// against `num-bigint`.
+  #[test]
+  #[cfg_attr(
+    all(miri, target_pointer_width = "32"),
+    ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+  )]
+  fn u128_and_i128_mixed_signs_match_big_integers() {
+    for bits in [0, 1, 2, 64, 65, 127, 128] {
+      let (u_min, u_max) = (bigint::min(bits, false), bigint::max(bits, false));
+      let (s_min, s_max) = (bigint::min(bits, true), bigint::max(bits, true));
+      let mut u_patterns = bigint::structured_patterns(bits).into_iter().cycle();
+      let u_samples = bigint::arithmetic_samples(bits, 64, &u_min, &u_max, || {
+        BigInt::from(u_patterns.next().expect("a pattern"))
+      });
+      let mut s_patterns = bigint::structured_patterns(bits).into_iter().cycle();
+      let s_samples = bigint::arithmetic_samples(bits, 64, &s_min, &s_max, || {
+        BigInt::from(s_patterns.next().expect("a pattern"))
+      });
+      let order_of = |exact: &BigInt| {
+        if *exact < u_min {
+          Ordering::Less
+        } else if *exact > u_max {
+          Ordering::Greater
+        } else {
+          Ordering::Equal
+        }
+      };
+      for a in &u_samples {
+        let x = u128::try_from(a).expect("in range");
+        for b in &s_samples {
+          let y = i128::try_from(b).expect("in range");
+          let exact_add = a + b;
+          let (sum, order) = int::u128::add_signed_bits(x, y, bits);
+          assert_eq!(
+            (BigInt::from(sum), order),
+            (bigint::wrap(&exact_add, bits, &u_min), order_of(&exact_add)),
+            "{a} + {b} in {bits} bits"
+          );
+          let exact_sub = a - b;
+          let (diff, order) = int::u128::sub_signed_bits(x, y, bits);
+          assert_eq!(
+            (BigInt::from(diff), order),
+            (bigint::wrap(&exact_sub, bits, &u_min), order_of(&exact_sub)),
+            "{a} - {b} in {bits} bits"
+          );
+        }
+        for b in &u_samples {
+          let y = u128::try_from(b).expect("in range");
+          let exact = a - b;
+          let expected =
+            (s_min <= exact && exact <= s_max).then(|| i128::try_from(&exact).expect("in range"));
+          assert_eq!(
+            int::u128::checked_signed_diff_bits(x, y, bits),
+            expected,
+            "{a} - {b} signed in {bits} bits"
+          );
+        }
+      }
+      for a in &s_samples {
+        let x = i128::try_from(a).expect("in range");
+        for b in &u_samples {
+          let y = u128::try_from(b).expect("in range");
+          for (exact, op, (val, ov)) in [
+            (a + b, '+', int::i128::add_unsigned_bits(x, y, bits)),
+            (a - b, '-', int::i128::sub_unsigned_bits(x, y, bits)),
+          ] {
+            assert_eq!(
+              (BigInt::from(val), ov),
+              (
+                bigint::wrap(&exact, bits, &s_min),
+                exact < s_min || s_max < exact
+              ),
+              "{a} {op} {b} in {bits} bits"
+            );
+          }
+        }
+      }
+    }
+  }
+
+  /// Checks `extract_bits` in `$uint` and `$int` at each width of `$widths` across 128-bit source
+  /// patterns and valid starting bit positions, against two's-complement masking and the bit-by-bit
+  /// model, with zero big-integer allocations.
+  macro_rules! check_native_extract_bits {
+    ($uint:ident, $int:ident, $sources:expr, $widths:expr) => {{
+      let sources: &[u128] = $sources;
+      for bits in $widths {
+        let bits: u32 = bits;
+        let max_start: u32 = 128 - bits;
+        let starts: Vec<u32> = if cfg!(miri) {
+          let mut starts = vec![
+            0,
+            1,
+            7,
+            8,
+            15,
+            16,
+            31,
+            32,
+            63,
+            64,
+            95,
+            96,
+            max_start / 2,
+            max_start.saturating_sub(1),
+            max_start,
+          ];
+          starts.retain(|&s| s <= max_start);
+          starts.sort_unstable();
+          starts.dedup();
+          starts
+        } else if cfg!(debug_assertions) {
+          bigint::with_ends(
+            (0..=max_start).step_by(3),
+            [
+              0,
+              1,
+              7,
+              8,
+              15,
+              16,
+              31,
+              32,
+              63,
+              64,
+              max_start.saturating_sub(1),
+              max_start,
+            ]
+            .into_iter()
+            .filter(|&s| s <= max_start),
+          )
+        } else {
+          (0..=max_start).collect()
+        };
+        let mask = match bits {
+          0 => 0,
+          _ => u128::MAX >> (128 - bits),
+        };
+        for &source in sources {
+          for &start in &starts {
+            let raw = source.unbounded_shr(start) & mask;
+            let expected_signed = match bits {
+              0 => 0,
+              128 => raw as i128,
+              _ if (raw >> bits.wrapping_sub(1)) & 1 == 1 => (raw | (!0u128 << bits)) as i128,
+              _ => raw as i128,
+            };
+            let got_u = int::$uint::extract_bits(source, start, bits);
+            let got_s = int::$int::extract_bits(source, start, bits);
+            assert_eq!(
+              got_u as u128,
+              raw,
+              "{source:#x} at {start}..{} unsigned",
+              start + bits
+            );
+            assert_eq!(
+              got_s as i128,
+              expected_signed,
+              "{source:#x} at {start}..{} signed",
+              start + bits
+            );
+            assert!(int::$uint::fits_bits(got_u, bits));
+            assert!(int::$int::fits_bits(got_s, bits));
+          }
+        }
+      }
+    }};
+  }
+
+  #[test]
+  fn extract_bits_matches_bit_model() {
+    const TOP_AND_LOW: u128 = (1u128 << 127) | 1;
+    const U8_ZERO_AT_END: u8 = int::u8::extract_bits(u128::MAX, 128, 0);
+    const I8_ZERO_AT_END: i8 = int::i8::extract_bits(u128::MAX, 128, 0);
+    const U8_NIBBLE: u8 = int::u8::extract_bits(0xdead_beef_cafe_babe, 12, 4);
+    const I8_NIBBLE: i8 = int::i8::extract_bits(0xdead_beef_cafe_babe, 12, 4);
+    const U128_FULL: u128 = int::u128::extract_bits(TOP_AND_LOW, 0, 128);
+    const I128_FULL: i128 = int::i128::extract_bits(TOP_AND_LOW, 0, 128);
+
+    assert_eq!(U8_ZERO_AT_END, 0);
+    assert_eq!(I8_ZERO_AT_END, 0);
+    assert_eq!(U8_NIBBLE, 0xb);
+    assert_eq!(I8_NIBBLE, -5);
+    assert_eq!(U128_FULL, (1u128 << 127) | 1);
+    assert_eq!(I128_FULL, i128::MIN + 1);
+
+    let sources = bigint::thin(bigint::structured_patterns(128));
+    check_native_extract_bits!(u8, i8, &sources, 0..=8);
+    let u16_widths: Vec<u32> = if cfg!(miri) {
+      vec![0, 1, 2, 7, 8, 9, 15, 16]
+    } else {
+      (0..=16).collect()
+    };
+    check_native_extract_bits!(u16, i16, &sources, u16_widths);
+    check_native_extract_bits!(u32, i32, &sources, [0, 1, 2, 7, 8, 15, 16, 17, 31, 32]);
+    check_native_extract_bits!(u64, i64, &sources, [0, 1, 2, 7, 16, 31, 32, 33, 63, 64]);
+    check_native_extract_bits!(
+      u128,
+      i128,
+      &sources,
+      [0, 1, 2, 7, 32, 63, 64, 65, 96, 127, 128]
+    );
+  }
+
   /// Checks the division functions of `bits` bits, at most 64, in the unsigned layer `$uint` and
   /// the signed layer `$int`, on the bit patterns `$a` and `$b` read with each sign, against
   /// `i128`: the division rounded toward zero, the Euclidean division, the quotient rounded down
@@ -1522,6 +1849,11 @@ mod arithmetic_bits {
           (power as $uint, overflow),
           "{a}^{exp} in {bits} bits"
         );
+        assert_eq!(
+          int::$uint::checked_pow_bits(x, exp, bits),
+          (!overflow).then_some(power as $uint),
+          "{a}^{exp} in {bits} bits"
+        );
       }
       assert_eq!(int::$uint::checked_isqrt(x), Some(a.isqrt() as $uint));
       assert_eq!(int::$uint::checked_nth_root(x, 0), None);
@@ -1555,6 +1887,11 @@ mod arithmetic_bits {
         assert_eq!(
           int::$int::overflowing_pow_bits(x, exp, bits),
           (power as $int, overflow),
+          "{a}^{exp} in {bits} bits"
+        );
+        assert_eq!(
+          int::$int::checked_pow_bits(x, exp, bits),
+          (!overflow).then_some(power as $int),
           "{a}^{exp} in {bits} bits"
         );
       }
@@ -1676,9 +2013,15 @@ mod arithmetic_bits {
             let x = i128::try_from(a).expect("in range");
             let big = |(value, flag): (i128, bool)| (BigInt::from(value), flag);
             for exp in exps {
+              let power = powers.next().expect("a power");
               assert_eq!(
                 big(int::i128::overflowing_pow_bits(x, exp, bits)),
-                powers.next().expect("a power"),
+                power,
+                "{a}^{exp}"
+              );
+              assert_eq!(
+                int::i128::checked_pow_bits(x, exp, bits).map(BigInt::from),
+                (!power.1).then_some(power.0),
                 "{a}^{exp}"
               );
             }
@@ -1701,9 +2044,15 @@ mod arithmetic_bits {
             let x = u128::try_from(a).expect("in range");
             let big = |(value, flag): (u128, bool)| (BigInt::from(value), flag);
             for exp in exps {
+              let power = powers.next().expect("a power");
               assert_eq!(
                 big(int::u128::overflowing_pow_bits(x, exp, bits)),
-                powers.next().expect("a power"),
+                power,
+                "{a}^{exp}"
+              );
+              assert_eq!(
+                int::u128::checked_pow_bits(x, exp, bits).map(BigInt::from),
+                (!power.1).then_some(power.0),
                 "{a}^{exp}"
               );
             }
