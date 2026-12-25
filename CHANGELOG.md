@@ -59,6 +59,11 @@ FEATURES
   division toward zero, and `remainder`, that of the division to nearest; `div_euclid` and
   `rem_euclid`, each the exact value rounded once; `scalbn` and `scalbn_round`, `ilogb` and
   `frexp`. `FloatNan` has them for generic code, `rem` as `%`, and for `f32` and `f64`.
+- `Float`: views without a copy, where the format fills its storage: `from_bits_slice`,
+  `from_bits_slice_mut`, `as_bits_slice` and `as_bits_slice_mut` as `const fn`s, and with the `std`
+  or the `alloc` feature `from_bits_vec` and `into_bits_vec`, which keep the allocation. `f80` has
+  them over `[u8; 10]` and `[u16; 5]` and not over its default `u128`, and `f6e2m3`, `f6e3m2` and
+  `f4e2m1` have none.
 
 # 0.1.0 (December 26th, 2026)
 

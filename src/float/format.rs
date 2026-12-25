@@ -353,6 +353,9 @@ macro_rules! formats {
       type Bits = $bits;
       type Repr = $repr;
     }
+
+    // Where `Bits` fills a storage, `unsafe` code takes every bit of it for a bit of the encoding.
+    const _: () = assert!(<$bits as Unsigned>::U32 == <($e, $m, $c) as Spec>::BITS);
   )+};
 }
 

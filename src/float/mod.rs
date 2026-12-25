@@ -28,6 +28,7 @@ pub(crate) mod sample;
 mod storage;
 mod text;
 mod traits;
+mod views;
 mod word;
 
 /// A binary floating-point number of one of the nine standard formats, stored in `Repr`.
@@ -149,6 +150,31 @@ mod word;
 /// [`f80`](crate::f80) in every storage, `1` byte for [`f6e2m3`](crate::f6e2m3)). Formats whose
 /// width is a whole number of bytes ([`WholeBytes`](crate::WholeBytes)) also provide
 /// `from_le_bytes`, `from_be_bytes` and `from_ne_bytes`, which never fail.
+///
+/// # Views
+///
+/// Where the format fills its storage, every value of `Repr` is a float, and a slice of the one is
+/// a slice of the other without a copy. `from_bits_slice`, `from_bits_slice_mut`, `as_bits_slice`
+/// and `as_bits_slice_mut` are `const fn`s. With the `std` or the `alloc` feature, `from_bits_vec`
+/// and `into_bits_vec` convert a `Vec` in place.
+///
+/// In their default storages these formats are [`f16`](crate::aliases::f16), [`bf16`](crate::bf16),
+/// [`f128`](crate::aliases::f128), [`f8e4m3`](crate::f8e4m3) and [`f8e5m2`](crate::f8e5m2).
+/// [`f80`](crate::f80) fills `[u8; 10]`, as in the packed `Float<U15, U64, X87, [u8; 10]>`. A
+/// storage with bits to spare has no views, because those bits must be zero: the `u8` of
+/// [`f6e2m3`](crate::f6e2m3), for example, and the default `u128` of [`f80`](crate::f80).
+///
+/// The bits are the integers of the target, in its byte order. A file has an order of its own:
+/// read it with `from_le_bytes` or `from_be_bytes`.
+///
+/// ```
+/// use karat::bf16;
+///
+/// // The weights of a model, as another library holds them.
+/// let bits: Vec<u16> = vec![0x3f80, 0xbf80, 0x0000];
+/// let weights: &[bf16] = bf16::from_bits_slice(&bits);
+/// assert!(weights[0] == bf16::ONE && weights[1] == bf16::NEG_ONE && weights[2].is_zero());
+/// ```
 ///
 /// # Classification
 ///
@@ -663,7 +689,9 @@ pub struct Float<
 > {
   // The `1 + Exponent + Significand` bits of the encoding, sign on top; every bit of `Repr` at
   // index `BITS` or above is zero. A logical invariant, as `Uint`'s is: no `unsafe` code relies
-  // on it. Only this module and its submodules write the field.
+  // on it. Only this module and its submodules write the field. A mutable view of the bits writes
+  // it too, and exists only where the format fills `Repr`, so that every value of `Repr` is a
+  // float.
   pub(crate) repr: Repr,
   format: PhantomData<(Exponent, Significand, Encoding)>,
 }
