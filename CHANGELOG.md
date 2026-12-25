@@ -69,6 +69,13 @@ FEATURES
   `round_from_status` with its `f32`, `f64` and `f128` forms, `round_to_f32_status`,
   `round_to_f64_status` and `round_from_str_status` return them with the result of the plain form.
   Underflow is decided after rounding.
+- With the `num-traits` feature, `Float` implements `Bounded`, `TotalOrder`, `ToPrimitive`,
+  `FromPrimitive`, `NumCast`, and `AsPrimitive` (both ways with the native numbers, and between two
+  formats) in every format and storage, and in the formats whose encoding has NaNs `Zero`,
+  `ConstZero`, `One`, `ConstOne`, `Num`, `Signed`, `Inv`, `MulAdd`, `MulAddAssign`, `Euclid`, and
+  `FloatConst`. `FromPrimitive` and `NumCast` return `None` where the format does not have the
+  value. `Num::from_str_radix` takes the radix 10 alone: any other is the new
+  `ParseFloatErrorKind::UnsupportedRadix`.
 
 # 0.1.0 (December 26th, 2026)
 

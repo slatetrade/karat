@@ -2,6 +2,7 @@
 //! which, why some are left out, which conversions change a value, and which methods panic.
 
 mod decimal;
+mod float;
 mod integer;
 #[cfg(feature = "maths")]
 mod powers;
