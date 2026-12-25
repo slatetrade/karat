@@ -1,0 +1,414 @@
+//! Integration tests for the `bytemuck` (`1`, `no_std`) feature.
+#![cfg(feature = "bytemuck")]
+
+use core::fmt::Debug;
+
+use ::bytemuck::{
+  AnyBitPattern, CheckedBitPattern, NoUninit, Pod, PodCastError, PodInOption, TransparentWrapper,
+  Zeroable, ZeroableInOption, bytes_of, bytes_of_mut, cast, cast_slice, cast_slice_mut, from_bytes,
+  pod_read_unaligned, try_cast, try_cast_slice, try_from_bytes,
+};
+use karat::{
+  B8, B160, B256, Decimal, Down, FixedBits, FixedBytes, FixedBytesArray, FixedHash, H8, H160, H256,
+  HalfEven, HashBytesArray, Int, NonZeroI7, NonZeroI256, NonZeroInt, NonZeroU7, NonZeroU256,
+  NonZeroUint, Rounded, RoundingMode, Saturating, Scaled, Uint, Wrapping, b0, b8, b256, dec, i0,
+  i7, i256,
+  typenum::{Prod, U0, U2, U8, U10, U12, U16, U20, U24, U32, U33, U64, U128, U200, U256},
+  u0, u7, u192, u256,
+};
+
+type Price = Decimal<U10, U8>;
+type BoxedUint = Uint<U256, Box<[u64; 4]>>;
+
+/// Bytes at an address at which every storage can be read. A cast checks the address, so it would
+/// also read bytes that ask for no alignment and happen to have it, which Miri reports.
+#[repr(align(16))]
+struct Aligned<const N: usize>([u8; N]);
+
+/// `little` on a little-endian target, and `big` on a big-endian one.
+fn by_target<const N: usize>(little: [u8; N], big: [u8; N]) -> [u8; N] {
+  if cfg!(target_endian = "little") {
+    little
+  } else {
+    big
+  }
+}
+
+/// Whether a type implements a trait, as a constant: that of `Probe` exists only for a type that
+/// does, and comes before that of `Otherwise`, which exists for every type.
+macro_rules! implements {
+  ($type:ty: $bound:path) => {{
+    #[allow(dead_code)]
+    trait Otherwise {
+      const IMPLEMENTED: bool = false;
+    }
+
+    impl<T> Otherwise for T {}
+
+    #[allow(dead_code)]
+    struct Probe<T>(core::marker::PhantomData<T>);
+
+    #[allow(dead_code)]
+    impl<T: $bound> Probe<T> {
+      const IMPLEMENTED: bool = true;
+    }
+
+    <Probe<$type>>::IMPLEMENTED
+  }};
+}
+
+// What the types implement.
+const _: () = {
+  // At a width that fills the storage.
+  assert!(implements!(Uint<U8>: Pod));
+  assert!(implements!(u256: Pod));
+  assert!(implements!(Uint<U256, [u128; 2]>: Pod));
+  assert!(implements!(Uint<U24, [u8; 3]>: Pod));
+  assert!(implements!(u0: Pod));
+  assert!(implements!(Int<U128>: Pod));
+  assert!(implements!(i256: Pod));
+  assert!(implements!(b256: Pod));
+  assert!(implements!(Wrapping<u256>: Pod));
+  assert!(implements!(Saturating<i256>: Pod));
+  assert!(implements!(Option<NonZeroUint<U64>>: Pod));
+  assert!(implements!(Option<NonZeroInt<U8>>: Pod));
+  // 33 limbs, a length for which `bytemuck` has no impl without its `min_const_generics`.
+  assert!(implements!(Uint<Prod<U33, U64>, [u64; 33]>: Pod));
+  // With `Pod`, by the impls of `bytemuck`. The next constant denies these traits to other types,
+  // which says something only if the probe finds them here.
+  assert!(implements!(u256: AnyBitPattern));
+  assert!(implements!(u256: CheckedBitPattern));
+  assert!(implements!(u256: NoUninit));
+  assert!(implements!(NonZeroUint<U64>: PodInOption));
+
+  // Of the byte sequences, those over bytes.
+  assert!(implements!(B8: Pod));
+  assert!(implements!(H8: Pod));
+  assert!(implements!(B160: Pod));
+  assert!(implements!(H160: Pod));
+  assert!(implements!(FixedBytesArray<32>: Pod));
+  assert!(implements!(HashBytesArray<32>: Pod));
+
+  // At every width.
+  assert!(implements!(u7: Zeroable));
+  assert!(implements!(Int<U200>: Zeroable));
+  assert!(implements!(FixedBits<U12>: Zeroable));
+  assert!(implements!(FixedBytes<U12>: Zeroable));
+  assert!(implements!(FixedHash<U20>: Zeroable));
+  assert!(implements!(H256: Zeroable));
+  assert!(implements!(Price: Zeroable));
+  assert!(implements!(Price: NoUninit));
+  assert!(implements!(Decimal<U20, U20>: NoUninit));
+  assert!(implements!(Scaled<Price>: Zeroable));
+  assert!(implements!(Rounded<Price, Down>: Zeroable));
+  assert!(implements!(Rounded<Price, Down>: NoUninit));
+  assert!(implements!(NonZeroU7: NoUninit));
+  assert!(implements!(NonZeroInt<U200>: NoUninit));
+  assert!(implements!(NonZeroU7: ZeroableInOption));
+  assert!(implements!(NonZeroI7: ZeroableInOption));
+
+  // In every storage.
+  assert!(implements!(Wrapping<BoxedUint>: TransparentWrapper<BoxedUint>));
+  assert!(implements!(Saturating<u7>: TransparentWrapper<u7>));
+  assert!(implements!(FixedBits<U256, Box<[u64; 4]>>: TransparentWrapper<BoxedUint>));
+  assert!(implements!(H160: TransparentWrapper<B160>));
+  assert!(implements!(Rounded<Price, HalfEven>: TransparentWrapper<Price>));
+};
+
+// What they must not: each row would let safe code make a value that its type does not have, make
+// another value than the bytes stand for, or read a byte that is not initialized.
+const _: () = {
+  // The byte 0x80 is no `u7`.
+  assert!(!implements!(u7: AnyBitPattern));
+  assert!(!implements!(u7: CheckedBitPattern));
+  assert!(!implements!(i7: AnyBitPattern));
+  assert!(!implements!(Uint<U200>: AnyBitPattern));
+  assert!(!implements!(FixedBits<U12>: AnyBitPattern));
+  assert!(!implements!(FixedBytes<U12>: AnyBitPattern));
+  assert!(!implements!(FixedHash<U20>: AnyBitPattern));
+  assert!(!implements!(FixedBytes<U12, [u8; 2]>: AnyBitPattern));
+  assert!(!implements!(Wrapping<u7>: AnyBitPattern));
+  // The words of these are in the order of the target, and their bytes in that of the wire.
+  assert!(!implements!(B256: AnyBitPattern));
+  assert!(!implements!(B256: NoUninit));
+  assert!(!implements!(H256: AnyBitPattern));
+  assert!(!implements!(H256: NoUninit));
+  assert!(!implements!(FixedBytes<U16>: AnyBitPattern));
+  assert!(!implements!(FixedBytes<U16>: NoUninit));
+  // An `i16` holds more than four digits.
+  assert!(!implements!(Decimal<U2, U2>: AnyBitPattern));
+  assert!(!implements!(Rounded<Decimal<U2, U2>, Down>: AnyBitPattern));
+  // Zero is no non-zero integer, and an array has no niche for `None`.
+  assert!(!implements!(NonZeroUint<U8>: Zeroable));
+  assert!(!implements!(NonZeroU256: Zeroable));
+  assert!(!implements!(NonZeroI256: Zeroable));
+  assert!(!implements!(NonZeroU256: ZeroableInOption));
+  assert!(!implements!(NonZeroU7: PodInOption));
+  assert!(!implements!(NonZeroI7: PodInOption));
+  // Zero bits hold no value but zero.
+  assert!(!implements!(NonZeroUint<U0, [u64; 0]>: NoUninit));
+  // A `Scaled` has padding.
+  assert!(!implements!(Scaled<Price>: NoUninit));
+  // Bytes are no pointer.
+  assert!(!implements!(BoxedUint: Zeroable));
+  assert!(!implements!(BoxedUint: NoUninit));
+  assert!(!implements!(FixedHash<U256, Box<[u64; 4]>>: Zeroable));
+  assert!(!implements!(NonZeroUint<U256, Box<[u64; 4]>>: NoUninit));
+  // An enum without a fixed representation.
+  assert!(!implements!(RoundingMode: Zeroable));
+  assert!(!implements!(RoundingMode: NoUninit));
+};
+
+/// Asserts that types have the fixed representation that their casts stand on. The lint refuses a
+/// struct that is neither `#[repr(transparent)]` nor `#[repr(C)]` as an argument of such a
+/// function. Without its attribute a type would mostly keep its size, so no cast would show it.
+macro_rules! have_a_fixed_representation {
+  ($($type:ty),+ $(,)?) => {$(
+    const _: () = {
+      #[deny(improper_ctypes_definitions)]
+      extern "C" fn _argument(_: $type) {}
+    };
+  )+};
+}
+
+have_a_fixed_representation!(
+  Uint<U8>,
+  Int<U8>,
+  FixedBits<U8>,
+  B8,
+  H8,
+  NonZeroUint<U8, [u8; 1]>,
+  NonZeroInt<U8, [u8; 1]>,
+  Decimal<U2, U0, i8>,
+  Rounded<Decimal<U2, U0, i8>, Down>,
+  Wrapping<u8>,
+  Saturating<u8>,
+);
+
+// A `Scaled` has none. If the lint did not find that, the lines above would say nothing.
+const _: () = {
+  #[expect(improper_ctypes_definitions)]
+  extern "C" fn _argument(_: Scaled<Price>) {}
+};
+
+#[test]
+fn an_integer_is_the_bytes_of_its_storage() {
+  let word = Uint::<U32>::new(0x0102_0304);
+  assert_eq!(bytes_of(&word), by_target([4, 3, 2, 1], [1, 2, 3, 4]));
+  let negative = Int::<U16>::new(-2);
+  assert_eq!(bytes_of(&negative), by_target([0xfe, 0xff], [0xff, 0xfe]));
+
+  // The limbs have one order on every target, and the bytes of a limb have that of the target.
+  let limbs = [0x0706_0504_0302_0100, 0x0f0e_0d0c_0b0a_0908];
+  let expected = by_target(
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    [7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8],
+  );
+  let unsigned = Uint::<U128, [u64; 2]>::from_limbs(limbs);
+  assert_eq!(bytes_of(&unsigned), expected);
+  assert_eq!(bytes_of(&FixedBits::from_uint(unsigned)), expected);
+  let signed = Int::<U128, [u64; 2]>::from_limbs(limbs);
+  assert_eq!(bytes_of(&signed), expected);
+
+  // Limbs of one byte are the integer in little-endian order on every target.
+  let bytes = Uint::<U24, [u8; 3]>::from_limbs([1, 2, 3]);
+  assert_eq!(bytes_of(&bytes), [1, 2, 3]);
+  assert_eq!(bytes.to_le_bytes(), [1, 2, 3]);
+}
+
+#[test]
+fn every_pattern_of_a_full_width_is_a_value() {
+  for byte in 0..=u8::MAX {
+    assert_eq!(cast::<u8, Uint<U8>>(byte).value(), byte);
+    assert_eq!(cast::<u8, Int<U8>>(byte).value(), byte as i8);
+    assert_eq!(cast::<u8, b8>(byte).into_uint().value(), byte);
+    assert_eq!(cast::<u8, B8>(byte).to_be_bytes(), [byte]);
+    assert_eq!(cast::<u8, H8>(byte).to_be_bytes(), [byte]);
+    assert_eq!(cast::<u8, Wrapping<Int<U8>>>(byte).0.value(), byte as i8);
+
+    let option = cast::<u8, Option<NonZeroUint<U8>>>(byte);
+    assert_eq!(option.is_none(), byte == 0);
+    assert_eq!(option.map_or(0, |value| value.get().value()), byte);
+    assert_eq!(cast::<Option<NonZeroUint<U8>>, u8>(option), byte);
+
+    let option = cast::<u8, Option<NonZeroInt<U8>>>(byte);
+    assert_eq!(option.is_none(), byte == 0);
+    assert_eq!(option.map_or(0, |value| value.get().value()), byte as i8);
+    assert_eq!(cast::<Option<NonZeroInt<U8>>, u8>(option), byte);
+  }
+
+  let options: &[Option<NonZeroUint<U64>>] = cast_slice(&[0_u64, 7]);
+  let seven = NonZeroUint::<U64>::new(Uint::<U64>::new(7));
+  assert_eq!(options, [None, seven]);
+}
+
+#[test]
+fn slices_are_cast_in_place() {
+  let mut limbs = [1, 0, 0, 0, u64::MAX, u64::MAX, u64::MAX, u64::MAX];
+  let values: &[u256] = cast_slice(&limbs);
+  assert_eq!(values, [u256::ONE, u256::MAX]);
+  assert_eq!(values.as_ptr().cast::<u64>(), limbs.as_ptr());
+
+  let values: &mut [u256] = cast_slice_mut(&mut limbs);
+  values[1] = u256::from_limbs([5, 6, 7, 8]);
+  assert_eq!(limbs, [1, 0, 0, 0, 5, 6, 7, 8]);
+
+  let minus_one = i256::from_limbs([u64::MAX; 4]);
+  let mut values = [i256::ZERO; 2];
+  cast_slice_mut::<i256, u8>(&mut values)[32..].fill(0xff);
+  assert_eq!(values, [i256::ZERO, minus_one]);
+  bytes_of_mut(&mut values[0]).fill(0xff);
+  assert_eq!(values, [minus_one; 2]);
+
+  let bytes = Aligned([0xff; 64]);
+  assert_eq!(cast_slice::<u8, u256>(&bytes.0), [u256::MAX; 2]);
+  assert_eq!(from_bytes::<b256>(&bytes.0[32..]).into_uint(), u256::MAX);
+}
+
+#[test]
+fn a_cast_that_does_not_fit_is_refused() {
+  let bytes = Aligned([0x11; 40]);
+  let value = u256::from_limbs([0x1111_1111_1111_1111; 4]);
+  assert_eq!(try_from_bytes::<u256>(&bytes.0[..32]), Ok(&value));
+  assert_eq!(
+    try_from_bytes::<u256>(&bytes.0[1..33]),
+    Err(PodCastError::TargetAlignmentGreaterAndInputNotAligned)
+  );
+  assert_eq!(
+    try_from_bytes::<u256>(&bytes.0[..31]),
+    Err(PodCastError::SizeMismatch)
+  );
+  assert_eq!(
+    try_cast_slice::<u8, u256>(&bytes.0[1..33]),
+    Err(PodCastError::TargetAlignmentGreaterAndInputNotAligned)
+  );
+  assert_eq!(
+    try_cast_slice::<u8, u256>(&bytes.0),
+    Err(PodCastError::OutputSliceWouldHaveSlop)
+  );
+  assert_eq!(
+    try_cast::<u256, u192>(value),
+    Err(PodCastError::SizeMismatch)
+  );
+
+  // A copy asks for no alignment, and neither does a storage of bytes.
+  assert_eq!(pod_read_unaligned::<u256>(&bytes.0[1..33]), value);
+  let values: &[Uint<U256, [u8; 32]>] = cast_slice(&bytes.0[1..33]);
+  assert_eq!(values, [Uint::<U256, [u8; 32]>::from_limbs([0x11; 32])]);
+}
+
+#[test]
+fn zero_bits_are_no_bytes() {
+  assert!(bytes_of(&u0::ZERO).is_empty());
+  assert_eq!(cast::<[u64; 0], u0>([]), u0::ZERO);
+  assert_eq!(cast::<[u64; 0], i0>([]), i0::ZERO);
+  assert_eq!(cast::<[u64; 0], b0>([]), b0::ZERO);
+  assert_eq!(cast::<[u8; 0], FixedHash<U0>>([]), FixedHash::<U0>::ZERO);
+  // Three values are no bytes, and no bytes are no value.
+  assert!(cast_slice::<u0, u8>(&[u0::ZERO; 3]).is_empty());
+  assert!(cast_slice::<u8, FixedBytes<U0>>(&[]).is_empty());
+}
+
+#[test]
+fn zero_bytes_are_zero() {
+  fn check<T: Zeroable + PartialEq + Debug>(zero: T) {
+    assert_eq!(T::zeroed(), zero);
+  }
+
+  check(u7::ZERO);
+  check(i7::ZERO);
+  check(Uint::<U200>::ZERO);
+  check(Int::<U200, [u8; 25]>::ZERO);
+  check(FixedBits::<U12>::ZERO);
+  check(FixedBytes::<U12>::ZERO);
+  check(H160::ZERO);
+  check(H256::ZERO);
+  check(Price::ZERO);
+  check(Decimal::<U20, U20>::ZERO);
+  check(Rounded::<Price, HalfEven>::new(Price::ZERO));
+  check(Wrapping(u7::ZERO));
+  check(Saturating(i7::ZERO));
+  check(None::<NonZeroU7>);
+  check(None::<NonZeroI7>);
+
+  let scaled = Scaled::<Price>::zeroed();
+  assert_eq!(*scaled.value(), Price::ZERO);
+  assert_eq!(scaled.scale(), 0);
+}
+
+#[test]
+fn a_nonzero_integer_is_written_as_its_integer() {
+  let limbs = [1_u64, 2, 3, 4];
+  let value = NonZeroU256::new(u256::from_limbs(limbs)).unwrap();
+  assert_eq!(bytes_of(&value), bytes_of(&limbs));
+  // A partial width too: every byte of the storage is there.
+  let values = [NonZeroI7::MIN, NonZeroI7::MAX];
+  assert_eq!(cast_slice::<NonZeroI7, i8>(&values), [-64, 63]);
+}
+
+#[test]
+fn a_decimal_is_written_as_its_coefficient_and_read_with_a_check() {
+  let prices = [dec!(64250.5 as Price), Price::MIN, Price::MAX, Price::ZERO];
+  let coefficients: &[i64] = cast_slice(&prices);
+  let max = 999_999_999_999_999_999_i64;
+  assert_eq!(coefficients, [6_425_050_000_000, -max, max, 0]);
+  for (price, coefficient) in prices.iter().zip(coefficients) {
+    assert_eq!(Price::from_repr(*coefficient), Some(*price));
+  }
+  assert_eq!(Price::from_repr(max + 1), None);
+
+  let wide = dec!(-1 as Decimal<U20, U20>);
+  let coefficient = wide.repr();
+  assert_eq!(bytes_of(&wide), bytes_of(coefficient.as_limbs()));
+  let rounded = Rounded::<Price, Down>::new(prices[0]);
+  assert_eq!(bytes_of(&rounded), bytes_of(&prices[0]));
+}
+
+#[test]
+fn a_byte_sequence_is_in_wire_order() {
+  let wire: [u8; 40] = core::array::from_fn(|index| index as u8);
+  let addresses: &[H160] = cast_slice(&wire);
+  assert_eq!(addresses.len(), 2);
+  assert_eq!(addresses[0].to_be_bytes(), wire[..20]);
+  assert_eq!(addresses[1].to_be_bytes(), wire[20..]);
+
+  // A sequence of 32 bytes names the storage of bytes, since its default one holds words.
+  let wire: [u8; 32] = core::array::from_fn(|index| index as u8);
+  let hash = HashBytesArray::<32>::from_be_bytes(wire);
+  assert_eq!(bytes_of(&hash), wire);
+  assert_eq!(from_bytes::<HashBytesArray<32>>(&wire), &hash);
+  assert_eq!(bytes_of(&FixedBytesArray::<32>::from_be_bytes(wire)), wire);
+  assert_eq!(H256::from_be_bytes(wire).to_be_bytes(), hash.to_be_bytes());
+}
+
+#[test]
+fn a_wrapper_wraps_in_place() {
+  let mut values = [u256::ONE, u256::MAX];
+  let wrapping = Wrapping::<u256>::wrap_slice_mut(&mut values);
+  wrapping[1] += Wrapping(u256::ONE);
+  assert_eq!(values, [u256::ONE, u256::ZERO]);
+
+  let bytes = B160::repeat_byte(0xab);
+  assert_eq!(H160::wrap_ref(&bytes).as_fixed_bytes(), &bytes);
+  assert_eq!(b256::peel(b256::wrap(u256::MAX)), u256::MAX);
+
+  let prices = [dec!(0.25 as Price), dec!(-3 as Price)];
+  let rounded = Rounded::<Price, HalfEven>::wrap_slice(&prices);
+  assert_eq!(rounded[1].as_inner(), &prices[1]);
+  assert_eq!(Rounded::<Price, HalfEven>::peel_slice(rounded), prices);
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn the_heap_functions_take_the_types() {
+  use ::bytemuck::allocation::{TransparentWrapperAlloc, zeroed_vec};
+  use karat::FromLimbs;
+
+  let values = vec![BoxedUint::from_limbs([1, 2, 3, 4]); 3];
+  let block = values.as_ptr();
+  let bits = FixedBits::<U256, Box<[u64; 4]>>::wrap_vec(values);
+  assert_eq!(bits.as_ptr().cast::<BoxedUint>(), block);
+  assert_eq!(bits[2].as_uint(), &BoxedUint::from_limbs([1, 2, 3, 4]));
+
+  assert_eq!(zeroed_vec::<u256>(5), [u256::ZERO; 5]);
+}

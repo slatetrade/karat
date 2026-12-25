@@ -309,6 +309,7 @@ The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, Decim
 | `schemars` | No | `JsonSchema` of `schemars` 1 for the forms that `serde` writes, in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere) |
 | `postgres-types` | No | `ToSql` and `FromSql` of `postgres-types` 0.2 in the PostgreSQL binary format (`NUMERIC`, `BYTEA`, `INT2`/`INT4`/`INT8` and their arrays), on hosted targets |
 | `zeroize` | No | `Zeroize` of `zeroize` 1 for mutable inline and `Box` storages, except the non-zero integers, and zeroing of the heap blocks that `karat` allocates for itself before it frees them |
+| `bytemuck` | No | The traits of `bytemuck` 1 for the inline storages: slices of values as slices of bytes and back, without a copy; turns on no tier |
 | `alloy-primitives` | No | Lossless `From` conversions both ways between `Uint`, `Int`, `FixedBits`, `FixedBytes`, `FixedHash` and the `alloy-primitives` 1 types of the same width, in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere) |
 | `async-graphql` | No | GraphQL scalars of `async-graphql` 7, with names that do not collide, for the integers, decimals, bits, byte arrays and hashes in `Send + Sync` storages, on hosted targets |
 

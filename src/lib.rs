@@ -1029,6 +1029,77 @@
 //! # }
 //! ```
 //!
+//! # Optional `bytemuck` integration
+//!
+//! The `bytemuck` (`1`, `default-features = false`) feature is pure `no_std` and turns on neither
+//! `std` nor `alloc`; `alloc` weakly forwards `bytemuck?/extern_crate_alloc`, and `std` weakly
+//! forwards `bytemuck?/extern_crate_std`. It makes a slice of values a slice of bytes, and bytes a
+//! slice of values, without a copy. The traits are on the inline storages:
+//!
+//! | Type | From bytes and to bytes: `Pod` | To bytes only: `NoUninit` | All zero bytes: `Zeroable` |
+//! |---|---|---|---|
+//! | [`Uint`], [`Int`], [`FixedBits`] | a width that fills the storage | - | every width |
+//! | [`FixedBytes`], [`FixedHash`] | a width that fills the storage, over `u8` or `[u8; N]` | - | every width |
+//! | [`Decimal`] | - | yes | yes |
+//! | [`NonZeroUint`], [`NonZeroInt`] | - | every width | - |
+//! | The `Option` of these two over a native storage | a width that fills the storage | - | every width |
+//! | [`Scaled`] | - | - | yes |
+//! | [`Wrapping`], [`Saturating`] | as the type inside | - | as the type inside |
+//! | [`Rounded`] | - | as the type inside | as the type inside |
+//!
+//! [`Wrapping`], [`Saturating`], [`FixedBits`], [`FixedHash`] and [`Rounded`] are also a
+//! `TransparentWrapper` of the type inside, over every storage, heap storages among them.
+//!
+//! - **The bytes of an integer or a decimal are the memory of its storage, in the byte order of the
+//!   target,** as those of a `u64` are. An array of limbs starts with the least significant limb on
+//!   every target.
+//! - **For a file or a wire, choose a storage of bytes, or convert.** An integer over `[u8; N]` is
+//!   its little-endian bytes on every target, and can stand at any address. `to_le_bytes` and
+//!   `to_be_bytes` convert a value of any storage.
+//! - **A byte sequence or a hash is cast over a storage of bytes alone,** where its memory is its
+//!   big-endian bytes on every target. An [`H160`] has one by default. The storage of an [`H256`]
+//!   is four words, each in the byte order of the target, so its memory is not the hash on a
+//!   little-endian target, and a cast of it does not compile. A file of 32-byte hashes is a slice
+//!   of [`HashBytesArray<32>`](HashBytesArray).
+//! - **Read the other types through their storage.** Some bytes are no value of theirs: the byte
+//!   `0x80` is no [`u7`]. Cast the bytes to the storage and check each value: with
+//!   [`Uint::try_new`] or [`Uint::checked_from_limbs`] at a width below that of the storage, with
+//!   [`Decimal::from_repr`], or with [`NonZeroUint::new`].
+//! - **Write an integer below the width of its storage through the storage too,** `value()` or
+//!   `as_limbs()`: `bytes_of` does not take a [`u7`].
+//! - **Write several decimals or non-zero integers as a slice,** with `cast_slice`. `bytemuck` has
+//!   no `NoUninit` for an array of a type that is not `Pod`, so `bytes_of` does not take one.
+//!
+//! ```
+//! # #[cfg(feature = "bytemuck")]
+//! # {
+//! use karat::{
+//!   Decimal, H160, dec,
+//!   typenum::{U8, U10},
+//!   u256,
+//! };
+//!
+//! // Eight integers are 32 limbs, in place.
+//! let mut table = [u256::ZERO; 8];
+//! let limbs: &mut [u64] = bytemuck::cast_slice_mut(&mut table);
+//! limbs[4] = 7;
+//! assert_eq!(table[1], u256::from(7_u64));
+//!
+//! // The bytes of a file are addresses, whatever the target and the address of the bytes.
+//! let file = [0x11_u8; 60];
+//! let addresses: &[H160] = bytemuck::cast_slice(&file);
+//! assert_eq!(addresses, [H160::repeat_byte(0x11); 3]);
+//!
+//! // A decimal is written as its coefficient, and read with a check of its range.
+//! type Price = Decimal<U10, U8>;
+//! let price = dec!(64250.5 as Price);
+//! let bytes = bytemuck::bytes_of(&price);
+//! assert_eq!(bytes, 6_425_050_000_000_i64.to_ne_bytes());
+//! let coefficient: i64 = bytemuck::pod_read_unaligned(bytes);
+//! assert_eq!(Price::from_repr(coefficient), Some(price));
+//! # }
+//! ```
+//!
 //! # Optional `alloy-primitives` and `async-graphql` integrations
 //!
 //! - `alloy-primitives` (`1`, `no_std` + `alloc`, `default-features = false`,
@@ -1294,6 +1365,9 @@ mod arbitrary;
 #[cfg(feature = "borsh")]
 #[cfg_attr(docsrs, doc(cfg(feature = "borsh")))]
 mod borsh;
+#[cfg(feature = "bytemuck")]
+#[cfg_attr(docsrs, doc(cfg(feature = "bytemuck")))]
+mod bytemuck;
 mod bytes;
 #[cfg(feature = "postgres-types")]
 #[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]

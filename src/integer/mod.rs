@@ -1057,6 +1057,9 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
   // storage protocol of the decimals in `layout::heap` write the field, the last with `wrap` and
   // with `set_inline` through `&mut repr`, each time with the array of a value of the same `Bits`,
   // moved between an integer whose limbs are in a pointer and the integer over the array itself.
+  // With the `bytemuck` feature other crates write the bytes of the storage too: zero bytes at any
+  // width, and other bytes only at a width that fills the storage, where every bit pattern is a
+  // value.
   pub(crate) repr: Repr,
   bits: PhantomData<Bits>,
 }
@@ -1480,7 +1483,9 @@ pub struct Int<Bits, Repr = <Bits as BitWidth>::Signed> {
   // `lend_nonzero` of the storage cores and the storage protocol of the decimals in `layout::heap`
   // write the field, the last with `wrap` and with `set_inline` through `&mut repr`, each time with
   // the array of a value of the same `Bits`, moved between an integer whose limbs are in a pointer
-  // and the integer over the array itself.
+  // and the integer over the array itself. With the `bytemuck` feature other crates write the bytes
+  // of the storage too: zero bytes at any width, and other bytes only at a width that fills the
+  // storage, where every bit pattern is a value.
   pub(crate) repr: Repr,
   bits: PhantomData<Bits>,
 }
