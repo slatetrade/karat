@@ -21,6 +21,8 @@ mod integral;
 mod order;
 mod power;
 mod rounding;
+#[cfg(feature = "arbitrary")]
+mod sample;
 mod shortest;
 mod sign;
 mod text;

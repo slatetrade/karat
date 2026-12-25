@@ -15,6 +15,8 @@ mod convert;
 mod format;
 mod power;
 mod round;
+#[cfg(feature = "arbitrary")]
+pub(crate) mod sample;
 mod storage;
 mod text;
 mod traits;
