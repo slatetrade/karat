@@ -436,6 +436,10 @@ mod sealed {
     /// or `2^bits - 1` if it is above that. Requires `bits` to be at most the bits of the storage.
     fn saturating_read_bytes(bytes: &[u8], big_endian: bool, bits: u32, token: Token) -> Self;
 
+    /// Bits `start..start + bits` of `source`, zero-extended to the storage. Requires `bits` to be
+    /// at most the bits of the storage and `start + bits <= 128`.
+    fn from_field_bits(source: u128, start: u32, bits: u32, token: Token) -> Self;
+
     /// The byte of the storage at `index`, its bits from `8 * index` to `8 * index + 7`. Requires
     /// `index` to be below the bytes of the storage.
     fn byte_at(&self, index: usize, token: Token) -> u8;
@@ -475,6 +479,24 @@ mod sealed {
       token: Token,
     ) -> (Self, bool);
 
+    /// `self * rhs` if it is below `2^bits`, or `None` otherwise: a row of its own, so that a wide
+    /// array multiplies nothing, and takes no working space, where the bit lengths of the values
+    /// prove the overflow. Requires what [`overflowing_mul_bits`](Self::overflowing_mul_bits)
+    /// requires.
+    fn checked_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self>;
+
+    /// `self * rhs` if it is below `2^bits`, or `None` otherwise, as
+    /// [`checked_mul_bits`](Self::checked_mul_bits) gives it, as a step of a fold of products whose
+    /// steps share `work`, as those of
+    /// [`overflowing_mul_bits_in_fold`](Self::overflowing_mul_bits_in_fold) do.
+    fn checked_mul_bits_in_fold(
+      &self,
+      rhs: &Self,
+      bits: u32,
+      work: &mut Self::ProductWork,
+      token: Token,
+    ) -> Option<Self>;
+
     /// `-self` modulo `2^bits`, and whether `self` is not zero. Requires `bits` to be at most the
     /// bits of the storage and the value to have `bits` bits.
     fn overflowing_neg_bits(&self, bits: u32, token: Token) -> (Self, bool);
@@ -489,6 +511,38 @@ mod sealed {
     /// the bits of the storage and both values to have `bits` bits.
     fn borrowing_sub_bits(&self, rhs: &Self, borrow: bool, bits: u32, token: Token)
     -> (Self, bool);
+
+    /// `self + rhs` modulo `2^bits`, in the inline storage, and where the exact sum lies relative
+    /// to `0..2^bits`: `Less` if negative, `Equal` if below `2^bits`, and `Greater` if `2^bits` or
+    /// more. Requires `bits` to be at most the bits of the storage, `self` to have `bits` bits,
+    /// and `rhs` to have `bits` signed bits.
+    fn add_signed_bits(
+      &self,
+      rhs: &Self::Complement,
+      bits: u32,
+      token: Token,
+    ) -> (Self::Inline, Ordering);
+
+    /// `self - rhs` modulo `2^bits`, in the inline storage, and where the exact difference lies
+    /// relative to `0..2^bits`, as [`add_signed_bits`](Self::add_signed_bits) reports the sum.
+    /// Requires `bits` to be at most the bits of the storage, `self` to have `bits` bits, and
+    /// `rhs` to have `bits` signed bits.
+    fn sub_signed_bits(
+      &self,
+      rhs: &Self::Complement,
+      bits: u32,
+      token: Token,
+    ) -> (Self::Inline, Ordering);
+
+    /// `self - rhs` as a two's complement integer of `bits` bits, in the storage of the other
+    /// sign, or `None` if it is outside the signed range of `bits` bits. Requires `bits` to be at
+    /// most the bits of the storage and both values to have `bits` bits.
+    fn checked_signed_diff_bits(
+      &self,
+      rhs: &Self,
+      bits: u32,
+      token: Token,
+    ) -> Option<Self::Complement>;
 
     /// `self * rhs + carry` as two values of `bits` bits, the low one first: the sum modulo
     /// `2^bits`, and the sum divided by `2^bits`. A row of its own, so that the multiplication
@@ -544,6 +598,11 @@ mod sealed {
     /// `self^exp` modulo `2^bits`, and whether it is `2^bits` or more. Requires `bits` to be at
     /// most the bits of the storage and the value to have `bits` bits.
     fn overflowing_pow_bits(&self, exp: u32, bits: u32, token: Token) -> (Self, bool);
+
+    /// `self^exp` if it is below `2^bits`, or `None` otherwise: a row of its own, as
+    /// [`checked_mul_bits`](Self::checked_mul_bits) is. Requires what
+    /// [`overflowing_pow_bits`](Self::overflowing_pow_bits) requires.
+    fn checked_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Option<Self>;
 
     /// The square root of the value, rounded down, which every unsigned value has.
     fn checked_isqrt(&self, token: Token) -> Option<Self>;
@@ -927,6 +986,11 @@ mod sealed {
     /// the bits of the storage.
     fn saturating_read_bytes(bytes: &[u8], big_endian: bool, bits: u32, token: Token) -> Self;
 
+    /// Bits `start..start + bits` of `source` in two's complement, sign-extended to the storage,
+    /// or zero at zero bits. Requires `bits` to be at most the bits of the storage and
+    /// `start + bits <= 128`.
+    fn from_field_bits(source: u128, start: u32, bits: u32, token: Token) -> Self;
+
     /// The byte of the storage at `index`, its bits from `8 * index` to `8 * index + 7`, which
     /// copy the sign from the width up. Requires `index` to be below the bytes of the storage.
     fn byte_at(&self, index: usize, token: Token) -> u8;
@@ -977,6 +1041,23 @@ mod sealed {
       token: Token,
     ) -> (Self, bool);
 
+    /// `self * rhs` if it is within the range of `bits` bits, or `None` otherwise: a row of its
+    /// own, as [`UintCore::checked_mul_bits`] is. Requires what
+    /// [`overflowing_mul_bits`](Self::overflowing_mul_bits) requires.
+    fn checked_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self>;
+
+    /// `self * rhs` if it is within the range of `bits` bits, or `None` otherwise, as
+    /// [`checked_mul_bits`](Self::checked_mul_bits) gives it, as a step of a fold of products whose
+    /// steps share `work`, as those of
+    /// [`overflowing_mul_bits_in_fold`](Self::overflowing_mul_bits_in_fold) do.
+    fn checked_mul_bits_in_fold(
+      &self,
+      rhs: &Self,
+      bits: u32,
+      work: &mut Self::ProductWork,
+      token: Token,
+    ) -> Option<Self>;
+
     /// `-self` wrapped to `bits` bits, and whether the negation is outside the range of `bits`
     /// bits, as it is only for the smallest value. Requires `bits` to be at most the bits of the
     /// storage and the value to have `bits` bits.
@@ -992,6 +1073,26 @@ mod sealed {
     /// Requires `bits` to be at most the bits of the storage and both values to have `bits` bits.
     fn borrowing_sub_bits(&self, rhs: &Self, borrow: bool, bits: u32, token: Token)
     -> (Self, bool);
+
+    /// `self + rhs` wrapped to `bits` bits, in the inline storage, and whether the exact sum is
+    /// outside the range of `bits` bits. Requires `bits` to be at most the bits of the storage,
+    /// `self` to have `bits` bits, and `rhs` to have `bits` unsigned bits.
+    fn add_unsigned_bits(
+      &self,
+      rhs: &Self::Magnitude,
+      bits: u32,
+      token: Token,
+    ) -> (Self::Inline, bool);
+
+    /// `self - rhs` wrapped to `bits` bits, in the inline storage, and whether the exact
+    /// difference is outside the range of `bits` bits. Requires `bits` to be at most the bits of
+    /// the storage, `self` to have `bits` bits, and `rhs` to have `bits` unsigned bits.
+    fn sub_unsigned_bits(
+      &self,
+      rhs: &Self::Magnitude,
+      bits: u32,
+      token: Token,
+    ) -> (Self::Inline, bool);
 
     /// `self * rhs + carry` as two values of `bits` bits, the low one first: the unsigned value of
     /// its low `bits` bits, the sum modulo `2^bits`, in the storage of the magnitude, and the sum
@@ -1066,6 +1167,11 @@ mod sealed {
     /// `self^exp` wrapped to `bits` bits, and whether it is outside the range of `bits` bits.
     /// Requires `bits` to be at most the bits of the storage and the value to have `bits` bits.
     fn overflowing_pow_bits(&self, exp: u32, bits: u32, token: Token) -> (Self, bool);
+
+    /// `self^exp` if it is within the range of `bits` bits, or `None` otherwise: a row of its own,
+    /// as [`UintCore::checked_mul_bits`] is. Requires what
+    /// [`overflowing_pow_bits`](Self::overflowing_pow_bits) requires.
+    fn checked_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Option<Self>;
 
     /// The square root of the value, rounded down, or `None` if the value is negative.
     fn checked_isqrt(&self, token: Token) -> Option<Self>;
@@ -1762,6 +1868,11 @@ macro_rules! array_storage {
       }
 
       #[inline]
+      fn from_field_bits(source: u128, start: u32, bits: u32, _: Token) -> Self {
+        unsigned::$lower::extract_bits(source, start, bits)
+      }
+
+      #[inline]
       fn byte_at(&self, index: usize, _: Token) -> u8 {
         unsigned::$lower::byte_at(self, index)
       }
@@ -1808,6 +1919,22 @@ macro_rules! array_storage {
       }
 
       #[inline]
+      fn checked_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
+        unsigned::$lower::checked_mul_bits_at(self, rhs, bits, token.place())
+      }
+
+      #[inline]
+      fn checked_mul_bits_in_fold(
+        &self,
+        rhs: &Self,
+        bits: u32,
+        work: &mut Self::ProductWork,
+        token: Token,
+      ) -> Option<Self> {
+        unsigned::$lower::checked_mul_bits_in_fold(self, rhs, bits, token.place(), work)
+      }
+
+      #[inline]
       fn overflowing_neg_bits(&self, bits: u32, _: Token) -> (Self, bool) {
         unsigned::$lower::overflowing_neg_bits(self, bits)
       }
@@ -1820,6 +1947,21 @@ macro_rules! array_storage {
       #[inline]
       fn borrowing_sub_bits(&self, rhs: &Self, borrow: bool, bits: u32, _: Token) -> (Self, bool) {
         unsigned::$lower::borrowing_sub_bits(self, rhs, borrow, bits)
+      }
+
+      #[inline]
+      fn add_signed_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, Ordering) {
+        unsigned::$lower::add_signed_bits(self, rhs, bits)
+      }
+
+      #[inline]
+      fn sub_signed_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, Ordering) {
+        unsigned::$lower::sub_signed_bits(self, rhs, bits)
+      }
+
+      #[inline]
+      fn checked_signed_diff_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<Self> {
+        unsigned::$lower::checked_signed_diff_bits(self, rhs, bits)
       }
 
       #[inline]
@@ -1882,6 +2024,11 @@ macro_rules! array_storage {
       #[inline]
       fn overflowing_pow_bits(&self, exp: u32, bits: u32, token: Token) -> (Self, bool) {
         unsigned::$lower::overflowing_pow_bits_at(self, exp, bits, token.place())
+      }
+
+      #[inline]
+      fn checked_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Option<Self> {
+        unsigned::$lower::checked_pow_bits_at(self, exp, bits, token.place())
       }
 
       #[inline]
@@ -2333,6 +2480,11 @@ macro_rules! array_storage {
       }
 
       #[inline]
+      fn from_field_bits(source: u128, start: u32, bits: u32, _: Token) -> Self {
+        signed::$upper::extract_bits(source, start, bits)
+      }
+
+      #[inline]
       fn byte_at(&self, index: usize, _: Token) -> u8 {
         unsigned::$lower::byte_at(self, index)
       }
@@ -2389,6 +2541,22 @@ macro_rules! array_storage {
       }
 
       #[inline]
+      fn checked_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
+        signed::$upper::checked_mul_bits_at(self, rhs, bits, token.place())
+      }
+
+      #[inline]
+      fn checked_mul_bits_in_fold(
+        &self,
+        rhs: &Self,
+        bits: u32,
+        work: &mut Self::ProductWork,
+        token: Token,
+      ) -> Option<Self> {
+        signed::$upper::checked_mul_bits_in_fold(self, rhs, bits, token.place(), work)
+      }
+
+      #[inline]
       fn overflowing_neg_bits(&self, bits: u32, _: Token) -> (Self, bool) {
         signed::$upper::overflowing_neg_bits(self, bits)
       }
@@ -2401,6 +2569,16 @@ macro_rules! array_storage {
       #[inline]
       fn borrowing_sub_bits(&self, rhs: &Self, borrow: bool, bits: u32, _: Token) -> (Self, bool) {
         signed::$upper::borrowing_sub_bits(self, rhs, borrow, bits)
+      }
+
+      #[inline]
+      fn add_unsigned_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, bool) {
+        signed::$upper::add_unsigned_bits(self, rhs, bits)
+      }
+
+      #[inline]
+      fn sub_unsigned_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, bool) {
+        signed::$upper::sub_unsigned_bits(self, rhs, bits)
       }
 
       #[inline]
@@ -2479,6 +2657,11 @@ macro_rules! array_storage {
       #[inline]
       fn overflowing_pow_bits(&self, exp: u32, bits: u32, token: Token) -> (Self, bool) {
         signed::$upper::overflowing_pow_bits_at(self, exp, bits, token.place())
+      }
+
+      #[inline]
+      fn checked_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Option<Self> {
+        signed::$upper::checked_pow_bits_at(self, exp, bits, token.place())
       }
 
       #[inline]
@@ -2976,6 +3159,11 @@ macro_rules! native_storage {
       }
 
       #[inline]
+      fn from_field_bits(source: u128, start: u32, bits: u32, _: Token) -> Self {
+        int::$uint::extract_bits(source, start, bits)
+      }
+
+      #[inline]
       fn byte_at(&self, index: usize, _: Token) -> u8 {
         int::$uint::byte_at(*self, index)
       }
@@ -3022,6 +3210,22 @@ macro_rules! native_storage {
       }
 
       #[inline]
+      fn checked_mul_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<Self> {
+        int::$uint::checked_mul_bits(*self, *rhs, bits)
+      }
+
+      #[inline]
+      fn checked_mul_bits_in_fold(
+        &self,
+        rhs: &Self,
+        bits: u32,
+        _: &mut Self::ProductWork,
+        _: Token,
+      ) -> Option<Self> {
+        int::$uint::checked_mul_bits(*self, *rhs, bits)
+      }
+
+      #[inline]
       fn overflowing_neg_bits(&self, bits: u32, _: Token) -> (Self, bool) {
         int::$uint::overflowing_neg_bits(*self, bits)
       }
@@ -3034,6 +3238,21 @@ macro_rules! native_storage {
       #[inline]
       fn borrowing_sub_bits(&self, rhs: &Self, borrow: bool, bits: u32, _: Token) -> (Self, bool) {
         int::$uint::borrowing_sub_bits(*self, *rhs, borrow, bits)
+      }
+
+      #[inline]
+      fn add_signed_bits(&self, rhs: &$int, bits: u32, _: Token) -> (Self, Ordering) {
+        int::$uint::add_signed_bits(*self, *rhs, bits)
+      }
+
+      #[inline]
+      fn sub_signed_bits(&self, rhs: &$int, bits: u32, _: Token) -> (Self, Ordering) {
+        int::$uint::sub_signed_bits(*self, *rhs, bits)
+      }
+
+      #[inline]
+      fn checked_signed_diff_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<$int> {
+        int::$uint::checked_signed_diff_bits(*self, *rhs, bits)
       }
 
       #[inline]
@@ -3093,6 +3312,11 @@ macro_rules! native_storage {
       #[inline]
       fn overflowing_pow_bits(&self, exp: u32, bits: u32, _: Token) -> (Self, bool) {
         int::$uint::overflowing_pow_bits(*self, exp, bits)
+      }
+
+      #[inline]
+      fn checked_pow_bits(&self, exp: u32, bits: u32, _: Token) -> Option<Self> {
+        int::$uint::checked_pow_bits(*self, exp, bits)
       }
 
       #[inline]
@@ -3531,6 +3755,11 @@ macro_rules! native_storage {
       }
 
       #[inline]
+      fn from_field_bits(source: u128, start: u32, bits: u32, _: Token) -> Self {
+        int::$int::extract_bits(source, start, bits)
+      }
+
+      #[inline]
       fn byte_at(&self, index: usize, _: Token) -> u8 {
         int::$int::byte_at(*self, index)
       }
@@ -3587,6 +3816,22 @@ macro_rules! native_storage {
       }
 
       #[inline]
+      fn checked_mul_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<Self> {
+        int::$int::checked_mul_bits(*self, *rhs, bits)
+      }
+
+      #[inline]
+      fn checked_mul_bits_in_fold(
+        &self,
+        rhs: &Self,
+        bits: u32,
+        _: &mut Self::ProductWork,
+        _: Token,
+      ) -> Option<Self> {
+        int::$int::checked_mul_bits(*self, *rhs, bits)
+      }
+
+      #[inline]
       fn overflowing_neg_bits(&self, bits: u32, _: Token) -> (Self, bool) {
         int::$int::overflowing_neg_bits(*self, bits)
       }
@@ -3599,6 +3844,16 @@ macro_rules! native_storage {
       #[inline]
       fn borrowing_sub_bits(&self, rhs: &Self, borrow: bool, bits: u32, _: Token) -> (Self, bool) {
         int::$int::borrowing_sub_bits(*self, *rhs, borrow, bits)
+      }
+
+      #[inline]
+      fn add_unsigned_bits(&self, rhs: &$uint, bits: u32, _: Token) -> (Self, bool) {
+        int::$int::add_unsigned_bits(*self, *rhs, bits)
+      }
+
+      #[inline]
+      fn sub_unsigned_bits(&self, rhs: &$uint, bits: u32, _: Token) -> (Self, bool) {
+        int::$int::sub_unsigned_bits(*self, *rhs, bits)
       }
 
       #[inline]
@@ -3674,6 +3929,11 @@ macro_rules! native_storage {
       #[inline]
       fn overflowing_pow_bits(&self, exp: u32, bits: u32, _: Token) -> (Self, bool) {
         int::$int::overflowing_pow_bits(*self, exp, bits)
+      }
+
+      #[inline]
+      fn checked_pow_bits(&self, exp: u32, bits: u32, _: Token) -> Option<Self> {
+        int::$int::checked_pow_bits(*self, exp, bits)
       }
 
       #[inline]
@@ -4432,20 +4692,24 @@ fn hash_words<L: Copy + Into<u128>, H: Hasher>(limbs: &[L], bits: u32, fill: L, 
 /// gives, least significant first, as [`hash_words`] joins the limbs into words: for limbs of
 /// `B <= 64` bits, limb `i` holds the bits of word `i / (64 / B)` from `B * (i % (64 / B))` up,
 /// and a limb of 128 bits joins two words, the low one first. `limb` keeps the low bits of its
-/// argument as a limb.
+/// argument as a limb. Each word is read once, since `word` can parse the digits of a text.
 fn limbs_of_words<L, const N: usize>(
   word: impl Fn(usize) -> u64,
   limb: impl Fn(u128) -> L,
 ) -> [L; N] {
   let limb_bits = 8 * size_of::<L>();
+  // The word that holds a limb of at most 64 bits, read at the first limb of the word: `from_fn`
+  // makes the limbs in ascending order.
+  let mut current = 0;
   core::array::from_fn(|i| {
     if limb_bits == 128 {
       limb(u128::from(word(2 * i)) | u128::from(word(2 * i + 1)) << 64)
     } else {
       let per_word = 64 / limb_bits;
-      limb(u128::from(
-        word(i / per_word) >> (limb_bits * (i % per_word)),
-      ))
+      if i % per_word == 0 {
+        current = word(i / per_word);
+      }
+      limb(u128::from(current >> (limb_bits * (i % per_word))))
     }
   })
 }

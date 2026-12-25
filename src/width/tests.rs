@@ -1,7 +1,7 @@
 // Each row of the bit table gets a test named after its `typenum` constant.
 #![allow(non_snake_case)]
 
-use core::any::TypeId;
+use core::{any::TypeId, array, cell::Cell};
 
 use typenum::{
   Add1, Shleft, Sub1, U, U0, U1, U2, U6, U8, U9, U16, U17, U24, U32, U33, U64, U65, U128, U129,
@@ -9,7 +9,7 @@ use typenum::{
   U8191, U8192, U10000, U16383, U16384, U32767, U32768, U65535, U65536, U131072, Unsigned,
 };
 
-use super::{BitWidth, FitsBits, LimbArray, Limbs};
+use super::{BitWidth, FitsBits, LimbArray, Limbs, limbs_of_words};
 use crate::{
   Int, Uint, i192, i256, i320, i384, i448, i512, i768, i1024, i2048, i4096, u192, u256, u320, u384,
   u448, u512, u768, u1024, u2048, u4096,
@@ -182,4 +182,32 @@ fn aliases_are_defaults() {
     i2048 = Int<U2048>,
     i4096 = Int<U4096>,
   );
+}
+
+/// The limbs of four words whose bytes count from 0 up, for each limb type, with the last limb of
+/// the last word left out where a word holds several; and each word is read once.
+#[test]
+fn limbs_of_words_read_each_word_once() {
+  let words: [u64; 4] =
+    array::from_fn(|i| u64::from_le_bytes(array::from_fn(|k| (8 * i + k) as u8)));
+  macro_rules! check {
+    ($($limb:ident: $count:literal),+ $(,)?) => {$({
+      const BYTES: usize = size_of::<$limb>();
+      let reads = Cell::new([0; 4]);
+      let limbs: [$limb; $count] = limbs_of_words(
+        |index| {
+          let mut counts = reads.get();
+          counts[index] += 1;
+          reads.set(counts);
+          words[index]
+        },
+        |low| low as $limb,
+      );
+      let expected: [$limb; $count] =
+        array::from_fn(|i| $limb::from_le_bytes(array::from_fn(|k| (BYTES * i + k) as u8)));
+      assert_eq!(limbs, expected, "limbs of {}", stringify!($limb));
+      assert_eq!(reads.get(), [1; 4], "reads for {}", stringify!($limb));
+    })+};
+  }
+  check!(u8: 31, u16: 15, u32: 7, u64: 4, u128: 2);
 }

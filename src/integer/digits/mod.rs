@@ -332,15 +332,15 @@ macro_rules! digit_methods {
   };
 }
 
-/// The digits of an unsigned integer in a base: [`Uint`] over every storage.
+/// The digits of an unsigned integer in a base: [`Uint`] over every storage, and `u8` to `u128`.
 ///
-/// The methods are the inherent items of the same names, which a concrete type reaches without this
-/// trait; the constructors from digits in bytes are also `const fn`s of each inline storage. Two
-/// stems, each with one role: a `radix`, from 2 to 256, has its digits in bytes, and a `base`, from
-/// 2 up, has its digits in `u64`, read from an iterator and written as one. A constructor returns
-/// `None` for a digit that is not below its base and for a value above `MAX`; no digits are zero.
-/// The digits of a base have no digit for zero, and those of a radix the one digit 0. A radix or a
-/// base outside its range panics, reporting the caller.
+/// The methods are the inherent items of the same names on [`Uint`], which a concrete type reaches
+/// without this trait; the constructors from digits in bytes are also `const fn`s of each inline
+/// storage. Two stems, each with one role: a `radix`, from 2 to 256, has its digits in bytes, and a
+/// `base`, from 2 up, has its digits in `u64`, read from an iterator and written as one. A
+/// constructor returns `None` for a digit that is not below its base and for a value above `MAX`;
+/// no digits are zero. The digits of a base have no digit for zero, and those of a radix the one
+/// digit 0. A radix or a base outside its range panics, reporting the caller.
 ///
 /// ```
 /// use karat::{UnsignedDigits, u7};

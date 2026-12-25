@@ -1,10 +1,12 @@
-//! The method tables of [`Uint`](crate::Uint) and [`Int`](crate::Int).
+//! The method tables of [`Uint`](crate::Uint), [`Int`](crate::Int), and the native integers.
 //!
 //! A table writes the documentation, the attributes and the signature of each method once and
 //! passes them to a callback: `inherent_items!` emits the inherent `const fn`s of one storage,
-//! `trait_items!` the declarations of a trait and `generic_items!` the methods of a trait
-//! implementation that is generic over the storage. A row is either derived, with a body written in
-//! terms of the methods and constants of `Self`, or computed by the storage, ending in
+//! `trait_items!` the declarations of a trait, `generic_items!` the methods of a trait
+//! implementation that is generic over the storage, and `native_items!` the methods of a trait
+//! implementation on a native integer `u8` to `u128` or `i8` to `i128`, calling its sealed storage
+//! trait (`UintCore` or `IntCore`) by qualified path. A row is either derived, with a body written
+//! in terms of the methods and constants of `Self`, or computed by the storage, ending in
 //! `= prim name(operands);`, where `name` is the function of the storage's layer in `int` and the
 //! method of its sealed trait, and the operands, the receiver first, are passed by reference to an
 //! array and by value to a native integer:
@@ -35,25 +37,31 @@
 //!   the storage itself returns for the storages of the operands, where the form above computes on
 //!   the inline storages that they lend: for a row whose operands or results are of both signs,
 //!   whose inline storages no bound relates. Such a row returns the inline storage for a value of
-//!   its own sign, which the body wraps with `Self::of`, and a storage for a value of the other
-//!   sign, which the body wraps with `Uint::wrap` or `Int::wrap`, so that a heap storage builds
-//!   only what the method returns.
+//!   its own sign, which the body wraps with `Self::of`, a storage for a value of the other sign,
+//!   which the body wraps with `Self::complement`, or an unsigned magnitude storage, which the body
+//!   wraps with `Self::magnitude`, so that a heap storage builds only what the method returns and a
+//!   native integer passes the value straight through.
 //!
 //! A derived body calls the inherent `const fn`s of the storage in an inherent block, and the trait
-//! methods, which must be in scope, in a generic implementation. A row writes `Self::bound(max)`
-//! for the largest value if `max` and the smallest otherwise, and `self.duplicate()` for a copy of
-//! the value: an inherent block defines these, `of`, `store` and `holds_zero` as `const fn`s that
-//! read the constants, copy the value, write the field and test a storage for zero, and the generic
-//! implementations reach them through the helper trait `Rows` of `integer::traits`, which computes
-//! the limits from their words, clones the value and tests the inline storage.
+//! methods, which must be in scope, in a generic implementation; a derived row may also state a
+//! bound on `Self`, `fn name(..) -> Ret where Self: Bound { body }`, which each callback writes on
+//! the method that it emits, except `native_items!`, which omits it on concrete native
+//! implementations so that the trait declaration enforces it. A row writes `Self::bound(max)` for
+//! the largest value if `max` and the smallest otherwise, `self.duplicate()` for a copy of the
+//! value, and `Self::field(source, start, source_bits)` for a bit field of a native source: an
+//! inherent block defines these, `of`, `store` and `holds_zero` as `const fn`s that read the
+//! constants, copy the value, extract the field, write the storage and test a storage for zero,
+//! and the generic implementations reach them through the helper trait `Rows` of `integer::traits`,
+//! which computes the limits from their words, clones the value, extracts into the storage and
+//! tests the inline storage.
 //!
 //! An unchecked row, `unsafe fn name(..) -> Self = unchecked method(operands), "message";`,
 //! declares an unsafe method whose caller guarantees that `method`, the overflowing method of the
-//! same operation, does not overflow. Only `trait_items!` and `generic_items!` take it: the generic
-//! body returns the value of `method` and checks its flag with a debug assertion that panics with
-//! `message`; it has no unsafe code. A derived unsafe row, `unsafe fn name(..) -> Self { body }`,
-//! serves the traits in the same way, with a body that has no unsafe code either. Each storage
-//! writes out its inherent `unchecked_*` methods.
+//! same operation, does not overflow. Only `trait_items!`, `generic_items!` and `native_items!`
+//! take it: the body that the last two emit returns the value of `method` and checks its flag with
+//! a debug assertion that panics with `message`; it has no unsafe code. A derived unsafe row,
+//! `unsafe fn name(..) -> Self { body }`, serves the traits in the same way, with a body that has
+//! no unsafe code either. Each storage writes out its inherent `unchecked_*` methods.
 //!
 //! The tables of the non-zero integers, in `integer::nonzero`, have derived rows only, and the
 //! derived arm of `inherent_items!` ignores their `$args`. In an inherent block `$args` is
@@ -375,6 +383,25 @@ macro_rules! inherent_items {
   (
     $args:tt
     $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty
+    where
+      Self: $bound:path
+    $body:block
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[must_use]
+    #[inline]
+    pub const fn $name($($param)*) -> $ret
+    where
+      Self: $bound,
+    $body
+
+    inherent_items!($args $($rest)*);
+  };
+  (
+    $args:tt
+    $(#[$meta:meta])*
     fn $name:ident($($param:tt)*) -> $ret:ty $body:block
     $($rest:tt)*
   ) => {
@@ -451,6 +478,23 @@ macro_rules! trait_items {
   ) => {
     $(#[$meta])*
     fn $name($($param)*);
+
+    trait_items!([] $($rest)*);
+  };
+  (
+    []
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty
+    where
+      Self: $bound:path
+    $body:block
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[must_use]
+    fn $name($($param)*) -> $ret
+    where
+      Self: $bound;
 
     trait_items!([] $($rest)*);
   };
@@ -748,6 +792,24 @@ macro_rules! generic_items {
   (
     []
     $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty
+    where
+      Self: $bound:path
+    $body:block
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    fn $name($($param)*) -> $ret
+    where
+      Self: $bound,
+    $body
+
+    generic_items!([] $($rest)*);
+  };
+  (
+    []
+    $(#[$meta:meta])*
     fn $name:ident($($param:tt)*) -> $ret:ty $body:block
     $($rest:tt)*
   ) => {
@@ -789,5 +851,325 @@ macro_rules! generic_items {
     unsafe fn $name($($param)*) -> $ret $body
 
     generic_items!([] $($rest)*);
+  };
+}
+
+/// Emits the rows of a method table as the methods of a trait implementation on a native integer,
+/// calling the sealed storage trait `$core` (`UintCore` or `IntCore`) by qualified path so that
+/// method probing never hits an inherent method of the native integer.
+macro_rules! native_items {
+  ([$core:ident]) => {};
+  (
+    [$core:ident]
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty = prim $prim:ident($receiver:ident);
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    fn $name($($param)*) -> $ret {
+      <Self as $crate::width::$core>::$prim($receiver, Token::new())
+    }
+
+    native_items!([$core] $($rest)*);
+  };
+  (
+    [$core:ident]
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty
+      = prim pair $prim:ident($receiver:ident $(, $operand:ident)*);
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    fn $name($($param)*) -> $ret {
+      <Self as $crate::width::$core>::$prim($receiver, $($operand,)* Self::BITS, Token::new())
+    }
+
+    native_items!([$core] $($rest)*);
+  };
+  (
+    [$core:ident]
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty = prim value $prim:ident($receiver:ident);
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    fn $name($($param)*) -> $ret {
+      <Self as $crate::width::$core>::$prim($receiver, Token::new())
+    }
+
+    native_items!([$core] $($rest)*);
+  };
+  (
+    [$core:ident]
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty = prim unsigned $prim:ident($receiver:ident);
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    fn $name($($param)*) -> $ret {
+      <Self as $crate::width::$core>::$prim($receiver, Token::new())
+    }
+
+    native_items!([$core] $($rest)*);
+  };
+  (
+    [$core:ident]
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty
+      = prim $prim:ident($receiver:ident, $($operand:ident),+);
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    fn $name($($param)*) -> $ret {
+      <Self as $crate::width::$core>::$prim($receiver, $($operand,)+ Token::new())
+    }
+
+    native_items!([$core] $($rest)*);
+  };
+  (
+    [$core:ident]
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty
+      = prim pair $prim:ident($receiver:ident $(, $operand:ident)*; $($arg:expr),+);
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    fn $name($($param)*) -> $ret {
+      <Self as $crate::width::$core>::$prim(
+        $receiver,
+        $($operand,)*
+        $($arg,)+
+        Self::BITS,
+        Token::new(),
+      )
+    }
+
+    native_items!([$core] $($rest)*);
+  };
+  (
+    [$core:ident]
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty
+      = prim value $prim:ident($receiver:ident, $($operand:ident),+);
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    fn $name($($param)*) -> $ret {
+      <Self as $crate::width::$core>::$prim($receiver, $($operand,)+ Token::new())
+    }
+
+    native_items!([$core] $($rest)*);
+  };
+  (
+    [$core:ident]
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty
+      = prim unsigned $prim:ident($receiver:ident, $($operand:ident),+);
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    fn $name($($param)*) -> $ret {
+      <Self as $crate::width::$core>::$prim($receiver, $($operand,)+ Token::new())
+    }
+
+    native_items!([$core] $($rest)*);
+  };
+  (
+    [$core:ident]
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty
+      = prim $prim:ident($receiver:ident $(, $operand:ident)*; $($arg:expr),+);
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    fn $name($($param)*) -> $ret {
+      <Self as $crate::width::$core>::$prim($receiver, $($operand,)* $($arg,)+ Token::new())
+    }
+
+    native_items!([$core] $($rest)*);
+  };
+  (
+    [$core:ident]
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty
+      = prim value $prim:ident($receiver:ident $(, $operand:ident)*; $($arg:expr),+);
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    fn $name($($param)*) -> $ret {
+      <Self as $crate::width::$core>::$prim($receiver, $($operand,)* $($arg,)+ Token::new())
+    }
+
+    native_items!([$core] $($rest)*);
+  };
+  (
+    [$core:ident]
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty
+      = prim unsigned $prim:ident($receiver:ident; $($arg:expr),+);
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    fn $name($($param)*) -> $ret {
+      <Self as $crate::width::$core>::$prim($receiver, $($arg,)+ Token::new())
+    }
+
+    native_items!([$core] $($rest)*);
+  };
+  (
+    [$core:ident]
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty
+      = prim signed $prim:ident($receiver:ident; $($arg:expr),+);
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    fn $name($($param)*) -> $ret {
+      <Self as $crate::width::$core>::$prim($receiver, $($arg,)+ Token::new())
+    }
+
+    native_items!([$core] $($rest)*);
+  };
+  (
+    [$core:ident]
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty
+      = prim $prim:ident($receiver:ident $(, $operand:ident)* $(; $($arg:expr),+)?)
+      as $result:ident $body:block
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    fn $name($($param)*) -> $ret {
+      let $result = <Self as $crate::width::$core>::$prim(
+        $receiver,
+        $($operand,)*
+        $($($arg,)+)?
+        Token::new(),
+      );
+      $body
+    }
+
+    native_items!([$core] $($rest)*);
+  };
+  (
+    [$core:ident]
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty
+      = prim storage $prim:ident($receiver:ident $(, $operand:ident)* $(; $($arg:expr),+)?)
+      as $result:ident $body:block
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    fn $name($($param)*) -> $ret {
+      let $result = <Self as $crate::width::$core>::$prim(
+        $receiver,
+        $($operand,)*
+        $($($arg,)+)?
+        Token::new(),
+      );
+      $body
+    }
+
+    native_items!([$core] $($rest)*);
+  };
+  (
+    [$core:ident]
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*)
+      = prim $prim:ident($receiver:ident $(, $operand:ident)* $(; $($arg:expr),+)?)
+      as $result:ident $body:block
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    fn $name($($param)*) {
+      let $result = <Self as $crate::width::$core>::$prim(
+        $receiver,
+        $($operand,)*
+        $($($arg,)+)?
+        Token::new(),
+      );
+      $body
+    }
+
+    native_items!([$core] $($rest)*);
+  };
+  // Trait method bounds on `Self` (such as `Self: FieldOf<u8>`) stay enforced on the trait
+  // declaration; repeating them on a concrete native integer impl triggers well-formedness errors
+  // whenever `Self` does not satisfy the bound (for example `u16: FieldOf<u8>`).
+  (
+    [$core:ident]
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty
+    where
+      Self: $bound:path
+    $body:block
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    fn $name($($param)*) -> $ret $body
+
+    native_items!([$core] $($rest)*);
+  };
+  (
+    [$core:ident]
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty $body:block
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    fn $name($($param)*) -> $ret $body
+
+    native_items!([$core] $($rest)*);
+  };
+  // The body is safe: it returns the value of the overflowing method through `&self`, which probes
+  // the trait implementation on the native integer before dereferencing to inherent methods, and
+  // never calls the inherent `unchecked_*` methods.
+  (
+    [$core:ident]
+    $(#[$meta:meta])*
+    unsafe fn $name:ident($($param:tt)*) -> $ret:ty
+      = unchecked $method:ident($receiver:ident $(, $operand:ident)*), $message:literal;
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    unsafe fn $name($($param)*) -> $ret {
+      let (value, overflow) = $receiver.$method($($operand),*);
+      debug_assert!(!overflow, $message);
+      value
+    }
+
+    native_items!([$core] $($rest)*);
+  };
+  // The body has no unsafe code either, as the table's documentation requires, and never calls the
+  // inherent `unchecked_*` methods.
+  (
+    [$core:ident]
+    $(#[$meta:meta])*
+    unsafe fn $name:ident($($param:tt)*) -> $ret:ty $body:block
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    unsafe fn $name($($param)*) -> $ret $body
+
+    native_items!([$core] $($rest)*);
   };
 }
