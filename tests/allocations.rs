@@ -1145,6 +1145,28 @@ mod boxed {
     assert!(allocates!(1, 0; Boxed::exact_from_f64(5.0)).is_ok());
   }
 
+  /// The forms of `karat::db` over a box: as for the decimals, and zero is refused before a
+  /// non-zero integer is built.
+  #[test]
+  fn stored_forms_build_only_what_they_return() {
+    use karat::db::{CanonicalText, OrderedBytes};
+
+    let stored = OrderedBytes(divisor());
+    let mut bytes = [0; OrderedBytes::<BoxedNonZero>::BYTES];
+    allocates!(0, 0; stored.copy_bytes_to(&mut bytes));
+    allocates!(1, 0; stored.to_bytes_vec());
+    let read = OrderedBytes::<BoxedNonZero>::try_from_slice;
+    assert!(allocates!(1, 0; read(&bytes)).is_ok());
+    assert!(allocates!(0, 0; read(&bytes[1..])).is_err());
+    assert!(allocates!(0, 0; read(&[0; 32])).is_err());
+
+    let read = |text: &str| text.parse::<CanonicalText<BoxedNonZero>>();
+    assert!(allocates!(1, 0; read("3")).is_ok());
+    assert!(allocates!(1, 1; read("+3")).is_err());
+    assert!(allocates!(0, 0; read("0")).is_err());
+    assert!(allocates!(0, 0; read("x")).is_err());
+  }
+
   /// The casts of the cast traits build their target from the words of their source, also where
   /// both are one type: a cast allocates its target, and frees a source given by value.
   #[test]
@@ -2793,6 +2815,37 @@ macro_rules! heap_decimal {
       let values = [scaled("1"), scaled("2.0"), scaled("3.00")];
       allocates!(1, 3; values.into_iter().sum::<Scaled<Heap>>());
       allocates!(1, 0; [&s, &t, &s].into_iter().sum::<Scaled<Heap>>());
+    }
+
+    /// The forms of `karat::db`: writing one allocates the `Vec` alone that it returns, and reading
+    /// one the decimal alone that it returns. An error allocates nothing, but for another spelling
+    /// of a decimal, which is built, compared and dropped.
+    #[test]
+    fn decimal_stored_forms_allocate_what_they_return() {
+      use karat::db::{CanonicalText, OrderedBytes};
+
+      let stored = OrderedBytes(heap("1234.5"));
+      let mut bytes = [0; OrderedBytes::<Heap>::BYTES];
+      allocates!(0, 0; stored.copy_bytes_to(&mut bytes));
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      allocates!(1, 0; stored.to_bytes_vec());
+      let read = OrderedBytes::<Heap>::try_from_slice;
+      allocates!(1, 0; read(&bytes)).expect("the bytes of a value");
+      assert!(allocates!(0, 0; read(&bytes[1..])).is_err());
+      // 17 fraction digits, and the largest coefficient of the bytes.
+      bytes[1] = 17;
+      assert!(allocates!(0, 0; read(&bytes)).is_err());
+      bytes = [0xff; OrderedBytes::<Heap>::BYTES];
+      bytes[..2].copy_from_slice(&[0, 18]);
+      assert!(allocates!(0, 0; read(&bytes)).is_err());
+
+      let stored = CanonicalText(heap("1234.5"));
+      allocates!(0, 0; write!(Sink, "{stored}")).expect("a sink never fails");
+      let read = |text: &str| text.parse::<CanonicalText<Heap>>();
+      allocates!(1, 0; read("1234.5")).expect("the text of a value");
+      assert!(allocates!(1, 1; read("1234.50")).is_err());
+      assert!(allocates!(0, 0; read("12x")).is_err());
+      assert!(allocates!(0, 0; read("1e58")).is_err());
     }
   };
 }
