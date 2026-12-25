@@ -128,6 +128,7 @@ DEC_OPS = [
 FLOAT_WIDTHS = [16, 80, 128]
 FLOAT_OPS = [
     ("display", "Display"),
+    ("parse", "parse"),
 ]
 
 BARE_METAL_TARGETS = [
@@ -1745,7 +1746,8 @@ def render_build_summary(data: dict[str, Any]) -> str:
             for op, label in FLOAT_OPS:
                 recs = [idx.get(("float", path_kind, op, w)) for w in FLOAT_WIDTHS]
                 vals = ["—" if rec is None else format_kib(rec["chain"]) for rec in recs]
-                lines.append(f"| `{path_kind}` `{label}` | " + " | ".join(vals) + " |")
+                if any(rec is not None for rec in recs):
+                    lines.append(f"| `{path_kind}` `{label}` | " + " | ".join(vals) + " |")
 
     # Flags detail (functions the walk could not follow or measure).
     def emit_flag_section(title: str, mapping: dict[str, list[str]]) -> None:
