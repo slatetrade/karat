@@ -1,6 +1,6 @@
 # The checks on Linux: rustfmt, clippy, build, test, ui, the atomic tests on AArch64, the atomics
-# under loom, cross, sanitizer, valgrind and coverage. The checks on macOS are in `macos.yml`, the
-# checks on Windows in `windows.yml`, and Miri in `miri.yml`.
+# under loom, the atomics on 32-bit PowerPC, cross, sanitizer, valgrind and coverage. The checks on
+# macOS are in `macos.yml`, the checks on Windows in `windows.yml`, and Miri in `miri.yml`.
 name: CI
 
 on:
@@ -48,6 +48,8 @@ jobs:
       run: cargo fmt --all -- --check
     - name: Check the formatting of the stack probes
       run: cargo fmt --manifest-path ci/stack/Cargo.toml -- --check
+    - name: Check the formatting of the package of atomics
+      run: cargo fmt --manifest-path ci/atomics/Cargo.toml -- --check
 
 
   # Apply clippy lints
@@ -144,9 +146,11 @@ jobs:
           case "${{ matrix.target }}" in
             # A bare-metal target has no `std`, so it builds without the default `std` feature,
             # and with `alloc` it builds the heap storages. With `triomphe` it builds that storage
-            # where pointers are atomic, and with `portable-atomic` it builds the 128-bit atomics
-            # where pointers are atomic; on `thumbv6m-none-eabi`, where they are not, both features
-            # turn on no dependency and nothing new, and the build is that of the other features.
+            # where pointers are atomic; on `thumbv6m-none-eabi`, where they are not, the feature
+            # turns on no dependency. With `portable-atomic` it builds the atomics of 128 bits and
+            # of the widths that core lacks; on `thumbv6m-none-eabi` there are none until the final
+            # binary chooses how that crate provides them. The package in `ci/atomics` names the
+            # atomics, and builds them without a choice and with each of the two.
             *-none-*)
               cargo build --target ${{ matrix.target }} --no-default-features
               cargo build --target ${{ matrix.target }} --no-default-features --features small-stack
@@ -185,6 +189,10 @@ jobs:
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,alloy-primitives
               cargo build --target ${{ matrix.target }} --no-default-features --features portable-atomic
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,portable-atomic
+              cargo build --manifest-path ci/atomics/Cargo.toml --target ${{ matrix.target }}
+              cargo build --manifest-path ci/atomics/Cargo.toml --target ${{ matrix.target }} --features critical-section
+              RUSTFLAGS="$RUSTFLAGS --cfg portable_atomic_unsafe_assume_single_core" \
+                cargo build --manifest-path ci/atomics/Cargo.toml --target ${{ matrix.target }}
               ;;
             wasm32-unknown-unknown)
               cargo build --target ${{ matrix.target }}
@@ -227,11 +235,11 @@ jobs:
         key: ${{ runner.os }}-coverage-dotcargo
     # A tier turns on its own feature, the feature of an optional dependency turns on no tier of
     # this crate, a build without `std` has no `std` feature of any crate on, `std` forwards to
-    # `triomphe` and `portable-atomic` only where each is on, and `triomphe` and `portable-atomic`
-    # are dependencies only on a target with atomic pointers. `cargo tree` lists the packages of a
-    # build of the target, this crate first, each with the features that it has on, without the
-    # dev-dependencies, the build scripts and the proc macros of the host, and a feature is matched
-    # as a whole item of a list.
+    # `triomphe` and `portable-atomic` only where each is on, `triomphe` is a dependency only on a
+    # target with atomic pointers, and `portable-atomic` is one on every target. `cargo tree` lists
+    # the packages of a build of the target, this crate first, each with the features that it has
+    # on, without the dev-dependencies, the build scripts and the proc macros of the host, and a
+    # feature is matched as a whole item of a list.
     - name: Check what each feature turns on
       shell: bash
       run: |
@@ -448,8 +456,16 @@ jobs:
           cargo tree -e no-dev,no-build,no-proc-macro --prefix none -f '{p} [{f}]' \
             --no-default-features --features portable-atomic --target thumbv6m-none-eabi
         )
+        if ! grep -E '^portable-atomic v' <<<"$lines"; then
+          echo "::error::--features portable-atomic does not turn on portable-atomic on a target without atomic pointers"
+          exit 1
+        fi
+        lines=$(
+          cargo tree -e no-dev,no-build,no-proc-macro --prefix none -f '{p} [{f}]' \
+            --no-default-features --target thumbv6m-none-eabi
+        )
         if grep -E '^portable-atomic v' <<<"$lines"; then
-          echo "::error::--features portable-atomic turns on portable-atomic on a target without atomic pointers"
+          echo "::error::a build without features turns on portable-atomic"
           exit 1
         fi
     - name: Run build
@@ -743,6 +759,32 @@ jobs:
         RUSTFLAGS="$RUSTFLAGS --cfg loom" cargo test --lib atomic::tests::interleavings | tee loom.log
         # A filter that matches no test passes too.
         grep -E '^test result: ok\. [1-9][0-9]* passed' loom.log
+
+  # The atomics in `portable-atomic`'s cells of 64 bits: core's atomics stop at 32 bits on 32-bit
+  # PowerPC, which is a big-endian target too. The first run is on the runner's own processor, where
+  # those cells are core's, so that the tests check themselves.
+  test-powerpc:
+    name: test-powerpc
+    # The three packages below are those of this release of Ubuntu.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install Rust
+      run: |
+        rustup update stable --no-self-update && rustup default stable
+        rustup target add powerpc-unknown-linux-gnu
+    - name: Install the cross linker and QEMU
+      run: |
+        sudo apt-get update -y
+        sudo apt-get install -y gcc-powerpc-linux-gnu libc6-dev-powerpc-cross qemu-user
+    - name: Run the tests on the runner
+      run: cargo test --manifest-path ci/atomics/Cargo.toml
+    - name: Run the tests on 32-bit PowerPC
+      env:
+        CARGO_TARGET_POWERPC_UNKNOWN_LINUX_GNU_LINKER: powerpc-linux-gnu-gcc
+        CARGO_TARGET_POWERPC_UNKNOWN_LINUX_GNU_RUNNER: qemu-ppc -L /usr/powerpc-linux-gnu
+      run: cargo test --manifest-path ci/atomics/Cargo.toml --target powerpc-unknown-linux-gnu
 
   sanitizer:
     name: sanitizer-${{ matrix.sanitizer }}
