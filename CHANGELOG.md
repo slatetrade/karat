@@ -923,6 +923,7 @@ FEATURES
     `f16` writes `0.1` for the value nearest to 0.1. `{:e}` writes at most 44 characters, for
     `f128`. NaN writes `NaN` without its sign and payload. `BinaryFloat` has the four traits as
     supertraits. A precision is an error for now.
+  - Arithmetic and parsing are not in this version.
 - The arithmetic methods of `Decimal`, `Uint` and `Int`, inherent and in the traits, take the
   receiver and the operands by reference, as in `a.checked_add(&b)`, so that a call does not copy a
   wide value, while the operators keep the signatures of their standard traits. The casts, between
@@ -956,8 +957,7 @@ FEATURES
   `portable-atomic`'s `AtomicU128` and `AtomicI128`, with the aliases `AtomicU65` to `AtomicU127`
   and `AtomicI65` to `AtomicI127`. It turns on `portable-atomic` with its `fallback` feature and
   nothing else, and `std` gives that crate its own `std` feature. Where a target has no 128-bit
-  compare-and-swap, `portable-atomic` takes a global lock, which `is_lock_free` reports. karat needs
-  `portable-atomic` 1.14 or later.
+  compare-and-swap, `portable-atomic` takes a global lock, which `is_lock_free` reports.
   - The widths at which core has no compare-and-swap on the target too, in that crate's cells: 33 to
     64 bits on `thumbv7em-none-eabihf`, and every width on `thumbv6m-none-eabi`, there in a build
     that turns on `portable-atomic`'s `critical-section` feature or its `unsafe-assume-single-core`

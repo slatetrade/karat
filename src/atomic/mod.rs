@@ -186,10 +186,6 @@ pub trait AtomicValue: sealed::AtomicCell {}
 /// critical section. A cell with a lock can deadlock in a signal handler or an interrupt handler
 /// against the code that it interrupted.
 ///
-/// karat needs `portable-atomic` 1.14 or later, and its manifest asks only for `1`: an older
-/// version that a lock file holds either does not compile with karat or has a bug in a 128-bit
-/// operation.
-///
 /// A library that names an atomic on a target without compare-and-swap guards the item with
 /// `portable_atomic::cfg_has_atomic_cas!`, since only the final binary decides whether the cell is
 /// there.
