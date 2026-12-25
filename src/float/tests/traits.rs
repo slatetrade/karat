@@ -3,7 +3,7 @@
 
 use core::{cmp::Ordering, fmt::Debug, num::FpCategory};
 
-use std::{panic, vec, vec::Vec};
+use std::{panic, vec::Vec};
 
 use typenum::{U1, U2, U3, U4, U5, U7, U8, U10, U15, U64, U112};
 
@@ -16,11 +16,53 @@ use super::{
 };
 use crate::{
   BinaryFloat, BinaryFormat, FiniteOnly, Float, FloatClass, FloatInfinity, FloatLayout, FloatNan,
-  Ieee, NanOnly, TryNewError, X87,
+  Ieee, NanOnly, RoundingMode, TryNewError, X87,
   aliases::{self, bf16, f4e2m1, f6e2m3, f6e3m2, f8e4m3, f8e5m2, f80},
   bigint::{Tier, floats::Words, tier},
   float::format::{Binary32, Binary64, Spec},
 };
+
+pub(super) const F32_SAMPLES: [u32; 18] = [
+  0x0000_0000,
+  0x8000_0000,
+  0x0000_0001,
+  0x8000_0001,
+  0x007f_ffff,
+  0x807f_ffff,
+  0x0080_0000,
+  0x8080_0000,
+  0x3f80_0000,
+  0xbf80_0000,
+  0x7f7f_ffff,
+  0xff7f_ffff,
+  0x7f80_0000,
+  0xff80_0000,
+  0x7f80_0001,
+  0xff80_0005,
+  0x7fc0_0000,
+  0xffc0_0042,
+];
+
+pub(super) const F64_SAMPLES: [u64; 18] = [
+  0x0000_0000_0000_0000,
+  0x8000_0000_0000_0000,
+  0x0000_0000_0000_0001,
+  0x8000_0000_0000_0001,
+  0x000f_ffff_ffff_ffff,
+  0x800f_ffff_ffff_ffff,
+  0x0010_0000_0000_0000,
+  0x8010_0000_0000_0000,
+  0x3ff0_0000_0000_0000,
+  0xbff0_0000_0000_0000,
+  0x7fef_ffff_ffff_ffff,
+  0xffef_ffff_ffff_ffff,
+  0x7ff0_0000_0000_0000,
+  0xfff0_0000_0000_0000,
+  0x7ff0_0000_0000_0001,
+  0xfff0_0000_0000_0005,
+  0x7ff8_0000_0000_0000,
+  0xfff8_0000_0000_0042,
+];
 
 struct InherentOps<E, M, C, R> {
   to_bits: fn(&Float<E, M, C, R>) -> R,
@@ -49,6 +91,20 @@ struct InherentOps<E, M, C, R> {
   maximum: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
   minimum: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
   clamp: fn(&Float<E, M, C, R>, &Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
+  round_to_integral: fn(&Float<E, M, C, R>, RoundingMode) -> Float<E, M, C, R>,
+  floor: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
+  ceil: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
+  trunc: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
+  round: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
+  round_ties_even: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
+  fract: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
+  next_up: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
+  next_down: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
+  to_f32: fn(&Float<E, M, C, R>) -> f32,
+  to_f64: fn(&Float<E, M, C, R>) -> f64,
+  round_to_f32: fn(&Float<E, M, C, R>, RoundingMode) -> f32,
+  round_to_f64: fn(&Float<E, M, C, R>, RoundingMode) -> f64,
+  to_f128: fn(&Float<E, M, C, R>) -> aliases::f128,
 }
 
 macro_rules! inherent_ops_for {
@@ -80,6 +136,20 @@ macro_rules! inherent_ops_for {
       maximum: <$ty>::maximum,
       minimum: <$ty>::minimum,
       clamp: <$ty>::clamp,
+      round_to_integral: <$ty>::round_to_integral,
+      floor: <$ty>::floor,
+      ceil: <$ty>::ceil,
+      trunc: <$ty>::trunc,
+      round: <$ty>::round,
+      round_ties_even: <$ty>::round_ties_even,
+      fract: <$ty>::fract,
+      next_up: <$ty>::next_up,
+      next_down: <$ty>::next_down,
+      to_f32: <$ty>::to_f32,
+      to_f64: <$ty>::to_f64,
+      round_to_f32: <$ty>::round_to_f32,
+      round_to_f64: <$ty>::round_to_f64,
+      to_f128: <$ty>::to_f128,
     }
   };
 }
@@ -189,6 +259,42 @@ where
     );
     assert_eq!((-tr).to_bits(), (ops.to_bits)(&(ops.neg)(&inh)));
     assert_eq!(tr.signum().to_bits(), (ops.to_bits)(&(ops.signum)(&inh)));
+
+    assert_eq!(tr.floor().to_bits(), (ops.to_bits)(&(ops.floor)(&inh)));
+    assert_eq!(tr.ceil().to_bits(), (ops.to_bits)(&(ops.ceil)(&inh)));
+    assert_eq!(tr.trunc().to_bits(), (ops.to_bits)(&(ops.trunc)(&inh)));
+    assert_eq!(tr.round().to_bits(), (ops.to_bits)(&(ops.round)(&inh)));
+    assert_eq!(
+      tr.round_ties_even().to_bits(),
+      (ops.to_bits)(&(ops.round_ties_even)(&inh))
+    );
+    assert_eq!(tr.fract().to_bits(), (ops.to_bits)(&(ops.fract)(&inh)));
+    assert_eq!(tr.next_up().to_bits(), (ops.to_bits)(&(ops.next_up)(&inh)));
+    assert_eq!(
+      tr.next_down().to_bits(),
+      (ops.to_bits)(&(ops.next_down)(&inh))
+    );
+    assert_eq!(tr.to_f32().to_bits(), (ops.to_f32)(&inh).to_bits());
+    assert_eq!(tr.to_f64().to_bits(), (ops.to_f64)(&inh).to_bits());
+    assert_eq!(tr.to_f128().to_bits(), (ops.to_f128)(&inh).to_bits());
+    for mode in [
+      RoundingMode::HalfEven,
+      RoundingMode::Ceiling,
+      RoundingMode::Up05,
+    ] {
+      assert_eq!(
+        tr.round_to_integral(mode).to_bits(),
+        (ops.to_bits)(&(ops.round_to_integral)(&inh, mode))
+      );
+      assert_eq!(
+        tr.round_to_f32(mode).to_bits(),
+        (ops.round_to_f32)(&inh, mode).to_bits()
+      );
+      assert_eq!(
+        tr.round_to_f64(mode).to_bits(),
+        (ops.round_to_f64)(&inh, mode).to_bits()
+      );
+    }
   }
 
   // Verify out-of-range bits through trait `try_from_bits`, `wrapping_from_bits`, `from_bits`.
@@ -763,26 +869,7 @@ fn traits_native_f32_and_f64() {
     Tier::Full => 1 << 20,
   };
 
-  let mut f32_samples: Vec<u32> = vec![
-    0x0000_0000,
-    0x8000_0000,
-    0x0000_0001,
-    0x8000_0001,
-    0x007f_ffff,
-    0x807f_ffff,
-    0x0080_0000,
-    0x8080_0000,
-    0x3f80_0000,
-    0xbf80_0000,
-    0x7f7f_ffff,
-    0xff7f_ffff,
-    0x7f80_0000,
-    0xff80_0000,
-    0x7f80_0001,
-    0xff80_0005,
-    0x7fc0_0000,
-    0xffc0_0042,
-  ];
+  let mut f32_samples: Vec<u32> = F32_SAMPLES.to_vec();
   let mut words = Words::new(32);
   for _ in 0..rand_n {
     f32_samples.push(words.next() as u32);
@@ -809,26 +896,7 @@ fn traits_native_f32_and_f64() {
     0xffc0_0007
   );
 
-  let mut f64_samples: Vec<u64> = vec![
-    0x0000_0000_0000_0000,
-    0x8000_0000_0000_0000,
-    0x0000_0000_0000_0001,
-    0x8000_0000_0000_0001,
-    0x000f_ffff_ffff_ffff,
-    0x800f_ffff_ffff_ffff,
-    0x0010_0000_0000_0000,
-    0x8010_0000_0000_0000,
-    0x3ff0_0000_0000_0000,
-    0xbff0_0000_0000_0000,
-    0x7fef_ffff_ffff_ffff,
-    0xffef_ffff_ffff_ffff,
-    0x7ff0_0000_0000_0000,
-    0xfff0_0000_0000_0000,
-    0x7ff0_0000_0000_0001,
-    0xfff0_0000_0000_0005,
-    0x7ff8_0000_0000_0000,
-    0xfff8_0000_0000_0042,
-  ];
+  let mut f64_samples: Vec<u64> = F64_SAMPLES.to_vec();
   let mut words64 = Words::new(64);
   for _ in 0..rand_n {
     f64_samples.push(words64.next());

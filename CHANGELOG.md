@@ -883,7 +883,8 @@ FEATURES
     format has, and `Repr` is an unsigned native integer or an array of unsigned limbs that holds
     the bits, by default the smallest native one: `Float<U15, U64, X87, [u8; 10]>` is the packed x87
     layout. The sealed traits `FloatEncoding`, `NanEncoding`, `InfinityEncoding`, `BinaryFormat`,
-    `FloatRepr` and `FloatLayout` relate them; `(E, M, C): BinaryFormat` alone bounds generic code.
+    `FloatRepr` and `FloatLayout` relate them; `(E, M, C): BinaryFormat` alone bounds generic code,
+    but for `NAN` and the infinities, which also need `C: NanEncoding` or `C: InfinityEncoding`.
   - The constants: those of std's floats (`RADIX`, `MANTISSA_DIGITS`, `DIGITS`, `MIN_EXP`,
     `MAX_EXP`, `MIN_10_EXP` and `MAX_10_EXP`), `BITS`, `EXPONENT_BITS`, `SIGNIFICAND_BITS` and
     `EXPONENT_BIAS`, and the values `ZERO`, `NEG_ZERO`, `ONE`, `NEG_ONE`, `MAX`, `MIN`,
@@ -899,6 +900,15 @@ FEATURES
     and `maximum` and `minimum`, and `clamp`, as `const fn`s of every storage, with `-`,
     `PartialEq` and `PartialOrd`; and the sealed traits `BinaryFloat`, `FloatNan` and
     `FloatInfinity`, implemented for every `Float` and for `f32` and `f64`, for generic code.
+  - The conversions with `f32`, `f64` and `f128`, as `const fn`s of every storage: `from_f64`,
+    `round_from_f64` with a `RoundingMode`, `saturating_from_f64`, which never returns an infinity,
+    `checked_from_f64` and `exact_from_f64`, and their `f32` and `f128` forms; `to_f32`, `to_f64`,
+    `round_to_f32`, `round_to_f64`, and `to_f128`, which is exact for every format, so that a
+    conversion between any two formats through it rounds once, also in a constant.
+    `round_to_integral` in every mode, `floor`, `ceil`, `trunc`, `round`, `round_ties_even` and
+    `fract`, and `next_up` and `next_down`. `BinaryFloat` has the methods on a value for generic
+    code, and for `f32` and `f64`. `Up05` rounds to odd in base 2. `FromFloatError::Inexact` reads
+    the same for an integer and for a float.
 - The arithmetic methods of `Decimal`, `Uint` and `Int`, inherent and in the traits, take the
   receiver and the operands by reference, as in `a.checked_add(&b)`, so that a call does not copy a
   wide value, while the operators keep the signatures of their standard traits. The casts, between

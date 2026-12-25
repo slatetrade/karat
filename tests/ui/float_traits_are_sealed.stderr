@@ -1,8 +1,8 @@
-error[E0046]: not all trait items implemented, missing: `Repr`, `BITS`, `EXPONENT_BITS`, `SIGNIFICAND_BITS`, `EXPONENT_BIAS`, `RADIX`, `MANTISSA_DIGITS`, `DIGITS`, `MIN_EXP`, `MAX_EXP`, `MIN_10_EXP`, `MAX_10_EXP`, `ZERO`, `NEG_ZERO`, `ONE`, `NEG_ONE`, `MAX`, `MIN`, `MIN_POSITIVE`, `MIN_POSITIVE_SUBNORMAL`, `MAX_SUBNORMAL`, `EPSILON`, `to_bits`, `from_bits`, `try_from_bits`, `wrapping_from_bits`, `is_nan`, `is_infinite`, `is_finite`, `is_zero`, `is_normal`, `is_subnormal`, `is_sign_positive`, `is_sign_negative`, `is_canonical`, `classify`, `class`, `abs`, `neg`, `copysign`, `signum`, `total_cmp`, `max`, `min`, `maximum`, `minimum`, `clamp`
+error[E0046]: not all trait items implemented, missing: `Repr`, `BITS`, `EXPONENT_BITS`, `SIGNIFICAND_BITS`, `EXPONENT_BIAS`, `RADIX`, `MANTISSA_DIGITS`, `DIGITS`, `MIN_EXP`, `MAX_EXP`, `MIN_10_EXP`, `MAX_10_EXP`, `ZERO`, `NEG_ZERO`, `ONE`, `NEG_ONE`, `MAX`, `MIN`, `MIN_POSITIVE`, `MIN_POSITIVE_SUBNORMAL`, `MAX_SUBNORMAL`, `EPSILON`, `to_bits`, `from_bits`, `try_from_bits`, `wrapping_from_bits`, `is_nan`, `is_infinite`, `is_finite`, `is_zero`, `is_normal`, `is_subnormal`, `is_sign_positive`, `is_sign_negative`, `is_canonical`, `classify`, `class`, `abs`, `neg`, `copysign`, `signum`, `total_cmp`, `max`, `min`, `maximum`, `minimum`, `clamp`, `round_to_integral`, `floor`, `ceil`, `trunc`, `round`, `round_ties_even`, `fract`, `next_up`, `next_down`, `to_f32`, `to_f64`, `round_to_f32`, `round_to_f64`, `to_f128`
   --> tests/ui/float_traits_are_sealed.rs:14:1
    |
 14 | impl karat::BinaryFloat for MyFloat {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `Repr`, `BITS`, `EXPONENT_BITS`, `SIGNIFICAND_BITS`, `EXPONENT_BIAS`, `RADIX`, `MANTISSA_DIGITS`, `DIGITS`, `MIN_EXP`, `MAX_EXP`, `MIN_10_EXP`, `MAX_10_EXP`, `ZERO`, `NEG_ZERO`, `ONE`, `NEG_ONE`, `MAX`, `MIN`, `MIN_POSITIVE`, `MIN_POSITIVE_SUBNORMAL`, `MAX_SUBNORMAL`, `EPSILON`, `to_bits`, `from_bits`, `try_from_bits`, `wrapping_from_bits`, `is_nan`, `is_infinite`, `is_finite`, `is_zero`, `is_normal`, `is_subnormal`, `is_sign_positive`, `is_sign_negative`, `is_canonical`, `classify`, `class`, `abs`, `neg`, `copysign`, `signum`, `total_cmp`, `max`, `min`, `maximum`, `minimum`, `clamp` in implementation
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `Repr`, `BITS`, `EXPONENT_BITS`, `SIGNIFICAND_BITS`, `EXPONENT_BIAS`, `RADIX`, `MANTISSA_DIGITS`, `DIGITS`, `MIN_EXP`, `MAX_EXP`, `MIN_10_EXP`, `MAX_10_EXP`, `ZERO`, `NEG_ZERO`, `ONE`, `NEG_ONE`, `MAX`, `MIN`, `MIN_POSITIVE`, `MIN_POSITIVE_SUBNORMAL`, `MAX_SUBNORMAL`, `EPSILON`, `to_bits`, `from_bits`, `try_from_bits`, `wrapping_from_bits`, `is_nan`, `is_infinite`, `is_finite`, `is_zero`, `is_normal`, `is_subnormal`, `is_sign_positive`, `is_sign_negative`, `is_canonical`, `classify`, `class`, `abs`, `neg`, `copysign`, `signum`, `total_cmp`, `max`, `min`, `maximum`, `minimum`, `clamp`, `round_to_integral`, `floor`, `ceil`, `trunc`, `round`, `round_ties_even`, `fract`, `next_up`, `next_down`, `to_f32`, `to_f64`, `round_to_f32`, `round_to_f64`, `to_f128` in implementation
    |
    = help: implement the missing item: `type Repr = /* Type */;`
    = help: implement the missing item: `const BITS: u32 = 42;`
@@ -51,6 +51,20 @@ error[E0046]: not all trait items implemented, missing: `Repr`, `BITS`, `EXPONEN
    = help: implement the missing item: `fn maximum(&self, _: &Self) -> Self { todo!() }`
    = help: implement the missing item: `fn minimum(&self, _: &Self) -> Self { todo!() }`
    = help: implement the missing item: `fn clamp(&self, _: &Self, _: &Self) -> Self { todo!() }`
+   = help: implement the missing item: `fn round_to_integral(&self, _: RoundingMode) -> Self { todo!() }`
+   = help: implement the missing item: `fn floor(&self) -> Self { todo!() }`
+   = help: implement the missing item: `fn ceil(&self) -> Self { todo!() }`
+   = help: implement the missing item: `fn trunc(&self) -> Self { todo!() }`
+   = help: implement the missing item: `fn round(&self) -> Self { todo!() }`
+   = help: implement the missing item: `fn round_ties_even(&self) -> Self { todo!() }`
+   = help: implement the missing item: `fn fract(&self) -> Self { todo!() }`
+   = help: implement the missing item: `fn next_up(&self) -> Self { todo!() }`
+   = help: implement the missing item: `fn next_down(&self) -> Self { todo!() }`
+   = help: implement the missing item: `fn to_f32(&self) -> f32 { todo!() }`
+   = help: implement the missing item: `fn to_f64(&self) -> f64 { todo!() }`
+   = help: implement the missing item: `fn round_to_f32(&self, _: RoundingMode) -> f32 { todo!() }`
+   = help: implement the missing item: `fn round_to_f64(&self, _: RoundingMode) -> f64 { todo!() }`
+   = help: implement the missing item: `fn to_f128(&self) -> karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B1>, UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B0>, B0>, B0>, B0>> { todo!() }`
 
 error[E0277]: the trait bound `MyFloat: karat::float::traits::sealed::Sealed` is not satisfied
   --> tests/ui/float_traits_are_sealed.rs:14:29
