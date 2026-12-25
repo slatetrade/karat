@@ -31,23 +31,23 @@ struct FormatSpec {
 }
 
 /// Expected value constant bit patterns of one format.
-struct ValuePatterns {
+pub(super) struct ValuePatterns {
   zero: u128,
   neg_zero: u128,
   one: u128,
   neg_one: u128,
-  max: u128,
+  pub(super) max: u128,
   min: u128,
   min_positive: u128,
   min_positive_subnormal: u128,
   max_subnormal: u128,
   epsilon: u128,
-  nan: Option<u128>,
-  infinity: Option<u128>,
+  pub(super) nan: Option<u128>,
+  pub(super) infinity: Option<u128>,
   neg_infinity: Option<u128>,
 }
 
-const F16_VALUES: ValuePatterns = ValuePatterns {
+pub(super) const F16_VALUES: ValuePatterns = ValuePatterns {
   zero: 0x0000,
   neg_zero: 0x8000,
   one: 0x3c00,
@@ -63,7 +63,7 @@ const F16_VALUES: ValuePatterns = ValuePatterns {
   neg_infinity: Some(0xfc00),
 };
 
-const BF16_VALUES: ValuePatterns = ValuePatterns {
+pub(super) const BF16_VALUES: ValuePatterns = ValuePatterns {
   zero: 0x0000,
   neg_zero: 0x8000,
   one: 0x3f80,
@@ -79,7 +79,7 @@ const BF16_VALUES: ValuePatterns = ValuePatterns {
   neg_infinity: Some(0xff80),
 };
 
-const F8E4M3_VALUES: ValuePatterns = ValuePatterns {
+pub(super) const F8E4M3_VALUES: ValuePatterns = ValuePatterns {
   zero: 0x00,
   neg_zero: 0x80,
   one: 0x38,
@@ -95,7 +95,7 @@ const F8E4M3_VALUES: ValuePatterns = ValuePatterns {
   neg_infinity: None,
 };
 
-const F8E5M2_VALUES: ValuePatterns = ValuePatterns {
+pub(super) const F8E5M2_VALUES: ValuePatterns = ValuePatterns {
   zero: 0x00,
   neg_zero: 0x80,
   one: 0x3c,
@@ -111,7 +111,7 @@ const F8E5M2_VALUES: ValuePatterns = ValuePatterns {
   neg_infinity: Some(0xfc),
 };
 
-const F6E2M3_VALUES: ValuePatterns = ValuePatterns {
+pub(super) const F6E2M3_VALUES: ValuePatterns = ValuePatterns {
   zero: 0x00,
   neg_zero: 0x20,
   one: 0x08,
@@ -127,7 +127,7 @@ const F6E2M3_VALUES: ValuePatterns = ValuePatterns {
   neg_infinity: None,
 };
 
-const F6E3M2_VALUES: ValuePatterns = ValuePatterns {
+pub(super) const F6E3M2_VALUES: ValuePatterns = ValuePatterns {
   zero: 0x00,
   neg_zero: 0x20,
   one: 0x0c,
@@ -143,7 +143,7 @@ const F6E3M2_VALUES: ValuePatterns = ValuePatterns {
   neg_infinity: None,
 };
 
-const F4E2M1_VALUES: ValuePatterns = ValuePatterns {
+pub(super) const F4E2M1_VALUES: ValuePatterns = ValuePatterns {
   zero: 0x0,
   neg_zero: 0x8,
   one: 0x2,
@@ -159,7 +159,7 @@ const F4E2M1_VALUES: ValuePatterns = ValuePatterns {
   neg_infinity: None,
 };
 
-const F80_VALUES: ValuePatterns = ValuePatterns {
+pub(super) const F80_VALUES: ValuePatterns = ValuePatterns {
   zero: 0x0000_0000_0000_0000_0000,
   neg_zero: 0x8000_0000_0000_0000_0000,
   one: 0x3fff_8000_0000_0000_0000,
@@ -175,7 +175,7 @@ const F80_VALUES: ValuePatterns = ValuePatterns {
   neg_infinity: Some(0xffff_8000_0000_0000_0000),
 };
 
-const F128_VALUES: ValuePatterns = ValuePatterns {
+pub(super) const F128_VALUES: ValuePatterns = ValuePatterns {
   zero: 0,
   neg_zero: 0x8000 << 112,
   one: 0x3fff << 112,

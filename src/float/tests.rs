@@ -1,17 +1,22 @@
 //! Tests for [`Float`](super::Float), its nine formats, its bits and bytes, its classification,
-//! sign and order, and the float traits.
+//! sign and order, rounding, conversions, integral values, neighbors, and the float traits.
 
 use core::fmt::Debug;
 
 use std::{vec, vec::Vec};
+use typenum::{U3, U4};
 
-use super::FloatRepr;
+use super::{FloatRepr, X87};
 use crate::bigint::{Limb, Tier, floats::Words, structured_patterns, tier};
 
 mod bits;
 mod classes;
+mod convert;
+mod exact;
 mod formats;
+mod integral;
 mod order;
+mod rounding;
 mod sign;
 mod traits;
 
@@ -119,6 +124,103 @@ impl Model {
     1 + self.exp_bits + self.sig_bits
   }
 
+  /// Precision `p`, the leading bit included.
+  pub(super) const fn precision(&self) -> u32 {
+    match self.kind {
+      Kind::X87 => self.sig_bits,
+      Kind::Ieee | Kind::NanOnly | Kind::FiniteOnly => self.sig_bits + 1,
+    }
+  }
+
+  /// Exponent bias, `2^(E - 1) - 1`.
+  pub(super) const fn bias(&self) -> i32 {
+    (1i32 << (self.exp_bits - 1)) - 1
+  }
+
+  /// Exponent of the smallest normal value, `1 - bias`.
+  pub(super) const fn emin(&self) -> i32 {
+    1 - self.bias()
+  }
+
+  /// Exponent of the largest finite value.
+  pub(super) const fn emax(&self) -> i32 {
+    match self.kind {
+      Kind::Ieee | Kind::X87 => self.bias(),
+      Kind::NanOnly | Kind::FiniteOnly => self.bias() + 1,
+    }
+  }
+
+  /// Exponent of the smallest positive subnormal value, `emin - precision + 1`.
+  pub(super) const fn quantum(&self) -> i32 {
+    self.emin() - self.precision() as i32 + 1
+  }
+
+  /// Bit pattern of the largest finite value (`MAX`).
+  pub(super) const fn max_bits(&self) -> u128 {
+    let sig_mask = u128::MAX >> (128 - self.sig_bits);
+    let exp_mask = (1u128 << self.exp_bits) - 1;
+    match self.kind {
+      Kind::Ieee | Kind::X87 => ((exp_mask - 1) << self.sig_bits) | sig_mask,
+      Kind::NanOnly => (exp_mask << self.sig_bits) | (sig_mask - 1),
+      Kind::FiniteOnly => (exp_mask << self.sig_bits) | sig_mask,
+    }
+  }
+
+  /// Bit pattern of `+∞`, or `None` if the encoding has no infinity.
+  pub(super) const fn infinity_bits(&self) -> Option<u128> {
+    let exp_mask = (1u128 << self.exp_bits) - 1;
+    match self.kind {
+      Kind::Ieee => Some(exp_mask << self.sig_bits),
+      Kind::X87 => Some((exp_mask << self.sig_bits) | (1u128 << (self.sig_bits - 1))),
+      Kind::NanOnly | Kind::FiniteOnly => None,
+    }
+  }
+
+  /// Bit pattern of the default quiet NaN, or `None` if the encoding has no NaN.
+  pub(super) const fn nan_bits(&self) -> Option<u128> {
+    let sig_mask = u128::MAX >> (128 - self.sig_bits);
+    let exp_mask = (1u128 << self.exp_bits) - 1;
+    match self.kind {
+      Kind::Ieee => Some((exp_mask << self.sig_bits) | (1u128 << (self.sig_bits - 1))),
+      Kind::X87 => Some(
+        (exp_mask << self.sig_bits)
+          | (1u128 << (self.sig_bits - 1))
+          | (1u128 << (self.sig_bits - 2)),
+      ),
+      Kind::NanOnly => Some((exp_mask << self.sig_bits) | sig_mask),
+      Kind::FiniteOnly => None,
+    }
+  }
+
+  /// Decodes a finite bit pattern into `(significand, exponent)` such that its magnitude is
+  /// `significand * 2^exponent`, with the leading bit included. Zero has significand `0`.
+  pub(super) const fn finite(&self, bits: u128) -> (u128, i32) {
+    let sig_mask = u128::MAX >> (128 - self.sig_bits);
+    let exp_mask = (1u128 << self.exp_bits) - 1;
+    let exp = ((bits >> self.sig_bits) & exp_mask) as i32;
+    let sig = bits & sig_mask;
+    match self.kind {
+      Kind::X87 => {
+        let e = if exp == 0 {
+          self.emin()
+        } else {
+          exp - self.bias()
+        };
+        (sig, e - (self.precision() as i32 - 1))
+      }
+      Kind::Ieee | Kind::NanOnly | Kind::FiniteOnly => {
+        if exp == 0 {
+          (sig, self.quantum())
+        } else {
+          (
+            sig | (1u128 << self.sig_bits),
+            exp - self.bias() - self.sig_bits as i32,
+          )
+        }
+      }
+    }
+  }
+
   /// Decodes a bit pattern in the low `self.bits()` bits of `bits` into `(class, negative)`.
   pub(super) fn decode(&self, bits: u128) -> (Class, bool) {
     let total = self.bits();
@@ -208,6 +310,12 @@ pub(super) const F8E5M2: Model = Model::new(5, 2, Kind::Ieee);
 pub(super) const F6E2M3: Model = Model::new(2, 3, Kind::FiniteOnly);
 pub(super) const F6E3M2: Model = Model::new(3, 2, Kind::FiniteOnly);
 pub(super) const F4E2M1: Model = Model::new(2, 1, Kind::FiniteOnly);
+pub(super) const F32: Model = Model::new(8, 23, Kind::Ieee);
+pub(super) const F64: Model = Model::new(11, 52, Kind::Ieee);
+
+/// An 8-bit `X87` test format so every x87 case is swept exhaustively in both word families.
+pub(super) type Mini = (U3, U4, X87);
+pub(super) const MINI: Model = Model::new(3, 4, Kind::X87);
 
 /// The twenty characteristic bit patterns of `f80` covering zero, subnormals, pseudo-denormals,
 /// normals, unnormals, pseudo-infinities, pseudo-NaNs, infinities and NaNs.

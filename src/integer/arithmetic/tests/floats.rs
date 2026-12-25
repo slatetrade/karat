@@ -417,7 +417,10 @@ fn errors_write_their_kinds() {
   );
   assert_eq!(PosOverflow.to_string(), above.to_string());
   assert_eq!(NegOverflow.to_string(), below.to_string());
-  assert_eq!(Inexact.to_string(), "the value is not an integer");
+  assert_eq!(
+    Inexact.to_string(),
+    "the target type does not hold the value exactly"
+  );
   assert!(Nan.is_nan() && Infinite.is_infinite() && Inexact.is_inexact());
   assert!(PosOverflow.is_pos_overflow() && NegOverflow.is_neg_overflow());
   assert!(!Nan.is_infinite() && !PosOverflow.is_neg_overflow());

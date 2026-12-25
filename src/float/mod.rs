@@ -11,6 +11,7 @@ pub use traits::{BinaryFloat, FloatInfinity, FloatNan};
 use format::{FloatValues, Spec};
 
 mod format;
+mod round;
 mod storage;
 mod traits;
 mod word;
@@ -180,14 +181,80 @@ mod word;
 ///
 /// Like `f32` and `f64`, `Float` does not implement `Eq`, `Ord` or `Hash`.
 ///
+/// # Rounding
+///
+/// An operation that can round takes a [`RoundingMode`](crate::RoundingMode), has its mode in its
+/// name, as `floor` has, or rounds to nearest, ties to even. It rounds the exact result once. The
+/// result has the precision of the format, or what the subnormal range leaves of it, and a value
+/// that rounds to zero keeps its sign. [`RoundingMode::Up05`](crate::RoundingMode::Up05) is
+/// round-to-odd in base 2: an inexact result has an odd last bit, so rounding it again, in any
+/// mode, into a format that keeps at least two bits fewer at every magnitude of that format's
+/// range gives what one rounding of the exact value gives.
+///
+/// Overflow is decided on the rounded value: 464 rounds to 448 in [`f8e4m3`](crate::f8e4m3) under
+/// `HalfEven`, and 465 overflows. The result of an overflow:
+///
+/// | Mode | Positive | Negative |
+/// |---|---|---|
+/// | `HalfEven`, `HalfUp`, `HalfDown`, `Up` | `+∞` | `-∞` |
+/// | `Ceiling` | `+∞` | `MIN` |
+/// | `Floor` | `MAX` | `-∞` |
+/// | `Down`, `Up05` | `MAX` | `MIN` |
+///
+/// An encoding without infinities gives in the place of `±∞`: [`NanOnly`] its NaN with the sign of
+/// the infinity (`0x7f`, `0xff`), and [`FiniteOnly`] `±MAX`.
+///
+/// # Conversions
+///
+/// Each storage converts from `f32`, `f64` and [`f128`](crate::aliases::f128) in five `const fn`
+/// forms:
+///
+/// | Form | Rounding | Overflow | `x = ±∞` | `x` a NaN, target without NaN | Returns |
+/// |---|---|---|---|---|---|
+/// | `from_f64` and its `f32` and `f128` forms | `HalfEven` | table above | `±∞`; without `∞`, the NaN with that sign (`NanOnly`) or `±MAX` (`FiniteOnly`) | `+0` | `Self` |
+/// | `round_from_f64` and its `f32` and `f128` forms | `mode` | table above | the same, whatever the mode | `+0` | `Self` |
+/// | `saturating_from_f64` and its `f32` and `f128` forms | `mode` | `±MAX` | `±MAX`, also where the target has infinities | `+0` | `Self` |
+/// | `checked_from_f64` and its `f32` and `f128` forms | `mode` | `None` | `Some(±∞)`; without `∞`, `None` | `None` | `Option<Self>` |
+/// | `exact_from_f64` and its `f32` and `f128` forms | none | `Err(PosOverflow)` / `Err(NegOverflow)` | `Ok(±∞)`; without `∞`, `Err(Infinite)` | `Err(Nan)` | `Result<Self, FromFloatError>` |
+///
+/// A NaN source into a target with NaNs gives the target's quiet NaN with the source's sign and
+/// the top bits of its payload aligned below the quiet bit (cut or extended with zeros at the low
+/// end; [`NanOnly`] has no payload as a source or target). An unsupported [`X87`] source gives the
+/// target's default NaN. A zero converts with its sign in every form.
+///
+/// Each storage also provides `to_f32`, `round_to_f32`, `to_f64`, `round_to_f64` and `to_f128`.
+/// `to_f128` is exact for every format, so `T::round_from_f128(x.to_f128(), mode)` converts `x`
+/// into any format `T` with one rounding, also in a constant. Two conversions in a row can round
+/// twice, as through `f32`; [`f128`](crate::aliases::f128) holds every value, so a conversion
+/// through it rounds once.
+///
+/// # Integral values and neighbors
+///
+/// Each storage provides `round_to_integral(mode)` (IEEE 754 `roundToIntegral`), `floor`, `ceil`,
+/// `trunc`, `round` (ties away from zero), `round_ties_even` and `fract` as `const fn`s. A zero
+/// result keeps the sign of `self`, a NaN returns itself quieted, and an unsupported [`X87`]
+/// encoding returns the default NaN. [`f6e2m3`](crate::f6e2m3), whose largest value is 7.5, does
+/// not hold 8: `±7.5` rounded away from zero stays `±7.5`, so `ceil(x) >= x` holds for every
+/// number. Here [`RoundingMode::Up05`](crate::RoundingMode::Up05) reads the last bit of the
+/// integer, so 5.5 rounds to 5, while the conversions into the integers read its last decimal
+/// digit and give 6. `fract` returns `self - self.trunc()` exactly (`+0` for integers and zeros,
+/// the default NaN for `±∞`, and the canonical number for an [`X87`] pseudo-denormal).
+///
+/// `next_up` and `next_down` (IEEE 754 `nextUp` and `nextDown`) step to the adjacent representable
+/// value. Both `+0` and `-0` step to the smallest subnormal of the direction. Beyond `MAX` and
+/// `MIN` stand `±∞` for [`Ieee`] and [`X87`], the signed NaN for [`NanOnly`], and `MAX` and `MIN`
+/// themselves for [`FiniteOnly`]. A NaN returns itself quieted, an unsupported [`X87`] encoding
+/// returns the default NaN, and every [`X87`] result is canonical.
+///
 /// # Traits
 ///
-/// [`BinaryFloat`] exposes the constants, bits, classification, sign and ordering methods to
-/// generic code for every [`Float`] and for `f32` and `f64`. [`FloatNan`] adds `NAN` and
-/// `is_signaling_nan` for formats with [`NanEncoding`] (plus `f32` and `f64`), and
-/// [`FloatInfinity`] adds `INFINITY` and `NEG_INFINITY` for formats with [`InfinityEncoding`]
-/// (plus `f32` and `f64`). The single bound `(E, M, C): BinaryFormat` gives `Float<E, M, C>`
-/// [`BinaryFloat`] in its default storage:
+/// [`BinaryFloat`] exposes the constants, bits, classification, sign, ordering, the roundings to
+/// an integral value, the neighbors and the conversions into `f32`, `f64` and
+/// [`f128`](crate::aliases::f128) to generic code for every [`Float`] and for `f32` and `f64`.
+/// [`FloatNan`] adds `NAN` and `is_signaling_nan` for formats with [`NanEncoding`] (plus `f32` and
+/// `f64`), and [`FloatInfinity`] adds `INFINITY` and `NEG_INFINITY` for formats with
+/// [`InfinityEncoding`] (plus `f32` and `f64`). The single bound `(E, M, C): BinaryFormat` gives
+/// `Float<E, M, C>` [`BinaryFloat`] in its default storage:
 ///
 /// ```
 /// use karat::{
@@ -243,7 +310,7 @@ mod word;
 /// use core::num::FpCategory;
 ///
 /// use karat::{
-///   Float, FloatClass, X87, aliases::f16, bf16, f80, f8e4m3,
+///   Float, FloatClass, RoundingMode, X87, aliases::f16, bf16, f80, f8e4m3,
 ///   typenum::{U15, U64},
 /// };
 ///
@@ -277,6 +344,17 @@ mod word;
 /// assert_eq!(f16::NEG_ZERO.max(&f16::ZERO).to_bits(), 0x0000);
 /// assert_eq!(f16::ZERO.min(&f16::NEG_ZERO).to_bits(), 0x8000);
 /// assert!(f16::NEG_ZERO.total_cmp(&f16::ZERO).is_lt());
+///
+/// // One rounding of the exact value, in every mode.
+/// assert_eq!(f16::from_f64(0.1).to_bits(), 0x2e66);
+/// assert_eq!(f16::round_from_f64(0.1, RoundingMode::Up).to_bits(), 0x2e67);
+/// // E4M3 has no infinity: an overflow gives its NaN, or `MAX` in the saturating form.
+/// assert!(f8e4m3::from_f64(465.0).is_nan());
+/// assert_eq!(f8e4m3::saturating_from_f64(465.0, RoundingMode::HalfEven).to_bits(), 0x7e);
+/// assert!(f8e4m3::checked_from_f64(465.0, RoundingMode::HalfEven).is_none());
+/// // Between two formats in a constant, through `f128`, with one rounding.
+/// const LARGE: bf16 = bf16::round_from_f128(f16::MAX.to_f128(), RoundingMode::Down);
+/// assert_eq!(LARGE.to_bits(), 0x477f); // 65280
 /// ```
 #[repr(transparent)]
 pub struct Float<
