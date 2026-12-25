@@ -5,6 +5,7 @@ use core::{cmp::Ordering, num::FpCategory};
 
 use super::{
   Float, FloatClass, ParseFloatError,
+  constants::{self, float_constants},
   format::{
     Binary64, Binary128, BinaryFormat, FloatCore, FloatLayout, FloatRepr, FloatValues, NanEncoding,
     Spec, Values,
@@ -908,6 +909,24 @@ macro_rules! float_storage_methods {
   };
 }
 
+/// Defines the mathematical constants of the format `F` in the native integer `$repr`.
+macro_rules! native_constants {
+  ([$repr:ident] $($(#[$doc:meta])+ $name:ident = $digits:literal;)+) => {$(
+    const $name: $repr = constants::bits::<F>($digits) as $repr;
+  )+};
+}
+
+/// Defines the mathematical constants of the format `F` in an array of `$len` limbs.
+macro_rules! array_constants {
+  ([$limb:ident, $layer:ident, $len:ident] $($(#[$doc:meta])+ $name:ident = $digits:literal;)+) => {$(
+    const $name: [$limb; $len] = int::unsigned::$layer::read_bytes(
+      &constants::bits::<F>($digits).to_le_bytes(),
+      false,
+      0,
+    );
+  )+};
+}
+
 macro_rules! float_storage {
   ($repr:ident) => {
     impl FloatCore for $repr {
@@ -950,6 +969,7 @@ macro_rules! float_storage {
       const NAN: $repr = word::nan::<F>() as $repr;
       const INFINITY: $repr = word::infinity::<F>() as $repr;
       const NEG_INFINITY: $repr = word::neg_infinity::<F>() as $repr;
+      float_constants!(native_constants![$repr]);
     }
 
     impl<E, M, C> Float<E, M, C, $repr>
@@ -1050,6 +1070,7 @@ macro_rules! float_storage {
         int::unsigned::$layer::read_bytes(&word::infinity::<F>().to_le_bytes(), false, 0);
       const NEG_INFINITY: [$limb; N] =
         int::unsigned::$layer::read_bytes(&word::neg_infinity::<F>().to_le_bytes(), false, 0);
+      float_constants!(array_constants![$limb, $layer, N]);
     }
 
     impl<E, M, C, const N: usize> Float<E, M, C, [$limb; N]>

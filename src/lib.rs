@@ -635,8 +635,8 @@
 //! `wrapping_from_bits`), the byte arrays in little-, big- and native-endian order, and IEEE 754
 //! classification (`is_nan` to `is_canonical`, `classify`, and `class` returning [`FloatClass`])
 //! as `const fn`s, and the single bound `(E, M, C): BinaryFormat` gives generic code every
-//! constant in the default storage but `NAN`, `INFINITY` and `NEG_INFINITY`, which also need
-//! `C: NanEncoding` or `C: InfinityEncoding`. Every storage also provides the sign and the order
+//! constant in the default storage but `NAN`, the mathematical constants, `INFINITY` and
+//! `NEG_INFINITY`, which also need `C: NanEncoding` or `C: InfinityEncoding`. Every storage also provides the sign and the order
 //! as `const fn`s, with `PartialEq` and `PartialOrd`, and the traits [`BinaryFloat`], [`FloatNan`]
 //! and [`FloatInfinity`] for generic code, implemented for `f32` and `f64` too. Each storage
 //! converts from `f32`, `f64` and [`aliases::f128`] in five forms, to the nearest value, rounded
@@ -654,8 +654,8 @@
 //! value in its own format, laid out as those of `f32` and `f64`: an [`aliases::f16`] nearest to
 //! 0.1 writes `0.1`. With a precision they write the exact value, rounded once, half to even.
 //! `parse` and `FromStr` read a text of any length, rounded once to nearest, and `round_from_str`
-//! in every [`RoundingMode`]; a text that cannot be read is a [`ParseFloatError`]. Division is
-//! still to come.
+//! in every [`RoundingMode`]; a text that cannot be read is a [`ParseFloatError`]. The formats
+//! with NaNs have the mathematical constants, such as [`Float::PI`]. Division is still to come.
 //!
 //! ```
 //! use karat::{FloatClass, aliases::f16, bf16, f80};

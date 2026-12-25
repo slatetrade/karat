@@ -11,7 +11,9 @@ use core::{
 };
 
 use super::{
-  Float, FloatClass, FloatSource, IntFromFloat, ParseFloatError, convert,
+  Float, FloatClass, FloatSource, IntFromFloat, ParseFloatError,
+  constants::{self, declare_constants, float_constants},
+  convert,
   format::{
     Binary32, Binary64, Binary128, FloatLayout, FloatRepr, InfinityEncoding, NanEncoding, Spec,
   },
@@ -550,9 +552,9 @@ pub trait BinaryFloat:
   fn exact_from_str(text: &str) -> Result<Self, ParseFloatError>;
 }
 
-/// Binary floating-point types whose encoding has NaNs, and with them the arithmetic: every
-/// [`Float`] with a [`NanEncoding`] ([`Ieee`](crate::Ieee), [`X87`](crate::X87) and
-/// [`NanOnly`](crate::NanOnly)), and `f32` and `f64`.
+/// Binary floating-point types whose encoding has NaNs, and with them the mathematical constants
+/// and the arithmetic: every [`Float`] with a [`NanEncoding`] ([`Ieee`](crate::Ieee),
+/// [`X87`](crate::X87) and [`NanOnly`](crate::NanOnly)), and `f32` and `f64`.
 ///
 /// The supertraits give generic code the operators `+`, `-` and `*` with a value on the right,
 /// their assignments, `Sum` and `Product`. For `f32` and `f64` those are the native ones, which
@@ -575,6 +577,7 @@ pub trait FloatNan:
 {
   /// The default quiet NaN: positive, quiet, with a zero payload.
   const NAN: Self;
+  float_constants!(declare_constants![Self]);
 
   /// Returns `true` if this value is a signaling NaN (including unsupported [`X87`](crate::X87)
   /// encodings).
@@ -965,6 +968,20 @@ where
   from_text_methods!((E, M, C), bits => Self::wrap(R::from_word(bits, Token::new())));
 }
 
+/// Takes the mathematical constants of `Float` into the trait.
+macro_rules! own_constants {
+  ([] $($(#[$doc:meta])+ $name:ident = $digits:literal;)+) => {$(
+    const $name: Self = Self::$name;
+  )+};
+}
+
+/// Defines the mathematical constants of `f32` or `f64`, whose format is `$format`.
+macro_rules! core_constants {
+  ([$bits:ident, $format:ident] $($(#[$doc:meta])+ $name:ident = $digits:literal;)+) => {$(
+    const $name: Self = Self::from_bits(constants::bits::<$format>($digits) as $bits);
+  )+};
+}
+
 impl<E, M, C, R> FloatNan for Float<E, M, C, R>
 where
   C: NanEncoding,
@@ -972,6 +989,7 @@ where
   R: FloatRepr,
 {
   const NAN: Self = Self::NAN;
+  float_constants!(own_constants![]);
 
   #[inline]
   fn is_signaling_nan(&self) -> bool {
@@ -1273,6 +1291,7 @@ impl BinaryFloat for f32 {
 
 impl FloatNan for f32 {
   const NAN: Self = f32::from_bits(0x7fc0_0000);
+  float_constants!(core_constants![u32, Binary32]);
 
   #[inline]
   fn is_signaling_nan(&self) -> bool {
@@ -1568,6 +1587,7 @@ impl BinaryFloat for f64 {
 
 impl FloatNan for f64 {
   const NAN: Self = f64::from_bits(0x7ff8_0000_0000_0000);
+  float_constants!(core_constants![u64, Binary64]);
 
   #[inline]
   fn is_signaling_nan(&self) -> bool {

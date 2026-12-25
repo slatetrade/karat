@@ -45,6 +45,8 @@ FEATURES
     round once, in any `RoundingMode`; all but `FromStr` are `const fn`s of every storage, and
     `BinaryFloat` has them for `f32` and `f64` too. They allocate nothing. The error is
     `ParseFloatError`, whose `kind` is a `ParseFloatErrorKind`.
+  - The formats with NaNs, and `FloatNan`, have 21 mathematical constants, `PI` to
+    `FRAC_2_SQRT_PI`, named as in `core::f64::consts`, each rounded once to nearest.
 
 # 0.1.0 (December 26th, 2026)
 
