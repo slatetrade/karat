@@ -254,12 +254,13 @@ mod word;
 /// through it rounds once.
 ///
 /// `T::round_from(x, mode)` converts any [`FloatSource`] into the float `T`: a [`Float`] of any
-/// format and storage, `f32`, `f64`, a [`Uint`](crate::Uint), an [`Int`](crate::Int) or a non-zero
-/// integer of any width and storage, a native integer or its [`core::num::NonZero`], or a
-/// reference to one of them. It rounds the exact value of `x` once, whatever the two types are.
-/// `saturating_from`, `checked_from` and `exact_from` are the other forms of the table above, and
-/// `x.cast::<T>()` rounds to nearest, ties to even. These functions are generic, so they are not
-/// `const`; in a constant, convert through `f128`.
+/// format and storage, `f32`, `f64`, a [`Decimal`](crate::Decimal) or a [`Scaled`](crate::Scaled),
+/// a [`Uint`](crate::Uint), an [`Int`](crate::Int) or a non-zero integer of any width and storage,
+/// a native integer or its [`core::num::NonZero`], or a reference to one of them. It rounds the
+/// exact value of `x` once, whatever the two types are. `saturating_from`, `checked_from` and
+/// `exact_from` are the other forms of the table above, and `x.cast::<T>()` rounds to nearest,
+/// ties to even. These functions are generic, so they are not `const`; in a constant, convert
+/// through `f128`.
 ///
 /// `x.widen::<T>()` converts into a format that holds every value of the format of `x`, which the
 /// compiler checks; [`FloatWidenFrom`] lists the pairs. Between two storages of one format, such
@@ -887,4 +888,4 @@ impl FloatClass {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

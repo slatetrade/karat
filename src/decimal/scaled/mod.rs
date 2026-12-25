@@ -15,7 +15,8 @@ use super::{
   SignedFixedDecimal, UnsignedFixedDecimal, WidenTo, float, format, ops::overflow,
 };
 use crate::{
-  FromFloatError,
+  FloatSource, FromFloatError,
+  float::convert::{Source, Unpacked},
   layout::{DigitBuf, InlineCore, Storage, StorageCore, Token},
   rounding::RoundingMode,
 };
@@ -834,6 +835,24 @@ where
 {
   /// One with scale 0.
   const ONE: Self = Self::new(D::ONE, 0);
+}
+
+impl<D> Source for Scaled<D>
+where
+  D: DecimalFloat,
+  Self: FixedDecimal,
+{
+  #[inline]
+  fn unpacked(&self, token: Token) -> Unpacked {
+    Source::unpacked(&self.value, token)
+  }
+}
+
+impl<D> FloatSource for Scaled<D>
+where
+  D: DecimalFloat,
+  Self: FixedDecimal,
+{
 }
 
 // The bound of the operators, which names the supertrait itself: `D: DecimalFloat` alone would

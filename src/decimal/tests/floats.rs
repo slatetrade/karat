@@ -1066,6 +1066,84 @@ fn the_core_in_the_float_scratch_of_each_storage() {
   core_in_the_scratch::<16>(308);
 }
 
+/// Checks `leading_quotient` in `N` limbs, the wide float scratch of the storages that hold
+/// `digits` digits, at zero and at the magnitudes of [`scratch_magnitudes`] and the fraction
+/// counts of [`scratch_fraction_counts`]: `significand * 2^(exponent + scale)` is at most the
+/// exact value `magnitude / 10^fraction` and less than one unit of its lowest bit below it,
+/// `sticky` is set exactly if they differ, and a sticky quotient has at least 115 bits.
+#[inline(never)]
+fn leading_quotient_in_wide_scratch<const N: usize>(digits: u32) {
+  let (zero_leading, zero_scale) =
+    float::leading_quotient(&[0u64; N], &float::PowerOfFive::wide(digits));
+  assert!(!zero_leading.negative && zero_leading.significand == 0);
+  assert!(!zero_leading.sticky && zero_leading.exponent == 0 && zero_scale == 0);
+
+  for fraction in scratch_fraction_counts(digits) {
+    let five_pow = float::PowerOfFive::<[u64; N]>::wide(fraction);
+    let five = BigInt::from(5u8).pow(fraction);
+    for magnitude in scratch_magnitudes(fraction, digits) {
+      let limbs = bigint::to_limbs::<N>(&magnitude, false).expect("in the limbs");
+      let (leading, scale) = float::leading_quotient(&limbs, &five_pow);
+      assert!(!leading.negative);
+      assert!(leading.significand != 0);
+      let p = leading.exponent as i32 + scale + fraction as i32;
+      let (lhs, rhs, step) = if p >= 0 {
+        let shift = p as usize;
+        (
+          (BigInt::from(leading.significand) * &five) << shift,
+          magnitude.clone(),
+          &five << shift,
+        )
+      } else {
+        let shift = (-p) as usize;
+        (
+          BigInt::from(leading.significand) * &five,
+          &magnitude << shift,
+          five.clone(),
+        )
+      };
+      assert!(
+        lhs <= rhs && rhs < &lhs + &step,
+        "{magnitude}e-{fraction} in {N} limbs"
+      );
+      assert_eq!(
+        leading.sticky,
+        lhs != rhs,
+        "sticky for {magnitude}e-{fraction} in {N} limbs"
+      );
+      if leading.sticky {
+        let sig_bits = u128::BITS - leading.significand.leading_zeros();
+        assert!(
+          sig_bits >= 115,
+          "sticky significand has only {sig_bits} bits for {magnitude}e-{fraction} in {N} limbs"
+        );
+      }
+    }
+  }
+}
+
+/// `leading_quotient` computes in the wide float scratch of each storage, at the most digits that
+/// a storage of that scratch holds.
+#[test]
+fn leading_quotient_in_the_wide_scratch_of_each_storage() {
+  leading_quotient_in_wide_scratch::<2>(4);
+  leading_quotient_in_wide_scratch::<3>(19);
+  leading_quotient_in_wide_scratch::<4>(38);
+  leading_quotient_in_wide_scratch::<4>(57);
+  leading_quotient_in_wide_scratch::<5>(77);
+  leading_quotient_in_wide_scratch::<6>(115);
+  leading_quotient_in_wide_scratch::<7>(134);
+  leading_quotient_in_wide_scratch::<8>(154);
+  leading_quotient_in_wide_scratch::<9>(173);
+  leading_quotient_in_wide_scratch::<10>(192);
+  leading_quotient_in_wide_scratch::<11>(211);
+  leading_quotient_in_wide_scratch::<12>(231);
+  leading_quotient_in_wide_scratch::<13>(250);
+  leading_quotient_in_wide_scratch::<14>(269);
+  leading_quotient_in_wide_scratch::<15>(288);
+  leading_quotient_in_wide_scratch::<16>(308);
+}
+
 /// Checks that `round_from_f32` of each float of `floats` gives in `T` what `round_from_f64`
 /// gives for the `f64` of the same value, in one mode taken in turn.
 #[inline(never)]

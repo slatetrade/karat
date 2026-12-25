@@ -14,27 +14,27 @@ use crate::{FromFloatError, RoundingMode, bigint::floats::Words};
 
 /// An exact dyadic rational `(-1)^negative * significand * 2^exponent` with `significand >= 0`.
 #[derive(Clone, Debug)]
-pub(super) struct Exact {
-  pub(super) negative: bool,
-  pub(super) significand: BigInt,
-  pub(super) exponent: i32,
+pub(crate) struct Exact {
+  pub(crate) negative: bool,
+  pub(crate) significand: BigInt,
+  pub(crate) exponent: i32,
 }
 
 /// The result of rounding a nonzero [`Exact`] value into a target format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Rounding {
-  pub(super) bits: u128,
-  pub(super) overflow: bool,
-  pub(super) inexact: bool,
+pub(crate) struct Rounding {
+  pub(crate) bits: u128,
+  pub(crate) overflow: bool,
+  pub(crate) inexact: bool,
 }
 
 /// The result of converting any bit pattern of a source format into a target format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Conversion {
-  pub(super) round_bits: u128,
-  pub(super) saturating_bits: u128,
-  pub(super) checked_bits: Option<u128>,
-  pub(super) exact_bits: Result<u128, FromFloatError>,
+pub(crate) struct Conversion {
+  pub(crate) round_bits: u128,
+  pub(crate) saturating_bits: u128,
+  pub(crate) checked_bits: Option<u128>,
+  pub(crate) exact_bits: Result<u128, FromFloatError>,
 }
 
 /// Rounds `value / divisor` to an integer in base 2 with `mode`, for `divisor > 0`.
@@ -180,7 +180,7 @@ pub(super) fn steps_away(mode: RoundingMode, negative: bool, half: Ordering, odd
 }
 
 /// Rounds a nonzero [`Exact`] value once into `model` with `mode`.
-pub(super) fn round(model: Model, value: &Exact, mode: RoundingMode) -> Rounding {
+pub(crate) fn round(model: Model, value: &Exact, mode: RoundingMode) -> Rounding {
   assert!(value.significand.sign() == Sign::Plus);
   let len = value.significand.bits() as i32;
   let top = value.exponent + len - 1;
@@ -499,7 +499,7 @@ pub(super) fn spell(negative: bool, digits: &BigInt, power: i64, words: &mut Wor
 }
 
 /// Converts an [`Exact`] number (zero or nonzero) into `dst` across all four conversion forms.
-pub(super) fn convert_number(dst: Model, value: &Exact, mode: RoundingMode) -> Conversion {
+pub(crate) fn convert_number(dst: Model, value: &Exact, mode: RoundingMode) -> Conversion {
   let dst_sign = if value.negative {
     1u128 << (dst.bits() - 1)
   } else {

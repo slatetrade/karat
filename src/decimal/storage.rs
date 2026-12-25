@@ -8,9 +8,12 @@ use super::{
   SignedFixedDecimal, UnsignedFixedDecimal, float, literal, parse,
 };
 use crate::{
-  FromFloatError, i192, i256, i320, i384, i448, i512, i576, i640, i704, i768, i832, i896, i960,
-  i1024, int,
-  layout::{FloatScratch, InlineCore, Layout},
+  FloatSource, FromFloatError,
+  aliases::f128,
+  float::convert::{self, Source, Unpacked},
+  i192, i256, i320, i384, i448, i512, i576, i640, i704, i768, i832, i896, i960, i1024, int,
+  int::float::Leading,
+  layout::{FloatScratch, InlineCore, Layout, Token, WideFloatScratch},
   rounding::RoundingMode,
   u192, u256, u320, u384, u448, u512, u576, u640, u704, u768, u832, u896, u960, u1024,
 };
@@ -304,6 +307,18 @@ macro_rules! storage_decimal {
     {
       const ONE: Self = Self::ONE;
     }
+
+    impl<I, F> Source for Decimal<I, F, $repr>
+    where
+      (I, F): Layout<$repr>,
+    {
+      #[inline]
+      fn unpacked(&self, _: Token) -> Unpacked {
+        self.apart()
+      }
+    }
+
+    impl<I, F> FloatSource for Decimal<I, F, $repr> where (I, F): Layout<$repr> {}
 
     // The methods are the inherent ones, which `Self::` names first: those to a float and of the
     // binary value of this impl's storage, and those of the shortest text of every storage.
@@ -697,6 +712,16 @@ macro_rules! storage_decimal {
         Self::from_coeff(int::$repr::abs($($by)* self.repr))
       }
 
+      /// The magnitude of the coefficient in the scratch of the conversions with a float of any
+      /// format, and whether the value is negative.
+      const fn wide_magnitude(&self) -> (WideFloatScratch<$repr>, bool) {
+        let limbs = storage_decimal!(@limbs $kind $repr self.repr);
+        (
+          int::unsigned::b64::resize(&int::signed::b64::unsigned_abs(limbs)),
+          int::signed::b64::is_negative(limbs),
+        )
+      }
+
       /// The bits of the float of `format` nearest to the value, which the float module computes
       /// from the magnitude and the sign of the coefficient, in the float scratch of the storage.
       const fn float_bits(&self, format: int::float::FloatFormat) -> u64 {
@@ -1050,6 +1075,15 @@ macro_rules! storage_decimal {
         int::$repr::is_zero($($by)* remainder)
       }
 
+      /// The magnitude of the coefficient in the scratch of the conversions with a float of any
+      /// format, and whether the value is negative.
+      const fn wide_magnitude(&self) -> (WideFloatScratch<$repr>, bool) {
+        (
+          int::unsigned::b64::resize(storage_decimal!(@limbs $kind $repr self.repr)),
+          false,
+        )
+      }
+
       /// The bits of the float of `format` nearest to the value, which the float module computes
       /// from the coefficient, in the float scratch of the storage.
       const fn float_bits(&self, format: int::float::FloatFormat) -> u64 {
@@ -1337,6 +1371,35 @@ macro_rules! storage_decimal {
       /// conversions with the floats divide or multiply by.
       const POWER_OF_FIVE: float::PowerOfFive<FloatScratch<$repr>> =
         float::PowerOfFive::new(Self::FRACTION);
+
+      /// `5^Fraction` in the scratch of the conversions with a float of any format.
+      const WIDE_POWER_OF_FIVE: float::PowerOfFive<WideFloatScratch<$repr>> =
+        float::PowerOfFive::wide(Self::FRACTION);
+
+      /// The value taken apart, for its rounding into a float of any format.
+      const fn apart(&self) -> Unpacked {
+        let (magnitude, negative) = self.wide_magnitude();
+        let (leading, scale) = float::leading_quotient(&magnitude, &Self::WIDE_POWER_OF_FIVE);
+        convert::of_scaled(
+          Leading {
+            negative,
+            ..leading
+          },
+          scale,
+        )
+      }
+
+      /// Converts the value to the nearest [`f128`](crate::aliases::f128), ties to even, rounded
+      /// once, as [`to_f64`](Self::to_f64) converts it to an `f64`. Zero gives `+0`. A decimal
+      /// other than zero is between `10^-308` and `10^308` in magnitude, so the result is never an
+      /// infinity or a subnormal number.
+      ///
+      /// For interchange and display, not for arithmetic that must be exact.
+      #[must_use]
+      #[inline]
+      pub const fn to_f128(&self) -> f128 {
+        convert::nearest_f128(self.apart())
+      }
 
       /// Converts the value to the nearest `f64`, ties to even, rounded once: the float that
       /// parsing the text of the decimal gives. Zero gives `+0.0`. A decimal other than zero is

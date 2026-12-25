@@ -19,7 +19,7 @@ mod constants;
 mod convert;
 mod digits;
 mod division;
-mod exact;
+pub(crate) mod exact;
 mod formats;
 mod generic;
 mod integers;
@@ -39,7 +39,7 @@ mod widen;
 
 /// The encoding kind in the independent test model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Kind {
+pub(crate) enum Kind {
   /// IEEE 754 binary interchange.
   Ieee,
   /// x87 double extended, with explicit integer bit.
@@ -52,7 +52,7 @@ pub(super) enum Kind {
 
 /// The class of a bit pattern decoded by the independent test model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Class {
+pub(crate) enum Class {
   /// Zero (`+0` or `-0`).
   Zero,
   /// Subnormal (denormal).
@@ -117,13 +117,13 @@ impl Class {
 
 /// An independent description of a binary floating-point format, derived from the specifications.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Model {
+pub(crate) struct Model {
   /// Number of exponent bits.
-  pub(super) exp_bits: u32,
+  pub(crate) exp_bits: u32,
   /// Number of stored significand bits.
-  pub(super) sig_bits: u32,
+  pub(crate) sig_bits: u32,
   /// Encoding kind.
-  pub(super) kind: Kind,
+  pub(crate) kind: Kind,
 }
 
 impl Model {
@@ -137,12 +137,12 @@ impl Model {
   }
 
   /// Total number of bits in the encoding.
-  pub(super) const fn bits(&self) -> u32 {
+  pub(crate) const fn bits(&self) -> u32 {
     1 + self.exp_bits + self.sig_bits
   }
 
   /// Precision `p`, the leading bit included.
-  pub(super) const fn precision(&self) -> u32 {
+  pub(crate) const fn precision(&self) -> u32 {
     match self.kind {
       Kind::X87 => self.sig_bits,
       Kind::Ieee | Kind::NanOnly | Kind::FiniteOnly => self.sig_bits + 1,
@@ -150,17 +150,17 @@ impl Model {
   }
 
   /// Exponent bias, `2^(E - 1) - 1`.
-  pub(super) const fn bias(&self) -> i32 {
+  pub(crate) const fn bias(&self) -> i32 {
     (1i32 << (self.exp_bits - 1)) - 1
   }
 
   /// Exponent of the smallest normal value, `1 - bias`.
-  pub(super) const fn emin(&self) -> i32 {
+  pub(crate) const fn emin(&self) -> i32 {
     1 - self.bias()
   }
 
   /// Exponent of the largest finite value.
-  pub(super) const fn emax(&self) -> i32 {
+  pub(crate) const fn emax(&self) -> i32 {
     match self.kind {
       Kind::Ieee | Kind::X87 => self.bias(),
       Kind::NanOnly | Kind::FiniteOnly => self.bias() + 1,
@@ -168,12 +168,12 @@ impl Model {
   }
 
   /// Exponent of the smallest positive subnormal value, `emin - precision + 1`.
-  pub(super) const fn quantum(&self) -> i32 {
+  pub(crate) const fn quantum(&self) -> i32 {
     self.emin() - self.precision() as i32 + 1
   }
 
   /// Bit pattern of the largest finite value (`MAX`).
-  pub(super) const fn max_bits(&self) -> u128 {
+  pub(crate) const fn max_bits(&self) -> u128 {
     let sig_mask = u128::MAX >> (128 - self.sig_bits);
     let exp_mask = (1u128 << self.exp_bits) - 1;
     match self.kind {
@@ -184,7 +184,7 @@ impl Model {
   }
 
   /// Bit pattern of `+∞`, or `None` if the encoding has no infinity.
-  pub(super) const fn infinity_bits(&self) -> Option<u128> {
+  pub(crate) const fn infinity_bits(&self) -> Option<u128> {
     let exp_mask = (1u128 << self.exp_bits) - 1;
     match self.kind {
       Kind::Ieee => Some(exp_mask << self.sig_bits),
@@ -194,7 +194,7 @@ impl Model {
   }
 
   /// Bit pattern of the default quiet NaN, or `None` if the encoding has no NaN.
-  pub(super) const fn nan_bits(&self) -> Option<u128> {
+  pub(crate) const fn nan_bits(&self) -> Option<u128> {
     let sig_mask = u128::MAX >> (128 - self.sig_bits);
     let exp_mask = (1u128 << self.exp_bits) - 1;
     match self.kind {
@@ -211,7 +211,7 @@ impl Model {
 
   /// Decodes a finite bit pattern into `(significand, exponent)` such that its magnitude is
   /// `significand * 2^exponent`, with the leading bit included. Zero has significand `0`.
-  pub(super) const fn finite(&self, bits: u128) -> (u128, i32) {
+  pub(crate) const fn finite(&self, bits: u128) -> (u128, i32) {
     let sig_mask = u128::MAX >> (128 - self.sig_bits);
     let exp_mask = (1u128 << self.exp_bits) - 1;
     let exp = ((bits >> self.sig_bits) & exp_mask) as i32;
@@ -239,7 +239,7 @@ impl Model {
   }
 
   /// Decodes a bit pattern in the low `self.bits()` bits of `bits` into `(class, negative)`.
-  pub(super) fn decode(&self, bits: u128) -> (Class, bool) {
+  pub(crate) fn decode(&self, bits: u128) -> (Class, bool) {
     let total = self.bits();
     let sign = ((bits >> (total - 1)) & 1) != 0;
     let sig_mask = u128::MAX >> (128 - self.sig_bits);
@@ -318,17 +318,17 @@ impl Model {
   }
 }
 
-pub(super) const F16: Model = Model::new(5, 10, Kind::Ieee);
-pub(super) const BF16: Model = Model::new(8, 7, Kind::Ieee);
-pub(super) const F128: Model = Model::new(15, 112, Kind::Ieee);
-pub(super) const F80: Model = Model::new(15, 64, Kind::X87);
-pub(super) const F8E4M3: Model = Model::new(4, 3, Kind::NanOnly);
-pub(super) const F8E5M2: Model = Model::new(5, 2, Kind::Ieee);
-pub(super) const F6E2M3: Model = Model::new(2, 3, Kind::FiniteOnly);
-pub(super) const F6E3M2: Model = Model::new(3, 2, Kind::FiniteOnly);
-pub(super) const F4E2M1: Model = Model::new(2, 1, Kind::FiniteOnly);
-pub(super) const F32: Model = Model::new(8, 23, Kind::Ieee);
-pub(super) const F64: Model = Model::new(11, 52, Kind::Ieee);
+pub(crate) const F16: Model = Model::new(5, 10, Kind::Ieee);
+pub(crate) const BF16: Model = Model::new(8, 7, Kind::Ieee);
+pub(crate) const F128: Model = Model::new(15, 112, Kind::Ieee);
+pub(crate) const F80: Model = Model::new(15, 64, Kind::X87);
+pub(crate) const F8E4M3: Model = Model::new(4, 3, Kind::NanOnly);
+pub(crate) const F8E5M2: Model = Model::new(5, 2, Kind::Ieee);
+pub(crate) const F6E2M3: Model = Model::new(2, 3, Kind::FiniteOnly);
+pub(crate) const F6E3M2: Model = Model::new(3, 2, Kind::FiniteOnly);
+pub(crate) const F4E2M1: Model = Model::new(2, 1, Kind::FiniteOnly);
+pub(crate) const F32: Model = Model::new(8, 23, Kind::Ieee);
+pub(crate) const F64: Model = Model::new(11, 52, Kind::Ieee);
 
 /// An 8-bit `X87` test format so every x87 case is swept exhaustively in both word families.
 pub(super) type Mini = (U3, U4, X87);
@@ -403,7 +403,7 @@ pub(super) fn wide_patterns(bits: u32) -> Vec<u128> {
 
 /// Test-local conversion between a `u128` bit pattern and any float storage, independent of the
 /// crate's storage layer.
-pub(super) trait StoragePattern: FloatRepr + Debug + PartialEq {
+pub(crate) trait StoragePattern: FloatRepr + Debug + PartialEq {
   /// Encodes `pattern` into the storage, least significant byte first.
   fn from_u128(pattern: u128) -> Self;
 

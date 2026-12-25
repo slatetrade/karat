@@ -56,12 +56,13 @@ mod sealed {
 /// A value that converts into a float: what `round_from`, `saturating_from`, `checked_from` and
 /// `exact_from` of [`BinaryFloat`] take.
 ///
-/// The sources are every [`Float`] in every storage, `f32`, `f64`, [`Uint`](crate::Uint),
-/// [`Int`](crate::Int), [`NonZeroUint`](crate::NonZeroUint) and [`NonZeroInt`](crate::NonZeroInt)
-/// in every storage, the unsigned native integers `u8` to `u128` and `usize`, the signed native
-/// integers `i8` to `i128` and `isize`, their [`core::num::NonZero`], and a reference `&S` to a
-/// source `S`, through any number of references. A source gives its whole value, so a conversion
-/// rounds once, whatever the two types are.
+/// The sources are every [`Float`] in every storage, `f32`, `f64`, [`Decimal`](crate::Decimal) and
+/// [`Scaled`](crate::Scaled) in every storage, [`Uint`](crate::Uint), [`Int`](crate::Int),
+/// [`NonZeroUint`](crate::NonZeroUint) and [`NonZeroInt`](crate::NonZeroInt) in every storage, the
+/// unsigned native integers `u8` to `u128` and `usize`, the signed native integers `i8` to `i128`
+/// and `isize`, their [`core::num::NonZero`], and a reference `&S` to a source `S`, through any
+/// number of references. A source gives its whole value, so a conversion rounds once, whatever the
+/// two types are.
 ///
 /// ```
 /// use karat::{BinaryFloat, FloatSource, RoundingMode, f8e5m2};
@@ -82,7 +83,7 @@ mod sealed {
 #[diagnostic::on_unimplemented(
   message = "`{Self}` does not convert into a float",
   label = "not a source of a float conversion",
-  note = "the sources are every `Float`, `f32`, `f64`, `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, the native integers and their `NonZero`, and references to them"
+  note = "the sources are every `Float`, `f32`, `f64`, `Decimal`, `Scaled`, `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, the native integers and their `NonZero`, and references to them"
 )]
 pub trait FloatSource: Source {}
 
@@ -147,8 +148,9 @@ pub(crate) const fn of_integer(negative: bool, magnitude: u128) -> Unpacked {
   }
 }
 
-/// An integer taken apart, from its leading bits.
-pub(crate) const fn of_leading(leading: Leading) -> Unpacked {
+/// The value `leading * 2^scale` taken apart: an integer at scale 0, or a quotient whose remainder
+/// is in the sticky bit.
+pub(crate) const fn of_scaled(leading: Leading, scale: i32) -> Unpacked {
   // An integer of more bits than this overflows every format, whatever its exponent.
   const MOST: u32 = 1 << 20;
   let exponent = if leading.exponent < MOST {
@@ -156,16 +158,30 @@ pub(crate) const fn of_leading(leading: Leading) -> Unpacked {
   } else {
     MOST
   };
-  Unpacked {
-    exponent: exponent as i32,
-    sticky: leading.sticky,
-    ..of_integer(leading.negative, leading.significand)
+  let unpacked = of_integer(leading.negative, leading.significand);
+  if leading.significand == 0 {
+    return unpacked;
   }
+  Unpacked {
+    exponent: exponent as i32 + scale,
+    sticky: leading.sticky,
+    ..unpacked
+  }
+}
+
+/// An integer taken apart, from its leading bits.
+pub(crate) const fn of_leading(leading: Leading) -> Unpacked {
+  of_scaled(leading, 0)
+}
+
+/// The `f128` nearest to `source`, ties to even.
+pub(crate) const fn nearest_f128(source: Unpacked) -> f128 {
+  Float::wrap(round::convert::<Binary128>(source, RoundingMode::HalfEven).bits)
 }
 
 /// The `f128` nearest to the integer of `leading`, ties to even.
 pub(crate) const fn f128_of(leading: Leading) -> f128 {
-  Float::wrap(round::convert::<Binary128>(of_leading(leading), RoundingMode::HalfEven).bits)
+  nearest_f128(of_leading(leading))
 }
 
 /// The value of `value` taken apart.

@@ -2596,7 +2596,9 @@ macro_rules! heap_decimal {
     };
 
     use karat::{
-      Decimal, DecimalFloat, DecimalOne, FixedDecimal, RoundingMode, Scaled, SignedFixedDecimal,
+      BinaryFloat, Decimal, DecimalFloat, DecimalOne, FixedDecimal, RoundingMode, Scaled,
+      SignedFixedDecimal,
+      aliases::{f16, f128},
       typenum::{U8, U10, U18, U58, U60, U320},
     };
 
@@ -2668,6 +2670,10 @@ macro_rules! heap_decimal {
       allocates!(0, 0; write!(Sink, "{a} {b:e} {a:E} {b:?}")).expect("a sink never fails");
       allocates!(0, 0; a.to_f64());
       allocates!(0, 0; a.to_f32());
+      allocates!(0, 0; a.to_f128());
+      allocates!(0, 0; f16::round_from(&a, RoundingMode::HalfEven));
+      allocates!(0, 0; f128::round_from(&a, RoundingMode::HalfEven));
+      allocates!(0, 0; f64::round_from(&a, RoundingMode::HalfEven));
       allocates!(0, 0; a.exact_mul(&b));
     }
 
