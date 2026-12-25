@@ -16,7 +16,7 @@ use std::boxed::Box;
 use ::quickcheck::{Arbitrary, Gen};
 
 use crate::{
-  BytesRepr, Decimal, FitsBytes, FixedBytes, FixedHash, RoundingMode,
+  BytesRepr, Decimal, FitsBytes, FixedBytes, FixedHash, Rounded, RoundingMode,
   layout::{Layout, Storage, Token},
   sample::{self, BytesChain, Chain, MODES, Source},
 };
@@ -128,6 +128,24 @@ where
       BytesChain::<B, R, R::Inline>::new(*self.bytes.repr.inline(Token::new()))
         .map(Self::from_fixed_bytes),
     )
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "quickcheck")))]
+impl<D, P> Arbitrary for Rounded<D, P>
+where
+  D: Arbitrary,
+  P: 'static,
+{
+  /// Draws an inner value `D` and wraps it with policy `P`.
+  #[inline]
+  fn arbitrary(g: &mut Gen) -> Self {
+    Self::new(D::arbitrary(g))
+  }
+
+  /// Delegates shrinking to `D`.
+  fn shrink(&self) -> Box<dyn Iterator<Item = Self>> {
+    Box::new(self.as_inner().shrink().map(Self::new))
   }
 }
 
