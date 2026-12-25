@@ -643,7 +643,9 @@
 //! every value of every format. [`FloatSource`] converts any float and any native integer into any
 //! float with one rounding, [`FloatWidenFrom`] widens a float into the formats that hold every
 //! value of its own, checked by the compiler, and [`IntFromFloat`] takes a float into a native
-//! integer, truncated.
+//! integer, truncated. `Display`, `Debug` and the exponent formats write the shortest digits that
+//! identify a value in its own format, laid out as those of `f32` and `f64`: an [`aliases::f16`]
+//! nearest to 0.1 writes `0.1`.
 //!
 //! ```
 //! use karat::{FloatClass, aliases::f16, bf16, f80};

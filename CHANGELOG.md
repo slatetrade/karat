@@ -918,6 +918,11 @@ FEATURES
     and `f64` from the formats of 16 bits or fewer; into `f80` and `f128` from `f32`, `f64`, `u8`
     to `u64` and `i8` to `i64`; into `f16` and `bf16` from `u8` and `i8`; and into every `Float`
     from `bool`.
+  - `Display`, `Debug`, `LowerExp` and `UpperExp` write the shortest digits that identify a value in
+    its own format, the nearest to it of those, with the layout and the flags of `f32` and `f64`:
+    `f16` writes `0.1` for the value nearest to 0.1. `{:e}` writes at most 44 characters, for
+    `f128`. NaN writes `NaN` without its sign and payload. `BinaryFloat` has the four traits as
+    supertraits. A precision is an error for now.
 - The arithmetic methods of `Decimal`, `Uint` and `Int`, inherent and in the traits, take the
   receiver and the operands by reference, as in `a.checked_add(&b)`, so that a call does not copy a
   wide value, while the operators keep the signatures of their standard traits. The casts, between

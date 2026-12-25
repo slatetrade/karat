@@ -11,6 +11,18 @@ impl Neg for MyFloat {
   }
 }
 
+macro_rules! write_nothing {
+  ($($trait:ident)+) => {$(
+    impl core::fmt::$trait for MyFloat {
+      fn fmt(&self, _: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        Ok(())
+      }
+    }
+  )+};
+}
+
+write_nothing!(Debug Display LowerExp UpperExp);
+
 impl karat::BinaryFloat for MyFloat {}
 
 fn main() {}

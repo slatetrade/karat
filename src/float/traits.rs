@@ -1,7 +1,12 @@
 //! Standard operator implementations and the sealed generic traits [`BinaryFloat`], [`FloatNan`]
 //! and [`FloatInfinity`].
 
-use core::{cmp::Ordering, num::FpCategory, ops::Neg};
+use core::{
+  cmp::Ordering,
+  fmt::{Debug, Display, LowerExp, UpperExp},
+  num::FpCategory,
+  ops::Neg,
+};
 
 use super::{
   Float, FloatClass, FloatSource, IntFromFloat,
@@ -104,9 +109,11 @@ where
 /// Generic interface to every binary floating-point type: every [`Float`] (of any valid format and
 /// storage) and the native floats `f32` and `f64`.
 ///
-/// Every implementor is a [`FloatSource`], so generic code converts one into another. Every method
-/// follows the rules documented on [`Float`] for every implementor, including `f32` and `f64`.
-/// Where this trait differs from std's inherent methods on `f32` and `f64`:
+/// Every implementor is a [`FloatSource`], so generic code converts one into another, and writes
+/// itself as text: a [`Float`] as its docs say (see [Text](Float#text)), `f32` and `f64` as core
+/// writes them. Every method follows the rules documented on [`Float`] for every implementor,
+/// including `f32` and `f64`. Where this trait differs from std's inherent methods on `f32` and
+/// `f64`:
 ///
 /// - [`max`](Self::max) and [`min`](Self::min) order `-0` below `+0` and return the first of two
 ///   NaNs quieted, whereas std leaves signed zeros unspecified and returns an unspecified NaN;
@@ -133,6 +140,7 @@ where
 ///
 /// assert_eq!(max_abs(&-2.5_f32, &1.5_f32), 2.5_f32);
 /// assert!(max_abs(&bf16::NEG_ONE, &bf16::ZERO) == bf16::ONE);
+/// assert_eq!(format!("{:?}", max_abs(&bf16::NEG_ONE, &bf16::ZERO)), "1.0");
 ///
 /// // Calling on `f32` directly uses the fully qualified trait method.
 /// assert_eq!(BinaryFloat::max(&-0.0_f32, &0.0_f32).to_bits(), 0.0_f32.to_bits());
@@ -141,7 +149,17 @@ where
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait BinaryFloat:
-  sealed::Sealed + Copy + Default + PartialEq + PartialOrd + Neg<Output = Self> + FloatSource
+  sealed::Sealed
+  + Copy
+  + Default
+  + Debug
+  + Display
+  + LowerExp
+  + UpperExp
+  + PartialEq
+  + PartialOrd
+  + Neg<Output = Self>
+  + FloatSource
 {
   /// The storage of the bits: `Repr` for [`Float`], `u32` for `f32` and `u64` for `f64`.
   type Repr: Copy;
