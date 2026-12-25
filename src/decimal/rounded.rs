@@ -98,6 +98,11 @@ use crate::{
     zerocopy::Unaligned
   )
 )]
+#[cfg_attr(
+  feature = "diesel",
+  derive(::diesel::expression::AsExpression, ::diesel::deserialize::FromSqlRow),
+  diesel(sql_type = ::diesel::sql_types::Numeric)
+)]
 #[repr(transparent)]
 pub struct Rounded<D, P> {
   inner: D,
@@ -309,6 +314,7 @@ impl<'de, D: serde_core::Deserialize<'de>, P> serde_core::Deserialize<'de> for R
 /// `10^308 - 1`, below `2^1024`.
 #[cfg(any(
   feature = "maths",
+  feature = "diesel-postgres",
   feature = "postgres-types",
   feature = "sqlx-postgres"
 ))]

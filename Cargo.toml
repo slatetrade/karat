@@ -103,6 +103,13 @@ sqlx-mysql = ["sqlx", "sqlx/mysql", "dep:sqlx-mysql"]
 sqlx-sqlite = ["sqlx", "sqlx/sqlite-bundled"]
 # The driver `Any` of `sqlx`, which is one of the others at run time: what all of them have.
 sqlx-any = ["sqlx", "sqlx/any"]
+# `diesel` (`2`) without its default features: which types of a schema a value has. It has no
+# client library, and `std` forwards nothing, since each backend turns the `std` of `diesel` on by
+# itself. The features of one database each are drivers too.
+diesel = ["dep:diesel"]
+# PostgreSQL through `diesel`: `Numeric`, `SmallInt`, `Integer` and `BigInt`, bytes, texts, and the
+# arrays of each.
+diesel-postgres = ["diesel", "diesel/postgres_backend"]
 # `zeroize` (`1`) without its default features: pure `no_std` zeroing of all mutable inline and
 # `Box` storages, and of each heap block that karat allocates for itself before it is freed.
 # `alloc` and `std` forward `zeroize?/alloc` and `zeroize?/std`.
@@ -132,6 +139,7 @@ bs58 = { version = "0.5", default-features = false, optional = true }
 # `min_const_generics` gives the traits to an array of any length: without it they are on the
 # lengths up to 32 and on some greater ones.
 bytemuck = { version = "1", default-features = false, features = ["min_const_generics"], optional = true }
+diesel = { version = "2", default-features = false, optional = true }
 num-traits = { version = "0.2", default-features = false, optional = true }
 portable-atomic = { version = "1", default-features = false, features = ["fallback"], optional = true }
 postgres-types = { version = "0.2", default-features = false, optional = true }

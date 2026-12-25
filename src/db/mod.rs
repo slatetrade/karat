@@ -283,8 +283,14 @@ mod coefficient;
 mod error;
 mod ordered;
 // What the drivers share, in a build that has one of those that need it.
-#[cfg(any(feature = "postgres-types", feature = "sqlx"))]
+#[cfg(any(
+  feature = "diesel-postgres",
+  feature = "postgres-types",
+  feature = "sqlx"
+))]
 mod bytes;
+#[cfg(feature = "diesel")]
+mod diesel;
 #[cfg(any(
   feature = "postgres-types",
   feature = "sqlx-any",
@@ -294,6 +300,7 @@ mod bytes;
 ))]
 mod float;
 #[cfg(any(
+  feature = "diesel-postgres",
   feature = "postgres-types",
   feature = "sqlx-any",
   feature = "sqlx-mysql",
@@ -302,6 +309,7 @@ mod float;
 ))]
 mod number;
 #[cfg(any(
+  feature = "diesel-postgres",
   feature = "postgres-types",
   feature = "sqlx-any",
   feature = "sqlx-mysql",
@@ -309,7 +317,11 @@ mod number;
   feature = "sqlx-sqlite"
 ))]
 mod pg_numeric;
-#[cfg(any(feature = "postgres-types", feature = "sqlx-postgres"))]
+#[cfg(any(
+  feature = "diesel-postgres",
+  feature = "postgres-types",
+  feature = "sqlx-postgres"
+))]
 mod pg_wire;
 #[cfg(feature = "postgres-types")]
 mod postgres_types;
@@ -390,6 +402,19 @@ mod sealed {
   pub trait FitsCoefficient {}
 
   impl FitsCoefficient for typenum::B1 {}
+
+  /// Implemented only for `B1`, the result of `Bits <= n`, the bits of every integer that a column
+  /// of native integers holds.
+  #[cfg(feature = "diesel-postgres")]
+  #[diagnostic::on_unimplemented(
+    message = "the type of this column does not hold every value of this integer",
+    label = "this integer has more bits",
+    note = "`SmallInt`, `Integer` and `BigInt` hold a `Uint` of 15, 31 and 63 bits, and an `Int` of one bit more"
+  )]
+  pub trait FitsIntegerColumn {}
+
+  #[cfg(feature = "diesel-postgres")]
+  impl FitsIntegerColumn for typenum::B1 {}
 
   /// Implemented only for `B1`, the result of `Digits <= 65` and of `Fraction <= 30`, the digits
   /// that a `DECIMAL` of MySQL holds.

@@ -158,6 +158,11 @@ use crate::{
     zerocopy::Unaligned
   )
 )]
+#[cfg_attr(
+  feature = "diesel",
+  derive(::diesel::expression::AsExpression, ::diesel::deserialize::FromSqlRow),
+  diesel(sql_type = ::diesel::sql_types::Binary)
+)]
 #[repr(transparent)]
 pub struct FixedBits<Bits, Repr = <Bits as BitWidth>::Unsigned> {
   uint: Uint<Bits, Repr>,

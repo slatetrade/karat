@@ -101,6 +101,11 @@ use crate::{
 ///
 /// The bytes of an integer say no scale, so its `CHECK` is the length alone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+  feature = "diesel",
+  derive(::diesel::expression::AsExpression, ::diesel::deserialize::FromSqlRow),
+  diesel(sql_type = ::diesel::sql_types::Binary)
+)]
 #[repr(transparent)]
 pub struct OrderedBytes<T>(
   /// The value.

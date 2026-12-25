@@ -99,6 +99,11 @@ use crate::{
 /// `sum` MySQL gives the parameter thirty fraction digits, and the result is no coefficient:
 /// `sum(amount_e8) + CAST(? AS SIGNED)`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+  feature = "diesel",
+  derive(::diesel::expression::AsExpression, ::diesel::deserialize::FromSqlRow),
+  diesel(sql_type = ::diesel::sql_types::BigInt)
+)]
 #[repr(transparent)]
 pub struct Coefficient<T>(
   /// The value.

@@ -102,6 +102,11 @@ use crate::{
 /// `83495913.46989423`, which reads without an error. One that is declared `DECIMAL` stores
 /// 1.000000000000000001 as the integer 1.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+  feature = "diesel",
+  derive(::diesel::expression::AsExpression, ::diesel::deserialize::FromSqlRow),
+  diesel(sql_type = ::diesel::sql_types::Text)
+)]
 #[repr(transparent)]
 pub struct CanonicalText<T>(
   /// The value.

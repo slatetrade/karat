@@ -33,6 +33,8 @@ use crate::{
 };
 
 mod coefficient;
+#[cfg(feature = "diesel-postgres")]
+mod diesel_postgres;
 #[cfg(feature = "postgres-types")]
 mod number;
 mod ordered;

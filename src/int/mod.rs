@@ -48,6 +48,7 @@ pub(crate) mod unsigned;
 #[cfg(any(
   feature = "std",
   feature = "alloc",
+  feature = "diesel-postgres",
   feature = "postgres-types",
   feature = "sqlx-postgres"
 ))]

@@ -21,7 +21,11 @@ pub use maths::DecimalMaths;
 #[cfg(all(feature = "maths", feature = "num-traits"))]
 pub(crate) use ops::overflow;
 pub use rounded::Rounded;
-#[cfg(any(feature = "postgres-types", feature = "sqlx-postgres"))]
+#[cfg(any(
+  feature = "diesel-postgres",
+  feature = "postgres-types",
+  feature = "sqlx-postgres"
+))]
 pub(crate) use rounded::extract_coeff_mag_sign;
 #[cfg(feature = "num-traits")]
 pub(crate) use rounded::{decimal_fraction_scale, mul_round_coeff};
@@ -605,6 +609,11 @@ mod tests;
     zerocopy::KnownLayout,
     zerocopy::Unaligned
   )
+)]
+#[cfg_attr(
+  feature = "diesel",
+  derive(::diesel::expression::AsExpression, ::diesel::deserialize::FromSqlRow),
+  diesel(sql_type = ::diesel::sql_types::Numeric)
 )]
 #[repr(transparent)]
 pub struct Decimal<Integral, Fraction, Repr = <Sum<Integral, Fraction> as DigitCount>::Signed> {

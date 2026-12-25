@@ -6,8 +6,6 @@
 
 extern crate alloc;
 
-use core::convert::Infallible;
-
 use self::alloc::vec;
 
 use super::{
@@ -73,20 +71,22 @@ impl<'a> PgNumeric<'a> {
   }
 
   /// The length of the wire form, in bytes.
+  #[cfg(any(feature = "postgres-types", feature = "sqlx-postgres"))]
   pub(crate) const fn wire_len(&self) -> usize {
     8 + 2 * self.groups.len()
   }
 
   /// Hands the wire form to `emit`, in pieces of at most 64 bytes.
+  #[cfg(any(feature = "postgres-types", feature = "sqlx-postgres"))]
   #[inline]
   pub(crate) fn write_wire(&self, mut emit: impl FnMut(&[u8])) {
-    let Ok(()) = self.try_write_wire::<Infallible>(|piece| {
+    let Ok(()) = self.try_write_wire::<core::convert::Infallible>(|piece| {
       emit(piece);
       Ok(())
     });
   }
 
-  /// [`write_wire`](Self::write_wire) for a sink that can fail, up to its first error.
+  /// Hands the wire form to `emit`, in pieces of at most 64 bytes, up to its first error.
   pub(crate) fn try_write_wire<E>(
     &self,
     mut emit: impl FnMut(&[u8]) -> Result<(), E>,
