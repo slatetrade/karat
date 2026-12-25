@@ -215,7 +215,10 @@ FEATURES
   `--cfg karat_work_stack="..."` (`"0"`, `"256"`, `"512"`, `"1k"`..`"256k"`, `"max"`), `small-stack`
   feature extending the policy to inline array integers' trait methods and operators when `std` or
   `alloc` is enabled, local stack scratch for short operands, and low-stack basecase fallbacks in
-  stack-only product `const` shells when fast working arrays exceed the stack budget.
+  stack-only product `const` shells when fast working arrays exceed the stack budget. A product or a
+  power of the checked and the saturating methods or of `Saturating` multiplies nothing, and takes no
+  working space, where the bit lengths of its operands prove that it overflows, as they do for nearly
+  every overflow in a storage of more than 8 limbs.
 - Heap storages of `Decimal`, with the `std` or the `alloc` feature: a wide integer of 192 to 1024
   bits in a `Box`, an `Rc` or an `Arc` of its limbs, and with the `triomphe` feature in a
   `triomphe::Arc`, as in `Decimal<U60, U18, Uint<U320, Box<[u64; 5]>>>`. The decimal has the size
@@ -297,6 +300,20 @@ FEATURES
     which may then need `#[allow(long_running_const_eval)]`. Far beyond that limit, as for a text
     that fills 65536 bits, the compiler still warns that the evaluation is taking a long time,
     whatever the level of the lint.
+  - `n!`, a compile-time integer literal for `Uint`, `Int`, `NonZeroUint` and `NonZeroInt` over
+    every inline storage, for `u8` to `u128` and `i8` to `i128`, and for `Wrapping` and
+    `Saturating` of any of them (a heap integer converts from an inline one, as in
+    `n!(5 as u256).widen()`). It reads one Rust integer token in decimal or with
+    a lowercase `0x`, `0o` or `0b` prefix and `_` separators, with an optional `-` before it, of
+    the type that its context expects (including `&Self` method operands such as
+    `x.checked_add(&n!(5))`) or that `as` names (`n!(5 as u256)` — no suffix on the token names a
+    type, `n!(1.5)` is not a decimal, and beside an operator or a comparison on either side `as
+    Type` gives the type). A literal that its type does not hold fails to compile (in a `const` or
+    `static` item and with `as Type` when checked, and in a function body without `as Type` when
+    code is generated) with `"the literal is not an integer"`, `"the integer literal is negative,
+    and the type is unsigned"` (`-0` included), `"the integer literal is out of range of the type"`
+    (`0xff` is 255, out of range of `i7` and `Int<U8>`), or `"the integer literal is zero, and the
+    type is non-zero"`.
   - The radix formats `Binary`, `Octal`, `LowerHex` and `UpperHex`, which write the digits of a
     `Uint` and the two's complement of the `Bits` bits of an `Int`, whatever the storage holds
     above them, and the exponent formats `LowerExp` and `UpperExp`, whose precision rounds the
@@ -381,6 +398,19 @@ FEATURES
     `widening_mul`, a method of every storage that is not `const`, returns the exact product of two
     integers of any widths and storages whose widths sum to at most 65536 bits, in the integer of
     both widths, in its default storage: `u256` by `u256` is a `u512`.
+  - Mixed signed and unsigned arithmetic at the width `Bits`, as `const fn`s of every inline
+    storage and in `UnsignedFixedInteger` and `SignedFixedInteger` for every storage: on `Uint`,
+    `checked_add_signed`, `overflowing_add_signed`, `wrapping_add_signed`, `saturating_add_signed`,
+    `strict_add_signed`, `checked_sub_signed`, `overflowing_sub_signed`, `wrapping_sub_signed`,
+    `saturating_sub_signed` and `strict_sub_signed`, taking the `Int` of the same width and storage
+    size (`UnsignedFixedInteger::Signed`), and `checked_signed_diff`, returning `Option` of that
+    `Int`; on `Int`, `checked_add_unsigned`, `overflowing_add_unsigned`, `wrapping_add_unsigned`,
+    `saturating_add_unsigned`, `strict_add_unsigned`, `checked_sub_unsigned`,
+    `overflowing_sub_unsigned`, `wrapping_sub_unsigned`, `saturating_sub_unsigned` and
+    `strict_sub_unsigned`, taking the `Uint` of the same width and storage size
+    (`SignedFixedInteger::Unsigned`). The strict forms panic on overflow in every build with the
+    messages of the native integers, reporting the caller, and on a heap storage each method builds
+    only the integer that it returns, none for `None` and none before a strict panic.
   - The division and the remainder, rounded toward zero and Euclidean, in the `overflowing_*`,
     `checked_*`, `wrapping_*` and `strict_*` forms, and `saturating_div`, the exponentiation in
     every form, and the integer functions without an overflow prefix, as `const fn`s of every
@@ -478,6 +508,21 @@ FEATURES
     amount overflows and no rotation takes a remainder by zero. `set_bit` on the sign bit of `Int`
     changes the sign. The strict shifts panic in every build with the messages of the native ones,
     `set_bit` panics on an index of `Bits` or more, and every panic reports the caller.
+  - Bit-field extraction from the native integers and raw bit patterns of `Int` over native
+    storages: `extract_u8`, `extract_u16`, `extract_u32`, `extract_u64`, `extract_u128`,
+    `extract_i8`, `extract_i16`, `extract_i32`, `extract_i64` and `extract_i128` on `Uint` and
+    `Int`, as `const fn`s of every inline storage and in `IntegerBits` for every storage, reading
+    `Bits` bits from a `u32` bit offset (`start_bit`) unsigned for `Uint` and in two's complement
+    for `Int` (`wrapping_cast_from(value.unbounded_shr(start_bit))`). Each method requires
+    `Self: FieldOf<Source>`, a public sealed trait that rejects a target wider than its source at
+    compile time with a diagnostic, and panics with `"the bit field is outside the source"`,
+    reporting the caller, if `start_bit + Bits` exceeds the width of `Source` (building only the
+    returned integer on a heap storage, and none before an out-of-range panic). On `Int` over a
+    native storage (`i8` to `i128`), the `const fn`s `to_bits`, `from_bits` and `try_from_bits`
+    convert with the `Bits`-bit two's-complement pattern in the unsigned native integer of the
+    storage's size (zeros above `Bits`, panicking or returning `TryNewError` if any bit at `Bits`
+    or above is set), and `cast_unsigned` and `cast_signed` carry the doc aliases `to_bits` and
+    `from_bits`.
   - The operators `!`, `&`, `|` and `^` in every form of values and references, and `&=`, `|=` and
     `^=` for a value and a reference, for every storage; they cannot overflow. The operators `<<`
     and `>>`, arithmetic for `Int`, with every primitive integer as the amount, by value and by
@@ -565,10 +610,10 @@ FEATURES
     one bit); `UnsignedMath`, with `is_multiple_of`, `is_power_of_two`, the next power of two,
     `inv_ring` and the Montgomery products; `SignedMath`, with `checked_isqrt`; and `ModularOps`,
     with the arithmetic modulo a modulus. The sealed traits `IntegerBits`, with the bit methods of
-    both kinds, `UnsignedBits`, with `bit_width`, `cast_signed` and the associated type `Signed`,
-    the `Int` of the same width in a storage of the same size, and `SignedBits`, with
-    `cast_unsigned`, which returns the `Magnitude` of `IntegerMath`. These need only the storage
-    traits `UintRepr` and `IntRepr`. The unsafe methods of the traits have the
+    both kinds, `UnsignedBits`, requiring `UnsignedFixedInteger`, with `bit_width` and `cast_signed`
+    into `UnsignedFixedInteger::Signed`, and `SignedBits`, with `cast_unsigned`, which returns the
+    `Magnitude` of `IntegerMath`. These need only the storage traits `UintRepr` and `IntRepr`. The
+    unsafe methods of the traits have the
     contract of the inherent ones. The bound `B: BitWidth` gives `Uint<B>` and `Int<B>` the
     families and the operators, `ModularOps`, `ExtendedGcd` on `Int<B>` and with
     `B: IsNotEqual<U1, Output = True>` on `Uint<B>`, and `IntegerOne` and `ConstIntegerOne` with
@@ -606,9 +651,11 @@ FEATURES
     and `IntegerOne`, with `one`. Its functions `zero`, `min_value`, `max_value` and `one` return
     the inherent constants `ZERO`, `MIN`, `MAX` and `ONE`. The const layer also requires `Copy` and
     has these constants, which a generic `const fn` can read: `ConstFixedInteger`, with `ZERO`,
-    `MIN` and `MAX`, and `ConstIntegerOne`, with `ONE`. The other traits are `UnsignedFixedInteger`
-    and `SignedFixedInteger`, with `is_negative`, `is_positive` and the unsigned integer of the same
-    width, `NativeInteger`, which requires `ConstFixedInteger` and has `new`, `try_new` and `value`,
+    `MIN` and `MAX`, and `ConstIntegerOne`, with `ONE`. The other traits are
+    `UnsignedFixedInteger`, with the associated type `Signed`, the `Int` of the same width in a
+    storage of the same size, and `SignedFixedInteger`, with `is_negative`, `is_positive` and the
+    unsigned integer of the same width (`Unsigned`), `NativeInteger`, which requires
+    `ConstFixedInteger` and has `new`, `try_new` and `value`,
     `ArrayInteger`, with `checked_from_limbs`, `to_limbs` by reference, `as_limbs`, the type of a
     limb as `Limb` and the conversions from slices of limbs, and `FromLimbs`, with `from_limbs`.
     Each mirrors the inherent items for generic code; the bound `B: BitWidth` gives `Uint<B>` and
@@ -660,7 +707,8 @@ FEATURES
   - The text of the native `NonZero` integers: `from_str_radix`, a `const fn` of every storage,
     and `FromStr` parse as the integer of the same width and storage does, then return the error
     of the kind `Zero` for zero, after every error of the integer, so that at zero bits every text
-    is an error; the radix and exponent formats write what the integer of the same value writes.
+    is an error; `n!` writes a non-zero literal over any inline storage at compile time (rejecting
+    zero and `-0`); the radix and exponent formats write what the integer of the same value writes.
   - The byte order of the native `NonZero` integers at a width of whole bytes, as `const fn`s of
     every storage: `swap_bytes`, `to_be`, `to_le`, `from_be` and `from_le`, which compute the byte
     order of the integer of the same value, which is not zero, and follow the native methods, still
@@ -711,6 +759,114 @@ FEATURES
     `NonZeroI1` to `NonZeroI1024`, but for the native widths 8, 16, 32, 64 and 128, whose names
     `core::num` has, and `NonZeroU2048`, `NonZeroU4096`, `NonZeroI2048` and `NonZeroI4096`, so that
     `NonZeroU7` is `NonZeroOf<u7>`.
+- `Wrapping<T>` and `Saturating<T>`: `#[repr(transparent)]` arithmetic wrappers with a public field
+  (`pub T`, no bounds on the struct definitions, and no `Deref`) matching the shape and names of
+  `core::num::Wrapping` and `core::num::Saturating`.
+  - `Clone`, `Copy`, `Default`, `PartialEq`, `Eq`, `PartialOrd`, `Ord` and `Hash`; transparent
+    `Debug` (writing `T` directly without `Wrapping(..)` or `Saturating(..)`), `Display`, `Binary`,
+    `Octal`, `LowerHex`, `UpperHex`, `LowerExp` and `UpperExp`; `FromStr` (`Err = T::Err`);
+    `From<T>` and `From<Wrapping<Uint<B, R>>> for Uint<B, R>` and `Int<B, R>` (and the same for
+    `Saturating`); `Borrow<T>`, `BorrowMut<T>`, `AsRef<T>` and `AsMut<T>`; compile-time `n!`
+    literals whenever `T: IntegerLiteral`; and transparent `Serialize` and `Deserialize` through
+    `serde_core` under the `serde` feature.
+  - Operators implemented over `UintRepr` / `IntRepr` (and compound assignments over
+    `UintReprMut` / `IntReprMut`) for `Uint<B, R>` and `Int<B, R>` (leaving the native integers to
+    `core::num`), preserving the heap allocation and `WORK_STACK` working-space contracts on `Box`
+    and shared pointers: all four binary value/reference combinations `(W, W)`, `(W, &W)`,
+    `(&W, W)`, `(&W, &W)` and all four compound assignment forms (`W`, `&W`, `T`, `&T`) for `+`,
+    `-`, `*`, `/` (`wrapping_div` with `MIN / -1 == MIN` on `Wrapping`; `saturating_div` with
+    `MIN / -1 == MAX` on `Saturating`; zero divisor panicking with `#[track_caller]` and zero
+    allocations before panicking), `%` (`wrapping_rem` with `MIN % -1 == 0` on `Wrapping`; plain
+    `%` panicking on zero divisor and `MIN % -1` on `Saturating`), `&`, `|`, `^`, unary `!`, unary
+    `-` (on both `Uint` and `Int` for `Wrapping`, and on `Int` alone for `Saturating`), `<<`, `>>`,
+    `<<=` and `>>=` by `u32` and `&u32` on `Wrapping` alone, and `Sum` and `Product` of values and
+    of references (step-by-step saturating on `Saturating`; `Product` bounded by `B: NonZero` on
+    `Uint` and `B: IsGreater<U1, Output = True>` on `Int`).
+  - Generic inherent constants and methods bounded only by the trait each calls: `MIN` and `MAX`
+    (`ConstFixedInteger`), `BITS` (`FixedInteger`), `count_ones`, `count_zeros`, `leading_zeros`,
+    `trailing_zeros`, `rotate_left`, `rotate_right` and `reverse_bits` (`IntegerBits`),
+    `swap_bytes`, `to_be`, `to_le`, `from_be` and `from_le` (`IntegerByteOrder`), `pow`
+    (`WrappingOps` / `SaturatingOps`), `abs`, `signum`, `is_positive` and `is_negative`
+    (`SignedFixedInteger`), `is_power_of_two` (`UnsignedMath`), and `next_power_of_two` on
+    `Wrapping` (`UnsignedMath`).
+- `FixedBits<Bits, Repr>`: `#[repr(transparent)]` fixed-width bit arrays of `Bits` bits over
+  `Uint<Bits, Repr>` (with no bounds on the struct definition, default storage
+  `<Bits as BitWidth>::Unsigned`, and no `Deref` or numeric arithmetic), supporting every inline
+  and heap storage of `Uint`.
+  - Inherent `const fn` bridge `from_uint`, `as_uint` and `as_uint_mut`, runtime `into_uint`,
+    `From<Uint<B, R>>` and `From<FixedBits<B, R>> for Uint<B, R>`, `Borrow<Uint<B, R>>`,
+    `BorrowMut<Uint<B, R>>`, `AsRef<Uint<B, R>>` and `AsMut<Uint<B, R>>`, and minimal-bound
+    `Clone` (with `clone_from`), `Copy`, `Default`, `PartialEq`, `Eq`, `PartialOrd`, `Ord`
+    (lexicographical big-endian byte order) and `Hash` (matching `Uint` across storages).
+  - Eighteen lowercase aliases re-exported at the crate root and in `aliases`, in the default
+    storage of each width: `b0`, `b1`, `b8`, `b16`, `b32`, `b64`, `b128`, `b160`, `b192`, `b256`,
+    `b320`, `b384`, `b448`, `b512`, `b768`, `b1024`, `b2048` and `b4096` (distinct from `typenum`'s
+    uppercase type-level bits `typenum::B0` and `typenum::B1`), and compile-time `n!` literals over
+    every inline storage.
+  - Constants `BITS`, `BYTES` and `ZERO` (`R: InlineUintRepr`); `!`, `&`, `|` and `^` in all four
+    value and reference combinations and `&=`, `|=` and `^=` by value and by reference
+    (`R: UintReprMut`); `<<`, `>>`, `<<=` and `>>=` by `u32` and `&u32` that shift bits out and
+    zeros in (producing zero whenever `shift >= Bits` without overflowing or panicking), preserving
+    `Uint`'s heap allocation contract on `Box` and shared pointers; bit methods `bit`, `set_bit`,
+    `count_ones`, `count_zeros`, `leading_zeros`, `trailing_zeros`, `leading_ones`,
+    `trailing_ones`, `highest_one`, `lowest_one`, `reverse_bits`, `rotate_left` and `rotate_right`;
+    and byte methods `to_be_bytes`, `to_le_bytes`, `checked_from_be_bytes`,
+    `checked_from_le_bytes`, `from_be_bytes`, `from_le_bytes`, `swap_bytes`,
+    `checked_from_be_slice`, `checked_from_le_slice`, `copy_be_bytes_to`, `copy_le_bytes_to`,
+    `byte`, and (with `std` or `alloc`) `to_be_bytes_vec` and `to_le_bytes_vec`.
+  - Fixed-width hexadecimal text and `ParseBitsError` (`#[non_exhaustive]` with `IsVariant`
+    predicates and variants `Prefix`, `Length`, `InvalidDigit` and `Overflow`, checked in that
+    order): `Display` and `Debug` write `0x` followed by `2 * BYTES` lowercase hexadecimal digits
+    (`0x` at zero bits), `LowerHex` and `UpperHex` write the `2 * BYTES` digits (or with `0x` under
+    `#`) streaming through a 64-byte stack buffer, all four honour formatter width, fill and
+    alignment, and `FromStr` parses `0x` or `0X` followed by `2 * BYTES` hexadecimal digits of
+    either case with unused high bits zero.
+  - Under the `serde` feature, `Serialize` and `Deserialize` through `serde_core` using the
+    fixed-width `0x` hexadecimal string in every format (human-readable and binary alike, rejecting
+    non-string inputs with `"expected a hexadecimal string"`), and `FixedBits` support in
+    `karat::serde::{fixed_hex, be_bytes, le_bytes}` (`required` and `optional`).
+- Zero-copy transparent views on `Wrapping<T>`, `Saturating<T>` (over `T`) and
+  `FixedBits<Bits, Repr>` (over `Uint<Bits, Repr>`), with no public bounds on their type
+  parameters:
+  - `const fn` reference, slice and array views available in every build: `from_ref`, `from_mut`,
+    `from_slice`, `from_slice_mut`, `from_array_ref`, `from_array_mut`, `as_inner_slice`,
+    `as_inner_slice_mut`, `as_inner_array` and `as_inner_array_mut`.
+  - In-place heap collection conversions with the `std` or `alloc` feature, preserving pointer
+    address, length, capacity and shared reference/weak counts without reallocating or copying:
+    `from_vec`, `into_inner_vec`, `from_boxed_slice`, `into_inner_boxed_slice`, `from_rc_slice`
+    and `into_inner_rc_slice`, and on targets with atomic pointers (`target_has_atomic = "ptr"`)
+    `from_arc_slice` and `into_inner_arc_slice`.
+- `SIGNED: bool` constant and complete integer trait implementations on the ten fixed-width native
+  integers (`u8`, `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64` and `i128`; `usize` and
+  `isize` are omitted because their bit width varies with the target):
+  - `FixedInteger::SIGNED` and inherent `Uint::SIGNED` (`false`, for every `R: UintRepr`) and
+    `Int::SIGNED` (`true`, for every `R: IntRepr`), distinguishing signed from unsigned integers at
+    every width (including zero bits, where `min_value()` and `zero()` are both zero).
+  - Native implementations matching `Uint<UN, uN>` and `Int<UN, iN>` identically across
+    `FixedInteger`, `IntegerAssign`, `ConstFixedInteger`, `IntegerOne`, `ConstIntegerOne`,
+    `NativeInteger` (`Native = Self`, identity `new`/`try_new`/`value`), `UnsignedFixedInteger`
+    (`Signed = iN`) / `SignedFixedInteger` (`Unsigned = uN`), `OverflowingOps`, `CheckedOps`,
+    `WrappingOps`, `SaturatingOps`, `StrictOps`, `UncheckedOps` (safe overflowing delegation with
+    `debug_assert!`), `IntegerMath`, `ExtendedGcd`, `ModularOps`, `UnsignedMath` / `SignedMath`,
+    `IntegerBits` (including `extract_u8` to `extract_i128`), `FieldOf<Source>` for all 60 native
+    `(target, source)` pairs with `Source::BITS >= Self::BITS`, `UnsignedBits` / `SignedBits`,
+    `IntegerBytes`, `ByteArray`, `FromByteArray`, `IntegerByteOrder`, `UnsignedDigits` (on `u8` to
+    `u128`) and `IntegerFloat`, automatically enabling `Wrapping<uN>` and `Saturating<iN>`
+    trait-bounded inherent constants and methods.
+- Non-zero integer trait implementations on `core::num::NonZero` of the ten fixed-width native
+  integers (`u8`, `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64` and `i128`) and
+  `IntegerNonZero` on those ten integers:
+  - `core::num::NonZero<u8>` to `NonZero<u128>` implement `FixedNonZero` (`Integer = uN`),
+    `UnsignedNonZero` (`Signed = core::num::NonZero<iN>`), `NonZeroLimits` and `ConstNonZeroLimits`,
+    and `core::num::NonZero<i8>` to `NonZero<i128>` implement `FixedNonZero` (`Integer = iN`),
+    `SignedNonZero` (`Unsigned = core::num::NonZero<uN>`), `NonZeroLimits` and `ConstNonZeroLimits`,
+    matching `NonZeroUint<UN, NonZero<uN>>` and `NonZeroInt<UN, NonZero<iN>>` identically. All ten
+    implement `IntegerByteOrder` too, whose native methods are still unstable (#128281).
+  - `u8` to `u128` and `i8` to `i128` implement `IntegerNonZero` with
+    `NonZero = core::num::NonZero<Self>`, so `NonZeroOf<u8>` is `core::num::NonZero<u8>`.
+  - `FixedNonZero::new_unchecked` on `core::num::NonZero` checks its value in every build and panics
+    on zero (reporting the caller, with no `unsafe` code), matching the generic implementations on
+    `NonZeroUint` and `NonZeroInt`.
 - The arithmetic methods of `Decimal`, `Uint` and `Int`, inherent and in the traits, take the
   receiver and the operands by reference, as in `a.checked_add(&b)`, so that a call does not copy a
   wide value, while the operators keep the signatures of their standard traits. The casts, between
