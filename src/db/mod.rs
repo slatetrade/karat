@@ -288,6 +288,8 @@ mod error;
 mod ordered;
 // What the drivers share, in a build that has one of those that need it.
 #[cfg(any(
+  feature = "diesel-mariadb",
+  feature = "diesel-mysql",
   feature = "diesel-postgres",
   feature = "postgres-types",
   feature = "sqlx"
@@ -304,6 +306,8 @@ mod diesel;
 ))]
 mod float;
 #[cfg(any(
+  feature = "diesel-mariadb",
+  feature = "diesel-mysql",
   feature = "diesel-postgres",
   feature = "postgres-types",
   feature = "sqlx-any",
@@ -313,6 +317,8 @@ mod float;
 ))]
 mod number;
 #[cfg(any(
+  feature = "diesel-mariadb",
+  feature = "diesel-mysql",
   feature = "diesel-postgres",
   feature = "postgres-types",
   feature = "sqlx-any",
@@ -409,20 +415,32 @@ mod sealed {
 
   /// Implemented only for `B1`, the result of `Bits <= n`, the bits of every integer that a column
   /// of native integers holds.
-  #[cfg(feature = "diesel-postgres")]
+  #[cfg(any(
+    feature = "diesel-mariadb",
+    feature = "diesel-mysql",
+    feature = "diesel-postgres"
+  ))]
   #[diagnostic::on_unimplemented(
     message = "the type of this column does not hold every value of this integer",
     label = "this integer has more bits",
-    note = "`SmallInt`, `Integer` and `BigInt` hold a `Uint` of 15, 31 and 63 bits, and an `Int` of one bit more"
+    note = "`SmallInt`, `Integer` and `BigInt` hold a `Uint` of 15, 31 and 63 bits, and an `Int` of one bit more; `Unsigned<BigInt>` of MySQL holds a `Uint` of 64"
   )]
   pub trait FitsIntegerColumn {}
 
-  #[cfg(feature = "diesel-postgres")]
+  #[cfg(any(
+    feature = "diesel-mariadb",
+    feature = "diesel-mysql",
+    feature = "diesel-postgres"
+  ))]
   impl FitsIntegerColumn for typenum::B1 {}
 
   /// Implemented only for `B1`, the result of `Digits <= 65` and of `Fraction <= 30`, the digits
   /// that a `DECIMAL` of MySQL holds.
-  #[cfg(feature = "sqlx-mysql")]
+  #[cfg(any(
+    feature = "diesel-mariadb",
+    feature = "diesel-mysql",
+    feature = "sqlx-mysql"
+  ))]
   #[diagnostic::on_unimplemented(
     message = "MySQL's DECIMAL holds 65 digits, 30 of them after the point",
     label = "this decimal has more digits",
@@ -430,12 +448,20 @@ mod sealed {
   )]
   pub trait FitsMysqlDecimal {}
 
-  #[cfg(feature = "sqlx-mysql")]
+  #[cfg(any(
+    feature = "diesel-mariadb",
+    feature = "diesel-mysql",
+    feature = "sqlx-mysql"
+  ))]
   impl FitsMysqlDecimal for typenum::B1 {}
 
   /// Implemented only for `B1`, the result of `Bits <= 215` for an unsigned integer and of
   /// `Bits <= 216` for a signed one, whose values have at most 65 digits.
-  #[cfg(feature = "sqlx-mysql")]
+  #[cfg(any(
+    feature = "diesel-mariadb",
+    feature = "diesel-mysql",
+    feature = "sqlx-mysql"
+  ))]
   #[diagnostic::on_unimplemented(
     message = "MySQL's DECIMAL holds an integer of at most 215 bits, or 216 with a sign",
     label = "this integer has more bits",
@@ -443,7 +469,11 @@ mod sealed {
   )]
   pub trait FitsMysqlInteger {}
 
-  #[cfg(feature = "sqlx-mysql")]
+  #[cfg(any(
+    feature = "diesel-mariadb",
+    feature = "diesel-mysql",
+    feature = "sqlx-mysql"
+  ))]
   impl FitsMysqlInteger for typenum::B1 {}
 
   /// Implemented only for `B1`, the result of `Bits <= 63` for an unsigned integer and of
