@@ -674,8 +674,10 @@
 //! describes. The feature needs a build whose `portable-atomic` is 1.14 or later; an older one
 //! either does not compile with karat or has a bug in a 128-bit operation. [`AtomicDecimal`]
 //! provides atomic [`Decimal`] cells over native storages with `fetch_max`, `fetch_min`,
-//! `fetch_checked_*` and `fetch_saturating_*` bounded by the decimal type's range. With the
-//! `serde` feature, `Atomic<T>` serializes and deserializes as `T`.
+//! `fetch_checked_*` and `fetch_saturating_*` bounded by the decimal type's range. [`AtomicBits`]
+//! provides atomic [`FixedBits`], sets of flags, with `fetch_and`, `fetch_or`, `fetch_xor` and
+//! `fetch_nand`, and with `bit_set`, `bit_clear` and `bit_toggle`, which change one bit and return
+//! its previous value. With the `serde` feature, `Atomic<T>` serializes and deserializes as `T`.
 //!
 //! ```
 //! use core::sync::atomic::Ordering;
@@ -1379,7 +1381,7 @@ portable_atomic::cfg_has_atomic_cas! {
   target_has_atomic = "32",
   target_has_atomic = "64"
 ))]
-pub use atomic::{Atomic, AtomicDecimal, AtomicInt, AtomicUint, AtomicValue};
+pub use atomic::{Atomic, AtomicBits, AtomicDecimal, AtomicInt, AtomicUint, AtomicValue};
 #[cfg(all(
   feature = "portable-atomic",
   not(any(
@@ -1390,7 +1392,7 @@ pub use atomic::{Atomic, AtomicDecimal, AtomicInt, AtomicUint, AtomicValue};
   ))
 ))]
 portable_atomic::cfg_has_atomic_cas! {
-  pub use atomic::{Atomic, AtomicDecimal, AtomicInt, AtomicUint, AtomicValue};
+  pub use atomic::{Atomic, AtomicBits, AtomicDecimal, AtomicInt, AtomicUint, AtomicValue};
 }
 pub use bytes::{
   ByteCount, ByteWidth, ByteWidthOf, BytesRepr, BytesReprMut, ConstFixedByteSeq, FillsBytes,

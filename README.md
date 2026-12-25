@@ -47,7 +47,7 @@ Exact fixed-point decimals up to 308 digits, arbitrary-width integers and non-ze
 | `FixedBits`, `FixedBytes`, `FixedHash` | Fixed-width bit arrays, byte arrays, hashes, compile-time literals, and protocol/Web3 codecs (`eip55`, `bs58`, etc.) | Available |
 | `ModularOps`, Montgomery products & GCD | Arithmetic modulo any nonzero modulus on `Uint` and `Int`, `mul_redc`/`square_redc` on `Uint`, and GCD, LCM & extended GCD, over subquadratic products, divisions, and half-GCD steps | Available |
 | `Rounded<D, P>`, `maths` | Policy-rounded decimals and `no_std` transcendental/elementary functions | Available |
-| Standard floating-point & atomic integers | IEEE 754 interchange formats (`f16`, `bf16`, `f128`) and atomic counterparts for fixed-width integers | Planned |
+| Standard floating-point & atomic integers | IEEE 754 interchange formats (`f16`, `bf16`, `f128`) and atomic counterparts for fixed-width integers and bit arrays | Planned |
 
 ---
 

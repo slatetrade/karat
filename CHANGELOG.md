@@ -2,6 +2,13 @@
 
 FEATURES
 
+- `Atomic<T>` for `FixedBits` over a native storage, a set of flags, with the alias
+  `AtomicBits<Bits, Repr>`: `bit_set`, `bit_clear` and `bit_toggle` change one bit and return its
+  previous value, and panic on an index out of range; `fetch_and`, `fetch_or`, `fetch_xor` and
+  `fetch_nand` return the previous flags. Over `u128` with the `portable-atomic` feature.
+
+FEATURES
+
 - `Decimal<Integral, Fraction, Repr>`: exact fixed-point decimal numbers with type-level digit
   counts, stored in a native integer from `i8` to `i128` or from `u8` to `u128` (up to 38 digits),
   or in a wide integer from `i192` to `i1024` or from `u192` to `u1024` (up to 307 digits, or 308 in

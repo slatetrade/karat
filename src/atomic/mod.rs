@@ -1,10 +1,10 @@
-//! Atomic wrappers for karat's fixed-width integers and decimals.
+//! Atomic wrappers for karat's fixed-width integers, sets of flags and decimals.
 
 use core::{fmt, marker::PhantomData, sync::atomic::Ordering};
 
 use typenum::Sum;
 
-use crate::{BitWidth, Decimal, DigitCount, Int, Uint, layout::Token};
+use crate::{BitWidth, Decimal, DigitCount, FixedBits, Int, Uint, layout::Token};
 
 /// Calls the row macro `$rows` for each width at which core has no compare-and-swap on the target
 /// and `portable-atomic` has it in this build.
@@ -117,9 +117,9 @@ mod sealed {
 
 /// A value type that [`Atomic`] can hold on this target.
 ///
-/// Implemented for [`Uint<B, R>`](Uint) and [`Int<B, R>`](Int) with `B >= 1` and for
-/// [`Decimal<I, F, R>`](Decimal), over a native storage `R` of 8 to 64 bits (`u8` to `u64` and
-/// `i8` to `i64`) whenever the target supports compare-and-swap at that width
+/// Implemented for [`Uint<B, R>`](Uint), [`Int<B, R>`](Int) and [`FixedBits<B, R>`](FixedBits)
+/// with `B >= 1` and for [`Decimal<I, F, R>`](Decimal), over a native storage `R` of 8 to 64 bits
+/// (`u8` to `u64` and `i8` to `i64`) whenever the target supports compare-and-swap at that width
 /// (`target_has_atomic`), and with the `portable-atomic` feature also over `u128` and `i128` and
 /// over the storages of the widths that the target lacks, wherever that crate has the cell.
 ///
@@ -129,15 +129,17 @@ mod sealed {
 #[diagnostic::on_unimplemented(
   message = "`{Self}` has no atomic in karat",
   label = "not a type that `Atomic` holds on this target",
-  note = "`Atomic` holds `Uint` and `Int` of at least one bit and `Decimal`, over a native storage: `u8` to `u64` and `i8` to `i64` on a target with compare-and-swap at that width, and with the `portable-atomic` feature also `u128`, `i128` and the widths that the target lacks"
+  note = "`Atomic` holds `Uint`, `Int` and `FixedBits` of at least one bit and `Decimal`, over a native storage: `u8` to `u64` and `i8` to `i64` on a target with compare-and-swap at that width, and with the `portable-atomic` feature also `u128`, `i128` and the widths that the target lacks"
 )]
 pub trait AtomicValue: sealed::AtomicCell {}
 
-/// An atomic [`Uint`], [`Int`] or [`Decimal`], which threads change through a shared reference.
+/// An atomic [`Uint`], [`Int`], [`FixedBits`] or [`Decimal`], which threads change through a shared
+/// reference.
 ///
 /// `Atomic<T>` wraps the atomic cell for `T`'s native storage. The aliases [`AtomicUint`],
-/// [`AtomicInt`] and [`AtomicDecimal`] name `Atomic<Uint<Bits, Repr>>`, `Atomic<Int<Bits, Repr>>`
-/// and `Atomic<Decimal<Integral, Fraction, Repr>>`, and [`aliases`](crate::aliases) provides width
+/// [`AtomicInt`], [`AtomicBits`] and [`AtomicDecimal`] name `Atomic<Uint<Bits, Repr>>`,
+/// `Atomic<Int<Bits, Repr>>`, `Atomic<FixedBits<Bits, Repr>>` and
+/// `Atomic<Decimal<Integral, Fraction, Repr>>`, and [`aliases`](crate::aliases) provides width
 /// aliases from `AtomicU1` to `AtomicU63` and `AtomicI1` to `AtomicI63` (and `65` to `127` with
 /// `portable-atomic`, omitting the native widths 8, 16, 32, 64 and 128). Each row exists wherever
 /// its target gate holds.
@@ -150,11 +152,11 @@ pub trait AtomicValue: sealed::AtomicCell {}
 ///
 /// | `T` | Cell | Exists where |
 /// |---|---|---|
-/// | `Uint<B, u8>`, `Int<B, i8>`, `Decimal<I, F, u8>`, `Decimal<I, F, i8>` | `AtomicU8`, `AtomicI8` | `target_has_atomic = "8"`, or `portable-atomic` has 8 bits |
-/// | `Uint<B, u16>`, `Int<B, i16>`, `Decimal<I, F, u16>`, `Decimal<I, F, i16>` | `AtomicU16`, `AtomicI16` | `target_has_atomic = "16"`, or `portable-atomic` has 16 bits |
-/// | `Uint<B, u32>`, `Int<B, i32>`, `Decimal<I, F, u32>`, `Decimal<I, F, i32>` | `AtomicU32`, `AtomicI32` | `target_has_atomic = "32"`, or `portable-atomic` has 32 bits |
-/// | `Uint<B, u64>`, `Int<B, i64>`, `Decimal<I, F, u64>`, `Decimal<I, F, i64>` | `AtomicU64`, `AtomicI64` | `target_has_atomic = "64"`, or `portable-atomic` has 64 bits |
-/// | `Uint<B, u128>`, `Int<B, i128>`, `Decimal<I, F, u128>`, `Decimal<I, F, i128>` | `portable_atomic::AtomicU128`, `portable_atomic::AtomicI128` | `portable-atomic` has 128 bits |
+/// | `Uint<B, u8>`, `Int<B, i8>`, `FixedBits<B, u8>`, `Decimal<I, F, u8>`, `Decimal<I, F, i8>` | `AtomicU8`, `AtomicI8` | `target_has_atomic = "8"`, or `portable-atomic` has 8 bits |
+/// | `Uint<B, u16>`, `Int<B, i16>`, `FixedBits<B, u16>`, `Decimal<I, F, u16>`, `Decimal<I, F, i16>` | `AtomicU16`, `AtomicI16` | `target_has_atomic = "16"`, or `portable-atomic` has 16 bits |
+/// | `Uint<B, u32>`, `Int<B, i32>`, `FixedBits<B, u32>`, `Decimal<I, F, u32>`, `Decimal<I, F, i32>` | `AtomicU32`, `AtomicI32` | `target_has_atomic = "32"`, or `portable-atomic` has 32 bits |
+/// | `Uint<B, u64>`, `Int<B, i64>`, `FixedBits<B, u64>`, `Decimal<I, F, u64>`, `Decimal<I, F, i64>` | `AtomicU64`, `AtomicI64` | `target_has_atomic = "64"`, or `portable-atomic` has 64 bits |
+/// | `Uint<B, u128>`, `Int<B, i128>`, `FixedBits<B, u128>`, `Decimal<I, F, u128>`, `Decimal<I, F, i128>` | `portable_atomic::AtomicU128`, `portable_atomic::AtomicI128` | `portable-atomic` has 128 bits |
 ///
 /// "`portable-atomic` has" a width where the `portable-atomic` feature is on and that crate has
 /// compare-and-swap at the width in this build.
@@ -198,7 +200,7 @@ pub trait AtomicValue: sealed::AtomicCell {}
 ///
 /// `Atomic<T>` is `#[repr(transparent)]` over the underlying cell, which stores `T`'s own native
 /// storage: a partial width sits in the low `Bits` bits, zero-extended for [`Uint`] and
-/// sign-extended for [`Int`].
+/// [`FixedBits`] and sign-extended for [`Int`].
 ///
 /// `Atomic<T>` has the size and the bit patterns of `T`, and the alignment of the cell, which is
 /// its size: on some 32-bit targets that is more than `T`'s. `as_ptr` returns a `*mut T`, which is
@@ -214,7 +216,8 @@ pub trait AtomicValue: sealed::AtomicCell {}
 /// | `fetch_and`, `fetch_or`, `fetch_xor` | the cell's own method: operands are already extended and the result stays so |
 /// | `fetch_max`, `fetch_min` | compare-and-swap loop on a storage of 8 or 16 bits; the cell's own method on a wider one, where zero- and sign-extended values order as the integer does |
 /// | `fetch_add`, `fetch_sub` (wrapping at `Bits`) | the cell's own method at a full width (`Bits == storage::BITS`); compare-and-swap loop at a partial width |
-/// | `fetch_nand` | the cell's own method for `Int` (any width) and full-width `Uint`; compare-and-swap loop for partial-width `Uint` |
+/// | `fetch_nand` | the cell's own method for `Int` (any width) and full-width `Uint` and `FixedBits`; compare-and-swap loop for partial-width `Uint` and `FixedBits` |
+/// | `bit_set`, `bit_clear`, `bit_toggle` | the cell's own `fetch_or`, `fetch_and` and `fetch_xor`, at every width |
 /// | `fetch_checked_add`, `fetch_checked_sub`, `fetch_saturating_add`, `fetch_saturating_sub` | compare-and-swap loop at every width |
 ///
 /// Whether a method of the cell is one instruction depends on the target. For a cell of up to 64
@@ -238,8 +241,8 @@ pub trait AtomicValue: sealed::AtomicCell {}
 /// For compare-and-swap loops, the successful exchange uses `order`:
 ///
 /// - Operations that always write (`fetch_add` and `fetch_sub` at a partial width, `fetch_nand`
-///   of a partial-width `Uint`, `fetch_max` and `fetch_min` on a storage of 8 or 16 bits, and the
-///   saturating forms) load and fail with `Ordering::Relaxed`.
+///   of a partial-width `Uint` or `FixedBits`, `fetch_max` and `fetch_min` on a storage of 8 or
+///   16 bits, and the saturating forms) load and fail with `Ordering::Relaxed`.
 /// - Checked forms (`fetch_checked_add` and `fetch_checked_sub`) can return what they read
 ///   without writing, so they load and fail with the strongest failure ordering allowed by
 ///   `order` (`Release` to `Relaxed`, `AcqRel` to `Acquire`, others unchanged).
@@ -251,6 +254,14 @@ pub trait AtomicValue: sealed::AtomicCell {}
 /// `fetch_checked_add` and `fetch_checked_sub` return `Ok(previous)` if the result fits in `Bits`
 /// bits, or `Err(current)` leaving the value unchanged on overflow. `fetch_saturating_add` and
 /// `fetch_saturating_sub` clamp the result to the type's bounds and return the previous value.
+///
+/// # Flags
+///
+/// `Atomic<FixedBits<B, R>>` (aliased by [`AtomicBits`]) is a set of flags. `bit_set`, `bit_clear`
+/// and `bit_toggle` change one bit in one step and return its previous value, so of the threads
+/// that race to set a bit exactly one finds it clear. `fetch_and`, `fetch_or`, `fetch_xor` and
+/// `fetch_nand` change all bits at once and return the previous flags. One bit is read with
+/// `flags.load(order).bit(index)`. There is no arithmetic, no maximum and no minimum.
 ///
 /// # Decimals
 ///
@@ -331,8 +342,8 @@ pub trait AtomicValue: sealed::AtomicCell {}
 #[repr(transparent)]
 pub struct Atomic<T: AtomicValue> {
   // The cell holds the storage of a value of `T`, as `T` holds it: a partial width zero-extended
-  // (`Uint`) or sign-extended (`Int`) into the cell's high bits. Every method writes a value of
-  // `T`, so every read is one.
+  // (`Uint` and `FixedBits`) or sign-extended (`Int`) into the cell's high bits. Every method
+  // writes a value of `T`, so every read is one.
   cell: <T as sealed::AtomicCell>::Cell,
   value: PhantomData<T>,
 }
@@ -342,6 +353,25 @@ pub type AtomicUint<Bits, Repr = <Bits as BitWidth>::Unsigned> = Atomic<Uint<Bit
 
 /// An atomic [`Int`]: `AtomicInt<U7>` is `Atomic<Int<U7, i8>>`.
 pub type AtomicInt<Bits, Repr = <Bits as BitWidth>::Signed> = Atomic<Int<Bits, Repr>>;
+
+/// An atomic set of flags: `AtomicBits<U12>` is `Atomic<FixedBits<U12>>`.
+///
+/// ```
+/// use core::sync::atomic::Ordering;
+///
+/// use karat::{AtomicBits, FixedBits, typenum::U12};
+///
+/// static FLAGS: AtomicBits<U12> = AtomicBits::<U12>::new(FixedBits::ZERO);
+///
+/// // Of the threads that set a bit, the one that finds it clear is the first.
+/// assert!(!FLAGS.bit_set(2, Ordering::AcqRel));
+/// assert!(FLAGS.bit_set(2, Ordering::AcqRel));
+/// assert!(FLAGS.load(Ordering::Acquire).bit(2));
+///
+/// assert!(FLAGS.bit_clear(2, Ordering::AcqRel));
+/// assert!(!FLAGS.load(Ordering::Acquire).bit(2));
+/// ```
+pub type AtomicBits<Bits, Repr = <Bits as BitWidth>::Unsigned> = Atomic<FixedBits<Bits, Repr>>;
 
 /// An atomic [`Decimal`]: `AtomicDecimal<U10, U8>` is `Atomic<Decimal<U10, U8, i64>>`.
 pub type AtomicDecimal<Integral, Fraction, Repr = <Sum<Integral, Fraction> as DigitCount>::Signed> =
