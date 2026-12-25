@@ -298,8 +298,8 @@ impl<'de, D: serde_core::Deserialize<'de>, P> serde_core::Deserialize<'de> for R
 
 /// The sign and the magnitude of a coefficient, in 16 limbs, which hold every one: it is at most
 /// `10^308 - 1`, below `2^1024`.
-#[cfg(feature = "maths")]
-pub(super) fn extract_coeff_mag_sign<C: InlineCore>(coeff: C) -> (bool, [u64; 16]) {
+#[cfg(any(feature = "maths", feature = "postgres-types"))]
+pub(crate) fn extract_coeff_mag_sign<C: InlineCore>(coeff: C) -> (bool, [u64; 16]) {
   (
     coeff.is_negative(Token::new()),
     coeff.magnitude(Token::new()),
