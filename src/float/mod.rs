@@ -299,6 +299,12 @@ mod word;
 /// `midpoint`, the mean of two values, which does not overflow. No native float arithmetic takes
 /// part, so the results, NaNs included, are the same on every target.
 ///
+/// `x.mul_add(&y, &z)` is `x * y + z` with one rounding, to nearest, ties to even, and
+/// `mul_add_round` takes the mode. The two operators round the product and then the sum, and where
+/// the two nearly cancel nothing but the first rounding may be left. A zero times an infinity
+/// gives the default NaN, whatever `z` is, a NaN included; otherwise the first NaN operand comes
+/// back quieted, in the order `x`, `y`, `z`.
+///
 /// For `a + b` (and `a - b` as `a + (-b)`, with a NaN `b` keeping its sign), the first row that
 /// fits decides:
 ///
@@ -653,6 +659,15 @@ mod word;
 /// // E4M3 has no infinity: a division by zero gives its NaN.
 /// assert!((f8e4m3::ONE / f8e4m3::ZERO).is_nan());
 /// assert_eq!(f16::from_f64(10.0).frexp().1, 4); // 0.625 * 2^4
+/// ```
+///
+/// ```
+/// use karat::aliases::f16;
+///
+/// // 1 + 2^-10 and 1 - 2^-10: the product rounds to 1, and `mul_add` keeps what it lacks.
+/// let (x, y) = (f16::from_bits(0x3c01), f16::from_bits(0x3bfe));
+/// assert!(x * y + f16::NEG_ONE == f16::ZERO);
+/// assert_eq!(x.mul_add(&y, &f16::NEG_ONE).to_bits(), 0x8010); // -2^-20
 /// ```
 #[repr(transparent)]
 pub struct Float<

@@ -650,7 +650,8 @@
 //! [`Uint`] or an [`Int`], truncated. The formats that have NaNs add, subtract, multiply, divide
 //! and take square roots, with the operators to nearest, ties to even, and with `add_round`,
 //! `sub_round`, `mul_round`, `div_round` and `sqrt_round` in every [`RoundingMode`], each result
-//! rounded once; they have exact and Euclidean remainders, and the mathematical constants, such as
+//! rounded once; `mul_add` and `mul_add_round` multiply and add with one rounding; they have exact
+//! and Euclidean remainders, and the mathematical constants, such as
 //! [`Float::PI`]; [`FloatNan`] has the arithmetic for generic code. `Display`, `Debug` and the
 //! exponent formats write the shortest digits that identify a value in its own format, laid out as
 //! those of `f32` and `f64`: an [`aliases::f16`] nearest to 0.1 writes `0.1`. With a precision they

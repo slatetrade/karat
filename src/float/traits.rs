@@ -561,11 +561,11 @@ pub trait BinaryFloat:
 /// which round to nearest, ties to even, and leave the bits of a NaN result open;
 /// [`add_round`](Self::add_round) and the other methods follow the rules of [`Float`] for them
 /// too. Call [`midpoint`](Self::midpoint), [`to_degrees`](Self::to_degrees),
-/// [`to_radians`](Self::to_radians), [`sqrt`](Self::sqrt), [`recip`](Self::recip),
-/// [`div_euclid`](Self::div_euclid) and [`rem_euclid`](Self::rem_euclid) on them fully qualified:
-/// they have inherent methods of these names. [`div_euclid`](Self::div_euclid) differs from that of
-/// `f32` and `f64`, which rounds the quotient before it takes the integer and so can give the next
-/// one.
+/// [`to_radians`](Self::to_radians), [`sqrt`](Self::sqrt), [`mul_add`](Self::mul_add),
+/// [`recip`](Self::recip), [`div_euclid`](Self::div_euclid) and [`rem_euclid`](Self::rem_euclid)
+/// on them fully qualified: they have inherent methods of these names.
+/// [`div_euclid`](Self::div_euclid) differs from that of `f32` and `f64`, which rounds the
+/// quotient before it takes the integer and so can give the next one.
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait FloatNan:
@@ -704,6 +704,26 @@ pub trait FloatNan:
   #[inline]
   fn sqrt(&self) -> Self {
     self.sqrt_round(RoundingMode::HalfEven)
+  }
+
+  /// Returns `self * a + b`, the exact value rounded once with `mode`.
+  ///
+  /// The two operators round twice, and can lose every digit where the product and `b` nearly
+  /// cancel. A zero times an infinity gives the default NaN, whatever `b` is, a NaN included;
+  /// otherwise the first NaN operand comes back quieted, in the order `self`, `a`, `b`. An exact
+  /// sum of zero is `+0`, or `-0` under [`RoundingMode::Floor`], but a zero product and a zero `b`
+  /// of one sign keep it. An unsupported [`X87`](crate::X87) operand gives the default NaN.
+  #[must_use]
+  fn mul_add_round(&self, a: &Self, b: &Self, mode: RoundingMode) -> Self;
+
+  /// Returns `self * a + b`, the exact value rounded once to nearest, ties to even.
+  ///
+  /// See [`mul_add_round`](Self::mul_add_round) for the rules on NaNs, infinities, zeros and
+  /// unsupported [`X87`](crate::X87) operands.
+  #[must_use]
+  #[inline]
+  fn mul_add(&self, a: &Self, b: &Self) -> Self {
+    self.mul_add_round(a, b, RoundingMode::HalfEven)
   }
 
   /// Returns `self * 2^n`, rounded once with `mode`.
@@ -1217,6 +1237,14 @@ where
   }
 
   #[inline]
+  fn mul_add_round(&self, a: &Self, b: &Self, mode: RoundingMode) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(mul_add(self, a, b; mode)),
+      Token::new(),
+    ))
+  }
+
+  #[inline]
   fn scalbn_round(&self, n: i32, mode: RoundingMode) -> Self {
     Self::wrap(R::from_word(
       repr_kernel_word!(scalbn(self; n; mode)),
@@ -1600,6 +1628,16 @@ impl FloatNan for f32 {
   }
 
   #[inline]
+  fn mul_add_round(&self, a: &Self, b: &Self, mode: RoundingMode) -> Self {
+    f32::from_bits(word::small::mul_add::<Binary32>(
+      f32::to_bits(*self),
+      f32::to_bits(*a),
+      f32::to_bits(*b),
+      mode,
+    ))
+  }
+
+  #[inline]
   fn scalbn_round(&self, n: i32, mode: RoundingMode) -> Self {
     f32::from_bits(word::small::scalbn::<Binary32>(
       f32::to_bits(*self),
@@ -1957,6 +1995,16 @@ impl FloatNan for f64 {
   #[inline]
   fn sqrt_round(&self, mode: RoundingMode) -> Self {
     f64::from_bits(word::wide::sqrt::<Binary64>(u128::from(f64::to_bits(*self)), mode) as u64)
+  }
+
+  #[inline]
+  fn mul_add_round(&self, a: &Self, b: &Self, mode: RoundingMode) -> Self {
+    f64::from_bits(word::wide::mul_add::<Binary64>(
+      u128::from(f64::to_bits(*self)),
+      u128::from(f64::to_bits(*a)),
+      u128::from(f64::to_bits(*b)),
+      mode,
+    ) as u64)
   }
 
   #[inline]

@@ -59,6 +59,10 @@ FEATURES
   division toward zero, and `remainder`, that of the division to nearest; `div_euclid` and
   `rem_euclid`, each the exact value rounded once; `scalbn` and `scalbn_round`, `ilogb` and
   `frexp`. `FloatNan` has them for generic code, `rem` as `%`, and for `f32` and `f64`.
+- `Float`: `mul_add_round` and `mul_add`, `self * a + b` with one rounding, in any `RoundingMode`
+  and to nearest, ties to even, as `const fn`s of every storage of the formats that have NaNs, and
+  through `FloatNan` for `f32` and `f64`. A zero times an infinity is invalid whatever the addend
+  is.
 
 # 0.1.0 (December 26th, 2026)
 

@@ -1,8 +1,8 @@
 //! Bit patterns of the value constants of each binary floating-point format, computed once as
 //! `u128` words, and the kernels on the bits: classification, sign, order, rounding, unpacking,
-//! arithmetic, division, remainders, square root, powers of two, integral rounding, neighbors and
-//! the shortest decimal digits, in a `u32` family for the formats of up to 32 bits and a `u128`
-//! family for the wider ones.
+//! arithmetic, fused multiplication and addition, division, remainders, square root, powers of
+//! two, integral rounding, neighbors and the shortest decimal digits, in a `u32` family for the
+//! formats of up to 32 bits and a `u128` family for the wider ones.
 
 use super::format::{Encoding, Spec};
 
@@ -1009,6 +1009,138 @@ macro_rules! kernels {
       #[inline]
       pub(in crate::float) const fn mul<F: Spec>(a: $word, b: $word, mode: RoundingMode) -> $word {
         product::<F>(a, b, mode).bits
+      }
+
+      /// `a * b + c` in one word. Requires finite numbers that are not zero, and
+      /// `2 * PRECISION + 4 <= BITS`.
+      #[inline]
+      const fn fused_word<F: Spec>(
+        a: Number,
+        b: Number,
+        c: Number,
+        mode: RoundingMode,
+      ) -> Packed<$word> {
+        // Each leading bit goes to the third place from the top, or that of the product one below
+        // it.
+        let shift = a.1.leading_zeros() + b.1.leading_zeros() - ($word::BITS + 2);
+        let up = c.1.leading_zeros() - 2;
+        combine::<F>(
+          (a.0 != b.0, (a.1 * b.1) << shift, a.2 + b.2 - shift as i32),
+          (c.0, c.1 << up, c.2 - up as i32),
+          mode,
+        )
+      }
+
+      /// A finite number whose significand has two words: its sign, the high word, the low word,
+      /// and the exponent of the lowest bit of the low word.
+      type WideNumber = (bool, $word, $word, i32);
+
+      /// `(high * 2^BITS + low) / 2^shift` rounded to odd, the high word first.
+      #[inline]
+      const fn shift_right_odd_pair(high: $word, low: $word, shift: u32) -> ($word, $word) {
+        if shift >= $word::BITS {
+          let low_lost = (low != 0) as $word;
+          (0, shift_right_odd(high, shift - $word::BITS) | low_lost)
+        } else {
+          // An unbounded shift by the width gives zero, so a shift by zero needs no case of its
+          // own.
+          let up = $word::BITS - shift;
+          let lost = (low.unbounded_shl(up) != 0) as $word;
+          (
+            high >> shift,
+            high.unbounded_shl(up) | (low >> shift) | lost,
+          )
+        }
+      }
+
+      /// As `combine`, for numbers of two words, of which none is zero.
+      #[inline]
+      const fn combine_pair<F: Spec>(
+        x: WideNumber,
+        y: WideNumber,
+        mode: RoundingMode,
+      ) -> Packed<$word> {
+        // `x` has the larger exponent.
+        let (x, y) = if x.3 < y.3 { (y, x) } else { (x, y) };
+        let (high, low) = shift_right_odd_pair(y.1, y.2, x.3.abs_diff(y.3));
+        if x.0 == y.0 {
+          let (low, carry) = x.2.overflowing_add(low);
+          return round_pair::<F>(x.0, x.3, x.1 + high + carry as $word, low, mode);
+        }
+        let (negative, large, small) = if x.1 < high || (x.1 == high && x.2 < low) {
+          (y.0, (high, low), (x.1, x.2))
+        } else {
+          (x.0, (x.1, x.2), (high, low))
+        };
+        let (low, borrow) = large.1.overflowing_sub(small.1);
+        let high = large.0 - small.0 - borrow as $word;
+        if high == 0 && low == 0 {
+          return zero_sum::<F>(x.0, y.0, mode);
+        }
+        round_pair::<F>(negative, x.3, high, low, mode)
+      }
+
+      /// `a * b + c` in two words. Requires finite numbers that are not zero.
+      #[inline]
+      pub(in crate::float) const fn fused_pair<F: Spec>(
+        a: Number,
+        b: Number,
+        c: Number,
+        mode: RoundingMode,
+      ) -> Packed<$word> {
+        // As in `fused_word`, from the top of the high word.
+        let shift = a.1.leading_zeros() + b.1.leading_zeros() - 2;
+        let (low, high) = exact_product::<F>(a.1, b.1);
+        let (high, low) = if shift >= $word::BITS {
+          // The product has fewer bits than a word, so `high` is zero.
+          (low << (shift - $word::BITS), 0)
+        } else {
+          (
+            (high << shift) | (low >> ($word::BITS - shift)),
+            low << shift,
+          )
+        };
+        let up = c.1.leading_zeros() - 2;
+        combine_pair::<F>(
+          (a.0 != b.0, high, low, a.2 + b.2 - shift as i32),
+          (c.0, c.1 << up, 0, c.2 - (up + $word::BITS) as i32),
+          mode,
+        )
+      }
+
+      /// `a * b + c`, rounded once with `mode`.
+      #[inline]
+      const fn fused<F: Spec>(a: $word, b: $word, c: $word, mode: RoundingMode) -> Packed<$word> {
+        if !is_finite::<F>(a) || !is_finite::<F>(b) || is_zero::<F>(a) || is_zero::<F>(b) {
+          // The product is a zero, an infinity or a NaN, which needs no rounding. The NaN of a
+          // zero times an infinity comes before `c` in the sum, so it is the result whatever `c`
+          // is.
+          return sum::<F>(product::<F>(a, b, mode).bits, c, false, 0, mode);
+        }
+        if !is_finite::<F>(c) {
+          // The product is a number, as `a` is, and no number changes an infinite or a NaN `c`.
+          return sum::<F>(a, c, false, 0, mode);
+        }
+        if is_zero::<F>(c) {
+          // The product is not zero. Where it rounds to zero, it keeps its sign.
+          return product::<F>(a, b, mode);
+        }
+        let (a, b, c) = (number::<F>(a), number::<F>(b), number::<F>(c));
+        if 2 * F::PRECISION + 4 <= $word::BITS {
+          fused_word::<F>(a, b, c, mode)
+        } else {
+          fused_pair::<F>(a, b, c, mode)
+        }
+      }
+
+      #[inline]
+      pub(in crate::float) const fn mul_add<F: Spec>(
+        a: $word,
+        b: $word,
+        c: $word,
+        mode: RoundingMode,
+      ) -> $word {
+        fused::<F>(a, b, c, mode).bits
       }
 
       /// The infinity with the sign `negative`, or the NaN that stands for it where the encoding

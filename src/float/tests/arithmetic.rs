@@ -239,7 +239,7 @@ pub(super) fn is_nearest(model: Model, line: &Line, bits: u16, exact: f64) -> bo
 
 /// `a + b` as its rounding to an `f64` and the exact error of that rounding.
 #[inline]
-fn two_sum(a: f64, b: f64) -> (f64, f64) {
+pub(super) fn two_sum(a: f64, b: f64) -> (f64, f64) {
   let sum = a + b;
   let part = sum - a;
   (sum, (a - (sum - part)) + (b - part))

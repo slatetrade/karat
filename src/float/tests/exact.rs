@@ -771,6 +771,106 @@ pub(super) fn product(model: Model, a: u128, b: u128, mode: RoundingMode) -> u12
   round(model, &exact, mode).bits
 }
 
+/// `a * b + c`, from exact integers.
+pub(super) fn fused(model: Model, a: u128, b: u128, c: u128, mode: RoundingMode) -> u128 {
+  let (ca, a_neg) = model.decode(a);
+  let (cb, b_neg) = model.decode(b);
+  let (cc, c_neg) = model.decode(c);
+  let nan = model.nan_bits().expect("format has NaN");
+  let sign_bit = 1u128 << (model.bits() - 1);
+
+  if ca.is_unsupported() || cb.is_unsupported() || cc.is_unsupported() {
+    return nan;
+  }
+  let prod_invalid = (ca.is_zero() && matches!(cb, Class::Infinity))
+    || (matches!(ca, Class::Infinity) && cb.is_zero());
+  if prod_invalid {
+    return nan;
+  }
+  if matches!(ca, Class::QuietNan | Class::SignalingNan) {
+    return model_quiet(model, a);
+  }
+  if matches!(cb, Class::QuietNan | Class::SignalingNan) {
+    return model_quiet(model, b);
+  }
+  if matches!(cc, Class::QuietNan | Class::SignalingNan) {
+    return model_quiet(model, c);
+  }
+
+  let prod_neg = a_neg != b_neg;
+  let prod_inf = matches!(ca, Class::Infinity) || matches!(cb, Class::Infinity);
+  let c_inf = matches!(cc, Class::Infinity);
+  if prod_inf && c_inf && prod_neg != c_neg {
+    return nan;
+  }
+  if prod_inf {
+    let inf = model.infinity_bits().expect("format has infinity");
+    return if prod_neg { sign_bit | inf } else { inf };
+  }
+  if c_inf {
+    return c;
+  }
+
+  if ca.is_zero() || cb.is_zero() {
+    if cc.is_zero() {
+      let neg = if prod_neg == c_neg {
+        prod_neg
+      } else {
+        matches!(mode, RoundingMode::Floor)
+      };
+      return if neg { sign_bit } else { 0 };
+    }
+    let (sc, ec) = model.finite(c);
+    return encode(model, c_neg, &BigInt::from(sc), ec);
+  }
+
+  let (sa, ea) = model.finite(a);
+  let (sb, eb) = model.finite(b);
+  let prod_sig = BigInt::from(sa) * BigInt::from(sb);
+  let prod_exp = ea + eb;
+  if cc.is_zero() {
+    return round(
+      model,
+      &Exact {
+        negative: prod_neg,
+        significand: prod_sig,
+        exponent: prod_exp,
+      },
+      mode,
+    )
+    .bits;
+  }
+
+  let (sc, ec) = model.finite(c);
+  let common = prod_exp.min(ec);
+  let mut vp = prod_sig << ((prod_exp - common) as usize);
+  if prod_neg {
+    vp = -vp;
+  }
+  let mut vc = BigInt::from(sc) << ((ec - common) as usize);
+  if c_neg {
+    vc = -vc;
+  }
+  let total = vp + vc;
+  if total.sign() == Sign::NoSign {
+    return if matches!(mode, RoundingMode::Floor) {
+      sign_bit
+    } else {
+      0
+    };
+  }
+  round(
+    model,
+    &Exact {
+      negative: total.sign() == Sign::Minus,
+      significand: BigInt::from(total.magnitude().clone()),
+      exponent: common,
+    },
+    mode,
+  )
+  .bits
+}
+
 /// Rounds the positive magnitude between `k * 2^step` and `(k + 1) * 2^step`, `step` being the
 /// step of the format there. `half` is its order against the middle of the two, or `None` if it is
 /// `k * 2^step`.
