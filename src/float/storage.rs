@@ -646,6 +646,58 @@ macro_rules! float_arithmetic_methods {
     pub const fn recip(&self) -> Self {
       Self::ONE.div_round(self, RoundingMode::HalfEven)
     }
+
+    /// Returns the remainder of the division of `self` by `rhs` rounded toward zero, exactly, as
+    /// `%` does.
+    ///
+    /// It has the sign of `self`, a zero included, and is smaller in magnitude than `rhs`. An
+    /// infinite `self` and a zero `rhs` give the default NaN, and an infinite `rhs` gives `self`.
+    /// For [`f80`](crate::f80) and [`f128`](crate::aliases::f128), the time grows with the
+    /// distance of the exponents, one step for every 64 binades. An unsupported
+    /// [`X87`](crate::X87) operand gives the default NaN.
+    #[must_use]
+    #[inline]
+    pub const fn rem(&self, rhs: &Self) -> Self {
+      Self::of_word(kernel_word!(rem(self, rhs)))
+    }
+
+    /// Returns `self - n * rhs`, exactly, for the integer `n` nearest to `self / rhs`, the even
+    /// one of two, as IEEE 754's `remainder` does.
+    ///
+    /// Its magnitude is at most half that of `rhs`, and a zero has the sign of `self`. The special
+    /// operands are those of [`rem`](Self::rem).
+    #[must_use]
+    #[inline]
+    pub const fn remainder(&self, rhs: &Self) -> Self {
+      Self::of_word(kernel_word!(remainder(self, rhs)))
+    }
+
+    /// Returns the integer `n` for which `self - n * rhs` is at least zero and less than the
+    /// magnitude of `rhs`, rounded once to nearest, ties to even.
+    ///
+    /// It is exact while `n` has at most [`MANTISSA_DIGITS`](Self::MANTISSA_DIGITS) bits, also
+    /// where `self / rhs` rounds up to the next integer. The `div_euclid` of `f32` and `f64`
+    /// rounds the quotient before it takes the integer, and so can give the next one; this method
+    /// does not. A zero, an infinity and a zero `rhs` give what `self / rhs` gives; a finite
+    /// `self` over an infinity gives zero, or a one for a negative `self`, with the sign of the
+    /// quotient.
+    #[must_use]
+    #[inline]
+    pub const fn div_euclid(&self, rhs: &Self) -> Self {
+      Self::of_word(kernel_word!(div_euclid(self, rhs)))
+    }
+
+    /// Returns the remainder of `self` by `rhs` that is at least zero and less than the magnitude
+    /// of `rhs`, rounded once to nearest, ties to even.
+    ///
+    /// A negative `self` that is small beside `rhs` can round to the magnitude of `rhs` itself. A
+    /// zero has the sign of `self`. The special operands are those of [`rem`](Self::rem), but a
+    /// negative number gives infinity for an infinite `rhs`.
+    #[must_use]
+    #[inline]
+    pub const fn rem_euclid(&self, rhs: &Self) -> Self {
+      Self::of_word(kernel_word!(rem_euclid(self, rhs)))
+    }
   };
 }
 

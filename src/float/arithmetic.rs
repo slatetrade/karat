@@ -2,7 +2,7 @@
 
 use core::{
   iter::{Product, Sum},
-  ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Sub, SubAssign},
+  ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Rem, RemAssign, Sub, SubAssign},
 };
 
 use super::{
@@ -99,6 +99,7 @@ float_operator!(Add add, AddAssign add_assign, FloatNan::add_round, RoundingMode
 float_operator!(Sub sub, SubAssign sub_assign, FloatNan::sub_round, RoundingMode::HalfEven);
 float_operator!(Mul mul, MulAssign mul_assign, FloatNan::mul_round, RoundingMode::HalfEven);
 float_operator!(Div div, DivAssign div_assign, FloatNan::div_round, RoundingMode::HalfEven);
+float_operator!(Rem rem, RemAssign rem_assign, Float::rem_toward_zero);
 
 impl<E, M, C: NanEncoding, R> Sum for Float<E, M, C, R>
 where

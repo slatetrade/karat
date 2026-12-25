@@ -14,7 +14,10 @@ use crate::{
   BinaryFloat, Float, FloatLayout, FloatNan, Ieee, NanEncoding, NanOnly, RoundingMode, X87,
   aliases::{self, bf16, f8e4m3, f8e5m2, f80},
   bigint::{MODES, Tier, floats::Words, tier},
-  float::{format::Spec, word},
+  float::{
+    format::{Binary32, Binary64, Spec},
+    word,
+  },
 };
 
 /// Checks every pair of an 8-bit format (thinned in Debug and Miri) in both `word::small` and
@@ -50,11 +53,66 @@ fn check_8bit_exhaustive<F: Spec>(model: Model) {
         );
         wide_pairs += 1;
       }
+
+      let exp_rem = exact::residue(model, a128, b128, false);
+      assert_eq!(
+        u128::from(word::small::rem::<F>(a, b)),
+        exp_rem,
+        "small rem {model:?} a={a:#04x} b={b:#04x}"
+      );
+      small_pairs += 1;
+      assert_eq!(
+        word::wide::rem::<F>(a128, b128),
+        exp_rem,
+        "wide rem {model:?} a={a:#04x} b={b:#04x}"
+      );
+      wide_pairs += 1;
+
+      let exp_remainder = exact::residue(model, a128, b128, true);
+      assert_eq!(
+        u128::from(word::small::remainder::<F>(a, b)),
+        exp_remainder,
+        "small remainder {model:?} a={a:#04x} b={b:#04x}"
+      );
+      small_pairs += 1;
+      assert_eq!(
+        word::wide::remainder::<F>(a128, b128),
+        exp_remainder,
+        "wide remainder {model:?} a={a:#04x} b={b:#04x}"
+      );
+      wide_pairs += 1;
+
+      let (exp_div_euclid, exp_rem_euclid) = exact::euclid(model, a128, b128);
+      assert_eq!(
+        u128::from(word::small::div_euclid::<F>(a, b)),
+        exp_div_euclid,
+        "small div_euclid {model:?} a={a:#04x} b={b:#04x}"
+      );
+      small_pairs += 1;
+      assert_eq!(
+        word::wide::div_euclid::<F>(a128, b128),
+        exp_div_euclid,
+        "wide div_euclid {model:?} a={a:#04x} b={b:#04x}"
+      );
+      wide_pairs += 1;
+
+      assert_eq!(
+        u128::from(word::small::rem_euclid::<F>(a, b)),
+        exp_rem_euclid,
+        "small rem_euclid {model:?} a={a:#04x} b={b:#04x}"
+      );
+      small_pairs += 1;
+      assert_eq!(
+        word::wide::rem_euclid::<F>(a128, b128),
+        exp_rem_euclid,
+        "wide rem_euclid {model:?} a={a:#04x} b={b:#04x}"
+      );
+      wide_pairs += 1;
     }
   }
   if tier().is_full() {
-    assert_eq!(small_pairs, 524_288, "small count {model:?}");
-    assert_eq!(wide_pairs, 524_288, "wide count {model:?}");
+    assert_eq!(small_pairs, 786_432, "small count {model:?}");
+    assert_eq!(wide_pairs, 786_432, "wide count {model:?}");
   } else {
     assert!(small_pairs > 0 && small_pairs == wide_pairs);
   }
@@ -240,6 +298,134 @@ fn f16_and_bf16_recip() {
   });
 }
 
+/// Checks `rem`, `remainder`, `div_euclid` and `rem_euclid` on random pairs of a 16-bit format,
+/// where every second pair has `b`'s exponent within 30 below `a`'s.
+#[inline(never)]
+fn check_16bit_rem_and_euclid(
+  model: Model,
+  seed: u64,
+  rem: fn(u16, u16) -> u16,
+  remainder: fn(u16, u16) -> u16,
+  div_euclid: fn(u16, u16) -> u16,
+  rem_euclid: fn(u16, u16) -> u16,
+) {
+  let line = Line::new(model);
+  let decoded = line.decode_all(model);
+  let fast_count = match tier() {
+    Tier::Full => 1usize << 24,
+    Tier::Debug => 1 << 11,
+    Tier::Miri => 8,
+  };
+  let model_count = match tier() {
+    Tier::Full => 1usize << 16,
+    Tier::Debug => 1 << 8,
+    Tier::Miri => 4,
+  };
+  let exp_mask = ((1u16 << model.exp_bits) - 1) << model.sig_bits;
+  let mut words = Words::new(seed);
+  let draw_pair = |words: &mut Words, idx: usize| -> (u16, u16) {
+    let w = words.next();
+    let a = w as u16;
+    let mut b = (w >> 16) as u16;
+    if idx & 1 == 1 {
+      let ea = ((a & exp_mask) >> model.sig_bits) as i32;
+      let delta = ((w >> 32) % 31) as i32;
+      let eb = (ea - delta).max(0) as u16;
+      b = (b & !exp_mask) | (eb << model.sig_bits);
+    }
+    (a, b)
+  };
+
+  for idx in 0..fast_count {
+    let (a, b) = draw_pair(&mut words, idx);
+    let (da, db) = (decoded[usize::from(a)], decoded[usize::from(b)]);
+    let got_rem = rem(a, b);
+    let got_rem_euclid = rem_euclid(a, b);
+    if !da.is_nan() && !db.is_nan() && da.is_finite() && db != 0.0 {
+      let r = da % db;
+      assert_eq!(
+        decoded[usize::from(got_rem)].to_bits(),
+        r.to_bits(),
+        "{model:?} rem a={a:#06x} b={b:#06x} got={got_rem:#06x} r={r:?}"
+      );
+      if r < 0.0 {
+        assert!(
+          is_nearest(model, &line, got_rem_euclid, r + db.abs()),
+          "{model:?} rem_euclid a={a:#06x} b={b:#06x} got={got_rem_euclid:#06x} r={r:?}"
+        );
+      } else {
+        assert_eq!(
+          decoded[usize::from(got_rem_euclid)].to_bits(),
+          r.to_bits(),
+          "{model:?} rem_euclid a={a:#06x} b={b:#06x} got={got_rem_euclid:#06x} r={r:?}"
+        );
+      }
+    } else {
+      assert_eq!(
+        u128::from(got_rem),
+        exact::residue(model, u128::from(a), u128::from(b), false),
+        "{model:?} special rem a={a:#06x} b={b:#06x}"
+      );
+      assert_eq!(
+        u128::from(got_rem_euclid),
+        exact::euclid(model, u128::from(a), u128::from(b)).1,
+        "{model:?} special rem_euclid a={a:#06x} b={b:#06x}"
+      );
+    }
+  }
+
+  for idx in 0..model_count {
+    let (a, b) = draw_pair(&mut words, idx);
+    let (a128, b128) = (u128::from(a), u128::from(b));
+    assert_eq!(
+      u128::from(remainder(a, b)),
+      exact::residue(model, a128, b128, true),
+      "{model:?} remainder a={a:#06x} b={b:#06x}"
+    );
+    assert_eq!(
+      u128::from(div_euclid(a, b)),
+      exact::euclid(model, a128, b128).0,
+      "{model:?} div_euclid a={a:#06x} b={b:#06x}"
+    );
+  }
+}
+
+#[test]
+fn f16_rem_and_euclid() {
+  check_16bit_rem_and_euclid(
+    F16,
+    32_11,
+    |a, b| aliases::f16::rem(&aliases::f16::from_bits(a), &aliases::f16::from_bits(b)).to_bits(),
+    |a, b| {
+      aliases::f16::from_bits(a)
+        .remainder(&aliases::f16::from_bits(b))
+        .to_bits()
+    },
+    |a, b| {
+      aliases::f16::from_bits(a)
+        .div_euclid(&aliases::f16::from_bits(b))
+        .to_bits()
+    },
+    |a, b| {
+      aliases::f16::from_bits(a)
+        .rem_euclid(&aliases::f16::from_bits(b))
+        .to_bits()
+    },
+  );
+}
+
+#[test]
+fn bf16_rem_and_euclid() {
+  check_16bit_rem_and_euclid(
+    BF16,
+    32_12,
+    |a, b| bf16::rem(&bf16::from_bits(a), &bf16::from_bits(b)).to_bits(),
+    |a, b| bf16::from_bits(a).remainder(&bf16::from_bits(b)).to_bits(),
+    |a, b| bf16::from_bits(a).div_euclid(&bf16::from_bits(b)).to_bits(),
+    |a, b| bf16::from_bits(a).rem_euclid(&bf16::from_bits(b)).to_bits(),
+  );
+}
+
 /// Draws a pair of encodings for `f32`, `f64`, `f80` or `f128` for division: every third pair
 /// places the quotient exponent near `emax`, `emin` or `quantum`, one in ten constructs an exact
 /// quotient `a = b * q` for a small odd `q`, and occasional pairs include zeros, infinities, NaNs
@@ -417,6 +603,196 @@ fn wide_f128_div() {
   );
 }
 
+/// Draws a pair for remainder and Euclidean tests: when `close`, finite-nonzero exponent fields
+/// are at most 200 apart; otherwise at any distance.
+fn rem_pair(words: &mut Words, model: Model, i: usize, close: bool) -> (u128, u128) {
+  let exp_max = (1i32 << model.exp_bits) - 1;
+  let sign_bit = 1u128 << (model.bits() - 1);
+  let sig_mask = u128::MAX >> (128 - model.sig_bits);
+
+  let exp_a = if i.is_multiple_of(8) {
+    let r = (words.next() % 8) as i32;
+    if r < 4 { r } else { exp_max - (r - 4) }
+  } else {
+    (words.next() % (exp_max as u64 + 1)) as i32
+  };
+  let exp_b = if close {
+    match words.next() % 16 {
+      0 => exp_a,
+      1 => (exp_a + 1).min(exp_max),
+      2 => (exp_a - 1).max(0),
+      3 => (exp_a + 2).min(exp_max),
+      4 => exp_max,
+      5 => 0,
+      _ => {
+        let delta = (words.next() % 201) as i32;
+        (exp_a - delta).max(0)
+      }
+    }
+  } else if i.is_multiple_of(4) {
+    let r = (words.next() % 8) as i32;
+    if r < 4 { r } else { exp_max - (r - 4) }
+  } else {
+    (words.next() % (exp_max as u64 + 1)) as i32
+  };
+  let draw_sig = |words: &mut Words, exp: i32| -> u128 {
+    if exp == 0 && close && exp_a > 200 {
+      return 0;
+    }
+    let raw = ((u128::from(words.next()) << 64) | u128::from(words.next())) & sig_mask;
+    if words.next() % 5 < 2 {
+      let top_bits = ((words.next() % 6) as u32) + 1;
+      let shift = model.sig_bits.saturating_sub(top_bits);
+      let top = raw & !((1u128 << shift) - 1);
+      top | u128::from(words.next() & 1)
+    } else {
+      raw
+    }
+  };
+  let mut sa = draw_sig(words, exp_a);
+  let mut sb = draw_sig(words, exp_b);
+  if matches!(model.kind, Kind::X87) && !i.is_multiple_of(20) {
+    let j = 1u128 << (model.sig_bits - 1);
+    if exp_a != 0 {
+      sa |= j;
+    }
+    if exp_b != 0 {
+      sb |= j;
+    }
+  }
+  let sign_a = if words.next() & 1 == 1 { sign_bit } else { 0 };
+  let sign_b = if words.next() & 1 == 1 { sign_bit } else { 0 };
+  let a = sign_a | ((exp_a as u128) << model.sig_bits) | sa;
+  let b = sign_b | ((exp_b as u128) << model.sig_bits) | sb;
+  (a, b)
+}
+
+#[inline(never)]
+fn check_wide_rem_euclid<A: rustc_apfloat::Float>(
+  model: Model,
+  seed: u64,
+  rem: fn(u128, u128) -> u128,
+  remainder: fn(u128, u128) -> u128,
+  div_euclid: fn(u128, u128) -> u128,
+  rem_euclid: fn(u128, u128) -> u128,
+) {
+  let ap_close = match tier() {
+    Tier::Full => 1usize << 17,
+    Tier::Debug => 1 << 8,
+    Tier::Miri => 2,
+  };
+  let ap_far = match tier() {
+    Tier::Full => 64usize,
+    Tier::Debug => 4,
+    Tier::Miri => 0,
+  };
+  let model_count = match tier() {
+    Tier::Full => 1usize << 14,
+    Tier::Debug => 1 << 7,
+    Tier::Miri => 2,
+  };
+
+  let mut words = Words::new(seed);
+  for i in 0..ap_close {
+    let (a, b) = rem_pair(&mut words, model, i, true);
+    let (ca, _) = model.decode(a);
+    let (cb, _) = model.decode(b);
+    if ca.is_unsupported() || cb.is_unsupported() {
+      continue;
+    }
+    let (ap_a, ap_b) = (A::from_bits(a), A::from_bits(b));
+    assert_eq!(
+      rem(a, b),
+      ap_a.c_fmod(ap_b).value.to_bits(),
+      "apfloat c_fmod {model:?} a={a:#x} b={b:#x}"
+    );
+    assert_eq!(
+      remainder(a, b),
+      ap_a.ieee_rem(ap_b).value.to_bits(),
+      "apfloat ieee_rem {model:?} a={a:#x} b={b:#x}"
+    );
+  }
+  for i in 0..ap_far {
+    let (a, b) = rem_pair(&mut words, model, i, false);
+    let (ca, _) = model.decode(a);
+    let (cb, _) = model.decode(b);
+    if ca.is_unsupported() || cb.is_unsupported() {
+      continue;
+    }
+    let (ap_a, ap_b) = (A::from_bits(a), A::from_bits(b));
+    assert_eq!(
+      rem(a, b),
+      ap_a.c_fmod(ap_b).value.to_bits(),
+      "apfloat far c_fmod {model:?} a={a:#x} b={b:#x}"
+    );
+    assert_eq!(
+      remainder(a, b),
+      ap_a.ieee_rem(ap_b).value.to_bits(),
+      "apfloat far ieee_rem {model:?} a={a:#x} b={b:#x}"
+    );
+  }
+  for i in 0..model_count {
+    let (a, b) = rem_pair(&mut words, model, i, i & 1 == 0);
+    assert_eq!(
+      rem(a, b),
+      exact::residue(model, a, b, false),
+      "model rem {model:?} a={a:#x} b={b:#x}"
+    );
+    assert_eq!(
+      remainder(a, b),
+      exact::residue(model, a, b, true),
+      "model remainder {model:?} a={a:#x} b={b:#x}"
+    );
+    let (exp_div, exp_rem) = exact::euclid(model, a, b);
+    assert_eq!(
+      div_euclid(a, b),
+      exp_div,
+      "model div_euclid {model:?} a={a:#x} b={b:#x}"
+    );
+    assert_eq!(
+      rem_euclid(a, b),
+      exp_rem,
+      "model rem_euclid {model:?} a={a:#x} b={b:#x}"
+    );
+  }
+}
+
+#[test]
+fn wide_f80_rem_euclid() {
+  check_wide_rem_euclid::<ieee::X87DoubleExtended>(
+    F80,
+    81_02,
+    |a, b| f80::rem(&f80::from_bits(a), &f80::from_bits(b)).to_bits(),
+    |a, b| f80::from_bits(a).remainder(&f80::from_bits(b)).to_bits(),
+    |a, b| f80::from_bits(a).div_euclid(&f80::from_bits(b)).to_bits(),
+    |a, b| f80::from_bits(a).rem_euclid(&f80::from_bits(b)).to_bits(),
+  );
+}
+
+#[test]
+fn wide_f128_rem_euclid() {
+  check_wide_rem_euclid::<ieee::Quad>(
+    F128,
+    129_02,
+    |a, b| aliases::f128::rem(&aliases::f128::from_bits(a), &aliases::f128::from_bits(b)).to_bits(),
+    |a, b| {
+      aliases::f128::from_bits(a)
+        .remainder(&aliases::f128::from_bits(b))
+        .to_bits()
+    },
+    |a, b| {
+      aliases::f128::from_bits(a)
+        .div_euclid(&aliases::f128::from_bits(b))
+        .to_bits()
+    },
+    |a, b| {
+      aliases::f128::from_bits(a)
+        .rem_euclid(&aliases::f128::from_bits(b))
+        .to_bits()
+    },
+  );
+}
+
 #[test]
 fn native_f32_div() {
   let hw_count = match tier() {
@@ -557,6 +933,224 @@ fn native_f64_div() {
       u128::from(FloatNan::recip(&x).to_bits()),
       exact::quotient(F64, one, a, RoundingMode::HalfEven),
       "f64 model recip a={a:#018x}"
+    );
+  }
+}
+
+#[test]
+fn native_f32_rem_euclid() {
+  let hw_count = match tier() {
+    Tier::Full => 1usize << 20,
+    Tier::Debug => 4096,
+    Tier::Miri => 64,
+  };
+  let ap_close = match tier() {
+    Tier::Full => 1usize << 17,
+    Tier::Debug => 1 << 8,
+    Tier::Miri => 2,
+  };
+  let ap_far = match tier() {
+    Tier::Full => 64usize,
+    Tier::Debug => 4,
+    Tier::Miri => 0,
+  };
+  let model_count = match tier() {
+    Tier::Full => 1usize << 15,
+    Tier::Debug => 256,
+    Tier::Miri => 2,
+  };
+
+  let mut words = Words::new(33_02);
+  for i in 0..hw_count {
+    let (a, b) = rem_pair(&mut words, F32, i, i & 1 == 0);
+    let (x, y) = (f32::from_bits(a as u32), f32::from_bits(b as u32));
+    let hw_rem = x % y;
+    if !hw_rem.is_nan() {
+      assert_eq!(
+        word::small::rem::<Binary32>(a as u32, b as u32),
+        hw_rem.to_bits(),
+        "f32 hw rem a={a:#010x} b={b:#010x}"
+      );
+    }
+    let hw_rem_euclid = f32::rem_euclid(x, y);
+    if !hw_rem_euclid.is_nan() {
+      assert_eq!(
+        FloatNan::rem_euclid(&x, &y).to_bits(),
+        hw_rem_euclid.to_bits(),
+        "f32 hw rem_euclid a={a:#010x} b={b:#010x}"
+      );
+    }
+  }
+
+  for i in 0..ap_close {
+    let (a, b) = rem_pair(&mut words, F32, i, true);
+    let (x, y) = (f32::from_bits(a as u32), f32::from_bits(b as u32));
+    let (ap_a, ap_b) = (ieee::Single::from_bits(a), ieee::Single::from_bits(b));
+    assert_eq!(
+      u128::from(word::small::rem::<Binary32>(a as u32, b as u32)),
+      ap_a.c_fmod(ap_b).value.to_bits(),
+      "f32 apfloat c_fmod a={a:#010x} b={b:#010x}"
+    );
+    assert_eq!(
+      u128::from(FloatNan::remainder(&x, &y).to_bits()),
+      ap_a.ieee_rem(ap_b).value.to_bits(),
+      "f32 apfloat ieee_rem a={a:#010x} b={b:#010x}"
+    );
+  }
+  for i in 0..ap_far {
+    let (a, b) = rem_pair(&mut words, F32, i, false);
+    let (x, y) = (f32::from_bits(a as u32), f32::from_bits(b as u32));
+    let (ap_a, ap_b) = (ieee::Single::from_bits(a), ieee::Single::from_bits(b));
+    assert_eq!(
+      u128::from(word::small::rem::<Binary32>(a as u32, b as u32)),
+      ap_a.c_fmod(ap_b).value.to_bits(),
+      "f32 apfloat far c_fmod a={a:#010x} b={b:#010x}"
+    );
+    assert_eq!(
+      u128::from(FloatNan::remainder(&x, &y).to_bits()),
+      ap_a.ieee_rem(ap_b).value.to_bits(),
+      "f32 apfloat far ieee_rem a={a:#010x} b={b:#010x}"
+    );
+  }
+
+  for i in 0..model_count {
+    let (a, b) = rem_pair(&mut words, F32, i, i & 1 == 0);
+    let (x, y) = (f32::from_bits(a as u32), f32::from_bits(b as u32));
+    assert_eq!(
+      u128::from(word::small::rem::<Binary32>(a as u32, b as u32)),
+      exact::residue(F32, a, b, false),
+      "f32 model rem a={a:#010x} b={b:#010x}"
+    );
+    assert_eq!(
+      u128::from(FloatNan::remainder(&x, &y).to_bits()),
+      exact::residue(F32, a, b, true),
+      "f32 model remainder a={a:#010x} b={b:#010x}"
+    );
+    let (exp_div, exp_rem) = exact::euclid(F32, a, b);
+    assert_eq!(
+      u128::from(FloatNan::div_euclid(&x, &y).to_bits()),
+      exp_div,
+      "f32 model div_euclid a={a:#010x} b={b:#010x}"
+    );
+    assert_eq!(
+      u128::from(FloatNan::rem_euclid(&x, &y).to_bits()),
+      exp_rem,
+      "f32 model rem_euclid a={a:#010x} b={b:#010x}"
+    );
+  }
+
+  // `1.0 / 0x3eaa_aaab` rounds to 3, whereas the integer below the exact quotient is 2.
+  let y = f32::from_bits(0x3eaa_aaab);
+  assert_eq!((1.0_f32 / y).to_bits(), 3.0_f32.to_bits());
+  assert_eq!(
+    FloatNan::div_euclid(&1.0_f32, &y).to_bits(),
+    2.0_f32.to_bits()
+  );
+  assert_eq!(
+    exact::euclid(F32, u128::from(1.0_f32.to_bits()), u128::from(y.to_bits())).0,
+    u128::from(2.0_f32.to_bits())
+  );
+}
+
+#[test]
+fn native_f64_rem_euclid() {
+  let hw_count = match tier() {
+    Tier::Full => 1usize << 20,
+    Tier::Debug => 4096,
+    Tier::Miri => 64,
+  };
+  let ap_close = match tier() {
+    Tier::Full => 1usize << 17,
+    Tier::Debug => 1 << 8,
+    Tier::Miri => 2,
+  };
+  let ap_far = match tier() {
+    Tier::Full => 64usize,
+    Tier::Debug => 4,
+    Tier::Miri => 0,
+  };
+  let model_count = match tier() {
+    Tier::Full => 1usize << 15,
+    Tier::Debug => 256,
+    Tier::Miri => 2,
+  };
+
+  let mut words = Words::new(65_02);
+  for i in 0..hw_count {
+    let (a, b) = rem_pair(&mut words, F64, i, i & 1 == 0);
+    let (x, y) = (f64::from_bits(a as u64), f64::from_bits(b as u64));
+    let hw_rem = x % y;
+    if !hw_rem.is_nan() {
+      assert_eq!(
+        word::wide::rem::<Binary64>(a, b) as u64,
+        hw_rem.to_bits(),
+        "f64 hw rem a={a:#018x} b={b:#018x}"
+      );
+    }
+    let hw_rem_euclid = f64::rem_euclid(x, y);
+    if !hw_rem_euclid.is_nan() {
+      assert_eq!(
+        FloatNan::rem_euclid(&x, &y).to_bits(),
+        hw_rem_euclid.to_bits(),
+        "f64 hw rem_euclid a={a:#018x} b={b:#018x}"
+      );
+    }
+  }
+
+  for i in 0..ap_close {
+    let (a, b) = rem_pair(&mut words, F64, i, true);
+    let (x, y) = (f64::from_bits(a as u64), f64::from_bits(b as u64));
+    let (ap_a, ap_b) = (ieee::Double::from_bits(a), ieee::Double::from_bits(b));
+    assert_eq!(
+      word::wide::rem::<Binary64>(a, b),
+      ap_a.c_fmod(ap_b).value.to_bits(),
+      "f64 apfloat c_fmod a={a:#018x} b={b:#018x}"
+    );
+    assert_eq!(
+      u128::from(FloatNan::remainder(&x, &y).to_bits()),
+      ap_a.ieee_rem(ap_b).value.to_bits(),
+      "f64 apfloat ieee_rem a={a:#018x} b={b:#018x}"
+    );
+  }
+  for i in 0..ap_far {
+    let (a, b) = rem_pair(&mut words, F64, i, false);
+    let (x, y) = (f64::from_bits(a as u64), f64::from_bits(b as u64));
+    let (ap_a, ap_b) = (ieee::Double::from_bits(a), ieee::Double::from_bits(b));
+    assert_eq!(
+      word::wide::rem::<Binary64>(a, b),
+      ap_a.c_fmod(ap_b).value.to_bits(),
+      "f64 apfloat far c_fmod a={a:#018x} b={b:#018x}"
+    );
+    assert_eq!(
+      u128::from(FloatNan::remainder(&x, &y).to_bits()),
+      ap_a.ieee_rem(ap_b).value.to_bits(),
+      "f64 apfloat far ieee_rem a={a:#018x} b={b:#018x}"
+    );
+  }
+
+  for i in 0..model_count {
+    let (a, b) = rem_pair(&mut words, F64, i, i & 1 == 0);
+    let (x, y) = (f64::from_bits(a as u64), f64::from_bits(b as u64));
+    assert_eq!(
+      word::wide::rem::<Binary64>(a, b),
+      exact::residue(F64, a, b, false),
+      "f64 model rem a={a:#018x} b={b:#018x}"
+    );
+    assert_eq!(
+      u128::from(FloatNan::remainder(&x, &y).to_bits()),
+      exact::residue(F64, a, b, true),
+      "f64 model remainder a={a:#018x} b={b:#018x}"
+    );
+    let (exp_div, exp_rem) = exact::euclid(F64, a, b);
+    assert_eq!(
+      u128::from(FloatNan::div_euclid(&x, &y).to_bits()),
+      exp_div,
+      "f64 model div_euclid a={a:#018x} b={b:#018x}"
+    );
+    assert_eq!(
+      u128::from(FloatNan::rem_euclid(&x, &y).to_bits()),
+      exp_rem,
+      "f64 model rem_euclid a={a:#018x} b={b:#018x}"
     );
   }
 }
@@ -904,14 +1498,256 @@ fn special_and_golden_quotients() {
   );
 }
 
+/// Checks a slice of `(a, b, rem, remainder, div_euclid, rem_euclid)` rows in default storage,
+/// one array storage, and through the exact model.
+#[inline(never)]
+fn check_rem_euclid_rows<D, A>(model: Model, rows: &[(u128, u128, u128, u128, u128, u128)])
+where
+  D: FloatNan,
+  D::Repr: StoragePattern,
+  A: FloatNan,
+  A::Repr: StoragePattern,
+{
+  for &(a, b, exp_rem, exp_remainder, exp_div, exp_rem_euclid) in rows {
+    let (da, db) = (
+      D::from_bits(D::Repr::from_u128(a)),
+      D::from_bits(D::Repr::from_u128(b)),
+    );
+    let (aa, ab) = (
+      A::from_bits(A::Repr::from_u128(a)),
+      A::from_bits(A::Repr::from_u128(b)),
+    );
+    assert_eq!(
+      (da % db).to_bits().to_u128(),
+      exp_rem,
+      "default rem {a:#x} {b:#x}"
+    );
+    assert_eq!(
+      (aa % ab).to_bits().to_u128(),
+      exp_rem,
+      "array rem {a:#x} {b:#x}"
+    );
+    assert_eq!(
+      exact::residue(model, a, b, false),
+      exp_rem,
+      "model rem {a:#x} {b:#x}"
+    );
+
+    assert_eq!(
+      da.remainder(&db).to_bits().to_u128(),
+      exp_remainder,
+      "default remainder {a:#x} {b:#x}"
+    );
+    assert_eq!(
+      aa.remainder(&ab).to_bits().to_u128(),
+      exp_remainder,
+      "array remainder {a:#x} {b:#x}"
+    );
+    assert_eq!(
+      exact::residue(model, a, b, true),
+      exp_remainder,
+      "model remainder {a:#x} {b:#x}"
+    );
+
+    assert_eq!(
+      da.div_euclid(&db).to_bits().to_u128(),
+      exp_div,
+      "default div_euclid {a:#x} {b:#x}"
+    );
+    assert_eq!(
+      aa.div_euclid(&ab).to_bits().to_u128(),
+      exp_div,
+      "array div_euclid {a:#x} {b:#x}"
+    );
+    assert_eq!(
+      da.rem_euclid(&db).to_bits().to_u128(),
+      exp_rem_euclid,
+      "default rem_euclid {a:#x} {b:#x}"
+    );
+    assert_eq!(
+      aa.rem_euclid(&ab).to_bits().to_u128(),
+      exp_rem_euclid,
+      "array rem_euclid {a:#x} {b:#x}"
+    );
+    let (m_div, m_rem) = exact::euclid(model, a, b);
+    assert_eq!(m_div, exp_div, "model div_euclid {a:#x} {b:#x}");
+    assert_eq!(m_rem, exp_rem_euclid, "model rem_euclid {a:#x} {b:#x}");
+  }
+}
+
+#[test]
+fn special_and_golden_remainders_and_euclid() {
+  check_rem_euclid_rows::<aliases::f16, Float<U5, U10, Ieee, [u8; 2]>>(
+    F16,
+    &[
+      // Special operands.
+      (0x7c00, 0x3c00, 0x7e00, 0x7e00, 0x7c00, 0x7e00),
+      (0xfc00, 0x3c00, 0x7e00, 0x7e00, 0xfc00, 0x7e00),
+      (0x4200, 0x0000, 0x7e00, 0x7e00, 0x7c00, 0x7e00),
+      (0xc200, 0x0000, 0x7e00, 0x7e00, 0xfc00, 0x7e00),
+      (0x0000, 0x0000, 0x7e00, 0x7e00, 0x7e00, 0x7e00),
+      (0x4200, 0x7c00, 0x4200, 0x4200, 0x0000, 0x4200),
+      (0xc200, 0x7c00, 0xc200, 0xc200, 0xbc00, 0x7c00),
+      (0xc200, 0xfc00, 0xc200, 0xc200, 0x3c00, 0x7c00),
+      (0x7c00, 0x7c00, 0x7e00, 0x7e00, 0x7e00, 0x7e00),
+      (0x8000, 0x4200, 0x8000, 0x8000, 0x8000, 0x8000),
+      (0x0000, 0xc200, 0x0000, 0x0000, 0x8000, 0x0000),
+      (0xc600, 0x4200, 0x8000, 0x8000, 0xc000, 0x8000),
+      (0x7c01, 0x4200, 0x7e01, 0x7e01, 0x7e01, 0x7e01),
+      // Finite numbers.
+      (0x4700, 0x4400, 0x4200, 0xbc00, 0x3c00, 0x4200), // 7, 4
+      (0xc700, 0x4400, 0xc200, 0x3c00, 0xc000, 0x3c00), // -7, 4
+      (0x4700, 0xc400, 0x4200, 0xbc00, 0xbc00, 0x4200), // 7, -4
+      (0xc700, 0xc400, 0xc200, 0x3c00, 0x4000, 0x3c00), // -7, -4
+      (0x4500, 0x4000, 0x3c00, 0x3c00, 0x4000, 0x3c00), // 5, 2
+      (0x4700, 0x4000, 0x3c00, 0xbc00, 0x4200, 0x3c00), // 7, 2
+      (0x4600, 0x4400, 0x4000, 0xc000, 0x3c00, 0x4000), // 6, 4
+      (0x4900, 0x4400, 0x4000, 0x4000, 0x4000, 0x4000), // 10, 4
+      (0x4200, 0x4400, 0x4200, 0xbc00, 0x0000, 0x4200), // 3, 4
+      (0xc200, 0x4400, 0xc200, 0x3c00, 0xbc00, 0x3c00), // -3, 4
+      (0x4000, 0x4400, 0x4000, 0x4000, 0x0000, 0x4000), // 2, 4
+      (0x4600, 0xc200, 0x0000, 0x0000, 0xc000, 0x0000), // 6, -3
+      (0x3c00, 0x2e66, 0x0c00, 0x0c00, 0x4900, 0x0c00), // 1, 0x2e66
+      (0x4500, 0x3eab, 0x3eaa, 0x9400, 0x4000, 0x3eaa), // 5, 0x3eab
+      (0x7bff, 0x0001, 0x0000, 0x0000, 0x7c00, 0x0000), // MAX, 2^-24
+      (0x8001, 0x4200, 0x8001, 0x8001, 0xbc00, 0x4200), // -2^-24, 3
+    ],
+  );
+  check_rem_euclid_rows::<f8e4m3, Float<U4, U3, NanOnly, [u8; 1]>>(
+    F8E4M3,
+    &[
+      (0x44, 0x00, 0x7f, 0x7f, 0x7f, 0x7f),
+      (0x7e, 0x01, 0x00, 0x00, 0x7f, 0x00),
+    ],
+  );
+  check_rem_euclid_rows::<f80, Float<U15, U64, X87, [u8; 10]>>(
+    F80,
+    &[
+      (
+        0x0000_8000_0000_0000_0001,
+        0x7fff_8000_0000_0000_0000,
+        0x0001_8000_0000_0000_0001,
+        0x0001_8000_0000_0000_0001,
+        0x0000_0000_0000_0000_0000,
+        0x0001_8000_0000_0000_0001,
+      ),
+      (
+        0x3fff_0000_0000_0000_0000,
+        0x3fff_8000_0000_0000_0000,
+        0x7fff_c000_0000_0000_0000,
+        0x7fff_c000_0000_0000_0000,
+        0x7fff_c000_0000_0000_0000,
+        0x7fff_c000_0000_0000_0000,
+      ),
+    ],
+  );
+
+  // Pairs whose exact Euclidean integer quotient is wider than one word and sits halfway between
+  // two representable values, while the real quotient lies off the tie.
+  for (a, b, exp) in [
+    (0xbd5a_068bu32, 0xa804_8b1du32, 0x54d2_8d4cu32),
+    (0x68fc_2f41, 0x593c_1b01, 0x4f2b_9a96),
+    (0xa0f4_b852, 0x0bcc_40df, 0xd499_5bfc),
+    (0x16ab_c6c0, 0x85af_9ffb, 0xd07a_63e0),
+  ] {
+    let (x, y) = (f32::from_bits(a), f32::from_bits(b));
+    assert_eq!(
+      FloatNan::div_euclid(&x, &y).to_bits(),
+      exp,
+      "f32 exact-int div_euclid a={a:#010x} b={b:#010x}"
+    );
+    assert_eq!(
+      exact::euclid(F32, u128::from(a), u128::from(b)).0,
+      u128::from(exp),
+      "f32 model exact-int div_euclid a={a:#010x} b={b:#010x}"
+    );
+  }
+  for (a, b, exp) in [
+    (
+      0x5411_a7e5_02f1_9574_62d0u128,
+      0xd396_d227_fc28_b838_04dd,
+      0xc079_cc84_f551_6e77_2954,
+    ),
+    (
+      0xff15_d263_6044_f978_df9a,
+      0x7e97_a1bc_6e47_a256_23f7,
+      0xc07d_a681_0110_fbee_c6e4,
+    ),
+    (
+      0x5a7b_9a68_5b7f_fe6b_d085,
+      0x59fe_ec8c_e4b5_a85d_762d,
+      0x407b_a71a_74df_6466_fe3e,
+    ),
+    (
+      0xf616_8934_dcfe_2799_bf47,
+      0xf598_96c9_f675_379b_4d11,
+      0x407c_e8f0_cc3d_0159_e5ea,
+    ),
+  ] {
+    assert_eq!(
+      f80::from_bits(a).div_euclid(&f80::from_bits(b)).to_bits(),
+      exp,
+      "f80 exact-int div_euclid a={a:#x} b={b:#x}"
+    );
+    let arr_a = Float::<U15, U64, X87, [u8; 10]>::from_bits(StoragePattern::from_u128(a));
+    let arr_b = Float::<U15, U64, X87, [u8; 10]>::from_bits(StoragePattern::from_u128(b));
+    assert_eq!(arr_a.div_euclid(&arr_b).to_bits().to_u128(), exp);
+    assert_eq!(exact::euclid(F80, a, b).0, exp);
+  }
+  for (a, b, exp) in [
+    (
+      0x2b74_134f_ee1a_47ff_bc98_e5d0_3496_bab7u128,
+      0x2adf_90b9_7c84_00b9_dfd7_f08c_ad9e_6201,
+      0x4093_5fc3_3150_a352_ea35_9eb5_c276_9826,
+    ),
+    (
+      0xd19d_6dab_c046_6d44_40d5_2387_b70a_d1ed,
+      0xd0c3_dd3c_d095_c6c6_811b_38fb_49ac_9c4d,
+      0x40d8_884e_855e_1112_873a_b6f1_7155_5aae,
+    ),
+    (
+      0x4f8a_ede7_a896_8a8b_387e_c957_371c_7785,
+      0xced1_1394_ca6d_4376_9bb7_c2a6_5c6a_863f,
+      0xc0b8_cacf_95ac_945c_c1fc_5cc0_0103_95be,
+    ),
+    (
+      0xc087_8301_2e05_9ab6_be97_c0cd_977d_dc44,
+      0x3fb0_b797_624b_335c_b993_7dc6_4a0d_d39b,
+      0xc0d5_c2c0_53b2_e94d_2465_52e5_4eb8_64f0,
+    ),
+  ] {
+    assert_eq!(
+      aliases::f128::from_bits(a)
+        .div_euclid(&aliases::f128::from_bits(b))
+        .to_bits(),
+      exp,
+      "f128 exact-int div_euclid a={a:#x} b={b:#x}"
+    );
+    let arr_a = Float::<U15, U112, Ieee, [u64; 2]>::from_bits(StoragePattern::from_u128(a));
+    let arr_b = Float::<U15, U112, Ieee, [u64; 2]>::from_bits(StoragePattern::from_u128(b));
+    assert_eq!(arr_a.div_euclid(&arr_b).to_bits().to_u128(), exp);
+    assert_eq!(exact::euclid(F128, a, b).0, exp);
+  }
+}
+
 #[test]
 fn const_evaluation() {
   const THREE: aliases::f16 = aliases::f16::from_bits(0x4200);
+  const FOUR: aliases::f16 = aliases::f16::from_bits(0x4400);
+  const NEG_SEVEN: aliases::f16 = aliases::f16::from_bits(0xc700);
   const DIV_CONST: aliases::f16 = aliases::f16::ONE.div_round(&THREE, RoundingMode::Up);
   const RECIP_CONST: aliases::f16 = THREE.recip();
+  const REM_CONST: aliases::f16 = aliases::f16::rem(&NEG_SEVEN, &FOUR);
+  const REMAINDER_CONST: aliases::f16 = NEG_SEVEN.remainder(&FOUR);
+  const DIV_EUCLID_CONST: aliases::f16 = NEG_SEVEN.div_euclid(&FOUR);
+  const REM_EUCLID_CONST: aliases::f16 = NEG_SEVEN.rem_euclid(&FOUR);
 
   assert_eq!(DIV_CONST.to_bits(), 0x3556);
   assert_eq!(RECIP_CONST.to_bits(), 0x3555);
+  assert_eq!(REM_CONST.to_bits(), 0xc200);
+  assert_eq!(REMAINDER_CONST.to_bits(), 0x3c00);
+  assert_eq!(DIV_EUCLID_CONST.to_bits(), 0xc000);
+  assert_eq!(REM_EUCLID_CONST.to_bits(), 0x3c00);
 }
 
 /// Checks `/`, `/=` (every value/reference form) and confirms `+`, `-` and `*` still match the
@@ -948,6 +1784,18 @@ where
     acc_ref /= &b;
     assert_eq!(acc_ref.to_bits().to_u128(), exp_div);
 
+    let exp_rem = exact::residue(model, pa, pb, false);
+    assert_eq!((a % b).to_bits().to_u128(), exp_rem);
+    assert_eq!((a % &b).to_bits().to_u128(), exp_rem);
+    assert_eq!((&a % b).to_bits().to_u128(), exp_rem);
+    assert_eq!((&a % &b).to_bits().to_u128(), exp_rem);
+    let mut acc_rem = a;
+    acc_rem %= b;
+    assert_eq!(acc_rem.to_bits().to_u128(), exp_rem);
+    let mut acc_rem_ref = a;
+    acc_rem_ref %= &b;
+    assert_eq!(acc_rem_ref.to_bits().to_u128(), exp_rem);
+
     assert_eq!(
       (a + b).to_bits().to_u128(),
       exact::sum(model, pa, pb, false, 0, RoundingMode::HalfEven)
@@ -976,6 +1824,10 @@ struct InherentDivOps<E, M, C, R> {
   to_bits: fn(&Float<E, M, C, R>) -> R,
   div_round: fn(&Float<E, M, C, R>, &Float<E, M, C, R>, RoundingMode) -> Float<E, M, C, R>,
   recip: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
+  rem: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
+  remainder: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
+  div_euclid: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
+  rem_euclid: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
 }
 
 macro_rules! inherent_div_ops {
@@ -985,6 +1837,10 @@ macro_rules! inherent_div_ops {
       to_bits: <$ty>::to_bits,
       div_round: <$ty>::div_round,
       recip: <$ty>::recip,
+      rem: <$ty>::rem,
+      remainder: <$ty>::remainder,
+      div_euclid: <$ty>::div_euclid,
+      rem_euclid: <$ty>::rem_euclid,
     }
   };
 }
@@ -1017,6 +1873,22 @@ where
     assert_eq!(
       (ops.to_bits)(&(ops.recip)(&ra)).to_u128(),
       FloatNan::recip(&da).to_bits().to_u128()
+    );
+    assert_eq!(
+      (ops.to_bits)(&(ops.rem)(&ra, &rb)).to_u128(),
+      (da % db).to_bits().to_u128()
+    );
+    assert_eq!(
+      (ops.to_bits)(&(ops.remainder)(&ra, &rb)).to_u128(),
+      FloatNan::remainder(&da, &db).to_bits().to_u128()
+    );
+    assert_eq!(
+      (ops.to_bits)(&(ops.div_euclid)(&ra, &rb)).to_u128(),
+      FloatNan::div_euclid(&da, &db).to_bits().to_u128()
+    );
+    assert_eq!(
+      (ops.to_bits)(&(ops.rem_euclid)(&ra, &rb)).to_u128(),
+      FloatNan::rem_euclid(&da, &db).to_bits().to_u128()
     );
   }
 }
@@ -1134,6 +2006,19 @@ where
         );
       }
       assert_eq!(ta.recip().to_bits(), (ops.to_bits)(&(ops.recip)(&ia)));
+      assert_eq!((ta % tb).to_bits(), (ops.to_bits)(&(ops.rem)(&ia, &ib)));
+      assert_eq!(
+        ta.remainder(&tb).to_bits(),
+        (ops.to_bits)(&(ops.remainder)(&ia, &ib))
+      );
+      assert_eq!(
+        ta.div_euclid(&tb).to_bits(),
+        (ops.to_bits)(&(ops.div_euclid)(&ia, &ib))
+      );
+      assert_eq!(
+        ta.rem_euclid(&tb).to_bits(),
+        (ops.to_bits)(&(ops.rem_euclid)(&ia, &ib))
+      );
     }
   }
 
@@ -1202,4 +2087,26 @@ fn generic_float_nan_mean() {
     mean(&f32_vals, 3.0_f32).to_bits(),
     (7.0_f32 / 3.0_f32).to_bits()
   );
+}
+
+#[test]
+fn generic_float_nan_gcd() {
+  fn gcd<T: FloatNan>(a: T, b: T) -> T {
+    if b.is_zero() { a } else { gcd(b, a % b) }
+  }
+
+  // `12` and `18` give `6`.
+  assert_eq!(
+    gcd(
+      aliases::f16::from_bits(0x4a00),
+      aliases::f16::from_bits(0x4c80)
+    )
+    .to_bits(),
+    0x4600
+  );
+  assert_eq!(
+    gcd(f80::from_f64(1071.0), f80::from_f64(462.0)).to_bits(),
+    f80::from_f64(21.0).to_bits()
+  );
+  assert_eq!(gcd(1071.0_f32, 462.0_f32).to_bits(), 21.0_f32.to_bits());
 }

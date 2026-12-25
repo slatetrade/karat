@@ -6,7 +6,7 @@ use core::{
   fmt::{Debug, Display, LowerExp, UpperExp},
   iter::{Product, Sum},
   num::FpCategory,
-  ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign},
+  ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Rem, RemAssign, Sub, SubAssign},
 };
 
 use super::{
@@ -467,12 +467,14 @@ pub trait BinaryFloat:
 /// [`Float`] with a [`NanEncoding`] ([`Ieee`](crate::Ieee), [`X87`](crate::X87) and
 /// [`NanOnly`](crate::NanOnly)), and `f32` and `f64`.
 ///
-/// The supertraits give generic code the operators `+`, `-`, `*` and `/` with a value on the right,
-/// their assignments, `Sum` and `Product`. For `f32` and `f64` those are the native ones, which
-/// round to nearest, ties to even, and leave the bits of a NaN result open;
+/// The supertraits give generic code the operators `+`, `-`, `*`, `/` and `%` with a value on the
+/// right, their assignments, `Sum` and `Product`. For `f32` and `f64` those are the native ones,
+/// which round to nearest, ties to even, and leave the bits of a NaN result open;
 /// [`add_round`](Self::add_round) and the other methods follow the rules of [`Float`] for them
 /// too. Call [`midpoint`](Self::midpoint) on them fully qualified: they have an inherent method of
-/// that name. The same holds for [`recip`](Self::recip).
+/// that name. The same holds for [`recip`](Self::recip), [`div_euclid`](Self::div_euclid) and
+/// [`rem_euclid`](Self::rem_euclid). [`div_euclid`](Self::div_euclid) differs from that of `f32`
+/// and `f64`, which rounds the quotient before it takes the integer and so can give the next one.
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait FloatNan:
@@ -481,10 +483,12 @@ pub trait FloatNan:
   + Sub<Output = Self>
   + Mul<Output = Self>
   + Div<Output = Self>
+  + Rem<Output = Self>
   + AddAssign
   + SubAssign
   + MulAssign
   + DivAssign
+  + RemAssign
   + Sum
   + Product
 {
@@ -547,6 +551,34 @@ pub trait FloatNan:
   fn recip(&self) -> Self {
     Self::ONE.div_round(self, RoundingMode::HalfEven)
   }
+
+  /// Returns `self - n * rhs`, exactly, for the integer `n` nearest to `self / rhs`, the even one
+  /// of two, as IEEE 754's `remainder` does.
+  ///
+  /// Its magnitude is at most half that of `rhs`, and a zero has the sign of `self`. The special
+  /// operands are those of `%` ([`Rem::rem`]).
+  #[must_use]
+  fn remainder(&self, rhs: &Self) -> Self;
+
+  /// Returns the integer `n` for which `self - n * rhs` is at least zero and less than the
+  /// magnitude of `rhs`, rounded once to nearest, ties to even.
+  ///
+  /// It is exact while `n` has at most [`MANTISSA_DIGITS`](BinaryFloat::MANTISSA_DIGITS) bits,
+  /// also where `self / rhs` rounds up to the next integer. The `div_euclid` of `f32` and `f64`
+  /// rounds the quotient before it takes the integer, and so can give the next one; this method
+  /// does not. A zero, an infinity and a zero `rhs` give what `self / rhs` gives; a finite `self`
+  /// over an infinity gives zero, or a one for a negative `self`, with the sign of the quotient.
+  #[must_use]
+  fn div_euclid(&self, rhs: &Self) -> Self;
+
+  /// Returns the remainder of `self` by `rhs` that is at least zero and less than the magnitude of
+  /// `rhs`, rounded once to nearest, ties to even.
+  ///
+  /// A negative `self` that is small beside `rhs` can round to the magnitude of `rhs` itself. A
+  /// zero has the sign of `self`. The special operands are those of `%` ([`Rem::rem`]), but a
+  /// negative number gives infinity for an infinite `rhs`.
+  #[must_use]
+  fn rem_euclid(&self, rhs: &Self) -> Self;
 }
 
 /// Binary floating-point types whose encoding has infinities: every [`Float`] with an
@@ -925,6 +957,45 @@ where
       Token::new(),
     ))
   }
+
+  #[inline]
+  fn remainder(&self, rhs: &Self) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(remainder(self, rhs)),
+      Token::new(),
+    ))
+  }
+
+  #[inline]
+  fn div_euclid(&self, rhs: &Self) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(div_euclid(self, rhs)),
+      Token::new(),
+    ))
+  }
+
+  #[inline]
+  fn rem_euclid(&self, rhs: &Self) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(rem_euclid(self, rhs)),
+      Token::new(),
+    ))
+  }
+}
+
+impl<E, M, C: NanEncoding, R> Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  /// The remainder of the division of `self` by `rhs` rounded toward zero, for `%`.
+  #[inline]
+  pub(super) fn rem_toward_zero(&self, rhs: &Self) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(rem(self, rhs)),
+      Token::new(),
+    ))
+  }
 }
 
 impl<E, M, C, R> FloatInfinity for Float<E, M, C, R>
@@ -1237,6 +1308,30 @@ impl FloatNan for f32 {
       mode,
     ))
   }
+
+  #[inline]
+  fn remainder(&self, rhs: &Self) -> Self {
+    f32::from_bits(word::small::remainder::<Binary32>(
+      f32::to_bits(*self),
+      f32::to_bits(*rhs),
+    ))
+  }
+
+  #[inline]
+  fn div_euclid(&self, rhs: &Self) -> Self {
+    f32::from_bits(word::small::div_euclid::<Binary32>(
+      f32::to_bits(*self),
+      f32::to_bits(*rhs),
+    ))
+  }
+
+  #[inline]
+  fn rem_euclid(&self, rhs: &Self) -> Self {
+    f32::from_bits(word::small::rem_euclid::<Binary32>(
+      f32::to_bits(*self),
+      f32::to_bits(*rhs),
+    ))
+  }
 }
 
 impl FloatInfinity for f32 {
@@ -1538,6 +1633,30 @@ impl FloatNan for f64 {
       u128::from(f64::to_bits(*self)),
       u128::from(f64::to_bits(*rhs)),
       mode,
+    ) as u64)
+  }
+
+  #[inline]
+  fn remainder(&self, rhs: &Self) -> Self {
+    f64::from_bits(word::wide::remainder::<Binary64>(
+      u128::from(f64::to_bits(*self)),
+      u128::from(f64::to_bits(*rhs)),
+    ) as u64)
+  }
+
+  #[inline]
+  fn div_euclid(&self, rhs: &Self) -> Self {
+    f64::from_bits(word::wide::div_euclid::<Binary64>(
+      u128::from(f64::to_bits(*self)),
+      u128::from(f64::to_bits(*rhs)),
+    ) as u64)
+  }
+
+  #[inline]
+  fn rem_euclid(&self, rhs: &Self) -> Self {
+    f64::from_bits(word::wide::rem_euclid::<Binary64>(
+      u128::from(f64::to_bits(*self)),
+      u128::from(f64::to_bits(*rhs)),
     ) as u64)
   }
 }
