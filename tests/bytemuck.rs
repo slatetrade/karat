@@ -505,8 +505,8 @@ fn a_column_of_decimals_is_read_in_place() {
   let max = 999_999_999_999_999_999_i64;
   let coefficients = [6_425_050_000_000, -max, max];
   let mut file = Aligned([0; 24]);
-  for (bytes, coefficient) in file.0.chunks_exact_mut(8).zip(coefficients) {
-    bytes.copy_from_slice(&coefficient.to_ne_bytes());
+  for (bytes, coefficient) in file.0.as_chunks_mut::<8>().0.iter_mut().zip(coefficients) {
+    *bytes = coefficient.to_ne_bytes();
   }
   let read = checked::try_cast_slice::<u8, Price>(&file.0);
   assert_eq!(read, Ok(&prices[..]));
