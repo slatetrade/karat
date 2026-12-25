@@ -297,7 +297,7 @@ The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, Decim
 | `small-stack` | No | Moves working space above `WORK_STACK` for inline integers' operators and trait methods onto the heap when `std` or `alloc` is enabled |
 | `serde` | No | `Serialize` and `Deserialize` via `serde_core` plus `karat::serde` helpers; turns on no tier or dependency features |
 | `triomphe` | No | Enables `triomphe::Arc<[L; N]>` read-only heap storage on targets with atomic pointers (no-op elsewhere) |
-| `portable-atomic` | No | `Atomic` of 65 to 128 bits through `portable-atomic` 1.14 or later, on targets with atomic pointers (no-op elsewhere) |
+| `portable-atomic` | No | `Atomic` of 65 to 128 bits, and of the widths that core lacks on a target, through `portable-atomic` 1.14 or later |
 | `arbitrary` | No | `arbitrary::Arbitrary` for `Decimal` and `RoundingMode` (requires a `std` target) |
 | `proptest` | No | `proptest::arbitrary::Arbitrary` and `karat::proptest` strategies (uses `proptest/std`) |
 | `quickcheck` | No | `quickcheck::Arbitrary` for `Decimal` and `RoundingMode` |

@@ -65,8 +65,8 @@ quickcheck = ["dep:quickcheck"]
 # pointers. `std` gives it its own `std` feature.
 triomphe = ["dep:triomphe"]
 # `portable-atomic` without its default features and with its `fallback` feature: the atomics of 65
-# to 128 bits, on a target with atomic pointers. `std` gives it its own `std` feature. karat needs
-# 1.14 or later of it.
+# to 128 bits, and those of the widths at which core has no compare-and-swap on the target. `std`
+# gives it its own `std` feature. karat needs 1.14 or later of it.
 portable-atomic = ["dep:portable-atomic"]
 # `sha3` without its default features: pure `no_std` Keccak-256 for EIP-55 address checksumming on
 # `FixedHash<U160, R>`. `std` forwards `sha3?/std`.
@@ -123,6 +123,7 @@ bs58 = { version = "0.5", default-features = false, optional = true }
 # lengths up to 32 and on some greater ones.
 bytemuck = { version = "1", default-features = false, features = ["min_const_generics"], optional = true }
 num-traits = { version = "0.2", default-features = false, optional = true }
+portable-atomic = { version = "1", default-features = false, features = ["fallback"], optional = true }
 postgres-types = { version = "0.2", default-features = false, optional = true }
 proptest = { version = "1", default-features = false, features = ["std"], optional = true }
 quickcheck = { version = "1", default-features = false, optional = true }
@@ -133,11 +134,10 @@ sha3 = { version = "0.10", default-features = false, optional = true }
 zerocopy = { version = "0.8", default-features = false, features = ["derive"], optional = true }
 zeroize = { version = "1", default-features = false, optional = true }
 
-# `alloy-primitives`, `portable-atomic`, `schemars`, and `triomphe` build only where pointers are
-# atomic, so those dependencies exist only there: on another target those features turn nothing on.
+# `alloy-primitives`, `schemars`, and `triomphe` build only where pointers are atomic, so those
+# dependencies exist only there: on another target those features turn nothing on.
 [target.'cfg(target_has_atomic = "ptr")'.dependencies]
 alloy-primitives = { version = "1", default-features = false, optional = true }
-portable-atomic = { version = "1", default-features = false, features = ["fallback"], optional = true }
 schemars = { version = "1", default-features = false, optional = true }
 triomphe = { version = "0.1", default-features = false, optional = true }
 

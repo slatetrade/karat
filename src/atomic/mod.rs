@@ -6,6 +6,38 @@ use typenum::Sum;
 
 use crate::{BitWidth, Decimal, DigitCount, Int, Uint, layout::Token};
 
+/// Calls the row macro `$rows` for each width at which core has no compare-and-swap on the target
+/// and `portable-atomic` has it in this build.
+///
+/// `cfg_has_atomic_8!` also expands where the type has only `load` and `store`, so each row needs
+/// `cfg_has_atomic_cas!` as well.
+macro_rules! portable_rows {
+  ($rows:ident) => {
+    #[cfg(all(feature = "portable-atomic", not(target_has_atomic = "8")))]
+    portable_atomic::cfg_has_atomic_cas! { portable_atomic::cfg_has_atomic_8! {
+      $rows!(@portable u8 AtomicU8, i8 AtomicI8);
+    } }
+    #[cfg(all(feature = "portable-atomic", not(target_has_atomic = "16")))]
+    portable_atomic::cfg_has_atomic_cas! { portable_atomic::cfg_has_atomic_16! {
+      $rows!(@portable u16 AtomicU16, i16 AtomicI16);
+    } }
+    #[cfg(all(feature = "portable-atomic", not(target_has_atomic = "32")))]
+    portable_atomic::cfg_has_atomic_cas! { portable_atomic::cfg_has_atomic_32! {
+      $rows!(@portable u32 AtomicU32, i32 AtomicI32);
+    } }
+    #[cfg(all(feature = "portable-atomic", not(target_has_atomic = "64")))]
+    portable_atomic::cfg_has_atomic_cas! { portable_atomic::cfg_has_atomic_64! {
+      $rows!(@portable u64 AtomicU64, i64 AtomicI64);
+    } }
+    // The row of 128 bits that is written out in each file has the opposite gate.
+    #[cfg(all(feature = "portable-atomic", not(target_has_atomic = "ptr")))]
+    portable_atomic::cfg_has_atomic_cas! { portable_atomic::cfg_has_atomic_128! {
+      $rows!(@portable u128 AtomicU128, i128 AtomicI128);
+    } }
+  };
+}
+pub(crate) use portable_rows;
+
 mod cell;
 mod decimal;
 mod integer;
@@ -21,7 +53,8 @@ mod sealed {
   use crate::layout::Token;
 
   /// An atomic cell of a native integer `Raw`, with the operations of every cell: core's atomics
-  /// of 8 to 64 bits and `portable-atomic`'s of 128 bits implement it.
+  /// of 8 to 64 bits, and `portable-atomic`'s of 128 bits and of the widths that core lacks on
+  /// the target, implement it.
   pub trait RawCell: Sized {
     /// The integer in the cell.
     type Raw: Copy;
@@ -87,8 +120,8 @@ mod sealed {
 /// Implemented for [`Uint<B, R>`](Uint) and [`Int<B, R>`](Int) with `B >= 1` and for
 /// [`Decimal<I, F, R>`](Decimal), over a native storage `R` of 8 to 64 bits (`u8` to `u64` and
 /// `i8` to `i64`) whenever the target supports compare-and-swap at that width
-/// (`target_has_atomic`), and over `u128` and `i128` with the `portable-atomic` feature on targets
-/// with atomic pointers (`target_has_atomic = "ptr"`).
+/// (`target_has_atomic`), and with the `portable-atomic` feature also over `u128` and `i128` and
+/// over the storages of the widths that the target lacks, wherever that crate has the cell.
 ///
 /// Generic code working with `Atomic<T>` bounds `T: AtomicValue`.
 ///
@@ -96,7 +129,7 @@ mod sealed {
 #[diagnostic::on_unimplemented(
   message = "`{Self}` has no atomic in karat",
   label = "not a type that `Atomic` holds on this target",
-  note = "`Atomic` holds `Uint` and `Int` of at least one bit and `Decimal`, over a native storage, `u8` to `u64` and `i8` to `i64` on a target with compare-and-swap at that width, and `u128` and `i128` with the `portable-atomic` feature on a target with atomic pointers"
+  note = "`Atomic` holds `Uint` and `Int` of at least one bit and `Decimal`, over a native storage: `u8` to `u64` and `i8` to `i64` on a target with compare-and-swap at that width, and with the `portable-atomic` feature also `u128`, `i128` and the widths that the target lacks"
 )]
 pub trait AtomicValue: sealed::AtomicCell {}
 
@@ -117,40 +150,49 @@ pub trait AtomicValue: sealed::AtomicCell {}
 ///
 /// | `T` | Cell | Exists where |
 /// |---|---|---|
-/// | `Uint<B, u8>`, `Int<B, i8>`, `Decimal<I, F, u8>`, `Decimal<I, F, i8>` | `AtomicU8`, `AtomicI8` | `target_has_atomic = "8"` |
-/// | `Uint<B, u16>`, `Int<B, i16>`, `Decimal<I, F, u16>`, `Decimal<I, F, i16>` | `AtomicU16`, `AtomicI16` | `target_has_atomic = "16"` |
-/// | `Uint<B, u32>`, `Int<B, i32>`, `Decimal<I, F, u32>`, `Decimal<I, F, i32>` | `AtomicU32`, `AtomicI32` | `target_has_atomic = "32"` |
-/// | `Uint<B, u64>`, `Int<B, i64>`, `Decimal<I, F, u64>`, `Decimal<I, F, i64>` | `AtomicU64`, `AtomicI64` | `target_has_atomic = "64"` |
-/// | `Uint<B, u128>`, `Int<B, i128>`, `Decimal<I, F, u128>`, `Decimal<I, F, i128>` | `portable_atomic::AtomicU128`, `portable_atomic::AtomicI128` | `all(feature = "portable-atomic", target_has_atomic = "ptr")` |
+/// | `Uint<B, u8>`, `Int<B, i8>`, `Decimal<I, F, u8>`, `Decimal<I, F, i8>` | `AtomicU8`, `AtomicI8` | `target_has_atomic = "8"`, or `portable-atomic` has 8 bits |
+/// | `Uint<B, u16>`, `Int<B, i16>`, `Decimal<I, F, u16>`, `Decimal<I, F, i16>` | `AtomicU16`, `AtomicI16` | `target_has_atomic = "16"`, or `portable-atomic` has 16 bits |
+/// | `Uint<B, u32>`, `Int<B, i32>`, `Decimal<I, F, u32>`, `Decimal<I, F, i32>` | `AtomicU32`, `AtomicI32` | `target_has_atomic = "32"`, or `portable-atomic` has 32 bits |
+/// | `Uint<B, u64>`, `Int<B, i64>`, `Decimal<I, F, u64>`, `Decimal<I, F, i64>` | `AtomicU64`, `AtomicI64` | `target_has_atomic = "64"`, or `portable-atomic` has 64 bits |
+/// | `Uint<B, u128>`, `Int<B, i128>`, `Decimal<I, F, u128>`, `Decimal<I, F, i128>` | `portable_atomic::AtomicU128`, `portable_atomic::AtomicI128` | `portable-atomic` has 128 bits |
 ///
-/// Core gates its atomic types on `target_has_atomic_load_store` and their read-modify-writes on
-/// `target_has_atomic`, but `target_has_atomic_load_store` is unstable outside core. Every row of
-/// `Atomic` is therefore gated on `target_has_atomic`: on `thumbv6m-none-eabi`, which lacks
-/// compare-and-swap, karat provides no atomics; on `thumbv7em-none-eabihf`, there are no 64-bit
-/// atomics. Zero-bit integers, non-zero integers, array and heap storages, wide decimals,
+/// "`portable-atomic` has" a width where the `portable-atomic` feature is on and that crate has
+/// compare-and-swap at the width in this build.
+///
+/// A cell of 8 to 64 bits is core's wherever the target has compare-and-swap at that width, with or
+/// without a feature. Core gates its atomic types on `target_has_atomic_load_store` and their
+/// read-modify-writes on `target_has_atomic`, but `target_has_atomic_load_store` is unstable
+/// outside core, so a cell that has `load` and `store` alone is not used. Where core has no
+/// compare-and-swap at a width, the `portable-atomic` feature gives that crate's cell, such as 64
+/// bits on `thumbv7em-none-eabihf`.
+///
+/// On `thumbv6m-none-eabi` and on RISC-V without the A extension, that crate has cells only in a
+/// build that turns on its `critical-section` feature or its `unsafe-assume-single-core` option;
+/// without them the feature adds nothing there. On AVR and MSP430 it always has them. karat turns
+/// on neither of the two: the choice belongs to the final binary.
+///
+/// Zero-bit integers, non-zero integers, array and heap storages, wide decimals,
 /// [`Scaled`](crate::Scaled) and native integers are not admitted.
 ///
-/// ## 128 bits
+/// ## Cells of `portable-atomic`
 ///
 /// The `portable-atomic` feature turns on `portable-atomic` with its `fallback` feature and
-/// nothing else (`std` forwards weakly to `portable-atomic`'s `std` feature). On x86-64 its
-/// run-time detection uses `cmpxchg16b` where the CPU supports it; AArch64 and other 64-bit
-/// targets with a native double-word instruction use it; any other target uses
-/// `portable-atomic`'s global locks, which `is_lock_free` reports as `false`. A lock-based atomic
-/// is not lock-free, so using one from a signal handler or an interrupt handler can deadlock
-/// against the code it interrupted.
+/// nothing else (`std` forwards weakly to `portable-atomic`'s `std` feature). For 128 bits, its
+/// run-time detection on x86-64 uses `cmpxchg16b` where the CPU supports it, and AArch64 and other
+/// 64-bit targets with a native double-word instruction use that.
+///
+/// Any other cell of `portable-atomic`, of 128 bits or of a width that core lacks, may take a
+/// global lock or turn interrupts off, and `is_lock_free` is `false` where it takes a lock or a
+/// critical section. A cell with a lock can deadlock in a signal handler or an interrupt handler
+/// against the code that it interrupted.
 ///
 /// karat needs `portable-atomic` 1.14 or later, and its manifest asks only for `1`: an older
 /// version that a lock file holds either does not compile with karat or has a bug in a 128-bit
 /// operation.
 ///
-/// karat never enables `portable-atomic`'s `critical-section` feature or its `unsafe-assume-*`
-/// options, which belong to the final binary. On a target without atomic pointers, such as
-/// `thumbv6m-none-eabi`, the feature adds nothing, also where a binary enables one of those: karat
-/// depends on `portable-atomic`, and gates its 128-bit cells, on `target_has_atomic = "ptr"`.
-/// Wherever core provides a cell, karat keeps core's cell regardless of features, so with
-/// `portable-atomic` enabled `thumbv7em-none-eabihf` gains `Atomic<Uint<U100>>` while still having
-/// no atomic of 33 to 64 bits.
+/// A library that names an atomic on a target without compare-and-swap guards the item with
+/// `portable_atomic::cfg_has_atomic_cas!`, since only the final binary decides whether the cell is
+/// there.
 ///
 /// # Representation
 ///
@@ -487,7 +529,7 @@ impl<T: AtomicValue> Atomic<T> {
 
   /// Returns `true` if operations on this atomic type are lock-free on the current target.
   ///
-  /// Always `true` for core's cells, and `portable-atomic`'s answer for 128 bits.
+  /// Always `true` for core's cells, and `portable-atomic`'s answer for its own.
   #[must_use]
   #[inline]
   pub fn is_lock_free() -> bool {

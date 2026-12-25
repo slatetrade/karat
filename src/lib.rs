@@ -657,14 +657,15 @@
 //! storage of 32 bits or more are the cell's own methods; partial-width wrapping arithmetic,
 //! partial-width unsigned `fetch_nand`, `fetch_max`/`fetch_min` on a storage of 8 or 16 bits, and
 //! `fetch_checked_*`/`fetch_saturating_*` use compare-and-swap loops. With the `portable-atomic`
-//! feature on a target with atomic pointers, 65 to 128 bits (`AtomicU65` to `AtomicU127`,
-//! `AtomicI65` to `AtomicI127`, and `u128`/`i128` storages) are backed by `portable-atomic`'s
-//! `AtomicU128` and `AtomicI128`, falling back to global locks where the target lacks 128-bit
-//! compare-and-swap (reported by `is_lock_free`). The feature needs a build whose
-//! `portable-atomic` is 1.14 or later; an older one either does not compile with karat or has a bug
-//! in a 128-bit operation. [`AtomicDecimal`] provides atomic [`Decimal`] cells over native storages
-//! with `fetch_max`, `fetch_min`, `fetch_checked_*` and `fetch_saturating_*` bounded by the decimal
-//! type's range. With the `serde` feature, `Atomic<T>` serializes and deserializes as `T`.
+//! feature, 65 to 128 bits (`AtomicU65` to `AtomicU127`, `AtomicI65` to `AtomicI127`, and
+//! `u128`/`i128` storages), and the widths at which core has no compare-and-swap on the target,
+//! are in `portable-atomic`'s cells, which may take a global lock (reported by `is_lock_free`); on
+//! some targets the final binary has to choose how that crate provides them, as [`Atomic`]
+//! describes. The feature needs a build whose `portable-atomic` is 1.14 or later; an older one
+//! either does not compile with karat or has a bug in a 128-bit operation. [`AtomicDecimal`]
+//! provides atomic [`Decimal`] cells over native storages with `fetch_max`, `fetch_min`,
+//! `fetch_checked_*` and `fetch_saturating_*` bounded by the decimal type's range. With the
+//! `serde` feature, `Atomic<T>` serializes and deserializes as `T`.
 //!
 //! ```
 //! use core::sync::atomic::Ordering;
@@ -1341,6 +1342,19 @@ pub use aliases::root::*;
 ))]
 #[doc(no_inline)]
 pub use aliases::atomic::*;
+#[cfg(all(
+  feature = "portable-atomic",
+  not(any(
+    target_has_atomic = "8",
+    target_has_atomic = "16",
+    target_has_atomic = "32",
+    target_has_atomic = "64"
+  ))
+))]
+portable_atomic::cfg_has_atomic_cas! {
+  #[doc(no_inline)]
+  pub use aliases::atomic::*;
+}
 #[cfg(any(
   target_has_atomic = "8",
   target_has_atomic = "16",
@@ -1348,6 +1362,18 @@ pub use aliases::atomic::*;
   target_has_atomic = "64"
 ))]
 pub use atomic::{Atomic, AtomicDecimal, AtomicInt, AtomicUint, AtomicValue};
+#[cfg(all(
+  feature = "portable-atomic",
+  not(any(
+    target_has_atomic = "8",
+    target_has_atomic = "16",
+    target_has_atomic = "32",
+    target_has_atomic = "64"
+  ))
+))]
+portable_atomic::cfg_has_atomic_cas! {
+  pub use atomic::{Atomic, AtomicDecimal, AtomicInt, AtomicUint, AtomicValue};
+}
 pub use bytes::{
   ByteCount, ByteWidth, ByteWidthOf, BytesRepr, BytesReprMut, ConstFixedByteSeq, FillsBytes,
   FitsBytes, FixedByteSeq, FixedBytes, FixedBytesArray, FixedBytesN, InlineBytesRepr,
@@ -1522,6 +1548,19 @@ mod arbitrary;
   target_has_atomic = "64"
 ))]
 mod atomic;
+// Core has no compare-and-swap here, and `portable-atomic` may have it.
+#[cfg(all(
+  feature = "portable-atomic",
+  not(any(
+    target_has_atomic = "8",
+    target_has_atomic = "16",
+    target_has_atomic = "32",
+    target_has_atomic = "64"
+  ))
+))]
+portable_atomic::cfg_has_atomic_cas! {
+  mod atomic;
+}
 #[cfg(feature = "borsh")]
 #[cfg_attr(docsrs, doc(cfg(feature = "borsh")))]
 mod borsh;

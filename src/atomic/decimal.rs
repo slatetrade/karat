@@ -2,7 +2,14 @@
 
 use core::sync::atomic::Ordering;
 
-use super::{Atomic, AtomicValue, cell::cells, failure_ordering, sealed::AtomicCell};
+#[cfg(any(
+  target_has_atomic = "8",
+  target_has_atomic = "16",
+  target_has_atomic = "32",
+  target_has_atomic = "64"
+))]
+use super::cell::cells;
+use super::{Atomic, AtomicValue, failure_ordering, sealed::AtomicCell};
 use crate::{Decimal, Layout, layout::Token};
 
 macro_rules! atomic_decimals {
@@ -10,6 +17,12 @@ macro_rules! atomic_decimals {
     atomic_decimals!(@impl [$($gate)*] $signed => $scell, always_lock_free: $always);
     atomic_decimals!(@impl [$($gate)*] $unsigned => $ucell, always_lock_free: $always);
   )+};
+  (@portable $uint:ident $ucell:ident, $int:ident $icell:ident) => {
+    atomic_decimals! {
+      [feature = "portable-atomic"] $int => portable_atomic::$icell, $uint => portable_atomic::$ucell,
+        always_lock_free: portable_atomic::$ucell::is_always_lock_free();
+    }
+  };
   (@impl [$($gate:tt)*] $raw:ident => $cell:ty, always_lock_free: $always:expr) => {
     #[cfg($($gate)*)]
     #[cfg_attr(docsrs, doc(cfg($($gate)*)))]
@@ -88,7 +101,7 @@ macro_rules! atomic_decimals {
     {
       /// Returns `true` if operations on this atomic type are always lock-free on this target.
       ///
-      /// Always `true` for core's cells, and `portable-atomic`'s answer for 128 bits.
+      /// Always `true` for core's cells, and `portable-atomic`'s answer for its own.
       #[must_use]
       #[inline]
       pub const fn is_always_lock_free() -> bool {
@@ -219,3 +232,5 @@ atomic_decimals! {
     i128 => portable_atomic::AtomicI128, u128 => portable_atomic::AtomicU128,
     always_lock_free: portable_atomic::AtomicU128::is_always_lock_free();
 }
+
+portable_rows!(atomic_decimals);
