@@ -175,7 +175,8 @@
 //! SQLite has no decimal type: a column declared `DECIMAL` turns a text into a float or an integer.
 //! So a decimal has no form of its own there, and writing one does not compile. Choose
 //! [`OrderedBytes`] to compare and sort, [`CanonicalText`] to read by eye, and [`Coefficient`] to
-//! add in SQL. The crate `sqlx`, with the feature `sqlx-sqlite`, writes and reads these types:
+//! add in SQL. The crate `sqlx`, with the feature `sqlx-sqlite`, and the crate `diesel`, with the
+//! feature `diesel-sqlite`, write and read these types:
 //!
 //! | Type | Writes | Reads |
 //! |---|---|---|
@@ -196,9 +197,9 @@
 //! - An `UPDATE` that adds in SQL on a column declared `TEXT` stores a rounded amount that reads
 //!   back without an error. So the columns that the docs of `CanonicalText` and `Coefficient` ask
 //!   for have no declared type.
-//! - A `NULL` is an error for a type that is no `Option`, `UnexpectedNullError` of `sqlx`, although
-//!   the driver itself reads one as 0 and as an empty text. The other errors are those of
-//!   PostgreSQL through `sqlx`.
+//! - A `NULL` is an error for a type that is no `Option`, `UnexpectedNullError` of both crates,
+//!   although `sqlx` itself reads one as 0 and as an empty text. The other errors are those of
+//!   PostgreSQL through the same crate.
 //!
 //! # `Any`
 //!

@@ -70,7 +70,7 @@ use crate::{
 /// | the same in an `UPDATE`, past the range of the type | the `CHECK` refuses it | the `CHECK` refuses it | the `CHECK` refuses it |
 /// | `a * b` of two such columns | **wrong by the scale, without an error:** 2.5 times 4 is 10^17, which reads as 1000000000; past `i64` error 22003 | the same; error 1690 | the same; past `i64` a `REAL` |
 /// | `a / 3` | **cut toward zero, without an error** | in an `UPDATE` **rounded and stored, without an error**; in a `SELECT` a `DECIMAL` with a scale: [`UnexpectedType`](DbError::UnexpectedType) | **cut toward zero, without an error** |
-/// | `avg` | [`UnexpectedType`](DbError::UnexpectedType): a `NUMERIC` with a scale. From about 10^16 on the server gives it none, and it reads **rounded to a whole coefficient, without an error** | `UnexpectedType`: a `DECIMAL` with a scale | "mismatched types": a `REAL` |
+/// | `avg` | [`UnexpectedType`](DbError::UnexpectedType): a `NUMERIC` with a scale. From about 10^16 on the server gives it none, and it reads **rounded to a whole coefficient, without an error** | `UnexpectedType`: a `DECIMAL` with a scale | "mismatched types" in `sqlx`, `UnexpectedType` in `diesel`: a `REAL` |
 /// | a float or a decimal beside the column, `a * 1.05`, written back | **rounded and stored, without an error** | the same | the `CHECK` refuses it |
 /// | a typed number, `a > 5` | **wrong, without an error:** 5 is 0.00000005 | the same | the same |
 ///

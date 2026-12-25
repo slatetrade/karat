@@ -1110,15 +1110,17 @@
 //! # Optional `diesel` integration
 //!
 //! The crate `diesel` (`2`) writes and reads the types of this crate in every storage, with one
-//! feature for each database: `diesel-postgres`, `diesel-mysql` and `diesel-mariadb`. Its values
-//! have the types that a schema names, as
+//! feature for each database: `diesel-postgres`, `diesel-mysql`, `diesel-mariadb` and
+//! `diesel-sqlite`. Its values have the types that a schema names, as
 //! [the module `db`](db#in-a-schema-and-in-a-query-of-diesel) says, which begins with a `sum` that
 //! reads as another amount. The feature `diesel` alone gives these types to the values, and the
 //! feature of a database writes and reads them.
 //!
 //! The feature of a database links the standard library, and none turns on `std` or `alloc` of this
-//! crate, nor a client library. Beside the storage of a value and the buffer of `diesel`, bytes
-//! take one heap block, and so does an integer of more than 4119 bits in a `Numeric`.
+//! crate. None but `diesel-sqlite` links the library of its database: `diesel` has no backend for
+//! SQLite without it, so that of the system is linked, or the one that the feature `bundled` of
+//! `libsqlite3-sys` builds. Beside the storage of a value and the buffer of `diesel`, bytes take
+//! one heap block, and so does an integer of more than 4119 bits in a `Numeric`.
 //!
 //! # Optional `zeroize` integration
 //!
