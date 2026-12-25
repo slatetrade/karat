@@ -59,6 +59,10 @@ FEATURES
   division toward zero, and `remainder`, that of the division to nearest; `div_euclid` and
   `rem_euclid`, each the exact value rounded once; `scalbn` and `scalbn_round`, `ilogb` and
   `frexp`. `FloatNan` has them for generic code, `rem` as `%`, and for `f32` and `f64`.
+- `FloatSlice`: conversions between slices of any two floats, `f32` and `f64` included:
+  `cast_from_slice`, `round_from_slice` and `saturating_from_slice` write into a slice, and with
+  the `std` or the `alloc` feature `cast_to_vec` returns a `Vec`. Each element is what the
+  conversion of the single value gives.
 
 # 0.1.0 (December 26th, 2026)
 

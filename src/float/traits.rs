@@ -26,12 +26,72 @@ use crate::{
 };
 
 mod sealed {
-  /// Seals the float traits: only `Float`, `f32` and `f64` implement them.
-  pub trait Sealed {}
+  use crate::{
+    float::{
+      Float,
+      format::{Binary32, Binary64, FloatLayout, FloatRepr, Spec},
+    },
+    layout::Token,
+  };
 
-  impl<E, M, C, R> Sealed for super::Float<E, M, C, R> {}
-  impl Sealed for f32 {}
-  impl Sealed for f64 {}
+  /// Seals the float traits: only `Float`, `f32` and `f64` implement them. It gives the conversions
+  /// of slices the format and the bits of an element.
+  pub trait Sealed: Sized {
+    /// The format.
+    type Format: Spec;
+
+    /// The bits, zero above those of the format.
+    fn word(self, token: Token) -> u128;
+
+    /// The float with the bits `word`, which must be an encoding of the format.
+    fn from_word(word: u128, token: Token) -> Self;
+  }
+
+  impl<E, M, C, R> Sealed for Float<E, M, C, R>
+  where
+    (E, M, C): FloatLayout<R>,
+    R: FloatRepr,
+  {
+    type Format = (E, M, C);
+
+    #[inline(always)]
+    fn word(self, token: Token) -> u128 {
+      self.repr.word(token)
+    }
+
+    #[inline(always)]
+    fn from_word(word: u128, token: Token) -> Self {
+      Self::wrap(R::from_word(word, token))
+    }
+  }
+
+  impl Sealed for f32 {
+    type Format = Binary32;
+
+    #[inline(always)]
+    fn word(self, _: Token) -> u128 {
+      self.to_bits() as u128
+    }
+
+    #[inline(always)]
+    fn from_word(word: u128, _: Token) -> Self {
+      Self::from_bits(word as u32)
+    }
+  }
+
+  impl Sealed for f64 {
+    type Format = Binary64;
+
+    #[inline(always)]
+    fn word(self, _: Token) -> u128 {
+      self.to_bits() as u128
+    }
+
+    #[inline(always)]
+    fn from_word(word: u128, _: Token) -> Self {
+      Self::from_bits(word as u64)
+    }
+  }
 }
 
 /// Dispatches a kernel on one or more `Float<E, M, C, R>` operands through `FloatCore::word`.

@@ -33,6 +33,7 @@ mod rounding;
 mod sample;
 mod shortest;
 mod sign;
+mod slice;
 mod text;
 mod traits;
 mod widen;

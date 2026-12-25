@@ -8,6 +8,7 @@ pub use format::{
   BinaryFormat, FiniteOnly, FloatEncoding, FloatLayout, FloatRepr, Ieee, InfinityEncoding,
   NanEncoding, NanOnly, X87,
 };
+pub use slice::FloatSlice;
 pub use traits::{BinaryFloat, FloatInfinity, FloatNan};
 
 use constants::float_constants;
@@ -25,6 +26,7 @@ mod power;
 mod round;
 #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
 pub(crate) mod sample;
+mod slice;
 mod storage;
 mod text;
 mod traits;
