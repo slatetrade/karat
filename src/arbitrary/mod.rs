@@ -10,7 +10,7 @@
 use ::arbitrary::{Arbitrary, Error, Result, Unstructured};
 
 use crate::{
-  BytesRepr, Decimal, FitsBytes, FixedBytes, FixedHash, RoundingMode,
+  BytesRepr, Decimal, FitsBytes, FixedBytes, FixedHash, Rounded, RoundingMode,
   integer::byte_count,
   layout::{Layout, LayoutDigits, Storage, Token},
   sample::{self, Source},
@@ -181,6 +181,23 @@ where
 
   fn size_hint(depth: usize) -> (usize, Option<usize>) {
     FixedBytes::<B, R>::size_hint(depth)
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "arbitrary")))]
+impl<'a, D, P> Arbitrary<'a> for Rounded<D, P>
+where
+  D: Arbitrary<'a>,
+{
+  /// Draws an inner value `D` and wraps it with policy `P`.
+  #[inline]
+  fn arbitrary(u: &mut Unstructured<'a>) -> Result<Self> {
+    D::arbitrary(u).map(Self::new)
+  }
+
+  #[inline]
+  fn size_hint(depth: usize) -> (usize, Option<usize>) {
+    D::size_hint(depth)
   }
 }
 
