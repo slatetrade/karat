@@ -14,7 +14,7 @@ use core::{
 ))]
 use super::cell::cells;
 use super::{
-  Atomic, AtomicValue, portable_rows,
+  Atomic, AtomicValue,
   sealed::{AtomicCell, RawCell},
 };
 use crate::{BinaryFloat, Float, FloatLayout, layout::Token};
