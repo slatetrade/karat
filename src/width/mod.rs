@@ -595,6 +595,54 @@ mod sealed {
     /// bits.
     fn next_power_of_two_bits(&self, bits: u32, token: Token) -> (Self, bool);
 
+    /// The inverse of the value modulo `2^bits`, the value whose product with it modulo `2^bits` is
+    /// one, or `None` for an even value; at zero bits, where one is zero, zero. Requires `bits` to
+    /// be at most the bits of the storage and the value to have `bits` bits.
+    fn inv_ring_bits(&self, bits: u32, token: Token) -> Option<Self>;
+
+    /// `self * rhs / 2^bits` modulo `modulus`, Montgomery's product at the width `bits`, below
+    /// `modulus` when `self` is and below `self` otherwise, or `None` if the lowest `min(64, bits)`
+    /// bits of `modulus * inv` are not all ones, as for every even modulus; at zero bits, zero.
+    /// Requires `bits` to be at most the bits of the storage and the three values to have `bits`
+    /// bits.
+    fn mul_redc_bits(
+      &self,
+      rhs: &Self,
+      modulus: &Self,
+      inv: u64,
+      bits: u32,
+      token: Token,
+    ) -> Option<Self>;
+
+    /// `self * self / 2^bits` modulo `modulus`, as [`mul_redc_bits`](Self::mul_redc_bits) gives the
+    /// product of the value with itself.
+    fn square_redc_bits(&self, modulus: &Self, inv: u64, bits: u32, token: Token) -> Option<Self>;
+
+    /// `self + rhs` modulo `modulus`, the operands reduced first, or `None` if `modulus` is zero.
+    /// The result is below the modulus, so the width does not enter.
+    fn add_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self>;
+
+    /// `self - rhs` modulo `modulus`, the operands reduced first, or `None` if `modulus` is zero.
+    /// The result is below the modulus, so the width does not enter.
+    fn sub_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self>;
+
+    /// `self * rhs` modulo `modulus`, or `None` if `modulus` is zero. The result is below the
+    /// modulus, so the width does not enter.
+    fn mul_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self>;
+
+    /// `-self` modulo `modulus`, or `None` if `modulus` is zero. The result is below the modulus,
+    /// so the width does not enter.
+    fn neg_mod(&self, modulus: &Self, token: Token) -> Option<Self>;
+
+    /// `self^exp` modulo `modulus`, one for a zero `exp` above a modulus of one and zero at the
+    /// modulus one, or `None` if `modulus` is zero. The result is below the modulus, so the width
+    /// does not enter.
+    fn pow_mod(&self, exp: &Self, modulus: &Self, token: Token) -> Option<Self>;
+
+    /// The inverse of the value modulo `modulus`, `Some(None)` if they have a common factor, or
+    /// `None` if `modulus` is zero; zero at the modulus one.
+    fn inv_mod(&self, modulus: &Self, token: Token) -> Option<Option<Self>>;
+
     /// `self & rhs`.
     fn and(&self, rhs: &Self, token: Token) -> Self;
 
@@ -1059,6 +1107,31 @@ mod sealed {
       rhs: &Self,
       token: Token,
     ) -> (Self::Magnitude, Self::Inline, Self::Inline);
+
+    /// `self + rhs` modulo `|modulus|`, from zero to `|modulus| - 1`, or `None` if `modulus` is
+    /// zero. The result is below the magnitude of the modulus, so the width does not enter.
+    fn add_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self>;
+
+    /// `self - rhs` modulo `|modulus|`, from zero to `|modulus| - 1`, or `None` if `modulus` is
+    /// zero. The result is below the magnitude of the modulus, so the width does not enter.
+    fn sub_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self>;
+
+    /// `self * rhs` modulo `|modulus|`, from zero to `|modulus| - 1`, or `None` if `modulus` is
+    /// zero. The result is below the magnitude of the modulus, so the width does not enter.
+    fn mul_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self>;
+
+    /// `-self` modulo `|modulus|`, from zero to `|modulus| - 1`, or `None` if `modulus` is zero.
+    /// The result is below the magnitude of the modulus, so the width does not enter.
+    fn neg_mod(&self, modulus: &Self, token: Token) -> Option<Self>;
+
+    /// `self^exp` modulo `|modulus|`, from zero to `|modulus| - 1`, a negative `exp` raising the
+    /// inverse of the value to `|exp|`: `Some(None)` if `exp` is negative and the value has no
+    /// inverse, or `None` if `modulus` is zero; zero at `|modulus| == 1`.
+    fn pow_mod(&self, exp: &Self, modulus: &Self, token: Token) -> Option<Option<Self>>;
+
+    /// The inverse of the value modulo `|modulus|`, from zero to `|modulus| - 1`, `Some(None)` if
+    /// they have a common factor, or `None` if `modulus` is zero; zero at `|modulus| == 1`.
+    fn inv_mod(&self, modulus: &Self, token: Token) -> Option<Option<Self>>;
 
     /// `self & rhs`, which keeps the copies of the sign as the signs combine.
     fn and(&self, rhs: &Self, token: Token) -> Self;
@@ -1872,6 +1945,64 @@ macro_rules! array_storage {
       }
 
       #[inline]
+      fn inv_ring_bits(&self, bits: u32, token: Token) -> Option<Self> {
+        unsigned::$lower::inv_ring_bits_at(self, bits, token.place())
+      }
+
+      #[inline]
+      fn mul_redc_bits(
+        &self,
+        rhs: &Self,
+        modulus: &Self,
+        inv: u64,
+        bits: u32,
+        token: Token,
+      ) -> Option<Self> {
+        unsigned::$lower::mul_redc_bits_at(self, rhs, modulus, inv, bits, token.place())
+      }
+
+      #[inline]
+      fn square_redc_bits(
+        &self,
+        modulus: &Self,
+        inv: u64,
+        bits: u32,
+        token: Token,
+      ) -> Option<Self> {
+        unsigned::$lower::square_redc_bits_at(self, modulus, inv, bits, token.place())
+      }
+
+      #[inline]
+      fn add_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
+        unsigned::$lower::add_mod_at(self, rhs, modulus, token.place())
+      }
+
+      #[inline]
+      fn sub_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
+        unsigned::$lower::sub_mod_at(self, rhs, modulus, token.place())
+      }
+
+      #[inline]
+      fn mul_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
+        unsigned::$lower::mul_mod_at(self, rhs, modulus, token.place())
+      }
+
+      #[inline]
+      fn neg_mod(&self, modulus: &Self, token: Token) -> Option<Self> {
+        unsigned::$lower::neg_mod_at(self, modulus, token.place())
+      }
+
+      #[inline]
+      fn pow_mod(&self, exp: &Self, modulus: &Self, token: Token) -> Option<Self> {
+        unsigned::$lower::pow_mod_at(self, exp, modulus, token.place())
+      }
+
+      #[inline]
+      fn inv_mod(&self, modulus: &Self, token: Token) -> Option<Option<Self>> {
+        unsigned::$lower::inv_mod_at(self, modulus, token.place())
+      }
+
+      #[inline]
       fn and(&self, rhs: &Self, _: Token) -> Self {
         unsigned::$lower::and(self, rhs)
       }
@@ -2398,6 +2529,36 @@ macro_rules! array_storage {
       #[inline]
       fn extended_gcd(&self, rhs: &Self, token: Token) -> (Self, Self, Self) {
         signed::$upper::extended_gcd_at(self, rhs, token.place())
+      }
+
+      #[inline]
+      fn add_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
+        signed::$upper::add_mod_at(self, rhs, modulus, token.place())
+      }
+
+      #[inline]
+      fn sub_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
+        signed::$upper::sub_mod_at(self, rhs, modulus, token.place())
+      }
+
+      #[inline]
+      fn mul_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
+        signed::$upper::mul_mod_at(self, rhs, modulus, token.place())
+      }
+
+      #[inline]
+      fn neg_mod(&self, modulus: &Self, token: Token) -> Option<Self> {
+        signed::$upper::neg_mod_at(self, modulus, token.place())
+      }
+
+      #[inline]
+      fn pow_mod(&self, exp: &Self, modulus: &Self, token: Token) -> Option<Option<Self>> {
+        signed::$upper::pow_mod_at(self, exp, modulus, token.place())
+      }
+
+      #[inline]
+      fn inv_mod(&self, modulus: &Self, token: Token) -> Option<Option<Self>> {
+        signed::$upper::inv_mod_at(self, modulus, token.place())
       }
 
       // The limbs combine as unsigned ones do, and so do the copies of the signs.
@@ -2995,6 +3156,58 @@ macro_rules! native_storage {
       }
 
       #[inline]
+      fn inv_ring_bits(&self, bits: u32, _: Token) -> Option<Self> {
+        int::$uint::inv_ring_bits(*self, bits)
+      }
+
+      #[inline]
+      fn mul_redc_bits(
+        &self,
+        rhs: &Self,
+        modulus: &Self,
+        inv: u64,
+        bits: u32,
+        _: Token,
+      ) -> Option<Self> {
+        int::$uint::mul_redc_bits(*self, *rhs, *modulus, inv, bits)
+      }
+
+      #[inline]
+      fn square_redc_bits(&self, modulus: &Self, inv: u64, bits: u32, _: Token) -> Option<Self> {
+        int::$uint::square_redc_bits(*self, *modulus, inv, bits)
+      }
+
+      #[inline]
+      fn add_mod(&self, rhs: &Self, modulus: &Self, _: Token) -> Option<Self> {
+        int::$uint::add_mod(*self, *rhs, *modulus)
+      }
+
+      #[inline]
+      fn sub_mod(&self, rhs: &Self, modulus: &Self, _: Token) -> Option<Self> {
+        int::$uint::sub_mod(*self, *rhs, *modulus)
+      }
+
+      #[inline]
+      fn mul_mod(&self, rhs: &Self, modulus: &Self, _: Token) -> Option<Self> {
+        int::$uint::mul_mod(*self, *rhs, *modulus)
+      }
+
+      #[inline]
+      fn neg_mod(&self, modulus: &Self, _: Token) -> Option<Self> {
+        int::$uint::neg_mod(*self, *modulus)
+      }
+
+      #[inline]
+      fn pow_mod(&self, exp: &Self, modulus: &Self, _: Token) -> Option<Self> {
+        int::$uint::pow_mod(*self, *exp, *modulus)
+      }
+
+      #[inline]
+      fn inv_mod(&self, modulus: &Self, _: Token) -> Option<Option<Self>> {
+        int::$uint::inv_mod(*self, *modulus)
+      }
+
+      #[inline]
       fn and(&self, rhs: &Self, _: Token) -> Self {
         int::$uint::and(*self, *rhs)
       }
@@ -3511,6 +3724,36 @@ macro_rules! native_storage {
       #[inline]
       fn extended_gcd(&self, rhs: &Self, _: Token) -> ($uint, Self, Self) {
         int::$int::extended_gcd(*self, *rhs)
+      }
+
+      #[inline]
+      fn add_mod(&self, rhs: &Self, modulus: &Self, _: Token) -> Option<Self> {
+        int::$int::add_mod(*self, *rhs, *modulus)
+      }
+
+      #[inline]
+      fn sub_mod(&self, rhs: &Self, modulus: &Self, _: Token) -> Option<Self> {
+        int::$int::sub_mod(*self, *rhs, *modulus)
+      }
+
+      #[inline]
+      fn mul_mod(&self, rhs: &Self, modulus: &Self, _: Token) -> Option<Self> {
+        int::$int::mul_mod(*self, *rhs, *modulus)
+      }
+
+      #[inline]
+      fn neg_mod(&self, modulus: &Self, _: Token) -> Option<Self> {
+        int::$int::neg_mod(*self, *modulus)
+      }
+
+      #[inline]
+      fn pow_mod(&self, exp: &Self, modulus: &Self, _: Token) -> Option<Option<Self>> {
+        int::$int::pow_mod(*self, *exp, *modulus)
+      }
+
+      #[inline]
+      fn inv_mod(&self, modulus: &Self, _: Token) -> Option<Option<Self>> {
+        int::$int::inv_mod(*self, *modulus)
       }
 
       #[inline]

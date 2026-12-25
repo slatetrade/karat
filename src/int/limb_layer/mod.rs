@@ -12831,78 +12831,331 @@ macro_rules! limb_layer {
       }
     }
 
-    /// The square root of `value`, rounded down, which every unsigned value has.
-    #[inline]
-    pub(crate) const fn checked_isqrt<const N: usize>(value: &[Limb; N]) -> Option<[Limb; N]> {
-      Some(isqrt(value))
-    }
-
-    /// The `n`th root of `value`, rounded down. Requires `n >= 1`.
-    pub(crate) const fn nth_root<const N: usize>(value: &[Limb; N], n: u32) -> [Limb; N] {
-      let log2 = match checked_ilog2(value) {
-        Some(log2) => log2,
-        None => return [0; N],
-      };
-      if n == 1 {
-        return *value;
+    /// Combines `out_mn[..n_odd]` (`power mod odd_mod`) and `r2` (`power mod 2^t_bits`) into
+    /// `out_mn` (`power mod (odd_mod * 2^t_bits)`).
+    const fn crt_recombine(
+      out_mn: &mut [Limb],
+      odd_mod: &[Limb],
+      r2: &mut [Limb],
+      t_bits: u32,
+      rest: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let mn = out_mn.len();
+      let n_odd = odd_mod.len();
+      let len_two = r2.len();
+      let common = smaller(len_two, n_odd);
+      let _ = sub_assign(r2, out_mn.split_at(common).0);
+      let rem_bits = t_bits % Limb::BITS;
+      if rem_bits != 0 {
+        r2[len_two - 1] &= ((1 as Limb) << rem_bits) - 1;
       }
-      // `value < 2^(log2 + 1) <= 2^n`.
-      if n > log2 {
-        return one();
+      if slice_significant(r2) == 0 {
+        return;
       }
-      // `n <= log2 < B * N`.
-      let degree = from_u32::<N>(n);
-      // Newton's method from above the root, as in `isqrt`: `x0^n >= 2^(log2 + 1) > value`, and
-      // each step is `floor(((n - 1) * x + q) / n)`, written as `x - (x - q - 1) / n - 1`.
-      let mut x = pow2::<N>(log2 / n + 1);
-      loop {
-        // `value / x^(n - 1)`, which is zero when the power has more bits than `value`. With
-        // `2 <= n <= log2`, `x <= 2^log2 < 2^(log2 + 1)`, the width that the power takes.
-        let (power, overflow) = overflowing_pow_bits(&x, n - 1, log2 + 1);
-        let quotient = if overflow {
-          [0; N]
-        } else {
-          div_rem(value, &power).0
-        };
-        if le(&x, &quotient) {
-          return x;
+      if len_two == 1 {
+        let inv0 = inverse_of_odd_limb(odd_mod[0]);
+        let mut x0 = r2[0].wrapping_mul(inv0);
+        if rem_bits != 0 {
+          x0 &= ((1 as Limb) << rem_bits) - 1;
         }
-        let gap = overflowing_sub(&overflowing_sub(&x, &quotient).0, &one()).0;
-        x = overflowing_sub(&overflowing_sub(&x, &div_rem(&gap, &degree).0).0, &one()).0;
+        if x0 != 0 {
+          let carry = mul_limb_add(out_mn.split_at_mut(n_odd).0, odd_mod, x0);
+          if carry != 0 {
+            debug_assert!(n_odd < mn, "CRT limb carry exceeded modulus");
+            out_mn[n_odd] = carry;
+          }
+        }
+        return;
+      }
+      // The quotient modulo `2^t_bits` depends on the low limbs of the odd part alone.
+      let divisor = odd_mod.split_at(common).0;
+      let divisor = divisor.split_at(slice_significant(divisor)).0;
+      let division_t = fitting(exact_divide_need(len_two, divisor.len(), t), rest.len(), t);
+      exact_divide_halves(
+        r2,
+        divisor,
+        inverse_of_odd_limb(divisor[0]),
+        rest,
+        division_t,
+      );
+      if rem_bits != 0 {
+        r2[len_two - 1] &= ((1 as Limb) << rem_bits) - 1;
+      }
+      let xn = slice_significant(r2);
+      if xn > 0 {
+        let (prod, mul_sc) = rest.split_at_mut(n_odd + xn);
+        multiply(prod, odd_mod, r2.split_at(xn).0, mul_sc, t);
+        if n_odd + xn > mn {
+          debug_assert!(prod[mn] == 0, "CRT product exceeded modulus");
+        }
+        let plen = smaller(n_odd + xn, mn);
+        let carry = add_assign(out_mn, prod.split_at(plen).0);
+        debug_assert!(!carry, "CRT sum overflowed modulus limbs");
       }
     }
 
-    /// The `n`th root of `value`, rounded down, or `None` if `n` is zero.
-    pub(crate) const fn checked_nth_root<const N: usize>(
-      value: &[Limb; N],
-      n: u32,
-    ) -> Option<[Limb; N]> {
-      if n == 0 {
-        None
+    /// `base^exp`, for `base` above one, into `out`, which holds the power and is zero from the
+    /// limbs of `base` up, without a reduction: a square for each bit of `exp` below the highest
+    /// one, and a product with `base` for each that is set, over the limbs that the power has
+    /// reached. The products take their thresholds by `fitting` in the rest of `work`.
+    const fn short_power_into<const SIGNED: bool>(
+      out: &mut [Limb],
+      base: &[Limb],
+      exp: MagSlice<'_, SIGNED>,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let bn = base.len();
+      copy_limbs(out.split_at_mut(bn).0, base);
+      let mut len = bn;
+      let mut i = exp.bit_length() - 1;
+      while i > 0 {
+        i -= 1;
+        let (product, scratch) = work.split_at_mut(2 * len);
+        let square_t = fitting(square_need(len, t), scratch.len(), t);
+        square(product, out.split_at(len).0, scratch, square_t);
+        len = slice_significant(product);
+        copy_limbs(out.split_at_mut(len).0, product.split_at(len).0);
+        if exp.bit(i) {
+          let (product, scratch) = work.split_at_mut(len + bn);
+          let product_t = fitting(multiply_need(len, bn, t), scratch.len(), t);
+          multiply(product, out.split_at(len).0, base, scratch, product_t);
+          len = slice_significant(product);
+          copy_limbs(out.split_at_mut(len).0, product.split_at(len).0);
+        }
+      }
+    }
+
+    /// The magnitude `base` to the power `exp`, not zero, modulo `modulus`, above one with `t_bits`
+    /// trailing zeros, into `out`, of as many limbs as `modulus` and zero at the start, computed in
+    /// `work` of at least `pow_mod_need` limbs: plain products, and no reduction, for a power that
+    /// `short_power_bits` proves to be below `modulus`, direct products for 1-bit and 2-bit
+    /// exponents, windowed Montgomery reduction for odd moduli, windowed low products for pure
+    /// powers of two, and Chinese Remainder Theorem recombination over `odd * 2^t` for composite
+    /// even moduli.
+    /// For a negative `exp`, `out` holds the inverse of `base` at the start, whose power this is.
+    pub(crate) const fn power_into<const SIGNED: bool>(
+      out: &mut [Limb],
+      base: MagSlice<'_, SIGNED>,
+      exp: MagSlice<'_, SIGNED>,
+      modulus: MagSlice<'_, SIGNED>,
+      (t_bits, table_cap_limbs): (u32, usize),
+      work: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let mn = modulus.len();
+      let (exp_bits, mod_bits) = (exp.bit_length(), modulus.bit_length());
+      debug_assert!(
+        out.len() == mn
+          && exp_bits >= 1
+          && mod_bits >= 2
+          && work.len() >= pow_mod_need(base, exp, modulus, (t_bits, table_cap_limbs), t),
+        "the working space is short"
+      );
+      let from_inverse = exp.is_negative();
+      if exp_bits == 1 {
+        if !from_inverse {
+          residue_into(out, base, modulus, work, t);
+        }
+        return;
+      }
+      let raised = if from_inverse {
+        MagSlice::plain(out.split_at(slice_significant(out)).0)
       } else {
-        Some(nth_root(value, n))
-      }
-    }
-
-    /// The smallest power of two at least `value`, wrapped to `bits` bits, and whether it is
-    /// `2^bits` or more, as it is at zero bits, where the power of two of zero is one. Requires
-    /// `bits <= B * N` and `value < 2^bits`.
-    pub(crate) const fn next_power_of_two_bits<const N: usize>(
-      value: &[Limb; N],
-      bits: u32,
-    ) -> ([Limb; N], bool) {
-      let exp = match checked_ilog2(value) {
-        // `2^log2 <= value < 2^(log2 + 1)`.
-        Some(log2) if eq(value, &pow2(log2)) => log2,
-        Some(log2) => log2 + 1,
-        None => 0,
+        base
       };
-      // `2^exp` wraps to zero at `bits <= exp`.
-      if exp < bits {
-        (pow2(exp), false)
-      } else {
-        ([0; N], true)
+      if let Some(bits) = short_power_bits(raised, exp, mod_bits) {
+        let bn = raised.len();
+        if raised.exponent_of_two().is_some() {
+          // The power has the one bit at the top of its `bits`.
+          let top = bits - 1;
+          clear(out.split_at_mut(bn).0);
+          out[(top / Limb::BITS) as usize] = 1 << (top % Limb::BITS);
+        } else {
+          let (factor, rest) = work.split_at_mut(bn);
+          raised.copy_into(factor);
+          short_power_into(out, factor, exp, rest, t);
+        }
+        return;
       }
+      if exp_bits == 2 {
+        let (b_red, rest) = work.split_at_mut(mn);
+        if from_inverse {
+          copy_limbs(b_red, out);
+        } else {
+          residue_into(b_red, base, modulus, rest, t);
+        }
+        let rn = slice_significant(b_red);
+        if rn == 0 {
+          return;
+        }
+        if rn == 1 && b_red[0] == 1 {
+          out[0] = 1;
+          return;
+        }
+        let (sq, sq_sc) = rest.split_at_mut(2 * rn);
+        square(sq, b_red.split_at(rn).0, sq_sc, t);
+        rem_wide_in(out, rest, 2 * rn, modulus, t);
+        if exp.is_even() {
+          return;
+        }
+        let sn = slice_significant(out);
+        if sn == 0 {
+          return;
+        }
+        let (prod, mul_sc) = rest.split_at_mut(sn + rn);
+        multiply(prod, out.split_at(sn).0, b_red.split_at(rn).0, mul_sc, t);
+        rem_wide_in(out, rest, sn + rn, modulus, t);
+        return;
+      }
+      if t_bits == 0 {
+        if !from_inverse {
+          residue_into(out, base, modulus, work, t);
+        }
+        if modulus.is_negative() {
+          // The reductions read the modulus as a slice.
+          let (odd_mod, rest) = work.split_at_mut(mn);
+          modulus.copy_into(odd_mod);
+          power_odd_region(out, exp, odd_mod, table_cap_limbs, rest, t);
+        } else {
+          power_odd_region(out, exp, modulus.limbs, table_cap_limbs, work, t);
+        }
+        return;
+      }
+      let len_two = t_bits.div_ceil(Limb::BITS) as usize;
+      if mod_bits == t_bits + 1 {
+        if from_inverse {
+          let (power, rest) = work.split_at_mut(len_two);
+          let inverse = MagSlice::plain(out.split_at(slice_significant(out)).0);
+          power_two_region(power, inverse, exp, t_bits, table_cap_limbs, rest, t);
+          copy_limbs(out.split_at_mut(len_two).0, power);
+        } else {
+          let low = out.split_at_mut(len_two).0;
+          power_two_region(low, base, exp, t_bits, table_cap_limbs, work, t);
+        }
+        return;
+      }
+      let n_odd = (mod_bits - t_bits).div_ceil(Limb::BITS) as usize;
+      let (odd_mod, after_odd) = work.split_at_mut(n_odd);
+      let (r2, rest) = after_odd.split_at_mut(len_two);
+      shift_right_mag(odd_mod, modulus, t_bits);
+      if from_inverse {
+        let inverse = MagSlice::plain(out.split_at(slice_significant(out)).0);
+        power_two_region(r2, inverse, exp, t_bits, table_cap_limbs, rest, t);
+        // Its residue modulo the odd part takes the place of the inverse.
+        copy_limbs(rest.split_at_mut(mn).0, out);
+        let (low, high) = out.split_at_mut(n_odd);
+        rem_wide_in(low, rest, mn, MagSlice::<false>::plain(odd_mod), t);
+        clear(high);
+      } else {
+        power_two_region(r2, base, exp, t_bits, table_cap_limbs, rest, t);
+        let low = out.split_at_mut(n_odd).0;
+        residue_into(low, base, MagSlice::plain(odd_mod), rest, t);
+      }
+      let low = out.split_at_mut(n_odd).0;
+      power_odd_region(low, exp, odd_mod, table_cap_limbs, rest, t);
+      crt_recombine(out, odd_mod, r2, t_bits, rest, t);
+    }
+
+    /// `base^exp` modulo `modulus`, as `power_into` takes them, in an array of the storage.
+    const fn pow_mod_in<const N: usize>(
+      base: MagSlice<'_, false>,
+      exp: MagSlice<'_, false>,
+      modulus: MagSlice<'_, false>,
+      table: (u32, usize),
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> [Limb; N] {
+      let mut out = [0; N];
+      let out_mn = out.split_at_mut(modulus.len()).0;
+      power_into(out_mn, base, exp, modulus, table, work, t);
+      out
+    }
+
+    /// `base^|exp|` modulo `modulus`, as `power_into` takes them, by a square for each bit of the
+    /// exponent below its highest one and a product with the base for each that is set, each in the
+    /// form of `mul_mod` that declares no `K` arrays: a table of powers takes arrays that this form
+    /// does not have.
+    #[inline(never)]
+    pub(crate) const fn pow_mod_single_arrays<const N: usize, const SIGNED: bool>(
+      base: MagSlice<'_, false>,
+      exp: MagSlice<'_, SIGNED>,
+      modulus: MagSlice<'_, false>,
+    ) -> [Limb; N] {
+      let residue: [Limb; N] = residue_single_arrays(base, modulus);
+      let base = mag_slice(&residue);
+      let mut power = residue;
+      let mut i = exp.bit_length() - 1;
+      while i > 0 {
+        i -= 1;
+        // The products take factors above zero, and a power of zero stays zero.
+        if is_zero(&power) {
+          return power;
+        }
+        power = mul_mod::bounded::<N>((mag_slice(&power), mag_slice(&power), modulus));
+        if exp.bit(i) && !is_zero(&power) {
+          power = mul_mod::bounded::<N>((mag_slice(&power), base, modulus));
+        }
+      }
+      power
+    }
+
+    $crate::int::limb_layer::work_shells! {
+      in self;
+
+      /// `base^exp` modulo `modulus`, or `None` if `modulus` is zero (`0` at `modulus == 1`, `1` at
+      /// `exp == 0` when `modulus > 1`).
+      const fn pow_mod;
+
+      /// `base^exp` modulo `modulus`, placing working space according to `place` (with the heap
+      /// window table capped at `16 * TABLE_BUDGET` bytes).
+      fn pow_mod_at;
+
+      entry<const N: usize>(base: &[Limb; N], exp: &[Limb; N], modulus: &[Limb; N]) {
+        let modulus = mag_slice(modulus);
+        if modulus.is_zero() {
+          return None;
+        }
+        if modulus.is_one() {
+          return Some([0; N]);
+        }
+        let exp = mag_slice(exp);
+        if exp.is_zero() {
+          return Some(one());
+        }
+        let base = mag_slice(base);
+        if base.is_zero() {
+          return Some([0; N]);
+        }
+        if base.is_one() {
+          return Some(one());
+        }
+        if exp.is_one() && !rem_takes_work(base, modulus) {
+          let mut out = [0; N];
+          let out_mn = out.split_at_mut(modulus.len()).0;
+          residue_into(out_mn, base, modulus, &mut [], THRESHOLDS);
+          return Some(out);
+        }
+        let t_bits = slice_trailing_zeros(modulus.limbs);
+        // The capacity of the window table: that of the stack's arrays.
+        let cap = const { table_arrays(N).saturating_mul(N) };
+      }
+      body(
+        base: MagSlice<'_, false>,
+        exp: MagSlice<'_, false>,
+        modulus: MagSlice<'_, false>,
+        t_bits: u32,
+        cap: usize,
+      ) -> [Limb; N] {
+        |work, t| pow_mod_in(base, exp, modulus, (t_bits, cap), work, t)
+      }
+      need: |t| pow_mod_need(base, exp, modulus, (t_bits, cap), t),
+      bound: pow_mod_bound,
+      arrays: pow_mod_arrays => 11, 12, 14, 18, 26, 42, 74;
+      single: pow_mod_single_arrays(base, exp, modulus),
+      table: cap,
+      heap: { let cap = const { heap_table_limbs($crate::TABLE_BUDGET) }; },
     }
 
     /// Zero-extends or truncates `value` to `M` limbs.
@@ -14432,6 +14685,413 @@ macro_rules! limb_layer {
       (gcd, x, y)
     }
 
+    /// The magnitude of `value`, read without a copy.
+    const fn mag_slice<const N: usize>(value: &[Limb; N]) -> $unsigned::MagSlice<'_, true> {
+      if !is_negative(value) {
+        return $unsigned::MagSlice::plain($unsigned::trim(value));
+      }
+      let mut first_nz = 0;
+      while first_nz < N && value[first_nz] == 0 {
+        first_nz += 1;
+      }
+      let mut len = first_nz + 1;
+      let mut i = N;
+      while i > first_nz + 1 {
+        if value[i - 1] != Limb::MAX {
+          len = i;
+          break;
+        }
+        i -= 1;
+      }
+      $unsigned::MagSlice {
+        limbs: value.split_at(len).0,
+        neg: true,
+        first_nz,
+      }
+    }
+
+    $crate::int::limb_layer::work_shells! {
+      in $unsigned;
+
+      /// `lhs + rhs` modulo `|modulus|`, in `0..|modulus|`, or `None` if `modulus` is zero.
+      const fn add_mod;
+
+      /// `lhs + rhs` modulo `|modulus|`, placing working space according to `place`.
+      fn add_mod_at;
+
+      entry<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N], modulus: &[Limb; N]) {
+        let modulus = mag_slice(modulus);
+        if modulus.is_zero() {
+          return None;
+        }
+        let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
+        if $unsigned::add_mod_need(lhs, rhs, modulus, $unsigned::THRESHOLDS) == 0 {
+          return Some($unsigned::add_sub_mod_short::<N, true, false>(lhs, rhs, modulus));
+        }
+      }
+      body(
+        lhs: $unsigned::MagSlice<'_, true>,
+        rhs: $unsigned::MagSlice<'_, true>,
+        modulus: $unsigned::MagSlice<'_, true>,
+      ) -> [Limb; N] {
+        |work, t| $unsigned::add_sub_mod_in::<N, true, false>(lhs, rhs, modulus, work, t)
+      }
+      need: |t| $unsigned::add_mod_need(lhs, rhs, modulus, t),
+      bound: $unsigned::add_mod_bound,
+      arrays: $unsigned::add_mod_arrays => 4, 5;
+      single: $unsigned::add_sub_mod_single_arrays::<N, true, false>(lhs, rhs, modulus),
+    }
+
+    $crate::int::limb_layer::work_shells! {
+      in $unsigned;
+
+      /// `lhs - rhs` modulo `|modulus|`, in `0..|modulus|`, or `None` if `modulus` is zero.
+      const fn sub_mod;
+
+      /// `lhs - rhs` modulo `|modulus|`, placing working space according to `place`.
+      fn sub_mod_at;
+
+      entry<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N], modulus: &[Limb; N]) {
+        let modulus = mag_slice(modulus);
+        if modulus.is_zero() {
+          return None;
+        }
+        let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
+        if $unsigned::add_mod_need(lhs, rhs, modulus, $unsigned::THRESHOLDS) == 0 {
+          return Some($unsigned::add_sub_mod_short::<N, true, true>(lhs, rhs, modulus));
+        }
+      }
+      body(
+        lhs: $unsigned::MagSlice<'_, true>,
+        rhs: $unsigned::MagSlice<'_, true>,
+        modulus: $unsigned::MagSlice<'_, true>,
+      ) -> [Limb; N] {
+        |work, t| $unsigned::add_sub_mod_in::<N, true, true>(lhs, rhs, modulus, work, t)
+      }
+      need: |t| $unsigned::add_mod_need(lhs, rhs, modulus, t),
+      bound: $unsigned::add_mod_bound,
+      arrays: $unsigned::add_mod_arrays => 4, 5;
+      single: $unsigned::add_sub_mod_single_arrays::<N, true, true>(lhs, rhs, modulus),
+    }
+
+    $crate::int::limb_layer::work_shells! {
+      in $unsigned;
+
+      /// `-value` modulo `|modulus|`, in `0..|modulus|`, or `None` if `modulus` is zero.
+      const fn neg_mod;
+
+      /// `-value` modulo `|modulus|`, placing working space according to `place`.
+      fn neg_mod_at;
+
+      entry<const N: usize>(value: &[Limb; N], modulus: &[Limb; N]) {
+        let modulus = mag_slice(modulus);
+        if modulus.is_zero() {
+          return None;
+        }
+        let value = mag_slice(value);
+        if !$unsigned::rem_takes_work(value, modulus) {
+          let t = $unsigned::THRESHOLDS;
+          return Some($unsigned::neg_mod_in(value, modulus, &mut [], t));
+        }
+      }
+      body(
+        value: $unsigned::MagSlice<'_, true>,
+        modulus: $unsigned::MagSlice<'_, true>,
+      ) -> [Limb; N] {
+        |work, t| $unsigned::neg_mod_in(value, modulus, work, t)
+      }
+      need: |t| $unsigned::residue_need(value, modulus, t),
+      bound: $unsigned::neg_mod_bound,
+      arrays: $unsigned::neg_mod_arrays => 3, 4;
+      single: $unsigned::neg_mod_single_arrays(value, modulus),
+    }
+
+    $crate::int::limb_layer::work_shells! {
+      in $unsigned;
+
+      /// `lhs * rhs` modulo `|modulus|`, in `0..|modulus|`, or `None` if `modulus` is zero.
+      const fn mul_mod;
+
+      /// `lhs * rhs` modulo `|modulus|`, placing working space according to `place`.
+      fn mul_mod_at;
+
+      entry<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N], modulus: &[Limb; N]) {
+        let modulus = mag_slice(modulus);
+        if modulus.is_zero() {
+          return None;
+        }
+        if modulus.is_one() {
+          return Some([0; N]);
+        }
+        let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
+        if lhs.is_zero() || rhs.is_zero() {
+          return Some([0; N]);
+        }
+        if modulus.len() == 1 {
+          return Some($unsigned::mul_mod_one_limb(lhs, rhs, modulus.limb(0)));
+        }
+      }
+      body(
+        lhs: $unsigned::MagSlice<'_, true>,
+        rhs: $unsigned::MagSlice<'_, true>,
+        modulus: $unsigned::MagSlice<'_, true>,
+      ) -> [Limb; N] {
+        |work, t| $unsigned::mul_mod_in(lhs, rhs, modulus, work, t)
+      }
+      need: |t| $unsigned::mul_mod_need(lhs.len(), rhs.len(), modulus.len(), t),
+      bound: $unsigned::mul_mod_bound,
+      arrays: $unsigned::mul_mod_arrays => 2, 4, 5, 7;
+      single: $unsigned::mul_mod_single_arrays(lhs, rhs, modulus),
+    }
+
+    $crate::int::limb_layer::work_shells! {
+      in $unsigned;
+
+      /// Multiplicative inverse of `value` modulo `|modulus|`, in `0..|modulus|`: `None` if
+      /// `modulus` is zero, `Some(None)` if `gcd(value, |modulus|) != 1`, and
+      /// `Some(Some(inverse))` otherwise (`Some(0)` at `|modulus| == 1`).
+      const fn inv_mod;
+
+      /// Multiplicative inverse of `value` modulo `|modulus|`, placing working space according to
+      /// `place`.
+      fn inv_mod_at;
+
+      entry<const N: usize>(value: &[Limb; N], modulus: &[Limb; N]) {
+        let modulus = mag_slice(modulus);
+        if modulus.is_zero() {
+          return None;
+        }
+        if modulus.is_one() {
+          return Some(Some([0; N]));
+        }
+        let value = mag_slice(value);
+        if value.is_zero() {
+          return Some(None);
+        }
+        if value.fits_u128() && modulus.fits_u128() {
+          let (v, m) = (value.to_u128(), modulus.to_u128());
+          return Some($unsigned::inv_mod_u128(v, value.is_negative(), m));
+        }
+        if value.is_even() && modulus.is_even() {
+          return Some(None);
+        }
+      }
+      body(
+        value: $unsigned::MagSlice<'_, true>,
+        modulus: $unsigned::MagSlice<'_, true>,
+      ) -> Option<[Limb; N]> {
+        |work, t| $unsigned::inv_mod_in(value, modulus, work, t)
+      }
+      need: |t| $unsigned::inv_mod_need(value.len(), modulus.len(), t),
+      bound: $unsigned::inv_mod_bound,
+      arrays: $unsigned::inv_mod_arrays => 6, 7, 10;
+      single: $unsigned::inv_mod_single_arrays(value, modulus),
+    }
+
+    /// `|modulus| - 1` (`|modulus| >= 2`) in `N` limbs, without working space.
+    const fn mag_minus_one<const N: usize>(modulus: $unsigned::MagSlice<'_, true>) -> [Limb; N] {
+      let mut out = [0; N];
+      let out_mn = out.split_at_mut(modulus.len()).0;
+      out_mn[0] = 1;
+      $unsigned::rsub_mag_assign(out_mn, modulus);
+      out
+    }
+
+    /// Whether `base^exp` is the negation of the power that its magnitudes give: the inverse that a
+    /// negative `exp` raises has the sign of `base` already.
+    const fn negates_power(
+      base: $unsigned::MagSlice<'_, true>,
+      exp: $unsigned::MagSlice<'_, true>,
+    ) -> bool {
+      base.is_negative() && !exp.is_negative() && !exp.is_even()
+    }
+
+    /// At least the limbs of working space that `pow_mod_in` touches for `exp`, not zero, and
+    /// `|modulus| >= 2` with `t_bits` trailing zeros: the larger of what the inverse that a negative
+    /// `exp` raises takes and what `power_into` does. It saturates.
+    const fn pow_mod_need(
+      base: $unsigned::MagSlice<'_, true>,
+      exp: $unsigned::MagSlice<'_, true>,
+      modulus: $unsigned::MagSlice<'_, true>,
+      table: (u32, usize),
+      t: $unsigned::Thresholds,
+    ) -> usize {
+      let power = $unsigned::pow_mod_need(base, exp, modulus, table, t);
+      if !exp.is_negative() || (base.fits_u128() && modulus.fits_u128()) {
+        return power;
+      }
+      $unsigned::larger($unsigned::inv_mod_need(base.len(), modulus.len(), t), power)
+    }
+
+    /// `base^exp` modulo `|modulus|` (`exp` not zero and `|modulus| >= 2`), or `None` when `exp` is
+    /// negative and `gcd(base, |modulus|) != 1`: the power of the magnitude of `base`, by
+    /// `power_into`, negated for a negative `base` and an odd `exp`, or that of the inverse of
+    /// `base` for a negative `exp`, which takes the half-GCD steps where `LONG`.
+    const fn pow_mod_body<const N: usize, const LONG: bool>(
+      base: $unsigned::MagSlice<'_, true>,
+      exp: $unsigned::MagSlice<'_, true>,
+      modulus: $unsigned::MagSlice<'_, true>,
+      table: (u32, usize),
+      work: &mut [Limb],
+      t: $unsigned::Thresholds,
+    ) -> Option<[Limb; N]> {
+      debug_assert!(
+        work.len() >= pow_mod_need(base, exp, modulus, table, t),
+        "the working space is short"
+      );
+      let mut out = [0; N];
+      if exp.is_negative() {
+        let inverse = if base.fits_u128() && modulus.fits_u128() {
+          let (b, m) = (base.to_u128(), modulus.to_u128());
+          $unsigned::inv_mod_u128(b, base.is_negative(), m)
+        } else {
+          $unsigned::inv_mod_body::<N, true, LONG>(base, modulus, work, t)
+        };
+        out = match inverse {
+          Some(inverse) => inverse,
+          None => return None,
+        };
+        // One is its own power.
+        if is_one(&out) {
+          return Some(out);
+        }
+      }
+      let out_mn = out.split_at_mut(modulus.len()).0;
+      $unsigned::power_into(out_mn, base, exp, modulus, table, work, t);
+      if negates_power(base, exp) {
+        $unsigned::negate_residue(out_mn, modulus);
+      }
+      Some(out)
+    }
+
+    /// `pow_mod_body` with the half-GCD steps where the storage holds values of
+    /// `THRESHOLDS.gcdext_long` limbs, as `inv_mod_in` of the lower layer takes them.
+    const fn pow_mod_in<const N: usize>(
+      base: $unsigned::MagSlice<'_, true>,
+      exp: $unsigned::MagSlice<'_, true>,
+      modulus: $unsigned::MagSlice<'_, true>,
+      table: (u32, usize),
+      work: &mut [Limb],
+      t: $unsigned::Thresholds,
+    ) -> Option<[Limb; N]> {
+      if const { N >= $unsigned::THRESHOLDS.gcdext_long } {
+        pow_mod_body::<N, true>(base, exp, modulus, table, work, t)
+      } else {
+        pow_mod_body::<N, false>(base, exp, modulus, table, work, t)
+      }
+    }
+
+    /// `base^exp` modulo `|modulus|`, as `pow_mod_in` takes them: the residue of the magnitude of
+    /// `base`, or the inverse of `base` for a negative `exp`, to the power `|exp|` as
+    /// `pow_mod_single_arrays` of the lower layer gives it, without a table of powers.
+    #[inline(never)]
+    const fn pow_mod_single_arrays<const N: usize>(
+      base: $unsigned::MagSlice<'_, true>,
+      exp: $unsigned::MagSlice<'_, true>,
+      modulus: $unsigned::MagSlice<'_, true>,
+    ) -> Option<[Limb; N]> {
+      let residue: [Limb; N] = if exp.is_negative() {
+        match $unsigned::inv_mod_single_arrays(base, modulus) {
+          Some(inverse) => inverse,
+          None => return None,
+        }
+      } else {
+        $unsigned::residue_single_arrays(base, modulus)
+      };
+      let mut magnitude: [Limb; N] = [0; N];
+      modulus.write_into(&mut magnitude);
+      let mut power: [Limb; N] = $unsigned::pow_mod_single_arrays(
+        $unsigned::mag_slice(&residue),
+        exp,
+        $unsigned::mag_slice(&magnitude),
+      );
+      if negates_power(base, exp) {
+        $unsigned::negate_residue(power.split_at_mut(modulus.len()).0, modulus);
+      }
+      Some(power)
+    }
+
+    $crate::int::limb_layer::work_shells! {
+      in $unsigned;
+
+      /// `base^exp` modulo `|modulus|`, in `0..|modulus|`: `None` if `modulus` is zero,
+      /// `Some(None)` if `exp` is negative and `gcd(base, |modulus|) != 1`, and
+      /// `Some(Some(power))` otherwise (`Some(0)` at `|modulus| == 1`, `Some(1)` at `exp == 0`
+      /// when `|modulus| > 1`).
+      const fn pow_mod;
+
+      /// `base^exp` modulo `|modulus|`, placing working space according to `place` (with the heap
+      /// window table capped at `16 * TABLE_BUDGET` bytes).
+      fn pow_mod_at;
+
+      entry<const N: usize>(base: &[Limb; N], exp: &[Limb; N], modulus: &[Limb; N]) {
+        let t_bits = match lowest_one(modulus) {
+          Some(t_bits) => t_bits,
+          None => return None,
+        };
+        let modulus = mag_slice(modulus);
+        if modulus.is_one() {
+          return Some(Some([0; N]));
+        }
+        let exp = mag_slice(exp);
+        if exp.is_zero() {
+          return Some(Some($unsigned::one()));
+        }
+        let base = mag_slice(base);
+        if base.is_zero() {
+          return if exp.is_negative() {
+            Some(None)
+          } else {
+            Some(Some([0; N]))
+          };
+        }
+        if base.is_one() {
+          return if !base.is_negative() || exp.is_even() {
+            Some(Some($unsigned::one()))
+          } else {
+            Some(Some(mag_minus_one(modulus)))
+          };
+        }
+        if exp.is_one() {
+          if !exp.is_negative() && !$unsigned::rem_takes_work(base, modulus) {
+            let mut out = [0; N];
+            let out_mn = out.split_at_mut(modulus.len()).0;
+            let t = $unsigned::THRESHOLDS;
+            $unsigned::residue_into(out_mn, base, modulus, &mut [], t);
+            if base.is_negative() {
+              $unsigned::negate_residue(out_mn, modulus);
+            }
+            return Some(Some(out));
+          }
+          if exp.is_negative() && base.fits_u128() && modulus.fits_u128() {
+            let (b, m) = (base.to_u128(), modulus.to_u128());
+            return Some($unsigned::inv_mod_u128(b, base.is_negative(), m));
+          }
+        }
+        // The power of an inverse, which an even base has only for an odd modulus.
+        if exp.is_negative() && base.is_even() && modulus.is_even() {
+          return Some(None);
+        }
+        // The capacity of the window table: that of the stack's arrays.
+        let cap = const { $unsigned::table_arrays(N).saturating_mul(N) };
+      }
+      body(
+        base: $unsigned::MagSlice<'_, true>,
+        exp: $unsigned::MagSlice<'_, true>,
+        modulus: $unsigned::MagSlice<'_, true>,
+        t_bits: u32,
+        cap: usize,
+      ) -> Option<[Limb; N]> {
+        |work, t| pow_mod_in(base, exp, modulus, (t_bits, cap), work, t)
+      }
+      need: |t| pow_mod_need(base, exp, modulus, (t_bits, cap), t),
+      bound: $unsigned::pow_mod_bound,
+      arrays: $unsigned::pow_mod_arrays => 11, 12, 14, 18, 26, 42, 74;
+      single: pow_mod_single_arrays(base, exp, modulus),
+      table: cap,
+      heap: { let cap = const { $unsigned::heap_table_limbs($crate::TABLE_BUDGET) }; },
+    }
+
     /// `base^exp` wrapped to `bits` bits, and whether it is outside the range of `bits` bits.
     /// Requires `bits <= B * N` and `base` within that range.
     pub(crate) const fn overflowing_pow_bits<const N: usize>(
@@ -15017,6 +15677,7 @@ macro_rules! limb_layer {
 }
 
 pub(crate) use limb_layer;
+pub(crate) use work_shells;
 
 #[cfg(test)]
 pub(super) mod tests;
