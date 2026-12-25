@@ -1040,12 +1040,12 @@
 //! |---|---|---|---|
 //! | [`Uint`], [`Int`], [`FixedBits`] | a width that fills the storage | - | every width |
 //! | [`FixedBytes`], [`FixedHash`] | a width that fills the storage, over `u8` or `[u8; N]` | - | every width |
-//! | [`Decimal`] | - | yes | yes |
+//! | [`Decimal`] | with a check of the range: `CheckedBitPattern`, `NoUninit` | - | yes |
 //! | [`NonZeroUint`], [`NonZeroInt`] | - | every width | - |
 //! | The `Option` of these two over a native storage | a width that fills the storage | - | every width |
 //! | [`Scaled`] | - | - | yes |
 //! | [`Wrapping`], [`Saturating`] | as the type inside | - | as the type inside |
-//! | [`Rounded`] | - | as the type inside | as the type inside |
+//! | [`Rounded`] | with the check of the type inside: `CheckedBitPattern`, `NoUninit` | - | as the type inside |
 //!
 //! [`Wrapping`], [`Saturating`], [`FixedBits`], [`FixedHash`] and [`Rounded`] are also a
 //! `TransparentWrapper` of the type inside, over every storage, heap storages among them.
@@ -1061,10 +1061,14 @@
 //!   is four words, each in the byte order of the target, so its memory is not the hash on a
 //!   little-endian target, and a cast of it does not compile. A file of 32-byte hashes is a slice
 //!   of [`HashBytesArray<32>`](HashBytesArray).
+//! - **Read a decimal with the functions of `bytemuck::checked`,** which have the names of those
+//!   without a check. They lend the bytes in place too, and refuse them, as
+//!   `CheckedCastError::InvalidBitPattern`, if the coefficient, or one of a slice, is out of the
+//!   range of the type. A [`Rounded`] is read with the check of the type inside.
 //! - **Read the other types through their storage.** Some bytes are no value of theirs: the byte
 //!   `0x80` is no [`u7`]. Cast the bytes to the storage and check each value: with
-//!   [`Uint::try_new`] or [`Uint::checked_from_limbs`] at a width below that of the storage, with
-//!   [`Decimal::from_repr`], or with [`NonZeroUint::new`].
+//!   [`Uint::try_new`] or [`Uint::checked_from_limbs`] at a width below that of the storage, or
+//!   with [`NonZeroUint::new`].
 //! - **Write an integer below the width of its storage through the storage too,** `value()` or
 //!   `as_limbs()`: `bytes_of` does not take a [`u7`].
 //! - **Write several decimals or non-zero integers as a slice,** with `cast_slice`. `bytemuck` has
@@ -1092,11 +1096,13 @@
 //!
 //! // A decimal is written as its coefficient, and read with a check of its range.
 //! type Price = Decimal<U10, U8>;
-//! let price = dec!(64250.5 as Price);
-//! let bytes = bytemuck::bytes_of(&price);
-//! assert_eq!(bytes, 6_425_050_000_000_i64.to_ne_bytes());
-//! let coefficient: i64 = bytemuck::pod_read_unaligned(bytes);
-//! assert_eq!(Price::from_repr(coefficient), Some(price));
+//! let prices = [dec!(64250.5 as Price), dec!(-0.25 as Price)];
+//! let bytes: &[u8] = bytemuck::cast_slice(&prices);
+//! assert_eq!(bytes[..8], 6_425_050_000_000_i64.to_ne_bytes());
+//! let read = bytemuck::checked::try_cast_slice::<u8, Price>(bytes);
+//! assert_eq!(read, Ok(&prices[..]));
+//! // `i64::MAX` has 19 digits, and a price has 18.
+//! assert!(bytemuck::checked::try_cast::<i64, Price>(i64::MAX).is_err());
 //! # }
 //! ```
 //!

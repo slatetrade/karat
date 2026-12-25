@@ -1092,6 +1092,9 @@ FEATURES
     `Scaled`.
   - `NoUninit`, which writes bytes and does not read them, for `Decimal`, `NonZeroUint` and
     `NonZeroInt`.
+  - `CheckedBitPattern` for `Decimal`, and for `Rounded` as for the type inside: the functions of
+    `bytemuck::checked` read bytes as decimals in place, after a check that each coefficient is in
+    the range of the type.
   - `TransparentWrapper` for `Wrapping`, `Saturating`, `FixedBits`, `FixedHash` and `Rounded`, over
     every storage; `Zeroable` and `Pod` for `Wrapping` and `Saturating`, and `Zeroable` and
     `NoUninit` for `Rounded`, as for the type inside.
