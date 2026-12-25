@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: the bits do not fit in `BITS` bits
+ --> tests/ui/float_from_bits_in_constant.rs:1:28
+  |
+1 | const BAD: karat::f6e2m3 = karat::f6e2m3::from_bits(0x40);
+  |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `BAD` failed here

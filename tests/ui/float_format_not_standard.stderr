@@ -1,0 +1,28 @@
+error[E0277]: `(UInt<UInt<UTerm, B1>, B1>, UInt<UInt<UTerm, B1>, B1>, Ieee)` is not a binary format of `Float`
+ --> tests/ui/float_format_not_standard.rs:4:11
+  |
+4 |   let _ = Float::<U3, U3>::ZERO;
+  |           ^^^^^^^^^^^^^^^ not one of the nine standard formats
+  |
+  = help: the trait `BinaryFormat` is not implemented for `(UInt<UInt<UTerm, B1>, B1>, UInt<UInt<UTerm, B1>, B1>, Ieee)`
+  = note: the formats are `(U5, U10, Ieee)`, `(U8, U7, Ieee)`, `(U15, U112, Ieee)`, `(U15, U64, X87)`, `(U4, U3, NanOnly)`, `(U5, U2, Ieee)`, `(U2, U3, FiniteOnly)`, `(U3, U2, FiniteOnly)` and `(U2, U1, FiniteOnly)`, the aliases `f16`, `bf16`, `f128`, `f80`, `f8e4m3`, `f8e5m2`, `f6e2m3`, `f6e3m2` and `f4e2m1`
+  = help: the following other types implement trait `BinaryFormat`:
+            (UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, UInt<UInt<UInt<UTerm, B1>, B1>, B1>, Ieee)
+            (UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B1>, UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, X87)
+            (UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B1>, UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B0>, B0>, B0>, B0>, Ieee)
+            (UInt<UInt<UInt<UTerm, B1>, B0>, B0>, UInt<UInt<UTerm, B1>, B1>, NanOnly)
+            (UInt<UInt<UInt<UTerm, B1>, B0>, B1>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, Ieee)
+            (UInt<UInt<UInt<UTerm, B1>, B0>, B1>, UInt<UInt<UTerm, B1>, B0>, Ieee)
+            (UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UTerm, B1>, B1>, FiniteOnly)
+            (UInt<UInt<UTerm, B1>, B0>, UInt<UTerm, B1>, FiniteOnly)
+            (UInt<UInt<UTerm, B1>, B1>, UInt<UInt<UTerm, B1>, B0>, FiniteOnly)
+
+error[E0599]: the associated function or constant `ZERO` exists for struct `karat::Float<UInt<UInt<UTerm, B1>, B1>, UInt<UInt<UTerm, B1>, B1>, Ieee, _>`, but its trait bounds were not satisfied
+ --> tests/ui/float_format_not_standard.rs:4:28
+  |
+4 |   let _ = Float::<U3, U3>::ZERO;
+  |                            ^^^^ associated function or constant cannot be called due to unsatisfied trait bounds
+  |
+  = note: the following trait bounds were not satisfied:
+          `(UInt<UInt<UTerm, B1>, B1>, UInt<UInt<UTerm, B1>, B1>, Ieee): BinaryFormat`
+          which is required by `(UInt<UInt<UTerm, B1>, B1>, UInt<UInt<UTerm, B1>, B1>, Ieee): FloatLayout<_>`

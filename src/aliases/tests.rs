@@ -1,9 +1,14 @@
 use core::any::TypeId;
 
-use typenum::U;
+use typenum::{
+  U, U0, U1, U8, U16, U20, U24, U32, U40, U48, U56, U64, U72, U80, U88, U96, U104, U112, U120,
+  U128, U160, U192, U224, U256, U264, U320, U384, U448, U512, U520, U768, U1024, U2048, U4096,
+};
 
 use super::*;
-use crate::{NonZeroOf, TryNewError};
+use crate::{
+  FixedBits, FixedBytes, FixedHash, Int, NonZeroInt, NonZeroOf, NonZeroUint, TryNewError, Uint,
+};
 
 /// Checks what every non-zero alias has in common: it is `NonZeroOf` the integer alias, the
 /// non-zero integer of the default storage and the one of `$storage`, it has the width of the

@@ -1,0 +1,27 @@
+error[E0599]: the associated function or constant `INFINITY` exists for struct `karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, UInt<UInt<UTerm, B1>, B1>, NanOnly, u8>`, but its trait bounds were not satisfied
+ --> tests/ui/float_infinity_without_infinity.rs:2:26
+  |
+2 |   let _ = karat::f8e4m3::INFINITY;
+  |                          ^^^^^^^^ associated function or constant cannot be called due to unsatisfied trait bounds
+  |
+ ::: src/float/format.rs
+  |
+  | pub struct NanOnly;
+  | ------------------ doesn't satisfy `NanOnly: InfinityEncoding`
+  |
+  = note: the following trait bounds were not satisfied:
+          `NanOnly: InfinityEncoding`
+
+error[E0599]: the associated function or constant `NEG_INFINITY` exists for struct `karat::Float<UInt<UInt<UTerm, B1>, B1>, UInt<UInt<UTerm, B1>, B0>, FiniteOnly, u8>`, but its trait bounds were not satisfied
+ --> tests/ui/float_infinity_without_infinity.rs:3:26
+  |
+3 |   let _ = karat::f6e3m2::NEG_INFINITY;
+  |                          ^^^^^^^^^^^^ associated function or constant cannot be called due to unsatisfied trait bounds
+  |
+ ::: src/float/format.rs
+  |
+  | pub struct FiniteOnly;
+  | --------------------- doesn't satisfy `FiniteOnly: InfinityEncoding`
+  |
+  = note: the following trait bounds were not satisfied:
+          `FiniteOnly: InfinityEncoding`
