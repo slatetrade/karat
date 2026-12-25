@@ -1343,6 +1343,11 @@ extern crate std;
 #[cfg(test)]
 mod bigint;
 
+/// The examples of the README, as doc tests.
+#[cfg(all(doctest, any(feature = "std", feature = "alloc")))]
+#[doc = include_str!("../README.md")]
+struct Readme;
+
 pub use typenum;
 
 // The aliases but `f16` and `f128`, whose names are those of primitive types: `use karat::*`
