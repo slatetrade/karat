@@ -1,7 +1,9 @@
 use core::fmt;
 
 /// The error returned by `try_new` of [`Uint`](crate::Uint::try_new) and
-/// [`Int`](crate::Int::try_new) when the value does not fit in `Bits` bits.
+/// [`Int`](crate::Int::try_new) when the value does not fit in `Bits` bits, and by `try_from_bits`
+/// of [`Float`](crate::Float) and [`BinaryFloat`](crate::BinaryFloat) when a bit at index `BITS`
+/// or above is set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 #[error("the value does not fit in {0} bits")]
 #[repr(transparent)]
