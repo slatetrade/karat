@@ -1,10 +1,13 @@
 //! Exact big-integer oracle for binary floating-point rounding and encoding, independent of the
 //! crate's float kernels.
 
+use core::cmp::Ordering;
+
 use num_bigint::{BigInt, Sign};
 
 use super::{
   BF16, Class, F4E2M1, F6E2M3, F6E3M2, F8E4M3, F8E5M2, F16, F80, F128, Kind, Model, formats,
+  order::model_quiet,
 };
 use crate::{FromFloatError, RoundingMode};
 
@@ -157,6 +160,24 @@ pub(super) fn overflow_bits(model: Model, negative: bool, mode: RoundingMode) ->
   sign_bit | mag
 }
 
+/// Whether an inexact value rounds one step away from zero in `mode`, given its sign, its
+/// comparison against the midpoint between the two candidates (`half`), and whether the candidate
+/// toward zero is odd.
+pub(super) fn steps_away(mode: RoundingMode, negative: bool, half: Ordering, odd: bool) -> bool {
+  match mode {
+    RoundingMode::Up => true,
+    RoundingMode::Down => false,
+    RoundingMode::Ceiling => !negative,
+    RoundingMode::Floor => negative,
+    RoundingMode::HalfUp => !matches!(half, Ordering::Less),
+    RoundingMode::HalfDown => matches!(half, Ordering::Greater),
+    RoundingMode::HalfEven => {
+      matches!(half, Ordering::Greater) || (matches!(half, Ordering::Equal) && odd)
+    }
+    RoundingMode::Up05 => !odd,
+  }
+}
+
 /// Rounds a nonzero [`Exact`] value once into `model` with `mode`.
 pub(super) fn round(model: Model, value: &Exact, mode: RoundingMode) -> Rounding {
   assert!(value.significand.sign() == Sign::Plus);
@@ -173,21 +194,22 @@ pub(super) fn round(model: Model, value: &Exact, mode: RoundingMode) -> Rounding
   } else {
     let shift = (step - value.exponent) as usize;
     if shift > len as usize {
-      // Strictly in `(0, 1/2)` of one step: identical rounding decision to `±1/4`.
-      let signed = BigInt::from(if value.negative { -1i8 } else { 1i8 });
-      let rounded = round_binary(&signed, &BigInt::from(4u8), mode);
-      (BigInt::from(rounded.magnitude().clone()), true)
+      // Strictly in `(0, 1/2)` of one step: candidate toward zero is 0 (even).
+      let away = steps_away(mode, value.negative, Ordering::Less, false);
+      (BigInt::from(u8::from(away)), true)
     } else {
-      let divisor = BigInt::from(1u8) << shift;
-      let signed = if value.negative {
-        -&value.significand
+      let q = &value.significand >> shift;
+      let rem = &value.significand - (&q << shift);
+      if rem.sign() == Sign::NoSign {
+        (q, false)
       } else {
-        value.significand.clone()
-      };
-      let rounded = round_binary(&signed, &divisor, mode);
-      let k = BigInt::from(rounded.magnitude().clone());
-      let inexact = (&k << shift) != value.significand;
-      (k, inexact)
+        let half_step = BigInt::from(1u8) << (shift - 1);
+        let half = rem.cmp(&half_step);
+        let odd = (&q % 2u8).sign() != Sign::NoSign;
+        let away = steps_away(mode, value.negative, half, odd);
+        let k = if away { q + 1u8 } else { q };
+        (k, true)
+      }
     }
   };
 
@@ -382,6 +404,91 @@ pub(super) fn convert_pattern(
       convert_number(dst, &exact, mode)
     }
   }
+}
+
+/// The NaN result of a binary operation on `a` and `b`, if either operand is unsupported or NaN.
+fn model_propagate(model: Model, a: u128, b: u128) -> Option<u128> {
+  let (ca, _) = model.decode(a);
+  let (cb, _) = model.decode(b);
+  if ca.is_unsupported() || cb.is_unsupported() {
+    Some(model.nan_bits().expect("format has NaN"))
+  } else if matches!(ca, Class::QuietNan | Class::SignalingNan) {
+    Some(model_quiet(model, a))
+  } else if matches!(cb, Class::QuietNan | Class::SignalingNan) {
+    Some(model_quiet(model, b))
+  } else {
+    None
+  }
+}
+
+/// `(a + b) * 2^scale`, or `(a - b) * 2^scale` if `subtract`, from exact integers.
+pub(super) fn sum(
+  model: Model,
+  a: u128,
+  b: u128,
+  subtract: bool,
+  scale: i32,
+  mode: RoundingMode,
+) -> u128 {
+  if let Some(nan) = model_propagate(model, a, b) {
+    return nan;
+  }
+  let sign_bit = 1u128 << (model.bits() - 1);
+  let b = if subtract { b ^ sign_bit } else { b };
+  let (ca, a_neg) = model.decode(a);
+  let (cb, b_neg) = model.decode(b);
+  if matches!(ca, Class::Infinity) {
+    return if matches!(cb, Class::Infinity) && a_neg != b_neg {
+      model.nan_bits().expect("format has NaN")
+    } else {
+      a
+    };
+  }
+  if matches!(cb, Class::Infinity) {
+    return b;
+  }
+  let (sa, ea) = model.finite(a);
+  let (sb, eb) = model.finite(b);
+  let (total, common) = if sa == 0 && sb == 0 {
+    (BigInt::ZERO, 0)
+  } else if sa == 0 {
+    let mut vb = BigInt::from(sb);
+    if b_neg {
+      vb = -vb;
+    }
+    (vb, eb)
+  } else if sb == 0 {
+    let mut va = BigInt::from(sa);
+    if a_neg {
+      va = -va;
+    }
+    (va, ea)
+  } else {
+    let common = ea.min(eb);
+    let mut va = BigInt::from(sa) << ((ea - common) as usize);
+    if a_neg {
+      va = -va;
+    }
+    let mut vb = BigInt::from(sb) << ((eb - common) as usize);
+    if b_neg {
+      vb = -vb;
+    }
+    (va + vb, common)
+  };
+  if total.sign() == Sign::NoSign {
+    let neg = if a_neg == b_neg {
+      a_neg
+    } else {
+      matches!(mode, RoundingMode::Floor)
+    };
+    return if neg { sign_bit } else { 0 };
+  }
+  let exact = Exact {
+    negative: total.sign() == Sign::Minus,
+    significand: BigInt::from(total.magnitude().clone()),
+    exponent: common + scale,
+  };
+  round(model, &exact, mode).bits
 }
 
 #[test]

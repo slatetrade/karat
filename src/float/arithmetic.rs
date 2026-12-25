@@ -1,0 +1,123 @@
+//! Arithmetic operators and iterator folds for [`Float`].
+
+use core::{
+  iter::Sum,
+  ops::{Add, AddAssign, Sub, SubAssign},
+};
+
+use super::{
+  Float,
+  format::{FloatLayout, FloatRepr, NanEncoding},
+  traits::FloatNan,
+};
+use crate::RoundingMode;
+
+/// Implements the operator `$op` in its four forms of values and references, and its assignment
+/// `$assign` for a value and a reference, by `$round` with ties to even.
+macro_rules! float_operator {
+  ($op:ident $method:ident, $assign:ident $assign_method:ident, $round:ident) => {
+    impl<E, M, C: NanEncoding, R> $op for Float<E, M, C, R>
+    where
+      (E, M, C): FloatLayout<R>,
+      R: FloatRepr,
+    {
+      type Output = Self;
+
+      #[inline]
+      fn $method(self, rhs: Self) -> Self {
+        FloatNan::$round(&self, &rhs, RoundingMode::HalfEven)
+      }
+    }
+
+    impl<E, M, C: NanEncoding, R> $op<&Float<E, M, C, R>> for Float<E, M, C, R>
+    where
+      (E, M, C): FloatLayout<R>,
+      R: FloatRepr,
+    {
+      type Output = Self;
+
+      #[inline]
+      fn $method(self, rhs: &Self) -> Self {
+        FloatNan::$round(&self, rhs, RoundingMode::HalfEven)
+      }
+    }
+
+    impl<E, M, C: NanEncoding, R> $op<Float<E, M, C, R>> for &Float<E, M, C, R>
+    where
+      (E, M, C): FloatLayout<R>,
+      R: FloatRepr,
+    {
+      type Output = Float<E, M, C, R>;
+
+      #[inline]
+      fn $method(self, rhs: Float<E, M, C, R>) -> Float<E, M, C, R> {
+        FloatNan::$round(self, &rhs, RoundingMode::HalfEven)
+      }
+    }
+
+    impl<E, M, C: NanEncoding, R> $op<&Float<E, M, C, R>> for &Float<E, M, C, R>
+    where
+      (E, M, C): FloatLayout<R>,
+      R: FloatRepr,
+    {
+      type Output = Float<E, M, C, R>;
+
+      #[inline]
+      fn $method(self, rhs: &Float<E, M, C, R>) -> Float<E, M, C, R> {
+        FloatNan::$round(self, rhs, RoundingMode::HalfEven)
+      }
+    }
+
+    impl<E, M, C: NanEncoding, R> $assign for Float<E, M, C, R>
+    where
+      (E, M, C): FloatLayout<R>,
+      R: FloatRepr,
+    {
+      #[inline]
+      fn $assign_method(&mut self, rhs: Self) {
+        *self = FloatNan::$round(self, &rhs, RoundingMode::HalfEven);
+      }
+    }
+
+    impl<E, M, C: NanEncoding, R> $assign<&Float<E, M, C, R>> for Float<E, M, C, R>
+    where
+      (E, M, C): FloatLayout<R>,
+      R: FloatRepr,
+    {
+      #[inline]
+      fn $assign_method(&mut self, rhs: &Self) {
+        *self = FloatNan::$round(self, rhs, RoundingMode::HalfEven);
+      }
+    }
+  };
+}
+
+float_operator!(Add add, AddAssign add_assign, add_round);
+float_operator!(Sub sub, SubAssign sub_assign, sub_round);
+
+impl<E, M, C: NanEncoding, R> Sum for Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  /// Adds the values in order, from `-0`, rounding each step to nearest, ties to even, as the sum
+  /// of `f32` values does. The sum of no values is `-0`.
+  #[inline]
+  fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
+    // `-0` is the zero that leaves every value as it is, `-0` included.
+    iter.fold(Self::NEG_ZERO, |total, value| total + value)
+  }
+}
+
+impl<'a, E, M, C: NanEncoding, R> Sum<&'a Float<E, M, C, R>> for Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  /// Adds the values in order, from `-0`, rounding each step to nearest, ties to even, as the sum
+  /// of `f32` values does. The sum of no values is `-0`.
+  #[inline]
+  fn sum<I: Iterator<Item = &'a Self>>(iter: I) -> Self {
+    iter.fold(Self::NEG_ZERO, |total, value| total + value)
+  }
+}

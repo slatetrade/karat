@@ -1,7 +1,7 @@
 //! Bit patterns of the value constants of each binary floating-point format, computed once as
 //! `u128` words, and the kernels on the bits: classification, sign, order, rounding, unpacking,
-//! integral rounding, neighbors and the shortest decimal digits, in a `u32` family for the formats
-//! of up to 32 bits and a `u128` family for the wider ones.
+//! arithmetic, integral rounding, neighbors and the shortest decimal digits, in a `u32` family for
+//! the formats of up to 32 bits and a `u128` family for the wider ones.
 
 use super::format::{Encoding, Spec};
 
@@ -124,7 +124,7 @@ pub(super) const fn neg_infinity<F: Spec>() -> u128 {
 }
 
 macro_rules! kernels {
-  ($family:ident, $word:ty) => {
+  ($family:ident, $word:ident) => {
     #[doc = concat!("The kernels on the bits of a format, in a `", stringify!($word), "`.")]
     pub(super) mod $family {
       use core::{cmp::Ordering, num::FpCategory};
@@ -829,6 +829,92 @@ macro_rules! kernels {
           overflow: false,
           inexact,
         }
+      }
+
+      /// A result that needed no rounding.
+      #[inline(always)]
+      const fn unrounded(bits: $word) -> Packed<$word> {
+        Packed {
+          bits,
+          overflow: false,
+          inexact: false,
+        }
+      }
+
+      /// `value / 2^shift` rounded to odd: the quotient, with its lowest bit set if a bit below it
+      /// was.
+      #[inline]
+      const fn shift_right_odd(value: $word, shift: u32) -> $word {
+        if shift >= $word::BITS {
+          (value != 0) as $word
+        } else {
+          (value >> shift) | (value & (((1 as $word) << shift) - 1) != 0) as $word
+        }
+      }
+
+      /// `(a + b) * 2^scale`, or `(a - b) * 2^scale` if `subtract`, rounded once with `mode`.
+      #[inline]
+      const fn sum<F: Spec>(
+        a: $word,
+        b: $word,
+        subtract: bool,
+        scale: i32,
+        mode: RoundingMode,
+      ) -> Packed<$word> {
+        if let Some(nan) = propagate::<F>(a, b) {
+          return unrounded(nan);
+        }
+        // A difference adds `-b`. A NaN keeps its sign, and has returned.
+        let b = if subtract { neg::<F>(b) } else { b };
+        let (a_negative, b_negative) = (is_sign_negative::<F>(a), is_sign_negative::<F>(b));
+        if is_infinite::<F>(a) {
+          let invalid = is_infinite::<F>(b) && a_negative != b_negative;
+          return unrounded(if invalid { default_nan::<F>() } else { a });
+        }
+        if is_infinite::<F>(b) {
+          return unrounded(b);
+        }
+        let (a, b) = (parts::<F>(a), parts::<F>(b));
+        // `x` has the larger exponent, and `negative` is its sign.
+        let (x, y, negative, other) = if a.1 < b.1 {
+          (b, a, b_negative, a_negative)
+        } else {
+          (a, b, a_negative, b_negative)
+        };
+        let large = x.0 << 3;
+        let small = shift_right_odd(y.0 << 3, x.1.abs_diff(y.1));
+        let (negative, significand) = if negative == other {
+          (negative, large + small)
+        } else if large >= small {
+          (negative, large - small)
+        } else {
+          // The exponents are equal, so nothing was shifted out.
+          (other, small - large)
+        };
+        if significand == 0 {
+          let negative = if a_negative == b_negative {
+            a_negative
+          } else {
+            matches!(mode, RoundingMode::Floor)
+          };
+          return unrounded(signed::<F>(negative, 0));
+        }
+        round_pack::<F>(negative, x.1 - 3 + scale, significand, false, mode)
+      }
+
+      #[inline]
+      pub(in crate::float) const fn add<F: Spec>(a: $word, b: $word, mode: RoundingMode) -> $word {
+        sum::<F>(a, b, false, 0, mode).bits
+      }
+
+      #[inline]
+      pub(in crate::float) const fn sub<F: Spec>(a: $word, b: $word, mode: RoundingMode) -> $word {
+        sum::<F>(a, b, true, 0, mode).bits
+      }
+
+      #[inline]
+      pub(in crate::float) const fn midpoint<F: Spec>(a: $word, b: $word) -> $word {
+        sum::<F>(a, b, false, -1, RoundingMode::HalfEven).bits
       }
 
       /// Takes an encoding of `F` apart into its category, sign, exponent and significand or NaN
