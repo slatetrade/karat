@@ -413,8 +413,32 @@ FEATURES
     than half a limb's bits more, divides by one division of its top limbs, and from a divisor and a
     quotient of 64 limbs each (32 for limbs of 128 bits) an array divides by halves, after Burnikel
     and Ziegler. `gcd`, `lcm`, `checked_lcm` and `extended_gcd` run in variable time (binary
-    reduction up to 128 bits and Lehmer's cosequence step above, moving working space above
-    `WORK_STACK` to the heap like products and divisions).
+    reduction up to 128 bits, Lehmer's cosequence step above, and recursive subquadratic half-GCD
+    reduction from 658 limbs of 64 bits for `gcd` and `lcm` and 566 for `extended_gcd`, from 1160
+    and 768 limbs of 32 bits and from 329 and 283 of 128 bits, but at no length for limbs of 8 and
+    16 bits, moving working space above `WORK_STACK` to the heap like products and divisions).
+  - Montgomery's product and square, `mul_redc` and `square_redc`, with `checked_mul_redc` and
+    `checked_square_redc`, and `inv_ring`, the inverse modulo `2^Bits`, for `Uint` in every
+    storage, as `const fn`s of the inline ones and in `UnsignedMath`. `R` is `2^Bits` whatever the
+    storage, `inv` is the negated inverse of the modulus modulo `2^64`, which `inv_ring` of its
+    lowest 64 bits gives, checked in every build, and every operand has a defined result, below
+    the modulus when `self` is. The product takes CIOS below 2048 bits of 64-bit limbs and the
+    faster products with a reduction by rows from there.
+  - `ModularOps`, the arithmetic modulo a modulus, for `Uint` and `Int` in every storage, as
+    `const fn`s of the inline ones: `reduce_mod`, `add_mod`, `sub_mod`, `neg_mod`, `mul_mod`,
+    `pow_mod` and `inv_mod`, with a `checked_*` form of each. A modulus counts by its magnitude
+    `|modulus|` (`MIN` included) with every defined result in `0..|modulus|`, where Python and
+    `num-bigint` give the residue of a negative modulus its sign, and every operand may be negative
+    or at or above `|modulus|`; a zero modulus panics in every build, with the message of the
+    native remainder, and the checked forms return `None`; on `Int`, a negative `exp` in `pow_mod`
+    raises the modular inverse of `self` to `|exp|`, panicking when no inverse exists while
+    `checked_pow_mod` returns `None`; at `|modulus| == 1` every result is zero, and `inv_mod`
+    returns `Some(0)`. `inv_mod` reduces by Lehmer's cosequence step, and by subquadratic half-GCD
+    from the same lengths as `extended_gcd`. `pow_mod` takes plain products, and no reduction, for
+    a power that the lengths of its base and exponent prove to be below the modulus, and otherwise
+    Montgomery's reduction with a sliding window for an odd modulus and the power modulo each part
+    for an even one. Both move working space above `WORK_STACK` to the heap (`pow_mod` with its
+    window table there capped at sixteen times the table budget). Their time depends on the values.
   - `unchecked_add`, `unchecked_sub`, `unchecked_mul`, `unchecked_div_exact`, `unchecked_shl` and
     `unchecked_shr`, and `unchecked_neg` for `Int`, as `const unsafe fn`s of every storage: the
     caller guarantees that the `checked_*` method of the same operation would return `Some`, and the
@@ -538,14 +562,15 @@ FEATURES
     same width, the type that `SignedFixedInteger::Unsigned` also names; `ExtendedGcd`, requiring
     `IntegerMath`, with `extended_gcd` and the associated type `Coefficient`, the `Int` of the same
     width and storage size (`Int` implements it at every width, and `Uint` at every width except
-    one bit); `UnsignedMath`, with `is_multiple_of`, `is_power_of_two` and the next power of two;
-    and `SignedMath`, with `checked_isqrt`. The sealed traits `IntegerBits`, with the bit methods of
+    one bit); `UnsignedMath`, with `is_multiple_of`, `is_power_of_two`, the next power of two,
+    `inv_ring` and the Montgomery products; `SignedMath`, with `checked_isqrt`; and `ModularOps`,
+    with the arithmetic modulo a modulus. The sealed traits `IntegerBits`, with the bit methods of
     both kinds, `UnsignedBits`, with `bit_width`, `cast_signed` and the associated type `Signed`,
     the `Int` of the same width in a storage of the same size, and `SignedBits`, with
     `cast_unsigned`, which returns the `Magnitude` of `IntegerMath`. These need only the storage
     traits `UintRepr` and `IntRepr`. The unsafe methods of the traits have the
     contract of the inherent ones. The bound `B: BitWidth` gives `Uint<B>` and `Int<B>` the
-    families and the operators, `ExtendedGcd` on `Int<B>` and with
+    families and the operators, `ModularOps`, `ExtendedGcd` on `Int<B>` and with
     `B: IsNotEqual<U1, Output = True>` on `Uint<B>`, and `IntegerOne` and `ConstIntegerOne` with
     `B: NonZero` for `Uint<B>` or `B: IsGreater<U1, Output = True>` for `Int<B>`. The sealed storage
     traits `UintReprMut` and `IntReprMut`, which every native integer and array implements and
