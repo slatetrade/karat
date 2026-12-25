@@ -293,6 +293,7 @@ mod ordered;
   feature = "diesel-mariadb",
   feature = "diesel-mysql",
   feature = "diesel-postgres",
+  feature = "diesel-sqlite",
   feature = "postgres-types",
   feature = "sqlx"
 ))]
@@ -311,6 +312,7 @@ mod float;
   feature = "diesel-mariadb",
   feature = "diesel-mysql",
   feature = "diesel-postgres",
+  feature = "diesel-sqlite",
   feature = "postgres-types",
   feature = "sqlx-any",
   feature = "sqlx-mysql",
@@ -322,6 +324,7 @@ mod number;
   feature = "diesel-mariadb",
   feature = "diesel-mysql",
   feature = "diesel-postgres",
+  feature = "diesel-sqlite",
   feature = "postgres-types",
   feature = "sqlx-any",
   feature = "sqlx-mysql",
@@ -420,7 +423,8 @@ mod sealed {
   #[cfg(any(
     feature = "diesel-mariadb",
     feature = "diesel-mysql",
-    feature = "diesel-postgres"
+    feature = "diesel-postgres",
+    feature = "diesel-sqlite"
   ))]
   #[diagnostic::on_unimplemented(
     message = "the type of this column does not hold every value of this integer",
@@ -432,7 +436,8 @@ mod sealed {
   #[cfg(any(
     feature = "diesel-mariadb",
     feature = "diesel-mysql",
-    feature = "diesel-postgres"
+    feature = "diesel-postgres",
+    feature = "diesel-sqlite"
   ))]
   impl FitsIntegerColumn for typenum::B1 {}
 

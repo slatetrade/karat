@@ -733,6 +733,7 @@ macro_rules! limb_layer {
       feature = "diesel-mariadb",
       feature = "diesel-mysql",
       feature = "diesel-postgres",
+      feature = "diesel-sqlite",
       feature = "postgres-types",
       feature = "sqlx-any",
       feature = "sqlx-mysql",
