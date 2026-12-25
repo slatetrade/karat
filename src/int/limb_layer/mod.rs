@@ -6083,6 +6083,972 @@ macro_rules! limb_layer {
       }
     }
 
+    /// Sign-magnitude product `((-1)^a_neg * a) * ((-1)^b_neg * b)` into `out`, zero-extending
+    /// above the product and returning whether the result is negative (`false` for zero).
+    const fn sm_mul(
+      a: &[Limb],
+      a_neg: bool,
+      b: &[Limb],
+      b_neg: bool,
+      out: &mut [Limb],
+      mul_ws: &mut [Limb],
+      t: Thresholds,
+    ) -> bool {
+      let an = slice_significant(a);
+      let bn = slice_significant(b);
+      if an == 0 || bn == 0 {
+        let mut i = 0;
+        while i < out.len() {
+          out[i] = 0;
+          i += 1;
+        }
+        return false;
+      }
+      let plen = an + bn;
+      multiply(
+        out.split_at_mut(plen).0,
+        a.split_at(an).0,
+        b.split_at(bn).0,
+        mul_ws,
+        t,
+      );
+      let mut i = plen;
+      while i < out.len() {
+        out[i] = 0;
+        i += 1;
+      }
+      if slice_significant(out) > 0 {
+        a_neg != b_neg
+      } else {
+        false
+      }
+    }
+
+    /// Multiplies `r_mat <- r_mat * m_mat` in place using Winograd's seven-product Strassen
+    /// schedule over sign-magnitude buffers in `work`.
+    const fn matrix_mul_strassen(
+      r_mat: &mut Matrix<'_>,
+      m_mat: &Matrix<'_>,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let (rn, mn, cap) = (r_mat.n, m_mat.n, r_mat.m00.len());
+      let slen = rn + 1;
+      let tlen = mn + 1;
+      let plen = rn + mn + 2;
+
+      let (s0, rest) = work.split_at_mut(slen);
+      let (s1, rest) = rest.split_at_mut(slen);
+      let (s2, rest) = rest.split_at_mut(slen);
+      let (s3, rest) = rest.split_at_mut(slen);
+      let (t0, rest) = rest.split_at_mut(tlen);
+      let (t1, rest) = rest.split_at_mut(tlen);
+      let (acc1, rest) = rest.split_at_mut(plen);
+      let (acc2, rest) = rest.split_at_mut(plen);
+      let (acc3, mul_ws) = rest.split_at_mut(plen);
+
+      let s0_neg = sm_add(
+        r_mat.m10.split_at(rn).0,
+        false,
+        r_mat.m11.split_at(rn).0,
+        false,
+        s0,
+      );
+      let s1_neg = sm_add(s0, s0_neg, r_mat.m00.split_at(rn).0, true, s1);
+      let s2_neg = sm_add(
+        r_mat.m00.split_at(rn).0,
+        false,
+        r_mat.m10.split_at(rn).0,
+        true,
+        s2,
+      );
+      let s3_neg = sm_add(r_mat.m01.split_at(rn).0, false, s1, !s1_neg, s3);
+
+      let p0_neg = sm_mul(
+        r_mat.m00.split_at(rn).0,
+        false,
+        m_mat.m00.split_at(mn).0,
+        false,
+        acc1,
+        mul_ws,
+        t,
+      );
+      let p1_neg = sm_mul(
+        r_mat.m01.split_at(rn).0,
+        false,
+        m_mat.m10.split_at(mn).0,
+        false,
+        acc2,
+        mul_ws,
+        t,
+      );
+
+      let c00_neg = sm_add(acc1, p0_neg, acc2, p1_neg, acc3);
+      debug_assert!(!c00_neg, "Strassen C00 went negative");
+      let c00_len = slice_significant(acc3);
+      let mut i = 0;
+      while i < cap {
+        r_mat.m00[i] = if i < c00_len { acc3[i] } else { 0 };
+        i += 1;
+      }
+
+      let t0_neg = sm_add(
+        m_mat.m01.split_at(mn).0,
+        false,
+        m_mat.m00.split_at(mn).0,
+        true,
+        t0,
+      );
+      let t1_neg = sm_add(m_mat.m11.split_at(mn).0, false, t0, !t0_neg, t1);
+
+      let p3_neg = sm_mul(s1, s1_neg, t1, t1_neg, acc2, mul_ws, t);
+      let u2_neg = sm_add_assign(acc1, p0_neg, acc2, p3_neg);
+
+      let p2_neg = sm_mul(s0, s0_neg, t0, t0_neg, acc2, mul_ws, t);
+      copy_limbs(s0.split_at_mut(rn).0, r_mat.m11.split_at(rn).0);
+      s0[rn] = 0;
+
+      let t2_neg = sm_add(
+        m_mat.m11.split_at(mn).0,
+        false,
+        m_mat.m01.split_at(mn).0,
+        true,
+        t0,
+      );
+      let p4_neg = sm_mul(s2, s2_neg, t0, t2_neg, acc3, mul_ws, t);
+      let u3_neg = sm_add_assign(acc3, p4_neg, acc1, u2_neg);
+
+      let u2_p2_neg = sm_add_assign(acc1, u2_neg, acc2, p2_neg);
+      let c11_neg = sm_add_assign(acc2, p2_neg, acc3, u3_neg);
+      debug_assert!(!c11_neg, "Strassen C11 went negative");
+      let c11_len = slice_significant(acc2);
+      let mut j = 0;
+      while j < cap {
+        r_mat.m11[j] = if j < c11_len { acc2[j] } else { 0 };
+        j += 1;
+      }
+
+      let t3_neg = sm_add(t1, t1_neg, m_mat.m10.split_at(mn).0, true, t0);
+      let p6_neg = sm_mul(s0.split_at(rn).0, false, t0, t3_neg, acc2, mul_ws, t);
+      let c10_neg = sm_add_assign(acc3, u3_neg, acc2, !p6_neg);
+      debug_assert!(!c10_neg, "Strassen C10 went negative");
+      let c10_len = slice_significant(acc3);
+      let mut k = 0;
+      while k < cap {
+        r_mat.m10[k] = if k < c10_len { acc3[k] } else { 0 };
+        k += 1;
+      }
+
+      let p5_neg = sm_mul(s3, s3_neg, m_mat.m11.split_at(mn).0, false, acc2, mul_ws, t);
+      let c01_neg = sm_add_assign(acc1, u2_p2_neg, acc2, p5_neg);
+      debug_assert!(!c01_neg, "Strassen C01 went negative");
+      let c01_len = slice_significant(acc1);
+      let mut z = 0;
+      while z < cap {
+        r_mat.m01[z] = if z < c01_len { acc1[z] } else { 0 };
+        z += 1;
+      }
+
+      r_mat.n = larger(1, larger(larger(c00_len, c01_len), larger(c10_len, c11_len)));
+      debug_assert!(r_mat.n <= cap, "Strassen matrix product overflowed capacity");
+    }
+
+    /// Multiplies `r_mat <- r_mat * m_mat` in place using `work`, switching from eight unsigned
+    /// multiplications to Strassen's seven-product schedule when both matrix bounds reach
+    /// `t.matrix_strassen`.
+    const fn matrix_mul(
+      r_mat: &mut Matrix<'_>,
+      m_mat: &Matrix<'_>,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) {
+      if r_mat.n >= t.matrix_strassen && m_mat.n >= t.matrix_strassen {
+        matrix_mul_strassen(r_mat, m_mat, work, t);
+        return;
+      }
+      let rn = r_mat.n;
+      let n0 = matrix_mul_row_8(r_mat.m00, r_mat.m01, rn, m_mat, work, t);
+      let n1 = matrix_mul_row_8(r_mat.m10, r_mat.m11, rn, m_mat, work, t);
+      r_mat.n = larger(1, larger(n0, n1));
+    }
+
+    /// Subquadratic half-GCD on equal-length slices `(ap, bp)` of length `n`: reduces `(ap, bp)` in
+    /// place until the next quotient step would drop a remainder to `<= s = n / 2 + 1` limbs,
+    /// accumulating the unit-determinant transformation `(a_orig; b_orig) = mat * (a'; b')` into
+    /// `mat` (initialized to the identity by the caller) and returning the new limb bound `nn > s`
+    /// (`0` when no reduction step is possible).
+    const fn hgcd(
+      ap: &mut [Limb],
+      bp: &mut [Limb],
+      mat: &mut Matrix<'_>,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> usize {
+      let n = ap.len();
+      debug_assert!(bp.len() == n, "hgcd operand slices differ in length");
+      let s = n / 2 + 1;
+      if n <= s {
+        return 0;
+      }
+      let an = slice_significant(ap);
+      let bn = slice_significant(bp);
+      if an <= s || bn <= s {
+        return 0;
+      }
+
+      let mut nn = larger(an, bn);
+      let mut success = false;
+      if n < t.hgcd {
+        loop {
+          let step_nn = hgcd_step(nn, ap, bp, s, mat, work, t);
+          if step_nn == 0 {
+            return if success { nn } else { 0 };
+          }
+          nn = step_nn;
+          success = true;
+        }
+      }
+
+      let n2 = (3 * n) / 4 + 1;
+      let p1 = n / 2;
+      let nn_sub = hgcd(
+        ap.split_at_mut(p1).1,
+        bp.split_at_mut(p1).1,
+        mat,
+        work,
+        t,
+      );
+      if nn_sub > 0 {
+        nn = hgcd_adjust(mat, nn_sub, ap, bp, p1, work, t);
+        success = true;
+      }
+
+      while nn > n2 {
+        let step_nn = hgcd_step(nn, ap, bp, s, mat, work, t);
+        if step_nn == 0 {
+          return if success { nn } else { 0 };
+        }
+        nn = step_nn;
+        success = true;
+      }
+
+      if nn > s + 2 {
+        let p2 = 2 * s - nn + 1;
+        let m2 = nn - p2;
+        let (mut mat1, sub_work) = init_hgcd_matrix(work, m2);
+        let nn_sub2 = hgcd(
+          part_mut(ap, p2, m2),
+          part_mut(bp, p2, m2),
+          &mut mat1,
+          sub_work,
+          t,
+        );
+        if nn_sub2 > 0 {
+          nn = hgcd_adjust(
+            &mat1,
+            nn_sub2,
+            ap.split_at_mut(nn).0,
+            bp.split_at_mut(nn).0,
+            p2,
+            sub_work,
+            t,
+          );
+          matrix_mul(mat, &mat1, sub_work, t);
+          success = true;
+        }
+      }
+
+      loop {
+        let step_nn = hgcd_step(nn, ap, bp, s, mat, work, t);
+        if step_nn == 0 {
+          return if success { nn } else { 0 };
+        }
+        nn = step_nn;
+        success = true;
+      }
+    }
+
+    /// Returns `true` when `m00 + m10 > m01 + m11` for a non-identity unit-determinant matrix
+    /// `mat`, deciding which slot was reduced last when a half-GCD step ends in `a' == b'`, with
+    /// zero scratch allocation.
+    const fn matrix_col0_gt_col1(mat: &Matrix<'_>) -> bool {
+      let mn = mat.n;
+      let (mut c0, mut c1) = (false, false);
+      let mut ord_low = Ordering::Equal;
+      let mut i = 0;
+      while i < mn {
+        let (p0, f0) = mat.m00[i].overflowing_add(mat.m10[i]);
+        let (sum0, g0) = p0.overflowing_add(c0 as Limb);
+        c0 = f0 || g0;
+        let (p1, f1) = mat.m01[i].overflowing_add(mat.m11[i]);
+        let (sum1, g1) = p1.overflowing_add(c1 as Limb);
+        c1 = f1 || g1;
+        if sum0 < sum1 {
+          ord_low = Ordering::Less;
+        } else if sum0 > sum1 {
+          ord_low = Ordering::Greater;
+        }
+        i += 1;
+      }
+      if c0 != c1 {
+        c0
+      } else {
+        matches!(ord_low, Ordering::Greater)
+      }
+    }
+
+    /// Updates the unsigned cosequence pair `(s0, s1)` of equal capacity in place by the half-GCD
+    /// matrix `mat`: `(s0, s1) <- (m11 * s0 + m01 * s1, m10 * s0 + m00 * s1)`.
+    const fn apply_matrix_cosequence(
+      s0: &mut [Limb],
+      s1: &mut [Limb],
+      mat: &Matrix<'_>,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let cap = s0.len();
+      debug_assert!(s1.len() == cap, "cosequence lengths differ");
+      let mn = mat.n;
+      let s0_n = slice_significant(s0);
+      let s1_n = slice_significant(s1);
+      let (s0_copy, after_copy) = work.split_at_mut(s0_n);
+      copy_limbs(s0_copy, s0.split_at(s0_n).0);
+      let (prod_buf, mul_ws) = after_copy.split_at_mut(cap + 1);
+
+      let m00_n = slice_significant(mat.m00.split_at(mn).0);
+      let m01_n = slice_significant(mat.m01.split_at(mn).0);
+      let m10_n = slice_significant(mat.m10.split_at(mn).0);
+      let m11_n = slice_significant(mat.m11.split_at(mn).0);
+
+      let mut i = 0;
+      while i < cap {
+        s0[i] = 0;
+        i += 1;
+      }
+      if m11_n > 0 && s0_n > 0 {
+        let plen = m11_n + s0_n;
+        debug_assert!(plen <= cap + 1, "cosequence product exceeds cap + 1");
+        let prod = prod_buf.split_at_mut(plen).0;
+        multiply(prod, mat.m11.split_at(m11_n).0, s0_copy, mul_ws, t);
+        if plen == cap + 1 {
+          debug_assert!(prod[cap] == 0, "cosequence product overflowed cap");
+        }
+        let copy_len = smaller(plen, cap);
+        copy_limbs(s0.split_at_mut(copy_len).0, prod.split_at(copy_len).0);
+      }
+      if m01_n > 0 && s1_n > 0 {
+        let plen = m01_n + s1_n;
+        debug_assert!(plen <= cap + 1, "cosequence product exceeds cap + 1");
+        let prod = prod_buf.split_at_mut(plen).0;
+        multiply(prod, mat.m01.split_at(m01_n).0, s1.split_at(s1_n).0, mul_ws, t);
+        if plen == cap + 1 {
+          debug_assert!(prod[cap] == 0, "cosequence product overflowed cap");
+        }
+        let add_len = smaller(plen, cap);
+        let carry = add_assign(s0, prod.split_at(add_len).0);
+        debug_assert!(!carry, "cosequence addition overflowed cap");
+      }
+
+      if m00_n > 0 && s1_n > 0 {
+        let plen = m00_n + s1_n;
+        debug_assert!(plen <= cap + 1, "cosequence product exceeds cap + 1");
+        let prod = prod_buf.split_at_mut(plen).0;
+        multiply(prod, mat.m00.split_at(m00_n).0, s1.split_at(s1_n).0, mul_ws, t);
+        if plen == cap + 1 {
+          debug_assert!(prod[cap] == 0, "cosequence product overflowed cap");
+        }
+        let copy_len = smaller(plen, cap);
+        let mut j = 0;
+        while j < cap {
+          s1[j] = if j < copy_len { prod[j] } else { 0 };
+          j += 1;
+        }
+      } else {
+        let mut j = 0;
+        while j < cap {
+          s1[j] = 0;
+          j += 1;
+        }
+      }
+      if m10_n > 0 && s0_n > 0 {
+        let plen = m10_n + s0_n;
+        debug_assert!(plen <= cap + 1, "cosequence product exceeds cap + 1");
+        let prod = prod_buf.split_at_mut(plen).0;
+        multiply(prod, mat.m10.split_at(m10_n).0, s0_copy, mul_ws, t);
+        if plen == cap + 1 {
+          debug_assert!(prod[cap] == 0, "cosequence product overflowed cap");
+        }
+        let add_len = smaller(plen, cap);
+        let carry = add_assign(s1, prod.split_at(add_len).0);
+        debug_assert!(!carry, "cosequence addition overflowed cap");
+      }
+    }
+
+    /// Monotone upper bound on the working space of `hgcd_subdiv_step` across all lengths `<= n`
+    /// with stopping threshold `s = n / 2 + 1`.
+    const fn hgcd_subdiv_need_upto(n: usize, s: usize, t: Thresholds) -> usize {
+      if n <= s {
+        return 0;
+      }
+      let cap = hgcd_matrix_cap(n);
+      let max_qn = n - s;
+      let mut div_phase = n.saturating_mul(2).saturating_add(2);
+      if n >= s.saturating_add(1).saturating_add(t.division_halves) {
+        let max_sn = n - t.division_halves;
+        let div_extra = larger(
+          divide_halves_need_upto(max_qn, t),
+          max_sn.saturating_add(multiply_need_upto(max_qn, max_sn - t.division_halves, t)),
+        );
+        div_phase = div_phase.saturating_add(div_extra);
+      }
+      let mul_phase = max_qn
+        .saturating_add(cap.saturating_add(max_qn))
+        .saturating_add(multiply_need_upto(cap, max_qn, t));
+      larger(div_phase, mul_phase)
+    }
+
+    /// Monotone upper bound on the working space of `hgcd_adjust` for low length `<= p` and top
+    /// half-GCD length `<= m_top`.
+    const fn hgcd_adjust_need_upto(p: usize, m_top: usize, t: Thresholds) -> usize {
+      let cap = hgcd_matrix_cap(m_top);
+      p.saturating_add(p.saturating_add(cap))
+        .saturating_add(multiply_need_upto(p, cap, t))
+    }
+
+    /// Monotone upper bound on the working space of `matrix_mul` for matrices with entry capacities
+    /// `<= rn_cap` and `<= mn_cap`, covering both the eight-product and Strassen schedules.
+    const fn matrix_mul_need_upto(rn_cap: usize, mn_cap: usize, t: Thresholds) -> usize {
+      let base = rn_cap
+        .saturating_mul(3)
+        .saturating_add(mn_cap.saturating_mul(2))
+        .saturating_add(multiply_need_upto(rn_cap, mn_cap, t));
+      if rn_cap >= t.matrix_strassen && mn_cap >= t.matrix_strassen {
+        let strassen = rn_cap
+          .saturating_mul(7)
+          .saturating_add(mn_cap.saturating_mul(5))
+          .saturating_add(12)
+          .saturating_add(multiply_need_upto(
+            rn_cap.saturating_add(1),
+            mn_cap.saturating_add(1),
+            t,
+          ));
+        larger(base, strassen)
+      } else {
+        base
+      }
+    }
+
+    /// Iterative `O(log n)` monotone upper bound on the working space of `hgcd` for any input slice
+    /// length `<= n`: since the second recursive call's maximum length `2 * n2 - 2 * s - 1` is
+    /// always strictly below the first recursive call's length `n - n / 2`, a single halving chain
+    /// of at most 64 levels evaluates the recurrence without exponential branching.
+    const fn hgcd_need_upto(n: usize, t: Thresholds) -> usize {
+      if n <= 2 {
+        return 0;
+      }
+      let min_rec = larger(t.hgcd, 3);
+      let mut chain = [0usize; 64];
+      let mut len = 0;
+      let mut cur = n;
+      while cur >= min_rec {
+        chain[len] = cur;
+        len += 1;
+        let nxt = cur - cur / 2;
+        if nxt >= cur {
+          break;
+        }
+        cur = nxt;
+      }
+      let mut acc = if cur > 2 {
+        hgcd_subdiv_need_upto(cur, cur / 2 + 1, t)
+      } else {
+        0
+      };
+      while len > 0 {
+        len -= 1;
+        let x = chain[len];
+        let s = x / 2 + 1;
+        let step = hgcd_subdiv_need_upto(x, s, t);
+        let p1 = x / 2;
+        let n1 = x - p1;
+        let adj1 = hgcd_adjust_need_upto(p1, n1, t);
+        let n2 = x.saturating_mul(3) / 4 + 1;
+        let best_second = if n2 > s + 2 {
+          let m2_max = n2.saturating_mul(2) - s.saturating_mul(2) - 1;
+          let p2_max = s - 2;
+          let m1_limbs = hgcd_matrix_limbs(m2_max);
+          let adj2 = hgcd_adjust_need_upto(p2_max, m2_max, t);
+          let mmul = matrix_mul_need_upto(hgcd_matrix_cap(x), hgcd_matrix_cap(m2_max), t);
+          m1_limbs.saturating_add(larger(acc, larger(adj2, mmul)))
+        } else {
+          0
+        };
+        acc = larger(larger(step, acc), larger(adj1, best_second));
+      }
+      acc
+    }
+
+    /// Monotone upper bound on the scratch past `(a, b)` that a long half-GCD outer step in
+    /// `gcd_long_steps` touches across all intermediate lengths `<= n` (`p = 2 * an / 3`).
+    const fn gcd_hgcd_step_need_upto(n: usize, t: Thresholds) -> usize {
+      let p_max = n.saturating_mul(2) / 3;
+      let m_max = n - p_max;
+      hgcd_matrix_limbs(m_max).saturating_add(larger(
+        hgcd_need_upto(m_max, t),
+        hgcd_adjust_need_upto(p_max, m_max, t),
+      ))
+    }
+
+    /// Monotone upper bound on the scratch past `(a, b)` (and `s1` in `inv_mod_in`) that a long
+    /// half-GCD outer step in `extended_gcd_long_steps` touches across all intermediate lengths
+    /// `<= cap`, for a cosequence of at most `cap` limbs (covering both `p = an / 2` on the first
+    /// step and `p = an / 3` thereafter).
+    const fn coseq_hgcd_step_need_upto(cap: usize, t: Thresholds) -> usize {
+      let m_max = cap - cap / 3;
+      let p_max = cap / 2;
+      let mat = hgcd_matrix_limbs(m_max);
+      let mat_cap = hgcd_matrix_cap(m_max);
+      let rec = hgcd_need_upto(m_max, t);
+      let adj = hgcd_adjust_need_upto(p_max, m_max, t);
+      let coseq = cap
+        .saturating_add(cap.saturating_add(1))
+        .saturating_add(multiply_need_upto(mat_cap, cap, t));
+      mat.saturating_add(larger(rec, larger(adj, coseq)))
+    }
+
+    /// The limbs of working space that `gcd_region` and `gcd_in` take for nonzero operands of `la`
+    /// and `lb` significant limbs, `n` the larger: `a` (`n + 1`) and `b` (`n`), and in a division
+    /// step the divisor's normalized copy, at most `n` limbs. Where a step may divide by halves,
+    /// from twice the threshold of the division by halves, `2 * n - 1` limbs more hold the
+    /// quotient and the scratch of the halves, which every step takes at `THRESHOLDS`; a step at
+    /// lower thresholds whose quotient and scratch pass them divides by schoolbook. From
+    /// `t.gcd_long` limbs, a half-GCD step takes at most the limbs that `gcd_hgcd_step_need_upto`
+    /// gives past the two values. It saturates, and at `PLAIN`, where no step divides by halves or
+    /// is a half-GCD one, it is `3 * n + 1`.
+    const fn gcd_need(la: usize, lb: usize, t: Thresholds) -> usize {
+      let n = larger(la, lb);
+      let need = if n == 0 {
+        0
+      } else if n < 2 {
+        3
+      } else if n < t.division_halves.saturating_mul(2) {
+        n.saturating_mul(3).saturating_add(1)
+      } else {
+        n.saturating_mul(5)
+      };
+      if n < t.gcd_long {
+        return need;
+      }
+      larger(
+        need,
+        n.saturating_mul(2)
+          .saturating_add(1)
+          .saturating_add(gcd_hgcd_step_need_upto(n, t)),
+      )
+    }
+
+    /// Closed-form limb bound for `gcd` in a storage of `n` limbs: zero up to 128 bits, where
+    /// `gcd_u128` handles every value without working space, `3 * n + 1` below the storages where
+    /// the division by halves runs, `5 * n` below `t.gcd_long`, and `6 * n` from there.
+    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
+    const fn gcd_bound(n: usize, t: Thresholds) -> usize {
+      if (Limb::BITS as usize).saturating_mul(n) <= 128 {
+        0
+      } else if n < t.division_halves.saturating_mul(2) {
+        n.saturating_mul(3).saturating_add(1)
+      } else if n < t.gcd_long {
+        n.saturating_mul(5)
+      } else {
+        n.saturating_mul(6)
+      }
+    }
+
+    /// The arrays of the storage that `gcd` declares: none up to 128 bits, four below the storages
+    /// where the division by halves runs (`n >= 2` holds there, so `3 * n + 1 <= 4 * n`), five
+    /// below `THRESHOLDS.gcd_long`, and six from there.
+    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
+    const fn gcd_arrays(n: usize) -> usize {
+      if (Limb::BITS as usize).saturating_mul(n) <= 128 {
+        0
+      } else if n < 2 * THRESHOLDS.division_halves {
+        4
+      } else if n < THRESHOLDS.gcd_long {
+        5
+      } else {
+        6
+      }
+    }
+
+    /// Writes the larger of `lhs` and `rhs`, trimmed, to the low limbs of `a` and the other to
+    /// those of `b`, with zeros above them, and returns their lengths and whether `a` holds `lhs`,
+    /// as it does for equal values.
+    const fn load_ordered(
+      a: &mut [Limb],
+      b: &mut [Limb],
+      lhs: &[Limb],
+      rhs: &[Limb],
+    ) -> ((usize, usize), bool) {
+      let in_order = !matches!(cmp_slices(lhs, rhs), Ordering::Less);
+      let (high, low) = if in_order { (lhs, rhs) } else { (rhs, lhs) };
+      shift_right_padded(a, high, 0);
+      shift_right_padded(b, low, 0);
+      ((high.len(), low.len()), in_order)
+    }
+
+    /// Reduces the values of `a[..an]` and `b[..bn]`, trimmed, the first at least the second and
+    /// not zero, to their greatest common divisor by Lehmer's steps and by division steps:
+    /// leaves it in the low limbs of `a` and returns the count of its limbs. Returns 0 instead
+    /// where the divisor has at most `floor` bits, as soon as a remainder shows it: the divisor
+    /// divides every remainder, and so is at most each that is not zero. Requires `an` limbs of `a`
+    /// and of `b` and `bn` of `scratch`.
+    const fn gcd_steps(
+      a: &mut [Limb],
+      b: &mut [Limb],
+      (mut an, mut bn): (usize, usize),
+      scratch: &mut [Limb],
+      floor: u32,
+      t: Thresholds,
+    ) -> usize {
+      while bn > 0 {
+        if slice_bits(b.split_at(bn).0) <= floor {
+          return 0;
+        }
+        let top_a = slice_bits(a.split_at(an).0) - 1;
+        if top_a < 128 {
+          let g = gcd_u128(
+            slice_to_u128(a.split_at(an).0),
+            slice_to_u128(b.split_at(bn).0),
+          );
+          // The divisor is at most the smaller value, whose limbs hold it.
+          let mut i = 0;
+          while i < bn {
+            a[i] = (g >> (Limb::BITS * i as u32)) as Limb;
+            i += 1;
+          }
+          (an, bn) = (slice_significant(a.split_at(bn).0), 0);
+        } else {
+          let offset = top_a - 127;
+          let m = simulate(
+            window(a.split_at(an).0, offset),
+            window(b.split_at(bn).0, offset),
+            false,
+          );
+          (an, bn) = if m.steps > 0 {
+            apply_batch(a, b, (an, bn), m)
+          } else {
+            rem_step_in_place(a, an, b, bn, scratch, t)
+          };
+        }
+      }
+      if slice_bits(a.split_at(an).0) <= floor {
+        0
+      } else {
+        an
+      }
+    }
+
+    /// The steps that come before those of `gcd_steps`, on the same values and with the same
+    /// `floor`, while the first value has at least `t.gcd_long` limbs: a half-GCD step reduces both
+    /// by the matrix that `hgcd` finds for their top third, and where it finds none, a division
+    /// step does. Returns the lengths of the two values that are left for `gcd_steps`, the second 0
+    /// where the first is the divisor. A second value that is less than a half-GCD step above
+    /// `floor` is left to it too: a batch or a few of Lehmer's then show the divisor's length, or
+    /// end the steps. Requires `an` limbs of `a` and of `b`, zero above the second value, and
+    /// `gcd_hgcd_step_need_upto(an, t)` of `scratch`.
+    const fn gcd_long_steps(
+      a: &mut [Limb],
+      b: &mut [Limb],
+      (mut an, mut bn): (usize, usize),
+      scratch: &mut [Limb],
+      floor: u32,
+      t: Thresholds,
+    ) -> (usize, usize) {
+      while an >= t.gcd_long && slice_bits(b.split_at(bn).0) > floor {
+        let p = 2 * an / 3;
+        let m = an - p;
+        // A half-GCD step takes about `m / 2` limbs off the values, all of them before it shows
+        // that the second one reaches `floor`.
+        let above = (slice_bits(b.split_at(bn).0) - floor) / Limb::BITS;
+        if floor > 0 && (above as usize) < m / 2 {
+          break;
+        }
+        // `hgcd` stops above `m / 2 + 1` limbs, so a shorter top part leaves it nothing to do.
+        if bn > p + m / 2 + 1 {
+          let (mut mat, rest) = init_hgcd_matrix(scratch, m);
+          let nn = hgcd(part_mut(a, p, m), part_mut(b, p, m), &mut mat, rest, t);
+          if nn > 0 {
+            let (a_low, b_low) = (a.split_at_mut(an).0, b.split_at_mut(an).0);
+            let nn = hgcd_adjust(&mat, nn, a_low, b_low, p, rest, t);
+            (an, bn) = (
+              slice_significant(a.split_at(nn).0),
+              slice_significant(b.split_at(nn).0),
+            );
+            if matches!(
+              cmp_slices(a.split_at(an).0, b.split_at(bn).0),
+              Ordering::Less
+            ) {
+              // The adjustment leaves zeros above both values.
+              swap_low(a, b, bn);
+              (an, bn) = (bn, an);
+            }
+            continue;
+          }
+        }
+        (an, bn) = rem_step_in_place(a, an, b, bn, scratch, t);
+      }
+      (an, bn)
+    }
+
+    /// Computes `gcd(lhs, rhs)` for nonzero trimmed slices `lhs` and `rhs` into `out`, returning
+    /// its significant limb count, or zero into `out`, returning 0, where the divisor has at most
+    /// `floor` bits, as `gcd_steps` does, using `work` of at least
+    /// `gcd_need(lhs.len(), rhs.len(), t)` limbs. The steps of `gcd_long_steps` come first where
+    /// `LONG`.
+    const fn gcd_region<const LONG: bool>(
+      out: &mut [Limb],
+      lhs: &[Limb],
+      rhs: &[Limb],
+      floor: u32,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> usize {
+      let (la, lb) = (lhs.len(), rhs.len());
+      debug_assert!(
+        la >= 1 && lb >= 1 && work.len() >= gcd_need(la, lb, t),
+        "invalid gcd_region arguments"
+      );
+      let n = larger(la, lb);
+      let (a, rest) = work.split_at_mut(n + 1);
+      let (b, scratch) = rest.split_at_mut(n);
+      let (mut lens, _) = load_ordered(a, b, lhs, rhs);
+      if LONG {
+        lens = gcd_long_steps(a, b, lens, scratch, floor, t);
+      }
+      let gn = gcd_steps(a, b, lens, scratch, floor, t);
+      shift_right_padded(out, a.split_at(gn).0, 0);
+      gn
+    }
+
+    /// Greatest common divisor of nonzero trimmed `lhs` and `rhs`, times `2^(B * at)`, computed in
+    /// `work` of at least `gcd_need(lhs.len(), rhs.len(), t)` limbs, with the half-GCD steps where
+    /// `LONG`. Requires both operands, `at` limbs up, to fit `N` limbs.
+    const fn gcd_body<const N: usize, const LONG: bool>(
+      lhs: &[Limb],
+      rhs: &[Limb],
+      at: usize,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> [Limb; N] {
+      let mut out = [0; N];
+      let limit = smaller(lhs.len(), rhs.len());
+      let _ = gcd_region::<LONG>(part_mut(&mut out, at, limit), lhs, rhs, 0, work, t);
+      out
+    }
+
+    /// `gcd_body` with the half-GCD steps where the storage holds values of `THRESHOLDS.gcd_long`
+    /// limbs, from which `gcd` takes them: a narrower one compiles none of their code.
+    const fn gcd_in<const N: usize>(
+      lhs: &[Limb],
+      rhs: &[Limb],
+      at: usize,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> [Limb; N] {
+      if const { N >= THRESHOLDS.gcd_long } {
+        gcd_body::<N, true>(lhs, rhs, at, work, t)
+      } else {
+        gcd_body::<N, false>(lhs, rhs, at, work, t)
+      }
+    }
+
+    /// `gcd_in` with the local buffer alone, kept in its own frame so short operands do not
+    /// reserve full-width scratch.
+    #[inline(never)]
+    const fn gcd_local<const N: usize>(
+      lhs: &[Limb],
+      rhs: &[Limb],
+      at: usize,
+      need: usize,
+      t: Thresholds,
+    ) -> [Limb; N] {
+      let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
+      let (work, _) = local.split_at_mut(need);
+      gcd_in(lhs, rhs, at, work, t)
+    }
+
+    /// `gcd_in` with `K` arrays of the storage as its working space, kept in its own frame so
+    /// short operands taking the local buffer never allocate `[[Limb; N]; K]`.
+    #[cfg(not(target_pointer_width = "16"))]
+    #[inline(never)]
+    const fn gcd_on_arrays<const N: usize, const K: usize>(
+      lhs: &[Limb],
+      rhs: &[Limb],
+      at: usize,
+      t: Thresholds,
+    ) -> [Limb; N] {
+      let mut work: [[Limb; N]; K] = [[0; N]; K];
+      gcd_in(lhs, rhs, at, work.as_flattened_mut(), t)
+    }
+
+    /// `gcd_in` with `K` arrays of the storage as its working space, or, in a storage whose arrays
+    /// hold more than the local buffer, with that buffer for operands whose need it holds. `gcd`
+    /// checks that `K` arrays hold every need of the width.
+    #[cfg(not(target_pointer_width = "16"))]
+    const fn gcd_on<const N: usize, const K: usize>(
+      lhs: &[Limb],
+      rhs: &[Limb],
+      at: usize,
+    ) -> [Limb; N] {
+      if const { K.saturating_mul(N) > LOCAL_LIMBS } {
+        let need = gcd_need(lhs.len(), rhs.len(), THRESHOLDS);
+        if need <= LOCAL_LIMBS {
+          return gcd_local(lhs, rhs, at, need, THRESHOLDS);
+        }
+      }
+      gcd_on_arrays::<N, K>(lhs, rhs, at, THRESHOLDS)
+    }
+
+    /// The greatest common divisor of nonzero trimmed `lhs` and `rhs`, times `2^(B * at)`, where no
+    /// object of more than one array of the storage is declared: the steps of `gcd_region`, with
+    /// the two values and the scratch of a division step in an array each. Zero where the divisor
+    /// of `lhs` and `rhs` has at most `floor` bits.
+    #[inline(never)]
+    const fn gcd_single_arrays<const N: usize>(
+      lhs: &[Limb],
+      rhs: &[Limb],
+      at: usize,
+      floor: u32,
+    ) -> [Limb; N] {
+      let (mut a, mut b, mut scratch) = ([0; N], [0; N], [0; N]);
+      let (lens, _) = load_ordered(&mut a, &mut b, lhs, rhs);
+      let gn = gcd_steps(&mut a, &mut b, lens, &mut scratch, floor, THRESHOLDS);
+      let mut out = [0; N];
+      shift_right_padded(part_mut(&mut out, at, gn), &a, 0);
+      out
+    }
+
+    /// `gcd_in` where no arrays of the storage are declared: in the local buffer at `THRESHOLDS`
+    /// where it holds the need, then at `PLAIN`, and otherwise in single arrays of the storage.
+    const fn gcd_bounded<const N: usize>(lhs: &[Limb], rhs: &[Limb], at: usize) -> [Limb; N] {
+      let need = gcd_need(lhs.len(), rhs.len(), THRESHOLDS);
+      if need <= LOCAL_LIMBS {
+        return gcd_local(lhs, rhs, at, need, THRESHOLDS);
+      }
+      let plain_need = gcd_need(lhs.len(), rhs.len(), PLAIN);
+      if plain_need <= LOCAL_LIMBS {
+        return gcd_local(lhs, rhs, at, plain_need, PLAIN);
+      }
+      gcd_single_arrays(lhs, rhs, at, 0)
+    }
+
+    /// Greatest common divisor of `lhs` and `rhs`: `0` when both are zero, and the other operand
+    /// when one is zero. Operands of at most 128 bits run Stein's binary algorithm in `u128`;
+    /// wider ones, without their low zero limbs, run subquadratic half-GCD steps from
+    /// `THRESHOLDS.gcd_long` limbs down to Lehmer's 128-bit reduction with division steps when a
+    /// quotient exceeds 64 bits, finishing in `u128`, in working space that this function declares:
+    /// four arrays of the storage, five from the storages where the division by halves runs, or six
+    /// from those where the half-GCD steps do, or a local buffer for short operands of a wide
+    /// storage.
+    pub(crate) const fn gcd<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> [Limb; N] {
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+      if la == 0 {
+        return *rhs;
+      }
+      if lb == 0 {
+        return *lhs;
+      }
+      if let ((a, true), (b, true)) = (low_u128(lhs, 0), low_u128(rhs, 0)) {
+        return from_u128(gcd_u128(a, b));
+      }
+      let (za, zb) = own_zero_limbs(lhs, rhs);
+      let (lhs, rhs) = (part(lhs, za, la - za), part(rhs, zb, lb - zb));
+      let at = smaller(za, zb);
+      #[cfg(target_pointer_width = "16")]
+      {
+        gcd_bounded(lhs, rhs, at)
+      }
+      #[cfg(not(target_pointer_width = "16"))]
+      {
+        // The one check of the working space, as in `div_rem_on_stack`. The `6`, the `5` and the
+        // `4` of the calls are `gcd_arrays(N)`.
+        const { assert!(gcd_bound(N, THRESHOLDS) <= gcd_arrays(N).saturating_mul(N)) };
+        if const { !arrays_fit_object(gcd_arrays(N), N) } {
+          return gcd_bounded(lhs, rhs, at);
+        }
+        if const { gcd_arrays(N) == 6 } {
+          gcd_on::<N, 6>(lhs, rhs, at)
+        } else if const { gcd_arrays(N) == 5 } {
+          gcd_on::<N, 5>(lhs, rhs, at)
+        } else {
+          gcd_on::<N, 4>(lhs, rhs, at)
+        }
+      }
+    }
+
+    /// Greatest common divisor of `lhs` and `rhs`, placing working space according to `place`.
+    pub(crate) fn gcd_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      place: Work,
+    ) -> [Limb; N] {
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+      if la == 0 {
+        return *rhs;
+      }
+      if lb == 0 {
+        return *lhs;
+      }
+      if let ((a, true), (b, true)) = (low_u128(lhs, 0), low_u128(rhs, 0)) {
+        return from_u128(gcd_u128(a, b));
+      }
+      let heap = place.is_heap();
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if heap && const { spills(gcd_arrays(N), N) } {
+        const { assert!(gcd_bound(N, THRESHOLDS) <= gcd_arrays(N).saturating_mul(N)) };
+        let (za, zb) = own_zero_limbs(lhs, rhs);
+        let (a, b) = (part(lhs, za, la - za), part(rhs, zb, lb - zb));
+        let at = smaller(za, zb);
+        let need = gcd_need(a.len(), b.len(), THRESHOLDS);
+        if fits_allocation(need, isize::MAX as usize) {
+          return with_work(need, |work| gcd_in(a, b, at, work, THRESHOLDS));
+        }
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = heap;
+      gcd(lhs, rhs)
+    }
+
+    /// Least common multiple of nonzero `a` and `b` of at most 128 bits, checked against `bits`
+    /// bits in `N` limbs without working space.
+    const fn checked_lcm_u128<const N: usize>(a: u128, b: u128, bits: u32) -> Option<[Limb; N]> {
+      let q = a / gcd_u128(a, b);
+      let (q0, q1) = (q as u64 as u128, q >> 64);
+      let (b0, b1) = (b as u64 as u128, b >> 64);
+      let p00 = q0 * b0;
+      let w0 = p00 as u64;
+      let p01 = q0 * b1 + (p00 >> 64);
+      let p10 = q1 * b0 + (p01 as u64 as u128);
+      let w1 = p10 as u64;
+      let p11 = q1 * b1 + (p01 >> 64) + (p10 >> 64);
+      let w2 = p11 as u64;
+      let w3 = (p11 >> 64) as u64;
+      let mut out = [0; N];
+      set_word(&mut out, 0, w0);
+      set_word(&mut out, 1, w1);
+      set_word(&mut out, 2, w2);
+      set_word(&mut out, 3, w3);
+      if word(&out, 0) == w0
+        && word(&out, 1) == w1
+        && word(&out, 2) == w2
+        && word(&out, 3) == w3
+        && fits_bits(&out, bits)
+      {
+        Some(out)
+      } else {
+        None
+      }
+    }
+
     /// The limbs of working space that `checked_lcm_bits_in` takes for nonzero operands of `la`
     /// and `lb` limbs whose multiple has `n_storage` limbs of the storage, `n` the larger and `m`
     /// the smaller: those of `gcd_region`; then the exact quotient of the shorter operand by the
@@ -6114,7 +7080,7 @@ macro_rules! limb_layer {
 
     /// Closed-form limb bound for `checked_lcm_bits` in a storage of `n` limbs: zero up to 128
     /// bits, `3 * n + 1` below the Karatsuba threshold, `4 * n` below the storages where the
-    /// division by halves runs, and `5 * n` from there.
+    /// division by halves runs, `5 * n` below `t.gcd_long`, and `6 * n` from there.
     #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
     const fn checked_lcm_bound(n: usize, t: Thresholds) -> usize {
       if (Limb::BITS as usize).saturating_mul(n) <= 128 {
@@ -6123,13 +7089,16 @@ macro_rules! limb_layer {
         n.saturating_mul(3).saturating_add(1)
       } else if n < t.division_halves.saturating_mul(2) {
         n.saturating_mul(4)
-      } else {
+      } else if n < t.gcd_long {
         n.saturating_mul(5)
+      } else {
+        n.saturating_mul(6)
       }
     }
 
     /// The arrays of the storage that `checked_lcm_bits` declares: none up to 128 bits, four below
-    /// the storages where the division by halves runs, and five from there.
+    /// the storages where the division by halves runs, five below `THRESHOLDS.gcd_long`, and six
+    /// from there.
     #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
     const fn checked_lcm_arrays(n: usize) -> usize {
       gcd_arrays(n)
@@ -6175,10 +7144,10 @@ macro_rules! limb_layer {
     /// `checked_lcm_need(lhs.len(), rhs.len(), N - at, t)` limbs: the greatest common divisor into
     /// `out`, by Hensel's division its exact quotient of the shorter operand into `work`, and the
     /// product of that quotient and the longer operand, whose limbs go `at` limbs up. Nothing is
-    /// computed past the point where the bit lengths prove that the multiple overflows. Requires
-    /// the lowest limb of `lhs` or of `rhs` not to be zero, and one of the two, `at` limbs up, to
-    /// be below `2^bits`.
-    const fn checked_lcm_bits_in<const N: usize>(
+    /// computed past the point where the bit lengths prove that the multiple overflows. The
+    /// divisor takes the half-GCD steps where `LONG`. Requires the lowest limb of `lhs` or of `rhs`
+    /// not to be zero, and one of the two, `at` limbs up, to be below `2^bits`.
+    const fn checked_lcm_bits_body<const N: usize, const LONG: bool>(
       lhs: &[Limb],
       rhs: &[Limb],
       at: usize,
@@ -6196,7 +7165,7 @@ macro_rules! limb_layer {
       let bits_below = bits - at as u32 * Limb::BITS;
       let floor = overflowing_gcd_bits(slice_bits(lhs), slice_bits(rhs), bits_below);
       let mut out = [0; N];
-      let gn = gcd_region(out.split_at_mut(lhs.len()).0, lhs, rhs, floor, work, t);
+      let gn = gcd_region::<LONG>(out.split_at_mut(lhs.len()).0, lhs, rhs, floor, work, t);
       if gn == 0 {
         return None;
       }
@@ -6238,271 +7207,6 @@ macro_rules! limb_layer {
         if wide[room] != 0 {
           return None;
         }
-        let mut i = 0;
-        while i < room {
-          out[at + i] = wide[i];
-          i += 1;
-        }
-      }
-      if fits.is_some() || fits_bits(&out, bits) {
-        Some(out)
-      } else {
-        None
-      }
-    }
-
-    /// `checked_lcm_bits_in` with the local buffer alone, kept in its own frame so short operands
-    /// do not reserve full-width scratch.
-    #[inline(never)]
-    const fn checked_lcm_bits_local<const N: usize>(
-      lhs: &[Limb],
-      rhs: &[Limb],
-      at: usize,
-      bits: u32,
-      need: usize,
-      t: Thresholds,
-    ) -> Option<[Limb; N]> {
-      let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
-      let (work, _) = local.split_at_mut(need);
-      checked_lcm_bits_in(lhs, rhs, at, bits, work, t)
-    }
-
-    /// `checked_lcm_bits_in` with `K` arrays of the storage as its working space, kept in its own
-    /// frame so short operands taking the local buffer never allocate `[[Limb; N]; K]`.
-    #[cfg(not(target_pointer_width = "16"))]
-    #[inline(never)]
-    const fn checked_lcm_bits_on_arrays<const N: usize, const K: usize>(
-      lhs: &[Limb],
-      rhs: &[Limb],
-      at: usize,
-      bits: u32,
-      t: Thresholds,
-    ) -> Option<[Limb; N]> {
-      let mut work: [[Limb; N]; K] = [[0; N]; K];
-      checked_lcm_bits_in(lhs, rhs, at, bits, work.as_flattened_mut(), t)
-    }
-
-    /// `checked_lcm_bits_in` with `K` arrays of the storage as its working space, or, in a storage
-    /// whose arrays hold more than the local buffer, with that buffer for operands whose need it
-    /// holds. `checked_lcm_bits` checks that `K` arrays hold every need of the width.
-    #[cfg(not(target_pointer_width = "16"))]
-    const fn checked_lcm_bits_on<const N: usize, const K: usize>(
-      lhs: &[Limb],
-      rhs: &[Limb],
-      at: usize,
-      bits: u32,
-    ) -> Option<[Limb; N]> {
-      if const { K.saturating_mul(N) > LOCAL_LIMBS } {
-        let need = checked_lcm_need(lhs.len(), rhs.len(), N - at, THRESHOLDS);
-        if need <= LOCAL_LIMBS {
-          return checked_lcm_bits_local(lhs, rhs, at, bits, need, THRESHOLDS);
-        }
-      }
-      checked_lcm_bits_on_arrays::<N, K>(lhs, rhs, at, bits, THRESHOLDS)
-    }
-
-    /// The least common multiple of nonzero trimmed `lhs` and `rhs`, times `2^(B * at)`, checked
-    /// against `bits` bits, where no object of more than one array of the storage is declared: the
-    /// greatest common divisor by `gcd_single_arrays`, its exact quotient of the shorter operand by
-    /// `exact_quotient`, and the product of that quotient and the longer operand by
-    /// `overflowing_mul`, each of which declares its own working space.
-    #[inline(never)]
-    const fn checked_lcm_bits_single_arrays<const N: usize>(
-      lhs: &[Limb],
-      rhs: &[Limb],
-      at: usize,
-      bits: u32,
-    ) -> Option<[Limb; N]> {
-      let (lhs, rhs) = shorter_first(lhs, rhs);
-      let up = at as u32 * Limb::BITS;
-      let floor = overflowing_gcd_bits(slice_bits(lhs), slice_bits(rhs), bits - up);
-      let gcd = gcd_single_arrays::<N>(lhs, rhs, 0, floor);
-      if is_zero(&gcd) {
-        return None;
-      }
-      let quotient = exact_quotient(&shift_right_from(lhs, lhs.len(), 0), &gcd);
-      let fits = product_fits(slice_bits(&quotient), slice_bits(rhs), bits - up);
-      if matches!(fits, Some(false)) {
-        return None;
-      }
-      let (product, overflow) = overflowing_mul(&quotient, &shift_right_from(rhs, rhs.len(), 0));
-      if fits.is_none() && (overflow || !fits_bits(&product, bits - up)) {
-        None
-      } else {
-        Some(shift_left(&product, up))
-      }
-    }
-
-    /// `checked_lcm_bits_in` where no arrays of the storage are declared: in the local buffer at
-    /// `THRESHOLDS` where it holds the need, then at `PLAIN`, and otherwise in single arrays of the
-    /// storage.
-    const fn checked_lcm_bits_bounded<const N: usize>(
-      lhs: &[Limb],
-      rhs: &[Limb],
-      at: usize,
-      bits: u32,
-    ) -> Option<[Limb; N]> {
-      let need = checked_lcm_need(lhs.len(), rhs.len(), N - at, THRESHOLDS);
-      if need <= LOCAL_LIMBS {
-        return checked_lcm_bits_local(lhs, rhs, at, bits, need, THRESHOLDS);
-      }
-      let plain_need = checked_lcm_need(lhs.len(), rhs.len(), N - at, PLAIN);
-      if plain_need <= LOCAL_LIMBS {
-        return checked_lcm_bits_local(lhs, rhs, at, bits, plain_need, PLAIN);
-      }
-      checked_lcm_bits_single_arrays(lhs, rhs, at, bits)
-    }
-
-    /// Least common multiple of `lhs` and `rhs` if it is below `2^bits`, or `None` if it is
-    /// `2^bits` or more: `Some(0)` when either operand is zero. Requires `bits <= B * N` and both
-    /// values below `2^bits`. Operands of more than 128 bits take working space that this function
-    /// declares: four arrays of the storage, or five from the storages where the division by
-    /// halves runs, or a local buffer for short operands of a wide storage.
-    pub(crate) const fn checked_lcm_bits<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-    ) -> Option<[Limb; N]> {
-      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
-      if la == 0 || lb == 0 {
-        return Some([0; N]);
-      }
-      if let ((a, true), (b, true)) = (low_u128(lhs, 0), low_u128(rhs, 0)) {
-        return checked_lcm_u128(a, b, bits);
-      }
-      let (za, zb) = own_zero_limbs(lhs, rhs);
-      let (lhs, rhs) = (part(lhs, za, la - za), part(rhs, zb, lb - zb));
-      let at = larger(za, zb);
-      #[cfg(target_pointer_width = "16")]
-      {
-        checked_lcm_bits_bounded(lhs, rhs, at, bits)
-      }
-      #[cfg(not(target_pointer_width = "16"))]
-      {
-        // The one check of the working space, as in `div_rem`. The `5` and the `4` of the calls
-        // are `checked_lcm_arrays(N)`.
-        const {
-          assert!(checked_lcm_bound(N, THRESHOLDS) <= checked_lcm_arrays(N).saturating_mul(N))
-        };
-        if const { !arrays_fit_object(checked_lcm_arrays(N), N) } {
-          return checked_lcm_bits_bounded(lhs, rhs, at, bits);
-        }
-        if const { checked_lcm_arrays(N) == 5 } {
-          checked_lcm_bits_on::<N, 5>(lhs, rhs, at, bits)
-        } else {
-          checked_lcm_bits_on::<N, 4>(lhs, rhs, at, bits)
-        }
-      }
-    }
-
-    /// Least common multiple of `lhs` and `rhs` checked against `bits` bits, placing working space
-    /// according to `place`. Requires `bits <= B * N` and both values below `2^bits`.
-    pub(crate) fn checked_lcm_bits_at<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-      place: Work,
-    ) -> Option<[Limb; N]> {
-      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
-      if la == 0 || lb == 0 {
-        return Some([0; N]);
-      }
-      if let ((a, true), (b, true)) = (low_u128(lhs, 0), low_u128(rhs, 0)) {
-        return checked_lcm_u128(a, b, bits);
-      }
-      let heap = place.is_heap();
-      #[cfg(any(feature = "std", feature = "alloc"))]
-      if heap && const { spills(checked_lcm_arrays(N), N) } {
-        const {
-          assert!(checked_lcm_bound(N, THRESHOLDS) <= checked_lcm_arrays(N).saturating_mul(N))
-        };
-        let (za, zb) = own_zero_limbs(lhs, rhs);
-        let (a, b) = (part(lhs, za, la - za), part(rhs, zb, lb - zb));
-        let at = larger(za, zb);
-        let need = checked_lcm_need(a.len(), b.len(), N - at, THRESHOLDS);
-        if fits_allocation(need, isize::MAX as usize) {
-          return with_work(need, |work| checked_lcm_bits_in(a, b, at, bits, work, THRESHOLDS));
-        }
-      }
-      #[cfg(not(any(feature = "std", feature = "alloc")))]
-      let _ = heap;
-      checked_lcm_bits(lhs, rhs, bits)
-    }
-
-    /// The most limbs that a batch adds to the magnitudes of a cosequence: each new one is the sum
-    /// of two products by cofactors below `2^64`, at most 65 bits longer than the longer of them.
-    const BATCH_GROWTH: usize = 65u32.div_ceil(Limb::BITS) as usize;
-
-    /// Applies the positive cofactor matrix `m` in place to the cosequence pair `(s0, s1)` of
-    /// equal length: `(u1 * s0 + v1 * s1, u2 * s0 + v2 * s1)`.
-    const fn apply_cosequence(s0: &mut [Limb], s1: &mut [Limb], m: Cofactors) {
-      debug_assert!(s0.len() == s1.len(), "cosequence lengths differ");
-      let (mut cs0, mut ct0, mut cs1, mut ct1): (u64, u64, u64, u64) = (0, 0, 0, 0);
-      let (mut carry0, mut carry1) = (false, false);
-      let mut i = 0;
-      while i < s0.len() {
-        let (x0, x1) = (s0[i], s1[i]);
-        let (p0, next_cs0) = mul_cofactor(x0, m.u1, cs0);
-        let (q0, next_ct0) = mul_cofactor(x1, m.v1, ct0);
-        let (p1, next_cs1) = mul_cofactor(x0, m.u2, cs1);
-        let (q1, next_ct1) = mul_cofactor(x1, m.v2, ct1);
-        cs0 = next_cs0;
-        ct0 = next_ct0;
-        cs1 = next_cs1;
-        ct1 = next_ct1;
-        let (partial0, first0) = p0.overflowing_add(q0);
-        let (sum0, second0) = partial0.overflowing_add(carry0 as Limb);
-        s0[i] = sum0;
-        carry0 = first0 || second0;
-        let (partial1, first1) = p1.overflowing_add(q1);
-        let (sum1, second1) = partial1.overflowing_add(carry1 as Limb);
-        s1[i] = sum1;
-        carry1 = first1 || second1;
-        i += 1;
-      }
-      debug_assert!(
-        cs0 == 0 && ct0 == 0 && !carry0 && cs1 == 0 && ct1 == 0 && !carry1,
-        "Lehmer cosequence update overflowed"
-      );
-    }
-
-    /// Divides `a[..an]` by `b[..bn]` (`A >= B > 0`), writing the quotient into `qp` (of length
-    /// `an - bn + 1`) and replacing `(a, b)` with `(B, A % B)`. Returns `(new_an, new_bn, qn)`.
-    /// Requires `a.len() >= an` and `b.len() >= bn`. The limbs of the dividend below the lowest
-    /// nonzero one of the divisor are the remainder's, and the limbs above them divide: a power of
-    /// two divides as one limb does. The divisor is normalized where it is, so that the quotient
-    /// and a step's scratch have the working space to themselves. The division by halves runs where
-    /// `scratch` holds its scratch, and schoolbook division otherwise.
-    const fn div_rem_step_into_qp(
-      qp: &mut [Limb],
-      a: &mut [Limb],
-      an: usize,
-      b: &mut [Limb],
-      bn: usize,
-      scratch: &mut [Limb],
-      t: Thresholds,
-    ) -> (usize, usize, usize) {
-      debug_assert!(
-        an >= bn && bn >= 1 && qp.len() == an - bn + 1,
-        "invalid quotient division step lengths"
-      );
-      let zeros = zero_limbs(b.split_at(bn).0);
-      if zeros > 0 {
-        let (a_low, a_high) = a.split_at_mut(zeros);
-        let (b_low, b_high) = b.split_at_mut(zeros);
-        let (an, bn) = (an - zeros, bn - zeros);
-        let (an, bn, qn) = div_rem_step_into_qp(qp, a_high, an, b_high, bn, scratch, t);
-        swap_low(a_low, b_low, zeros);
-        let bn = if bn > 0 {
-          zeros + bn
-        } else {
-          slice_significant(b_low)
-        };
-        return (zeros + an, bn, qn);
-      }
-      if bn == 1 {
-        let d = b[0];
-        let rem = div_rem_limb_in_place(a.split_at_mut(an).0, d);
         let mut i = 0;
         while i < an {
           qp[i] = a[i];
