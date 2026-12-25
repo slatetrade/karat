@@ -4,7 +4,7 @@
 use core::{cmp::Ordering, num::FpCategory, ops::Neg};
 
 use super::{
-  Float, FloatClass,
+  Float, FloatClass, FloatSource, IntFromFloat,
   format::{
     Binary32, Binary64, Binary128, FloatLayout, FloatRepr, InfinityEncoding, NanEncoding, Spec,
   },
@@ -12,7 +12,9 @@ use super::{
   storage::{bits_out_of_range, invalid_clamp},
   word,
 };
-use crate::{RoundingMode, TryNewError, aliases, layout::Token};
+use crate::{
+  FromFloatError, RoundingMode, TryNewError, aliases, integer::strict_float, layout::Token,
+};
 
 mod sealed {
   /// Seals the float traits: only `Float`, `f32` and `f64` implement them.
@@ -102,8 +104,9 @@ where
 /// Generic interface to every binary floating-point type: every [`Float`] (of any valid format and
 /// storage) and the native floats `f32` and `f64`.
 ///
-/// Every method follows the rules documented on [`Float`] for every implementor, including `f32`
-/// and `f64`. Where this trait differs from std's inherent methods on `f32` and `f64`:
+/// Every implementor is a [`FloatSource`], so generic code converts one into another. Every method
+/// follows the rules documented on [`Float`] for every implementor, including `f32` and `f64`.
+/// Where this trait differs from std's inherent methods on `f32` and `f64`:
 ///
 /// - [`max`](Self::max) and [`min`](Self::min) order `-0` below `+0` and return the first of two
 ///   NaNs quieted, whereas std leaves signed zeros unspecified and returns an unspecified NaN;
@@ -118,8 +121,8 @@ where
 ///
 /// On `f32` and `f64`, call the trait's methods fully qualified, as in `BinaryFloat::max(&a, &b)`:
 /// a method call reaches the inherent method of the same name where std has one, and
-/// `a.maximum(&b)` and `a.minimum(&b)` raise the `unstable_name_collisions` lint while std's own
-/// are unstable.
+/// `a.maximum(&b)`, `a.minimum(&b)`, `a.to_int_checked()`, `a.to_int_saturating()` and
+/// `a.to_int_strict()` raise the `unstable_name_collisions` lint while std's own are unstable.
 ///
 /// ```
 /// use karat::{BinaryFloat, bf16};
@@ -138,7 +141,7 @@ where
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait BinaryFloat:
-  sealed::Sealed + Copy + Default + PartialEq + PartialOrd + Neg<Output = Self>
+  sealed::Sealed + Copy + Default + PartialEq + PartialOrd + Neg<Output = Self> + FloatSource
 {
   /// The storage of the bits: `Repr` for [`Float`], `u32` for `f32` and `u64` for `f64`.
   type Repr: Copy;
@@ -366,6 +369,79 @@ pub trait BinaryFloat:
   /// format exactly.
   #[must_use]
   fn to_f128(&self) -> aliases::f128;
+
+  /// Converts `source`, rounded once with `mode`.
+  ///
+  /// See [Conversions](Float#conversions) for the results on overflow, infinities and NaNs. It is
+  /// generic, so it is not `const`: in a constant, `round_from_f128(x.to_f128(), mode)` converts
+  /// any `Float`.
+  #[must_use]
+  fn round_from<S: FloatSource>(source: S, mode: RoundingMode) -> Self;
+
+  /// Converts `source`, rounded with `mode`, or the limit of the finite range that it passes:
+  /// `MAX` above it and `MIN` below it, in every mode.
+  ///
+  /// It never returns an infinity. A NaN stays a NaN, and gives `+0` where the format has none.
+  #[must_use]
+  fn saturating_from<S: FloatSource>(source: S, mode: RoundingMode) -> Self;
+
+  /// Converts `source`, rounded with `mode`, or returns `None` if the rounded value is beyond the
+  /// finite range.
+  ///
+  /// It also returns `None` for an infinity or a NaN that the format does not have. A value that
+  /// was rounded, to zero included, is `Some`.
+  #[must_use]
+  fn checked_from<S: FloatSource>(source: S, mode: RoundingMode) -> Option<Self>;
+
+  /// Converts `source` if the format holds it exactly.
+  ///
+  /// An infinity and a NaN convert where the format has them; a NaN keeps its sign and the top
+  /// bits of its payload, and is quiet.
+  ///
+  /// # Errors
+  ///
+  /// - [`FromFloatError::Nan`] if `source` is a NaN that the format does not have;
+  /// - [`FromFloatError::Infinite`] if `source` is an infinity that the format does not have;
+  /// - [`FromFloatError::PosOverflow`] if `source` is above `MAX`, judged on the value itself;
+  /// - [`FromFloatError::NegOverflow`] if `source` is below `MIN`, judged on the value itself;
+  /// - [`FromFloatError::Inexact`] for any other value that the format does not hold.
+  fn exact_from<S: FloatSource>(source: S) -> Result<Self, FromFloatError>;
+
+  /// Converts the value, truncated toward zero, to the integer `I`, or returns `None` if it is a
+  /// NaN or an infinity, or if the truncated value is outside the range of `I`, as the native
+  /// `to_int_checked` does, still unstable
+  /// ([#159913](https://github.com/rust-lang/rust/issues/159913)).
+  #[must_use]
+  #[inline]
+  fn to_int_checked<I: IntFromFloat>(&self) -> Option<I> {
+    I::truncated(self.unpacked(Token::new()), Token::new())
+  }
+
+  /// Converts the value, truncated toward zero, to the integer `I`, or to the bound of its range
+  /// that the value passes, as `as` converts `f32` and `f64`: `MAX` above the range and for
+  /// positive infinity, `MIN` below it and for negative infinity, and zero for a NaN.
+  #[must_use]
+  #[inline]
+  fn to_int_saturating<I: IntFromFloat>(&self) -> I {
+    I::saturated(self.unpacked(Token::new()), Token::new())
+  }
+
+  /// Converts the value, truncated toward zero, to the integer `I`.
+  ///
+  /// # Panics
+  ///
+  /// Panics in every build, reporting the caller, if the value is a NaN or an infinity, or if the
+  /// truncated value is outside the range of `I`, with the message of the native `to_int_strict`;
+  /// [`to_int_checked`](Self::to_int_checked) returns `None` instead.
+  #[must_use]
+  #[inline]
+  #[track_caller]
+  fn to_int_strict<I: IntFromFloat>(&self) -> I {
+    match self.to_int_checked() {
+      Some(integer) => integer,
+      None => strict_float(),
+    }
+  }
 }
 
 /// Binary floating-point types whose encoding has NaNs: every [`Float`] with a [`NanEncoding`]
@@ -392,6 +468,36 @@ pub trait FloatInfinity: BinaryFloat {
   const INFINITY: Self;
   /// Negative infinity (`-∞`).
   const NEG_INFINITY: Self;
+}
+
+/// Emits the four conversions from a source into a float of the format `$format`, which `$value`
+/// makes of its bits, `$bits`, a `u128`.
+macro_rules! from_source_methods {
+  ($format:ty, $bits:ident => $value:expr) => {
+    #[inline]
+    fn round_from<S: FloatSource>(source: S, mode: RoundingMode) -> Self {
+      let $bits = round::convert::<$format>(source.unpacked(Token::new()), mode).bits;
+      $value
+    }
+
+    #[inline]
+    fn saturating_from<S: FloatSource>(source: S, mode: RoundingMode) -> Self {
+      let converted = round::convert::<$format>(source.unpacked(Token::new()), mode);
+      let $bits = round::saturate::<$format>(converted);
+      $value
+    }
+
+    #[inline]
+    fn checked_from<S: FloatSource>(source: S, mode: RoundingMode) -> Option<Self> {
+      let converted = round::convert::<$format>(source.unpacked(Token::new()), mode);
+      round::checked(converted).map(|$bits| $value)
+    }
+
+    #[inline]
+    fn exact_from<S: FloatSource>(source: S) -> Result<Self, FromFloatError> {
+      round::exact::<$format>(source.unpacked(Token::new())).map(|$bits| $value)
+    }
+  };
 }
 
 impl<E, M, C, R> BinaryFloat for Float<E, M, C, R>
@@ -673,6 +779,8 @@ where
       .bits,
     )
   }
+
+  from_source_methods!((E, M, C), bits => Self::wrap(R::from_word(bits, Token::new())));
 }
 
 impl<E, M, C, R> FloatNan for Float<E, M, C, R>
@@ -944,6 +1052,8 @@ impl BinaryFloat for f32 {
   fn to_f128(&self) -> aliases::f128 {
     Float::wrap(round::convert::<Binary128>(round::of_f32(*self), RoundingMode::HalfEven).bits)
   }
+
+  from_source_methods!(Binary32, bits => f32::from_bits(bits as u32));
 }
 
 impl FloatNan for f32 {
@@ -1201,6 +1311,8 @@ impl BinaryFloat for f64 {
   fn to_f128(&self) -> aliases::f128 {
     Float::wrap(round::convert::<Binary128>(round::of_f64(*self), RoundingMode::HalfEven).bits)
   }
+
+  from_source_methods!(Binary64, bits => f64::from_bits(bits as u64));
 }
 
 impl FloatNan for f64 {

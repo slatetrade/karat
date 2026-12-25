@@ -909,6 +909,15 @@ FEATURES
     `fract`, and `next_up` and `next_down`. `BinaryFloat` has the methods on a value for generic
     code, and for `f32` and `f64`. `Up05` rounds to odd in base 2. `FromFloatError::Inexact` reads
     the same for an integer and for a float.
+  - Generic conversions: `round_from`, `saturating_from`, `checked_from` and `exact_from` take any
+    `FloatSource`, which every `Float`, `f32`, `f64` and the native integers are, into any float,
+    `f32` and `f64` included through `BinaryFloat`, and round once; `cast` rounds to nearest;
+    `widen` is lossless, for the pairs of formats that `FloatWidenFrom` lists, and copies the bits
+    between two storages of one format; `to_int_checked`, `to_int_saturating` and `to_int_strict`
+    truncate into a native integer. `From` exists where every value converts exactly: into `f32`
+    and `f64` from the formats of 16 bits or fewer; into `f80` and `f128` from `f32`, `f64`, `u8`
+    to `u64` and `i8` to `i64`; into `f16` and `bf16` from `u8` and `i8`; and into every `Float`
+    from `bool`.
 - The arithmetic methods of `Decimal`, `Uint` and `Int`, inherent and in the traits, take the
   receiver and the operands by reference, as in `a.checked_add(&b)`, so that a call does not copy a
   wide value, while the operators keep the signatures of their standard traits. The casts, between
