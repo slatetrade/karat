@@ -44,7 +44,8 @@ Exact fixed-point decimals up to 308 digits, arbitrary-width integers and non-ze
 | `Uint<Bits, Repr>` / `Int<Bits, Repr>` | Arbitrary-width unsigned and two's-complement integers (0–65536 bits default storage, unlimited explicit storage), aliases `u0`–`u1024`, `i0`–`i1024`, `u2048`, `u4096`, `i2048`, `i4096` | Available |
 | `NonZeroUint<Bits, Repr>` / `NonZeroInt<Bits, Repr>` | Non-zero arbitrary-width integers with `Option` niche optimization on native and heap storages, panic-free `Uint / NonZeroUint` division | Available |
 | `FixedBits`, `FixedBytes`, `FixedHash` | Fixed-width bit arrays, byte arrays, hashes, compile-time literals, and protocol/Web3 codecs (`eip55`, `bs58`, etc.) | In Progress |
-| `Rounded<D, P>`, `maths`, modular & subquadratic math | Policy-rounded decimals, `no_std` transcendental/elementary functions, modular arithmetic, GCD/LCM, and Karatsuba/Toom-Cook/Hensel acceleration | In Progress |
+| `ModularOps`, Montgomery products & GCD | Arithmetic modulo any nonzero modulus on `Uint` and `Int`, `mul_redc`/`square_redc` on `Uint`, and GCD, LCM & extended GCD, over subquadratic products, divisions, and half-GCD steps | Available |
+| `Rounded<D, P>`, `maths` | Policy-rounded decimals and `no_std` transcendental/elementary functions | In Progress |
 | Standard floating-point & atomic integers | IEEE 754 interchange formats (`f16`, `bf16`, `f128`) and atomic counterparts for fixed-width integers | Planned |
 
 ---
@@ -223,6 +224,7 @@ When `Repr` is omitted, `karat` selects the smallest signed storage that holds `
 
 - **Default storage (`BitWidth`, 0–65536 bits):** `[u64; 0]` for 0 bits (zero-sized), smallest native integer for 1–128 bits (`Uint<U7>` = `Uint<U7, u8>`), and `[u64; ceil(Bits / 64)]` for 129–65536 bits (`Uint<U200>` = `Uint<U200, [u64; 4]>`). Wider widths name an explicit array storage.
 - **Aliases (`karat::aliases`, re-exported at root):** `u0`–`u1024`, `i0`–`i1024` (excluding native widths 8, 16, 32, 64, 128), plus `u2048`, `u4096`, `i2048`, and `i4096`. Non-zero aliases follow `NonZeroU1`–`NonZeroU1024`, `NonZeroI1`–`NonZeroI1024`, `NonZeroU2048`, `NonZeroU4096`, `NonZeroI2048`, `NonZeroI4096`.
+- **Modular arithmetic (`const fn` on inline storages):** `ModularOps` for `Uint` and `Int` (`reduce_mod`, `add_mod`, `sub_mod`, `neg_mod`, `mul_mod`, `pow_mod`, `inv_mod`, each with a `checked_*` form) takes any modulus but zero, a negative one by its magnitude. Montgomery's product and square for `Uint` (`mul_redc`, `square_redc`) take the `inv` that `inv_ring` gives. The time of both depends on the values, so neither is for secrets.
 - **Full native integer parity (`const fn` on inline storages):**
   - **Arithmetic:** `checked_*`, `wrapping_*`, `overflowing_*`, `saturating_*`, `strict_*`, and `unsafe unchecked_*` forms for add, sub, mul, neg, div, rem, pow; `carrying_add`, `borrowing_sub`, `carrying_mul`, `carrying_mul_add`, `widening_mul` (up to 65536-bit product); Euclidean/floor/ceil/exact division (`div_euclid`, `rem_euclid`, `div_floor`, `div_ceil`, `div_exact`); `isqrt`, `nth_root`, `ilog`, `ilog2`, `ilog10`, `midpoint`, `abs_diff`, `next_multiple_of`, `next_power_of_two`. Limb division uses Möller–Granlund invariant reciprocals and Hensel exact division.
   - **Bitwise & shifts:** `count_ones`, `count_zeros`, `leading_*`, `trailing_*`, `highest_one`, `lowest_one`, `isolate_*`, `reverse_bits`, `rotate_left`/`right`, `bit`, `set_bit`, `bit_width`, `is_power_of_two`, `cast_signed`/`cast_unsigned`, bounded/unbounded/exact shifts, `const fn` `bitand`/`bitor`/`bitxor`/`not`, and operators `!`, `&`, `|`, `^`, `<<`, `>>`.
@@ -240,7 +242,7 @@ Non-zero counterparts backed by `core::num::NonZero<N>` for native storages (giv
 
 - **Core:** `FixedInteger`, `IntegerOne`, `IntegerAssign`, `ConstFixedInteger`, `ConstIntegerOne`, `UnsignedFixedInteger`, `SignedFixedInteger`, `BitWidth`, `WholeBytes`, `FitsBits`, `FillsRepr`
 - **Construction & limbs:** `NativeInteger`, `ArrayInteger`, `FromLimbs`, `ArraySize`, `LimbArray`, `Limbs`
-- **Operations:** `OverflowingOps`, `CheckedOps`, `WrappingOps`, `SaturatingOps`, `StrictOps`, `UncheckedOps`, `IntegerMath`, `UnsignedMath`, `SignedMath`, `IntegerBits`, `UnsignedBits`, `SignedBits`, `IntegerBytes`, `ByteArray`, `FromByteArray`, `IntegerByteOrder`, `UnsignedDigits`
+- **Operations:** `OverflowingOps`, `CheckedOps`, `WrappingOps`, `SaturatingOps`, `StrictOps`, `UncheckedOps`, `IntegerMath`, `UnsignedMath`, `SignedMath`, `ExtendedGcd`, `ModularOps`, `IntegerBits`, `UnsignedBits`, `SignedBits`, `IntegerBytes`, `ByteArray`, `FromByteArray`, `IntegerByteOrder`, `UnsignedDigits`
 - **Conversions & Non-Zero:** `CheckedCastFrom`, `BoundedCastFrom`, `WidenFrom`, `TruncateFrom`, `IntegerFloat`, `FixedNonZero`, `UnsignedNonZero`, `SignedNonZero`, `NonZeroLimits`, `ConstNonZeroLimits`, `IntegerNonZero`, `NonZeroOf`
 
 ---
@@ -255,7 +257,7 @@ Non-zero counterparts backed by `core::num::NonZero<N>` for native storages (giv
 | `Rc<[L; N]>` / `Arc<[L; N]>` | No (trait layer) | Pointer-sized (`Arc` is `Send + Sync`) | Read-only (allocates result) | `std` or `alloc` |
 | `triomphe::Arc<[L; N]>` | No (trait layer) | Pointer-sized, no weak count (`Send + Sync`) | Read-only (allocates result) | `triomphe` (+ atomic ptrs) |
 
-Heap storages keep stored values off the stack, and a `None` or `Err` return allocates nothing for a result. Results cross the stack by value, while multiplication, division, remainder, and exponentiation move working space larger than `WORK_STACK` (default `1024` bytes on `target_os = "none"` / `"espidf"`, `65_536` bytes elsewhere, overridable via `--cfg karat_work_stack="..."`) onto the heap when `std` or `alloc` is enabled, in one block that is freed before the return; the `small-stack` feature extends the same limit to inline array integers' operators and trait methods.
+Heap storages keep stored values off the stack, and a `None` or `Err` return allocates nothing for a result. Results cross the stack by value, while multiplication, division, remainder, exponentiation, the GCD family, and modular and Montgomery arithmetic move working space larger than `WORK_STACK` (default `1024` bytes on `target_os = "none"` / `"espidf"`, `65_536` bytes elsewhere, overridable via `--cfg karat_work_stack="..."`) onto the heap when `std` or `alloc` is enabled, in one block that is freed before the return; the `small-stack` feature extends the same limit to inline array integers' operators and trait methods.
 
 ---
 
