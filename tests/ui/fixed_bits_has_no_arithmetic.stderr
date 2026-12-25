@@ -148,9 +148,9 @@ error[E0277]: the trait bound `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1
              Decimal<I, F, R>
              NonZeroInt<B, R>
              NonZeroUint<B, R>
+             Rounded<D, P>
              Uint<B, R>
              core::num::bfloat::f16b
-             f16
            and $N others
 
 error[E0608]: cannot index into a value of type `FixedBits<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, u32>`
