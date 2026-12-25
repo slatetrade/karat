@@ -2,13 +2,13 @@
 
 set -ex
 
-# The builds of karat's tests fill a standard runner when they keep incremental caches, full debug
-# info, or four unthrottled test-binary rustc jobs at once, so build without the caches, cap
-# parallel rustc jobs at two, and keep only the file and line tables that reports need.
+# The builds of karat's tests fill a standard runner when they keep incremental caches, debug info,
+# or more than one rustc job at once, so build without the caches, run one rustc job at a time, and
+# keep no debug info: a sanitizer's report then names the functions and no lines.
 export CARGO_INCREMENTAL=0
-export CARGO_BUILD_JOBS=2
-export CARGO_PROFILE_DEV_DEBUG=line-tables-only
-export CARGO_PROFILE_TEST_DEBUG=line-tables-only
+export CARGO_BUILD_JOBS=1
+export CARGO_PROFILE_DEV_DEBUG=0
+export CARGO_PROFILE_TEST_DEBUG=0
 
 usage() {
   echo "usage: ci/sanitizer.sh <address|leak|memory|thread>" >&2
