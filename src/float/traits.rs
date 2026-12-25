@@ -1,0 +1,909 @@
+//! Standard operator implementations and the sealed generic traits [`BinaryFloat`], [`FloatNan`]
+//! and [`FloatInfinity`].
+
+use core::{cmp::Ordering, num::FpCategory, ops::Neg};
+
+use super::{
+  Float, FloatClass,
+  format::{Binary32, Binary64, FloatLayout, FloatRepr, InfinityEncoding, NanEncoding, Spec},
+  storage::{bits_out_of_range, invalid_clamp},
+  word,
+};
+use crate::{TryNewError, layout::Token};
+
+mod sealed {
+  /// Seals the float traits: only `Float`, `f32` and `f64` implement them.
+  pub trait Sealed {}
+
+  impl<E, M, C, R> Sealed for super::Float<E, M, C, R> {}
+  impl Sealed for f32 {}
+  impl Sealed for f64 {}
+}
+
+/// Dispatches a kernel on one or more `Float<E, M, C, R>` operands through `FloatCore::word`.
+macro_rules! repr_kernel {
+  ($kernel:ident($($value:expr),+)) => {
+    if Self::BITS <= u32::BITS {
+      word::small::$kernel::<(E, M, C)>($($value.repr.word(Token::new()) as u32),+)
+    } else {
+      word::wide::$kernel::<(E, M, C)>($($value.repr.word(Token::new())),+)
+    }
+  };
+}
+
+/// Dispatches a word-returning kernel on one or more `Float<E, M, C, R>` operands through
+/// `FloatCore::word`, returning the result word as a `u128`.
+macro_rules! repr_kernel_word {
+  ($kernel:ident($($value:expr),+)) => {
+    if Self::BITS <= u32::BITS {
+      word::small::$kernel::<(E, M, C)>($($value.repr.word(Token::new()) as u32),+) as u128
+    } else {
+      word::wide::$kernel::<(E, M, C)>($($value.repr.word(Token::new())),+)
+    }
+  };
+}
+
+impl<E, M, C, R> Neg for Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  type Output = Self;
+
+  #[inline]
+  fn neg(self) -> Self {
+    Self::wrap(R::from_word(repr_kernel_word!(neg(self)), Token::new()))
+  }
+}
+
+impl<E, M, C, R> Neg for &Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  type Output = Float<E, M, C, R>;
+
+  #[inline]
+  fn neg(self) -> Float<E, M, C, R> {
+    let word = if Float::<E, M, C, R>::BITS <= u32::BITS {
+      word::small::neg::<(E, M, C)>(self.repr.word(Token::new()) as u32) as u128
+    } else {
+      word::wide::neg::<(E, M, C)>(self.repr.word(Token::new()))
+    };
+    Float::wrap(R::from_word(word, Token::new()))
+  }
+}
+
+impl<E, M, C, R> PartialEq for Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  #[inline]
+  fn eq(&self, other: &Self) -> bool {
+    repr_kernel!(eq(self, other))
+  }
+}
+
+impl<E, M, C, R> PartialOrd for Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  #[inline]
+  fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+    repr_kernel!(partial_cmp(self, other))
+  }
+}
+
+/// Generic interface to every binary floating-point type: every [`Float`] (of any valid format and
+/// storage) and the native floats `f32` and `f64`.
+///
+/// Every method follows the rules documented on [`Float`] for every implementor, including `f32`
+/// and `f64`. Where this trait differs from std's inherent methods on `f32` and `f64`:
+///
+/// - [`max`](Self::max) and [`min`](Self::min) order `-0` below `+0` and return the first of two
+///   NaNs quieted, whereas std leaves signed zeros unspecified and returns an unspecified NaN;
+/// - [`signum`](Self::signum) of a NaN returns it quieted (preserving sign and payload), whereas
+///   std returns `NAN`;
+/// - [`clamp`](Self::clamp) of a NaN returns it quieted, whereas std returns it unchanged;
+/// - [`maximum`](Self::maximum) and [`minimum`](Self::minimum) are available on stable Rust
+///   through this trait.
+///
+/// On `f32` and `f64`, call the trait's methods fully qualified, as in `BinaryFloat::max(&a, &b)`:
+/// a method call reaches the inherent method of the same name where std has one, and
+/// `a.maximum(&b)` and `a.minimum(&b)` raise the `unstable_name_collisions` lint while std's own
+/// are unstable.
+///
+/// ```
+/// use karat::{BinaryFloat, bf16};
+///
+/// fn max_abs<T: BinaryFloat>(a: &T, b: &T) -> T {
+///   a.abs().max(&b.abs())
+/// }
+///
+/// assert_eq!(max_abs(&-2.5_f32, &1.5_f32), 2.5_f32);
+/// assert!(max_abs(&bf16::NEG_ONE, &bf16::ZERO) == bf16::ONE);
+///
+/// // Calling on `f32` directly uses the fully qualified trait method.
+/// assert_eq!(BinaryFloat::max(&-0.0_f32, &0.0_f32).to_bits(), 0.0_f32.to_bits());
+/// assert_eq!(BinaryFloat::maximum(&1.0_f32, &f32::from_bits(0x7f80_0001)).to_bits(), 0x7fc0_0001);
+/// ```
+///
+/// This trait is sealed and cannot be implemented outside this crate.
+pub trait BinaryFloat:
+  sealed::Sealed + Copy + Default + PartialEq + PartialOrd + Neg<Output = Self>
+{
+  /// The storage of the bits: `Repr` for [`Float`], `u32` for `f32` and `u64` for `f64`.
+  type Repr: Copy;
+
+  /// Total width of the encoding in bits, `1 + EXPONENT_BITS + SIGNIFICAND_BITS`.
+  const BITS: u32;
+  /// Number of bits in the biased exponent field.
+  const EXPONENT_BITS: u32;
+  /// Number of significand bits stored in the encoding.
+  const SIGNIFICAND_BITS: u32;
+  /// Exponent bias, `2^(EXPONENT_BITS - 1) - 1`.
+  const EXPONENT_BIAS: i32;
+  /// Radix (base) of the representation, `2`.
+  const RADIX: u32;
+  /// Number of significant digits in base 2, leading bit included.
+  const MANTISSA_DIGITS: u32;
+  /// Approximate number of significant digits in base 10.
+  const DIGITS: u32;
+  /// One greater than the minimum possible normal power of 2 exponent.
+  const MIN_EXP: i32;
+  /// One greater than the maximum possible finite power of 2 exponent.
+  const MAX_EXP: i32;
+  /// Minimum `x` such that `10^x` is at least the smallest normal value.
+  const MIN_10_EXP: i32;
+  /// Maximum `x` such that `10^x` is at most the largest finite value.
+  const MAX_10_EXP: i32;
+
+  /// Positive zero (`+0`).
+  const ZERO: Self;
+  /// Negative zero (`-0`).
+  const NEG_ZERO: Self;
+  /// Positive one (`+1`).
+  const ONE: Self;
+  /// Negative one (`-1`).
+  const NEG_ONE: Self;
+  /// The largest finite value.
+  const MAX: Self;
+  /// The smallest finite value (`-MAX`).
+  const MIN: Self;
+  /// The smallest positive normal value.
+  const MIN_POSITIVE: Self;
+  /// The smallest positive value, a subnormal.
+  const MIN_POSITIVE_SUBNORMAL: Self;
+  /// The largest subnormal value.
+  const MAX_SUBNORMAL: Self;
+  /// Machine epsilon, `2^(1 - MANTISSA_DIGITS)`.
+  const EPSILON: Self;
+
+  /// Returns the bit pattern of the float in its storage.
+  #[must_use]
+  fn to_bits(&self) -> Self::Repr;
+
+  /// Creates a float from its bit pattern in the storage.
+  ///
+  /// # Panics
+  ///
+  /// Panics in every build if any bit at index [`BITS`](Self::BITS) or above is set in `bits`.
+  #[must_use]
+  #[track_caller]
+  fn from_bits(bits: Self::Repr) -> Self;
+
+  /// Creates a float from its bit pattern in the storage.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`TryNewError`] if any bit at index [`BITS`](Self::BITS) or above is set in `bits`.
+  fn try_from_bits(bits: Self::Repr) -> Result<Self, TryNewError>;
+
+  /// Creates a float from the low [`BITS`](Self::BITS) bits of `bits`, clearing every bit at index
+  /// `BITS` or above.
+  #[must_use]
+  fn wrapping_from_bits(bits: Self::Repr) -> Self;
+
+  /// Returns `true` if this value is NaN.
+  #[must_use]
+  fn is_nan(&self) -> bool;
+
+  /// Returns `true` if this value is positive infinity or negative infinity.
+  #[must_use]
+  fn is_infinite(&self) -> bool;
+
+  /// Returns `true` if this value is neither infinite nor NaN.
+  #[must_use]
+  fn is_finite(&self) -> bool;
+
+  /// Returns `true` if this value is positive zero or negative zero.
+  #[must_use]
+  fn is_zero(&self) -> bool;
+
+  /// Returns `true` if this value is normal.
+  #[must_use]
+  fn is_normal(&self) -> bool;
+
+  /// Returns `true` if this value is subnormal.
+  #[must_use]
+  fn is_subnormal(&self) -> bool;
+
+  /// Returns `true` if the sign bit is clear.
+  #[must_use]
+  fn is_sign_positive(&self) -> bool;
+
+  /// Returns `true` if the sign bit is set.
+  #[must_use]
+  fn is_sign_negative(&self) -> bool;
+
+  /// Returns `true` if this encoding is canonical.
+  #[must_use]
+  fn is_canonical(&self) -> bool;
+
+  /// Returns the floating-point category of this value.
+  #[must_use]
+  fn classify(&self) -> FpCategory;
+
+  /// Returns the IEEE 754 §5.7.2 class of this value.
+  #[must_use]
+  fn class(&self) -> FloatClass;
+
+  /// Returns the absolute value of `self` by clearing the sign bit.
+  #[must_use]
+  fn abs(&self) -> Self;
+
+  /// Returns `-self` by flipping the sign bit.
+  #[must_use]
+  fn neg(&self) -> Self;
+
+  /// Returns a value with the magnitude and payload bits of `self` and the sign bit of `sign`.
+  #[must_use]
+  fn copysign(&self, sign: &Self) -> Self;
+
+  /// Returns a value representing the sign of `self`, quieting NaNs while keeping sign and payload
+  /// (and returning the default NaN for unsupported [`X87`](crate::X87) encodings).
+  #[must_use]
+  fn signum(&self) -> Self;
+
+  /// Returns the ordering between `self` and `other` under IEEE 754 `totalOrder`.
+  #[must_use]
+  fn total_cmp(&self, other: &Self) -> Ordering;
+
+  /// Returns the maximum of `self` and `other` (IEEE 754-2019 `maximumNumber`), ordering `-0`
+  /// below `+0`. A NaN operand, an unsupported [`X87`](crate::X87) encoding included, gives way to
+  /// a number; two NaNs give `self` quieted, or the default NaN if either is unsupported.
+  #[must_use]
+  fn max(&self, other: &Self) -> Self;
+
+  /// Returns the minimum of `self` and `other` (IEEE 754-2019 `minimumNumber`), ordering `-0`
+  /// below `+0`. A NaN operand, an unsupported [`X87`](crate::X87) encoding included, gives way to
+  /// a number; two NaNs give `self` quieted, or the default NaN if either is unsupported.
+  #[must_use]
+  fn min(&self, other: &Self) -> Self;
+
+  /// Returns the maximum of `self` and `other`, propagating NaNs (IEEE 754-2019 `maximum`).
+  #[must_use]
+  fn maximum(&self, other: &Self) -> Self;
+
+  /// Returns the minimum of `self` and `other`, propagating NaNs (IEEE 754-2019 `minimum`).
+  #[must_use]
+  fn minimum(&self, other: &Self) -> Self;
+
+  /// Restricts `self` to `[min, max]` using IEEE 754 comparisons, quieting a NaN `self`.
+  ///
+  /// # Panics
+  ///
+  /// Panics in every build if `min > max` by IEEE 754 comparison or if either bound is NaN.
+  #[must_use]
+  #[track_caller]
+  fn clamp(&self, min: &Self, max: &Self) -> Self;
+}
+
+/// Binary floating-point types whose encoding has NaNs: every [`Float`] with a [`NanEncoding`]
+/// ([`Ieee`](crate::Ieee), [`X87`](crate::X87) and [`NanOnly`](crate::NanOnly)), and `f32` and
+/// `f64`.
+///
+/// This trait is sealed and cannot be implemented outside this crate.
+pub trait FloatNan: BinaryFloat {
+  /// The default quiet NaN: positive, quiet, with a zero payload.
+  const NAN: Self;
+
+  /// Returns `true` if this value is a signaling NaN (including unsupported [`X87`](crate::X87)
+  /// encodings).
+  #[must_use]
+  fn is_signaling_nan(&self) -> bool;
+}
+
+/// Binary floating-point types whose encoding has infinities: every [`Float`] with an
+/// [`InfinityEncoding`] ([`Ieee`](crate::Ieee) and [`X87`](crate::X87)), and `f32` and `f64`.
+///
+/// This trait is sealed and cannot be implemented outside this crate.
+pub trait FloatInfinity: BinaryFloat {
+  /// Positive infinity (`+∞`).
+  const INFINITY: Self;
+  /// Negative infinity (`-∞`).
+  const NEG_INFINITY: Self;
+}
+
+impl<E, M, C, R> BinaryFloat for Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  type Repr = R;
+
+  const BITS: u32 = Self::BITS;
+  const EXPONENT_BITS: u32 = Self::EXPONENT_BITS;
+  const SIGNIFICAND_BITS: u32 = Self::SIGNIFICAND_BITS;
+  const EXPONENT_BIAS: i32 = Self::EXPONENT_BIAS;
+  const RADIX: u32 = Self::RADIX;
+  const MANTISSA_DIGITS: u32 = Self::MANTISSA_DIGITS;
+  const DIGITS: u32 = Self::DIGITS;
+  const MIN_EXP: i32 = Self::MIN_EXP;
+  const MAX_EXP: i32 = Self::MAX_EXP;
+  const MIN_10_EXP: i32 = Self::MIN_10_EXP;
+  const MAX_10_EXP: i32 = Self::MAX_10_EXP;
+
+  const ZERO: Self = Self::ZERO;
+  const NEG_ZERO: Self = Self::NEG_ZERO;
+  const ONE: Self = Self::ONE;
+  const NEG_ONE: Self = Self::NEG_ONE;
+  const MAX: Self = Self::MAX;
+  const MIN: Self = Self::MIN;
+  const MIN_POSITIVE: Self = Self::MIN_POSITIVE;
+  const MIN_POSITIVE_SUBNORMAL: Self = Self::MIN_POSITIVE_SUBNORMAL;
+  const MAX_SUBNORMAL: Self = Self::MAX_SUBNORMAL;
+  const EPSILON: Self = Self::EPSILON;
+
+  #[inline]
+  fn to_bits(&self) -> Self::Repr {
+    self.repr
+  }
+
+  #[inline]
+  #[track_caller]
+  fn from_bits(bits: Self::Repr) -> Self {
+    if bits.fits_bits(Self::BITS, Token::new()) {
+      Self::wrap(bits)
+    } else {
+      bits_out_of_range()
+    }
+  }
+
+  #[inline]
+  fn try_from_bits(bits: Self::Repr) -> Result<Self, TryNewError> {
+    if bits.fits_bits(Self::BITS, Token::new()) {
+      Ok(Self::wrap(bits))
+    } else {
+      Err(TryNewError::new(Self::BITS))
+    }
+  }
+
+  #[inline]
+  fn wrapping_from_bits(bits: Self::Repr) -> Self {
+    Self::wrap(bits.zero_extend(Self::BITS, Token::new()))
+  }
+
+  #[inline]
+  fn is_nan(&self) -> bool {
+    repr_kernel!(is_nan(self))
+  }
+
+  #[inline]
+  fn is_infinite(&self) -> bool {
+    repr_kernel!(is_infinite(self))
+  }
+
+  #[inline]
+  fn is_finite(&self) -> bool {
+    repr_kernel!(is_finite(self))
+  }
+
+  #[inline]
+  fn is_zero(&self) -> bool {
+    repr_kernel!(is_zero(self))
+  }
+
+  #[inline]
+  fn is_normal(&self) -> bool {
+    repr_kernel!(is_normal(self))
+  }
+
+  #[inline]
+  fn is_subnormal(&self) -> bool {
+    repr_kernel!(is_subnormal(self))
+  }
+
+  #[inline]
+  fn is_sign_positive(&self) -> bool {
+    repr_kernel!(is_sign_positive(self))
+  }
+
+  #[inline]
+  fn is_sign_negative(&self) -> bool {
+    repr_kernel!(is_sign_negative(self))
+  }
+
+  #[inline]
+  fn is_canonical(&self) -> bool {
+    repr_kernel!(is_canonical(self))
+  }
+
+  #[inline]
+  fn classify(&self) -> FpCategory {
+    repr_kernel!(classify(self))
+  }
+
+  #[inline]
+  fn class(&self) -> FloatClass {
+    repr_kernel!(class(self))
+  }
+
+  #[inline]
+  fn abs(&self) -> Self {
+    Self::wrap(R::from_word(repr_kernel_word!(abs(self)), Token::new()))
+  }
+
+  #[inline]
+  fn neg(&self) -> Self {
+    Self::wrap(R::from_word(repr_kernel_word!(neg(self)), Token::new()))
+  }
+
+  #[inline]
+  fn copysign(&self, sign: &Self) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(copysign(self, sign)),
+      Token::new(),
+    ))
+  }
+
+  #[inline]
+  fn signum(&self) -> Self {
+    Self::wrap(R::from_word(repr_kernel_word!(signum(self)), Token::new()))
+  }
+
+  #[inline]
+  fn total_cmp(&self, other: &Self) -> Ordering {
+    repr_kernel!(total_cmp(self, other))
+  }
+
+  #[inline]
+  fn max(&self, other: &Self) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(max(self, other)),
+      Token::new(),
+    ))
+  }
+
+  #[inline]
+  fn min(&self, other: &Self) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(min(self, other)),
+      Token::new(),
+    ))
+  }
+
+  #[inline]
+  fn maximum(&self, other: &Self) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(maximum(self, other)),
+      Token::new(),
+    ))
+  }
+
+  #[inline]
+  fn minimum(&self, other: &Self) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(minimum(self, other)),
+      Token::new(),
+    ))
+  }
+
+  #[inline]
+  #[track_caller]
+  fn clamp(&self, min: &Self, max: &Self) -> Self {
+    if !repr_kernel!(clamp_bounds(min, max)) {
+      invalid_clamp();
+    }
+    Self::wrap(R::from_word(
+      repr_kernel_word!(clamp(self, min, max)),
+      Token::new(),
+    ))
+  }
+}
+
+impl<E, M, C, R> FloatNan for Float<E, M, C, R>
+where
+  C: NanEncoding,
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  const NAN: Self = Self::NAN;
+
+  #[inline]
+  fn is_signaling_nan(&self) -> bool {
+    repr_kernel!(is_signaling_nan(self))
+  }
+}
+
+impl<E, M, C, R> FloatInfinity for Float<E, M, C, R>
+where
+  C: InfinityEncoding,
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  const INFINITY: Self = Self::INFINITY;
+  const NEG_INFINITY: Self = Self::NEG_INFINITY;
+}
+
+impl BinaryFloat for f32 {
+  type Repr = u32;
+
+  const BITS: u32 = <Binary32 as Spec>::BITS;
+  const EXPONENT_BITS: u32 = <Binary32 as Spec>::EXPONENT_BITS;
+  const SIGNIFICAND_BITS: u32 = <Binary32 as Spec>::SIGNIFICAND_BITS;
+  const EXPONENT_BIAS: i32 = <Binary32 as Spec>::BIAS;
+  const RADIX: u32 = f32::RADIX;
+  const MANTISSA_DIGITS: u32 = f32::MANTISSA_DIGITS;
+  const DIGITS: u32 = f32::DIGITS;
+  const MIN_EXP: i32 = f32::MIN_EXP;
+  const MAX_EXP: i32 = f32::MAX_EXP;
+  const MIN_10_EXP: i32 = f32::MIN_10_EXP;
+  const MAX_10_EXP: i32 = f32::MAX_10_EXP;
+
+  const ZERO: Self = 0.0;
+  const NEG_ZERO: Self = -0.0;
+  const ONE: Self = 1.0;
+  const NEG_ONE: Self = -1.0;
+  const MAX: Self = f32::MAX;
+  const MIN: Self = f32::MIN;
+  const MIN_POSITIVE: Self = f32::MIN_POSITIVE;
+  const MIN_POSITIVE_SUBNORMAL: Self = f32::from_bits(1);
+  const MAX_SUBNORMAL: Self = f32::from_bits(0x007f_ffff);
+  const EPSILON: Self = f32::EPSILON;
+
+  #[inline]
+  fn to_bits(&self) -> u32 {
+    f32::to_bits(*self)
+  }
+
+  #[inline]
+  #[track_caller]
+  fn from_bits(bits: u32) -> Self {
+    f32::from_bits(bits)
+  }
+
+  #[inline]
+  fn try_from_bits(bits: u32) -> Result<Self, TryNewError> {
+    Ok(f32::from_bits(bits))
+  }
+
+  #[inline]
+  fn wrapping_from_bits(bits: u32) -> Self {
+    f32::from_bits(bits)
+  }
+
+  #[inline]
+  fn is_nan(&self) -> bool {
+    f32::is_nan(*self)
+  }
+
+  #[inline]
+  fn is_infinite(&self) -> bool {
+    f32::is_infinite(*self)
+  }
+
+  #[inline]
+  fn is_finite(&self) -> bool {
+    f32::is_finite(*self)
+  }
+
+  #[inline]
+  fn is_zero(&self) -> bool {
+    f32::to_bits(*self) << 1 == 0
+  }
+
+  #[inline]
+  fn is_normal(&self) -> bool {
+    f32::is_normal(*self)
+  }
+
+  #[inline]
+  fn is_subnormal(&self) -> bool {
+    f32::is_subnormal(*self)
+  }
+
+  #[inline]
+  fn is_sign_positive(&self) -> bool {
+    f32::is_sign_positive(*self)
+  }
+
+  #[inline]
+  fn is_sign_negative(&self) -> bool {
+    f32::is_sign_negative(*self)
+  }
+
+  #[inline]
+  fn is_canonical(&self) -> bool {
+    true
+  }
+
+  #[inline]
+  fn classify(&self) -> FpCategory {
+    f32::classify(*self)
+  }
+
+  #[inline]
+  fn class(&self) -> FloatClass {
+    word::small::class::<Binary32>(f32::to_bits(*self))
+  }
+
+  #[inline]
+  fn abs(&self) -> Self {
+    f32::abs(*self)
+  }
+
+  #[inline]
+  fn neg(&self) -> Self {
+    -*self
+  }
+
+  #[inline]
+  fn copysign(&self, sign: &Self) -> Self {
+    f32::copysign(*self, *sign)
+  }
+
+  #[inline]
+  fn signum(&self) -> Self {
+    f32::from_bits(word::small::signum::<Binary32>(f32::to_bits(*self)))
+  }
+
+  #[inline]
+  fn total_cmp(&self, other: &Self) -> Ordering {
+    f32::total_cmp(self, other)
+  }
+
+  #[inline]
+  fn max(&self, other: &Self) -> Self {
+    f32::from_bits(word::small::max::<Binary32>(
+      f32::to_bits(*self),
+      f32::to_bits(*other),
+    ))
+  }
+
+  #[inline]
+  fn min(&self, other: &Self) -> Self {
+    f32::from_bits(word::small::min::<Binary32>(
+      f32::to_bits(*self),
+      f32::to_bits(*other),
+    ))
+  }
+
+  #[inline]
+  fn maximum(&self, other: &Self) -> Self {
+    f32::from_bits(word::small::maximum::<Binary32>(
+      f32::to_bits(*self),
+      f32::to_bits(*other),
+    ))
+  }
+
+  #[inline]
+  fn minimum(&self, other: &Self) -> Self {
+    f32::from_bits(word::small::minimum::<Binary32>(
+      f32::to_bits(*self),
+      f32::to_bits(*other),
+    ))
+  }
+
+  #[inline]
+  #[track_caller]
+  fn clamp(&self, min: &Self, max: &Self) -> Self {
+    let lo = f32::to_bits(*min);
+    let hi = f32::to_bits(*max);
+    if !word::small::clamp_bounds::<Binary32>(lo, hi) {
+      invalid_clamp();
+    }
+    f32::from_bits(word::small::clamp::<Binary32>(f32::to_bits(*self), lo, hi))
+  }
+}
+
+impl FloatNan for f32 {
+  const NAN: Self = f32::from_bits(0x7fc0_0000);
+
+  #[inline]
+  fn is_signaling_nan(&self) -> bool {
+    word::small::is_signaling_nan::<Binary32>(f32::to_bits(*self))
+  }
+}
+
+impl FloatInfinity for f32 {
+  const INFINITY: Self = f32::INFINITY;
+  const NEG_INFINITY: Self = f32::NEG_INFINITY;
+}
+
+impl BinaryFloat for f64 {
+  type Repr = u64;
+
+  const BITS: u32 = <Binary64 as Spec>::BITS;
+  const EXPONENT_BITS: u32 = <Binary64 as Spec>::EXPONENT_BITS;
+  const SIGNIFICAND_BITS: u32 = <Binary64 as Spec>::SIGNIFICAND_BITS;
+  const EXPONENT_BIAS: i32 = <Binary64 as Spec>::BIAS;
+  const RADIX: u32 = f64::RADIX;
+  const MANTISSA_DIGITS: u32 = f64::MANTISSA_DIGITS;
+  const DIGITS: u32 = f64::DIGITS;
+  const MIN_EXP: i32 = f64::MIN_EXP;
+  const MAX_EXP: i32 = f64::MAX_EXP;
+  const MIN_10_EXP: i32 = f64::MIN_10_EXP;
+  const MAX_10_EXP: i32 = f64::MAX_10_EXP;
+
+  const ZERO: Self = 0.0;
+  const NEG_ZERO: Self = -0.0;
+  const ONE: Self = 1.0;
+  const NEG_ONE: Self = -1.0;
+  const MAX: Self = f64::MAX;
+  const MIN: Self = f64::MIN;
+  const MIN_POSITIVE: Self = f64::MIN_POSITIVE;
+  const MIN_POSITIVE_SUBNORMAL: Self = f64::from_bits(1);
+  const MAX_SUBNORMAL: Self = f64::from_bits(0x000f_ffff_ffff_ffff);
+  const EPSILON: Self = f64::EPSILON;
+
+  #[inline]
+  fn to_bits(&self) -> u64 {
+    f64::to_bits(*self)
+  }
+
+  #[inline]
+  #[track_caller]
+  fn from_bits(bits: u64) -> Self {
+    f64::from_bits(bits)
+  }
+
+  #[inline]
+  fn try_from_bits(bits: u64) -> Result<Self, TryNewError> {
+    Ok(f64::from_bits(bits))
+  }
+
+  #[inline]
+  fn wrapping_from_bits(bits: u64) -> Self {
+    f64::from_bits(bits)
+  }
+
+  #[inline]
+  fn is_nan(&self) -> bool {
+    f64::is_nan(*self)
+  }
+
+  #[inline]
+  fn is_infinite(&self) -> bool {
+    f64::is_infinite(*self)
+  }
+
+  #[inline]
+  fn is_finite(&self) -> bool {
+    f64::is_finite(*self)
+  }
+
+  #[inline]
+  fn is_zero(&self) -> bool {
+    f64::to_bits(*self) << 1 == 0
+  }
+
+  #[inline]
+  fn is_normal(&self) -> bool {
+    f64::is_normal(*self)
+  }
+
+  #[inline]
+  fn is_subnormal(&self) -> bool {
+    f64::is_subnormal(*self)
+  }
+
+  #[inline]
+  fn is_sign_positive(&self) -> bool {
+    f64::is_sign_positive(*self)
+  }
+
+  #[inline]
+  fn is_sign_negative(&self) -> bool {
+    f64::is_sign_negative(*self)
+  }
+
+  #[inline]
+  fn is_canonical(&self) -> bool {
+    true
+  }
+
+  #[inline]
+  fn classify(&self) -> FpCategory {
+    f64::classify(*self)
+  }
+
+  #[inline]
+  fn class(&self) -> FloatClass {
+    word::wide::class::<Binary64>(u128::from(f64::to_bits(*self)))
+  }
+
+  #[inline]
+  fn abs(&self) -> Self {
+    f64::abs(*self)
+  }
+
+  #[inline]
+  fn neg(&self) -> Self {
+    -*self
+  }
+
+  #[inline]
+  fn copysign(&self, sign: &Self) -> Self {
+    f64::copysign(*self, *sign)
+  }
+
+  #[inline]
+  fn signum(&self) -> Self {
+    f64::from_bits(word::wide::signum::<Binary64>(u128::from(f64::to_bits(*self))) as u64)
+  }
+
+  #[inline]
+  fn total_cmp(&self, other: &Self) -> Ordering {
+    f64::total_cmp(self, other)
+  }
+
+  #[inline]
+  fn max(&self, other: &Self) -> Self {
+    f64::from_bits(word::wide::max::<Binary64>(
+      u128::from(f64::to_bits(*self)),
+      u128::from(f64::to_bits(*other)),
+    ) as u64)
+  }
+
+  #[inline]
+  fn min(&self, other: &Self) -> Self {
+    f64::from_bits(word::wide::min::<Binary64>(
+      u128::from(f64::to_bits(*self)),
+      u128::from(f64::to_bits(*other)),
+    ) as u64)
+  }
+
+  #[inline]
+  fn maximum(&self, other: &Self) -> Self {
+    f64::from_bits(word::wide::maximum::<Binary64>(
+      u128::from(f64::to_bits(*self)),
+      u128::from(f64::to_bits(*other)),
+    ) as u64)
+  }
+
+  #[inline]
+  fn minimum(&self, other: &Self) -> Self {
+    f64::from_bits(word::wide::minimum::<Binary64>(
+      u128::from(f64::to_bits(*self)),
+      u128::from(f64::to_bits(*other)),
+    ) as u64)
+  }
+
+  #[inline]
+  #[track_caller]
+  fn clamp(&self, min: &Self, max: &Self) -> Self {
+    let lo = u128::from(f64::to_bits(*min));
+    let hi = u128::from(f64::to_bits(*max));
+    if !word::wide::clamp_bounds::<Binary64>(lo, hi) {
+      invalid_clamp();
+    }
+    f64::from_bits(word::wide::clamp::<Binary64>(u128::from(f64::to_bits(*self)), lo, hi) as u64)
+  }
+}
+
+impl FloatNan for f64 {
+  const NAN: Self = f64::from_bits(0x7ff8_0000_0000_0000);
+
+  #[inline]
+  fn is_signaling_nan(&self) -> bool {
+    word::wide::is_signaling_nan::<Binary64>(u128::from(f64::to_bits(*self)))
+  }
+}
+
+impl FloatInfinity for f64 {
+  const INFINITY: Self = f64::INFINITY;
+  const NEG_INFINITY: Self = f64::NEG_INFINITY;
+}
