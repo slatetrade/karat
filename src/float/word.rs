@@ -853,6 +853,89 @@ macro_rules! kernels {
         }
       }
 
+      /// A finite number: its sign, its significand, and the exponent of the lowest bit of that.
+      pub(in crate::float) type Number = (bool, $word, i32);
+
+      /// The number that a finite encoding holds.
+      #[inline(always)]
+      const fn number<F: Spec>(bits: $word) -> Number {
+        let (significand, exponent) = parts::<F>(bits);
+        (is_sign_negative::<F>(bits), significand, exponent)
+      }
+
+      /// An exact sum of zero: two zeros of one sign keep it, and any other sum is `+0`, or `-0`
+      /// under `Floor`.
+      #[inline(always)]
+      const fn zero_sum<F: Spec>(
+        a_negative: bool,
+        b_negative: bool,
+        mode: RoundingMode,
+      ) -> Packed<$word> {
+        let negative = if a_negative == b_negative {
+          a_negative
+        } else {
+          matches!(mode, RoundingMode::Floor)
+        };
+        unrounded(signed::<F>(negative, 0))
+      }
+
+      /// `x + y`, rounded once with `mode`. Requires significands whose sum fits the word, and a
+      /// sum of at least `PRECISION + 2` bits wherever a bit of the one with the smaller exponent
+      /// is shifted out.
+      #[inline]
+      const fn combine<F: Spec>(x: Number, y: Number, mode: RoundingMode) -> Packed<$word> {
+        // `x` has the larger exponent.
+        let (x, y) = if x.2 < y.2 { (y, x) } else { (x, y) };
+        let small = shift_right_odd(y.1, x.2.abs_diff(y.2));
+        let (negative, significand) = if x.0 == y.0 {
+          (x.0, x.1 + small)
+        } else if x.1 >= small {
+          (x.0, x.1 - small)
+        } else {
+          // At most one bit was shifted, and it was zero.
+          (y.0, small - x.1)
+        };
+        if significand == 0 {
+          return zero_sum::<F>(x.0, y.0, mode);
+        }
+        round_pack::<F>(negative, x.2, significand, false, mode)
+      }
+
+      /// The exact product of two significands of the format in two words, the low one first.
+      #[inline(always)]
+      const fn exact_product<F: Spec>(a: $word, b: $word) -> ($word, $word) {
+        if 2 * F::PRECISION <= $word::BITS {
+          (a * b, 0)
+        } else {
+          crate::int::$word::carrying_mul_add(a, b, 0, 0)
+        }
+      }
+
+      /// As `round_pack`, for a significand of two words that is not zero, the top bit of which is
+      /// clear.
+      #[inline]
+      const fn round_pair<F: Spec>(
+        negative: bool,
+        exponent: i32,
+        high: $word,
+        low: $word,
+        mode: RoundingMode,
+      ) -> Packed<$word> {
+        if high == 0 {
+          return round_pack::<F>(negative, exponent, low, false, mode);
+        }
+        // The top word of the significand, and a sticky bit for the bits below it.
+        let free = high.leading_zeros();
+        let dropped = $word::BITS - free;
+        round_pack::<F>(
+          negative,
+          exponent + dropped as i32,
+          (high << free) | (low >> dropped),
+          low << free != 0,
+          mode,
+        )
+      }
+
       /// `(a + b) * 2^scale`, or `(a - b) * 2^scale` if `subtract`, rounded once with `mode`.
       #[inline]
       const fn sum<F: Spec>(
@@ -875,32 +958,14 @@ macro_rules! kernels {
         if is_infinite::<F>(b) {
           return unrounded(b);
         }
-        let (a, b) = (parts::<F>(a), parts::<F>(b));
-        // `x` has the larger exponent, and `negative` is its sign.
-        let (x, y, negative, other) = if a.1 < b.1 {
-          (b, a, b_negative, a_negative)
-        } else {
-          (a, b, a_negative, b_negative)
-        };
-        let large = x.0 << 3;
-        let small = shift_right_odd(y.0 << 3, x.1.abs_diff(y.1));
-        let (negative, significand) = if negative == other {
-          (negative, large + small)
-        } else if large >= small {
-          (negative, large - small)
-        } else {
-          // The exponents are equal, so nothing was shifted out.
-          (other, small - large)
-        };
-        if significand == 0 {
-          let negative = if a_negative == b_negative {
-            a_negative
-          } else {
-            matches!(mode, RoundingMode::Floor)
-          };
-          return unrounded(signed::<F>(negative, 0));
-        }
-        round_pack::<F>(negative, x.1 - 3 + scale, significand, false, mode)
+        // Three bits below the significands: a shift that cuts bits off then leaves enough above
+        // them.
+        let (x, y) = (number::<F>(a), number::<F>(b));
+        combine::<F>(
+          (x.0, x.1 << 3, x.2 - 3 + scale),
+          (y.0, y.1 << 3, y.2 - 3 + scale),
+          mode,
+        )
       }
 
       #[inline]
@@ -937,24 +1002,8 @@ macro_rules! kernels {
           return unrounded(signed::<F>(negative, 0));
         }
         let (a, b) = (parts::<F>(a), parts::<F>(b));
-        let exponent = a.1 + b.1;
-        if 2 * F::PRECISION <= $word::BITS {
-          return round_pack::<F>(negative, exponent, a.0 * b.0, false, mode);
-        }
-        let (low, high) = crate::int::$word::carrying_mul_add(a.0, b.0, 0, 0);
-        if high == 0 {
-          return round_pack::<F>(negative, exponent, low, false, mode);
-        }
-        // The top word of the product, and a sticky bit for the bits below it.
-        let free = high.leading_zeros();
-        let dropped = $word::BITS - free;
-        round_pack::<F>(
-          negative,
-          exponent + dropped as i32,
-          (high << free) | (low >> dropped),
-          low << free != 0,
-          mode,
-        )
+        let (low, high) = exact_product::<F>(a.0, b.0);
+        round_pair::<F>(negative, a.1 + b.1, high, low, mode)
       }
 
       #[inline]
