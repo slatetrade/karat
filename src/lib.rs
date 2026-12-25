@@ -813,6 +813,104 @@
 //!
 //! Only the functions and the modules of `eip55` check the EIP-55 checksum of an address:
 //! `FromStr`, [`h!`] and the default of `serde` read digits of either case.
+//!
+//! # Static rounding policy (`Rounded`) and optional `maths`
+//!
+//! [`Rounded<D, P>`](Rounded) wraps a [`Decimal`] or [`Scaled`] decimal with a type-level
+//! [`RoundingPolicy`] (`P` in [`Up`], [`Down`], [`Ceiling`], [`Floor`], [`HalfUp`], [`HalfDown`],
+//! [`HalfEven`], [`Up05`]) to opt into closed rounding `*`, `/`, `%`, `Product`, and compound
+//! assignments under `P::MODE`.
+//!
+//! The `maths` feature is pure `no_std` with zero external dependencies and turns on neither `std`
+//! nor `alloc`. It adds `sqrt`, `powi`, `powu`, `powd`, `powf`, `exp`, `exp_m1`, `ln`, `log10`,
+//! `log2`, `sin`, `cos`, `tan`, `sin_cos`, and mathematical constants (`try_pi`, `try_tau`,
+//! `try_e`, `try_ln2`, `try_ln10`, `try_sqrt2`) across all 1–308 digits and every storage on
+//! [`Decimal`], [`Scaled`], [`Rounded`], and via the sealed `DecimalMaths` trait.
+//!
+//! Every function returns the exact result, rounded once under the mode. An evaluation has a proved
+//! bound of its error, and where the bound leaves more than one rounding, the function is evaluated
+//! again with twice the precision, up to 5,120 bits, about 1,000 more than any known operand needs.
+//! All of it is on the stack, and a repeated evaluation, which few operands take, uses up to about
+//! four times the stack of the longest first one.
+//!
+//! # Optional `num-traits` and `rand` integrations
+//!
+//! Both `num-traits` (`0.2`) and `rand` (`0.10`) are pure `no_std` optional features that turn on
+//! neither `std` nor `alloc`; `std` forwards `num-traits?/std` and `rand?/std`, and `alloc`
+//! forwards `rand?/alloc`.
+//!
+//! ## `num-traits`
+//!
+//! Every trait is implemented over every storage, inline and heap, but for the constants of
+//! `ConstZero` and `ConstOne` and the casts of `AsPrimitive`, which need an inline one:
+//!
+//! - [`Uint`] and [`Int`] have `Zero`, `ConstZero`, `One`, `ConstOne`, `Bounded`, `Num`, `Unsigned`
+//!   or `Signed`, `Checked*`, `Euclid`, `CheckedEuclid`, `Saturating`, `Saturating*`, `Wrapping*`,
+//!   `Pow<u32>`, `ToPrimitive`, `FromPrimitive`, and `AsPrimitive` in both directions, also between
+//!   widths and signs.
+//! - [`Wrapping`] and [`Saturating`] over them have `Zero`, `ConstZero`, `One`, `ConstOne`,
+//!   `Bounded`, `Num`, `Unsigned` or `Signed`, the wrapping or the saturating arithmetic,
+//!   `Pow<u32>`, `ToPrimitive`, and `FromPrimitive`.
+//! - Bare [`Decimal`] and [`Scaled`] have the traits that do not require an in-type `*`: `Zero`,
+//!   `ConstZero`, `Bounded`, `CheckedAdd`, `CheckedSub`, `CheckedNeg`, `Saturating`,
+//!   `SaturatingAdd`, `SaturatingSub`, `ToPrimitive`, and `FromPrimitive`.
+//! - [`Rounded`] adds `One`, `ConstOne`, `Num`, `Unsigned` or `Signed`, `CheckedMul`, `CheckedDiv`,
+//!   `CheckedRem`, and `SaturatingMul`, and with the `maths` feature `Pow<u32>`, which rounds the
+//!   exact power once under the policy. The free functions `num_traits::pow` and
+//!   `num_traits::checked_pow` multiply [`Rounded`] values, and so round at each step.
+//!
+//! `One`, `Num`, `Unsigned` and `Signed` are on the types that hold one: they need 1 bit for
+//! [`Uint`], 2 for [`Int`], and one integral digit for [`Rounded`].
+//!
+//! `Num::from_str_radix` takes a radix from 2 to 36 for the integers. 10 is the only radix of
+//! [`Rounded`], and any other is an error, [`ParseErrorKind::InvalidSyntax`].
+//!
+//! These traits are left out:
+//!
+//! - `NumCast` is on no type. It converts through `ToPrimitive`, whose widest integers have 128
+//!   bits, so a wider value would lose digits in a float or be refused. The casts of this crate,
+//!   such as [`CheckedCastFrom`] and [`WidenFrom`], take every width.
+//! - `WrappingShl` and `WrappingShr` are not on [`Wrapping`]. They require shifts by a `usize`, and
+//!   those of the wrapper take a `u32`.
+//! - `Zero` and `ConstZero` are not on [`FixedBits`], [`FixedBytes`] and [`FixedHash`]. They require
+//!   `Add`, which bits and bytes do not have.
+//!
+//! These conversions change the value, and the other ones give the exact value or `None`:
+//!
+//! | Conversion | Of or into | Rule | Example |
+//! |---|---|---|---|
+//! | `ToPrimitive::to_i8` to `to_usize` | [`Decimal`], [`Scaled`], [`Rounded`] | drops the fraction, whatever the policy | 9.99 is 9; -0.99 is 0, also as a `u8` |
+//! | `ToPrimitive::to_f32`, `to_f64` | every type | the nearest float, or `None` where that is infinite | 0.1 is `0.1f64` |
+//! | `FromPrimitive::from_f32`, `from_f64` | [`Uint`], [`Int`] | drops the fraction | 42.75 is 42; -0.9 is 0 |
+//! | `FromPrimitive::from_f32`, `from_f64` | [`Decimal`], [`Scaled`] | rounds the exact value of the float `HalfEven` | with two fraction digits, `1.005f64`, which is below 1.005, is 1.00, and 0.004 is 0.00 |
+//! | `FromPrimitive::from_f32`, `from_f64` | [`Rounded`] | rounds the exact value of the float under the policy | with two fraction digits, 1.125 is 1.13 under [`Up`] |
+//! | `AsPrimitive` | [`Uint`], [`Int`] | wraps, and from a float saturates, as `as` does | 300 is 44 as a [`u7`]; NaN is 0 |
+//!
+//! These methods panic. The others do not, and the operators that a trait requires panic as they do
+//! without it:
+//!
+//! | Method | On | Panics where |
+//! |---|---|---|
+//! | `Num::from_str_radix` | [`Uint`], [`Int`], [`Wrapping`], [`Saturating`] | the radix is not from 2 to 36 |
+//! | `Euclid::div_euclid`, `rem_euclid`, `div_rem_euclid` | [`Uint`], [`Int`] | the divisor is zero, or `MIN` is divided by -1 |
+//! | `Pow::pow` | [`Uint`], [`Int`] | the power is out of range and `overflow-checks` is on; it wraps otherwise |
+//! | `Signed::abs` | [`Int`] | the value is `MIN` and `overflow-checks` is on; it is `MIN` otherwise |
+//! | `Signed::abs_sub` | [`Int`] | the difference is out of range and `overflow-checks` is on; it wraps otherwise |
+//! | `Signed::abs_sub` | [`Rounded`] | the difference is out of range, in every build |
+//! | `Pow::pow` | [`Rounded`] | the rounded power is out of range, in every build |
+//!
+//! ## `rand`
+//!
+//! `StandardUniform` samples [`Uint`], [`Int`], [`NonZeroUint`], [`NonZeroInt`], [`FixedBits`],
+//! [`FixedBytes`], [`FixedHash`], [`Decimal`], [`Wrapping`], [`Saturating`], and [`Rounded`]: each
+//! value of the type has the same probability, for a decimal each one from `MIN` to `MAX`. The
+//! samplers of the module `karat::rand` (`UniformUint`, `UniformInt`, `UniformDecimal`,
+//! `UniformWrapping`, `UniformSaturating`, and `UniformRounded`) sample a range of the integers,
+//! the decimals and their wrappers, also without a bias, for `Uniform` and `random_range`. An empty
+//! range is an error of `Uniform` and a panic of `random_range`, as for the native integers.
+//!
+//! One state of a generator gives the same value in every storage of a type. The sequence can
+//! change in any release.
 #![doc(
   html_logo_url = "https://raw.githubusercontent.com/slatetrade/karat/main/art/logo-slate.png"
 )]
@@ -844,8 +942,12 @@ pub use bytes::{
 pub use decimal::{
   ConstDecimalOne, ConstFixedDecimal, ConvertError, ConvertTo, Decimal, DecimalAssign,
   DecimalFloat, DecimalOne, DivRound, DivideError, ExactMul, FixedDecimal, ParseError,
-  ParseErrorKind, QuantizeError, Scaled, SignedFixedDecimal, UnsignedFixedDecimal, WidenTo,
+  ParseErrorKind, QuantizeError, Rounded, Scaled, SignedFixedDecimal, UnsignedFixedDecimal,
+  WidenTo,
 };
+#[cfg(feature = "maths")]
+#[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
+pub use decimal::{DecimalMaths, MathsError};
 pub use hash::{Abbr, FixedHash, HashBytes, HashBytesArray};
 #[cfg(feature = "bs58")]
 #[cfg_attr(docsrs, doc(cfg(feature = "bs58")))]
@@ -867,7 +969,9 @@ pub use layout::{
   DigitCount, DivIntermediate, FitsDigits, InlineStorage, Layout, MutableStorage, Pick, Storage,
   Widen, WidenRepr,
 };
-pub use rounding::RoundingMode;
+pub use rounding::{
+  Ceiling, Down, Floor, HalfDown, HalfEven, HalfUp, RoundingMode, RoundingPolicy, Up, Up05,
+};
 pub use width::{
   ArraySize, BitWidth, FillsRepr, FitsBits, InlineIntRepr, InlineUintRepr, IntRepr, IntReprMut,
   LimbArray, Limbs, NonZeroIntRepr, NonZeroUintRepr, UintRepr, UintReprMut, WholeBytes,
@@ -991,12 +1095,18 @@ mod hash;
 mod int;
 mod integer;
 mod layout;
+#[cfg(feature = "num-traits")]
+#[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
+mod num_traits;
 #[cfg(feature = "proptest")]
 #[cfg_attr(docsrs, doc(cfg(feature = "proptest")))]
 pub mod proptest;
 #[cfg(feature = "quickcheck")]
 mod quickcheck;
-mod rounding;
+#[cfg(feature = "rand")]
+#[cfg_attr(docsrs, doc(cfg(feature = "rand")))]
+pub mod rand;
+pub mod rounding;
 #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
 mod sample;
 #[cfg(feature = "serde")]

@@ -3468,6 +3468,7 @@ mod working_space {
   /// working space under `small-stack`, while inherent `const fn` methods always keep working
   /// space on the stack.
   #[test]
+  #[allow(clippy::op_ref, reason = "the operators on references are under test")]
   fn inline_twin_working_space() {
     let inline_a = black_box(Inline::from_limbs([5, 0, 0, 1]));
     let inline_b = black_box(Inline::from_limbs([3, 1, 0, 0]));
@@ -4695,4 +4696,462 @@ mod fixed_hash {
 
   #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
   shared_fixed_hash!(triomphe_arc, TriompheArc);
+}
+
+mod rounded_decimal {
+  use karat::{
+    Decimal, HalfEven, Rounded,
+    typenum::{U20, U56},
+  };
+
+  use super::*;
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  #[test]
+  fn box_rounded_reuses_allocation_and_zero_alloc_on_none() {
+    type BoxD = Decimal<U20, U56, Int<U256, Box<[u64; 4]>>>;
+    type R = Rounded<BoxD, HalfEven>;
+
+    let mk = |s: &str| black_box(s.parse::<R>().unwrap());
+    let (a, b) = (mk("12.5"), mk("2.5"));
+    allocates!(0, 1; a * b);
+    let (a, b) = (mk("12.5"), mk("2.5"));
+    allocates!(0, 0; a * &b);
+    let (a, b) = (mk("12.5"), mk("2.5"));
+    allocates!(0, 0; &a * b);
+    let (a, b) = (mk("12.5"), mk("2.5"));
+    allocates!(1, 0; &a * &b);
+
+    let (mut a, b) = (mk("12.5"), mk("2.5"));
+    allocates!(0, 0; a *= &b);
+    allocates!(0, 0; a /= &b);
+    allocates!(0, 0; a += &b);
+    allocates!(0, 0; a -= &b);
+    allocates!(0, 0; a %= &b);
+
+    let zero = mk("0");
+    let big = mk("99999999999999999999");
+    assert!(allocates!(0, 0; a.checked_div(&zero)).is_none());
+    assert!(allocates!(0, 0; big.checked_mul(&big)).is_none());
+    assert!(allocates!(1, 0; a.checked_mul(&b)).is_some());
+
+    let items = [mk("2"), mk("3"), mk("4")];
+    let prod = allocates!(0, 2; items.into_iter().product::<R>());
+    assert_eq!(prod.to_string(), "24");
+  }
+
+  macro_rules! shared_rounded_decimal {
+    ($module:ident, $pointer:ident) => {
+      mod $module {
+        use super::*;
+
+        type SharedD = Decimal<U20, U56, Int<U256, $pointer<[u64; 4]>>>;
+        type R = Rounded<SharedD, HalfEven>;
+
+        #[test]
+        fn shared_rounded_allocates_once_and_zero_on_none() {
+          let a = black_box("12.5".parse::<R>().unwrap());
+          let b = black_box("2.5".parse::<R>().unwrap());
+          let zero = black_box("0".parse::<R>().unwrap());
+          allocates!(1, 0; &a * &b);
+          allocates!(1, 0; &a / &b);
+          assert!(allocates!(0, 0; a.checked_div(&zero)).is_none());
+        }
+      }
+    };
+  }
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  shared_rounded_decimal!(rc, Rc);
+
+  #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
+  shared_rounded_decimal!(arc, Arc);
+
+  #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+  shared_rounded_decimal!(triomphe_arc, TriompheArc);
+}
+
+#[cfg(feature = "maths")]
+mod decimal_maths {
+  use karat::{
+    Decimal, RoundingMode, i1024,
+    typenum::{U20, U56, U207},
+  };
+
+  use super::*;
+
+  #[test]
+  fn inline_307_digit_maths_never_allocates() {
+    type Big = Decimal<U100, U207, i1024>;
+    let x = black_box("2.5".parse::<Big>().unwrap());
+    let half = black_box("0.5".parse::<Big>().unwrap());
+    let m = RoundingMode::HalfEven;
+
+    assert!(allocates!(0, 0; x.try_sqrt(m)).is_ok());
+    assert!(allocates!(0, 0; x.try_exp(m)).is_ok());
+    assert!(allocates!(0, 0; x.try_exp_m1(m)).is_ok());
+    assert!(allocates!(0, 0; x.try_ln(m)).is_ok());
+    assert!(allocates!(0, 0; x.try_log10(m)).is_ok());
+    assert!(allocates!(0, 0; x.try_log2(m)).is_ok());
+    assert!(allocates!(0, 0; x.try_powu(7, m)).is_ok());
+    assert!(allocates!(0, 0; x.try_powi(-3, m)).is_ok());
+    assert!(allocates!(0, 0; x.try_powd(&half, m)).is_ok());
+    assert!(allocates!(0, 0; x.try_powf(1.5, m)).is_ok());
+    assert!(allocates!(0, 0; x.try_sin(m)).is_ok());
+    assert!(allocates!(0, 0; x.try_cos(m)).is_ok());
+    assert!(allocates!(0, 0; x.try_tan(m)).is_ok());
+    assert!(allocates!(0, 0; x.try_sin_cos(m)).is_ok());
+    assert!(allocates!(0, 0; Big::try_pi(m)).is_some());
+    assert!(allocates!(0, 0; Big::try_tau(m)).is_some());
+    assert!(allocates!(0, 0; Big::try_e(m)).is_some());
+    assert!(allocates!(0, 0; Big::try_ln2(m)).is_some());
+    assert!(allocates!(0, 0; Big::try_ln10(m)).is_some());
+    assert!(allocates!(0, 0; Big::try_sqrt2(m)).is_some());
+  }
+
+  macro_rules! heap_maths {
+    ($module:ident, $pointer:ident) => {
+      mod $module {
+        use super::*;
+
+        type HeapD = Decimal<U20, U56, Int<U256, $pointer<[u64; 4]>>>;
+        type ZeroIntD = Decimal<U0, U56, Int<U256, $pointer<[u64; 4]>>>;
+
+        #[test]
+        fn allocates_once_on_ok_and_zero_on_err() {
+          let m = RoundingMode::HalfEven;
+          let pos = black_box("2.5".parse::<HeapD>().unwrap());
+          let half = black_box("0.5".parse::<HeapD>().unwrap());
+          let neg = black_box("-2.5".parse::<HeapD>().unwrap());
+          let zero = black_box("0".parse::<HeapD>().unwrap());
+          let huge = black_box("1000".parse::<HeapD>().unwrap());
+          let z_frac = black_box("0".parse::<ZeroIntD>().unwrap());
+
+          // Success paths: 1 allocation for single result, 2 for (sin, cos).
+          assert!(allocates!(1, 0; pos.try_sqrt(m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_exp(m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_exp_m1(m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_ln(m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_log10(m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_log2(m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_powu(3, m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_powi(-2, m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_powd(&half, m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_powf(1.5, m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_sin(m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_cos(m)).is_ok());
+          assert!(allocates!(1, 0; pos.try_tan(m)).is_ok());
+          assert!(allocates!(2, 0; pos.try_sin_cos(m)).is_ok());
+          assert!(allocates!(1, 0; HeapD::try_pi(m)).is_some());
+
+          // Error / None paths: 0 allocations, 0 frees.
+          assert!(allocates!(0, 0; neg.try_sqrt(m)).is_err());
+          assert!(allocates!(0, 0; zero.try_ln(m)).is_err());
+          assert!(allocates!(0, 0; zero.try_log10(m)).is_err());
+          assert!(allocates!(0, 0; zero.try_log2(m)).is_err());
+          assert!(allocates!(0, 0; zero.try_powi(-1, m)).is_err());
+          assert!(allocates!(0, 0; neg.try_powd(&half, m)).is_err());
+          assert!(allocates!(0, 0; pos.try_powf(f64::NAN, m)).is_err());
+          assert!(allocates!(0, 0; huge.try_exp(m)).is_err());
+          assert!(allocates!(0, 0; huge.try_exp_m1(m)).is_err());
+          assert!(allocates!(0, 0; z_frac.try_cos(m)).is_err());
+          assert!(allocates!(0, 0; z_frac.try_sin_cos(m)).is_err());
+          assert!(allocates!(0, 0; ZeroIntD::try_pi(m)).is_none());
+        }
+      }
+    };
+  }
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  heap_maths!(boxed, Box);
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  heap_maths!(rc, Rc);
+
+  #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
+  heap_maths!(arc, Arc);
+
+  #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+  heap_maths!(triomphe_arc, TriompheArc);
+}
+
+/// The traits of `num-traits` keep the counts of the operators: a method by reference builds what
+/// it returns and nothing else, and a method that takes its operands stores the result in the left
+/// one, or, where the pointer is shared, in a new allocation that replaces it.
+#[cfg(feature = "num-traits")]
+mod with_num_traits {
+  use karat::{
+    Decimal, HalfEven, Rounded, Scaled,
+    typenum::{U20, U56},
+  };
+  use num_traits::{CheckedEuclid, Euclid, One, Pow, Saturating as NumSaturating};
+
+  use super::*;
+
+  macro_rules! heap_num_traits {
+    ($module:ident, $pointer:ident, $replaced:literal) => {
+      mod $module {
+        use super::*;
+
+        type HeapUint = Uint<U256, $pointer<[u64; 4]>>;
+        type HeapInt = Int<U256, $pointer<[u64; 4]>>;
+        type HeapDecimal = Decimal<U20, U56, HeapInt>;
+
+        /// The allocations of a result that is stored into an owned operand, and as many frees of
+        /// the allocation that the operand had: none in a `Box`, one in a shared pointer.
+        const REPLACED: usize = $replaced;
+
+        fn uint(value: u64) -> HeapUint {
+          black_box(HeapUint::from(value))
+        }
+
+        fn int(value: i64) -> HeapInt {
+          black_box(HeapInt::from(value))
+        }
+
+        fn largest() -> HeapUint {
+          black_box(<HeapUint as FixedInteger>::max_value())
+        }
+
+        fn smallest() -> HeapInt {
+          black_box(<HeapInt as FixedInteger>::min_value())
+        }
+
+        fn decimal(text: &str) -> HeapDecimal {
+          black_box(text.parse().expect("a decimal"))
+        }
+
+        fn rounded(text: &str) -> Rounded<HeapDecimal, HalfEven> {
+          Rounded::new(decimal(text))
+        }
+
+        /// A Euclidean division builds its quotient and its remainder, and neither for `None` or
+        /// before a panic.
+        #[test]
+        fn euclidean_divisions_build_what_they_return() {
+          let (a, b, zero) = (uint(1_000_000), uint(7), uint(0));
+          let parts = allocates!(2, 0; Euclid::div_rem_euclid(&a, &b));
+          assert_eq!(parts, (uint(142_857), uint(1)));
+          assert!(allocates!(2, 0; CheckedEuclid::checked_div_rem_euclid(&a, &b)).is_some());
+          assert!(allocates!(0, 0; CheckedEuclid::checked_div_rem_euclid(&a, &zero)).is_none());
+          assert_panics_without_allocating(|| Euclid::div_rem_euclid(&a, &zero));
+
+          let least = smallest();
+          let (minus_one, minus_two, zero) = (int(-1), int(-2), int(0));
+          allocates!(2, 0; Euclid::div_rem_euclid(&least, &minus_two));
+          for divisor in [&minus_one, &zero] {
+            let parts = allocates!(0, 0; CheckedEuclid::checked_div_rem_euclid(&least, divisor));
+            assert!(parts.is_none());
+          }
+          assert_panics_without_allocating(|| Euclid::div_rem_euclid(&least, &minus_one));
+          assert_panics_without_allocating(|| Euclid::div_rem_euclid(&least, &zero));
+        }
+
+        /// A value is compared with one without a one to compare with.
+        #[test]
+        fn one_is_recognized_without_building_it() {
+          let (one, seven) = (Wrapping(uint(1)), Wrapping(uint(7)));
+          assert!(allocates!(0, 0; One::is_one(&one)));
+          assert!(!allocates!(0, 0; One::is_one(&seven)));
+          let (one, minus_one) = (Saturating(int(1)), Saturating(int(-1)));
+          assert!(allocates!(0, 0; One::is_one(&one)));
+          assert!(!allocates!(0, 0; One::is_one(&minus_one)));
+          let (one, half) = (rounded("1"), rounded("0.5"));
+          assert!(allocates!(0, 0; One::is_one(&one)));
+          assert!(!allocates!(0, 0; One::is_one(&half)));
+        }
+
+        /// A sum and a difference, also a limit, go into the left operand, and the right one is
+        /// freed.
+        #[test]
+        fn saturating_methods_store_into_the_left_operand() {
+          let (a, b) = (uint(1_000_000), uint(7));
+          let sum = allocates!(REPLACED, 1 + REPLACED; NumSaturating::saturating_add(a, b));
+          assert_eq!(sum, uint(1_000_007));
+          let (a, b) = (largest(), uint(7));
+          let sum = allocates!(REPLACED, 1 + REPLACED; NumSaturating::saturating_add(a, b));
+          assert_eq!(sum, largest());
+          let (a, b) = (uint(7), uint(1_000_000));
+          let zero = allocates!(REPLACED, 1 + REPLACED; NumSaturating::saturating_sub(a, b));
+          assert_eq!(zero, uint(0));
+
+          let (a, b) = (smallest(), int(-1));
+          let sum = allocates!(REPLACED, 1 + REPLACED; NumSaturating::saturating_add(a, b));
+          assert_eq!(sum, smallest());
+          let (a, b) = (Saturating(smallest()), Saturating(int(1)));
+          let least = allocates!(REPLACED, 1 + REPLACED; NumSaturating::saturating_sub(a, b));
+          assert_eq!(least, Saturating(smallest()));
+
+          let (a, b) = (decimal("12.5"), decimal("2.5"));
+          let sum = allocates!(REPLACED, 1 + REPLACED; NumSaturating::saturating_add(a, b));
+          assert_eq!(sum, decimal("15"));
+          let (a, b) = (Scaled::new(decimal("12.5"), 1), Scaled::new(decimal("2.5"), 2));
+          let ten = allocates!(REPLACED, 1 + REPLACED; NumSaturating::saturating_sub(a, b));
+          assert_eq!(ten.to_string(), "10.00");
+          let (a, b) = (rounded("12.5"), rounded("2.5"));
+          let sum = allocates!(REPLACED, 1 + REPLACED; NumSaturating::saturating_add(a, b));
+          assert_eq!(sum, rounded("15"));
+        }
+
+        /// A power goes into its base, and the power of a reference into one allocation. Its
+        /// working space, where it spills, is one block.
+        #[test]
+        fn powers_store_into_the_base() {
+          let base = uint(1_000_000);
+          let cube = allocates!(REPLACED + WORK, REPLACED + WORK; Pow::pow(base, 3u32));
+          assert_eq!(cube, uint(1_000_000_000_000_000_000));
+          let base = int(-1_000_000);
+          let cube = allocates!(REPLACED + WORK, REPLACED + WORK; Pow::pow(base, &3u32));
+          assert_eq!(cube, int(-1_000_000_000_000_000_000));
+          let base = Wrapping(int(-1_000_000));
+          allocates!(REPLACED + WORK, REPLACED + WORK; Pow::pow(base, 3u32));
+          let base = Saturating(largest());
+          let most = allocates!(REPLACED + WORK, REPLACED + WORK; Pow::pow(base, 2u32));
+          assert_eq!(most, Saturating(largest()));
+
+          let base = uint(1_000_000);
+          allocates!(1 + WORK, WORK; Pow::pow(&base, 3u32));
+          let base = Wrapping(base);
+          allocates!(1 + WORK, WORK; Pow::pow(&base, 3u32));
+          let base = Saturating(int(-1_000_000));
+          allocates!(1 + WORK, WORK; Pow::pow(&base, 3u32));
+        }
+
+        /// The maths functions compute on the stack, so a power of `Rounded` takes no working
+        /// space.
+        #[cfg(feature = "maths")]
+        #[test]
+        fn a_power_of_rounded_stores_into_the_base() {
+          let base = rounded("1.5");
+          let cube = allocates!(REPLACED, REPLACED; Pow::pow(base, 3u32));
+          assert_eq!(cube, rounded("3.375"));
+          allocates!(1, 0; Pow::pow(&cube, 2u32));
+          let base = Rounded::<_, HalfEven>::new(Scaled::new(decimal("1.5"), 1));
+          allocates!(REPLACED, REPLACED; Pow::pow(base, &3u32));
+        }
+      }
+    };
+  }
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  heap_num_traits!(boxed, Box, 0);
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  heap_num_traits!(rc, Rc, 1);
+
+  #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
+  heap_num_traits!(arc, Arc, 1);
+
+  #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+  heap_num_traits!(triomphe_arc, TriompheArc, 1);
+}
+
+/// The sampling of `rand` builds each value that it returns once, however many trials it takes, a
+/// sampler its two limits, and nothing for an empty range.
+#[cfg(feature = "rand")]
+mod with_rand {
+  use core::convert::Infallible;
+
+  use karat::{
+    Decimal, HalfEven, Rounded,
+    typenum::{U20, U56},
+  };
+  use rand::{
+    Rng, RngExt, TryRng,
+    distr::{
+      Distribution, StandardUniform, Uniform,
+      uniform::{SampleUniform, UniformSampler},
+    },
+  };
+
+  use super::*;
+
+  /// Gives the states of a linear congruential generator, which allocates nothing.
+  struct Congruential(u64);
+
+  impl TryRng for Congruential {
+    type Error = Infallible;
+
+    fn try_next_u32(&mut self) -> Result<u32, Infallible> {
+      Ok((self.next_u64() >> 32) as u32)
+    }
+
+    fn try_next_u64(&mut self) -> Result<u64, Infallible> {
+      self.0 = self
+        .0
+        .wrapping_mul(0x5851_f42d_4c95_7f2d)
+        .wrapping_add(0x1405_7b7e_f767_814f);
+      Ok(self.0)
+    }
+
+    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Infallible> {
+      for chunk in dst.chunks_mut(8) {
+        let bytes = self.next_u64().to_le_bytes();
+        chunk.copy_from_slice(&bytes[..chunk.len()]);
+      }
+      Ok(())
+    }
+  }
+
+  /// Checks the counts of a type with ranges, for the range from `low` to `high`.
+  fn check_samples<T>(low: T, high: T)
+  where
+    T: SampleUniform,
+    StandardUniform: Distribution<T>,
+  {
+    let (low, high) = (black_box(low), black_box(high));
+    let mut rng = black_box(Congruential(42));
+    allocates!(1, 0; rng.random::<T>());
+    let range = allocates!(2, 0; Uniform::<T>::new_inclusive(&low, &high)).expect("a range");
+    allocates!(1, 0; range.sample(&mut rng));
+    let single =
+      allocates!(1, 0; <T::Sampler as UniformSampler>::sample_single(&low, &high, &mut rng));
+    assert!(single.is_ok());
+    assert!(allocates!(0, 0; Uniform::<T>::new(&high, &low)).is_err());
+    let empty =
+      allocates!(0, 0; <T::Sampler as UniformSampler>::sample_single(&high, &low, &mut rng));
+    assert!(empty.is_err());
+  }
+
+  macro_rules! heap_rand {
+    ($module:ident, $pointer:ident) => {
+      mod $module {
+        use super::*;
+
+        type HeapUint = Uint<U256, $pointer<[u64; 4]>>;
+        type HeapInt = Int<U256, $pointer<[u64; 4]>>;
+        type HeapDecimal = Decimal<U20, U56, HeapInt>;
+
+        #[test]
+        fn samples_are_built_once() {
+          check_samples(HeapUint::from(7u64), HeapUint::from(1_000_000u64));
+          check_samples(HeapInt::from(-7i64), HeapInt::from(1_000_000i64));
+          let decimal = |text: &str| text.parse::<HeapDecimal>().expect("a decimal");
+          check_samples(decimal("-1.5"), decimal("2.5"));
+          check_samples(Wrapping(HeapInt::from(-7i64)), Wrapping(HeapInt::from(7i64)));
+          check_samples(
+            Rounded::<_, HalfEven>::new(decimal("-1.5")),
+            Rounded::<_, HalfEven>::new(decimal("2.5")),
+          );
+
+          let mut rng = black_box(Congruential(42));
+          allocates!(1, 0; rng.random::<NonZeroUint<U256, $pointer<[u64; 4]>>>());
+          allocates!(1, 0; rng.random::<FixedBits<U256, $pointer<[u64; 4]>>>());
+          allocates!(1, 0; rng.random::<FixedBytes<U256, $pointer<[u8; 32]>>>());
+        }
+      }
+    };
+  }
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  heap_rand!(boxed, Box);
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  heap_rand!(rc, Rc);
+
+  #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
+  heap_rand!(arc, Arc);
+
+  #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+  heap_rand!(triomphe_arc, TriompheArc);
 }
