@@ -635,7 +635,12 @@
 //! constant in the default storage but `NAN`, `INFINITY` and `NEG_INFINITY`, which also need
 //! `C: NanEncoding` or `C: InfinityEncoding`. Every storage also provides the sign and the order
 //! as `const fn`s, with `PartialEq` and `PartialOrd`, and the traits [`BinaryFloat`], [`FloatNan`]
-//! and [`FloatInfinity`] for generic code, implemented for `f32` and `f64` too.
+//! and [`FloatInfinity`] for generic code, implemented for `f32` and `f64` too. Each storage
+//! converts from `f32`, `f64` and [`aliases::f128`] in five forms, to the nearest value, rounded
+//! in a mode, saturating, checked and exact, and to them, rounds to an integral value in every
+//! mode, and steps to the next value up and down, as `const fn`s. A conversion rounds the exact
+//! value once, and so does one between any two formats through [`aliases::f128`], which holds
+//! every value of every format.
 //!
 //! ```
 //! use karat::{FloatClass, aliases::f16, bf16, f80};

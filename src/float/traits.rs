@@ -5,11 +5,14 @@ use core::{cmp::Ordering, num::FpCategory, ops::Neg};
 
 use super::{
   Float, FloatClass,
-  format::{Binary32, Binary64, FloatLayout, FloatRepr, InfinityEncoding, NanEncoding, Spec},
+  format::{
+    Binary32, Binary64, Binary128, FloatLayout, FloatRepr, InfinityEncoding, NanEncoding, Spec,
+  },
+  round,
   storage::{bits_out_of_range, invalid_clamp},
   word,
 };
-use crate::{TryNewError, layout::Token};
+use crate::{RoundingMode, TryNewError, aliases, layout::Token};
 
 mod sealed {
   /// Seals the float traits: only `Float`, `f32` and `f64` implement them.
@@ -34,11 +37,11 @@ macro_rules! repr_kernel {
 /// Dispatches a word-returning kernel on one or more `Float<E, M, C, R>` operands through
 /// `FloatCore::word`, returning the result word as a `u128`.
 macro_rules! repr_kernel_word {
-  ($kernel:ident($($value:expr),+)) => {
+  ($kernel:ident($($value:expr),+ $(; $argument:expr)*)) => {
     if Self::BITS <= u32::BITS {
-      word::small::$kernel::<(E, M, C)>($($value.repr.word(Token::new()) as u32),+) as u128
+      word::small::$kernel::<(E, M, C)>($($value.repr.word(Token::new()) as u32),+ $(, $argument)*) as u128
     } else {
-      word::wide::$kernel::<(E, M, C)>($($value.repr.word(Token::new())),+)
+      word::wide::$kernel::<(E, M, C)>($($value.repr.word(Token::new())),+ $(, $argument)*)
     }
   };
 }
@@ -108,7 +111,10 @@ where
 ///   std returns `NAN`;
 /// - [`clamp`](Self::clamp) of a NaN returns it quieted, whereas std returns it unchanged;
 /// - [`maximum`](Self::maximum) and [`minimum`](Self::minimum) are available on stable Rust
-///   through this trait.
+///   through this trait;
+/// - the roundings to an integral value and the neighbors return a NaN quieted, with its sign and
+///   payload, and [`fract`](Self::fract) of an infinity the default NaN, where std leaves the bits
+///   of a NaN result open; they need no `std`.
 ///
 /// On `f32` and `f64`, call the trait's methods fully qualified, as in `BinaryFloat::max(&a, &b)`:
 /// a method call reaches the inherent method of the same name where std has one, and
@@ -299,6 +305,67 @@ pub trait BinaryFloat:
   #[must_use]
   #[track_caller]
   fn clamp(&self, min: &Self, max: &Self) -> Self;
+
+  /// Rounds the value to an integer with `mode`, as IEEE 754's `roundToIntegral` operations do.
+  #[must_use]
+  fn round_to_integral(&self, mode: RoundingMode) -> Self;
+
+  /// Returns the largest integer that is at most `self`.
+  #[must_use]
+  fn floor(&self) -> Self;
+
+  /// Returns the smallest integer that is at least `self`.
+  #[must_use]
+  fn ceil(&self) -> Self;
+
+  /// Returns the integer part of `self`, rounding toward zero.
+  #[must_use]
+  fn trunc(&self) -> Self;
+
+  /// Returns the nearest integer to `self`, a tie away from zero.
+  #[must_use]
+  fn round(&self) -> Self;
+
+  /// Returns the nearest integer to `self`, a tie to the even one.
+  #[must_use]
+  fn round_ties_even(&self) -> Self;
+
+  /// Returns the fractional part of `self`, `self - self.trunc()`, exactly.
+  #[must_use]
+  fn fract(&self) -> Self;
+
+  /// Returns the least value of the format that is greater than `self`, as IEEE 754's `nextUp`
+  /// does.
+  #[must_use]
+  fn next_up(&self) -> Self;
+
+  /// Returns the greatest value of the format that is less than `self`, as IEEE 754's `nextDown`
+  /// does.
+  #[must_use]
+  fn next_down(&self) -> Self;
+
+  /// Converts the value to the nearest `f32`, ties to even, or to the infinity of its sign beyond
+  /// the range of `f32`.
+  #[must_use]
+  fn to_f32(&self) -> f32;
+
+  /// Converts the value to the nearest `f64`, ties to even, or to the infinity of its sign beyond
+  /// the range of `f64`.
+  #[must_use]
+  fn to_f64(&self) -> f64;
+
+  /// Converts the value to an `f32`, rounded once with `mode`.
+  #[must_use]
+  fn round_to_f32(&self, mode: RoundingMode) -> f32;
+
+  /// Converts the value to an `f64`, rounded once with `mode`.
+  #[must_use]
+  fn round_to_f64(&self, mode: RoundingMode) -> f64;
+
+  /// Converts the value to an [`f128`](crate::aliases::f128), which holds every value of every
+  /// format exactly.
+  #[must_use]
+  fn to_f128(&self) -> aliases::f128;
 }
 
 /// Binary floating-point types whose encoding has NaNs: every [`Float`] with a [`NanEncoding`]
@@ -512,6 +579,100 @@ where
       Token::new(),
     ))
   }
+
+  #[inline]
+  fn round_to_integral(&self, mode: RoundingMode) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(round_to_integral(self; mode)),
+      Token::new(),
+    ))
+  }
+
+  #[inline]
+  fn floor(&self) -> Self {
+    BinaryFloat::round_to_integral(self, RoundingMode::Floor)
+  }
+
+  #[inline]
+  fn ceil(&self) -> Self {
+    BinaryFloat::round_to_integral(self, RoundingMode::Ceiling)
+  }
+
+  #[inline]
+  fn trunc(&self) -> Self {
+    BinaryFloat::round_to_integral(self, RoundingMode::Down)
+  }
+
+  #[inline]
+  fn round(&self) -> Self {
+    BinaryFloat::round_to_integral(self, RoundingMode::HalfUp)
+  }
+
+  #[inline]
+  fn round_ties_even(&self) -> Self {
+    BinaryFloat::round_to_integral(self, RoundingMode::HalfEven)
+  }
+
+  #[inline]
+  fn fract(&self) -> Self {
+    Self::wrap(R::from_word(repr_kernel_word!(fract(self)), Token::new()))
+  }
+
+  #[inline]
+  fn next_up(&self) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(neighbor(self; true)),
+      Token::new(),
+    ))
+  }
+
+  #[inline]
+  fn next_down(&self) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(neighbor(self; false)),
+      Token::new(),
+    ))
+  }
+
+  #[inline]
+  fn to_f32(&self) -> f32 {
+    BinaryFloat::round_to_f32(self, RoundingMode::HalfEven)
+  }
+
+  #[inline]
+  fn to_f64(&self) -> f64 {
+    BinaryFloat::round_to_f64(self, RoundingMode::HalfEven)
+  }
+
+  #[inline]
+  fn round_to_f32(&self, mode: RoundingMode) -> f32 {
+    f32::from_bits(round::to_binary32::<(E, M, C)>(
+      self.repr.word(Token::new()),
+      mode,
+    ))
+  }
+
+  #[inline]
+  fn round_to_f64(&self, mode: RoundingMode) -> f64 {
+    f64::from_bits(
+      round::convert::<Binary64>(
+        round::unpack::<(E, M, C)>(self.repr.word(Token::new())),
+        mode,
+      )
+      .bits as u64,
+    )
+  }
+
+  #[inline]
+  fn to_f128(&self) -> aliases::f128 {
+    Float::wrap(
+      round::convert::<Binary128>(
+        round::unpack::<(E, M, C)>(self.repr.word(Token::new())),
+        RoundingMode::HalfEven,
+      )
+      .bits,
+    )
+  }
 }
 
 impl<E, M, C, R> FloatNan for Float<E, M, C, R>
@@ -707,6 +868,82 @@ impl BinaryFloat for f32 {
     }
     f32::from_bits(word::small::clamp::<Binary32>(f32::to_bits(*self), lo, hi))
   }
+
+  #[inline]
+  fn round_to_integral(&self, mode: RoundingMode) -> Self {
+    f32::from_bits(word::small::round_to_integral::<Binary32>(
+      f32::to_bits(*self),
+      mode,
+    ))
+  }
+
+  #[inline]
+  fn floor(&self) -> Self {
+    BinaryFloat::round_to_integral(self, RoundingMode::Floor)
+  }
+
+  #[inline]
+  fn ceil(&self) -> Self {
+    BinaryFloat::round_to_integral(self, RoundingMode::Ceiling)
+  }
+
+  #[inline]
+  fn trunc(&self) -> Self {
+    BinaryFloat::round_to_integral(self, RoundingMode::Down)
+  }
+
+  #[inline]
+  fn round(&self) -> Self {
+    BinaryFloat::round_to_integral(self, RoundingMode::HalfUp)
+  }
+
+  #[inline]
+  fn round_ties_even(&self) -> Self {
+    BinaryFloat::round_to_integral(self, RoundingMode::HalfEven)
+  }
+
+  #[inline]
+  fn fract(&self) -> Self {
+    f32::from_bits(word::small::fract::<Binary32>(f32::to_bits(*self)))
+  }
+
+  #[inline]
+  fn next_up(&self) -> Self {
+    f32::from_bits(word::small::neighbor::<Binary32>(f32::to_bits(*self), true))
+  }
+
+  #[inline]
+  fn next_down(&self) -> Self {
+    f32::from_bits(word::small::neighbor::<Binary32>(
+      f32::to_bits(*self),
+      false,
+    ))
+  }
+
+  #[inline]
+  fn to_f32(&self) -> f32 {
+    BinaryFloat::round_to_f32(self, RoundingMode::HalfEven)
+  }
+
+  #[inline]
+  fn to_f64(&self) -> f64 {
+    BinaryFloat::round_to_f64(self, RoundingMode::HalfEven)
+  }
+
+  #[inline]
+  fn round_to_f32(&self, mode: RoundingMode) -> f32 {
+    f32::from_bits(round::convert::<Binary32>(round::of_f32(*self), mode).bits as u32)
+  }
+
+  #[inline]
+  fn round_to_f64(&self, mode: RoundingMode) -> f64 {
+    f64::from_bits(round::convert::<Binary64>(round::of_f32(*self), mode).bits as u64)
+  }
+
+  #[inline]
+  fn to_f128(&self) -> aliases::f128 {
+    Float::wrap(round::convert::<Binary128>(round::of_f32(*self), RoundingMode::HalfEven).bits)
+  }
 }
 
 impl FloatNan for f32 {
@@ -891,6 +1128,78 @@ impl BinaryFloat for f64 {
       invalid_clamp();
     }
     f64::from_bits(word::wide::clamp::<Binary64>(u128::from(f64::to_bits(*self)), lo, hi) as u64)
+  }
+
+  #[inline]
+  fn round_to_integral(&self, mode: RoundingMode) -> Self {
+    f64::from_bits(
+      word::wide::round_to_integral::<Binary64>(u128::from(f64::to_bits(*self)), mode) as u64,
+    )
+  }
+
+  #[inline]
+  fn floor(&self) -> Self {
+    BinaryFloat::round_to_integral(self, RoundingMode::Floor)
+  }
+
+  #[inline]
+  fn ceil(&self) -> Self {
+    BinaryFloat::round_to_integral(self, RoundingMode::Ceiling)
+  }
+
+  #[inline]
+  fn trunc(&self) -> Self {
+    BinaryFloat::round_to_integral(self, RoundingMode::Down)
+  }
+
+  #[inline]
+  fn round(&self) -> Self {
+    BinaryFloat::round_to_integral(self, RoundingMode::HalfUp)
+  }
+
+  #[inline]
+  fn round_ties_even(&self) -> Self {
+    BinaryFloat::round_to_integral(self, RoundingMode::HalfEven)
+  }
+
+  #[inline]
+  fn fract(&self) -> Self {
+    f64::from_bits(word::wide::fract::<Binary64>(u128::from(f64::to_bits(*self))) as u64)
+  }
+
+  #[inline]
+  fn next_up(&self) -> Self {
+    f64::from_bits(word::wide::neighbor::<Binary64>(u128::from(f64::to_bits(*self)), true) as u64)
+  }
+
+  #[inline]
+  fn next_down(&self) -> Self {
+    f64::from_bits(word::wide::neighbor::<Binary64>(u128::from(f64::to_bits(*self)), false) as u64)
+  }
+
+  #[inline]
+  fn to_f32(&self) -> f32 {
+    BinaryFloat::round_to_f32(self, RoundingMode::HalfEven)
+  }
+
+  #[inline]
+  fn to_f64(&self) -> f64 {
+    BinaryFloat::round_to_f64(self, RoundingMode::HalfEven)
+  }
+
+  #[inline]
+  fn round_to_f32(&self, mode: RoundingMode) -> f32 {
+    f32::from_bits(round::convert::<Binary32>(round::of_f64(*self), mode).bits as u32)
+  }
+
+  #[inline]
+  fn round_to_f64(&self, mode: RoundingMode) -> f64 {
+    f64::from_bits(round::convert::<Binary64>(round::of_f64(*self), mode).bits as u64)
+  }
+
+  #[inline]
+  fn to_f128(&self) -> aliases::f128 {
+    Float::wrap(round::convert::<Binary128>(round::of_f64(*self), RoundingMode::HalfEven).bits)
   }
 }
 
