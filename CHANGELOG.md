@@ -878,4 +878,90 @@ FEATURES
 - The section "Stack" of the crate docs: the deepest stack that the main operations of the integers
   and the decimals take at each width, measured on CI on three bare-metal targets and on x86-64, as
   a reference for sizing a stack.
+- `FixedBytes<Bits, Repr>`: `#[repr(transparent)]` fixed-width big-endian binary sequences of
+  arbitrary `typenum` bit width `Bits` (with zero trait bounds on the struct definition, optimal
+  default inline storage `<Bits as ByteWidth>::Repr` for `0..=65536` bits, and selectable native,
+  array, and heap `Box` / `Rc` / `Arc` / `triomphe::Arc` storages):
+  - `ByteWidth` selects `[u8; 0]` for `0` bits, `u8` to `u128` for `1..=128` bits, `[u64; Bits /
+    64]` for 64-bit multiples above 128 bits, `[u8; ceil(Bits / 8)]` (alignment 1, zero padding)
+    for non-64-bit multiples in `129..=8192` bits, and `[u64; ceil(Bits / 64)]` above 8192 bits.
+  - `BytesRepr`, `BytesReprMut`, `InlineBytesRepr`, `FitsBytes`, `FillsBytes`, `FixedByteSeq`,
+    `ConstFixedByteSeq`, `ByteCount`, `ByteWidthOf<const N: usize>`, `FixedBytesN<const N: usize>`
+    (`FixedBytesN<20>` identical to `B160` and `FixedBytesN<32>` identical to `B256`),
+    `FixedBytesArray<const N: usize>`, and twenty-nine uppercase aliases `B8` through `B2048`
+    (omitting `B0` and `B1` to avoid colliding with `typenum::B0` and `typenum::B1`).
+  - Canonical zero high-bit invariant on partial widths, storage-independent big-endian `Ord` and
+    `Hash` (matching `[u8]` and `[u8; BYTES]`), `Deref` / `DerefMut` / `Borrow` / `BorrowMut` /
+    `AsMut` gated strictly on `Bits: FillsBytes<[u8; N]>`, bitwise `!`, `&`, `|`, `^` and logical
+    shifts `<<`, `>>` (with in-place `Box` allocation reuse and compound assignments for
+    `BytesReprMut`), bit queries, `set_bit` and rotations, `concat`, `split`, `split_at`,
+    `left_padding_from`, `right_padding_from`, `repeat_byte`, `as_bytes`, `as_words`,
+    `to_be_bytes`, `from_be_bytes`, `checked_from_be_bytes`, `try_from_slice`, `copy_be_bytes_to`,
+    `try_copy_be_bytes_to`, `to_vec`, `From` into `Vec<u8>` (in the allocation of a filled
+    `Box<[u8; N]>`), explicit big-endian conversions `to_uint_be` / `from_uint_be` and
+    `to_fixed_bits_be` / `from_fixed_bits_be`, `into_option`, branchless equality `ct_eq`,
+    `const fn try_from_hex_str` / `from_hex_str`, compile-time `b!` literals,
+    lossless `0x` fixed-width hex `Display` / `Debug` / `LowerHex` / `UpperHex` / `FromStr`,
+    explicit zero-allocation abbreviated formatting `.abbr()` / `.abbr_bytes::<HEAD, TAIL>()`
+    (`Abbr`), and the `#[non_exhaustive]` errors `ParseBytesError` and `TryFromSliceError`.
+  - The constructors, the paddings, the reads and copies of bytes, the bit queries, `set_bit`, the
+    rotations and the reversals are `const fn`s of every inline storage of `FixedBytes` and
+    `FixedHash`, and `FixedByteSeq` has them for every storage, `set_bit` for each that is written
+    in place. A heap storage reaches those of the bits and of slices through the trait alone.
+- `FixedHash<Bits, Repr>`: `#[repr(transparent)]` strong-typed cryptographic hash, digest,
+  address, key, signature, and Kademlia DHT identifier wrapper over `FixedBytes<Bits, Repr>` (with
+  zero trait bounds on the struct definition, optimal default inline storage `<Bits as
+  ByteWidth>::Repr`, and selectable native, array, and heap `Box` / `Rc` / `Arc` / `triomphe::Arc`
+  storages):
+  - Twenty-five uppercase aliases `H1` through `H2048`, plus byte-count aliases
+    `HashBytes<const N: usize>` (`HashBytes<20>` identical to `H160` and `HashBytes<32>` identical
+    to `H256`) and `HashBytesArray<const N: usize>`.
+  - Explicit `const fn` bridges `from_fixed_bytes`, `as_fixed_bytes`, `as_fixed_bytes_mut`, the
+    bridge `into_fixed_bytes`, bidirectional `From` and `Borrow`/`AsRef` with `FixedBytes`, explicit
+    big-endian `Uint` / `FixedBits` conversions, `FillsBytes`-gated `Deref` / `DerefMut` /
+    `Borrow` / `BorrowMut` / `AsMut` / `From<[u8; N]>` / heap pointer `From`, `FixedByteSeq` /
+    `ConstFixedByteSeq`, bitwise and logical shift operators with in-place `Box` reuse,
+    `into_option`, branchless `ct_eq`, Kademlia `xor_distance` and allocation-free
+    `common_prefix_len`, `const fn try_from_hex_str` / `from_hex_str`, compile-time `h!` literals,
+    lossless `Display` / `Debug` / `LowerHex` / `UpperHex` / `FromStr`, and explicit
+    zero-allocation `.abbr()` / `.abbr_bytes::<HEAD, TAIL>()` (`Abbr`).
+- `pub mod web3`: unconditional zero-dependency curated domain aliases (`Address`, `TxHash`,
+  `BlockHash`, `StorageKey`, `Selector`, `BlockNonce`, `Bloom`, `BoxedBloom` under `std`/`alloc`,
+  `CompressedPubkey`, `EthSignature`, `Pubkey`, `Signature`, `U256`, `I256`) and macro/type
+  re-exports (`b!`, `h!`, `n!`, `dec!`, `FixedBytes`, `FixedHash`, `FixedBytesN`, `HashBytes`).
+- Deterministic `serde` (`serde_core`) and property-test/fuzzing generators for `FixedBytes` and
+  `FixedHash` across all inline and heap storages (`Box`, `Rc`, `Arc`, `triomphe::Arc`):
+  - Default `Serialize` and `Deserialize` write and read `"0x"`-prefixed fixed-width lowercase
+    hexadecimal strings identically across all formats (with a direct stack-buffer fast path up to
+    520 bits / 65 bytes and streaming `collect_str` above, zero `is_human_readable()` branching,
+    and zero heap allocations on deserialization error).
+  - Extended `karat::serde::fixed_hex` (`required` and `optional`) to accept `FixedBytes` and
+    `FixedHash`, and added `karat::serde::raw_bytes` (big-endian `serialize_bytes` and
+    `deserialize_bytes` accepting byte slices/buffers and byte sequences such as JSON arrays) and
+    `karat::serde::hex_no_prefix` (bare lowercase hex on write, bare or `0x`/`0X`-prefixed hex on
+    read) for `FixedBytes`, `FixedHash`, and `FixedBits`.
+  - Implemented `Arbitrary` for `FixedBytes` and `FixedHash` under `arbitrary`, `proptest` (with
+    `karat::proptest::{FixedBytesStrategy, FixedBytesValueTree, FixedHashStrategy,
+    FixedHashValueTree}`), and `quickcheck`, drawing structured boundary values with probability
+    1/8 and uniform canonical bytes with probability 7/8, shrinking trailing non-zero bytes and
+    bits toward zero.
+- Optional `no_std` Web3 codecs (`eip55` and `bs58`) and their deterministic `karat::serde` helper
+  modules:
+  - `eip55` (`sha3` with `default-features = false`, `std` weakly forwarding `sha3?/std`):
+    stack-allocated `Eip55Address` (`[u8; 42]`, `Copy`, `Eq`, `Ord`, `Hash` matching `str`,
+    `Deref<Target = str>`, `Borrow<str>`, `AsRef<str>`, `AsRef<[u8]>`, `Display`, `Debug`),
+    `ParseEip55Error` (`Prefix`, `Length`, `InvalidDigit`, `Checksum`), and `to_eip55`,
+    `to_eip55_string` (`std`/`alloc`), `from_eip55_str`, and `from_eip55_str_lenient` on
+    `FixedHash<U160, R>` across all inline and heap storages with zero heap allocation on error.
+  - `bs58` (`bs58` with `default-features = false`, `alloc` and `std` weakly forwarding
+    `bs58?/alloc` and `bs58?/std`): `Base58Display`, `ParseBase58Error` (`InvalidCharacter`,
+    `Length`, `Overflow`), and `fmt_base58`, `to_base58_string` (`std`/`alloc`), and
+    `from_base58_str` on both `FixedBytes<B, R>` and `FixedHash<B, R>` at every width and in every
+    build, through stack buffers of the storage's own size, preserving leading `'1'` zero bytes and
+    performing zero heap allocation on error.
+  - Re-exported `Eip55Address`, `ParseEip55Error`, `Base58Display`, and `ParseBase58Error` at the
+    crate root and in `karat::web3`.
+  - Added `karat::serde::eip55::{required, optional}`, `karat::serde::eip55_strict::{required,
+    optional}`, and `karat::serde::base58::{required, optional}` without `is_human_readable()`
+    branching, and without a heap allocation at any width.
 - karat no longer depends on `derive_more`.
