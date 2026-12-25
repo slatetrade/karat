@@ -278,6 +278,8 @@ jobs:
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --features small-stack --lib integer::arithmetic
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --features small-stack --test allocations
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="1k"' cargo test --lib -- integer::arithmetic products_within_their_bound
+        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --lib -- products_of_a_fold_share_their_working_space stack_only_buffers_and_their_limits
+        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="256"' cargo test --lib -- integer::arithmetic stack_only_buffers_and_their_limits short_exact_divisors_and_single_array_fallbacks
 
   # The compile-fail suite, which `cargo test` leaves out: a new Rust release changes the messages
   # that it compares. No other job has this one in its `needs`, so that a changed message holds up
