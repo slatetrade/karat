@@ -1767,7 +1767,7 @@ macro_rules! signed_unchecked_table {
 
 /// The panics of the strict methods, with the messages of the native integers, and the overflow of
 /// a native operation, which follows the `overflow-checks` setting.
-pub(super) mod overflow {
+pub(crate) mod overflow {
   use core::hint::black_box;
 
   /// Panics as the native `strict_add` does.
@@ -1899,7 +1899,7 @@ pub(super) mod overflow {
 /// The panics of an operand outside the domain of an operation, such as a zero divisor, with the
 /// messages of the native integers. They are not overflows: every build panics on them, whatever
 /// the `overflow-checks` setting.
-pub(super) mod domain {
+pub(crate) mod domain {
   /// Panics as the native division does on a zero divisor.
   #[cold]
   #[track_caller]
@@ -2272,7 +2272,7 @@ impl<B: FitsBits<R>, R: IntRepr> Neg for &Int<B, R> {
 /// One in the inline storage of `R`: bit 0 alone, set in the inline zero, which `Product` starts
 /// from. The width holds one, so that bit exists.
 #[inline]
-pub(super) fn unsigned_inline_one<B: FitsBits<R>, R: UintRepr>() -> R::Inline {
+pub(crate) fn unsigned_inline_one<B: FitsBits<R>, R: UintRepr>() -> R::Inline {
   match <R::Inline as UintCore>::zero(Token::new()).with_bit(0, true, B::U32, Token::new()) {
     Some(one) => one,
     None => nonzero::zero(),
@@ -2282,7 +2282,7 @@ pub(super) fn unsigned_inline_one<B: FitsBits<R>, R: UintRepr>() -> R::Inline {
 /// One in the inline storage of `R`, as [`unsigned_inline_one`] gives it: the width has two bits
 /// or more, so that bit 0 alone is one, not -1.
 #[inline]
-pub(super) fn signed_inline_one<B: FitsBits<R>, R: IntRepr>() -> R::Inline {
+pub(crate) fn signed_inline_one<B: FitsBits<R>, R: IntRepr>() -> R::Inline {
   match <R::Inline as IntCore>::zero(Token::new()).with_bit(0, true, B::U32, Token::new()) {
     Some(one) => one,
     None => nonzero::zero(),
@@ -2292,13 +2292,13 @@ pub(super) fn signed_inline_one<B: FitsBits<R>, R: IntRepr>() -> R::Inline {
 /// One in the storage `R`, which `IntegerOne` returns and `Product` gives for no item: the inline
 /// one, stored once.
 #[inline]
-pub(super) fn unsigned_one<B: FitsBits<R>, R: UintRepr>() -> Uint<B, R> {
+pub(crate) fn unsigned_one<B: FitsBits<R>, R: UintRepr>() -> Uint<B, R> {
   Uint::wrap(R::from_inline(unsigned_inline_one::<B, R>(), Token::new()))
 }
 
 /// One in the storage `R`, as [`unsigned_one`] gives it.
 #[inline]
-pub(super) fn signed_one<B: FitsBits<R>, R: IntRepr>() -> Int<B, R> {
+pub(crate) fn signed_one<B: FitsBits<R>, R: IntRepr>() -> Int<B, R> {
   Int::wrap(R::from_inline(signed_inline_one::<B, R>(), Token::new()))
 }
 

@@ -460,6 +460,15 @@ fn wrapping_uint_mul_in_fold<R: UintRepr>(
     .0
 }
 
+/// `base^exp` wrapped to `bits` bits.
+#[cfg(feature = "num-traits")]
+#[inline]
+pub(crate) fn wrapping_uint_pow<R: UintRepr>(base: &R::Inline, exp: u32, bits: u32) -> R::Inline {
+  base
+    .overflowing_pow_bits(exp, bits, Token::with_heap(R::HEAP))
+    .0
+}
+
 #[inline]
 #[track_caller]
 fn wrapping_uint_div<R: UintRepr>(lhs: &R::Inline, rhs: &R::Inline, bits: u32) -> R::Inline {
@@ -505,6 +514,15 @@ fn wrapping_int_mul_in_fold<R: IntRepr>(
 ) -> R::Inline {
   lhs
     .overflowing_mul_bits_in_fold(rhs, bits, work, Token::with_heap(R::HEAP))
+    .0
+}
+
+/// `base^exp` wrapped to `bits` bits.
+#[cfg(feature = "num-traits")]
+#[inline]
+pub(crate) fn wrapping_int_pow<R: IntRepr>(base: &R::Inline, exp: u32, bits: u32) -> R::Inline {
+  base
+    .overflowing_pow_bits(exp, bits, Token::with_heap(R::HEAP))
     .0
 }
 
@@ -568,6 +586,16 @@ fn saturating_uint_mul_in_fold<R: UintRepr>(
   }
 }
 
+/// `base^exp`, or the largest value of `bits` bits if the power passes it.
+#[cfg(feature = "num-traits")]
+#[inline]
+pub(crate) fn saturating_uint_pow<R: UintRepr>(base: &R::Inline, exp: u32, bits: u32) -> R::Inline {
+  match base.checked_pow_bits(exp, bits, Token::with_heap(R::HEAP)) {
+    Some(power) => power,
+    None => unsigned_inline_limit::<R>(bits, true),
+  }
+}
+
 #[inline]
 #[track_caller]
 fn saturating_uint_div<R: UintRepr>(lhs: &R::Inline, rhs: &R::Inline, bits: u32) -> R::Inline {
@@ -617,6 +645,21 @@ fn saturating_int_mul_in_fold<R: IntRepr>(
   match lhs.checked_mul_bits_in_fold(rhs, bits, work, Token::with_heap(R::HEAP)) {
     Some(product) => product,
     None => signed_product_limit::<R>(lhs, rhs, bits),
+  }
+}
+
+/// `base^exp`, or the limit of `bits` bits that the power passes.
+#[cfg(feature = "num-traits")]
+#[inline]
+pub(crate) fn saturating_int_pow<R: IntRepr>(base: &R::Inline, exp: u32, bits: u32) -> R::Inline {
+  match base.checked_pow_bits(exp, bits, Token::with_heap(R::HEAP)) {
+    Some(power) => power,
+    // The power passes the smallest value exactly when it is negative: an odd power of a negative
+    // value. At one bit `(-1)^0`, one, passes the largest value, which is zero.
+    None => {
+      let negative = base.bit(bits.wrapping_sub(1), bits, Token::new()) && exp % 2 == 1;
+      signed_inline_limit::<R>(bits, !negative)
+    }
   }
 }
 
