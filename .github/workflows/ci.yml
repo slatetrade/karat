@@ -68,6 +68,10 @@ jobs:
       run: |
         cargo hack clippy --each-feature
         cargo clippy --lib --test web3_codecs --features serde,eip55,bs58
+        cargo clippy --lib --test decimal_maths --test rounded --test allocations --features serde,maths,arbitrary,proptest,quickcheck,triomphe
+        cargo clippy --lib --test num_traits --features num-traits,triomphe
+        cargo clippy --lib --test num_traits --test allocations --features num-traits,maths,triomphe
+        cargo clippy --lib --test rand --test allocations --features rand,triomphe
 
   # Run tests on some extra platforms
   cross:
@@ -130,6 +134,14 @@ jobs:
               cargo build --target ${{ matrix.target }} --no-default-features --features eip55,bs58
               cargo build --target ${{ matrix.target }} --no-default-features --features serde,eip55,bs58
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,serde,eip55,bs58
+              cargo build --target ${{ matrix.target }} --no-default-features --features maths
+              cargo build --target ${{ matrix.target }} --no-default-features --features alloc,maths
+              cargo build --target ${{ matrix.target }} --no-default-features --features num-traits
+              cargo build --target ${{ matrix.target }} --no-default-features --features alloc,num-traits
+              cargo build --target ${{ matrix.target }} --no-default-features --features rand
+              cargo build --target ${{ matrix.target }} --no-default-features --features alloc,rand
+              cargo build --target ${{ matrix.target }} --no-default-features --features num-traits,rand
+              cargo build --target ${{ matrix.target }} --no-default-features --features alloc,num-traits,rand
               ;;
             *)
               cargo build --target ${{ matrix.target }}
@@ -187,21 +199,21 @@ jobs:
             exit 1
           fi
         done
-        for feature in small-stack serde arbitrary proptest quickcheck triomphe eip55 bs58; do
+        for feature in small-stack serde arbitrary proptest quickcheck triomphe eip55 bs58 maths num-traits rand; do
           lines=$(packages "$feature")
           if listing 'std|alloc' <<<"${lines%%$'\n'*}"; then
             echo "::error::the feature $feature turns on a tier of this crate"
             exit 1
           fi
         done
-        for feature in eip55 bs58; do
+        for feature in eip55 bs58 maths num-traits rand; do
           lines=$(packages "$feature")
           if listing 'std|alloc' <<<"$lines"; then
             echo "::error::the feature $feature turns on std or alloc in a dependency"
             exit 1
           fi
         done
-        for features in '' small-stack alloc alloc,small-stack serde alloc,serde triomphe alloc,serde,triomphe eip55 bs58 eip55,bs58 serde,eip55,bs58 alloc,eip55 alloc,bs58 alloc,serde,eip55,bs58; do
+        for features in '' small-stack alloc alloc,small-stack serde alloc,serde triomphe alloc,serde,triomphe eip55 bs58 eip55,bs58 serde,eip55,bs58 alloc,eip55 alloc,bs58 alloc,serde,eip55,bs58 maths alloc,maths serde,maths alloc,serde,maths num-traits alloc,num-traits rand alloc,rand num-traits,rand alloc,num-traits,rand; do
           lines=$(packages "$features")
           if listing std <<<"$lines"; then
             echo "::error::a build with the features '$features' has a std feature on"
@@ -228,14 +240,44 @@ jobs:
           echo "::error::--features alloc,bs58 does not turn on alloc of bs58"
           exit 1
         fi
+        lines=$(packages std,num-traits)
+        if ! grep -E '^num-traits v' <<<"$lines" | listing std; then
+          echo "::error::--features std,num-traits does not turn on std of num-traits"
+          exit 1
+        fi
+        lines=$(packages std,rand)
+        if ! grep -E '^rand v' <<<"$lines" | listing std; then
+          echo "::error::--features std,rand does not turn on std of rand"
+          exit 1
+        fi
+        lines=$(packages alloc,rand)
+        if ! grep -E '^rand v' <<<"$lines" | listing alloc; then
+          echo "::error::--features alloc,rand does not turn on alloc of rand"
+          exit 1
+        fi
         lines=$(packages std)
-        if grep -E '^(triomphe|sha3|bs58) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand) v' <<<"$lines"; then
           echo "::error::--features std pulls an optional dependency"
           exit 1
         fi
         lines=$(packages alloc)
-        if grep -E '^(triomphe|sha3|bs58) v' <<<"$lines"; then
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand) v' <<<"$lines"; then
           echo "::error::--features alloc pulls an optional dependency"
+          exit 1
+        fi
+        lines=$(packages maths)
+        if grep -E '^(triomphe|sha3|bs58|num-traits|rand|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+          echo "::error::--features maths pulls an optional dependency"
+          exit 1
+        fi
+        lines=$(packages num-traits)
+        if grep -E '^(triomphe|sha3|bs58|rand|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+          echo "::error::--features num-traits pulls an unrelated optional dependency"
+          exit 1
+        fi
+        lines=$(packages rand)
+        if grep -E '^(triomphe|sha3|bs58|num-traits|serde_core|arbitrary|proptest|quickcheck) v' <<<"$lines"; then
+          echo "::error::--features rand pulls an unrelated optional dependency"
           exit 1
         fi
         lines=$(
@@ -312,19 +354,37 @@ jobs:
         cargo test --test web3_codecs --no-default-features --features alloc,serde,eip55,bs58
         cargo test --test allocations --features serde,eip55,bs58,triomphe -- fixed_bytes fixed_hash
         cargo test --doc --features serde,eip55,bs58 -- serde::eip55 serde::base58
+    - name: Run maths and Rounded integration tests
+      if: matrix.part == 2
+      run: |
+        cargo test --test decimal_maths --features maths,triomphe
+        cargo test --test rounded --features serde,maths,arbitrary,proptest,quickcheck,triomphe
+        cargo test --test allocations --features maths,triomphe -- decimal_maths rounded_decimal
+    - name: Run num-traits and rand integration tests
+      if: matrix.part == 3
+      run: |
+        cargo test --test num_traits --features num-traits,triomphe
+        cargo test --test num_traits --features num-traits,maths,triomphe
+        cargo test --test num_traits --no-default-features --features num-traits
+        cargo test --test num_traits --no-default-features --features alloc,num-traits
+        cargo test --test allocations --features num-traits,maths,triomphe -- with_num_traits
+        cargo test --test rand --features rand,triomphe
+        cargo test --test rand --no-default-features --features rand
+        cargo test --test rand --no-default-features --features alloc,rand
+        cargo test --test allocations --features rand,triomphe -- with_rand
     - name: Run the arithmetic tests without overflow checks and the Full tier of the integer serde and triomphe tests
       if: matrix.part == 1
       run: cargo test --release --lib --features serde,triomphe integer::arithmetic
     # A process of its own, with the features of the step before, so that nothing is built again:
     # the tests of the integers and those of the decimals each capture panics with a hook that they
     # install, and a panic that fell while the other hook was being installed would not be captured.
-    - name: Run the decimal operators without overflow checks and the Full tier of the decimal float conversions and of the heap decimals
+    - name: Run the decimal operators without overflow checks and the Full tier of the decimal float conversions, of the heap decimals and of the products and quotients of `Rounded`
       if: matrix.part == 1
-      run: cargo test --release --lib --features serde,triomphe -- decimal::tests::operators decimal::tests::floats decimal::tests::heap
+      run: cargo test --release --lib --features serde,triomphe -- decimal::tests::operators decimal::tests::floats decimal::tests::heap decimal::tests::rounded
     - name: Run the working-space tests under small stack limits
       if: matrix.part == 1
       run: |
-        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --test allocations
+        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --test allocations --features num-traits
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --features small-stack --lib integer::arithmetic
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --features small-stack --test allocations
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="1k"' cargo test --lib -- integer::arithmetic products_within_their_bound
