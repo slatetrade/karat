@@ -96,6 +96,21 @@ fn limbs_of<L: bigint::Limb, const N: usize>(value: i128) -> [L; N] {
   core::array::from_fn(|i| L::from_le_slice(&bytes[size * i..size * (i + 1)]))
 }
 
+/// Random limbs of type `L` from `seed`: each byte is the top one of a state of a linear
+/// congruential generator.
+fn random_limbs<L: bigint::Limb>(seed: u64) -> impl FnMut() -> L {
+  let mut state = seed;
+  move || {
+    let bytes: Vec<u8> = (0..L::BITS / 8)
+      .map(|_| {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (state >> 56) as u8
+      })
+      .collect();
+    L::from_le_slice(&bytes)
+  }
+}
+
 /// The result of a method through the inherent `const fn` of the storage and through the trait,
 /// which must agree.
 macro_rules! both {
@@ -1339,6 +1354,25 @@ macro_rules! unsigned_results {
       format!(
         "{:?}",
         a.checked_next_power_of_two().map(|_| a.next_power_of_two())
+      ),
+      format!(
+        "{:?}",
+        (
+          a.inv_ring(),
+          a.checked_mul_redc(&b, &b, 1),
+          a.checked_square_redc(&b, 1),
+          a.checked_mul_redc(&b, &b, u64::MAX),
+          a.checked_square_redc(&b, u64::MAX),
+        )
+      ),
+      format!(
+        "{:?}",
+        (
+          a.checked_mul_redc(&b, &b, 1)
+            .map(|_| (a.mul_redc(&b, &b, 1), a.square_redc(&b, 1))),
+          a.checked_mul_redc(&b, &b, u64::MAX)
+            .map(|_| (a.mul_redc(&b, &b, u64::MAX), a.square_redc(&b, u64::MAX))),
+        )
       ),
     ]
   }};
@@ -2584,6 +2618,9 @@ mod gcd;
 mod heap;
 mod kernels;
 mod limbs;
+mod modular;
+mod modular_int;
+mod montgomery;
 mod nonzero;
 mod nonzero_casts;
 mod powers;
