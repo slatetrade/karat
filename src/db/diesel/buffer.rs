@@ -1,9 +1,14 @@
 //! How a server gets a parameter, as the bytes of its wire form in a buffer of `diesel`'s.
 
 extern crate alloc;
+// `Output` implements `std::io::Write`, and the backend feature of `diesel` links the standard
+// library, so every build of this module has it, whatever the features of this crate.
+#[cfg(not(feature = "std"))]
 extern crate std;
 
-use self::{alloc::vec, std::io::Write as _};
+use std::io::Write as _;
+
+use self::alloc::vec;
 use ::diesel::{
   backend::Backend,
   query_builder::bind_collector::RawBytesBindCollector,
