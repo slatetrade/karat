@@ -645,7 +645,7 @@
 //! value of its own, checked by the compiler, and [`IntFromFloat`] takes a float into a native
 //! integer, truncated. `Display`, `Debug` and the exponent formats write the shortest digits that
 //! identify a value in its own format, laid out as those of `f32` and `f64`: an [`aliases::f16`]
-//! nearest to 0.1 writes `0.1`.
+//! nearest to 0.1 writes `0.1`. Arithmetic and parsing are still to come.
 //!
 //! ```
 //! use karat::{FloatClass, aliases::f16, bf16, f80};
@@ -663,19 +663,17 @@
 //! `AtomicI64` wherever `target_has_atomic` holds for that width, with the aliases [`AtomicUint`],
 //! [`AtomicInt`], `AtomicU1` to `AtomicU63` and `AtomicI1` to `AtomicI63` (omitting 8, 16, 32 and
 //! 64). The cell stores the integer's own representation, so `as_ptr` points to the integer.
-//! Bitwise operations, full-width `fetch_add`/`fetch_sub`, and `fetch_max`/`fetch_min` on a
-//! storage of 32 bits or more are the cell's own methods; partial-width wrapping arithmetic,
-//! partial-width unsigned `fetch_nand`, `fetch_max`/`fetch_min` on a storage of 8 or 16 bits, and
+//! Bitwise operations, full-width `fetch_add`/`fetch_sub`, and `fetch_max`/`fetch_min` on a storage
+//! of 32 bits or more are the cell's own methods; partial-width wrapping arithmetic, partial-width
+//! unsigned `fetch_nand`, `fetch_max`/`fetch_min` on a storage of 8 or 16 bits, and
 //! `fetch_checked_*`/`fetch_saturating_*` use compare-and-swap loops. With the `portable-atomic`
 //! feature, 65 to 128 bits (`AtomicU65` to `AtomicU127`, `AtomicI65` to `AtomicI127`, and
-//! `u128`/`i128` storages), and the widths at which core has no compare-and-swap on the target,
-//! are in `portable-atomic`'s cells, which may take a global lock (reported by `is_lock_free`); on
-//! some targets the final binary has to choose how that crate provides them, as [`Atomic`]
-//! describes. The feature needs a build whose `portable-atomic` is 1.14 or later; an older one
-//! either does not compile with karat or has a bug in a 128-bit operation. [`AtomicDecimal`]
-//! provides atomic [`Decimal`] cells over native storages with `fetch_max`, `fetch_min`,
-//! `fetch_checked_*` and `fetch_saturating_*` bounded by the decimal type's range. With the
-//! `serde` feature, `Atomic<T>` serializes and deserializes as `T`.
+//! `u128`/`i128` storages), and the widths at which core has no compare-and-swap on the target, are
+//! in `portable-atomic`'s cells, which may take a global lock (reported by `is_lock_free`); on some
+//! targets the final binary has to choose how that crate provides them, as [`Atomic`] describes.
+//! [`AtomicDecimal`] provides atomic [`Decimal`] cells over native storages with `fetch_max`,
+//! `fetch_min`, `fetch_checked_*` and `fetch_saturating_*` bounded by the decimal type's range.
+//! With the `serde` feature, `Atomic<T>` serializes and deserializes as `T`.
 //!
 //! ```
 //! use core::sync::atomic::Ordering;

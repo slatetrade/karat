@@ -47,7 +47,8 @@ Exact fixed-point decimals up to 308 digits, arbitrary-width integers and non-ze
 | `FixedBits`, `FixedBytes`, `FixedHash` | Fixed-width bit arrays, byte arrays, hashes, compile-time literals, and protocol/Web3 codecs (`eip55`, `bs58`, etc.) | Available |
 | `ModularOps`, Montgomery products & GCD | Arithmetic modulo any nonzero modulus on `Uint` and `Int`, `mul_redc`/`square_redc` on `Uint`, and GCD, LCM & extended GCD, over subquadratic products, divisions, and half-GCD steps | Available |
 | `Rounded<D, P>`, `maths` | Policy-rounded decimals and `no_std` transcendental/elementary functions | Available |
-| Standard floating-point & atomic integers | IEEE 754 interchange formats (`f16`, `bf16`, `f128`) and atomic counterparts for fixed-width integers | Planned |
+| `Float<Exponent, Significand, Encoding, Repr>` | Nine standard binary formats (`f16`, `bf16`, `f128`, `f80`, `f8e4m3`, `f8e5m2`, `f6e2m3`, `f6e3m2`, `f4e2m1`): bits, classes, order, rounding to an integral value, conversions that round once, and the shortest text. Arithmetic and parsing are still to come | Partial |
+| `Atomic<T>`, `AtomicDecimal` | Atomic integers of 1 to 64 bits, to 128 bits with `portable-atomic`, and atomic decimals over native storages | Available |
 
 ---
 
@@ -116,7 +117,7 @@ fn main() -> Result<(), ParseError> {
 
 ```rust
 use karat::{
-  Decimal, NonZeroOf, NonZeroUint, ParseError, Uint,
+  Decimal, NonZeroOf, NonZeroUint, ParseError,
   typenum::{U7, U18, U60},
   u7, u320,
 };
@@ -298,7 +299,7 @@ The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, Decim
 | `small-stack` | No | Moves working space above `WORK_STACK` for inline integers' operators and trait methods onto the heap when `std` or `alloc` is enabled |
 | `serde` | No | `Serialize` and `Deserialize` via `serde_core` plus `karat::serde` helpers; turns on no tier or dependency features |
 | `triomphe` | No | Enables `triomphe::Arc<[L; N]>` read-only heap storage on targets with atomic pointers (no-op elsewhere) |
-| `portable-atomic` | No | `Atomic` of 65 to 128 bits, and of the widths that core lacks on a target, through `portable-atomic` 1.14 or later |
+| `portable-atomic` | No | `Atomic` of 65 to 128 bits, and of the widths that core lacks on a target, through `portable-atomic` |
 | `arbitrary` | No | `arbitrary::Arbitrary` for `Decimal` and `RoundingMode` (requires a `std` target) |
 | `proptest` | No | `proptest::arbitrary::Arbitrary` and `karat::proptest` strategies (uses `proptest/std`) |
 | `quickcheck` | No | `quickcheck::Arbitrary` for `Decimal` and `RoundingMode` |
