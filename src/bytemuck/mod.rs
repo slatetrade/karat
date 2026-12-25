@@ -8,9 +8,10 @@
 //! - **Layout.** Every type here but [`Scaled`] is `#[repr(transparent)]`: it has the size, the
 //!   alignment and the bytes of its one field that is no marker, and a marker is a `PhantomData`,
 //!   of size 0 and alignment 1.
-//! - **Storage.** The bounds [`InlineUintRepr`], [`InlineIntRepr`], [`InlineBytesRepr`] and
-//!   [`InlineStorage`] hold for the integers and the arrays of limbs, and for no heap storage. The
-//!   relation of the width does not keep those out: 256 bits fill a `Box<[u64; 4]>` too.
+//! - **Storage.** The bounds [`InlineUintRepr`], [`InlineIntRepr`], [`InlineBytesRepr`],
+//!   [`InlineStorage`] and [`FloatRepr`] hold for the integers and the arrays of limbs, and for no
+//!   heap storage. The relation of the width does not keep those out: 256 bits fill a
+//!   `Box<[u64; 4]>` too.
 //! - **Width.** [`FillsRepr`] and [`FillsBytes`] hold where the width is all the bits of the
 //!   storage, so that every bit pattern of the storage is a value.
 //! - **Range.** `within_layout` takes every bit pattern of the storage of a [`Decimal`], its
@@ -22,7 +23,8 @@
 //! - A width below the bits of its storage is not `Pod`: the byte `0x80` would be a `u7` of 128.
 //!   Nor is it `NoUninit`, although all its bytes are initialized, or `CheckedBitPattern`:
 //!   `bytemuck` implements both for every `Pod` type, and a second generic impl on the same type
-//!   overlaps with that one.
+//!   overlaps with that one. A format of a [`Float`] is a width too: `f80` leaves 48 bits of its
+//!   `u128` unused.
 //! - A [`Decimal`] never fills its storage, so it is not `Pod`. It has `NoUninit` and
 //!   `CheckedBitPattern` instead: its bytes are written as they are, and read with a check of the
 //!   range.
@@ -33,6 +35,7 @@
 //!   words are in the byte order of the target, so on a little-endian target its memory is not the
 //!   sequence of bytes that it stands for, and a cast in either direction would give another one
 //!   without an error. Over `u8` and `[u8; N]` the two are the same on every target.
+//! - An atomic is not `Pod` and not `NoUninit`: both forbid a cell. Zero bytes are a value of it.
 //! - A heap storage is a pointer, which bytes cannot make, and which frees what it points to.
 
 use core::mem::{align_of, size_of};
@@ -41,13 +44,23 @@ use ::bytemuck::{
   AnyBitPattern, CheckedBitPattern, NoUninit, Pod, PodInOption, TransparentWrapper, Zeroable,
   ZeroableInOption,
 };
-use typenum::{NonZero, U0, U7, U8, U10, U16, U20, U32, U64, U128, U160, U200, U256};
+use typenum::{NonZero, U0, U7, U8, U10, U16, U20, U32, U64, U80, U128, U160, U200, U256};
 
+#[cfg(all(
+  any(
+    target_has_atomic = "8",
+    target_has_atomic = "16",
+    target_has_atomic = "32",
+    target_has_atomic = "64"
+  ),
+  not(all(test, loom))
+))]
+use crate::{Atomic, AtomicValue};
 use crate::{
-  Decimal, FillsBytes, FillsRepr, FitsBits, FitsBytes, FixedBits, FixedBytes, FixedHash, HalfEven,
-  InlineBytesRepr, InlineIntRepr, InlineStorage, InlineUintRepr, Int, Layout, NonZeroInt,
-  NonZeroIntRepr, NonZeroUint, NonZeroUintRepr, Rounded, Saturating, Scaled, Uint, Wrapping,
-  layout::Token,
+  BinaryFormat, Decimal, FillsBytes, FillsRepr, FitsBits, FitsBytes, FixedBits, FixedBytes,
+  FixedHash, Float, FloatLayout, FloatRepr, HalfEven, Ieee, InlineBytesRepr, InlineIntRepr,
+  InlineStorage, InlineUintRepr, Int, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint,
+  NonZeroUintRepr, Rounded, Saturating, Scaled, Uint, Wrapping, layout::Token,
 };
 
 #[cfg_attr(docsrs, doc(cfg(feature = "bytemuck")))]
@@ -368,6 +381,42 @@ where
 
 #[cfg_attr(docsrs, doc(cfg(feature = "bytemuck")))]
 // SAFETY:
+// 1. `Float<E, M, C, R>` is inhabited: `+0` is a value of every format.
+// 2. All zero bytes are that value. `Float<E, M, C, R>` is `#[repr(transparent)]` over `R`, which
+//    is `Zeroable`, and the encoding without a bit set is `+0` in every format.
+unsafe impl<E, M, C, R> Zeroable for Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr + Zeroable,
+{
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "bytemuck")))]
+// SAFETY:
+// 1. `Float<E, M, C, R>` is inhabited: `+0` is a value.
+// 2. Every bit pattern is a value: every pattern is an `R`, which is `Pod`, and the format fills
+//    `R`, so no bit of the storage lies above the encoding, and every encoding is a value, NaNs and
+//    the unsupported encodings of `X87` among them, as `from_bits` takes it.
+// 3. No byte is padding or uninitialized: `#[repr(transparent)]` gives `Float<E, M, C, R>` the size
+//    and the bytes of `R`, which is `Pod`.
+// 4. Both fields are `Pod`: `R`, and `PhantomData<(E, M, C)>`, since `E`, `M` and `C` are
+//    `'static`.
+// 5. `Float<E, M, C, R>` is `#[repr(transparent)]`.
+// 6. It holds no pointer and no cell: `R` is `Pod`, and the marker holds nothing.
+// 7. A shared reference to it only reads, as one to `R` does.
+unsafe impl<E, M, C, R> Pod for Float<E, M, C, R>
+where
+  E: 'static,
+  M: 'static,
+  C: 'static,
+  (E, M, C): FloatLayout<R>,
+  <(E, M, C) as BinaryFormat>::Bits: FillsRepr<R>,
+  R: FloatRepr + Pod,
+{
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "bytemuck")))]
+// SAFETY:
 // 1. `Scaled<D>` is inhabited: `D` is, and every `u16` is a scale.
 // 2. All zero bytes are a value: wherever its two fields lie, their bytes are zero, which is a `D`,
 //    because `D` is `Zeroable`, and the scale 0. `Scaled` asks nothing of the pair, and the bytes
@@ -502,6 +551,24 @@ unsafe impl<B, R> TransparentWrapper<FixedBytes<B, R>> for FixedHash<B, R> {}
 // Every `D` is a `Rounded<D, P>` for every policy `P`: `Rounded::new` takes them all.
 unsafe impl<D, P> TransparentWrapper<D> for Rounded<D, P> {}
 
+#[cfg(all(
+  any(
+    target_has_atomic = "8",
+    target_has_atomic = "16",
+    target_has_atomic = "32",
+    target_has_atomic = "64"
+  ),
+  not(all(test, loom))
+))]
+#[cfg_attr(docsrs, doc(cfg(feature = "bytemuck")))]
+// SAFETY:
+// 1. `Atomic<T>` is inhabited: `T` is, and `new` takes every `T`.
+// 2. All zero bytes are a value. `Atomic<T>` is `#[repr(transparent)]` over its cell, which has the
+//    size and the bit validity of the storage of `T` and holds it as `T` does, and zero bytes are a
+//    `T`, because `T` is `Zeroable`. A cell of loom is a handle and not the storage, so a test
+//    build under loom has no such impl.
+unsafe impl<T> Zeroable for Atomic<T> where T: AtomicValue + Zeroable {}
+
 /// Asserts that `T` has the size and the alignment of its storage `R`.
 const fn has_the_layout_of<T, R>() {
   assert!(size_of::<T>() == size_of::<R>());
@@ -534,6 +601,8 @@ const _: () = {
   has_the_layout_of::<FixedHash<U256, [u64; 4]>, [u64; 4]>();
   has_the_layout_of::<Decimal<U10, U8, i64>, i64>();
   has_the_layout_of::<Decimal<U20, U20, Int<U256, [u64; 4]>>, [u64; 4]>();
+  has_the_layout_of::<Float<U8, U7, Ieee, u16>, u16>();
+  has_the_layout_of::<Float<U8, U7, Ieee, [u8; 2]>, [u8; 2]>();
   has_the_layout_of::<Rounded<Decimal<U10, U8, i64>, HalfEven>, i64>();
   has_the_layout_of::<Wrapping<Uint<U256, [u64; 4]>>, [u64; 4]>();
   has_the_layout_of::<Saturating<Int<U7, i8>>, i8>();
@@ -549,6 +618,8 @@ const _: () = {
   fills_repr::<U64, i64>();
   fills_repr::<U128, i128>();
   fills_repr::<U0, [u64; 0]>();
+  fills_repr::<U80, [u8; 10]>();
+  fills_repr::<U80, [u16; 5]>();
   fills_repr::<U256, [u8; 32]>();
   fills_repr::<U256, [u16; 16]>();
   fills_repr::<U256, [u32; 8]>();

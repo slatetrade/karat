@@ -6,7 +6,8 @@ use ::zerocopy::{
 };
 use karat::{
   Decimal, Down, FixedBits, FixedBytesArray, H160, H256, Int, NonZeroI7, NonZeroU256, NonZeroUint,
-  Rounded, RoundingMode, Saturating, Scaled, Uint, Wrapping, b256, dec, i7, i256,
+  Rounded, RoundingMode, Saturating, Scaled, Uint, Wrapping, b256, bf16, dec, f6e2m3, f80, i7,
+  i256,
   typenum::{U2, U8, U10, U12, U20, U32, U200, U256},
   u0, u7, u256,
 };
@@ -68,6 +69,8 @@ const _: () = {
   assert!(implements!(FixedBits<U12>: IntoBytes));
   assert!(implements!(Price: IntoBytes));
   assert!(implements!(Decimal<U20, U20>: IntoBytes));
+  assert!(implements!(bf16: IntoBytes));
+  assert!(implements!(f80: IntoBytes));
   assert!(implements!(Rounded<Price, Down>: IntoBytes));
   assert!(implements!(Wrapping<u7>: IntoBytes));
   assert!(implements!(Saturating<i7>: IntoBytes));
@@ -95,10 +98,12 @@ const _: () = {
   assert!(!implements!(u7: FromBytes));
   assert!(!implements!(Decimal<U2, U2>: TryFromBytes));
   assert!(!implements!(NonZeroU256: TryFromBytes));
+  assert!(!implements!(f6e2m3: TryFromBytes));
   assert!(!implements!(Wrapping<u7>: TryFromBytes));
   // A derive has no other rule for a width that fills its storage.
   assert!(!implements!(u256: TryFromBytes));
   assert!(!implements!(u256: FromBytes));
+  assert!(!implements!(bf16: FromBytes));
   // The memory of a hash over words is not the hash, and a derive has no bound that tells it from
   // one over bytes.
   assert!(!implements!(H256: IntoBytes));
@@ -136,6 +141,13 @@ fn as_bytes_is_the_memory_of_the_storage() {
   assert_eq!(price.as_bytes(), 6_425_050_000_000_i64.as_bytes());
   let rounded = Rounded::<Price, Down>::new(price);
   assert_eq!(rounded.as_bytes(), price.as_bytes());
+
+  // One, and the bits of an `f80` in the low half of a `u128`.
+  assert_eq!(bf16::ONE.as_bytes(), by_target([0x80, 0x3f], [0x3f, 0x80]));
+  assert_eq!(
+    f80::ONE.as_bytes(),
+    0x3fff_8000_0000_0000_0000_u128.as_bytes()
+  );
 
   assert_eq!([u7::new(1), u7::MAX].as_bytes(), [1, 127]);
 }

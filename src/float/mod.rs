@@ -654,6 +654,15 @@ mod word;
 /// assert!((f8e4m3::ONE / f8e4m3::ZERO).is_nan());
 /// assert_eq!(f16::from_f64(10.0).frexp().1, 4); // 0.625 * 2^4
 /// ```
+#[cfg_attr(
+  feature = "zerocopy",
+  derive(
+    zerocopy::Immutable,
+    zerocopy::IntoBytes,
+    zerocopy::KnownLayout,
+    zerocopy::Unaligned
+  )
+)]
 #[repr(transparent)]
 pub struct Float<
   Exponent,
@@ -664,6 +673,9 @@ pub struct Float<
   // The `1 + Exponent + Significand` bits of the encoding, sign on top; every bit of `Repr` at
   // index `BITS` or above is zero. A logical invariant, as `Uint`'s is: no `unsafe` code relies
   // on it. Only this module and its submodules write the field.
+  // With the `bytemuck` feature other crates write the bytes of the storage too: zero bytes at any
+  // width, and other bytes only at a width that fills the storage, where every bit pattern is a
+  // value.
   pub(crate) repr: Repr,
   format: PhantomData<(Exponent, Significand, Encoding)>,
 }

@@ -59,6 +59,11 @@ FEATURES
   division toward zero, and `remainder`, that of the division to nearest; `div_euclid` and
   `rem_euclid`, each the exact value rounded once; `scalbn` and `scalbn_round`, `ilogb` and
   `frexp`. `FloatNan` has them for generic code, `rem` as `%`, and for `f32` and `f64`.
+- With the `bytemuck` feature: `Pod` for `Float` in a format that fills its storage, which `f80`
+  does over `[u8; 10]` and `[u16; 5]` and not over `u128`; `Zeroable` for `Float` in every format
+  and storage, and for `Atomic`.
+- With the `zerocopy` feature: `IntoBytes`, `Immutable`, `KnownLayout` and, over a storage of
+  bytes, `Unaligned` for `Float` over every storage.
 
 # 0.1.0 (December 26th, 2026)
 
