@@ -13,8 +13,10 @@ use format::{FloatValues, Spec};
 
 mod convert;
 mod format;
+mod power;
 mod round;
 mod storage;
+mod text;
 mod traits;
 mod word;
 
@@ -275,16 +277,40 @@ mod word;
 /// themselves for [`FiniteOnly`]. A NaN returns itself quieted, an unsupported [`X87`] encoding
 /// returns the default NaN, and every [`X87`] result is canonical.
 ///
+/// # Text
+///
+/// [`Display`](core::fmt::Display), [`Debug`](core::fmt::Debug), [`LowerExp`](core::fmt::LowerExp)
+/// and [`UpperExp`](core::fmt::UpperExp) write a float as those of `f32` and `f64` write theirs,
+/// with the shortest digits that identify the value in its own format: of the decimals that round
+/// to it, ties to even, one with the fewest digits, of those the nearest to it, and of two equally
+/// near the larger. What rounds to `MAX` ends half a step above it, in a format without infinity
+/// too. So an `f16` nearest to 0.1, whose value is 0.0999755859375, writes `0.1`, and
+/// [`f8e4m3::MAX`](crate::f8e4m3), whose value is 448, writes `450`.
+///
+/// | Form | Text |
+/// |---|---|
+/// | `{}` | positional, with every zero before or after the digits |
+/// | `{:?}` | the same, with `.0` after a whole number; as `{:e}` below `1e-4` and from `1e16` |
+/// | `{:e}`, `{:E}` | the first digit, the others after a point, and the exponent |
+///
+/// `{:e}` writes at most 44 characters for [`f128`](crate::aliases::f128): a sign, 36 digits, a
+/// point and `e-4966`. It writes at most 29 for [`f80`](crate::f80), 10 for `f16` and `bf16`, and 7
+/// for the narrower formats. `{}` writes up to 4,969 characters for `f128` and 4,954 for `f80`.
+///
+/// A NaN writes `NaN`, whatever its sign and payload, and so does an unsupported [`X87`] encoding.
+/// The infinities write `inf` and `-inf`, and negative zero `-0`. The flags work as for `f32`. A
+/// precision is not supported yet: formatting a number with one returns an error.
+///
 /// # Traits
 ///
 /// [`BinaryFloat`] exposes the constants, bits, classification, sign, ordering, the roundings to
 /// an integral value, the neighbors, the conversions into `f32`, `f64` and
-/// [`f128`](crate::aliases::f128), and the conversions from any [`FloatSource`] and into the
-/// native integers to generic code for every [`Float`] and for `f32` and `f64`. [`FloatNan`] adds
-/// `NAN` and `is_signaling_nan` for formats with [`NanEncoding`] (plus `f32` and `f64`), and
-/// [`FloatInfinity`] adds `INFINITY` and `NEG_INFINITY` for formats with [`InfinityEncoding`]
-/// (plus `f32` and `f64`). The single bound `(E, M, C): BinaryFormat` gives `Float<E, M, C>`
-/// [`BinaryFloat`] in its default storage:
+/// [`f128`](crate::aliases::f128), the conversions from any [`FloatSource`] and into the native
+/// integers, and the text of a value to generic code for every [`Float`] and for `f32` and `f64`.
+/// [`FloatNan`] adds `NAN` and `is_signaling_nan` for formats with [`NanEncoding`] (plus `f32` and
+/// `f64`), and [`FloatInfinity`] adds `INFINITY` and `NEG_INFINITY` for formats with
+/// [`InfinityEncoding`] (plus `f32` and `f64`). The single bound `(E, M, C): BinaryFormat` gives
+/// `Float<E, M, C>` [`BinaryFloat`] in its default storage:
 ///
 /// ```
 /// use karat::{
@@ -402,6 +428,13 @@ mod word;
 /// assert_eq!(x.to_int_checked::<i16>(), Some(1003));
 /// assert_eq!(x.to_int_checked::<u8>(), None);
 /// assert_eq!(x.to_int_saturating::<u8>(), 255);
+///
+/// // The shortest digits that identify the value in its own format.
+/// assert_eq!(f16::from_f64(0.1).to_string(), "0.1");
+/// assert_eq!(format!("{:?} {:e}", f16::MAX, f16::MAX), "65500.0 6.55e4"); // 65504
+/// assert_eq!(f8e4m3::MAX.to_string(), "450"); // 448
+/// assert_eq!(format!("{:?}", f80::MIN_POSITIVE_SUBNORMAL), "4e-4951");
+/// assert_eq!(format!("{:8}|{:+}", bf16::NEG_INFINITY, bf16::NEG_ZERO), "    -inf|-0");
 /// ```
 #[repr(transparent)]
 pub struct Float<

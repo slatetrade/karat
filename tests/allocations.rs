@@ -3016,6 +3016,29 @@ shared_decimal!(arc_decimal, Arc);
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 shared_decimal!(triomphe_arc_decimal, TriompheArc);
 
+/// Formatting a `Float` into a sink allocates nothing across all four text forms.
+#[test]
+fn float_text_allocates_nothing() {
+  use core::fmt::{self, Write as _};
+
+  struct Sink;
+
+  impl fmt::Write for Sink {
+    fn write_str(&mut self, _: &str) -> fmt::Result {
+      Ok(())
+    }
+  }
+
+  let x = black_box(karat::aliases::f16::MAX);
+  allocates!(0, 0; write!(Sink, "{x} {x:?} {x:e} {x:E}")).expect("a sink never fails");
+  let x = black_box(karat::f8e4m3::MAX);
+  allocates!(0, 0; write!(Sink, "{x} {x:?} {x:e} {x:E}")).expect("a sink never fails");
+  let x = black_box(karat::f80::MAX);
+  allocates!(0, 0; write!(Sink, "{x} {x:?} {x:e} {x:E}")).expect("a sink never fails");
+  let x = black_box(karat::aliases::f128::MAX);
+  allocates!(0, 0; write!(Sink, "{x} {x:?} {x:e} {x:E}")).expect("a sink never fails");
+}
+
 /// `WORK_STACK` matches `--cfg karat_work_stack` and the target default.
 #[test]
 fn work_stack_matches_cfg() {

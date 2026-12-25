@@ -1,7 +1,7 @@
 //! Bit patterns of the value constants of each binary floating-point format, computed once as
 //! `u128` words, and the kernels on the bits: classification, sign, order, rounding, unpacking,
-//! integral rounding and neighbors, in a `u32` family for the formats of up to 32 bits and a
-//! `u128` family for the wider ones.
+//! integral rounding, neighbors and the shortest decimal digits, in a `u32` family for the formats
+//! of up to 32 bits and a `u128` family for the wider ones.
 
 use super::format::{Encoding, Spec};
 
@@ -132,6 +132,7 @@ macro_rules! kernels {
       use super::super::{
         FloatClass,
         format::{Encoding, Spec},
+        power,
         round::{Packed, Unpacked},
       };
       use crate::{RoundingMode, rounding};
@@ -968,6 +969,56 @@ macro_rules! kernels {
         } else {
           signed::<F>(negative, at_place::<F>(k + 1))
         }
+      }
+
+      /// The shortest decimal of the nonzero number `bits`, whose sign it ignores: `(digits,
+      /// exponent)`, the value `digits * 10^exponent`. Of the decimals that round to the number,
+      /// ties to even, as if the exponent had no bound above, it is one with the fewest
+      /// significant digits, among those the nearest, and of two equally near the larger. The
+      /// digits can end in zeros.
+      ///
+      /// The algorithm is Schubfach, by Raffaello Giulietti.
+      pub(in crate::float) const fn shortest<F: Spec>(bits: $word) -> ($word, i32) {
+        let (significand, exponent) = parts::<F>(bits);
+        debug_assert!(significand != 0, "zero has no shortest digits");
+        // Below a power of two the numbers are half as far apart, but not below the smallest normal
+        // one.
+        let narrow = significand == (1 as $word) << (F::PRECISION - 1)
+          && exponent > F::EMIN - (F::PRECISION as i32 - 1);
+        // The width of the interval of the decimals that round to the number is at least
+        // `10^scale` and less than `10^(scale + 1)`.
+        let scale = if narrow {
+          power::floor_log10_three_quarters_pow2(exponent)
+        } else {
+          power::floor_log10_pow2(exponent)
+        };
+        let five = power::$family::power(-scale);
+        let shift = power::$family::BITS - 1 - (exponent - scale + power::floor_log2_pow5(-scale));
+        // The ends of the interval and the number, in quarters of `10^scale`, rounded to odd. The
+        // ends round to the number if its significand is even, and are moved inward if it is odd.
+        let odd = significand & 1;
+        let near = 4 * significand - 2 + narrow as $word;
+        let low = power::$family::scale(near, &five, shift as u32) + odd;
+        let value = power::$family::scale(4 * significand, &five, shift as u32);
+        let high = power::$family::scale(4 * significand + 2, &five, shift as u32) - odd;
+        let digits = value / 4;
+        if digits >= 10 {
+          // At most one multiple of `10^(scale + 1)` lies in the interval. If one does, no decimal
+          // with fewer digits is another number.
+          let tens = digits / 10;
+          let (below, above) = (low <= 40 * tens, 40 * tens + 40 <= high);
+          if below != above {
+            return (tens + above as $word, scale + 1);
+          }
+        }
+        // At least one multiple of `10^scale` does.
+        let (below, above) = (low <= 4 * digits, 4 * digits + 4 <= high);
+        let up = if below != above {
+          above
+        } else {
+          value >= 4 * digits + 2
+        };
+        (digits + up as $word, scale)
       }
     }
   };
