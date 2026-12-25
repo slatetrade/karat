@@ -4,7 +4,7 @@
 //! special-value and golden tables, `const` evaluation, storage parity and generic code.
 
 use num_bigint::BigInt;
-use rustc_apfloat::{Float as _, Round, ieee};
+use rustc_apfloat::{Round, ieee};
 use std::vec::Vec;
 use typenum::{U2, U3, U4, U5, U7, U8, U10, U15, U64, U112};
 
