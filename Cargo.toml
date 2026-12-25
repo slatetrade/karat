@@ -25,7 +25,13 @@ test = false
 
 [features]
 default = ["std"]
-alloc = ["bs58?/alloc", "bytemuck?/extern_crate_alloc", "rand?/alloc", "zeroize?/alloc"]
+alloc = [
+  "bs58?/alloc",
+  "bytemuck?/extern_crate_alloc",
+  "rand?/alloc",
+  "zerocopy?/alloc",
+  "zeroize?/alloc",
+]
 std = [
   "thiserror/default",
   "triomphe?/std",
@@ -36,6 +42,7 @@ std = [
   "rand?/std",
   "borsh?/std",
   "schemars?/std",
+  "zerocopy?/std",
   "zeroize?/std",
   "alloy-primitives?/std",
 ]
@@ -89,6 +96,9 @@ zeroize = ["dep:zeroize"]
 # inline storages and raw bytes. `alloc` and `std` forward `bytemuck?/extern_crate_alloc` and
 # `bytemuck?/extern_crate_std`.
 bytemuck = ["dep:bytemuck"]
+# `zerocopy` (`0.8`) without its default features, with its derives: pure `no_std` bytes of the
+# values of the inline storages. `alloc` and `std` forward `zerocopy?/alloc` and `zerocopy?/std`.
+zerocopy = ["dep:zerocopy"]
 # `alloy-primitives` (`1`) without its default features: lossless bidirectional `From` conversions
 # for `no_std` + `alloc` on targets with atomic pointers. `std` forwards `alloy-primitives?/std`.
 alloy-primitives = ["dep:alloy-primitives"]
@@ -114,6 +124,8 @@ quickcheck = { version = "1", default-features = false, optional = true }
 rand = { version = "0.10", default-features = false, optional = true }
 serde_core = { version = "1", default-features = false, optional = true }
 sha3 = { version = "0.10", default-features = false, optional = true }
+# `derive`, because `zerocopy` lets its traits be implemented by its derives alone.
+zerocopy = { version = "0.8", default-features = false, features = ["derive"], optional = true }
 zeroize = { version = "1", default-features = false, optional = true }
 
 # `alloy-primitives`, `schemars`, and `triomphe` build only where pointers are atomic, so those

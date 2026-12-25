@@ -597,6 +597,15 @@ mod tests;
 /// # }
 /// # Ok::<(), karat::ParseError>(())
 /// ```
+#[cfg_attr(
+  feature = "zerocopy",
+  derive(
+    zerocopy::Immutable,
+    zerocopy::IntoBytes,
+    zerocopy::KnownLayout,
+    zerocopy::Unaligned
+  )
+)]
 #[repr(transparent)]
 pub struct Decimal<Integral, Fraction, Repr = <Sum<Integral, Fraction> as DigitCount>::Signed> {
   // Read by the storage-generic code of the crate outside this module, such as the shrinking of

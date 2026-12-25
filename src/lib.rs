@@ -1070,7 +1070,7 @@
 //!   [`Uint::try_new`] or [`Uint::checked_from_limbs`] at a width below that of the storage, or
 //!   with [`NonZeroUint::new`].
 //! - **Write an integer below the width of its storage through the storage too,** `value()` or
-//!   `as_limbs()`: `bytes_of` does not take a [`u7`].
+//!   `as_limbs()`, or with the `zerocopy` feature: `bytes_of` does not take a [`u7`].
 //! - **Write several decimals or non-zero integers as a slice,** with `cast_slice`. `bytemuck` has
 //!   no `NoUninit` for an array of a type that is not `Pod`, so `bytes_of` does not take one.
 //!
@@ -1103,6 +1103,70 @@
 //! assert_eq!(read, Ok(&prices[..]));
 //! // `i64::MAX` has 19 digits, and a price has 18.
 //! assert!(bytemuck::checked::try_cast::<i64, Price>(i64::MAX).is_err());
+//! # }
+//! ```
+//!
+//! # Optional `zerocopy` integration
+//!
+//! The `zerocopy` (`0.8`, `default-features = false`, with its derives) feature is pure `no_std`
+//! and turns on neither `std` nor `alloc`; `alloc` weakly forwards `zerocopy?/alloc`, and `std`
+//! weakly forwards `zerocopy?/std`. It gives the bytes of a value, and does not read values from
+//! bytes:
+//!
+//! - [`Uint`], [`Int`], [`NonZeroUint`], [`NonZeroInt`], [`FixedBits`], [`Decimal`], [`Rounded`],
+//!   [`Wrapping`] and [`Saturating`] have `IntoBytes`, `Immutable` and `KnownLayout` over every
+//!   inline storage and at every width, and `Unaligned` over `u8`, `i8` and `[u8; N]`. So a
+//!   `#[repr(C)]` struct with such fields can derive them.
+//! - **No type of this crate has `FromBytes`, `FromZeros` or `TryFromBytes`.** `zerocopy` has its
+//!   traits implemented by its derives alone, and a derive cannot ask that the width fill the
+//!   storage: it would read the byte `0x80` as a [`u7`] of 128. Read the storage, and make the
+//!   value of it with [`Uint::from_limbs`], or with a constructor that checks it, such as
+//!   [`Uint::checked_from_limbs`], [`Uint::try_new`], [`Decimal::from_repr`] or
+//!   [`NonZeroUint::new`]. The `bytemuck` feature reads the widths that fill their storage.
+//! - **The bytes are the memory of the storage, in the byte order of the target,** as with
+//!   [`bytemuck`](#optional-bytemuck-integration).
+//! - **[`FixedBytes`] and [`FixedHash`] have none of the traits.** Over words, such as those of an
+//!   [`H256`], their memory is not their bytes on a little-endian target, and a derive cannot leave
+//!   these storages out. A struct holds their bytes, as `[u8; 20]` for an [`H160`], and
+//!   `to_be_bytes` and `from_be_bytes` convert.
+//!
+//! ```
+//! # #[cfg(feature = "zerocopy")]
+//! # {
+//! use karat::{
+//!   Decimal, H160, dec,
+//!   typenum::{U8, U10},
+//!   u256,
+//! };
+//! use zerocopy::{FromBytes, Immutable, IntoBytes};
+//!
+//! type Fee = Decimal<U10, U8>;
+//!
+//! #[derive(Immutable, IntoBytes)]
+//! #[repr(C)]
+//! struct Transfer {
+//!   amount: u256,
+//!   fee: Fee,
+//!   to: [u8; 20],
+//!   index: [u8; 4],
+//! }
+//!
+//! let to = H160::repeat_byte(0x11);
+//! let transfer = Transfer {
+//!   amount: u256::from(7_u64),
+//!   fee: dec!(0.25),
+//!   to: to.to_be_bytes(),
+//!   index: [0, 0, 0, 1],
+//! };
+//! let bytes = transfer.as_bytes();
+//! assert_eq!(bytes[40..60], [0x11; 20]);
+//!
+//! // The way back goes through the storage.
+//! let limbs = <[u64; 4]>::read_from_bytes(&bytes[..32]).unwrap();
+//! assert_eq!(u256::from_limbs(limbs), transfer.amount);
+//! let coefficient = i64::read_from_bytes(&bytes[32..40]).unwrap();
+//! assert_eq!(Fee::from_repr(coefficient), Some(transfer.fee));
+//! assert_eq!(H160::from_be_bytes(transfer.to), to);
 //! # }
 //! ```
 //!

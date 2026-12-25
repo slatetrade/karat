@@ -1098,6 +1098,14 @@ FEATURES
   - `TransparentWrapper` for `Wrapping`, `Saturating`, `FixedBits`, `FixedHash` and `Rounded`, over
     every storage; `Zeroable` and `Pod` for `Wrapping` and `Saturating`, and `Zeroable` and
     `NoUninit` for `Rounded`, as for the type inside.
+- Optional pure `no_std` `zerocopy` (`0.8`, `default-features = false`, with its derives, `alloc`
+  and `std` weakly forwarding `zerocopy?/alloc` and `zerocopy?/std`) integration: `IntoBytes`,
+  `Immutable`, `KnownLayout` and, over a storage of bytes, `Unaligned` for `Uint`, `Int`,
+  `NonZeroUint`, `NonZeroInt`, `FixedBits`, `Decimal`, `Rounded`, `Wrapping` and `Saturating` over
+  every inline storage. `FromBytes`, `FromZeros` and `TryFromBytes` are left out: a derive, the
+  only way to implement them, would accept bytes that are no value of a type whose width does not
+  fill its storage. So are `FixedBytes` and `FixedHash`, whose memory is not their bytes over
+  words on a little-endian target, which a derive cannot leave out.
 - Optional `no_std` + `alloc` `alloy-primitives` (`1`, `default-features = false`, target-gated on
   `cfg(target_has_atomic = "ptr")`, `std` weakly forwarding `alloy-primitives?/std`) lossless
   bidirectional `From` conversions across all inline and heap storages:

@@ -14,11 +14,11 @@
 //! `tests/ui/heap` also holds the cases that implement a trait whose items the `std` or the `alloc`
 //! feature adds, which need those items to print one error.
 //!
-//! A build with `alloy-primitives`, `postgres-types` or `schemars` takes no case at all. Impls of
-//! these features' dependencies, such as that of `From<PgLsn>` for `u64`, join the lists of
-//! implementors that cases in `tests/ui` print, and a trait of a dependency with a similar name,
-//! such as the private `Sealed` of `dyn_clone`, which `schemars` depends on, adds a note to an
-//! error.
+//! A build with `alloy-primitives`, `postgres-types`, `schemars` or `zerocopy` takes no case at
+//! all. Impls of these features' dependencies, such as that of `From<PgLsn>` for `u64`, join the
+//! lists of implementors that cases in `tests/ui` print, and a trait of a dependency with a similar
+//! name, such as the private `Sealed` of `dyn_clone`, which `schemars` depends on, adds a note to
+//! an error.
 
 use std::process::Command;
 
@@ -29,7 +29,8 @@ fn ui() {
     && !cfg!(any(
       feature = "alloy-primitives",
       feature = "postgres-types",
-      feature = "schemars"
+      feature = "schemars",
+      feature = "zerocopy"
     ))
   {
     let cases = trybuild::TestCases::new();

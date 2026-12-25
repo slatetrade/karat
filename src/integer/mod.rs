@@ -1045,6 +1045,15 @@ mod wrappers;
 /// assert!(serde_json::from_str::<Int<U100>>("\"-5\"").is_err());
 /// # }
 /// ```
+#[cfg_attr(
+  feature = "zerocopy",
+  derive(
+    zerocopy::Immutable,
+    zerocopy::IntoBytes,
+    zerocopy::KnownLayout,
+    zerocopy::Unaligned
+  )
+)]
 #[repr(transparent)]
 pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
   // Holds a value of `Bits` bits: every bit of the storage at index `Bits` or above is zero, so the
@@ -1470,6 +1479,15 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// [`serde`](Uint#serde)), with its sign: up to 128 bits through the method of `i8` to `i128` that
 /// holds `Bits` bits, and above as its decimal text. A decimal string may start with `-`, and
 /// `"-0"` reads as zero.
+#[cfg_attr(
+  feature = "zerocopy",
+  derive(
+    zerocopy::Immutable,
+    zerocopy::IntoBytes,
+    zerocopy::KnownLayout,
+    zerocopy::Unaligned
+  )
+)]
 #[repr(transparent)]
 pub struct Int<Bits, Repr = <Bits as BitWidth>::Signed> {
   // Holds a value of `Bits` bits: every bit of the storage at index `Bits - 1` or above equals bit
@@ -1682,6 +1700,15 @@ pub struct Int<Bits, Repr = <Bits as BitWidth>::Signed> {
 /// written, and read as it reads (see [`serde`](Uint#serde)), after which zero is rejected, after
 /// every error of the integer, with std's error of zero. Zero bits hold no value, so they read
 /// nothing.
+#[cfg_attr(
+  feature = "zerocopy",
+  derive(
+    zerocopy::Immutable,
+    zerocopy::IntoBytes,
+    zerocopy::KnownLayout,
+    zerocopy::Unaligned
+  )
+)]
 #[repr(transparent)]
 pub struct NonZeroUint<Bits, Repr = <Bits as BitWidth>::NonZeroUnsigned> {
   // `Repr` is the storage of the value itself: `core::num::NonZero<u8>` to `NonZero<u128>` for a
@@ -1804,6 +1831,15 @@ pub struct NonZeroUint<Bits, Repr = <Bits as BitWidth>::NonZeroUnsigned> {
 /// With the `serde` feature, a non-zero integer is written as the [`Int`] of the same value is
 /// written, and read as it reads (see [`serde`](Int#serde)), after which zero is rejected, after
 /// every error of the integer, with std's error of zero. One bit reads only -1.
+#[cfg_attr(
+  feature = "zerocopy",
+  derive(
+    zerocopy::Immutable,
+    zerocopy::IntoBytes,
+    zerocopy::KnownLayout,
+    zerocopy::Unaligned
+  )
+)]
 #[repr(transparent)]
 pub struct NonZeroInt<Bits, Repr = <Bits as BitWidth>::NonZeroSigned> {
   // As for `NonZeroUint`: `Repr` is the storage of the value itself, and the value has `Bits` bits
