@@ -1,5 +1,6 @@
-//! One form of a value for a column, a key or a file: bytes that sort as the values do, and the
-//! one canonical text of a value.
+//! karat's types in the columns of databases, and three forms of a value for a column that has no
+//! type for it, for a key or for a file: bytes that sort as the values do, the one canonical text
+//! of a value, and the coefficient of a decimal as an integer.
 //!
 //! [`OrderedBytes<T>`](OrderedBytes) and [`CanonicalText<T>`](CanonicalText) hold a
 //! [`Decimal`](crate::Decimal), a [`Uint`](crate::Uint), an [`Int`](crate::Int), a
@@ -9,14 +10,20 @@
 //! storage. Within one type, equal values have equal forms and different values different ones, so
 //! a store that compares bytes finds a value without knowing the type.
 //!
-//! | | [`OrderedBytes`] | [`CanonicalText`] |
-//! |---|---|---|
-//! | Length | always [`BYTES`](OrderedBytes::BYTES) | at most [`MAX_LEN`](CanonicalText::MAX_LEN) |
-//! | Order, byte by byte | that of the values | that of the characters: `10` before `9` |
-//! | Read by a person | no | yes |
+//! [`Coefficient<T>`](Coefficient) holds a `Decimal`, alone or in a `Rounded`, of at most 18
+//! digits, and reads one of any number of digits.
 //!
-//! The bytes are for a column that is sorted or compared with `<`, and the text is for one that a
-//! person reads.
+//! | | [`OrderedBytes`] | [`CanonicalText`] | [`Coefficient`] |
+//! |---|---|---|---|
+//! | The column holds | bytes | text | integers of 64 bits |
+//! | Length | always [`BYTES`](OrderedBytes::BYTES) | at most [`MAX_LEN`](CanonicalText::MAX_LEN) | 8 bytes |
+//! | Order | that of the values | that of the characters: `10` before `9` | that of the values |
+//! | SQL adds it | never | never | yes |
+//! | Read by a person | no | yes | as a number of the smallest units |
+//!
+//! The bytes are for a column that is sorted or compared with `<`, the text is for one that a
+//! person reads, and the coefficient is for one that SQL adds. The docs of each type say what a
+//! server does with the column, and which column to declare.
 //!
 //! ```
 //! use karat::{
@@ -40,6 +47,43 @@
 //! assert_eq!("64250.50".parse::<CanonicalText<Price>>(), Err(DbError::NotCanonical));
 //! # Ok::<(), karat::ParseError>(())
 //! ```
+//!
+//! # PostgreSQL
+//!
+//! With the feature `postgres-types` the crates `postgres` and `tokio-postgres` write and read
+//! these types, in every storage:
+//!
+//! | Type | Writes | Reads |
+//! |---|---|---|
+//! | [`Decimal`](crate::Decimal), [`Scaled`](crate::Scaled) | `NUMERIC` | `NUMERIC` |
+//! | [`Rounded`](crate::Rounded) | `NUMERIC` | `NUMERIC`, `REAL` and `DOUBLE PRECISION`, rounded once |
+//! | [`Uint`](crate::Uint) to 63 bits, [`Int`](crate::Int) to 64 | `NUMERIC`, `BIGINT`, `INTEGER` to 31 bits (signed 32), `SMALLINT` to 15 (signed 16) | the same four, a `NUMERIC` without a fraction |
+//! | wider integers | `NUMERIC` | the same four |
+//! | [`NonZeroUint`](crate::NonZeroUint), [`NonZeroInt`](crate::NonZeroInt) | as the integer | as the integer; zero is an error |
+//! | [`FixedBytes`](crate::FixedBytes), [`FixedHash`](crate::FixedHash), [`FixedBits`](crate::FixedBits) | `BYTEA` | `BYTEA` of exactly their bytes |
+//! | [`Wrapping`](crate::Wrapping), [`Saturating`](crate::Saturating) | as the value | as the value |
+//! | [`OrderedBytes`] | `BYTEA` | `BYTEA` |
+//! | [`CanonicalText`] | `TEXT`, `VARCHAR` | `TEXT`, `VARCHAR` |
+//! | [`Coefficient`] | `BIGINT` | `BIGINT`, `INTEGER`, `SMALLINT`, and a `NUMERIC` without a scale |
+//!
+//! `Vec<T>` and `Vec<Option<T>>` are the arrays of these types. On a `NUMERIC` column SQL compares,
+//! sorts and adds as the values do, so there the type itself is the right form of a decimal.
+//!
+//! - A value of the server that a type does not hold is a [`DbError`], which
+//!   [`DbError::find`] finds in the error of the driver. A column or a parameter of another type is
+//!   the driver's `WrongType`, and a `NULL` for a type that is no `Option` its `WasNull`.
+//! - A `Decimal` and a `Scaled` read a number that they hold exactly, and nothing else. A `Decimal`
+//!   writes every fraction digit of its type, and a `Scaled` keeps its scale, to 16383, in a column
+//!   without one.
+//! - PostgreSQL rounds a value to the scale of the column when it is written, without an error:
+//!   1.005 becomes 1.01 in `NUMERIC(10, 2)`. Give the column the scale of the type.
+//! - A quotient, `avg` included, is rounded by the server and reads without an error where the type
+//!   has room: 10 divided by 3 is 3.3333333333333333. Divide in Rust.
+//! - An integer column is never read as a decimal, because 1250 may be cents.
+//! - A float is read by its shortest text, so that 0.01 stays 0.01 in every rounding mode, and only
+//!   by a `Rounded`, because a float is seldom the number that was meant.
+//! - A `Uint<U64>` is a `NUMERIC`, so `WHERE id = $1` on a `BIGINT` column is an error. Declare the
+//!   column `NUMERIC(20, 0)`, or use [`u63`](crate::u63).
 
 pub use coefficient::{Coefficient, CoefficientValue};
 pub use error::DbError;
