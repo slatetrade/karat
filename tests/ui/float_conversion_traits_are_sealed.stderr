@@ -1,0 +1,106 @@
+error[E0277]: the trait bound `Local: karat::float::convert::sealed::Source` is not satisfied
+ --> tests/ui/float_conversion_traits_are_sealed.rs:3:29
+  |
+3 | impl karat::FloatSource for Local {}
+  |                             ^^^^^ unsatisfied trait bound
+  |
+help: the trait `karat::float::convert::sealed::Source` is not implemented for `Local`
+ --> tests/ui/float_conversion_traits_are_sealed.rs:1:1
+  |
+1 | struct Local;
+  | ^^^^^^^^^^^^
+  = help: the following other types implement trait `karat::float::convert::sealed::Source`:
+            &S
+            f32
+            f64
+            i128
+            i16
+            i32
+            i64
+            i8
+          and $N others
+note: required by a bound in `FloatSource`
+ --> src/float/convert.rs
+  |
+  | pub trait FloatSource: Source {}
+  |                        ^^^^^^ required by this bound in `FloatSource`
+  = note: `FloatSource` is a "sealed trait", because to implement it you also need to implement `karat::float::convert::sealed::Source`, which is not accessible; this is usually done to force you to use one of the provided types that already implement it
+  = help: the following types implement the trait:
+            &S
+            karat::Float<E, M, C, R>
+            f32
+            f64
+            u8
+            u16
+            u32
+            u64
+          and $N others
+
+error[E0277]: the trait bound `Local: karat::float::convert::sealed::Target` is not satisfied
+ --> tests/ui/float_conversion_traits_are_sealed.rs:4:30
+  |
+4 | impl karat::IntFromFloat for Local {}
+  |                              ^^^^^ unsatisfied trait bound
+  |
+help: the trait `karat::float::convert::sealed::Target` is not implemented for `Local`
+ --> tests/ui/float_conversion_traits_are_sealed.rs:1:1
+  |
+1 | struct Local;
+  | ^^^^^^^^^^^^
+  = help: the following other types implement trait `karat::float::convert::sealed::Target`:
+            i128
+            i16
+            i32
+            i64
+            i8
+            isize
+            u128
+            u16
+          and $N others
+note: required by a bound in `IntFromFloat`
+ --> src/float/convert.rs
+  |
+  | pub trait IntFromFloat: Target {}
+  |                         ^^^^^^ required by this bound in `IntFromFloat`
+  = note: `IntFromFloat` is a "sealed trait", because to implement it you also need to implement `karat::float::convert::sealed::Target`, which is not accessible; this is usually done to force you to use one of the provided types that already implement it
+  = help: the following types implement the trait:
+            u8
+            u16
+            u32
+            u64
+            u128
+            usize
+            i8
+            i16
+          and $N others
+
+error[E0277]: the trait bound `Local: BinaryFloat` is not satisfied
+ --> tests/ui/float_conversion_traits_are_sealed.rs:5:6
+  |
+5 | impl karat::FloatWidenFrom<Local> for f32 {}
+  |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+  |
+help: the trait `BinaryFloat` is not implemented for `Local`
+ --> tests/ui/float_conversion_traits_are_sealed.rs:1:1
+  |
+1 | struct Local;
+  | ^^^^^^^^^^^^
+help: the following other types implement trait `BinaryFloat`
+ --> src/float/traits.rs
+  |
+  | / impl<E, M, C, R> BinaryFloat for Float<E, M, C, R>
+  | | where
+  | |   (E, M, C): FloatLayout<R>,
+  | |   R: FloatRepr,
+  | |_______________^ `karat::Float<E, M, C, R>`
+...
+  |   impl BinaryFloat for f32 {
+  |   ^^^^^^^^^^^^^^^^^^^^^^^^ `f32`
+...
+  |   impl BinaryFloat for f64 {
+  |   ^^^^^^^^^^^^^^^^^^^^^^^^ `f64`
+note: required by a bound in `FloatWidenFrom`
+ --> src/float/convert.rs
+  |
+  | pub trait FloatWidenFrom<S: BinaryFloat>: BinaryFloat {
+  |                             ^^^^^^^^^^^ required by this bound in `FloatWidenFrom`

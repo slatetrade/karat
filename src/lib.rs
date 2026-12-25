@@ -640,7 +640,10 @@
 //! in a mode, saturating, checked and exact, and to them, rounds to an integral value in every
 //! mode, and steps to the next value up and down, as `const fn`s. A conversion rounds the exact
 //! value once, and so does one between any two formats through [`aliases::f128`], which holds
-//! every value of every format.
+//! every value of every format. [`FloatSource`] converts any float and any native integer into any
+//! float with one rounding, [`FloatWidenFrom`] widens a float into the formats that hold every
+//! value of its own, checked by the compiler, and [`IntFromFloat`] takes a float into a native
+//! integer, truncated.
 //!
 //! ```
 //! use karat::{FloatClass, aliases::f16, bf16, f80};
@@ -1406,7 +1409,8 @@ pub use decimal::{
 pub use decimal::{DecimalMaths, MathsError};
 pub use float::{
   BinaryFloat, BinaryFormat, FiniteOnly, Float, FloatClass, FloatEncoding, FloatInfinity,
-  FloatLayout, FloatNan, FloatRepr, Ieee, InfinityEncoding, NanEncoding, NanOnly, X87,
+  FloatLayout, FloatNan, FloatRepr, FloatSource, FloatWidenFrom, Ieee, InfinityEncoding,
+  IntFromFloat, NanEncoding, NanOnly, X87,
 };
 pub use hash::{Abbr, FixedHash, HashBytes, HashBytesArray};
 #[cfg(feature = "bs58")]

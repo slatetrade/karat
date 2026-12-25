@@ -1,0 +1,74 @@
+error[E0277]: the trait bound `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, UInt<UInt<UInt<UTerm, B1>, B1>, B1>, Ieee, u16>: From<u16>` is not satisfied
+ --> tests/ui/float_from_inexact.rs:5:11
+  |
+5 |   let _ = bf16::from(1u16);
+  |           ^^^^ unsatisfied trait bound
+  |
+  = help: the trait `From<u16>` is not implemented for `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, UInt<UInt<UInt<UTerm, B1>, B1>, B1>, Ieee, u16>`
+help: the following other types implement trait `From<T>`
+ --> src/float/convert.rs
+  |
+  | /     impl<R> From<$native> for Float<$e, $m, $c, R>
+  | |     where
+  | |       ($e, $m, $c): FloatLayout<R>,
+  | |       R: FloatRepr,
+  | |                   ^
+  | |                   |
+  | |___________________`karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B1>, UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, X87, R>`
+  |                     `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B1>, UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B0>, B0>, B0>, B0>, Ieee, R>`
+...
+  | / from_integers! {
+  | |   (U5, U10, Ieee): u8, i8;
+  | |   (U8, U7, Ieee): u8, i8;
+  | |   (U15, U64, X87): u8, u16, u32, u64, i8, i16, i32, i64;
+  | |   (U15, U112, Ieee): u8, u16, u32, u64, i8, i16, i32, i64;
+  | | }
+  | |_- in this macro invocation
+  = note: this error originates in the macro `from_integers` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, UInt<UInt<UTerm, B1>, B1>, NanOnly, u8>: From<u8>` is not satisfied
+ --> tests/ui/float_from_inexact.rs:6:11
+  |
+6 |   let _ = f8e4m3::from(1u8);
+  |           ^^^^^^ the trait `From<u8>` is not implemented for `karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, UInt<UInt<UTerm, B1>, B1>, NanOnly, u8>`
+  |
+help: the following other types implement trait `From<T>`
+ --> src/float/convert.rs
+  |
+  | /     impl<R> From<$native> for Float<$e, $m, $c, R>
+  | |     where
+  | |       ($e, $m, $c): FloatLayout<R>,
+  | |       R: FloatRepr,
+  | |                   ^
+  | |                   |
+  | |                   `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, UInt<UInt<UInt<UTerm, B1>, B1>, B1>, Ieee, R>`
+  | |                   `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B1>, UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, X87, R>`
+  | |___________________`karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B1>, UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B0>, B0>, B0>, B0>, Ieee, R>`
+  |                     `karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, Ieee, R>`
+...
+  | / from_integers! {
+  | |   (U5, U10, Ieee): u8, i8;
+  | |   (U8, U7, Ieee): u8, i8;
+  | |   (U15, U64, X87): u8, u16, u32, u64, i8, i16, i32, i64;
+  | |   (U15, U112, Ieee): u8, u16, u32, u64, i8, i16, i32, i64;
+  | | }
+  | |_- in this macro invocation
+  = note: this error originates in the macro `from_integers` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, UInt<UInt<UTerm, B1>, B0>, Ieee, u8>: From<karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, UInt<UInt<UTerm, B1>, B1>, NanOnly, u8>>` is not satisfied
+ --> tests/ui/float_from_inexact.rs:7:11
+  |
+7 |   let _ = f8e5m2::from(f8e4m3::ONE);
+  |           ^^^^^^ unsatisfied trait bound
+  |
+  = help: the trait `From<karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, UInt<UInt<UTerm, B1>, B1>, NanOnly, u8>>` is not implemented for `karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, UInt<UInt<UTerm, B1>, B0>, Ieee, u8>`
+  = help: the following other types implement trait `From<T>`:
+            `karat::Float<E, M, C, R>` implements `From<bool>`
+            `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, UInt<UInt<UInt<UTerm, B1>, B1>, B1>, Ieee, R>` implements `From<i8>`
+            `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, UInt<UInt<UInt<UTerm, B1>, B1>, B1>, Ieee, R>` implements `From<u8>`
+            `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B1>, UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, X87, R>` implements `From<f32>`
+            `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B1>, UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, X87, R>` implements `From<f64>`
+            `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B1>, UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, X87, R>` implements `From<i16>`
+            `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B1>, UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, X87, R>` implements `From<i32>`
+            `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B1>, UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, X87, R>` implements `From<i64>`
+          and $N others

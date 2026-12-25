@@ -1,0 +1,53 @@
+error[E0277]: `karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, UInt<UInt<UTerm, B1>, B0>, Ieee, u8>` does not hold every value of `karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, UInt<UInt<UTerm, B1>, B1>, NanOnly, u8>`
+ --> tests/ui/float_widen_to_fewer_values.rs:5:31
+  |
+5 |   let _ = f8e4m3::ONE.widen::<f8e5m2>();
+  |                       -----   ^^^^^^ some value of the source is not a value of this float
+  |                       |
+  |                       required by a bound introduced by this call
+  |
+  = help: the trait `FloatWidenFrom<karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, UInt<UInt<UTerm, B1>, B1>, NanOnly, u8>>` is not implemented for `karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, UInt<UInt<UTerm, B1>, B0>, Ieee, u8>`
+  = note: `cast` converts to the nearest value, and `round_from`, `saturating_from`, `checked_from` and `exact_from` of the target in the other ways
+  = help: the following other types implement trait `FloatWidenFrom<S>`:
+            `karat::Float<E, M, C, Q>` implements `FloatWidenFrom<karat::Float<E, M, C, R>>`
+            `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, UInt<UInt<UInt<UTerm, B1>, B1>, B1>, Ieee, Q>` implements `FloatWidenFrom<karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, UInt<UInt<UTerm, B1>, B1>, NanOnly, R>>`
+            `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, UInt<UInt<UInt<UTerm, B1>, B1>, B1>, Ieee, Q>` implements `FloatWidenFrom<karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, UInt<UInt<UTerm, B1>, B0>, Ieee, R>>`
+            `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, UInt<UInt<UInt<UTerm, B1>, B1>, B1>, Ieee, Q>` implements `FloatWidenFrom<karat::Float<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UTerm, B1>, B1>, FiniteOnly, R>>`
+            `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, UInt<UInt<UInt<UTerm, B1>, B1>, B1>, Ieee, Q>` implements `FloatWidenFrom<karat::Float<UInt<UInt<UTerm, B1>, B0>, UInt<UTerm, B1>, FiniteOnly, R>>`
+            `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, UInt<UInt<UInt<UTerm, B1>, B1>, B1>, Ieee, Q>` implements `FloatWidenFrom<karat::Float<UInt<UInt<UTerm, B1>, B1>, UInt<UInt<UTerm, B1>, B0>, FiniteOnly, R>>`
+            `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B1>, UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, X87, Q>` implements `FloatWidenFrom<karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, UInt<UInt<UInt<UTerm, B1>, B1>, B1>, Ieee, R>>`
+            `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B1>, UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, X87, Q>` implements `FloatWidenFrom<karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, UInt<UInt<UTerm, B1>, B1>, NanOnly, R>>`
+          and $N others
+note: required by a bound in `karat::float::convert::<impl karat::Float<E, M, C, R>>::widen`
+ --> src/float/convert.rs
+  |
+  | impl<E, M, C, R> Float<E, M, C, R>
+...
+  |   pub fn widen<T: FloatWidenFrom<Self>>(self) -> T {
+  |                   ^^^^^^^^^^^^^^^^^^^^ required by this bound in `karat::float::convert::<impl Float<E, M, C, R>>::widen`
+
+error[E0277]: `karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, UInt<UInt<UTerm, B1>, B1>, NanOnly, u8>` does not hold every value of `karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, UInt<UInt<UTerm, B1>, B0>, Ieee, u8>`
+ --> tests/ui/float_widen_to_fewer_values.rs:6:31
+  |
+6 |   let _: f8e4m3 = f8e5m2::ONE.widen();
+  |                               ^^^^^ some value of the source is not a value of this float
+  |
+  = help: the trait `FloatWidenFrom<karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, UInt<UInt<UTerm, B1>, B0>, Ieee, u8>>` is not implemented for `karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, UInt<UInt<UTerm, B1>, B1>, NanOnly, u8>`
+  = note: `cast` converts to the nearest value, and `round_from`, `saturating_from`, `checked_from` and `exact_from` of the target in the other ways
+  = help: the following other types implement trait `FloatWidenFrom<S>`:
+            `karat::Float<E, M, C, Q>` implements `FloatWidenFrom<karat::Float<E, M, C, R>>`
+            `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, UInt<UInt<UInt<UTerm, B1>, B1>, B1>, Ieee, Q>` implements `FloatWidenFrom<karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, UInt<UInt<UTerm, B1>, B1>, NanOnly, R>>`
+            `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, UInt<UInt<UInt<UTerm, B1>, B1>, B1>, Ieee, Q>` implements `FloatWidenFrom<karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, UInt<UInt<UTerm, B1>, B0>, Ieee, R>>`
+            `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, UInt<UInt<UInt<UTerm, B1>, B1>, B1>, Ieee, Q>` implements `FloatWidenFrom<karat::Float<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UTerm, B1>, B1>, FiniteOnly, R>>`
+            `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, UInt<UInt<UInt<UTerm, B1>, B1>, B1>, Ieee, Q>` implements `FloatWidenFrom<karat::Float<UInt<UInt<UTerm, B1>, B0>, UInt<UTerm, B1>, FiniteOnly, R>>`
+            `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, UInt<UInt<UInt<UTerm, B1>, B1>, B1>, Ieee, Q>` implements `FloatWidenFrom<karat::Float<UInt<UInt<UTerm, B1>, B1>, UInt<UInt<UTerm, B1>, B0>, FiniteOnly, R>>`
+            `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B1>, UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, X87, Q>` implements `FloatWidenFrom<karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, UInt<UInt<UInt<UTerm, B1>, B1>, B1>, Ieee, R>>`
+            `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B1>, UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, X87, Q>` implements `FloatWidenFrom<karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, UInt<UInt<UTerm, B1>, B1>, NanOnly, R>>`
+          and $N others
+note: required by a bound in `karat::float::convert::<impl karat::Float<E, M, C, R>>::widen`
+ --> src/float/convert.rs
+  |
+  | impl<E, M, C, R> Float<E, M, C, R>
+...
+  |   pub fn widen<T: FloatWidenFrom<Self>>(self) -> T {
+  |                   ^^^^^^^^^^^^^^^^^^^^ required by this bound in `karat::float::convert::<impl Float<E, M, C, R>>::widen`
