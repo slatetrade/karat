@@ -8,11 +8,12 @@ use num_bigint::BigInt;
 use typenum::{U0, U1};
 
 use crate::{
-  Decimal, RoundingMode,
+  B8, B32, B160, B256, B520, B2048, Decimal, FixedByteSeq, FixedBytes, FixedHash, H1, H20, H160,
+  H256, H520, RoundingMode,
   layout::{InlineStorage, Layout, LayoutDigits, Storage},
   sample::{
     MODES,
-    tests::{SAMPLES, SplitMix, big, check_values, for_each_type, samples},
+    tests::{SAMPLES, SplitMix, big, check_bytes_values, check_values, for_each_type, samples},
   },
 };
 
@@ -204,4 +205,141 @@ fn modes_from_bytes() {
     .map(|_| <RoundingMode as Arbitrary<'_>>::arbitrary(&mut data).unwrap())
     .collect();
   assert!(MODES.iter().all(|mode| modes.contains(mode)));
+}
+
+/// Checks `Arbitrary` for a `FixedBytes` / `FixedHash` type: exact `size_hint` `(lower, upper)`
+/// achieved by shortest and longest paths, every prefix and empty slice produces canonical values,
+/// and random bytes hit all structured boundaries within `[lower, upper]` bytes per draw.
+#[inline(never)]
+fn check_arbitrary_bytes<T>(name: &str)
+where
+  T: FixedByteSeq + for<'a> Arbitrary<'a>,
+{
+  let bits = T::BITS;
+  let byte_len = T::BYTES;
+  let (lower, upper) = T::size_hint(0);
+  let upper = upper.expect("upper bound");
+
+  if bits == 0 {
+    assert_eq!((lower, upper), (0, 0), "{name}");
+    let mut data = Unstructured::new(&[0xff]);
+    let val = T::arbitrary(&mut data).unwrap();
+    assert_eq!(val, T::zero(), "{name}");
+    assert_eq!(data.len(), 1, "{name}: U0 reads 0 bytes");
+    return;
+  }
+
+  assert_eq!(lower, 2, "{name}");
+
+  // Shortest path: edge branch (`0`), edge kind `Zero` (`0`).
+  let mut shortest = Unstructured::new(&[0, 0, 0xff, 0xff]);
+  let val = T::arbitrary(&mut shortest).unwrap();
+  assert_eq!(val, T::zero(), "{name}");
+  assert_eq!(4 - shortest.len(), lower, "{name}: shortest path");
+
+  // Longest path: `LeadingZeroBytes` (`0, 5, 0..0, payload`) for `byte_len >= 2`, or
+  // `SingleBit` (`0, 2, 0`) for `byte_len == 1`.
+  let mut longest_input = if byte_len >= 2 {
+    let mut v = vec![0u8, 5u8];
+    if byte_len - 1 > 256 {
+      v.push(0);
+    }
+    if byte_len - 1 >= 2 {
+      v.push(0);
+    }
+    v.extend(core::iter::repeat_n(0x42u8, byte_len - 1));
+    v
+  } else if bits >= 2 {
+    vec![0u8, 2u8, 0u8]
+  } else {
+    vec![0u8, 0u8]
+  };
+  longest_input.extend([0xaa, 0xbb, 0xcc]);
+  let mut u_long = Unstructured::new(&longest_input);
+  let _ = T::arbitrary(&mut u_long).unwrap();
+  assert_eq!(
+    longest_input.len() - u_long.len(),
+    upper,
+    "{name}: longest path reads exact upper bound"
+  );
+
+  // Every prefix (including empty `&[]`) yields a canonical value.
+  let mut buf = vec![0u8; byte_len];
+  for len in 0..=upper.min(64) {
+    let mut u = Unstructured::new(&longest_input[..len]);
+    let val = T::arbitrary(&mut u).unwrap();
+    val.copy_be_bytes_to(&mut buf);
+    assert_eq!(T::try_from_slice(&buf).as_ref(), Ok(&val), "{name}: {len}");
+  }
+
+  // Random bytes draw values within `[lower, upper]` bytes and cover all boundaries.
+  let mut rng = SplitMix(0xa4b1_f100 ^ u64::from(bits));
+  let raw: Vec<u8> = (0..SAMPLES * upper).map(|_| rng.next_u64() as u8).collect();
+  let mut data = Unstructured::new(&raw);
+  let values: Vec<T> = (0..SAMPLES)
+    .map(|_| {
+      let before = data.len();
+      let val = T::arbitrary(&mut data).unwrap();
+      let used = before - data.len();
+      assert!(
+        lower <= used && used <= upper,
+        "{name}: used {used} outside {lower}..={upper}"
+      );
+      val
+    })
+    .collect();
+  check_bytes_values(name, &values);
+}
+
+#[test]
+fn fixed_bytes_and_fixed_hash_from_arbitrary_bytes() {
+  use typenum::{U7, U12};
+
+  check_arbitrary_bytes::<FixedBytes<U0>>("FixedBytes<U0>");
+  check_arbitrary_bytes::<FixedHash<U0>>("FixedHash<U0>");
+  check_arbitrary_bytes::<FixedBytes<U1>>("FixedBytes<U1>");
+  check_arbitrary_bytes::<H1>("H1");
+  check_arbitrary_bytes::<FixedBytes<U7>>("FixedBytes<U7>");
+  check_arbitrary_bytes::<B8>("B8");
+  check_arbitrary_bytes::<FixedBytes<U12>>("FixedBytes<U12>");
+  check_arbitrary_bytes::<H20>("H20");
+  check_arbitrary_bytes::<B32>("B32");
+  check_arbitrary_bytes::<B160>("B160");
+  check_arbitrary_bytes::<H160>("H160");
+  check_arbitrary_bytes::<B256>("B256");
+  check_arbitrary_bytes::<H256>("H256");
+  check_arbitrary_bytes::<B520>("B520");
+  check_arbitrary_bytes::<H520>("H520");
+  check_arbitrary_bytes::<B2048>("B2048");
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn fixed_bytes_and_hash_heap_arbitrary() {
+  use std::{boxed::Box, rc::Rc};
+
+  use typenum::U256;
+
+  use crate::{BytesRepr, FitsBytes, web3::BoxedBloom};
+
+  fn check_heap<B: FitsBytes<R>, R: BytesRepr>(name: &str) {
+    check_arbitrary_bytes::<FixedBytes<B, R>>(name);
+    check_arbitrary_bytes::<FixedHash<B, R>>(name);
+  }
+
+  check_arbitrary_bytes::<BoxedBloom>("BoxedBloom");
+  check_heap::<U256, Box<[u64; 4]>>("Box<[u64; 4]>");
+  check_heap::<U256, Rc<[u64; 4]>>("Rc<[u64; 4]>");
+
+  #[cfg(target_has_atomic = "ptr")]
+  {
+    use std::sync::Arc;
+    check_heap::<U256, Arc<[u64; 4]>>("Arc<[u64; 4]>");
+  }
+
+  #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+  {
+    use triomphe::Arc as TriompheArc;
+    check_heap::<U256, TriompheArc<[u64; 4]>>("triomphe::Arc<[u64; 4]>");
+  }
 }
