@@ -84,6 +84,13 @@ FEATURES
 - With the `postgres-types` feature, `Float` of at most 16 bits maps to `REAL` and
   `DOUBLE PRECISION`, and their arrays, which hold each of its values. Reading rounds once, and a
   number beyond the range of the format is an error.
+- Optional `diesel` (`2`, `default-features = false`) integration across all inline and heap
+  storages, with the errors of `karat::db`:
+  - The feature `diesel`: `AsExpression` and `Queryable`, a decimal as `Numeric`, an integer as
+    `SmallInt`, `Integer`, `BigInt` and `Numeric`, `FixedBytes`, `FixedHash`, `FixedBits` and
+    `OrderedBytes` as `Binary`, `CanonicalText` as `Text`, and `Coefficient` as `BigInt`.
+  - The feature `diesel-postgres`: what `postgres-types` writes and reads, and their arrays. An
+    integer for a column that does not hold all of its values does not compile.
 
 # 0.1.0 (December 26th, 2026)
 

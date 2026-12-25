@@ -1107,6 +1107,18 @@
 //! runtime, TLS or the macros of `sqlx`. Bytes and texts take one heap block on their way to the
 //! driver, and so does a `DECIMAL` of MySQL, which is a text.
 //!
+//! # Optional `diesel` integration
+//!
+//! The crate `diesel` (`2`) writes and reads the types of this crate in every storage, with one
+//! feature for each database: `diesel-postgres`. Its values have the types that a schema names, as
+//! [the module `db`](db#in-a-schema-and-in-a-query-of-diesel) says, which begins with a `sum` that
+//! reads as another amount. The feature `diesel` alone gives these types to the values, and the
+//! feature of a database writes and reads them.
+//!
+//! The feature of a database links the standard library, and none turns on `std` or `alloc` of this
+//! crate, nor a client library. Beside the storage of a value and the buffer of `diesel`, bytes
+//! take one heap block, and so does an integer of more than 4119 bits in a `Numeric`.
+//!
 //! # Optional `zeroize` integration
 //!
 //! The `zeroize` (`1`, `default-features = false`) feature is pure `no_std` and turns on neither
@@ -1130,8 +1142,8 @@
 //! - A heap block that karat allocates for itself is zeroed before it is freed, on return and on
 //!   unwinding, without another allocation: the working space of wide arithmetic, where it is on
 //!   the heap (see [Working space](#working-space)), the digits that the iterator of `to_base_be`
-//!   holds, and the groups of a long integer that `postgres-types` writes. A buffer that an
-//!   operation returns is the caller's.
+//!   holds, the groups of a long integer that is written as a `NUMERIC`, and the bytes of a value
+//!   that `diesel` copies into its buffer. A buffer that an operation returns is the caller's.
 //! - **Nothing on the stack is zeroed:** not the working space that stays there, which is all of it
 //!   up to [`WORK_STACK`], and at every width in a `const fn` and in an inline storage without
 //!   `small-stack`; not the copies of operands; and not a result, which is built on the stack and

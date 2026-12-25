@@ -72,6 +72,9 @@
 //! `Vec<T>` and `Vec<Option<T>>` are the arrays of these types. On a `NUMERIC` column SQL compares,
 //! sorts and adds as the values do, so there the type itself is the right form of a decimal.
 //!
+//! The crate `diesel`, with the feature `diesel-postgres`, writes and reads them by the types of
+//! its schema: the section on `diesel` has those types, and says where its errors are.
+//!
 //! `postgres` asks the server for the type of a parameter, and writes one that the table has for
 //! the value or nothing: every other column is an error. `sqlx` names the type itself, for an
 //! integer the narrowest that holds the whole type, and the server then converts the value to the
@@ -261,6 +264,7 @@
 //! holds, so writing or reading one there does not compile. Store its [`CanonicalText`], of at most
 //! 29 and 44 characters. To compute with it in SQL, store the `f64` of `to_f64`, which is rounded.
 #![cfg_attr(all(feature = "sqlx", not(doctest)), doc = include_str!("sqlx.md"))]
+#![cfg_attr(all(feature = "diesel", not(doctest)), doc = include_str!("diesel.md"))]
 
 pub use coefficient::{Coefficient, CoefficientValue};
 pub use error::DbError;
