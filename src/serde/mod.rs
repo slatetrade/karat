@@ -1,9 +1,8 @@
 //! `serde` support: the forms in which the types of this crate are written and read, and helper
 //! modules that write and read an integer in another form, for `#[serde(with = "...")]`.
 //!
-//! The impls are written against `serde_core`, whose traits `serde` re-exports from version
-//! 1.0.220 on, so they need a build whose `serde` is 1.0.220 or later. The feature turns on no
-//! feature of any other crate, and karat allocates nothing to write or read a value.
+//! The impls are written against `serde_core`, whose traits `serde` re-exports. The feature turns
+//! on no feature of any other crate, and karat allocates nothing to write or read a value.
 //!
 //! # The forms of the types
 //!
