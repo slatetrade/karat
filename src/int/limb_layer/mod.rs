@@ -2139,13 +2139,15 @@ macro_rules! limb_layer {
     }
 
     /// `lhs * rhs` modulo `2^(B * N)` written into zeroed `product`, returning whether the
-    /// product is `2^(B * N)` or more, without materializing `([Limb; N], bool)`.
+    /// product is `2^(B * N)` or more, without materializing `([Limb; N], bool)`. Requires `la` and
+    /// `lb` to be the significant limbs of `lhs` and `rhs`.
     const fn overflowing_mul_into<const N: usize>(
       product: &mut [Limb; N],
       lhs: &[Limb; N],
       rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
     ) -> bool {
-      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
       #[cfg(target_pointer_width = "16")]
       {
         if smaller(la, lb) < THRESHOLDS.karatsuba {
@@ -2184,8 +2186,9 @@ macro_rules! limb_layer {
       lhs: &[Limb; N],
       rhs: &[Limb; N],
     ) -> ([Limb; N], bool) {
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
       let mut product = [0; N];
-      let overflow = overflowing_mul_into(&mut product, lhs, rhs);
+      let overflow = overflowing_mul_into(&mut product, lhs, rhs, la, lb);
       (product, overflow)
     }
 
@@ -2197,6 +2200,18 @@ macro_rules! limb_layer {
       place: Work,
     ) -> ([Limb; N], bool) {
       let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+      overflowing_mul_sized_at(lhs, rhs, la, lb, place)
+    }
+
+    /// `overflowing_mul_at` for a caller that knows `la` and `lb`, the significant limbs of `lhs`
+    /// and `rhs`.
+    fn overflowing_mul_sized_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+      place: Work,
+    ) -> ([Limb; N], bool) {
       if smaller(la, lb) < THRESHOLDS.karatsuba {
         let mut product = [0; N];
         let overflow = overflowing_mul_rows_into(&mut product, lhs, rhs, la, lb);
@@ -2248,15 +2263,28 @@ macro_rules! limb_layer {
       place: Work,
       work: &mut ProductWork,
     ) -> ([Limb; N], bool) {
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+      overflowing_mul_sized_in_fold(lhs, rhs, la, lb, place, work)
+    }
+
+    /// `overflowing_mul_in_fold` for a caller that knows `la` and `lb`, the significant limbs of
+    /// `lhs` and `rhs`.
+    fn overflowing_mul_sized_in_fold<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+      place: Work,
+      work: &mut ProductWork,
+    ) -> ([Limb; N], bool) {
       #[cfg(any(feature = "std", feature = "alloc"))]
       if place.is_heap() && const { spills(overflowing_mul_fast_arrays(N), N) } {
-        let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
         if work.block.is_empty() {
           // A step that multiplies by rows or in the local buffer takes no block.
           if smaller(la, lb) < THRESHOLDS.karatsuba
             || overflowing_mul_need(la, lb, N, THRESHOLDS) <= SPILL_LIMBS
           {
-            return overflowing_mul_at(lhs, rhs, place);
+            return overflowing_mul_sized_at(lhs, rhs, la, lb, place);
           }
           let bound = overflowing_mul_bound(N, THRESHOLDS);
           if !fits_allocation(bound, isize::MAX as usize) {
@@ -2275,13 +2303,14 @@ macro_rules! limb_layer {
       }
       #[cfg(not(any(feature = "std", feature = "alloc")))]
       let _ = work;
-      overflowing_mul_at(lhs, rhs, place)
+      overflowing_mul_sized_at(lhs, rhs, la, lb, place)
     }
 
     /// `lhs * rhs` modulo `2^(B * N)`. Requires the product to be representable.
     pub(crate) const fn mul<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> [Limb; N] {
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
       let mut product = [0; N];
-      let overflow = overflowing_mul_into(&mut product, lhs, rhs);
+      let overflow = overflowing_mul_into(&mut product, lhs, rhs, la, lb);
       debug_assert!(!overflow, "multiplication overflowed");
       product
     }
@@ -3940,18 +3969,18 @@ macro_rules! limb_layer {
       }
     }
 
-    /// Parses `digits`, the digits of `radix` without a sign, as a magnitude of at most
-    /// `2^limit - 1`, or of at most `2^limit` if `power`, with the errors of the native
-    /// `from_str_radix` from the left: a byte that is not a digit of `radix` is `InvalidDigit`,
-    /// unless the digits before it already exceed the limit, which is `PosOverflow`, or
-    /// `NegOverflow` if `negative`. No digits are zero. Requires `2 <= radix <= 36` and
-    /// `limit <= B * N`, and `limit < B * N` if `power`.
+    /// Parses `digits`, the digits of `radix` without a sign, and `_` separators if `UNDERSCORES`,
+    /// as a magnitude of at most `2^limit - 1`, or of at most `2^limit` if `power`, with the errors
+    /// of the native `from_str_radix` from the left: a byte that is not a digit of `radix` is
+    /// `InvalidDigit`, unless the digits before it already exceed the limit, which is
+    /// `PosOverflow`, or `NegOverflow` if `negative`. No digits are zero. Requires
+    /// `2 <= radix <= 36` and `limit <= B * N`, and `limit < B * N` if `power`.
     ///
     /// The digits are gathered in a `u64` and appended `chunk_digits(radix)` at a time, each chunk
     /// with one pass over the limbs. The value only grows with each digit, so the limit checked
     /// after each chunk and before a byte that is not a digit gives the error that a check after
     /// each digit gives.
-    pub(crate) const fn parse_magnitude<const N: usize>(
+    pub(crate) const fn parse_magnitude<const N: usize, const UNDERSCORES: bool>(
       digits: &[u8],
       radix: u32,
       limit: u32,
@@ -3965,6 +3994,10 @@ macro_rules! limb_layer {
       let (mut chunk, mut scale, mut count) = (0, 1, 0);
       let mut i = 0;
       while i < digits.len() {
+        if UNDERSCORES && digits[i] == b'_' {
+          i += 1;
+          continue;
+        }
         let digit = match digit_value(digits[i], radix) {
           Some(digit) => digit,
           // The digits before the byte decide whether an overflow came first.
@@ -4005,8 +4038,8 @@ macro_rules! limb_layer {
       match src {
         [] => Err(parse_errors::EMPTY),
         [b'+' | b'-'] => Err(parse_errors::INVALID_DIGIT),
-        [b'+', digits @ ..] => parse_magnitude(digits, radix, bits, false, false),
-        digits => parse_magnitude(digits, radix, bits, false, false),
+        [b'+', digits @ ..] => parse_magnitude::<N, false>(digits, radix, bits, false, false),
+        digits => parse_magnitude::<N, false>(digits, radix, bits, false, false),
       }
     }
 
@@ -4167,6 +4200,91 @@ macro_rules! limb_layer {
       (zero_extend(&raw, bits), overflow || !fits_bits(&raw, bits))
     }
 
+    /// The limbs of a storage from which the checked products and powers of both layers ask the bit
+    /// lengths of their operands before they multiply: in a shorter storage the product costs less
+    /// than the question.
+    pub(crate) const LENGTHS_FROM: usize = 9;
+
+    /// Returns `true` if the bit lengths of `lhs` and `rhs` prove their product to be `2^bits` or
+    /// more, as they do for nearly every product that is: the product of values of `a` and `b` bits
+    /// is `2^(a + b - 2)` or more. Below `LENGTHS_FROM` limbs, `false`. Requires both values below
+    /// `2^bits`, so that a zero operand proves nothing, and `la` and `lb` to be their significant
+    /// limbs.
+    const fn mul_overflows_by_length<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+      bits: u32,
+    ) -> bool {
+      N >= LENGTHS_FROM && significant_bits(lhs, la) + significant_bits(rhs, lb) >= bits as u64 + 2
+    }
+
+    /// `lhs * rhs` if it is below `2^bits`, or `None` otherwise, without a product where the bit
+    /// lengths of the operands prove the overflow. Requires `bits <= B * N` and both values below
+    /// `2^bits`.
+    pub(crate) const fn checked_mul_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> Option<[Limb; N]> {
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+      if mul_overflows_by_length(lhs, rhs, la, lb, bits) {
+        return None;
+      }
+      let mut product = [0; N];
+      let overflow = overflowing_mul_into(&mut product, lhs, rhs, la, lb);
+      if overflow || !fits_bits(&product, bits) {
+        None
+      } else {
+        Some(product)
+      }
+    }
+
+    /// `lhs * rhs` if it is below `2^bits`, or `None` otherwise, placing working space according to
+    /// `place`: none where the bit lengths of the operands prove the overflow. Requires
+    /// `bits <= B * N` and both values below `2^bits`.
+    pub(crate) fn checked_mul_bits_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      place: Work,
+    ) -> Option<[Limb; N]> {
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+      if mul_overflows_by_length(lhs, rhs, la, lb, bits) {
+        return None;
+      }
+      let (product, overflow) = overflowing_mul_sized_at(lhs, rhs, la, lb, place);
+      if overflow || !fits_bits(&product, bits) {
+        None
+      } else {
+        Some(product)
+      }
+    }
+
+    /// `lhs * rhs` if it is below `2^bits`, or `None` otherwise, as a step of a fold of products
+    /// whose steps share `work`, as `overflowing_mul_in_fold` computes it: a step takes no block
+    /// where the bit lengths of the operands prove its overflow. Requires `bits <= B * N` and both
+    /// values below `2^bits`.
+    pub(crate) fn checked_mul_bits_in_fold<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      place: Work,
+      work: &mut ProductWork,
+    ) -> Option<[Limb; N]> {
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+      if mul_overflows_by_length(lhs, rhs, la, lb, bits) {
+        return None;
+      }
+      let (product, overflow) = overflowing_mul_sized_in_fold(lhs, rhs, la, lb, place, work);
+      if overflow || !fits_bits(&product, bits) {
+        None
+      } else {
+        Some(product)
+      }
+    }
+
     /// `-value` modulo `2^bits`, and whether `value` is not zero. Requires `bits <= B * N` and
     /// `value` below `2^bits`.
     pub(crate) const fn overflowing_neg_bits<const N: usize>(
@@ -4214,6 +4332,67 @@ macro_rules! limb_layer {
         (difference, overflow || !carry)
       } else {
         (difference, overflow)
+      }
+    }
+
+    /// `lhs + rhs` modulo `2^bits`, with `rhs` read in two's complement, and where the exact sum
+    /// lies relative to `0..2^bits`: `Less` if negative, `Equal` if below `2^bits`, and `Greater`
+    /// if `2^bits` or more. Requires `bits <= B * N`, `lhs < 2^bits`, and `rhs` within the signed
+    /// range of `bits` bits.
+    pub(crate) const fn add_signed_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> ([Limb; N], Ordering) {
+      let (raw, carry) = overflowing_add(lhs, rhs);
+      // The limbs of a negative `rhs` read as `2^(B * N)` more than it, and a carry leaves as much
+      // out of `raw`: with one of the two alone the exact sum is not `raw`, but `2^(B * N)` less or
+      // more.
+      let order = match (limbs_fill(rhs, true) != 0, carry) {
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        _ if fits_bits(&raw, bits) => Ordering::Equal,
+        _ => Ordering::Greater,
+      };
+      (zero_extend(&raw, bits), order)
+    }
+
+    /// `lhs - rhs` modulo `2^bits`, with `rhs` read in two's complement, and where the exact
+    /// difference lies relative to `0..2^bits`, as [`add_signed_bits`] reports the sum. Requires
+    /// `bits <= B * N`, `lhs < 2^bits`, and `rhs` within the signed range of `bits` bits.
+    pub(crate) const fn sub_signed_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> ([Limb; N], Ordering) {
+      let (raw, borrow) = overflowing_sub(lhs, rhs);
+      // As in `add_signed_bits`, the other way around: `raw` is `2^(B * N)` more than the exact
+      // difference where the subtraction borrows, and as much less where `rhs` is negative.
+      let order = match (limbs_fill(rhs, true) != 0, borrow) {
+        (false, true) => Ordering::Less,
+        (true, false) => Ordering::Greater,
+        _ if fits_bits(&raw, bits) => Ordering::Equal,
+        _ => Ordering::Greater,
+      };
+      (zero_extend(&raw, bits), order)
+    }
+
+    /// `lhs - rhs` as a two's complement integer of `bits` bits, sign-extended to `N` limbs, or
+    /// `None` if it is outside the signed range of `bits` bits. Requires `bits <= B * N` and both
+    /// values below `2^bits`.
+    pub(crate) const fn checked_signed_diff_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> Option<[Limb; N]> {
+      let (difference, borrow) = overflowing_sub(lhs, rhs);
+      // The exact difference is above `-2^bits`, below `2^bits`, and negative if it borrows. It is
+      // within the signed range exactly when bit `bits - 1` is its sign, and the limbs then hold it
+      // sign-extended.
+      if bit(&difference, bits.wrapping_sub(1), bits) == borrow {
+        Some(difference)
+      } else {
+        None
       }
     }
 
@@ -9651,6 +9830,54 @@ macro_rules! limb_layer {
       (zero_extend(&raw, bits), overflow || !fits_bits(&raw, bits))
     }
 
+    /// Returns `true` if the bit length of `base` proves `base^exp` to be `2^bits` or more, as it
+    /// does for nearly every power that is: the power of a base of `b` bits is `2^((b - 1) * exp)`
+    /// or more. Below `LENGTHS_FROM` limbs, `false`. Requires `base` below `2^bits`.
+    pub(crate) const fn pow_overflows_by_length<const N: usize>(
+      base: &[Limb; N],
+      exp: u32,
+      bits: u32,
+    ) -> bool {
+      // Zero bits hold only zero, of whose powers `0^0` alone, one, is outside their range.
+      N >= LENGTHS_FROM
+        && bits > 0
+        && slice_bits(base).saturating_sub(1) as u64 * exp as u64 >= bits as u64
+    }
+
+    /// `base^exp` if it is below `2^bits`, or `None` otherwise, without a product where the bit
+    /// length of the base proves the overflow. Requires `bits <= B * N` and `base < 2^bits`.
+    pub(crate) const fn checked_pow_bits<const N: usize>(
+      base: &[Limb; N],
+      exp: u32,
+      bits: u32,
+    ) -> Option<[Limb; N]> {
+      if pow_overflows_by_length(base, exp, bits) {
+        return None;
+      }
+      match overflowing_pow_bits(base, exp, bits) {
+        (power, false) => Some(power),
+        (_, true) => None,
+      }
+    }
+
+    /// `base^exp` if it is below `2^bits`, or `None` otherwise, placing working space according to
+    /// `place`: none where the bit length of the base proves the overflow. Requires
+    /// `bits <= B * N` and `base < 2^bits`.
+    pub(crate) fn checked_pow_bits_at<const N: usize>(
+      base: &[Limb; N],
+      exp: u32,
+      bits: u32,
+      place: Work,
+    ) -> Option<[Limb; N]> {
+      if pow_overflows_by_length(base, exp, bits) {
+        return None;
+      }
+      match overflowing_pow_bits_at(base, exp, bits, place) {
+        (power, false) => Some(power),
+        (_, true) => None,
+      }
+    }
+
     /// The square root of `value`, rounded down.
     pub(crate) const fn isqrt<const N: usize>(value: &[Limb; N]) -> [Limb; N] {
       let log2 = match checked_ilog2(value) {
@@ -13435,6 +13662,18 @@ macro_rules! limb_layer {
       }
     }
 
+    /// Bits `start..start + bits` of `source`, zero-extended to `N` limbs: bit `start + k` of
+    /// `source` becomes bit `k`, and every bit from `bits` up is zero. Requires `bits <= B * N`
+    /// and `start + bits <= 128`.
+    #[inline]
+    pub(crate) const fn extract_bits<const N: usize>(
+      source: u128,
+      start: u32,
+      bits: u32,
+    ) -> [Limb; N] {
+      wrapping_read_bytes(&source.unbounded_shr(start).to_le_bytes(), false, bits)
+    }
+
     /// The low `bits / 8` bytes of `value` in reverse order: the limbs that hold the width,
     /// reversed limb by limb and byte by byte, hold them above the bytes of the top limb that are
     /// above the width, which a shift removes. Requires `bits` to be a multiple of 8,
@@ -13655,7 +13894,7 @@ macro_rules! limb_layer {
     }
 
     /// `-value` modulo `2^(B * N)`: `!value + 1`, which maps `MIN` to itself.
-    const fn wrapping_neg<const N: usize>(value: &[Limb; N]) -> [Limb; N] {
+    pub(crate) const fn wrapping_neg<const N: usize>(value: &[Limb; N]) -> [Limb; N] {
       let mut negated = [0; N];
       let mut carry = true;
       let mut i = 0;
@@ -13900,7 +14139,7 @@ macro_rules! limb_layer {
       } else {
         (bits - 1, negative)
       };
-      match $unsigned::parse_magnitude(digits, radix, limit, power, negative) {
+      match $unsigned::parse_magnitude::<N, false>(digits, radix, limit, power, negative) {
         // A magnitude of at most `2^(bits - 1)` negates in `N` limbs to a value whose bits above
         // the width copy its sign.
         Ok(magnitude) if negative => Ok(wrapping_neg(&magnitude)),
@@ -14093,6 +14332,93 @@ macro_rules! limb_layer {
       finish_bits(magnitude, carried, negative, bits)
     }
 
+    /// The bits of `value` below the copies of its sign: `m` for a value from `2^(m - 1)` to
+    /// `2^m - 1` and for one from `-2^m` to `-2^(m - 1) - 1`, and none for 0 and -1. Requires them
+    /// to be fewer than `2^32`, as they are in every value of a width.
+    const fn bits_below_sign<const N: usize>(value: &[Limb; N]) -> u32 {
+      let fill = if is_negative(value) { Limb::MAX } else { 0 };
+      let mut i = N;
+      while i > 0 {
+        i -= 1;
+        let differ = value[i] ^ fill;
+        if differ != 0 {
+          return i as u32 * Limb::BITS + (Limb::BITS - differ.leading_zeros());
+        }
+      }
+      0
+    }
+
+    /// Returns `true` if the bit lengths of `lhs` and `rhs` prove their product to be outside the
+    /// range of `bits` bits, as they do for nearly every product that is. With `m` and `n` bits
+    /// below their signs, the magnitude of the product is `2^(m + n - 2)` or more, and above it if
+    /// one of them is negative: from `m + n = bits + 1` on, a positive product is above
+    /// `2^(bits - 1) - 1` and a negative one below `-2^(bits - 1)`. Below `LENGTHS_FROM` limbs,
+    /// `false`. Requires both values within the range of `bits` bits, so that 0 and -1 prove
+    /// nothing.
+    const fn mul_overflows_by_length<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> bool {
+      N >= $unsigned::LENGTHS_FROM
+        && bits_below_sign(lhs) as u64 + bits_below_sign(rhs) as u64 > bits as u64
+    }
+
+    /// `lhs * rhs` if it is within the range of `bits` bits, or `None` otherwise, without a product
+    /// where the bit lengths of the operands prove the overflow. Requires `bits <= B * N` and both
+    /// values within that range.
+    pub(crate) const fn checked_mul_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> Option<[Limb; N]> {
+      if mul_overflows_by_length(lhs, rhs, bits) {
+        return None;
+      }
+      match overflowing_mul_bits(lhs, rhs, bits) {
+        (product, false) => Some(product),
+        (_, true) => None,
+      }
+    }
+
+    /// `lhs * rhs` if it is within the range of `bits` bits, or `None` otherwise, placing working
+    /// space according to `place`: none where the bit lengths of the operands prove the overflow.
+    /// Requires `bits <= B * N` and both values within that range.
+    pub(crate) fn checked_mul_bits_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      place: Work,
+    ) -> Option<[Limb; N]> {
+      if mul_overflows_by_length(lhs, rhs, bits) {
+        return None;
+      }
+      match overflowing_mul_bits_at(lhs, rhs, bits, place) {
+        (product, false) => Some(product),
+        (_, true) => None,
+      }
+    }
+
+    /// `lhs * rhs` if it is within the range of `bits` bits, or `None` otherwise, as a step of a
+    /// fold of products whose steps share `work`, as [`overflowing_mul_bits_in_fold`] computes it:
+    /// a step takes no block where the bit lengths of the operands prove its overflow. Requires
+    /// `bits <= B * N` and both values within that range.
+    pub(crate) fn checked_mul_bits_in_fold<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      place: Work,
+      work: &mut $unsigned::ProductWork,
+    ) -> Option<[Limb; N]> {
+      if mul_overflows_by_length(lhs, rhs, bits) {
+        return None;
+      }
+      match overflowing_mul_bits_in_fold(lhs, rhs, bits, place, work) {
+        (product, false) => Some(product),
+        (_, true) => None,
+      }
+    }
+
     /// `-value` wrapped to `bits` bits, and whether `value` is the smallest value of `bits` bits,
     /// whose negation is outside the range. Requires `bits <= B * N` and `value` within that
     /// range.
@@ -14154,6 +14480,49 @@ macro_rules! limb_layer {
       // The exact difference is outside the range exactly when one of the two steps is: both are
       // only for a difference of `MAX + 1`, which wraps to `MIN`, and one less is `MAX`.
       (difference, overflow != stepped)
+    }
+
+    /// `lhs + rhs` wrapped to `bits` bits, with `rhs` unsigned, and whether the exact sum is
+    /// outside the range of `bits` bits. Requires `bits <= B * N`, `lhs` within that range, and
+    /// `rhs < 2^bits`.
+    pub(crate) const fn add_unsigned_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> ([Limb; N], bool) {
+      let (raw, carry) = $unsigned::overflowing_add(lhs, rhs);
+      let overflow = match (is_negative(lhs), carry) {
+        // The limbs of a negative `lhs` read as `2^(B * N)` more than it: without a carry the
+        // sum is negative, and no less than `lhs`.
+        (true, false) => false,
+        // The sum is `2^(B * N)` or more.
+        (false, true) => true,
+        // The sum is `raw`, read as an unsigned integer.
+        _ => is_negative(&raw) || !$unsigned::limbs_fit_bits(&raw, bits, true),
+      };
+      (sign_extend(&raw, bits), overflow)
+    }
+
+    /// `lhs - rhs` wrapped to `bits` bits, with `rhs` unsigned, and whether the exact difference
+    /// is outside the range of `bits` bits. Requires `bits <= B * N`, `lhs` within that range, and
+    /// `rhs < 2^bits`.
+    pub(crate) const fn sub_unsigned_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> ([Limb; N], bool) {
+      let (raw, borrow) = $unsigned::overflowing_sub(lhs, rhs);
+      let overflow = match (is_negative(lhs), borrow) {
+        // The difference is not negative, and no more than `lhs`.
+        (false, false) => false,
+        // The limbs of a negative `lhs` read as `2^(B * N)` more than it: with a borrow the
+        // difference is below `-2^(B * N)`.
+        (true, true) => true,
+        // The difference is `2^(B * N)` less than `raw` read as an unsigned integer: `raw` in two's
+        // complement where that is negative, and below `-2^(B * N - 1)` otherwise.
+        _ => !is_negative(&raw) || !$unsigned::limbs_fit_bits(&raw, bits, true),
+      };
+      (sign_extend(&raw, bits), overflow)
     }
 
     /// `-(high * 2^(B * N) + low)` modulo `2^(2 * B * N)`, the two's complement of the pair, the
@@ -15128,6 +15497,54 @@ macro_rules! limb_layer {
       finish_bits(magnitude, carried, negative, bits)
     }
 
+    /// `base^exp` if it is within the range of `bits` bits, or `None` otherwise, without a product
+    /// where the bit length of the base's magnitude proves the overflow: a magnitude of `2^bits` is
+    /// outside the range on either side. Requires `bits <= B * N` and `base` within that range.
+    pub(crate) const fn checked_pow_bits<const N: usize>(
+      base: &[Limb; N],
+      exp: u32,
+      bits: u32,
+    ) -> Option<[Limb; N]> {
+      // No limbs hold zero bits, where `base^0 = 1` overflows.
+      if N == 0 {
+        return if exp == 0 { None } else { Some([0; N]) };
+      }
+      let base_magnitude = unsigned_abs(base);
+      if $unsigned::pow_overflows_by_length(&base_magnitude, exp, bits) {
+        return None;
+      }
+      let negative = is_negative(base) && exp % 2 == 1;
+      let (magnitude, carried) = $unsigned::overflowing_pow(&base_magnitude, exp);
+      match finish_bits(magnitude, carried, negative, bits) {
+        (power, false) => Some(power),
+        (_, true) => None,
+      }
+    }
+
+    /// `base^exp` if it is within the range of `bits` bits, or `None` otherwise, placing working
+    /// space according to `place`: none where the bit length of the base's magnitude proves the
+    /// overflow. Requires `bits <= B * N` and `base` within that range.
+    pub(crate) fn checked_pow_bits_at<const N: usize>(
+      base: &[Limb; N],
+      exp: u32,
+      bits: u32,
+      place: Work,
+    ) -> Option<[Limb; N]> {
+      if N == 0 {
+        return if exp == 0 { None } else { Some([0; N]) };
+      }
+      let base_magnitude = unsigned_abs(base);
+      if $unsigned::pow_overflows_by_length(&base_magnitude, exp, bits) {
+        return None;
+      }
+      let negative = is_negative(base) && exp % 2 == 1;
+      let (magnitude, carried) = $unsigned::overflowing_pow_at(&base_magnitude, exp, place);
+      match finish_bits(magnitude, carried, negative, bits) {
+        (power, false) => Some(power),
+        (_, true) => None,
+      }
+    }
+
     /// The square root of `value`, rounded down, or `None` if `value` is negative.
     pub(crate) const fn checked_isqrt<const N: usize>(value: &[Limb; N]) -> Option<[Limb; N]> {
       if is_negative(value) {
@@ -15624,6 +16041,18 @@ macro_rules! limb_layer {
         None if slice::fill(bytes, big_endian, true) != 0 => min_of_bits(bits),
         None => max_of_bits(bits),
       }
+    }
+
+    /// Bits `start..start + bits` of `source` in two's complement, sign-extended to `N` limbs,
+    /// or zero at zero bits: bit `start + k` of `source` becomes bit `k`, and bit `bits - 1` is
+    /// copied above it. Requires `bits <= B * N` and `start + bits <= 128`.
+    #[inline]
+    pub(crate) const fn extract_bits<const N: usize>(
+      source: u128,
+      start: u32,
+      bits: u32,
+    ) -> [Limb; N] {
+      wrapping_read_bytes(&source.unbounded_shr(start).to_le_bytes(), false, bits)
     }
 
     /// The low `bits / 8` bytes of `value` in reverse order, read in two's complement: the old

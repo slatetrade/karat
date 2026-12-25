@@ -864,6 +864,205 @@ macro_rules! limb_layer_tests {
       }
     }
 
+    /// The steps of a fold of checked products, in a storage of 64 limbs placed on the stack and on
+    /// the heap, share their working space as those of `overflowing_mul_in_fold` do, but a step
+    /// whose overflow the bit lengths of its operands prove takes no block, also where its product
+    /// would spill.
+    #[test]
+    fn checked_products_of_a_fold_share_their_working_space() {
+      const N: usize = 64;
+      let bits = B * N as u32;
+      let mut rng = Rng(0x0f01_dc4e);
+      let long = rng.significant::<N>(THRESHOLDS.karatsuba);
+      let full = rng.significant::<N>(N);
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      let block = |work: &ProductWork| work.block.len();
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let block = |_: &ProductWork| 0;
+      for place in [Work::Stack, Work::Heap] {
+        let (mut work, mut alone) = (ProductWork::default(), ProductWork::default());
+        for rhs in [&full, &long] {
+          let step = checked_mul_bits_in_fold(&full, rhs, bits, place, &mut work);
+          assert_eq!((step, block(&work)), (None, 0), "{place:?}");
+        }
+        let (square, overflow) = overflowing_mul_in_fold(&long, &long, place, &mut alone);
+        assert!(!overflow, "{place:?}");
+        for (rhs, expected) in [(&long, Some(square)), (&full, None), (&long, Some(square))] {
+          let step = checked_mul_bits_in_fold(&long, rhs, bits, place, &mut work);
+          assert_eq!((step, block(&work)), (expected, block(&alone)), "{place:?}");
+        }
+      }
+    }
+
+    /// Every pair of values of 0 to 6 bits, or under Miri of 0 to 2, for `checked_mul_bits`, and
+    /// every such value to each exponent up to two above its width and to a few large ones for
+    /// `checked_pow_bits`, in `N` limbs, on the stack and on the heap, against `u128` arithmetic.
+    fn every_checked_product_and_power<const N: usize>() {
+      let limbs = |value: u128| {
+        let mut array = [0; N];
+        array[0] = value as Limb;
+        array
+      };
+      let widest = if cfg!(miri) { 2 } else { 6 };
+      for bits in 0..=widest {
+        let max = (1u128 << bits) - 1;
+        // A result that `u128` does not hold is outside every range here.
+        let in_range = |exact: Option<u128>| exact.filter(|&value| value <= max).map(limbs);
+        for a in 0..=max {
+          let x = limbs(a);
+          for b in 0..=max {
+            let (y, expected) = (limbs(b), in_range(Some(a * b)));
+            let product = checked_mul_bits(&x, &y, bits);
+            assert_eq!(product, expected, "{a} * {b} in {bits} bits");
+            for place in [Work::Stack, Work::Heap] {
+              let product = checked_mul_bits_at(&x, &y, bits, place);
+              assert_eq!(product, expected, "{a} * {b} in {bits} bits, {place:?}");
+            }
+          }
+          for exp in (0..=bits + 2).chain([64, 65, u32::MAX - 1, u32::MAX]) {
+            let expected = in_range(a.checked_pow(exp));
+            let power = checked_pow_bits(&x, exp, bits);
+            assert_eq!(power, expected, "{a}^{exp} in {bits} bits");
+            for place in [Work::Stack, Work::Heap] {
+              let power = checked_pow_bits_at(&x, exp, bits, place);
+              assert_eq!(power, expected, "{a}^{exp} in {bits} bits, {place:?}");
+            }
+          }
+        }
+      }
+    }
+
+    /// Every checked product and power of a few bits, zero bits among them, in the longest storage
+    /// that does not ask the bit lengths of its operands and in the shortest that does.
+    #[test]
+    fn every_checked_product_and_power_of_a_few_bits() {
+      every_checked_product_and_power::<{ LENGTHS_FROM - 1 }>();
+      every_checked_product_and_power::<LENGTHS_FROM>();
+    }
+
+    /// The smallest value of `len` bits, at least one, the largest, and a random one.
+    fn values_of_length<const N: usize>(rng: &mut Rng, len: u32) -> [[Limb; N]; 3] {
+      let smallest = pow2::<N>(len - 1);
+      let random = or(&zero_extend(&rng.limbs::<N>(), len), &smallest);
+      [smallest, max_of_bits::<N>(len), random]
+    }
+
+    /// Checks the checked products of `N` limbs at the edge of what the bit lengths prove, in the
+    /// full width and in a bit less: operands whose lengths sum to `bits`, to `bits + 1` and to
+    /// `bits + 2`, against `num-bigint`. In a storage that asks the lengths, they prove every
+    /// overflow of the last and none of the others, whose product fits or can do either.
+    #[inline(never)]
+    fn check_products_at_the_edge_of_their_lengths<const N: usize>() {
+      let mut rng = Rng(0x1e57_ed6e ^ N as u64);
+      for bits in [B * N as u32, B * N as u32 - 1] {
+        let max = bigint::max(bits, false);
+        for sum in [bits, bits + 1, bits + 2] {
+          for len in [1, 2, B, B + 1, sum / 2, bits - 1, bits] {
+            let other = sum - len;
+            if other == 0 || other > bits {
+              continue;
+            }
+            let ys = values_of_length::<N>(&mut rng, other);
+            for x in values_of_length::<N>(&mut rng, len) {
+              for y in &ys {
+                let product = bigint::from_limbs(&x, false) * bigint::from_limbs(y, false);
+                let expected = (product <= max)
+                  .then(|| bigint::to_limbs_of::<Limb, N>(&product, false).expect("in range"));
+                let result = checked_mul_bits(&x, y, bits);
+                assert_eq!(result, expected, "{len} by {other} bits in {bits}");
+                for place in [Work::Stack, Work::Heap] {
+                  let result = checked_mul_bits_at(&x, y, bits, place);
+                  assert_eq!(
+                    result, expected,
+                    "{len} by {other} bits in {bits}, {place:?}"
+                  );
+                }
+                let (la, lb) = (significant_limbs(&x), significant_limbs(y));
+                assert_eq!(
+                  mul_overflows_by_length(&x, y, la, lb, bits),
+                  N >= LENGTHS_FROM && sum == bits + 2,
+                  "{len} by {other} bits in {bits}"
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
+    /// Checked products at the edge of what their lengths prove, in storages of 8 limbs, which are
+    /// not asked, and of 9, 16 and 64, where operands of half the width reach the Karatsuba
+    /// threshold.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn checked_products_at_the_edge_of_their_lengths() {
+      check_products_at_the_edge_of_their_lengths::<8>();
+      check_products_at_the_edge_of_their_lengths::<9>();
+      if !cfg!(miri) {
+        check_products_at_the_edge_of_their_lengths::<16>();
+        check_products_at_the_edge_of_their_lengths::<64>();
+      }
+    }
+
+    /// Checks the checked powers of `N` limbs around the exponent from which the bit length of the
+    /// base proves the overflow, in the full width and in a bit less, for bases of a few lengths,
+    /// against `num-bigint`. In a storage that asks the length, it proves the overflow from that
+    /// exponent on, and none below. A base of one bit is one, whose powers never overflow.
+    #[inline(never)]
+    fn check_powers_at_the_edge_of_their_length<const N: usize>() {
+      let mut rng = Rng(0x90e5_ed6e ^ N as u64);
+      for bits in [B * N as u32, B * N as u32 - 1] {
+        let (min, max) = (BigInt::ZERO, bigint::max(bits, false));
+        for len in [1, 2, 3, B, B + 1, bits / 2, bits / 2 + 1, bits] {
+          let proven = match len {
+            1 => None,
+            _ => Some(bits.div_ceil(len - 1)),
+          };
+          let edge = proven.unwrap_or(2);
+          for base in values_of_length::<N>(&mut rng, len) {
+            let value = bigint::from_limbs(&base, false);
+            for exp in [0, 1, 2, bits / len, edge - 1, edge, edge + 1, u32::MAX] {
+              let (power, overflow) = bigint::pow_bits(&value, exp, bits, &min, &max);
+              let expected = (!overflow)
+                .then(|| bigint::to_limbs_of::<Limb, N>(&power, false).expect("in range"));
+              let result = checked_pow_bits(&base, exp, bits);
+              assert_eq!(result, expected, "{len} bits to the {exp} in {bits}");
+              for place in [Work::Stack, Work::Heap] {
+                let result = checked_pow_bits_at(&base, exp, bits, place);
+                assert_eq!(
+                  result, expected,
+                  "{len} bits to the {exp} in {bits}, {place:?}"
+                );
+              }
+              assert_eq!(
+                pow_overflows_by_length(&base, exp, bits),
+                N >= LENGTHS_FROM && proven.is_some_and(|proven| exp >= proven),
+                "{len} bits to the {exp} in {bits}"
+              );
+            }
+          }
+        }
+      }
+    }
+
+    /// Checked powers at the edge of what the length of their base proves, in storages of 8 limbs,
+    /// which are not asked, and of 9 and 16.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn checked_powers_at_the_edge_of_their_length() {
+      check_powers_at_the_edge_of_their_length::<8>();
+      check_powers_at_the_edge_of_their_length::<9>();
+      if !cfg!(miri) {
+        check_powers_at_the_edge_of_their_length::<16>();
+      }
+    }
+
     /// `square` against `multiply(x, x)` and `num-bigint` at every length from 1 to 40 (12 under
     /// Miri) at each set of [`LOWERED`], in a slice of exactly `square_need(n, t)` limbs: run once
     /// in all ones and once in zeros, it gives equal slices.
@@ -2976,6 +3175,315 @@ macro_rules! limb_layer_tests {
       carries_bits_against_big_integers::<1>();
       carries_bits_against_big_integers::<2>();
       carries_bits_against_big_integers::<3>();
+    }
+
+    /// Checks `add_signed_bits`, `sub_signed_bits` and `checked_signed_diff_bits` of each width of
+    /// `N` limbs against `num-bigint`, at the unsigned and signed operands of the arithmetic of a
+    /// width: the wrapped unsigned sum or difference, its `Ordering` relative to `0..2^bits`, and
+    /// the checked two's complement difference of two unsigned values.
+    fn mixed_signed_bits_against_big_integers<const N: usize>() {
+      let mut rng = Rng(0x516e_d0ad ^ N as u64);
+      for bits in bigint::arithmetic_widths(B, N) {
+        let (u_min, u_max) = (bigint::min(bits, false), bigint::max(bits, false));
+        let (s_min, s_max) = (bigint::min(bits, true), bigint::max(bits, true));
+        let u_samples = bigint::arithmetic_samples(bits, B, &u_min, &u_max, || match N {
+          0 => BigInt::ZERO,
+          _ => bigint::from_limbs(&rng.limbs::<N>(), false),
+        });
+        let s_samples = bigint::arithmetic_samples(bits, B, &s_min, &s_max, || match N {
+          0 => BigInt::ZERO,
+          _ => bigint::from_limbs(&rng.limbs::<N>(), true),
+        });
+        let u_limbs: Vec<[Limb; N]> = u_samples
+          .iter()
+          .map(|value| bigint::to_limbs_of(value, false).expect("in range"))
+          .collect();
+        let s_limbs: Vec<[Limb; N]> = s_samples
+          .iter()
+          .map(|value| bigint::to_limbs_of(value, true).expect("in range"))
+          .collect();
+        let check_order =
+          |exact: BigInt, computed: ([Limb; N], Ordering), lhs: &BigInt, op, rhs: &BigInt| {
+            let (result, order) = computed;
+            let expected_order = if exact < u_min {
+              Ordering::Less
+            } else if exact > u_max {
+              Ordering::Greater
+            } else {
+              Ordering::Equal
+            };
+            assert_eq!(
+              bigint::from_limbs(&result, false),
+              bigint::wrap(&exact, bits, &u_min),
+              "{lhs} {op} {rhs} in {bits} bits"
+            );
+            assert_eq!(order, expected_order, "{lhs} {op} {rhs} in {bits} bits");
+            assert!(fits_bits(&result, bits), "{lhs} {op} {rhs} in {bits} bits");
+          };
+        for (a, x) in u_samples.iter().zip(&u_limbs) {
+          for (b, y) in s_samples.iter().zip(&s_limbs) {
+            check_order(a + b, add_signed_bits(x, y, bits), a, '+', b);
+            check_order(a - b, sub_signed_bits(x, y, bits), a, '-', b);
+          }
+          for (b, y) in u_samples.iter().zip(&u_limbs) {
+            let exact = a - b;
+            let expected = (s_min <= exact && exact <= s_max)
+              .then(|| bigint::to_limbs_of::<Limb, N>(&exact, true).expect("in range"));
+            assert_eq!(
+              checked_signed_diff_bits(x, y, bits),
+              expected,
+              "{a} - {b} signed in {bits} bits"
+            );
+          }
+        }
+      }
+    }
+
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn mixed_signed_bits_match_big_integers() {
+      mixed_signed_bits_against_big_integers::<0>();
+      mixed_signed_bits_against_big_integers::<1>();
+      mixed_signed_bits_against_big_integers::<2>();
+      mixed_signed_bits_against_big_integers::<3>();
+    }
+
+    /// Every pair of values of 0 to 5 bits, or under Miri of 0 to 3, for `add_signed_bits`,
+    /// `sub_signed_bits` and `checked_signed_diff_bits` in `N` limbs, against `i64` arithmetic.
+    /// Requires `N >= 1`.
+    fn every_mixed_signed_of_a_few_bits<const N: usize>() {
+      let unsigned_limbs = |value: i64| {
+        let mut array = [0; N];
+        array[0] = value as Limb;
+        array
+      };
+      let signed_limbs = |value: i64| {
+        let fill = if value < 0 { Limb::MAX } else { 0 };
+        let mut array = [fill; N];
+        array[0] = (value as i128) as Limb;
+        array
+      };
+      let widest = if cfg!(miri) { 3 } else { 5 };
+      for bits in 0..=widest {
+        let u_max = (1i64 << bits) - 1;
+        let (s_min, s_max) = match bits {
+          0 => (0, 0),
+          _ => (-(1i64 << (bits - 1)), (1i64 << (bits - 1)) - 1),
+        };
+        let order_of = |exact: i64| {
+          if exact < 0 {
+            Ordering::Less
+          } else if exact > u_max {
+            Ordering::Greater
+          } else {
+            Ordering::Equal
+          }
+        };
+        for a in 0..=u_max {
+          let x = unsigned_limbs(a);
+          for b in s_min..=s_max {
+            let y = signed_limbs(b);
+            let sum = a + b;
+            assert_eq!(
+              add_signed_bits(&x, &y, bits),
+              (unsigned_limbs(sum.rem_euclid(1 << bits)), order_of(sum)),
+              "{a} + {b} in {bits} bits"
+            );
+            let diff = a - b;
+            assert_eq!(
+              sub_signed_bits(&x, &y, bits),
+              (unsigned_limbs(diff.rem_euclid(1 << bits)), order_of(diff)),
+              "{a} - {b} in {bits} bits"
+            );
+          }
+          for b in 0..=u_max {
+            let y = unsigned_limbs(b);
+            let diff = a - b;
+            let expected = (s_min <= diff && diff <= s_max).then(|| signed_limbs(diff));
+            assert_eq!(
+              checked_signed_diff_bits(&x, &y, bits),
+              expected,
+              "{a} - {b} signed in {bits} bits"
+            );
+          }
+        }
+      }
+    }
+
+    #[test]
+    fn every_mixed_signed_operation_of_a_few_bits() {
+      assert_eq!(add_signed_bits::<0>(&[], &[], 0), ([], Ordering::Equal));
+      assert_eq!(sub_signed_bits::<0>(&[], &[], 0), ([], Ordering::Equal));
+      assert_eq!(checked_signed_diff_bits::<0>(&[], &[], 0), Some([]));
+      every_mixed_signed_of_a_few_bits::<1>();
+      every_mixed_signed_of_a_few_bits::<2>();
+    }
+
+    /// The mixed sums and differences of two limbs at the ends of their ranges, in the full width
+    /// and in `B + 1` bits, which leave most of the top limb above them: each combination of the
+    /// sign of a signed `rhs`, a carry or a borrow out of the limbs, and the side of the range on
+    /// which the exact result is; and zero bits.
+    #[test]
+    fn mixed_signed_operations_at_each_carry() {
+      const M: Limb = Limb::MAX;
+      const FULL: u32 = 2 * B;
+      const PARTIAL: u32 = B + 1;
+      let sums = [
+        // A carry: past the width where `rhs` is not negative, and in range where it is.
+        ([M, M], [1, 0], FULL, [0, 0], Ordering::Greater),
+        ([M, M], [M, M], FULL, [M - 1, M], Ordering::Equal),
+        ([0, HIGH], [0, HIGH], FULL, [0, 0], Ordering::Equal),
+        ([M, 1], [0, M], PARTIAL, [M, 0], Ordering::Equal),
+        // No carry: negative where `rhs` is, and where it is not, in range or past the width.
+        ([0, 0], [M, M], FULL, [M, M], Ordering::Less),
+        ([M, HIGH - 1], [0, HIGH], FULL, [M, M], Ordering::Less),
+        ([0, 0], [0, M], PARTIAL, [0, 1], Ordering::Less),
+        (
+          [M, HIGH - 1],
+          [M, HIGH - 1],
+          FULL,
+          [M - 1, M],
+          Ordering::Equal,
+        ),
+        ([0, 1], [M, 0], PARTIAL, [M, 1], Ordering::Equal),
+        ([M, 1], [1, 0], PARTIAL, [0, 0], Ordering::Greater),
+        ([0, 0], [0, 0], 0, [0, 0], Ordering::Equal),
+      ];
+      for (lhs, rhs, bits, sum, order) in sums {
+        assert_eq!(
+          add_signed_bits(&lhs, &rhs, bits),
+          (sum, order),
+          "{lhs:x?} + {rhs:x?} in {bits} bits"
+        );
+      }
+      let differences = [
+        // A borrow: negative where `rhs` is not, and where it is, in range or past the width.
+        ([0, 0], [1, 0], FULL, [M, M], Ordering::Less),
+        ([0, 0], [1, 0], PARTIAL, [M, 1], Ordering::Less),
+        ([0, 0], [M, M], FULL, [1, 0], Ordering::Equal),
+        ([M, HIGH - 1], [0, HIGH], FULL, [M, M], Ordering::Equal),
+        ([0, 0], [0, M], PARTIAL, [0, 1], Ordering::Equal),
+        ([M, 1], [M, M], PARTIAL, [0, 0], Ordering::Greater),
+        // No borrow: past the width where `rhs` is negative, and in range where it is not.
+        ([M, M], [M, M], FULL, [0, 0], Ordering::Greater),
+        ([0, HIGH], [0, HIGH], FULL, [0, 0], Ordering::Greater),
+        ([M, M], [M, HIGH - 1], FULL, [0, HIGH], Ordering::Equal),
+        ([M, 1], [M, 0], PARTIAL, [0, 1], Ordering::Equal),
+        ([0, 0], [0, 0], 0, [0, 0], Ordering::Equal),
+      ];
+      for (lhs, rhs, bits, difference, order) in differences {
+        assert_eq!(
+          sub_signed_bits(&lhs, &rhs, bits),
+          (difference, order),
+          "{lhs:x?} - {rhs:x?} in {bits} bits"
+        );
+      }
+      let signed_differences = [
+        // A borrow: a negative difference, in range with bit `bits - 1` set, and below it without.
+        ([0, 0], [0, HIGH], FULL, Some([0, HIGH])),
+        ([0, 0], [1, HIGH], FULL, None),
+        ([0, 0], [0, 1], PARTIAL, Some([0, M])),
+        ([0, 0], [1, 1], PARTIAL, None),
+        ([0, 0], [M, 1], PARTIAL, None),
+        // No borrow: in range with bit `bits - 1` clear, and above it with the bit set.
+        ([M, M], [0, HIGH], FULL, Some([M, HIGH - 1])),
+        ([0, HIGH], [0, 0], FULL, None),
+        ([M, 1], [0, 1], PARTIAL, Some([M, 0])),
+        ([0, 1], [0, 0], PARTIAL, None),
+        ([0, 0], [0, 0], 0, Some([0, 0])),
+      ];
+      for (lhs, rhs, bits, difference) in signed_differences {
+        assert_eq!(
+          checked_signed_diff_bits(&lhs, &rhs, bits),
+          difference,
+          "{lhs:x?} - {rhs:x?} signed in {bits} bits"
+        );
+      }
+    }
+
+    /// Checks `extract_bits` in `N` limbs across widths up to `min(B * N, 128)` bits and valid
+    /// starting positions of 128-bit source patterns, against the bit-by-bit model.
+    fn extract_bits_against_bit_model<const N: usize>(sources: &[u128]) {
+      let mut widths = bigint::arithmetic_widths(B, N);
+      widths.extend([0, 1, 7, 8, 15, 16, 31, 32, 63, 64, 65, 127, 128]);
+      widths.retain(|&bits| bits <= B * N as u32 && bits <= 128);
+      widths.sort_unstable();
+      widths.dedup();
+      for bits in widths {
+        let max_start = 128 - bits;
+        let starts: Vec<u32> = if cfg!(miri) {
+          let mut starts = vec![
+            0,
+            1,
+            7,
+            8,
+            31,
+            32,
+            63,
+            64,
+            max_start.saturating_sub(1),
+            max_start,
+          ];
+          starts.retain(|&s| s <= max_start);
+          starts.sort_unstable();
+          starts.dedup();
+          starts
+        } else {
+          bigint::with_ends(
+            (0..=max_start).step_by(7),
+            [
+              0,
+              1,
+              7,
+              8,
+              15,
+              16,
+              31,
+              32,
+              63,
+              64,
+              95,
+              96,
+              max_start.saturating_sub(1),
+              max_start,
+            ]
+            .into_iter()
+            .filter(|&s| s <= max_start),
+          )
+        };
+        for &source in sources {
+          for &start in &starts {
+            let field = bigint::model::pattern(bits, |k| (source >> (start + k)) & 1 == 1);
+            let expected: [Limb; N] = bigint::limbs_of_pattern(&field, false);
+            let got = extract_bits::<N>(source, start, bits);
+            assert_eq!(
+              got,
+              expected,
+              "{source:#x} at {start}..{} in {N} limbs",
+              start + bits
+            );
+            assert!(fits_bits(&got, bits));
+          }
+        }
+      }
+    }
+
+    #[test]
+    fn extract_bits_matches_bit_model() {
+      const EMPTY_AT_END: [Limb; 0] = extract_bits::<0>(u128::MAX, 128, 0);
+      const ONE_NIBBLE: [Limb; 1] = extract_bits::<1>(0xdead_beef, 12, 4);
+      assert!(EMPTY_AT_END.is_empty());
+      assert_eq!(ONE_NIBBLE, [0xb]);
+
+      let sources = bigint::thin(bigint::structured_patterns(128));
+      extract_bits_against_bit_model::<0>(&sources);
+      extract_bits_against_bit_model::<1>(&sources);
+      extract_bits_against_bit_model::<2>(&sources);
+      extract_bits_against_bit_model::<3>(&sources);
+      extract_bits_against_bit_model::<17>(&sources);
     }
 
     /// Asserts that `halves`, the low and the high half that the layer gives for `exact` at `bits`
@@ -8590,6 +9098,118 @@ macro_rules! limb_layer_tests {
       );
       assert_eq!(bigint::from_limbs(&got12, false), exp_pow12);
     }
+
+    #[test]
+    fn parse_magnitude_skips_underscores_only_when_enabled() {
+      use core::num::IntErrorKind;
+
+      fn kind<T>(res: Result<T, core::num::ParseIntError>) -> Result<T, IntErrorKind> {
+        res.map_err(|err| *err.kind())
+      }
+
+      // Zero limbs (`N = 0`) and zero-bit limits (`limit = 0`), single and multiple chunks.
+      assert_eq!(parse_magnitude::<0, true>(b"_0_0__", 10, 0, false, false), Ok([]));
+      assert_eq!(
+        parse_magnitude::<0, true>(b"0000_0000_0000_0000_0000_0000_0000", 10, 0, false, false),
+        Ok([])
+      );
+      assert_eq!(
+        kind(parse_magnitude::<0, false>(b"_0", 10, 0, false, false)),
+        Err(IntErrorKind::InvalidDigit)
+      );
+      assert_eq!(
+        kind(parse_magnitude::<0, true>(b"_1_", 10, 0, false, false)),
+        Err(IntErrorKind::PosOverflow)
+      );
+      assert_eq!(
+        kind(parse_magnitude::<0, true>(b"_1_", 10, 0, false, true)),
+        Err(IntErrorKind::NegOverflow)
+      );
+      assert_eq!(
+        kind(parse_magnitude::<0, true>(
+          b"0000_0000_0000_0000_0001_0000_0000",
+          10,
+          0,
+          false,
+          false,
+        )),
+        Err(IntErrorKind::PosOverflow)
+      );
+
+      // `limit = 0` with `power = true` corresponds to 1 signed bit (`|MIN| = 2^0 = 1`).
+      assert_eq!(parse_magnitude::<1, true>(b"_1_", 2, 0, true, true), Ok([1]));
+      assert_eq!(
+        kind(parse_magnitude::<1, true>(b"_10_", 2, 0, true, true)),
+        Err(IntErrorKind::NegOverflow)
+      );
+      assert_eq!(
+        kind(parse_magnitude::<1, true>(b"_1_", 2, 0, false, false)),
+        Err(IntErrorKind::PosOverflow)
+      );
+
+      // Parity across radixes 2, 8, 10 and 16 with leading, repeated, trailing and multi-chunk `_`.
+      let cases: &[(u32, &[u8], &[u8])] = &[
+        (2, b"_1010_0101__1111_", b"101001011111"),
+        (
+          2,
+          b"_1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_1_",
+          b"100000000000000000000000000000000000000000000000000000000000000001",
+        ),
+        (8, b"_77_00__12_", b"770012"),
+        (10, b"1_000__000_", b"1000000"),
+        (10, b"_12_345_678_901_234_567_890_123_", b"12345678901234567890123"),
+        (16, b"_ff__00_aB_cD_", b"ff00aBcD"),
+        (16, b"_1_2345_6789_abcd_ef01_2345_", b"123456789abcdef012345"),
+      ];
+      let full = 3 * B;
+      for &(radix, separated, plain) in cases {
+        for &(limit, power, negative) in &[
+          (0, false, false),
+          (1, false, false),
+          (B - 1, false, false),
+          (B - 1, true, true),
+          (full - 1, true, true),
+          (full, false, false),
+        ] {
+          assert_eq!(
+            kind(parse_magnitude::<3, true>(separated, radix, limit, power, negative)),
+            kind(parse_magnitude::<3, false>(plain, radix, limit, power, negative)),
+            "radix {radix}, limit {limit}, power {power}"
+          );
+        }
+        assert_eq!(
+          kind(parse_magnitude::<3, false>(separated, radix, full, false, false)),
+          Err(IntErrorKind::InvalidDigit)
+        );
+      }
+
+      // Full-width signed `|MIN| = 2^(3 * B - 1)` in hex/binary, and `|MIN| + 1` overflowing.
+      let mut min_bin = vec![b'_', b'1'];
+      for _ in 0..full - 1 {
+        min_bin.push(b'_');
+        min_bin.push(b'0');
+      }
+      assert_eq!(
+        parse_magnitude::<3, true>(&min_bin, 2, full - 1, true, true),
+        Ok(pow2::<3>(full - 1))
+      );
+      let mut past_min = min_bin;
+      *past_min.last_mut().expect("at least one bit") = b'1';
+      assert_eq!(
+        kind(parse_magnitude::<3, true>(&past_min, 2, full - 1, true, true)),
+        Err(IntErrorKind::NegOverflow)
+      );
+
+      // Invalid byte after `_` vs overflow before an invalid byte.
+      assert_eq!(
+        kind(parse_magnitude::<3, true>(b"1_0z", 10, full, false, false)),
+        Err(IntErrorKind::InvalidDigit)
+      );
+      assert_eq!(
+        kind(parse_magnitude::<1, true>(b"999_999z", 10, 4, false, false)),
+        Err(IntErrorKind::PosOverflow)
+      );
+    }
   };
   (signed unsigned: $unsigned:ident) => {
     use core::cmp::Ordering;
@@ -9195,6 +9815,238 @@ macro_rules! limb_layer_tests {
       arithmetic_bits_against_big_integers::<3>();
     }
 
+    /// Every pair of values of 0 to 6 bits, or under Miri of 0 to 2, for `checked_mul_bits`, and
+    /// every such value to each exponent up to two above its width and to a few large ones for
+    /// `checked_pow_bits`, in `N` limbs, on the stack and on the heap, against `i128` arithmetic.
+    fn every_checked_product_and_power<const N: usize>() {
+      let limbs = |value: i128| {
+        let mut array = [if value < 0 { Limb::MAX } else { 0 }; N];
+        array[0] = value as Limb;
+        array
+      };
+      let widest = if cfg!(miri) { 2 } else { 6 };
+      for bits in 0..=widest {
+        let (min, max) = match bits {
+          0 => (0, 0),
+          _ => (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1),
+        };
+        // A result that `i128` does not hold is outside every range here.
+        let in_range =
+          |exact: Option<i128>| exact.filter(|value| (min..=max).contains(value)).map(limbs);
+        for a in min..=max {
+          let x = limbs(a);
+          for b in min..=max {
+            let (y, expected) = (limbs(b), in_range(Some(a * b)));
+            let product = checked_mul_bits(&x, &y, bits);
+            assert_eq!(product, expected, "{a} * {b} in {bits} bits");
+            for place in [Work::Stack, Work::Heap] {
+              let product = checked_mul_bits_at(&x, &y, bits, place);
+              assert_eq!(product, expected, "{a} * {b} in {bits} bits, {place:?}");
+            }
+          }
+          for exp in (0..=bits + 2).chain([64, 65, u32::MAX - 1, u32::MAX]) {
+            let expected = in_range(a.checked_pow(exp));
+            let power = checked_pow_bits(&x, exp, bits);
+            assert_eq!(power, expected, "{a}^{exp} in {bits} bits");
+            for place in [Work::Stack, Work::Heap] {
+              let power = checked_pow_bits_at(&x, exp, bits, place);
+              assert_eq!(power, expected, "{a}^{exp} in {bits} bits, {place:?}");
+            }
+          }
+        }
+      }
+    }
+
+    /// Every checked product and power of a few bits, zero bits among them, in the longest storage
+    /// that does not ask the bit lengths of its operands and in the shortest that does.
+    #[test]
+    fn every_checked_product_and_power_of_a_few_bits() {
+      every_checked_product_and_power::<{ super::$unsigned::LENGTHS_FROM - 1 }>();
+      every_checked_product_and_power::<{ super::$unsigned::LENGTHS_FROM }>();
+    }
+
+    /// The values with `m` bits below their signs, at least one, at the ends of their ranges: the
+    /// smallest and the largest positive one, `2^(m - 1)` and `2^m - 1`, and their complements, the
+    /// largest and the smallest negative one, `-2^(m - 1) - 1` and `-2^m`.
+    fn ends_below_sign<const N: usize>(m: u32) -> [[Limb; N]; 4] {
+      let smallest = super::$unsigned::pow2::<N>(m - 1);
+      let largest = super::$unsigned::max_of_bits::<N>(m);
+      let complement = |value| super::$unsigned::xor(value, &[Limb::MAX; N]);
+      [
+        smallest,
+        largest,
+        complement(&smallest),
+        complement(&largest),
+      ]
+    }
+
+    /// Checks the checked products of `N` limbs at the edge of what the bit lengths prove, in the
+    /// full width and in a bit less: operands whose bits below their signs sum to `bits - 1`, to
+    /// `bits` and to `bits + 1`, against `num-bigint`. In a storage that asks the lengths, they
+    /// prove every overflow of the last and none of the others, among which is the smallest value
+    /// of the width, as `-2^m * 2^(bits - 1 - m)`.
+    #[inline(never)]
+    fn check_products_at_the_edge_of_their_lengths<const N: usize>() {
+      for bits in [B * N as u32, B * N as u32 - 1] {
+        let (min, max) = (bigint::min(bits, true), bigint::max(bits, true));
+        let mut smallest = 0;
+        for sum in [bits - 1, bits, bits + 1] {
+          for m in [1, 2, B, B + 1, sum / 2, bits - 1] {
+            let other = sum - m;
+            if other == 0 || other >= bits {
+              continue;
+            }
+            let ys = ends_below_sign::<N>(other);
+            for x in ends_below_sign::<N>(m) {
+              for y in &ys {
+                let product = bigint::from_limbs(&x, true) * bigint::from_limbs(y, true);
+                smallest += u32::from(product == min);
+                let expected = (min <= product && product <= max)
+                  .then(|| bigint::to_limbs_of::<Limb, N>(&product, true).expect("in range"));
+                let result = checked_mul_bits(&x, y, bits);
+                assert_eq!(result, expected, "{m} by {other} bits in {bits}");
+                for place in [Work::Stack, Work::Heap] {
+                  let result = checked_mul_bits_at(&x, y, bits, place);
+                  assert_eq!(result, expected, "{m} by {other} bits in {bits}, {place:?}");
+                }
+                assert_eq!(
+                  mul_overflows_by_length(&x, y, bits),
+                  N >= super::$unsigned::LENGTHS_FROM && sum == bits + 1,
+                  "{m} by {other} bits in {bits}"
+                );
+              }
+            }
+          }
+        }
+        assert!(
+          smallest > 0,
+          "no product is the smallest value of {bits} bits"
+        );
+      }
+    }
+
+    /// Checked products at the edge of what their lengths prove, in storages of 8 limbs, which are
+    /// not asked, and of 9, 16 and 64, where operands of half the width reach the Karatsuba
+    /// threshold.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn checked_products_at_the_edge_of_their_lengths() {
+      check_products_at_the_edge_of_their_lengths::<8>();
+      check_products_at_the_edge_of_their_lengths::<9>();
+      if !cfg!(miri) {
+        check_products_at_the_edge_of_their_lengths::<16>();
+        check_products_at_the_edge_of_their_lengths::<64>();
+      }
+    }
+
+    /// Checks the checked powers of `N` limbs around the exponent from which the bit length of the
+    /// base's magnitude proves the overflow, in the full width and in a bit less, for the smallest
+    /// and the largest magnitude of a few lengths with both signs, against `num-bigint`. In a
+    /// storage that asks the length, it proves the overflow from that exponent on, and none below.
+    /// The powers of -2 reach the smallest value of the width at an odd exponent.
+    #[inline(never)]
+    fn check_powers_at_the_edge_of_their_length<const N: usize>() {
+      for bits in [B * N as u32, B * N as u32 - 1] {
+        let (min, max) = (bigint::min(bits, true), bigint::max(bits, true));
+        for len in [1, 2, 3, B, B + 1, bits / 2, bits / 2 + 1, bits - 1, bits] {
+          let proven = match len {
+            1 => None,
+            _ => Some(bits.div_ceil(len - 1)),
+          };
+          let edge = proven.unwrap_or(2);
+          let magnitudes = [
+            BigInt::from(1u8) << (len - 1),
+            (BigInt::from(1u8) << len) - 1u8,
+          ];
+          let bases = magnitudes
+            .iter()
+            .flat_map(|magnitude| [magnitude.clone(), -magnitude])
+            .filter(|base| min <= *base && *base <= max);
+          for value in bases {
+            let base = bigint::to_limbs_of::<Limb, N>(&value, true).expect("in range");
+            for exp in [0, 1, 2, bits / len, edge - 1, edge, edge + 1, u32::MAX] {
+              let (power, overflow) = bigint::pow_bits(&value, exp, bits, &min, &max);
+              let expected = (!overflow)
+                .then(|| bigint::to_limbs_of::<Limb, N>(&power, true).expect("in range"));
+              let result = checked_pow_bits(&base, exp, bits);
+              assert_eq!(result, expected, "{len} bits to the {exp} in {bits}");
+              for place in [Work::Stack, Work::Heap] {
+                let result = checked_pow_bits_at(&base, exp, bits, place);
+                assert_eq!(
+                  result, expected,
+                  "{len} bits to the {exp} in {bits}, {place:?}"
+                );
+              }
+              assert_eq!(
+                super::$unsigned::pow_overflows_by_length(&unsigned_abs(&base), exp, bits),
+                N >= super::$unsigned::LENGTHS_FROM && proven.is_some_and(|proven| exp >= proven),
+                "{len} bits to the {exp} in {bits}"
+              );
+            }
+          }
+        }
+        let minus_two = neg(&super::$unsigned::pow2::<N>(1));
+        let smallest = bits.is_multiple_of(2).then(|| min_of_bits::<N>(bits));
+        assert_eq!(checked_pow_bits(&minus_two, bits - 1, bits), smallest);
+        assert_eq!(checked_pow_bits(&minus_two, bits, bits), None);
+      }
+    }
+
+    /// Checked powers at the edge of what the length of their base proves, in storages of 8 limbs,
+    /// which are not asked, and of 9 and 16.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn checked_powers_at_the_edge_of_their_length() {
+      check_powers_at_the_edge_of_their_length::<8>();
+      check_powers_at_the_edge_of_their_length::<9>();
+      if !cfg!(miri) {
+        check_powers_at_the_edge_of_their_length::<16>();
+      }
+    }
+
+    /// The steps of a fold of checked products of both signs, in a storage of 64 limbs placed on
+    /// the stack and on the heap, give what `checked_mul_bits` gives: before a step takes the block
+    /// of the fold, where one does, and in it, products that fit and overflows that the bit lengths
+    /// prove, that they do not prove, and of the smallest value by -1.
+    #[test]
+    fn checked_products_of_a_fold_share_their_working_space() {
+      const N: usize = 64;
+      let bits = B * N as u32;
+      // A magnitude of a bit less than half the width, whose square fits, and one of half the
+      // width, whose square does not, which the lengths leave open.
+      let short = super::$unsigned::max_of_bits::<N>(bits / 2 - 1);
+      let long = super::$unsigned::max_of_bits::<N>(bits / 2);
+      let least = min_of_bits::<N>(bits);
+      let minus_one = [Limb::MAX; N];
+      let steps = [
+        (least, long),
+        (short, short),
+        (neg(&short), short),
+        (least, minus_one),
+        (long, long),
+        (neg(&long), long),
+        (least, least),
+        ([0; N], least),
+        (neg(&short), neg(&short)),
+      ];
+      for place in [Work::Stack, Work::Heap] {
+        let mut work = super::$unsigned::ProductWork::default();
+        for (lhs, rhs) in &steps {
+          assert_eq!(
+            checked_mul_bits_in_fold(lhs, rhs, bits, place, &mut work),
+            checked_mul_bits(lhs, rhs, bits),
+            "{place:?}"
+          );
+        }
+      }
+    }
+
     /// Asserts that `halves`, the low and the high half that the layer gives for `exact` at `bits`
     /// bits, are the remainder and the quotient of `exact` divided by `2^bits`, rounded down: the
     /// low half unsigned, of `bits` bits, and the high half in two's complement, within the range
@@ -9447,6 +10299,260 @@ macro_rules! limb_layer_tests {
       carries_bits_against_big_integers::<1>();
       carries_bits_against_big_integers::<2>();
       carries_bits_against_big_integers::<3>();
+    }
+
+    /// Checks `add_unsigned_bits` and `sub_unsigned_bits` of each width of `N` limbs against
+    /// `num-bigint`, at the signed and unsigned operands of the arithmetic of a width: the result
+    /// wrapped to the width, the overflow flag, and that the result has the width.
+    fn mixed_unsigned_bits_against_big_integers<const N: usize>() {
+      let mut rng = Rng(0x516e_d0bc ^ N as u64);
+      for bits in bigint::arithmetic_widths(B, N) {
+        let (s_min, s_max) = (bigint::min(bits, true), bigint::max(bits, true));
+        let (u_min, u_max) = (bigint::min(bits, false), bigint::max(bits, false));
+        let s_samples = bigint::arithmetic_samples(bits, B, &s_min, &s_max, || match N {
+          0 => BigInt::ZERO,
+          _ => bigint::from_limbs(&rng.signed::<N>(), true),
+        });
+        let u_samples = bigint::arithmetic_samples(bits, B, &u_min, &u_max, || match N {
+          0 => BigInt::ZERO,
+          _ => bigint::from_limbs(&unsigned_abs(&rng.signed::<N>()), false),
+        });
+        let s_limbs: Vec<[Limb; N]> = s_samples
+          .iter()
+          .map(|value| bigint::to_limbs_of(value, true).expect("in range"))
+          .collect();
+        let u_limbs: Vec<[Limb; N]> = u_samples
+          .iter()
+          .map(|value| bigint::to_limbs_of(value, false).expect("in range"))
+          .collect();
+        let check = |exact: BigInt, computed: ([Limb; N], bool), lhs: &BigInt, op, rhs: &BigInt| {
+          let (result, overflow) = computed;
+          assert_eq!(
+            bigint::from_limbs(&result, true),
+            bigint::wrap(&exact, bits, &s_min),
+            "{lhs} {op} {rhs} in {bits} bits"
+          );
+          assert_eq!(
+            overflow,
+            exact < s_min || s_max < exact,
+            "{lhs} {op} {rhs} in {bits} bits"
+          );
+          assert!(fits_bits(&result, bits), "{lhs} {op} {rhs} in {bits} bits");
+        };
+        for (a, x) in s_samples.iter().zip(&s_limbs) {
+          for (b, y) in u_samples.iter().zip(&u_limbs) {
+            check(a + b, add_unsigned_bits(x, y, bits), a, '+', b);
+            check(a - b, sub_unsigned_bits(x, y, bits), a, '-', b);
+          }
+        }
+      }
+    }
+
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn mixed_unsigned_bits_match_big_integers() {
+      mixed_unsigned_bits_against_big_integers::<0>();
+      mixed_unsigned_bits_against_big_integers::<1>();
+      mixed_unsigned_bits_against_big_integers::<2>();
+      mixed_unsigned_bits_against_big_integers::<3>();
+    }
+
+    /// Every pair of values of 0 to 5 bits, or under Miri of 0 to 3, for `add_unsigned_bits` and
+    /// `sub_unsigned_bits` in `N` limbs, against `i64` arithmetic. Requires `N >= 1`.
+    fn every_mixed_unsigned_of_a_few_bits<const N: usize>() {
+      let unsigned_limbs = |value: i64| {
+        let mut array = [0; N];
+        array[0] = value as Limb;
+        array
+      };
+      let signed_limbs = |value: i64| {
+        let fill = if value < 0 { Limb::MAX } else { 0 };
+        let mut array = [fill; N];
+        array[0] = (value as i128) as Limb;
+        array
+      };
+      let widest = if cfg!(miri) { 3 } else { 5 };
+      for bits in 0..=widest {
+        let u_max = (1i64 << bits) - 1;
+        let (s_min, s_max) = match bits {
+          0 => (0, 0),
+          _ => (-(1i64 << (bits - 1)), (1i64 << (bits - 1)) - 1),
+        };
+        let wrapped = |exact: i64| {
+          let value = (exact - s_min).rem_euclid(1 << bits) + s_min;
+          (signed_limbs(value), exact < s_min || s_max < exact)
+        };
+        for a in s_min..=s_max {
+          let x = signed_limbs(a);
+          for b in 0..=u_max {
+            let y = unsigned_limbs(b);
+            assert_eq!(
+              add_unsigned_bits(&x, &y, bits),
+              wrapped(a + b),
+              "{a} + {b} in {bits} bits"
+            );
+            assert_eq!(
+              sub_unsigned_bits(&x, &y, bits),
+              wrapped(a - b),
+              "{a} - {b} in {bits} bits"
+            );
+          }
+        }
+      }
+    }
+
+    #[test]
+    fn every_mixed_unsigned_operation_of_a_few_bits() {
+      assert_eq!(add_unsigned_bits::<0>(&[], &[], 0), ([], false));
+      assert_eq!(sub_unsigned_bits::<0>(&[], &[], 0), ([], false));
+      every_mixed_unsigned_of_a_few_bits::<1>();
+      every_mixed_unsigned_of_a_few_bits::<2>();
+    }
+
+    /// The mixed sums and differences of two limbs at the ends of their ranges, in the full width
+    /// and in `B + 1` bits, which leave most of the top limb above them: each combination of the
+    /// sign of `lhs`, a carry or a borrow out of the limbs, and whether the exact result is in
+    /// range; and zero bits.
+    #[test]
+    fn mixed_unsigned_operations_at_each_carry() {
+      const M: Limb = Limb::MAX;
+      const FULL: u32 = 2 * B;
+      const PARTIAL: u32 = B + 1;
+      let sums = [
+        // A carry: past the range where `lhs` is not negative, and where it is, in or past it.
+        ([1, 0], [M, M], FULL, [0, 0], true),
+        ([M, M], [0, HIGH], FULL, [M, HIGH - 1], false),
+        ([M, M], [1, HIGH], FULL, [0, HIGH], true),
+        ([0, HIGH], [M, M], FULL, [M, HIGH - 1], false),
+        ([M, M], [0, 1], PARTIAL, [M, 0], false),
+        ([M, M], [1, 1], PARTIAL, [0, M], true),
+        // No carry: in range where `lhs` is negative, and where it is not, in or past it.
+        ([0, HIGH], [M, HIGH - 1], FULL, [M, M], false),
+        ([0, M], [M, 0], PARTIAL, [M, M], false),
+        ([0, 0], [M, HIGH - 1], FULL, [M, HIGH - 1], false),
+        ([0, 0], [M, 0], PARTIAL, [M, 0], false),
+        ([0, 0], [0, HIGH], FULL, [0, HIGH], true),
+        ([0, 0], [0, 1], PARTIAL, [0, M], true),
+        ([1, 0], [M, 1], PARTIAL, [0, 0], true),
+        ([0, 0], [0, 0], 0, [0, 0], false),
+      ];
+      for (lhs, rhs, bits, sum, overflow) in sums {
+        assert_eq!(
+          add_unsigned_bits(&lhs, &rhs, bits),
+          (sum, overflow),
+          "{lhs:x?} + {rhs:x?} in {bits} bits"
+        );
+      }
+      let differences = [
+        // A borrow: past the range where `lhs` is negative, and where it is not, in or past it.
+        ([0, HIGH], [1, HIGH], FULL, [M, M], true),
+        ([0, 0], [0, HIGH], FULL, [0, HIGH], false),
+        ([0, 0], [1, HIGH], FULL, [M, HIGH - 1], true),
+        ([M, HIGH - 1], [M, M], FULL, [0, HIGH], false),
+        ([0, 0], [0, 1], PARTIAL, [0, M], false),
+        ([0, 0], [1, 1], PARTIAL, [M, 0], true),
+        // No borrow: in range where `lhs` is not negative, and where it is, in or past it.
+        ([M, HIGH - 1], [1, 0], FULL, [M - 1, HIGH - 1], false),
+        ([M, 0], [1, 0], PARTIAL, [M - 1, 0], false),
+        ([M, M], [1, 0], FULL, [M - 1, M], false),
+        ([0, HIGH], [1, 0], FULL, [M, HIGH - 1], true),
+        ([0, M], [1, 0], PARTIAL, [M, 0], true),
+        ([0, M], [M, 1], PARTIAL, [1, M], true),
+        ([M, M], [M, 0], PARTIAL, [0, M], false),
+        ([0, 0], [0, 0], 0, [0, 0], false),
+      ];
+      for (lhs, rhs, bits, difference, overflow) in differences {
+        assert_eq!(
+          sub_unsigned_bits(&lhs, &rhs, bits),
+          (difference, overflow),
+          "{lhs:x?} - {rhs:x?} in {bits} bits"
+        );
+      }
+    }
+
+    /// Checks signed `extract_bits` in `N` limbs across widths up to `min(B * N, 128)` bits and
+    /// valid starting positions of 128-bit source patterns, against the bit-by-bit model.
+    fn extract_bits_against_bit_model<const N: usize>(sources: &[u128]) {
+      let mut widths = bigint::arithmetic_widths(B, N);
+      widths.extend([0, 1, 7, 8, 15, 16, 31, 32, 63, 64, 65, 127, 128]);
+      widths.retain(|&bits| bits <= B * N as u32 && bits <= 128);
+      widths.sort_unstable();
+      widths.dedup();
+      for bits in widths {
+        let max_start = 128 - bits;
+        let starts: Vec<u32> = if cfg!(miri) {
+          let mut starts = vec![
+            0,
+            1,
+            7,
+            8,
+            31,
+            32,
+            63,
+            64,
+            max_start.saturating_sub(1),
+            max_start,
+          ];
+          starts.retain(|&s| s <= max_start);
+          starts.sort_unstable();
+          starts.dedup();
+          starts
+        } else {
+          bigint::with_ends(
+            (0..=max_start).step_by(7),
+            [
+              0,
+              1,
+              7,
+              8,
+              15,
+              16,
+              31,
+              32,
+              63,
+              64,
+              95,
+              96,
+              max_start.saturating_sub(1),
+              max_start,
+            ]
+            .into_iter()
+            .filter(|&s| s <= max_start),
+          )
+        };
+        for &source in sources {
+          for &start in &starts {
+            let field = bigint::model::pattern(bits, |k| (source >> (start + k)) & 1 == 1);
+            let expected: [Limb; N] = bigint::limbs_of_pattern(&field, true);
+            let got = extract_bits::<N>(source, start, bits);
+            assert_eq!(
+              got,
+              expected,
+              "{source:#x} at {start}..{} signed in {N} limbs",
+              start + bits
+            );
+            assert!(fits_bits(&got, bits));
+          }
+        }
+      }
+    }
+
+    #[test]
+    fn extract_bits_matches_bit_model() {
+      const EMPTY_AT_END: [Limb; 0] = extract_bits::<0>(u128::MAX, 128, 0);
+      const ONE_NIBBLE: [Limb; 1] = extract_bits::<1>(0xdead_beef, 12, 4);
+      assert!(EMPTY_AT_END.is_empty());
+      assert_eq!(ONE_NIBBLE, [Limb::MAX - 4]);
+
+      let sources = bigint::thin(bigint::structured_patterns(128));
+      extract_bits_against_bit_model::<0>(&sources);
+      extract_bits_against_bit_model::<1>(&sources);
+      extract_bits_against_bit_model::<2>(&sources);
+      extract_bits_against_bit_model::<3>(&sources);
+      extract_bits_against_bit_model::<17>(&sources);
     }
 
     /// Every value of 0 to 3 bits, or under Miri of 0 to 2, as each operand, the carry and the
@@ -11834,6 +12940,27 @@ macro_rules! other_limb_tests {
           b64::extended_gcd(&wide_a, &wide_b)
         );
         let full_bits = 64 * N as u32;
+        let (mixed_sum, mixed_sum_ord) = add_signed_bits(&a, &b, full_bits);
+        assert_eq!(
+          (to_u64_limbs(&mixed_sum), mixed_sum_ord),
+          b64::add_signed_bits(&wide_a, &wide_b, full_bits)
+        );
+        let (mixed_diff, mixed_diff_ord) = sub_signed_bits(&a, &b, full_bits);
+        assert_eq!(
+          (to_u64_limbs(&mixed_diff), mixed_diff_ord),
+          b64::sub_signed_bits(&wide_a, &wide_b, full_bits)
+        );
+        assert_eq!(
+          checked_signed_diff_bits(&a, &b, full_bits).map(|diff| to_u64_limbs(&diff)),
+          b64::checked_signed_diff_bits(&wide_a, &wide_b, full_bits)
+        );
+        let source = (rng.next() as u128) << 64 | rng.next() as u128;
+        let field_bits = (rng.next() % (full_bits.min(128) as u64 + 1)) as u32;
+        let field_start = (rng.next() % (129 - field_bits as u64)) as u32;
+        assert_eq!(
+          to_u64_limbs(&extract_bits::<M>(source, field_start, field_bits)),
+          b64::extract_bits::<N>(source, field_start, field_bits)
+        );
         assert_eq!(
           inv_ring_bits(&a, full_bits).map(|inv| to_u64_limbs(&inv)),
           b64::inv_ring_bits(&wide_a, full_bits)

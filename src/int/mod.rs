@@ -222,6 +222,52 @@ macro_rules! native {
         }
       }
 
+      /// `lhs + rhs` modulo `2^bits`, and where the exact sum lies relative to `0..2^bits`: `Less`
+      /// if negative, `Equal` if below `2^bits`, and `Greater` if `2^bits` or more. Requires
+      /// `bits <= BITS`, `lhs < 2^bits`, and `rhs` within the signed range of `bits` bits.
+      #[inline]
+      pub(crate) const fn add_signed_bits(lhs: $uint, rhs: $int, bits: u32) -> ($uint, Ordering) {
+        let (sum, carry) = overflowing_add_bits(lhs, zero_extend(rhs.cast_unsigned(), bits), bits);
+        let order = match (carry, rhs < 0) {
+          (false, true) => Ordering::Less,
+          (true, false) => Ordering::Greater,
+          _ => Ordering::Equal,
+        };
+        (sum, order)
+      }
+
+      /// `lhs - rhs` modulo `2^bits`, and where the exact difference lies relative to `0..2^bits`,
+      /// as [`add_signed_bits`] reports the sum. Requires `bits <= BITS`, `lhs < 2^bits`, and
+      /// `rhs` within the signed range of `bits` bits.
+      #[inline]
+      pub(crate) const fn sub_signed_bits(lhs: $uint, rhs: $int, bits: u32) -> ($uint, Ordering) {
+        let (difference, borrow) =
+          overflowing_sub_bits(lhs, zero_extend(rhs.cast_unsigned(), bits), bits);
+        let order = match (borrow, rhs < 0) {
+          (false, true) => Ordering::Greater,
+          (true, false) => Ordering::Less,
+          _ => Ordering::Equal,
+        };
+        (difference, order)
+      }
+
+      /// `lhs - rhs` as a two's complement integer of `bits` bits, or `None` if it is outside the
+      /// signed range of `bits` bits. Requires `bits <= BITS` and both values below `2^bits`.
+      #[inline]
+      pub(crate) const fn checked_signed_diff_bits(
+        lhs: $uint,
+        rhs: $uint,
+        bits: u32,
+      ) -> Option<$int> {
+        let (raw, borrow) = overflowing_sub_bits(lhs, rhs, bits);
+        let difference = cast_signed_bits(raw, bits);
+        if (difference < 0) == borrow {
+          Some(difference)
+        } else {
+          None
+        }
+      }
+
       /// `lhs * rhs + carry + add` as two values of `BITS` bits, the low one first, as the limb
       /// layer of the same width computes it. It is at most `2^(2 * BITS) - 1`, so it does not
       /// overflow.
@@ -1104,6 +1150,14 @@ macro_rules! native {
         }
       }
 
+      /// Bits `start..start + bits` of `source`, zero-extended to `BITS` bits: bit `start + k` of
+      /// `source` becomes bit `k`, and every bit from `bits` up is zero. Requires `bits <= BITS`
+      /// and `start + bits <= 128`.
+      #[inline]
+      pub(crate) const fn extract_bits(source: u128, start: u32, bits: u32) -> $uint {
+        zero_extend(source.unbounded_shr(start) as $uint, bits)
+      }
+
       /// The low `bits / 8` bytes of `value` in reverse order: the reversal of the bytes of the
       /// native integer, shifted down by the `BITS - bits` zeros that it moves from above the
       /// width to below it. Requires `bits` to be a multiple of 8, `bits <= BITS` and
@@ -1346,6 +1400,26 @@ macro_rules! native {
         // The exact difference is outside the range exactly when one of the two steps is: both
         // are only for a difference of `MAX + 1`, which wraps to `MIN`, and one less is `MAX`.
         (difference, overflow != stepped)
+      }
+
+      /// `lhs + rhs` wrapped to `bits` bits, and whether the exact sum is outside the range of
+      /// `bits` bits. Requires `bits <= BITS`, `lhs` within that range, and `rhs < 2^bits`.
+      #[inline]
+      pub(crate) const fn add_unsigned_bits(lhs: $int, rhs: $uint, bits: u32) -> ($int, bool) {
+        let (sum, overflow) =
+          overflowing_add_bits(lhs, super::$uint::cast_signed_bits(rhs, bits), bits);
+        let top = super::$uint::bit(rhs, bits.wrapping_sub(1), bits);
+        (sum, overflow != top)
+      }
+
+      /// `lhs - rhs` wrapped to `bits` bits, and whether the exact difference is outside the range
+      /// of `bits` bits. Requires `bits <= BITS`, `lhs` within that range, and `rhs < 2^bits`.
+      #[inline]
+      pub(crate) const fn sub_unsigned_bits(lhs: $int, rhs: $uint, bits: u32) -> ($int, bool) {
+        let (difference, overflow) =
+          overflowing_sub_bits(lhs, super::$uint::cast_signed_bits(rhs, bits), bits);
+        let top = super::$uint::bit(rhs, bits.wrapping_sub(1), bits);
+        (difference, overflow != top)
       }
 
       /// The value of `2 * BITS` bits in two's complement whose halves are `low` and `high`, the
@@ -2056,6 +2130,14 @@ macro_rules! native {
         }
       }
 
+      /// Bits `start..start + bits` of `source` in two's complement, sign-extended to `BITS`
+      /// bits, or zero at zero bits: bit `start + k` of `source` becomes bit `k`, and bit
+      /// `bits - 1` is copied above it. Requires `bits <= BITS` and `start + bits <= 128`.
+      #[inline]
+      pub(crate) const fn extract_bits(source: u128, start: u32, bits: u32) -> $int {
+        sign_extend(source.unbounded_shr(start) as $int, bits)
+      }
+
       /// The low `bits / 8` bytes of `value` in reverse order, read in two's complement: the
       /// reversal of the bytes of the native integer, which moves the copies of the sign from
       /// above the width to below it, shifted down by them with the arithmetic shift, which
@@ -2265,6 +2347,17 @@ macro_rules! native {
       (wrapped, overflow || wrapped != raw)
     }
 
+    /// `lhs * rhs` if it is within the range of `bits` bits, or `None` where
+    /// [`overflowing_mul_bits`] gives its flag. Requires `bits <= BITS` and both values within that
+    /// range.
+    #[inline]
+    pub(crate) const fn checked_mul_bits(lhs: $int, rhs: $int, bits: u32) -> Option<$int> {
+      match overflowing_mul_bits(lhs, rhs, bits) {
+        (product, false) => Some(product),
+        (_, true) => None,
+      }
+    }
+
     /// `-value` wrapped to `bits` bits, and whether the exact negation is outside the range of
     /// `bits` bits. Requires `bits <= BITS` and `value` within that range.
     #[inline]
@@ -2282,6 +2375,17 @@ macro_rules! native {
       let (raw, overflow) = base.overflowing_pow(exp);
       let wrapped = $extend(raw, bits);
       (wrapped, overflow || wrapped != raw)
+    }
+
+    /// `base^exp` if it is within the range of `bits` bits, or `None` where
+    /// [`overflowing_pow_bits`] gives its flag. Requires `bits <= BITS` and `base` within that
+    /// range.
+    #[inline]
+    pub(crate) const fn checked_pow_bits(base: $int, exp: u32, bits: u32) -> Option<$int> {
+      match overflowing_pow_bits(base, exp, bits) {
+        (power, false) => Some(power),
+        (_, true) => None,
+      }
     }
 
     /// `lhs / rhs` if `rhs` divides `lhs` and the quotient is within the range of `bits` bits, or

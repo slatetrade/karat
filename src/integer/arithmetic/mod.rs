@@ -3,19 +3,22 @@
 //! negation, division, remainder and power, and of the overflowing, checked, wrapping and strict
 //! shifts, of the carrying addition and the borrowing subtraction of `Uint`, of the multiplication
 //! with a carry and with a carry and an addend of `Uint` and of `Int`, with the carrying addition
-//! and the borrowing subtraction of `Int`, of the absolute value and the sign of `Int`, of the
+//! and the borrowing subtraction of `Int`, of the mixed signed and unsigned addition, subtraction
+//! and difference of `Uint` and of `Int`, of the absolute value and the sign of `Int`, of the
 //! unchecked arithmetic of the traits, and of the integer functions without an overflow prefix,
 //! such as the Euclidean and rounded division, the roots and the logarithms; the panics; the
 //! operators, `Sum` and `Product`; and `widening_mul`, the product of two integers of any widths
 //! in the integer of the sum of the widths.
 //!
 //! Each storage computes the overflowing methods at the width `Bits`. The checked methods compute
-//! the same on the storage, and build a value only where it is in range; the wrapping methods are
-//! derived from the overflowing ones, and the saturating and the strict ones from the checked ones
-//! or, where a zero divisor must panic, from the division of the storage, so that a method builds
-//! only the integers that it returns. The tables pass their rows to the callbacks of `tables`, for
-//! the inherent `const fn`s of each storage and for the generic implementations of the traits, so
-//! their bodies name the panics by the full paths `$crate::integer::arithmetic::overflow` and
+//! the same on the storage, and build a value only where it is in range; the checked product and
+//! power of a wide array ask the bit lengths of their operands first, which prove nearly every
+//! overflow, and multiply nothing where they do. The wrapping methods are derived from the
+//! overflowing ones, and the saturating and the strict ones from the checked ones or, where a zero
+//! divisor must panic, from the division of the storage, so that a method builds only the integers
+//! that it returns. The tables pass their rows to the callbacks of `tables`, for the inherent
+//! `const fn`s of each storage and for the generic implementations of the traits, so their bodies
+//! name the panics by the full paths `$crate::integer::arithmetic::overflow` and
 //! `$crate::integer::arithmetic::domain`. The unchecked tables serve only the traits, whose bodies
 //! compute the overflowing or the checked method and check it with a debug assertion: they never
 //! call the inherent `unchecked_*` methods, which each storage writes out.
@@ -42,9 +45,10 @@ use crate::{
 };
 
 /// Passes the overflowing methods of `Uint` and `Int` to `$callback`, after the tokens of `$args`.
-// The rows of `checked_table!` and the inherent `unchecked_*` methods make the calls of these rows,
-// so that `unchecked_*` returns the value of `wrapping_*`; the safety of the `unchecked_*` methods
-// that have an unsafe block rests on the flags of those calls, as `checked_table!` explains.
+// The rows of `checked_table!`, but for the product and the power, and the inherent `unchecked_*`
+// methods make the calls of these rows, so that `unchecked_*` returns the value of `wrapping_*`;
+// the safety of the `unchecked_*` methods that have an unsafe block rests on the flags of those
+// calls, as `checked_table!` explains.
 macro_rules! overflowing_table {
   ($callback:ident! $args:tt) => {
     $callback! { $args
@@ -163,16 +167,18 @@ macro_rules! overflowing_table {
 // flag is `rhs >= Bits`, set for every amount at zero bits. `unchecked_*` makes the same call on
 // the same storage and passes that flag to `assert_unchecked`, or at the full width of a native
 // integer calls the native `unchecked_*`, whose precondition is then that flag: either way it
-// assumes exactly what `checked_*` tests. A native storage does the same for `checked_mul`, and
-// its `unchecked_div_exact` unwraps the value on which `checked_div_exact` returns `Some`. An
-// array storage's `unchecked_mul` and `unchecked_div_exact` assume nothing: they check the
-// contract in a debug build alone and have no unsafe block. For the arrays the flags come from
-// these functions of the limb layers, in both layers: `overflowing_add`, `overflowing_sub`,
-// `wrapping_neg`, `zero_extend`, `fits_bits`, `sign_extend`, `is_negative`, `is_zero` and `eq`,
-// the `overflowing_add_bits`, `overflowing_sub_bits` and `overflowing_neg_bits` over them, and
+// assumes exactly what `checked_*` tests. A native storage does the same for `checked_mul`: its
+// `checked_mul_bits` returns `None` exactly when `overflowing_mul_bits` sets the flag. Its
+// `unchecked_div_exact` unwraps the value on which `checked_div_exact` returns `Some`. An array
+// storage's `unchecked_mul` and `unchecked_div_exact` assume nothing: they check the contract in a
+// debug build alone and have no unsafe block. For the arrays the flags come from these functions
+// of the limb layers, in both layers: `overflowing_add`, `overflowing_sub`, `wrapping_neg`,
+// `zero_extend`, `fits_bits`, `sign_extend`, `is_negative`, `is_zero` and `eq`, the
+// `overflowing_add_bits`, `overflowing_sub_bits` and `overflowing_neg_bits` over them, and
 // `overflowing_shl_bits` and `overflowing_shr_bits`; for the native storages from the native
-// layers' `overflowing_*_bits` and `checked_div_exact_bits`. A change to one of those functions,
-// or to the call or the flag of one of these rows, requires revisiting those unsafe blocks.
+// layers' `overflowing_*_bits`, `checked_mul_bits` and `checked_div_exact_bits`. A change to one of
+// those functions, or to the call or the flag of one of these rows, requires revisiting those
+// unsafe blocks.
 macro_rules! checked_table {
   ($callback:ident! $args:tt) => {
     $callback! { $args
@@ -198,10 +204,10 @@ macro_rules! checked_table {
       /// Checked multiplication: `self * rhs`, or `None` if the product is outside the range of
       /// the type.
       fn checked_mul(&self, rhs: &Self) -> Option<Self>
-        = prim overflowing_mul_bits(self, rhs; Self::BITS) as product {
+        = prim checked_mul_bits(self, rhs; Self::BITS) as product {
           match product {
-            (product, false) => Some(Self::of(product)),
-            (_, true) => None,
+            Some(product) => Some(Self::of(product)),
+            None => None,
           }
         }
 
@@ -263,10 +269,10 @@ macro_rules! checked_table {
       /// Checked exponentiation: `self^exp`, or `None` if the power is outside the range of the
       /// type, as `self^0`, one, is at zero bits and for `Int` of one bit.
       fn checked_pow(&self, exp: u32) -> Option<Self>
-        = prim overflowing_pow_bits(self; exp, Self::BITS) as power {
+        = prim checked_pow_bits(self; exp, Self::BITS) as power {
           match power {
-            (power, false) => Some(Self::of(power)),
-            (_, true) => None,
+            Some(power) => Some(Self::of(power)),
+            None => None,
           }
         }
 
@@ -908,7 +914,7 @@ macro_rules! int_wide_table {
       fn carrying_mul(&self, rhs: &Self, carry: &Self) -> (cast_other!($args, Unsigned), Self)
         = prim storage carrying_mul_bits(self, rhs, carry; Self::BITS) as halves {
           let (low, high) = halves;
-          (Uint::wrap(low), Self::of(high))
+          (Self::complement(low), Self::of(high))
         }
 
       /// Multiplication with a carry and an addend: the low and the high half of
@@ -924,8 +930,233 @@ macro_rules! int_wide_table {
       ) -> (cast_other!($args, Unsigned), Self)
         = prim storage carrying_mul_add_bits(self, rhs, carry, add; Self::BITS) as halves {
           let (low, high) = halves;
-          (Uint::wrap(low), Self::of(high))
+          (Self::complement(low), Self::of(high))
         }
+    }
+  };
+}
+
+/// Passes the mixed signed and unsigned arithmetic of `Uint` to `$callback`, after the tokens of
+/// `$args`: the five forms of `add_signed` and `sub_signed`, and `checked_signed_diff`. An
+/// inherent block passes the `Int` of the same width and storage size last in `$args`, for
+/// `cast_other!`.
+macro_rules! uint_mixed_table {
+  ($callback:ident! $args:tt) => {
+    $callback! { $args
+      /// Checked addition with a signed integer: `self + rhs`, or `None` if the sum is outside
+      /// the range of the type.
+      fn checked_add_signed(&self, rhs: &cast_other!($args, Signed)) -> Option<Self>
+        = prim storage add_signed_bits(self, rhs; Self::BITS) as sum {
+          match sum {
+            (sum, ::core::cmp::Ordering::Equal) => Some(Self::of(sum)),
+            _ => None,
+          }
+        }
+
+      /// Overflowing addition with a signed integer: `self + rhs` modulo `2^Bits`, within the
+      /// range of the type, and whether the exact sum is outside that range.
+      fn overflowing_add_signed(&self, rhs: &cast_other!($args, Signed)) -> (Self, bool)
+        = prim storage add_signed_bits(self, rhs; Self::BITS) as sum {
+          let (sum, order) = sum;
+          (Self::of(sum), !order.is_eq())
+        }
+
+      /// Wrapping addition with a signed integer: `self + rhs` modulo `2^Bits`, within the range
+      /// of the type.
+      fn wrapping_add_signed(&self, rhs: &cast_other!($args, Signed)) -> Self {
+        self.overflowing_add_signed(rhs).0
+      }
+
+      /// Saturating addition with a signed integer: `self + rhs`, or the bound of the range of
+      /// the type that the sum passes: `MIN`, which is zero, below zero, and `MAX` above `MAX`.
+      fn saturating_add_signed(&self, rhs: &cast_other!($args, Signed)) -> Self
+        = prim storage add_signed_bits(self, rhs; Self::BITS) as sum {
+          match sum {
+            (sum, ::core::cmp::Ordering::Equal) => Self::of(sum),
+            (_, ::core::cmp::Ordering::Less) => Self::bound(false),
+            (_, ::core::cmp::Ordering::Greater) => Self::bound(true),
+          }
+        }
+
+      /// Strict addition with a signed integer: `self + rhs`, which panics on overflow whatever
+      /// the `overflow-checks` setting.
+      ///
+      /// # Panics
+      ///
+      /// Panics if the sum is outside the range of the type.
+      #[track_caller]
+      fn strict_add_signed(&self, rhs: &cast_other!($args, Signed)) -> Self {
+        match self.checked_add_signed(rhs) {
+          Some(sum) => sum,
+          None => $crate::integer::arithmetic::overflow::add(),
+        }
+      }
+
+      /// Checked subtraction of a signed integer: `self - rhs`, or `None` if the difference is
+      /// outside the range of the type.
+      fn checked_sub_signed(&self, rhs: &cast_other!($args, Signed)) -> Option<Self>
+        = prim storage sub_signed_bits(self, rhs; Self::BITS) as difference {
+          match difference {
+            (difference, ::core::cmp::Ordering::Equal) => Some(Self::of(difference)),
+            _ => None,
+          }
+        }
+
+      /// Overflowing subtraction of a signed integer: `self - rhs` modulo `2^Bits`, within the
+      /// range of the type, and whether the exact difference is outside that range.
+      fn overflowing_sub_signed(&self, rhs: &cast_other!($args, Signed)) -> (Self, bool)
+        = prim storage sub_signed_bits(self, rhs; Self::BITS) as difference {
+          let (difference, order) = difference;
+          (Self::of(difference), !order.is_eq())
+        }
+
+      /// Wrapping subtraction of a signed integer: `self - rhs` modulo `2^Bits`, within the range
+      /// of the type.
+      fn wrapping_sub_signed(&self, rhs: &cast_other!($args, Signed)) -> Self {
+        self.overflowing_sub_signed(rhs).0
+      }
+
+      /// Saturating subtraction of a signed integer: `self - rhs`, or the bound of the range of
+      /// the type that the difference passes: `MIN`, which is zero, below zero, and `MAX` above
+      /// `MAX`.
+      fn saturating_sub_signed(&self, rhs: &cast_other!($args, Signed)) -> Self
+        = prim storage sub_signed_bits(self, rhs; Self::BITS) as difference {
+          match difference {
+            (difference, ::core::cmp::Ordering::Equal) => Self::of(difference),
+            (_, ::core::cmp::Ordering::Less) => Self::bound(false),
+            (_, ::core::cmp::Ordering::Greater) => Self::bound(true),
+          }
+        }
+
+      /// Strict subtraction of a signed integer: `self - rhs`, which panics on overflow whatever
+      /// the `overflow-checks` setting.
+      ///
+      /// # Panics
+      ///
+      /// Panics if the difference is outside the range of the type.
+      #[track_caller]
+      fn strict_sub_signed(&self, rhs: &cast_other!($args, Signed)) -> Self {
+        match self.checked_sub_signed(rhs) {
+          Some(difference) => difference,
+          None => $crate::integer::arithmetic::overflow::sub(),
+        }
+      }
+
+      /// Checked signed difference: `self - rhs` as the signed integer of the same width in a
+      /// storage of the same size, or `None` if the difference is outside the range of that
+      /// signed type, from `-2^(Bits - 1)` to `2^(Bits - 1) - 1`, or zero at zero bits.
+      fn checked_signed_diff(&self, rhs: &Self) -> Option<cast_other!($args, Signed)>
+        = prim storage checked_signed_diff_bits(self, rhs; Self::BITS) as difference {
+          match difference {
+            Some(difference) => Some(Self::complement(difference)),
+            None => None,
+          }
+        }
+    }
+  };
+}
+
+/// Passes the mixed signed and unsigned arithmetic of `Int` to `$callback`, after the tokens of
+/// `$args`: the five forms of `add_unsigned` and `sub_unsigned`. An inherent block passes the
+/// `Uint` of the same width and storage size last in `$args`, for `cast_other!`.
+macro_rules! int_mixed_table {
+  ($callback:ident! $args:tt) => {
+    $callback! { $args
+      /// Checked addition with an unsigned integer: `self + rhs`, or `None` if the sum is outside
+      /// the range of the type.
+      fn checked_add_unsigned(&self, rhs: &cast_other!($args, Unsigned)) -> Option<Self>
+        = prim storage add_unsigned_bits(self, rhs; Self::BITS) as sum {
+          match sum {
+            (sum, false) => Some(Self::of(sum)),
+            (_, true) => None,
+          }
+        }
+
+      /// Overflowing addition with an unsigned integer: `self + rhs` wrapped to the range of the
+      /// type, and whether the exact sum is outside that range.
+      fn overflowing_add_unsigned(&self, rhs: &cast_other!($args, Unsigned)) -> (Self, bool)
+        = prim storage add_unsigned_bits(self, rhs; Self::BITS) as sum {
+          let (sum, overflow) = sum;
+          (Self::of(sum), overflow)
+        }
+
+      /// Wrapping addition with an unsigned integer: `self + rhs` modulo `2^Bits`, within the
+      /// range of the type.
+      fn wrapping_add_unsigned(&self, rhs: &cast_other!($args, Unsigned)) -> Self {
+        self.overflowing_add_unsigned(rhs).0
+      }
+
+      /// Saturating addition with an unsigned integer: `self + rhs`, or `MAX` if the sum is
+      /// outside the range of the type.
+      fn saturating_add_unsigned(&self, rhs: &cast_other!($args, Unsigned)) -> Self
+        = prim storage add_unsigned_bits(self, rhs; Self::BITS) as sum {
+          match sum {
+            (sum, false) => Self::of(sum),
+            (_, true) => Self::bound(true),
+          }
+        }
+
+      /// Strict addition with an unsigned integer: `self + rhs`, which panics on overflow
+      /// whatever the `overflow-checks` setting.
+      ///
+      /// # Panics
+      ///
+      /// Panics if the sum is outside the range of the type.
+      #[track_caller]
+      fn strict_add_unsigned(&self, rhs: &cast_other!($args, Unsigned)) -> Self {
+        match self.checked_add_unsigned(rhs) {
+          Some(sum) => sum,
+          None => $crate::integer::arithmetic::overflow::add(),
+        }
+      }
+
+      /// Checked subtraction of an unsigned integer: `self - rhs`, or `None` if the difference is
+      /// outside the range of the type.
+      fn checked_sub_unsigned(&self, rhs: &cast_other!($args, Unsigned)) -> Option<Self>
+        = prim storage sub_unsigned_bits(self, rhs; Self::BITS) as difference {
+          match difference {
+            (difference, false) => Some(Self::of(difference)),
+            (_, true) => None,
+          }
+        }
+
+      /// Overflowing subtraction of an unsigned integer: `self - rhs` wrapped to the range of the
+      /// type, and whether the exact difference is outside that range.
+      fn overflowing_sub_unsigned(&self, rhs: &cast_other!($args, Unsigned)) -> (Self, bool)
+        = prim storage sub_unsigned_bits(self, rhs; Self::BITS) as difference {
+          let (difference, overflow) = difference;
+          (Self::of(difference), overflow)
+        }
+
+      /// Wrapping subtraction of an unsigned integer: `self - rhs` modulo `2^Bits`, within the
+      /// range of the type.
+      fn wrapping_sub_unsigned(&self, rhs: &cast_other!($args, Unsigned)) -> Self {
+        self.overflowing_sub_unsigned(rhs).0
+      }
+
+      /// Saturating subtraction of an unsigned integer: `self - rhs`, or `MIN` if the difference
+      /// is outside the range of the type.
+      fn saturating_sub_unsigned(&self, rhs: &cast_other!($args, Unsigned)) -> Self
+        = prim storage sub_unsigned_bits(self, rhs; Self::BITS) as difference {
+          match difference {
+            (difference, false) => Self::of(difference),
+            (_, true) => Self::bound(false),
+          }
+        }
+
+      /// Strict subtraction of an unsigned integer: `self - rhs`, which panics on overflow
+      /// whatever the `overflow-checks` setting.
+      ///
+      /// # Panics
+      ///
+      /// Panics if the difference is outside the range of the type.
+      #[track_caller]
+      fn strict_sub_unsigned(&self, rhs: &cast_other!($args, Unsigned)) -> Self {
+        match self.checked_sub_unsigned(rhs) {
+          Some(difference) => difference,
+          None => $crate::integer::arithmetic::overflow::sub(),
+        }
+      }
     }
   };
 }
@@ -1190,7 +1421,7 @@ macro_rules! integer_math_table {
       fn checked_lcm(&self, other: &Self) -> Option<cast_other!($args, Magnitude)>
         = prim storage checked_lcm_bits(self, other; Self::BITS) as lcm {
           match lcm {
-            Some(lcm) => Some(Uint::wrap(lcm)),
+            Some(lcm) => Some(Self::magnitude(lcm)),
             None => None,
           }
         }
@@ -1245,7 +1476,7 @@ macro_rules! extended_gcd_table {
         -> (Self, cast_other!($args, Coefficient), cast_other!($args, Coefficient))
         = prim storage extended_gcd(self, other) as bezout {
           match bezout {
-            (gcd, x, y) => (Self::of(gcd), Int::wrap(x), Int::wrap(y)),
+            (gcd, x, y) => (Self::of(gcd), Self::complement(x), Self::complement(y)),
           }
         }
     }
@@ -1271,7 +1502,7 @@ macro_rules! extended_gcd_table {
         -> (cast_other!($args, Magnitude), Self, Self)
         = prim storage extended_gcd(self, other) as bezout {
           match bezout {
-            (gcd, x, y) => (Uint::wrap(gcd), Self::of(x), Self::of(y)),
+            (gcd, x, y) => (Self::complement(gcd), Self::of(x), Self::of(y)),
           }
         }
     }
@@ -1725,6 +1956,13 @@ pub(super) mod domain {
     panic!("bit index out of range")
   }
 
+  /// Panics on a bit field whose `start_bit + Bits` exceeds the bits of its source.
+  #[cold]
+  #[track_caller]
+  pub(crate) const fn bit_field() -> ! {
+    panic!("the bit field is outside the source")
+  }
+
   /// Panics on a Montgomery product whose `inv` does not belong to its modulus, in the words of
   /// the other panics.
   #[cold]
@@ -2034,7 +2272,7 @@ impl<B: FitsBits<R>, R: IntRepr> Neg for &Int<B, R> {
 /// One in the inline storage of `R`: bit 0 alone, set in the inline zero, which `Product` starts
 /// from. The width holds one, so that bit exists.
 #[inline]
-fn unsigned_inline_one<B: FitsBits<R>, R: UintRepr>() -> R::Inline {
+pub(super) fn unsigned_inline_one<B: FitsBits<R>, R: UintRepr>() -> R::Inline {
   match <R::Inline as UintCore>::zero(Token::new()).with_bit(0, true, B::U32, Token::new()) {
     Some(one) => one,
     None => nonzero::zero(),
@@ -2044,7 +2282,7 @@ fn unsigned_inline_one<B: FitsBits<R>, R: UintRepr>() -> R::Inline {
 /// One in the inline storage of `R`, as [`unsigned_inline_one`] gives it: the width has two bits
 /// or more, so that bit 0 alone is one, not -1.
 #[inline]
-fn signed_inline_one<B: FitsBits<R>, R: IntRepr>() -> R::Inline {
+pub(super) fn signed_inline_one<B: FitsBits<R>, R: IntRepr>() -> R::Inline {
   match <R::Inline as IntCore>::zero(Token::new()).with_bit(0, true, B::U32, Token::new()) {
     Some(one) => one,
     None => nonzero::zero(),
