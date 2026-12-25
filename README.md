@@ -64,14 +64,14 @@ For `no_std` without allocation:
 
 ```toml
 [dependencies]
-karat = { version = "0.0.0", default-features = false }
+karat = { version = "0.1", default-features = false }
 ```
 
 For `no_std` with heap storages and `Vec`/`String` helpers (`alloc`), plus `serde`:
 
 ```toml
 [dependencies]
-karat = { version = "0.0.0", default-features = false, features = ["alloc", "serde"] }
+karat = { version = "0.1", default-features = false, features = ["alloc", "serde"] }
 ```
 
 ---
