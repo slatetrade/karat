@@ -705,3 +705,26 @@ where
     if value { Self::ONE } else { Self::ZERO }
   }
 }
+
+#[cfg(feature = "rand")]
+impl<E, M, C, R> Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  /// `significand * 2^exponent`, which the format must hold: a sample of `rand`.
+  #[inline]
+  pub(crate) fn from_parts(significand: u128, exponent: i32) -> Self {
+    let source = Unpacked {
+      exponent,
+      ..of_integer(false, significand)
+    };
+    // Exact, so no mode changes the result.
+    let converted = round::convert::<(E, M, C)>(source, RoundingMode::HalfEven);
+    debug_assert!(
+      matches!(converted.outcome, Outcome::Exact),
+      "the format does not hold the sample"
+    );
+    Self::wrap(R::from_word(converted.bits, Token::new()))
+  }
+}

@@ -21,6 +21,9 @@ use karat::{
   u0, u1, u7, u192, u200, u256, u320, u1024, u4096,
 };
 
+#[path = "rand/floats.rs"]
+mod floats;
+
 /// Deterministic SplitMix64 RNG implementing pure `no_std` `rand::TryRng`, counting draw calls.
 struct SplitMix64 {
   state: u64,

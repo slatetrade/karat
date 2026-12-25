@@ -47,6 +47,8 @@ use crate::{
   width::{IntCore, UintCore},
 };
 
+mod float;
+
 /// Draws `k` uniformly distributed random bits into an inline `Uint` storage (`0 <= k <= Bits`),
 /// setting all bits at index `>= k` to zero.
 ///
