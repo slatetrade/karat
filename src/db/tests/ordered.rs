@@ -12,22 +12,15 @@ use typenum::{
 };
 
 use super::{
-  Check, check_all_integers, check_decimals, check_heap_storages, of_coefficient, samples,
+  Check, check_all_integers, check_decimals, check_heap_storages, hex, of_coefficient, samples,
 };
 use crate::{
-  Decimal, FixedDecimal, Int, NonZeroInt, NonZeroUint, Uint,
+  Decimal, FixedDecimal, HalfEven, Int, NonZeroInt, NonZeroUint, Rounded, Saturating, Uint,
+  Wrapping,
   bigint::{self, tier},
   db::{DbError, OrderedBytes, OrderedValue, TextValue, ordered::coefficient_len},
   i256, i1024, u256, u512, u768, u1024,
 };
-
-/// The bytes that the hexadecimal digits in `text` write.
-fn hex(text: &str) -> Vec<u8> {
-  (0..text.len())
-    .step_by(2)
-    .map(|k| u8::from_str_radix(&text[k..k + 2], 16).expect("two hexadecimal digits"))
-    .collect()
-}
 
 /// Asserts that `value` writes `bytes`, at the start of a longer buffer whose rest stays, and that
 /// `bytes` read as `value`.
@@ -287,6 +280,37 @@ fn other_bytes_do_not_read() {
   let mut bytes = vec![0; 131];
   bytes[..3].copy_from_slice(&[0x01, 0x34, 0x81]);
   assert_refused::<Decimal<U0, U308, u1024>>(&bytes, DbError::OutOfRange);
+}
+
+/// A wrapper has the bytes of the value in it, and reading applies no policy to them.
+#[test]
+fn wrappers_have_the_bytes_of_their_value() {
+  assert_layout! {
+    Rounded<Decimal<U2, U2>, HalfEven>:
+      "1.5" => "00028096",
+      "-1.5" => "00027f6a";
+    Wrapping<Uint<U64>>:
+      "5" => "0000000000000005";
+    Saturating<Int<U7>>:
+      "-64" => "40";
+  }
+  assert_refusals! {
+    Rounded<Decimal<U2, U2>, HalfEven>:
+      Scale "00038096",
+      OutOfRange "0002a710";
+    Wrapping<Uint<U7>>:
+      OutOfRange "80";
+    Saturating<Int<U7>>:
+      OutOfRange "c0" "3f";
+  }
+
+  type Price = Rounded<Decimal<U2, U2>, HalfEven>;
+  let price: Price = "1.5".parse().expect("a price");
+  assert_eq!(Price::from(OrderedBytes(price)), price);
+  let count = Wrapping(Uint::<U7>::new(5));
+  assert_eq!(<Wrapping<Uint<U7>>>::from(OrderedBytes(count)), count);
+  let level = Saturating(Int::<U7>::new(-5));
+  assert_eq!(<Saturating<Int<U7>>>::from(OrderedBytes(level)), level);
 }
 
 /// Reads every string of bytes of the decimal `T`, of at most three digits, in ascending order.

@@ -367,7 +367,7 @@ pub(super) fn mul_wide_16(a: &[u64; 16], b: &[u64; 16]) -> [u64; 32] {
 
 /// The coefficient of the magnitude `magnitude`, negated if `negative`, or `None` if it is outside
 /// the range of `Decimal<I, F, R>`, as every negative value but zero is for an unsigned storage.
-fn from_magnitude<I, F, R, const M: usize>(
+pub(super) fn from_magnitude<I, F, R, const M: usize>(
   negative: bool,
   magnitude: &[u64; M],
 ) -> Option<Decimal<I, F, R::Inline>>
