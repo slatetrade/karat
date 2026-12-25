@@ -1,0 +1,85 @@
+error[E0046]: not all trait items implemented, missing: `Repr`, `BITS`, `EXPONENT_BITS`, `SIGNIFICAND_BITS`, `EXPONENT_BIAS`, `RADIX`, `MANTISSA_DIGITS`, `DIGITS`, `MIN_EXP`, `MAX_EXP`, `MIN_10_EXP`, `MAX_10_EXP`, `ZERO`, `NEG_ZERO`, `ONE`, `NEG_ONE`, `MAX`, `MIN`, `MIN_POSITIVE`, `MIN_POSITIVE_SUBNORMAL`, `MAX_SUBNORMAL`, `EPSILON`, `to_bits`, `from_bits`, `try_from_bits`, `wrapping_from_bits`, `is_nan`, `is_infinite`, `is_finite`, `is_zero`, `is_normal`, `is_subnormal`, `is_sign_positive`, `is_sign_negative`, `is_canonical`, `classify`, `class`, `abs`, `neg`, `copysign`, `signum`, `total_cmp`, `max`, `min`, `maximum`, `minimum`, `clamp`
+  --> tests/ui/float_traits_are_sealed.rs:14:1
+   |
+14 | impl karat::BinaryFloat for MyFloat {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `Repr`, `BITS`, `EXPONENT_BITS`, `SIGNIFICAND_BITS`, `EXPONENT_BIAS`, `RADIX`, `MANTISSA_DIGITS`, `DIGITS`, `MIN_EXP`, `MAX_EXP`, `MIN_10_EXP`, `MAX_10_EXP`, `ZERO`, `NEG_ZERO`, `ONE`, `NEG_ONE`, `MAX`, `MIN`, `MIN_POSITIVE`, `MIN_POSITIVE_SUBNORMAL`, `MAX_SUBNORMAL`, `EPSILON`, `to_bits`, `from_bits`, `try_from_bits`, `wrapping_from_bits`, `is_nan`, `is_infinite`, `is_finite`, `is_zero`, `is_normal`, `is_subnormal`, `is_sign_positive`, `is_sign_negative`, `is_canonical`, `classify`, `class`, `abs`, `neg`, `copysign`, `signum`, `total_cmp`, `max`, `min`, `maximum`, `minimum`, `clamp` in implementation
+   |
+   = help: implement the missing item: `type Repr = /* Type */;`
+   = help: implement the missing item: `const BITS: u32 = 42;`
+   = help: implement the missing item: `const EXPONENT_BITS: u32 = 42;`
+   = help: implement the missing item: `const SIGNIFICAND_BITS: u32 = 42;`
+   = help: implement the missing item: `const EXPONENT_BIAS: i32 = 42;`
+   = help: implement the missing item: `const RADIX: u32 = 42;`
+   = help: implement the missing item: `const MANTISSA_DIGITS: u32 = 42;`
+   = help: implement the missing item: `const DIGITS: u32 = 42;`
+   = help: implement the missing item: `const MIN_EXP: i32 = 42;`
+   = help: implement the missing item: `const MAX_EXP: i32 = 42;`
+   = help: implement the missing item: `const MIN_10_EXP: i32 = 42;`
+   = help: implement the missing item: `const MAX_10_EXP: i32 = 42;`
+   = help: implement the missing item: `const ZERO: Self = /* value */;`
+   = help: implement the missing item: `const NEG_ZERO: Self = /* value */;`
+   = help: implement the missing item: `const ONE: Self = /* value */;`
+   = help: implement the missing item: `const NEG_ONE: Self = /* value */;`
+   = help: implement the missing item: `const MAX: Self = /* value */;`
+   = help: implement the missing item: `const MIN: Self = /* value */;`
+   = help: implement the missing item: `const MIN_POSITIVE: Self = /* value */;`
+   = help: implement the missing item: `const MIN_POSITIVE_SUBNORMAL: Self = /* value */;`
+   = help: implement the missing item: `const MAX_SUBNORMAL: Self = /* value */;`
+   = help: implement the missing item: `const EPSILON: Self = /* value */;`
+   = help: implement the missing item: `fn to_bits(&self) -> <Self as BinaryFloat>::Repr { todo!() }`
+   = help: implement the missing item: `fn from_bits(_: <Self as BinaryFloat>::Repr) -> Self { todo!() }`
+   = help: implement the missing item: `fn try_from_bits(_: <Self as BinaryFloat>::Repr) -> Result<Self, TryNewError> { todo!() }`
+   = help: implement the missing item: `fn wrapping_from_bits(_: <Self as BinaryFloat>::Repr) -> Self { todo!() }`
+   = help: implement the missing item: `fn is_nan(&self) -> bool { todo!() }`
+   = help: implement the missing item: `fn is_infinite(&self) -> bool { todo!() }`
+   = help: implement the missing item: `fn is_finite(&self) -> bool { todo!() }`
+   = help: implement the missing item: `fn is_zero(&self) -> bool { todo!() }`
+   = help: implement the missing item: `fn is_normal(&self) -> bool { todo!() }`
+   = help: implement the missing item: `fn is_subnormal(&self) -> bool { todo!() }`
+   = help: implement the missing item: `fn is_sign_positive(&self) -> bool { todo!() }`
+   = help: implement the missing item: `fn is_sign_negative(&self) -> bool { todo!() }`
+   = help: implement the missing item: `fn is_canonical(&self) -> bool { todo!() }`
+   = help: implement the missing item: `fn classify(&self) -> FpCategory { todo!() }`
+   = help: implement the missing item: `fn class(&self) -> FloatClass { todo!() }`
+   = help: implement the missing item: `fn abs(&self) -> Self { todo!() }`
+   = help: implement the missing item: `fn neg(&self) -> Self { todo!() }`
+   = help: implement the missing item: `fn copysign(&self, _: &Self) -> Self { todo!() }`
+   = help: implement the missing item: `fn signum(&self) -> Self { todo!() }`
+   = help: implement the missing item: `fn total_cmp(&self, _: &Self) -> std::cmp::Ordering { todo!() }`
+   = help: implement the missing item: `fn max(&self, _: &Self) -> Self { todo!() }`
+   = help: implement the missing item: `fn min(&self, _: &Self) -> Self { todo!() }`
+   = help: implement the missing item: `fn maximum(&self, _: &Self) -> Self { todo!() }`
+   = help: implement the missing item: `fn minimum(&self, _: &Self) -> Self { todo!() }`
+   = help: implement the missing item: `fn clamp(&self, _: &Self, _: &Self) -> Self { todo!() }`
+
+error[E0277]: the trait bound `MyFloat: karat::float::traits::sealed::Sealed` is not satisfied
+  --> tests/ui/float_traits_are_sealed.rs:14:29
+   |
+14 | impl karat::BinaryFloat for MyFloat {}
+   |                             ^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `karat::float::traits::sealed::Sealed` is not implemented for `MyFloat`
+  --> tests/ui/float_traits_are_sealed.rs:4:1
+   |
+ 4 | struct MyFloat;
+   | ^^^^^^^^^^^^^^
+help: the following other types implement trait `karat::float::traits::sealed::Sealed`
+  --> src/float/traits.rs
+   |
+   |   impl<E, M, C, R> Sealed for super::Float<E, M, C, R> {}
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `karat::Float<E, M, C, R>`
+   |   impl Sealed for f32 {}
+   |   ^^^^^^^^^^^^^^^^^^^ `f32`
+   |   impl Sealed for f64 {}
+   |   ^^^^^^^^^^^^^^^^^^^ `f64`
+note: required by a bound in `BinaryFloat`
+  --> src/float/traits.rs
+   |
+   | pub trait BinaryFloat:
+   |   sealed::Sealed + Copy + Default + PartialEq + PartialOrd + Neg<Output = Self>
+   |   ^^^^^^^^^^^^^^ required by this bound in `BinaryFloat`
+   = note: `BinaryFloat` is a "sealed trait", because to implement it you also need to implement `karat::float::traits::sealed::Sealed`, which is not accessible; this is usually done to force you to use one of the provided types that already implement it
+   = help: the following types implement the trait:
+             karat::Float<E, M, C, R>
+             f32
+             f64
