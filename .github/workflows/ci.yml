@@ -1,6 +1,6 @@
-# The checks on Linux: rustfmt, clippy, build, test, ui, the atomic tests on AArch64, cross,
-# sanitizer, valgrind and coverage. The checks on macOS are in `macos.yml`, the checks on Windows in
-# `windows.yml`, and Miri in `miri.yml`.
+# The checks on Linux: rustfmt, clippy, build, test, ui, the atomic tests on AArch64, the atomics
+# under loom, cross, sanitizer, valgrind and coverage. The checks on macOS are in `macos.yml`, the
+# checks on Windows in `windows.yml`, and Miri in `miri.yml`.
 name: CI
 
 on:
@@ -697,6 +697,52 @@ jobs:
         cargo test --release --lib --features alloc,portable-atomic atomic::tests
         RUSTFLAGS="$RUSTFLAGS -C target-feature=+lse" cargo test --lib --features alloc,portable-atomic atomic::tests
         RUSTFLAGS="$RUSTFLAGS -C target-feature=+lse" cargo test --release --lib --features alloc,portable-atomic atomic::tests
+
+  # The atomics under loom, which runs each case in every order of its threads' steps, and lets a
+  # load read the older values that its ordering allows. The build is not optimized: an optimized
+  # build of the tests takes far longer than the cases do.
+  loom:
+    name: loom
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Keeps the build of the tests smaller, as ci/sanitizer.sh does. The threads of a model have
+    # stacks of 32 KiB, so a panic in one prints no backtrace.
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      RUST_BACKTRACE: 0
+    steps:
+    - uses: actions/checkout@v7
+    - name: Cache cargo build and registry
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        key: ${{ runner.os }}-loom-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-loom-
+    - name: Install Rust
+      run: rustup update stable --no-self-update && rustup default stable
+    # A build that exhausts the memory of the runner stops the runner without a message, so the
+    # runner gets more swap space.
+    - name: Add swap space
+      run: |
+        free -h
+        df -h / /mnt
+        sudo fallocate -l 16G /mnt/karat-swap
+        sudo chmod 600 /mnt/karat-swap
+        sudo mkswap /mnt/karat-swap
+        sudo swapon /mnt/karat-swap
+        free -h
+    - name: Run the atomics under loom
+      shell: bash
+      run: |
+        RUSTFLAGS="$RUSTFLAGS --cfg loom" cargo test --lib atomic::tests::interleavings | tee loom.log
+        # A filter that matches no test passes too.
+        grep -E '^test result: ok\. [1-9][0-9]* passed' loom.log
 
   sanitizer:
     name: sanitizer-${{ matrix.sanitizer }}
