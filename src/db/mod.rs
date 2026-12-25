@@ -50,8 +50,8 @@
 //!
 //! # PostgreSQL
 //!
-//! With the feature `postgres-types` the crates `postgres` and `tokio-postgres` write and read
-//! these types, in every storage:
+//! The crates `postgres` and `tokio-postgres`, with the feature `postgres-types`, and the crate
+//! `sqlx`, with the feature `sqlx-postgres`, write and read these types, in every storage:
 //!
 //! | Type | Writes | Reads |
 //! |---|---|---|
@@ -69,9 +69,32 @@
 //! `Vec<T>` and `Vec<Option<T>>` are the arrays of these types. On a `NUMERIC` column SQL compares,
 //! sorts and adds as the values do, so there the type itself is the right form of a decimal.
 //!
+//! `postgres` asks the server for the type of a parameter, and writes one that the table has for
+//! the value or nothing: every other column is an error. `sqlx` names the type itself, for an
+//! integer the narrowest that holds the whole type, and the server then converts the value to the
+//! type of the column. So through `sqlx`
+//!
+//! - a decimal that is written to an integer column is rounded to a whole number, and a decimal or
+//!   an integer that is written to a float column to the nearest float, without an error: 1.5
+//!   becomes 2, and 16777217 becomes 16777216 in a `REAL` column. In a `TEXT` column a decimal is
+//!   `1.50000000`, which a `CanonicalText` refuses;
+//! - a `Coefficient` that is written to a `NUMERIC` column is an amount `10^Fraction` times too
+//!   large, without an error;
+//! - **the first values of a statement decide the types of its parameters,** as long as the
+//!   connection keeps it, and `sqlx` finds it by its text alone. An `i64` 1250 is stored as 0,
+//!   without an error, where a `Decimal` was bound before. Bind values of one type to one text.
+//!
+//! With every driver:
+//!
+//! - In `COPY … (FORMAT binary)` the server converts nothing: the column must have exactly the type
+//!   that the table above names.
 //! - A value of the server that a type does not hold is a [`DbError`], which
-//!   [`DbError::find`] finds in the error of the driver. A column or a parameter of another type is
-//!   the driver's `WrongType`, and a `NULL` for a type that is no `Option` its `WasNull`.
+//!   [`DbError::find`] finds in the error of the driver. A column of another type is the driver's
+//!   own error, `WrongType` in `postgres` and "mismatched types" in `sqlx`, and so is a `NULL` for
+//!   a type that is no `Option`, `WasNull` and `UnexpectedNullError`.
+//! - `bind` of `sqlx` makes a text of the error of a value that it cannot write, in which `find`
+//!   finds nothing. `try_bind` returns the error.
+//! - `raw_sql` of `sqlx` reads the numbers, the texts and their arrays, and no bytes.
 //! - A `Decimal` and a `Scaled` read a number that they hold exactly, and nothing else. A `Decimal`
 //!   writes every fraction digit of its type, and a `Scaled` keeps its scale, to 16383, in a column
 //!   without one.
@@ -82,8 +105,10 @@
 //! - An integer column is never read as a decimal, because 1250 may be cents.
 //! - A float is read by its shortest text, so that 0.01 stays 0.01 in every rounding mode, and only
 //!   by a `Rounded`, because a float is seldom the number that was meant.
-//! - A `Uint<U64>` is a `NUMERIC`, so `WHERE id = $1` on a `BIGINT` column is an error. Declare the
-//!   column `NUMERIC(20, 0)`, or use [`u63`](crate::u63).
+//! - A `Uint<U64>` is a `NUMERIC`, so `WHERE id = $1` on a `BIGINT` column is an error in
+//!   `postgres`, and does not use the index of the column in `sqlx`. Declare the column
+//!   `NUMERIC(20, 0)`, or use [`u63`](crate::u63).
+#![cfg_attr(all(feature = "sqlx", not(doctest)), doc = include_str!("sqlx.md"))]
 
 pub use coefficient::{Coefficient, CoefficientValue};
 pub use error::DbError;

@@ -54,6 +54,8 @@ use crate::{
 /// - Give the column room for [`MAX_LEN`](Self::MAX_LEN) characters. A text that is cut can be the
 ///   canonical text of another value, as `123.45` is where `123.456` was written, and reading
 ///   cannot tell.
+/// - `sqlx`'s own adapter `Text<T>` takes every spelling: it reads `1.50` as 1.5, and then `=` does
+///   not find the row.
 ///
 /// | SQL on the column | PostgreSQL, `text` |
 /// |---|---|

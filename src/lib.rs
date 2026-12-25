@@ -1085,6 +1085,18 @@
 //! than 4119 bits that is written as a `NUMERIC` takes one heap block for its digits, and an error
 //! is a `Box`, as the traits require; nothing else allocates.
 //!
+//! # Optional `sqlx` integration
+//!
+//! The crate `sqlx` (`0.9`) writes and reads the types of this crate in every storage, with one
+//! feature for each database: `sqlx-postgres`, as [the module `db`](db#postgresql) says. The feature
+//! `sqlx` alone gives what is the same in every driver of `sqlx`: [`FixedBytes`], [`FixedHash`] and
+//! [`FixedBits`] as bytes, and the forms [`OrderedBytes`](db::OrderedBytes) and
+//! [`CanonicalText`](db::CanonicalText).
+//!
+//! `sqlx` links the standard library. No feature turns on `std` or `alloc` of this crate, nor a
+//! runtime, TLS or the macros of `sqlx`. Bytes and texts take one heap block on their way to the
+//! driver.
+//!
 //! # Optional `zeroize` integration
 //!
 //! The `zeroize` (`1`, `default-features = false`) feature is pure `no_std` and turns on neither

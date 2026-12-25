@@ -59,6 +59,13 @@ FEATURES
   division toward zero, and `remainder`, that of the division to nearest; `div_euclid` and
   `rem_euclid`, each the exact value rounded once; `scalbn` and `scalbn_round`, `ilogb` and
   `frexp`. `FloatNan` has them for generic code, `rem` as `%`, and for `f32` and `f64`.
+- Optional `sqlx` (`0.9`, `default-features = false`) integration across all inline and heap
+  storages, with the errors of `karat::db`:
+  - The feature `sqlx`: `FixedBytes`, `FixedHash`, `FixedBits` and `OrderedBytes` as bytes, and
+    `CanonicalText` as text, in every driver of `sqlx`. A `NULL` is an error for a type that is no
+    `Option`, in SQLite too.
+  - The feature `sqlx-postgres`: what `postgres-types` writes and reads, and their arrays, in the
+    binary format and, but for bytes, in the text format of `raw_sql`.
 
 # 0.1.0 (December 26th, 2026)
 
