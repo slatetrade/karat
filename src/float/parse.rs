@@ -7,6 +7,7 @@
 use core::{cmp::Ordering, num::FpCategory};
 
 use super::{
+  FloatExceptions,
   digits::{CHUNK, Digits, LONG_LIMBS, SHORT_EXPONENT, SHORT_LIMBS},
   error::{ParseFloatError, ParseFloatErrorKind},
   format::Spec,
@@ -173,6 +174,7 @@ const fn of(negative: bool, significand: u128, exponent: i32, sticky: bool) -> U
     exponent,
     significand,
     sticky,
+    signaling: false,
   }
 }
 
@@ -290,7 +292,10 @@ const fn compare_long(number: Number<'_>, multiple: u128, exponent: i32) -> Orde
 
 /// What `text` writes in `T`, rounded once with `mode`; an infinity or a NaN that `T` does not
 /// have is an error.
-const fn convert<T: Spec>(text: &str, mode: RoundingMode) -> Result<Converted, ParseFloatError> {
+const fn convert<T: Spec>(
+  text: &str,
+  mode: RoundingMode,
+) -> Result<(Unpacked, Converted), ParseFloatError> {
   let source = match read::<T>(text.as_bytes()) {
     Ok(source) => source,
     Err(kind) => return Err(ParseFloatError::new(kind)),
@@ -300,7 +305,7 @@ const fn convert<T: Spec>(text: &str, mode: RoundingMode) -> Result<Converted, P
     Outcome::Infinite | Outcome::Nan => {
       Err(ParseFloatError::new(ParseFloatErrorKind::Unrepresentable))
     }
-    Outcome::Exact | Outcome::Inexact | Outcome::Overflow => Ok(converted),
+    Outcome::Exact | Outcome::Inexact | Outcome::Overflow => Ok((source, converted)),
   }
 }
 
@@ -310,7 +315,18 @@ pub(super) const fn rounded<T: Spec>(
   mode: RoundingMode,
 ) -> Result<u128, ParseFloatError> {
   match convert::<T>(text, mode) {
-    Ok(converted) => Ok(converted.bits),
+    Ok((_, converted)) => Ok(converted.bits),
+    Err(error) => Err(error),
+  }
+}
+
+/// As [`rounded`], with the exceptions that the conversion raised.
+pub(super) const fn status<T: Spec>(
+  text: &str,
+  mode: RoundingMode,
+) -> Result<(u128, FloatExceptions), ParseFloatError> {
+  match convert::<T>(text, mode) {
+    Ok((source, converted)) => Ok((converted.bits, round::exceptions(&source, &converted))),
     Err(error) => Err(error),
   }
 }
@@ -321,7 +337,7 @@ pub(super) const fn saturating<T: Spec>(
   mode: RoundingMode,
 ) -> Result<u128, ParseFloatError> {
   match convert::<T>(text, mode) {
-    Ok(converted) => Ok(round::saturate::<T>(converted)),
+    Ok((_, converted)) => Ok(round::saturate::<T>(converted)),
     Err(error) => Err(error),
   }
 }
@@ -332,7 +348,7 @@ pub(super) const fn checked<T: Spec>(
   mode: RoundingMode,
 ) -> Result<u128, ParseFloatError> {
   match convert::<T>(text, mode) {
-    Ok(converted) => match round::checked(converted) {
+    Ok((_, converted)) => match round::checked(converted) {
       Some(bits) => Ok(bits),
       None => Err(ParseFloatError::new(ParseFloatErrorKind::Overflow)),
     },

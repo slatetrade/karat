@@ -1454,6 +1454,7 @@ macro_rules! kernels {
           exponent,
           significand,
           sticky: false,
+          signaling: is_signaling_nan::<F>(bits),
         }
       }
 

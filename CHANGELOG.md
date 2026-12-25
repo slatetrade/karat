@@ -63,6 +63,12 @@ FEATURES
   and to nearest, ties to even, as `const fn`s of every storage of the formats that have NaNs, and
   through `FloatNan` for `f32` and `f64`. A zero times an infinity is invalid whatever the addend
   is.
+- `Float`: the exceptions of IEEE 754: `FloatExceptions` holds invalid, divide by zero, overflow,
+  underflow and inexact, and `add_status`, `sub_status`, `mul_status`, `div_status`, `rem_status`,
+  `remainder_status`, `sqrt_status`, `mul_add_status`, `scalbn_status`, `round_to_integral_status`,
+  `round_from_status` with its `f32`, `f64` and `f128` forms, `round_to_f32_status`,
+  `round_to_f64_status` and `round_from_str_status` return them with the result of the plain form.
+  Underflow is decided after rounding.
 
 # 0.1.0 (December 26th, 2026)
 

@@ -7,8 +7,8 @@ use super::{
   Float, FloatClass, FloatExceptions, ParseFloatError,
   constants::{self, float_constants},
   format::{
-    Binary64, Binary128, BinaryFormat, FloatCore, FloatLayout, FloatRepr, FloatValues, NanEncoding,
-    Spec, Values,
+    Binary32, Binary64, Binary128, BinaryFormat, FloatCore, FloatLayout, FloatRepr, FloatValues,
+    NanEncoding, Spec, Values,
   },
   parse, round, word,
 };
@@ -638,6 +638,29 @@ macro_rules! float_parse_methods {
       Self::of_text(parse::rounded::<(E, M, C)>(text, mode))
     }
 
+    /// Reads a text as [`round_from_str`](Self::round_from_str) does, with the exceptions of IEEE
+    /// 754 that the rounding raised.
+    ///
+    /// An overflow and an underflow are those of the number of the text. No text writes a
+    /// signaling NaN, so it is never invalid.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Empty`](crate::ParseFloatErrorKind::Empty) for an empty text,
+    /// [`Invalid`](crate::ParseFloatErrorKind::Invalid) for one that is no number, infinity or
+    /// NaN, and [`Unrepresentable`](crate::ParseFloatErrorKind::Unrepresentable) for an infinity
+    /// or a NaN that the format does not have.
+    #[inline]
+    pub const fn round_from_str_status(
+      text: &str,
+      mode: RoundingMode,
+    ) -> Result<(Self, FloatExceptions), ParseFloatError> {
+      match parse::status::<(E, M, C)>(text, mode) {
+        Ok((bits, raised)) => Ok((Self::of_word(bits), raised)),
+        Err(error) => Err(error),
+      }
+    }
+
     /// Reads a text, rounded with `mode`, or the limit of the finite range that its number passes:
     /// `MAX` above it and `MIN` below it, in every mode.
     ///
@@ -931,9 +954,70 @@ macro_rules! float_arithmetic_methods {
   };
 }
 
+/// Emits the status form of the conversion from one source into every format.
+macro_rules! float_source_status_method {
+  ($source:ty, $unpack:ident, $plain:ident, $status:ident) => {
+    #[doc = concat!(
+      "Returns [`",
+      stringify!($plain),
+      "`](Self::",
+      stringify!($plain),
+      ") and the exceptions that it raised.\n\n",
+      "It is invalid for a signaling NaN, and for an infinity or a NaN that the format does not have."
+    )]
+    #[must_use]
+    #[inline]
+    pub const fn $status(value: $source, mode: RoundingMode) -> (Self, FloatExceptions) {
+      let source = round::$unpack(value);
+      let converted = round::convert::<(E, M, C)>(source, mode);
+      (
+        Self::of_word(converted.bits),
+        round::exceptions(&source, &converted),
+      )
+    }
+  };
+}
+
 /// Emits the status forms that every encoding has.
 macro_rules! float_status_methods {
   () => {
+    float_source_status_method!(f32, of_f32, round_from_f32, round_from_f32_status);
+    float_source_status_method!(f64, of_f64, round_from_f64, round_from_f64_status);
+    float_source_status_method!(
+      aliases::f128,
+      of_f128,
+      round_from_f128,
+      round_from_f128_status
+    );
+
+    /// Returns [`round_to_f32`](Self::round_to_f32) and the exceptions that it raised.
+    ///
+    /// It is invalid for a signaling NaN (including an unsupported [`X87`](crate::X87) encoding).
+    #[must_use]
+    #[inline]
+    pub const fn round_to_f32_status(&self, mode: RoundingMode) -> (f32, FloatExceptions) {
+      let source = round::unpack::<(E, M, C)>(self.word());
+      let converted = round::convert::<Binary32>(source, mode);
+      (
+        f32::from_bits(converted.bits as u32),
+        round::exceptions(&source, &converted),
+      )
+    }
+
+    /// Returns [`round_to_f64`](Self::round_to_f64) and the exceptions that it raised.
+    ///
+    /// It is invalid for a signaling NaN (including an unsupported [`X87`](crate::X87) encoding).
+    #[must_use]
+    #[inline]
+    pub const fn round_to_f64_status(&self, mode: RoundingMode) -> (f64, FloatExceptions) {
+      let source = round::unpack::<(E, M, C)>(self.word());
+      let converted = round::convert::<Binary64>(source, mode);
+      (
+        f64::from_bits(converted.bits as u64),
+        round::exceptions(&source, &converted),
+      )
+    }
+
     /// Returns [`round_to_integral`](Self::round_to_integral) and the exceptions that it raised.
     ///
     /// It is inexact where the value is not an integer, as IEEE 754's `roundToIntegralExact`, and

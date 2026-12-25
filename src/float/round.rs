@@ -57,6 +57,8 @@ pub struct Unpacked {
   /// Whether the magnitude is above `significand * 2^exponent`, by less than one unit of its
   /// lowest bit.
   pub(crate) sticky: bool,
+  /// Whether it is a signaling NaN, or an unsupported encoding, which makes a conversion invalid.
+  pub(crate) signaling: bool,
 }
 
 /// What a conversion into a target format found about the source value.
@@ -81,6 +83,28 @@ pub(super) struct Converted {
   pub(super) bits: u128,
   /// Whether the conversion was exact, rounded, overflowed, or hit a missing special value.
   pub(super) outcome: Outcome,
+  /// Whether the conversion underflowed: see [`Packed`].
+  pub(super) underflow: bool,
+}
+
+/// The exceptions that the conversion of `source` into `converted` raised.
+pub(super) const fn exceptions(source: &Unpacked, converted: &Converted) -> FloatExceptions {
+  let mut raised = FloatExceptions::NONE;
+  raised.invalid = source.signaling;
+  match converted.outcome {
+    Outcome::Exact => {}
+    Outcome::Inexact => {
+      raised.inexact = true;
+      raised.underflow = converted.underflow;
+    }
+    Outcome::Overflow => {
+      raised.inexact = true;
+      raised.overflow = true;
+    }
+    // The target has no value for the source.
+    Outcome::Infinite | Outcome::Nan => raised.invalid = true,
+  }
+  raised
 }
 
 /// The top 32 bits of a significand, the exponent of the lowest of them, and whether anything of
@@ -103,11 +127,16 @@ const fn narrow(significand: u128, exponent: i32, sticky: bool) -> (u32, i32, bo
 /// Rounds a nonzero finite `source` once into `T` with `mode`.
 #[inline]
 const fn round_finite<T: Spec>(source: Unpacked, mode: RoundingMode) -> Converted {
-  let (bits, overflow, inexact) = if T::BITS <= u32::BITS {
+  let (bits, overflow, inexact, underflow) = if T::BITS <= u32::BITS {
     let (significand, exponent, sticky) =
       narrow(source.significand, source.exponent, source.sticky);
     let packed = word::small::round_pack::<T>(source.negative, exponent, significand, sticky, mode);
-    (packed.bits as u128, packed.overflow, packed.inexact)
+    (
+      packed.bits as u128,
+      packed.overflow,
+      packed.inexact,
+      packed.underflow,
+    )
   } else {
     let packed = word::wide::round_pack::<T>(
       source.negative,
@@ -116,7 +145,12 @@ const fn round_finite<T: Spec>(source: Unpacked, mode: RoundingMode) -> Converte
       source.sticky,
       mode,
     );
-    (packed.bits, packed.overflow, packed.inexact)
+    (
+      packed.bits,
+      packed.overflow,
+      packed.inexact,
+      packed.underflow,
+    )
   };
   let outcome = if overflow {
     Outcome::Overflow
@@ -125,7 +159,11 @@ const fn round_finite<T: Spec>(source: Unpacked, mode: RoundingMode) -> Converte
   } else {
     Outcome::Exact
   };
-  Converted { bits, outcome }
+  Converted {
+    bits,
+    outcome,
+    underflow,
+  }
 }
 
 /// Converts `source` into `T`, rounded once with `mode`.
@@ -154,7 +192,11 @@ pub(super) const fn convert<T: Spec>(source: Unpacked, mode: RoundingMode) -> Co
     },
     FpCategory::Subnormal | FpCategory::Normal => return round_finite::<T>(source, mode),
   };
-  Converted { bits, outcome }
+  Converted {
+    bits,
+    outcome,
+    underflow: false,
+  }
 }
 
 /// Unpacks the low `F::BITS` bits of `bits` as an encoding of `F`.

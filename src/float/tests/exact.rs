@@ -715,6 +715,164 @@ pub(super) fn convert_pattern(
   }
 }
 
+/// Converts an [`Exact`] number (zero or nonzero) into `dst` with `mode`, returning bits and
+/// raised exception letters.
+pub(super) fn convert_exact_judged(dst: Model, value: &Exact, mode: RoundingMode) -> Judged {
+  let dst_sign = if value.negative {
+    1u128 << (dst.bits() - 1)
+  } else {
+    0
+  };
+  if value.significand.sign() == Sign::NoSign {
+    return judged(dst_sign, "");
+  }
+  from_rounding(round(dst, value, mode))
+}
+
+/// Converts any bit pattern of `src` into `dst` with `mode`, returning bits and raised exception
+/// letters.
+pub(super) fn convert_judged(src: Model, dst: Model, bits: u128, mode: RoundingMode) -> Judged {
+  let (class, neg) = src.decode(bits);
+  match class {
+    Class::Subnormal | Class::Normal | Class::PseudoDenormal => {
+      let (sig, exp) = src.finite(bits);
+      let exact = Exact {
+        negative: neg,
+        significand: BigInt::from(sig),
+        exponent: exp,
+      };
+      from_rounding(round(dst, &exact, mode))
+    }
+    _ => {
+      let conv = convert_pattern(src, dst, bits, mode);
+      let flags = match class {
+        Class::Zero => "",
+        Class::Infinity => match dst.kind {
+          Kind::Ieee | Kind::X87 => "",
+          Kind::NanOnly | Kind::FiniteOnly => "I",
+        },
+        Class::Unsupported | Class::SignalingNan => "I",
+        Class::QuietNan => match dst.kind {
+          Kind::FiniteOnly => "I",
+          Kind::Ieee | Kind::X87 | Kind::NanOnly => "",
+        },
+        Class::Subnormal | Class::Normal | Class::PseudoDenormal => unreachable!(),
+      };
+      judged(conv.round_bits, flags)
+    }
+  }
+}
+
+/// Parses a finite decimal text with a short exponent into `dst` under `mode`, returning bits and
+/// raised exception letters from exact big integers.
+pub(super) fn parse_decimal_judged(dst: Model, text: &str, mode: RoundingMode) -> Judged {
+  let (negative, digits, power) = number(text);
+  let sign_bit = if negative {
+    1u128 << (dst.bits() - 1)
+  } else {
+    0
+  };
+  if digits.sign() == Sign::NoSign {
+    return judged(sign_bit, "");
+  }
+  let (num, den) = if power >= 0 {
+    (
+      digits * BigInt::from(5u8).pow(power as u32),
+      BigInt::from(1u8),
+    )
+  } else {
+    (digits, BigInt::from(5u8).pow((-power) as u32))
+  };
+  let diff = num.bits() as i64 - den.bits() as i64;
+  let less = if diff >= 0 {
+    num < (&den << (diff as usize))
+  } else {
+    (&num << ((-diff) as usize)) < den
+  };
+  let top = power + if less { diff - 1 } else { diff };
+  let quantum = dst.quantum();
+  if top < i64::from(quantum) - 1 {
+    let away = steps_away(mode, negative, Ordering::Less, false);
+    let bits = sign_bit | u128::from(away);
+    return judged(bits, "UX");
+  }
+  if top > i64::from(dst.emax()) + 2 {
+    return judged(overflow_bits(dst, negative, mode), "OX");
+  }
+  let p = dst.precision() as i32;
+  let place_at = |s: i32| -> (BigInt, Option<Ordering>) {
+    let shift = power - i64::from(s);
+    let (n_scaled, d_scaled) = if shift >= 0 {
+      (&num << (shift as usize), den.clone())
+    } else {
+      (num.clone(), &den << ((-shift) as usize))
+    };
+    let (k, rem) = num_integer::Integer::div_rem(&n_scaled, &d_scaled);
+    let half = if rem.sign() == Sign::NoSign {
+      None
+    } else {
+      Some((&rem << 1usize).cmp(&d_scaled))
+    };
+    (k, half)
+  };
+  let top32 = top as i32;
+  let step = top32.max(dst.emin()) - (p - 1);
+  let (k, half) = place_at(step);
+  let (k_rounded, inexact) = match half {
+    None => (k, false),
+    Some(ord) => {
+      let odd = (&k % 2u8).sign() != Sign::NoSign;
+      let away = steps_away(mode, negative, ord, odd);
+      (if away { k + 1u8 } else { k }, true)
+    }
+  };
+  let exceeds_max = if k_rounded.sign() == Sign::NoSign {
+    false
+  } else {
+    let k_top = step + k_rounded.bits() as i32 - 1;
+    let max_top = dst.emax();
+    if k_top > max_top {
+      true
+    } else if k_top < max_top {
+      false
+    } else {
+      let (max_sig, max_exp) = dst.finite(dst.max_bits());
+      let max_sig_big = BigInt::from(max_sig);
+      if step >= max_exp {
+        (&k_rounded << ((step - max_exp) as usize)) > max_sig_big
+      } else {
+        k_rounded > (&max_sig_big << ((max_exp - step) as usize))
+      }
+    }
+  };
+  if exceeds_max {
+    return judged(overflow_bits(dst, negative, mode), "OX");
+  }
+  let underflow = if !inexact || top32 >= dst.emin() {
+    false
+  } else if top32 < dst.emin() - 1 {
+    true
+  } else {
+    let unbounded_step = top32 - (p - 1);
+    let (uk, uhalf) = place_at(unbounded_step);
+    let uk = match uhalf {
+      None => uk,
+      Some(ord) => {
+        let odd = (&uk % 2u8).sign() != Sign::NoSign;
+        let away = steps_away(mode, negative, ord, odd);
+        if away { uk + 1u8 } else { uk }
+      }
+    };
+    uk < (BigInt::from(1u8) << (p as usize))
+  };
+  from_rounding(Rounding {
+    bits: encode(dst, negative, &k_rounded, step),
+    overflow: false,
+    inexact,
+    underflow,
+  })
+}
+
 /// The NaN result of a binary operation on `a` and `b`, if either operand is unsupported or NaN.
 fn model_propagate(model: Model, a: u128, b: u128) -> Option<Judged> {
   let (ca, _) = model.decode(a);

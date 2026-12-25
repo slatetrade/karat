@@ -11,7 +11,7 @@ pub(crate) use sealed::{Source, Target};
 
 pub(crate) use super::round::Unpacked;
 use super::{
-  Float,
+  Float, FloatExceptions,
   format::{
     Binary32, Binary64, Binary128, BinaryFormat, Encoding, FiniteOnly, FloatLayout, FloatRepr,
     Ieee, NanOnly, Spec, X87,
@@ -144,6 +144,7 @@ pub(crate) const fn of_integer(negative: bool, magnitude: u128) -> Unpacked {
     exponent: 0,
     significand: magnitude,
     sticky: false,
+    signaling: false,
   }
 }
 
@@ -223,6 +224,26 @@ where
   #[inline]
   pub fn round_from<S: FloatSource>(source: S, mode: RoundingMode) -> Self {
     <Self as BinaryFloat>::round_from(source, mode)
+  }
+
+  /// Returns [`round_from`](Self::round_from) and the exceptions that it raised.
+  ///
+  /// It is invalid for a signaling NaN (including an unsupported [`X87`] encoding), and for an
+  /// infinity or a NaN that the format does not have. It is generic, so it is not `const`: in a
+  /// constant, `round_from_f128_status(x.to_f128(), mode)` converts any finite or infinite
+  /// `Float` (a signaling NaN is quieted by `to_f128`).
+  #[must_use]
+  #[inline]
+  pub fn round_from_status<S: FloatSource>(
+    source: S,
+    mode: RoundingMode,
+  ) -> (Self, FloatExceptions) {
+    let source = source.unpacked(Token::new());
+    let converted = round::convert::<(E, M, C)>(source, mode);
+    (
+      Self::wrap(R::from_word(converted.bits, Token::new())),
+      round::exceptions(&source, &converted),
+    )
   }
 
   /// Converts `source`, rounded with `mode`, or the limit of the finite range that it passes:

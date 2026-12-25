@@ -377,9 +377,11 @@ mod word;
 /// Many operations have a form that also returns the exceptions of IEEE 754 that they raised:
 /// `add_status`, `sub_status`, `mul_status`, `div_status`, `rem_status`, `remainder_status`,
 /// `sqrt_status`, `mul_add_status` and `scalbn_status` for the formats that have NaNs, and
-/// `round_to_integral_status` for every format. The result is that of the plain form, by the bits.
-/// [`FloatExceptions`] says when each is raised. The other operations have no such form. What
-/// `x.recip()` raises, `div_status` of 1 by `x` tells.
+/// `round_to_integral_status`, `round_from_status` and its forms for `f32`, `f64` and `f128`,
+/// `round_to_f32_status`, `round_to_f64_status` and `round_from_str_status` for every format. The
+/// result is that of the plain form, by the bits. [`FloatExceptions`] says when each is raised.
+/// The other operations have no such form. What `x.recip()` raises, `div_status` of 1 by `x`
+/// tells.
 ///
 /// # Integral values and neighbors
 ///

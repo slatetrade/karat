@@ -5,17 +5,22 @@
 
 use core::hash::{Hash, Hasher};
 
-use rustc_apfloat::{Float as _, Status, ieee};
+use num_bigint::BigInt;
+use rustc_apfloat::{Float as _, FloatConvert, Status, ieee};
 use std::{format, vec::Vec};
 use typenum::{U1, U2, U3, U4, U5, U7, U8, U10, U15, U64, U112};
 
 use super::{
-  BF16, F4E2M1, F6E2M3, F6E3M2, F8E4M3, F8E5M2, F16, F80, F128, Kind, MINI, Mini, Model,
-  StoragePattern, convert::APFLOAT_MODES, exact,
+  BF16, Class, F4E2M1, F6E2M3, F6E3M2, F8E4M3, F8E5M2, F16, F32, F64, F80, F128, Kind, MINI, Mini,
+  Model, StoragePattern,
+  convert::APFLOAT_MODES,
+  exact::{self, Exact},
+  small_encodings,
 };
 use crate::{
-  FiniteOnly, Float, FloatExceptions, Ieee, NanOnly, RoundingMode, X87,
-  aliases::{self, bf16, f6e2m3, f8e4m3, f80},
+  FiniteOnly, Float, FloatExceptions, Ieee, NanOnly, ParseFloatError, ParseFloatErrorKind,
+  RoundingMode, X87,
+  aliases::{self, bf16, f4e2m1, f6e2m3, f6e3m2, f8e4m3, f8e5m2, f80},
   bigint::{MODES, Tier, floats::Words, tier},
   float::{format::Spec, word},
 };
@@ -1481,15 +1486,31 @@ fn float_exceptions_type_and_const() {
   let dbg_inexact = format!("{inexact:?}");
   assert!(dbg_inexact.contains("inexact: true"));
 
-  // `const` items for quotient status, integral status, and `union`.
+  // `const` items for quotient status, conversion status, parse status, integral status, and
+  // `union`.
   const QUOT: (aliases::f16, FloatExceptions) =
     aliases::f16::ONE.div_status(&aliases::f16::from_f64(3.0), RoundingMode::HalfEven);
+  const CONV_FROM: (aliases::f16, FloatExceptions) =
+    aliases::f16::round_from_f32_status(f32::from_bits(0x387f_e000), RoundingMode::HalfEven);
+  const CONV_TO: (f32, FloatExceptions) =
+    f8e5m2::from_bits(0x7d).round_to_f32_status(RoundingMode::HalfEven);
+  const PARSED: (aliases::f16, FloatExceptions) =
+    match aliases::f16::round_from_str_status("0.1", RoundingMode::HalfEven) {
+      Ok(pair) => pair,
+      Err(_) => panic!("valid decimal"),
+    };
   const INT_OVERFLOW: (f6e2m3, FloatExceptions) =
     f6e2m3::MAX.round_to_integral_status(RoundingMode::Up);
   const COMBINED: FloatExceptions = QUOT.1.union(&INT_OVERFLOW.1);
 
   assert_eq!(QUOT.0.to_bits(), 0x3555);
   assert_eq!(QUOT.1, inexact);
+  assert_eq!(CONV_FROM.0.to_bits(), 0x0400);
+  assert!(CONV_FROM.1.is_underflow() && CONV_FROM.1.is_inexact());
+  assert_eq!(CONV_TO.0.to_bits(), 0x7fe0_0000);
+  assert_eq!(CONV_TO.1, invalid);
+  assert_eq!(PARSED.0.to_bits(), 0x2e66);
+  assert_eq!(PARSED.1, inexact);
   assert_eq!(INT_OVERFLOW.0.to_bits(), 0x1f);
   assert!(INT_OVERFLOW.1.is_overflow() && INT_OVERFLOW.1.is_inexact());
   assert!(COMBINED.is_overflow() && COMBINED.is_inexact() && !COMBINED.is_invalid());
@@ -1598,6 +1619,52 @@ macro_rules! check_storage_parity {
           let (rv, re) = ra.round_to_integral_status(mode);
           assert_eq!(rv.to_bits(), ra.round_to_integral(mode).to_bits());
           assert_eq!((rv.to_bits().to_u128(), re), (dv.to_bits().to_u128(), de));
+
+          let (dv, de) = da.round_to_f32_status(mode);
+          let (rv, re) = ra.round_to_f32_status(mode);
+          assert_eq!(rv.to_bits(), ra.round_to_f32(mode).to_bits());
+          assert_eq!((rv.to_bits(), re), (dv.to_bits(), de));
+
+          let (dv, de) = da.round_to_f64_status(mode);
+          let (rv, re) = ra.round_to_f64_status(mode);
+          assert_eq!(rv.to_bits(), ra.round_to_f64(mode).to_bits());
+          assert_eq!((rv.to_bits(), re), (dv.to_bits(), de));
+
+          let f32_src = f32::from_bits((a as u32).wrapping_mul(0x9e37_79b9));
+          let (dv, de) = Def::round_from_f32_status(f32_src, mode);
+          let (rv, re) = Alt::round_from_f32_status(f32_src, mode);
+          assert_eq!(rv.to_bits(), Alt::round_from_f32(f32_src, mode).to_bits());
+          assert_eq!((rv.to_bits().to_u128(), re), (dv.to_bits().to_u128(), de));
+
+          let f64_src = f64::from_bits((a as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+          let (dv, de) = Def::round_from_f64_status(f64_src, mode);
+          let (rv, re) = Alt::round_from_f64_status(f64_src, mode);
+          assert_eq!(rv.to_bits(), Alt::round_from_f64(f64_src, mode).to_bits());
+          assert_eq!((rv.to_bits().to_u128(), re), (dv.to_bits().to_u128(), de));
+
+          let f128_src = aliases::f128::from_bits(a ^ (b.rotate_left(17)));
+          let (dv, de) = Def::round_from_f128_status(f128_src, mode);
+          let (rv, re) = Alt::round_from_f128_status(f128_src, mode);
+          assert_eq!(rv.to_bits(), Alt::round_from_f128(f128_src, mode).to_bits());
+          assert_eq!((rv.to_bits().to_u128(), re), (dv.to_bits().to_u128(), de));
+
+          let (dv, de) = Def::round_from_status(f128_src, mode);
+          let (rv, re) = Alt::round_from_status(f128_src, mode);
+          assert_eq!(rv.to_bits(), Alt::round_from(f128_src, mode).to_bits());
+          assert_eq!((rv.to_bits().to_u128(), re), (dv.to_bits().to_u128(), de));
+
+          let text = ["0.1", "65520", "1e-30", "1.5", "inf", "nan"][i % 6];
+          let d_str = Def::round_from_str_status(text, mode);
+          let r_str = Alt::round_from_str_status(text, mode);
+          let r_plain = Alt::round_from_str(text, mode);
+          assert_eq!(
+            r_str.map(|(v, _)| v.to_bits()),
+            r_plain.map(|v| v.to_bits())
+          );
+          assert_eq!(
+            r_str.map(|(v, e)| (v.to_bits().to_u128(), e)),
+            d_str.map(|(v, e)| (v.to_bits().to_u128(), e))
+          );
         }
       }
     }
@@ -1609,7 +1676,7 @@ macro_rules! check_storage_parity {
       type Def = Float<$e, $m, $c, $def>;
       type Alt = Float<$e, $m, $c, $repr>;
       let modes = [RoundingMode::HalfEven, RoundingMode::Up05];
-      for &a in operands {
+      for (i, &a) in operands.iter().enumerate() {
         let da = Def::from_bits(StoragePattern::from_u128(a));
         let ra = Alt::from_bits(StoragePattern::from_u128(a));
         for mode in modes {
@@ -1617,6 +1684,52 @@ macro_rules! check_storage_parity {
           let (rv, re) = ra.round_to_integral_status(mode);
           assert_eq!(rv.to_bits(), ra.round_to_integral(mode).to_bits());
           assert_eq!((rv.to_bits().to_u128(), re), (dv.to_bits().to_u128(), de));
+
+          let (dv, de) = da.round_to_f32_status(mode);
+          let (rv, re) = ra.round_to_f32_status(mode);
+          assert_eq!(rv.to_bits(), ra.round_to_f32(mode).to_bits());
+          assert_eq!((rv.to_bits(), re), (dv.to_bits(), de));
+
+          let (dv, de) = da.round_to_f64_status(mode);
+          let (rv, re) = ra.round_to_f64_status(mode);
+          assert_eq!(rv.to_bits(), ra.round_to_f64(mode).to_bits());
+          assert_eq!((rv.to_bits(), re), (dv.to_bits(), de));
+
+          let f32_src = f32::from_bits((a as u32).wrapping_mul(0x9e37_79b9));
+          let (dv, de) = Def::round_from_f32_status(f32_src, mode);
+          let (rv, re) = Alt::round_from_f32_status(f32_src, mode);
+          assert_eq!(rv.to_bits(), Alt::round_from_f32(f32_src, mode).to_bits());
+          assert_eq!((rv.to_bits().to_u128(), re), (dv.to_bits().to_u128(), de));
+
+          let f64_src = f64::from_bits((a as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+          let (dv, de) = Def::round_from_f64_status(f64_src, mode);
+          let (rv, re) = Alt::round_from_f64_status(f64_src, mode);
+          assert_eq!(rv.to_bits(), Alt::round_from_f64(f64_src, mode).to_bits());
+          assert_eq!((rv.to_bits().to_u128(), re), (dv.to_bits().to_u128(), de));
+
+          let f128_src = aliases::f128::from_bits(a.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+          let (dv, de) = Def::round_from_f128_status(f128_src, mode);
+          let (rv, re) = Alt::round_from_f128_status(f128_src, mode);
+          assert_eq!(rv.to_bits(), Alt::round_from_f128(f128_src, mode).to_bits());
+          assert_eq!((rv.to_bits().to_u128(), re), (dv.to_bits().to_u128(), de));
+
+          let (dv, de) = Def::round_from_status(f128_src, mode);
+          let (rv, re) = Alt::round_from_status(f128_src, mode);
+          assert_eq!(rv.to_bits(), Alt::round_from(f128_src, mode).to_bits());
+          assert_eq!((rv.to_bits().to_u128(), re), (dv.to_bits().to_u128(), de));
+
+          let text = ["0.1", "7.5", "1e-30", "1.5", "inf", "nan"][i % 6];
+          let d_str = Def::round_from_str_status(text, mode);
+          let r_str = Alt::round_from_str_status(text, mode);
+          let r_plain = Alt::round_from_str(text, mode);
+          assert_eq!(
+            r_str.map(|(v, _)| v.to_bits()),
+            r_plain.map(|v| v.to_bits())
+          );
+          assert_eq!(
+            r_str.map(|(v, e)| (v.to_bits().to_u128(), e)),
+            d_str.map(|(v, e)| (v.to_bits().to_u128(), e))
+          );
         }
       }
     }
@@ -1731,4 +1844,1085 @@ fn storage_parity_f128() {
   check_storage_parity!(nan, s_u64_2, U15, U112, Ieee, u128, [u64; 2], &ops);
   check_storage_parity!(nan, s_u128_1, U15, U112, Ieee, u128, [u128; 1], &ops);
   check_storage_parity!(nan, s_u64_3, U15, U112, Ieee, u128, [u64; 3], &ops);
+}
+
+/// Checks the eight `f32 -> f16` underflow-edge rows in all eight modes, in default storage,
+/// in an array storage, through `round_from_f32_status` and `round_from_status`, and through the
+/// exact model.
+#[test]
+fn underflow_edge_table() {
+  type F16Arr = Float<U5, U10, Ieee, [u8; 2]>;
+  let rows: [(u32, [(u16, &str); 8]); 8] = [
+    (
+      0x387f_b000,
+      [
+        (0x03ff, "UX"),
+        (0x03fe, "UX"),
+        (0x03ff, "UX"),
+        (0x03fe, "UX"),
+        (0x03ff, "UX"),
+        (0x03ff, "UX"),
+        (0x03ff, "UX"),
+        (0x03ff, "UX"),
+      ],
+    ),
+    (
+      0x387f_d000,
+      [
+        (0x0400, "UX"),
+        (0x03ff, "UX"),
+        (0x0400, "UX"),
+        (0x03ff, "UX"),
+        (0x03ff, "UX"),
+        (0x03ff, "UX"),
+        (0x03ff, "UX"),
+        (0x03ff, "UX"),
+      ],
+    ),
+    (
+      0x387f_e000,
+      [
+        (0x0400, "UX"),
+        (0x03ff, "UX"),
+        (0x0400, "UX"),
+        (0x03ff, "UX"),
+        (0x0400, "UX"),
+        (0x03ff, "UX"),
+        (0x0400, "UX"),
+        (0x03ff, "UX"),
+      ],
+    ),
+    (
+      0x387f_e800,
+      [
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+        (0x0400, "UX"),
+        (0x0400, "UX"),
+        (0x0400, "UX"),
+        (0x03ff, "UX"),
+      ],
+    ),
+    (
+      0x387f_ec00,
+      [
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+        (0x0400, "UX"),
+        (0x0400, "UX"),
+        (0x0400, "UX"),
+        (0x03ff, "UX"),
+      ],
+    ),
+    (
+      0x387f_f000,
+      [
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+        (0x0400, "X"),
+        (0x0400, "UX"),
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+      ],
+    ),
+    (
+      0x387f_f400,
+      [
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+        (0x0400, "X"),
+        (0x0400, "X"),
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+      ],
+    ),
+    (
+      0x387f_fc00,
+      [
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+        (0x0400, "X"),
+        (0x0400, "X"),
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+      ],
+    ),
+  ];
+
+  for (src_bits, cells) in rows {
+    let src = f32::from_bits(src_bits);
+    for (mode, (exp_bits, exp_flag)) in MODES.into_iter().zip(cells) {
+      let exp_l = expected_letters(exp_flag);
+      let mdl = exact::convert_judged(F32, F16, u128::from(src_bits), mode);
+      assert_eq!(
+        (mdl.bits, mdl.raised),
+        (u128::from(exp_bits), exp_l.clone()),
+        "model edge {src_bits:#010x} {mode:?}"
+      );
+
+      let (d1, de1) = aliases::f16::round_from_f32_status(src, mode);
+      let (d2, de2) = aliases::f16::round_from_status(src, mode);
+      let (a1, ae1) = F16Arr::round_from_f32_status(src, mode);
+      let (a2, ae2) = F16Arr::round_from_status(src, mode);
+      assert_eq!((d1.to_bits(), letters(de1)), (exp_bits, exp_l.clone()));
+      assert_eq!((d2.to_bits(), letters(de2)), (exp_bits, exp_l.clone()));
+      assert_eq!(
+        (a1.to_bits().to_u128(), letters(ae1)),
+        (u128::from(exp_bits), exp_l.clone())
+      );
+      assert_eq!(
+        (a2.to_bits().to_u128(), letters(ae2)),
+        (u128::from(exp_bits), exp_l)
+      );
+    }
+  }
+}
+
+/// Checks every special-operand conversion row in all eight modes, in default storage, in an
+/// array storage, and through the exact model.
+#[test]
+fn special_table_conversions() {
+  type F16Arr = Float<U5, U10, Ieee, [u8; 2]>;
+  type E4Arr = Float<U4, U3, NanOnly, [u8; 1]>;
+  type F6Arr = Float<U2, U3, FiniteOnly, [u8; 1]>;
+  type E5Arr = Float<U5, U2, Ieee, [u8; 1]>;
+
+  for mode in MODES {
+    // `f32 -> f16`
+    for (src_bits, exp_bits, exp_flag) in [
+      (0x7f80_0001u32, 0x7e00u16, "I"),
+      (0x7fc0_0000, 0x7e00, "-"),
+      (0x7f80_0000, 0x7c00, "-"),
+    ] {
+      let src = f32::from_bits(src_bits);
+      let exp_l = expected_letters(exp_flag);
+      let mdl = exact::convert_judged(F32, F16, u128::from(src_bits), mode);
+      assert_eq!(
+        (mdl.bits, mdl.raised),
+        (u128::from(exp_bits), exp_l.clone())
+      );
+      let (d, de) = aliases::f16::round_from_f32_status(src, mode);
+      let (g, ge) = aliases::f16::round_from_status(src, mode);
+      let (a, ae) = F16Arr::round_from_f32_status(src, mode);
+      assert_eq!((d.to_bits(), letters(de)), (exp_bits, exp_l.clone()));
+      assert_eq!((g.to_bits(), letters(ge)), (exp_bits, exp_l.clone()));
+      assert_eq!(
+        (a.to_bits().to_u128(), letters(ae)),
+        (u128::from(exp_bits), exp_l)
+      );
+    }
+
+    // `f32 -> f8e4m3`
+    for (src_bits, exp_bits, exp_flag) in [(0x7f80_0000u32, 0x7fu8, "I"), (0x7fc0_0000, 0x7f, "-")]
+    {
+      let src = f32::from_bits(src_bits);
+      let exp_l = expected_letters(exp_flag);
+      let mdl = exact::convert_judged(F32, F8E4M3, u128::from(src_bits), mode);
+      assert_eq!(
+        (mdl.bits, mdl.raised),
+        (u128::from(exp_bits), exp_l.clone())
+      );
+      let (d, de) = f8e4m3::round_from_f32_status(src, mode);
+      let (g, ge) = f8e4m3::round_from_status(src, mode);
+      let (a, ae) = E4Arr::round_from_f32_status(src, mode);
+      assert_eq!((d.to_bits(), letters(de)), (exp_bits, exp_l.clone()));
+      assert_eq!((g.to_bits(), letters(ge)), (exp_bits, exp_l.clone()));
+      assert_eq!(
+        (a.to_bits().to_u128(), letters(ae)),
+        (u128::from(exp_bits), exp_l)
+      );
+    }
+
+    // `f32 -> f6e2m3`
+    for (src_bits, exp_bits, exp_flag) in [(0x7f80_0000u32, 0x1fu8, "I"), (0x7fc0_0000, 0x00, "I")]
+    {
+      let src = f32::from_bits(src_bits);
+      let exp_l = expected_letters(exp_flag);
+      let mdl = exact::convert_judged(F32, F6E2M3, u128::from(src_bits), mode);
+      assert_eq!(
+        (mdl.bits, mdl.raised),
+        (u128::from(exp_bits), exp_l.clone())
+      );
+      let (d, de) = f6e2m3::round_from_f32_status(src, mode);
+      let (g, ge) = f6e2m3::round_from_status(src, mode);
+      let (a, ae) = F6Arr::round_from_f32_status(src, mode);
+      assert_eq!((d.to_bits(), letters(de)), (exp_bits, exp_l.clone()));
+      assert_eq!((g.to_bits(), letters(ge)), (exp_bits, exp_l.clone()));
+      assert_eq!(
+        (a.to_bits().to_u128(), letters(ae)),
+        (u128::from(exp_bits), exp_l)
+      );
+    }
+
+    // `f80` unnormal into `f16`
+    let unnormal = 0x3fff_0000_0000_0000_0000u128;
+    let mdl = exact::convert_judged(F80, F16, unnormal, mode);
+    assert_eq!((mdl.bits, mdl.raised), (0x7e00, expected_letters("I")));
+    let (d, de) = aliases::f16::round_from_status(f80::from_bits(unnormal), mode);
+    let (a, ae) = F16Arr::round_from_status(f80::from_bits(unnormal), mode);
+    assert_eq!((d.to_bits(), letters(de)), (0x7e00, expected_letters("I")));
+    assert_eq!(
+      (a.to_bits().to_u128(), letters(ae)),
+      (0x7e00, expected_letters("I"))
+    );
+
+    // `f8e5m2` signaling NaN into `f32`
+    let mdl = exact::convert_judged(F8E5M2, F32, 0x7d, mode);
+    assert_eq!((mdl.bits, mdl.raised), (0x7fe0_0000, expected_letters("I")));
+    let (d, de) = f8e5m2::from_bits(0x7d).round_to_f32_status(mode);
+    let (a, ae) = E5Arr::from_bits([0x7d]).round_to_f32_status(mode);
+    assert_eq!(
+      (d.to_bits(), letters(de)),
+      (0x7fe0_0000, expected_letters("I"))
+    );
+    assert_eq!(
+      (a.to_bits(), letters(ae)),
+      (0x7fe0_0000, expected_letters("I"))
+    );
+  }
+}
+
+/// Checks `round_from_str_status` on exact, inexact, overflow, underflow, special, and error texts
+/// in all eight modes, in default and array storage, and against the exact decimal oracle.
+#[test]
+fn parse_status_rows_and_errors() {
+  type F16Arr = Float<U5, U10, Ieee, [u8; 2]>;
+
+  let f16_rows: [(&str, bool, [(u16, &str); 8]); 10] = [
+    (
+      "1",
+      true,
+      [
+        (0x3c00, "-"),
+        (0x3c00, "-"),
+        (0x3c00, "-"),
+        (0x3c00, "-"),
+        (0x3c00, "-"),
+        (0x3c00, "-"),
+        (0x3c00, "-"),
+        (0x3c00, "-"),
+      ],
+    ),
+    (
+      "0.1",
+      true,
+      [
+        (0x2e67, "X"),
+        (0x2e66, "X"),
+        (0x2e67, "X"),
+        (0x2e66, "X"),
+        (0x2e66, "X"),
+        (0x2e66, "X"),
+        (0x2e66, "X"),
+        (0x2e67, "X"),
+      ],
+    ),
+    (
+      "65520",
+      true,
+      [
+        (0x7c00, "OX"),
+        (0x7bff, "X"),
+        (0x7c00, "OX"),
+        (0x7bff, "X"),
+        (0x7c00, "OX"),
+        (0x7bff, "X"),
+        (0x7c00, "OX"),
+        (0x7bff, "X"),
+      ],
+    ),
+    (
+      "1e99999999999",
+      false,
+      [
+        (0x7c00, "OX"),
+        (0x7bff, "OX"),
+        (0x7c00, "OX"),
+        (0x7bff, "OX"),
+        (0x7c00, "OX"),
+        (0x7c00, "OX"),
+        (0x7c00, "OX"),
+        (0x7bff, "OX"),
+      ],
+    ),
+    (
+      "5.9604644775390625e-8",
+      true,
+      [
+        (0x0001, "-"),
+        (0x0001, "-"),
+        (0x0001, "-"),
+        (0x0001, "-"),
+        (0x0001, "-"),
+        (0x0001, "-"),
+        (0x0001, "-"),
+        (0x0001, "-"),
+      ],
+    ),
+    (
+      "1e-99999999999",
+      false,
+      [
+        (0x0001, "UX"),
+        (0x0000, "UX"),
+        (0x0001, "UX"),
+        (0x0000, "UX"),
+        (0x0000, "UX"),
+        (0x0000, "UX"),
+        (0x0000, "UX"),
+        (0x0001, "UX"),
+      ],
+    ),
+    (
+      "-1e-30",
+      true,
+      [
+        (0x8001, "UX"),
+        (0x8000, "UX"),
+        (0x8000, "UX"),
+        (0x8001, "UX"),
+        (0x8000, "UX"),
+        (0x8000, "UX"),
+        (0x8000, "UX"),
+        (0x8001, "UX"),
+      ],
+    ),
+    (
+      "0.0000610053539276123046875",
+      true,
+      [
+        (0x0400, "UX"),
+        (0x03ff, "UX"),
+        (0x0400, "UX"),
+        (0x03ff, "UX"),
+        (0x0400, "UX"),
+        (0x03ff, "UX"),
+        (0x0400, "UX"),
+        (0x03ff, "UX"),
+      ],
+    ),
+    (
+      "0.00006102025508880615234375",
+      true,
+      [
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+        (0x0400, "X"),
+        (0x0400, "UX"),
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+      ],
+    ),
+    (
+      "0.0000610202550888061523437500000000000000000000000000000000000000001",
+      true,
+      [
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+        (0x0400, "X"),
+        (0x0400, "X"),
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+      ],
+    ),
+  ];
+
+  for (text, check_model, cells) in f16_rows {
+    for (mode, (exp_bits, exp_flag)) in MODES.into_iter().zip(cells) {
+      let exp_l = expected_letters(exp_flag);
+      let (d, de) = aliases::f16::round_from_str_status(text, mode).expect("valid f16 text");
+      let (a, ae) = F16Arr::round_from_str_status(text, mode).expect("valid f16 text");
+      assert_eq!(
+        d.to_bits(),
+        aliases::f16::round_from_str(text, mode).unwrap().to_bits()
+      );
+      assert_eq!(
+        (d.to_bits(), letters(de)),
+        (exp_bits, exp_l.clone()),
+        "f16 parse status text={text} mode={mode:?}"
+      );
+      assert_eq!(
+        (a.to_bits().to_u128(), letters(ae)),
+        (u128::from(exp_bits), exp_l.clone()),
+        "f16 arr parse status text={text} mode={mode:?}"
+      );
+      if check_model {
+        let mdl = exact::parse_decimal_judged(F16, text, mode);
+        assert_eq!(
+          (mdl.bits, mdl.raised),
+          (u128::from(exp_bits), exp_l),
+          "model parse text={text} mode={mode:?}"
+        );
+      }
+    }
+  }
+
+  // Special values raise nothing.
+  for (text, exp_bits) in [
+    ("inf", 0x7c00u16),
+    ("-infinity", 0xfc00),
+    ("nan", 0x7e00),
+    ("-nan", 0xfe00),
+    ("0", 0x0000),
+    ("-0.0", 0x8000),
+  ] {
+    for mode in MODES {
+      let (v, e) = aliases::f16::round_from_str_status(text, mode).expect("valid special text");
+      assert_eq!(v.to_bits(), exp_bits);
+      assert!(e.is_empty(), "special text {text} raised {e:?}");
+    }
+  }
+
+  // Parse errors match `round_from_str`.
+  for mode in MODES {
+    assert_eq!(
+      aliases::f16::round_from_str_status("", mode).map(|(v, _)| v.to_bits()),
+      Err(ParseFloatError::new(ParseFloatErrorKind::Empty))
+    );
+    assert_eq!(
+      aliases::f16::round_from_str_status("not_a_float", mode).map(|(v, _)| v.to_bits()),
+      Err(ParseFloatError::new(ParseFloatErrorKind::Invalid))
+    );
+    assert_eq!(
+      f8e4m3::round_from_str_status("inf", mode).map(|(v, _)| v.to_bits()),
+      Err(ParseFloatError::new(ParseFloatErrorKind::Unrepresentable))
+    );
+    let (nan8, nan8_e) = f8e4m3::round_from_str_status("nan", mode).expect("f8e4m3 has NaN");
+    assert_eq!(nan8.to_bits(), 0x7f);
+    assert!(nan8_e.is_empty());
+    assert_eq!(
+      f6e2m3::round_from_str_status("inf", mode).map(|(v, _)| v.to_bits()),
+      Err(ParseFloatError::new(ParseFloatErrorKind::Unrepresentable))
+    );
+    assert_eq!(
+      f6e2m3::round_from_str_status("nan", mode).map(|(v, _)| v.to_bits()),
+      Err(ParseFloatError::new(ParseFloatErrorKind::Unrepresentable))
+    );
+  }
+
+  // Cross-check other formats against the independent decimal oracle.
+  for text in ["0.1", "464", "465", "0.015625", "0.01513671875", "-0.001"] {
+    for mode in MODES {
+      let (v, e) = f8e4m3::round_from_str_status(text, mode).unwrap();
+      let mdl = exact::parse_decimal_judged(F8E4M3, text, mode);
+      assert_eq!(
+        (u128::from(v.to_bits()), letters(e)),
+        (mdl.bits, mdl.raised)
+      );
+    }
+  }
+  for text in ["7.5", "7.75", "8", "0.9375", "0.96875", "-0.1"] {
+    for mode in MODES {
+      let (v, e) = f6e2m3::round_from_str_status(text, mode).unwrap();
+      let mdl = exact::parse_decimal_judged(F6E2M3, text, mode);
+      assert_eq!(
+        (u128::from(v.to_bits()), letters(e)),
+        (mdl.bits, mdl.raised)
+      );
+    }
+  }
+  for text in ["0.1", "1.5", "-3.25", "1e-50", "1e50"] {
+    for mode in MODES {
+      let (v, e) = f80::round_from_str_status(text, mode).unwrap();
+      let mdl = exact::parse_decimal_judged(F80, text, mode);
+      assert_eq!((v.to_bits(), letters(e)), (mdl.bits, mdl.raised));
+
+      let (v, e) = aliases::f128::round_from_str_status(text, mode).unwrap();
+      let mdl = exact::parse_decimal_judged(F128, text, mode);
+      assert_eq!((v.to_bits(), letters(e)), (mdl.bits, mdl.raised));
+    }
+  }
+}
+
+/// Checks every encoding of a small source format into one target format in all eight modes.
+#[inline(never)]
+fn check_small_source_to_target(
+  src_model: Model,
+  dst_model: Model,
+  conv: fn(u128, RoundingMode) -> (u128, FloatExceptions),
+) {
+  for bits in small_encodings(src_model.bits()) {
+    for mode in MODES {
+      let (got_bits, got_exc) = conv(bits, mode);
+      let exp = exact::convert_judged(src_model, dst_model, bits, mode);
+      assert_eq!(
+        (got_bits, letters(got_exc)),
+        (exp.bits, exp.raised),
+        "small conv {src_model:?}->{dst_model:?} bits={bits:#x} mode={mode:?}"
+      );
+    }
+  }
+}
+
+macro_rules! check_small_source_all_targets {
+  ($src_ty:ty, $src_model:expr) => {
+    check_small_source_to_target($src_model, F16, |b, m| {
+      let (v, e) = aliases::f16::round_from_status(<$src_ty>::from_bits(b as u8), m);
+      (u128::from(v.to_bits()), e)
+    });
+    check_small_source_to_target($src_model, BF16, |b, m| {
+      let (v, e) = bf16::round_from_status(<$src_ty>::from_bits(b as u8), m);
+      (u128::from(v.to_bits()), e)
+    });
+    check_small_source_to_target($src_model, F128, |b, m| {
+      let (v, e) = aliases::f128::round_from_status(<$src_ty>::from_bits(b as u8), m);
+      (v.to_bits(), e)
+    });
+    check_small_source_to_target($src_model, F80, |b, m| {
+      let (v, e) = f80::round_from_status(<$src_ty>::from_bits(b as u8), m);
+      (v.to_bits(), e)
+    });
+    check_small_source_to_target($src_model, F8E4M3, |b, m| {
+      let (v, e) = f8e4m3::round_from_status(<$src_ty>::from_bits(b as u8), m);
+      (u128::from(v.to_bits()), e)
+    });
+    check_small_source_to_target($src_model, F8E5M2, |b, m| {
+      let (v, e) = f8e5m2::round_from_status(<$src_ty>::from_bits(b as u8), m);
+      (u128::from(v.to_bits()), e)
+    });
+    check_small_source_to_target($src_model, F6E2M3, |b, m| {
+      let (v, e) = f6e2m3::round_from_status(<$src_ty>::from_bits(b as u8), m);
+      (u128::from(v.to_bits()), e)
+    });
+    check_small_source_to_target($src_model, F6E3M2, |b, m| {
+      let (v, e) = f6e3m2::round_from_status(<$src_ty>::from_bits(b as u8), m);
+      (u128::from(v.to_bits()), e)
+    });
+    check_small_source_to_target($src_model, F4E2M1, |b, m| {
+      let (v, e) = f4e2m1::round_from_status(<$src_ty>::from_bits(b as u8), m);
+      (u128::from(v.to_bits()), e)
+    });
+    check_small_source_to_target($src_model, F32, |b, m| {
+      let (v, e) = <$src_ty>::from_bits(b as u8).round_to_f32_status(m);
+      (u128::from(v.to_bits()), e)
+    });
+    check_small_source_to_target($src_model, F64, |b, m| {
+      let (v, e) = <$src_ty>::from_bits(b as u8).round_to_f64_status(m);
+      (u128::from(v.to_bits()), e)
+    });
+  };
+}
+
+#[test]
+fn conversions_small_8bit_sources() {
+  check_small_source_all_targets!(f8e4m3, F8E4M3);
+  check_small_source_all_targets!(f8e5m2, F8E5M2);
+}
+
+#[test]
+fn conversions_small_subbyte_sources() {
+  check_small_source_all_targets!(f6e2m3, F6E2M3);
+  check_small_source_all_targets!(f6e3m2, F6E3M2);
+  check_small_source_all_targets!(f4e2m1, F4E2M1);
+}
+
+/// Returns the canonical positive neighbor one unit in the last place above (`up = true`) or
+/// below (`up = false`) a canonical positive finite encoding `bits` of `model`.
+fn canonical_step(model: Model, bits: u128, up: bool) -> Option<u128> {
+  match model.kind {
+    Kind::X87 => {
+      let sig_mask = u128::MAX >> (128 - model.sig_bits);
+      let j = 1u128 << (model.sig_bits - 1);
+      let exp = bits >> model.sig_bits;
+      let sig = bits & sig_mask;
+      if up {
+        if bits == model.max_bits() {
+          None
+        } else if bits == j - 1 {
+          Some((1u128 << model.sig_bits) | j)
+        } else if sig == sig_mask {
+          Some(((exp + 1) << model.sig_bits) | j)
+        } else {
+          Some(bits + 1)
+        }
+      } else if bits == 0 {
+        None
+      } else if bits == ((1u128 << model.sig_bits) | j) {
+        Some(j - 1)
+      } else if exp > 0 && sig == j {
+        Some(((exp - 1) << model.sig_bits) | sig_mask)
+      } else {
+        Some(bits - 1)
+      }
+    }
+    Kind::Ieee | Kind::NanOnly | Kind::FiniteOnly => {
+      if up {
+        (bits < model.max_bits()).then_some(bits + 1)
+      } else {
+        (bits > 0).then_some(bits - 1)
+      }
+    }
+  }
+}
+
+/// Checks conversions from `src_model` into `dst_model` at `2^emin * (1 - j * 2^-(p + 3))` and
+/// `MAX + j * (step / 8)` for `j` in `1..=16`, each also with `±1 ulp` of the source, in both
+/// signs and all eight modes.
+#[inline(never)]
+fn check_conversion_edges(
+  src_model: Model,
+  dst_model: Model,
+  typed: Option<fn(u128, RoundingMode) -> (u128, FloatExceptions)>,
+  generic: fn(u128, RoundingMode) -> (u128, FloatExceptions),
+) {
+  let p = dst_model.precision();
+  let (max_sig, max_exp) = dst_model.finite(dst_model.max_bits());
+  let src_sign = 1u128 << (src_model.bits() - 1);
+  let js: &[u128] = if tier().is_miri() {
+    &[1, 4, 8, 12, 16]
+  } else {
+    &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+  };
+
+  for &j in js {
+    let underflow_edge = Exact {
+      negative: false,
+      significand: (BigInt::from(1u8) << ((p + 3) as usize)) - j,
+      exponent: dst_model.emin() - (p as i32) - 3,
+    };
+    let overflow_edge = Exact {
+      negative: false,
+      significand: (BigInt::from(max_sig) << 3usize) + j,
+      exponent: max_exp - 3,
+    };
+
+    for edge in [underflow_edge, overflow_edge] {
+      let encoded = exact::round(src_model, &edge, RoundingMode::HalfEven);
+      if encoded.overflow || encoded.inexact {
+        continue;
+      }
+      let base = encoded.bits;
+      let neighbors = [
+        canonical_step(src_model, base, false),
+        Some(base),
+        canonical_step(src_model, base, true),
+      ];
+      for mag in neighbors.into_iter().flatten() {
+        for bits in [mag, mag | src_sign] {
+          for mode in MODES {
+            let exp = exact::convert_judged(src_model, dst_model, bits, mode);
+            let (gb, ge) = generic(bits, mode);
+            assert_eq!(
+              (gb, letters(ge)),
+              (exp.bits, exp.raised.clone()),
+              "edge generic {src_model:?}->{dst_model:?} bits={bits:#x} mode={mode:?}"
+            );
+            if let Some(typed_fn) = typed {
+              let (tb, te) = typed_fn(bits, mode);
+              assert_eq!(
+                (tb, letters(te)),
+                (exp.bits, exp.raised),
+                "edge typed {src_model:?}->{dst_model:?} bits={bits:#x} mode={mode:?}"
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+macro_rules! check_target_edges {
+  ($dst_ty:ty, $dst_model:expr) => {
+    check_conversion_edges(
+      F32,
+      $dst_model,
+      Some(|b, m| {
+        let (v, e) = <$dst_ty>::round_from_f32_status(f32::from_bits(b as u32), m);
+        (v.to_bits().to_u128(), e)
+      }),
+      |b, m| {
+        let (v, e) = <$dst_ty>::round_from_status(f32::from_bits(b as u32), m);
+        (v.to_bits().to_u128(), e)
+      },
+    );
+    check_conversion_edges(
+      F64,
+      $dst_model,
+      Some(|b, m| {
+        let (v, e) = <$dst_ty>::round_from_f64_status(f64::from_bits(b as u64), m);
+        (v.to_bits().to_u128(), e)
+      }),
+      |b, m| {
+        let (v, e) = <$dst_ty>::round_from_status(f64::from_bits(b as u64), m);
+        (v.to_bits().to_u128(), e)
+      },
+    );
+    check_conversion_edges(F80, $dst_model, None, |b, m| {
+      let (v, e) = <$dst_ty>::round_from_status(f80::from_bits(b), m);
+      (v.to_bits().to_u128(), e)
+    });
+    check_conversion_edges(
+      F128,
+      $dst_model,
+      Some(|b, m| {
+        let (v, e) = <$dst_ty>::round_from_f128_status(aliases::f128::from_bits(b), m);
+        (v.to_bits().to_u128(), e)
+      }),
+      |b, m| {
+        let (v, e) = <$dst_ty>::round_from_status(aliases::f128::from_bits(b), m);
+        (v.to_bits().to_u128(), e)
+      },
+    );
+  };
+}
+
+#[test]
+fn conversions_at_edges() {
+  check_target_edges!(aliases::f16, F16);
+  check_target_edges!(bf16, BF16);
+  check_target_edges!(aliases::f128, F128);
+  check_target_edges!(f80, F80);
+  check_target_edges!(f8e4m3, F8E4M3);
+  check_target_edges!(f8e5m2, F8E5M2);
+  check_target_edges!(f6e2m3, F6E2M3);
+  check_target_edges!(f6e3m2, F6E3M2);
+  check_target_edges!(f4e2m1, F4E2M1);
+
+  // Also test `round_to_f32_status` and `round_to_f64_status` at `f32` and `f64` edges from
+  // `f80` and `f128` (sources with more than 32 bits).
+  check_conversion_edges(F80, F32, None, |b, m| {
+    let (v, e) = f80::from_bits(b).round_to_f32_status(m);
+    (u128::from(v.to_bits()), e)
+  });
+  check_conversion_edges(F128, F32, None, |b, m| {
+    let (v, e) = aliases::f128::from_bits(b).round_to_f32_status(m);
+    (u128::from(v.to_bits()), e)
+  });
+  check_conversion_edges(F80, F64, None, |b, m| {
+    let (v, e) = f80::from_bits(b).round_to_f64_status(m);
+    (u128::from(v.to_bits()), e)
+  });
+  check_conversion_edges(F128, F64, None, |b, m| {
+    let (v, e) = aliases::f128::from_bits(b).round_to_f64_status(m);
+    (u128::from(v.to_bits()), e)
+  });
+}
+
+/// Checks `u32`, `i64` and `u128` conversions through `round_from_status` into one target format:
+/// agrees with the exact model and never raises invalid, divide by zero, or underflow.
+#[inline(never)]
+fn check_integer_conversions(
+  dst_model: Model,
+  seed: u64,
+  from_u32: fn(u32, RoundingMode) -> (u128, FloatExceptions),
+  from_i64: fn(i64, RoundingMode) -> (u128, FloatExceptions),
+  from_u128: fn(u128, RoundingMode) -> (u128, FloatExceptions),
+) {
+  let count = if tier().is_miri() { 4usize } else { 256 };
+  let mut words = Words::new(seed);
+
+  for i in 0..count {
+    let mode = MODES[(words.next() as usize) % MODES.len()];
+    let u32_val = match i {
+      0 => 0,
+      1 => 1,
+      2 => u32::MAX,
+      _ => words.next() as u32,
+    };
+    let (gb, ge) = from_u32(u32_val, mode);
+    assert!(
+      !ge.is_invalid() && !ge.is_divide_by_zero() && !ge.is_underflow(),
+      "u32->{dst_model:?} val={u32_val} raised {ge:?}"
+    );
+    let exp = exact::convert_exact_judged(
+      dst_model,
+      &Exact {
+        negative: false,
+        significand: BigInt::from(u32_val),
+        exponent: 0,
+      },
+      mode,
+    );
+    assert_eq!((gb, letters(ge)), (exp.bits, exp.raised));
+
+    let i64_val = match i {
+      0 => 0,
+      1 => i64::MIN,
+      2 => i64::MAX,
+      _ => words.next() as i64,
+    };
+    let (gb, ge) = from_i64(i64_val, mode);
+    assert!(
+      !ge.is_invalid() && !ge.is_divide_by_zero() && !ge.is_underflow(),
+      "i64->{dst_model:?} val={i64_val} raised {ge:?}"
+    );
+    let exp = exact::convert_exact_judged(
+      dst_model,
+      &Exact {
+        negative: i64_val < 0,
+        significand: BigInt::from(i64_val.unsigned_abs()),
+        exponent: 0,
+      },
+      mode,
+    );
+    assert_eq!((gb, letters(ge)), (exp.bits, exp.raised));
+
+    let u128_val = match i {
+      0 => 0,
+      1 => 1,
+      2 => u128::MAX,
+      _ => (u128::from(words.next()) << 64) | u128::from(words.next()),
+    };
+    let (gb, ge) = from_u128(u128_val, mode);
+    assert!(
+      !ge.is_invalid() && !ge.is_divide_by_zero() && !ge.is_underflow(),
+      "u128->{dst_model:?} val={u128_val} raised {ge:?}"
+    );
+    let exp = exact::convert_exact_judged(
+      dst_model,
+      &Exact {
+        negative: false,
+        significand: BigInt::from(u128_val),
+        exponent: 0,
+      },
+      mode,
+    );
+    assert_eq!((gb, letters(ge)), (exp.bits, exp.raised));
+  }
+}
+
+macro_rules! check_integers_for {
+  ($dst_ty:ty, $dst_model:expr, $seed:expr) => {
+    check_integer_conversions(
+      $dst_model,
+      $seed,
+      |v, m| {
+        let (x, e) = <$dst_ty>::round_from_status(v, m);
+        (x.to_bits().to_u128(), e)
+      },
+      |v, m| {
+        let (x, e) = <$dst_ty>::round_from_status(v, m);
+        (x.to_bits().to_u128(), e)
+      },
+      |v, m| {
+        let (x, e) = <$dst_ty>::round_from_status(v, m);
+        (x.to_bits().to_u128(), e)
+      },
+    );
+  };
+}
+
+#[test]
+fn conversions_integers() {
+  check_integers_for!(aliases::f16, F16, 71_16);
+  check_integers_for!(bf16, BF16, 71_17);
+  check_integers_for!(aliases::f128, F128, 71_128);
+  check_integers_for!(f80, F80, 71_80);
+  check_integers_for!(f8e4m3, F8E4M3, 71_84);
+  check_integers_for!(f8e5m2, F8E5M2, 71_85);
+  check_integers_for!(f6e2m3, F6E2M3, 71_62);
+  check_integers_for!(f6e3m2, F6E3M2, 71_63);
+  check_integers_for!(f4e2m1, F4E2M1, 71_42);
+}
+
+/// Checks `rustc_apfloat::FloatConvert::convert_r` status flags against karat's conversion status
+/// forms on edge-targeted source values.
+#[inline(never)]
+fn check_apfloat_convert<S, T>(
+  src: Model,
+  dst: Model,
+  seed: u64,
+  conv: fn(u128, RoundingMode) -> (u128, FloatExceptions),
+) where
+  S: FloatConvert<T>,
+  T: rustc_apfloat::Float,
+{
+  let count = match tier() {
+    Tier::Full => 1usize << 18,
+    Tier::Debug => 1 << 9,
+    Tier::Miri => 4,
+  };
+  let src_exp_max = (1i32 << src.exp_bits) - 1;
+  let src_sign = 1u128 << (src.bits() - 1);
+  let dst_sign = 1u128 << (dst.bits() - 1);
+  let mut words = Words::new(seed);
+
+  for i in 0..count {
+    let target = match i % 10 {
+      0 | 1 => Some(dst.emin() - 1),
+      2 | 3 => Some(if (words.next() & 1) == 0 {
+        dst.emin()
+      } else {
+        dst.emin() - 2
+      }),
+      4 | 5 => Some(dst.emax()),
+      _ => None,
+    };
+    let exp = match target {
+      Some(t) => (t + src.bias()).clamp(0, src_exp_max),
+      None => (words.next() % (src_exp_max as u64 + 1)) as i32,
+    };
+    let bits = pack_raw(
+      src,
+      (words.next() & 1) != 0,
+      exp,
+      draw_edge_sig(&mut words, src, exp, false),
+    );
+    let (class, negative) = src.decode(bits);
+    if class.is_unsupported()
+      || (matches!(class, Class::Infinity) && matches!(dst.kind, Kind::NanOnly))
+      || (matches!(class, Class::QuietNan | Class::SignalingNan)
+        && matches!(src.kind, Kind::NanOnly))
+    {
+      continue;
+    }
+
+    // For a value that it rounds to the pattern of the NaN, `rustc_apfloat` 0.2.3 picks the result
+    // of the overflow by the mode alone, without the sign. Mirror negative inputs into
+    // `Float8E4M3FN` and restore the sign afterward.
+    let mirrored = negative && matches!(dst.kind, Kind::NanOnly);
+    let ap_src = S::from_bits(if mirrored { bits & !src_sign } else { bits });
+    let (mode, ap_round) = APFLOAT_MODES[(words.next() as usize) % APFLOAT_MODES.len()];
+    let ap_round = if mirrored { -ap_round } else { ap_round };
+    let mut lost = false;
+    let ap = <S as FloatConvert<T>>::convert_r(ap_src, ap_round, &mut lost);
+    let ap_bits = if mirrored {
+      ap.value.to_bits() | dst_sign
+    } else {
+      ap.value.to_bits()
+    };
+    let (got_bits, got_exc) = conv(bits, mode);
+    assert_apfloat_status(
+      dst,
+      got_bits,
+      got_exc,
+      ap_bits,
+      ap.status,
+      "apfloat convert",
+    );
+  }
+}
+
+#[test]
+fn apfloat_conversions_from_natives() {
+  check_apfloat_convert::<ieee::Single, ieee::Half>(F32, F16, 81_01, |b, m| {
+    let (v, e) = aliases::f16::round_from_f32_status(f32::from_bits(b as u32), m);
+    (u128::from(v.to_bits()), e)
+  });
+  check_apfloat_convert::<ieee::Single, ieee::BFloat>(F32, BF16, 81_02, |b, m| {
+    let (v, e) = bf16::round_from_f32_status(f32::from_bits(b as u32), m);
+    (u128::from(v.to_bits()), e)
+  });
+  check_apfloat_convert::<ieee::Single, ieee::Float8E4M3FN>(F32, F8E4M3, 81_03, |b, m| {
+    let (v, e) = f8e4m3::round_from_f32_status(f32::from_bits(b as u32), m);
+    (u128::from(v.to_bits()), e)
+  });
+  check_apfloat_convert::<ieee::Single, ieee::Float8E5M2>(F32, F8E5M2, 81_04, |b, m| {
+    let (v, e) = f8e5m2::round_from_f32_status(f32::from_bits(b as u32), m);
+    (u128::from(v.to_bits()), e)
+  });
+  check_apfloat_convert::<ieee::Single, ieee::X87DoubleExtended>(F32, F80, 81_05, |b, m| {
+    let (v, e) = f80::round_from_f32_status(f32::from_bits(b as u32), m);
+    (v.to_bits(), e)
+  });
+  check_apfloat_convert::<ieee::Single, ieee::Quad>(F32, F128, 81_06, |b, m| {
+    let (v, e) = aliases::f128::round_from_f32_status(f32::from_bits(b as u32), m);
+    (v.to_bits(), e)
+  });
+
+  check_apfloat_convert::<ieee::Double, ieee::Half>(F64, F16, 81_11, |b, m| {
+    let (v, e) = aliases::f16::round_from_f64_status(f64::from_bits(b as u64), m);
+    (u128::from(v.to_bits()), e)
+  });
+  check_apfloat_convert::<ieee::Double, ieee::BFloat>(F64, BF16, 81_12, |b, m| {
+    let (v, e) = bf16::round_from_f64_status(f64::from_bits(b as u64), m);
+    (u128::from(v.to_bits()), e)
+  });
+  check_apfloat_convert::<ieee::Double, ieee::Float8E4M3FN>(F64, F8E4M3, 81_13, |b, m| {
+    let (v, e) = f8e4m3::round_from_f64_status(f64::from_bits(b as u64), m);
+    (u128::from(v.to_bits()), e)
+  });
+  check_apfloat_convert::<ieee::Double, ieee::Float8E5M2>(F64, F8E5M2, 81_14, |b, m| {
+    let (v, e) = f8e5m2::round_from_f64_status(f64::from_bits(b as u64), m);
+    (u128::from(v.to_bits()), e)
+  });
+  check_apfloat_convert::<ieee::Double, ieee::X87DoubleExtended>(F64, F80, 81_15, |b, m| {
+    let (v, e) = f80::round_from_f64_status(f64::from_bits(b as u64), m);
+    (v.to_bits(), e)
+  });
+  check_apfloat_convert::<ieee::Double, ieee::Quad>(F64, F128, 81_16, |b, m| {
+    let (v, e) = aliases::f128::round_from_f64_status(f64::from_bits(b as u64), m);
+    (v.to_bits(), e)
+  });
+}
+
+#[test]
+fn apfloat_conversions_from_wide() {
+  check_apfloat_convert::<ieee::X87DoubleExtended, ieee::Half>(F80, F16, 82_01, |b, m| {
+    let (v, e) = aliases::f16::round_from_status(f80::from_bits(b), m);
+    (u128::from(v.to_bits()), e)
+  });
+  check_apfloat_convert::<ieee::X87DoubleExtended, ieee::BFloat>(F80, BF16, 82_02, |b, m| {
+    let (v, e) = bf16::round_from_status(f80::from_bits(b), m);
+    (u128::from(v.to_bits()), e)
+  });
+  check_apfloat_convert::<ieee::X87DoubleExtended, ieee::Float8E4M3FN>(
+    F80,
+    F8E4M3,
+    82_03,
+    |b, m| {
+      let (v, e) = f8e4m3::round_from_status(f80::from_bits(b), m);
+      (u128::from(v.to_bits()), e)
+    },
+  );
+  check_apfloat_convert::<ieee::X87DoubleExtended, ieee::Float8E5M2>(F80, F8E5M2, 82_04, |b, m| {
+    let (v, e) = f8e5m2::round_from_status(f80::from_bits(b), m);
+    (u128::from(v.to_bits()), e)
+  });
+  check_apfloat_convert::<ieee::X87DoubleExtended, ieee::Single>(F80, F32, 82_05, |b, m| {
+    let (v, e) = f80::from_bits(b).round_to_f32_status(m);
+    (u128::from(v.to_bits()), e)
+  });
+  check_apfloat_convert::<ieee::X87DoubleExtended, ieee::Double>(F80, F64, 82_06, |b, m| {
+    let (v, e) = f80::from_bits(b).round_to_f64_status(m);
+    (u128::from(v.to_bits()), e)
+  });
+  check_apfloat_convert::<ieee::X87DoubleExtended, ieee::Quad>(F80, F128, 82_07, |b, m| {
+    let (v, e) = aliases::f128::round_from_status(f80::from_bits(b), m);
+    (v.to_bits(), e)
+  });
+
+  check_apfloat_convert::<ieee::Quad, ieee::Half>(F128, F16, 82_11, |b, m| {
+    let (v, e) = aliases::f16::round_from_f128_status(aliases::f128::from_bits(b), m);
+    (u128::from(v.to_bits()), e)
+  });
+  check_apfloat_convert::<ieee::Quad, ieee::BFloat>(F128, BF16, 82_12, |b, m| {
+    let (v, e) = bf16::round_from_f128_status(aliases::f128::from_bits(b), m);
+    (u128::from(v.to_bits()), e)
+  });
+  check_apfloat_convert::<ieee::Quad, ieee::Float8E4M3FN>(F128, F8E4M3, 82_13, |b, m| {
+    let (v, e) = f8e4m3::round_from_f128_status(aliases::f128::from_bits(b), m);
+    (u128::from(v.to_bits()), e)
+  });
+  check_apfloat_convert::<ieee::Quad, ieee::Float8E5M2>(F128, F8E5M2, 82_14, |b, m| {
+    let (v, e) = f8e5m2::round_from_f128_status(aliases::f128::from_bits(b), m);
+    (u128::from(v.to_bits()), e)
+  });
+  check_apfloat_convert::<ieee::Quad, ieee::X87DoubleExtended>(F128, F80, 82_15, |b, m| {
+    let (v, e) = f80::round_from_f128_status(aliases::f128::from_bits(b), m);
+    (v.to_bits(), e)
+  });
+  check_apfloat_convert::<ieee::Quad, ieee::Single>(F128, F32, 82_16, |b, m| {
+    let (v, e) = aliases::f128::from_bits(b).round_to_f32_status(m);
+    (u128::from(v.to_bits()), e)
+  });
+  check_apfloat_convert::<ieee::Quad, ieee::Double>(F128, F64, 82_17, |b, m| {
+    let (v, e) = aliases::f128::from_bits(b).round_to_f64_status(m);
+    (u128::from(v.to_bits()), e)
+  });
 }
