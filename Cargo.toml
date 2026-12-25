@@ -25,8 +25,8 @@ test = false
 
 [features]
 default = ["std"]
-alloc = []
-std = ["thiserror/default", "triomphe?/std"]
+alloc = ["bs58?/alloc"]
+std = ["thiserror/default", "triomphe?/std", "sha3?/std", "bs58?/std"]
 # Moves working space above `WORK_STACK` for inline integers' operators and trait methods onto the
 # heap when `std` or `alloc` is also enabled.
 small-stack = []
@@ -44,15 +44,23 @@ quickcheck = ["dep:quickcheck"]
 # `triomphe` without its default features: its `Arc` as a heap storage, on a target with atomic
 # pointers. `std` gives it its own `std` feature.
 triomphe = ["dep:triomphe"]
+# `sha3` without its default features: pure `no_std` Keccak-256 for EIP-55 address checksumming on
+# `FixedHash<U160, R>`. `std` forwards `sha3?/std`.
+eip55 = ["dep:sha3"]
+# `bs58` without its default features: pure `no_std` Base58 encoding and decoding on `FixedBytes`
+# and `FixedHash`. `alloc` and `std` forward `bs58?/alloc` and `bs58?/std`.
+bs58 = ["dep:bs58"]
 
 [dependencies]
 thiserror = { version = "2", default-features = false }
 typenum = { version = "1.20", features = ["const-generics"] }
 
 arbitrary = { version = "1", optional = true }
+bs58 = { version = "0.5", default-features = false, optional = true }
 proptest = { version = "1", default-features = false, features = ["std"], optional = true }
 quickcheck = { version = "1", default-features = false, optional = true }
 serde_core = { version = "1", default-features = false, optional = true }
+sha3 = { version = "0.10", default-features = false, optional = true }
 
 # `triomphe` builds only where pointers are atomic, so the dependency exists only there: on
 # another target the `triomphe` feature turns nothing on.
