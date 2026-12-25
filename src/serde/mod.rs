@@ -192,13 +192,12 @@
 use core::{
   cell::Cell,
   fmt::{self, Write as _},
-  marker::PhantomData,
   str::FromStr,
 };
 
 use serde_core::{
   Deserialize, Deserializer, Serialize, Serializer,
-  de::{self, EnumAccess, MapAccess, SeqAccess, Visitor},
+  de::{self, DeserializeSeed, EnumAccess, MapAccess, SeqAccess, Visitor},
   ser,
 };
 
@@ -472,19 +471,7 @@ where
   T: FromStr<Err = ParseError>,
   D: Deserializer<'de>,
 {
-  read(deserializer, DECIMAL, |deserializer, expected| {
-    deserializer.deserialize_str(TextVisitor {
-      expected,
-      marker: PhantomData,
-    })
-  })
-}
-
-/// Reads the text of a decimal of type `T` and parses it, and rejects every other kind of input
-/// with the fixed message of its path.
-struct TextVisitor<'a, T> {
-  expected: Expected<'a>,
-  marker: PhantomData<T>,
+  read_str(deserializer, DECIMAL, str::parse)
 }
 
 /// Implements the visit methods of inputs that carry a value, written `method(input)`, as
@@ -499,15 +486,13 @@ macro_rules! reject_inputs {
 
 pub(crate) use reject_inputs;
 
-/// Reads a string value of type `T` parsed by `parse`, rejecting non-string inputs with the fixed
-/// message of `expected`.
-#[cfg(any(feature = "eip55", feature = "bs58"))]
+/// Reads a string and parses it with `parse`, and rejects every other kind of input with the fixed
+/// message of its path.
 struct ParsedStrVisitor<'a, T, Err> {
   expected: Expected<'a>,
   parse: fn(&str) -> Result<T, Err>,
 }
 
-#[cfg(any(feature = "eip55", feature = "bs58"))]
 impl<'de, T, Err> Visitor<'de> for ParsedStrVisitor<'_, T, Err> {
   type Value = Result<T, Err>;
 
@@ -627,8 +612,8 @@ impl<'de, T, Err> Visitor<'de> for ParsedStrOption<'_, T, Err> {
   }
 }
 
-/// Reads a string-encoded value of type `T` parsed by `parse` through [`read`].
-#[cfg(any(feature = "eip55", feature = "bs58"))]
+/// Reads a value from a string with `parse`, through [`read`]: every other kind of input gets the
+/// fixed message `expected` and `description`, and a string that `parse` refuses its error.
 pub(crate) fn read_str<'de, T, Err, D>(
   deserializer: D,
   description: &'static str,
@@ -659,71 +644,111 @@ where
   })
 }
 
-impl<'de, T> Visitor<'de> for TextVisitor<'_, T>
+/// The key of the one entry of the map through which serde_json with its feature
+/// `arbitrary_precision` hands over a number that no 64-bit integer holds, whose value is the text
+/// of the number. It is private to serde_json: if it changes, such a map is rejected.
+const NUMBER_TOKEN: &str = "$serde_json::private::Number";
+
+/// A part of serde_json's number token, its key or its value: reads a string with `read`, which
+/// gives `None` for a text that the part does not hold, and rejects such a text and every other
+/// kind of input with the fixed message of its path.
+struct TokenPart<'a, F> {
+  expected: Expected<'a>,
+  read: F,
+}
+
+impl<'de, F, V> DeserializeSeed<'de> for TokenPart<'_, F>
 where
-  T: FromStr<Err = ParseError>,
+  F: FnOnce(&str) -> Option<V>,
 {
-  type Value = Result<T, ParseError>;
+  type Value = V;
+
+  fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<V, D::Error> {
+    deserializer.deserialize_str(self)
+  }
+}
+
+impl<'de, F, V> Visitor<'de> for TokenPart<'_, F>
+where
+  F: FnOnce(&str) -> Option<V>,
+{
+  type Value = V;
 
   fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     self.expected.describe(f)
   }
 
-  fn visit_str<E>(self, text: &str) -> Result<Self::Value, E>
-  where
-    E: de::Error,
-  {
-    Ok(text.parse())
+  fn visit_str<E: de::Error>(self, text: &str) -> Result<V, E> {
+    let Self { expected, read } = self;
+    read(text).ok_or_else(|| expected.reject())
   }
 
-  // Every other kind of input is rejected below. `visit_borrowed_str` reads through `visit_str`,
-  // and `visit_string` and `visit_byte_buf`, which `serde_core` has only with `alloc`, read
-  // through `visit_str` and `visit_bytes`.
+  // Every other kind of input is rejected below. The narrower integers and `f32` reach these
+  // through serde's forwarding, and the other forms of a string read through `visit_str`.
   reject_inputs! {
     visit_bool(bool),
-    visit_i8(i8),
-    visit_i16(i16),
-    visit_i32(i32),
     visit_i64(i64),
     visit_i128(i128),
-    visit_u8(u8),
-    visit_u16(u16),
-    visit_u32(u32),
     visit_u64(u64),
     visit_u128(u128),
-    visit_f32(f32),
     visit_f64(f64),
     visit_char(char),
     visit_bytes(&[u8]),
     visit_borrowed_bytes(&'de [u8]),
   }
 
-  fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+  fn visit_none<E: de::Error>(self) -> Result<V, E> {
     Err(self.expected.reject())
   }
 
-  fn visit_some<D: Deserializer<'de>>(self, _: D) -> Result<Self::Value, D::Error> {
+  fn visit_some<D: Deserializer<'de>>(self, _: D) -> Result<V, D::Error> {
     Err(self.expected.reject())
   }
 
-  fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+  fn visit_unit<E: de::Error>(self) -> Result<V, E> {
     Err(self.expected.reject())
   }
 
-  fn visit_newtype_struct<D: Deserializer<'de>>(self, _: D) -> Result<Self::Value, D::Error> {
+  fn visit_newtype_struct<D: Deserializer<'de>>(self, _: D) -> Result<V, D::Error> {
     Err(self.expected.reject())
   }
 
-  fn visit_seq<A: SeqAccess<'de>>(self, _: A) -> Result<Self::Value, A::Error> {
+  fn visit_seq<A: SeqAccess<'de>>(self, _: A) -> Result<V, A::Error> {
     Err(self.expected.reject())
   }
 
-  fn visit_map<A: MapAccess<'de>>(self, _: A) -> Result<Self::Value, A::Error> {
+  fn visit_map<A: MapAccess<'de>>(self, _: A) -> Result<V, A::Error> {
     Err(self.expected.reject())
   }
 
-  fn visit_enum<A: EnumAccess<'de>>(self, _: A) -> Result<Self::Value, A::Error> {
+  fn visit_enum<A: EnumAccess<'de>>(self, _: A) -> Result<V, A::Error> {
     Err(self.expected.reject())
+  }
+}
+
+/// Reads serde_json's number token from `map`: one entry, whose key is the token and whose value is
+/// the text of a number, of which `read` makes a value, or `None` for a text that the path does not
+/// take. Such a text, a map without an entry, with another key or with a second entry gets the fixed
+/// message. karat cannot tell the token from a map of that one entry.
+pub(crate) fn read_number_token<'de, A, V>(
+  mut map: A,
+  expected: Expected<'_>,
+  read: impl FnOnce(&str) -> Option<V>,
+) -> Result<V, A::Error>
+where
+  A: MapAccess<'de>,
+{
+  let key = || TokenPart {
+    expected,
+    read: |key: &str| (key == NUMBER_TOKEN).then_some(()),
+  };
+  if map.next_key_seed(key())?.is_none() {
+    return Err(expected.reject());
+  }
+  let value = map.next_value_seed(TokenPart { expected, read })?;
+  match map.next_key_seed(key())? {
+    None => Ok(value),
+    Some(()) => Err(expected.reject()),
   }
 }
 
