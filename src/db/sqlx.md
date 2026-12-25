@@ -64,3 +64,5 @@ The macros `query!` and `query_as!` know no type of another crate, so a statemen
 - On MySQL and MariaDB a parameter is a `?`, the name of a column with its type stands in
   backticks, ``SELECT balance AS `balance: _` ``, and the key in `sqlx.toml` begins with the
   database: `'shop.account'`.
+- A [`Float`](crate::Float) of at most 16 bits is a field of its own type, `weight: f16`. A field of
+  an `f128` holds the number of its text by `#[sqlx(try_from = "CanonicalText<f128>")]`.

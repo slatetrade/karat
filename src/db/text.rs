@@ -22,6 +22,14 @@ use crate::{
 /// spelling, and [`FromStr`] refuses every other one. So within one type two texts are equal
 /// exactly if the values are.
 ///
+/// The text of a [`Float`] is what `{:e}` writes, the shortest digits that identify the value, with
+/// an exponent: `1e-1`, and `inf` for an infinity. It reads back as the value in the format that
+/// wrote it, and is seldom the exact number of it: `1e-1` is 0.0999755859375 as an `f16` and
+/// 0.10009765625 as a `bf16`, without an error, so read a column in the format that wrote it. Two
+/// values are exceptions: 0 and -0 are equal and have two texts, `0e0` and `-0e0`, of which a
+/// query finds one; and a NaN has none, so writing it to a column is an error, and the `NaN` that
+/// `Display` writes does not read.
+///
 /// ```
 /// use karat::{
 ///   Decimal,
@@ -46,14 +54,29 @@ use crate::{
 /// # Ok::<(), karat::ParseError>(())
 /// ```
 ///
+/// ```
+/// use karat::{
+///   aliases::f128,
+///   db::{CanonicalText, DbError},
+/// };
+///
+/// let text = CanonicalText("0.1".parse::<f128>()?);
+/// assert_eq!(text.to_string(), "1e-1");
+/// assert_eq!("1e-1".parse(), Ok(text));
+/// assert_eq!("0.1".parse::<CanonicalText<f128>>(), Err(DbError::NotCanonical));
+/// assert_eq!("NaN".parse::<CanonicalText<f128>>(), Err(DbError::NotANumber));
+/// # Ok::<(), karat::ParseFloatError>(())
+/// ```
+///
 /// # In a column
 ///
 /// - Never compute with the column in SQL: read the value, compute with it, and write the result.
 /// - The texts sort by their characters, `10` before `9`. For the order of the values use
-///   [`OrderedBytes`](super::OrderedBytes).
+///   [`OrderedBytes`](super::OrderedBytes), and for that of floats [a column of
+///   floats](super#floats).
 /// - Give the column room for [`MAX_LEN`](Self::MAX_LEN) characters. A text that is cut can be the
-///   canonical text of another value, as `123.45` is where `123.456` was written, and reading
-///   cannot tell.
+///   canonical text of another value, as `123.45` is where `123.456` was written, or `1.5e-495`
+///   where `1.5e-4951` was, and reading cannot tell.
 /// - `sqlx`'s own adapter `Text<T>` takes every spelling: it reads `1.50` as 1.5, and then `=` does
 ///   not find the row.
 ///
@@ -85,9 +108,9 @@ pub struct CanonicalText<T>(
   pub T,
 );
 
-/// A type that [`CanonicalText`] holds: [`Decimal`], [`Uint`], [`Int`], [`NonZeroUint`] and
-/// [`NonZeroInt`], in every storage, and each of them in a [`Rounded`], a [`Wrapping`] or a
-/// [`Saturating`].
+/// A type that [`CanonicalText`] holds: [`Decimal`], [`Uint`], [`Int`], [`NonZeroUint`],
+/// [`NonZeroInt`] and [`Float`], in every storage, and each of them in a [`Rounded`], a
+/// [`Wrapping`] or a [`Saturating`].
 ///
 /// A wrapper has the text of the value in it, and reading it neither rounds nor wraps nor
 /// saturates: a text that is no value of the type in the wrapper is an error.
@@ -97,7 +120,7 @@ pub struct CanonicalText<T>(
 /// outside this crate.
 #[diagnostic::on_unimplemented(
   message = "`CanonicalText` does not hold this type",
-  note = "it holds a `Decimal`, a `Uint`, an `Int`, a `NonZeroUint` or a `NonZeroInt`, alone or in a `Rounded`, a `Wrapping` or a `Saturating`",
+  note = "it holds a `Decimal`, a `Uint`, an `Int`, a `NonZeroUint`, a `NonZeroInt` or a `Float`, alone or in a `Rounded`, a `Wrapping` or a `Saturating`",
   note = "store a `Scaled` in two columns, its `value()` and its `scale()`, and a native integer as the `Uint` or the `Int` of its width"
 )]
 pub trait TextValue: TextCore {}
@@ -125,6 +148,10 @@ impl<T: TextValue> CanonicalText<T> {
   /// a decimal a sign if its storage is signed, the integral digits, at least one, and if it has
   /// fraction digits the point and those; for an integer the length of the text of its largest
   /// value, or of its smallest one for a signed integer.
+  ///
+  /// For a float it is 44 (`f128`), 29 (`f80`), 10 (`f16` and `bf16`), 7 (`f8e4m3`, `f8e5m2` and
+  /// `f6e3m2`) or 6 (`f6e2m3` and `f4e2m1`): a sign, the most digits with their point, and the
+  /// longest exponent.
   pub const MAX_LEN: usize = T::MAX_LEN;
 }
 
@@ -152,6 +179,10 @@ impl<T: TextValue> FromStr for CanonicalText<T> {
   ///   and refuses;
   /// - [`DbError::OutOfRange`], [`DbError::Inexact`], [`DbError::Negative`] or [`DbError::Zero`]
   ///   for a number that the type does not hold.
+  ///
+  /// For a float, a text that `f64` does not parse is `Malformed`, a number that the format would
+  /// round is `NotCanonical` like every other spelling, one beyond its range `OutOfRange`, the name
+  /// of a NaN `NotANumber`, and that of an infinity `Infinity` where the format has none.
   ///
   /// Over a heap storage the value is built before its text is compared, so `NotCanonical` costs an
   /// allocation. The other errors allocate nothing.

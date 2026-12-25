@@ -658,6 +658,9 @@
 //! length, rounded once to nearest, and `round_from_str` in every [`RoundingMode`]; a text that
 //! cannot be read is a [`ParseFloatError`].
 //!
+//! In a database a format of at most 16 bits is a number in [a column of floats](db#floats), and
+//! [`CanonicalText`](db::CanonicalText) holds the text of any format.
+//!
 //! ```
 //! use karat::{FloatClass, aliases::f16, bf16, f80};
 //!
@@ -791,7 +794,8 @@
 //! [`CanonicalText`](db::CanonicalText), the one text of a value, which reads in no other spelling,
 //! and [`Coefficient`](db::Coefficient), the coefficient of a decimal as an integer. The form
 //! depends on the type and the value, and never on the storage. What is no form of the type reads as
-//! a [`DbError`](db::DbError). The module needs no feature and no allocator.
+//! a [`DbError`](db::DbError). The module needs no feature and no allocator. `CanonicalText` holds
+//! a [`Float`] of every format too.
 //!
 //! # `arbitrary`, `proptest` and `quickcheck`
 //!
@@ -1076,9 +1080,10 @@
 //!
 //! With the `postgres-types` (`0.2`) feature, the crates `postgres` and `tokio-postgres` write and
 //! read the types of this crate in every storage: decimals as `NUMERIC`, integers as `SMALLINT`,
-//! `INTEGER`, `BIGINT` or `NUMERIC`, bytes, hashes and bits as `BYTEA`, arrays of each, and the
-//! forms of the module [`db`]. Its docs say [what each type writes and reads](db#postgresql), what
-//! the server does with the columns, and how to declare them.
+//! `INTEGER`, `BIGINT` or `NUMERIC`, floats of at most 16 bits as `REAL` or `DOUBLE PRECISION`,
+//! bytes, hashes and bits as `BYTEA`, arrays of each, and the forms of the module [`db`]. Its docs
+//! say [what each type writes and reads](db#postgresql), what the server does with the columns, and
+//! how to declare them.
 //!
 //! `postgres-types` links the standard library, and the feature turns on neither `std` nor `alloc`
 //! of this crate. Beside the storage of a value and the buffer of the driver, an integer of more
@@ -1094,6 +1099,9 @@
 //! [`Any`](db#any). The feature `sqlx` alone gives what is the same in every driver of `sqlx`:
 //! [`FixedBytes`], [`FixedHash`] and [`FixedBits`] as bytes, and the forms
 //! [`OrderedBytes`](db::OrderedBytes) and [`CanonicalText`](db::CanonicalText).
+//!
+//! With each of the four features that name a driver, a [`Float`] of at most 16 bits is a number in
+//! [a column of floats](db#floats), and SQL computes with it.
 //!
 //! `sqlx` links the standard library. No feature turns on `std` or `alloc` of this crate, nor a
 //! runtime, TLS or the macros of `sqlx`. Bytes and texts take one heap block on their way to the

@@ -10,6 +10,9 @@
 //! storage. Within one type, equal values have equal forms and different values different ones, so
 //! a store that compares bytes finds a value without knowing the type.
 //!
+//! `CanonicalText<T>` also holds a [`Float`](crate::Float) of every format. There 0 and -0 are
+//! equal and have two texts, and a NaN has none.
+//!
 //! [`Coefficient<T>`](Coefficient) holds a `Decimal`, alone or in a `Rounded`, of at most 18
 //! digits, and reads one of any number of digits.
 //!
@@ -209,6 +212,54 @@
 //!   converts an integer or a `Coefficient` to the type of its column, a `NUMERIC` and a float
 //!   among them, and a statement that the connection keeps has the types of its first values;
 //!   MySQL and MariaDB convert every value to the type of its column.
+//!
+//! # Floats
+//!
+//! With the features `postgres-types`, `sqlx-postgres`, `sqlx-mysql`, `sqlx-sqlite` and `sqlx-any`
+//! a [`Float`](crate::Float) of at most 16 bits is a number in a column of floats. Such a column
+//! holds each of its values exactly, and SQL compares, sorts and adds them as numbers:
+//!
+//! | Server | The column | Reads | NaN and infinity |
+//! |---|---|---|---|
+//! | PostgreSQL | `REAL`, `DOUBLE PRECISION`, and arrays of them | the same | values; a NaN is equal to a NaN, and above every number |
+//! | MySQL and MariaDB | `FLOAT`, `DOUBLE` | the same | writing one is an error |
+//! | SQLite | `REAL` | `REAL`, `INTEGER` | writing a NaN is an error, and an infinity is a value |
+//! | `Any` | `REAL`, `DOUBLE PRECISION` | the same, and integers | writing one is an error |
+//!
+//! - Reading rounds the number of the column once, to nearest, ties to even: `avg(w)` reads as the
+//!   value nearest to it. A number beyond the range of the format is
+//!   [`OutOfRange`](DbError::OutOfRange), never an infinity, a NaN or the largest value, and a NaN
+//!   or an infinity that the format does not have is an error too.
+//! - SQLite keeps a whole float as an integer in a column that is declared `NUMERIC`, `DECIMAL` or
+//!   `INTEGER`. So there, and through [`Any`](#any), a float reads an integer, which is the same
+//!   number: a float has no unit to mistake. But SQL divides such an integer as an integer, and
+//!   `w / 8` is 0 for 2 there: declare the column `REAL`. The integers of a [`Coefficient`] have a
+//!   unit, and read as floats all the same: 2.5 as 250000000.
+//! - Compare a column with a value of its type. `w = 0.1` does not find the `f16` nearest to 0.1,
+//!   which is 0.0999755859375, and `w = $1` with that `f16` finds it. -0 is equal to 0, and every
+//!   server but PostgreSQL can lose its sign.
+//! - Through `sqlx`, PostgreSQL, MySQL and MariaDB convert a float to the type of its column
+//!   without an error. An integer column rounds it to a whole number, a `NUMERIC` of PostgreSQL
+//!   keeps six digits, 0.100098 of 0.10009765625, and a `DECIMAL` or a `FLOAT(6, 2)` of the other
+//!   two keeps those of the column. `postgres` refuses every column but the two of the table.
+//! - A `sum` over a `REAL` column of PostgreSQL adds in 32 bits: 16777216 and 1 are 16777216.
+//!   Declare the column `DOUBLE PRECISION` to add many rows.
+//! - **The first values of a statement decide the types of its parameters,** as
+//!   [PostgreSQL](#postgresql) has it, for a float too: its four bytes are taken for an `INTEGER`
+//!   where an `i32` was bound before, and 1.5 is stored as 1069547520, without an error. The four
+//!   bytes of an `i32` are taken for a float in the same way.
+//! - In the text protocol of MySQL and MariaDB a `FLOAT` has six digits, which are enough for every
+//!   value of these formats.
+//! - `raw_sql` on PostgreSQL gives each element of an array the type that was asked for, a `REAL`.
+//!   So it reads an array of `DOUBLE PRECISION` through an `f32`, rounded twice: 1.0004882812509095
+//!   reads as 1, and as 1.001 from a prepared statement. Read such an array with a prepared
+//!   statement.
+//! - A column of SQLite that is declared `TEXT` makes a text of a float, which sorts by its
+//!   characters and does not read.
+//!
+//! [`f80`](crate::f80) and [`f128`](crate::aliases::f128) have values that no column of floats
+//! holds, so writing or reading one there does not compile. Store its [`CanonicalText`], of at most
+//! 29 and 44 characters. To compute with it in SQL, store the `f64` of `to_f64`, which is rounded.
 #![cfg_attr(all(feature = "sqlx", not(doctest)), doc = include_str!("sqlx.md"))]
 
 pub use coefficient::{Coefficient, CoefficientValue};

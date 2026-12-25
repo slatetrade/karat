@@ -74,6 +74,16 @@ FEATURES
     bits, or 64 with a sign, and `Coefficient` as native integers, and `Rounded` read from a float.
     A decimal has no type there, since SQLite has none: store it as `OrderedBytes`,
     `CanonicalText` or `Coefficient`.
+  - With each feature that names a driver, `Float` of at most 16 bits in a column of floats, written
+    as an `f32`, and read, rounded once, from a float of either size, and on SQLite and through
+    `Any` from an integer too. A number beyond the range of the format is an error on reading, and
+    so is a NaN or an infinity on writing where the server has no value for it. `f80` and `f128`
+    have no column type: their `CanonicalText` does.
+- `CanonicalText<T>` also holds a `Float` of every format, as the text that `{:e}` writes, in at
+  most 44 characters. A NaN has no text there: a driver refuses to write it, and it does not read.
+- With the `postgres-types` feature, `Float` of at most 16 bits maps to `REAL` and
+  `DOUBLE PRECISION`, and their arrays, which hold each of its values. Reading rounds once, and a
+  number beyond the range of the format is an error.
 
 # 0.1.0 (December 26th, 2026)
 
