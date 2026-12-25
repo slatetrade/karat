@@ -26,6 +26,8 @@ use crate::{
   Saturating, UintRepr, Wrapping,
 };
 
+#[cfg(feature = "sqlx-mysql")]
+mod mysql;
 #[cfg(feature = "sqlx-postgres")]
 mod postgres;
 

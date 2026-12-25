@@ -96,6 +96,8 @@ postgres-types = ["dep:postgres-types"]
 sqlx = ["dep:sqlx"]
 # PostgreSQL through `sqlx`: `NUMERIC`, `INT2`/`INT4`/`INT8`, and the arrays of every type.
 sqlx-postgres = ["sqlx", "sqlx/postgres"]
+# MySQL and MariaDB through `sqlx`: `DECIMAL`, and the integers by their width.
+sqlx-mysql = ["sqlx", "sqlx/mysql", "dep:sqlx-mysql"]
 # `zeroize` (`1`) without its default features: pure `no_std` zeroing of all mutable inline and
 # `Box` storages, and of each heap block that karat allocates for itself before it is freed.
 # `alloc` and `std` forward `zeroize?/alloc` and `zeroize?/std`.
@@ -134,6 +136,10 @@ rand = { version = "0.10", default-features = false, optional = true }
 serde_core = { version = "1", default-features = false, optional = true }
 sha3 = { version = "0.10", default-features = false, optional = true }
 sqlx = { version = "0.9", default-features = false, optional = true }
+# For the type of a `DECIMAL` parameter, which only the decimals of `sqlx` have. The feature is on
+# in the crate of the driver and not in `sqlx`, where it would change what `query!` makes of a
+# `DECIMAL` column. `sqlx` pins the driver to its own version, so both lines move together.
+sqlx-mysql = { version = "0.9", default-features = false, features = ["bigdecimal"], optional = true }
 # `derive`, because `zerocopy` lets its traits be implemented by its derives alone.
 zerocopy = { version = "0.8", default-features = false, features = ["derive"], optional = true }
 zeroize = { version = "1", default-features = false, optional = true }

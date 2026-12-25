@@ -133,9 +133,17 @@ mod ordered;
 // What the drivers share, in a build that has one of those that need it.
 #[cfg(any(feature = "postgres-types", feature = "sqlx"))]
 mod bytes;
-#[cfg(any(feature = "postgres-types", feature = "sqlx-postgres"))]
+#[cfg(any(
+  feature = "postgres-types",
+  feature = "sqlx-postgres",
+  feature = "sqlx-mysql"
+))]
 mod number;
-#[cfg(any(feature = "postgres-types", feature = "sqlx-postgres"))]
+#[cfg(any(
+  feature = "postgres-types",
+  feature = "sqlx-postgres",
+  feature = "sqlx-mysql"
+))]
 mod pg_numeric;
 #[cfg(any(feature = "postgres-types", feature = "sqlx-postgres"))]
 mod pg_wire;
@@ -211,4 +219,30 @@ mod sealed {
   pub trait FitsCoefficient {}
 
   impl FitsCoefficient for typenum::B1 {}
+
+  /// Implemented only for `B1`, the result of `Digits <= 65` and of `Fraction <= 30`, the digits
+  /// that a `DECIMAL` of MySQL holds.
+  #[cfg(feature = "sqlx-mysql")]
+  #[diagnostic::on_unimplemented(
+    message = "MySQL's DECIMAL holds 65 digits, 30 of them after the point",
+    label = "this decimal has more digits",
+    note = "`OrderedBytes` and `CanonicalText` hold a decimal of any number of digits"
+  )]
+  pub trait FitsMysqlDecimal {}
+
+  #[cfg(feature = "sqlx-mysql")]
+  impl FitsMysqlDecimal for typenum::B1 {}
+
+  /// Implemented only for `B1`, the result of `Bits <= 215` for an unsigned integer and of
+  /// `Bits <= 216` for a signed one, whose values have at most 65 digits.
+  #[cfg(feature = "sqlx-mysql")]
+  #[diagnostic::on_unimplemented(
+    message = "MySQL's DECIMAL holds an integer of at most 215 bits, or 216 with a sign",
+    label = "this integer has more bits",
+    note = "`OrderedBytes` and `CanonicalText` hold an integer of any width"
+  )]
+  pub trait FitsMysqlInteger {}
+
+  #[cfg(feature = "sqlx-mysql")]
+  impl FitsMysqlInteger for typenum::B1 {}
 }
