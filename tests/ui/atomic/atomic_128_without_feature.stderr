@@ -18,9 +18,9 @@ help: the following other types implement trait `AtomicValue`
   |       `Uint<B, u8>`
 ...
   | / atomic_integers! {
-  | |   [target_has_atomic = "8"] u8 => core::sync::atomic::AtomicU8, i8 => core::sync::atomic::AtomicI8,
+  | |   [target_has_atomic = "8"] u8 => cells::AtomicU8, i8 => cells::AtomicI8,
   | |     always_lock_free: true;
-  | |   [target_has_atomic = "16"] u16 => core::sync::atomic::AtomicU16, i16 => core::sync::atomic::AtomicI16,
+  | |   [target_has_atomic = "16"] u16 => cells::AtomicU16, i16 => cells::AtomicI16,
 ... |
   | |     always_lock_free: portable_atomic::AtomicU128::is_always_lock_free();
   | | }
