@@ -41,6 +41,7 @@
 //! # Ok::<(), karat::ParseError>(())
 //! ```
 
+pub use coefficient::{Coefficient, CoefficientValue};
 pub use error::DbError;
 pub use ordered::{OrderedBytes, OrderedValue};
 pub use text::{CanonicalText, TextValue};
@@ -57,6 +58,7 @@ macro_rules! held_types {
   };
 }
 
+mod coefficient;
 mod error;
 mod ordered;
 // What the drivers share, in a build that has one.
@@ -106,4 +108,34 @@ mod sealed {
     /// The value that `text` writes, in any spelling that the type parses.
     fn read_text(text: &str, token: Token) -> Result<Self, DbError>;
   }
+
+  /// Seals [`CoefficientValue`](super::CoefficientValue) and carries the work of
+  /// [`Coefficient`](super::Coefficient). The methods take a [`Token`], as those of
+  /// [`OrderedCore`] do.
+  pub trait CoefficientCore: Sized {
+    /// The number of digits of the coefficient, as a type.
+    type Digits;
+
+    /// The number of digits of the coefficient. The name is its own, so that `T::DIGITS` stays that
+    /// of `FixedDecimal` where both are bounds of `T`.
+    const COEFFICIENT_DIGITS: u32;
+
+    /// The coefficient, if an `i64` holds it, as it does up to 18 digits.
+    fn coefficient(&self, token: Token) -> Option<i64>;
+
+    /// The value whose coefficient is the integer in `limbs`, least significant first, in two's
+    /// complement. Requires a limb.
+    fn from_coefficient<const N: usize>(limbs: &[u64; N], token: Token) -> Result<Self, DbError>;
+  }
+
+  /// Implemented only for `B1`, the result of `Digits <= 18`, the digits of which an `i64` holds
+  /// every coefficient.
+  #[diagnostic::on_unimplemented(
+    message = "an integer column holds a coefficient of at most 18 digits",
+    label = "this decimal has more than 18 digits",
+    note = "`OrderedBytes` holds a decimal of any number of digits, and sorts as the values do"
+  )]
+  pub trait FitsCoefficient {}
+
+  impl FitsCoefficient for typenum::B1 {}
 }
