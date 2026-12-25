@@ -1,8 +1,8 @@
 //! Arithmetic operators and iterator folds for [`Float`].
 
 use core::{
-  iter::Sum,
-  ops::{Add, AddAssign, Sub, SubAssign},
+  iter::{Product, Sum},
+  ops::{Add, AddAssign, Mul, MulAssign, Sub, SubAssign},
 };
 
 use super::{
@@ -94,6 +94,7 @@ macro_rules! float_operator {
 
 float_operator!(Add add, AddAssign add_assign, add_round);
 float_operator!(Sub sub, SubAssign sub_assign, sub_round);
+float_operator!(Mul mul, MulAssign mul_assign, mul_round);
 
 impl<E, M, C: NanEncoding, R> Sum for Float<E, M, C, R>
 where
@@ -119,5 +120,31 @@ where
   #[inline]
   fn sum<I: Iterator<Item = &'a Self>>(iter: I) -> Self {
     iter.fold(Self::NEG_ZERO, |total, value| total + value)
+  }
+}
+
+impl<E, M, C: NanEncoding, R> Product for Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  /// Multiplies the values in order, from 1, rounding each step to nearest, ties to even, as the
+  /// product of `f32` values does.
+  #[inline]
+  fn product<I: Iterator<Item = Self>>(iter: I) -> Self {
+    iter.fold(Self::ONE, |total, value| total * value)
+  }
+}
+
+impl<'a, E, M, C: NanEncoding, R> Product<&'a Float<E, M, C, R>> for Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  /// Multiplies the values in order, from 1, rounding each step to nearest, ties to even, as the
+  /// product of `f32` values does.
+  #[inline]
+  fn product<I: Iterator<Item = &'a Self>>(iter: I) -> Self {
+    iter.fold(Self::ONE, |total, value| total * value)
   }
 }

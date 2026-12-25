@@ -917,6 +917,50 @@ macro_rules! kernels {
         sum::<F>(a, b, false, -1, RoundingMode::HalfEven).bits
       }
 
+      /// `a * b`, rounded once with `mode`.
+      #[inline]
+      const fn product<F: Spec>(a: $word, b: $word, mode: RoundingMode) -> Packed<$word> {
+        if let Some(nan) = propagate::<F>(a, b) {
+          return unrounded(nan);
+        }
+        let negative = is_sign_negative::<F>(a) != is_sign_negative::<F>(b);
+        let zero = is_zero::<F>(a) || is_zero::<F>(b);
+        if is_infinite::<F>(a) || is_infinite::<F>(b) {
+          return unrounded(if zero {
+            default_nan::<F>()
+          } else {
+            signed::<F>(negative, super::infinity::<F>() as $word)
+          });
+        }
+        if zero {
+          return unrounded(signed::<F>(negative, 0));
+        }
+        let (a, b) = (parts::<F>(a), parts::<F>(b));
+        let exponent = a.1 + b.1;
+        if 2 * F::PRECISION <= $word::BITS {
+          return round_pack::<F>(negative, exponent, a.0 * b.0, false, mode);
+        }
+        let (low, high) = crate::int::$word::carrying_mul_add(a.0, b.0, 0, 0);
+        if high == 0 {
+          return round_pack::<F>(negative, exponent, low, false, mode);
+        }
+        // The top word of the product, and a sticky bit for the bits below it.
+        let free = high.leading_zeros();
+        let dropped = $word::BITS - free;
+        round_pack::<F>(
+          negative,
+          exponent + dropped as i32,
+          (high << free) | (low >> dropped),
+          low << free != 0,
+          mode,
+        )
+      }
+
+      #[inline]
+      pub(in crate::float) const fn mul<F: Spec>(a: $word, b: $word, mode: RoundingMode) -> $word {
+        product::<F>(a, b, mode).bits
+      }
+
       /// Takes an encoding of `F` apart into its category, sign, exponent and significand or NaN
       /// payload. An unsupported `X87` encoding unpacks as a positive NaN with a zero payload.
       #[inline]

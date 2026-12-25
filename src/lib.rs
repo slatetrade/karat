@@ -645,7 +645,9 @@
 //! value of its own, checked by the compiler, and [`IntFromFloat`] takes a float into a native
 //! integer, truncated. `Display`, `Debug` and the exponent formats write the shortest digits that
 //! identify a value in its own format, laid out as those of `f32` and `f64`: an [`aliases::f16`]
-//! nearest to 0.1 writes `0.1`.
+//! nearest to 0.1 writes `0.1`. The formats that have NaNs add, subtract and multiply, with the
+//! operators to nearest, ties to even, and with `add_round`, `sub_round` and `mul_round` in every
+//! [`RoundingMode`], each result rounded once; [`FloatNan`] has the arithmetic for generic code.
 //!
 //! ```
 //! use karat::{FloatClass, aliases::f16, bf16, f80};

@@ -491,6 +491,36 @@ pub(super) fn sum(
   round(model, &exact, mode).bits
 }
 
+/// `a * b`, from exact integers.
+pub(super) fn product(model: Model, a: u128, b: u128, mode: RoundingMode) -> u128 {
+  if let Some(nan) = model_propagate(model, a, b) {
+    return nan;
+  }
+  let sign_bit = 1u128 << (model.bits() - 1);
+  let (ca, a_neg) = model.decode(a);
+  let (cb, b_neg) = model.decode(b);
+  let neg = a_neg != b_neg;
+  let sign = if neg { sign_bit } else { 0 };
+  if matches!(ca, Class::Infinity) || matches!(cb, Class::Infinity) {
+    return if ca.is_zero() || cb.is_zero() {
+      model.nan_bits().expect("format has NaN")
+    } else {
+      sign | model.infinity_bits().expect("format has infinity")
+    };
+  }
+  if ca.is_zero() || cb.is_zero() {
+    return sign;
+  }
+  let (sa, ea) = model.finite(a);
+  let (sb, eb) = model.finite(b);
+  let exact = Exact {
+    negative: neg,
+    significand: BigInt::from(sa) * BigInt::from(sb),
+    exponent: ea + eb,
+  };
+  round(model, &exact, mode).bits
+}
+
 #[test]
 fn model_special_patterns_match_formats() {
   let cases = [

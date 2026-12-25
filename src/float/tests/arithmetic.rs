@@ -1,7 +1,7 @@
-//! Tests for float arithmetic (`add_round`, `sub_round`, `midpoint`, `+`, `-`, `+=`, `-=` and
-//! `Sum`): exhaustive 8-bit sweeps, 16-bit sweeps and searches, wide and native tests against
-//! `rustc_apfloat`, the hardware and the exact model, special-value and golden tables, `const`
-//! evaluation, operators, folds, storage parity and [`FloatNan`].
+//! Tests for float arithmetic (`add_round`, `sub_round`, `mul_round`, `midpoint`, `+`, `-`, `*`,
+//! `+=`, `-=`, `*=`, `Sum` and `Product`): exhaustive 8-bit sweeps, 16-bit sweeps and searches,
+//! wide and native tests against `rustc_apfloat`, the hardware and the exact model, special-value
+//! and golden tables, `const` evaluation, operators, folds, storage parity and [`FloatNan`].
 
 use core::cmp::Ordering;
 
@@ -43,6 +43,7 @@ const MODEL_ONLY_MODES: [RoundingMode; 3] =
 enum Op {
   Add,
   Sub,
+  Mul,
 }
 
 /// Checks every pair of an 8-bit format (thinned in Debug and Miri) in both `word::small` and
@@ -91,6 +92,20 @@ fn check_8bit_exhaustive<F: Spec>(model: Model) {
           "wide sub {model:?} a={a:#04x} b={b:#04x} mode={mode:?}"
         );
         wide_count += 1;
+
+        let exp_mul = exact::product(model, a128, b128, mode);
+        assert_eq!(
+          u128::from(word::small::mul::<F>(a, b, mode)),
+          exp_mul,
+          "small mul {model:?} a={a:#04x} b={b:#04x} mode={mode:?}"
+        );
+        small_count += 1;
+        assert_eq!(
+          word::wide::mul::<F>(a128, b128, mode),
+          exp_mul,
+          "wide mul {model:?} a={a:#04x} b={b:#04x} mode={mode:?}"
+        );
+        wide_count += 1;
       }
 
       let exp_mid = exact::sum(model, a128, b128, false, -1, RoundingMode::HalfEven);
@@ -109,8 +124,8 @@ fn check_8bit_exhaustive<F: Spec>(model: Model) {
     }
   }
   if tier().is_full() {
-    assert_eq!(small_count, 65_536 * 17, "small count {model:?}");
-    assert_eq!(wide_count, 65_536 * 17, "wide count {model:?}");
+    assert_eq!(small_count, 1_638_400, "small count {model:?}");
+    assert_eq!(wide_count, 1_638_400, "wide count {model:?}");
   } else {
     assert!(small_count > 0 && small_count == wide_count);
   }
@@ -340,6 +355,21 @@ fn sweep_f16_sub_half_even() {
 }
 
 #[test]
+fn sweep_f16_mul_half_even() {
+  check_16bit_half_even_sweep(
+    F16,
+    4_030_980_100,
+    16_03,
+    |a, b| {
+      aliases::f16::from_bits(a)
+        .mul_round(&aliases::f16::from_bits(b), RoundingMode::HalfEven)
+        .to_bits()
+    },
+    |a, b| a * b,
+  );
+}
+
+#[test]
 fn sweep_bf16_add_half_even() {
   check_16bit_half_even_sweep(
     BF16,
@@ -366,6 +396,21 @@ fn sweep_bf16_sub_half_even() {
         .to_bits()
     },
     |a, b| a - b,
+  );
+}
+
+#[test]
+fn sweep_bf16_mul_half_even() {
+  check_16bit_half_even_sweep(
+    BF16,
+    4_261_739_524,
+    16_13,
+    |a, b| {
+      bf16::from_bits(a)
+        .mul_round(&bf16::from_bits(b), RoundingMode::HalfEven)
+        .to_bits()
+    },
+    |a, b| a * b,
   );
 }
 
@@ -450,6 +495,20 @@ fn f16_sub_other_modes() {
 }
 
 #[test]
+fn f16_mul_other_modes() {
+  check_16bit_other_modes(
+    F16,
+    17_03,
+    |a, b, m| {
+      aliases::f16::from_bits(a)
+        .mul_round(&aliases::f16::from_bits(b), m)
+        .to_bits()
+    },
+    |a, b| (a * b, 0.0),
+  );
+}
+
+#[test]
 fn bf16_add_other_modes() {
   check_16bit_other_modes(
     BF16,
@@ -477,12 +536,27 @@ fn bf16_sub_other_modes() {
   );
 }
 
+#[test]
+fn bf16_mul_other_modes() {
+  check_16bit_other_modes(
+    BF16,
+    17_13,
+    |a, b, m| {
+      bf16::from_bits(a)
+        .mul_round(&bf16::from_bits(b), m)
+        .to_bits()
+    },
+    |a, b| (a * b, 0.0),
+  );
+}
+
 #[inline(never)]
 fn check_16bit_nan_operands(
   model: Model,
   seed: u64,
   add: fn(u16, u16, RoundingMode) -> u16,
   sub: fn(u16, u16, RoundingMode) -> u16,
+  mul: fn(u16, u16, RoundingMode) -> u16,
   mid: fn(u16, u16) -> u16,
 ) {
   let infinity = model.infinity_bits().expect("format has infinity") as u16;
@@ -521,6 +595,11 @@ fn check_16bit_nan_operands(
             exp,
             "nan sub {model:?} a={a:#06x} b={b:#06x} mode={mode:?}"
           );
+          assert_eq!(
+            mul(a, b, mode),
+            exp,
+            "nan mul {model:?} a={a:#06x} b={b:#06x} mode={mode:?}"
+          );
         }
         assert_eq!(mid(a, b), exp, "nan mid {model:?} a={a:#06x} b={b:#06x}");
       }
@@ -543,6 +622,11 @@ fn f16_and_bf16_nan_operands() {
         .sub_round(&aliases::f16::from_bits(b), m)
         .to_bits()
     },
+    |a, b, m| {
+      aliases::f16::from_bits(a)
+        .mul_round(&aliases::f16::from_bits(b), m)
+        .to_bits()
+    },
     |a, b| {
       aliases::f16::from_bits(a)
         .midpoint(&aliases::f16::from_bits(b))
@@ -560,6 +644,11 @@ fn f16_and_bf16_nan_operands() {
     |a, b, m| {
       bf16::from_bits(a)
         .sub_round(&bf16::from_bits(b), m)
+        .to_bits()
+    },
+    |a, b, m| {
+      bf16::from_bits(a)
+        .mul_round(&bf16::from_bits(b), m)
         .to_bits()
     },
     |a, b| bf16::from_bits(a).midpoint(&bf16::from_bits(b)).to_bits(),
@@ -731,6 +820,73 @@ fn wide_f128_add_sub() {
         .to_bits()
     },
   );
+}
+
+#[inline(never)]
+fn check_wide_mul<A: rustc_apfloat::Float>(
+  model: Model,
+  seed: u64,
+  mul: fn(u128, u128, RoundingMode) -> u128,
+) {
+  let count = match tier() {
+    Tier::Full => 1usize << 20,
+    Tier::Debug => 1 << 10,
+    Tier::Miri => 4,
+  };
+  let all_modes_count = match tier() {
+    Tier::Full => 1usize << 16,
+    Tier::Debug | Tier::Miri => count,
+  };
+  let mut words = Words::new(seed);
+  for i in 0..count {
+    let (a, b) = wide_pair(&mut words, model, i, true);
+    let (ca, _) = model.decode(a);
+    let (cb, _) = model.decode(b);
+    let unsupported = ca.is_unsupported() || cb.is_unsupported();
+    if !unsupported {
+      let (ap_a, ap_b) = (A::from_bits(a), A::from_bits(b));
+      for (mode, ap_round) in APFLOAT_MODES {
+        assert_eq!(
+          mul(a, b, mode),
+          ap_a.mul_r(ap_b, ap_round).value.to_bits(),
+          "apfloat mul {model:?} a={a:#x} b={b:#x} mode={mode:?}"
+        );
+      }
+    }
+    if i < all_modes_count || unsupported {
+      for mode in MODES {
+        assert_eq!(
+          mul(a, b, mode),
+          exact::product(model, a, b, mode),
+          "model mul {model:?} a={a:#x} b={b:#x} mode={mode:?}"
+        );
+      }
+    } else {
+      for mode in MODEL_ONLY_MODES {
+        assert_eq!(
+          mul(a, b, mode),
+          exact::product(model, a, b, mode),
+          "model mul {model:?} a={a:#x} b={b:#x} mode={mode:?}"
+        );
+      }
+    }
+  }
+}
+
+#[test]
+fn wide_f80_mul() {
+  check_wide_mul::<ieee::X87DoubleExtended>(F80, 80_02, |a, b, m| {
+    f80::from_bits(a).mul_round(&f80::from_bits(b), m).to_bits()
+  });
+}
+
+#[test]
+fn wide_f128_mul() {
+  check_wide_mul::<ieee::Quad>(F128, 128_02, |a, b, m| {
+    aliases::f128::from_bits(a)
+      .mul_round(&aliases::f128::from_bits(b), m)
+      .to_bits()
+  });
 }
 
 #[test]
@@ -911,6 +1067,122 @@ fn native_f64_add_sub() {
   }
 }
 
+#[test]
+fn native_f32_mul() {
+  let hw_count = match tier() {
+    Tier::Full => 1usize << 22,
+    Tier::Debug => 4096,
+    Tier::Miri => 64,
+  };
+  let ap_count = match tier() {
+    Tier::Full => 1usize << 19,
+    Tier::Debug => 1024,
+    Tier::Miri => 8,
+  };
+  let model_count = match tier() {
+    Tier::Full => 1usize << 16,
+    Tier::Debug => 512,
+    Tier::Miri => 4,
+  };
+
+  let mut words = Words::new(32_02);
+  for i in 0..hw_count {
+    let (a, b) = wide_pair(&mut words, F32, i, true);
+    let (x, y) = (f32::from_bits(a as u32), f32::from_bits(b as u32));
+    let hw_mul = x * y;
+    if !hw_mul.is_nan() {
+      assert_eq!(
+        FloatNan::mul_round(&x, &y, RoundingMode::HalfEven).to_bits(),
+        hw_mul.to_bits(),
+        "f32 hw mul a={a:#010x} b={b:#010x}"
+      );
+    }
+  }
+
+  for i in 0..ap_count {
+    let (a, b) = wide_pair(&mut words, F32, i, true);
+    let (x, y) = (f32::from_bits(a as u32), f32::from_bits(b as u32));
+    let (ap_a, ap_b) = (ieee::Single::from_bits(a), ieee::Single::from_bits(b));
+    for (mode, ap_round) in APFLOAT_MODES {
+      assert_eq!(
+        u128::from(FloatNan::mul_round(&x, &y, mode).to_bits()),
+        ap_a.mul_r(ap_b, ap_round).value.to_bits(),
+        "f32 apfloat mul a={a:#010x} b={b:#010x} mode={mode:?}"
+      );
+    }
+  }
+
+  for i in 0..model_count {
+    let (a, b) = wide_pair(&mut words, F32, i, true);
+    let (x, y) = (f32::from_bits(a as u32), f32::from_bits(b as u32));
+    for mode in MODES {
+      assert_eq!(
+        u128::from(FloatNan::mul_round(&x, &y, mode).to_bits()),
+        exact::product(F32, a, b, mode),
+        "f32 model mul a={a:#010x} b={b:#010x} mode={mode:?}"
+      );
+    }
+  }
+}
+
+#[test]
+fn native_f64_mul() {
+  let hw_count = match tier() {
+    Tier::Full => 1usize << 22,
+    Tier::Debug => 4096,
+    Tier::Miri => 64,
+  };
+  let ap_count = match tier() {
+    Tier::Full => 1usize << 19,
+    Tier::Debug => 1024,
+    Tier::Miri => 8,
+  };
+  let model_count = match tier() {
+    Tier::Full => 1usize << 16,
+    Tier::Debug => 512,
+    Tier::Miri => 4,
+  };
+
+  let mut words = Words::new(64_02);
+  for i in 0..hw_count {
+    let (a, b) = wide_pair(&mut words, F64, i, true);
+    let (x, y) = (f64::from_bits(a as u64), f64::from_bits(b as u64));
+    let hw_mul = x * y;
+    if !hw_mul.is_nan() {
+      assert_eq!(
+        FloatNan::mul_round(&x, &y, RoundingMode::HalfEven).to_bits(),
+        hw_mul.to_bits(),
+        "f64 hw mul a={a:#018x} b={b:#018x}"
+      );
+    }
+  }
+
+  for i in 0..ap_count {
+    let (a, b) = wide_pair(&mut words, F64, i, true);
+    let (x, y) = (f64::from_bits(a as u64), f64::from_bits(b as u64));
+    let (ap_a, ap_b) = (ieee::Double::from_bits(a), ieee::Double::from_bits(b));
+    for (mode, ap_round) in APFLOAT_MODES {
+      assert_eq!(
+        u128::from(FloatNan::mul_round(&x, &y, mode).to_bits()),
+        ap_a.mul_r(ap_b, ap_round).value.to_bits(),
+        "f64 apfloat mul a={a:#018x} b={b:#018x} mode={mode:?}"
+      );
+    }
+  }
+
+  for i in 0..model_count {
+    let (a, b) = wide_pair(&mut words, F64, i, true);
+    let (x, y) = (f64::from_bits(a as u64), f64::from_bits(b as u64));
+    for mode in MODES {
+      assert_eq!(
+        u128::from(FloatNan::mul_round(&x, &y, mode).to_bits()),
+        exact::product(F64, a, b, mode),
+        "f64 model mul a={a:#018x} b={b:#018x} mode={mode:?}"
+      );
+    }
+  }
+}
+
 /// Checks a slice of `(op, a, b, [8 mode results])` rows in default storage, one array storage,
 /// and through the exact model.
 #[inline(never)]
@@ -941,6 +1213,11 @@ where
           da.sub_round(&db, mode).to_bits().to_u128(),
           aa.sub_round(&ab, mode).to_bits().to_u128(),
           exact::sum(model, a, b, true, 0, mode),
+        ),
+        Op::Mul => (
+          da.mul_round(&db, mode).to_bits().to_u128(),
+          aa.mul_round(&ab, mode).to_bits().to_u128(),
+          exact::product(model, a, b, mode),
         ),
       };
       assert_eq!(
@@ -1009,6 +1286,10 @@ fn special_operands_zeros_midpoint_and_golden() {
       (Op::Add, 0x3c00, 0xfe01, [0xfe01; 8]),
       (Op::Sub, 0x3c00, 0xfe01, [0xfe01; 8]),
       (Op::Add, 0x7c01, 0xfe02, [0x7e01; 8]),
+      (Op::Mul, 0xfe02, 0x7c01, [0xfe02; 8]),
+      (Op::Mul, 0x0000, 0xfc00, [0x7e00; 8]),
+      (Op::Mul, 0xbc00, 0x7c00, [0xfc00; 8]),
+      (Op::Mul, 0x8000, 0x4500, [0x8000; 8]),
     ],
   );
   check_golden_rows::<f80, Float<U15, U64, X87, [u8; 10]>>(
@@ -1018,6 +1299,12 @@ fn special_operands_zeros_midpoint_and_golden() {
         Op::Add,
         0x3fff_0000_0000_0000_0000,
         0xffff_c000_0000_0000_0001,
+        [0x7fff_c000_0000_0000_0000; 8],
+      ),
+      (
+        Op::Mul,
+        0xffff_c000_0000_0000_0001,
+        0x7fff_0000_0000_0000_0000,
         [0x7fff_c000_0000_0000_0000; 8],
       ),
       (
@@ -1032,17 +1319,24 @@ fn special_operands_zeros_midpoint_and_golden() {
         0x0000_0000_0000_0000_0000,
         [0x0001_8000_0000_0000_0001; 8],
       ),
+      (
+        Op::Mul,
+        0x8000_8000_0000_0000_0000,
+        0x3fff_8000_0000_0000_0000,
+        [0x8001_8000_0000_0000_0000; 8],
+      ),
     ],
   );
   check_golden_rows::<f8e4m3, Float<U4, U3, NanOnly, [u8; 1]>>(
     F8E4M3,
     &[
       (Op::Add, 0xff, 0x38, [0xff; 8]),
+      (Op::Mul, 0x00, 0x7f, [0x7f; 8]),
       (Op::Sub, 0x38, 0x7f, [0x7f; 8]),
     ],
   );
 
-  // Signed zeros and exact cancellations in `f16`.
+  // Signed zeros, exact cancellations and subnormal underflow products in `f16`.
   check_golden_rows::<aliases::f16, Float<U5, U10, Ieee, [u8; 2]>>(
     F16,
     &[
@@ -1080,6 +1374,22 @@ fn special_operands_zeros_midpoint_and_golden() {
         0x4200,
         [
           0x0000, 0x0000, 0x0000, 0x8000, 0x0000, 0x0000, 0x0000, 0x0000,
+        ],
+      ),
+      (
+        Op::Mul,
+        0x0001,
+        0x0001,
+        [
+          0x0001, 0x0000, 0x0001, 0x0000, 0x0000, 0x0000, 0x0000, 0x0001,
+        ],
+      ),
+      (
+        Op::Mul,
+        0x8001,
+        0x0001,
+        [
+          0x8001, 0x8000, 0x8000, 0x8001, 0x8000, 0x8000, 0x8000, 0x8001,
         ],
       ),
     ],
@@ -1123,7 +1433,7 @@ fn special_operands_zeros_midpoint_and_golden() {
     )],
   );
 
-  // Golden vectors for addition and subtraction across all six formats with NaN.
+  // Golden vectors for addition, subtraction and multiplication across all six formats with NaN.
   check_golden_rows::<aliases::f16, Float<U5, U10, Ieee, [u8; 2]>>(
     F16,
     &[
@@ -1208,6 +1518,41 @@ fn special_operands_zeros_midpoint_and_golden() {
           0x6800, 0x67ff, 0x6800, 0x67ff, 0x6800, 0x67ff, 0x6800, 0x67ff,
         ],
       ),
+      (
+        Op::Mul,
+        0x3c01,
+        0x3c01,
+        [
+          0x3c03, 0x3c02, 0x3c03, 0x3c02, 0x3c02, 0x3c02, 0x3c02, 0x3c03,
+        ],
+      ),
+      (Op::Mul, 0x5c00, 0x5bff, [0x7bff; 8]),
+      (
+        Op::Mul,
+        0x5c00,
+        0x5c00,
+        [
+          0x7c00, 0x7bff, 0x7c00, 0x7bff, 0x7c00, 0x7c00, 0x7c00, 0x7bff,
+        ],
+      ),
+      (Op::Mul, 0xc200, 0x0001, [0x8003; 8]),
+      (Op::Mul, 0x0400, 0x3802, [0x0201; 8]),
+      (
+        Op::Mul,
+        0x0800,
+        0x8c00,
+        [
+          0x8001, 0x8000, 0x8000, 0x8001, 0x8001, 0x8000, 0x8000, 0x8001,
+        ],
+      ),
+      (
+        Op::Mul,
+        0x2e66,
+        0x4900,
+        [
+          0x3c00, 0x3bff, 0x3c00, 0x3bff, 0x3c00, 0x3bff, 0x3c00, 0x3bff,
+        ],
+      ),
     ],
   );
   check_golden_rows::<bf16, Float<U8, U7, Ieee, [u8; 2]>>(
@@ -1237,6 +1582,38 @@ fn special_operands_zeros_midpoint_and_golden() {
           0x3f80, 0x3f7f, 0x3f80, 0x3f7f, 0x3f80, 0x3f80, 0x3f80, 0x3f7f,
         ],
       ),
+      (
+        Op::Mul,
+        0x3f81,
+        0x3f81,
+        [
+          0x3f83, 0x3f82, 0x3f83, 0x3f82, 0x3f82, 0x3f82, 0x3f82, 0x3f83,
+        ],
+      ),
+      (
+        Op::Mul,
+        0x5f80,
+        0x5f80,
+        [
+          0x7f80, 0x7f7f, 0x7f80, 0x7f7f, 0x7f80, 0x7f80, 0x7f80, 0x7f7f,
+        ],
+      ),
+      (
+        Op::Mul,
+        0x1e80,
+        0x1d80,
+        [
+          0x0001, 0x0000, 0x0001, 0x0000, 0x0001, 0x0000, 0x0000, 0x0001,
+        ],
+      ),
+      (
+        Op::Mul,
+        0x5f7f,
+        0x5f7f,
+        [
+          0x7f7f, 0x7f7e, 0x7f7f, 0x7f7e, 0x7f7e, 0x7f7e, 0x7f7e, 0x7f7f,
+        ],
+      ),
     ],
   );
   check_golden_rows::<f8e4m3, Float<U4, U3, NanOnly, [u8; 1]>>(
@@ -1260,6 +1637,24 @@ fn special_operands_zeros_midpoint_and_golden() {
         0x60,
         [0xff, 0xfe, 0xfe, 0xff, 0xff, 0xff, 0xff, 0xfe],
       ),
+      (
+        Op::Mul,
+        0x58,
+        0x5f,
+        [0x7f, 0x7e, 0x7f, 0x7e, 0x7f, 0x7f, 0x7f, 0x7e],
+      ),
+      (
+        Op::Mul,
+        0x39,
+        0x39,
+        [0x3b, 0x3a, 0x3b, 0x3a, 0x3a, 0x3a, 0x3a, 0x3b],
+      ),
+      (
+        Op::Mul,
+        0x08,
+        0x18,
+        [0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x01],
+      ),
     ],
   );
   check_golden_rows::<f8e5m2, Float<U5, U2, Ieee, [u8; 1]>>(
@@ -1282,6 +1677,18 @@ fn special_operands_zeros_midpoint_and_golden() {
         0x3c,
         0x01,
         [0x3c, 0x3b, 0x3c, 0x3b, 0x3c, 0x3c, 0x3c, 0x3b],
+      ),
+      (
+        Op::Mul,
+        0x3f,
+        0x3f,
+        [0x43, 0x42, 0x43, 0x42, 0x42, 0x42, 0x42, 0x43],
+      ),
+      (
+        Op::Mul,
+        0x5c,
+        0x5c,
+        [0x7c, 0x7b, 0x7c, 0x7b, 0x7c, 0x7c, 0x7c, 0x7b],
       ),
     ],
   );
@@ -1331,6 +1738,51 @@ fn special_operands_zeros_midpoint_and_golden() {
           0x3fff_8000_0000_0000_0000,
           0x3fff_8000_0000_0000_0000,
           0x3ffe_ffff_ffff_ffff_ffff,
+        ],
+      ),
+      (
+        Op::Mul,
+        0x3fff_8000_0000_0000_0001,
+        0x3fff_8000_0000_0000_0001,
+        [
+          0x3fff_8000_0000_0000_0003,
+          0x3fff_8000_0000_0000_0002,
+          0x3fff_8000_0000_0000_0003,
+          0x3fff_8000_0000_0000_0002,
+          0x3fff_8000_0000_0000_0002,
+          0x3fff_8000_0000_0000_0002,
+          0x3fff_8000_0000_0000_0002,
+          0x3fff_8000_0000_0000_0003,
+        ],
+      ),
+      (
+        Op::Mul,
+        0x7ffe_ffff_ffff_ffff_ffff,
+        0x3fff_8000_0000_0000_0001,
+        [
+          0x7fff_8000_0000_0000_0000,
+          0x7ffe_ffff_ffff_ffff_ffff,
+          0x7fff_8000_0000_0000_0000,
+          0x7ffe_ffff_ffff_ffff_ffff,
+          0x7fff_8000_0000_0000_0000,
+          0x7fff_8000_0000_0000_0000,
+          0x7fff_8000_0000_0000_0000,
+          0x7ffe_ffff_ffff_ffff_ffff,
+        ],
+      ),
+      (
+        Op::Mul,
+        0x1fe0_8000_0000_0000_0000,
+        0x9fe0_8000_0000_0000_0000,
+        [
+          0x8000_0000_0000_0000_0001,
+          0x8000_0000_0000_0000_0000,
+          0x8000_0000_0000_0000_0000,
+          0x8000_0000_0000_0000_0001,
+          0x8000_0000_0000_0000_0001,
+          0x8000_0000_0000_0000_0000,
+          0x8000_0000_0000_0000_0000,
+          0x8000_0000_0000_0000_0001,
         ],
       ),
       (
@@ -1399,6 +1851,81 @@ fn special_operands_zeros_midpoint_and_golden() {
         ],
       ),
       (
+        Op::Mul,
+        0x3fff_0000_0000_0000_0000_0000_0000_0001,
+        0x3fff_0000_0000_0000_0000_0000_0000_0001,
+        [
+          0x3fff_0000_0000_0000_0000_0000_0000_0003,
+          0x3fff_0000_0000_0000_0000_0000_0000_0002,
+          0x3fff_0000_0000_0000_0000_0000_0000_0003,
+          0x3fff_0000_0000_0000_0000_0000_0000_0002,
+          0x3fff_0000_0000_0000_0000_0000_0000_0002,
+          0x3fff_0000_0000_0000_0000_0000_0000_0002,
+          0x3fff_0000_0000_0000_0000_0000_0000_0002,
+          0x3fff_0000_0000_0000_0000_0000_0000_0003,
+        ],
+      ),
+      (
+        Op::Mul,
+        0x3fff_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+        0x3fff_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+        [
+          0x4000_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+          0x4000_ffff_ffff_ffff_ffff_ffff_ffff_fffe,
+          0x4000_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+          0x4000_ffff_ffff_ffff_ffff_ffff_ffff_fffe,
+          0x4000_ffff_ffff_ffff_ffff_ffff_ffff_fffe,
+          0x4000_ffff_ffff_ffff_ffff_ffff_ffff_fffe,
+          0x4000_ffff_ffff_ffff_ffff_ffff_ffff_fffe,
+          0x4000_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+        ],
+      ),
+      (
+        Op::Mul,
+        0x3fff_8000_0000_0000_0000_0000_0000_0000,
+        0x3fff_0000_0000_0000_0000_0000_0000_0001,
+        [
+          0x3fff_8000_0000_0000_0000_0000_0000_0002,
+          0x3fff_8000_0000_0000_0000_0000_0000_0001,
+          0x3fff_8000_0000_0000_0000_0000_0000_0002,
+          0x3fff_8000_0000_0000_0000_0000_0000_0001,
+          0x3fff_8000_0000_0000_0000_0000_0000_0002,
+          0x3fff_8000_0000_0000_0000_0000_0000_0001,
+          0x3fff_8000_0000_0000_0000_0000_0000_0002,
+          0x3fff_8000_0000_0000_0000_0000_0000_0001,
+        ],
+      ),
+      (
+        Op::Mul,
+        0x1fc8_8000_0000_0000_0000_0000_0000_0000,
+        0x1fc7_0000_0000_0000_0000_0000_0000_0000,
+        [
+          0x0000_0000_0000_0000_0000_0000_0000_0001,
+          0x0000_0000_0000_0000_0000_0000_0000_0000,
+          0x0000_0000_0000_0000_0000_0000_0000_0001,
+          0x0000_0000_0000_0000_0000_0000_0000_0000,
+          0x0000_0000_0000_0000_0000_0000_0000_0001,
+          0x0000_0000_0000_0000_0000_0000_0000_0001,
+          0x0000_0000_0000_0000_0000_0000_0000_0001,
+          0x0000_0000_0000_0000_0000_0000_0000_0001,
+        ],
+      ),
+      (
+        Op::Mul,
+        0x7ffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+        0x7ffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+        [
+          0x7fff_0000_0000_0000_0000_0000_0000_0000,
+          0x7ffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+          0x7fff_0000_0000_0000_0000_0000_0000_0000,
+          0x7ffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+          0x7fff_0000_0000_0000_0000_0000_0000_0000,
+          0x7fff_0000_0000_0000_0000_0000_0000_0000,
+          0x7fff_0000_0000_0000_0000_0000_0000_0000,
+          0x7ffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+        ],
+      ),
+      (
         Op::Sub,
         0xfffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
         0x7f8d_0000_0000_0000_0000_0000_0000_0000,
@@ -1423,17 +1950,24 @@ fn const_evaluation() {
     aliases::f16::ONE.add_round(&aliases::f16::MIN_POSITIVE_SUBNORMAL, RoundingMode::Up);
   const SUB_CONST: aliases::f16 =
     aliases::f16::ONE.sub_round(&aliases::f16::MIN_POSITIVE_SUBNORMAL, RoundingMode::Floor);
+  const MUL_INPUT: aliases::f128 =
+    aliases::f128::from_bits(0x3fff_0000_0000_0000_0000_0000_0000_0001);
+  const MUL_CONST: aliases::f128 = MUL_INPUT.mul_round(&MUL_INPUT, RoundingMode::Up);
   const MID_CONST: aliases::f16 = aliases::f16::MAX.midpoint(&aliases::f16::MAX);
 
   assert_eq!(ADD_CONST.to_bits(), 0x3c01);
   assert_eq!(SUB_CONST.to_bits(), 0x3bff);
+  assert_eq!(
+    MUL_CONST.to_bits(),
+    0x3fff_0000_0000_0000_0000_0000_0000_0003
+  );
   assert_eq!(MID_CONST.to_bits(), aliases::f16::MAX.to_bits());
 }
 
-/// Checks `+`, `-`, `+=`, `-=` (every value/reference form) and `Sum` (owned and borrowed)
-/// against the exact model under `HalfEven`.
+/// Checks `+`, `-`, `*`, `+=`, `-=`, `*=` (every value/reference form) and `Sum`/`Product`
+/// (owned and borrowed) against the exact model under `HalfEven`.
 #[inline(never)]
-fn check_operators_and_sum<E, M, C, R>(model: Model, seed: u64)
+fn check_operators_and_folds<E, M, C, R>(model: Model, seed: u64)
 where
   C: NanEncoding,
   (E, M, C): FloatLayout<R>,
@@ -1476,14 +2010,32 @@ where
     let mut acc_ref = a;
     acc_ref -= &b;
     assert_eq!(acc_ref.to_bits().to_u128(), exp_sub);
+
+    let exp_mul = exact::product(model, pa, pb, RoundingMode::HalfEven);
+    assert_eq!((a * b).to_bits().to_u128(), exp_mul);
+    assert_eq!((a * &b).to_bits().to_u128(), exp_mul);
+    assert_eq!((&a * b).to_bits().to_u128(), exp_mul);
+    assert_eq!((&a * &b).to_bits().to_u128(), exp_mul);
+    let mut acc = a;
+    acc *= b;
+    assert_eq!(acc.to_bits().to_u128(), exp_mul);
+    let mut acc_ref = a;
+    acc_ref *= &b;
+    assert_eq!(acc_ref.to_bits().to_u128(), exp_mul);
   }
 
   let neg_zero_bits = F::<E, M, C, R>::NEG_ZERO.to_bits().to_u128();
+  let one_bits = F::<E, M, C, R>::ONE.to_bits().to_u128();
   let empty: [F<E, M, C, R>; 0] = [];
   let sum_empty_owned: F<E, M, C, R> = empty.into_iter().sum();
   let sum_empty_ref: F<E, M, C, R> = empty.iter().sum();
   assert_eq!(sum_empty_owned.to_bits().to_u128(), neg_zero_bits);
   assert_eq!(sum_empty_ref.to_bits().to_u128(), neg_zero_bits);
+
+  let prod_empty_owned: F<E, M, C, R> = empty.into_iter().product();
+  let prod_empty_ref: F<E, M, C, R> = empty.iter().product();
+  assert_eq!(prod_empty_owned.to_bits().to_u128(), one_bits);
+  assert_eq!(prod_empty_ref.to_bits().to_u128(), one_bits);
 
   for one_val in [
     F::<E, M, C, R>::ZERO,
@@ -1492,32 +2044,46 @@ where
     F::<E, M, C, R>::NAN,
   ] {
     let bits = one_val.to_bits().to_u128();
-    let exp = exact::sum(model, neg_zero_bits, bits, false, 0, RoundingMode::HalfEven);
-    let owned: F<E, M, C, R> = [one_val].into_iter().sum();
-    let borrowed: F<E, M, C, R> = [one_val].iter().sum();
-    assert_eq!(owned.to_bits().to_u128(), exp);
-    assert_eq!(borrowed.to_bits().to_u128(), exp);
+    let exp_s = exact::sum(model, neg_zero_bits, bits, false, 0, RoundingMode::HalfEven);
+    let owned_s: F<E, M, C, R> = [one_val].into_iter().sum();
+    let borrowed_s: F<E, M, C, R> = [one_val].iter().sum();
+    assert_eq!(owned_s.to_bits().to_u128(), exp_s);
+    assert_eq!(borrowed_s.to_bits().to_u128(), exp_s);
+
+    let exp_p = exact::product(model, one_bits, bits, RoundingMode::HalfEven);
+    let owned_p: F<E, M, C, R> = [one_val].into_iter().product();
+    let borrowed_p: F<E, M, C, R> = [one_val].iter().product();
+    assert_eq!(owned_p.to_bits().to_u128(), exp_p);
+    assert_eq!(borrowed_p.to_bits().to_u128(), exp_p);
   }
 
   for _ in 0..seq_count {
     let raw: [u128; 8] = core::array::from_fn(|_| draw(&mut words));
     let vals = raw.map(|p| <F<E, M, C, R> as BinaryFloat>::from_bits(R::from_u128(p)));
-    let exp = raw.into_iter().fold(neg_zero_bits, |acc, x| {
+    let exp_s = raw.into_iter().fold(neg_zero_bits, |acc, x| {
       exact::sum(model, acc, x, false, 0, RoundingMode::HalfEven)
     });
-    let owned: F<E, M, C, R> = vals.into_iter().sum();
-    let borrowed: F<E, M, C, R> = vals.iter().sum();
-    assert_eq!(owned.to_bits().to_u128(), exp);
-    assert_eq!(borrowed.to_bits().to_u128(), exp);
+    let owned_s: F<E, M, C, R> = vals.into_iter().sum();
+    let borrowed_s: F<E, M, C, R> = vals.iter().sum();
+    assert_eq!(owned_s.to_bits().to_u128(), exp_s);
+    assert_eq!(borrowed_s.to_bits().to_u128(), exp_s);
+
+    let exp_p = raw.into_iter().fold(one_bits, |acc, x| {
+      exact::product(model, acc, x, RoundingMode::HalfEven)
+    });
+    let owned_p: F<E, M, C, R> = vals.into_iter().product();
+    let borrowed_p: F<E, M, C, R> = vals.iter().product();
+    assert_eq!(owned_p.to_bits().to_u128(), exp_p);
+    assert_eq!(borrowed_p.to_bits().to_u128(), exp_p);
   }
 }
 
 #[test]
-fn operators_and_sum() {
-  check_operators_and_sum::<U5, U10, Ieee, u16>(F16, 19_01);
-  check_operators_and_sum::<U4, U3, NanOnly, u8>(F8E4M3, 19_02);
-  check_operators_and_sum::<U15, U112, Ieee, u128>(F128, 19_03);
-  check_operators_and_sum::<U15, U64, X87, [u32; 3]>(F80, 19_04);
+fn operators_and_folds() {
+  check_operators_and_folds::<U5, U10, Ieee, u16>(F16, 19_01);
+  check_operators_and_folds::<U4, U3, NanOnly, u8>(F8E4M3, 19_02);
+  check_operators_and_folds::<U15, U112, Ieee, u128>(F128, 19_03);
+  check_operators_and_folds::<U15, U64, X87, [u32; 3]>(F80, 19_04);
 
   // Order dependence of `Sum` in `f16`: `[2048, 1, 1]` vs `[1, 1, 2048]`.
   let big = aliases::f16::from_bits(0x6800);
@@ -1537,6 +2103,7 @@ fn check_storage_parity<E, M, C, R, D>(
   pairs: &[(u128, u128)],
   add_r: fn(&Float<E, M, C, R>, &Float<E, M, C, R>, RoundingMode) -> Float<E, M, C, R>,
   sub_r: fn(&Float<E, M, C, R>, &Float<E, M, C, R>, RoundingMode) -> Float<E, M, C, R>,
+  mul_r: fn(&Float<E, M, C, R>, &Float<E, M, C, R>, RoundingMode) -> Float<E, M, C, R>,
   mid_r: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
 ) where
   C: NanEncoding,
@@ -1561,6 +2128,10 @@ fn check_storage_parity<E, M, C, R, D>(
       assert_eq!(
         sub_r(&ra, &rb, mode).to_bits().to_u128(),
         FloatNan::sub_round(&da, &db, mode).to_bits().to_u128()
+      );
+      assert_eq!(
+        mul_r(&ra, &rb, mode).to_bits().to_u128(),
+        FloatNan::mul_round(&da, &db, mode).to_bits().to_u128()
       );
     }
     assert_eq!(
@@ -1587,7 +2158,13 @@ macro_rules! check_storage_arith {
     #[inline(never)]
     fn $fn_name(pairs: &[(u128, u128)]) {
       type F = Float<$e, $m, $c, $r>;
-      check_storage_parity::<$e, $m, $c, $r, $d>(pairs, F::add_round, F::sub_round, F::midpoint);
+      check_storage_parity::<$e, $m, $c, $r, $d>(
+        pairs,
+        F::add_round,
+        F::sub_round,
+        F::mul_round,
+        F::midpoint,
+      );
     }
     $fn_name($pairs);
   };
@@ -1671,6 +2248,7 @@ struct InherentNanOps<E, M, C, R> {
   to_bits: fn(&Float<E, M, C, R>) -> R,
   add_round: fn(&Float<E, M, C, R>, &Float<E, M, C, R>, RoundingMode) -> Float<E, M, C, R>,
   sub_round: fn(&Float<E, M, C, R>, &Float<E, M, C, R>, RoundingMode) -> Float<E, M, C, R>,
+  mul_round: fn(&Float<E, M, C, R>, &Float<E, M, C, R>, RoundingMode) -> Float<E, M, C, R>,
   midpoint: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
 }
 
@@ -1681,6 +2259,7 @@ macro_rules! inherent_nan_ops {
       to_bits: <$ty>::to_bits,
       add_round: <$ty>::add_round,
       sub_round: <$ty>::sub_round,
+      mul_round: <$ty>::mul_round,
       midpoint: <$ty>::midpoint,
     }
   };
@@ -1716,6 +2295,10 @@ where
         assert_eq!(
           ta.sub_round(&tb, mode).to_bits(),
           (ops.to_bits)(&(ops.sub_round)(&ia, &ib, mode))
+        );
+        assert_eq!(
+          ta.mul_round(&tb, mode).to_bits(),
+          (ops.to_bits)(&(ops.mul_round)(&ia, &ib, mode))
         );
       }
       assert_eq!(
@@ -1756,23 +2339,55 @@ fn float_nan_trait_matches_inherent() {
 }
 
 #[test]
-fn generic_float_nan_add_sub() {
-  fn sum_and_diff<T: FloatNan>(values: &[T]) -> T {
-    let mut total: T = values.iter().copied().sum();
-    for &v in values {
-      total += v;
-      total -= v;
-    }
-    total + T::ONE - T::ONE
+fn generic_float_nan_horner() {
+  fn horner<T: FloatNan>(coefficients: &[T], x: T) -> T {
+    coefficients.iter().fold(T::ZERO, |sum, &c| sum * x + c)
   }
 
-  let f16_vals = [
-    aliases::f16::ONE,
+  // `2x^2 + 3x + 1` at `x = 1.5`: `(2 * 1.5 + 3) * 1.5 + 1 = 10`.
+  let f16_coeffs = [
     aliases::f16::from_bits(0x4000),
     aliases::f16::from_bits(0x4200),
+    aliases::f16::ONE,
   ];
-  assert_eq!(sum_and_diff(&f16_vals).to_bits(), 0x4600);
+  let f16_x = aliases::f16::from_bits(0x3e00);
+  let f16_expected = f16_coeffs.iter().fold(0u128, |sum, c| {
+    let prod = exact::product(
+      F16,
+      sum,
+      u128::from(f16_x.to_bits()),
+      RoundingMode::HalfEven,
+    );
+    exact::sum(
+      F16,
+      prod,
+      u128::from(c.to_bits()),
+      false,
+      0,
+      RoundingMode::HalfEven,
+    )
+  });
+  assert_eq!(
+    u128::from(horner(&f16_coeffs, f16_x).to_bits()),
+    f16_expected
+  );
+  assert_eq!(horner(&f16_coeffs, f16_x).to_bits(), 0x4900);
 
-  let f32_vals = [1.0_f32, 2.0, 3.0];
-  assert_eq!(sum_and_diff(&f32_vals).to_bits(), 6.0_f32.to_bits());
+  let f80_coeffs = [
+    f80::from_f64(2.5),
+    f80::from_f64(-1.25),
+    f80::from_f64(0.1),
+    f80::ONE,
+  ];
+  let f80_x = f80::from_f64(1.75);
+  let f80_expected = f80_coeffs.iter().fold(0u128, |sum, c| {
+    let prod = exact::product(F80, sum, f80_x.to_bits(), RoundingMode::HalfEven);
+    exact::sum(F80, prod, c.to_bits(), false, 0, RoundingMode::HalfEven)
+  });
+  assert_eq!(horner(&f80_coeffs, f80_x).to_bits(), f80_expected);
+
+  let f32_coeffs = [2.5_f32, -1.25, 0.1, 1.0];
+  let f32_x = 1.75_f32;
+  let f32_loop = f32_coeffs.iter().fold(0.0_f32, |sum, &c| sum * f32_x + c);
+  assert_eq!(horner(&f32_coeffs, f32_x).to_bits(), f32_loop.to_bits());
 }

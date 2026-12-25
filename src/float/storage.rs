@@ -602,6 +602,17 @@ macro_rules! float_arithmetic_methods {
       Self::of_word(kernel_word!(sub(self, rhs; mode)))
     }
 
+    /// Returns `self * rhs`, the exact product rounded once with `mode`.
+    ///
+    /// The first NaN operand comes back quieted, and a zero times an infinity gives the default
+    /// NaN. A product that is zero or rounds to zero has the sign of the exact product. An
+    /// unsupported [`X87`](crate::X87) operand gives the default NaN.
+    #[must_use]
+    #[inline]
+    pub const fn mul_round(&self, rhs: &Self, mode: RoundingMode) -> Self {
+      Self::of_word(kernel_word!(mul(self, rhs; mode)))
+    }
+
     /// Returns the mean of `self` and `rhs`, `(self + rhs) / 2`, the exact value rounded once to
     /// nearest, ties to even.
     ///

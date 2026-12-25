@@ -263,12 +263,13 @@ mod word;
 /// # Arithmetic
 ///
 /// Formats whose encoding has NaNs, [`Ieee`], [`X87`] and [`NanOnly`], have arithmetic.
-/// [`FiniteOnly`] has none, because an invalid operation has no result there. `add_round` and
-/// `sub_round`, `const fn`s of every storage, round the exact result once in a
-/// [`RoundingMode`](crate::RoundingMode), as [Rounding](#rounding) describes. The operators `+`
-/// and `-`, in every form of values and references, with `+=` and `-=`, round to nearest, ties to
-/// even, and so does `midpoint`, the mean of two values, which does not overflow. No native float
-/// arithmetic takes part, so the results, NaNs included, are the same on every target.
+/// [`FiniteOnly`] has none, because an invalid operation has no result there. `add_round`,
+/// `sub_round` and `mul_round`, `const fn`s of every storage, round the exact result once in a
+/// [`RoundingMode`](crate::RoundingMode), as [Rounding](#rounding) describes. The operators `+`,
+/// `-` and `*`, in every form of values and references, with `+=`, `-=` and `*=`, round to
+/// nearest, ties to even, and so does `midpoint`, the mean of two values, which does not overflow.
+/// No native float arithmetic takes part, so the results, NaNs included, are the same on every
+/// target.
 ///
 /// For `a + b` (and `a - b` as `a + (-b)`, with a NaN `b` keeping its sign), the first row that
 /// fits decides:
@@ -283,9 +284,20 @@ mod word;
 /// | exact sum is zero otherwise | `+0`, and `-0` under [`RoundingMode::Floor`](crate::RoundingMode::Floor) |
 /// | two finite numbers otherwise | the exact sum, rounded once with the mode |
 ///
-/// `Sum` adds in the order of the iterator, from `-0`. Each step rounds, so the result can depend
-/// on the order: in [`f16`](crate::aliases::f16) the sum of 2048, 1 and 1 is 2048, and that of 1,
-/// 1 and 2048 is 2050.
+/// For `a * b`, whose sign is the exclusive or of the signs of the operands:
+///
+/// | Operands | Result |
+/// |---|---|
+/// | either is an unsupported [`X87`] encoding | the default NaN, whatever the other is |
+/// | either is a NaN | the first NaN operand, quieted |
+/// | a zero and an infinity | the default NaN, positive whatever the signs |
+/// | an infinity | the infinity of the product's sign |
+/// | a zero | the zero of the product's sign |
+/// | two nonzero finite numbers | the exact product, rounded once with the mode; one that rounds to zero keeps its sign |
+///
+/// `Sum` adds in the order of the iterator, from `-0`, and `Product` multiplies from 1. Each step
+/// rounds, so the result can depend on the order: in [`f16`](crate::aliases::f16) the sum of
+/// 2048, 1 and 1 is 2048, and that of 1, 1 and 2048 is 2050.
 ///
 /// # Integral values and neighbors
 ///
