@@ -278,7 +278,7 @@ jobs:
             exit 1
           fi
         done
-        for feature in small-stack serde arbitrary proptest quickcheck triomphe portable-atomic eip55 bs58 maths num-traits rand borsh schemars postgres-types sqlx sqlx-postgres sqlx-mysql sqlx-sqlite sqlx-any diesel diesel-postgres diesel-mysql diesel-mariadb zeroize bytemuck zerocopy alloy-primitives async-graphql; do
+        for feature in small-stack serde arbitrary proptest quickcheck triomphe portable-atomic eip55 bs58 maths num-traits rand borsh schemars postgres-types sqlx sqlx-postgres sqlx-mysql sqlx-sqlite sqlx-any diesel diesel-postgres diesel-mysql diesel-mariadb diesel-sqlite zeroize bytemuck zerocopy alloy-primitives async-graphql; do
           lines=$(packages "$feature")
           if listing 'std|alloc' <<<"${lines%%$'\n'*}"; then
             echo "::error::the feature $feature turns on a tier of this crate"
@@ -432,7 +432,7 @@ jobs:
           fi
         done
         # Each names the one backend of `diesel` that it is for, and no client library.
-        for row in 'diesel postgres_backend|mysql_backend|mariadb_backend|sqlite' 'diesel-postgres postgres|mysql_backend|mariadb_backend|sqlite' 'diesel-mysql mysql|postgres_backend|mariadb_backend|sqlite' 'diesel-mariadb mariadb|postgres_backend|mysql_backend|sqlite'; do
+        for row in 'diesel postgres_backend|mysql_backend|mariadb_backend|sqlite' 'diesel-postgres postgres|mysql_backend|mariadb_backend|sqlite' 'diesel-mysql mysql|postgres_backend|mariadb_backend|sqlite' 'diesel-mariadb mariadb|postgres_backend|mysql_backend|sqlite' 'diesel-sqlite postgres_backend|mysql_backend|mariadb_backend'; do
           lines=$(packages "${row%% *}")
           if ! grep -E '^diesel v' <<<"$lines" || grep -E '^diesel v' <<<"$lines" | listing "${row#* }"; then
             echo "::error::--features ${row%% *} turns on another backend of diesel, or a client library"

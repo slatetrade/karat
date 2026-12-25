@@ -75,13 +75,25 @@ pub fn mariadb_url() -> String {
   database_url().replacen("mysql:", "mariadb:", 1)
 }
 
-/// The code of an error of MySQL or MariaDB: a word where `diesel` knows the kind, since the code
-/// of the standard says less there, and else that code.
-#[cfg(any(feature = "diesel-mariadb", feature = "diesel-mysql"))]
+/// A database of SQLite in memory, a new one for each connection.
+#[cfg(feature = "diesel-sqlite")]
+pub fn in_memory() -> String {
+  ":memory:".to_owned()
+}
+
+/// The code of an error of MySQL, MariaDB or SQLite: a word where `diesel` knows the kind, since
+/// the code of the standard says less there, and else that code. SQLite has none, and says itself
+/// what it is.
+#[cfg(any(
+  feature = "diesel-mariadb",
+  feature = "diesel-mysql",
+  feature = "diesel-sqlite"
+))]
 pub fn kind_or_state(kind: DatabaseErrorKind, information: &Information) -> String {
   match kind {
     DatabaseErrorKind::CheckViolation => "check".to_owned(),
     DatabaseErrorKind::UniqueViolation => "unique".to_owned(),
+    _ if information.sqlstate().is_none() => information.message().to_owned(),
     _ => sql_state(kind, information),
   }
 }
@@ -233,6 +245,12 @@ mod typed_mysql {
   typed_on!(diesel::mariadb::Mariadb);
   #[cfg(feature = "diesel-mysql")]
   typed_on!(diesel::mysql::Mysql);
+}
+
+/// SQLite has no decimal. What a `Rounded` reads there is a float.
+#[cfg(feature = "diesel-sqlite")]
+impl<D, P> Typed<diesel::sqlite::Sqlite> for karat::Rounded<D, P> {
+  type Sql = Double;
 }
 
 /// Makes the module of a client, written `name: connection, backend, URL, statement, code`: the
@@ -393,4 +411,10 @@ client! {
   /// PostgreSQL.
   #[cfg(feature = "diesel-postgres")]
   postgres: diesel::PgConnection, diesel::pg::Pg, database_url, crate::numbered, sql_state
+}
+
+client! {
+  /// SQLite, in memory.
+  #[cfg(feature = "diesel-sqlite")]
+  sqlite: diesel::SqliteConnection, diesel::sqlite::Sqlite, in_memory, str::to_owned, kind_or_state
 }

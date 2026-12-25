@@ -189,7 +189,7 @@ jobs:
           sed -i 's/resolver = "2"/resolver = "1"/' ci/query-decimal/Cargo.toml
           cargo check --manifest-path ci/query-decimal/Cargo.toml
 
-  # SQLite is a library, and `sqlx` brings it along.
+  # SQLite is a library, which the build brings along.
   sqlite:
     name: sqlite
     runs-on: ubuntu-latest
@@ -198,6 +198,6 @@ jobs:
       - name: Install Rust
         run: rustup update stable --no-self-update && rustup default stable
       - name: Apply clippy lints
-        run: cargo clippy --manifest-path ci/db/Cargo.toml --all-targets --features sqlx-sqlite,sqlx-any
+        run: cargo clippy --manifest-path ci/db/Cargo.toml --all-targets --features sqlx-sqlite,sqlx-any,diesel-sqlite
       - name: Ask SQLite
-        run: cargo test --manifest-path ci/db/Cargo.toml --features sqlx-sqlite,sqlx-any
+        run: cargo test --manifest-path ci/db/Cargo.toml --features sqlx-sqlite,sqlx-any,diesel-sqlite
