@@ -2871,7 +2871,7 @@ macro_rules! limb_layer {
     /// The reciprocal of the pair `(d1, d0)`, whose top bit is set:
     /// `(2^(3B) - 1) / (d1 * 2^B + d0) - 2^B`, from the reciprocal of `d1` by algorithm 6 of Möller
     /// and Granlund, with products alone.
-    const fn reciprocal_pair(d1: Limb, d0: Limb) -> Limb {
+    pub(crate) const fn reciprocal_pair(d1: Limb, d0: Limb) -> Limb {
       // The reciprocal of `d1` lowered by the effect of `d0`, by at most four, each test a carry of
       // the low limbs of `(d1, d0) * (2^B + v)`.
       let mut v = $reciprocal(d1);
@@ -2899,7 +2899,7 @@ macro_rules! limb_layer {
     /// and the two limbs of the remainder, high first, with `v` the reciprocal of the pair: two
     /// products and at most two corrections, by algorithm 5 of Möller and Granlund. Requires
     /// `(u2, u1) < (d1, d0)`, so that the quotient fits a limb.
-    const fn quotient_limb(
+    pub(crate) const fn quotient_limb(
       u2: Limb,
       u1: Limb,
       u0: Limb,

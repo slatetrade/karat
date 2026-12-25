@@ -2,7 +2,7 @@
 
 use core::{
   iter::{Product, Sum},
-  ops::{Add, AddAssign, Mul, MulAssign, Sub, SubAssign},
+  ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Rem, RemAssign, Sub, SubAssign},
 };
 
 use super::{
@@ -13,9 +13,12 @@ use super::{
 use crate::RoundingMode;
 
 /// Implements the operator `$op` in its four forms of values and references, and its assignment
-/// `$assign` for a value and a reference, by `$round` with ties to even.
+/// `$assign` for a value and a reference, by `$function` of references to the two operands, which
+/// takes `$mode` after them if there is one.
 macro_rules! float_operator {
-  ($op:ident $method:ident, $assign:ident $assign_method:ident, $round:ident) => {
+  (
+    $op:ident $method:ident, $assign:ident $assign_method:ident, $function:path $(, $mode:expr)?
+  ) => {
     impl<E, M, C: NanEncoding, R> $op for Float<E, M, C, R>
     where
       (E, M, C): FloatLayout<R>,
@@ -25,7 +28,7 @@ macro_rules! float_operator {
 
       #[inline]
       fn $method(self, rhs: Self) -> Self {
-        FloatNan::$round(&self, &rhs, RoundingMode::HalfEven)
+        $function(&self, &rhs $(, $mode)?)
       }
     }
 
@@ -38,7 +41,7 @@ macro_rules! float_operator {
 
       #[inline]
       fn $method(self, rhs: &Self) -> Self {
-        FloatNan::$round(&self, rhs, RoundingMode::HalfEven)
+        $function(&self, rhs $(, $mode)?)
       }
     }
 
@@ -51,7 +54,7 @@ macro_rules! float_operator {
 
       #[inline]
       fn $method(self, rhs: Float<E, M, C, R>) -> Float<E, M, C, R> {
-        FloatNan::$round(self, &rhs, RoundingMode::HalfEven)
+        $function(self, &rhs $(, $mode)?)
       }
     }
 
@@ -64,7 +67,7 @@ macro_rules! float_operator {
 
       #[inline]
       fn $method(self, rhs: &Float<E, M, C, R>) -> Float<E, M, C, R> {
-        FloatNan::$round(self, rhs, RoundingMode::HalfEven)
+        $function(self, rhs $(, $mode)?)
       }
     }
 
@@ -75,7 +78,7 @@ macro_rules! float_operator {
     {
       #[inline]
       fn $assign_method(&mut self, rhs: Self) {
-        *self = FloatNan::$round(self, &rhs, RoundingMode::HalfEven);
+        *self = $function(self, &rhs $(, $mode)?);
       }
     }
 
@@ -86,15 +89,17 @@ macro_rules! float_operator {
     {
       #[inline]
       fn $assign_method(&mut self, rhs: &Self) {
-        *self = FloatNan::$round(self, rhs, RoundingMode::HalfEven);
+        *self = $function(self, rhs $(, $mode)?);
       }
     }
   };
 }
 
-float_operator!(Add add, AddAssign add_assign, add_round);
-float_operator!(Sub sub, SubAssign sub_assign, sub_round);
-float_operator!(Mul mul, MulAssign mul_assign, mul_round);
+float_operator!(Add add, AddAssign add_assign, FloatNan::add_round, RoundingMode::HalfEven);
+float_operator!(Sub sub, SubAssign sub_assign, FloatNan::sub_round, RoundingMode::HalfEven);
+float_operator!(Mul mul, MulAssign mul_assign, FloatNan::mul_round, RoundingMode::HalfEven);
+float_operator!(Div div, DivAssign div_assign, FloatNan::div_round, RoundingMode::HalfEven);
+float_operator!(Rem rem, RemAssign rem_assign, Float::rem_toward_zero);
 
 impl<E, M, C: NanEncoding, R> Sum for Float<E, M, C, R>
 where
