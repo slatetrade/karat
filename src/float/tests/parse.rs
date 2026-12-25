@@ -17,7 +17,7 @@ use super::{
   F128, MINI, Mini, Model, StoragePattern, exact, small_encodings,
 };
 use crate::{
-  FiniteOnly, Float, FloatLayout, Ieee, NanOnly, ParseFloatError, ParseFloatErrorKind,
+  BinaryFloat, FiniteOnly, Float, FloatLayout, Ieee, NanOnly, ParseFloatError, ParseFloatErrorKind,
   RoundingMode, X87,
   aliases::{self, bf16, f4e2m1, f6e2m3, f6e3m2, f8e4m3, f8e5m2, f80},
   bigint::{MODES, Tier, floats::Words, tier},
@@ -1958,6 +1958,46 @@ where
   let def_bits_of =
     |res: Result<Float<E, M, C, D>, ParseFloatError>| res.map(|x| (def.to_bits)(&x).to_u128());
 
+  fn check_trait<T, E, M, C, R>(alt: &ParseOps<E, M, C, R>)
+  where
+    T: BinaryFloat<Repr = R>,
+    (E, M, C): FloatLayout<R>,
+    R: StoragePattern,
+  {
+    let t_bits = |res: Result<T, ParseFloatError>| res.map(|x| x.to_bits().to_u128());
+    let inh_bits =
+      |res: Result<Float<E, M, C, R>, ParseFloatError>| res.map(|x| (alt.to_bits)(&x).to_u128());
+    for text in STORAGE_TEXTS {
+      assert_eq!(
+        t_bits(T::parse(text)),
+        inh_bits((alt.parse)(text)),
+        "BinaryFloat::parse {text:?}"
+      );
+      assert_eq!(
+        t_bits(T::exact_from_str(text)),
+        inh_bits((alt.exact_from_str)(text)),
+        "BinaryFloat::exact_from_str {text:?}"
+      );
+      for mode in MODES {
+        assert_eq!(
+          t_bits(T::round_from_str(text, mode)),
+          inh_bits((alt.round_from_str)(text, mode)),
+          "BinaryFloat::round_from_str {text:?} {mode:?}"
+        );
+        assert_eq!(
+          t_bits(T::saturating_from_str(text, mode)),
+          inh_bits((alt.saturating_from_str)(text, mode)),
+          "BinaryFloat::saturating_from_str {text:?} {mode:?}"
+        );
+        assert_eq!(
+          t_bits(T::checked_from_str(text, mode)),
+          inh_bits((alt.checked_from_str)(text, mode)),
+          "BinaryFloat::checked_from_str {text:?} {mode:?}"
+        );
+      }
+    }
+  }
+
   for text in STORAGE_TEXTS {
     let exp_p = def_bits_of((def.parse)(text));
     assert_eq!(bits_of((alt.parse)(text)), exp_p, "parse {text:?}");
@@ -1985,6 +2025,7 @@ where
       );
     }
   }
+  check_trait::<Float<E, M, C, R>, E, M, C, R>(alt);
 }
 
 macro_rules! check_storage {
@@ -2073,6 +2114,74 @@ fn storages_parse_parity() {
   check_storage!(f128_u64_2, U15, U112, Ieee, [u64; 2], aliases::f128);
   check_storage!(f128_u128_1, U15, U112, Ieee, [u128; 1], aliases::f128);
   check_storage!(f128_u64_3, U15, U112, Ieee, [u64; 3], aliases::f128);
+}
+
+#[test]
+fn binary_float_native_parse() {
+  const EXTRA: [&str; 8] = [
+    "0.5",
+    "1e39",
+    "1e-46",
+    "3.4028235e38",
+    "1e309",
+    "1e-325",
+    "1.7976931348623157e308",
+    "1_0",
+  ];
+  for &text in STORAGE_TEXTS.iter().chain(EXTRA.iter()) {
+    assert_eq!(
+      <f32 as BinaryFloat>::parse(text).map(|v| u128::from(v.to_bits())),
+      parse::rounded::<Binary32>(text, RoundingMode::HalfEven),
+      "f32 BinaryFloat::parse {text:?}"
+    );
+    assert_eq!(
+      <f32 as BinaryFloat>::exact_from_str(text).map(|v| u128::from(v.to_bits())),
+      parse::exact::<Binary32>(text),
+      "f32 BinaryFloat::exact_from_str {text:?}"
+    );
+    assert_eq!(
+      <f64 as BinaryFloat>::parse(text).map(|v| u128::from(v.to_bits())),
+      parse::rounded::<Binary64>(text, RoundingMode::HalfEven),
+      "f64 BinaryFloat::parse {text:?}"
+    );
+    assert_eq!(
+      <f64 as BinaryFloat>::exact_from_str(text).map(|v| u128::from(v.to_bits())),
+      parse::exact::<Binary64>(text),
+      "f64 BinaryFloat::exact_from_str {text:?}"
+    );
+    for mode in MODES {
+      assert_eq!(
+        <f32 as BinaryFloat>::round_from_str(text, mode).map(|v| u128::from(v.to_bits())),
+        parse::rounded::<Binary32>(text, mode),
+        "f32 round_from_str {text:?} {mode:?}"
+      );
+      assert_eq!(
+        <f32 as BinaryFloat>::saturating_from_str(text, mode).map(|v| u128::from(v.to_bits())),
+        parse::saturating::<Binary32>(text, mode),
+        "f32 saturating_from_str {text:?} {mode:?}"
+      );
+      assert_eq!(
+        <f32 as BinaryFloat>::checked_from_str(text, mode).map(|v| u128::from(v.to_bits())),
+        parse::checked::<Binary32>(text, mode),
+        "f32 checked_from_str {text:?} {mode:?}"
+      );
+      assert_eq!(
+        <f64 as BinaryFloat>::round_from_str(text, mode).map(|v| u128::from(v.to_bits())),
+        parse::rounded::<Binary64>(text, mode),
+        "f64 round_from_str {text:?} {mode:?}"
+      );
+      assert_eq!(
+        <f64 as BinaryFloat>::saturating_from_str(text, mode).map(|v| u128::from(v.to_bits())),
+        parse::saturating::<Binary64>(text, mode),
+        "f64 saturating_from_str {text:?} {mode:?}"
+      );
+      assert_eq!(
+        <f64 as BinaryFloat>::checked_from_str(text, mode).map(|v| u128::from(v.to_bits())),
+        parse::checked::<Binary64>(text, mode),
+        "f64 checked_from_str {text:?} {mode:?}"
+      );
+    }
+  }
 }
 
 #[test]

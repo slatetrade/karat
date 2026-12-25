@@ -128,9 +128,10 @@ where
 ///
 /// Every implementor is a [`FloatSource`], so generic code converts one into another, and writes
 /// itself as text: a [`Float`] as its docs say (see [Text](Float#text)), `f32` and `f64` as core
-/// writes them. Every method follows the rules documented on [`Float`] for every implementor,
-/// including `f32` and `f64`. Where this trait differs from std's inherent methods on `f32` and
-/// `f64`:
+/// writes them. Every implementor reads a text in every rounding mode, which core's `FromStr` for
+/// `f32` and `f64` does not. Every method follows the rules documented on [`Float`] for every
+/// implementor, including `f32` and `f64`. Where this trait differs from std's inherent methods on
+/// `f32` and `f64`:
 ///
 /// - [`max`](Self::max) and [`min`](Self::min) order `-0` below `+0` and return the first of two
 ///   NaNs quieted, whereas std leaves signed zeros unspecified and returns an unspecified NaN;
@@ -477,6 +478,76 @@ pub trait BinaryFloat:
       None => strict_float(),
     }
   }
+
+  /// Reads a number, an infinity or a NaN, rounded to nearest, ties to even.
+  ///
+  /// The number of the text is rounded once, however long the text is. It takes the forms that
+  /// `f64` takes: see [Text](Float#text).
+  ///
+  /// # Errors
+  ///
+  /// Returns [`Empty`](crate::ParseFloatErrorKind::Empty) for an empty text,
+  /// [`Invalid`](crate::ParseFloatErrorKind::Invalid) for one that is no number, infinity or NaN,
+  /// and [`Unrepresentable`](crate::ParseFloatErrorKind::Unrepresentable) for an infinity or a NaN
+  /// that the format does not have.
+  #[inline]
+  fn parse(text: &str) -> Result<Self, ParseFloatError> {
+    Self::round_from_str(text, RoundingMode::HalfEven)
+  }
+
+  /// Reads a text as [`parse`](Self::parse) does, rounded once with `mode`.
+  ///
+  /// A number beyond the finite range gives what [`round_from_f64`](Float::round_from_f64) gives.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`Empty`](crate::ParseFloatErrorKind::Empty) for an empty text,
+  /// [`Invalid`](crate::ParseFloatErrorKind::Invalid) for one that is no number, infinity or NaN,
+  /// and [`Unrepresentable`](crate::ParseFloatErrorKind::Unrepresentable) for an infinity or a NaN
+  /// that the format does not have.
+  fn round_from_str(text: &str, mode: RoundingMode) -> Result<Self, ParseFloatError>;
+
+  /// Reads a text, rounded with `mode`, or the limit of the finite range that its number passes:
+  /// `MAX` above it and `MIN` below it, in every mode.
+  ///
+  /// An infinity gives the limit of its sign too.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`Empty`](crate::ParseFloatErrorKind::Empty) for an empty text,
+  /// [`Invalid`](crate::ParseFloatErrorKind::Invalid) for one that is no number, infinity or NaN,
+  /// and [`Unrepresentable`](crate::ParseFloatErrorKind::Unrepresentable) for an infinity or a NaN
+  /// that the format does not have.
+  fn saturating_from_str(text: &str, mode: RoundingMode) -> Result<Self, ParseFloatError>;
+
+  /// Reads a text, rounded with `mode`, or returns an error if the rounded number is beyond the
+  /// finite range.
+  ///
+  /// A number that was rounded, to zero included, is `Ok`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`Empty`](crate::ParseFloatErrorKind::Empty) for an empty text,
+  /// [`Invalid`](crate::ParseFloatErrorKind::Invalid) for one that is no number, infinity or NaN,
+  /// [`Unrepresentable`](crate::ParseFloatErrorKind::Unrepresentable) for an infinity or a NaN
+  /// that the format does not have, and [`Overflow`](crate::ParseFloatErrorKind::Overflow) for a
+  /// rounded number beyond the finite range.
+  fn checked_from_str(text: &str, mode: RoundingMode) -> Result<Self, ParseFloatError>;
+
+  /// Reads a text whose number the format holds exactly.
+  ///
+  /// The text that `{}` writes is the shortest one, and seldom the exact value:
+  /// [`parse`](Self::parse) reads it back.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`Empty`](crate::ParseFloatErrorKind::Empty) for an empty text,
+  /// [`Invalid`](crate::ParseFloatErrorKind::Invalid) for one that is no number, infinity or NaN,
+  /// [`Unrepresentable`](crate::ParseFloatErrorKind::Unrepresentable) for an infinity or a NaN
+  /// that the format does not have, [`Overflow`](crate::ParseFloatErrorKind::Overflow) for a
+  /// number beyond the finite range, and [`Inexact`](crate::ParseFloatErrorKind::Inexact) for one
+  /// in it that the format does not hold.
+  fn exact_from_str(text: &str) -> Result<Self, ParseFloatError>;
 }
 
 /// Binary floating-point types whose encoding has NaNs, and with them the arithmetic: every
@@ -580,6 +651,32 @@ macro_rules! from_source_methods {
     #[inline]
     fn exact_from<S: FloatSource>(source: S) -> Result<Self, FromFloatError> {
       round::exact::<$format>(source.unpacked(Token::new())).map(|$bits| $value)
+    }
+  };
+}
+
+/// Emits the readings of a text into a float of the format `$format`, which `$value` makes of its
+/// bits, `$bits`, a `u128`.
+macro_rules! from_text_methods {
+  ($format:ty, $bits:ident => $value:expr) => {
+    #[inline]
+    fn round_from_str(text: &str, mode: RoundingMode) -> Result<Self, ParseFloatError> {
+      parse::rounded::<$format>(text, mode).map(|$bits| $value)
+    }
+
+    #[inline]
+    fn saturating_from_str(text: &str, mode: RoundingMode) -> Result<Self, ParseFloatError> {
+      parse::saturating::<$format>(text, mode).map(|$bits| $value)
+    }
+
+    #[inline]
+    fn checked_from_str(text: &str, mode: RoundingMode) -> Result<Self, ParseFloatError> {
+      parse::checked::<$format>(text, mode).map(|$bits| $value)
+    }
+
+    #[inline]
+    fn exact_from_str(text: &str) -> Result<Self, ParseFloatError> {
+      parse::exact::<$format>(text).map(|$bits| $value)
     }
   };
 }
@@ -865,6 +962,7 @@ where
   }
 
   from_source_methods!((E, M, C), bits => Self::wrap(R::from_word(bits, Token::new())));
+  from_text_methods!((E, M, C), bits => Self::wrap(R::from_word(bits, Token::new())));
 }
 
 impl<E, M, C, R> FloatNan for Float<E, M, C, R>
@@ -1170,6 +1268,7 @@ impl BinaryFloat for f32 {
   }
 
   from_source_methods!(Binary32, bits => f32::from_bits(bits as u32));
+  from_text_methods!(Binary32, bits => f32::from_bits(bits as u32));
 }
 
 impl FloatNan for f32 {
@@ -1464,6 +1563,7 @@ impl BinaryFloat for f64 {
   }
 
   from_source_methods!(Binary64, bits => f64::from_bits(bits as u64));
+  from_text_methods!(Binary64, bits => f64::from_bits(bits as u64));
 }
 
 impl FloatNan for f64 {

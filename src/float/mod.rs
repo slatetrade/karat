@@ -392,7 +392,8 @@ mod word;
 /// [`BinaryFloat`] exposes the constants, bits, classification, sign, ordering, the roundings to
 /// an integral value, the neighbors, the conversions into `f32`, `f64` and
 /// [`f128`](crate::aliases::f128), the conversions from any [`FloatSource`] and into the native
-/// integers, and the text of a value to generic code for every [`Float`] and for `f32` and `f64`.
+/// integers, and the text of a value, written and read, to generic code for every [`Float`] and
+/// for `f32` and `f64`.
 /// [`FloatNan`] adds `NAN`, `is_signaling_nan` and the arithmetic for formats with [`NanEncoding`]
 /// (plus `f32` and `f64`), and [`FloatInfinity`] adds `INFINITY` and `NEG_INFINITY` for formats
 /// with [`InfinityEncoding`] (plus `f32` and `f64`). The single bound `(E, M, C): BinaryFormat` gives
