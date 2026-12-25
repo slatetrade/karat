@@ -601,6 +601,8 @@ mod tests;
 pub struct Decimal<Integral, Fraction, Repr = <Sum<Integral, Fraction> as DigitCount>::Signed> {
   // Read by the storage-generic code of the crate outside this module, such as the shrinking of
   // `quickcheck`, which takes the twin of the coefficient: `repr` is defined for each storage.
+  // With the `bytemuck` feature other crates write the bytes of the coefficient: zero bytes, and
+  // others only after `within_layout` has found them in the range of the type.
   pub(crate) repr: Repr,
   _digits: PhantomData<(Integral, Fraction)>,
 }

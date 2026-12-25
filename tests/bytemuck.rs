@@ -5,8 +5,9 @@ use core::fmt::Debug;
 
 use ::bytemuck::{
   AnyBitPattern, CheckedBitPattern, NoUninit, Pod, PodCastError, PodInOption, TransparentWrapper,
-  Zeroable, ZeroableInOption, bytes_of, bytes_of_mut, cast, cast_slice, cast_slice_mut, from_bytes,
-  pod_read_unaligned, try_cast, try_cast_slice, try_from_bytes,
+  Zeroable, ZeroableInOption, bytes_of, bytes_of_mut, cast, cast_slice, cast_slice_mut,
+  checked::{self, CheckedCastError},
+  from_bytes, pod_read_unaligned, try_cast, try_cast_slice, try_from_bytes,
 };
 use karat::{
   B8, B160, B256, Decimal, Down, FixedBits, FixedBytes, FixedBytesArray, FixedHash, H8, H160, H256,
@@ -89,6 +90,13 @@ const _: () = {
   assert!(implements!(FixedBytesArray<32>: Pod));
   assert!(implements!(HashBytesArray<32>: Pod));
 
+  // With a check of the range.
+  assert!(implements!(Price: CheckedBitPattern));
+  assert!(implements!(Decimal<U2, U2, u16>: CheckedBitPattern));
+  assert!(implements!(Decimal<U20, U20>: CheckedBitPattern));
+  assert!(implements!(Decimal<U20, U20, u192>: CheckedBitPattern));
+  assert!(implements!(Rounded<Price, Down>: CheckedBitPattern));
+
   // At every width.
   assert!(implements!(u7: Zeroable));
   assert!(implements!(Int<U200>: Zeroable));
@@ -138,6 +146,9 @@ const _: () = {
   // An `i16` holds more than four digits.
   assert!(!implements!(Decimal<U2, U2>: AnyBitPattern));
   assert!(!implements!(Rounded<Decimal<U2, U2>, Down>: AnyBitPattern));
+  // The compiler lays a `Scaled` out as it likes, and bytes are no pointer: no check helps there.
+  assert!(!implements!(Scaled<Price>: CheckedBitPattern));
+  assert!(!implements!(Decimal<U20, U20, BoxedUint>: CheckedBitPattern));
   // Zero is no non-zero integer, and an array has no niche for `None`.
   assert!(!implements!(NonZeroUint<U8>: Zeroable));
   assert!(!implements!(NonZeroU256: Zeroable));
@@ -344,6 +355,182 @@ fn a_nonzero_integer_is_written_as_its_integer() {
   // A partial width too: every byte of the storage is there.
   let values = [NonZeroI7::MIN, NonZeroI7::MAX];
   assert_eq!(cast_slice::<NonZeroI7, i8>(&values), [-64, 63]);
+}
+
+/// `10^digits - 1` in limbs, least significant first, computed with the native integers.
+fn nines<const N: usize>(digits: u32) -> [u64; N] {
+  let mut limbs = [0_u64; N];
+  for _ in 0..digits {
+    let mut carry = 9_u128;
+    for limb in &mut limbs {
+      let wide = u128::from(*limb) * 10 + carry;
+      *limb = wide as u64;
+      carry = wide >> 64;
+    }
+    assert_eq!(carry, 0);
+  }
+  limbs
+}
+
+/// The integer above the one in `limbs`.
+fn next_up<const N: usize>(limbs: &[u64; N]) -> [u64; N] {
+  let mut limbs = *limbs;
+  for limb in &mut limbs {
+    *limb = limb.wrapping_add(1);
+    if *limb != 0 {
+      break;
+    }
+  }
+  limbs
+}
+
+/// Coefficients in limbs with a sign. In range are the largest and the smallest one of `digits`
+/// digits, and zero. Out of range are the integer above, the one below, and the largest and the
+/// smallest value of the storage.
+fn signed_limits<const N: usize>(digits: u32) -> ([[u64; N]; 3], [[u64; N]; 4]) {
+  let largest = nines::<N>(digits);
+  // In two's complement `!x` is `-x - 1`.
+  let below = largest.map(|limb| !limb);
+  let mut min = [0_u64; N];
+  min[N - 1] = 1 << 63;
+  let max = min.map(|limb| !limb);
+  (
+    [largest, [0; N], next_up(&below)],
+    [next_up(&largest), below, max, min],
+  )
+}
+
+/// As [`signed_limits`], without a sign: zero is the smallest coefficient, and the smallest value
+/// of the storage.
+fn unsigned_limits<const N: usize>(digits: u32) -> ([[u64; N]; 2], [[u64; N]; 2]) {
+  let largest = nines::<N>(digits);
+  ([largest, [0; N]], [next_up(&largest), [u64::MAX; N]])
+}
+
+/// Reads coefficients as values of `D`, each from its bytes and several as a slice: those of
+/// `inside` are values, and those of `outside` are refused.
+fn check_reads<D, R>(inside: &[R], outside: &[R])
+where
+  D: CheckedBitPattern + NoUninit + Debug + PartialEq,
+  R: NoUninit,
+{
+  let name = core::any::type_name::<D>();
+  let values = checked::try_cast_slice::<u8, D>(cast_slice(inside)).expect(name);
+  assert_eq!(values.as_ptr().cast::<R>(), inside.as_ptr(), "{name}");
+  let (read, written) = (cast_slice::<D, u8>(values), cast_slice::<R, u8>(inside));
+  assert_eq!(read, written, "{name}");
+  for (value, coefficient) in values.iter().zip(inside) {
+    let read = checked::try_from_bytes::<D>(bytes_of(coefficient));
+    assert_eq!(read, Ok(value), "{name}");
+  }
+
+  let refused = CheckedCastError::InvalidBitPattern;
+  for coefficient in outside {
+    let read = checked::try_from_bytes::<D>(bytes_of(coefficient));
+    assert_eq!(read, Err(refused), "{name}");
+    // Behind a coefficient that is a value, it refuses the slice.
+    let slice = [inside[0], *coefficient];
+    let read = checked::try_cast_slice::<R, D>(&slice);
+    assert_eq!(read, Err(refused), "{name}");
+  }
+}
+
+#[test]
+fn a_decimal_is_read_where_its_coefficient_is_in_range() {
+  use karat::typenum::{
+    U1, U4, U9, U18, U19, U38, U57, U76, U77, U96, U115, U134, U153, U154, U173, U192, U211, U230,
+    U231, U250, U269, U288, U307, U308, U320, U384, U448, U512, U576, U640, U704, U768, U832, U896,
+    U960, U1024, Unsigned,
+  };
+
+  // At the most digits that the storage holds, as integral and as fraction digits, and at two
+  // digits, whose limits are far from those of the storage.
+  macro_rules! check {
+    ($repr:ty, $widest:ident, $limits:expr) => {
+      let limits = $limits;
+      let (inside, outside) = limits($widest::U32);
+      check_reads::<Decimal<$widest, U0, $repr>, _>(&inside, &outside);
+      check_reads::<Decimal<U0, $widest, $repr>, _>(&inside, &outside);
+      check_reads::<Rounded<Decimal<$widest, U0, $repr>, Down>, _>(&inside, &outside);
+      let (inside, outside) = limits(2);
+      check_reads::<Decimal<U1, U1, $repr>, _>(&inside, &outside);
+    };
+  }
+
+  macro_rules! check_native {
+    ($($signed:ident $signed_widest:ident, $unsigned:ident $unsigned_widest:ident);+ $(;)?) => {$(
+      check!($signed, $signed_widest, |digits| {
+        let largest = $signed::pow(10, digits) - 1;
+        (
+          [largest, 0, -largest],
+          [largest + 1, -largest - 1, $signed::MAX, $signed::MIN],
+        )
+      });
+      check!($unsigned, $unsigned_widest, |digits| {
+        let largest = $unsigned::pow(10, digits) - 1;
+        ([largest, 0], [largest + 1, $unsigned::MAX])
+      });
+    )+};
+  }
+
+  macro_rules! check_wide {
+    ($($limbs:literal $bits:ident: $signed_widest:ident, $unsigned_widest:ident);+ $(;)?) => {$(
+      check!(Int<$bits, [u64; $limbs]>, $signed_widest, signed_limits::<$limbs>);
+      check!(Uint<$bits, [u64; $limbs]>, $unsigned_widest, unsigned_limits::<$limbs>);
+    )+};
+  }
+
+  check_native!(i8 U2, u8 U2; i16 U4, u16 U4; i32 U9, u32 U9; i64 U18, u64 U19; i128 U38, u128 U38);
+  check_wide!(
+    3 U192: U57, U57;
+    4 U256: U76, U77;
+    5 U320: U96, U96;
+    6 U384: U115, U115;
+    7 U448: U134, U134;
+    8 U512: U153, U154;
+    9 U576: U173, U173;
+    10 U640: U192, U192;
+    11 U704: U211, U211;
+    12 U768: U230, U231;
+    13 U832: U250, U250;
+    14 U896: U269, U269;
+    15 U960: U288, U288;
+    16 U1024: U307, U308;
+  );
+}
+
+#[test]
+fn a_column_of_decimals_is_read_in_place() {
+  let prices = [dec!(64250.5 as Price), Price::MIN, Price::MAX];
+  let max = 999_999_999_999_999_999_i64;
+  let coefficients = [6_425_050_000_000, -max, max];
+  let mut file = Aligned([0; 24]);
+  for (bytes, coefficient) in file.0.chunks_exact_mut(8).zip(coefficients) {
+    bytes.copy_from_slice(&coefficient.to_ne_bytes());
+  }
+  let read = checked::try_cast_slice::<u8, Price>(&file.0);
+  assert_eq!(read, Ok(&prices[..]));
+  let read = checked::try_from_bytes::<Price>(&file.0[8..16]);
+  assert_eq!(read, Ok(&Price::MIN));
+
+  // The address and the length are looked at before the range.
+  let read = checked::try_from_bytes::<Price>(&file.0[1..9]);
+  let misplaced = PodCastError::TargetAlignmentGreaterAndInputNotAligned;
+  assert_eq!(read, Err(CheckedCastError::PodCastError(misplaced)));
+  let read = checked::try_cast_slice::<u8, Price>(&file.0[..20]);
+  let slop = PodCastError::OutputSliceWouldHaveSlop;
+  assert_eq!(read, Err(CheckedCastError::PodCastError(slop)));
+
+  // A copy asks for no alignment.
+  let mut shifted = [0; 9];
+  shifted[1..].copy_from_slice(&max.to_ne_bytes());
+  let read = checked::try_pod_read_unaligned::<Price>(&shifted[1..]);
+  assert_eq!(read, Ok(Price::MAX));
+
+  // What is written through the slice is in the file.
+  let column = checked::try_cast_slice_mut::<u8, Price>(&mut file.0).unwrap();
+  column[1] = Price::ZERO;
+  assert_eq!(file.0[8..16], [0; 8]);
 }
 
 #[test]

@@ -2,7 +2,7 @@
 //!
 //! Every `unsafe impl` of a trait of `bytemuck` lives in this module. A wrong one lets safe code of
 //! a user make a value that its type does not have, so each one goes through the points of the
-//! `# Safety` section of its trait, in their order, without those on enums. They stand on three
+//! `# Safety` section of its trait, in their order, without those on enums. They stand on four
 //! facts:
 //!
 //! - **Layout.** Every type here but [`Scaled`] is `#[repr(transparent)]`: it has the size, the
@@ -13,6 +13,9 @@
 //!   relation of the width does not keep those out: 256 bits fill a `Box<[u64; 4]>` too.
 //! - **Width.** [`FillsRepr`] and [`FillsBytes`] hold where the width is all the bits of the
 //!   storage, so that every bit pattern of the storage is a value.
+//! - **Range.** `within_layout` takes every bit pattern of the storage of a [`Decimal`], its
+//!   smallest value too, and returns `true` only for a coefficient that the digits of the type
+//!   hold.
 //!
 //! # Left out
 //!
@@ -20,8 +23,9 @@
 //!   Nor is it `NoUninit`, although all its bytes are initialized, or `CheckedBitPattern`:
 //!   `bytemuck` implements both for every `Pod` type, and a second generic impl on the same type
 //!   overlaps with that one.
-//! - A [`Decimal`] never fills its storage, so it is not `Pod` and has an impl of `NoUninit`: its
-//!   bytes are written as they are, and read through `from_repr`, which checks the range.
+//! - A [`Decimal`] never fills its storage, so it is not `Pod`. It has `NoUninit` and
+//!   `CheckedBitPattern` instead: its bytes are written as they are, and read with a check of the
+//!   range.
 //! - [`NonZeroUint`] and [`NonZeroInt`] are not `Zeroable`. Their bytes are written as they are
 //!   too, and read through `new`.
 //! - The bytes of a [`Scaled`] are not written: it has padding, and the compiler orders its fields.
@@ -33,13 +37,17 @@
 
 use core::mem::{align_of, size_of};
 
-use ::bytemuck::{NoUninit, Pod, PodInOption, TransparentWrapper, Zeroable, ZeroableInOption};
+use ::bytemuck::{
+  AnyBitPattern, CheckedBitPattern, NoUninit, Pod, PodInOption, TransparentWrapper, Zeroable,
+  ZeroableInOption,
+};
 use typenum::{NonZero, U0, U7, U8, U10, U16, U20, U32, U64, U128, U160, U200, U256};
 
 use crate::{
   Decimal, FillsBytes, FillsRepr, FitsBits, FitsBytes, FixedBits, FixedBytes, FixedHash, HalfEven,
   InlineBytesRepr, InlineIntRepr, InlineStorage, InlineUintRepr, Int, Layout, NonZeroInt,
   NonZeroIntRepr, NonZeroUint, NonZeroUintRepr, Rounded, Saturating, Scaled, Uint, Wrapping,
+  layout::Token,
 };
 
 #[cfg_attr(docsrs, doc(cfg(feature = "bytemuck")))]
@@ -340,6 +348,26 @@ where
 
 #[cfg_attr(docsrs, doc(cfg(feature = "bytemuck")))]
 // SAFETY:
+// 1. `Decimal<I, F, R>` has the layout of its `Bits`, `R`, over which it is `#[repr(transparent)]`.
+// 2. That representation is specified.
+// 3. `is_valid_bit_pattern` returns `true` only for a coefficient in the range of the type, and
+//    each of these is a value.
+unsafe impl<I, F, R> CheckedBitPattern for Decimal<I, F, R>
+where
+  (I, F): Layout<R>,
+  R: InlineStorage + AnyBitPattern,
+{
+  type Bits = R;
+
+  /// Returns `true` if `bits` is a coefficient in the range of the type, as `from_repr` checks it.
+  #[inline]
+  fn is_valid_bit_pattern(bits: &R) -> bool {
+    bits.within_layout::<(I, F), R>(Token::new())
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "bytemuck")))]
+// SAFETY:
 // 1. `Scaled<D>` is inhabited: `D` is, and every `u16` is a scale.
 // 2. All zero bytes are a value: wherever its two fields lie, their bytes are zero, which is a `D`,
 //    because `D` is `Zeroable`, and the scale 0. `Scaled` asks nothing of the pair, and the bytes
@@ -367,6 +395,26 @@ where
   D: NoUninit,
   P: 'static,
 {
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "bytemuck")))]
+// SAFETY:
+// 1. `Rounded<D, P>` has the layout of its `Bits`, `D::Bits`: it is `#[repr(transparent)]` over
+//    `D`, and the impl of `D` promises that `D` has the layout of `D::Bits`.
+// 2. That representation is specified, and by the same promise so is that of `D`.
+// 3. `is_valid_bit_pattern` returns `true` only where that of `D` does, so for the bits of a `D`,
+//    and every `D` is a `Rounded<D, P>`: `Rounded::new` takes them all.
+unsafe impl<D, P> CheckedBitPattern for Rounded<D, P>
+where
+  D: CheckedBitPattern,
+{
+  type Bits = D::Bits;
+
+  /// Returns `true` if `bits` is a value of the type inside, as the check of that type says.
+  #[inline]
+  fn is_valid_bit_pattern(bits: &D::Bits) -> bool {
+    D::is_valid_bit_pattern(bits)
+  }
 }
 
 #[cfg_attr(docsrs, doc(cfg(feature = "bytemuck")))]
