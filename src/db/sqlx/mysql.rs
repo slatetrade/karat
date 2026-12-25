@@ -81,8 +81,13 @@ fn integer(bits: u32, signed: bool) -> MySqlTypeInfo {
   }
 }
 
+/// Whether `ty` is a type of floats.
+pub(super) fn is_float(ty: &MySqlTypeInfo) -> bool {
+  matches!(Kind::of(ty), Some(Kind::Float | Kind::Double))
+}
+
 /// The number in `value`, by the type that it has on the server.
-fn number<'r>(value: MySqlValueRef<'r>) -> Result<Number<'r>, BoxDynError> {
+pub(super) fn number<'r>(value: MySqlValueRef<'r>) -> Result<Number<'r>, BoxDynError> {
   refuse_null(&value)?;
   let Some(kind) = Kind::of(&value.type_info()) else {
     return Err(DbError::UnexpectedType.into());

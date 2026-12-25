@@ -15,11 +15,12 @@ use typenum::{IsLessOrEqual, LeEq, U18};
 
 use super::refuse_null;
 use crate::{
-  Decimal, FitsBits, FixedBits, FixedBytes, FixedHash, Int, IntRepr, Layout, NonZeroInt,
+  Decimal, FitsBits, FixedBits, FixedBytes, FixedHash, Float, Int, IntRepr, Layout, NonZeroInt,
   NonZeroIntRepr, NonZeroUint, NonZeroUintRepr, Rounded, RoundingPolicy, Saturating, Scaled,
   Storage, Uint, UintRepr, Wrapping,
   db::{
     CanonicalText, Coefficient, CoefficientValue, DbError, OrderedBytes,
+    float::FitsReal,
     number::{FromNumber, Number},
     pg_wire::{PgNumeric, encode_decimal, encode_integer, encode_scaled},
     sealed::FitsCoefficient,
@@ -89,8 +90,13 @@ impl Kind {
   }
 }
 
+/// Whether `ty` is a type of floats.
+pub(super) fn is_float(ty: &PgTypeInfo) -> bool {
+  FLOAT4.is(ty) || FLOAT8.is(ty)
+}
+
 /// The number in `value`, by the type that it has on the server.
-fn number<'r>(value: PgValueRef<'r>) -> Result<Number<'r>, BoxDynError> {
+pub(super) fn number<'r>(value: PgValueRef<'r>) -> Result<Number<'r>, BoxDynError> {
   refuse_null(&value)?;
   let mut kinds = [NUMERIC, INT8, INT4, INT2, FLOAT8, FLOAT4].into_iter();
   let Some(kind) = kinds.find(|kind| kind.is(&value.type_info())) else {
@@ -132,6 +138,7 @@ arrays! {
   [B, R] [FixedHash<B, R>] []: BYTEA, [BYTEA];
   [B, R] [FixedBits<B, R>] []: BYTEA, [BYTEA];
   [T] [CanonicalText<T>] []: TEXT, [TEXT, VARCHAR];
+  [E, M, C, R] [Float<E, M, C, R>] [(E, M, C): FitsReal]: FLOAT4, [FLOAT4, FLOAT8];
 }
 
 /// Implements `Type`, `Decode` and `PgHasArrayType` for types that read a number, written as for

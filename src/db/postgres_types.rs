@@ -28,14 +28,15 @@ use self::alloc::boxed::Box;
 use super::{
   CanonicalText, Coefficient, CoefficientValue, DbError, OrderedBytes, OrderedValue, TextValue,
   bytes::{read_bits, read_seq},
+  float::FitsReal,
   number::{FromNumber, Number},
   pg_wire::{PgNumeric, encode_decimal, encode_integer, encode_scaled},
   sealed::FitsCoefficient,
 };
 use crate::{
-  BytesRepr, Decimal, FitsBits, FitsBytes, FixedBits, FixedBytes, FixedHash, Int, IntRepr, Layout,
-  NonZeroInt, NonZeroIntRepr, NonZeroUint, NonZeroUintRepr, Rounded, RoundingPolicy, Saturating,
-  Scaled, Storage, Uint, UintRepr, Wrapping,
+  BinaryFloat, BytesRepr, Decimal, FitsBits, FitsBytes, FixedBits, FixedBytes, FixedHash, Float,
+  FloatLayout, FloatRepr, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint,
+  NonZeroUintRepr, Rounded, RoundingPolicy, Saturating, Scaled, Storage, Uint, UintRepr, Wrapping,
   integer::{Parts, byte_count},
   layout::Token,
   width::IntCore,
@@ -176,6 +177,8 @@ read_numbers! {
   [B, R] [NonZeroInt<B, R>]
     [B: FitsBits<R::Integer>, R: NonZeroIntRepr]: INT2 | INT4 | INT8 | NUMERIC;
   [T] [Coefficient<T>] [T: CoefficientValue]: INT2 | INT4 | INT8 | NUMERIC;
+  [E, M, C, R] [Float<E, M, C, R>]
+    [(E, M, C): FloatLayout<R> + FitsReal, R: FloatRepr]: FLOAT4 | FLOAT8;
 }
 
 // ============================================================================
@@ -674,6 +677,34 @@ where
   #[inline]
   fn accepts(ty: &Type) -> bool {
     *ty == Type::INT8
+  }
+
+  impl_to_sql_checked!();
+}
+
+// ============================================================================
+// `Float` of at most 16 bits to `FLOAT4` and `FLOAT8`
+// ============================================================================
+
+#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
+impl<E, M, C, R> ToSql for Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R> + FitsReal,
+  R: FloatRepr,
+{
+  /// Writes the value as a `FLOAT4` or a `FLOAT8`, each of which holds it.
+  fn to_sql(&self, ty: &Type, out: &mut BytesMut) -> SqlResult<IsNull> {
+    match *ty {
+      Type::FLOAT4 => out.extend_from_slice(&BinaryFloat::to_f32(self).to_be_bytes()),
+      Type::FLOAT8 => out.extend_from_slice(&BinaryFloat::to_f64(self).to_be_bytes()),
+      _ => return Err(Box::new(WrongType::new::<Self>(ty.clone()))),
+    }
+    Ok(IsNull::No)
+  }
+
+  #[inline]
+  fn accepts(ty: &Type) -> bool {
+    matches!(*ty, Type::FLOAT4 | Type::FLOAT8)
   }
 
   impl_to_sql_checked!();

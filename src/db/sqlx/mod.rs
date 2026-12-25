@@ -28,6 +28,13 @@ use crate::{
 
 #[cfg(feature = "sqlx-any")]
 mod any;
+#[cfg(any(
+  feature = "sqlx-any",
+  feature = "sqlx-mysql",
+  feature = "sqlx-postgres",
+  feature = "sqlx-sqlite"
+))]
+mod float;
 #[cfg(feature = "sqlx-mysql")]
 mod mysql;
 #[cfg(any(feature = "sqlx-any", feature = "sqlx-sqlite"))]

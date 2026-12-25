@@ -241,6 +241,14 @@ mod bytes;
   feature = "sqlx-postgres",
   feature = "sqlx-sqlite"
 ))]
+mod float;
+#[cfg(any(
+  feature = "postgres-types",
+  feature = "sqlx-any",
+  feature = "sqlx-mysql",
+  feature = "sqlx-postgres",
+  feature = "sqlx-sqlite"
+))]
 mod number;
 #[cfg(any(
   feature = "postgres-types",
