@@ -1,11 +1,14 @@
 //! `diesel` on PostgreSQL: a value is what the OID says that comes with it, whatever the schema
 //! calls the column, and a decimal is a binary `NUMERIC`.
 
+// `Output` implements `std::io::Write`, and `diesel/postgres_backend` links the standard library,
+// so every build of this module has it, whatever the features of this crate.
+#[cfg(not(feature = "std"))]
 extern crate std;
 
 use core::{array::TryFromSliceError, str::FromStr};
+use std::io::Write as _;
 
-use self::std::io::Write as _;
 use ::diesel::{
   deserialize,
   pg::{Pg, PgValue},

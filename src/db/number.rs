@@ -30,7 +30,7 @@ use super::{
 use crate::{
   CheckedCastFrom, Decimal, Float, FloatLayout, FloatRepr, FromFloatError, Int, NonZeroInt,
   NonZeroUint, Rounded, RoundingMode, RoundingPolicy, Scaled, Uint,
-  decimal::parse,
+  decimal::parse::{self, Reading},
   integer::Parts,
   layout::{Layout, Storage, Token},
   width::{FitsBits, IntRepr, NonZeroIntRepr, NonZeroUintRepr, UintRepr},
@@ -93,7 +93,7 @@ pub(crate) trait FromNumber: Sized {
 fn read_decimal<I, F, R>(
   number: Number<'_>,
   mode: Option<RoundingMode>,
-) -> Result<(Decimal<I, F, R>, Option<u16>, bool), DbError>
+) -> Result<Reading<I, F, R>, DbError>
 where
   R: Storage,
   (I, F): Layout<R>,
@@ -114,9 +114,7 @@ where
 
 /// [`read_decimal`] under the policy `P`, which reads a float too: by its shortest text, such as
 /// `0.01`, and not by the binary value beside it, which a directed mode would move by a whole step.
-fn read_rounded<I, F, R, P>(
-  number: Number<'_>,
-) -> Result<(Decimal<I, F, R>, Option<u16>, bool), DbError>
+fn read_rounded<I, F, R, P>(number: Number<'_>) -> Result<Reading<I, F, R>, DbError>
 where
   R: Storage,
   (I, F): Layout<R>,
