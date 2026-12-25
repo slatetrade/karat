@@ -1,0 +1,818 @@
+//! The storage trait implementations and inherent `const fn`s of [`Float`] for each native
+//! unsigned integer and array of unsigned limbs.
+
+use core::{cmp::Ordering, num::FpCategory};
+
+use super::{
+  Float, FloatClass,
+  format::{BinaryFormat, FloatCore, FloatLayout, FloatRepr, FloatValues, Spec, Values},
+  word,
+};
+use crate::{LimbArray, TryNewError, WholeBytes, int, layout::Token};
+
+/// Dispatches a kernel on one or more float operands to the `small` (`u32`) or `wide` (`u128`)
+/// family according to `Self::BITS`.
+macro_rules! kernel {
+  ($kernel:ident($($value:expr),+)) => {
+    if Self::BITS <= u32::BITS {
+      word::small::$kernel::<(E, M, C)>($($value.word() as u32),+)
+    } else {
+      word::wide::$kernel::<(E, M, C)>($($value.word()),+)
+    }
+  };
+}
+
+/// Dispatches a word-returning kernel on one or more float operands to the `small` (`u32`) or
+/// `wide` (`u128`) family, returning the result word as a `u128`.
+macro_rules! kernel_word {
+  ($kernel:ident($($value:expr),+)) => {
+    if Self::BITS <= u32::BITS {
+      word::small::$kernel::<(E, M, C)>($($value.word() as u32),+) as u128
+    } else {
+      word::wide::$kernel::<(E, M, C)>($($value.word()),+)
+    }
+  };
+}
+
+/// Emits the twelve IEEE 754 classification methods for a storage impl.
+macro_rules! float_classification_methods {
+  () => {
+    /// Returns `true` if this value is NaN.
+    ///
+    /// For [`X87`](crate::X87), unsupported encodings (unnormals, pseudo-infinities and
+    /// pseudo-NaNs) behave as signaling NaNs and return `true`.
+    #[must_use]
+    #[inline]
+    pub const fn is_nan(&self) -> bool {
+      kernel!(is_nan(self))
+    }
+
+    /// Returns `true` if this value is positive infinity or negative infinity.
+    #[must_use]
+    #[inline]
+    pub const fn is_infinite(&self) -> bool {
+      kernel!(is_infinite(self))
+    }
+
+    /// Returns `true` if this value is neither infinite nor NaN.
+    #[must_use]
+    #[inline]
+    pub const fn is_finite(&self) -> bool {
+      kernel!(is_finite(self))
+    }
+
+    /// Returns `true` if this value is positive zero or negative zero.
+    #[must_use]
+    #[inline]
+    pub const fn is_zero(&self) -> bool {
+      kernel!(is_zero(self))
+    }
+
+    /// Returns `true` if this value is normal (neither zero, subnormal, infinite nor NaN).
+    ///
+    /// For [`X87`](crate::X87), pseudo-denormals represent normal values and return `true`.
+    #[must_use]
+    #[inline]
+    pub const fn is_normal(&self) -> bool {
+      kernel!(is_normal(self))
+    }
+
+    /// Returns `true` if this value is subnormal.
+    #[must_use]
+    #[inline]
+    pub const fn is_subnormal(&self) -> bool {
+      kernel!(is_subnormal(self))
+    }
+
+    /// Returns `true` if the sign bit is clear (`+0`, positive numbers, `+∞` and NaNs with a clear
+    /// sign bit).
+    #[must_use]
+    #[inline]
+    pub const fn is_sign_positive(&self) -> bool {
+      kernel!(is_sign_positive(self))
+    }
+
+    /// Returns `true` if the sign bit is set (`-0`, negative numbers, `-∞` and NaNs with a set
+    /// sign bit).
+    #[must_use]
+    #[inline]
+    pub const fn is_sign_negative(&self) -> bool {
+      kernel!(is_sign_negative(self))
+    }
+
+    /// Returns `true` if this value is a signaling NaN.
+    ///
+    /// For [`X87`](crate::X87), unsupported encodings (unnormals, pseudo-infinities and
+    /// pseudo-NaNs) behave as signaling NaNs and return `true`. [`NanOnly`](crate::NanOnly) has
+    /// no signaling NaN and [`FiniteOnly`](crate::FiniteOnly) has no NaN at all.
+    #[must_use]
+    #[inline]
+    pub const fn is_signaling_nan(&self) -> bool {
+      kernel!(is_signaling_nan(self))
+    }
+
+    /// Returns `true` if this encoding is canonical.
+    ///
+    /// Returns `false` only for [`X87`](crate::X87) pseudo-denormals and unsupported encodings
+    /// (unnormals, pseudo-infinities and pseudo-NaNs), and `true` for every other encoding of
+    /// every format.
+    #[must_use]
+    #[inline]
+    pub const fn is_canonical(&self) -> bool {
+      kernel!(is_canonical(self))
+    }
+
+    /// Returns the floating-point category of this value.
+    ///
+    /// For [`X87`](crate::X87), pseudo-denormals classify as [`FpCategory::Normal`], and
+    /// unsupported encodings classify as [`FpCategory::Nan`].
+    #[must_use]
+    #[inline]
+    pub const fn classify(&self) -> FpCategory {
+      kernel!(classify(self))
+    }
+
+    /// Returns the IEEE 754 §5.7.2 class of this value.
+    #[must_use]
+    #[inline]
+    pub const fn class(&self) -> FloatClass {
+      kernel!(class(self))
+    }
+  };
+}
+
+/// Emits the four sign methods for a storage impl.
+macro_rules! float_sign_methods {
+  () => {
+    /// Returns the absolute value of `self` by clearing the sign bit (bit `BITS - 1`), leaving
+    /// every other bit unchanged for any encoding, including NaNs and unsupported
+    /// [`X87`](crate::X87) encodings.
+    #[must_use]
+    #[inline]
+    pub const fn abs(&self) -> Self {
+      Self::of_word(kernel_word!(abs(self)))
+    }
+
+    /// Returns `-self` by flipping the sign bit (bit `BITS - 1`), leaving every other bit
+    /// unchanged for any encoding, including NaNs and unsupported [`X87`](crate::X87) encodings.
+    #[must_use]
+    #[inline]
+    pub const fn neg(&self) -> Self {
+      Self::of_word(kernel_word!(neg(self)))
+    }
+
+    /// Returns a value with the magnitude and payload bits of `self` and the sign bit (bit
+    /// `BITS - 1`) of `sign`, for any encodings, including NaNs and unsupported
+    /// [`X87`](crate::X87) encodings.
+    #[must_use]
+    #[inline]
+    pub const fn copysign(&self, sign: &Self) -> Self {
+      Self::of_word(kernel_word!(copysign(self, sign)))
+    }
+
+    /// Returns a value that represents the sign of `self`:
+    ///
+    /// - [`ONE`](Self::ONE) if `self` is `+0`, a positive number (including positive
+    ///   [`X87`](crate::X87) pseudo-denormals) or `+∞`;
+    /// - [`NEG_ONE`](Self::NEG_ONE) if `self` is `-0`, a negative number or `-∞`;
+    /// - `self` quieted (sign and payload preserved) if `self` is a NaN;
+    /// - the default NaN (`NAN`) if `self` is an unsupported [`X87`](crate::X87) encoding.
+    #[must_use]
+    #[inline]
+    pub const fn signum(&self) -> Self {
+      Self::of_word(kernel_word!(signum(self)))
+    }
+  };
+}
+
+/// Panics when `clamp` receives `min > max` or a NaN bound.
+#[cold]
+#[track_caller]
+pub(crate) const fn invalid_clamp() -> ! {
+  panic!("min > max, or either was NaN")
+}
+
+/// Emits the six ordering methods for a storage impl.
+macro_rules! float_order_methods {
+  () => {
+    /// Returns the ordering between `self` and `other` using the IEEE 754 `totalOrder` predicate.
+    ///
+    /// Orders negative NaNs (descending in magnitude bits), `-∞`, negative numbers, `-0`, `+0`,
+    /// positive numbers, `+∞`, and positive NaNs (ascending in magnitude bits). For
+    /// [`X87`](crate::X87), a pseudo-denormal sorts immediately after the canonical normal of the
+    /// same value on the positive side (and mirrored on the negative side), and every NaN-class
+    /// encoding (canonical NaNs and unsupported encodings) sorts by its 79 bits below the sign.
+    #[must_use]
+    #[inline]
+    pub const fn total_cmp(&self, other: &Self) -> Ordering {
+      kernel!(total_cmp(self, other))
+    }
+
+    /// Returns the maximum of `self` and `other` (IEEE 754-2019 `maximumNumber`).
+    ///
+    /// If one operand is NaN, returns the other unchanged; if both are NaN, returns `self`
+    /// quieted, or the default NaN if either is an unsupported [`X87`](crate::X87) encoding. Such
+    /// an encoding is a NaN here, so a number beside it is returned. Orders `-0` below `+0`, unlike
+    /// std's `f32::max` and `f64::max` which leave signed zeros unspecified. A number is returned
+    /// as the operand holds it: an x87 pseudo-denormal stays one, which
+    /// [`is_canonical`](Self::is_canonical) tells.
+    #[must_use]
+    #[inline]
+    pub const fn max(&self, other: &Self) -> Self {
+      Self::of_word(kernel_word!(max(self, other)))
+    }
+
+    /// Returns the minimum of `self` and `other` (IEEE 754-2019 `minimumNumber`).
+    ///
+    /// If one operand is NaN, returns the other unchanged; if both are NaN, returns `self`
+    /// quieted, or the default NaN if either is an unsupported [`X87`](crate::X87) encoding. Such
+    /// an encoding is a NaN here, so a number beside it is returned. Orders `-0` below `+0`, unlike
+    /// std's `f32::min` and `f64::min` which leave signed zeros unspecified. A number is returned
+    /// as the operand holds it: an x87 pseudo-denormal stays one, which
+    /// [`is_canonical`](Self::is_canonical) tells.
+    #[must_use]
+    #[inline]
+    pub const fn min(&self, other: &Self) -> Self {
+      Self::of_word(kernel_word!(min(self, other)))
+    }
+
+    /// Returns the maximum of `self` and `other`, propagating NaNs (IEEE 754-2019 `maximum`).
+    ///
+    /// If either operand is NaN, returns the first NaN operand, quieted. Orders `-0` below `+0`.
+    /// An unsupported [`X87`](crate::X87) operand takes precedence over every other operand and
+    /// returns the default NaN. A number is returned as the operand holds it: an x87
+    /// pseudo-denormal stays one, which [`is_canonical`](Self::is_canonical) tells.
+    #[must_use]
+    #[inline]
+    pub const fn maximum(&self, other: &Self) -> Self {
+      Self::of_word(kernel_word!(maximum(self, other)))
+    }
+
+    /// Returns the minimum of `self` and `other`, propagating NaNs (IEEE 754-2019 `minimum`).
+    ///
+    /// If either operand is NaN, returns the first NaN operand, quieted. Orders `-0` below `+0`.
+    /// An unsupported [`X87`](crate::X87) operand takes precedence over every other operand and
+    /// returns the default NaN. A number is returned as the operand holds it: an x87
+    /// pseudo-denormal stays one, which [`is_canonical`](Self::is_canonical) tells.
+    #[must_use]
+    #[inline]
+    pub const fn minimum(&self, other: &Self) -> Self {
+      Self::of_word(kernel_word!(minimum(self, other)))
+    }
+
+    /// Restricts `self` to the interval `[min, max]` using IEEE 754 comparisons.
+    ///
+    /// Returns `max` if `self > max`, `min` if `self < min`, and `self` otherwise (so
+    /// `clamp(-0, +0, +0)` is `-0`). If `self` is NaN, returns `self` quieted, or the default NaN
+    /// if `self` is an unsupported [`X87`](crate::X87) encoding. A number is returned as the
+    /// operand holds it: an x87 pseudo-denormal stays one, which
+    /// [`is_canonical`](Self::is_canonical) tells.
+    ///
+    /// # Panics
+    ///
+    /// Panics in every build if `min > max` by IEEE 754 comparison, or if either `min` or `max`
+    /// is NaN (including unsupported [`X87`](crate::X87) encodings).
+    #[must_use]
+    #[inline]
+    #[track_caller]
+    pub const fn clamp(&self, min: &Self, max: &Self) -> Self {
+      if !kernel!(clamp_bounds(min, max)) {
+        invalid_clamp();
+      }
+      Self::of_word(kernel_word!(clamp(self, min, max)))
+    }
+  };
+}
+
+/// Panics when `from_bits` receives a storage value with a bit set at index `BITS` or above.
+#[cold]
+#[track_caller]
+pub(crate) const fn bits_out_of_range() -> ! {
+  panic!("the bits do not fit in `BITS` bits")
+}
+
+macro_rules! float_storage_methods {
+  ($repr:ty, $fits:expr, $zero_extend:expr, $write_bytes:expr, $checked_read_bytes:expr, $wrapping_read_bytes:expr) => {
+    /// Returns the bit pattern of the float in its storage, with every bit at index
+    /// [`BITS`](Self::BITS) or above cleared.
+    #[must_use]
+    #[inline]
+    pub const fn to_bits(&self) -> $repr {
+      self.repr
+    }
+
+    /// Creates a float from its bit pattern in the storage.
+    ///
+    /// # Panics
+    ///
+    /// Panics in every build if any bit at index [`BITS`](Self::BITS) or above is set in `bits`.
+    #[must_use]
+    #[inline]
+    #[track_caller]
+    pub const fn from_bits(bits: $repr) -> Self {
+      if $fits(bits, Self::BITS) {
+        Self::wrap(bits)
+      } else {
+        bits_out_of_range()
+      }
+    }
+
+    /// Creates a float from its bit pattern in the storage.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TryNewError`] if any bit at index [`BITS`](Self::BITS) or above is set in `bits`.
+    #[must_use]
+    #[inline]
+    pub const fn try_from_bits(bits: $repr) -> Result<Self, TryNewError> {
+      if $fits(bits, Self::BITS) {
+        Ok(Self::wrap(bits))
+      } else {
+        Err(TryNewError::new(Self::BITS))
+      }
+    }
+
+    /// Creates a float from the low [`BITS`](Self::BITS) bits of `bits`, clearing every bit at
+    /// index `BITS` or above.
+    #[must_use]
+    #[inline]
+    pub const fn wrapping_from_bits(bits: $repr) -> Self {
+      Self::wrap($zero_extend(bits, Self::BITS))
+    }
+
+    /// Returns the encoding as a byte array in little-endian order: the `ceil(BITS / 8)` low
+    /// bytes, with any bits above [`BITS`](Self::BITS) in the most significant byte cleared.
+    #[must_use]
+    #[inline]
+    pub const fn to_le_bytes<const L: usize>(&self) -> [u8; L]
+    where
+      u8: LimbArray<<(E, M, C) as BinaryFormat>::Bits, Array = [u8; L]>,
+    {
+      let mut bytes = [0u8; L];
+      $write_bytes(self.repr, &mut bytes, false);
+      bytes
+    }
+
+    /// Returns the encoding as a byte array in big-endian order: the bytes of
+    /// [`to_le_bytes`](Self::to_le_bytes) in reverse order.
+    #[must_use]
+    #[inline]
+    pub const fn to_be_bytes<const L: usize>(&self) -> [u8; L]
+    where
+      u8: LimbArray<<(E, M, C) as BinaryFormat>::Bits, Array = [u8; L]>,
+    {
+      let mut bytes = [0u8; L];
+      $write_bytes(self.repr, &mut bytes, true);
+      bytes
+    }
+
+    /// Returns the encoding as a byte array in the byte order of the target:
+    /// [`to_be_bytes`](Self::to_be_bytes) on a big-endian target and
+    /// [`to_le_bytes`](Self::to_le_bytes) on a little-endian one.
+    #[must_use]
+    #[inline]
+    pub const fn to_ne_bytes<const L: usize>(&self) -> [u8; L]
+    where
+      u8: LimbArray<<(E, M, C) as BinaryFormat>::Bits, Array = [u8; L]>,
+    {
+      let mut bytes = [0u8; L];
+      $write_bytes(self.repr, &mut bytes, cfg!(target_endian = "big"));
+      bytes
+    }
+
+    /// Creates a float from its little-endian bytes, or returns `None` if a bit above
+    /// [`BITS`](Self::BITS) is set in the most significant byte.
+    #[must_use]
+    #[inline]
+    pub const fn checked_from_le_bytes<const L: usize>(bytes: [u8; L]) -> Option<Self>
+    where
+      u8: LimbArray<<(E, M, C) as BinaryFormat>::Bits, Array = [u8; L]>,
+    {
+      match $checked_read_bytes(&bytes, false, Self::BITS) {
+        Some(repr) => Some(Self::wrap(repr)),
+        None => None,
+      }
+    }
+
+    /// Creates a float from its big-endian bytes, or returns `None` if a bit above
+    /// [`BITS`](Self::BITS) is set in the most significant byte.
+    #[must_use]
+    #[inline]
+    pub const fn checked_from_be_bytes<const L: usize>(bytes: [u8; L]) -> Option<Self>
+    where
+      u8: LimbArray<<(E, M, C) as BinaryFormat>::Bits, Array = [u8; L]>,
+    {
+      match $checked_read_bytes(&bytes, true, Self::BITS) {
+        Some(repr) => Some(Self::wrap(repr)),
+        None => None,
+      }
+    }
+
+    /// Creates a float from its bytes in the byte order of the target, or returns `None` if a bit
+    /// above [`BITS`](Self::BITS) is set in the most significant byte.
+    #[must_use]
+    #[inline]
+    pub const fn checked_from_ne_bytes<const L: usize>(bytes: [u8; L]) -> Option<Self>
+    where
+      u8: LimbArray<<(E, M, C) as BinaryFormat>::Bits, Array = [u8; L]>,
+    {
+      match $checked_read_bytes(&bytes, cfg!(target_endian = "big"), Self::BITS) {
+        Some(repr) => Some(Self::wrap(repr)),
+        None => None,
+      }
+    }
+
+    /// Creates a float from its little-endian bytes, for formats whose width is a whole number of
+    /// bytes.
+    #[must_use]
+    #[inline]
+    pub const fn from_le_bytes<const L: usize>(bytes: [u8; L]) -> Self
+    where
+      u8: LimbArray<<(E, M, C) as BinaryFormat>::Bits, Array = [u8; L]>,
+      <(E, M, C) as BinaryFormat>::Bits: WholeBytes,
+    {
+      Self::wrap($wrapping_read_bytes(&bytes, false, Self::BITS))
+    }
+
+    /// Creates a float from its big-endian bytes, for formats whose width is a whole number of
+    /// bytes.
+    #[must_use]
+    #[inline]
+    pub const fn from_be_bytes<const L: usize>(bytes: [u8; L]) -> Self
+    where
+      u8: LimbArray<<(E, M, C) as BinaryFormat>::Bits, Array = [u8; L]>,
+      <(E, M, C) as BinaryFormat>::Bits: WholeBytes,
+    {
+      Self::wrap($wrapping_read_bytes(&bytes, true, Self::BITS))
+    }
+
+    /// Creates a float from its bytes in the byte order of the target, for formats whose width is
+    /// a whole number of bytes.
+    #[must_use]
+    #[inline]
+    pub const fn from_ne_bytes<const L: usize>(bytes: [u8; L]) -> Self
+    where
+      u8: LimbArray<<(E, M, C) as BinaryFormat>::Bits, Array = [u8; L]>,
+      <(E, M, C) as BinaryFormat>::Bits: WholeBytes,
+    {
+      Self::wrap($wrapping_read_bytes(
+        &bytes,
+        cfg!(target_endian = "big"),
+        Self::BITS,
+      ))
+    }
+  };
+}
+
+macro_rules! float_storage {
+  ($repr:ident) => {
+    impl FloatCore for $repr {
+      type Values<F: Spec> = Values<F, $repr>;
+
+      #[inline(always)]
+      fn word(&self, _: Token) -> u128 {
+        *self as u128
+      }
+
+      #[inline(always)]
+      fn from_word(word: u128, _: Token) -> Self {
+        word as $repr
+      }
+
+      #[inline(always)]
+      fn fits_bits(&self, bits: u32, _: Token) -> bool {
+        int::$repr::fits_bits(*self, bits)
+      }
+
+      #[inline(always)]
+      fn zero_extend(&self, bits: u32, _: Token) -> Self {
+        int::$repr::zero_extend(*self, bits)
+      }
+    }
+
+    impl FloatRepr for $repr {}
+
+    impl<F: Spec> FloatValues<$repr> for Values<F, $repr> {
+      const ZERO: $repr = word::zero::<F>() as $repr;
+      const NEG_ZERO: $repr = word::neg_zero::<F>() as $repr;
+      const ONE: $repr = word::one::<F>() as $repr;
+      const NEG_ONE: $repr = word::neg_one::<F>() as $repr;
+      const MAX: $repr = word::max::<F>() as $repr;
+      const MIN_VALUE: $repr = word::min::<F>() as $repr;
+      const MIN_POSITIVE: $repr = word::min_positive::<F>() as $repr;
+      const MIN_POSITIVE_SUBNORMAL: $repr = word::min_positive_subnormal::<F>() as $repr;
+      const MAX_SUBNORMAL: $repr = word::max_subnormal::<F>() as $repr;
+      const EPSILON: $repr = word::epsilon::<F>() as $repr;
+      const NAN: $repr = word::nan::<F>() as $repr;
+      const INFINITY: $repr = word::infinity::<F>() as $repr;
+      const NEG_INFINITY: $repr = word::neg_infinity::<F>() as $repr;
+    }
+
+    impl<E, M, C> Float<E, M, C, $repr>
+    where
+      (E, M, C): FloatLayout<$repr>,
+    {
+      /// The bits, zero above `BITS`, as a word of the `wide` family.
+      #[inline(always)]
+      const fn word(&self) -> u128 {
+        self.repr as u128
+      }
+
+      /// Wraps the bits of a value from a word of the `wide` family.
+      #[inline(always)]
+      const fn of_word(word: u128) -> Self {
+        Self::wrap(word as $repr)
+      }
+
+      float_storage_methods!(
+        $repr,
+        int::$repr::fits_bits,
+        int::$repr::zero_extend,
+        int::$repr::write_bytes,
+        int::$repr::checked_read_bytes,
+        int::$repr::wrapping_read_bytes
+      );
+
+      float_classification_methods!();
+      float_sign_methods!();
+      float_order_methods!();
+    }
+  };
+  ([$limb:ident; N], $layer:ident) => {
+    impl<const N: usize> FloatCore for [$limb; N] {
+      type Values<F: Spec> = Values<F, [$limb; N]>;
+
+      #[inline(always)]
+      fn word(&self, _: Token) -> u128 {
+        int::unsigned::$layer::low_u128(self, 0).0
+      }
+
+      #[inline(always)]
+      fn from_word(word: u128, _: Token) -> Self {
+        int::unsigned::$layer::read_bytes(&word.to_le_bytes(), false, 0)
+      }
+
+      #[inline(always)]
+      fn fits_bits(&self, bits: u32, _: Token) -> bool {
+        int::unsigned::$layer::fits_bits(self, bits)
+      }
+
+      #[inline(always)]
+      fn zero_extend(&self, bits: u32, _: Token) -> Self {
+        int::unsigned::$layer::zero_extend(self, bits)
+      }
+    }
+
+    impl<const N: usize> FloatRepr for [$limb; N] {}
+
+    impl<F: Spec, const N: usize> FloatValues<[$limb; N]> for Values<F, [$limb; N]> {
+      const ZERO: [$limb; N] =
+        int::unsigned::$layer::read_bytes(&word::zero::<F>().to_le_bytes(), false, 0);
+      const NEG_ZERO: [$limb; N] =
+        int::unsigned::$layer::read_bytes(&word::neg_zero::<F>().to_le_bytes(), false, 0);
+      const ONE: [$limb; N] =
+        int::unsigned::$layer::read_bytes(&word::one::<F>().to_le_bytes(), false, 0);
+      const NEG_ONE: [$limb; N] =
+        int::unsigned::$layer::read_bytes(&word::neg_one::<F>().to_le_bytes(), false, 0);
+      const MAX: [$limb; N] =
+        int::unsigned::$layer::read_bytes(&word::max::<F>().to_le_bytes(), false, 0);
+      const MIN_VALUE: [$limb; N] =
+        int::unsigned::$layer::read_bytes(&word::min::<F>().to_le_bytes(), false, 0);
+      const MIN_POSITIVE: [$limb; N] =
+        int::unsigned::$layer::read_bytes(&word::min_positive::<F>().to_le_bytes(), false, 0);
+      const MIN_POSITIVE_SUBNORMAL: [$limb; N] = int::unsigned::$layer::read_bytes(
+        &word::min_positive_subnormal::<F>().to_le_bytes(),
+        false,
+        0,
+      );
+      const MAX_SUBNORMAL: [$limb; N] =
+        int::unsigned::$layer::read_bytes(&word::max_subnormal::<F>().to_le_bytes(), false, 0);
+      const EPSILON: [$limb; N] =
+        int::unsigned::$layer::read_bytes(&word::epsilon::<F>().to_le_bytes(), false, 0);
+      const NAN: [$limb; N] =
+        int::unsigned::$layer::read_bytes(&word::nan::<F>().to_le_bytes(), false, 0);
+      const INFINITY: [$limb; N] =
+        int::unsigned::$layer::read_bytes(&word::infinity::<F>().to_le_bytes(), false, 0);
+      const NEG_INFINITY: [$limb; N] =
+        int::unsigned::$layer::read_bytes(&word::neg_infinity::<F>().to_le_bytes(), false, 0);
+    }
+
+    impl<E, M, C, const N: usize> Float<E, M, C, [$limb; N]>
+    where
+      (E, M, C): FloatLayout<[$limb; N]>,
+    {
+      /// The bits, zero above `BITS`, as a word of the `wide` family.
+      #[inline(always)]
+      const fn word(&self) -> u128 {
+        int::unsigned::$layer::low_u128(&self.repr, 0).0
+      }
+
+      /// Wraps the bits of a value from a word of the `wide` family.
+      #[inline(always)]
+      const fn of_word(word: u128) -> Self {
+        Self::wrap(int::unsigned::$layer::read_bytes(
+          &word.to_le_bytes(),
+          false,
+          0,
+        ))
+      }
+
+      /// Returns the bit pattern of the float in its storage, least significant limb first, with
+      /// every bit at index [`BITS`](Self::BITS) or above cleared.
+      #[must_use]
+      #[inline]
+      pub const fn to_bits(&self) -> [$limb; N] {
+        self.repr
+      }
+
+      /// Creates a float from its bit pattern in the storage, least significant limb first.
+      ///
+      /// # Panics
+      ///
+      /// Panics in every build if any bit at index [`BITS`](Self::BITS) or above is set in `bits`.
+      #[must_use]
+      #[inline]
+      #[track_caller]
+      pub const fn from_bits(bits: [$limb; N]) -> Self {
+        if int::unsigned::$layer::fits_bits(&bits, Self::BITS) {
+          Self::wrap(bits)
+        } else {
+          bits_out_of_range()
+        }
+      }
+
+      /// Creates a float from its bit pattern in the storage, least significant limb first.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`TryNewError`] if any bit at index [`BITS`](Self::BITS) or above is set in
+      /// `bits`.
+      #[must_use]
+      #[inline]
+      pub const fn try_from_bits(bits: [$limb; N]) -> Result<Self, TryNewError> {
+        if int::unsigned::$layer::fits_bits(&bits, Self::BITS) {
+          Ok(Self::wrap(bits))
+        } else {
+          Err(TryNewError::new(Self::BITS))
+        }
+      }
+
+      /// Creates a float from the low [`BITS`](Self::BITS) bits of `bits`, clearing every bit at
+      /// index `BITS` or above.
+      #[must_use]
+      #[inline]
+      pub const fn wrapping_from_bits(bits: [$limb; N]) -> Self {
+        Self::wrap(int::unsigned::$layer::zero_extend(&bits, Self::BITS))
+      }
+
+      /// Returns the encoding as a byte array in little-endian order: the `ceil(BITS / 8)` low
+      /// bytes, with any bits above [`BITS`](Self::BITS) in the most significant byte cleared.
+      #[must_use]
+      #[inline]
+      pub const fn to_le_bytes<const L: usize>(&self) -> [u8; L]
+      where
+        u8: LimbArray<<(E, M, C) as BinaryFormat>::Bits, Array = [u8; L]>,
+      {
+        let mut bytes = [0u8; L];
+        int::unsigned::$layer::write_bytes(&self.repr, &mut bytes, false);
+        bytes
+      }
+
+      /// Returns the encoding as a byte array in big-endian order: the bytes of
+      /// [`to_le_bytes`](Self::to_le_bytes) in reverse order.
+      #[must_use]
+      #[inline]
+      pub const fn to_be_bytes<const L: usize>(&self) -> [u8; L]
+      where
+        u8: LimbArray<<(E, M, C) as BinaryFormat>::Bits, Array = [u8; L]>,
+      {
+        let mut bytes = [0u8; L];
+        int::unsigned::$layer::write_bytes(&self.repr, &mut bytes, true);
+        bytes
+      }
+
+      /// Returns the encoding as a byte array in the byte order of the target:
+      /// [`to_be_bytes`](Self::to_be_bytes) on a big-endian target and
+      /// [`to_le_bytes`](Self::to_le_bytes) on a little-endian one.
+      #[must_use]
+      #[inline]
+      pub const fn to_ne_bytes<const L: usize>(&self) -> [u8; L]
+      where
+        u8: LimbArray<<(E, M, C) as BinaryFormat>::Bits, Array = [u8; L]>,
+      {
+        let mut bytes = [0u8; L];
+        int::unsigned::$layer::write_bytes(&self.repr, &mut bytes, cfg!(target_endian = "big"));
+        bytes
+      }
+
+      /// Creates a float from its little-endian bytes, or returns `None` if a bit above
+      /// [`BITS`](Self::BITS) is set in the most significant byte.
+      #[must_use]
+      #[inline]
+      pub const fn checked_from_le_bytes<const L: usize>(bytes: [u8; L]) -> Option<Self>
+      where
+        u8: LimbArray<<(E, M, C) as BinaryFormat>::Bits, Array = [u8; L]>,
+      {
+        match int::unsigned::$layer::checked_read_bytes(&bytes, false, Self::BITS) {
+          Some(repr) => Some(Self::wrap(repr)),
+          None => None,
+        }
+      }
+
+      /// Creates a float from its big-endian bytes, or returns `None` if a bit above
+      /// [`BITS`](Self::BITS) is set in the most significant byte.
+      #[must_use]
+      #[inline]
+      pub const fn checked_from_be_bytes<const L: usize>(bytes: [u8; L]) -> Option<Self>
+      where
+        u8: LimbArray<<(E, M, C) as BinaryFormat>::Bits, Array = [u8; L]>,
+      {
+        match int::unsigned::$layer::checked_read_bytes(&bytes, true, Self::BITS) {
+          Some(repr) => Some(Self::wrap(repr)),
+          None => None,
+        }
+      }
+
+      /// Creates a float from its bytes in the byte order of the target, or returns `None` if a
+      /// bit above [`BITS`](Self::BITS) is set in the most significant byte.
+      #[must_use]
+      #[inline]
+      pub const fn checked_from_ne_bytes<const L: usize>(bytes: [u8; L]) -> Option<Self>
+      where
+        u8: LimbArray<<(E, M, C) as BinaryFormat>::Bits, Array = [u8; L]>,
+      {
+        match int::unsigned::$layer::checked_read_bytes(
+          &bytes,
+          cfg!(target_endian = "big"),
+          Self::BITS,
+        ) {
+          Some(repr) => Some(Self::wrap(repr)),
+          None => None,
+        }
+      }
+
+      /// Creates a float from its little-endian bytes, for formats whose width is a whole number
+      /// of bytes.
+      #[must_use]
+      #[inline]
+      pub const fn from_le_bytes<const L: usize>(bytes: [u8; L]) -> Self
+      where
+        u8: LimbArray<<(E, M, C) as BinaryFormat>::Bits, Array = [u8; L]>,
+        <(E, M, C) as BinaryFormat>::Bits: WholeBytes,
+      {
+        Self::wrap(int::unsigned::$layer::wrapping_read_bytes(
+          &bytes,
+          false,
+          Self::BITS,
+        ))
+      }
+
+      /// Creates a float from its big-endian bytes, for formats whose width is a whole number of
+      /// bytes.
+      #[must_use]
+      #[inline]
+      pub const fn from_be_bytes<const L: usize>(bytes: [u8; L]) -> Self
+      where
+        u8: LimbArray<<(E, M, C) as BinaryFormat>::Bits, Array = [u8; L]>,
+        <(E, M, C) as BinaryFormat>::Bits: WholeBytes,
+      {
+        Self::wrap(int::unsigned::$layer::wrapping_read_bytes(
+          &bytes,
+          true,
+          Self::BITS,
+        ))
+      }
+
+      /// Creates a float from its bytes in the byte order of the target, for formats whose width
+      /// is a whole number of bytes.
+      #[must_use]
+      #[inline]
+      pub const fn from_ne_bytes<const L: usize>(bytes: [u8; L]) -> Self
+      where
+        u8: LimbArray<<(E, M, C) as BinaryFormat>::Bits, Array = [u8; L]>,
+        <(E, M, C) as BinaryFormat>::Bits: WholeBytes,
+      {
+        Self::wrap(int::unsigned::$layer::wrapping_read_bytes(
+          &bytes,
+          cfg!(target_endian = "big"),
+          Self::BITS,
+        ))
+      }
+
+      float_classification_methods!();
+      float_sign_methods!();
+      float_order_methods!();
+    }
+  };
+}
+
+float_storage!(u8);
+float_storage!(u16);
+float_storage!(u32);
+float_storage!(u64);
+float_storage!(u128);
+float_storage!([u8; N], b8);
+float_storage!([u16; N], b16);
+float_storage!([u32; N], b32);
+float_storage!([u64; N], b64);
+float_storage!([u128; N], b128);
