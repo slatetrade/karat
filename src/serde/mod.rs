@@ -28,8 +28,12 @@
 //! [`Wrapping<T>`](crate::Wrapping) and [`Saturating<T>`](crate::Saturating) serialize and
 //! deserialize transparently as `T`, while the helper modules below take the integer itself; and
 //! [`FixedBits`](crate::FixedBits) is written and read as its fixed-width `0x` hexadecimal text in
-//! every format (human-readable and binary alike), with [`fixed_hex`], [`be_bytes`] and
-//! [`le_bytes`] also accepting it.
+//! every format (human-readable and binary alike), with [`fixed_hex`], [`be_bytes`], [`le_bytes`],
+//! [`raw_bytes`], and [`hex_no_prefix`] also accepting it; and [`FixedBytes`](crate::FixedBytes)
+//! and [`FixedHash`](crate::FixedHash) likewise serialize and deserialize deterministically as
+//! fixed-width `0x` lowercase hexadecimal strings in every format (via an inline stack buffer up
+//! to 520 bits and `collect_str` above), with [`fixed_hex`], [`raw_bytes`], and [`hex_no_prefix`]
+//! also accepting them.
 //! The table of the classes and the details are in [`serde`](crate::Uint#serde).
 //!
 //! The text of [`FixedBits`](crate::FixedBits), of an integer above 128 bits, and of a `Scaled`
@@ -46,11 +50,18 @@
 //! right kind that karat rejects gets the text of std's error of its path: the text of
 //! [`TryFromIntError`](core::num::TryFromIntError) for a number outside the range of an integer,
 //! that of [`ParseIntError`](core::num::ParseIntError) for a string that does not parse as one, and
-//! the [`ParseError`] of a decimal. An error that a format builds without karat's description of the
-//! expected input passes through as the format wrote it and may name the input: ciborium's type
-//! errors, toml's line of the value, and serde's buffer of untagged enums and flattened structs
-//! when it meets a 128-bit integer. So does every other error of the format, such as the end of the
-//! input, an I/O error or a missing field, with its category.
+//! the [`ParseError`] of a decimal. A string that does not read as a
+//! [`FixedBytes`](crate::FixedBytes) or a [`FixedHash`](crate::FixedHash), and in [`hex_no_prefix`]
+//! as a [`FixedBits`](crate::FixedBits), gets the text of
+//! [`ParseBytesError`](crate::ParseBytesError), such as
+//! `hexadecimal string does not match the width` or
+//! `hexadecimal string sets bits above the bit width`. The default of `FixedBits`, and
+//! [`fixed_hex`] of every other type, say `expected n hexadecimal digits` and give std's text
+//! instead. An error that a format builds without karat's description of the expected input passes
+//! through as the format wrote it and may name the input: ciborium's type errors, toml's line of
+//! the value, and serde's buffer of untagged enums and flattened structs when it meets a 128-bit
+//! integer. So does every other error of the format, such as the end of the input, an I/O error or
+//! a missing field, with its category.
 //!
 //! # Where the defaults of the integers fall short
 //!
@@ -78,6 +89,10 @@
 //!   serde-json-core, reads no value of 0 to 64 bits or of more than 128 bits, and none of 65 to
 //!   128 bits, as for `u128`. [`typed`] asks such a format for the type of the value, and so
 //!   reads every value there but one of 65 to 128 bits.
+//! - ciborium's `from_reader` reads a string or a byte string through a buffer of 4096 bytes and
+//!   rejects a longer one: the decimal text of an integer above 4096 digits, a `0x` hexadecimal
+//!   text above 16376 bits, and [`raw_bytes`] above 32768 bits. `from_reader_with_buffer` reads
+//!   them with a larger buffer.
 //! - serde_test's bare deserializer panics when it is asked whether it is human-readable, so a test
 //!   wraps a value of 0 to 64 or of more than 128 bits with `readable()` or `compact()`.
 //! - A karat integer takes a decimal string, so in an untagged enum of an integer and a string, the
@@ -99,9 +114,26 @@
 //!   `u128`, and their `NonZero`.
 //! - [`fixed_hex`]: `0x` and two lowercase hexadecimal digits for each byte of the width, the
 //!   pattern of the `Bits` bits of a negative `Int` and the default form of
-//!   [`FixedBits`](crate::FixedBits). Its trait [`FixedHex`](fixed_hex::FixedHex) takes `Uint`,
-//!   `Int`, `NonZeroUint`, `NonZeroInt` and `FixedBits`, the native integers from `u8` to `u128`
-//!   and from `i8` to `i128`, and their `NonZero`.
+//!   [`FixedBits`](crate::FixedBits), [`FixedBytes`](crate::FixedBytes), and
+//!   [`FixedHash`](crate::FixedHash). Its trait [`FixedHex`](fixed_hex::FixedHex) takes `Uint`,
+//!   `Int`, `NonZeroUint`, `NonZeroInt`, `FixedBits`, `FixedBytes`, `FixedHash`, the native
+//!   integers from `u8` to `u128` and from `i8` to `i128`, and their `NonZero`.
+//! - [`raw_bytes`]: canonical big-endian wire bytes via `serialize_bytes` / `deserialize_bytes`
+//!   (accepting byte slices/buffers and byte sequences such as JSON `[u8, ...]` arrays) at every
+//!   width and in every storage. Its trait [`RawBytes`](raw_bytes::RawBytes) takes `FixedBytes`,
+//!   `FixedHash`, and `FixedBits`.
+//! - [`hex_no_prefix`]: `2 * BYTES` lowercase hexadecimal digits without a `0x` prefix, reading
+//!   either bare hex digits or `0x`/`0X`-prefixed hex digits. Its trait
+//!   [`HexNoPrefix`](hex_no_prefix::HexNoPrefix) takes `FixedBytes`, `FixedHash`, and `FixedBits`.
+//! - `eip55` (requires the `eip55` feature): EIP-55 mixed-case checksummed `"0x..."` Ethereum
+//!   addresses, accepting all-lowercase, all-uppercase, or valid mixed-case on read while
+//!   rejecting bad mixed-case checksums. Its trait `eip55::Eip55` takes `FixedHash<U160, R>`.
+//! - `eip55_strict` (requires the `eip55` feature): EIP-55 mixed-case checksummed `"0x..."`
+//!   Ethereum addresses requiring exact EIP-55 capitalization on read. Its trait
+//!   `eip55_strict::Eip55Strict` takes `FixedHash<U160, R>`.
+//! - `base58` (requires the `bs58` feature): plain Base58 text (Bitcoin/Solana alphabet, preserving
+//!   leading `0x00` bytes as `'1'`s, without the checksum of Base58Check), written from the stack
+//!   at every width. Its trait `base58::Base58` takes `FixedBytes` and `FixedHash`.
 //! - [`typed`]: the form of the defaults, read alone and by its type in every format: up to 128
 //!   bits the native integer of the class of the width, and above a decimal string. Its trait
 //!   [`Typed`](typed::Typed) takes `Uint`, `Int`, `NonZeroUint` and `NonZeroInt`.
@@ -177,15 +209,31 @@ use crate::{
   width::{Array, ArrayLength, ArraySize},
 };
 
+#[cfg(feature = "bs58")]
+pub(crate) use sealed::Base58Core;
 pub(crate) use sealed::{
-  BeBytesCore, DecimalStringCore, FixedHexCore, LeBytesCore, QuantityCore, RuintFormCore, TypedCore,
+  BeBytesCore, DecimalStringCore, FixedHexCore, HexNoPrefixCore, LeBytesCore, QuantityCore,
+  RawBytesCore, RuintFormCore, TypedCore,
 };
+#[cfg(feature = "eip55")]
+pub(crate) use sealed::{Eip55Core, Eip55StrictCore};
 
+#[cfg(feature = "bs58")]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "serde", feature = "bs58"))))]
+pub mod base58;
 pub mod be_bytes;
 pub mod decimal;
+#[cfg(feature = "eip55")]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "serde", feature = "eip55"))))]
+pub mod eip55;
+#[cfg(feature = "eip55")]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "serde", feature = "eip55"))))]
+pub mod eip55_strict;
 pub mod fixed_hex;
+pub mod hex_no_prefix;
 pub mod le_bytes;
 pub mod quantity;
+pub mod raw_bytes;
 pub mod ruint;
 #[cfg(test)]
 mod tests;
@@ -242,10 +290,23 @@ mod sealed {
     DecimalStringCore: decimal::DecimalString;
     QuantityCore: quantity::Quantity;
     FixedHexCore: fixed_hex::FixedHex;
+    HexNoPrefixCore: hex_no_prefix::HexNoPrefix;
     TypedCore: typed::Typed;
     BeBytesCore: be_bytes::BeBytes;
     LeBytesCore: le_bytes::LeBytes;
+    RawBytesCore: raw_bytes::RawBytes;
     RuintFormCore: ruint::RuintForm;
+  }
+
+  #[cfg(feature = "bs58")]
+  cores! {
+    Base58Core: base58::Base58;
+  }
+
+  #[cfg(feature = "eip55")]
+  cores! {
+    Eip55Core: eip55::Eip55;
+    Eip55StrictCore: eip55_strict::Eip55Strict;
   }
 }
 
@@ -438,6 +499,166 @@ macro_rules! reject_inputs {
 }
 
 pub(crate) use reject_inputs;
+
+/// Reads a string value of type `T` parsed by `parse`, rejecting non-string inputs with the fixed
+/// message of `expected`.
+#[cfg(any(feature = "eip55", feature = "bs58"))]
+struct ParsedStrVisitor<'a, T, Err> {
+  expected: Expected<'a>,
+  parse: fn(&str) -> Result<T, Err>,
+}
+
+#[cfg(any(feature = "eip55", feature = "bs58"))]
+impl<'de, T, Err> Visitor<'de> for ParsedStrVisitor<'_, T, Err> {
+  type Value = Result<T, Err>;
+
+  fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    self.expected.describe(f)
+  }
+
+  fn visit_str<E: de::Error>(self, text: &str) -> Result<Self::Value, E> {
+    Ok((self.parse)(text))
+  }
+
+  // `visit_borrowed_str` and (when `serde_core` has `alloc`) `visit_string` forward to
+  // `visit_str`. Every other kind of input is rejected with the fixed message.
+  reject_inputs! {
+    visit_bool(bool),
+    visit_i64(i64),
+    visit_i128(i128),
+    visit_u64(u64),
+    visit_u128(u128),
+    visit_f64(f64),
+    visit_char(char),
+    visit_bytes(&[u8]),
+    visit_borrowed_bytes(&'de [u8]),
+  }
+
+  fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+    Err(self.expected.reject())
+  }
+
+  fn visit_some<D: Deserializer<'de>>(self, _: D) -> Result<Self::Value, D::Error> {
+    Err(self.expected.reject())
+  }
+
+  fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+    Err(self.expected.reject())
+  }
+
+  fn visit_newtype_struct<D: Deserializer<'de>>(self, _: D) -> Result<Self::Value, D::Error> {
+    Err(self.expected.reject())
+  }
+
+  fn visit_seq<A: SeqAccess<'de>>(self, _: A) -> Result<Self::Value, A::Error> {
+    Err(self.expected.reject())
+  }
+
+  fn visit_map<A: MapAccess<'de>>(self, _: A) -> Result<Self::Value, A::Error> {
+    Err(self.expected.reject())
+  }
+
+  fn visit_enum<A: EnumAccess<'de>>(self, _: A) -> Result<Self::Value, A::Error> {
+    Err(self.expected.reject())
+  }
+}
+
+/// Reads an `Option<T>` encoded as a string: `None` from none or unit, and `Some` via
+/// [`ParsedStrVisitor`].
+#[cfg(any(feature = "eip55", feature = "bs58"))]
+struct ParsedStrOption<'a, T, Err> {
+  expected: Expected<'a>,
+  parse: fn(&str) -> Result<T, Err>,
+}
+
+#[cfg(any(feature = "eip55", feature = "bs58"))]
+impl<'de, T, Err> Visitor<'de> for ParsedStrOption<'_, T, Err> {
+  type Value = Result<Option<T>, Err>;
+
+  fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    self.expected.describe(f)
+  }
+
+  fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+    Ok(Ok(None))
+  }
+
+  fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+    Ok(Ok(None))
+  }
+
+  fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+    Ok(
+      deserializer
+        .deserialize_str(ParsedStrVisitor {
+          expected: self.expected,
+          parse: self.parse,
+        })?
+        .map(Some),
+    )
+  }
+
+  reject_inputs! {
+    visit_bool(bool),
+    visit_i64(i64),
+    visit_i128(i128),
+    visit_u64(u64),
+    visit_u128(u128),
+    visit_f64(f64),
+    visit_char(char),
+    visit_str(&str),
+    visit_bytes(&[u8]),
+    visit_borrowed_bytes(&'de [u8]),
+  }
+
+  fn visit_newtype_struct<D: Deserializer<'de>>(self, _: D) -> Result<Self::Value, D::Error> {
+    Err(self.expected.reject())
+  }
+
+  fn visit_seq<A: SeqAccess<'de>>(self, _: A) -> Result<Self::Value, A::Error> {
+    Err(self.expected.reject())
+  }
+
+  fn visit_map<A: MapAccess<'de>>(self, _: A) -> Result<Self::Value, A::Error> {
+    Err(self.expected.reject())
+  }
+
+  fn visit_enum<A: EnumAccess<'de>>(self, _: A) -> Result<Self::Value, A::Error> {
+    Err(self.expected.reject())
+  }
+}
+
+/// Reads a string-encoded value of type `T` parsed by `parse` through [`read`].
+#[cfg(any(feature = "eip55", feature = "bs58"))]
+pub(crate) fn read_str<'de, T, Err, D>(
+  deserializer: D,
+  description: &'static str,
+  parse: fn(&str) -> Result<T, Err>,
+) -> Result<T, D::Error>
+where
+  Err: fmt::Display,
+  D: Deserializer<'de>,
+{
+  read(deserializer, description, |deserializer, expected| {
+    deserializer.deserialize_str(ParsedStrVisitor { expected, parse })
+  })
+}
+
+/// Reads an `Option<T>` string-encoded value parsed by `parse` through [`read`].
+#[cfg(any(feature = "eip55", feature = "bs58"))]
+pub(crate) fn read_str_option<'de, T, Err, D>(
+  deserializer: D,
+  description: &'static str,
+  parse: fn(&str) -> Result<T, Err>,
+) -> Result<Option<T>, D::Error>
+where
+  Err: fmt::Display,
+  D: Deserializer<'de>,
+{
+  read(deserializer, description, |deserializer, expected| {
+    deserializer.deserialize_option(ParsedStrOption { expected, parse })
+  })
+}
 
 impl<'de, T> Visitor<'de> for TextVisitor<'_, T>
 where
