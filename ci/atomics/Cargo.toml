@@ -1,0 +1,32 @@
+[package]
+name = "karat-atomic-cells"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Builds and tests karat's atomics in the cells of `portable-atomic`, for CI."
+
+[lib]
+path = "src/lib.rs"
+test = false
+doctest = false
+bench = false
+
+# A workspace of its own: karat's manifest is a workspace root, and this package is not one of its
+# members.
+[workspace]
+
+[features]
+# One of the two ways in which a binary gives compare-and-swap to a target without it. The other is
+# `--cfg portable_atomic_unsafe_assume_single_core`.
+critical-section = ["portable-atomic/critical-section"]
+
+[dependencies]
+karat = { path = "../..", default-features = false, features = ["portable-atomic"] }
+portable-atomic = { version = "1", default-features = false }
+
+[lints.rust]
+rust_2018_idioms = { level = "warn", priority = -1 }
+single_use_lifetimes = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = [
+  'cfg(portable_atomic_unsafe_assume_single_core)',
+] }
