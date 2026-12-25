@@ -36,7 +36,11 @@ mod checks;
 pub mod client;
 
 /// The clients that `diesel` has.
-#[cfg(feature = "diesel-postgres")]
+#[cfg(any(
+  feature = "diesel-mariadb",
+  feature = "diesel-mysql",
+  feature = "diesel-postgres"
+))]
 pub mod diesel_client;
 
 // The examples of karat's docs, which need derives that karat does not turn on.

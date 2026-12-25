@@ -69,6 +69,23 @@ pub fn sql_state(_: DatabaseErrorKind, information: &Information) -> String {
   code.as_str().to_owned()
 }
 
+/// The server that `DATABASE_URL` names, by the word that `diesel` has for MariaDB.
+#[cfg(feature = "diesel-mariadb")]
+pub fn mariadb_url() -> String {
+  database_url().replacen("mysql:", "mariadb:", 1)
+}
+
+/// The code of an error of MySQL or MariaDB: a word where `diesel` knows the kind, since the code
+/// of the standard says less there, and else that code.
+#[cfg(any(feature = "diesel-mariadb", feature = "diesel-mysql"))]
+pub fn kind_or_state(kind: DatabaseErrorKind, information: &Information) -> String {
+  match kind {
+    DatabaseErrorKind::CheckViolation => "check".to_owned(),
+    DatabaseErrorKind::UniqueViolation => "unique".to_owned(),
+    _ => sql_state(kind, information),
+  }
+}
+
 /// The type of `diesel`'s that a value has in a statement on the backend `DB`.
 pub trait Typed<DB> {
   /// The type.
@@ -109,7 +126,11 @@ typed! {
 }
 
 /// The decimals, on a backend that has a type for one.
-#[cfg(feature = "diesel-postgres")]
+#[cfg(any(
+  feature = "diesel-mariadb",
+  feature = "diesel-mysql",
+  feature = "diesel-postgres"
+))]
 mod typed_decimals {
   use diesel::sql_types::Numeric;
   use karat::{Decimal, Rounded, Scaled};
@@ -132,6 +153,10 @@ mod typed_decimals {
     };
   }
 
+  #[cfg(feature = "diesel-mariadb")]
+  typed_decimals!(diesel::mariadb::Mariadb);
+  #[cfg(feature = "diesel-mysql")]
+  typed_decimals!(diesel::mysql::Mysql);
   #[cfg(feature = "diesel-postgres")]
   typed_decimals!(diesel::pg::Pg);
 }
@@ -166,6 +191,48 @@ mod typed_postgres {
   impl Typed<Pg> for u256 {
     type Sql = Numeric;
   }
+}
+
+/// What only MySQL and MariaDB have: integers of eight bits and those without a sign, and a
+/// `DECIMAL` for an integer above 64 bits.
+#[cfg(any(feature = "diesel-mariadb", feature = "diesel-mysql"))]
+mod typed_mysql {
+  use diesel::sql_types::{BigInt, Integer, Numeric, SmallInt, TinyInt, Unsigned};
+  use karat::{
+    Int, NonZeroUint, Uint,
+    typenum::{U8, U16, U24, U32, U64, U128, U215, U216},
+  };
+
+  use super::Typed;
+
+  macro_rules! typed_on {
+    ($backend:ty) => {
+      typed_on! { $backend:
+        Uint<U8> => Unsigned<TinyInt>;
+        Int<U8> => TinyInt;
+        Uint<U16> => Unsigned<SmallInt>;
+        Uint<U24> => Unsigned<Integer>;
+        Int<U24> => Integer;
+        Uint<U32> => Unsigned<Integer>;
+        Uint<U64> => Unsigned<BigInt>;
+        NonZeroUint<U64> => Unsigned<BigInt>;
+        Uint<U128> => Numeric;
+        Int<U128> => Numeric;
+        Uint<U215> => Numeric;
+        Int<U216> => Numeric;
+      }
+    };
+    ($backend:ty: $($ty:ty => $sql:ty;)+) => {$(
+      impl Typed<$backend> for $ty {
+        type Sql = $sql;
+      }
+    )+};
+  }
+
+  #[cfg(feature = "diesel-mariadb")]
+  typed_on!(diesel::mariadb::Mariadb);
+  #[cfg(feature = "diesel-mysql")]
+  typed_on!(diesel::mysql::Mysql);
 }
 
 /// Makes the module of a client, written `name: connection, backend, URL, statement, code`: the
@@ -303,8 +370,23 @@ macro_rules! client {
           "{sql}"
         );
       }
+
+      checks! {}
     }
   };
+}
+
+client! {
+  /// MariaDB.
+  #[cfg(feature = "diesel-mariadb")]
+  mariadb: diesel::MariadbConnection, diesel::mariadb::Mariadb, mariadb_url, str::to_owned,
+    kind_or_state
+}
+
+client! {
+  /// MySQL.
+  #[cfg(feature = "diesel-mysql")]
+  mysql: diesel::MysqlConnection, diesel::mysql::Mysql, database_url, str::to_owned, kind_or_state
 }
 
 client! {
