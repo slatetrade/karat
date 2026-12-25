@@ -1,12 +1,21 @@
-//! Implementations of [`RawCell`] for core's atomic integers of 8 to 64 bits and
-//! `portable-atomic`'s of 128 bits.
+//! Implementations of [`RawCell`] for core's atomics of 8 to 64 bits, and `portable-atomic`'s of
+//! 128 bits and of the widths that core lacks on the target.
 
 use core::sync::atomic::Ordering;
 
 use super::sealed::RawCell;
 
-// The atomics of 8 to 64 bits that the cells are: core's, and loom's in a test build under loom.
-#[cfg(not(all(test, loom)))]
+// The atomics of 8 to 64 bits that the cells are where the target has compare-and-swap: core's, and
+// loom's in a test build under loom.
+#[cfg(all(
+  any(
+    target_has_atomic = "8",
+    target_has_atomic = "16",
+    target_has_atomic = "32",
+    target_has_atomic = "64"
+  ),
+  not(all(test, loom))
+))]
 pub(super) use core::sync::atomic as cells;
 #[cfg(all(test, loom))]
 pub(super) use loom::sync::atomic as cells;
@@ -16,6 +25,12 @@ macro_rules! raw_cells {
     raw_cells!(@cell [$($gate)*] $ucell: $uraw, lock_free: $lock_free);
     raw_cells!(@cell [$($gate)*] $icell: $iraw, lock_free: $lock_free);
   )+};
+  (@portable $uint:ident $ucell:ident, $int:ident $icell:ident) => {
+    raw_cells! {
+      [feature = "portable-atomic"] portable_atomic::$ucell: $uint, portable_atomic::$icell: $int,
+        lock_free: portable_atomic::$ucell::is_lock_free();
+    }
+  };
   (@cell [$($gate:tt)*] $cell:ty: $raw:ty, lock_free: $lock_free:expr) => {
     #[cfg($($gate)*)]
     impl RawCell for $cell {
@@ -84,3 +99,5 @@ raw_cells! {
     portable_atomic::AtomicU128: u128, portable_atomic::AtomicI128: i128,
     lock_free: portable_atomic::AtomicU128::is_lock_free();
 }
+
+portable_rows!(raw_cells);

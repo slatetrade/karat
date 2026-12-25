@@ -2,10 +2,15 @@
 
 use core::sync::atomic::Ordering;
 
+#[cfg(any(
+  target_has_atomic = "8",
+  target_has_atomic = "16",
+  target_has_atomic = "32",
+  target_has_atomic = "64"
+))]
+use super::cell::cells;
 use super::{
-  Atomic, AtomicValue,
-  cell::cells,
-  failure_ordering,
+  Atomic, AtomicValue, failure_ordering,
   sealed::{AtomicBits, AtomicCell},
 };
 use crate::{FitsBits, Int, Uint, layout::Token};
@@ -15,6 +20,12 @@ macro_rules! atomic_integers {
     atomic_integers!(@impl [$($gate)*] Uint, $uint => $ucell, always_lock_free: $always);
     atomic_integers!(@impl [$($gate)*] Int, $int => $icell, always_lock_free: $always);
   )+};
+  (@portable $uint:ident $ucell:ident, $int:ident $icell:ident) => {
+    atomic_integers! {
+      [feature = "portable-atomic"] $uint => portable_atomic::$ucell, $int => portable_atomic::$icell,
+        always_lock_free: portable_atomic::$ucell::is_always_lock_free();
+    }
+  };
   (@fetch_nand Uint, $raw:ident, $self:ident, $value:ident, $order:ident) => {
     if Uint::<B, $raw>::BITS == $raw::BITS {
       Uint::wrap($self.cell.fetch_nand($value.repr, $order))
@@ -95,7 +106,7 @@ macro_rules! atomic_integers {
     impl<B: FitsBits<$raw> + AtomicBits> Atomic<$kind<B, $raw>> {
       /// Returns `true` if operations on this atomic type are always lock-free on this target.
       ///
-      /// Always `true` for core's cells, and `portable-atomic`'s answer for 128 bits.
+      /// Always `true` for core's cells, and `portable-atomic`'s answer for its own.
       #[must_use]
       #[inline]
       pub const fn is_always_lock_free() -> bool {
@@ -273,3 +284,5 @@ atomic_integers! {
     u128 => portable_atomic::AtomicU128, i128 => portable_atomic::AtomicI128,
     always_lock_free: portable_atomic::AtomicU128::is_always_lock_free();
 }
+
+portable_rows!(atomic_integers);

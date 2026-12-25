@@ -922,11 +922,15 @@ FEATURES
     `fetch_saturating_add` and `fetch_saturating_sub` against the range of the type; no wrapping
     arithmetic and no bit operations. Over `i128` and `u128` with the `portable-atomic` feature.
 - The `portable-atomic` feature: `Atomic` of 65 to 128 bits, `Uint<B, u128>` and `Int<B, i128>` in
-  `portable-atomic`'s `AtomicU128` and `AtomicI128`, on a target with atomic pointers, with the
-  aliases `AtomicU65` to `AtomicU127` and `AtomicI65` to `AtomicI127`. It turns on `portable-atomic`
-  with its `fallback` feature and nothing else, and `std` gives that crate its own `std` feature.
-  Where a target has no 128-bit compare-and-swap, `portable-atomic` takes a global lock, which
-  `is_lock_free` reports. karat needs `portable-atomic` 1.14 or later.
+  `portable-atomic`'s `AtomicU128` and `AtomicI128`, with the aliases `AtomicU65` to `AtomicU127`
+  and `AtomicI65` to `AtomicI127`. It turns on `portable-atomic` with its `fallback` feature and
+  nothing else, and `std` gives that crate its own `std` feature. Where a target has no 128-bit
+  compare-and-swap, `portable-atomic` takes a global lock, which `is_lock_free` reports. karat needs
+  `portable-atomic` 1.14 or later.
+  - The widths at which core has no compare-and-swap on the target too, in that crate's cells: 33 to
+    64 bits on `thumbv7em-none-eabihf`, and every width on `thumbv6m-none-eabi`, there in a build
+    that turns on `portable-atomic`'s `critical-section` feature or its `unsafe-assume-single-core`
+    option. Where core has the cell, the cell is core's with the feature too.
 - The section "Stack" of the crate docs: the deepest stack that the main operations of the integers
   and the decimals take at each width, measured on CI on three bare-metal targets and on x86-64, as
   a reference for sizing a stack.
