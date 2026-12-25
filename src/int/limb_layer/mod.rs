@@ -10746,534 +10746,1067 @@ macro_rules! limb_layer {
       rem_slice_need(vn, mn, carry, t)
     }
 
-    /// Writes the `out.len()` limbs of `value` from limb `at` on, shifted right by `shift` bits,
-    /// to `out`: the low bits of each limb above come down into the one below, and beyond `value`
-    /// there are none. Requires `shift < B` and `at + out.len() <= value.len()`.
-    const fn shift_right_into(out: &mut [Limb], value: &[Limb], at: usize, shift: u32) {
-      let mut i = 0;
-      while i < out.len() {
-        out[i] = value[at + i] >> shift;
-        // A shift of zero takes no bits from the limb above, and the shift by `B` bits would
-        // overflow.
-        if shift > 0 && at + i + 1 < value.len() {
-          out[i] |= value[at + i + 1] << (Limb::BITS - shift);
-        }
-        i += 1;
-      }
-    }
-
-    /// The significant limbs of `value >> shift`, computed without the shift, and without `B * N`,
-    /// which a 16-bit `usize` does not hold at the widest storages.
-    const fn shifted_limbs<const N: usize>(value: &[Limb; N], shift: u32) -> usize {
-      let len = significant_limbs(value);
-      let (at, bits) = ((shift / Limb::BITS) as usize, shift % Limb::BITS);
-      if len <= at {
-        0
-      } else if value[len - 1] >> bits != 0 {
-        len - at
-      } else {
-        len - at - 1
-      }
-    }
-
-    /// Divides `np` by `dp` modulo `2^(B * np.len())` in place, leaving the quotient in `np`: each
-    /// step finds the limb that clears the lowest limb of what remains, from `dp[0]` odd and its
-    /// inverse modulo `2^B`. Requires `1 <= dp.len() <= np.len()`.
-    const fn exact_divide_schoolbook(np: &mut [Limb], dp: &[Limb], inverse: Limb) {
-      let (n, m) = (np.len(), dp.len());
-      debug_assert!(
-        m >= 1 && m <= n && dp[0] & 1 == 1 && dp[0].wrapping_mul(inverse) == 1,
-        "invalid exact schoolbook arguments"
-      );
-      let mut i = 0;
-      while i < n {
-        let q = np[i].wrapping_mul(inverse);
-        // The limbs from `n` up take no part in the quotient, and the last step writes straight to
-        // `np[n - 1]`.
-        if i + 1 < n {
-          let len = smaller(m, n - i);
-          let mut carry = submul_limb(np, i, dp, len, q);
-          let mut k = i + len;
-          while k < n && carry != 0 {
-            let (difference, borrow) = np[k].overflowing_sub(carry);
-            np[k] = difference;
-            carry = borrow as Limb;
-            k += 1;
-          }
-          debug_assert!(np[i] == 0, "Hensel step did not clear the limb");
-        }
-        np[i] = q;
-        i += 1;
-      }
-    }
-
-    /// Divides the `2 * n` limbs of `np` by the `n` limbs of `dp` from the low end, in place: the
-    /// quotient modulo `2^(B * n)` takes `np[..n]`, and `np[n..]` becomes the limbs of
-    /// `(np - quotient * dp) / 2^(B * n)`, whose borrow out of the top limb is returned (GMP's
-    /// `mpn_sbpi1_bdiv_qr`). `dp[0]` is odd, with `inverse` its inverse modulo `2^B`.
-    const fn exact_divide_qr_schoolbook(np: &mut [Limb], dp: &[Limb], inverse: Limb) -> Limb {
-      let n = dp.len();
-      debug_assert!(
-        n >= 1 && np.len() == 2 * n && dp[0].wrapping_mul(inverse) == 1,
-        "invalid exact schoolbook arguments"
-      );
-      let mut owed: Limb = 0;
-      let mut i = 0;
-      while i < n {
-        let q = np[i].wrapping_mul(inverse);
-        let high = submul_limb(np, i, dp, n, q);
-        debug_assert!(np[i] == 0, "Hensel step did not clear the limb");
-        // The step's high limb and the borrow of the step before come off the limb above the
-        // window, and at most one of the two subtractions borrows.
-        let (difference, first) = np[i + n].overflowing_sub(high);
-        let (difference, second) = difference.overflowing_sub(owed);
-        np[i + n] = difference;
-        owed = (first || second) as Limb;
-        np[i] = q;
-        i += 1;
-      }
-      owed
-    }
-
-    /// `exact_divide_qr_schoolbook` by halves from `t.division_halves` limbs (GMP's
-    /// `mpn_dcpi1_bdiv_qr_n`): the quotient's low half from the low limbs, its product by the
-    /// divisor's other limbs taken off the rest, and the same for the high half. Returns the borrow
-    /// out of the top limb, the sum of its four subtractions' borrows, and requires `scratch` to
-    /// hold at least `exact_divide_qr_need(dp.len(), t)` limbs.
-    const fn exact_divide_qr(
-      np: &mut [Limb],
-      dp: &[Limb],
-      inverse: Limb,
-      scratch: &mut [Limb],
+    /// Writes the magnitude `value` modulo the nonzero `modulus` into `out`, of as many limbs as
+    /// `modulus`, using `work` only when `rem_takes_work` holds.
+    pub(crate) const fn residue_into<const SIGNED: bool>(
+      out: &mut [Limb],
+      value: MagSlice<'_, SIGNED>,
+      modulus: MagSlice<'_, SIGNED>,
+      work: &mut [Limb],
       t: Thresholds,
-    ) -> Limb {
-      let n = dp.len();
-      debug_assert!(n >= 1 && np.len() == 2 * n, "invalid Hensel halves lengths");
-      if n < t.division_halves || n < 2 {
-        return exact_divide_qr_schoolbook(np, dp, inverse);
+    ) {
+      let (vn, mn) = (value.len(), modulus.len());
+      debug_assert!(mn >= 1 && out.len() == mn, "invalid residue_into lengths");
+      if matches!(cmp_mag(value, modulus), Ordering::Less) {
+        let (low, high) = out.split_at_mut(vn);
+        value.copy_into(low);
+        clear(high);
+        return;
       }
-      let lo = n / 2;
-      let hi = n - lo;
-      let owed = exact_divide_qr(
-        np.split_at_mut(2 * lo).0,
-        dp.split_at(lo).0,
-        inverse,
-        scratch,
-        t,
-      );
-      let mut out;
-      {
-        let (tp, rest) = scratch.split_at_mut(n);
-        let (quotient, above) = np.split_at_mut(lo);
-        multiply(tp, quotient, dp.split_at(lo).1, rest, t);
-        out = sub_assign(above, tp) as Limb;
-        out += sub_assign(above.split_at_mut(lo).1, &[owed]) as Limb;
+      if mn == 1 {
+        out[0] = remainder_by_limb(value, modulus.limb(0));
+        return;
       }
-      let owed = exact_divide_qr(
-        part_mut(np, lo, 2 * hi),
-        dp.split_at(hi).0,
-        inverse,
-        scratch,
-        t,
+      let shift = modulus.limb(mn - 1).leading_zeros();
+      if vn == mn && shift < value.limb(vn - 1).leading_zeros() + Limb::BITS / 2 {
+        value.copy_into(out);
+        let vz = value.limb(vn - 1).leading_zeros();
+        if vz == shift {
+          let borrow = sub_mag_assign(out, modulus);
+          debug_assert!(!borrow, "same-bit-length remainder borrowed");
+        } else {
+          let est = top_bits(value.limb(vn - 1), value.limb(vn - 2), vz)
+            / top_bits(modulus.limb(mn - 1), modulus.limb(mn - 2), vz);
+          if submul_mag_limb(out, modulus, est) != 0 {
+            let carry = add_mag_n(out, modulus);
+            debug_assert!(carry, "the add-back cancels the borrow");
+          }
+        }
+        return;
+      }
+      debug_assert!(
+        work.len() >= residue_need(value, modulus, t),
+        "the working space is short"
       );
-      {
-        let (tp, rest) = scratch.split_at_mut(n);
-        let (low, above) = np.split_at_mut(n);
-        multiply(tp, low.split_at(lo).1, dp.split_at(hi).1, rest, t);
-        out += sub_assign(above, tp) as Limb;
-        out += sub_assign(above.split_at_mut(hi).1, &[owed]) as Limb;
+      let (np, rest) = work.split_at_mut(vn + 1);
+      let (dp, rest) = rest.split_at_mut(mn);
+      let lost = modulus.shift_left_into(dp, shift);
+      debug_assert!(lost == 0, "normalization dropped divisor bits");
+      let top = value.shift_left_into(np.split_at_mut(vn).0, shift);
+      np[vn] = top;
+      let nn = if top != 0 { vn + 1 } else { vn };
+      let (np, _) = np.split_at_mut(nn);
+      let v = reciprocal_pair(dp[mn - 1], dp[mn - 2]);
+      if mn >= t.division_halves && vn >= mn + t.division_halves {
+        let qn = nn - mn;
+        let (qp, scratch) = rest.split_at_mut(qn);
+        let _ = divide_by_halves(qp, np, dp, v, scratch, t);
+      } else {
+        let _ = divide_schoolbook(np, dp, v);
+      }
+      let mut i = 0;
+      while i < mn {
+        let mut limb = np[i] >> shift;
+        if shift > 0 && i + 1 < mn {
+          limb |= np[i + 1] << (Limb::BITS - shift);
+        }
+        out[i] = limb;
+        i += 1;
+      }
+    }
+
+    /// Replaces the residue in `acc`, of as many limbs as `modulus` and below it, with that of its
+    /// negation.
+    pub(crate) const fn negate_residue<const SIGNED: bool>(
+      acc: &mut [Limb],
+      modulus: MagSlice<'_, SIGNED>,
+    ) {
+      if slice_significant(acc) > 0 {
+        rsub_mag_assign(acc, modulus);
+      }
+    }
+
+    /// The value of `dividend[..len]`, trimmed, modulo the nonzero magnitude `modulus`, by a
+    /// division step in `dividend` and in two arrays of the storage: the modulus, whose place the
+    /// remainder takes, and its normalized copy.
+    const fn remainder_in_place<const N: usize, const SIGNED: bool>(
+      dividend: &mut [Limb],
+      len: usize,
+      modulus: MagSlice<'_, SIGNED>,
+    ) -> [Limb; N] {
+      let (mut out, mut scratch) = ([0; N], [0; N]);
+      let mn = modulus.len();
+      let value = dividend.split_at(len).0;
+      if len < mn || (len == mn && is_below_mag(value, modulus)) {
+        copy_limbs(out.split_at_mut(len).0, value);
+        return out;
+      }
+      modulus.copy_into(out.split_at_mut(mn).0);
+      rem_step_in_place(dividend, len, &mut out, mn, &mut scratch, THRESHOLDS);
+      out
+    }
+
+    /// The magnitude `value` modulo the nonzero `modulus`, in three arrays of the storage, each an
+    /// object of its own.
+    #[inline(never)]
+    pub(crate) const fn residue_single_arrays<const N: usize, const SIGNED: bool>(
+      value: MagSlice<'_, SIGNED>,
+      modulus: MagSlice<'_, SIGNED>,
+    ) -> [Limb; N] {
+      let mut dividend = [0; N];
+      value.copy_into(dividend.split_at_mut(value.len()).0);
+      remainder_in_place(&mut dividend, value.len(), modulus)
+    }
+
+    /// Builds a strictly increasing geometric ladder of at most 170 limb lengths from `min_t` up
+    /// to `n`, independent of `n` at every interior point so monotone recurrences evaluated along
+    /// the ladder stay monotone in `n`.
+    const fn build_up_ladder(n: usize, min_t: usize) -> ([usize; 170], usize) {
+      let mut pts = [0usize; 170];
+      let mut len = 0;
+      let mut cur = min_t;
+      while cur < n {
+        pts[len] = cur;
+        len += 1;
+        let step = if cur >= 3 { cur / 3 } else { 1 };
+        if step >= n - cur {
+          break;
+        }
+        cur += step;
+      }
+      pts[len] = n;
+      len += 1;
+      (pts, len)
+    }
+
+    /// Reads the value at the smallest ladder point in `pts[..end]` that is at least `target`, or
+    /// zero below `min_t`.
+    const fn lookup_up_ladder(
+      pts: &[usize; 170],
+      dp: &[usize; 170],
+      end: usize,
+      target: usize,
+      min_t: usize,
+    ) -> usize {
+      if target < min_t {
+        return 0;
+      }
+      let mut j = end - 1;
+      while j > 0 && pts[j - 1] >= target {
+        j -= 1;
+      }
+      dp[j]
+    }
+
+    /// Monotone `O(log n)` upper bound on `square_need(r, t)` for all `1 <= r <= n`.
+    const fn square_need_upto(n: usize, t: Thresholds) -> usize {
+      let min_t = larger(t.square_karatsuba, 2);
+      if n < min_t {
+        return 0;
+      }
+      let (pts, len) = build_up_ladder(n, min_t);
+      let mut dp = [0usize; 170];
+      let mut i = 0;
+      while i < len {
+        let x = pts[i];
+        let mut best = if i > 0 { dp[i - 1] } else { 0 };
+        let r_k = if t.square_toom3 > min_t {
+          smaller(x, t.square_toom3 - 1)
+        } else {
+          0
+        };
+        if r_k >= min_t {
+          let hk = r_k - r_k / 2;
+          best = larger(
+            best,
+            hk.saturating_mul(2)
+              .saturating_add(lookup_up_ladder(&pts, &dp, i, hk, min_t)),
+          );
+        }
+        let min_3 = larger(t.square_toom3, 3);
+        if x >= min_3 {
+          let r_3 = if t.square_toom4 > t.square_toom3 {
+            smaller(x, t.square_toom4 - 1)
+          } else {
+            x
+          };
+          if r_3 >= min_3 {
+            let k3 = r_3.div_ceil(3);
+            best = larger(
+              best,
+              k3.saturating_mul(6)
+                .saturating_add(6)
+                .saturating_add(lookup_up_ladder(&pts, &dp, i, k3 + 1, min_t)),
+            );
+          }
+        }
+        if x >= larger(t.square_toom4, 4) {
+          let k4 = x.div_ceil(4);
+          let rec = larger(k4 + 1, lookup_up_ladder(&pts, &dp, i, k4 + 1, min_t));
+          best = larger(
+            best,
+            k4.saturating_mul(8).saturating_add(8).saturating_add(rec),
+          );
+        }
+        dp[i] = best;
+        i += 1;
+      }
+      dp[len - 1]
+    }
+
+    /// Monotone `O(log n)` upper bound on `multiply_need(a, b, t)` for all `1 <= b <= a <= n`.
+    const fn mul_bal_need_upto(n: usize, t: Thresholds) -> usize {
+      let min_t = larger(t.karatsuba, 2);
+      if n < min_t {
+        return 0;
+      }
+      let (pts, len) = build_up_ladder(n, min_t);
+      let mut dp = [0usize; 170];
+      let mut i = 0;
+      while i < len {
+        let x = pts[i];
+        let mut best = if i > 0 { dp[i - 1] } else { 0 };
+        let h = x - x / 2;
+        best = larger(
+          best,
+          h.saturating_mul(2)
+            .saturating_add(lookup_up_ladder(&pts, &dp, i, h, min_t)),
+        );
+        if x >= larger(t.toom3, 3) {
+          let k3 = x.div_ceil(3);
+          best = larger(
+            best,
+            k3.saturating_mul(6)
+              .saturating_add(6)
+              .saturating_add(lookup_up_ladder(&pts, &dp, i, k3 + 1, min_t)),
+          );
+        }
+        if x >= larger(t.toom4, 4) {
+          let k4 = x.div_ceil(4);
+          let rec = larger(k4 + 1, lookup_up_ladder(&pts, &dp, i, k4 + 1, min_t));
+          best = larger(
+            best,
+            k4.saturating_mul(8).saturating_add(8).saturating_add(rec),
+          );
+        }
+        dp[i] = best;
+        i += 1;
+      }
+      dp[len - 1]
+    }
+
+    /// Monotone `O(log n)` upper bound on `multiply_need(a, b, t)` for `1 <= a <= an` and
+    /// `1 <= b <= bn`.
+    const fn multiply_need_upto(an: usize, bn: usize, t: Thresholds) -> usize {
+      let (an, bn) = if an < bn { (bn, an) } else { (an, bn) };
+      let min_t = larger(t.karatsuba, 2);
+      if bn < min_t {
+        return 0;
+      }
+      let mut best = 0;
+      let b_p2 = smaller(bn, an / 2);
+      if b_p2 >= min_t {
+        best = larger(
+          best,
+          b_p2.saturating_mul(2).saturating_add(mul_bal_need_upto(b_p2, t)),
+        );
+      }
+      let b_p1 = smaller(bn, an.div_ceil(2));
+      if b_p1 >= min_t {
+        best = larger(
+          best,
+          (b_p1.saturating_mul(2) - 1).saturating_add(mul_bal_need_upto(b_p1, t)),
+        );
+      }
+      let a_k = smaller(an, bn.saturating_mul(2) - 1);
+      if a_k >= min_t {
+        let hk = a_k - a_k / 2;
+        best = larger(
+          best,
+          hk.saturating_mul(2).saturating_add(mul_bal_need_upto(hk, t)),
+        );
+      }
+      let k3_max = (bn - 1) / 2;
+      if k3_max >= 1 {
+        let a_3 = smaller(an, k3_max.saturating_mul(3));
+        if a_3 >= larger(t.toom3, 3) {
+          let k3 = a_3.div_ceil(3);
+          best = larger(
+            best,
+            k3.saturating_mul(6)
+              .saturating_add(6)
+              .saturating_add(mul_bal_need_upto(k3 + 1, t)),
+          );
+        }
+      }
+      let k4_max = (bn - 1) / 3;
+      if k4_max >= 1 {
+        let a_4 = smaller(an, k4_max.saturating_mul(4));
+        if a_4 >= larger(t.toom4, 4) {
+          let k4 = a_4.div_ceil(4);
+          let rec = larger(k4 + 1, mul_bal_need_upto(k4 + 1, t));
+          best = larger(
+            best,
+            k4.saturating_mul(8).saturating_add(8).saturating_add(rec),
+          );
+        }
+      }
+      best
+    }
+
+    /// Monotone `O(log n)` upper bound on `divide_halves_need(m, t)` for `m <= n`.
+    const fn divide_halves_need_upto(n: usize, t: Thresholds) -> usize {
+      let mut best = 0;
+      let mut cur = n;
+      let min_d = larger(t.division_halves, 2);
+      while cur >= min_d {
+        let hi = cur.div_ceil(2);
+        let lo = cur / 2;
+        best = larger(best, cur.saturating_add(multiply_need_upto(hi, lo, t)));
+        cur = hi;
+      }
+      best
+    }
+
+    /// Monotone upper bound on `rem_slice_need(vn, mn, carry, t)` across `1 <= vn <= max_vn` and
+    /// either `carry`. It saturates.
+    const fn rem_slice_need_upto(max_vn: usize, mn: usize, t: Thresholds) -> usize {
+      if mn < 2 || max_vn < mn {
+        return 0;
+      }
+      let halves = if mn >= t.division_halves && max_vn >= mn.saturating_add(t.division_halves) {
+        (max_vn + 1 - mn).saturating_add(larger(
+          divide_halves_need_upto(mn, t),
+          mn.saturating_add(multiply_need_upto(mn - 1, mn / 2, t)),
+        ))
+      } else {
+        0
+      };
+      max_vn
+        .saturating_add(1)
+        .saturating_add(mn)
+        .saturating_add(halves)
+    }
+
+    /// Monotone `O(log mn)` upper bound on `rem_wide_total_need(p, mn, carry, t)` for
+    /// `1 <= p <= 2 * mn` and either `carry`.
+    const fn rem_wide_2mn_upto(mn: usize, t: Thresholds) -> usize {
+      if mn < 2 {
+        return mn.saturating_mul(2);
+      }
+      if mn < t.division_halves {
+        return mn.saturating_mul(3).saturating_add(1);
+      }
+      let mut best = mn
+        .saturating_mul(4)
+        .saturating_add(2)
+        .saturating_add(divide_halves_need_upto(mn, t));
+      if mn >= t.division_halves.saturating_add(t.karatsuba) {
+        let m_hi = mn.saturating_mul(2) / 3;
+        let half = mn / 2;
+        let third = mn / 3;
+        let b1 = mn
+          .saturating_mul(3)
+          .saturating_add(2)
+          .saturating_add(m_hi.saturating_mul(2))
+          .saturating_add(multiply_need_upto(m_hi, half, t));
+        let b2 = mn
+          .saturating_mul(3)
+          .saturating_add(2)
+          .saturating_add(half.saturating_mul(2))
+          .saturating_add(multiply_need_upto(mn - t.division_halves, half, t));
+        let b3 = mn
+          .saturating_mul(5)
+          .saturating_add(2)
+          .saturating_add(mul_bal_need_upto(third, t));
+        best = larger(larger(best, b1), larger(b2, b3));
+      }
+      best
+    }
+
+    /// Total limbs of `work` that `rem_wide_in` touches when `work[..pn]` holds the dividend, of
+    /// `pn` significant limbs, and `divisor` has `mn`: with the dividend's own limbs, those of
+    /// `rem_slice_need`, whose `carry` it takes. It saturates.
+    const fn rem_wide_total_need(pn: usize, mn: usize, carry: bool, t: Thresholds) -> usize {
+      if mn < 2 || pn < mn {
+        pn
+      } else {
+        rem_slice_need(pn, mn, carry, t)
+      }
+    }
+
+    /// The most that `rem_wide_total_need` gives for the product of two nonzero factors of `pn`
+    /// limbs together, which has `pn` or `pn - 1` significant limbs: a longer dividend can take
+    /// less scratch.
+    const fn rem_product_need(pn: usize, mn: usize, t: Thresholds) -> usize {
+      let shorter = pn.saturating_sub(1);
+      larger(
+        larger(
+          rem_wide_total_need(pn, mn, false, t),
+          rem_wide_total_need(pn, mn, true, t),
+        ),
+        larger(
+          rem_wide_total_need(shorter, mn, false, t),
+          rem_wide_total_need(shorter, mn, true, t),
+        ),
+      )
+    }
+
+    /// Reduces the dividend in `work[..pn]` modulo the nonzero magnitude `divisor` in place,
+    /// writing the remainder into `out`, of as many limbs as `divisor`. Requires `work` to hold at
+    /// least the limbs that `rem_wide_total_need` gives for the significant length of
+    /// `work[..pn]`.
+    const fn rem_wide_in<const SIGNED: bool>(
+      out: &mut [Limb],
+      work: &mut [Limb],
+      pn: usize,
+      divisor: MagSlice<'_, SIGNED>,
+      t: Thresholds,
+    ) {
+      let mn = divisor.len();
+      debug_assert!(
+        mn >= 1 && out.len() == mn && work.len() >= pn,
+        "invalid rem_wide_in lengths"
+      );
+      let pn_sig = slice_significant(work.split_at(pn).0);
+      if pn_sig < mn {
+        let (low, high) = out.split_at_mut(pn_sig);
+        copy_limbs(low, work.split_at(pn_sig).0);
+        clear(high);
+        return;
+      }
+      if mn == 1 {
+        let dividend = MagSlice::<false>::plain(work.split_at(pn_sig).0);
+        out[0] = remainder_by_limb(dividend, divisor.limb(0));
+        return;
+      }
+      let shift = divisor.limb(mn - 1).leading_zeros();
+      debug_assert!(
+        work.len() >= rem_wide_total_need(pn_sig, mn, work[pn_sig - 1].leading_zeros() < shift, t),
+        "the working space is short"
+      );
+      let (dividend, rest) = work.split_at_mut(pn_sig + 1);
+      let (dp, after_dp) = rest.split_at_mut(mn);
+      let lost = divisor.shift_left_into(dp, shift);
+      debug_assert!(lost == 0, "normalization dropped divisor bits");
+      let top = if shift == 0 {
+        0
+      } else {
+        shl_assign(dividend.split_at_mut(pn_sig).0, shift)
+      };
+      dividend[pn_sig] = top;
+      let nn = if top != 0 { pn_sig + 1 } else { pn_sig };
+      let (np, _) = dividend.split_at_mut(nn);
+      let v = reciprocal_pair(dp[mn - 1], dp[mn - 2]);
+      if mn >= t.division_halves && pn_sig >= mn + t.division_halves {
+        let qn = nn - mn;
+        let (qp, scratch) = after_dp.split_at_mut(qn);
+        let _ = divide_by_halves(qp, np, dp, v, scratch, t);
+      } else {
+        let _ = divide_schoolbook(np, dp, v);
+      }
+      let mut i = 0;
+      while i < mn {
+        let mut limb = np[i] >> shift;
+        if shift > 0 && i + 1 < mn {
+          limb |= np[i + 1] << (Limb::BITS - shift);
+        }
+        out[i] = limb;
+        i += 1;
+      }
+    }
+
+    /// Whether `mul_mod_into` reduces operands of `long` limbs and of `other`, no more, before it
+    /// multiplies them, modulo a modulus of `mn`. That saves the rows of the product and of its
+    /// reduction for the limbs that `long` has above `mn`, and takes a division of its own, whose
+    /// reciprocal and shifts cost about 16 limb products: an operand that is hardly longer than the
+    /// modulus multiplies as it is.
+    const fn reduces_first(long: usize, other: usize, mn: usize) -> bool {
+      let more = long.saturating_sub(mn);
+      more.saturating_mul(other) >= 16 && more.saturating_mul(8) >= mn
+    }
+
+    /// At least the limbs of working space that `mul_mod_into` takes for nonzero operands of `la` and
+    /// `lb` significant limbs and a modulus of `mn`. It saturates.
+    ///
+    /// For operands that multiply as they are, the product and its scratch, or the reduction of any
+    /// product of these lengths. Where `reduces_first` holds, the division that reduces the longer
+    /// one, and then the same for its residue, of any length up to that of the modulus; the residue
+    /// of a second one keeps `mn` limbs beside the division that gives it and beside the product.
+    pub(crate) const fn mul_mod_need(la: usize, lb: usize, mn: usize, t: Thresholds) -> usize {
+      let (long, other) = (larger(la, lb), smaller(la, lb));
+      if !reduces_first(long, other, mn) {
+        let pn = la.saturating_add(lb);
+        return larger(
+          pn.saturating_add(multiply_need(la, lb, t)),
+          rem_product_need(pn, mn, t),
+        );
+      }
+      let first = rem_slice_need_by_lengths(long, mn, t);
+      let (kept, second) = if other > mn {
+        (mn, rem_slice_need_by_lengths(other, mn, t))
+      } else {
+        (0, 0)
+      };
+      let factor = smaller(other, mn);
+      let pn = mn.saturating_add(factor);
+      let product = pn.saturating_add(multiply_need_upto(mn, factor, t));
+      larger(
+        larger(first, kept.saturating_add(larger(second, product))),
+        smaller(rem_slice_need_upto(pn, mn, t), rem_wide_2mn_upto(mn, t)),
+      )
+    }
+
+    /// Closed-form bound on `mul_mod_need` for any operands of a storage of `n` limbs: zero at no
+    /// limbs, two at one limb, `3 * n + 1` below `t.karatsuba` and `t.division_halves`, `5 * n`
+    /// below `t.division_halves`, and `7 * n` from there. Saturates on overflow.
+    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
+    pub(crate) const fn mul_mod_bound(n: usize, t: Thresholds) -> usize {
+      if n == 0 {
+        0
+      } else if n == 1 {
+        2
+      } else if n < smaller(t.karatsuba, t.division_halves) {
+        n.saturating_mul(3).saturating_add(1)
+      } else if n < t.division_halves {
+        n.saturating_mul(5)
+      } else {
+        n.saturating_mul(7)
+      }
+    }
+
+    /// The arrays of the storage that hold the working space of `mul_mod` for a storage of `n`
+    /// limbs.
+    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
+    pub(crate) const fn mul_mod_arrays(n: usize) -> usize {
+      if n == 0 {
+        0
+      } else if n == 1 {
+        2
+      } else if n < smaller(THRESHOLDS.karatsuba, THRESHOLDS.division_halves) {
+        4
+      } else if n < THRESHOLDS.division_halves {
+        5
+      } else {
+        7
+      }
+    }
+
+    /// `lhs * rhs` modulo a modulus of the single limb `m0` above one, with the sign that the
+    /// operands' signs give the product, without working space.
+    pub(crate) const fn mul_mod_one_limb<const N: usize, const SIGNED: bool>(
+      lhs: MagSlice<'_, SIGNED>,
+      rhs: MagSlice<'_, SIGNED>,
+      m0: Limb,
+    ) -> [Limb; N] {
+      let (l0, r0) = (limb_residue(lhs, m0), limb_residue(rhs, m0));
+      let (low, high) = $carrying_mul_add(l0, r0, 0, 0);
+      let rem = if high == 0 {
+        low % m0
+      } else {
+        $div_rem_wide(high, low, m0).1
+      };
+      let mut out = [0; N];
+      out[0] = if lhs.is_negative() != rhs.is_negative() && rem != 0 {
+        m0 - rem
+      } else {
+        rem
+      };
+      out
+    }
+
+    /// `lhs * rhs` modulo `modulus`, the operands not zero and `modulus` above one, with the sign
+    /// that the operands' signs give the product, into `out`, of as many limbs as `modulus`,
+    /// computed in `work` of at least `mul_mod_need(lhs.len(), rhs.len(), modulus.len(), t)` limbs.
+    ///
+    /// The operands multiply into the low limbs of `work`, where the wide product is reduced in
+    /// place. Where `reduces_first` holds, those longer than the modulus are reduced before, so that
+    /// the product costs what the modulus's length makes it and not what theirs do: the residue of
+    /// the longer one is in `out`, and that of the other at the end of `work`.
+    const fn mul_mod_into<const SIGNED: bool>(
+      out: &mut [Limb],
+      lhs: MagSlice<'_, SIGNED>,
+      rhs: MagSlice<'_, SIGNED>,
+      modulus: MagSlice<'_, SIGNED>,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let mn = modulus.len();
+      debug_assert!(
+        !lhs.is_zero()
+          && !rhs.is_zero()
+          && mn >= 1
+          && work.len() >= mul_mod_need(lhs.len(), rhs.len(), mn, t),
+        "the working space is short"
+      );
+      let (long, other) = if lhs.len() < rhs.len() {
+        (rhs, lhs)
+      } else {
+        (lhs, rhs)
+      };
+      let pn;
+      if !reduces_first(long.len(), other.len(), mn) {
+        pn = long.len() + other.len();
+        let (prod, scratch) = work.split_at_mut(pn);
+        multiply_mag(prod, long, other, scratch, t);
+      } else {
+        residue_into(out, long, modulus, work, t);
+        let long = MagSlice::plain(out.split_at(slice_significant(out)).0);
+        if long.is_zero() {
+          return;
+        }
+        if other.len() <= mn {
+          pn = long.len() + other.len();
+          let (prod, scratch) = work.split_at_mut(pn);
+          multiply_mag(prod, long, other, scratch, t);
+        } else {
+          let (head, residue) = work.split_at_mut(work.len() - mn);
+          residue_into(residue, other, modulus, head, t);
+          let other = MagSlice::plain(residue.split_at(slice_significant(residue)).0);
+          if other.is_zero() {
+            clear(out);
+            return;
+          }
+          pn = long.len() + other.len();
+          let (prod, scratch) = head.split_at_mut(pn);
+          multiply_mag(prod, long, other, scratch, t);
+        }
+      }
+      rem_wide_in(out, work, pn, modulus, t);
+      if lhs.is_negative() != rhs.is_negative() {
+        negate_residue(out, modulus);
+      }
+    }
+
+    /// `mul_mod_into` in an array of the storage.
+    pub(crate) const fn mul_mod_in<const N: usize, const SIGNED: bool>(
+      lhs: MagSlice<'_, SIGNED>,
+      rhs: MagSlice<'_, SIGNED>,
+      modulus: MagSlice<'_, SIGNED>,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> [Limb; N] {
+      let mut out = [0; N];
+      let out_mn = out.split_at_mut(modulus.len()).0;
+      mul_mod_into(out_mn, lhs, rhs, modulus, work, t);
+      out
+    }
+
+    /// `lhs * rhs` modulo `modulus`, as `mul_mod_into` takes them, by the schoolbook product in an
+    /// object of two arrays of the storage and a division step there.
+    #[inline(never)]
+    const fn mul_mod_wide_array<const N: usize, const SIGNED: bool>(
+      lhs: MagSlice<'_, SIGNED>,
+      rhs: MagSlice<'_, SIGNED>,
+      modulus: MagSlice<'_, SIGNED>,
+    ) -> [Limb; N] {
+      let mut wide: [[Limb; N]; 2] = [[0; N]; 2];
+      let wide = wide.as_flattened_mut();
+      let (product, _) = wide.split_at_mut(lhs.len() + rhs.len());
+      multiply_mag(product, lhs, rhs, &mut [], PLAIN);
+      let pn = slice_significant(product);
+      let mut out: [Limb; N] = remainder_in_place(wide, pn, modulus);
+      if lhs.is_negative() != rhs.is_negative() {
+        negate_residue(out.split_at_mut(modulus.len()).0, modulus);
       }
       out
     }
 
-    /// At least the scratch limbs that `exact_divide_qr` touches for a divisor of `n` limbs.
-    const fn exact_divide_qr_need(n: usize, t: Thresholds) -> usize {
-      if n < t.division_halves || n < 2 {
-        0
+    /// `mul_mod_wide_array` of the residues of `lhs` and `rhs`, each in an array of the storage.
+    #[inline(never)]
+    const fn mul_mod_of_residues<const N: usize, const SIGNED: bool>(
+      lhs: MagSlice<'_, SIGNED>,
+      rhs: MagSlice<'_, SIGNED>,
+      modulus: MagSlice<'_, SIGNED>,
+    ) -> [Limb; N] {
+      let first: [Limb; N] = residue_single_arrays(lhs, modulus);
+      let second: [Limb; N] = residue_single_arrays(rhs, modulus);
+      if is_zero(&first) || is_zero(&second) {
+        return [0; N];
+      }
+      let (first, second) = (
+        MagSlice::plain(trim(&first)),
+        MagSlice::plain(trim(&second)),
+      );
+      let mut out: [Limb; N] = mul_mod_wide_array(first, second, modulus);
+      if lhs.is_negative() != rhs.is_negative() {
+        negate_residue(out.split_at_mut(modulus.len()).0, modulus);
+      }
+      out
+    }
+
+    /// `lhs * rhs` modulo `modulus`, as `mul_mod_into` takes them, in no object of more than two
+    /// arrays of the storage: the operands are reduced first here too, where `reduces_first` holds.
+    pub(crate) const fn mul_mod_single_arrays<const N: usize, const SIGNED: bool>(
+      lhs: MagSlice<'_, SIGNED>,
+      rhs: MagSlice<'_, SIGNED>,
+      modulus: MagSlice<'_, SIGNED>,
+    ) -> [Limb; N] {
+      let (long, other) = (larger(lhs.len(), rhs.len()), smaller(lhs.len(), rhs.len()));
+      if reduces_first(long, other, modulus.len()) {
+        mul_mod_of_residues(lhs, rhs, modulus)
       } else {
-        let lo = n / 2;
-        let hi = n - lo;
-        larger(
-          larger(exact_divide_qr_need(lo, t), exact_divide_qr_need(hi, t)),
-          n.saturating_add(multiply_need(hi, lo, t)),
-        )
+        mul_mod_wide_array(lhs, rhs, modulus)
       }
     }
 
-    /// Divides `np` by `dp` modulo `2^(B * np.len())` in place, leaving the quotient in `np`, where
-    /// `dp[0]` is odd with `inverse` its inverse modulo `2^B`. From a quotient and a divisor of
-    /// `t.hensel_halves` limbs each it divides by halves (GMP's `mpn_dcpi1_bdiv_q`): blocks of the
-    /// divisor's length, each leaving the remainder that the next one divides, a shorter block of
-    /// the limbs that remain below the last `dp.len()`, and the last block's quotient alone.
-    /// Requires `1 <= dp.len() <= np.len()` and `scratch` to hold at least
-    /// `exact_divide_need(np.len(), dp.len(), t)` limbs.
-    const fn exact_divide_halves(
-      np: &mut [Limb],
-      dp: &[Limb],
-      inverse: Limb,
-      scratch: &mut [Limb],
+    $crate::int::limb_layer::work_shells! {
+      in self;
+
+      /// `lhs * rhs` modulo `modulus`, or `None` if `modulus` is zero.
+      const fn mul_mod;
+
+      /// `lhs * rhs` modulo `modulus`, placing working space according to `place`.
+      fn mul_mod_at;
+
+      entry<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N], modulus: &[Limb; N]) {
+        let modulus = mag_slice(modulus);
+        if modulus.is_zero() {
+          return None;
+        }
+        if modulus.is_one() {
+          return Some([0; N]);
+        }
+        let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
+        if lhs.is_zero() || rhs.is_zero() {
+          return Some([0; N]);
+        }
+        if modulus.len() == 1 {
+          return Some(mul_mod_one_limb(lhs, rhs, modulus.limb(0)));
+        }
+      }
+      body(
+        lhs: MagSlice<'_, false>,
+        rhs: MagSlice<'_, false>,
+        modulus: MagSlice<'_, false>,
+      ) -> [Limb; N] {
+        |work, t| mul_mod_in(lhs, rhs, modulus, work, t)
+      }
+      need: |t| mul_mod_need(lhs.len(), rhs.len(), modulus.len(), t),
+      bound: mul_mod_bound,
+      arrays: mul_mod_arrays => 2, 4, 5, 7;
+      single: mul_mod_single_arrays(lhs, rhs, modulus),
+    }
+
+    /// Exact limbs of working space that `add_sub_mod_in` uses for `lhs`, `rhs` and the nonzero
+    /// `modulus`: zero whenever at most one multi-limb residue is needed and it takes no division
+    /// working space, and otherwise the larger of the first residue's working space and the second
+    /// residue's buffer plus its working space. It saturates.
+    pub(crate) const fn add_mod_need<const SIGNED: bool>(
+      lhs: MagSlice<'_, SIGNED>,
+      rhs: MagSlice<'_, SIGNED>,
+      modulus: MagSlice<'_, SIGNED>,
       t: Thresholds,
-    ) {
-      let (n, m) = (np.len(), dp.len());
-      debug_assert!(m >= 1 && m <= n, "invalid Hensel halves lengths");
-      if n < t.hensel_halves || m < t.hensel_halves || m <= 1 {
-        exact_divide_schoolbook(np, dp, inverse);
-        return;
-      }
-      let mut off = 0;
-      while n - off >= 2 * m {
-        let owed = exact_divide_qr(part_mut(np, off, 2 * m), dp, inverse, scratch, t);
-        // The borrow out of `np` is dropped: the division works modulo `2^(B * n)`.
-        if off + 2 * m < n {
-          sub_assign(part_mut(np, off + 2 * m, n - off - 2 * m), &[owed]);
-        }
-        off += m;
-      }
-      // Here `m <= n - off < 2 * m`: the limbs below the last `m` are a shorter block.
-      let rest = n - off;
-      if rest > m {
-        let k = rest - m;
-        let owed = exact_divide_qr(
-          part_mut(np, off, 2 * k),
-          dp.split_at(k).0,
-          inverse,
-          scratch,
-          t,
-        );
-        let (tp, spare) = scratch.split_at_mut(m);
-        let (quotient, above) = part_mut(np, off, rest).split_at_mut(k);
-        multiply(tp, quotient, dp.split_at(k).1, spare, t);
-        sub_assign(above, tp);
-        sub_assign(above.split_at_mut(k).1, &[owed]);
-        off += k;
-      }
-      // The last `m` limbs need the quotient alone (GMP's `mpn_dcpi1_bdiv_q_n`): the low half with
-      // its remainder, and of its product by the divisor's other limbs only the limbs below the
-      // top.
-      let mut len = m;
-      while len >= t.hensel_halves && len >= 2 {
-        let lo = len / 2;
-        let hi = len - lo;
-        let owed = exact_divide_qr(
-          part_mut(np, off, 2 * lo),
-          dp.split_at(lo).0,
-          inverse,
-          scratch,
-          t,
-        );
-        let (tp, spare) = scratch.split_at_mut(lo);
-        let (quotient, above) = part_mut(np, off, len).split_at_mut(lo);
-        low_product(tp, quotient, part(dp, hi, lo), spare, t);
-        sub_assign(above.split_at_mut(hi - lo).1, tp);
-        if lo < hi {
-          mul_limb_sub(above, quotient, dp[lo]);
-          sub_assign(above.split_at_mut(lo).1, &[owed]);
-        }
-        off += lo;
-        len = hi;
-      }
-      exact_divide_schoolbook(part_mut(np, off, len), dp.split_at(len).0, inverse);
-    }
-
-    /// At least the scratch limbs that `exact_divide_halves` touches for a quotient of `n` limbs
-    /// and a divisor of `m` limbs.
-    const fn exact_divide_need(n: usize, m: usize, t: Thresholds) -> usize {
-      if n < t.hensel_halves || m < t.hensel_halves || m <= 1 {
+    ) -> usize {
+      let mn = modulus.len();
+      if mn < 2 {
         return 0;
       }
-      let mut need = 0;
-      let rest = if n >= m.saturating_mul(2) {
-        need = exact_divide_qr_need(m, t);
-        m + n % m
+      // An operand below the modulus is its own residue, which takes no working space.
+      let (first, second) = (residue_need(lhs, modulus, t), residue_need(rhs, modulus, t));
+      if matches!(cmp_mag(lhs, modulus), Ordering::Less)
+        || matches!(cmp_mag(rhs, modulus), Ordering::Less)
+      {
+        larger(first, second)
       } else {
-        n
-      };
-      if rest > m {
-        let k = rest - m;
-        need = larger(
-          need,
-          larger(
-            exact_divide_qr_need(k, t),
-            m.saturating_add(multiply_need(k, m - k, t)),
-          ),
-        );
+        larger(first, mn.saturating_add(second))
       }
-      let mut len = m;
-      while len >= t.hensel_halves && len >= 2 {
-        let lo = len / 2;
-        need = larger(
-          need,
-          larger(
-            exact_divide_qr_need(lo, t),
-            lo.saturating_add(low_product_need(lo, t)),
-          ),
-        );
-        len -= lo;
-      }
-      need
     }
 
-    /// The limbs of working space that `exact_quotient_in` uses for a quotient of `qn` limbs by a
-    /// divisor whose `dl` low limbs count, shifted by a count of bits that is not a multiple of
-    /// `B` where `bit_shift`: the shifted divisor, where it has two limbs or more and a bit shift,
-    /// and the scratch of the division by halves.
-    const fn exact_quotient_need(qn: usize, dl: usize, bit_shift: bool, t: Thresholds) -> usize {
-      let divisor = if bit_shift && dl >= 2 { dl } else { 0 };
-      divisor.saturating_add(exact_divide_need(qn, dl, t))
-    }
-
-    /// At least the limbs that `exact_quotient_in` uses for any two values of a storage of `n`
-    /// limbs: the shifted divisor, at most half the storage, below the threshold of the division
-    /// by halves, and twice the storage from it. A closed form; it saturates.
-    #[cfg(any(test, not(target_pointer_width = "16")))]
-    const fn exact_quotient_bound(n: usize, t: Thresholds) -> usize {
-      if n < t.hensel_halves {
-        n.div_ceil(2)
+    /// Closed-form bound on `add_mod_need` for any operands of a storage of `n` limbs: zero below
+    /// two limbs, `3 * n + 1` below the storages where the division by halves runs, and `5 * n`
+    /// from there. Saturates on overflow.
+    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
+    pub(crate) const fn add_mod_bound(n: usize, t: Thresholds) -> usize {
+      if n < 2 {
+        0
+      } else if n < t.division_halves.saturating_mul(2) {
+        n.saturating_mul(3).saturating_add(1)
       } else {
-        n.saturating_mul(2)
+        n.saturating_mul(5)
       }
     }
 
-    /// The arrays of the storage that `exact_quotient` declares: one, and two from the threshold of
-    /// the division by halves, which hold `exact_quotient_bound`.
-    #[cfg(any(test, not(target_pointer_width = "16")))]
-    const fn exact_quotient_arrays(n: usize) -> usize {
-      if n < THRESHOLDS.hensel_halves { 1 } else { 2 }
+    /// The arrays of the storage that hold the working space of `add_mod` and `sub_mod` for a
+    /// storage of `n` limbs.
+    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
+    pub(crate) const fn add_mod_arrays(n: usize) -> usize {
+      if n < 2 {
+        0
+      } else if n < 2 * THRESHOLDS.division_halves {
+        4
+      } else {
+        5
+      }
     }
 
-    /// The quotient of `lhs / rhs` when `rhs` divides `lhs`, by Hensel's division in the array
-    /// that it returns, which holds the low `qn` limbs of `lhs` shifted right by `shift`, the
-    /// trailing zeros of `rhs`, and becomes the quotient limb by limb. `dl` is the count of the
-    /// shifted divisor's limbs that the division reads, and `work` holds at least
-    /// `exact_quotient_need` limbs.
-    const fn exact_quotient_in<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      shift: u32,
-      qn: usize,
-      dl: usize,
+    /// Adds the magnitude `term`, below `modulus`, to the residue in `acc`, modulo `modulus`.
+    const fn add_below<const SIGNED: bool>(
+      acc: &mut [Limb],
+      term: MagSlice<'_, SIGNED>,
+      modulus: MagSlice<'_, SIGNED>,
+    ) {
+      let carry = add_mag_assign(acc, term);
+      reduce_sum(acc, carry, modulus);
+    }
+
+    /// Subtracts the magnitude `term`, below `modulus`, from the residue in `acc`, modulo
+    /// `modulus`.
+    const fn sub_below<const SIGNED: bool>(
+      acc: &mut [Limb],
+      term: MagSlice<'_, SIGNED>,
+      modulus: MagSlice<'_, SIGNED>,
+    ) {
+      if sub_mag_assign(acc, term) {
+        let carry = add_mag_n(acc, modulus);
+        debug_assert!(carry, "modular subtraction add-back did not carry");
+      }
+    }
+
+    /// Reduces the sum of two residues, in `acc` and the bit `carry` above it, modulo `modulus`.
+    const fn reduce_sum<const SIGNED: bool>(
+      acc: &mut [Limb],
+      carry: bool,
+      modulus: MagSlice<'_, SIGNED>,
+    ) {
+      if carry || !is_below_mag(acc, modulus) {
+        let borrow = sub_mag_assign(acc, modulus);
+        debug_assert!(borrow == carry, "modular addition adjustment mismatched");
+      }
+    }
+
+    /// Subtracts `acc` from `lhs` (padded with zeros to `acc.len()`) in place in `acc`, returning
+    /// whether the subtraction borrowed.
+    const fn sub_from_padded(acc: &mut [Limb], lhs: &[Limb]) -> bool {
+      let mut borrow = false;
+      let mut i = 0;
+      while i < acc.len() {
+        let l = if i < lhs.len() { lhs[i] } else { 0 };
+        let (partial, first) = l.overflowing_sub(acc[i]);
+        let (limb, second) = partial.overflowing_sub(borrow as Limb);
+        acc[i] = limb;
+        borrow = first || second;
+        i += 1;
+      }
+      borrow
+    }
+
+    /// `lhs + rhs`, or `lhs - rhs` where `SUB`, modulo `modulus`, into `acc` of as many limbs, for
+    /// the magnitude of `rhs` below `modulus`: adds `rhs` to the residue of `lhs`, using `work`
+    /// only when `rem_takes_work` holds for `lhs`.
+    const fn add_sub_low_rhs<const SIGNED: bool, const SUB: bool>(
+      acc: &mut [Limb],
+      lhs: MagSlice<'_, SIGNED>,
+      rhs: MagSlice<'_, SIGNED>,
+      modulus: MagSlice<'_, SIGNED>,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) {
+      residue_into(acc, lhs, modulus, work, t);
+      if lhs.is_negative() {
+        negate_residue(acc, modulus);
+      }
+      if rhs.is_negative() != SUB {
+        sub_below(acc, rhs, modulus);
+      } else {
+        add_below(acc, rhs, modulus);
+      }
+    }
+
+    /// `lhs + rhs`, or `lhs - rhs` where `SUB`, modulo `modulus`, into `acc` of as many limbs, for
+    /// the magnitude of `lhs` below `modulus`: adds `lhs` to the residue of `rhs`, using `work`
+    /// only when `rem_takes_work` holds for `rhs`.
+    const fn add_sub_low_lhs<const SIGNED: bool, const SUB: bool>(
+      acc: &mut [Limb],
+      lhs: MagSlice<'_, SIGNED>,
+      rhs: MagSlice<'_, SIGNED>,
+      modulus: MagSlice<'_, SIGNED>,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) {
+      residue_into(acc, rhs, modulus, work, t);
+      if rhs.is_negative() != SUB {
+        if !lhs.is_negative() {
+          if sub_from_padded(acc, lhs.limbs) {
+            let carry = add_mag_n(acc, modulus);
+            debug_assert!(carry, "modular subtraction add-back did not carry");
+          }
+          return;
+        }
+        negate_residue(acc, modulus);
+      }
+      if lhs.is_negative() {
+        sub_below(acc, lhs, modulus);
+      } else {
+        add_below(acc, lhs, modulus);
+      }
+    }
+
+    /// `lhs + rhs`, or `lhs - rhs` where `SUB`, modulo `modulus`, into `out`, of as many limbs and
+    /// zero at the start, when `add_mod_need` is zero (`modulus` of one limb, or at least one
+    /// operand below `modulus` while the other takes no working space).
+    const fn add_sub_short_into<const SIGNED: bool, const SUB: bool>(
+      out: &mut [Limb],
+      lhs: MagSlice<'_, SIGNED>,
+      rhs: MagSlice<'_, SIGNED>,
+      modulus: MagSlice<'_, SIGNED>,
+    ) {
+      if modulus.len() == 1 {
+        let m0 = modulus.limb(0);
+        if m0 > 1 {
+          let (mut l0, mut r0) = (limb_residue(lhs, m0), limb_residue(rhs, m0));
+          if lhs.is_negative() && l0 != 0 {
+            l0 = m0 - l0;
+          }
+          if rhs.is_negative() && r0 != 0 {
+            r0 = m0 - r0;
+          }
+          out[0] = if SUB {
+            let (diff, borrow) = l0.overflowing_sub(r0);
+            if borrow { diff.wrapping_add(m0) } else { diff }
+          } else {
+            let (sum, carry) = l0.overflowing_add(r0);
+            if carry || sum >= m0 {
+              sum.wrapping_sub(m0)
+            } else {
+              sum
+            }
+          };
+        }
+        return;
+      }
+      if matches!(cmp_mag(rhs, modulus), Ordering::Less) {
+        add_sub_low_rhs::<SIGNED, SUB>(out, lhs, rhs, modulus, &mut [], THRESHOLDS);
+      } else {
+        add_sub_low_lhs::<SIGNED, SUB>(out, lhs, rhs, modulus, &mut [], THRESHOLDS);
+      }
+    }
+
+    /// `add_sub_short_into` in an array of the storage.
+    pub(crate) const fn add_sub_mod_short<const N: usize, const SIGNED: bool, const SUB: bool>(
+      lhs: MagSlice<'_, SIGNED>,
+      rhs: MagSlice<'_, SIGNED>,
+      modulus: MagSlice<'_, SIGNED>,
+    ) -> [Limb; N] {
+      let mut out = [0; N];
+      let out_mn = out.split_at_mut(modulus.len()).0;
+      add_sub_short_into::<SIGNED, SUB>(out_mn, lhs, rhs, modulus);
+      out
+    }
+
+    /// `lhs + rhs`, or `lhs - rhs` where `SUB`, modulo `modulus`, into `out`, of as many limbs, when
+    /// `add_mod_need` is positive, computed in `work` of at least that many limbs.
+    const fn add_sub_into<const SIGNED: bool, const SUB: bool>(
+      out: &mut [Limb],
+      lhs: MagSlice<'_, SIGNED>,
+      rhs: MagSlice<'_, SIGNED>,
+      modulus: MagSlice<'_, SIGNED>,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let mn = modulus.len();
+      debug_assert!(
+        mn >= 2 && work.len() >= add_mod_need(lhs, rhs, modulus, t),
+        "the working space is short"
+      );
+      if matches!(cmp_mag(rhs, modulus), Ordering::Less) {
+        add_sub_low_rhs::<SIGNED, SUB>(out, lhs, rhs, modulus, work, t);
+      } else if matches!(cmp_mag(lhs, modulus), Ordering::Less) {
+        add_sub_low_lhs::<SIGNED, SUB>(out, lhs, rhs, modulus, work, t);
+      } else {
+        residue_into(out, lhs, modulus, work, t);
+        if lhs.is_negative() {
+          negate_residue(out, modulus);
+        }
+        let (rhs_r, rest) = work.split_at_mut(mn);
+        residue_into(rhs_r, rhs, modulus, rest, t);
+        if rhs.is_negative() {
+          negate_residue(rhs_r, modulus);
+        }
+        if SUB {
+          if sub_assign(out, rhs_r) {
+            let carry = add_mag_n(out, modulus);
+            debug_assert!(carry, "modular subtraction add-back did not carry");
+          }
+        } else {
+          let carry = add_n(out, rhs_r);
+          reduce_sum(out, carry, modulus);
+        }
+      }
+    }
+
+    /// `add_sub_into` in an array of the storage.
+    pub(crate) const fn add_sub_mod_in<const N: usize, const SIGNED: bool, const SUB: bool>(
+      lhs: MagSlice<'_, SIGNED>,
+      rhs: MagSlice<'_, SIGNED>,
+      modulus: MagSlice<'_, SIGNED>,
       work: &mut [Limb],
       t: Thresholds,
     ) -> [Limb; N] {
-      let (at, bits) = ((shift / Limb::BITS) as usize, shift % Limb::BITS);
-      debug_assert!(
-        work.len() >= exact_quotient_need(qn, dl, bits != 0, t),
-        "the working space is short"
-      );
-      let mut quotient = [0; N];
-      shift_right_into(quotient.split_at_mut(qn).0, lhs, at, bits);
-      if dl == 1 {
-        // A divisor of one limb is a scalar, which takes no scratch and divides in place.
-        let mut divisor: [Limb; 1] = [0];
-        shift_right_into(&mut divisor, rhs, at, bits);
-        if divisor[0] != 1 {
-          let inverse = inverse_of_odd_limb(divisor[0]);
-          exact_divide_schoolbook(quotient.split_at_mut(qn).0, &divisor, inverse);
-        }
-      } else if bits == 0 {
-        // A shift of whole limbs needs no copy: the divisor's limbs are read where they are.
-        let divisor = part(rhs, at, dl);
-        let inverse = inverse_of_odd_limb(divisor[0]);
-        exact_divide_halves(quotient.split_at_mut(qn).0, divisor, inverse, work, t);
+      let mut out = [0; N];
+      let out_mn = out.split_at_mut(modulus.len()).0;
+      add_sub_into::<SIGNED, SUB>(out_mn, lhs, rhs, modulus, work, t);
+      out
+    }
+
+    /// `lhs + rhs`, or `lhs - rhs` where `SUB`, modulo the nonzero `modulus`, each residue in
+    /// single arrays of the storage.
+    #[inline(never)]
+    pub(crate) const fn add_sub_mod_single_arrays<
+      const N: usize,
+      const SIGNED: bool,
+      const SUB: bool,
+    >(
+      lhs: MagSlice<'_, SIGNED>,
+      rhs: MagSlice<'_, SIGNED>,
+      modulus: MagSlice<'_, SIGNED>,
+    ) -> [Limb; N] {
+      let mn = modulus.len();
+      let mut out: [Limb; N] = residue_single_arrays(lhs, modulus);
+      let out_mn = out.split_at_mut(mn).0;
+      if lhs.is_negative() {
+        negate_residue(out_mn, modulus);
+      }
+      let residue: [Limb; N] = residue_single_arrays(rhs, modulus);
+      let residue = MagSlice::plain(trim(&residue));
+      if rhs.is_negative() != SUB {
+        sub_below(out_mn, residue, modulus);
       } else {
-        let (divisor, scratch) = work.split_at_mut(dl);
-        shift_right_into(divisor, rhs, at, bits);
-        let inverse = inverse_of_odd_limb(divisor[0]);
-        exact_divide_halves(quotient.split_at_mut(qn).0, divisor, inverse, scratch, t);
+        add_below(out_mn, residue, modulus);
       }
-      quotient
+      out
     }
 
-    /// `exact_quotient_in` with the local buffer alone, kept in its own frame so short quotients
-    /// do not reserve full-width scratch.
-    #[inline(never)]
-    const fn exact_quotient_local<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      shift: u32,
-      qn: usize,
-      dl: usize,
-      need: usize,
-      t: Thresholds,
-    ) -> [Limb; N] {
-      let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
-      let (work, _) = local.split_at_mut(need);
-      exact_quotient_in(lhs, rhs, shift, qn, dl, work, t)
-    }
+    $crate::int::limb_layer::work_shells! {
+      in self;
 
-    /// `exact_quotient_in` with one storage array for a bit-shifted divisor under `PLAIN`
-    /// thresholds, kept in its own frame so zero-scratch and local-buffer callers never reserve
-    /// `[Limb; N]`.
-    #[inline(never)]
-    const fn exact_quotient_plain_array<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      shift: u32,
-      qn: usize,
-      dl: usize,
-    ) -> [Limb; N] {
-      let mut work: [Limb; N] = [0; N];
-      exact_quotient_in(lhs, rhs, shift, qn, dl, &mut work, PLAIN)
-    }
+      /// `lhs + rhs` modulo `modulus`, or `None` if `modulus` is zero.
+      const fn add_mod;
 
-    /// `exact_quotient_in` with `K` arrays of the storage as its working space, kept in its own
-    /// frame so short quotients taking the local buffer never allocate `[[Limb; N]; K]`.
-    #[cfg(not(target_pointer_width = "16"))]
-    #[inline(never)]
-    const fn exact_quotient_on_arrays<const N: usize, const K: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      shift: u32,
-      qn: usize,
-      dl: usize,
-      t: Thresholds,
-    ) -> [Limb; N] {
-      let mut work: [[Limb; N]; K] = [[0; N]; K];
-      exact_quotient_in(lhs, rhs, shift, qn, dl, work.as_flattened_mut(), t)
-    }
+      /// `lhs + rhs` modulo `modulus`, placing working space according to `place`.
+      fn add_mod_at;
 
-    /// `exact_quotient_in` with `K` arrays of the storage as its working space, or, in a storage
-    /// whose arrays hold more than the local buffer, with that buffer when `need` fits.
-    /// `exact_quotient` checks that `K` arrays hold every need of the width.
-    #[cfg(not(target_pointer_width = "16"))]
-    const fn exact_quotient_on<const N: usize, const K: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      shift: u32,
-      qn: usize,
-      dl: usize,
-      need: usize,
-    ) -> [Limb; N] {
-      if const { K.saturating_mul(N) > LOCAL_LIMBS } && need <= LOCAL_LIMBS {
-        return exact_quotient_local(lhs, rhs, shift, qn, dl, need, THRESHOLDS);
-      }
-      exact_quotient_on_arrays::<N, K>(lhs, rhs, shift, qn, dl, THRESHOLDS)
-    }
-
-    /// `exact_quotient` for a quotient whose `need` at `THRESHOLDS` is above zero, where no arrays
-    /// of the storage are declared: in the local buffer where it holds that need; otherwise at
-    /// `PLAIN`, with no working space for a divisor read where it is, and for a shifted one with
-    /// its copy alone, in the local buffer where it holds it and in one array otherwise.
-    const fn exact_quotient_bounded<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      shift: u32,
-      qn: usize,
-      dl: usize,
-      need: usize,
-    ) -> [Limb; N] {
-      if need <= LOCAL_LIMBS {
-        return exact_quotient_local(lhs, rhs, shift, qn, dl, need, THRESHOLDS);
-      }
-      let bit_shift = shift % Limb::BITS != 0;
-      if !bit_shift || dl == 1 {
-        let mut none: [Limb; 0] = [];
-        return exact_quotient_in(lhs, rhs, shift, qn, dl, &mut none, PLAIN);
-      }
-      if dl <= LOCAL_LIMBS {
-        return exact_quotient_local(lhs, rhs, shift, qn, dl, dl, PLAIN);
-      }
-      exact_quotient_plain_array(lhs, rhs, shift, qn, dl)
-    }
-
-    /// The quotient of `lhs / rhs` when `rhs` divides `lhs`, by Hensel's division: from the lowest
-    /// limb up, each quotient limb is the one that clears the lowest limb of what remains, so
-    /// nothing is estimated, normalized or corrected, and no remainder is computed. At one limb it
-    /// is the limb's own division. For a pair that `rhs` does not divide, some value of `N` limbs;
-    /// for a zero `rhs`, zero. The quotient is computed in place in the array that it returns, and
-    /// by halves from a quotient and a divisor of 180 limbs each (90 for limbs of 128 bits).
-    pub(crate) const fn exact_quotient<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-    ) -> [Limb; N] {
-      // Both operands lose the divisor's trailing zeros, which leaves an exact quotient as it is
-      // and makes the divisor odd, so that its lowest limb has an inverse modulo `2^B`.
-      let shift = match lowest_one(rhs) {
-        Some(shift) => shift,
-        None => return [0; N],
-      };
-      // One limb takes the limb's own division, which costs less than the chain of dependent
-      // products of the divisor's inverse. The divisor is not zero here, and for a pair that it
-      // does not divide the division gives the truncated quotient.
-      if N == 1 {
-        let mut quotient = [0; N];
-        quotient[0] = lhs[0] / rhs[0];
-        return quotient;
-      }
-      let (nn, dn) = (shifted_limbs(lhs, shift), shifted_limbs(rhs, shift));
-      // The divisor keeps its lowest one, so it has at least one significant limb. A dividend with
-      // fewer of them is below the divisor: it is zero when the division is exact, as the quotient
-      // is.
-      if nn < dn {
-        return [0; N];
-      }
-      // Quotient limb `i` depends on the limbs up to `i` of the dividend and of the divisor alone.
-      let qn = nn - dn + 1;
-      let dl = smaller(dn, qn);
-      let bit_shift = shift % Limb::BITS != 0;
-      let need = exact_quotient_need(qn, dl, bit_shift, THRESHOLDS);
-      // A quotient below the threshold of the division by halves takes no working space when its
-      // divisor is read where it is: shifted by whole limbs, or of one limb.
-      if need == 0 {
-        let mut none: [Limb; 0] = [];
-        return exact_quotient_in(lhs, rhs, shift, qn, dl, &mut none, THRESHOLDS);
-      }
-      #[cfg(target_pointer_width = "16")]
-      {
-        exact_quotient_bounded(lhs, rhs, shift, qn, dl, need)
-      }
-      #[cfg(not(target_pointer_width = "16"))]
-      {
-        // The one check of the working space, as in `div_rem`. The `2` and the `1` of the calls
-        // are `exact_quotient_arrays(N)`.
-        const {
-          assert!(exact_quotient_bound(N, THRESHOLDS) <= exact_quotient_arrays(N).saturating_mul(N))
-        };
-        if const { !arrays_fit_object(exact_quotient_arrays(N), N) } {
-          return exact_quotient_bounded(lhs, rhs, shift, qn, dl, need);
+      entry<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N], modulus: &[Limb; N]) {
+        let modulus = mag_slice(modulus);
+        if modulus.is_zero() {
+          return None;
         }
-        if const { exact_quotient_arrays(N) == 2 } {
-          exact_quotient_on::<N, 2>(lhs, rhs, shift, qn, dl, need)
-        } else {
-          exact_quotient_on::<N, 1>(lhs, rhs, shift, qn, dl, need)
+        let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
+        if add_mod_need(lhs, rhs, modulus, THRESHOLDS) == 0 {
+          return Some(add_sub_mod_short::<N, false, false>(lhs, rhs, modulus));
         }
       }
-    }
-
-    /// The quotient of `lhs / rhs` when `rhs` divides `lhs`, as [`exact_quotient`] gives it,
-    /// wrapped to `bits` bits: for any other pair, a value of `bits` bits. Requires `bits <= B * N`
-    /// and both values below `2^bits`.
-    #[inline]
-    pub(crate) const fn exact_quotient_bits<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-    ) -> [Limb; N] {
-      // An exact quotient is at most `lhs`, which is below `2^bits`, so the mask changes only the
-      // value of a pair that `rhs` does not divide.
-      zero_extend(&exact_quotient(lhs, rhs), bits)
-    }
-
-    /// Copies the limbs of `product` below `N`, up to its top nonzero one, into `value`, and
-    /// returns how many it copied and whether a limb of `product` from `N` up is nonzero. Requires
-    /// `value` to hold the copied limbs.
-    const fn keep_low<const N: usize>(product: &[Limb], value: &mut [Limb]) -> (usize, bool) {
-      let mut overflow = false;
-      let mut i = N;
-      while i < product.len() {
-        overflow |= product[i] != 0;
-        i += 1;
+      body(
+        lhs: MagSlice<'_, false>,
+        rhs: MagSlice<'_, false>,
+        modulus: MagSlice<'_, false>,
+      ) -> [Limb; N] {
+        |work, t| add_sub_mod_in::<N, false, false>(lhs, rhs, modulus, work, t)
       }
-      let mut top = smaller(product.len(), N);
-      while top > 0 && product[top - 1] == 0 {
-        top -= 1;
-      }
-      i = 0;
-      while i < top {
-        value[i] = product[i];
-        i += 1;
-      }
-      (top, overflow)
+      need: |t| add_mod_need(lhs, rhs, modulus, t),
+      bound: add_mod_bound,
+      arrays: add_mod_arrays => 4, 5;
+      single: add_sub_mod_single_arrays::<N, false, false>(lhs, rhs, modulus),
     }
 
     /// The significant bit length of `value` with `length` significant limbs.
