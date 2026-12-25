@@ -34,11 +34,6 @@ macro_rules! limb_layer_tests {
     /// which divides many narrow limbs slowly, 512 for limbs narrower than 32 bits.
     const WIDEST: u32 = if B < 32 && cfg!(miri) { 512 } else { 4096 };
 
-    /// The limbs of the local buffer at its default size, a kibibyte, which a `WORK_STACK` below a
-    /// kibibyte reduces: the tests of the buffer compare their needs with it under every
-    /// `karat_work_stack`, and take the buffer itself only where `LOCAL_LIMBS` has this size.
-    const DEFAULT_LOCAL_LIMBS: usize = 1024 / LIMB_BYTES;
-
     /// `2^(B * k)`.
     fn boundary<const N: usize>(k: usize) -> [Limb; N] {
       let mut value = [0; N];
@@ -731,9 +726,26 @@ macro_rules! limb_layer_tests {
       }
     }
 
+    /// The closed-form bounds of `gcd`, `checked_lcm_bits` and `extended_gcd` at 65536 bits, where
+    /// an array is 8 KiB and the five arrays of the first two and the six of the third pass the
+    /// 16-bit limit, 32,767 bytes, select the fallback there, and fit the host's limit.
+    #[test]
+    fn gcd_family_blocks_fit_an_allocation() {
+      let (narrow, host) = (i16::MAX as usize, isize::MAX as usize);
+      let widest = 65536 / B as usize;
+      for bound in [
+        gcd_bound(widest, THRESHOLDS),
+        checked_lcm_bound(widest, THRESHOLDS),
+        extended_gcd_bound(widest, THRESHOLDS),
+      ] {
+        assert!(!fits_allocation(bound, narrow), "{bound} limbs");
+        assert!(fits_allocation(bound, host), "{bound} limbs");
+      }
+    }
+
     /// The widening product of two operands of the widest storage, 4096 bits, takes the heap on a
-    /// 16-bit target too: its need passes the local buffer at its default kibibyte, and its closed
-    /// bound and its need fit the largest allocation of a 16-bit target, so the arm's guard holds.
+    /// 16-bit target too: its need passes a local buffer of a kibibyte, and its closed bound and
+    /// its need fit the largest allocation of a 16-bit target, so the arm's guard holds.
     /// With limbs of 8 bits, that is 512 limbs, a need of 1340 and a bound of 1536 bytes.
     #[test]
     fn widening_mul_heap_arm_fits_a_narrow_allocation() {
@@ -746,7 +758,7 @@ macro_rules! limb_layer_tests {
       assert!(fits_allocation(bound, i16::MAX as usize), "{bound} limbs");
       if B == 8 {
         assert_eq!((n, need, bound), (512, 1340, 1536));
-        assert!(need > DEFAULT_LOCAL_LIMBS);
+        assert!(need > LOCAL_LIMBS);
         assert!(bound * LIMB_BYTES > 1024);
       }
     }
@@ -814,7 +826,7 @@ macro_rules! limb_layer_tests {
         {
           let spills_alone = |(lhs, rhs): &([Limb; N], [Limb; N])| {
             let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
-            smaller(la, lb) >= k && overflowing_mul_need(la, lb, N, THRESHOLDS) > LOCAL_LIMBS
+            smaller(la, lb) >= k && overflowing_mul_need(la, lb, N, THRESHOLDS) > SPILL_LIMBS
           };
           let spilled = place.is_heap()
             && spills(overflowing_mul_fast_arrays(N), N)
@@ -955,11 +967,10 @@ macro_rules! limb_layer_tests {
 
     /// Checks `(2^1407)^3` and `(2^1024)^4` in 512 limbs of 128 bits, whose last products, a
     /// multiply of 22 limbs by 11 and a square of 17, fit the storage and are written into the
-    /// result: the working space then needs at most 44 and 35 limbs, which the local buffer holds
-    /// at its default size of 64. Each power in exactly its need and through `overflowing_pow`,
-    /// against `num-bigint`, under every `karat_work_stack`, and in the local buffer where it has
-    /// that size. An array of 512 limbs of 128 bits is 8 KiB, which this function holds in its own
-    /// frame.
+    /// result: the working space then needs at most 44 and 35 limbs, which the local buffer of 64
+    /// holds. Each power in exactly its need, through `overflowing_pow` and in the local buffer,
+    /// against `num-bigint`. An array of 512 limbs of 128 bits is 8 KiB, which this function holds
+    /// in its own frame.
     #[inline(never)]
     fn check_last_products_in_the_result() {
       const N: usize = 512;
@@ -969,7 +980,7 @@ macro_rules! limb_layer_tests {
         let len = significant_limbs(&base);
         let need = overflowing_pow_need(significant_bits(&base, len), exp, N, THRESHOLDS);
         assert!(
-          need <= most && need <= DEFAULT_LOCAL_LIMBS,
+          need <= most && need <= LOCAL_LIMBS,
           "(2^{top})^{exp}: {need} limbs"
         );
         let expected = bigint::pow_bits(
@@ -992,20 +1003,17 @@ macro_rules! limb_layer_tests {
           expected,
           "(2^{top})^{exp}"
         );
-        if LOCAL_LIMBS == DEFAULT_LOCAL_LIMBS {
-          let (power, overflow) = overflowing_pow_local(&base, len, exp, need, THRESHOLDS);
-          assert_eq!(
-            (bigint::from_limbs(&power, false), overflow),
-            expected,
-            "(2^{top})^{exp} in the local buffer"
-          );
-        }
+        let (power, overflow) = overflowing_pow_local(&base, len, exp, need, THRESHOLDS);
+        assert_eq!(
+          (bigint::from_limbs(&power, false), overflow),
+          expected,
+          "(2^{top})^{exp} in the local buffer"
+        );
       }
     }
 
-    /// A power of a wide storage whose last product fits it needs no more than the local buffer at
-    /// its default size, and takes the buffer there: `(2^1407)^3` and `(2^1024)^4` in 512 limbs of
-    /// 128 bits, against `num-bigint`.
+    /// A power of a wide storage whose last product fits it needs no more than the local buffer,
+    /// and takes it: `(2^1407)^3` and `(2^1024)^4` in 512 limbs of 128 bits, against `num-bigint`.
     #[test]
     #[cfg_attr(
       all(miri, target_pointer_width = "32"),
@@ -2346,14 +2354,50 @@ macro_rules! limb_layer_tests {
     #[test]
     fn short_operands_of_a_wide_storage() {
       let half = LOCAL_LIMBS / 2;
-      let mut lengths = vec![(2, 2), (3, 2)];
-      if half >= 2 {
-        lengths.extend([(half, half - 1), (half, half)]);
-      }
+      let mut lengths = vec![(2, 2), (3, 2), (half, half - 1), (half, half)];
       if !cfg!(miri) {
         lengths.extend([(512, 2), (512, 511), (512, 512)]);
       }
       check_divisions_at_lengths(&lengths);
+    }
+
+    /// Under every `karat_work_stack`, the local buffer of the stack-only shells beside the
+    /// products is a kibibyte, and neither the buffer of the products nor the arrays that they
+    /// declare pass `TABLE_BUDGET`. For operands of four limbs in a storage of 128, each buffer
+    /// holds the working space of its shells.
+    #[test]
+    fn stack_only_buffers_and_their_limits() {
+      assert_eq!(LOCAL_LIMBS * LIMB_BYTES, 1024);
+      assert!(PRODUCT_LIMBS <= LOCAL_LIMBS);
+      assert!(PRODUCT_LIMBS * LIMB_BYTES <= crate::TABLE_BUDGET);
+      for storage in 0..=1024 {
+        let arrays = larger(
+          overflowing_mul_arrays(storage),
+          widening_mul_arrays(storage),
+        );
+        assert!(
+          arrays * storage * LIMB_BYTES <= crate::TABLE_BUDGET,
+          "{storage} limbs"
+        );
+      }
+      const N: usize = 128;
+      let (t, n) = (THRESHOLDS, 4);
+      for (shell, need) in [
+        ("widening_mul", 2 * n + multiply_need(n, n, t)),
+        ("overflowing_mul", overflowing_mul_need(n, n, N, t)),
+      ] {
+        assert!(need <= PRODUCT_LIMBS, "{shell}: {need} limbs");
+      }
+      for (shell, need) in [
+        ("div_rem", div_rem_need(2 * n, n, true, t)),
+        ("exact_quotient", exact_quotient_need(n, n, true, t)),
+        ("overflowing_pow", overflowing_pow_need(4 * B as u64, 3, N, t)),
+        ("gcd", gcd_need(n, n, t)),
+        ("checked_lcm_bits", checked_lcm_need(n, n, N, t)),
+        ("extended_gcd", extended_gcd_need(n, n, t)),
+      ] {
+        assert!(need <= LOCAL_LIMBS, "{shell}: {need} limbs");
+      }
     }
 
     /// `divide_by_halves` at each set of [`LOWERED`], divisors of 4 to 30 limbs with the top bit
@@ -2526,11 +2570,11 @@ macro_rules! limb_layer_tests {
     /// Checks `div_rem` in 4096 limbs of 16 bits on a dividend of 192 limbs by a divisor of 112
     /// whose top limb is `HIGH >> 1`, which a shift of one bit normalizes. Out of a dividend's top
     /// limb `HIGH` the shift carries, and the normalized dividend of 193 limbs needs at most the
-    /// 512 limbs of the local buffer at its default size; out of a top limb 1 it carries nothing,
-    /// and the 192 limbs need more, which take the arrays. Each division in exactly its need, in
-    /// all ones and in zeros, and through `div_rem`, against `num-bigint`, under every
-    /// `karat_work_stack`, and the one that carries in the local buffer where it has that size. An
-    /// array of 4096 limbs of 16 bits is 8 KiB, which this function holds in its own frame.
+    /// 512 limbs of the local buffer; out of a top limb 1 it carries nothing, and the 192 limbs
+    /// need more, which take the arrays. Each division in exactly its need, in all ones and in
+    /// zeros, and through `div_rem`, against `num-bigint`, and the one that carries in the local
+    /// buffer. An array of 4096 limbs of 16 bits is 8 KiB, which this function holds in its own
+    /// frame.
     #[inline(never)]
     fn check_normalized_dividends() {
       const N: usize = 4096;
@@ -2549,7 +2593,7 @@ macro_rules! limb_layer_tests {
         );
         let need = div_rem_need(ln, dn, carry, THRESHOLDS);
         assert_eq!(
-          need <= DEFAULT_LOCAL_LIMBS,
+          need <= LOCAL_LIMBS,
           carry,
           "{need} limbs, carry {carry}"
         );
@@ -2573,7 +2617,7 @@ macro_rules! limb_layer_tests {
         }
         assert_eq!(ones, zeros, "carry {carry}");
         check_division(&lhs, &rhs);
-        if carry && LOCAL_LIMBS == DEFAULT_LOCAL_LIMBS {
+        if carry {
           let (quotient, remainder) = div_rem_local(&lhs, &rhs, ln, dn, need, THRESHOLDS);
           assert_eq!(
             (
@@ -2588,15 +2632,15 @@ macro_rules! limb_layer_tests {
     }
 
     /// The working space of a division follows the length of the normalized dividend, so that a
-    /// long division of a wide storage whose shift carries fits the local buffer at its default
-    /// size: 192 limbs by 112 in 4096 limbs of 16 bits, against `num-bigint`.
+    /// long division of a wide storage whose shift carries fits the local buffer: 192 limbs by 112
+    /// in 4096 limbs of 16 bits, against `num-bigint`.
     #[test]
     #[cfg_attr(
       all(miri, target_pointer_width = "32"),
       ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
     )]
     fn normalized_dividends_of_a_wide_storage() {
-      // The needs are those of limbs of 16 bits, whose local buffer holds 512 at its default size.
+      // The needs are those of limbs of 16 bits, whose local buffer holds 512.
       if B == 16 {
         check_normalized_dividends();
       }
@@ -3059,6 +3103,54 @@ macro_rules! limb_layer_tests {
       );
       let difference = if a < b { b - a } else { a - b };
       assert_eq!(big(&abs_diff(x, y)), difference, "|{a} - {b}|");
+      let divisor_g = big_gcd(a, b);
+      assert_eq!(big(&gcd(x, y)), divisor_g, "gcd({a}, {b})");
+      assert_eq!(
+        big(&gcd_at(x, y, crate::layout::Work::Heap)),
+        divisor_g,
+        "gcd_at({a}, {b})"
+      );
+      let exact_lcm = big_lcm(a, b);
+      let expected_lcm = (exact_lcm <= max).then_some(exact_lcm);
+      assert_eq!(
+        checked_lcm_bits(x, y, bits).map(|lcm| big(&lcm)),
+        expected_lcm,
+        "lcm({a}, {b}) in {bits} bits"
+      );
+      assert_eq!(
+        checked_lcm_bits_at(x, y, bits, crate::layout::Work::Heap).map(|lcm| big(&lcm)),
+        expected_lcm,
+        "lcm_at({a}, {b}) in {bits} bits"
+      );
+      let expected_ext = big_extended_gcd(a, b);
+      let (eg, ex, ey) = extended_gcd(x, y);
+      assert_eq!(
+        (
+          big(&eg),
+          bigint::from_limbs(&ex, true),
+          bigint::from_limbs(&ey, true)
+        ),
+        expected_ext,
+        "extended_gcd({a}, {b})"
+      );
+      assert_eq!(
+        extended_gcd_at(x, y, crate::layout::Work::Heap),
+        (eg, ex, ey),
+        "extended_gcd_at({a}, {b})"
+      );
+      if bits != 1 {
+        let (s_min, s_max) = (bigint::min(bits, true), bigint::max(bits, true));
+        assert!(
+          s_min <= expected_ext.1 && expected_ext.1 <= s_max,
+          "x={0} in {bits} bits for ({a}, {b})",
+          expected_ext.1
+        );
+        assert!(
+          s_min <= expected_ext.2 && expected_ext.2 <= s_max,
+          "y={0} in {bits} bits for ({a}, {b})",
+          expected_ext.2
+        );
+      }
       let multiple = if *b == zero {
         *a == zero
       } else {
@@ -3339,6 +3431,8 @@ macro_rules! limb_layer_tests {
         (midpoint(&NONE, &NONE), abs_diff(&NONE, &NONE)),
         (NONE, NONE)
       );
+      assert_eq!(gcd(&NONE, &NONE), NONE);
+      assert_eq!(checked_lcm_bits(&NONE, &NONE, 0), Some(NONE));
       assert_eq!(checked_ilog2(&NONE), None);
       assert_eq!(checked_ilog10(&NONE), None);
       assert_eq!(checked_ilog(&NONE, &NONE), None);
@@ -3936,9 +4030,9 @@ macro_rules! limb_layer_tests {
     }
 
     /// Divisors below `hensel_halves` take zero recursion scratch in Hensel division at any
-    /// quotient length, bit-based power sizing keeps small-base powers inside the local buffer at
-    /// its default size, and the bounded-memory fallbacks match the standard kernels, those in the
-    /// local buffer where it has that size.
+    /// quotient length, bit-based power sizing keeps small-base powers inside the local buffer, and
+    /// the bounded-memory fallbacks, those in the local buffer among them, match the standard
+    /// kernels.
     #[test]
     fn short_exact_divisors_and_single_array_fallbacks() {
       for m in 1..THRESHOLDS.hensel_halves {
@@ -3950,17 +4044,17 @@ macro_rules! limb_layer_tests {
       // Small-bit base power stays in the local buffer rather than using width-sized scratch. A
       // square of 8 limbs fits the storage and is written into the result, and below the
       // threshold of the squares it takes no scratch.
-      assert!(overflowing_pow_need(2, 16, 512, THRESHOLDS) <= DEFAULT_LOCAL_LIMBS);
-      assert!(overflowing_pow_need(2, 64, 512, THRESHOLDS) <= DEFAULT_LOCAL_LIMBS);
+      assert!(overflowing_pow_need(2, 16, 512, THRESHOLDS) <= LOCAL_LIMBS);
+      assert!(overflowing_pow_need(2, 64, 512, THRESHOLDS) <= LOCAL_LIMBS);
       assert_eq!(overflowing_pow_need(8 * B as u64, 2, 512, THRESHOLDS), 0);
-      assert!(overflowing_pow_need(8 * B as u64, 3, 512, THRESHOLDS) <= DEFAULT_LOCAL_LIMBS);
-      assert!(overflowing_pow_need(8 * B as u64, 4, 512, THRESHOLDS) <= DEFAULT_LOCAL_LIMBS);
+      assert!(overflowing_pow_need(8 * B as u64, 3, 512, THRESHOLDS) <= LOCAL_LIMBS);
+      assert!(overflowing_pow_need(8 * B as u64, 4, 512, THRESHOLDS) <= LOCAL_LIMBS);
       for carry in [false, true] {
         assert_eq!(div_rem_need(500, 250, carry, PLAIN), 751);
       }
 
       // Local-buffer widening multiplication for both `la + lb <= N` and `la + lb > N`: through
-      // the shell against `num-bigint`, and in the local buffer where it has its default size.
+      // the shell against `num-bigint`, and in the local buffer where it holds them.
       let mut rng = Rng(0x16b1_7fa1);
       let modulus = bigint::from_limbs(&[Limb::MAX; 16], false) + 1u8;
       let half = |value: &BigInt| bigint::to_limbs_of::<Limb, 16>(value, false).expect("fits");
@@ -3968,11 +4062,11 @@ macro_rules! limb_layer_tests {
         let a = rng.significant::<16>(la);
         let b = rng.significant::<16>(lb);
         let need = multiply_need(la, lb, THRESHOLDS);
-        assert!(la + lb + need <= DEFAULT_LOCAL_LIMBS);
+        assert!(la + lb + need <= LOCAL_LIMBS);
         let product = bigint::from_limbs(&a, false) * bigint::from_limbs(&b, false);
         let expected = (half(&(&product % &modulus)), half(&(&product / &modulus)));
         assert_eq!(widening_mul(&a, &b), expected, "widening_mul {la} * {lb}");
-        if LOCAL_LIMBS == DEFAULT_LOCAL_LIMBS {
+        if la + lb + need <= PRODUCT_LIMBS {
           assert_eq!(
             widening_mul_local(&a, &b, la, lb, need),
             expected,
@@ -4006,10 +4100,8 @@ macro_rules! limb_layer_tests {
         assert!(div_rem_takes_work(&a, &b, ln, dn));
         let expected = div_rem(&a, &b);
         assert_eq!(div_rem_single_arrays(&a, &b, ln, dn), expected);
-        if LOCAL_LIMBS == DEFAULT_LOCAL_LIMBS {
-          let plain_need = div_rem_need(ln, dn, div_rem_carries(&a, &b, ln, dn), PLAIN);
-          assert_eq!(div_rem_local(&a, &b, ln, dn, plain_need, PLAIN), expected);
-        }
+        let plain_need = div_rem_need(ln, dn, div_rem_carries(&a, &b, ln, dn), PLAIN);
+        assert_eq!(div_rem_local(&a, &b, ln, dn, plain_need, PLAIN), expected);
       }
       let draw_count = if cfg!(miri) { 8 } else { 64 };
       for _ in 0..draw_count {
@@ -4044,14 +4136,12 @@ macro_rules! limb_layer_tests {
             expected,
             "base={base:x?}, exp={exp}"
           );
-          if LOCAL_LIMBS == DEFAULT_LOCAL_LIMBS {
-            let plain_need = overflowing_pow_need(bits, exp, 4, PLAIN);
-            assert_eq!(
-              overflowing_pow_local(&base, length, exp, plain_need, PLAIN),
-              expected,
-              "plain base={base:x?}, exp={exp}"
-            );
-          }
+          let plain_need = overflowing_pow_need(bits, exp, 4, PLAIN);
+          assert_eq!(
+            overflowing_pow_local(&base, length, exp, plain_need, PLAIN),
+            expected,
+            "plain base={base:x?}, exp={exp}"
+          );
         }
       }
 
@@ -4071,12 +4161,10 @@ macro_rules! limb_layer_tests {
         exact_quotient_in(&prod, &d, shift, qn, dl, &mut work, PLAIN),
         q
       );
-      if LOCAL_LIMBS == DEFAULT_LOCAL_LIMBS {
-        assert_eq!(
-          exact_quotient_local(&prod, &d, shift, qn, dl, dl, PLAIN),
-          q
-        );
-      }
+      assert_eq!(
+        exact_quotient_local(&prod, &d, shift, qn, dl, dl, PLAIN),
+        q
+      );
     }
 
     /// Checks `checked_read_digits` at each width of `widths::<N>()` against the model, at every
@@ -4228,6 +4316,1885 @@ macro_rules! limb_layer_tests {
           limbs(&model::shr(p, shift, false)),
           "{} >> {shift}",
           model::text(p)
+        );
+      }
+    }
+
+    /// Greatest common divisor of two non-negative `BigInt`s via `num-integer` on `BigUint`.
+    fn big_gcd(a: &BigInt, b: &BigInt) -> BigInt {
+      use num_integer::Integer;
+      BigInt::from(a.magnitude().gcd(b.magnitude()))
+    }
+
+    /// Least common multiple of two non-negative `BigInt`s via `num-integer` on `BigUint`.
+    fn big_lcm(a: &BigInt, b: &BigInt) -> BigInt {
+      use num_integer::Integer;
+      BigInt::from(a.magnitude().lcm(b.magnitude()))
+    }
+
+    /// Extended greatest common divisor of two `BigInt`s via `num-integer` on `BigInt`, except at
+    /// `(0, 0)` where `num-integer` returns `(0, 1, 0)` and this crate returns `(0, 0, 0)`.
+    fn big_extended_gcd(a: &BigInt, b: &BigInt) -> (BigInt, BigInt, BigInt) {
+      use num_integer::Integer;
+      let zero = BigInt::ZERO;
+      if *a == zero && *b == zero {
+        return (zero.clone(), zero.clone(), zero);
+      }
+      let bezout = a.extended_gcd(b);
+      assert_eq!(a * &bezout.x + b * &bezout.y, bezout.gcd);
+      (bezout.gcd, bezout.x, bezout.y)
+    }
+
+    /// Lowered thresholds for multi-step `gcd_in`, `checked_lcm_bits_in` and `extended_gcd_in`
+    /// working-space checks: Karatsuba, Mulders' low product, Burnikel-Ziegler division by halves
+    /// and Hensel's division by halves all run from 4 limbs while Toom-3 and Toom-4 stay at their
+    /// valid minimums.
+    const LOWERED_GCD: Thresholds = Thresholds {
+      karatsuba: 4,
+      square_karatsuba: 4,
+      low_product: 4,
+      toom4: 64,
+      square_toom4: 64,
+      toom3: 32,
+      square_toom3: 32,
+      division_halves: 4,
+      hensel_halves: 4,
+    };
+
+    /// Checks `gcd_need`, `checked_lcm_need` and `extended_gcd_need` against their closed-form
+    /// bounds and shell array counts up to 1024 limbs (64 under Miri) and at a stride to 8192
+    /// limbs.
+    #[test]
+    fn gcd_and_lcm_within_their_bound() {
+      assert_eq!(gcd_bound(0, THRESHOLDS), 0);
+      assert_eq!(checked_lcm_bound(0, THRESHOLDS), 0);
+      assert_eq!(extended_gcd_bound(0, THRESHOLDS), 0);
+      let empty: [Limb; 0] = [];
+      assert_eq!(gcd::<0>(&empty, &empty), empty);
+      assert_eq!(checked_lcm_bits::<0>(&empty, &empty, 0), Some(empty));
+      assert_eq!(extended_gcd::<0>(&empty, &empty), (empty, empty, empty));
+      let widest = if cfg!(miri) { 64 } else { 1024 };
+      for n in 0..=widest {
+        let g_bound = gcd_bound(n, THRESHOLDS);
+        let l_bound = checked_lcm_bound(n, THRESHOLDS);
+        let e_bound = extended_gcd_bound(n, THRESHOLDS);
+        assert!(g_bound <= gcd_arrays(n) * n, "{n} limbs");
+        assert!(l_bound <= checked_lcm_arrays(n) * n, "{n} limbs");
+        assert!(e_bound <= extended_gcd_arrays(n) * n, "{n} limbs");
+        if (B as usize) * n > 128 {
+          for lb in [1, n / 2 + 1, n] {
+            assert!(gcd_need(n, lb, THRESHOLDS) <= g_bound, "{n} and {lb}");
+            assert!(
+              checked_lcm_need(n, lb, n, THRESHOLDS) <= l_bound,
+              "{n} and {lb}"
+            );
+            assert!(
+              extended_gcd_need(n, lb, THRESHOLDS) <= e_bound,
+              "{n} and {lb}"
+            );
+          }
+        }
+      }
+      if !cfg!(miri) {
+        for n in (1024..=8192).step_by(37) {
+          let g_bound = gcd_bound(n, THRESHOLDS);
+          let l_bound = checked_lcm_bound(n, THRESHOLDS);
+          let e_bound = extended_gcd_bound(n, THRESHOLDS);
+          assert!(g_bound <= gcd_arrays(n) * n, "{n} limbs");
+          assert!(l_bound <= checked_lcm_arrays(n) * n, "{n} limbs");
+          assert!(e_bound <= extended_gcd_arrays(n) * n, "{n} limbs");
+          assert!(gcd_need(n, n, THRESHOLDS) <= g_bound, "{n} limbs");
+          assert!(
+            checked_lcm_need(n, n, n, THRESHOLDS) <= l_bound,
+            "{n} limbs"
+          );
+          assert!(
+            checked_lcm_need(n / 2 + 1, n - n / 2, n, THRESHOLDS) <= l_bound,
+            "{n} limbs"
+          );
+          assert!(extended_gcd_need(n, n, THRESHOLDS) <= e_bound, "{n} limbs");
+          assert!(
+            extended_gcd_need(n, n / 2 + 1, THRESHOLDS) <= e_bound,
+            "{n} limbs"
+          );
+        }
+      }
+    }
+
+    /// Checks `simulate` directly against Euclidean steps on 128-bit values: determinant `+-1`,
+    /// zero steps when a quotient exceeds 64 bits or on inexact equal inputs, and exact step
+    /// equivalence on Fibonacci prefixes and random pairs.
+    #[test]
+    fn simulate_matches_euclid() {
+      let mut f0: u128 = 1;
+      let mut f1: u128 = 2;
+      while let Some(next) = f0.checked_add(f1) {
+        f0 = f1;
+        f1 = next;
+      }
+      let m_fib = simulate(f1, f0, false);
+      assert!(m_fib.steps > 50);
+      let det = BigInt::from(m_fib.u1) * BigInt::from(m_fib.v2)
+        - BigInt::from(m_fib.u2) * BigInt::from(m_fib.v1);
+      assert_eq!(
+        det,
+        BigInt::from(if m_fib.steps.is_multiple_of(2) { 1i8 } else { -1i8 })
+      );
+
+      // Equal values: Collins' stopping condition rejects `r = 0` in inexact mode, while exact
+      // mode takes one step to `(v, 0)` without swapping first.
+      assert_eq!(simulate(1 << 127, 1 << 127, false).steps, 0);
+      let exact_eq = simulate(99, 99, true);
+      assert_eq!(
+        (exact_eq.steps, exact_eq.u1, exact_eq.v1, exact_eq.u2, exact_eq.v2),
+        (1, 0, 1, 1, 1)
+      );
+
+      // A quotient exceeding 64 bits cannot fit `u64` cofactors and returns 0 steps in both modes.
+      assert_eq!(simulate(1u128 << 120, 3, false).steps, 0);
+      assert_eq!(simulate(1u128 << 120, 3, true).steps, 0);
+
+      let mut rng = Rng(0x51a0_1a7e);
+      let draws = if cfg!(miri) { 16 } else { 256 };
+      for _ in 0..draws {
+        let mut a = ((rng.next() as u128) << 64) | (rng.next() as u128) | (1u128 << 127);
+        let mut b = ((rng.next() as u128) << 64) | (rng.next() as u128);
+        if b == 0 {
+          b = 1;
+        }
+        if a < b {
+          (a, b) = (b, a);
+        }
+        let m = simulate(a, b, false);
+        let (mut ea, mut eb) = (a, b);
+        for _ in 0..m.steps {
+          (ea, eb) = (eb, ea % eb);
+        }
+        let (big_a, big_b) = (BigInt::from(a), BigInt::from(b));
+        let (ca, cb) = if m.steps.is_multiple_of(2) {
+          (
+            BigInt::from(m.u1) * &big_a - BigInt::from(m.v1) * &big_b,
+            BigInt::from(m.v2) * &big_b - BigInt::from(m.u2) * &big_a,
+          )
+        } else {
+          (
+            BigInt::from(m.v1) * &big_b - BigInt::from(m.u1) * &big_a,
+            BigInt::from(m.u2) * &big_a - BigInt::from(m.v2) * &big_b,
+          )
+        };
+        assert_eq!((ca, cb), (BigInt::from(ea), BigInt::from(eb)));
+      }
+    }
+
+    /// `lhs` and `rhs`, which are not zero, as the shells of `extended_gcd` pass them to its body:
+    /// the significant limbs from the lowest that is not zero in both, and the count of the limbs
+    /// below them.
+    fn trimmed<'a, const N: usize>(
+      lhs: &'a [Limb; N],
+      rhs: &'a [Limb; N],
+    ) -> (&'a [Limb], &'a [Limb], usize) {
+      let at = common_zero_limbs(lhs, rhs);
+      (
+        &lhs[at..significant_limbs(lhs)],
+        &rhs[at..significant_limbs(rhs)],
+        at,
+      )
+    }
+
+    /// `lhs` and `rhs`, which are not zero, as the shells of `gcd` and `checked_lcm_bits` pass them
+    /// to their bodies: the significant limbs above the low zero ones that each one loses, and the
+    /// counts of those.
+    fn reduced<'a, const N: usize>(
+      lhs: &'a [Limb; N],
+      rhs: &'a [Limb; N],
+    ) -> (&'a [Limb], &'a [Limb], usize, usize) {
+      let (za, zb) = own_zero_limbs(lhs, rhs);
+      (
+        &lhs[za..significant_limbs(lhs)],
+        &rhs[zb..significant_limbs(rhs)],
+        za,
+        zb,
+      )
+    }
+
+    /// `gcd_in` for `lhs` and `rhs` at `t` as the shells call it, in exactly its need, filled with
+    /// `fill`.
+    fn gcd_in_its_need<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      fill: Limb,
+      t: Thresholds,
+    ) -> [Limb; N] {
+      let (a, b, za, zb) = reduced(lhs, rhs);
+      let mut work = vec![fill; gcd_need(a.len(), b.len(), t)];
+      gcd_in(a, b, za.min(zb), &mut work, t)
+    }
+
+    /// `checked_lcm_bits_in` as `gcd_in_its_need` runs `gcd_in`.
+    fn lcm_in_its_need<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      fill: Limb,
+      t: Thresholds,
+    ) -> Option<[Limb; N]> {
+      let (a, b, za, zb) = reduced(lhs, rhs);
+      let at = za.max(zb);
+      let mut work = vec![fill; checked_lcm_need(a.len(), b.len(), N - at, t)];
+      checked_lcm_bits_in(a, b, at, bits, &mut work, t)
+    }
+
+    /// `extended_gcd_in` as `gcd_in_its_need` runs `gcd_in`.
+    fn extended_gcd_in_its_need<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      fill: Limb,
+      t: Thresholds,
+    ) -> ([Limb; N], [Limb; N], [Limb; N]) {
+      let (a, b, at) = trimmed(lhs, rhs);
+      let mut work = vec![fill; extended_gcd_need(a.len(), b.len(), t)];
+      extended_gcd_in(a, b, at, &mut work, t)
+    }
+
+    /// Runs `gcd_in`, `checked_lcm_bits_in` and `extended_gcd_in` in 20 limbs (at least 160 bits
+    /// for every limb type, above the 128-bit `u8` window of 17 limbs) on slices of exact `*_need`
+    /// length filled with all ones and with zeros, at `LOWERED_GCD`, `THRESHOLDS` and `PLAIN`.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn gcd_and_lcm_in_exactly_their_working_space() {
+      let mut rng = Rng(0x4810_2020);
+      let full_bits = B * 20;
+      let max = bigint::max(full_bits, false);
+      let step = if cfg!(miri) { 5 } else { 2 };
+      for t in [LOWERED_GCD, THRESHOLDS, PLAIN] {
+        // Equal values of every sampled length, exercising tie preservation.
+        for len in (1..=20).step_by(step) {
+          let x = rng.significant::<20>(len);
+          for fill in [Limb::MAX, 0] {
+            assert_eq!(gcd_in_its_need(&x, &x, fill, t), x, "equal len={len}");
+            assert_eq!(
+              lcm_in_its_need(&x, &x, full_bits, fill, t),
+              Some(x),
+              "equal lcm len={len}"
+            );
+            assert_eq!(
+              extended_gcd_in_its_need(&x, &x, fill, t),
+              (x, [0; 20], one::<20>()),
+              "equal extended_gcd len={len}"
+            );
+          }
+        }
+        for la in (1..=20).step_by(step) {
+          for lb in (1..=20).step_by(step) {
+            let mut lhs = rng.significant::<20>(la);
+            let mut rhs = rng.significant::<20>(lb);
+            // Cycle parity combinations across `(la, lb)` so both cosequence tracking branches
+            // (even `lhs` with odd `rhs`, odd `lhs` with even `rhs`, and both odd) run.
+            match (la + lb) % 3 {
+              0 => {
+                lhs[0] &= !1;
+                if la == 1 && lhs[0] == 0 {
+                  lhs[0] = 2;
+                }
+                rhs[0] |= 1;
+              }
+              1 => {
+                lhs[0] |= 1;
+                rhs[0] &= !1;
+                if lb == 1 && rhs[0] == 0 {
+                  rhs[0] = 2;
+                }
+              }
+              _ => {
+                lhs[0] |= 1;
+                rhs[0] |= 1;
+              }
+            }
+            let (la_cur, lb_cur) = (significant_limbs(&lhs), significant_limbs(&rhs));
+            assert_eq!((la_cur, lb_cur), (la, lb));
+            let (big_a, big_b) = (
+              bigint::from_limbs(&lhs, false),
+              bigint::from_limbs(&rhs, false),
+            );
+            let expected_g = big_gcd(&big_a, &big_b);
+            let exact_l = big_lcm(&big_a, &big_b);
+            let expected_l = (exact_l <= max).then_some(exact_l);
+            let expected_ext = big_extended_gcd(&big_a, &big_b);
+            for fill in [Limb::MAX, 0] {
+              let got = gcd_in_its_need(&lhs, &rhs, fill, t);
+              assert_eq!(
+                bigint::from_limbs(&got, false),
+                expected_g,
+                "gcd {la} and {lb}"
+              );
+              let got = lcm_in_its_need(&lhs, &rhs, full_bits, fill, t);
+              assert_eq!(
+                got.map(|v| bigint::from_limbs(&v, false)),
+                expected_l,
+                "lcm {la} and {lb}"
+              );
+              let (eg, ex, ey) = extended_gcd_in_its_need(&lhs, &rhs, fill, t);
+              assert_eq!(
+                (
+                  bigint::from_limbs(&eg, false),
+                  bigint::from_limbs(&ex, true),
+                  bigint::from_limbs(&ey, true),
+                ),
+                expected_ext,
+                "extended_gcd {la} and {lb}"
+              );
+            }
+          }
+        }
+      }
+    }
+
+    /// Checks `gcd`, `checked_lcm_bits` and `extended_gcd` at 64 limbs in a dedicated frame:
+    /// adjacent Fibonacci numbers, operands separated by more than 64 bits (forcing division
+    /// steps), powers of two, and equal operands.
+    #[inline(never)]
+    fn check_gcd_and_lcm_at_64() {
+      let full_bits = B * 64;
+      let max = bigint::max(full_bits, false);
+      let (mut f0, mut f1) = (BigInt::from(1u8), BigInt::from(2u8));
+      while &f0 + &f1 <= max {
+        let next = &f0 + &f1;
+        f0 = f1;
+        f1 = next;
+      }
+      let a_fib: [Limb; 64] = bigint::to_limbs_of(&f1, false).expect("fits");
+      let b_fib: [Limb; 64] = bigint::to_limbs_of(&f0, false).expect("fits");
+      assert_eq!(gcd(&a_fib, &b_fib), one::<64>());
+      assert_eq!(checked_lcm_bits(&a_fib, &b_fib, full_bits), None);
+      let (fg, fx, fy) = extended_gcd(&a_fib, &b_fib);
+      assert_eq!(
+        (
+          bigint::from_limbs(&fg, false),
+          bigint::from_limbs(&fx, true),
+          bigint::from_limbs(&fy, true),
+        ),
+        big_extended_gcd(&f1, &f0)
+      );
+
+      // More than 64 bits apart: `2^(full_bits - 1) + 7` and `3`.
+      let mut wide = boundary::<64>(63);
+      wide[0] = 7;
+      let mut three = [0; 64];
+      three[0] = 3;
+      let big_wide = bigint::from_limbs(&wide, false);
+      let big_three = bigint::from_limbs(&three, false);
+      let expected = big_gcd(&big_wide, &big_three);
+      assert_eq!(bigint::from_limbs(&gcd(&wide, &three), false), expected);
+      assert_eq!(bigint::from_limbs(&gcd(&three, &wide), false), expected);
+      assert_eq!(gcd(&wide, &wide), wide);
+      for (lhs, rhs, bl, br) in [
+        (&wide, &three, &big_wide, &big_three),
+        (&three, &wide, &big_three, &big_wide),
+        (&wide, &wide, &big_wide, &big_wide),
+      ] {
+        let (eg, ex, ey) = extended_gcd(lhs, rhs);
+        assert_eq!(
+          (
+            bigint::from_limbs(&eg, false),
+            bigint::from_limbs(&ex, true),
+            bigint::from_limbs(&ey, true),
+          ),
+          big_extended_gcd(bl, br)
+        );
+      }
+    }
+
+    /// Checks `gcd`, `checked_lcm_bits` and `extended_gcd` across narrow and wide limb counts,
+    /// including 17 limbs (136 bits for `u8`, crossing 128 bits) and 64 limbs.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn gcd_and_lcm_edges_and_fibonacci() {
+      fn check_edges<const N: usize>() {
+        let full = B * N as u32;
+        let max_arr = [Limb::MAX; N];
+        let one_arr = one::<N>();
+        assert_eq!(gcd(&[0; N], &[0; N]), [0; N]);
+        assert_eq!(gcd(&max_arr, &[0; N]), max_arr);
+        assert_eq!(gcd(&[0; N], &max_arr), max_arr);
+        assert_eq!(gcd(&max_arr, &one_arr), one_arr);
+        assert_eq!(gcd(&max_arr, &max_arr), max_arr);
+        assert_eq!(extended_gcd(&[0; N], &[0; N]), ([0; N], [0; N], [0; N]));
+        assert_eq!(extended_gcd(&max_arr, &[0; N]), (max_arr, one_arr, [0; N]));
+        assert_eq!(extended_gcd(&[0; N], &max_arr), (max_arr, [0; N], one_arr));
+        assert_eq!(extended_gcd(&max_arr, &max_arr), (max_arr, [0; N], one_arr));
+        assert_eq!(checked_lcm_bits(&max_arr, &[0; N], full), Some([0; N]));
+        assert_eq!(checked_lcm_bits(&[0; N], &max_arr, full), Some([0; N]));
+        assert_eq!(checked_lcm_bits(&max_arr, &max_arr, full), Some(max_arr));
+        assert_eq!(checked_lcm_bits(&max_arr, &max_arr, full - 1), None);
+        if N >= 2 {
+          let p1 = boundary::<N>(1);
+          let p2 = boundary::<N>(N - 1);
+          assert_eq!(gcd(&p1, &p2), p1);
+          assert_eq!(checked_lcm_bits(&p1, &p2, full), Some(p2));
+          // Even/odd cosequence tracking combinations at `N` limbs.
+          let mut even_val = max_arr;
+          even_val[0] &= !1;
+          let big_even = bigint::from_limbs(&even_val, false);
+          let big_odd = bigint::from_limbs(&max_arr, false);
+          for (l, r, bl, br) in [
+            (&even_val, &max_arr, &big_even, &big_odd),
+            (&max_arr, &even_val, &big_odd, &big_even),
+          ] {
+            let (eg, ex, ey) = extended_gcd(l, r);
+            assert_eq!(
+              (
+                bigint::from_limbs(&eg, false),
+                bigint::from_limbs(&ex, true),
+                bigint::from_limbs(&ey, true),
+              ),
+              big_extended_gcd(bl, br)
+            );
+          }
+        }
+      }
+      check_edges::<1>();
+      check_edges::<2>();
+      check_edges::<4>();
+      check_edges::<8>();
+      check_edges::<17>();
+      if !cfg!(miri) {
+        check_gcd_and_lcm_at_64();
+      }
+    }
+
+    /// The limb products of `bezout_coefficients` at `THRESHOLDS` for a reconstruction modulo
+    /// `2^(B * k)`, an operand with `len` limbs above its low zero ones, a tracked magnitude of
+    /// `sn` significant limbs below as many, and a shifted divisor of `dk` significant limbs below
+    /// `k`, where both of its kernels take their forms without scratch, which the assertion checks:
+    /// a row of `len - i` limb products for each limb `i` of the magnitude, and for each of the `k`
+    /// quotient limbs of Hensel's division a product by the inverse and one for each limb of the
+    /// divisor that the step subtracts. A model counts them, not the code: see `steps_cost`.
+    fn bezout_products(k: usize, len: usize, sn: usize, dk: usize) -> usize {
+      assert!(
+        add_low_tail_need(len, sn.max(1), THRESHOLDS) == 0
+          && exact_divide_need(k, dk, THRESHOLDS) == 0,
+        "the kernels take scratch for {k}, {len}, {sn} and {dk} limbs"
+      );
+      let rows: usize = (0..sn).map(|i| len - i).sum();
+      let steps: usize = (0..k)
+        .map(|i| 1 + if i + 1 < k { dk.min(k - i) } else { 0 })
+        .sum();
+      rows + steps
+    }
+
+    /// The lengths that `bezout_coefficients` takes for `lhs` and `rhs` of the extended greatest
+    /// common divisor `(g, x, y)`: the steps track the coefficient of `lhs` where `rhs` has no
+    /// more trailing zeros than `lhs`, and that of `rhs` otherwise, and the reconstruction runs
+    /// modulo `2^(B * k)` for `k` the smaller of the two bounds of its doc comment. Checks that the
+    /// derived coefficient fits `k` limbs in two's complement, and returns `k`, the limbs of the
+    /// tracked operand below `k` and above its low zero ones, the significant limbs of the tracked
+    /// magnitude below as many, and those of the shifted divisor below `k`.
+    fn bezout_lengths(
+      lhs: &BigInt,
+      rhs: &BigInt,
+      (g, x, y): &(BigInt, BigInt, BigInt),
+    ) -> (usize, usize, usize, usize) {
+      let c = g.trailing_zeros().unwrap();
+      let (other, divisor, tracked, derived) = if rhs.trailing_zeros() == Some(c) {
+        (lhs, rhs, x, y)
+      } else {
+        (rhs, lhs, y, x)
+      };
+      let d = other.bits() - g.bits();
+      let e = (other.bits() + tracked.bits() + 1).saturating_sub(divisor.bits());
+      let k = (d.min(e) / u64::from(B)) as usize + 1;
+      let modulus = BigInt::from(1u8) << (B as usize * k);
+      let half = &modulus >> 1u8;
+      assert!(
+        -&half <= *derived && *derived < half,
+        "the derived coefficient passes {k} limbs"
+      );
+      let limbs = |value: BigInt| value.bits().div_ceil(u64::from(B)) as usize;
+      let shifted = (other >> c) % &modulus;
+      let zeros = shifted
+        .trailing_zeros()
+        .map_or(k, |zeros| (zeros / u64::from(B)) as usize);
+      let len = k - zeros;
+      let below = BigInt::from(1u8) << (B as usize * len);
+      (
+        k,
+        len,
+        limbs(BigInt::from(tracked.magnitude().clone()) % below),
+        limbs((divisor >> c) % &modulus),
+      )
+    }
+
+    /// `reconstruction_limbs` at bit lengths that `FitsBits` admits below `2^32` and that sum to
+    /// `2^32` or more, which `u32` arithmetic wraps or panics on, for the lengths that the doc
+    /// comment of `bezout_coefficients` derives, written out here in `u64`: `d = other - gcd`,
+    /// `e = other + x + 1 - divisor` taken as zero where negative, and `k = min(d, e) / B + 1`.
+    #[test]
+    #[cfg(not(target_pointer_width = "16"))]
+    fn reconstruction_limbs_at_the_32_bit_boundary() {
+      let b = u64::from(B);
+      let half = 1u32 << 31;
+      // `other + x + 1 = 2^32`: `d = 2^31 - 1` and `e = 2^31`, so `d` is the bound.
+      assert_eq!(
+        reconstruction_limbs(half, 1, half - 1, half),
+        (((1u64 << 31) - 1) / b + 1) as usize
+      );
+      // `other + x + 1 = 2^32 + 1`, and `e = 2` below `d`.
+      assert_eq!(
+        reconstruction_limbs(half, 1, half, u32::MAX),
+        (2 / b + 1) as usize
+      );
+      // The sum at its widest: `d = 2^32 - 2` and `e = 2^33 - 2`.
+      assert_eq!(
+        reconstruction_limbs(u32::MAX, 1, u32::MAX, 1),
+        (((1u64 << 32) - 2) / b + 1) as usize
+      );
+      // The sum of `2^32` with a divisor of `2^32 - 1` bits: `e = 1`.
+      assert_eq!(
+        reconstruction_limbs(half, 1, half - 1, u32::MAX),
+        (1 / b + 1) as usize
+      );
+      // A negative `e` is zero, and `d` of one bit is the bound of an `e` above it.
+      assert_eq!(reconstruction_limbs(10, 1, 0, 100), 1);
+      assert_eq!(reconstruction_limbs(10, 9, 5, 1), (1 / b + 1) as usize);
+    }
+
+    /// `extended_gcd` of `2^65536 - 1` and 11, in both orders, against `num-bigint`, and the limb
+    /// products of its reconstruction, which `bezout_products` counts from the lengths that
+    /// `bezout_lengths` gives: both operands are odd, so the steps track the coefficient of
+    /// `lhs` and Hensel's division divides by `rhs`. With `lhs` wide, that coefficient is -4: one
+    /// row and one division step for each limb, against 2,102,098 limb products for a Mulders' low
+    /// product of 8192 limbs of 8 bits. With `lhs` 11, every value is taken modulo one limb. An
+    /// array of 65536 bits is 8 KiB, which this function holds in its own frame.
+    #[inline(never)]
+    fn check_the_reconstruction_of_a_short_operand() {
+      const N: usize = 65536 / B as usize;
+      let wide = [Limb::MAX; N];
+      let mut eleven = [0; N];
+      eleven[0] = 11;
+      for (lhs, rhs, bound) in [(&wide, &eleven, 3 * N), (&eleven, &wide, 3)] {
+        let (a, b) = (
+          bigint::from_limbs(lhs, false),
+          bigint::from_limbs(rhs, false),
+        );
+        let expected = big_extended_gcd(&a, &b);
+        let (eg, ex, ey) = extended_gcd(lhs, rhs);
+        assert_eq!(
+          (
+            bigint::from_limbs(&eg, false),
+            bigint::from_limbs(&ex, true),
+            bigint::from_limbs(&ey, true),
+          ),
+          expected,
+          "extended_gcd of {} and {} limbs",
+          significant_limbs(lhs),
+          significant_limbs(rhs)
+        );
+        let (k, len, sn, dk) = bezout_lengths(&a, &b, &expected);
+        let products = bezout_products(k, len, sn, dk);
+        assert!(
+          products <= bound,
+          "{products} limb products for {k}, {sn} and {dk} limbs"
+        );
+      }
+    }
+
+    /// The reconstruction of the second Bézout coefficient costs a pass over the long operand: see
+    /// `check_the_reconstruction_of_a_short_operand`.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri runs the divisions of 65536-bit values slowly")]
+    fn the_reconstruction_of_a_short_operand() {
+      check_the_reconstruction_of_a_short_operand();
+    }
+
+    /// Checks `extended_gcd_in` in exactly its need at `THRESHOLDS` and at `PLAIN`, the shell, and
+    /// the form in single arrays of the storage, for `lhs` and `rhs` against `expected`.
+    fn check_the_extended_gcd_forms<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      expected: &(BigInt, BigInt, BigInt),
+    ) {
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+      let check = |(g, x, y): ([Limb; N], [Limb; N], [Limb; N]), form: &str| {
+        assert_eq!(
+          (
+            bigint::from_limbs(&g, false),
+            bigint::from_limbs(&x, true),
+            bigint::from_limbs(&y, true),
+          ),
+          *expected,
+          "extended_gcd {form} of {la} and {lb} limbs"
+        );
+      };
+      for (t, form) in [(THRESHOLDS, "at THRESHOLDS"), (PLAIN, "at PLAIN")] {
+        check(extended_gcd_in_its_need(lhs, rhs, Limb::MAX, t), form);
+      }
+      check(extended_gcd(lhs, rhs), "in the shell");
+      let (a, b, at) = trimmed(lhs, rhs);
+      check(extended_gcd_single_arrays(a, b, at), "in single arrays");
+    }
+
+    /// `extended_gcd` of `3 * G` and `2 * G`, of each with itself, and of `3 * U + 1` and `U`, all
+    /// in both orders, for `G = (2^65536 - 1) / 3` and `U = 2^65530 - 1`: in each form against
+    /// `num-integer`, and the limb products of the reconstruction, which `bezout_products` counts
+    /// from the lengths that `bezout_lengths` gives. Euclid's bound holds the derived coefficient,
+    /// 1 or -1, of the multiples of `G` in one limb, and the bound by the tracked coefficient, 1,
+    /// holds the derived -3 of `3 * U + 1` and `U` in one limb, where Euclid's bound allows the
+    /// whole length: one or two limb products, against 5,488,173 for Hensel's division of 8192
+    /// limbs of 8 bits by halves, or 33,566,719 by schoolbook, at the operands' length. An array of
+    /// 65536 bits is 8 KiB, which this function holds in its own frame.
+    #[inline(never)]
+    fn check_the_extended_gcd_of_short_coefficients() {
+      const N: usize = 65536 / B as usize;
+      let g = bigint::max(65536, false) / 3u8;
+      let u = bigint::max(65530, false);
+      let three: [Limb; N] = bigint::to_limbs_of(&(&g * 3u8), false).unwrap();
+      let two: [Limb; N] = bigint::to_limbs_of(&(&g * 2u8), false).unwrap();
+      let next: [Limb; N] = bigint::to_limbs_of(&(&u * 3u8 + 1u8), false).unwrap();
+      let odd: [Limb; N] = bigint::to_limbs_of(&u, false).unwrap();
+      for (lhs, rhs) in [
+        (&three, &two),
+        (&two, &three),
+        (&three, &three),
+        (&two, &two),
+        (&next, &odd),
+        (&odd, &next),
+      ] {
+        let (a, b) = (
+          bigint::from_limbs(lhs, false),
+          bigint::from_limbs(rhs, false),
+        );
+        let expected = big_extended_gcd(&a, &b);
+        check_the_extended_gcd_forms(lhs, rhs, &expected);
+        let (k, len, sn, dk) = bezout_lengths(&a, &b, &expected);
+        let products = bezout_products(k, len, sn, dk);
+        assert!(
+          k == 1 && products <= 2,
+          "{products} limb products for {k}, {sn} and {dk} limbs"
+        );
+      }
+    }
+
+    /// The reconstruction of a short coefficient runs modulo its own length: see
+    /// `check_the_extended_gcd_of_short_coefficients`.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri runs the divisions of 65536-bit values slowly")]
+    fn extended_gcd_of_short_coefficients() {
+      check_the_extended_gcd_of_short_coefficients();
+    }
+
+    /// The reconstruction of `bezout_coefficients` for `lhs` and `rhs` of the extended greatest
+    /// common divisor `expected`, as the model of `bezout_products` counts it: whether the tracked
+    /// coefficient, the one that `bezout_lengths` picks, is zero in all of its magnitude, where
+    /// the function returns `y = 1` before it reconstructs, with no limb products; the limbs `k`
+    /// that the bounds of its doc comment give, which the reconstruction would run modulo; and the
+    /// limb products, which are those of `bezout_products` otherwise.
+    fn bezout_cost(
+      lhs: &BigInt,
+      rhs: &BigInt,
+      expected: &(BigInt, BigInt, BigInt),
+    ) -> (bool, usize, usize) {
+      let (g, x, y) = expected;
+      let c = g.trailing_zeros().unwrap();
+      let tracked = if rhs.trailing_zeros() == Some(c) { x } else { y };
+      let (k, len, sn, dk) = bezout_lengths(lhs, rhs, expected);
+      if *tracked == BigInt::ZERO {
+        (true, k, 0)
+      } else {
+        (false, k, bezout_products(k, len, sn, dk))
+      }
+    }
+
+    /// `extended_gcd` of a multiple and its divisor, in both orders, and of a value with itself, for
+    /// `2^65536 - 1` and its divisors `2^32768 - 1`, `(2^65536 - 1) / 3` and 1, and for the even
+    /// `(2^30000 - 1) * 2^50` and its divisor `(2^10000 - 1) * 2^3`: in each form against
+    /// `num-integer`, and the limb products of the reconstruction, which `bezout_cost` counts.
+    /// With the multiple as `lhs`, the steps track its coefficient, which is zero, so that the
+    /// second coefficient is 1 and the reconstruction is skipped: it would run Hensel's division of
+    /// the divisor by itself over the `k` limbs that `bezout_cost` gives, 1,971,122 limb products
+    /// at 8 bits for `2^65536 - 1` and `2^32768 - 1`. With the divisor as `lhs`, its coefficient
+    /// is 1 and `k` is one limb. An array of 65536 bits is 8 KiB, which this function holds in its
+    /// own frame.
+    #[inline(never)]
+    fn check_the_extended_gcd_of_exact_multiples() {
+      const N: usize = 65536 / B as usize;
+      let ones = |bits: u32| bigint::max(bits, false);
+      let long = ones(65536);
+      let cases = [
+        (long.clone(), ones(32768)),
+        (long.clone(), &long / 3u8),
+        (long.clone(), BigInt::from(1u8)),
+        (long.clone(), long.clone()),
+        (ones(30000) << 50u32, ones(10000) << 3u32),
+      ];
+      for (multiple, divisor) in cases {
+        for (lhs, rhs, multiple_first) in [(&multiple, &divisor, true), (&divisor, &multiple, false)]
+        {
+          let (la, ra): ([Limb; N], [Limb; N]) = (
+            bigint::to_limbs_of(lhs, false).unwrap(),
+            bigint::to_limbs_of(rhs, false).unwrap(),
+          );
+          let expected = big_extended_gcd(lhs, rhs);
+          check_the_extended_gcd_forms(&la, &ra, &expected);
+          let (zero, k, products) = bezout_cost(lhs, rhs, &expected);
+          assert!(
+            products <= 2 && (zero || k == 1),
+            "{products} limb products for {k} limbs of {} and {} bits",
+            lhs.bits(),
+            rhs.bits()
+          );
+          if multiple_first && multiple != divisor {
+            let wide = lhs.bits() - rhs.bits() >= u64::from(B);
+            assert!(
+              zero && (k > 1) == wide,
+              "{k} limbs for a tracked coefficient of {} bits over {} bits, zero: {zero}",
+              lhs.bits(),
+              rhs.bits()
+            );
+          }
+        }
+      }
+    }
+
+    /// The reconstruction of a zero tracked coefficient is skipped: see
+    /// `check_the_extended_gcd_of_exact_multiples`.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri runs the divisions of 65536-bit values slowly")]
+    fn extended_gcd_of_exact_multiples() {
+      check_the_extended_gcd_of_exact_multiples();
+    }
+
+    /// The Fibonacci numbers of index `n` and `n + 1`, by doubling the index from its top bit down.
+    fn fibonacci(n: u32) -> (BigInt, BigInt) {
+      let (mut f, mut g) = (BigInt::ZERO, BigInt::from(1u8));
+      for bit in (0..u32::BITS - n.leading_zeros()).rev() {
+        // `F(2k) = F(k) * (2 * F(k + 1) - F(k))` and `F(2k + 1) = F(k)^2 + F(k + 1)^2`.
+        let even = &f * (&g * 2u8 - &f);
+        let odd = &f * &f + &g * &g;
+        (f, g) = if (n >> bit) & 1 == 0 {
+          (even, odd)
+        } else {
+          let next = &even + &odd;
+          (odd, next)
+        };
+      }
+      (f, g)
+    }
+
+    /// The work of the steps of the gcd family in the model of `steps_cost`.
+    #[derive(Debug, Default)]
+    struct StepsCost {
+      /// Lehmer's batches.
+      batches: usize,
+      /// The calls of `mul_cofactor` that the batches make on the two values, four for each limb of
+      /// the longer one.
+      matrix: usize,
+      /// Those that they make on the cosequence, four for each limb that they run over: those of
+      /// the longer magnitude and the growth of a batch.
+      cosequence: usize,
+      /// The limb products of the division steps by schoolbook, for each limb of the quotient one
+      /// for each limb of the divisor above its low zero ones.
+      divisions: usize,
+      /// The limb products of the quotients by the magnitudes of the cosequence by schoolbook, for
+      /// the remainders that are not zero.
+      products: usize,
+      /// The most limbs of a magnitude of the cosequence.
+      widest: usize,
+    }
+
+    /// A model of the steps that a body of the gcd family takes on `lhs` and `rhs`, trimmed as its
+    /// shell passes them, which `simulate` gives on the 128-bit windows that the steps read: those
+    /// of `gcd_steps` with `floor`, or, where `tracked`, those of `extended_gcd_steps` with the
+    /// cosequence of `lhs`. Returns their cost and the greatest common divisor, or zero where the
+    /// steps end at `floor`.
+    ///
+    /// The cost is that of the model and not of the code, which is `const` and cannot count at run
+    /// time: a change that makes the code run over more limbs leaves every count here as it is.
+    /// `the_cosequence_runs_over_the_limbs_of_its_magnitudes`, `the_steps_stop_at_their_floor`,
+    /// `the_reconstruction_runs_over_the_limbs_of_its_coefficient` and
+    /// `a_division_step_leaves_out_the_low_zero_limbs_of_its_divisor` watch the code itself, by
+    /// what it leaves in memory.
+    fn steps_cost(
+      lhs: &[Limb],
+      rhs: &[Limb],
+      floor: u32,
+      tracked: bool,
+    ) -> (StepsCost, BigInt) {
+      let window = |value: &BigInt, offset: u64| {
+        u128::try_from((value >> offset) & bigint::max(128, false)).unwrap()
+      };
+      let limbs = |value: &BigInt| value.bits().div_ceil(u64::from(B)) as usize;
+      let (mut a, mut b) = (
+        bigint::from_limbs(lhs, false),
+        bigint::from_limbs(rhs, false),
+      );
+      let (mut x, mut y) = (BigInt::from(1u8), BigInt::ZERO);
+      if a < b {
+        (a, b, x, y) = (b, a, y, x);
+      }
+      let mut cost = StepsCost::default();
+      let mut len = 1;
+      while b.bits() > u64::from(floor) {
+        let top = a.bits() - 1;
+        if top < 128 && !tracked {
+          a = big_gcd(&a, &b);
+          b = BigInt::ZERO;
+          break;
+        }
+        let m = if top < 128 {
+          simulate(window(&a, 0), window(&b, 0), true)
+        } else {
+          simulate(window(&a, top - 127), window(&b, top - 127), false)
+        };
+        if m.steps > 0 {
+          cost.batches += 1;
+          cost.matrix += 4 * limbs(&a);
+          if tracked {
+            cost.cosequence += 4 * rhs.len().min(len + BATCH_GROWTH);
+          }
+          let [u1, v1, u2, v2] = [m.u1, m.v1, m.u2, m.v2].map(BigInt::from);
+          (a, b) = if m.steps.is_multiple_of(2) {
+            (&u1 * &a - &v1 * &b, &v2 * &b - &u2 * &a)
+          } else {
+            (&v1 * &b - &u1 * &a, &u2 * &a - &v2 * &b)
+          };
+          (x, y) = (&u1 * &x + &v1 * &y, &u2 * &x + &v2 * &y);
+        } else {
+          let quotient = &a / &b;
+          let zeros = (b.trailing_zeros().unwrap() / u64::from(B)) as usize;
+          cost.divisions += limbs(&quotient) * (limbs(&b) - zeros);
+          (a, b) = (b.clone(), &a % &b);
+          let mut next = x;
+          if b.bits() > 0 {
+            if tracked {
+              cost.products += limbs(&quotient) * limbs(&y);
+            }
+            next += &quotient * &y;
+          }
+          (x, y) = (y, next);
+        }
+        len = limbs(&x).max(limbs(&y));
+        cost.widest = cost.widest.max(len);
+      }
+      let divisor = if b.bits() == 0 && a.bits() > u64::from(floor) {
+        a
+      } else {
+        BigInt::ZERO
+      };
+      (cost, divisor)
+    }
+
+    /// The cost of `gcd` for `lhs` and `rhs`, which are not zero.
+    fn gcd_cost<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> StepsCost {
+      let (a, b, _, _) = reduced(lhs, rhs);
+      steps_cost(a, b, 0, false).0
+    }
+
+    /// The cost of `checked_lcm_bits` for `lhs` and `rhs`, which are not zero, in `bits` bits: that
+    /// of its steps, and the limb products by schoolbook of the exact quotient and of the product,
+    /// each 0 where the lengths prove the overflow before it.
+    fn lcm_cost<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> (StepsCost, usize, usize) {
+      let (a, b, za, zb) = reduced(lhs, rhs);
+      let (a, b) = shorter_first(a, b);
+      let bits = bits - za.max(zb) as u32 * B;
+      let floor = overflowing_gcd_bits(slice_bits(a), slice_bits(b), bits);
+      let (steps, divisor) = steps_cost(a, b, floor, false);
+      if divisor == BigInt::ZERO {
+        return (steps, 0, 0);
+      }
+      let limbs = |value: &BigInt| value.bits().div_ceil(u64::from(B)) as usize;
+      let quotient = bigint::from_limbs(a, false) / &divisor;
+      let qn = limbs(&quotient);
+      let quotient_bits = u32::try_from(quotient.bits()).unwrap();
+      let product = if product_fits(quotient_bits, slice_bits(b), bits) == Some(false) {
+        0
+      } else {
+        qn * b.len()
+      };
+      (steps, qn * qn.min(limbs(&divisor)), product)
+    }
+
+    /// The cost of the steps of `extended_gcd` for `lhs` and `rhs`, which are not zero.
+    fn extended_gcd_cost<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> StepsCost {
+      let (a, b, _) = trimmed(lhs, rhs);
+      let (other, divisor) = if tracks_lhs(a, b) { (a, b) } else { (b, a) };
+      steps_cost(other, divisor, 0, true).0
+    }
+
+    /// What `extended_gcd_steps` returns for the coefficient of `tracked`, and the two values and
+    /// the two magnitudes that it leaves, called as `extended_gcd_in` calls it at `THRESHOLDS` but
+    /// for the limbs of the magnitudes from `from` up, which start as `above` and not as zeros.
+    fn extended_gcd_steps_under(
+      above: [Limb; 2],
+      from: usize,
+      tracked: &[Limb],
+      untracked: &[Limb],
+    ) -> ((usize, bool), [Vec<Limb>; 2], [Vec<Limb>; 2]) {
+      let (la, lb) = (tracked.len(), untracked.len());
+      let n = la.max(lb);
+      let (mut a, mut b): (Vec<Limb>, Vec<Limb>) = (vec![0; n + 1], vec![0; n]);
+      let (lens, in_order) = load_ordered(&mut a, &mut b, tracked, untracked);
+      let [mut x, mut y] = above.map(|limb| {
+        let mut magnitude: Vec<Limb> = vec![0; lb];
+        magnitude[from..].fill(limb);
+        magnitude
+      });
+      if in_order {
+        x[0] = 1;
+      } else {
+        y[0] = 1;
+      }
+      let step_room = extended_gcd_need(la, lb, THRESHOLDS) - (2 * n + 1);
+      let mut step_work: Vec<Limb> = vec![0; step_room];
+      let steps = extended_gcd_steps(
+        &mut a,
+        &mut b,
+        lens,
+        &mut x,
+        &mut y,
+        &mut step_work,
+        THRESHOLDS,
+      );
+      (steps, [a, b], [x, y])
+    }
+
+    /// The steps of `extended_gcd` run over the limbs that the magnitudes of the cosequence have
+    /// reached, and over none above: noise in those is unchanged at the end, and everything else is
+    /// what the steps leave with zeros in its place. This catches a batch, a product, a scan or a
+    /// swap over the whole length of the magnitudes, which gives the same results.
+    ///
+    /// The values are two factors times `2^1024 - 1`, and each magnitude is at most the factor of
+    /// the untracked value. The factors are the Fibonacci numbers `F` and `F'` of index 738 and
+    /// 737, of 512 and 511 bits, which take nine batches and then one division, and
+    /// `(F << 100) + F'` and `F`, which take one more division, before the batches. A batch runs
+    /// over the limbs of the longer magnitude and those of the 65 bits that it can add, and a
+    /// division step over at most one limb more than the next magnitude has: the noise starts
+    /// right above both.
+    #[test]
+    fn the_cosequence_runs_over_the_limbs_of_its_magnitudes() {
+      const N: usize = 2048 / B as usize;
+      let g = bigint::max(1024, false);
+      let (f_prev, f) = fibonacci(737);
+      let long = (&f << 100u32) + &f_prev;
+      let limbs = |bits: u64| bits.div_ceil(u64::from(B)) as usize;
+      for (tracked, untracked) in [(&f, &f_prev), (&f_prev, &f), (&long, &f), (&f, &long)] {
+        let lhs: [Limb; N] = bigint::to_limbs_of(&(&g * tracked), false).unwrap();
+        let rhs: [Limb; N] = bigint::to_limbs_of(&(&g * untracked), false).unwrap();
+        let (a, b, _) = trimmed(&lhs, &rhs);
+        let from = limbs(untracked.bits()) + limbs(65);
+        assert!(from < b.len(), "no limb is left for the noise");
+        // The noise of the two magnitudes differs, so that one swap of it shows.
+        let noise = [Limb::MAX, 1];
+        let mut expected = extended_gcd_steps_under([0; 2], from, a, b);
+        for (magnitude, limb) in expected.2.iter_mut().zip(noise) {
+          magnitude[from..].fill(limb);
+        }
+        assert!(
+          extended_gcd_steps_under(noise, from, a, b) == expected,
+          "the steps for factors of {} and {} bits touch the noise from limb {from} up",
+          tracked.bits(),
+          untracked.bits()
+        );
+      }
+    }
+
+    /// `gcd_steps` ends at the first step that brings its second value to `floor` bits or fewer,
+    /// and `checked_lcm_bits_in` gives its steps such a floor. The value that they leave is
+    /// unchanged where it starts at the floor, and otherwise at most 65 bits below it, as far as a
+    /// batch of quotients of 1 goes past it. This catches an exit that is missing or a batch late,
+    /// and a floor that the least common multiple does not pass on: the steps then go on to the
+    /// divisor and leave zero, and the results are the same.
+    ///
+    /// The operands are the Fibonacci numbers of index 738 and 737 times `2^200 - 1`: a divisor of
+    /// at most 128 bits would come from `gcd_u128`, which leaves the second value as it is.
+    #[test]
+    fn the_steps_stop_at_their_floor() {
+      const N: usize = 768 / B as usize;
+      let g = bigint::max(200, false);
+      let (f_prev, f) = fibonacci(737);
+      let lhs: [Limb; N] = bigint::to_limbs_of(&(&g * &f), false).unwrap();
+      let rhs: [Limb; N] = bigint::to_limbs_of(&(&g * &f_prev), false).unwrap();
+      let (a, b, _) = trimmed(&lhs, &rhs);
+      let n = a.len();
+      let check = |second: &[Limb], floor: u32, least: u32| {
+        let left = slice_bits(second);
+        assert!(
+          (least..=floor).contains(&left),
+          "{left} bits at a floor of {floor}"
+        );
+      };
+      let bits = slice_bits(b);
+      for (floor, least) in [(bits, bits), (bits - 1, bits - 66), (500, 435), (300, 235)] {
+        let (mut high, mut low): (Vec<Limb>, Vec<Limb>) = (vec![0; n + 1], vec![0; n]);
+        let (lens, _) = load_ordered(&mut high, &mut low, a, b);
+        let mut scratch: Vec<Limb> = vec![0; n];
+        let gn = gcd_steps(&mut high, &mut low, lens, &mut scratch, floor, THRESHOLDS);
+        assert_eq!(gn, 0, "a floor of {floor}");
+        check(&low, floor, least);
+      }
+      let width = B * N as u32;
+      let floor = overflowing_gcd_bits(slice_bits(a), bits, width);
+      let mut work: Vec<Limb> = vec![0; checked_lcm_need(n, b.len(), N, THRESHOLDS)];
+      let lcm = checked_lcm_bits_in::<N>(a, b, 0, width, &mut work, THRESHOLDS);
+      assert_eq!(lcm, None);
+      // The steps have the first value in the lowest `n + 1` limbs and the second in the next `n`.
+      check(&work[n + 1..2 * n + 1], floor, floor - 65);
+    }
+
+    /// `bezout_coefficients` writes the lowest `k` limbs of its working space and no others, for
+    /// the `k` that `bezout_cost` gives, and none where the tracked coefficient is zero: the rest
+    /// still holds the noise of the start. This catches a reconstruction over the length of an
+    /// operand, a `k` without the bound by the tracked coefficient, and a reconstruction where that
+    /// coefficient is zero, which all give the same coefficients. The kernels take no scratch at
+    /// these lengths, as `bezout_products` checks.
+    #[test]
+    fn the_reconstruction_runs_over_the_limbs_of_its_coefficient() {
+      const N: usize = 1536 / B as usize;
+      const NOISE: Limb = Limb::MAX / 7;
+      let third = bigint::max(1536, false) / 3u8;
+      let odd = bigint::max(1530, false);
+      let g = bigint::max(1024, false);
+      let (f_prev, f) = fibonacci(274);
+      // The operand of the tracked coefficient, then that of the derived one, which divides.
+      let cases = [
+        // The tracked coefficient is zero.
+        (&third * 3u8, third.clone()),
+        (&g * &f, g.clone()),
+        // The derived one is 1, and -3 where Euclid's bound allows the length of the operand.
+        (&third * 2u8, &third * 3u8),
+        (&odd * 3u8 + 1u8, odd.clone()),
+        // The derived one has 189 bits.
+        (&g * &f, &g * &f_prev),
+      ];
+      for (other, divisor) in &cases {
+        let expected = big_extended_gcd(other, divisor);
+        let (zero, k, _) = bezout_cost(other, divisor, &expected);
+        let (gcd, x, y) = &expected;
+        let magnitude = BigInt::from(x.magnitude().clone());
+        let [gcd, other, divisor, mut tracked]: [[Limb; N]; 4] =
+          [gcd, other, divisor, &magnitude].map(|value| bigint::to_limbs_of(value, false).unwrap());
+        let (gn, on, dn) = (
+          significant_limbs(&gcd),
+          significant_limbs(&other),
+          significant_limbs(&divisor),
+        );
+        let mut work = vec![NOISE; extended_gcd_need(on, dn, THRESHOLDS)];
+        let derived = bezout_coefficients(
+          &mut tracked,
+          &gcd[..gn],
+          &other[..on],
+          &divisor[..dn],
+          *x < BigInt::ZERO,
+          &mut work,
+          THRESHOLDS,
+        );
+        assert_eq!(bigint::from_limbs(&tracked, true), *x);
+        assert_eq!(bigint::from_limbs(&derived, true), *y);
+        let written = work
+          .iter()
+          .rposition(|&limb| limb != NOISE)
+          .map_or(0, |top| top + 1);
+        assert_eq!(
+          written,
+          if zero { 0 } else { k },
+          "limbs written for operands of {on} and {dn} limbs"
+        );
+      }
+    }
+
+    /// `div_rem_step_into_qp` divides by the limbs of its divisor above the low zero ones, and by
+    /// no others. At `LOWERED_GCD`, a step of 12 limbs by 8 divides by halves and writes its
+    /// scratch; where the lowest six of the 8 are zero, the two above them divide by schoolbook,
+    /// and the scratch keeps its noise. This catches a division by all the limbs of the divisor,
+    /// which gives the same quotient and remainder.
+    #[test]
+    fn a_division_step_leaves_out_the_low_zero_limbs_of_its_divisor() {
+      const NOISE: Limb = Limb::MAX / 7;
+      let dividend = [Limb::MAX; 12];
+      for zeros in [0usize, 6] {
+        let mut divisor = [0; 12];
+        divisor[zeros..8].fill(Limb::MAX);
+        let (quotient, remainder) = div_rem(&dividend, &divisor);
+        let (mut a, mut b, mut qp) = (dividend, divisor, [0; 5]);
+        let mut scratch = vec![NOISE; divide_by_halves_need(12, 8, LOWERED_GCD)];
+        div_rem_step_into_qp(&mut qp, &mut a, 12, &mut b, 8, &mut scratch, LOWERED_GCD);
+        assert_eq!(
+          (&qp[..], b),
+          (&quotient[..5], remainder),
+          "{zeros} low zero limbs"
+        );
+        // The divisor without zero limbs shows that these lengths reach the scratch.
+        let untouched = scratch.iter().all(|&limb| limb == NOISE);
+        assert_eq!(
+          untouched,
+          zeros > 0,
+          "the scratch with {zeros} low zero limbs"
+        );
+      }
+    }
+
+    /// `extended_gcd` of `A = (F << 61441) + F'` and `F`, for `F` and `F'` the Fibonacci numbers of
+    /// index 5900 and 5899, in both orders: in each form against `num-integer`, and the calls of
+    /// `mul_cofactor` that Lehmer's batches make on the cosequence, which `extended_gcd_cost`
+    /// counts. Both operands are odd, so the steps track the coefficient of `lhs`, whose magnitudes
+    /// grow to the significant limbs of `rhs` and no further. With `lhs` the long `A`, those are
+    /// the 512 limbs of 8 bits of `F`: 69,556 calls in 66 batches, against 2,162,688 over the 8192
+    /// limbs of `A`. With `lhs` the short `F`, its coefficients reach the length of `A`. An array
+    /// of 65536 bits is 8 KiB, which this function holds in its own frame.
+    #[inline(never)]
+    fn check_the_extended_gcd_of_unbalanced_operands() {
+      let (f_prev, f) = fibonacci(5899);
+      let long = at_65536_bits(&((&f << 61441u32) + &f_prev));
+      let short = at_65536_bits(&f);
+      assert!(long[0] & short[0] & 1 == 1, "both operands are odd");
+      for (lhs, rhs) in [(&long, &short), (&short, &long)] {
+        let (a, b) = (
+          bigint::from_limbs(lhs, false),
+          bigint::from_limbs(rhs, false),
+        );
+        check_the_extended_gcd_forms(lhs, rhs, &big_extended_gcd(&a, &b));
+        let width = significant_limbs(rhs);
+        let cost = extended_gcd_cost(lhs, rhs);
+        assert!(
+          cost.widest == width && cost.cosequence <= 4 * width * cost.batches,
+          "{cost:?} for {width} limbs"
+        );
+      }
+    }
+
+    /// Lehmer's batches update the cosequence over the length of its magnitudes, at most that of
+    /// the untracked operand: see `check_the_extended_gcd_of_unbalanced_operands`.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri runs the divisions of 65536-bit values slowly")]
+    fn extended_gcd_of_unbalanced_operands() {
+      check_the_extended_gcd_of_unbalanced_operands();
+    }
+
+    /// Two values of `la` and `lb` significant limbs drawn by `rng`, with the parities that
+    /// `case % 3` picks: an even `lhs` and an odd `rhs`, an odd `lhs` and an even `rhs`, or both
+    /// odd, which take each of `extended_gcd_in`'s tracking branches.
+    fn parity_pair<const N: usize>(
+      rng: &mut Rng,
+      la: usize,
+      lb: usize,
+      case: usize,
+    ) -> ([Limb; N], [Limb; N]) {
+      let mut lhs = rng.significant::<N>(la);
+      let mut rhs = rng.significant::<N>(lb);
+      match case % 3 {
+        0 => {
+          lhs[0] &= !1;
+          if la == 1 && lhs[0] == 0 {
+            lhs[0] = 2;
+          }
+          rhs[0] |= 1;
+        }
+        1 => {
+          lhs[0] |= 1;
+          rhs[0] &= !1;
+          if lb == 1 && rhs[0] == 0 {
+            rhs[0] = 2;
+          }
+        }
+        _ => {
+          lhs[0] |= 1;
+          rhs[0] |= 1;
+        }
+      }
+      (lhs, rhs)
+    }
+
+    /// The greatest common divisor, the least common multiple where it is within the `B * N` bits
+    /// of the storage, and the extended greatest common divisor of two values.
+    type GcdFamily = (BigInt, Option<BigInt>, (BigInt, BigInt, BigInt));
+
+    /// The gcd family of `lhs` and `rhs` by `num-integer`.
+    fn expected_gcd_family<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> GcdFamily {
+      let (a, b) = (
+        bigint::from_limbs(lhs, false),
+        bigint::from_limbs(rhs, false),
+      );
+      let lcm = big_lcm(&a, &b);
+      (
+        big_gcd(&a, &b),
+        (lcm <= bigint::max(B * N as u32, false)).then_some(lcm),
+        big_extended_gcd(&a, &b),
+      )
+    }
+
+    /// Checks the gcd family of `lhs` and `rhs` as one of its forms gives it against `expected`.
+    fn check_the_gcd_family<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      expected: &GcdFamily,
+      (gcd, lcm, (eg, ex, ey)): ([Limb; N], Option<[Limb; N]>, ([Limb; N], [Limb; N], [Limb; N])),
+      form: &str,
+    ) {
+      let what = format!(
+        "{form} of {} and {} limbs",
+        significant_limbs(lhs),
+        significant_limbs(rhs)
+      );
+      assert_eq!(bigint::from_limbs(&gcd, false), expected.0, "gcd {what}");
+      assert_eq!(
+        lcm.map(|lcm| bigint::from_limbs(&lcm, false)),
+        expected.1,
+        "lcm {what}"
+      );
+      assert_eq!(
+        (
+          bigint::from_limbs(&eg, false),
+          bigint::from_limbs(&ex, true),
+          bigint::from_limbs(&ey, true),
+        ),
+        expected.2,
+        "extended_gcd {what}"
+      );
+    }
+
+    /// The forms of the gcd family that declare no object of more than one array of the storage,
+    /// which a 16-bit target takes where the local buffer holds no need, and the ladders that end
+    /// in them, against `num-integer` in a storage of 64 limbs: operands of every few lengths in
+    /// each pattern of parities, adjacent Fibonacci numbers, whose steps are Lehmer's, and a wide
+    /// value with a short one, whose first step is a division. Which rung of a ladder a pair takes
+    /// depends on the limbs of the local buffer.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn single_array_forms() {
+      const N: usize = 64;
+      let bits = B * N as u32;
+      let step = match bigint::tier() {
+        bigint::Tier::Full => 3,
+        bigint::Tier::Debug => 13,
+        bigint::Tier::Miri => 63,
+      };
+      let mut rng = Rng(0x51a6_1e00);
+      let mut pairs = Vec::new();
+      for la in (1..=N).step_by(step) {
+        for lb in (1..=N).step_by(step) {
+          pairs.push(parity_pair::<N>(&mut rng, la, lb, la + lb));
+        }
+      }
+      let (mut f0, mut f1) = (BigInt::from(1u8), BigInt::from(2u8));
+      while &f0 + &f1 <= bigint::max(bits, false) {
+        (f0, f1) = (f1.clone(), &f0 + &f1);
+      }
+      let fibonacci = (
+        bigint::to_limbs_of::<Limb, N>(&f1, false).unwrap(),
+        bigint::to_limbs_of::<Limb, N>(&f0, false).unwrap(),
+      );
+      let mut short = [0; N];
+      short[0] = 3;
+      pairs.extend([
+        fibonacci,
+        (fibonacci.1, fibonacci.0),
+        ([Limb::MAX; N], short),
+        (short, [Limb::MAX; N]),
+      ]);
+      for (lhs, rhs) in &pairs {
+        check_the_single_array_forms(lhs, rhs, &expected_gcd_family(lhs, rhs));
+      }
+    }
+
+    /// Checks the forms of the gcd family in single arrays of the storage, and the ladders that end
+    /// in them, for `lhs` and `rhs` against `expected`.
+    #[inline(never)]
+    fn check_the_single_array_forms<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      expected: &GcdFamily,
+    ) {
+      let bits = B * N as u32;
+      let (a, b, za, zb) = reduced(lhs, rhs);
+      let (c, d, at) = trimmed(lhs, rhs);
+      check_the_gcd_family(
+        lhs,
+        rhs,
+        expected,
+        (
+          gcd_single_arrays(a, b, za.min(zb), 0),
+          checked_lcm_bits_single_arrays(a, b, za.max(zb), bits),
+          extended_gcd_single_arrays(c, d, at),
+        ),
+        "single arrays",
+      );
+      check_the_gcd_family(
+        lhs,
+        rhs,
+        expected,
+        (
+          gcd_bounded(a, b, za.min(zb)),
+          checked_lcm_bits_bounded(a, b, za.max(zb), bits),
+          extended_gcd_bounded(c, d, at),
+        ),
+        "ladder",
+      );
+    }
+
+    /// Runs `gcd_in`, `checked_lcm_bits_in` and `extended_gcd_in` for `lhs` and `rhs` at `t`, each
+    /// in exactly its need, filled once with all ones and once with zeros, against `expected`.
+    fn check_the_bodies_in_their_need<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      expected: &GcdFamily,
+      t: Thresholds,
+    ) {
+      for fill in [Limb::MAX, 0] {
+        check_the_gcd_family(
+          lhs,
+          rhs,
+          expected,
+          (
+            gcd_in_its_need(lhs, rhs, fill, t),
+            lcm_in_its_need(lhs, rhs, B * N as u32, fill, t),
+            extended_gcd_in_its_need(lhs, rhs, fill, t),
+          ),
+          "exactly the need",
+        );
+      }
+    }
+
+    /// The three bodies in exactly their need at `THRESHOLDS`, at `PLAIN` and at `LOWERED_GCD`, for
+    /// operands of up to 256 limbs in both orders, each pair in a pattern of parities: their first
+    /// division steps divide by halves at `THRESHOLDS` from 230 and 164 limbs for limbs of 64 bits
+    /// or fewer, and from 134 and 101 limbs for limbs of 128 bits. At `LOWERED_GCD`, from 134 and
+    /// 101 limbs, a step's quotient and scratch of the halves can pass what `gcd_need` leaves
+    /// them, and that step divides by schoolbook.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri runs the gcd family of 256 limbs slowly")]
+    fn the_gcd_family_in_exactly_its_need_by_halves() {
+      check_the_gcd_family_in_exactly_its_need_by_halves();
+    }
+
+    /// The pairs of `the_gcd_family_in_exactly_its_need_by_halves`, in a storage of 256 limbs, an
+    /// array of up to 4 KiB, which this function holds in its own frame.
+    #[inline(never)]
+    fn check_the_gcd_family_in_exactly_its_need_by_halves() {
+      const N: usize = 256;
+      let lengths: &[(usize, usize)] = if bigint::tier().is_full() {
+        &[
+          (134, 101),
+          (135, 102),
+          (160, 121),
+          (230, 164),
+          (256, 100),
+          (256, 128),
+          (256, 7),
+          (200, 2),
+          (256, 256),
+        ]
+      } else {
+        &[(134, 101), (230, 164), (256, 100), (256, 7)]
+      };
+      let mut rng = Rng(0x0ba1_7e5a);
+      for (case, &(la, lb)) in lengths.iter().enumerate() {
+        let (lhs, rhs) = parity_pair::<N>(&mut rng, la, lb, case);
+        for (lhs, rhs) in [(&lhs, &rhs), (&rhs, &lhs)] {
+          let expected = expected_gcd_family(lhs, rhs);
+          for t in [THRESHOLDS, PLAIN, LOWERED_GCD] {
+            check_the_bodies_in_their_need(lhs, rhs, &expected, t);
+          }
+        }
+      }
+    }
+
+    /// `checked_lcm_bits_in` at `THRESHOLDS` in exactly its need, filled once with all ones and
+    /// once with zeros, and `checked_lcm_bits`, for `g * p` and `g * (p + 1)`: the greatest common
+    /// divisor `g` is as long as the threshold of Hensel's division by halves, and the exact
+    /// quotient of either operand two limbs longer, so that the division takes its halves, with `g`
+    /// odd and with `g` even, whose trailing zero both operands of the division lose. Against
+    /// `num-integer`.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri runs the gcd family of 512 limbs and more slowly")]
+    fn lcm_by_the_halves_of_a_long_gcd() {
+      check_lcm_by_the_halves_of_a_long_gcd();
+    }
+
+    /// The operands of `lcm_by_the_halves_of_a_long_gcd`, in a storage that holds their multiple of
+    /// three times the threshold, 1024 limbs, or 512 of 128 bits: an array of up to 8 KiB, which
+    /// this function holds in its own frame.
+    #[inline(never)]
+    fn check_lcm_by_the_halves_of_a_long_gcd() {
+      const N: usize = if B == 128 { 512 } else { 1024 };
+      let bits = B * N as u32;
+      let h = THRESHOLDS.hensel_halves;
+      let mut rng = Rng(0x11c3_9a1f);
+      for shift in [0u32, 1] {
+        let mut g = rng.significant::<N>(h);
+        g[0] |= 1;
+        let g = bigint::from_limbs(&g, false) << shift;
+        let p = bigint::from_limbs(&rng.significant::<N>(h + 2), false);
+        let a = &g * &p;
+        let b = &g * (&p + 1u8);
+        let lhs: [Limb; N] = bigint::to_limbs_of(&a, false).unwrap();
+        let rhs: [Limb; N] = bigint::to_limbs_of(&b, false).unwrap();
+        let (la, lb) = (significant_limbs(&lhs), significant_limbs(&rhs));
+        assert_eq!(la, lb, "the quotients of the two operands differ in length");
+        // The exact quotient of `lhs` by the greatest common divisor, both shifted by its trailing
+        // zeros, and the limbs of the divisor that Hensel's division reads.
+        let dn = (&g >> shift).bits().div_ceil(u64::from(B)) as usize;
+        let qn = (&a >> shift).bits().div_ceil(u64::from(B)) as usize - dn + 1;
+        let dl = dn.min(qn);
+        let hensel = exact_divide_need(qn, dl, THRESHOLDS);
+        let need = checked_lcm_need(la, lb, N, THRESHOLDS);
+        assert!(
+          hensel > 0 && qn + hensel <= need,
+          "Hensel's division by halves of {qn} by {dl} limbs in {need}"
+        );
+        let expected = big_lcm(&a, &b);
+        assert!(expected <= bigint::max(bits, false));
+        for fill in [Limb::MAX, 0] {
+          let lcm = lcm_in_its_need(&lhs, &rhs, bits, fill, THRESHOLDS);
+          assert_eq!(
+            lcm.map(|lcm| bigint::from_limbs(&lcm, false)),
+            Some(expected.clone()),
+            "lcm of {la} and {lb} limbs, shifted by {shift}"
+          );
+        }
+        assert_eq!(
+          checked_lcm_bits(&lhs, &rhs, bits).map(|lcm| bigint::from_limbs(&lcm, false)),
+          Some(expected),
+          "the shell, shifted by {shift}"
+        );
+      }
+    }
+
+    /// At `THRESHOLDS`, the division steps of `gcd_region` and of `extended_gcd_in` hold the
+    /// quotient, the scratch of the division by halves and, for the first, the divisor's copy in
+    /// what the need leaves them, and so do the cosequence products of a quotient of one limb, of
+    /// half its most limbs and of all of them by the longest value that keeps the product within
+    /// `n + 1` limbs: so none of them takes `PLAIN` there. For the dividends of every length up to
+    /// 400 limbs and then of every 97th to 2048 (to the widest storage, 512, for limbs of 128
+    /// bits), with every divisor below them. The needs evaluate at `PLAIN` too, where every
+    /// threshold saturates.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri runs the needs of every pair of lengths slowly")]
+    fn the_steps_fit_the_needs_at_the_thresholds() {
+      let widest = if B == 128 { 512 } else { 2048 };
+      let lengths = (2..=400.min(widest)).chain((401..=widest).step_by(97));
+      for n in lengths {
+        let step_room = gcd_need(n, n, THRESHOLDS) - (2 * n + 1);
+        let extended_room = extended_gcd_need(n, n, THRESHOLDS) - (2 * n + 1);
+        for bn in 1..=n {
+          for nn in [n, n + 1] {
+            if bn >= THRESHOLDS.division_halves && n >= bn + THRESHOLDS.division_halves {
+              let halves = divide_by_halves_need(nn, bn, THRESHOLDS);
+              assert!(
+                bn + (nn - bn) + halves <= step_room,
+                "gcd step of {nn} by {bn} limbs"
+              );
+              assert!(
+                (n - bn + 1) + halves <= extended_room,
+                "extended step of {nn} by {bn} limbs"
+              );
+            }
+          }
+          // The cosequence product of a quotient of `qn` limbs, at most `n - bn + 1`, by a value of
+          // `n + 1 - qn`, the most that keeps it within `n + 1` limbs.
+          let qmax = n - bn + 1;
+          for qn in [1, qmax.div_ceil(2), qmax] {
+            let sn = n + 1 - qn;
+            assert!(
+              qmax + qn + sn + multiply_need(qn, sn, THRESHOLDS) <= extended_room,
+              "cosequence product of {qn} by {sn} limbs"
+            );
+          }
+        }
+        assert_eq!(gcd_need(n, n, PLAIN), 3 * n + 1);
+        assert_eq!(extended_gcd_need(n, n, PLAIN), 4 * n + 2);
+        assert_eq!(checked_lcm_need(n, n, n, PLAIN), 3 * n + 1);
+      }
+    }
+
+    /// The low zero limbs that the operands of `gcd` and `checked_lcm_bits` lose, and those that
+    /// the operands of `extended_gcd` do, for powers of two of every limb: each operand loses its
+    /// own, but for one of the operand with more of them.
+    #[test]
+    fn low_zero_limbs_of_powers_of_two() {
+      const N: usize = 8;
+      for i in 0..N {
+        for j in 0..N {
+          let (lhs, rhs) = (boundary::<N>(i), boundary::<N>(j));
+          let own = match i.cmp(&j) {
+            Ordering::Less => (i, j - 1),
+            Ordering::Equal => (i, j),
+            Ordering::Greater => (i - 1, j),
+          };
+          assert_eq!(own_zero_limbs(&lhs, &rhs), own, "{i} and {j} zero limbs");
+          assert_eq!(common_zero_limbs(&lhs, &rhs), i.min(j), "{i} and {j} zero limbs");
+        }
+      }
+    }
+
+    /// `product_fits` and `overflowing_gcd_bits` around the sums of bits that they decide by, and
+    /// at lengths that sum to `2^32` and more, as those of a width below it can.
+    #[test]
+    fn the_lengths_that_decide_a_multiple() {
+      for (bits, a_bits) in [(256u32, 100u32), (u32::MAX, 1 << 31)] {
+        let b_bits = bits - a_bits;
+        assert_eq!(product_fits(a_bits, b_bits, bits), Some(true));
+        assert_eq!(product_fits(a_bits, b_bits + 1, bits), None);
+        assert_eq!(product_fits(a_bits, b_bits + 2, bits), Some(false));
+        assert_eq!(overflowing_gcd_bits(a_bits, b_bits + 2, bits), 0);
+        assert_eq!(overflowing_gcd_bits(a_bits, b_bits + 3, bits), 1);
+      }
+      let widest = u32::MAX;
+      assert_eq!(product_fits(widest, widest, widest), Some(false));
+      assert_eq!(overflowing_gcd_bits(widest, widest, widest), widest - 2);
+    }
+
+    /// `rem_step_in_place` and `div_rem_step_into_qp` on dividends that fill their slice, so that
+    /// no limb is above for the bits that the normalizing shift moves out, and on the same ones
+    /// with a limb to spare, against `div_rem`: divisors of every length, a quarter of them with
+    /// the lower half of their limbs zero.
+    #[test]
+    fn division_steps_in_place() {
+      const N: usize = 12;
+      let draws = match bigint::tier() {
+        bigint::Tier::Full => 4000,
+        bigint::Tier::Debug => 1000,
+        bigint::Tier::Miri => 24,
+      };
+      let mut rng = Rng(0x51e9_0a77);
+      let mut shifted_out = 0;
+      for _ in 0..draws {
+        let an = (rng.next() % N as u64) as usize + 1;
+        let bn = (rng.next() % an as u64) as usize + 1;
+        let dividend = rng.significant::<N>(an);
+        let mut divisor = rng.significant::<N>(bn);
+        if rng.next().is_multiple_of(4) {
+          divisor[..bn / 2].fill(0);
+        }
+        if matches!(cmp(&dividend, &divisor), Ordering::Less) {
+          continue;
+        }
+        let (quotient, remainder) = div_rem(&dividend, &divisor);
+        let rn = significant_limbs(&remainder);
+        if bn > 1 && dividend[an - 1].leading_zeros() < divisor[bn - 1].leading_zeros() {
+          shifted_out += 1;
+        }
+        for spare in [0, 1] {
+          let mut a = dividend[..an].to_vec();
+          a.resize(an + spare, Limb::MAX);
+          let mut b = divisor[..bn].to_vec();
+          let mut scratch = vec![Limb::MAX; bn];
+          let lens = rem_step_in_place(&mut a, an, &mut b, bn, &mut scratch, PLAIN);
+          assert_eq!(lens, (bn, rn), "{an} by {bn} limbs, {spare} to spare");
+          assert_eq!(a[..bn], divisor[..bn], "{an} by {bn} limbs, {spare} to spare");
+          assert_eq!(b[..], remainder[..bn], "{an} by {bn} limbs, {spare} to spare");
+
+          let mut a = dividend[..an].to_vec();
+          a.resize(an + spare, Limb::MAX);
+          let mut b = divisor[..bn].to_vec();
+          let mut qp = vec![Limb::MAX; an - bn + 1];
+          let lens = div_rem_step_into_qp(&mut qp, &mut a, an, &mut b, bn, &mut [], PLAIN);
+          let qn = significant_limbs(&quotient);
+          assert_eq!(lens, (bn, rn, qn), "{an} by {bn} limbs, {spare} to spare");
+          assert_eq!(qp[..], quotient[..an - bn + 1], "{an} by {bn} limbs, {spare} to spare");
+          assert_eq!(a[..bn], divisor[..bn], "{an} by {bn} limbs, {spare} to spare");
+          assert_eq!(b[..], remainder[..bn], "{an} by {bn} limbs, {spare} to spare");
+        }
+      }
+      assert!(
+        cfg!(miri) || shifted_out > 0,
+        "no shift moved bits out of a dividend"
+      );
+    }
+
+    /// Every form of the gcd family for operands of a storage of 24 limbs with every few counts of
+    /// low zero limbs in each of them, below one limb or all the limbs above, against
+    /// `num-integer`: the bodies in exactly their needs at `THRESHOLDS`, at `PLAIN` and at
+    /// `LOWERED_GCD`, and the forms in single arrays.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn gcd_family_of_operands_with_low_zero_limbs() {
+      const N: usize = 24;
+      let step = match bigint::tier() {
+        bigint::Tier::Full => 3,
+        bigint::Tier::Debug => 7,
+        bigint::Tier::Miri => 23,
+      };
+      let mut rng = Rng(0x2e60_11b5);
+      for za in (0..N).step_by(step) {
+        for zb in (0..N).step_by(step) {
+          for (la, lb) in [(1, 1), (1, N - zb), (N - za, 1), (N - za, N - zb)] {
+            let lhs = shift_left(&rng.significant::<N>(la), za as u32 * B);
+            let rhs = shift_left(&rng.significant::<N>(lb), zb as u32 * B);
+            let expected = expected_gcd_family(&lhs, &rhs);
+            for t in [THRESHOLDS, PLAIN, LOWERED_GCD] {
+              check_the_bodies_in_their_need(&lhs, &rhs, &expected, t);
+            }
+            check_the_single_array_forms(&lhs, &rhs, &expected);
+          }
+        }
+      }
+    }
+
+    /// The limbs of 65536 bits.
+    const WIDE: usize = 65536 / B as usize;
+
+    /// `value`, of at most 65536 bits, in the limbs of that width: an array of 8 KiB.
+    fn at_65536_bits(value: &BigInt) -> [Limb; WIDE] {
+      bigint::to_limbs_of(value, false).unwrap()
+    }
+
+    /// Checks `gcd`, `checked_lcm_bits` and `extended_gcd` for `lhs` and `rhs` against `expected`.
+    #[inline(never)]
+    fn check_the_shells<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      expected: &GcdFamily,
+    ) {
+      check_the_gcd_family(
+        lhs,
+        rhs,
+        expected,
+        (
+          gcd(lhs, rhs),
+          checked_lcm_bits(lhs, rhs, B * N as u32),
+          extended_gcd(lhs, rhs),
+        ),
+        "shell",
+      );
+    }
+
+    /// Checks every form of the gcd family for `a` and `b`, which are not zero, at 65536 bits: the
+    /// bodies in exactly their needs at `THRESHOLDS` and at `PLAIN`, the forms in single arrays and
+    /// the shells. `num-integer`'s `extended_gcd` gives the divisor and the coefficients, by the
+    /// steps of Euclid's algorithm, which are few for the operands of the tests, where its `gcd`
+    /// takes a step for each bit.
+    #[inline(never)]
+    fn check_the_gcd_family_at_65536_bits(a: &BigInt, b: &BigInt) {
+      let (lhs, rhs) = (at_65536_bits(a), at_65536_bits(b));
+      let bezout = big_extended_gcd(a, b);
+      let lcm = a / &bezout.0 * b;
+      let expected = (
+        bezout.0.clone(),
+        (lcm <= bigint::max(65536, false)).then_some(lcm),
+        bezout,
+      );
+      for t in [THRESHOLDS, PLAIN] {
+        check_the_bodies_in_their_need(&lhs, &rhs, &expected, t);
+      }
+      check_the_single_array_forms(&lhs, &rhs, &expected);
+      check_the_shells(&lhs, &rhs, &expected);
+    }
+
+    /// The gcd family of the Fibonacci numbers of index 1476 and 1475, of 1024 bits and one less,
+    /// both shifted left by 64512 bits, in both orders: every form against `num-integer`, and the
+    /// calls of `mul_cofactor` that Lehmer's batches make, which `gcd_cost` and `extended_gcd_cost`
+    /// count. The steps run on the limbs above the common zero ones, without a division: 17 batches
+    /// over at most 128 limbs of 8 bits, 9,344 calls in `extended_gcd`, against 1,109,884 where the
+    /// updates of a batch run over the 8192 limbs of the operands.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri runs the divisions of 65536-bit values slowly")]
+    fn gcd_family_of_scaled_operands() {
+      let (low, high) = fibonacci(1475);
+      let (high, low) = (high << 64512u32, low << 64512u32);
+      let n = 1024 / B as usize;
+      for (a, b) in [(&high, &low), (&low, &high)] {
+        check_the_gcd_family_at_65536_bits(a, b);
+        let (lhs, rhs) = (at_65536_bits(a), at_65536_bits(b));
+        for cost in [gcd_cost(&lhs, &rhs), extended_gcd_cost(&lhs, &rhs)] {
+          let most = 4 * n * cost.batches;
+          assert!(
+            cost.divisions == 0 && cost.matrix <= most && cost.cosequence <= most,
+            "{cost:?}"
+          );
+        }
+      }
+    }
+
+    /// The gcd family of a power of two and an odd number, in both orders: of `2^65535`, the
+    /// magnitude of `MIN` at 65536 bits, and the Fibonacci number `F` of index 5900, of 4095 bits;
+    /// and of `2^4096` and `(F << 61441) + F'` of 65536 bits, for `F'` the number before `F`. Every
+    /// form against `num-integer`, and the work of `gcd` and `checked_lcm_bits`, which `gcd_cost`
+    /// and `lcm_cost` count: each operand loses its own low zero limbs, which leaves two of a power
+    /// of two, and passes over the other. For `2^65535` and `F` in limbs of 8 bits `gcd` takes 510
+    /// limb products, against 3,932,672 and 69,856 calls of `mul_cofactor` on the whole operands.
+    /// In `extended_gcd` the coefficients depend on the power, but the product of the
+    /// reconstruction takes the one limb of `2^65535` that is not zero.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri runs the divisions of 65536-bit values slowly")]
+    fn gcd_family_of_a_power_of_two_and_an_odd_number() {
+      let two_to = |exp: u32| BigInt::from(1u8) << exp;
+      let (f_prev, f) = fibonacci(5899);
+      let long = (&f << 61441u32) + &f_prev;
+      let least = two_to(65535);
+      for (a, b) in [(&least, &f), (&f, &least)] {
+        let (k, len, sn, _) = bezout_lengths(a, b, &big_extended_gcd(a, b));
+        assert!(
+          k == WIDE && len <= 1 && sn <= 1,
+          "a product of {len} and {sn} limbs for {k}"
+        );
+      }
+      for (power, odd) in [(least, f), (two_to(4096), long)] {
+        for (a, b) in [(&power, &odd), (&odd, &power)] {
+          check_the_gcd_family_at_65536_bits(a, b);
+          let (lhs, rhs) = (at_65536_bits(a), at_65536_bits(b));
+          let cost = gcd_cost(&lhs, &rhs);
+          assert!(cost.matrix + cost.divisions <= 4 * WIDE, "gcd: {cost:?}");
+          let (cost, quotient, product) = lcm_cost(&lhs, &rhs, 65536);
+          assert!(
+            cost.matrix + cost.divisions + quotient + product <= 4 * WIDE,
+            "lcm: {cost:?}, {quotient} and {product}"
+          );
+        }
+      }
+    }
+
+    /// The gcd family of `2^65535 + 1` and `2^32768`, in both orders: every form against
+    /// `num-integer`, and the limb products of the two division steps of `extended_gcd`, which
+    /// `extended_gcd_cost` counts. The first divides by the one limb of its divisor that is not
+    /// zero and multiplies its quotient by 1, and the second leaves no remainder, whose magnitude
+    /// nothing reads: 12,289 limb products for limbs of 8 bits, against 16,781,312 by schoolbook
+    /// for each of a division by all the limbs of `2^32768` and the product for that magnitude.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri runs the divisions of 65536-bit values slowly")]
+    fn gcd_family_of_a_division_by_a_power_of_two() {
+      let a = (BigInt::from(1u8) << 65535u32) + 1u8;
+      let b = BigInt::from(1u8) << 32768u32;
+      for (a, b) in [(&a, &b), (&b, &a)] {
+        check_the_gcd_family_at_65536_bits(a, b);
+        let cost = extended_gcd_cost(&at_65536_bits(a), &at_65536_bits(b));
+        assert!(
+          cost.batches == 0 && cost.divisions + cost.products <= 4 * WIDE,
+          "{cost:?}"
+        );
+      }
+    }
+
+    /// The gcd family of `g * p` and `g * q`, for `g = 2^65024 - 1` and `p` and `q` the Fibonacci
+    /// numbers of index 738 and 737, of 512 bits, in both orders: every form against
+    /// `num-integer`, and the calls of `mul_cofactor` that Lehmer's batches make on the
+    /// cosequence, which `extended_gcd_cost` counts. The values keep the length of `g`, and the
+    /// magnitudes grow to that of `p`: 1,464 calls in 9 batches for limbs of 8 bits, against
+    /// 294,912 over the 8192 limbs of the operands.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri runs the divisions of 65536-bit values slowly")]
+    fn gcd_family_of_a_long_divisor() {
+      let g = bigint::max(65024, false);
+      let (q, p) = fibonacci(737);
+      let (a, b) = (&g * &p, &g * &q);
+      let n = 512 / B as usize;
+      for (a, b) in [(&a, &b), (&b, &a)] {
+        check_the_gcd_family_at_65536_bits(a, b);
+        let cost = extended_gcd_cost(&at_65536_bits(a), &at_65536_bits(b));
+        assert!(
+          cost.widest <= n && cost.cosequence <= 4 * (n + BATCH_GROWTH) * cost.batches,
+          "{cost:?} for {n} limbs"
+        );
+      }
+    }
+
+    /// Checks every form of `checked_lcm_bits` for `lhs` and `rhs`, which are not zero, against
+    /// `expected`: the body in exactly its need at `THRESHOLDS` and at `PLAIN`, the form in single
+    /// arrays and the shell.
+    #[inline(never)]
+    fn check_the_lcm_forms<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      expected: &Option<BigInt>,
+    ) {
+      let bits = B * N as u32;
+      let check = |lcm: Option<[Limb; N]>, form: &str| {
+        assert_eq!(
+          lcm.map(|lcm| bigint::from_limbs(&lcm, false)),
+          *expected,
+          "lcm {form} of {} and {} limbs",
+          significant_limbs(lhs),
+          significant_limbs(rhs)
+        );
+      };
+      for (t, form) in [(THRESHOLDS, "at THRESHOLDS"), (PLAIN, "at PLAIN")] {
+        check(lcm_in_its_need(lhs, rhs, bits, Limb::MAX, t), form);
+      }
+      let (a, b, za, zb) = reduced(lhs, rhs);
+      check(
+        checked_lcm_bits_single_arrays(a, b, za.max(zb), bits),
+        "in single arrays",
+      );
+      check(checked_lcm_bits(lhs, rhs, bits), "in the shell");
+    }
+
+    /// `checked_lcm_bits` at 65536 bits, in both orders and in every form, for `b = 2^32768 - 1`:
+    /// - `4 * b + 1` and `b`, whose lengths prove that their product overflows, two bits over the
+    ///   width: it is not computed, 16,781,312 limb products by schoolbook for limbs of 8 bits;
+    /// - `b + 2` and `b`, whose product is `2^65536 - 1`, and `2 * b + 1` and `b`, whose product
+    ///   overflows: their lengths sum to one bit over the width, which leaves both to the product;
+    /// - `2^65536 - 1` and its divisor `2^4096 - 1`, whose quotient 1 takes one limb product and
+    ///   its product one row, against 3,932,672 limb products for each of the quotient and the
+    ///   product of the multiple;
+    /// - two scaled Fibonacci numbers and a power of two with an odd number, which fit;
+    /// - the adjacent Fibonacci numbers of index 94401 and 94400, of 65536 bits, whose first batch
+    ///   leaves a remainder that proves the overflow, where the whole reduction takes 1,046.
+    ///
+    /// The multiples follow from the greatest common divisors, `2^4096 - 1` for the multiple and
+    /// its divisor, `2^63000` for the scaled numbers and 1 for the others. The work is that of
+    /// `lcm_cost`.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri runs the divisions of 65536-bit values slowly")]
+    fn checked_lcm_of_wide_operands() {
+      let b = bigint::max(32768, false);
+      let (widest, divisor) = (bigint::max(65536, false), bigint::max(4096, false));
+      let (low, high) = fibonacci(1475);
+      let (_, odd) = fibonacci(5899);
+      let (adjacent, next) = fibonacci(94400);
+      let over = &b * 4u8 + 1u8;
+      let cases = [
+        (over.clone(), b.clone(), None),
+        (&b + 2u8, b.clone(), Some(widest.clone())),
+        (&b * 2u8 + 1u8, b.clone(), None),
+        (widest.clone(), divisor.clone(), Some(widest.clone())),
+        (
+          &high << 63000u32,
+          &low << 63000u32,
+          Some((&high * &low) << 63000u32),
+        ),
+        (
+          BigInt::from(1u8) << 61000u32,
+          odd.clone(),
+          Some(&odd << 61000u32),
+        ),
+        (next.clone(), adjacent.clone(), None),
+      ];
+      for (a, b, expected) in &cases {
+        for (a, b) in [(a, b), (b, a)] {
+          check_the_lcm_forms(&at_65536_bits(a), &at_65536_bits(b), expected);
+        }
+      }
+      let cost = |a: &BigInt, b: &BigInt| lcm_cost(&at_65536_bits(a), &at_65536_bits(b), 65536);
+      for (steps, quotient, product) in [cost(&over, &b), cost(&b, &over)] {
+        assert!(
+          steps.divisions + quotient <= 4 * WIDE && product == 0,
+          "{steps:?}, {quotient} and {product}"
+        );
+      }
+      for (steps, quotient, product) in [cost(&widest, &divisor), cost(&divisor, &widest)] {
+        assert!(
+          quotient == 1 && product == WIDE,
+          "{steps:?}, {quotient} and {product}"
+        );
+      }
+      for (steps, quotient, product) in [cost(&next, &adjacent), cost(&adjacent, &next)] {
+        assert!(
+          steps.batches <= 1 && steps.divisions + quotient + product == 0,
+          "{steps:?}, {quotient} and {product}"
         );
       }
     }
@@ -5247,6 +7214,74 @@ macro_rules! limb_layer_tests {
       powers_of_ten::<8>();
     }
 
+    /// `extended_gcd` of a multiple and its divisor of either sign, in both orders, in 65536 bits:
+    /// `2^65535 - 1`, the maximum, with `2^21845 - 1` and with 1, and with itself, `MIN` with
+    /// `2^1000`, 1 and their negations, and `MIN` with itself, against `num-integer`. The unsigned
+    /// layer returns `y = 1` for a zero tracked coefficient, and each sign follows from the
+    /// operand's. An array of 65536 bits is 8 KiB, which this function holds in its own frame.
+    #[inline(never)]
+    fn check_the_extended_gcd_of_signed_multiples() {
+      use num_integer::Integer;
+      const N: usize = 65536 / B as usize;
+      let top = bigint::max(65535, true);
+      let min = bigint::min(65536, true);
+      let one = BigInt::from(1u8);
+      let power = &one << 1000u32;
+      let mut cases = Vec::new();
+      for (multiple, divisor) in [
+        (top.clone(), bigint::max(21845, false)),
+        (top.clone(), one.clone()),
+        (top.clone(), top.clone()),
+      ] {
+        for (m, d) in [
+          (multiple.clone(), divisor.clone()),
+          (-&multiple, divisor.clone()),
+          (multiple.clone(), -&divisor),
+          (-&multiple, -&divisor),
+        ] {
+          cases.push((m.clone(), d.clone()));
+          cases.push((d, m));
+        }
+      }
+      for divisor in [power.clone(), -&power, one.clone(), -&one, min.clone()] {
+        cases.push((min.clone(), divisor.clone()));
+        cases.push((divisor, min.clone()));
+      }
+      for (a, b) in &cases {
+        let x: [Limb; N] = bigint::to_limbs_of(a, true).unwrap();
+        let y: [Limb; N] = bigint::to_limbs_of(b, true).unwrap();
+        let bezout = a.extended_gcd(b);
+        assert_eq!(a * &bezout.x + b * &bezout.y, bezout.gcd);
+        let (eg, ex, ey) = extended_gcd(&x, &y);
+        assert_eq!(
+          (
+            bigint::from_limbs(&eg, false),
+            bigint::from_limbs(&ex, true),
+            bigint::from_limbs(&ey, true),
+          ),
+          (bezout.gcd, bezout.x, bezout.y),
+          "extended_gcd of {} and {} bits",
+          a.bits(),
+          b.bits()
+        );
+        assert_eq!(
+          extended_gcd_at(&x, &y, crate::layout::Work::Heap),
+          (eg, ex, ey),
+          "extended_gcd_at of {} and {} bits",
+          a.bits(),
+          b.bits()
+        );
+      }
+    }
+
+    /// The signs of the second coefficient where the tracked one is zero: see
+    /// `check_the_extended_gcd_of_signed_multiples`.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri runs the divisions of 65536-bit values slowly")]
+    fn extended_gcd_of_signed_multiples() {
+      check_the_extended_gcd_of_signed_multiples();
+    }
+
     /// Checks the functions of a width that divide, round a quotient or relate two values, on `a`
     /// and `b` of `bits` bits, in `N` limbs `x` and `y` of two's complement, against `num-bigint`:
     /// each result is the exact one, or that wrapped to the width with its overflow flag, as for
@@ -5281,6 +7316,60 @@ macro_rules! limb_layer_tests {
         difference,
         "|{a} - {b}|"
       );
+      let divisor_g = {
+        use num_integer::Integer;
+        BigInt::from(a.magnitude().gcd(b.magnitude()))
+      };
+      let unsigned_max = bigint::max(bits, false);
+      assert_eq!(
+        bigint::from_limbs(&gcd(x, y), false),
+        divisor_g,
+        "gcd({a}, {b})"
+      );
+      assert_eq!(
+        bigint::from_limbs(&gcd_at(x, y, crate::layout::Work::Heap), false),
+        divisor_g,
+        "gcd_at({a}, {b})"
+      );
+      let exact_lcm = {
+        use num_integer::Integer;
+        BigInt::from(a.magnitude().lcm(b.magnitude()))
+      };
+      let expected_lcm = (exact_lcm <= unsigned_max).then_some(exact_lcm);
+      assert_eq!(
+        checked_lcm_bits(x, y, bits).map(|lcm| bigint::from_limbs(&lcm, false)),
+        expected_lcm,
+        "lcm({a}, {b}) in {bits} bits"
+      );
+      assert_eq!(
+        checked_lcm_bits_at(x, y, bits, crate::layout::Work::Heap)
+          .map(|lcm| bigint::from_limbs(&lcm, false)),
+        expected_lcm,
+        "lcm_at({a}, {b}) in {bits} bits"
+      );
+      let expected_ext = {
+        use num_integer::Integer;
+        if *a == zero && *b == zero {
+          (zero.clone(), zero.clone(), zero.clone())
+        } else {
+          let bezout = a.extended_gcd(b);
+          assert_eq!(a * &bezout.x + b * &bezout.y, bezout.gcd);
+          (bezout.gcd, bezout.x, bezout.y)
+        }
+      };
+      let (eg, ex, ey) = extended_gcd(x, y);
+      assert_eq!(
+        (bigint::from_limbs(&eg, false), big(&ex), big(&ey)),
+        expected_ext,
+        "extended_gcd({a}, {b})"
+      );
+      assert_eq!(
+        extended_gcd_at(x, y, crate::layout::Work::Heap),
+        (eg, ex, ey),
+        "extended_gcd_at({a}, {b})"
+      );
+      assert!(fits_bits(&ex, bits), "x fits {bits} bits for ({a}, {b})");
+      assert!(fits_bits(&ey, bits), "y fits {bits} bits for ({a}, {b})");
       if *b == zero {
         assert_eq!(div_rem_bits(x, y, bits), None);
         assert_eq!(div_rem_euclid_bits(x, y, bits), None);
@@ -6563,6 +8652,16 @@ macro_rules! other_limb_tests {
           (to_u64_limbs(&quotient), to_u64_limbs(&remainder)),
           b64::div_rem(&wide_a, &wide_b),
           "{a:x?} / {b:x?}"
+        );
+        assert_eq!(to_u64_limbs(&gcd(&a, &b)), b64::gcd(&wide_a, &wide_b));
+        assert_eq!(
+          checked_lcm_bits(&a, &b, 64 * N as u32).map(|lcm| to_u64_limbs(&lcm)),
+          b64::checked_lcm_bits(&wide_a, &wide_b, 64 * N as u32)
+        );
+        let (eg, ex, ey) = extended_gcd(&a, &b);
+        assert_eq!(
+          (to_u64_limbs(&eg), to_u64_limbs(&ex), to_u64_limbs(&ey)),
+          b64::extended_gcd(&wide_a, &wide_b)
         );
         for mode in bigint::MODES {
           let (rounded, remainder, away) = round_div(&a, &b, mode);
