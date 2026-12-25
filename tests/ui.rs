@@ -12,7 +12,8 @@
 //! and the `triomphe` features, as `--no-default-features` gives, and those in `tests/ui/heap` one
 //! with `std` or `alloc` and without `triomphe`. A build with `triomphe` takes neither.
 //! `tests/ui/heap` also holds the cases that implement a trait whose items the `std` or the `alloc`
-//! feature adds, which need those items to print one error.
+//! feature adds, which need those items to print one error. The cases in `tests/ui/atomic` list
+//! the types that `Atomic` holds and run in builds without the `portable-atomic` feature.
 //!
 //! A build with `alloy-primitives`, `postgres-types`, `schemars` or `zerocopy` takes no case at
 //! all. Impls of these features' dependencies, such as that of `From<PgLsn>` for `u64`, join the
@@ -35,6 +36,10 @@ fn ui() {
   {
     let cases = trybuild::TestCases::new();
     cases.compile_fail("tests/ui/*.rs");
+    // The cases of `Atomic` list the types that it holds, which the `portable-atomic` feature
+    // extends with 128 bits.
+    #[cfg(not(feature = "portable-atomic"))]
+    cases.compile_fail("tests/ui/atomic/*.rs");
     // trybuild builds the cases with the features of this test build, which it reads from the
     // fingerprint of the build, and a case can read them with `cfg(feature = "..")`, as the impl of
     // `tests/ui/fixed_non_zero_is_sealed.rs` does. Where trybuild cannot read them, it builds the
