@@ -4,12 +4,12 @@
 use core::{cmp::Ordering, num::FpCategory};
 
 use super::{
-  Float, FloatClass,
+  Float, FloatClass, ParseFloatError,
   format::{
     Binary64, Binary128, BinaryFormat, FloatCore, FloatLayout, FloatRepr, FloatValues, NanEncoding,
     Spec, Values,
   },
-  round, word,
+  parse, round, word,
 };
 use crate::{
   FromFloatError, LimbArray, RoundingMode, TryNewError, WholeBytes, aliases, int, layout::Token,
@@ -577,6 +577,108 @@ macro_rules! float_neighbor_methods {
   };
 }
 
+/// Emits the five readings of a text for a storage impl.
+macro_rules! float_parse_methods {
+  () => {
+    /// The float of the bits that the parser found.
+    #[inline]
+    const fn of_text(bits: Result<u128, ParseFloatError>) -> Result<Self, ParseFloatError> {
+      match bits {
+        Ok(bits) => Ok(Self::of_word(bits)),
+        Err(error) => Err(error),
+      }
+    }
+
+    /// Reads a number, an infinity or a NaN, rounded to nearest, ties to even.
+    ///
+    /// The number of the text is rounded once, however long the text is. It takes the forms that
+    /// `f64` takes: see [Text](Float#text).
+    ///
+    /// In a constant, a text of several hundred thousand characters can reach the compiler's lint
+    /// `long_running_const_eval`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Empty`](crate::ParseFloatErrorKind::Empty) for an empty text,
+    /// [`Invalid`](crate::ParseFloatErrorKind::Invalid) for one that is no number, infinity or
+    /// NaN, and [`Unrepresentable`](crate::ParseFloatErrorKind::Unrepresentable) for an infinity
+    /// or a NaN that the format does not have.
+    #[inline]
+    pub const fn parse(text: &str) -> Result<Self, ParseFloatError> {
+      Self::round_from_str(text, RoundingMode::HalfEven)
+    }
+
+    /// Reads a text as [`parse`](Self::parse) does, rounded once with `mode`.
+    ///
+    /// A number beyond the finite range gives what [`round_from_f64`](Self::round_from_f64) gives.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Empty`](crate::ParseFloatErrorKind::Empty) for an empty text,
+    /// [`Invalid`](crate::ParseFloatErrorKind::Invalid) for one that is no number, infinity or
+    /// NaN, and [`Unrepresentable`](crate::ParseFloatErrorKind::Unrepresentable) for an infinity
+    /// or a NaN that the format does not have.
+    #[inline]
+    pub const fn round_from_str(text: &str, mode: RoundingMode) -> Result<Self, ParseFloatError> {
+      Self::of_text(parse::rounded::<(E, M, C)>(text, mode))
+    }
+
+    /// Reads a text, rounded with `mode`, or the limit of the finite range that its number passes:
+    /// `MAX` above it and `MIN` below it, in every mode.
+    ///
+    /// An infinity gives the limit of its sign too.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Empty`](crate::ParseFloatErrorKind::Empty) for an empty text,
+    /// [`Invalid`](crate::ParseFloatErrorKind::Invalid) for one that is no number, infinity or
+    /// NaN, and [`Unrepresentable`](crate::ParseFloatErrorKind::Unrepresentable) for an infinity
+    /// or a NaN that the format does not have.
+    #[inline]
+    pub const fn saturating_from_str(
+      text: &str,
+      mode: RoundingMode,
+    ) -> Result<Self, ParseFloatError> {
+      Self::of_text(parse::saturating::<(E, M, C)>(text, mode))
+    }
+
+    /// Reads a text, rounded with `mode`, or returns an error if the rounded number is beyond the
+    /// finite range.
+    ///
+    /// A number that was rounded, to zero included, is `Ok`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Empty`](crate::ParseFloatErrorKind::Empty) for an empty text,
+    /// [`Invalid`](crate::ParseFloatErrorKind::Invalid) for one that is no number, infinity or
+    /// NaN, [`Unrepresentable`](crate::ParseFloatErrorKind::Unrepresentable) for an infinity or a
+    /// NaN that the format does not have, and [`Overflow`](crate::ParseFloatErrorKind::Overflow)
+    /// for a rounded number beyond the finite range.
+    #[inline]
+    pub const fn checked_from_str(text: &str, mode: RoundingMode) -> Result<Self, ParseFloatError> {
+      Self::of_text(parse::checked::<(E, M, C)>(text, mode))
+    }
+
+    /// Reads a text whose number the format holds exactly.
+    ///
+    /// The text that `{}` writes is the shortest one, and seldom the exact value:
+    /// [`parse`](Self::parse) reads it back.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Empty`](crate::ParseFloatErrorKind::Empty) for an empty text,
+    /// [`Invalid`](crate::ParseFloatErrorKind::Invalid) for one that is no number, infinity or
+    /// NaN, [`Unrepresentable`](crate::ParseFloatErrorKind::Unrepresentable) for an infinity or a
+    /// NaN that the format does not have, [`Overflow`](crate::ParseFloatErrorKind::Overflow) for a
+    /// number beyond the finite range, and [`Inexact`](crate::ParseFloatErrorKind::Inexact) for
+    /// one in it that the format does not hold.
+    #[inline]
+    pub const fn exact_from_str(text: &str) -> Result<Self, ParseFloatError> {
+      Self::of_text(parse::exact::<(E, M, C)>(text))
+    }
+  };
+}
+
 /// Emits the arithmetic of the encodings that have NaNs, in the second impl block of a storage.
 macro_rules! float_arithmetic_methods {
   () => {
@@ -881,6 +983,7 @@ macro_rules! float_storage {
       float_convert_methods!();
       float_integral_methods!();
       float_neighbor_methods!();
+      float_parse_methods!();
     }
 
     impl<E, M, C: NanEncoding> Float<E, M, C, $repr>
@@ -1157,6 +1260,7 @@ macro_rules! float_storage {
       float_convert_methods!();
       float_integral_methods!();
       float_neighbor_methods!();
+      float_parse_methods!();
     }
 
     impl<E, M, C: NanEncoding, const N: usize> Float<E, M, C, [$limb; N]>

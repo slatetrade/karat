@@ -1,6 +1,6 @@
 //! Tests for [`Float`](super::Float), its nine formats, its bits and bytes, its classification,
 //! sign and order, rounding, conversions, arithmetic, integral values, neighbors, the powers of
-//! five, the shortest and exact decimal digits and text, and the float traits.
+//! five, the shortest and exact decimal digits and text, parsing, and the float traits.
 
 use core::fmt::Debug;
 
@@ -22,6 +22,7 @@ mod generic;
 mod integers;
 mod integral;
 mod order;
+mod parse;
 mod power;
 mod precision;
 mod rounding;

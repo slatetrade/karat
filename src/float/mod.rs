@@ -3,6 +3,7 @@
 use core::marker::PhantomData;
 
 pub use convert::{FloatSource, FloatWidenFrom, IntFromFloat};
+pub use error::{ParseFloatError, ParseFloatErrorKind};
 pub use format::{
   BinaryFormat, FiniteOnly, FloatEncoding, FloatLayout, FloatRepr, Ieee, InfinityEncoding,
   NanEncoding, NanOnly, X87,
@@ -14,7 +15,9 @@ use format::{FloatValues, Spec};
 mod arithmetic;
 pub(crate) mod convert;
 mod digits;
+mod error;
 mod format;
+mod parse;
 mod power;
 mod round;
 #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
@@ -358,9 +361,31 @@ mod word;
 /// an `f16` nearest to 0.1 writes `0.0999755859375` as `{:.13}`. `{:?}` with a precision is
 /// positional.
 ///
-/// No text of a float allocates. A precision takes a buffer on the stack, in every build: 64
-/// bytes, or 2,112 for an [`f80`](crate::f80) or an [`f128`](crate::aliases::f128) whose lowest
-/// bit is below `2^-320` or above `2^320`. [`WORK_STACK`](crate::WORK_STACK) does not apply to it.
+/// Neither writing nor reading a float allocates. A precision takes a buffer on the stack, and so
+/// does a text that is, or is very near to, a value or the middle between two: 64 bytes, or 2,112
+/// for an [`f80`](crate::f80) or an [`f128`](crate::aliases::f128) whose lowest bit is below about
+/// `2^-320` or above about `2^320`. This holds in every build: [`WORK_STACK`](crate::WORK_STACK)
+/// does not apply to it.
+///
+/// `parse`, `round_from_str`, `saturating_from_str`, `checked_from_str` and `exact_from_str`,
+/// `const fn`s of every storage, and [`FromStr`](core::str::FromStr) read the texts that `f64`
+/// reads: a sign or none, then `inf`, `infinity` or `nan` in any case, or a number. A number is at
+/// least one digit, with at most one point among, before or after the digits, and with an exponent
+/// after `e` or `E` or without one. Spaces and `_` are errors. Neither the digits nor the exponent
+/// have a limit, and the number of the text is rounded once:
+///
+/// | Method | Rounds | A number beyond the finite range |
+/// |---|---|---|
+/// | `parse`, `FromStr` | to nearest, ties to even | as `from_f64` converts it |
+/// | `round_from_str` | with any [`RoundingMode`](crate::RoundingMode) | as `round_from_f64` converts it |
+/// | `saturating_from_str` | with any mode | `MAX` or `MIN`, for an infinity too |
+/// | `checked_from_str` | with any mode | an error |
+/// | `exact_from_str` | never: a number that the format does not hold is an error | an error |
+///
+/// `parse` reads back every value from its text without a precision, a NaN as the default NaN.
+/// `exact_from_str` does not, because the shortest text is seldom the exact value. The text of an
+/// infinity or a NaN is an error in a format that has none. The error is a
+/// [`ParseFloatError`](crate::ParseFloatError).
 ///
 /// # Traits
 ///
@@ -519,6 +544,36 @@ mod word;
 /// assert!(f8e4m3::MAX.add_round(&f8e4m3::MAX, RoundingMode::Down) == f8e4m3::MAX);
 /// // The mean does not overflow.
 /// assert!(f16::MAX.midpoint(&f16::MAX) == f16::MAX);
+/// ```
+///
+/// ```
+/// use karat::{ParseFloatErrorKind, RoundingMode, aliases::f16, f8e4m3, f80};
+///
+/// // The number of the text is rounded once, however long the text is.
+/// assert_eq!(f16::parse("0.1")?.to_bits(), 0x2e66);
+/// assert_eq!(
+///   f16::round_from_str("0.1", RoundingMode::Up)?.to_bits(),
+///   0x2e67
+/// );
+/// assert_eq!(
+///   "2049.000000000000000000000001".parse::<f16>()?.to_string(),
+///   "2050"
+/// );
+///
+/// // `450` is the shortest text of 448, and not its value.
+/// assert_eq!(f8e4m3::parse("450")?.to_bits(), f8e4m3::MAX.to_bits());
+/// let error = f8e4m3::exact_from_str("450").unwrap_err();
+/// assert_eq!(error.kind(), ParseFloatErrorKind::Overflow);
+/// let error = f8e4m3::parse("inf").unwrap_err();
+/// assert_eq!(error.kind(), ParseFloatErrorKind::Unrepresentable);
+///
+/// // A text in a constant.
+/// const TENTH: f80 = match f80::parse("0.1") {
+///   Ok(tenth) => tenth,
+///   Err(_) => panic!("not a number"),
+/// };
+/// assert_eq!(TENTH.to_string(), "0.1");
+/// # Ok::<(), karat::ParseFloatError>(())
 /// ```
 #[repr(transparent)]
 pub struct Float<

@@ -7,14 +7,15 @@ use core::{
   iter::{Product, Sum},
   num::FpCategory,
   ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign},
+  str::FromStr,
 };
 
 use super::{
-  Float, FloatClass, FloatSource, IntFromFloat, convert,
+  Float, FloatClass, FloatSource, IntFromFloat, ParseFloatError, convert,
   format::{
     Binary32, Binary64, Binary128, FloatLayout, FloatRepr, InfinityEncoding, NanEncoding, Spec,
   },
-  round,
+  parse, round,
   storage::{bits_out_of_range, invalid_clamp},
   word,
 };
@@ -104,6 +105,21 @@ where
   #[inline]
   fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
     repr_kernel!(partial_cmp(self, other))
+  }
+}
+
+impl<E, M, C, R> FromStr for Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  type Err = ParseFloatError;
+
+  /// Reads a text as `parse` does: see [Text](Float#text).
+  #[inline]
+  fn from_str(text: &str) -> Result<Self, ParseFloatError> {
+    parse::rounded::<(E, M, C)>(text, RoundingMode::HalfEven)
+      .map(|bits| Self::wrap(R::from_word(bits, Token::new())))
   }
 }
 

@@ -39,6 +39,12 @@ FEATURES
 - `OrderedBytes<T>` and `CanonicalText<T>` hold `Rounded<T, P>`, `Wrapping<T>` and `Saturating<T>`
   whenever they hold `T`, with `From` back to the wrapper; reading neither rounds nor wraps nor
   saturates.
+- `Float`:
+  - `parse`, `FromStr`, `round_from_str`, `saturating_from_str`, `checked_from_str` and
+    `exact_from_str` read the texts that `f64` reads, of any length and with any exponent, and
+    round once, in any `RoundingMode`; all but `FromStr` are `const fn`s of every storage, and
+    `BinaryFloat` has them for `f32` and `f64` too. They allocate nothing. The error is
+    `ParseFloatError`, whose `kind` is a `ParseFloatErrorKind`.
 
 # 0.1.0 (December 26th, 2026)
 
