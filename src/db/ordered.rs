@@ -69,6 +69,25 @@ use crate::{
 ///   its width, write the column anew.
 /// - A decimal type with more digits has the same bytes for the same value as long as `Fraction`
 ///   and `BYTES` do not change, as from 20 to 21 digits. Otherwise write the column anew.
+///
+/// | SQL on the column | PostgreSQL, `bytea` |
+/// |---|---|
+/// | `=`, `<>`, `IN`, joins, `UNIQUE`, `GROUP BY`, `DISTINCT`, `count` | right |
+/// | `<`, `BETWEEN`, `ORDER BY`, range scans of an index | right |
+/// | `max`, `min` | right from version 18 on; before that an error: `ORDER BY a DESC LIMIT 1` |
+/// | `sum`, `avg`, `+`, `*` in a query | an error |
+/// | `UPDATE t SET a = a + $1` | an error |
+/// | a number on the other side, `a > 5` | an error |
+///
+/// The `CHECK` of the column refuses the bytes of another scale or length. For the `Price` above,
+/// whose `BYTES` is 11 and whose first two bytes say 8:
+///
+/// ```sql
+/// -- PostgreSQL
+/// a bytea NOT NULL CHECK (octet_length(a) = 11 AND substring(a FROM 1 FOR 2) = '\x0008')
+/// ```
+///
+/// The bytes of an integer say no scale, so its `CHECK` is the length alone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(transparent)]
 pub struct OrderedBytes<T>(

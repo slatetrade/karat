@@ -11,7 +11,7 @@ use karat::{
   NonZeroInt, NonZeroU1, NonZeroU7, NonZeroU15, NonZeroU31, NonZeroU63, NonZeroU256, NonZeroUint,
   Rounded, RoundingPolicy, Saturating, Scaled, Storage, Uint, UintRepr, Up, Up05, Wrapping, b0, b1,
   b256, b4096,
-  db::DbError,
+  db::{CanonicalText, Coefficient, DbError, OrderedBytes},
   dec, h, i0, i1, i7, i15, i17, i31, i33, i63, i65, i256, i1024, i4096,
   typenum::{
     U0, U1, U2, U3, U4, U6, U8, U9, U10, U12, U16, U18, U20, U32, U38, U60, U64, U107, U128, U197,
@@ -768,6 +768,58 @@ fn rounded_reads_floats() {
   }
   let below = (-0.01f64).to_be_bytes();
   assert_db_err::<Rounded<Unsigned, HalfEven>>(&Type::FLOAT8, &below, DbError::Negative);
+}
+
+/// The forms of `karat::db` on the wire, and the types that they take and refuse.
+#[test]
+fn stored_forms_on_the_wire() {
+  type Price = Decimal<U12, U8>;
+  type Small = Decimal<U10, U8>;
+
+  let price: Price = "64250.5".parse().unwrap();
+  let stored = OrderedBytes(price);
+  let bytes = round_trip(&stored, &Type::BYTEA);
+  assert_eq!(
+    bytes,
+    [
+      0x00, 0x08, 0x80, 0x00, 0x00, 0x05, 0xd7, 0xf2, 0xd2, 0xaa, 0x80
+    ]
+  );
+  for ty in [Type::TEXT, Type::NUMERIC, Type::INT8] {
+    assert_wrong_type_to_sql(&stored, &ty);
+    assert_wrong_type_from_sql::<OrderedBytes<Price>>(&ty, &bytes);
+  }
+  assert_db_err::<OrderedBytes<Price>>(&Type::BYTEA, &bytes[1..], DbError::Length);
+
+  let stored = CanonicalText(price);
+  assert_eq!(round_trip(&stored, &Type::TEXT), b"64250.5");
+  assert_eq!(round_trip(&stored, &Type::VARCHAR), b"64250.5");
+  // A `char(n)` pads what it stores.
+  for ty in [Type::BPCHAR, Type::BYTEA, Type::NUMERIC] {
+    assert_wrong_type_to_sql(&stored, &ty);
+    assert_wrong_type_from_sql::<CanonicalText<Price>>(&ty, b"64250.5");
+  }
+  assert_db_err::<CanonicalText<Price>>(&Type::TEXT, b"64250.50", DbError::NotCanonical);
+  assert_db_err::<CanonicalText<Price>>(&Type::TEXT, &[0xff], DbError::Malformed);
+
+  let small: Small = "64250.5".parse().unwrap();
+  let stored = Coefficient(small);
+  let bytes = round_trip(&stored, &Type::INT8);
+  assert_eq!(bytes, [0x00, 0x00, 0x05, 0xd7, 0xf2, 0xd2, 0xaa, 0x80]);
+  for ty in [Type::INT2, Type::INT4, Type::NUMERIC] {
+    assert!(<Coefficient<Small> as FromSql<'_>>::accepts(&ty));
+    assert!(!<Coefficient<Small> as ToSql>::accepts(&ty));
+  }
+  for ty in [Type::FLOAT8, Type::TEXT, Type::BYTEA] {
+    assert_wrong_type_to_sql(&stored, &ty);
+    assert_wrong_type_from_sql::<Coefficient<Small>>(&ty, &bytes);
+  }
+  assert_db_err::<Coefficient<Small>>(&Type::INT8, &bytes[1..], DbError::Malformed);
+  let whole = build_pg_numeric(&[12], 0, NUMERIC_POS, 0);
+  let read = Coefficient::<Small>::from_sql(&Type::NUMERIC, &whole).unwrap();
+  assert_eq!(read.into_inner().to_string(), "0.00000012");
+  let amount = build_pg_numeric(&[12], 0, NUMERIC_POS, 8);
+  assert_db_err::<Coefficient<Small>>(&Type::NUMERIC, &amount, DbError::UnexpectedType);
 }
 
 #[test]

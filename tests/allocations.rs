@@ -5435,6 +5435,29 @@ mod with_postgres_types {
     assert!(allocates!(1, 0; read(f64::NAN)).is_err());
     assert!(allocates!(1, 0; read(1e10)).is_err());
   }
+
+  /// The forms of `karat::db` are written into the buffer and read into the storage of the value,
+  /// without a block in between.
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  #[test]
+  fn a_stored_form_is_read_into_its_storage() {
+    use karat::db::{CanonicalText, Coefficient, OrderedBytes};
+
+    type Boxed = Decimal<U10, U8, Int<U256, Box<[u64; 4]>>>;
+
+    macro_rules! check {
+      ($form:ident: $ty:ident) => {{
+        let stored = black_box($form("-2.5".parse::<Boxed>().unwrap()));
+        let mut out = BytesMut::with_capacity(1 << 8);
+        allocates!(0, 0; stored.to_sql(&Type::$ty, &mut out)).unwrap();
+        let back = allocates!(1, 0; $form::<Boxed>::from_sql(&Type::$ty, &out)).unwrap();
+        assert_eq!(back, stored);
+      }};
+    }
+    check!(OrderedBytes: BYTEA);
+    check!(CanonicalText: TEXT);
+    check!(Coefficient: INT8);
+  }
 }
 
 #[cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc")))]

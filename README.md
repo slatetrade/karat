@@ -43,7 +43,7 @@ Exact fixed-point decimals up to 308 digits, arbitrary-width integers and non-ze
 | `Scaled<D>` | Presentation-scale wrapper over `Decimal` preserving input trailing fraction digits while comparing and hashing by value | Available |
 | `Uint<Bits, Repr>` / `Int<Bits, Repr>` | Arbitrary-width unsigned and two's-complement integers (0–65536 bits default storage, unlimited explicit storage), aliases `u0`–`u1024`, `i0`–`i1024`, `u2048`, `u4096`, `i2048`, `i4096` | Available |
 | `NonZeroUint<Bits, Repr>` / `NonZeroInt<Bits, Repr>` | Non-zero arbitrary-width integers with `Option` niche optimization on native and heap storages, panic-free `Uint / NonZeroUint` division | Available |
-| `db::OrderedBytes<T>`, `db::CanonicalText<T>` | One form of a decimal or an integer for a column, a key or a file: bytes of a fixed length that sort as the values do, or the one canonical text | Available |
+| `db::OrderedBytes<T>`, `db::CanonicalText<T>`, `db::Coefficient<T>` | One form of a decimal or an integer for a column, a key or a file: bytes of a fixed length that sort as the values do, the one canonical text, or the coefficient of a decimal as an integer | Available |
 | `FixedBits`, `FixedBytes`, `FixedHash` | Fixed-width bit arrays, byte arrays, hashes, compile-time literals, and protocol/Web3 codecs (`eip55`, `bs58`, etc.) | Available |
 | `ModularOps`, Montgomery products & GCD | Arithmetic modulo any nonzero modulus on `Uint` and `Int`, `mul_redc`/`square_redc` on `Uint`, and GCD, LCM & extended GCD, over subquadratic products, divisions, and half-GCD steps | Available |
 | `Rounded<D, P>`, `maths` | Policy-rounded decimals and `no_std` transcendental/elementary functions | Available |
@@ -312,7 +312,7 @@ The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, Decim
 | `bs58` | No | Base58 encoding and exact-width parsing of `FixedBytes` and `FixedHash`, without the version and checksum of Base58Check |
 | `borsh` | No | `BorshSerialize` and `BorshDeserialize` of `borsh` 1 in fixed-size encodings, in `no_std` with `alloc` |
 | `schemars` | No | `JsonSchema` of `schemars` 1 for the forms that `serde` writes, in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere) |
-| `postgres-types` | No | `ToSql` and `FromSql` of `postgres-types` 0.2 in the PostgreSQL binary format (`NUMERIC`, `BYTEA`, `INT2`/`INT4`/`INT8` and their arrays), on hosted targets |
+| `postgres-types` | No | PostgreSQL through `postgres` and `tokio-postgres`: decimals as `NUMERIC`, integers, bytes, hashes, and the forms of `karat::db`; turns on no tier (requires a `std` target) |
 | `zeroize` | No | `Zeroize` of `zeroize` 1 for mutable inline and `Box` storages, except the non-zero integers, and zeroing of the heap blocks that `karat` allocates for itself before it frees them |
 | `bytemuck` | No | The traits of `bytemuck` 1 for the inline storages: slices of values as slices of bytes and back, without a copy; turns on no tier |
 | `zerocopy` | No | `IntoBytes`, `Immutable`, `KnownLayout` and `Unaligned` of `zerocopy` 0.8 for the inline storages: the bytes of a value, without the way back; turns on no tier |
