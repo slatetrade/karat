@@ -72,6 +72,9 @@ FEATURES
 - With the `borsh` feature, `Float` writes the `ceil(BITS / 8)` little-endian bytes of its
   encoding, as `borsh` does an `f32`, and refuses a NaN in both directions. A pseudo-denormal of
   `f80` is written as the normal number of its value, and does not read.
+- With the `schemars` feature, `Float` is a `number` between the numbers that JSON has for the ends
+  of its range, in the formats of 16 bits or fewer, and a `string` with a pattern in `f80` and
+  `f128`; `Atomic<T>` has the schema of its value.
 
 # 0.1.0 (December 26th, 2026)
 

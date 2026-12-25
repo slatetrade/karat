@@ -8,14 +8,17 @@ use ::schemars::{
   schema_for,
 };
 use karat::{
-  B160, B256, Decimal, FixedBits, FixedBytes, FixedHash, H1, H160, H256, HalfEven, Int, NonZeroI1,
-  NonZeroI7, NonZeroI65, NonZeroI129, NonZeroI256, NonZeroInt, NonZeroU1, NonZeroU7, NonZeroU65,
-  NonZeroU129, NonZeroU256, NonZeroUint, Rounded, RoundingMode, Saturating, Scaled, Uint, Wrapping,
-  b0, b1, b160, b256, i0, i1, i7, i65, i100, i129, i256, i4096,
+  Atomic, AtomicValue, B160, B256, Decimal, FixedBits, FixedBytes, FixedHash, H1, H160, H256,
+  HalfEven, Int, NonZeroI1, NonZeroI7, NonZeroI65, NonZeroI129, NonZeroI256, NonZeroInt, NonZeroU1,
+  NonZeroU7, NonZeroU65, NonZeroU129, NonZeroU256, NonZeroUint, Rounded, RoundingMode, Saturating,
+  Scaled, Uint, Wrapping, b0, b1, b160, b256, i0, i1, i7, i48, i65, i100, i129, i256, i4096,
   typenum::{U0, U1, U4, U6, U8, U10, U12, U16, U18, U60, U64, U128, U160, U308, U4096},
   u0, u1, u7, u65, u100, u129, u256, u320, u1024, u4096,
 };
 use serde_json::json;
+
+#[path = "schemars/floats.rs"]
+mod floats;
 
 fn raw_schema<T: JsonSchema>() -> Schema {
   let mut generator = SchemaGenerator::default();
@@ -499,6 +502,19 @@ fn wrappers_and_rounding_mode_schemas() {
 }
 
 #[test]
+fn an_atomic_has_the_schema_of_its_value() {
+  fn check<T: AtomicValue + JsonSchema>() {
+    assert_eq!(Atomic::<T>::inline_schema(), T::inline_schema());
+    assert_eq!(Atomic::<T>::schema_name(), T::schema_name());
+    assert_eq!(Atomic::<T>::schema_id(), T::schema_id());
+    assert_eq!(raw_schema::<Atomic<T>>(), raw_schema::<T>());
+  }
+  check::<u7>();
+  check::<i48>();
+  check::<Decimal<U10, U8>>();
+}
+
+#[test]
 fn contract_invariance_and_defs_collision_freedom() {
   // Serialize and Deserialize contracts must emit identical schemas for all karat types.
   fn check_contract_invariant<T: JsonSchema>() {
@@ -765,7 +781,7 @@ mod with_serde {
   }
 
   /// Every text of up to `len` characters of `alphabet`.
-  fn texts(alphabet: &str, len: usize) -> Vec<String> {
+  pub(super) fn texts(alphabet: &str, len: usize) -> Vec<String> {
     let mut all = vec![String::new()];
     let mut longest = all.clone();
     for _ in 0..len {

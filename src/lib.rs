@@ -1086,8 +1086,14 @@
 //!     bits, `[-1, -1]` at 1 bit, and `false` at 0 bits for non-zero), `"type": "integer"` with
 //!     `"format": "uint128"` / `"int128"` for 65–128 bits, and `"type": "string"` decimal patterns
 //!     above 128 bits. Above 64 bits a schema bounds the number of digits, and not the value.
+//!   - [`Float`] emits `"type": "number"` with `"format": "float"` for a format of 16 bits or
+//!     fewer, bounded by the numbers that JSON has for its largest and its smallest value, and
+//!     `"type": "string"` with a pattern for [`f80`] and [`f128`](aliases::f128). JSON writes a NaN
+//!     and an infinity of the former as `null`, which does not pass and does not read. The pattern
+//!     bounds the exponent, and not the value.
 //!   - [`Rounded`], [`Wrapping`], and [`Saturating`] delegate transparently, and [`RoundingMode`]
 //!     emits its lowercase string enum.
+//!   - [`Atomic`] has the schema of its value.
 //!
 //! # Optional `postgres-types` integration
 //!
