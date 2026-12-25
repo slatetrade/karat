@@ -5,10 +5,14 @@ use core::{cmp::Ordering, num::FpCategory};
 
 use super::{
   Float, FloatClass,
-  format::{BinaryFormat, FloatCore, FloatLayout, FloatRepr, FloatValues, Spec, Values},
-  word,
+  format::{
+    Binary64, Binary128, BinaryFormat, FloatCore, FloatLayout, FloatRepr, FloatValues, Spec, Values,
+  },
+  round, word,
 };
-use crate::{LimbArray, TryNewError, WholeBytes, int, layout::Token};
+use crate::{
+  FromFloatError, LimbArray, RoundingMode, TryNewError, WholeBytes, aliases, int, layout::Token,
+};
 
 /// Dispatches a kernel on one or more float operands to the `small` (`u32`) or `wide` (`u128`)
 /// family according to `Self::BITS`.
@@ -25,11 +29,11 @@ macro_rules! kernel {
 /// Dispatches a word-returning kernel on one or more float operands to the `small` (`u32`) or
 /// `wide` (`u128`) family, returning the result word as a `u128`.
 macro_rules! kernel_word {
-  ($kernel:ident($($value:expr),+)) => {
+  ($kernel:ident($($value:expr),+ $(; $argument:expr)*)) => {
     if Self::BITS <= u32::BITS {
-      word::small::$kernel::<(E, M, C)>($($value.word() as u32),+) as u128
+      word::small::$kernel::<(E, M, C)>($($value.word() as u32),+ $(, $argument)*) as u128
     } else {
-      word::wide::$kernel::<(E, M, C)>($($value.word()),+)
+      word::wide::$kernel::<(E, M, C)>($($value.word()),+ $(, $argument)*)
     }
   };
 }
@@ -280,6 +284,294 @@ macro_rules! float_order_methods {
         invalid_clamp();
       }
       Self::of_word(kernel_word!(clamp(self, min, max)))
+    }
+  };
+}
+
+/// Emits the five conversion constructors from one floating-point source type for a storage impl.
+macro_rules! float_source_methods {
+  (
+    $source:ty, $unpack:ident;
+    $from:ident, $round_from:ident, $saturating_from:ident, $checked_from:ident, $exact_from:ident
+  ) => {
+    /// Converts `value` to the nearest value of the format, ties to even.
+    ///
+    /// Equivalent to rounding once with [`RoundingMode::HalfEven`]. See
+    /// [Conversions](Float#conversions) for the rules on overflow, infinities and NaNs.
+    #[must_use]
+    #[inline]
+    pub const fn $from(value: $source) -> Self {
+      Self::$round_from(value, RoundingMode::HalfEven)
+    }
+
+    /// Converts `value`, rounded once with `mode`.
+    ///
+    /// See [Conversions](Float#conversions) for the rules on overflow, infinities and NaNs.
+    #[must_use]
+    #[inline]
+    pub const fn $round_from(value: $source, mode: RoundingMode) -> Self {
+      Self::of_word(round::convert::<(E, M, C)>(round::$unpack(value), mode).bits)
+    }
+
+    /// Converts `value`, rounded with `mode`, or the limit of the finite range that it passes:
+    /// `MAX` above it and `MIN` below it, in every mode.
+    ///
+    /// It never returns an infinity: an infinite `value` gives the limit of its sign too, as
+    /// OFP8's saturating mode does. A NaN stays a NaN, and gives `+0` where the format has none.
+    #[must_use]
+    #[inline]
+    pub const fn $saturating_from(value: $source, mode: RoundingMode) -> Self {
+      Self::of_word(round::saturate::<(E, M, C)>(round::convert::<(E, M, C)>(
+        round::$unpack(value),
+        mode,
+      )))
+    }
+
+    /// Converts `value`, rounded with `mode`, or returns `None` if the rounded value is beyond
+    /// the finite range.
+    ///
+    /// It also returns `None` for an infinity or a NaN that the format does not have. A value
+    /// that was rounded, to zero included, is `Some`.
+    #[must_use]
+    #[inline]
+    pub const fn $checked_from(value: $source, mode: RoundingMode) -> Option<Self> {
+      match round::checked(round::convert::<(E, M, C)>(round::$unpack(value), mode)) {
+        Some(bits) => Some(Self::of_word(bits)),
+        None => None,
+      }
+    }
+
+    /// Converts `value` if the format holds it exactly.
+    ///
+    /// An infinity and a NaN convert where the format has them; a NaN keeps its sign and the top
+    /// bits of its payload, and is quiet.
+    ///
+    /// # Errors
+    ///
+    /// Judged on the value itself:
+    ///
+    /// - [`FromFloatError::Nan`] if `value` is NaN and the format has no NaN;
+    /// - [`FromFloatError::Infinite`] if `value` is infinite and the format has no infinity;
+    /// - [`FromFloatError::PosOverflow`] if `value` is above `MAX`;
+    /// - [`FromFloatError::NegOverflow`] if `value` is below `MIN`;
+    /// - [`FromFloatError::Inexact`] if `value` is in range but the format does not hold it
+    ///   exactly.
+    #[inline]
+    pub const fn $exact_from(value: $source) -> Result<Self, FromFloatError> {
+      match round::exact::<(E, M, C)>(round::$unpack(value)) {
+        Ok(bits) => Ok(Self::of_word(bits)),
+        Err(error) => Err(error),
+      }
+    }
+  };
+}
+
+/// Emits the conversions with `f32`, `f64` and `f128` for a storage impl.
+macro_rules! float_convert_methods {
+  () => {
+    float_source_methods!(
+      f32, of_f32;
+      from_f32, round_from_f32, saturating_from_f32, checked_from_f32, exact_from_f32
+    );
+    float_source_methods!(
+      f64, of_f64;
+      from_f64, round_from_f64, saturating_from_f64, checked_from_f64, exact_from_f64
+    );
+    float_source_methods!(
+      aliases::f128, of_f128;
+      from_f128, round_from_f128, saturating_from_f128, checked_from_f128, exact_from_f128
+    );
+
+    /// Converts the value to the nearest `f32`, ties to even, or to the infinity of its sign
+    /// beyond the range of `f32`.
+    ///
+    /// It is exact for every format of 16 bits or fewer. A NaN keeps its sign and the top bits of
+    /// its payload, and is quiet; an unsupported [`X87`](crate::X87) encoding gives the default
+    /// NaN.
+    #[must_use]
+    #[inline]
+    pub const fn to_f32(&self) -> f32 {
+      self.round_to_f32(RoundingMode::HalfEven)
+    }
+
+    /// Converts the value to an `f32`, rounded once with `mode`.
+    ///
+    /// It is exact for every format of 16 bits or fewer. A NaN keeps its sign and the top bits of
+    /// its payload, and is quiet; an unsupported [`X87`](crate::X87) encoding gives the default
+    /// NaN.
+    #[must_use]
+    #[inline]
+    pub const fn round_to_f32(&self, mode: RoundingMode) -> f32 {
+      f32::from_bits(round::to_binary32::<(E, M, C)>(self.word(), mode))
+    }
+
+    /// Converts the value to the nearest `f64`, ties to even, or to the infinity of its sign
+    /// beyond the range of `f64`.
+    ///
+    /// It is exact for every format of 16 bits or fewer. A NaN keeps its sign and the top bits of
+    /// its payload, and is quiet; an unsupported [`X87`](crate::X87) encoding gives the default
+    /// NaN.
+    #[must_use]
+    #[inline]
+    pub const fn to_f64(&self) -> f64 {
+      self.round_to_f64(RoundingMode::HalfEven)
+    }
+
+    /// Converts the value to an `f64`, rounded once with `mode`.
+    ///
+    /// It is exact for every format of 16 bits or fewer. A NaN keeps its sign and the top bits of
+    /// its payload, and is quiet; an unsupported [`X87`](crate::X87) encoding gives the default
+    /// NaN.
+    #[must_use]
+    #[inline]
+    pub const fn round_to_f64(&self, mode: RoundingMode) -> f64 {
+      f64::from_bits(
+        round::convert::<Binary64>(round::unpack::<(E, M, C)>(self.word()), mode).bits as u64,
+      )
+    }
+
+    /// Converts the value to an [`f128`](crate::aliases::f128), which holds every value of every
+    /// format exactly.
+    ///
+    /// `T::round_from_f128(x.to_f128(), mode)` converts `x` into any format `T` with one
+    /// rounding, also in a constant. A NaN keeps its sign and the top bits of its payload, and is
+    /// quiet; an unsupported [`X87`](crate::X87) encoding gives the default NaN.
+    #[must_use]
+    #[inline]
+    pub const fn to_f128(&self) -> aliases::f128 {
+      Float::wrap(
+        round::convert::<Binary128>(
+          round::unpack::<(E, M, C)>(self.word()),
+          RoundingMode::HalfEven,
+        )
+        .bits,
+      )
+    }
+  };
+}
+
+/// Emits the integral rounding and fractional-part methods for a storage impl.
+macro_rules! float_integral_methods {
+  () => {
+    /// Rounds the value to an integer with `mode`, as IEEE 754's `roundToIntegral` operations do.
+    ///
+    /// A zero and an infinity return themselves, and a result of zero keeps the sign of `self`.
+    /// A NaN returns itself quieted (sign and payload kept), and an unsupported
+    /// [`X87`](crate::X87) encoding returns the default NaN. [`f6e2m3`](crate::f6e2m3), whose
+    /// largest value is 7.5, does not hold 8: `±7.5` rounded away from zero stays `±7.5`.
+    ///
+    /// Here [`RoundingMode::Up05`] reads the last bit of the integer, so 5.5 rounds to 5, while
+    /// the conversions into the integers read its last decimal digit and give 6.
+    #[must_use]
+    #[inline]
+    pub const fn round_to_integral(&self, mode: RoundingMode) -> Self {
+      Self::of_word(kernel_word!(round_to_integral(self; mode)))
+    }
+
+    /// Returns the largest integer that is at most `self`.
+    ///
+    /// A result of zero keeps the sign of `self`. A NaN returns itself quieted, an unsupported
+    /// [`X87`](crate::X87) encoding returns the default NaN, and an infinity returns itself.
+    /// [`f6e2m3`](crate::f6e2m3), whose largest value is 7.5, does not hold 8: `±7.5` rounded away
+    /// from zero stays `±7.5`.
+    #[must_use]
+    #[inline]
+    pub const fn floor(&self) -> Self {
+      self.round_to_integral(RoundingMode::Floor)
+    }
+
+    /// Returns the smallest integer that is at least `self`.
+    ///
+    /// A result of zero keeps the sign of `self`. A NaN returns itself quieted, an unsupported
+    /// [`X87`](crate::X87) encoding returns the default NaN, and an infinity returns itself.
+    /// [`f6e2m3`](crate::f6e2m3), whose largest value is 7.5, does not hold 8: `±7.5` rounded away
+    /// from zero stays `±7.5`.
+    #[must_use]
+    #[inline]
+    pub const fn ceil(&self) -> Self {
+      self.round_to_integral(RoundingMode::Ceiling)
+    }
+
+    /// Returns the integer part of `self`, rounding toward zero.
+    ///
+    /// A result of zero keeps the sign of `self`. A NaN returns itself quieted, an unsupported
+    /// [`X87`](crate::X87) encoding returns the default NaN, and an infinity returns itself.
+    #[must_use]
+    #[inline]
+    pub const fn trunc(&self) -> Self {
+      self.round_to_integral(RoundingMode::Down)
+    }
+
+    /// Returns the nearest integer to `self`, a tie away from zero.
+    ///
+    /// A result of zero keeps the sign of `self`. A NaN returns itself quieted, an unsupported
+    /// [`X87`](crate::X87) encoding returns the default NaN, and an infinity returns itself.
+    /// [`f6e2m3`](crate::f6e2m3), whose largest value is 7.5, does not hold 8: `±7.5` rounded away
+    /// from zero stays `±7.5`.
+    #[must_use]
+    #[inline]
+    pub const fn round(&self) -> Self {
+      self.round_to_integral(RoundingMode::HalfUp)
+    }
+
+    /// Returns the nearest integer to `self`, a tie to the even one.
+    ///
+    /// A result of zero keeps the sign of `self`. A NaN returns itself quieted, an unsupported
+    /// [`X87`](crate::X87) encoding returns the default NaN, and an infinity returns itself.
+    /// [`f6e2m3`](crate::f6e2m3), whose largest value is 7.5, does not hold 8: `±7.5` rounded away
+    /// from zero stays `±7.5`.
+    #[must_use]
+    #[inline]
+    pub const fn round_ties_even(&self) -> Self {
+      self.round_to_integral(RoundingMode::HalfEven)
+    }
+
+    /// Returns the fractional part of `self`, `self - self.trunc()`, exactly.
+    ///
+    /// The result has the sign of `self`, and is `+0` where `self` is an integer or a zero,
+    /// whatever its sign. An infinity gives the default NaN (`∞ - ∞`), a NaN returns itself
+    /// quieted, an unsupported [`X87`](crate::X87) encoding gives the default NaN, and a
+    /// pseudo-denormal returns the canonical number of its value.
+    #[must_use]
+    #[inline]
+    pub const fn fract(&self) -> Self {
+      Self::of_word(kernel_word!(fract(self)))
+    }
+  };
+}
+
+/// Emits the neighbor stepping methods (`next_up` and `next_down`) for a storage impl.
+macro_rules! float_neighbor_methods {
+  () => {
+    /// Returns the least value of the format that is greater than `self`, as IEEE 754's `nextUp`
+    /// does.
+    ///
+    /// Both `+0` and `-0` step to [`MIN_POSITIVE_SUBNORMAL`](Self::MIN_POSITIVE_SUBNORMAL), and
+    /// `-MIN_POSITIVE_SUBNORMAL` steps to `-0`. Above [`MAX`](Self::MAX) stands `+∞` for
+    /// [`Ieee`](crate::Ieee) and [`X87`](crate::X87), the positive NaN for
+    /// [`NanOnly`](crate::NanOnly), and `MAX` itself for [`FiniteOnly`](crate::FiniteOnly). A NaN
+    /// returns itself quieted, an unsupported [`X87`](crate::X87) encoding returns the default
+    /// NaN, and every [`X87`](crate::X87) result is canonical.
+    #[must_use]
+    #[inline]
+    pub const fn next_up(&self) -> Self {
+      Self::of_word(kernel_word!(neighbor(self; true)))
+    }
+
+    /// Returns the greatest value of the format that is less than `self`, as IEEE 754's
+    /// `nextDown` does.
+    ///
+    /// Both `+0` and `-0` step to `-MIN_POSITIVE_SUBNORMAL`, and
+    /// [`MIN_POSITIVE_SUBNORMAL`](Self::MIN_POSITIVE_SUBNORMAL) steps to `+0`. Below
+    /// [`MIN`](Self::MIN) stands `-∞` for [`Ieee`](crate::Ieee) and [`X87`](crate::X87), the
+    /// negative NaN for [`NanOnly`](crate::NanOnly), and `MIN` itself for
+    /// [`FiniteOnly`](crate::FiniteOnly). A NaN returns itself quieted, an unsupported
+    /// [`X87`](crate::X87) encoding returns the default NaN, and every [`X87`](crate::X87) result
+    /// is canonical.
+    #[must_use]
+    #[inline]
+    pub const fn next_down(&self) -> Self {
+      Self::of_word(kernel_word!(neighbor(self; false)))
     }
   };
 }
@@ -536,6 +828,9 @@ macro_rules! float_storage {
       float_classification_methods!();
       float_sign_methods!();
       float_order_methods!();
+      float_convert_methods!();
+      float_integral_methods!();
+      float_neighbor_methods!();
     }
   };
   ([$limb:ident; N], $layer:ident) => {
@@ -802,6 +1097,9 @@ macro_rules! float_storage {
       float_classification_methods!();
       float_sign_methods!();
       float_order_methods!();
+      float_convert_methods!();
+      float_integral_methods!();
+      float_neighbor_methods!();
     }
   };
 }

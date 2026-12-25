@@ -1,0 +1,387 @@
+//! Exact big-integer oracle for binary floating-point rounding and encoding, independent of the
+//! crate's float kernels.
+
+use num_bigint::{BigInt, Sign};
+
+use super::{
+  BF16, Class, F4E2M1, F6E2M3, F6E3M2, F8E4M3, F8E5M2, F16, F80, F128, Kind, Model, formats,
+};
+use crate::{FromFloatError, RoundingMode};
+
+/// An exact dyadic rational `(-1)^negative * significand * 2^exponent` with `significand >= 0`.
+#[derive(Clone, Debug)]
+pub(super) struct Exact {
+  pub(super) negative: bool,
+  pub(super) significand: BigInt,
+  pub(super) exponent: i32,
+}
+
+/// The result of rounding a nonzero [`Exact`] value into a target format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Rounding {
+  pub(super) bits: u128,
+  pub(super) overflow: bool,
+  pub(super) inexact: bool,
+}
+
+/// The result of converting any bit pattern of a source format into a target format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Conversion {
+  pub(super) round_bits: u128,
+  pub(super) saturating_bits: u128,
+  pub(super) checked_bits: Option<u128>,
+  pub(super) exact_bits: Result<u128, FromFloatError>,
+}
+
+/// Rounds `value / divisor` to an integer in base 2 with `mode`, for `divisor > 0`.
+///
+/// Uses `crate::bigint::round` for seven modes and base-2 round-to-odd for [`RoundingMode::Up05`].
+pub(super) fn round_binary(value: &BigInt, divisor: &BigInt, mode: RoundingMode) -> BigInt {
+  match mode {
+    RoundingMode::Up05 => {
+      let quotient = value / divisor;
+      let remainder = value % divisor;
+      if remainder.sign() == Sign::NoSign {
+        return quotient;
+      }
+      if (&quotient % 2u8).sign() == Sign::NoSign {
+        if value.sign() == Sign::Minus {
+          quotient - 1u8
+        } else {
+          quotient + 1u8
+        }
+      } else {
+        quotient
+      }
+    }
+    _ => crate::bigint::round(value, divisor, mode),
+  }
+}
+
+/// Encodes `(-1)^negative * significand * 2^exponent` into its canonical bit pattern in `model`.
+///
+/// Panics if `model` cannot represent the value exactly.
+pub(super) fn encode(model: Model, negative: bool, significand: &BigInt, exponent: i32) -> u128 {
+  assert!(significand.sign() != Sign::Minus);
+  let sign_bit = if negative {
+    1u128 << (model.bits() - 1)
+  } else {
+    0
+  };
+  if significand.sign() == Sign::NoSign {
+    return sign_bit;
+  }
+  let len = significand.bits() as i32;
+  let e = exponent + len - 1;
+  let p = model.precision() as i32;
+  let mag = if e < model.emin() {
+    let shift = exponent - model.quantum();
+    let field = if shift >= 0 {
+      significand << (shift as usize)
+    } else {
+      let s = (-shift) as usize;
+      assert_eq!(
+        significand & ((BigInt::from(1u8) << s) - 1u8),
+        BigInt::ZERO,
+        "subnormal encode lost bits"
+      );
+      significand >> s
+    };
+    let raw = u128::try_from(&field).expect("subnormal field fits u128");
+    assert!(raw < (1u128 << (p - 1)), "subnormal overflow: {raw:#x}");
+    raw
+  } else {
+    assert!(e <= model.emax(), "exponent {e} > emax {}", model.emax());
+    let target_exp = e - (p - 1);
+    let shift = exponent - target_exp;
+    let aligned = if shift >= 0 {
+      significand << (shift as usize)
+    } else {
+      let s = (-shift) as usize;
+      assert_eq!(
+        significand & ((BigInt::from(1u8) << s) - 1u8),
+        BigInt::ZERO,
+        "normal encode lost bits"
+      );
+      significand >> s
+    };
+    let full = u128::try_from(&aligned).expect("normal significand fits u128");
+    assert!(
+      full >= (1u128 << (p - 1)) && full < (1u128 << p),
+      "aligned significand out of range: {full:#x}"
+    );
+    let biased = (e + model.bias()) as u128;
+    let stored = match model.kind {
+      Kind::X87 => full,
+      Kind::Ieee | Kind::NanOnly | Kind::FiniteOnly => full & ((1u128 << model.sig_bits) - 1),
+    };
+    (biased << model.sig_bits) | stored
+  };
+  assert!(mag <= model.max_bits(), "encoded magnitude {mag:#x} > max");
+  sign_bit | mag
+}
+
+/// Returns `value` raised in magnitude by `2^(exponent - 20)`, modeling a set sticky bit.
+pub(super) fn above(value: Exact) -> Exact {
+  Exact {
+    negative: value.negative,
+    significand: (value.significand << 20usize) + 1u8,
+    exponent: value.exponent - 20,
+  }
+}
+
+/// The overflow result of `model` for a value of sign `negative` in `mode`.
+pub(super) fn overflow_bits(model: Model, negative: bool, mode: RoundingMode) -> u128 {
+  let away = match mode {
+    RoundingMode::HalfEven | RoundingMode::HalfUp | RoundingMode::HalfDown | RoundingMode::Up => {
+      true
+    }
+    RoundingMode::Ceiling => !negative,
+    RoundingMode::Floor => negative,
+    RoundingMode::Down | RoundingMode::Up05 => false,
+  };
+  let mag = if away {
+    match model.kind {
+      Kind::Ieee | Kind::X87 => model.infinity_bits().unwrap(),
+      Kind::NanOnly => model.nan_bits().unwrap(),
+      Kind::FiniteOnly => model.max_bits(),
+    }
+  } else {
+    model.max_bits()
+  };
+  let sign_bit = if negative {
+    1u128 << (model.bits() - 1)
+  } else {
+    0
+  };
+  sign_bit | mag
+}
+
+/// Rounds a nonzero [`Exact`] value once into `model` with `mode`.
+pub(super) fn round(model: Model, value: &Exact, mode: RoundingMode) -> Rounding {
+  assert!(value.significand.sign() == Sign::Plus);
+  let len = value.significand.bits() as i32;
+  let top = value.exponent + len - 1;
+  let p = model.precision() as i32;
+  let step = top.max(model.emin()) - (p - 1);
+
+  let (k, inexact) = if value.exponent >= step {
+    (
+      &value.significand << ((value.exponent - step) as usize),
+      false,
+    )
+  } else {
+    let shift = (step - value.exponent) as usize;
+    if shift > len as usize {
+      // Strictly in `(0, 1/2)` of one step: identical rounding decision to `±1/4`.
+      let signed = BigInt::from(if value.negative { -1i8 } else { 1i8 });
+      let rounded = round_binary(&signed, &BigInt::from(4u8), mode);
+      (BigInt::from(rounded.magnitude().clone()), true)
+    } else {
+      let divisor = BigInt::from(1u8) << shift;
+      let signed = if value.negative {
+        -&value.significand
+      } else {
+        value.significand.clone()
+      };
+      let rounded = round_binary(&signed, &divisor, mode);
+      let k = BigInt::from(rounded.magnitude().clone());
+      let inexact = (&k << shift) != value.significand;
+      (k, inexact)
+    }
+  };
+
+  let exceeds_max = if k.sign() == Sign::NoSign {
+    false
+  } else {
+    let k_top = step + k.bits() as i32 - 1;
+    let max_top = model.emax();
+    if k_top > max_top {
+      true
+    } else if k_top < max_top {
+      false
+    } else {
+      let (max_sig, max_exp) = model.finite(model.max_bits());
+      let max_sig_big = BigInt::from(max_sig);
+      if step >= max_exp {
+        (&k << ((step - max_exp) as usize)) > max_sig_big
+      } else {
+        k > (&max_sig_big << ((max_exp - step) as usize))
+      }
+    }
+  };
+
+  if exceeds_max {
+    return Rounding {
+      bits: overflow_bits(model, value.negative, mode),
+      overflow: true,
+      inexact: true,
+    };
+  }
+
+  Rounding {
+    bits: encode(model, value.negative, &k, step),
+    overflow: false,
+    inexact,
+  }
+}
+
+/// Converts any bit pattern of `src` into `dst` across all conversion forms using `exact::round`.
+pub(super) fn convert_pattern(
+  src: Model,
+  dst: Model,
+  bits: u128,
+  mode: RoundingMode,
+) -> Conversion {
+  let (class, neg) = src.decode(bits);
+  let dst_sign = if neg { 1u128 << (dst.bits() - 1) } else { 0 };
+  match class {
+    Class::Zero => Conversion {
+      round_bits: dst_sign,
+      saturating_bits: dst_sign,
+      checked_bits: Some(dst_sign),
+      exact_bits: Ok(dst_sign),
+    },
+    Class::Infinity => match dst.kind {
+      Kind::Ieee | Kind::X87 => {
+        let inf = dst_sign | dst.infinity_bits().unwrap();
+        Conversion {
+          round_bits: inf,
+          saturating_bits: dst_sign | dst.max_bits(),
+          checked_bits: Some(inf),
+          exact_bits: Ok(inf),
+        }
+      }
+      Kind::NanOnly => Conversion {
+        round_bits: dst_sign | dst.nan_bits().unwrap(),
+        saturating_bits: dst_sign | dst.max_bits(),
+        checked_bits: None,
+        exact_bits: Err(FromFloatError::Infinite),
+      },
+      Kind::FiniteOnly => Conversion {
+        round_bits: dst_sign | dst.max_bits(),
+        saturating_bits: dst_sign | dst.max_bits(),
+        checked_bits: None,
+        exact_bits: Err(FromFloatError::Infinite),
+      },
+    },
+    Class::Unsupported => match dst.kind {
+      Kind::Ieee | Kind::X87 | Kind::NanOnly => {
+        let nan = dst.nan_bits().unwrap();
+        Conversion {
+          round_bits: nan,
+          saturating_bits: nan,
+          checked_bits: Some(nan),
+          exact_bits: Ok(nan),
+        }
+      }
+      Kind::FiniteOnly => Conversion {
+        round_bits: 0,
+        saturating_bits: 0,
+        checked_bits: None,
+        exact_bits: Err(FromFloatError::Nan),
+      },
+    },
+    Class::QuietNan | Class::SignalingNan => {
+      let top_payload = match src.kind {
+        Kind::Ieee => {
+          let q = src.sig_bits - 1;
+          (bits & ((1u128 << q) - 1)) << (128 - q)
+        }
+        Kind::X87 => {
+          let q = src.sig_bits - 2;
+          (bits & ((1u128 << q) - 1)) << (128 - q)
+        }
+        Kind::NanOnly | Kind::FiniteOnly => 0,
+      };
+      match dst.kind {
+        Kind::Ieee => {
+          let q = dst.sig_bits - 1;
+          let nan = dst_sign | dst.nan_bits().unwrap() | (top_payload >> (128 - q));
+          Conversion {
+            round_bits: nan,
+            saturating_bits: nan,
+            checked_bits: Some(nan),
+            exact_bits: Ok(nan),
+          }
+        }
+        Kind::X87 => {
+          let q = dst.sig_bits - 2;
+          let nan = dst_sign | dst.nan_bits().unwrap() | (top_payload >> (128 - q));
+          Conversion {
+            round_bits: nan,
+            saturating_bits: nan,
+            checked_bits: Some(nan),
+            exact_bits: Ok(nan),
+          }
+        }
+        Kind::NanOnly => {
+          let nan = dst_sign | dst.nan_bits().unwrap();
+          Conversion {
+            round_bits: nan,
+            saturating_bits: nan,
+            checked_bits: Some(nan),
+            exact_bits: Ok(nan),
+          }
+        }
+        Kind::FiniteOnly => Conversion {
+          round_bits: 0,
+          saturating_bits: 0,
+          checked_bits: None,
+          exact_bits: Err(FromFloatError::Nan),
+        },
+      }
+    }
+    Class::Subnormal | Class::Normal | Class::PseudoDenormal => {
+      let (sig, exp) = src.finite(bits);
+      let exact = Exact {
+        negative: neg,
+        significand: BigInt::from(sig),
+        exponent: exp,
+      };
+      let r = round(dst, &exact, mode);
+      let up = round(dst, &exact, RoundingMode::Up);
+      let exact_bits = if up.overflow {
+        Err(if neg {
+          FromFloatError::NegOverflow
+        } else {
+          FromFloatError::PosOverflow
+        })
+      } else if up.inexact {
+        Err(FromFloatError::Inexact)
+      } else {
+        Ok(up.bits)
+      };
+      Conversion {
+        round_bits: r.bits,
+        saturating_bits: if r.overflow {
+          dst_sign | dst.max_bits()
+        } else {
+          r.bits
+        },
+        checked_bits: if r.overflow { None } else { Some(r.bits) },
+        exact_bits,
+      }
+    }
+  }
+}
+
+#[test]
+fn model_special_patterns_match_formats() {
+  let cases = [
+    (F16, &formats::F16_VALUES),
+    (BF16, &formats::BF16_VALUES),
+    (F128, &formats::F128_VALUES),
+    (F80, &formats::F80_VALUES),
+    (F8E4M3, &formats::F8E4M3_VALUES),
+    (F8E5M2, &formats::F8E5M2_VALUES),
+    (F6E2M3, &formats::F6E2M3_VALUES),
+    (F6E3M2, &formats::F6E3M2_VALUES),
+    (F4E2M1, &formats::F4E2M1_VALUES),
+  ];
+  for (model, values) in cases {
+    assert_eq!(model.max_bits(), values.max, "{model:?} max");
+    assert_eq!(model.infinity_bits(), values.infinity, "{model:?} inf");
+    assert_eq!(model.nan_bits(), values.nan, "{model:?} nan");
+  }
+}

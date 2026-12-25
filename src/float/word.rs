@@ -1,6 +1,7 @@
 //! Bit patterns of the value constants of each binary floating-point format, computed once as
-//! `u128` words, and the kernels on the bits: classification, sign and order, in a `u32` family
-//! for the formats of up to 32 bits and a `u128` family for the wider ones.
+//! `u128` words, and the kernels on the bits: classification, sign, order, rounding, unpacking,
+//! integral rounding and neighbors, in a `u32` family for the formats of up to 32 bits and a
+//! `u128` family for the wider ones.
 
 use super::format::{Encoding, Spec};
 
@@ -131,11 +132,22 @@ macro_rules! kernels {
       use super::super::{
         FloatClass,
         format::{Encoding, Spec},
+        round::{Packed, Unpacked},
       };
+      use crate::{RoundingMode, rounding};
 
       #[inline(always)]
       const fn sign_bit<F: Spec>() -> $word {
         (1 as $word) << (F::BITS - 1)
+      }
+
+      #[inline(always)]
+      const fn signed<F: Spec>(negative: bool, magnitude: $word) -> $word {
+        if negative {
+          magnitude | sign_bit::<F>()
+        } else {
+          magnitude
+        }
       }
 
       #[inline(always)]
@@ -655,6 +667,306 @@ macro_rules! kernels {
             Some(Ordering::Less) => min,
             _ => value,
           },
+        }
+      }
+
+      /// The significand of a finite encoding, with its leading bit, and the exponent of its
+      /// lowest bit: the magnitude is `significand * 2^exponent`. A zero has the significand zero.
+      #[inline(always)]
+      pub(in crate::float) const fn parts<F: Spec>(bits: $word) -> ($word, i32) {
+        let field = magnitude::<F>(bits) >> F::SIGNIFICAND_BITS;
+        let stored = bits & sig_mask::<F>();
+        let significand = match F::ENCODING {
+          Encoding::X87 => stored,
+          Encoding::Ieee | Encoding::NanOnly | Encoding::FiniteOnly => {
+            if field == 0 {
+              stored
+            } else {
+              stored | min_normal_mag::<F>()
+            }
+          }
+        };
+        // A subnormal number has the exponent of the smallest normal one.
+        let biased = if field == 0 { 1 } else { field as i32 };
+        (significand, biased - F::BIAS - (F::PRECISION as i32 - 1))
+      }
+
+      /// The NaN payload without the quiet bit, moved to the top of a `u128`, for a supported NaN
+      /// of `Ieee` or `X87`, and zero otherwise.
+      #[inline(always)]
+      const fn payload<F: Spec>(bits: $word) -> u128 {
+        match F::ENCODING {
+          Encoding::Ieee | Encoding::X87 if !is_unsupported::<F>(bits) => {
+            ((bits & (quiet_mask::<F>() - 1)) as u128) << (u128::BITS - F::QUIET_BIT)
+          }
+          Encoding::Ieee | Encoding::X87 | Encoding::NanOnly | Encoding::FiniteOnly => 0,
+        }
+      }
+
+      /// Returns `(significand + t) / 2^shift` rounded to an integer in `mode`, where `t = 0` if
+      /// `!sticky` and `0 < t < 1` otherwise, and whether the result is inexact. Requires
+      /// `shift >= 1`.
+      #[inline]
+      pub(in crate::float) const fn shift_round(
+        negative: bool,
+        significand: $word,
+        shift: u32,
+        sticky: bool,
+        mode: RoundingMode,
+      ) -> ($word, bool) {
+        let length = <$word>::BITS - significand.leading_zeros();
+        let (quotient, exact, half) = if shift > length {
+          // Below `2^length`, which is at most half of `2^shift`.
+          (0, significand == 0 && !sticky, Ordering::Less)
+        } else {
+          let tie = (1 as $word) << (shift - 1);
+          let rest = significand & (tie | (tie - 1));
+          let half = if rest < tie {
+            Ordering::Less
+          } else if rest > tie || sticky {
+            Ordering::Greater
+          } else {
+            Ordering::Equal
+          };
+          // Two shifts, because `shift` can be the width of the word.
+          (
+            (significand >> (shift - 1)) >> 1,
+            rest == 0 && !sticky,
+            half,
+          )
+        };
+        let odd = quotient & 1 == 1;
+        let away = rounding::increments(mode, negative, exact, half, odd, !odd);
+        // `shift >= 1` leaves the top bit of the quotient clear, so one more does not overflow.
+        (quotient + away as $word, !exact)
+      }
+
+      /// The result of an overflow in `mode` for a value of sign `negative`.
+      #[inline]
+      const fn overflow<F: Spec>(negative: bool, mode: RoundingMode) -> Packed<$word> {
+        let away = match mode {
+          RoundingMode::HalfEven
+          | RoundingMode::HalfUp
+          | RoundingMode::HalfDown
+          | RoundingMode::Up => true,
+          RoundingMode::Ceiling => !negative,
+          RoundingMode::Floor => negative,
+          RoundingMode::Down | RoundingMode::Up05 => false,
+        };
+        let pattern = match F::ENCODING {
+          Encoding::Ieee | Encoding::X87 if away => super::infinity::<F>(),
+          Encoding::NanOnly if away => super::nan::<F>(),
+          _ => super::max::<F>(),
+        };
+        Packed {
+          bits: signed::<F>(negative, pattern as $word),
+          overflow: true,
+          inexact: true,
+        }
+      }
+
+      /// Rounds `(-1)^negative * (significand + t) * 2^exponent` once in `mode` and packs it into
+      /// `F`, where `t = 0` if `!sticky` and `0 < t < 1` otherwise.
+      ///
+      /// Requires `significand != 0`, `length > F::PRECISION` whenever `sticky` is set, and
+      /// `-2^30 <= exponent <= 2^30`.
+      #[inline]
+      pub(in crate::float) const fn round_pack<F: Spec>(
+        negative: bool,
+        exponent: i32,
+        significand: $word,
+        sticky: bool,
+        mode: RoundingMode,
+      ) -> Packed<$word> {
+        debug_assert!(
+          significand != 0,
+          "the sign of a zero is the operation's to choose"
+        );
+        let length = <$word>::BITS - significand.leading_zeros();
+        debug_assert!(
+          !sticky || length > F::PRECISION,
+          "too few bits above a sticky bit"
+        );
+        // The exponent of the leading bit.
+        let top = exponent + length as i32 - 1;
+        if top > F::EMAX {
+          return overflow::<F>(negative, mode);
+        }
+        // The binade whose step the result has, and the bits below that step.
+        let binade = if top < F::EMIN { F::EMIN } else { top };
+        let dropped = binade - (F::PRECISION as i32 - 1) - exponent;
+        let (rounded, inexact) = if dropped > 0 {
+          shift_round(negative, significand, dropped.unsigned_abs(), sticky, mode)
+        } else {
+          (significand << dropped.unsigned_abs(), false)
+        };
+        let above = (binade - F::EMIN) as $word;
+        let magnitude = match F::ENCODING {
+          // The leading bit adds one to the exponent field, and a carry out of the significand
+          // another.
+          Encoding::Ieee | Encoding::NanOnly | Encoding::FiniteOnly => {
+            (above << F::SIGNIFICAND_BITS) + rounded
+          }
+          // The leading bit is stored, and a carry leaves it alone in the significand, one binade
+          // up.
+          Encoding::X87 => {
+            let carry = (rounded >> (F::PRECISION - 1)) >> 1;
+            let significand = rounded >> carry as u32;
+            let leading = significand >> (F::PRECISION - 1);
+            ((above + carry + leading) << F::SIGNIFICAND_BITS) | significand
+          }
+        };
+        // The rounding carried the value past `MAX`.
+        if magnitude > super::max::<F>() as $word {
+          return overflow::<F>(negative, mode);
+        }
+        Packed {
+          bits: signed::<F>(negative, magnitude),
+          overflow: false,
+          inexact,
+        }
+      }
+
+      /// Takes an encoding of `F` apart into its category, sign, exponent and significand or NaN
+      /// payload. An unsupported `X87` encoding unpacks as a positive NaN with a zero payload.
+      #[inline]
+      pub(in crate::float) const fn unpack<F: Spec>(bits: $word) -> Unpacked {
+        let category = classify::<F>(bits);
+        let negative = is_sign_negative::<F>(bits) && !is_unsupported::<F>(bits);
+        let (exponent, significand) = match category {
+          FpCategory::Subnormal | FpCategory::Normal => {
+            let (significand, exponent) = parts::<F>(bits);
+            (exponent, significand as u128)
+          }
+          FpCategory::Nan => (0, payload::<F>(bits)),
+          FpCategory::Zero | FpCategory::Infinite => (0, 0),
+        };
+        Unpacked {
+          category,
+          negative,
+          exponent,
+          significand,
+          sticky: false,
+        }
+      }
+
+      /// Rounds `bits` to an integral value in `mode`.
+      #[inline]
+      pub(in crate::float) const fn round_to_integral<F: Spec>(
+        bits: $word,
+        mode: RoundingMode,
+      ) -> $word {
+        if is_unsupported::<F>(bits) {
+          return default_nan::<F>();
+        }
+        if is_nan::<F>(bits) {
+          return quiet::<F>(bits);
+        }
+        if is_infinite::<F>(bits) || is_zero::<F>(bits) {
+          return bits;
+        }
+        let (significand, exponent) = parts::<F>(bits);
+        if exponent >= 0 {
+          return bits;
+        }
+        let negative = is_sign_negative::<F>(bits);
+        let (integer, _) = shift_round(negative, significand, exponent.unsigned_abs(), false, mode);
+        if integer == 0 {
+          return bits & sign_bit::<F>();
+        }
+        round_pack::<F>(negative, 0, integer, false, mode).bits
+      }
+
+      /// Returns the fractional part of `bits`, `bits - trunc(bits)`, exactly.
+      #[inline]
+      pub(in crate::float) const fn fract<F: Spec>(bits: $word) -> $word {
+        if is_unsupported::<F>(bits) || is_infinite::<F>(bits) {
+          return default_nan::<F>();
+        }
+        if is_nan::<F>(bits) {
+          return quiet::<F>(bits);
+        }
+        let (significand, exponent) = parts::<F>(bits);
+        if significand == 0 || exponent >= 0 {
+          return 0;
+        }
+        let below = exponent.unsigned_abs();
+        let rest = if below >= <$word>::BITS {
+          significand
+        } else {
+          significand & (((1 as $word) << below) - 1)
+        };
+        if rest == 0 {
+          return 0;
+        }
+        round_pack::<F>(
+          is_sign_negative::<F>(bits),
+          exponent,
+          rest,
+          false,
+          RoundingMode::Down,
+        )
+        .bits
+      }
+
+      /// The count of canonical non-negative magnitudes below that of `bits`.
+      #[inline(always)]
+      const fn place<F: Spec>(bits: $word) -> $word {
+        let mag = magnitude::<F>(bits);
+        match F::ENCODING {
+          Encoding::Ieee | Encoding::NanOnly | Encoding::FiniteOnly => mag,
+          Encoding::X87 => {
+            let x = mag >> F::SIGNIFICAND_BITS;
+            let s = bits & sig_mask::<F>();
+            if x == 0 {
+              s
+            } else {
+              ((x - 1) << (F::SIGNIFICAND_BITS - 1)) + s
+            }
+          }
+        }
+      }
+
+      /// The canonical non-negative magnitude whose count of lesser canonical magnitudes is
+      /// `place`.
+      #[inline(always)]
+      const fn at_place<F: Spec>(place: $word) -> $word {
+        match F::ENCODING {
+          Encoding::Ieee | Encoding::NanOnly | Encoding::FiniteOnly => place,
+          Encoding::X87 => {
+            let x = place >> (F::SIGNIFICAND_BITS - 1);
+            if x == 0 {
+              place
+            } else {
+              (x << F::SIGNIFICAND_BITS) | j_mask::<F>() | (place & (j_mask::<F>() - 1))
+            }
+          }
+        }
+      }
+
+      /// Returns the least value of `F` above `bits` if `up`, or the greatest below it otherwise.
+      #[inline]
+      pub(in crate::float) const fn neighbor<F: Spec>(bits: $word, up: bool) -> $word {
+        if is_unsupported::<F>(bits) {
+          return default_nan::<F>();
+        }
+        if is_nan::<F>(bits) {
+          return quiet::<F>(bits);
+        }
+        let k = place::<F>(bits);
+        if k == 0 {
+          return signed::<F>(!up, 1);
+        }
+        let negative = is_sign_negative::<F>(bits);
+        if negative == up {
+          signed::<F>(negative, at_place::<F>(k - 1))
+        } else if is_infinite::<F>(bits)
+          || (matches!(F::ENCODING, Encoding::FiniteOnly)
+            && magnitude::<F>(bits) == super::max::<F>() as $word)
+        {
+          bits
+        } else {
+          signed::<F>(negative, at_place::<F>(k + 1))
         }
       }
     }

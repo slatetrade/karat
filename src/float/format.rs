@@ -61,6 +61,11 @@ mod sealed {
     const MIN_10_EXP: i32;
     /// The largest `x` for which `10^x` is at most the largest finite value, std's `MAX_10_EXP`.
     const MAX_10_EXP: i32;
+    /// The bits of the `f32` of every encoding of a format of at most 8 bits, by the encoding;
+    /// empty for a wider one.
+    // 256 entries take a few thousand calls of constant evaluation, far below the length at which
+    // rustc's `long_running_const_eval` warns, in this crate and in those that depend on it.
+    const DECODE: &'static [u32];
   }
 
   /// Seals [`FloatRepr`](super::FloatRepr): the storages of `Float`.
@@ -278,7 +283,7 @@ where
 }
 
 macro_rules! spec {
-  ($(($e:ty, $m:ty, $c:ty): $digits:expr, $min_10:expr, $max_10:expr;)+) => {$(
+  ($(($e:ty, $m:ty, $c:ty): $digits:expr, $min_10:expr, $max_10:expr, $entries:tt;)+) => {$(
     impl Spec for ($e, $m, $c) {
       const BITS: u32 = 1 + <$e as Unsigned>::U32 + <$m as Unsigned>::U32;
       const EXPONENT_BITS: u32 = <$e as Unsigned>::U32;
@@ -301,22 +306,23 @@ macro_rules! spec {
       const DIGITS: u32 = $digits;
       const MIN_10_EXP: i32 = $min_10;
       const MAX_10_EXP: i32 = $max_10;
+      const DECODE: &'static [u32] = &super::round::decode_table::<Self, $entries>();
     }
   )+};
 }
 
 spec! {
-  (U5, U10, Ieee): 3, -4, 4;
-  (U8, U7, Ieee): 2, -37, 38;
-  (U15, U112, Ieee): 33, -4931, 4932;
-  (U15, U64, X87): 18, -4931, 4932;
-  (U4, U3, NanOnly): 0, -1, 2;
-  (U5, U2, Ieee): 0, -4, 4;
-  (U2, U3, FiniteOnly): 0, 0, 0;
-  (U3, U2, FiniteOnly): 0, 0, 1;
-  (U2, U1, FiniteOnly): 0, 0, 0;
-  (U8, U23, Ieee): 6, -37, 38;
-  (U11, U52, Ieee): 15, -307, 308;
+  (U5, U10, Ieee): 3, -4, 4, 0;
+  (U8, U7, Ieee): 2, -37, 38, 0;
+  (U15, U112, Ieee): 33, -4931, 4932, 0;
+  (U15, U64, X87): 18, -4931, 4932, 0;
+  (U4, U3, NanOnly): 0, -1, 2, 256;
+  (U5, U2, Ieee): 0, -4, 4, 256;
+  (U2, U3, FiniteOnly): 0, 0, 0, 64;
+  (U3, U2, FiniteOnly): 0, 0, 1, 64;
+  (U2, U1, FiniteOnly): 0, 0, 0, 16;
+  (U8, U23, Ieee): 6, -37, 38, 0;
+  (U11, U52, Ieee): 15, -307, 308, 0;
 }
 
 /// Format descriptor of IEEE 754 binary32 (`f32`) for the float kernels.
@@ -324,6 +330,14 @@ pub(crate) type Binary32 = (U8, U23, Ieee);
 
 /// Format descriptor of IEEE 754 binary64 (`f64`) for the float kernels.
 pub(crate) type Binary64 = (U11, U52, Ieee);
+
+/// Format descriptor of IEEE 754 binary128 (`f128`) for the float kernels.
+pub(crate) type Binary128 = (U15, U112, Ieee);
+
+#[cfg(test)]
+spec! {
+  (U3, U4, X87): 0, 0, 1, 0;
+}
 
 macro_rules! formats {
   ($(($e:ty, $m:ty, $c:ty) => $bits:ty, $repr:ty;)+) => {$(

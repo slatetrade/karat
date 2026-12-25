@@ -22,12 +22,13 @@ impl TryNewError {
   }
 }
 
-/// The error returned by the conversions of a float to [`Uint`], [`Int`] and [`Decimal`] that
-/// report why the float has no value in the target type:
+/// The error returned by the conversions of a float to [`Uint`], [`Int`], [`Decimal`] and
+/// [`Float`] that report why the float has no value in the target type:
 /// [`round_from_f64`](crate::Uint::round_from_f64), which rounds the float with a mode, the
 /// decimals' [`from_f64_shortest`](crate::Decimal::from_f64_shortest), which reads its shortest
 /// text, the integers' [`exact_from_f64`](crate::Uint::exact_from_f64), which takes only an
-/// integer, and their `f32` forms.
+/// integer, `exact_from_f32`, `exact_from_f64` and `exact_from_f128` of [`Float`], which take only
+/// a value that the format holds, and their `f32` forms.
 ///
 /// The error does not contain the float. NaN, the infinities, a value above the range and one below
 /// it, as a negative value is for [`Uint`], are reported apart.
@@ -35,12 +36,14 @@ impl TryNewError {
 /// [`Uint`]: crate::Uint
 /// [`Int`]: crate::Int
 /// [`Decimal`]: crate::Decimal
+/// [`Float`]: crate::Float
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum FromFloatError {
-  /// The float is NaN.
+  /// The float is NaN; for a [`Float`](crate::Float), only where the format has none.
   Nan,
-  /// The float is an infinity, positive or negative.
+  /// The float is an infinity, positive or negative; for a [`Float`](crate::Float), only where the
+  /// format has none.
   Infinite,
   /// The value is above `MAX`: the rounded value for `round_from_f64` and `from_f64_shortest`, and
   /// the value of the float itself for `exact_from_f64`, so that `255.5` is above the range of 8
@@ -51,8 +54,9 @@ pub enum FromFloatError {
   /// converts, and the value of the float itself for `exact_from_f64`, so that `-0.5` is below the
   /// range of an unsigned one.
   NegOverflow,
-  /// The value is in the range of the target type and has a fraction, which only `exact_from_f64`
-  /// reports.
+  /// The value is in the range of the target type, which does not hold it exactly: it has a
+  /// fraction, for an integer, or more digits than the format has, for a float. Only the exact
+  /// conversions report it.
   Inexact,
 }
 
@@ -100,7 +104,7 @@ impl fmt::Display for FromFloatError {
       Self::Infinite => "infinity cannot be converted to the target type",
       Self::PosOverflow => "number too large to fit in target type",
       Self::NegOverflow => "number too small to fit in target type",
-      Self::Inexact => "the value is not an integer",
+      Self::Inexact => "the target type does not hold the value exactly",
     })
   }
 }

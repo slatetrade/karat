@@ -10,9 +10,11 @@ use core::{cmp::Ordering, fmt};
 /// [`Decimal::round_significant`](crate::Decimal::round_significant) rounds to a number of
 /// significant digits, and [`Decimal::round_from_f64`](crate::Decimal::round_from_f64) and
 /// [`Decimal::from_f64_shortest`](crate::Decimal::from_f64_shortest), with their `f32` forms, round
-/// a float to the fraction digits of a type. Each takes the mode as an argument; there is no
-/// default mode. In every mode, a value that is already representable is returned unchanged, and a
-/// negative value that rounds to zero gives zero, which has no sign.
+/// a float to the fraction digits of a type. The conversions and the roundings of
+/// [`Float`](crate::Float) take a mode too, and round in base 2. Each takes the mode as an
+/// argument; there is no default mode. In every mode, a value that is already representable is
+/// returned unchanged, and a negative value that rounds to zero gives zero, which has no sign. A
+/// [`Float`](crate::Float) keeps its sign: it rounds to `-0`.
 ///
 /// The modes are those of Java's `RoundingMode` without `UNNECESSARY`, whose part an exact
 /// conversion such as [`try_convert`](crate::Decimal::try_convert) plays, and all eight of the
@@ -84,8 +86,9 @@ pub enum RoundingMode {
   /// To the nearer result; a tie goes to the even one, which is the result whose last digit is
   /// even for [`round_to`](crate::Decimal::round_to), [`div_round`](crate::Decimal::div_round) and
   /// a float read with a mode, the result whose last kept digit is even for
-  /// [`round_significant`](crate::Decimal::round_significant), and the multiple with the even
-  /// quotient for [`quantize`](crate::Decimal::quantize). Also known as banker's rounding.
+  /// [`round_significant`](crate::Decimal::round_significant), the multiple with the even quotient
+  /// for [`quantize`](crate::Decimal::quantize), and for a [`Float`](crate::Float) the result whose
+  /// last bit is 0. Also known as banker's rounding.
   HalfEven,
   /// Away from zero if the last digit of the result rounded toward zero is 0 or 5, and toward zero
   /// otherwise: `ROUND_05UP` of the General Decimal Arithmetic specification. The digit is the last
@@ -99,6 +102,10 @@ pub enum RoundingMode {
   /// power of ten: `round_to`, `div_round`, `round_significant`, the two readings of a float, and
   /// `quantize` with a step `10^-k`. This makes it the mode for an intermediate result that a later
   /// step rounds again.
+  ///
+  /// In base 2, as a [`Float`](crate::Float) rounds, the last digit is a bit, and the rule reads:
+  /// away from zero if it is 0. An inexact result is then always odd, which is known as rounding
+  /// to odd.
   Up05,
 }
 

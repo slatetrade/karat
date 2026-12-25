@@ -21,31 +21,7 @@ use crate::{
 /// Exact normalized magnitude `(top_exp, norm_sig)` of a nonzero finite float, where `norm_sig`
 /// has its most significant 1-bit aligned to bit 127.
 fn finite_magnitude(model: Model, pattern: u128) -> (i32, u128) {
-  let sig_mask = u128::MAX >> (128 - model.sig_bits);
-  let exp_mask = (1u128 << model.exp_bits) - 1;
-  let exp = ((pattern >> model.sig_bits) & exp_mask) as i32;
-  let sig = pattern & sig_mask;
-  let bias = (1i32 << (model.exp_bits - 1)) - 1;
-  let emin = 1 - bias;
-
-  let (full_sig, raw_exp) = match model.kind {
-    Kind::X87 => {
-      // Precision p = sig_bits (64); value is sig * 2^(e - (sig_bits - 1)).
-      let e = if exp == 0 { emin } else { exp - bias };
-      (sig, e - (model.sig_bits as i32 - 1))
-    }
-    Kind::Ieee | Kind::NanOnly | Kind::FiniteOnly => {
-      // Precision p = sig_bits + 1; value is full_sig * 2^(e - sig_bits).
-      if exp == 0 {
-        (sig, emin - model.sig_bits as i32)
-      } else {
-        (
-          sig | (1u128 << model.sig_bits),
-          exp - bias - model.sig_bits as i32,
-        )
-      }
-    }
-  };
+  let (full_sig, raw_exp) = model.finite(pattern);
   debug_assert!(full_sig != 0);
   let lz = full_sig.leading_zeros() as i32;
   (raw_exp + (127 - lz), full_sig << lz)
