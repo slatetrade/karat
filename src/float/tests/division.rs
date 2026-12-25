@@ -1,6 +1,7 @@
 //! Tests for float division (`div_round`, `recip`, `/`, `/=`), remainders, square root, powers of
 //! two, and their [`FloatNan`] implementations.
 
+use num_bigint::BigInt;
 use rustc_apfloat::{Float as _, ieee};
 use typenum::{U2, U3, U4, U5, U7, U8, U10, U15, U64, U112};
 
@@ -8,7 +9,7 @@ use super::{
   BF16, F8E4M3, F8E5M2, F16, F32, F64, F80, F128, Kind, MINI, Mini, Model, StoragePattern,
   arithmetic::{Line, MODEL_ONLY_MODES, OTHER_MODES, is_nearest, parity_pairs, searched},
   convert::APFLOAT_MODES,
-  exact,
+  exact::{self, Exact},
 };
 use crate::{
   BinaryFloat, Float, FloatLayout, FloatNan, Ieee, NanEncoding, NanOnly, RoundingMode, X87,
@@ -115,6 +116,24 @@ fn check_8bit_exhaustive<F: Spec>(model: Model) {
     assert_eq!(wide_pairs, 786_432, "wide count {model:?}");
   } else {
     assert!(small_pairs > 0 && small_pairs == wide_pairs);
+  }
+
+  let val_stride = if tier().is_miri() { 37usize } else { 1 };
+  for a in (0u32..256).step_by(val_stride) {
+    let a128 = u128::from(a);
+    for mode in MODES {
+      let exp = exact::root(model, a128, mode);
+      assert_eq!(
+        u128::from(word::small::sqrt::<F>(a, mode)),
+        exp,
+        "small sqrt {model:?} a={a:#04x} mode={mode:?}"
+      );
+      assert_eq!(
+        word::wide::sqrt::<F>(a128, mode),
+        exp,
+        "wide sqrt {model:?} a={a:#04x} mode={mode:?}"
+      );
+    }
   }
 }
 
@@ -423,6 +442,78 @@ fn bf16_rem_and_euclid() {
     |a, b| bf16::from_bits(a).remainder(&bf16::from_bits(b)).to_bits(),
     |a, b| bf16::from_bits(a).div_euclid(&bf16::from_bits(b)).to_bits(),
     |a, b| bf16::from_bits(a).rem_euclid(&bf16::from_bits(b)).to_bits(),
+  );
+}
+
+/// Checks `sqrt_round` across all eight modes against the exact model, and in Debug/Full also
+/// `sqrt` on every non-negative non-NaN against `f64::sqrt` via `is_nearest`.
+#[inline(never)]
+fn check_16bit_sqrt(model: Model, sqrt_round: fn(u16, RoundingMode) -> u16, sqrt: fn(u16) -> u16) {
+  let line = Line::new(model);
+  let decoded = line.decode_all(model);
+  let infinity = model.infinity_bits().expect("format has infinity") as u16;
+  let max = model.max_bits() as u16;
+  let stride = match tier() {
+    Tier::Full => 1usize,
+    Tier::Debug => 61,
+    Tier::Miri => 4096,
+  };
+  for a in (0u32..32_768).step_by(stride) {
+    let a = a as u16;
+    for mode in MODES {
+      assert_eq!(
+        u128::from(sqrt_round(a, mode)),
+        exact::root(model, u128::from(a), mode),
+        "{model:?} sqrt a={a:#06x} mode={mode:?}"
+      );
+    }
+  }
+  let quiet_bit = 1u16 << (model.sig_bits - 1);
+  for neg in [
+    0x8000u16,
+    0x8001,
+    0x8000 | ((model.bias() as u16) << model.sig_bits),
+    0x8000 | max,
+    0x8000 | infinity,
+    0x8000 | (infinity + 1),
+    0x8000 | infinity | quiet_bit,
+    0xffff,
+  ] {
+    for mode in MODES {
+      assert_eq!(
+        u128::from(sqrt_round(neg, mode)),
+        exact::root(model, u128::from(neg), mode),
+        "{model:?} neg sqrt a={neg:#06x} mode={mode:?}"
+      );
+    }
+  }
+  if !tier().is_miri() {
+    for a in 0..=infinity {
+      let got = sqrt(a);
+      let exact = decoded[usize::from(a)].sqrt();
+      assert!(
+        is_nearest(model, &line, got, exact),
+        "{model:?} sqrt HalfEven a={a:#06x} got={got:#06x} exact={exact:?}"
+      );
+    }
+  }
+}
+
+#[test]
+fn f16_sqrt_all_modes() {
+  check_16bit_sqrt(
+    F16,
+    |a, m| aliases::f16::from_bits(a).sqrt_round(m).to_bits(),
+    |a| aliases::f16::from_bits(a).sqrt().to_bits(),
+  );
+}
+
+#[test]
+fn bf16_sqrt_all_modes() {
+  check_16bit_sqrt(
+    BF16,
+    |a, m| bf16::from_bits(a).sqrt_round(m).to_bits(),
+    |a| bf16::from_bits(a).sqrt().to_bits(),
   );
 }
 
@@ -793,6 +884,187 @@ fn wide_f128_rem_euclid() {
   );
 }
 
+/// The canonical positive finite bit pattern immediately above `b` (requires `b < model.max_bits()`).
+fn next_canonical(model: Model, b: u128) -> u128 {
+  match model.kind {
+    Kind::X87 => {
+      let sig_mask = u128::MAX >> (128 - model.sig_bits);
+      let j = 1u128 << (model.sig_bits - 1);
+      if b == j - 1 {
+        (1u128 << model.sig_bits) | j
+      } else if (b & sig_mask) == sig_mask {
+        let exp = (b >> model.sig_bits) + 1;
+        (exp << model.sig_bits) | j
+      } else {
+        b + 1
+      }
+    }
+    Kind::Ieee | Kind::NanOnly | Kind::FiniteOnly => b + 1,
+  }
+}
+
+/// The canonical non-negative finite bit pattern immediately below `b` (requires `b > 0`).
+fn prev_canonical(model: Model, b: u128) -> u128 {
+  match model.kind {
+    Kind::X87 => {
+      let sig_mask = u128::MAX >> (128 - model.sig_bits);
+      let j = 1u128 << (model.sig_bits - 1);
+      let exp = b >> model.sig_bits;
+      let sig = b & sig_mask;
+      if exp == 1 && sig == j {
+        j - 1
+      } else if exp > 1 && sig == j {
+        ((exp - 1) << model.sig_bits) | sig_mask
+      } else {
+        b - 1
+      }
+    }
+    Kind::Ieee | Kind::NanOnly | Kind::FiniteOnly => b - 1,
+  }
+}
+
+/// Draws a single encoding of `model` (mostly non-negative for square root, with occasional
+/// negatives, edge exponents, sparse significands, infinities, NaNs and x87 special encodings).
+fn single_value(words: &mut Words, model: Model, i: usize, mostly_positive: bool) -> u128 {
+  let exp_max = (1i32 << model.exp_bits) - 1;
+  let sign_bit = 1u128 << (model.bits() - 1);
+  let sig_mask = u128::MAX >> (128 - model.sig_bits);
+  let exp = if i.is_multiple_of(4) {
+    let r = (words.next() % 8) as i32;
+    if r < 4 { r } else { exp_max - (r - 4) }
+  } else {
+    (words.next() % (exp_max as u64 + 1)) as i32
+  };
+  let raw = ((u128::from(words.next()) << 64) | u128::from(words.next())) & sig_mask;
+  let mut sig = if words.next() % 5 < 2 {
+    let top_bits = ((words.next() % 6) as u32) + 1;
+    let shift = model.sig_bits.saturating_sub(top_bits);
+    let top = raw & !((1u128 << shift) - 1);
+    top | u128::from(words.next() & 1)
+  } else {
+    raw
+  };
+  if matches!(model.kind, Kind::X87) && !i.is_multiple_of(20) && exp != 0 {
+    sig |= 1u128 << (model.sig_bits - 1);
+  }
+  let negative = if mostly_positive {
+    words.next().is_multiple_of(16)
+  } else {
+    words.next() & 1 == 1
+  };
+  (if negative { sign_bit } else { 0 }) | ((exp as u128) << model.sig_bits) | sig
+}
+
+#[inline(never)]
+fn check_wide_sqrt(model: Model, seed: u64, sqrt_round: fn(u128, RoundingMode) -> u128) {
+  let count = match tier() {
+    Tier::Full => 1usize << 17,
+    Tier::Debug => 1 << 8,
+    Tier::Miri => 2,
+  };
+  let mut words = Words::new(seed);
+  for i in 0..count {
+    let a = single_value(&mut words, model, i, true);
+    for mode in MODES {
+      assert_eq!(
+        sqrt_round(a, mode),
+        exact::root(model, a, mode),
+        "wide sqrt {model:?} a={a:#x} mode={mode:?}"
+      );
+    }
+  }
+
+  if tier().is_miri() {
+    return;
+  }
+
+  // Every interval of the reciprocal-root table: `i / 64`, its successor, and the predecessor of
+  // `(i + 1) / 64`.
+  for i in 64u128..=255 {
+    let lo = exact::encode(model, false, &BigInt::from(i), -6);
+    let hi = exact::encode(model, false, &BigInt::from(i + 1), -6);
+    for a in [lo, next_canonical(model, lo), prev_canonical(model, hi)] {
+      for mode in MODES {
+        assert_eq!(
+          sqrt_round(a, mode),
+          exact::root(model, a, mode),
+          "table interval {model:?} i={i} a={a:#x} mode={mode:?}"
+        );
+      }
+    }
+  }
+
+  // Exact squares of half-precision `q` (with neighbors) and rounded squares of full-precision `q`.
+  let square_count = match tier() {
+    Tier::Full => 1usize << 12,
+    Tier::Debug => 64,
+    Tier::Miri => unreachable!(),
+  };
+  let p = model.precision();
+  let half_lo = (model.emin() / 2) + 2;
+  let half_span = ((model.emax() / 2) - 60 - half_lo) as u64;
+  for _ in 0..square_count {
+    let q_bits = (words.next() % u64::from(p / 2)) as u32 + 1;
+    let q_low_mask = (1u128 << (q_bits - 1)) - 1;
+    let q = (1u128 << (q_bits - 1)) | (u128::from(words.next()) & q_low_mask);
+    let sq = q * q;
+    let e_half = half_lo + (words.next() % half_span) as i32;
+    let sq_bits = exact::encode(model, false, &BigInt::from(sq), 2 * e_half);
+    for a in [
+      prev_canonical(model, sq_bits),
+      sq_bits,
+      next_canonical(model, sq_bits),
+    ] {
+      for mode in MODES {
+        assert_eq!(
+          sqrt_round(a, mode),
+          exact::root(model, a, mode),
+          "exact square {model:?} a={a:#x} mode={mode:?}"
+        );
+      }
+    }
+  }
+
+  let full_lo = (model.emin() / 2) + 2;
+  let full_span = ((model.emax() / 2) - 120 - full_lo) as u64;
+  let p_low_mask = (1u128 << (p - 1)) - 1;
+  for _ in 0..square_count {
+    let raw = (u128::from(words.next()) << 64) | u128::from(words.next());
+    let q = (1u128 << (p - 1)) | (raw & p_low_mask);
+    let q_big = BigInt::from(q);
+    let sq_big = &q_big * &q_big;
+    let e_half = full_lo + (words.next() % full_span) as i32;
+    let exact_sq = Exact {
+      negative: false,
+      significand: sq_big,
+      exponent: 2 * e_half,
+    };
+    let down = exact::round(model, &exact_sq, RoundingMode::Down).bits;
+    let up = exact::round(model, &exact_sq, RoundingMode::Up).bits;
+    for a in [down, up] {
+      for mode in MODES {
+        assert_eq!(
+          sqrt_round(a, mode),
+          exact::root(model, a, mode),
+          "rounded square {model:?} a={a:#x} mode={mode:?}"
+        );
+      }
+    }
+  }
+}
+
+#[test]
+fn wide_f80_sqrt() {
+  check_wide_sqrt(F80, 81_03, |a, m| f80::from_bits(a).sqrt_round(m).to_bits());
+}
+
+#[test]
+fn wide_f128_sqrt() {
+  check_wide_sqrt(F128, 129_03, |a, m| {
+    aliases::f128::from_bits(a).sqrt_round(m).to_bits()
+  });
+}
+
 #[test]
 fn native_f32_div() {
   let hw_count = match tier() {
@@ -1151,6 +1423,94 @@ fn native_f64_rem_euclid() {
       u128::from(FloatNan::rem_euclid(&x, &y).to_bits()),
       exp_rem,
       "f64 model rem_euclid a={a:#018x} b={b:#018x}"
+    );
+  }
+}
+
+#[test]
+fn native_f32_sqrt() {
+  let hw_count = match tier() {
+    Tier::Full => 1usize << 22,
+    Tier::Debug => 4096,
+    Tier::Miri => 64,
+  };
+  let model_count = match tier() {
+    Tier::Full => 1usize << 15,
+    Tier::Debug => 256,
+    Tier::Miri => 2,
+  };
+
+  let mut words = Words::new(33_03);
+  for i in 0..hw_count {
+    let a = single_value(&mut words, F32, i, true);
+    let x = f32::from_bits(a as u32);
+    let hw = f32::sqrt(x);
+    if !hw.is_nan() {
+      assert_eq!(
+        FloatNan::sqrt(&x).to_bits(),
+        hw.to_bits(),
+        "f32 hw sqrt a={a:#010x}"
+      );
+    }
+  }
+  for i in 0..model_count {
+    let a = single_value(&mut words, F32, i, true);
+    let x = f32::from_bits(a as u32);
+    for mode in MODES {
+      assert_eq!(
+        u128::from(FloatNan::sqrt_round(&x, mode).to_bits()),
+        exact::root(F32, a, mode),
+        "f32 model sqrt a={a:#010x} mode={mode:?}"
+      );
+    }
+    assert_eq!(
+      u128::from(FloatNan::sqrt(&x).to_bits()),
+      exact::root(F32, a, RoundingMode::HalfEven),
+      "f32 model sqrt default a={a:#010x}"
+    );
+  }
+}
+
+#[test]
+fn native_f64_sqrt() {
+  let hw_count = match tier() {
+    Tier::Full => 1usize << 22,
+    Tier::Debug => 4096,
+    Tier::Miri => 64,
+  };
+  let model_count = match tier() {
+    Tier::Full => 1usize << 15,
+    Tier::Debug => 256,
+    Tier::Miri => 2,
+  };
+
+  let mut words = Words::new(65_03);
+  for i in 0..hw_count {
+    let a = single_value(&mut words, F64, i, true);
+    let x = f64::from_bits(a as u64);
+    let hw = f64::sqrt(x);
+    if !hw.is_nan() {
+      assert_eq!(
+        FloatNan::sqrt(&x).to_bits(),
+        hw.to_bits(),
+        "f64 hw sqrt a={a:#018x}"
+      );
+    }
+  }
+  for i in 0..model_count {
+    let a = single_value(&mut words, F64, i, true);
+    let x = f64::from_bits(a as u64);
+    for mode in MODES {
+      assert_eq!(
+        u128::from(FloatNan::sqrt_round(&x, mode).to_bits()),
+        exact::root(F64, a, mode),
+        "f64 model sqrt a={a:#018x} mode={mode:?}"
+      );
+    }
+    assert_eq!(
+      u128::from(FloatNan::sqrt(&x).to_bits()),
+      exact::root(F64, a, RoundingMode::HalfEven),
+      "f64 model sqrt default a={a:#018x}"
     );
   }
 }
@@ -1730,6 +2090,310 @@ fn special_and_golden_remainders_and_euclid() {
   }
 }
 
+/// Checks a slice of `(a, [8 mode results])` square-root rows in default storage, one array
+/// storage, and through the exact model.
+#[inline(never)]
+fn check_sqrt_golden_rows<D, A>(model: Model, rows: &[(u128, [u128; 8])])
+where
+  D: FloatNan,
+  D::Repr: StoragePattern,
+  A: FloatNan,
+  A::Repr: StoragePattern,
+{
+  for &(a, expected) in rows {
+    let da = D::from_bits(D::Repr::from_u128(a));
+    let aa = A::from_bits(A::Repr::from_u128(a));
+    for (mode, exp) in MODES.into_iter().zip(expected) {
+      assert_eq!(
+        da.sqrt_round(mode).to_bits().to_u128(),
+        exp,
+        "default {model:?} sqrt a={a:#x} {mode:?}"
+      );
+      assert_eq!(
+        aa.sqrt_round(mode).to_bits().to_u128(),
+        exp,
+        "array {model:?} sqrt a={a:#x} {mode:?}"
+      );
+      assert_eq!(
+        exact::root(model, a, mode),
+        exp,
+        "model {model:?} sqrt a={a:#x} {mode:?}"
+      );
+    }
+  }
+}
+
+#[test]
+fn special_and_golden_roots() {
+  check_sqrt_golden_rows::<aliases::f16, Float<U5, U10, Ieee, [u8; 2]>>(
+    F16,
+    &[
+      // Special operands, the same in every mode.
+      (0x0000, [0x0000; 8]),
+      (0x8000, [0x8000; 8]),
+      (0xc400, [0x7e00; 8]),
+      (0x8001, [0x7e00; 8]),
+      (0x7c00, [0x7c00; 8]),
+      (0xfc00, [0x7e00; 8]),
+      (0xfc01, [0xfe01; 8]),
+      // Golden roots.
+      (
+        0x4000,
+        [
+          0x3da9, 0x3da8, 0x3da9, 0x3da8, 0x3da8, 0x3da8, 0x3da8, 0x3da9,
+        ],
+      ),
+      (
+        0x4200,
+        [
+          0x3eee, 0x3eed, 0x3eee, 0x3eed, 0x3eee, 0x3eee, 0x3eee, 0x3eed,
+        ],
+      ),
+      (0x4400, [0x4000; 8]),
+      (0x0001, [0x0c00; 8]),
+      (
+        0x0003,
+        [
+          0x0eee, 0x0eed, 0x0eee, 0x0eed, 0x0eee, 0x0eee, 0x0eee, 0x0eed,
+        ],
+      ),
+      (
+        0x7bff,
+        [
+          0x5c00, 0x5bff, 0x5c00, 0x5bff, 0x5bff, 0x5bff, 0x5bff, 0x5bff,
+        ],
+      ),
+      (
+        0x3c01,
+        [
+          0x3c01, 0x3c00, 0x3c01, 0x3c00, 0x3c00, 0x3c00, 0x3c00, 0x3c01,
+        ],
+      ),
+      (
+        0x3bff,
+        [
+          0x3c00, 0x3bff, 0x3c00, 0x3bff, 0x3bff, 0x3bff, 0x3bff, 0x3bff,
+        ],
+      ),
+    ],
+  );
+  check_sqrt_golden_rows::<bf16, Float<U8, U7, Ieee, [u8; 2]>>(
+    BF16,
+    &[
+      (
+        0x4000,
+        [
+          0x3fb6, 0x3fb5, 0x3fb6, 0x3fb5, 0x3fb5, 0x3fb5, 0x3fb5, 0x3fb5,
+        ],
+      ),
+      (
+        0x0001,
+        [
+          0x1e36, 0x1e35, 0x1e36, 0x1e35, 0x1e35, 0x1e35, 0x1e35, 0x1e35,
+        ],
+      ),
+      (
+        0x7f7f,
+        [
+          0x5f80, 0x5f7f, 0x5f80, 0x5f7f, 0x5f7f, 0x5f7f, 0x5f7f, 0x5f7f,
+        ],
+      ),
+    ],
+  );
+  check_sqrt_golden_rows::<f8e4m3, Float<U4, U3, NanOnly, [u8; 1]>>(
+    F8E4M3,
+    &[
+      (0xff, [0xff; 8]),
+      (0xb8, [0x7f; 8]),
+      (0x7e, [0x5b, 0x5a, 0x5b, 0x5a, 0x5b, 0x5b, 0x5b, 0x5b]),
+      (0x01, [0x14, 0x13, 0x14, 0x13, 0x13, 0x13, 0x13, 0x13]),
+    ],
+  );
+  check_sqrt_golden_rows::<f8e5m2, Float<U5, U2, Ieee, [u8; 1]>>(
+    F8E5M2,
+    &[
+      (0x7b, [0x5c, 0x5b, 0x5c, 0x5b, 0x5b, 0x5b, 0x5b, 0x5b]),
+      (0x01, [0x1c; 8]),
+    ],
+  );
+  check_sqrt_golden_rows::<f80, Float<U15, U64, X87, [u8; 10]>>(
+    F80,
+    &[
+      (0x3fff_0000_0000_0000_0000, [0x7fff_c000_0000_0000_0000; 8]),
+      (0x0000_8000_0000_0000_0000, [0x2000_8000_0000_0000_0000; 8]),
+      (
+        0x4000_8000_0000_0000_0000,
+        [
+          0x3fff_b504_f333_f9de_6485,
+          0x3fff_b504_f333_f9de_6484,
+          0x3fff_b504_f333_f9de_6485,
+          0x3fff_b504_f333_f9de_6484,
+          0x3fff_b504_f333_f9de_6484,
+          0x3fff_b504_f333_f9de_6484,
+          0x3fff_b504_f333_f9de_6484,
+          0x3fff_b504_f333_f9de_6485,
+        ],
+      ),
+      (
+        0x3fff_8000_0000_0000_0002,
+        [
+          0x3fff_8000_0000_0000_0001,
+          0x3fff_8000_0000_0000_0000,
+          0x3fff_8000_0000_0000_0001,
+          0x3fff_8000_0000_0000_0000,
+          0x3fff_8000_0000_0000_0001,
+          0x3fff_8000_0000_0000_0001,
+          0x3fff_8000_0000_0000_0001,
+          0x3fff_8000_0000_0000_0001,
+        ],
+      ),
+      (
+        0x3ffe_ffff_ffff_ffff_ffff,
+        [
+          0x3fff_8000_0000_0000_0000,
+          0x3ffe_ffff_ffff_ffff_ffff,
+          0x3fff_8000_0000_0000_0000,
+          0x3ffe_ffff_ffff_ffff_ffff,
+          0x3ffe_ffff_ffff_ffff_ffff,
+          0x3ffe_ffff_ffff_ffff_ffff,
+          0x3ffe_ffff_ffff_ffff_ffff,
+          0x3ffe_ffff_ffff_ffff_ffff,
+        ],
+      ),
+      (
+        0x0000_0000_0000_0000_0001,
+        [
+          0x1fe0_b504_f333_f9de_6485,
+          0x1fe0_b504_f333_f9de_6484,
+          0x1fe0_b504_f333_f9de_6485,
+          0x1fe0_b504_f333_f9de_6484,
+          0x1fe0_b504_f333_f9de_6484,
+          0x1fe0_b504_f333_f9de_6484,
+          0x1fe0_b504_f333_f9de_6484,
+          0x1fe0_b504_f333_f9de_6485,
+        ],
+      ),
+      (
+        0x7ffe_ffff_ffff_ffff_ffff,
+        [
+          0x5fff_8000_0000_0000_0000,
+          0x5ffe_ffff_ffff_ffff_ffff,
+          0x5fff_8000_0000_0000_0000,
+          0x5ffe_ffff_ffff_ffff_ffff,
+          0x5ffe_ffff_ffff_ffff_ffff,
+          0x5ffe_ffff_ffff_ffff_ffff,
+          0x5ffe_ffff_ffff_ffff_ffff,
+          0x5ffe_ffff_ffff_ffff_ffff,
+        ],
+      ),
+      (
+        0x3fff_8000_0003_0000_0004,
+        [
+          0x3fff_8000_0001_8000_0000,
+          0x3fff_8000_0001_7fff_ffff,
+          0x3fff_8000_0001_8000_0000,
+          0x3fff_8000_0001_7fff_ffff,
+          0x3fff_8000_0001_8000_0000,
+          0x3fff_8000_0001_8000_0000,
+          0x3fff_8000_0001_8000_0000,
+          0x3fff_8000_0001_7fff_ffff,
+        ],
+      ),
+    ],
+  );
+  check_sqrt_golden_rows::<aliases::f128, Float<U15, U112, Ieee, [u64; 2]>>(
+    F128,
+    &[
+      (
+        0x4000_0000_0000_0000_0000_0000_0000_0000,
+        [
+          0x3fff_6a09_e667_f3bc_c908_b2fb_1366_ea96,
+          0x3fff_6a09_e667_f3bc_c908_b2fb_1366_ea95,
+          0x3fff_6a09_e667_f3bc_c908_b2fb_1366_ea96,
+          0x3fff_6a09_e667_f3bc_c908_b2fb_1366_ea95,
+          0x3fff_6a09_e667_f3bc_c908_b2fb_1366_ea95,
+          0x3fff_6a09_e667_f3bc_c908_b2fb_1366_ea95,
+          0x3fff_6a09_e667_f3bc_c908_b2fb_1366_ea95,
+          0x3fff_6a09_e667_f3bc_c908_b2fb_1366_ea95,
+        ],
+      ),
+      (
+        0x4000_8000_0000_0000_0000_0000_0000_0000,
+        [
+          0x3fff_bb67_ae85_84ca_a73b_2574_2d70_78b9,
+          0x3fff_bb67_ae85_84ca_a73b_2574_2d70_78b8,
+          0x3fff_bb67_ae85_84ca_a73b_2574_2d70_78b9,
+          0x3fff_bb67_ae85_84ca_a73b_2574_2d70_78b8,
+          0x3fff_bb67_ae85_84ca_a73b_2574_2d70_78b8,
+          0x3fff_bb67_ae85_84ca_a73b_2574_2d70_78b8,
+          0x3fff_bb67_ae85_84ca_a73b_2574_2d70_78b8,
+          0x3fff_bb67_ae85_84ca_a73b_2574_2d70_78b9,
+        ],
+      ),
+      (
+        0x3fff_0000_0000_0000_0000_0000_0000_0002,
+        [
+          0x3fff_0000_0000_0000_0000_0000_0000_0001,
+          0x3fff_0000_0000_0000_0000_0000_0000_0000,
+          0x3fff_0000_0000_0000_0000_0000_0000_0001,
+          0x3fff_0000_0000_0000_0000_0000_0000_0000,
+          0x3fff_0000_0000_0000_0000_0000_0000_0001,
+          0x3fff_0000_0000_0000_0000_0000_0000_0001,
+          0x3fff_0000_0000_0000_0000_0000_0000_0001,
+          0x3fff_0000_0000_0000_0000_0000_0000_0001,
+        ],
+      ),
+      (
+        0x3ffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+        [
+          0x3fff_0000_0000_0000_0000_0000_0000_0000,
+          0x3ffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+          0x3fff_0000_0000_0000_0000_0000_0000_0000,
+          0x3ffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+          0x3ffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+          0x3ffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+          0x3ffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+          0x3ffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+        ],
+      ),
+      (
+        0x0000_0000_0000_0000_0000_0000_0000_0001,
+        [0x1fc8_0000_0000_0000_0000_0000_0000_0000; 8],
+      ),
+      (
+        0x7ffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+        [
+          0x5fff_0000_0000_0000_0000_0000_0000_0000,
+          0x5ffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+          0x5fff_0000_0000_0000_0000_0000_0000_0000,
+          0x5ffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+          0x5ffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+          0x5ffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+          0x5ffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+          0x5ffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+        ],
+      ),
+      (
+        0x3fff_092e_e1aa_109d_da45_ca5e_2089_0f2a,
+        [
+          0x3fff_048d_159e_26af_37bc_0000_0000_0000,
+          0x3fff_048d_159e_26af_37bb_ffff_ffff_ffff,
+          0x3fff_048d_159e_26af_37bc_0000_0000_0000,
+          0x3fff_048d_159e_26af_37bb_ffff_ffff_ffff,
+          0x3fff_048d_159e_26af_37bc_0000_0000_0000,
+          0x3fff_048d_159e_26af_37bc_0000_0000_0000,
+          0x3fff_048d_159e_26af_37bc_0000_0000_0000,
+          0x3fff_048d_159e_26af_37bb_ffff_ffff_ffff,
+        ],
+      ),
+      (
+        0x4003_4b66_dc33_f6ac_deec_6cd7_a44a_4100,
+        [0x4001_2345_6789_abcd_f000_0000_0000_0000; 8],
+      ),
+    ],
+  );
+}
+
 #[test]
 fn const_evaluation() {
   const THREE: aliases::f16 = aliases::f16::from_bits(0x4200);
@@ -1741,6 +2405,10 @@ fn const_evaluation() {
   const REMAINDER_CONST: aliases::f16 = NEG_SEVEN.remainder(&FOUR);
   const DIV_EUCLID_CONST: aliases::f16 = NEG_SEVEN.div_euclid(&FOUR);
   const REM_EUCLID_CONST: aliases::f16 = NEG_SEVEN.rem_euclid(&FOUR);
+  const SQRT_F128_CONST: aliases::f128 =
+    aliases::f128::from_bits(0x4000_0000_0000_0000_0000_0000_0000_0000).sqrt();
+  const SQRT_ROUND_CONST: aliases::f16 =
+    aliases::f16::from_bits(0x4000).sqrt_round(RoundingMode::Up);
 
   assert_eq!(DIV_CONST.to_bits(), 0x3556);
   assert_eq!(RECIP_CONST.to_bits(), 0x3555);
@@ -1748,6 +2416,11 @@ fn const_evaluation() {
   assert_eq!(REMAINDER_CONST.to_bits(), 0x3c00);
   assert_eq!(DIV_EUCLID_CONST.to_bits(), 0xc000);
   assert_eq!(REM_EUCLID_CONST.to_bits(), 0x3c00);
+  assert_eq!(
+    SQRT_F128_CONST.to_bits(),
+    0x3fff_6a09_e667_f3bc_c908_b2fb_1366_ea95
+  );
+  assert_eq!(SQRT_ROUND_CONST.to_bits(), 0x3da9);
 }
 
 /// Checks `/`, `/=` (every value/reference form) and confirms `+`, `-` and `*` still match the
@@ -1828,6 +2501,8 @@ struct InherentDivOps<E, M, C, R> {
   remainder: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
   div_euclid: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
   rem_euclid: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
+  sqrt_round: fn(&Float<E, M, C, R>, RoundingMode) -> Float<E, M, C, R>,
+  sqrt: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
 }
 
 macro_rules! inherent_div_ops {
@@ -1841,6 +2516,8 @@ macro_rules! inherent_div_ops {
       remainder: <$ty>::remainder,
       div_euclid: <$ty>::div_euclid,
       rem_euclid: <$ty>::rem_euclid,
+      sqrt_round: <$ty>::sqrt_round,
+      sqrt: <$ty>::sqrt,
     }
   };
 }
@@ -1869,10 +2546,18 @@ where
         (ops.to_bits)(&(ops.div_round)(&ra, &rb, mode)).to_u128(),
         FloatNan::div_round(&da, &db, mode).to_bits().to_u128()
       );
+      assert_eq!(
+        (ops.to_bits)(&(ops.sqrt_round)(&ra, mode)).to_u128(),
+        FloatNan::sqrt_round(&da, mode).to_bits().to_u128()
+      );
     }
     assert_eq!(
       (ops.to_bits)(&(ops.recip)(&ra)).to_u128(),
       FloatNan::recip(&da).to_bits().to_u128()
+    );
+    assert_eq!(
+      (ops.to_bits)(&(ops.sqrt)(&ra)).to_u128(),
+      FloatNan::sqrt(&da).to_bits().to_u128()
     );
     assert_eq!(
       (ops.to_bits)(&(ops.rem)(&ra, &rb)).to_u128(),
@@ -2004,8 +2689,13 @@ where
           ta.div_round(&tb, mode).to_bits(),
           (ops.to_bits)(&(ops.div_round)(&ia, &ib, mode))
         );
+        assert_eq!(
+          ta.sqrt_round(mode).to_bits(),
+          (ops.to_bits)(&(ops.sqrt_round)(&ia, mode))
+        );
       }
       assert_eq!(ta.recip().to_bits(), (ops.to_bits)(&(ops.recip)(&ia)));
+      assert_eq!(ta.sqrt().to_bits(), (ops.to_bits)(&(ops.sqrt)(&ia)));
       assert_eq!((ta % tb).to_bits(), (ops.to_bits)(&(ops.rem)(&ia, &ib)));
       assert_eq!(
         ta.remainder(&tb).to_bits(),

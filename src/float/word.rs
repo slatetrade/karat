@@ -1117,6 +1117,39 @@ macro_rules! kernels {
         sum::<F>(rest, abs::<F>(b), false, 0, RoundingMode::HalfEven).bits
       }
 
+      /// The square root of `a`, rounded once with `mode`.
+      #[inline]
+      const fn root<F: Spec>(a: $word, mode: RoundingMode) -> Packed<$word> {
+        if let Some(nan) = propagate::<F>(a, a) {
+          return unrounded(nan);
+        }
+        if is_zero::<F>(a) {
+          return unrounded(a);
+        }
+        if is_sign_negative::<F>(a) {
+          return unrounded(default_nan::<F>());
+        }
+        if is_infinite::<F>(a) {
+          return unrounded(a);
+        }
+        let (significand, exponent) = parts::<F>(a);
+        // The leading bit at the top of the word, or one below it to make the exponent even. The
+        // lowest bit is zero, so nothing is lost.
+        let zeros = significand.leading_zeros();
+        let (mut radicand, mut exponent) = (significand << zeros, exponent - zeros as i32);
+        if exponent & 1 == 1 {
+          radicand >>= 1;
+          exponent += 1;
+        }
+        let (root, scale, inexact) = division::$family::root::<F>(radicand);
+        round_pack::<F>(false, exponent / 2 - scale, root, inexact, mode)
+      }
+
+      #[inline]
+      pub(in crate::float) const fn sqrt<F: Spec>(a: $word, mode: RoundingMode) -> $word {
+        root::<F>(a, mode).bits
+      }
+
       /// Takes an encoding of `F` apart into its category, sign, exponent and significand or NaN
       /// payload. An unsupported `X87` encoding unpacks as a positive NaN with a zero payload.
       #[inline]

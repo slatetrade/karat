@@ -698,6 +698,27 @@ macro_rules! float_arithmetic_methods {
     pub const fn rem_euclid(&self, rhs: &Self) -> Self {
       Self::of_word(kernel_word!(rem_euclid(self, rhs)))
     }
+
+    /// Returns the square root of `self`, the exact root rounded once with `mode`.
+    ///
+    /// The root of `-0` is `-0`, and that of any other negative value, negative infinity included,
+    /// is the default NaN. A NaN comes back quieted. An unsupported [`X87`](crate::X87) operand
+    /// gives the default NaN.
+    #[must_use]
+    #[inline]
+    pub const fn sqrt_round(&self, mode: RoundingMode) -> Self {
+      Self::of_word(kernel_word!(sqrt(self; mode)))
+    }
+
+    /// Returns the square root of `self`, the exact root rounded once to nearest, ties to even.
+    ///
+    /// See [`sqrt_round`](Self::sqrt_round) for the rules on negative values, NaNs and unsupported
+    /// [`X87`](crate::X87) operands.
+    #[must_use]
+    #[inline]
+    pub const fn sqrt(&self) -> Self {
+      self.sqrt_round(RoundingMode::HalfEven)
+    }
   };
 }
 

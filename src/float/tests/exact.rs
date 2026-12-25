@@ -631,6 +631,61 @@ pub(super) fn quotient(model: Model, a: u128, b: u128, mode: RoundingMode) -> u1
   settle(model, neg, k, step, half, mode).bits
 }
 
+/// The square root of `a`, by squares of integers.
+pub(super) fn root(model: Model, a: u128, mode: RoundingMode) -> u128 {
+  let (ca, neg) = model.decode(a);
+  if ca.is_unsupported() {
+    return model.nan_bits().expect("format has NaN");
+  }
+  if matches!(ca, Class::QuietNan | Class::SignalingNan) {
+    return model_quiet(model, a);
+  }
+  if ca.is_zero() {
+    return a;
+  }
+  if neg {
+    return model.nan_bits().expect("format has NaN");
+  }
+  if matches!(ca, Class::Infinity) {
+    return a;
+  }
+  let (x, e) = model.finite(a);
+  let lx = (u128::BITS - x.leading_zeros()) as i32;
+  let top = (e + lx - 1).div_euclid(2);
+  let p = model.precision() as i32;
+  let step = top.max(model.emin()) - (p - 1);
+  let shift = e - 2 * step;
+  let (k, half) = if shift >= 0 {
+    let n = BigInt::from(x) << (shift as usize);
+    let k = n.sqrt();
+    let k2 = &k * &k;
+    let kp1 = &k + 1u8;
+    assert!(k2 <= n && n < &kp1 * &kp1);
+    let half = if k2 == n {
+      None
+    } else {
+      let two_k1 = (&k << 1usize) + 1u8;
+      Some((&n << 2usize).cmp(&(&two_k1 * &two_k1)))
+    };
+    (k, half)
+  } else {
+    let s = (-shift) as usize;
+    let x_big = BigInt::from(x);
+    let k = (&x_big >> s).sqrt();
+    let k2 = (&k * &k) << s;
+    let kp1 = &k + 1u8;
+    assert!(k2 <= x_big && x_big < ((&kp1 * &kp1) << s));
+    let half = if k2 == x_big {
+      None
+    } else {
+      let two_k1 = (&k << 1usize) + 1u8;
+      Some((&x_big << 2usize).cmp(&((&two_k1 * &two_k1) << s)))
+    };
+    (k, half)
+  };
+  settle(model, false, k, step, half, mode).bits
+}
+
 /// `rem` and `remainder`, by the division of integers.
 pub(super) fn residue(model: Model, a: u128, b: u128, nearest: bool) -> u128 {
   if let Some(nan) = model_propagate(model, a, b) {

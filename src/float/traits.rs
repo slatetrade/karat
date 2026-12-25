@@ -472,9 +472,10 @@ pub trait BinaryFloat:
 /// which round to nearest, ties to even, and leave the bits of a NaN result open;
 /// [`add_round`](Self::add_round) and the other methods follow the rules of [`Float`] for them
 /// too. Call [`midpoint`](Self::midpoint) on them fully qualified: they have an inherent method of
-/// that name. The same holds for [`recip`](Self::recip), [`div_euclid`](Self::div_euclid) and
-/// [`rem_euclid`](Self::rem_euclid). [`div_euclid`](Self::div_euclid) differs from that of `f32`
-/// and `f64`, which rounds the quotient before it takes the integer and so can give the next one.
+/// that name. The same holds for [`sqrt`](Self::sqrt), [`recip`](Self::recip),
+/// [`div_euclid`](Self::div_euclid) and [`rem_euclid`](Self::rem_euclid).
+/// [`div_euclid`](Self::div_euclid) differs from that of `f32` and `f64`, which rounds the
+/// quotient before it takes the integer and so can give the next one.
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait FloatNan:
@@ -579,6 +580,24 @@ pub trait FloatNan:
   /// negative number gives infinity for an infinite `rhs`.
   #[must_use]
   fn rem_euclid(&self, rhs: &Self) -> Self;
+
+  /// Returns the square root of `self`, the exact root rounded once with `mode`.
+  ///
+  /// The root of `-0` is `-0`, and that of any other negative value, negative infinity included,
+  /// is the default NaN. A NaN comes back quieted. An unsupported [`X87`](crate::X87) operand
+  /// gives the default NaN.
+  #[must_use]
+  fn sqrt_round(&self, mode: RoundingMode) -> Self;
+
+  /// Returns the square root of `self`, the exact root rounded once to nearest, ties to even.
+  ///
+  /// See [`sqrt_round`](Self::sqrt_round) for the rules on negative values, NaNs and unsupported
+  /// [`X87`](crate::X87) operands.
+  #[must_use]
+  #[inline]
+  fn sqrt(&self) -> Self {
+    self.sqrt_round(RoundingMode::HalfEven)
+  }
 }
 
 /// Binary floating-point types whose encoding has infinities: every [`Float`] with an
@@ -981,6 +1000,14 @@ where
       Token::new(),
     ))
   }
+
+  #[inline]
+  fn sqrt_round(&self, mode: RoundingMode) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(sqrt(self; mode)),
+      Token::new(),
+    ))
+  }
 }
 
 impl<E, M, C: NanEncoding, R> Float<E, M, C, R>
@@ -1332,6 +1359,11 @@ impl FloatNan for f32 {
       f32::to_bits(*rhs),
     ))
   }
+
+  #[inline]
+  fn sqrt_round(&self, mode: RoundingMode) -> Self {
+    f32::from_bits(word::small::sqrt::<Binary32>(f32::to_bits(*self), mode))
+  }
 }
 
 impl FloatInfinity for f32 {
@@ -1658,6 +1690,11 @@ impl FloatNan for f64 {
       u128::from(f64::to_bits(*self)),
       u128::from(f64::to_bits(*rhs)),
     ) as u64)
+  }
+
+  #[inline]
+  fn sqrt_round(&self, mode: RoundingMode) -> Self {
+    f64::from_bits(word::wide::sqrt::<Binary64>(u128::from(f64::to_bits(*self)), mode) as u64)
   }
 }
 

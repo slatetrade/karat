@@ -30,6 +30,21 @@ pub(super) mod small {
       }
     }
   }
+
+  /// The square root of `radicand * 2^(2 * scale)`, rounded down, the `scale`, and whether the
+  /// root is inexact. Requires `radicand >= 2^30`. The root has 16 bits for a format of 16 bits or
+  /// fewer, and 32 for `f32`: more than the precision.
+  #[inline]
+  pub(in crate::float) const fn root<F: Spec>(radicand: u32) -> (u32, i32, bool) {
+    if F::BITS <= 16 {
+      let root = radicand.isqrt();
+      (root, 0, root * root != radicand)
+    } else {
+      let value = (radicand as u64) << 32;
+      let root = value.isqrt();
+      (root as u32, 16, root * root != value)
+    }
+  }
 }
 
 pub(super) mod wide {
@@ -71,5 +86,59 @@ pub(super) mod wide {
       left -= bits;
     }
     (quotient, rest >> zeros)
+  }
+
+  /// `2^16 / sqrt(m)`, rounded down, for `m` in the middle of each interval of `1 / 64` from 1 to
+  /// 4: within `2^-8` of the reciprocal root of every number of the interval.
+  const RECIPROCAL_ROOTS: [u16; 192] = {
+    let mut table = [0; 192];
+    let mut i = 0;
+    while i < 192 {
+      // `m` is `(2 * i + 129) / 128`, and the entry the root of `2^32 / m`.
+      table[i] = ((1u64 << 39) / (2 * i as u64 + 129)).isqrt() as u16;
+      i += 1;
+    }
+    table
+  };
+
+  /// `3 - 2^-59`, with 62 bits of fraction. The part below 3 is more than every rounding of the
+  /// iteration adds up to, so that both of its results stay below the exact values.
+  const THREE: u64 = (3 << 62) - 8;
+
+  /// `a * b / 2^shift`, rounded down. Requires it to be below `2^64`.
+  #[inline(always)]
+  const fn scaled(a: u64, b: u64, shift: u32) -> u64 {
+    ((a as u128 * b as u128) >> shift) as u64
+  }
+
+  /// The square root of `radicand * 2^(2 * scale)`, rounded down, the `scale`, and whether the
+  /// root is inexact. Requires `radicand >= 2^126`. The root has 114 bits.
+  #[inline]
+  pub(in crate::float) const fn root<F: Spec>(radicand: u128) -> (u128, i32, bool) {
+    debug_assert!(F::PRECISION < 114, "the root has too few bits");
+    // With `m = radicand / 2^126`, from 1 to 4: `s` approaches its root, with 62 bits of fraction,
+    // and `r` the reciprocal of the root, with 64.
+    let m = (radicand >> 64) as u64;
+    let mut r = (RECIPROCAL_ROOTS[(radicand >> 120) as usize - 64] as u64) << 48;
+    let mut s = scaled(m, r, 64);
+    let mut step = 0;
+    while step < 3 {
+      let correction = THREE - scaled(s, r, 64);
+      r = scaled(r, correction, 63);
+      s = scaled(s, correction, 63);
+      step += 1;
+    }
+    // `2 * s` is below the root of `radicand` by less than 37. The rest of the root is the
+    // distance of the squares over twice the root.
+    let gap = ((radicand - ((s as u128 * s as u128) << 2)) >> 8) as u64;
+    let root = ((s as u128) << 51) + ((gap as u128 * r as u128) >> 70);
+    // The root itself, or one less. What its square leaves is below `2^116`, so the difference
+    // modulo `2^128` is that number.
+    let rest = (radicand << 100).wrapping_sub(root.wrapping_mul(root));
+    if rest > 2 * root {
+      (root + 1, 50, rest != 2 * root + 1)
+    } else {
+      (root, 50, rest != 0)
+    }
   }
 }
