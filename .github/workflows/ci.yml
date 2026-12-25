@@ -278,7 +278,7 @@ jobs:
             exit 1
           fi
         done
-        for feature in small-stack serde arbitrary proptest quickcheck triomphe portable-atomic eip55 bs58 maths num-traits rand borsh schemars postgres-types sqlx sqlx-postgres zeroize bytemuck zerocopy alloy-primitives async-graphql; do
+        for feature in small-stack serde arbitrary proptest quickcheck triomphe portable-atomic eip55 bs58 maths num-traits rand borsh schemars postgres-types sqlx sqlx-postgres sqlx-mysql zeroize bytemuck zerocopy alloy-primitives async-graphql; do
           lines=$(packages "$feature")
           if listing 'std|alloc' <<<"${lines%%$'\n'*}"; then
             echo "::error::the feature $feature turns on a tier of this crate"
@@ -424,7 +424,7 @@ jobs:
           echo "::error::--features postgres-types pulls an unrelated optional dependency"
           exit 1
         fi
-        for row in 'sqlx postgres-types|sqlx-postgres|sqlx-mysql|sqlx-sqlite' 'sqlx-postgres postgres-types|sqlx-mysql|sqlx-sqlite'; do
+        for row in 'sqlx postgres-types|sqlx-postgres|sqlx-mysql|sqlx-sqlite' 'sqlx-postgres postgres-types|sqlx-mysql|sqlx-sqlite' 'sqlx-mysql postgres-types|sqlx-postgres|sqlx-sqlite'; do
           lines=$(packages "${row%% *}")
           if grep -E "^(${row#* }) v" <<<"$lines"; then
             echo "::error::--features ${row%% *} pulls another driver"

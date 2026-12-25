@@ -15,6 +15,7 @@ on:
       - 'tests/postgres_types.rs'
       - 'Cargo.toml'
       - 'ci/db/**'
+      - 'ci/query-decimal/**'
       - 'ci/features.sh'
       - '.github/workflows/databases.yml'
   pull_request:
@@ -25,6 +26,7 @@ on:
       - 'tests/postgres_types.rs'
       - 'Cargo.toml'
       - 'ci/db/**'
+      - 'ci/query-decimal/**'
       - 'ci/features.sh'
       - '.github/workflows/databases.yml'
   workflow_dispatch:
@@ -126,3 +128,57 @@ jobs:
         run: cargo clippy --manifest-path ci/db/Cargo.toml --all-targets --features postgres-types,sqlx-postgres
       - name: Ask the server
         run: cargo test --manifest-path ci/db/Cargo.toml --features postgres-types,sqlx-postgres
+
+  mysql:
+    name: ${{ matrix.server }} ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest version that is still supported, and the newest with long support.
+        include:
+          - { server: mysql, version: "8.4", health: "mysqladmin ping -h 127.0.0.1" }
+          - { server: mysql, version: "9.7", health: "mysqladmin ping -h 127.0.0.1" }
+          - { server: mariadb, version: "10.11", health: "healthcheck.sh --connect" }
+          - { server: mariadb, version: "12.3", health: "healthcheck.sh --connect" }
+    services:
+      database:
+        image: ${{ matrix.server }}:${{ matrix.version }}
+        # No password: with one, the login of MySQL needs TLS or RSA.
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_DATABASE: karat
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "yes"
+          MARIADB_DATABASE: karat
+        ports:
+          - 3306:3306
+        # Over TCP, because the server answers on its socket while it is still being set up.
+        options: >-
+          --health-cmd "${{ matrix.health }}"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      DATABASE_URL: mysql://root@127.0.0.1:3306/karat
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Make the tables of the macros
+        run: docker exec -i ${{ job.services.database.id }} ${{ matrix.server }} -u root karat < ci/db/schema/mysql.sql
+      - name: Apply clippy lints
+        run: cargo clippy --manifest-path ci/db/Cargo.toml --all-targets --features sqlx-mysql
+      - name: Ask the server
+        run: cargo test --manifest-path ci/db/Cargo.toml --features sqlx-mysql
+      # The feature `bigdecimal` that karat turns on in the driver stays out of the macros, but with
+      # Cargo's resolver 1, which builds the macros and the program with the same features.
+      - name: Ask the macros for a DECIMAL
+        run: |
+          if cargo check --manifest-path ci/query-decimal/Cargo.toml 2>error.txt; then
+            echo "::error::a DECIMAL column without a type compiles"
+            exit 1
+          fi
+          cat error.txt
+          grep -F 'SQLx feature `bigdecimal` required for type DECIMAL' error.txt
+          sed -i 's/resolver = "2"/resolver = "1"/' ci/query-decimal/Cargo.toml
+          cargo check --manifest-path ci/query-decimal/Cargo.toml
