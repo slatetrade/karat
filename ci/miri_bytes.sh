@@ -42,7 +42,7 @@ unset RUSTFLAGS
 
 OUTPUT=$(mktemp)
 # The integration test of each feature has its name.
-for FEATURE in bytemuck; do
+for FEATURE in bytemuck zerocopy; do
   cargo miri test --target "$TARGET" --features "$FEATURE" --test "$FEATURE" | tee "$OUTPUT"
 
   # Every test in the file must have passed. A file that its `cfg` leaves out has none, and passes
