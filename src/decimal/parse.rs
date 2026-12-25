@@ -1,4 +1,5 @@
-use super::{ParseError, ParseErrorKind};
+use super::{Decimal, ParseError, ParseErrorKind};
+use crate::layout::{InlineCore, Layout, Storage, Token};
 
 /// Where a valid finite input keeps the digits of its coefficient.
 pub(super) struct Digits {
@@ -173,6 +174,36 @@ pub(super) const fn scan(
     scale: scale as u32,
     text_scale,
   })
+}
+
+/// Reads `input` as [`Decimal::parse`] does, with its grammar and its errors, for a decimal over
+/// any storage. Not `const`, as the methods of a trait cannot be. It computes in the inline storage
+/// and builds the storage of the decimal last, so that an error builds none.
+pub(crate) fn read<I, F, R>(input: &[u8]) -> Result<Decimal<I, F, R>, ParseError>
+where
+  R: Storage,
+  (I, F): Layout<R>,
+{
+  let digits = scan(
+    input,
+    Decimal::<I, F, R>::INTEGRAL,
+    Decimal::<I, F, R>::FRACTION,
+    R::SIGNED,
+  )?;
+  // `scan` has checked the range, so neither the digits nor the power of ten overflows.
+  let magnitude = 0u64
+    .convert::<R::Inline>(Token::new())
+    .push_digits(input, digits.start, digits.end, Token::new())
+    .mul_pow10(digits.scale, Token::new());
+  let coefficient = if digits.negative {
+    // `scan` refuses a minus for an unsigned storage, which alone has no negation.
+    magnitude
+      .checked_neg(Token::new())
+      .ok_or(ParseError::new(ParseErrorKind::Negative))?
+  } else {
+    magnitude
+  };
+  Ok(Decimal::from_coeff(R::from_twin(coefficient, Token::new())))
 }
 
 /// Returns `true` if `input[start..]` is `inf`, `infinity`, or `nan` or `snan` followed by any

@@ -1,0 +1,282 @@
+use core::{
+  fmt::{self, Write as _},
+  num::{IntErrorKind, ParseIntError},
+  str::FromStr,
+};
+
+use super::{DbError, sealed::TextCore};
+use crate::{
+  Decimal, Int, NonZeroInt, NonZeroUint, ParseErrorKind, Uint,
+  decimal::parse,
+  layout::{Layout, Storage, Token},
+  width::{FitsBits, IntRepr, NonZeroIntRepr, NonZeroUintRepr, UintRepr},
+};
+
+/// A value as its one canonical text, in a column that SQL stores, finds and returns, but never
+/// computes with.
+///
+/// The text is what `Display` of the value writes: for a [`Decimal`] the shortest one that is
+/// exact, `1.5` and never `1.50`, and for an integer its decimal digits, after a `-` if it is
+/// negative. `Display` of this type ignores the flags of the format, so `{:.2}` writes no second
+/// spelling, and [`FromStr`] refuses every other one. So within one type two texts are equal
+/// exactly if the values are.
+///
+/// ```
+/// use karat::{
+///   Decimal,
+///   db::{CanonicalText, DbError},
+///   typenum::{U8, U12},
+/// };
+///
+/// type Price = Decimal<U12, U8>;
+///
+/// let text = CanonicalText("1.50".parse::<Price>()?);
+/// assert_eq!(text.to_string(), "1.5");
+/// assert_eq!(format!("{text:.2}"), "1.5");
+///
+/// let read = |text: &str| text.parse::<CanonicalText<Price>>();
+/// assert_eq!(read("1.5"), Ok(text));
+/// assert_eq!(read("1.50"), Err(DbError::NotCanonical));
+/// assert_eq!(read("1,5"), Err(DbError::Malformed));
+///
+/// // A sign, 12 digits, the point and 8 digits.
+/// assert_eq!(CanonicalText::<Price>::MAX_LEN, 22);
+/// assert_eq!(CanonicalText(Price::MIN).to_string(), "-999999999999.99999999");
+/// # Ok::<(), karat::ParseError>(())
+/// ```
+///
+/// # In a column
+///
+/// - Never compute with the column in SQL: read the value, compute with it, and write the result.
+/// - The texts sort by their characters, `10` before `9`. For the order of the values use
+///   [`OrderedBytes`](super::OrderedBytes).
+/// - Give the column room for [`MAX_LEN`](Self::MAX_LEN) characters. A text that is cut can be the
+///   canonical text of another value, as `123.45` is where `123.456` was written, and reading
+///   cannot tell.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(transparent)]
+pub struct CanonicalText<T>(
+  /// The value.
+  pub T,
+);
+
+/// A type that [`CanonicalText`] holds: [`Decimal`], [`Uint`], [`Int`], [`NonZeroUint`] and
+/// [`NonZeroInt`], in every storage.
+///
+/// A [`Scaled`](crate::Scaled) is none, since 1.5 and 1.50 are equal and have two texts: store its
+/// `value()` and its `scale()` in two columns. This trait is sealed and cannot be implemented
+/// outside this crate.
+#[diagnostic::on_unimplemented(
+  message = "`CanonicalText` does not hold this type",
+  note = "it holds a `Decimal`, a `Uint`, an `Int`, a `NonZeroUint` or a `NonZeroInt`",
+  note = "store a `Scaled` in two columns, its `value()` and its `scale()`, and a native integer as the `Uint` or the `Int` of its width"
+)]
+pub trait TextValue: TextCore {}
+
+// Not `const`: `into_inner` moves the field out of a value of a generic type, whose destructor a
+// `const fn` cannot evaluate (E0493).
+impl<T> CanonicalText<T> {
+  /// Returns the value.
+  #[must_use]
+  #[inline]
+  pub fn into_inner(self) -> T {
+    self.0
+  }
+}
+
+impl<T> From<T> for CanonicalText<T> {
+  #[inline]
+  fn from(value: T) -> Self {
+    Self(value)
+  }
+}
+
+impl<T: TextValue> CanonicalText<T> {
+  /// The length of the longest text of a value, in bytes, each of which is one ASCII character: for
+  /// a decimal a sign if its storage is signed, the integral digits, at least one, and if it has
+  /// fraction digits the point and those; for an integer the length of the text of its largest
+  /// value, or of its smallest one for a signed integer.
+  pub const MAX_LEN: usize = T::MAX_LEN;
+}
+
+impl<T: TextValue> fmt::Display for CanonicalText<T> {
+  /// Writes the canonical text of the value, whatever the flags of the format.
+  #[inline]
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    self.0.fmt_text(f, Token::new())
+  }
+}
+
+impl<T: TextValue> FromStr for CanonicalText<T> {
+  type Err = DbError;
+
+  /// Reads the value whose canonical text is `text`, all of it.
+  ///
+  /// # Errors
+  ///
+  /// - [`DbError::Malformed`] for a text that is no number: for a decimal what
+  ///   [`Decimal::parse`] does not take, and for an integer everything but decimal digits after an
+  ///   optional sign;
+  /// - [`DbError::NotCanonical`] for another spelling of a number that the type holds, such as one
+  ///   with a `+`, an exponent, a `_` or a zero too many;
+  /// - [`DbError::NotANumber`] or [`DbError::Infinity`] for the names that [`Decimal::parse`] knows
+  ///   and refuses;
+  /// - [`DbError::OutOfRange`], [`DbError::Inexact`], [`DbError::Negative`] or [`DbError::Zero`]
+  ///   for a number that the type does not hold.
+  ///
+  /// Over a heap storage the value is built before its text is compared, so `NotCanonical` costs an
+  /// allocation. The other errors allocate nothing.
+  fn from_str(text: &str) -> Result<Self, DbError> {
+    let value = Self(T::read_text(text, Token::new())?);
+    let mut rest = Rest(text);
+    match write!(rest, "{value}") {
+      Ok(()) if rest.0.is_empty() => Ok(value),
+      _ => Err(DbError::NotCanonical),
+    }
+  }
+}
+
+/// The part of a text that is still to be written again. Writing takes what it writes off the
+/// front, and fails where the text differs.
+struct Rest<'a>(&'a str);
+
+impl fmt::Write for Rest<'_> {
+  fn write_str(&mut self, part: &str) -> fmt::Result {
+    self.0 = self.0.strip_prefix(part).ok_or(fmt::Error)?;
+    Ok(())
+  }
+}
+
+/// Implements [`TextValue`] for a type that `held_types!` hands over, and the conversion from the
+/// adapter back to it, which no impl for every type can give (E0210).
+macro_rules! held {
+  ([$($generics:tt)*] [$($held:tt)*] [$($bounds:tt)*]) => {
+    impl<$($generics)*> TextValue for $($held)* where $($bounds)* {}
+
+    impl<$($generics)*> From<CanonicalText<$($held)*>> for $($held)* {
+      #[inline]
+      fn from(stored: CanonicalText<Self>) -> Self {
+        stored.0
+      }
+    }
+  };
+}
+
+held_types!(held);
+
+impl<I, F, R> TextCore for Decimal<I, F, R>
+where
+  R: Storage,
+  (I, F): Layout<R>,
+{
+  const MAX_LEN: usize = {
+    let sign = R::SIGNED as u32;
+    // Zero integral digits are written as one zero.
+    let integral = Self::INTEGRAL + (Self::INTEGRAL == 0) as u32;
+    // The point stands only before a digit.
+    let fraction = Self::FRACTION + (Self::FRACTION != 0) as u32;
+    (sign + integral + fraction) as usize
+  };
+
+  #[inline]
+  fn fmt_text(&self, f: &mut fmt::Formatter<'_>, _: Token) -> fmt::Result {
+    // A format of its own, without the flags of `f`.
+    write!(f, "{self}")
+  }
+
+  fn read_text(text: &str, _: Token) -> Result<Self, DbError> {
+    parse::read(text.as_bytes()).map_err(|error| match error.kind() {
+      ParseErrorKind::Empty | ParseErrorKind::InvalidSyntax => DbError::Malformed,
+      ParseErrorKind::NotFinite if names_infinity(text) => DbError::Infinity,
+      ParseErrorKind::NotFinite => DbError::NotANumber,
+      ParseErrorKind::Negative => DbError::Negative,
+      ParseErrorKind::OutOfRange => DbError::OutOfRange,
+      // `ScaleTooLarge` is about the scale of a `Scaled`, which `read` does not report.
+      ParseErrorKind::Inexact | ParseErrorKind::ScaleTooLarge => DbError::Inexact,
+    })
+  }
+}
+
+/// Returns `true` if `text`, the name of an infinity or of a NaN after an optional sign, names an
+/// infinity: `inf` or `infinity`, in any case. A NaN starts with an `n` or an `s`.
+fn names_infinity(text: &str) -> bool {
+  let name = text.strip_prefix(['+', '-']).unwrap_or(text);
+  name.starts_with(['i', 'I'])
+}
+
+/// Implements [`TextCore`] for the integer `$integer`, whose storage `$repr` holds the integers of
+/// `$integers`, and which is signed if `$signed`.
+macro_rules! integer_text {
+  ($integer:ident, $repr:ident, $integers:ty, $signed:literal) => {
+    impl<B: FitsBits<$integers>, R: $repr> TextCore for $integer<B, R> {
+      const MAX_LEN: usize = integer_text_len(B::U32, $signed);
+
+      #[inline]
+      fn fmt_text(&self, f: &mut fmt::Formatter<'_>, _: Token) -> fmt::Result {
+        write!(f, "{self}")
+      }
+
+      #[inline]
+      fn read_text(text: &str, _: Token) -> Result<Self, DbError> {
+        read_integer(text, $signed)
+      }
+    }
+  };
+}
+
+integer_text!(Uint, UintRepr, R, false);
+integer_text!(Int, IntRepr, R, true);
+integer_text!(NonZeroUint, NonZeroUintRepr, R::Integer, false);
+integer_text!(NonZeroInt, NonZeroIntRepr, R::Integer, true);
+
+/// The length of the longest text of an integer of `bits` bits: the digits of `2^bits - 1`, or for
+/// a signed integer the sign and the digits of `-2^(bits - 1)`, and one for the zero of no bits.
+///
+/// It is computed in `u32`, which holds it for every width, and not in `usize`, which can have
+/// fewer bits. A length that `usize` cannot hold fails the evaluation of `MAX_LEN`, and so the
+/// build, instead of giving a wrong length.
+const fn integer_text_len(bits: u32, signed: bool) -> usize {
+  let len = if signed && bits > 0 {
+    1 + decimal_digits(bits - 1)
+  } else {
+    decimal_digits(bits)
+  };
+  // Compared in `u64`, which holds both sides on every target.
+  assert!(
+    len as u64 <= usize::MAX as u64,
+    "the length of the longest text does not fit in `usize`"
+  );
+  len as usize
+}
+
+/// The decimal digits of `2^bits - 1`, one for zero bits, which hold zero. For more bits they are
+/// also those of `2^bits`, which no power of ten is.
+pub(super) const fn decimal_digits(bits: u32) -> u32 {
+  // `5553023288523357132 / 2^64` is `log10(2)` rounded down, which is close enough for every width
+  // of 32 bits. The product has at most 95 bits.
+  ((bits as u128 * 5_553_023_288_523_357_132) >> 64) as u32 + 1
+}
+
+/// The integer that `text` writes in decimal digits after an optional sign, or the error of one
+/// that the type does not hold, which is signed if `signed`.
+fn read_integer<T>(text: &str, signed: bool) -> Result<T, DbError>
+where
+  T: FromStr<Err = ParseIntError>,
+{
+  // The syntax and the sign come before the parser of the integer, which reports the overflow of
+  // `1000x` before it reaches the `x`, and the minus of an unsigned integer as no digit.
+  let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+  if digits.is_empty() || !digits.bytes().all(|digit| digit.is_ascii_digit()) {
+    return Err(DbError::Malformed);
+  }
+  if !signed && text.starts_with('-') {
+    return Err(DbError::Negative);
+  }
+  text.parse().map_err(|error: ParseIntError| {
+    if *error.kind() == IntErrorKind::Zero {
+      DbError::Zero
+    } else {
+      DbError::OutOfRange
+    }
+  })
+}

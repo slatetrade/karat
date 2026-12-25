@@ -187,6 +187,13 @@ FEATURES
   significant first, in two's complement for `Int`, up to 8192 bits; `karat::serde::ruint` writes
   the form of ruint's `Uint`, its hexadecimal text in a human-readable format and its big-endian
   bytes in another, and reads everything that ruint 1.21 reads.
+- The public module `karat::db`: one form of a decimal or an integer for a column, a key or a file,
+  which depends on the type and the value and never on the storage. `OrderedBytes<T>` writes bytes of
+  a fixed length, `BYTES`, that sort as the values do, in a fixed layout, and `try_from_slice` reads
+  them. `CanonicalText<T>` writes the one canonical text of a value, whatever the flags of the format,
+  in at most `MAX_LEN` bytes, and reads no other spelling. Both hold a `Decimal`, a `Uint`, an `Int`,
+  a `NonZeroUint` or a `NonZeroInt` in every storage. `DbError` says why a form does not read, and
+  `DbError::find` finds it among the sources of another error.
 - Heap storages, with the `std` feature or the `alloc` feature: `Uint`, `Int`, `NonZeroUint` and
   `NonZeroInt` in a `Box<[L; N]>`, for limbs `L` from `u8` to `u128`, at every width that the array
   `[L; N]` holds, such as `Uint<U4096, Box<[u64; 64]>>`. The integer has the size of a pointer, is
