@@ -4,7 +4,7 @@
 use core::{cmp::Ordering, num::FpCategory};
 
 use super::{
-  Float, FloatClass, ParseFloatError,
+  Float, FloatClass, FloatExceptions, ParseFloatError,
   constants::{self, float_constants},
   format::{
     Binary64, Binary128, BinaryFormat, FloatCore, FloatLayout, FloatRepr, FloatValues, NanEncoding,
@@ -36,6 +36,20 @@ macro_rules! kernel_word {
       word::small::$kernel::<(E, M, C)>($($value.word() as u32),+ $(, $argument)*) as u128
     } else {
       word::wide::$kernel::<(E, M, C)>($($value.word()),+ $(, $argument)*)
+    }
+  };
+}
+
+/// Dispatches a kernel that returns a `Packed` as `kernel_word!` does, and returns the word of the
+/// result as a `u128`, with the exceptions that the operation raised.
+macro_rules! kernel_status {
+  ($kernel:ident($($value:expr),+ $(; $argument:expr)*)) => {
+    if Self::BITS <= u32::BITS {
+      let packed = word::small::$kernel::<(E, M, C)>($($value.word() as u32),+ $(, $argument)*);
+      (packed.bits as u128, packed.exceptions())
+    } else {
+      let packed = word::wide::$kernel::<(E, M, C)>($($value.word()),+ $(, $argument)*);
+      (packed.bits, packed.exceptions())
     }
   };
 }
@@ -917,6 +931,131 @@ macro_rules! float_arithmetic_methods {
   };
 }
 
+/// Emits the status forms that every encoding has.
+macro_rules! float_status_methods {
+  () => {
+    /// Returns [`round_to_integral`](Self::round_to_integral) and the exceptions that it raised.
+    ///
+    /// It is inexact where the value is not an integer, as IEEE 754's `roundToIntegralExact`, and
+    /// invalid for a signaling NaN (including an unsupported [`X87`](crate::X87) encoding).
+    #[must_use]
+    #[inline]
+    pub const fn round_to_integral_status(&self, mode: RoundingMode) -> (Self, FloatExceptions) {
+      let (word, raised) = kernel_status!(integral(self; mode));
+      (Self::of_word(word), raised)
+    }
+  };
+}
+
+/// Emits the status forms of the arithmetic, for the encodings that have NaNs.
+macro_rules! float_arithmetic_status_methods {
+  () => {
+    /// Returns [`add_round`](Self::add_round) and the exceptions that it raised.
+    ///
+    /// It is invalid for infinities whose sum has no value and for a signaling NaN (including an
+    /// unsupported [`X87`](crate::X87) encoding), and it never underflows.
+    #[must_use]
+    #[inline]
+    pub const fn add_status(&self, rhs: &Self, mode: RoundingMode) -> (Self, FloatExceptions) {
+      let (word, raised) = kernel_status!(sum(self, rhs; false; 0; mode));
+      (Self::of_word(word), raised)
+    }
+
+    /// Returns [`sub_round`](Self::sub_round) and the exceptions that it raised.
+    ///
+    /// It is invalid for infinities whose sum has no value and for a signaling NaN (including an
+    /// unsupported [`X87`](crate::X87) encoding), and it never underflows.
+    #[must_use]
+    #[inline]
+    pub const fn sub_status(&self, rhs: &Self, mode: RoundingMode) -> (Self, FloatExceptions) {
+      let (word, raised) = kernel_status!(sum(self, rhs; true; 0; mode));
+      (Self::of_word(word), raised)
+    }
+
+    /// Returns [`mul_round`](Self::mul_round) and the exceptions that it raised.
+    ///
+    /// It is invalid for a zero times an infinity and for a signaling NaN (including an
+    /// unsupported [`X87`](crate::X87) encoding).
+    #[must_use]
+    #[inline]
+    pub const fn mul_status(&self, rhs: &Self, mode: RoundingMode) -> (Self, FloatExceptions) {
+      let (word, raised) = kernel_status!(product(self, rhs; mode));
+      (Self::of_word(word), raised)
+    }
+
+    /// Returns [`div_round`](Self::div_round) and the exceptions that it raised.
+    ///
+    /// It is invalid for a zero over a zero, an infinity over an infinity and a signaling NaN
+    /// (including an unsupported [`X87`](crate::X87) encoding), and a number other than zero over
+    /// a zero raises the division by zero.
+    #[must_use]
+    #[inline]
+    pub const fn div_status(&self, rhs: &Self, mode: RoundingMode) -> (Self, FloatExceptions) {
+      let (word, raised) = kernel_status!(quotient(self, rhs; mode));
+      (Self::of_word(word), raised)
+    }
+
+    /// Returns [`rem`](Self::rem) and the exceptions that it raised.
+    ///
+    /// It is exact, and raises only that it is invalid: for an infinite `self`, a zero `rhs` and a
+    /// signaling NaN (including an unsupported [`X87`](crate::X87) encoding).
+    #[must_use]
+    #[inline]
+    pub const fn rem_status(&self, rhs: &Self) -> (Self, FloatExceptions) {
+      let (word, raised) = kernel_status!(residue(self, rhs; false));
+      (Self::of_word(word), raised)
+    }
+
+    /// Returns [`remainder`](Self::remainder) and the exceptions that it raised.
+    ///
+    /// It is exact, and raises only that it is invalid: for an infinite `self`, a zero `rhs` and a
+    /// signaling NaN (including an unsupported [`X87`](crate::X87) encoding).
+    #[must_use]
+    #[inline]
+    pub const fn remainder_status(&self, rhs: &Self) -> (Self, FloatExceptions) {
+      let (word, raised) = kernel_status!(residue(self, rhs; true));
+      (Self::of_word(word), raised)
+    }
+
+    /// Returns [`sqrt_round`](Self::sqrt_round) and the exceptions that it raised.
+    ///
+    /// It is invalid for a negative value other than `-0` and for a signaling NaN (including an
+    /// unsupported [`X87`](crate::X87) encoding), and it neither overflows nor underflows.
+    #[must_use]
+    #[inline]
+    pub const fn sqrt_status(&self, mode: RoundingMode) -> (Self, FloatExceptions) {
+      let (word, raised) = kernel_status!(root(self; mode));
+      (Self::of_word(word), raised)
+    }
+
+    /// Returns [`mul_add_round`](Self::mul_add_round) and the exceptions that it raised.
+    ///
+    /// It is invalid for a zero times an infinity, whatever `b` is, for infinities whose sum has
+    /// no value, and for a signaling NaN (including an unsupported [`X87`](crate::X87) encoding).
+    #[must_use]
+    #[inline]
+    pub const fn mul_add_status(
+      &self,
+      a: &Self,
+      b: &Self,
+      mode: RoundingMode,
+    ) -> (Self, FloatExceptions) {
+      let (word, raised) = kernel_status!(fused(self, a, b; mode));
+      (Self::of_word(word), raised)
+    }
+
+    /// Returns [`scalbn_round`](Self::scalbn_round) and the exceptions that it raised.
+    ///
+    /// It is invalid for a signaling NaN (including an unsupported [`X87`](crate::X87) encoding).
+    #[must_use]
+    #[inline]
+    pub const fn scalbn_status(&self, n: i32, mode: RoundingMode) -> (Self, FloatExceptions) {
+      let (word, raised) = kernel_status!(scale(self; n; mode));
+      (Self::of_word(word), raised)
+    }
+  };
+}
+
 /// Panics when `from_bits` receives a storage value with a bit set at index `BITS` or above.
 #[cold]
 #[track_caller]
@@ -1192,6 +1331,7 @@ macro_rules! float_storage {
       float_integral_methods!();
       float_neighbor_methods!();
       float_parse_methods!();
+      float_status_methods!();
     }
 
     impl<E, M, C: NanEncoding> Float<E, M, C, $repr>
@@ -1199,6 +1339,7 @@ macro_rules! float_storage {
       (E, M, C): FloatLayout<$repr>,
     {
       float_arithmetic_methods!();
+      float_arithmetic_status_methods!();
     }
   };
   ([$limb:ident; N], $layer:ident) => {
@@ -1470,6 +1611,7 @@ macro_rules! float_storage {
       float_integral_methods!();
       float_neighbor_methods!();
       float_parse_methods!();
+      float_status_methods!();
     }
 
     impl<E, M, C: NanEncoding, const N: usize> Float<E, M, C, [$limb; N]>
@@ -1477,6 +1619,7 @@ macro_rules! float_storage {
       (E, M, C): FloatLayout<[$limb; N]>,
     {
       float_arithmetic_methods!();
+      float_arithmetic_status_methods!();
     }
   };
 }

@@ -4,6 +4,7 @@
 use core::num::FpCategory;
 
 use super::{
+  FloatExceptions,
   format::{Binary32, Binary64, Binary128, Encoding, Spec},
   word,
 };
@@ -18,6 +19,27 @@ pub(super) struct Packed<W> {
   pub(super) overflow: bool,
   /// Whether the result is not the value itself; an overflow's is not.
   pub(super) inexact: bool,
+  /// Whether the result is inexact and tiny: the value, rounded as if the exponent had no bound
+  /// below, is less than the smallest normal number in magnitude.
+  pub(super) underflow: bool,
+  /// Whether the operation is invalid.
+  pub(super) invalid: bool,
+  /// Whether it divides a number that is not zero by zero.
+  pub(super) divide_by_zero: bool,
+}
+
+impl<W> Packed<W> {
+  /// The exceptions that the operation raised.
+  #[inline]
+  pub(super) const fn exceptions(&self) -> FloatExceptions {
+    FloatExceptions {
+      invalid: self.invalid,
+      divide_by_zero: self.divide_by_zero,
+      overflow: self.overflow,
+      underflow: self.underflow,
+      inexact: self.inexact,
+    }
+  }
 }
 
 /// A number, an infinity or a NaN taken apart, whatever type it comes from.

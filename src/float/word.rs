@@ -612,24 +612,38 @@ macro_rules! kernels {
       }
 
       /// The result of an operation on `a` and `b` if one of them is a NaN: the default NaN if
-      /// either is unsupported, and otherwise the first NaN, quieted.
+      /// either is unsupported, and otherwise the first NaN, quieted. The operation is invalid if
+      /// either is signaling, as an unsupported one is.
       #[inline(always)]
-      const fn propagate<F: Spec>(a: $word, b: $word) -> Option<$word> {
-        if is_unsupported::<F>(a) || is_unsupported::<F>(b) {
-          Some(default_nan::<F>())
+      const fn propagate<F: Spec>(a: $word, b: $word) -> Option<Packed<$word>> {
+        let nan = if is_unsupported::<F>(a) || is_unsupported::<F>(b) {
+          default_nan::<F>()
         } else if is_nan::<F>(a) {
-          Some(quiet::<F>(a))
+          quiet::<F>(a)
         } else if is_nan::<F>(b) {
-          Some(quiet::<F>(b))
+          quiet::<F>(b)
         } else {
-          None
+          return None;
+        };
+        Some(Packed {
+          invalid: is_signaling_nan::<F>(a) || is_signaling_nan::<F>(b),
+          ..unrounded(nan)
+        })
+      }
+
+      /// The result of an invalid operation.
+      #[inline(always)]
+      const fn invalid<F: Spec>() -> Packed<$word> {
+        Packed {
+          invalid: true,
+          ..unrounded(default_nan::<F>())
         }
       }
 
       #[inline]
       pub(in crate::float) const fn maximum<F: Spec>(a: $word, b: $word) -> $word {
         if let Some(nan) = propagate::<F>(a, b) {
-          return nan;
+          return nan.bits;
         }
         if value_key::<F>(b) > value_key::<F>(a) {
           b
@@ -641,7 +655,7 @@ macro_rules! kernels {
       #[inline]
       pub(in crate::float) const fn minimum<F: Spec>(a: $word, b: $word) -> $word {
         if let Some(nan) = propagate::<F>(a, b) {
-          return nan;
+          return nan.bits;
         }
         if value_key::<F>(b) < value_key::<F>(a) {
           b
@@ -764,9 +778,9 @@ macro_rules! kernels {
           _ => super::max::<F>(),
         };
         Packed {
-          bits: signed::<F>(negative, pattern as $word),
           overflow: true,
           inexact: true,
+          ..unrounded(signed::<F>(negative, pattern as $word))
         }
       }
 
@@ -825,10 +839,19 @@ macro_rules! kernels {
         if magnitude > super::max::<F>() as $word {
           return overflow::<F>(negative, mode);
         }
+        // Tiny after the rounding: the value, rounded to the precision alone, as if the exponent
+        // had no bound below, is less than the smallest normal number. Only from the binade next
+        // to that number can the rounding reach it.
+        let underflow = inexact
+          && top < F::EMIN
+          && (top < F::EMIN - 1
+            || length <= F::PRECISION
+            || shift_round(negative, significand, length - F::PRECISION, sticky, mode).0
+              < (1 as $word) << F::PRECISION);
         Packed {
-          bits: signed::<F>(negative, magnitude),
-          overflow: false,
           inexact,
+          underflow,
+          ..unrounded(signed::<F>(negative, magnitude))
         }
       }
 
@@ -839,6 +862,9 @@ macro_rules! kernels {
           bits,
           overflow: false,
           inexact: false,
+          underflow: false,
+          invalid: false,
+          divide_by_zero: false,
         }
       }
 
@@ -938,7 +964,7 @@ macro_rules! kernels {
 
       /// `(a + b) * 2^scale`, or `(a - b) * 2^scale` if `subtract`, rounded once with `mode`.
       #[inline]
-      const fn sum<F: Spec>(
+      pub(in crate::float) const fn sum<F: Spec>(
         a: $word,
         b: $word,
         subtract: bool,
@@ -946,14 +972,17 @@ macro_rules! kernels {
         mode: RoundingMode,
       ) -> Packed<$word> {
         if let Some(nan) = propagate::<F>(a, b) {
-          return unrounded(nan);
+          return nan;
         }
         // A difference adds `-b`. A NaN keeps its sign, and has returned.
         let b = if subtract { neg::<F>(b) } else { b };
         let (a_negative, b_negative) = (is_sign_negative::<F>(a), is_sign_negative::<F>(b));
         if is_infinite::<F>(a) {
-          let invalid = is_infinite::<F>(b) && a_negative != b_negative;
-          return unrounded(if invalid { default_nan::<F>() } else { a });
+          return if is_infinite::<F>(b) && a_negative != b_negative {
+            invalid::<F>()
+          } else {
+            unrounded(a)
+          };
         }
         if is_infinite::<F>(b) {
           return unrounded(b);
@@ -985,18 +1014,22 @@ macro_rules! kernels {
 
       /// `a * b`, rounded once with `mode`.
       #[inline]
-      const fn product<F: Spec>(a: $word, b: $word, mode: RoundingMode) -> Packed<$word> {
+      pub(in crate::float) const fn product<F: Spec>(
+        a: $word,
+        b: $word,
+        mode: RoundingMode,
+      ) -> Packed<$word> {
         if let Some(nan) = propagate::<F>(a, b) {
-          return unrounded(nan);
+          return nan;
         }
         let negative = is_sign_negative::<F>(a) != is_sign_negative::<F>(b);
         let zero = is_zero::<F>(a) || is_zero::<F>(b);
         if is_infinite::<F>(a) || is_infinite::<F>(b) {
-          return unrounded(if zero {
-            default_nan::<F>()
+          return if zero {
+            invalid::<F>()
           } else {
-            signed::<F>(negative, super::infinity::<F>() as $word)
-          });
+            unrounded(signed::<F>(negative, super::infinity::<F>() as $word))
+          };
         }
         if zero {
           return unrounded(signed::<F>(negative, 0));
@@ -1110,12 +1143,22 @@ macro_rules! kernels {
 
       /// `a * b + c`, rounded once with `mode`.
       #[inline]
-      const fn fused<F: Spec>(a: $word, b: $word, c: $word, mode: RoundingMode) -> Packed<$word> {
+      pub(in crate::float) const fn fused<F: Spec>(
+        a: $word,
+        b: $word,
+        c: $word,
+        mode: RoundingMode,
+      ) -> Packed<$word> {
         if !is_finite::<F>(a) || !is_finite::<F>(b) || is_zero::<F>(a) || is_zero::<F>(b) {
           // The product is a zero, an infinity or a NaN, which needs no rounding. The NaN of a
           // zero times an infinity comes before `c` in the sum, so it is the result whatever `c`
           // is.
-          return sum::<F>(product::<F>(a, b, mode).bits, c, false, 0, mode);
+          let product = product::<F>(a, b, mode);
+          let sum = sum::<F>(product.bits, c, false, 0, mode);
+          return Packed {
+            invalid: product.invalid || sum.invalid,
+            ..sum
+          };
         }
         if !is_finite::<F>(c) {
           // The product is a number, as `a` is, and no number changes an infinite or a NaN `c`.
@@ -1152,22 +1195,30 @@ macro_rules! kernels {
 
       /// `a / b`, rounded once with `mode`.
       #[inline]
-      const fn quotient<F: Spec>(a: $word, b: $word, mode: RoundingMode) -> Packed<$word> {
+      pub(in crate::float) const fn quotient<F: Spec>(
+        a: $word,
+        b: $word,
+        mode: RoundingMode,
+      ) -> Packed<$word> {
         if let Some(nan) = propagate::<F>(a, b) {
-          return unrounded(nan);
+          return nan;
         }
         let negative = is_sign_negative::<F>(a) != is_sign_negative::<F>(b);
         if is_infinite::<F>(a) || is_zero::<F>(b) {
-          let invalid = if is_infinite::<F>(a) {
+          let both = if is_infinite::<F>(a) {
             is_infinite::<F>(b)
           } else {
             is_zero::<F>(a)
           };
-          return unrounded(if invalid {
-            default_nan::<F>()
+          return if both {
+            invalid::<F>()
           } else {
-            unbounded::<F>(negative)
-          });
+            Packed {
+              // An infinity over a zero is exact.
+              divide_by_zero: !is_infinite::<F>(a),
+              ..unrounded(unbounded::<F>(negative))
+            }
+          };
         }
         if is_zero::<F>(a) || is_infinite::<F>(b) {
           return unrounded(signed::<F>(negative, 0));
@@ -1188,12 +1239,16 @@ macro_rules! kernels {
       /// `a - n * b`, which is exact, for the integer `n` next to `a / b`: the one toward zero, or
       /// if `nearest` the nearest, the even one of two.
       #[inline]
-      const fn residue<F: Spec>(a: $word, b: $word, nearest: bool) -> Packed<$word> {
+      pub(in crate::float) const fn residue<F: Spec>(
+        a: $word,
+        b: $word,
+        nearest: bool,
+      ) -> Packed<$word> {
         if let Some(nan) = propagate::<F>(a, b) {
-          return unrounded(nan);
+          return nan;
         }
         if is_infinite::<F>(a) || is_zero::<F>(b) {
-          return unrounded(default_nan::<F>());
+          return invalid::<F>();
         }
         let negative = is_sign_negative::<F>(a);
         let (x, y) = (parts::<F>(a), parts::<F>(b));
@@ -1300,15 +1355,15 @@ macro_rules! kernels {
 
       /// The square root of `a`, rounded once with `mode`.
       #[inline]
-      const fn root<F: Spec>(a: $word, mode: RoundingMode) -> Packed<$word> {
+      pub(in crate::float) const fn root<F: Spec>(a: $word, mode: RoundingMode) -> Packed<$word> {
         if let Some(nan) = propagate::<F>(a, a) {
-          return unrounded(nan);
+          return nan;
         }
         if is_zero::<F>(a) {
           return unrounded(a);
         }
         if is_sign_negative::<F>(a) {
-          return unrounded(default_nan::<F>());
+          return invalid::<F>();
         }
         if is_infinite::<F>(a) {
           return unrounded(a);
@@ -1333,9 +1388,13 @@ macro_rules! kernels {
 
       /// `a * 2^n`, rounded once with `mode`.
       #[inline]
-      const fn scale<F: Spec>(a: $word, n: i32, mode: RoundingMode) -> Packed<$word> {
+      pub(in crate::float) const fn scale<F: Spec>(
+        a: $word,
+        n: i32,
+        mode: RoundingMode,
+      ) -> Packed<$word> {
         if let Some(nan) = propagate::<F>(a, a) {
-          return unrounded(nan);
+          return nan;
         }
         if is_zero::<F>(a) || is_infinite::<F>(a) {
           return unrounded(a);
@@ -1398,31 +1457,46 @@ macro_rules! kernels {
         }
       }
 
+      /// `a` rounded to an integer with `mode`.
+      #[inline]
+      pub(in crate::float) const fn integral<F: Spec>(
+        a: $word,
+        mode: RoundingMode,
+      ) -> Packed<$word> {
+        if let Some(nan) = propagate::<F>(a, a) {
+          return nan;
+        }
+        if is_infinite::<F>(a) || is_zero::<F>(a) {
+          return unrounded(a);
+        }
+        let (significand, exponent) = parts::<F>(a);
+        if exponent >= 0 {
+          return unrounded(a);
+        }
+        let negative = is_sign_negative::<F>(a);
+        let (integer, inexact) =
+          shift_round(negative, significand, exponent.unsigned_abs(), false, mode);
+        if integer == 0 {
+          return Packed {
+            inexact,
+            ..unrounded(signed::<F>(negative, 0))
+          };
+        }
+        // Exact, but for an integer beyond `MAX`.
+        let packed = round_pack::<F>(negative, 0, integer, false, mode);
+        Packed {
+          inexact: inexact || packed.inexact,
+          ..packed
+        }
+      }
+
       /// Rounds `bits` to an integral value in `mode`.
       #[inline]
       pub(in crate::float) const fn round_to_integral<F: Spec>(
         bits: $word,
         mode: RoundingMode,
       ) -> $word {
-        if is_unsupported::<F>(bits) {
-          return default_nan::<F>();
-        }
-        if is_nan::<F>(bits) {
-          return quiet::<F>(bits);
-        }
-        if is_infinite::<F>(bits) || is_zero::<F>(bits) {
-          return bits;
-        }
-        let (significand, exponent) = parts::<F>(bits);
-        if exponent >= 0 {
-          return bits;
-        }
-        let negative = is_sign_negative::<F>(bits);
-        let (integer, _) = shift_round(negative, significand, exponent.unsigned_abs(), false, mode);
-        if integer == 0 {
-          return bits & sign_bit::<F>();
-        }
-        round_pack::<F>(negative, 0, integer, false, mode).bits
+        integral::<F>(bits, mode).bits
       }
 
       /// Returns the fractional part of `bits`, `bits - trunc(bits)`, exactly.
