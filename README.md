@@ -58,6 +58,8 @@ Exact fixed-point decimals up to 308 digits, arbitrary-width integers and non-ze
 cargo add karat
 ```
 
+karat needs Rust 1.100 or later.
+
 For `no_std` without allocation:
 
 ```toml

@@ -1221,3 +1221,4 @@ FEATURES
     `Value::Number` (rejecting floats) and always emit exact `Value::String`.
   - `Rounded`, `Wrapping`, and `Saturating`: delegate transparently to their inner type, with its
     name and its `Description`.
+- The oldest supported Rust is 1.100.

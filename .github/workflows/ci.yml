@@ -1,6 +1,7 @@
-# The checks on Linux: rustfmt, clippy, build, test, ui, the atomic tests on AArch64, the atomics
-# under loom, the atomics on 32-bit PowerPC, cross, sanitizer, valgrind and coverage. The checks on
-# macOS are in `macos.yml`, the checks on Windows in `windows.yml`, and Miri in `miri.yml`.
+# The checks on Linux: rustfmt, clippy, the oldest supported Rust, build, test, ui, the atomic tests
+# on AArch64, the atomics under loom, the atomics on 32-bit PowerPC, cross, sanitizer, valgrind and
+# coverage. The checks on macOS are in `macos.yml`, the checks on Windows in `windows.yml`, and Miri
+# in `miri.yml`.
 name: CI
 
 on:
@@ -99,6 +100,24 @@ jobs:
         cargo clippy --lib --test async_graphql --no-default-features --features alloc,async-graphql
         cargo clippy --lib --test async_graphql --features async-graphql,async-graphql/boxed-trait
         cargo clippy --lib --test async_graphql --no-default-features --features async-graphql,async-graphql/boxed-trait
+
+  # The oldest Rust that `rust-version` in Cargo.toml promises. Cargo chooses versions of the
+  # dependencies that build with it.
+  msrv:
+    name: msrv
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install the oldest supported Rust
+      run: |
+        version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+        rustup toolchain install "$version" --profile minimal --no-self-update
+        rustup default "$version"
+    - name: Check the library
+      run: |
+        cargo check --no-default-features
+        cargo check
+        cargo check --all-features
 
   # Run tests on some extra platforms
   cross:
