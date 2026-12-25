@@ -79,6 +79,16 @@ macro_rules! raw_cells {
       }
 
       #[inline(always)]
+      fn fetch_xor(&self, raw: Self::Raw, order: Ordering) -> Self::Raw {
+        <$cell>::fetch_xor(self, raw, order)
+      }
+
+      #[inline(always)]
+      fn fetch_and(&self, raw: Self::Raw, order: Ordering) -> Self::Raw {
+        <$cell>::fetch_and(self, raw, order)
+      }
+
+      #[inline(always)]
       fn is_lock_free() -> bool {
         $lock_free
       }

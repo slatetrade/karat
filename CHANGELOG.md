@@ -59,6 +59,13 @@ FEATURES
   division toward zero, and `remainder`, that of the division to nearest; `div_euclid` and
   `rem_euclid`, each the exact value rounded once; `scalbn` and `scalbn_round`, `ilogb` and
   `frexp`. `FloatNan` has them for generic code, `rem` as `%`, and for `f32` and `f64`.
+- `Atomic<T>` for `Float` over a native storage, with the alias
+  `AtomicFloat<Exponent, Significand, Encoding, Repr>` and one for each format, `AtomicF16` to
+  `AtomicF4E2M1`, and for `f32` and `f64`, `AtomicF32` and `AtomicF64`: `fetch_add` and
+  `fetch_sub`, rounded to nearest, for the floats that have a NaN; `fetch_max` and `fetch_min`,
+  which order `-0` below `+0` and pass over a NaN; `fetch_neg` and `fetch_abs`; and `as_bits`, the
+  cell itself, where the format fills its storage. The exchanges compare bits. `AtomicF80` and
+  `AtomicF128` need the `portable-atomic` feature.
 
 # 0.1.0 (December 26th, 2026)
 

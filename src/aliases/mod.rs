@@ -61,7 +61,9 @@
 //! native widths 8, 16, 32, 64 and 128 have none, so that no alias takes the name of a native
 //! atomic, and neither has 0 bits, which hold only zero. An alias of 1 to 63 bits exists wherever
 //! the target has compare-and-swap at the width of its cell, and with the `portable-atomic`
-//! feature wherever that crate has the cell.
+//! feature wherever that crate has the cell. The atomics of the floats are named after their
+//! formats, `AtomicF16` to `AtomicF4E2M1`, and those of `f32` and `f64` are `AtomicF32` and
+//! `AtomicF64`.
 //!
 //! The crate root re-exports every alias but [`f16`](tyalias@f16) and [`f128`](tyalias@f128), so
 //! `karat::u7` and `karat::aliases::u7` are the same type, and so are `karat::NonZeroU7` and
