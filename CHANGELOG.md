@@ -1,5 +1,7 @@
 # UNRELEASED
 
+# 0.1.0 (December 26th, 2026)
+
 FEATURES
 
 - `Decimal<Integral, Fraction, Repr>`: exact fixed-point decimal numbers with type-level digit

@@ -1,6 +1,6 @@
 [package]
 name = "karat"
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 repository = "https://github.com/slatetrade/karat"
@@ -10,7 +10,7 @@ description = "A unified, compile-time-checked numeric and fixed-width primitive
 license = "MIT OR Apache-2.0"
 keywords = ["decimal", "fixed-point", "bigint", "typenum", "no-std"]
 categories = ["mathematics", "data-structures", "no-std", "no-std::no-alloc"]
-exclude = ["/art/"]
+exclude = ["/.github/", "/art/", "/ci/"]
 
 # The compile-fail suite compares the compiler's messages, which a new Rust release changes, so
 # `cargo test` leaves it out. `cargo test --test ui` runs it, as the job `ui` of CI does: a target
