@@ -1064,6 +1064,10 @@
 //!     rejecting zero on non-zero types.
 //!   - [`Decimal`] encodes as the canonical little-endian coefficient of `R::Inline` and validates
 //!     `|c| <= 10^(Integral + Fraction) - 1`; [`Scaled`] appends `scale: u16` in little-endian.
+//!   - [`Float`] encodes as the `ceil(BITS / 8)` little-endian bytes of its encoding, as `borsh`
+//!     writes an `f32`. A NaN is refused in both directions, as that of an `f32` is, so a value has
+//!     one encoding: a pseudo-denormal of [`f80`] is written as the normal number of its value, and
+//!     does not read. Only `+0` and `-0`, which are equal, have one each.
 //!   - [`Rounded`], [`Wrapping`], and [`Saturating`] delegate transparently to their inner values,
 //!     and [`RoundingMode`] encodes as a deterministic single-byte tag (`0..=7`).
 //!   - Only the storage of a value takes a heap block, once its bytes have passed every check. A
