@@ -14,6 +14,18 @@ use karat::{
   typenum::{U2, U8, U10, U12, U18, U20},
 };
 
+#[cfg(any(
+  feature = "diesel-mariadb",
+  feature = "diesel-mysql",
+  feature = "diesel-postgres",
+  feature = "sqlx-any",
+  feature = "sqlx-mysql",
+  feature = "sqlx-postgres",
+  feature = "sqlx-sqlite"
+))]
+#[macro_use]
+mod checks;
+
 /// The clients that `sqlx` has.
 #[cfg(any(
   feature = "sqlx-any",
