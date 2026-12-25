@@ -2206,6 +2206,7 @@ fn parse_float_error_contract() {
       ParseFloatErrorKind::Inexact,
       "float cannot be represented exactly in the target format",
     ),
+    (ParseFloatErrorKind::UnsupportedRadix, "the radix is not 10"),
   ];
 
   for (idx, &(kind, message)) in cases.iter().enumerate() {
@@ -2219,6 +2220,7 @@ fn parse_float_error_contract() {
       kind.is_unrepresentable(),
       kind.is_overflow(),
       kind.is_inexact(),
+      kind.is_unsupported_radix(),
     ];
     for (j, &flag) in flags.iter().enumerate() {
       assert_eq!(flag, j == idx, "predicate {j} for {kind:?}");

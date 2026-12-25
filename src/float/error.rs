@@ -30,6 +30,7 @@ impl fmt::Display for ParseFloatError {
       ParseFloatErrorKind::Unrepresentable => "the target format has no such infinity or NaN",
       ParseFloatErrorKind::Overflow => "float out of range of the target format",
       ParseFloatErrorKind::Inexact => "float cannot be represented exactly in the target format",
+      ParseFloatErrorKind::UnsupportedRadix => "the radix is not 10",
     })
   }
 }
@@ -53,6 +54,9 @@ pub enum ParseFloatErrorKind {
   /// The number is in the range of the format, which does not hold it exactly. Only
   /// `exact_from_str` reports it.
   Inexact,
+  /// The radix is not 10. Only `from_str_radix` of the trait `num_traits::Num` reports it, which the
+  /// feature `num-traits` implements.
+  UnsupportedRadix,
 }
 
 impl ParseFloatErrorKind {
@@ -89,5 +93,12 @@ impl ParseFloatErrorKind {
   #[inline]
   pub const fn is_inexact(&self) -> bool {
     matches!(self, Self::Inexact)
+  }
+
+  /// Returns `true` if this value is of type `UnsupportedRadix`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_unsupported_radix(&self) -> bool {
+    matches!(self, Self::UnsupportedRadix)
   }
 }
