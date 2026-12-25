@@ -1,7 +1,8 @@
-//! The formatting and fixed-width hexadecimal parsing that the decimals, the integers and the bit
-//! arrays share: the padding that the integer formats of the standard library apply, written by
-//! hand so that a text can be written in parts without a buffer of its size, the radix and exponent
-//! formats of the integers stored in limbs, and the fixed-width hexadecimal writer and reader.
+//! The formatting and fixed-width hexadecimal parsing that the decimals, the floats, the integers
+//! and the bit arrays share: the layout of a decimal or a float from its parts, the padding that
+//! the integer formats of the standard library apply, written by hand so that a text can be written
+//! in parts without a buffer of its size, the radix and exponent formats of the integers stored in
+//! limbs, and the fixed-width hexadecimal writer and reader.
 
 use core::fmt::{self, Alignment, Formatter, Write};
 
@@ -411,4 +412,94 @@ pub(crate) const fn ascii(digits: &[u8]) -> Result<&str, fmt::Error> {
     Ok(text) => Ok(text),
     Err(_) => Err(fmt::Error),
   }
+}
+
+/// The pieces of the text of a decimal or a float, in output order.
+pub(crate) struct Parts<'a> {
+  pub(crate) sign: Option<char>,
+  pub(crate) integral: &'a str,
+  /// Zeros after `integral` that the magnitude digits do not contain, as in `100e-156` for the
+  /// digit `1` in engineering notation.
+  pub(crate) integral_zeros: usize,
+  /// Zeros between the decimal point and `fraction` that the magnitude digits do not contain, as
+  /// in `0.05` for the digits `5`.
+  pub(crate) leading_zeros: usize,
+  /// Fraction digits from the magnitude, ending at the last nonzero digit.
+  pub(crate) fraction: &'a str,
+  /// Zeros after `fraction` requested by the precision, the scale of a [`Scaled`](crate::Scaled),
+  /// or `Debug` of a whole float.
+  pub(crate) trailing_zeros: usize,
+  /// The marker and value of the exponent of scientific notation, as in `e-4`, after the digits.
+  pub(crate) exponent: Option<&'a str>,
+}
+
+impl Parts<'_> {
+  fn fraction_len(&self) -> usize {
+    self
+      .leading_zeros
+      .saturating_add(self.fraction.len())
+      .saturating_add(self.trailing_zeros)
+  }
+
+  /// The length of the text after the sign.
+  fn digits_len(&self) -> usize {
+    let point = match self.fraction_len() {
+      0 => 0,
+      len => len.saturating_add(1),
+    };
+    self
+      .integral
+      .len()
+      .saturating_add(self.integral_zeros)
+      .saturating_add(point)
+      .saturating_add(self.exponent.map_or(0, str::len))
+  }
+
+  fn write_digits(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    f.write_str(self.integral)?;
+    write_zeros(f, self.integral_zeros)?;
+    if self.fraction_len() > 0 {
+      f.write_char('.')?;
+      write_zeros(f, self.leading_zeros)?;
+      f.write_str(self.fraction)?;
+      write_zeros(f, self.trailing_zeros)?;
+    }
+    if let Some(exponent) = self.exponent {
+      f.write_str(exponent)?;
+    }
+    Ok(())
+  }
+}
+
+/// Writes `parts` with the width, fill, alignment and `0` flag of `f`, as an integer is padded.
+pub(crate) fn write_parts(f: &mut Formatter<'_>, parts: &Parts<'_>) -> fmt::Result {
+  pad(f, parts.sign, "", parts.digits_len(), |f| {
+    parts.write_digits(f)
+  })
+}
+
+/// Writes `marker` and `exponent`, as in `e-4`, to the end of `buf` and returns them as a string.
+/// Requires `buf` to hold them.
+pub(crate) fn signed_exponent_text(
+  buf: &mut [u8],
+  marker: u8,
+  exponent: i32,
+) -> Result<&str, fmt::Error> {
+  let mut start = buf.len();
+  let mut magnitude = exponent.unsigned_abs();
+  loop {
+    start -= 1;
+    buf[start] = b'0' + (magnitude % 10) as u8;
+    magnitude /= 10;
+    if magnitude == 0 {
+      break;
+    }
+  }
+  if exponent < 0 {
+    start -= 1;
+    buf[start] = b'-';
+  }
+  start -= 1;
+  buf[start] = marker;
+  ascii(&buf[start..])
 }

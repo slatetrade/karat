@@ -1,69 +1,12 @@
-use core::fmt::{self, Formatter, Write};
+use core::fmt::{self, Formatter};
 
-use crate::format::{ascii, pad, write_zeros};
+use crate::format::{Parts, ascii, signed_exponent_text, write_parts};
 
 /// Bytes of the longest exponent text, `e-309`: the marker, a sign and three digits. A coefficient
 /// has between 1 and 308 digits and a decimal at most 308 fraction digits, so the exponent of
 /// scientific notation is between -308 and 307, and engineering notation lowers an exponent by at
 /// most two: the exponent of any text is between -309 and 307.
 const EXPONENT_LEN: usize = 5;
-
-/// The pieces of the text of a decimal, in output order.
-struct Parts<'a> {
-  sign: Option<char>,
-  integral: &'a str,
-  /// Zeros after `integral` that the magnitude digits do not contain, as in `100e-156` for the
-  /// digit `1` in engineering notation.
-  integral_zeros: usize,
-  /// Zeros between the decimal point and `fraction` that the magnitude digits do not contain, as
-  /// in `0.05` for the digits `5`.
-  leading_zeros: usize,
-  /// Fraction digits from the magnitude, ending at the last nonzero digit.
-  fraction: &'a str,
-  /// Zeros after `fraction` requested by the precision, or by the scale of a
-  /// [`Scaled`](crate::Scaled).
-  trailing_zeros: usize,
-  /// The marker and value of the exponent of scientific notation, as in `e-4`, after the digits.
-  exponent: Option<&'a str>,
-}
-
-impl Parts<'_> {
-  fn fraction_len(&self) -> usize {
-    self
-      .leading_zeros
-      .saturating_add(self.fraction.len())
-      .saturating_add(self.trailing_zeros)
-  }
-
-  /// The length of the text after the sign.
-  fn digits_len(&self) -> usize {
-    let point = match self.fraction_len() {
-      0 => 0,
-      len => len.saturating_add(1),
-    };
-    self
-      .integral
-      .len()
-      .saturating_add(self.integral_zeros)
-      .saturating_add(point)
-      .saturating_add(self.exponent.map_or(0, str::len))
-  }
-
-  fn write_digits(&self, f: &mut Formatter<'_>) -> fmt::Result {
-    f.write_str(self.integral)?;
-    write_zeros(f, self.integral_zeros)?;
-    if self.fraction_len() > 0 {
-      f.write_char('.')?;
-      write_zeros(f, self.leading_zeros)?;
-      f.write_str(self.fraction)?;
-      write_zeros(f, self.trailing_zeros)?;
-    }
-    if let Some(exponent) = self.exponent {
-      f.write_str(exponent)?;
-    }
-    Ok(())
-  }
-}
 
 /// Writes a decimal whose magnitude has the ASCII digits `digits`, without leading zeros (zero is
 /// a single `0`), of which the last `fraction` are fraction digits.
@@ -117,13 +60,6 @@ pub(super) fn write(
     exponent: None,
   };
   write_parts(f, &parts)
-}
-
-/// Writes `parts` with the width, fill, alignment and `0` flag of `f`, as an integer is padded.
-fn write_parts(f: &mut Formatter<'_>, parts: &Parts<'_>) -> fmt::Result {
-  pad(f, parts.sign, "", parts.digits_len(), |f| {
-    parts.write_digits(f)
-  })
 }
 
 /// Writes a decimal whose magnitude has the ASCII digits `digits`, as for `write`, in scientific
@@ -187,33 +123,11 @@ pub(super) fn write_exp(
     leading_zeros: 0,
     fraction: ascii(rest)?,
     trailing_zeros,
-    exponent: Some(exponent_text(&mut exponent_buf, marker, exponent - shift)?),
+    exponent: Some(signed_exponent_text(
+      &mut exponent_buf,
+      marker,
+      exponent - shift,
+    )?),
   };
   write_parts(f, &parts)
-}
-
-/// Writes `marker` and `exponent`, as in `e-4`, to the end of `buf` and returns them as a string.
-/// Requires `-309 <= exponent <= 307`, so that they fit.
-fn exponent_text(
-  buf: &mut [u8; EXPONENT_LEN],
-  marker: u8,
-  exponent: i32,
-) -> Result<&str, fmt::Error> {
-  let mut start = EXPONENT_LEN;
-  let mut magnitude = exponent.unsigned_abs();
-  loop {
-    start -= 1;
-    buf[start] = b'0' + (magnitude % 10) as u8;
-    magnitude /= 10;
-    if magnitude == 0 {
-      break;
-    }
-  }
-  if exponent < 0 {
-    start -= 1;
-    buf[start] = b'-';
-  }
-  start -= 1;
-  buf[start] = marker;
-  ascii(&buf[start..])
 }
