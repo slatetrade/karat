@@ -727,6 +727,18 @@ macro_rules! limb_layer {
       carry
     }
 
+    /// `acc = acc * m + c`; the carry limb.
+    #[cfg(any(test, feature = "postgres-types"))]
+    pub(crate) const fn mul_limb_in_place(acc: &mut [Limb], m: Limb, c: Limb) -> Limb {
+      let mut carry = c;
+      let mut i = 0;
+      while i < acc.len() {
+        (acc[i], carry) = $carrying_mul_add(acc[i], m, carry, 0);
+        i += 1;
+      }
+      carry
+    }
+
     /// `acc += c`, the carry through `acc`; the carry out.
     const fn increment(acc: &mut [Limb], c: Limb) -> bool {
       if c == 0 {
@@ -2243,12 +2255,12 @@ macro_rules! limb_layer {
     /// The working space that the steps of a fold of products share: no block until a step's
     /// working space spills to the heap, and from then on one block of
     /// `overflowing_mul_bound(N, THRESHOLDS)` limbs for a storage of `N` limbs, in which every
-    /// later step computes. Dropping it frees the block.
+    /// later step computes. Dropping it frees the block, which the `zeroize` feature zeroes first.
     #[derive(Default)]
     pub struct ProductWork {
       /// The block, empty until a step takes it.
       #[cfg(any(feature = "std", feature = "alloc"))]
-      block: $crate::std::vec::Vec<Limb>,
+      block: $crate::int::work::WorkBuf<Limb>,
     }
 
     /// `lhs * rhs` modulo `2^(B * N)`, and whether the product is `2^(B * N)` or more, as
@@ -2290,7 +2302,7 @@ macro_rules! limb_layer {
           if !fits_allocation(bound, isize::MAX as usize) {
             return overflowing_mul(lhs, rhs);
           }
-          work.block = $crate::std::vec![0; bound];
+          work.block = $crate::int::work::WorkBuf::new($crate::std::vec![0; bound]);
         }
         // The body takes operands of one limb or more, and a zero operand gives zero.
         if la == 0 || lb == 0 {
@@ -3372,14 +3384,15 @@ macro_rules! limb_layer {
 
     /// Calls `body` with `need` zeroed limbs of working space: from a local buffer of `SPILL_LIMBS`
     /// when it holds them, and otherwise from one zeroed heap allocation freed before this call
-    /// returns. Requires `need` limbs to fit an allocation, as `fits_allocation` checks.
+    /// returns, which the `zeroize` feature zeroes first. Requires `need` limbs to fit an
+    /// allocation, as `fits_allocation` checks.
     #[cfg(any(feature = "std", feature = "alloc"))]
     pub(crate) fn with_work<T>(need: usize, body: impl FnOnce(&mut [Limb]) -> T) -> T {
       if need <= SPILL_LIMBS {
         let mut local: [Limb; SPILL_LIMBS] = [0; SPILL_LIMBS];
         body(local.split_at_mut(need).0)
       } else {
-        let mut work: $crate::std::vec::Vec<Limb> = $crate::std::vec![0; need];
+        let mut work = $crate::int::work::WorkBuf::new($crate::std::vec![0; need]);
         body(&mut work)
       }
     }

@@ -65,6 +65,14 @@ thread_local! {
 
   /// The calls of `alloc_zeroed` on this thread, which `ALLOCATIONS` counts too.
   static ZEROED: Cell<usize> = const { Cell::new(0) };
+
+  /// Whether this thread is watched: it frees only blocks that it allocates meanwhile, and each of
+  /// them is looked at before it is freed.
+  static WATCHED: Cell<bool> = const { Cell::new(false) };
+
+  /// The blocks of this thread that held a byte that is not zero when they were freed, while it
+  /// was watched.
+  static DIRTY: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Adds one to `counter` on this thread.
@@ -79,13 +87,19 @@ fn count(counter: &'static LocalKey<Cell<usize>>) {
   let _ = counter.try_with(|calls| calls.set(calls.get().wrapping_add(1)));
 }
 
-// SAFETY: each method gives its arguments unchanged to the method of the same name of `System`
-// and returns what that returns. So what a caller must guarantee to this allocator is what
-// `System` requires, the blocks of this allocator are those of `System`, and `System` keeps the
-// contract of `GlobalAlloc` towards the caller. The counting touches no block and cannot unwind.
+// SAFETY: each method gives its arguments unchanged to the method of the same name of `System`, or
+// `alloc` to `alloc_zeroed`, which promises more, and returns what that returns. So what a caller
+// must guarantee to this allocator is what `System` requires, the blocks of this allocator are
+// those of `System`, and `System` keeps the contract of `GlobalAlloc` towards the caller. The
+// counting touches no block, the watch reads one before it is freed, and neither can unwind.
 unsafe impl GlobalAlloc for Counting {
   unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
     count(&ALLOCATIONS);
+    if WATCHED.try_with(Cell::get).unwrap_or(false) {
+      // Every byte of a block that is looked at has a value.
+      // SAFETY: the caller guarantees that `layout` has a size that is not zero.
+      return unsafe { System.alloc_zeroed(layout) };
+    }
     // SAFETY: the caller guarantees that `layout` has a size that is not zero.
     unsafe { System.alloc(layout) }
   }
@@ -99,6 +113,11 @@ unsafe impl GlobalAlloc for Counting {
 
   unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
     count(&ALLOCATIONS);
+    // A block that moves is freed as it is, and the bytes that it gains have no value, so it counts
+    // as one that was not zero, and the watch ends.
+    if WATCHED.try_with(Cell::take).unwrap_or(false) {
+      count(&DIRTY);
+    }
     // SAFETY: the caller guarantees that `ptr` is a block that this allocator, and so `System`,
     // has allocated and not freed, that `layout` is the layout it was allocated with, and that
     // `new_size` is not zero and does not overflow `isize` when it is rounded up to the alignment
@@ -108,6 +127,16 @@ unsafe impl GlobalAlloc for Counting {
 
   unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
     count(&FREES);
+    if WATCHED.try_with(Cell::get).unwrap_or(false) {
+      // SAFETY: the caller guarantees that `ptr` is a block of `layout.size()` bytes that nothing
+      // else uses, and it is freed only below. A watched thread frees only blocks that it allocated
+      // while it was watched, which were zeroed then, and the operations that are watched write
+      // integers alone, which have no padding. So every byte of them has a value.
+      let block = unsafe { std::slice::from_raw_parts(ptr, layout.size()) };
+      if block.iter().any(|byte| *byte != 0) {
+        count(&DIRTY);
+      }
+    }
     // SAFETY: the caller guarantees that `ptr` is a block that this allocator, and so `System`,
     // has allocated and not freed, and that `layout` is the layout it was allocated with.
     unsafe { System.dealloc(ptr, layout) }
@@ -5154,4 +5183,344 @@ mod with_rand {
 
   #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
   heap_rand!(triomphe_arc, TriompheArc);
+}
+
+#[cfg(feature = "borsh")]
+mod with_borsh {
+  use ::borsh::{from_slice, to_writer};
+  use karat::{FixedHash, b4096, i4096, typenum::U4096, u4096};
+
+  use super::*;
+
+  /// Writes `$value` into a buffer with room and reads it back, which allocates `$storage` blocks:
+  /// those of its storage.
+  macro_rules! round_trips {
+    ($storage:expr, $ty:ty, $value:expr) => {{
+      let value: $ty = black_box($value);
+      let mut out = Vec::<u8>::with_capacity(512);
+      allocates!(0, 0; to_writer(&mut out, &value)).unwrap();
+      let back = allocates!($storage, 0; from_slice::<$ty>(&out)).unwrap();
+      assert_eq!(back, value);
+    }};
+  }
+
+  #[test]
+  fn a_value_is_read_without_a_block_of_its_bytes() {
+    round_trips!(0, u4096, u4096::MAX);
+    round_trips!(0, i4096, i4096::MIN);
+    round_trips!(0, b4096, b4096::from_uint(u4096::MAX));
+    round_trips!(0, FixedBytes<U4096>, FixedBytes::<U4096>::repeat_byte(0xa5));
+    round_trips!(0, FixedHash<U4096>, FixedHash::<U4096>::repeat_byte(0xa5));
+  }
+
+  /// A value is checked before its storage is built, and a zero for a non-zero integer is refused
+  /// there too: a failure costs what the same failure costs in the inline storage, its error.
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  #[test]
+  fn a_boxed_value_is_built_once_it_is_checked() {
+    type Boxed = Uint<U4096, Box<[u64; 64]>>;
+    type BoxedNonZero = NonZeroUint<U4096, Box<[u64; 64]>>;
+    type BoxedNonZeroInt = NonZeroInt<U4096, Box<[u64; 64]>>;
+    type BoxedPartial = Int<U100, Box<[u64; 2]>>;
+
+    fn failure<T: ::borsh::BorshDeserialize>(bytes: &[u8]) -> [usize; 2] {
+      let (result, counts) = counted(|| from_slice::<T>(black_box(bytes)));
+      assert!(result.is_err());
+      counts
+    }
+
+    round_trips!(1, Boxed, <Boxed as FixedInteger>::max_value());
+
+    let zero = [0; 512];
+    let inline = failure::<NonZeroUint<U4096>>(&zero);
+    assert_eq!(failure::<BoxedNonZero>(&zero), inline);
+    assert_eq!(failure::<BoxedNonZeroInt>(&zero), inline);
+
+    let mut unused_bit = [0; 13];
+    unused_bit[12] = 0x10;
+    let inline = failure::<Int<U100>>(&unused_bit);
+    assert_eq!(failure::<BoxedPartial>(&unused_bit), inline);
+  }
+}
+
+#[cfg(feature = "postgres-types")]
+mod with_postgres_types {
+  use ::bytes::BytesMut;
+  use ::postgres_types::{FromSql, ToSql, Type};
+  use karat::{
+    Decimal, HalfEven, Rounded, Scaled,
+    typenum::{U8, U10, U18, U60, U8192},
+    u320, u4096,
+  };
+
+  use super::*;
+
+  /// Writes `value` as a `NUMERIC` into a buffer with room, which allocates `$blocks` blocks and
+  /// frees them, and reads it back, which allocates nothing.
+  macro_rules! round_trips {
+    ($blocks:expr, $ty:ty, $value:expr) => {{
+      let value: $ty = black_box($value);
+      let mut out = BytesMut::with_capacity(1 << 13);
+      allocates!($blocks, $blocks; value.to_sql(&Type::NUMERIC, &mut out)).unwrap();
+      let back = allocates!(0, 0; <$ty>::from_sql(&Type::NUMERIC, &out)).unwrap();
+      assert_eq!(back, value);
+    }};
+  }
+
+  #[test]
+  fn only_the_digits_of_a_long_integer_take_a_block() {
+    type Price = Decimal<U10, U8>;
+    type Amount = Decimal<U60, U18, u320>;
+
+    round_trips!(0, Price, "-64250.5".parse().unwrap());
+    round_trips!(0, Scaled<Price>, "-64250.500".parse().unwrap());
+    round_trips!(0, Rounded<Price, HalfEven>, Rounded::new(Price::MAX));
+    round_trips!(0, Amount, Amount::MAX);
+    round_trips!(0, u4096, u4096::MAX);
+    round_trips!(0, Uint<U8192>, Uint::<U8192>::ONE << 4118u32);
+    round_trips!(1, Uint<U8192>, Uint::<U8192>::ONE << 4119u32);
+    round_trips!(1, Uint<U8192>, Uint::<U8192>::MAX);
+    round_trips!(1, Int<U8192>, Int::<U8192>::MIN);
+  }
+
+  /// A value in a heap storage is read into the block that it returns.
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  #[test]
+  fn a_boxed_value_is_read_into_its_storage() {
+    type Boxed = Uint<U256, Box<[u64; 4]>>;
+
+    let mut out = BytesMut::with_capacity(1 << 13);
+    let value = black_box(Boxed::from_limbs([1, 2, 3, 4]));
+    allocates!(0, 0; value.to_sql(&Type::NUMERIC, &mut out)).unwrap();
+    let back = allocates!(1, 0; Boxed::from_sql(&Type::NUMERIC, &out)).unwrap();
+    assert_eq!(back, value);
+  }
+}
+
+#[cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc")))]
+mod zeroize_allocations {
+  use ::zeroize::{Zeroize, Zeroizing};
+  use karat::{
+    Decimal, FixedDecimal, FixedHash, HalfEven, Rounded, Scaled,
+    typenum::{U20, U56, U160, U4096},
+    web3::BoxedBloom,
+  };
+
+  use super::*;
+
+  #[test]
+  fn boxed_zeroize_is_in_place_and_preserves_allocation_counts() {
+    type BoxU256 = Uint<U256, Box<[u64; 4]>>;
+    type BoxI256 = Int<U256, Box<[u64; 4]>>;
+    type BoxU4096 = Uint<U4096, Box<[u64; 64]>>;
+    type BoxBits256 = FixedBits<U256, Box<[u64; 4]>>;
+    type BoxBytes256 = FixedBytes<U256, Box<[u64; 4]>>;
+    type BoxHash256 = FixedHash<U256, Box<[u64; 4]>>;
+    type BoxHash160 = FixedHash<U160, Box<[u8; 20]>>;
+    type BoxDec = Decimal<U20, U56, Int<U256, Box<[u64; 4]>>>;
+
+    let mut u256 = black_box(BoxU256::from_limbs([1, 2, 3, u64::MAX]));
+    let addr = address(&u256);
+    allocates!(0, 0; u256.zeroize());
+    assert!(u256.is_zero());
+    assert_eq!(address(&u256), addr);
+
+    let mut u4096 = black_box(BoxU4096::from_limbs([0xa5a5_5a5a_u64; 64]));
+    let addr = address(&u4096);
+    allocates!(0, 0; u4096.zeroize());
+    assert!(u4096.is_zero());
+    assert_eq!(address(&u4096), addr);
+
+    let mut i256 = black_box(BoxI256::from_limbs([u64::MAX; 4]));
+    let addr = address(&i256);
+    allocates!(0, 0; i256.zeroize());
+    assert!(i256.is_zero());
+    assert_eq!(address(&i256), addr);
+
+    let mut bits = black_box(BoxBits256::from_uint(BoxU256::from_limbs([0x55; 4])));
+    let addr = address(bits.as_uint());
+    allocates!(0, 0; bits.zeroize());
+    assert!(bits.as_uint().is_zero());
+    assert_eq!(bits.count_ones(), 0);
+    assert_eq!(address(bits.as_uint()), addr);
+
+    let mut bytes = black_box(BoxBytes256::repeat_byte(0xab));
+    let addr = std::ptr::from_ref(bytes.as_words());
+    allocates!(0, 0; bytes.zeroize());
+    assert!(bytes.is_zero());
+    assert_eq!(std::ptr::from_ref(bytes.as_words()), addr);
+
+    let mut bloom = black_box(BoxedBloom::repeat_byte(0x7f));
+    let addr = std::ptr::from_ref(bloom.as_words());
+    allocates!(0, 0; bloom.zeroize());
+    assert!(bloom.is_zero());
+    assert_eq!(std::ptr::from_ref(bloom.as_words()), addr);
+
+    let mut hash256 = black_box(BoxHash256::repeat_byte(0xde));
+    let addr = std::ptr::from_ref(hash256.as_words());
+    allocates!(0, 0; hash256.zeroize());
+    assert!(hash256.is_zero());
+    assert_eq!(std::ptr::from_ref(hash256.as_words()), addr);
+
+    let mut hash160 = black_box(BoxHash160::repeat_byte(0x33));
+    let addr = std::ptr::from_ref(hash160.as_words());
+    allocates!(0, 0; hash160.zeroize());
+    assert!(hash160.is_zero());
+    assert_eq!(std::ptr::from_ref(hash160.as_words()), addr);
+
+    let raw_dec = black_box(Box::new([123_456u64, 789, 0, 0]));
+    let addr = std::ptr::from_ref(&*raw_dec);
+    let mut dec = black_box(BoxDec::from_repr(BoxI256::from(raw_dec)).unwrap());
+    allocates!(0, 0; dec.zeroize());
+    assert!(dec.is_zero());
+    assert_eq!(address(&dec.repr()), addr);
+
+    let raw_scaled = black_box(Box::new([222_333u64, 444, 0, 0]));
+    let addr = std::ptr::from_ref(&*raw_scaled);
+    let mut scaled = black_box(Scaled::new(
+      BoxDec::from_repr(BoxI256::from(raw_scaled)).unwrap(),
+      8,
+    ));
+    allocates!(0, 0; scaled.zeroize());
+    assert!(scaled.value().is_zero());
+    assert_eq!(scaled.scale(), 0);
+    assert_eq!(address(&scaled.into_value().repr()), addr);
+
+    let raw_rounded = black_box(Box::new([555_666u64, 777, 0, 0]));
+    let addr = std::ptr::from_ref(&*raw_rounded);
+    let mut rounded: Rounded<BoxDec, HalfEven> = black_box(Rounded::new(
+      BoxDec::from_repr(BoxI256::from(raw_rounded)).unwrap(),
+    ));
+    allocates!(0, 0; rounded.zeroize());
+    assert!(rounded.as_inner().is_zero());
+    assert_eq!(address(&rounded.into_inner().repr()), addr);
+
+    let mut wrap = black_box(Wrapping(BoxU256::from_limbs([9, 8, 7, 6])));
+    let addr = address(&wrap.0);
+    allocates!(0, 0; wrap.zeroize());
+    assert!(wrap.0.is_zero());
+    assert_eq!(address(&wrap.0), addr);
+
+    let mut sat = black_box(Saturating(BoxI256::from_limbs([u64::MAX; 4])));
+    let addr = address(&sat.0);
+    allocates!(0, 0; sat.zeroize());
+    assert!(sat.0.is_zero());
+    assert_eq!(address(&sat.0), addr);
+
+    // Dropping `Zeroizing<BoxU256>` zeroes in place and frees once without allocating.
+    let secret = black_box(Zeroizing::new(BoxU256::from_limbs([0xdead_beef; 4])));
+    allocates!(0, 1; drop(secret));
+  }
+
+  #[test]
+  fn working_space_drop_zeroize_adds_zero_allocations() {
+    type BoxU256 = Uint<U256, Box<[u64; 4]>>;
+    type BoxU4096 = Uint<U4096, Box<[u64; 64]>>;
+
+    let div_a = black_box(BoxU256::from_limbs([5, 0, 0, 1]));
+    let div_b = black_box(BoxU256::from_limbs([3, 1, 0, 0]));
+    let one_limb = black_box(BoxU256::from_limbs([7, 0, 0, 0]));
+    let coprime = black_box(BoxU256::from_limbs([5, 0, 2, 0]));
+    let no_inv = black_box(BoxU256::from_limbs([3, 0, 6, 0]));
+    let mod_odd = black_box(BoxU256::from_limbs([3, 0, 12, 0]));
+    let wide_g1 = black_box(BoxU256::from_limbs([0, 0, 6, 0]));
+    let wide_g2 = black_box(BoxU256::from_limbs([0, 0, 10, 0]));
+
+    let mut pow_res = allocates!(1 + WORK, WORK; div_a.pow_mod(&one_limb, &mod_odd));
+    allocates!(0, 0; pow_res.zeroize());
+    assert!(pow_res.is_zero());
+
+    let mut inv_res = allocates!(1 + WORK, WORK; coprime.inv_mod(&mod_odd)).unwrap();
+    allocates!(0, 0; inv_res.zeroize());
+    assert!(inv_res.is_zero());
+
+    assert!(allocates!(WORK, WORK; no_inv.inv_mod(&mod_odd)).is_none());
+    allocates!(1 + WORK, WORK; div_a.mul_mod(&div_b, &mod_odd));
+    allocates!(1 + WORK, WORK; wide_g1.gcd(&wide_g2));
+    allocates!(3 + WORK, WORK; wide_g1.extended_gcd(&wide_g2));
+
+    let mut limbs_a = [0u64; 64];
+    let mut limbs_b = [0u64; 64];
+    limbs_a[..32].fill(3);
+    limbs_b[..32].fill(5);
+    let a4096 = black_box(BoxU4096::from_limbs(limbs_a));
+    let b4096 = black_box(BoxU4096::from_limbs(limbs_b));
+    let odd4096 = black_box(<BoxU4096 as FixedInteger>::max_value());
+    allocates!(1 + WORK, WORK; &a4096 * &b4096);
+    allocates!(1 + WORK, WORK; a4096.mul_redc(&b4096, &odd4096, 1));
+    allocates!(1 + WORK, WORK; a4096.square_redc(&odd4096, 1));
+  }
+
+  /// The blocks that `operation` freed, and those among them that held a byte that is not zero. It
+  /// must free only blocks that it allocates. Its result is freed after the watch.
+  fn freed<T>(operation: impl FnOnce() -> T) -> [usize; 2] {
+    DIRTY.set(0);
+    WATCHED.set(true);
+    let (result, [_, frees]) = counted(operation);
+    WATCHED.set(false);
+    drop(result);
+    [frees, DIRTY.get()]
+  }
+
+  /// Every block that karat allocates for itself is zero when it is freed. A wide operation takes
+  /// one only above `WORK_STACK`, and the iterator of the digits at every width.
+  #[test]
+  fn a_block_is_zeroed_before_it_is_freed() {
+    type Boxed = Uint<U4096, Box<[u64; 64]>>;
+
+    macro_rules! frees_zeroed {
+      ($blocks:expr; $operation:expr) => {
+        assert_eq!(
+          freed(|| $operation),
+          [$blocks, 0],
+          "{}",
+          stringify!($operation)
+        )
+      };
+    }
+
+    // The watch sees a block that is not zero.
+    assert_eq!(freed(|| drop(black_box(vec![3u64; 64]))), [1, 1]);
+
+    let half = |limb: u64| {
+      let mut limbs = [0u64; 64];
+      limbs[..32].fill(limb);
+      black_box(Boxed::from_limbs(limbs))
+    };
+    let (a, b) = (half(3), half(5));
+    let one = black_box(<Boxed as IntegerOne>::one());
+    let odd = black_box(<Boxed as FixedInteger>::max_value());
+
+    frees_zeroed!(WORK; &a * &b);
+    frees_zeroed!(WORK; &odd / &b);
+    frees_zeroed!(WORK; &odd % &b);
+    frees_zeroed!(WORK; a.wrapping_pow(3));
+    frees_zeroed!(WORK; odd.gcd(&a));
+    frees_zeroed!(WORK; odd.extended_gcd(&a));
+    frees_zeroed!(WORK; odd.checked_lcm(&a));
+    frees_zeroed!(WORK; a.mul_redc(&b, &odd, 1));
+    frees_zeroed!(WORK; a.square_redc(&odd, 1));
+    frees_zeroed!(WORK; a.mul_mod(&b, &odd));
+    frees_zeroed!(WORK; a.inv_mod(&odd));
+    frees_zeroed!(WORK; a.pow_mod(&b, &odd));
+    // The steps of a product share one block.
+    frees_zeroed!(WORK; [&a, &b, &one].into_iter().product::<Boxed>());
+
+    // The digits of an iterator that is read to its end, and of one that is not.
+    frees_zeroed!(1; odd.to_base_be(10).count());
+    frees_zeroed!(1; odd.to_base_be(10).next());
+  }
+
+  /// So are the groups of a long integer on their way to PostgreSQL.
+  #[cfg(feature = "postgres-types")]
+  #[test]
+  fn the_groups_of_a_numeric_are_zeroed_before_they_are_freed() {
+    use ::postgres_types::{ToSql, Type};
+    use karat::typenum::U8192;
+
+    let value = black_box(Uint::<U8192>::MAX);
+    let mut out = ::bytes::BytesMut::with_capacity(1 << 13);
+    let blocks = freed(|| value.to_sql(&Type::NUMERIC, &mut out).unwrap());
+    assert_eq!(blocks, [1, 0]);
+  }
 }

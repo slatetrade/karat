@@ -541,6 +541,12 @@ macro_rules! heap_bytes_storage {
       fn set_bit(&mut self, index: u32, value: bool, bits: u32, token: Token) {
         <[L; N] as BytesCoreMut>::set_bit(self.borrow_mut(), index, value, bits, token);
       }
+
+      #[cfg(feature = "zeroize")]
+      #[inline]
+      fn zeroize_repr(&mut self, token: Token) {
+        <[L; N] as BytesCoreMut>::zeroize_repr(BorrowMut::<[L; N]>::borrow_mut(self), token);
+      }
     }
 
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
