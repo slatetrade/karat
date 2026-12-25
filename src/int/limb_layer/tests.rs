@@ -727,8 +727,8 @@ macro_rules! limb_layer_tests {
     }
 
     /// The closed-form bounds of `gcd`, `checked_lcm_bits` and `extended_gcd` at 65536 bits, where
-    /// an array is 8 KiB and the five arrays of the first two and the six of the third pass the
-    /// 16-bit limit, 32,767 bytes, select the fallback there, and fit the host's limit.
+    /// an array is 8 KiB and each takes five arrays or more, pass the 16-bit limit, 32,767 bytes,
+    /// and select the fallback there, and fit the host's limit.
     #[test]
     fn gcd_family_blocks_fit_an_allocation() {
       let (narrow, host) = (i16::MAX as usize, isize::MAX as usize);
@@ -737,6 +737,29 @@ macro_rules! limb_layer_tests {
         gcd_bound(widest, THRESHOLDS),
         checked_lcm_bound(widest, THRESHOLDS),
         extended_gcd_bound(widest, THRESHOLDS),
+      ] {
+        assert!(!fits_allocation(bound, narrow), "{bound} limbs");
+        assert!(fits_allocation(bound, host), "{bound} limbs");
+      }
+    }
+
+    /// The closed-form bounds of the Montgomery products and of the arithmetic modulo a modulus at
+    /// 65536 bits, where an array is 8 KiB and each operation takes four arrays or more, pass the
+    /// 16-bit limit, 32,767 bytes, and select the fallback there, and fit the host's limit. The
+    /// inverse modulo a power of two takes three arrays, which fit both.
+    #[test]
+    fn modular_blocks_fit_an_allocation() {
+      let (narrow, host) = (i16::MAX as usize, isize::MAX as usize);
+      let widest = 65536 / B as usize;
+      assert!(fits_allocation(inv_ring_bound(widest, THRESHOLDS), narrow));
+      for bound in [
+        mul_redc_bound(widest, THRESHOLDS),
+        square_redc_bound(widest, THRESHOLDS),
+        mul_mod_bound(widest, THRESHOLDS),
+        add_mod_bound(widest, THRESHOLDS),
+        neg_mod_bound(widest, THRESHOLDS),
+        inv_mod_bound(widest, THRESHOLDS),
+        pow_mod_bound(widest, THRESHOLDS),
       ] {
         assert!(!fits_allocation(bound, narrow), "{bound} limbs");
         assert!(fits_allocation(bound, host), "{bound} limbs");
@@ -1599,6 +1622,11 @@ macro_rules! limb_layer_tests {
         square_toom3: 5,
         division_halves: 4,
         hensel_halves: 2,
+        whole_inverse: 2,
+        gcd_long: usize::MAX,
+        gcdext_long: usize::MAX,
+        hgcd: usize::MAX,
+        matrix_strassen: usize::MAX,
       },
       Thresholds {
         karatsuba: 3,
@@ -1610,6 +1638,11 @@ macro_rules! limb_layer_tests {
         square_toom3: 5,
         division_halves: 4,
         hensel_halves: 3,
+        whole_inverse: 3,
+        gcd_long: usize::MAX,
+        gcdext_long: usize::MAX,
+        hgcd: usize::MAX,
+        matrix_strassen: usize::MAX,
       },
       Thresholds {
         karatsuba: 4,
@@ -1621,6 +1654,11 @@ macro_rules! limb_layer_tests {
         square_toom3: 6,
         division_halves: 5,
         hensel_halves: 4,
+        whole_inverse: 4,
+        gcd_long: usize::MAX,
+        gcdext_long: usize::MAX,
+        hgcd: usize::MAX,
+        matrix_strassen: usize::MAX,
       },
     ];
 
@@ -2363,8 +2401,11 @@ macro_rules! limb_layer_tests {
 
     /// Under every `karat_work_stack`, the local buffer of the stack-only shells beside the
     /// products is a kibibyte, and neither the buffer of the products nor the arrays that they
-    /// declare pass `TABLE_BUDGET`. For operands of four limbs in a storage of 128, each buffer
-    /// holds the working space of its shells.
+    /// declare pass `TABLE_BUDGET`. For operands and moduli of four limbs in a storage of 128, each
+    /// buffer holds the working space of its shells, but for those of the Montgomery products and
+    /// of the inverse modulo a power of two, whose working space grows with the width. Where the
+    /// arrays of these three pass the budget, they take the buffer only if the arrays are larger: a
+    /// lower limit takes no more stack than the default.
     #[test]
     fn stack_only_buffers_and_their_limits() {
       assert_eq!(LOCAL_LIMBS * LIMB_BYTES, 1024);
@@ -2382,6 +2423,10 @@ macro_rules! limb_layer_tests {
       }
       const N: usize = 128;
       let (t, n) = (THRESHOLDS, 4);
+      let limbs: [Limb; 8] = [1; 8];
+      let (double, short) = (MagSlice::<false>::plain(&limbs), MagSlice::plain(&limbs[..n]));
+      let exp = ones(17);
+      let table = (0, table_arrays(N) * N);
       for (shell, need) in [
         ("widening_mul", 2 * n + multiply_need(n, n, t)),
         ("overflowing_mul", overflowing_mul_need(n, n, N, t)),
@@ -2395,8 +2440,24 @@ macro_rules! limb_layer_tests {
         ("gcd", gcd_need(n, n, t)),
         ("checked_lcm_bits", checked_lcm_need(n, n, N, t)),
         ("extended_gcd", extended_gcd_need(n, n, t)),
+        ("mul_mod", mul_mod_need(n, n, n, t)),
+        ("add_mod", add_mod_need(double, double, short, t)),
+        ("neg_mod", residue_need(double, short, t)),
+        ("inv_mod", inv_mod_need(n, n, t)),
+        ("pow_mod", pow_mod_need(short, MagSlice::plain(&exp), short, table, t)),
       ] {
         assert!(need <= LOCAL_LIMBS, "{shell}: {need} limbs");
+      }
+      for storage in 0..=1024 {
+        for (arrays, plain) in [
+          (inv_ring_arrays(storage), 0),
+          (mul_redc_arrays(storage), 0),
+          (square_redc_arrays(storage), 2),
+        ] {
+          if over_budget(arrays, plain, storage) && !buffer_passes_budget(plain, storage) {
+            assert!(arrays * storage > LOCAL_LIMBS, "{storage} limbs");
+          }
+        }
       }
     }
 
@@ -4359,7 +4420,21 @@ macro_rules! limb_layer_tests {
       square_toom3: 32,
       division_halves: 4,
       hensel_halves: 4,
+      whole_inverse: 4,
+      gcd_long: usize::MAX,
+      gcdext_long: usize::MAX,
+      hgcd: usize::MAX,
+      matrix_strassen: usize::MAX,
     };
+
+    /// The lengths from which `THRESHOLDS` takes the half-GCD steps, and those a limb below, where
+    /// 65536 bits have as many limbs: for limbs of 8 and 16 bits there are none.
+    fn lengths_around_the_long_steps() -> impl Iterator<Item = usize> {
+      [THRESHOLDS.gcd_long, THRESHOLDS.gcdext_long]
+        .into_iter()
+        .filter(|&n| n <= WIDE)
+        .flat_map(|n| [n - 1, n])
+    }
 
     /// Checks `gcd_need`, `checked_lcm_need` and `extended_gcd_need` against their closed-form
     /// bounds and shell array counts up to 1024 limbs (64 under Miri) and at a stride to 8192
@@ -4378,9 +4453,9 @@ macro_rules! limb_layer_tests {
         let g_bound = gcd_bound(n, THRESHOLDS);
         let l_bound = checked_lcm_bound(n, THRESHOLDS);
         let e_bound = extended_gcd_bound(n, THRESHOLDS);
-        assert!(g_bound <= gcd_arrays(n) * n, "{n} limbs");
-        assert!(l_bound <= checked_lcm_arrays(n) * n, "{n} limbs");
-        assert!(e_bound <= extended_gcd_arrays(n) * n, "{n} limbs");
+        assert!(g_bound <= gcd_arrays(n).saturating_mul(n), "{n} limbs");
+        assert!(l_bound <= checked_lcm_arrays(n).saturating_mul(n), "{n} limbs");
+        assert!(e_bound <= extended_gcd_arrays(n).saturating_mul(n), "{n} limbs");
         if (B as usize) * n > 128 {
           for lb in [1, n / 2 + 1, n] {
             assert!(gcd_need(n, lb, THRESHOLDS) <= g_bound, "{n} and {lb}");
@@ -4396,13 +4471,18 @@ macro_rules! limb_layer_tests {
         }
       }
       if !cfg!(miri) {
-        for n in (1024..=8192).step_by(37) {
+        let mut wide_ns: Vec<usize> = (1024..=8192).step_by(37).collect();
+        wide_ns.extend([2048, 8192]);
+        wide_ns.extend(lengths_around_the_long_steps());
+        wide_ns.sort_unstable();
+        wide_ns.dedup();
+        for n in wide_ns {
           let g_bound = gcd_bound(n, THRESHOLDS);
           let l_bound = checked_lcm_bound(n, THRESHOLDS);
           let e_bound = extended_gcd_bound(n, THRESHOLDS);
-          assert!(g_bound <= gcd_arrays(n) * n, "{n} limbs");
-          assert!(l_bound <= checked_lcm_arrays(n) * n, "{n} limbs");
-          assert!(e_bound <= extended_gcd_arrays(n) * n, "{n} limbs");
+          assert!(g_bound <= gcd_arrays(n).saturating_mul(n), "{n} limbs");
+          assert!(l_bound <= checked_lcm_arrays(n).saturating_mul(n), "{n} limbs");
+          assert!(e_bound <= extended_gcd_arrays(n).saturating_mul(n), "{n} limbs");
           assert!(gcd_need(n, n, THRESHOLDS) <= g_bound, "{n} limbs");
           assert!(
             checked_lcm_need(n, n, n, THRESHOLDS) <= l_bound,
@@ -5242,7 +5322,7 @@ macro_rules! limb_layer_tests {
       let (la, lb) = (tracked.len(), untracked.len());
       let n = la.max(lb);
       let (mut a, mut b): (Vec<Limb>, Vec<Limb>) = (vec![0; n + 1], vec![0; n]);
-      let (lens, in_order) = load_ordered(&mut a, &mut b, tracked, untracked);
+      let ((an, bn), in_order) = load_ordered(&mut a, &mut b, tracked, untracked);
       let [mut x, mut y] = above.map(|limb| {
         let mut magnitude: Vec<Limb> = vec![0; lb];
         magnitude[from..].fill(limb);
@@ -5258,7 +5338,7 @@ macro_rules! limb_layer_tests {
       let steps = extended_gcd_steps(
         &mut a,
         &mut b,
-        lens,
+        (an, bn, 1),
         &mut x,
         &mut y,
         &mut step_work,
@@ -5276,9 +5356,10 @@ macro_rules! limb_layer_tests {
     /// the untracked value. The factors are the Fibonacci numbers `F` and `F'` of index 738 and
     /// 737, of 512 and 511 bits, which take nine batches and then one division, and
     /// `(F << 100) + F'` and `F`, which take one more division, before the batches. A batch runs
-    /// over the limbs of the longer magnitude and those of the 65 bits that it can add, and a
-    /// division step over at most one limb more than the next magnitude has: the noise starts
-    /// right above both.
+    /// over the limbs of the longer magnitude and those of the 65 bits that it can add: the noise
+    /// starts right above them. A division step runs over at most two limbs more than the next
+    /// magnitude has, which is short after the first division, and the last one, which leaves no
+    /// remainder, takes no product.
     #[test]
     fn the_cosequence_runs_over_the_limbs_of_its_magnitudes() {
       const N: usize = 2048 / B as usize;
@@ -5304,6 +5385,66 @@ macro_rules! limb_layer_tests {
           tracked.bits(),
           untracked.bits()
         );
+      }
+    }
+
+    /// What `euclid_invert` returns for `value` modulo `modulus`, the larger one, and the two values
+    /// and the two magnitudes that it leaves, called as `invert_into` calls it but for the limbs of
+    /// the magnitudes from `from` up, which start as `above` and not as zeros.
+    fn euclid_invert_under(
+      above: [Limb; 2],
+      from: usize,
+      value: &[Limb],
+      modulus: &[Limb],
+      t: Thresholds,
+    ) -> (Option<bool>, [Vec<Limb>; 2], [Vec<Limb>; 2]) {
+      let lm = modulus.len();
+      let (mut a, mut b) = (modulus.to_vec(), value.to_vec());
+      a.push(0);
+      b.resize(lm, 0);
+      let [mut x, mut y] = above.map(|limb| {
+        let mut magnitude: Vec<Limb> = vec![0; lm];
+        magnitude[from..].fill(limb);
+        magnitude
+      });
+      y[0] = 1;
+      let step_room = inv_mod_need(value.len(), lm, t) - (3 * lm + 1);
+      let mut step_work: Vec<Limb> = vec![0; step_room];
+      let odd = euclid_invert::<true>(&mut x, &mut y, &mut a, &mut b, &mut step_work, t);
+      (odd, [a, b], [x, y])
+    }
+
+    /// The steps of `inv_mod` run over the limbs that the magnitudes of the cosequence have reached,
+    /// and over none above: Lehmer's at `THRESHOLDS`, and the half-GCD ones, which `extended_gcd`
+    /// takes too, at lowered thresholds. The noise and the values are those of
+    /// `the_cosequence_runs_over_the_limbs_of_its_magnitudes`. A half-GCD step runs over one limb
+    /// more than the longer magnitude and the longest entry of its matrix have together, which for
+    /// these values is at most two more than the next magnitude has.
+    #[test]
+    fn the_inverse_runs_over_the_limbs_of_its_magnitudes() {
+      const N: usize = 2048 / B as usize;
+      let g = bigint::max(1024, false);
+      let (f_prev, f) = fibonacci(737);
+      let long = (&f << 100u32) + &f_prev;
+      let limbs = |bits: u64| bits.div_ceil(u64::from(B)) as usize;
+      for (value, modulus) in [(&f_prev, &f), (&f, &long)] {
+        let from = limbs(modulus.bits()) + limbs(65).max(2);
+        let [a, b]: [[Limb; N]; 2] =
+          [value, modulus].map(|factor| bigint::to_limbs_of(&(&g * factor), false).unwrap());
+        let (a, b) = (trim(&a), trim(&b));
+        assert!(from < b.len(), "no limb is left for the noise");
+        for (set, t) in [THRESHOLDS].into_iter().chain(LOWERED_HGCD).enumerate() {
+          let noise = [Limb::MAX, 1];
+          let mut expected = euclid_invert_under([0; 2], from, a, b, t);
+          for (magnitude, limb) in expected.2.iter_mut().zip(noise) {
+            magnitude[from..].fill(limb);
+          }
+          assert!(
+            euclid_invert_under(noise, from, a, b, t) == expected,
+            "the steps for a factor of {} bits at thresholds {set} touch the noise from limb {from}",
+            modulus.bits()
+          );
+        }
       }
     }
 
@@ -5777,17 +5918,18 @@ macro_rules! limb_layer_tests {
     /// half its most limbs and of all of them by the longest value that keeps the product within
     /// `n + 1` limbs: so none of them takes `PLAIN` there. For the dividends of every length up to
     /// 400 limbs and then of every 97th to 2048 (to the widest storage, 512, for limbs of 128
-    /// bits), with every divisor below them. The needs evaluate at `PLAIN` too, where every
-    /// threshold saturates.
+    /// bits), with every divisor below them, and for narrower limbs, whose steps have no half-GCD
+    /// ones before them, on to the limbs of 65536 bits with every 7th divisor. The needs evaluate
+    /// at `PLAIN` too, where every threshold saturates.
     #[test]
     #[cfg_attr(miri, ignore = "Miri runs the needs of every pair of lengths slowly")]
     fn the_steps_fit_the_needs_at_the_thresholds() {
-      let widest = if B == 128 { 512 } else { 2048 };
+      let widest = if B == 128 { 512 } else { WIDE.max(2048) };
       let lengths = (2..=400.min(widest)).chain((401..=widest).step_by(97));
       for n in lengths {
         let step_room = gcd_need(n, n, THRESHOLDS) - (2 * n + 1);
         let extended_room = extended_gcd_need(n, n, THRESHOLDS) - (2 * n + 1);
-        for bn in 1..=n {
+        for bn in (1..=n).step_by(if n > 2048 { 7 } else { 1 }) {
           for nn in [n, n + 1] {
             if bn >= THRESHOLDS.division_halves && n >= bn + THRESHOLDS.division_halves {
               let halves = divide_by_halves_need(nn, bn, THRESHOLDS);
@@ -6198,13 +6340,2268 @@ macro_rules! limb_layer_tests {
         );
       }
     }
+
+    /// Lowered half-GCD threshold sets forcing multi-level `hgcd` recursion, backed-off wide
+    /// quotient steps, both `p = an / 2` and `p = an / 3` cosequence steps, Strassen's
+    /// seven-product matrix product (`matrix_strassen: 2` and `3`), and the eight-product fallback
+    /// (`matrix_strassen: usize::MAX`) on modest limb counts.
+    const LOWERED_HGCD: [Thresholds; 3] = [
+      Thresholds {
+        karatsuba: 4,
+        square_karatsuba: 4,
+        low_product: 4,
+        toom4: 64,
+        square_toom4: 64,
+        toom3: 32,
+        square_toom3: 32,
+        division_halves: 4,
+        hensel_halves: 4,
+        whole_inverse: 4,
+        gcd_long: 8,
+        gcdext_long: 7,
+        hgcd: 4,
+        matrix_strassen: 2,
+      },
+      Thresholds {
+        karatsuba: 4,
+        square_karatsuba: 4,
+        low_product: 4,
+        toom4: 64,
+        square_toom4: 64,
+        toom3: 32,
+        square_toom3: 32,
+        division_halves: 4,
+        hensel_halves: 4,
+        whole_inverse: 4,
+        gcd_long: 9,
+        gcdext_long: 8,
+        hgcd: 5,
+        matrix_strassen: 3,
+      },
+      Thresholds {
+        karatsuba: 4,
+        square_karatsuba: 4,
+        low_product: 4,
+        toom4: 64,
+        square_toom4: 64,
+        toom3: 32,
+        square_toom3: 32,
+        division_halves: 5,
+        hensel_halves: 4,
+        whole_inverse: 4,
+        gcd_long: 12,
+        gcdext_long: 10,
+        hgcd: 6,
+        matrix_strassen: usize::MAX,
+      },
+    ];
+
+    /// Checks the bodies of `gcd`, `checked_lcm_bits`, `extended_gcd` and `inv_mod` with their
+    /// half-GCD steps on `lhs` and `rhs` of `N` limbs, without the low zero limbs that both have,
+    /// under half-GCD thresholds `t` in exact-need `Limb::MAX`-filled and zero-filled working
+    /// slices, asserting bit-for-bit equality with `PLAIN` (Lehmer) and with `num-bigint` /
+    /// `num-integer`.
+    fn assert_hgcd_pair_matches_lehmer<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      t: Thresholds,
+    ) {
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+      assert!(la >= 1 && lb >= 1);
+      let full_bits = B * N as u32;
+      let max = bigint::max(full_bits, false);
+      let (big_a, big_b) = (
+        bigint::from_limbs(lhs, false),
+        bigint::from_limbs(rhs, false),
+      );
+      let (a, b, at) = trimmed(lhs, rhs);
+
+      let plain_g = gcd_in_its_need(lhs, rhs, 0, PLAIN);
+      assert_eq!(bigint::from_limbs(&plain_g, false), big_gcd(&big_a, &big_b));
+      let need_g = gcd_need(a.len(), b.len(), t);
+      for fill in [Limb::MAX, 0] {
+        let mut work = vec![fill; need_g];
+        let got_g = gcd_body::<N, true>(a, b, at, &mut work, t);
+        assert_eq!(got_g, plain_g, "hgcd gcd mismatch on ({big_a}, {big_b})");
+      }
+
+      let exact_l = big_lcm(&big_a, &big_b);
+      let expected_l = (exact_l <= max).then_some(exact_l);
+      let need_l = checked_lcm_need(a.len(), b.len(), N - at, t);
+      for fill in [Limb::MAX, 0] {
+        let mut work = vec![fill; need_l];
+        let got_l = checked_lcm_bits_body::<N, true>(a, b, at, full_bits, &mut work, t);
+        assert_eq!(
+          got_l.map(|v| bigint::from_limbs(&v, false)),
+          expected_l,
+          "hgcd lcm mismatch on ({big_a}, {big_b})"
+        );
+      }
+
+      let plain_ext = extended_gcd_in_its_need(lhs, rhs, 0, PLAIN);
+      assert_eq!(
+        (
+          bigint::from_limbs(&plain_ext.0, false),
+          bigint::from_limbs(&plain_ext.1, true),
+          bigint::from_limbs(&plain_ext.2, true),
+        ),
+        big_extended_gcd(&big_a, &big_b)
+      );
+      let need_e = extended_gcd_need(a.len(), b.len(), t);
+      for fill in [Limb::MAX, 0] {
+        let mut work = vec![fill; need_e];
+        let got_ext = extended_gcd_body::<N, true>(a, b, at, &mut work, t);
+        assert_eq!(
+          got_ext, plain_ext,
+          "hgcd extended_gcd mismatch on ({big_a}, {big_b})"
+        );
+      }
+
+      if !is_one(rhs) {
+        let (value, modulus) = (mag_slice(lhs), mag_slice(rhs));
+        let plain_inv = {
+          let need_p = inv_mod_need(la, lb, PLAIN);
+          let mut ws = vec![0; need_p];
+          inv_mod_in::<N, false>(value, modulus, &mut ws, PLAIN)
+        };
+        assert_eq!(
+          plain_inv.map(|v| bigint::from_limbs(&v, false)),
+          big_a.modinv(&big_b)
+        );
+        let need_i = inv_mod_need(la, lb, t);
+        for fill in [Limb::MAX, 0] {
+          let mut work = vec![fill; need_i];
+          let got_inv = inv_mod_body::<N, false, true>(value, modulus, &mut work, t);
+          assert_eq!(
+            got_inv, plain_inv,
+            "hgcd inv_mod mismatch on ({big_a}, {big_b})"
+          );
+        }
+      }
+    }
+
+    /// Runs `hgcd` at `t` on two values of `n` limbs, zeros above the shorter one, in the working
+    /// space that `hgcd_need_upto` gives, and checks against `num-bigint` that its matrix, of
+    /// determinant one, gives both from the two that it leaves, that these have more than
+    /// `n / 2 + 1` limbs, and the longer one as many as it returns. Returns whether it took a step:
+    /// without one it leaves the values as they were.
+    fn check_hgcd(lhs: &[Limb], rhs: &[Limb], t: Thresholds) -> bool {
+      let n = lhs.len();
+      let (mut a, mut b) = (lhs.to_vec(), rhs.to_vec());
+      let mut entries: Vec<Limb> = vec![Limb::MAX; hgcd_matrix_limbs(n)];
+      let mut work: Vec<Limb> = vec![Limb::MAX; hgcd_need_upto(n, t)];
+      let (mut mat, _) = init_hgcd_matrix(&mut entries, n);
+      let nn = hgcd(&mut a, &mut b, &mut mat, &mut work, t);
+
+      let big = |limbs: &[Limb]| bigint::from_limbs(limbs, false);
+      let (m00, m01, m10, m11) = (big(mat.m00), big(mat.m01), big(mat.m10), big(mat.m11));
+      let (an, bn) = (slice_significant(&a), slice_significant(&b));
+      let (la, lb) = (slice_significant(lhs), slice_significant(rhs));
+      let case = format!("{la} and {lb} limbs in {n}, now {an} and {bn}");
+      assert_eq!(&m00 * &m11 - &m01 * &m10, BigInt::from(1u8), "{case}");
+      assert_eq!(&m00 * big(&a) + &m01 * big(&b), big(lhs), "{case}");
+      assert_eq!(&m10 * big(&a) + &m11 * big(&b), big(rhs), "{case}");
+      if nn == 0 {
+        assert!(a == lhs && b == rhs, "{case}");
+      } else {
+        assert!(an.min(bn) > n / 2 + 1 && an.max(bn) == nn, "{case}");
+      }
+      nn > 0
+    }
+
+    /// `hgcd` by itself, at the lowered thresholds in every length up to 24 limbs, and at the
+    /// crate's own right below the length from which it splits its operands and at twice that,
+    /// where the halves split again. The second value has as many limbs as the first, one fewer,
+    /// and the two lengths around the `n / 2 + 1` limbs that both must pass for a step. It comes
+    /// second and first, and the first value comes with itself.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn hgcd_matrix_gives_the_operands_from_what_is_left() {
+      const N: usize = 2 * THRESHOLDS.hgcd + 5;
+      let mut rng = Rng(0x7a3c_4d01);
+      let mut steps = |n: usize, t: Thresholds| {
+        let s = n / 2 + 1;
+        let mut count = 0;
+        for length in [n, (n - 1).max(1), (s + 1).min(n), s.min(n)] {
+          let (a, b) = (rng.significant::<N>(n), rng.significant::<N>(length));
+          let (a, b) = (&a[..n], &b[..n]);
+          for (lhs, rhs) in [(a, b), (b, a), (a, a)] {
+            count += usize::from(check_hgcd(lhs, rhs, t));
+          }
+        }
+        count
+      };
+      let longest = if cfg!(miri) { 8 } else { 24 };
+      for t in LOWERED_HGCD {
+        let count: usize = (1..=longest).map(|n| steps(n, t)).sum();
+        assert!(count >= longest, "{count} pairs took a step");
+      }
+      if !cfg!(miri) {
+        for n in [THRESHOLDS.hgcd - 1, N] {
+          assert!(steps(n, THRESHOLDS) >= 4, "{n} limbs");
+        }
+      }
+    }
+
+    /// Exercises recursive `hgcd`, `hgcd_subdiv_step`, `hgcd_adjust` (including the top-limb carry
+    /// case), `matrix_mul` (Strassen and eight-product), `matrix_col0_gt_col1`, and exact tie
+    /// preservation across `gcd_body`, `checked_lcm_bits_body`, `extended_gcd_body` and
+    /// `inv_mod_body` in 32 limbs on exact-need `Limb::MAX`-filled and zero-filled slices against
+    /// `PLAIN` (Lehmer).
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn hgcd_matches_lehmer_and_preserves_ties() {
+      const N: usize = 32;
+      let mut rng = Rng(0x7a3c_3232);
+      let full_bits = B * N as u32;
+      let max = bigint::max(full_bits, false);
+
+      // Direct check that Strassen's 7-product `matrix_mul` and the 8-product schedule produce
+      // identical 2x2 products on multi-limb cofactor matrices.
+      {
+        let cap = hgcd_matrix_cap(16);
+        let mut buf_s = vec![0; 4 * cap];
+        let mut buf_8 = vec![0; 4 * cap];
+        let mut buf_m = vec![0; 4 * cap];
+        let (mut r_s, _) = init_hgcd_matrix(&mut buf_s, 16);
+        let (mut r_8, _) = init_hgcd_matrix(&mut buf_8, 16);
+        let (mut m_rhs, _) = init_hgcd_matrix(&mut buf_m, 16);
+        for k in 0..4 {
+          let (a0, a1, a2, a3) = (
+            (rng.limb() >> 2).max(1),
+            rng.limb() >> 2,
+            rng.limb() >> 2,
+            (rng.limb() >> 2).max(1),
+          );
+          r_s.m00[k] = a0;
+          r_s.m01[k] = a1;
+          r_s.m10[k] = a2;
+          r_s.m11[k] = a3;
+          r_8.m00[k] = a0;
+          r_8.m01[k] = a1;
+          r_8.m10[k] = a2;
+          r_8.m11[k] = a3;
+          m_rhs.m00[k] = (rng.limb() >> 2).max(1);
+          m_rhs.m01[k] = rng.limb() >> 2;
+          m_rhs.m10[k] = rng.limb() >> 2;
+          m_rhs.m11[k] = (rng.limb() >> 2).max(1);
+        }
+        r_s.n = 4;
+        r_8.n = 4;
+        m_rhs.n = 4;
+        let ws_len_s = matrix_mul_need_upto(cap, cap, LOWERED_HGCD[0]);
+        let ws_len_8 = matrix_mul_need_upto(cap, cap, LOWERED_HGCD[2]);
+        let mut ws_s = vec![Limb::MAX; ws_len_s];
+        let mut ws_8 = vec![Limb::MAX; ws_len_8];
+        matrix_mul(&mut r_s, &m_rhs, &mut ws_s, LOWERED_HGCD[0]);
+        matrix_mul(&mut r_8, &m_rhs, &mut ws_8, LOWERED_HGCD[2]);
+        assert_eq!(r_s.n, r_8.n);
+        assert_eq!(r_s.m00, r_8.m00);
+        assert_eq!(r_s.m01, r_8.m01);
+        assert_eq!(r_s.m10, r_8.m10);
+        assert_eq!(r_s.m11, r_8.m11);
+      }
+
+      let sets: &[Thresholds] = if cfg!(miri) {
+        &LOWERED_HGCD[..1]
+      } else {
+        &LOWERED_HGCD
+      };
+
+      for &t in sets {
+        // 1. Equal operands across lengths below and above `gcdext_long` and `gcd_long`.
+        let eq_lens: &[usize] = if cfg!(miri) {
+          &[7, 8, 12, 24]
+        } else {
+          &[1, 6, 7, 8, 9, 10, 12, 16, 24, 32]
+        };
+        for &len in eq_lens {
+          let v = rng.significant::<N>(len);
+          assert_hgcd_pair_matches_lehmer(&v, &v, t);
+        }
+
+        // 2. Constructed HGCD ties `(cu * g, cv * g)` with `g` both below and above
+        // `t.gcdext_long` / `t.gcd_long` (so ties surviving a subsequent failed HGCD call run),
+        // exercising both slot-0-last and slot-1-last reductions and odd/even `g`.
+        let wide_shift = 2 * B + 3;
+        let wide_q = BigInt::from(1u8) << wide_shift;
+        let wide_q1 = &wide_q + BigInt::from(1u8);
+        let mults: Vec<(BigInt, BigInt)> = if cfg!(miri) {
+          vec![
+            (BigInt::from(3u8), BigInt::from(2u8)),
+            (BigInt::from(2u8), BigInt::from(3u8)),
+            (BigInt::from(8u8), BigInt::from(5u8)),
+            (BigInt::from(5u8), BigInt::from(8u8)),
+            (wide_q1.clone(), wide_q.clone()),
+            (wide_q, wide_q1),
+          ]
+        } else {
+          vec![
+            (BigInt::from(2u8), BigInt::from(1u8)),
+            (BigInt::from(1u8), BigInt::from(2u8)),
+            (BigInt::from(3u8), BigInt::from(2u8)),
+            (BigInt::from(2u8), BigInt::from(3u8)),
+            (BigInt::from(5u8), BigInt::from(3u8)),
+            (BigInt::from(3u8), BigInt::from(5u8)),
+            (BigInt::from(8u8), BigInt::from(5u8)),
+            (BigInt::from(5u8), BigInt::from(8u8)),
+            (BigInt::from(13u8), BigInt::from(8u8)),
+            (BigInt::from(8u8), BigInt::from(13u8)),
+            (BigInt::from(34u8), BigInt::from(21u8)),
+            (BigInt::from(21u8), BigInt::from(34u8)),
+            (wide_q1.clone(), wide_q.clone()),
+            (wide_q, wide_q1),
+          ]
+        };
+        let g_lens: &[usize] = if cfg!(miri) {
+          &[8, 13]
+        } else {
+          &[6, 8, 10, 13, 18]
+        };
+        for &gn in g_lens {
+          for parity in [0, 1] {
+            let mut g_limbs = rng.significant::<N>(gn);
+            if parity == 0 {
+              g_limbs[0] |= 1;
+            } else {
+              g_limbs[0] &= !1;
+              if significant_limbs(&g_limbs) == 0 {
+                g_limbs[0] = 2.min(Limb::MAX);
+              }
+            }
+            let big_g = bigint::from_limbs(&g_limbs, false);
+            for (cu, cv) in &mults {
+              let (ua, va) = (cu * &big_g, cv * &big_g);
+              if ua <= max && va <= max {
+                let lhs: [Limb; N] = bigint::to_limbs_of(&ua, false).expect("fits");
+                let rhs: [Limb; N] = bigint::to_limbs_of(&va, false).expect("fits");
+                assert_hgcd_pair_matches_lehmer(&lhs, &rhs, t);
+              }
+            }
+          }
+        }
+
+        // 3. Explicit `hgcd_adjust` top-limb carry counterexample
+        // (`a' = 2^((p + 4) * B) + 2^(p * B) - 2`).
+        for p_ce in [3u32, 4, 5] {
+          let alpha = (BigInt::from(1u8) << (4 * B)) - BigInt::from(1u8);
+          let a_ce = ((&alpha * 2u8) << (p_ce * B))
+            + ((BigInt::from(1u8) << (p_ce * B)) - BigInt::from(1u8));
+          let b_ce = (&alpha * 3u8) << (p_ce * B);
+          if a_ce <= max && b_ce <= max {
+            let lhs: [Limb; N] = bigint::to_limbs_of(&a_ce, false).expect("fits");
+            let rhs: [Limb; N] = bigint::to_limbs_of(&b_ce, false).expect("fits");
+            assert_hgcd_pair_matches_lehmer(&lhs, &rhs, t);
+            assert_hgcd_pair_matches_lehmer(&rhs, &lhs, t);
+          }
+        }
+
+        // 4. Widest Fibonacci pair fitting in 32 limbs (both orders).
+        {
+          let (mut f0, mut f1) = (BigInt::from(1u8), BigInt::from(2u8));
+          while &f0 + &f1 <= max {
+            let next = &f0 + &f1;
+            f0 = f1;
+            f1 = next;
+          }
+          let a_fib: [Limb; N] = bigint::to_limbs_of(&f1, false).expect("fits");
+          let b_fib: [Limb; N] = bigint::to_limbs_of(&f0, false).expect("fits");
+          assert_hgcd_pair_matches_lehmer(&a_fib, &b_fib, t);
+          assert_hgcd_pair_matches_lehmer(&b_fib, &a_fib, t);
+        }
+
+        // 5. Large multi-limb quotient steps (backed-off `hgcd_subdiv_step` and outer fallback
+        // division) plus seeded random pairs across parity combinations.
+        let draws = if cfg!(miri) { 4 } else { 40 };
+        for i in 0..draws {
+          let la = t.gcdext_long + (i % (N - t.gcdext_long + 1));
+          let lb = if i % 4 == 0 {
+            (la / 2).max(1)
+          } else {
+            1 + (i * 5) % la
+          };
+          let mut lhs = rng.significant::<N>(la);
+          let mut rhs = rng.significant::<N>(lb);
+          match i % 3 {
+            0 => {
+              lhs[0] &= !1;
+              rhs[0] |= 1;
+              if significant_limbs(&lhs) == 0 {
+                lhs[la - 1] = 1;
+              }
+            }
+            1 => {
+              lhs[0] |= 1;
+              rhs[0] &= !1;
+              if significant_limbs(&rhs) == 0 {
+                rhs[lb - 1] = 1;
+              }
+            }
+            _ => {
+              lhs[0] |= 1;
+              rhs[0] |= 1;
+            }
+          }
+          assert_hgcd_pair_matches_lehmer(&lhs, &rhs, t);
+        }
+      }
+    }
+
+    /// Negated inverse `-m^-1 mod 2^64` for an odd `BigInt` modulus `m`, via `BigInt::modinv`.
+    fn big_montgomery_inv(modulus: &BigInt) -> u64 {
+      let two64 = BigInt::from(1u128 << 64);
+      let inv = (modulus % &two64)
+        .modinv(&two64)
+        .expect("odd modulus has inverse modulo 2^64");
+      u64::try_from((&two64 - inv) % &two64).expect("fits u64")
+    }
+
+    /// Checks a Montgomery product `got` of `a` and `b` modulo odd `m` at `bits` bits against
+    /// `num-bigint`: congruent to `a * b * 2^(-bits)` modulo `m`, equal to `(a * b * r_inv) % m`
+    /// when `a < m`, and strictly below `a` when `a >= m`.
+    fn assert_montgomery_product<const N: usize>(
+      got: &[Limb; N],
+      a: &BigInt,
+      b: &BigInt,
+      m: &BigInt,
+      r: &BigInt,
+      r_inv: &BigInt,
+      bits: u32,
+    ) {
+      assert!(fits_bits(got, bits), "{got:x?} fits {bits} bits");
+      let big_got = bigint::from_limbs(got, false);
+      assert_eq!(
+        (&big_got * r) % m,
+        (a * b) % m,
+        "congruence for {a} * {b} mod {m} at {bits} bits"
+      );
+      if a < m {
+        assert_eq!(
+          big_got,
+          (a * b * r_inv) % m,
+          "reduced range for {a} * {b} mod {m} at {bits} bits"
+        );
+      } else {
+        assert!(
+          big_got < *a,
+          "unreduced bound for {a} * {b} mod {m} at {bits} bits: got {big_got}"
+        );
+      }
+    }
+
+    /// Checks `mul_redc_bits`, `mul_redc_bits_at`, `mul_redc_cios`, `mul_redc_in`,
+    /// `square_redc_bits`, `square_redc_bits_at` and `square_redc_in` at every width from 1 to
+    /// `B * N` bits (or 1, `B` and `B * N` under Miri), against `num-bigint` and each other.
+    fn montgomery_at_every_width<const N: usize>() {
+      let mut rng = Rng(0x4830_a11b ^ N as u64);
+      let top = B * N as u32;
+      let widths: Vec<u32> = if cfg!(miri) {
+        let mut w = vec![1, B, top];
+        w.retain(|&bits| bits <= top);
+        w.sort_unstable();
+        w.dedup();
+        w
+      } else {
+        (1..=top).collect()
+      };
+      let draws = if cfg!(miri) {
+        2
+      } else if B <= 16 {
+        30
+      } else {
+        6
+      };
+      for bits in widths {
+        let r = BigInt::from(1u8) << bits;
+        let max = &r - 1u8;
+        let mut moduli = vec![BigInt::from(1u8), max.clone()];
+        if BigInt::from(3u8) <= max {
+          moduli.push(BigInt::from(3u8));
+        }
+        if bits >= 2 {
+          moduli.push((BigInt::from(1u8) << (bits - 1)) | BigInt::from(1u8));
+        }
+        for _ in 0..draws {
+          let draw = zero_extend(&rng.limbs::<N>(), bits);
+          moduli.push(bigint::from_limbs(&draw, false) | BigInt::from(1u8));
+        }
+        moduli.sort_unstable();
+        moduli.dedup();
+        for m in &moduli {
+          let m_limbs: [Limb; N] = bigint::to_limbs_of(m, false).expect("fits");
+          let inv = big_montgomery_inv(m);
+          let inv_limb = montgomery_limb_inverse(m_limbs[0], inv);
+          let r_inv = r.modinv(m).expect("odd modulus");
+          let m_sig = significant_limbs(&m_limbs);
+
+          let mut operands = vec![BigInt::ZERO, BigInt::from(1u8), m - 1u8, max.clone()];
+          for _ in 0..draws {
+            let draw = bigint::from_limbs(&zero_extend(&rng.limbs::<N>(), bits), false);
+            if *m > BigInt::ZERO {
+              operands.push(&draw % m);
+            }
+            operands.push(draw);
+          }
+          operands.retain(|v| *v <= max);
+          operands.sort_unstable();
+          operands.dedup();
+          let op_limbs: Vec<[Limb; N]> = operands
+            .iter()
+            .map(|v| bigint::to_limbs_of(v, false).expect("fits"))
+            .collect();
+
+          for (a, x) in operands.iter().zip(&op_limbs) {
+            let a_sig = significant_limbs(x);
+            let sq = square_redc_bits(x, &m_limbs, inv, bits).expect("valid inv");
+            let self_prod = mul_redc_bits(x, x, &m_limbs, inv, bits).expect("valid inv");
+            assert_eq!(sq, self_prod, "square_redc({a}) mod {m} at {bits} bits");
+            assert_eq!(
+              square_redc_bits_at(x, &m_limbs, inv, bits, crate::layout::Work::Heap),
+              Some(sq)
+            );
+            if a_sig > 0 {
+              let sq_need = square_redc_need(a_sig, m_sig, bits, THRESHOLDS);
+              let mut work = vec![Limb::MAX; sq_need];
+              let lens = (a_sig, m_sig);
+              assert_eq!(
+                square_redc_in(x, &m_limbs, lens, (inv_limb, bits), &mut work, THRESHOLDS),
+                sq
+              );
+            }
+            for (b, y) in operands.iter().zip(&op_limbs) {
+              let prod = mul_redc_bits(x, y, &m_limbs, inv, bits).expect("valid inv");
+              assert_montgomery_product(&prod, a, b, m, &r, &r_inv, bits);
+              assert_eq!(
+                mul_redc_bits_at(x, y, &m_limbs, inv, bits, crate::layout::Work::Heap),
+                Some(prod)
+              );
+              let cios = mul_redc_cios(x, y, &m_limbs, a_sig.max(m_sig), (inv_limb, bits));
+              assert_eq!(cios, prod, "CIOS for {a} * {b} mod {m} at {bits} bits");
+              let b_sig = significant_limbs(y);
+              if a_sig > 0 && b_sig > 0 {
+                let need = mul_redc_need(a_sig, b_sig, m_sig, bits, THRESHOLDS);
+                let mut work = vec![Limb::MAX; need];
+                let lens = (a_sig, b_sig, m_sig);
+                assert_eq!(
+                  mul_redc_in(x, y, &m_limbs, lens, (inv_limb, bits), &mut work, THRESHOLDS),
+                  prod
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn montgomery_products_at_every_width() {
+      montgomery_at_every_width::<1>();
+      montgomery_at_every_width::<2>();
+    }
+
+    /// Checks `mul_redc_cios` and the five arrays of `mul_redc_bits` on the same operands around
+    /// the Karatsuba threshold (16 limbs for `u128` and 32 for the others), at full width and at
+    /// `B * N - 3` bits, including unreduced operands at and above the modulus.
+    #[inline(never)]
+    fn check_montgomery_around_threshold<const N: usize>() {
+      let mut rng = Rng(0x742e_5801 ^ N as u64);
+      for bits in [B * N as u32, B * N as u32 - 3] {
+        let r = BigInt::from(1u8) << bits;
+        let max = max_of_bits::<N>(bits);
+        let mut moduli = vec![max];
+        for _ in 0..3 {
+          let mut m = zero_extend(&rng.limbs::<N>(), bits);
+          m[0] |= 1;
+          moduli.push(m);
+        }
+        for m_limbs in &moduli {
+          let m = bigint::from_limbs(m_limbs, false);
+          let inv = big_montgomery_inv(&m);
+          let inv_limb = montgomery_limb_inverse(m_limbs[0], inv);
+          let r_inv = r.modinv(&m).expect("odd modulus");
+          let mut pairs = vec![(*m_limbs, *m_limbs), (max, max)];
+          for _ in 0..10 {
+            let lhs = zero_extend(&rng.limbs::<N>(), bits);
+            let rhs = zero_extend(&rng.limbs::<N>(), bits);
+            pairs.push((lhs, rhs));
+          }
+          for (x, y) in &pairs {
+            let (a, b) = (bigint::from_limbs(x, false), bigint::from_limbs(y, false));
+            let lens = (
+              significant_limbs(x),
+              significant_limbs(y),
+              significant_limbs(m_limbs),
+            );
+            let reduction = (inv_limb, bits);
+            let cios = mul_redc_cios(x, y, m_limbs, lens.0.max(lens.2), reduction);
+            #[cfg(not(target_pointer_width = "16"))]
+            {
+              let arrays = mul_redc_bits::on::<N, 5>((x, y, m_limbs, lens, reduction));
+              assert_eq!(cios, arrays, "{a} * {b} mod {m} at {bits} bits");
+            }
+            let shell = mul_redc_bits(x, y, m_limbs, inv, bits).expect("valid inv");
+            let heap =
+              mul_redc_bits_at(x, y, m_limbs, inv, bits, crate::layout::Work::Heap)
+                .expect("valid inv");
+            assert_eq!(shell, cios);
+            assert_eq!(heap, cios);
+            assert_montgomery_product(&cios, &a, &b, &m, &r, &r_inv, bits);
+          }
+        }
+      }
+    }
+
+    #[test]
+    fn montgomery_forms_agree_around_the_threshold() {
+      if cfg!(miri) {
+        return;
+      }
+      check_montgomery_around_threshold::<15>();
+      check_montgomery_around_threshold::<16>();
+      check_montgomery_around_threshold::<17>();
+      check_montgomery_around_threshold::<31>();
+      check_montgomery_around_threshold::<32>();
+      check_montgomery_around_threshold::<33>();
+    }
+
+    /// Checks the forms of `inv_ring_bits`, `mul_redc_bits` and `square_redc_bits` that take the
+    /// place of their arrays on a 16-bit target and past `TABLE_BUDGET`, and the forms that these
+    /// end in, against the run-time shells, for values of the lengths `lengths` in `N` limbs.
+    #[inline(never)]
+    fn check_montgomery_fallbacks<const N: usize>(lengths: &[usize]) {
+      let heap = crate::layout::Work::Heap;
+      let mut rng = Rng(0x0fa1_1bac ^ N as u64);
+      let bits = B * N as u32;
+      for &m in lengths {
+        let mut modulus = rng.significant::<N>(m);
+        modulus[0] |= 1;
+        let inverse = inv_ring_bits_at(&modulus, bits, heap).expect("odd");
+        let product = bigint::from_limbs(&modulus, false) * bigint::from_limbs(&inverse, false);
+        assert_eq!(product & bigint::max(bits, false), BigInt::from(1u8), "{m} limbs in {N}");
+        assert_eq!(inv_ring_bits::bounded((&modulus, bits)), inverse);
+        assert_eq!(inv_ring_in(&modulus, bits, &mut [], PLAIN), inverse);
+
+        let inv = big_montgomery_inv(&bigint::from_limbs(&modulus, false));
+        let reduction = (montgomery_limb_inverse(modulus[0], inv), bits);
+        for &a in lengths {
+          let lhs = rng.significant::<N>(a);
+          let square = square_redc_bits_at(&lhs, &modulus, inv, bits, heap).expect("valid inv");
+          let form = square_redc_bits::bounded((&lhs, &modulus, (a, m), reduction));
+          assert_eq!(form, square, "{a} limbs mod {m} in {N}");
+          let form = square_redc_plain(&lhs, &modulus, (a, m), reduction);
+          assert_eq!(form, square, "{a} limbs mod {m} in {N}");
+          for &b in lengths {
+            let rhs = rng.significant::<N>(b);
+            let product =
+              mul_redc_bits_at(&lhs, &rhs, &modulus, inv, bits, heap).expect("valid inv");
+            let form = mul_redc_bits::bounded((&lhs, &rhs, &modulus, (a, b, m), reduction));
+            assert_eq!(form, product, "{a} * {b} limbs mod {m} in {N}");
+          }
+        }
+      }
+    }
+
+    /// The fallbacks of the Montgomery products and of the inverse modulo a power of two in a few
+    /// limbs, past the thresholds of the products, in a storage whose schoolbook forms pass the
+    /// local buffer, where a product takes CIOS and a square two arrays, and past the threshold of
+    /// Hensel's division by halves, where an inverse takes arrays.
+    #[test]
+    fn montgomery_fallbacks() {
+      if cfg!(miri) {
+        return;
+      }
+      check_montgomery_fallbacks::<3>(&[1, 2, 3]);
+      check_montgomery_fallbacks::<44>(&[1, 21, 22, 43, 44]);
+      const HALF: usize = LOCAL_LIMBS / 2 + 3;
+      check_montgomery_fallbacks::<HALF>(&[2, HALF]);
+      const HALVES: usize = THRESHOLDS.hensel_halves + 3;
+      check_montgomery_fallbacks::<HALVES>(&[2, HALVES]);
+    }
+
+    /// Rejects every wrong `inv` and every even modulus at `widths::<N>()` for `N` from 1 to 3,
+    /// while zero bits return `Some([0; N])` with any `inv`.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn montgomery_rejects_every_wrong_inverse() {
+      fn check<const N: usize>() {
+        let mut even = [0; N];
+        if N > 0 {
+          even[0] = 2;
+        }
+        for bits in widths::<N>() {
+          if bits == 0 {
+            for inv in [0, 1, 42, u64::MAX] {
+              assert_eq!(mul_redc_bits(&[0; N], &[0; N], &[0; N], inv, 0), Some([0; N]));
+              assert_eq!(square_redc_bits(&[0; N], &[0; N], inv, 0), Some([0; N]));
+              assert_eq!(
+                mul_redc_bits_at(&[0; N], &[0; N], &[0; N], inv, 0, crate::layout::Work::Heap),
+                Some([0; N])
+              );
+              assert_eq!(
+                square_redc_bits_at(&[0; N], &[0; N], inv, 0, crate::layout::Work::Heap),
+                Some([0; N])
+              );
+            }
+            continue;
+          }
+          // Zero modulus is always rejected.
+          for inv in [0, 1, u64::MAX] {
+            assert_eq!(mul_redc_bits(&[0; N], &[0; N], &[0; N], inv, bits), None);
+            assert_eq!(square_redc_bits(&[0; N], &[0; N], inv, bits), None);
+          }
+          // Even nonzero modulus when `bits >= 2`.
+          if bits >= 2 {
+            for inv in [0, 1, u64::MAX] {
+              assert_eq!(mul_redc_bits(&[0; N], &[0; N], &even, inv, bits), None);
+              assert_eq!(square_redc_bits(&[0; N], &even, inv, bits), None);
+            }
+          }
+          // Odd modulus `max_of_bits(bits)`: flip bit 0 and bit `min(63, bits - 1)`.
+          let m_limbs = max_of_bits::<N>(bits);
+          let m = bigint::from_limbs(&m_limbs, false);
+          let inv = big_montgomery_inv(&m);
+          let high_bit = bits.min(64) - 1;
+          for bad in [inv ^ 1, inv ^ (1u64 << high_bit)] {
+            assert_eq!(mul_redc_bits(&m_limbs, &m_limbs, &m_limbs, bad, bits), None);
+            assert_eq!(square_redc_bits(&m_limbs, &m_limbs, bad, bits), None);
+            assert_eq!(
+              mul_redc_bits_at(&m_limbs, &m_limbs, &m_limbs, bad, bits, crate::layout::Work::Heap),
+              None
+            );
+            assert_eq!(
+              square_redc_bits_at(&m_limbs, &m_limbs, bad, bits, crate::layout::Work::Heap),
+              None
+            );
+          }
+          if bits >= 2 {
+            // `max_of_bits(bits) > 1` is congruent to -1, so its `inv` is 1, not `u64::MAX`.
+            assert_eq!(mul_redc_bits(&m_limbs, &m_limbs, &m_limbs, u64::MAX, bits), None);
+            assert_eq!(square_redc_bits(&m_limbs, &m_limbs, u64::MAX, bits), None);
+          }
+        }
+      }
+      let empty: [Limb; 0] = [];
+      assert_eq!(
+        mul_redc_bits::<0>(&empty, &empty, &empty, 7, 0),
+        Some(empty)
+      );
+      assert_eq!(square_redc_bits::<0>(&empty, &empty, 7, 0), Some(empty));
+      check::<1>();
+      check::<2>();
+      check::<3>();
+    }
+
+    /// `montgomery_limb_inverse(m0, inv).wrapping_mul(m0) == Limb::MAX` for odd `m0`, verifying
+    /// the 128-bit Newton lift as well as every narrower limb width.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn montgomery_inverse_is_lifted() {
+      let check = |m0: Limb| {
+        let inv = big_montgomery_inv(&BigInt::from(m0));
+        let lifted = montgomery_limb_inverse(m0, inv);
+        assert_eq!(lifted.wrapping_mul(m0), Limb::MAX, "m0={m0:#x}");
+      };
+      for m0 in [1, 3, Limb::MAX, HIGH + 1] {
+        check(m0);
+      }
+      let mut rng = Rng(0x11f7_0dd5);
+      let count = if cfg!(miri) { 100 } else { 1000 };
+      for _ in 0..count {
+        check(rng.limb() | 1);
+      }
+    }
+
+    /// Checks `inv_ring_bits` and `inv_ring_bits_at` at `widths::<N>()` and 5, 6 and 10 bits where
+    /// they fit: exhaustive up to 10 bits, and seeded draws above.
+    fn inverses_at_every_width<const N: usize>() {
+      let mut rng = Rng(0x1b72_1965 ^ N as u64);
+      let top = B * N as u32;
+      let mut widths = widths::<N>();
+      for extra in [5, 6, 10] {
+        if extra <= top {
+          widths.push(extra);
+        }
+      }
+      widths.sort_unstable();
+      widths.dedup();
+      let draws = if cfg!(miri) { 20 } else { 200 };
+      for bits in widths {
+        if bits == 0 {
+          assert_eq!(inv_ring_bits(&[0; N], 0), Some([0; N]));
+          assert_eq!(
+            inv_ring_bits_at(&[0; N], 0, crate::layout::Work::Heap),
+            Some([0; N])
+          );
+          continue;
+        }
+        let modulus = BigInt::from(1u8) << bits;
+        let check_val = |x: &[Limb; N]| {
+          let got = inv_ring_bits(x, bits);
+          assert_eq!(
+            inv_ring_bits_at(x, bits, crate::layout::Work::Heap),
+            got,
+            "{x:x?} at {bits} bits"
+          );
+          if x[0] & 1 == 0 {
+            assert_eq!(got, None, "even {x:x?} at {bits} bits");
+          } else {
+            let inv = got.expect("odd value has inverse");
+            assert!(fits_bits(&inv, bits), "{inv:x?} fits {bits} bits");
+            let prod = bigint::from_limbs(x, false) * bigint::from_limbs(&inv, false);
+            assert_eq!(
+              prod % &modulus,
+              BigInt::from(1u8),
+              "{x:x?} * {inv:x?} mod 2^{bits}"
+            );
+          }
+        };
+        if bits <= 10 && !cfg!(miri) {
+          for v in 0..(1u32 << bits) {
+            let limbs: [Limb; N] = bigint::to_limbs_of(&BigInt::from(v), false).expect("fits");
+            check_val(&limbs);
+          }
+        } else {
+          check_val(&[0; N]);
+          check_val(&one::<N>());
+          check_val(&max_of_bits::<N>(bits));
+          for _ in 0..draws {
+            let draw = zero_extend(&rng.limbs::<N>(), bits);
+            check_val(&draw);
+          }
+        }
+      }
+    }
+
+    #[inline(never)]
+    fn check_inv_ring_at_64() {
+      let mut rng = Rng(0x6464_1b72);
+      for bits in [B * 64, B * 64 - 5] {
+        let modulus = BigInt::from(1u8) << bits;
+        let mut samples = vec![one::<64>(), max_of_bits::<64>(bits)];
+        for _ in 0..4 {
+          let mut draw = zero_extend(&rng.limbs::<64>(), bits);
+          draw[0] |= 1;
+          samples.push(draw);
+        }
+        for x in &samples {
+          let inv = inv_ring_bits(x, bits).expect("odd");
+          assert_eq!(
+            inv_ring_bits_at(x, bits, crate::layout::Work::Heap),
+            Some(inv)
+          );
+          assert!(fits_bits(&inv, bits));
+          let prod = bigint::from_limbs(x, false) * bigint::from_limbs(&inv, false);
+          assert_eq!(prod % &modulus, BigInt::from(1u8));
+        }
+      }
+    }
+
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn ring_inverses_match_their_product() {
+      let empty: [Limb; 0] = [];
+      assert_eq!(inv_ring_bits::<0>(&empty, 0), Some(empty));
+      inverses_at_every_width::<1>();
+      inverses_at_every_width::<2>();
+      inverses_at_every_width::<3>();
+      inverses_at_every_width::<8>();
+      if !cfg!(miri) {
+        check_inv_ring_at_64();
+      }
+    }
+
+    /// Runs `invert_odd`, `inv_ring_in`, `mul_redc_in` and `square_redc_in` on slices of exact
+    /// `*_need` length filled with `Limb::MAX` and with zeros, at lowered thresholds (`LOWERED`)
+    /// and `THRESHOLDS`.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn montgomery_bodies_in_exactly_their_working_space() {
+      let mut rng = Rng(0x4830_1212);
+      let max_len = if cfg!(miri) { 6 } else { 12 };
+      for t in LOWERED.into_iter().chain([THRESHOLDS]) {
+        for len in 1..=max_len {
+          // Values of the whole length and shorter ones.
+          for m in 1..=len {
+            let mut value = rng.significant::<12>(m);
+            value[0] |= 1;
+            let need = exact_divide_need(len, m, t);
+            for fill in [Limb::MAX, 0] {
+              let mut x = vec![fill; len];
+              let mut scratch = vec![fill; need];
+              invert_odd(&mut x, &value, &mut scratch, t);
+              let modulus = BigInt::from(1u8) << (B * len as u32);
+              let prod = bigint::from_limbs(&value, false) * bigint::from_limbs(&x, false);
+              assert_eq!(prod % modulus, BigInt::from(1u8), "invert_odd len={len} m={m}");
+            }
+          }
+        }
+      }
+
+      let full_bits = B * 12;
+      let r = BigInt::from(1u8) << full_bits;
+      let step = if cfg!(miri) { 4 } else { 2 };
+      for t in [LOWERED[0], LOWERED[2], THRESHOLDS] {
+        for m_len in (1..=12).step_by(step) {
+          let mut m_limbs = rng.significant::<12>(m_len);
+          m_limbs[0] |= 1;
+          let m_cur = significant_limbs(&m_limbs);
+          let m = bigint::from_limbs(&m_limbs, false);
+          let inv = big_montgomery_inv(&m);
+          let inv_limb = montgomery_limb_inverse(m_limbs[0], inv);
+          let r_inv = r.modinv(&m).expect("odd");
+
+          let inv_need = exact_divide_need(12, m_cur, t);
+          for mut work in [vec![Limb::MAX; inv_need], vec![0; inv_need]] {
+            let got_inv = inv_ring_in(&m_limbs, full_bits, &mut work, t);
+            assert_eq!(
+              (bigint::from_limbs(&m_limbs, false) * bigint::from_limbs(&got_inv, false)) % &r,
+              BigInt::from(1u8)
+            );
+          }
+
+          for la in (1..=12).step_by(step) {
+            let lhs = rng.significant::<12>(la);
+            let big_a = bigint::from_limbs(&lhs, false);
+            let sq_need = square_redc_need(la, m_cur, full_bits, t);
+            let reduction = (inv_limb, full_bits);
+            for mut work in [vec![Limb::MAX; sq_need], vec![0; sq_need]] {
+              let sq = square_redc_in(&lhs, &m_limbs, (la, m_cur), reduction, &mut work, t);
+              assert_montgomery_product(&sq, &big_a, &big_a, &m, &r, &r_inv, full_bits);
+            }
+            for lb in (1..=12).step_by(step) {
+              let rhs = rng.significant::<12>(lb);
+              let big_b = bigint::from_limbs(&rhs, false);
+              let need = mul_redc_need(la, lb, m_cur, full_bits, t);
+              let lens = (la, lb, m_cur);
+              for mut work in [vec![Limb::MAX; need], vec![0; need]] {
+                let prod = mul_redc_in(&lhs, &rhs, &m_limbs, lens, reduction, &mut work, t);
+                assert_montgomery_product(&prod, &big_a, &big_b, &m, &r, &r_inv, full_bits);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    /// Checks the scratch of `inv_ring_in`, `mul_redc_need` and `square_redc_need` against their
+    /// closed-form bounds and shell array counts across the lengths up to 1024 limbs (64 under
+    /// Miri) and at a stride up to 8192 limbs, and those of the schoolbook forms against what they
+    /// declare past `TABLE_BUDGET`: nothing for the inverse, and two arrays for the square.
+    #[test]
+    fn montgomery_within_its_bound() {
+      assert_eq!(inv_ring_bound(0, THRESHOLDS), 0);
+      assert_eq!(mul_redc_bound(0, THRESHOLDS), 0);
+      assert_eq!(square_redc_bound(0, THRESHOLDS), 0);
+      let widest = if cfg!(miri) { 64 } else { 1024 };
+      let mut max_mul_scratch = 0;
+      let mut max_sq_scratch = 0;
+      // The need of an inverse of `n` limbs, for values of several lengths up to that.
+      let inverse_need = |n: usize, t: Thresholds| {
+        let lengths = [1, n / 4, n / 2, n / 2 + 1, n - n / 3, n - 1, n];
+        let needs = lengths.map(|m| exact_divide_need(n, m.max(1), t));
+        needs.into_iter().max().unwrap()
+      };
+      for n in 0..=widest {
+        if n >= 1 {
+          for a in 1..=n {
+            max_mul_scratch = max_mul_scratch.max(multiply_need(n, a, THRESHOLDS));
+          }
+          max_sq_scratch = max_sq_scratch.max(square_need(n, THRESHOLDS));
+
+          let ir_bound = inv_ring_bound(n, THRESHOLDS);
+          assert!(ir_bound <= inv_ring_arrays(n) * n, "inv_ring arrays {n}");
+          assert_eq!(inverse_need(n, PLAIN), 0, "inv_ring plain {n}");
+          assert!(inverse_need(n, THRESHOLDS) <= ir_bound, "inv_ring need {n}");
+        }
+
+        let mr_bound = mul_redc_bound(n, THRESHOLDS);
+        assert!(mr_bound <= mul_redc_arrays(n) * n, "mul_redc arrays {n}");
+        if n >= THRESHOLDS.karatsuba {
+          assert!(2 * n + max_mul_scratch <= mr_bound, "mul_redc need {n}");
+        }
+
+        let sr_bound = square_redc_bound(n, THRESHOLDS);
+        assert!(sr_bound <= square_redc_arrays(n) * n, "square_redc arrays {n}");
+        assert!(square_redc_bound(n, PLAIN) <= 2 * n, "square_redc plain {n}");
+        let max_sr_need = if n == 0 { 0 } else { 2 * n + max_sq_scratch };
+        assert!(max_sr_need <= sr_bound, "square_redc need {n}");
+      }
+      if bigint::tier().is_full() {
+        for n in (1024..=8192).step_by(37) {
+          let ir_bound = inv_ring_bound(n, THRESHOLDS);
+          assert!(ir_bound <= inv_ring_arrays(n) * n, "{n} limbs");
+          assert_eq!(inverse_need(n, PLAIN), 0, "{n} limbs");
+          assert!(inverse_need(n, THRESHOLDS) <= ir_bound, "{n} limbs");
+
+          let mr_bound = mul_redc_bound(n, THRESHOLDS);
+          assert!(mr_bound <= mul_redc_arrays(n) * n, "{n} limbs");
+          let bits = B * n as u32;
+          assert!(
+            mul_redc_need(n, n, n, bits, THRESHOLDS) <= mr_bound,
+            "{n} limbs"
+          );
+          assert!(
+            mul_redc_need(n, n / 2 + 1, 1, bits, THRESHOLDS) <= mr_bound,
+            "{n} limbs"
+          );
+
+          let sr_bound = square_redc_bound(n, THRESHOLDS);
+          assert!(sr_bound <= square_redc_arrays(n) * n, "{n} limbs");
+          assert!(square_redc_bound(n, PLAIN) <= 2 * n, "{n} limbs");
+          assert!(square_redc_need(n, n, bits, THRESHOLDS) <= sr_bound, "{n} limbs");
+        }
+      }
+    }
+
+    /// The view of a negative integer and the kernels over it give what they give for the slice of
+    /// the same magnitude: each limb, the bits, the copies and the shifts, the comparisons, and the
+    /// sums, differences, products and remainders, for magnitudes of one limb to five with any
+    /// count of low zero limbs, which the carry of the complement goes through.
+    #[test]
+    fn a_negative_integer_computes_as_its_magnitude() {
+      let mut rng = Rng(0x4840_5151);
+      let draws = if cfg!(miri) { 5 } else { 60 };
+      for len in 1..=5 {
+        for draw in 0..draws {
+          let mut magnitude = rng.significant::<5>(len)[..len].to_vec();
+          magnitude[..draw % len].fill(0);
+          let mut limbs = magnitude.clone();
+          negate_in_place(&mut limbs);
+          let plain = MagSlice::<false>::plain(&magnitude);
+          let negative = MagSlice::<true> {
+            limbs: &limbs,
+            neg: true,
+            first_nz: zero_limbs(&magnitude),
+          };
+
+          let read: Vec<Limb> = (0..len).map(|i| negative.limb(i)).collect();
+          assert_eq!(read, magnitude);
+          assert_eq!(negative.bit_length(), plain.bit_length());
+          assert_eq!(negative.is_one(), plain.is_one());
+          assert_eq!(negative.is_even(), plain.is_even());
+          if plain.fits_u128() {
+            assert_eq!(negative.to_u128(), plain.to_u128());
+          }
+          for threshold in [1, 200, 40_000, u32::MAX] {
+            assert_eq!(negative.at_least(threshold), plain.at_least(threshold));
+          }
+          for n in 0..=len + 2 {
+            let (mut got, mut expected) = (vec![Limb::MAX; n], vec![Limb::MAX; n]);
+            negative.write_into(&mut got);
+            plain.write_into(&mut expected);
+            assert_eq!(got, expected, "{n} limbs of {magnitude:x?}");
+            for shift in [0, 1, B - 1, B, B + 1] {
+              shift_right_mag(&mut got, negative, shift);
+              shift_right_mag(&mut expected, plain, shift);
+              assert_eq!(got, expected, "{magnitude:x?} >> {shift}");
+            }
+          }
+          for shift in [0, 1, B - 1] {
+            let (mut got, mut expected) = (vec![0; len], vec![0; len]);
+            let above = negative.shift_left_into(&mut got, shift);
+            assert_eq!(above, plain.shift_left_into(&mut expected, shift));
+            assert_eq!(got, expected, "{magnitude:x?} << {shift}");
+          }
+
+          // A value of as many limbs, and longer ones, which take the carry above the magnitude.
+          for extra in 0..=2 {
+            let value = rng.significant::<7>(len + extra)[..len + extra].to_vec();
+            for value in [value, vec![0; len + extra], vec![Limb::MAX; len + extra]] {
+              let (mut got, mut expected) = (value.clone(), value.clone());
+              let carry = add_mag_assign(&mut got, negative);
+              assert_eq!(carry, add_mag_assign(&mut expected, plain));
+              assert_eq!(got, expected, "{value:x?} + {magnitude:x?}");
+              let (mut got, mut expected) = (value.clone(), value.clone());
+              let borrow = sub_mag_assign(&mut got, negative);
+              assert_eq!(borrow, sub_mag_assign(&mut expected, plain));
+              assert_eq!(got, expected, "{value:x?} - {magnitude:x?}");
+            }
+          }
+          let other = rng.significant::<5>(len)[..len].to_vec();
+          for value in [other.clone(), magnitude.clone(), vec![0; len]] {
+            let below = is_below_mag(&value, plain);
+            assert_eq!(is_below_mag(&value, negative), below);
+            let (mut got, mut expected) = (value.clone(), value.clone());
+            let carry = add_mag_n(&mut got, negative);
+            assert_eq!(carry, add_mag_n(&mut expected, plain));
+            assert_eq!(got, expected, "{value:x?} + {magnitude:x?}");
+            if below || value == magnitude {
+              let (mut got, mut expected) = (value.clone(), value.clone());
+              rsub_mag_assign(&mut got, negative);
+              rsub_mag_assign(&mut expected, plain);
+              assert_eq!(got, expected, "{magnitude:x?} - {value:x?}");
+            }
+            for q in [1, rng.limb(), Limb::MAX] {
+              let (mut got, mut expected) = (value.clone(), value.clone());
+              let borrow = submul_mag_limb(&mut got, negative, q);
+              assert_eq!(borrow, submul_mag_limb(&mut expected, plain, q));
+              assert_eq!(got, expected, "{value:x?} - {q:x} * {magnitude:x?}");
+            }
+          }
+          for divisor in [1, rng.limb().max(1), Limb::MAX] {
+            let remainder = remainder_by_limb(negative, divisor);
+            assert_eq!(remainder, remainder_by_limb(plain, divisor));
+          }
+
+          // Both orders of a comparison, and the products of each pair of signs.
+          let mut other_limbs = other.clone();
+          negate_in_place(&mut other_limbs);
+          let other_plain = MagSlice::<false>::plain(&other);
+          let other_negative = MagSlice::<true> {
+            limbs: &other_limbs,
+            neg: true,
+            first_nz: zero_limbs(&other),
+          };
+          let order = cmp_mag(plain, other_plain);
+          assert_eq!(cmp_mag(negative, other_negative), order);
+          assert_eq!(cmp_mag(negative, MagSlice::plain(&other)), order);
+          assert_eq!(cmp_mag(MagSlice::plain(&magnitude), other_negative), order);
+          let mut expected = vec![0; 2 * len];
+          multiply_mag(&mut expected, plain, other_plain, &mut [], PLAIN);
+          for (lhs, rhs) in [
+            (negative, MagSlice::plain(&other[..])),
+            (MagSlice::plain(&magnitude[..]), other_negative),
+            (negative, other_negative),
+          ] {
+            let mut got = vec![0; 2 * len];
+            multiply_mag(&mut got, lhs, rhs, &mut [], PLAIN);
+            assert_eq!(got, expected, "{magnitude:x?} * {other:x?}");
+          }
+        }
+      }
+    }
+
+    /// Checks `rem_wide_in` across lowered and default thresholds on `Limb::MAX`-filled and
+    /// zero-filled buffers of exact `rem_wide_total_need` length against `num-bigint`.
+    fn check_wide_rem<const N: usize>(low: &[Limb; N], high: &[Limb; N], divisor: &[Limb; N]) {
+      let mn = significant_limbs(divisor);
+      assert!(mn >= 1);
+      let mut pair = Vec::with_capacity(2 * N);
+      pair.extend_from_slice(low);
+      pair.extend_from_slice(high);
+      let pn = pair.len();
+      let pn_sig = slice_significant(&pair);
+      let expected = bigint::from_limbs(&pair, false) % bigint::from_limbs(divisor, false);
+      let carry =
+        pn_sig > 0 && pair[pn_sig - 1].leading_zeros() < divisor[mn - 1].leading_zeros();
+      for t in [LOWERED[0], LOWERED[2], THRESHOLDS] {
+        let need = rem_wide_total_need(pn_sig, mn, carry, t).max(pn);
+        for fill in [Limb::MAX, 0] {
+          let mut work = vec![fill; need];
+          work[..pn].copy_from_slice(&pair);
+          let mut out = vec![fill; mn];
+          rem_wide_in(&mut out, &mut work, pn, mag_slice(divisor), t);
+          assert_eq!(
+            bigint::from_limbs(&out, false),
+            expected,
+            "rem_wide_in N={N} pn_sig={pn_sig} mn={mn}"
+          );
+        }
+      }
+    }
+
+    /// Exercises `wide_remainders` at width `N`: one-limb and multi-limb divisors, unreduced high
+    /// halves (`high == divisor`, `divisor - 1`, `divisor + 1`, `MAX`), and random pairs.
+    fn wide_remainders_at<const N: usize>(seed: u64) {
+      let mut rng = Rng(seed);
+      let zero = [0; N];
+      let one_val = one::<N>();
+      let max_val = [Limb::MAX; N];
+      let mut high_top = [0; N];
+      high_top[N - 1] = HIGH;
+      let mut high_plus_one = high_top;
+      high_plus_one[0] |= 1;
+
+      let mut divisors = vec![one_val, max_val, high_top, high_plus_one];
+      if Limb::MAX >= 2 {
+        let mut two = [0; N];
+        two[0] = 2;
+        divisors.push(two);
+      }
+      let mut limb_max_1 = [0; N];
+      limb_max_1[0] = Limb::MAX;
+      divisors.push(limb_max_1);
+      let mut limb_high_1 = [0; N];
+      limb_high_1[0] = HIGH;
+      divisors.push(limb_high_1);
+
+      let draws = if cfg!(miri) { 3 } else { 8 };
+      for len in 1..=N {
+        for _ in 0..draws {
+          divisors.push(rng.significant::<N>(len));
+        }
+      }
+
+      for d in &divisors {
+        check_wide_rem(&zero, &zero, d);
+        check_wide_rem(&max_val, &zero, d);
+        check_wide_rem(&zero, d, d);
+        check_wide_rem(&max_val, d, d);
+        check_wide_rem(&max_val, &max_val, d);
+        if !eq(d, &one_val) {
+          let d_minus_1 = overflowing_sub(d, &one_val).0;
+          check_wide_rem(&zero, &d_minus_1, d);
+          check_wide_rem(&max_val, &d_minus_1, d);
+        }
+        if !eq(d, &max_val) {
+          let d_plus_1 = overflowing_add(d, &one_val).0;
+          check_wide_rem(&zero, &d_plus_1, d);
+          check_wide_rem(&one_val, &d_plus_1, d);
+        }
+        for _ in 0..draws {
+          let low = rng.limbs::<N>();
+          let high = rng.limbs::<N>();
+          check_wide_rem(&low, &high, d);
+        }
+      }
+    }
+
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn wide_remainders() {
+      let mut rng = Rng(0x4820_0001);
+      for len in 0..=6 {
+        for d in [1, 2.min(Limb::MAX), HIGH, HIGH | 1, Limb::MAX] {
+          for _ in 0..6 {
+            let limbs: Vec<Limb> = (0..len).map(|_| rng.limb()).collect();
+            let got = remainder_by_limb(MagSlice::<false>::plain(&limbs), d);
+            let expected = bigint::from_limbs(&limbs, false) % BigInt::from(d);
+            assert_eq!(BigInt::from(got), expected, "remainder_by_limb len={len} d={d}");
+          }
+        }
+      }
+      wide_remainders_at::<1>(0x4820_0101);
+      wide_remainders_at::<2>(0x4820_0102);
+      wide_remainders_at::<3>(0x4820_0103);
+      wide_remainders_at::<4>(0x4820_0104);
+      if !cfg!(miri) {
+        wide_remainders_at::<9>(0x4820_0109);
+      }
+    }
+
+    /// Checks `mul_mod`, `add_mod`, `sub_mod`, `neg_mod`, `inv_mod`, their `*_at` heap twins, and
+    /// their `*_in` bodies on exact-need dirty working buffers at width `N >= 1`.
+    fn modular_family_at<const N: usize>(seed: u64) {
+      let mut rng = Rng(seed);
+      let zero = [0; N];
+      let one_val = one::<N>();
+      let max_val = [Limb::MAX; N];
+      let mut high_top = [0; N];
+      high_top[N - 1] = HIGH;
+      let mut high_odd = high_top;
+      high_odd[0] |= 1;
+
+      assert_eq!(mul_mod(&one_val, &one_val, &zero), None);
+      assert_eq!(add_mod(&one_val, &one_val, &zero), None);
+      assert_eq!(sub_mod(&one_val, &one_val, &zero), None);
+      assert_eq!(neg_mod(&one_val, &zero), None);
+      assert_eq!(inv_mod(&one_val, &zero), None);
+      assert_eq!(mul_mod_at(&one_val, &one_val, &zero, crate::layout::Work::Heap), None);
+      assert_eq!(add_mod_at(&one_val, &one_val, &zero, crate::layout::Work::Heap), None);
+      assert_eq!(sub_mod_at(&one_val, &one_val, &zero, crate::layout::Work::Heap), None);
+      assert_eq!(neg_mod_at(&one_val, &zero, crate::layout::Work::Heap), None);
+      assert_eq!(inv_mod_at(&one_val, &zero, crate::layout::Work::Heap), None);
+
+      let mut moduli = vec![one_val, max_val, high_top, high_odd];
+      if Limb::MAX >= 2 {
+        let mut two = [0; N];
+        two[0] = 2;
+        moduli.push(two);
+      }
+      let draws = if cfg!(miri) { 2 } else { 5 };
+      for len in 1..=N {
+        for _ in 0..draws {
+          moduli.push(rng.significant::<N>(len));
+        }
+      }
+
+      let mut operands = vec![zero, one_val, max_val, high_top, high_odd];
+      for len in 1..=N {
+        for _ in 0..draws {
+          operands.push(rng.significant::<N>(len));
+        }
+      }
+
+      for m in &moduli {
+        let big_m = bigint::from_limbs(m, false);
+        let mm = mag_slice(m);
+        for a in &operands {
+          let big_a = bigint::from_limbs(a, false);
+          let ma = mag_slice(a);
+
+          let expected_neg = (&big_m - (&big_a % &big_m)) % &big_m;
+          let got_neg = neg_mod(a, m).expect("nonzero modulus");
+          assert_eq!(neg_mod_at(a, m, crate::layout::Work::Heap), Some(got_neg));
+          assert_eq!(bigint::from_limbs(&got_neg, false), expected_neg);
+          if rem_takes_work(ma, mm) {
+            for t in [LOWERED[0], THRESHOLDS] {
+              let need = residue_need(ma, mm, t);
+              for fill in [Limb::MAX, 0] {
+                let mut work = vec![fill; need];
+                assert_eq!(neg_mod_in::<N, false>(ma, mm, &mut work, t), got_neg);
+              }
+            }
+          }
+
+          let expected_inv = if big_m == BigInt::from(1u8) {
+            Some(BigInt::from(0u8))
+          } else {
+            big_a.modinv(&big_m)
+          };
+          let got_inv = inv_mod(a, m).expect("nonzero modulus");
+          assert_eq!(inv_mod_at(a, m, crate::layout::Work::Heap), Some(got_inv));
+          assert_eq!(got_inv.map(|v| bigint::from_limbs(&v, false)), expected_inv);
+          if ma.len() >= 1 && !is_one(m) {
+            for t in [LOWERED[0], THRESHOLDS] {
+              let need = inv_mod_need(ma.len(), mm.len(), t);
+              for fill in [Limb::MAX, 0] {
+                let mut work = vec![fill; need];
+                assert_eq!(inv_mod_in::<N, false>(ma, mm, &mut work, t), got_inv);
+              }
+            }
+          }
+
+          for b in &operands {
+            let big_b = bigint::from_limbs(b, false);
+            let mb = mag_slice(b);
+
+            let expected_add = (&big_a + &big_b) % &big_m;
+            let got_add = add_mod(a, b, m).expect("nonzero modulus");
+            assert_eq!(add_mod_at(a, b, m, crate::layout::Work::Heap), Some(got_add));
+            assert_eq!(bigint::from_limbs(&got_add, false), expected_add);
+
+            let expected_sub = ((&big_a % &big_m) + &big_m - (&big_b % &big_m)) % &big_m;
+            let got_sub = sub_mod(a, b, m).expect("nonzero modulus");
+            assert_eq!(sub_mod_at(a, b, m, crate::layout::Work::Heap), Some(got_sub));
+            assert_eq!(bigint::from_limbs(&got_sub, false), expected_sub);
+
+            if mm.len() >= 2 {
+              for t in [LOWERED[0], THRESHOLDS] {
+                let need = add_mod_need(ma, mb, mm, t);
+                if need > 0 {
+                  for fill in [Limb::MAX, 0] {
+                    let mut work = vec![fill; need];
+                    let sum = add_sub_mod_in::<N, false, false>(ma, mb, mm, &mut work, t);
+                    assert_eq!(sum, got_add);
+                    let mut work = vec![fill; need];
+                    let difference = add_sub_mod_in::<N, false, true>(ma, mb, mm, &mut work, t);
+                    assert_eq!(difference, got_sub);
+                  }
+                }
+              }
+            }
+
+            let expected_mul = (&big_a * &big_b) % &big_m;
+            let got_mul = mul_mod(a, b, m).expect("nonzero modulus");
+            assert_eq!(mul_mod_at(a, b, m, crate::layout::Work::Heap), Some(got_mul));
+            assert_eq!(bigint::from_limbs(&got_mul, false), expected_mul);
+            if ma.len() >= 1 && mb.len() >= 1 && !is_one(m) {
+              for t in [LOWERED[0], THRESHOLDS] {
+                let need = mul_mod_need(ma.len(), mb.len(), mm.len(), t);
+                for fill in [Limb::MAX, 0] {
+                  let mut work = vec![fill; need];
+                  assert_eq!(mul_mod_in::<N, false>(ma, mb, mm, &mut work, t), got_mul);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn modular_family() {
+      let empty: [Limb; 0] = [];
+      assert_eq!(mul_mod(&empty, &empty, &empty), None);
+      assert_eq!(add_mod(&empty, &empty, &empty), None);
+      assert_eq!(sub_mod(&empty, &empty, &empty), None);
+      assert_eq!(neg_mod(&empty, &empty), None);
+      assert_eq!(inv_mod(&empty, &empty), None);
+      assert_eq!(mul_mod_at(&empty, &empty, &empty, crate::layout::Work::Heap), None);
+      assert_eq!(add_mod_at(&empty, &empty, &empty, crate::layout::Work::Heap), None);
+      assert_eq!(sub_mod_at(&empty, &empty, &empty, crate::layout::Work::Heap), None);
+      assert_eq!(neg_mod_at(&empty, &empty, crate::layout::Work::Heap), None);
+      assert_eq!(inv_mod_at(&empty, &empty, crate::layout::Work::Heap), None);
+
+      if B == 8 && !cfg!(miri) {
+        for m in 1..=Limb::MAX {
+          let mu = m as u32;
+          let ma = [m];
+          for a in (0..=Limb::MAX).step_by(9) {
+            let au = a as u32;
+            let aa = [a];
+            assert_eq!(neg_mod(&aa, &ma), Some([((mu - (au % mu)) % mu) as Limb]));
+            let inv = inv_mod(&aa, &ma).expect("m > 0");
+            if m == 1 {
+              assert_eq!(inv, Some([0]));
+            } else if let Some([x]) = inv {
+              assert_eq!((au * x as u32) % mu, 1);
+            } else {
+              assert!((1..mu).all(|x| (au * x) % mu != 1));
+            }
+            for b in (0..=Limb::MAX).step_by(11) {
+              let bu = b as u32;
+              let ba = [b];
+              assert_eq!(add_mod(&aa, &ba, &ma), Some([((au + bu) % mu) as Limb]));
+              assert_eq!(
+                sub_mod(&aa, &ba, &ma),
+                Some([((au + mu - (bu % mu)) % mu) as Limb])
+              );
+              assert_eq!(mul_mod(&aa, &ba, &ma), Some([((au * bu) % mu) as Limb]));
+            }
+          }
+        }
+      }
+
+      modular_family_at::<1>(0x4820_0201);
+      modular_family_at::<2>(0x4820_0202);
+      modular_family_at::<3>(0x4820_0203);
+      if !cfg!(miri) {
+        modular_family_at::<9>(0x4820_0209);
+      }
+    }
+
+    /// `mul_mod` of operands longer than the modulus, among them multiples of it, whose residue is
+    /// zero: each is reduced before the product, so that the working space, through which every
+    /// product passes, is shorter than the two operands together.
+    #[test]
+    fn long_operands_are_reduced_before_their_product() {
+      const N: usize = 20;
+      let mut rng = Rng(0x4820_0301);
+      for mn in [1, 2, 3, 5, 9] {
+        let mut modulus = rng.significant::<N>(mn);
+        if is_one(&modulus) {
+          modulus[0] = 3;
+        }
+        let m = mag_slice(&modulus);
+        let big_m = bigint::from_limbs(&modulus, false);
+        let (multiple, overflow) = overflowing_mul(&modulus, &rng.significant::<N>(N - mn));
+        assert!(!overflow, "the multiple fits");
+        let operands = [
+          rng.significant::<N>(N),
+          multiple,
+          rng.significant::<N>(N / 2),
+          rng.significant::<N>(mn + 1),
+          rng.significant::<N>(mn),
+          rng.significant::<N>(1),
+        ];
+        for lhs in &operands {
+          for rhs in &operands {
+            let (a, b) = (mag_slice(lhs), mag_slice(rhs));
+            let case = format!("{} and {} limbs mod {mn}", a.len(), b.len());
+            let product = bigint::from_limbs(lhs, false) * bigint::from_limbs(rhs, false);
+            let expected = product % &big_m;
+            for t in [LOWERED[0], THRESHOLDS] {
+              let need = mul_mod_need(a.len(), b.len(), mn, t);
+              for fill in [Limb::MAX, 0] {
+                let mut work = vec![fill; need];
+                let got = mul_mod_in::<N, false>(a, b, m, &mut work, t);
+                assert_eq!(bigint::from_limbs(&got, false), expected, "{case}");
+              }
+            }
+            let got = mul_mod_single_arrays::<N, false>(a, b, m);
+            assert_eq!(bigint::from_limbs(&got, false), expected, "{case}");
+          }
+        }
+        assert!(mul_mod_need(N, N, mn, THRESHOLDS) < 2 * N, "{N} limbs mod {mn}");
+      }
+    }
+
+    /// The inverse modulo a power of two, for values shorter and longer than the modulus, is one
+    /// exact division in the result: at `THRESHOLDS` it leaves the working space, through which
+    /// every step of Euclid's algorithm passes, as it was. An even value has no inverse, zero
+    /// among them, whose view has no limbs.
+    #[test]
+    fn inverses_modulo_powers_of_two() {
+      const N: usize = 5;
+      let mut rng = Rng(0x4820_0307);
+      let step = if cfg!(miri) { 2 * B as usize + 1 } else { 3 };
+      for bits in (1..B * N as u32).step_by(step) {
+        let modulus = pow2::<N>(bits);
+        let m = mag_slice(&modulus);
+        let zero = [0; N];
+        for t in LOWERED.into_iter().chain([THRESHOLDS]) {
+          let mut work = vec![Limb::MAX; inv_mod_need(0, m.len(), t)];
+          let inverse = inv_mod_in::<N, false>(mag_slice(&zero), m, &mut work, t);
+          assert_eq!(inverse, None, "zero modulo 2^{bits}");
+        }
+        let inverse = inv_mod_single_arrays::<N, false>(mag_slice(&zero), m);
+        assert_eq!(inverse, None, "zero modulo 2^{bits}");
+        for len in 1..=N {
+          for low in [1, 2] {
+            let mut value = rng.significant::<N>(len);
+            value[0] = (value[0] & !3) | low;
+            let v = mag_slice(&value);
+            let expected = if low == 1 {
+              bigint::from_limbs(&value, false).modinv(&bigint::from_limbs(&modulus, false))
+            } else {
+              None
+            };
+            for t in LOWERED.into_iter().chain([THRESHOLDS]) {
+              let mut work = vec![Limb::MAX; inv_mod_need(v.len(), m.len(), t)];
+              let inverse = inv_mod_in::<N, false>(v, m, &mut work, t);
+              let inverse = inverse.map(|inverse| bigint::from_limbs(&inverse, false));
+              assert_eq!(inverse, expected, "{len} limbs modulo 2^{bits}");
+              if t.hensel_halves == THRESHOLDS.hensel_halves {
+                assert!(
+                  work.iter().all(|&limb| limb == Limb::MAX),
+                  "{len} limbs, 2^{bits}"
+                );
+              }
+            }
+            let inverse = inv_mod_single_arrays::<N, false>(v, m);
+            let inverse = inverse.map(|inverse| bigint::from_limbs(&inverse, false));
+            assert_eq!(inverse, expected, "{len} limbs modulo 2^{bits}");
+          }
+        }
+      }
+    }
+
+    /// The inverse modulo a power of two in single arrays, where one array holds the scratch of the
+    /// division, of a value with zeros at the top of the limbs that count: a division by the limbs
+    /// below those zeros takes more scratch than one by all of them, and more than the array has,
+    /// as the assertion checks.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri runs the divisions of hundreds of limbs slowly")]
+    fn the_inverse_of_a_value_with_a_gap_in_single_arrays() {
+      const N: usize = if B == 128 { 217 } else { 434 };
+      const H: usize = THRESHOLDS.hensel_halves;
+      let len = if B == 128 { 127 } else { 253 };
+      let need = |divisor| exact_divide_need(len, divisor, THRESHOLDS);
+      assert!(
+        need(len) <= N && need(H) > N,
+        "{} and {} limbs",
+        need(len),
+        need(H)
+      );
+      let modulus = pow2::<N>(len as u32 * B);
+      let mut value = [0; N];
+      (value[0], value[H - 1], value[len + 1]) = (1, HIGH, 1);
+      let inverse = inv_mod_single_arrays::<N, false>(mag_slice(&value), mag_slice(&modulus));
+      let expected = bigint::from_limbs(&value, false).modinv(&bigint::from_limbs(&modulus, false));
+      assert_eq!(
+        inverse.map(|inverse| bigint::from_limbs(&inverse, false)),
+        expected
+      );
+    }
+
+    /// Checks the forms of the arithmetic modulo a modulus that take the place of its arrays on a
+    /// 16-bit target, the ladder `bounded` and the single arrays that end it, against the run-time
+    /// shells, for operands and moduli of the lengths `lengths` in `N` limbs and exponents of one,
+    /// two and five bits.
+    #[inline(never)]
+    fn check_modular_fallbacks<const N: usize>(lengths: &[usize]) {
+      let heap = crate::layout::Work::Heap;
+      let mut rng = Rng(0x0dd5_ba11 ^ N as u64);
+      for &mn in lengths {
+        let mut modulus = rng.significant::<N>(mn);
+        if is_one(&modulus) {
+          modulus[0] = 3;
+        }
+        let m = mag_slice(&modulus);
+        for &la in lengths {
+          let lhs = rng.significant::<N>(la);
+          let a = mag_slice(&lhs);
+          let negation = neg_mod_at(&lhs, &modulus, heap).expect("nonzero modulus");
+          let form = neg_mod_single_arrays::<N, false>(a, m);
+          assert_eq!(form, negation, "-{la} mod {mn} in {N}");
+          if rem_takes_work(a, m) {
+            assert_eq!(neg_mod::bounded::<N>((a, m)), negation, "-{la} mod {mn} in {N}");
+          }
+          let inverse = inv_mod_at(&lhs, &modulus, heap).expect("nonzero modulus");
+          let form = inv_mod_single_arrays::<N, false>(a, m);
+          assert_eq!(form, inverse, "1 / {la} mod {mn} in {N}");
+          assert_eq!(inv_mod::bounded::<N>((a, m)), inverse, "1 / {la} mod {mn} in {N}");
+          let (t_bits, cap) = (lowest_one(&modulus).unwrap_or(0), table_arrays(N) * N);
+          for exponent in [1, 3, 29] {
+            let mut exp: [Limb; N] = [0; N];
+            exp[0] = exponent;
+            let e = mag_slice(&exp);
+            let power = pow_mod_at(&lhs, &exp, &modulus, heap).expect("nonzero modulus");
+            let case = format!("{la} limbs to {exponent} mod {mn} in {N}");
+            assert_eq!(pow_mod_single_arrays::<N, false>(a, e, m), power, "{case}");
+            assert_eq!(pow_mod::bounded::<N>((a, e, m, t_bits, cap)), power, "{case}");
+          }
+          for &lb in lengths {
+            let case = format!("{la} and {lb} limbs mod {mn} in {N}");
+            let rhs = rng.significant::<N>(lb);
+            let b = mag_slice(&rhs);
+            let sum = add_mod_at(&lhs, &rhs, &modulus, heap).expect("nonzero modulus");
+            let form = add_sub_mod_single_arrays::<N, false, false>(a, b, m);
+            assert_eq!(form, sum, "{case}");
+            let difference = sub_mod_at(&lhs, &rhs, &modulus, heap).expect("nonzero modulus");
+            let form = add_sub_mod_single_arrays::<N, false, true>(a, b, m);
+            assert_eq!(form, difference, "{case}");
+            if add_mod_need(a, b, m, THRESHOLDS) > 0 {
+              assert_eq!(add_mod::bounded::<N>((a, b, m)), sum, "{case}");
+              assert_eq!(sub_mod::bounded::<N>((a, b, m)), difference, "{case}");
+            }
+            let product = mul_mod_at(&lhs, &rhs, &modulus, heap).expect("nonzero modulus");
+            assert_eq!(mul_mod_single_arrays::<N, false>(a, b, m), product, "{case}");
+            assert_eq!(mul_mod::bounded::<N>((a, b, m)), product, "{case}");
+          }
+        }
+      }
+    }
+
+    /// The fallbacks of the arithmetic modulo a modulus in a few limbs, past the thresholds of the
+    /// products and of the division by halves, and in a storage whose schoolbook forms pass the
+    /// local buffer.
+    #[test]
+    fn modular_fallbacks() {
+      check_modular_fallbacks::<3>(&[1, 2, 3]);
+      if cfg!(miri) {
+        return;
+      }
+      check_modular_fallbacks::<150>(&[1, THRESHOLDS.karatsuba + 1, 75, 150]);
+      const WIDE: usize = LOCAL_LIMBS / 2 + 3;
+      check_modular_fallbacks::<WIDE>(&[WIDE / 2, WIDE]);
+    }
+
+    /// `pow_mod` in the local buffer alone, as on a 16-bit target, for the longest odd moduli
+    /// beside which the buffer holds a table of the eight powers that an exponent of 100 bits
+    /// takes, of four, of two, and of one.
+    #[test]
+    fn powers_with_the_table_that_the_buffer_holds() {
+      if cfg!(miri) {
+        return;
+      }
+      const N: usize = LOCAL_LIMBS / 4;
+      let mut rng = Rng(0x4820_0309);
+      let ones = [Limb::MAX; N];
+      let big_e = BigInt::from(0x9_e377_9b97_f4a7_c15f_39cc_0605_u128);
+      let exp: [Limb; N] = bigint::to_limbs_of(&big_e, false).expect("fits");
+      let e = mag_slice(&exp);
+      let need = |mn: usize, powers: usize| {
+        let full = MagSlice::plain(&ones[..mn]);
+        pow_mod_need(full, e, full, (0, powers * mn), THRESHOLDS)
+      };
+      for powers in [8, 4, 2, 1] {
+        let fits = |mn: &usize| need(*mn, powers) <= LOCAL_LIMBS;
+        let mn = (2..=N).rev().find(fits).expect("a short modulus fits");
+        if powers < 8 {
+          assert!(need(mn, 2 * powers) > LOCAL_LIMBS, "{powers} powers of {mn} limbs");
+        }
+        let (base, mut modulus) = (rng.significant::<N>(mn), rng.significant::<N>(mn));
+        modulus[0] |= 1;
+        let args = (mag_slice(&base), e, mag_slice(&modulus), 0, 0);
+        let power = pow_mod::bounded::<N>(args);
+        let big = |limbs: &[Limb; N]| bigint::from_limbs(limbs, false);
+        let expected = big(&base).modpow(&big_e, &big(&modulus));
+        assert_eq!(big(&power), expected, "{powers} powers of {mn} limbs");
+      }
+    }
+
+    /// `2^bits - 1` in its significant limbs.
+    fn ones(bits: u32) -> Vec<Limb> {
+      let mut limbs = vec![Limb::MAX; bits.div_ceil(B) as usize];
+      if let Some(top) = limbs.last_mut() {
+        *top >>= (B - bits % B) % B;
+      }
+      limbs
+    }
+
+    /// Checks `mul_mod_need`, `add_mod_need`, `rem_slice_need`, `inv_mod_need` and `pow_mod_need`
+    /// against their closed-form bounds and shell array counts up to 1024 limbs (64 under Miri) and
+    /// strided to 8192 limbs.
+    ///
+    /// The need of a power comes closest to its bound, to a tenth of an array, and not evenly, as
+    /// the scratch of the products jumps where they change their form. So it is checked at every
+    /// length that 65536 bits have, for the shape that takes the most: a base, an exponent and a
+    /// modulus that fill the storage, the modulus with one trailing zero, so that its odd part is
+    /// as long and has a limb for the power of two beside it. An odd modulus of `Int`, which the
+    /// reductions read from a copy, takes that limb less.
+    #[test]
+    fn modular_within_its_bound() {
+      assert_eq!(mul_mod_bound(0, THRESHOLDS), 0);
+      assert_eq!(mul_mod_arrays(0), 0);
+      assert_eq!(add_mod_bound(0, THRESHOLDS), 0);
+      assert_eq!(neg_mod_bound(0, THRESHOLDS), 0);
+      assert_eq!(inv_mod_bound(0, THRESHOLDS), 0);
+      assert_eq!(pow_mod_bound(0, THRESHOLDS), 0);
+      let widest = if cfg!(miri) { 64 } else { 1024 };
+      // The need of a power depends on the bits of its operands alone.
+      let all_ones = vec![Limb::MAX; if cfg!(miri) { 64 } else { 8192 }];
+      let short = [1, 2, 17].map(ones);
+      for n in 0..=widest {
+        let mm_bound = mul_mod_bound(n, THRESHOLDS);
+        let am_bound = add_mod_bound(n, THRESHOLDS);
+        let nm_bound = neg_mod_bound(n, THRESHOLDS);
+        let im_bound = inv_mod_bound(n, THRESHOLDS);
+        let pm_bound = pow_mod_bound(n, THRESHOLDS);
+        assert!(mm_bound <= mul_mod_arrays(n).saturating_mul(n), "mul_mod arrays {n}");
+        assert!(am_bound <= add_mod_arrays(n).saturating_mul(n), "add_mod arrays {n}");
+        assert!(nm_bound <= neg_mod_arrays(n).saturating_mul(n), "neg_mod arrays {n}");
+        assert!(im_bound <= inv_mod_arrays(n).saturating_mul(n), "inv_mod arrays {n}");
+        assert!(pm_bound <= pow_mod_arrays(n).saturating_mul(n), "pow_mod arrays {n}");
+        if n >= 1 {
+          let cap = table_arrays(n) * n;
+          let base = MagSlice::<false>::plain(&all_ones[..n]);
+          for mn in [1, 2, n / 2, n.saturating_sub(THRESHOLDS.division_halves), n] {
+            if mn == 0 || mn > n {
+              continue;
+            }
+            // An operand that is reduced first can take more than a longer one that is not.
+            for la in [1, mn, (mn + 1).min(n), n / 2 + 1, n - n / 9, n] {
+              for lb in [1, mn, n] {
+                assert!(
+                  mul_mod_need(la, lb, mn, THRESHOLDS) <= mm_bound,
+                  "mul_mod need n={n} la={la} lb={lb} mn={mn}"
+                );
+              }
+            }
+            let rem_n = rem_slice_need_by_lengths(n, mn, THRESHOLDS);
+            assert!(rem_n <= nm_bound, "neg_mod need n={n} mn={mn}");
+            if mn >= 2 {
+              assert!(mn + rem_n <= am_bound, "add_mod need n={n} mn={mn}");
+            }
+            if (B as usize).saturating_mul(n) > 128 {
+              let need = inv_mod_need(n, mn, THRESHOLDS);
+              assert!(need <= im_bound, "inv_mod need n={n} mn={mn}");
+              // Below the half-GCD steps the need of a full modulus is the closed form.
+              if mn == n && n < THRESHOLDS.gcdext_long {
+                assert_eq!(need, im_bound, "inv_mod need n={n}");
+              }
+            }
+            let mod_bits = B * mn as u32;
+            let modulus = MagSlice::plain(&all_ones[..mn]);
+            for exp in [&short[0][..], &short[1][..], &short[2][..], &all_ones[..n]] {
+              let exp = MagSlice::plain(exp);
+              let exp_bits = exp.bit_length();
+              let need = |t_bits| pow_mod_need(base, exp, modulus, (t_bits, cap), THRESHOLDS);
+              assert!(
+                need(0) <= pm_bound,
+                "pow_mod odd need n={n} mn={mn} exp_bits={exp_bits}"
+              );
+              if mod_bits >= 2 {
+                assert!(
+                  need(mod_bits - 1) <= pm_bound,
+                  "pow_mod 2^t need n={n} mn={mn}"
+                );
+              }
+              if mod_bits >= 3 {
+                for t_bits in [1, (mod_bits / 2).max(1), mod_bits - 2] {
+                  assert!(
+                    need(t_bits) <= pm_bound,
+                    "pow_mod even need n={n} mn={mn} t_bits={t_bits}"
+                  );
+                }
+              }
+            }
+          }
+        }
+      }
+      if !cfg!(miri) {
+        let mut wide_ns: Vec<usize> = if bigint::tier().is_full() {
+          (1024..=8192).step_by(37).collect()
+        } else {
+          vec![1024, 2048, 4096, 8192]
+        };
+        wide_ns.extend(lengths_around_the_long_steps());
+        wide_ns.sort_unstable();
+        wide_ns.dedup();
+        for n in wide_ns {
+          let mm_bound = mul_mod_bound(n, THRESHOLDS);
+          let am_bound = add_mod_bound(n, THRESHOLDS);
+          let nm_bound = neg_mod_bound(n, THRESHOLDS);
+          let im_bound = inv_mod_bound(n, THRESHOLDS);
+          let pm_bound = pow_mod_bound(n, THRESHOLDS);
+          assert!(mm_bound <= mul_mod_arrays(n).saturating_mul(n));
+          assert!(am_bound <= add_mod_arrays(n).saturating_mul(n));
+          assert!(nm_bound <= neg_mod_arrays(n).saturating_mul(n));
+          assert!(im_bound <= inv_mod_arrays(n).saturating_mul(n));
+          assert!(pm_bound <= pow_mod_arrays(n).saturating_mul(n));
+          let cap = table_arrays(n).saturating_mul(n);
+          // The base and the exponent fill the storage.
+          let full = MagSlice::<false>::plain(&all_ones[..n]);
+          for mn in [1, n / 2, n - THRESHOLDS.division_halves, n] {
+            assert!(mul_mod_need(n, n, mn, THRESHOLDS) <= mm_bound);
+            let rem_n = rem_slice_need_by_lengths(n, mn, THRESHOLDS);
+            assert!(rem_n <= nm_bound);
+            if mn >= 2 {
+              assert!(mn + rem_n <= am_bound);
+            }
+            assert!(inv_mod_need(n, mn, THRESHOLDS) <= im_bound);
+            let mod_bits = B * mn as u32;
+            let modulus = MagSlice::plain(&all_ones[..mn]);
+            let need = |t_bits| pow_mod_need(full, full, modulus, (t_bits, cap), THRESHOLDS);
+            assert!(need(0) <= pm_bound);
+            if mod_bits >= 3 {
+              assert!(need((mod_bits / 2).max(1)) <= pm_bound);
+            }
+          }
+        }
+        // The lengths up to `widest` had this shape above.
+        for n in widest + 1..=WIDE {
+          let full = MagSlice::<false>::plain(&all_ones[..n]);
+          let table = (1, table_arrays(n) * n);
+          let need = pow_mod_need(full, full, full, table, THRESHOLDS);
+          let bound = pow_mod_bound(n, THRESHOLDS);
+          assert!(need <= bound, "pow_mod need {need} of {bound} limbs, n={n}");
+        }
+      }
+    }
+
+    /// Checks `window_bits`, `window_width`, `table_arrays_for`, `heap_window` across stack and
+    /// heap budgets (`0`, `1 KiB`, `64 KiB`, small caps, and `N = 0`), and `window_step` squaring
+    /// and lookup counts.
+    #[test]
+    fn window_steps() {
+      assert_eq!(window_bits(0), 1);
+      assert_eq!(window_bits(7), 1);
+      assert_eq!(window_bits(8), 2);
+      assert_eq!(window_bits(25), 2);
+      assert_eq!(window_bits(26), 3);
+      assert_eq!(window_bits(81), 3);
+      assert_eq!(window_bits(82), 4);
+      assert_eq!(window_bits(241), 4);
+      assert_eq!(window_bits(242), 5);
+      assert_eq!(window_bits(673), 5);
+      assert_eq!(window_bits(674), 6);
+      assert_eq!(window_bits(1793), 6);
+      assert_eq!(window_bits(1794), 7);
+      assert_eq!(window_bits(4609), 7);
+      assert_eq!(window_bits(4610), 8);
+      assert_eq!(window_bits(11_521), 8);
+      assert_eq!(window_bits(11_522), 9);
+      assert_eq!(window_bits(28_161), 9);
+      assert_eq!(window_bits(28_162), 10);
+      assert_eq!(window_bits(65_536), 10);
+
+      assert_eq!(window_width(65_536, 1), 1);
+      assert_eq!(window_width(65_536, 2), 2);
+      assert_eq!(window_width(65_536, 8), 4);
+      assert_eq!(window_width(65_536, 64), 7);
+      assert_eq!(window_width(65_536, 128), 8);
+      assert_eq!(window_width(65_536, 512), 10);
+
+      // `N = 0` always yields `K = 1` without dividing by zero.
+      assert_eq!(table_arrays_for(0, 0), 1);
+      assert_eq!(table_arrays_for(0, 1024), 1);
+      assert_eq!(table_arrays(0), 1);
+
+      // Under 1 KiB and 64 KiB budgets, check the expected entries across widths for 64-bit limbs.
+      if B == 64 {
+        assert_eq!(table_arrays_for(4, 1024), 16);
+        assert_eq!(table_arrays_for(16, 1024), 8);
+        assert_eq!(table_arrays_for(32, 1024), 4);
+        assert_eq!(table_arrays_for(64, 1024), 2);
+        assert_eq!(table_arrays_for(128, 1024), 1);
+
+        // At 4096 bits (`64` limbs = 512 bytes) under 1 KiB (`16 KiB` = 32 entries -> w = 6).
+        assert_eq!(heap_window(4096, 64, 1024), 6);
+        // Small byte budgets cap `heap_window` down to `1`.
+        assert_eq!(heap_window(4096, 64, 0), 1);
+        assert_eq!(heap_window(4096, 64, 32), 1);
+        assert_eq!(heap_window(4096, 64, 64), 2);
+
+        #[cfg(not(target_pointer_width = "16"))]
+        {
+          assert_eq!(table_arrays_for(0, 65_536), 1);
+          assert_eq!(table_arrays_for(4, 65_536), 16);
+          assert_eq!(table_arrays_for(16, 65_536), 32);
+          assert_eq!(table_arrays_for(32, 65_536), 64);
+          assert_eq!(table_arrays_for(64, 65_536), 64);
+          assert_eq!(table_arrays_for(128, 65_536), 64);
+          assert_eq!(table_arrays_for(256, 65_536), 32);
+          assert_eq!(table_arrays_for(512, 65_536), 16);
+          assert_eq!(table_arrays_for(1024, 65_536), 8);
+
+          // Heap windows (capped at `16 * budget` bytes):
+          // At 4096 bits (`64` limbs = 512 bytes) under 64 KiB (`1 MiB` heap cap = 2048 entries):
+          // exponents of 17, 256, and 4096 bits get windows 2, 5, and 7.
+          assert_eq!(heap_window(17, 64, 65_536), 2);
+          assert_eq!(heap_window(256, 64, 65_536), 5);
+          assert_eq!(heap_window(4096, 64, 65_536), 7);
+          // At 65536 bits (`1024` limbs = 8 KiB) under 64 KiB (`1 MiB` = 128 entries -> w = 8).
+          assert_eq!(heap_window(65_536, 1024, 65_536), 8);
+          // At 32768 bits (`512` limbs = 4 KiB) under 64 KiB (`1 MiB` = 256 entries -> w = 9).
+          assert_eq!(heap_window(32_768, 512, 65_536), 9);
+        }
+      }
+
+      assert_eq!(heap_window(4096, 0, 1024), 1);
+
+      // Hand-check `window_step` over `0b1011_0001 = 0xb1` (8 bits) with `window = 3`:
+      // Step 1 from top=8: window `101` (5 -> entry 2), 3 bits consumed, next top=5.
+      // Step 2 from top=5: bit 4 is `1`, bits 4..2 = `100` -> trims 2 zeros to `1` (entry 0),
+      //   1 squaring, next top=4.
+      // Step 3 from top=4: 3 zero bits (`000`) + bit 0 `1` -> 4 squarings, entry 0, next top=0.
+      let sample: [Limb; 2] = from_u128(0xb1);
+      let sample = mag_slice(&sample);
+      assert_eq!(window_step(sample, 8, 3), (3, Some(2), 5));
+      assert_eq!(window_step(sample, 5, 3), (1, Some(0), 4));
+      assert_eq!(window_step(sample, 4, 3), (4, Some(0), 0));
+
+      let high_zero: [Limb; 2] = from_u128(0b0100);
+      let high_zero = mag_slice(&high_zero);
+      assert_eq!(window_step(high_zero, 4, 3), (2, Some(0), 2));
+      assert_eq!(window_step(high_zero, 2, 3), (2, None, 0));
+    }
+
+    /// Checks `pow_mod`, `pow_mod_at(..., Work::Heap)`, and `pow_mod_in` on exact-need
+    /// `Limb::MAX`-filled and zero-filled slices across lowered thresholds (forcing Karatsuba,
+    /// whole-inverse `redc_n`, rows, pure powers of two, and composite even CRT at `1..=4` limbs).
+    fn check_powers_at<const N: usize>(seed: u64) {
+      let mut rng = Rng(seed);
+      let zero = [0; N];
+      let one_val = one::<N>();
+      let max_val = [Limb::MAX; N];
+      assert_eq!(pow_mod(&one_val, &one_val, &zero), None);
+      assert_eq!(
+        pow_mod_at(&one_val, &one_val, &zero, crate::layout::Work::Heap),
+        None
+      );
+
+      let t_karatsuba_whole = Thresholds {
+        karatsuba: 2,
+        square_karatsuba: 2,
+        low_product: 2,
+        whole_inverse: 2,
+        ..THRESHOLDS
+      };
+      let t_whole_1 = Thresholds {
+        karatsuba: 2,
+        square_karatsuba: 2,
+        low_product: 2,
+        whole_inverse: 1,
+        ..THRESHOLDS
+      };
+      let threshold_sets = [THRESHOLDS, LOWERED[0], t_karatsuba_whole, t_whole_1];
+
+      let mut moduli = vec![one_val, max_val];
+      if Limb::MAX >= 2 {
+        for small in [2u128, 3, 4, 6, 8, 12, 15, 24] {
+          if let Some(m) = bigint::to_limbs_of::<Limb, N>(&BigInt::from(small), false) {
+            moduli.push(m);
+          }
+        }
+      }
+      // Pure powers of two `2^t` across limb boundaries, and composite `odd * 2^t`.
+      for t_bits in [1, B / 2, B - 1, B, B + 1, (B * N as u32).saturating_sub(1)] {
+        if t_bits >= 1 && t_bits < B * N as u32 {
+          moduli.push(pow2::<N>(t_bits));
+          let mut comp = pow2::<N>(t_bits);
+          if t_bits + 2 < B * N as u32 {
+            // `3 * 2^t_bits`
+            let p1 = pow2::<N>(t_bits + 1);
+            comp = overflowing_add(&comp, &p1).0;
+            moduli.push(comp);
+          }
+        }
+      }
+      let draws = if cfg!(miri) { 2 } else { 4 };
+      for len in 1..=N {
+        for _ in 0..draws {
+          let mut odd_m = rng.significant::<N>(len);
+          odd_m[0] |= 1;
+          moduli.push(odd_m);
+          let even_m = rng.significant::<N>(len);
+          moduli.push(even_m);
+        }
+      }
+
+      let mut bases = vec![zero, one_val, max_val];
+      if Limb::MAX >= 2 {
+        for small in [2u128, 3, 4, 6, 8, 12] {
+          if let Some(b) = bigint::to_limbs_of::<Limb, N>(&BigInt::from(small), false) {
+            bases.push(b);
+          }
+        }
+      }
+      for len in 1..=N {
+        bases.push(rng.significant::<N>(len));
+      }
+
+      let mut exps = vec![zero, one_val, max_val];
+      for small in [2u128, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 65, 257] {
+        if let Some(e) = bigint::to_limbs_of::<Limb, N>(&BigInt::from(small), false) {
+          exps.push(e);
+        }
+      }
+      for len in 1..=N {
+        exps.push(rng.significant::<N>(len));
+      }
+
+      for m in &moduli {
+        let big_m = bigint::from_limbs(m, false);
+        let mm = mag_slice(m);
+        let t_bits = lowest_one(m).unwrap_or(0);
+        for b in &bases {
+          let big_b = bigint::from_limbs(b, false);
+          let mb = mag_slice(b);
+          for e in &exps {
+            let big_e = bigint::from_limbs(e, false);
+            let me = mag_slice(e);
+
+            let expected = big_b.modpow(&big_e, &big_m);
+            let got = pow_mod(b, e, m).expect("nonzero modulus");
+            assert_eq!(pow_mod_at(b, e, m, crate::layout::Work::Heap), Some(got));
+            assert_eq!(
+              bigint::from_limbs(&got, false),
+              expected,
+              "pow_mod N={N} b={big_b} e={big_e} m={big_m}"
+            );
+
+            if mb.len() >= 1 && me.len() >= 1 && mm.bit_length() >= 2 && !is_one(b) {
+              for t in threshold_sets {
+                for cap in [1, 2 * N, table_arrays(N) * N] {
+                  let need = pow_mod_need(mb, me, mm, (t_bits, cap), t);
+                  for fill in [Limb::MAX, 0] {
+                    let mut work = vec![fill; need];
+                    let got_in = pow_mod_in::<N>(mb, me, mm, (t_bits, cap), &mut work, t);
+                    assert_eq!(
+                      got_in, got,
+                      "pow_mod_in N={N} cap={cap} b={big_b} e={big_e} m={big_m}"
+                    );
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn powers_with_lowered_thresholds() {
+      let empty: [Limb; 0] = [];
+      assert_eq!(pow_mod(&empty, &empty, &empty), None);
+      assert_eq!(
+        pow_mod_at(&empty, &empty, &empty, crate::layout::Work::Heap),
+        None
+      );
+
+      check_powers_at::<1>(0x4820_0301);
+      check_powers_at::<2>(0x4820_0302);
+      if !cfg!(miri) {
+        check_powers_at::<3>(0x4820_0303);
+        check_powers_at::<4>(0x4820_0304);
+      }
+    }
+
+    /// Checks the powers of `base` modulo `modulus`, of two limbs or more, in every form against
+    /// `num-bigint`, on both sides of the last exponent for which the lengths prove the power to be
+    /// below the modulus: its body in exactly its need, filled with ones and with zeros. Up to that
+    /// exponent the power is not reduced, and its need, through which every product passes, counts
+    /// the limbs of the power and not those of the modulus.
+    #[inline(never)]
+    fn check_powers_around_the_modulus<const N: usize>(base: &[Limb; N], modulus: &[Limb; N]) {
+      let (b, m) = (mag_slice(base), mag_slice(modulus));
+      let (big_b, big_m) = (
+        bigint::from_limbs(base, false),
+        bigint::from_limbs(modulus, false),
+      );
+      let one_bit = b.exponent_of_two().is_some();
+      let bits = |exp: u32| match b.bit_length() {
+        0 => u32::MAX,
+        length if one_bit => (length - 1) * exp + 1,
+        length => length * exp,
+      };
+      let last = (2..B * N as u32)
+        .take_while(|&exp| bits(exp) < m.bit_length())
+        .last()
+        .unwrap_or(2);
+      let (t_bits, cap) = (lowest_one(modulus).unwrap_or(0), table_arrays(N) * N);
+      for exponent in [2, 3, last - 1, last, last + 1, last + 2, 2 * last + 1] {
+        if exponent < 2 {
+          continue;
+        }
+        let exp = from_u32::<N>(exponent);
+        let e = mag_slice(&exp);
+        let case = format!("{big_b} to {exponent} modulo {big_m}");
+        let short = bits(exponent) < m.bit_length();
+        assert_eq!(
+          short_power_bits(b, e, m.bit_length()),
+          short.then(|| bits(exponent)),
+          "{case}"
+        );
+        let power = pow_mod(base, &exp, modulus).expect("nonzero modulus");
+        let expected = big_b.modpow(&exponent.into(), &big_m);
+        assert_eq!(bigint::from_limbs(&power, false), expected, "{case}");
+        let heap = crate::layout::Work::Heap;
+        assert_eq!(pow_mod_at(base, &exp, modulus, heap), Some(power), "{case}");
+        assert_eq!(pow_mod_single_arrays::<N, false>(b, e, m), power, "{case}");
+        assert_eq!(
+          pow_mod::bounded::<N>((b, e, m, t_bits, cap)),
+          power,
+          "{case}"
+        );
+        for t in LOWERED.into_iter().chain([THRESHOLDS, PLAIN]) {
+          let need = pow_mod_need(b, e, m, (t_bits, cap), t);
+          for fill in [Limb::MAX, 0] {
+            let mut work = vec![fill; need];
+            let body = pow_mod_in::<N>(b, e, m, (t_bits, cap), &mut work, t);
+            assert_eq!(body, power, "{case}");
+          }
+        }
+        if short {
+          assert_eq!(expected, big_b.pow(exponent), "{case}");
+          let need = pow_mod_need(b, e, m, (t_bits, cap), THRESHOLDS);
+          assert!(need <= 4 * bits(exponent).div_ceil(B) as usize, "{case}");
+        }
+      }
+    }
+
+    /// `check_powers_around_the_modulus` for bases of zero, one, two, three, ten and a power of two
+    /// of two limbs, modulo an odd number, a power of two and a product of the two, in a few limbs,
+    /// and for a base of three in a storage where the products of the power take scratch.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn powers_around_the_modulus() {
+      let mut rng = Rng(0x4820_030b);
+      let odd = {
+        let mut odd = rng.significant::<4>(4);
+        (odd[0], odd[3]) = (odd[0] | 1, odd[3] | HIGH);
+        odd
+      };
+      let moduli = [
+        odd,
+        shift_right(&odd, B + 3),
+        pow2(4 * B - 1),
+        pow2(2 * B + 1),
+        shift_left(&odd, B),
+        shift_left(&odd, 1),
+      ];
+      let bases = [0, 1, 2, 3, 10].map(from_u32::<4>);
+      for base in bases.into_iter().chain([pow2(B + 1)]) {
+        for modulus in &moduli {
+          check_powers_around_the_modulus(&base, modulus);
+        }
+      }
+      if !cfg!(miri) {
+        let mut wide = rng.significant::<150>(150);
+        (wide[0], wide[149]) = (wide[0] | 1, wide[149] | HIGH);
+        check_powers_around_the_modulus(&from_u32::<150>(3), &wide);
+      }
+    }
+
+    /// Regression checks for exact-need `Limb::MAX`-filled working slices when trimmed
+    /// intermediate products, dividends, or cosequences cross non-monotone algorithm thresholds.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn trimmed_intermediate_working_space() {
+      // 1. `inv_mod_in` when Lehmer's 128-bit prefix simulation takes zero steps and falls back to
+      // multi-limb division and cosequence multiplication under `LOWERED[0]`.
+      let val5: [Limb; 5] = [1, 0, 1, 0, 0];
+      let mod5: [Limb; 5] = [1, 0, 1, 0, 1];
+      let need5 = inv_mod_need(3, 5, LOWERED[0]);
+      let mut work5 = vec![Limb::MAX; need5];
+      let (v5, m5) = (mag_slice(&val5), mag_slice(&mod5));
+      let got5 = inv_mod_in::<5, false>(v5, m5, &mut work5, LOWERED[0]);
+      let exp5 = bigint::from_limbs(&val5, false).modinv(&bigint::from_limbs(&mod5, false));
+      assert_eq!(got5.map(|v| bigint::from_limbs(&v, false)), exp5);
+
+      let mut val17: [Limb; 17] = [0; 17];
+      val17[0] = 1;
+      val17[8] = 1;
+      let mut mod17: [Limb; 17] = [0; 17];
+      mod17[0] = 1;
+      mod17[8] = 1;
+      mod17[16] = 1;
+      let need17 = inv_mod_need(9, 17, LOWERED[0]);
+      let mut work17 = vec![Limb::MAX; need17];
+      let (v17, m17) = (mag_slice(&val17), mag_slice(&mod17));
+      let got17 = inv_mod_in::<17, false>(v17, m17, &mut work17, LOWERED[0]);
+      let exp17 = bigint::from_limbs(&val17, false).modinv(&bigint::from_limbs(&mod17, false));
+      assert_eq!(got17.map(|v| bigint::from_limbs(&v, false)), exp17);
+
+      // 2. `mul_mod_in` at `N = 20` where `pn = 40` trims to `pn_sig = 39`, which touches more
+      // division-by-halves scratch under `LOWERED[0]` than `pn = 40`.
+      let lhs20 = boundary::<20>(19);
+      let rhs20 = boundary::<20>(19);
+      let mut mod20 = boundary::<20>(19);
+      mod20[0] = 1;
+      let need20 = mul_mod_need(20, 20, 20, LOWERED[0]);
+      let mut work20 = vec![Limb::MAX; need20];
+      let (l20, r20, m20) = (mag_slice(&lhs20), mag_slice(&rhs20), mag_slice(&mod20));
+      let got20 = mul_mod_in::<20, false>(l20, r20, m20, &mut work20, LOWERED[0]);
+      let exp20 = (bigint::from_limbs(&lhs20, false) * bigint::from_limbs(&rhs20, false))
+        % bigint::from_limbs(&mod20, false);
+      assert_eq!(bigint::from_limbs(&got20, false), exp20);
+
+      // 3. `pow_mod_in` CRT recombination when `x_buf` trims below `len_two` (`n_odd = 3,
+      // len_two = 4, xn = 3` at `N = 7` under `LOWERED[0]`, and `n_odd = 5, len_two = 7, xn = 6`
+      // at `N = 12` under `LOWERED[2]`), for powers that pass the modulus.
+      let base7: [Limb; 7] = [0, 1, 0, 0, 0, 0, 0];
+      let exp7: [Limb; 7] = [11, 0, 0, 0, 0, 0, 0];
+      let mod7: [Limb; 7] = [0, 0, 0, 2, 0, 0, 1];
+      let (b7, e7, m7) = (mag_slice(&base7), mag_slice(&exp7), mag_slice(&mod7));
+      assert_eq!(short_power_bits(b7, e7, m7.bit_length()), None);
+      let need7 = pow_mod_need(b7, e7, m7, (3 * B + 1, 1), LOWERED[0]);
+      let mut work7 = vec![Limb::MAX; need7];
+      let got7 = pow_mod_in::<7>(b7, e7, m7, (3 * B + 1, 1), &mut work7, LOWERED[0]);
+      let exp_pow7 = bigint::from_limbs(&base7, false).modpow(
+        &bigint::from_limbs(&exp7, false),
+        &bigint::from_limbs(&mod7, false),
+      );
+      assert_eq!(bigint::from_limbs(&got7, false), exp_pow7);
+
+      let base12: [Limb; 12] = [0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+      let exp12: [Limb; 12] = [10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+      let mod12: [Limb; 12] = [0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1];
+      let (b12, e12, m12) = (mag_slice(&base12), mag_slice(&exp12), mag_slice(&mod12));
+      assert_eq!(short_power_bits(b12, e12, m12.bit_length()), None);
+      let need12 = pow_mod_need(b12, e12, m12, (6 * B + 1, 1), LOWERED[2]);
+      let mut work12 = vec![Limb::MAX; need12];
+      let got12 = pow_mod_in::<12>(b12, e12, m12, (6 * B + 1, 1), &mut work12, LOWERED[2]);
+      let exp_pow12 = bigint::from_limbs(&base12, false).modpow(
+        &bigint::from_limbs(&exp12, false),
+        &bigint::from_limbs(&mod12, false),
+      );
+      assert_eq!(bigint::from_limbs(&got12, false), exp_pow12);
+    }
   };
   (signed unsigned: $unsigned:ident) => {
     use core::cmp::Ordering;
-    use std::{string::ToString, vec, vec::Vec};
+    use std::{format, string::ToString, vec, vec::Vec};
 
     use num_bigint::BigInt;
 
+    use super::$unsigned::{
+      MagSlice, add_mod_need, add_sub_mod_in, add_sub_mod_single_arrays, inv_mod_body, inv_mod_in,
+      inv_mod_need, inv_mod_single_arrays, mul_mod_in, mul_mod_need, mul_mod_single_arrays,
+      neg_mod_in, neg_mod_single_arrays, rem_takes_work, residue_need,
+    };
     use super::*;
     use crate::bigint;
 
@@ -7714,6 +10111,779 @@ macro_rules! limb_layer_tests {
         );
       }
     }
+
+    /// Thresholds lowered so that the products, the divisions and the powers of a few limbs take
+    /// their recursive and whole-inverse paths.
+    const LOWERED_MODULAR: super::$unsigned::Thresholds = super::$unsigned::Thresholds {
+      karatsuba: 2,
+      square_karatsuba: 2,
+      low_product: 2,
+      toom4: 4,
+      square_toom4: 10,
+      toom3: 3,
+      square_toom3: 5,
+      division_halves: 4,
+      hensel_halves: 2,
+      whole_inverse: 2,
+      gcd_long: usize::MAX,
+      gcdext_long: usize::MAX,
+      hgcd: usize::MAX,
+      matrix_strassen: usize::MAX,
+    };
+
+    /// `value` modulo `modulus`, from zero to `|modulus| - 1`.
+    fn big_residue(value: &BigInt, modulus: &BigInt) -> BigInt {
+      bigint::div_rem_euclid(value, modulus).1
+    }
+
+    /// The inverse of `value` modulo the positive `modulus`, zero at the modulus one.
+    fn big_inverse(value: &BigInt, modulus: &BigInt) -> Option<BigInt> {
+      if *modulus == BigInt::from(1u8) {
+        Some(BigInt::ZERO)
+      } else {
+        big_residue(value, modulus).modinv(modulus)
+      }
+    }
+
+    /// `base^exp` modulo the positive `modulus`, a negative `exp` raising the inverse of `base`.
+    fn big_power(base: &BigInt, exp: &BigInt, modulus: &BigInt) -> Option<BigInt> {
+      if *modulus == BigInt::from(1u8) {
+        return Some(BigInt::ZERO);
+      }
+      if *exp < BigInt::ZERO {
+        Some(big_inverse(base, modulus)?.modpow(&-exp, modulus))
+      } else {
+        Some(big_residue(base, modulus).modpow(exp, modulus))
+      }
+    }
+
+    /// `base^exp` modulo `|modulus|` for small integers, a negative `exp` raising the inverse.
+    fn small_power(base: i64, exp: i64, modulus: i64) -> Option<i64> {
+      let modulus = modulus.abs();
+      if modulus == 1 {
+        return Some(0);
+      }
+      let mut base = base.rem_euclid(modulus);
+      if exp < 0 {
+        base = (1..modulus).find(|x| (base * x) % modulus == 1)?;
+      }
+      let (mut power, mut exp) = (1, exp.unsigned_abs());
+      while exp > 0 {
+        if exp & 1 == 1 {
+          power = power * base % modulus;
+        }
+        base = base * base % modulus;
+        exp >>= 1;
+      }
+      Some(power)
+    }
+
+    /// A power below the modulus is not reduced, whatever the signs are, and its products touch no
+    /// limb past the copy of the base and a product one limb longer than the power: the rest of a
+    /// longer working space keeps its noise. The power of a negative base is that of its magnitude,
+    /// negated for an odd exponent, and a negative exponent raises the inverse, which `power_into`
+    /// takes in its result.
+    #[test]
+    fn powers_of_a_short_base_stay_short() {
+      const N: usize = 6;
+      const NOISE: Limb = Limb::MAX / 7;
+      let t = super::$unsigned::THRESHOLDS;
+      let mut even = max::<N>();
+      even[0] = 0;
+      for modulus in [max(), neg(&max()), even, neg(&even), min()] {
+        let big_m = bigint::from_limbs(&modulus, true);
+        let m_abs = if big_m < BigInt::ZERO { -big_m } else { big_m };
+        let m = mag_slice(&modulus);
+        let table = (lowest_one(&modulus).unwrap_or(0), N);
+        for (exponent, value) in [(2, 9), (3, 27), (5, 243), (-2, 9), (-3, 27), (-5, 243)] {
+          let exp = limbs::<N>(exponent);
+          let e = mag_slice(&exp);
+          let power_limbs = (2 * exponent.unsigned_abs()).div_ceil(u64::from(B)) as usize;
+          for base in [3, -3] {
+            let case = format!("{base} to {exponent} modulo {modulus:x?}");
+            let base = limbs::<N>(base);
+            let b = mag_slice(&base);
+            let mut power = if exponent < 0 { limbs(3) } else { [0; N] };
+            let mut work = vec![NOISE; pow_mod_need(b, e, m, table, t) + N];
+            let out = &mut power[..m.len()];
+            super::$unsigned::power_into(out, b, e, m, table, &mut work, t);
+            assert_eq!(power, limbs::<N>(value), "{case}");
+            let rest = &work[power_limbs + 2..];
+            assert!(rest.iter().all(|&limb| limb == NOISE), "{case}");
+            if exponent > 0 {
+              let negates = is_negative(&base) && exponent % 2 == 1;
+              let value = BigInt::from(if negates { -value } else { value });
+              let power = pow_mod(&base, &exp, &modulus).expect("nonzero modulus");
+              assert_eq!(
+                power.map(|power| bigint::from_limbs(&power, true)),
+                Some(big_residue(&value, &m_abs)),
+                "{case}"
+              );
+            }
+          }
+        }
+      }
+    }
+
+    /// Powers on both sides of the last exponent for which the lengths prove them to be below the
+    /// modulus, for either sign of the base, of the exponent and of the modulus, in every form
+    /// against `num-bigint`, the bodies in exactly their need, filled with ones and with zeros. For
+    /// a negative exponent the short value is the inverse of the base, which is a long one.
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn signed_powers_around_the_modulus() {
+      const N: usize = 3;
+      let heap = crate::layout::Work::Heap;
+      let cap = super::$unsigned::table_arrays(N) * N;
+      let two_to = super::$unsigned::pow2::<N>(2 * B);
+      let mut even = max::<N>();
+      even[0] = 0;
+      for magnitude in [max(), even, two_to, min()] {
+        // `MIN` is its own negation, and its magnitude is the modulus.
+        for modulus in [magnitude, wrapping_neg(&magnitude)] {
+          let big_m = bigint::from_limbs(&modulus, true);
+          let m_abs = if big_m < BigInt::ZERO { -big_m } else { big_m };
+          let (m, t_bits) = (mag_slice(&modulus), lowest_one(&modulus).unwrap_or(0));
+          for value in [2, -2, 3, -3] {
+            // A power of `2^k` has `k` bits and one more, and a power of three at most twice its
+            // exponent.
+            let last = (i64::from(m.bit_length()) - 1) / 2;
+            let last = if value % 2 == 0 { 2 * last } else { last };
+            for exponent in (last - 2..=last + 2).flat_map(|exponent| [exponent, -exponent]) {
+              let value = BigInt::from(value);
+              let base = if exponent < 0 {
+                match big_inverse(&value, &m_abs) {
+                  Some(inverse) => inverse,
+                  None => continue,
+                }
+              } else {
+                value
+              };
+              let expected = big_power(&base, &BigInt::from(exponent), &m_abs);
+              let case = format!("{base} to {exponent} modulo {modulus:x?}");
+              let base: [Limb; N] = bigint::to_limbs_of(&base, true).expect("fits");
+              let exp = limbs::<N>(exponent);
+              let (b, e) = (mag_slice(&base), mag_slice(&exp));
+              let power = pow_mod(&base, &exp, &modulus).expect("nonzero modulus");
+              assert_eq!(
+                power.map(|v| bigint::from_limbs(&v, true)),
+                expected,
+                "{case}"
+              );
+              assert_eq!(
+                pow_mod_at(&base, &exp, &modulus, heap),
+                Some(power),
+                "{case}"
+              );
+              assert_eq!(pow_mod_single_arrays::<N>(b, e, m), power, "{case}");
+              assert_eq!(
+                pow_mod::bounded::<N>((b, e, m, t_bits, cap)),
+                power,
+                "{case}"
+              );
+              for t in [LOWERED_MODULAR, super::$unsigned::THRESHOLDS] {
+                let need = pow_mod_need(b, e, m, (t_bits, cap), t);
+                for fill in [Limb::MAX, 0] {
+                  let mut work = vec![fill; need];
+                  let body = pow_mod_in::<N>(b, e, m, (t_bits, cap), &mut work, t);
+                  assert_eq!(body, power, "{case}");
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    /// Checks the arithmetic modulo a modulus, its heap twins and its bodies on exact-need dirty
+    /// working space, for operands and moduli of either sign at width `N >= 1`, against
+    /// `num-bigint` on `|modulus|`.
+    fn signed_modular_family_at<const N: usize>(seed: u64) {
+      let mut rng = Rng(seed);
+      let heap = crate::layout::Work::Heap;
+      let thresholds = [LOWERED_MODULAR, super::$unsigned::THRESHOLDS];
+      let (zero, one, minus_one) = ([0; N], limbs::<N>(1), limbs::<N>(-1));
+      let (min, max) = (min::<N>(), max::<N>());
+      let mut min_plus_one = min;
+      min_plus_one[0] |= 1;
+
+      assert_eq!(add_mod(&one, &one, &zero), None);
+      assert_eq!(sub_mod(&one, &one, &zero), None);
+      assert_eq!(neg_mod(&one, &zero), None);
+      assert_eq!(mul_mod(&one, &one, &zero), None);
+      assert_eq!(inv_mod(&one, &zero), None);
+      assert_eq!(pow_mod(&one, &minus_one, &zero), None);
+      assert_eq!(add_mod_at(&one, &one, &zero, heap), None);
+      assert_eq!(sub_mod_at(&one, &one, &zero, heap), None);
+      assert_eq!(neg_mod_at(&one, &zero, heap), None);
+      assert_eq!(mul_mod_at(&one, &one, &zero, heap), None);
+      assert_eq!(inv_mod_at(&one, &zero, heap), None);
+      assert_eq!(pow_mod_at(&one, &minus_one, &zero, heap), None);
+
+      // `MIN` as the modulus counts by its magnitude, and as an operand by its value.
+      assert_eq!(neg_mod(&one, &min), Some(max));
+      assert_eq!(add_mod(&minus_one, &zero, &min), Some(max));
+      assert_eq!(inv_mod(&minus_one, &min), Some(Some(max)));
+      assert_eq!(add_mod(&min, &zero, &minus_one), Some(zero));
+      assert_eq!(add_mod(&min, &zero, &min), Some(zero));
+      assert_eq!(mul_mod(&min, &minus_one, &min), Some(zero));
+      assert_eq!(pow_mod(&minus_one, &min, &min), Some(Some(one)));
+      assert_eq!(inv_mod(&zero, &minus_one), Some(Some(zero)));
+      assert_eq!(pow_mod(&zero, &minus_one, &minus_one), Some(Some(zero)));
+      if B * N as u32 >= 4 {
+        let (two, four) = (limbs::<N>(2), limbs::<N>(4));
+        assert_eq!(pow_mod(&two, &minus_one, &four), Some(None));
+        assert_eq!(pow_mod_at(&two, &minus_one, &four, heap), Some(None));
+        assert_eq!(pow_mod(&zero, &minus_one, &four), Some(None));
+      }
+
+      let mut values = vec![zero, one, minus_one, min, max, min_plus_one];
+      if B * N as u32 >= 3 {
+        values.extend([limbs::<N>(2), limbs::<N>(-2)]);
+      }
+      let draws = if cfg!(miri) { 1 } else { 3 };
+      for _ in 0..draws * N {
+        values.push(rng.signed::<N>());
+      }
+      let exps: Vec<[Limb; N]> = values.iter().copied().take(10).collect();
+      let mut moduli: Vec<[Limb; N]> = values.iter().copied().filter(|m| !is_zero(m)).collect();
+      for bits in [1, B - 1, B, 2 * B - 1, 2 * B] {
+        if bits + 1 < B * N as u32 {
+          let power = super::$unsigned::pow2::<N>(bits);
+          moduli.extend([power, neg(&power)]);
+        }
+      }
+
+      for m in &moduli {
+        let big_m = bigint::from_limbs(m, true);
+        let m_abs = if big_m < BigInt::ZERO { -&big_m } else { big_m.clone() };
+        let mm = mag_slice(m);
+        for a in &values {
+          let big_a = bigint::from_limbs(a, true);
+          let ma = mag_slice(a);
+
+          let got_neg = neg_mod(a, m).expect("nonzero modulus");
+          assert_eq!(neg_mod_at(a, m, heap), Some(got_neg));
+          assert_eq!(bigint::from_limbs(&got_neg, true), big_residue(&-&big_a, &m_abs));
+          if rem_takes_work(ma, mm) {
+            for t in thresholds {
+              let need = residue_need(ma, mm, t);
+              for fill in [Limb::MAX, 0] {
+                let mut work = vec![fill; need];
+                assert_eq!(neg_mod_in::<N, true>(ma, mm, &mut work, t), got_neg);
+              }
+            }
+          }
+
+          let got_inv = inv_mod(a, m).expect("nonzero modulus");
+          assert_eq!(inv_mod_at(a, m, heap), Some(got_inv));
+          let expected_inv = big_inverse(&big_a, &m_abs);
+          assert_eq!(got_inv.map(|v| bigint::from_limbs(&v, true)), expected_inv);
+          if ma.len() >= 1 && !mm.is_one() {
+            for t in thresholds {
+              let need = inv_mod_need(ma.len(), mm.len(), t);
+              for fill in [Limb::MAX, 0] {
+                let mut work = vec![fill; need];
+                assert_eq!(inv_mod_in::<N, true>(ma, mm, &mut work, t), got_inv);
+              }
+            }
+          }
+
+          for b in &values {
+            let big_b = bigint::from_limbs(b, true);
+            let mb = mag_slice(b);
+
+            let got_add = add_mod(a, b, m).expect("nonzero modulus");
+            assert_eq!(add_mod_at(a, b, m, heap), Some(got_add));
+            let expected_add = big_residue(&(&big_a + &big_b), &m_abs);
+            assert_eq!(bigint::from_limbs(&got_add, true), expected_add);
+            let got_sub = sub_mod(a, b, m).expect("nonzero modulus");
+            assert_eq!(sub_mod_at(a, b, m, heap), Some(got_sub));
+            let expected_sub = big_residue(&(&big_a - &big_b), &m_abs);
+            assert_eq!(bigint::from_limbs(&got_sub, true), expected_sub);
+            for t in thresholds {
+              let need = add_mod_need(ma, mb, mm, t);
+              if need > 0 {
+                for fill in [Limb::MAX, 0] {
+                  let mut work = vec![fill; need];
+                  let sum = add_sub_mod_in::<N, true, false>(ma, mb, mm, &mut work, t);
+                  assert_eq!(sum, got_add);
+                  let mut work = vec![fill; need];
+                  let difference = add_sub_mod_in::<N, true, true>(ma, mb, mm, &mut work, t);
+                  assert_eq!(difference, got_sub);
+                }
+              }
+            }
+
+            let got_mul = mul_mod(a, b, m).expect("nonzero modulus");
+            assert_eq!(mul_mod_at(a, b, m, heap), Some(got_mul));
+            let expected_mul = big_residue(&(&big_a * &big_b), &m_abs);
+            assert_eq!(bigint::from_limbs(&got_mul, true), expected_mul);
+            if ma.len() >= 1 && mb.len() >= 1 && !mm.is_one() {
+              for t in thresholds {
+                let need = mul_mod_need(ma.len(), mb.len(), mm.len(), t);
+                for fill in [Limb::MAX, 0] {
+                  let mut work = vec![fill; need];
+                  assert_eq!(mul_mod_in::<N, true>(ma, mb, mm, &mut work, t), got_mul);
+                }
+              }
+            }
+          }
+
+          for e in &exps {
+            let big_e = bigint::from_limbs(e, true);
+            let me = mag_slice(e);
+            let got_pow = pow_mod(a, e, m).expect("nonzero modulus");
+            assert_eq!(pow_mod_at(a, e, m, heap), Some(got_pow));
+            let expected_pow = big_power(&big_a, &big_e, &m_abs);
+            assert_eq!(got_pow.map(|v| bigint::from_limbs(&v, true)), expected_pow);
+            if me.len() >= 1 && !mm.is_one() {
+              let t_bits = lowest_one(m).unwrap_or(0);
+              let caps = [1, super::$unsigned::table_arrays(N) * N];
+              for (t, cap) in thresholds.into_iter().zip(caps) {
+                let need = pow_mod_need(ma, me, mm, (t_bits, cap), t);
+                for fill in [Limb::MAX, 0] {
+                  let mut work = vec![fill; need];
+                  let got_in = pow_mod_in::<N>(ma, me, mm, (t_bits, cap), &mut work, t);
+                  assert_eq!(got_in, got_pow);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn signed_modular_family() {
+      let empty: [Limb; 0] = [];
+      let heap = crate::layout::Work::Heap;
+      assert_eq!(add_mod(&empty, &empty, &empty), None);
+      assert_eq!(sub_mod(&empty, &empty, &empty), None);
+      assert_eq!(neg_mod(&empty, &empty), None);
+      assert_eq!(mul_mod(&empty, &empty, &empty), None);
+      assert_eq!(inv_mod(&empty, &empty), None);
+      assert_eq!(pow_mod(&empty, &empty, &empty), None);
+      assert_eq!(add_mod_at(&empty, &empty, &empty, heap), None);
+      assert_eq!(sub_mod_at(&empty, &empty, &empty, heap), None);
+      assert_eq!(neg_mod_at(&empty, &empty, heap), None);
+      assert_eq!(mul_mod_at(&empty, &empty, &empty, heap), None);
+      assert_eq!(inv_mod_at(&empty, &empty, heap), None);
+      assert_eq!(pow_mod_at(&empty, &empty, &empty, heap), None);
+
+      // Every modulus of one 8-bit limb, against the arithmetic of `i64`.
+      if B == 8 && !cfg!(miri) {
+        for m in (-128..=127_i64).filter(|&m| m != 0) {
+          let (ma, mu) = ([m as Limb], m.abs());
+          for a in (-128..=127_i64).step_by(9) {
+            let aa = [a as Limb];
+            let negation = (-a).rem_euclid(mu);
+            assert_eq!(neg_mod(&aa, &ma), Some([negation as Limb]));
+            let inverse = small_power(a, -1, m).map(|x| [x as Limb]);
+            assert_eq!(inv_mod(&aa, &ma), Some(inverse));
+            for b in (-128..=127_i64).step_by(11) {
+              let ba = [b as Limb];
+              let sum = (a + b).rem_euclid(mu);
+              assert_eq!(add_mod(&aa, &ba, &ma), Some([sum as Limb]));
+              let difference = (a - b).rem_euclid(mu);
+              assert_eq!(sub_mod(&aa, &ba, &ma), Some([difference as Limb]));
+              let product = (a * b).rem_euclid(mu);
+              assert_eq!(mul_mod(&aa, &ba, &ma), Some([product as Limb]));
+              let power = small_power(a, b, m).map(|x| [x as Limb]);
+              assert_eq!(pow_mod(&aa, &ba, &ma), Some(power), "{a}^{b} mod {m}");
+            }
+          }
+        }
+      }
+
+      signed_modular_family_at::<1>(0x4840_0201);
+      signed_modular_family_at::<2>(0x4840_0202);
+      signed_modular_family_at::<3>(0x4840_0203);
+      if bigint::tier().is_full() {
+        signed_modular_family_at::<4>(0x4840_0204);
+      }
+    }
+
+    /// Checks the forms of the arithmetic modulo a modulus of either sign that take the place of
+    /// its arrays on a 16-bit target, the ladder `bounded` and the single arrays that end it,
+    /// against the run-time shells in `N` limbs, for `MIN`, a negative value of half its limbs and
+    /// `draws` values of either sign, and for exponents of one, two and five bits.
+    #[inline(never)]
+    fn check_signed_modular_fallbacks<const N: usize>(draws: usize) {
+      let heap = crate::layout::Work::Heap;
+      let mut rng = Rng(0x51fa_11ba ^ N as u64);
+      let mut half = [0; N];
+      for limb in &mut half[..N.div_ceil(2)] {
+        *limb = rng.limb() | 1;
+      }
+      let mut values = vec![min::<N>(), neg(&half)];
+      values.extend((0..draws).map(|_| rng.signed::<N>()));
+      values.retain(|value| !is_zero(value));
+      for modulus in &values {
+        let m = mag_slice(modulus);
+        // The bodies of the products take a modulus of two limbs or more.
+        if m.len() < 2 {
+          continue;
+        }
+        let t_bits = lowest_one(modulus).expect("nonzero modulus");
+        let cap = super::$unsigned::table_arrays(N) * N;
+        for lhs in &values {
+          let a = mag_slice(lhs);
+          let negation = neg_mod_at(lhs, modulus, heap).expect("nonzero modulus");
+          assert_eq!(neg_mod_single_arrays::<N, true>(a, m), negation, "{N} limbs");
+          if rem_takes_work(a, m) {
+            assert_eq!(neg_mod::bounded::<N>((a, m)), negation, "{N} limbs");
+          }
+          let inverse = inv_mod_at(lhs, modulus, heap).expect("nonzero modulus");
+          assert_eq!(inv_mod_single_arrays::<N, true>(a, m), inverse, "{N} limbs");
+          assert_eq!(inv_mod::bounded::<N>((a, m)), inverse, "{N} limbs");
+          for exponent in [1, -1, 3, -29] {
+            let exp = limbs::<N>(exponent);
+            let e = mag_slice(&exp);
+            let power = pow_mod_at(lhs, &exp, modulus, heap).expect("nonzero modulus");
+            assert_eq!(pow_mod_single_arrays::<N>(a, e, m), power, "{exponent} in {N} limbs");
+            let form = pow_mod::bounded::<N>((a, e, m, t_bits, cap));
+            assert_eq!(form, power, "{exponent} in {N} limbs");
+          }
+          for rhs in &values {
+            let b = mag_slice(rhs);
+            let sum = add_mod_at(lhs, rhs, modulus, heap).expect("nonzero modulus");
+            let form = add_sub_mod_single_arrays::<N, true, false>(a, b, m);
+            assert_eq!(form, sum, "{N} limbs");
+            let difference = sub_mod_at(lhs, rhs, modulus, heap).expect("nonzero modulus");
+            let form = add_sub_mod_single_arrays::<N, true, true>(a, b, m);
+            assert_eq!(form, difference, "{N} limbs");
+            if add_mod_need(a, b, m, super::$unsigned::THRESHOLDS) > 0 {
+              assert_eq!(add_mod::bounded::<N>((a, b, m)), sum, "{N} limbs");
+              assert_eq!(sub_mod::bounded::<N>((a, b, m)), difference, "{N} limbs");
+            }
+            let product = mul_mod_at(lhs, rhs, modulus, heap).expect("nonzero modulus");
+            assert_eq!(mul_mod_single_arrays::<N, true>(a, b, m), product, "{N} limbs");
+            assert_eq!(mul_mod::bounded::<N>((a, b, m)), product, "{N} limbs");
+          }
+        }
+      }
+    }
+
+    /// The fallbacks of the arithmetic modulo a modulus of either sign in a few limbs, past the
+    /// thresholds of the products and of the division by halves, and in a storage whose schoolbook
+    /// forms pass the local buffer.
+    #[test]
+    fn signed_modular_fallbacks() {
+      check_signed_modular_fallbacks::<3>(4);
+      if cfg!(miri) {
+        return;
+      }
+      check_signed_modular_fallbacks::<150>(1);
+      const WIDE: usize = super::$unsigned::LOCAL_LIMBS / 2 + 3;
+      check_signed_modular_fallbacks::<WIDE>(0);
+    }
+
+    /// The bodies of the inverse and of the power at a zero operand, whose view has no limbs: it
+    /// has no inverse, so no power with a negative exponent, and its other powers are zero. The
+    /// moduli of either sign have one to three limbs, and most are powers of two, whose inverses
+    /// take a division of their own.
+    #[test]
+    fn inverses_and_powers_of_zero() {
+      const N: usize = 3;
+      let t = super::$unsigned::THRESHOLDS;
+      let zero = [0; N];
+      let a = mag_slice(&zero);
+      let two_limbs = super::$unsigned::pow2::<N>(B);
+      let small = [2, -2, -3].map(limbs::<N>);
+      let long = [two_limbs, neg(&two_limbs), min(), max()];
+      for modulus in small.into_iter().chain(long) {
+        let m = mag_slice(&modulus);
+        let mut work = vec![Limb::MAX; inv_mod_need(0, m.len(), t)];
+        assert_eq!(inv_mod_in::<N, true>(a, m, &mut work, t), None, "{modulus:x?}");
+        assert_eq!(inv_mod_single_arrays::<N, true>(a, m), None, "{modulus:x?}");
+        let table = (lowest_one(&modulus).unwrap_or(0), N);
+        for exponent in [1, -1, 2, -2, 5, -5] {
+          let exp = limbs::<N>(exponent);
+          let e = mag_slice(&exp);
+          let expected = (exponent > 0).then_some(zero);
+          let mut work = vec![Limb::MAX; pow_mod_need(a, e, m, table, t)];
+          for power in [
+            pow_mod_in::<N>(a, e, m, table, &mut work, t),
+            pow_mod_single_arrays::<N>(a, e, m),
+          ] {
+            assert_eq!(power, expected, "0 to {exponent} modulo {modulus:x?}");
+          }
+        }
+      }
+    }
+
+    /// The divisions by halves in the reductions of `neg_mod` and `pow_mod`, for a modulus of
+    /// either sign with `division_halves` significant limbs, or as many above its zeros, and
+    /// operands of either sign that are longer by as many or more. For the even modulus, a negative
+    /// exponent reduces the inverse modulo the odd part, and a positive one the base.
+    #[test]
+    fn signed_reductions_by_halves() {
+      if cfg!(miri) {
+        return;
+      }
+      const HALVES: usize = super::$unsigned::THRESHOLDS.division_halves;
+      const N: usize = 2 * HALVES + 2;
+      let heap = crate::layout::Work::Heap;
+      let mut rng = Rng(0x4840_0308);
+      let (mut odd, mut even, mut value) = ([0; N], [0; N], [0; N]);
+      for (i, limb) in value[..N - 1].iter_mut().enumerate() {
+        *limb = rng.limb() | 1;
+        if i < HALVES {
+          odd[i] = rng.limb() | 1;
+          even[HALVES + 1 + i] = odd[i];
+        }
+      }
+      value[N - 1] = 1;
+      let big = |limbs: &[Limb; N]| bigint::from_limbs(limbs, true);
+      for magnitude in [odd, even] {
+        let big_m = big(&magnitude);
+        for modulus in [magnitude, neg(&magnitude)] {
+          for lhs in [value, neg(&value)] {
+            let negation = neg_mod_at(&lhs, &modulus, heap).expect("nonzero modulus");
+            assert_eq!(big(&negation), big_residue(&-big(&lhs), &big_m));
+            for exponent in [5, -5] {
+              let exp = limbs::<N>(exponent);
+              let power = pow_mod_at(&lhs, &exp, &modulus, heap).expect("nonzero modulus");
+              let expected = big_power(&big(&lhs), &BigInt::from(exponent), &big_m);
+              assert!(expected.is_some(), "the operands are coprime");
+              assert_eq!(power.map(|v| big(&v)), expected, "to {exponent}");
+            }
+          }
+        }
+      }
+    }
+
+    /// Lowered half-GCD thresholds for signed `inv_mod_body` and negative-exponent `pow_mod_body`.
+    const LOWERED_SIGNED_HGCD: super::$unsigned::Thresholds = super::$unsigned::Thresholds {
+      karatsuba: 4,
+      square_karatsuba: 4,
+      low_product: 4,
+      toom4: 64,
+      square_toom4: 64,
+      toom3: 32,
+      square_toom3: 32,
+      division_halves: 4,
+      hensel_halves: 4,
+      whole_inverse: 4,
+      gcd_long: 8,
+      gcdext_long: 7,
+      hgcd: 4,
+      matrix_strassen: 2,
+    };
+
+    /// Exercises signed `inv_mod_body` and negative-exponent `pow_mod_body` with their half-GCD
+    /// steps under lowered half-GCD thresholds in 24 limbs on exact-need `Limb::MAX`-filled and
+    /// zero-filled slices across positive and negative bases and moduli (including constructed
+    /// half-GCD ties).
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn signed_modular_hgcd_in_exact_working_space() {
+      const N: usize = 24;
+      let mut rng = Rng(0x7a3c_5164);
+      let t = LOWERED_SIGNED_HGCD;
+      let exp_m1 = [Limb::MAX; N];
+      let exp_m5 = limbs::<N>(-5);
+
+      let mut pairs: Vec<([Limb; N], [Limb; N])> = Vec::new();
+      let draws = if cfg!(miri) { 3 } else { 14 };
+      for i in 0..draws {
+        let mut base = rng.signed::<N>();
+        let mut modulus = rng.signed::<N>();
+        if is_zero(&base) {
+          base[0] = 3.min(Limb::MAX);
+        }
+        if is_zero(&modulus) || mag_slice(&modulus).len() < t.gcdext_long {
+          modulus[t.gcdext_long + (i % 6)] = (HIGH >> 1).max(1);
+        }
+        if i % 2 == 0 {
+          modulus[0] |= 1;
+        }
+        pairs.push((base, modulus));
+      }
+
+      // Constructed signed tie pair `(3 * g, -2 * g)` and `(-8 * g, -5 * g)` with `|g|` of 8 limbs.
+      let mut g_pos: [Limb; N] = [0; N];
+      g_pos[0] = 5.min(Limb::MAX);
+      g_pos[7] = 3.min(Limb::MAX);
+      let big_g = bigint::from_limbs(&g_pos, true);
+      for (cb, cm) in [(3i8, -2i8), (-3, 2), (-8, -5), (5, -8)] {
+        if let (Some(b_l), Some(m_l)) = (
+          bigint::to_limbs_of::<Limb, N>(&(&big_g * cb), true),
+          bigint::to_limbs_of::<Limb, N>(&(&big_g * cm), true),
+        ) {
+          pairs.push((b_l, m_l));
+        }
+      }
+
+      for (a, m) in &pairs {
+        let (ma, mm) = (mag_slice(a), mag_slice(m));
+        if ma.is_zero() || mm.is_zero() || mm.is_one() {
+          continue;
+        }
+        let big_a = bigint::from_limbs(a, true);
+        let big_m = bigint::from_limbs(m, true);
+        let m_abs = if big_m < BigInt::ZERO { -&big_m } else { big_m };
+        let expected_inv = big_inverse(&big_a, &m_abs);
+        let need_inv = inv_mod_need(ma.len(), mm.len(), t);
+        for fill in [Limb::MAX, 0] {
+          let mut work = vec![fill; need_inv];
+          let got = inv_mod_body::<N, true, true>(ma, mm, &mut work, t);
+          assert_eq!(got.map(|v| bigint::from_limbs(&v, true)), expected_inv);
+        }
+        let t_bits = lowest_one(m).unwrap_or(0);
+        for e in [&exp_m1, &exp_m5] {
+          let me = mag_slice(e);
+          let big_e = bigint::from_limbs(e, true);
+          let expected_pow = big_power(&big_a, &big_e, &m_abs);
+          let cap = super::$unsigned::table_arrays(N).saturating_mul(N);
+          let need_pow = pow_mod_need(ma, me, mm, (t_bits, cap), t);
+          for fill in [Limb::MAX, 0] {
+            let mut work = vec![fill; need_pow];
+            let got_pow = pow_mod_body::<N, true>(ma, me, mm, (t_bits, cap), &mut work, t);
+            assert_eq!(got_pow.map(|v| bigint::from_limbs(&v, true)), expected_pow);
+          }
+        }
+      }
+    }
+
+    /// Two's complement of `magnitude` in one more limb, which `mag_slice` reads back as a
+    /// negative value of that magnitude.
+    fn negated(magnitude: &[Limb]) -> Vec<Limb> {
+      let mut limbs: Vec<Limb> = magnitude.iter().map(|&limb| !limb).collect();
+      limbs.push(Limb::MAX);
+      for limb in &mut limbs {
+        let (sum, carry) = limb.overflowing_add(1);
+        *limb = sum;
+        if !carry {
+          break;
+        }
+      }
+      limbs
+    }
+
+    /// The view of `limbs` as a magnitude of `len` limbs, read through two's complement if
+    /// `negative`.
+    fn view(limbs: &[Limb], negative: bool, len: usize) -> MagSlice<'_, true> {
+      let first_nz = if negative {
+        limbs.iter().position(|&limb| limb != 0).unwrap_or(0)
+      } else {
+        0
+      };
+      MagSlice {
+        limbs: &limbs[..len],
+        neg: negative,
+        first_nz,
+      }
+    }
+
+    /// Checks the working space of the arithmetic modulo a modulus of either sign against the
+    /// closed-form bounds and the arrays of the storage up to 1024 limbs (64 under Miri), and
+    /// strided to 8192 limbs.
+    #[test]
+    fn signed_modular_within_its_bound() {
+      let t = super::$unsigned::THRESHOLDS;
+      let widest = if cfg!(miri) { 64 } else { 1024 };
+      let mut widths: Vec<usize> = (1..=widest).collect();
+      if !cfg!(miri) {
+        if bigint::tier().is_full() {
+          widths.extend((1024..=8192).step_by(37));
+        }
+        widths.extend([2048, 8192]);
+        // The lengths from which the half-GCD steps run: limbs of 8 and 16 bits have none.
+        widths.extend(
+          [t.gcdext_long, t.gcd_long]
+            .into_iter()
+            .filter(|&n| n <= 8192),
+        );
+        widths.sort_unstable();
+        widths.dedup();
+      }
+      for n in widths {
+        let am_bound = super::$unsigned::add_mod_bound(n, t);
+        let pm_bound = super::$unsigned::pow_mod_bound(n, t);
+        let cap = super::$unsigned::table_arrays(n).saturating_mul(n);
+        // As long as the storage, so that the length of no power is below that of the modulus.
+        let ones = vec![Limb::MAX; n];
+        let minus_ones = negated(&ones);
+        let operand = |negative: bool| {
+          if negative {
+            view(&minus_ones, true, n)
+          } else {
+            view(&ones, false, n)
+          }
+        };
+        for mn in [1, 2, n / 2, n.saturating_sub(t.division_halves), n] {
+          if mn == 0 || mn > n {
+            continue;
+          }
+          let mod_bits = B * mn as u32;
+          for t_bits in [0, 1, mod_bits / 2, mod_bits - 2, mod_bits - 1] {
+            // All ones from bit `t_bits` up.
+            let modulus: Vec<Limb> = (0..mn as u32)
+              .map(|i| {
+                let low = i * B;
+                if low + B <= t_bits {
+                  0
+                } else if low < t_bits {
+                  Limb::MAX << (t_bits - low)
+                } else {
+                  Limb::MAX
+                }
+              })
+              .collect();
+            let minus_modulus = negated(&modulus);
+            for negative_modulus in [false, true] {
+              let mm = if negative_modulus {
+                view(&minus_modulus, true, mn)
+              } else {
+                view(&modulus, false, mn)
+              };
+              for (lhs_negative, rhs_negative) in [(false, false), (true, false), (true, true)] {
+                let (ml, mr) = (operand(lhs_negative), operand(rhs_negative));
+                let need = add_mod_need(ml, mr, mm, t);
+                assert!(need <= am_bound, "add_mod need n={n} mn={mn}");
+              }
+              for exp_bits in [1, 2, 3, 17, B * n as u32] {
+                let exp: Vec<Limb> = (0..exp_bits.div_ceil(B))
+                  .map(|i| {
+                    let left = exp_bits - i * B;
+                    if left >= B { Limb::MAX } else { Limb::MAX >> (B - left) }
+                  })
+                  .collect();
+                let minus_exp = negated(&exp);
+                let exp_len = exp.len();
+                for negative_exp in [false, true] {
+                  let me = if negative_exp {
+                    view(&minus_exp, true, exp_len)
+                  } else {
+                    view(&exp, false, exp_len)
+                  };
+                  for negative_base in [false, true] {
+                    let mb = operand(negative_base);
+                    let need = pow_mod_need(mb, me, mm, (t_bits, cap), t);
+                    assert!(
+                      need <= pm_bound,
+                      "pow_mod need n={n} mn={mn} t_bits={t_bits} exp_bits={exp_bits}"
+                    );
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   };
   // The tests of the bit operations, which every instance shares, after the imports of its arm:
   // `$signed` is whether the layer reads the limbs in two's complement, and `$cast` the function
@@ -8663,6 +11833,25 @@ macro_rules! other_limb_tests {
           (to_u64_limbs(&eg), to_u64_limbs(&ex), to_u64_limbs(&ey)),
           b64::extended_gcd(&wide_a, &wide_b)
         );
+        let full_bits = 64 * N as u32;
+        assert_eq!(
+          inv_ring_bits(&a, full_bits).map(|inv| to_u64_limbs(&inv)),
+          b64::inv_ring_bits(&wide_a, full_bits)
+        );
+        let mut odd_m = b;
+        odd_m[0] |= 1;
+        let wide_m: [u64; N] = to_u64_limbs(&odd_m);
+        if let Some(m_inv) = b64::inv_ring_bits(&wide_m, full_bits) {
+          let inv = m_inv[0].wrapping_neg();
+          assert_eq!(
+            mul_redc_bits(&a, &b, &odd_m, inv, full_bits).map(|p| to_u64_limbs(&p)),
+            b64::mul_redc_bits(&wide_a, &wide_b, &wide_m, inv, full_bits)
+          );
+          assert_eq!(
+            square_redc_bits(&a, &odd_m, inv, full_bits).map(|s| to_u64_limbs(&s)),
+            b64::square_redc_bits(&wide_a, &wide_m, inv, full_bits)
+          );
+        }
         for mode in bigint::MODES {
           let (rounded, remainder, away) = round_div(&a, &b, mode);
           assert_eq!(
