@@ -16,14 +16,21 @@
 
 extern crate alloc;
 
-use self::alloc::boxed::Box;
-use ::postgres_types::{Format, FromSql, IsNull, ToSql, Type, WrongType, private::BytesMut};
+use core::{
+  fmt::{self, Write as _},
+  str,
+};
 
+use ::postgres_types::{Format, FromSql, IsNull, ToSql, Type, WrongType, private::BytesMut};
+use typenum::{IsLessOrEqual, LeEq, U18};
+
+use self::alloc::boxed::Box;
 use super::{
-  DbError,
+  CanonicalText, Coefficient, CoefficientValue, DbError, OrderedBytes, OrderedValue, TextValue,
   number::{FromNumber, Number},
   pg_numeric::{PgNumeric, encode_decimal, encode_scaled},
   pg_wire::encode_integer,
+  sealed::FitsCoefficient,
 };
 use crate::{
   BytesRepr, Decimal, FitsBits, FitsBytes, FixedBits, FixedByteSeq, FixedBytes, FixedHash, Int,
@@ -176,6 +183,7 @@ read_numbers! {
     [B: FitsBits<R::Integer>, R: NonZeroUintRepr]: INT2 | INT4 | INT8 | NUMERIC;
   [B, R] [NonZeroInt<B, R>]
     [B: FitsBits<R::Integer>, R: NonZeroIntRepr]: INT2 | INT4 | INT8 | NUMERIC;
+  [T] [Coefficient<T>] [T: CoefficientValue]: INT2 | INT4 | INT8 | NUMERIC;
 }
 
 // ============================================================================
@@ -578,6 +586,110 @@ where
   #[inline]
   fn accepts(ty: &Type) -> bool {
     int_accepts_to_sql(B::U32, ty)
+  }
+
+  impl_to_sql_checked!();
+}
+
+// ============================================================================
+// `OrderedBytes`, `CanonicalText`, and `Coefficient`
+// ============================================================================
+
+#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
+impl<T: OrderedValue + fmt::Debug> ToSql for OrderedBytes<T> {
+  /// Writes the bytes of the value as a `BYTEA`.
+  fn to_sql(&self, ty: &Type, out: &mut BytesMut) -> SqlResult<IsNull> {
+    if !<Self as ToSql>::accepts(ty) {
+      return Err(Box::new(WrongType::new::<Self>(ty.clone())));
+    }
+    let start = out.len();
+    out.resize(start + Self::BYTES, 0);
+    self.copy_bytes_to(&mut out[start..]);
+    Ok(IsNull::No)
+  }
+
+  #[inline]
+  fn accepts(ty: &Type) -> bool {
+    *ty == Type::BYTEA
+  }
+
+  impl_to_sql_checked!();
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
+impl<'a, T: OrderedValue> FromSql<'a> for OrderedBytes<T> {
+  /// Reads the bytes of a value, with the errors of
+  /// [`try_from_slice`](OrderedBytes::try_from_slice).
+  fn from_sql(ty: &Type, raw: &'a [u8]) -> SqlResult<Self> {
+    if !<Self as FromSql<'a>>::accepts(ty) {
+      return Err(Box::new(WrongType::new::<Self>(ty.clone())));
+    }
+    Ok(Self::try_from_slice(raw)?)
+  }
+
+  #[inline]
+  fn accepts(ty: &Type) -> bool {
+    *ty == Type::BYTEA
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
+impl<T: TextValue + fmt::Debug> ToSql for CanonicalText<T> {
+  /// Writes the canonical text of the value as a `TEXT` or a `VARCHAR`.
+  fn to_sql(&self, ty: &Type, out: &mut BytesMut) -> SqlResult<IsNull> {
+    if !<Self as ToSql>::accepts(ty) {
+      return Err(Box::new(WrongType::new::<Self>(ty.clone())));
+    }
+    write!(out, "{self}")?;
+    Ok(IsNull::No)
+  }
+
+  #[inline]
+  fn accepts(ty: &Type) -> bool {
+    matches!(*ty, Type::TEXT | Type::VARCHAR)
+  }
+
+  impl_to_sql_checked!();
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
+impl<'a, T: TextValue> FromSql<'a> for CanonicalText<T> {
+  /// Reads the canonical text of a value, and refuses every other spelling, as
+  /// [`FromStr`](str::FromStr) does.
+  fn from_sql(ty: &Type, raw: &'a [u8]) -> SqlResult<Self> {
+    if !<Self as FromSql<'a>>::accepts(ty) {
+      return Err(Box::new(WrongType::new::<Self>(ty.clone())));
+    }
+    let text = str::from_utf8(raw).map_err(|_| DbError::Malformed)?;
+    Ok(text.parse::<Self>()?)
+  }
+
+  #[inline]
+  fn accepts(ty: &Type) -> bool {
+    matches!(*ty, Type::TEXT | Type::VARCHAR)
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
+impl<T> ToSql for Coefficient<T>
+where
+  T: CoefficientValue + fmt::Debug,
+  T::Digits: IsLessOrEqual<U18>,
+  LeEq<T::Digits, U18>: FitsCoefficient,
+{
+  /// Writes the coefficient as an `INT8`, and as nothing else.
+  #[inline]
+  fn to_sql(&self, ty: &Type, out: &mut BytesMut) -> SqlResult<IsNull> {
+    if !<Self as ToSql>::accepts(ty) {
+      return Err(Box::new(WrongType::new::<Self>(ty.clone())));
+    }
+    out.extend_from_slice(&self.to_i64().to_be_bytes());
+    Ok(IsNull::No)
+  }
+
+  #[inline]
+  fn accepts(ty: &Type) -> bool {
+    *ty == Type::INT8
   }
 
   impl_to_sql_checked!();
