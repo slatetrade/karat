@@ -217,18 +217,24 @@ jobs:
     - name: Run build
       run: cargo hack build --feature-powerset --depth 2
   
+  # The feature sets take hours one after the other, so three jobs share them. The first one also
+  # runs the steps after them.
   test:
-    name: test
+    name: test-${{ matrix.part }}
     strategy:
+      fail-fast: false
       matrix:
         os:
           - ubuntu-latest
+        part: [1, 2, 3]
     runs-on: ${{ matrix.os }}
-    # Keeps the builds of the tests smaller, as ci/sanitizer.sh does.
+    # Keeps the builds of the tests within the memory of the runner: no incremental caches, line
+    # tables as the only debug info, and two rustc jobs, since four at once fill it.
     env:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      CARGO_BUILD_JOBS: 2
     steps:
     - uses: actions/checkout@v7
     - name: Cache cargo build and registry
@@ -238,9 +244,9 @@ jobs:
           ~/.cargo/registry
           ~/.cargo/git
           target
-        key: ${{ runner.os }}-test-${{ hashFiles('**/Cargo.lock') }}
+        key: ${{ runner.os }}-test-${{ matrix.part }}-${{ hashFiles('**/Cargo.lock') }}
         restore-keys: |
-          ${{ runner.os }}-test-
+          ${{ runner.os }}-test-${{ matrix.part }}-
     - name: Install Rust
       run: rustup update stable --no-self-update && rustup default stable
     - name: Install cargo-hack
@@ -264,15 +270,18 @@ jobs:
     - name: Run test
       run: |
         (while sleep 30; do free -m | awk '/^Mem:/ { used = $3 } /^Swap:/ { print "memory in use: " used " MiB, swap in use: " $3 " MiB" }'; done) &
-        cargo hack test --each-feature
+        cargo hack test --each-feature --partition ${{ matrix.part }}/3
     - name: Run the arithmetic tests without overflow checks and the Full tier of the integer serde and triomphe tests
+      if: matrix.part == 1
       run: cargo test --release --lib --features serde,triomphe integer::arithmetic
     # A process of its own, with the features of the step before, so that nothing is built again:
     # the tests of the integers and those of the decimals each capture panics with a hook that they
     # install, and a panic that fell while the other hook was being installed would not be captured.
     - name: Run the decimal operators without overflow checks and the Full tier of the decimal float conversions and of the heap decimals
+      if: matrix.part == 1
       run: cargo test --release --lib --features serde,triomphe -- decimal::tests::operators decimal::tests::floats decimal::tests::heap
     - name: Run the working-space tests under small stack limits
+      if: matrix.part == 1
       run: |
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --test allocations
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --features small-stack --lib integer::arithmetic
@@ -291,7 +300,7 @@ jobs:
         os:
           - ubuntu-latest
     runs-on: ${{ matrix.os }}
-    # Keeps the builds of the tests smaller, as ci/sanitizer.sh does.
+    # Keeps the builds of the tests smaller.
     env:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -407,9 +416,15 @@ jobs:
       - cross
       - test
       - sanitizer
-    # Nightly compilers after this one exhaust the runner's memory on these builds.
+    # Nightly compilers after this one exhaust the runner's memory on these builds. Coverage regions
+    # do not come from the debug info, so the builds have none, and one job at a time keeps the
+    # library, its test build and the test binaries from being compiled at once.
     env:
       nightly: nightly-2026-12-18
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_BUILD_JOBS: 1
     steps:
       - uses: actions/checkout@v7
       - name: Install nightly Rust with LLVM tools
