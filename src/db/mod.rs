@@ -3,10 +3,11 @@
 //!
 //! [`OrderedBytes<T>`](OrderedBytes) and [`CanonicalText<T>`](CanonicalText) hold a
 //! [`Decimal`](crate::Decimal), a [`Uint`](crate::Uint), an [`Int`](crate::Int), a
-//! [`NonZeroUint`](crate::NonZeroUint) or a [`NonZeroInt`](crate::NonZeroInt), in any storage. The
-//! form depends on the type and the value, and never on the storage. Within one type, equal values
-//! have equal forms and different values different ones, so a store that compares bytes finds a
-//! value without knowing the type.
+//! [`NonZeroUint`](crate::NonZeroUint) or a [`NonZeroInt`](crate::NonZeroInt), in any storage,
+//! alone or in a [`Rounded`](crate::Rounded), a [`Wrapping`](crate::Wrapping) or a
+//! [`Saturating`](crate::Saturating). The form depends on the type and the value, and never on the
+//! storage. Within one type, equal values have equal forms and different values different ones, so
+//! a store that compares bytes finds a value without knowing the type.
 //!
 //! | | [`OrderedBytes`] | [`CanonicalText`] |
 //! |---|---|---|

@@ -2,6 +2,19 @@
 
 FEATURES
 
+- One reader and one error for numbers from a database:
+  - `DbError` gains `UnexpectedType` and `ScaleTooLarge` (with `is_unexpected_type` and
+    `is_scale_too_large`), replacing `PgNumericError` and `TryFromSliceError` in the
+    `postgres-types` integration; `PgNumericError` is removed.
+  - `Rounded<Decimal<I, F, R>, P>` and `Rounded<Scaled<Decimal<I, F, R>>, P>` read PostgreSQL
+    `REAL` and `DOUBLE PRECISION` columns by the shortest text of the float, rounded once under
+    `P`.
+  - `OrderedBytes<T>` and `CanonicalText<T>` hold `Rounded<T, P>`, `Wrapping<T>` and
+    `Saturating<T>` whenever they hold `T`, with `From` back to the wrapper; reading neither
+    rounds nor wraps nor saturates.
+
+FEATURES
+
 - `Decimal<Integral, Fraction, Repr>`: exact fixed-point decimal numbers with type-level digit
   counts, stored in a native integer from `i8` to `i128` or from `u8` to `u128` (up to 38 digits),
   or in a wide integer from `i192` to `i1024` or from `u192` to `u1024` (up to 307 digits, or 308 in

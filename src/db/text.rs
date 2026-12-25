@@ -6,7 +6,8 @@ use core::{
 
 use super::{DbError, sealed::TextCore};
 use crate::{
-  Decimal, Int, NonZeroInt, NonZeroUint, ParseError, ParseErrorKind, Uint,
+  Decimal, Int, NonZeroInt, NonZeroUint, ParseError, ParseErrorKind, Rounded, Saturating, Uint,
+  Wrapping,
   decimal::parse,
   layout::{Layout, Storage, Token},
   width::{FitsBits, IntRepr, NonZeroIntRepr, NonZeroUintRepr, UintRepr},
@@ -61,14 +62,18 @@ pub struct CanonicalText<T>(
 );
 
 /// A type that [`CanonicalText`] holds: [`Decimal`], [`Uint`], [`Int`], [`NonZeroUint`] and
-/// [`NonZeroInt`], in every storage.
+/// [`NonZeroInt`], in every storage, and each of them in a [`Rounded`], a [`Wrapping`] or a
+/// [`Saturating`].
+///
+/// A wrapper has the text of the value in it, and reading it neither rounds nor wraps nor
+/// saturates: a text that is no value of the type in the wrapper is an error.
 ///
 /// A [`Scaled`](crate::Scaled) is none, since 1.5 and 1.50 are equal and have two texts: store its
 /// `value()` and its `scale()` in two columns. This trait is sealed and cannot be implemented
 /// outside this crate.
 #[diagnostic::on_unimplemented(
   message = "`CanonicalText` does not hold this type",
-  note = "it holds a `Decimal`, a `Uint`, an `Int`, a `NonZeroUint` or a `NonZeroInt`",
+  note = "it holds a `Decimal`, a `Uint`, an `Int`, a `NonZeroUint` or a `NonZeroInt`, alone or in a `Rounded`, a `Wrapping` or a `Saturating`",
   note = "store a `Scaled` in two columns, its `value()` and its `scale()`, and a native integer as the `Uint` or the `Int` of its width"
 )]
 pub trait TextValue: TextCore {}
@@ -163,6 +168,40 @@ macro_rules! held {
 }
 
 held_types!(held);
+
+/// Implements the adapter for a wrapper, whose text is that of the value in it, written
+/// `[parameters] type, constructor, wrapper => value`.
+macro_rules! held_wrapper {
+  ([$held:ident $(, $policy:ident)?] $wrapper:ty, $new:expr, $this:ident => $value:expr) => {
+    impl<$held: TextValue $(, $policy)?> TextValue for $wrapper {}
+
+    impl<$held: TextCore $(, $policy)?> TextCore for $wrapper {
+      const MAX_LEN: usize = $held::MAX_LEN;
+
+      #[inline]
+      fn fmt_text(&self, f: &mut fmt::Formatter<'_>, token: Token) -> fmt::Result {
+        let $this = self;
+        $value.fmt_text(f, token)
+      }
+
+      #[inline]
+      fn read_text(text: &str, token: Token) -> Result<Self, DbError> {
+        $held::read_text(text, token).map($new)
+      }
+    }
+
+    impl<$held $(, $policy)?> From<CanonicalText<$wrapper>> for $wrapper {
+      #[inline]
+      fn from(stored: CanonicalText<Self>) -> Self {
+        stored.0
+      }
+    }
+  };
+}
+
+held_wrapper!([T, P] Rounded<T, P>, Rounded::new, this => this.as_inner());
+held_wrapper!([T] Wrapping<T>, Wrapping, this => this.0);
+held_wrapper!([T] Saturating<T>, Saturating, this => this.0);
 
 impl<I, F, R> TextCore for Decimal<I, F, R>
 where

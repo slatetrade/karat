@@ -25,7 +25,7 @@ use typenum::{
 };
 
 use crate::{
-  Decimal, FixedDecimal, Int, NonZeroOf, Scaled, Uint,
+  Decimal, FixedDecimal, HalfEven, Int, NonZeroOf, Rounded, Scaled, Uint,
   bigint::{floats::Words, tier},
   db::{CanonicalText, DbError, OrderedBytes, OrderedValue, TextValue},
   i192, i256, i320, i384, i448, i512, i576, i640, i704, i768, i832, i896, i960, i1024, u192, u256,
@@ -65,6 +65,8 @@ macro_rules! assert_not_implemented {
 // Neither form would bring back the scale of the text.
 assert_not_implemented!(Scaled<Decimal<U12, U8>>: OrderedValue);
 assert_not_implemented!(Scaled<Decimal<U12, U8>>: TextValue);
+assert_not_implemented!(Rounded<Scaled<Decimal<U12, U8>>, HalfEven>: OrderedValue);
+assert_not_implemented!(Rounded<Scaled<Decimal<U12, U8>>, HalfEven>: TextValue);
 // A native integer is stored as the integer of its width.
 assert_not_implemented!(u64: OrderedValue);
 assert_not_implemented!(u64: TextValue);
