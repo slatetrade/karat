@@ -25,7 +25,7 @@ test = false
 
 [features]
 default = ["std"]
-alloc = ["bs58?/alloc", "rand?/alloc"]
+alloc = ["bs58?/alloc", "rand?/alloc", "zeroize?/alloc"]
 std = [
   "thiserror/default",
   "triomphe?/std",
@@ -33,6 +33,10 @@ std = [
   "bs58?/std",
   "num-traits?/std",
   "rand?/std",
+  "borsh?/std",
+  "schemars?/std",
+  "zeroize?/std",
+  "alloy-primitives?/std",
 ]
 # Moves working space above `WORK_STACK` for inline integers' operators and trait methods onto the
 # heap when `std` or `alloc` is also enabled.
@@ -66,32 +70,60 @@ num-traits = ["dep:num-traits"]
 # `rand` without its default features: pure `no_std` `StandardUniform` and unbiased `SampleUniform`
 # / `UniformSampler` implementations. `alloc` and `std` forward `rand?/alloc` and `rand?/std`.
 rand = ["dep:rand"]
+# `borsh` (`1`) without its default features: fixed-size binary serialization for `no_std` +
+# `alloc`. `std` forwards `borsh?/std`.
+borsh = ["dep:borsh"]
+# `schemars` (`1`) without its default features: JSON Schema generation for `no_std` + `alloc` on
+# targets with atomic pointers. `std` forwards `schemars?/std`.
+schemars = ["dep:schemars"]
+# `postgres-types` (`0.2`) without its default features: PostgreSQL binary wire codecs
+# (`NUMERIC`, `BYTEA`, `INT2`/`INT4`/`INT8`, and their array types) for `postgres` and
+# `tokio-postgres` on hosted targets.
+postgres-types = ["dep:postgres-types"]
+# `zeroize` (`1`) without its default features: pure `no_std` zeroing of all mutable inline and
+# `Box` storages, and of each heap block that karat allocates for itself before it is freed.
+# `alloc` and `std` forward `zeroize?/alloc` and `zeroize?/std`.
+zeroize = ["dep:zeroize"]
+# `alloy-primitives` (`1`) without its default features: lossless bidirectional `From` conversions
+# for `no_std` + `alloc` on targets with atomic pointers. `std` forwards `alloy-primitives?/std`.
+alloy-primitives = ["dep:alloy-primitives"]
+# `async-graphql` (`7`) without its default features: collision-free GraphQL scalar implementations
+# on hosted targets.
+async-graphql = ["dep:async-graphql"]
 
 [dependencies]
 thiserror = { version = "2", default-features = false }
-typenum = { version = "1.20", features = ["const-generics"] }
+typenum = { version = "1", features = ["const-generics"] }
 
 arbitrary = { version = "1", optional = true }
+async-graphql = { version = "7", default-features = false, optional = true }
+borsh = { version = "1", default-features = false, optional = true }
 bs58 = { version = "0.5", default-features = false, optional = true }
 num-traits = { version = "0.2", default-features = false, optional = true }
+postgres-types = { version = "0.2", default-features = false, optional = true }
 proptest = { version = "1", default-features = false, features = ["std"], optional = true }
 quickcheck = { version = "1", default-features = false, optional = true }
 rand = { version = "0.10", default-features = false, optional = true }
 serde_core = { version = "1", default-features = false, optional = true }
 sha3 = { version = "0.10", default-features = false, optional = true }
+zeroize = { version = "1", default-features = false, optional = true }
 
-# `triomphe` builds only where pointers are atomic, so the dependency exists only there: on
-# another target the `triomphe` feature turns nothing on.
+# `alloy-primitives`, `schemars`, and `triomphe` build only where pointers are atomic, so those
+# dependencies exist only there: on another target those features turn nothing on.
 [target.'cfg(target_has_atomic = "ptr")'.dependencies]
+alloy-primitives = { version = "1", default-features = false, optional = true }
+schemars = { version = "1", default-features = false, optional = true }
 triomphe = { version = "0.1", default-features = false, optional = true }
 
 [dev-dependencies]
 bigdecimal = "0.4"
+bytes = "1"
 criterion = "0.8"
 num-bigint = "0.5"
 num-integer = "0.1"
 postcard = { version = "1", features = ["use-std"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
+regex = "1"
 # `serde` with its derive, renamed because the crate has a feature named `serde`.
 serde_full = { package = "serde", version = "1", features = ["derive"] }
 serde_json = "1"
