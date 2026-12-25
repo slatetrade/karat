@@ -738,6 +738,81 @@ macro_rules! heap_storage {
         (uint(low), uint(high))
       }
 
+      // As the products above, the Montgomery rows are reached by no method of `Uint`, whose rows
+      // compute them on the arrays that the operands lend: the core requires them, and each puts
+      // its result in an allocation of its own.
+      #[inline]
+      fn inv_ring_bits(&self, bits: u32, token: Token) -> Option<Self> {
+        <[L; N] as UintCore>::inv_ring_bits(self.borrow(), bits, token).map(uint)
+      }
+
+      #[inline]
+      fn mul_redc_bits(
+        &self,
+        rhs: &Self,
+        modulus: &Self,
+        inv: u64,
+        bits: u32,
+        token: Token,
+      ) -> Option<Self> {
+        <[L; N] as UintCore>::mul_redc_bits(
+          self.borrow(),
+          rhs.borrow(),
+          modulus.borrow(),
+          inv,
+          bits,
+          token,
+        )
+        .map(uint)
+      }
+
+      #[inline]
+      fn square_redc_bits(
+        &self,
+        modulus: &Self,
+        inv: u64,
+        bits: u32,
+        token: Token,
+      ) -> Option<Self> {
+        <[L; N] as UintCore>::square_redc_bits(self.borrow(), modulus.borrow(), inv, bits, token)
+          .map(uint)
+      }
+
+      #[inline]
+      fn add_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
+        <[L; N] as UintCore>::add_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
+          .map(uint)
+      }
+
+      #[inline]
+      fn sub_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
+        <[L; N] as UintCore>::sub_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
+          .map(uint)
+      }
+
+      #[inline]
+      fn mul_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
+        <[L; N] as UintCore>::mul_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
+          .map(uint)
+      }
+
+      #[inline]
+      fn neg_mod(&self, modulus: &Self, token: Token) -> Option<Self> {
+        <[L; N] as UintCore>::neg_mod(self.borrow(), modulus.borrow(), token).map(uint)
+      }
+
+      #[inline]
+      fn pow_mod(&self, exp: &Self, modulus: &Self, token: Token) -> Option<Self> {
+        <[L; N] as UintCore>::pow_mod(self.borrow(), exp.borrow(), modulus.borrow(), token)
+          .map(uint)
+      }
+
+      #[inline]
+      fn inv_mod(&self, modulus: &Self, token: Token) -> Option<Option<Self>> {
+        <[L; N] as UintCore>::inv_mod(self.borrow(), modulus.borrow(), token)
+          .map(|inverse| inverse.map(uint))
+      }
+
       #[inline]
       fn abs_diff(&self, rhs: &Self, token: Token) -> Self {
         uint(<[L; N] as UintCore>::abs_diff(
@@ -944,6 +1019,41 @@ macro_rules! heap_storage {
       ) -> (Self::Magnitude, Self::Inline, Self::Inline) {
         let (gcd, x, y) = <[L; N] as IntCore>::extended_gcd(self.borrow(), rhs.borrow(), token);
         (uint(gcd), x, y)
+      }
+
+      #[inline]
+      fn add_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
+        <[L; N] as IntCore>::add_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
+          .map(int)
+      }
+
+      #[inline]
+      fn sub_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
+        <[L; N] as IntCore>::sub_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
+          .map(int)
+      }
+
+      #[inline]
+      fn mul_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
+        <[L; N] as IntCore>::mul_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
+          .map(int)
+      }
+
+      #[inline]
+      fn neg_mod(&self, modulus: &Self, token: Token) -> Option<Self> {
+        <[L; N] as IntCore>::neg_mod(self.borrow(), modulus.borrow(), token).map(int)
+      }
+
+      #[inline]
+      fn pow_mod(&self, exp: &Self, modulus: &Self, token: Token) -> Option<Option<Self>> {
+        <[L; N] as IntCore>::pow_mod(self.borrow(), exp.borrow(), modulus.borrow(), token)
+          .map(|power| power.map(int))
+      }
+
+      #[inline]
+      fn inv_mod(&self, modulus: &Self, token: Token) -> Option<Option<Self>> {
+        <[L; N] as IntCore>::inv_mod(self.borrow(), modulus.borrow(), token)
+          .map(|inverse| inverse.map(int))
       }
 
       #[inline]
