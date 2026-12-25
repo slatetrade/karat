@@ -1018,3 +1018,4 @@ mod any_type {
 }
 
 mod flags;
+mod floats;
