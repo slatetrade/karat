@@ -1,5 +1,6 @@
 //! `serde` support: the forms in which the types of this crate are written and read, and helper
-//! modules that write and read an integer in another form, for `#[serde(with = "...")]`.
+//! modules that write and read an integer or a float in another form, for
+//! `#[serde(with = "...")]`.
 //!
 //! The impls are written against `serde_core`, whose traits `serde` re-exports. The feature turns
 //! on no feature of any other crate, and karat allocates nothing to write or read a value.
@@ -35,6 +36,15 @@
 //! also accepting them.
 //! The table of the classes and the details are in [`serde`](crate::Uint#serde).
 //!
+//! A [`Float`](crate::Float) is written in a form that depends only on its format.
+//! [`f80`](crate::f80) and [`f128`](crate::aliases::f128) are written as their shortest text and
+//! read from a string, in every data format, as a decimal is. The other formats, whose values an
+//! `f32` holds, are written as that `f32`; in a human-readable data format they read from any
+//! number, rounded to the nearest value, ties to even, and from a string, and in another from an
+//! `f32`. A number whose rounded value is beyond the finite range of the format is an error, and
+//! so is an infinity or a NaN that the format does not have. The details are in
+//! [`serde`](crate::Float#serde).
+//!
 //! The text of [`FixedBits`](crate::FixedBits), of an integer above 128 bits, and of a `Scaled`
 //! whose scale is above the fraction digits of its decimal, is written through `collect_str`,
 //! which karat streams with no buffer and
@@ -48,8 +58,10 @@
 //! error that the format builds from karat's description of the expected input. An input of the
 //! right kind that karat rejects gets the text of std's error of its path: the text of
 //! [`TryFromIntError`](core::num::TryFromIntError) for a number outside the range of an integer,
-//! that of [`ParseIntError`](core::num::ParseIntError) for a string that does not parse as one, and
-//! the [`ParseError`] of a decimal. A string that does not read as a
+//! that of [`ParseIntError`](core::num::ParseIntError) for a string that does not parse as one,
+//! the [`ParseError`] of a decimal, and for a float the text of
+//! [`FromFloatError`](crate::FromFloatError) for a number and that of
+//! [`ParseFloatError`](crate::ParseFloatError) for a string. A string that does not read as a
 //! [`FixedBytes`](crate::FixedBytes) or a [`FixedHash`](crate::FixedHash), and in [`hex_no_prefix`]
 //! as a [`FixedBits`](crate::FixedBits), gets the text of
 //! [`ParseBytesError`](crate::ParseBytesError), such as
@@ -97,12 +109,30 @@
 //! - A karat integer takes a decimal string, so in an untagged enum of an integer and a string, the
 //!   JSON string `"5"` selects the integer, where a native integer leaves it to the string.
 //!
+//! # Where the defaults of the floats fall short
+//!
+//! - JSON has neither infinity nor NaN: serde_json writes `null` for one of a format of 16 bits or
+//!   fewer, which does not read back, and reads as `None` into an `Option` field. [`float_text`]
+//!   writes its name.
+//! - A JSON number reaches karat as an `f64`, which serde_json has rounded, so it can read as the
+//!   neighbor of the value nearest to its text, and close to the end of the range be an error where
+//!   its string is not, or the other way round. A string is rounded once.
+//! - [`f80`](crate::f80) and [`f128`](crate::aliases::f128) read from a string alone, `"1"` and not
+//!   `1`: a number arrives as an `f64`, which holds fewer digits than they do.
+//! - A NaN keeps its sign and its payload only in a data format that keeps the bits of an `f32`, and
+//!   a signaling NaN becomes quiet.
+//! - In a human-readable data format, the formats of 16 bits or fewer need `deserialize_any`: one
+//!   without it, such as serde-json-core, does not read them. It reads [`float_text`].
+//! - A float of 16 bits or fewer takes a string, so in an untagged enum of a float and a string, the
+//!   JSON string `"5"` selects the float, where a native float leaves it to the string.
+//!
 //! # Helpers
 //!
-//! A helper is a module with two leaves, `required` for a field of an integer and `optional` for an
-//! `Option` of it, which a field names in `#[serde(with = "...")]`. Each takes karat's integers and
-//! the native integers through a sealed trait, and each but `ruint`, whose form is ruint's, writes
-//! the same form in every format:
+//! A helper is a module with two leaves, `required` for a field of an integer or a float and
+//! `optional` for an `Option` of it, which a field names in `#[serde(with = "...")]`. Each takes
+//! karat's integers and the native integers, or karat's floats and the native floats, through a
+//! sealed trait, and each but `ruint`, whose form is ruint's, writes the same form in every
+//! format:
 //!
 //! - [`decimal`]: the decimal text, as a string, at every width. Its trait
 //!   [`DecimalString`](decimal::DecimalString) takes `Uint`, `Int`, `NonZeroUint` and `NonZeroInt`,
@@ -146,6 +176,10 @@
 //!   ruint 1.21 reads it, and more. Its trait [`RuintForm`](ruint::RuintForm) takes `Uint` and
 //!   `NonZeroUint` of up to 8192 bits, the native integers from `u8` to `u128`, and their
 //!   `NonZero`.
+//! - [`float_text`]: the shortest text of a float, as `{:?}` writes it, as a string in every data
+//!   format, with `NaN`, `inf` and `-inf` by name. A text whose number is beyond the range is an
+//!   error. Its trait [`FloatText`](float_text::FloatText) takes every [`Float`](crate::Float), `f32`
+//!   and `f64`.
 //!
 //! `required` on an `Option` field does not compile, with a note that names `optional`, and
 //! `optional` on a field that is not an `Option` is a mismatch of types. `optional` writes `None`
@@ -210,8 +244,8 @@ use crate::{
 #[cfg(feature = "bs58")]
 pub(crate) use sealed::Base58Core;
 pub(crate) use sealed::{
-  BeBytesCore, DecimalStringCore, FixedHexCore, HexNoPrefixCore, LeBytesCore, QuantityCore,
-  RawBytesCore, RuintFormCore, TypedCore,
+  BeBytesCore, DecimalStringCore, FixedHexCore, FloatTextCore, HexNoPrefixCore, LeBytesCore,
+  QuantityCore, RawBytesCore, RuintFormCore, TypedCore,
 };
 #[cfg(feature = "eip55")]
 pub(crate) use sealed::{Eip55Core, Eip55StrictCore};
@@ -228,6 +262,7 @@ pub mod eip55;
 #[cfg_attr(docsrs, doc(cfg(all(feature = "serde", feature = "eip55"))))]
 pub mod eip55_strict;
 pub mod fixed_hex;
+pub mod float_text;
 pub mod hex_no_prefix;
 pub mod le_bytes;
 pub mod quantity;
@@ -288,6 +323,7 @@ mod sealed {
     DecimalStringCore: decimal::DecimalString;
     QuantityCore: quantity::Quantity;
     FixedHexCore: fixed_hex::FixedHex;
+    FloatTextCore: float_text::FloatText;
     HexNoPrefixCore: hex_no_prefix::HexNoPrefix;
     TypedCore: typed::Typed;
     BeBytesCore: be_bytes::BeBytes;
@@ -328,7 +364,7 @@ impl<N: ArraySize> fmt::Write for Text<N> {
 
 /// Serializes the text that `value` writes with [`Display`](fmt::Display) as a string, through a
 /// buffer of `N` bytes.
-fn serialize_text<N, T, S>(value: &T, serializer: S) -> Result<S::Ok, S::Error>
+pub(crate) fn serialize_text<N, T, S>(value: &T, serializer: S) -> Result<S::Ok, S::Error>
 where
   N: ArrayLength,
   T: fmt::Display,
@@ -547,15 +583,13 @@ impl<'de, T, Err> Visitor<'de> for ParsedStrVisitor<'_, T, Err> {
   }
 }
 
-/// Reads an `Option<T>` encoded as a string: `None` from none or unit, and `Some` via
-/// [`ParsedStrVisitor`].
-#[cfg(any(feature = "eip55", feature = "bs58"))]
+/// Reads an `Option` whose `Some` is such a string: `None` from a none and from a unit, which
+/// serde's buffer gives for `null`. Every other input gets the fixed message.
 struct ParsedStrOption<'a, T, Err> {
   expected: Expected<'a>,
   parse: fn(&str) -> Result<T, Err>,
 }
 
-#[cfg(any(feature = "eip55", feature = "bs58"))]
 impl<'de, T, Err> Visitor<'de> for ParsedStrOption<'_, T, Err> {
   type Value = Result<Option<T>, Err>;
 
@@ -628,8 +662,9 @@ where
   })
 }
 
-/// Reads an `Option<T>` string-encoded value parsed by `parse` through [`read`].
-#[cfg(any(feature = "eip55", feature = "bs58"))]
+/// Reads an `Option` from a string with `parse`, through [`read`]: `None` from a none or unit,
+/// `Some` from a string parsed with `parse`, and every other kind of input gets the fixed message
+/// `expected` and `description`.
 pub(crate) fn read_str_option<'de, T, Err, D>(
   deserializer: D,
   description: &'static str,

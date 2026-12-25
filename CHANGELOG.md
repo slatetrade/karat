@@ -59,6 +59,15 @@ FEATURES
   division toward zero, and `remainder`, that of the division to nearest; `div_euclid` and
   `rem_euclid`, each the exact value rounded once; `scalbn` and `scalbn_round`, `ilogb` and
   `frexp`. `FloatNan` has them for generic code, `rem` as `%`, and for `f32` and `f64`.
+- `Float`: with the `serde` feature, `Float` implements `Serialize` and `Deserialize`, in a form
+  that depends only on its format: the formats of 16 bits or fewer as the `f32` that holds the
+  value, read from any number of a human-readable data format, rounded to the nearest value, ties
+  to even, or from a string; `f80` and `f128` as their shortest text, read from a string alone,
+  since a number arrives as an `f64`, which holds fewer digits than they do. A number whose rounded
+  value is beyond the finite range is an error, and so is an infinity or a NaN that the format does
+  not have. JSON writes `null` for an infinity and a NaN of the former, as for an `f32`.
+  `karat::serde::float_text` writes every float, `f32` and `f64` included, as its text, with `NaN`
+  and `inf` by name. No error that karat builds names the input.
 
 # 0.1.0 (December 26th, 2026)
 

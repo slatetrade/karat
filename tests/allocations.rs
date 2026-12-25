@@ -5713,3 +5713,36 @@ mod zeroize_allocations {
     assert_eq!(blocks, [1, 0]);
   }
 }
+
+/// Writing and reading floats with postcard allocates nothing, for valid values and for errors.
+#[cfg(feature = "serde")]
+#[test]
+fn float_serde_allocates_nothing() {
+  use karat::{
+    aliases::{f16, f128},
+    f8e4m3, f80,
+  };
+
+  let mut buf = [0u8; 64];
+
+  let f16_max = black_box(f16::MAX);
+  let len = allocates!(0, 0; postcard::to_slice(&f16_max, &mut buf).unwrap().len());
+  let round: f16 = allocates!(0, 0; postcard::from_bytes(&buf[..len])).unwrap();
+  assert_eq!(round.to_bits(), f16::MAX.to_bits());
+
+  let f80_max = black_box(f80::MAX);
+  let len = allocates!(0, 0; postcard::to_slice(&f80_max, &mut buf).unwrap().len());
+  let round: f80 = allocates!(0, 0; postcard::from_bytes(&buf[..len])).unwrap();
+  assert_eq!(round.to_bits(), f80::MAX.to_bits());
+
+  let f128_max = black_box(f128::MAX);
+  let len = allocates!(0, 0; postcard::to_slice(&f128_max, &mut buf).unwrap().len());
+  let round: f128 = allocates!(0, 0; postcard::from_bytes(&buf[..len])).unwrap();
+  assert_eq!(round.to_bits(), f128::MAX.to_bits());
+
+  let len = postcard::to_slice(&1000.0f32, &mut buf).unwrap().len();
+  assert!(allocates!(0, 0; postcard::from_bytes::<f8e4m3>(&buf[..len])).is_err());
+
+  let len = postcard::to_slice("1e5000", &mut buf).unwrap().len();
+  assert!(allocates!(0, 0; postcard::from_bytes::<f128>(&buf[..len])).is_err());
+}

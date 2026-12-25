@@ -25,6 +25,8 @@ mod power;
 mod round;
 #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
 pub(crate) mod sample;
+#[cfg(feature = "serde")]
+mod serde;
 mod storage;
 mod text;
 mod traits;
@@ -437,6 +439,80 @@ mod word;
 /// `exact_from_str` does not, because the shortest text is seldom the exact value. The text of an
 /// infinity or a NaN is an error in a format that has none. The error is a
 /// [`ParseFloatError`](crate::ParseFloatError).
+///
+/// # `serde`
+///
+/// With the `serde` feature, the form of a float depends only on its format, never on its storage or
+/// on the data format:
+///
+/// | Format | Written | Read from |
+/// |---|---|---|
+/// | [`f16`](crate::aliases::f16), [`bf16`](crate::bf16) and the formats of 8 bits or fewer | the `f32` that holds the value, through `serialize_f32` | the number that the data format gives, or a string |
+/// | [`f80`](crate::f80), [`f128`](crate::aliases::f128) | the shortest text, as `{:?}` writes it: a string of at most 44 characters | a string |
+///
+/// Every number and both zeros read back as they were. Any other number is rounded once, to the
+/// nearest value, ties to even. If the rounded value is beyond the finite range, it is an error, such
+/// as 1000 for [`f8e4m3`](crate::f8e4m3), which ends at 448. So is an infinity or a NaN for a format
+/// that does not have it. [`from_f64`](Self::from_f64) has a value for each of these.
+///
+/// A JSON number has been rounded before that. serde_json makes an `f64` of its text, so a number
+/// whose text lies within the rounding error of that `f64` from the middle between two values can
+/// read as the neighbor of the nearest: the number `1.000488281250000001` reads into `f16` as 1, and
+/// the string `"1.000488281250000001"`, which is rounded once, as 1.0009765625. The end of the range
+/// is such a middle too: a number that close to it can be an error where its string is not, or the
+/// other way round. In a build whose serde_json has `arbitrary_precision`, a number is read from its
+/// text as well.
+///
+/// `f80` and `f128` read from a string alone, `"1"` and not `1`, because a number arrives as an
+/// `f64`, which holds fewer digits than they do: `0.1` would read as another value.
+///
+/// JSON has neither infinity nor NaN. serde_json writes `null` for them, as for an `f32`, which does
+/// not read back; into an `Option` field it reads as `None`. In a data format that keeps the bits of
+/// an `f32`, such as postcard, a NaN reads back quiet, with its sign and payload. A text has only
+/// `NaN`, which reads as [`NAN`](Self::NAN), and an unsupported [`X87`] encoding writes it too.
+/// [`float_text`] writes every float as its text, so JSON keeps the infinities and NaN.
+///
+/// A number that is refused gets the text of its [`FromFloatError`](crate::FromFloatError), and a
+/// string that is refused that of its [`ParseFloatError`](crate::ParseFloatError). An input of another
+/// kind gets the fixed message `expected a floating-point number`, or, where only a string is read,
+/// `expected a floating-point number as a string, such as "0.1": a number can lose digits on the way`.
+/// No error that karat builds names the input.
+///
+/// In a human-readable data format, the formats of 16 bits or fewer need `deserialize_any`, which
+/// serde-json-core does not have; [`float_text`] reads there.
+///
+// The helper module exists only with the feature; without it, its name links to the crate's
+// section on the feature.
+#[cfg_attr(feature = "serde", doc = "[`float_text`]: crate::serde::float_text")]
+#[cfg_attr(not(feature = "serde"), doc = "[`float_text`]: crate#serde")]
+///
+/// ```
+/// # #[cfg(feature = "serde")]
+/// # {
+/// use karat::{
+///   aliases::{f16, f128},
+///   f8e4m3,
+/// };
+///
+/// // The `f32` that holds the value, and a string for the wide formats.
+/// assert_eq!(serde_json::to_string(&f16::from_f64(0.1)).unwrap(), "0.099975586");
+/// assert_eq!(serde_json::to_string(&f128::from_f64(0.5)).unwrap(), "\"0.5\"");
+///
+/// // A number is rounded to the nearest value, and a string from its text.
+/// assert_eq!(serde_json::from_str::<f16>("0.1").unwrap().to_bits(), 0x2e66);
+/// let tenth = serde_json::from_str::<f128>("\"0.1\"").unwrap();
+/// assert_eq!(tenth.to_bits(), 0x3ffb_9999_9999_9999_9999_9999_9999_999a);
+/// assert!(serde_json::from_str::<f128>("0.1").is_err());
+///
+/// // `f8e4m3` ends at 448. 460 rounds to it, and 1000 is an error, never the NaN of the format.
+/// assert_eq!(serde_json::from_str::<f8e4m3>("460").unwrap().to_f64(), 448.0);
+/// assert!(serde_json::from_str::<f8e4m3>("1000").is_err());
+///
+/// // JSON has no NaN: serde_json writes `null`, which does not read back.
+/// assert_eq!(serde_json::to_string(&f8e4m3::NAN).unwrap(), "null");
+/// assert!(serde_json::from_str::<f8e4m3>("null").is_err());
+/// # }
+/// ```
 ///
 /// # Traits
 ///

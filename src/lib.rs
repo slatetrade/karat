@@ -736,8 +736,9 @@
 //!
 //! The `serde` feature implements `Serialize` and `Deserialize` for [`Decimal`], [`Scaled`],
 //! [`RoundingMode`], the integers [`Uint`], [`Int`], [`NonZeroUint`] and [`NonZeroInt`], their
-//! [`Wrapping`] and [`Saturating`] wrappers, [`FixedBits`], [`FixedBytes`], [`FixedHash`], and
-//! [`Atomic`], which is written and read as its value. The impls are written against `serde_core`,
+//! [`Wrapping`] and [`Saturating`] wrappers, [`FixedBits`], [`FixedBytes`], [`FixedHash`],
+//! [`Atomic`], which is written and read as its value, and every [`Float`]. The impls are written
+//! against `serde_core`,
 //! whose traits `serde` re-exports. The feature enables `serde_core` without its default features
 //! and nothing else, so it turns on no feature in any other crate of a build, and it needs no
 //! allocation in karat.
@@ -767,16 +768,28 @@
 //! [`FixedBytes`] and [`FixedHash`] under the `bs58` feature). The forms, the formats and the
 //! limits are in [`serde`](Uint#serde).
 //!
+//! A float is written in a form that depends only on its format: [`f80`] and [`aliases::f128`] as
+//! their shortest text, read from a string alone, since a number arrives as an `f64`, which holds
+//! fewer digits, and the formats of 16 bits or fewer as the `f32` that holds the value, read from
+//! a number, rounded to the nearest value, or from a string. A number whose rounded value is
+//! beyond the finite range is an error. JSON has no infinity and no NaN;
+//! `karat::serde::float_text` writes their names. The forms and the limits are in
+//! [`serde`](Float#serde).
+//!
 //! No error that karat builds names the rejected input. When it reads a decimal or a `Scaled`,
 //! every input but a string, such as a number, gets the fixed message
 //! `expected a decimal value as a string`, when it reads an integer, every input but an integer or
-//! a decimal string gets `expected an integer`, and when it reads a [`FixedBits`], a [`FixedBytes`]
-//! or a [`FixedHash`], every input but a string gets `expected a hexadecimal string`; the fixed
+//! a decimal string gets `expected an integer`, when it reads a [`FixedBits`], a [`FixedBytes`]
+//! or a [`FixedHash`], every input but a string gets `expected a hexadecimal string`, and a float
+//! gets `expected a floating-point number`, or a fixed message that asks for a string where only a
+//! string is read; the fixed
 //! message also replaces an error that the format builds from karat's description of the expected
 //! input. An error that a format builds without that description, such as ciborium's type errors,
 //! passes through as the format wrote it, and so does every other error of the format, such as the
 //! end of the input, an I/O error or a missing field. A string that does not parse as a decimal
-//! reports its [`ParseError`], an integer that does not fit reports std's error, and a
+//! reports its [`ParseError`], an integer that does not fit reports std's error, a number that a
+//! float does not take gets the text of its [`FromFloatError`], and a string that of its
+//! [`ParseFloatError`], and a
 //! [`FixedBits`] string that fails the fixed-width hexadecimal grammar reports the prefix, length,
 //! digit or overflow error. A [`FixedBytes`] or [`FixedHash`] string reports its
 //! [`ParseBytesError`], such as `hexadecimal string does not match the width` or
