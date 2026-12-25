@@ -762,6 +762,14 @@
 //! sequences and hashes only: reading a rounding mode reports the rejected name and the accepted
 //! ones.
 //!
+//! # Stored values
+//!
+//! The module [`db`] gives a decimal or an integer one form for a column, a key or a file:
+//! [`OrderedBytes`](db::OrderedBytes), bytes of a fixed length that sort as the values do, and
+//! [`CanonicalText`](db::CanonicalText), the one text of a value, which reads in no other spelling.
+//! The form depends on the type and the value, and never on the storage. What is no form of the
+//! type reads as a [`DbError`](db::DbError). The module needs no feature and no allocator.
+//!
 //! # `arbitrary`, `proptest` and `quickcheck`
 //!
 //! The `arbitrary`, `proptest` and `quickcheck` features implement the `Arbitrary` trait of each
@@ -1568,9 +1576,7 @@ mod borsh;
 #[cfg_attr(docsrs, doc(cfg(feature = "bytemuck")))]
 mod bytemuck;
 mod bytes;
-#[cfg(feature = "postgres-types")]
-#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
-mod db;
+pub mod db;
 mod decimal;
 mod float;
 mod format;
