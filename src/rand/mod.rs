@@ -12,14 +12,19 @@
 //!   `MIN..=MAX` via unbiased rejection sampling.
 //! - [`StandardUniform`] samples [`Wrapping`], [`Saturating`], and [`Rounded`] by delegating to
 //!   their inner types.
+//! - [`StandardUniform`], `OpenClosed01`, and `Open01` sample [`Float`](crate::Float) as they do an
+//!   `f32`: the multiples of `2^-n` in the interval, each with the same probability, for the
+//!   precision `n` of the format, or fewer bits where it has no number so small.
 //! - [`SampleUniform`] and [`UniformSampler`] (backing `rand::distr::Uniform` and
 //!   `RngExt::random_range`) are implemented for [`Uint`], [`Int`], [`Decimal`], [`Wrapping`],
 //!   [`Saturating`], and [`Rounded`] using bit-masked rejection sampling over the exact span
 //!   `high - low` (handling full-width `MIN..=MAX` spans without overflow, single-value ranges
 //!   with zero RNG draws, and returning [`Error::EmptyRange`] on empty intervals).
+//! - [`UniformFloat`] samples a range of [`Float`](crate::Float): a number that is uniform between
+//!   the ends, rounded into the format.
 //!
-//! One state of a generator gives the same value in every storage of a type. The sequence can
-//! change in any release.
+//! One state of a generator gives the same value in every storage of a type, and the same
+//! [`Float`](crate::Float) on every target. The sequence can change in any release.
 
 use core::{
   cell::{Cell, RefCell},
@@ -48,6 +53,8 @@ use crate::{
 };
 
 mod float;
+
+pub use float::UniformFloat;
 
 /// Draws `k` uniformly distributed random bits into an inline `Uint` storage (`0 <= k <= Bits`),
 /// setting all bits at index `>= k` to zero.

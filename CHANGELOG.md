@@ -76,6 +76,15 @@ FEATURES
   `FloatConst`. `FromPrimitive` and `NumCast` return `None` where the format does not have the
   value. `Num::from_str_radix` takes the radix 10 alone: any other is the new
   `ParseFloatErrorKind::UnsupportedRadix`.
+- With the `rand` feature, `Float` is sampled in every format and storage:
+  - `StandardUniform`, `OpenClosed01`, and `Open01` sample `Float` in every format and storage as
+    they sample an `f32`: the multiples of `2^-n` in the interval, each with the same probability,
+    where `n` is the precision of the format, or less where the format has no number so small.
+  - `UniformFloat` samples a range of `Float`: a uniform number, rounded into the format toward
+    negative infinity for `low..high`, which never gives `high`, and to nearest for `low..=high`. A
+    bound that is not finite and a width that is an infinity in `f128` are `Error::NonFinite`.
+  - One state of a generator gives the same value in every storage of a type, and the same `Float`
+    on every target. The sequence can change in any release.
 
 # 0.1.0 (December 26th, 2026)
 

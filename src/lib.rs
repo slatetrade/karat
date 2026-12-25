@@ -1055,8 +1055,31 @@
 //! the decimals and their wrappers, also without a bias, for `Uniform` and `random_range`. An empty
 //! range is an error of `Uniform` and a panic of `random_range`, as for the native integers.
 //!
-//! One state of a generator gives the same value in every storage of a type. The sequence can
-//! change in any release.
+//! A [`Float`] is sampled as `rand` samples an `f32`, in every format and storage.
+//! `StandardUniform` gives one of the multiples of `2^-n` from 0 to `1 - 2^-n`, each with the same
+//! probability, `OpenClosed01` one from `2^-n` to 1, and `Open01` one of the odd multiples between
+//! 0 and 1. `n` is the precision of the format, or less where the format has no number so small:
+//!
+//! | | [`f16`](aliases::f16) | [`bf16`] | [`f80`] | [`f128`](aliases::f128) | [`f8e4m3`] | [`f8e5m2`] | [`f6e2m3`] | [`f6e3m2`] | [`f4e2m1`] |
+//! |---|---|---|---|---|---|---|---|---|---|
+//! | `n` | 11 | 8 | 64 | 113 | 4 | 3 | 3 | 3 | 1 |
+//!
+//! With few bits the grid is coarse, and the mean of `StandardUniform`, `1/2 - 2^-(n + 1)`, is
+//! visibly below one half: 0.4375 for three bits, and 0.25 for an [`f4e2m1`], whose samples are 0
+//! and 0.5.
+//!
+//! A range of floats, whose sampler is `UniformFloat`, takes a number that is uniform between the
+//! ends and rounds it into the format, so it reaches the small values too. `low..high` rounds
+//! toward negative infinity: a value comes as often as the gap above it is wide, and `high` never
+//! comes. `low..=high` rounds to nearest, ties to even, and each end comes with half a gap. A zero
+//! is `+0`.
+//!
+//! A bound that is a NaN or an infinity is the error `NonFinite` of `Uniform` and a panic of
+//! `random_range`, and so is a range whose width is an infinity in [`f128`](aliases::f128), such as
+//! that from `MIN` to `MAX` of [`f80`].
+//!
+//! One state of a generator gives the same value in every storage of a type, and the same [`Float`]
+//! on every target. The sequence can change in any release.
 //!
 //! # Optional `borsh` and `schemars` integrations
 //!
