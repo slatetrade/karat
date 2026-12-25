@@ -184,7 +184,7 @@ macro_rules! native_sources {
         singles.extend((single.saturating_sub(2)..=single + 2).map(u128::from));
         doubles.extend((double.saturating_sub(1)..=double + 1).map(u128::from));
       }
-      for index in 0..random {
+      for index in 0u32..random {
         let (word, more) = (words.next(), words.next());
         // Uniform bits, and values of the target with random bits below its last place.
         let point = points[more as usize % points.len()];
