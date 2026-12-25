@@ -913,10 +913,17 @@ pub trait ExtendedGcd: IntegerMath {
 }
 
 /// The functions of [`Uint`] alone that have no overflow prefix: `is_multiple_of`,
-/// `is_power_of_two` and the next power of two in its forms.
+/// `is_power_of_two`, the next power of two in its forms, the inverse modulo `2^Bits`,
+/// [`inv_ring`](Self::inv_ring), and Montgomery's product and square with `R = 2^Bits`,
+/// [`mul_redc`](Self::mul_redc) and [`square_redc`](Self::square_redc), each with a checked form
+/// that returns `None` for an `inv` that does not belong to the modulus.
 ///
 /// [`Uint`] implements it for every storage, with the results of the inherent `const fn`s of the
 /// same names, which a concrete type reaches without this trait, also in constant contexts.
+///
+/// The time and the memory accesses of the Montgomery product depend on the values, so it is not
+/// for a secret, such as a private key: `crypto-bigint` has constant-time integers and Montgomery
+/// forms.
 ///
 /// ```
 /// use karat::{BitWidth, Uint, UnsignedMath, u7};
@@ -926,11 +933,31 @@ pub trait ExtendedGcd: IntegerMath {
 ///   len.checked_next_power_of_two()
 /// }
 ///
+/// fn montgomery<B: BitWidth>(a: Uint<B>, m: Uint<B>, inv: u64) -> Uint<B> {
+///   a.mul_redc(&a, &m, inv)
+/// }
+///
 /// assert_eq!(capacity(u7::new(33)), Some(u7::new(64)));
 /// assert_eq!(capacity(u7::new(65)), None);
 /// assert_eq!(u7::new(65).wrapping_next_power_of_two(), u7::ZERO);
 /// assert!(u7::new(42).is_multiple_of(&u7::new(7)));
 /// assert!(u7::new(64).is_power_of_two() && !u7::new(65).is_power_of_two());
+///
+/// // 30 * 40 modulo 101 in Montgomery's form with `R = 2^7`: `R^2` modulo 101 is 22, by which
+/// // the product takes a value into the form, and the product by one takes it out.
+/// let m = u7::new(101);
+/// let inv = m.inv_ring().unwrap().wrapping_neg().wrapping_cast::<u64>();
+/// assert_eq!(inv, 19);
+/// let (a, b) = (
+///   u7::new(30).mul_redc(&u7::new(22), &m, inv),
+///   u7::new(40).mul_redc(&u7::new(22), &m, inv),
+/// );
+/// assert_eq!(a.mul_redc(&b, &m, inv).mul_redc(&u7::ONE, &m, inv), u7::new(89));
+/// assert_eq!(a.square_redc(&m, inv), a.mul_redc(&a, &m, inv));
+/// assert_eq!(montgomery(u7::new(30), m, inv), u7::new(30).mul_redc(&u7::new(30), &m, inv));
+/// // An even modulus has no inverse modulo `2^7`, and no `inv`.
+/// assert_eq!(u7::new(100).inv_ring(), None);
+/// assert_eq!(a.checked_mul_redc(&b, &u7::new(100), inv), None);
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
@@ -957,6 +984,106 @@ pub trait UnsignedMath: Sealed + Sized {
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait SignedMath: Sealed + Sized {
   int_math_table!(trait_items![]);
+}
+
+/// The arithmetic modulo a modulus: the remainder, the sum, the difference, the negation, the
+/// product, the power and the inverse, with a checked form of each.
+///
+/// Every method computes over mathematical integers: the operands may be any values of the type,
+/// including negative values and values at or above the modulus, a modulus counts by its
+/// magnitude, `|modulus|`, which is the modulus itself for [`Uint`], and every defined result is
+/// the unique value in `0..|modulus|` congruent to the exact result:
+///
+/// | Plain method | Checked form | Result (`modulus != 0`, `m = \|modulus\|`) |
+/// |---|---|---|
+/// | [`reduce_mod`] | [`checked_reduce_mod`] | `self mod m` |
+/// | [`add_mod`] | [`checked_add_mod`] | `(self + rhs) mod m` |
+/// | [`sub_mod`] | [`checked_sub_mod`] | `(self - rhs) mod m` |
+/// | [`neg_mod`] | [`checked_neg_mod`] | `(-self) mod m` |
+/// | [`mul_mod`] | [`checked_mul_mod`] | `(self * rhs) mod m` |
+/// | [`pow_mod`] | [`checked_pow_mod`] | `self^exp mod m` (`self^0 == 1` if `m > 1`) |
+/// | [`inv_mod`] | [`checked_inv_mod`] | `Some(x)` with `self * x == 1` (`None` if `gcd != 1`) |
+///
+/// A zero modulus has no residues: the seven plain methods panic in every build with the message
+/// of the native remainder, and each `checked_*` form returns `None`, matching
+/// [`rem_euclid`](IntegerMath::rem_euclid) and
+/// [`checked_rem_euclid`](CheckedOps::checked_rem_euclid).
+/// `x.checked_mul_mod(&y, &m).unwrap_or(ZERO)` gives the EVM's `MULMOD`, which returns zero at a
+/// zero modulus. At `|modulus| == 1` every residue is zero, so every method returns zero (`0^0`
+/// included) and [`inv_mod`] returns `Some(0)`, since `gcd(self, 1) == 1`.
+///
+/// On [`Int`], a negative `exp` raises the modular inverse of `self` to `|exp|`: [`pow_mod`]
+/// panics when `self` has no inverse modulo `|modulus|`, and [`checked_pow_mod`] returns `None`.
+/// `MIN` is a modulus like any other, of magnitude `2^(BITS - 1)`, so its residues reach `MAX`.
+/// A negative modulus gives the residues of its magnitude, where Python and the `BigInt` of
+/// `num-bigint` give them the sign of the modulus: `pow(3, -1, -10)` is `-3` in Python, and `7`
+/// here. [`reduce_mod`] has a result for every modulus but zero: `MIN.reduce_mod(&-1)` is zero,
+/// where [`rem_euclid`](IntegerMath::rem_euclid) panics on the overflow of its quotient.
+///
+/// [`Uint`] and [`Int`] implement this trait for every storage, with the results of the inherent
+/// `const fn`s of the same names, which a concrete inline type reaches without importing this
+/// trait, also in constant contexts.
+///
+/// The execution time and memory access patterns of these methods depend on the operand values —
+/// in particular, [`pow_mod`] indexes its precomputed window table by bits of the exponent — so
+/// none of them is suitable for secret inputs such as cryptographic private keys; use
+/// `crypto-bigint` for constant-time modular arithmetic.
+///
+/// ```
+/// use karat::{BitWidth, ModularOps, Uint, i7, u7};
+///
+/// fn power<B: BitWidth>(base: Uint<B>, exp: Uint<B>, modulus: Uint<B>) -> Uint<B> {
+///   base.pow_mod(&exp, &modulus)
+/// }
+///
+/// // Modulo the prime 101, the power `p - 1` is one, and `p - 2` the inverse.
+/// let p = u7::new(101);
+/// assert_eq!(power(u7::new(3), u7::new(100), p), u7::ONE);
+/// assert_eq!(u7::new(3).pow_mod(&u7::new(99), &p), u7::new(34));
+/// assert_eq!(u7::new(3).inv_mod(&p), Some(u7::new(34)));
+/// assert_eq!(u7::new(100).add_mod(&u7::new(100), &p), u7::new(99));
+/// assert_eq!(u7::new(2).inv_mod(&u7::new(100)), None);
+/// // An operand need not be below the modulus.
+/// assert_eq!(u7::MAX.mul_mod(&u7::MAX, &u7::new(10)), u7::new(9));
+/// // A zero modulus has no residues: the checked forms return `None`.
+/// assert_eq!(u7::new(5).checked_mul_mod(&u7::new(6), &u7::ZERO), None);
+/// assert_eq!(
+///   u7::new(5).checked_mul_mod(&u7::new(6), &u7::ZERO).unwrap_or(u7::ZERO),
+///   u7::ZERO
+/// );
+///
+/// // The signed integers count a modulus by its magnitude, with results from zero up.
+/// assert_eq!(i7::new(-3).reduce_mod(&i7::new(5)), i7::new(2));
+/// assert_eq!(i7::new(5).mul_mod(&i7::new(-3), &i7::new(-7)), i7::new(6));
+/// // A negative exponent raises the inverse: `3 * 7 == 21`, which is one modulo 10.
+/// assert_eq!(i7::new(3).pow_mod(&i7::new(-1), &i7::new(10)), i7::new(7));
+/// assert_eq!(i7::new(2).checked_pow_mod(&i7::new(-1), &i7::new(4)), None);
+/// // `MIN` is a modulus of magnitude 64.
+/// assert_eq!(i7::new(-1).reduce_mod(&i7::MIN), i7::MAX);
+/// assert_eq!(i7::new(-1).inv_mod(&i7::MIN), Some(i7::MAX));
+/// // The quotient of `MIN` by -1 overflows, and the remainder is zero.
+/// assert_eq!(i7::MIN.reduce_mod(&i7::new(-1)), i7::ZERO);
+/// assert_eq!(i7::MIN.checked_rem_euclid(&i7::new(-1)), None);
+/// ```
+///
+/// This trait is sealed and cannot be implemented outside this crate.
+///
+/// [`reduce_mod`]: Self::reduce_mod
+/// [`checked_reduce_mod`]: Self::checked_reduce_mod
+/// [`add_mod`]: Self::add_mod
+/// [`checked_add_mod`]: Self::checked_add_mod
+/// [`sub_mod`]: Self::sub_mod
+/// [`checked_sub_mod`]: Self::checked_sub_mod
+/// [`neg_mod`]: Self::neg_mod
+/// [`checked_neg_mod`]: Self::checked_neg_mod
+/// [`mul_mod`]: Self::mul_mod
+/// [`checked_mul_mod`]: Self::checked_mul_mod
+/// [`pow_mod`]: Self::pow_mod
+/// [`checked_pow_mod`]: Self::checked_pow_mod
+/// [`inv_mod`]: Self::inv_mod
+/// [`checked_inv_mod`]: Self::checked_inv_mod
+pub trait ModularOps: Sealed + Sized {
+  modular_table!(Uint, trait_items![]);
 }
 
 /// The bit counts, the highest and the lowest one and their isolation, the bit reversal, the
@@ -1849,6 +1976,14 @@ impl<B: FitsBits<R>, R: UintRepr> UnsignedMath for Uint<B, R> {
 
 impl<B: FitsBits<R>, R: IntRepr> SignedMath for Int<B, R> {
   int_math_table!(generic_items![]);
+}
+
+impl<B: FitsBits<R>, R: UintRepr> ModularOps for Uint<B, R> {
+  modular_table!(Uint, generic_items![]);
+}
+
+impl<B: FitsBits<R>, R: IntRepr> ModularOps for Int<B, R> {
+  modular_table!(Int, generic_items![]);
 }
 
 // The bit methods read no constant either, so they need only the storage trait.

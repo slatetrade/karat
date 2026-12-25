@@ -16,8 +16,8 @@ pub use float::IntegerFloat;
 pub use traits::{
   ArrayInteger, CheckedOps, ConstFixedInteger, ConstIntegerOne, ConstNonZeroLimits, ExtendedGcd,
   FixedInteger, FixedNonZero, FromLimbs, IntegerAssign, IntegerBits, IntegerMath, IntegerNonZero,
-  IntegerOne, NativeInteger, NonZeroLimits, NonZeroOf, OverflowingOps, SaturatingOps, SignedBits,
-  SignedFixedInteger, SignedMath, SignedNonZero, StrictOps, UncheckedOps, UnsignedBits,
+  IntegerOne, ModularOps, NativeInteger, NonZeroLimits, NonZeroOf, OverflowingOps, SaturatingOps,
+  SignedBits, SignedFixedInteger, SignedMath, SignedNonZero, StrictOps, UncheckedOps, UnsignedBits,
   UnsignedFixedInteger, UnsignedMath, UnsignedNonZero, WrappingOps,
 };
 
@@ -45,6 +45,8 @@ mod bytes;
 mod digits;
 #[macro_use]
 mod float;
+#[macro_use]
+mod modular;
 #[macro_use]
 mod nonzero;
 mod cast;
@@ -168,7 +170,10 @@ mod traits;
 /// returns, [`extended_gcd`](crate::ExtendedGcd::extended_gcd) builds the three that it returns,
 /// and [`widening_mul`](Self::widening_mul) returns an inline integer in the default
 /// storage of its width (using heap working space only above [`WORK_STACK`](crate::WORK_STACK) with
-/// `std` or `alloc`). `Sum` and `Product` of values store their result
+/// `std` or `alloc`); [`ModularOps::pow_mod`] of three integers in a `Box` builds one allocation,
+/// its result, and — when `std` or `alloc` is enabled — at most one temporary block of working
+/// space where the storage's bound exceeds [`WORK_STACK`](crate::WORK_STACK). `Sum` and `Product`
+/// of values store their result
 /// in the allocation of the first item, and of no item a new allocation, and those of references
 /// allocate it. A compound assignment, as in `total += &a`,
 /// [`set_bit`](crate::IntegerBits::set_bit) and `clone_from` store in the allocation of their
@@ -182,9 +187,11 @@ mod traits;
 /// [working-space policy](crate#working-space) — such as [`isqrt`](Self::isqrt), roots, logarithms,
 /// and text formatting — compute on the stack: the [stack table](crate#stack) gives the stack that
 /// the square root, the text and the other main operations take at each width. Multiplication,
-/// division, remainder, exponentiation, greatest common divisor, least common multiple, and
-/// extended greatest common divisor move working space above [`WORK_STACK`](crate::WORK_STACK) to
-/// the heap when `std` or `alloc` is enabled (see [Working space](crate#working-space)).
+/// division, remainder, exponentiation, greatest common divisor, least common multiple, extended
+/// greatest common divisor, [`inv_ring`](Self::inv_ring), the Montgomery products, and the
+/// arithmetic modulo a modulus of [`ModularOps`] move working space above
+/// [`WORK_STACK`](crate::WORK_STACK) to the heap when `std` or `alloc` is enabled (see
+/// [Working space](crate#working-space)).
 ///
 /// ```
 /// # #[cfg(any(feature = "std", feature = "alloc"))]
@@ -368,6 +375,98 @@ mod traits;
 /// assert_eq!(top.trailing_zeros(), 199);
 /// const LOW: u7 = u7::MAX.bitand(u7::new(0b11));
 /// assert_eq!(LOW, u7::new(3));
+/// ```
+///
+/// # Modular arithmetic
+///
+/// [`reduce_mod`](Self::reduce_mod), [`add_mod`](Self::add_mod), [`sub_mod`](Self::sub_mod),
+/// [`neg_mod`](Self::neg_mod), [`mul_mod`](Self::mul_mod), [`pow_mod`](Self::pow_mod) and
+/// [`inv_mod`](Self::inv_mod) compute exact arithmetic modulo any `modulus` (odd, pure power of
+/// two, or composite even): the operands need not be reduced below `modulus`, intermediate sums,
+/// products and powers never wrap at `2^Bits`, and every defined result lies in `0..modulus`. A
+/// zero modulus panics in every build with the message of the native remainder (including in
+/// `inv_mod`), reporting the caller, while [`checked_reduce_mod`](Self::checked_reduce_mod),
+/// [`checked_add_mod`](Self::checked_add_mod), [`checked_sub_mod`](Self::checked_sub_mod),
+/// [`checked_neg_mod`](Self::checked_neg_mod), [`checked_mul_mod`](Self::checked_mul_mod),
+/// [`checked_pow_mod`](Self::checked_pow_mod) and [`checked_inv_mod`](Self::checked_inv_mod)
+/// return `None`; `x.checked_mul_mod(&y, &m).unwrap_or(ZERO)` gives the EVM's `MULMOD`. At
+/// `modulus == 1` every result is `ZERO` (`0^0` included, and `inv_mod` returns `Some(ZERO)`),
+/// while above `modulus == 1`, `self^0` is `ONE` (`0^0` included) and `inv_mod` returns `None` when
+/// `self` and `modulus` share a factor above one. Each inline storage has the fourteen methods as
+/// `const fn`s, and [`ModularOps`] gives them to generic code and heap storages.
+///
+/// [`inv_ring`](Self::inv_ring) returns the multiplicative inverse of an odd value modulo `2^Bits`
+/// (and `Some(ZERO)` at zero bits, where `1` modulo `2^0` is zero), or `None` for an even value.
+/// [`mul_redc`](Self::mul_redc) and [`square_redc`](Self::square_redc) compute Montgomery's product
+/// `self * rhs * 2^-Bits` and square `self * self * 2^-Bits` modulo an odd `modulus`, with radix
+/// `R = 2^Bits` whatever the storage: the same operands, `modulus` and `inv` give the same result
+/// in every native, array and heap storage. `inv` is the negated inverse `-modulus^-1` modulo
+/// `2^64` (or modulo `2^Bits` below 64 bits). Computed once for a modulus, it takes the lowest 64
+/// bits alone at every width: with `low = modulus.wrapping_cast::<Uint<U64>>()`, it is
+/// `low.inv_ring().unwrap().wrapping_neg().wrapping_cast::<u64>()`. `R^2` modulo `modulus` (by
+/// which `mul_redc` enters Montgomery form) can be computed in the same width via `add_mod` and
+/// `mul_mod`. If `inv` does not belong to `modulus`, as for every even or zero modulus,
+/// [`mul_redc`](Self::mul_redc) and [`square_redc`](Self::square_redc) panic in every build,
+/// reporting the caller, while [`checked_mul_redc`](Self::checked_mul_redc) and
+/// [`checked_square_redc`](Self::checked_square_redc) return `None`. Every operand of `Bits` bits
+/// has a defined result congruent to the Montgomery product: below `modulus` whenever
+/// `self < modulus` (whatever `rhs` is), and below `self` when `self >= modulus`, so an unreduced
+/// `self` gives an unreduced result (`u7::MAX.mul_redc(&u7::MAX, &u7::ONE, u64::MAX)` is `126`).
+/// Each inline storage has the five methods as `const fn`s, and
+/// [`UnsignedMath`](crate::UnsignedMath) gives them to generic code and heap storages.
+///
+/// The time and the memory accesses of [`ModularOps`], `inv_ring` and the Montgomery products
+/// depend on the values (`pow_mod` indexes its window table by bits of the exponent), so none of
+/// them is for a secret, such as a private key: `crypto-bigint` has constant-time integers and
+/// Montgomery forms.
+///
+/// ```
+/// use karat::{
+///   Uint,
+///   typenum::{U64, U200},
+///   u7,
+/// };
+///
+/// let m = u7::new(101);
+/// assert_eq!(u7::new(3).pow_mod(&u7::new(100), &m), u7::ONE);
+/// assert_eq!(u7::new(3).inv_mod(&m), Some(u7::new(34)));
+/// assert_eq!(u7::new(100).add_mod(&u7::new(100), &m), u7::new(99));
+/// assert_eq!(u7::MAX.mul_mod(&u7::MAX, &u7::new(10)), u7::new(9));
+/// assert_eq!(u7::new(5).checked_mul_mod(&u7::new(6), &u7::ZERO), None);
+///
+/// // 30 * 40 and 30^2 modulo 101 in Montgomery's form with `R = 2^7 = 128`: `R mod 101` is
+/// // `64 + 64 mod 101 = 27`, and `R^2 mod 101` is `27 * 27 mod 101 = 22`.
+/// let r = u7::new(64).add_mod(&u7::new(64), &m);
+/// let r2 = r.mul_mod(&r, &m);
+/// assert_eq!(r2, u7::new(22));
+/// assert_eq!(m.inv_ring(), Some(u7::new(109)));
+/// let inv = m.inv_ring().unwrap().wrapping_neg().wrapping_cast::<u64>();
+/// assert_eq!(inv, 19);
+/// let a = u7::new(30).mul_redc(&r2, &m, inv);
+/// let b = u7::new(40).mul_redc(&r2, &m, inv);
+/// assert_eq!((a, b), (u7::new(2), u7::new(70)));
+/// assert_eq!(a.mul_redc(&b, &m, inv).mul_redc(&u7::ONE, &m, inv), u7::new(89));
+/// assert_eq!(a.square_redc(&m, inv).mul_redc(&u7::ONE, &m, inv), u7::new(92));
+///
+/// // Even moduli have no inverse modulo `2^7`, and an unreduced `self` returns a congruent value
+/// // below `self`.
+/// assert_eq!(u7::new(100).inv_ring(), None);
+/// assert_eq!(a.checked_mul_redc(&b, &u7::new(100), inv), None);
+/// assert_eq!(u7::MAX.mul_redc(&u7::MAX, &u7::ONE, u64::MAX), u7::new(126));
+///
+/// // `R = 2^200` is the same in four 64-bit limbs and in 25 bytes, and `inv` comes from the lowest
+/// // 64 bits of the modulus.
+/// let m_words = Uint::<U200, [u64; 4]>::MAX;
+/// let m_bytes = Uint::<U200, [u8; 25]>::MAX;
+/// let low = m_words.wrapping_cast::<Uint<U64>>();
+/// let inv = low.inv_ring().unwrap().wrapping_neg().wrapping_cast::<u64>();
+/// assert_eq!(inv, 1);
+/// let x_words = m_words - Uint::<U200, [u64; 4]>::from(2u8);
+/// let x_bytes = m_bytes - Uint::<U200, [u8; 25]>::from(2u8);
+/// assert_eq!(
+///   x_words.square_redc(&m_words, inv).to_string(),
+///   x_bytes.square_redc(&m_bytes, inv).to_string()
+/// );
 /// ```
 ///
 /// # Text
@@ -989,8 +1088,8 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// `rhs` is not zero and divides `self`, and that `self` is not `MIN` with `rhs` -1. The operators
 /// `+`, `-`, `*`, `/` and `%`, their compound assignments, the negation `-`, `Sum` and `Product`
 /// work for every storage, and so do the traits that give generic code the methods, such as
-/// [`CheckedOps`](crate::CheckedOps), [`IntegerMath`](crate::IntegerMath) and
-/// [`ExtendedGcd`](crate::ExtendedGcd), and
+/// [`CheckedOps`](crate::CheckedOps), [`IntegerMath`](crate::IntegerMath),
+/// [`ExtendedGcd`](crate::ExtendedGcd) and [`ModularOps`], and
 /// [`widening_mul`](Self::widening_mul), the exact product in the `Int` of the sum of the widths.
 /// As for [`Uint`], a path to a method names the storage.
 ///
@@ -1036,6 +1135,56 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// let mut value = i7::ZERO;
 /// value.set_bit(6, true);
 /// assert_eq!(value, i7::MIN);
+/// ```
+///
+/// # Modular arithmetic
+///
+/// [`reduce_mod`](Self::reduce_mod), [`add_mod`](Self::add_mod), [`sub_mod`](Self::sub_mod),
+/// [`neg_mod`](Self::neg_mod), [`mul_mod`](Self::mul_mod), [`pow_mod`](Self::pow_mod) and
+/// [`inv_mod`](Self::inv_mod) compute exact arithmetic modulo any `modulus` of either sign (odd,
+/// pure power of two, or composite even): `modulus` counts by its magnitude `|modulus|`, the
+/// operands may be negative or at or above `|modulus|`, intermediate sums, products and powers
+/// never wrap at `2^Bits`, and every defined result lies in `0..|modulus|`. `MIN` is a modulus of
+/// magnitude `2^(Bits - 1)`, so its residues reach `MAX`: `(-1).reduce_mod(&MIN)` is `MAX`, and
+/// `(-1).inv_mod(&MIN)` is `Some(MAX)`. Python and the `BigInt` of `num-bigint` give the residue of
+/// a negative modulus its sign instead: `pow(3, -1, -10)` is `-3` in Python, and `7` here. Every
+/// modulus but zero has a residue: `MIN.reduce_mod(&-1)` is zero, where
+/// [`rem_euclid`](Self::rem_euclid) panics on the overflow of its quotient. A zero modulus panics
+/// in every build with the message of the native remainder (including in `inv_mod`), reporting the
+/// caller, while [`checked_reduce_mod`](Self::checked_reduce_mod),
+/// [`checked_add_mod`](Self::checked_add_mod), [`checked_sub_mod`](Self::checked_sub_mod),
+/// [`checked_neg_mod`](Self::checked_neg_mod), [`checked_mul_mod`](Self::checked_mul_mod),
+/// [`checked_pow_mod`](Self::checked_pow_mod) and [`checked_inv_mod`](Self::checked_inv_mod) return
+/// `None`.
+///
+/// A negative `exp` in [`pow_mod`](Self::pow_mod) raises the modular inverse of `self` to `|exp|`:
+/// [`pow_mod`](Self::pow_mod) panics in every build when `self` has no inverse modulo `|modulus|`,
+/// reporting the caller, while [`checked_pow_mod`](Self::checked_pow_mod) returns `None`. At
+/// `|modulus| == 1` every result is `ZERO` (`0^0` and negative exponents included, and `inv_mod`
+/// returns `Some(ZERO)`), while above `|modulus| == 1`, `self^0` is `ONE` (`0^0` included) and
+/// `inv_mod` returns `None` when `self` and `|modulus|` share a factor above one. Each inline
+/// storage has the fourteen methods as `const fn`s, and [`ModularOps`] gives them to generic code
+/// and heap storages.
+///
+/// The time and the memory accesses of [`ModularOps`] depend on the values (`pow_mod` indexes its
+/// window table by bits of the exponent), so none of these methods is for a secret, such as a
+/// private key: `crypto-bigint` has constant-time modular arithmetic.
+///
+/// ```
+/// use karat::i7;
+///
+/// assert_eq!(i7::new(-3).reduce_mod(&i7::new(5)), i7::new(2));
+/// assert_eq!(i7::new(-3).reduce_mod(&i7::new(-5)), i7::new(2));
+/// assert_eq!(i7::new(5).mul_mod(&i7::new(-3), &i7::new(-7)), i7::new(6));
+/// assert_eq!(i7::MIN.add_mod(&i7::ONE, &i7::MIN), i7::ONE);
+/// assert_eq!(i7::new(-1).reduce_mod(&i7::MIN), i7::MAX);
+/// assert_eq!(i7::new(-1).inv_mod(&i7::MIN), Some(i7::MAX));
+///
+/// // A negative exponent raises the modular inverse to `|exp|`.
+/// assert_eq!(i7::new(3).pow_mod(&i7::new(-1), &i7::new(10)), i7::new(7));
+/// assert_eq!(i7::new(-7).pow_mod(&i7::new(-3), &i7::new(-10)), i7::new(3));
+/// assert_eq!(i7::new(2).checked_pow_mod(&i7::new(-1), &i7::new(4)), None);
+/// assert_eq!(i7::new(5).checked_mul_mod(&i7::new(6), &i7::ZERO), None);
 /// ```
 ///
 /// # Text
@@ -1834,6 +1983,7 @@ macro_rules! array_integers {
       uint_wide_table!(inherent_items![unsigned, $lower, &]);
       integer_math_table!(inherent_items![unsigned, $lower, &, Uint<B, [$limb; N]>]);
       uint_math_table!(inherent_items![unsigned, $lower, &]);
+      modular_table!(Uint, inherent_items![unsigned, $lower, &]);
       integer_bits_table!(inherent_items![unsigned, $lower, &]);
       uint_bits_table!(inherent_items![unsigned, $lower, &, Int<B, [$limb; N]>]);
       bitwise_table!(inherent_items![unsigned, $lower, &]);
@@ -2139,6 +2289,7 @@ macro_rules! array_integers {
       integer_math_table!(inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
       extended_gcd_table!(Int, inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
       int_math_table!(inherent_items![signed, $upper, &]);
+      modular_table!(Int, inherent_items![signed, $upper, &]);
       integer_bits_table!(inherent_items![signed, $upper, &]);
       int_bits_table!(inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
       bitwise_table!(inherent_items![signed, $upper, &]);
@@ -2595,6 +2746,7 @@ macro_rules! native_integers {
       uint_wide_table!(inherent_items![$uint]);
       integer_math_table!(inherent_items![$uint, Uint<B, $uint>]);
       uint_math_table!(inherent_items![$uint]);
+      modular_table!(Uint, inherent_items![$uint]);
       integer_bits_table!(inherent_items![$uint]);
       uint_bits_table!(inherent_items![$uint, Int<B, $int>]);
       bitwise_table!(inherent_items![$uint]);
@@ -2874,6 +3026,7 @@ macro_rules! native_integers {
       integer_math_table!(inherent_items![$int, Uint<B, $uint>]);
       extended_gcd_table!(Int, inherent_items![$int, Uint<B, $uint>]);
       int_math_table!(inherent_items![$int]);
+      modular_table!(Int, inherent_items![$int]);
       integer_bits_table!(inherent_items![$int]);
       int_bits_table!(inherent_items![$int, Uint<B, $uint>]);
       bitwise_table!(inherent_items![$int]);

@@ -217,7 +217,11 @@
 //! bit) the extended greatest common divisor,
 //! `carrying_mul` and `carrying_mul_add`, the low and the high half of `self * rhs + carry + add`,
 //! whose low half for `Int` is the `Uint` of the same width, `carrying_add`, `borrowing_sub`,
-//! `is_multiple_of` and the next power of two for `Uint`, `abs` and its forms, `unsigned_abs`,
+//! `is_multiple_of`, the next power of two, `inv_ring` (the inverse modulo `2^Bits`),
+//! Montgomery's product and square `mul_redc` and `square_redc` (with `checked_mul_redc` and
+//! `checked_square_redc`) for `Uint`, the arithmetic modulo a modulus (`reduce_mod`, `add_mod`,
+//! `sub_mod`, `neg_mod`, `mul_mod`, `pow_mod` and `inv_mod`, each with a `checked_*` form, with a
+//! modulus counted by its magnitude) for `Uint` and `Int`, `abs` and its forms, `unsigned_abs`,
 //! `signum`, `checked_isqrt`, and `carrying_add` and `borrowing_sub`, whose flag is an overflow of
 //! the range, for `Int`, and the operators `+`, `-`, `*`, `/` and `%`, which panic or wrap on
 //! overflow as the native integers do (see [Overflow](Uint#overflow)): `/` and `%` panic on a zero
@@ -265,8 +269,8 @@
 //! [`UnsignedFixedInteger`] and [`SignedFixedInteger`] have the methods of each sign, the families
 //! [`OverflowingOps`], [`CheckedOps`], [`WrappingOps`], [`SaturatingOps`], [`StrictOps`] and
 //! [`UncheckedOps`] the arithmetic, [`IntegerMath`], [`ExtendedGcd`], [`UnsignedMath`] and
-//! [`SignedMath`] the functions without an overflow prefix, [`IntegerBits`], [`UnsignedBits`] and
-//! [`SignedBits`] the
+//! [`SignedMath`] the functions without an overflow prefix, [`ModularOps`] the arithmetic modulo a
+//! modulus, [`IntegerBits`], [`UnsignedBits`] and [`SignedBits`] the
 //! bit operations, [`IntegerBytes`], [`ByteArray`], [`FromByteArray`] and [`IntegerByteOrder`] the
 //! bytes, [`CheckedCastFrom`], [`BoundedCastFrom`], [`WidenFrom`] and [`TruncateFrom`], which the
 //! target implements, the casts, also those with the native integers and the non-zero integers,
@@ -274,7 +278,7 @@
 //! [`FromLimbs`] the construction of each kind. The bound `B: BitWidth` gives `Uint<B>` and
 //! `Int<B>` [`FixedInteger`], [`IntegerAssign`] and [`ConstFixedInteger`], the sign traits, the
 //! families, the math traits ([`ExtendedGcd`] for `Int<B>` at every width and for `Uint<B>` except
-//! at one bit), the bit traits, [`IntegerBytes`], the casts and [`IntegerFloat`];
+//! at one bit), [`ModularOps`], the bit traits, [`IntegerBytes`], the casts and [`IntegerFloat`];
 //! [`IntegerOne`] and [`ConstIntegerOne`] with a width that holds one; and [`IntegerByteOrder`]
 //! with `B: WholeBytes`. The trait methods are not `const`, so constant contexts call the inherent
 //! `const fn`s, which a concrete type reaches without importing a trait.
@@ -402,7 +406,9 @@
 //! # Working space
 //!
 //! Wide-integer multiplication, division, remainder, exponentiation, greatest common divisor,
-//! least common multiple, and extended greatest common divisor allocate working space
+//! least common multiple, extended greatest common divisor, `inv_ring`, the Montgomery products
+//! (`mul_redc`, `square_redc`, and their checked forms), and the arithmetic modulo a modulus of
+//! [`ModularOps`] allocate working space
 //! ("scratch" and "working space" refer to the same temporary buffers) on the heap when a closed
 //! byte bound exceeds [`WORK_STACK`], `std` or `alloc` is enabled, and either the call is on a
 //! heap storage (`Box`, `Rc`, `Arc`, or `triomphe::Arc`) or the `small-stack` feature is enabled
@@ -424,8 +430,9 @@
 //! operations keep short operands in a buffer of 1024 bytes at any limit, and the others in their
 //! arrays. `overflowing_pow` takes three arrays and plain basecase products, in place of six
 //! arrays, where six pass the budget, and under a budget below 1024 bytes it takes those three in
-//! place of the buffer where they are no larger. A lower limit never takes more stack than the
-//! default.
+//! place of the buffer where they are no larger. `inv_ring`, `mul_redc` and `square_redc` do the
+//! same where their three, five and five arrays pass the budget, with plain forms that take none,
+//! none and two. A lower limit never takes more stack than the default.
 //!
 //! [`WORK_STACK`] defaults to `1024` bytes (1 KiB) on `target_os = "none"` and
 //! `target_os = "espidf"`, and `65_536` bytes (64 KiB) elsewhere, and can be overridden at build
@@ -462,9 +469,28 @@
 //! | `*`, `overflowing_mul` | 4 arrays (plain fallback: 0) | 1 | never (up to 65536 bits) | above 2048 bits |
 //! | `carrying_mul`, `carrying_mul_add`, non-`const` `widening_mul` | 3 arrays (plain fallback: 0) | 2 | never (up to 65536 bits) | above 2688 bits |
 //! | `pow`, `overflowing_pow`, `checked_pow` | 6 arrays (plain fallback: 3) | 1 | never (up to 65536 bits) | from 2048 bits |
-//! | `/`, `%`, checked/Euclidean/rounded divisions, `is_multiple_of` | 3 arrays (4 from 128 limbs) | 1–2 | never (up to 65536 bits) | above 2688 bits |
-//! | `gcd`, `lcm`, `checked_lcm` | 4 arrays (5 from 128 limbs; 0 up to 128 bits) | 1 | never (up to 65536 bits) | above 2048 bits |
-//! | `extended_gcd` | 5 arrays (6 from 32 limbs; 0 up to 128 bits) | 3 | never (up to 65536 bits) | above 1600 bits |
+//! | `/`, `%`, checked/Euclidean/rounded divisions, `reduce_mod`, `is_multiple_of` | 3 arrays (4 from 128 limbs) | 1–2 | never (up to 65536 bits) | above 2688 bits |
+//! | `gcd`, `lcm`, `checked_lcm` | 4 arrays (5 from 128 limbs, 6 from 658; 0 up to 128 bits) | 1 | never (up to 65536 bits) | above 2048 bits |
+//! | `extended_gcd` | 5 arrays (6 from 32 limbs, 9 from 566; 0 up to 128 bits) | 3 | above 58240 bits | above 1600 bits |
+//! | `inv_ring` | 3 arrays (0 below 180 limbs; plain fallback: 0) | 1 | never (up to 65536 bits) | above 11456 bits |
+//! | `mul_redc`, `checked_mul_redc` | 5 arrays (0 below 32 limbs; plain fallback: 0) | 1 | never (up to 65536 bits) | above 1984 bits |
+//! | `square_redc`, `checked_square_redc` | 5 arrays (2 below 43 limbs; plain fallback: 2) | 1 | never (up to 65536 bits) | above 2688 bits |
+//! | `neg_mod`, `checked_neg_mod` | 3 arrays (4 from 128 limbs; 0 below 2 limbs) | 1 | never (up to 65536 bits) | above 2688 bits |
+//! | `add_mod`, `sub_mod` (and checked forms) | 4 arrays (5 from 128 limbs; 0 below 2 limbs) | 1 | never (up to 65536 bits) | above 2048 bits |
+//! | `mul_mod`, `checked_mul_mod` | 4 arrays (5 from 32 limbs, 7 from 64; 0 at 1 limb) | 1 | never (up to 65536 bits) | above 1984 bits |
+//! | `inv_mod`, `checked_inv_mod` | 6 arrays (7 from 32 limbs, 10 from 566; 0 up to 128 bits) | 1 | above 52416 bits | above 1344 bits |
+//! | `pow_mod`, `checked_pow_mod` | `K + 10` arrays (`K` in `1..=64` by budget; 0 at 0 limbs) | 1 | above 7040 up to 8192 bits, above 12480 up to 16384, above 20160 | above 256 bits |
+//!
+//! The lengths from which an operation takes more arrays are the same for limbs of 64 bits and
+//! fewer, and about half as long for limbs of 128 bits, but for the last ones of `gcd`, `lcm`,
+//! `checked_lcm`, `extended_gcd` and `inv_mod`, where the half-GCD steps start. Those go by the
+//! limb: 658 limbs of 64 bits for the first three and 566 for the other two, 1160 and 768 limbs of
+//! 32 bits, and 329 and 283 of 128 bits. Limbs of 8 and 16 bits take none of these steps, and so at
+//! most 5, 6 and 7 arrays.
+//!
+//! The arithmetic modulo a modulus takes the same working space on `Int` as on `Uint`. `K`, the
+//! entries of the window table of `pow_mod`, halves where the table alone would pass the budget, at
+//! 64 KiB above 8192 and above 16384 bits, so the widths just above these stay on the stack.
 //!
 //! Beside the working space, and at every limit, the products, divisions, powers and functions of
 //! the gcd family of an [`Int`] hold the magnitudes of their operands on the stack: two arrays of
@@ -664,11 +690,11 @@ pub use integer::{
   ArrayInteger, BoundedCastFrom, ByteArray, CheckedCastFrom, CheckedOps, ConstFixedInteger,
   ConstIntegerOne, ConstNonZeroLimits, ExtendedGcd, FixedInteger, FixedNonZero, FromByteArray,
   FromFloatError, FromLimbs, Int, IntegerAssign, IntegerBits, IntegerByteOrder, IntegerBytes,
-  IntegerFloat, IntegerMath, IntegerNonZero, IntegerOne, NativeInteger, NonZeroInt, NonZeroLimits,
-  NonZeroOf, NonZeroUint, OverflowingOps, SaturatingOps, SignedBits, SignedFixedInteger,
-  SignedMath, SignedNonZero, StrictOps, TruncateFrom, TryNewError, Uint, UncheckedOps,
-  UnsignedBits, UnsignedDigits, UnsignedFixedInteger, UnsignedMath, UnsignedNonZero, WidenFrom,
-  WrappingOps,
+  IntegerFloat, IntegerMath, IntegerNonZero, IntegerOne, ModularOps, NativeInteger, NonZeroInt,
+  NonZeroLimits, NonZeroOf, NonZeroUint, OverflowingOps, SaturatingOps, SignedBits,
+  SignedFixedInteger, SignedMath, SignedNonZero, StrictOps, TruncateFrom, TryNewError, Uint,
+  UncheckedOps, UnsignedBits, UnsignedDigits, UnsignedFixedInteger, UnsignedMath, UnsignedNonZero,
+  WidenFrom, WrappingOps,
 };
 pub use layout::{
   DigitCount, DivIntermediate, FitsDigits, InlineStorage, Layout, MutableStorage, Pick, Storage,
@@ -716,12 +742,12 @@ const DEFAULT_WORK_STACK: usize = if cfg!(any(target_os = "none", target_os = "e
 /// `small-stack` feature, an operator, a trait method or the non-`const` `widening_mul` on an
 /// inline array storage. Where the closed-form byte bound of its working space exceeds
 /// `WORK_STACK`, it allocates that space on the heap and frees it before returning. On a target
-/// with 16-bit pointers, the divisions, the powers and the gcd family do not keep to `"256"` and
-/// `"512"`: a call whose bound is within the limit takes its working space from a local buffer of
-/// 1024 bytes. An inherent `const fn`, and every call without `std` or `alloc`, computes on the
-/// stack at any limit. The products, divisions, powers and gcd family of an [`Int`] also hold the
-/// magnitudes of their operands on the stack at every limit: two arrays of the storage for a
-/// binary operation, one for a power.
+/// with 16-bit pointers, the divisions, the powers, the gcd family and the arithmetic modulo a
+/// modulus do not keep to `"256"` and `"512"`: a call whose bound is within the limit takes its
+/// working space from a local buffer of 1024 bytes. An inherent `const fn`, and every call without
+/// `std` or `alloc`, computes on the stack at any limit. The products, divisions, powers and gcd
+/// family of an [`Int`] also hold the magnitudes of their operands on the stack at every limit: two
+/// arrays of the storage for a binary operation, one for a power.
 ///
 /// ```
 /// if cfg!(any(target_os = "none", target_os = "espidf")) {
@@ -768,11 +794,12 @@ pub const WORK_STACK: usize = if cfg!(karat_work_stack = "0") {
   DEFAULT_WORK_STACK
 };
 
-/// Stack budget, in bytes, of the stack-only products, for their arrays and their buffer, and of
-/// `overflowing_pow`, for its choice between six and three arrays and whether a buffer larger than
-/// those three is used. Under `"0"` and `"max"`, it falls back to the target default (`1024` on
-/// bare-metal/ESP-IDF, `65_536` elsewhere) because stack-only paths still run without a heap or
-/// inside `const` evaluation.
+/// Stack budget, in bytes, of the stack-only products, for their arrays and their buffer, of
+/// `overflowing_pow`, `inv_ring`, `mul_redc` and `square_redc`, for the choice between the arrays
+/// of their fast form and the fewer of their plain form and whether a buffer larger than the fewer
+/// is used, and of the window table of `pow_mod`. Under `"0"` and `"max"`, it falls back to the
+/// target default (`1024` on bare-metal/ESP-IDF, `65_536` elsewhere) because stack-only paths still
+/// run without a heap or inside `const` evaluation.
 pub(crate) const TABLE_BUDGET: usize =
   if cfg!(any(karat_work_stack = "0", karat_work_stack = "max")) {
     DEFAULT_WORK_STACK

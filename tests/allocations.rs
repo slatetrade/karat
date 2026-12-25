@@ -43,10 +43,10 @@ use std::{
 
 use karat::{
   ArrayInteger, CheckedCastFrom, CheckedOps, ExtendedGcd, FixedInteger, FixedNonZero, FromLimbs,
-  Int, IntegerBits, IntegerByteOrder, IntegerFloat, IntegerMath, IntegerOne, NonZeroInt,
-  NonZeroLimits, NonZeroUint, SaturatingOps, SignedBits, SignedFixedInteger, SignedNonZero, Uint,
-  UnsignedBits, UnsignedDigits, UnsignedFixedInteger, UnsignedNonZero, WidenFrom, WrappingOps,
-  typenum::U256,
+  Int, IntegerBits, IntegerByteOrder, IntegerFloat, IntegerMath, IntegerOne, ModularOps,
+  NonZeroInt, NonZeroLimits, NonZeroUint, SaturatingOps, SignedBits, SignedFixedInteger,
+  SignedNonZero, Uint, UnsignedBits, UnsignedDigits, UnsignedFixedInteger, UnsignedMath,
+  UnsignedNonZero, WidenFrom, WrappingOps, typenum::U256,
 };
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
@@ -397,6 +397,28 @@ mod boxed {
     allocates!(1, 0; a.gcd(&b));
     allocates!(1, 0; a.lcm(&b));
     allocates!(3, 0; a.extended_gcd(&b));
+    let most = largest();
+    allocates!(1, 0; a.mul_redc(&b, &most, 1));
+    allocates!(1 + WORK, WORK; a.square_redc(&most, 1));
+    let wide_a = black_box(Boxed::from_limbs([5, 0, 0, 1]));
+    let wide_b = black_box(Boxed::from_limbs([3, 1, 0, 0]));
+    let mod_odd = black_box(Boxed::from_limbs([3, 0, 12, 0]));
+    allocates!(1, 0; a.reduce_mod(&b));
+    allocates!(1, 0; wide_a.reduce_mod(&b));
+    allocates!(1, 0; wide_b.reduce_mod(&wide_a));
+    allocates!(1 + WORK, WORK; wide_a.reduce_mod(&wide_b));
+    allocates!(1, 0; a.add_mod(&b, &most));
+    allocates!(1, 0; a.sub_mod(&b, &most));
+    allocates!(1, 0; b.sub_mod(&a, &most));
+    allocates!(1, 0; a.neg_mod(&most));
+    allocates!(1 + WORK, WORK; wide_a.add_mod(&b, &wide_b));
+    allocates!(1 + WORK, WORK; b.add_mod(&wide_a, &wide_b));
+    allocates!(1 + WORK, WORK; wide_a.sub_mod(&b, &wide_b));
+    allocates!(1 + WORK, WORK; b.sub_mod(&wide_a, &wide_b));
+    allocates!(1 + WORK, WORK; wide_a.neg_mod(&wide_b));
+    allocates!(1, 0; wide_a.mul_mod(&wide_b, &b));
+    allocates!(1 + WORK, WORK; wide_a.mul_mod(&wide_b, &mod_odd));
+    allocates!(1 + WORK, WORK; wide_a.pow_mod(&b, &mod_odd));
     allocates!(1 + WORK, WORK; a.wrapping_pow(3));
     allocates!(1, 0; a.checked_add(&b));
     allocates!(1, 0; a.wrapping_mul(&b));
@@ -405,6 +427,31 @@ mod boxed {
     allocates!(1, 0; &a % &divisor);
     let negative = boxed_int(-1_000_000);
     allocates!(1, 0; -&negative);
+    let sb = boxed_int(7);
+    let sexp_neg = boxed_int(-5);
+    let least = smallest();
+    let swide_a = black_box(-BoxedInt::from_limbs([5, 0, 0, 1]));
+    let swide_b = black_box(-BoxedInt::from_limbs([3, 1, 0, 0]));
+    let scoprime = black_box(-BoxedInt::from_limbs([5, 0, 2, 0]));
+    let smod_odd = black_box(-BoxedInt::from_limbs([3, 0, 12, 0]));
+    allocates!(1, 0; negative.reduce_mod(&sb));
+    allocates!(1, 0; swide_a.reduce_mod(&sb));
+    allocates!(1, 0; swide_b.reduce_mod(&swide_a));
+    allocates!(1 + WORK, WORK; swide_a.reduce_mod(&swide_b));
+    allocates!(1 + WORK, WORK; least.reduce_mod(&swide_b));
+    allocates!(1, 0; negative.add_mod(&sb, &least));
+    allocates!(1, 0; negative.sub_mod(&sb, &least));
+    allocates!(1, 0; negative.neg_mod(&least));
+    allocates!(1 + WORK, WORK; swide_a.add_mod(&sb, &swide_b));
+    allocates!(1 + WORK, WORK; sb.add_mod(&swide_a, &swide_b));
+    allocates!(1 + WORK, WORK; swide_a.sub_mod(&sb, &swide_b));
+    allocates!(1 + WORK, WORK; sb.sub_mod(&swide_a, &swide_b));
+    allocates!(1 + WORK, WORK; swide_a.neg_mod(&swide_b));
+    allocates!(1 + WORK, WORK; least.neg_mod(&swide_b));
+    allocates!(1, 0; swide_a.mul_mod(&swide_b, &sb));
+    allocates!(1 + WORK, WORK; swide_a.mul_mod(&swide_b, &smod_odd));
+    allocates!(1 + WORK, WORK; scoprime.pow_mod(&sb, &smod_odd));
+    allocates!(1 + WORK, WORK; scoprime.pow_mod(&sexp_neg, &smod_odd));
   }
 
   /// An operator with an owned operand stores its result in the allocation of that operand, the
@@ -603,6 +650,41 @@ mod boxed {
     assert!(allocates!(1, 0; a.checked_sub(&b)).is_some());
     assert!(allocates!(1, 0; a.checked_lcm(&b)).is_some());
     assert!(allocates!(WORK, WORK; most.checked_lcm(&b)).is_none());
+    assert!(allocates!(1, 0; b.inv_ring()).is_some());
+    assert!(allocates!(0, 0; a.inv_ring()).is_none());
+    assert!(allocates!(1, 0; a.checked_mul_redc(&b, &most, 1)).is_some());
+    assert!(allocates!(1 + WORK, WORK; a.checked_square_redc(&most, 1)).is_some());
+    assert!(allocates!(0, 0; a.checked_mul_redc(&b, &a, 1)).is_none());
+    assert!(allocates!(0, 0; a.checked_mul_redc(&b, &most, 3)).is_none());
+    assert!(allocates!(0, 0; a.checked_square_redc(&a, 1)).is_none());
+    assert!(allocates!(0, 0; a.checked_square_redc(&most, 3)).is_none());
+    let zero = black_box(<Boxed as FixedInteger>::zero());
+    let wide_a = black_box(Boxed::from_limbs([5, 0, 0, 1]));
+    let wide_b = black_box(Boxed::from_limbs([3, 1, 0, 0]));
+    let coprime = black_box(Boxed::from_limbs([5, 0, 2, 0]));
+    let no_inv = black_box(Boxed::from_limbs([3, 0, 6, 0]));
+    let mod_odd = black_box(Boxed::from_limbs([3, 0, 12, 0]));
+    assert!(allocates!(0, 0; wide_a.checked_reduce_mod(&zero)).is_none());
+    assert!(allocates!(0, 0; wide_a.checked_add_mod(&wide_b, &zero)).is_none());
+    assert!(allocates!(0, 0; wide_a.checked_sub_mod(&wide_b, &zero)).is_none());
+    assert!(allocates!(0, 0; wide_a.checked_neg_mod(&zero)).is_none());
+    assert!(allocates!(0, 0; wide_a.checked_mul_mod(&wide_b, &zero)).is_none());
+    assert!(allocates!(0, 0; wide_a.checked_pow_mod(&b, &zero)).is_none());
+    assert!(allocates!(0, 0; wide_a.checked_inv_mod(&zero)).is_none());
+    assert!(allocates!(1, 0; a.checked_reduce_mod(&b)).is_some());
+    assert!(allocates!(1 + WORK, WORK; wide_a.checked_reduce_mod(&wide_b)).is_some());
+    assert!(allocates!(1, 0; a.checked_add_mod(&b, &most)).is_some());
+    assert!(allocates!(1, 0; b.checked_sub_mod(&a, &most)).is_some());
+    assert!(allocates!(1, 0; a.checked_neg_mod(&most)).is_some());
+    assert!(allocates!(1 + WORK, WORK; wide_a.checked_add_mod(&b, &wide_b)).is_some());
+    assert!(allocates!(1 + WORK, WORK; wide_a.checked_sub_mod(&b, &wide_b)).is_some());
+    assert!(allocates!(1 + WORK, WORK; wide_a.checked_neg_mod(&wide_b)).is_some());
+    assert!(allocates!(1 + WORK, WORK; wide_a.checked_mul_mod(&wide_b, &mod_odd)).is_some());
+    assert!(allocates!(1 + WORK, WORK; wide_a.checked_pow_mod(&b, &mod_odd)).is_some());
+    assert!(allocates!(1 + WORK, WORK; coprime.inv_mod(&mod_odd)).is_some());
+    assert!(allocates!(1 + WORK, WORK; coprime.checked_inv_mod(&mod_odd)).is_some());
+    assert!(allocates!(WORK, WORK; no_inv.inv_mod(&mod_odd)).is_none());
+    assert!(allocates!(WORK, WORK; no_inv.checked_inv_mod(&mod_odd)).is_none());
     let (c, d) = (boxed_int(-1_000_000), boxed_int(7));
     allocates!(1, 0; c.gcd(&d));
     allocates!(1, 0; c.lcm(&d));
@@ -612,6 +694,35 @@ mod boxed {
     assert!(allocates!(WORK, WORK; least.checked_lcm(&d)).is_none());
     assert!(allocates!(0, 0; least.checked_abs()).is_none());
     assert!(allocates!(0, 0; least.checked_neg()).is_none());
+    let szero = black_box(<BoxedInt as FixedInteger>::zero());
+    let sexp_neg = boxed_int(-5);
+    let swide_a = black_box(-BoxedInt::from_limbs([5, 0, 0, 1]));
+    let swide_b = black_box(-BoxedInt::from_limbs([3, 1, 0, 0]));
+    let scoprime = black_box(-BoxedInt::from_limbs([5, 0, 2, 0]));
+    let sno_inv = black_box(-BoxedInt::from_limbs([3, 0, 6, 0]));
+    let smod_odd = black_box(-BoxedInt::from_limbs([3, 0, 12, 0]));
+    assert!(allocates!(0, 0; swide_a.checked_reduce_mod(&szero)).is_none());
+    assert!(allocates!(0, 0; swide_a.checked_add_mod(&swide_b, &szero)).is_none());
+    assert!(allocates!(0, 0; swide_a.checked_sub_mod(&swide_b, &szero)).is_none());
+    assert!(allocates!(0, 0; swide_a.checked_neg_mod(&szero)).is_none());
+    assert!(allocates!(0, 0; swide_a.checked_mul_mod(&swide_b, &szero)).is_none());
+    assert!(allocates!(0, 0; swide_a.checked_pow_mod(&sexp_neg, &szero)).is_none());
+    assert!(allocates!(0, 0; swide_a.checked_inv_mod(&szero)).is_none());
+    assert!(allocates!(1, 0; c.checked_reduce_mod(&d)).is_some());
+    assert!(allocates!(1 + WORK, WORK; swide_a.checked_reduce_mod(&swide_b)).is_some());
+    assert!(allocates!(1, 0; c.checked_add_mod(&d, &least)).is_some());
+    assert!(allocates!(1, 0; c.checked_sub_mod(&d, &least)).is_some());
+    assert!(allocates!(1, 0; c.checked_neg_mod(&least)).is_some());
+    assert!(allocates!(1 + WORK, WORK; swide_a.checked_add_mod(&d, &swide_b)).is_some());
+    assert!(allocates!(1 + WORK, WORK; swide_a.checked_sub_mod(&d, &swide_b)).is_some());
+    assert!(allocates!(1 + WORK, WORK; swide_a.checked_neg_mod(&swide_b)).is_some());
+    assert!(allocates!(1 + WORK, WORK; swide_a.checked_mul_mod(&swide_b, &smod_odd)).is_some());
+    assert!(allocates!(1 + WORK, WORK; scoprime.checked_pow_mod(&sexp_neg, &smod_odd)).is_some());
+    assert!(allocates!(WORK, WORK; sno_inv.checked_pow_mod(&sexp_neg, &smod_odd)).is_none());
+    assert!(allocates!(1 + WORK, WORK; scoprime.inv_mod(&smod_odd)).is_some());
+    assert!(allocates!(1 + WORK, WORK; scoprime.checked_inv_mod(&smod_odd)).is_some());
+    assert!(allocates!(WORK, WORK; sno_inv.inv_mod(&smod_odd)).is_none());
+    assert!(allocates!(WORK, WORK; sno_inv.checked_inv_mod(&smod_odd)).is_none());
   }
 
   /// A saturating method that saturates builds its bound, and no wrapped result beside it.
@@ -1105,6 +1216,58 @@ macro_rules! shared_storage {
         allocates!(1, 0; a.gcd(&b));
         allocates!(1, 0; a.lcm(&b));
         allocates!(3, 0; a.extended_gcd(&b));
+        allocates!(1, 0; a.mul_redc(&b, &most, 1));
+        allocates!(1 + WORK, WORK; a.square_redc(&most, 1));
+        assert!(allocates!(1, 0; b.inv_ring()).is_some());
+        assert!(allocates!(0, 0; a.inv_ring()).is_none());
+        assert!(allocates!(1, 0; a.checked_mul_redc(&b, &most, 1)).is_some());
+        assert!(allocates!(1 + WORK, WORK; a.checked_square_redc(&most, 1)).is_some());
+        assert!(allocates!(0, 0; a.checked_mul_redc(&b, &a, 1)).is_none());
+        assert!(allocates!(0, 0; a.checked_mul_redc(&b, &most, 3)).is_none());
+        assert!(allocates!(0, 0; a.checked_square_redc(&a, 1)).is_none());
+        assert!(allocates!(0, 0; a.checked_square_redc(&most, 3)).is_none());
+        let zero = black_box(<Shared as FixedInteger>::zero());
+        let wide_a = black_box(Shared::from_limbs([5, 0, 0, 1]));
+        let wide_b = black_box(Shared::from_limbs([3, 1, 0, 0]));
+        let coprime = black_box(Shared::from_limbs([5, 0, 2, 0]));
+        let no_inv = black_box(Shared::from_limbs([3, 0, 6, 0]));
+        let mod_odd = black_box(Shared::from_limbs([3, 0, 12, 0]));
+        allocates!(1, 0; a.reduce_mod(&b));
+        allocates!(1, 0; wide_a.reduce_mod(&b));
+        allocates!(1, 0; wide_b.reduce_mod(&wide_a));
+        allocates!(1 + WORK, WORK; wide_a.reduce_mod(&wide_b));
+        allocates!(1, 0; a.add_mod(&b, &most));
+        allocates!(1, 0; a.sub_mod(&b, &most));
+        allocates!(1, 0; b.sub_mod(&a, &most));
+        allocates!(1, 0; a.neg_mod(&most));
+        allocates!(1 + WORK, WORK; wide_a.add_mod(&b, &wide_b));
+        allocates!(1 + WORK, WORK; b.add_mod(&wide_a, &wide_b));
+        allocates!(1 + WORK, WORK; wide_a.sub_mod(&b, &wide_b));
+        allocates!(1 + WORK, WORK; b.sub_mod(&wide_a, &wide_b));
+        allocates!(1 + WORK, WORK; wide_a.neg_mod(&wide_b));
+        allocates!(1 + WORK, WORK; wide_a.mul_mod(&wide_b, &mod_odd));
+        allocates!(1 + WORK, WORK; wide_a.pow_mod(&b, &mod_odd));
+        assert!(allocates!(0, 0; wide_a.checked_reduce_mod(&zero)).is_none());
+        assert!(allocates!(0, 0; wide_a.checked_add_mod(&wide_b, &zero)).is_none());
+        assert!(allocates!(0, 0; wide_a.checked_sub_mod(&wide_b, &zero)).is_none());
+        assert!(allocates!(0, 0; wide_a.checked_neg_mod(&zero)).is_none());
+        assert!(allocates!(0, 0; wide_a.checked_mul_mod(&wide_b, &zero)).is_none());
+        assert!(allocates!(0, 0; wide_a.checked_pow_mod(&b, &zero)).is_none());
+        assert!(allocates!(0, 0; wide_a.checked_inv_mod(&zero)).is_none());
+        assert!(allocates!(1, 0; a.checked_reduce_mod(&b)).is_some());
+        assert!(allocates!(1 + WORK, WORK; wide_a.checked_reduce_mod(&wide_b)).is_some());
+        assert!(allocates!(1, 0; a.checked_add_mod(&b, &most)).is_some());
+        assert!(allocates!(1, 0; b.checked_sub_mod(&a, &most)).is_some());
+        assert!(allocates!(1, 0; a.checked_neg_mod(&most)).is_some());
+        assert!(allocates!(1 + WORK, WORK; wide_a.checked_add_mod(&b, &wide_b)).is_some());
+        assert!(allocates!(1 + WORK, WORK; wide_a.checked_sub_mod(&b, &wide_b)).is_some());
+        assert!(allocates!(1 + WORK, WORK; wide_a.checked_neg_mod(&wide_b)).is_some());
+        assert!(allocates!(1 + WORK, WORK; wide_a.checked_mul_mod(&wide_b, &mod_odd)).is_some());
+        assert!(allocates!(1 + WORK, WORK; wide_a.checked_pow_mod(&b, &mod_odd)).is_some());
+        assert!(allocates!(1 + WORK, WORK; coprime.inv_mod(&mod_odd)).is_some());
+        assert!(allocates!(1 + WORK, WORK; coprime.checked_inv_mod(&mod_odd)).is_some());
+        assert!(allocates!(WORK, WORK; no_inv.inv_mod(&mod_odd)).is_none());
+        assert!(allocates!(WORK, WORK; no_inv.checked_inv_mod(&mod_odd)).is_none());
         let (c, d) = (shared_int(-1_000_000), shared_int(7));
         allocates!(1, 0; c.gcd(&d));
         allocates!(1, 0; c.lcm(&d));
@@ -1114,6 +1277,44 @@ macro_rules! shared_storage {
         assert!(allocates!(WORK, WORK; least.checked_lcm(&d)).is_none());
         assert!(allocates!(0, 0; least.checked_abs()).is_none());
         assert!(allocates!(0, 0; least.checked_neg()).is_none());
+        let szero = black_box(<SharedInt as FixedInteger>::zero());
+        let sexp_neg = shared_int(-5);
+        let swide_a = black_box(-SharedInt::from_limbs([5, 0, 0, 1]));
+        let swide_b = black_box(-SharedInt::from_limbs([3, 1, 0, 0]));
+        let scoprime = black_box(-SharedInt::from_limbs([5, 0, 2, 0]));
+        let sno_inv = black_box(-SharedInt::from_limbs([3, 0, 6, 0]));
+        let smod_odd = black_box(-SharedInt::from_limbs([3, 0, 12, 0]));
+        allocates!(1, 0; c.reduce_mod(&d));
+        allocates!(1, 0; swide_a.reduce_mod(&d));
+        allocates!(1, 0; swide_b.reduce_mod(&swide_a));
+        allocates!(1 + WORK, WORK; swide_a.reduce_mod(&swide_b));
+        allocates!(1, 0; c.add_mod(&d, &least));
+        allocates!(1, 0; c.sub_mod(&d, &least));
+        allocates!(1, 0; c.neg_mod(&least));
+        allocates!(1 + WORK, WORK; swide_a.add_mod(&d, &swide_b));
+        allocates!(1 + WORK, WORK; d.add_mod(&swide_a, &swide_b));
+        allocates!(1 + WORK, WORK; swide_a.sub_mod(&d, &swide_b));
+        allocates!(1 + WORK, WORK; d.sub_mod(&swide_a, &swide_b));
+        allocates!(1 + WORK, WORK; swide_a.neg_mod(&swide_b));
+        allocates!(1, 0; swide_a.mul_mod(&swide_b, &d));
+        allocates!(1 + WORK, WORK; swide_a.mul_mod(&swide_b, &smod_odd));
+        allocates!(1 + WORK, WORK; scoprime.pow_mod(&d, &smod_odd));
+        allocates!(1 + WORK, WORK; scoprime.pow_mod(&sexp_neg, &smod_odd));
+        assert!(allocates!(0, 0; swide_a.checked_reduce_mod(&szero)).is_none());
+        assert!(allocates!(0, 0; swide_a.checked_add_mod(&swide_b, &szero)).is_none());
+        assert!(allocates!(0, 0; swide_a.checked_sub_mod(&swide_b, &szero)).is_none());
+        assert!(allocates!(0, 0; swide_a.checked_neg_mod(&szero)).is_none());
+        assert!(allocates!(0, 0; swide_a.checked_mul_mod(&swide_b, &szero)).is_none());
+        assert!(allocates!(0, 0; swide_a.checked_pow_mod(&sexp_neg, &szero)).is_none());
+        assert!(allocates!(0, 0; swide_a.checked_inv_mod(&szero)).is_none());
+        assert!(
+          allocates!(1 + WORK, WORK; scoprime.checked_pow_mod(&sexp_neg, &smod_odd)).is_some()
+        );
+        assert!(allocates!(WORK, WORK; sno_inv.checked_pow_mod(&sexp_neg, &smod_odd)).is_none());
+        assert!(allocates!(1 + WORK, WORK; scoprime.inv_mod(&smod_odd)).is_some());
+        assert!(allocates!(1 + WORK, WORK; scoprime.checked_inv_mod(&smod_odd)).is_some());
+        assert!(allocates!(WORK, WORK; sno_inv.inv_mod(&smod_odd)).is_none());
+        assert!(allocates!(WORK, WORK; sno_inv.checked_inv_mod(&smod_odd)).is_none());
 
         // The absolute value of a value that is not negative is that value, which it shares.
         let positive = shared_int(5);
@@ -1840,17 +2041,20 @@ fn work_stack_matches_cfg() {
 #[cfg(any(feature = "std", feature = "alloc"))]
 mod working_space {
   use karat::{
-    OverflowingOps, UnsignedMath,
-    typenum::{U2048, U4096, U8192, U16384},
+    OverflowingOps,
+    typenum::{U2048, U4096, U8192, U16384, U65536},
   };
 
   use super::*;
 
   type Boxed256 = Uint<U256, Box<[u64; 4]>>;
+  type Boxed256Int = Int<U256, Box<[u64; 4]>>;
   type Boxed4096 = Uint<U4096, Box<[u64; 64]>>;
+  type Boxed65536 = Uint<U65536, Box<[u64; 1024]>>;
   type Boxed4096Int = Int<U4096, Box<[u64; 64]>>;
   type Boxed4096NonZero = NonZeroUint<U4096, Box<[u64; 64]>>;
   type Boxed16384 = Uint<U16384, Box<[u64; 256]>>;
+  type Inline256Int = Int<U256, [u64; 4]>;
   type Inline2048 = Uint<U2048, [u64; 32]>;
   type Inline4096 = Uint<U4096, [u64; 64]>;
   type Inline8192 = Uint<U8192, [u64; 128]>;
@@ -2059,6 +2263,197 @@ mod working_space {
     allocates!(3 + WORK, WORK; sa.extended_gcd(&sb));
   }
 
+  /// `inv_ring`, `mul_redc`, `checked_mul_redc`, `square_redc` and `checked_square_redc` on `Box`:
+  /// `inv_ring` below 180 limbs, even inputs, wrong `inv`, zero operands and 256-bit CIOS allocate
+  /// no working space, while `square_redc` and 4096-bit `mul_redc` allocate one block under
+  /// `karat_work_stack = "0"`.
+  #[test]
+  fn boxed_montgomery_working_space() {
+    let zero256 = black_box(<Boxed256 as FixedInteger>::zero());
+    let even256 = boxed256([1_000_000, 0, 0, 0]);
+    let rhs256 = boxed256([7, 1, 0, 0]);
+    let odd256 = black_box(<Boxed256 as FixedInteger>::max_value());
+    assert!(allocates!(1, 0; odd256.inv_ring()).is_some());
+    assert!(allocates!(0, 0; even256.inv_ring()).is_none());
+    assert!(allocates!(0, 0; zero256.inv_ring()).is_none());
+    allocates!(1, 0; even256.mul_redc(&rhs256, &odd256, 1));
+    allocates!(1 + WORK, WORK; even256.square_redc(&odd256, 1));
+    allocates!(1, 0; zero256.square_redc(&odd256, 1));
+    assert!(allocates!(1, 0; even256.checked_mul_redc(&rhs256, &odd256, 1)).is_some());
+    assert!(allocates!(1 + WORK, WORK; even256.checked_square_redc(&odd256, 1)).is_some());
+    assert!(allocates!(0, 0; even256.checked_mul_redc(&rhs256, &even256, 1)).is_none());
+    assert!(allocates!(0, 0; even256.checked_mul_redc(&rhs256, &odd256, 3)).is_none());
+    assert!(allocates!(0, 0; even256.checked_square_redc(&even256, 1)).is_none());
+    assert!(allocates!(0, 0; even256.checked_square_redc(&odd256, 3)).is_none());
+
+    let zero4096 = black_box(<Boxed4096 as FixedInteger>::zero());
+    let a4096 = boxed4096(32, 3);
+    let b4096 = boxed4096(32, 5);
+    let even4096 = boxed4096(32, 2);
+    let odd4096 = black_box(<Boxed4096 as FixedInteger>::max_value());
+    assert!(allocates!(1, 0; odd4096.inv_ring()).is_some());
+    assert!(allocates!(0, 0; even4096.inv_ring()).is_none());
+    allocates!(1 + WORK, WORK; a4096.mul_redc(&b4096, &odd4096, 1));
+    allocates!(1, 0; zero4096.mul_redc(&b4096, &odd4096, 1));
+    allocates!(1 + WORK, WORK; a4096.square_redc(&odd4096, 1));
+    assert!(allocates!(1 + WORK, WORK; a4096.checked_mul_redc(&b4096, &odd4096, 1)).is_some());
+    assert!(allocates!(0, 0; a4096.checked_mul_redc(&b4096, &even4096, 1)).is_none());
+    assert!(allocates!(0, 0; a4096.checked_mul_redc(&b4096, &odd4096, 3)).is_none());
+    assert!(allocates!(0, 0; a4096.checked_square_redc(&odd4096, 3)).is_none());
+  }
+
+  /// `ModularOps` on `Box`: zero-modulus checked forms allocate nothing; operands below the
+  /// modulus in `add_mod`, `sub_mod` and `neg_mod`, and one-limb or shorter `reduce_mod`, allocate
+  /// only the result; multi-limb reductions, `mul_mod`, `pow_mod` (`exp >= 3` bits) and `inv_mod`
+  /// above 128 bits allocate one working-space block under `karat_work_stack = "0"`, and 65536-bit
+  /// `pow_mod` allocates one working-space block even under the default stack limit. An inverse, or
+  /// a power with a negative exponent, of an even value modulo an even modulus takes no work, and
+  /// neither does the power of a power of two that is below the modulus.
+  #[test]
+  fn boxed_modular_working_space() {
+    let zero256 = black_box(<Boxed256 as FixedInteger>::zero());
+    let small_a = boxed256([1_000_000, 0, 0, 0]);
+    let two = boxed256([2, 0, 0, 0]);
+    let one_limb = boxed256([7, 0, 0, 0]);
+    let div_a = boxed256([5, 0, 0, 1]);
+    let div_b = boxed256([3, 1, 0, 0]);
+    let coprime = boxed256([5, 0, 2, 0]);
+    let no_inv = boxed256([3, 0, 6, 0]);
+    let mod_odd = boxed256([3, 0, 12, 0]);
+    let even = boxed256([2, 0, 4, 0]);
+    let mod_even = boxed256([6, 0, 12, 0]);
+    let most256 = black_box(<Boxed256 as FixedInteger>::max_value());
+
+    assert!(allocates!(0, 0; div_a.checked_reduce_mod(&zero256)).is_none());
+    assert!(allocates!(0, 0; div_a.checked_add_mod(&div_b, &zero256)).is_none());
+    assert!(allocates!(0, 0; div_a.checked_sub_mod(&div_b, &zero256)).is_none());
+    assert!(allocates!(0, 0; div_a.checked_neg_mod(&zero256)).is_none());
+    assert!(allocates!(0, 0; div_a.checked_mul_mod(&div_b, &zero256)).is_none());
+    assert!(allocates!(0, 0; div_a.checked_pow_mod(&one_limb, &zero256)).is_none());
+    assert!(allocates!(0, 0; div_a.checked_inv_mod(&zero256)).is_none());
+
+    allocates!(1 + WORK, WORK; div_a.reduce_mod(&div_b));
+    allocates!(1, 0; div_a.reduce_mod(&one_limb));
+    allocates!(1, 0; div_b.reduce_mod(&div_a));
+
+    allocates!(1, 0; small_a.add_mod(&one_limb, &most256));
+    allocates!(1, 0; small_a.sub_mod(&one_limb, &most256));
+    allocates!(1, 0; one_limb.sub_mod(&small_a, &most256));
+    allocates!(1, 0; small_a.neg_mod(&most256));
+
+    allocates!(1 + WORK, WORK; div_a.add_mod(&one_limb, &div_b));
+    allocates!(1 + WORK, WORK; one_limb.add_mod(&div_a, &div_b));
+    allocates!(1 + WORK, WORK; div_a.sub_mod(&one_limb, &div_b));
+    allocates!(1 + WORK, WORK; one_limb.sub_mod(&div_a, &div_b));
+    allocates!(1 + WORK, WORK; div_a.neg_mod(&div_b));
+
+    allocates!(1 + WORK, WORK; div_a.mul_mod(&div_b, &mod_odd));
+    allocates!(1 + WORK, WORK; div_a.pow_mod(&one_limb, &mod_odd));
+    allocates!(1, 0; two.pow_mod(&one_limb, &mod_odd));
+    assert!(allocates!(1 + WORK, WORK; coprime.inv_mod(&mod_odd)).is_some());
+    assert!(allocates!(1 + WORK, WORK; coprime.checked_inv_mod(&mod_odd)).is_some());
+    assert!(allocates!(WORK, WORK; no_inv.inv_mod(&mod_odd)).is_none());
+    assert!(allocates!(WORK, WORK; no_inv.checked_inv_mod(&mod_odd)).is_none());
+    assert!(allocates!(0, 0; even.inv_mod(&mod_even)).is_none());
+    assert!(allocates!(0, 0; even.checked_inv_mod(&mod_even)).is_none());
+
+    let szero256 = black_box(<Boxed256Int as FixedInteger>::zero());
+    let ssmall_a = black_box(Boxed256Int::from(-1_000_000i64));
+    let sone_limb = black_box(Boxed256Int::from(7i64));
+    let sexp_neg = black_box(Boxed256Int::from(-5i64));
+    let sexp_m1 = black_box(Boxed256Int::from(-1i64));
+    let sdiv_a = black_box(-Boxed256Int::from_limbs([5, 0, 0, 1]));
+    let sdiv_b = black_box(-Boxed256Int::from_limbs([3, 1, 0, 0]));
+    let scoprime = black_box(-Boxed256Int::from_limbs([5, 0, 2, 0]));
+    let sno_inv = black_box(-Boxed256Int::from_limbs([3, 0, 6, 0]));
+    let smod_odd = black_box(-Boxed256Int::from_limbs([3, 0, 12, 0]));
+    let sval_even = black_box(-Boxed256Int::from_limbs([2, 0, 4, 0]));
+    let smod_even = black_box(-Boxed256Int::from_limbs([6, 0, 12, 0]));
+    let sleast256 = black_box(<Boxed256Int as FixedInteger>::min_value());
+
+    assert!(allocates!(0, 0; sdiv_a.checked_reduce_mod(&szero256)).is_none());
+    assert!(allocates!(0, 0; sdiv_a.checked_add_mod(&sdiv_b, &szero256)).is_none());
+    assert!(allocates!(0, 0; sdiv_a.checked_sub_mod(&sdiv_b, &szero256)).is_none());
+    assert!(allocates!(0, 0; sdiv_a.checked_neg_mod(&szero256)).is_none());
+    assert!(allocates!(0, 0; sdiv_a.checked_mul_mod(&sdiv_b, &szero256)).is_none());
+    assert!(allocates!(0, 0; sdiv_a.checked_pow_mod(&sexp_neg, &szero256)).is_none());
+    assert!(allocates!(0, 0; sdiv_a.checked_inv_mod(&szero256)).is_none());
+
+    allocates!(1 + WORK, WORK; sdiv_a.reduce_mod(&sdiv_b));
+    allocates!(1 + WORK, WORK; sleast256.reduce_mod(&sdiv_b));
+    allocates!(1, 0; sdiv_a.reduce_mod(&sone_limb));
+    allocates!(1, 0; sdiv_b.reduce_mod(&sdiv_a));
+
+    allocates!(1, 0; ssmall_a.add_mod(&sone_limb, &sleast256));
+    allocates!(1, 0; ssmall_a.sub_mod(&sone_limb, &sleast256));
+    allocates!(1, 0; ssmall_a.neg_mod(&sleast256));
+
+    allocates!(1 + WORK, WORK; sdiv_a.add_mod(&sone_limb, &sdiv_b));
+    allocates!(1 + WORK, WORK; sone_limb.add_mod(&sdiv_a, &sdiv_b));
+    allocates!(1 + WORK, WORK; sdiv_a.sub_mod(&sone_limb, &sdiv_b));
+    allocates!(1 + WORK, WORK; sone_limb.sub_mod(&sdiv_a, &sdiv_b));
+    allocates!(1 + WORK, WORK; sdiv_a.neg_mod(&sdiv_b));
+    allocates!(1 + WORK, WORK; sleast256.neg_mod(&sdiv_b));
+
+    allocates!(1, 0; sdiv_a.mul_mod(&sdiv_b, &sone_limb));
+    allocates!(1 + WORK, WORK; sdiv_a.mul_mod(&sdiv_b, &smod_odd));
+    allocates!(1 + WORK, WORK; scoprime.pow_mod(&sone_limb, &smod_odd));
+    allocates!(1 + WORK, WORK; scoprime.pow_mod(&sexp_neg, &smod_odd));
+    assert!(allocates!(1 + WORK, WORK; scoprime.checked_pow_mod(&sexp_neg, &smod_odd)).is_some());
+    assert!(allocates!(WORK, WORK; sno_inv.checked_pow_mod(&sexp_neg, &smod_odd)).is_none());
+    assert!(allocates!(WORK, WORK; sno_inv.checked_pow_mod(&sexp_m1, &smod_odd)).is_none());
+    assert!(allocates!(1 + WORK, WORK; scoprime.inv_mod(&smod_odd)).is_some());
+    assert!(allocates!(1 + WORK, WORK; scoprime.checked_inv_mod(&smod_odd)).is_some());
+    assert!(allocates!(WORK, WORK; sno_inv.inv_mod(&smod_odd)).is_none());
+    assert!(allocates!(WORK, WORK; sno_inv.checked_inv_mod(&smod_odd)).is_none());
+    assert!(allocates!(0, 0; sval_even.inv_mod(&smod_even)).is_none());
+    assert!(allocates!(0, 0; sval_even.checked_pow_mod(&sexp_neg, &smod_even)).is_none());
+    assert!(allocates!(0, 0; sval_even.checked_pow_mod(&sexp_m1, &smod_even)).is_none());
+
+    let boxed65536 = |low: u64, second: u64, top: u64| -> Boxed65536 {
+      let limbs: Box<[u64]> = (0..1024)
+        .map(|i| match i {
+          0 => low,
+          1 => second,
+          1023 => top,
+          _ => 0,
+        })
+        .collect();
+      let array: Box<[u64; 1024]> = limbs.try_into().expect("1024 limbs");
+      black_box(Boxed65536::from(array))
+    };
+
+    let limit24k = usize::try_from(24_576u32).unwrap_or(usize::MAX);
+    let limit48k = usize::try_from(49_152u32).unwrap_or(usize::MAX);
+    let limit64k = usize::try_from(65_536u32).unwrap_or(usize::MAX);
+    if !cfg!(miri)
+      && !cfg!(debug_assertions)
+      && karat::WORK_STACK < usize::MAX
+      && karat::WORK_STACK <= limit64k
+    {
+      let base65536 = boxed65536(0x1234_5678_9abc_def1, 0, 0x7fff_ffff_ffff_ffff);
+      let exp65536 = boxed65536(0xd1b5_4a32_d192_ed03, 0x9e37_79b9_7f4a_7c15, 0);
+      let odd65536 = boxed65536(0xd1b5_4a32_d192_ed03, 0, 0x9000_0000_0000_0001);
+      let no_inv65536 = boxed65536(3, 0, 0x3000_0000_0000_0000);
+      let mod_odd65536 = boxed65536(9, 0, 0x9000_0000_0000_0000);
+      let even65536 = boxed65536(10, 0, 0x4000_0000_0000_0000);
+      let mod_even65536 = boxed65536(6, 0, 0x9000_0000_0000_0000);
+      let ring64k_work = (karat::WORK_STACK < limit24k) as usize;
+      assert!(allocates!(1 + ring64k_work, ring64k_work; odd65536.inv_ring()).is_some());
+      let gcd64k_work = (karat::WORK_STACK < limit48k) as usize;
+      allocates!(1 + gcd64k_work, gcd64k_work; base65536.gcd(&odd65536));
+      allocates!(4, 1; base65536.extended_gcd(&odd65536));
+      assert!(allocates!(2, 1; base65536.inv_mod(&odd65536)).is_some());
+      assert!(allocates!(2, 1; base65536.checked_inv_mod(&odd65536)).is_some());
+      assert!(allocates!(1, 1; no_inv65536.inv_mod(&mod_odd65536)).is_none());
+      assert!(allocates!(0, 0; even65536.inv_mod(&mod_even65536)).is_none());
+      allocates!(2, 1; base65536.pow_mod(&exp65536, &odd65536));
+      assert!(allocates!(2, 1; base65536.checked_pow_mod(&exp65536, &odd65536)).is_some());
+    } else {
+      let _ = boxed65536;
+    }
+  }
+
   /// Inline integers' operators, trait methods, and inherent non-`const` `widening_mul` use heap
   /// working space under `small-stack`, while inherent `const fn` methods always keep working
   /// space on the stack.
@@ -2066,6 +2461,9 @@ mod working_space {
   fn inline_twin_working_space() {
     let inline_a = black_box(Inline::from_limbs([5, 0, 0, 1]));
     let inline_b = black_box(Inline::from_limbs([3, 1, 0, 0]));
+    let odd_inline = black_box(Inline::MAX);
+    let inline_coprime = black_box(Inline::from_limbs([5, 0, 2, 0]));
+    let inline_mod = black_box(Inline::from_limbs([3, 0, 12, 0]));
     allocates!(INLINE_WORK, INLINE_WORK; &inline_a / &inline_b);
     allocates!(INLINE_WORK, INLINE_WORK; &inline_a % &inline_b);
     let checked =
@@ -2076,11 +2474,58 @@ mod working_space {
     allocates!(0, 0; inline_a.gcd(&inline_b));
     allocates!(INLINE_WORK, INLINE_WORK; ExtendedGcd::extended_gcd(&inline_a, &inline_b));
     allocates!(0, 0; inline_a.extended_gcd(&inline_b));
+    assert!(allocates!(0, 0; UnsignedMath::inv_ring(&odd_inline)).is_some());
+    assert!(allocates!(0, 0; odd_inline.inv_ring()).is_some());
+    allocates!(0, 0; UnsignedMath::mul_redc(&inline_a, &inline_b, &odd_inline, 1));
+    allocates!(INLINE_WORK, INLINE_WORK; UnsignedMath::square_redc(&inline_a, &odd_inline, 1));
+    allocates!(0, 0; inline_a.square_redc(&odd_inline, 1));
+    allocates!(INLINE_WORK, INLINE_WORK; ModularOps::mul_mod(&inline_a, &inline_b, &inline_mod));
+    allocates!(0, 0; inline_a.mul_mod(&inline_b, &inline_mod));
+    allocates!(INLINE_WORK, INLINE_WORK; ModularOps::pow_mod(&inline_a, &inline_b, &inline_mod));
+    allocates!(0, 0; inline_a.pow_mod(&inline_b, &inline_mod));
+    assert!(
+      allocates!(INLINE_WORK, INLINE_WORK; ModularOps::inv_mod(&inline_coprime, &inline_mod))
+        .is_some()
+    );
+    assert!(allocates!(0, 0; inline_coprime.inv_mod(&inline_mod)).is_some());
+
+    let sinline_a = black_box(-Inline256Int::from_limbs([5, 0, 0, 1]));
+    let sinline_b = black_box(-Inline256Int::from_limbs([3, 1, 0, 0]));
+    let sinline_coprime = black_box(-Inline256Int::from_limbs([5, 0, 2, 0]));
+    let sinline_no_inv = black_box(-Inline256Int::from_limbs([3, 0, 6, 0]));
+    let sinline_mod = black_box(-Inline256Int::from_limbs([3, 0, 12, 0]));
+    let sinline_exp = black_box(Inline256Int::from(-5i64));
+    allocates!(INLINE_WORK, INLINE_WORK; ModularOps::mul_mod(&sinline_a, &sinline_b, &sinline_mod));
+    allocates!(0, 0; sinline_a.mul_mod(&sinline_b, &sinline_mod));
+    allocates!(
+      INLINE_WORK,
+      INLINE_WORK;
+      ModularOps::pow_mod(&sinline_coprime, &sinline_exp, &sinline_mod)
+    );
+    allocates!(0, 0; sinline_coprime.pow_mod(&sinline_exp, &sinline_mod));
+    assert!(
+      allocates!(
+        INLINE_WORK,
+        INLINE_WORK;
+        ModularOps::checked_pow_mod(&sinline_no_inv, &sinline_exp, &sinline_mod)
+      )
+      .is_none()
+    );
+    assert!(allocates!(0, 0; sinline_no_inv.checked_pow_mod(&sinline_exp, &sinline_mod)).is_none());
+    assert!(
+      allocates!(INLINE_WORK, INLINE_WORK; ModularOps::inv_mod(&sinline_coprime, &sinline_mod))
+        .is_some()
+    );
+    assert!(allocates!(0, 0; sinline_coprime.inv_mod(&sinline_mod)).is_some());
 
     let inline32_a = black_box(Inline4096::from_limbs(limbs_at(32, 3)));
     let inline32_b = black_box(Inline4096::from_limbs(limbs_at(32, 5)));
-    allocates!(INLINE_WORK, INLINE_WORK; &inline32_a * &inline32_b);
+    let odd4096 = black_box(Inline4096::MAX);
+    let (a32, b32, m32) = (&inline32_a, &inline32_b, &odd4096);
+    allocates!(INLINE_WORK, INLINE_WORK; a32 * b32);
     assert!(allocates!(0, 0; inline32_a.checked_mul(&inline32_b)).is_some());
     allocates!(INLINE_WORK, INLINE_WORK; inline32_a.widening_mul(&inline32_b));
+    allocates!(INLINE_WORK, INLINE_WORK; UnsignedMath::mul_redc(a32, b32, m32, 1));
+    allocates!(0, 0; inline32_a.mul_redc(&inline32_b, &odd4096, 1));
   }
 }
