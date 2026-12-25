@@ -10,7 +10,7 @@
 
 use num_bigint::BigInt;
 use num_integer::Integer;
-use typenum::{IsNotEqual, U3, U4, U5, U6, U192, U65536};
+use typenum::{IsNotEqual, Prod, U3, U4, U5, U6, U192, U832, U16384, U65536};
 
 use super::*;
 
@@ -464,8 +464,10 @@ wide_frame!(
   4096
 );
 
-/// Checks 65536-bit unsigned and signed `gcd`, `checked_lcm` and `extended_gcd` in dedicated
-/// frames, run only in the optimized `Full` tier.
+/// Checks 65536-bit unsigned and signed `gcd`, `checked_lcm` and `extended_gcd` in 1024 limbs of 64
+/// bits, above the 658 limbs from which `gcd` and `checked_lcm` take the subquadratic half-GCD steps
+/// and the 566 from which `extended_gcd` does, in dedicated frames, run in the optimized `Full`
+/// tier.
 #[inline(never)]
 fn check_u65536() {
   type U = Uint<U65536>;
@@ -482,6 +484,54 @@ fn check_u65536() {
     (g.to_big(), x.to_big(), y.to_big()),
     (bezout.gcd, bezout.x, bezout.y)
   );
+
+  // Full-width multi-step pair exercising recursive half-GCD, cosequence products, and tie rules.
+  let mut state = 0x7a3c_6553_6001_u64;
+  let mut next_word = || {
+    state ^= state >> 12;
+    state ^= state << 25;
+    state ^= state >> 27;
+    state.wrapping_mul(0x2545_f491_4f6c_dd1d)
+  };
+  let mut a_limbs = [0u64; 1024];
+  let mut b_limbs = [0u64; 1024];
+  for (al, bl) in a_limbs.iter_mut().zip(&mut b_limbs) {
+    *al = next_word();
+    *bl = next_word();
+  }
+  a_limbs[1023] |= 1u64 << 62;
+  b_limbs[1023] |= 1u64 << 61;
+  let (ua, ub) = (U::from_limbs(a_limbs), U::from_limbs(b_limbs));
+  let (ba, bb) = (ua.to_big(), ub.to_big());
+  let got_g = both!(IntegerMath::gcd(&ua, &ub));
+  assert_eq!(got_g.to_big(), ba.gcd(&bb));
+  let (eg, ex, ey) = both!(ExtendedGcd::extended_gcd(&ua, &ub));
+  let exp_ext = ba.extended_gcd(&bb);
+  assert_eq!(
+    (eg.to_big(), ex.to_big(), ey.to_big()),
+    (exp_ext.gcd, exp_ext.x, exp_ext.y)
+  );
+
+  // Constructed half-GCD ties `(cu * g, cv * g)` with a 700-limb common factor (`>= 658`, so the
+  // `a' == b' == g` tie also survives a subsequent failed half-GCD call at production thresholds).
+  let mut g_limbs = [0u64; 1024];
+  for limb in g_limbs.iter_mut().take(700) {
+    *limb = next_word();
+  }
+  g_limbs[0] |= 1;
+  g_limbs[699] |= 1u64 << 60;
+  let big_g = U::from_limbs(g_limbs).to_big();
+  for (cu, cv) in [(3u8, 2u8), (2, 3), (8, 5), (5, 8)] {
+    let (lhs_big, rhs_big) = (&big_g * cu, &big_g * cv);
+    let (lhs, rhs) = (U::from_big(&lhs_big), U::from_big(&rhs_big));
+    assert_eq!(both!(IntegerMath::gcd(&lhs, &rhs)).to_big(), big_g);
+    let (tg, tx, ty) = both!(ExtendedGcd::extended_gcd(&lhs, &rhs));
+    let t_exp = lhs_big.extended_gcd(&rhs_big);
+    assert_eq!(
+      (tg.to_big(), tx.to_big(), ty.to_big()),
+      (t_exp.gcd, t_exp.x, t_exp.y)
+    );
+  }
 }
 
 #[inline(never)]
@@ -496,10 +546,143 @@ fn check_i65536() {
     (g.to_big(), x.to_big(), y.to_big()),
     (bezout.gcd, bezout.x, bezout.y)
   );
+
+  // Negative/positive 1024-limb pair through signed `gcd` and `extended_gcd`.
+  let mut a_limbs = [0u64; 1024];
+  let mut b_limbs = [0u64; 1024];
+  let mut state = 0x7a3c_6553_6002_u64;
+  for (al, bl) in a_limbs.iter_mut().zip(&mut b_limbs) {
+    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+    *al = state;
+    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+    *bl = state;
+  }
+  a_limbs[1023] &= 0x3fff_ffff_ffff_ffff;
+  a_limbs[1023] |= 0x2000_0000_0000_0000;
+  b_limbs[1023] &= 0x3fff_ffff_ffff_ffff;
+  b_limbs[1023] |= 0x1000_0000_0000_0000;
+  let ia = -I::from_limbs(a_limbs);
+  let ib = I::from_limbs(b_limbs);
+  let (ba, bb) = (ia.to_big(), ib.to_big());
+  assert_eq!(both!(IntegerMath::gcd(&ia, &ib)).to_big(), ba.gcd(&bb));
+  let (sg, sx, sy) = both!(ExtendedGcd::extended_gcd(&ia, &ib));
+  let s_exp = ba.extended_gcd(&bb);
+  assert_eq!(
+    (sg.to_big(), sx.to_big(), sy.to_big()),
+    (s_exp.gcd, s_exp.x, s_exp.y)
+  );
 }
 
-/// Checks `gcd`, `lcm`, `checked_lcm` and `extended_gcd` across 7 to 4096 bits (and 65536 bits in
-/// the `Full` tier), each storage in its own `#[inline(never)]` function.
+/// Asserts that `gcd` is the greatest common divisor of `a` and `b`, which are positive, and that `x`
+/// and `y` are the coefficients that Euclid's algorithm gives, without its steps, of which values of
+/// thousands of bits take tens of thousands: `gcd` divides both values and is `a * x + b * y`, which
+/// every common divisor divides, and no other coefficients are within `b / (2 * gcd)` and
+/// `a / (2 * gcd)`.
+fn assert_bezout(a: &BigInt, b: &BigInt, [gcd, x, y]: [BigInt; 3]) {
+  assert_eq!(a * &x + b * &y, gcd, "the identity");
+  assert_eq!(
+    (a % &gcd, b % &gcd),
+    (BigInt::ZERO, BigInt::ZERO),
+    "a common divisor"
+  );
+  for (coefficient, other) in [(x, b), (y, a)] {
+    let twice = coefficient * &gcd * 2u8;
+    assert!(-other <= twice && twice <= *other, "Euclid's bound");
+  }
+}
+
+/// Checks `gcd` and `extended_gcd` of two values that fill the `$n` limbs of
+/// `Uint<$bits, [$limb; $n]>`, by `assert_bezout`.
+macro_rules! check_long {
+  ($limb:ty, $n:literal, $bits:ty, $seed:literal) => {{
+    type U = Uint<$bits, [$limb; $n]>;
+    let mut next_limb = random_limbs::<$limb>($seed);
+    let mut a_limbs = [0; $n];
+    let mut b_limbs = [0; $n];
+    for (al, bl) in a_limbs.iter_mut().zip(&mut b_limbs) {
+      *al = next_limb();
+      *bl = next_limb();
+    }
+    a_limbs[$n - 1] |= 1 << (<$limb>::BITS - 2);
+    b_limbs[$n - 1] |= 1 << (<$limb>::BITS - 3);
+    let (ua, ub) = (U::from_limbs(a_limbs), U::from_limbs(b_limbs));
+    let gcd = both!(IntegerMath::gcd(&ua, &ub));
+    let (g, x, y) = both!(ExtendedGcd::extended_gcd(&ua, &ub));
+    assert_eq!(g, gcd);
+    assert_bezout(
+      &bigint::from_limbs(ua.as_limbs(), false),
+      &bigint::from_limbs(ub.as_limbs(), false),
+      [
+        bigint::from_limbs(g.as_limbs(), false),
+        bigint::from_limbs(x.as_limbs(), true),
+        bigint::from_limbs(y.as_limbs(), true),
+      ],
+    );
+  }};
+}
+
+/// 832 limbs of 64 bits, which `gcd` reduces by two of the half-GCD steps that it takes from 658
+/// limbs, and `extended_gcd` by two of those that it takes from 566.
+#[inline(never)]
+fn check_long_u64() {
+  check_long!(u64, 832, Prod<U64, U832>, 0x7a3c_5324_8001);
+}
+
+/// 65536 bits in limbs of 32 bits, whose half-GCD steps start at 1160 limbs, and at 768 in
+/// `extended_gcd`.
+#[inline(never)]
+fn check_long_u32() {
+  check_long!(u32, 2048, U65536, 0x7a3c_6553_2001);
+}
+
+/// 65536 bits in limbs of 128 bits, whose half-GCD steps start at 329 limbs, and at 283 in
+/// `extended_gcd`.
+#[inline(never)]
+fn check_long_u128() {
+  check_long!(u128, 512, U65536, 0x7a3c_6512_8001);
+}
+
+/// Limbs of 8 bits, which take no half-GCD step at any length: Lehmer's steps from 2048 limbs down.
+#[inline(never)]
+fn check_long_u8() {
+  check_long!(u8, 2048, U16384, 0x7a3c_1638_4001);
+}
+
+/// `extended_gcd` of multiples of either sign of a common factor of 1400 limbs of 32 bits, above
+/// the 768 from which it takes the half-GCD steps, so that the tie of the last two values also
+/// survives a half-GCD call that finds no step.
+#[inline(never)]
+fn check_i65536_in_u32_limbs() {
+  type I = Int<U65536, [u32; 2048]>;
+  let mut next_limb = random_limbs::<u32>(0x7a3c_6553_2002);
+  let mut g_limbs = [0u32; 2048];
+  for limb in g_limbs.iter_mut().take(1400) {
+    *limb = next_limb();
+  }
+  g_limbs[0] |= 1;
+  g_limbs[1399] |= 1 << 29;
+  let big_g = bigint::from_limbs(&g_limbs, true);
+  for (ca, cb) in [(-8i8, 5i8), (5, -8)] {
+    let (ba, bb) = (&big_g * ca, &big_g * cb);
+    let ia = I::from_limbs(bigint::to_limbs_of(&ba, true).expect("fits"));
+    let ib = I::from_limbs(bigint::to_limbs_of(&bb, true).expect("fits"));
+    let (sg, sx, sy) = both!(ExtendedGcd::extended_gcd(&ia, &ib));
+    let s_exp = ba.extended_gcd(&bb);
+    assert_eq!(
+      (
+        bigint::from_limbs(sg.as_limbs(), false),
+        bigint::from_limbs(sx.as_limbs(), true),
+        bigint::from_limbs(sy.as_limbs(), true),
+      ),
+      (s_exp.gcd, s_exp.x, s_exp.y)
+    );
+  }
+}
+
+/// Checks `gcd`, `lcm`, `checked_lcm` and `extended_gcd` across 7 to 4096 bits, `gcd` and
+/// `extended_gcd` in 832 limbs of 64 bits, which take the half-GCD steps, and in the `Full` tier up
+/// to 65536 bits, in every limb that takes those steps and in limbs of 8 bits, which do not, each
+/// storage in its own `#[inline(never)]` function.
 #[test]
 #[cfg_attr(
   all(miri, target_pointer_width = "32"),
@@ -540,8 +723,13 @@ fn widths_match_num_integer_and_num_bigint() {
   if !tier().is_miri() {
     check_u4096(wide);
     check_i4096(wide);
+    check_long_u64();
   }
   if tier().is_full() {
+    check_long_u8();
+    check_long_u32();
+    check_long_u128();
+    check_i65536_in_u32_limbs();
     check_u65536();
     check_i65536();
   }
