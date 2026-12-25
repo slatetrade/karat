@@ -103,16 +103,16 @@ mod sealed {
     fn from_raw(raw: <Self::Cell as RawCell>::Raw, token: Token) -> Self;
   }
 
-  /// Implemented only for the `typenum` numbers that are not zero: an atomic integer has at least
-  /// one bit.
+  /// Implemented only for the `typenum` numbers that are not zero: an atomic integer or set of
+  /// flags has at least one bit.
   #[diagnostic::on_unimplemented(
-    message = "an atomic integer needs at least one bit",
+    message = "an atomic needs at least one bit",
     label = "`Bits` is zero",
     note = "zero bits hold one value, which needs no atomic"
   )]
-  pub trait AtomicBits {}
+  pub trait AtLeastOneBit {}
 
-  impl<U, B> AtomicBits for typenum::UInt<U, B> {}
+  impl<U, B> AtLeastOneBit for typenum::UInt<U, B> {}
 }
 
 /// A value type that [`Atomic`] can hold on this target.

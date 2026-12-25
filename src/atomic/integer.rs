@@ -11,7 +11,7 @@ use core::sync::atomic::Ordering;
 use super::cell::cells;
 use super::{
   Atomic, AtomicValue, failure_ordering,
-  sealed::{AtomicBits, AtomicCell},
+  sealed::{AtLeastOneBit, AtomicCell},
 };
 use crate::{FitsBits, Int, Uint, layout::Token};
 
@@ -39,7 +39,7 @@ macro_rules! atomic_integers {
   (@impl [$($gate:tt)*] $kind:ident, $raw:ident => $cell:ty, always_lock_free: $always:expr) => {
     #[cfg($($gate)*)]
     #[cfg_attr(docsrs, doc(cfg($($gate)*)))]
-    impl<B: FitsBits<$raw> + AtomicBits> AtomicCell for $kind<B, $raw> {
+    impl<B: FitsBits<$raw> + AtLeastOneBit> AtomicCell for $kind<B, $raw> {
       type Cell = $cell;
 
       #[inline(always)]
@@ -55,13 +55,13 @@ macro_rules! atomic_integers {
 
     #[cfg($($gate)*)]
     #[cfg_attr(docsrs, doc(cfg($($gate)*)))]
-    impl<B: FitsBits<$raw> + AtomicBits> AtomicValue for $kind<B, $raw> {}
+    impl<B: FitsBits<$raw> + AtLeastOneBit> AtomicValue for $kind<B, $raw> {}
 
     // loom's cells have no `const` `new` or `into_inner` and no `as_ptr`: a test build under loom
     // makes its cells with `From`.
     #[cfg(all($($gate)*, not(all(test, loom))))]
     #[cfg_attr(docsrs, doc(cfg($($gate)*)))]
-    impl<B: FitsBits<$raw> + AtomicBits> Atomic<$kind<B, $raw>> {
+    impl<B: FitsBits<$raw> + AtLeastOneBit> Atomic<$kind<B, $raw>> {
       /// Creates a new atomic integer holding `value`.
       #[must_use]
       #[inline]
@@ -103,7 +103,7 @@ macro_rules! atomic_integers {
 
     #[cfg($($gate)*)]
     #[cfg_attr(docsrs, doc(cfg($($gate)*)))]
-    impl<B: FitsBits<$raw> + AtomicBits> Atomic<$kind<B, $raw>> {
+    impl<B: FitsBits<$raw> + AtLeastOneBit> Atomic<$kind<B, $raw>> {
       /// Returns `true` if operations on this atomic type are always lock-free on this target.
       ///
       /// Always `true` for core's cells, and `portable-atomic`'s answer for its own.
