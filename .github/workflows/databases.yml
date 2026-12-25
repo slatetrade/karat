@@ -85,7 +85,7 @@ jobs:
           cargo clippy --lib --test allocations --features postgres-types,zeroize,small-stack,triomphe
       - name: Run the tests of the drivers that need no server
         run: |
-          cargo test --lib --features postgres-types -- db::
+          cargo test --lib --features postgres-types,diesel-postgres -- db::
           cargo test --lib --no-default-features --features postgres-types -- db::
           cargo test --test postgres_types --features postgres-types,triomphe
           cargo test --test postgres_types --no-default-features --features postgres-types
@@ -121,13 +121,16 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install Rust
         run: rustup update stable --no-self-update && rustup default stable
+      # `diesel` reaches the server through the client library of PostgreSQL.
+      - name: Install libpq
+        run: sudo apt-get update && sudo apt-get install -y libpq-dev
       # The macros of `sqlx` ask the server while the tests are compiled.
       - name: Make the table of the macros
         run: docker exec -i ${{ job.services.postgres.id }} psql -U postgres -v ON_ERROR_STOP=1 < ci/db/schema/postgres.sql
       - name: Apply clippy lints
-        run: cargo clippy --manifest-path ci/db/Cargo.toml --all-targets --features postgres-types,sqlx-postgres,sqlx-any
+        run: cargo clippy --manifest-path ci/db/Cargo.toml --all-targets --features postgres-types,sqlx-postgres,sqlx-any,diesel-postgres
       - name: Ask the server
-        run: cargo test --manifest-path ci/db/Cargo.toml --features postgres-types,sqlx-postgres,sqlx-any
+        run: cargo test --manifest-path ci/db/Cargo.toml --features postgres-types,sqlx-postgres,sqlx-any,diesel-postgres
 
   mysql:
     name: ${{ matrix.server }} ${{ matrix.version }}

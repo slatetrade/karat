@@ -23,10 +23,19 @@ use karat::{
 ))]
 pub mod client;
 
+/// The clients that `diesel` has.
+#[cfg(feature = "diesel-postgres")]
+pub mod diesel_client;
+
 // The examples of karat's docs, which need derives that karat does not turn on.
 #[cfg(all(doctest, feature = "sqlx-postgres"))]
 #[doc = include_str!("../../../src/db/sqlx.md")]
 struct SqlxExamples;
+
+// The examples of karat's docs, which need derives that karat does not turn on.
+#[cfg(all(doctest, feature = "diesel-postgres"))]
+#[doc = include_str!("../../../src/db/diesel.md")]
+struct DieselExamples;
 
 /// 20 digits, 8 of them after the point.
 pub type Price = Decimal<U12, U8>;
