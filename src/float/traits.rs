@@ -6,7 +6,7 @@ use core::{
   fmt::{Debug, Display, LowerExp, UpperExp},
   iter::{Product, Sum},
   num::FpCategory,
-  ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign},
+  ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign},
 };
 
 use super::{
@@ -467,12 +467,12 @@ pub trait BinaryFloat:
 /// [`Float`] with a [`NanEncoding`] ([`Ieee`](crate::Ieee), [`X87`](crate::X87) and
 /// [`NanOnly`](crate::NanOnly)), and `f32` and `f64`.
 ///
-/// The supertraits give generic code the operators `+`, `-` and `*` with a value on the right,
+/// The supertraits give generic code the operators `+`, `-`, `*` and `/` with a value on the right,
 /// their assignments, `Sum` and `Product`. For `f32` and `f64` those are the native ones, which
 /// round to nearest, ties to even, and leave the bits of a NaN result open;
 /// [`add_round`](Self::add_round) and the other methods follow the rules of [`Float`] for them
 /// too. Call [`midpoint`](Self::midpoint) on them fully qualified: they have an inherent method of
-/// that name.
+/// that name. The same holds for [`recip`](Self::recip).
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait FloatNan:
@@ -480,9 +480,11 @@ pub trait FloatNan:
   + Add<Output = Self>
   + Sub<Output = Self>
   + Mul<Output = Self>
+  + Div<Output = Self>
   + AddAssign
   + SubAssign
   + MulAssign
+  + DivAssign
   + Sum
   + Product
 {
@@ -525,6 +527,26 @@ pub trait FloatNan:
   /// [`add_round`](Self::add_round).
   #[must_use]
   fn midpoint(&self, rhs: &Self) -> Self;
+
+  /// Returns `self / rhs`, the exact quotient rounded once with `mode`.
+  ///
+  /// The first NaN operand comes back quieted. A zero over a zero and an infinity over an infinity
+  /// give the default NaN. A nonzero number over a zero gives the infinity with the sign of the
+  /// quotient, whatever the mode, or the NaN with that sign in a format without infinities. A
+  /// quotient that is zero or rounds to zero has the sign of the exact quotient. An unsupported
+  /// [`X87`](crate::X87) operand gives the default NaN.
+  #[must_use]
+  fn div_round(&self, rhs: &Self, mode: RoundingMode) -> Self;
+
+  /// Returns `1 / self`, the exact reciprocal rounded once to nearest, ties to even.
+  ///
+  /// See [`div_round`](Self::div_round) for the rules on NaNs, infinities, zeros and unsupported
+  /// [`X87`](crate::X87) operands.
+  #[must_use]
+  #[inline]
+  fn recip(&self) -> Self {
+    Self::ONE.div_round(self, RoundingMode::HalfEven)
+  }
 }
 
 /// Binary floating-point types whose encoding has infinities: every [`Float`] with an
@@ -895,6 +917,14 @@ where
       Token::new(),
     ))
   }
+
+  #[inline]
+  fn div_round(&self, rhs: &Self, mode: RoundingMode) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(div(self, rhs; mode)),
+      Token::new(),
+    ))
+  }
 }
 
 impl<E, M, C, R> FloatInfinity for Float<E, M, C, R>
@@ -1198,6 +1228,15 @@ impl FloatNan for f32 {
       f32::to_bits(*rhs),
     ))
   }
+
+  #[inline]
+  fn div_round(&self, rhs: &Self, mode: RoundingMode) -> Self {
+    f32::from_bits(word::small::div::<Binary32>(
+      f32::to_bits(*self),
+      f32::to_bits(*rhs),
+      mode,
+    ))
+  }
 }
 
 impl FloatInfinity for f32 {
@@ -1490,6 +1529,15 @@ impl FloatNan for f64 {
     f64::from_bits(word::wide::midpoint::<Binary64>(
       u128::from(f64::to_bits(*self)),
       u128::from(f64::to_bits(*rhs)),
+    ) as u64)
+  }
+
+  #[inline]
+  fn div_round(&self, rhs: &Self, mode: RoundingMode) -> Self {
+    f64::from_bits(word::wide::div::<Binary64>(
+      u128::from(f64::to_bits(*self)),
+      u128::from(f64::to_bits(*rhs)),
+      mode,
     ) as u64)
   }
 }

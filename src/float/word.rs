@@ -1,7 +1,8 @@
 //! Bit patterns of the value constants of each binary floating-point format, computed once as
 //! `u128` words, and the kernels on the bits: classification, sign, order, rounding, unpacking,
-//! arithmetic, integral rounding, neighbors and the shortest decimal digits, in a `u32` family for
-//! the formats of up to 32 bits and a `u128` family for the wider ones.
+//! arithmetic, division, remainders, square root, powers of two, integral rounding, neighbors and
+//! the shortest decimal digits, in a `u32` family for the formats of up to 32 bits and a `u128`
+//! family for the wider ones.
 
 use super::format::{Encoding, Spec};
 
@@ -130,7 +131,7 @@ macro_rules! kernels {
       use core::{cmp::Ordering, num::FpCategory};
 
       use super::super::{
-        FloatClass,
+        FloatClass, division,
         format::{Encoding, Spec},
         power,
         round::{Packed, Unpacked},
@@ -959,6 +960,48 @@ macro_rules! kernels {
       #[inline]
       pub(in crate::float) const fn mul<F: Spec>(a: $word, b: $word, mode: RoundingMode) -> $word {
         product::<F>(a, b, mode).bits
+      }
+
+      /// The infinity with the sign `negative`, or the NaN that stands for it where the encoding
+      /// has none.
+      #[inline(always)]
+      const fn unbounded<F: Spec>(negative: bool) -> $word {
+        overflow::<F>(negative, RoundingMode::Up).bits
+      }
+
+      /// `a / b`, rounded once with `mode`.
+      #[inline]
+      const fn quotient<F: Spec>(a: $word, b: $word, mode: RoundingMode) -> Packed<$word> {
+        if let Some(nan) = propagate::<F>(a, b) {
+          return unrounded(nan);
+        }
+        let negative = is_sign_negative::<F>(a) != is_sign_negative::<F>(b);
+        if is_infinite::<F>(a) || is_zero::<F>(b) {
+          let invalid = if is_infinite::<F>(a) {
+            is_infinite::<F>(b)
+          } else {
+            is_zero::<F>(a)
+          };
+          return unrounded(if invalid {
+            default_nan::<F>()
+          } else {
+            unbounded::<F>(negative)
+          });
+        }
+        if is_zero::<F>(a) || is_infinite::<F>(b) {
+          return unrounded(signed::<F>(negative, 0));
+        }
+        let (a, b) = (parts::<F>(a), parts::<F>(b));
+        // As far as gives the quotient `PRECISION + 1` or `PRECISION + 2` bits.
+        let shift = F::PRECISION + 1 + a.0.leading_zeros() - b.0.leading_zeros();
+        let (quotient, rest) = division::$family::divide::<F>(a.0, b.0, shift);
+        let exponent = a.1 - b.1 - shift as i32;
+        round_pack::<F>(negative, exponent, quotient, rest != 0, mode)
+      }
+
+      #[inline]
+      pub(in crate::float) const fn div<F: Spec>(a: $word, b: $word, mode: RoundingMode) -> $word {
+        quotient::<F>(a, b, mode).bits
       }
 
       /// Takes an encoding of `F` apart into its category, sign, exponent and significand or NaN

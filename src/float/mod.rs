@@ -14,6 +14,7 @@ use format::{FloatValues, Spec};
 mod arithmetic;
 pub(crate) mod convert;
 mod digits;
+mod division;
 mod format;
 mod power;
 mod round;

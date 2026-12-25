@@ -521,6 +521,116 @@ pub(super) fn product(model: Model, a: u128, b: u128, mode: RoundingMode) -> u12
   round(model, &exact, mode).bits
 }
 
+/// Rounds the positive magnitude between `k * 2^step` and `(k + 1) * 2^step`, `step` being the
+/// step of the format there. `half` is its order against the middle of the two, or `None` if it is
+/// `k * 2^step`.
+pub(super) fn settle(
+  model: Model,
+  negative: bool,
+  k: BigInt,
+  step: i32,
+  half: Option<Ordering>,
+  mode: RoundingMode,
+) -> Rounding {
+  assert!(k.sign() != Sign::Minus);
+  let (k, inexact) = match half {
+    None => (k, false),
+    Some(ord) => {
+      let odd = (&k % 2u8).sign() != Sign::NoSign;
+      let away = steps_away(mode, negative, ord, odd);
+      (if away { k + 1u8 } else { k }, true)
+    }
+  };
+
+  let exceeds_max = if k.sign() == Sign::NoSign {
+    false
+  } else {
+    let k_top = step + k.bits() as i32 - 1;
+    let max_top = model.emax();
+    if k_top > max_top {
+      true
+    } else if k_top < max_top {
+      false
+    } else {
+      let (max_sig, max_exp) = model.finite(model.max_bits());
+      let max_sig_big = BigInt::from(max_sig);
+      if step >= max_exp {
+        (&k << ((step - max_exp) as usize)) > max_sig_big
+      } else {
+        k > (&max_sig_big << ((max_exp - step) as usize))
+      }
+    }
+  };
+
+  if exceeds_max {
+    return Rounding {
+      bits: overflow_bits(model, negative, mode),
+      overflow: true,
+      inexact: true,
+    };
+  }
+
+  Rounding {
+    bits: encode(model, negative, &k, step),
+    overflow: false,
+    inexact,
+  }
+}
+
+/// `a / b`, by products of integers.
+pub(super) fn quotient(model: Model, a: u128, b: u128, mode: RoundingMode) -> u128 {
+  if let Some(nan) = model_propagate(model, a, b) {
+    return nan;
+  }
+  let sign_bit = 1u128 << (model.bits() - 1);
+  let (ca, a_neg) = model.decode(a);
+  let (cb, b_neg) = model.decode(b);
+  let neg = a_neg != b_neg;
+  let sign = if neg { sign_bit } else { 0 };
+  if matches!(ca, Class::Infinity) || cb.is_zero() {
+    let invalid = if matches!(ca, Class::Infinity) {
+      matches!(cb, Class::Infinity)
+    } else {
+      ca.is_zero()
+    };
+    return if invalid {
+      model.nan_bits().expect("format has NaN")
+    } else {
+      overflow_bits(model, neg, RoundingMode::Up)
+    };
+  }
+  if ca.is_zero() || matches!(cb, Class::Infinity) {
+    return sign;
+  }
+  let (x, e) = model.finite(a);
+  let (y, f) = model.finite(b);
+  let lx = (u128::BITS - x.leading_zeros()) as i32;
+  let ly = (u128::BITS - y.leading_zeros()) as i32;
+  let below = if lx <= ly {
+    (x << (ly - lx) as u32) < y
+  } else {
+    x < (y << (lx - ly) as u32)
+  };
+  let top = e - f + lx - ly - i32::from(below);
+  let p = model.precision() as i32;
+  let step = top.max(model.emin()) - (p - 1);
+  let shift = e - f - step;
+  let (n, d) = if shift >= 0 {
+    (BigInt::from(x) << (shift as usize), BigInt::from(y))
+  } else {
+    (BigInt::from(x), BigInt::from(y) << ((-shift) as usize))
+  };
+  let k = &n / &d;
+  let prod = &k * &d;
+  assert!(prod <= n && n < &prod + &d);
+  let half = if prod == n {
+    None
+  } else {
+    Some((&n << 1usize).cmp(&(((&k << 1usize) + 1u8) * &d)))
+  };
+  settle(model, neg, k, step, half, mode).bits
+}
+
 #[test]
 fn model_special_patterns_match_formats() {
   let cases = [

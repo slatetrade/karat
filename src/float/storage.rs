@@ -623,6 +623,29 @@ macro_rules! float_arithmetic_methods {
     pub const fn midpoint(&self, rhs: &Self) -> Self {
       Self::of_word(kernel_word!(midpoint(self, rhs)))
     }
+
+    /// Returns `self / rhs`, the exact quotient rounded once with `mode`.
+    ///
+    /// The first NaN operand comes back quieted. A zero over a zero and an infinity over an
+    /// infinity give the default NaN. A nonzero number over a zero gives the infinity with the sign
+    /// of the quotient, whatever the mode, or the NaN with that sign in a format without
+    /// infinities. A quotient that is zero or rounds to zero has the sign of the exact quotient. An
+    /// unsupported [`X87`](crate::X87) operand gives the default NaN.
+    #[must_use]
+    #[inline]
+    pub const fn div_round(&self, rhs: &Self, mode: RoundingMode) -> Self {
+      Self::of_word(kernel_word!(div(self, rhs; mode)))
+    }
+
+    /// Returns `1 / self`, the exact reciprocal rounded once to nearest, ties to even.
+    ///
+    /// See [`div_round`](Self::div_round) for the rules on NaNs, infinities, zeros and unsupported
+    /// [`X87`](crate::X87) operands.
+    #[must_use]
+    #[inline]
+    pub const fn recip(&self) -> Self {
+      Self::ONE.div_round(self, RoundingMode::HalfEven)
+    }
   };
 }
 
