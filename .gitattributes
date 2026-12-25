@@ -1,0 +1,2 @@
+# Bash runs these scripts on Windows too, where a checkout would end their lines with CRLF.
+*.sh text eol=lf
