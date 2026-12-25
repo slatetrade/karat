@@ -182,6 +182,11 @@ pub(super) const fn scan(
   })
 }
 
+/// A decimal that was read, the scale of the number that it was read from, and whether the decimal
+/// is that number: `false` where the reading rounded. The scale is `None` if a `u16` does not hold
+/// it, for a text that was rounded, and for a float. A float always counts as rounded.
+pub(crate) type Reading<I, F, R> = (Decimal<I, F, R>, Option<u16>, bool);
+
 /// Reads `input` with the grammar of [`Decimal::parse`], for a decimal over any storage: the
 /// decimal, the scale of the text, if a `u16` holds it, and whether the decimal is the number of
 /// the text.
@@ -195,7 +200,7 @@ pub(super) const fn scan(
 pub(crate) fn read<I, F, R>(
   input: &[u8],
   mode: Option<RoundingMode>,
-) -> Result<(Decimal<I, F, R>, Option<u16>, bool), ParseError>
+) -> Result<Reading<I, F, R>, ParseError>
 where
   R: Storage,
   (I, F): Layout<R>,
