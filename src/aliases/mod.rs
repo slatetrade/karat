@@ -56,6 +56,12 @@
 //! primitive `f16` and `f128`: a module that imports them cannot name the primitives, which
 //! `core::primitive` does not re-export, so `use karat::*` never shadows them.
 //!
+//! The atomic integers have aliases too: `AtomicUN` is `Atomic<uN>` and `AtomicIN` is
+//! `Atomic<iN>`, for 1 to 63 bits and, with the `portable-atomic` feature on a target with atomic
+//! pointers, for 65 to 127 bits. The native widths 8, 16, 32, 64 and 128 have none, so that no
+//! alias takes the name of a native atomic, and neither has 0 bits, which hold only zero. An alias
+//! of 1 to 63 bits exists wherever the target has compare-and-swap at the width of its cell.
+//!
 //! The crate root re-exports every alias but [`f16`](tyalias@f16) and [`f128`](tyalias@f128), so
 //! `karat::u7` and `karat::aliases::u7` are the same type, and so are `karat::NonZeroU7` and
 //! `karat::aliases::NonZeroU7`, `karat::b256` and `karat::aliases::b256`, `karat::B256` and
@@ -1190,6 +1196,22 @@ pub type f16 = Float<U5, U10>;
 pub type f128 = Float<U15, U112>;
 
 pub(crate) mod root;
+
+#[cfg(any(
+  target_has_atomic = "8",
+  target_has_atomic = "16",
+  target_has_atomic = "32",
+  target_has_atomic = "64"
+))]
+pub(crate) mod atomic;
+
+#[cfg(any(
+  target_has_atomic = "8",
+  target_has_atomic = "16",
+  target_has_atomic = "32",
+  target_has_atomic = "64"
+))]
+pub use atomic::*;
 
 #[cfg(test)]
 mod tests;

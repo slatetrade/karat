@@ -35,6 +35,7 @@ alloc = [
 std = [
   "thiserror/default",
   "triomphe?/std",
+  "portable-atomic?/std",
   "sha3?/std",
   "bs58?/std",
   "bytemuck?/extern_crate_std",
@@ -63,6 +64,10 @@ quickcheck = ["dep:quickcheck"]
 # `triomphe` without its default features: its `Arc` as a heap storage, on a target with atomic
 # pointers. `std` gives it its own `std` feature.
 triomphe = ["dep:triomphe"]
+# `portable-atomic` without its default features and with its `fallback` feature: the atomics of 65
+# to 128 bits, on a target with atomic pointers. `std` gives it its own `std` feature. karat needs
+# 1.14 or later of it.
+portable-atomic = ["dep:portable-atomic"]
 # `sha3` without its default features: pure `no_std` Keccak-256 for EIP-55 address checksumming on
 # `FixedHash<U160, R>`. `std` forwards `sha3?/std`.
 eip55 = ["dep:sha3"]
@@ -128,10 +133,11 @@ sha3 = { version = "0.10", default-features = false, optional = true }
 zerocopy = { version = "0.8", default-features = false, features = ["derive"], optional = true }
 zeroize = { version = "1", default-features = false, optional = true }
 
-# `alloy-primitives`, `schemars`, and `triomphe` build only where pointers are atomic, so those
-# dependencies exist only there: on another target those features turn nothing on.
+# `alloy-primitives`, `portable-atomic`, `schemars`, and `triomphe` build only where pointers are
+# atomic, so those dependencies exist only there: on another target those features turn nothing on.
 [target.'cfg(target_has_atomic = "ptr")'.dependencies]
 alloy-primitives = { version = "1", default-features = false, optional = true }
+portable-atomic = { version = "1", default-features = false, features = ["fallback"], optional = true }
 schemars = { version = "1", default-features = false, optional = true }
 triomphe = { version = "0.1", default-features = false, optional = true }
 

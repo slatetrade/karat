@@ -646,6 +646,37 @@
 //! assert_eq!(f80::from_le_bytes(one_bytes).class(), FloatClass::PositiveNormal);
 //! ```
 //!
+//! # Atomics
+//!
+//! [`Atomic<T>`](Atomic) provides lock-free atomic integers for [`Uint`] and [`Int`] of 1 to 64
+//! bits over a native storage, backed by core's `AtomicU8` to `AtomicU64` and `AtomicI8` to
+//! `AtomicI64` wherever `target_has_atomic` holds for that width, with the aliases [`AtomicUint`],
+//! [`AtomicInt`], `AtomicU1` to `AtomicU63` and `AtomicI1` to `AtomicI63` (omitting 8, 16, 32 and
+//! 64). The cell stores the integer's own representation, so `as_ptr` points to the integer.
+//! Bitwise operations, full-width `fetch_add`/`fetch_sub`, and `fetch_max`/`fetch_min` on a
+//! storage of 32 bits or more are the cell's own methods; partial-width wrapping arithmetic,
+//! partial-width unsigned `fetch_nand`, `fetch_max`/`fetch_min` on a storage of 8 or 16 bits, and
+//! `fetch_checked_*`/`fetch_saturating_*` use compare-and-swap loops. With the `portable-atomic`
+//! feature on a target with atomic pointers, 65 to 128 bits (`AtomicU65` to `AtomicU127`,
+//! `AtomicI65` to `AtomicI127`, and `u128`/`i128` storages) are backed by `portable-atomic`'s
+//! `AtomicU128` and `AtomicI128`, falling back to global locks where the target lacks 128-bit
+//! compare-and-swap (reported by `is_lock_free`). The feature needs a build whose
+//! `portable-atomic` is 1.14 or later; an older one either does not compile with karat or has a bug
+//! in a 128-bit operation. [`AtomicDecimal`] provides atomic [`Decimal`] cells over native storages
+//! with `fetch_max`, `fetch_min`, `fetch_checked_*` and `fetch_saturating_*` bounded by the decimal
+//! type's range. With the `serde` feature, `Atomic<T>` serializes and deserializes as `T`.
+//!
+//! ```
+//! use core::sync::atomic::Ordering;
+//!
+//! use karat::{AtomicI12, AtomicU7, i12, u7};
+//!
+//! let hits = AtomicU7::new(u7::new(127));
+//! assert_eq!(hits.fetch_add(u7::new(1), Ordering::Relaxed), u7::new(127));
+//! assert_eq!(hits.load(Ordering::Relaxed), u7::ZERO);
+//! assert_eq!(AtomicI12::new(i12::MAX).fetch_checked_add(i12::ONE, Ordering::AcqRel), Err(i12::MAX));
+//! ```
+//!
 //! # `typenum`
 //!
 //! The crate re-exports [`typenum`], so no direct dependency is needed. Digit counts are written
@@ -682,10 +713,11 @@
 //!
 //! The `serde` feature implements `Serialize` and `Deserialize` for [`Decimal`], [`Scaled`],
 //! [`RoundingMode`], the integers [`Uint`], [`Int`], [`NonZeroUint`] and [`NonZeroInt`], their
-//! [`Wrapping`] and [`Saturating`] wrappers, [`FixedBits`], [`FixedBytes`], and [`FixedHash`]. The
-//! impls are written against `serde_core`, whose traits `serde` re-exports. The feature enables
-//! `serde_core` without its default features and nothing else, so it turns on no feature in any
-//! other crate of a build, and it needs no allocation in karat.
+//! [`Wrapping`] and [`Saturating`] wrappers, [`FixedBits`], [`FixedBytes`], [`FixedHash`], and
+//! [`Atomic`], which is written and read as its value. The impls are written against `serde_core`,
+//! whose traits `serde` re-exports. The feature enables `serde_core` without its default features
+//! and nothing else, so it turns on no feature in any other crate of a build, and it needs no
+//! allocation in karat.
 //!
 //! A decimal is written as a string, the text that `Display` writes, and read from a string in the
 //! syntax of [`parse`](Decimal::parse), in every format, human-readable or binary. Reading
@@ -1300,6 +1332,22 @@ pub use typenum;
 // must not shadow them.
 #[doc(no_inline)]
 pub use aliases::root::*;
+
+#[cfg(any(
+  target_has_atomic = "8",
+  target_has_atomic = "16",
+  target_has_atomic = "32",
+  target_has_atomic = "64"
+))]
+#[doc(no_inline)]
+pub use aliases::atomic::*;
+#[cfg(any(
+  target_has_atomic = "8",
+  target_has_atomic = "16",
+  target_has_atomic = "32",
+  target_has_atomic = "64"
+))]
+pub use atomic::{Atomic, AtomicDecimal, AtomicInt, AtomicUint, AtomicValue};
 pub use bytes::{
   ByteCount, ByteWidth, ByteWidthOf, BytesRepr, BytesReprMut, ConstFixedByteSeq, FillsBytes,
   FitsBytes, FixedByteSeq, FixedBytes, FixedBytesArray, FixedBytesN, InlineBytesRepr,
@@ -1467,6 +1515,13 @@ mod alloy;
 #[cfg(feature = "arbitrary")]
 #[cfg_attr(docsrs, doc(cfg(feature = "arbitrary")))]
 mod arbitrary;
+#[cfg(any(
+  target_has_atomic = "8",
+  target_has_atomic = "16",
+  target_has_atomic = "32",
+  target_has_atomic = "64"
+))]
+mod atomic;
 #[cfg(feature = "borsh")]
 #[cfg_attr(docsrs, doc(cfg(feature = "borsh")))]
 mod borsh;
