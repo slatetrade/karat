@@ -1069,3 +1069,339 @@ where
   }
 }
 
+#[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
+impl<I, F, R, P> SaturatingMul for Rounded<Decimal<I, F, R>, P>
+where
+  R: Storage,
+  (I, F): Layout<R>,
+  Decimal<I, F, R::Inline>: FixedDecimal,
+  P: RoundingPolicy,
+{
+  #[inline]
+  fn saturating_mul(&self, v: &Self) -> Self {
+    let lhs = self.as_inner().repr.twin(Token::new());
+    let rhs = v.as_inner().repr.twin(Token::new());
+    match mul_round_coeff::<I, F, R>(lhs, rhs, P::MODE) {
+      Some(prod) => Self::new(Decimal::from_inline(prod)),
+      None => {
+        let neg = lhs.is_negative(Token::new()) ^ rhs.is_negative(Token::new());
+        let bound = if neg {
+          <Decimal<I, F, R::Inline> as FixedDecimal>::min_value()
+        } else {
+          <Decimal<I, F, R::Inline> as FixedDecimal>::max_value()
+        };
+        Self::new(Decimal::from_inline(bound))
+      }
+    }
+  }
+}
+
+// ============================================================================
+// `Rounded<Scaled<Decimal<I, F, R>>, P>` closed-ring traits
+// ============================================================================
+
+#[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
+impl<I, F, R, P> Zero for Rounded<Scaled<Decimal<I, F, R>>, P>
+where
+  R: Storage,
+  Decimal<I, F, R::Inline>: FixedDecimal,
+{
+  #[inline]
+  fn zero() -> Self {
+    Self::new(Scaled::new(Decimal::from_inline(FixedDecimal::zero()), 0))
+  }
+
+  #[inline]
+  fn set_zero(&mut self) {
+    let zero: R::Inline = 0u64.convert(Token::new());
+    self
+      .as_inner_mut()
+      .value_mut()
+      .repr
+      .set_twin(zero, Token::new());
+    self.as_inner_mut().set_scale(0);
+  }
+
+  #[inline]
+  fn is_zero(&self) -> bool {
+    self
+      .as_inner()
+      .value()
+      .repr
+      .twin(Token::new())
+      .is_zero(Token::new())
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
+impl<I, F, R, P> ConstZero for Rounded<Scaled<Decimal<I, F, R>>, P>
+where
+  R: InlineStorage,
+  Decimal<I, F, R>: ConstFixedDecimal,
+{
+  const ZERO: Self = Self::new(Scaled::new(
+    <Decimal<I, F, R> as ConstFixedDecimal>::ZERO,
+    0,
+  ));
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
+impl<I, F, R, P> One for Rounded<Scaled<Decimal<I, F, R>>, P>
+where
+  R: Storage,
+  (I, F): Layout<R>,
+  Decimal<I, F, R::Inline>: DecimalOne,
+  P: RoundingPolicy,
+{
+  #[inline]
+  fn one() -> Self {
+    Self::new(Scaled::new(Decimal::from_inline(DecimalOne::one()), 0))
+  }
+
+  #[inline]
+  fn set_one(&mut self) {
+    let one = <Decimal<I, F, R::Inline> as DecimalOne>::one();
+    self
+      .as_inner_mut()
+      .value_mut()
+      .repr
+      .set_twin(one.repr, Token::new());
+    self.as_inner_mut().set_scale(0);
+  }
+
+  #[inline]
+  fn is_one(&self) -> bool
+  where
+    Self: PartialEq,
+  {
+    self.as_inner().value().to_inline() == <Decimal<I, F, R::Inline> as DecimalOne>::one()
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
+impl<I, F, R, P> ConstOne for Rounded<Scaled<Decimal<I, F, R>>, P>
+where
+  R: InlineStorage,
+  (I, F): Layout<R>,
+  Decimal<I, F, R>: ConstDecimalOne,
+  P: RoundingPolicy,
+{
+  const ONE: Self = Self::new(Scaled::new(<Decimal<I, F, R> as ConstDecimalOne>::ONE, 0));
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
+impl<I, F, R, P> Num for Rounded<Scaled<Decimal<I, F, R>>, P>
+where
+  R: Storage,
+  (I, F): Layout<R>,
+  Decimal<I, F, R::Inline>: DecimalOne,
+  Scaled<Decimal<I, F, R>>: FromStr<Err = ParseError>,
+  P: RoundingPolicy,
+{
+  type FromStrRadixErr = ParseError;
+
+  /// Parses the decimal as [`FromStr`] does. 10 is the only radix.
+  ///
+  /// # Errors
+  ///
+  /// Returns the error of the parser, and [`ParseErrorKind::InvalidSyntax`] for every other radix.
+  #[inline]
+  fn from_str_radix(str: &str, radix: u32) -> Result<Self, Self::FromStrRadixErr> {
+    if radix != 10 {
+      return Err(ParseError::new(ParseErrorKind::InvalidSyntax));
+    }
+    <Scaled<Decimal<I, F, R>> as FromStr>::from_str(str).map(Self::new)
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
+impl<I, F, R, P> Unsigned for Rounded<Scaled<Decimal<I, F, R>>, P>
+where
+  R: Storage,
+  (I, F): Layout<R>,
+  Decimal<I, F, R::Inline>: UnsignedFixedDecimal + DecimalOne,
+  Scaled<Decimal<I, F, R>>: FromStr<Err = ParseError>,
+  P: RoundingPolicy,
+{
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
+impl<I, F, R, P> Signed for Rounded<Scaled<Decimal<I, F, R>>, P>
+where
+  R: Storage,
+  (I, F): Layout<R>,
+  Decimal<I, F, R::Inline>: SignedFixedDecimal + DecimalOne,
+  Scaled<Decimal<I, F, R>>: FromStr<Err = ParseError>,
+  P: RoundingPolicy,
+{
+  #[inline]
+  fn abs(&self) -> Self {
+    let abs = SignedFixedDecimal::abs(&self.as_inner().value().to_inline());
+    Self::new(Scaled::new(
+      Decimal::from_inline(abs),
+      self.as_inner().scale(),
+    ))
+  }
+
+  /// The difference `self - other`, or zero where it is negative.
+  ///
+  /// # Panics
+  ///
+  /// Panics if the difference is outside the range of the type, in every build, as `-` does.
+  #[inline]
+  #[track_caller]
+  fn abs_sub(&self, other: &Self) -> Self {
+    if self <= other {
+      <Self as Zero>::zero()
+    } else {
+      self - other
+    }
+  }
+
+  #[inline]
+  fn signum(&self) -> Self {
+    let inline = self.as_inner().value().to_inline();
+    if FixedDecimal::is_positive(&inline) {
+      <Self as One>::one()
+    } else if SignedFixedDecimal::is_negative(&inline) {
+      let neg_one = SignedFixedDecimal::neg(&<Decimal<I, F, R::Inline> as DecimalOne>::one());
+      Self::new(Scaled::new(Decimal::from_inline(neg_one), 0))
+    } else {
+      <Self as Zero>::zero()
+    }
+  }
+
+  #[inline]
+  fn is_positive(&self) -> bool {
+    FixedDecimal::is_positive(&self.as_inner().value().to_inline())
+  }
+
+  #[inline]
+  fn is_negative(&self) -> bool {
+    SignedFixedDecimal::is_negative(&self.as_inner().value().to_inline())
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
+impl<I, F, R, P> CheckedAdd for Rounded<Scaled<Decimal<I, F, R>>, P>
+where
+  R: Storage,
+  Decimal<I, F, R::Inline>: FixedDecimal,
+{
+  #[inline]
+  fn checked_add(&self, v: &Self) -> Option<Self> {
+    Self::checked_add(self, v)
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
+impl<I, F, R, P> CheckedSub for Rounded<Scaled<Decimal<I, F, R>>, P>
+where
+  R: Storage,
+  Decimal<I, F, R::Inline>: FixedDecimal,
+{
+  #[inline]
+  fn checked_sub(&self, v: &Self) -> Option<Self> {
+    Self::checked_sub(self, v)
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
+impl<I, F, R, P> CheckedMul for Rounded<Scaled<Decimal<I, F, R>>, P>
+where
+  R: Storage,
+  (I, F): Layout<R>,
+  P: RoundingPolicy,
+{
+  #[inline]
+  fn checked_mul(&self, v: &Self) -> Option<Self> {
+    Self::checked_mul(self, v)
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
+impl<I, F, R, P> CheckedDiv for Rounded<Scaled<Decimal<I, F, R>>, P>
+where
+  R: Storage,
+  (I, F): Layout<R>,
+  P: RoundingPolicy,
+{
+  #[inline]
+  fn checked_div(&self, v: &Self) -> Option<Self> {
+    Self::checked_div(self, v)
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
+impl<I, F, R, P> CheckedRem for Rounded<Scaled<Decimal<I, F, R>>, P>
+where
+  R: Storage,
+  Decimal<I, F, R::Inline>: FixedDecimal,
+{
+  #[inline]
+  fn checked_rem(&self, v: &Self) -> Option<Self> {
+    Self::checked_rem(self, v)
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
+impl<I, F, R, P> SaturatingAdd for Rounded<Scaled<Decimal<I, F, R>>, P>
+where
+  R: Storage,
+  Decimal<I, F, R::Inline>: FixedDecimal,
+{
+  #[inline]
+  fn saturating_add(&self, v: &Self) -> Self {
+    let sum = FixedDecimal::saturating_add(
+      &self.as_inner().value().to_inline(),
+      &v.as_inner().value().to_inline(),
+    );
+    let scale = self.as_inner().scale().max(v.as_inner().scale());
+    Self::new(Scaled::new(Decimal::from_inline(sum), scale))
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
+impl<I, F, R, P> SaturatingSub for Rounded<Scaled<Decimal<I, F, R>>, P>
+where
+  R: Storage,
+  Decimal<I, F, R::Inline>: FixedDecimal,
+{
+  #[inline]
+  fn saturating_sub(&self, v: &Self) -> Self {
+    let diff = FixedDecimal::saturating_sub(
+      &self.as_inner().value().to_inline(),
+      &v.as_inner().value().to_inline(),
+    );
+    let scale = self.as_inner().scale().max(v.as_inner().scale());
+    Self::new(Scaled::new(Decimal::from_inline(diff), scale))
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
+impl<I, F, R, P> SaturatingMul for Rounded<Scaled<Decimal<I, F, R>>, P>
+where
+  R: Storage,
+  (I, F): Layout<R>,
+  Decimal<I, F, R::Inline>: FixedDecimal,
+  P: RoundingPolicy,
+{
+  #[inline]
+  fn saturating_mul(&self, v: &Self) -> Self {
+    let lhs = self.as_inner().value().repr.twin(Token::new());
+    let rhs = v.as_inner().value().repr.twin(Token::new());
+    let scale = decimal_fraction_scale::<I, F, R>();
+    match mul_round_coeff::<I, F, R>(lhs, rhs, P::MODE) {
+      Some(prod) => Self::new(Scaled::new(Decimal::from_inline(prod), scale)),
+      None => {
+        let neg = lhs.is_negative(Token::new()) ^ rhs.is_negative(Token::new());
+        let bound = if neg {
+          <Decimal<I, F, R::Inline> as FixedDecimal>::min_value()
+        } else {
+          <Decimal<I, F, R::Inline> as FixedDecimal>::max_value()
+        };
+        Self::new(Scaled::new(Decimal::from_inline(bound), scale))
+      }
+    }
+  }
+}
