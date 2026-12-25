@@ -750,7 +750,7 @@ macro_rules! limb_layer {
 
     /// `rp = ap * bp` by schoolbook rows over slices, writing every limb of `rp`. Requires
     /// `ap.len() >= bp.len() >= 1` and `rp.len() == ap.len() + bp.len()`.
-    const fn multiply_basecase(rp: &mut [Limb], ap: &[Limb], bp: &[Limb]) {
+    pub(crate) const fn multiply_basecase(rp: &mut [Limb], ap: &[Limb], bp: &[Limb]) {
       let (an, bn) = (ap.len(), bp.len());
       debug_assert!(
         an >= bn && bn >= 1 && rp.len() == an + bn,

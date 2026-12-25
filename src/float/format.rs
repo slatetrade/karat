@@ -66,6 +66,9 @@ mod sealed {
     // 256 entries take a few thousand calls of constant evaluation, far below the length at which
     // rustc's `long_running_const_eval` warns, in this crate and in those that depend on it.
     const DECODE: &'static [u32];
+    /// The shortest decimals of a format of at most 8 bits, by the bits below the sign; empty for a
+    /// wider one.
+    const SHORTEST: &'static [super::super::text::Entry];
   }
 
   /// Seals [`FloatRepr`](super::FloatRepr): the storages of `Float`.
@@ -307,6 +310,8 @@ macro_rules! spec {
       const MIN_10_EXP: i32 = $min_10;
       const MAX_10_EXP: i32 = $max_10;
       const DECODE: &'static [u32] = &super::round::decode_table::<Self, $entries>();
+      const SHORTEST: &'static [super::text::Entry] =
+        &super::text::shortest_table::<Self, { $entries / 2 }>();
     }
   )+};
 }
