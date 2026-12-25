@@ -687,7 +687,8 @@
 //! [`AtomicBits`] provides atomic [`FixedBits`], sets of flags, with `fetch_and`, `fetch_or`,
 //! `fetch_xor` and `fetch_nand`, and with `bit_set`, `bit_clear` and `bit_toggle`, which change one
 //! bit and return its previous value. With the `serde` feature, `Atomic<T>` serializes and
-//! deserializes as `T`.
+//! deserializes as `T`. With `schemars` it has the schema of `T`, and with `zeroize` a wipe leaves
+//! a zero in it.
 //!
 //! ```
 //! use core::sync::atomic::Ordering;
@@ -1122,6 +1123,9 @@
 //!     [`MutableStorage`]).
 //!   - [`Scaled`] (zeroizing both its inner decimal and its `scale`), [`Rounded`], [`Wrapping`],
 //!     and [`Saturating`] (whenever their inner type implements `zeroize::Zeroize`).
+//!   - [`Float`] in every storage, which becomes `+0`, and a slice of floats: `weights.zeroize()`.
+//!   - [`Atomic`], through an exclusive reference. The write is not atomic, and need not be: the
+//!     reference proves that no other thread has the atomic.
 //!   - Every implementing type automatically works with `zeroize::Zeroizing<T>` for automatic
 //!     zeroization on drop (`ZeroizeOnDrop`).
 //! - [`NonZeroUint`], [`NonZeroInt`], and shared immutable heap storages (`Rc`, `Arc`, and

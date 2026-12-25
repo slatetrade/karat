@@ -75,6 +75,8 @@ FEATURES
 - With the `schemars` feature, `Float` is a `number` between the numbers that JSON has for the ends
   of its range, in the formats of 16 bits or fewer, and a `string` with a pattern in `f80` and
   `f128`; `Atomic<T>` has the schema of its value.
+- With the `zeroize` feature, `Float` implements `DefaultIsZeroes` in every storage (and a slice of
+  floats is wiped too), becoming `+0`, and `Atomic<T>` implements `Zeroize`.
 
 # 0.1.0 (December 26th, 2026)
 
