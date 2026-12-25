@@ -40,6 +40,8 @@ macro_rules! portable_rows {
 }
 pub(crate) use portable_rows;
 
+#[cfg(not(all(test, loom)))]
+mod casts;
 mod cell;
 mod decimal;
 mod float;
@@ -53,7 +55,7 @@ mod tests;
 mod sealed {
   use core::sync::atomic::Ordering;
 
-  use crate::layout::Token;
+  use crate::{layout::Token, view::atomic::PlainBits};
 
   /// An atomic cell of a native integer `Raw`, with the operations of every cell: core's atomics
   /// of 8 to 64 bits, and `portable-atomic`'s of 128 bits and of the widths that core lacks on
@@ -99,7 +101,9 @@ mod sealed {
   ///
   /// A bound `T: AtomicValue` makes these methods callable from any crate, so each takes a
   /// [`Token`]: `from_raw` requires a valid storage of `T`.
-  pub trait AtomicCell: Sized {
+  ///
+  /// [`PlainBits`] is what the casts between a value and its atomic ask of the value.
+  pub trait AtomicCell: PlainBits + Sized {
     /// The cell that holds a value.
     type Cell: RawCell;
 
@@ -109,6 +113,15 @@ mod sealed {
     /// The value whose storage is `raw`. Requires `raw` to be a valid storage of `Self`.
     fn from_raw(raw: <Self::Cell as RawCell>::Raw, token: Token) -> Self;
   }
+
+  /// A cell that has the alignment of its integer on this target, by core's
+  /// `target_has_atomic_primitive_alignment`.
+  ///
+  /// It decides where [`Atomic::from_mut`](super::Atomic::from_mut) exists. That the cast is sound
+  /// there rests on an assertion in the cast, not on this trait. `portable-atomic`'s cells do not
+  /// implement it, since no `cfg` tells it for them.
+  #[cfg(not(all(test, loom)))]
+  pub trait PrimitiveAlignment {}
 
   /// Implemented only for the `typenum` numbers that are not zero: an atomic integer or set of
   /// flags has at least one bit.
@@ -210,6 +223,19 @@ pub trait AtomicValue: sealed::AtomicCell {}
 /// `Atomic<T>` has the size and the bit patterns of `T`, and the alignment of the cell, which is
 /// its size: on some 32-bit targets that is more than `T`'s. `as_ptr` returns a `*mut T`, which is
 /// always aligned for `T`; a `*mut T` need not be aligned for `Atomic<T>`.
+///
+/// # Casts
+///
+/// As core's atomics do, `Atomic<T>` casts between values and atomics in place, and each function
+/// is a `const fn`:
+///
+/// | Function | Takes | Gives | Exists |
+/// |---|---|---|---|
+/// | [`get_mut`](Self::get_mut), [`get_mut_slice`](Self::get_mut_slice) | atomics, borrowed exclusively | their values | for every `T` |
+/// | [`from_mut`](Self::from_mut), [`from_mut_slice`](Self::from_mut_slice) | values, borrowed exclusively | atomics of them | where `T` is aligned as `Atomic<T>` is |
+/// | [`from_ptr`](Self::from_ptr), an `unsafe fn` | a pointer to a value | an atomic of it | for every `T` |
+///
+/// There is no cast from `&T`: a shared reference to a plain value promises that nobody writes it.
 ///
 /// # The cell's methods and loops
 ///

@@ -20,6 +20,8 @@ pub(super) use core::sync::atomic as cells;
 #[cfg(all(test, loom))]
 pub(super) use loom::sync::atomic as cells;
 
+// Each row names an atomic integer whose documentation gives it the size and the bit validity of
+// the integer beside it. The casts in `view::atomic` rely on that, for every row.
 macro_rules! raw_cells {
   ($([$($gate:tt)*] $ucell:ty: $uraw:ty, $icell:ty: $iraw:ty, lock_free: $lock_free:expr;)+) => {$(
     raw_cells!(@cell [$($gate)*] $ucell: $uraw, lock_free: $lock_free);
@@ -93,6 +95,14 @@ macro_rules! raw_cells {
         $lock_free
       }
     }
+
+    // What the casts in `view::atomic` rest on, for each cell in every build. loom's cells do not
+    // hold the integer, and a build under loom has no casts.
+    #[cfg(all($($gate)*, not(all(test, loom))))]
+    const _: () = {
+      assert!(size_of::<$cell>() == size_of::<$raw>());
+      assert!(align_of::<$cell>() == size_of::<$cell>());
+    };
   };
 }
 
@@ -111,3 +121,24 @@ raw_cells! {
 }
 
 portable_rows!(raw_cells);
+
+/// Implements [`PrimitiveAlignment`](super::sealed::PrimitiveAlignment) for core's two atomics of a
+/// width where they have the alignment of their integers.
+#[cfg(not(all(test, loom)))]
+macro_rules! primitive_alignment {
+  ($($bits:tt: $ucell:ident, $icell:ident;)+) => {$(
+    #[cfg(all(target_has_atomic = $bits, target_has_atomic_primitive_alignment = $bits))]
+    impl super::sealed::PrimitiveAlignment for core::sync::atomic::$ucell {}
+
+    #[cfg(all(target_has_atomic = $bits, target_has_atomic_primitive_alignment = $bits))]
+    impl super::sealed::PrimitiveAlignment for core::sync::atomic::$icell {}
+  )+};
+}
+
+#[cfg(not(all(test, loom)))]
+primitive_alignment! {
+  "8": AtomicU8, AtomicI8;
+  "16": AtomicU16, AtomicI16;
+  "32": AtomicU32, AtomicI32;
+  "64": AtomicU64, AtomicI64;
+}

@@ -7,6 +7,8 @@ mod basics;
 #[cfg(not(loom))]
 mod bits;
 #[cfg(not(loom))]
+mod casts;
+#[cfg(not(loom))]
 mod decimals;
 #[cfg(not(loom))]
 mod floats;
