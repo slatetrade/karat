@@ -43,9 +43,9 @@ Exact fixed-point decimals up to 308 digits, arbitrary-width integers and non-ze
 | `Scaled<D>` | Presentation-scale wrapper over `Decimal` preserving input trailing fraction digits while comparing and hashing by value | Available |
 | `Uint<Bits, Repr>` / `Int<Bits, Repr>` | Arbitrary-width unsigned and two's-complement integers (0–65536 bits default storage, unlimited explicit storage), aliases `u0`–`u1024`, `i0`–`i1024`, `u2048`, `u4096`, `i2048`, `i4096` | Available |
 | `NonZeroUint<Bits, Repr>` / `NonZeroInt<Bits, Repr>` | Non-zero arbitrary-width integers with `Option` niche optimization on native and heap storages, panic-free `Uint / NonZeroUint` division | Available |
-| `FixedBits`, `FixedBytes`, `FixedHash` | Fixed-width bit arrays, byte arrays, hashes, compile-time literals, and protocol/Web3 codecs (`eip55`, `bs58`, etc.) | In Progress |
+| `FixedBits`, `FixedBytes`, `FixedHash` | Fixed-width bit arrays, byte arrays, hashes, compile-time literals, and protocol/Web3 codecs (`eip55`, `bs58`, etc.) | Available |
 | `ModularOps`, Montgomery products & GCD | Arithmetic modulo any nonzero modulus on `Uint` and `Int`, `mul_redc`/`square_redc` on `Uint`, and GCD, LCM & extended GCD, over subquadratic products, divisions, and half-GCD steps | Available |
-| `Rounded<D, P>`, `maths` | Policy-rounded decimals and `no_std` transcendental/elementary functions | In Progress |
+| `Rounded<D, P>`, `maths` | Policy-rounded decimals and `no_std` transcendental/elementary functions | Available |
 | Standard floating-point & atomic integers | IEEE 754 interchange formats (`f16`, `bf16`, `f128`) and atomic counterparts for fixed-width integers | Planned |
 
 ---
@@ -270,7 +270,7 @@ Heap storages keep stored values off the stack, and a `None` or `Err` return all
 
 ### `serde` Feature
 
-Implemented against `serde_core` (compatible with `serde >= 1.0.220`) with zero crate-side allocation and without turning on features of any other crate:
+Implemented against `serde_core`, whose traits `serde` re-exports, with zero crate-side allocation and without turning on features of any other crate:
 
 - **`Decimal` & `Scaled`:** Always serialized as strings and deserialized strictly from strings (never binary floats) in both human-readable and binary formats.
 - **Integers & `NonZero`:** Up to 128 bits as native integers; above 128 bits as decimal strings. Error messages never echo rejected input payloads.
@@ -292,8 +292,8 @@ The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, Decim
 
 | Feature | Default | Description |
 |---|---|---|
-| `std` | Yes | Links `std`, enables `thiserror/default` and `triomphe?/std`, provides heap storages and `Vec`/`String` helpers |
-| `alloc` | No | Enables heap storages and `Vec`/`String` helpers in `no_std` builds via `alloc` |
+| `std` | Yes | Links `std`, provides heap storages and `Vec`/`String` helpers, and turns on the `std` of `thiserror` and of each enabled dependency that has one, except `serde_core` |
+| `alloc` | No | Enables heap storages and `Vec`/`String` helpers in `no_std` builds via `alloc`, and the `alloc` of `bs58`, `rand` and `zeroize` where they are enabled |
 | `small-stack` | No | Moves working space above `WORK_STACK` for inline integers' operators and trait methods onto the heap when `std` or `alloc` is enabled |
 | `serde` | No | `Serialize` and `Deserialize` via `serde_core` plus `karat::serde` helpers; turns on no tier or dependency features |
 | `triomphe` | No | Enables `triomphe::Arc<[L; N]>` read-only heap storage on targets with atomic pointers (no-op elsewhere) |
@@ -303,6 +303,14 @@ The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, Decim
 | `maths` | No | Roots, powers, exponentials, logarithms and trigonometric functions of `Decimal`, `Scaled` and `Rounded`, each rounded once from the exact result, in `no_std` without a dependency |
 | `num-traits` | No | The traits of `num-traits` 0.2 for the integers, their `Wrapping` and `Saturating` wrappers and the decimals; turns on no tier |
 | `rand` | No | Uniform sampling with `rand` 0.10, over every value of a type and over ranges, without a bias; turns on no tier |
+| `eip55` | No | EIP-55 mixed-case checksum encoding and strict or lenient parsing of the 160-bit `FixedHash` |
+| `bs58` | No | Base58 encoding and exact-width parsing of `FixedBytes` and `FixedHash`, without the version and checksum of Base58Check |
+| `borsh` | No | `BorshSerialize` and `BorshDeserialize` of `borsh` 1 in fixed-size encodings, in `no_std` with `alloc` |
+| `schemars` | No | `JsonSchema` of `schemars` 1 for the forms that `serde` writes, in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere) |
+| `postgres-types` | No | `ToSql` and `FromSql` of `postgres-types` 0.2 in the PostgreSQL binary format (`NUMERIC`, `BYTEA`, `INT2`/`INT4`/`INT8` and their arrays), on hosted targets |
+| `zeroize` | No | `Zeroize` of `zeroize` 1 for mutable inline and `Box` storages, except the non-zero integers, and zeroing of the heap blocks that `karat` allocates for itself before it frees them |
+| `alloy-primitives` | No | Lossless `From` conversions both ways between `Uint`, `Int`, `FixedBits`, `FixedBytes`, `FixedHash` and the `alloy-primitives` 1 types of the same width, in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere) |
+| `async-graphql` | No | GraphQL scalars of `async-graphql` 7, with names that do not collide, for the integers, decimals, bits, byte arrays and hashes in `Send + Sync` storages, on hosted targets |
 
 `std` and `alloc` are independent tiers — neither enables the other, `small-stack` changes nothing without `std` or `alloc`, and no optional dependency feature enables `std` or `alloc`.
 
