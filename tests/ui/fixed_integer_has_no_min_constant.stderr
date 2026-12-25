@@ -9,11 +9,12 @@ error[E0599]: no method named `MIN` found for type parameter `T` in the current 
   = help: items from traits can only be used if the type parameter is bounded by the trait
 help: the following traits define an item `MIN`, perhaps you need to restrict type parameter `T` with one of them:
   |
+5 | fn smallest<T: FixedInteger + BinaryFloat>() -> T {
+  |                             +++++++++++++
 5 | fn smallest<T: FixedInteger + ConstFixedDecimal>() -> T {
   |                             +++++++++++++++++++
 5 | fn smallest<T: FixedInteger + ConstFixedInteger>() -> T {
   |                             +++++++++++++++++++
 5 | fn smallest<T: FixedInteger + ConstNonZeroLimits>() -> T {
   |                             ++++++++++++++++++++
-5 | fn smallest<T: FixedInteger + karat::width::sealed::IntWidth</* R */>>() -> T {
-  |                             +++++++++++++++++++++++++++++++++++++++++
+  = and 1 other candidate

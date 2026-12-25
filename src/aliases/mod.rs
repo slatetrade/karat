@@ -1,20 +1,21 @@
-//! Aliases of [`Uint`], [`Int`], [`NonZeroUint`], [`NonZeroInt`], [`FixedBits`], [`FixedBytes`]
-//! and [`FixedHash`] for common widths.
+//! Aliases of [`Uint`](crate::Uint), [`Int`](crate::Int), [`NonZeroUint`](crate::NonZeroUint),
+//! [`NonZeroInt`](crate::NonZeroInt), [`FixedBits`](crate::FixedBits),
+//! [`FixedBytes`](crate::FixedBytes), [`FixedHash`](crate::FixedHash) and [`Float`] for common
+//! widths and formats.
 //!
-//! An integer alias is named after its sign and width, as the primitive integers are: `uN` is
-//! `Uint<UN>` and `iN` is `Int<UN>`, an integer of `N` bits in its default storage. `u0` to
-//! `u1024` and `i0` to `i1024` have an alias, but for the native widths 8, 16, 32, 64 and 128
-//! bits, whose aliases would shadow the primitive types of the same name: such an integer is
-//! written `Uint<U8>`, which is `Uint<U8, u8>`. `u0` and `i0` hold only 0, in `[u64; 0]`, the
-//! default storage of zero bits, so they are zero-sized. An integer of 1 to 127 bits is stored in
-//! the smallest native integer that holds it, as the default storage is: `u7` is `Uint<U7, u8>`
-//! and `i24` is `Int<U24, i32>`. An integer of 129 to 1024 bits is stored in
-//! `[u64; ceil(N / 64)]`, the limbs that the default storage takes: `u144` is
-//! `Uint<U144, [u64; 3]>` and `i256` is `Int<U256, [u64; 4]>`. The widths of the wide storages of
-//! [`Decimal`](crate::Decimal), 192 to 1024 bits, every 64 bits, are among them. Beyond 1024 bits
-//! only `u2048`, `u4096`, `i2048` and `i4096` have an alias, each of which fills `N / 64` limbs of
-//! 64 bits. Any other width is written out, such as `Uint<U8192>` for its default storage, and so
-//! is any other storage, such as `Uint<U7, u16>`, `Uint<U256, [u8; 32]>` or
+//! An alias is named after its sign and width, as the primitive integers are: `uN` is `Uint<UN>`
+//! and `iN` is `Int<UN>`, an integer of `N` bits in its default storage. `u0` to `u1024` and `i0`
+//! to `i1024` have an alias, but for the native widths 8, 16, 32, 64 and 128 bits, whose aliases
+//! would shadow the primitive types of the same name: such an integer is written `Uint<U8>`, which
+//! is `Uint<U8, u8>`. `u0` and `i0` hold only 0, in `[u64; 0]`, the default storage of zero bits,
+//! so they are zero-sized. An integer of 1 to 127 bits is stored in the smallest native integer
+//! that holds it, as the default storage is: `u7` is `Uint<U7, u8>` and `i24` is `Int<U24, i32>`.
+//! An integer of 129 to 1024 bits is stored in `[u64; ceil(N / 64)]`, the limbs that the default
+//! storage takes: `u144` is `Uint<U144, [u64; 3]>` and `i256` is `Int<U256, [u64; 4]>`. The widths
+//! of the wide storages of [`Decimal`](crate::Decimal), 192 to 1024 bits, every 64 bits, are among
+//! them. Beyond 1024 bits only `u2048`, `u4096`, `i2048` and `i4096` have an alias, each of which
+//! fills `N / 64` limbs of 64 bits. Any other width is written out, such as `Uint<U8192>` for its
+//! default storage, and so is any other storage, such as `Uint<U7, u16>`, `Uint<U256, [u8; 32]>` or
 //! `Uint<U256, [u128; 2]>`. A width that `typenum` has no constant for is computed, as in
 //! `Uint<Sum<U1024, U476>>` for 1500 bits.
 //!
@@ -26,41 +27,47 @@
 //! 16, 32, 64 and 128, whose names `core::num` already uses for its own types: its `NonZeroU8` is
 //! `NonZero<u8>`, a different type from `NonZeroUint<U8, NonZero<u8>>`.
 //!
-//! [`FixedBits`] has eighteen lowercase aliases in its default storage: [`b0`], [`b1`], [`b8`],
-//! [`b16`], [`b32`], [`b64`], [`b128`], [`b160`], [`b192`], [`b256`], [`b320`], [`b384`],
-//! [`b448`], [`b512`], [`b768`], [`b1024`], [`b2048`] and [`b4096`]. Unlike the integers, the
-//! native widths 8 to 128 have aliases too, since no primitive type is named `b8`; any other width
-//! is written out, as in `FixedBits<U24>`. Note the case difference from `typenum`'s type-level
-//! bits: lowercase [`b0`] and [`b1`] are value types (`FixedBits` of zero bits and of one bit),
-//! whereas uppercase [`typenum::B0`] and [`typenum::B1`] (exported in [`karat::typenum`](typenum))
-//! are `typenum`'s type-level bit types.
+//! [`FixedBits`](crate::FixedBits) has eighteen lowercase aliases in its default storage: [`b0`],
+//! [`b1`], [`b8`], [`b16`], [`b32`], [`b64`], [`b128`], [`b160`], [`b192`], [`b256`], [`b320`],
+//! [`b384`], [`b448`], [`b512`], [`b768`], [`b1024`], [`b2048`] and [`b4096`]. Unlike the integers,
+//! the native widths 8 to 128 have aliases too, since no primitive type is named `b8`; any other
+//! width is written out, as in `FixedBits<U24>`. Note the case difference from `typenum`'s
+//! type-level bits: lowercase [`b0`] and [`b1`] are value types (`FixedBits` of zero bits and of
+//! one bit), whereas uppercase [`typenum::B0`] and [`typenum::B1`] (exported in
+//! [`karat::typenum`](typenum)) are `typenum`'s type-level bit types.
 //!
-//! [`FixedBytes`] has twenty-nine uppercase aliases in the optimal default storage of each width:
-//! [`B8`], [`B16`], [`B24`], [`B32`], [`B40`], [`B48`], [`B56`], [`B64`], [`B72`], [`B80`],
-//! [`B88`], [`B96`], [`B104`], [`B112`], [`B120`], [`B128`], [`B160`], [`B192`], [`B224`],
-//! [`B256`], [`B264`], [`B320`], [`B384`], [`B448`], [`B512`], [`B520`], [`B768`], [`B1024`] and
-//! [`B2048`]. `B0` and `B1` are intentionally omitted so `use karat::{*, typenum::*};` never
-//! collides with [`typenum::B0`] and [`typenum::B1`]; zero-bit and one-bit byte sequences are
-//! spelled `FixedBytes<U0>` and `FixedBytes<U1>`.
+//! [`FixedBytes`](crate::FixedBytes) has twenty-nine uppercase aliases in the optimal default
+//! storage of each width: [`B8`], [`B16`], [`B24`], [`B32`], [`B40`], [`B48`], [`B56`], [`B64`],
+//! [`B72`], [`B80`], [`B88`], [`B96`], [`B104`], [`B112`], [`B120`], [`B128`], [`B160`], [`B192`],
+//! [`B224`], [`B256`], [`B264`], [`B320`], [`B384`], [`B448`], [`B512`], [`B520`], [`B768`],
+//! [`B1024`] and [`B2048`]. `B0` and `B1` are intentionally omitted so `use karat::{*,
+//! typenum::*};` never collides with [`typenum::B0`] and [`typenum::B1`]; zero-bit and one-bit byte
+//! sequences are spelled `FixedBytes<U0>` and `FixedBytes<U1>`.
 //!
-//! [`FixedHash`] has twenty-five uppercase aliases in the optimal default storage of each width:
-//! [`H1`], [`H8`], [`H16`], [`H20`], [`H24`], [`H32`], [`H40`], [`H48`], [`H56`], [`H64`],
-//! [`H96`], [`H128`], [`H160`], [`H192`], [`H224`], [`H256`], [`H264`], [`H320`], [`H384`],
-//! [`H448`], [`H512`], [`H520`], [`H768`], [`H1024`] and [`H2048`].
+//! [`FixedHash`](crate::FixedHash) has twenty-five uppercase aliases in the optimal default storage
+//! of each width: [`H1`], [`H8`], [`H16`], [`H20`], [`H24`], [`H32`], [`H40`], [`H48`], [`H56`],
+//! [`H64`], [`H96`], [`H128`], [`H160`], [`H192`], [`H224`], [`H256`], [`H264`], [`H320`],
+//! [`H384`], [`H448`], [`H512`], [`H520`], [`H768`], [`H1024`] and [`H2048`].
 //!
-//! The crate root re-exports every alias, so `karat::u7` and `karat::aliases::u7` are the same type,
-//! and so are `karat::NonZeroU7`, `karat::aliases::NonZeroU7`, `karat::b256`, `karat::aliases::b256`,
-//! `karat::B256`, `karat::aliases::B256`, `karat::H256` and `karat::aliases::H256`.
+//! The binary floating-point formats of [`Float`] have aliases too: [`f16`](tyalias@f16),
+//! [`bf16`], [`f128`](tyalias@f128), [`f80`], [`f8e4m3`], [`f8e5m2`], [`f6e2m3`], [`f6e3m2`] and
+//! [`f4e2m1`]. Seven are re-exported at the crate root; [`f16`](tyalias@f16) and
+//! [`f128`](tyalias@f128) live in `karat::aliases` alone, because their names are those of Rust's
+//! primitive `f16` and `f128`: a module that imports them cannot name the primitives, which
+//! `core::primitive` does not re-export, so `use karat::*` never shadows them.
+//!
+//! The crate root re-exports every alias but [`f16`](tyalias@f16) and [`f128`](tyalias@f128), so
+//! `karat::u7` and `karat::aliases::u7` are the same type, and so are `karat::NonZeroU7` and
+//! `karat::aliases::NonZeroU7`, `karat::b256` and `karat::aliases::b256`, `karat::B256` and
+//! `karat::aliases::B256`, `karat::H256` and `karat::aliases::H256`, and `karat::bf16` and
+//! `karat::aliases::bf16`.
 
-// The aliases follow the names of the primitive integers.
+// The aliases follow the names of the primitive integers and floats.
 #![allow(non_camel_case_types)]
 
-use typenum::{
-  U, U0, U1, U8, U16, U20, U24, U32, U40, U48, U56, U64, U72, U80, U88, U96, U104, U112, U120,
-  U128, U160, U192, U224, U256, U264, U320, U384, U448, U512, U520, U768, U1024, U2048, U4096,
-};
+use typenum::{U5, U10, U15, U112};
 
-use crate::{FixedBits, FixedBytes, FixedHash, Int, NonZeroInt, NonZeroUint, Uint};
+use crate::Float;
 
 /// Passes the aliases of the native storages to `$callback`. Each row is a sign, a native integer
 /// and the aliases that it stores, written `name nonzero_name = bits`: the integer alias and the
@@ -201,8 +208,6 @@ macro_rules! native_aliases {
     pub type $nonzero = NonZeroInt<U<$bits>, core::num::NonZero<$repr>>;
   };
 }
-
-native_alias_table!(native_aliases);
 
 /// Passes the aliases of the wide storages to `$callback`. Each row is an unsigned alias, a signed
 /// alias, the aliases of their non-zero integers, the `typenum` constant of their width, the width
@@ -1158,256 +1163,33 @@ macro_rules! wide_aliases {
   )+};
 }
 
-wide_alias_table!(wide_aliases);
+pub use root::*;
 
-/// An unsigned 0-bit integer, stored in `[u64; 0]`: it holds only 0 and is zero-sized.
-pub type u0 = Uint<U0, [u64; 0]>;
-
-/// A signed 0-bit integer, stored in `[u64; 0]`: it holds only 0 and is zero-sized.
-pub type i0 = Int<U0, [u64; 0]>;
-
-/// A 2048-bit unsigned integer, stored in 32 64-bit limbs.
-pub type u2048 = Uint<U2048, [u64; 32]>;
-
-/// A 4096-bit unsigned integer, stored in 64 64-bit limbs.
-pub type u4096 = Uint<U4096, [u64; 64]>;
-
-/// A 2048-bit signed integer, stored in 32 64-bit limbs in two's complement.
-pub type i2048 = Int<U2048, [u64; 32]>;
-
-/// A 4096-bit signed integer, stored in 64 64-bit limbs in two's complement.
-pub type i4096 = Int<U4096, [u64; 64]>;
-
-/// A non-zero unsigned 2048-bit integer, stored in `[u64; 32]`.
-pub type NonZeroU2048 = NonZeroUint<U2048, [u64; 32]>;
-
-/// A non-zero unsigned 4096-bit integer, stored in `[u64; 64]`.
-pub type NonZeroU4096 = NonZeroUint<U4096, [u64; 64]>;
-
-/// A non-zero signed 2048-bit integer, stored in `[u64; 32]` in two's complement.
-pub type NonZeroI2048 = NonZeroInt<U2048, [u64; 32]>;
-
-/// A non-zero signed 4096-bit integer, stored in `[u64; 64]` in two's complement.
-pub type NonZeroI4096 = NonZeroInt<U4096, [u64; 64]>;
-
-/// A 0-bit bit array, stored in `[u64; 0]`: it holds only `0x` and is zero-sized.
-pub type b0 = FixedBits<U0, [u64; 0]>;
-
-/// A 1-bit bit array, stored in a `u8`.
-pub type b1 = FixedBits<U1, u8>;
-
-/// An 8-bit bit array, stored in a `u8`.
-pub type b8 = FixedBits<U8, u8>;
-
-/// A 16-bit bit array, stored in a `u16`.
-pub type b16 = FixedBits<U16, u16>;
-
-/// A 32-bit bit array, stored in a `u32`.
-pub type b32 = FixedBits<U32, u32>;
-
-/// A 64-bit bit array, stored in a `u64`.
-pub type b64 = FixedBits<U64, u64>;
-
-/// A 128-bit bit array, stored in a `u128`.
-pub type b128 = FixedBits<U128, u128>;
-
-/// A 160-bit (20-byte) bit array, stored in `[u64; 3]`.
-pub type b160 = FixedBits<U160, [u64; 3]>;
-
-/// A 192-bit (24-byte) bit array, stored in `[u64; 3]`.
-pub type b192 = FixedBits<U192, [u64; 3]>;
-
-/// A 256-bit (32-byte) bit array, stored in `[u64; 4]`.
-pub type b256 = FixedBits<U256, [u64; 4]>;
-
-/// A 320-bit (40-byte) bit array, stored in `[u64; 5]`.
-pub type b320 = FixedBits<U320, [u64; 5]>;
-
-/// A 384-bit (48-byte) bit array, stored in `[u64; 6]`.
-pub type b384 = FixedBits<U384, [u64; 6]>;
-
-/// A 448-bit (56-byte) bit array, stored in `[u64; 7]`.
-pub type b448 = FixedBits<U448, [u64; 7]>;
-
-/// A 512-bit (64-byte) bit array, stored in `[u64; 8]`.
-pub type b512 = FixedBits<U512, [u64; 8]>;
-
-/// A 768-bit (96-byte) bit array, stored in `[u64; 12]`.
-pub type b768 = FixedBits<U768, [u64; 12]>;
-
-/// A 1024-bit (128-byte) bit array, stored in `[u64; 16]`.
-pub type b1024 = FixedBits<U1024, [u64; 16]>;
-
-/// A 2048-bit (256-byte) bit array, stored in `[u64; 32]`.
-pub type b2048 = FixedBits<U2048, [u64; 32]>;
-
-/// A 4096-bit (512-byte) bit array, stored in `[u64; 64]`.
-pub type b4096 = FixedBits<U4096, [u64; 64]>;
-
-/// An 8-bit (1-byte) big-endian byte sequence, stored in a `u8`.
-pub type B8 = FixedBytes<U8, u8>;
-
-/// A 16-bit (2-byte) big-endian byte sequence, stored in a `u16`.
-pub type B16 = FixedBytes<U16, u16>;
-
-/// A 24-bit (3-byte) big-endian byte sequence, stored in a `u32`.
-pub type B24 = FixedBytes<U24, u32>;
-
-/// A 32-bit (4-byte) big-endian byte sequence, stored in a `u32`.
-pub type B32 = FixedBytes<U32, u32>;
-
-/// A 40-bit (5-byte) big-endian byte sequence, stored in a `u64`.
-pub type B40 = FixedBytes<U40, u64>;
-
-/// A 48-bit (6-byte) big-endian byte sequence, stored in a `u64`.
-pub type B48 = FixedBytes<U48, u64>;
-
-/// A 56-bit (7-byte) big-endian byte sequence, stored in a `u64`.
-pub type B56 = FixedBytes<U56, u64>;
-
-/// A 64-bit (8-byte) big-endian byte sequence, stored in a `u64`.
-pub type B64 = FixedBytes<U64, u64>;
-
-/// A 72-bit (9-byte) big-endian byte sequence, stored in a `u128`.
-pub type B72 = FixedBytes<U72, u128>;
-
-/// An 80-bit (10-byte) big-endian byte sequence, stored in a `u128`.
-pub type B80 = FixedBytes<U80, u128>;
-
-/// An 88-bit (11-byte) big-endian byte sequence, stored in a `u128`.
-pub type B88 = FixedBytes<U88, u128>;
-
-/// A 96-bit (12-byte) big-endian byte sequence, stored in a `u128`.
-pub type B96 = FixedBytes<U96, u128>;
-
-/// A 104-bit (13-byte) big-endian byte sequence, stored in a `u128`.
-pub type B104 = FixedBytes<U104, u128>;
-
-/// A 112-bit (14-byte) big-endian byte sequence, stored in a `u128`.
-pub type B112 = FixedBytes<U112, u128>;
-
-/// A 120-bit (15-byte) big-endian byte sequence, stored in a `u128`.
-pub type B120 = FixedBytes<U120, u128>;
-
-/// A 128-bit (16-byte) big-endian byte sequence, stored in a `u128`.
-pub type B128 = FixedBytes<U128, u128>;
-
-/// A 160-bit (20-byte) big-endian byte sequence, stored in `[u8; 20]` (`align = 1`, zero padding).
-pub type B160 = FixedBytes<U160, [u8; 20]>;
-
-/// A 192-bit (24-byte) big-endian byte sequence, stored in `[u64; 3]`.
-pub type B192 = FixedBytes<U192, [u64; 3]>;
-
-/// A 224-bit (28-byte) big-endian byte sequence, stored in `[u8; 28]` (`align = 1`, zero padding).
-pub type B224 = FixedBytes<U224, [u8; 28]>;
-
-/// A 256-bit (32-byte) big-endian byte sequence, stored in `[u64; 4]`.
-pub type B256 = FixedBytes<U256, [u64; 4]>;
-
-/// A 264-bit (33-byte) big-endian byte sequence, stored in `[u8; 33]` (`align = 1`, zero padding).
-pub type B264 = FixedBytes<U264, [u8; 33]>;
-
-/// A 320-bit (40-byte) big-endian byte sequence, stored in `[u64; 5]`.
-pub type B320 = FixedBytes<U320, [u64; 5]>;
-
-/// A 384-bit (48-byte) big-endian byte sequence, stored in `[u64; 6]`.
-pub type B384 = FixedBytes<U384, [u64; 6]>;
-
-/// A 448-bit (56-byte) big-endian byte sequence, stored in `[u64; 7]`.
-pub type B448 = FixedBytes<U448, [u64; 7]>;
-
-/// A 512-bit (64-byte) big-endian byte sequence, stored in `[u64; 8]`.
-pub type B512 = FixedBytes<U512, [u64; 8]>;
-
-/// A 520-bit (65-byte) big-endian byte sequence, stored in `[u8; 65]` (`align = 1`, zero padding).
-pub type B520 = FixedBytes<U520, [u8; 65]>;
-
-/// A 768-bit (96-byte) big-endian byte sequence, stored in `[u64; 12]`.
-pub type B768 = FixedBytes<U768, [u64; 12]>;
-
-/// A 1024-bit (128-byte) big-endian byte sequence, stored in `[u64; 16]`.
-pub type B1024 = FixedBytes<U1024, [u64; 16]>;
-
-/// A 2048-bit (256-byte) big-endian byte sequence, stored in `[u64; 32]`.
-pub type B2048 = FixedBytes<U2048, [u64; 32]>;
-
-/// A 1-bit fixed hash, stored in a `u8`.
-pub type H1 = FixedHash<U1, u8>;
-
-/// An 8-bit (1-byte) fixed hash, stored in a `u8`.
-pub type H8 = FixedHash<U8, u8>;
-
-/// A 16-bit (2-byte) fixed hash, stored in a `u16`.
-pub type H16 = FixedHash<U16, u16>;
-
-/// A 20-bit (3-byte) compact fixed hash, stored in a `u32`.
-pub type H20 = FixedHash<U20, u32>;
-
-/// A 24-bit (3-byte) fixed hash, stored in a `u32`.
-pub type H24 = FixedHash<U24, u32>;
-
-/// A 32-bit (4-byte) fixed hash, stored in a `u32`.
-pub type H32 = FixedHash<U32, u32>;
-
-/// A 40-bit (5-byte) fixed hash, stored in a `u64`.
-pub type H40 = FixedHash<U40, u64>;
-
-/// A 48-bit (6-byte) fixed hash, stored in a `u64`.
-pub type H48 = FixedHash<U48, u64>;
-
-/// A 56-bit (7-byte) fixed hash, stored in a `u64`.
-pub type H56 = FixedHash<U56, u64>;
-
-/// A 64-bit (8-byte) fixed hash, stored in a `u64`.
-pub type H64 = FixedHash<U64, u64>;
-
-/// A 96-bit (12-byte) fixed hash, stored in a `u128`.
-pub type H96 = FixedHash<U96, u128>;
-
-/// A 128-bit (16-byte) fixed hash, stored in a `u128`.
-pub type H128 = FixedHash<U128, u128>;
-
-/// A 160-bit (20-byte) fixed hash, stored in `[u8; 20]` (`align = 1`, zero padding).
+/// An IEEE 754 binary16 floating-point number: 1 sign, 5 exponent and 10 significand bits
+/// (precision 11), stored in a `u16`.
 ///
-/// As an Ethereum address, it reads digits of either case without a check of their EIP-55 checksum,
-/// but for the readers that [`web3::Address`](crate::web3::Address) names.
-pub type H160 = FixedHash<U160, [u8; 20]>;
+/// Bias 15; largest finite `65504` (`0x7bff`), smallest normal `2^-14`, smallest subnormal
+/// `2^-24`. Has infinities and NaNs, quiet when the top significand bit is set.
+///
+/// This alias is in `karat::aliases` alone, not at the crate root, because its name is that of
+/// Rust's primitive `f16`: a module that imports it cannot name the primitive, which
+/// `core::primitive` does not re-export, so import it under another name, as in
+/// `use karat::aliases::f16 as kf16`, or write the path `karat::aliases::f16`.
+pub type f16 = Float<U5, U10>;
 
-/// A 192-bit (24-byte) fixed hash, stored in `[u64; 3]`.
-pub type H192 = FixedHash<U192, [u64; 3]>;
+/// An IEEE 754 binary128 floating-point number: 1 sign, 15 exponent and 112 significand bits
+/// (precision 113), stored in a `u128`.
+///
+/// Bias 16383; largest finite `(2 - 2^-112) * 2^16383`, smallest normal `2^-16382`, smallest
+/// subnormal `2^-16494`. Has infinities and NaNs, quiet when the top significand bit is set.
+///
+/// This alias is in `karat::aliases` alone, not at the crate root, because its name is that of
+/// Rust's primitive `f128`: a module that imports it cannot name the primitive, which
+/// `core::primitive` does not re-export, so import it under another name, as in
+/// `use karat::aliases::f128 as kf128`, or write the path `karat::aliases::f128`.
+pub type f128 = Float<U15, U112>;
 
-/// A 224-bit (28-byte) fixed hash, stored in `[u8; 28]` (`align = 1`, zero padding).
-pub type H224 = FixedHash<U224, [u8; 28]>;
-
-/// A 256-bit (32-byte) fixed hash, stored in `[u64; 4]`.
-pub type H256 = FixedHash<U256, [u64; 4]>;
-
-/// A 264-bit (33-byte) fixed hash, stored in `[u8; 33]` (`align = 1`, zero padding).
-pub type H264 = FixedHash<U264, [u8; 33]>;
-
-/// A 320-bit (40-byte) fixed hash, stored in `[u64; 5]`.
-pub type H320 = FixedHash<U320, [u64; 5]>;
-
-/// A 384-bit (48-byte) fixed hash, stored in `[u64; 6]`.
-pub type H384 = FixedHash<U384, [u64; 6]>;
-
-/// A 448-bit (56-byte) fixed hash, stored in `[u64; 7]`.
-pub type H448 = FixedHash<U448, [u64; 7]>;
-
-/// A 512-bit (64-byte) fixed hash, stored in `[u64; 8]`.
-pub type H512 = FixedHash<U512, [u64; 8]>;
-
-/// A 520-bit (65-byte) fixed hash, stored in `[u8; 65]` (`align = 1`, zero padding).
-pub type H520 = FixedHash<U520, [u8; 65]>;
-
-/// A 768-bit (96-byte) fixed hash, stored in `[u64; 12]`.
-pub type H768 = FixedHash<U768, [u64; 12]>;
-
-/// A 1024-bit (128-byte) fixed hash, stored in `[u64; 16]`.
-pub type H1024 = FixedHash<U1024, [u64; 16]>;
-
-/// A 2048-bit (256-byte) fixed hash, stored in `[u64; 32]`.
-pub type H2048 = FixedHash<U2048, [u64; 32]>;
+pub(crate) mod root;
 
 #[cfg(test)]
 mod tests;

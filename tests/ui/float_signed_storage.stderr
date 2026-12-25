@@ -1,0 +1,8 @@
+error[E0599]: the associated function or constant `ZERO` exists for struct `karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, Ieee, i16>`, but its trait bounds were not satisfied
+ --> tests/ui/float_signed_storage.rs:7:40
+  |
+7 |   let _ = Float::<U5, U10, Ieee, i16>::ZERO;
+  |                                        ^^^^ associated function or constant cannot be called due to unsatisfied trait bounds
+  |
+  = note: the following trait bounds were not satisfied:
+          `i16: FloatRepr`

@@ -618,6 +618,34 @@
 //! `Uint` and of `Int`, also holds two arrays of the wider operand's inline storage: the other
 //! operand at that width, and a zero carry.
 //!
+//! # Floats
+//!
+//! [`Float<Exponent, Significand, Encoding, Repr>`](Float) represents binary floating-point
+//! numbers of nine standard formats, each with an alias: [`aliases::f16`], [`bf16`],
+//! [`aliases::f128`], [`f80`], [`f8e4m3`], [`f8e5m2`], [`f6e2m3`], [`f6e3m2`] and [`f4e2m1`].
+//! Seven aliases are re-exported at the crate root; [`aliases::f16`] and [`aliases::f128`] live in
+//! [`aliases`] alone so that `use karat::*` never shadows Rust's primitive `f16` and `f128`.
+//! `Encoding` is [`Ieee`], [`X87`], [`NanOnly`] or [`FiniteOnly`], and `Repr` is an unsigned
+//! native integer (`u8` to `u128`) or an array of unsigned limbs (`[u8; N]` to `[u128; N]`), by
+//! default the smallest unsigned native integer that holds the format's bits. Every storage
+//! provides the format and value constants, the bits (`to_bits`, `from_bits`, `try_from_bits` and
+//! `wrapping_from_bits`), the byte arrays in little-, big- and native-endian order, and IEEE 754
+//! classification (`is_nan` to `is_canonical`, `classify`, and `class` returning [`FloatClass`])
+//! as `const fn`s, and the single bound `(E, M, C): BinaryFormat` gives generic code every
+//! constant in the default storage but `NAN`, `INFINITY` and `NEG_INFINITY`, which also need
+//! `C: NanEncoding` or `C: InfinityEncoding`. Every storage also provides the sign and the order
+//! as `const fn`s, with `PartialEq` and `PartialOrd`, and the traits [`BinaryFloat`], [`FloatNan`]
+//! and [`FloatInfinity`] for generic code, implemented for `f32` and `f64` too.
+//!
+//! ```
+//! use karat::{FloatClass, aliases::f16, bf16, f80};
+//!
+//! assert_eq!(f16::MAX.to_bits(), 0x7bff);
+//! assert_eq!(bf16::ONE.to_le_bytes(), [0x80, 0x3f]);
+//! let one_bytes = f80::ONE.to_le_bytes();
+//! assert_eq!(f80::from_le_bytes(one_bytes).class(), FloatClass::PositiveNormal);
+//! ```
+//!
 //! # `typenum`
 //!
 //! The crate re-exports [`typenum`], so no direct dependency is needed. Digit counts are written
@@ -1268,7 +1296,10 @@ mod bigint;
 
 pub use typenum;
 
-pub use aliases::*;
+// The aliases but `f16` and `f128`, whose names are those of primitive types: `use karat::*`
+// must not shadow them.
+#[doc(no_inline)]
+pub use aliases::root::*;
 pub use bytes::{
   ByteCount, ByteWidth, ByteWidthOf, BytesRepr, BytesReprMut, ConstFixedByteSeq, FillsBytes,
   FitsBytes, FixedByteSeq, FixedBytes, FixedBytesArray, FixedBytesN, InlineBytesRepr,
@@ -1286,6 +1317,10 @@ pub use decimal::{
 #[cfg(feature = "maths")]
 #[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
 pub use decimal::{DecimalMaths, MathsError};
+pub use float::{
+  BinaryFloat, BinaryFormat, FiniteOnly, Float, FloatClass, FloatEncoding, FloatInfinity,
+  FloatLayout, FloatNan, FloatRepr, Ieee, InfinityEncoding, NanEncoding, NanOnly, X87,
+};
 pub use hash::{Abbr, FixedHash, HashBytes, HashBytesArray};
 #[cfg(feature = "bs58")]
 #[cfg_attr(docsrs, doc(cfg(feature = "bs58")))]
@@ -1443,6 +1478,7 @@ mod bytes;
 #[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
 mod db;
 mod decimal;
+mod float;
 mod format;
 #[cfg(feature = "async-graphql")]
 #[cfg_attr(docsrs, doc(cfg(feature = "async-graphql")))]
