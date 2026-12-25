@@ -647,13 +647,14 @@
 //! [`core::num::NonZero`], and any [`Uint`], [`Int`] and non-zero integer into any float with one
 //! rounding, [`FloatWidenFrom`] widens a float into the formats that hold every value of its own,
 //! checked by the compiler, and [`IntFromFloat`] takes a float into a native integer, or a
-//! [`Uint`] or an [`Int`], truncated. The formats that have NaNs add, subtract and multiply, with
-//! the operators to nearest, ties to even, and with `add_round`, `sub_round` and `mul_round` in
-//! every [`RoundingMode`], each result rounded once; [`FloatNan`] has the arithmetic for generic
-//! code. `Display`, `Debug` and the exponent formats write the shortest digits that identify a
-//! value in its own format, laid out as those of `f32` and `f64`: an [`aliases::f16`] nearest to
-//! 0.1 writes `0.1`. With a precision they write the exact value, rounded once, half to even.
-//! Division and parsing are still to come.
+//! [`Uint`] or an [`Int`], truncated. The formats that have NaNs add, subtract, multiply, divide
+//! and take square roots, with the operators to nearest, ties to even, and with `add_round`,
+//! `sub_round`, `mul_round`, `div_round` and `sqrt_round` in every [`RoundingMode`], each result
+//! rounded once; they have exact and Euclidean remainders; [`FloatNan`] has the arithmetic for
+//! generic code. `Display`, `Debug` and the exponent formats write the shortest digits that
+//! identify a value in its own format, laid out as those of `f32` and `f64`: an [`aliases::f16`]
+//! nearest to 0.1 writes `0.1`. With a precision they write the exact value, rounded once, half to
+//! even. Parsing is still to come.
 //!
 //! ```
 //! use karat::{FloatClass, aliases::f16, bf16, f80};

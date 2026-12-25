@@ -1150,6 +1150,50 @@ macro_rules! kernels {
         root::<F>(a, mode).bits
       }
 
+      /// `a * 2^n`, rounded once with `mode`.
+      #[inline]
+      const fn scale<F: Spec>(a: $word, n: i32, mode: RoundingMode) -> Packed<$word> {
+        if let Some(nan) = propagate::<F>(a, a) {
+          return unrounded(nan);
+        }
+        if is_zero::<F>(a) || is_infinite::<F>(a) {
+          return unrounded(a);
+        }
+        // No format spans `2^16` binades: a larger `n` changes no result, and the sum stays in
+        // `i32`.
+        const MOST: i32 = 1 << 16;
+        let n = if n > MOST {
+          MOST
+        } else if n < -MOST {
+          -MOST
+        } else {
+          n
+        };
+        let (significand, exponent) = parts::<F>(a);
+        round_pack::<F>(
+          is_sign_negative::<F>(a),
+          exponent + n,
+          significand,
+          false,
+          mode,
+        )
+      }
+
+      #[inline]
+      pub(in crate::float) const fn scalbn<F: Spec>(a: $word, n: i32, mode: RoundingMode) -> $word {
+        scale::<F>(a, n, mode).bits
+      }
+
+      /// The exponent of the leading bit of `a`, or `None` if `a` is zero, an infinity or a NaN.
+      #[inline]
+      pub(in crate::float) const fn ilogb<F: Spec>(a: $word) -> Option<i32> {
+        if !is_finite::<F>(a) || is_zero::<F>(a) {
+          return None;
+        }
+        let (significand, exponent) = parts::<F>(a);
+        Some(exponent + ($word::BITS - 1 - significand.leading_zeros()) as i32)
+      }
+
       /// Takes an encoding of `F` apart into its category, sign, exponent and significand or NaN
       /// payload. An unsupported `X87` encoding unpacks as a positive NaN with a zero payload.
       #[inline]

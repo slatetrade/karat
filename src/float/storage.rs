@@ -719,6 +719,51 @@ macro_rules! float_arithmetic_methods {
     pub const fn sqrt(&self) -> Self {
       self.sqrt_round(RoundingMode::HalfEven)
     }
+
+    /// Returns `self * 2^n`, rounded once with `mode`.
+    ///
+    /// It rounds only where the result is subnormal, and overflows as any other operation. A zero
+    /// and an infinity come back unchanged, and a NaN quieted. An unsupported [`X87`](crate::X87)
+    /// operand gives the default NaN.
+    #[must_use]
+    #[inline]
+    pub const fn scalbn_round(&self, n: i32, mode: RoundingMode) -> Self {
+      Self::of_word(kernel_word!(scalbn(self; n; mode)))
+    }
+
+    /// Returns `self * 2^n`, rounded once to nearest, ties to even.
+    ///
+    /// See [`scalbn_round`](Self::scalbn_round) for the rules on overflow, zeros, infinities, NaNs
+    /// and unsupported [`X87`](crate::X87) operands.
+    #[must_use]
+    #[inline]
+    pub const fn scalbn(&self, n: i32) -> Self {
+      self.scalbn_round(n, RoundingMode::HalfEven)
+    }
+
+    /// Returns the exponent of the leading bit of `self`, the integer `e` with
+    /// `2^e <= |self| < 2^(e + 1)`, or `None` if `self` is a zero, an infinity or a NaN.
+    ///
+    /// It is the true exponent of a subnormal number too.
+    #[must_use]
+    #[inline]
+    pub const fn ilogb(&self) -> Option<i32> {
+      kernel!(ilogb(self))
+    }
+
+    /// Splits `self` into a fraction and a power of two: the pair `(m, e)` with `self = m * 2^e`
+    /// and `0.5 <= |m| < 1`, exactly.
+    ///
+    /// A zero and an infinity come back unchanged, and a NaN quieted, each with the exponent 0.
+    #[must_use]
+    #[inline]
+    pub const fn frexp(&self) -> (Self, i32) {
+      let exponent = match self.ilogb() {
+        Some(exponent) => exponent + 1,
+        None => 0,
+      };
+      (self.scalbn(-exponent), exponent)
+    }
   };
 }
 

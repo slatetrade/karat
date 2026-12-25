@@ -1,8 +1,9 @@
-//! Tests for float division (`div_round`, `recip`, `/`, `/=`), remainders, square root, powers of
-//! two, and their [`FloatNan`] implementations.
+//! Tests for float division (`div_round`, `recip`, `/`, `/=`), remainders (`rem`, `remainder`,
+//! `div_euclid`, `rem_euclid`, `%`, `%=`), square root (`sqrt_round`, `sqrt`), powers of two
+//! (`scalbn_round`, `scalbn`, `ilogb`, `frexp`), and their [`FloatNan`] implementations.
 
 use num_bigint::BigInt;
-use rustc_apfloat::{Float as _, ieee};
+use rustc_apfloat::{Float as _, IEK_INF, IEK_NAN, IEK_ZERO, ieee};
 use typenum::{U2, U3, U4, U5, U7, U8, U10, U15, U64, U112};
 
 use super::{
@@ -119,6 +120,7 @@ fn check_8bit_exhaustive<F: Spec>(model: Model) {
   }
 
   let val_stride = if tier().is_miri() { 37usize } else { 1 };
+  let extra_exps = [i32::MIN, -65_536, 65_535, i32::MAX];
   for a in (0u32..256).step_by(val_stride) {
     let a128 = u128::from(a);
     for mode in MODES {
@@ -134,6 +136,32 @@ fn check_8bit_exhaustive<F: Spec>(model: Model) {
         "wide sqrt {model:?} a={a:#04x} mode={mode:?}"
       );
     }
+    for n in (-24..=24).chain(extra_exps) {
+      for mode in MODES {
+        let exp = exact::scaled(model, a128, n, mode);
+        assert_eq!(
+          u128::from(word::small::scalbn::<F>(a, n, mode)),
+          exp,
+          "small scalbn {model:?} a={a:#04x} n={n} mode={mode:?}"
+        );
+        assert_eq!(
+          word::wide::scalbn::<F>(a128, n, mode),
+          exp,
+          "wide scalbn {model:?} a={a:#04x} n={n} mode={mode:?}"
+        );
+      }
+    }
+    let exp_log = exact::ilogb(model, a128);
+    assert_eq!(
+      word::small::ilogb::<F>(a),
+      exp_log,
+      "small ilogb {model:?} a={a:#04x}"
+    );
+    assert_eq!(
+      word::wide::ilogb::<F>(a128),
+      exp_log,
+      "wide ilogb {model:?} a={a:#04x}"
+    );
   }
 }
 
@@ -514,6 +542,56 @@ fn bf16_sqrt_all_modes() {
     BF16,
     |a, m| bf16::from_bits(a).sqrt_round(m).to_bits(),
     |a| bf16::from_bits(a).sqrt().to_bits(),
+  );
+}
+
+/// Checks `ilogb` and `frexp` on every encoding of a 16-bit format (thinned in Debug and Miri).
+#[inline(never)]
+fn check_16bit_ilogb_frexp(
+  model: Model,
+  ilogb: fn(u16) -> Option<i32>,
+  frexp: fn(u16) -> (u16, i32),
+) {
+  let stride = match tier() {
+    Tier::Full => 1usize,
+    Tier::Debug => 7,
+    Tier::Miri => 521,
+  };
+  for bits in (0u32..65_536).step_by(stride) {
+    let a = bits as u16;
+    let a128 = u128::from(bits);
+    assert_eq!(
+      ilogb(a),
+      exact::ilogb(model, a128),
+      "{model:?} ilogb {a:#06x}"
+    );
+    let (got_m, got_e) = frexp(a);
+    let (exp_m, exp_e) = exact::frexp(model, a128);
+    assert_eq!(
+      (u128::from(got_m), got_e),
+      (exp_m, exp_e),
+      "{model:?} frexp {a:#06x}"
+    );
+  }
+}
+
+#[test]
+fn f16_and_bf16_ilogb_frexp() {
+  check_16bit_ilogb_frexp(
+    F16,
+    |a| aliases::f16::from_bits(a).ilogb(),
+    |a| {
+      let (m, e) = aliases::f16::from_bits(a).frexp();
+      (m.to_bits(), e)
+    },
+  );
+  check_16bit_ilogb_frexp(
+    BF16,
+    |a| bf16::from_bits(a).ilogb(),
+    |a| {
+      let (m, e) = bf16::from_bits(a).frexp();
+      (m.to_bits(), e)
+    },
   );
 }
 
@@ -1065,6 +1143,142 @@ fn wide_f128_sqrt() {
   });
 }
 
+/// Draws a shift exponent `n` for `scalbn` tests covering small shifts, format-spanning shifts,
+/// and extreme `i32` bounds.
+fn draw_scale_n(words: &mut Words, model: Model, i: usize) -> i32 {
+  let span = (model.emax() - model.quantum() + 10) as u64;
+  match i % 10 {
+    0 => ((words.next() % 401) as i32) - 200,
+    1 => ((words.next() % (2 * span + 1)) as i32) - span as i32,
+    2 => match words.next() % 6 {
+      0 => i32::MIN,
+      1 => -65_537,
+      2 => -65_536,
+      3 => 65_535,
+      4 => 65_536,
+      _ => i32::MAX,
+    },
+    _ => {
+      let p = i32::try_from(model.precision()).unwrap();
+      let deltas = [0, 1, -1, p, -p, model.emin(), model.emax(), -model.emax()];
+      let base = deltas[(words.next() % deltas.len() as u64) as usize];
+      base.saturating_add(((words.next() % 11) as i32) - 5)
+    }
+  }
+}
+
+#[inline(never)]
+fn check_wide_scale<A: rustc_apfloat::Float>(
+  model: Model,
+  seed: u64,
+  scalbn_round: fn(u128, i32, RoundingMode) -> u128,
+  ilogb: fn(u128) -> Option<i32>,
+  frexp: fn(u128) -> (u128, i32),
+) {
+  let count = match tier() {
+    Tier::Full => 1usize << 18,
+    Tier::Debug => 1 << 9,
+    Tier::Miri => 4,
+  };
+  let all_modes_count = match tier() {
+    Tier::Full => 1usize << 15,
+    Tier::Debug | Tier::Miri => count,
+  };
+  let mut words = Words::new(seed);
+  for i in 0..count {
+    let a = single_value(&mut words, model, i, false);
+    let n = draw_scale_n(&mut words, model, i);
+    let (ca, _) = model.decode(a);
+    let unsupported = ca.is_unsupported();
+    let in_ap_range = (-100_000..=100_000).contains(&n);
+
+    if !unsupported {
+      let ap = A::from_bits(a);
+      if in_ap_range {
+        for (mode, ap_round) in APFLOAT_MODES {
+          assert_eq!(
+            scalbn_round(a, n, mode),
+            ap.scalbn_r(n, ap_round).to_bits(),
+            "apfloat scalbn {model:?} a={a:#x} n={n} mode={mode:?}"
+          );
+        }
+      }
+      let ap_log = ap.ilogb();
+      let expected_log = if ap_log == IEK_ZERO || ap_log == IEK_INF || ap_log == IEK_NAN {
+        None
+      } else {
+        Some(i32::from(ap_log))
+      };
+      assert_eq!(ilogb(a), expected_log, "apfloat ilogb {model:?} a={a:#x}");
+
+      let mut ap_exp = 0;
+      let ap_frac = ap.frexp(&mut ap_exp);
+      let expected_frexp = if ap_exp == IEK_INF || ap_exp == IEK_NAN {
+        exact::frexp(model, a)
+      } else {
+        (ap_frac.to_bits(), i32::from(ap_exp))
+      };
+      assert_eq!(frexp(a), expected_frexp, "apfloat frexp {model:?} a={a:#x}");
+    }
+
+    if i < all_modes_count || unsupported || !in_ap_range {
+      for mode in MODES {
+        assert_eq!(
+          scalbn_round(a, n, mode),
+          exact::scaled(model, a, n, mode),
+          "model scalbn {model:?} a={a:#x} n={n} mode={mode:?}"
+        );
+      }
+    } else {
+      for mode in MODEL_ONLY_MODES {
+        assert_eq!(
+          scalbn_round(a, n, mode),
+          exact::scaled(model, a, n, mode),
+          "model scalbn {model:?} a={a:#x} n={n} mode={mode:?}"
+        );
+      }
+    }
+    assert_eq!(
+      ilogb(a),
+      exact::ilogb(model, a),
+      "model ilogb {model:?} a={a:#x}"
+    );
+    assert_eq!(
+      frexp(a),
+      exact::frexp(model, a),
+      "model frexp {model:?} a={a:#x}"
+    );
+  }
+}
+
+#[test]
+fn wide_f80_scale() {
+  check_wide_scale::<ieee::X87DoubleExtended>(
+    F80,
+    81_04,
+    |a, n, m| f80::from_bits(a).scalbn_round(n, m).to_bits(),
+    |a| f80::from_bits(a).ilogb(),
+    |a| {
+      let (m, e) = f80::from_bits(a).frexp();
+      (m.to_bits(), e)
+    },
+  );
+}
+
+#[test]
+fn wide_f128_scale() {
+  check_wide_scale::<ieee::Quad>(
+    F128,
+    129_04,
+    |a, n, m| aliases::f128::from_bits(a).scalbn_round(n, m).to_bits(),
+    |a| aliases::f128::from_bits(a).ilogb(),
+    |a| {
+      let (m, e) = aliases::f128::from_bits(a).frexp();
+      (m.to_bits(), e)
+    },
+  );
+}
+
 #[test]
 fn native_f32_div() {
   let hw_count = match tier() {
@@ -1512,6 +1726,160 @@ fn native_f64_sqrt() {
       exact::root(F64, a, RoundingMode::HalfEven),
       "f64 model sqrt default a={a:#018x}"
     );
+  }
+}
+
+#[test]
+fn native_f32_scale() {
+  let ap_count = match tier() {
+    Tier::Full => 1usize << 19,
+    Tier::Debug => 1024,
+    Tier::Miri => 8,
+  };
+  let model_count = match tier() {
+    Tier::Full => 1usize << 15,
+    Tier::Debug => 256,
+    Tier::Miri => 2,
+  };
+
+  let mut words = Words::new(33_04);
+  for i in 0..ap_count {
+    let a = single_value(&mut words, F32, i, false);
+    let n = draw_scale_n(&mut words, F32, i);
+    let x = f32::from_bits(a as u32);
+    let ap = ieee::Single::from_bits(a);
+    if (-100_000..=100_000).contains(&n) {
+      for (mode, ap_round) in APFLOAT_MODES {
+        assert_eq!(
+          u128::from(FloatNan::scalbn_round(&x, n, mode).to_bits()),
+          ap.scalbn_r(n, ap_round).to_bits(),
+          "f32 apfloat scalbn a={a:#010x} n={n} mode={mode:?}"
+        );
+      }
+    }
+    let ap_log = ap.ilogb();
+    let expected_log = if ap_log == IEK_ZERO || ap_log == IEK_INF || ap_log == IEK_NAN {
+      None
+    } else {
+      Some(i32::from(ap_log))
+    };
+    assert_eq!(
+      FloatNan::ilogb(&x),
+      expected_log,
+      "f32 apfloat ilogb a={a:#010x}"
+    );
+
+    let mut ap_exp = 0;
+    let ap_frac = ap.frexp(&mut ap_exp);
+    let (got_m, got_e) = FloatNan::frexp(&x);
+    let expected_frexp = if ap_exp == IEK_INF || ap_exp == IEK_NAN {
+      exact::frexp(F32, a)
+    } else {
+      (ap_frac.to_bits(), i32::from(ap_exp))
+    };
+    assert_eq!(
+      (u128::from(got_m.to_bits()), got_e),
+      expected_frexp,
+      "f32 apfloat frexp a={a:#010x}"
+    );
+  }
+
+  for i in 0..model_count {
+    let a = single_value(&mut words, F32, i, false);
+    let n = draw_scale_n(&mut words, F32, i);
+    let x = f32::from_bits(a as u32);
+    for mode in MODES {
+      assert_eq!(
+        u128::from(FloatNan::scalbn_round(&x, n, mode).to_bits()),
+        exact::scaled(F32, a, n, mode),
+        "f32 model scalbn a={a:#010x} n={n} mode={mode:?}"
+      );
+    }
+    assert_eq!(
+      u128::from(FloatNan::scalbn(&x, n).to_bits()),
+      exact::scaled(F32, a, n, RoundingMode::HalfEven),
+      "f32 model scalbn default a={a:#010x} n={n}"
+    );
+    assert_eq!(FloatNan::ilogb(&x), exact::ilogb(F32, a));
+    let (got_m, got_e) = FloatNan::frexp(&x);
+    assert_eq!((u128::from(got_m.to_bits()), got_e), exact::frexp(F32, a));
+  }
+}
+
+#[test]
+fn native_f64_scale() {
+  let ap_count = match tier() {
+    Tier::Full => 1usize << 19,
+    Tier::Debug => 1024,
+    Tier::Miri => 8,
+  };
+  let model_count = match tier() {
+    Tier::Full => 1usize << 15,
+    Tier::Debug => 256,
+    Tier::Miri => 2,
+  };
+
+  let mut words = Words::new(65_04);
+  for i in 0..ap_count {
+    let a = single_value(&mut words, F64, i, false);
+    let n = draw_scale_n(&mut words, F64, i);
+    let x = f64::from_bits(a as u64);
+    let ap = ieee::Double::from_bits(a);
+    if (-100_000..=100_000).contains(&n) {
+      for (mode, ap_round) in APFLOAT_MODES {
+        assert_eq!(
+          u128::from(FloatNan::scalbn_round(&x, n, mode).to_bits()),
+          ap.scalbn_r(n, ap_round).to_bits(),
+          "f64 apfloat scalbn a={a:#018x} n={n} mode={mode:?}"
+        );
+      }
+    }
+    let ap_log = ap.ilogb();
+    let expected_log = if ap_log == IEK_ZERO || ap_log == IEK_INF || ap_log == IEK_NAN {
+      None
+    } else {
+      Some(i32::from(ap_log))
+    };
+    assert_eq!(
+      FloatNan::ilogb(&x),
+      expected_log,
+      "f64 apfloat ilogb a={a:#018x}"
+    );
+
+    let mut ap_exp = 0;
+    let ap_frac = ap.frexp(&mut ap_exp);
+    let (got_m, got_e) = FloatNan::frexp(&x);
+    let expected_frexp = if ap_exp == IEK_INF || ap_exp == IEK_NAN {
+      exact::frexp(F64, a)
+    } else {
+      (ap_frac.to_bits(), i32::from(ap_exp))
+    };
+    assert_eq!(
+      (u128::from(got_m.to_bits()), got_e),
+      expected_frexp,
+      "f64 apfloat frexp a={a:#018x}"
+    );
+  }
+
+  for i in 0..model_count {
+    let a = single_value(&mut words, F64, i, false);
+    let n = draw_scale_n(&mut words, F64, i);
+    let x = f64::from_bits(a as u64);
+    for mode in MODES {
+      assert_eq!(
+        u128::from(FloatNan::scalbn_round(&x, n, mode).to_bits()),
+        exact::scaled(F64, a, n, mode),
+        "f64 model scalbn a={a:#018x} n={n} mode={mode:?}"
+      );
+    }
+    assert_eq!(
+      u128::from(FloatNan::scalbn(&x, n).to_bits()),
+      exact::scaled(F64, a, n, RoundingMode::HalfEven),
+      "f64 model scalbn default a={a:#018x} n={n}"
+    );
+    assert_eq!(FloatNan::ilogb(&x), exact::ilogb(F64, a));
+    let (got_m, got_e) = FloatNan::frexp(&x);
+    assert_eq!((u128::from(got_m.to_bits()), got_e), exact::frexp(F64, a));
   }
 }
 
@@ -2394,6 +2762,179 @@ fn special_and_golden_roots() {
   );
 }
 
+/// Checks a slice of `(a, n, [8 mode results])` `scalbn_round` rows in default storage, one array
+/// storage, and through the exact model.
+#[inline(never)]
+fn check_scalbn_rows<D, A>(model: Model, rows: &[(u128, i32, [u128; 8])])
+where
+  D: FloatNan,
+  D::Repr: StoragePattern,
+  A: FloatNan,
+  A::Repr: StoragePattern,
+{
+  for &(a, n, expected) in rows {
+    let da = D::from_bits(D::Repr::from_u128(a));
+    let aa = A::from_bits(A::Repr::from_u128(a));
+    for (mode, exp) in MODES.into_iter().zip(expected) {
+      assert_eq!(
+        da.scalbn_round(n, mode).to_bits().to_u128(),
+        exp,
+        "default {model:?} scalbn a={a:#x} n={n} {mode:?}"
+      );
+      assert_eq!(
+        aa.scalbn_round(n, mode).to_bits().to_u128(),
+        exp,
+        "array {model:?} scalbn a={a:#x} n={n} {mode:?}"
+      );
+      assert_eq!(
+        exact::scaled(model, a, n, mode),
+        exp,
+        "model {model:?} scalbn a={a:#x} n={n} {mode:?}"
+      );
+    }
+  }
+}
+
+/// Checks a slice of `(a, ilogb, (frexp_bits, frexp_exp))` rows in default storage, one array
+/// storage, and through the exact model.
+#[inline(never)]
+fn check_ilogb_frexp_rows<D, A>(model: Model, rows: &[(u128, Option<i32>, (u128, i32))])
+where
+  D: FloatNan,
+  D::Repr: StoragePattern,
+  A: FloatNan,
+  A::Repr: StoragePattern,
+{
+  for &(a, exp_log, (exp_m, exp_e)) in rows {
+    let da = D::from_bits(D::Repr::from_u128(a));
+    let aa = A::from_bits(A::Repr::from_u128(a));
+    assert_eq!(da.ilogb(), exp_log, "default {model:?} ilogb {a:#x}");
+    assert_eq!(aa.ilogb(), exp_log, "array {model:?} ilogb {a:#x}");
+    assert_eq!(
+      exact::ilogb(model, a),
+      exp_log,
+      "model {model:?} ilogb {a:#x}"
+    );
+    let (dm, de) = da.frexp();
+    let (am, ae) = aa.frexp();
+    assert_eq!(
+      (dm.to_bits().to_u128(), de),
+      (exp_m, exp_e),
+      "default {model:?} frexp {a:#x}"
+    );
+    assert_eq!(
+      (am.to_bits().to_u128(), ae),
+      (exp_m, exp_e),
+      "array {model:?} frexp {a:#x}"
+    );
+    assert_eq!(
+      exact::frexp(model, a),
+      (exp_m, exp_e),
+      "model {model:?} frexp {a:#x}"
+    );
+  }
+}
+
+#[test]
+fn special_and_golden_powers_of_two() {
+  check_scalbn_rows::<aliases::f16, Float<U5, U10, Ieee, [u8; 2]>>(
+    F16,
+    &[
+      (0x3c01, -14, [0x0401; 8]),
+      (
+        0x3c01,
+        -15,
+        [
+          0x0201, 0x0200, 0x0201, 0x0200, 0x0201, 0x0200, 0x0200, 0x0201,
+        ],
+      ),
+      (
+        0x3c03,
+        -15,
+        [
+          0x0202, 0x0201, 0x0202, 0x0201, 0x0202, 0x0201, 0x0202, 0x0201,
+        ],
+      ),
+      (
+        0x3c00,
+        -25,
+        [
+          0x0001, 0x0000, 0x0001, 0x0000, 0x0001, 0x0000, 0x0000, 0x0001,
+        ],
+      ),
+      (
+        0x3c00,
+        i32::MAX,
+        [
+          0x7c00, 0x7bff, 0x7c00, 0x7bff, 0x7c00, 0x7c00, 0x7c00, 0x7bff,
+        ],
+      ),
+      (
+        0xbc00,
+        i32::MIN,
+        [
+          0x8001, 0x8000, 0x8000, 0x8001, 0x8000, 0x8000, 0x8000, 0x8001,
+        ],
+      ),
+      (
+        0x0001,
+        40,
+        [
+          0x7c00, 0x7bff, 0x7c00, 0x7bff, 0x7c00, 0x7c00, 0x7c00, 0x7bff,
+        ],
+      ),
+      (0x0001, 39, [0x7800; 8]),
+      (0x8000, 5, [0x8000; 8]),
+      (0xfc00, -5, [0xfc00; 8]),
+    ],
+  );
+  check_scalbn_rows::<f8e4m3, Float<U4, U3, NanOnly, [u8; 1]>>(
+    F8E4M3,
+    &[(0x7e, 1, [0x7f, 0x7e, 0x7f, 0x7e, 0x7f, 0x7f, 0x7f, 0x7e])],
+  );
+
+  check_ilogb_frexp_rows::<aliases::f16, Float<U5, U10, Ieee, [u8; 2]>>(
+    F16,
+    &[
+      (0x3c00, Some(0), (0x3800, 1)),
+      (0xc500, Some(2), (0xb900, 3)),
+      (0x0001, Some(-24), (0x3800, -23)),
+      (0x7bff, Some(15), (0x3bff, 16)),
+      (0x0000, None, (0x0000, 0)),
+      (0x8000, None, (0x8000, 0)),
+      (0xfc00, None, (0xfc00, 0)),
+      (0xfc01, None, (0xfe01, 0)),
+    ],
+  );
+  check_ilogb_frexp_rows::<f8e4m3, Float<U4, U3, NanOnly, [u8; 1]>>(
+    F8E4M3,
+    &[(0x7f, None, (0x7f, 0))],
+  );
+  check_ilogb_frexp_rows::<f80, Float<U15, U64, X87, [u8; 10]>>(
+    F80,
+    &[
+      (
+        0x0000_8000_0000_0000_0001,
+        Some(-16_382),
+        (0x3ffe_8000_0000_0000_0001, -16_381),
+      ),
+      (
+        0x3fff_0000_0000_0000_0000,
+        None,
+        (0x7fff_c000_0000_0000_0000, 0),
+      ),
+    ],
+  );
+  check_ilogb_frexp_rows::<aliases::f128, Float<U15, U112, Ieee, [u64; 2]>>(
+    F128,
+    &[(
+      0x0000_0000_0000_0000_0000_0000_0000_0001,
+      Some(-16_494),
+      (0x3ffe_0000_0000_0000_0000_0000_0000_0000, -16_493),
+    )],
+  );
+}
+
 #[test]
 fn const_evaluation() {
   const THREE: aliases::f16 = aliases::f16::from_bits(0x4200);
@@ -2409,6 +2950,11 @@ fn const_evaluation() {
     aliases::f128::from_bits(0x4000_0000_0000_0000_0000_0000_0000_0000).sqrt();
   const SQRT_ROUND_CONST: aliases::f16 =
     aliases::f16::from_bits(0x4000).sqrt_round(RoundingMode::Up);
+  const SCALBN_ROUND_CONST: aliases::f16 =
+    aliases::f16::from_bits(0x3c01).scalbn_round(-15, RoundingMode::Up);
+  const SCALBN_CONST: aliases::f16 = aliases::f16::from_bits(0x3c01).scalbn(-15);
+  const ILOGB_CONST: Option<i32> = aliases::f16::from_bits(0xc500).ilogb();
+  const FREXP_CONST: (aliases::f16, i32) = aliases::f16::from_bits(0xc500).frexp();
 
   assert_eq!(DIV_CONST.to_bits(), 0x3556);
   assert_eq!(RECIP_CONST.to_bits(), 0x3555);
@@ -2421,10 +2967,14 @@ fn const_evaluation() {
     0x3fff_6a09_e667_f3bc_c908_b2fb_1366_ea95
   );
   assert_eq!(SQRT_ROUND_CONST.to_bits(), 0x3da9);
+  assert_eq!(SCALBN_ROUND_CONST.to_bits(), 0x0201);
+  assert_eq!(SCALBN_CONST.to_bits(), 0x0200);
+  assert_eq!(ILOGB_CONST, Some(2));
+  assert_eq!((FREXP_CONST.0.to_bits(), FREXP_CONST.1), (0xb900, 3));
 }
 
-/// Checks `/`, `/=` (every value/reference form) and confirms `+`, `-` and `*` still match the
-/// exact model under `HalfEven`.
+/// Checks `/`, `/=`, `%`, `%=` (every value/reference form) and confirms `+`, `-` and `*` still
+/// match the exact model under `HalfEven`.
 #[inline(never)]
 fn check_operators<E, M, C, R>(model: Model, seed: u64)
 where
@@ -2503,6 +3053,10 @@ struct InherentDivOps<E, M, C, R> {
   rem_euclid: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
   sqrt_round: fn(&Float<E, M, C, R>, RoundingMode) -> Float<E, M, C, R>,
   sqrt: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
+  scalbn_round: fn(&Float<E, M, C, R>, i32, RoundingMode) -> Float<E, M, C, R>,
+  scalbn: fn(&Float<E, M, C, R>, i32) -> Float<E, M, C, R>,
+  ilogb: fn(&Float<E, M, C, R>) -> Option<i32>,
+  frexp: fn(&Float<E, M, C, R>) -> (Float<E, M, C, R>, i32),
 }
 
 macro_rules! inherent_div_ops {
@@ -2518,6 +3072,10 @@ macro_rules! inherent_div_ops {
       rem_euclid: <$ty>::rem_euclid,
       sqrt_round: <$ty>::sqrt_round,
       sqrt: <$ty>::sqrt,
+      scalbn_round: <$ty>::scalbn_round,
+      scalbn: <$ty>::scalbn,
+      ilogb: <$ty>::ilogb,
+      frexp: <$ty>::frexp,
     }
   };
 }
@@ -2550,6 +3108,10 @@ where
         (ops.to_bits)(&(ops.sqrt_round)(&ra, mode)).to_u128(),
         FloatNan::sqrt_round(&da, mode).to_bits().to_u128()
       );
+      assert_eq!(
+        (ops.to_bits)(&(ops.scalbn_round)(&ra, -3, mode)).to_u128(),
+        FloatNan::scalbn_round(&da, -3, mode).to_bits().to_u128()
+      );
     }
     assert_eq!(
       (ops.to_bits)(&(ops.recip)(&ra)).to_u128(),
@@ -2558,6 +3120,17 @@ where
     assert_eq!(
       (ops.to_bits)(&(ops.sqrt)(&ra)).to_u128(),
       FloatNan::sqrt(&da).to_bits().to_u128()
+    );
+    assert_eq!(
+      (ops.to_bits)(&(ops.scalbn)(&ra, 5)).to_u128(),
+      FloatNan::scalbn(&da, 5).to_bits().to_u128()
+    );
+    assert_eq!((ops.ilogb)(&ra), FloatNan::ilogb(&da));
+    let (rm, re) = (ops.frexp)(&ra);
+    let (dm, de) = FloatNan::frexp(&da);
+    assert_eq!(
+      ((ops.to_bits)(&rm).to_u128(), re),
+      (dm.to_bits().to_u128(), de)
     );
     assert_eq!(
       (ops.to_bits)(&(ops.rem)(&ra, &rb)).to_u128(),
@@ -2693,9 +3266,18 @@ where
           ta.sqrt_round(mode).to_bits(),
           (ops.to_bits)(&(ops.sqrt_round)(&ia, mode))
         );
+        assert_eq!(
+          ta.scalbn_round(-3, mode).to_bits(),
+          (ops.to_bits)(&(ops.scalbn_round)(&ia, -3, mode))
+        );
       }
       assert_eq!(ta.recip().to_bits(), (ops.to_bits)(&(ops.recip)(&ia)));
       assert_eq!(ta.sqrt().to_bits(), (ops.to_bits)(&(ops.sqrt)(&ia)));
+      assert_eq!(ta.scalbn(5).to_bits(), (ops.to_bits)(&(ops.scalbn)(&ia, 5)));
+      assert_eq!(ta.ilogb(), (ops.ilogb)(&ia));
+      let (tm, te) = ta.frexp();
+      let (im, ie) = (ops.frexp)(&ia);
+      assert_eq!((tm.to_bits(), te), ((ops.to_bits)(&im), ie));
       assert_eq!((ta % tb).to_bits(), (ops.to_bits)(&(ops.rem)(&ia, &ib)));
       assert_eq!(
         ta.remainder(&tb).to_bits(),

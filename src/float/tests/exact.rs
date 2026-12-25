@@ -809,6 +809,54 @@ pub(super) fn euclid(model: Model, a: u128, b: u128) -> (u128, u128) {
   (div_bits, rem_bits)
 }
 
+/// `a * 2^n`.
+pub(super) fn scaled(model: Model, a: u128, n: i32, mode: RoundingMode) -> u128 {
+  let (ca, neg) = model.decode(a);
+  if ca.is_unsupported() {
+    return model.nan_bits().expect("format has NaN");
+  }
+  if matches!(ca, Class::QuietNan | Class::SignalingNan) {
+    return model_quiet(model, a);
+  }
+  if ca.is_zero() || matches!(ca, Class::Infinity) {
+    return a;
+  }
+  let (x, e) = model.finite(a);
+  let n = n.clamp(-70_000, 70_000);
+  round(
+    model,
+    &Exact {
+      negative: neg,
+      significand: BigInt::from(x),
+      exponent: e + n,
+    },
+    mode,
+  )
+  .bits
+}
+
+/// The exponent of the leading bit of `a`, or `None` for zero, infinity and NaN.
+pub(super) fn ilogb(model: Model, a: u128) -> Option<i32> {
+  let (ca, _) = model.decode(a);
+  if !matches!(ca, Class::Subnormal | Class::Normal | Class::PseudoDenormal) {
+    return None;
+  }
+  let (sig, exp) = model.finite(a);
+  Some(exp + (u128::BITS - 1 - sig.leading_zeros()) as i32)
+}
+
+/// `(m, e)` with `a = m * 2^e` and `0.5 <= |m| < 1`, or `(scalbn(a, 0), 0)` for zero, infinity
+/// and NaN.
+pub(super) fn frexp(model: Model, a: u128) -> (u128, i32) {
+  match ilogb(model, a) {
+    Some(e) => {
+      let exp = e + 1;
+      (scaled(model, a, -exp, RoundingMode::HalfEven), exp)
+    }
+    None => (scaled(model, a, 0, RoundingMode::HalfEven), 0),
+  }
+}
+
 #[test]
 fn model_special_patterns_match_formats() {
   let cases = [

@@ -39,6 +39,12 @@ FEATURES
 - `OrderedBytes<T>` and `CanonicalText<T>` hold `Rounded<T, P>`, `Wrapping<T>` and `Saturating<T>`
   whenever they hold `T`, with `From` back to the wrapper; reading neither rounds nor wraps nor
   saturates.
+- `Float`: division, square root, remainders and powers of two for the formats that have NaNs:
+  `div_round` and `sqrt_round`, which round the exact result once in any `RoundingMode`, `/`, `/=`,
+  `recip` and `sqrt`, to nearest, ties to even; `%`, `%=` and `rem`, the exact remainder of the
+  division toward zero, and `remainder`, that of the division to nearest; `div_euclid` and
+  `rem_euclid`, each the exact value rounded once; `scalbn` and `scalbn_round`, `ilogb` and
+  `frexp`. `FloatNan` has them for generic code, `rem` as `%`, and for `f32` and `f64`.
 
 # 0.1.0 (December 26th, 2026)
 
