@@ -8,7 +8,7 @@
 //! - [`FixedBytes`], [`FixedHash`], and [`FixedBits`]: binary PostgreSQL `BYTEA` (and `BYTEA[]`),
 //!   encoded as exact `BYTES` big-endian wire bytes with strict length and unused high-bit
 //!   validation on decode.
-//! - [`Uint`], [`Int`], [`NonZeroUint`], and [`NonZeroInt`]: lossless `INT2` / `INT4` / `INT8`
+//! - [`Uint`], [`Int`], [`NonZeroUint`], and [`NonZeroInt`]: `INT2` / `INT4` / `INT8`
 //!   where the bit width fits (`<= 15`/`31`/`63` unsigned, `<= 16`/`32`/`64` signed) plus binary
 //!   `NUMERIC` at every width; `FromSql` accepts `INT2`, `INT4`, `INT8`, and `NUMERIC`
 //!   polymorphically at every width.
@@ -20,8 +20,9 @@ use self::alloc::boxed::Box;
 use ::postgres_types::{Format, FromSql, IsNull, ToSql, Type, WrongType, private::BytesMut};
 
 use super::{
+  DbError,
   pg_numeric::{
-    PgNumeric, PgNumericError, decode_decimal, decode_int_i64, decode_int_numeric, decode_uint_i64,
+    PgNumeric, decode_decimal, decode_int_i64, decode_int_numeric, decode_uint_i64,
     decode_uint_numeric, encode_decimal, encode_scaled,
   },
   pg_wire::encode_integer,
@@ -92,6 +93,14 @@ fn int_accepts_to_sql(bits: u32, ty: &Type) -> bool {
   }
 }
 
+/// The error of bytes that are not those of a value of their type.
+fn bytes_err(error: TryFromSliceError) -> BoxError {
+  box_err(match error {
+    TryFromSliceError::Length => DbError::Length,
+    TryFromSliceError::Overflow => DbError::OutOfRange,
+  })
+}
+
 #[inline]
 fn integer_accepts_from_sql(ty: &Type) -> bool {
   matches!(*ty, Type::INT2 | Type::INT4 | Type::INT8 | Type::NUMERIC)
@@ -99,25 +108,19 @@ fn integer_accepts_from_sql(ty: &Type) -> bool {
 
 #[inline]
 fn read_be_i16(raw: &[u8]) -> SqlResult<i64> {
-  let bytes: [u8; 2] = raw
-    .try_into()
-    .map_err(|_| box_err(PgNumericError::InvalidWireFormat))?;
+  let bytes: [u8; 2] = raw.try_into().map_err(|_| box_err(DbError::Malformed))?;
   Ok(i64::from(i16::from_be_bytes(bytes)))
 }
 
 #[inline]
 fn read_be_i32(raw: &[u8]) -> SqlResult<i64> {
-  let bytes: [u8; 4] = raw
-    .try_into()
-    .map_err(|_| box_err(PgNumericError::InvalidWireFormat))?;
+  let bytes: [u8; 4] = raw.try_into().map_err(|_| box_err(DbError::Malformed))?;
   Ok(i64::from(i32::from_be_bytes(bytes)))
 }
 
 #[inline]
 fn read_be_i64(raw: &[u8]) -> SqlResult<i64> {
-  let bytes: [u8; 8] = raw
-    .try_into()
-    .map_err(|_| box_err(PgNumericError::InvalidWireFormat))?;
+  let bytes: [u8; 8] = raw.try_into().map_err(|_| box_err(DbError::Malformed))?;
   Ok(i64::from_be_bytes(bytes))
 }
 
@@ -172,7 +175,7 @@ where
   R: Storage,
   (I, F): Layout<R>,
 {
-  /// Decodes a PostgreSQL binary `NUMERIC` value strictly, returning [`PgNumericError`] on
+  /// Decodes a PostgreSQL binary `NUMERIC` value strictly, returning [`DbError`] on
   /// `NaN`, `±Infinity`, negative values for unsigned storages, overflow, or non-zero digits
   /// below `10^-Fraction`.
   #[inline]
@@ -379,14 +382,14 @@ where
   B: FitsBytes<R>,
   R: BytesRepr,
 {
-  /// Decodes exact `BYTES` big-endian `BYTEA` bytes, rejecting mismatched lengths and non-zero
-  /// unused high bits via [`TryFromSliceError`].
+  /// Decodes exact `BYTES` big-endian `BYTEA` bytes. Another length is [`DbError::Length`], and an
+  /// unused high bit that is not zero [`DbError::OutOfRange`].
   #[inline]
   fn from_sql(ty: &Type, raw: &'a [u8]) -> SqlResult<Self> {
     if *ty != Type::BYTEA {
       return Err(Box::new(WrongType::new::<Self>(ty.clone())));
     }
-    <Self as FixedByteSeq>::try_from_slice(raw).map_err(box_err)
+    <Self as FixedByteSeq>::try_from_slice(raw).map_err(bytes_err)
   }
 
   #[inline]
@@ -424,14 +427,14 @@ where
   B: FitsBytes<R>,
   R: BytesRepr,
 {
-  /// Decodes exact `BYTES` big-endian `BYTEA` bytes, rejecting mismatched lengths and non-zero
-  /// unused high bits via [`TryFromSliceError`].
+  /// Decodes exact `BYTES` big-endian `BYTEA` bytes. Another length is [`DbError::Length`], and an
+  /// unused high bit that is not zero [`DbError::OutOfRange`].
   #[inline]
   fn from_sql(ty: &Type, raw: &'a [u8]) -> SqlResult<Self> {
     if *ty != Type::BYTEA {
       return Err(Box::new(WrongType::new::<Self>(ty.clone())));
     }
-    <Self as FixedByteSeq>::try_from_slice(raw).map_err(box_err)
+    <Self as FixedByteSeq>::try_from_slice(raw).map_err(bytes_err)
   }
 
   #[inline]
@@ -484,8 +487,8 @@ where
   B: FitsBits<R>,
   R: UintRepr,
 {
-  /// Decodes exact `BYTES` big-endian `BYTEA` bytes, rejecting mismatched lengths and non-zero
-  /// unused high bits via [`TryFromSliceError`].
+  /// Decodes exact `BYTES` big-endian `BYTEA` bytes. Another length is [`DbError::Length`], and an
+  /// unused high bit that is not zero [`DbError::OutOfRange`].
   #[inline]
   fn from_sql(ty: &Type, raw: &'a [u8]) -> SqlResult<Self> {
     if *ty != Type::BYTEA {
@@ -493,10 +496,10 @@ where
     }
     let bytes = byte_count(B::U32);
     if raw.len() != bytes {
-      return Err(Box::new(TryFromSliceError::Length));
+      return Err(box_err(DbError::Length));
     }
     let inline = <R::Inline as UintCore>::checked_read_bytes(raw, true, B::U32, Token::new())
-      .ok_or_else(|| box_err(TryFromSliceError::Overflow))?;
+      .ok_or(DbError::OutOfRange)?;
     Ok(Self::from_uint(Uint::wrap(R::from_inline(
       inline,
       Token::new(),
@@ -519,7 +522,7 @@ where
   B: FitsBits<R>,
   R: UintRepr,
 {
-  /// Encodes this unsigned integer as `INT2`/`INT4`/`INT8` when the width fits losslessly
+  /// Encodes this unsigned integer as `INT2`/`INT4`/`INT8` when the width fits
   /// (`<= 15`/`31`/`63` bits) or as binary `NUMERIC` (`dscale = 0`) at any width.
   #[inline]
   fn to_sql(&self, ty: &Type, out: &mut BytesMut) -> SqlResult<IsNull> {
@@ -587,7 +590,7 @@ where
   B: FitsBits<R>,
   R: IntRepr,
 {
-  /// Encodes this signed integer as `INT2`/`INT4`/`INT8` when the width fits losslessly
+  /// Encodes this signed integer as `INT2`/`INT4`/`INT8` when the width fits
   /// (`<= 16`/`32`/`64` bits) or as binary `NUMERIC` (`dscale = 0`) at any width.
   #[inline]
   fn to_sql(&self, ty: &Type, out: &mut BytesMut) -> SqlResult<IsNull> {
@@ -659,7 +662,7 @@ where
   B: FitsBits<R::Integer>,
   R: NonZeroUintRepr,
 {
-  /// Encodes the underlying unsigned integer as lossless `INT2`/`INT4`/`INT8` or binary
+  /// Encodes the underlying unsigned integer as `INT2`/`INT4`/`INT8` or binary
   /// `NUMERIC`.
   #[inline]
   fn to_sql(&self, ty: &Type, out: &mut BytesMut) -> SqlResult<IsNull> {
@@ -684,7 +687,7 @@ where
   R: NonZeroUintRepr,
 {
   /// Polymorphically decodes `INT2`, `INT4`, `INT8`, or `NUMERIC` into `NonZeroUint<B, R>`,
-  /// rejecting zero with [`PgNumericError::ZeroForNonZero`] before allocating any heap storage.
+  /// rejecting zero with [`DbError::Zero`] before allocating any heap storage.
   #[inline]
   fn from_sql(ty: &Type, raw: &'a [u8]) -> SqlResult<Self> {
     let val = match *ty {
@@ -709,7 +712,7 @@ where
   B: FitsBits<R::Integer>,
   R: NonZeroIntRepr,
 {
-  /// Encodes the underlying signed integer as lossless `INT2`/`INT4`/`INT8` or binary `NUMERIC`.
+  /// Encodes the underlying signed integer as `INT2`/`INT4`/`INT8` or binary `NUMERIC`.
   #[inline]
   fn to_sql(&self, ty: &Type, out: &mut BytesMut) -> SqlResult<IsNull> {
     if !<Self as ToSql>::accepts(ty) {
@@ -733,7 +736,7 @@ where
   R: NonZeroIntRepr,
 {
   /// Polymorphically decodes `INT2`, `INT4`, `INT8`, or `NUMERIC` into `NonZeroInt<B, R>`,
-  /// rejecting zero with [`PgNumericError::ZeroForNonZero`] before allocating any heap storage.
+  /// rejecting zero with [`DbError::Zero`] before allocating any heap storage.
   #[inline]
   fn from_sql(ty: &Type, raw: &'a [u8]) -> SqlResult<Self> {
     let val = match *ty {

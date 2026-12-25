@@ -42,9 +42,6 @@
 
 pub use error::DbError;
 pub use ordered::{OrderedBytes, OrderedValue};
-#[cfg(feature = "postgres-types")]
-#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
-pub use pg_numeric::PgNumericError;
 pub use text::{CanonicalText, TextValue};
 
 /// Hands each type that the adapters hold to the macro `$each`, as three groups of tokens: its

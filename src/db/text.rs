@@ -199,7 +199,8 @@ pub(super) fn decimal_error(error: ParseError, text: &str) -> DbError {
     ParseErrorKind::NotFinite => DbError::NotANumber,
     ParseErrorKind::Negative => DbError::Negative,
     ParseErrorKind::OutOfRange => DbError::OutOfRange,
-    ParseErrorKind::Inexact | ParseErrorKind::ScaleTooLarge => DbError::Inexact,
+    ParseErrorKind::Inexact => DbError::Inexact,
+    ParseErrorKind::ScaleTooLarge => DbError::ScaleTooLarge,
   }
 }
 

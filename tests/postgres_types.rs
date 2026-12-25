@@ -9,9 +9,10 @@ use karat::{
   FixedDecimal, FixedHash, Floor, H1, H256, HalfDown, HalfEven, HalfUp, Int, Layout, NonZeroI1,
   NonZeroI7, NonZeroI15, NonZeroI17, NonZeroI31, NonZeroI33, NonZeroI63, NonZeroI65, NonZeroI256,
   NonZeroInt, NonZeroU1, NonZeroU7, NonZeroU15, NonZeroU31, NonZeroU63, NonZeroU256, NonZeroUint,
-  PgNumericError, Rounded, RoundingPolicy, Saturating, Scaled, Storage, TryFromSliceError, Uint,
-  UintRepr, Up, Up05, Wrapping, b0, b1, b256, b4096, dec, h, i0, i1, i7, i15, i17, i31, i33, i63,
-  i65, i256, i1024, i4096,
+  Rounded, RoundingPolicy, Saturating, Scaled, Storage, Uint, UintRepr, Up, Up05, Wrapping, b0, b1,
+  b256, b4096,
+  db::DbError,
+  dec, h, i0, i1, i7, i15, i17, i31, i33, i63, i65, i256, i1024, i4096,
   typenum::{
     U0, U1, U2, U3, U4, U6, U8, U9, U10, U12, U16, U18, U20, U32, U38, U60, U64, U107, U128, U197,
     U200, U256, U305, U306, U307, U308, U4096, U8192,
@@ -59,14 +60,14 @@ where
   encoded
 }
 
-fn assert_pg_err<T>(ty: &Type, raw: &[u8], expected: PgNumericError)
+fn assert_db_err<T>(ty: &Type, raw: &[u8], expected: DbError)
 where
   T: for<'a> FromSql<'a> + core::fmt::Debug,
 {
-  let err = T::from_sql(ty, raw).expect_err("expected PgNumericError");
+  let err = T::from_sql(ty, raw).expect_err("expected DbError");
   let actual = err
-    .downcast_ref::<PgNumericError>()
-    .unwrap_or_else(|| panic!("expected PgNumericError::{expected:?}, got {err:?}"));
+    .downcast_ref::<DbError>()
+    .unwrap_or_else(|| panic!("expected DbError::{expected:?}, got {err:?}"));
   assert_eq!(*actual, expected);
 }
 
@@ -93,17 +94,6 @@ where
   assert!(!<T as FromSql<'_>>::accepts(ty));
   let err = T::from_sql(ty, raw).expect_err("expected WrongType from from_sql");
   assert!(err.is::<WrongType>());
-}
-
-fn assert_slice_err<T>(ty: &Type, raw: &[u8], expected: TryFromSliceError)
-where
-  T: for<'a> FromSql<'a> + core::fmt::Debug,
-{
-  let err = T::from_sql(ty, raw).expect_err("expected TryFromSliceError");
-  let actual = err
-    .downcast_ref::<TryFromSliceError>()
-    .unwrap_or_else(|| panic!("expected TryFromSliceError::{expected:?}, got {err:?}"));
-  assert_eq!(*actual, expected);
 }
 
 #[test]
@@ -222,144 +212,121 @@ fn decimal_wire_errors() {
   type MaxUnsigned = Decimal<U308, U0, u1024>;
 
   // Truncated headers and malformed payloads.
-  assert_pg_err::<D2x2>(&Type::NUMERIC, &[], PgNumericError::InvalidWireFormat);
-  assert_pg_err::<D2x2>(&Type::NUMERIC, &[0; 7], PgNumericError::InvalidWireFormat);
+  assert_db_err::<D2x2>(&Type::NUMERIC, &[], DbError::Malformed);
+  assert_db_err::<D2x2>(&Type::NUMERIC, &[0; 7], DbError::Malformed);
 
   // A header of 65535 groups, and none after it.
   let no_groups = [0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-  assert_pg_err::<D2x2>(
-    &Type::NUMERIC,
-    &no_groups,
-    PgNumericError::InvalidWireFormat,
-  );
+  assert_db_err::<D2x2>(&Type::NUMERIC, &no_groups, DbError::Malformed);
 
   // Payload length mismatch (truncated digits and trailing extra byte).
   let truncated_digits = [0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01];
-  assert_pg_err::<D2x2>(
-    &Type::NUMERIC,
-    &truncated_digits,
-    PgNumericError::InvalidWireFormat,
-  );
+  assert_db_err::<D2x2>(&Type::NUMERIC, &truncated_digits, DbError::Malformed);
   let mut trailing_byte = build_pg_numeric(&[1], 0, NUMERIC_POS, 0);
   trailing_byte.push(0x00);
-  assert_pg_err::<D2x2>(
-    &Type::NUMERIC,
-    &trailing_byte,
-    PgNumericError::InvalidWireFormat,
-  );
+  assert_db_err::<D2x2>(&Type::NUMERIC, &trailing_byte, DbError::Malformed);
 
   // Invalid `dscale > 0x3FFF`.
-  assert_pg_err::<D2x2>(
+  assert_db_err::<D2x2>(
     &Type::NUMERIC,
     &build_pg_numeric(&[], 0, NUMERIC_POS, 0x4000),
-    PgNumericError::InvalidWireFormat,
+    DbError::Malformed,
   );
-  assert_pg_err::<D2x2>(
+  assert_db_err::<D2x2>(
     &Type::NUMERIC,
     &build_pg_numeric(&[], 0, NUMERIC_POS, 0xFFFF),
-    PgNumericError::InvalidWireFormat,
+    DbError::Malformed,
   );
 
   // Unrecognized sign tags.
-  assert_pg_err::<D2x2>(
+  assert_db_err::<D2x2>(
     &Type::NUMERIC,
     &build_pg_numeric(&[], 0, 0x8000, 0),
-    PgNumericError::InvalidWireFormat,
+    DbError::Malformed,
   );
-  assert_pg_err::<D2x2>(
+  assert_db_err::<D2x2>(
     &Type::NUMERIC,
     &build_pg_numeric(&[], 0, 0x0001, 0),
-    PgNumericError::InvalidWireFormat,
+    DbError::Malformed,
   );
 
   // Digits outside `0..=9999`.
-  assert_pg_err::<D2x2>(
+  assert_db_err::<D2x2>(
     &Type::NUMERIC,
     &build_pg_numeric(&[-1], 0, NUMERIC_POS, 0),
-    PgNumericError::InvalidWireFormat,
+    DbError::Malformed,
   );
-  assert_pg_err::<D2x2>(
+  assert_db_err::<D2x2>(
     &Type::NUMERIC,
     &build_pg_numeric(&[10_000], 0, NUMERIC_POS, 0),
-    PgNumericError::InvalidWireFormat,
+    DbError::Malformed,
   );
-  assert_pg_err::<D2x2>(
+  assert_db_err::<D2x2>(
     &Type::NUMERIC,
     &build_pg_numeric(&[i16::MAX], 0, NUMERIC_POS, 0),
-    PgNumericError::InvalidWireFormat,
+    DbError::Malformed,
   );
 
   // Strict precision loss, down to the smallest value that a scale can show, `10^-16383`.
-  assert_pg_err::<D2x2>(
+  assert_db_err::<D2x2>(
     &Type::NUMERIC,
     &build_pg_numeric(&[1, 50], 0, NUMERIC_POS, 3),
-    PgNumericError::PrecisionLoss,
+    DbError::Inexact,
   );
-  assert_pg_err::<D2x2>(
+  assert_db_err::<D2x2>(
     &Type::NUMERIC,
     &build_pg_numeric(&[10], -4096, NUMERIC_POS, 0x3FFF),
-    PgNumericError::PrecisionLoss,
+    DbError::Inexact,
   );
 
   // Overflow (including `I = 0` and extreme positive weight `i16::MAX`).
-  assert_pg_err::<D2x2>(
+  assert_db_err::<D2x2>(
     &Type::NUMERIC,
     &build_pg_numeric(&[100], 0, NUMERIC_POS, 2),
-    PgNumericError::Overflow,
+    DbError::OutOfRange,
   );
-  assert_pg_err::<D2x2>(
+  assert_db_err::<D2x2>(
     &Type::NUMERIC,
     &build_pg_numeric(&[100], 0, NUMERIC_NEG, 2),
-    PgNumericError::Overflow,
+    DbError::OutOfRange,
   );
-  assert_pg_err::<D0x2>(
+  assert_db_err::<D0x2>(
     &Type::NUMERIC,
     &build_pg_numeric(&[1], 0, NUMERIC_POS, 2),
-    PgNumericError::Overflow,
+    DbError::OutOfRange,
   );
-  assert_pg_err::<MaxUnsigned>(
+  assert_db_err::<MaxUnsigned>(
     &Type::NUMERIC,
     &build_pg_numeric(&[1], i16::MAX, NUMERIC_POS, 0),
-    PgNumericError::Overflow,
+    DbError::OutOfRange,
   );
 
   // Negative non-zero into unsigned storage (both in-range and extreme weight).
-  assert_pg_err::<U4x2>(
+  assert_db_err::<U4x2>(
     &Type::NUMERIC,
     &build_pg_numeric(&[100], -1, NUMERIC_NEG, 2),
-    PgNumericError::NegativeUnsigned,
+    DbError::Negative,
   );
-  assert_pg_err::<U4x2>(
+  assert_db_err::<U4x2>(
     &Type::NUMERIC,
     &build_pg_numeric(&[1], i16::MAX, NUMERIC_NEG, 0),
-    PgNumericError::NegativeUnsigned,
+    DbError::Negative,
   );
-
-  // `PgNumericError` predicates and `Display`.
-  assert!(PgNumericError::InvalidWireFormat.is_invalid_wire_format());
-  assert!(PgNumericError::NotANumber.is_not_a_number());
-  assert!(PgNumericError::Infinity.is_infinity());
-  assert!(PgNumericError::NegativeUnsigned.is_negative_unsigned());
-  assert!(PgNumericError::ZeroForNonZero.is_zero_for_non_zero());
-  assert!(PgNumericError::PrecisionLoss.is_precision_loss());
-  assert!(PgNumericError::Overflow.is_overflow());
-  assert!(PgNumericError::ScaleOverflow.is_scale_overflow());
-  assert!(!PgNumericError::ScaleOverflow.to_string().is_empty());
 }
 
 /// Checks that every family refuses `raw` as a `NUMERIC` with `expected`.
-fn assert_every_family_refuses(raw: &[u8], expected: PgNumericError) {
+fn assert_every_family_refuses(raw: &[u8], expected: DbError) {
   type Price = Decimal<U10, U8>;
 
-  assert_pg_err::<Price>(&Type::NUMERIC, raw, expected);
-  assert_pg_err::<Decimal<U10, U8, u64>>(&Type::NUMERIC, raw, expected);
-  assert_pg_err::<Scaled<Price>>(&Type::NUMERIC, raw, expected);
-  assert_pg_err::<Rounded<Price, HalfEven>>(&Type::NUMERIC, raw, expected);
-  assert_pg_err::<Rounded<Scaled<Price>, HalfEven>>(&Type::NUMERIC, raw, expected);
-  assert_pg_err::<u256>(&Type::NUMERIC, raw, expected);
-  assert_pg_err::<i256>(&Type::NUMERIC, raw, expected);
-  assert_pg_err::<NonZeroU256>(&Type::NUMERIC, raw, expected);
-  assert_pg_err::<NonZeroI256>(&Type::NUMERIC, raw, expected);
+  assert_db_err::<Price>(&Type::NUMERIC, raw, expected);
+  assert_db_err::<Decimal<U10, U8, u64>>(&Type::NUMERIC, raw, expected);
+  assert_db_err::<Scaled<Price>>(&Type::NUMERIC, raw, expected);
+  assert_db_err::<Rounded<Price, HalfEven>>(&Type::NUMERIC, raw, expected);
+  assert_db_err::<Rounded<Scaled<Price>, HalfEven>>(&Type::NUMERIC, raw, expected);
+  assert_db_err::<u256>(&Type::NUMERIC, raw, expected);
+  assert_db_err::<i256>(&Type::NUMERIC, raw, expected);
+  assert_db_err::<NonZeroU256>(&Type::NUMERIC, raw, expected);
+  assert_db_err::<NonZeroI256>(&Type::NUMERIC, raw, expected);
 }
 
 #[test]
@@ -369,15 +336,15 @@ fn a_special_value_is_decided_by_its_sign_alone() {
   let nan = [0, 0, 0, 0, 0xC0, 0, 0, 0];
   let infinity = [0, 0, 0, 0, 0xD0, 0, 0, 0x20];
   let negative_infinity = [0, 0, 0, 0, 0xF0, 0, 0, 0x20];
-  assert_every_family_refuses(&nan, PgNumericError::NotANumber);
-  assert_every_family_refuses(&infinity, PgNumericError::Infinity);
-  assert_every_family_refuses(&negative_infinity, PgNumericError::Infinity);
+  assert_every_family_refuses(&nan, DbError::NotANumber);
+  assert_every_family_refuses(&infinity, DbError::Infinity);
+  assert_every_family_refuses(&negative_infinity, DbError::Infinity);
 
   // Whatever the other fields say, as for the server's own reader.
   for (sign, expected) in [
-    (NUMERIC_NAN, PgNumericError::NotANumber),
-    (NUMERIC_PINF, PgNumericError::Infinity),
-    (NUMERIC_NINF, PgNumericError::Infinity),
+    (NUMERIC_NAN, DbError::NotANumber),
+    (NUMERIC_PINF, DbError::Infinity),
+    (NUMERIC_NINF, DbError::Infinity),
   ] {
     assert_every_family_refuses(&build_pg_numeric(&[], 0, sign, 0), expected);
     assert_every_family_refuses(&build_pg_numeric(&[1, 5000], -3, sign, 0xFFFF), expected);
@@ -395,7 +362,7 @@ fn digits_below_the_display_scale_are_malformed() {
     build_pg_numeric(&[1], i16::MIN, NUMERIC_POS, 0x3FFF),
   ];
   for raw in &hidden {
-    assert_every_family_refuses(raw, PgNumericError::InvalidWireFormat);
+    assert_every_family_refuses(raw, DbError::Malformed);
   }
 
   // Zeros below the scale hide nothing.
@@ -415,7 +382,7 @@ fn a_value_of_more_than_32767_groups_is_out_of_range() {
   groups[32_767] = 1;
   let raw = build_pg_numeric(&groups, i16::MAX, NUMERIC_POS, 0);
   assert_eq!(raw[..8], [0x80, 0x00, 0x7f, 0xff, 0x00, 0x00, 0x00, 0x00]);
-  assert_every_family_refuses(&raw, PgNumericError::Overflow);
+  assert_every_family_refuses(&raw, DbError::OutOfRange);
 }
 
 /// The wire form of the number that `text` writes, from its digits alone.
@@ -547,47 +514,8 @@ fn an_integer_beyond_the_range_of_numeric_does_not_encode() {
     .to_sql_checked(&Type::NUMERIC, &mut out)
     .err()
     .expect("expected Overflow");
-  assert_eq!(
-    error.downcast_ref::<PgNumericError>(),
-    Some(&PgNumericError::Overflow)
-  );
+  assert_eq!(error.downcast_ref::<DbError>(), Some(&DbError::OutOfRange));
   assert!(out.is_empty());
-}
-
-#[test]
-fn each_pg_numeric_error_answers_its_own_predicate_alone() {
-  type Predicate<T> = fn(&T) -> bool;
-
-  let cases: [(PgNumericError, Predicate<PgNumericError>); 8] = [
-    (
-      PgNumericError::InvalidWireFormat,
-      PgNumericError::is_invalid_wire_format,
-    ),
-    (PgNumericError::NotANumber, PgNumericError::is_not_a_number),
-    (PgNumericError::Infinity, PgNumericError::is_infinity),
-    (
-      PgNumericError::NegativeUnsigned,
-      PgNumericError::is_negative_unsigned,
-    ),
-    (
-      PgNumericError::ZeroForNonZero,
-      PgNumericError::is_zero_for_non_zero,
-    ),
-    (
-      PgNumericError::PrecisionLoss,
-      PgNumericError::is_precision_loss,
-    ),
-    (PgNumericError::Overflow, PgNumericError::is_overflow),
-    (
-      PgNumericError::ScaleOverflow,
-      PgNumericError::is_scale_overflow,
-    ),
-  ];
-  for (i, (value, _)) in cases.iter().enumerate() {
-    for (j, (_, predicate)) in cases.iter().enumerate() {
-      assert_eq!(predicate(value), i == j, "{value:?}, predicate {j}");
-    }
-  }
 }
 
 #[test]
@@ -623,23 +551,20 @@ fn scaled_decimal_postgres_types() {
   assert_eq!(back.value(), under_scaled.value());
   assert_eq!(back.scale(), 2);
 
-  // Scale above PostgreSQL's 16383 wire limit fails with `PgNumericError::ScaleOverflow`.
+  // Scale above PostgreSQL's 16383 wire limit fails with `DbError::ScaleTooLarge`.
   let too_wide_scale = Scaled::new(dec!(1.25 as D10x4), 0x4000);
   let mut out = BytesMut::new();
   let err = too_wide_scale
     .to_sql_checked(&Type::NUMERIC, &mut out)
     .err()
-    .expect("expected ScaleOverflow");
-  assert_eq!(
-    err.downcast_ref::<PgNumericError>(),
-    Some(&PgNumericError::ScaleOverflow)
-  );
+    .expect("expected ScaleTooLarge");
+  assert_eq!(err.downcast_ref::<DbError>(), Some(&DbError::ScaleTooLarge));
 
   // Strict decode rejects precision loss and wrong types.
-  assert_pg_err::<S10x4>(
+  assert_db_err::<S10x4>(
     &Type::NUMERIC,
     &build_pg_numeric(&[1, 1000, 5000], 0, NUMERIC_POS, 5),
-    PgNumericError::PrecisionLoss,
+    DbError::Inexact,
   );
   assert_wrong_type_to_sql(&under_scaled, &Type::TEXT);
   assert_wrong_type_from_sql::<S10x4>(&Type::TEXT, &wire);
@@ -734,7 +659,7 @@ fn rounded_decimal_and_scaled_single_rounding() {
 
   // Carry propagation into overflow (both small and 308-digit `u1024`).
   let carry_ovf = build_pg_numeric(&[99, 9950], 0, NUMERIC_POS, 3);
-  assert_pg_err::<Rounded<D2x2, HalfUp>>(&Type::NUMERIC, &carry_ovf, PgNumericError::Overflow);
+  assert_db_err::<Rounded<D2x2, HalfUp>>(&Type::NUMERIC, &carry_ovf, DbError::OutOfRange);
   assert_eq!(
     Rounded::<D2x2, Down>::from_sql(&Type::NUMERIC, &carry_ovf)
       .unwrap()
@@ -745,10 +670,10 @@ fn rounded_decimal_and_scaled_single_rounding() {
   let mut max308_plus_half = [9999i16; 78];
   max308_plus_half[77] = 5000;
   let max308_raw = build_pg_numeric(&max308_plus_half, 76, NUMERIC_POS, 1);
-  assert_pg_err::<Rounded<Decimal<U308, U0, u1024>, HalfUp>>(
+  assert_db_err::<Rounded<Decimal<U308, U0, u1024>, HalfUp>>(
     &Type::NUMERIC,
     &max308_raw,
-    PgNumericError::Overflow,
+    DbError::OutOfRange,
   );
   assert_eq!(
     Rounded::<Decimal<U308, U0, u1024>, Down>::from_sql(&Type::NUMERIC, &max308_raw)
@@ -758,7 +683,7 @@ fn rounded_decimal_and_scaled_single_rounding() {
   );
 
   // Negative value rounding to zero on unsigned storage succeeds as `0`, otherwise fails with
-  // `NegativeUnsigned`.
+  // `Negative`.
   let neg_small = build_pg_numeric(&[10], -1, NUMERIC_NEG, 3); // -0.001
   assert_eq!(
     Rounded::<U4x2, Down>::from_sql(&Type::NUMERIC, &neg_small)
@@ -778,21 +703,13 @@ fn rounded_decimal_and_scaled_single_rounding() {
       .into_inner(),
     U4x2::ZERO
   );
-  assert_pg_err::<Rounded<U4x2, Up>>(&Type::NUMERIC, &neg_small, PgNumericError::NegativeUnsigned);
-  assert_pg_err::<Rounded<U4x2, Floor>>(
-    &Type::NUMERIC,
-    &neg_small,
-    PgNumericError::NegativeUnsigned,
-  );
-  assert_pg_err::<Rounded<U4x2, Up05>>(
-    &Type::NUMERIC,
-    &neg_small,
-    PgNumericError::NegativeUnsigned,
-  );
-  assert_pg_err::<Rounded<U4x2, Down>>(
+  assert_db_err::<Rounded<U4x2, Up>>(&Type::NUMERIC, &neg_small, DbError::Negative);
+  assert_db_err::<Rounded<U4x2, Floor>>(&Type::NUMERIC, &neg_small, DbError::Negative);
+  assert_db_err::<Rounded<U4x2, Up05>>(&Type::NUMERIC, &neg_small, DbError::Negative);
+  assert_db_err::<Rounded<U4x2, Down>>(
     &Type::NUMERIC,
     &build_pg_numeric(&[1], 1, NUMERIC_NEG, 0),
-    PgNumericError::NegativeUnsigned,
+    DbError::Negative,
   );
 
   // `Rounded<Scaled<Decimal>>`: preserves `dscale` when exact, uses `FRACTION` when rounded.
@@ -838,9 +755,9 @@ fn fixed_bytes_hash_and_bits_bytea() {
   assert!(round_trip(&FixedHash::<U0>::ZERO, &Type::BYTEA).is_empty());
   assert!(round_trip(&b0::ZERO, &Type::BYTEA).is_empty());
   assert!(round_trip(&FixedBits::<U0, u8>::ZERO, &Type::BYTEA).is_empty());
-  assert_slice_err::<FixedBytes<U0>>(&Type::BYTEA, &[0x00], TryFromSliceError::Length);
-  assert_slice_err::<FixedHash<U0>>(&Type::BYTEA, &[0x00], TryFromSliceError::Length);
-  assert_slice_err::<b0>(&Type::BYTEA, &[0x00], TryFromSliceError::Length);
+  assert_db_err::<FixedBytes<U0>>(&Type::BYTEA, &[0x00], DbError::Length);
+  assert_db_err::<FixedHash<U0>>(&Type::BYTEA, &[0x00], DbError::Length);
+  assert_db_err::<b0>(&Type::BYTEA, &[0x00], DbError::Length);
 
   // Partial-byte widths: exact big-endian bytes and unused high-bit validation.
   let fb1 = FixedBytes::<U1>::try_from_slice(&[0x01]).unwrap();
@@ -849,9 +766,9 @@ fn fixed_bytes_hash_and_bits_bytea() {
   assert_eq!(round_trip(&fb1, &Type::BYTEA), [0x01]);
   assert_eq!(round_trip(&fh1, &Type::BYTEA), [0x01]);
   assert_eq!(round_trip(&bits1, &Type::BYTEA), [0x01]);
-  assert_slice_err::<FixedBytes<U1>>(&Type::BYTEA, &[0x02], TryFromSliceError::Overflow);
-  assert_slice_err::<H1>(&Type::BYTEA, &[0x02], TryFromSliceError::Overflow);
-  assert_slice_err::<b1>(&Type::BYTEA, &[0x02], TryFromSliceError::Overflow);
+  assert_db_err::<FixedBytes<U1>>(&Type::BYTEA, &[0x02], DbError::OutOfRange);
+  assert_db_err::<H1>(&Type::BYTEA, &[0x02], DbError::OutOfRange);
+  assert_db_err::<b1>(&Type::BYTEA, &[0x02], DbError::OutOfRange);
 
   let fb12: FixedBytes<U12> = "0x0abc".parse().unwrap();
   let fh12 = FixedHash::<U12>::from_fixed_bytes(fb12);
@@ -859,10 +776,10 @@ fn fixed_bytes_hash_and_bits_bytea() {
   assert_eq!(round_trip(&fb12, &Type::BYTEA), [0x0a, 0xbc]);
   assert_eq!(round_trip(&fh12, &Type::BYTEA), [0x0a, 0xbc]);
   assert_eq!(round_trip(&bits12, &Type::BYTEA), [0x0a, 0xbc]);
-  assert_slice_err::<FixedBytes<U12>>(&Type::BYTEA, &[0x1a, 0xbc], TryFromSliceError::Overflow);
-  assert_slice_err::<FixedHash<U12>>(&Type::BYTEA, &[0x1a, 0xbc], TryFromSliceError::Overflow);
-  assert_slice_err::<FixedBits<U12>>(&Type::BYTEA, &[0x1a, 0xbc], TryFromSliceError::Overflow);
-  assert_slice_err::<FixedBits<U12>>(&Type::BYTEA, &[0x0a], TryFromSliceError::Length);
+  assert_db_err::<FixedBytes<U12>>(&Type::BYTEA, &[0x1a, 0xbc], DbError::OutOfRange);
+  assert_db_err::<FixedHash<U12>>(&Type::BYTEA, &[0x1a, 0xbc], DbError::OutOfRange);
+  assert_db_err::<FixedBits<U12>>(&Type::BYTEA, &[0x1a, 0xbc], DbError::OutOfRange);
+  assert_db_err::<FixedBits<U12>>(&Type::BYTEA, &[0x0a], DbError::Length);
 
   // Partial multi-word width (`U197`: 25 bytes, top 3 bits must be zero).
   let mut bytes_197 = [0xa5u8; 25];
@@ -870,11 +787,7 @@ fn fixed_bytes_hash_and_bits_bytea() {
   let fb197 = FixedBytes::<U197, [u64; 4]>::try_from_slice(&bytes_197).unwrap();
   assert_eq!(round_trip(&fb197, &Type::BYTEA), bytes_197);
   bytes_197[0] = 0x20;
-  assert_slice_err::<FixedBytes<U197, [u64; 4]>>(
-    &Type::BYTEA,
-    &bytes_197,
-    TryFromSliceError::Overflow,
-  );
+  assert_db_err::<FixedBytes<U197, [u64; 4]>>(&Type::BYTEA, &bytes_197, DbError::OutOfRange);
 
   // Wide `> 256` B streaming path (4096 bits = 512 bytes).
   let wide_be: Vec<u8> = (0..512u32)
@@ -886,9 +799,9 @@ fn fixed_bytes_hash_and_bits_bytea() {
   assert_eq!(round_trip(&fb4096, &Type::BYTEA), wide_be);
   assert_eq!(round_trip(&fh4096, &Type::BYTEA), wide_be);
   assert_eq!(round_trip(&bits4096, &Type::BYTEA), wide_be);
-  assert_slice_err::<FixedBytes<U4096>>(&Type::BYTEA, &wide_be[..511], TryFromSliceError::Length);
-  assert_slice_err::<FixedHash<U4096>>(&Type::BYTEA, &wide_be[..511], TryFromSliceError::Length);
-  assert_slice_err::<b4096>(&Type::BYTEA, &wide_be[..511], TryFromSliceError::Length);
+  assert_db_err::<FixedBytes<U4096>>(&Type::BYTEA, &wide_be[..511], DbError::Length);
+  assert_db_err::<FixedHash<U4096>>(&Type::BYTEA, &wide_be[..511], DbError::Length);
+  assert_db_err::<b4096>(&Type::BYTEA, &wide_be[..511], DbError::Length);
 
   // Wrong types rejected.
   for bad_ty in [Type::TEXT, Type::NUMERIC] {
@@ -1087,116 +1000,80 @@ fn integers_accepts_and_round_trips() {
   );
 
   // Error checks on integer decoding and `ToSql` width enforcement.
-  assert_pg_err::<u7>(&Type::INT2, &[0x00], PgNumericError::InvalidWireFormat);
-  assert_pg_err::<i7>(&Type::INT4, &[0x00; 3], PgNumericError::InvalidWireFormat);
-  assert_pg_err::<u256>(&Type::INT8, &[0x00; 7], PgNumericError::InvalidWireFormat);
+  assert_db_err::<u7>(&Type::INT2, &[0x00], DbError::Malformed);
+  assert_db_err::<i7>(&Type::INT4, &[0x00; 3], DbError::Malformed);
+  assert_db_err::<u256>(&Type::INT8, &[0x00; 7], DbError::Malformed);
 
-  assert_pg_err::<u7>(
-    &Type::INT2,
-    &(-1i16).to_be_bytes(),
-    PgNumericError::NegativeUnsigned,
-  );
-  assert_pg_err::<u256>(
-    &Type::INT8,
-    &i64::MIN.to_be_bytes(),
-    PgNumericError::NegativeUnsigned,
-  );
-  assert_pg_err::<u256>(
+  assert_db_err::<u7>(&Type::INT2, &(-1i16).to_be_bytes(), DbError::Negative);
+  assert_db_err::<u256>(&Type::INT8, &i64::MIN.to_be_bytes(), DbError::Negative);
+  assert_db_err::<u256>(
     &Type::NUMERIC,
     &build_pg_numeric(&[1], 0, NUMERIC_NEG, 0),
-    PgNumericError::NegativeUnsigned,
+    DbError::Negative,
   );
-  assert_pg_err::<NonZeroU7>(
-    &Type::INT2,
-    &(-1i16).to_be_bytes(),
-    PgNumericError::NegativeUnsigned,
-  );
+  assert_db_err::<NonZeroU7>(&Type::INT2, &(-1i16).to_be_bytes(), DbError::Negative);
 
   // Zero rejection on non-zero types (including `U0` and non-canonical `-0`).
-  assert_pg_err::<NonZeroU7>(
-    &Type::INT2,
-    &0i16.to_be_bytes(),
-    PgNumericError::ZeroForNonZero,
-  );
-  assert_pg_err::<NonZeroI7>(
-    &Type::INT4,
-    &0i32.to_be_bytes(),
-    PgNumericError::ZeroForNonZero,
-  );
-  assert_pg_err::<NonZeroU256>(
+  assert_db_err::<NonZeroU7>(&Type::INT2, &0i16.to_be_bytes(), DbError::Zero);
+  assert_db_err::<NonZeroI7>(&Type::INT4, &0i32.to_be_bytes(), DbError::Zero);
+  assert_db_err::<NonZeroU256>(
     &Type::NUMERIC,
     &build_pg_numeric(&[], 0, NUMERIC_NEG, 0),
-    PgNumericError::ZeroForNonZero,
+    DbError::Zero,
   );
-  assert_pg_err::<NonZeroI256>(
+  assert_db_err::<NonZeroI256>(
     &Type::NUMERIC,
     &build_pg_numeric(&[0, 0], 1, NUMERIC_POS, 0),
-    PgNumericError::ZeroForNonZero,
+    DbError::Zero,
   );
-  assert_pg_err::<NonZeroUint<U0>>(
+  assert_db_err::<NonZeroUint<U0>>(
     &Type::NUMERIC,
     &build_pg_numeric(&[], 0, NUMERIC_POS, 0),
-    PgNumericError::ZeroForNonZero,
+    DbError::Zero,
   );
-  assert_pg_err::<NonZeroInt<U0>>(
-    &Type::INT2,
-    &0i16.to_be_bytes(),
-    PgNumericError::ZeroForNonZero,
-  );
+  assert_db_err::<NonZeroInt<U0>>(&Type::INT2, &0i16.to_be_bytes(), DbError::Zero);
 
-  // Non-zero fractional digits fail with `PrecisionLoss` on all integer types, including `u0`/`i0`.
+  // Non-zero fractional digits fail with `Inexact` on all integer types, including `u0`/`i0`.
   let one_and_half = build_pg_numeric(&[1, 5000], 0, NUMERIC_POS, 1);
-  assert_pg_err::<u0>(&Type::NUMERIC, &one_and_half, PgNumericError::PrecisionLoss);
-  assert_pg_err::<i0>(&Type::NUMERIC, &one_and_half, PgNumericError::PrecisionLoss);
-  assert_pg_err::<i1>(&Type::NUMERIC, &one_and_half, PgNumericError::PrecisionLoss);
-  assert_pg_err::<u256>(&Type::NUMERIC, &one_and_half, PgNumericError::PrecisionLoss);
-  assert_pg_err::<i256>(&Type::NUMERIC, &one_and_half, PgNumericError::PrecisionLoss);
+  assert_db_err::<u0>(&Type::NUMERIC, &one_and_half, DbError::Inexact);
+  assert_db_err::<i0>(&Type::NUMERIC, &one_and_half, DbError::Inexact);
+  assert_db_err::<i1>(&Type::NUMERIC, &one_and_half, DbError::Inexact);
+  assert_db_err::<u256>(&Type::NUMERIC, &one_and_half, DbError::Inexact);
+  assert_db_err::<i256>(&Type::NUMERIC, &one_and_half, DbError::Inexact);
 
   // Range overflow checks.
-  assert_pg_err::<u0>(&Type::INT2, &1i16.to_be_bytes(), PgNumericError::Overflow);
-  assert_pg_err::<i0>(&Type::INT2, &1i16.to_be_bytes(), PgNumericError::Overflow);
-  assert_pg_err::<i0>(
-    &Type::INT2,
-    &(-1i16).to_be_bytes(),
-    PgNumericError::Overflow,
-  );
-  assert_pg_err::<i1>(&Type::INT2, &1i16.to_be_bytes(), PgNumericError::Overflow);
-  assert_pg_err::<i1>(
-    &Type::INT2,
-    &(-2i16).to_be_bytes(),
-    PgNumericError::Overflow,
-  );
-  assert_pg_err::<i1>(
+  assert_db_err::<u0>(&Type::INT2, &1i16.to_be_bytes(), DbError::OutOfRange);
+  assert_db_err::<i0>(&Type::INT2, &1i16.to_be_bytes(), DbError::OutOfRange);
+  assert_db_err::<i0>(&Type::INT2, &(-1i16).to_be_bytes(), DbError::OutOfRange);
+  assert_db_err::<i1>(&Type::INT2, &1i16.to_be_bytes(), DbError::OutOfRange);
+  assert_db_err::<i1>(&Type::INT2, &(-2i16).to_be_bytes(), DbError::OutOfRange);
+  assert_db_err::<i1>(
     &Type::NUMERIC,
     &build_pg_numeric(&[1], 0, NUMERIC_POS, 0),
-    PgNumericError::Overflow,
+    DbError::OutOfRange,
   );
-  assert_pg_err::<i1>(
+  assert_db_err::<i1>(
     &Type::NUMERIC,
     &build_pg_numeric(&[2], 0, NUMERIC_NEG, 0),
-    PgNumericError::Overflow,
+    DbError::OutOfRange,
   );
-  assert_pg_err::<u7>(&Type::INT2, &128i16.to_be_bytes(), PgNumericError::Overflow);
-  assert_pg_err::<i7>(&Type::INT2, &64i16.to_be_bytes(), PgNumericError::Overflow);
-  assert_pg_err::<i7>(
-    &Type::INT2,
-    &(-65i16).to_be_bytes(),
-    PgNumericError::Overflow,
-  );
-  assert_pg_err::<i7>(
+  assert_db_err::<u7>(&Type::INT2, &128i16.to_be_bytes(), DbError::OutOfRange);
+  assert_db_err::<i7>(&Type::INT2, &64i16.to_be_bytes(), DbError::OutOfRange);
+  assert_db_err::<i7>(&Type::INT2, &(-65i16).to_be_bytes(), DbError::OutOfRange);
+  assert_db_err::<i7>(
     &Type::NUMERIC,
     &build_pg_numeric(&[65], 0, NUMERIC_NEG, 0),
-    PgNumericError::Overflow,
+    DbError::OutOfRange,
   );
-  assert_pg_err::<u4096>(
+  assert_db_err::<u4096>(
     &Type::NUMERIC,
     &build_pg_numeric(&[1], 310, NUMERIC_POS, 0),
-    PgNumericError::Overflow,
+    DbError::OutOfRange,
   );
-  assert_pg_err::<i4096>(
+  assert_db_err::<i4096>(
     &Type::NUMERIC,
     &build_pg_numeric(&[1], i16::MAX, NUMERIC_NEG, 0),
-    PgNumericError::Overflow,
+    DbError::OutOfRange,
   );
 
   // Reject lossy `ToSql` integer column bindings with `WrongType`.
@@ -1388,19 +1265,15 @@ fn heap_storages_postgres_types() {
 
   let box_nzu = BoxNzU256::new(box_u.clone()).unwrap();
   assert_eq!(round_trip(&box_nzu, &Type::NUMERIC), u_wire);
-  assert_pg_err::<BoxNzU256>(
+  assert_db_err::<BoxNzU256>(
     &Type::NUMERIC,
     &build_pg_numeric(&[], 0, NUMERIC_POS, 0),
-    PgNumericError::ZeroForNonZero,
+    DbError::Zero,
   );
 
   let rc_nzi = RcNzI256::new(rc_i.clone()).unwrap();
   assert_eq!(round_trip(&rc_nzi, &Type::NUMERIC), i_wire);
-  assert_pg_err::<RcNzI256>(
-    &Type::INT8,
-    &0i64.to_be_bytes(),
-    PgNumericError::ZeroForNonZero,
-  );
+  assert_db_err::<RcNzI256>(&Type::INT8, &0i64.to_be_bytes(), DbError::Zero);
 
   let box_fb = BoxFb256::from_sql(&Type::BYTEA, &fb_wire).unwrap();
   assert_eq!(round_trip(&box_fb, &Type::BYTEA), fb_wire);
@@ -1415,10 +1288,10 @@ fn heap_storages_postgres_types() {
   let rc_dec = RcDec::from_inline(inline_d);
   assert_eq!(round_trip(&box_dec, &Type::NUMERIC), d_wire);
   assert_eq!(round_trip(&rc_dec, &Type::NUMERIC), d_wire);
-  assert_pg_err::<BoxDec>(
+  assert_db_err::<BoxDec>(
     &Type::NUMERIC,
     &build_pg_numeric(&[1], 16, NUMERIC_POS, 0),
-    PgNumericError::Overflow,
+    DbError::OutOfRange,
   );
 
   let box_scaled = Scaled::new(box_dec.clone(), 20);
@@ -1484,10 +1357,10 @@ fn triomphe_storages_postgres_types() {
 
   let tri_nzu = TriNzU256::new(tri_u).unwrap();
   assert_eq!(round_trip(&tri_nzu, &Type::NUMERIC), u_wire);
-  assert_pg_err::<TriNzU256>(
+  assert_db_err::<TriNzU256>(
     &Type::NUMERIC,
     &build_pg_numeric(&[], 0, NUMERIC_POS, 0),
-    PgNumericError::ZeroForNonZero,
+    DbError::Zero,
   );
 
   let addr: Address = h!("0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045");

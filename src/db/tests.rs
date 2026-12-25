@@ -273,6 +273,10 @@ fn the_error_is_found_among_the_sources() {
 fn each_error_has_one_sentence() {
   let cases = [
     (
+      DbError::UnexpectedType,
+      "the value has a type that this type does not read",
+    ),
+    (
       DbError::Malformed,
       "the value is not in the form of its type",
     ),
@@ -294,6 +298,10 @@ fn each_error_has_one_sentence() {
     (DbError::Zero, "the value is zero, and the type has no zero"),
     (DbError::Inexact, "the type cannot hold the value exactly"),
     (DbError::OutOfRange, "the value is out of range of the type"),
+    (
+      DbError::ScaleTooLarge,
+      "the scale is larger than the form can hold",
+    ),
   ];
   for (error, sentence) in cases {
     assert_eq!(error.to_string(), sentence);
@@ -302,7 +310,8 @@ fn each_error_has_one_sentence() {
 
 #[test]
 fn each_error_variant_answers_its_own_predicate_alone() {
-  let cases: [(DbError, fn(&DbError) -> bool); 10] = [
+  let cases: [(DbError, fn(&DbError) -> bool); 12] = [
+    (DbError::UnexpectedType, DbError::is_unexpected_type),
     (DbError::Malformed, DbError::is_malformed),
     (DbError::NotCanonical, DbError::is_not_canonical),
     (DbError::Length, DbError::is_length),
@@ -313,6 +322,7 @@ fn each_error_variant_answers_its_own_predicate_alone() {
     (DbError::Zero, DbError::is_zero),
     (DbError::Inexact, DbError::is_inexact),
     (DbError::OutOfRange, DbError::is_out_of_range),
+    (DbError::ScaleTooLarge, DbError::is_scale_too_large),
   ];
   for (i, (value, _)) in cases.iter().enumerate() {
     for (j, (_, predicate)) in cases.iter().enumerate() {
