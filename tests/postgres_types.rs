@@ -729,6 +729,47 @@ fn rounded_decimal_and_scaled_single_rounding() {
   assert_wrong_type_from_sql::<RS4x2>(&Type::INT4, &exact_wide_dscale);
 }
 
+/// A float is read by its shortest text: 0.01, whose nearest `f32` is below it and whose nearest
+/// `f64` above it, stays 0.01 in both directions. Only `Rounded` reads a float, and nothing writes
+/// one.
+#[test]
+fn rounded_reads_floats() {
+  type Cents = Decimal<U10, U2>;
+  type Unsigned = Decimal<U10, U2, u64>;
+
+  let cent: Cents = "0.01".parse().unwrap();
+  let real = [0x3c, 0x23, 0xd7, 0x0a];
+  let double = [0x3f, 0x84, 0x7a, 0xe1, 0x47, 0xae, 0x14, 0x7b];
+  for (ty, raw) in [(Type::FLOAT4, &real[..]), (Type::FLOAT8, &double[..])] {
+    assert!(<Rounded<Cents, Up> as FromSql<'_>>::accepts(&ty));
+    let up = Rounded::<Cents, Up>::from_sql(&ty, raw).unwrap();
+    assert_eq!(up.into_inner(), cent);
+    let down = Rounded::<Cents, Down>::from_sql(&ty, raw).unwrap();
+    assert_eq!(down.into_inner(), cent);
+    let scaled = Rounded::<Scaled<Cents>, Up>::from_sql(&ty, raw).unwrap();
+    assert_eq!(scaled.to_string(), "0.01");
+    assert_db_err::<Rounded<Cents, Up>>(&ty, &raw[1..], DbError::Malformed);
+
+    assert_wrong_type_to_sql(&Rounded::<Cents, Up>::new(cent), &ty);
+    assert_wrong_type_from_sql::<Cents>(&ty, raw);
+    assert_wrong_type_from_sql::<Scaled<Cents>>(&ty, raw);
+    assert_wrong_type_from_sql::<u31>(&ty, raw);
+    assert_wrong_type_from_sql::<i31>(&ty, raw);
+    assert_wrong_type_from_sql::<NonZeroU31>(&ty, raw);
+  }
+
+  for (float, error) in [
+    (f64::NAN, DbError::NotANumber),
+    (f64::NEG_INFINITY, DbError::Infinity),
+    (1e10, DbError::OutOfRange),
+  ] {
+    let raw = float.to_be_bytes();
+    assert_db_err::<Rounded<Cents, HalfEven>>(&Type::FLOAT8, &raw, error);
+  }
+  let below = (-0.01f64).to_be_bytes();
+  assert_db_err::<Rounded<Unsigned, HalfEven>>(&Type::FLOAT8, &below, DbError::Negative);
+}
+
 #[test]
 fn fixed_bytes_hash_and_bits_bytea() {
   let addr: Address = h!("0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045");

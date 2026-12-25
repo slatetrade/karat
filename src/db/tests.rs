@@ -32,8 +32,20 @@ use crate::{
   u320, u384, u448, u512, u576, u640, u704, u768, u832, u896, u960, u1024,
 };
 
+#[cfg(feature = "postgres-types")]
+mod number;
 mod ordered;
 mod text;
+
+/// The bytes that the hexadecimal digits in `text` write, in which a space can stand between two
+/// bytes.
+fn hex(text: &str) -> Vec<u8> {
+  let digits = text.replace(' ', "");
+  (0..digits.len())
+    .step_by(2)
+    .map(|k| u8::from_str_radix(&digits[k..k + 2], 16).expect("two hexadecimal digits"))
+    .collect()
+}
 
 /// Fails to compile if `$ty` implements `$trait`: `item` then belongs to two impls, and nothing
 /// says which is meant.

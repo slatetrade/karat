@@ -4,14 +4,14 @@
 //! `Arc`, and `triomphe::Arc`):
 //!
 //! - [`Decimal`], [`Scaled`], and [`Rounded`]: binary PostgreSQL `NUMERIC` (and `NUMERIC[]` via
-//!   `postgres-types`'s blanket `Vec` / slice support).
+//!   `postgres-types`'s blanket `Vec` / slice support). [`Rounded`] also reads `REAL` and
+//!   `DOUBLE PRECISION`, by the shortest text of the float.
 //! - [`FixedBytes`], [`FixedHash`], and [`FixedBits`]: binary PostgreSQL `BYTEA` (and `BYTEA[]`),
 //!   encoded as exact `BYTES` big-endian wire bytes with strict length and unused high-bit
 //!   validation on decode.
-//! - [`Uint`], [`Int`], [`NonZeroUint`], and [`NonZeroInt`]: `INT2` / `INT4` / `INT8`
-//!   where the bit width fits (`<= 15`/`31`/`63` unsigned, `<= 16`/`32`/`64` signed) plus binary
-//!   `NUMERIC` at every width; `FromSql` accepts `INT2`, `INT4`, `INT8`, and `NUMERIC`
-//!   polymorphically at every width.
+//! - [`Uint`], [`Int`], [`NonZeroUint`], and [`NonZeroInt`]: `INT2` / `INT4` / `INT8` where the bit
+//!   width fits (`<= 15`/`31`/`63` unsigned, `<= 16`/`32`/`64` signed) plus binary `NUMERIC` at
+//!   every width; `FromSql` accepts `INT2`, `INT4`, `INT8`, and `NUMERIC` at every width.
 //! - [`Wrapping`] and [`Saturating`]: transparent delegation to the inner type.
 
 extern crate alloc;
@@ -21,10 +21,8 @@ use ::postgres_types::{Format, FromSql, IsNull, ToSql, Type, WrongType, private:
 
 use super::{
   DbError,
-  pg_numeric::{
-    PgNumeric, decode_decimal, decode_int_i64, decode_int_numeric, decode_uint_i64,
-    decode_uint_numeric, encode_decimal, encode_scaled,
-  },
+  number::{FromNumber, Number},
+  pg_numeric::{PgNumeric, encode_decimal, encode_scaled},
   pg_wire::encode_integer,
 };
 use crate::{
@@ -101,29 +99,6 @@ fn bytes_err(error: TryFromSliceError) -> BoxError {
   })
 }
 
-#[inline]
-fn integer_accepts_from_sql(ty: &Type) -> bool {
-  matches!(*ty, Type::INT2 | Type::INT4 | Type::INT8 | Type::NUMERIC)
-}
-
-#[inline]
-fn read_be_i16(raw: &[u8]) -> SqlResult<i64> {
-  let bytes: [u8; 2] = raw.try_into().map_err(|_| box_err(DbError::Malformed))?;
-  Ok(i64::from(i16::from_be_bytes(bytes)))
-}
-
-#[inline]
-fn read_be_i32(raw: &[u8]) -> SqlResult<i64> {
-  let bytes: [u8; 4] = raw.try_into().map_err(|_| box_err(DbError::Malformed))?;
-  Ok(i64::from(i32::from_be_bytes(bytes)))
-}
-
-#[inline]
-fn read_be_i64(raw: &[u8]) -> SqlResult<i64> {
-  let bytes: [u8; 8] = raw.try_into().map_err(|_| box_err(DbError::Malformed))?;
-  Ok(i64::from_be_bytes(bytes))
-}
-
 /// Streams `len` big-endian bytes produced by `byte_at(index)` into `out` in
 /// [`BYTEA_STACK_BUF`]-byte stack chunks without allocating an intermediate buffer.
 #[cold]
@@ -142,7 +117,69 @@ fn extend_streamed_bytes(out: &mut BytesMut, len: usize, mut byte_at: impl FnMut
 }
 
 // ============================================================================
-// `Decimal`, `Scaled`, and `Rounded` (`Type::NUMERIC`)
+// Reading a number
+// ============================================================================
+
+/// The number in `raw`, which has the type `ty`, in its binary format.
+fn number<'a>(ty: &Type, raw: &'a [u8]) -> Result<Number<'a>, DbError> {
+  Ok(match *ty {
+    Type::INT2 => i64::from(i16::from_be_bytes(all_of(raw)?)).into(),
+    Type::INT4 => i64::from(i32::from_be_bytes(all_of(raw)?)).into(),
+    Type::INT8 => i64::from_be_bytes(all_of(raw)?).into(),
+    Type::FLOAT4 => f32::from_be_bytes(all_of(raw)?).into(),
+    Type::FLOAT8 => f64::from_be_bytes(all_of(raw)?).into(),
+    Type::NUMERIC => Number::Numeric(raw),
+    _ => return Err(DbError::UnexpectedType),
+  })
+}
+
+/// `raw` as an array, or the error of a value with more or fewer bytes than its type has.
+fn all_of<const N: usize>(raw: &[u8]) -> Result<[u8; N], DbError> {
+  raw.try_into().map_err(|_| DbError::Malformed)
+}
+
+/// Implements `FromSql` for types that read a number, each with the PostgreSQL types that it reads.
+macro_rules! read_numbers {
+  ($([$($generics:tt)*] [$($number:tt)*] [$($bounds:tt)*]: $($ty:ident)|+;)+) => {$(
+    #[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
+    impl<'a, $($generics)*> FromSql<'a> for $($number)*
+    where
+      $($bounds)*
+    {
+      /// Reads the number, or says with a [`DbError`] why this type does not hold it.
+      #[inline]
+      fn from_sql(ty: &Type, raw: &'a [u8]) -> SqlResult<Self> {
+        if !<Self as FromSql<'a>>::accepts(ty) {
+          return Err(Box::new(WrongType::new::<Self>(ty.clone())));
+        }
+        Ok(Self::from_number(number(ty, raw)?)?)
+      }
+
+      #[inline]
+      fn accepts(ty: &Type) -> bool {
+        matches!(*ty, $(Type::$ty)|+)
+      }
+    }
+  )+};
+}
+
+read_numbers! {
+  [I, F, R] [Decimal<I, F, R>] [R: Storage, (I, F): Layout<R>]: NUMERIC;
+  [I, F, R] [Scaled<Decimal<I, F, R>>] [R: Storage, (I, F): Layout<R>]: NUMERIC;
+  [I, F, R, P] [Rounded<Decimal<I, F, R>, P>]
+    [R: Storage, (I, F): Layout<R>, P: RoundingPolicy]: NUMERIC | FLOAT4 | FLOAT8;
+  [I, F, R, P] [Rounded<Scaled<Decimal<I, F, R>>, P>]
+    [R: Storage, (I, F): Layout<R>, P: RoundingPolicy]: NUMERIC | FLOAT4 | FLOAT8;
+  [B, R] [Uint<B, R>] [B: FitsBits<R>, R: UintRepr]: INT2 | INT4 | INT8 | NUMERIC;
+  [B, R] [Int<B, R>] [B: FitsBits<R>, R: IntRepr]: INT2 | INT4 | INT8 | NUMERIC;
+  [B, R] [NonZeroUint<B, R>]
+    [B: FitsBits<R::Integer>, R: NonZeroUintRepr]: INT2 | INT4 | INT8 | NUMERIC;
+  [B, R] [NonZeroInt<B, R>]
+    [B: FitsBits<R::Integer>, R: NonZeroIntRepr]: INT2 | INT4 | INT8 | NUMERIC;
+}
+
+// ============================================================================
+// `Decimal`, `Scaled`, and `Rounded` to `NUMERIC`
 // ============================================================================
 
 #[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
@@ -170,31 +207,6 @@ where
 }
 
 #[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
-impl<'a, I, F, R> FromSql<'a> for Decimal<I, F, R>
-where
-  R: Storage,
-  (I, F): Layout<R>,
-{
-  /// Decodes a PostgreSQL binary `NUMERIC` value strictly, returning [`DbError`] on
-  /// `NaN`, `±Infinity`, negative values for unsigned storages, overflow, or non-zero digits
-  /// below `10^-Fraction`.
-  #[inline]
-  fn from_sql(ty: &Type, raw: &'a [u8]) -> SqlResult<Self> {
-    if *ty != Type::NUMERIC {
-      return Err(Box::new(WrongType::new::<Self>(ty.clone())));
-    }
-    decode_decimal::<I, F, R>(raw, None)
-      .map(|decoded| decoded.value)
-      .map_err(box_err)
-  }
-
-  #[inline]
-  fn accepts(ty: &Type) -> bool {
-    *ty == Type::NUMERIC
-  }
-}
-
-#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
 impl<I, F, R> ToSql for Scaled<Decimal<I, F, R>>
 where
   R: Storage,
@@ -216,30 +228,6 @@ where
   }
 
   impl_to_sql_checked!();
-}
-
-#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
-impl<'a, I, F, R> FromSql<'a> for Scaled<Decimal<I, F, R>>
-where
-  R: Storage,
-  (I, F): Layout<R>,
-{
-  /// Decodes a PostgreSQL binary `NUMERIC` value strictly and preserves PostgreSQL's wire
-  /// `dscale`.
-  #[inline]
-  fn from_sql(ty: &Type, raw: &'a [u8]) -> SqlResult<Self> {
-    if *ty != Type::NUMERIC {
-      return Err(Box::new(WrongType::new::<Self>(ty.clone())));
-    }
-    decode_decimal::<I, F, R>(raw, None)
-      .map(|decoded| Self::new(decoded.value, decoded.dscale))
-      .map_err(box_err)
-  }
-
-  #[inline]
-  fn accepts(ty: &Type) -> bool {
-    *ty == Type::NUMERIC
-  }
 }
 
 #[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
@@ -266,31 +254,6 @@ where
 }
 
 #[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
-impl<'a, I, F, R, P> FromSql<'a> for Rounded<Decimal<I, F, R>, P>
-where
-  R: Storage,
-  (I, F): Layout<R>,
-  P: RoundingPolicy,
-{
-  /// Decodes a PostgreSQL binary `NUMERIC` value, rounding any excess fractional digits below
-  /// `10^-Fraction` once under `P::MODE`.
-  #[inline]
-  fn from_sql(ty: &Type, raw: &'a [u8]) -> SqlResult<Self> {
-    if *ty != Type::NUMERIC {
-      return Err(Box::new(WrongType::new::<Self>(ty.clone())));
-    }
-    decode_decimal::<I, F, R>(raw, Some(P::MODE))
-      .map(|decoded| Self::new(decoded.value))
-      .map_err(box_err)
-  }
-
-  #[inline]
-  fn accepts(ty: &Type) -> bool {
-    *ty == Type::NUMERIC
-  }
-}
-
-#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
 impl<I, F, R, P> ToSql for Rounded<Scaled<Decimal<I, F, R>>, P>
 where
   R: Storage,
@@ -311,39 +274,6 @@ where
   }
 
   impl_to_sql_checked!();
-}
-
-#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
-impl<'a, I, F, R, P> FromSql<'a> for Rounded<Scaled<Decimal<I, F, R>>, P>
-where
-  R: Storage,
-  (I, F): Layout<R>,
-  P: RoundingPolicy,
-{
-  /// Decodes a PostgreSQL binary `NUMERIC` value, rounding any excess fractional digits below
-  /// `10^-Fraction` once under `P::MODE`. Preserves PostgreSQL's `dscale` when exact, or uses
-  /// `Fraction` when rounding occurred.
-  #[inline]
-  fn from_sql(ty: &Type, raw: &'a [u8]) -> SqlResult<Self> {
-    if *ty != Type::NUMERIC {
-      return Err(Box::new(WrongType::new::<Self>(ty.clone())));
-    }
-    decode_decimal::<I, F, R>(raw, Some(P::MODE))
-      .map(|decoded| {
-        let scale = if decoded.exact {
-          decoded.dscale
-        } else {
-          Decimal::<I, F, R>::FRACTION as u16
-        };
-        Self::new(Scaled::new(decoded.value, scale))
-      })
-      .map_err(box_err)
-  }
-
-  #[inline]
-  fn accepts(ty: &Type) -> bool {
-    *ty == Type::NUMERIC
-  }
 }
 
 // ============================================================================
@@ -513,7 +443,7 @@ where
 }
 
 // ============================================================================
-// `Uint`, `Int`, `NonZeroUint`, and `NonZeroInt` (`INT2`/`INT4`/`INT8`/`NUMERIC`)
+// `Uint`, `Int`, `NonZeroUint`, and `NonZeroInt` to `INT2`, `INT4`, `INT8` and `NUMERIC`
 // ============================================================================
 
 #[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
@@ -557,31 +487,6 @@ where
   }
 
   impl_to_sql_checked!();
-}
-
-#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
-impl<'a, B, R> FromSql<'a> for Uint<B, R>
-where
-  B: FitsBits<R>,
-  R: UintRepr,
-{
-  /// Polymorphically decodes `INT2`, `INT4`, `INT8`, or `NUMERIC` into `Uint<B, R>`, enforcing
-  /// non-negativity, integrality, and range `[0, 2^Bits - 1]`.
-  #[inline]
-  fn from_sql(ty: &Type, raw: &'a [u8]) -> SqlResult<Self> {
-    match *ty {
-      Type::INT2 => decode_uint_i64(read_be_i16(raw)?, false).map_err(box_err),
-      Type::INT4 => decode_uint_i64(read_be_i32(raw)?, false).map_err(box_err),
-      Type::INT8 => decode_uint_i64(read_be_i64(raw)?, false).map_err(box_err),
-      Type::NUMERIC => decode_uint_numeric(raw, false).map_err(box_err),
-      _ => Err(Box::new(WrongType::new::<Self>(ty.clone()))),
-    }
-  }
-
-  #[inline]
-  fn accepts(ty: &Type) -> bool {
-    integer_accepts_from_sql(ty)
-  }
 }
 
 #[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
@@ -632,31 +537,6 @@ where
 }
 
 #[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
-impl<'a, B, R> FromSql<'a> for Int<B, R>
-where
-  B: FitsBits<R>,
-  R: IntRepr,
-{
-  /// Polymorphically decodes `INT2`, `INT4`, `INT8`, or `NUMERIC` into `Int<B, R>`, enforcing
-  /// integrality and two's-complement range `[-2^(Bits - 1), 2^(Bits - 1) - 1]`.
-  #[inline]
-  fn from_sql(ty: &Type, raw: &'a [u8]) -> SqlResult<Self> {
-    match *ty {
-      Type::INT2 => decode_int_i64(read_be_i16(raw)?, false).map_err(box_err),
-      Type::INT4 => decode_int_i64(read_be_i32(raw)?, false).map_err(box_err),
-      Type::INT8 => decode_int_i64(read_be_i64(raw)?, false).map_err(box_err),
-      Type::NUMERIC => decode_int_numeric(raw, false).map_err(box_err),
-      _ => Err(Box::new(WrongType::new::<Self>(ty.clone()))),
-    }
-  }
-
-  #[inline]
-  fn accepts(ty: &Type) -> bool {
-    integer_accepts_from_sql(ty)
-  }
-}
-
-#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
 impl<B, R> ToSql for NonZeroUint<B, R>
 where
   B: FitsBits<R::Integer>,
@@ -681,32 +561,6 @@ where
 }
 
 #[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
-impl<'a, B, R> FromSql<'a> for NonZeroUint<B, R>
-where
-  B: FitsBits<R::Integer>,
-  R: NonZeroUintRepr,
-{
-  /// Polymorphically decodes `INT2`, `INT4`, `INT8`, or `NUMERIC` into `NonZeroUint<B, R>`,
-  /// rejecting zero with [`DbError::Zero`] before allocating any heap storage.
-  #[inline]
-  fn from_sql(ty: &Type, raw: &'a [u8]) -> SqlResult<Self> {
-    let val = match *ty {
-      Type::INT2 => decode_uint_i64::<B, R::Integer>(read_be_i16(raw)?, true).map_err(box_err)?,
-      Type::INT4 => decode_uint_i64::<B, R::Integer>(read_be_i32(raw)?, true).map_err(box_err)?,
-      Type::INT8 => decode_uint_i64::<B, R::Integer>(read_be_i64(raw)?, true).map_err(box_err)?,
-      Type::NUMERIC => decode_uint_numeric::<B, R::Integer>(raw, true).map_err(box_err)?,
-      _ => return Err(Box::new(WrongType::new::<Self>(ty.clone()))),
-    };
-    Ok(Self::known(val))
-  }
-
-  #[inline]
-  fn accepts(ty: &Type) -> bool {
-    integer_accepts_from_sql(ty)
-  }
-}
-
-#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
 impl<B, R> ToSql for NonZeroInt<B, R>
 where
   B: FitsBits<R::Integer>,
@@ -727,32 +581,6 @@ where
   }
 
   impl_to_sql_checked!();
-}
-
-#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
-impl<'a, B, R> FromSql<'a> for NonZeroInt<B, R>
-where
-  B: FitsBits<R::Integer>,
-  R: NonZeroIntRepr,
-{
-  /// Polymorphically decodes `INT2`, `INT4`, `INT8`, or `NUMERIC` into `NonZeroInt<B, R>`,
-  /// rejecting zero with [`DbError::Zero`] before allocating any heap storage.
-  #[inline]
-  fn from_sql(ty: &Type, raw: &'a [u8]) -> SqlResult<Self> {
-    let val = match *ty {
-      Type::INT2 => decode_int_i64::<B, R::Integer>(read_be_i16(raw)?, true).map_err(box_err)?,
-      Type::INT4 => decode_int_i64::<B, R::Integer>(read_be_i32(raw)?, true).map_err(box_err)?,
-      Type::INT8 => decode_int_i64::<B, R::Integer>(read_be_i64(raw)?, true).map_err(box_err)?,
-      Type::NUMERIC => decode_int_numeric::<B, R::Integer>(raw, true).map_err(box_err)?,
-      _ => return Err(Box::new(WrongType::new::<Self>(ty.clone()))),
-    };
-    Ok(Self::known(val))
-  }
-
-  #[inline]
-  fn accepts(ty: &Type) -> bool {
-    integer_accepts_from_sql(ty)
-  }
 }
 
 // ============================================================================

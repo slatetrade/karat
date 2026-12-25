@@ -58,6 +58,9 @@ macro_rules! held_types {
 
 mod error;
 mod ordered;
+// What the drivers share, in a build that has one.
+#[cfg(feature = "postgres-types")]
+mod number;
 #[cfg(feature = "postgres-types")]
 mod pg_numeric;
 #[cfg(feature = "postgres-types")]
