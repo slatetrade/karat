@@ -98,7 +98,7 @@ jobs:
     - name: Run build
       run: |
         cargo hack build --each-feature
-        cargo hack build --feature-powerset --depth 2 --group-features alloy-primitives,async-graphql
+        cargo hack build --feature-powerset --depth 2 --group-features alloy-primitives,async-graphql --group-features bytemuck,zerocopy
 
   test:
     name: test
