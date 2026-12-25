@@ -6,7 +6,8 @@ use core::{cmp::Ordering, num::FpCategory};
 use super::{
   Float, FloatClass,
   format::{
-    Binary64, Binary128, BinaryFormat, FloatCore, FloatLayout, FloatRepr, FloatValues, Spec, Values,
+    Binary64, Binary128, BinaryFormat, FloatCore, FloatLayout, FloatRepr, FloatValues, NanEncoding,
+    Spec, Values,
   },
   round, word,
 };
@@ -576,6 +577,55 @@ macro_rules! float_neighbor_methods {
   };
 }
 
+/// Emits the arithmetic of the encodings that have NaNs, in the second impl block of a storage.
+macro_rules! float_arithmetic_methods {
+  () => {
+    /// Returns `self + rhs`, the exact sum rounded once with `mode`.
+    ///
+    /// The first NaN operand comes back quieted, and infinities of opposite signs give the default
+    /// NaN. An exact sum of zero is `+0`, or `-0` under [`RoundingMode::Floor`], but two zeros of
+    /// one sign keep it. An unsupported [`X87`](crate::X87) operand gives the default NaN.
+    #[must_use]
+    #[inline]
+    pub const fn add_round(&self, rhs: &Self, mode: RoundingMode) -> Self {
+      Self::of_word(kernel_word!(add(self, rhs; mode)))
+    }
+
+    /// Returns `self - rhs`, the exact difference rounded once with `mode`.
+    ///
+    /// It is the sum of `self` and `-rhs`, but a NaN `rhs` keeps its own sign. See
+    /// [`add_round`](Self::add_round) for the rules on NaNs, infinities, zeros and unsupported
+    /// [`X87`](crate::X87) operands.
+    #[must_use]
+    #[inline]
+    pub const fn sub_round(&self, rhs: &Self, mode: RoundingMode) -> Self {
+      Self::of_word(kernel_word!(sub(self, rhs; mode)))
+    }
+
+    /// Returns `self * rhs`, the exact product rounded once with `mode`.
+    ///
+    /// The first NaN operand comes back quieted, and a zero times an infinity gives the default
+    /// NaN. A product that is zero or rounds to zero has the sign of the exact product. An
+    /// unsupported [`X87`](crate::X87) operand gives the default NaN.
+    #[must_use]
+    #[inline]
+    pub const fn mul_round(&self, rhs: &Self, mode: RoundingMode) -> Self {
+      Self::of_word(kernel_word!(mul(self, rhs; mode)))
+    }
+
+    /// Returns the mean of `self` and `rhs`, `(self + rhs) / 2`, the exact value rounded once to
+    /// nearest, ties to even.
+    ///
+    /// It does not overflow for two finite operands. NaNs, infinities and zeros behave as in
+    /// [`add_round`](Self::add_round).
+    #[must_use]
+    #[inline]
+    pub const fn midpoint(&self, rhs: &Self) -> Self {
+      Self::of_word(kernel_word!(midpoint(self, rhs)))
+    }
+  };
+}
+
 /// Panics when `from_bits` receives a storage value with a bit set at index `BITS` or above.
 #[cold]
 #[track_caller]
@@ -831,6 +881,13 @@ macro_rules! float_storage {
       float_convert_methods!();
       float_integral_methods!();
       float_neighbor_methods!();
+    }
+
+    impl<E, M, C: NanEncoding> Float<E, M, C, $repr>
+    where
+      (E, M, C): FloatLayout<$repr>,
+    {
+      float_arithmetic_methods!();
     }
   };
   ([$limb:ident; N], $layer:ident) => {
@@ -1100,6 +1157,13 @@ macro_rules! float_storage {
       float_convert_methods!();
       float_integral_methods!();
       float_neighbor_methods!();
+    }
+
+    impl<E, M, C: NanEncoding, const N: usize> Float<E, M, C, [$limb; N]>
+    where
+      (E, M, C): FloatLayout<[$limb; N]>,
+    {
+      float_arithmetic_methods!();
     }
   };
 }

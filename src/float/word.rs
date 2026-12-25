@@ -1,7 +1,7 @@
 //! Bit patterns of the value constants of each binary floating-point format, computed once as
 //! `u128` words, and the kernels on the bits: classification, sign, order, rounding, unpacking,
-//! integral rounding, neighbors and the shortest decimal digits, in a `u32` family for the formats
-//! of up to 32 bits and a `u128` family for the wider ones.
+//! arithmetic, integral rounding, neighbors and the shortest decimal digits, in a `u32` family for
+//! the formats of up to 32 bits and a `u128` family for the wider ones.
 
 use super::format::{Encoding, Spec};
 
@@ -124,7 +124,7 @@ pub(super) const fn neg_infinity<F: Spec>() -> u128 {
 }
 
 macro_rules! kernels {
-  ($family:ident, $word:ty) => {
+  ($family:ident, $word:ident) => {
     #[doc = concat!("The kernels on the bits of a format, in a `", stringify!($word), "`.")]
     pub(super) mod $family {
       use core::{cmp::Ordering, num::FpCategory};
@@ -610,16 +610,25 @@ macro_rules! kernels {
         }
       }
 
+      /// The result of an operation on `a` and `b` if one of them is a NaN: the default NaN if
+      /// either is unsupported, and otherwise the first NaN, quieted.
+      #[inline(always)]
+      const fn propagate<F: Spec>(a: $word, b: $word) -> Option<$word> {
+        if is_unsupported::<F>(a) || is_unsupported::<F>(b) {
+          Some(default_nan::<F>())
+        } else if is_nan::<F>(a) {
+          Some(quiet::<F>(a))
+        } else if is_nan::<F>(b) {
+          Some(quiet::<F>(b))
+        } else {
+          None
+        }
+      }
+
       #[inline]
       pub(in crate::float) const fn maximum<F: Spec>(a: $word, b: $word) -> $word {
-        if is_unsupported::<F>(a) || is_unsupported::<F>(b) {
-          return default_nan::<F>();
-        }
-        if is_nan::<F>(a) {
-          return quiet::<F>(a);
-        }
-        if is_nan::<F>(b) {
-          return quiet::<F>(b);
+        if let Some(nan) = propagate::<F>(a, b) {
+          return nan;
         }
         if value_key::<F>(b) > value_key::<F>(a) {
           b
@@ -630,14 +639,8 @@ macro_rules! kernels {
 
       #[inline]
       pub(in crate::float) const fn minimum<F: Spec>(a: $word, b: $word) -> $word {
-        if is_unsupported::<F>(a) || is_unsupported::<F>(b) {
-          return default_nan::<F>();
-        }
-        if is_nan::<F>(a) {
-          return quiet::<F>(a);
-        }
-        if is_nan::<F>(b) {
-          return quiet::<F>(b);
+        if let Some(nan) = propagate::<F>(a, b) {
+          return nan;
         }
         if value_key::<F>(b) < value_key::<F>(a) {
           b
@@ -826,6 +829,136 @@ macro_rules! kernels {
           overflow: false,
           inexact,
         }
+      }
+
+      /// A result that needed no rounding.
+      #[inline(always)]
+      const fn unrounded(bits: $word) -> Packed<$word> {
+        Packed {
+          bits,
+          overflow: false,
+          inexact: false,
+        }
+      }
+
+      /// `value / 2^shift` rounded to odd: the quotient, with its lowest bit set if a bit below it
+      /// was.
+      #[inline]
+      const fn shift_right_odd(value: $word, shift: u32) -> $word {
+        if shift >= $word::BITS {
+          (value != 0) as $word
+        } else {
+          (value >> shift) | (value & (((1 as $word) << shift) - 1) != 0) as $word
+        }
+      }
+
+      /// `(a + b) * 2^scale`, or `(a - b) * 2^scale` if `subtract`, rounded once with `mode`.
+      #[inline]
+      const fn sum<F: Spec>(
+        a: $word,
+        b: $word,
+        subtract: bool,
+        scale: i32,
+        mode: RoundingMode,
+      ) -> Packed<$word> {
+        if let Some(nan) = propagate::<F>(a, b) {
+          return unrounded(nan);
+        }
+        // A difference adds `-b`. A NaN keeps its sign, and has returned.
+        let b = if subtract { neg::<F>(b) } else { b };
+        let (a_negative, b_negative) = (is_sign_negative::<F>(a), is_sign_negative::<F>(b));
+        if is_infinite::<F>(a) {
+          let invalid = is_infinite::<F>(b) && a_negative != b_negative;
+          return unrounded(if invalid { default_nan::<F>() } else { a });
+        }
+        if is_infinite::<F>(b) {
+          return unrounded(b);
+        }
+        let (a, b) = (parts::<F>(a), parts::<F>(b));
+        // `x` has the larger exponent, and `negative` is its sign.
+        let (x, y, negative, other) = if a.1 < b.1 {
+          (b, a, b_negative, a_negative)
+        } else {
+          (a, b, a_negative, b_negative)
+        };
+        let large = x.0 << 3;
+        let small = shift_right_odd(y.0 << 3, x.1.abs_diff(y.1));
+        let (negative, significand) = if negative == other {
+          (negative, large + small)
+        } else if large >= small {
+          (negative, large - small)
+        } else {
+          // The exponents are equal, so nothing was shifted out.
+          (other, small - large)
+        };
+        if significand == 0 {
+          let negative = if a_negative == b_negative {
+            a_negative
+          } else {
+            matches!(mode, RoundingMode::Floor)
+          };
+          return unrounded(signed::<F>(negative, 0));
+        }
+        round_pack::<F>(negative, x.1 - 3 + scale, significand, false, mode)
+      }
+
+      #[inline]
+      pub(in crate::float) const fn add<F: Spec>(a: $word, b: $word, mode: RoundingMode) -> $word {
+        sum::<F>(a, b, false, 0, mode).bits
+      }
+
+      #[inline]
+      pub(in crate::float) const fn sub<F: Spec>(a: $word, b: $word, mode: RoundingMode) -> $word {
+        sum::<F>(a, b, true, 0, mode).bits
+      }
+
+      #[inline]
+      pub(in crate::float) const fn midpoint<F: Spec>(a: $word, b: $word) -> $word {
+        sum::<F>(a, b, false, -1, RoundingMode::HalfEven).bits
+      }
+
+      /// `a * b`, rounded once with `mode`.
+      #[inline]
+      const fn product<F: Spec>(a: $word, b: $word, mode: RoundingMode) -> Packed<$word> {
+        if let Some(nan) = propagate::<F>(a, b) {
+          return unrounded(nan);
+        }
+        let negative = is_sign_negative::<F>(a) != is_sign_negative::<F>(b);
+        let zero = is_zero::<F>(a) || is_zero::<F>(b);
+        if is_infinite::<F>(a) || is_infinite::<F>(b) {
+          return unrounded(if zero {
+            default_nan::<F>()
+          } else {
+            signed::<F>(negative, super::infinity::<F>() as $word)
+          });
+        }
+        if zero {
+          return unrounded(signed::<F>(negative, 0));
+        }
+        let (a, b) = (parts::<F>(a), parts::<F>(b));
+        let exponent = a.1 + b.1;
+        if 2 * F::PRECISION <= $word::BITS {
+          return round_pack::<F>(negative, exponent, a.0 * b.0, false, mode);
+        }
+        let (low, high) = crate::int::$word::carrying_mul_add(a.0, b.0, 0, 0);
+        if high == 0 {
+          return round_pack::<F>(negative, exponent, low, false, mode);
+        }
+        // The top word of the product, and a sticky bit for the bits below it.
+        let free = high.leading_zeros();
+        let dropped = $word::BITS - free;
+        round_pack::<F>(
+          negative,
+          exponent + dropped as i32,
+          (high << free) | (low >> dropped),
+          low << free != 0,
+          mode,
+        )
+      }
+
+      #[inline]
+      pub(in crate::float) const fn mul<F: Spec>(a: $word, b: $word, mode: RoundingMode) -> $word {
+        product::<F>(a, b, mode).bits
       }
 
       /// Takes an encoding of `F` apart into its category, sign, exponent and significand or NaN
