@@ -27,18 +27,18 @@ use typenum::{IsLessOrEqual, LeEq, U18};
 use self::alloc::boxed::Box;
 use super::{
   CanonicalText, Coefficient, CoefficientValue, DbError, OrderedBytes, OrderedValue, TextValue,
+  bytes::{read_bits, read_seq},
   number::{FromNumber, Number},
-  pg_numeric::{PgNumeric, encode_decimal, encode_scaled},
-  pg_wire::encode_integer,
+  pg_wire::{PgNumeric, encode_decimal, encode_integer, encode_scaled},
   sealed::FitsCoefficient,
 };
 use crate::{
-  BytesRepr, Decimal, FitsBits, FitsBytes, FixedBits, FixedByteSeq, FixedBytes, FixedHash, Int,
-  IntRepr, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint, NonZeroUintRepr, Rounded,
-  RoundingPolicy, Saturating, Scaled, Storage, TryFromSliceError, Uint, UintRepr, Wrapping,
+  BytesRepr, Decimal, FitsBits, FitsBytes, FixedBits, FixedBytes, FixedHash, Int, IntRepr, Layout,
+  NonZeroInt, NonZeroIntRepr, NonZeroUint, NonZeroUintRepr, Rounded, RoundingPolicy, Saturating,
+  Scaled, Storage, Uint, UintRepr, Wrapping,
   integer::{Parts, byte_count},
   layout::Token,
-  width::{IntCore, UintCore},
+  width::IntCore,
 };
 
 /// Stack chunk size used when streaming `BYTEA` payloads wider than one chunk into `BytesMut`.
@@ -96,14 +96,6 @@ fn int_accepts_to_sql(bits: u32, ty: &Type) -> bool {
     Type::INT8 => bits <= 64,
     _ => false,
   }
-}
-
-/// The error of bytes that are not those of a value of their type.
-fn bytes_err(error: TryFromSliceError) -> BoxError {
-  box_err(match error {
-    TryFromSliceError::Length => DbError::Length,
-    TryFromSliceError::Overflow => DbError::OutOfRange,
-  })
 }
 
 /// Streams `len` big-endian bytes produced by `byte_at(index)` into `out` in
@@ -327,7 +319,7 @@ where
     if *ty != Type::BYTEA {
       return Err(Box::new(WrongType::new::<Self>(ty.clone())));
     }
-    <Self as FixedByteSeq>::try_from_slice(raw).map_err(bytes_err)
+    Ok(read_seq(raw)?)
   }
 
   #[inline]
@@ -372,7 +364,7 @@ where
     if *ty != Type::BYTEA {
       return Err(Box::new(WrongType::new::<Self>(ty.clone())));
     }
-    <Self as FixedByteSeq>::try_from_slice(raw).map_err(bytes_err)
+    Ok(read_seq(raw)?)
   }
 
   #[inline]
@@ -432,16 +424,7 @@ where
     if *ty != Type::BYTEA {
       return Err(Box::new(WrongType::new::<Self>(ty.clone())));
     }
-    let bytes = byte_count(B::U32);
-    if raw.len() != bytes {
-      return Err(box_err(DbError::Length));
-    }
-    let inline = <R::Inline as UintCore>::checked_read_bytes(raw, true, B::U32, Token::new())
-      .ok_or(DbError::OutOfRange)?;
-    Ok(Self::from_uint(Uint::wrap(R::from_inline(
-      inline,
-      Token::new(),
-    ))))
+    Ok(read_bits(raw)?)
   }
 
   #[inline]
