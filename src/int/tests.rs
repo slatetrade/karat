@@ -3333,6 +3333,26 @@ mod float {
             ),
             "{x}"
           );
+          assert_eq!(
+            int::$uint::leading(x),
+            int::float::Leading {
+              negative: false,
+              significand: u128::from(x),
+              exponent: 0,
+              sticky: false,
+            },
+            "unsigned leading {x}"
+          );
+          assert_eq!(
+            int::$int::leading(y),
+            int::float::Leading {
+              negative: y < 0,
+              significand: u128::from(y.unsigned_abs()),
+              exponent: 0,
+              sticky: false,
+            },
+            "signed leading {y}"
+          );
         }
       }
       check($widths, $patterns);

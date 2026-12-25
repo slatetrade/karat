@@ -11,6 +11,7 @@ use super::{FloatRepr, X87};
 use crate::bigint::{Limb, Tier, floats::Words, structured_patterns, tier};
 
 mod bits;
+mod bridge;
 mod classes;
 mod convert;
 mod exact;

@@ -7,18 +7,21 @@ use core::num::FpCategory;
 
 use typenum::{U1, U2, U3, U4, U5, U7, U8, U10, U15, U64, U112};
 
-use sealed::{Source, Target};
+pub(crate) use sealed::Source;
+use sealed::Target;
 
+pub(crate) use super::round::Unpacked;
 use super::{
   Float,
   format::{
-    Binary32, Binary64, Encoding, FiniteOnly, FloatLayout, FloatRepr, Ieee, NanOnly, Spec, X87,
+    Binary32, Binary64, Binary128, BinaryFormat, Encoding, FiniteOnly, FloatLayout, FloatRepr,
+    Ieee, NanOnly, Spec, X87,
   },
-  round::{self, Outcome, Unpacked},
+  round::{self, Outcome},
   traits::BinaryFloat,
   word,
 };
-use crate::{FromFloatError, RoundingMode, layout::Token};
+use crate::{FromFloatError, RoundingMode, aliases::f128, int::float::Leading, layout::Token};
 
 mod sealed {
   use super::Unpacked;
@@ -45,10 +48,12 @@ mod sealed {
 /// A value that converts into a float: what `round_from`, `saturating_from`, `checked_from` and
 /// `exact_from` of [`BinaryFloat`] take.
 ///
-/// The sources are every [`Float`] in every storage, `f32`, `f64`, the unsigned native integers
-/// `u8` to `u128` and `usize`, the signed native integers `i8` to `i128` and `isize`, and a
-/// reference `&S` to a source `S`, through any number of references. A source gives its whole
-/// value, so a conversion rounds once, whatever the two types are.
+/// The sources are every [`Float`] in every storage, `f32`, `f64`, [`Uint`](crate::Uint),
+/// [`Int`](crate::Int), [`NonZeroUint`](crate::NonZeroUint) and [`NonZeroInt`](crate::NonZeroInt)
+/// in every storage, the unsigned native integers `u8` to `u128` and `usize`, the signed native
+/// integers `i8` to `i128` and `isize`, their [`core::num::NonZero`], and a reference `&S` to a
+/// source `S`, through any number of references. A source gives its whole value, so a conversion
+/// rounds once, whatever the two types are.
 ///
 /// ```
 /// use karat::{BinaryFloat, FloatSource, RoundingMode, f8e5m2};
@@ -69,7 +74,7 @@ mod sealed {
 #[diagnostic::on_unimplemented(
   message = "`{Self}` does not convert into a float",
   label = "not a source of a float conversion",
-  note = "the sources are every `Float`, `f32`, `f64`, the native integers, and references to them"
+  note = "the sources are every `Float`, `f32`, `f64`, `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, the native integers and their `NonZero`, and references to them"
 )]
 pub trait FloatSource: Source {}
 
@@ -119,7 +124,7 @@ impl Source for f64 {
 impl FloatSource for f64 {}
 
 /// The integer of `magnitude` with the sign `negative`, taken apart. A zero is positive.
-const fn of_integer(negative: bool, magnitude: u128) -> Unpacked {
+pub(crate) const fn of_integer(negative: bool, magnitude: u128) -> Unpacked {
   let zero = magnitude == 0;
   Unpacked {
     category: if zero {
@@ -132,6 +137,35 @@ const fn of_integer(negative: bool, magnitude: u128) -> Unpacked {
     significand: magnitude,
     sticky: false,
   }
+}
+
+/// An integer taken apart, from its leading bits.
+pub(crate) const fn of_leading(leading: Leading) -> Unpacked {
+  // An integer of more bits than this overflows every format, whatever its exponent.
+  const MOST: u32 = 1 << 20;
+  let exponent = if leading.exponent < MOST {
+    leading.exponent
+  } else {
+    MOST
+  };
+  Unpacked {
+    exponent: exponent as i32,
+    sticky: leading.sticky,
+    ..of_integer(leading.negative, leading.significand)
+  }
+}
+
+/// The `f128` nearest to the integer of `leading`, ties to even.
+pub(crate) const fn f128_of(leading: Leading) -> f128 {
+  Float::wrap(round::convert::<Binary128>(of_leading(leading), RoundingMode::HalfEven).bits)
+}
+
+/// Whether the format `T` holds every integer of `bits` bits, in two's complement if `signed`: the
+/// largest one has every bit set, and the smallest is a power of two.
+pub(crate) const fn holds_integers<T: BinaryFormat>(bits: u32, signed: bool) -> bool {
+  let ones = if signed { bits - 1 } else { bits };
+  holds_value::<T>(of_integer(false, (1 << ones) - 1))
+    && (!signed || holds_value::<T>(of_integer(true, 1 << ones)))
 }
 
 /// Makes the native integers of each sign sources: an integer is its magnitude at the exponent

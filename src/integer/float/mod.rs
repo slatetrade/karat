@@ -18,11 +18,16 @@ use sealed::HoldsExactly;
 
 use super::{Int, Uint, cast, traits::Sealed};
 use crate::{
-  FromFloatError, RoundingMode,
+  FloatSource, FromFloatError, RoundingMode,
+  aliases::f128,
   int::{self, float::FloatFormat},
   layout::Token,
   width::{FitsBits, IntCore, IntRepr, UintCore, UintRepr},
 };
+
+mod bridge;
+
+pub(super) use crate::float::convert::f128_of;
 
 mod sealed {
   /// Implemented only for `B1`, the result of the comparison of `Bits` with the width whose every
@@ -299,6 +304,16 @@ macro_rules! float_methods {
         Err(error) => Err(error),
       }
     }
+
+    /// Converts the value to the nearest [`f128`](crate::aliases::f128), ties to even, as
+    /// [`to_f64`](Self::to_f64) converts it to an `f64`. A magnitude of at most 113 bits converts
+    /// exactly. One that rounds to `2^16384` or more, which only a width of more than 16,383 bits
+    /// holds, gives the infinity of the sign of the value, and zero gives `+0`.
+    #[must_use]
+    #[inline]
+    pub const fn to_f128(&self) -> $crate::aliases::f128 {
+      float::f128_of(float_methods!(@own $args leading(self)))
+    }
   };
 }
 
@@ -345,7 +360,7 @@ macro_rules! float_methods {
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
-pub trait IntegerFloat: Sealed + Sized {
+pub trait IntegerFloat: Sealed + Sized + FloatSource {
   /// Converts the value to the nearest `f64`, ties to even, or to the infinity of its sign if its
   /// magnitude rounds to `2^1024` or more; zero gives `+0.0`.
   #[must_use]
@@ -441,6 +456,14 @@ pub trait IntegerFloat: Sealed + Sized {
   /// [`NegOverflow`](FromFloatError::NegOverflow) below it, and then
   /// [`Inexact`](FromFloatError::Inexact) for a value in the range that has a fraction.
   fn exact_from_f32(value: f32) -> Result<Self, FromFloatError>;
+
+  /// Converts the value to the nearest [`f128`](crate::aliases::f128), ties to even, or to the
+  /// infinity of its sign if its magnitude rounds to `2^16384` or more; zero gives `+0`.
+  #[must_use]
+  #[inline]
+  fn to_f128(&self) -> f128 {
+    f128::round_from(self, RoundingMode::HalfEven)
+  }
 }
 
 /// Implements [`IntegerFloat`] for [`Uint`] and [`Int`], written `Integer: Repr, Core`, with the

@@ -11,7 +11,7 @@ pub use traits::{BinaryFloat, FloatInfinity, FloatNan};
 
 use format::{FloatValues, Spec};
 
-mod convert;
+pub(crate) mod convert;
 mod format;
 mod power;
 mod round;

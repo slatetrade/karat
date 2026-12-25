@@ -55,7 +55,7 @@ macro_rules! native {
       use core::{cmp::Ordering, num::ParseIntError};
 
       use super::{
-        float::{self, FloatFormat, Rounded},
+        float::{self, FloatFormat, Leading, Rounded},
         order, parse_errors, slice,
       };
       use crate::{
@@ -1092,6 +1092,17 @@ macro_rules! native {
         }
       }
 
+      /// The leading bits of `value`, which are all of it.
+      #[inline]
+      pub(crate) const fn leading(value: $uint) -> Leading {
+        Leading {
+          negative: false,
+          significand: value as u128,
+          exponent: 0,
+          sticky: false,
+        }
+      }
+
       /// Writes the low `out.len()` bytes of `value` to `out`, least significant first, or most
       /// significant first if `big_endian`. Requires `out.len() <= BITS / 8`.
       pub(crate) const fn write_bytes(value: $uint, out: &mut [u8], big_endian: bool) {
@@ -1189,7 +1200,7 @@ macro_rules! native {
       use core::{cmp::Ordering, num::ParseIntError};
 
       use super::{
-        float::{self, FloatFormat, Rounded},
+        float::{self, FloatFormat, Leading, Rounded},
         order, parse_errors, slice,
       };
       use crate::{FromFloatError, rounding::RoundingMode};
@@ -2078,6 +2089,17 @@ macro_rules! native {
             })
           }
           Err(error) => Err(error),
+        }
+      }
+
+      /// The leading bits of `value`, which are all of it.
+      #[inline]
+      pub(crate) const fn leading(value: $int) -> Leading {
+        Leading {
+          negative: value < 0,
+          significand: value.unsigned_abs() as u128,
+          exponent: 0,
+          sticky: false,
         }
       }
 

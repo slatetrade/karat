@@ -244,7 +244,7 @@ macro_rules! limb_layer {
     use $crate::{
       FromFloatError,
       int::{
-        float::{self, FloatFormat, Rounded},
+        float::{self, FloatFormat, Leading, Rounded},
         order, parse_errors, slice,
       },
       layout::Work,
@@ -13582,6 +13582,62 @@ macro_rules! limb_layer {
       magnitude_float_bits(value, false, format)
     }
 
+    /// The leading bits of the integer in `value`, read in two's complement if `negative`, which
+    /// must then be its sign, and unsigned otherwise. It copies no limbs: it reads those above the
+    /// highest one and below the lowest one, and three words.
+    pub(crate) const fn leading_of<const N: usize>(value: &[Limb; N], negative: bool) -> Leading {
+      // Flipped, the bits of a negative value are those of its magnitude less one.
+      let flip: Limb = if negative { Limb::MAX } else { 0 };
+      let flip_word: u64 = if negative { u64::MAX } else { 0 };
+      let mut top = N;
+      while top > 0 && value[top - 1] == flip {
+        top -= 1;
+      }
+      // The bits below the window of 128 bits.
+      let dropped = if top == 0 {
+        0
+      } else {
+        let log = (top - 1) as u32 * Limb::BITS + (value[top - 1] ^ flip).ilog2();
+        log.saturating_sub(127)
+      };
+      let (index, offset) = ((dropped / 64) as usize, dropped % 64);
+      let low = (extended_word(value, index, flip) ^ flip_word) as u128;
+      let middle = (extended_word(value, index + 1, flip) ^ flip_word) as u128;
+      let high = (extended_word(value, index + 2, flip) ^ flip_word) as u128;
+      let window = if offset == 0 {
+        middle << 64 | low
+      } else {
+        (middle << 64 | low) >> offset | high << (128 - offset)
+      };
+      let whole = match lowest_one(value) {
+        Some(lowest) => lowest >= dropped,
+        None => true,
+      };
+      // The one that the flipped bits lack comes through the ones below the window, unless a one of
+      // the value stands there and stops it.
+      let (significand, carry) = window.overflowing_add((negative && whole) as u128);
+      if carry {
+        return Leading {
+          negative,
+          significand: 1 << 127,
+          exponent: dropped + 1,
+          sticky: false,
+        };
+      }
+      Leading {
+        negative,
+        significand,
+        exponent: dropped,
+        sticky: !whole,
+      }
+    }
+
+    /// The leading bits of `value`, an unsigned integer, as [`leading_of`] gives them.
+    #[inline]
+    pub(crate) const fn leading<const N: usize>(value: &[Limb; N]) -> Leading {
+      leading_of(value, false)
+    }
+
     /// `rounded`, a float rounded to an integer, as a value of `bits` bits, or the error of a value
     /// outside their range: `NegOverflow` for a negative value but zero, and `PosOverflow` for a
     /// magnitude of more than `bits` bits. Requires `bits <= B * N`.
@@ -13806,7 +13862,7 @@ macro_rules! limb_layer {
     use $crate::{
       FromFloatError,
       int::{
-        float::{self, FloatFormat, Rounded},
+        float::{self, FloatFormat, Leading, Rounded},
         order, parse_errors, slice,
       },
       layout::Work,
@@ -15987,6 +16043,12 @@ macro_rules! limb_layer {
     #[inline]
     pub(crate) const fn float_bits<const N: usize>(value: &[Limb; N], format: FloatFormat) -> u64 {
       $unsigned::magnitude_float_bits(&unsigned_abs(value), is_negative(value), format)
+    }
+
+    /// The leading bits of `value`, an integer in two's complement, as the lower layer gives them.
+    #[inline]
+    pub(crate) const fn leading<const N: usize>(value: &[Limb; N]) -> Leading {
+      $unsigned::leading_of(value, is_negative(value))
     }
 
     /// `rounded`, a float rounded to an integer, as a value of `bits` bits in two's complement, or

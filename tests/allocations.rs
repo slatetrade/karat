@@ -1145,6 +1145,16 @@ mod boxed {
     assert!(allocates!(1, 0; Boxed::exact_from_f64(5.0)).is_ok());
   }
 
+  /// Converting a boxed integer into a float allocates nothing.
+  #[test]
+  fn float_bridge_allocates_only_what_it_returns() {
+    use karat::{RoundingMode, aliases::f128};
+
+    let (x, _) = pair();
+    allocates!(0, 0; f128::round_from(&x, RoundingMode::HalfEven));
+    allocates!(0, 0; IntegerFloat::to_f128(&x));
+  }
+
   /// The forms of `karat::db` over a box: as for the decimals, and zero is refused before a
   /// non-zero integer is built.
   #[test]
@@ -2341,6 +2351,16 @@ macro_rules! shared_storage {
         assert!(allocates!(1, 0; SharedNonZero::checked_cast_from(5u64)).is_some());
         assert!(allocates!(0, 0; Shared::exact_from_f64(0.5)).is_err());
         assert!(allocates!(1, 0; Shared::exact_from_f64(5.0)).is_ok());
+      }
+
+      /// Converting a shared integer into a float allocates nothing.
+      #[test]
+      fn float_bridge_allocates_only_what_it_returns() {
+        use karat::{RoundingMode, aliases::f128};
+
+        let (x, _) = pair();
+        allocates!(0, 0; f128::round_from(&x, RoundingMode::HalfEven));
+        allocates!(0, 0; IntegerFloat::to_f128(&x));
       }
 
       /// The casts of the cast traits build their target from the words of their source, also

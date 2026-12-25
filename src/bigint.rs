@@ -1467,7 +1467,7 @@ pub(crate) mod floats {
   use super::model;
   use crate::{
     FromFloatError, RoundingMode,
-    int::float::{FloatFormat, FloatParts, Rounded, float_parts_f32, float_parts_f64},
+    int::float::{FloatFormat, FloatParts, Leading, Rounded, float_parts_f32, float_parts_f64},
   };
 
   /// A float of the tests, `f64` or `f32`: what the models read of it, and the conversions of std
@@ -1729,6 +1729,43 @@ pub(crate) mod floats {
       F::of_u64(top | u64::from(sticky)).scale(dropped)
     };
     if negative { float.negate() } else { float }
+  }
+
+  /// The leading bits of the integer of `p`, read in two's complement if `signed` and unsigned
+  /// otherwise, computed from the bit model.
+  pub(crate) fn leading_of_pattern(p: &[bool], signed: bool) -> Leading {
+    let width = model::width(p);
+    let negative = signed && model::sign(p);
+    let magnitude = if negative {
+      negate(&model::extend(p, width + 1, true))
+    } else {
+      p.to_vec()
+    };
+    let Some(highest) = model::highest_one(&magnitude) else {
+      return Leading {
+        negative: false,
+        significand: 0,
+        exponent: 0,
+        sticky: false,
+      };
+    };
+    let length = highest + 1;
+    if length <= 128 {
+      Leading {
+        negative,
+        significand: model::to_u128(&magnitude[..length as usize]),
+        exponent: 0,
+        sticky: false,
+      }
+    } else {
+      let dropped = length - 128;
+      Leading {
+        negative,
+        significand: model::to_u128(&magnitude[dropped as usize..length as usize]),
+        exponent: dropped,
+        sticky: magnitude[..dropped as usize].iter().any(|&bit| bit),
+      }
+    }
   }
 
   /// `p + 1` modulo `2^width`.

@@ -217,3 +217,20 @@ pub(crate) const fn check_range(
     (false, false) => Err(FromFloatError::PosOverflow),
   }
 }
+
+/// The leading bits of an integer, from which it rounds into a float of any format: its magnitude
+/// is `significand * 2^exponent`, and above that by less than `2^exponent` if `sticky`.
+///
+/// A magnitude of at most 128 bits is whole: the exponent is zero, and nothing is below it. A
+/// longer one gives its top 128 bits. Zero has the significand zero, and is not negative.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Leading {
+  /// Whether the integer is negative.
+  pub(crate) negative: bool,
+  /// The magnitude, or its top 128 bits.
+  pub(crate) significand: u128,
+  /// The number of bits of the magnitude below the significand.
+  pub(crate) exponent: u32,
+  /// Whether one of those bits is set.
+  pub(crate) sticky: bool,
+}
