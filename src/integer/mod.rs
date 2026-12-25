@@ -8,11 +8,14 @@ use core::{
   num::ParseIntError,
 };
 
+pub use bits::FieldOf;
 pub use bytes::{ByteArray, FromByteArray, IntegerByteOrder, IntegerBytes};
 pub use cast::{BoundedCastFrom, CheckedCastFrom, TruncateFrom, WidenFrom};
 pub use digits::UnsignedDigits;
-pub use error::{FromFloatError, TryNewError};
+pub use error::{FromFloatError, ParseBitsError, TryNewError};
+pub use fixed_bits::FixedBits;
 pub use float::IntegerFloat;
+pub use literal::IntegerLiteral;
 pub use traits::{
   ArrayInteger, CheckedOps, ConstFixedInteger, ConstIntegerOne, ConstNonZeroLimits, ExtendedGcd,
   FixedInteger, FixedNonZero, FromLimbs, IntegerAssign, IntegerBits, IntegerMath, IntegerNonZero,
@@ -20,6 +23,7 @@ pub use traits::{
   SignedBits, SignedFixedInteger, SignedMath, SignedNonZero, StrictOps, UncheckedOps, UnsignedBits,
   UnsignedFixedInteger, UnsignedMath, UnsignedNonZero, WrappingOps,
 };
+pub use wrappers::{Saturating, Wrapping};
 
 use typenum::{IsGreater, IsNotEqual, NonZero, True, U1};
 
@@ -52,16 +56,20 @@ mod nonzero;
 mod cast;
 mod compare;
 mod convert;
+mod fixed_bits;
 #[cfg(any(
   feature = "std",
   feature = "alloc",
   all(feature = "triomphe", target_has_atomic = "ptr")
 ))]
 mod heap;
+mod literal;
+mod natives;
 #[cfg(feature = "serde")]
 mod serde;
 mod text;
 mod traits;
+mod wrappers;
 
 /// An unsigned integer of `Bits` bits, stored in `Repr`.
 ///
@@ -142,40 +150,52 @@ mod traits;
 /// construction names the alias, the width for the default storage, or the full type, for example
 /// `u7::new(100)`, `u256::from_limbs(limbs)`, `Uint::<U7>::new(100)`,
 /// `Uint::<U200, [u64; 4]>::checked_from_limbs(limbs)` or `u7::from_str_radix("7f", 16)`.
+/// [`n!`](crate::n) writes an integer literal in decimal, `0x`, `0o` or `0b` with `_` separators,
+/// checked at compile time and taking its type from the context or after `as`, as in
+/// `let x: u256 = n!(0xffff_ffff);` or `n!(100 as u7)`.
 ///
 /// # Heap storages
 ///
 /// With the `std` or the `alloc` feature, `Repr` can also be an array of limbs in a `Box`,
 /// `Box<[L; N]>` for limbs `L` from `u8` to `u128`, at every width that the array holds, such as
 /// `Uint<U4096, Box<[u64; 64]>>`. The integer has the size of a pointer, and so has its `Option`.
-/// It is not `Copy`, and has none of the constants and the `const fn`s of the inline storages: its
-/// API is the traits, and a method call needs its trait in scope. [`FixedInteger`] gives zero and
+/// It is not `Copy`, and has none of the constants and the `const fn`s of the inline storages, nor
+/// a literal of [`n!`](crate::n), which converts from an inline one as in `n!(5 as u256).widen()`:
+/// its API is the traits, and a method call needs its trait in scope. [`FixedInteger`] gives zero
+/// and
 /// the limits, through `zero`, `min_value` and `max_value`, [`IntegerOne`] gives one, and the
 /// traits of the arithmetic, the bits, the bytes, the text and the conversions, and the operators,
-/// work as for an inline storage, as do `BITS`, `BYTES` and the casts, which are inherent for every
-/// storage.
+/// work as for an inline storage, as do `BITS`, `BYTES`, `SIGNED` and the casts, which are
+/// inherent for every storage.
 ///
 /// The limbs live in the allocation, and each result where its operation puts it. In a `Box`, an
 /// operator on two references allocates its result, and an operator with an owned operand stores
 /// its result in the allocation of that operand, the left one of two, so `a + b` reuses the
 /// allocation of `a` and frees that of `b`. A method builds only the integers that it returns,
-/// none when it returns `None` or an error, and — when `std` or `alloc` is enabled — at most one
-/// temporary block of working space when its bound exceeds [`WORK_STACK`](crate::WORK_STACK), which
-/// it frees before returning (see [Working space](crate#working-space)); one that takes its integer
-/// by value, as the casts between the signs and [`from_be`](crate::IntegerByteOrder::from_be) do,
-/// stores its result in that allocation. The casts, such as `checked_cast` and `widen`, are the
-/// exception: they build their target from the words of the source, so a cast into a heap storage
-/// allocates its target, also from a source of the same type, and frees a source given by value.
+/// none when it returns `None` or an error and none before an overflow or domain panic, and — when
+/// `std` or `alloc` is enabled — at most one temporary block of working space when its bound
+/// exceeds [`WORK_STACK`](crate::WORK_STACK), which it frees before returning (see
+/// [Working space](crate#working-space)); one that takes its integer by value, as the casts between
+/// the signs and [`from_be`](crate::IntegerByteOrder::from_be) do, stores its result in that
+/// allocation. The casts, such as `checked_cast` and `widen`, are the exception: they build their
+/// target from the words of the source, so a cast into a heap storage allocates its target, also
+/// from a source of the same type, and frees a source given by value.
 /// [`carrying_mul`](crate::UnsignedFixedInteger::carrying_mul) builds the two integers that it
 /// returns, [`extended_gcd`](crate::ExtendedGcd::extended_gcd) builds the three that it returns,
-/// and [`widening_mul`](Self::widening_mul) returns an inline integer in the default
-/// storage of its width (using heap working space only above [`WORK_STACK`](crate::WORK_STACK) with
-/// `std` or `alloc`); [`ModularOps::pow_mod`] of three integers in a `Box` builds one allocation,
-/// its result, and — when `std` or `alloc` is enabled — at most one temporary block of working
-/// space where the storage's bound exceeds [`WORK_STACK`](crate::WORK_STACK). `Sum` and `Product`
-/// of values store their result
+/// the mixed signed and unsigned arithmetic methods of
+/// [`UnsignedFixedInteger`](crate::UnsignedFixedInteger) and
+/// [`SignedFixedInteger`](crate::SignedFixedInteger) build the one integer that they return (none
+/// on `None`, and none before a `strict_*` panic), `extract_u8` to `extract_i128` of
+/// [`IntegerBits`](crate::IntegerBits) build the one integer that they return (and none before an
+/// out-of-range panic), and [`widening_mul`](Self::widening_mul) returns
+/// an inline integer in the default storage of its width (using heap working space only above
+/// [`WORK_STACK`](crate::WORK_STACK) with `std` or `alloc`); [`ModularOps::pow_mod`] of three
+/// integers in a `Box` builds one allocation, its result, and — when `std` or `alloc` is enabled —
+/// at most one temporary block of working space where the storage's bound exceeds
+/// [`WORK_STACK`](crate::WORK_STACK). `Sum` and `Product` of values store their result
 /// in the allocation of the first item, and of no item a new allocation, and those of references
-/// allocate it. A compound assignment, as in `total += &a`,
+/// allocate it; [`Wrapping`] and [`Saturating`] keep the same allocation counts for every operator
+/// and fold, and take no more working space. A compound assignment, as in `total += &a`,
 /// [`set_bit`](crate::IntegerBits::set_bit) and `clone_from` store in the allocation of their
 /// target, `clone` allocates, and the casts between the signs keep the allocation. `From` moves a
 /// `Box<[L; N]>` out of an integer, and into one whose width fills the array, without a copy, and
@@ -273,7 +293,12 @@ mod traits;
 /// [`borrowing_sub`](Self::borrowing_sub), the multiplication with a carry
 /// [`carrying_mul`](Self::carrying_mul) and with a carry and an addend
 /// [`carrying_mul_add`](Self::carrying_mul_add), which return the low and the high half of the
-/// product, and from one bit the constant `ONE`. The functions without an overflow prefix are
+/// product, the mixed addition and subtraction with the [`Int`] of the same width and storage size
+/// in the `checked_*`, `wrapping_*`, `saturating_*`, `overflowing_*` and `strict_*` forms, such as
+/// [`checked_add_signed`](Self::checked_add_signed) and
+/// [`saturating_sub_signed`](Self::saturating_sub_signed),
+/// [`checked_signed_diff`](Self::checked_signed_diff), which returns `Option` of that [`Int`], and
+/// from one bit the constant `ONE`. The functions without an overflow prefix are
 /// [`pow`](Self::pow), [`div_euclid`](Self::div_euclid) and
 /// [`rem_euclid`](Self::rem_euclid), [`div_floor`](Self::div_floor) and
 /// [`div_ceil`](Self::div_ceil), [`next_multiple_of`](Self::next_multiple_of),
@@ -294,8 +319,8 @@ mod traits;
 /// `checked_*` method would return `Some`, and the behavior is undefined otherwise. The operators
 /// `+`, `-`, `*`, `/` and `%`, their compound assignments, `Sum` and `Product` work for every
 /// storage, and so do the traits that give generic code the methods, such as
-/// [`CheckedOps`](crate::CheckedOps), [`IntegerMath`](crate::IntegerMath) and
-/// [`ExtendedGcd`](crate::ExtendedGcd). Every storage also
+/// [`CheckedOps`](crate::CheckedOps), [`UnsignedFixedInteger`](crate::UnsignedFixedInteger),
+/// [`IntegerMath`](crate::IntegerMath) and [`ExtendedGcd`](crate::ExtendedGcd). Every storage also
 /// has [`widening_mul`](Self::widening_mul), the exact product of two integers of any widths and
 /// storages whose widths sum to at most 65536 bits, in the integer of the sum of the widths, in its
 /// default storage: the product of two `u256` is a `u512`. A method of a storage is called with
@@ -317,7 +342,11 @@ mod traits;
 /// [`unbounded_shr`](Self::unbounded_shr), and the exact shifts [`shl_exact`](Self::shl_exact) and
 /// [`shr_exact`](Self::shr_exact), which follow the native methods, still unstable
 /// ([#144336](https://github.com/rust-lang/rust/issues/144336)). [`bit`](Self::bit) reads a bit and
-/// [`set_bit`](Self::set_bit) writes one, and [`cast_signed`](Self::cast_signed) reads the bits as
+/// [`set_bit`](Self::set_bit) writes one, [`extract_u8`](Self::extract_u8) to
+/// [`extract_u128`](Self::extract_u128) and [`extract_i8`](Self::extract_i8) to
+/// [`extract_i128`](Self::extract_i128), bounded by [`FieldOf`], read `Bits` bits of a native
+/// integer from a `u32` bit offset (panicking if `start_bit + Bits` exceeds the source's width),
+/// and [`cast_signed`](Self::cast_signed) reads the bits as
 /// the [`Int`] of the same width in a storage of the same size. Every count, index and rotation
 /// stays within the `Bits` bits, whatever the storage holds: `u7::MAX.leading_ones()` is 7, and
 /// [`reverse_bits`](Self::reverse_bits) works at a width that is not a whole number of bytes. The
@@ -337,6 +366,8 @@ mod traits;
 /// assert_eq!(u7::MAX.wrapping_add(&u7::ONE), u7::ZERO);
 /// assert_eq!(u7::MAX.saturating_add(&u7::ONE), u7::MAX);
 /// assert_eq!(u7::new(100) + u7::new(27), u7::MAX);
+/// assert_eq!(u7::new(10).checked_add_signed(&i7::new(-3)), Some(u7::new(7)));
+/// assert_eq!(u7::new(10).checked_signed_diff(&u7::new(73)), Some(i7::new(-63)));
 /// // SAFETY: 100 + 27 is at most `MAX`, so `checked_add` would return `Some`.
 /// assert_eq!(unsafe { u7::new(100).unchecked_add(&u7::new(27)) }, u7::MAX);
 /// // SAFETY: 7 is not zero and divides 126, so `checked_div_exact` would return `Some`.
@@ -371,6 +402,7 @@ mod traits;
 /// assert_eq!(u7::new(3).shl_exact(6), None);
 /// // SAFETY: 5 is below 7 bits, so `checked_shl` would return `Some`.
 /// assert_eq!(unsafe { u7::new(3).unchecked_shl(5) }, u7::new(96));
+/// assert_eq!(u7::extract_u16(0b1101_0110_0100, 4), u7::new(0b101_0110));
 /// assert_eq!(u7::MAX.cast_signed(), i7::new(-1));
 /// assert_eq!(top.trailing_zeros(), 199);
 /// const LOW: u7 = u7::MAX.bitand(u7::new(0b11));
@@ -486,9 +518,20 @@ mod traits;
 /// reporting the caller. In a constant, the work grows with the number of digits and with the
 /// number of limbs of the storage. A text or a digit sequence that fills 65536 bits in
 /// `[u64; 1024]`, or 16384 bits in `[u8; 2048]`, can exceed the compiler's default limit for
-/// evaluating a constant, so such a constant may need `#[allow(long_running_const_eval)]`. Where
-/// an evaluation runs far beyond that limit, the compiler still prints a warning that it is taking
-/// a long time, whatever the level of the lint, as it does for a text that fills 65536 bits.
+/// evaluating a constant, so such a constant may need `#[allow(long_running_const_eval)]`, and an
+/// [`n!`](crate::n) literal of that size `#![allow(long_running_const_eval)]` at the root of the
+/// crate: the constant evaluated for it is karat's, which an attribute on the item may not reach.
+/// Where an evaluation runs far beyond that limit, the compiler still prints a warning that it is
+/// taking a long time, whatever the level of the lint, as it does for a text that fills 65536 bits.
+///
+/// [`n!`](crate::n) reads one Rust integer token in decimal, `0x`, `0o` or `0b` with `_` separators
+/// when the crate is compiled, for [`Uint`], [`Int`], [`NonZeroUint`], [`NonZeroInt`] and
+/// [`FixedBits`] over every inline storage, for `u8` to `u128` and `i8` to `i128`, and for
+/// [`Wrapping`] and [`Saturating`] of any of those integers, so a literal outside the range of
+/// `Bits` bits (or with `-` on an unsigned type, `-0` included) fails to compile. Its type comes
+/// from the context, including `&Self` method operands such as `x.checked_add(&n!(5))`, or is
+/// written after `as`, as in `x + n!(5 as u256)` or `x < n!(5 as u256)` beside an operator or a
+/// comparison; `n!(1.5)` is not a decimal ([`dec!`](crate::dec) writes decimals).
 ///
 /// `Display` and `Debug` write decimal, `Debug` also under `{:x?}` and `{:X?}`, whose flags the
 /// standard library does not expose. The radix formats `Binary`, `Octal`, `LowerHex` and
@@ -511,7 +554,7 @@ mod traits;
 /// use core::num::IntErrorKind;
 ///
 /// use karat::{
-///   Uint,
+///   Uint, n,
 ///   typenum::{U12, U200},
 ///   u7,
 /// };
@@ -529,6 +572,8 @@ mod traits;
 ///   Err(_) => panic!("100 has 7 bits"),
 /// };
 /// assert_eq!(HEX, u7::new(100));
+/// const LIT: u7 = n!(0x_64);
+/// assert_eq!(LIT, HEX);
 ///
 /// assert_eq!(format!("{:#x} {:o} {:010b}", HEX, HEX, u7::new(5)), "0x64 144 0000000101");
 /// assert_eq!(format!("{:e} {:.0e}", HEX, u7::new(125)), "1e2 1e2");
@@ -890,6 +935,16 @@ mod traits;
 /// sometimes report a line in `core`, except that of `pow`, which reports the line in `core` that
 /// the native `pow` reports.
 ///
+/// [`Wrapping<T>`](Wrapping) and [`Saturating<T>`](Saturating) fix wrapping or saturating overflow
+/// semantics in the type, with the shape (`pub T`) and `#[repr(transparent)]` layout of
+/// [`core::num::Wrapping`] and [`core::num::Saturating`]. Over `Uint` and `Int` for every storage,
+/// their operators (`+`, `-`, `*`, `/`, `%`, `!`, `&`, `|`, `^`, compound assignments with a
+/// wrapper or a bare integer, `Sum`, `Product`, unary `-` and `<<`/`>>` by `u32` on `Wrapping`)
+/// wrap or saturate in every build regardless of `overflow-checks`, while zero divisors still
+/// panic. [`FixedBits<Bits, Repr>`](FixedBits) holds `Bits` bits over any `Uint` storage with
+/// `#[repr(transparent)]`, omitting arithmetic operators and shifting bits out to zero on `<<` and
+/// `>>` without overflowing.
+///
 /// # `serde`
 ///
 /// With the `serde` feature, a value is written in a form that depends only on its width, its sign
@@ -1007,7 +1062,10 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// well.
 ///
 /// As for [`Uint`], in a native integer [`new`](Self::new) and [`try_new`](Self::try_new) create a
-/// value and [`value`](Self::value) returns it, and in an array [`from_limbs`](Self::from_limbs)
+/// value and [`value`](Self::value) returns it, while [`to_bits`](Self::to_bits) returns its
+/// `Bits`-bit two's-complement pattern as the unsigned native integer of the storage's size (zeros
+/// above `Bits`) and [`from_bits`](Self::from_bits) and [`try_from_bits`](Self::try_from_bits) read
+/// such a pattern back; in an array [`from_limbs`](Self::from_limbs)
 /// creates a value from any bit pattern of a width that fills its limbs, and
 /// [`checked_from_limbs`](Self::checked_from_limbs) from the limbs of any width, checking that
 /// they hold a value of `Bits` bits. Values compare, hash and format by their numeric value.
@@ -1049,6 +1107,9 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 ///
 /// // 7 bits in the default storage, an `i8`, from -64 to 63, which the alias `i7` names.
 /// assert_eq!(i7::new(-5).value(), -5i8);
+/// assert_eq!(i7::new(-5).to_bits(), 0x7bu8);
+/// assert_eq!(i7::from_bits(0x7b), i7::new(-5));
+/// assert!(i7::try_from_bits(0x80).is_err());
 /// assert_eq!(i7::MIN.value(), -64);
 /// assert!(i7::try_new(64).is_err());
 /// assert_eq!(Int::<U7>::MIN, i7::MIN);
@@ -1057,7 +1118,9 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// The width cannot be inferred from the limbs, nor the storage from the expected type, so
 /// construction names the alias, the width for the default storage, or the full type, for example
 /// `i7::new(-5)`, `i256::from_limbs(limbs)`, `Int::<U7>::new(-5)`,
-/// `Int::<U200, [u64; 4]>::checked_from_limbs(limbs)` or `i7::from_str_radix("-40", 16)`.
+/// `Int::<U200, [u64; 4]>::checked_from_limbs(limbs)` or `i7::from_str_radix("-40", 16)`, while
+/// [`n!`](crate::n) writes an integer literal typed by its context or `as`, as in
+/// `let x: i256 = n!(-0x80);` or `n!(-5 as i7)`.
 ///
 /// # Arithmetic
 ///
@@ -1071,8 +1134,11 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// [`borrowing_sub`](Self::borrowing_sub), whose flag is an overflow of the range, as for the
 /// native signed integers, the multiplication with a carry [`carrying_mul`](Self::carrying_mul)
 /// and with a carry and an addend [`carrying_mul_add`](Self::carrying_mul_add), whose low half is
-/// the [`Uint`] of the same width and storage size, and from two bits the constant `ONE`, since
-/// one bit holds only -1 and 0. The functions without an overflow prefix are those of
+/// the [`Uint`] of the same width and storage size, the mixed addition and subtraction with that
+/// [`Uint`] in the `checked_*`, `wrapping_*`, `saturating_*`, `overflowing_*` and `strict_*` forms,
+/// such as [`checked_add_unsigned`](Self::checked_add_unsigned) and
+/// [`saturating_sub_unsigned`](Self::saturating_sub_unsigned), and from two bits the constant
+/// `ONE`, since one bit holds only -1 and 0. The functions without an overflow prefix are those of
 /// [`Uint`], rounded toward zero where `Uint` rounds down, but for `is_multiple_of` and the next
 /// power of two, and with [`checked_isqrt`](Self::checked_isqrt) and at every width (one bit
 /// included) [`extended_gcd`](Self::extended_gcd): [`abs_diff`](Self::abs_diff),
@@ -1088,8 +1154,8 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// `rhs` is not zero and divides `self`, and that `self` is not `MIN` with `rhs` -1. The operators
 /// `+`, `-`, `*`, `/` and `%`, their compound assignments, the negation `-`, `Sum` and `Product`
 /// work for every storage, and so do the traits that give generic code the methods, such as
-/// [`CheckedOps`](crate::CheckedOps), [`IntegerMath`](crate::IntegerMath),
-/// [`ExtendedGcd`](crate::ExtendedGcd) and [`ModularOps`], and
+/// [`CheckedOps`](crate::CheckedOps), [`SignedFixedInteger`](crate::SignedFixedInteger),
+/// [`IntegerMath`](crate::IntegerMath), [`ExtendedGcd`](crate::ExtendedGcd) and [`ModularOps`], and
 /// [`widening_mul`](Self::widening_mul), the exact product in the `Int` of the sum of the widths.
 /// As for [`Uint`], a path to a method names the storage.
 ///
@@ -1098,8 +1164,12 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// storage holds above them, so `i7::new(-1).count_ones()` is 7, the right shifts are arithmetic
 /// and copy the sign, and the rotations and [`reverse_bits`](Self::reverse_bits) move the sign bit
 /// like any other, so they can change the sign. [`set_bit`](Self::set_bit) at bit `Bits - 1` sets
-/// or clears the sign, and [`cast_unsigned`](Self::cast_unsigned) reads the bits as the [`Uint`] of
-/// the same width in a storage of the same size. The traits [`IntegerBits`](crate::IntegerBits) and
+/// or clears the sign, [`extract_u8`](Self::extract_u8) to [`extract_i128`](Self::extract_i128)
+/// read the `Bits` bits of a field in two's complement (whose top bit is the sign), and
+/// [`cast_unsigned`](Self::cast_unsigned) reads the bits as the [`Uint`] of
+/// the same width in a storage of the same size (with [`to_bits`](Self::to_bits),
+/// [`from_bits`](Self::from_bits) and [`try_from_bits`](Self::try_from_bits) for the raw unsigned
+/// pattern on a native storage). The traits [`IntegerBits`](crate::IntegerBits) and
 /// [`SignedBits`](crate::SignedBits) give generic code the bit methods, and the operators and the
 /// bitwise `const fn`s are those of [`Uint`].
 ///
@@ -1111,6 +1181,7 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// assert_eq!(i7::MIN.unsigned_abs().value(), 64);
 /// assert_eq!(i7::new(-5).signum(), -i7::ONE);
 /// assert_eq!(i7::MIN.saturating_sub(&i7::ONE), i7::MIN);
+/// assert_eq!(i7::MIN.checked_add_unsigned(&u7::MAX), Some(i7::MAX));
 /// assert_eq!(-i7::new(63) - i7::ONE, i7::MIN);
 /// // SAFETY: -63 is not `MIN`, so `checked_neg` would return `Some`.
 /// assert_eq!(unsafe { i7::new(-63).unchecked_neg() }, i7::MAX);
@@ -1130,6 +1201,7 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// assert_eq!(i7::MIN >> 3u32, i7::new(-8));
 /// // SAFETY: 6 is below 7 bits, so `checked_shr` would return `Some`.
 /// assert_eq!(unsafe { i7::MIN.unchecked_shr(6) }, -i7::ONE);
+/// assert_eq!(i7::extract_u16(0x07b0, 4), i7::new(-5));
 /// assert_eq!(i7::new(-2).cast_unsigned(), u7::new(126));
 /// assert_eq!(i7::new(1).rotate_right(1), i7::MIN);
 /// let mut value = i7::ZERO;
@@ -1195,8 +1267,10 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// width: -1 of 7 bits writes `1111111` and `7f`, whatever the storage holds above the width, so
 /// `Int<U7, i8>` and `Int<U7, [u64; 1]>` write the same text. That text reads back as the [`Uint`]
 /// of the same width, through [`cast_unsigned`](Self::cast_unsigned); `from_str_radix` of `Int`
-/// reads `-` and the digits of the magnitude. The exponent formats write `-` before a negative
-/// value.
+/// reads `-` and the digits of the magnitude, and [`n!`](crate::n) reads an optional `-` and a
+/// decimal, `0x`, `0o` or `0b` literal with `_` separators at compile time (`n!(-0x40 as i7)` is
+/// `i7::MIN`, while `0xff` is 255 and out of range of `i7` and `Int<U8>`). The exponent formats
+/// write `-` before a negative value.
 ///
 /// With the `std` or the `alloc` feature, [`to_str_radix`](Self::to_str_radix) writes what
 /// `from_str_radix` reads: `-` and the digits of the magnitude, where the radix formats write the
@@ -1209,9 +1283,10 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// ```
 /// use core::num::IntErrorKind;
 ///
-/// use karat::{Int, i7, typenum::U7, u7};
+/// use karat::{Int, i7, n, typenum::U7, u7};
 ///
 /// assert_eq!(i7::from_str_radix("-40", 16), Ok(i7::MIN));
+/// assert_eq!(n!(-0x40 as i7), i7::MIN);
 /// assert_eq!("-0".parse::<i7>(), Ok(i7::ZERO));
 /// assert_eq!(*"-65".parse::<i7>().unwrap_err().kind(), IntErrorKind::NegOverflow);
 ///
@@ -1365,7 +1440,9 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// `%`, the square root and a root of even degree of a negative value, as for the native integers.
 /// [`div_exact`](Self::div_exact) panics on a zero divisor and on `MIN / -1` with the messages of
 /// the remainder, as the unstable native method does, and [`set_bit`](Self::set_bit) on an index of
-/// `Bits` or more. Every panic reports the caller, but that of `pow`.
+/// `Bits` or more. Every panic reports the caller, but that of `pow`. On [`Wrapping`] of an `Int`,
+/// `MIN / -1` is `MIN` and `MIN % -1` is zero; on [`Saturating`] of an `Int`, `-MIN` and `MIN / -1`
+/// are `MAX`, while `MIN % -1` panics as `%` does, matching [`core::num::Saturating`].
 ///
 /// # `serde`
 ///
@@ -1428,25 +1505,28 @@ pub struct Int<Bits, Repr = <Bits as BitWidth>::Signed> {
 /// [`from_str_radix`](Self::from_str_radix), a `const fn` of each storage, and `FromStr` parse a
 /// value as the native `NonZero` integers do: as the [`Uint`] of the same width and storage parses
 /// it (see [Text](Uint#text)), then the error of the kind `Zero` for zero, after every error of the
-/// integer, so that at zero bits every text is an error.
+/// integer, so that at zero bits every text is an error. [`n!`](crate::n) writes a non-zero literal
+/// over any inline storage at compile time, failing to compile on zero.
 ///
 /// At a width of whole bytes, [`swap_bytes`](Self::swap_bytes), [`to_be`](Self::to_be),
 /// [`to_le`](Self::to_le), [`from_be`](Self::from_be) and [`from_le`](Self::from_le) give the byte
 /// order of the [`Uint`] of the same value (see [Bytes](Uint#bytes)), which is not zero, and follow
 /// the native methods, still unstable ([#128281](https://github.com/rust-lang/rust/issues/128281)).
 /// As for the integers, they convert the value, not a layout, for an array storage.
-/// [`IntegerByteOrder`](crate::IntegerByteOrder) gives them to generic code.
+/// [`IntegerByteOrder`](crate::IntegerByteOrder) gives them to generic code, and to
+/// [`core::num::NonZero`] of `u8` to `u128` and `i8` to `i128` on every toolchain.
 ///
 /// ```
 /// use core::num::NonZero;
 ///
 /// use karat::{
-///   NonZeroUint, Uint,
+///   NonZeroUint, Uint, n,
 ///   typenum::{U7, U200},
 ///   u7,
 /// };
 ///
 /// let five = NonZeroUint::<U7>::new(u7::new(5)).unwrap();
+/// assert_eq!(n!(5 as NonZeroUint<U7>), five);
 /// assert_eq!(five.get(), u7::new(5));
 /// assert_eq!(NonZeroUint::<U7>::new(u7::ZERO), None);
 /// // SAFETY: 5 is not zero.
@@ -1608,8 +1688,10 @@ pub struct NonZeroUint<Bits, Repr = <Bits as BitWidth>::NonZeroUnsigned> {
 /// creates it without the check, and [`get`](Self::get) returns it. The constants are `BITS`, and
 /// from one bit `MIN` and `MAX`. One bit holds -1 and 0, of which only -1 is not zero, so `MIN` and
 /// `MAX` of one bit are both -1; zero bits hold no value but zero. Values compare, hash and format
-/// as the integers of the same values, and [`from_str_radix`](Self::from_str_radix) and `FromStr`
-/// parse as for [`NonZeroUint`], with `-` as well as `+`: `-0` is the error of the kind `Zero`.
+/// as the integers of the same values, [`from_str_radix`](Self::from_str_radix) and `FromStr` parse
+/// as for [`NonZeroUint`], with `-` as well as `+` (`-0` is the error of the kind `Zero`), and
+/// [`n!`](crate::n) writes a non-zero literal over any inline storage at compile time, rejecting
+/// zero and `-0`.
 /// The byte order, [`swap_bytes`](Self::swap_bytes), [`to_be`](Self::to_be),
 /// [`to_le`](Self::to_le), [`from_be`](Self::from_be) and [`from_le`](Self::from_le), is that of
 /// the [`Int`] of the same value at a width of whole bytes, as for [`NonZeroUint`]: a conversion of
@@ -1740,6 +1822,17 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
   /// The number of bytes of the value, `ceil(Bits / 8)`: the length of its arrays of bytes, and
   /// of the buffer that it copies its bytes to.
   pub const BYTES: usize = bytes::byte_count(B::U32);
+
+  /// Whether the integer is signed, `false`.
+  ///
+  /// ```
+  /// use karat::{Uint, typenum::U0, u7, u256};
+  ///
+  /// assert!(!u7::SIGNED);
+  /// assert!(!u256::SIGNED);
+  /// assert!(!Uint::<U0>::SIGNED);
+  /// ```
+  pub const SIGNED: bool = false;
 }
 
 impl<B: FitsBits<R>, R: InlineUintRepr> Uint<B, R> {
@@ -1765,6 +1858,17 @@ impl<B: FitsBits<R>, R: IntRepr> Int<B, R> {
   /// The number of bytes of the value, `ceil(Bits / 8)`: the length of its arrays of bytes, and
   /// of the buffer that it copies its bytes to.
   pub const BYTES: usize = bytes::byte_count(B::U32);
+
+  /// Whether the integer is signed, `true`.
+  ///
+  /// ```
+  /// use karat::{Int, i7, i256, typenum::U0};
+  ///
+  /// assert!(i7::SIGNED);
+  /// assert!(i256::SIGNED);
+  /// assert!(Int::<U0>::SIGNED);
+  /// ```
+  pub const SIGNED: bool = true;
 }
 
 impl<B: FitsBits<R>, R: InlineIntRepr> Int<B, R> {
@@ -1962,6 +2066,18 @@ macro_rules! array_integers {
         Self::wrap(repr)
       }
 
+      /// Wraps `repr`, the signed storage that a mixed-sign row computes.
+      #[inline]
+      const fn complement(repr: [$limb; N]) -> Int<B, [$limb; N]> {
+        Int::wrap(repr)
+      }
+
+      /// Wraps `repr`, the unsigned storage that a magnitude row computes.
+      #[inline]
+      const fn magnitude(repr: [$limb; N]) -> Self {
+        Self::wrap(repr)
+      }
+
       /// Stores `repr`, the storage that a row computes from the storage of the value.
       #[inline]
       const fn store(&mut self, repr: [$limb; N]) {
@@ -1974,6 +2090,21 @@ macro_rules! array_integers {
         int::unsigned::$lower::is_zero(repr)
       }
 
+      /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if
+      /// `start + Self::BITS` exceeds `source_bits`.
+      #[inline]
+      #[track_caller]
+      const fn field(source: u128, start: u32, source_bits: u32) -> Self {
+        if start as u64 + Self::BITS as u64 > source_bits as u64 {
+          arithmetic::domain::bit_field();
+        }
+        Self::wrap(int::unsigned::$lower::extract_bits(
+          source,
+          start,
+          Self::BITS,
+        ))
+      }
+
       overflowing_table!(inherent_items![unsigned, $lower, &]);
       checked_table!(inherent_items![unsigned, $lower, &]);
       wrapping_table!(inherent_items![unsigned, $lower, &]);
@@ -1981,10 +2112,12 @@ macro_rules! array_integers {
       strict_table!(inherent_items![unsigned, $lower, &]);
       uint_sign_table!(inherent_items![unsigned, $lower, &]);
       uint_wide_table!(inherent_items![unsigned, $lower, &]);
+      uint_mixed_table!(inherent_items![unsigned, $lower, &, Int<B, [$limb; N]>]);
       integer_math_table!(inherent_items![unsigned, $lower, &, Uint<B, [$limb; N]>]);
       uint_math_table!(inherent_items![unsigned, $lower, &]);
       modular_table!(Uint, inherent_items![unsigned, $lower, &]);
       integer_bits_table!(inherent_items![unsigned, $lower, &]);
+      field_table!(inherent_items![unsigned, $lower, &]);
       uint_bits_table!(inherent_items![unsigned, $lower, &, Int<B, [$limb; N]>]);
       bitwise_table!(inherent_items![unsigned, $lower, &]);
       byte_methods!([unsigned, $lower, &]);
@@ -2267,6 +2400,18 @@ macro_rules! array_integers {
         Self::wrap(repr)
       }
 
+      /// Wraps `repr`, the unsigned storage that a mixed-sign row computes.
+      #[inline]
+      const fn complement(repr: [$limb; N]) -> Uint<B, [$limb; N]> {
+        Uint::wrap(repr)
+      }
+
+      /// Wraps `repr`, the unsigned storage that a magnitude row computes.
+      #[inline]
+      const fn magnitude(repr: [$limb; N]) -> Uint<B, [$limb; N]> {
+        Uint::wrap(repr)
+      }
+
       /// Stores `repr`, the storage that a row computes from the storage of the value.
       #[inline]
       const fn store(&mut self, repr: [$limb; N]) {
@@ -2279,6 +2424,17 @@ macro_rules! array_integers {
         int::signed::$upper::is_zero(repr)
       }
 
+      /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if
+      /// `start + Self::BITS` exceeds `source_bits`.
+      #[inline]
+      #[track_caller]
+      const fn field(source: u128, start: u32, source_bits: u32) -> Self {
+        if start as u64 + Self::BITS as u64 > source_bits as u64 {
+          arithmetic::domain::bit_field();
+        }
+        Self::wrap(int::signed::$upper::extract_bits(source, start, Self::BITS))
+      }
+
       overflowing_table!(inherent_items![signed, $upper, &]);
       checked_table!(inherent_items![signed, $upper, &]);
       wrapping_table!(inherent_items![signed, $upper, &]);
@@ -2286,11 +2442,13 @@ macro_rules! array_integers {
       strict_table!(inherent_items![signed, $upper, &]);
       int_sign_table!(inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
       int_wide_table!(inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
+      int_mixed_table!(inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
       integer_math_table!(inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
       extended_gcd_table!(Int, inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
       int_math_table!(inherent_items![signed, $upper, &]);
       modular_table!(Int, inherent_items![signed, $upper, &]);
       integer_bits_table!(inherent_items![signed, $upper, &]);
+      field_table!(inherent_items![signed, $upper, &]);
       int_bits_table!(inherent_items![signed, $upper, &, Uint<B, [$limb; N]>]);
       bitwise_table!(inherent_items![signed, $upper, &]);
       byte_methods!([signed, $upper, &]);
@@ -2725,6 +2883,18 @@ macro_rules! native_integers {
         Self::wrap(repr)
       }
 
+      /// Wraps `repr`, the signed storage that a mixed-sign row computes.
+      #[inline]
+      const fn complement(repr: $int) -> Int<B, $int> {
+        Int::wrap(repr)
+      }
+
+      /// Wraps `repr`, the unsigned storage that a magnitude row computes.
+      #[inline]
+      const fn magnitude(repr: $uint) -> Self {
+        Self::wrap(repr)
+      }
+
       /// Stores `repr`, the storage that a row computes from the storage of the value.
       #[inline]
       const fn store(&mut self, repr: $uint) {
@@ -2737,6 +2907,17 @@ macro_rules! native_integers {
         int::$uint::is_zero(*repr)
       }
 
+      /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if
+      /// `start + Self::BITS` exceeds `source_bits`.
+      #[inline]
+      #[track_caller]
+      const fn field(source: u128, start: u32, source_bits: u32) -> Self {
+        if start as u64 + Self::BITS as u64 > source_bits as u64 {
+          arithmetic::domain::bit_field();
+        }
+        Self::wrap(int::$uint::extract_bits(source, start, Self::BITS))
+      }
+
       overflowing_table!(inherent_items![$uint]);
       checked_table!(inherent_items![$uint]);
       wrapping_table!(inherent_items![$uint]);
@@ -2744,10 +2925,12 @@ macro_rules! native_integers {
       strict_table!(inherent_items![$uint]);
       uint_sign_table!(inherent_items![$uint]);
       uint_wide_table!(inherent_items![$uint]);
+      uint_mixed_table!(inherent_items![$uint, Int<B, $int>]);
       integer_math_table!(inherent_items![$uint, Uint<B, $uint>]);
       uint_math_table!(inherent_items![$uint]);
       modular_table!(Uint, inherent_items![$uint]);
       integer_bits_table!(inherent_items![$uint]);
+      field_table!(inherent_items![$uint]);
       uint_bits_table!(inherent_items![$uint, Int<B, $int>]);
       bitwise_table!(inherent_items![$uint]);
       byte_methods!([$uint]);
@@ -2956,6 +3139,47 @@ macro_rules! native_integers {
         }
       }
 
+      /// Returns the `Bits`-bit two's-complement bit pattern of `self` in the unsigned native
+      /// integer of the size of the storage, with zeros above `Bits` (and `0` at zero bits):
+      /// `self.cast_unsigned().value()`.
+      #[must_use]
+      #[inline(always)]
+      pub const fn to_bits(&self) -> $uint {
+        self.cast_unsigned().value()
+      }
+
+      /// Creates an integer from its `Bits`-bit two's-complement bit pattern.
+      ///
+      /// # Panics
+      ///
+      /// Panics with `"the value does not fit in `Bits` bits"`, as [`new`](Self::new) does, if any
+      /// bit at `Bits` or above is set (any non-zero `bits` at zero bits), so in a constant such a
+      /// pattern fails to compile. [`try_from_bits`](Self::try_from_bits) returns an error instead.
+      #[must_use]
+      #[inline(always)]
+      #[track_caller]
+      pub const fn from_bits(bits: $uint) -> Self {
+        match Self::try_from_bits(bits) {
+          Ok(integer) => integer,
+          Err(_) => panic!("the value does not fit in `Bits` bits"),
+        }
+      }
+
+      /// Creates an integer from its `Bits`-bit two's-complement bit pattern, or returns an error
+      /// if any bit at `Bits` or above is set.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`TryNewError`] if `bits` is `2^Bits` or more (any non-zero `bits` at zero bits).
+      #[inline(always)]
+      pub const fn try_from_bits(bits: $uint) -> Result<Self, TryNewError> {
+        if int::$uint::fits_bits(bits, Self::BITS) {
+          Ok(Self::wrap(int::$uint::cast_signed_bits(bits, Self::BITS)))
+        } else {
+          Err(TryNewError::new(Self::BITS))
+        }
+      }
+
       /// Parses an integer from the digits of `radix` after an optional `+` or `-`, as the native
       /// `from_str_radix` does at the width `Bits`: the ASCII digits and letters of either case
       /// below `radix`, with no whitespace, `_` or prefix.
@@ -3004,6 +3228,18 @@ macro_rules! native_integers {
         Self::wrap(repr)
       }
 
+      /// Wraps `repr`, the unsigned storage that a mixed-sign row computes.
+      #[inline]
+      const fn complement(repr: $uint) -> Uint<B, $uint> {
+        Uint::wrap(repr)
+      }
+
+      /// Wraps `repr`, the unsigned storage that a magnitude row computes.
+      #[inline]
+      const fn magnitude(repr: $uint) -> Uint<B, $uint> {
+        Uint::wrap(repr)
+      }
+
       /// Stores `repr`, the storage that a row computes from the storage of the value.
       #[inline]
       const fn store(&mut self, repr: $int) {
@@ -3016,6 +3252,17 @@ macro_rules! native_integers {
         int::$int::is_zero(*repr)
       }
 
+      /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if
+      /// `start + Self::BITS` exceeds `source_bits`.
+      #[inline]
+      #[track_caller]
+      const fn field(source: u128, start: u32, source_bits: u32) -> Self {
+        if start as u64 + Self::BITS as u64 > source_bits as u64 {
+          arithmetic::domain::bit_field();
+        }
+        Self::wrap(int::$int::extract_bits(source, start, Self::BITS))
+      }
+
       overflowing_table!(inherent_items![$int]);
       checked_table!(inherent_items![$int]);
       wrapping_table!(inherent_items![$int]);
@@ -3023,11 +3270,13 @@ macro_rules! native_integers {
       strict_table!(inherent_items![$int]);
       int_sign_table!(inherent_items![$int, Uint<B, $uint>]);
       int_wide_table!(inherent_items![$int, Uint<B, $uint>]);
+      int_mixed_table!(inherent_items![$int, Uint<B, $uint>]);
       integer_math_table!(inherent_items![$int, Uint<B, $uint>]);
       extended_gcd_table!(Int, inherent_items![$int, Uint<B, $uint>]);
       int_math_table!(inherent_items![$int]);
       modular_table!(Int, inherent_items![$int]);
       integer_bits_table!(inherent_items![$int]);
+      field_table!(inherent_items![$int]);
       int_bits_table!(inherent_items![$int, Uint<B, $uint>]);
       bitwise_table!(inherent_items![$int]);
       byte_methods!([$int]);
