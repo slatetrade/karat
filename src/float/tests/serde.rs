@@ -2033,7 +2033,7 @@ fn csv_fields_round_trip() {
 // ============================================================================
 
 #[inline(never)]
-fn check_token_rejections<D, T>(fixed: &str, string_only: bool, extra_bad_strings: &[&str])
+fn check_token_rejections<D, T>(fixed: &str, string_only: bool, extra_bad_strings: &[&'static str])
 where
   D: DeserializeOwned + Debug,
   T: BinaryFloat,
@@ -2693,51 +2693,51 @@ fn helper_float_bits() {
     (
       "f16",
       float_bits::required::deserialize::<aliases::f16, _>((-1i8).into_deserializer())
+        .map_err(|e: de::value::Error| e.to_string())
         .err()
-        .unwrap()
-        .to_string(),
+        .unwrap(),
     ),
     (
       "bf16",
       float_bits::required::deserialize::<bf16, _>((-1i8).into_deserializer())
+        .map_err(|e: de::value::Error| e.to_string())
         .err()
-        .unwrap()
-        .to_string(),
+        .unwrap(),
     ),
     (
       "f8e4m3",
       float_bits::required::deserialize::<f8e4m3, _>((-1i8).into_deserializer())
+        .map_err(|e: de::value::Error| e.to_string())
         .err()
-        .unwrap()
-        .to_string(),
+        .unwrap(),
     ),
     (
       "f8e5m2",
       float_bits::required::deserialize::<f8e5m2, _>((-1i8).into_deserializer())
+        .map_err(|e: de::value::Error| e.to_string())
         .err()
-        .unwrap()
-        .to_string(),
+        .unwrap(),
     ),
     (
       "f6e2m3",
       float_bits::required::deserialize::<f6e2m3, _>((-1i8).into_deserializer())
+        .map_err(|e: de::value::Error| e.to_string())
         .err()
-        .unwrap()
-        .to_string(),
+        .unwrap(),
     ),
     (
       "f6e3m2",
       float_bits::required::deserialize::<f6e3m2, _>((-1i8).into_deserializer())
+        .map_err(|e: de::value::Error| e.to_string())
         .err()
-        .unwrap()
-        .to_string(),
+        .unwrap(),
     ),
     (
       "f4e2m1",
       float_bits::required::deserialize::<f4e2m1, _>((-1i8).into_deserializer())
+        .map_err(|e: de::value::Error| e.to_string())
         .err()
-        .unwrap()
-        .to_string(),
+        .unwrap(),
     ),
   ] {
     assert_eq!(got, too_small, "{name} -1");
