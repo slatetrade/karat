@@ -610,16 +610,25 @@ macro_rules! kernels {
         }
       }
 
+      /// The result of an operation on `a` and `b` if one of them is a NaN: the default NaN if
+      /// either is unsupported, and otherwise the first NaN, quieted.
+      #[inline(always)]
+      const fn propagate<F: Spec>(a: $word, b: $word) -> Option<$word> {
+        if is_unsupported::<F>(a) || is_unsupported::<F>(b) {
+          Some(default_nan::<F>())
+        } else if is_nan::<F>(a) {
+          Some(quiet::<F>(a))
+        } else if is_nan::<F>(b) {
+          Some(quiet::<F>(b))
+        } else {
+          None
+        }
+      }
+
       #[inline]
       pub(in crate::float) const fn maximum<F: Spec>(a: $word, b: $word) -> $word {
-        if is_unsupported::<F>(a) || is_unsupported::<F>(b) {
-          return default_nan::<F>();
-        }
-        if is_nan::<F>(a) {
-          return quiet::<F>(a);
-        }
-        if is_nan::<F>(b) {
-          return quiet::<F>(b);
+        if let Some(nan) = propagate::<F>(a, b) {
+          return nan;
         }
         if value_key::<F>(b) > value_key::<F>(a) {
           b
@@ -630,14 +639,8 @@ macro_rules! kernels {
 
       #[inline]
       pub(in crate::float) const fn minimum<F: Spec>(a: $word, b: $word) -> $word {
-        if is_unsupported::<F>(a) || is_unsupported::<F>(b) {
-          return default_nan::<F>();
-        }
-        if is_nan::<F>(a) {
-          return quiet::<F>(a);
-        }
-        if is_nan::<F>(b) {
-          return quiet::<F>(b);
+        if let Some(nan) = propagate::<F>(a, b) {
+          return nan;
         }
         if value_key::<F>(b) < value_key::<F>(a) {
           b
