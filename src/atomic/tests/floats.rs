@@ -176,10 +176,11 @@ fn random_non_nan_pair(
     };
     (bits & frac_mask) != 0
   };
-  let mut draw = || ((u128::from(words.next()) << 64) | u128::from(words.next())) & mask;
+  let draw =
+    |words: &mut Words| ((u128::from(words.next()) << 64) | u128::from(words.next())) & mask;
 
   let a = loop {
-    let candidate = fix_x87(draw());
+    let candidate = fix_x87(draw(words));
     if !is_nan(candidate) {
       break candidate;
     }
@@ -187,7 +188,7 @@ fn random_non_nan_pair(
   let exp_a = ((a >> sig_bits) & exp_mask) as i64;
   let span = i64::from(p + 2);
   let b = loop {
-    let mut candidate = draw();
+    let mut candidate = draw(words);
     if near {
       let delta = (words.next() % (2 * span as u64 + 1)) as i64 - span;
       let exp_b = (exp_a + delta).clamp(0, exp_mask as i64) as u128;
