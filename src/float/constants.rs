@@ -73,3 +73,8 @@ pub(super) const fn bits<F: Spec>(digits: &str) -> u128 {
     Err(_) => panic!("the digits of a constant are a number"),
   }
 }
+
+/// `180 / π` and `π / 180`, by which `to_degrees` and `to_radians` multiply, to 60 significant
+/// digits.
+pub(super) const DEGREES: &str = "57.2957795130823208767981548141051703324054724665643215491602";
+pub(super) const RADIANS: &str = "0.0174532925199432957692369076848861271344287188854172545609719";

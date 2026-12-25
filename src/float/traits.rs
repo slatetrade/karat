@@ -560,8 +560,9 @@ pub trait BinaryFloat:
 /// their assignments, `Sum` and `Product`. For `f32` and `f64` those are the native ones, which
 /// round to nearest, ties to even, and leave the bits of a NaN result open;
 /// [`add_round`](Self::add_round) and the other methods follow the rules of [`Float`] for them
-/// too. Call [`midpoint`](Self::midpoint) on them fully qualified: they have an inherent method of
-/// that name.
+/// too. Call [`midpoint`](Self::midpoint), [`to_degrees`](Self::to_degrees) and
+/// [`to_radians`](Self::to_radians) on them fully qualified: they have inherent methods of these
+/// names.
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait FloatNan:
@@ -615,6 +616,22 @@ pub trait FloatNan:
   /// [`add_round`](Self::add_round).
   #[must_use]
   fn midpoint(&self, rhs: &Self) -> Self;
+
+  /// Converts radians to degrees: `self` times `180 / π`, as `f64` does.
+  ///
+  /// The factor is rounded into the format, and the product is rounded once more, each to nearest,
+  /// ties to even, so the result can be a few units of its last place off. NaNs, infinities and
+  /// zeros behave as in [`mul_round`](Self::mul_round).
+  #[must_use]
+  fn to_degrees(&self) -> Self;
+
+  /// Converts degrees to radians: `self` times `π / 180`, as `f64` does.
+  ///
+  /// The factor is rounded into the format, and the product is rounded once more, each to nearest,
+  /// ties to even, so the result can be a few units of its last place off. NaNs, infinities and
+  /// zeros behave as in [`mul_round`](Self::mul_round).
+  #[must_use]
+  fn to_radians(&self) -> Self;
 }
 
 /// Binary floating-point types whose encoding has infinities: every [`Float`] with an
@@ -1027,6 +1044,24 @@ where
       Token::new(),
     ))
   }
+
+  #[inline]
+  fn to_degrees(&self) -> Self {
+    let factor = Self::wrap(R::from_word(
+      const { constants::bits::<(E, M, C)>(constants::DEGREES) },
+      Token::new(),
+    ));
+    FloatNan::mul_round(self, &factor, RoundingMode::HalfEven)
+  }
+
+  #[inline]
+  fn to_radians(&self) -> Self {
+    let factor = Self::wrap(R::from_word(
+      const { constants::bits::<(E, M, C)>(constants::RADIANS) },
+      Token::new(),
+    ));
+    FloatNan::mul_round(self, &factor, RoundingMode::HalfEven)
+  }
 }
 
 impl<E, M, C, R> FloatInfinity for Float<E, M, C, R>
@@ -1332,6 +1367,18 @@ impl FloatNan for f32 {
       f32::to_bits(*rhs),
     ))
   }
+
+  #[inline]
+  fn to_degrees(&self) -> Self {
+    let factor = Self::from_bits(const { constants::bits::<Binary32>(constants::DEGREES) as u32 });
+    FloatNan::mul_round(self, &factor, RoundingMode::HalfEven)
+  }
+
+  #[inline]
+  fn to_radians(&self) -> Self {
+    let factor = Self::from_bits(const { constants::bits::<Binary32>(constants::RADIANS) as u32 });
+    FloatNan::mul_round(self, &factor, RoundingMode::HalfEven)
+  }
 }
 
 impl FloatInfinity for f32 {
@@ -1627,6 +1674,18 @@ impl FloatNan for f64 {
       u128::from(f64::to_bits(*self)),
       u128::from(f64::to_bits(*rhs)),
     ) as u64)
+  }
+
+  #[inline]
+  fn to_degrees(&self) -> Self {
+    let factor = Self::from_bits(const { constants::bits::<Binary64>(constants::DEGREES) as u64 });
+    FloatNan::mul_round(self, &factor, RoundingMode::HalfEven)
+  }
+
+  #[inline]
+  fn to_radians(&self) -> Self {
+    let factor = Self::from_bits(const { constants::bits::<Binary64>(constants::RADIANS) as u64 });
+    FloatNan::mul_round(self, &factor, RoundingMode::HalfEven)
   }
 }
 

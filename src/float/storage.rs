@@ -726,6 +726,30 @@ macro_rules! float_arithmetic_methods {
     pub const fn midpoint(&self, rhs: &Self) -> Self {
       Self::of_word(kernel_word!(midpoint(self, rhs)))
     }
+
+    /// Converts radians to degrees: `self` times `180 / π`, as `f64` does.
+    ///
+    /// The factor is rounded into the format, and the product is rounded once more, each to
+    /// nearest, ties to even, so the result can be a few units of its last place off. NaNs,
+    /// infinities and zeros behave as in [`mul_round`](Self::mul_round).
+    #[must_use]
+    #[inline]
+    pub const fn to_degrees(&self) -> Self {
+      let factor = Self::of_word(const { constants::bits::<(E, M, C)>(constants::DEGREES) });
+      self.mul_round(&factor, RoundingMode::HalfEven)
+    }
+
+    /// Converts degrees to radians: `self` times `π / 180`, as `f64` does.
+    ///
+    /// The factor is rounded into the format, and the product is rounded once more, each to
+    /// nearest, ties to even, so the result can be a few units of its last place off. NaNs,
+    /// infinities and zeros behave as in [`mul_round`](Self::mul_round).
+    #[must_use]
+    #[inline]
+    pub const fn to_radians(&self) -> Self {
+      let factor = Self::of_word(const { constants::bits::<(E, M, C)>(constants::RADIANS) });
+      self.mul_round(&factor, RoundingMode::HalfEven)
+    }
   };
 }
 

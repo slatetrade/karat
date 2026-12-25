@@ -324,7 +324,8 @@ mod word;
 ///
 /// `Sum` adds in the order of the iterator, from `-0`, and `Product` multiplies from 1. Each step
 /// rounds, so the result can depend on the order: in [`f16`](crate::aliases::f16) the sum of
-/// 2048, 1 and 1 is 2048, and that of 1, 1 and 2048 is 2050.
+/// 2048, 1 and 1 is 2048, and that of 1, 1 and 2048 is 2050. `to_degrees` and `to_radians`
+/// multiply by the factor rounded into the format, as `f64` does.
 ///
 /// # Integral values and neighbors
 ///

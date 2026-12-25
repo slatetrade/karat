@@ -47,6 +47,7 @@ FEATURES
     `ParseFloatError`, whose `kind` is a `ParseFloatErrorKind`.
   - The formats with NaNs, and `FloatNan`, have 21 mathematical constants, `PI` to
     `FRAC_2_SQRT_PI`, named as in `core::f64::consts`, each rounded once to nearest.
+  - `to_degrees` and `to_radians`, for the formats with NaNs.
 
 # 0.1.0 (December 26th, 2026)
 

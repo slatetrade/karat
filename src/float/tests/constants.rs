@@ -1,14 +1,19 @@
-//! Tests for the 21 mathematical constants of [`Float`](crate::Float) and [`FloatNan`]: exact bit
-//! patterns across every NaN-capable format in default and array storages, parity with
-//! `core::f32::consts` and `core::f64::consts`, digit counts, and FNV-1a table integrity.
+//! Tests for the 21 mathematical constants and angle conversions (`to_degrees`, `to_radians`) of
+//! [`Float`](crate::Float) and [`FloatNan`]: exact bit patterns across every NaN-capable format
+//! in default and array storages, parity with `core::f32::consts`, `core::f64::consts`, and the
+//! native angle methods, digit counts, and FNV-1a table integrity.
 
 use typenum::{U2, U3, U4, U5, U7, U8, U10, U15, U64, U112};
 
-use super::StoragePattern;
+use super::{
+  StoragePattern,
+  traits::{F32_SAMPLES, F64_SAMPLES},
+};
 use crate::{
   Float, FloatNan, Ieee, NanOnly, X87,
   aliases::{self, bf16, f8e4m3, f8e5m2, f80},
-  float::constants::float_constants,
+  bigint::{Tier, floats::Words, tier},
+  float::constants::{self, float_constants},
 };
 
 macro_rules! check_format_constants {
@@ -314,4 +319,246 @@ fn constants_table_digits_and_digest() {
 
   assert_eq!(total_bytes, 1_494);
   assert_eq!(hash, 0x2a62_89a8_15ff_aad1);
+
+  for (name, digits) in [
+    ("DEGREES", constants::DEGREES),
+    ("RADIANS", constants::RADIANS),
+  ] {
+    let sig_digits = digits
+      .bytes()
+      .filter(|&b| b != b'.')
+      .skip_while(|&b| b == b'0')
+      .count();
+    assert_eq!(sig_digits, 60, "significant digits of {name}");
+  }
+  let mut dr_hash = 0xcbf2_9ce4_8422_2325u64;
+  dr_hash = fnv1a_update(dr_hash, constants::DEGREES.as_bytes());
+  dr_hash = fnv1a_update(dr_hash, b"\n");
+  dr_hash = fnv1a_update(dr_hash, constants::RADIANS.as_bytes());
+  dr_hash = fnv1a_update(dr_hash, b"\n");
+  assert_eq!(dr_hash, 0xddd0_1d33_c54b_2f0a);
+}
+
+macro_rules! check_angle_rows {
+  ($fn_name:ident, $ty:ty, $rows:expr) => {{
+    #[inline(never)]
+    fn $fn_name(rows: &[(u128, u128, u128)]) {
+      fn check_trait<T: FloatNan>(rows: &[(u128, u128, u128)])
+      where
+        T::Repr: StoragePattern,
+      {
+        for &(input, deg, rad) in rows {
+          let x = T::from_bits(T::Repr::from_u128(input));
+          assert_eq!(
+            x.to_degrees().to_bits().to_u128(),
+            deg,
+            "FloatNan::to_degrees {} {input:#x}",
+            stringify!($ty)
+          );
+          assert_eq!(
+            x.to_radians().to_bits().to_u128(),
+            rad,
+            "FloatNan::to_radians {} {input:#x}",
+            stringify!($ty)
+          );
+        }
+      }
+      for &(input, deg, rad) in rows {
+        let x = <$ty>::from_bits(StoragePattern::from_u128(input));
+        assert_eq!(
+          x.to_degrees().to_bits().to_u128(),
+          deg,
+          "inherent to_degrees {} {input:#x}",
+          stringify!($ty)
+        );
+        assert_eq!(
+          x.to_radians().to_bits().to_u128(),
+          rad,
+          "inherent to_radians {} {input:#x}",
+          stringify!($ty)
+        );
+      }
+      check_trait::<$ty>(rows);
+    }
+    $fn_name($rows);
+  }};
+}
+
+const CONST_F16_DEG: aliases::f16 = aliases::f16::ONE.to_degrees();
+const CONST_F16_RAD: aliases::f16 = aliases::f16::ONE.to_radians();
+
+#[test]
+fn degrees_and_radians_rows() {
+  assert_eq!(CONST_F16_DEG.to_bits(), 0x5329);
+  assert_eq!(CONST_F16_RAD.to_bits(), 0x2478);
+
+  const F16_ANGLES: [(u128, u128, u128); 4] = [
+    (0x3c00, 0x5329, 0x2478),
+    (0x4248, 0x599f, 0x2b04),
+    (0x59a0, 0x7109, 0x4249),
+    (0xd5a0, 0xed09, 0xbe49),
+  ];
+  const BF16_ANGLES: [(u128, u128, u128); 4] = [
+    (0x3f80, 0x4265, 0x3c8f),
+    (0x4049, 0x4334, 0x3d61),
+    (0x4334, 0x4621, 0x4049),
+    (0xc2b4, 0xc5a1, 0xbfc9),
+  ];
+  const F8E4M3_ANGLES: [(u128, u128, u128); 4] = [
+    (0x38, 0x66, 0x09),
+    (0x45, 0x73, 0x17),
+    (0x73, 0x7f, 0x44),
+    (0xeb, 0xff, 0xbc),
+  ];
+  const F8E5M2_ANGLES: [(u128, u128, u128); 4] = [
+    (0x3c, 0x53, 0x24),
+    (0x42, 0x59, 0x2a),
+    (0x5a, 0x71, 0x42),
+    (0xd6, 0xed, 0xbe),
+  ];
+  const F80_ANGLES: [(u128, u128, u128); 4] = [
+    (
+      0x3fff_8000_0000_0000_0000,
+      0x4004_e52e_e0d3_1e0f_bdc3,
+      0x3ff9_8efa_3512_94e9_c8ae,
+    ),
+    (
+      0x4000_c90f_daa2_2168_c235,
+      0x4006_b400_0000_0000_0000,
+      0x3ffa_e096_9ce0_a264_e792,
+    ),
+    (
+      0x4006_b400_0000_0000_0000,
+      0x400c_a124_f614_7123_116d,
+      0x4000_c90f_daa2_2168_c235,
+    ),
+    (
+      0xc005_b400_0000_0000_0000,
+      0xc00b_a124_f614_7123_116d,
+      0xbfff_c90f_daa2_2168_c235,
+    ),
+  ];
+  const F128_ANGLES: [(u128, u128, u128); 4] = [
+    (
+      0x3fff_0000_0000_0000_0000_0000_0000_0000,
+      0x4004_ca5d_c1a6_3c1f_7b86_152e_a6fe_81a5,
+      0x3ff9_1df4_6a25_29d3_915c_1d8b_ecdd_290c,
+    ),
+    (
+      0x4000_921f_b544_42d1_8469_898c_c517_01b8,
+      0x4006_6800_0000_0000_0000_0000_0000_0000,
+      0x3ffa_c12d_39c1_44c9_cf23_1945_79e2_23b1,
+    ),
+    (
+      0x4006_6800_0000_0000_0000_0000_0000_0000,
+      0x400c_4249_ec28_e246_22da_46e4_cd6a_f328,
+      0x4000_921f_b544_42d1_8469_898c_c517_01b9,
+    ),
+    (
+      0xc005_6800_0000_0000_0000_0000_0000_0000,
+      0xc00b_4249_ec28_e246_22da_46e4_cd6a_f328,
+      0xbfff_921f_b544_42d1_8469_898c_c517_01b9,
+    ),
+  ];
+
+  check_angle_rows!(a_f16_def, aliases::f16, &F16_ANGLES);
+  check_angle_rows!(a_f16_arr, Float<U5, U10, Ieee, [u8; 2]>, &F16_ANGLES);
+  check_angle_rows!(a_bf16_def, bf16, &BF16_ANGLES);
+  check_angle_rows!(a_bf16_arr, Float<U8, U7, Ieee, [u8; 2]>, &BF16_ANGLES);
+  check_angle_rows!(a_f8e4m3_def, f8e4m3, &F8E4M3_ANGLES);
+  check_angle_rows!(a_f8e4m3_arr, Float<U4, U3, NanOnly, [u8; 1]>, &F8E4M3_ANGLES);
+  check_angle_rows!(a_f8e5m2_def, f8e5m2, &F8E5M2_ANGLES);
+  check_angle_rows!(a_f8e5m2_arr, Float<U5, U2, Ieee, [u8; 1]>, &F8E5M2_ANGLES);
+  check_angle_rows!(a_f80_def, f80, &F80_ANGLES);
+  check_angle_rows!(a_f80_arr, Float<U15, U64, X87, [u8; 10]>, &F80_ANGLES);
+  check_angle_rows!(a_f128_def, aliases::f128, &F128_ANGLES);
+  check_angle_rows!(a_f128_arr, Float<U15, U112, Ieee, [u64; 2]>, &F128_ANGLES);
+
+  // Special values: zeros, infinities, and quieted NaNs behave as in `mul_round`.
+  assert_eq!(aliases::f16::ZERO.to_degrees().to_bits(), 0x0000);
+  assert_eq!(aliases::f16::NEG_ZERO.to_radians().to_bits(), 0x8000);
+  assert_eq!(aliases::f16::INFINITY.to_degrees().to_bits(), 0x7c00);
+  assert_eq!(aliases::f16::NEG_INFINITY.to_radians().to_bits(), 0xfc00);
+  assert_eq!(
+    aliases::f16::from_bits(0xfc05).to_degrees().to_bits(),
+    0xfe05
+  );
+  assert_eq!(
+    aliases::f16::from_bits(0xfc05).to_radians().to_bits(),
+    0xfe05
+  );
+}
+
+#[test]
+fn native_degrees_and_radians_match_core() {
+  let count = match tier() {
+    Tier::Full => 1usize << 20,
+    Tier::Debug => 1usize << 12,
+    Tier::Miri => 16,
+  };
+  let mut words = Words::new(0xde9_7ad);
+
+  let check_f32 = |bits: u32| {
+    let x = f32::from_bits(bits);
+    let exp_deg = x.to_degrees();
+    let got_deg = <f32 as FloatNan>::to_degrees(&x);
+    if exp_deg.is_nan() {
+      assert!(got_deg.is_nan(), "f32 to_degrees NaN {bits:#010x}");
+    } else {
+      assert_eq!(
+        got_deg.to_bits(),
+        exp_deg.to_bits(),
+        "f32 to_degrees {bits:#010x}"
+      );
+    }
+    let exp_rad = x.to_radians();
+    let got_rad = <f32 as FloatNan>::to_radians(&x);
+    if exp_rad.is_nan() {
+      assert!(got_rad.is_nan(), "f32 to_radians NaN {bits:#010x}");
+    } else {
+      assert_eq!(
+        got_rad.to_bits(),
+        exp_rad.to_bits(),
+        "f32 to_radians {bits:#010x}"
+      );
+    }
+  };
+  for &bits in &F32_SAMPLES {
+    check_f32(bits);
+  }
+  for _ in 0..count {
+    check_f32(words.next() as u32);
+  }
+
+  let check_f64 = |bits: u64| {
+    let x = f64::from_bits(bits);
+    let exp_deg = x.to_degrees();
+    let got_deg = <f64 as FloatNan>::to_degrees(&x);
+    if exp_deg.is_nan() {
+      assert!(got_deg.is_nan(), "f64 to_degrees NaN {bits:#018x}");
+    } else {
+      assert_eq!(
+        got_deg.to_bits(),
+        exp_deg.to_bits(),
+        "f64 to_degrees {bits:#018x}"
+      );
+    }
+    let exp_rad = x.to_radians();
+    let got_rad = <f64 as FloatNan>::to_radians(&x);
+    if exp_rad.is_nan() {
+      assert!(got_rad.is_nan(), "f64 to_radians NaN {bits:#018x}");
+    } else {
+      assert_eq!(
+        got_rad.to_bits(),
+        exp_rad.to_bits(),
+        "f64 to_radians {bits:#018x}"
+      );
+    }
+  };
+  for &bits in &F64_SAMPLES {
+    check_f64(bits);
+  }
+  for _ in 0..count {
+    check_f64(words.next());
+  }
 }
