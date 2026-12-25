@@ -20,6 +20,7 @@ pub use digits::UnsignedDigits;
 pub use error::{FromFloatError, ParseBitsError, TryNewError};
 pub use fixed_bits::FixedBits;
 pub use float::IntegerFloat;
+pub(crate) use float::strict_float;
 pub use literal::IntegerLiteral;
 pub(crate) use nonzero::Parts;
 #[cfg(feature = "num-traits")]

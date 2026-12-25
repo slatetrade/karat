@@ -226,6 +226,46 @@ pub(super) fn round(model: Model, value: &Exact, mode: RoundingMode) -> Rounding
   }
 }
 
+/// Converts an [`Exact`] number (zero or nonzero) into `dst` across all four conversion forms.
+pub(super) fn convert_number(dst: Model, value: &Exact, mode: RoundingMode) -> Conversion {
+  let dst_sign = if value.negative {
+    1u128 << (dst.bits() - 1)
+  } else {
+    0
+  };
+  if value.significand.sign() == Sign::NoSign {
+    return Conversion {
+      round_bits: dst_sign,
+      saturating_bits: dst_sign,
+      checked_bits: Some(dst_sign),
+      exact_bits: Ok(dst_sign),
+    };
+  }
+  let r = round(dst, value, mode);
+  let up = round(dst, value, RoundingMode::Up);
+  let exact_bits = if up.overflow {
+    Err(if value.negative {
+      FromFloatError::NegOverflow
+    } else {
+      FromFloatError::PosOverflow
+    })
+  } else if up.inexact {
+    Err(FromFloatError::Inexact)
+  } else {
+    Ok(up.bits)
+  };
+  Conversion {
+    round_bits: r.bits,
+    saturating_bits: if r.overflow {
+      dst_sign | dst.max_bits()
+    } else {
+      r.bits
+    },
+    checked_bits: if r.overflow { None } else { Some(r.bits) },
+    exact_bits,
+  }
+}
+
 /// Converts any bit pattern of `src` into `dst` across all conversion forms using `exact::round`.
 pub(super) fn convert_pattern(
   src: Model,
@@ -339,29 +379,7 @@ pub(super) fn convert_pattern(
         significand: BigInt::from(sig),
         exponent: exp,
       };
-      let r = round(dst, &exact, mode);
-      let up = round(dst, &exact, RoundingMode::Up);
-      let exact_bits = if up.overflow {
-        Err(if neg {
-          FromFloatError::NegOverflow
-        } else {
-          FromFloatError::PosOverflow
-        })
-      } else if up.inexact {
-        Err(FromFloatError::Inexact)
-      } else {
-        Ok(up.bits)
-      };
-      Conversion {
-        round_bits: r.bits,
-        saturating_bits: if r.overflow {
-          dst_sign | dst.max_bits()
-        } else {
-          r.bits
-        },
-        checked_bits: if r.overflow { None } else { Some(r.bits) },
-        exact_bits,
-      }
+      convert_number(dst, &exact, mode)
     }
   }
 }

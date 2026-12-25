@@ -32,9 +32,9 @@ struct FormatSpec {
 
 /// Expected value constant bit patterns of one format.
 pub(super) struct ValuePatterns {
-  zero: u128,
+  pub(super) zero: u128,
   neg_zero: u128,
-  one: u128,
+  pub(super) one: u128,
   neg_one: u128,
   pub(super) max: u128,
   min: u128,

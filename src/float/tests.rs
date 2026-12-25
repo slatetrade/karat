@@ -14,11 +14,14 @@ mod classes;
 mod convert;
 mod exact;
 mod formats;
+mod generic;
+mod integers;
 mod integral;
 mod order;
 mod rounding;
 mod sign;
 mod traits;
+mod widen;
 
 /// The encoding kind in the independent test model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
