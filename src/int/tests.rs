@@ -3354,6 +3354,36 @@ mod float {
             "signed leading {y}"
           );
         }
+        for rounded in floats::wide_samples($uint::BITS, false) {
+          let pattern = floats::place_integer(
+            rounded.negative,
+            rounded.significand,
+            rounded.shift,
+            $uint::BITS,
+            false,
+          )
+          .expect("wide sample is in range");
+          assert_eq!(
+            int::$uint::place_wide(rounded),
+            model::to_u128(&pattern) as $uint,
+            "unsigned place_wide {rounded:?}"
+          );
+        }
+        for rounded in floats::wide_samples($int::BITS, true) {
+          let pattern = floats::place_integer(
+            rounded.negative,
+            rounded.significand,
+            rounded.shift,
+            $int::BITS,
+            true,
+          )
+          .expect("wide sample is in range");
+          assert_eq!(
+            int::$int::place_wide(rounded),
+            model::to_i128(&pattern) as $int,
+            "signed place_wide {rounded:?}"
+          );
+        }
       }
       check($widths, $patterns);
     }};

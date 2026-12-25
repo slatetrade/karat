@@ -1103,6 +1103,13 @@ macro_rules! native {
         }
       }
 
+      /// The integer of `rounded`. Requires it to be in the range of `BITS` bits.
+      #[inline]
+      pub(crate) const fn place_wide(rounded: Rounded<u128>) -> $uint {
+        // In the range, no one is shifted out and none is cut. A zero has the shift zero.
+        (rounded.significand << rounded.shift) as $uint
+      }
+
       /// Writes the low `out.len()` bytes of `value` to `out`, least significant first, or most
       /// significant first if `big_endian`. Requires `out.len() <= BITS / 8`.
       pub(crate) const fn write_bytes(value: $uint, out: &mut [u8], big_endian: bool) {
@@ -2100,6 +2107,20 @@ macro_rules! native {
           significand: value.unsigned_abs() as u128,
           exponent: 0,
           sticky: false,
+        }
+      }
+
+      /// The integer of `rounded` in two's complement. Requires it to be in the range of `BITS`
+      /// bits.
+      #[inline]
+      pub(crate) const fn place_wide(rounded: Rounded<u128>) -> $int {
+        // In the range, no one is shifted out and none is cut; `|MIN|` reads as `MIN` and negates
+        // to it. A zero has the shift zero.
+        let magnitude = (rounded.significand << rounded.shift) as $int;
+        if rounded.negative {
+          magnitude.wrapping_neg()
+        } else {
+          magnitude
         }
       }
 

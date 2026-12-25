@@ -1,32 +1,45 @@
 //! Tests for the bridge between [`Float`](crate::Float) and karat's arbitrary-width integers:
 //! [`Uint`], [`Int`], [`NonZeroUint`], [`NonZeroInt`], native [`core::num::NonZero`], `From` into
-//! exact formats, and `to_f128`.
+//! exact formats, `to_f128`, `*_from_f128`, `*_from_float`, and `to_int_*`.
 
-use core::num::NonZero;
+use core::{cell::RefCell, num::NonZero};
 #[cfg(any(feature = "std", feature = "alloc"))]
-use std::{boxed::Box, rc::Rc};
-use std::{vec, vec::Vec};
+use std::rc::Rc;
+use std::{
+  boxed::Box,
+  panic::{self, AssertUnwindSafe},
+  string::String,
+  sync::Once,
+  thread_local, vec,
+  vec::Vec,
+};
 
 use num_bigint::{BigInt, Sign};
 use typenum::{
-  U1, U2, U3, U4, U5, U7, U8, U9, U10, U11, U12, U15, U17, U64, U65, U100, U112, U113, U114, U128,
-  U129, U130, U200, U256, U1024, U16384, U32768,
+  U0, U1, U2, U3, U4, U5, U7, U8, U9, U10, U11, U12, U15, U17, U64, U65, U100, U112, U113, U114,
+  U128, U129, U130, U200, U256, U1024, U16384, U32768, U65536,
 };
 
 use super::{
-  BF16, F4E2M1, F6E2M3, F6E3M2, F8E4M3, F8E5M2, F16, F32, F64, F80, F128, Model, StoragePattern,
+  BF16, Class, F4E2M1, F6E2M3, F6E3M2, F8E4M3, F8E5M2, F16, F32, F64, F80, F128, Kind, Model,
+  StoragePattern,
   exact::{self, Exact},
+  small_encodings,
 };
 use crate::{
-  BinaryFloat, BoundedCastFrom, FiniteOnly, FixedInteger, Float, FloatLayout, FloatSource, Ieee,
-  Int, IntegerFloat, NanOnly, NonZeroInt, NonZeroUint, RoundingMode, Uint, X87,
-  aliases::{self, bf16, f4e2m1, f6e2m3, f6e3m2, f8e4m3, f8e5m2, f80, i7, i1024, u0, u7, u1024},
+  BinaryFloat, BoundedCastFrom, FiniteOnly, FixedInteger, Float, FloatLayout, FloatSource,
+  FromFloatError, Ieee, Int, IntegerFloat, NanOnly, NonZeroInt, NonZeroUint, RoundingMode, Uint,
+  X87,
+  aliases::{
+    self, bf16, f4e2m1, f6e2m3, f6e3m2, f8e4m3, f8e5m2, f80, i7, i1024, u0, u7, u256, u1024,
+  },
   bigint::{self, MODES, Tier, floats::Words, tier},
 };
 
-/// Test-local adapter extracting the raw encoding bits of any binary float as a `u128`.
+/// Test-local adapter extracting and constructing the raw encoding bits of any binary float.
 trait FloatBits: BinaryFloat {
   fn bits_u128(self) -> u128;
+  fn from_bits_u128(bits: u128) -> Self;
 }
 
 impl<E, M, C, R> FloatBits for Float<E, M, C, R>
@@ -37,17 +50,29 @@ where
   fn bits_u128(self) -> u128 {
     self.to_bits().to_u128()
   }
+
+  fn from_bits_u128(bits: u128) -> Self {
+    Self::from_bits(R::from_u128(bits))
+  }
 }
 
 impl FloatBits for f32 {
   fn bits_u128(self) -> u128 {
     u128::from(self.to_bits())
   }
+
+  fn from_bits_u128(bits: u128) -> Self {
+    f32::from_bits(bits as u32)
+  }
 }
 
 impl FloatBits for f64 {
   fn bits_u128(self) -> u128 {
     u128::from(self.to_bits())
+  }
+
+  fn from_bits_u128(bits: u128) -> Self {
+    f64::from_bits(bits as u64)
   }
 }
 
@@ -959,7 +984,7 @@ fn from_exact_widths() {
 }
 
 #[test]
-fn const_to_f128() {
+fn const_and_generic_usage() {
   const MAX_F128: aliases::f128 = Uint::<U200>::MAX.to_f128();
   const ONE_F128: aliases::f128 = u7::ONE.to_f128();
   // 2^200 - 1 rounds HalfEven to 2^200 (biased exponent 16383 + 200 = 16583 = 0x40c7).
@@ -968,4 +993,1017 @@ fn const_to_f128() {
     0x40c7_0000_0000_0000_0000_0000_0000_0000
   );
   assert_eq!(ONE_F128.to_bits(), aliases::f128::ONE.to_bits());
+
+  const FIVE_HALF: aliases::f128 = aliases::f128::from_f64(5.5);
+  const ROUNDED_5_5: [Result<u7, FromFloatError>; 8] = [
+    u7::round_from_f128(FIVE_HALF, RoundingMode::Up),
+    u7::round_from_f128(FIVE_HALF, RoundingMode::Down),
+    u7::round_from_f128(FIVE_HALF, RoundingMode::Ceiling),
+    u7::round_from_f128(FIVE_HALF, RoundingMode::Floor),
+    u7::round_from_f128(FIVE_HALF, RoundingMode::HalfUp),
+    u7::round_from_f128(FIVE_HALF, RoundingMode::HalfDown),
+    u7::round_from_f128(FIVE_HALF, RoundingMode::HalfEven),
+    u7::round_from_f128(FIVE_HALF, RoundingMode::Up05),
+  ];
+  assert_eq!(
+    ROUNDED_5_5,
+    [6, 5, 6, 5, 6, 5, 6, 6].map(|n| Ok(u7::new(n)))
+  );
+
+  const EXACT_5_5: Result<u7, FromFloatError> = u7::exact_from_f128(FIVE_HALF);
+  const EXACT_5: Result<u7, FromFloatError> = u7::exact_from_f128(aliases::f128::from_f64(5.0));
+  assert_eq!(EXACT_5_5, Err(FromFloatError::Inexact));
+  assert_eq!(EXACT_5, Ok(u7::new(5)));
+
+  const TWO_200: aliases::f128 =
+    aliases::f128::from_bits(0x40c7_0000_0000_0000_0000_0000_0000_0000);
+  const CHK_256: Option<u256> = u256::checked_from_f128(TWO_200);
+  const SAT_256: u256 = u256::saturating_from_f128(TWO_200);
+  const CHK_128: Option<Uint<U128>> = Uint::<U128>::checked_from_f128(TWO_200);
+  const SAT_128: Uint<U128> = Uint::<U128>::saturating_from_f128(TWO_200);
+  let expected_2p200 = u256::from_limbs([0, 0, 0, 1 << 8]);
+  assert_eq!(CHK_256, Some(expected_2p200));
+  assert_eq!(SAT_256, expected_2p200);
+  assert_eq!(CHK_128, None);
+  assert_eq!(SAT_128, Uint::<U128>::MAX);
+
+  // Generic code with `IntegerFloat` and `BinaryFloat` alone, and `FixedInteger + IntegerFloat`
+  // with unambiguous `T::BITS`.
+  fn half<T: IntegerFloat, F: BinaryFloat>(x: &T, mode: RoundingMode) -> Result<T, FromFloatError> {
+    let float = F::round_from(x, mode);
+    T::round_from_float(float, mode)
+  }
+
+  fn most<T: FixedInteger + IntegerFloat>() -> u32 {
+    T::BITS
+  }
+
+  let u200_val: Uint<U200> = from_big(&(BigInt::from(1u8) << 199));
+  assert_eq!(
+    half::<Uint<U200>, aliases::f128>(&u200_val, RoundingMode::HalfEven),
+    Ok(u200_val)
+  );
+  assert_eq!(
+    half::<Int<U7>, aliases::f16>(&i7::new(-45), RoundingMode::HalfEven),
+    Ok(i7::new(-45))
+  );
+  assert_eq!(
+    half::<Uint<U200>, aliases::f16>(&u200_val, RoundingMode::HalfEven),
+    Err(FromFloatError::Infinite)
+  );
+  assert_eq!(most::<u7>(), 7);
+  assert_eq!(most::<Int<U200>>(), 200);
+  assert_eq!(most::<u64>(), 64);
+}
+
+/// Independent big-integer oracle for `round_from_float(bits, mode)` into `(target_bits, signed)`.
+fn oracle_round_out(
+  model: Model,
+  bits: u128,
+  mode: RoundingMode,
+  target_bits: u32,
+  signed: bool,
+) -> Result<BigInt, FromFloatError> {
+  let (class, neg) = model.decode(bits);
+  match class {
+    Class::QuietNan | Class::SignalingNan | Class::Unsupported => Err(FromFloatError::Nan),
+    Class::Infinity => Err(FromFloatError::Infinite),
+    Class::Zero => Ok(BigInt::ZERO),
+    Class::Subnormal | Class::Normal | Class::PseudoDenormal => {
+      let (sig, exp) = model.finite(bits);
+      if sig == 0 {
+        return Ok(BigInt::ZERO);
+      }
+      let min = bigint::min(target_bits, signed);
+      let max = bigint::max(target_bits, signed);
+      let rounded = if exp >= 0 {
+        let len = (u128::BITS - sig.leading_zeros()) + exp as u32;
+        if len > target_bits + 1 {
+          return Err(if neg {
+            FromFloatError::NegOverflow
+          } else {
+            FromFloatError::PosOverflow
+          });
+        }
+        let mag = BigInt::from(sig) << (exp as usize);
+        if neg { -mag } else { mag }
+      } else {
+        let shift = (-exp) as u32;
+        let sig_len = u128::BITS - sig.leading_zeros();
+        if shift > sig_len {
+          let small = BigInt::from(if neg { -1i8 } else { 1i8 });
+          bigint::round(&small, &BigInt::from(4u8), mode)
+        } else {
+          let divisor = BigInt::from(1u8) << (shift as usize);
+          let num = if neg {
+            -BigInt::from(sig)
+          } else {
+            BigInt::from(sig)
+          };
+          bigint::round(&num, &divisor, mode)
+        }
+      };
+      if rounded < min {
+        Err(FromFloatError::NegOverflow)
+      } else if rounded > max {
+        Err(FromFloatError::PosOverflow)
+      } else {
+        Ok(rounded)
+      }
+    }
+  }
+}
+
+/// Independent big-integer oracle for `exact_from_float(bits)` into `(target_bits, signed)`.
+fn oracle_exact_out(
+  model: Model,
+  bits: u128,
+  target_bits: u32,
+  signed: bool,
+) -> Result<BigInt, FromFloatError> {
+  let (class, neg) = model.decode(bits);
+  match class {
+    Class::QuietNan | Class::SignalingNan | Class::Unsupported => Err(FromFloatError::Nan),
+    Class::Infinity => Err(FromFloatError::Infinite),
+    Class::Zero => Ok(BigInt::ZERO),
+    Class::Subnormal | Class::Normal | Class::PseudoDenormal => {
+      let (sig, exp) = model.finite(bits);
+      if sig == 0 {
+        return Ok(BigInt::ZERO);
+      }
+      let min = bigint::min(target_bits, signed);
+      let max = bigint::max(target_bits, signed);
+      if exp >= 0 {
+        let len = (u128::BITS - sig.leading_zeros()) + exp as u32;
+        if len > target_bits + 1 {
+          return Err(if neg {
+            FromFloatError::NegOverflow
+          } else {
+            FromFloatError::PosOverflow
+          });
+        }
+        let mag = BigInt::from(sig) << (exp as usize);
+        let val = if neg { -mag } else { mag };
+        if val < min {
+          Err(FromFloatError::NegOverflow)
+        } else if val > max {
+          Err(FromFloatError::PosOverflow)
+        } else {
+          Ok(val)
+        }
+      } else {
+        let shift = (-exp) as u32;
+        let sig_len = u128::BITS - sig.leading_zeros();
+        if shift > sig_len {
+          if neg {
+            if min == BigInt::ZERO {
+              Err(FromFloatError::NegOverflow)
+            } else {
+              Err(FromFloatError::Inexact)
+            }
+          } else if max == BigInt::ZERO {
+            Err(FromFloatError::PosOverflow)
+          } else {
+            Err(FromFloatError::Inexact)
+          }
+        } else {
+          let divisor = BigInt::from(1u8) << (shift as usize);
+          let num = if neg {
+            -BigInt::from(sig)
+          } else {
+            BigInt::from(sig)
+          };
+          if num < &min * &divisor {
+            Err(FromFloatError::NegOverflow)
+          } else if num > &max * &divisor {
+            Err(FromFloatError::PosOverflow)
+          } else if (&num % &divisor).sign() != Sign::NoSign {
+            Err(FromFloatError::Inexact)
+          } else {
+            Ok(&num / &divisor)
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Bit patterns of `model` for testing conversions into an integer of `target_bits` bits.
+fn float_samples_for_target(model: Model, target_bits: u32, seed: u64) -> Vec<u128> {
+  if model.bits() <= 8 {
+    return small_encodings(model.bits());
+  }
+  let total_bits = model.bits();
+  let mask = u128::MAX >> (128 - total_bits);
+  let sign_bit = 1u128 << (total_bits - 1);
+  let sig_mask = u128::MAX >> (128 - model.sig_bits);
+  let exp_max = (1u128 << model.exp_bits) - 1;
+
+  let mut out = vec![
+    0,
+    sign_bit,
+    1,
+    sign_bit | 1,
+    model.max_bits(),
+    sign_bit | model.max_bits(),
+  ];
+  if let Some(inf) = model.infinity_bits() {
+    out.push(inf);
+    out.push(sign_bit | inf);
+    // Signaling NaN (low payload bit set, quiet bit clear).
+    out.push(inf | 1);
+    out.push(sign_bit | inf | 1);
+  }
+  if let Some(nan) = model.nan_bits() {
+    out.push(nan);
+    out.push(sign_bit | nan);
+  }
+  if model.kind == Kind::X87 {
+    // Unnormals and pseudo-denormals.
+    out.extend([
+      0x0000_8000_0000_0000_0000,
+      0x8000_8000_0000_0000_0000,
+      0x3fff_0000_0000_0000_0000,
+      0xbfff_0000_0000_0000_0000,
+    ]);
+  }
+  // 0.25, 0.5, 1.5, 2.5, 5.5, 6.5, 10.5 and their negations (multiples of 2^-2).
+  for quarters in [1u8, 2, 6, 10, 22, 26, 42] {
+    for neg in [false, true] {
+      out.push(exact::encode(model, neg, &BigInt::from(quarters), -2));
+    }
+  }
+  // `2^(B - 1)` and `2^B`, with both neighbors and `± 0.5` where representable.
+  for exp in [target_bits.saturating_sub(1), target_bits] {
+    let e = exp as i32;
+    if e < model.emin() || e > model.emax() {
+      continue;
+    }
+    let biased = (e + model.bias()) as u128;
+    let pow_bits = match model.kind {
+      Kind::X87 => (biased << model.sig_bits) | (1u128 << (model.sig_bits - 1)),
+      Kind::Ieee | Kind::NanOnly | Kind::FiniteOnly => biased << model.sig_bits,
+    };
+    let below = match model.kind {
+      Kind::X87 => {
+        if biased > 1 {
+          ((biased - 1) << model.sig_bits) | sig_mask
+        } else {
+          (1u128 << (model.sig_bits - 1)) - 1
+        }
+      }
+      Kind::Ieee | Kind::NanOnly | Kind::FiniteOnly => pow_bits - 1,
+    };
+    let above = pow_bits + 1;
+    for p in [below, pow_bits, above] {
+      let (cls, _) = model.decode(p);
+      if !cls.is_unsupported() {
+        out.push(p);
+        out.push(sign_bit | p);
+      }
+    }
+    // `2^exp ± 0.5` = `(2^(exp + 1) ± 1) * 2^-1`.
+    let base_halves = BigInt::from(1u8) << ((exp + 1) as usize);
+    for half_val in [&base_halves - 1u8, &base_halves + 1u8] {
+      let ex = Exact {
+        negative: false,
+        significand: half_val,
+        exponent: -1,
+      };
+      if let Ok(b) = exact::convert_number(model, &ex, RoundingMode::HalfEven).exact_bits {
+        out.push(b);
+        out.push(sign_bit | b);
+      }
+    }
+  }
+
+  let random_count = match tier() {
+    Tier::Full => 1 << 10,
+    Tier::Debug => 32,
+    Tier::Miri => 2,
+  };
+  let lo_e = (-3i32).max(model.emin());
+  let hi_e = (target_bits as i32 + 2).min(model.emax());
+  let span = (hi_e - lo_e + 1).max(1) as u64;
+  let mut words = Words::new(seed ^ (u64::from(target_bits) << 16) ^ u64::from(model.bits()));
+  for _ in 0..random_count {
+    let raw = ((u128::from(words.next()) << 64) | u128::from(words.next())) & mask;
+    let e = lo_e + (words.next() % span) as i32;
+    let biased = (e + model.bias()).clamp(0, exp_max as i32) as u128;
+    let mut pat = (raw & sign_bit) | (biased << model.sig_bits) | (raw & sig_mask);
+    if model.kind == Kind::X87 && biased != 0 {
+      pat |= 1u128 << (model.sig_bits - 1);
+    }
+    out.push(pat);
+  }
+  out.sort_unstable();
+  out.dedup();
+  out
+}
+
+/// Inherent `*_from_float` entry points on a concrete `Uint` or `Int` type.
+struct InherentOut<T, F> {
+  checked: fn(F) -> Option<T>,
+  saturating: fn(F) -> T,
+  strict: fn(F) -> T,
+  round: fn(F, RoundingMode) -> Result<T, FromFloatError>,
+  exact: fn(F) -> Result<T, FromFloatError>,
+}
+
+/// Inherent `const fn *_from_f128` entry points on an inline `Uint` or `Int` type.
+struct ConstF128Out<T> {
+  checked: fn(aliases::f128) -> Option<T>,
+  saturating: fn(aliases::f128) -> T,
+  strict: fn(aliases::f128) -> T,
+  round: fn(aliases::f128, RoundingMode) -> Result<T, FromFloatError>,
+  exact: fn(aliases::f128) -> Result<T, FromFloatError>,
+}
+
+/// Checks inherent generic, `IntegerFloat`, `BinaryFloat::to_int_*`, and (for inline `f128`)
+/// `const fn *_from_f128` against the big-integer oracle.
+#[inline(never)]
+fn check_out_of_float<T, F>(
+  model: Model,
+  seed: u64,
+  inherent: InherentOut<T, F>,
+  const_f128: Option<ConstF128Out<T>>,
+) where
+  T: FixedInteger + IntegerFloat + BoundedCastFrom<u1024> + BoundedCastFrom<i1024>,
+  for<'a> u1024: BoundedCastFrom<&'a T>,
+  for<'a> i1024: BoundedCastFrom<&'a T>,
+  F: FloatBits,
+{
+  let patterns = float_samples_for_target(model, T::BITS, seed);
+  let min = bigint::min(T::BITS, T::SIGNED);
+  let max = bigint::max(T::BITS, T::SIGNED);
+  for &bits in &patterns {
+    let x = F::from_bits_u128(bits);
+    let (_, neg) = model.decode(bits);
+    for mode in MODES {
+      let exp_round = oracle_round_out(model, bits, mode, T::BITS, T::SIGNED);
+      let got_inh = (inherent.round)(x, mode).map(|v| to_big(&v));
+      let got_tr = T::round_from_float(x, mode).map(|v| to_big(&v));
+      assert_eq!(
+        got_inh, exp_round,
+        "inherent round_from_float {model:?} {bits:#x} {mode:?}"
+      );
+      assert_eq!(
+        got_tr, exp_round,
+        "trait round_from_float {model:?} {bits:#x} {mode:?}"
+      );
+    }
+    let exp_exact = oracle_exact_out(model, bits, T::BITS, T::SIGNED);
+    assert_eq!(
+      (inherent.exact)(x).map(|v| to_big(&v)),
+      exp_exact,
+      "inherent exact_from_float {model:?} {bits:#x}"
+    );
+    assert_eq!(
+      T::exact_from_float(x).map(|v| to_big(&v)),
+      exp_exact,
+      "trait exact_from_float {model:?} {bits:#x}"
+    );
+
+    let down = oracle_round_out(model, bits, RoundingMode::Down, T::BITS, T::SIGNED);
+    let (exp_chk, exp_sat) = match down {
+      Ok(v) => (Some(v.clone()), v),
+      Err(FromFloatError::Nan) => (None, BigInt::ZERO),
+      Err(_) => (None, if neg { min.clone() } else { max.clone() }),
+    };
+    assert_eq!(
+      (inherent.checked)(x).map(|v| to_big(&v)),
+      exp_chk,
+      "inherent checked_from_float {model:?} {bits:#x}"
+    );
+    assert_eq!(
+      T::checked_from_float(x).map(|v| to_big(&v)),
+      exp_chk,
+      "trait checked_from_float {model:?} {bits:#x}"
+    );
+    assert_eq!(
+      BinaryFloat::to_int_checked::<T>(&x).map(|v| to_big(&v)),
+      exp_chk,
+      "to_int_checked {model:?} {bits:#x}"
+    );
+    assert_eq!(
+      to_big(&(inherent.saturating)(x)),
+      exp_sat,
+      "inherent saturating_from_float {model:?} {bits:#x}"
+    );
+    assert_eq!(
+      to_big(&T::saturating_from_float(x)),
+      exp_sat,
+      "trait saturating_from_float {model:?} {bits:#x}"
+    );
+    assert_eq!(
+      to_big(&BinaryFloat::to_int_saturating::<T>(&x)),
+      exp_sat,
+      "to_int_saturating {model:?} {bits:#x}"
+    );
+    if let Some(ref exp_val) = exp_chk {
+      assert_eq!(to_big(&(inherent.strict)(x)), *exp_val);
+      assert_eq!(to_big(&T::strict_from_float(x)), *exp_val);
+      assert_eq!(to_big(&BinaryFloat::to_int_strict::<T>(&x)), *exp_val);
+    }
+
+    if let Some(ref c) = const_f128 {
+      let x128 = x.to_f128();
+      for mode in MODES {
+        let exp_round = oracle_round_out(model, bits, mode, T::BITS, T::SIGNED);
+        assert_eq!(
+          (c.round)(x128, mode).map(|v| to_big(&v)),
+          exp_round,
+          "const round_from_f128 {bits:#x} {mode:?}"
+        );
+      }
+      assert_eq!(
+        (c.exact)(x128).map(|v| to_big(&v)),
+        exp_exact,
+        "const exact_from_f128 {bits:#x}"
+      );
+      assert_eq!(
+        (c.checked)(x128).map(|v| to_big(&v)),
+        exp_chk,
+        "const checked_from_f128 {bits:#x}"
+      );
+      assert_eq!(
+        to_big(&(c.saturating)(x128)),
+        exp_sat,
+        "const saturating_from_f128 {bits:#x}"
+      );
+      if let Some(ref exp_val) = exp_chk {
+        assert_eq!(to_big(&(c.strict)(x128)), *exp_val);
+      }
+    }
+  }
+}
+
+macro_rules! inherent_out {
+  ($t:ty, $f:ty) => {
+    InherentOut::<$t, $f> {
+      checked: <$t>::checked_from_float::<$f>,
+      saturating: <$t>::saturating_from_float::<$f>,
+      strict: <$t>::strict_from_float::<$f>,
+      round: <$t>::round_from_float::<$f>,
+      exact: <$t>::exact_from_float::<$f>,
+    }
+  };
+}
+
+macro_rules! const_f128_out {
+  ($t:ty) => {
+    ConstF128Out::<$t> {
+      checked: <$t>::checked_from_f128,
+      saturating: <$t>::saturating_from_f128,
+      strict: <$t>::strict_from_f128,
+      round: <$t>::round_from_f128,
+      exact: <$t>::exact_from_f128,
+    }
+  };
+}
+
+macro_rules! check_out_seven_inline {
+  ($t:ty, $seed:expr) => {{
+    check_out_of_float::<$t, aliases::f16>(F16, $seed + 1, inherent_out!($t, aliases::f16), None);
+    check_out_of_float::<$t, f8e4m3>(F8E4M3, $seed + 2, inherent_out!($t, f8e4m3), None);
+    check_out_of_float::<$t, f6e2m3>(F6E2M3, $seed + 3, inherent_out!($t, f6e2m3), None);
+    check_out_of_float::<$t, f32>(F32, $seed + 4, inherent_out!($t, f32), None);
+    check_out_of_float::<$t, f64>(F64, $seed + 5, inherent_out!($t, f64), None);
+    check_out_of_float::<$t, f80>(F80, $seed + 6, inherent_out!($t, f80), None);
+    check_out_of_float::<$t, aliases::f128>(
+      F128,
+      $seed + 7,
+      inherent_out!($t, aliases::f128),
+      Some(const_f128_out!($t)),
+    );
+  }};
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+macro_rules! check_out_seven_heap {
+  ($t:ty, $seed:expr) => {{
+    check_out_of_float::<$t, aliases::f16>(F16, $seed + 1, inherent_out!($t, aliases::f16), None);
+    check_out_of_float::<$t, f8e4m3>(F8E4M3, $seed + 2, inherent_out!($t, f8e4m3), None);
+    check_out_of_float::<$t, f6e2m3>(F6E2M3, $seed + 3, inherent_out!($t, f6e2m3), None);
+    check_out_of_float::<$t, f32>(F32, $seed + 4, inherent_out!($t, f32), None);
+    check_out_of_float::<$t, f64>(F64, $seed + 5, inherent_out!($t, f64), None);
+    check_out_of_float::<$t, f80>(F80, $seed + 6, inherent_out!($t, f80), None);
+    check_out_of_float::<$t, aliases::f128>(
+      F128,
+      $seed + 7,
+      inherent_out!($t, aliases::f128),
+      None,
+    );
+  }};
+}
+
+#[test]
+fn out_of_floats_small_types() {
+  check_out_seven_inline!(u0, 0x6100);
+  check_out_seven_inline!(Uint<U1>, 0x6110);
+  check_out_seven_inline!(u7, 0x6120);
+  check_out_seven_inline!(i7, 0x6130);
+  check_out_seven_inline!(Uint<U8, [u64; 1]>, 0x6140);
+  check_out_seven_inline!(Uint<U64, u64>, 0x6150);
+  check_out_seven_inline!(Int<U64, [u8; 8]>, 0x6160);
+}
+
+#[test]
+fn out_of_floats_wide_types() {
+  check_out_seven_inline!(Uint<U100, [u32; 4]>, 0x6200);
+  check_out_seven_inline!(Int<U128, i128>, 0x6210);
+  check_out_seven_inline!(Uint<U128, [u16; 8]>, 0x6220);
+  check_out_seven_inline!(Int<U129>, 0x6230);
+  check_out_seven_inline!(Uint<U200, [u8; 25]>, 0x6240);
+  check_out_seven_inline!(Int<U256, [u128; 2]>, 0x6250);
+  check_out_seven_inline!(Uint<U1024>, 0x6260);
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn out_of_floats_heap_types() {
+  check_out_seven_heap!(Uint<U256, Box<[u64; 4]>>, 0x6270);
+  check_out_seven_heap!(Int<U200, Rc<[u32; 7]>>, 0x6280);
+}
+
+/// Checks one literal table row of `round_from_float` (all 8 modes) and `exact_from_float`.
+#[inline(never)]
+fn check_table_row<T, F>(
+  x: F,
+  expected_modes: [Result<BigInt, FromFloatError>; 8],
+  expected_exact: Result<BigInt, FromFloatError>,
+  label: &str,
+) where
+  T: FixedInteger + IntegerFloat + BoundedCastFrom<u1024> + BoundedCastFrom<i1024>,
+  for<'a> u1024: BoundedCastFrom<&'a T>,
+  for<'a> i1024: BoundedCastFrom<&'a T>,
+  F: FloatBits,
+{
+  for (mode, expected) in MODES.into_iter().zip(expected_modes.iter()) {
+    assert_eq!(
+      T::round_from_float(x, mode).map(|v| to_big(&v)),
+      *expected,
+      "{label} {mode:?}"
+    );
+  }
+  assert_eq!(
+    T::exact_from_float(x).map(|v| to_big(&v)),
+    expected_exact,
+    "{label} exact"
+  );
+  let exp_chk = expected_modes[1].clone().ok();
+  assert_eq!(
+    BinaryFloat::to_int_checked::<T>(&x).map(|v| to_big(&v)),
+    exp_chk,
+    "{label} to_int_checked"
+  );
+}
+
+#[inline(never)]
+fn check_f80_into_i65536() {
+  let x = f80::from_bits(0xfffe_8000_0000_0000_0000);
+  // -2^16383 in two's complement of 65536 bits: 16383 = 255 * 64 + 63.
+  let mut limbs = [0u64; 1024];
+  limbs[255] = 1u64 << 63;
+  limbs[256..].fill(u64::MAX);
+  let expected = Int::<U65536>::from_limbs(limbs);
+  for mode in MODES {
+    assert_eq!(Int::<U65536>::round_from_float(x, mode), Ok(expected));
+  }
+  assert_eq!(Int::<U65536>::exact_from_float(x), Ok(expected));
+  assert_eq!(x.to_int_checked::<Int<U65536>>(), Some(expected));
+  assert_eq!(x.to_int_saturating::<Int<U65536>>(), expected);
+  assert_eq!(x.to_int_strict::<Int<U65536>>(), expected);
+}
+
+#[test]
+fn out_of_floats_tables() {
+  let ok = |n: i128| Ok(BigInt::from(n));
+  let pos: Result<BigInt, FromFloatError> = Err(FromFloatError::PosOverflow);
+  let neg: Result<BigInt, FromFloatError> = Err(FromFloatError::NegOverflow);
+  let inx: Result<BigInt, FromFloatError> = Err(FromFloatError::Inexact);
+
+  // Also exercise inherent `Float::to_int_*` directly on a `Float` value.
+  let f16_5_5 = aliases::f16::from_bits(0x4580);
+  assert_eq!(
+    f16_5_5.to_int_checked::<Uint<U3>>(),
+    Some(Uint::<U3>::new(5))
+  );
+  assert_eq!(f16_5_5.to_int_saturating::<Uint<U3>>(), Uint::<U3>::new(5));
+  assert_eq!(f16_5_5.to_int_strict::<Uint<U3>>(), Uint::<U3>::new(5));
+
+  // Narrow-format table rows across all eight rounding modes and `exact_from_float`.
+  check_table_row::<Uint<U3>, _>(
+    f16_5_5,
+    [ok(6), ok(5), ok(6), ok(5), ok(6), ok(5), ok(6), ok(6)],
+    inx.clone(),
+    "f16 5.5 -> u3",
+  );
+  check_table_row::<Uint<U3>, _>(
+    aliases::f16::from_bits(0x4680),
+    [ok(7), ok(6), ok(7), ok(6), ok(7), ok(6), ok(6), ok(6)],
+    inx.clone(),
+    "f16 6.5 -> u3",
+  );
+  check_table_row::<Uint<U3>, _>(
+    aliases::f16::from_bits(0x4780),
+    [
+      pos.clone(),
+      ok(7),
+      pos.clone(),
+      ok(7),
+      pos.clone(),
+      ok(7),
+      pos.clone(),
+      ok(7),
+    ],
+    pos.clone(),
+    "f16 7.5 -> u3",
+  );
+  check_table_row::<Uint<U4>, _>(
+    aliases::f16::from_bits(0x4940),
+    [
+      ok(11),
+      ok(10),
+      ok(11),
+      ok(10),
+      ok(11),
+      ok(10),
+      ok(10),
+      ok(11),
+    ],
+    inx.clone(),
+    "f16 10.5 -> u4",
+  );
+  check_table_row::<Uint<U8>, _>(
+    aliases::f16::from_bits(0xb800),
+    [
+      neg.clone(),
+      ok(0),
+      ok(0),
+      neg.clone(),
+      neg.clone(),
+      ok(0),
+      ok(0),
+      neg.clone(),
+    ],
+    neg.clone(),
+    "f16 -0.5 -> u8",
+  );
+  check_table_row::<Uint<U8>, _>(
+    aliases::f16::from_bits(0xb400),
+    [
+      neg.clone(),
+      ok(0),
+      ok(0),
+      neg.clone(),
+      ok(0),
+      ok(0),
+      ok(0),
+      neg.clone(),
+    ],
+    neg.clone(),
+    "f16 -0.25 -> u8",
+  );
+  check_table_row::<Int<U1>, _>(
+    aliases::f16::from_bits(0xb800),
+    [ok(-1), ok(0), ok(0), ok(-1), ok(-1), ok(0), ok(0), ok(-1)],
+    inx.clone(),
+    "f16 -0.5 -> i1",
+  );
+  check_table_row::<Int<U1>, _>(
+    aliases::f16::from_bits(0xbe00),
+    [
+      neg.clone(),
+      ok(-1),
+      ok(-1),
+      neg.clone(),
+      neg.clone(),
+      ok(-1),
+      neg.clone(),
+      ok(-1),
+    ],
+    neg.clone(),
+    "f16 -1.5 -> i1",
+  );
+  check_table_row::<Uint<U8>, _>(
+    aliases::f16::from_bits(0x5bfc),
+    [
+      pos.clone(),
+      ok(255),
+      pos.clone(),
+      ok(255),
+      pos.clone(),
+      ok(255),
+      pos.clone(),
+      pos.clone(),
+    ],
+    pos.clone(),
+    "f16 255.5 -> u8",
+  );
+  check_table_row::<Int<U8>, _>(
+    aliases::f16::from_bits(0xd804),
+    [
+      neg.clone(),
+      ok(-128),
+      ok(-128),
+      neg.clone(),
+      neg.clone(),
+      ok(-128),
+      ok(-128),
+      ok(-128),
+    ],
+    neg.clone(),
+    "f16 -128.5 -> i8",
+  );
+  check_table_row::<Uint<U8>, _>(
+    f8e4m3::from_bits(0x7e),
+    [
+      pos.clone(),
+      pos.clone(),
+      pos.clone(),
+      pos.clone(),
+      pos.clone(),
+      pos.clone(),
+      pos.clone(),
+      pos.clone(),
+    ],
+    pos.clone(),
+    "f8e4m3 448 -> u8",
+  );
+  check_table_row::<Int<U4>, _>(
+    f6e2m3::from_bits(0x3f),
+    [
+      ok(-8),
+      ok(-7),
+      ok(-7),
+      ok(-8),
+      ok(-8),
+      ok(-7),
+      ok(-8),
+      ok(-7),
+    ],
+    inx.clone(),
+    "f6e2m3 -7.5 -> i4",
+  );
+  check_table_row::<Uint<U0>, _>(
+    aliases::f16::from_bits(0x3800),
+    [
+      pos.clone(),
+      ok(0),
+      pos.clone(),
+      ok(0),
+      pos.clone(),
+      ok(0),
+      ok(0),
+      pos.clone(),
+    ],
+    pos.clone(),
+    "f16 0.5 -> u0",
+  );
+
+  // Wide-format table rows.
+  let pow2 = |k: u32| BigInt::from(1u8) << (k as usize);
+  let all8 = |r: Result<BigInt, FromFloatError>| {
+    [
+      r.clone(),
+      r.clone(),
+      r.clone(),
+      r.clone(),
+      r.clone(),
+      r.clone(),
+      r.clone(),
+      r,
+    ]
+  };
+
+  let v_200_88 = pow2(200) + pow2(88);
+  check_table_row::<Uint<U256>, _>(
+    aliases::f128::from_bits(0x40c7_0000_0000_0000_0000_0000_0000_0001),
+    all8(Ok(v_200_88.clone())),
+    Ok(v_200_88),
+    "f128 2^200+2^88 -> u256",
+  );
+  check_table_row::<Uint<U200>, _>(
+    aliases::f128::from_bits(0x40c7_0000_0000_0000_0000_0000_0000_0001),
+    all8(pos.clone()),
+    pos.clone(),
+    "f128 2^200+2^88 -> u200",
+  );
+  let v_neg_255 = -pow2(255);
+  check_table_row::<Int<U256>, _>(
+    aliases::f128::from_bits(0xc0fe_0000_0000_0000_0000_0000_0000_0000),
+    all8(Ok(v_neg_255.clone())),
+    Ok(v_neg_255),
+    "f128 -2^255 -> i256",
+  );
+  check_table_row::<Int<U256>, _>(
+    aliases::f128::from_bits(0xc0fe_0000_0000_0000_0000_0000_0000_0001),
+    all8(neg.clone()),
+    neg.clone(),
+    "f128 -(2^255+ulp) -> i256",
+  );
+  let v_112_p1 = pow2(112) + 1u8;
+  check_table_row::<Uint<U113>, _>(
+    aliases::f128::from_bits(0x406f_0000_0000_0000_0000_0000_0000_0001),
+    all8(Ok(v_112_p1.clone())),
+    Ok(v_112_p1),
+    "f128 2^112+1 -> u113",
+  );
+  let p111 = pow2(111);
+  let p111_p1 = &p111 + 1u8;
+  let p111_p2 = &p111 + 2u8;
+  check_table_row::<Uint<U112>, _>(
+    aliases::f128::from_bits(0x406e_0000_0000_0000_0000_0000_0000_0001),
+    [
+      Ok(p111_p1.clone()),
+      Ok(p111.clone()),
+      Ok(p111_p1.clone()),
+      Ok(p111.clone()),
+      Ok(p111_p1.clone()),
+      Ok(p111.clone()),
+      Ok(p111.clone()),
+      Ok(p111.clone()),
+    ],
+    inx.clone(),
+    "f128 2^111+0.5 -> u112",
+  );
+  check_table_row::<Uint<U112>, _>(
+    aliases::f128::from_bits(0x406e_0000_0000_0000_0000_0000_0000_0003),
+    [
+      Ok(p111_p2.clone()),
+      Ok(p111_p1.clone()),
+      Ok(p111_p2.clone()),
+      Ok(p111_p1.clone()),
+      Ok(p111_p2.clone()),
+      Ok(p111_p1.clone()),
+      Ok(p111_p2),
+      Ok(p111_p1.clone()),
+    ],
+    inx.clone(),
+    "f128 2^111+1.5 -> u112",
+  );
+  let neg_p111 = -&p111;
+  let neg_p111_p1 = -&p111_p1;
+  check_table_row::<Int<U200>, _>(
+    aliases::f128::from_bits(0xc06e_0000_0000_0000_0000_0000_0000_0001),
+    [
+      Ok(neg_p111_p1.clone()),
+      Ok(neg_p111.clone()),
+      Ok(neg_p111.clone()),
+      Ok(neg_p111_p1.clone()),
+      Ok(neg_p111_p1),
+      Ok(neg_p111.clone()),
+      Ok(neg_p111.clone()),
+      Ok(neg_p111),
+    ],
+    inx.clone(),
+    "f128 -(2^111+0.5) -> i200",
+  );
+  check_table_row::<Uint<U200>, _>(
+    aliases::f128::from_bits(0x0000_0000_0000_0000_0000_0000_0000_0001),
+    [ok(1), ok(0), ok(1), ok(0), ok(0), ok(0), ok(0), ok(1)],
+    inx.clone(),
+    "f128 min subnormal -> u200",
+  );
+  check_table_row::<Int<U200>, _>(
+    aliases::f128::from_bits(0x8000_0000_0000_0000_0000_0000_0000_0001),
+    [ok(-1), ok(0), ok(0), ok(-1), ok(0), ok(0), ok(0), ok(-1)],
+    inx.clone(),
+    "f128 -min subnormal -> i200",
+  );
+  let v_255_192 = pow2(255) + pow2(192);
+  check_table_row::<Uint<U256>, _>(
+    f80::from_bits(0x40fe_8000_0000_0000_0001),
+    all8(Ok(v_255_192.clone())),
+    Ok(v_255_192),
+    "f80 2^255+2^192 -> u256",
+  );
+  check_table_row::<Uint<U256>, _>(
+    f80::from_bits(0x40ff_8000_0000_0000_0000),
+    all8(pos.clone()),
+    pos,
+    "f80 2^256 -> u256",
+  );
+  let p62 = pow2(62);
+  let p62_p1 = &p62 + 1u8;
+  check_table_row::<Int<U129>, _>(
+    f80::from_bits(0x403d_8000_0000_0000_0001),
+    [
+      Ok(p62_p1.clone()),
+      Ok(p62.clone()),
+      Ok(p62_p1.clone()),
+      Ok(p62.clone()),
+      Ok(p62_p1),
+      Ok(p62.clone()),
+      Ok(p62.clone()),
+      Ok(p62),
+    ],
+    inx,
+    "f80 2^62+0.5 -> i129",
+  );
+  check_f80_into_i65536();
+}
+
+/// A panic: its message, and the file and line reported by `#[track_caller]`.
+type Panic = (String, String, u32);
+
+thread_local! {
+  static CAPTURED: RefCell<Option<Option<Panic>>> = const { RefCell::new(None) };
+}
+
+fn panic_of<T>(f: impl FnOnce() -> T) -> Option<Panic> {
+  static HOOK: Once = Once::new();
+  HOOK.call_once(|| {
+    let previous = panic::take_hook();
+    panic::set_hook(Box::new(move |info| {
+      let recorded = CAPTURED.with(|captured| match captured.borrow_mut().as_mut() {
+        Some(slot) => {
+          let message = String::from(info.payload_as_str().unwrap_or_default());
+          let (file, line) = info.location().map_or((String::new(), 0), |at| {
+            (String::from(at.file()), at.line())
+          });
+          *slot = Some((message, file, line));
+          true
+        }
+        None => false,
+      });
+      if !recorded {
+        previous(info);
+      }
+    }));
+  });
+  CAPTURED.with(|captured| *captured.borrow_mut() = Some(None));
+  let result = panic::catch_unwind(AssertUnwindSafe(f));
+  let recorded = CAPTURED
+    .with(|captured| captured.borrow_mut().take())
+    .flatten();
+  assert_eq!(
+    result.is_err(),
+    recorded.is_some(),
+    "a panic and its record"
+  );
+  recorded
+}
+
+macro_rules! panics_here {
+  ($value:expr, $message:expr) => {{
+    let expected = Some((String::from($message), String::from(file!()), line!()));
+    assert_eq!(panic_of(|| $value), expected, "{}", stringify!($value));
+  }};
+}
+
+#[test]
+fn out_of_floats_strict_panics() {
+  const MSG: &str = "the value cannot be represented in the target integer type";
+
+  let f16_nan = aliases::f16::NAN;
+  let f16_inf = aliases::f16::INFINITY;
+  let f16_ninf = aliases::f16::NEG_INFINITY;
+  let f16_128 = aliases::f16::from_f64(128.0);
+  let f16_m1 = aliases::f16::NEG_ONE;
+
+  // Inherent `strict_from_float` on an inline storage.
+  panics_here!(u7::strict_from_float(f16_nan), MSG);
+  panics_here!(u7::strict_from_float(f16_inf), MSG);
+  panics_here!(u7::strict_from_float(f16_ninf), MSG);
+  panics_here!(u7::strict_from_float(f16_128), MSG);
+  panics_here!(u7::strict_from_float(f16_m1), MSG);
+
+  // Trait `IntegerFloat::strict_from_float` on an inline storage.
+  let ninf64 = f64::NEG_INFINITY;
+  panics_here!(<i7 as IntegerFloat>::strict_from_float(f64::NAN), MSG);
+  panics_here!(<i7 as IntegerFloat>::strict_from_float(f64::INFINITY), MSG);
+  panics_here!(<i7 as IntegerFloat>::strict_from_float(ninf64), MSG);
+  panics_here!(<i7 as IntegerFloat>::strict_from_float(64.0f64), MSG);
+  panics_here!(<i7 as IntegerFloat>::strict_from_float(-65.0f64), MSG);
+
+  // Inherent `const fn strict_from_f128` on an inline storage.
+  let q_nan = aliases::f128::NAN;
+  let q_inf = aliases::f128::INFINITY;
+  let q_ninf = aliases::f128::NEG_INFINITY;
+  let q_128 = aliases::f128::from_f64(128.0);
+  let q_m1 = aliases::f128::NEG_ONE;
+  panics_here!(u7::strict_from_f128(q_nan), MSG);
+  panics_here!(u7::strict_from_f128(q_inf), MSG);
+  panics_here!(u7::strict_from_f128(q_ninf), MSG);
+  panics_here!(u7::strict_from_f128(q_128), MSG);
+  panics_here!(u7::strict_from_f128(q_m1), MSG);
+
+  // Inherent and trait `strict_from_float` on a heap storage.
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    type Boxed = Uint<U256, Box<[u64; 4]>>;
+    let over = aliases::f128::from_bits(0x40ff_0000_0000_0000_0000_0000_0000_0000);
+    panics_here!(Boxed::strict_from_float(f16_nan), MSG);
+    panics_here!(Boxed::strict_from_float(q_inf), MSG);
+    panics_here!(Boxed::strict_from_float(q_ninf), MSG);
+    panics_here!(Boxed::strict_from_float(over), MSG);
+    panics_here!(Boxed::strict_from_float(-1.0f64), MSG);
+    let inf32 = f32::INFINITY;
+    panics_here!(<Boxed as IntegerFloat>::strict_from_float(f32::NAN), MSG);
+    panics_here!(<Boxed as IntegerFloat>::strict_from_float(inf32), MSG);
+    panics_here!(<Boxed as IntegerFloat>::strict_from_float(over), MSG);
+    panics_here!(<Boxed as IntegerFloat>::strict_from_float(-1.0f32), MSG);
+  }
 }

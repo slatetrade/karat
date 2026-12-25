@@ -13652,6 +13652,26 @@ macro_rules! limb_layer {
       }
     }
 
+    /// The integer of `rounded`. Requires it to be zero or positive, and below `2^(B * N)`.
+    pub(crate) const fn place_wide<const N: usize>(rounded: Rounded<u128>) -> [Limb; N] {
+      let mut limbs = [0; N];
+      let mut rest = rounded.significand;
+      let mut offset = rounded.shift % Limb::BITS;
+      let mut i = (rounded.shift / Limb::BITS) as usize;
+      while rest != 0 && i < N {
+        limbs[i] = (rest as Limb) << offset;
+        // The limb took the low `B - offset` bits, which can be all 128.
+        rest = match rest.checked_shr(Limb::BITS - offset) {
+          Some(rest) => rest,
+          None => 0,
+        };
+        offset = 0;
+        i += 1;
+      }
+      debug_assert!(rest == 0, "the integer passes the limbs");
+      limbs
+    }
+
     /// Writes the low `out.len()` bytes of `value` to `out`, least significant first, or most
     /// significant first if `big_endian`. The upper layer writes with it too: the limbs hold the
     /// bits of a value of either sign, and for one in two's complement the copies of its sign above
@@ -16071,6 +16091,17 @@ macro_rules! limb_layer {
           })
         }
         Err(error) => Err(error),
+      }
+    }
+
+    /// The integer of `rounded` in two's complement. Requires it to be in the range of `B * N` bits.
+    pub(crate) const fn place_wide<const N: usize>(rounded: Rounded<u128>) -> [Limb; N] {
+      // The magnitude is at most `2^(B * N - 1)`, whose limbs negate to themselves.
+      let magnitude = $unsigned::place_wide(rounded);
+      if rounded.negative {
+        wrapping_neg(&magnitude)
+      } else {
+        magnitude
       }
     }
 

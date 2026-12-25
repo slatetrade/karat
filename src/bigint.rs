@@ -1797,20 +1797,23 @@ pub(crate) mod floats {
     increment(&model::not(p))
   }
 
-  /// What a layer that places `rounded`, a float rounded to an integer, at `bits` bits gives, from
-  /// the bit model: the pattern of the integer, in two's complement if `signed` and unsigned
-  /// otherwise, or the error of an integer outside the range, `NegOverflow` below it, as every
-  /// negative integer is for an unsigned one, and `PosOverflow` above it.
-  pub(crate) fn place(
-    rounded: Rounded,
+  /// What a layer that places an integer of magnitude `significand * 2^shift`, negative if
+  /// `negative`, at `bits` bits gives, from the bit model: the pattern of the integer, in two's
+  /// complement if `signed` and unsigned otherwise, or the error of an integer outside the range,
+  /// `NegOverflow` below it, as every negative integer is for an unsigned one, and `PosOverflow`
+  /// above it.
+  pub(crate) fn place_integer(
+    negative: bool,
+    significand: u128,
+    shift: u32,
     bits: u32,
     signed: bool,
   ) -> Result<Vec<bool>, FromFloatError> {
     // The magnitude in enough bits to hold it with a sign bit above it.
-    let width = 64 + rounded.shift + 1;
-    let significand = model::of_u128(u128::from(rounded.significand), 64);
-    let magnitude = model::shl(&model::extend(&significand, width, false), rounded.shift);
-    let negative = rounded.negative && rounded.significand != 0;
+    let width = 128 + shift + 1;
+    let sig = model::of_u128(significand, 128);
+    let magnitude = model::shl(&model::extend(&sig, width, false), shift);
+    let negative = negative && significand != 0;
     let fitted = match (negative, signed) {
       (true, false) => None,
       (true, true) => model::fit(&negate(&magnitude), bits, true),
@@ -1821,6 +1824,71 @@ pub(crate) mod floats {
       None if negative => Err(FromFloatError::NegOverflow),
       None => Err(FromFloatError::PosOverflow),
     }
+  }
+
+  /// What a layer that places `rounded`, a float rounded to an integer, at `bits` bits gives, from
+  /// the bit model, through [`place_integer`].
+  pub(crate) fn place(
+    rounded: Rounded,
+    bits: u32,
+    signed: bool,
+  ) -> Result<Vec<bool>, FromFloatError> {
+    place_integer(
+      rounded.negative,
+      u128::from(rounded.significand),
+      rounded.shift,
+      bits,
+      signed,
+    )
+  }
+
+  /// Wide rounded integers in the range of `bits` bits (signed if `signed`) at which `place_wide`
+  /// is checked: zero at shift 0 alone, and representative 113-bit significands shifted to limb
+  /// boundaries and to the top of `bits` bits.
+  pub(crate) fn wide_samples(bits: u32, signed: bool) -> Vec<Rounded<u128>> {
+    let mut samples = vec![
+      Rounded {
+        negative: false,
+        significand: 0,
+        shift: 0,
+      },
+      Rounded {
+        negative: true,
+        significand: 0,
+        shift: 0,
+      },
+    ];
+    let significands: [u128; 8] = [
+      1,
+      3,
+      (1u128 << 64) - 1,
+      1u128 << 64,
+      1u128 << 112,
+      (1u128 << 113) - 1,
+      1u128 << 113,
+      0x1_5555_5555_5555_5555_5555_5555_5555,
+    ];
+    for significand in significands {
+      let len = u128::BITS - significand.leading_zeros();
+      let mut shifts = vec![0, 1, 7, 63, 64, 65, 127, 128];
+      shifts.extend(bits.checked_sub(len));
+      shifts.extend(bits.checked_sub(len + 1));
+      shifts.sort_unstable();
+      shifts.dedup();
+      for shift in shifts {
+        for negative in [false, true] {
+          let rounded = Rounded {
+            negative,
+            significand,
+            shift,
+          };
+          if rounded.check_range(bits, signed).is_ok() {
+            samples.push(rounded);
+          }
+        }
+      }
+    }
+    samples
   }
 
   /// The integers rounded from floats at which a layer is checked for a width of `bits` bits:

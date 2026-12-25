@@ -12940,6 +12940,46 @@ macro_rules! limb_layer_tests {
         placement_against_the_model::<3>();
       }
     }
+
+    /// Checks `place_wide` on the wide rounded samples of each width of `widths::<N>()` against
+    /// `floats::place_integer`.
+    #[inline(never)]
+    fn place_wide_against_the_model<const N: usize>() {
+      for bits in widths::<N>() {
+        for rounded in floats::wide_samples(bits, $signed) {
+          let pattern = floats::place_integer(
+            rounded.negative,
+            rounded.significand,
+            rounded.shift,
+            bits,
+            $signed,
+          )
+          .expect("wide sample is in range");
+          assert_eq!(
+            place_wide::<N>(rounded),
+            bigint::limbs_of_pattern::<Limb, N>(&pattern, $signed),
+            "place_wide {rounded:?} at {bits} bits"
+          );
+        }
+      }
+    }
+
+    /// `place_wide` into no limbs to three and into the lengths that reach beyond 128 bits.
+    #[test]
+    fn place_wide_matches_the_model() {
+      const WIDE_EQ: usize = (128 / B) as usize;
+      const WIDE_ABOVE: usize = (128 / B) as usize + 1;
+      const WIDE_FAR: usize = (192 / B) as usize + 1;
+      place_wide_against_the_model::<0>();
+      place_wide_against_the_model::<1>();
+      place_wide_against_the_model::<2>();
+      place_wide_against_the_model::<WIDE_ABOVE>();
+      if !bigint::tier().is_miri() {
+        place_wide_against_the_model::<3>();
+        place_wide_against_the_model::<WIDE_EQ>();
+        place_wide_against_the_model::<WIDE_FAR>();
+      }
+    }
   };
 }
 

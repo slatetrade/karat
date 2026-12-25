@@ -1,6 +1,6 @@
 //! What the floats convert from and into among the integers of this crate: [`Uint`] and [`Int`] as
-//! sources, the non-zero integers as sources, and `From` into the floats that hold every value of
-//! the width.
+//! sources and as targets, the non-zero integers as sources, and `From` into the floats that hold
+//! every value of the width.
 
 use core::num::NonZero;
 
@@ -11,16 +11,18 @@ use typenum::{
 
 use sealed::{ExactWidths, HoldsWidth};
 
-use super::super::{Int, NonZeroInt, NonZeroUint, Uint};
+use super::super::{Int, NonZeroInt, NonZeroUint, Uint, cast};
 use crate::{
-  FiniteOnly, Float, FloatLayout, FloatRepr, FloatSource, Ieee, NanOnly, RoundingMode, X87,
-  float::convert::{self, Source, Unpacked},
+  FiniteOnly, Float, FloatLayout, FloatRepr, FloatSource, Ieee, IntFromFloat, NanOnly,
+  RoundingMode, X87,
+  float::convert::{self, Source, Target, Unpacked},
+  int::float::{IntegerRange, Rounded},
   layout::Token,
   width::{FitsBits, IntCore, IntRepr, NonZeroIntRepr, NonZeroUintRepr, UintCore, UintRepr},
 };
 
 macro_rules! integers {
-  ($($integer:ident: $repr:ident;)+) => {$(
+  ($($integer:ident: $repr:ident, $signed:literal;)+) => {$(
     impl<B: FitsBits<R>, R: $repr> Source for $integer<B, R> {
       #[inline]
       fn unpacked(&self, _: Token) -> Unpacked {
@@ -29,12 +31,31 @@ macro_rules! integers {
     }
 
     impl<B: FitsBits<R>, R: $repr> FloatSource for $integer<B, R> {}
+
+    impl<B: FitsBits<R>, R: $repr> Target for $integer<B, R> {
+      const RANGE: IntegerRange = IntegerRange {
+        bits: B::U32,
+        signed: $signed,
+      };
+
+      #[inline]
+      fn of_rounded(rounded: Rounded<u128>, _: Token) -> Self {
+        Self::wrap(R::place_wide(rounded, Token::new()))
+      }
+
+      #[inline]
+      fn limit(max: bool, _: Token) -> Self {
+        cast::limit(max)
+      }
+    }
+
+    impl<B: FitsBits<R>, R: $repr> IntFromFloat for $integer<B, R> {}
   )+};
 }
 
 integers! {
-  Uint: UintRepr;
-  Int: IntRepr;
+  Uint: UintRepr, false;
+  Int: IntRepr, true;
 }
 
 macro_rules! nonzero_integers {

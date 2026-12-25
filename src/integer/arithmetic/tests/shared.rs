@@ -622,6 +622,9 @@ macro_rules! common_rows {
         row!($core::from_float(parts, mode, bits));
       }
     }
+    for rounded in floats::wide_samples(bits, signed) {
+      row!($core::place_wide(rounded));
+    }
   }};
 }
 

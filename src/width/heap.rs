@@ -28,7 +28,7 @@ use super::{
 use super::{IntReprMut, MutableRepr, UintReprMut};
 use crate::{
   FromFloatError, Int, RoundingMode, Uint,
-  int::float::{FloatFormat, FloatParts, Leading},
+  int::float::{FloatFormat, FloatParts, Leading, Rounded},
   layout::Token,
 };
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
@@ -652,6 +652,11 @@ macro_rules! heap_rows {
     #[inline]
     fn leading(&self, token: Token) -> Leading {
       <[L; N] as $core>::leading(self.borrow(), token)
+    }
+
+    #[inline]
+    fn place_wide(rounded: Rounded<u128>, token: Token) -> Self {
+      $new(<[L; N] as $core>::place_wide(rounded, token))
     }
 
     // The readers of limbs leave out the clause `where Self: ReprLimb` of the trait, as those of

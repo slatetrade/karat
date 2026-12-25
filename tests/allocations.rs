@@ -1145,14 +1145,26 @@ mod boxed {
     assert!(allocates!(1, 0; Boxed::exact_from_f64(5.0)).is_ok());
   }
 
-  /// Converting a boxed integer into a float allocates nothing.
+  /// Converting a boxed integer with floats allocates only the integer returned, and nothing on
+  /// failure or when converting into a float.
   #[test]
   fn float_bridge_allocates_only_what_it_returns() {
-    use karat::{RoundingMode, aliases::f128};
+    use karat::{
+      RoundingMode,
+      aliases::{f16, f128},
+    };
 
     let (x, _) = pair();
     allocates!(0, 0; f128::round_from(&x, RoundingMode::HalfEven));
     allocates!(0, 0; IntegerFloat::to_f128(&x));
+    assert!(allocates!(0, 0; Boxed::checked_from_float(f16::NAN)).is_none());
+    assert!(allocates!(0, 0; Boxed::checked_from_float(-1.0f64)).is_none());
+    assert!(allocates!(0, 0; Boxed::round_from_float(f128::INFINITY, RoundingMode::Down)).is_err());
+    assert!(allocates!(0, 0; Boxed::exact_from_float(0.5f32)).is_err());
+    assert!(allocates!(1, 0; Boxed::round_from_float(5.5f64, RoundingMode::Up)).is_ok());
+    assert!(allocates!(1, 0; Boxed::exact_from_float(f16::ONE)).is_ok());
+    allocates!(1, 0; Boxed::saturating_from_float(f64::INFINITY));
+    allocates!(1, 0; Boxed::saturating_from_float(f64::NAN));
   }
 
   /// The forms of `karat::db` over a box: as for the decimals, and zero is refused before a
@@ -2353,14 +2365,28 @@ macro_rules! shared_storage {
         assert!(allocates!(1, 0; Shared::exact_from_f64(5.0)).is_ok());
       }
 
-      /// Converting a shared integer into a float allocates nothing.
+      /// Converting a shared integer with floats allocates only the integer returned, and nothing
+      /// on failure or when converting into a float.
       #[test]
       fn float_bridge_allocates_only_what_it_returns() {
-        use karat::{RoundingMode, aliases::f128};
+        use karat::{
+          RoundingMode,
+          aliases::{f16, f128},
+        };
 
         let (x, _) = pair();
         allocates!(0, 0; f128::round_from(&x, RoundingMode::HalfEven));
         allocates!(0, 0; IntegerFloat::to_f128(&x));
+        assert!(allocates!(0, 0; Shared::checked_from_float(f16::NAN)).is_none());
+        assert!(allocates!(0, 0; Shared::checked_from_float(-1.0f64)).is_none());
+        assert!(
+          allocates!(0, 0; Shared::round_from_float(f128::INFINITY, RoundingMode::Down)).is_err()
+        );
+        assert!(allocates!(0, 0; Shared::exact_from_float(0.5f32)).is_err());
+        assert!(allocates!(1, 0; Shared::round_from_float(5.5f64, RoundingMode::Up)).is_ok());
+        assert!(allocates!(1, 0; Shared::exact_from_float(f16::ONE)).is_ok());
+        allocates!(1, 0; Shared::saturating_from_float(f64::INFINITY));
+        allocates!(1, 0; Shared::saturating_from_float(f64::NAN));
       }
 
       /// The casts of the cast traits build their target from the words of their source, also

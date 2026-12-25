@@ -37,7 +37,7 @@ use crate::{
   FromFloatError, Int, RoundingMode, Uint, format,
   int::{
     self,
-    float::{FloatFormat, FloatParts, Leading},
+    float::{FloatFormat, FloatParts, Leading, Rounded},
     signed, unsigned,
   },
   integer::byte_count,
@@ -62,7 +62,7 @@ mod sealed {
   use super::{FitsBits, InlineIntRepr, InlineUintRepr, IntRepr, UintRepr};
   use crate::{
     FromFloatError, Int, RoundingMode, Uint,
-    int::float::{FloatFormat, FloatParts, Leading},
+    int::float::{FloatFormat, FloatParts, Leading, Rounded},
     layout::Token,
   };
 
@@ -876,6 +876,9 @@ mod sealed {
     /// The leading bits of the value, from which it rounds into a float of any format.
     fn leading(&self, token: Token) -> Leading;
 
+    /// The integer of `rounded`, which must be in the range of a width that the storage holds.
+    fn place_wide(rounded: Rounded<u128>, token: Token) -> Self;
+
     // `ReprLimb` bounds the readers of limbs rather than being a supertrait, which would put the
     // bound `[L; N]: ReprLimb` into code bounded by `[L; N]: UintRepr` and keep the limb type of
     // the array there from normalizing to `L`.
@@ -1421,6 +1424,9 @@ mod sealed {
 
     /// The leading bits of the value, from which it rounds into a float of any format.
     fn leading(&self, token: Token) -> Leading;
+
+    /// The integer of `rounded`, which must be in the range of a width that the storage holds.
+    fn place_wide(rounded: Rounded<u128>, token: Token) -> Self;
 
     // `ReprLimb` bounds the readers of limbs, as for `UintCore`.
 
@@ -2387,6 +2393,11 @@ macro_rules! array_storage {
       }
 
       #[inline]
+      fn place_wide(rounded: Rounded<u128>, _: Token) -> Self {
+        unsigned::$lower::place_wide(rounded)
+      }
+
+      #[inline]
       fn checked_read_limbs(
         limbs: &[<Self as ReprLimb>::Limb],
         bits: u32,
@@ -2985,6 +2996,11 @@ macro_rules! array_storage {
       #[inline]
       fn leading(&self, _: Token) -> Leading {
         signed::$upper::leading(self)
+      }
+
+      #[inline]
+      fn place_wide(rounded: Rounded<u128>, _: Token) -> Self {
+        signed::$upper::place_wide(rounded)
       }
 
       #[inline]
@@ -3705,6 +3721,11 @@ macro_rules! native_storage {
       }
 
       #[inline]
+      fn place_wide(rounded: Rounded<u128>, _: Token) -> Self {
+        int::$uint::place_wide(rounded)
+      }
+
+      #[inline]
       fn checked_read_limbs(
         limbs: &[<Self as ReprLimb>::Limb],
         bits: u32,
@@ -4292,6 +4313,11 @@ macro_rules! native_storage {
       #[inline]
       fn leading(&self, _: Token) -> Leading {
         int::$int::leading(*self)
+      }
+
+      #[inline]
+      fn place_wide(rounded: Rounded<u128>, _: Token) -> Self {
+        int::$int::place_wide(rounded)
       }
 
       // The limb holds the bits of the two's complement, which the cast reads with the sign.

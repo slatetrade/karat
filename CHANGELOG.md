@@ -2,6 +2,17 @@
 
 FEATURES
 
+- `Float`, the bridge with the integers of any width: `Uint`, `Int`, `NonZeroUint` and `NonZeroInt`
+  of every storage, and the native `NonZero` integers, are `FloatSource`s, and `Uint` and `Int`
+  implement `IntFromFloat`. On `Uint` and `Int`, and through `IntegerFloat`, `round_from_float`,
+  `exact_from_float`, `checked_from_float`, `saturating_from_float` and `strict_from_float` take a
+  float of any format, and `to_f128` gives the nearest `f128`; as `const fn`s, `round_from_f128`
+  and its neighbors take an `f128`. Each rounds the exact value once: with `Up05`, into an integer
+  by the last decimal digit, and into a float by the last bit. `From` converts a `Uint` and an
+  `Int` into each `Float` that holds every value of the width.
+
+FEATURES
+
 - `Decimal<Integral, Fraction, Repr>`: exact fixed-point decimal numbers with type-level digit
   counts, stored in a native integer from `i8` to `i128` or from `u8` to `u128` (up to 38 digits),
   or in a wide integer from `i192` to `i1024` or from `u192` to `u1024` (up to 307 digits, or 308 in
