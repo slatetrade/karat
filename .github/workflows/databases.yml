@@ -125,9 +125,9 @@ jobs:
       - name: Make the table of the macros
         run: docker exec -i ${{ job.services.postgres.id }} psql -U postgres -v ON_ERROR_STOP=1 < ci/db/schema/postgres.sql
       - name: Apply clippy lints
-        run: cargo clippy --manifest-path ci/db/Cargo.toml --all-targets --features postgres-types,sqlx-postgres
+        run: cargo clippy --manifest-path ci/db/Cargo.toml --all-targets --features postgres-types,sqlx-postgres,sqlx-any
       - name: Ask the server
-        run: cargo test --manifest-path ci/db/Cargo.toml --features postgres-types,sqlx-postgres
+        run: cargo test --manifest-path ci/db/Cargo.toml --features postgres-types,sqlx-postgres,sqlx-any
 
   mysql:
     name: ${{ matrix.server }} ${{ matrix.version }}
@@ -167,9 +167,9 @@ jobs:
       - name: Make the tables of the macros
         run: docker exec -i ${{ job.services.database.id }} ${{ matrix.server }} -u root karat < ci/db/schema/mysql.sql
       - name: Apply clippy lints
-        run: cargo clippy --manifest-path ci/db/Cargo.toml --all-targets --features sqlx-mysql
+        run: cargo clippy --manifest-path ci/db/Cargo.toml --all-targets --features sqlx-mysql,sqlx-any
       - name: Ask the server
-        run: cargo test --manifest-path ci/db/Cargo.toml --features sqlx-mysql
+        run: cargo test --manifest-path ci/db/Cargo.toml --features sqlx-mysql,sqlx-any
       # The feature `bigdecimal` that karat turns on in the driver stays out of the macros, but with
       # Cargo's resolver 1, which builds the macros and the program with the same features.
       - name: Ask the macros for a DECIMAL
@@ -182,3 +182,16 @@ jobs:
           grep -F 'SQLx feature `bigdecimal` required for type DECIMAL' error.txt
           sed -i 's/resolver = "2"/resolver = "1"/' ci/query-decimal/Cargo.toml
           cargo check --manifest-path ci/query-decimal/Cargo.toml
+
+  # SQLite is a library, and `sqlx` brings it along.
+  sqlite:
+    name: sqlite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Apply clippy lints
+        run: cargo clippy --manifest-path ci/db/Cargo.toml --all-targets --features sqlx-sqlite,sqlx-any
+      - name: Ask SQLite
+        run: cargo test --manifest-path ci/db/Cargo.toml --features sqlx-sqlite,sqlx-any

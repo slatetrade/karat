@@ -15,7 +15,12 @@ use karat::{
 };
 
 /// The clients that `sqlx` has.
-#[cfg(any(feature = "sqlx-postgres", feature = "sqlx-mysql"))]
+#[cfg(any(
+  feature = "sqlx-any",
+  feature = "sqlx-mysql",
+  feature = "sqlx-postgres",
+  feature = "sqlx-sqlite"
+))]
 pub mod client;
 
 // The examples of karat's docs, which need derives that karat does not turn on.
@@ -173,6 +178,40 @@ pub mod mysql_code {
   pub const TRUNCATED_WRONG_VALUE: &str = "1292";
   /// Bytes that are no text of the column.
   pub const WRONG_VALUE_FOR_FIELD: &str = "1366";
+}
+
+/// The columns that the docs of `karat::db` ask for on SQLite, from their name.
+pub mod sqlite_column {
+  /// For an `OrderedBytes<Price>`.
+  pub fn ordered_bytes(name: &str) -> String {
+    format!(
+      "{name} BLOB NOT NULL CHECK \
+       (typeof({name}) = 'blob' AND length({name}) = 11 AND substr({name}, 1, 2) = x'0008')"
+    )
+  }
+
+  /// For a `CanonicalText`: a column without a type.
+  pub fn canonical_text(name: &str) -> String {
+    format!("{name} NOT NULL CHECK (typeof({name}) = 'text')")
+  }
+
+  /// For a `Coefficient<Small>`: a column without a type.
+  pub fn coefficient(name: &str) -> String {
+    format!(
+      "{name} NOT NULL CHECK (typeof({name}) = 'integer' AND \
+       {name} BETWEEN -999999999999999999 AND 999999999999999999)"
+    )
+  }
+}
+
+/// The codes of SQLite's errors.
+pub mod sqlite_code {
+  /// The column refuses the value by its `CHECK`.
+  pub const CHECK_VIOLATION: &str = "275";
+  /// An error of its own, such as `integer overflow`.
+  pub const ERROR: &str = "1";
+  /// The value is there already.
+  pub const UNIQUE_VIOLATION: &str = "2067";
 }
 
 /// The decimals of `values` as texts.

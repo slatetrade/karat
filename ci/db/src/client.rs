@@ -48,6 +48,29 @@ pub fn database_url() -> String {
   std::env::var("DATABASE_URL").expect("DATABASE_URL names the server")
 }
 
+/// A database of SQLite in memory, a new one for each connection.
+#[cfg(any(feature = "sqlx-any", feature = "sqlx-sqlite"))]
+pub fn in_memory() -> String {
+  "sqlite::memory:".to_owned()
+}
+
+/// The server that `DATABASE_URL` names, or SQLite in memory where it names none, for `Any`.
+#[cfg(feature = "sqlx-any")]
+pub fn any_url() -> String {
+  sqlx::any::install_default_drivers();
+  std::env::var("DATABASE_URL").unwrap_or_else(|_| in_memory())
+}
+
+/// The statement `sql` in the words of the server of [`any_url`]: `Any` translates nothing.
+#[cfg(feature = "sqlx-any")]
+pub fn any_statement(sql: &str) -> String {
+  if any_url().starts_with("postgres") {
+    crate::numbered(sql)
+  } else {
+    sql.to_owned()
+  }
+}
+
 /// The number of an error of MySQL or MariaDB.
 #[cfg(feature = "sqlx-mysql")]
 pub fn mysql_number(error: &(dyn DatabaseError + 'static)) -> String {
@@ -55,8 +78,13 @@ pub fn mysql_number(error: &(dyn DatabaseError + 'static)) -> String {
   error.number().to_string()
 }
 
-/// The code of an error as the standard has it, of five characters.
-#[cfg(feature = "sqlx-postgres")]
+/// The code of an error as the driver gives it: the five characters of the standard, and on SQLite
+/// a number.
+#[cfg(any(
+  feature = "sqlx-any",
+  feature = "sqlx-postgres",
+  feature = "sqlx-sqlite"
+))]
 pub fn sql_state(error: &dyn DatabaseError) -> String {
   error.code().expect("the error has a code").into_owned()
 }
@@ -296,4 +324,16 @@ client! {
   /// MySQL and MariaDB.
   #[cfg(feature = "sqlx-mysql")]
   mysql: sqlx::MySql, database_url, str::to_owned, mysql_number
+}
+
+client! {
+  /// SQLite, in memory.
+  #[cfg(feature = "sqlx-sqlite")]
+  sqlite: sqlx::Sqlite, in_memory, str::to_owned, sql_state
+}
+
+client! {
+  /// The server of `any_url`, through `Any`.
+  #[cfg(feature = "sqlx-any")]
+  any: sqlx::Any, any_url, any_statement, sql_state
 }
