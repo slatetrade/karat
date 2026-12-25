@@ -6,7 +6,7 @@ use core::{
 
 use super::{DbError, sealed::TextCore};
 use crate::{
-  Decimal, Int, NonZeroInt, NonZeroUint, ParseErrorKind, Uint,
+  Decimal, Int, NonZeroInt, NonZeroUint, ParseError, ParseErrorKind, Uint,
   decimal::parse,
   layout::{Layout, Storage, Token},
   width::{FitsBits, IntRepr, NonZeroIntRepr, NonZeroUintRepr, UintRepr},
@@ -185,15 +185,21 @@ where
   }
 
   fn read_text(text: &str, _: Token) -> Result<Self, DbError> {
-    parse::read(text.as_bytes()).map_err(|error| match error.kind() {
-      ParseErrorKind::Empty | ParseErrorKind::InvalidSyntax => DbError::Malformed,
-      ParseErrorKind::NotFinite if names_infinity(text) => DbError::Infinity,
-      ParseErrorKind::NotFinite => DbError::NotANumber,
-      ParseErrorKind::Negative => DbError::Negative,
-      ParseErrorKind::OutOfRange => DbError::OutOfRange,
-      // `ScaleTooLarge` is about the scale of a `Scaled`, which `read` does not report.
-      ParseErrorKind::Inexact | ParseErrorKind::ScaleTooLarge => DbError::Inexact,
-    })
+    parse::read(text.as_bytes(), None)
+      .map(|(value, ..)| value)
+      .map_err(|error| decimal_error(error, text))
+  }
+}
+
+/// The error of `text`, which [`parse::read`] refuses as a decimal with `error`.
+pub(super) fn decimal_error(error: ParseError, text: &str) -> DbError {
+  match error.kind() {
+    ParseErrorKind::Empty | ParseErrorKind::InvalidSyntax => DbError::Malformed,
+    ParseErrorKind::NotFinite if names_infinity(text) => DbError::Infinity,
+    ParseErrorKind::NotFinite => DbError::NotANumber,
+    ParseErrorKind::Negative => DbError::Negative,
+    ParseErrorKind::OutOfRange => DbError::OutOfRange,
+    ParseErrorKind::Inexact | ParseErrorKind::ScaleTooLarge => DbError::Inexact,
   }
 }
 
@@ -259,7 +265,7 @@ pub(super) const fn decimal_digits(bits: u32) -> u32 {
 
 /// The integer that `text` writes in decimal digits after an optional sign, or the error of one
 /// that the type does not hold, which is signed if `signed`.
-fn read_integer<T>(text: &str, signed: bool) -> Result<T, DbError>
+pub(super) fn read_integer<T>(text: &str, signed: bool) -> Result<T, DbError>
 where
   T: FromStr<Err = ParseIntError>,
 {
