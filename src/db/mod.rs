@@ -117,7 +117,8 @@
 //!
 //! # MySQL and MariaDB
 //!
-//! The crate `sqlx`, with the feature `sqlx-mysql`, writes and reads these types, in every storage:
+//! The crate `sqlx`, with the feature `sqlx-mysql`, and the crate `diesel`, with the feature
+//! `diesel-mysql` or `diesel-mariadb`, write and read these types, in every storage:
 //!
 //! | Type | The column | Reads |
 //! |---|---|---|
@@ -153,8 +154,9 @@
 //!   3 is 3.3333. Divide in Rust.
 //! - In the text protocol, that of `raw_sql`, a `FLOAT` has six digits: 16777216 arrives as
 //!   16777200.
-//! - The errors are those of `sqlx` above: "mismatched types", `UnexpectedNullError` and
-//!   [`DbError`].
+//! - The errors are those of PostgreSQL through the same crate: in `sqlx` "mismatched types",
+//!   `UnexpectedNullError` and [`DbError`].
+//! - `diesel` converts a column that the schema calls by another type: the section on `diesel`.
 //!
 //! The feature `sqlx-mysql` turns on the feature `bigdecimal` of `sqlx`'s MySQL driver, for the
 //! type of a `DECIMAL` parameter. With it, `sqlx`'s own `BigDecimal` can be written and read on
