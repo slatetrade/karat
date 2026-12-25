@@ -559,7 +559,7 @@ macro_rules! limb_layer {
     }
 
     /// The number of limbs up to the most significant nonzero one, which is 0 for zero.
-    const fn significant_limbs<const N: usize>(value: &[Limb; N]) -> usize {
+    pub(crate) const fn significant_limbs<const N: usize>(value: &[Limb; N]) -> usize {
       match top_limb(value) {
         Some(i) => i + 1,
         None => 0,

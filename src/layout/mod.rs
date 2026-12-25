@@ -37,6 +37,8 @@ pub(crate) type DigitBuf<R> = Array<u8, <R as InlineCore>::DigitLen>;
 pub(crate) type FloatScratch<R> = <<R as InlineCore>::FloatLen as ArraySize>::ArrayType<u64>;
 
 mod sealed {
+  #[cfg(feature = "rand")]
+  use crate::width::UintCore;
   use crate::{
     rounding::RoundingMode,
     width::{Array, ArrayLength, ArraySize},
@@ -163,6 +165,18 @@ mod sealed {
     /// array, by resizing the limbs of a coefficient.
     type FloatLen: ArraySize;
 
+    /// The unsigned integer storage of the same width, in which `rand` samples the coefficients.
+    #[cfg(feature = "rand")]
+    type Unsigned: UintCore;
+
+    /// The bits of the value, in two's complement for a signed storage, as an unsigned integer.
+    #[cfg(feature = "rand")]
+    fn to_unsigned(&self, token: Token) -> Self::Unsigned;
+
+    /// The value that has the bits `bits`, in two's complement for a signed storage.
+    #[cfg(feature = "rand")]
+    fn from_unsigned(bits: Self::Unsigned, token: Token) -> Self;
+
     /// Returns `true` if the value is negative, which an unsigned value never is.
     fn is_negative(&self, token: Token) -> bool;
 
@@ -218,6 +232,10 @@ mod sealed {
 
     /// Converts the value to `Target`, or returns `None` if it is not representable there.
     fn checked_convert<Target: InlineCore>(&self, token: Token) -> Option<Target>;
+
+    /// The magnitude of the value, `|self|`, in `N` limbs, least significant first. Requires the
+    /// limbs to hold it.
+    fn magnitude<const N: usize>(&self, token: Token) -> [u64; N];
 
     /// The integer in `limbs`, least significant first, in two's complement if `signed`, as a
     /// value of this storage. Requires it to be representable here.
@@ -849,8 +867,14 @@ macro_rules! impl_storage {
       int::$repr::push_digits(*self, bytes, start, end)
     }
 
+    #[inline]
+    fn magnitude<const N: usize>(&self, _: Token) -> [u64; N] {
+      impl_storage!(@magnitude $sign &int::$repr::to_limbs(*self))
+    }
+
     impl_storage!(@convert native $repr);
     impl_storage!(@read $sign $repr);
+    impl_storage!(@bits native $sign);
   };
   (@wide $sign:ident $repr:ident) => {
     #[inline]
@@ -897,8 +921,72 @@ macro_rules! impl_storage {
       Self::from_limbs(int::$sign::b64::push_digits(self.as_limbs(), bytes, start, end))
     }
 
+    #[inline]
+    fn magnitude<const N: usize>(&self, _: Token) -> [u64; N] {
+      impl_storage!(@magnitude $sign self.as_limbs())
+    }
+
     impl_storage!(@convert wide $sign);
     impl_storage!(@read $sign $repr);
+    impl_storage!(@bits wide);
+  };
+  // The bits of a storage as an unsigned integer: a native integer of the same width, or the
+  // limbs of a wide storage.
+  (@bits native signed) => {
+    #[cfg(feature = "rand")]
+    type Unsigned = <Self as crate::width::IntRepr>::Unsigned;
+
+    #[cfg(feature = "rand")]
+    #[inline]
+    fn to_unsigned(&self, _: Token) -> Self::Unsigned {
+      self.cast_unsigned()
+    }
+
+    #[cfg(feature = "rand")]
+    #[inline]
+    fn from_unsigned(bits: Self::Unsigned, _: Token) -> Self {
+      bits.cast_signed()
+    }
+  };
+  (@bits native unsigned) => {
+    #[cfg(feature = "rand")]
+    type Unsigned = Self;
+
+    #[cfg(feature = "rand")]
+    #[inline]
+    fn to_unsigned(&self, _: Token) -> Self {
+      *self
+    }
+
+    #[cfg(feature = "rand")]
+    #[inline]
+    fn from_unsigned(bits: Self, _: Token) -> Self {
+      bits
+    }
+  };
+  (@bits wide) => {
+    #[cfg(feature = "rand")]
+    type Unsigned = <Self as crate::ArrayInteger>::Array;
+
+    #[cfg(feature = "rand")]
+    #[inline]
+    fn to_unsigned(&self, _: Token) -> Self::Unsigned {
+      self.to_limbs()
+    }
+
+    #[cfg(feature = "rand")]
+    #[inline]
+    fn from_unsigned(bits: Self::Unsigned, _: Token) -> Self {
+      Self::from_limbs(bits)
+    }
+  };
+  // The magnitude in the limbs of a storage of the sign `$sign`, two for a native one, extended by
+  // zeros or truncated to the limbs that the row returns.
+  (@magnitude signed $limbs:expr) => {
+    int::unsigned::b64::resize(&int::signed::b64::unsigned_abs($limbs))
+  };
+  (@magnitude unsigned $limbs:expr) => {
+    int::unsigned::b64::resize($limbs)
   };
   // A native source converts through the `ConvertFrom` of the target. A wide source lends its limbs
   // to the rows of the target, which read them as signed for a signed source.

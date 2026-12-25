@@ -990,3 +990,1116 @@ where
 // Inherent methods on `Decimal<I, F, R>`
 // ============================================================================
 
+#[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
+impl<I, F, R> Decimal<I, F, R>
+where
+  R: Storage,
+  (I, F): Layout<R>,
+{
+  /// Returns the square root of `self`, rounded once under `mode`, or `None` on domain error or
+  /// overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_sqrt(&self, mode: RoundingMode) -> Option<Self> {
+    self.try_sqrt(mode).ok()
+  }
+
+  /// Returns the square root of `self`, rounded once under `mode`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Domain`] if `self` is negative, or [`MathsError::Overflow`] if the
+  /// rounded result exceeds the range of `Self`.
+  pub fn try_sqrt(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    let (neg, mag) = rounded::extract_mag_sign(self);
+    sqrt_inline::<I, F, R>(neg, &mag, mode).map(Self::from_inline)
+  }
+
+  /// Raises `self` to a signed integer power `exp`, rounded under `mode`, or returns `None` on
+  /// domain error or overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_powi(&self, exp: i64, mode: RoundingMode) -> Option<Self> {
+    self.try_powi(exp, mode).ok()
+  }
+
+  /// Raises `self` to a signed integer power `exp`, rounded under `mode`. A power with the exponent
+  /// zero is one, `0^0` too.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Domain`] if `self` is zero and `exp < 0`, or [`MathsError::Overflow`] if
+  /// the rounded result exceeds the range of `Self`, as one does where `Self` has no integral
+  /// digits.
+  pub fn try_powi(&self, exp: i64, mode: RoundingMode) -> Result<Self, MathsError> {
+    let (neg, mag) = rounded::extract_mag_sign(self);
+    pow_signed_inline::<I, F, R>(neg, &mag, exp < 0, exp.unsigned_abs(), mode)
+      .map(Self::from_inline)
+  }
+
+  /// Raises `self` to an unsigned integer power `exp`, rounded under `mode`, or returns `None` on
+  /// overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_powu(&self, exp: u64, mode: RoundingMode) -> Option<Self> {
+    self.try_powu(exp, mode).ok()
+  }
+
+  /// Raises `self` to an unsigned integer power `exp`, rounded under `mode`. A power with the
+  /// exponent zero is one, `0^0` too.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Overflow`] if the rounded result exceeds the range of `Self`, as one
+  /// does where `Self` has no integral digits.
+  pub fn try_powu(&self, exp: u64, mode: RoundingMode) -> Result<Self, MathsError> {
+    let (neg, mag) = rounded::extract_mag_sign(self);
+    pow_signed_inline::<I, F, R>(neg, &mag, false, exp, mode).map(Self::from_inline)
+  }
+
+  /// Raises `self` to a decimal power `exp`, rounded under `mode`, or returns `None` on domain
+  /// error or overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_powd<I2, F2, R2>(
+    &self,
+    exp: &Decimal<I2, F2, R2>,
+    mode: RoundingMode,
+  ) -> Option<Self>
+  where
+    R2: Storage,
+    (I2, F2): Layout<R2>,
+  {
+    self.try_powd(exp, mode).ok()
+  }
+
+  /// Raises `self` to a decimal power `exp`, rounded under `mode`. A power with the exponent zero
+  /// is one, `0^0` too.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Domain`] if `self` is zero with negative `exp`, or negative with a
+  /// non-integer `exp`; returns [`MathsError::Overflow`] if the rounded result exceeds the range of
+  /// `Self`, as one does where `Self` has no integral digits.
+  pub fn try_powd<I2, F2, R2>(
+    &self,
+    exp: &Decimal<I2, F2, R2>,
+    mode: RoundingMode,
+  ) -> Result<Self, MathsError>
+  where
+    R2: Storage,
+    (I2, F2): Layout<R2>,
+  {
+    let (neg_x, mag_x) = rounded::extract_mag_sign(self);
+    let (neg_y, mag_y) = rounded::extract_mag_sign(exp);
+    powd_parts_inline::<I, F, R>(
+      neg_x,
+      &mag_x,
+      neg_y,
+      &mag_y,
+      Decimal::<I2, F2, R2>::FRACTION,
+      Decimal::<I2, F2, R2>::DIGITS,
+      mode,
+    )
+    .map(Self::from_inline)
+  }
+
+  /// Raises `self` to an `f64` power `exp`, rounded under `mode`, or returns `None` on non-finite
+  /// exponent, domain error, or overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_powf(&self, exp: f64, mode: RoundingMode) -> Option<Self> {
+    self.try_powf(exp, mode).ok()
+  }
+
+  /// Raises `self` to an `f64` power `exp`, rounded under `mode`. A power with the exponent zero is
+  /// one, `0^0` too.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::NonFiniteExponent`] if `exp` is `NaN` or infinite,
+  /// [`MathsError::Domain`] on domain error, or [`MathsError::Overflow`] if the rounded result
+  /// exceeds the range of `Self`, as one does where `Self` has no integral digits.
+  pub fn try_powf(&self, exp: f64, mode: RoundingMode) -> Result<Self, MathsError> {
+    let Ok(parts) = int::float::float_parts_f64(exp) else {
+      return Err(MathsError::NonFiniteExponent);
+    };
+    if parts.significand == 0 {
+      return one_inline::<I, F, R>().map(Self::from_inline);
+    }
+    let (neg_x, mag_x) = rounded::extract_mag_sign(self);
+    if b64::is_zero(&mag_x) {
+      return if parts.negative {
+        Err(MathsError::Domain)
+      } else {
+        Ok(Self::from_inline(zero_inline::<I, F, R>()))
+      };
+    }
+    let frac = Self::FRACTION;
+    let power = Power {
+      base: Operand {
+        neg: false,
+        mag: &mag_x,
+        frac,
+      },
+      exponent: Exponent::Float(parts),
+      neg: false,
+    };
+    if parts.is_integer() {
+      let tz = parts.significand.trailing_zeros();
+      let sig = parts.significand >> tz;
+      let shift = parts.exponent + tz as i32;
+      let bit_len = (64 - sig.leading_zeros()) as i32 + shift;
+      if bit_len <= 64 {
+        let abs_u64 = sig << (shift as u32);
+        return pow_signed_inline::<I, F, R>(neg_x, &mag_x, parts.negative, abs_u64, mode)
+          .map(Self::from_inline);
+      }
+      // Every finite `f64` integer with magnitude >= 2^64 is even (53-bit significand).
+      let p10: [u64; 16] = b64::pow10(frac);
+      if b64::eq(&mag_x, &p10) {
+        return one_inline::<I, F, R>().map(Self::from_inline);
+      }
+      return evaluate_inline::<I, F, R>(&power, Self::DIGITS, mode).map(Self::from_inline);
+    }
+    if neg_x {
+      return Err(MathsError::Domain);
+    }
+    let p10: [u64; 16] = b64::pow10(frac);
+    if b64::eq(&mag_x, &p10) {
+      return one_inline::<I, F, R>().map(Self::from_inline);
+    }
+    let tz = parts.significand.trailing_zeros();
+    let sig = parts.significand >> tz;
+    let e2 = parts.exponent + tz as i32;
+    debug_assert!(e2 < 0);
+    let k = (-e2) as u32;
+    if k == 1 && !parts.negative && sig == 1 {
+      return sqrt_inline::<I, F, R>(false, &mag_x, mode).map(Self::from_inline);
+    }
+    if k <= 9
+      && let Some(res) =
+        try_exact_rational_pow::<I, F, R>(&mag_x, frac, parts.negative, sig, 1u32 << k, mode)
+    {
+      return res.map(Self::from_inline);
+    }
+    evaluate_inline::<I, F, R>(&power, Self::DIGITS, mode).map(Self::from_inline)
+  }
+
+  /// Returns `e^self`, rounded under `mode`, or `None` on overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_exp(&self, mode: RoundingMode) -> Option<Self> {
+    self.try_exp(mode).ok()
+  }
+
+  /// Returns `e^self`, rounded under `mode`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Overflow`] if the rounded result exceeds the range of `Self`.
+  pub fn try_exp(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    let (neg, mag) = rounded::extract_mag_sign(self);
+    if b64::is_zero(&mag) {
+      return one_inline::<I, F, R>().map(Self::from_inline);
+    }
+    let frac = Self::FRACTION;
+    if is_tiny_for_quad(&mag, frac) {
+      let p10: [u64; 16] = b64::pow10(frac);
+      let base = if !neg {
+        b64::checked_add(&p10, &mag).ok_or(MathsError::Overflow)?
+      } else {
+        b64::overflowing_sub(&p10, &mag).0
+      };
+      return round_epsilon_inline::<I, F, R>(false, &base, true, mode).map(Self::from_inline);
+    }
+    let x = Operand {
+      neg,
+      mag: &mag,
+      frac,
+    };
+    evaluate_inline::<I, F, R>(&Exp { x }, Self::DIGITS, mode).map(Self::from_inline)
+  }
+
+  /// Returns `e^self - 1`, rounded under `mode`, or `None` on overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_exp_m1(&self, mode: RoundingMode) -> Option<Self> {
+    self.try_exp_m1(mode).ok()
+  }
+
+  /// Returns `e^self - 1`, rounded under `mode`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Overflow`] if the rounded result exceeds the range of `Self`.
+  pub fn try_exp_m1(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    let (neg, mag) = rounded::extract_mag_sign(self);
+    if b64::is_zero(&mag) {
+      return Ok(Self::from_inline(zero_inline::<I, F, R>()));
+    }
+    let frac = Self::FRACTION;
+    if is_tiny_for_quad(&mag, frac) {
+      return round_epsilon_inline::<I, F, R>(neg, &mag, !neg, mode).map(Self::from_inline);
+    }
+    let x = Operand {
+      neg,
+      mag: &mag,
+      frac,
+    };
+    evaluate_inline::<I, F, R>(&ExpM1 { x }, Self::DIGITS, mode).map(Self::from_inline)
+  }
+
+  /// Returns the natural logarithm `ln(self)`, rounded under `mode`, or `None` on domain error or
+  /// overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_ln(&self, mode: RoundingMode) -> Option<Self> {
+    self.try_ln(mode).ok()
+  }
+
+  /// Returns the natural logarithm `ln(self)`, rounded under `mode`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Domain`] if `self <= 0`, or [`MathsError::Overflow`] if the rounded
+  /// result exceeds the range of `Self`.
+  pub fn try_ln(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    let (neg, mag) = rounded::extract_mag_sign(self);
+    if neg || b64::is_zero(&mag) {
+      return Err(MathsError::Domain);
+    }
+    let frac = Self::FRACTION;
+    let p10: [u64; 16] = b64::pow10(frac);
+    if b64::eq(&mag, &p10) {
+      return Ok(Self::from_inline(zero_inline::<I, F, R>()));
+    }
+    let log = Log {
+      x: Operand {
+        neg,
+        mag: &mag,
+        frac,
+      },
+      base: Base::E,
+    };
+    evaluate_inline::<I, F, R>(&log, Self::DIGITS, mode).map(Self::from_inline)
+  }
+
+  /// Returns the base-10 logarithm `log10(self)`, rounded under `mode`, or `None` on domain error
+  /// or overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_log10(&self, mode: RoundingMode) -> Option<Self> {
+    self.try_log10(mode).ok()
+  }
+
+  /// Returns the base-10 logarithm `log10(self)`, rounded under `mode`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Domain`] if `self <= 0`, or [`MathsError::Overflow`] if the rounded
+  /// result exceeds the range of `Self`.
+  pub fn try_log10(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    let (neg, mag) = rounded::extract_mag_sign(self);
+    if neg || b64::is_zero(&mag) {
+      return Err(MathsError::Domain);
+    }
+    let frac = Self::FRACTION;
+    if let Some(m) = exact_pow10_exp(mag) {
+      return int_to_decimal_inline::<I, F, R>(i64::from(m) - i64::from(frac))
+        .map(Self::from_inline);
+    }
+    let log = Log {
+      x: Operand {
+        neg,
+        mag: &mag,
+        frac,
+      },
+      base: Base::Ten,
+    };
+    evaluate_inline::<I, F, R>(&log, Self::DIGITS, mode).map(Self::from_inline)
+  }
+
+  /// Returns the base-2 logarithm `log2(self)`, rounded under `mode`, or `None` on domain error or
+  /// overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_log2(&self, mode: RoundingMode) -> Option<Self> {
+    self.try_log2(mode).ok()
+  }
+
+  /// Returns the base-2 logarithm `log2(self)`, rounded under `mode`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Domain`] if `self <= 0`, or [`MathsError::Overflow`] if the rounded
+  /// result exceeds the range of `Self`.
+  pub fn try_log2(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    let (neg, mag) = rounded::extract_mag_sign(self);
+    if neg || b64::is_zero(&mag) {
+      return Err(MathsError::Domain);
+    }
+    let frac = Self::FRACTION;
+    if let Some(k) = exact_pow2_dec_exp(mag, frac) {
+      return int_to_decimal_inline::<I, F, R>(k).map(Self::from_inline);
+    }
+    let log = Log {
+      x: Operand {
+        neg,
+        mag: &mag,
+        frac,
+      },
+      base: Base::Two,
+    };
+    evaluate_inline::<I, F, R>(&log, Self::DIGITS, mode).map(Self::from_inline)
+  }
+
+  /// Returns `sin(self)` (in radians), rounded under `mode`, or `None` on overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_sin(&self, mode: RoundingMode) -> Option<Self> {
+    self.try_sin(mode).ok()
+  }
+
+  /// Returns `sin(self)` (in radians), rounded under `mode`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Overflow`] if the rounded result exceeds the range of `Self`.
+  pub fn try_sin(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    let (neg, mag) = rounded::extract_mag_sign(self);
+    if b64::is_zero(&mag) {
+      return Ok(Self::from_inline(zero_inline::<I, F, R>()));
+    }
+    let frac = Self::FRACTION;
+    if is_tiny_for_quad(&mag, frac) {
+      return round_epsilon_inline::<I, F, R>(neg, &mag, false, mode).map(Self::from_inline);
+    }
+    let trig = Trig {
+      x: Operand {
+        neg,
+        mag: &mag,
+        frac,
+      },
+      ratio: Ratio::Sin,
+    };
+    evaluate_inline::<I, F, R>(&trig, Self::DIGITS, mode).map(Self::from_inline)
+  }
+
+  /// Returns `cos(self)` (in radians), rounded under `mode`, or `None` on overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_cos(&self, mode: RoundingMode) -> Option<Self> {
+    self.try_cos(mode).ok()
+  }
+
+  /// Returns `cos(self)` (in radians), rounded under `mode`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Overflow`] if the rounded result exceeds the range of `Self`.
+  pub fn try_cos(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    let (neg, mag) = rounded::extract_mag_sign(self);
+    if b64::is_zero(&mag) {
+      return one_inline::<I, F, R>().map(Self::from_inline);
+    }
+    let frac = Self::FRACTION;
+    if is_tiny_for_quad(&mag, frac) {
+      let p10: [u64; 16] = b64::pow10(frac);
+      return round_epsilon_inline::<I, F, R>(false, &p10, false, mode).map(Self::from_inline);
+    }
+    let trig = Trig {
+      x: Operand {
+        neg,
+        mag: &mag,
+        frac,
+      },
+      ratio: Ratio::Cos,
+    };
+    evaluate_inline::<I, F, R>(&trig, Self::DIGITS, mode).map(Self::from_inline)
+  }
+
+  /// Returns `tan(self)` (in radians), rounded under `mode`, or `None` on overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_tan(&self, mode: RoundingMode) -> Option<Self> {
+    self.try_tan(mode).ok()
+  }
+
+  /// Returns `tan(self)` (in radians), rounded under `mode`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Overflow`] if the rounded result exceeds the range of `Self`.
+  pub fn try_tan(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    let (neg, mag) = rounded::extract_mag_sign(self);
+    if b64::is_zero(&mag) {
+      return Ok(Self::from_inline(zero_inline::<I, F, R>()));
+    }
+    let frac = Self::FRACTION;
+    if is_tiny_for_quad(&mag, frac) {
+      return round_epsilon_inline::<I, F, R>(neg, &mag, true, mode).map(Self::from_inline);
+    }
+    let trig = Trig {
+      x: Operand {
+        neg,
+        mag: &mag,
+        frac,
+      },
+      ratio: Ratio::Tan,
+    };
+    evaluate_inline::<I, F, R>(&trig, Self::DIGITS, mode).map(Self::from_inline)
+  }
+
+  /// Returns `(sin(self), cos(self))` (in radians), rounded under `mode`, or `None` on overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_sin_cos(&self, mode: RoundingMode) -> Option<(Self, Self)> {
+    self.try_sin_cos(mode).ok()
+  }
+
+  /// Returns `(sin(self), cos(self))` (in radians), rounded under `mode`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Overflow`] if either rounded result exceeds the range of `Self`.
+  pub fn try_sin_cos(&self, mode: RoundingMode) -> Result<(Self, Self), MathsError> {
+    let (neg, mag) = rounded::extract_mag_sign(self);
+    if b64::is_zero(&mag) {
+      let c = one_inline::<I, F, R>()?;
+      return Ok((
+        Self::from_inline(zero_inline::<I, F, R>()),
+        Self::from_inline(c),
+      ));
+    }
+    let frac = Self::FRACTION;
+    let (s_in, c_in) = if is_tiny_for_quad(&mag, frac) {
+      let p10: [u64; 16] = b64::pow10(frac);
+      let s = round_epsilon_inline::<I, F, R>(neg, &mag, false, mode)?;
+      let c = round_epsilon_inline::<I, F, R>(false, &p10, false, mode)?;
+      (s, c)
+    } else {
+      let x = Operand {
+        neg,
+        mag: &mag,
+        frac,
+      };
+      let (s, c) =
+        evaluate::evaluate_sin_cos(x, &target::<I, F, R>(mode)).ok_or(MathsError::Overflow)?;
+      (
+        finish_inline::<I, F, R>(s.neg, &s.mag)?,
+        finish_inline::<I, F, R>(c.neg, &c.mag)?,
+      )
+    };
+    Ok((Self::from_inline(s_in), Self::from_inline(c_in)))
+  }
+
+  /// Returns `pi` rounded under `mode`, or `None` if it does not fit in `Self`.
+  #[must_use]
+  #[inline]
+  pub fn try_pi(mode: RoundingMode) -> Option<Self> {
+    constant_inline::<I, F, R>(&consts::PI, mode).map(Self::from_inline)
+  }
+
+  /// Returns `tau = 2 * pi` rounded under `mode`, or `None` if it does not fit in `Self`.
+  #[must_use]
+  #[inline]
+  pub fn try_tau(mode: RoundingMode) -> Option<Self> {
+    constant_inline::<I, F, R>(&consts::TAU, mode).map(Self::from_inline)
+  }
+
+  /// Returns Euler's number `e` rounded under `mode`, or `None` if it does not fit in `Self`.
+  #[must_use]
+  #[inline]
+  pub fn try_e(mode: RoundingMode) -> Option<Self> {
+    constant_inline::<I, F, R>(&consts::E, mode).map(Self::from_inline)
+  }
+
+  /// Returns `ln(2)` rounded under `mode`, or `None` if it does not fit in `Self`.
+  #[must_use]
+  #[inline]
+  pub fn try_ln2(mode: RoundingMode) -> Option<Self> {
+    constant_inline::<I, F, R>(&consts::LN2, mode).map(Self::from_inline)
+  }
+
+  /// Returns `ln(10)` rounded under `mode`, or `None` if it does not fit in `Self`.
+  #[must_use]
+  #[inline]
+  pub fn try_ln10(mode: RoundingMode) -> Option<Self> {
+    constant_inline::<I, F, R>(&consts::LN10, mode).map(Self::from_inline)
+  }
+
+  /// Returns `sqrt(2)` rounded under `mode`, or `None` if it does not fit in `Self`.
+  #[must_use]
+  #[inline]
+  pub fn try_sqrt2(mode: RoundingMode) -> Option<Self> {
+    constant_inline::<I, F, R>(&consts::SQRT2, mode).map(Self::from_inline)
+  }
+}
+
+// ============================================================================
+// `DecimalMaths` for `Decimal<I, F, R>` and `Scaled<D>`
+// ============================================================================
+
+#[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
+impl<I, F, R> DecimalMaths for Decimal<I, F, R>
+where
+  R: Storage,
+  (I, F): Layout<R>,
+  Self: FixedDecimal,
+{
+  #[inline]
+  fn try_sqrt(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    Self::try_sqrt(self, mode)
+  }
+
+  #[inline]
+  fn try_powi(&self, exp: i64, mode: RoundingMode) -> Result<Self, MathsError> {
+    Self::try_powi(self, exp, mode)
+  }
+
+  #[inline]
+  fn try_powu(&self, exp: u64, mode: RoundingMode) -> Result<Self, MathsError> {
+    Self::try_powu(self, exp, mode)
+  }
+
+  #[inline]
+  fn try_powd<E: FixedDecimal>(&self, exp: &E, mode: RoundingMode) -> Result<Self, MathsError> {
+    let (neg_x, mag_x) = rounded::extract_mag_sign(self);
+    let repr = FixedDecimal::repr(exp.to_inline());
+    let (neg_y, mag_y) = rounded::extract_coeff_mag_sign(StorageCore::twin(&repr, Token::new()));
+    powd_parts_inline::<I, F, R>(neg_x, &mag_x, neg_y, &mag_y, E::FRACTION, E::DIGITS, mode)
+      .map(Self::from_inline)
+  }
+
+  #[inline]
+  fn try_powf(&self, exp: f64, mode: RoundingMode) -> Result<Self, MathsError> {
+    Self::try_powf(self, exp, mode)
+  }
+
+  #[inline]
+  fn try_exp(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    Self::try_exp(self, mode)
+  }
+
+  #[inline]
+  fn try_exp_m1(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    Self::try_exp_m1(self, mode)
+  }
+
+  #[inline]
+  fn try_ln(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    Self::try_ln(self, mode)
+  }
+
+  #[inline]
+  fn try_log10(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    Self::try_log10(self, mode)
+  }
+
+  #[inline]
+  fn try_log2(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    Self::try_log2(self, mode)
+  }
+
+  #[inline]
+  fn try_sin(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    Self::try_sin(self, mode)
+  }
+
+  #[inline]
+  fn try_cos(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    Self::try_cos(self, mode)
+  }
+
+  #[inline]
+  fn try_tan(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    Self::try_tan(self, mode)
+  }
+
+  #[inline]
+  fn try_sin_cos(&self, mode: RoundingMode) -> Result<(Self, Self), MathsError> {
+    Self::try_sin_cos(self, mode)
+  }
+
+  #[inline]
+  fn try_pi(mode: RoundingMode) -> Option<Self> {
+    Self::try_pi(mode)
+  }
+
+  #[inline]
+  fn try_tau(mode: RoundingMode) -> Option<Self> {
+    Self::try_tau(mode)
+  }
+
+  #[inline]
+  fn try_e(mode: RoundingMode) -> Option<Self> {
+    Self::try_e(mode)
+  }
+
+  #[inline]
+  fn try_ln2(mode: RoundingMode) -> Option<Self> {
+    Self::try_ln2(mode)
+  }
+
+  #[inline]
+  fn try_ln10(mode: RoundingMode) -> Option<Self> {
+    Self::try_ln10(mode)
+  }
+
+  #[inline]
+  fn try_sqrt2(mode: RoundingMode) -> Option<Self> {
+    Self::try_sqrt2(mode)
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
+impl<D> DecimalMaths for Scaled<D>
+where
+  D: DecimalMaths,
+  Self: FixedDecimal,
+{
+  #[inline]
+  fn try_sqrt(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    let val = self.value().try_sqrt(mode)?;
+    Ok(Self::new(val, scaled::fraction_scale::<Self>()))
+  }
+
+  #[inline]
+  fn try_powi(&self, exp: i64, mode: RoundingMode) -> Result<Self, MathsError> {
+    let val = self.value().try_powi(exp, mode)?;
+    Ok(Self::new(val, scaled::fraction_scale::<Self>()))
+  }
+
+  #[inline]
+  fn try_powu(&self, exp: u64, mode: RoundingMode) -> Result<Self, MathsError> {
+    let val = self.value().try_powu(exp, mode)?;
+    Ok(Self::new(val, scaled::fraction_scale::<Self>()))
+  }
+
+  #[inline]
+  fn try_powd<E: FixedDecimal>(&self, exp: &E, mode: RoundingMode) -> Result<Self, MathsError> {
+    let val = self.value().try_powd(exp, mode)?;
+    Ok(Self::new(val, scaled::fraction_scale::<Self>()))
+  }
+
+  #[inline]
+  fn try_powf(&self, exp: f64, mode: RoundingMode) -> Result<Self, MathsError> {
+    let val = self.value().try_powf(exp, mode)?;
+    Ok(Self::new(val, scaled::fraction_scale::<Self>()))
+  }
+
+  #[inline]
+  fn try_exp(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    let val = self.value().try_exp(mode)?;
+    Ok(Self::new(val, scaled::fraction_scale::<Self>()))
+  }
+
+  #[inline]
+  fn try_exp_m1(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    let val = self.value().try_exp_m1(mode)?;
+    Ok(Self::new(val, scaled::fraction_scale::<Self>()))
+  }
+
+  #[inline]
+  fn try_ln(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    let val = self.value().try_ln(mode)?;
+    Ok(Self::new(val, scaled::fraction_scale::<Self>()))
+  }
+
+  #[inline]
+  fn try_log10(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    let val = self.value().try_log10(mode)?;
+    Ok(Self::new(val, scaled::fraction_scale::<Self>()))
+  }
+
+  #[inline]
+  fn try_log2(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    let val = self.value().try_log2(mode)?;
+    Ok(Self::new(val, scaled::fraction_scale::<Self>()))
+  }
+
+  #[inline]
+  fn try_sin(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    let val = self.value().try_sin(mode)?;
+    Ok(Self::new(val, scaled::fraction_scale::<Self>()))
+  }
+
+  #[inline]
+  fn try_cos(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    let val = self.value().try_cos(mode)?;
+    Ok(Self::new(val, scaled::fraction_scale::<Self>()))
+  }
+
+  #[inline]
+  fn try_tan(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    let val = self.value().try_tan(mode)?;
+    Ok(Self::new(val, scaled::fraction_scale::<Self>()))
+  }
+
+  #[inline]
+  fn try_sin_cos(&self, mode: RoundingMode) -> Result<(Self, Self), MathsError> {
+    let (s, c) = self.value().try_sin_cos(mode)?;
+    let scale = scaled::fraction_scale::<Self>();
+    Ok((Self::new(s, scale), Self::new(c, scale)))
+  }
+
+  #[inline]
+  fn try_pi(mode: RoundingMode) -> Option<Self> {
+    Some(Self::new(
+      D::try_pi(mode)?,
+      scaled::fraction_scale::<Self>(),
+    ))
+  }
+
+  #[inline]
+  fn try_tau(mode: RoundingMode) -> Option<Self> {
+    Some(Self::new(
+      D::try_tau(mode)?,
+      scaled::fraction_scale::<Self>(),
+    ))
+  }
+
+  #[inline]
+  fn try_e(mode: RoundingMode) -> Option<Self> {
+    Some(Self::new(D::try_e(mode)?, scaled::fraction_scale::<Self>()))
+  }
+
+  #[inline]
+  fn try_ln2(mode: RoundingMode) -> Option<Self> {
+    Some(Self::new(
+      D::try_ln2(mode)?,
+      scaled::fraction_scale::<Self>(),
+    ))
+  }
+
+  #[inline]
+  fn try_ln10(mode: RoundingMode) -> Option<Self> {
+    Some(Self::new(
+      D::try_ln10(mode)?,
+      scaled::fraction_scale::<Self>(),
+    ))
+  }
+
+  #[inline]
+  fn try_sqrt2(mode: RoundingMode) -> Option<Self> {
+    Some(Self::new(
+      D::try_sqrt2(mode)?,
+      scaled::fraction_scale::<Self>(),
+    ))
+  }
+}
+
+// ============================================================================
+// Inherent methods on `Scaled<D>`
+// ============================================================================
+
+#[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
+impl<D> Scaled<D>
+where
+  D: DecimalMaths,
+  Self: FixedDecimal,
+{
+  /// Returns the square root of `self`, rounded once under `mode`, or `None` on domain error or
+  /// overflow. The result takes the fraction digits of `D` as its scale.
+  #[must_use]
+  #[inline]
+  pub fn checked_sqrt(&self, mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::checked_sqrt(self, mode)
+  }
+
+  /// Returns the square root of `self`, rounded once under `mode`. The result takes the fraction
+  /// digits of `D` as its scale.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Domain`] if `self` is negative, or [`MathsError::Overflow`] if the
+  /// rounded result exceeds the range of `D`.
+  #[inline]
+  pub fn try_sqrt(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    <Self as DecimalMaths>::try_sqrt(self, mode)
+  }
+
+  /// Raises `self` to a signed integer power `exp`, rounded under `mode`, or returns `None` on
+  /// domain error or overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_powi(&self, exp: i64, mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::checked_powi(self, exp, mode)
+  }
+
+  /// Raises `self` to a signed integer power `exp`, rounded under `mode`. A power with the exponent
+  /// zero is one, `0^0` too.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Domain`] if `self` is zero and `exp < 0`, or [`MathsError::Overflow`] if
+  /// the rounded result exceeds the range of `D`, as one does where `D` has no integral digits.
+  #[inline]
+  pub fn try_powi(&self, exp: i64, mode: RoundingMode) -> Result<Self, MathsError> {
+    <Self as DecimalMaths>::try_powi(self, exp, mode)
+  }
+
+  /// Raises `self` to an unsigned integer power `exp`, rounded under `mode`, or returns `None` on
+  /// overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_powu(&self, exp: u64, mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::checked_powu(self, exp, mode)
+  }
+
+  /// Raises `self` to an unsigned integer power `exp`, rounded under `mode`. A power with the
+  /// exponent zero is one, `0^0` too.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Overflow`] if the rounded result exceeds the range of `D`, as one does
+  /// where `D` has no integral digits.
+  #[inline]
+  pub fn try_powu(&self, exp: u64, mode: RoundingMode) -> Result<Self, MathsError> {
+    <Self as DecimalMaths>::try_powu(self, exp, mode)
+  }
+
+  /// Raises `self` to a decimal power `exp`, rounded under `mode`, or returns `None` on domain
+  /// error or overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_powd<E: FixedDecimal>(&self, exp: &E, mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::checked_powd(self, exp, mode)
+  }
+
+  /// Raises `self` to a decimal power `exp`, rounded under `mode`. A power with the exponent zero
+  /// is one, `0^0` too.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Domain`] if `self` is zero with negative `exp`, or negative with a
+  /// non-integer `exp`; returns [`MathsError::Overflow`] if the rounded result exceeds the range of
+  /// `D`, as one does where `D` has no integral digits.
+  #[inline]
+  pub fn try_powd<E: FixedDecimal>(&self, exp: &E, mode: RoundingMode) -> Result<Self, MathsError> {
+    <Self as DecimalMaths>::try_powd(self, exp, mode)
+  }
+
+  /// Raises `self` to an `f64` power `exp`, rounded under `mode`, or returns `None` on non-finite
+  /// exponent, domain error, or overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_powf(&self, exp: f64, mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::checked_powf(self, exp, mode)
+  }
+
+  /// Raises `self` to an `f64` power `exp`, rounded under `mode`. A power with the exponent zero is
+  /// one, `0^0` too.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::NonFiniteExponent`] if `exp` is `NaN` or infinite,
+  /// [`MathsError::Domain`] on domain error, or [`MathsError::Overflow`] if the rounded result
+  /// exceeds the range of `D`, as one does where `D` has no integral digits.
+  #[inline]
+  pub fn try_powf(&self, exp: f64, mode: RoundingMode) -> Result<Self, MathsError> {
+    <Self as DecimalMaths>::try_powf(self, exp, mode)
+  }
+
+  /// Returns `e^self`, rounded under `mode`, or `None` on overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_exp(&self, mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::checked_exp(self, mode)
+  }
+
+  /// Returns `e^self`, rounded under `mode`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Overflow`] if the rounded result exceeds the range of `D`.
+  #[inline]
+  pub fn try_exp(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    <Self as DecimalMaths>::try_exp(self, mode)
+  }
+
+  /// Returns `e^self - 1`, rounded under `mode`, or `None` on overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_exp_m1(&self, mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::checked_exp_m1(self, mode)
+  }
+
+  /// Returns `e^self - 1`, rounded under `mode`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Overflow`] if the rounded result exceeds the range of `D`.
+  #[inline]
+  pub fn try_exp_m1(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    <Self as DecimalMaths>::try_exp_m1(self, mode)
+  }
+
+  /// Returns the natural logarithm `ln(self)`, rounded under `mode`, or `None` on domain error or
+  /// overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_ln(&self, mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::checked_ln(self, mode)
+  }
+
+  /// Returns the natural logarithm `ln(self)`, rounded under `mode`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Domain`] if `self <= 0`, or [`MathsError::Overflow`] if the rounded
+  /// result exceeds the range of `D`.
+  #[inline]
+  pub fn try_ln(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    <Self as DecimalMaths>::try_ln(self, mode)
+  }
+
+  /// Returns the base-10 logarithm `log10(self)`, rounded under `mode`, or `None` on domain error
+  /// or overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_log10(&self, mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::checked_log10(self, mode)
+  }
+
+  /// Returns the base-10 logarithm `log10(self)`, rounded under `mode`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Domain`] if `self <= 0`, or [`MathsError::Overflow`] if the rounded
+  /// result exceeds the range of `D`.
+  #[inline]
+  pub fn try_log10(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    <Self as DecimalMaths>::try_log10(self, mode)
+  }
+
+  /// Returns the base-2 logarithm `log2(self)`, rounded under `mode`, or `None` on domain error or
+  /// overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_log2(&self, mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::checked_log2(self, mode)
+  }
+
+  /// Returns the base-2 logarithm `log2(self)`, rounded under `mode`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Domain`] if `self <= 0`, or [`MathsError::Overflow`] if the rounded
+  /// result exceeds the range of `D`.
+  #[inline]
+  pub fn try_log2(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    <Self as DecimalMaths>::try_log2(self, mode)
+  }
+
+  /// Returns `sin(self)` (in radians), rounded under `mode`, or `None` on overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_sin(&self, mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::checked_sin(self, mode)
+  }
+
+  /// Returns `sin(self)` (in radians), rounded under `mode`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Overflow`] if the rounded result exceeds the range of `D`.
+  #[inline]
+  pub fn try_sin(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    <Self as DecimalMaths>::try_sin(self, mode)
+  }
+
+  /// Returns `cos(self)` (in radians), rounded under `mode`, or `None` on overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_cos(&self, mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::checked_cos(self, mode)
+  }
+
+  /// Returns `cos(self)` (in radians), rounded under `mode`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Overflow`] if the rounded result exceeds the range of `D`.
+  #[inline]
+  pub fn try_cos(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    <Self as DecimalMaths>::try_cos(self, mode)
+  }
+
+  /// Returns `tan(self)` (in radians), rounded under `mode`, or `None` on overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_tan(&self, mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::checked_tan(self, mode)
+  }
+
+  /// Returns `tan(self)` (in radians), rounded under `mode`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Overflow`] if the rounded result exceeds the range of `D`.
+  #[inline]
+  pub fn try_tan(&self, mode: RoundingMode) -> Result<Self, MathsError> {
+    <Self as DecimalMaths>::try_tan(self, mode)
+  }
+
+  /// Returns `(sin(self), cos(self))` (in radians), rounded under `mode`, or `None` on overflow.
+  #[must_use]
+  #[inline]
+  pub fn checked_sin_cos(&self, mode: RoundingMode) -> Option<(Self, Self)> {
+    <Self as DecimalMaths>::checked_sin_cos(self, mode)
+  }
+
+  /// Returns `(sin(self), cos(self))` (in radians), rounded under `mode`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`MathsError::Overflow`] if either rounded result exceeds the range of `D`.
+  #[inline]
+  pub fn try_sin_cos(&self, mode: RoundingMode) -> Result<(Self, Self), MathsError> {
+    <Self as DecimalMaths>::try_sin_cos(self, mode)
+  }
+
+  /// Returns `pi` rounded under `mode`, or `None` if it does not fit in `D`.
+  #[must_use]
+  #[inline]
+  pub fn try_pi(mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::try_pi(mode)
+  }
+
+  /// Returns `tau = 2 * pi` rounded under `mode`, or `None` if it does not fit in `D`.
+  #[must_use]
+  #[inline]
+  pub fn try_tau(mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::try_tau(mode)
+  }
+
+  /// Returns Euler's number `e` rounded under `mode`, or `None` if it does not fit in `D`.
+  #[must_use]
+  #[inline]
+  pub fn try_e(mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::try_e(mode)
+  }
+
+  /// Returns `ln(2)` rounded under `mode`, or `None` if it does not fit in `D`.
+  #[must_use]
+  #[inline]
+  pub fn try_ln2(mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::try_ln2(mode)
+  }
+
+  /// Returns `ln(10)` rounded under `mode`, or `None` if it does not fit in `D`.
+  #[must_use]
+  #[inline]
+  pub fn try_ln10(mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::try_ln10(mode)
+  }
+
+  /// Returns `sqrt(2)` rounded under `mode`, or `None` if it does not fit in `D`.
+  #[must_use]
+  #[inline]
+  pub fn try_sqrt2(mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::try_sqrt2(mode)
+  }
+}
