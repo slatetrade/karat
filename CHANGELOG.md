@@ -900,6 +900,33 @@ FEATURES
 - `Storage`, `InlineStorage`, `MutableStorage`, `DigitCount`, `FitsDigits`, `Layout`, `Widen`,
   `WidenRepr` and `Pick`: the type-level capacity and sign checks, with compile-time diagnostics for
   invalid digit counts and storages.
+- `Atomic<T>`: atomic `Uint` and `Int` of 1 to 64 bits over a native storage, in core's atomic of
+  the storage, `AtomicU8` to `AtomicU64` and `AtomicI8` to `AtomicI64`, wherever the target has
+  compare-and-swap at that width. The cell holds the integer's own storage, so `as_ptr` points to
+  the integer.
+  - core's methods: `new`, `into_inner`, `as_ptr` and `is_always_lock_free` as `const fn`s, `load`,
+    `store`, `swap`, `compare_exchange`, `compare_exchange_weak`, `try_update`, `update`,
+    `is_lock_free`, and `fetch_add`, `fetch_sub`, `fetch_and`, `fetch_or`, `fetch_xor`,
+    `fetch_nand`, `fetch_max` and `fetch_min`, wrapping at the width; the cell's own method at a
+    full width and for the bitwise operations, compare-and-swap for `fetch_add`, `fetch_sub` and an
+    unsigned `fetch_nand` at a partial width, and for `fetch_max` and `fetch_min` on a storage of 8
+    or 16 bits.
+  - `fetch_checked_add` and `fetch_checked_sub`, which leave the value unchanged when the result
+    does not fit, and `fetch_saturating_add` and `fetch_saturating_sub`.
+  - `Debug`, `Default`, `From`, and with the `serde` feature `Serialize` and `Deserialize`, as the
+    value.
+  - The aliases `AtomicUint<Bits, Repr>` and `AtomicInt<Bits, Repr>`, and `AtomicU1` to `AtomicU63`
+    and `AtomicI1` to `AtomicI63` but for the native widths, whose names core has.
+  - `Decimal` over a native storage, with the alias `AtomicDecimal<Integral, Fraction, Repr>`:
+    `fetch_max` and `fetch_min`, and `fetch_checked_add`, `fetch_checked_sub`,
+    `fetch_saturating_add` and `fetch_saturating_sub` against the range of the type; no wrapping
+    arithmetic and no bit operations. Over `i128` and `u128` with the `portable-atomic` feature.
+- The `portable-atomic` feature: `Atomic` of 65 to 128 bits, `Uint<B, u128>` and `Int<B, i128>` in
+  `portable-atomic`'s `AtomicU128` and `AtomicI128`, on a target with atomic pointers, with the
+  aliases `AtomicU65` to `AtomicU127` and `AtomicI65` to `AtomicI127`. It turns on `portable-atomic`
+  with its `fallback` feature and nothing else, and `std` gives that crate its own `std` feature.
+  Where a target has no 128-bit compare-and-swap, `portable-atomic` takes a global lock, which
+  `is_lock_free` reports. karat needs `portable-atomic` 1.14 or later.
 - The section "Stack" of the crate docs: the deepest stack that the main operations of the integers
   and the decimals take at each width, measured on CI on three bare-metal targets and on x86-64, as
   a reference for sizing a stack.
