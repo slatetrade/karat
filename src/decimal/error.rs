@@ -237,3 +237,61 @@ impl fmt::Display for DivideError {
 }
 
 impl core::error::Error for DivideError {}
+
+/// The error returned by mathematical functions on [`Decimal`](crate::Decimal),
+/// [`Scaled`](crate::Scaled), and [`Rounded`](crate::Rounded).
+#[cfg(feature = "maths")]
+#[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum MathsError {
+  /// Input lies outside the real domain of the function, such as `sqrt` of a negative value,
+  /// `ln` of zero or a negative value, `0` raised to a negative power, or a negative base raised
+  /// to a non-integer exponent.
+  Domain,
+  /// The rounded mathematical result exceeds the representable range of the target type.
+  Overflow,
+  /// A floating-point exponent passed to `try_powf` is `NaN` or infinite.
+  NonFiniteExponent,
+}
+
+#[cfg(feature = "maths")]
+#[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
+impl MathsError {
+  /// Returns `true` if this value is of type `Domain`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_domain(&self) -> bool {
+    matches!(self, Self::Domain)
+  }
+
+  /// Returns `true` if this value is of type `Overflow`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_overflow(&self) -> bool {
+    matches!(self, Self::Overflow)
+  }
+
+  /// Returns `true` if this value is of type `NonFiniteExponent`. Returns `false` otherwise
+  #[must_use]
+  #[inline]
+  pub const fn is_non_finite_exponent(&self) -> bool {
+    matches!(self, Self::NonFiniteExponent)
+  }
+}
+
+#[cfg(feature = "maths")]
+#[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
+impl fmt::Display for MathsError {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str(match self {
+      Self::Domain => "input is outside the real domain of the mathematical function",
+      Self::Overflow => "mathematical result is outside the range of the target type",
+      Self::NonFiniteExponent => "floating-point exponent must be finite",
+    })
+  }
+}
+
+#[cfg(feature = "maths")]
+#[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
+impl core::error::Error for MathsError {}
