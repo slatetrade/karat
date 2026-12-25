@@ -17,10 +17,12 @@ use std::{
 use num_bigint::{BigInt, Sign};
 
 #[cfg(any(feature = "proptest", feature = "quickcheck"))]
-use super::Chain;
-use super::{MODES, Source, coefficient, generate};
+use super::{Chain, bytes_shrink_candidate};
+use super::{MODES, Source, bytes, coefficient, generate};
 use crate::{
-  Decimal, RoundingMode, bigint, i256, i512, i1024,
+  B8, B32, B160, B256, B520, B2048, BytesRepr, Decimal, FitsBytes, FixedByteSeq, FixedBytes,
+  FixedHash, H1, H20, H160, H256, RoundingMode, bigint, i256, i512, i1024,
+  integer::byte_count,
   layout::{InlineStorage, Layout, LayoutDigits, Storage, Token},
   u256, u512, u1024,
 };
@@ -81,6 +83,10 @@ impl Source for SplitMix {
     // The top 32 bits scaled to `0..n`.
     (((self.next_u64() >> 32) * u64::from(n)) >> 32) as u32
   }
+
+  fn below_wide(&mut self, n: u32) -> u32 {
+    self.below(n)
+  }
 }
 
 /// Answers `below` from a list, checking each answer against its bound.
@@ -103,6 +109,10 @@ impl Source for Script<'_> {
     );
     self.next += 1;
     answer
+  }
+
+  fn below_wide(&mut self, n: u32) -> u32 {
+    self.below(n)
   }
 }
 
@@ -640,5 +650,267 @@ fn a_mode_is_one_choice_among_eight() {
     };
     assert_eq!(super::mode(&mut script), mode);
     assert_eq!(script.next, 1);
+  }
+}
+
+/// Checks canonical high-bit invariant and structured boundary coverage across drawn
+/// `FixedBytes` / `FixedHash` values.
+pub(crate) fn check_bytes_values<T: FixedByteSeq>(name: &str, values: &[T]) {
+  assert!(!values.is_empty(), "{name}");
+  let bits = T::BITS;
+  let byte_len = T::BYTES;
+  let zero = T::zero();
+  let all_ones = !T::zero();
+  let alt55 = T::try_from_slice(&masked_repeat(bits, 0x55)).unwrap();
+  let altaa = T::try_from_slice(&masked_repeat(bits, 0xaa)).unwrap();
+
+  let mut saw_zero = false;
+  let mut saw_all_ones = false;
+  let mut saw_single_bit = false;
+  let mut saw_alt55 = false;
+  let mut saw_altaa = false;
+  let mut saw_leading_zero_byte = false;
+  let mut saw_trailing_zero_byte = false;
+  let mut saw_general = false;
+
+  let mut buf = vec![0u8; byte_len];
+  for value in values {
+    value.copy_be_bytes_to(&mut buf);
+    // Canonical invariant: round-tripping through `try_from_slice` succeeds identically and
+    // unused top bits above `BITS` are zero.
+    assert_eq!(
+      T::try_from_slice(&buf).as_ref(),
+      Ok(value),
+      "{name}: non-canonical bytes {buf:?}"
+    );
+    if let Some(&first) = buf.first() {
+      let rem = bits % 8;
+      if rem != 0 {
+        assert_eq!(first >> rem, 0, "{name}: high bits set in {first:#04x}");
+      }
+    }
+    saw_zero |= *value == zero;
+    saw_all_ones |= *value == all_ones;
+    saw_single_bit |= value.count_ones() == 1;
+    saw_alt55 |= *value == alt55;
+    saw_altaa |= *value == altaa;
+    if byte_len >= 2 && !value.is_zero() {
+      saw_leading_zero_byte |= buf[0] == 0;
+      saw_trailing_zero_byte |= buf[byte_len - 1] == 0;
+      saw_general |= buf[0] != 0
+        && buf[byte_len - 1] != 0
+        && *value != all_ones
+        && *value != alt55
+        && *value != altaa
+        && value.count_ones() > 1;
+    }
+  }
+
+  assert!(saw_zero, "{name}: missing ZERO");
+  if bits > 0 {
+    assert!(saw_all_ones, "{name}: missing !ZERO");
+    assert!(saw_single_bit, "{name}: missing single-bit value");
+    assert!(saw_alt55, "{name}: missing 0x55.. pattern");
+    assert!(saw_altaa, "{name}: missing 0xaa.. pattern");
+  }
+  if byte_len >= 2 {
+    assert!(saw_leading_zero_byte, "{name}: missing leading-zero-byte");
+    assert!(saw_trailing_zero_byte, "{name}: missing trailing-zero-byte");
+    assert!(saw_general, "{name}: missing uniform values");
+  }
+}
+
+/// Builds `[byte; ceil(bits / 8)]` with unused bits above `bits` masked to `0`.
+pub(crate) fn masked_repeat(bits: u32, byte: u8) -> Vec<u8> {
+  let len = byte_count(bits);
+  let mut out = vec![byte; len];
+  if let Some(first) = out.first_mut() {
+    let rem = bits % 8;
+    if rem != 0 {
+      *first &= (1u8 << rem) - 1;
+    }
+  }
+  out
+}
+
+/// Reference shrinking candidates of a canonical big-endian byte vector for `bits` active bits.
+#[cfg(any(feature = "proptest", feature = "quickcheck"))]
+pub(crate) fn bytes_candidates(bytes: &[u8]) -> Vec<Vec<u8>> {
+  let Some(last_nz) = bytes.iter().rposition(|&b| b != 0) else {
+    return Vec::new();
+  };
+  let mut out = vec![vec![0u8; bytes.len()]];
+  for i in 0..last_nz {
+    if bytes[i] != 0 {
+      let mut cand = vec![0u8; bytes.len()];
+      cand[..=i].copy_from_slice(&bytes[..=i]);
+      out.push(cand);
+    }
+  }
+  let last_byte = bytes[last_nz];
+  let ones = last_byte.count_ones() as usize;
+  for keep_ones in 1..ones {
+    let mut rem = last_byte;
+    let mut kept = 0u8;
+    for _ in 0..keep_ones {
+      let bit = 0x80u8 >> rem.leading_zeros();
+      kept |= bit;
+      rem &= !bit;
+    }
+    let mut cand = bytes.to_vec();
+    cand[last_nz] = kept;
+    out.push(cand);
+  }
+  out
+}
+
+/// Simplicity measure `(nonzero, last_nz, popcount(bytes[last_nz]))` strictly decreasing on shrink.
+#[cfg(any(feature = "proptest", feature = "quickcheck"))]
+pub(crate) fn bytes_simplicity(bytes: &[u8]) -> (bool, usize, u32) {
+  match bytes.iter().rposition(|&b| b != 0) {
+    None => (false, 0, 0),
+    Some(last_nz) => (true, last_nz, bytes[last_nz].count_ones()),
+  }
+}
+
+fn draw_bytes<B: FitsBytes<R>, R: BytesRepr>(source: &mut impl Source) -> FixedBytes<B, R> {
+  FixedBytes::wrap(R::from_inline(bytes::<B, R>(source), Token::new()))
+}
+
+#[test]
+fn bytes_generator_covers_boundaries_and_invariants() {
+  use typenum::{U0, U1, U7, U12};
+
+  macro_rules! check {
+    ($t:ty) => {{
+      let mut source = SplitMix(0x5eed_b701);
+      let values: Vec<$t> = (0..SAMPLES)
+        .map(|_| draw_bytes::<<$t as FixedByteSeq>::Bits, <$t as FixedByteSeq>::Repr>(&mut source))
+        .collect();
+      check_bytes_values(stringify!($t), &values);
+    }};
+  }
+
+  check!(FixedBytes<U0>);
+  check!(FixedBytes<U1>);
+  check!(FixedBytes<U7>);
+  check!(B8);
+  check!(FixedBytes<U12>);
+  check!(B32);
+  check!(B160);
+  check!(B256);
+  check!(B520);
+  check!(B2048);
+
+  // Also verify `FixedHash` widths directly via `bytes_generate`.
+  let mut source = SplitMix(0x5eed_b702);
+  let hashes: Vec<H20> = (0..SAMPLES)
+    .map(|_| {
+      FixedHash::from_fixed_bytes(draw_bytes::<
+        <H20 as FixedByteSeq>::Bits,
+        <H20 as FixedByteSeq>::Repr,
+      >(&mut source))
+    })
+    .collect();
+  check_bytes_values("H20", &hashes);
+  let hashes1: Vec<H1> = (0..SAMPLES)
+    .map(|_| {
+      FixedHash::from_fixed_bytes(draw_bytes::<
+        <H1 as FixedByteSeq>::Bits,
+        <H1 as FixedByteSeq>::Repr,
+      >(&mut source))
+    })
+    .collect();
+  check_bytes_values("H1", &hashes1);
+  let hashes160: Vec<H160> = (0..SAMPLES)
+    .map(|_| {
+      FixedHash::from_fixed_bytes(draw_bytes::<
+        <H160 as FixedByteSeq>::Bits,
+        <H160 as FixedByteSeq>::Repr,
+      >(&mut source))
+    })
+    .collect();
+  check_bytes_values("H160", &hashes160);
+  let hashes256: Vec<H256> = (0..SAMPLES)
+    .map(|_| {
+      FixedHash::from_fixed_bytes(draw_bytes::<
+        <H256 as FixedByteSeq>::Bits,
+        <H256 as FixedByteSeq>::Repr,
+      >(&mut source))
+    })
+    .collect();
+  check_bytes_values("H256", &hashes256);
+}
+
+#[test]
+fn bytes_scripted_edge_paths() {
+  use typenum::U20;
+
+  // `U20`: 3 bytes, 7 edge kinds (`Zero`, `AllOnes`, `SingleBit`, `Alt55`, `AltAa`,
+  // `LeadingZeroBytes`, `TrailingZeroBytes`).
+  let run = |answers: &[u32]| -> [u8; 3] {
+    let mut script = Script { answers, next: 0 };
+    let val = draw_bytes::<U20, u32>(&mut script);
+    assert_eq!(script.next, answers.len());
+    val.to_be_bytes()
+  };
+
+  assert_eq!(run(&[0, 0]), [0x00, 0x00, 0x00]);
+  assert_eq!(run(&[0, 1]), [0x0f, 0xff, 0xff]);
+  assert_eq!(run(&[0, 2, 19]), [0x08, 0x00, 0x00]);
+  assert_eq!(run(&[0, 2, 0]), [0x00, 0x00, 0x01]);
+  assert_eq!(run(&[0, 3]), [0x05, 0x55, 0x55]);
+  assert_eq!(run(&[0, 4]), [0x0a, 0xaa, 0xaa]);
+  // LeadingZeroBytes: `zeros = 1 + 0 = 1`, byte[1] = 1 + 0x41 = 0x42, byte[2] = 0x99.
+  assert_eq!(run(&[0, 5, 0, 0x41, 0x99]), [0x00, 0x42, 0x99]);
+  // TrailingZeroBytes: `zeros = 1 + 1 = 2`, `keep = 1`, rem = 4 -> byte[0] = 1 + 9 = 10 = 0x0a.
+  assert_eq!(run(&[0, 6, 1, 9]), [0x0a, 0x00, 0x00]);
+  // Uniform branch (`below(8) == 1`): byte[0] masked to 4 bits (`0xff -> 0x0f`).
+  assert_eq!(run(&[1, 0xff, 0x12, 0x34]), [0x0f, 0x12, 0x34]);
+}
+
+#[cfg(any(feature = "proptest", feature = "quickcheck"))]
+#[test]
+fn bytes_shrink_candidates_are_strictly_simpler_and_match_reference() {
+  use typenum::{U0, U1, U12, U20, U256};
+
+  fn check_one<B: FitsBytes<R>, R: BytesRepr>(value: &FixedBytes<B, R>) {
+    let mut raw = vec![0u8; FixedBytes::<B, R>::BYTES];
+    value.copy_be_bytes_to(&mut raw);
+    let expected = bytes_candidates(&raw);
+    let actual: Vec<Vec<u8>> = (0..)
+      .map_while(|i| bytes_shrink_candidate(value.repr.inline(Token::new()), B::U32, i))
+      .map(|inline| {
+        let fb = FixedBytes::<B, R>::wrap(R::from_inline(inline, Token::new()));
+        let mut buf = vec![0u8; FixedBytes::<B, R>::BYTES];
+        fb.copy_be_bytes_to(&mut buf);
+        buf
+      })
+      .collect();
+    assert_eq!(actual, expected, "{value}");
+    let orig = bytes_simplicity(&raw);
+    let mut prev = None;
+    for cand in &actual {
+      let s = bytes_simplicity(cand);
+      assert!(s < orig, "{cand:?} not simpler than {raw:?}");
+      if let Some(p) = prev {
+        assert!(p < s, "candidates not strictly ordered");
+      }
+      prev = Some(s);
+    }
+  }
+
+  check_one(&FixedBytes::<U0>::ZERO);
+  check_one(&FixedBytes::<U1>::ZERO);
+  check_one(&FixedBytes::<U1>::try_from_slice(&[1]).unwrap());
+  check_one(&FixedBytes::<U12>::try_from_slice(&[0x0f, 0xf3]).unwrap());
+  check_one(&FixedBytes::<U20>::try_from_slice(&[0x00, 0x56, 0x00]).unwrap());
+  check_one(&B32::from_be_bytes([0x00, 0x12, 0x00, 0x56]));
+  check_one(&B256::repeat_byte(0xff));
+
+  let mut source = SplitMix(0x5eed_b703);
+  for _ in 0..256 {
+    let v = draw_bytes::<U256, [u64; 4]>(&mut source);
+    check_one(&v);
   }
 }
