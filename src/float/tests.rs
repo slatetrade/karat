@@ -12,6 +12,7 @@ use crate::bigint::{Limb, Tier, floats::Words, structured_patterns, tier};
 
 mod arithmetic;
 mod bits;
+mod bridge;
 mod classes;
 mod convert;
 mod digits;

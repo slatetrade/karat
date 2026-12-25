@@ -266,7 +266,8 @@
 //! to the nearest float, and by `From` where the float holds every value of the width. From a
 //! float, `const fn`s truncate toward zero, checked, saturating or strict, as the unstable native
 //! conversions do, round with a [`RoundingMode`], or take only an integer, with the error
-//! [`FromFloatError`] (see [Floats](Uint#floats)).
+//! [`FromFloatError`] (see [Floats](Uint#floats)). The same conversions exist with every
+//! [`Float`], generic over the format, and as `const fn`s for [`aliases::f128`].
 //!
 //! Generic code reaches the same items through traits, each with one implementation for every
 //! storage of a kind and for the ten fixed-width native integers (`u8` to `u128` and `i8` to
@@ -642,10 +643,12 @@
 //! in a mode, saturating, checked and exact, and to them, rounds to an integral value in every
 //! mode, and steps to the next value up and down, as `const fn`s. A conversion rounds the exact
 //! value once, and so does one between any two formats through [`aliases::f128`], which holds
-//! every value of every format. [`FloatSource`] converts any float and any native integer into any
-//! float with one rounding, [`FloatWidenFrom`] widens a float into the formats that hold every
-//! value of its own, checked by the compiler, and [`IntFromFloat`] takes a float into a native
-//! integer, truncated. `Display`, `Debug` and the exponent formats write the shortest digits that
+//! every value of every format. [`FloatSource`] converts any float, any native integer or its
+//! [`core::num::NonZero`], and any [`Uint`], [`Int`] and non-zero integer into any float with one
+//! rounding, [`FloatWidenFrom`] widens a float into the formats that hold every value of its own,
+//! checked by the compiler, and [`IntFromFloat`] takes a float into a native integer, or a
+//! [`Uint`] or an [`Int`], truncated. `Display`, `Debug` and the exponent formats write the
+//! shortest digits that
 //! identify a value in its own format, laid out as those of `f32` and `f64`: an [`aliases::f16`]
 //! nearest to 0.1 writes `0.1`. With a precision they write the exact value, rounded once, half to
 //! even.

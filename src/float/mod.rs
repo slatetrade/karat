@@ -12,7 +12,7 @@ pub use traits::{BinaryFloat, FloatInfinity, FloatNan};
 use format::{FloatValues, Spec};
 
 mod arithmetic;
-mod convert;
+pub(crate) mod convert;
 mod digits;
 mod format;
 mod power;
@@ -237,11 +237,12 @@ mod word;
 /// through it rounds once.
 ///
 /// `T::round_from(x, mode)` converts any [`FloatSource`] into the float `T`: a [`Float`] of any
-/// format and storage, `f32`, `f64`, a native integer, or a reference to one of them. It rounds
-/// the exact value of `x` once, whatever the two types are. `saturating_from`, `checked_from` and
-/// `exact_from` are the other forms of the table above, and `x.cast::<T>()` rounds to nearest,
-/// ties to even. These functions are generic, so they are not `const`; in a constant, convert
-/// through `f128`.
+/// format and storage, `f32`, `f64`, a [`Uint`](crate::Uint), an [`Int`](crate::Int) or a non-zero
+/// integer of any width and storage, a native integer or its [`core::num::NonZero`], or a
+/// reference to one of them. It rounds the exact value of `x` once, whatever the two types are.
+/// `saturating_from`, `checked_from` and `exact_from` are the other forms of the table above, and
+/// `x.cast::<T>()` rounds to nearest, ties to even. These functions are generic, so they are not
+/// `const`; in a constant, convert through `f128`.
 ///
 /// `x.widen::<T>()` converts into a format that holds every value of the format of `x`, which the
 /// compiler checks; [`FloatWidenFrom`] lists the pairs. Between two storages of one format, such
@@ -249,7 +250,8 @@ mod word;
 /// of an unsupported [`X87`] encoding included.
 ///
 /// `x.to_int_checked::<I>()`, `to_int_saturating` and `to_int_strict` truncate toward zero into a
-/// native integer, as the native methods of these names do for `f32` and `f64`, still unstable
+/// native integer, a [`Uint`](crate::Uint) or an [`Int`](crate::Int), as the native methods of
+/// these names do for `f32` and `f64`, still unstable
 /// ([#159913](https://github.com/rust-lang/rust/issues/159913)).
 ///
 /// `From` exists where every value converts exactly, in every storage of the `Float`:
@@ -260,6 +262,12 @@ mod word;
 /// | [`f80`](crate::f80), [`f128`](crate::aliases::f128) | `f32`, `f64`, `u8` to `u64`, `i8` to `i64` |
 /// | [`f16`](crate::aliases::f16), [`bf16`](crate::bf16) | `u8`, `i8` |
 /// | every `Float` | `bool`: `true` is `1`, `false` is `+0` |
+/// | every `Float` | a `Uint` and an `Int` of a width whose every value the format holds |
+///
+/// | | `f16` | `bf16` | `f128` | `f80` | `f8e4m3` | `f8e5m2` | `f6e2m3` | `f6e3m2` | `f4e2m1` |
+/// |---|---|---|---|---|---|---|---|---|---|
+/// | the most bits of a `Uint` | 11 | 8 | 113 | 64 | 4 | 3 | 3 | 3 | 2 |
+/// | the most bits of an `Int` | 12 | 9 | 114 | 65 | 5 | 4 | 3 | 4 | 3 |
 ///
 /// Between two formats of `Float`, `widen` is the lossless conversion.
 ///
