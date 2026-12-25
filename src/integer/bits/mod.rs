@@ -1,7 +1,8 @@
 //! The bit operations of [`Uint`](crate::Uint) and [`Int`](crate::Int): the method tables of the
 //! bit counts, the highest and the lowest one, the bit reversal, the rotations, the unbounded and
-//! exact shifts, the bit at an index, the casts between the signs and the bitwise `const fn`s; and
-//! the operators `!`, `&`, `|`, `^`, `<<` and `>>` with their compound assignments.
+//! exact shifts, the bit at an index, the bit-field constructors (`extract_u8` to `extract_i128`)
+//! with [`FieldOf`], the casts between the signs and the bitwise `const fn`s; and the operators
+//! `!`, `&`, `|`, `^`, `<<` and `>>` with their compound assignments.
 //!
 //! The tables pass their rows to the callbacks of `tables`, as those of `arithmetic` do. Each
 //! storage computes the bits of a value at the width `Bits`: those of `Uint` above the width are
@@ -20,11 +21,129 @@ use core::ops::{
   ShrAssign,
 };
 
+use typenum::{IsLessOrEqual, LeEq, U8, U16, U32, U64, U128};
+
 use super::{Int, Uint, WrappingOps, arithmetic::overflow};
 use crate::{
   layout::Token,
   width::{FitsBits, IntCore, IntRepr, IntReprMut, UintCore, UintRepr, UintReprMut},
 };
+
+mod sealed {
+  /// Implemented only for `B1`, the result of `Bits <= Source::BITS` when an integer's width is at
+  /// most the bits of `Source`.
+  #[diagnostic::on_unimplemented(
+    message = "the bit field is wider than its source",
+    label = "`Bits` is greater than the bits of the source",
+    note = "`u8` and `i8` have 8 bits, `u16` and `i16` 16, `u32` and `i32` 32, \
+            `u64` and `i64` 64, and `u128` and `i128` 128"
+  )]
+  pub trait FieldFits {}
+
+  impl FieldFits for typenum::B1 {}
+
+  /// Seals [`FieldOf`](super::FieldOf).
+  pub trait FieldIn<Source> {}
+}
+
+/// Marks an integer whose width is at most the bits of the native integer `Source`, so that a bit
+/// field of `Source` fills it.
+///
+/// [`Uint`](crate::Uint) and [`Int`](crate::Int) of 0 to `Source::BITS` bits implement
+/// `FieldOf<Source>` for every storage, for each native integer `Source` from `u8` to `u128` and
+/// `i8` to `i128`, and each native integer from `u8` to `u128` and `i8` to `i128` implements
+/// `FieldOf<Source>` for every native `Source` at least as wide. The bit-field constructors
+/// `extract_u8` to `extract_i128` require this bound, rejecting a target wider than its source at
+/// compile time.
+///
+/// Code generic over a width `B: BitWidth` states the bound on the integer that it extracts:
+///
+/// ```
+/// use karat::{BitWidth, FieldOf, IntegerBits, Uint, u7};
+///
+/// fn unpack_from_u32<B>(word: u32, start_bit: u32) -> Uint<B>
+/// where
+///   B: BitWidth,
+///   Uint<B>: FieldOf<u32>,
+/// {
+///   Uint::<B>::extract_u32(word, start_bit)
+/// }
+///
+/// assert_eq!(unpack_from_u32::<karat::typenum::U7>(0b101_0110_0000, 4), u7::new(0b101_0110));
+/// ```
+///
+/// This trait is sealed and cannot be implemented outside this crate.
+// The compiler reports the innermost bound that fails: for a concrete width `sealed::FieldFits`,
+// whose text it shows, and for a generic caller without this bound the comparison of `typenum`,
+// `B: Cmp<..>`, naming this trait only as what requires it. The text below is for a compiler that
+// reports this bound itself.
+#[diagnostic::on_unimplemented(
+  message = "the bit field is wider than its source",
+  label = "`Bits` is not known to be at most the bits of `{Source}`",
+  note = "add a `{Self}: FieldOf<{Source}>` bound"
+)]
+pub trait FieldOf<Source>: sealed::FieldIn<Source> {}
+
+impl<T, Source> FieldOf<Source> for T where T: sealed::FieldIn<Source> {}
+
+/// Implements [`sealed::FieldIn`] for [`Uint`] and [`Int`] of at most `$bits` bits over every
+/// storage, for each native integer source of that width.
+macro_rules! field_sources {
+  ($($uint:ty, $int:ty: $bits:ty);+ $(;)?) => {$(
+    impl<B, R> sealed::FieldIn<$uint> for Uint<B, R>
+    where
+      B: IsLessOrEqual<$bits>,
+      LeEq<B, $bits>: sealed::FieldFits,
+    {
+    }
+
+    impl<B, R> sealed::FieldIn<$int> for Uint<B, R>
+    where
+      B: IsLessOrEqual<$bits>,
+      LeEq<B, $bits>: sealed::FieldFits,
+    {
+    }
+
+    impl<B, R> sealed::FieldIn<$uint> for Int<B, R>
+    where
+      B: IsLessOrEqual<$bits>,
+      LeEq<B, $bits>: sealed::FieldFits,
+    {
+    }
+
+    impl<B, R> sealed::FieldIn<$int> for Int<B, R>
+    where
+      B: IsLessOrEqual<$bits>,
+      LeEq<B, $bits>: sealed::FieldFits,
+    {
+    }
+  )+};
+}
+
+field_sources!(
+  u8, i8: U8;
+  u16, i16: U16;
+  u32, i32: U32;
+  u64, i64: U64;
+  u128, i128: U128;
+);
+
+/// Implements [`sealed::FieldIn`] for the native integers `$uint` and `$int` against every native
+/// integer source at least as wide.
+macro_rules! native_field_sources {
+  ($($uint:ty, $int:ty: $($source:ty),+;)+) => {$($(
+    impl sealed::FieldIn<$source> for $uint {}
+    impl sealed::FieldIn<$source> for $int {}
+  )+)+};
+}
+
+native_field_sources!(
+  u8, i8: u8, i8, u16, i16, u32, i32, u64, i64, u128, i128;
+  u16, i16: u16, i16, u32, i32, u64, i64, u128, i128;
+  u32, i32: u32, i32, u64, i64, u128, i128;
+  u64, i64: u64, i64, u128, i128;
+  u128, i128: u128, i128;
+);
 
 /// Passes the bit methods of `Uint` and `Int` to `$callback`, after the tokens of `$args`.
 macro_rules! integer_bits_table {
@@ -144,6 +263,180 @@ macro_rules! integer_bits_table {
   };
 }
 
+/// Passes the bit-field extraction constructors of `Uint` and `Int` to `$callback`, after the
+/// tokens of `$args`.
+macro_rules! field_table {
+  ($callback:ident! $args:tt) => {
+    $callback! { $args
+      /// Extracts the `Bits` bits of `value` starting at `start_bit` (`start_bit..start_bit +
+      /// Bits`), read unsigned for `Uint` and in two's complement for `Int`, whose sign is the top
+      /// bit of the field: equivalent to `Self::wrapping_cast_from(value.unbounded_shr(start_bit))`
+      /// (see [`wrapping_cast_from`](crate::BoundedCastFrom::wrapping_cast_from)) wherever the
+      /// field lies within `value`. Zero bits return zero for every `start_bit` from `0` through
+      /// `8`. The [`FieldOf`](crate::FieldOf) bound rejects a target wider than 8 bits at compile
+      /// time; code generic over `B: BitWidth` states `where Uint<B>: FieldOf<u8>` (or
+      /// `Int<B>: FieldOf<u8>`). Note: the standard library's unstable `extract_bits` is a
+      /// different, mask-based bit-gather operation.
+      ///
+      /// # Panics
+      ///
+      /// Panics with `"the bit field is outside the source"` if `start_bit + Bits > 8`, reporting
+      /// the caller, so in a constant such a range fails to compile.
+      #[track_caller]
+      fn extract_u8(value: u8, start_bit: u32) -> Self
+      where
+        Self: $crate::FieldOf<u8>
+      {
+        Self::field(value as u128, start_bit, u8::BITS)
+      }
+
+      /// Extracts the `Bits` bits of `value` starting at `start_bit`, read unsigned for `Uint` and
+      /// in two's complement for `Int`, as [`extract_u8`](Self::extract_u8) does from a 16-bit
+      /// unsigned source.
+      ///
+      /// # Panics
+      ///
+      /// Panics with `"the bit field is outside the source"` if `start_bit + Bits > 16`, reporting
+      /// the caller.
+      #[track_caller]
+      fn extract_u16(value: u16, start_bit: u32) -> Self
+      where
+        Self: $crate::FieldOf<u16>
+      {
+        Self::field(value as u128, start_bit, u16::BITS)
+      }
+
+      /// Extracts the `Bits` bits of `value` starting at `start_bit`, read unsigned for `Uint` and
+      /// in two's complement for `Int`, as [`extract_u8`](Self::extract_u8) does from a 32-bit
+      /// unsigned source.
+      ///
+      /// # Panics
+      ///
+      /// Panics with `"the bit field is outside the source"` if `start_bit + Bits > 32`, reporting
+      /// the caller.
+      #[track_caller]
+      fn extract_u32(value: u32, start_bit: u32) -> Self
+      where
+        Self: $crate::FieldOf<u32>
+      {
+        Self::field(value as u128, start_bit, u32::BITS)
+      }
+
+      /// Extracts the `Bits` bits of `value` starting at `start_bit`, read unsigned for `Uint` and
+      /// in two's complement for `Int`, as [`extract_u8`](Self::extract_u8) does from a 64-bit
+      /// unsigned source.
+      ///
+      /// # Panics
+      ///
+      /// Panics with `"the bit field is outside the source"` if `start_bit + Bits > 64`, reporting
+      /// the caller.
+      #[track_caller]
+      fn extract_u64(value: u64, start_bit: u32) -> Self
+      where
+        Self: $crate::FieldOf<u64>
+      {
+        Self::field(value as u128, start_bit, u64::BITS)
+      }
+
+      /// Extracts the `Bits` bits of `value` starting at `start_bit`, read unsigned for `Uint` and
+      /// in two's complement for `Int`, as [`extract_u8`](Self::extract_u8) does from a 128-bit
+      /// unsigned source.
+      ///
+      /// # Panics
+      ///
+      /// Panics with `"the bit field is outside the source"` if `start_bit + Bits > 128`,
+      /// reporting the caller.
+      #[track_caller]
+      fn extract_u128(value: u128, start_bit: u32) -> Self
+      where
+        Self: $crate::FieldOf<u128>
+      {
+        Self::field(value, start_bit, u128::BITS)
+      }
+
+      /// Extracts the `Bits` bits of the two's-complement representation of `value` starting at
+      /// `start_bit`, read unsigned for `Uint` and in two's complement for `Int`, as
+      /// [`extract_u8`](Self::extract_u8) does on `value.cast_unsigned()`.
+      ///
+      /// # Panics
+      ///
+      /// Panics with `"the bit field is outside the source"` if `start_bit + Bits > 8`, reporting
+      /// the caller.
+      #[track_caller]
+      fn extract_i8(value: i8, start_bit: u32) -> Self
+      where
+        Self: $crate::FieldOf<i8>
+      {
+        Self::field(value.cast_unsigned() as u128, start_bit, i8::BITS)
+      }
+
+      /// Extracts the `Bits` bits of the two's-complement representation of `value` starting at
+      /// `start_bit`, read unsigned for `Uint` and in two's complement for `Int`, as
+      /// [`extract_u8`](Self::extract_u8) does on `value.cast_unsigned()`.
+      ///
+      /// # Panics
+      ///
+      /// Panics with `"the bit field is outside the source"` if `start_bit + Bits > 16`, reporting
+      /// the caller.
+      #[track_caller]
+      fn extract_i16(value: i16, start_bit: u32) -> Self
+      where
+        Self: $crate::FieldOf<i16>
+      {
+        Self::field(value.cast_unsigned() as u128, start_bit, i16::BITS)
+      }
+
+      /// Extracts the `Bits` bits of the two's-complement representation of `value` starting at
+      /// `start_bit`, read unsigned for `Uint` and in two's complement for `Int`, as
+      /// [`extract_u8`](Self::extract_u8) does on `value.cast_unsigned()`.
+      ///
+      /// # Panics
+      ///
+      /// Panics with `"the bit field is outside the source"` if `start_bit + Bits > 32`, reporting
+      /// the caller.
+      #[track_caller]
+      fn extract_i32(value: i32, start_bit: u32) -> Self
+      where
+        Self: $crate::FieldOf<i32>
+      {
+        Self::field(value.cast_unsigned() as u128, start_bit, i32::BITS)
+      }
+
+      /// Extracts the `Bits` bits of the two's-complement representation of `value` starting at
+      /// `start_bit`, read unsigned for `Uint` and in two's complement for `Int`, as
+      /// [`extract_u8`](Self::extract_u8) does on `value.cast_unsigned()`.
+      ///
+      /// # Panics
+      ///
+      /// Panics with `"the bit field is outside the source"` if `start_bit + Bits > 64`, reporting
+      /// the caller.
+      #[track_caller]
+      fn extract_i64(value: i64, start_bit: u32) -> Self
+      where
+        Self: $crate::FieldOf<i64>
+      {
+        Self::field(value.cast_unsigned() as u128, start_bit, i64::BITS)
+      }
+
+      /// Extracts the `Bits` bits of the two's-complement representation of `value` starting at
+      /// `start_bit`, read unsigned for `Uint` and in two's complement for `Int`, as
+      /// [`extract_u8`](Self::extract_u8) does on `value.cast_unsigned()`.
+      ///
+      /// # Panics
+      ///
+      /// Panics with `"the bit field is outside the source"` if `start_bit + Bits > 128`,
+      /// reporting the caller.
+      #[track_caller]
+      fn extract_i128(value: i128, start_bit: u32) -> Self
+      where
+        Self: $crate::FieldOf<i128>
+      {
+        Self::field(value.cast_unsigned(), start_bit, i128::BITS)
+      }
+    }
+  };
+}
+
 /// The integer of the other sign of a cast row of the bit tables, named by `$args`: in an inherent
 /// block of one storage the concrete integer that the table passes last, and in a trait the
 /// associated type `$assoc`.
@@ -151,11 +444,26 @@ macro_rules! cast_other {
   ([], $assoc:ident) => {
     Self::$assoc
   };
+  ([$core:ident], $assoc:ident) => {
+    Self::$assoc
+  };
   ([$layer:ident, $other:ty], $assoc:ident) => {
     $other
   };
   ([$group:ident, $layer:ident, &, $other:ty], $assoc:ident) => {
     $other
+  };
+}
+
+/// Reads bit `$index` of `$self`, calling `IntegerBits::bit` in native integer impls to avoid
+/// colliding with nightly's unstable inherent `bit`, and using `.bit` elsewhere so `const fn`
+/// inherent methods remain constant.
+macro_rules! read_bit {
+  ([$core:ident], $self:ident, $index:expr) => {
+    $crate::IntegerBits::bit(&$self, $index)
+  };
+  ($args:tt, $self:ident, $index:expr) => {
+    $self.bit($index)
   };
 }
 
@@ -172,7 +480,11 @@ macro_rules! uint_bits_table {
       }
 
       /// The bits of `self` read as the `Int` of the same width in a storage of the same size, its
-      /// two's complement, as `as` casts a native integer: `MAX` becomes -1.
+      /// two's complement, as `as` casts a native integer: `MAX` becomes -1. On an `Int` over a
+      /// native storage, [`Int::from_bits`](crate::Int::from_bits) and
+      /// [`Int::try_from_bits`](crate::Int::try_from_bits) read a raw unsigned bit pattern
+      /// directly, and [`Int::to_bits`](crate::Int::to_bits) returns it.
+      #[doc(alias = "from_bits")]
       fn cast_signed(self) -> Self::Signed = prim signed cast_signed_bits(self; Self::BITS);
 
       /// Checked cast to the `Int` of the same width in a storage of the same size: `self`, or
@@ -181,7 +493,7 @@ macro_rules! uint_bits_table {
       /// ([#154650](https://github.com/rust-lang/rust/issues/154650)). Zero bits hold only zero,
       /// which converts.
       fn checked_cast_signed(self) -> Option<cast_other!($args, Signed)> {
-        if self.bit(Self::BITS.wrapping_sub(1)) {
+        if read_bit!($args, self, Self::BITS.wrapping_sub(1)) {
           None
         } else {
           Some(self.cast_signed())
@@ -204,7 +516,7 @@ macro_rules! uint_bits_table {
       /// native `strict_cast_signed`, reporting the caller.
       #[track_caller]
       fn strict_cast_signed(self) -> cast_other!($args, Signed) {
-        if self.bit(Self::BITS.wrapping_sub(1)) {
+        if read_bit!($args, self, Self::BITS.wrapping_sub(1)) {
           $crate::integer::arithmetic::overflow::cast()
         } else {
           self.cast_signed()
@@ -221,7 +533,11 @@ macro_rules! int_bits_table {
   ($callback:ident! $args:tt) => {
     $callback! { $args
       /// The `Bits` bits of `self`, its two's complement, as the `Uint` of the same width in a
-      /// storage of the same size, as `as` casts a native integer: -1 becomes `MAX`.
+      /// storage of the same size, as `as` casts a native integer: -1 becomes `MAX`. Over a native
+      /// storage, [`Int::to_bits`](crate::Int::to_bits) returns the raw unsigned bit pattern
+      /// directly, and [`Int::from_bits`](crate::Int::from_bits) and
+      /// [`Int::try_from_bits`](crate::Int::try_from_bits) construct an `Int` from it.
+      #[doc(alias = "to_bits")]
       fn cast_unsigned(self) -> Self::Magnitude
         = prim unsigned cast_unsigned_bits(self; Self::BITS);
 
@@ -229,7 +545,7 @@ macro_rules! int_bits_table {
       /// `None` if it is negative, as the native `checked_cast_unsigned` does, still unstable
       /// ([#154650](https://github.com/rust-lang/rust/issues/154650)).
       fn checked_cast_unsigned(self) -> Option<cast_other!($args, Magnitude)> {
-        if self.bit(Self::BITS.wrapping_sub(1)) {
+        if read_bit!($args, self, Self::BITS.wrapping_sub(1)) {
           None
         } else {
           Some(self.cast_unsigned())
@@ -252,7 +568,7 @@ macro_rules! int_bits_table {
       /// `strict_cast_unsigned`, reporting the caller.
       #[track_caller]
       fn strict_cast_unsigned(self) -> cast_other!($args, Magnitude) {
-        if self.bit(Self::BITS.wrapping_sub(1)) {
+        if read_bit!($args, self, Self::BITS.wrapping_sub(1)) {
           $crate::integer::arithmetic::overflow::cast()
         } else {
           self.cast_unsigned()
