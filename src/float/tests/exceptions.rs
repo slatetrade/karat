@@ -6,7 +6,7 @@
 use core::hash::{Hash, Hasher};
 
 use num_bigint::BigInt;
-use rustc_apfloat::{Float as _, FloatConvert, Status, ieee};
+use rustc_apfloat::{FloatConvert, Status, ieee};
 use std::{format, vec::Vec};
 use typenum::{U1, U2, U3, U4, U5, U7, U8, U10, U15, U64, U112};
 
