@@ -40,16 +40,24 @@ fi
 # The workflow denies warnings for the stable compiler, not for this one.
 unset RUSTFLAGS
 
-FILTER=integer::arithmetic::tests::views::
+# The tests of the casts, by module. One process runs them all.
+FILTERS=(
+  float::tests::views::
+  integer::arithmetic::tests::views::
+)
 OUTPUT=$(mktemp)
-cargo miri test --tests --target "$TARGET" --lib --features triomphe -- "$FILTER" | tee "$OUTPUT"
+cargo miri test --tests --target "$TARGET" --lib --features triomphe -- "${FILTERS[@]}" | tee "$OUTPUT"
 
-# A filter that matches no test passes too.
-PASSED=$(awk '
-  /^test result: / && match($0, /[0-9]+ passed/) { passed += substr($0, RSTART, RLENGTH) }
-  END { print passed + 0 }
-' "$OUTPUT")
-if [ "$PASSED" -eq 0 ]; then
-  echo "Error: no test matches $FILTER" >&2
-  exit 1
-fi
+# Every test in the file of a module must have passed: one that is lost, or that a `cfg` leaves out,
+# fails nowhere else.
+for FILTER in "${FILTERS[@]}"; do
+  FILE=${FILTER%::}
+  FILE=src/${FILE//:://}.rs
+  EXPECTED=$(grep -c '^ *#\[test\]$' "$FILE")
+  PASSED=$(grep -c "^test $FILTER.* \.\.\. ok$" "$OUTPUT" || true)
+  echo "$FILTER $PASSED of $EXPECTED passed"
+  if [ "$PASSED" -ne "$EXPECTED" ]; then
+    echo "Error: $PASSED tests of $FILE passed, and it has $EXPECTED" >&2
+    exit 1
+  fi
+done
