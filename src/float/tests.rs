@@ -1,6 +1,6 @@
 //! Tests for [`Float`](super::Float), its nine formats, its bits and bytes, its classification,
 //! sign and order, rounding, conversions, integral values, neighbors, the powers of five, the
-//! shortest decimal digits and text, and the float traits.
+//! shortest and exact decimal digits and text, and the float traits.
 
 use core::fmt::Debug;
 
@@ -13,6 +13,7 @@ use crate::bigint::{Limb, Tier, floats::Words, structured_patterns, tier};
 mod bits;
 mod classes;
 mod convert;
+mod digits;
 mod exact;
 mod formats;
 mod generic;
@@ -20,6 +21,7 @@ mod integers;
 mod integral;
 mod order;
 mod power;
+mod precision;
 mod rounding;
 mod shortest;
 mod sign;

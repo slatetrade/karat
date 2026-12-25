@@ -2,6 +2,11 @@
 
 FEATURES
 
+- `Float`'s `Display`, `Debug`, `LowerExp` and `UpperExp` support a precision: they write the exact
+  value rounded once, half to even, to any number of digits, without an allocation.
+
+FEATURES
+
 - `Decimal<Integral, Fraction, Repr>`: exact fixed-point decimal numbers with type-level digit
   counts, stored in a native integer from `i8` to `i128` or from `u8` to `u128` (up to 38 digits),
   or in a wide integer from `i192` to `i1024` or from `u192` to `u1024` (up to 307 digits, or 308 in

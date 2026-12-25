@@ -552,7 +552,9 @@
 //! arrays, where six pass the budget, and under a budget below 1024 bytes it takes those three in
 //! place of the buffer where they are no larger. `inv_ring`, `mul_redc` and `square_redc` do the
 //! same where their three, five and five arrays pass the budget, with plain forms that take none,
-//! none and two. A lower limit never takes more stack than the default.
+//! none and two. A lower limit never takes more stack than the default. So does that of the text
+//! of a [`Float`], which takes at most 2,112 bytes, for an [`f80`] or an [`aliases::f128`] with a
+//! precision, whatever `WORK_STACK` is.
 //!
 //! [`WORK_STACK`] defaults to `1024` bytes (1 KiB) on `target_os = "none"` and
 //! `target_os = "espidf"`, and `65_536` bytes (64 KiB) elsewhere, and can be overridden at build
@@ -645,7 +647,8 @@
 //! value of its own, checked by the compiler, and [`IntFromFloat`] takes a float into a native
 //! integer, truncated. `Display`, `Debug` and the exponent formats write the shortest digits that
 //! identify a value in its own format, laid out as those of `f32` and `f64`: an [`aliases::f16`]
-//! nearest to 0.1 writes `0.1`.
+//! nearest to 0.1 writes `0.1`. With a precision they write the exact value, rounded once, half to
+//! even.
 //!
 //! ```
 //! use karat::{FloatClass, aliases::f16, bf16, f80};

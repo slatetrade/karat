@@ -12,6 +12,7 @@ pub use traits::{BinaryFloat, FloatInfinity, FloatNan};
 use format::{FloatValues, Spec};
 
 mod convert;
+mod digits;
 mod format;
 mod power;
 mod round;
@@ -298,8 +299,18 @@ mod word;
 /// for the narrower formats. `{}` writes up to 4,969 characters for `f128` and 4,954 for `f80`.
 ///
 /// A NaN writes `NaN`, whatever its sign and payload, and so does an unsupported [`X87`] encoding.
-/// The infinities write `inf` and `-inf`, and negative zero `-0`. The flags work as for `f32`. A
-/// precision is not supported yet: formatting a number with one returns an error.
+/// The infinities write `inf` and `-inf`, and negative zero `-0`. The flags work as for `f32`.
+///
+/// With a precision, as in `{:.3}` or `{:.3e}`, a number is written with exactly that many digits
+/// after the point: its exact value, rounded once, half to even, as `f32` and `f64` are written.
+/// Every digit asked for is exact, and zeros follow the last one that the value has. So
+/// [`f8e4m3::MAX`](crate::f8e4m3) writes `450` with the shortest digits and `448` as `{:.0}`, and
+/// an `f16` nearest to 0.1 writes `0.0999755859375` as `{:.13}`. `{:?}` with a precision is
+/// positional.
+///
+/// No text of a float allocates. A precision takes a buffer on the stack, in every build: 64
+/// bytes, or 2,112 for an [`f80`](crate::f80) or an [`f128`](crate::aliases::f128) whose lowest
+/// bit is below `2^-320` or above `2^320`. [`WORK_STACK`](crate::WORK_STACK) does not apply to it.
 ///
 /// # Traits
 ///
@@ -435,6 +446,14 @@ mod word;
 /// assert_eq!(f8e4m3::MAX.to_string(), "450"); // 448
 /// assert_eq!(format!("{:?}", f80::MIN_POSITIVE_SUBNORMAL), "4e-4951");
 /// assert_eq!(format!("{:8}|{:+}", bf16::NEG_INFINITY, bf16::NEG_ZERO), "    -inf|-0");
+///
+/// // With a precision, the exact value, rounded once.
+/// assert_eq!(
+///   format!("{:.3} {:.13}", f16::from_f64(0.1), f16::from_f64(0.1)),
+///   "0.100 0.0999755859375"
+/// );
+/// assert_eq!(format!("{} {:.0}", f8e4m3::MAX, f8e4m3::MAX), "450 448");
+/// assert_eq!(format!("{:.3e}", f80::MIN_POSITIVE_SUBNORMAL), "3.645e-4951");
 /// ```
 #[repr(transparent)]
 pub struct Float<
