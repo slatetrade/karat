@@ -53,7 +53,7 @@ mod literal;
 #[cfg(feature = "maths")]
 mod maths;
 mod ops;
-mod parse;
+pub(crate) mod parse;
 mod rounded;
 mod scaled;
 mod storage;

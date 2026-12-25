@@ -43,6 +43,7 @@ Exact fixed-point decimals up to 308 digits, arbitrary-width integers and non-ze
 | `Scaled<D>` | Presentation-scale wrapper over `Decimal` preserving input trailing fraction digits while comparing and hashing by value | Available |
 | `Uint<Bits, Repr>` / `Int<Bits, Repr>` | Arbitrary-width unsigned and two's-complement integers (0–65536 bits default storage, unlimited explicit storage), aliases `u0`–`u1024`, `i0`–`i1024`, `u2048`, `u4096`, `i2048`, `i4096` | Available |
 | `NonZeroUint<Bits, Repr>` / `NonZeroInt<Bits, Repr>` | Non-zero arbitrary-width integers with `Option` niche optimization on native and heap storages, panic-free `Uint / NonZeroUint` division | Available |
+| `db::OrderedBytes<T>`, `db::CanonicalText<T>` | One form of a decimal or an integer for a column, a key or a file: bytes of a fixed length that sort as the values do, or the one canonical text | Available |
 | `FixedBits`, `FixedBytes`, `FixedHash` | Fixed-width bit arrays, byte arrays, hashes, compile-time literals, and protocol/Web3 codecs (`eip55`, `bs58`, etc.) | Available |
 | `ModularOps`, Montgomery products & GCD | Arithmetic modulo any nonzero modulus on `Uint` and `Int`, `mul_redc`/`square_redc` on `Uint`, and GCD, LCM & extended GCD, over subquadratic products, divisions, and half-GCD steps | Available |
 | `Rounded<D, P>`, `maths` | Policy-rounded decimals and `no_std` transcendental/elementary functions | Available |
