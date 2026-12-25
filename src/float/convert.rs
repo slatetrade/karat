@@ -547,7 +547,7 @@ pub trait IntFromFloat: Target {}
 
 /// The value of `source`, a float, as the parts that round to an integer, or the error of a NaN or
 /// an infinity.
-const fn finite(source: Unpacked) -> Result<FloatParts<u128>, FromFloatError> {
+pub(crate) const fn finite(source: Unpacked) -> Result<FloatParts<u128>, FromFloatError> {
   debug_assert!(!source.sticky, "a float gives its whole value");
   match source.category {
     FpCategory::Nan => Err(FromFloatError::Nan),

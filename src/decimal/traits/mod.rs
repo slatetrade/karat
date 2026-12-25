@@ -48,7 +48,7 @@ use sealed::{Sealed, SealedPair, SealedTriple};
 
 use super::{ConvertError, Decimal, DivideError, ParseError, QuantizeError, Scaled};
 use crate::{
-  FloatSource, FromFloatError,
+  BinaryFloat, FloatSource, FromFloatError,
   aliases::f128,
   layout::{DivIntermediate, Layout, MutableStorage, Pick, Storage, Widen, WidenRepr},
   rounding::RoundingMode,
@@ -598,7 +598,8 @@ pub trait ConstDecimalOne: DecimalOne + ConstFixedDecimal {
 ///
 /// The methods are [`to_f64`](Self::to_f64), [`to_f32`](Self::to_f32) and
 /// [`to_f128`](Self::to_f128), which round to the nearest float, ties to even;
-/// [`round_from_f64`](Self::round_from_f64), which reads the exact binary value of a float, and
+/// [`round_from_f64`](Self::round_from_f64) and [`round_from_float`](Self::round_from_float),
+/// which read the exact binary value of a float, and
 /// [`from_f64_shortest`](Self::from_f64_shortest), which reads its shortest text, each rounded
 /// once with a [`RoundingMode`] to the fraction digits of the type; and the `f32` form of each
 /// reading. A decimal is a [`FloatSource`](crate::FloatSource), so generic code converts it into
@@ -681,6 +682,18 @@ pub trait DecimalFloat: FixedDecimal + FloatSource {
   /// [`PosOverflow`](FromFloatError::PosOverflow) above it and
   /// [`NegOverflow`](FromFloatError::NegOverflow) below it.
   fn round_from_f32(value: f32, mode: RoundingMode) -> Result<Self, FromFloatError>;
+
+  /// Converts the exact binary value of `value`, a float of any format, rounded once with `mode`
+  /// to the fraction digits of the type, as [`Decimal::round_from_float`] describes.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`FromFloatError::Nan`] for NaN, [`Infinite`](FromFloatError::Infinite) for an
+  /// infinity, and for a rounded value outside the range of the type,
+  /// [`PosOverflow`](FromFloatError::PosOverflow) above it and
+  /// [`NegOverflow`](FromFloatError::NegOverflow) below it.
+  fn round_from_float<S: BinaryFloat>(value: S, mode: RoundingMode)
+  -> Result<Self, FromFloatError>;
 
   /// Converts the decimal that the shortest text of `value` names, rounded once with `mode` to the
   /// fraction digits of the type, as [`Decimal::from_f64_shortest`] describes.

@@ -52,6 +52,7 @@ use crate::{
     tier,
   },
   decimal::float,
+  float::tests::{F80, F128, Model},
   i192, i256, i320, i384, i448, i512, i576, i640, i704, i768, i832, i896, i960, i1024,
   int::float::FloatParts,
   u192, u256, u320, u384, u448, u512, u576, u640, u704, u768, u832, u896, u960, u1024,
@@ -1142,6 +1143,174 @@ fn leading_quotient_in_the_wide_scratch_of_each_storage() {
   leading_quotient_in_wide_scratch::<14>(269);
   leading_quotient_in_wide_scratch::<15>(288);
   leading_quotient_in_wide_scratch::<16>(308);
+}
+
+/// Exact magnitude of `round_wide_coefficient` in `N` limbs, or `None` if it exceeds `64 * N`
+/// bits.
+fn exact_wide_limbs<const N: usize>(
+  parts: FloatParts<u128>,
+  fraction: u32,
+  mode: RoundingMode,
+) -> Option<[u64; N]> {
+  if parts.significand == 0 {
+    return Some([0; N]);
+  }
+  if parts.exponent > 1025 {
+    return None;
+  }
+  let rounded = if parts.exponent < -1200 {
+    let unit = if parts.negative {
+      BigInt::from(-1i8)
+    } else {
+      BigInt::from(1u8)
+    };
+    bigint::round(&unit, &BigInt::from(10u8), mode)
+  } else {
+    let mut value = BigInt::from(parts.significand) * bigint::pow10(fraction);
+    let mut divisor = BigInt::from(1u8);
+    if parts.exponent >= 0 {
+      value <<= parts.exponent.unsigned_abs();
+    } else {
+      divisor <<= parts.exponent.unsigned_abs();
+    }
+    if parts.negative {
+      value = -value;
+    }
+    bigint::round(&value, &divisor, mode)
+  };
+  bigint::to_limbs::<N>(&BigInt::from(rounded.magnitude().clone()), false)
+}
+
+/// Finite `FloatParts<u128>` of a wide format (`f128` or `f80`) for core wide-scratch tests: both
+/// zeros, `MAX`, smallest subnormal, 1, 0.1, and random numbers (some in range, some overflowing).
+fn wide_core_parts(model: Model, seed_word: u64) -> Vec<FloatParts<u128>> {
+  let sign_bit = 1u128 << (model.bits() - 1);
+  let one = if model.bits() == 128 {
+    0x3fff_0000_0000_0000_0000_0000_0000_0000u128
+  } else {
+    0x3fff_8000_0000_0000_0000u128
+  };
+  let tenth = if model.bits() == 128 {
+    0x3ffb_9999_9999_9999_9999_9999_9999_999au128
+  } else {
+    0x3ffb_cccc_cccc_cccc_cccdu128
+  };
+  let mut patterns = Vec::from([
+    0u128,
+    sign_bit,
+    model.max_bits(),
+    sign_bit | model.max_bits(),
+    1u128,
+    sign_bit | 1u128,
+    one,
+    sign_bit | one,
+    tenth,
+    sign_bit | tenth,
+  ]);
+  let random = match tier() {
+    Tier::Full => 32,
+    Tier::Debug => 8,
+    Tier::Miri => 2,
+  };
+  let mut words = Words::new(seed_word);
+  let p = model.precision();
+  let frac_mask = (1u128 << (p - 1)) - 1;
+  let explicit_j = if model.bits() == 80 { 1u128 << 63 } else { 0 };
+  for _ in 0..random {
+    let e = -1200 + (words.next() % 2300) as i32;
+    let biased = (e + model.bias()) as u128;
+    let r = (u128::from(words.next()) << 64) | u128::from(words.next());
+    let sign = if words.next() & 1 == 1 { sign_bit } else { 0 };
+    patterns.push(sign | (biased << model.sig_bits) | explicit_j | (r & frac_mask));
+  }
+  patterns
+    .into_iter()
+    .map(|bits| {
+      let (_, negative) = model.decode(bits);
+      let (significand, exponent) = model.finite(bits);
+      FloatParts {
+        negative,
+        significand,
+        exponent: if significand == 0 { 0 } else { exponent },
+        precision: model.precision(),
+      }
+    })
+    .collect()
+}
+
+/// Checks `round_wide_coefficient` in `N` limbs, the wide float scratch of the storages that hold
+/// `digits` digits, against the exact rational for `f128` and `f80`, including the exact `64 * N`
+/// bit boundary where `None` begins.
+#[inline(never)]
+fn round_wide_in_scratch<const N: usize>(digits: u32) {
+  let f128_parts = wide_core_parts(F128, 0x5eed_1280 ^ u64::from(digits));
+  let f80_parts = wide_core_parts(F80, 0x5eed_0080 ^ u64::from(digits));
+  let fractions = if tier().is_miri() {
+    Vec::from([0, digits])
+  } else {
+    Vec::from([0, digits / 2, digits])
+  };
+  for fraction in fractions {
+    let five = float::PowerOfFive::<[u64; N]>::wide(fraction);
+    for (index, &parts) in f128_parts.iter().chain(f80_parts.iter()).enumerate() {
+      let turn = [MODES[(index + fraction as usize) % MODES.len()]];
+      let chosen: &[RoundingMode] = if tier().is_full() { &MODES } else { &turn };
+      for &mode in chosen {
+        assert_eq!(
+          float::round_wide_coefficient::<N>(parts, &five, mode),
+          exact_wide_limbs::<N>(parts, fraction, mode),
+          "round_wide_coefficient {parts:?} at {fraction} fraction digits in {N} limbs, {mode}"
+        );
+      }
+    }
+  }
+  // Exact boundary: `2^k * 10^digits = 5^digits * 2^(digits + k)` with `64 * N` vs `64 * N + 1`
+  // bits.
+  let five_bits = BigInt::from(5u8).pow(digits).bits();
+  let exp = i32::try_from(64 * N as u64 - u64::from(digits) - five_bits).expect("small");
+  let at = FloatParts {
+    negative: false,
+    significand: 1u128,
+    exponent: exp,
+    precision: 113,
+  };
+  let past = FloatParts {
+    negative: false,
+    significand: 1u128,
+    exponent: exp + 1,
+    precision: 113,
+  };
+  let five = float::PowerOfFive::<[u64; N]>::wide(digits);
+  let expected = bigint::to_limbs::<N>(&power_of_two(exp, digits), false);
+  for mode in MODES {
+    assert_eq!(
+      float::round_wide_coefficient::<N>(at, &five, mode),
+      expected
+    );
+    assert_eq!(float::round_wide_coefficient::<N>(past, &five, mode), None);
+  }
+}
+
+/// `round_wide_coefficient` computes in the wide float scratch of each storage, at the most
+/// digits that a storage of that scratch holds, returning `None` beyond the limbs.
+#[test]
+fn round_wide_coefficient_in_the_wide_scratch_of_each_storage() {
+  round_wide_in_scratch::<2>(4);
+  round_wide_in_scratch::<3>(19);
+  round_wide_in_scratch::<4>(38);
+  round_wide_in_scratch::<4>(57);
+  round_wide_in_scratch::<5>(77);
+  round_wide_in_scratch::<6>(115);
+  round_wide_in_scratch::<7>(134);
+  round_wide_in_scratch::<8>(154);
+  round_wide_in_scratch::<9>(173);
+  round_wide_in_scratch::<10>(192);
+  round_wide_in_scratch::<11>(211);
+  round_wide_in_scratch::<12>(231);
+  round_wide_in_scratch::<13>(250);
+  round_wide_in_scratch::<14>(269);
+  round_wide_in_scratch::<15>(288);
+  round_wide_in_scratch::<16>(308);
 }
 
 /// Checks that `round_from_f32` of each float of `floats` gives in `T` what `round_from_f64`

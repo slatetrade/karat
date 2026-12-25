@@ -15,7 +15,7 @@ use super::{
   SignedFixedDecimal, UnsignedFixedDecimal, WidenTo, float, format, ops::overflow,
 };
 use crate::{
-  FloatSource, FromFloatError,
+  BinaryFloat, FloatSource, FromFloatError,
   float::convert::{Source, Unpacked},
   layout::{DigitBuf, InlineCore, Storage, StorageCore, Token},
   rounding::RoundingMode,
@@ -132,9 +132,10 @@ mod tests;
 ///   [`is_integer`](FixedDecimal::is_integer) are those of the value, whatever the scale: `2.50`
 ///   has one fraction digit and scale 2, and `2.00` is an integer;
 /// - negation and [`abs`](SignedFixedDecimal::abs) keep the scale;
-/// - [`round_from_f64`](DecimalFloat::round_from_f64) and its `f32` form take the fraction digits
-///   of the type, and [`from_f64_shortest`](DecimalFloat::from_f64_shortest) and its `f32` form the
-///   fraction digits of the shortest text, at most those of the type, so that `0.5` has scale 1;
+/// - [`round_from_f64`](DecimalFloat::round_from_f64), its `f32` form and
+///   [`round_from_float`](DecimalFloat::round_from_float) take the fraction digits of the type, and
+///   [`from_f64_shortest`](DecimalFloat::from_f64_shortest) and its `f32` form the fraction digits
+///   of the shortest text, at most those of the type, so that `0.5` has scale 1;
 /// - zero, the limits, one and a value made by [`from_repr`](FixedDecimal::from_repr) have scale
 ///   0, and `Scaled::new` gives a coefficient another scale.
 ///
@@ -890,6 +891,19 @@ where
   fn round_from_f32(value: f32, mode: RoundingMode) -> Result<Self, FromFloatError> {
     Ok(Self::new(
       D::round_from_f32(value, mode)?,
+      fraction_scale::<Self>(),
+    ))
+  }
+
+  /// Converts the exact binary value of `value` as `D` does. The result takes the fraction digits
+  /// of `D` as its scale, also for zero.
+  #[inline]
+  fn round_from_float<S: BinaryFloat>(
+    value: S,
+    mode: RoundingMode,
+  ) -> Result<Self, FromFloatError> {
+    Ok(Self::new(
+      D::round_from_float(value, mode)?,
       fraction_scale::<Self>(),
     ))
   }

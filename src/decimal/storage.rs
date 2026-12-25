@@ -8,7 +8,7 @@ use super::{
   SignedFixedDecimal, UnsignedFixedDecimal, float, literal, parse,
 };
 use crate::{
-  FloatSource, FromFloatError,
+  BinaryFloat, FloatSource, FromFloatError,
   aliases::f128,
   float::convert::{self, Source, Unpacked},
   i192, i256, i320, i384, i448, i512, i576, i640, i704, i768, i832, i896, i960, i1024, int,
@@ -344,6 +344,14 @@ macro_rules! storage_decimal {
       #[inline]
       fn round_from_f32(value: f32, mode: RoundingMode) -> Result<Self, FromFloatError> {
         Self::round_from_f32(value, mode)
+      }
+
+      #[inline]
+      fn round_from_float<S: BinaryFloat>(
+        value: S,
+        mode: RoundingMode,
+      ) -> Result<Self, FromFloatError> {
+        Self::round_from_float(value, mode)
       }
 
       #[inline]
@@ -1399,6 +1407,60 @@ macro_rules! storage_decimal {
       #[inline]
       pub const fn to_f128(&self) -> f128 {
         convert::nearest_f128(self.apart())
+      }
+
+      /// `value`, a float taken apart, rounded once to the fraction digits of the type.
+      const fn round_apart(value: Unpacked, mode: RoundingMode) -> Result<Self, FromFloatError> {
+        let parts = match convert::finite(value) {
+          Ok(parts) => parts,
+          Err(error) => return Err(error),
+        };
+        let magnitude: Option<FloatScratch<$repr>> =
+          match float::round_wide_coefficient(parts, &Self::WIDE_POWER_OF_FIVE, mode) {
+            // A magnitude beyond the narrower scratch is beyond the range.
+            Some(magnitude) => int::unsigned::b64::checked_resize(&magnitude),
+            None => None,
+          };
+        Self::place_magnitude(magnitude, parts.negative)
+      }
+
+      /// Converts the exact binary value of `value`, rounded once with `mode` to the fraction
+      /// digits of the type, as [`round_from_f64`](Self::round_from_f64) converts an `f64`.
+      ///
+      /// For interchange and display, not for arithmetic that must be exact.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`FromFloatError::Nan`](crate::FromFloatError::Nan) for NaN,
+      /// [`Infinite`](crate::FromFloatError::Infinite) for an infinity, and for a rounded value
+      /// outside the range of the type, [`PosOverflow`](crate::FromFloatError::PosOverflow) above
+      /// [`MAX`](Self::MAX) and [`NegOverflow`](crate::FromFloatError::NegOverflow) below
+      /// [`MIN`](Self::MIN), as every negative rounded value is for an unsigned storage.
+      #[inline]
+      pub const fn round_from_f128(value: f128, mode: RoundingMode) -> Result<Self, FromFloatError> {
+        Self::round_apart(convert::of_f128(value), mode)
+      }
+
+      /// Converts the exact binary value of `value`, a float of any format, rounded once with `mode`
+      /// to the fraction digits of the type. It is generic, so it is not `const`:
+      /// [`round_from_f128`](Self::round_from_f128) converts any [`Float`](crate::Float) in a
+      /// constant, through its `to_f128`, which is exact.
+      ///
+      /// For interchange and display, not for arithmetic that must be exact.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`FromFloatError::Nan`](crate::FromFloatError::Nan) for NaN,
+      /// [`Infinite`](crate::FromFloatError::Infinite) for an infinity, and for a rounded value
+      /// outside the range of the type, [`PosOverflow`](crate::FromFloatError::PosOverflow) above
+      /// [`MAX`](Self::MAX) and [`NegOverflow`](crate::FromFloatError::NegOverflow) below
+      /// [`MIN`](Self::MIN), as every negative rounded value is for an unsigned storage.
+      #[inline]
+      pub fn round_from_float<S: BinaryFloat>(
+        value: S,
+        mode: RoundingMode,
+      ) -> Result<Self, FromFloatError> {
+        Self::round_apart(value.unpacked(Token::new()), mode)
       }
 
       /// Converts the value to the nearest `f64`, ties to even, rounded once: the float that

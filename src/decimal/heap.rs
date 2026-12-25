@@ -39,7 +39,7 @@ use super::{
   ops::overflow,
 };
 use crate::{
-  FloatSource, FromFloatError, Int, Uint,
+  BinaryFloat, FloatSource, FromFloatError, Int, Uint,
   float::convert::{Source, Unpacked},
   layout::{InlineStorage, Layout, StorageCore, Token},
   rounding::RoundingMode,
@@ -374,6 +374,15 @@ macro_rules! heap_decimals {
       #[inline]
       fn round_from_f32(value: f32, mode: RoundingMode) -> Result<Self, FromFloatError> {
         <Decimal<I, F, $integer<B, [u64; N]>> as DecimalFloat>::round_from_f32(value, mode)
+          .map(Self::from_inline)
+      }
+
+      #[inline]
+      fn round_from_float<S: BinaryFloat>(
+        value: S,
+        mode: RoundingMode,
+      ) -> Result<Self, FromFloatError> {
+        <Decimal<I, F, $integer<B, [u64; N]>> as DecimalFloat>::round_from_float(value, mode)
           .map(Self::from_inline)
       }
 

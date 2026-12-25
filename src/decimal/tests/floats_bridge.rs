@@ -16,9 +16,9 @@ use rustc_apfloat::{Float as _, Round, ieee};
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
 use typenum::{
-  U0, U1, U2, U4, U5, U8, U9, U10, U18, U19, U38, U39, U58, U77, U78, U96, U97, U116, U135, U154,
-  U155, U173, U174, U192, U193, U211, U212, U231, U232, U250, U251, U269, U270, U288, U289, U307,
-  U308,
+  U0, U1, U2, U3, U4, U5, U8, U9, U10, U18, U19, U34, U35, U38, U39, U58, U77, U78, U96, U97, U116,
+  U135, U154, U155, U173, U174, U192, U193, U211, U212, U231, U232, U250, U251, U269, U270, U288,
+  U289, U307, U308,
 };
 #[cfg(any(
   feature = "std",
@@ -34,11 +34,12 @@ use typenum::{U56, U256};
 ))]
 use crate::Int;
 use crate::{
-  BinaryFloat, Decimal, DecimalFloat, FixedDecimal, Float, FloatLayout, RoundingMode, Scaled,
+  BinaryFloat, Decimal, DecimalFloat, FixedDecimal, Float, FloatLayout, FromFloatError,
+  RoundingMode, Scaled,
   aliases::{self, bf16, f4e2m1, f6e2m3, f8e4m3, f8e5m2, f80},
   bigint::{self, MODES, Tier, floats::Words, tier},
   float::tests::{
-    BF16, F8E4M3, F8E5M2, F16, F64, F80, F128, Model, StoragePattern,
+    BF16, Class, F8E4M3, F8E5M2, F16, F32, F64, F80, F128, Model, StoragePattern,
     exact::{self, Exact},
   },
   i192, i256, i320, i384, i448, i512, i576, i640, i704, i768, i832, i896, i960, i1024, u192, u256,
@@ -92,6 +93,7 @@ type D0x38u128 = Decimal<U0, U38, u128>;
 /// Adapter extracting and constructing the raw encoding bits of any binary float.
 trait FloatBits: BinaryFloat {
   fn bits_u128(self) -> u128;
+  fn from_bits_u128(bits: u128) -> Self;
 }
 
 impl<E, M, C, R> FloatBits for Float<E, M, C, R>
@@ -102,17 +104,29 @@ where
   fn bits_u128(self) -> u128 {
     self.to_bits().to_u128()
   }
+
+  fn from_bits_u128(bits: u128) -> Self {
+    Self::from_bits(R::from_u128(bits))
+  }
 }
 
 impl FloatBits for f32 {
   fn bits_u128(self) -> u128 {
     u128::from(self.to_bits())
   }
+
+  fn from_bits_u128(bits: u128) -> Self {
+    f32::from_bits(bits as u32)
+  }
 }
 
 impl FloatBits for f64 {
   fn bits_u128(self) -> u128 {
     u128::from(self.to_bits())
+  }
+
+  fn from_bits_u128(bits: u128) -> Self {
+    f64::from_bits(bits as u64)
   }
 }
 
@@ -807,6 +821,587 @@ fn heap_storages_convert_into_any_float() {
         assert_eq!(
           aliases::f128::round_from(&heap, mode).to_bits(),
           aliases::f128::round_from(&inline, mode).to_bits()
+        );
+      }
+    }
+  }
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    check::<Decimal<U19, U56, Int<U256, Box<[u64; 4]>>>>();
+    check::<Decimal<U19, U56, Int<U256, Rc<[u64; 4]>>>>();
+  }
+  #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
+  check::<Decimal<U19, U56, Int<U256, Arc<[u64; 4]>>>>();
+  #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+  check::<Decimal<U19, U56, Int<U256, TriompheArc<[u64; 4]>>>>();
+}
+
+/// Checks whether `coefficient` fits in `T`, returning `Ok` or the overflow of its sign.
+fn in_type<T: FixedDecimal>(coefficient: &BigInt) -> Result<T, FromFloatError> {
+  let negative = coefficient.sign() == Sign::Minus;
+  let beyond = coefficient.magnitude() >= bigint::pow10(T::DIGITS).magnitude();
+  match (beyond || (negative && !T::SIGNED), negative) {
+    (false, _) => Ok(of_coefficient(coefficient)),
+    (true, true) => Err(FromFloatError::NegOverflow),
+    (true, false) => Err(FromFloatError::PosOverflow),
+  }
+}
+
+/// Oracle for `T::round_from_float(bits, mode)` on any float described by `model`.
+fn expected_exact_from_float<T: FixedDecimal>(
+  model: Model,
+  bits: u128,
+  mode: RoundingMode,
+) -> Result<T, FromFloatError> {
+  let (class, negative) = model.decode(bits);
+  match class {
+    Class::QuietNan | Class::SignalingNan | Class::Unsupported => return Err(FromFloatError::Nan),
+    Class::Infinity => return Err(FromFloatError::Infinite),
+    Class::Zero => return Ok(T::zero()),
+    Class::Subnormal | Class::Normal | Class::PseudoDenormal => {}
+  }
+  let (sig, exp) = model.finite(bits);
+  if sig == 0 {
+    return Ok(T::zero());
+  }
+  if exp > 1100 {
+    return Err(if negative {
+      FromFloatError::NegOverflow
+    } else {
+      FromFloatError::PosOverflow
+    });
+  }
+  let rounded = if exp < -1200 {
+    let unit = if negative {
+      BigInt::from(-1i8)
+    } else {
+      BigInt::from(1u8)
+    };
+    bigint::round(&unit, &BigInt::from(10u8), mode)
+  } else {
+    let mut val = BigInt::from(sig) * bigint::pow10(T::FRACTION);
+    let mut div = BigInt::from(1u8);
+    if exp >= 0 {
+      val <<= exp.unsigned_abs();
+    } else {
+      div <<= exp.unsigned_abs();
+    }
+    if negative {
+      val = -val;
+    }
+    bigint::round(&val, &div, mode)
+  };
+  in_type(&rounded)
+}
+
+/// Bit patterns of `model` for testing `round_from_float` into `T`: every encoding for `f8e4m3`;
+/// for the others both zeros, both infinities, a NaN, an unnormal and a pseudo-denormal of `f80`,
+/// `MAX`, smallest subnormal, values near `10^k`, `MAX`, `MIN` and `n + 1/2` units, and random
+/// numbers with exponents from one unit less 3 to `MAX` and 2.
+fn float_samples<T: FixedDecimal>(model: Model, words: &mut Words) -> Vec<u128> {
+  if model.bits() == 8 {
+    let all: Vec<u128> = (0..256u128).collect();
+    if tier().is_miri() {
+      return all.into_iter().step_by(8).collect();
+    }
+    return all;
+  }
+  let sign_bit = 1u128 << (model.bits() - 1);
+  let mut patterns = Vec::from([
+    0u128,
+    sign_bit,
+    1u128,
+    sign_bit | 1u128,
+    model.max_bits(),
+    sign_bit | model.max_bits(),
+  ]);
+  if let Some(inf) = model.infinity_bits() {
+    patterns.push(inf);
+    patterns.push(sign_bit | inf);
+  }
+  if let Some(nan) = model.nan_bits() {
+    patterns.push(nan);
+    patterns.push(sign_bit | nan);
+  }
+  if model.bits() == 80 {
+    // Unnormal (unsupported) and pseudo-denormal of `f80`.
+    patterns.push(0x3fff_0000_0000_0000_0000u128);
+    patterns.push(0x0000_8000_0000_0000_0000u128);
+    patterns.push(0x8000_8000_0000_0000_0000u128);
+  }
+
+  // Numbers of `model` near `MAX`, `MIN`, `10^k`, and `n + 1/2` units of `T`.
+  let max_coeff = bigint::pow10(T::DIGITS) - 1u8;
+  let mut targets = Vec::from([max_coeff.clone()]);
+  if T::SIGNED {
+    targets.push(-&max_coeff);
+  }
+  for k in [0u32, 1, T::FRACTION, T::DIGITS.saturating_sub(1)] {
+    if k < T::DIGITS {
+      let p = bigint::pow10(k);
+      targets.push(p.clone());
+      if T::SIGNED {
+        targets.push(-p);
+      }
+    }
+  }
+  for coeff in targets {
+    let exact = exact_of_decimal(&coeff, T::FRACTION);
+    let near = exact::round(model, &exact, RoundingMode::HalfEven).bits;
+    patterns.push(near);
+    let mag = near & !sign_bit;
+    if mag > 0 {
+      patterns.push((near & sign_bit) | (mag - 1));
+    }
+    if mag < model.max_bits() {
+      patterns.push((near & sign_bit) | (mag + 1));
+    }
+  }
+  for n in [0i32, 1, 2, 5, -1, -2] {
+    let exact = exact_of_decimal(&BigInt::from(2 * n + 1), T::FRACTION);
+    let half = Exact {
+      negative: exact.negative,
+      significand: exact.significand,
+      exponent: exact.exponent - 1,
+    };
+    let near = exact::round(model, &half, RoundingMode::HalfEven).bits;
+    patterns.push(near);
+  }
+
+  // Random floats from exponent of one unit less 3 to `MAX` and 2.
+  let random_count = match tier() {
+    Tier::Full => 256,
+    Tier::Debug => 12,
+    Tier::Miri => 2,
+  };
+  let unit_exp = -(T::FRACTION as i32) * 3 - (T::FRACTION as i32) / 3 - 3;
+  let max_exp = (T::INTEGRAL as i32) * 3 + (T::INTEGRAL as i32) / 3 + 2;
+  let low_e = unit_exp.max(model.emin());
+  let high_e = max_exp.min(model.emax());
+  let p = model.precision();
+  let frac_mask = (1u128 << (p - 1)) - 1;
+  let explicit_j = if model.bits() == 80 { 1u128 << 63 } else { 0 };
+  if low_e <= high_e {
+    let span = (high_e - low_e + 1) as u64;
+    for _ in 0..random_count {
+      let e = low_e + (words.next() % span) as i32;
+      let biased = (e + model.bias()) as u128;
+      let r = (u128::from(words.next()) << 64) | u128::from(words.next());
+      let sign = if words.next() & 1 == 1 { sign_bit } else { 0 };
+      patterns.push(sign | (biased << model.sig_bits) | explicit_j | (r & frac_mask));
+    }
+  }
+  patterns
+}
+
+/// Checks `T::round_from_float` (via `DecimalFloat` and the inherent function `inherent`), and
+/// optionally `f64`/`f32`/`f128` inherent counterparts, across all 8 modes.
+#[inline(never)]
+fn check_float_into_decimal<T: DecimalFloat, S: FloatBits>(
+  model: Model,
+  base_seed: u64,
+  inherent: fn(S, RoundingMode) -> Result<T, FromFloatError>,
+  extra: Option<fn(S, RoundingMode) -> Result<T, FromFloatError>>,
+) {
+  let mut words = Words::new(seed::<T>(base_seed));
+  for bits in float_samples::<T>(model, &mut words) {
+    let x = S::from_bits_u128(bits);
+    for mode in MODES {
+      let expected = expected_exact_from_float::<T>(model, bits, mode);
+      let got_trait = <T as DecimalFloat>::round_from_float(x, mode);
+      let got_inherent = inherent(x, mode);
+      assert_eq!(
+        got_trait,
+        expected,
+        "DecimalFloat::round_from_float {bits:#x} ({}) into {} ({mode})",
+        type_name::<S>(),
+        type_name::<T>()
+      );
+      assert_eq!(
+        got_inherent,
+        expected,
+        "inherent round_from_float {bits:#x} ({}) into {} ({mode})",
+        type_name::<S>(),
+        type_name::<T>()
+      );
+      if let Some(other) = extra {
+        assert_eq!(
+          other(x, mode),
+          expected,
+          "extra exact reading {bits:#x} ({}) into {} ({mode})",
+          type_name::<S>(),
+          type_name::<T>()
+        );
+      }
+    }
+  }
+}
+
+macro_rules! check_all_floats_into_type {
+  ($ty:ty) => {{
+    #[inline(never)]
+    fn run() {
+      check_float_into_decimal::<$ty, aliases::f16>(F16, 0x2161, <$ty>::round_from_float, None);
+      check_float_into_decimal::<$ty, f8e4m3>(F8E4M3, 0x2841, <$ty>::round_from_float, None);
+      check_float_into_decimal::<$ty, f32>(
+        F32,
+        0x2321,
+        <$ty>::round_from_float,
+        Some(<$ty>::round_from_f32),
+      );
+      check_float_into_decimal::<$ty, f64>(
+        F64,
+        0x2641,
+        <$ty>::round_from_float,
+        Some(<$ty>::round_from_f64),
+      );
+      check_float_into_decimal::<$ty, f80>(F80, 0x2801, <$ty>::round_from_float, None);
+      check_float_into_decimal::<$ty, aliases::f128>(
+        F128,
+        0x2128,
+        <$ty>::round_from_float,
+        Some(<$ty>::round_from_f128),
+      );
+    }
+    run();
+  }};
+}
+
+/// Every storage reads `f16`, `f8e4m3`, `f32`, `f64`, `f80` and `f128` by their exact binary value
+/// in all eight rounding modes, matching `bigint::round` and the range of the type, and matching
+/// `round_from_f32`, `round_from_f64` and `round_from_f128`.
+#[test]
+fn floats_of_any_format_round_into_every_storage() {
+  macro_rules! sweep {
+    ($($ty:ty),+ $(,)?) => {$(
+      check_all_floats_into_type!($ty);
+    )+};
+  }
+  sweep!(Di8, Du64, Di256);
+  if tier().is_miri() {
+    return;
+  }
+  sweep!(
+    Di16, Di32, Di64, Di128, Di192, Di320, Di384, Di448, Di512, Di576, Di640, Di704, Di768, Di832,
+    Di896, Di960, Di1024, D0x307, D0x38, Du8, Du16, Du32, Du128, Du192, Du256, Du320, Du384, Du448,
+    Du512, D0x154, Du576, Du640, Du704, Du768, Du832, Du896, Du960, Du1024, D0x308, D0x38u128,
+  );
+}
+
+/// Golden exact readings of floats into decimals across all eight modes.
+#[test]
+fn golden_exact_floats_into_decimals() {
+  fn assert_texts<T: DecimalFloat, S: BinaryFloat>(x: S, expected: [&str; 8], label: &str) {
+    for (mode, text) in MODES.into_iter().zip(expected) {
+      assert_eq!(
+        T::round_from_float(x, mode),
+        Ok(value(text)),
+        "{label} ({mode})"
+      );
+    }
+  }
+  fn assert_coeffs<T: DecimalFloat, S: BinaryFloat>(x: S, expected: [&str; 8], label: &str) {
+    for (mode, coeff) in MODES.into_iter().zip(expected) {
+      let big: BigInt = coeff.parse().expect("coefficient");
+      assert_eq!(
+        T::round_from_float(x, mode),
+        Ok(of_coefficient(&big)),
+        "{label} ({mode})"
+      );
+    }
+  }
+
+  type Cents = Decimal<U10, U2, i64>;
+  let f16_tenth = aliases::f16::from_bits(0x2e66);
+  assert_texts::<Di64, _>(
+    f16_tenth,
+    [
+      "0.09997559",
+      "0.09997558",
+      "0.09997559",
+      "0.09997558",
+      "0.09997559",
+      "0.09997559",
+      "0.09997559",
+      "0.09997558",
+    ],
+    "f16 0x2e66 F=8",
+  );
+  assert_texts::<Cents, _>(
+    f16_tenth,
+    ["0.1", "0.09", "0.1", "0.09", "0.1", "0.1", "0.1", "0.09"],
+    "f16 0x2e66 F=2",
+  );
+  assert_texts::<Di64, _>(
+    bf16::from_bits(0x3dcd),
+    [
+      "0.10009766",
+      "0.10009765",
+      "0.10009766",
+      "0.10009765",
+      "0.10009766",
+      "0.10009766",
+      "0.10009766",
+      "0.10009766",
+    ],
+    "bf16 0x3dcd F=8",
+  );
+  assert_texts::<Di64, _>(
+    f80::from_bits(0x3ffb_cccc_cccc_cccc_cccd),
+    [
+      "0.10000001",
+      "0.1",
+      "0.10000001",
+      "0.1",
+      "0.1",
+      "0.1",
+      "0.1",
+      "0.10000001",
+    ],
+    "f80 0.1 F=8",
+  );
+  assert_texts::<Cents, _>(
+    aliases::f128::from_bits(0x3ffb_9999_9999_9999_9999_9999_9999_999a),
+    ["0.11", "0.1", "0.11", "0.1", "0.1", "0.1", "0.1", "0.11"],
+    "f128 0.1 F=2",
+  );
+  assert_texts::<Cents, _>(
+    f64::from_bits(0x4005_6666_6666_6666),
+    [
+      "2.68", "2.67", "2.68", "2.67", "2.67", "2.67", "2.67", "2.67",
+    ],
+    "f64 2.675 F=2",
+  );
+  assert_texts::<Di64, _>(
+    aliases::f16::from_bits(0xb555),
+    [
+      "-0.33325196",
+      "-0.33325195",
+      "-0.33325195",
+      "-0.33325196",
+      "-0.33325195",
+      "-0.33325195",
+      "-0.33325195",
+      "-0.33325196",
+    ],
+    "f16 -1/3 F=8",
+  );
+  assert_texts::<Cents, _>(aliases::f16::from_bits(0x7bff), ["65504"; 8], "f16 65504");
+  assert_texts::<Cents, _>(f8e4m3::from_bits(0x7e), ["448"; 8], "f8e4m3 448");
+  assert_texts::<Cents, _>(
+    aliases::f16::from_bits(0x3000),
+    [
+      "0.13", "0.12", "0.13", "0.12", "0.13", "0.12", "0.12", "0.12",
+    ],
+    "f16 0.125 F=2",
+  );
+
+  // Coefficient rows across formats and widths.
+  assert_coeffs::<Di64, _>(
+    aliases::f16::from_bits(0x0001),
+    ["6", "5", "6", "5", "6", "6", "6", "6"],
+    "f16 0x0001 F=8",
+  );
+  assert_coeffs::<Di64, _>(
+    aliases::f16::from_bits(0x03ff),
+    [
+      "6098", "6097", "6098", "6097", "6098", "6098", "6098", "6097",
+    ],
+    "f16 0x03ff F=8",
+  );
+  assert_coeffs::<Decimal<U10, U0, i64>, _>(
+    aliases::f16::from_bits(0x7bff),
+    ["65504"; 8],
+    "f16 0x7bff F=0",
+  );
+  assert_coeffs::<Cents, _>(
+    bf16::from_bits(0x4049),
+    ["315", "314", "315", "314", "314", "314", "314", "314"],
+    "bf16 0x4049 F=2",
+  );
+  assert_coeffs::<Decimal<U39, U0, i192>, _>(
+    bf16::from_bits(0x7f7f),
+    ["338953138925153547590470800371487866880"; 8],
+    "bf16 0x7f7f F=0",
+  );
+  assert_coeffs::<Decimal<U5, U4, i32>, _>(
+    f8e5m2::from_bits(0x2e),
+    ["938", "937", "938", "937", "938", "937", "938", "937"],
+    "f8e5m2 0x2e F=4",
+  );
+  assert_coeffs::<Decimal<U2, U0, i8>, _>(
+    f6e2m3::from_bits(0x3f),
+    ["-8", "-7", "-7", "-8", "-8", "-7", "-8", "-7"],
+    "f6e2m3 0x3f F=0",
+  );
+  assert_coeffs::<Decimal<U1, U18, i128>, _>(
+    f80::from_bits(0x4000_c90f_daa2_2168_c235),
+    [
+      "3141592653589793239",
+      "3141592653589793238",
+      "3141592653589793239",
+      "3141592653589793238",
+      "3141592653589793239",
+      "3141592653589793239",
+      "3141592653589793239",
+      "3141592653589793238",
+    ],
+    "f80 pi F=18",
+  );
+  assert_coeffs::<Decimal<U1, U18, i128>, _>(
+    aliases::f128::from_bits(0x4000_921f_b544_42d1_8469_898c_c517_01b8),
+    [
+      "3141592653589793239",
+      "3141592653589793238",
+      "3141592653589793239",
+      "3141592653589793238",
+      "3141592653589793238",
+      "3141592653589793238",
+      "3141592653589793238",
+      "3141592653589793238",
+    ],
+    "f128 pi F=18",
+  );
+  assert_coeffs::<Decimal<U3, U35, i128>, _>(
+    aliases::f128::from_bits(0x4000_921f_b544_42d1_8469_898c_c517_01b8),
+    [
+      "314159265358979323846264338327950280",
+      "314159265358979323846264338327950279",
+      "314159265358979323846264338327950280",
+      "314159265358979323846264338327950279",
+      "314159265358979323846264338327950280",
+      "314159265358979323846264338327950280",
+      "314159265358979323846264338327950280",
+      "314159265358979323846264338327950279",
+    ],
+    "f128 pi F=35",
+  );
+  assert_coeffs::<Decimal<U4, U34, i128>, _>(
+    aliases::f128::from_bits(0x3ffb_9999_9999_9999_9999_9999_9999_999a),
+    [
+      "1000000000000000000000000000000001",
+      "1000000000000000000000000000000000",
+      "1000000000000000000000000000000001",
+      "1000000000000000000000000000000000",
+      "1000000000000000000000000000000000",
+      "1000000000000000000000000000000000",
+      "1000000000000000000000000000000000",
+      "1000000000000000000000000000000001",
+    ],
+    "f128 0.1 F=34",
+  );
+  assert_coeffs::<Decimal<U3, U35, i128>, _>(
+    aliases::f128::from_bits(0x3ffb_9999_9999_9999_9999_9999_9999_999a),
+    [
+      "10000000000000000000000000000000001",
+      "10000000000000000000000000000000000",
+      "10000000000000000000000000000000001",
+      "10000000000000000000000000000000000",
+      "10000000000000000000000000000000000",
+      "10000000000000000000000000000000000",
+      "10000000000000000000000000000000000",
+      "10000000000000000000000000000000001",
+    ],
+    "f128 0.1 F=35",
+  );
+  assert_coeffs::<D0x38, _>(
+    aliases::f128::from_bits(1),
+    ["1", "0", "1", "0", "0", "0", "0", "1"],
+    "f128 min subnormal F=38",
+  );
+  assert_coeffs::<Decimal<U38, U0, i128>, _>(
+    aliases::f128::from_bits(0x406e_0000_0000_0000_0000_0000_0000_0001),
+    [
+      "2596148429267413814265248164610049",
+      "2596148429267413814265248164610048",
+      "2596148429267413814265248164610049",
+      "2596148429267413814265248164610048",
+      "2596148429267413814265248164610049",
+      "2596148429267413814265248164610048",
+      "2596148429267413814265248164610048",
+      "2596148429267413814265248164610048",
+    ],
+    "f128 0x406e...1 F=0",
+  );
+}
+
+/// `Scaled::round_from_float` always takes the fraction digits of the type as its scale.
+#[test]
+fn scaled_round_from_float_uses_fraction_scale() {
+  type Cents = Scaled<Decimal<U10, U2, i64>>;
+  type Fine = Scaled<Di64>;
+  let half = aliases::f16::from_f64(0.5);
+  for x in [
+    aliases::f16::ZERO,
+    aliases::f16::NEG_ZERO,
+    half,
+    aliases::f16::MAX,
+  ] {
+    let c = Cents::round_from_float(x, RoundingMode::HalfEven).unwrap();
+    let f = Fine::round_from_float(x, RoundingMode::HalfEven).unwrap();
+    assert_eq!(c.scale(), 2);
+    assert_eq!(f.scale(), 8);
+  }
+}
+
+/// `round_from_f128` evaluates in `const` items across all eight rounding modes.
+#[test]
+fn round_from_f128_in_constants() {
+  type Cents = Decimal<U10, U2, i64>;
+  const TENTH: aliases::f128 = aliases::f128::from_bits(0x3ffb_9999_9999_9999_9999_9999_9999_999a);
+  const RESULTS: [Result<Cents, FromFloatError>; 8] = [
+    Cents::round_from_f128(TENTH, RoundingMode::Up),
+    Cents::round_from_f128(TENTH, RoundingMode::Down),
+    Cents::round_from_f128(TENTH, RoundingMode::Ceiling),
+    Cents::round_from_f128(TENTH, RoundingMode::Floor),
+    Cents::round_from_f128(TENTH, RoundingMode::HalfUp),
+    Cents::round_from_f128(TENTH, RoundingMode::HalfDown),
+    Cents::round_from_f128(TENTH, RoundingMode::HalfEven),
+    Cents::round_from_f128(TENTH, RoundingMode::Up05),
+  ];
+  let expected = ["0.11", "0.1", "0.11", "0.1", "0.1", "0.1", "0.1", "0.11"];
+  for (got, text) in RESULTS.into_iter().zip(expected) {
+    assert_eq!(got, Ok(value(text)));
+  }
+}
+
+/// Heap storages read exact floats identically to their inline twin.
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+#[test]
+fn heap_storages_round_from_float() {
+  fn check<T: DecimalFloat>()
+  where
+    T::Inline: DecimalFloat,
+  {
+    let f16s = [
+      aliases::f16::ZERO,
+      aliases::f16::NEG_ZERO,
+      aliases::f16::from_bits(0x2e66),
+      aliases::f16::MAX,
+      aliases::f16::NAN,
+      aliases::f16::INFINITY,
+    ];
+    let f128s = [
+      aliases::f128::from_bits(0x3ffb_9999_9999_9999_9999_9999_9999_999a),
+      aliases::f128::MAX,
+      aliases::f128::NEG_INFINITY,
+    ];
+    for mode in MODES {
+      for x in f16s {
+        assert_eq!(
+          T::round_from_float(x, mode).map(|v| v.to_inline()),
+          <T::Inline as DecimalFloat>::round_from_float(x, mode)
+        );
+      }
+      for x in f128s {
+        assert_eq!(
+          T::round_from_float(x, mode).map(|v| v.to_inline()),
+          <T::Inline as DecimalFloat>::round_from_float(x, mode)
         );
       }
     }

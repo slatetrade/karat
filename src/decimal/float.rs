@@ -15,7 +15,7 @@ use core::{
 
 use crate::{
   int::{
-    float::{FloatFormat, FloatParts, Leading},
+    float::{FloatFormat, FloatParts, Leading, Rounded},
     unsigned::b64,
   },
   rounding::{self, RoundingMode},
@@ -202,25 +202,58 @@ pub(super) const fn round_coefficient<const N: usize>(
   five: &PowerOfFive<[u64; N]>,
   mode: RoundingMode,
 ) -> Option<[u64; N]> {
-  let fraction = five.fraction;
-  let FloatParts {
-    negative,
-    significand,
-    exponent,
-    precision,
-  } = parts;
   // The value times `10^fraction` is `significand * 5^fraction * 2^(exponent + fraction)`.
-  let product = b64::mul(&b64::from_u64(significand), &five.power);
-  let length = bit_length(&product);
+  let product = b64::mul(&b64::from_u64(parts.significand), &five.power);
   // The significand is below `2^precision`, so the product has at most `precision` bits more than
   // the power, which the requirement keeps two bits short of the limbs: the product is exact, and
   // the rounding up below does not carry out of the limbs.
   debug_assert!(
-    length <= precision + five.bits,
+    bit_length(&product) <= parts.precision + five.bits,
     "the product of the significand and the power of five passes its bound"
   );
-  // The exponent reaches -1074 below zero, so the shift is signed.
-  let shift = exponent + fraction as i32;
+  round_product(
+    &product,
+    parts.negative,
+    parts.exponent + five.fraction as i32,
+    mode,
+  )
+}
+
+/// [`round_coefficient`] for the parts of a float of any format, whose significand has at most 113
+/// bits. Requires a power that [`PowerOfFive::wide`] built.
+pub(super) const fn round_wide_coefficient<const N: usize>(
+  parts: FloatParts<u128>,
+  five: &PowerOfFive<[u64; N]>,
+  mode: RoundingMode,
+) -> Option<[u64; N]> {
+  let significand = b64::place_wide(Rounded {
+    negative: false,
+    significand: parts.significand,
+    shift: 0,
+  });
+  let product = b64::mul(&significand, &five.power);
+  debug_assert!(
+    bit_length(&product) <= WIDE_PRECISION + five.bits,
+    "the product of the significand and the power of five passes its bound"
+  );
+  round_product(
+    &product,
+    parts.negative,
+    parts.exponent + five.fraction as i32,
+    mode,
+  )
+}
+
+/// `product * 2^shift` rounded to an integer with `mode`, for a value that is negative if
+/// `negative`, or `None` if it has more than `64 * N` bits. Requires `product` to have two bits
+/// fewer than the limbs.
+const fn round_product<const N: usize>(
+  product: &[u64; N],
+  negative: bool,
+  shift: i32,
+  mode: RoundingMode,
+) -> Option<[u64; N]> {
+  let length = bit_length(product);
   if shift >= 0 {
     // An integer, and exact. It is checked before the shift, which would cut a longer one without
     // a word, and then find a small magnitude in range.
@@ -228,19 +261,19 @@ pub(super) const fn round_coefficient<const N: usize>(
     if length + shift > 64 * N as u32 {
       return None;
     }
-    return Some(b64::shift_left(&product, shift));
+    return Some(b64::shift_left(product, shift));
   }
   let dropped = shift.unsigned_abs();
   let (quotient, remainder_is_zero, half) = if dropped > length {
     // The product is below `2^length <= 2^(dropped - 1)`, half of the divisor, so the quotient is
     // zero and the remainder, the product itself, is below half. The bit below the quotient would
     // lie above the product, beyond the limbs once more bits are dropped than the limbs have.
-    ([0; N], b64::is_zero(&product), Ordering::Less)
+    ([0; N], b64::is_zero(product), Ordering::Less)
   } else {
     // `dropped <= length`, so every bit that is read is inside the limbs.
     let guard = dropped - 1;
-    let guard_set = (b64::word(&product, (guard / 64) as usize) >> (guard % 64)) & 1 == 1;
-    let lower_set = match b64::lowest_one(&product) {
+    let guard_set = (b64::word(product, (guard / 64) as usize) >> (guard % 64)) & 1 == 1;
+    let lower_set = match b64::lowest_one(product) {
       Some(lowest) => lowest < guard,
       None => false,
     };
@@ -250,7 +283,7 @@ pub(super) const fn round_coefficient<const N: usize>(
       (true, true) => Ordering::Greater,
     };
     (
-      b64::shift_right(&product, dropped),
+      b64::shift_right(product, dropped),
       !guard_set && !lower_set,
       half,
     )
