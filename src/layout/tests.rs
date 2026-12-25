@@ -1,7 +1,7 @@
 // Each row of the digit table gets a test named after its `typenum` constant.
 #![allow(non_snake_case)]
 
-use core::{any::TypeId, fmt::Debug};
+use core::any::TypeId;
 use std::{string::ToString, vec, vec::Vec};
 
 use num_bigint::{BigInt, BigUint};
@@ -12,12 +12,13 @@ use typenum::{
 };
 
 use super::{
-  DigitBuf, DigitCount, DivIntermediate, FitsDigits, InlineCore, Layout, LayoutDigits, Pick,
-  StorageCore, Token, WidenRepr,
+  DigitBuf, DigitCount, DivIntermediate, FitsDigits, Layout, LayoutDigits, Pick, StorageCore,
+  Token, WidenRepr,
 };
 use crate::{
-  bigint, i192, i256, i320, i384, i448, i512, i576, i640, i704, i768, i832, i896, i960, i1024,
-  u192, u256, u320, u384, u448, u512, u576, u640, u704, u768, u832, u896, u960, u1024,
+  bigint::{self, Value},
+  i192, i256, i320, i384, i448, i512, i576, i640, i704, i768, i832, i896, i960, i1024, u192, u256,
+  u320, u384, u448, u512, u576, u640, u704, u768, u832, u896, u960, u1024,
 };
 
 /// Every signed storage with its number of value bits, smallest storage first.
@@ -393,51 +394,6 @@ fn widen_repr_pairs() {
   );
 }
 
-/// A storage whose values the conversion tests compare as `num-bigint` integers.
-trait Value: InlineCore + Debug + PartialEq {
-  fn to_big(self) -> BigInt;
-
-  /// The value of this storage equal to `value`, if the storage holds it.
-  fn from_big(value: &BigInt) -> Option<Self>;
-}
-
-macro_rules! native_value {
-  ($($repr:ident),+) => {$(
-    impl Value for $repr {
-      fn to_big(self) -> BigInt {
-        BigInt::from(self)
-      }
-
-      fn from_big(value: &BigInt) -> Option<Self> {
-        <$repr>::try_from(value).ok()
-      }
-    }
-  )+};
-}
-
-native_value!(i8, i16, i32, i64, i128, u8, u16, u32, u64, u128);
-
-macro_rules! wide_value {
-  ($($repr:ident: $limbs:literal),+) => {$(
-    impl Value for $repr {
-      fn to_big(self) -> BigInt {
-        bigint::from_limbs(&self.to_limbs(), Self::SIGNED)
-      }
-
-      fn from_big(value: &BigInt) -> Option<Self> {
-        bigint::to_limbs::<$limbs>(value, Self::SIGNED).map(Self::from_limbs)
-      }
-    }
-  )+};
-}
-
-wide_value!(
-  i192: 3, i256: 4, i320: 5, i384: 6, i448: 7, i512: 8, i576: 9, i640: 10, i704: 11, i768: 12,
-  i832: 13, i896: 14, i960: 15, i1024: 16,
-  u192: 3, u256: 4, u320: 5, u384: 6, u448: 7, u512: 8, u576: 9, u640: 10, u704: 11, u768: 12,
-  u832: 13, u896: 14, u960: 15, u1024: 16
-);
-
 /// Integers at and around the limits of every storage.
 fn boundaries() -> Vec<BigInt> {
   let mut values = vec![BigInt::ZERO, BigInt::from(1u8), BigInt::from(-1)];
@@ -511,6 +467,45 @@ fn conversions_between_every_pair() {
       u8, u16, u32, u64, u128, u192, u256, u320, u384, u448, u512, u576, u640, u704, u768, u832,
       u896, u960, u1024
     ]
+  );
+}
+
+/// Checks, against `num-bigint`, the row `magnitude` of `R` in `N` limbs, at every sample whose
+/// magnitude they hold.
+fn check_magnitudes<R: Value, const N: usize>(samples: &[(R, BigInt)]) {
+  for (coeff, value) in samples {
+    let magnitude = BigInt::from(value.magnitude().clone());
+    if let Some(limbs) = bigint::to_limbs::<N>(&magnitude, false) {
+      let found = coeff.magnitude::<N>(Token::new());
+      assert_eq!(found, limbs, "|{value}| in {N} limbs");
+    }
+  }
+}
+
+/// The magnitude of a value of every storage, the smallest one of a signed storage included, in
+/// fewer limbs than the storage has, in as many and in more.
+#[test]
+#[cfg_attr(
+  all(miri, target_pointer_width = "32"),
+  ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+)]
+fn magnitudes_in_limbs() {
+  macro_rules! check {
+    ($($repr:ident),+ $(,)?) => {$(
+      let values = samples::<$repr>();
+      check_magnitudes::<$repr, 1>(&values);
+      check_magnitudes::<$repr, 2>(&values);
+      check_magnitudes::<$repr, 3>(&values);
+      check_magnitudes::<$repr, 9>(&values);
+      check_magnitudes::<$repr, 16>(&values);
+      check_magnitudes::<$repr, 32>(&values);
+    )+};
+  }
+
+  check!(
+    i8, i16, i32, i64, i128, i192, i256, i320, i384, i448, i512, i576, i640, i704, i768, i832,
+    i896, i960, i1024, u8, u16, u32, u64, u128, u192, u256, u320, u384, u448, u512, u576, u640,
+    u704, u768, u832, u896, u960, u1024,
   );
 }
 
