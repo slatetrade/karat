@@ -334,56 +334,6 @@ pub(super) fn place(model: &Model, digits: &BigInt, power: i64) -> (BigInt, i32,
   (k, step, half)
 }
 
-/// Settles a placed value `(k, step, half)` with sign `negative` in `model` under `mode`.
-pub(super) fn settle(
-  model: &Model,
-  negative: bool,
-  k: BigInt,
-  step: i32,
-  half: Option<Ordering>,
-  mode: RoundingMode,
-) -> Rounding {
-  let (k, inexact) = match half {
-    None => (k, false),
-    Some(half) => {
-      let odd = (&k % 2u8).sign() != Sign::NoSign;
-      let away = steps_away(mode, negative, half, odd);
-      (if away { k + 1u8 } else { k }, true)
-    }
-  };
-  let exceeds_max = if k.sign() == Sign::NoSign {
-    false
-  } else {
-    let k_top = step + k.bits() as i32 - 1;
-    let max_top = model.emax();
-    if k_top > max_top {
-      true
-    } else if k_top < max_top {
-      false
-    } else {
-      let (max_sig, max_exp) = model.finite(model.max_bits());
-      let max_sig_big = BigInt::from(max_sig);
-      if step >= max_exp {
-        (&k << ((step - max_exp) as usize)) > max_sig_big
-      } else {
-        k > (&max_sig_big << ((max_exp - step) as usize))
-      }
-    }
-  };
-  if exceeds_max {
-    return Rounding {
-      bits: overflow_bits(*model, negative, mode),
-      overflow: true,
-      inexact: true,
-    };
-  }
-  Rounding {
-    bits: encode(*model, negative, &k, step),
-    overflow: false,
-    inexact,
-  }
-}
-
 /// Spells `(-1)^negative * digits * 10^power` in a random valid decimal form (with optional sign,
 /// leading and trailing zeros, decimal point placement, and `e`/`E` exponent).
 pub(super) fn spell(negative: bool, digits: &BigInt, power: i64, words: &mut Words) -> String {
