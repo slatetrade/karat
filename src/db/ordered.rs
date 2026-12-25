@@ -70,14 +70,14 @@ use crate::{
 /// - A decimal type with more digits has the same bytes for the same value as long as `Fraction`
 ///   and `BYTES` do not change, as from 20 to 21 digits. Otherwise write the column anew.
 ///
-/// | SQL on the column | PostgreSQL, `bytea` |
-/// |---|---|
-/// | `=`, `<>`, `IN`, joins, `UNIQUE`, `GROUP BY`, `DISTINCT`, `count` | right |
-/// | `<`, `BETWEEN`, `ORDER BY`, range scans of an index | right |
-/// | `max`, `min` | right from version 18 on; before that an error: `ORDER BY a DESC LIMIT 1` |
-/// | `sum`, `avg`, `+`, `*` in a query | an error |
-/// | `UPDATE t SET a = a + $1` | an error |
-/// | a number on the other side, `a > 5` | an error |
+/// | SQL on the column | PostgreSQL, `bytea` | MySQL and MariaDB, `VARBINARY` |
+/// |---|---|---|
+/// | `=`, `<>`, `IN`, joins, `UNIQUE`, `GROUP BY`, `DISTINCT`, `count` | right | right |
+/// | `<`, `BETWEEN`, `ORDER BY`, range scans of an index | right | right |
+/// | `max`, `min` | right from version 18 on; before that an error: `ORDER BY a DESC LIMIT 1` | right |
+/// | `sum`, `avg`, `+`, `*` in a query | an error | **wrong, without an error:** the bytes are the number 0 |
+/// | `UPDATE t SET a = a + 1` | an error | error 1292; outside strict mode the `CHECK` refuses it |
+/// | a number on the other side, `a > 5` | an error | **wrong, without an error,** in a `SELECT`; error 1292 in an `UPDATE` or a `DELETE` |
 ///
 /// The `CHECK` of the column refuses the bytes of another scale or length. For the `Price` above,
 /// whose `BYTES` is 11 and whose first two bytes say 8:
@@ -85,7 +85,14 @@ use crate::{
 /// ```sql
 /// -- PostgreSQL
 /// a bytea NOT NULL CHECK (octet_length(a) = 11 AND substring(a FROM 1 FOR 2) = '\x0008')
+/// -- MySQL and MariaDB
+/// a VARBINARY(12) NOT NULL CHECK (LENGTH(a) = 11 AND SUBSTRING(a, 1, 2) = x'0008')
 /// ```
+///
+/// On MySQL and MariaDB the column is one byte longer than `BYTES`. Outside strict mode and with
+/// `IGNORE` the server cuts a longer value to the length of the column before it looks at the
+/// `CHECK`, and a value that is cut to `BYTES` bytes would pass as another number. And never
+/// `BINARY(n)`, which fills a shorter value up with zeros.
 ///
 /// The bytes of an integer say no scale, so its `CHECK` is the length alone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]

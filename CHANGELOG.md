@@ -66,6 +66,10 @@ FEATURES
     `Option`, in SQLite too.
   - The feature `sqlx-postgres`: what `postgres-types` writes and reads, and their arrays, in the
     binary format and, but for bytes, in the text format of `raw_sql`.
+  - The feature `sqlx-mysql`, for MySQL and MariaDB: decimals of at most 65 digits, 30 of them after
+    the point, as `DECIMAL`, integers in the integer type of their width and from 65 bits on as
+    `DECIMAL`, to 215 bits or 216 with a sign, and `Coefficient` as `BIGINT`. `Rounded` also reads
+    `FLOAT` and `DOUBLE`, by the shortest text of the float.
 
 # 0.1.0 (December 26th, 2026)
 

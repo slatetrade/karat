@@ -108,6 +108,59 @@
 //! - A `Uint<U64>` is a `NUMERIC`, so `WHERE id = $1` on a `BIGINT` column is an error in
 //!   `postgres`, and does not use the index of the column in `sqlx`. Declare the column
 //!   `NUMERIC(20, 0)`, or use [`u63`](crate::u63).
+//!
+//! # MySQL and MariaDB
+//!
+//! The crate `sqlx`, with the feature `sqlx-mysql`, writes and reads these types, in every storage:
+//!
+//! | Type | The column | Reads |
+//! |---|---|---|
+//! | [`Decimal`](crate::Decimal), [`Scaled`](crate::Scaled) of at most 65 digits, 30 of them after the point | `DECIMAL(Integral + Fraction, Fraction)` | `DECIMAL` |
+//! | [`Rounded`](crate::Rounded) | the same | `DECIMAL`, `FLOAT` and `DOUBLE`, rounded once |
+//! | [`Uint`](crate::Uint) and [`Int`](crate::Int) to 64 bits | `TINYINT`, `SMALLINT`, `INT` or `BIGINT`, for a `Uint` with `UNSIGNED` | every integer type, and a `DECIMAL` without a fraction |
+//! | `Uint` to 215 bits, `Int` to 216 | `DECIMAL(65, 0)` | the same |
+//! | [`NonZeroUint`](crate::NonZeroUint), [`NonZeroInt`](crate::NonZeroInt) | as the integer | as the integer; zero is an error |
+//! | [`FixedBytes`](crate::FixedBytes), [`FixedHash`](crate::FixedHash), [`FixedBits`](crate::FixedBits) | `BINARY(n)` of their length | bytes of exactly their length |
+//! | [`Wrapping`](crate::Wrapping), [`Saturating`](crate::Saturating) | as the value | as the value |
+//! | [`OrderedBytes`] | `VARBINARY` | bytes |
+//! | [`CanonicalText`] | `VARCHAR` | texts |
+//! | [`Coefficient`] | `BIGINT` | every integer type, and a `DECIMAL` without a scale |
+//!
+//! A decimal of more digits and an integer of more bits do not compile there: store them as
+//! `OrderedBytes` or as `CanonicalText`. On a `DECIMAL` column SQL compares, sorts and adds as the
+//! values do.
+//!
+//! - The server converts every value to the type of its column, in strict mode too. A decimal that
+//!   is written to an integer column is rounded to a whole number, and one that is written to a
+//!   float column to the nearest float, without an error: 1.5 becomes 2.
+//! - It rounds a value to the scale of the column, without an error: 1.005 becomes 1.01 in
+//!   `DECIMAL(10, 2)`. Give the column the scale of the type.
+//! - Outside strict mode, and with `IGNORE`, it stores the nearest value that the column holds for
+//!   one that is out of its range: 99.99 for 100 in a `DECIMAL(4, 2)`.
+//! - Where nothing beside a parameter gives it a type, as between two parameters, MySQL computes in
+//!   `DOUBLE`. Write `CAST(? AS DECIMAL(20, 8))`,
+//!   with the digits and the fraction digits of the type. A smaller scale rounds the parameter
+//!   without an error.
+//! - MySQL keeps 30 fraction digits of a product and MariaDB 38, and rounds the rest away without
+//!   an error.
+//! - A quotient, `avg` included, is rounded by the server and reads without an error: 10 divided by
+//!   3 is 3.3333. Divide in Rust.
+//! - In the text protocol, that of `raw_sql`, a `FLOAT` has six digits: 16777216 arrives as
+//!   16777200.
+//! - The errors are those of `sqlx` above: "mismatched types", `UnexpectedNullError` and
+//!   [`DbError`].
+//!
+//! The feature `sqlx-mysql` turns on the feature `bigdecimal` of `sqlx`'s MySQL driver, for the
+//! type of a `DECIMAL` parameter. With it, `sqlx`'s own `BigDecimal` can be written and read on
+//! MySQL and MariaDB too. The macros of `sqlx` do not see it: a `DECIMAL` column without a type in
+//! `query!` is still a compile error. Its message names the feature `bigdecimal`; give the column
+//! its type instead, ``SELECT price AS `price: Price` ``. In two builds the macros do see it, and
+//! such a column is a `bigdecimal::BigDecimal`, the right value in a type that is not this crate's:
+//! with Cargo's resolver 1, which a workspace without a root package has unless it names another,
+//! and a root package of edition 2018 or older; and where a build script or a procedural macro
+//! depends on this feature. Set `resolver = "2"` or later. With `sqlx`'s own feature
+//! `rust_decimal`, which this crate never turns on, such a column is a `rust_decimal::Decimal`,
+//! which rounds beyond about 28 digits without an error.
 #![cfg_attr(all(feature = "sqlx", not(doctest)), doc = include_str!("sqlx.md"))]
 
 pub use coefficient::{Coefficient, CoefficientValue};

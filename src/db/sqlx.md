@@ -61,3 +61,6 @@ The macros `query!` and `query_as!` know no type of another crate, so a statemen
 
 - PostgreSQL also checks the parameters, so they are given with `as _`: `price as _`,
   `OrderedBytes(limit) as _`.
+- On MySQL and MariaDB a parameter is a `?`, the name of a column with its type stands in
+  backticks, ``SELECT balance AS `balance: _` ``, and the key in `sqlx.toml` begins with the
+  database: `'shop.account'`.

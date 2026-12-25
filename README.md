@@ -315,6 +315,7 @@ The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, Decim
 | `postgres-types` | No | PostgreSQL through `postgres` and `tokio-postgres`: decimals as `NUMERIC`, integers, bytes, hashes, and the forms of `karat::db`; turns on no tier (requires a `std` target) |
 | `sqlx` | No | What is the same in every driver of `sqlx` 0.9: bytes, hashes, bits, and the forms of `karat::db` as bytes and as text; turns on no tier (requires a `std` target) |
 | `sqlx-postgres` | No | `sqlx`, and PostgreSQL through it: decimals as `NUMERIC`, integers, and the coefficients of `karat::db` |
+| `sqlx-mysql` | No | `sqlx`, and MySQL and MariaDB through it: decimals as `DECIMAL`, integers, and the coefficients of `karat::db`; turns on the feature `bigdecimal` of `sqlx-mysql` |
 | `zeroize` | No | `Zeroize` of `zeroize` 1 for mutable inline and `Box` storages, except the non-zero integers, and zeroing of the heap blocks that `karat` allocates for itself before it frees them |
 | `bytemuck` | No | The traits of `bytemuck` 1 for the inline storages: slices of values as slices of bytes and back, without a copy; turns on no tier |
 | `zerocopy` | No | `IntoBytes`, `Immutable`, `KnownLayout` and `Unaligned` of `zerocopy` 0.8 for the inline storages: the bytes of a value, without the way back; turns on no tier |
