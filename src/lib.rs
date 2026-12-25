@@ -631,8 +631,9 @@
 //! a `Vec` or a `String`, such as `to_str_radix` and `to_radix_be`, and `alloc` gives them to a
 //! `no_std` build, through the `alloc` crate. Without `std` or `alloc`, nothing allocates working
 //! space on the heap; the crate allocates only in the heap storages, in heap working space above
-//! [`WORK_STACK`], in those forms, and in the boxed iterator that the `quickcheck` feature returns
-//! from shrinking, as the `quickcheck` trait requires, so with no feature it never allocates.
+//! [`WORK_STACK`], in those forms, in the boxed iterator that the `quickcheck` feature returns
+//! from shrinking, as the `quickcheck` trait requires, and where the section on an integration
+//! below says so. With no feature it never allocates.
 //!
 //! # Stack
 //!
@@ -654,10 +655,9 @@
 //! The `serde` feature implements `Serialize` and `Deserialize` for [`Decimal`], [`Scaled`],
 //! [`RoundingMode`], the integers [`Uint`], [`Int`], [`NonZeroUint`] and [`NonZeroInt`], their
 //! [`Wrapping`] and [`Saturating`] wrappers, [`FixedBits`], [`FixedBytes`], and [`FixedHash`]. The
-//! impls are written against `serde_core`, whose traits `serde` re-exports from version 1.0.220 on,
-//! so they need a build whose `serde` is 1.0.220 or later; an older `serde` defines traits of its
-//! own. The feature enables `serde_core` without its default features and nothing else, so it turns
-//! on no feature in any other crate of a build, and it needs no allocation in karat.
+//! impls are written against `serde_core`, whose traits `serde` re-exports. The feature enables
+//! `serde_core` without its default features and nothing else, so it turns on no feature in any
+//! other crate of a build, and it needs no allocation in karat.
 //!
 //! A decimal is written as a string, the text that `Display` writes, and read from a string in the
 //! syntax of [`parse`](Decimal::parse), in every format, human-readable or binary. Reading
@@ -911,6 +911,194 @@
 //!
 //! One state of a generator gives the same value in every storage of a type. The sequence can
 //! change in any release.
+//!
+//! # Optional `borsh` and `schemars` integrations
+//!
+//! Both `borsh` (`1`) and `schemars` (`1`) are `no_std` + `alloc` optional features that turn on
+//! neither `std` nor `alloc` of this crate (`std` weakly forwards `borsh?/std` and
+//! `schemars?/std`). Because `schemars` requires atomic pointers, its dependency and
+//! implementations are enabled only on `cfg(target_has_atomic = "ptr")`.
+//!
+//! - `borsh` implements `BorshSerialize` and `BorshDeserialize` across all inline and heap
+//!   storages with fixed-size, length-prefix-free encodings:
+//!   - [`FixedBytes`] and [`FixedHash`] encode as exact `BYTES` big-endian wire bytes (`0` bytes
+//!     at zero bits), matching `[u8; 20]` and `[u8; 32]` byte-for-byte, and reject non-zero unused
+//!     high bits on decode.
+//!   - [`Uint`], [`Int`], [`NonZeroUint`], [`NonZeroInt`], and [`FixedBits`] encode as exact
+//!     `BYTES` little-endian bytes (`0` bytes at zero bits), validating unused high bits and
+//!     rejecting zero on non-zero types.
+//!   - [`Decimal`] encodes as the canonical little-endian coefficient of `R::Inline` and validates
+//!     `|c| <= 10^(Integral + Fraction) - 1`; [`Scaled`] appends `scale: u16` in little-endian.
+//!   - [`Rounded`], [`Wrapping`], and [`Saturating`] delegate transparently to their inner values,
+//!     and [`RoundingMode`] encodes as a deterministic single-byte tag (`0..=7`).
+//!   - Only the storage of a value takes a heap block, once its bytes have passed every check. A
+//!     collection of values of zero bits, which write no bytes, is refused, as `borsh` refuses one
+//!     of `()`.
+//! - `schemars` implements `JsonSchema` aligned with karat's canonical `serde` serialization
+//!   output regardless of `generator.contract()`:
+//!   - [`Decimal`] and [`Scaled`] emit `"type": "string"` with exact decimal patterns, in which a
+//!     `Scaled` may show zeros beyond the fraction digits of its type, `"x-rust-type"`,
+//!     `"x-karat-digits"`, and distinct signed/unsigned schema names and IDs.
+//!   - [`FixedBits`], [`FixedBytes`], and [`FixedHash`] emit `"type": "string"` matching `"^0x$"`
+//!     at zero bits or `"^0x[0-9a-fA-F]*$"`, with the first digits bounded for a width that is no
+//!     multiple of 8, and exact `minLength` / `maxLength`.
+//!   - [`Uint`], [`Int`], [`NonZeroUint`], and [`NonZeroInt`] emit `"type": "integer"` with exact
+//!     `minimum` / `maximum` up to 64 bits (and `not: {"const": 0}` on signed non-zero from 2
+//!     bits, `[-1, -1]` at 1 bit, and `false` at 0 bits for non-zero), `"type": "integer"` with
+//!     `"format": "uint128"` / `"int128"` for 65–128 bits, and `"type": "string"` decimal patterns
+//!     above 128 bits. Above 64 bits a schema bounds the number of digits, and not the value.
+//!   - [`Rounded`], [`Wrapping`], and [`Saturating`] delegate transparently, and [`RoundingMode`]
+//!     emits its lowercase string enum.
+//!
+//! # Optional `postgres-types` integration
+//!
+//! The `postgres-types` (`0.2`) feature targets hosted environments (where `postgres-types` links
+//! the standard library) without turning on `std` or `alloc` of this crate. It implements
+//! `postgres_types::ToSql` and `postgres_types::FromSql` across all inline and heap storages, with
+//! typed errors reported through `PgNumericError` and [`TryFromSliceError`]. Beside the storage of
+//! a value and the buffer of the driver, an integer of more than 4119 bits that is written as a
+//! `NUMERIC` takes one heap block for its digits, and an error is a `Box`, as the traits require;
+//! nothing else allocates.
+//!
+//! - [`Decimal`], [`Scaled`], and [`Rounded`]: PostgreSQL `NUMERIC` (and `NUMERIC[]` via
+//!   `postgres-types`'s blanket `Vec` / slice support). Bare [`Decimal`] and [`Scaled`] decode
+//!   strictly, rejecting `NaN`, `±Infinity`, negative values for unsigned storages, overflow, and
+//!   non-zero fractional digits beyond `Fraction` (`PgNumericError::PrecisionLoss`). [`Scaled`]
+//!   preserves PostgreSQL's `dscale` (up to `16383`). [`Rounded`] performs exact single-rounding
+//!   of excess fractional digits under its [`RoundingPolicy`]. Digits below the `dscale` of a
+//!   value, which no server sends, are `PgNumericError::InvalidWireFormat` for every type.
+//! - [`FixedBytes`], [`FixedHash`], and [`FixedBits`]: PostgreSQL `BYTEA` (and `BYTEA[]`),
+//!   encoded as exact `BYTES` big-endian wire bytes and validated for exact length and zero unused
+//!   high bits on decode.
+//! - [`Uint`], [`Int`], [`NonZeroUint`], and [`NonZeroInt`]: `ToSql` accepts `NUMERIC` at every
+//!   width plus `INT2`, `INT4`, and `INT8` wherever the width fits losslessly (`<= 15`/`31`/`63`
+//!   bits unsigned, `<= 16`/`32`/`64` bits signed); `FromSql` polymorphically decodes `INT2`,
+//!   `INT4`, `INT8`, and `NUMERIC` at every width, enforcing sign, range, integrality, and
+//!   non-zero invariants.
+//! - [`Wrapping`] and [`Saturating`]: transparent delegation to the inner type.
+//!
+//! # Optional `zeroize` integration
+//!
+//! The `zeroize` (`1`, `default-features = false`) feature is pure `no_std` and turns on neither
+//! `std` nor `alloc`; `alloc` weakly forwards `zeroize?/alloc`, and `std` weakly forwards
+//! `zeroize?/std`.
+//!
+//! - Implements `zeroize::Zeroize` across all mutable inline storages (`u8`..`u128`,
+//!   `i8`..`i128`, `[L; N]`) and `Box<[L; N]>` heap storages (wiping the boxed array in place
+//!   without reallocating or dropping the `Box`):
+//!   - [`Uint`] and [`FixedBits`] (`R:` [`UintReprMut`]), [`Int`] (`R:` [`IntReprMut`]),
+//!     [`FixedBytes`] and [`FixedHash`] (`R:` [`BytesReprMut`]), and [`Decimal`] (`R:`
+//!     [`MutableStorage`]).
+//!   - [`Scaled`] (zeroizing both its inner decimal and its `scale`), [`Rounded`], [`Wrapping`],
+//!     and [`Saturating`] (whenever their inner type implements `zeroize::Zeroize`).
+//!   - Every implementing type automatically works with `zeroize::Zeroizing<T>` for automatic
+//!     zeroization on drop (`ZeroizeOnDrop`).
+//! - [`NonZeroUint`], [`NonZeroInt`], and shared immutable heap storages (`Rc`, `Arc`, and
+//!   `triomphe::Arc`) intentionally do not implement `zeroize::Zeroize`: zero is no value of a
+//!   non-zero integer, and a shared block can be written only by its sole owner, which a value of
+//!   the type cannot promise to be.
+//! - A heap block that karat allocates for itself is zeroed before it is freed, on return and on
+//!   unwinding, without another allocation: the working space of wide arithmetic, where it is on
+//!   the heap (see [Working space](#working-space)), the digits that the iterator of `to_base_be`
+//!   holds, and the groups of a long integer that `postgres-types` writes. A buffer that an
+//!   operation returns is the caller's.
+//! - **Nothing on the stack is zeroed:** not the working space that stays there, which is all of it
+//!   up to [`WORK_STACK`], and at every width in a `const fn` and in an inline storage without
+//!   `small-stack`; not the copies of operands; and not a result, which is built on the stack and
+//!   then moved to its place, also into a `Box`. A value that is moved, or dropped outside
+//!   `Zeroizing`, leaves its bytes where they were, and so does an operand that an operation takes
+//!   by value.
+//! - **The feature does not make an operation safe for a key.** The time that karat's operations
+//!   take depends on the values, whatever is zeroed after them. For keys, use `crypto-bigint`.
+//!
+//! ```
+//! # #[cfg(feature = "zeroize")]
+//! # {
+//! use karat::{Decimal, Scaled, typenum::{U8, U10}, u256};
+//! use zeroize::{Zeroize, Zeroizing};
+//!
+//! // Zeroed where it is, now and again when it is dropped.
+//! let mut value = Zeroizing::new(u256::from(0xdead_beef_u64));
+//! value.zeroize();
+//! assert!(value.is_zero());
+//!
+//! let mut amount: Scaled<Decimal<U10, U8>> = "123.4500".parse().unwrap();
+//! amount.zeroize();
+//! assert!(amount.value().is_zero());
+//! assert_eq!(amount.scale(), 0);
+//! # }
+//! ```
+//!
+//! # Optional `alloy-primitives` and `async-graphql` integrations
+//!
+//! - `alloy-primitives` (`1`, `no_std` + `alloc`, `default-features = false`,
+//!   `target_has_atomic = "ptr"`, `std` weakly forwarding `alloy-primitives?/std`) turns on
+//!   neither `std` nor `alloc` of this crate, but links `alloc` itself, so a `no_std` program needs
+//!   a global allocator. It implements lossless bidirectional `From` conversions across all inline
+//!   and heap storages:
+//!   - [`Uint`] <-> `alloy_primitives::Uint<BITS, LIMBS>`, [`Int`] <->
+//!     `alloy_primitives::Signed<BITS, LIMBS>`, and [`FixedBits`] <->
+//!     `alloy_primitives::ruint::Bits<BITS, LIMBS>` for all matching `(Bits, BITS, LIMBS)` widths
+//!     where `Const<BITS>: ToUInt` and `Const<LIMBS>: ToUInt` (`0..=1024` plus powers of two and
+//!     `2^k - 1` up to `65536`).
+//!   - [`FixedBytes`] and [`FixedHash`] <-> `alloy_primitives::FixedBytes<N>` for every matching
+//!     byte width `Bits == 8 * N` (including `karat::web3::Selector` <->
+//!     `alloy_primitives::Selector` and `karat::web3::BlockNonce` <-> `alloy_primitives::B64`).
+//!   - `FixedHash<U160, R>` (`H160` / `karat::web3::Address`) <-> `alloy_primitives::Address`, and
+//!     `FixedBytes<U2048, R>` (`B2048` / `karat::web3::Bloom` / `karat::web3::BoxedBloom`) <->
+//!     `alloy_primitives::Bloom`.
+//! - `async-graphql` (`7`, `default-features = false`) implements `TypeName`, `ScalarType`,
+//!   `InputType`, and `OutputType` (compatible with `async-graphql/boxed-trait`) across all
+//!   `Send + Sync` storages (inline, `Box`, `Arc`, `triomphe::Arc`) with collision-free GraphQL
+//!   scalar names without turning on `std` or `alloc` of this crate:
+//!   - [`FixedHash`] (`H{BITS}`), [`FixedBytes`] (`B{BITS}`), and [`FixedBits`] (`Bits{BITS}`):
+//!     accept both `Value::String` (`0x`-prefixed or bare fixed-width hex) and `Value::Binary`
+//!     (exact `BYTES` big-endian wire bytes), and always emit `Value::String("0x...")` (`"0x"` at
+//!     zero bits).
+//!   - [`Uint`] (`U{BITS}`), [`Int`] (`I{BITS}`), [`NonZeroUint`] (`NonZeroU{BITS}`), and
+//!     [`NonZeroInt`] (`NonZeroI{BITS}`): accept decimal or `0x`-prefixed hexadecimal
+//!     `Value::String` and exact integer `Value::Number` (rejecting floats); emit `Value::Number`
+//!     when the type fits signed 32-bit GraphQL `Int` (`Uint`/`NonZeroUint` `<= 31` bits,
+//!     `Int`/`NonZeroInt` `<= 32` bits) and decimal `Value::String` for wider types.
+//!   - [`Decimal`] (`Decimal_{I}_{F}` / `UnsignedDecimal_{I}_{F}`) and [`Scaled`]
+//!     (`ScaledDecimal_{I}_{F}` / `UnsignedScaledDecimal_{I}_{F}`): accept exact `Value::String`
+//!     and exact integer `Value::Number` (rejecting floats) and always emit exact `Value::String`.
+//!   - [`Rounded`], [`Wrapping`], and [`Saturating`]: delegate transparently to their inner type,
+//!     with its name and its `Description`.
+//!
+//! ```
+//! # #[cfg(all(feature = "alloy-primitives", target_has_atomic = "ptr"))]
+//! # {
+//! use karat::web3::{Address, U256, h, n};
+//!
+//! let addr: Address = h!("0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045");
+//! let alloy_addr = alloy_primitives::Address::from(addr);
+//! assert_eq!(Address::from(alloy_addr), addr);
+//!
+//! // `into`, because `alloy_primitives::U256::from` is a function of the type, for other types.
+//! let value: U256 = n!(1_000_000_000_000_000_000);
+//! let wei: alloy_primitives::U256 = value.into();
+//! assert_eq!(U256::from(wei), value);
+//! # }
+//! ```
+//!
+//! ```
+//! # #[cfg(feature = "async-graphql")]
+//! # {
+//! use async_graphql::{InputType, OutputType, ScalarType, Value};
+//! use karat::{Decimal, H160, h, typenum::{U8, U10}, u256};
+//!
+//! assert_eq!(<H160 as InputType>::type_name(), "H160");
+//! assert_eq!(<u256 as OutputType>::type_name(), "U256");
+//! assert_eq!(<Decimal<U10, U8> as InputType>::type_name(), "Decimal_10_8");
+//!
+//! let addr: H160 = h!("0xd8da6bf26964af9d7eed9e03e53415d37aa96045");
+//! assert_eq!(
+//!   <H160 as ScalarType>::parse(Value::String(addr.to_string())).unwrap(),
+//!   addr
+//! );
+//! # }
+//! ```
 #![doc(
   html_logo_url = "https://raw.githubusercontent.com/slatetrade/karat/main/art/logo-slate.png"
 )]
@@ -921,11 +1109,17 @@
 
 // `std` names the standard library with the `std` feature, and the `alloc` crate in a `no_std`
 // build with the `alloc` feature, so that heap code spells its paths through `std` in every build
-// that has a heap. A unit-test build always has the standard library, which the tests use.
-#[cfg(all(not(feature = "std"), not(test), feature = "alloc"))]
+// that has a heap. Unit tests and `async-graphql` (whose `#[Scalar]` expansion references
+// `::std::*` items that `alloc` does not provide) always link the standard library.
+#[cfg(all(
+  not(feature = "std"),
+  not(test),
+  not(feature = "async-graphql"),
+  feature = "alloc"
+))]
 extern crate alloc as std;
 
-#[cfg(any(feature = "std", test))]
+#[cfg(any(feature = "std", test, feature = "async-graphql"))]
 extern crate std;
 
 #[cfg(test)]
@@ -939,6 +1133,9 @@ pub use bytes::{
   FitsBytes, FixedByteSeq, FixedBytes, FixedBytesArray, FixedBytesN, InlineBytesRepr,
   ParseBytesError, TryFromSliceError,
 };
+#[cfg(feature = "postgres-types")]
+#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
+pub use db::PgNumericError;
 pub use decimal::{
   ConstDecimalOne, ConstFixedDecimal, ConvertError, ConvertTo, Decimal, DecimalAssign,
   DecimalFloat, DecimalOne, DivRound, DivideError, ExactMul, FixedDecimal, ParseError,
@@ -1085,12 +1282,27 @@ pub(crate) const TABLE_BUDGET: usize =
 pub(crate) const LOCAL_WORK: usize = if WORK_STACK < 1024 { WORK_STACK } else { 1024 };
 
 pub mod aliases;
+#[cfg(all(feature = "alloy-primitives", target_has_atomic = "ptr"))]
+#[cfg_attr(
+  docsrs,
+  doc(cfg(all(feature = "alloy-primitives", target_has_atomic = "ptr")))
+)]
+mod alloy;
 #[cfg(feature = "arbitrary")]
 #[cfg_attr(docsrs, doc(cfg(feature = "arbitrary")))]
 mod arbitrary;
+#[cfg(feature = "borsh")]
+#[cfg_attr(docsrs, doc(cfg(feature = "borsh")))]
+mod borsh;
 mod bytes;
+#[cfg(feature = "postgres-types")]
+#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
+mod db;
 mod decimal;
 mod format;
+#[cfg(feature = "async-graphql")]
+#[cfg_attr(docsrs, doc(cfg(feature = "async-graphql")))]
+mod graphql;
 mod hash;
 mod int;
 mod integer;
@@ -1109,12 +1321,18 @@ pub mod rand;
 pub mod rounding;
 #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
 mod sample;
+#[cfg(all(feature = "schemars", target_has_atomic = "ptr"))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "schemars", target_has_atomic = "ptr"))))]
+mod schemars;
 #[cfg(feature = "serde")]
 #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
 pub mod serde;
 mod view;
 pub mod web3;
 mod width;
+#[cfg(feature = "zeroize")]
+#[cfg_attr(docsrs, doc(cfg(feature = "zeroize")))]
+mod zeroize;
 
 /// The items that the expansions of [`dec!`], [`n!`], [`b!`] and [`h!`] name from the crate that
 /// calls them. They are not part of the API, and may change in any release.

@@ -13,13 +13,25 @@
 //! with `std` or `alloc` and without `triomphe`. A build with `triomphe` takes neither.
 //! `tests/ui/heap` also holds the cases that implement a trait whose items the `std` or the `alloc`
 //! feature adds, which need those items to print one error.
+//!
+//! A build with `alloy-primitives`, `postgres-types` or `schemars` takes no case at all. Impls of
+//! these features' dependencies, such as that of `From<PgLsn>` for `u64`, join the lists of
+//! implementors that cases in `tests/ui` print, and a trait of a dependency with a similar name,
+//! such as the private `Sealed` of `dyn_clone`, which `schemars` depends on, adds a note to an
+//! error.
 
 use std::process::Command;
 
 #[test]
 #[cfg_attr(miri, ignore)]
 fn ui() {
-  if stable_compiler() {
+  if stable_compiler()
+    && !cfg!(any(
+      feature = "alloy-primitives",
+      feature = "postgres-types",
+      feature = "schemars"
+    ))
+  {
     let cases = trybuild::TestCases::new();
     cases.compile_fail("tests/ui/*.rs");
     // trybuild builds the cases with the features of this test build, which it reads from the
