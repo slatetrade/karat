@@ -157,8 +157,8 @@ FEATURES
   every input but a string gets the fixed message `expected a decimal value as a string`, which also
   replaces a format error built from karat's description of the expected input; an error that a
   format builds without karat's description of the expected input passes through as the format wrote
-  it, and every other format error keeps its category. The impls use `serde_core`, so they need
-  `serde` 1.0.220 or later in the build; the feature enables no feature of any other crate.
+  it, and every other format error keeps its category. The impls use `serde_core`, whose traits
+  `serde` re-exports, and the feature enables no feature of any other crate.
 - The `serde` feature implements `Serialize` and `Deserialize` for `Uint`, `Int`, `NonZeroUint` and
   `NonZeroInt`, at every width and in every storage, without allocation in karat. A value of up to
   128 bits is written as a number through the method of the smallest native integer of its sign
@@ -814,11 +814,11 @@ FEATURES
     `checked_from_le_bytes`, `from_be_bytes`, `from_le_bytes`, `swap_bytes`,
     `checked_from_be_slice`, `checked_from_le_slice`, `copy_be_bytes_to`, `copy_le_bytes_to`,
     `byte`, and (with `std` or `alloc`) `to_be_bytes_vec` and `to_le_bytes_vec`.
-  - Fixed-width hexadecimal text and `ParseBitsError` (`#[non_exhaustive]` with `IsVariant`
-    predicates and variants `Prefix`, `Length`, `InvalidDigit` and `Overflow`, checked in that
-    order): `Display` and `Debug` write `0x` followed by `2 * BYTES` lowercase hexadecimal digits
-    (`0x` at zero bits), `LowerHex` and `UpperHex` write the `2 * BYTES` digits (or with `0x` under
-    `#`) streaming through a 64-byte stack buffer, all four honour formatter width, fill and
+  - Fixed-width hexadecimal text and `ParseBitsError` (`#[non_exhaustive]`, with a predicate for
+    each of its variants `Prefix`, `Length`, `InvalidDigit` and `Overflow`, which are checked in
+    that order): `Display` and `Debug` write `0x` followed by `2 * BYTES` lowercase hexadecimal
+    digits (`0x` at zero bits), `LowerHex` and `UpperHex` write the `2 * BYTES` digits (or with `0x`
+    under `#`) streaming through a 64-byte stack buffer, all four honour formatter width, fill and
     alignment, and `FromStr` parses `0x` or `0X` followed by `2 * BYTES` hexadecimal digits of
     either case with unused high bits zero.
   - Under the `serde` feature, `Serialize` and `Deserialize` through `serde_core` using the
@@ -1027,3 +1027,84 @@ FEATURES
   - One state of a generator gives the same value in every storage of a type. The sequence can
     change in any release.
 - karat no longer depends on `derive_more`.
+- Optional `no_std` + `alloc` `borsh` (`1`, `default-features = false`, `std` weakly forwarding
+  `borsh?/std`) integration across all inline and heap storages:
+  - Fixed-size, length-prefix-free `BorshSerialize` and `BorshDeserialize` with storage-independent
+    wire bytes: exact `BYTES` big-endian wire bytes for `FixedBytes` and `FixedHash` (byte-for-byte
+    compatible with `[u8; 20]` / `[u8; 32]`), exact `BYTES` little-endian wire bytes for `Uint`,
+    `Int`, `NonZeroUint`, `NonZeroInt`, and `FixedBits`, canonical `R::Inline` little-endian
+    coefficients for `Decimal`, inner bytes plus `scale: u16` LE for `Scaled`, transparent
+    delegation for `Rounded`, `Wrapping`, and `Saturating`, and deterministic `0..=7` `u8` tags for
+    `RoundingMode`.
+  - Strict validation on decode returning `borsh::io::ErrorKind::InvalidData` (without allocating
+    heap storage on error) for non-canonical unused high bits, zero values in non-zero types,
+    out-of-range decimal coefficients, unknown rounding mode tags, truncated inputs, and
+    collections of values of zero bits, which write no bytes.
+- Optional `no_std` + `alloc` `schemars` (`1`, `default-features = false`, target-gated on
+  `cfg(target_has_atomic = "ptr")`, `std` weakly forwarding `schemars?/std`) integration across all
+  inline and heap storages:
+  - `JsonSchema` implementations aligned with karat's canonical `serde` JSON output regardless of
+    `generator.contract()`, covering `Decimal` and `Scaled` (exact signed/unsigned patterns,
+    `"x-rust-type"`, `"x-karat-digits"`, and collision-free `$defs` names/IDs), `FixedBits` /
+    `FixedBytes` / `FixedHash` (`^0x$` at zero bits and `^0x[0-9a-fA-F]*$`, the first digits
+    bounded for a partial width, with exact `minLength` / `maxLength`), `Uint` / `Int` /
+    `NonZeroUint` / `NonZeroInt` (exact integer bounds up to 64 bits, `uint128`/`int128` for
+    65–128 bits and decimal string patterns above 128 bits, both bounded by the number of digits,
+    and `false` for zero-bit non-zero types), transparent `Rounded` / `Wrapping` / `Saturating`,
+    and the lowercase string enum `RoundingMode`.
+- Optional `postgres-types` (`0.2`, `default-features = false`) integration across all inline and
+  heap storages, with typed `PgNumericError` reporting. Only an integer of more than 4119 bits that
+  is written as a `NUMERIC` takes a heap block of its own, for its digits:
+  - `Decimal`, `Scaled`, and `Rounded` map to PostgreSQL `NUMERIC` (and `NUMERIC[]` via blanket
+    `Vec`/slice impls): strict decode on `Decimal` and `Scaled` rejecting `NaN`, `±Infinity`,
+    negative unsigned values, overflow, and precision loss; `dscale` preservation on `Scaled` (up
+    to `16383`); and exact single-rounding across all 8 rounding policies on `Rounded`. A payload
+    whose digits go below its `dscale` is malformed for every type.
+  - `FixedBytes`, `FixedHash`, and `FixedBits` map to PostgreSQL `BYTEA` (and `BYTEA[]`) as exact
+    `BYTES` big-endian wire bytes with strict length and unused high-bit validation.
+  - `Uint`, `Int`, `NonZeroUint`, and `NonZeroInt` encode losslessly to `INT2`/`INT4`/`INT8` where
+    the width fits (`<= 15`/`31`/`63` unsigned, `<= 16`/`32`/`64` signed) and to binary `NUMERIC`
+    at every width, while `FromSql` polymorphically decodes `INT2`, `INT4`, `INT8`, and `NUMERIC`
+    at every width with sign, range, integrality, and non-zero validation.
+  - `Wrapping` and `Saturating` delegate transparently to their inner types.
+- Optional pure `no_std` `zeroize` (`1`, `default-features = false`, `alloc` and `std` weakly
+  forwarding `zeroize?/alloc` and `zeroize?/std`) integration:
+  - Implements `zeroize::Zeroize` across all mutable inline storages (`u8`..`u128`, `i8`..`i128`,
+    `[L; N]`) and `Box<[L; N]>` heap storages (wiping boxed arrays in place without reallocating
+    or dropping the `Box`) for `Uint`, `Int`, `FixedBits`, `FixedBytes`, `FixedHash`, `Decimal`,
+    `Scaled` (zeroizing both inner decimal and presentation `scale`), `Rounded`, `Wrapping`, and
+    `Saturating`, automatically supporting `zeroize::Zeroizing<T>` (`ZeroizeOnDrop`).
+  - Intentionally omits `Zeroize` on `NonZeroUint`, `NonZeroInt`, and shared immutable heap
+    storages (`Rc`, `Arc`, `triomphe::Arc`).
+  - Zeroes each heap block that karat allocates for itself before it is freed, on return and on
+    unwinding: the working space of wide arithmetic above `WORK_STACK`, the digits behind
+    `to_base_be`, and the groups of a long `NUMERIC`. Nothing on the stack is zeroed, and the
+    feature does not make an operation safe for a key: its time depends on the values.
+- Optional `no_std` + `alloc` `alloy-primitives` (`1`, `default-features = false`, target-gated on
+  `cfg(target_has_atomic = "ptr")`, `std` weakly forwarding `alloy-primitives?/std`) lossless
+  bidirectional `From` conversions across all inline and heap storages:
+  - `Uint<B, R>` <-> `alloy_primitives::Uint<BITS, LIMBS>`, `Int<B, R>` <->
+    `alloy_primitives::Signed<BITS, LIMBS>` (with exact top-limb masking and sign-extension on
+    partial widths), and `FixedBits<B, R>` <-> `alloy_primitives::ruint::Bits<BITS, LIMBS>`.
+  - `FixedBytes<B, R>` and `FixedHash<B, R>` <-> `alloy_primitives::FixedBytes<N>` at every
+    matching byte width (including `web3::Selector` <-> `alloy_primitives::Selector` and
+    `web3::BlockNonce` <-> `alloy_primitives::B64`).
+  - Dedicated wrappers `FixedHash<U160, R>` (`H160` / `web3::Address`) <->
+    `alloy_primitives::Address` and `FixedBytes<U2048, R>` (`B2048` / `web3::Bloom` /
+    `web3::BoxedBloom`) <-> `alloy_primitives::Bloom`.
+- Optional `async-graphql` (`7`, `default-features = false`) collision-free scalar integrations
+  across all `Send + Sync` storages (inline, `Box`, `Arc`, `triomphe::Arc`), compatible with
+  `async-graphql/boxed-trait` and turning on neither `std` nor `alloc` of this crate:
+  - `FixedHash` (`H{BITS}`), `FixedBytes` (`B{BITS}`), and `FixedBits` (`Bits{BITS}`): accept both
+    `Value::String` (`0x`-prefixed or bare hex) and `Value::Binary` (exact `BYTES` big-endian wire
+    bytes), and emit canonical `Value::String("0x...")` (`"0x"` at zero bits).
+  - `Uint` (`U{BITS}`), `Int` (`I{BITS}`), `NonZeroUint` (`NonZeroU{BITS}`), and `NonZeroInt`
+    (`NonZeroI{BITS}`): accept decimal or `0x`-prefixed hex `Value::String` and exact integer
+    `Value::Number` (rejecting floats); emit `Value::Number` when the type fits signed 32-bit
+    GraphQL `Int` (`Uint`/`NonZeroUint` `<= 31` bits, `Int`/`NonZeroInt` `<= 32` bits) and decimal
+    `Value::String` for wider types.
+  - `Decimal` (`Decimal_{I}_{F}` / `UnsignedDecimal_{I}_{F}`) and `Scaled` (`ScaledDecimal_{I}_{F}`
+    / `UnsignedScaledDecimal_{I}_{F}`): accept exact `Value::String` and exact integer
+    `Value::Number` (rejecting floats) and always emit exact `Value::String`.
+  - `Rounded`, `Wrapping`, and `Saturating`: delegate transparently to their inner type, with its
+    name and its `Description`.
