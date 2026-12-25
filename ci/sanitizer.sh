@@ -17,6 +17,12 @@ usage() {
 
 [ "$#" -eq 1 ] || usage
 
+# `async-graphql` (7.2.1) does not compile on the nightly of these jobs: "lifetime bound not
+# satisfied" in its own code (rust-lang/rust#100013). It compiles on stable, and karat's GraphQL code
+# has no `unsafe` for a sanitizer to check. So every other feature is on, until the dependency
+# compiles there again.
+features=$(ci/features.sh async-graphql)
+
 case "$1" in
   # Unoptimized builds of `--cfg all_tests` under the address and leak sanitizers exhaust the
   # runner's memory and swap; optimization level 1 keeps debug assertions, overflow checks, and
@@ -26,7 +32,7 @@ case "$1" in
     export CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_TEST_OPT_LEVEL=1
 
     RUSTFLAGS="-Z sanitizer=address --cfg all_tests" \
-    cargo test --tests --target x86_64-unknown-linux-gnu --all-features
+    cargo test --tests --target x86_64-unknown-linux-gnu --features "$features"
     ;;
 
   leak)
@@ -34,7 +40,7 @@ case "$1" in
     export CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_TEST_OPT_LEVEL=1
 
     RUSTFLAGS="-Z sanitizer=leak --cfg all_tests" \
-    cargo test --tests --target x86_64-unknown-linux-gnu --all-features
+    cargo test --tests --target x86_64-unknown-linux-gnu --features "$features"
     ;;
 
   # The memory and thread sanitizers build the standard library too, and run on optimized code: built
@@ -45,7 +51,7 @@ case "$1" in
     export CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_TEST_OPT_LEVEL=1
 
     RUSTFLAGS="-Z sanitizer=$1 --cfg all_tests" \
-    cargo -Zbuild-std test --tests --target x86_64-unknown-linux-gnu --all-features
+    cargo -Zbuild-std test --tests --target x86_64-unknown-linux-gnu --features "$features"
     ;;
 
   *)
