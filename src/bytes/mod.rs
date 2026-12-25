@@ -1291,3 +1291,230 @@ pub trait ConstFixedByteSeq:
   const ZERO: Self;
 }
 
+impl<B: FitsBytes<R>, R: BytesRepr> FixedByteSeq for FixedBytes<B, R> {
+  type Bits = B;
+  type Repr = R;
+
+  const BITS: u32 = Self::BITS;
+  const BYTES: usize = Self::BYTES;
+
+  #[inline]
+  fn zero() -> Self {
+    Self::wrap(R::zero(Token::new()))
+  }
+
+  #[inline]
+  fn is_zero(&self) -> bool {
+    self.repr.is_zero(Token::new())
+  }
+
+  #[inline]
+  fn into_option(self) -> Option<Self> {
+    if self.repr.is_zero(Token::new()) {
+      None
+    } else {
+      Some(self)
+    }
+  }
+
+  #[inline]
+  fn ct_eq(&self, other: &Self) -> bool {
+    self.repr.ct_eq(&other.repr, Token::new())
+  }
+
+  #[inline]
+  fn try_from_hex_str(s: &str) -> Result<Self, ParseBytesError> {
+    R::try_from_hex_str(s, Self::BITS, Token::new()).map(Self::wrap)
+  }
+
+  #[inline]
+  #[track_caller]
+  fn from_hex_str(s: &str) -> Self {
+    match <Self as FixedByteSeq>::try_from_hex_str(s) {
+      Ok(value) => value,
+      Err(err) => hex_str_panic(err),
+    }
+  }
+
+  #[inline]
+  fn repeat_byte(byte: u8) -> Self
+  where
+    B: WholeBytes,
+  {
+    Self::wrap(R::repeat_byte(byte, Self::BITS, Token::new()))
+  }
+
+  #[inline]
+  fn to_be_bytes<const M: usize>(&self) -> [u8; M]
+  where
+    u8: LimbArray<B, Array = [u8; M]>,
+  {
+    let mut out = [0u8; M];
+    self.repr.write_be_bytes(&mut out, Token::new());
+    out
+  }
+
+  #[inline]
+  fn checked_from_be_bytes<const M: usize>(bytes: [u8; M]) -> Option<Self>
+  where
+    u8: LimbArray<B, Array = [u8; M]>,
+  {
+    <Self as FixedByteSeq>::try_from_slice(&bytes).ok()
+  }
+
+  #[inline]
+  fn from_be_bytes<const M: usize>(bytes: [u8; M]) -> Self
+  where
+    B: WholeBytes,
+    u8: LimbArray<B, Array = [u8; M]>,
+  {
+    Self::wrap(R::from_be_slice(&bytes, 0, Token::new()))
+  }
+
+  #[inline]
+  #[track_caller]
+  fn copy_be_bytes_to(&self, dst: &mut [u8]) {
+    if dst.len() != Self::BYTES {
+      copy_len_panic();
+    }
+    self.repr.write_be_bytes(dst, Token::new());
+  }
+
+  #[inline]
+  fn try_copy_be_bytes_to(&self, dst: &mut [u8]) -> Result<(), TryFromSliceError> {
+    if dst.len() != Self::BYTES {
+      return Err(TryFromSliceError::Length);
+    }
+    self.repr.write_be_bytes(dst, Token::new());
+    Ok(())
+  }
+
+  #[inline]
+  fn try_from_slice(slice: &[u8]) -> Result<Self, TryFromSliceError> {
+    R::try_read_be_bytes(slice, Self::BITS, Token::new()).map(Self::wrap)
+  }
+
+  #[inline]
+  fn left_padding_from(slice: &[u8]) -> Option<Self>
+  where
+    B: WholeBytes,
+  {
+    if slice.len() > Self::BYTES {
+      return None;
+    }
+    Some(Self::wrap(R::from_be_slice(slice, 0, Token::new())))
+  }
+
+  #[inline]
+  fn right_padding_from(slice: &[u8]) -> Option<Self>
+  where
+    B: WholeBytes,
+  {
+    if slice.len() > Self::BYTES {
+      return None;
+    }
+    let zeros = Self::BYTES - slice.len();
+    Some(Self::wrap(R::from_be_slice(slice, zeros, Token::new())))
+  }
+
+  #[inline]
+  #[track_caller]
+  fn byte(&self, index: usize) -> u8 {
+    if index >= Self::BYTES {
+      byte_index_panic();
+    }
+    self.repr.be_byte_at(index, Self::BITS, Token::new())
+  }
+
+  #[inline]
+  fn bit(&self, index: u32) -> bool {
+    self.repr.bit(index, Self::BITS, Token::new())
+  }
+
+  #[inline]
+  #[track_caller]
+  fn set_bit(&mut self, index: u32, value: bool)
+  where
+    R: BytesReprMut,
+  {
+    self.repr.set_bit(index, value, Self::BITS, Token::new());
+  }
+
+  #[inline]
+  fn count_ones(&self) -> u32 {
+    self.repr.count_ones(Token::new())
+  }
+
+  #[inline]
+  fn count_zeros(&self) -> u32 {
+    Self::BITS - self.repr.count_ones(Token::new())
+  }
+
+  #[inline]
+  fn leading_zeros(&self) -> u32 {
+    self.repr.leading_zeros_bits(Self::BITS, Token::new())
+  }
+
+  #[inline]
+  fn trailing_zeros(&self) -> u32 {
+    self.repr.trailing_zeros_bits(Self::BITS, Token::new())
+  }
+
+  #[inline]
+  fn leading_ones(&self) -> u32 {
+    self.repr.leading_ones_bits(Self::BITS, Token::new())
+  }
+
+  #[inline]
+  fn trailing_ones(&self) -> u32 {
+    self.repr.trailing_ones_bits(Self::BITS, Token::new())
+  }
+
+  #[inline]
+  fn highest_one(&self) -> Option<u32> {
+    (Self::BITS - self.repr.leading_zeros_bits(Self::BITS, Token::new())).checked_sub(1)
+  }
+
+  #[inline]
+  fn lowest_one(&self) -> Option<u32> {
+    let index = self.repr.trailing_zeros_bits(Self::BITS, Token::new());
+    if index == Self::BITS {
+      None
+    } else {
+      Some(index)
+    }
+  }
+
+  #[inline]
+  fn reverse_bits(&self) -> Self {
+    Self::wrap(self.repr.reverse_bits_bits(Self::BITS, Token::new()))
+  }
+
+  #[inline]
+  fn rotate_left(&self, n: u32) -> Self {
+    Self::wrap(self.repr.rotate_left_bits(n, Self::BITS, Token::new()))
+  }
+
+  #[inline]
+  fn rotate_right(&self, n: u32) -> Self {
+    Self::wrap(self.repr.rotate_right_bits(n, Self::BITS, Token::new()))
+  }
+
+  #[inline]
+  fn swap_bytes(&self) -> Self
+  where
+    B: WholeBytes,
+  {
+    Self::wrap(self.repr.swap_bytes_bits(Self::BITS, Token::new()))
+  }
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  #[inline]
+  fn to_vec(&self) -> std::vec::Vec<u8> {
+    FixedBytes::to_vec(self)
+  }
+}
+
+impl<B: FitsBytes<R>, R: InlineBytesRepr> ConstFixedByteSeq for FixedBytes<B, R> {
+  const ZERO: Self = Self::ZERO;
+}
