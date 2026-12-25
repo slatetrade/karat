@@ -161,6 +161,54 @@
 //! depends on this feature. Set `resolver = "2"` or later. With `sqlx`'s own feature
 //! `rust_decimal`, which this crate never turns on, such a column is a `rust_decimal::Decimal`,
 //! which rounds beyond about 28 digits without an error.
+//!
+//! # SQLite
+//!
+//! SQLite has no decimal type: a column declared `DECIMAL` turns a text into a float or an integer.
+//! So a decimal has no form of its own there, and writing one does not compile. Choose
+//! [`OrderedBytes`] to compare and sort, [`CanonicalText`] to read by eye, and [`Coefficient`] to
+//! add in SQL. The crate `sqlx`, with the feature `sqlx-sqlite`, writes and reads these types:
+//!
+//! | Type | Writes | Reads |
+//! |---|---|---|
+//! | [`Uint`](crate::Uint) to 63 bits, [`Int`](crate::Int) to 64, and their non-zero integers | `INTEGER` | `INTEGER` |
+//! | [`Rounded`](crate::Rounded) | nothing | `REAL`, rounded once |
+//! | [`FixedBytes`](crate::FixedBytes), [`FixedHash`](crate::FixedHash), [`FixedBits`](crate::FixedBits), [`OrderedBytes`] | `BLOB` | `BLOB` |
+//! | [`CanonicalText`] | `TEXT` | `TEXT` |
+//! | [`Coefficient`] | `INTEGER` | `INTEGER` |
+//! | [`Wrapping`](crate::Wrapping), [`Saturating`](crate::Saturating) | as the value | as the value |
+//!
+//! An integer of more bits does not compile there either: a `Uint<U64>` is an `OrderedBytes`, or a
+//! [`u63`](crate::u63).
+//!
+//! - An integer that passes 2^63 in an expression becomes a float, which an integer type refuses to
+//!   read, and a `sum` that passes it is an error.
+//! - A `DECIMAL` column of an old table holds floats and integers. `SELECT CAST(price AS REAL)`
+//!   reads into a `Rounded`, up to 2^53.
+//! - An `UPDATE` that adds in SQL on a column declared `TEXT` stores a rounded amount that reads
+//!   back without an error. So the columns that the docs of `CanonicalText` and `Coefficient` ask
+//!   for have no declared type.
+//! - A `NULL` is an error for a type that is no `Option`, `UnexpectedNullError` of `sqlx`, although
+//!   the driver itself reads one as 0 and as an empty text. The other errors are those of
+//!   PostgreSQL through `sqlx`.
+//!
+//! # `Any`
+//!
+//! `Any` of `sqlx` is one of its other drivers at run time. With the feature `sqlx-any` it writes
+//! and reads what every server has: integers to 63 bits (signed 64) as `SMALLINT`, `INTEGER` or
+//! `BIGINT`, bytes, and the three forms of this module in the columns that their docs ask for. A
+//! `Rounded` reads `REAL` and `DOUBLE`. A decimal has no type there, since the server may be
+//! SQLite.
+//!
+//! - A `sum` of integers is a decimal on PostgreSQL, MySQL and MariaDB, and reading it is an error
+//!   of `sqlx`, whose `Any` has none.
+//! - `sqlx` reads MySQL's unsigned integer columns as signed through `Any`: a `SMALLINT UNSIGNED`
+//!   from 32768, an `INT UNSIGNED` from 2^31 and a `BIGINT UNSIGNED` from 2^63 arrive as negative
+//!   numbers. Use signed columns there, from `SMALLINT` up.
+//! - What the sections above say of a server holds through `Any` on that server: PostgreSQL
+//!   converts an integer or a `Coefficient` to the type of its column, a `NUMERIC` and a float
+//!   among them, and a statement that the connection keeps has the types of its first values;
+//!   MySQL and MariaDB convert every value to the type of its column.
 #![cfg_attr(all(feature = "sqlx", not(doctest)), doc = include_str!("sqlx.md"))]
 
 pub use coefficient::{Coefficient, CoefficientValue};
