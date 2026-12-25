@@ -837,3 +837,800 @@ macro_rules! wrapper_delegate_operator {
   };
 }
 
+/// Implements `!` and `&`, `|`, `^` (with `&=`, `|=`, `^=`) for `$wrapper` over `$type`.
+macro_rules! wrapper_bitwise_operators {
+  ($wrapper:ident<$type:ident: $repr:ident, $repr_mut:ident>) => {
+    impl<B: FitsBits<R>, R: $repr> Not for $wrapper<$type<B, R>> {
+      type Output = Self;
+
+      #[inline]
+      fn not(self) -> Self {
+        Self(!self.0)
+      }
+    }
+
+    impl<B: FitsBits<R>, R: $repr> Not for &$wrapper<$type<B, R>> {
+      type Output = $wrapper<$type<B, R>>;
+
+      #[inline]
+      fn not(self) -> $wrapper<$type<B, R>> {
+        $wrapper(!&self.0)
+      }
+    }
+
+    wrapper_delegate_operator!(
+      $wrapper<$type: $repr, $repr_mut>;
+      BitAnd bitand, BitAndAssign bitand_assign
+    );
+    wrapper_delegate_operator!(
+      $wrapper<$type: $repr, $repr_mut>;
+      BitOr bitor, BitOrAssign bitor_assign
+    );
+    wrapper_delegate_operator!(
+      $wrapper<$type: $repr, $repr_mut>;
+      BitXor bitxor, BitXorAssign bitxor_assign
+    );
+  };
+}
+
+/// Implements wrapping `<<`, `>>`, `<<=` and `>>=` by `u32` (and `&u32`) for `Wrapping<$type>`.
+macro_rules! wrapping_shift_operator {
+  (
+    $type:ident: $repr:ident, $repr_mut:ident;
+    $op:ident $method:ident,
+    $assign:ident $assign_method:ident,
+    $row:ident
+  ) => {
+    impl<B: FitsBits<R>, R: $repr> $op<u32> for Wrapping<$type<B, R>> {
+      type Output = Self;
+
+      #[inline]
+      fn $method(mut self, rhs: u32) -> Self {
+        let value = self
+          .0
+          .repr
+          .inline(Token::new())
+          .$row(rhs, $type::<B, R>::BITS, Token::new())
+          .0;
+        self.0.repr.set_inline(value, Token::new());
+        self
+      }
+    }
+
+    impl<B: FitsBits<R>, R: $repr> $op<&u32> for Wrapping<$type<B, R>> {
+      type Output = Self;
+
+      #[inline]
+      fn $method(self, rhs: &u32) -> Self {
+        <Self as $op<u32>>::$method(self, *rhs)
+      }
+    }
+
+    impl<B: FitsBits<R>, R: $repr> $op<u32> for &Wrapping<$type<B, R>> {
+      type Output = Wrapping<$type<B, R>>;
+
+      #[inline]
+      fn $method(self, rhs: u32) -> Wrapping<$type<B, R>> {
+        let value = self
+          .0
+          .repr
+          .inline(Token::new())
+          .$row(rhs, $type::<B, R>::BITS, Token::new())
+          .0;
+        Wrapping($type::wrap(R::from_inline(value, Token::new())))
+      }
+    }
+
+    impl<B: FitsBits<R>, R: $repr> $op<&u32> for &Wrapping<$type<B, R>> {
+      type Output = Wrapping<$type<B, R>>;
+
+      #[inline]
+      fn $method(self, rhs: &u32) -> Wrapping<$type<B, R>> {
+        <Self as $op<u32>>::$method(self, *rhs)
+      }
+    }
+
+    impl<B: FitsBits<R>, R: $repr_mut> $assign<u32> for Wrapping<$type<B, R>> {
+      #[inline]
+      fn $assign_method(&mut self, rhs: u32) {
+        let value = self
+          .0
+          .repr
+          .inline(Token::new())
+          .$row(rhs, $type::<B, R>::BITS, Token::new())
+          .0;
+        self.0.repr.set_inline(value, Token::new());
+      }
+    }
+
+    impl<B: FitsBits<R>, R: $repr_mut> $assign<&u32> for Wrapping<$type<B, R>> {
+      #[inline]
+      fn $assign_method(&mut self, rhs: &u32) {
+        <Self as $assign<u32>>::$assign_method(self, *rhs);
+      }
+    }
+  };
+}
+
+/// Implements `Neg` on value and reference for `Wrapping<$type>`.
+macro_rules! wrapping_neg_operator {
+  ($type:ident: $repr:ident) => {
+    impl<B: FitsBits<R>, R: $repr> Neg for Wrapping<$type<B, R>> {
+      type Output = Self;
+
+      #[inline]
+      fn neg(mut self) -> Self {
+        let value = self
+          .0
+          .repr
+          .inline(Token::new())
+          .overflowing_neg_bits($type::<B, R>::BITS, Token::new())
+          .0;
+        self.0.repr.set_inline(value, Token::new());
+        self
+      }
+    }
+
+    impl<B: FitsBits<R>, R: $repr> Neg for &Wrapping<$type<B, R>> {
+      type Output = Wrapping<$type<B, R>>;
+
+      #[inline]
+      fn neg(self) -> Wrapping<$type<B, R>> {
+        let value = self
+          .0
+          .repr
+          .inline(Token::new())
+          .overflowing_neg_bits($type::<B, R>::BITS, Token::new())
+          .0;
+        Wrapping($type::wrap(R::from_inline(value, Token::new())))
+      }
+    }
+  };
+}
+
+/// Implements `Sum` and `Product` for values and references of `$wrapper<$type>`, computing step by
+/// step on the inline storages and storing once. The steps of a `Product`, `$mul_step`, share one
+/// working space, as those of the integers do: at most one block for the fold, taken at its first
+/// step that spills and freed before the result is stored.
+macro_rules! wrapper_folds {
+  (
+    $wrapper:ident<$type:ident: $repr:ident, $core:ident>;
+    $add_step:ident, $mul_step:ident,
+    $one:ident, $inline_one:ident,
+    $($width:tt)+
+  ) => {
+    impl<B: FitsBits<R>, R: $repr> Sum for $wrapper<$type<B, R>> {
+      fn sum<I: Iterator<Item = Self>>(mut iter: I) -> Self {
+        let Some(mut first) = iter.next() else {
+          return Self($type::wrap(R::zero(Token::new())));
+        };
+        let bits = $type::<B, R>::BITS;
+        let zero = <R::Inline as $core>::zero(Token::new());
+        let mut total = $add_step::<R>(&zero, first.0.repr.inline(Token::new()), bits);
+        for value in iter {
+          total = $add_step::<R>(&total, value.0.repr.inline(Token::new()), bits);
+        }
+        first.0.repr.set_inline(total, Token::new());
+        first
+      }
+    }
+
+    impl<'a, B: FitsBits<R>, R: $repr> Sum<&'a $wrapper<$type<B, R>>>
+      for $wrapper<$type<B, R>>
+    {
+      fn sum<I: Iterator<Item = &'a Self>>(iter: I) -> Self {
+        let bits = $type::<B, R>::BITS;
+        let mut total = <R::Inline as $core>::zero(Token::new());
+        for value in iter {
+          total = $add_step::<R>(&total, value.0.repr.inline(Token::new()), bits);
+        }
+        Self($type::wrap(R::from_inline(total, Token::new())))
+      }
+    }
+
+    impl<B: FitsBits<R> + $($width)+, R: $repr> Product for $wrapper<$type<B, R>> {
+      fn product<I: Iterator<Item = Self>>(mut iter: I) -> Self {
+        let Some(mut first) = iter.next() else {
+          return Self($one());
+        };
+        let bits = $type::<B, R>::BITS;
+        let mut work: <R::Inline as $core>::ProductWork = Default::default();
+        let one = $inline_one::<B, R>();
+        let mut total = $mul_step::<R>(&one, first.0.repr.inline(Token::new()), bits, &mut work);
+        for value in iter {
+          total = $mul_step::<R>(&total, value.0.repr.inline(Token::new()), bits, &mut work);
+        }
+        // A store can allocate, so the block goes first.
+        drop(work);
+        first.0.repr.set_inline(total, Token::new());
+        first
+      }
+    }
+
+    impl<'a, B: FitsBits<R> + $($width)+, R: $repr> Product<&'a $wrapper<$type<B, R>>>
+      for $wrapper<$type<B, R>>
+    {
+      fn product<I: Iterator<Item = &'a Self>>(iter: I) -> Self {
+        let bits = $type::<B, R>::BITS;
+        let mut work: <R::Inline as $core>::ProductWork = Default::default();
+        let mut total = $inline_one::<B, R>();
+        for value in iter {
+          total = $mul_step::<R>(&total, value.0.repr.inline(Token::new()), bits, &mut work);
+        }
+        drop(work);
+        Self($type::wrap(R::from_inline(total, Token::new())))
+      }
+    }
+  };
+}
+
+// `Wrapping<Uint<B, R>>` operators and folds.
+wrapper_binary_operator!(
+  Wrapping<Uint: UintRepr, UintReprMut>;
+  Add add, AddAssign add_assign, wrapping_uint_add
+);
+wrapper_binary_operator!(
+  Wrapping<Uint: UintRepr, UintReprMut>;
+  Sub sub, SubAssign sub_assign, wrapping_uint_sub
+);
+wrapper_binary_operator!(
+  Wrapping<Uint: UintRepr, UintReprMut>;
+  Mul mul, MulAssign mul_assign, wrapping_uint_mul
+);
+wrapper_binary_operator!(
+  #[track_caller]
+  Wrapping<Uint: UintRepr, UintReprMut>;
+  Div div, DivAssign div_assign, wrapping_uint_div
+);
+wrapper_binary_operator!(
+  #[track_caller]
+  Wrapping<Uint: UintRepr, UintReprMut>;
+  Rem rem, RemAssign rem_assign, wrapping_uint_rem
+);
+wrapping_neg_operator!(Uint: UintRepr);
+wrapper_bitwise_operators!(Wrapping<Uint: UintRepr, UintReprMut>);
+wrapping_shift_operator!(
+  Uint: UintRepr, UintReprMut;
+  Shl shl, ShlAssign shl_assign, overflowing_shl_bits
+);
+wrapping_shift_operator!(
+  Uint: UintRepr, UintReprMut;
+  Shr shr, ShrAssign shr_assign, overflowing_shr_bits
+);
+wrapper_folds!(
+  Wrapping<Uint: UintRepr, UintCore>;
+  wrapping_uint_add, wrapping_uint_mul_in_fold,
+  unsigned_one, unsigned_inline_one,
+  NonZero
+);
+
+// `Wrapping<Int<B, R>>` operators and folds.
+wrapper_binary_operator!(
+  Wrapping<Int: IntRepr, IntReprMut>;
+  Add add, AddAssign add_assign, wrapping_int_add
+);
+wrapper_binary_operator!(
+  Wrapping<Int: IntRepr, IntReprMut>;
+  Sub sub, SubAssign sub_assign, wrapping_int_sub
+);
+wrapper_binary_operator!(
+  Wrapping<Int: IntRepr, IntReprMut>;
+  Mul mul, MulAssign mul_assign, wrapping_int_mul
+);
+wrapper_binary_operator!(
+  #[track_caller]
+  Wrapping<Int: IntRepr, IntReprMut>;
+  Div div, DivAssign div_assign, wrapping_int_div
+);
+wrapper_binary_operator!(
+  #[track_caller]
+  Wrapping<Int: IntRepr, IntReprMut>;
+  Rem rem, RemAssign rem_assign, wrapping_int_rem
+);
+wrapping_neg_operator!(Int: IntRepr);
+wrapper_bitwise_operators!(Wrapping<Int: IntRepr, IntReprMut>);
+wrapping_shift_operator!(
+  Int: IntRepr, IntReprMut;
+  Shl shl, ShlAssign shl_assign, overflowing_shl_bits
+);
+wrapping_shift_operator!(
+  Int: IntRepr, IntReprMut;
+  Shr shr, ShrAssign shr_assign, overflowing_shr_bits
+);
+wrapper_folds!(
+  Wrapping<Int: IntRepr, IntCore>;
+  wrapping_int_add, wrapping_int_mul_in_fold,
+  signed_one, signed_inline_one,
+  IsGreater<U1, Output = True>
+);
+
+// `Saturating<Uint<B, R>>` operators and folds (no unary `-`, no shifts).
+wrapper_binary_operator!(
+  Saturating<Uint: UintRepr, UintReprMut>;
+  Add add, AddAssign add_assign, saturating_uint_add
+);
+wrapper_binary_operator!(
+  Saturating<Uint: UintRepr, UintReprMut>;
+  Sub sub, SubAssign sub_assign, saturating_uint_sub
+);
+wrapper_binary_operator!(
+  Saturating<Uint: UintRepr, UintReprMut>;
+  Mul mul, MulAssign mul_assign, saturating_uint_mul
+);
+wrapper_binary_operator!(
+  #[track_caller]
+  Saturating<Uint: UintRepr, UintReprMut>;
+  Div div, DivAssign div_assign, saturating_uint_div
+);
+wrapper_delegate_operator!(
+  #[track_caller]
+  Saturating<Uint: UintRepr, UintReprMut>;
+  Rem rem, RemAssign rem_assign
+);
+wrapper_bitwise_operators!(Saturating<Uint: UintRepr, UintReprMut>);
+wrapper_folds!(
+  Saturating<Uint: UintRepr, UintCore>;
+  saturating_uint_add, saturating_uint_mul_in_fold,
+  unsigned_one, unsigned_inline_one,
+  NonZero
+);
+
+// `Saturating<Int<B, R>>` operators and folds (with saturating unary `-`, no shifts).
+wrapper_binary_operator!(
+  Saturating<Int: IntRepr, IntReprMut>;
+  Add add, AddAssign add_assign, saturating_int_add
+);
+wrapper_binary_operator!(
+  Saturating<Int: IntRepr, IntReprMut>;
+  Sub sub, SubAssign sub_assign, saturating_int_sub
+);
+wrapper_binary_operator!(
+  Saturating<Int: IntRepr, IntReprMut>;
+  Mul mul, MulAssign mul_assign, saturating_int_mul
+);
+wrapper_binary_operator!(
+  #[track_caller]
+  Saturating<Int: IntRepr, IntReprMut>;
+  Div div, DivAssign div_assign, saturating_int_div
+);
+wrapper_delegate_operator!(
+  #[track_caller]
+  Saturating<Int: IntRepr, IntReprMut>;
+  Rem rem, RemAssign rem_assign
+);
+wrapper_bitwise_operators!(Saturating<Int: IntRepr, IntReprMut>);
+wrapper_folds!(
+  Saturating<Int: IntRepr, IntCore>;
+  saturating_int_add, saturating_int_mul_in_fold,
+  signed_one, signed_inline_one,
+  IsGreater<U1, Output = True>
+);
+
+impl<B: FitsBits<R>, R: IntRepr> Neg for Saturating<Int<B, R>> {
+  type Output = Self;
+
+  #[inline]
+  fn neg(mut self) -> Self {
+    let value = saturating_int_neg::<R>(self.0.repr.inline(Token::new()), Int::<B, R>::BITS);
+    self.0.repr.set_inline(value, Token::new());
+    self
+  }
+}
+
+impl<B: FitsBits<R>, R: IntRepr> Neg for &Saturating<Int<B, R>> {
+  type Output = Saturating<Int<B, R>>;
+
+  #[inline]
+  fn neg(self) -> Saturating<Int<B, R>> {
+    let value = saturating_int_neg::<R>(self.0.repr.inline(Token::new()), Int::<B, R>::BITS);
+    Saturating(Int::wrap(R::from_inline(value, Token::new())))
+  }
+}
+
+/// Implements the inherent constants and methods shared by [`Wrapping`] and [`Saturating`] over the
+/// integer traits, one bounded `impl` block per trait so no item requires more than it calls.
+macro_rules! shared_inherent_items {
+  ($wrapper:ident) => {
+    impl<T: ConstFixedInteger> $wrapper<T> {
+      /// The smallest value that can be represented by this integer type.
+      ///
+      /// ```
+      #[doc = concat!("use karat::{", stringify!($wrapper), ", i7};")]
+      ///
+      #[doc = concat!("let min = ", stringify!($wrapper), "::<i7>::MIN;")]
+      #[doc = concat!("assert_eq!(min, ", stringify!($wrapper), "(i7::MIN));")]
+      /// ```
+      pub const MIN: Self = Self(T::MIN);
+
+      /// The largest value that can be represented by this integer type.
+      ///
+      /// ```
+      #[doc = concat!("use karat::{", stringify!($wrapper), ", u7};")]
+      ///
+      #[doc = concat!("let max = ", stringify!($wrapper), "::<u7>::MAX;")]
+      #[doc = concat!("assert_eq!(max, ", stringify!($wrapper), "(u7::MAX));")]
+      /// ```
+      pub const MAX: Self = Self(T::MAX);
+    }
+
+    impl<T: FixedInteger> $wrapper<T> {
+      /// The size of this integer type in bits.
+      ///
+      /// ```
+      #[doc = concat!("use karat::{", stringify!($wrapper), ", u256};")]
+      ///
+      #[doc = concat!("assert_eq!(", stringify!($wrapper), "::<u256>::BITS, 256);")]
+      /// ```
+      pub const BITS: u32 = T::BITS;
+    }
+
+    impl<T: IntegerBits> $wrapper<T> {
+      /// Returns the number of ones in the `Bits`-bit binary representation of `self`.
+      ///
+      /// ```
+      #[doc = concat!("use karat::{", stringify!($wrapper), ", i7};")]
+      ///
+      #[doc = concat!("assert_eq!(", stringify!($wrapper), "(i7::new(-1)).count_ones(), 7);")]
+      /// ```
+      #[must_use]
+      #[inline]
+      pub fn count_ones(&self) -> u32 {
+        self.0.count_ones()
+      }
+
+      /// Returns the number of zeros in the `Bits`-bit binary representation of `self`.
+      ///
+      /// ```
+      #[doc = concat!("use karat::{", stringify!($wrapper), ", u7};")]
+      ///
+      #[doc = concat!("assert_eq!(", stringify!($wrapper), "(u7::MAX).count_zeros(), 0);")]
+      /// ```
+      #[must_use]
+      #[inline]
+      pub fn count_zeros(&self) -> u32 {
+        self.0.count_zeros()
+      }
+
+      /// Returns the number of leading zeros in the `Bits`-bit binary representation of `self`.
+      ///
+      /// ```
+      #[doc = concat!("use karat::{", stringify!($wrapper), ", u7};")]
+      ///
+      #[doc = concat!("assert_eq!(", stringify!($wrapper), "(u7::ONE).leading_zeros(), 6);")]
+      /// ```
+      #[must_use]
+      #[inline]
+      pub fn leading_zeros(&self) -> u32 {
+        self.0.leading_zeros()
+      }
+
+      /// Returns the number of trailing zeros in the `Bits`-bit binary representation of `self`.
+      ///
+      /// ```
+      #[doc = concat!("use karat::{", stringify!($wrapper), ", u7};")]
+      ///
+      #[doc = concat!("assert_eq!(", stringify!($wrapper), "(u7::new(8)).trailing_zeros(), 3);")]
+      /// ```
+      #[must_use]
+      #[inline]
+      pub fn trailing_zeros(&self) -> u32 {
+        self.0.trailing_zeros()
+      }
+
+      /// Shifts the `Bits` bits to the left by `n` places, wrapping the truncated bits to the end.
+      ///
+      /// ```
+      #[doc = concat!("use karat::{", stringify!($wrapper), ", u7};")]
+      ///
+      #[doc = concat!("let x = ", stringify!($wrapper), "(u7::new(0b100_0001));")]
+      #[doc = concat!("assert_eq!(x.rotate_left(1), ", stringify!($wrapper), "(u7::new(3)));")]
+      /// ```
+      #[must_use]
+      #[inline]
+      pub fn rotate_left(&self, n: u32) -> Self {
+        Self(self.0.rotate_left(n))
+      }
+
+      /// Shifts the `Bits` bits to the right by `n` places, wrapping the truncated bits to the
+      /// beginning.
+      ///
+      /// ```
+      #[doc = concat!("use karat::{", stringify!($wrapper), ", u7};")]
+      ///
+      #[doc = concat!("let x = ", stringify!($wrapper), "(u7::new(0b000_0011));")]
+      #[doc = concat!("assert_eq!(x.rotate_right(1), ", stringify!($wrapper), "(u7::new(65)));")]
+      /// ```
+      #[must_use]
+      #[inline]
+      pub fn rotate_right(&self, n: u32) -> Self {
+        Self(self.0.rotate_right(n))
+      }
+
+      /// Reverses the order of the `Bits` bits in the integer.
+      ///
+      /// ```
+      #[doc = concat!("use karat::{", stringify!($wrapper), ", u7};")]
+      ///
+      #[doc = concat!("let x = ", stringify!($wrapper), "(u7::ONE);")]
+      #[doc = concat!("assert_eq!(x.reverse_bits(), ", stringify!($wrapper), "(u7::new(64)));")]
+      /// ```
+      #[must_use]
+      #[inline]
+      pub fn reverse_bits(&self) -> Self {
+        Self(self.0.reverse_bits())
+      }
+    }
+
+    impl<T: IntegerByteOrder> $wrapper<T> {
+      /// Reverses the byte order of the integer, at a width of whole bytes.
+      ///
+      /// ```
+      #[doc = concat!("use karat::{Uint, ", stringify!($wrapper), ", typenum::U24};")]
+      ///
+      #[doc = concat!("let x = ", stringify!($wrapper), "(Uint::<U24>::new(0x01_0203));")]
+      #[doc = concat!("let y = ", stringify!($wrapper), "(Uint::<U24>::new(0x03_0201));")]
+      /// assert_eq!(x.swap_bytes(), y);
+      /// ```
+      #[must_use]
+      #[inline]
+      pub fn swap_bytes(&self) -> Self {
+        Self(self.0.swap_bytes())
+      }
+
+      /// Converts `self` to big-endian from the target's endianness.
+      ///
+      /// ```
+      #[doc = concat!("use karat::{Uint, ", stringify!($wrapper), ", typenum::U16};")]
+      ///
+      #[doc = concat!("let x = ", stringify!($wrapper), "(Uint::<U16>::new(0x0102));")]
+      #[doc = concat!("assert_eq!(", stringify!($wrapper), "::from_be(x.to_be()), x);")]
+      /// ```
+      #[must_use]
+      #[inline]
+      pub fn to_be(&self) -> Self {
+        Self(self.0.to_be())
+      }
+
+      /// Converts `self` to little-endian from the target's endianness.
+      ///
+      /// ```
+      #[doc = concat!("use karat::{Uint, ", stringify!($wrapper), ", typenum::U16};")]
+      ///
+      #[doc = concat!("let x = ", stringify!($wrapper), "(Uint::<U16>::new(0x0102));")]
+      #[doc = concat!("assert_eq!(", stringify!($wrapper), "::from_le(x.to_le()), x);")]
+      /// ```
+      #[must_use]
+      #[inline]
+      pub fn to_le(&self) -> Self {
+        Self(self.0.to_le())
+      }
+
+      /// Converts an integer from big-endian to the target's endianness.
+      ///
+      /// ```
+      #[doc = concat!("use karat::{Uint, ", stringify!($wrapper), ", typenum::U16};")]
+      ///
+      #[doc = concat!("let x = ", stringify!($wrapper), "(Uint::<U16>::new(0x0102));")]
+      #[doc = concat!("assert_eq!(", stringify!($wrapper), "::from_be(x), x.to_be());")]
+      /// ```
+      #[must_use]
+      #[inline]
+      pub fn from_be(x: Self) -> Self {
+        Self(T::from_be(x.0))
+      }
+
+      /// Converts an integer from little-endian to the target's endianness.
+      ///
+      /// ```
+      #[doc = concat!("use karat::{Uint, ", stringify!($wrapper), ", typenum::U16};")]
+      ///
+      #[doc = concat!("let x = ", stringify!($wrapper), "(Uint::<U16>::new(0x0102));")]
+      #[doc = concat!("assert_eq!(", stringify!($wrapper), "::from_le(x), x.to_le());")]
+      /// ```
+      #[must_use]
+      #[inline]
+      pub fn from_le(x: Self) -> Self {
+        Self(T::from_le(x.0))
+      }
+    }
+  };
+}
+
+shared_inherent_items!(Wrapping);
+shared_inherent_items!(Saturating);
+
+impl<T: WrappingOps> Wrapping<T> {
+  /// Raises `self` to the power of `exp`, wrapping modulo `2^Bits`.
+  ///
+  /// ```
+  /// use karat::{Wrapping, u7};
+  ///
+  /// assert_eq!(Wrapping(u7::new(3)).pow(5), Wrapping(u7::new(115)));
+  /// ```
+  #[must_use]
+  #[inline]
+  pub fn pow(&self, exp: u32) -> Self {
+    Self(self.0.wrapping_pow(exp))
+  }
+}
+
+impl<T: SaturatingOps> Saturating<T> {
+  /// Raises `self` to the power of `exp`, saturating at the numeric bounds instead of overflowing.
+  ///
+  /// ```
+  /// use karat::{Saturating, i7, u7};
+  ///
+  /// assert_eq!(Saturating(u7::new(3)).pow(5), Saturating(u7::MAX));
+  /// assert_eq!(Saturating(i7::new(-3)).pow(5), Saturating(i7::MIN));
+  /// ```
+  #[must_use]
+  #[inline]
+  pub fn pow(&self, exp: u32) -> Self {
+    Self(self.0.saturating_pow(exp))
+  }
+}
+
+impl<T: SignedFixedInteger> Wrapping<T> {
+  /// Wrapping (modular) absolute value: `MIN.abs()` wraps back to `MIN`.
+  ///
+  /// ```
+  /// use karat::{Wrapping, i7};
+  ///
+  /// assert_eq!(Wrapping(i7::new(-5)).abs(), Wrapping(i7::new(5)));
+  /// assert_eq!(Wrapping(i7::MIN).abs(), Wrapping(i7::MIN));
+  /// ```
+  #[must_use]
+  #[inline]
+  pub fn abs(&self) -> Self {
+    Self(self.0.wrapping_abs())
+  }
+
+  /// Returns a number representing the sign of `self`: `-1` if negative, `0` if zero, and `1` if
+  /// positive.
+  ///
+  /// ```
+  /// use karat::{Wrapping, i7};
+  ///
+  /// assert_eq!(Wrapping(i7::MIN).signum(), Wrapping(i7::new(-1)));
+  /// assert_eq!(Wrapping(i7::ZERO).signum(), Wrapping(i7::ZERO));
+  /// ```
+  #[must_use]
+  #[inline]
+  pub fn signum(&self) -> Self {
+    Self(self.0.signum())
+  }
+
+  /// Returns `true` if `self` is positive and `false` if the number is zero or negative.
+  ///
+  /// ```
+  /// use karat::{Wrapping, i7};
+  ///
+  /// assert!(Wrapping(i7::ONE).is_positive());
+  /// assert!(!Wrapping(i7::ZERO).is_positive());
+  /// ```
+  #[must_use]
+  #[inline]
+  pub fn is_positive(&self) -> bool {
+    self.0.is_positive()
+  }
+
+  /// Returns `true` if `self` is negative and `false` if the number is zero or positive.
+  ///
+  /// ```
+  /// use karat::{Wrapping, i7};
+  ///
+  /// assert!(Wrapping(i7::MIN).is_negative());
+  /// assert!(!Wrapping(i7::ZERO).is_negative());
+  /// ```
+  #[must_use]
+  #[inline]
+  pub fn is_negative(&self) -> bool {
+    self.0.is_negative()
+  }
+}
+
+impl<T: SignedFixedInteger> Saturating<T> {
+  /// Saturating absolute value: `MIN.abs()` saturates to `MAX` instead of overflowing.
+  ///
+  /// ```
+  /// use karat::{Saturating, i7};
+  ///
+  /// assert_eq!(Saturating(i7::new(-5)).abs(), Saturating(i7::new(5)));
+  /// assert_eq!(Saturating(i7::MIN).abs(), Saturating(i7::MAX));
+  /// ```
+  #[must_use]
+  #[inline]
+  pub fn abs(&self) -> Self {
+    Self(self.0.saturating_abs())
+  }
+
+  /// Returns a number representing the sign of `self`: `-1` if negative, `0` if zero, and `1` if
+  /// positive.
+  ///
+  /// ```
+  /// use karat::{Saturating, i7};
+  ///
+  /// assert_eq!(Saturating(i7::MIN).signum(), Saturating(i7::new(-1)));
+  /// assert_eq!(Saturating(i7::ZERO).signum(), Saturating(i7::ZERO));
+  /// ```
+  #[must_use]
+  #[inline]
+  pub fn signum(&self) -> Self {
+    Self(self.0.signum())
+  }
+
+  /// Returns `true` if `self` is positive and `false` if the number is zero or negative.
+  ///
+  /// ```
+  /// use karat::{Saturating, i7};
+  ///
+  /// assert!(Saturating(i7::ONE).is_positive());
+  /// assert!(!Saturating(i7::ZERO).is_positive());
+  /// ```
+  #[must_use]
+  #[inline]
+  pub fn is_positive(&self) -> bool {
+    self.0.is_positive()
+  }
+
+  /// Returns `true` if `self` is negative and `false` if the number is zero or positive.
+  ///
+  /// ```
+  /// use karat::{Saturating, i7};
+  ///
+  /// assert!(Saturating(i7::MIN).is_negative());
+  /// assert!(!Saturating(i7::ZERO).is_negative());
+  /// ```
+  #[must_use]
+  #[inline]
+  pub fn is_negative(&self) -> bool {
+    self.0.is_negative()
+  }
+}
+
+impl<T: UnsignedMath> Wrapping<T> {
+  /// Returns `true` if and only if `self == 2^k` for some `k`.
+  ///
+  /// ```
+  /// use karat::{Wrapping, u7};
+  ///
+  /// assert!(Wrapping(u7::new(64)).is_power_of_two());
+  /// assert!(!Wrapping(u7::new(65)).is_power_of_two());
+  /// ```
+  #[must_use]
+  #[inline]
+  pub fn is_power_of_two(&self) -> bool {
+    self.0.is_power_of_two()
+  }
+
+  /// Returns the smallest power of two greater than or equal to `self`, wrapping to `0` if the next
+  /// power of two is greater than `MAX`.
+  ///
+  /// ```
+  /// use karat::{Wrapping, u7};
+  ///
+  /// assert_eq!(Wrapping(u7::new(33)).next_power_of_two(), Wrapping(u7::new(64)));
+  /// assert_eq!(Wrapping(u7::new(65)).next_power_of_two(), Wrapping(u7::ZERO));
+  /// ```
+  #[must_use]
+  #[inline]
+  pub fn next_power_of_two(&self) -> Self {
+    Self(self.0.wrapping_next_power_of_two())
+  }
+}
+
+impl<T: UnsignedMath> Saturating<T> {
+  /// Returns `true` if and only if `self == 2^k` for some `k`.
+  ///
+  /// ```
+  /// use karat::{Saturating, u7};
+  ///
+  /// assert!(Saturating(u7::new(64)).is_power_of_two());
+  /// assert!(!Saturating(u7::new(65)).is_power_of_two());
+  /// ```
+  #[must_use]
+  #[inline]
+  pub fn is_power_of_two(&self) -> bool {
+    self.0.is_power_of_two()
+  }
+}
