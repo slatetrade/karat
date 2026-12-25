@@ -16,7 +16,7 @@ use std::{
 };
 
 use num_bigint::{BigInt, Sign};
-use rustc_apfloat::{Float as _, Round, ieee};
+use rustc_apfloat::{Round, ieee};
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
 use typenum::{
@@ -744,7 +744,7 @@ fn golden_decimals_into_floats() {
     ],
     "10^308 - 1 -> f128",
   );
-  let max38: Decimal<U38, U0, i128> = Decimal::MAX;
+  let max38 = Decimal::<U38, U0, i128>::MAX;
   assert_modes::<_, aliases::f128>(
     &max38,
     [
