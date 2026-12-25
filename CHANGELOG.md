@@ -1,40 +1,10 @@
 # UNRELEASED
 
-# 0.1.0 (December 26th, 2026)
+BREAKING CHANGES
 
-FEATURES
-
-- `Atomic<T>` for `FixedBits` over a native storage, a set of flags, with the alias
-  `AtomicBits<Bits, Repr>`: `bit_set`, `bit_clear` and `bit_toggle` change one bit and return its
-  previous value, and panic on an index out of range; `fetch_and`, `fetch_or`, `fetch_xor` and
-  `fetch_nand` return the previous flags. Over `u128` with the `portable-atomic` feature.
-
-FEATURES
-
-- One reader and one error for numbers from a database:
-  - `DbError` gains `UnexpectedType` and `ScaleTooLarge` (with `is_unexpected_type` and
-    `is_scale_too_large`), replacing `PgNumericError` and `TryFromSliceError` in the
-    `postgres-types` integration; `PgNumericError` is removed.
-  - `Rounded<Decimal<I, F, R>, P>` and `Rounded<Scaled<Decimal<I, F, R>>, P>` read PostgreSQL
-    `REAL` and `DOUBLE PRECISION` columns by the shortest text of the float, rounded once under
-    `P`.
-  - `OrderedBytes<T>` and `CanonicalText<T>` hold `Rounded<T, P>`, `Wrapping<T>` and
-    `Saturating<T>` whenever they hold `T`, with `From` back to the wrapper; reading neither
-    rounds nor wraps nor saturates.
-
-FEATURES
-
-- With the `arbitrary`, `proptest` and `quickcheck` features, every `Float` implements the
-  `Arbitrary` trait of the crate: an edge value of its format one time in eight, with either sign,
-  and otherwise uniform bits, so that every encoding can occur; seven in eight patterns of `f80` get
-  the integer bit that their exponent asks for. `proptest` and `quickcheck` shrink a float toward
-  zero, and a number by keeping its highest set bits and by moving its exponent toward 0.
-  `karat::proptest` gains `FloatStrategy` and `FloatValueTree`.
-
-FEATURES
-
-- `Float`'s `Display`, `Debug`, `LowerExp` and `UpperExp` support a precision: they write the exact
-  value rounded once, half to even, to any number of digits, without an allocation.
+- The `postgres-types` integration reports `DbError`, which gains `UnexpectedType` and
+  `ScaleTooLarge` (with `is_unexpected_type` and `is_scale_too_large`), in place of `PgNumericError`
+  and `TryFromSliceError`. `PgNumericError` is removed.
 
 FEATURES
 
@@ -44,9 +14,8 @@ FEATURES
   `Sum`, from `-0`, and `Product`, which round at every step. The first NaN operand comes back
   quieted, and an invalid operation gives the default NaN. `FloatNan` has the methods and the
   operators for generic code, and for `f32` and `f64`.
-
-FEATURES
-
+- `Float`'s `Display`, `Debug`, `LowerExp` and `UpperExp` support a precision: they write the exact
+  value rounded once, half to even, to any number of digits, without an allocation.
 - `Float`, the bridge with the integers of any width: `Uint`, `Int`, `NonZeroUint` and `NonZeroInt`
   of every storage, and the native `NonZero` integers, are `FloatSource`s, and `Uint` and `Int`
   implement `IntFromFloat`. On `Uint` and `Int`, and through `IntegerFloat`, `round_from_float`,
@@ -55,6 +24,23 @@ FEATURES
   and its neighbors take an `f128`. Each rounds the exact value once: with `Up05`, into an integer
   by the last decimal digit, and into a float by the last bit. `From` converts a `Uint` and an
   `Int` into each `Float` that holds every value of the width.
+- With the `arbitrary`, `proptest` and `quickcheck` features, every `Float` implements the
+  `Arbitrary` trait of the crate: an edge value of its format one time in eight, with either sign,
+  and otherwise uniform bits, so that every encoding can occur; seven in eight patterns of `f80` get
+  the integer bit that their exponent asks for. `proptest` and `quickcheck` shrink a float toward
+  zero, and a number by keeping its highest set bits and by moving its exponent toward 0.
+  `karat::proptest` gains `FloatStrategy` and `FloatValueTree`.
+- `Atomic<T>` for `FixedBits` over a native storage, a set of flags, with the alias
+  `AtomicBits<Bits, Repr>`: `bit_set`, `bit_clear` and `bit_toggle` change one bit and return its
+  previous value, and panic on an index out of range; `fetch_and`, `fetch_or`, `fetch_xor` and
+  `fetch_nand` return the previous flags. Over `u128` with the `portable-atomic` feature.
+- `Rounded<Decimal<I, F, R>, P>` and `Rounded<Scaled<Decimal<I, F, R>>, P>` read PostgreSQL `REAL`
+  and `DOUBLE PRECISION` columns by the shortest text of the float, rounded once under `P`.
+- `OrderedBytes<T>` and `CanonicalText<T>` hold `Rounded<T, P>`, `Wrapping<T>` and `Saturating<T>`
+  whenever they hold `T`, with `From` back to the wrapper; reading neither rounds nor wraps nor
+  saturates.
+
+# 0.1.0 (December 26th, 2026)
 
 FEATURES
 
