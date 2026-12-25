@@ -9,7 +9,7 @@ use core::fmt::{Debug, Display};
 use std::str::FromStr;
 
 use karat::{
-  Decimal, Rounded,
+  Decimal, Float, Rounded,
   db::{CanonicalText, Coefficient, OrderedBytes},
   typenum::{U2, U8, U10, U12, U18, U20},
 };
@@ -219,16 +219,29 @@ pub fn texts<T: Form>(values: &[T]) -> Vec<String> {
   values.iter().map(Form::text).collect()
 }
 
-/// A form in which a column holds a decimal.
+/// A form in which a column holds a decimal or a float.
 pub trait Form {
-  /// The form of the decimal that `text` writes.
+  /// The form of the value that `text` writes.
   fn of(text: &str) -> Self;
 
-  /// The decimal as a text.
+  /// The value as a text.
   fn text(&self) -> String;
 }
 
 impl<I, F, R> Form for Decimal<I, F, R>
+where
+  Self: FromStr<Err: Debug> + Display,
+{
+  fn of(text: &str) -> Self {
+    text.parse().expect("a value of the type")
+  }
+
+  fn text(&self) -> String {
+    self.to_string()
+  }
+}
+
+impl<E, M, C, R> Form for Float<E, M, C, R>
 where
   Self: FromStr<Err: Debug> + Display,
 {

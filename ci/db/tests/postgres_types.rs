@@ -7,7 +7,9 @@ use core::fmt::Debug;
 
 use karat::{
   Decimal, HalfEven, Rounded, Scaled, Uint,
+  aliases::{f16, f128},
   db::{CanonicalText, Coefficient, DbError, OrderedBytes},
+  f80,
   typenum::{U8, U11, U64},
   u63,
 };
@@ -18,6 +20,10 @@ use postgres::{
 };
 use static_assertions::{assert_impl_all, assert_not_impl_any};
 
+#[path = "rows/floats.rs"]
+mod floats;
+#[path = "rows/postgres_floats.rs"]
+mod floats_of_the_server;
 #[path = "rows/postgres.rs"]
 mod rows;
 
@@ -127,6 +133,7 @@ fn a_parameter_of_another_type_is_refused() {
     &["i", "b", "r", "d", "t", "y"],
   );
   check(&Uint::<U64>::MAX, &["i", "b", "r", "d", "t", "y"]);
+  check(&f16::of("1.5"), &["i", "b", "n", "t", "y"]);
   check(
     &OrderedBytes::<Price>::of("1.5"),
     &["i", "b", "r", "d", "n", "t"],
@@ -162,6 +169,9 @@ fn a_coefficient_beside_a_sum_needs_a_cast() {
 type Longer = Coefficient<Decimal<U11, U8>>;
 assert_not_impl_any!(Longer: ToSql);
 assert_impl_all!(Longer: FromSqlOwned);
+// `f80` and `f128` have values that no column of floats holds. Their text has a column.
+assert_not_impl_any!(f80: ToSql, FromSqlOwned);
+assert_not_impl_any!(f128: ToSql, FromSqlOwned);
 // Neither a scale of its own nor an integer has a coefficient.
 assert_not_impl_any!(Coefficient<Scaled<Price>>: ToSql, FromSqlOwned);
 assert_not_impl_any!(Coefficient<Uint<U64>>: ToSql, FromSqlOwned);
