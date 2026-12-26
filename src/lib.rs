@@ -655,7 +655,9 @@
 //! `sub_round`, `mul_round`, `div_round` and `sqrt_round` in every [`RoundingMode`], each result
 //! rounded once; `mul_add` and `mul_add_round` multiply and add with one rounding; they have exact
 //! and Euclidean remainders, and the mathematical constants, such as
-//! [`Float::PI`]; [`FloatNan`] has the arithmetic for generic code. `Display`, `Debug` and the
+//! [`Float::PI`]; [`FloatNan`] has the arithmetic for generic code. The status forms, such as
+//! `div_status`, return a result with the exceptions of IEEE 754 that it raised, as
+//! [`FloatExceptions`]. `Display`, `Debug` and the
 //! exponent formats write the shortest digits that identify a value in its own format, laid out as
 //! those of `f32` and `f64`: an [`aliases::f16`] nearest to 0.1 writes `0.1`. With a precision they
 //! write the exact value, rounded once, half to even. `parse` and `FromStr` read a text of any
@@ -1483,6 +1485,8 @@ pub use decimal::{DecimalMaths, MathsError};
 pub use float::{
   BinaryFloat, BinaryFormat, FiniteOnly, Float, FloatClass, FloatEncoding, FloatInfinity,
   FloatLayout, FloatNan, FloatRepr, FloatSlice, FloatSource, FloatWidenFrom, Ieee,
+  BinaryFloat, BinaryFormat, FiniteOnly, Float, FloatClass, FloatEncoding, FloatExceptions,
+  FloatInfinity, FloatLayout, FloatNan, FloatRepr, FloatSource, FloatWidenFrom, Ieee,
   InfinityEncoding, IntFromFloat, NanEncoding, NanOnly, ParseFloatError, ParseFloatErrorKind, X87,
 };
 pub use hash::{Abbr, FixedHash, HashBytes, HashBytesArray};

@@ -120,7 +120,7 @@ fn check_8bit_exhaustive<F: Spec>(model: Model) {
             };
             if total == 0 {
               (
-                MODES.map(|mode| exact::fused(model, a128, b128, c128, mode)),
+                MODES.map(|mode| exact::fused(model, a128, b128, c128, mode).bits),
                 pair,
               )
             } else {
@@ -152,7 +152,7 @@ fn check_8bit_exhaustive<F: Spec>(model: Model) {
             }
           }
           _ => (
-            MODES.map(|mode| exact::fused(model, a128, b128, c128, mode)),
+            MODES.map(|mode| exact::fused(model, a128, b128, c128, mode).bits),
             None,
           ),
         };
@@ -289,7 +289,7 @@ fn check_16bit_fused<F: Spec>(model: Model, seed: u64, op: fn(u16, u16, u16, Rou
       let exp = if use_searched {
         searched(model, &line, s, t, mode)
       } else {
-        exact::fused(model, u128::from(a), u128::from(b), u128::from(c), mode)
+        exact::fused(model, u128::from(a), u128::from(b), u128::from(c), mode).bits
       };
       let got = u128::from(op(a, b, c, mode));
       assert_eq!(
@@ -510,7 +510,7 @@ fn check_wide_mul_add<A: rustc_apfloat::Float>(
       for mode in MODES {
         assert_eq!(
           op(a, b, c, mode),
-          exact::fused(model, a, b, c, mode),
+          exact::fused(model, a, b, c, mode).bits,
           "model mul_add {model:?} a={a:#x} b={b:#x} c={c:#x} mode={mode:?}"
         );
       }
@@ -713,7 +713,7 @@ fn check_lost_addend_bit(
     for mode in MODES {
       assert_eq!(
         op(a, b, c, mode),
-        exact::fused(model, a, b, c, mode),
+        exact::fused(model, a, b, c, mode).bits,
         "lost addend bit {model:?} a={a:#x} b={b:#x} c={c:#x} mode={mode:?}"
       );
     }
@@ -815,7 +815,7 @@ where
         "array {model:?} a={a:#x} b={b:#x} c={c:#x} {mode:?}"
       );
       assert_eq!(
-        exact::fused(model, a, b, c, mode),
+        exact::fused(model, a, b, c, mode).bits,
         exp,
         "model {model:?} a={a:#x} b={b:#x} c={c:#x} {mode:?}"
       );
@@ -851,7 +851,7 @@ where
         "native {model:?} a={a:#x} b={b:#x} c={c:#x} {mode:?}"
       );
       assert_eq!(
-        exact::fused(model, a, b, c, mode),
+        exact::fused(model, a, b, c, mode).bits,
         exp,
         "model {model:?} a={a:#x} b={b:#x} c={c:#x} {mode:?}"
       );
@@ -1079,19 +1079,19 @@ fn special_operands_zeros_and_golden() {
       ),
       // The last bit of the addend decides.
       (
-        0xed41,
-        0x5c43,
-        0x41ff,
+        0xc10a,
+        0xde4d,
+        0x9401,
         [
-          0xfc00, 0xfbff, 0xfbff, 0xfc00, 0xfc00, 0xfc00, 0xfc00, 0xfbff,
+          0x63f0, 0x63ef, 0x63f0, 0x63ef, 0x63f0, 0x63f0, 0x63f0, 0x63ef,
         ],
       ),
       (
-        0xbc3d,
-        0x7b15,
-        0x27fe,
+        0x66ae,
+        0x2f99,
+        0x0801,
         [
-          0xfb82, 0xfb81, 0xfb81, 0xfb82, 0xfb81, 0xfb81, 0xfb81, 0xfb81,
+          0x5a59, 0x5a58, 0x5a59, 0x5a58, 0x5a58, 0x5a58, 0x5a58, 0x5a59,
         ],
       ),
     ],
@@ -1903,6 +1903,7 @@ fn generic_float_nan_horner() {
       u128::from(c.to_bits()),
       RoundingMode::HalfEven,
     )
+    .bits
   });
   assert_eq!(
     u128::from(horner(&f16_coeffs, f16_x).to_bits()),
@@ -1925,6 +1926,7 @@ fn generic_float_nan_horner() {
       c.to_bits(),
       RoundingMode::HalfEven,
     )
+    .bits
   });
   assert_eq!(horner(&f80_coeffs, f80_x).to_bits(), f80_expected);
 
@@ -1938,6 +1940,7 @@ fn generic_float_nan_horner() {
       u128::from(c.to_bits()),
       RoundingMode::HalfEven,
     )
+    .bits
   });
   assert_eq!(u128::from(horner(&f32_coeffs, f32_x).to_bits()), f32_model);
   #[cfg(not(all(windows, target_env = "gnu")))]
