@@ -1505,3 +1505,165 @@ fn to_str_radix_of_nonzero_integers_and_its_panics() {
     panics_here!(FixedNonZero::to_str_radix(&ni, radix), message);
   }
 }
+
+/// Thousands of leading zeros before nothing, a digit, `MAX`, `MAX + 1`, `MIN`, `MIN - 1` and a
+/// bad byte give the exact result of the text without those zeros, for signed, unsigned and
+/// non-zero integers over `u8` and `u64` limbs.
+#[test]
+fn leading_zeros_match_unpadded_text() {
+  let zeros = "0".repeat(4096);
+  let u_max_big = (BigUint::from(1u8) << 200usize) - 1u8;
+  let u_over_big = BigUint::from(1u8) << 200usize;
+  let i_max_big = (BigUint::from(1u8) << 199usize) - 1u8;
+  let i_over_big = BigUint::from(1u8) << 199usize;
+  let i_min_over_big = (BigUint::from(1u8) << 199usize) + 1u8;
+
+  macro_rules! check_type {
+    ($ty:ty, $trait:ident, $max:expr, $over:expr, $min_mag:expr, $min_over:expr) => {{
+      for radix in [2u32, 10, 16, 36] {
+        let max_s = $max.to_str_radix(radix);
+        let over_s = $over.to_str_radix(radix);
+        let min_s = $min_mag.to_str_radix(radix);
+        let min_over_s = $min_over.to_str_radix(radix);
+        let bad = if radix == 36 { "!" } else { "z" };
+        let over_bad = format!("{over_s}{bad}");
+        let min_over_bad = format!("{min_over_s}{bad}");
+        for sign in ["", "+", "-"] {
+          let pairs: [(&str, &str); 9] = [
+            ("", "0"),
+            ("1", "1"),
+            (&max_s, &max_s),
+            (&over_s, &over_s),
+            (&over_bad, &over_bad),
+            (&min_s, &min_s),
+            (&min_over_s, &min_over_s),
+            (&min_over_bad, &min_over_bad),
+            (bad, bad),
+          ];
+          for (tail, plain_tail) in pairs {
+            let padded = format!("{sign}{zeros}{tail}");
+            let plain = format!("{sign}{plain_tail}");
+            let expected = <$ty>::from_str_radix(&plain, radix);
+            assert_eq!(
+              <$ty>::from_str_radix(&padded, radix),
+              expected,
+              "radix {radix} sign {sign:?} tail {tail:?}"
+            );
+            assert_eq!(
+              <$ty as $trait>::from_str_radix(&padded, radix),
+              expected,
+              "trait radix {radix} sign {sign:?} tail {tail:?}"
+            );
+            if radix == 10 {
+              assert_eq!(
+                padded.parse::<$ty>(),
+                plain.parse::<$ty>(),
+                "FromStr sign {sign:?} tail {tail:?}"
+              );
+            }
+          }
+          // Underscores are not accepted by `from_str_radix` even after leading zeros.
+          let padded_us = format!("{sign}{zeros}_1");
+          let plain_us = format!("{sign}_1");
+          assert_eq!(
+            kind(<$ty>::from_str_radix(&padded_us, radix)),
+            kind(<$ty>::from_str_radix(&plain_us, radix)),
+            "underscore radix {radix} sign {sign:?}"
+          );
+        }
+      }
+    }};
+  }
+
+  check_type!(
+    Uint<U200, [u8; 25]>,
+    FixedInteger,
+    u_max_big,
+    u_over_big,
+    u_max_big,
+    u_over_big
+  );
+  check_type!(
+    Uint<U200, [u64; 4]>,
+    FixedInteger,
+    u_max_big,
+    u_over_big,
+    u_max_big,
+    u_over_big
+  );
+  check_type!(
+    Int<U200, [u8; 25]>,
+    FixedInteger,
+    i_max_big,
+    i_over_big,
+    i_over_big,
+    i_min_over_big
+  );
+  check_type!(
+    Int<U200, [u64; 4]>,
+    FixedInteger,
+    i_max_big,
+    i_over_big,
+    i_over_big,
+    i_min_over_big
+  );
+  check_type!(
+    NonZeroUint<U200, [u8; 25]>,
+    FixedNonZero,
+    u_max_big,
+    u_over_big,
+    u_max_big,
+    u_over_big
+  );
+  check_type!(
+    NonZeroUint<U200, [u64; 4]>,
+    FixedNonZero,
+    u_max_big,
+    u_over_big,
+    u_max_big,
+    u_over_big
+  );
+  check_type!(
+    NonZeroInt<U200, [u8; 25]>,
+    FixedNonZero,
+    i_max_big,
+    i_over_big,
+    i_over_big,
+    i_min_over_big
+  );
+  check_type!(
+    NonZeroInt<U200, [u64; 4]>,
+    FixedNonZero,
+    i_max_big,
+    i_over_big,
+    i_over_big,
+    i_min_over_big
+  );
+
+  // Zero-bit array storages over `u8` and `u64` limbs.
+  let neg_zeros = format!("-{zeros}");
+  assert_eq!(
+    Uint::<U0, [u8; 0]>::from_str_radix(&zeros, 10),
+    Ok(Uint::ZERO)
+  );
+  assert_eq!(
+    Uint::<U0, [u64; 0]>::from_str_radix(&zeros, 10),
+    Ok(Uint::ZERO)
+  );
+  assert_eq!(
+    Int::<U0, [u8; 0]>::from_str_radix(&neg_zeros, 10),
+    Ok(Int::ZERO)
+  );
+  assert_eq!(
+    Int::<U0, [u64; 0]>::from_str_radix(&neg_zeros, 10),
+    Ok(Int::ZERO)
+  );
+  assert_eq!(
+    kind(NonZeroUint::<U0, [u8; 0]>::from_str_radix(&zeros, 10)),
+    Err(IntErrorKind::Zero)
+  );
+  assert_eq!(
+    kind(NonZeroInt::<U0, [u64; 0]>::from_str_radix(&neg_zeros, 10)),
+    Err(IntErrorKind::Zero)
+  );
+}

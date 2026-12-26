@@ -60,6 +60,12 @@ FEATURES
   `rem_euclid`, each the exact value rounded once; `scalbn` and `scalbn_round`, `ilogb` and
   `frexp`. `FloatNan` has them for generic code, `rem` as `%`, and for `f32` and `f64`.
 
+PERFORMANCE
+
+- Integer text and digit-slice parsing (`from_str_radix`, `FromStr`, `n!`, `checked_from_radix_be`
+  and `checked_from_radix_le`) skips leading zeros before chunking, avoiding limb passes for zero
+  prefixes.
+
 # 0.1.0 (December 26th, 2026)
 
 FEATURES
