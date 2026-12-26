@@ -171,6 +171,10 @@ FEATURES
     `TinyInt` and the four `Unsigned` types, bytes and texts.
   - The feature `diesel-sqlite`: integers to 64 bits, bytes and texts, and a `Rounded` from a float.
     A decimal has no type there, and holding one does not compile.
+- With the `maths` feature, `Float` has mathematical functions for the formats that have NaNs:
+  `hypot` and `recip_sqrt`, to nearest, ties to even, and `hypot_round` and `recip_sqrt_round` in
+  every `RoundingMode`, `const fn`s of every storage that round the exact value once. `FloatMaths`
+  has them for generic code.
 
 PERFORMANCE
 
