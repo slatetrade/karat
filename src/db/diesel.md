@@ -15,6 +15,12 @@ on average:
 To compare such a `sum`, write it in SQL and bind the coefficient:
 `sql::<Nullable<Bool>>("sum(amount_e8) > ").bind::<BigInt, _>(Coefficient(limit))`.
 
+On SQLite such a `sum` does not compile, since no type of this crate reads a `Numeric` there. Write
+its type: `sql::<Nullable<BigInt>>("sum(amount_e8)")`. An `avg` is a float there, which a
+[`Rounded`](crate::Rounded) reads **as an amount `10^Fraction` times too large, without an error.**
+A typed cast reads there without an error too: `amount_e8.cast::<Double>()` is such a float, and
+`shown.fallible_cast::<BigInt>()` cuts the text of 2.5 to the integer 2.
+
 A typed cast is read in the same way. `amount_e8.cast::<Numeric>()` is a `Numeric`, which a plain
 decimal reads as an amount `10^Fraction` times too large, and so does a `CanonicalText` after
 `cast::<Text>()`. The other way, `price.fallible_cast::<BigInt>()` is rounded by the server to a
@@ -35,6 +41,10 @@ A schema says what each column holds, as `diesel print-schema` writes it, and th
 | [`CanonicalText`] | `Text` | `Text` |
 | [`Coefficient`] | `BigInt` | `BigInt`, and a `Numeric` without a scale |
 | [`Wrapping`](crate::Wrapping), [`Saturating`](crate::Saturating) | as the value | as the value |
+
+SQLite has no `Numeric`. A decimal has no type there, nor has an integer that an `i64` does not
+hold, and neither compiles: hold one of the three forms. A `Rounded` is only read, from a `Float` or
+a `Double`.
 
 A field holds the form, or the plain decimal with the form in two attributes. The attributes do not
 reach into an `Option`, so the field of a nullable column holds the form:
@@ -83,21 +93,31 @@ fn above(connection: &mut PgConnection, limit: Price) -> QueryResult<Vec<Account
 - `sql_query` has no schema. `bind` names the type of the parameter there, and the server converts
   the value to that of the column, without an error: 1.5 becomes 2 in an integer column, 16777217
   becomes 16777216 in a `real`, and a coefficient in a `numeric` column is an amount `10^Fraction`
-  times too large.
+  times too large. SQLite converts to what a column is declared as: 9007199254740993 becomes
+  9007199254740992 in one that is declared `REAL`.
   The server does the same for the query builder where the schema names another type than the
   column has: karat refuses such a column when it is read, and nothing refuses it when it is
   written.
 - What comes back is read by the type that the server gives it, and not by the one of the schema.
-  One that the table does not name is [`UnexpectedType`](DbError::UnexpectedType).
+  One that the table does not name is [`UnexpectedType`](DbError::UnexpectedType). One wrong schema
+  is not noticed: a `bytea[]` that is called a `Binary`. Before `diesel` 2.4 an element of an array
+  comes with the type of its array, so that type is bytes too, and a whole array whose wire form has
+  the length of the type reads as one value.
 - `max`, `gt` and `order` go by the characters on a `Text` column. For a `Numeric` and a `Binary`
   `diesel` has no `max` and no `min`: `sql::<Nullable<Numeric>>("max(price)")`.
 - **On MySQL and MariaDB a wrong schema is converted, and not refused,** before this crate sees the
   value: the table below.
 - On MySQL and MariaDB `cast::<Numeric>()` is `CAST(… AS decimal)`, a `DECIMAL(10, 0)`: from 10^10
   on the server answers 9999999999, without an error, and a [`Coefficient`] reads that too.
+- On SQLite the columns for a `CanonicalText` and for a `Coefficient` are declared without a type,
+  so write `Text` and `BigInt` into the schema by hand. A value there has a type of its own, and
+  one that the schema calls by another type is refused.
 - `Vec<T>` and `Vec<Option<T>>` are the arrays of PostgreSQL. An array over a domain needs a cast,
   `prices::numeric[]`. A range of these types is written and not read, since `diesel` reads a range
   of its own types alone.
+- `copy_from` writes these types, into columns of exactly the types of the schema.
+  **`copy_to(…).load` does not read them:** a `COPY` sends no type with a value, and `diesel` panics
+  where one is asked for. Load such rows with a query.
 - The error of a value lies in the box of `diesel`'s own error, on reading and on writing. A `NULL`
   for a type that is no `Option` is `UnexpectedNullError` of `diesel`:
 

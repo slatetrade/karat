@@ -59,7 +59,7 @@ parameter_from!(i16 => I16, i32 => I32, i64 => I64);
 /// A backend whose feature is on. No `NULL` gets here: `diesel` has an error of its own for one.
 #[diagnostic::on_unimplemented(
   message = "karat neither reads nor writes values of the backend `{Self}` in this build",
-  note = "turn on the feature of its database: `diesel-mariadb`, `diesel-mysql` or `diesel-postgres`"
+  note = "turn on the feature of its database: `diesel-mariadb`, `diesel-mysql`, `diesel-postgres` or `diesel-sqlite`"
 )]
 pub(super) trait SupportedBackend: Backend {
   /// Reads the number in `value`, by the type that it has on the server.
