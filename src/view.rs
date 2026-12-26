@@ -15,7 +15,9 @@ use std::sync::Arc;
 #[cfg(any(feature = "std", feature = "alloc"))]
 use std::{boxed::Box, rc::Rc, vec::Vec};
 
-use crate::{FixedBits, Saturating, Uint, Wrapping};
+use crate::{
+  BinaryFormat, FillsRepr, FixedBits, Float, FloatLayout, FloatRepr, Saturating, Uint, Wrapping,
+};
 
 /// A wrapper type whose layout, bit validity, interior mutability and drop glue are identical to
 /// [`Self::Inner`].
@@ -23,13 +25,15 @@ use crate::{FixedBits, Saturating, Uint, Wrapping};
 /// # Safety
 ///
 /// 1. `Self` is `#[repr(transparent)]`.
-/// 2. `Self` has one field, of type `Inner`, and no other: a marker field could carry a meaning,
-///    such as a lifetime or a state, that a view would forge.
+/// 2. `Self` has one field of type `Inner`. Any other field is a `PhantomData` that says only how
+///    the bits of an `Inner` are read, and every `Inner` may be read so. A marker that says more of
+///    a value, such as its lifetime, its owner or its state, is not allowed: a view would forge it.
 /// 3. Every value of `Inner` is a value of `Self`, and the reverse: `Self` adds no invariant.
 /// 4. `Self` has no `UnsafeCell` except those of `Inner`.
 /// 5. `Self` has no `Drop` implementation of its own.
-/// 6. `Self` is `Send` and `Sync` only as auto traits, so exactly where `Inner` is: the views go
-///    both ways, and a `Self` that crossed threads alone would take its `Inner` with it.
+/// 6. `Self` is `Send` and `Sync` only as auto traits, and the types in its markers are always
+///    both, so it crosses threads exactly where `Inner` does: the views go both ways, and a `Self`
+///    that crossed threads alone would take its `Inner` with it.
 pub(crate) unsafe trait Transparent {
   /// The wrapped inner type.
   type Inner;
@@ -73,6 +77,27 @@ unsafe impl<T> Transparent for Saturating<T> {
 // 6. No `Send` or `Sync` implementation names `FixedBits<B, R>`.
 unsafe impl<B, R> Transparent for FixedBits<B, R> {
   type Inner = Uint<B, R>;
+}
+
+// SAFETY:
+// 1. `Float<E, M, C, R>` is `#[repr(transparent)]`.
+// 2. Its field `repr` is an `R` (`Inner`), so `Float<E, M, C, R>` has the layout of `R`. Its other
+//    field is a `PhantomData` of the format `(E, M, C)`, which says only which number the bits of
+//    an `R` stand for.
+// 3. The one invariant of `Float` is that the bits of `R` at index `BITS` and above are zero. The
+//    bound `Bits: FillsRepr<R>` says that `R` has `BITS` bits and no more, so every value of `R`
+//    keeps it, and `from_bits` and `to_bits` convert each one in both directions.
+// 4. `Float<E, M, C, R>` has no `UnsafeCell` except those of `R`.
+// 5. `Float<E, M, C, R>` has no `Drop` implementation of its own.
+// 6. No `Send` or `Sync` implementation names `Float<E, M, C, R>`, and the types in its marker are
+//    both: a `BinaryFormat` is one of nine triples of two `typenum` numbers and a unit struct.
+unsafe impl<E, M, C, R> Transparent for Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  <(E, M, C) as BinaryFormat>::Bits: FillsRepr<R>,
+  R: FloatRepr,
+{
+  type Inner = R;
 }
 
 /// Views a shared reference to `W::Inner` as a shared reference to `W`.

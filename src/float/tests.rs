@@ -35,6 +35,7 @@ mod shortest;
 mod sign;
 mod text;
 mod traits;
+mod views;
 mod widen;
 
 /// The encoding kind in the independent test model.
