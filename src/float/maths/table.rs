@@ -1404,6 +1404,269 @@ const TWO_OVER_PI: [u64; 268] = [
   0x393d_8ea5_23aa_3306,
 ];
 
+/// `atan(i/32)`, rounded down to 192 bits.
+const ATAN_32: [[u64; 3]; 33] = [
+  [
+    0x0000_0000_0000_0000,
+    0x0000_0000_0000_0000,
+    0x0000_0000_0000_0000,
+  ],
+  [
+    0x9c03_6814_a606_dc40,
+    0x13bc_ebbb_6ed4_6310,
+    0x07ff_556e_ea5d_892a,
+  ],
+  [
+    0x1319_c12c_f59d_4b2d,
+    0x6cb2_792d_c0e2_e0d5,
+    0x0ffa_addb_967e_f4e3,
+  ],
+  [
+    0xcfc1_508f_3055_c1b8,
+    0x126a_cfcf_099f_06ce,
+    0x17ee_1826_02f1_0e8c,
+  ],
+  [
+    0xf167_2afb_2bb3_5b24,
+    0x5912_f313_e7d1_11de,
+    0x1fd5_ba9a_ac2f_6dc6,
+  ],
+  [
+    0x5dd4_bd3e_2eb7_4a37,
+    0xd1d8_6749_40d8_3fa1,
+    0x27ad_ddd1_8cc4_d8b0,
+  ],
+  [
+    0xe4eb_4035_a0e2_8aca,
+    0x1ec2_d3e2_0727_1d21,
+    0x2f72_f697_9cb6_044d,
+  ],
+  [
+    0xa191_44a3_4e92_c495,
+    0xbd88_6970_72d5_4bc0,
+    0x3721_aea5_24c1_4408,
+  ],
+  [
+    0x6a9f_ea40_e22c_e0da,
+    0x5b71_e7bd_7de8_85f9,
+    0x3eb6_ebf2_5901_bac5,
+  ],
+  [
+    0x87e9_714d_e0d2_7de7,
+    0x6523_a458_dfc4_14c6,
+    0x462f_d68c_2fc5_e098,
+  ],
+  [
+    0x0452_47c2_8597_aaff,
+    0xe2d5_da4c_693d_7994,
+    0x4d89_dcdc_1faf_2f34,
+  ],
+  [
+    0x9096_1ce9_8f7a_6be9,
+    0x4cdb_fbbd_fbec_f460,
+    0x54c2_b665_4735_276d,
+  ],
+  [
+    0x9ec2_1cbb_d72a_2ae6,
+    0xc551_9091_6e7f_2241,
+    0x5bd8_6507_937b_c239,
+  ],
+  [
+    0xe25b_e4f2_869d_50fb,
+    0xd0ba_3748_fa85_146e,
+    0x62c9_34e5_286c_95b6,
+  ],
+  [
+    0x3700_206e_90b0_d39e,
+    0x213e_4af4_800f_389b,
+    0x6993_bb0f_308f_f2db,
+  ],
+  [
+    0xdb0a_5f97_af9f_5c11,
+    0xe318_f6cb_3cc6_5c01,
+    0x7036_d325_3b27_be33,
+  ],
+  [
+    0xb70a_0ac3_930e_6f80,
+    0xb7f2_22f6_5e1d_4681,
+    0x76b1_9c15_86ed_3da2,
+  ],
+  [
+    0x0806_496f_c5c5_aac1,
+    0x3369_1e3e_aee4_7661,
+    0x7d03_742d_5050_5f2e,
+  ],
+  [
+    0xf115_5cd8_774d_dfbc,
+    0x4b6a_09cb_61a5_15c0,
+    0x832b_f4a6_d986_7e2a,
+  ],
+  [
+    0x8fbe_7b9f_b9dd_f67f,
+    0x0944_78fc_472b_4afb,
+    0x892a_ecdf_de95_47b5,
+  ],
+  [
+    0x918a_67e0_652b_375c,
+    0x5c83_5e16_65c4_3747,
+    0x8f00_5d5e_f7f5_9f9b,
+  ],
+  [
+    0xf38a_e0f4_7a94_5eda,
+    0x18c4_f393_f78a_32f8,
+    0x94ac_72c9_8471_86f6,
+  ],
+  [
+    0xdae4_6f06_1748_9d5c,
+    0x4226_f8e2_204f_f3bc,
+    0x9a2f_80e6_71bd_da20,
+  ],
+  [
+    0x9d74_3d1b_c801_acaa,
+    0xf8b4_9264_4f07_01df,
+    0x9f89_fdc4_f4b7_a1ec,
+  ],
+  [
+    0xe3f0_8689_eeb2_b9e7,
+    0x19a8_7f2a_457d_ac9e,
+    0xa4bc_7d19_34f7_0924,
+  ],
+  [
+    0xf997_1655_e427_bf1c,
+    0x916a_84b5_be79_33f5,
+    0xa9c7_abdc_4830_f5c8,
+  ],
+  [
+    0x0374_2b46_43ef_fe26,
+    0x1472_5e2f_3e52_070a,
+    0xaeac_4c38_b4d8_c080,
+  ],
+  [
+    0xe469_ff28_0783_f6fe,
+    0x5901_4174_4462_f939,
+    0xb36b_31c9_1f04_3691,
+  ],
+  [
+    0x3d7a_ecc1_14c7_9a80,
+    0xcb2d_a552_10a4_443d,
+    0xb805_3e2b_c231_9e73,
+  ],
+  [
+    0x13fa_b81f_5ba4_ab8a,
+    0xd411_3006_e80f_b290,
+    0xbc7b_5dea_e98a_f280,
+  ],
+  [
+    0xd58e_e867_aef4_36f6,
+    0x89dd_62c4_6e92_fa24,
+    0xc0ce_85b8_ac52_6640,
+  ],
+  [
+    0x4da6_21b6_0039_834e,
+    0x8cb4_3d10_bc9e_0221,
+    0xc4ff_affa_bf8f_bd54,
+  ],
+  [
+    0x2902_4e08_8a67_cc74,
+    0xc4c6_628b_80dc_1cd1,
+    0xc90f_daa2_2168_c234,
+  ],
+];
+
+/// `atan(j/1024)`, rounded down to 192 bits.
+const ATAN_1024: [[u64; 3]; 18] = [
+  [
+    0x0000_0000_0000_0000,
+    0x0000_0000_0000_0000,
+    0x0000_0000_0000_0000,
+  ],
+  [
+    0x5f34_dbc3_aaca_1311,
+    0x76e5_2e5a_019f_bcea,
+    0x003f_fffe_aaaa_b777,
+  ],
+  [
+    0xe8f2_409f_ee23_880b,
+    0xa5ca_6ade_ab02_251c,
+    0x007f_fff5_5556_eeee,
+  ],
+  [
+    0x8de6_9489_a60c_e5c4,
+    0x84b1_adb7_b3ea_592d,
+    0x00bf_ffdc_000c_2661,
+  ],
+  [
+    0x167c_18ba_eb9b_c957,
+    0x4bb1_2afb_6b6d_4f7e,
+    0x00ff_ffaa_aadd_ddb9,
+  ],
+  [
+    0x23a2_7b81_73bb_5b5d,
+    0xf34d_d408_70ba_3778,
+    0x013f_ff59_55f1_94a6,
+  ],
+  [
+    0xe6ed_4f55_e10f_8420,
+    0xf5a4_8e14_6554_277a,
+    0x017f_fee0_0184_ca5b,
+  ],
+  [
+    0x9707_a91b_42b0_a214,
+    0x115e_bef0_5101_4a14,
+    0x01bf_fe36_adf2_fd16,
+  ],
+  [
+    0x8ed0_ad40_2e34_5e00,
+    0xd00c_46a3_f77c_c15e,
+    0x01ff_fd55_5bbb_a972,
+  ],
+  [
+    0xfa0e_96ca_b0f7_3f19,
+    0x9241_c90a_e744_5f8c,
+    0x023f_fc34_0b88_497f,
+  ],
+  [
+    0xa830_8d4c_bb89_7f82,
+    0xe4c6_49bf_c731_6148,
+    0x027f_faca_be32_537a,
+  ],
+  [
+    0xd576_28e7_1560_136c,
+    0xe32e_892c_889f_0cac,
+    0x02bf_f911_74c9_383b,
+  ],
+  [
+    0x6f3b_42e4_1bed_dd8e,
+    0x6d7f_457b_ee5a_5b71,
+    0x02ff_f700_3098_6134,
+  ],
+  [
+    0xa09c_f833_9448_ef1c,
+    0xf7d1_7680_e5f0_6c5c,
+    0x033f_f48e_f32d_2e02,
+  ],
+  [
+    0xcdd9_9404_a5fc_a0c2,
+    0xbc7c_c8ac_a280_ac9d,
+    0x037f_f1b5_be5c_f188,
+  ],
+  [
+    0x6b81_3772_faef_b2be,
+    0x1afc_f83b_2837_9e10,
+    0x03bf_ee6c_944a_ee79,
+  ],
+  [
+    0x2083_bd97_0437_bbd1,
+    0xef9e_3159_0057_dd81,
+    0x03ff_eaab_776e_5356,
+  ],
+  [
+    0x5d47_59ef_b0cd_4223,
+    0xb1fb_39d2_77d8_3d6f,
+    0x043f_e66a_6a98_35d4,
+  ],
+];
+
 /// The tables in `N` limbs, at most three. A program has those of the widths that it uses.
 pub(in crate::float) struct Tables<const N: usize>;
 
@@ -1428,6 +1691,12 @@ impl<const N: usize> Tables<N> {
 
   /// `cos(i/64)`, but for a zero at the index 0.
   pub(in crate::float) const COS_64: &'static [[u64; N]; 51] = &top(&COS_64);
+
+  /// `atan(i/32)`.
+  pub(in crate::float) const ATAN_32: &'static [[u64; N]; 33] = &top(&ATAN_32);
+
+  /// `atan(j/1024)`.
+  pub(in crate::float) const ATAN_1024: &'static [[u64; N]; 18] = &top(&ATAN_1024);
 
   /// `1 / k!` from the index 2 on, rounded down.
   pub(in crate::float) const INVERSE_FACTORIALS: &'static [[u64; N]; 20] = &inverses(true);

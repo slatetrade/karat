@@ -455,6 +455,8 @@ mod word;
 ///   `(1 + x)^n`;
 /// - `sin`, `cos`, `tan` and the pair `sin_cos` of an angle in radians, and of one in half turns:
 ///   `sin_pi`, `cos_pi`, `tan_pi` and `sin_cos_pi`;
+/// - `asin`, `acos`, `atan` and `atan2`, the angle of a point, in radians, and the same in half
+///   turns: `asin_pi`, `acos_pi`, `atan_pi` and `atan2_pi`;
 /// - `hypot`, the length of a hypotenuse, and `recip_sqrt`, the reciprocal of a square root.
 ///
 /// The `_round` form of each, as `exp_round`, takes a [`RoundingMode`](crate::RoundingMode), and
@@ -501,6 +503,9 @@ mod word;
 /// // In half turns, the sine and the cosine of a quarter turn are exact.
 /// let (sin, cos) = f16::from_f64(0.5).sin_cos_pi();
 /// assert!(sin == f16::ONE && cos == f16::ZERO);
+/// // The angle of the point (-1, 1), in radians and in half turns.
+/// assert_eq!(f16::ONE.atan2(&-f16::ONE).to_bits(), 0x40b6);
+/// assert!(f16::ONE.atan2_pi(&-f16::ONE) == f16::from_f64(0.75));
 /// // E4M3 has no infinity: the logarithm of a zero is its NaN, with a sign.
 /// assert_eq!(f8e4m3::ZERO.ln().to_bits(), 0xff);
 /// # }

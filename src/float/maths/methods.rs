@@ -152,6 +152,52 @@ macro_rules! float_functions {
       /// unsupported [`X87`](crate::X87) operand gives the default NaN.
       circular::tan_pi => tan_pi_round, "tan(π * self)";
 
+      /// The angle is in radians, from `-π/2` to `π/2`. A zero comes back as it is. A magnitude
+      /// above 1, an infinity included, gives the default NaN. A NaN comes back quieted, and an
+      /// unsupported [`X87`](crate::X87) operand gives the default NaN.
+      inverse::asin => asin_round, "asin(self)";
+
+      /// The angle is in radians, from `+0`, for 1, to `π`. A magnitude above 1, an infinity
+      /// included, gives the default NaN. A NaN comes back quieted, and an unsupported
+      /// [`X87`](crate::X87) operand gives the default NaN.
+      inverse::acos => acos_round, "acos(self)";
+
+      /// The angle is in radians, from `-π/2` to `π/2`, which the infinities give, rounded as any
+      /// other. A zero comes back as it is. A NaN comes back quieted, and an unsupported
+      /// [`X87`](crate::X87) operand gives the default NaN.
+      inverse::atan => atan_round, "atan(self)";
+
+      /// The angle is in half turns, from -1/2 to 1/2. A zero comes back as it is. A magnitude
+      /// above 1, an infinity included, gives the default NaN. A NaN comes back quieted, and an
+      /// unsupported [`X87`](crate::X87) operand gives the default NaN.
+      inverse::asin_pi => asin_pi_round, "asin(self) / π";
+
+      /// The angle is in half turns, from `+0`, for 1, to 1. A magnitude above 1, an infinity
+      /// included, gives the default NaN. A NaN comes back quieted, and an unsupported
+      /// [`X87`](crate::X87) operand gives the default NaN.
+      inverse::acos_pi => acos_pi_round, "acos(self) / π";
+
+      /// The angle is in half turns, from -1/2 to 1/2, which the infinities give. A zero comes back
+      /// as it is. A NaN comes back quieted, and an unsupported [`X87`](crate::X87) operand gives
+      /// the default NaN.
+      inverse::atan_pi => atan_pi_round, "atan(self) / π";
+
+      /// It is the angle of the point `(x, self)` in radians, from `-π` to `π`. A NaN operand comes
+      /// first: the first of them comes back quieted, and an unsupported [`X87`](crate::X87)
+      /// operand gives the default NaN. The result has the sign of `self`. A zero `self` gives a
+      /// zero for a positive `x` and for `+0`, and `π` for a negative `x` and for `-0`. Any other
+      /// `self` gives `π/2` for a zero `x`. An infinite `x` gives a zero or `π` in the same way, an
+      /// infinite `self` `π/2`, and two infinities `π/4` or `3π/4`.
+      inverse::atan2 => atan2_round, "atan2(self, x)", x;
+
+      /// It is the angle of the point `(x, self)` in half turns, from -1 to 1. A NaN operand comes
+      /// first: the first of them comes back quieted, and an unsupported [`X87`](crate::X87)
+      /// operand gives the default NaN. The result has the sign of `self`. A zero `self` gives a
+      /// zero for a positive `x` and for `+0`, and 1 for a negative `x` and for `-0`. Any other
+      /// `self` gives 1/2 for a zero `x`. An infinite `x` gives a zero or 1 in the same way, an
+      /// infinite `self` 1/2, and two infinities 1/4 or 3/4.
+      inverse::atan2_pi => atan2_pi_round, "atan2(self, x) / π", x;
+
       /// It overflows only where the exact value does. An infinity and anything but a signaling NaN
       /// give `+∞`, and otherwise the first NaN operand comes back quieted. A zero gives the
       /// magnitude of the other operand, `+0` for two. An unsupported [`X87`](crate::X87) operand
