@@ -38,6 +38,25 @@ mod sealed {
     /// The shortest decimal of the magnitude of the value, or zero for a zero. Requires a finite
     /// value.
     fn shortest(&self, token: Token) -> Shortest;
+  use crate::{
+    float::{
+      Float,
+      format::{Binary32, Binary64, FloatLayout, FloatRepr, Spec},
+    },
+    layout::Token,
+  };
+
+  /// Seals the float traits: only `Float`, `f32` and `f64` implement them. It gives the conversions
+  /// of slices the format and the bits of an element.
+  pub trait Sealed: Sized {
+    /// The format.
+    type Format: Spec;
+
+    /// The bits, zero above those of the format.
+    fn word(self, token: Token) -> u128;
+
+    /// The float with the bits `word`, which must be an encoding of the format.
+    fn from_word(word: u128, token: Token) -> Self;
   }
 
   impl<E, M, C, R> Sealed for Float<E, M, C, R>
@@ -48,6 +67,16 @@ mod sealed {
     #[inline]
     fn shortest(&self, token: Token) -> Shortest {
       text::shortest_of::<(E, M, C)>(self.repr.word(token))
+    type Format = (E, M, C);
+
+    #[inline(always)]
+    fn word(self, token: Token) -> u128 {
+      self.repr.word(token)
+    }
+
+    #[inline(always)]
+    fn from_word(word: u128, token: Token) -> Self {
+      Self::wrap(R::from_word(word, token))
     }
   }
 
@@ -55,6 +84,16 @@ mod sealed {
     #[inline]
     fn shortest(&self, _: Token) -> Shortest {
       text::shortest_of::<Binary32>(u128::from(f32::to_bits(*self)))
+    type Format = Binary32;
+
+    #[inline(always)]
+    fn word(self, _: Token) -> u128 {
+      self.to_bits() as u128
+    }
+
+    #[inline(always)]
+    fn from_word(word: u128, _: Token) -> Self {
+      Self::from_bits(word as u32)
     }
   }
 
@@ -62,6 +101,16 @@ mod sealed {
     #[inline]
     fn shortest(&self, _: Token) -> Shortest {
       text::shortest_of::<Binary64>(u128::from(f64::to_bits(*self)))
+    type Format = Binary64;
+
+    #[inline(always)]
+    fn word(self, _: Token) -> u128 {
+      self.to_bits() as u128
+    }
+
+    #[inline(always)]
+    fn from_word(word: u128, _: Token) -> Self {
+      Self::from_bits(word as u64)
     }
   }
 }
