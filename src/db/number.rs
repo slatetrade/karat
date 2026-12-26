@@ -276,10 +276,19 @@ impl<T: CoefficientValue> FromNumber for Coefficient<T> {
       return Err(DbError::UnexpectedType);
     }
     // An `i128` holds 38 digits.
-    if T::COEFFICIENT_DIGITS <= 38 {
-      return Self::from_native(Int::<U128>::from_number(number)?.value());
+    let read = if T::COEFFICIENT_DIGITS <= 38 {
+      Self::from_native(Int::<U128>::from_number(number)?.value())?
+    } else {
+      let coefficient = WideCoefficient::from_number(number)?;
+      T::from_coefficient(coefficient.as_limbs(), Token::new()).map(Self)?
+    };
+    // The text is read into a signed integer, which has no negative zero: the minus of `-0` is
+    // lost there.
+    match number {
+      Number::Text(text) if !T::COEFFICIENT_SIGNED && text.starts_with('-') => {
+        Err(DbError::Negative)
+      }
+      _ => Ok(read),
     }
-    let coefficient = WideCoefficient::from_number(number)?;
-    T::from_coefficient(coefficient.as_limbs(), Token::new()).map(Self)
   }
 }

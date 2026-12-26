@@ -196,21 +196,19 @@ where
 /// native and array storages, through `both!` against the `u128` trial-search oracle.
 #[test]
 fn every_operand_up_to_five_bits() {
+  let msg = "Montgomery inverse must match the modulus".to_string();
+
   macro_rules! check_zero {
     ($ty:ty, $zero:expr) => {{
       let z: $ty = $zero;
       assert_eq!(both!(UnsignedMath::inv_ring(&z)), Some(z));
       for inv in [0u64, 1, 19, u64::MAX] {
-        assert_eq!(both!(UnsignedMath::mul_redc(&z, &z, &z, inv)), z);
-        assert_eq!(
-          both!(UnsignedMath::checked_mul_redc(&z, &z, &z, inv)),
-          Some(z)
-        );
-        assert_eq!(both!(UnsignedMath::square_redc(&z, &z, inv)), z);
-        assert_eq!(
-          both!(UnsignedMath::checked_square_redc(&z, &z, inv)),
-          Some(z)
-        );
+        assert_eq!(both!(UnsignedMath::checked_mul_redc(&z, &z, &z, inv)), None);
+        assert_eq!(both!(UnsignedMath::checked_square_redc(&z, &z, inv)), None);
+        panics_here!(z.mul_redc(&z, &z, inv), msg);
+        panics_here!(UnsignedMath::mul_redc(&z, &z, &z, inv), msg);
+        panics_here!(z.square_redc(&z, inv), msg);
+        panics_here!(UnsignedMath::square_redc(&z, &z, inv), msg);
       }
     }};
   }
@@ -869,11 +867,13 @@ fn montgomery_in_constant_contexts() {
   );
   const WIDE_SQ_CARRY: u256 =
     u256::from_limbs([u64::MAX - 2, u64::MAX, u64::MAX, u64::MAX]).square_redc(&u256::MAX, 1);
-  const ZERO_BITS_MUL: Uint<U0, [u64; 0]> = Uint::<U0, [u64; 0]>::ZERO.mul_redc(
+  const ZERO_BITS_MUL: Option<Uint<U0, [u64; 0]>> = Uint::<U0, [u64; 0]>::ZERO.checked_mul_redc(
     &Uint::<U0, [u64; 0]>::ZERO,
     &Uint::<U0, [u64; 0]>::ZERO,
     0,
   );
+  const ZERO_BITS_SQ: Option<Uint<U0, [u64; 0]>> =
+    Uint::<U0, [u64; 0]>::ZERO.checked_square_redc(&Uint::<U0, [u64; 0]>::ZERO, 0);
 
   assert_eq!(INV_RING_101, Some(u7::new(109)));
   assert_eq!(INV_RING_EVEN, None);
@@ -889,7 +889,8 @@ fn montgomery_in_constant_contexts() {
   assert_eq!(WIDE_INV_RING, Some(u256::MAX));
   assert_eq!(WIDE_CARRY, u256::from_limbs([4, 0, 0, 0]));
   assert_eq!(WIDE_SQ_CARRY, u256::from_limbs([4, 0, 0, 0]));
-  assert_eq!(ZERO_BITS_MUL, Uint::<U0, [u64; 0]>::ZERO);
+  assert_eq!(ZERO_BITS_MUL, None);
+  assert_eq!(ZERO_BITS_SQ, None);
 }
 
 /// Named edge cases: one bit (`inv_ring(1) == Some(1)` and `1.mul_redc(1, 1, u64::MAX) == 0`),
