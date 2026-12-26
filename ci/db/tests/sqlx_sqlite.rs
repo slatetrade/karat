@@ -3,7 +3,7 @@
 
 use karat::{
   Ceiling, Decimal, Down, FixedBits, Floor, H256, HalfDown, HalfEven, HalfUp, Int, NonZeroUint,
-  Rounded, RoundingPolicy, Scaled, Uint, Up, Up05, Wrapping,
+  Rounded, RoundingPolicy, Saturating, Scaled, Uint, Up, Up05, Wrapping,
   db::{CanonicalText, Coefficient, DbError, OrderedBytes},
   typenum::{U8, U10, U11, U12, U16, U30, U63, U64, U65},
   u31, u63, u256,
@@ -352,6 +352,9 @@ fn a_null_is_none_or_an_error() {
     Int<U64>: "i";
     u63: "i";
     NonZeroUint<U63>: "i";
+    Wrapping<i64>: "i";
+    Saturating<i64>: "i";
+    Wrapping<f64>: "r";
     Rounded<Price, HalfEven>: "r";
     H256: "y";
     FixedBits<U12>: "y";
