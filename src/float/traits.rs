@@ -10,7 +10,7 @@ use core::{
 };
 
 use super::{
-  Float, FloatClass, FloatSource, IntFromFloat,
+  Float, FloatClass, FloatSource, IntFromFloat, convert,
   format::{
     Binary32, Binary64, Binary128, FloatLayout, FloatRepr, InfinityEncoding, NanEncoding, Spec,
   },
@@ -433,7 +433,7 @@ pub trait BinaryFloat:
   #[must_use]
   #[inline]
   fn to_int_checked<I: IntFromFloat>(&self) -> Option<I> {
-    I::truncated(self.unpacked(Token::new()), Token::new())
+    convert::rounded(self.unpacked(Token::new()), RoundingMode::Down).ok()
   }
 
   /// Converts the value, truncated toward zero, to the integer `I`, or to the bound of its range
@@ -442,7 +442,7 @@ pub trait BinaryFloat:
   #[must_use]
   #[inline]
   fn to_int_saturating<I: IntFromFloat>(&self) -> I {
-    I::saturated(self.unpacked(Token::new()), Token::new())
+    convert::saturated(self.unpacked(Token::new()))
   }
 
   /// Converts the value, truncated toward zero, to the integer `I`.

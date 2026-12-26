@@ -32,7 +32,7 @@ use crate::{
   WholeBytes, WidenFrom,
   bigint::floats,
   int::{
-    float::{FloatFormat, FloatParts, float_parts_f64},
+    float::{FloatFormat, FloatParts, Leading, float_parts_f64},
     parse_errors,
   },
   integer::cast::try_cast,
@@ -128,7 +128,7 @@ macro_rules! unbox_as_is {
   )+};
 }
 
-unbox_as_is!(bool, u8, u32, u64, Ordering);
+unbox_as_is!(bool, u8, u32, u64, Ordering, Leading);
 
 // An array is its own result: the high half of a signed product, which a heap storage returns as
 // the array that the integer of the row wraps.
@@ -512,6 +512,7 @@ macro_rules! common_rows {
       for format in [FloatFormat::F64, FloatFormat::F32] {
         row!($core::float_bits(&x => a; format));
       }
+      row!($core::leading(&x => a));
       // The conversions with the non-zero storage, which is the pointer itself, keep it.
       let y = x.clone();
       let before = address(y.array());
@@ -620,6 +621,9 @@ macro_rules! common_rows {
       for mode in bigint::MODES {
         row!($core::from_float(parts, mode, bits));
       }
+    }
+    for rounded in floats::wide_samples(bits, signed) {
+      row!($core::place_wide(rounded));
     }
   }};
 }

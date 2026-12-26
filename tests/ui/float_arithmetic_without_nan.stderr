@@ -1,0 +1,27 @@
+error[E0369]: cannot add `karat::Float<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UTerm, B1>, B1>, FiniteOnly, u8>` to `karat::Float<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UTerm, B1>, B1>, FiniteOnly, u8>`
+ --> tests/ui/float_arithmetic_without_nan.rs:5:23
+  |
+5 |   let _ = f6e2m3::ONE + f6e2m3::ONE;
+  |           ----------- ^ ----------- karat::Float<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UTerm, B1>, B1>, FiniteOnly, u8>
+  |           |
+  |           karat::Float<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UTerm, B1>, B1>, FiniteOnly, u8>
+  |
+note: `FiniteOnly` does not implement `NanEncoding`
+ --> src/float/format.rs
+  |
+  | pub struct FiniteOnly;
+  | ^^^^^^^^^^^^^^^^^^^^^ `FiniteOnly` is defined in another crate
+
+error[E0599]: the method `add_round` exists for struct `karat::Float<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UTerm, B1>, B1>, FiniteOnly, u8>`, but its trait bounds were not satisfied
+ --> tests/ui/float_arithmetic_without_nan.rs:6:23
+  |
+6 |   let _ = f6e2m3::ONE.add_round(&f6e2m3::ONE, RoundingMode::HalfEven);
+  |                       ^^^^^^^^^
+  |
+ ::: src/float/format.rs
+  |
+  | pub struct FiniteOnly;
+  | --------------------- doesn't satisfy `FiniteOnly: NanEncoding`
+  |
+  = note: the following trait bounds were not satisfied:
+          `FiniteOnly: NanEncoding`

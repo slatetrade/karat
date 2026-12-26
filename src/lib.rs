@@ -266,7 +266,8 @@
 //! to the nearest float, and by `From` where the float holds every value of the width. From a
 //! float, `const fn`s truncate toward zero, checked, saturating or strict, as the unstable native
 //! conversions do, round with a [`RoundingMode`], or take only an integer, with the error
-//! [`FromFloatError`] (see [Floats](Uint#floats)).
+//! [`FromFloatError`] (see [Floats](Uint#floats)). The same conversions exist with every
+//! [`Float`], generic over the format, and as `const fn`s for [`aliases::f128`].
 //!
 //! Generic code reaches the same items through traits, each with one implementation for every
 //! storage of a kind and for the ten fixed-width native integers (`u8` to `u128` and `i8` to
@@ -642,13 +643,17 @@
 //! in a mode, saturating, checked and exact, and to them, rounds to an integral value in every
 //! mode, and steps to the next value up and down, as `const fn`s. A conversion rounds the exact
 //! value once, and so does one between any two formats through [`aliases::f128`], which holds
-//! every value of every format. [`FloatSource`] converts any float and any native integer into any
-//! float with one rounding, [`FloatWidenFrom`] widens a float into the formats that hold every
-//! value of its own, checked by the compiler, and [`IntFromFloat`] takes a float into a native
-//! integer, truncated. `Display`, `Debug` and the exponent formats write the shortest digits that
-//! identify a value in its own format, laid out as those of `f32` and `f64`: an [`aliases::f16`]
-//! nearest to 0.1 writes `0.1`. With a precision they write the exact value, rounded once, half to
-//! even.
+//! every value of every format. [`FloatSource`] converts any float, any native integer or its
+//! [`core::num::NonZero`], and any [`Uint`], [`Int`] and non-zero integer into any float with one
+//! rounding, [`FloatWidenFrom`] widens a float into the formats that hold every value of its own,
+//! checked by the compiler, and [`IntFromFloat`] takes a float into a native integer, or a
+//! [`Uint`] or an [`Int`], truncated. The formats that have NaNs add, subtract and multiply, with
+//! the operators to nearest, ties to even, and with `add_round`, `sub_round` and `mul_round` in
+//! every [`RoundingMode`], each result rounded once; [`FloatNan`] has the arithmetic for generic
+//! code. `Display`, `Debug` and the exponent formats write the shortest digits that identify a
+//! value in its own format, laid out as those of `f32` and `f64`: an [`aliases::f16`] nearest to
+//! 0.1 writes `0.1`. With a precision they write the exact value, rounded once, half to even.
+//! Division and parsing are still to come.
 //!
 //! ```
 //! use karat::{FloatClass, aliases::f16, bf16, f80};
@@ -676,7 +681,10 @@
 //! targets the final binary has to choose how that crate provides them, as [`Atomic`] describes.
 //! [`AtomicDecimal`] provides atomic [`Decimal`] cells over native storages with `fetch_max`,
 //! `fetch_min`, `fetch_checked_*` and `fetch_saturating_*` bounded by the decimal type's range.
-//! With the `serde` feature, `Atomic<T>` serializes and deserializes as `T`.
+//! [`AtomicBits`] provides atomic [`FixedBits`], sets of flags, with `fetch_and`, `fetch_or`,
+//! `fetch_xor` and `fetch_nand`, and with `bit_set`, `bit_clear` and `bit_toggle`, which change one
+//! bit and return its previous value. With the `serde` feature, `Atomic<T>` serializes and
+//! deserializes as `T`.
 //!
 //! ```
 //! use core::sync::atomic::Ordering;

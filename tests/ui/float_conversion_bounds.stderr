@@ -7,16 +7,16 @@ error[E0277]: `str` does not convert into a float
   |           required by a bound introduced by this call
   |
   = help: the trait `FloatSource` is not implemented for `str`
-  = note: the sources are every `Float`, `f32`, `f64`, the native integers, and references to them
+  = note: the sources are every `Float`, `f32`, `f64`, `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, the native integers and their `NonZero`, and references to them
   = help: the following other types implement trait `FloatSource`:
             &S
+            NonZeroInt<B, R>
+            NonZeroUint<B, R>
+            Uint<B, R>
             f32
             f64
             i128
             i16
-            i32
-            i64
-            i8
           and $N others
   = note: required for `&str` to implement `FloatSource`
 note: required by a bound in `karat::float::convert::<impl karat::Float<E, M, C, R>>::round_from`
@@ -36,16 +36,16 @@ error[E0277]: `&str` does not convert into a float
   |           required by a bound introduced by this call
   |
   = help: the trait `Sized` is not implemented for `str`
-  = note: the sources are every `Float`, `f32`, `f64`, the native integers, and references to them
+  = note: the sources are every `Float`, `f32`, `f64`, `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, the native integers and their `NonZero`, and references to them
   = help: the following other types implement trait `FloatSource`:
             &S
+            NonZeroInt<B, R>
+            NonZeroUint<B, R>
+            Uint<B, R>
             f32
             f64
             i128
             i16
-            i32
-            i64
-            i8
           and $N others
   = note: required for `&str` to implement `FloatSource`
 note: required by a bound in `karat::float::convert::<impl karat::Float<E, M, C, R>>::round_from`
@@ -64,7 +64,7 @@ error[E0277]: `f32` is not an integer that a float converts into
   |                     |
   |                     required by a bound introduced by this call
   |
-  = note: the integers are `u8` to `u128`, `i8` to `i128`, `usize` and `isize`
+  = note: the integers are `Uint`, `Int`, `u8` to `u128`, `i8` to `i128`, `usize` and `isize`
   = help: the following other types implement trait `IntFromFloat`:
             i128
             i16
