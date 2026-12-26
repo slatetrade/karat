@@ -204,7 +204,7 @@ When `Repr` is omitted, `karat` selects the smallest signed storage that holds `
 - **Explicit rounding (`RoundingMode`):** `Up`, `Down`, `Ceiling`, `Floor`, `HalfUp`, `HalfDown`, `HalfEven`, and `Up05` (`ROUND_05UP`), used by `round_to`, `quantize`, `div_round`, `round_significant`, `round_from_f64`/`f32`, and `from_f64_shortest`/`f32`.
 - **Parts & queries:** `trunc`, `fract`, `floor`, `ceil`, `is_integer`, `is_multiple_of`, `order_of_magnitude`, `significant_digits`, and `fraction_digits`.
 - **Parsing & formatting:** `const fn parse`, `FromStr`, and compile-time `dec!(...)` literals accept General Decimal Arithmetic strings and Rust `_` separators (`-1.5`, `+.5`, `5.`, `2.5E-3`, `1_000`), rejecting `NaN`/infinities as `NotFinite`. `Display` emits shortest exact notation; `{:e}`/`{:E}` emit scientific notation; `{:#e}`/`{:#E}` emit engineering notation. Format precision zero-pads without rounding.
-- **Float interchange:** `to_f64` and `to_f32` round once to nearest-even. `round_from_f64` reads exact IEEE 754 binary value; `from_f64_shortest` reads shortest decimal representation (so `0.1_f64` reads as `0.1`).
+- **Float interchange:** `to_f64` and `to_f32` round once to nearest-even. `round_from_f64` reads exact IEEE 754 binary value; `from_f64_shortest` reads shortest decimal representation (so `0.1_f64` reads as `0.1`). The same for every `Float`: `round_from_float`, `from_float_shortest`, `to_f128`, and `T::round_from(&decimal, mode)` in any rounding mode.
 
 ### `Scaled<D>`
 

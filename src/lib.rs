@@ -64,7 +64,9 @@
 //! the assignments `+=` and `-=` of [`DecimalAssign`] and these constants, which a generic
 //! `const fn` can read.
 //! [`ExactMul`], [`WidenTo`], [`ConvertTo`] and [`DivRound`] have the methods between decimal
-//! types, and [`DecimalFloat`] the conversions with the floats. Code generic over the storage adds
+//! types, and [`DecimalFloat`] the conversions with `f64`, `f32` and every [`Float`] — the exact
+//! binary value rounded in any [`RoundingMode`], the shortest text that identifies the float in
+//! its own format, and [`FloatSource`] into any float. Code generic over the storage adds
 //! the bound `Decimal<I, F, R>: FixedDecimal`. The trait methods are not `const`, so constant
 //! contexts call the inherent `const fn`s.
 //!
@@ -644,8 +646,9 @@
 //! mode, and steps to the next value up and down, as `const fn`s. A conversion rounds the exact
 //! value once, and so does one between any two formats through [`aliases::f128`], which holds
 //! every value of every format. [`FloatSource`] converts any float, any native integer or its
-//! [`core::num::NonZero`], and any [`Uint`], [`Int`] and non-zero integer into any float with one
-//! rounding, [`FloatWidenFrom`] widens a float into the formats that hold every value of its own,
+//! [`core::num::NonZero`], any [`Uint`], [`Int`] and non-zero integer, and any [`Decimal`] and
+//! [`Scaled`] into any float with one rounding, [`FloatWidenFrom`] widens a float into the formats
+//! that hold every value of its own,
 //! checked by the compiler, and [`IntFromFloat`] takes a float into a native integer, or a
 //! [`Uint`] or an [`Int`], truncated. The formats that have NaNs add, subtract, multiply, divide
 //! and take square roots, with the operators to nearest, ties to even, and with `add_round`,

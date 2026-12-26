@@ -39,7 +39,8 @@ use super::{
   ops::overflow,
 };
 use crate::{
-  FromFloatError, Int, Uint,
+  BinaryFloat, FloatSource, FromFloatError, Int, Uint,
+  float::convert::{Source, Unpacked},
   layout::{InlineStorage, Layout, StorageCore, Token},
   rounding::RoundingMode,
   width::FillsRepr,
@@ -323,6 +324,30 @@ macro_rules! heap_decimals {
     }
 
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
+    impl<I, F, B, const N: usize> Source for Decimal<I, F, $integer<B, $pointer<[u64; N]>>>
+    where
+      B: FillsRepr<[u64; N]>,
+      $integer<B, [u64; N]>: InlineStorage,
+      (I, F): Layout<$integer<B, $pointer<[u64; N]>>>,
+      Decimal<I, F, $integer<B, [u64; N]>>: ConstFixedDecimal + DecimalFloat,
+    {
+      #[inline]
+      fn unpacked(&self, token: Token) -> Unpacked {
+        Source::unpacked(&self.to_inline(), token)
+      }
+    }
+
+    #[cfg_attr(docsrs, doc(cfg($cfg)))]
+    impl<I, F, B, const N: usize> FloatSource for Decimal<I, F, $integer<B, $pointer<[u64; N]>>>
+    where
+      B: FillsRepr<[u64; N]>,
+      $integer<B, [u64; N]>: InlineStorage,
+      (I, F): Layout<$integer<B, $pointer<[u64; N]>>>,
+      Decimal<I, F, $integer<B, [u64; N]>>: ConstFixedDecimal + DecimalFloat,
+    {
+    }
+
+    #[cfg_attr(docsrs, doc(cfg($cfg)))]
     impl<I, F, B, const N: usize> DecimalFloat for Decimal<I, F, $integer<B, $pointer<[u64; N]>>>
     where
       B: FillsRepr<[u64; N]>,
@@ -353,6 +378,15 @@ macro_rules! heap_decimals {
       }
 
       #[inline]
+      fn round_from_float<S: BinaryFloat>(
+        value: S,
+        mode: RoundingMode,
+      ) -> Result<Self, FromFloatError> {
+        <Decimal<I, F, $integer<B, [u64; N]>> as DecimalFloat>::round_from_float(value, mode)
+          .map(Self::from_inline)
+      }
+
+      #[inline]
       fn from_f64_shortest(value: f64, mode: RoundingMode) -> Result<Self, FromFloatError> {
         <Decimal<I, F, $integer<B, [u64; N]>> as DecimalFloat>::from_f64_shortest(value, mode)
           .map(Self::from_inline)
@@ -362,6 +396,14 @@ macro_rules! heap_decimals {
       fn from_f32_shortest(value: f32, mode: RoundingMode) -> Result<Self, FromFloatError> {
         <Decimal<I, F, $integer<B, [u64; N]>> as DecimalFloat>::from_f32_shortest(value, mode)
           .map(Self::from_inline)
+      }
+
+      #[inline]
+      fn from_float_shortest<S: BinaryFloat>(
+        value: S,
+        mode: RoundingMode,
+      ) -> Result<Self, FromFloatError> {
+        Self::from_float_shortest(value, mode)
       }
     }
 

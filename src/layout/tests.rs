@@ -684,7 +684,8 @@ fn buffer_lengths_of_every_storage() {
 
 /// Checks, against `num-bigint`, that the float scratch of `R`, a storage of `bits` bits whose
 /// coefficient takes `limbs` limbs, is the fewest limbs, at least `limbs`, that hold
-/// `bits(5^d) + 55` bits, for the `d` digits that `R` holds.
+/// `bits(5^d) + 55` bits, and the wide float scratch `bits(5^d) + 115` bits, for the `d` digits
+/// that `R` holds.
 #[inline(never)]
 fn check_float_length<R: Value>(bits: u32, limbs: usize) {
   let digits = bigint::max_exp(&bigint::max(bits, R::SIGNED));
@@ -693,6 +694,14 @@ fn check_float_length<R: Value>(bits: u32, limbs: usize) {
     .find(|&count| power_bits + 55 <= 64 * count as u64)
     .expect("a count of limbs");
   assert_eq!(<R::FloatLen as Unsigned>::USIZE, fewest, "{digits} digits");
+  let wide = (limbs..)
+    .find(|&count| power_bits + 115 <= 64 * count as u64)
+    .expect("a count of limbs");
+  assert_eq!(
+    <R::WideFloatLen as Unsigned>::USIZE,
+    wide,
+    "{digits} digits (wide)"
+  );
 }
 
 #[test]
