@@ -25,11 +25,7 @@ use core::{
   num::ParseIntError,
   str::FromStr,
 };
-use std::{
-  borrow::Cow,
-  format,
-  string::{String, ToString},
-};
+use std::{borrow::Cow, format, string::ToString, vec::Vec};
 
 use ::async_graphql::{
   Description, InputType, InputValueError, InputValueResult, Number, Scalar, ScalarType, TypeName,
@@ -40,8 +36,11 @@ use crate::{
   BytesRepr, CheckedCastFrom, Decimal, FitsBits, FitsBytes, FixedBits, FixedByteSeq, FixedBytes,
   FixedHash, FixedNonZero, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint,
   NonZeroUintRepr, ParseBytesError, ParseError, Rounded, Saturating, Scaled, Storage,
-  TryFromSliceError, Uint, UintRepr, Wrapping, bytes::repr::check_hex_str, int::parse_errors,
-  integer::Parts, layout::Token,
+  TryFromSliceError, Uint, UintRepr, Wrapping,
+  bytes::repr::check_hex_str,
+  int::{parse_errors, work::WorkBuf},
+  integer::Parts,
+  layout::Token,
 };
 
 // With `async-graphql/boxed-trait`, the expansion of `#[Scalar]` writes a bare `Box`, which a build
@@ -143,28 +142,31 @@ where
   }
 }
 
-/// Strips a `0x` or `0X` prefix after any leading `+` or `-` and returns the digits for the
-/// type's parser along with their radix: 16 after the prefix, and 10 otherwise. The parser of the
-/// type reads the sign or refuses it.
-fn split_radix(text: &str) -> Result<(Cow<'_, str>, u32), ParseIntError> {
+/// Gives `parse` the digits of an integer's text, after the sign, and their radix: 16 after `0x` or
+/// `0X`, which goes, and 10 otherwise. The parser of the type reads the sign or refuses it.
+fn parse_text<T>(
+  text: &str,
+  parse: impl FnOnce(&[u8], u32) -> Result<T, ParseIntError>,
+) -> Result<T, ParseIntError> {
   let sign = usize::from(text.starts_with(['+', '-']));
   let Some(digits) = text[sign..]
     .strip_prefix('0')
     .and_then(|rest| rest.strip_prefix(['x', 'X']))
   else {
-    return Ok((Cow::Borrowed(text), 10));
+    return parse(text.as_bytes(), 10);
   };
   // The parser would read a second sign, after the prefix.
   if !digits.starts_with(|first: char| first.is_ascii_hexdigit()) {
     return Err(parse_errors::INVALID_DIGIT);
   }
   if sign == 0 {
-    return Ok((Cow::Borrowed(digits), 16));
+    return parse(digits.as_bytes(), 16);
   }
-  let mut without_prefix = String::with_capacity(text.len() - 2);
-  without_prefix.push_str(&text[..1]);
-  without_prefix.push_str(digits);
-  Ok((Cow::Owned(without_prefix), 16))
+  // The prefix stands between the sign and the digits, so they are joined in a block of their own.
+  let mut joined = Vec::with_capacity(sign + digits.len());
+  joined.extend_from_slice(&text.as_bytes()[..sign]);
+  joined.extend_from_slice(digits.as_bytes());
+  parse(&WorkBuf::new(joined), 16)
 }
 
 /// Reads an integer: the digits of a text and their radix with `parse`, and an integer literal
@@ -178,9 +180,7 @@ where
 {
   let cast = match value {
     Value::String(text) => {
-      return split_radix(text)
-        .and_then(|(digits, radix)| parse(digits.as_bytes(), radix))
-        .map_err(ScalarError::Text);
+      return parse_text(text, parse).map_err(ScalarError::Text);
     }
     Value::Number(number) => {
       if let Some(literal) = number.as_u64() {
