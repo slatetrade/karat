@@ -17,7 +17,8 @@ use crate::{Rounded, Saturating, Wrapping};
 #[cfg(any(
   feature = "diesel-mariadb",
   feature = "diesel-mysql",
-  feature = "diesel-postgres"
+  feature = "diesel-postgres",
+  feature = "diesel-sqlite"
 ))]
 #[macro_use]
 mod backend;
@@ -31,6 +32,8 @@ mod buffer;
 pub(super) mod mysql;
 #[cfg(feature = "diesel-postgres")]
 pub(super) mod postgres;
+#[cfg(feature = "diesel-sqlite")]
+mod sqlite;
 
 /// A `Rounded` is written as the decimal in it, where a backend writes that.
 #[cfg_attr(docsrs, doc(cfg(feature = "diesel")))]

@@ -114,6 +114,10 @@ diesel-postgres = ["diesel", "diesel/postgres_backend"]
 # every integer type of theirs, bytes and texts.
 diesel-mysql = ["diesel", "diesel/mysql_backend"]
 diesel-mariadb = ["diesel", "diesel/mariadb_backend"]
+# SQLite through `diesel`: integers of 64 bits, bytes and texts, and no decimal, since SQLite has
+# none. `diesel` has no backend for it without its library, so this feature links that of the
+# system, or the one that the feature `bundled` of `libsqlite3-sys` builds.
+diesel-sqlite = ["diesel", "diesel/sqlite"]
 # `zeroize` (`1`) without its default features: pure `no_std` zeroing of all mutable inline and
 # `Box` storages, and of each heap block that karat allocates for itself before it is freed.
 # `alloc` and `std` forward `zeroize?/alloc` and `zeroize?/std`.

@@ -93,7 +93,7 @@
 //! With every driver:
 //!
 //! - In `COPY … (FORMAT binary)` the server converts nothing: the column must have exactly the type
-//!   that the table above names.
+//!   that the table above names. Through `diesel` such a statement is written only, and not read.
 //! - A value of the server that a type does not hold is a [`DbError`], which
 //!   [`DbError::find`] finds in the error of the driver. A column of another type is the driver's
 //!   own error, `WrongType` in `postgres` and "mismatched types" in `sqlx`, and so is a `NULL` for
@@ -176,7 +176,8 @@
 //! SQLite has no decimal type: a column declared `DECIMAL` turns a text into a float or an integer.
 //! So a decimal has no form of its own there, and writing one does not compile. Choose
 //! [`OrderedBytes`] to compare and sort, [`CanonicalText`] to read by eye, and [`Coefficient`] to
-//! add in SQL. The crate `sqlx`, with the feature `sqlx-sqlite`, writes and reads these types:
+//! add in SQL. The crate `sqlx`, with the feature `sqlx-sqlite`, and the crate `diesel`, with the
+//! feature `diesel-sqlite`, write and read these types:
 //!
 //! | Type | Writes | Reads |
 //! |---|---|---|
@@ -197,9 +198,9 @@
 //! - An `UPDATE` that adds in SQL on a column declared `TEXT` stores a rounded amount that reads
 //!   back without an error. So the columns that the docs of `CanonicalText` and `Coefficient` ask
 //!   for have no declared type.
-//! - A `NULL` is an error for a type that is no `Option`, `UnexpectedNullError` of `sqlx`, although
-//!   the driver itself reads one as 0 and as an empty text. The other errors are those of
-//!   PostgreSQL through `sqlx`.
+//! - A `NULL` is an error for a type that is no `Option`, `UnexpectedNullError` of both crates,
+//!   although `sqlx` itself reads one as 0 and as an empty text. The other errors are those of
+//!   PostgreSQL through the same crate.
 //!
 //! # `Any`
 //!
@@ -255,7 +256,8 @@
 //!   where an `i32` was bound before, and 1.5 is stored as 1069547520, without an error. The four
 //!   bytes of an `i32` are taken for a float in the same way.
 //! - In the text protocol of MySQL and MariaDB a `FLOAT` has six digits, which are enough for every
-//!   value of these formats.
+//!   value of these formats. Another number in such a column is rounded twice there: 1.000487 reads
+//!   into an `f16` as 1.001, and from a prepared statement as 1.
 //! - `raw_sql` on PostgreSQL gives each element of an array the type that was asked for, a `REAL`.
 //!   So it reads an array of `DOUBLE PRECISION` through an `f32`, rounded twice: 1.0004882812509095
 //!   reads as 1, and as 1.001 from a prepared statement. Read such an array with a prepared
@@ -294,6 +296,7 @@ mod ordered;
   feature = "diesel-mariadb",
   feature = "diesel-mysql",
   feature = "diesel-postgres",
+  feature = "diesel-sqlite",
   feature = "postgres-types",
   feature = "sqlx"
 ))]
@@ -312,6 +315,7 @@ mod float;
   feature = "diesel-mariadb",
   feature = "diesel-mysql",
   feature = "diesel-postgres",
+  feature = "diesel-sqlite",
   feature = "postgres-types",
   feature = "sqlx-any",
   feature = "sqlx-mysql",
@@ -323,6 +327,7 @@ mod number;
   feature = "diesel-mariadb",
   feature = "diesel-mysql",
   feature = "diesel-postgres",
+  feature = "diesel-sqlite",
   feature = "postgres-types",
   feature = "sqlx-any",
   feature = "sqlx-mysql",
@@ -424,7 +429,8 @@ mod sealed {
   #[cfg(any(
     feature = "diesel-mariadb",
     feature = "diesel-mysql",
-    feature = "diesel-postgres"
+    feature = "diesel-postgres",
+    feature = "diesel-sqlite"
   ))]
   #[diagnostic::on_unimplemented(
     message = "the type of this column does not hold every value of this integer",
@@ -436,7 +442,8 @@ mod sealed {
   #[cfg(any(
     feature = "diesel-mariadb",
     feature = "diesel-mysql",
-    feature = "diesel-postgres"
+    feature = "diesel-postgres",
+    feature = "diesel-sqlite"
   ))]
   impl FitsIntegerColumn for typenum::B1 {}
 
