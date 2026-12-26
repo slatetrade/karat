@@ -7,9 +7,11 @@ use std::vec::Vec;
 
 use golden::{Digests, Row, Second, Stream};
 
-use super::{Model, division::next_canonical, exact};
+use super::{
+  F80_SPECIAL_PATTERNS, Kind, Model, division::next_canonical, exact, order::model_quiet,
+};
 use crate::{
-  bigint::{MODES, from_limbs, tier},
+  bigint::{MODES, from_limbs, tier, to_limbs},
   float::{
     format::Spec,
     maths::{self, Value},
@@ -18,7 +20,9 @@ use crate::{
 };
 
 mod algebraic;
+mod exponential;
 mod golden;
+mod methods;
 mod numbers;
 
 /// A function in one format, on the bits of its operands.
@@ -30,6 +34,12 @@ enum Function {
 /// The function that the expected results call `name`.
 fn function<F: Spec>(name: &str) -> Function {
   match name {
+    "exp" => Function::One(maths::exponential::exp::<F>),
+    "exp2" => Function::One(maths::exponential::exp2::<F>),
+    "exp10" => Function::One(maths::exponential::exp10::<F>),
+    "exp_m1" => Function::One(maths::exponential::exp_m1::<F>),
+    "exp2_m1" => Function::One(maths::exponential::exp2_m1::<F>),
+    "exp10_m1" => Function::One(maths::exponential::exp10_m1::<F>),
     "hypot" => Function::Two(maths::algebraic::hypot::<F>),
     "recip_sqrt" => Function::One(maths::algebraic::recip_sqrt::<F>),
     _ => panic!("no function is called {name}"),
@@ -218,6 +228,16 @@ impl Evaluated {
   }
 }
 
+/// `mant * 2^(exp2 - 64 N)`, moved by up to two units of its last place: down for a `by` of 0 and 1,
+/// and up for one of 3 and 4.
+fn moved<const N: usize>(mant: &[u64; N], exp2: i64, by: u64) -> ([u64; N], i64) {
+  let value = from_limbs(mant, false) + by - 2u8;
+  // Below a power of two the bits all move up.
+  let zeros = 64 * N as u64 - value.bits();
+  let mant = to_limbs::<N>(&(value << (zeros as usize)), false).expect("a mantissa of N limbs");
+  (mant, exp2 - zeros as i64)
+}
+
 /// Checks an evaluation by itself: it rounds to `expected`, or leaves that to a longer one, which
 /// the `last` does not.
 fn check_step<F: Spec, const N: usize>(
@@ -266,4 +286,57 @@ macro_rules! check_steps {
   }};
 }
 
+/// Checks every evaluation of the function `$function` of one operand by itself, for the operands of
+/// its stream that its cutoffs and its exact cases leave: all of them in the full tier.
+macro_rules! check_unary_steps {
+  (
+    $format:ident, $model:expr, $stream:expr, $function:ident, $cutoff:ident, $at:ident $(, $exact:ident)?
+  ) => {{
+    use $crate::{
+      bigint::tier,
+      float::{round, tests::maths::{calls, check_steps, rounded}},
+    };
+
+    let step = if tier().is_full() { 1 } else { 101 };
+    for (x, _) in calls($model, $stream).into_iter().step_by(step) {
+      let a = round::unpack::<$format>(x);
+      if $cutoff::<$format>(a).is_none() $(&& $exact::<$format>(a).is_none())? {
+        check_steps!($format, $at, 1, (a), rounded::<$format>($function::<$format>(x)));
+      }
+    }
+  }};
+}
+
 pub(super) use check_steps;
+pub(super) use check_unary_steps;
+
+/// Checks that functions of one operand give back a NaN, quieted, and the default NaN for an encoding
+/// that x87 does not support.
+fn check_nans<F: Spec>(model: Model, names: &[&str]) {
+  let sign = 1u128 << (model.bits() - 1);
+  let nan = model.nan_bits().expect("the format has a NaN");
+  let mut operands = std::vec![nan, sign | nan];
+  if let Some(infinity) = model.infinity_bits() {
+    // A quiet and a signaling NaN with a payload.
+    operands.extend([nan | 1, sign | nan | 1, infinity | 1, sign | infinity | 1]);
+  }
+  if model.kind == Kind::X87 {
+    operands.extend(
+      F80_SPECIAL_PATTERNS
+        .into_iter()
+        .filter(|&x| model.decode(x).0.is_unsupported()),
+    );
+  }
+  for name in names {
+    for &x in &operands {
+      let unsupported = model.decode(x).0.is_unsupported();
+      let expected = if unsupported {
+        nan
+      } else {
+        model_quiet(model, x)
+      };
+      let results = results::<F>(name, x, Second::None);
+      assert_eq!(results, [expected; 8], "{name}, {model:?}, {x:#x}");
+    }
+  }
+}
