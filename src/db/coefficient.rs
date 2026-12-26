@@ -191,6 +191,8 @@ where
 
   const COEFFICIENT_DIGITS: u32 = Self::DIGITS;
 
+  const COEFFICIENT_SIGNED: bool = R::SIGNED;
+
   #[inline]
   fn coefficient(&self, _: Token) -> Option<i64> {
     self.repr.twin(Token::new()).checked_convert(Token::new())
@@ -213,6 +215,8 @@ impl<D: CoefficientCore, P> CoefficientCore for Rounded<D, P> {
   type Digits = D::Digits;
 
   const COEFFICIENT_DIGITS: u32 = D::COEFFICIENT_DIGITS;
+
+  const COEFFICIENT_SIGNED: bool = D::COEFFICIENT_SIGNED;
 
   #[inline]
   fn coefficient(&self, token: Token) -> Option<i64> {
