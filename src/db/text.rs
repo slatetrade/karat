@@ -97,6 +97,9 @@ use crate::{
 /// a NOT NULL CHECK (typeof(a) = 'text')
 /// ```
 ///
+/// On MySQL `CHARACTER SET ascii` refuses non-ASCII bytes such as
+/// [`OrderedBytes`](super::OrderedBytes); MariaDB stores them, and reading them back is an error.
+///
 /// A column that is declared `TEXT` on SQLite makes a text of the float that the server computed
 /// before the `CHECK` can see it: 83495913.46989421 and 0.00000001 are stored as
 /// `83495913.46989423`, which reads without an error. One that is declared `DECIMAL` stores

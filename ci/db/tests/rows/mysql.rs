@@ -481,8 +481,13 @@ fn the_documented_columns_refuse_other_values() {
 
   // Bytes, and a text of 30 characters, which the server cuts to 23.
   let client = &mut session::<Text>(mysql_column::canonical_text);
-  let bytes = insert(client, "t", &Bytes::of("1"));
-  assert_eq!(refusal(bytes), code::WRONG_VALUE_FOR_FIELD);
+  if is_mariadb(client) {
+    insert(client, "b", &Bytes::of("1")).unwrap();
+    assert!(one::<Text>(client, "SELECT a FROM b", &[]).is_err());
+  } else {
+    let bytes = insert(client, "t", &Bytes::of("1"));
+    assert_eq!(refusal(bytes), code::WRONG_VALUE_FOR_FIELD);
+  }
   let long = CanonicalText::<Decimal<U21, U8>>::of("123456789012345678901.23456789");
   assert_eq!(refusal(insert(client, "t", &long)), code::DATA_TOO_LONG);
   leave_strict_mode(client);
