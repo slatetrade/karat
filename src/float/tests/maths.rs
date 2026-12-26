@@ -2,6 +2,7 @@
 //! where a function has them, special operands, each evaluation of a function by itself, and the
 //! numbers that the evaluations compute with.
 
+use core::num::FpCategory;
 use num_bigint::BigInt;
 use std::vec::Vec;
 
@@ -22,6 +23,7 @@ use crate::{
 mod algebraic;
 mod exponential;
 mod golden;
+mod logarithm;
 mod methods;
 mod numbers;
 
@@ -40,6 +42,13 @@ fn function<F: Spec>(name: &str) -> Function {
     "exp_m1" => Function::One(maths::exponential::exp_m1::<F>),
     "exp2_m1" => Function::One(maths::exponential::exp2_m1::<F>),
     "exp10_m1" => Function::One(maths::exponential::exp10_m1::<F>),
+    "ln" => Function::One(maths::logarithm::ln::<F>),
+    "log2" => Function::One(maths::logarithm::log2::<F>),
+    "log10" => Function::One(maths::logarithm::log10::<F>),
+    "ln_1p" => Function::One(maths::logarithm::ln_1p::<F>),
+    "log2_1p" => Function::One(maths::logarithm::log2_1p::<F>),
+    "log10_1p" => Function::One(maths::logarithm::log10_1p::<F>),
+    "log" => Function::Two(maths::logarithm::log::<F>),
     "hypot" => Function::Two(maths::algebraic::hypot::<F>),
     "recip_sqrt" => Function::One(maths::algebraic::recip_sqrt::<F>),
     _ => panic!("no function is called {name}"),
@@ -257,6 +266,12 @@ fn check_step<F: Spec, const N: usize>(
   Evaluated::new(approx)
 }
 
+/// Whether a result comes from a cutoff, an exact case or an evaluation. A special value does not:
+/// the default NaN, a pole, a zero, an infinity, a NaN operand.
+fn is_evaluated(value: Value) -> bool {
+  matches!(value, Value::Number(number) if matches!(number.category, FpCategory::Normal))
+}
+
 /// Checks every evaluation of a function in the format `$format` by itself, with `$at` in each
 /// number of limbs that `ladder!` gives it with `$small`: each rounds to `$expected`, and each
 /// meets the one in ten limbs. A result alone does not show an error in a longer evaluation, which
@@ -287,21 +302,26 @@ macro_rules! check_steps {
 }
 
 /// Checks every evaluation of the function `$function` of one operand by itself, for the operands of
-/// its stream that its cutoffs and its exact cases leave: all of them in the full tier.
+/// its stream that its special values, its cutoffs and its exact cases leave: all of them in the
+/// full tier.
 macro_rules! check_unary_steps {
   (
     $format:ident, $model:expr, $stream:expr, $function:ident, $cutoff:ident, $at:ident $(, $exact:ident)?
   ) => {{
     use $crate::{
       bigint::tier,
-      float::{round, tests::maths::{calls, check_steps, rounded}},
+      float::{round, tests::maths::{calls, check_steps, is_evaluated, rounded}},
     };
 
     let step = if tier().is_full() { 1 } else { 101 };
     for (x, _) in calls($model, $stream).into_iter().step_by(step) {
-      let a = round::unpack::<$format>(x);
-      if $cutoff::<$format>(a).is_none() $(&& $exact::<$format>(a).is_none())? {
-        check_steps!($format, $at, 1, (a), rounded::<$format>($function::<$format>(x)));
+      let (a, value) = (round::unpack::<$format>(x), $function::<$format>(x));
+      // An operand with a special value is none that a cutoff, an exact case or an evaluation takes.
+      if is_evaluated(value)
+        && $cutoff::<$format>(a).is_none()
+        $(&& $exact::<$format>(a).is_none())?
+      {
+        check_steps!($format, $at, 1, (a), rounded::<$format>(value));
       }
     }
   }};
@@ -310,9 +330,8 @@ macro_rules! check_unary_steps {
 pub(super) use check_steps;
 pub(super) use check_unary_steps;
 
-/// Checks that functions of one operand give back a NaN, quieted, and the default NaN for an encoding
-/// that x87 does not support.
-fn check_nans<F: Spec>(model: Model, names: &[&str]) {
+/// Every kind of NaN of a format, and the encodings that x87 does not support.
+fn nan_operands(model: Model) -> Vec<u128> {
   let sign = 1u128 << (model.bits() - 1);
   let nan = model.nan_bits().expect("the format has a NaN");
   let mut operands = std::vec![nan, sign | nan];
@@ -327,8 +346,15 @@ fn check_nans<F: Spec>(model: Model, names: &[&str]) {
         .filter(|&x| model.decode(x).0.is_unsupported()),
     );
   }
+  operands
+}
+
+/// Checks that functions of one operand give back a NaN, quieted, and the default NaN for an encoding
+/// that x87 does not support.
+fn check_nans<F: Spec>(model: Model, names: &[&str]) {
+  let nan = model.nan_bits().expect("the format has a NaN");
   for name in names {
-    for &x in &operands {
+    for x in nan_operands(model) {
       let unsupported = model.decode(x).0.is_unsupported();
       let expected = if unsupported {
         nan
@@ -337,6 +363,36 @@ fn check_nans<F: Spec>(model: Model, names: &[&str]) {
       };
       let results = results::<F>(name, x, Second::None);
       assert_eq!(results, [expected; 8], "{name}, {model:?}, {x:#x}");
+    }
+  }
+}
+
+/// Checks that a function of two operands gives back the first NaN of them, quieted, and the default
+/// NaN if either is an encoding that x87 does not support.
+fn check_nan_pairs<F: Spec>(model: Model, name: &str) {
+  let nans = nan_operands(model);
+  let one = exact::encode(model, false, &BigInt::from(1u8), 0);
+  let minus_one = exact::encode(model, true, &BigInt::from(1u8), 0);
+  let infinity = model.infinity_bits().unwrap_or(one);
+  let others = [0, one, minus_one, model.max_bits(), infinity];
+  let nan = model.nan_bits().expect("the format has a NaN");
+  let check = |x: u128, y: u128, first: u128| {
+    let unsupported = [x, y].map(|bits| model.decode(bits).0.is_unsupported());
+    let expected = if unsupported.contains(&true) {
+      nan
+    } else {
+      model_quiet(model, first)
+    };
+    let results = results::<F>(name, x, Second::Float(y));
+    assert_eq!(results, [expected; 8], "{name}, {model:?}, {x:#x}, {y:#x}");
+  };
+  for &x in &nans {
+    for &y in &nans {
+      check(x, y, x);
+    }
+    for y in others {
+      check(x, y, x);
+      check(y, x, x);
     }
   }
 }

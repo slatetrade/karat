@@ -28,6 +28,7 @@ pub(super) mod algebraic;
 pub(super) mod exponential;
 mod fixed;
 mod ladder;
+pub(super) mod logarithm;
 pub(super) mod methods;
 pub(super) mod table;
 mod traits;
@@ -104,9 +105,20 @@ const fn beyond(negative: bool, up: bool) -> Unpacked {
   number(negative, 1 << 127, if up { 40_000 } else { -40_000 }, true)
 }
 
+/// The odd part `m` and the exponent `e` of a number that is not zero: its magnitude is `m * 2^e`.
+const fn odd_part(x: &Unpacked) -> (u128, i32) {
+  let zeros = x.significand.trailing_zeros();
+  (x.significand >> zeros, x.exponent + zeros as i32)
+}
+
+/// Whether the magnitude of a number that is not zero is one.
+const fn is_one(x: &Unpacked) -> bool {
+  matches!(odd_part(x), (1, 0))
+}
+
 /// Whether a number that is not zero is an integer.
 const fn is_integral(x: &Unpacked) -> bool {
-  x.exponent + x.significand.trailing_zeros() as i32 >= 0
+  odd_part(x).1 >= 0
 }
 
 /// The integral part of the magnitude of a number, or `u32::MAX` from `2^32` on.
