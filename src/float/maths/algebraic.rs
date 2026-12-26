@@ -7,9 +7,9 @@ use super::{
     format::Spec,
     round::{self, Unpacked},
   },
-  Approx, BigFloat, Value, beside, bit_length,
+  Approx, Value, beside, bit_length,
   ladder::ladder,
-  nan, number, operand, special,
+  nan, number, one, operand, special,
 };
 
 /// `sqrt(x^2 + y^2)`.
@@ -111,7 +111,7 @@ pub(in crate::float) const fn recip_sqrt<F: Spec>(x: u128) -> Value {
 }
 
 pub(in crate::float) const fn recip_sqrt_at<const N: usize>(x: Unpacked) -> Approx<N> {
-  Approx::exact(BigFloat::from_u64(1, N)).div(&operand::<N>(&x).sqrt())
+  one().div(&operand::<N>(&x).sqrt())
 }
 
 /// The result for a power of four. No other one is a breakpoint: `r^2 * x = 1` leaves no odd factor

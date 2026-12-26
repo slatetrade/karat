@@ -7,7 +7,7 @@ use super::BigFloat;
 const EXACT: i64 = -(1 << 40);
 
 /// The larger of two exponents: `Ord::max` is not `const`.
-const fn larger(a: i64, b: i64) -> i64 {
+pub(crate) const fn larger(a: i64, b: i64) -> i64 {
   if a > b { a } else { b }
 }
 
@@ -50,6 +50,15 @@ impl<const M: usize, const FULL: bool> Approx<M, FULL> {
     }
   }
 
+  /// `self * 2^k`.
+  #[inline]
+  pub(crate) const fn shl_exp(&self, k: i64) -> Self {
+    Self {
+      value: self.value.shl_exp(k),
+      err: self.err + k,
+    }
+  }
+
   /// The exponent of a bound of the error relative to the value. A zero has none.
   #[inline]
   pub(crate) const fn relative_err(&self) -> i64 {
@@ -74,6 +83,12 @@ impl<const M: usize, const FULL: bool> Approx<M, FULL> {
     }
   }
 
+  /// `self - other`, with the bound of a sum.
+  #[inline]
+  pub(crate) const fn sub(&self, other: &Self) -> Self {
+    self.add(&other.signed(true))
+  }
+
   /// `self * other`, where the error of one operand is at most half of the power of two above it.
   ///
   /// Bound: each operand times the error of the other, and `u` of the product: three terms, and
@@ -89,6 +104,28 @@ impl<const M: usize, const FULL: bool> Approx<M, FULL> {
       value,
       err: err + 2,
     }
+  }
+
+  /// `self * k`, for an integer that is not zero.
+  ///
+  /// Bound: `|k|` times the error, and `u` of the product.
+  pub(crate) const fn mul_int(&self, k: i32) -> Self {
+    let size = k.unsigned_abs();
+    let bits = (u32::BITS - size.leading_zeros()) as i64;
+    let value = self.value.mul_u64(size as u64);
+    let err = larger(self.err + bits, value.bound(0)) + 1;
+    Self { value, err }.signed(k < 0)
+  }
+
+  /// `self / d`, for an integer that is not zero.
+  ///
+  /// Bound: the error over `|d|`, and `1.01 u` of the quotient.
+  pub(crate) const fn div_int(&self, d: i32) -> Self {
+    let size = d.unsigned_abs();
+    let bits = (u32::BITS - size.leading_zeros()) as i64;
+    let value = self.value.div_u64(size as u64);
+    let err = larger(self.err - bits + 1, value.bound(0)) + 1;
+    Self { value, err }.signed(d < 0)
   }
 
   /// `self / divisor`, for a divisor whose relative error `d` is at most 1/4.
