@@ -23,11 +23,18 @@ use super::{
 };
 use crate::{
   BytesRepr, FitsBits, FitsBytes, FixedBits, FixedByteSeq, FixedBytes, FixedHash, Rounded,
-  Saturating, UintRepr, Wrapping,
+  Saturating, UintRepr, Wrapping, layout::Token,
 };
 
 #[cfg(feature = "sqlx-any")]
 mod any;
+#[cfg(any(
+  feature = "sqlx-any",
+  feature = "sqlx-mysql",
+  feature = "sqlx-postgres",
+  feature = "sqlx-sqlite"
+))]
+mod float;
 #[cfg(feature = "sqlx-mysql")]
 mod mysql;
 #[cfg(any(feature = "sqlx-any", feature = "sqlx-sqlite"))]
@@ -172,6 +179,7 @@ where
 {
   /// Writes the text into one block, which SQLite keeps, and the others copy.
   fn encode_by_ref(&self, buf: &mut DB::ArgumentBuffer) -> Result<IsNull, BoxDynError> {
+    self.0.check(Token::new())?;
     let mut text = String::with_capacity(Self::MAX_LEN);
     write!(text, "{self}")?;
     <String as Encode<'q, DB>>::encode(text, buf)
