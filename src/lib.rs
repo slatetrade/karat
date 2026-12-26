@@ -704,6 +704,10 @@
 //! bit and return its previous value. With the `serde` feature, `Atomic<T>` serializes and
 //! deserializes as `T`. With `schemars` it has the schema of `T`, and with `zeroize` a wipe leaves
 //! a zero in it.
+//! bit and return its previous value. [`Atomic::get_mut`] and [`Atomic::get_mut_slice`] lend the
+//! values in atomics, [`Atomic::from_mut`] and [`Atomic::from_mut_slice`] lend values as atomics
+//! where the alignments agree, and [`Atomic::from_ptr`] makes an atomic of a pointer, as core's
+//! do. With the `serde` feature, `Atomic<T>` serializes and deserializes as `T`.
 //!
 //! ```
 //! use core::sync::atomic::Ordering;
