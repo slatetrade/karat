@@ -14,9 +14,9 @@ use super::{
     division::{next_canonical, prev_canonical, single_value},
     exact,
   },
-  Second, calls, check_encodings, check_pairs, check_rows, check_steps, check_streams,
-  golden::{Stream, algebraic as data},
-  rounded,
+  Second, check_encodings, check_pairs, check_rows, check_steps, check_streams,
+  golden::{Row, Stream, algebraic as data},
+  operands, rounded,
 };
 use crate::{
   Float, Ieee, NanOnly, RoundingMode, X87,
@@ -387,10 +387,11 @@ fn rows() {
   check_rows::<Binary128>(F128, data::ROWS_F128);
 }
 
-/// Every evaluation by itself, for the operands of the streams that reach one.
-fn check_evaluations<F: Spec>(model: Model, data: &[Stream]) {
-  for stream in data {
-    for (x, y) in calls::<F>(model, stream) {
+/// Every evaluation by itself, for the operands of the streams and of the single results that reach
+/// one.
+fn check_evaluations<F: Spec>(model: Model, streams: &[Stream], rows: &[Row]) {
+  for stream in streams {
+    for (x, y) in operands::<F>(model, stream, rows) {
       let a = round::unpack::<F>(x);
       match y {
         Second::Float(y) => {
@@ -412,12 +413,12 @@ fn check_evaluations<F: Spec>(model: Model, data: &[Stream]) {
 
 #[test]
 fn every_evaluation_by_itself() {
-  check_evaluations::<Half>(F16, data::STREAMS_F16);
-  check_evaluations::<Brain>(BF16, data::STREAMS_BF16);
-  check_evaluations::<Binary32>(F32, data::STREAMS_F32);
-  check_evaluations::<Binary64>(F64, data::STREAMS_F64);
-  check_evaluations::<Extended>(F80, data::STREAMS_F80);
-  check_evaluations::<Binary128>(F128, data::STREAMS_F128);
+  check_evaluations::<Half>(F16, data::STREAMS_F16, data::ROWS_F16);
+  check_evaluations::<Brain>(BF16, data::STREAMS_BF16, data::ROWS_BF16);
+  check_evaluations::<Binary32>(F32, data::STREAMS_F32, data::ROWS_F32);
+  check_evaluations::<Binary64>(F64, data::STREAMS_F64, data::ROWS_F64);
+  check_evaluations::<Extended>(F80, data::STREAMS_F80, data::ROWS_F80);
+  check_evaluations::<Binary128>(F128, data::STREAMS_F128, data::ROWS_F128);
 }
 
 /// Every evaluation in a constant, and in an array of limbs.

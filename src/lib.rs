@@ -989,7 +989,8 @@
 //! `log2`, `sin`, `cos`, `tan`, `sin_cos`, and mathematical constants (`try_pi`, `try_tau`,
 //! `try_e`, `try_ln2`, `try_ln10`, `try_sqrt2`) across all 1–308 digits and every storage on
 //! [`Decimal`], [`Scaled`], [`Rounded`], and via the sealed `DecimalMaths` trait. Those of [`Float`]
-//! are described [there](Float#mathematical-functions), with the sealed trait `FloatMaths`.
+//! are described [there](Float#mathematical-functions), with the sealed trait `FloatMaths`, which
+//! has them for `f32` and `f64` too.
 //!
 //! Every function returns the exact result, rounded once under the mode. An evaluation has a proved
 //! bound of its error, and where the bound leaves more than one rounding, the function is evaluated

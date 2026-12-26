@@ -310,7 +310,7 @@ The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, Decim
 | `arbitrary` | No | `arbitrary::Arbitrary` for `Decimal`, `Float` and `RoundingMode` (requires a `std` target) |
 | `proptest` | No | `proptest::arbitrary::Arbitrary` and `karat::proptest` strategies (uses `proptest/std`) |
 | `quickcheck` | No | `quickcheck::Arbitrary` for `Decimal`, `Float` and `RoundingMode` |
-| `maths` | No | Roots, powers, exponentials, logarithms and trigonometric functions of `Decimal`, `Scaled` and `Rounded`, and of `Float` these with their inverses and the hyperbolic functions, each rounded once from the exact result, in `no_std` without a dependency |
+| `maths` | No | Roots, powers, exponentials, logarithms and trigonometric functions of `Decimal`, `Scaled` and `Rounded`, and of `Float`, `f32` and `f64` these with their inverses and the hyperbolic functions, each rounded once from the exact result, in `no_std` without a dependency |
 | `num-traits` | No | The traits of `num-traits` 0.2 for the integers, their `Wrapping` and `Saturating` wrappers, the decimals and the floats; turns on no tier |
 | `rand` | No | Uniform sampling with `rand` 0.10: over every value of an integer or a decimal and over ranges of them, without a bias, and of floats from 0 to 1 and over ranges; turns on no tier |
 | `eip55` | No | EIP-55 mixed-case checksum encoding and strict or lenient parsing of the 160-bit `FixedHash` |

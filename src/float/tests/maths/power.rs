@@ -14,10 +14,9 @@ use super::{
     exact::{self, Exact},
     order::model_quiet,
   },
-  Draws, Second, calls, check_encodings, check_nans, check_pairs, check_rows, check_steps,
-  check_streams,
-  golden::{Stream, power as data},
-  nan_operands, results,
+  Draws, Second, check_encodings, check_nans, check_pairs, check_rows, check_steps, check_streams,
+  golden::{Row, Stream, power as data},
+  nan_operands, operands, results,
 };
 use crate::{
   Ieee, NanOnly, RoundingMode, X87,
@@ -258,6 +257,68 @@ fn exact_powers_and_their_roots() {
   check_exact_powers::<Binary64>(F64);
   check_exact_powers::<Extended>(F80);
   check_exact_powers::<Binary128>(F128);
+}
+
+/// Checks the powers to -1, 1 and 2, which are a quotient, the base itself and a product, by exact
+/// integers: for every encoding of a small format, and in the others for special operands and
+/// random numbers, half of them of so few bits that their square can be the middle of two numbers.
+fn check_powers_of_one_operation<F: Spec>(model: Model, seed: u64) {
+  let one = exact::encode(model, false, &BigInt::from(1u8), 0);
+  let check = |x: u128| {
+    let powers = [
+      (-1, MODES.map(|mode| exact::quotient(model, one, x, mode))),
+      (1, MODES.map(|mode| exact::quotient(model, x, one, mode))),
+      (2, MODES.map(|mode| exact::product(model, x, x, mode))),
+    ];
+    for (n, power) in powers {
+      let expected = power.map(|power| power.bits);
+      let float = exact::encode(model, n < 0, &BigInt::from(n.unsigned_abs()), 0);
+      for (name, y) in [("powi", Second::Integer(n)), ("powf", Second::Float(float))] {
+        let results = results::<F>(name, x, y);
+        assert_eq!(results, expected, "{name}, {model:?}, {x:#x}, {n}");
+      }
+    }
+  };
+  let (step, count) = match tier() {
+    Tier::Full => (1, 1u32 << 12),
+    Tier::Debug => (61, 64),
+    Tier::Miri => (16_001, 2),
+  };
+  if model.bits() <= 16 {
+    (0..1u128 << model.bits()).step_by(step).for_each(check);
+    return;
+  }
+  let sign = 1u128 << (model.bits() - 1);
+  // The square of the number after one is right above a number.
+  let after_one = next_canonical(model, one);
+  let ends = [0, 1, one, after_one, model.max_bits()];
+  for x in ends.into_iter().chain(model.infinity_bits()) {
+    check(x);
+    check(sign | x);
+  }
+  nan_operands(model).into_iter().for_each(check);
+  let mut draws = Draws(seed);
+  for index in 0..count {
+    let x = draws.float(model, model.emin() + 1, model.emax() + 1);
+    let cut = if index % 2 == 0 {
+      0
+    } else {
+      model.precision() / 2
+    };
+    check(x >> cut << cut);
+  }
+}
+
+#[test]
+fn powers_of_one_operation() {
+  check_powers_of_one_operation::<(U4, U3, NanOnly)>(F8E4M3, 141);
+  check_powers_of_one_operation::<(U5, U2, Ieee)>(F8E5M2, 142);
+  check_powers_of_one_operation::<Half>(F16, 143);
+  check_powers_of_one_operation::<Brain>(BF16, 144);
+  check_powers_of_one_operation::<Binary32>(F32, 145);
+  check_powers_of_one_operation::<Binary64>(F64, 146);
+  check_powers_of_one_operation::<Extended>(F80, 147);
+  check_powers_of_one_operation::<Binary128>(F128, 148);
 }
 
 /// Checks powers beyond every format, right beside one, and right beside the power of a large
@@ -502,14 +563,14 @@ fn power_at<const N: usize>(x: Unpacked, power: Power) -> Approx<N, true> {
   exponent_at::<N>(x, power).exp()
 }
 
-/// Every evaluation by itself, for the operands of the streams that reach one.
-fn check_evaluations<F: Spec>(model: Model, data: &[Stream]) {
+/// Every evaluation by itself, for the operands of the streams and of the single results that reach
+/// one.
+fn check_evaluations<F: Spec>(model: Model, streams: &[Stream], rows: &[Row]) {
   let sign = 1u128 << (model.bits() - 1);
   let one = exact::encode(model, false, &BigInt::from(1u8), 0);
-  let step = if tier().is_full() { 1 } else { 101 };
-  for stream in data {
+  for stream in streams {
     let name = stream.0;
-    for (x, y) in calls::<F>(model, stream).into_iter().step_by(step) {
+    for (x, y) in operands::<F>(model, stream, rows) {
       let power = match (name, y) {
         (_, Second::Integer(0)) => continue,
         ("powf", Second::Float(y)) => Power::Float(round::unpack::<F>(y)),
@@ -535,12 +596,12 @@ fn check_evaluations<F: Spec>(model: Model, data: &[Stream]) {
 
 #[test]
 fn every_evaluation_by_itself() {
-  check_evaluations::<Half>(F16, data::STREAMS_F16);
-  check_evaluations::<Brain>(BF16, data::STREAMS_BF16);
-  check_evaluations::<Binary32>(F32, data::STREAMS_F32);
-  check_evaluations::<Binary64>(F64, data::STREAMS_F64);
-  check_evaluations::<Extended>(F80, data::STREAMS_F80);
-  check_evaluations::<Binary128>(F128, data::STREAMS_F128);
+  check_evaluations::<Half>(F16, data::STREAMS_F16, data::ROWS_F16);
+  check_evaluations::<Brain>(BF16, data::STREAMS_BF16, data::ROWS_BF16);
+  check_evaluations::<Binary32>(F32, data::STREAMS_F32, data::ROWS_F32);
+  check_evaluations::<Binary64>(F64, data::STREAMS_F64, data::ROWS_F64);
+  check_evaluations::<Extended>(F80, data::STREAMS_F80, data::ROWS_F80);
+  check_evaluations::<Binary128>(F128, data::STREAMS_F128, data::ROWS_F128);
 }
 
 /// Checks the powers of random numbers of a 16-bit format, to nearest, by those of `f64`, whose

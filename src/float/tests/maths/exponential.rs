@@ -12,8 +12,8 @@ use super::{
     exact,
   },
   Evaluated, Second, check_encodings, check_nans, check_rows, check_streams, check_unary_steps,
-  golden::{Stream, exponential as data},
-  moved, results,
+  golden::{Row, Stream, exponential as data},
+  moved, operands, results,
 };
 use crate::{
   Ieee, NanOnly, RoundingMode, X87,
@@ -59,35 +59,30 @@ fn rows() {
   check_rows::<Binary128>(F128, data::ROWS_F128);
 }
 
-fn check_evaluations<F: Spec>(model: Model, data: &[Stream]) {
-  for stream in data {
+fn check_evaluations<F: Spec>(model: Model, streams: &[Stream], rows: &[Row]) {
+  for stream in streams {
+    let operands = operands::<F>(model, stream, rows);
     match stream.0 {
-      "exp" => check_unary_steps!(F, model, stream, exp, exp_cutoff, exp_at),
-      "exp2" => check_unary_steps!(F, model, stream, exp2, exp2_cutoff, exp2_at, exp2_exact),
-      "exp10" => check_unary_steps!(F, model, stream, exp10, exp10_cutoff, exp10_at, exp10_exact),
-      "exp_m1" => check_unary_steps!(F, model, stream, exp_m1, exp_m1_cutoff, exp_m1_at),
-      "exp2_m1" => {
-        check_unary_steps!(
-          F,
-          model,
-          stream,
-          exp2_m1,
-          exp2_m1_cutoff,
-          exp2_m1_at,
-          exp2_m1_exact
-        )
-      }
-      "exp10_m1" => {
-        check_unary_steps!(
-          F,
-          model,
-          stream,
-          exp10_m1,
-          exp10_m1_cutoff,
-          exp10_m1_at,
-          exp10_m1_exact
-        )
-      }
+      "exp" => check_unary_steps!(F, operands, exp, exp_cutoff, exp_at),
+      "exp2" => check_unary_steps!(F, operands, exp2, exp2_cutoff, exp2_at, exp2_exact),
+      "exp10" => check_unary_steps!(F, operands, exp10, exp10_cutoff, exp10_at, exp10_exact),
+      "exp_m1" => check_unary_steps!(F, operands, exp_m1, exp_m1_cutoff, exp_m1_at),
+      "exp2_m1" => check_unary_steps!(
+        F,
+        operands,
+        exp2_m1,
+        exp2_m1_cutoff,
+        exp2_m1_at,
+        exp2_m1_exact
+      ),
+      "exp10_m1" => check_unary_steps!(
+        F,
+        operands,
+        exp10_m1,
+        exp10_m1_cutoff,
+        exp10_m1_at,
+        exp10_m1_exact
+      ),
       name => panic!("no function is called {name}"),
     }
   }
@@ -95,10 +90,10 @@ fn check_evaluations<F: Spec>(model: Model, data: &[Stream]) {
 
 #[test]
 fn every_evaluation_by_itself() {
-  check_evaluations::<Binary32>(F32, data::STREAMS_F32);
-  check_evaluations::<Binary64>(F64, data::STREAMS_F64);
-  check_evaluations::<Extended>(F80, data::STREAMS_F80);
-  check_evaluations::<Binary128>(F128, data::STREAMS_F128);
+  check_evaluations::<Binary32>(F32, data::STREAMS_F32, data::ROWS_F32);
+  check_evaluations::<Binary64>(F64, data::STREAMS_F64, data::ROWS_F64);
+  check_evaluations::<Extended>(F80, data::STREAMS_F80, data::ROWS_F80);
+  check_evaluations::<Binary128>(F128, data::STREAMS_F128, data::ROWS_F128);
 }
 
 /// Zeros, infinities and NaNs, in every mode.

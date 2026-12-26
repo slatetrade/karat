@@ -12,10 +12,10 @@ use super::{
     division::{next_canonical, single_value},
     exact,
   },
-  Evaluated, Second, calls, check_encodings, check_nan_pairs, check_nans, check_pairs, check_rows,
+  Evaluated, Second, check_encodings, check_nan_pairs, check_nans, check_pairs, check_rows,
   check_steps, check_streams, check_unary_steps,
-  golden::{Stream, logarithm as data, logarithm_edges as edges},
-  moved, results, rounded,
+  golden::{Row, Stream, logarithm as data, logarithm_edges as edges},
+  moved, operands, results, rounded,
 };
 use crate::{
   Ieee, NanOnly, RoundingMode, X87,
@@ -88,38 +88,32 @@ const fn no_cutoff<F: Spec>(_: round::Unpacked) -> Option<round::Unpacked> {
   None
 }
 
-fn check_evaluations<F: Spec>(model: Model, data: &[Stream]) {
-  for stream in data {
+fn check_evaluations<F: Spec>(model: Model, streams: &[Stream], rows: &[Row]) {
+  for stream in streams {
+    let operands = operands::<F>(model, stream, rows);
     match stream.0 {
-      "ln" => check_unary_steps!(F, model, stream, ln, no_cutoff, ln_at),
-      "log2" => check_unary_steps!(F, model, stream, log2, no_cutoff, log2_at, log2_exact),
-      "log10" => check_unary_steps!(F, model, stream, log10, no_cutoff, log10_at, log10_exact),
-      "ln_1p" => check_unary_steps!(F, model, stream, ln_1p, ln_1p_cutoff, ln_1p_at),
-      "log2_1p" => {
-        check_unary_steps!(
-          F,
-          model,
-          stream,
-          log2_1p,
-          log2_1p_cutoff,
-          log2_1p_at,
-          log2_1p_exact
-        )
-      }
-      "log10_1p" => {
-        check_unary_steps!(
-          F,
-          model,
-          stream,
-          log10_1p,
-          no_cutoff,
-          log10_1p_at,
-          log10_1p_exact
-        )
-      }
+      "ln" => check_unary_steps!(F, operands, ln, no_cutoff, ln_at),
+      "log2" => check_unary_steps!(F, operands, log2, no_cutoff, log2_at, log2_exact),
+      "log10" => check_unary_steps!(F, operands, log10, no_cutoff, log10_at, log10_exact),
+      "ln_1p" => check_unary_steps!(F, operands, ln_1p, ln_1p_cutoff, ln_1p_at),
+      "log2_1p" => check_unary_steps!(
+        F,
+        operands,
+        log2_1p,
+        log2_1p_cutoff,
+        log2_1p_at,
+        log2_1p_exact
+      ),
+      "log10_1p" => check_unary_steps!(
+        F,
+        operands,
+        log10_1p,
+        no_cutoff,
+        log10_1p_at,
+        log10_1p_exact
+      ),
       "log" => {
-        let step = if tier().is_full() { 1 } else { 101 };
-        for (x, base) in calls::<F>(model, stream).into_iter().step_by(step) {
+        for (x, base) in operands {
           let Second::Float(base) = base else {
             panic!("a logarithm without a base");
           };
@@ -136,12 +130,12 @@ fn check_evaluations<F: Spec>(model: Model, data: &[Stream]) {
 
 #[test]
 fn every_evaluation_by_itself() {
-  check_evaluations::<Half>(F16, data::STREAMS_F16);
-  check_evaluations::<Brain>(BF16, data::STREAMS_BF16);
-  check_evaluations::<Binary32>(F32, data::STREAMS_F32);
-  check_evaluations::<Binary64>(F64, data::STREAMS_F64);
-  check_evaluations::<Extended>(F80, data::STREAMS_F80);
-  check_evaluations::<Binary128>(F128, data::STREAMS_F128);
+  check_evaluations::<Half>(F16, data::STREAMS_F16, data::ROWS_F16);
+  check_evaluations::<Brain>(BF16, data::STREAMS_BF16, data::ROWS_BF16);
+  check_evaluations::<Binary32>(F32, data::STREAMS_F32, data::ROWS_F32);
+  check_evaluations::<Binary64>(F64, data::STREAMS_F64, data::ROWS_F64);
+  check_evaluations::<Extended>(F80, data::STREAMS_F80, data::ROWS_F80);
+  check_evaluations::<Binary128>(F128, data::STREAMS_F128, data::ROWS_F128);
 }
 
 /// Zeros, infinities, NaNs, one, and what has no logarithm. That to any base is what `f64` divides,
