@@ -47,8 +47,8 @@ Exact fixed-point decimals up to 308 digits, arbitrary-width integers and non-ze
 | `FixedBits`, `FixedBytes`, `FixedHash` | Fixed-width bit arrays, byte arrays, hashes, compile-time literals, and protocol/Web3 codecs (`eip55`, `bs58`, etc.) | Available |
 | `ModularOps`, Montgomery products & GCD | Arithmetic modulo any nonzero modulus on `Uint` and `Int`, `mul_redc`/`square_redc` on `Uint`, and GCD, LCM & extended GCD, over subquadratic products, divisions, and half-GCD steps | Available |
 | `Rounded<D, P>`, `maths` | Policy-rounded decimals and `no_std` transcendental/elementary functions | Available |
-| `Float<Exponent, Significand, Encoding, Repr>` | Nine standard binary formats (`f16`, `bf16`, `f128`, `f80`, `f8e4m3`, `f8e5m2`, `f6e2m3`, `f6e3m2`, `f4e2m1`): bits, classes, order, rounding to an integral value, conversions that round once, and the shortest text. Arithmetic and parsing are still to come | Partial |
-| `Atomic<T>`, `AtomicDecimal` | Atomic integers of 1 to 64 bits, to 128 bits with `portable-atomic`, and atomic decimals over native storages | Available |
+| `Float<Exponent, Significand, Encoding, Repr>` | Nine standard binary formats (`f16`, `bf16`, `f128`, `f80`, `f8e4m3`, `f8e5m2`, `f6e2m3`, `f6e3m2`, `f4e2m1`): bits, classes, order, addition, subtraction and multiplication in every rounding mode, conversions with every float and integer that round once, and text, the shortest or at a precision. Division and parsing are still to come | Partial |
+| `Atomic<T>`, `AtomicDecimal`, `AtomicBits` | Atomic integers of 1 to 64 bits, to 128 bits with `portable-atomic`, and atomic decimals and sets of flags over native storages | Available |
 
 ---
 
@@ -237,7 +237,7 @@ When `Repr` is omitted, `karat` selects the smallest signed storage that holds `
   - **Literals:** `n!(0xff)` or `n!(5 as u256)`, checked against `Bits` at compile time.
   - **Text & formatting:** `const fn from_str_radix` (radixes 2–36) and `FromStr` returning `core::num::ParseIntError`; allocation-free `Display`, `Debug`, `{:b}`, `{:o}`, `{:x}`, `{:X}`, `{:e}`, `{:E}`; `to_str_radix` with `std`/`alloc`.
   - **Bytes & arbitrary-base digits:** `to_{le,be,ne}_bytes` / `checked_from_*_bytes` (typed arrays up to 8192 bits), `from_*_bytes` & `swap_bytes`/`to_be`/`to_le` for `WholeBytes`, slice conversions (`checked`/`wrapping`/`overflowing`/`saturating`/`strict_from_*_slice`), `copy_*_bytes_to`, `to_*_bytes[_trimmed]_vec` (`std`/`alloc`), and `UnsignedDigits` (`checked_from_radix_{be,le}`, `checked_from_base_{be,le}`, `to_base_le`, `to_radix_{be,le}`).
-  - **Casts, native interop & floats:** `checked_cast`, `wrapping_cast`, `saturating_cast`, `strict_cast`, `unsafe unchecked_cast`, compile-time checked `widen` and `truncate`, `From`/`TryFrom` with native integers and `bool`, bidirectional cross-type `PartialEq`/`PartialOrd` with all 12 native integers, and `const fn` float conversions (`to_f64`/`f32`, `checked`/`saturating`/`strict`/`round`/`exact_from_f64`/`f32`, lossless `From` into `f64`/`f32`).
+  - **Casts, native interop & floats:** `checked_cast`, `wrapping_cast`, `saturating_cast`, `strict_cast`, `unsafe unchecked_cast`, compile-time checked `widen` and `truncate`, `From`/`TryFrom` with native integers and `bool`, bidirectional cross-type `PartialEq`/`PartialOrd` with all 12 native integers, and `const fn` float conversions (`to_f64`/`f32`, `checked`/`saturating`/`strict`/`round`/`exact_from_f64`/`f32`, lossless `From` into `f64`/`f32`, the same with an `f128` and, generic, with any `Float`, and `From` into each `Float` that holds the width).
 - **Wrappers:** `Wrapping<T>` & `Saturating<T>` over these integers, and `FixedBits<Bits, Repr>`, a bit array without arithmetic, each with zero-copy views.
 
 > **Note on native integer comparisons:** Because `karat` implements `PartialEq` and `PartialOrd` between its integers and all native integer types, expressions whose type was previously inferred purely from a native integer comparison (e.g. `n == s.parse().unwrap()`) require an explicit type annotation (`n == s.parse::<u64>().unwrap()`).
@@ -302,7 +302,7 @@ The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, Decim
 | `serde` | No | `Serialize` and `Deserialize` via `serde_core` plus `karat::serde` helpers; turns on no tier or dependency features |
 | `triomphe` | No | Enables `triomphe::Arc<[L; N]>` read-only heap storage on targets with atomic pointers (no-op elsewhere) |
 | `portable-atomic` | No | `Atomic` of 65 to 128 bits, and of the widths that core lacks on a target, through `portable-atomic` |
-| `arbitrary` | No | `arbitrary::Arbitrary` for `Decimal` and `RoundingMode` (requires a `std` target) |
+| `arbitrary` | No | `arbitrary::Arbitrary` for `Decimal`, `Float` and `RoundingMode` (requires a `std` target) |
 | `proptest` | No | `proptest::arbitrary::Arbitrary` and `karat::proptest` strategies (uses `proptest/std`) |
 | `quickcheck` | No | `quickcheck::Arbitrary` for `Decimal`, `Float` and `RoundingMode` |
 | `maths` | No | Roots, powers, exponentials, logarithms and trigonometric functions of `Decimal`, `Scaled` and `Rounded`, each rounded once from the exact result, in `no_std` without a dependency |
