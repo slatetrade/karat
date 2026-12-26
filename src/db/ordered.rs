@@ -77,7 +77,7 @@ use crate::{
 /// | `max`, `min` | right from version 18 on; before that an error: `ORDER BY a DESC LIMIT 1` | right | right |
 /// | `sum`, `avg`, `+`, `*` in a query | an error | **wrong, without an error:** the bytes are the number 0 | the same |
 /// | `UPDATE t SET a = a + 1` | an error | error 1292; outside strict mode the `CHECK` refuses it | the `CHECK` refuses it |
-/// | a number on the other side, `a > 5` | an error | **wrong, without an error,** on MariaDB everywhere, and on MySQL in a `SELECT`; error 1292 on MySQL in an `UPDATE` or a `DELETE` | **wrong, without an error:** bytes are above every number |
+/// | a number on the other side, `a > 5` | an error | **wrong, without an error,** in a `SELECT`, and on MariaDB in a `DELETE`; error 1292 in an `UPDATE`, and on MySQL in a `DELETE` | **wrong, without an error:** bytes are above every number |
 ///
 /// The `CHECK` of the column refuses the bytes of another scale or length. For the `Price` above,
 /// whose `BYTES` is 11 and whose first two bytes say 8:

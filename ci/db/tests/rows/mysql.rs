@@ -337,30 +337,20 @@ fn ordered_bytes_sort_and_are_never_added() {
   assert_eq!(count(client, ask::PRODUCT, &[&Bytes::of("10")]), 5);
   assert_eq!(count(client, "SELECT count(*) FROM t WHERE a = 0", &[]), 5);
   assert_eq!(count(client, "SELECT count(*) FROM t WHERE a > 5", &[]), 0);
-  // In a statement that writes, strict mode makes an arithmetic conversion an error on both
-  // servers, and a comparison in `WHERE` an error on MySQL alone: MariaDB still treats the bytes
-  // as 0 there.
+  // In a statement that writes, strict mode makes an arithmetic conversion and an `UPDATE` filter
+  // errors on both servers; a `DELETE` filter is an error on MySQL alone, while MariaDB treats the
+  // bytes as 0 there.
   insert(client, "b", &Bytes::of("1")).unwrap();
   let added = client.execute(ask::ADD, &[&Bytes::of("0.01")]);
   assert_eq!(refusal(added), code::TRUNCATED_WRONG_VALUE);
+  let updated = client.batch_execute("UPDATE t SET a = a WHERE a = 0");
+  assert_eq!(refusal(updated), code::TRUNCATED_WRONG_VALUE);
   if is_mariadb(client) {
     assert_eq!(client.execute("DELETE FROM t WHERE a > 5", &[]).unwrap(), 0);
-    client
-      .execute("UPDATE b SET a = ? WHERE a = 0", &[&Bytes::of("2")])
-      .unwrap();
-    assert_eq!(
-      one::<Bytes>(client, "SELECT a FROM b", &[]).unwrap().text(),
-      "2"
-    );
     assert_eq!(client.execute("DELETE FROM b WHERE a = 0", &[]).unwrap(), 1);
   } else {
-    for sql in [
-      "DELETE FROM t WHERE a > 5",
-      "UPDATE t SET a = a WHERE a = 0",
-    ] {
-      let typed = client.batch_execute(sql);
-      assert_eq!(refusal(typed), code::TRUNCATED_WRONG_VALUE, "{sql}");
-    }
+    let deleted = client.batch_execute("DELETE FROM t WHERE a > 5");
+    assert_eq!(refusal(deleted), code::TRUNCATED_WRONG_VALUE);
   }
 
   // The bytes of a number of another type compare as another number: one row is at most 1.
