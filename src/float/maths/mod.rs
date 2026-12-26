@@ -28,6 +28,7 @@ pub(super) mod algebraic;
 pub(super) mod circular;
 pub(super) mod exponential;
 mod fixed;
+pub(super) mod hyperbolic;
 pub(super) mod inverse;
 mod ladder;
 pub(super) mod logarithm;
@@ -156,6 +157,11 @@ const fn operand<const N: usize>(x: &Unpacked) -> Approx<N> {
     N,
     x.exponent as i64,
   ))
+}
+
+/// The magnitude of a finite operand that is not zero.
+const fn magnitude<const N: usize>(x: &Unpacked) -> Approx<N> {
+  operand(&number(false, x.significand, x.exponent, false))
 }
 
 /// What two operands give if one of them is a NaN, by the rule of the arithmetic: the default NaN if
