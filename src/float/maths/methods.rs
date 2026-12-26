@@ -79,6 +79,46 @@ macro_rules! float_functions {
       /// the default NaN too.
       logarithm::log => log_round, "ln(self) / ln(base)", base;
 
+      /// It is 1 for an `exponent` of zero and for a `self` of 1, whatever the other operand is, a
+      /// quiet NaN included. Otherwise the first NaN operand comes back quieted. A negative number
+      /// to a power that is no integer gives the default NaN, and a negative zero or infinity to
+      /// such a power what the positive one gives. A negative `self`, a zero and an infinity
+      /// included, gives a negative result for an odd integer. A zero to a negative power gives an
+      /// infinity, whatever the mode, or the NaN in a format without infinities. An infinite
+      /// `exponent` gives 1 for a `self` of -1, and otherwise `+0` or `+∞`, as the magnitude of
+      /// `self` is below or above 1. An unsupported [`X87`](crate::X87) operand gives the default
+      /// NaN.
+      power::powf => powf_round, "self^exponent", exponent;
+
+      /// It is 1 for an `exponent` of zero, for a quiet NaN too. A negative `self`, a zero and an
+      /// infinity included, gives a negative result for an odd `exponent`. A zero to a negative
+      /// power gives an infinity, whatever the mode, or the NaN in a format without infinities. A
+      /// NaN comes back quieted otherwise, and an unsupported [`X87`](crate::X87) operand gives the
+      /// default NaN.
+      power::powi => powi_round, "self^exponent", exponent: i32;
+
+      /// A negative `self`, negative infinity included, has a negative root for an odd `degree`,
+      /// and gives the default NaN for an even one. A `degree` of zero gives the default NaN for
+      /// every `self`. A zero gives a zero, and for a negative `degree` an infinity, whatever the
+      /// mode, or the NaN in a format without infinities: with the sign of `self` for an odd
+      /// `degree`, and positive for an even one. Positive infinity gives itself, and for a negative
+      /// `degree` `+0`. A NaN comes back quieted, and an unsupported [`X87`](crate::X87) operand
+      /// gives the default NaN.
+      power::nth_root => nth_root_round, "self^(1 / degree)", degree: i32;
+
+      /// A negative value has a negative root. A zero and an infinity come back as they are, and a
+      /// NaN quieted. An unsupported [`X87`](crate::X87) operand gives the default NaN.
+      power::cbrt => cbrt_round, "self^(1 / 3)";
+
+      /// It is what one becomes at an interest of `self` in each of so many `periods`, and it keeps
+      /// the digits of a small `self` that a sum with 1 loses. A `self` below -1 gives the default
+      /// NaN. Otherwise the result is 1 for no `periods`, for a quiet NaN too. A `self` of -1 gives
+      /// `+0`, and for negative `periods` `+∞`, whatever the mode, or the NaN in a format without
+      /// infinities. Positive infinity gives `+∞`, and for negative `periods` `+0`. A NaN comes
+      /// back quieted otherwise, and an unsupported [`X87`](crate::X87) operand gives the default
+      /// NaN.
+      power::compound => compound_round, "(1 + self)^periods", periods: i32;
+
       /// It overflows only where the exact value does. An infinity and anything but a signaling NaN
       /// give `+∞`, and otherwise the first NaN operand comes back quieted. A zero gives the
       /// magnitude of the other operand, `+0` for two. An unsupported [`X87`](crate::X87) operand

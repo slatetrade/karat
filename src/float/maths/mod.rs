@@ -30,6 +30,7 @@ mod fixed;
 mod ladder;
 pub(super) mod logarithm;
 pub(super) mod methods;
+pub(super) mod power;
 pub(super) mod table;
 mod traits;
 

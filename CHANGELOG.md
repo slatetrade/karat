@@ -177,9 +177,10 @@ FEATURES
     A decimal has no type there, and holding one does not compile.
 - With the `maths` feature, `Float` has mathematical functions for the formats that have NaNs:
   `exp`, `exp2`, `exp10`, `exp_m1`, `exp2_m1`, `exp10_m1`, `ln`, `log2`, `log10`, `ln_1p`,
-  `log2_1p`, `log10_1p`, `log`, `hypot` and `recip_sqrt`, to nearest, ties to even, and the `_round`
-  form of each, as `exp_round`, in every `RoundingMode`. They are `const fn`s of every storage that
-  round the exact value once. `FloatMaths` has them for generic code.
+  `log2_1p`, `log10_1p`, `log`, `powf`, `powi`, `nth_root`, `cbrt`, `compound`, `hypot` and
+  `recip_sqrt`, to nearest, ties to even, and the `_round` form of each, as `exp_round`, in every
+  `RoundingMode`. They are `const fn`s of every storage that round the exact value once.
+  `FloatMaths` has them for generic code.
 
 PERFORMANCE
 
