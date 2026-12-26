@@ -447,8 +447,9 @@ mod word;
 ///
 /// With the `maths` feature, the formats that have NaNs have mathematical functions, `const fn`s of
 /// every storage: the powers `exp`, `exp2` and `exp10` of `e`, 2 and 10, the same less one, as
-/// `exp_m1`, `hypot`, the length of a hypotenuse, and `recip_sqrt`, the reciprocal of a square root.
-/// The `_round` form of each, as `exp_round`, takes a [`RoundingMode`](crate::RoundingMode), and the
+/// `exp_m1`, the logarithms `ln`, `log2` and `log10`, the same of one and a number, as `ln_1p`, and
+/// `log` to any base, `hypot`, the length of a hypotenuse, and `recip_sqrt`, the reciprocal of a
+/// square root. The `_round` form of each, as `exp_round`, takes a [`RoundingMode`](crate::RoundingMode), and the
 /// short one rounds to nearest, ties to even. The trait `FloatMaths` has them for generic code.
 ///
 /// Every function returns the exact mathematical value rounded once, as [Rounding](#rounding)
@@ -481,8 +482,10 @@ mod word;
 /// // The power itself rounds to one.
 /// let x = f16::MIN_POSITIVE;
 /// assert!(x.exp() == f16::ONE && x.exp_m1() == x);
-/// // E4M3 has no infinity: the reciprocal root of a zero is its NaN.
-/// assert!(f8e4m3::ZERO.recip_sqrt().is_nan());
+/// // The logarithm of a power of ten is exact.
+/// assert!(f16::from_f64(1000.0).log10() == f16::from_f64(3.0));
+/// // E4M3 has no infinity: the logarithm of a zero is its NaN, with a sign.
+/// assert_eq!(f8e4m3::ZERO.ln().to_bits(), 0xff);
 /// # }
 /// ```
 ///

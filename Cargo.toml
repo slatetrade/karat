@@ -72,7 +72,8 @@ eip55 = ["dep:sha3"]
 bs58 = ["dep:bs58"]
 # Pure `no_std` mathematical functions with zero external dependencies: `sqrt`, `pow*`, `exp`, `ln`,
 # `log10`, `log2`, `sin`, `cos`, `tan`, and constants on `Decimal`, `Scaled`, and `Rounded`, and on
-# `Float` `exp`, `exp2`, `exp10`, each of them less one, `hypot` and `recip_sqrt`.
+# `Float` `exp`, `exp2`, `exp10`, each of them less one, `ln`, `log2`, `log10`, each of them of one
+# and a number, `log`, `hypot` and `recip_sqrt`.
 maths = []
 # `num-traits` without its default features: pure `no_std` numeric trait implementations, among
 # them the powers of `Rounded` where `maths` is on too. `std` forwards `num-traits?/std`.
