@@ -79,6 +79,14 @@ FEATURES
   `karat::serde::float_text` writes every float, `f32` and `f64` included, as its text, with `NaN`
   and `inf` by name, and `karat::serde::float_bits` as the integer of its bits, which keeps every
   encoding. No error that karat builds names the input.
+- With the `borsh` feature, `Float` writes the `ceil(BITS / 8)` little-endian bytes of its
+  encoding, as `borsh` does an `f32`, and refuses a NaN in both directions. A pseudo-denormal of
+  `f80` is written as the normal number of its value, and does not read.
+- With the `schemars` feature, `Float` is a `number` between the numbers that JSON has for the ends
+  of its range, in the formats of 16 bits or fewer, and a `string` with a pattern in `f80` and
+  `f128`; `Atomic<T>` has the schema of its value.
+- With the `zeroize` feature, `Float` implements `DefaultIsZeroes` in every storage (and a slice of
+  floats is wiped too), becoming `+0`, and `Atomic<T>` implements `Zeroize`.
 
 PERFORMANCE
 

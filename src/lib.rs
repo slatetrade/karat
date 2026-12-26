@@ -689,7 +689,8 @@
 //! [`AtomicBits`] provides atomic [`FixedBits`], sets of flags, with `fetch_and`, `fetch_or`,
 //! `fetch_xor` and `fetch_nand`, and with `bit_set`, `bit_clear` and `bit_toggle`, which change one
 //! bit and return its previous value. With the `serde` feature, `Atomic<T>` serializes and
-//! deserializes as `T`.
+//! deserializes as `T`. With `schemars` it has the schema of `T`, and with `zeroize` a wipe leaves
+//! a zero in it.
 //!
 //! ```
 //! use core::sync::atomic::Ordering;
@@ -1066,6 +1067,10 @@
 //!     rejecting zero on non-zero types.
 //!   - [`Decimal`] encodes as the canonical little-endian coefficient of `R::Inline` and validates
 //!     `|c| <= 10^(Integral + Fraction) - 1`; [`Scaled`] appends `scale: u16` in little-endian.
+//!   - [`Float`] encodes as the `ceil(BITS / 8)` little-endian bytes of its encoding, as `borsh`
+//!     writes an `f32`. A NaN is refused in both directions, as that of an `f32` is, so a value has
+//!     one encoding: a pseudo-denormal of [`f80`] is written as the normal number of its value, and
+//!     does not read. Only `+0` and `-0`, which are equal, have one each.
 //!   - [`Rounded`], [`Wrapping`], and [`Saturating`] delegate transparently to their inner values,
 //!     and [`RoundingMode`] encodes as a deterministic single-byte tag (`0..=7`).
 //!   - Only the storage of a value takes a heap block, once its bytes have passed every check. A
@@ -1084,8 +1089,14 @@
 //!     bits, `[-1, -1]` at 1 bit, and `false` at 0 bits for non-zero), `"type": "integer"` with
 //!     `"format": "uint128"` / `"int128"` for 65–128 bits, and `"type": "string"` decimal patterns
 //!     above 128 bits. Above 64 bits a schema bounds the number of digits, and not the value.
+//!   - [`Float`] emits `"type": "number"` with `"format": "float"` for a format of 16 bits or
+//!     fewer, bounded by the numbers that JSON has for its largest and its smallest value, and
+//!     `"type": "string"` with a pattern for [`f80`] and [`f128`](aliases::f128). JSON writes a NaN
+//!     and an infinity of the former as `null`, which does not pass and does not read. The pattern
+//!     bounds the exponent, and not the value.
 //!   - [`Rounded`], [`Wrapping`], and [`Saturating`] delegate transparently, and [`RoundingMode`]
 //!     emits its lowercase string enum.
+//!   - [`Atomic`] has the schema of its value.
 //!
 //! # Optional `postgres-types` integration
 //!
@@ -1114,6 +1125,9 @@
 //!     [`MutableStorage`]).
 //!   - [`Scaled`] (zeroizing both its inner decimal and its `scale`), [`Rounded`], [`Wrapping`],
 //!     and [`Saturating`] (whenever their inner type implements `zeroize::Zeroize`).
+//!   - [`Float`] in every storage, which becomes `+0`, and a slice of floats: `weights.zeroize()`.
+//!   - [`Atomic`], through an exclusive reference. The write is not atomic, and need not be: the
+//!     reference proves that no other thread has the atomic.
 //!   - Every implementing type automatically works with `zeroize::Zeroizing<T>` for automatic
 //!     zeroization on drop (`ZeroizeOnDrop`).
 //! - [`NonZeroUint`], [`NonZeroInt`], and shared immutable heap storages (`Rc`, `Arc`, and
