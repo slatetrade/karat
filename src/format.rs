@@ -9,7 +9,7 @@ use core::fmt::{self, Alignment, Formatter, Write};
 use crate::ParseBitsError;
 
 /// Zeros written in chunks, so padding and precision need no buffer of their size.
-const ZEROS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+pub(crate) const ZEROS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
 /// The digits of the radix formats, in lowercase and in uppercase.
 const DIGITS: [&[u8; 16]; 2] = [b"0123456789abcdef", b"0123456789ABCDEF"];
