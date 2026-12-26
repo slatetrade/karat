@@ -14,6 +14,15 @@ use karat::{
   typenum::{U2, U8, U10, U12, U18, U20},
 };
 
+/// The clients that `sqlx` has.
+#[cfg(feature = "sqlx-postgres")]
+pub mod client;
+
+// The examples of karat's docs, which need derives that karat does not turn on.
+#[cfg(all(doctest, feature = "sqlx-postgres"))]
+#[doc = include_str!("../../../src/db/sqlx.md")]
+struct SqlxExamples;
+
 /// 20 digits, 8 of them after the point.
 pub type Price = Decimal<U12, U8>;
 
@@ -25,6 +34,9 @@ pub type Fine = Decimal<U20, U18>;
 
 /// 20 digits, 2 of them after the point.
 pub type Cents = Decimal<U18, U2>;
+
+/// What the column `balance` holds, for the macros of `sqlx`.
+pub type Balance = OrderedBytes<Price>;
 
 /// The rows of the table `t`.
 pub const VALUES: [&str; 5] = ["9", "10", "100", "-5", "2.5"];
@@ -106,6 +118,27 @@ pub mod postgres_column {
        ({name} BETWEEN -999999999999999999 AND 999999999999999999)"
     )
   }
+}
+
+/// The codes of PostgreSQL's errors.
+pub mod postgres_code {
+  /// The column refuses the value by its `CHECK`.
+  pub const CHECK_VIOLATION: &str = "23514";
+  /// The server does not convert the value to the type of the column.
+  pub const DATATYPE_MISMATCH: &str = "42804";
+  /// The number is beyond the range of the type.
+  pub const NUMERIC_VALUE_OUT_OF_RANGE: &str = "22003";
+  /// The text is longer than the column.
+  pub const STRING_DATA_RIGHT_TRUNCATION: &str = "22001";
+  /// The server has no such function or operator for these types.
+  pub const UNDEFINED_FUNCTION: &str = "42883";
+  /// The value is there already.
+  pub const UNIQUE_VIOLATION: &str = "23505";
+}
+
+/// The decimals of `values` as texts.
+pub fn texts<T: Form>(values: &[T]) -> Vec<String> {
+  values.iter().map(Form::text).collect()
 }
 
 /// A form in which a column holds a decimal.

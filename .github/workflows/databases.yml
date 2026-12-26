@@ -91,6 +91,8 @@ jobs:
           cargo test --test postgres_types --no-default-features --features postgres-types,triomphe
           cargo test --test allocations --features postgres-types,triomphe -- with_postgres_types
           cargo test --test allocations --features postgres-types,zeroize,triomphe -- zeroize_allocations
+          cargo test --lib --features sqlx-postgres -- db::
+          cargo test --lib --no-default-features --features sqlx-postgres -- db::
 
   postgres:
     name: postgres ${{ matrix.version }}
@@ -119,7 +121,10 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install Rust
         run: rustup update stable --no-self-update && rustup default stable
+      # The macros of `sqlx` ask the server while the tests are compiled.
+      - name: Make the table of the macros
+        run: docker exec -i ${{ job.services.postgres.id }} psql -U postgres -v ON_ERROR_STOP=1 < ci/db/schema/postgres.sql
       - name: Apply clippy lints
-        run: cargo clippy --manifest-path ci/db/Cargo.toml --all-targets --features postgres-types
+        run: cargo clippy --manifest-path ci/db/Cargo.toml --all-targets --features postgres-types,sqlx-postgres
       - name: Ask the server
-        run: cargo test --manifest-path ci/db/Cargo.toml --features postgres-types
+        run: cargo test --manifest-path ci/db/Cargo.toml --features postgres-types,sqlx-postgres
