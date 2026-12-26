@@ -15,6 +15,7 @@ on:
       - 'tests/postgres_types.rs'
       - 'Cargo.toml'
       - 'ci/db/**'
+      - 'ci/query-decimal/**'
       - 'ci/features.sh'
       - '.github/workflows/databases.yml'
   pull_request:
@@ -25,6 +26,7 @@ on:
       - 'tests/postgres_types.rs'
       - 'Cargo.toml'
       - 'ci/db/**'
+      - 'ci/query-decimal/**'
       - 'ci/features.sh'
       - '.github/workflows/databases.yml'
   workflow_dispatch:
@@ -83,7 +85,7 @@ jobs:
           cargo clippy --lib --test allocations --features postgres-types,zeroize,small-stack,triomphe
       - name: Run the tests of the drivers that need no server
         run: |
-          cargo test --lib --features postgres-types -- db::
+          cargo test --lib --features postgres-types,diesel-postgres,diesel-mysql,diesel-mariadb -- db::
           cargo test --lib --no-default-features --features postgres-types -- db::
           cargo test --test postgres_types --features postgres-types,triomphe
           cargo test --test postgres_types --no-default-features --features postgres-types
@@ -91,6 +93,8 @@ jobs:
           cargo test --test postgres_types --no-default-features --features postgres-types,triomphe
           cargo test --test allocations --features postgres-types,triomphe -- with_postgres_types
           cargo test --test allocations --features postgres-types,zeroize,triomphe -- zeroize_allocations
+          cargo test --lib --features sqlx-postgres -- db::
+          cargo test --lib --no-default-features --features sqlx-postgres -- db::
 
   postgres:
     name: postgres ${{ matrix.version }}
@@ -119,7 +123,83 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install Rust
         run: rustup update stable --no-self-update && rustup default stable
+      # `diesel` reaches the server through the client library of PostgreSQL.
+      - name: Install libpq
+        run: sudo apt-get update && sudo apt-get install -y libpq-dev
+      # The macros of `sqlx` ask the server while the tests are compiled.
+      - name: Make the table of the macros
+        run: docker exec -i ${{ job.services.postgres.id }} psql -U postgres -v ON_ERROR_STOP=1 < ci/db/schema/postgres.sql
       - name: Apply clippy lints
-        run: cargo clippy --manifest-path ci/db/Cargo.toml --all-targets --features postgres-types
+        run: cargo clippy --manifest-path ci/db/Cargo.toml --all-targets --features postgres-types,sqlx-postgres,sqlx-any,diesel-postgres
       - name: Ask the server
-        run: cargo test --manifest-path ci/db/Cargo.toml --features postgres-types
+        run: cargo test --manifest-path ci/db/Cargo.toml --features postgres-types,sqlx-postgres,sqlx-any,diesel-postgres
+
+  mysql:
+    name: ${{ matrix.server }} ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest version that is still supported, and the newest with long support.
+        include:
+          - { server: mysql, version: "8.4", health: "mysqladmin ping -h 127.0.0.1" }
+          - { server: mysql, version: "9.7", health: "mysqladmin ping -h 127.0.0.1" }
+          - { server: mariadb, version: "10.11", health: "healthcheck.sh --connect" }
+          - { server: mariadb, version: "12.3", health: "healthcheck.sh --connect" }
+    services:
+      database:
+        image: ${{ matrix.server }}:${{ matrix.version }}
+        # No password: with one, the login of MySQL needs TLS or RSA.
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_DATABASE: karat
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "yes"
+          MARIADB_DATABASE: karat
+        ports:
+          - 3306:3306
+        # Over TCP, because the server answers on its socket while it is still being set up.
+        options: >-
+          --health-cmd "${{ matrix.health }}"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      DATABASE_URL: mysql://root@127.0.0.1:3306/karat
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      # `diesel` reaches both servers through the client library of MySQL.
+      - name: Install libmysqlclient
+        run: sudo apt-get update && sudo apt-get install -y libmysqlclient-dev
+      - name: Make the tables of the macros
+        run: docker exec -i ${{ job.services.database.id }} ${{ matrix.server }} -u root karat < ci/db/schema/mysql.sql
+      - name: Apply clippy lints
+        run: cargo clippy --manifest-path ci/db/Cargo.toml --all-targets --features sqlx-mysql,sqlx-any,diesel-${{ matrix.server }}
+      - name: Ask the server
+        run: cargo test --manifest-path ci/db/Cargo.toml --features sqlx-mysql,sqlx-any,diesel-${{ matrix.server }}
+      # The feature `bigdecimal` that karat turns on in the driver stays out of the macros, but with
+      # Cargo's resolver 1, which builds the macros and the program with the same features.
+      - name: Ask the macros for a DECIMAL
+        run: |
+          if cargo check --manifest-path ci/query-decimal/Cargo.toml 2>error.txt; then
+            echo "::error::a DECIMAL column without a type compiles"
+            exit 1
+          fi
+          cat error.txt
+          grep -F 'SQLx feature `bigdecimal` required for type DECIMAL' error.txt
+          sed -i 's/resolver = "2"/resolver = "1"/' ci/query-decimal/Cargo.toml
+          cargo check --manifest-path ci/query-decimal/Cargo.toml
+
+  # SQLite is a library, which the build brings along.
+  sqlite:
+    name: sqlite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Apply clippy lints
+        run: cargo clippy --manifest-path ci/db/Cargo.toml --all-targets --features sqlx-sqlite,sqlx-any,diesel-sqlite
+      - name: Ask SQLite
+        run: cargo test --manifest-path ci/db/Cargo.toml --features sqlx-sqlite,sqlx-any,diesel-sqlite

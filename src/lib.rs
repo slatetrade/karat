@@ -666,6 +666,9 @@
 //! and `as_bits_slice` view a slice of bits as floats and back without a copy (see
 //! [Views](Float#views)).
 //!
+//! In a database a format of at most 16 bits is a number in [a column of floats](db#floats), and
+//! [`CanonicalText`](db::CanonicalText) holds the text of any format.
+//!
 //! ```
 //! use karat::{FloatClass, aliases::f16, bf16, f80};
 //!
@@ -822,7 +825,8 @@
 //! [`CanonicalText`](db::CanonicalText), the one text of a value, which reads in no other spelling,
 //! and [`Coefficient`](db::Coefficient), the coefficient of a decimal as an integer. The form
 //! depends on the type and the value, and never on the storage. What is no form of the type reads as
-//! a [`DbError`](db::DbError). The module needs no feature and no allocator.
+//! a [`DbError`](db::DbError). The module needs no feature and no allocator. `CanonicalText` holds
+//! a [`Float`] of every format too.
 //!
 //! # `arbitrary`, `proptest` and `quickcheck`
 //!
@@ -1161,14 +1165,47 @@
 //!
 //! With the `postgres-types` (`0.2`) feature, the crates `postgres` and `tokio-postgres` write and
 //! read the types of this crate in every storage: decimals as `NUMERIC`, integers as `SMALLINT`,
-//! `INTEGER`, `BIGINT` or `NUMERIC`, bytes, hashes and bits as `BYTEA`, arrays of each, and the
-//! forms of the module [`db`]. Its docs say [what each type writes and reads](db#postgresql), what
-//! the server does with the columns, and how to declare them.
+//! `INTEGER`, `BIGINT` or `NUMERIC`, floats of at most 16 bits as `REAL` or `DOUBLE PRECISION`,
+//! bytes, hashes and bits as `BYTEA`, arrays of each, and the forms of the module [`db`]. Its docs
+//! say [what each type writes and reads](db#postgresql), what the server does with the columns, and
+//! how to declare them.
 //!
 //! `postgres-types` links the standard library, and the feature turns on neither `std` nor `alloc`
 //! of this crate. Beside the storage of a value and the buffer of the driver, an integer of more
 //! than 4119 bits that is written as a `NUMERIC` takes one heap block for its digits, and an error
 //! is a `Box`, as the traits require; nothing else allocates.
+//!
+//! # Optional `sqlx` integration
+//!
+//! The crate `sqlx` (`0.9`) writes and reads the types of this crate in every storage, with one
+//! feature for each database: `sqlx-postgres`, as [the module `db`](db#postgresql) says,
+//! `sqlx-mysql` for [MySQL and MariaDB](db#mysql-and-mariadb), and `sqlx-sqlite` for
+//! [SQLite](db#sqlite), which has no type for a decimal; and `sqlx-any` for the driver
+//! [`Any`](db#any). The feature `sqlx` alone gives what is the same in every driver of `sqlx`:
+//! [`FixedBytes`], [`FixedHash`] and [`FixedBits`] as bytes, and the forms
+//! [`OrderedBytes`](db::OrderedBytes) and [`CanonicalText`](db::CanonicalText).
+//!
+//! With each of the four features that name a driver, a [`Float`] of at most 16 bits is a number in
+//! [a column of floats](db#floats), and SQL computes with it.
+//!
+//! `sqlx` links the standard library. No feature turns on `std` or `alloc` of this crate, nor a
+//! runtime, TLS or the macros of `sqlx`. Bytes and texts take one heap block on their way to the
+//! driver.
+//!
+//! # Optional `diesel` integration
+//!
+//! The crate `diesel` (`2`) writes and reads the types of this crate in every storage, with one
+//! feature for each database: `diesel-postgres`, `diesel-mysql`, `diesel-mariadb` and
+//! `diesel-sqlite`. Its values have the types that a schema names, as
+//! [the module `db`](db#in-a-schema-and-in-a-query-of-diesel) says, which begins with a `sum` that
+//! reads as another amount. The feature `diesel` alone gives these types to the values, and the
+//! feature of a database writes and reads them.
+//!
+//! The feature of a database links the standard library, and none turns on `std` or `alloc` of this
+//! crate. None but `diesel-sqlite` links the library of its database: `diesel` has no backend for
+//! SQLite without it, so that of the system is linked, or the one that the feature `bundled` of
+//! `libsqlite3-sys` builds. Beside the storage of a value and the buffer of `diesel`, bytes take
+//! one heap block, and so does an integer of more than 4119 bits in a `Numeric`.
 //!
 //! # Optional `zeroize` integration
 //!
@@ -1196,8 +1233,8 @@
 //! - A heap block that karat allocates for itself is zeroed before it is freed, on return and on
 //!   unwinding, without another allocation: the working space of wide arithmetic, where it is on
 //!   the heap (see [Working space](#working-space)), the digits that the iterator of `to_base_be`
-//!   holds, and the groups of a long integer that `postgres-types` writes. A buffer that an
-//!   operation returns is the caller's.
+//!   holds, the groups of a long integer that is written as a `NUMERIC`, and the bytes of a value
+//!   that `diesel` copies into its buffer. A buffer that an operation returns is the caller's.
 //! - **Nothing on the stack is zeroed:** not the working space that stays there, which is all of it
 //!   up to [`WORK_STACK`], and at every width in a `const fn` and in an inline storage without
 //!   `small-stack`; not the copies of operands; and not a result, which is built on the stack and

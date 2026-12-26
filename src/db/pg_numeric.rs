@@ -6,15 +6,15 @@
 //! `10_000^weight`, and each later one the next lower power. The display scale is the number of
 //! fraction digits that the value shows.
 //!
-//! Nothing here takes the heap: a decimal and its groups fit buffers on the stack, and the encoder
-//! of the integers, in `pg_wire`, chooses the place of theirs.
+//! This is the reader, for every driver: [`Number`](super::number::Number) has a `NUMERIC` among
+//! its kinds. The writer is in `pg_wire`, for the drivers of PostgreSQL. The reader takes no heap
+//! block: a decimal and its groups fit buffers on the stack.
 
-use core::{cmp::Ordering, convert::Infallible};
+use core::cmp::Ordering;
 
 use super::DbError;
 use crate::{
-  Decimal, Int, IntRepr, Layout, RoundingMode, Scaled, Storage, Uint, UintRepr,
-  decimal::extract_coeff_mag_sign,
+  Decimal, Int, IntRepr, Layout, RoundingMode, Storage, Uint, UintRepr,
   int::unsigned::b64,
   layout::{InlineCore, Token},
   rounding,
@@ -22,9 +22,9 @@ use crate::{
 };
 
 /// The sign of a value that is not negative.
-const NUMERIC_POS: u16 = 0x0000;
+pub(super) const NUMERIC_POS: u16 = 0x0000;
 /// The sign of a negative value.
-const NUMERIC_NEG: u16 = 0x4000;
+pub(super) const NUMERIC_NEG: u16 = 0x4000;
 /// The sign of `NaN`.
 const NUMERIC_NAN: u16 = 0xC000;
 /// The sign of `Infinity`.
@@ -32,178 +32,12 @@ const NUMERIC_PINF: u16 = 0xD000;
 /// The sign of `-Infinity`.
 const NUMERIC_NINF: u16 = 0xF000;
 /// The largest display scale, `NUMERIC_DSCALE_MASK` of the server.
-const NUMERIC_DSCALE_MAX: u16 = 0x3FFF;
+pub(super) const NUMERIC_DSCALE_MAX: u16 = 0x3FFF;
 
 /// The base of the groups.
-const NBASE: u64 = 10_000;
+pub(super) const NBASE: u64 = 10_000;
 /// `NBASE^4`: the codec reads and writes four groups with one pass over the limbs of a value.
-const CHUNK: u64 = NBASE.pow(4);
-
-/// The most groups of a decimal, whose 308 digits can start and end in a group that they do not
-/// fill.
-const DECIMAL_GROUPS: usize = 78;
-
-/// A finite value in the parts of its wire form.
-pub(crate) struct PgNumeric<'a> {
-  /// The groups, most significant first, without a zero one at either end: none for zero.
-  groups: &'a [u16],
-  weight: i16,
-  dscale: u16,
-  negative: bool,
-}
-
-impl<'a> PgNumeric<'a> {
-  /// The value of `groups`, of which the last counts `10_000^last_weight`, negated if `negative`.
-  /// It shows `dscale` fraction digits, or all that it has if those are more: a server drops the
-  /// digits below the scale. Requires the weight of the first group to fit the header.
-  pub(crate) fn new(groups: &'a [u16], last_weight: i32, dscale: u16, negative: bool) -> Self {
-    let nonzero = |group: &u16| *group != 0;
-    let (Some(first), Some(last)) = (
-      groups.iter().position(nonzero),
-      groups.iter().rposition(nonzero),
-    ) else {
-      return Self {
-        groups: &[],
-        weight: 0,
-        dscale,
-        negative: false,
-      };
-    };
-    let weight = |index: usize| last_weight + (groups.len() - 1 - index) as i32;
-    let fraction_digits = -lowest_place(weight(last), groups[last]);
-    Self {
-      groups: &groups[first..=last],
-      weight: weight(first) as i16,
-      dscale: dscale.max(fraction_digits.max(0) as u16),
-      negative,
-    }
-  }
-
-  /// The length of the wire form, in bytes.
-  pub(crate) const fn wire_len(&self) -> usize {
-    8 + 2 * self.groups.len()
-  }
-
-  /// Hands the wire form to `emit`, in pieces of at most 64 bytes.
-  #[inline]
-  pub(crate) fn write_wire(&self, mut emit: impl FnMut(&[u8])) {
-    let Ok(()) = self.try_write_wire::<Infallible>(|piece| {
-      emit(piece);
-      Ok(())
-    });
-  }
-
-  /// [`write_wire`](Self::write_wire) for a sink that can fail, up to its first error.
-  pub(crate) fn try_write_wire<E>(
-    &self,
-    mut emit: impl FnMut(&[u8]) -> Result<(), E>,
-  ) -> Result<(), E> {
-    let sign = if self.negative {
-      NUMERIC_NEG
-    } else {
-      NUMERIC_POS
-    };
-    let mut piece = [0u8; 64];
-    piece[0..2].copy_from_slice(&(self.groups.len() as u16).to_be_bytes());
-    piece[2..4].copy_from_slice(&self.weight.to_be_bytes());
-    piece[4..6].copy_from_slice(&sign.to_be_bytes());
-    piece[6..8].copy_from_slice(&self.dscale.to_be_bytes());
-    let mut len = 8;
-    for group in self.groups {
-      if len == piece.len() {
-        emit(&piece)?;
-        len = 0;
-      }
-      piece[len..len + 2].copy_from_slice(&group.to_be_bytes());
-      len += 2;
-    }
-    emit(&piece[..len])
-  }
-}
-
-/// Writes the digits of `value` to the end of `groups`, four digits a group, and returns the index
-/// of the first one. Requires `groups` to hold them all.
-pub(crate) fn fill_groups<U: UintCore>(value: &U, groups: &mut [u16]) -> usize {
-  let mut start = groups.len();
-  let (mut rest, mut chunk) = value.div_rem_u64(CHUNK, Token::new());
-  loop {
-    let top = rest.is_zero(Token::new());
-    for _ in 0..4 {
-      // The top chunk ends at its first digit, and every other one has four groups.
-      if top && chunk == 0 {
-        break;
-      }
-      start -= 1;
-      groups[start] = (chunk % NBASE) as u16;
-      chunk /= NBASE;
-    }
-    if top {
-      return start;
-    }
-    (rest, chunk) = rest.div_rem_u64(CHUNK, Token::new());
-  }
-}
-
-/// Calls `write` with the wire form of `value`, which shows every fraction digit of its type.
-#[inline]
-pub(crate) fn encode_decimal<I, F, R, T>(
-  value: &Decimal<I, F, R>,
-  write: impl FnOnce(&PgNumeric<'_>) -> T,
-) -> T
-where
-  R: Storage,
-  (I, F): Layout<R>,
-{
-  encode_with_scale(value, Decimal::<I, F, R>::FRACTION as u16, write)
-}
-
-/// Calls `write` with the wire form of `value`, which shows its scale, or every fraction digit that
-/// it has if those are more. A scale above that of the wire form is
-/// [`DbError::ScaleTooLarge`].
-#[inline]
-pub(crate) fn encode_scaled<I, F, R, T>(
-  value: &Scaled<Decimal<I, F, R>>,
-  write: impl FnOnce(&PgNumeric<'_>) -> T,
-) -> Result<T, DbError>
-where
-  R: Storage,
-  (I, F): Layout<R>,
-{
-  if value.scale() > NUMERIC_DSCALE_MAX {
-    return Err(DbError::ScaleTooLarge);
-  }
-  Ok(encode_with_scale(value.value(), value.scale(), write))
-}
-
-fn encode_with_scale<I, F, R, T>(
-  value: &Decimal<I, F, R>,
-  scale: u16,
-  write: impl FnOnce(&PgNumeric<'_>) -> T,
-) -> T
-where
-  R: Storage,
-  (I, F): Layout<R>,
-{
-  let fraction = Decimal::<I, F, R>::FRACTION;
-  let (negative, magnitude) = extract_coeff_mag_sign(value.repr.twin(Token::new()));
-  let mut groups = [0u16; DECIMAL_GROUPS];
-  let start = if fraction.is_multiple_of(4) {
-    fill_groups(&magnitude, &mut groups)
-  } else {
-    // The point stands between two groups, so the last digits, fewer than four, are a group with
-    // zeros after them. To scale the value up instead could pass 1024 bits.
-    let digits = fraction % 4;
-    let (above, last) = b64::div_rem_chunk(&magnitude, 10u64.pow(digits));
-    groups[DECIMAL_GROUPS - 1] = last as u16 * 10u16.pow(4 - digits);
-    fill_groups(&above, &mut groups[..DECIMAL_GROUPS - 1])
-  };
-  write(&PgNumeric::new(
-    &groups[start..],
-    -(fraction.div_ceil(4) as i32),
-    scale,
-    negative,
-  ))
-}
+pub(super) const CHUNK: u64 = NBASE.pow(4);
 
 /// The place of the first digit of a group that is not zero and counts `10_000^weight`: 0 for the
 /// units, 1 for the tens and -1 for the tenths.
@@ -212,7 +46,7 @@ const fn highest_place(weight: i32, group: u16) -> i32 {
 }
 
 /// The place of the last digit that is not zero, as [`highest_place`] counts places.
-const fn lowest_place(weight: i32, group: u16) -> i32 {
+pub(super) const fn lowest_place(weight: i32, group: u16) -> i32 {
   let zeros = if !group.is_multiple_of(10) {
     0
   } else if !group.is_multiple_of(100) {

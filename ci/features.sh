@@ -7,7 +7,7 @@
 
 set -euo pipefail
 
-drivers=(postgres-types)
+drivers=(postgres-types sqlx sqlx-postgres sqlx-mysql sqlx-sqlite sqlx-any diesel diesel-postgres diesel-mysql diesel-mariadb diesel-sqlite)
 
 features='. - $ARGS.positional'
 if [ "$#" -eq 1 ] && [ "$1" = --drivers ]; then

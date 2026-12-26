@@ -133,6 +133,42 @@ FEATURES
   and storage, and for `Atomic`.
 - With the `zerocopy` feature: `IntoBytes`, `Immutable`, `KnownLayout` and, over a storage of
   bytes, `Unaligned` for `Float` over every storage.
+- Optional `sqlx` (`0.9`, `default-features = false`) integration across all inline and heap
+  storages, with the errors of `karat::db`:
+  - The feature `sqlx`: `FixedBytes`, `FixedHash`, `FixedBits` and `OrderedBytes` as bytes, and
+    `CanonicalText` as text, in every driver of `sqlx`. A `NULL` is an error for a type that is no
+    `Option`, in SQLite too.
+  - The feature `sqlx-postgres`: what `postgres-types` writes and reads, and their arrays, in the
+    binary format and, but for bytes, in the text format of `raw_sql`.
+  - The feature `sqlx-mysql`, for MySQL and MariaDB: decimals of at most 65 digits, 30 of them after
+    the point, as `DECIMAL`, integers in the integer type of their width and from 65 bits on as
+    `DECIMAL`, to 215 bits or 216 with a sign, and `Coefficient` as `BIGINT`. `Rounded` also reads
+    `FLOAT` and `DOUBLE`, by the shortest text of the float.
+  - The features `sqlx-sqlite` and `sqlx-any`, for SQLite and for the driver `Any`: integers to 63
+    bits, or 64 with a sign, and `Coefficient` as native integers, and `Rounded` read from a float.
+    A decimal has no type there, since SQLite has none: store it as `OrderedBytes`,
+    `CanonicalText` or `Coefficient`.
+  - With each feature that names a driver, `Float` of at most 16 bits in a column of floats, written
+    as an `f32`, and read, rounded once, from a float of either size, and on SQLite and through
+    `Any` from an integer too. A number beyond the range of the format is an error on reading, and
+    so is a NaN or an infinity on writing where the server has no value for it. `f80` and `f128`
+    have no column type: their `CanonicalText` does.
+- `CanonicalText<T>` also holds a `Float` of every format, as the text that `{:e}` writes, in at
+  most 44 characters. A NaN has no text there: a driver refuses to write it, and it does not read.
+- With the `postgres-types` feature, `Float` of at most 16 bits maps to `REAL` and
+  `DOUBLE PRECISION`, and their arrays, which hold each of its values. Reading rounds once, and a
+  number beyond the range of the format is an error.
+- Optional `diesel` (`2`, `default-features = false`) integration across all inline and heap
+  storages, with the errors of `karat::db`:
+  - The feature `diesel`: `AsExpression` and `Queryable`, a decimal as `Numeric`, an integer as
+    `SmallInt`, `Integer`, `BigInt` and `Numeric`, `FixedBytes`, `FixedHash`, `FixedBits` and
+    `OrderedBytes` as `Binary`, `CanonicalText` as `Text`, and `Coefficient` as `BigInt`.
+  - The feature `diesel-postgres`: what `postgres-types` writes and reads, and their arrays. An
+    integer for a column that does not hold all of its values does not compile.
+  - The features `diesel-mysql` and `diesel-mariadb`: decimals and integers of at most 65 digits,
+    `TinyInt` and the four `Unsigned` types, bytes and texts.
+  - The feature `diesel-sqlite`: integers to 64 bits, bytes and texts, and a `Rounded` from a float.
+    A decimal has no type there, and holding one does not compile.
 
 PERFORMANCE
 

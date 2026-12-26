@@ -201,6 +201,11 @@ fn word_shl(word: impl Fn(usize) -> u64, shift: u32, index: usize) -> u64 {
 /// assert_eq!(word.to_uint_be().to_be_bytes(), word.to_be_bytes());
 /// # Ok::<(), ParseBytesError>(())
 /// ```
+#[cfg_attr(
+  feature = "diesel",
+  derive(::diesel::expression::AsExpression, ::diesel::deserialize::FromSqlRow),
+  diesel(sql_type = ::diesel::sql_types::Binary)
+)]
 #[repr(transparent)]
 pub struct FixedBytes<Bits, Repr = <Bits as ByteWidth>::Repr> {
   pub(crate) repr: Repr,

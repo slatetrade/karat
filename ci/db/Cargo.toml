@@ -5,9 +5,6 @@ edition = "2024"
 publish = false
 description = "Asks the database servers themselves what they do with the forms of karat's types."
 
-[lib]
-doctest = false
-
 # A workspace of its own: karat's manifest is a workspace root, and this package is not one of its
 # members.
 [workspace]
@@ -15,10 +12,25 @@ doctest = false
 [features]
 # One for each driver. A job turns on those of the server that it has.
 postgres-types = ["karat/postgres-types", "dep:postgres"]
+sqlx-postgres = ["karat/sqlx-postgres", "sqlx/postgres", "dep:tokio"]
+sqlx-mysql = ["karat/sqlx-mysql", "sqlx/mysql", "dep:tokio"]
+sqlx-sqlite = ["karat/sqlx-sqlite", "sqlx/sqlite-bundled", "dep:tokio"]
+# On the server of the job, or on SQLite in a job that has none.
+sqlx-any = ["karat/sqlx-any", "sqlx/any", "dep:tokio"]
+diesel-postgres = ["karat/diesel-postgres", "diesel/postgres"]
+diesel-mysql = ["karat/diesel-mysql", "diesel/mysql"]
+diesel-mariadb = ["karat/diesel-mariadb", "diesel/mariadb"]
+diesel-sqlite = ["karat/diesel-sqlite", "diesel/sqlite", "dep:libsqlite3-sys"]
 
 [dependencies]
+diesel = { version = "2", default-features = false, optional = true }
 karat = { path = "../.." }
+# The SQLite that a program with `diesel` brings along, in place of that of the system.
+libsqlite3-sys = { version = "0.40", features = ["bundled"], optional = true }
 postgres = { version = "0.19", optional = true }
+# `sqlx-toml` for the file `sqlx.toml`: without it `sqlx` refuses to build beside one.
+sqlx = { version = "0.9", default-features = false, features = ["macros", "runtime-tokio", "sqlx-toml"], optional = true }
+tokio = { version = "1", features = ["rt"], optional = true }
 
 [dev-dependencies]
 static_assertions = "1"

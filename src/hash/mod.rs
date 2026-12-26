@@ -93,6 +93,11 @@ mod tests;
 /// assert_eq!(a.common_prefix_len(&b), 4);
 /// assert_eq!(a.xor_distance(&b), a ^ b);
 /// ```
+#[cfg_attr(
+  feature = "diesel",
+  derive(::diesel::expression::AsExpression, ::diesel::deserialize::FromSqlRow),
+  diesel(sql_type = ::diesel::sql_types::Binary)
+)]
 #[repr(transparent)]
 pub struct FixedHash<Bits, Repr = <Bits as ByteWidth>::Repr> {
   pub(crate) bytes: FixedBytes<Bits, Repr>,

@@ -6,8 +6,8 @@ use core::{
 
 use super::{DbError, sealed::TextCore};
 use crate::{
-  Decimal, Int, NonZeroInt, NonZeroUint, ParseError, ParseErrorKind, Rounded, Saturating, Uint,
-  Wrapping,
+  BinaryFloat, Decimal, Float, FloatLayout, FloatRepr, Int, NonZeroInt, NonZeroUint, ParseError,
+  ParseErrorKind, ParseFloatErrorKind, Rounded, RoundingMode, Saturating, Uint, Wrapping,
   decimal::parse,
   layout::{Layout, Storage, Token},
   width::{FitsBits, IntRepr, NonZeroIntRepr, NonZeroUintRepr, UintRepr},
@@ -21,6 +21,14 @@ use crate::{
 /// negative. `Display` of this type ignores the flags of the format, so `{:.2}` writes no second
 /// spelling, and [`FromStr`] refuses every other one. So within one type two texts are equal
 /// exactly if the values are.
+///
+/// The text of a [`Float`] is what `{:e}` writes, the shortest digits that identify the value, with
+/// an exponent: `1e-1`, and `inf` for an infinity. It reads back as the value in the format that
+/// wrote it, and is seldom the exact number of it: `1e-1` is 0.0999755859375 as an `f16` and
+/// 0.10009765625 as a `bf16`, without an error, so read a column in the format that wrote it. Two
+/// values are exceptions: 0 and -0 are equal and have two texts, `0e0` and `-0e0`, of which a
+/// query finds one; and a NaN has none, so writing it to a column is an error, and the `NaN` that
+/// `Display` writes does not read.
 ///
 /// ```
 /// use karat::{
@@ -46,37 +54,68 @@ use crate::{
 /// # Ok::<(), karat::ParseError>(())
 /// ```
 ///
+/// ```
+/// use karat::{
+///   aliases::f128,
+///   db::{CanonicalText, DbError},
+/// };
+///
+/// let text = CanonicalText("0.1".parse::<f128>()?);
+/// assert_eq!(text.to_string(), "1e-1");
+/// assert_eq!("1e-1".parse(), Ok(text));
+/// assert_eq!("0.1".parse::<CanonicalText<f128>>(), Err(DbError::NotCanonical));
+/// assert_eq!("NaN".parse::<CanonicalText<f128>>(), Err(DbError::NotANumber));
+/// # Ok::<(), karat::ParseFloatError>(())
+/// ```
+///
 /// # In a column
 ///
 /// - Never compute with the column in SQL: read the value, compute with it, and write the result.
 /// - The texts sort by their characters, `10` before `9`. For the order of the values use
-///   [`OrderedBytes`](super::OrderedBytes).
+///   [`OrderedBytes`](super::OrderedBytes), and for that of floats [a column of
+///   floats](super#floats).
 /// - Give the column room for [`MAX_LEN`](Self::MAX_LEN) characters. A text that is cut can be the
-///   canonical text of another value, as `123.45` is where `123.456` was written, and reading
-///   cannot tell.
+///   canonical text of another value, as `123.45` is where `123.456` was written, or `1.5e-495`
+///   where `1.5e-4951` was, and reading cannot tell.
+/// - `sqlx`'s own adapter `Text<T>` takes every spelling: it reads `1.50` as 1.5, and then `=` does
+///   not find the row.
 ///
-/// | SQL on the column | PostgreSQL, `text` |
-/// |---|---|
-/// | `=`, `<>`, `IN`, joins, `UNIQUE`, `GROUP BY`, `DISTINCT`, `count` | right |
-/// | `<`, `BETWEEN`, `ORDER BY`, range scans of an index, `max`, `min` | **by characters: 10 is less than 9** |
-/// | `sum`, `avg`, `+`, `*` in a query | an error |
-/// | `UPDATE t SET a = a + $1` | an error |
-/// | a number on the other side, `a > 5` | an error |
+/// | SQL on the column | PostgreSQL, `text` | MySQL and MariaDB, `VARCHAR` | SQLite, no type |
+/// |---|---|---|---|
+/// | `=`, `<>`, `IN`, joins, `UNIQUE`, `GROUP BY`, `DISTINCT`, `count` | right | right | right |
+/// | `<`, `BETWEEN`, `ORDER BY`, range scans of an index, `max`, `min` | **by characters: 10 is less than 9** | the same | the same |
+/// | `sum`, `avg`, `+`, `*` in a query | an error | a `DOUBLE`, right to 15 digits | a `REAL`, right to 15 digits; **a filter `price * qty <= ?` is true for every row** |
+/// | `UPDATE t SET a = a + 1` | an error | **a rounded amount is stored, and reads without an error** | the `CHECK` refuses it |
+/// | a number on the other side, `a > 5` | an error | compared as a `DOUBLE`, right to 15 digits | **wrong, without an error:** a text is above every number |
 ///
 /// ```sql
 /// -- PostgreSQL, in any deterministic collation. A `varchar(n)` refuses a text that is too long.
 /// a text NOT NULL
+/// -- MySQL and MariaDB, one character longer than `MAX_LEN`, and never `CHAR`
+/// a VARCHAR(23) CHARACTER SET ascii COLLATE ascii_bin NOT NULL CHECK (CHAR_LENGTH(a) <= 22)
+/// -- SQLite, without a type, or `ANY` in a `STRICT` table
+/// a NOT NULL CHECK (typeof(a) = 'text')
 /// ```
+///
+/// A column that is declared `TEXT` on SQLite makes a text of the float that the server computed
+/// before the `CHECK` can see it: 83495913.46989421 and 0.00000001 are stored as
+/// `83495913.46989423`, which reads without an error. One that is declared `DECIMAL` stores
+/// 1.000000000000000001 as the integer 1.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+  feature = "diesel",
+  derive(::diesel::expression::AsExpression, ::diesel::deserialize::FromSqlRow),
+  diesel(sql_type = ::diesel::sql_types::Text)
+)]
 #[repr(transparent)]
 pub struct CanonicalText<T>(
   /// The value.
   pub T,
 );
 
-/// A type that [`CanonicalText`] holds: [`Decimal`], [`Uint`], [`Int`], [`NonZeroUint`] and
-/// [`NonZeroInt`], in every storage, and each of them in a [`Rounded`], a [`Wrapping`] or a
-/// [`Saturating`].
+/// A type that [`CanonicalText`] holds: [`Decimal`], [`Uint`], [`Int`], [`NonZeroUint`],
+/// [`NonZeroInt`] and [`Float`], in every storage, and each of them in a [`Rounded`], a
+/// [`Wrapping`] or a [`Saturating`].
 ///
 /// A wrapper has the text of the value in it, and reading it neither rounds nor wraps nor
 /// saturates: a text that is no value of the type in the wrapper is an error.
@@ -86,7 +125,7 @@ pub struct CanonicalText<T>(
 /// outside this crate.
 #[diagnostic::on_unimplemented(
   message = "`CanonicalText` does not hold this type",
-  note = "it holds a `Decimal`, a `Uint`, an `Int`, a `NonZeroUint` or a `NonZeroInt`, alone or in a `Rounded`, a `Wrapping` or a `Saturating`",
+  note = "it holds a `Decimal`, a `Uint`, an `Int`, a `NonZeroUint`, a `NonZeroInt` or a `Float`, alone or in a `Rounded`, a `Wrapping` or a `Saturating`",
   note = "store a `Scaled` in two columns, its `value()` and its `scale()`, and a native integer as the `Uint` or the `Int` of its width"
 )]
 pub trait TextValue: TextCore {}
@@ -114,6 +153,10 @@ impl<T: TextValue> CanonicalText<T> {
   /// a decimal a sign if its storage is signed, the integral digits, at least one, and if it has
   /// fraction digits the point and those; for an integer the length of the text of its largest
   /// value, or of its smallest one for a signed integer.
+  ///
+  /// For a float it is 44 (`f128`), 29 (`f80`), 10 (`f16` and `bf16`), 7 (`f8e4m3`, `f8e5m2` and
+  /// `f6e3m2`) or 6 (`f6e2m3` and `f4e2m1`): a sign, the most digits with their point, and the
+  /// longest exponent.
   pub const MAX_LEN: usize = T::MAX_LEN;
 }
 
@@ -141,6 +184,10 @@ impl<T: TextValue> FromStr for CanonicalText<T> {
   ///   and refuses;
   /// - [`DbError::OutOfRange`], [`DbError::Inexact`], [`DbError::Negative`] or [`DbError::Zero`]
   ///   for a number that the type does not hold.
+  ///
+  /// For a float, a text that `f64` does not parse is `Malformed`, a number that the format would
+  /// round is `NotCanonical` like every other spelling, one beyond its range `OutOfRange`, the name
+  /// of a NaN `NotANumber`, and that of an infinity `Infinity` where the format has none.
   ///
   /// Over a heap storage the value is built before its text is compared, so `NotCanonical` costs an
   /// allocation. The other errors allocate nothing.
@@ -181,6 +228,7 @@ macro_rules! held {
 }
 
 held_types!(held);
+held! { [E, M, C, R] [Float<E, M, C, R>] [(E, M, C): FloatLayout<R>, R: FloatRepr] }
 
 /// Implements the adapter for a wrapper, whose text is that of the value in it, written
 /// `[parameters] type, constructor, wrapper => value`.
@@ -200,6 +248,12 @@ macro_rules! held_wrapper {
       #[inline]
       fn read_text(text: &str, token: Token) -> Result<Self, DbError> {
         $held::read_text(text, token).map($new)
+      }
+
+      #[inline]
+      fn check(&self, token: Token) -> Result<(), DbError> {
+        let $this = self;
+        $value.check(token)
       }
     }
 
@@ -261,6 +315,48 @@ pub(super) fn decimal_error(error: ParseError, text: &str) -> DbError {
 fn names_infinity(text: &str) -> bool {
   let name = text.strip_prefix(['+', '-']).unwrap_or(text);
   name.starts_with(['i', 'I'])
+}
+
+impl<E, M, C, R> TextCore for Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  /// The most digits of a shortest text, with a sign, a point and the longest exponent beside them.
+  const MAX_LEN: usize = match (Self::BITS, Self::EXPONENT_BITS) {
+    (128, _) => 44,
+    (80, _) => 29,
+    (16, _) => 10,
+    (8, _) | (6, 3) => 7,
+    _ => 6,
+  };
+
+  /// Writes the shortest text with an exponent. That of `Display` can have 4969 characters.
+  #[inline]
+  fn fmt_text(&self, f: &mut fmt::Formatter<'_>, _: Token) -> fmt::Result {
+    write!(f, "{self:e}")
+  }
+
+  fn read_text(text: &str, _: Token) -> Result<Self, DbError> {
+    let read = <Self as BinaryFloat>::checked_from_str(text, RoundingMode::HalfEven);
+    let value = read.map_err(|error| match error.kind() {
+      ParseFloatErrorKind::Overflow => DbError::OutOfRange,
+      // The format has no infinity, or no NaN.
+      ParseFloatErrorKind::Unrepresentable if names_infinity(text) => DbError::Infinity,
+      ParseFloatErrorKind::Unrepresentable => DbError::NotANumber,
+      _ => DbError::Malformed,
+    })?;
+    value.check(Token::new())?;
+    Ok(value)
+  }
+
+  /// A NaN has a sign and a payload, and its text shows neither.
+  fn check(&self, _: Token) -> Result<(), DbError> {
+    if BinaryFloat::is_nan(self) {
+      return Err(DbError::NotANumber);
+    }
+    Ok(())
+  }
 }
 
 /// Implements [`TextCore`] for the integer `$integer`, whose storage `$repr` holds the integers of

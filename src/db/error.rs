@@ -3,8 +3,8 @@
 use core::{error::Error, fmt};
 
 /// Why a stored form, or a value that a database server sent, does not read as a value of the type.
-/// [`OutOfRange`](Self::OutOfRange) and [`ScaleTooLarge`](Self::ScaleTooLarge) also say why a value
-/// cannot be written.
+/// [`NotANumber`](Self::NotANumber), [`Infinity`](Self::Infinity), [`OutOfRange`](Self::OutOfRange)
+/// and [`ScaleTooLarge`](Self::ScaleTooLarge) also say why a value cannot be written.
 ///
 /// Reading never repairs:
 /// [`OrderedBytes::try_from_slice`](super::OrderedBytes::try_from_slice) and the
@@ -19,19 +19,21 @@ pub enum DbError {
   /// cents, a float for an integer, or a text for bytes.
   UnexpectedType,
   /// The value is not in the form of its type: a text that is no number in the syntax of the type,
-  /// which is that of [`Decimal::parse`](crate::Decimal::parse) for a decimal and decimal digits
-  /// after an optional sign for an integer, or a broken `NUMERIC`.
+  /// which is that of [`Decimal::parse`](crate::Decimal::parse) for a decimal, that of `f64` for a
+  /// float and decimal digits after an optional sign for an integer, or a broken `NUMERIC`.
   Malformed,
   /// The text is a number that the type holds, in another spelling than the canonical one, as
-  /// `1.50` and `+1.5` are for 1.5.
+  /// `1.50` and `+1.5` are for 1.5, or for a float one that is rounded to a value of the type.
   NotCanonical,
   /// The bytes are more or fewer than those of the type.
   Length,
   /// The bytes are those of a decimal with another number of fraction digits.
   Scale,
-  /// The value is a NaN, which the type cannot hold.
+  /// The value is a NaN, which the type cannot hold. On writing, it is the NaN of a float, for
+  /// which a text has no place, and not every server.
   NotANumber,
-  /// The value is an infinity, which the type cannot hold.
+  /// The value is an infinity, which the type cannot hold. On writing, it is that of a float, for
+  /// which the server has no place.
   Infinity,
   /// The value is negative, and the type is unsigned. A text with a minus is negative, `-0` too.
   Negative,

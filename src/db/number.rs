@@ -9,10 +9,14 @@
 //! | `Rounded` | refused | the number, rounded once | the shortest text of the float, rounded once |
 //! | `Uint`, `Int`, `NonZeroUint`, `NonZeroInt` | the number itself | the number itself | refused |
 //! | `Coefficient` | the coefficient | the coefficient, if the number shows no scale; else refused | refused |
+//! | `Float` | the number, rounded once | refused | the number, rounded once |
 //!
 //! "Refused" is [`DbError::UnexpectedType`]. An integer is no decimal, because nothing tells
 //! whether 1250 counts units or cents, and a float is not the number that somebody wrote. A number
 //! with a scale, such as 12.00, is an amount and no coefficient, whatever its digits.
+//!
+//! A `Float` has no unit that an integer could be mistaken in. Which driver hands one over is the
+//! driver's rule: only one of a server that keeps whole floats as integers does.
 
 use core::{num::ParseIntError, str::FromStr};
 
@@ -24,8 +28,8 @@ use super::{
   text::{decimal_error, read_integer},
 };
 use crate::{
-  CheckedCastFrom, Decimal, FromFloatError, Int, NonZeroInt, NonZeroUint, Rounded, RoundingMode,
-  RoundingPolicy, Scaled, Uint,
+  CheckedCastFrom, Decimal, Float, FloatLayout, FloatRepr, FromFloatError, Int, NonZeroInt,
+  NonZeroUint, Rounded, RoundingMode, RoundingPolicy, Scaled, Uint,
   decimal::parse::{self, Reading},
   integer::Parts,
   layout::{Layout, Storage, Token},
@@ -67,6 +71,14 @@ impl<'a> From<&'a str> for Number<'a> {
   #[inline]
   fn from(text: &'a str) -> Self {
     Self::Text(text)
+  }
+}
+
+impl<'a> From<&'a [u8]> for Number<'a> {
+  /// The binary `NUMERIC` in `raw`.
+  #[inline]
+  fn from(raw: &'a [u8]) -> Self {
+    Self::Numeric(raw)
   }
 }
 
@@ -282,5 +294,40 @@ impl<T: CoefficientValue> FromNumber for Coefficient<T> {
       }
       _ => Ok(read),
     }
+  }
+}
+
+impl<E, M, C, R> FromNumber for Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  /// The value nearest to the number, ties to even, rounded once from what the server has. An
+  /// infinity or a NaN never stands for a number, and neither does the largest value.
+  fn from_number(number: Number<'_>) -> Result<Self, DbError> {
+    let mode = RoundingMode::HalfEven;
+    let read = match number {
+      Number::Int(integer) => Self::checked_from(integer, mode),
+      Number::Uint(integer) => Self::checked_from(integer, mode),
+      Number::Real(float) => Self::checked_from(float, mode),
+      Number::Double(float) => Self::checked_from(float, mode),
+      Number::Numeric(_) | Number::Text(_) => return Err(DbError::UnexpectedType),
+    };
+    read.ok_or_else(|| match number {
+      Number::Real(float) => not_held(float.into()),
+      Number::Double(float) => not_held(float),
+      _ => DbError::OutOfRange,
+    })
+  }
+}
+
+/// Why a format does not hold `float`, not even rounded.
+fn not_held(float: f64) -> DbError {
+  if float.is_nan() {
+    DbError::NotANumber
+  } else if float.is_infinite() {
+    DbError::Infinity
+  } else {
+    DbError::OutOfRange
   }
 }

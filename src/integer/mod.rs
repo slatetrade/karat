@@ -1074,6 +1074,22 @@ mod wrappers;
     zerocopy::Unaligned
   )
 )]
+#[cfg_attr(
+  feature = "diesel",
+  derive(::diesel::expression::AsExpression, ::diesel::deserialize::FromSqlRow),
+  diesel(sql_type = ::diesel::sql_types::SmallInt),
+  diesel(sql_type = ::diesel::sql_types::Integer),
+  diesel(sql_type = ::diesel::sql_types::BigInt),
+  diesel(sql_type = ::diesel::sql_types::Numeric)
+)]
+#[cfg_attr(
+  any(feature = "diesel-mariadb", feature = "diesel-mysql"),
+  diesel(sql_type = ::diesel::sql_types::TinyInt),
+  diesel(sql_type = ::diesel::sql_types::Unsigned<::diesel::sql_types::TinyInt>),
+  diesel(sql_type = ::diesel::sql_types::Unsigned<::diesel::sql_types::SmallInt>),
+  diesel(sql_type = ::diesel::sql_types::Unsigned<::diesel::sql_types::Integer>),
+  diesel(sql_type = ::diesel::sql_types::Unsigned<::diesel::sql_types::BigInt>)
+)]
 #[repr(transparent)]
 pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
   // Holds a value of `Bits` bits: every bit of the storage at index `Bits` or above is zero, so the
@@ -1511,6 +1527,18 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
     zerocopy::Unaligned
   )
 )]
+#[cfg_attr(
+  feature = "diesel",
+  derive(::diesel::expression::AsExpression, ::diesel::deserialize::FromSqlRow),
+  diesel(sql_type = ::diesel::sql_types::SmallInt),
+  diesel(sql_type = ::diesel::sql_types::Integer),
+  diesel(sql_type = ::diesel::sql_types::BigInt),
+  diesel(sql_type = ::diesel::sql_types::Numeric)
+)]
+#[cfg_attr(
+  any(feature = "diesel-mariadb", feature = "diesel-mysql"),
+  diesel(sql_type = ::diesel::sql_types::TinyInt)
+)]
 #[repr(transparent)]
 pub struct Int<Bits, Repr = <Bits as BitWidth>::Signed> {
   // Holds a value of `Bits` bits: every bit of the storage at index `Bits - 1` or above equals bit
@@ -1733,6 +1761,22 @@ pub struct Int<Bits, Repr = <Bits as BitWidth>::Signed> {
     zerocopy::Unaligned
   )
 )]
+#[cfg_attr(
+  feature = "diesel",
+  derive(::diesel::expression::AsExpression, ::diesel::deserialize::FromSqlRow),
+  diesel(sql_type = ::diesel::sql_types::SmallInt),
+  diesel(sql_type = ::diesel::sql_types::Integer),
+  diesel(sql_type = ::diesel::sql_types::BigInt),
+  diesel(sql_type = ::diesel::sql_types::Numeric)
+)]
+#[cfg_attr(
+  any(feature = "diesel-mariadb", feature = "diesel-mysql"),
+  diesel(sql_type = ::diesel::sql_types::TinyInt),
+  diesel(sql_type = ::diesel::sql_types::Unsigned<::diesel::sql_types::TinyInt>),
+  diesel(sql_type = ::diesel::sql_types::Unsigned<::diesel::sql_types::SmallInt>),
+  diesel(sql_type = ::diesel::sql_types::Unsigned<::diesel::sql_types::Integer>),
+  diesel(sql_type = ::diesel::sql_types::Unsigned<::diesel::sql_types::BigInt>)
+)]
 #[repr(transparent)]
 pub struct NonZeroUint<Bits, Repr = <Bits as BitWidth>::NonZeroUnsigned> {
   // `Repr` is the storage of the value itself: `core::num::NonZero<u8>` to `NonZero<u128>` for a
@@ -1863,6 +1907,18 @@ pub struct NonZeroUint<Bits, Repr = <Bits as BitWidth>::NonZeroUnsigned> {
     zerocopy::KnownLayout,
     zerocopy::Unaligned
   )
+)]
+#[cfg_attr(
+  feature = "diesel",
+  derive(::diesel::expression::AsExpression, ::diesel::deserialize::FromSqlRow),
+  diesel(sql_type = ::diesel::sql_types::SmallInt),
+  diesel(sql_type = ::diesel::sql_types::Integer),
+  diesel(sql_type = ::diesel::sql_types::BigInt),
+  diesel(sql_type = ::diesel::sql_types::Numeric)
+)]
+#[cfg_attr(
+  any(feature = "diesel-mariadb", feature = "diesel-mysql"),
+  diesel(sql_type = ::diesel::sql_types::TinyInt)
 )]
 #[repr(transparent)]
 pub struct NonZeroInt<Bits, Repr = <Bits as BitWidth>::NonZeroSigned> {

@@ -90,6 +90,34 @@ schemars = ["dep:schemars"]
 # `tokio-postgres` on hosted targets. A driver of a database: `ci/features.sh` lists them, and
 # `databases.yml` builds and tests them.
 postgres-types = ["dep:postgres-types"]
+# `sqlx` (`0.9`) without its default features, on hosted targets: the types whose column holds bytes
+# or a text, in every driver of `sqlx`. `std` forwards nothing, since `sqlx` has no such feature.
+# The features of one database each are drivers too.
+sqlx = ["dep:sqlx"]
+# PostgreSQL through `sqlx`: `NUMERIC`, `INT2`/`INT4`/`INT8`, and the arrays of every type.
+sqlx-postgres = ["sqlx", "sqlx/postgres"]
+# MySQL and MariaDB through `sqlx`: `DECIMAL`, and the integers by their width.
+sqlx-mysql = ["sqlx", "sqlx/mysql", "dep:sqlx-mysql"]
+# SQLite through `sqlx`, with the SQLite that `sqlx` brings along: integers of 64 bits, and no
+# decimal, since SQLite has none.
+sqlx-sqlite = ["sqlx", "sqlx/sqlite-bundled"]
+# The driver `Any` of `sqlx`, which is one of the others at run time: what all of them have.
+sqlx-any = ["sqlx", "sqlx/any"]
+# `diesel` (`2`) without its default features: which types of a schema a value has. It has no
+# client library, and `std` forwards nothing, since each backend turns the `std` of `diesel` on by
+# itself. The features of one database each are drivers too.
+diesel = ["dep:diesel"]
+# PostgreSQL through `diesel`: `Numeric`, `SmallInt`, `Integer` and `BigInt`, bytes, texts, and the
+# arrays of each.
+diesel-postgres = ["diesel", "diesel/postgres_backend"]
+# MySQL and MariaDB through `diesel`, which has a backend for each: `Numeric` of at most 65 digits,
+# every integer type of theirs, bytes and texts.
+diesel-mysql = ["diesel", "diesel/mysql_backend"]
+diesel-mariadb = ["diesel", "diesel/mariadb_backend"]
+# SQLite through `diesel`: integers of 64 bits, bytes and texts, and no decimal, since SQLite has
+# none. `diesel` has no backend for it without its library, so this feature links that of the
+# system, or the one that the feature `bundled` of `libsqlite3-sys` builds.
+diesel-sqlite = ["diesel", "diesel/sqlite"]
 # `zeroize` (`1`) without its default features: pure `no_std` zeroing of all mutable inline and
 # `Box` storages, and of each heap block that karat allocates for itself before it is freed.
 # `alloc` and `std` forward `zeroize?/alloc` and `zeroize?/std`.
@@ -119,6 +147,7 @@ bs58 = { version = "0.5", default-features = false, optional = true }
 # `min_const_generics` gives the traits to an array of any length: without it they are on the
 # lengths up to 32 and on some greater ones.
 bytemuck = { version = "1", default-features = false, features = ["min_const_generics"], optional = true }
+diesel = { version = "2", default-features = false, optional = true }
 num-traits = { version = "0.2", default-features = false, optional = true }
 portable-atomic = { version = "1", default-features = false, features = ["fallback"], optional = true }
 postgres-types = { version = "0.2", default-features = false, optional = true }
@@ -127,6 +156,11 @@ quickcheck = { version = "1", default-features = false, optional = true }
 rand = { version = "0.10", default-features = false, optional = true }
 serde_core = { version = "1", default-features = false, optional = true }
 sha3 = { version = "0.10", default-features = false, optional = true }
+sqlx = { version = "0.9", default-features = false, optional = true }
+# For the type of a `DECIMAL` parameter, which only the decimals of `sqlx` have. The feature is on
+# in the crate of the driver and not in `sqlx`, where it would change what `query!` makes of a
+# `DECIMAL` column. `sqlx` pins the driver to its own version, so both lines move together.
+sqlx-mysql = { version = "0.9", default-features = false, features = ["bigdecimal"], optional = true }
 # `derive`, because `zerocopy` lets its traits be implemented by its derives alone.
 zerocopy = { version = "0.8", default-features = false, features = ["derive"], optional = true }
 zeroize = { version = "1", default-features = false, optional = true }

@@ -1,0 +1,7 @@
+# The macros of `sqlx` read this file: the type of a column in every statement that names none.
+[macros.table-overrides.'account']
+'balance' = "karat_db_tests::Balance"
+
+# On MySQL and MariaDB the name of a table begins with that of its database.
+[macros.table-overrides.'karat.account']
+'balance' = "karat_db_tests::Balance"

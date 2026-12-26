@@ -98,6 +98,11 @@ use crate::{
     zerocopy::Unaligned
   )
 )]
+#[cfg_attr(
+  feature = "diesel",
+  derive(::diesel::expression::AsExpression, ::diesel::deserialize::FromSqlRow),
+  diesel(sql_type = ::diesel::sql_types::Numeric)
+)]
 #[repr(transparent)]
 pub struct Rounded<D, P> {
   inner: D,
@@ -307,7 +312,12 @@ impl<'de, D: serde_core::Deserialize<'de>, P> serde_core::Deserialize<'de> for R
 
 /// The sign and the magnitude of a coefficient, in 16 limbs, which hold every one: it is at most
 /// `10^308 - 1`, below `2^1024`.
-#[cfg(any(feature = "maths", feature = "postgres-types"))]
+#[cfg(any(
+  feature = "maths",
+  feature = "diesel-postgres",
+  feature = "postgres-types",
+  feature = "sqlx-postgres"
+))]
 pub(crate) fn extract_coeff_mag_sign<C: InlineCore>(coeff: C) -> (bool, [u64; 16]) {
   (
     coeff.is_negative(Token::new()),
