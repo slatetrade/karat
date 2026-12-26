@@ -18,12 +18,14 @@ use super::{hex, of_coefficient};
 use crate::{
   Ceiling, Decimal, Down, FixedDecimal, Floor, HalfDown, HalfEven, HalfUp, Int, NonZeroInt,
   NonZeroUint, Rounded, RoundingPolicy, Scaled, Uint, Up, Up05,
+  aliases::f16,
+  bf16,
   bigint::tier,
   db::{
     Coefficient, CoefficientValue, DbError,
     number::{FromNumber, Number},
   },
-  u1024,
+  f4e2m1, f6e2m3, f8e4m3, u1024,
 };
 
 /// Asserts that a `T` reads `number` as the value with the text `expected`, or refuses it so.
@@ -161,6 +163,64 @@ fn rounded_decimals_read_decimals_and_floats() {
       Real(1.5) => "1.50",
       Double(1.5) => "1.50",
       Double(f64::NAN) => NotANumber;
+  }
+}
+
+/// A float reads the nearest value, ties to even, and one beyond its range is an error in every
+/// format, also where the conversion would give a NaN or the largest value.
+#[test]
+fn floats_read_floats_and_integers() {
+  assert_readings! {
+    f16:
+      Int(2049) => "2048",
+      Int(2051) => "2052",
+      Int(-65519) => "-65500",
+      Int(65520) => OutOfRange,
+      Uint(7) => "7",
+      Uint(u64::MAX) => OutOfRange,
+      Numeric("0001 0000 0000 0000 0001") => UnexpectedType,
+      Text("1.5") => UnexpectedType,
+      Real(0.1) => "0.1",
+      Double(0.1) => "0.1",
+      // A little above a middle, on which an `f32` in between would put it.
+      Double(1.0004882812509095) => "1.001",
+      Real(65519.0) => "65500",
+      Real(65520.0) => OutOfRange,
+      Double(-1e300) => OutOfRange,
+      Double(-1e-300) => "-0",
+      Real(-0.0) => "-0",
+      Real(f32::INFINITY) => "inf",
+      Double(f64::NEG_INFINITY) => "-inf",
+      Real(f32::NAN) => "NaN",
+      Double(f64::NAN) => "NaN";
+    bf16:
+      // A little above a middle, on which an `f64` in between would put it.
+      Int(4_629_700_416_936_869_889) => "4650000000000000000",
+      Uint(4_629_700_416_936_869_889) => "4650000000000000000",
+      Int(i64::MIN) => "-9220000000000000000",
+      Uint(u64::MAX) => "18500000000000000000",
+      // The coefficient of 2.5 with eight fraction digits is a number like another.
+      Int(250_000_000) => "250000000",
+      Double(3.4e38) => OutOfRange;
+    // No infinity.
+    f8e4m3:
+      Int(1000) => OutOfRange,
+      Real(464.0) => "450",
+      Real(465.0) => OutOfRange,
+      Real(f32::INFINITY) => Infinity,
+      Double(f64::NEG_INFINITY) => Infinity,
+      Double(f64::NAN) => "NaN";
+    // No NaN either.
+    f6e2m3:
+      Int(-8) => OutOfRange,
+      Double(7.7) => "7.5",
+      Double(7.75) => OutOfRange,
+      Real(f32::NAN) => NotANumber,
+      Double(f64::INFINITY) => Infinity;
+    f4e2m1:
+      Int(6) => "6",
+      Int(7) => OutOfRange,
+      Double(-0.3) => "-0.5";
   }
 }
 
