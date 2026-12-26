@@ -536,9 +536,10 @@ fn a_column_of_another_type_is_refused() {
   client
     .batch_execute(
       "CREATE TEMPORARY TABLE x \
-       (s SMALLINT, b BIGINT, f FLOAT, d DOUBLE, n DECIMAL(20, 8), t TEXT, y BLOB); \
+       (s SMALLINT, b BIGINT, f FLOAT, d DOUBLE, n DECIMAL(20, 8), t TEXT, y BLOB, \
+        yr YEAR, bt BIT(8)); \
        INSERT INTO x VALUES \
-       (12345, 1250, 1.5, 1.5, 1.5, '0123456789abcdef0123456789abcdef', '1.5')",
+       (12345, 1250, 1.5, 1.5, 1.5, '0123456789abcdef0123456789abcdef', '1.5', 2024, b'1010')",
     )
     .unwrap();
   macro_rules! check {
@@ -547,14 +548,15 @@ fn a_column_of_another_type_is_refused() {
     )+)+};
   }
   check! {
-    Price: "s" "b" "f" "d" "t" "y";
+    Price: "s" "b" "f" "d" "t" "y" "yr" "bt";
     Scaled<Price>: "b" "f" "t";
-    Rounded<Price, HalfEven>: "s" "b" "t" "y";
-    Int<U64>: "f" "d" "t" "y";
+    Rounded<Price, HalfEven>: "s" "b" "t" "y" "yr" "bt";
+    Int<U64>: "f" "d" "t" "y" "yr" "bt";
+    Uint<U64>: "f" "d" "t" "y" "yr" "bt";
     H256: "t" "b" "n";
     OrderedBytes<Price>: "t" "b" "n";
     CanonicalText<Price>: "y" "b" "n";
-    Coefficient<Small>: "f" "d" "t" "y";
+    Coefficient<Small>: "f" "d" "t" "y" "yr" "bt";
   }
 }
 
