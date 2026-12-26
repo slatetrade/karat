@@ -1,0 +1,125 @@
+# karat's types in database servers. The servers themselves are asked, each through every driver that
+# has a feature here, what they do with the values that karat writes: `ci/db` holds the questions and
+# the answers, those that the docs warn of included. And every driver is built in every tier, since
+# the other workflows leave the drivers out.
+name: Databases
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'src/**'
+      - '!src/stack.md'
+      - 'tests/allocations.rs'
+      - 'tests/postgres_types.rs'
+      - 'Cargo.toml'
+      - 'ci/db/**'
+      - 'ci/features.sh'
+      - '.github/workflows/databases.yml'
+  pull_request:
+    paths:
+      - 'src/**'
+      - '!src/stack.md'
+      - 'tests/allocations.rs'
+      - 'tests/postgres_types.rs'
+      - 'Cargo.toml'
+      - 'ci/db/**'
+      - 'ci/features.sh'
+      - '.github/workflows/databases.yml'
+  workflow_dispatch:
+  # The images move, and so do the drivers.
+  schedule:
+    - cron: "0 1 1 * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: databases-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -Dwarnings
+  RUST_BACKTRACE: 1
+  # Keeps the builds of the tests smaller.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+
+jobs:
+  features:
+    name: driver features
+    runs-on: ubuntu-latest
+    # Two rustc jobs, since four at once fill the memory of the runner with the unit tests.
+    env:
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      # A build that exhausts the memory of the runner stops the runner without a message.
+      - name: Add swap space
+        run: |
+          sudo fallocate -l 16G /mnt/karat-swap
+          sudo chmod 600 /mnt/karat-swap
+          sudo mkswap /mnt/karat-swap
+          sudo swapon /mnt/karat-swap
+          free -h
+      - name: Build each driver in each tier
+        run: |
+          drivers=$(ci/features.sh --drivers)
+          for driver in ${drivers//,/ }; do
+            for features in "$driver" "$driver,alloc" "$driver,std"; do
+              cargo clippy --no-default-features --features "$features"
+            done
+          done
+      - name: Apply clippy lints to the tests of the drivers
+        run: |
+          cargo clippy --lib --test postgres_types --test allocations --features postgres-types,triomphe
+          cargo clippy --lib --test postgres_types --no-default-features --features postgres-types
+          cargo clippy --lib --test postgres_types --no-default-features --features alloc,postgres-types
+          cargo clippy --lib --test allocations --features postgres-types,zeroize,small-stack,triomphe
+      - name: Run the tests of the drivers that need no server
+        run: |
+          cargo test --lib --features postgres-types -- db::
+          cargo test --lib --no-default-features --features postgres-types -- db::
+          cargo test --test postgres_types --features postgres-types,triomphe
+          cargo test --test postgres_types --no-default-features --features postgres-types
+          cargo test --test postgres_types --no-default-features --features alloc,postgres-types
+          cargo test --test postgres_types --no-default-features --features postgres-types,triomphe
+          cargo test --test allocations --features postgres-types,triomphe -- with_postgres_types
+          cargo test --test allocations --features postgres-types,zeroize,triomphe -- zeroize_allocations
+
+  postgres:
+    name: postgres ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest version that is still supported, and the newest.
+        version: [15, 19]
+    services:
+      postgres:
+        image: postgres:${{ matrix.version }}
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        # Over TCP, because the server answers on its socket while it is still being set up.
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Apply clippy lints
+        run: cargo clippy --manifest-path ci/db/Cargo.toml --all-targets --features postgres-types
+      - name: Ask the server
+        run: cargo test --manifest-path ci/db/Cargo.toml --features postgres-types

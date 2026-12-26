@@ -64,7 +64,12 @@ jobs:
     - name: Install cargo-hack
       run: cargo install cargo-hack
     - name: Apply clippy lints
-      run: cargo hack clippy --each-feature
+      shell: bash
+      run: |
+        drivers=$(ci/features.sh --drivers)
+        features=$(ci/features.sh)
+        cargo hack clippy --each-feature --exclude-features "$drivers"
+        cargo clippy --features "$features"
 
   build:
     name: build
@@ -98,8 +103,11 @@ jobs:
     - name: Run build
       shell: bash
       run: |
-        cargo hack build --each-feature
-        cargo hack build --feature-powerset --depth 2 --group-features alloy-primitives,async-graphql --group-features bytemuck,zerocopy
+        drivers=$(ci/features.sh --drivers)
+        features=$(ci/features.sh)
+        cargo hack build --each-feature --exclude-features "$drivers"
+        cargo hack build --feature-powerset --depth 2 --group-features alloy-primitives,async-graphql --group-features bytemuck,zerocopy --exclude-features "$drivers"
+        cargo build --features "$features"
 
   test:
     name: test
@@ -131,7 +139,12 @@ jobs:
         path: ~/.cargo
         key: ${{ runner.os }}-coverage-dotcargo
     - name: Run test
-      run: cargo hack test --each-feature
+      shell: bash
+      run: |
+        drivers=$(ci/features.sh --drivers)
+        features=$(ci/features.sh)
+        cargo hack test --each-feature --exclude-features "$drivers"
+        cargo test --features "$features"
     - name: Run the arithmetic tests without overflow checks and the Full tier of the integer serde and triomphe tests
       run: cargo test --release --lib --features serde,triomphe integer::arithmetic
     # A process of its own, with the features of the step before, so that nothing is built again:

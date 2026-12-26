@@ -51,6 +51,8 @@ jobs:
       run: cargo fmt --manifest-path ci/stack/Cargo.toml -- --check
     - name: Check the formatting of the package of atomics
       run: cargo fmt --manifest-path ci/atomics/Cargo.toml -- --check
+    - name: Check the formatting of the database tests
+      run: cargo fmt --manifest-path ci/db/Cargo.toml -- --check
 
 
   # Apply clippy lints
@@ -69,7 +71,10 @@ jobs:
       run: cargo install cargo-hack
     - name: Apply clippy lints
       run: |
-        cargo hack clippy --each-feature
+        drivers=$(ci/features.sh --drivers)
+        features=$(ci/features.sh)
+        cargo hack clippy --each-feature --exclude-features "$drivers"
+        cargo clippy --features "$features"
         cargo clippy --lib --test web3_codecs --features serde,eip55,bs58
         cargo clippy --lib --test decimal_maths --test rounded --test allocations --features serde,maths,arbitrary,proptest,quickcheck,triomphe
         cargo clippy --lib --test num_traits --features num-traits,triomphe
@@ -78,9 +83,6 @@ jobs:
         cargo clippy --lib --test borsh --test allocations --features borsh,triomphe
         cargo clippy --lib --test schemars --features schemars,serde,triomphe
         cargo clippy --lib --test schemars --features schemars,triomphe
-        cargo clippy --lib --test postgres_types --test allocations --features postgres-types,triomphe
-        cargo clippy --lib --test postgres_types --no-default-features --features postgres-types
-        cargo clippy --lib --test postgres_types --no-default-features --features alloc,postgres-types
         cargo clippy --lib --features zeroize
         cargo clippy --lib --test zeroize --features zeroize,triomphe
         cargo clippy --lib --test zeroize --no-default-features --features zeroize
@@ -91,7 +93,7 @@ jobs:
         cargo clippy --lib --test zerocopy --features zerocopy,triomphe
         cargo clippy --lib --test zerocopy --no-default-features --features zerocopy
         cargo clippy --lib --test zerocopy --no-default-features --features alloc,zerocopy
-        cargo clippy --lib --test allocations --features postgres-types,zeroize,small-stack,triomphe
+        cargo clippy --lib --test allocations --features zeroize,small-stack,triomphe
         cargo clippy --lib --test alloy_primitives --features alloy-primitives,triomphe
         cargo clippy --lib --test alloy_primitives --no-default-features --features alloy-primitives
         cargo clippy --lib --test alloy_primitives --no-default-features --features alloc,alloy-primitives
@@ -489,8 +491,11 @@ jobs:
         fi
     - name: Run build
       run: |
-        cargo hack build --each-feature
-        cargo hack build --feature-powerset --depth 2 --group-features alloy-primitives,async-graphql --group-features bytemuck,zerocopy
+        drivers=$(ci/features.sh --drivers)
+        features=$(ci/features.sh)
+        cargo hack build --each-feature --exclude-features "$drivers"
+        cargo hack build --feature-powerset --depth 2 --group-features alloy-primitives,async-graphql --group-features bytemuck,zerocopy --exclude-features "$drivers"
+        cargo build --features "$features"
   
   # The feature sets take hours one after the other, so three jobs share them. The first one also
   # runs the steps after them.
@@ -544,8 +549,15 @@ jobs:
         free -h
     - name: Run test
       run: |
+        drivers=$(ci/features.sh --drivers)
         (while sleep 30; do free -m | awk '/^Mem:/ { used = $3 } /^Swap:/ { print "memory in use: " used " MiB, swap in use: " $3 " MiB" }'; done) &
-        cargo hack test --each-feature --partition ${{ matrix.part }}/3
+        cargo hack test --each-feature --exclude-features "$drivers" --partition ${{ matrix.part }}/3
+    # `cargo hack` runs no set of all features where it leaves one out.
+    - name: Run test with every feature but the drivers
+      if: matrix.part == 3
+      run: |
+        features=$(ci/features.sh)
+        cargo test --features "$features"
     - name: Run Web3 codec and serde integration tests
       # Once: the parts share the feature sets above, not this step.
       if: matrix.part == 1
@@ -586,14 +598,6 @@ jobs:
         cargo test --test schemars --no-default-features --features schemars
         cargo test --test schemars --no-default-features --features alloc,schemars
         cargo test --test schemars --no-default-features --features alloc,schemars,serde
-    - name: Run postgres-types integration tests
-      if: matrix.part == 3
-      run: |
-        cargo test --test postgres_types --features postgres-types,triomphe
-        cargo test --test postgres_types --no-default-features --features postgres-types
-        cargo test --test postgres_types --no-default-features --features alloc,postgres-types
-        cargo test --test postgres_types --no-default-features --features postgres-types,triomphe
-        cargo test --test allocations --features postgres-types,triomphe -- with_postgres_types
     - name: Run zeroize integration tests
       if: matrix.part == 3
       run: |
@@ -603,7 +607,7 @@ jobs:
         cargo test --test zeroize --no-default-features --features zeroize,triomphe
         cargo test --lib --features zeroize int::work
         cargo test --lib --no-default-features --features alloc,zeroize int::work
-        cargo test --test allocations --features postgres-types,zeroize,triomphe -- zeroize_allocations
+        cargo test --test allocations --features zeroize,triomphe -- zeroize_allocations
         cargo test --doc --features zeroize
     - name: Run bytemuck integration tests
       if: matrix.part == 3
@@ -683,7 +687,9 @@ jobs:
     - name: Install cargo-hack
       run: cargo install cargo-hack
     - name: Run the compile-fail suite
-      run: cargo hack test --each-feature --test ui
+      run: |
+        drivers=$(ci/features.sh --drivers)
+        cargo hack test --each-feature --exclude-features "$drivers" --test ui
 
   # The atomics on AArch64, with and without the LSE instructions in the target's baseline.
   test-aarch64:
