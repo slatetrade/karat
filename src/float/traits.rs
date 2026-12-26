@@ -7,14 +7,17 @@ use core::{
   iter::{Product, Sum},
   num::FpCategory,
   ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign},
+  str::FromStr,
 };
 
 use super::{
-  Float, FloatClass, FloatSource, IntFromFloat, convert,
+  Float, FloatClass, FloatSource, IntFromFloat, ParseFloatError,
+  constants::{self, declare_constants, float_constants},
+  convert,
   format::{
     Binary32, Binary64, Binary128, FloatLayout, FloatRepr, InfinityEncoding, NanEncoding, Spec,
   },
-  round,
+  parse, round,
   storage::{bits_out_of_range, invalid_clamp},
   word,
 };
@@ -107,14 +110,30 @@ where
   }
 }
 
+impl<E, M, C, R> FromStr for Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  type Err = ParseFloatError;
+
+  /// Reads a text as `parse` does: see [Text](Float#text).
+  #[inline]
+  fn from_str(text: &str) -> Result<Self, ParseFloatError> {
+    parse::rounded::<(E, M, C)>(text, RoundingMode::HalfEven)
+      .map(|bits| Self::wrap(R::from_word(bits, Token::new())))
+  }
+}
+
 /// Generic interface to every binary floating-point type: every [`Float`] (of any valid format and
 /// storage) and the native floats `f32` and `f64`.
 ///
 /// Every implementor is a [`FloatSource`], so generic code converts one into another, and writes
 /// itself as text: a [`Float`] as its docs say (see [Text](Float#text)), `f32` and `f64` as core
-/// writes them. Every method follows the rules documented on [`Float`] for every implementor,
-/// including `f32` and `f64`. Where this trait differs from std's inherent methods on `f32` and
-/// `f64`:
+/// writes them. Every implementor reads a text in every rounding mode, which core's `FromStr` for
+/// `f32` and `f64` does not. Every method follows the rules documented on [`Float`] for every
+/// implementor, including `f32` and `f64`. Where this trait differs from std's inherent methods on
+/// `f32` and `f64`:
 ///
 /// - [`max`](Self::max) and [`min`](Self::min) order `-0` below `+0` and return the first of two
 ///   NaNs quieted, whereas std leaves signed zeros unspecified and returns an unspecified NaN;
@@ -461,18 +480,89 @@ pub trait BinaryFloat:
       None => strict_float(),
     }
   }
+
+  /// Reads a number, an infinity or a NaN, rounded to nearest, ties to even.
+  ///
+  /// The number of the text is rounded once, however long the text is. It takes the forms that
+  /// `f64` takes: see [Text](Float#text).
+  ///
+  /// # Errors
+  ///
+  /// Returns [`Empty`](crate::ParseFloatErrorKind::Empty) for an empty text,
+  /// [`Invalid`](crate::ParseFloatErrorKind::Invalid) for one that is no number, infinity or NaN,
+  /// and [`Unrepresentable`](crate::ParseFloatErrorKind::Unrepresentable) for an infinity or a NaN
+  /// that the format does not have.
+  #[inline]
+  fn parse(text: &str) -> Result<Self, ParseFloatError> {
+    Self::round_from_str(text, RoundingMode::HalfEven)
+  }
+
+  /// Reads a text as [`parse`](Self::parse) does, rounded once with `mode`.
+  ///
+  /// A number beyond the finite range gives what [`round_from_f64`](Float::round_from_f64) gives.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`Empty`](crate::ParseFloatErrorKind::Empty) for an empty text,
+  /// [`Invalid`](crate::ParseFloatErrorKind::Invalid) for one that is no number, infinity or NaN,
+  /// and [`Unrepresentable`](crate::ParseFloatErrorKind::Unrepresentable) for an infinity or a NaN
+  /// that the format does not have.
+  fn round_from_str(text: &str, mode: RoundingMode) -> Result<Self, ParseFloatError>;
+
+  /// Reads a text, rounded with `mode`, or the limit of the finite range that its number passes:
+  /// `MAX` above it and `MIN` below it, in every mode.
+  ///
+  /// An infinity gives the limit of its sign too.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`Empty`](crate::ParseFloatErrorKind::Empty) for an empty text,
+  /// [`Invalid`](crate::ParseFloatErrorKind::Invalid) for one that is no number, infinity or NaN,
+  /// and [`Unrepresentable`](crate::ParseFloatErrorKind::Unrepresentable) for an infinity or a NaN
+  /// that the format does not have.
+  fn saturating_from_str(text: &str, mode: RoundingMode) -> Result<Self, ParseFloatError>;
+
+  /// Reads a text, rounded with `mode`, or returns an error if the rounded number is beyond the
+  /// finite range.
+  ///
+  /// A number that was rounded, to zero included, is `Ok`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`Empty`](crate::ParseFloatErrorKind::Empty) for an empty text,
+  /// [`Invalid`](crate::ParseFloatErrorKind::Invalid) for one that is no number, infinity or NaN,
+  /// [`Unrepresentable`](crate::ParseFloatErrorKind::Unrepresentable) for an infinity or a NaN
+  /// that the format does not have, and [`Overflow`](crate::ParseFloatErrorKind::Overflow) for a
+  /// rounded number beyond the finite range.
+  fn checked_from_str(text: &str, mode: RoundingMode) -> Result<Self, ParseFloatError>;
+
+  /// Reads a text whose number the format holds exactly.
+  ///
+  /// The text that `{}` writes is the shortest one, and seldom the exact value:
+  /// [`parse`](Self::parse) reads it back.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`Empty`](crate::ParseFloatErrorKind::Empty) for an empty text,
+  /// [`Invalid`](crate::ParseFloatErrorKind::Invalid) for one that is no number, infinity or NaN,
+  /// [`Unrepresentable`](crate::ParseFloatErrorKind::Unrepresentable) for an infinity or a NaN
+  /// that the format does not have, [`Overflow`](crate::ParseFloatErrorKind::Overflow) for a
+  /// number beyond the finite range, and [`Inexact`](crate::ParseFloatErrorKind::Inexact) for one
+  /// in it that the format does not hold.
+  fn exact_from_str(text: &str) -> Result<Self, ParseFloatError>;
 }
 
-/// Binary floating-point types whose encoding has NaNs, and with them the arithmetic: every
-/// [`Float`] with a [`NanEncoding`] ([`Ieee`](crate::Ieee), [`X87`](crate::X87) and
-/// [`NanOnly`](crate::NanOnly)), and `f32` and `f64`.
+/// Binary floating-point types whose encoding has NaNs, and with them the mathematical constants
+/// and the arithmetic: every [`Float`] with a [`NanEncoding`] ([`Ieee`](crate::Ieee),
+/// [`X87`](crate::X87) and [`NanOnly`](crate::NanOnly)), and `f32` and `f64`.
 ///
 /// The supertraits give generic code the operators `+`, `-` and `*` with a value on the right,
 /// their assignments, `Sum` and `Product`. For `f32` and `f64` those are the native ones, which
 /// round to nearest, ties to even, and leave the bits of a NaN result open;
 /// [`add_round`](Self::add_round) and the other methods follow the rules of [`Float`] for them
-/// too. Call [`midpoint`](Self::midpoint) on them fully qualified: they have an inherent method of
-/// that name.
+/// too. Call [`midpoint`](Self::midpoint), [`to_degrees`](Self::to_degrees) and
+/// [`to_radians`](Self::to_radians) on them fully qualified: they have inherent methods of these
+/// names.
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait FloatNan:
@@ -488,6 +578,7 @@ pub trait FloatNan:
 {
   /// The default quiet NaN: positive, quiet, with a zero payload.
   const NAN: Self;
+  float_constants!(declare_constants![Self]);
 
   /// Returns `true` if this value is a signaling NaN (including unsupported [`X87`](crate::X87)
   /// encodings).
@@ -525,6 +616,22 @@ pub trait FloatNan:
   /// [`add_round`](Self::add_round).
   #[must_use]
   fn midpoint(&self, rhs: &Self) -> Self;
+
+  /// Converts radians to degrees: `self` times `180 / π`, as `f64` does.
+  ///
+  /// The factor is rounded into the format, and the product is rounded once more, each to nearest,
+  /// ties to even, so the result can be a few units of its last place off. NaNs, infinities and
+  /// zeros behave as in [`mul_round`](Self::mul_round).
+  #[must_use]
+  fn to_degrees(&self) -> Self;
+
+  /// Converts degrees to radians: `self` times `π / 180`, as `f64` does.
+  ///
+  /// The factor is rounded into the format, and the product is rounded once more, each to nearest,
+  /// ties to even, so the result can be a few units of its last place off. NaNs, infinities and
+  /// zeros behave as in [`mul_round`](Self::mul_round).
+  #[must_use]
+  fn to_radians(&self) -> Self;
 }
 
 /// Binary floating-point types whose encoding has infinities: every [`Float`] with an
@@ -564,6 +671,32 @@ macro_rules! from_source_methods {
     #[inline]
     fn exact_from<S: FloatSource>(source: S) -> Result<Self, FromFloatError> {
       round::exact::<$format>(source.unpacked(Token::new())).map(|$bits| $value)
+    }
+  };
+}
+
+/// Emits the readings of a text into a float of the format `$format`, which `$value` makes of its
+/// bits, `$bits`, a `u128`.
+macro_rules! from_text_methods {
+  ($format:ty, $bits:ident => $value:expr) => {
+    #[inline]
+    fn round_from_str(text: &str, mode: RoundingMode) -> Result<Self, ParseFloatError> {
+      parse::rounded::<$format>(text, mode).map(|$bits| $value)
+    }
+
+    #[inline]
+    fn saturating_from_str(text: &str, mode: RoundingMode) -> Result<Self, ParseFloatError> {
+      parse::saturating::<$format>(text, mode).map(|$bits| $value)
+    }
+
+    #[inline]
+    fn checked_from_str(text: &str, mode: RoundingMode) -> Result<Self, ParseFloatError> {
+      parse::checked::<$format>(text, mode).map(|$bits| $value)
+    }
+
+    #[inline]
+    fn exact_from_str(text: &str) -> Result<Self, ParseFloatError> {
+      parse::exact::<$format>(text).map(|$bits| $value)
     }
   };
 }
@@ -849,6 +982,21 @@ where
   }
 
   from_source_methods!((E, M, C), bits => Self::wrap(R::from_word(bits, Token::new())));
+  from_text_methods!((E, M, C), bits => Self::wrap(R::from_word(bits, Token::new())));
+}
+
+/// Takes the mathematical constants of `Float` into the trait.
+macro_rules! own_constants {
+  ([] $($(#[$doc:meta])+ $name:ident = $digits:literal;)+) => {$(
+    const $name: Self = Self::$name;
+  )+};
+}
+
+/// Defines the mathematical constants of `f32` or `f64`, whose format is `$format`.
+macro_rules! core_constants {
+  ([$bits:ident, $format:ident] $($(#[$doc:meta])+ $name:ident = $digits:literal;)+) => {$(
+    const $name: Self = Self::from_bits(constants::bits::<$format>($digits) as $bits);
+  )+};
 }
 
 impl<E, M, C, R> FloatNan for Float<E, M, C, R>
@@ -858,6 +1006,7 @@ where
   R: FloatRepr,
 {
   const NAN: Self = Self::NAN;
+  float_constants!(own_constants![]);
 
   #[inline]
   fn is_signaling_nan(&self) -> bool {
@@ -894,6 +1043,24 @@ where
       repr_kernel_word!(midpoint(self, rhs)),
       Token::new(),
     ))
+  }
+
+  #[inline]
+  fn to_degrees(&self) -> Self {
+    let factor = Self::wrap(R::from_word(
+      const { constants::bits::<(E, M, C)>(constants::DEGREES) },
+      Token::new(),
+    ));
+    FloatNan::mul_round(self, &factor, RoundingMode::HalfEven)
+  }
+
+  #[inline]
+  fn to_radians(&self) -> Self {
+    let factor = Self::wrap(R::from_word(
+      const { constants::bits::<(E, M, C)>(constants::RADIANS) },
+      Token::new(),
+    ));
+    FloatNan::mul_round(self, &factor, RoundingMode::HalfEven)
   }
 }
 
@@ -1154,10 +1321,12 @@ impl BinaryFloat for f32 {
   }
 
   from_source_methods!(Binary32, bits => f32::from_bits(bits as u32));
+  from_text_methods!(Binary32, bits => f32::from_bits(bits as u32));
 }
 
 impl FloatNan for f32 {
   const NAN: Self = f32::from_bits(0x7fc0_0000);
+  float_constants!(core_constants![u32, Binary32]);
 
   #[inline]
   fn is_signaling_nan(&self) -> bool {
@@ -1197,6 +1366,18 @@ impl FloatNan for f32 {
       f32::to_bits(*self),
       f32::to_bits(*rhs),
     ))
+  }
+
+  #[inline]
+  fn to_degrees(&self) -> Self {
+    let factor = Self::from_bits(const { constants::bits::<Binary32>(constants::DEGREES) as u32 });
+    FloatNan::mul_round(self, &factor, RoundingMode::HalfEven)
+  }
+
+  #[inline]
+  fn to_radians(&self) -> Self {
+    let factor = Self::from_bits(const { constants::bits::<Binary32>(constants::RADIANS) as u32 });
+    FloatNan::mul_round(self, &factor, RoundingMode::HalfEven)
   }
 }
 
@@ -1448,10 +1629,12 @@ impl BinaryFloat for f64 {
   }
 
   from_source_methods!(Binary64, bits => f64::from_bits(bits as u64));
+  from_text_methods!(Binary64, bits => f64::from_bits(bits as u64));
 }
 
 impl FloatNan for f64 {
   const NAN: Self = f64::from_bits(0x7ff8_0000_0000_0000);
+  float_constants!(core_constants![u64, Binary64]);
 
   #[inline]
   fn is_signaling_nan(&self) -> bool {
@@ -1491,6 +1674,18 @@ impl FloatNan for f64 {
       u128::from(f64::to_bits(*self)),
       u128::from(f64::to_bits(*rhs)),
     ) as u64)
+  }
+
+  #[inline]
+  fn to_degrees(&self) -> Self {
+    let factor = Self::from_bits(const { constants::bits::<Binary64>(constants::DEGREES) as u64 });
+    FloatNan::mul_round(self, &factor, RoundingMode::HalfEven)
+  }
+
+  #[inline]
+  fn to_radians(&self) -> Self {
+    let factor = Self::from_bits(const { constants::bits::<Binary64>(constants::RADIANS) as u64 });
+    FloatNan::mul_round(self, &factor, RoundingMode::HalfEven)
   }
 }
 

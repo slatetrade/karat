@@ -3092,6 +3092,32 @@ fn float_text_allocates_nothing() {
   check!(karat::aliases::f128::MIN_POSITIVE_SUBNORMAL);
 }
 
+/// Parsing a `Float` allocates nothing, even for long inputs and inputs near half the smallest
+/// subnormal of `f128`.
+#[test]
+fn float_parse_allocates_nothing() {
+  use karat::aliases::{f16, f128};
+
+  let mut long_digits = std::string::String::with_capacity(5_002);
+  long_digits.push_str("1.");
+  for _ in 0..4_999 {
+    long_digits.push('3');
+  }
+  let cases = [
+    "0.1",
+    long_digits.as_str(),
+    "3.237587559719012555462219479113823276249e-4966",
+    "3.237587559719012555462219479113823276250e-4966",
+  ];
+  for text in cases {
+    let text = black_box(text);
+    let _ = allocates!(0, 0; f16::parse(text));
+    let _ = allocates!(0, 0; f16::exact_from_str(text));
+    let _ = allocates!(0, 0; f128::parse(text));
+    let _ = allocates!(0, 0; f128::exact_from_str(text));
+  }
+}
+
 /// `WORK_STACK` matches `--cfg karat_work_stack` and the target default.
 #[test]
 fn work_stack_matches_cfg() {

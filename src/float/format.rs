@@ -9,6 +9,7 @@ use crate::{BitWidth, FitsBits};
 mod sealed {
   use core::marker::PhantomData;
 
+  use super::super::constants::{declare_constants, float_constants};
   use crate::layout::Token;
 
   /// The four kinds of encoding, which the kernels match on.
@@ -119,6 +120,7 @@ mod sealed {
     const INFINITY: R;
     /// Negative infinity. Read only for an encoding that has infinities.
     const NEG_INFINITY: R;
+    float_constants!(declare_constants![R]);
   }
 
   /// Carries the value constants of the format `F` in the storage `R`, as its impls of
@@ -197,8 +199,8 @@ impl FloatEncoding for FiniteOnly {}
 
 /// An encoding of [`Float`](super::Float) that has NaNs: [`Ieee`], [`X87`] and [`NanOnly`].
 ///
-/// Bounds [`Float::NAN`](super::Float::NAN) and operations that can produce NaN, such as the
-/// arithmetic.
+/// Bounds [`Float::NAN`](super::Float::NAN), the mathematical constants and operations that can
+/// produce NaN, such as the arithmetic.
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 #[diagnostic::on_unimplemented(
@@ -239,8 +241,8 @@ impl InfinityEncoding for X87 {}
 /// `(U2, U1, FiniteOnly)` ([`f4e2m1`](crate::f4e2m1)).
 ///
 /// The single bound `(E, M, C): BinaryFormat` satisfies [`FloatLayout`] for the default storage
-/// and reaches every generic constant of `Float<E, M, C>` but `NAN`, `INFINITY` and
-/// `NEG_INFINITY`, which also need `C: NanEncoding` or `C: InfinityEncoding`.
+/// and reaches every generic constant of `Float<E, M, C>` but `NAN`, the mathematical constants,
+/// `INFINITY` and `NEG_INFINITY`, which also need `C: NanEncoding` or `C: InfinityEncoding`.
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 #[diagnostic::on_unimplemented(

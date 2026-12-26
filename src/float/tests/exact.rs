@@ -4,12 +4,13 @@
 use core::cmp::Ordering;
 
 use num_bigint::{BigInt, Sign};
+use std::{format, string::String, vec::Vec};
 
 use super::{
   BF16, Class, F4E2M1, F6E2M3, F6E3M2, F8E4M3, F8E5M2, F16, F80, F128, Kind, Model, formats,
   order::model_quiet,
 };
-use crate::{FromFloatError, RoundingMode};
+use crate::{FromFloatError, RoundingMode, bigint::floats::Words};
 
 /// An exact dyadic rational `(-1)^negative * significand * 2^exponent` with `significand >= 0`.
 #[derive(Clone, Debug)]
@@ -246,6 +247,255 @@ pub(super) fn round(model: Model, value: &Exact, mode: RoundingMode) -> Rounding
     overflow: false,
     inexact,
   }
+}
+
+/// Parses a finite decimal text of digits, an optional point, and an optional exponent of at most
+/// 6 digits into `(negative, digits, power)` such that the exact number is
+/// `(-1)^negative * digits * 10^power`. Trailing decimal zeros are folded into `power`; zero
+/// returns `(negative, BigInt::ZERO, 0)`.
+pub(super) fn number(text: &str) -> (bool, BigInt, i64) {
+  let (negative, rest) = if let Some(rest) = text.strip_prefix('-') {
+    (true, rest)
+  } else if let Some(rest) = text.strip_prefix('+') {
+    (false, rest)
+  } else {
+    (false, text)
+  };
+  let (mantissa, exp) = match rest.split_once(['e', 'E']) {
+    Some((m, e)) => (m, e.parse::<i64>().expect("valid exponent")),
+    None => (rest, 0),
+  };
+  let (mut raw_digits, frac_len) = match mantissa.split_once('.') {
+    Some((whole, frac)) => {
+      let mut buf = Vec::with_capacity(whole.len() + frac.len());
+      buf.extend_from_slice(whole.as_bytes());
+      buf.extend_from_slice(frac.as_bytes());
+      (buf, frac.len() as i64)
+    }
+    None => (mantissa.as_bytes().to_vec(), 0),
+  };
+  let first_nonzero = raw_digits.iter().position(|&b| b != b'0');
+  let Some(start) = first_nonzero else {
+    return (negative, BigInt::ZERO, 0);
+  };
+  let mut end = raw_digits.len();
+  while end > start && raw_digits[end - 1] == b'0' {
+    end -= 1;
+  }
+  let stripped_zeros = (raw_digits.len() - end) as i64;
+  raw_digits.truncate(end);
+  let digits = BigInt::parse_bytes(&raw_digits[start..], 10).expect("valid decimal digits");
+  (negative, digits, exp - frac_len + stripped_zeros)
+}
+
+/// Places the positive decimal `digits * 10^power` among the representable grid points of `model`:
+/// returns `(k, step, half)` such that the value lies in `[k * 2^step, (k + 1) * 2^step)`, where
+/// `step` is the format's binade step at that magnitude and `half` compares the remainder against
+/// half of `2^step` (`None` if the value is exactly `k * 2^step`).
+pub(super) fn place(model: &Model, digits: &BigInt, power: i64) -> (BigInt, i32, Option<Ordering>) {
+  assert!(digits.sign() == Sign::Plus);
+  let (num, den) = if power >= 0 {
+    (
+      digits * BigInt::from(5u8).pow(power as u32),
+      BigInt::from(1u8),
+    )
+  } else {
+    (digits.clone(), BigInt::from(5u8).pow((-power) as u32))
+  };
+  // Exact `floor(log2(num / den))` from bit lengths and one shifted comparison.
+  let diff = num.bits() as i64 - den.bits() as i64;
+  let less = if diff >= 0 {
+    num < (&den << (diff as usize))
+  } else {
+    (&num << ((-diff) as usize)) < den
+  };
+  let top = power + if less { diff - 1 } else { diff };
+  let quantum = model.quantum();
+  if top < i64::from(quantum) - 1 {
+    return (BigInt::ZERO, quantum, Some(Ordering::Less));
+  }
+  if top > i64::from(model.emax()) + 2 {
+    return (BigInt::from(1u8), model.emax() + 2, None);
+  }
+  let p = model.precision() as i32;
+  let step = (top as i32).max(model.emin()) - (p - 1);
+  let shift = power - i64::from(step);
+  let (n_scaled, d_scaled) = if shift >= 0 {
+    (num << (shift as usize), den)
+  } else {
+    (num, den << ((-shift) as usize))
+  };
+  let (k, rem) = num_integer::Integer::div_rem(&n_scaled, &d_scaled);
+  let half = if rem.sign() == Sign::NoSign {
+    None
+  } else {
+    Some((&rem << 1usize).cmp(&d_scaled))
+  };
+  (k, step, half)
+}
+
+/// Settles a placed value `(k, step, half)` with sign `negative` in `model` under `mode`.
+pub(super) fn settle(
+  model: &Model,
+  negative: bool,
+  k: BigInt,
+  step: i32,
+  half: Option<Ordering>,
+  mode: RoundingMode,
+) -> Rounding {
+  let (k, inexact) = match half {
+    None => (k, false),
+    Some(half) => {
+      let odd = (&k % 2u8).sign() != Sign::NoSign;
+      let away = steps_away(mode, negative, half, odd);
+      (if away { k + 1u8 } else { k }, true)
+    }
+  };
+  let exceeds_max = if k.sign() == Sign::NoSign {
+    false
+  } else {
+    let k_top = step + k.bits() as i32 - 1;
+    let max_top = model.emax();
+    if k_top > max_top {
+      true
+    } else if k_top < max_top {
+      false
+    } else {
+      let (max_sig, max_exp) = model.finite(model.max_bits());
+      let max_sig_big = BigInt::from(max_sig);
+      if step >= max_exp {
+        (&k << ((step - max_exp) as usize)) > max_sig_big
+      } else {
+        k > (&max_sig_big << ((max_exp - step) as usize))
+      }
+    }
+  };
+  if exceeds_max {
+    return Rounding {
+      bits: overflow_bits(*model, negative, mode),
+      overflow: true,
+      inexact: true,
+    };
+  }
+  Rounding {
+    bits: encode(*model, negative, &k, step),
+    overflow: false,
+    inexact,
+  }
+}
+
+/// Spells `(-1)^negative * digits * 10^power` in a random valid decimal form (with optional sign,
+/// leading and trailing zeros, decimal point placement, and `e`/`E` exponent).
+pub(super) fn spell(negative: bool, digits: &BigInt, power: i64, words: &mut Words) -> String {
+  assert!(digits.sign() != Sign::Minus);
+  let raw = digits.to_str_radix(10);
+  let mut out = String::with_capacity(raw.len() + 32);
+  if negative {
+    out.push('-');
+  } else if (words.next() & 1) != 0 {
+    out.push('+');
+  }
+  let lead_zeros = (words.next() % 4) as usize;
+  let trail_zeros = (words.next() % 4) as usize;
+  let exp_char = if (words.next() & 1) != 0 { 'E' } else { 'e' };
+  let plus_exp = (words.next() & 1) != 0;
+  let positional_ok = power.abs() <= 60;
+  let form = words.next() % if positional_ok { 3 } else { 2 };
+
+  let append_exp = |out: &mut String, exp: i64| {
+    out.push(exp_char);
+    if exp >= 0 && plus_exp {
+      out.push('+');
+    }
+    out.push_str(&format!("{exp}"));
+  };
+
+  match form {
+    0 => {
+      for _ in 0..lead_zeros {
+        out.push('0');
+      }
+      out.push_str(&raw);
+      if (words.next() & 1) != 0 {
+        out.push('.');
+        for _ in 0..trail_zeros {
+          out.push('0');
+        }
+      }
+      append_exp(&mut out, power);
+    }
+    1 => {
+      let split = (words.next() as usize) % (raw.len() + 1);
+      if split == 0 {
+        for _ in 0..lead_zeros {
+          out.push('0');
+        }
+        out.push('.');
+        out.push_str(&raw);
+      } else if split == raw.len() {
+        for _ in 0..lead_zeros {
+          out.push('0');
+        }
+        out.push_str(&raw);
+        out.push('.');
+      } else {
+        for _ in 0..lead_zeros {
+          out.push('0');
+        }
+        out.push_str(&raw[..split]);
+        out.push('.');
+        out.push_str(&raw[split..]);
+      }
+      for _ in 0..trail_zeros {
+        out.push('0');
+      }
+      let exp = power + (raw.len() - split) as i64;
+      if exp != 0 || (words.next() & 1) != 0 {
+        append_exp(&mut out, exp);
+      }
+    }
+    _ => {
+      if power >= 0 {
+        for _ in 0..lead_zeros {
+          out.push('0');
+        }
+        out.push_str(&raw);
+        for _ in 0..(power as usize) {
+          out.push('0');
+        }
+        if (words.next() & 1) != 0 {
+          out.push('.');
+          for _ in 0..trail_zeros {
+            out.push('0');
+          }
+        }
+      } else {
+        let frac = (-power) as usize;
+        if frac < raw.len() {
+          for _ in 0..lead_zeros {
+            out.push('0');
+          }
+          let split = raw.len() - frac;
+          out.push_str(&raw[..split]);
+          out.push('.');
+          out.push_str(&raw[split..]);
+        } else {
+          for _ in 0..lead_zeros {
+            out.push('0');
+          }
+          out.push('.');
+          for _ in 0..(frac - raw.len()) {
+            out.push('0');
+          }
+          out.push_str(&raw);
+        }
+        for _ in 0..trail_zeros {
+          out.push('0');
+        }
+      }
+    }
+  }
+  out
 }
 
 /// Converts an [`Exact`] number (zero or nonzero) into `dst` across all four conversion forms.
@@ -538,5 +788,42 @@ fn model_special_patterns_match_formats() {
     assert_eq!(model.max_bits(), values.max, "{model:?} max");
     assert_eq!(model.infinity_bits(), values.infinity, "{model:?} inf");
     assert_eq!(model.nan_bits(), values.nan, "{model:?} nan");
+  }
+}
+
+#[test]
+fn spell_roundtrips_through_number() {
+  let mut words = Words::new(0x59e1_1000);
+  for i in 0..1_000usize {
+    let negative = (words.next() & 1) != 0;
+    let digits = if i.is_multiple_of(50) {
+      BigInt::ZERO
+    } else {
+      let mut s = String::new();
+      let len = 1 + (words.next() as usize % 45);
+      for j in 0..len {
+        let d = if j == 0 || j + 1 == len {
+          b'1' + (words.next() % 9) as u8
+        } else {
+          b'0' + (words.next() % 10) as u8
+        };
+        s.push(d as char);
+      }
+      BigInt::parse_bytes(s.as_bytes(), 10).unwrap()
+    };
+    let power = if i.is_multiple_of(3) {
+      (words.next() % 121) as i64 - 60
+    } else {
+      (words.next() % 10_001) as i64 - 5_000
+    };
+    let text = spell(negative, &digits, power, &mut words);
+    let (got_neg, got_digits, got_power) = number(&text);
+    assert_eq!(got_neg, negative, "sign for {text}");
+    assert_eq!(got_digits, digits, "digits for {text}");
+    if digits.sign() == Sign::NoSign {
+      assert_eq!(got_power, 0, "zero power for {text}");
+    } else {
+      assert_eq!(got_power, power, "power for {text}");
+    }
   }
 }

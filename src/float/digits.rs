@@ -1,5 +1,6 @@
-//! The exact decimal digits of a number `significand * 2^exponent`: all of them, nineteen at a time,
-//! from the first one down, in one buffer that the caller lends and that holds the number itself.
+//! The exact decimal digits of a number `significand * 2^exponent`, shared by precision formatting
+//! and parsing: all of them, nineteen at a time, from the first one down, in one buffer that the
+//! caller lends and that holds the number itself.
 
 use core::cmp::Ordering;
 

@@ -3,18 +3,23 @@
 use core::marker::PhantomData;
 
 pub use convert::{FloatSource, FloatWidenFrom, IntFromFloat};
+pub use error::{ParseFloatError, ParseFloatErrorKind};
 pub use format::{
   BinaryFormat, FiniteOnly, FloatEncoding, FloatLayout, FloatRepr, Ieee, InfinityEncoding,
   NanEncoding, NanOnly, X87,
 };
 pub use traits::{BinaryFloat, FloatInfinity, FloatNan};
 
+use constants::float_constants;
 use format::{FloatValues, Spec};
 
 mod arithmetic;
+mod constants;
 pub(crate) mod convert;
 mod digits;
+mod error;
 mod format;
+mod parse;
 mod power;
 mod round;
 #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
@@ -117,6 +122,17 @@ mod word;
 /// implements [`NanEncoding`] ([`Ieee`], [`X87`] and [`NanOnly`]) provide [`NAN`](Self::NAN), and
 /// formats whose encoding implements [`InfinityEncoding`] ([`Ieee`] and [`X87`]) provide
 /// [`INFINITY`](Self::INFINITY) and [`NEG_INFINITY`](Self::NEG_INFINITY).
+///
+/// Formats whose encoding implements [`NanEncoding`] also have these mathematical constants, named
+/// as in [`core::f64::consts`], each the value nearest to the constant: [`PI`](Self::PI),
+/// [`TAU`](Self::TAU), [`E`](Self::E), [`GOLDEN_RATIO`](Self::GOLDEN_RATIO),
+/// [`EULER_GAMMA`](Self::EULER_GAMMA), [`SQRT_2`](Self::SQRT_2),
+/// [`FRAC_1_SQRT_2`](Self::FRAC_1_SQRT_2), [`LN_2`](Self::LN_2), [`LN_10`](Self::LN_10),
+/// [`LOG2_E`](Self::LOG2_E), [`LOG2_10`](Self::LOG2_10), [`LOG10_E`](Self::LOG10_E),
+/// [`LOG10_2`](Self::LOG10_2), [`FRAC_PI_2`](Self::FRAC_PI_2), [`FRAC_PI_3`](Self::FRAC_PI_3),
+/// [`FRAC_PI_4`](Self::FRAC_PI_4), [`FRAC_PI_6`](Self::FRAC_PI_6), [`FRAC_PI_8`](Self::FRAC_PI_8),
+/// [`FRAC_1_PI`](Self::FRAC_1_PI), [`FRAC_2_PI`](Self::FRAC_2_PI) and
+/// [`FRAC_2_SQRT_PI`](Self::FRAC_2_SQRT_PI).
 ///
 /// # Bits and bytes
 ///
@@ -308,7 +324,8 @@ mod word;
 ///
 /// `Sum` adds in the order of the iterator, from `-0`, and `Product` multiplies from 1. Each step
 /// rounds, so the result can depend on the order: in [`f16`](crate::aliases::f16) the sum of
-/// 2048, 1 and 1 is 2048, and that of 1, 1 and 2048 is 2050.
+/// 2048, 1 and 1 is 2048, and that of 1, 1 and 2048 is 2050. `to_degrees` and `to_radians`
+/// multiply by the factor rounded into the format, as `f64` does.
 ///
 /// # Integral values and neighbors
 ///
@@ -358,19 +375,42 @@ mod word;
 /// an `f16` nearest to 0.1 writes `0.0999755859375` as `{:.13}`. `{:?}` with a precision is
 /// positional.
 ///
-/// No text of a float allocates. A precision takes a buffer on the stack, in every build: 64
-/// bytes, or 2,112 for an [`f80`](crate::f80) or an [`f128`](crate::aliases::f128) whose lowest
-/// bit is below `2^-320` or above `2^320`. [`WORK_STACK`](crate::WORK_STACK) does not apply to it.
+/// Neither writing nor reading a float allocates. A precision takes a buffer on the stack, and so
+/// does a text that is, or is very near to, a value or the middle between two: 64 bytes, or 2,112
+/// for an [`f80`](crate::f80) or an [`f128`](crate::aliases::f128) whose lowest bit is below about
+/// `2^-320` or above about `2^320`. This holds in every build: [`WORK_STACK`](crate::WORK_STACK)
+/// does not apply to it.
+///
+/// `parse`, `round_from_str`, `saturating_from_str`, `checked_from_str` and `exact_from_str`,
+/// `const fn`s of every storage, and [`FromStr`](core::str::FromStr) read the texts that `f64`
+/// reads: a sign or none, then `inf`, `infinity` or `nan` in any case, or a number. A number is at
+/// least one digit, with at most one point among, before or after the digits, and with an exponent
+/// after `e` or `E` or without one. Spaces and `_` are errors. Neither the digits nor the exponent
+/// have a limit, and the number of the text is rounded once:
+///
+/// | Method | Rounds | A number beyond the finite range |
+/// |---|---|---|
+/// | `parse`, `FromStr` | to nearest, ties to even | as `from_f64` converts it |
+/// | `round_from_str` | with any [`RoundingMode`](crate::RoundingMode) | as `round_from_f64` converts it |
+/// | `saturating_from_str` | with any mode | `MAX` or `MIN`, for an infinity too |
+/// | `checked_from_str` | with any mode | an error |
+/// | `exact_from_str` | never: a number that the format does not hold is an error | an error |
+///
+/// `parse` reads back every value from its text without a precision, a NaN as the default NaN.
+/// `exact_from_str` does not, because the shortest text is seldom the exact value. The text of an
+/// infinity or a NaN is an error in a format that has none. The error is a
+/// [`ParseFloatError`](crate::ParseFloatError).
 ///
 /// # Traits
 ///
 /// [`BinaryFloat`] exposes the constants, bits, classification, sign, ordering, the roundings to
 /// an integral value, the neighbors, the conversions into `f32`, `f64` and
 /// [`f128`](crate::aliases::f128), the conversions from any [`FloatSource`] and into the native
-/// integers, and the text of a value to generic code for every [`Float`] and for `f32` and `f64`.
-/// [`FloatNan`] adds `NAN`, `is_signaling_nan` and the arithmetic for formats with [`NanEncoding`]
-/// (plus `f32` and `f64`), and [`FloatInfinity`] adds `INFINITY` and `NEG_INFINITY` for formats
-/// with [`InfinityEncoding`] (plus `f32` and `f64`). The single bound `(E, M, C): BinaryFormat` gives
+/// integers, and the text of a value, written and read, to generic code for every [`Float`] and
+/// for `f32` and `f64`.
+/// [`FloatNan`] adds `NAN`, the mathematical constants, `is_signaling_nan` and the arithmetic for
+/// formats with [`NanEncoding`] (plus `f32` and `f64`), and [`FloatInfinity`] adds `INFINITY` and
+/// `NEG_INFINITY` for formats with [`InfinityEncoding`] (plus `f32` and `f64`). The single bound `(E, M, C): BinaryFormat` gives
 /// `Float<E, M, C>` [`BinaryFloat`] in its default storage:
 ///
 /// ```
@@ -399,8 +439,8 @@ mod word;
 /// # Generic code
 ///
 /// The single bound `(E, M, C): BinaryFormat` reaches every constant of `Float<E, M, C>` in its
-/// default storage but [`NAN`](Self::NAN), [`INFINITY`](Self::INFINITY) and
-/// [`NEG_INFINITY`](Self::NEG_INFINITY), which also need `C: NanEncoding` or
+/// default storage but [`NAN`](Self::NAN), the mathematical constants, [`INFINITY`](Self::INFINITY)
+/// and [`NEG_INFINITY`](Self::NEG_INFINITY), which also need `C: NanEncoding` or
 /// `C: InfinityEncoding`:
 ///
 /// ```
@@ -520,6 +560,41 @@ mod word;
 /// // The mean does not overflow.
 /// assert!(f16::MAX.midpoint(&f16::MAX) == f16::MAX);
 /// ```
+///
+/// ```
+/// use karat::{
+///   ParseFloatErrorKind, RoundingMode,
+///   aliases::{f16, f128},
+///   f8e4m3, f80,
+/// };
+///
+/// // The number of the text is rounded once, however long the text is.
+/// assert_eq!(f16::parse("0.1")?.to_bits(), 0x2e66);
+/// assert_eq!(
+///   f16::round_from_str("0.1", RoundingMode::Up)?.to_bits(),
+///   0x2e67
+/// );
+/// assert_eq!(
+///   "2049.000000000000000000000001".parse::<f16>()?.to_string(),
+///   "2050"
+/// );
+///
+/// // `450` is the shortest text of 448, and not its value.
+/// assert_eq!(f8e4m3::parse("450")?.to_bits(), f8e4m3::MAX.to_bits());
+/// let error = f8e4m3::exact_from_str("450").unwrap_err();
+/// assert_eq!(error.kind(), ParseFloatErrorKind::Overflow);
+/// let error = f8e4m3::parse("inf").unwrap_err();
+/// assert_eq!(error.kind(), ParseFloatErrorKind::Unrepresentable);
+///
+/// // A text in a constant, and a constant of the format.
+/// const TENTH: f80 = match f80::parse("0.1") {
+///   Ok(tenth) => tenth,
+///   Err(_) => panic!("not a number"),
+/// };
+/// assert_eq!(TENTH.to_string(), "0.1");
+/// assert_eq!(f128::PI.to_string(), "3.1415926535897932384626433832795028");
+/// # Ok::<(), karat::ParseFloatError>(())
+/// ```
 #[repr(transparent)]
 pub struct Float<
   Exponent,
@@ -626,6 +701,14 @@ where
   pub const EPSILON: Self = Self::wrap(<R::Values<(E, M, C)> as FloatValues<R>>::EPSILON);
 }
 
+/// Defines the mathematical constants of `Float`.
+macro_rules! inherent_constants {
+  ([] $($(#[$doc:meta])+ $name:ident = $digits:literal;)+) => {$(
+    $(#[$doc])+
+    pub const $name: Self = Self::wrap(<R::Values<(E, M, C)> as FloatValues<R>>::$name);
+  )+};
+}
+
 impl<E, M, C: NanEncoding, R> Float<E, M, C, R>
 where
   (E, M, C): FloatLayout<R>,
@@ -633,6 +716,7 @@ where
 {
   /// The default NaN: positive, quiet, with a zero payload.
   pub const NAN: Self = Self::wrap(<R::Values<(E, M, C)> as FloatValues<R>>::NAN);
+  float_constants!(inherent_constants![]);
 }
 
 impl<E, M, C: InfinityEncoding, R> Float<E, M, C, R>

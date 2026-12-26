@@ -554,8 +554,8 @@
 //! place of the buffer where they are no larger. `inv_ring`, `mul_redc` and `square_redc` do the
 //! same where their three, five and five arrays pass the budget, with plain forms that take none,
 //! none and two. A lower limit never takes more stack than the default. So does that of the text
-//! of a [`Float`], which takes at most 2,112 bytes, for an [`f80`] or an [`aliases::f128`] with a
-//! precision, whatever `WORK_STACK` is.
+//! of a [`Float`], which takes at most 2,112 bytes, for an [`f80`] or an [`aliases::f128`]
+//! written with a precision or read next to the middle of two values, whatever `WORK_STACK` is.
 //!
 //! [`WORK_STACK`] defaults to `1024` bytes (1 KiB) on `target_os = "none"` and
 //! `target_os = "espidf"`, and `65_536` bytes (64 KiB) elsewhere, and can be overridden at build
@@ -635,8 +635,8 @@
 //! `wrapping_from_bits`), the byte arrays in little-, big- and native-endian order, and IEEE 754
 //! classification (`is_nan` to `is_canonical`, `classify`, and `class` returning [`FloatClass`])
 //! as `const fn`s, and the single bound `(E, M, C): BinaryFormat` gives generic code every
-//! constant in the default storage but `NAN`, `INFINITY` and `NEG_INFINITY`, which also need
-//! `C: NanEncoding` or `C: InfinityEncoding`. Every storage also provides the sign and the order
+//! constant in the default storage but `NAN`, the mathematical constants, `INFINITY` and
+//! `NEG_INFINITY`, which also need `C: NanEncoding` or `C: InfinityEncoding`. Every storage also provides the sign and the order
 //! as `const fn`s, with `PartialEq` and `PartialOrd`, and the traits [`BinaryFloat`], [`FloatNan`]
 //! and [`FloatInfinity`] for generic code, implemented for `f32` and `f64` too. Each storage
 //! converts from `f32`, `f64` and [`aliases::f128`] in five forms, to the nearest value, rounded
@@ -653,7 +653,9 @@
 //! code. `Display`, `Debug` and the exponent formats write the shortest digits that identify a
 //! value in its own format, laid out as those of `f32` and `f64`: an [`aliases::f16`] nearest to
 //! 0.1 writes `0.1`. With a precision they write the exact value, rounded once, half to even.
-//! Division and parsing are still to come.
+//! `parse` and `FromStr` read a text of any length, rounded once to nearest, and `round_from_str`
+//! in every [`RoundingMode`]; a text that cannot be read is a [`ParseFloatError`]. The formats
+//! with NaNs have the mathematical constants, such as [`Float::PI`]. Division is still to come.
 //!
 //! ```
 //! use karat::{FloatClass, aliases::f16, bf16, f80};
@@ -1440,7 +1442,7 @@ pub use decimal::{DecimalMaths, MathsError};
 pub use float::{
   BinaryFloat, BinaryFormat, FiniteOnly, Float, FloatClass, FloatEncoding, FloatInfinity,
   FloatLayout, FloatNan, FloatRepr, FloatSource, FloatWidenFrom, Ieee, InfinityEncoding,
-  IntFromFloat, NanEncoding, NanOnly, X87,
+  IntFromFloat, NanEncoding, NanOnly, ParseFloatError, ParseFloatErrorKind, X87,
 };
 pub use hash::{Abbr, FixedHash, HashBytes, HashBytesArray};
 #[cfg(feature = "bs58")]

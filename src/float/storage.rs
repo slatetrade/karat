@@ -4,12 +4,13 @@
 use core::{cmp::Ordering, num::FpCategory};
 
 use super::{
-  Float, FloatClass,
+  Float, FloatClass, ParseFloatError,
+  constants::{self, float_constants},
   format::{
     Binary64, Binary128, BinaryFormat, FloatCore, FloatLayout, FloatRepr, FloatValues, NanEncoding,
     Spec, Values,
   },
-  round, word,
+  parse, round, word,
 };
 use crate::{
   FromFloatError, LimbArray, RoundingMode, TryNewError, WholeBytes, aliases, int, layout::Token,
@@ -577,6 +578,108 @@ macro_rules! float_neighbor_methods {
   };
 }
 
+/// Emits the five readings of a text for a storage impl.
+macro_rules! float_parse_methods {
+  () => {
+    /// The float of the bits that the parser found.
+    #[inline]
+    const fn of_text(bits: Result<u128, ParseFloatError>) -> Result<Self, ParseFloatError> {
+      match bits {
+        Ok(bits) => Ok(Self::of_word(bits)),
+        Err(error) => Err(error),
+      }
+    }
+
+    /// Reads a number, an infinity or a NaN, rounded to nearest, ties to even.
+    ///
+    /// The number of the text is rounded once, however long the text is. It takes the forms that
+    /// `f64` takes: see [Text](Float#text).
+    ///
+    /// In a constant, a text of several hundred thousand characters can reach the compiler's lint
+    /// `long_running_const_eval`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Empty`](crate::ParseFloatErrorKind::Empty) for an empty text,
+    /// [`Invalid`](crate::ParseFloatErrorKind::Invalid) for one that is no number, infinity or
+    /// NaN, and [`Unrepresentable`](crate::ParseFloatErrorKind::Unrepresentable) for an infinity
+    /// or a NaN that the format does not have.
+    #[inline]
+    pub const fn parse(text: &str) -> Result<Self, ParseFloatError> {
+      Self::round_from_str(text, RoundingMode::HalfEven)
+    }
+
+    /// Reads a text as [`parse`](Self::parse) does, rounded once with `mode`.
+    ///
+    /// A number beyond the finite range gives what [`round_from_f64`](Self::round_from_f64) gives.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Empty`](crate::ParseFloatErrorKind::Empty) for an empty text,
+    /// [`Invalid`](crate::ParseFloatErrorKind::Invalid) for one that is no number, infinity or
+    /// NaN, and [`Unrepresentable`](crate::ParseFloatErrorKind::Unrepresentable) for an infinity
+    /// or a NaN that the format does not have.
+    #[inline]
+    pub const fn round_from_str(text: &str, mode: RoundingMode) -> Result<Self, ParseFloatError> {
+      Self::of_text(parse::rounded::<(E, M, C)>(text, mode))
+    }
+
+    /// Reads a text, rounded with `mode`, or the limit of the finite range that its number passes:
+    /// `MAX` above it and `MIN` below it, in every mode.
+    ///
+    /// An infinity gives the limit of its sign too.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Empty`](crate::ParseFloatErrorKind::Empty) for an empty text,
+    /// [`Invalid`](crate::ParseFloatErrorKind::Invalid) for one that is no number, infinity or
+    /// NaN, and [`Unrepresentable`](crate::ParseFloatErrorKind::Unrepresentable) for an infinity
+    /// or a NaN that the format does not have.
+    #[inline]
+    pub const fn saturating_from_str(
+      text: &str,
+      mode: RoundingMode,
+    ) -> Result<Self, ParseFloatError> {
+      Self::of_text(parse::saturating::<(E, M, C)>(text, mode))
+    }
+
+    /// Reads a text, rounded with `mode`, or returns an error if the rounded number is beyond the
+    /// finite range.
+    ///
+    /// A number that was rounded, to zero included, is `Ok`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Empty`](crate::ParseFloatErrorKind::Empty) for an empty text,
+    /// [`Invalid`](crate::ParseFloatErrorKind::Invalid) for one that is no number, infinity or
+    /// NaN, [`Unrepresentable`](crate::ParseFloatErrorKind::Unrepresentable) for an infinity or a
+    /// NaN that the format does not have, and [`Overflow`](crate::ParseFloatErrorKind::Overflow)
+    /// for a rounded number beyond the finite range.
+    #[inline]
+    pub const fn checked_from_str(text: &str, mode: RoundingMode) -> Result<Self, ParseFloatError> {
+      Self::of_text(parse::checked::<(E, M, C)>(text, mode))
+    }
+
+    /// Reads a text whose number the format holds exactly.
+    ///
+    /// The text that `{}` writes is the shortest one, and seldom the exact value:
+    /// [`parse`](Self::parse) reads it back.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Empty`](crate::ParseFloatErrorKind::Empty) for an empty text,
+    /// [`Invalid`](crate::ParseFloatErrorKind::Invalid) for one that is no number, infinity or
+    /// NaN, [`Unrepresentable`](crate::ParseFloatErrorKind::Unrepresentable) for an infinity or a
+    /// NaN that the format does not have, [`Overflow`](crate::ParseFloatErrorKind::Overflow) for a
+    /// number beyond the finite range, and [`Inexact`](crate::ParseFloatErrorKind::Inexact) for
+    /// one in it that the format does not hold.
+    #[inline]
+    pub const fn exact_from_str(text: &str) -> Result<Self, ParseFloatError> {
+      Self::of_text(parse::exact::<(E, M, C)>(text))
+    }
+  };
+}
+
 /// Emits the arithmetic of the encodings that have NaNs, in the second impl block of a storage.
 macro_rules! float_arithmetic_methods {
   () => {
@@ -622,6 +725,30 @@ macro_rules! float_arithmetic_methods {
     #[inline]
     pub const fn midpoint(&self, rhs: &Self) -> Self {
       Self::of_word(kernel_word!(midpoint(self, rhs)))
+    }
+
+    /// Converts radians to degrees: `self` times `180 / π`, as `f64` does.
+    ///
+    /// The factor is rounded into the format, and the product is rounded once more, each to
+    /// nearest, ties to even, so the result can be a few units of its last place off. NaNs,
+    /// infinities and zeros behave as in [`mul_round`](Self::mul_round).
+    #[must_use]
+    #[inline]
+    pub const fn to_degrees(&self) -> Self {
+      let factor = Self::of_word(const { constants::bits::<(E, M, C)>(constants::DEGREES) });
+      self.mul_round(&factor, RoundingMode::HalfEven)
+    }
+
+    /// Converts degrees to radians: `self` times `π / 180`, as `f64` does.
+    ///
+    /// The factor is rounded into the format, and the product is rounded once more, each to
+    /// nearest, ties to even, so the result can be a few units of its last place off. NaNs,
+    /// infinities and zeros behave as in [`mul_round`](Self::mul_round).
+    #[must_use]
+    #[inline]
+    pub const fn to_radians(&self) -> Self {
+      let factor = Self::of_word(const { constants::bits::<(E, M, C)>(constants::RADIANS) });
+      self.mul_round(&factor, RoundingMode::HalfEven)
     }
   };
 }
@@ -806,6 +933,24 @@ macro_rules! float_storage_methods {
   };
 }
 
+/// Defines the mathematical constants of the format `F` in the native integer `$repr`.
+macro_rules! native_constants {
+  ([$repr:ident] $($(#[$doc:meta])+ $name:ident = $digits:literal;)+) => {$(
+    const $name: $repr = constants::bits::<F>($digits) as $repr;
+  )+};
+}
+
+/// Defines the mathematical constants of the format `F` in an array of `$len` limbs.
+macro_rules! array_constants {
+  ([$limb:ident, $layer:ident, $len:ident] $($(#[$doc:meta])+ $name:ident = $digits:literal;)+) => {$(
+    const $name: [$limb; $len] = int::unsigned::$layer::read_bytes(
+      &constants::bits::<F>($digits).to_le_bytes(),
+      false,
+      0,
+    );
+  )+};
+}
+
 macro_rules! float_storage {
   ($repr:ident) => {
     impl FloatCore for $repr {
@@ -848,6 +993,7 @@ macro_rules! float_storage {
       const NAN: $repr = word::nan::<F>() as $repr;
       const INFINITY: $repr = word::infinity::<F>() as $repr;
       const NEG_INFINITY: $repr = word::neg_infinity::<F>() as $repr;
+      float_constants!(native_constants![$repr]);
     }
 
     impl<E, M, C> Float<E, M, C, $repr>
@@ -881,6 +1027,7 @@ macro_rules! float_storage {
       float_convert_methods!();
       float_integral_methods!();
       float_neighbor_methods!();
+      float_parse_methods!();
     }
 
     impl<E, M, C: NanEncoding> Float<E, M, C, $repr>
@@ -947,6 +1094,7 @@ macro_rules! float_storage {
         int::unsigned::$layer::read_bytes(&word::infinity::<F>().to_le_bytes(), false, 0);
       const NEG_INFINITY: [$limb; N] =
         int::unsigned::$layer::read_bytes(&word::neg_infinity::<F>().to_le_bytes(), false, 0);
+      float_constants!(array_constants![$limb, $layer, N]);
     }
 
     impl<E, M, C, const N: usize> Float<E, M, C, [$limb; N]>
@@ -1157,6 +1305,7 @@ macro_rules! float_storage {
       float_convert_methods!();
       float_integral_methods!();
       float_neighbor_methods!();
+      float_parse_methods!();
     }
 
     impl<E, M, C: NanEncoding, const N: usize> Float<E, M, C, [$limb; N]>
