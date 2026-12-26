@@ -413,7 +413,7 @@ const fn holds_value<T: Spec>(source: Unpacked) -> bool {
 
 /// Whether the format `T` holds every value of the format `S`: an infinity and a NaN where `S` has
 /// them, at least its precision, its smallest value, which is its finest step, and its largest.
-const fn holds<S: Spec, T: Spec>() -> bool {
+pub(super) const fn holds<S: Spec, T: Spec>() -> bool {
   let infinity = match S::ENCODING {
     Encoding::Ieee | Encoding::X87 => matches!(T::ENCODING, Encoding::Ieee | Encoding::X87),
     Encoding::NanOnly | Encoding::FiniteOnly => true,
@@ -727,4 +727,14 @@ where
     );
     Self::wrap(R::from_word(converted.bits, Token::new()))
   }
+}
+
+#[cfg(all(feature = "schemars", target_has_atomic = "ptr"))]
+impl<E, M, C, R> Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  /// Whether an `f32` holds every value of the format, which `serde` then writes as a number.
+  pub(crate) const IN_F32: bool = holds::<(E, M, C), Binary32>();
 }

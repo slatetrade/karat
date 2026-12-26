@@ -7,6 +7,9 @@
 //! dropping the `Box`). Any type implementing [`Zeroize`] automatically works with
 //! `zeroize::Zeroizing<T>` for automatic zeroization on drop (`ZeroizeOnDrop`).
 //!
+//! [`Float`] is `Copy` in every storage, and its default, `+0`, is all zeros. So it implements
+//! [`DefaultIsZeroes`], and `zeroize` wipes a slice of floats too.
+//!
 //! # Excluded types
 //!
 //! - [`NonZeroUint`](crate::NonZeroUint) and [`NonZeroInt`](crate::NonZeroInt) intentionally do
@@ -20,11 +23,12 @@
 //! it is freed. Nothing on the stack is zeroed: neither the working space that stays there, nor the
 //! copies of operands, nor the results on their way to the caller.
 
-use ::zeroize::Zeroize;
+use ::zeroize::{DefaultIsZeroes, Zeroize};
 
 use crate::{
-  BytesReprMut, Decimal, FixedBits, FixedBytes, FixedHash, Int, IntReprMut, MutableStorage,
-  Rounded, Saturating, Scaled, Uint, UintReprMut, Wrapping, layout::Token,
+  BytesReprMut, Decimal, FixedBits, FixedBytes, FixedHash, Float, FloatLayout, FloatRepr, Int,
+  IntReprMut, MutableStorage, Rounded, Saturating, Scaled, Uint, UintReprMut, Wrapping,
+  layout::Token,
 };
 
 #[cfg_attr(docsrs, doc(cfg(feature = "zeroize")))]
@@ -146,4 +150,12 @@ where
   fn zeroize(&mut self) {
     self.0.zeroize();
   }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "zeroize")))]
+impl<E, M, C, R> DefaultIsZeroes for Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
 }

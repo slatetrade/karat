@@ -690,7 +690,8 @@
 //! [`AtomicBits`] provides atomic [`FixedBits`], sets of flags, with `fetch_and`, `fetch_or`,
 //! `fetch_xor` and `fetch_nand`, and with `bit_set`, `bit_clear` and `bit_toggle`, which change one
 //! bit and return its previous value. With the `serde` feature, `Atomic<T>` serializes and
-//! deserializes as `T`.
+//! deserializes as `T`. With `schemars` it has the schema of `T`, and with `zeroize` a wipe leaves
+//! a zero in it.
 //!
 //! ```
 //! use core::sync::atomic::Ordering;
@@ -739,8 +740,9 @@
 //!
 //! The `serde` feature implements `Serialize` and `Deserialize` for [`Decimal`], [`Scaled`],
 //! [`RoundingMode`], the integers [`Uint`], [`Int`], [`NonZeroUint`] and [`NonZeroInt`], their
-//! [`Wrapping`] and [`Saturating`] wrappers, [`FixedBits`], [`FixedBytes`], [`FixedHash`], and
-//! [`Atomic`], which is written and read as its value. The impls are written against `serde_core`,
+//! [`Wrapping`] and [`Saturating`] wrappers, [`FixedBits`], [`FixedBytes`], [`FixedHash`],
+//! [`Atomic`], which is written and read as its value, and every [`Float`]. The impls are written
+//! against `serde_core`,
 //! whose traits `serde` re-exports. The feature enables `serde_core` without its default features
 //! and nothing else, so it turns on no feature in any other crate of a build, and it needs no
 //! allocation in karat.
@@ -770,16 +772,28 @@
 //! [`FixedBytes`] and [`FixedHash`] under the `bs58` feature). The forms, the formats and the
 //! limits are in [`serde`](Uint#serde).
 //!
+//! A float is written in a form that depends only on its format: [`f80`] and [`aliases::f128`] as
+//! their shortest text, read from a string alone, since a number arrives as an `f64`, which holds
+//! fewer digits, and the formats of 16 bits or fewer as the `f32` that holds the value, read from
+//! a number, rounded to the nearest value, or from a string. A number whose rounded value is
+//! beyond the finite range is an error. JSON has no infinity and no NaN;
+//! `karat::serde::float_text` writes their names. The forms and the limits are in
+//! [`serde`](Float#serde).
+//!
 //! No error that karat builds names the rejected input. When it reads a decimal or a `Scaled`,
 //! every input but a string, such as a number, gets the fixed message
 //! `expected a decimal value as a string`, when it reads an integer, every input but an integer or
-//! a decimal string gets `expected an integer`, and when it reads a [`FixedBits`], a [`FixedBytes`]
-//! or a [`FixedHash`], every input but a string gets `expected a hexadecimal string`; the fixed
+//! a decimal string gets `expected an integer`, when it reads a [`FixedBits`], a [`FixedBytes`]
+//! or a [`FixedHash`], every input but a string gets `expected a hexadecimal string`, and a float
+//! gets `expected a floating-point number`, or a fixed message that asks for a string where only a
+//! string is read; the fixed
 //! message also replaces an error that the format builds from karat's description of the expected
 //! input. An error that a format builds without that description, such as ciborium's type errors,
 //! passes through as the format wrote it, and so does every other error of the format, such as the
 //! end of the input, an I/O error or a missing field. A string that does not parse as a decimal
-//! reports its [`ParseError`], an integer that does not fit reports std's error, and a
+//! reports its [`ParseError`], an integer that does not fit reports std's error, a number that a
+//! float does not take gets the text of its [`FromFloatError`], and a string that of its
+//! [`ParseFloatError`], and a
 //! [`FixedBits`] string that fails the fixed-width hexadecimal grammar reports the prefix, length,
 //! digit or overflow error. A [`FixedBytes`] or [`FixedHash`] string reports its
 //! [`ParseBytesError`], such as `hexadecimal string does not match the width` or
@@ -1098,6 +1112,10 @@
 //!     rejecting zero on non-zero types.
 //!   - [`Decimal`] encodes as the canonical little-endian coefficient of `R::Inline` and validates
 //!     `|c| <= 10^(Integral + Fraction) - 1`; [`Scaled`] appends `scale: u16` in little-endian.
+//!   - [`Float`] encodes as the `ceil(BITS / 8)` little-endian bytes of its encoding, as `borsh`
+//!     writes an `f32`. A NaN is refused in both directions, as that of an `f32` is, so a value has
+//!     one encoding: a pseudo-denormal of [`f80`] is written as the normal number of its value, and
+//!     does not read. Only `+0` and `-0`, which are equal, have one each.
 //!   - [`Rounded`], [`Wrapping`], and [`Saturating`] delegate transparently to their inner values,
 //!     and [`RoundingMode`] encodes as a deterministic single-byte tag (`0..=7`).
 //!   - Only the storage of a value takes a heap block, once its bytes have passed every check. A
@@ -1116,8 +1134,14 @@
 //!     bits, `[-1, -1]` at 1 bit, and `false` at 0 bits for non-zero), `"type": "integer"` with
 //!     `"format": "uint128"` / `"int128"` for 65–128 bits, and `"type": "string"` decimal patterns
 //!     above 128 bits. Above 64 bits a schema bounds the number of digits, and not the value.
+//!   - [`Float`] emits `"type": "number"` with `"format": "float"` for a format of 16 bits or
+//!     fewer, bounded by the numbers that JSON has for its largest and its smallest value, and
+//!     `"type": "string"` with a pattern for [`f80`] and [`f128`](aliases::f128). JSON writes a NaN
+//!     and an infinity of the former as `null`, which does not pass and does not read. The pattern
+//!     bounds the exponent, and not the value.
 //!   - [`Rounded`], [`Wrapping`], and [`Saturating`] delegate transparently, and [`RoundingMode`]
 //!     emits its lowercase string enum.
+//!   - [`Atomic`] has the schema of its value.
 //!
 //! # Optional `postgres-types` integration
 //!
@@ -1146,6 +1170,9 @@
 //!     [`MutableStorage`]).
 //!   - [`Scaled`] (zeroizing both its inner decimal and its `scale`), [`Rounded`], [`Wrapping`],
 //!     and [`Saturating`] (whenever their inner type implements `zeroize::Zeroize`).
+//!   - [`Float`] in every storage, which becomes `+0`, and a slice of floats: `weights.zeroize()`.
+//!   - [`Atomic`], through an exclusive reference. The write is not atomic, and need not be: the
+//!     reference proves that no other thread has the atomic.
 //!   - Every implementing type automatically works with `zeroize::Zeroizing<T>` for automatic
 //!     zeroization on drop (`ZeroizeOnDrop`).
 //! - [`NonZeroUint`], [`NonZeroInt`], and shared immutable heap storages (`Rc`, `Arc`, and

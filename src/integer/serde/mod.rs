@@ -57,7 +57,8 @@ use crate::{
   serde::{
     BeBytesCore, DecimalStringCore, Expected, FixedHexCore, LeBytesCore, QuantityCore,
     RuintFormCore, TypedCore, be_bytes::BeBytes, decimal::DecimalString, fixed_hex::FixedHex,
-    le_bytes::LeBytes, quantity::Quantity, read, reject_inputs, ruint::RuintForm, typed::Typed,
+    le_bytes::LeBytes, quantity::Quantity, read, read_number_token, reject_inputs,
+    ruint::RuintForm, typed::Typed,
   },
   width::{self, FitsBits, IntRepr, LimbArray, NonZeroIntRepr, NonZeroUintRepr, UintRepr},
 };
@@ -92,11 +93,6 @@ const BYTE_ARRAY: &str = "an array of bytes";
 /// What `ruint` reads, whose fixed message is
 /// `expected an integer as a number, a string or bytes`.
 const RUINT: &str = "an integer as a number, a string or bytes";
-
-/// The key of the one entry of the map through which serde_json with its feature
-/// `arbitrary_precision` hands over a number that no 64-bit integer holds, whose value is the text
-/// of the number. It is private to serde_json: if it changes, such a map is rejected.
-const NUMBER_TOKEN: &str = "$serde_json::private::Number";
 
 /// A value of the right kind that a reading path rejects, which prints the text of its error.
 enum Rejection {
@@ -231,83 +227,6 @@ where
   })
 }
 
-/// A part of serde_json's number token, its key or its value: reads a string with `read`, which
-/// gives `None` for a text that the part does not hold, and rejects such a text and every other
-/// kind of input with the fixed message of its path.
-struct TokenPart<'a, F> {
-  expected: Expected<'a>,
-  read: F,
-}
-
-impl<'de, F, V> DeserializeSeed<'de> for TokenPart<'_, F>
-where
-  F: FnOnce(&str) -> Option<V>,
-{
-  type Value = V;
-
-  fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<V, D::Error> {
-    deserializer.deserialize_str(self)
-  }
-}
-
-impl<'de, F, V> Visitor<'de> for TokenPart<'_, F>
-where
-  F: FnOnce(&str) -> Option<V>,
-{
-  type Value = V;
-
-  fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    self.expected.describe(f)
-  }
-
-  fn visit_str<E: de::Error>(self, text: &str) -> Result<V, E> {
-    let Self { expected, read } = self;
-    read(text).ok_or_else(|| expected.reject())
-  }
-
-  // Every other kind of input is rejected below. The narrower integers and `f32` reach these
-  // through serde's forwarding, and the other forms of a string read through `visit_str`.
-  reject_inputs! {
-    visit_bool(bool),
-    visit_i64(i64),
-    visit_i128(i128),
-    visit_u64(u64),
-    visit_u128(u128),
-    visit_f64(f64),
-    visit_char(char),
-    visit_bytes(&[u8]),
-    visit_borrowed_bytes(&'de [u8]),
-  }
-
-  fn visit_none<E: de::Error>(self) -> Result<V, E> {
-    Err(self.expected.reject())
-  }
-
-  fn visit_some<D: Deserializer<'de>>(self, _: D) -> Result<V, D::Error> {
-    Err(self.expected.reject())
-  }
-
-  fn visit_unit<E: de::Error>(self) -> Result<V, E> {
-    Err(self.expected.reject())
-  }
-
-  fn visit_newtype_struct<D: Deserializer<'de>>(self, _: D) -> Result<V, D::Error> {
-    Err(self.expected.reject())
-  }
-
-  fn visit_seq<A: SeqAccess<'de>>(self, _: A) -> Result<V, A::Error> {
-    Err(self.expected.reject())
-  }
-
-  fn visit_map<A: MapAccess<'de>>(self, _: A) -> Result<V, A::Error> {
-    Err(self.expected.reject())
-  }
-
-  fn visit_enum<A: EnumAccess<'de>>(self, _: A) -> Result<V, A::Error> {
-    Err(self.expected.reject())
-  }
-}
-
 /// Reads an integer of type `T` at every class: every integer that a format gives, checked against
 /// the width of `T` rather than its class, so that `u7` rejects 128, which a `u8` holds, a decimal
 /// string in the syntax of `FromStr`, and serde_json's number token if `token`. Every other input
@@ -386,26 +305,11 @@ where
   // serde_json's number token, where the visitor reads it: one entry, whose key is the token and
   // whose value is the text of the number. A map without an entry, with another key or with a
   // second entry is rejected; karat cannot tell the token from a map of that one entry.
-  fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-    let expected = self.expected;
+  fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
     if !self.token {
-      return Err(expected.reject());
+      return Err(self.expected.reject());
     }
-    let key = || TokenPart {
-      expected,
-      read: |key: &str| (key == NUMBER_TOKEN).then_some(()),
-    };
-    if map.next_key_seed(key())?.is_none() {
-      return Err(expected.reject());
-    }
-    let value = map.next_value_seed(TokenPart {
-      expected,
-      read: number_of_token::<T>,
-    })?;
-    match map.next_key_seed(key())? {
-      None => Ok(value),
-      Some(()) => Err(expected.reject()),
-    }
+    read_number_token(map, self.expected, number_of_token::<T>)
   }
 
   fn visit_enum<A: EnumAccess<'de>>(self, _: A) -> Result<Self::Value, A::Error> {
