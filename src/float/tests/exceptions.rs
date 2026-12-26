@@ -2346,6 +2346,36 @@ fn parse_status_rows_and_errors() {
       assert_eq!((v.to_bits(), letters(e)), (mdl.bits, mdl.raised));
     }
   }
+
+  // The middle between `2^emin` and the value of the precision below it, and one digit more: only
+  // the exceptions tell them apart.
+  for model in [F80, F128] {
+    let p = model.precision();
+    let places = (p as i32 + 1 - model.emin()) as u32; // 16447 and 16496
+    let digits = ((BigInt::from(1u8) << (p as usize + 1)) - 1u8) * BigInt::from(5u8).pow(places);
+    for text in [
+      format!("{digits}e-{places}"),
+      format!("{digits}1e-{}", places + 1),
+      "1e5000".into(),
+      "-1e-5000".into(),
+    ] {
+      for mode in MODES {
+        let mdl = exact::parse_decimal_judged(model, &text, mode);
+        let (bits, raised) = if matches!(model.kind, Kind::X87) {
+          let (v, e) = f80::round_from_str_status(&text, mode).unwrap();
+          (v.to_bits(), e)
+        } else {
+          let (v, e) = aliases::f128::round_from_str_status(&text, mode).unwrap();
+          (v.to_bits(), e)
+        };
+        assert_eq!(
+          (bits, letters(raised)),
+          (mdl.bits, mdl.raised),
+          "{model:?} {mode:?}"
+        );
+      }
+    }
+  }
 }
 
 /// Checks every encoding of a small source format into one target format in all eight modes.
