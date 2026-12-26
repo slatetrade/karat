@@ -13,6 +13,7 @@ description = "Asks the database servers themselves what they do with the forms 
 # One for each driver. A job turns on those of the server that it has.
 postgres-types = ["karat/postgres-types", "dep:postgres"]
 sqlx-postgres = ["karat/sqlx-postgres", "sqlx/postgres", "dep:tokio"]
+sqlx-mysql = ["karat/sqlx-mysql", "sqlx/mysql", "dep:tokio"]
 
 [dependencies]
 karat = { path = "../.." }
