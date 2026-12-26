@@ -14,8 +14,10 @@ pub mod cells {
   use core::sync::atomic::Ordering;
 
   use karat::{
-    AtomicBits, AtomicDecimal, AtomicI12, AtomicI48, AtomicU7, AtomicU24, AtomicU48, AtomicU100,
-    Decimal, FixedBits, i12, i48,
+    AtomicBits, AtomicDecimal, AtomicF16, AtomicF32, AtomicF64, AtomicI12, AtomicI48, AtomicU7,
+    AtomicU24, AtomicU48, AtomicU100, Decimal, FixedBits,
+    aliases::f16,
+    i12, i48,
     typenum::{U8, U10, U12, U48},
     u7, u24, u48, u100,
   };
@@ -69,5 +71,26 @@ pub mod cells {
     let flags = AtomicBits::<U48>::new(FixedBits::ZERO);
     flags.bit_set(index, Ordering::AcqRel);
     flags.load(Ordering::Acquire)
+  }
+
+  macro_rules! floats {
+    ($($name:ident: $atomic:ident, $value:ty;)+) => {$(
+      pub fn $name(value: $value) -> $value {
+        let atomic = $atomic::new(value);
+        atomic.fetch_add(value, Ordering::AcqRel);
+        atomic.fetch_max(value, Ordering::AcqRel);
+        atomic.fetch_neg(Ordering::AcqRel);
+        atomic.swap(value, Ordering::AcqRel);
+        let _ = atomic.compare_exchange(value, value, Ordering::AcqRel, Ordering::Acquire);
+        let _ = atomic.as_ptr();
+        atomic.load(Ordering::Acquire)
+      }
+    )+};
+  }
+
+  floats! {
+    atomic_f16: AtomicF16, f16;
+    atomic_f32: AtomicF32, f32;
+    atomic_f64: AtomicF64, f64;
   }
 }
