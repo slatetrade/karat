@@ -5,7 +5,7 @@
 //! one type of `diesel`'s there, which [`Typed`] names. What the query builder does stands in the
 //! files of the tests.
 
-use core::fmt::Debug;
+use core::{fmt::Debug, num::NonZero};
 
 use diesel::{
   Connection, QueryableByName, RunQueryDsl,
@@ -19,10 +19,9 @@ use diesel::{
   sql_types::{BigInt, Binary, Bool, Double, HasSqlType, Integer, Nullable, SmallInt, Text},
 };
 use karat::{
-  FixedBits, FixedBytes, FixedHash, Int, NonZeroUint, Saturating, Wrapping,
+  FixedBits, FixedBytes, FixedHash, Int, NonZeroUint, Saturating, Uint, Wrapping,
   db::{CanonicalText, Coefficient, DbError, OrderedBytes},
-  typenum::{U16, U32, U63, U64},
-  u15, u31, u63,
+  typenum::{U15, U16, U31, U32, U63, U64},
 };
 
 use crate::Form;
@@ -75,13 +74,25 @@ pub fn mariadb_url() -> String {
   database_url().replacen("mysql:", "mariadb:", 1)
 }
 
-/// The code of an error of MySQL or MariaDB: a word where `diesel` knows the kind, since the code
-/// of the standard says less there, and else that code.
-#[cfg(any(feature = "diesel-mariadb", feature = "diesel-mysql"))]
+/// A database of SQLite in memory, a new one for each connection.
+#[cfg(feature = "diesel-sqlite")]
+pub fn in_memory() -> String {
+  ":memory:".to_owned()
+}
+
+/// The code of an error of MySQL, MariaDB or SQLite: a word where `diesel` knows the kind, since
+/// the code of the standard says less there, and else that code. SQLite has none, and says itself
+/// what it is.
+#[cfg(any(
+  feature = "diesel-mariadb",
+  feature = "diesel-mysql",
+  feature = "diesel-sqlite"
+))]
 pub fn kind_or_state(kind: DatabaseErrorKind, information: &Information) -> String {
   match kind {
     DatabaseErrorKind::CheckViolation => "check".to_owned(),
     DatabaseErrorKind::UniqueViolation => "unique".to_owned(),
+    _ if information.sqlstate().is_none() => information.message().to_owned(),
     _ => sql_state(kind, information),
   }
 }
@@ -93,6 +104,9 @@ pub trait Typed<DB> {
 }
 
 /// Implements [`Typed`] for every backend, written `[parameters] type => type of diesel's`.
+// Integer impls name their `typenum` width and storage explicitly rather than through aliases or
+// defaulted associated types, because coherence cannot look through foreign associated types to
+// prove the impls disjoint.
 macro_rules! typed {
   ($([$($generics:tt)*] $ty:ty => $sql:ty;)+) => {$(
     impl<DB, $($generics)*> Typed<DB> for $ty {
@@ -108,13 +122,13 @@ typed! {
   [] f64 => Double;
   [] String => Text;
   [T: Typed<DB>] Option<T> => Nullable<T::Sql>;
-  [] u15 => SmallInt;
-  [] u31 => Integer;
-  [] u63 => BigInt;
-  [] Int<U16> => SmallInt;
-  [] Int<U32> => Integer;
-  [] Int<U64> => BigInt;
-  [] NonZeroUint<U63> => BigInt;
+  [] Uint<U15, u16> => SmallInt;
+  [] Uint<U31, u32> => Integer;
+  [] Uint<U63, u64> => BigInt;
+  [] Int<U16, i16> => SmallInt;
+  [] Int<U32, i32> => Integer;
+  [] Int<U64, i64> => BigInt;
+  [] NonZeroUint<U63, NonZero<u64>> => BigInt;
   [T: Typed<DB>] Wrapping<T> => T::Sql;
   [T: Typed<DB>] Saturating<T> => T::Sql;
   [B, R] FixedBytes<B, R> => Binary;
@@ -170,8 +184,7 @@ mod typed_postgres {
   };
   use karat::{
     Int, Uint,
-    typenum::{U64, U128},
-    u256,
+    typenum::{U64, U128, U256},
   };
 
   use super::Typed;
@@ -180,15 +193,15 @@ mod typed_postgres {
     type Sql = Array<T::Sql>;
   }
 
-  impl Typed<Pg> for Uint<U64> {
+  impl Typed<Pg> for Uint<U64, u64> {
     type Sql = Numeric;
   }
 
-  impl Typed<Pg> for Int<U128> {
+  impl Typed<Pg> for Int<U128, i128> {
     type Sql = Numeric;
   }
 
-  impl Typed<Pg> for u256 {
+  impl Typed<Pg> for Uint<U256, [u64; 4]> {
     type Sql = Numeric;
   }
 }
@@ -197,6 +210,8 @@ mod typed_postgres {
 /// `DECIMAL` for an integer above 64 bits.
 #[cfg(any(feature = "diesel-mariadb", feature = "diesel-mysql"))]
 mod typed_mysql {
+  use core::num::NonZero;
+
   use diesel::sql_types::{BigInt, Integer, Numeric, SmallInt, TinyInt, Unsigned};
   use karat::{
     Int, NonZeroUint, Uint,
@@ -208,18 +223,18 @@ mod typed_mysql {
   macro_rules! typed_on {
     ($backend:ty) => {
       typed_on! { $backend:
-        Uint<U8> => Unsigned<TinyInt>;
-        Int<U8> => TinyInt;
-        Uint<U16> => Unsigned<SmallInt>;
-        Uint<U24> => Unsigned<Integer>;
-        Int<U24> => Integer;
-        Uint<U32> => Unsigned<Integer>;
-        Uint<U64> => Unsigned<BigInt>;
-        NonZeroUint<U64> => Unsigned<BigInt>;
-        Uint<U128> => Numeric;
-        Int<U128> => Numeric;
-        Uint<U215> => Numeric;
-        Int<U216> => Numeric;
+        Uint<U8, u8> => Unsigned<TinyInt>;
+        Int<U8, i8> => TinyInt;
+        Uint<U16, u16> => Unsigned<SmallInt>;
+        Uint<U24, u32> => Unsigned<Integer>;
+        Int<U24, i32> => Integer;
+        Uint<U32, u32> => Unsigned<Integer>;
+        Uint<U64, u64> => Unsigned<BigInt>;
+        NonZeroUint<U64, NonZero<u64>> => Unsigned<BigInt>;
+        Uint<U128, u128> => Numeric;
+        Int<U128, i128> => Numeric;
+        Uint<U215, [u64; 4]> => Numeric;
+        Int<U216, [u64; 4]> => Numeric;
       }
     };
     ($backend:ty: $($ty:ty => $sql:ty;)+) => {$(
@@ -233,6 +248,12 @@ mod typed_mysql {
   typed_on!(diesel::mariadb::Mariadb);
   #[cfg(feature = "diesel-mysql")]
   typed_on!(diesel::mysql::Mysql);
+}
+
+/// SQLite has no decimal. What a `Rounded` reads there is a float.
+#[cfg(feature = "diesel-sqlite")]
+impl<D, P> Typed<diesel::sqlite::Sqlite> for karat::Rounded<D, P> {
+  type Sql = Double;
 }
 
 /// Makes the module of a client, written `name: connection, backend, URL, statement, code`: the
@@ -393,4 +414,10 @@ client! {
   /// PostgreSQL.
   #[cfg(feature = "diesel-postgres")]
   postgres: diesel::PgConnection, diesel::pg::Pg, database_url, crate::numbered, sql_state
+}
+
+client! {
+  /// SQLite, in memory.
+  #[cfg(feature = "diesel-sqlite")]
+  sqlite: diesel::SqliteConnection, diesel::sqlite::Sqlite, in_memory, str::to_owned, kind_or_state
 }

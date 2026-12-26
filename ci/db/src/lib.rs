@@ -18,6 +18,7 @@ use karat::{
   feature = "diesel-mariadb",
   feature = "diesel-mysql",
   feature = "diesel-postgres",
+  feature = "diesel-sqlite",
   feature = "sqlx-any",
   feature = "sqlx-mysql",
   feature = "sqlx-postgres",
@@ -39,7 +40,8 @@ pub mod client;
 #[cfg(any(
   feature = "diesel-mariadb",
   feature = "diesel-mysql",
-  feature = "diesel-postgres"
+  feature = "diesel-postgres",
+  feature = "diesel-sqlite"
 ))]
 pub mod diesel_client;
 
