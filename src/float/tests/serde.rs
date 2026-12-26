@@ -959,6 +959,8 @@ where
   T: BinaryFloat + DeserializeOwned,
   T::Repr: StoragePattern,
 {
+  const ABOVE_A_TIE: u64 = (1 << 60) + (1 << 52) + 1; // 1157425104234217473
+
   let name = type_name::<T>();
   for v in [
     i64::MIN,
@@ -974,6 +976,8 @@ where
     -65_519,
     65_520,
     -65_520,
+    ABOVE_A_TIE as i64,
+    -(ABOVE_A_TIE as i64),
   ] {
     let negative = v < 0;
     let exact = Exact {
@@ -991,7 +995,7 @@ where
       &format!("{name} {v}i64"),
     );
   }
-  for v in [0u64, 1, 257, 2049, 65_519, 65_520, u64::MAX] {
+  for v in [0u64, 1, 257, 2049, 65_519, 65_520, ABOVE_A_TIE, u64::MAX] {
     let exact = Exact {
       negative: false,
       significand: BigInt::from(v),
@@ -1021,6 +1025,8 @@ where
     -65_519,
     65_520,
     -65_520,
+    i128::from(ABOVE_A_TIE),
+    -i128::from(ABOVE_A_TIE),
   ] {
     let negative = v < 0;
     let exact = Exact {
@@ -1038,7 +1044,16 @@ where
       &format!("{name} {v}i128"),
     );
   }
-  for v in [0u128, 1, 257, 2049, 65_519, 65_520, u128::MAX] {
+  for v in [
+    0u128,
+    1,
+    257,
+    2049,
+    65_519,
+    65_520,
+    u128::from(ABOVE_A_TIE),
+    u128::MAX,
+  ] {
     let exact = Exact {
       negative: false,
       significand: BigInt::from(v),
@@ -1065,6 +1080,10 @@ fn small_formats_from_integers() {
   check_small_from_integers::<f6e2m3>(F6E2M3);
   check_small_from_integers::<f6e3m2>(F6E3M2);
   check_small_from_integers::<f4e2m1>(F4E2M1);
+
+  let read = |json: &str| serde_json::from_str::<bf16>(json).unwrap().to_bits();
+  assert_eq!(read("1157425104234217473"), 0x5d81);
+  assert_eq!(read("-1157425104234217473"), 0xdd81);
 }
 
 #[inline(never)]
