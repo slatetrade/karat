@@ -179,7 +179,7 @@ fn special_operands() {
 }
 
 /// `π * 2^bits`, within some thousand units, by Machin's formula.
-fn pi(bits: usize) -> BigInt {
+pub(super) fn pi(bits: usize) -> BigInt {
   let inverse_tangent = |k: u32| {
     let mut power = (BigInt::from(1u8) << bits) / k;
     let (mut sum, mut n) = (BigInt::ZERO, 1u32);

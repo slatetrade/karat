@@ -24,6 +24,7 @@ mod algebraic;
 mod circular;
 mod exponential;
 mod golden;
+mod inverse;
 mod logarithm;
 mod methods;
 mod numbers;
@@ -63,6 +64,14 @@ fn function<F: Spec>(name: &str) -> Function {
     "sin_pi" => Function::One(maths::circular::sin_pi::<F>),
     "cos_pi" => Function::One(maths::circular::cos_pi::<F>),
     "tan_pi" => Function::One(maths::circular::tan_pi::<F>),
+    "asin" => Function::One(maths::inverse::asin::<F>),
+    "acos" => Function::One(maths::inverse::acos::<F>),
+    "atan" => Function::One(maths::inverse::atan::<F>),
+    "asin_pi" => Function::One(maths::inverse::asin_pi::<F>),
+    "acos_pi" => Function::One(maths::inverse::acos_pi::<F>),
+    "atan_pi" => Function::One(maths::inverse::atan_pi::<F>),
+    "atan2" => Function::Two(maths::inverse::atan2::<F>),
+    "atan2_pi" => Function::Two(maths::inverse::atan2_pi::<F>),
     "hypot" => Function::Two(maths::algebraic::hypot::<F>),
     "recip_sqrt" => Function::One(maths::algebraic::recip_sqrt::<F>),
     _ => panic!("no function is called {name}"),
