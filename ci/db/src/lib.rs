@@ -14,6 +14,18 @@ use karat::{
   typenum::{U2, U8, U10, U12, U18, U20},
 };
 
+#[cfg(any(
+  feature = "diesel-mariadb",
+  feature = "diesel-mysql",
+  feature = "diesel-postgres",
+  feature = "sqlx-any",
+  feature = "sqlx-mysql",
+  feature = "sqlx-postgres",
+  feature = "sqlx-sqlite"
+))]
+#[macro_use]
+mod checks;
+
 /// The clients that `sqlx` has.
 #[cfg(any(
   feature = "sqlx-any",
@@ -24,7 +36,11 @@ use karat::{
 pub mod client;
 
 /// The clients that `diesel` has.
-#[cfg(feature = "diesel-postgres")]
+#[cfg(any(
+  feature = "diesel-mariadb",
+  feature = "diesel-mysql",
+  feature = "diesel-postgres"
+))]
 pub mod diesel_client;
 
 // The examples of karat's docs, which need derives that karat does not turn on.

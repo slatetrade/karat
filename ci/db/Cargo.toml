@@ -18,6 +18,8 @@ sqlx-sqlite = ["karat/sqlx-sqlite", "sqlx/sqlite-bundled", "dep:tokio"]
 # On the server of the job, or on SQLite in a job that has none.
 sqlx-any = ["karat/sqlx-any", "sqlx/any", "dep:tokio"]
 diesel-postgres = ["karat/diesel-postgres", "diesel/postgres"]
+diesel-mysql = ["karat/diesel-mysql", "diesel/mysql"]
+diesel-mariadb = ["karat/diesel-mariadb", "diesel/mariadb"]
 
 [dependencies]
 diesel = { version = "2", default-features = false, optional = true }
