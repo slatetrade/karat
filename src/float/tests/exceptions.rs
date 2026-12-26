@@ -27,7 +27,7 @@ use crate::{
 
 /// Formats `raised` into the letters `I`, `Z`, `O`, `U` and `X` in canonical order through the
 /// five predicates of [`FloatExceptions`].
-fn letters(raised: FloatExceptions) -> Vec<char> {
+pub(crate) fn letters(raised: FloatExceptions) -> Vec<char> {
   let mut out = Vec::new();
   if raised.is_invalid() {
     out.push('I');
