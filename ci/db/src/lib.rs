@@ -15,7 +15,7 @@ use karat::{
 };
 
 /// The clients that `sqlx` has.
-#[cfg(feature = "sqlx-postgres")]
+#[cfg(any(feature = "sqlx-postgres", feature = "sqlx-mysql"))]
 pub mod client;
 
 // The examples of karat's docs, which need derives that karat does not turn on.
@@ -134,6 +134,45 @@ pub mod postgres_code {
   pub const UNDEFINED_FUNCTION: &str = "42883";
   /// The value is there already.
   pub const UNIQUE_VIOLATION: &str = "23505";
+}
+
+/// The columns that the docs of `karat::db` ask for on MySQL and MariaDB, from their name.
+pub mod mysql_column {
+  pub use super::postgres_column::coefficient;
+
+  /// For an `OrderedBytes<Price>`, one byte longer than its bytes.
+  pub fn ordered_bytes(name: &str) -> String {
+    format!(
+      "{name} VARBINARY(12) NOT NULL CHECK \
+       (LENGTH({name}) = 11 AND SUBSTRING({name}, 1, 2) = x'0008')"
+    )
+  }
+
+  /// For a `CanonicalText<Price>`, one character longer than its longest text.
+  pub fn canonical_text(name: &str) -> String {
+    format!(
+      "{name} VARCHAR(23) CHARACTER SET ascii COLLATE ascii_bin NOT NULL CHECK \
+       (CHAR_LENGTH({name}) <= 22)"
+    )
+  }
+}
+
+/// The numbers of the errors of MySQL and MariaDB.
+pub mod mysql_code {
+  /// The column refuses the value by its `CHECK`: MySQL's number, and MariaDB's.
+  pub const CHECK_VIOLATION: [&str; 2] = ["3819", "4025"];
+  /// The value is longer than the column.
+  pub const DATA_TOO_LONG: &str = "1406";
+  /// The result is beyond the range of its type.
+  pub const DATA_OUT_OF_RANGE: &str = "1690";
+  /// The value is there already.
+  pub const DUPLICATE_ENTRY: &str = "1062";
+  /// The value is beyond the range of the column.
+  pub const OUT_OF_RANGE: &str = "1264";
+  /// Bytes or a text that are no number, where the server needs one.
+  pub const TRUNCATED_WRONG_VALUE: &str = "1292";
+  /// Bytes that are no text of the column.
+  pub const WRONG_VALUE_FOR_FIELD: &str = "1366";
 }
 
 /// The decimals of `values` as texts.
