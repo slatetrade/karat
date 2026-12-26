@@ -488,9 +488,12 @@ impl<const M: usize, const FULL: bool> BigFloat<M, FULL> {
   /// reciprocal of the divisor's top two limbs, which is computed once.
   pub(crate) const fn div(&self, other: &Self) -> Self {
     let prec = self.prec();
-    debug_assert!(prec == other.prec() && !other.is_zero && prec >= 2);
+    debug_assert!(prec == other.prec() && !other.is_zero);
     if self.is_zero {
       return Self::zero(prec);
+    }
+    if prec == 1 {
+      return self.div_limb(other);
     }
     let neg = self.neg != other.neg;
     let mut ge = true;
@@ -592,13 +595,43 @@ impl<const M: usize, const FULL: bool> BigFloat<M, FULL> {
     }
   }
 
+  /// Returns `self / other` in one limb, for numbers that are not zero.
+  const fn div_limb(&self, other: &Self) -> Self {
+    let (n, d) = (self.mant[0], other.mant[0]);
+    let mut exp2 = self.exp2.saturating_sub(other.exp2);
+    // The high limb of the dividend has to be below the divisor.
+    let (high, low) = if n < d {
+      (n, 0)
+    } else {
+      exp2 = exp2.saturating_add(1);
+      (n >> 1, n << 63)
+    };
+    let (quotient, rest) = b64::div_2by1(high, low, d, b64::reciprocal(d));
+    let mut mant = [0u64; M];
+    mant[0] = quotient;
+    // Up if twice the remainder is at least the divisor.
+    if rest >= d - rest {
+      round_up_mant(&mut mant, 1, &mut exp2);
+    }
+    Self {
+      neg: self.neg != other.neg,
+      mant,
+      exp2,
+      prec: 1,
+      is_zero: false,
+    }
+  }
+
   /// Returns `sqrt(self)` for non-negative `self` using a `u128::isqrt` seed, right to 63 bits, and
   /// Newton's steps, each of which doubles the bits that are right.
   pub(crate) const fn sqrt(&self) -> Self {
     let prec = self.prec();
-    debug_assert!(!self.neg && prec >= 2);
+    debug_assert!(!self.neg);
     if self.is_zero {
       return *self;
+    }
+    if prec == 1 {
+      return self.sqrt_limb();
     }
     let top128 = ((self.mant[prec - 1] as u128) << 64) | self.mant[prec - 2] as u128;
     let (g_int, g_exp) = if (self.exp2 & 1) == 0 {
@@ -619,7 +652,8 @@ impl<const M: usize, const FULL: bool> BigFloat<M, FULL> {
       is_zero: false,
     };
     let steps = match prec {
-      0..=4 => 3,
+      0..=3 => 2,
+      4 => 3,
       5..=8 => 4,
       9..=20 => 5,
       21..=40 => 6,
@@ -632,5 +666,27 @@ impl<const M: usize, const FULL: bool> BigFloat<M, FULL> {
       step += 1;
     }
     x
+  }
+
+  /// Returns `sqrt(self)` in one limb, for a positive number.
+  const fn sqrt_limb(&self) -> Self {
+    // The mantissa times `2^64`, or half of it to make the exponent even.
+    let odd = self.exp2 & 1;
+    let radicand = ((self.mant[0] as u128) << 64) >> odd;
+    let root = radicand.isqrt();
+    let mut exp2 = self.exp2.saturating_add(odd) >> 1;
+    let mut mant = [0u64; M];
+    mant[0] = root as u64;
+    // Up if the root is above the middle, `root + 1/2`, whose square is `root^2 + root + 1/4`.
+    if radicand - root * root > root {
+      round_up_mant(&mut mant, 1, &mut exp2);
+    }
+    Self {
+      neg: false,
+      mant,
+      exp2,
+      prec: 1,
+      is_zero: false,
+    }
   }
 }
