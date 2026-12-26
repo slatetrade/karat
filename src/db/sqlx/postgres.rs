@@ -21,7 +21,7 @@ use crate::{
   db::{
     CanonicalText, Coefficient, CoefficientValue, DbError, OrderedBytes,
     number::{FromNumber, Number},
-    pg_wire::{PgNumeric, encode_decimal, encode_integer, encode_scaled},
+    pg_wire::{PgNumeric, binary_number, encode_decimal, encode_integer, encode_scaled},
     sealed::FitsCoefficient,
   },
   integer::Parts,
@@ -96,8 +96,10 @@ fn number<'r>(value: PgValueRef<'r>) -> Result<Number<'r>, BoxDynError> {
   let Some(kind) = kinds.find(|kind| kind.is(&value.type_info())) else {
     return Err(DbError::UnexpectedType.into());
   };
+  if value.format() == PgValueFormat::Binary {
+    return Ok(binary_number(kind.oid, value.as_bytes()?)?);
+  }
   Ok(match kind {
-    NUMERIC if value.format() == PgValueFormat::Binary => Number::Numeric(value.as_bytes()?),
     NUMERIC => Number::Text(value.as_str()?),
     FLOAT4 => <f32 as Decode<'r, Postgres>>::decode(value)?.into(),
     FLOAT8 => <f64 as Decode<'r, Postgres>>::decode(value)?.into(),
@@ -320,3 +322,44 @@ macro_rules! wrappers {
 }
 
 wrappers!(Wrapping, Saturating);
+
+#[cfg(test)]
+mod tests {
+  use super::{DbError, FLOAT4, FLOAT8, INT2, INT4, INT8, Kind, Number, binary_number};
+
+  #[test]
+  fn binary_number_rejects_wrong_lengths_for_each_kind() {
+    let zeros = [0u8; 16];
+    let cases: [(Kind, usize); 5] = [(INT2, 2), (INT4, 4), (INT8, 8), (FLOAT4, 4), (FLOAT8, 8)];
+    for (kind, len) in cases {
+      for bad_len in [0, len - 1, len + 1, 2 * len] {
+        assert_eq!(
+          binary_number(kind.oid, &zeros[..bad_len]).err(),
+          Some(DbError::Malformed),
+          "oid {}, len {bad_len}",
+          kind.oid
+        );
+      }
+    }
+    assert!(matches!(
+      binary_number(INT2.oid, &(-42_i16).to_be_bytes()),
+      Ok(Number::Int(-42))
+    ));
+    assert!(matches!(
+      binary_number(INT4.oid, &(-42_000_i32).to_be_bytes()),
+      Ok(Number::Int(-42_000))
+    ));
+    assert!(matches!(
+      binary_number(INT8.oid, &(-42_000_000_000_i64).to_be_bytes()),
+      Ok(Number::Int(-42_000_000_000))
+    ));
+    assert!(matches!(
+      binary_number(FLOAT4.oid, &1.5_f32.to_be_bytes()),
+      Ok(Number::Real(v)) if v.to_bits() == 1.5_f32.to_bits()
+    ));
+    assert!(matches!(
+      binary_number(FLOAT8.oid, &(-2.5_f64).to_be_bytes()),
+      Ok(Number::Double(v)) if v.to_bits() == (-2.5_f64).to_bits()
+    ));
+  }
+}
