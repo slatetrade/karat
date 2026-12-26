@@ -660,8 +660,10 @@
 //! and Euclidean remainders, and the mathematical constants, such as
 //! [`Float::PI`]; [`FloatNan`] has the arithmetic for generic code. The status forms, such as
 //! `div_status`, return a result with the exceptions of IEEE 754 that it raised, as
-//! [`FloatExceptions`]. `Display`, `Debug` and the
-//! exponent formats write the shortest digits that identify a value in its own format, laid out as
+//! [`FloatExceptions`]. With the `maths` feature these formats have the mathematical functions of
+//! IEEE 754 too, from `exp` to `atanh`, `const fn`s that round the exact value once, in every
+//! [`RoundingMode`] (see [Mathematical functions](Float#mathematical-functions)).
+//! `Display`, `Debug` and the exponent formats write the shortest digits that identify a value in its own format, laid out as
 //! those of `f32` and `f64`: an [`aliases::f16`] nearest to 0.1 writes `0.1`. With a precision they
 //! write the exact value, rounded once, half to even. `parse` and `FromStr` read a text of any
 //! length, rounded once to nearest, and `round_from_str` in every [`RoundingMode`]; a text that
@@ -986,7 +988,8 @@
 //! nor `alloc`. It adds `sqrt`, `powi`, `powu`, `powd`, `powf`, `exp`, `exp_m1`, `ln`, `log10`,
 //! `log2`, `sin`, `cos`, `tan`, `sin_cos`, and mathematical constants (`try_pi`, `try_tau`,
 //! `try_e`, `try_ln2`, `try_ln10`, `try_sqrt2`) across all 1–308 digits and every storage on
-//! [`Decimal`], [`Scaled`], [`Rounded`], and via the sealed `DecimalMaths` trait.
+//! [`Decimal`], [`Scaled`], [`Rounded`], and via the sealed `DecimalMaths` trait. Those of [`Float`]
+//! are described [there](Float#mathematical-functions), with the sealed trait `FloatMaths`.
 //!
 //! Every function returns the exact result, rounded once under the mode. An evaluation has a proved
 //! bound of its error, and where the bound leaves more than one rounding, the function is evaluated

@@ -47,7 +47,7 @@ Exact fixed-point decimals up to 308 digits, arbitrary-width integers and non-ze
 | `FixedBits`, `FixedBytes`, `FixedHash` | Fixed-width bit arrays, byte arrays, hashes, compile-time literals, and protocol/Web3 codecs (`eip55`, `bs58`, etc.) | Available |
 | `ModularOps`, Montgomery products & GCD | Arithmetic modulo any nonzero modulus on `Uint` and `Int`, `mul_redc`/`square_redc` on `Uint`, and GCD, LCM & extended GCD, over subquadratic products, divisions, and half-GCD steps | Available |
 | `Rounded<D, P>`, `maths` | Policy-rounded decimals and `no_std` transcendental/elementary functions | Available |
-| `Float<Exponent, Significand, Encoding, Repr>` | Nine standard binary formats (`f16`, `bf16`, `f128`, `f80`, `f8e4m3`, `f8e5m2`, `f6e2m3`, `f6e3m2`, `f4e2m1`): bits, classes, order, arithmetic and square roots in every rounding mode, exact remainders, conversions with every float and integer that round once, text in both directions, the shortest or at a precision, and the mathematical constants | Available |
+| `Float<Exponent, Significand, Encoding, Repr>` | Nine standard binary formats (`f16`, `bf16`, `f128`, `f80`, `f8e4m3`, `f8e5m2`, `f6e2m3`, `f6e3m2`, `f4e2m1`): bits, classes, order, arithmetic and square roots in every rounding mode, with `maths` the functions of IEEE 754 from `exp` to `atanh`, exact remainders, conversions with every float and integer that round once, text in both directions, the shortest or at a precision, and the mathematical constants | Available |
 | `Atomic<T>`, `AtomicDecimal`, `AtomicBits` | Atomic integers of 1 to 64 bits, to 128 bits with `portable-atomic`, and atomic decimals and sets of flags over native storages | Available |
 
 ---
@@ -310,7 +310,7 @@ The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, Decim
 | `arbitrary` | No | `arbitrary::Arbitrary` for `Decimal`, `Float` and `RoundingMode` (requires a `std` target) |
 | `proptest` | No | `proptest::arbitrary::Arbitrary` and `karat::proptest` strategies (uses `proptest/std`) |
 | `quickcheck` | No | `quickcheck::Arbitrary` for `Decimal`, `Float` and `RoundingMode` |
-| `maths` | No | Roots, powers, exponentials, logarithms and trigonometric functions of `Decimal`, `Scaled` and `Rounded`, each rounded once from the exact result, in `no_std` without a dependency |
+| `maths` | No | Roots, powers, exponentials, logarithms and trigonometric functions of `Decimal`, `Scaled` and `Rounded`, and of `Float` these with their inverses and the hyperbolic functions, each rounded once from the exact result, in `no_std` without a dependency |
 | `num-traits` | No | The traits of `num-traits` 0.2 for the integers, their `Wrapping` and `Saturating` wrappers, the decimals and the floats; turns on no tier |
 | `rand` | No | Uniform sampling with `rand` 0.10: over every value of an integer or a decimal and over ranges of them, without a bias, and of floats from 0 to 1 and over ranges; turns on no tier |
 | `eip55` | No | EIP-55 mixed-case checksum encoding and strict or lenient parsing of the 160-bit `FixedHash` |
