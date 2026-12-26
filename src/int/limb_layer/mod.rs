@@ -939,7 +939,7 @@ macro_rules! limb_layer {
 
     /// Shifts `acc` left in place by `bits` bits, returning the bits shifted out of the top.
     /// Requires `0 < bits < B`.
-    const fn shl_assign(acc: &mut [Limb], bits: u32) -> Limb {
+    pub(crate) const fn shl_assign(acc: &mut [Limb], bits: u32) -> Limb {
       debug_assert!(bits > 0 && bits < Limb::BITS, "invalid shift amount");
       let mut carry: Limb = 0;
       let mut i = 0;
@@ -1382,7 +1382,7 @@ macro_rules! limb_layer {
     }
 
     /// `acc *= m` in place over its limbs; the carry limb.
-    const fn scale_assign(acc: &mut [Limb], m: Limb) -> Limb {
+    pub(crate) const fn scale_assign(acc: &mut [Limb], m: Limb) -> Limb {
       let mut carry: Limb = 0;
       let mut i = 0;
       while i < acc.len() {

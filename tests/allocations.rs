@@ -3016,7 +3016,8 @@ shared_decimal!(arc_decimal, Arc);
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 shared_decimal!(triomphe_arc_decimal, TriompheArc);
 
-/// Formatting a `Float` into a sink allocates nothing across all four text forms.
+/// Formatting a `Float` into a sink allocates nothing across all four text forms, shortest and
+/// with a precision.
 #[test]
 fn float_text_allocates_nothing() {
   use core::fmt::{self, Write as _};
@@ -3029,14 +3030,20 @@ fn float_text_allocates_nothing() {
     }
   }
 
-  let x = black_box(karat::aliases::f16::MAX);
-  allocates!(0, 0; write!(Sink, "{x} {x:?} {x:e} {x:E}")).expect("a sink never fails");
-  let x = black_box(karat::f8e4m3::MAX);
-  allocates!(0, 0; write!(Sink, "{x} {x:?} {x:e} {x:E}")).expect("a sink never fails");
-  let x = black_box(karat::f80::MAX);
-  allocates!(0, 0; write!(Sink, "{x} {x:?} {x:e} {x:E}")).expect("a sink never fails");
-  let x = black_box(karat::aliases::f128::MAX);
-  allocates!(0, 0; write!(Sink, "{x} {x:?} {x:e} {x:E}")).expect("a sink never fails");
+  macro_rules! check {
+    ($val:expr) => {{
+      let x = black_box($val);
+      allocates!(0, 0; write!(Sink, "{x} {x:?} {x:e} {x:E}")).expect("a sink never fails");
+      allocates!(0, 0; write!(Sink, "{x:.3} {x:.40e} {x:.5000}")).expect("a sink never fails");
+    }};
+  }
+
+  check!(karat::aliases::f16::MAX);
+  check!(karat::f8e4m3::MAX);
+  check!(karat::f80::MAX);
+  check!(karat::f80::MIN_POSITIVE_SUBNORMAL);
+  check!(karat::aliases::f128::MAX);
+  check!(karat::aliases::f128::MIN_POSITIVE_SUBNORMAL);
 }
 
 /// `WORK_STACK` matches `--cfg karat_work_stack` and the target default.

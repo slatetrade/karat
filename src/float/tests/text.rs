@@ -1,6 +1,6 @@
 //! Tests for `Display`, `Debug`, `LowerExp` and `UpperExp` on [`Float`](crate::Float): layout and
-//! flags against `core`, literal tables, FNV-1a digests, longest-text bounds, precision rejection,
-//! and every storage of every format.
+//! flags against `core`, literal tables, FNV-1a digests, longest-text bounds, precision on special
+//! values, and every storage of every format.
 
 use core::fmt::{Debug, Display, LowerExp, UpperExp, Write as _};
 use std::{format, string::String};
@@ -562,14 +562,6 @@ fn small_format_fnv1a_digests() {
   }
 }
 
-fn assert_precision_rejected<T: Copy + Display + Debug + LowerExp + UpperExp>(x: T) {
-  let mut buf = String::new();
-  assert!(write!(&mut buf, "{x:.2}").is_err());
-  assert!(write!(&mut buf, "{x:.2?}").is_err());
-  assert!(write!(&mut buf, "{x:.2e}").is_err());
-  assert!(write!(&mut buf, "{x:.2E}").is_err());
-}
-
 fn assert_precision_special<T: Copy + Display + Debug + LowerExp + UpperExp>(x: T, expected: &str) {
   let mut buf = String::new();
   write!(&mut buf, "{x:.2}").unwrap();
@@ -586,34 +578,7 @@ fn assert_precision_special<T: Copy + Display + Debug + LowerExp + UpperExp>(x: 
 }
 
 #[test]
-fn precision_errors_on_numbers_and_is_ignored_on_specials() {
-  macro_rules! check_finite_precision {
-    ($($ty:ty),+ $(,)?) => {$(
-      for x in [
-        <$ty>::ZERO,
-        <$ty>::NEG_ZERO,
-        <$ty>::ONE,
-        <$ty>::NEG_ONE,
-        <$ty>::MAX,
-        <$ty>::MIN_POSITIVE_SUBNORMAL,
-      ] {
-        assert_precision_rejected(x);
-      }
-    )+};
-  }
-
-  check_finite_precision!(
-    aliases::f16,
-    bf16,
-    aliases::f128,
-    f80,
-    f8e4m3,
-    f8e5m2,
-    f6e2m3,
-    f6e3m2,
-    f4e2m1,
-  );
-
+fn precision_is_ignored_on_specials() {
   for (inf, neg_inf) in [
     (
       format!("{:.2}", aliases::f16::INFINITY),
