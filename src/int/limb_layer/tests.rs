@@ -7563,8 +7563,8 @@ macro_rules! limb_layer_tests {
       check_montgomery_fallbacks::<HALVES>(&[2, HALVES]);
     }
 
-    /// Rejects every wrong `inv` and every even modulus at `widths::<N>()` for `N` from 1 to 3,
-    /// while zero bits return `Some([0; N])` with any `inv`.
+    /// Rejects every wrong `inv`, every even modulus, and zero bits at `widths::<N>()` for `N`
+    /// from 1 to 3.
     #[test]
     #[cfg_attr(
       all(miri, target_pointer_width = "32"),
@@ -7579,15 +7579,15 @@ macro_rules! limb_layer_tests {
         for bits in widths::<N>() {
           if bits == 0 {
             for inv in [0, 1, 42, u64::MAX] {
-              assert_eq!(mul_redc_bits(&[0; N], &[0; N], &[0; N], inv, 0), Some([0; N]));
-              assert_eq!(square_redc_bits(&[0; N], &[0; N], inv, 0), Some([0; N]));
+              assert_eq!(mul_redc_bits(&[0; N], &[0; N], &[0; N], inv, 0), None);
+              assert_eq!(square_redc_bits(&[0; N], &[0; N], inv, 0), None);
               assert_eq!(
                 mul_redc_bits_at(&[0; N], &[0; N], &[0; N], inv, 0, crate::layout::Work::Heap),
-                Some([0; N])
+                None
               );
               assert_eq!(
                 square_redc_bits_at(&[0; N], &[0; N], inv, 0, crate::layout::Work::Heap),
-                Some([0; N])
+                None
               );
             }
             continue;
