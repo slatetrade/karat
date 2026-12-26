@@ -29,7 +29,7 @@ const LOAD_ORDERS: [Ordering; 3] = [Ordering::Relaxed, Ordering::Acquire, Orderi
 const STORE_ORDERS: [Ordering; 3] = [Ordering::Relaxed, Ordering::Release, Ordering::SeqCst];
 
 #[inline(never)]
-fn check_basic_ops<T>(
+pub(super) fn check_basic_ops<T>(
   new: fn(T) -> Atomic<T>,
   into_inner: fn(Atomic<T>) -> T,
   as_ptr: fn(&Atomic<T>) -> *mut T,

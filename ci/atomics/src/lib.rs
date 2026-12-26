@@ -14,9 +14,9 @@ pub mod cells {
   use core::sync::atomic::Ordering;
 
   use karat::{
-    AtomicDecimal, AtomicI12, AtomicI48, AtomicU7, AtomicU24, AtomicU48, AtomicU100, Decimal, i12,
-    i48,
-    typenum::{U8, U10},
+    AtomicBits, AtomicDecimal, AtomicI12, AtomicI48, AtomicU7, AtomicU24, AtomicU48, AtomicU100,
+    Decimal, FixedBits, i12, i48,
+    typenum::{U8, U10, U12, U48},
     u7, u24, u48, u100,
   };
 
@@ -57,5 +57,17 @@ pub mod cells {
   pub fn atomic_decimal(value: Decimal<U10, U8>) -> Decimal<U10, U8> {
     let atomic = AtomicDecimal::<U10, U8>::new(value);
     every_atomic!(atomic, value)
+  }
+
+  pub fn atomic_flags_12(index: u32) -> FixedBits<U12> {
+    let flags = AtomicBits::<U12>::new(FixedBits::ZERO);
+    flags.bit_set(index, Ordering::AcqRel);
+    flags.load(Ordering::Acquire)
+  }
+
+  pub fn atomic_flags_48(index: u32) -> FixedBits<U48> {
+    let flags = AtomicBits::<U48>::new(FixedBits::ZERO);
+    flags.bit_set(index, Ordering::AcqRel);
+    flags.load(Ordering::Acquire)
   }
 }

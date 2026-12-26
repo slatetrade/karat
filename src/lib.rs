@@ -1382,7 +1382,7 @@ portable_atomic::cfg_has_atomic_cas! {
   target_has_atomic = "32",
   target_has_atomic = "64"
 ))]
-pub use atomic::{Atomic, AtomicDecimal, AtomicInt, AtomicUint, AtomicValue};
+pub use atomic::{Atomic, AtomicBits, AtomicDecimal, AtomicInt, AtomicUint, AtomicValue};
 #[cfg(all(
   feature = "portable-atomic",
   not(any(
@@ -1393,7 +1393,7 @@ pub use atomic::{Atomic, AtomicDecimal, AtomicInt, AtomicUint, AtomicValue};
   ))
 ))]
 portable_atomic::cfg_has_atomic_cas! {
-  pub use atomic::{Atomic, AtomicDecimal, AtomicInt, AtomicUint, AtomicValue};
+  pub use atomic::{Atomic, AtomicBits, AtomicDecimal, AtomicInt, AtomicUint, AtomicValue};
 }
 pub use bytes::{
   ByteCount, ByteWidth, ByteWidthOf, BytesRepr, BytesReprMut, ConstFixedByteSeq, FillsBytes,

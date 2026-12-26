@@ -1,16 +1,16 @@
-error[E0277]: an atomic integer needs at least one bit
+error[E0277]: an atomic needs at least one bit
  --> tests/ui/atomic/atomic_zero_bits.rs:4:10
   |
 4 |   let _: Option<&Atomic<Uint<U0, u8>>> = None;
   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Bits` is zero
   |
-  = help: the trait `karat::atomic::sealed::AtomicBits` is not implemented for `UTerm`
+  = help: the trait `karat::atomic::sealed::AtLeastOneBit` is not implemented for `UTerm`
   = note: zero bits hold one value, which needs no atomic
-help: the trait `karat::atomic::sealed::AtomicBits` is implemented for `UInt<U, B>`
+help: the trait `karat::atomic::sealed::AtLeastOneBit` is implemented for `UInt<U, B>`
  --> src/atomic/mod.rs
   |
-  |   impl<U, B> AtomicBits for typenum::UInt<U, B> {}
-  |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |   impl<U, B> AtLeastOneBit for typenum::UInt<U, B> {}
+  |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = note: required for `Uint<UTerm, u8>` to implement `AtomicValue`
 note: required by a bound in `karat::Atomic`
  --> src/atomic/mod.rs

@@ -11,8 +11,9 @@ use std::{
 };
 
 use karat::{
-  Atomic, AtomicDecimal, AtomicI48, AtomicU48, AtomicU100, AtomicValue, Decimal, Int, Uint, i48,
-  typenum::{U8, U10, U64},
+  Atomic, AtomicBits, AtomicDecimal, AtomicI48, AtomicU48, AtomicU100, AtomicValue, Decimal,
+  FixedBits, Int, Uint, i48,
+  typenum::{U8, U10, U48, U64},
   u48, u100,
 };
 
@@ -196,4 +197,19 @@ fn the_cells_are_as_the_docs_say() {
     ptr::from_ref(&atomic).cast::<()>()
   );
   assert_eq!(atomic.into_inner(), u48::MAX);
+}
+
+#[test]
+fn flags_reach_every_bit() {
+  let flags = AtomicBits::<U48>::new(FixedBits::ZERO);
+  for index in 0..48 {
+    assert!(!flags.bit_set(index, AcqRel));
+    assert_eq!(flags.load(Relaxed).as_uint().value(), (2 << index) - 1);
+  }
+  for index in 0..48 {
+    assert!(flags.bit_clear(index, AcqRel));
+    assert!(!flags.bit_toggle(index, AcqRel));
+    assert!(flags.bit_clear(index, AcqRel));
+  }
+  assert_eq!(flags.load(Relaxed).as_uint().value(), 0);
 }
