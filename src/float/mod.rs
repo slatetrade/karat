@@ -459,7 +459,7 @@ mod word;
 /// No operand is known that needs more than 345 of them. In the formats of 16 bits or fewer, 64 bits
 /// decide every operand of a function that has one, and an operand of [`f80`](crate::f80) or
 /// [`f128`](crate::aliases::f128) picked at random needs a second evaluation about once in
-/// `2^40` calls. That one takes some hundred times as long and, optimized, up to 4 KiB of stack,
+/// `2^40` calls. That one takes some hundred times as long and, optimized, up to 6 KiB of stack,
 /// but no heap.
 ///
 /// ```
