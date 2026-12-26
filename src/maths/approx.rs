@@ -2,19 +2,24 @@
 
 use super::BigFloat;
 
+/// The larger of two exponents: `Ord::max` is not `const`.
+const fn larger(a: i64, b: i64) -> i64 {
+  if a > b { a } else { b }
+}
+
 /// A value and a bound of its absolute error: the exact value is within `2^err` of `value`.
 ///
 /// The exponent of a zero is 0, so a bound relative to it is that of a value below one: too large,
 /// never too small.
 #[derive(Clone, Copy)]
-pub(crate) struct Approx<const M: usize> {
-  pub(crate) value: BigFloat<M>,
+pub(crate) struct Approx<const M: usize, const FULL: bool> {
+  pub(crate) value: BigFloat<M, FULL>,
   pub(crate) err: i64,
 }
 
-impl<const M: usize> Approx<M> {
+impl<const M: usize, const FULL: bool> Approx<M, FULL> {
   /// A constant of [`consts`](super::consts), within one unit in its last place.
-  pub(crate) fn from_const<const L: usize>(limbs: &[u64; L], exp2: i64, prec: usize) -> Self {
+  pub(crate) const fn from_const<const L: usize>(limbs: &[u64; L], exp2: i64, prec: usize) -> Self {
     let value = BigFloat::from_const(limbs, exp2, prec);
     Self {
       value,
@@ -49,11 +54,12 @@ impl<const M: usize> Approx<M> {
   ///
   /// Bound: each operand times the error of the other, and `u` of the product: three terms, and
   /// four times the largest pays for the product of the two errors too.
-  pub(crate) fn mul(&self, other: &Self) -> Self {
+  pub(crate) const fn mul(&self, other: &Self) -> Self {
     let value = self.value.mul(&other.value);
-    let err = (self.value.exp2 + other.err)
-      .max(other.value.exp2 + self.err)
-      .max(value.bound(0));
+    let err = larger(
+      larger(self.value.exp2 + other.err, other.value.exp2 + self.err),
+      value.bound(0),
+    );
     Self {
       value,
       err: err + 2,
@@ -65,10 +71,13 @@ impl<const M: usize> Approx<M> {
   /// Bound: the error of `self` over the divisor, and `d` times the quotient, both over `1 - d`,
   /// so 4/3 of their sum, and `u` of the quotient, which is at most half of the second: less than
   /// four times the larger of the two.
-  pub(crate) fn div(&self, divisor: &Self) -> Self {
+  pub(crate) const fn div(&self, divisor: &Self) -> Self {
     debug_assert!(divisor.relative_err() <= -2);
     let value = self.value.div(&divisor.value);
-    let err = (self.err - divisor.value.exp2 + 1).max(value.exp2 + divisor.relative_err());
+    let err = larger(
+      self.err - divisor.value.exp2 + 1,
+      value.exp2 + divisor.relative_err(),
+    );
     Self {
       value,
       err: err + 2,

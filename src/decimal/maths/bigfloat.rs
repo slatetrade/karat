@@ -10,12 +10,16 @@
 use core::cmp::Ordering;
 
 use super::consts;
-pub(super) use crate::maths::{Approx, BigFloat};
 use crate::{
   int::{self, unsigned::b64},
-  maths::series,
+  maths::{self, series},
   rounding::{self, RoundingMode},
 };
+
+/// A number with a capacity of `M` limbs, whose precision is chosen at run time.
+pub(super) type BigFloat<const M: usize> = maths::BigFloat<M, false>;
+/// Such a number, and a bound of its error.
+pub(super) type Approx<const M: usize> = maths::Approx<M, false>;
 
 /// The capacity in limbs of the precision for 308 digits, the longest decimal: 1280 bits.
 pub(super) const LARGE: usize = 20;

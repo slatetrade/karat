@@ -12,3 +12,5 @@ mod approx;
 mod bigfloat;
 pub(crate) mod consts;
 pub(crate) mod series;
+#[cfg(test)]
+mod tests;

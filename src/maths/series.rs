@@ -10,13 +10,15 @@ use super::{BigFloat, consts};
 /// The series has at most 400 terms of one addition each. Each of the at most 5 doublings, from
 /// `e^a - 1` to `(e^a - 1) * (e^a + 1)`, adds `2.5 u`, and together they multiply the error of the
 /// series by at most 1.29.
-pub(crate) fn exp_m1_series<const M: usize>(r: &BigFloat<M>) -> BigFloat<M> {
-  let prec = r.prec;
+pub(crate) const fn exp_m1_series<const M: usize, const FULL: bool>(
+  r: &BigFloat<M, FULL>,
+) -> BigFloat<M, FULL> {
+  let prec = r.prec();
   if r.is_zero {
     return *r;
   }
   let s = if r.exp2 > -6 { (r.exp2 + 6) as u32 } else { 0 };
-  let rp = r.shl_exp(-i64::from(s));
+  let rp = r.shl_exp(-(s as i64));
   let mut term = rp;
   let mut total = rp;
   let mut k = 2u64;
@@ -27,8 +29,10 @@ pub(crate) fn exp_m1_series<const M: usize>(r: &BigFloat<M>) -> BigFloat<M> {
     k += 1;
   }
   let two = BigFloat::from_u64(2, prec);
-  for _ in 0..s {
+  let mut i = 0;
+  while i < s {
     total = total.mul(&two.add(&total));
+    i += 1;
   }
   total
 }
@@ -37,8 +41,10 @@ pub(crate) fn exp_m1_series<const M: usize>(r: &BigFloat<M>) -> BigFloat<M> {
 ///
 /// `k * ln(2)` errs by at most `3 u (|x| + 1)`, and the subtraction, the series and the last sum by
 /// about `400 u` together, relative to the power.
-pub(crate) fn exp<const M: usize>(x: &BigFloat<M>) -> BigFloat<M> {
-  let prec = x.prec;
+pub(crate) const fn exp<const M: usize, const FULL: bool>(
+  x: &BigFloat<M, FULL>,
+) -> BigFloat<M, FULL> {
+  let prec = x.prec();
   let ln2 = BigFloat::from_const(&consts::LN_2_MANT, consts::LN_2_EXP2, prec);
   let q = x.div(&ln2);
   let k: i64 = if q.is_zero || q.exp2 <= -1 {
@@ -68,8 +74,10 @@ pub(crate) fn exp<const M: usize>(x: &BigFloat<M>) -> BigFloat<M> {
 ///
 /// Each term is below 1/3600 of the one before, so the series has at most 440 of them, of one
 /// addition each.
-pub(crate) fn two_atanh<const M: usize>(t: &BigFloat<M>) -> BigFloat<M> {
-  let limit = -((64 * t.prec) as i64) - 8;
+pub(crate) const fn two_atanh<const M: usize, const FULL: bool>(
+  t: &BigFloat<M, FULL>,
+) -> BigFloat<M, FULL> {
+  let limit = -((64 * t.prec()) as i64) - 8;
   let t2 = t.mul(t);
   let mut term = *t;
   let mut total = *t;
@@ -88,8 +96,10 @@ pub(crate) fn two_atanh<const M: usize>(t: &BigFloat<M>) -> BigFloat<M> {
 /// `k * ln(2)` errs by `3 u` relative and the sum by at most as much again, and the series, of a
 /// root whose distance to one errs by `4 u`, by about `300 u`. All of it is absolute: next to one,
 /// where the logarithm is small, [`two_atanh`] of `(x - 1) / (x + 1)` is the accurate way.
-pub(crate) fn ln<const M: usize>(x: &BigFloat<M>) -> BigFloat<M> {
-  let prec = x.prec;
+pub(crate) const fn ln<const M: usize, const FULL: bool>(
+  x: &BigFloat<M, FULL>,
+) -> BigFloat<M, FULL> {
+  let prec = x.prec();
   let mut m = *x;
   let mut k = m.exp2;
   m.exp2 = 0;
@@ -97,8 +107,10 @@ pub(crate) fn ln<const M: usize>(x: &BigFloat<M>) -> BigFloat<M> {
     m = m.shl_exp(1);
     k -= 1;
   }
-  for _ in 0..4 {
+  let mut i = 0;
+  while i < 4 {
     m = m.sqrt();
+    i += 1;
   }
   let one = BigFloat::from_u64(1, prec);
   let t = m.sub(&one).div(&m.add(&one));
@@ -119,14 +131,16 @@ pub(crate) fn ln<const M: usize>(x: &BigFloat<M>) -> BigFloat<M> {
 /// A series has at most 230 terms of one addition each. Each of the at most 4 doublings turns the
 /// relative errors `a` of the sine and `b` of the cosine into `a + b + u` and at most
 /// `0.83 a + 3 u`.
-pub(crate) fn sin_cos<const M: usize>(r: &BigFloat<M>) -> (BigFloat<M>, BigFloat<M>) {
-  let prec = r.prec;
+pub(crate) const fn sin_cos<const M: usize, const FULL: bool>(
+  r: &BigFloat<M, FULL>,
+) -> (BigFloat<M, FULL>, BigFloat<M, FULL>) {
+  let prec = r.prec();
   let s_halves = if !r.is_zero && r.exp2 > -4 {
     (r.exp2 + 4) as u32
   } else {
     0
   };
-  let rp = r.shl_exp(-i64::from(s_halves));
+  let rp = r.shl_exp(-(s_halves as i64));
   let rp2 = rp.mul(&rp);
   let limit = -((64 * prec) as i64) - 8;
   let mut s_term = rp;
@@ -146,11 +160,13 @@ pub(crate) fn sin_cos<const M: usize>(r: &BigFloat<M>) -> (BigFloat<M>, BigFloat
     cos_v = cos_v.add(&c_term);
     k += 1;
   }
-  for _ in 0..s_halves {
+  let mut i = 0;
+  while i < s_halves {
     let new_sin = sin_v.mul(&cos_v).shl_exp(1);
     let new_cos = one.sub(&sin_v.mul(&sin_v).shl_exp(1));
     sin_v = new_sin;
     cos_v = new_cos;
+    i += 1;
   }
   (sin_v, cos_v)
 }

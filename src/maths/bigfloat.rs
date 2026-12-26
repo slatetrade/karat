@@ -1,7 +1,8 @@
 //! Binary floating point of a few limbs on the stack, and its arithmetic.
 //!
-//! A [`BigFloat<M>`] holds its mantissa in place, in at most `M` limbs of 64 bits, and computes
-//! with the first `prec` of them, so that no value and no working space is on the heap.
+//! A [`BigFloat`] holds its mantissa in place, in at most `M` limbs of 64 bits, and computes with the
+//! first `prec` of them, so that no value and no working space is on the heap. Everything here is a
+//! `const fn`: hence the loops with an index, and the comparisons by hand.
 //!
 //! The bounds count in `u = 2^(-64 * prec)`. A value of exponent `e` is at least `2^(e - 1)`, so
 //! half a unit in its last place is at most `u` relative to it. Relative to the exact result of its
@@ -17,19 +18,20 @@ use core::cmp::Ordering;
 
 /// Rounds a normalized mantissa `m[0..prec]` up by 1 ULP, renormalizing on carry-out.
 #[inline]
-fn round_up_mant<const M: usize>(m: &mut [u64; M], prec: usize, exp2: &mut i64) {
+const fn round_up_mant<const M: usize>(m: &mut [u64; M], prec: usize, exp2: &mut i64) {
   let mut carry = 1u128;
-  for limb in m.iter_mut().take(prec) {
-    let sum = u128::from(*limb) + carry;
-    *limb = sum as u64;
+  let mut i = 0;
+  while i < prec && carry != 0 {
+    let sum = m[i] as u128 + carry;
+    m[i] = sum as u64;
     carry = sum >> 64;
-    if carry == 0 {
-      break;
-    }
+    i += 1;
   }
   if carry != 0 {
-    for i in 0..prec - 1 {
+    let mut i = 0;
+    while i < prec - 1 {
       m[i] = (m[i] >> 1) | ((m[i + 1] & 1) << 63);
+      i += 1;
     }
     m[prec - 1] = (m[prec - 1] >> 1) | (1u64 << 63);
     *exp2 = exp2.saturating_add(1);
@@ -39,11 +41,14 @@ fn round_up_mant<const M: usize>(m: &mut [u64; M], prec: usize, exp2: &mut i64) 
 /// A normalized stack-allocated binary floating-point number with a capacity of `M` limbs and a
 /// precision of `prec <= M` limbs, which every operand of an operation shares.
 ///
+/// Where `FULL`, the precision is the capacity, and `prec` is `M`: every loop over the limbs then has
+/// a length that the compiler knows. Elsewhere the precision is chosen at run time.
+///
 /// Represents `(-1)^neg * (sum_{i=0..prec} mant[i] * 2^(64*i)) * 2^(exp2 - 64*prec)`.
 /// When `!is_zero`, `(mant[prec - 1] >> 63) == 1` and `mant[prec..] == 0`, so the significand as a
 /// binary fraction lies in `[0.5, 1)` and the magnitude lies in `[2^(exp2 - 1), 2^exp2)`.
 #[derive(Clone, Copy)]
-pub(crate) struct BigFloat<const M: usize> {
+pub(crate) struct BigFloat<const M: usize, const FULL: bool> {
   pub(crate) neg: bool,
   pub(crate) mant: [u64; M],
   pub(crate) exp2: i64,
@@ -51,7 +56,13 @@ pub(crate) struct BigFloat<const M: usize> {
   pub(crate) is_zero: bool,
 }
 
-impl<const M: usize> BigFloat<M> {
+impl<const M: usize, const FULL: bool> BigFloat<M, FULL> {
+  /// The precision in limbs, which every loop reads here.
+  #[inline(always)]
+  pub(crate) const fn prec(&self) -> usize {
+    if FULL { M } else { self.prec }
+  }
+
   /// Returns zero at precision `prec`.
   #[inline]
   pub(crate) const fn zero(prec: usize) -> Self {
@@ -67,14 +78,18 @@ impl<const M: usize> BigFloat<M> {
   /// The exponent of an absolute bound of an error of at most `2^k * u` relative to `self`.
   #[inline]
   pub(crate) const fn bound(&self, k: i64) -> i64 {
-    self.exp2 + k - (64 * self.prec) as i64
+    self.exp2 + k - (64 * self.prec()) as i64
   }
 
   /// Loads the top `prec` limbs of a positive constant.
   #[inline]
-  pub(crate) fn from_const<const L: usize>(limbs: &[u64; L], exp2: i64, prec: usize) -> Self {
+  pub(crate) const fn from_const<const L: usize>(limbs: &[u64; L], exp2: i64, prec: usize) -> Self {
     let mut mant = [0u64; M];
-    mant[..prec].copy_from_slice(&limbs[L - prec..]);
+    let mut i = 0;
+    while i < prec {
+      mant[i] = limbs[L - prec + i];
+      i += 1;
+    }
     Self {
       neg: false,
       mant,
@@ -86,7 +101,7 @@ impl<const M: usize> BigFloat<M> {
 
   /// Converts an unsigned 64-bit integer to a `BigFloat`.
   #[inline]
-  pub(crate) fn from_u64(v: u64, prec: usize) -> Self {
+  pub(crate) const fn from_u64(v: u64, prec: usize) -> Self {
     if v == 0 {
       return Self::zero(prec);
     }
@@ -96,7 +111,7 @@ impl<const M: usize> BigFloat<M> {
     Self {
       neg: false,
       mant,
-      exp2: i64::from(64 - lz),
+      exp2: (64 - lz) as i64,
       prec,
       is_zero: false,
     }
@@ -104,7 +119,12 @@ impl<const M: usize> BigFloat<M> {
 
   /// Converts a little-endian unsigned limb slice multiplied by `2^base_exp2` into a normalized
   /// `BigFloat` with rounding to nearest.
-  pub(crate) fn from_limbs_slice(limbs: &[u64], neg: bool, prec: usize, base_exp2: i64) -> Self {
+  pub(crate) const fn from_limbs_slice(
+    limbs: &[u64],
+    neg: bool,
+    prec: usize,
+    base_exp2: i64,
+  ) -> Self {
     let mut hi = limbs.len();
     while hi > 0 && limbs[hi - 1] == 0 {
       hi -= 1;
@@ -114,10 +134,11 @@ impl<const M: usize> BigFloat<M> {
     }
     let hi = hi - 1;
     let lz = limbs[hi].leading_zeros();
-    let bit_len = ((hi + 1) as i64) * 64 - i64::from(lz);
+    let bit_len = ((hi + 1) as i64) * 64 - lz as i64;
     let mut exp2 = bit_len.saturating_add(base_exp2);
     let mut mant = [0u64; M];
-    for (dst, slot) in mant.iter_mut().enumerate().take(prec) {
+    let mut dst = 0;
+    while dst < prec {
       let offset = prec - 1 - dst;
       if hi >= offset {
         let src = hi - offset;
@@ -127,8 +148,9 @@ impl<const M: usize> BigFloat<M> {
         } else {
           0
         };
-        *slot = hi_part | lo_part;
+        mant[dst] = hi_part | lo_part;
       }
+      dst += 1;
     }
     if hi >= prec && ((limbs[hi - prec] >> (63 - lz)) & 1) != 0 {
       round_up_mant(&mut mant, prec, &mut exp2);
@@ -169,32 +191,38 @@ impl<const M: usize> BigFloat<M> {
   }
 
   /// Compares `|self|` against `|other|`.
-  pub(crate) fn cmp_abs(&self, other: &Self) -> Ordering {
+  pub(crate) const fn cmp_abs(&self, other: &Self) -> Ordering {
     match (self.is_zero, other.is_zero) {
       (true, true) => return Ordering::Equal,
       (true, false) => return Ordering::Less,
       (false, true) => return Ordering::Greater,
       (false, false) => {}
     }
-    match self.exp2.cmp(&other.exp2) {
-      Ordering::Equal => {}
-      ord => return ord,
+    if self.exp2 != other.exp2 {
+      return if self.exp2 < other.exp2 {
+        Ordering::Less
+      } else {
+        Ordering::Greater
+      };
     }
-    let mut i = self.prec;
+    let mut i = self.prec();
     while i > 0 {
       i -= 1;
-      match self.mant[i].cmp(&other.mant[i]) {
-        Ordering::Equal => {}
-        ord => return ord,
+      if self.mant[i] != other.mant[i] {
+        return if self.mant[i] < other.mant[i] {
+          Ordering::Less
+        } else {
+          Ordering::Greater
+        };
       }
     }
     Ordering::Equal
   }
 
   /// Returns `self + other`.
-  pub(crate) fn add(&self, other: &Self) -> Self {
-    let prec = self.prec;
-    debug_assert_eq!(prec, other.prec);
+  pub(crate) const fn add(&self, other: &Self) -> Self {
+    let prec = self.prec();
+    debug_assert!(prec == other.prec());
     if self.is_zero {
       return *other;
     }
@@ -215,7 +243,8 @@ impl<const M: usize> BigFloat<M> {
       let limb_shift = shift / 64;
       let bit_shift = (shift % 64) as u32;
       let mut b_sh = [0u64; M];
-      for (i, slot) in b_sh.iter_mut().enumerate().take(prec) {
+      let mut i = 0;
+      while i < prec {
         let src = i + limb_shift;
         let lo = if src < prec {
           b.mant[src] >> bit_shift
@@ -227,7 +256,8 @@ impl<const M: usize> BigFloat<M> {
         } else {
           0
         };
-        *slot = lo | hi;
+        b_sh[i] = lo | hi;
+        i += 1;
       }
       let guard = if shift > 0 {
         let bit_idx = shift - 1;
@@ -238,16 +268,20 @@ impl<const M: usize> BigFloat<M> {
         0
       };
       let mut res = [0u64; M];
-      let mut carry = u128::from(guard);
-      for i in 0..prec {
-        let sum = u128::from(a.mant[i]) + u128::from(b_sh[i]) + carry;
+      let mut carry = guard as u128;
+      let mut i = 0;
+      while i < prec {
+        let sum = a.mant[i] as u128 + b_sh[i] as u128 + carry;
         res[i] = sum as u64;
         carry = sum >> 64;
+        i += 1;
       }
       let mut exp2 = a.exp2;
       if carry != 0 {
-        for i in 0..prec - 1 {
+        let mut i = 0;
+        while i < prec - 1 {
           res[i] = (res[i] >> 1) | ((res[i + 1] & 1) << 63);
+          i += 1;
         }
         res[prec - 1] = (res[prec - 1] >> 1) | (1u64 << 63);
         exp2 = exp2.saturating_add(1);
@@ -292,7 +326,8 @@ impl<const M: usize> BigFloat<M> {
         0
       };
       let mut b_sh = [0u64; M];
-      for (i, slot) in b_sh.iter_mut().enumerate().take(prec) {
+      let mut i = 0;
+      while i < prec {
         let src = i + limb_shift;
         let lo = if src < prec {
           b.mant[src] >> bit_shift
@@ -304,21 +339,24 @@ impl<const M: usize> BigFloat<M> {
         } else {
           0
         };
-        *slot = lo | hi;
+        b_sh[i] = lo | hi;
+        i += 1;
       }
       let mut wide = [[0u64; M]; 2];
       let full = wide.as_flattened_mut();
       full[0] = 0u64.wrapping_sub(b_lo);
-      let mut borrow = u64::from(b_lo != 0);
-      for i in 0..prec {
+      let mut borrow = (b_lo != 0) as u64;
+      let mut i = 0;
+      while i < prec {
         let (d1, bw1) = a.mant[i].overflowing_sub(b_sh[i]);
         let (d2, bw2) = d1.overflowing_sub(borrow);
         full[i + 1] = d2;
-        borrow = u64::from(bw1 || bw2);
+        borrow = (bw1 || bw2) as u64;
+        i += 1;
       }
-      debug_assert_eq!(borrow, 0);
+      debug_assert!(borrow == 0);
       Self::from_limbs_slice(
-        &full[..=prec],
+        full.split_at(prec + 1).0,
         a.neg,
         prec,
         a.exp2.saturating_sub((64 * (prec + 1)) as i64),
@@ -328,41 +366,50 @@ impl<const M: usize> BigFloat<M> {
 
   /// Returns `self - other`.
   #[inline]
-  pub(crate) fn sub(&self, other: &Self) -> Self {
+  pub(crate) const fn sub(&self, other: &Self) -> Self {
     self.add(&other.negated())
   }
 
   /// Returns `self * other`.
-  pub(crate) fn mul(&self, other: &Self) -> Self {
-    let prec = self.prec;
-    debug_assert_eq!(prec, other.prec);
+  pub(crate) const fn mul(&self, other: &Self) -> Self {
+    let prec = self.prec();
+    debug_assert!(prec == other.prec());
     if self.is_zero || other.is_zero {
       return Self::zero(prec);
     }
     let neg = self.neg != other.neg;
     let mut wide = [[0u64; M]; 2];
     let prod = wide.as_flattened_mut();
-    for i in 0..prec {
-      let ai = u128::from(self.mant[i]);
-      if ai == 0 {
-        continue;
+    let mut i = 0;
+    while i < prec {
+      let ai = self.mant[i] as u128;
+      if ai != 0 {
+        let mut carry = 0u128;
+        let mut j = 0;
+        while j < prec {
+          let sum = ai * other.mant[j] as u128 + prod[i + j] as u128 + carry;
+          prod[i + j] = sum as u64;
+          carry = sum >> 64;
+          j += 1;
+        }
+        prod[i + prec] = carry as u64;
       }
-      let mut carry = 0u128;
-      for j in 0..prec {
-        let sum = ai * u128::from(other.mant[j]) + u128::from(prod[i + j]) + carry;
-        prod[i + j] = sum as u64;
-        carry = sum >> 64;
-      }
-      prod[i + prec] = carry as u64;
+      i += 1;
     }
     let mut exp2 = self.exp2.saturating_add(other.exp2);
     let mut mant = [0u64; M];
     let rnd = if (prod[2 * prec - 1] >> 63) == 1 {
-      mant[..prec].copy_from_slice(&prod[prec..2 * prec]);
+      let mut i = 0;
+      while i < prec {
+        mant[i] = prod[prec + i];
+        i += 1;
+      }
       (prod[prec - 1] >> 63) & 1
     } else {
-      for (i, slot) in mant.iter_mut().enumerate().take(prec) {
-        *slot = (prod[prec + i] << 1) | (prod[prec + i - 1] >> 63);
+      let mut i = 0;
+      while i < prec {
+        mant[i] = (prod[prec + i] << 1) | (prod[prec + i - 1] >> 63);
+        i += 1;
       }
       exp2 = exp2.saturating_sub(1);
       (prod[prec - 1] >> 62) & 1
@@ -380,23 +427,25 @@ impl<const M: usize> BigFloat<M> {
   }
 
   /// Returns `self * k`.
-  pub(crate) fn mul_u64(&self, k: u64) -> Self {
-    let prec = self.prec;
+  pub(crate) const fn mul_u64(&self, k: u64) -> Self {
+    let prec = self.prec();
     if self.is_zero || k == 0 {
       return Self::zero(prec);
     }
     let mut wide = [[0u64; M]; 2];
     let prod = wide.as_flattened_mut();
-    let k128 = u128::from(k);
+    let k128 = k as u128;
     let mut carry = 0u128;
-    for (dst, &src) in prod.iter_mut().zip(self.mant.iter()).take(prec) {
-      let t = u128::from(src) * k128 + carry;
-      *dst = t as u64;
+    let mut i = 0;
+    while i < prec {
+      let t = self.mant[i] as u128 * k128 + carry;
+      prod[i] = t as u64;
       carry = t >> 64;
+      i += 1;
     }
     prod[prec] = carry as u64;
     Self::from_limbs_slice(
-      &prod[..=prec],
+      prod.split_at(prec + 1).0,
       self.neg,
       prec,
       self.exp2.saturating_sub((64 * prec) as i64),
@@ -404,8 +453,8 @@ impl<const M: usize> BigFloat<M> {
   }
 
   /// Returns `self / d` for a nonzero `d` below `2^32`.
-  pub(crate) fn div_u64(&self, d: u64) -> Self {
-    let prec = self.prec;
+  pub(crate) const fn div_u64(&self, d: u64) -> Self {
+    let prec = self.prec();
     debug_assert!(
       d != 0 && d >> 32 == 0,
       "the bound of the error holds for a divisor below 2^32"
@@ -415,18 +464,18 @@ impl<const M: usize> BigFloat<M> {
     }
     let mut wide = [[0u64; M]; 2];
     let q = wide.as_flattened_mut();
-    let d128 = u128::from(d);
+    let d128 = d as u128;
     let mut rem = 0u128;
     let mut i = prec;
     while i > 0 {
       i -= 1;
-      let cur = (rem << 64) | u128::from(self.mant[i]);
+      let cur = (rem << 64) | self.mant[i] as u128;
       q[i + 1] = (cur / d128) as u64;
       rem = cur % d128;
     }
     q[0] = ((rem << 64) / d128) as u64;
     Self::from_limbs_slice(
-      &q[..=prec],
+      q.split_at(prec + 1).0,
       self.neg,
       prec,
       self.exp2.saturating_sub((64 * (prec + 1)) as i64),
@@ -434,9 +483,9 @@ impl<const M: usize> BigFloat<M> {
   }
 
   /// Returns `self / other` via Knuth Algorithm D on normalized mantissas.
-  pub(crate) fn div(&self, other: &Self) -> Self {
-    let prec = self.prec;
-    debug_assert!(prec == other.prec && !other.is_zero && prec >= 2);
+  pub(crate) const fn div(&self, other: &Self) -> Self {
+    let prec = self.prec();
+    debug_assert!(prec == other.prec() && !other.is_zero && prec >= 2);
     if self.is_zero {
       return Self::zero(prec);
     }
@@ -455,7 +504,8 @@ impl<const M: usize> BigFloat<M> {
     let u = wide.as_flattened_mut();
     let mut exp2 = if ge {
       u[prec - 1] = (self.mant[0] & 1) << 63;
-      for i in 0..prec {
+      let mut i = 0;
+      while i < prec {
         let lo = self.mant[i] >> 1;
         let hi = if i + 1 < prec {
           (self.mant[i + 1] & 1) << 63
@@ -463,24 +513,29 @@ impl<const M: usize> BigFloat<M> {
           0
         };
         u[prec + i] = lo | hi;
+        i += 1;
       }
       self.exp2.saturating_sub(other.exp2).saturating_add(1)
     } else {
-      u[prec..2 * prec].copy_from_slice(&self.mant[..prec]);
+      let mut i = 0;
+      while i < prec {
+        u[prec + i] = self.mant[i];
+        i += 1;
+      }
       self.exp2.saturating_sub(other.exp2)
     };
-    let bn1 = u128::from(other.mant[prec - 1]);
-    let bn2 = u128::from(other.mant[prec - 2]);
+    let bn1 = other.mant[prec - 1] as u128;
+    let bn2 = other.mant[prec - 2] as u128;
     let mut q = [0u64; M];
     let mut j = prec;
     while j > 0 {
       j -= 1;
-      let u2 = u128::from(u[j + prec]);
-      let u1 = u128::from(u[j + prec - 1]);
-      let u0 = u128::from(u[j + prec - 2]);
+      let u2 = u[j + prec] as u128;
+      let u1 = u[j + prec - 1] as u128;
+      let u0 = u[j + prec - 2] as u128;
       let top = (u2 << 64) | u1;
       let (mut qhat, mut rhat) = if u2 >= bn1 {
-        let qmax = u128::from(u64::MAX);
+        let qmax = u64::MAX as u128;
         (qmax, top - qmax * bn1)
       } else {
         (top / bn1, top % bn1)
@@ -490,20 +545,24 @@ impl<const M: usize> BigFloat<M> {
         rhat += bn1;
       }
       let mut borrow = 0u64;
-      for i in 0..prec {
-        let t = qhat * u128::from(other.mant[i]) + u128::from(borrow);
+      let mut i = 0;
+      while i < prec {
+        let t = qhat * other.mant[i] as u128 + borrow as u128;
         let (diff, bw) = u[j + i].overflowing_sub(t as u64);
         u[j + i] = diff;
-        borrow = (t >> 64) as u64 + u64::from(bw);
+        borrow = (t >> 64) as u64 + bw as u64;
+        i += 1;
       }
       let (top_diff, underflow) = u[j + prec].overflowing_sub(borrow);
       if underflow {
         qhat -= 1;
         let mut carry = 0u128;
-        for i in 0..prec {
-          let sum = u128::from(u[j + i]) + u128::from(other.mant[i]) + carry;
+        let mut i = 0;
+        while i < prec {
+          let sum = u[j + i] as u128 + other.mant[i] as u128 + carry;
           u[j + i] = sum as u64;
           carry = sum >> 64;
+          i += 1;
         }
         u[j + prec] = top_diff.wrapping_add(carry as u64);
       } else {
@@ -511,23 +570,20 @@ impl<const M: usize> BigFloat<M> {
       }
       q[j] = qhat as u64;
     }
-    let mut rem_ord = if (u[prec - 1] >> 63) != 0 {
-      Ordering::Greater
-    } else {
-      Ordering::Equal
-    };
-    if rem_ord == Ordering::Equal {
+    // Up if twice the remainder is at least the divisor.
+    let mut up = true;
+    if (u[prec - 1] >> 63) == 0 {
       let mut i = prec;
       while i > 0 {
         i -= 1;
         let dbl = (u[i] << 1) | if i > 0 { u[i - 1] >> 63 } else { 0 };
         if dbl != other.mant[i] {
-          rem_ord = dbl.cmp(&other.mant[i]);
+          up = dbl > other.mant[i];
           break;
         }
       }
     }
-    if rem_ord != Ordering::Less {
+    if up {
       round_up_mant(&mut q, prec, &mut exp2);
     }
     Self {
@@ -541,13 +597,13 @@ impl<const M: usize> BigFloat<M> {
 
   /// Returns `sqrt(self)` for non-negative `self` using a `u128::isqrt` seed, right to 63 bits, and
   /// Newton's steps, each of which doubles the bits that are right.
-  pub(crate) fn sqrt(&self) -> Self {
-    let prec = self.prec;
+  pub(crate) const fn sqrt(&self) -> Self {
+    let prec = self.prec();
     debug_assert!(!self.neg && prec >= 2);
     if self.is_zero {
       return *self;
     }
-    let top128 = (u128::from(self.mant[prec - 1]) << 64) | u128::from(self.mant[prec - 2]);
+    let top128 = ((self.mant[prec - 1] as u128) << 64) | self.mant[prec - 2] as u128;
     let (g_int, g_exp) = if (self.exp2 & 1) == 0 {
       (top128.isqrt() as u64, self.exp2 >> 1)
     } else {
@@ -572,9 +628,11 @@ impl<const M: usize> BigFloat<M> {
       21..=40 => 6,
       _ => 7,
     };
-    for _ in 0..steps {
+    let mut step = 0;
+    while step < steps {
       let q = self.div(&x);
       x = x.add(&q).shl_exp(-1);
+      step += 1;
     }
     x
   }
