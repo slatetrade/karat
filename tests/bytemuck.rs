@@ -9,12 +9,14 @@ use ::bytemuck::{
   checked::{self, CheckedCastError},
   from_bytes, pod_read_unaligned, try_cast, try_cast_slice, try_from_bytes,
 };
+#[cfg(target_has_atomic = "8")]
+use karat::AtomicU7;
 use karat::{
-  B8, B160, B256, Decimal, Down, FixedBits, FixedBytes, FixedBytesArray, FixedHash, H8, H160, H256,
-  HalfEven, HashBytesArray, Int, NonZeroI7, NonZeroI256, NonZeroInt, NonZeroU7, NonZeroU256,
-  NonZeroUint, Rounded, RoundingMode, Saturating, Scaled, Uint, Wrapping, b0, b8, b256, dec, i0,
-  i7, i256,
-  typenum::{Prod, U0, U2, U8, U10, U12, U16, U20, U24, U32, U33, U64, U128, U200, U256},
+  B8, B160, B256, Decimal, Down, FixedBits, FixedBytes, FixedBytesArray, FixedHash, Float, H8,
+  H160, H256, HalfEven, HashBytesArray, Int, NonZeroI7, NonZeroI256, NonZeroInt, NonZeroU7,
+  NonZeroU256, NonZeroUint, Rounded, RoundingMode, Saturating, Scaled, Uint, Wrapping, X87,
+  aliases, b0, b8, b256, bf16, dec, f4e2m1, f6e2m3, f6e3m2, f8e4m3, f8e5m2, f80, i0, i7, i256,
+  typenum::{Prod, U0, U2, U8, U10, U12, U15, U16, U20, U24, U32, U33, U64, U128, U200, U256},
   u0, u7, u192, u256,
 };
 
@@ -82,6 +84,16 @@ const _: () = {
   assert!(implements!(u256: NoUninit));
   assert!(implements!(NonZeroUint<U64>: PodInOption));
 
+  // The formats that fill their storage, and at every width the zero bytes.
+  assert!(implements!(aliases::f16: Pod));
+  assert!(implements!(bf16: Pod));
+  assert!(implements!(aliases::f128: Pod));
+  assert!(implements!(f8e4m3: Pod));
+  assert!(implements!(f8e5m2: Pod));
+  assert!(implements!(Float<U15, U64, X87, [u8; 10]>: Pod));
+  assert!(implements!(f80: Zeroable));
+  assert!(implements!(f6e2m3: Zeroable));
+
   // Of the byte sequences, those over bytes.
   assert!(implements!(B8: Pod));
   assert!(implements!(H8: Pod));
@@ -115,6 +127,9 @@ const _: () = {
   assert!(implements!(NonZeroU7: ZeroableInOption));
   assert!(implements!(NonZeroI7: ZeroableInOption));
 
+  #[cfg(target_has_atomic = "8")]
+  assert!(implements!(AtomicU7: Zeroable));
+
   // In every storage.
   assert!(implements!(Wrapping<BoxedUint>: TransparentWrapper<BoxedUint>));
   assert!(implements!(Saturating<u7>: TransparentWrapper<u7>));
@@ -136,6 +151,11 @@ const _: () = {
   assert!(!implements!(FixedHash<U20>: AnyBitPattern));
   assert!(!implements!(FixedBytes<U12, [u8; 2]>: AnyBitPattern));
   assert!(!implements!(Wrapping<u7>: AnyBitPattern));
+  // The bits above the encoding are zero.
+  assert!(!implements!(f80: AnyBitPattern));
+  assert!(!implements!(f6e2m3: AnyBitPattern));
+  assert!(!implements!(f6e3m2: AnyBitPattern));
+  assert!(!implements!(f4e2m1: AnyBitPattern));
   // The words of these are in the order of the target, and their bytes in that of the wire.
   assert!(!implements!(B256: AnyBitPattern));
   assert!(!implements!(B256: NoUninit));
@@ -160,6 +180,9 @@ const _: () = {
   assert!(!implements!(NonZeroUint<U0, [u64; 0]>: NoUninit));
   // A `Scaled` has padding.
   assert!(!implements!(Scaled<Price>: NoUninit));
+  // An atomic is a cell.
+  #[cfg(target_has_atomic = "8")]
+  assert!(!implements!(AtomicU7: NoUninit));
   // Bytes are no pointer.
   assert!(!implements!(BoxedUint: Zeroable));
   assert!(!implements!(BoxedUint: NoUninit));
@@ -191,6 +214,7 @@ have_a_fixed_representation!(
   NonZeroUint<U8, [u8; 1]>,
   NonZeroInt<U8, [u8; 1]>,
   Decimal<U2, U0, i8>,
+  f8e4m3,
   Rounded<Decimal<U2, U0, i8>, Down>,
   Wrapping<u8>,
   Saturating<u8>,
@@ -552,6 +576,20 @@ fn a_decimal_is_written_as_its_coefficient_and_read_with_a_check() {
 }
 
 #[test]
+fn a_float_is_the_bits_of_its_storage() {
+  // One, a NaN with a payload, and `-0`.
+  let bits = [0x3f80_u16, 0x7fa5, 0x8000];
+  let values: &[bf16] = cast_slice(&bits);
+  for (value, bits) in values.iter().zip(bits) {
+    assert_eq!(value.to_bits(), bits);
+  }
+  assert_eq!(cast_slice::<bf16, u16>(values), bits);
+  // Zero bytes are `+0`, also in a format that leaves bits of its storage unused.
+  assert_eq!(f80::zeroed().to_bits(), 0);
+  assert_eq!(f6e2m3::zeroed().to_bits(), 0);
+}
+
+#[test]
 fn a_byte_sequence_is_in_wire_order() {
   let wire: [u8; 40] = core::array::from_fn(|index| index as u8);
   let addresses: &[H160] = cast_slice(&wire);
@@ -598,4 +636,15 @@ fn the_heap_functions_take_the_types() {
   assert_eq!(bits[2].as_uint(), &BoxedUint::from_limbs([1, 2, 3, 4]));
 
   assert_eq!(zeroed_vec::<u256>(5), [u256::ZERO; 5]);
+}
+
+#[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "8"))]
+#[test]
+fn a_zeroed_table_of_atomics_loads_zero() {
+  use core::sync::atomic::Ordering;
+
+  let cells = ::bytemuck::allocation::zeroed_vec::<AtomicU7>(4);
+  for cell in &cells {
+    assert_eq!(cell.load(Ordering::Relaxed), u7::ZERO);
+  }
 }
