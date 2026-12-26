@@ -1175,10 +1175,10 @@
 //! # Optional `sqlx` integration
 //!
 //! The crate `sqlx` (`0.9`) writes and reads the types of this crate in every storage, with one
-//! feature for each database: `sqlx-postgres`, as [the module `db`](db#postgresql) says. The feature
-//! `sqlx` alone gives what is the same in every driver of `sqlx`: [`FixedBytes`], [`FixedHash`] and
-//! [`FixedBits`] as bytes, and the forms [`OrderedBytes`](db::OrderedBytes) and
-//! [`CanonicalText`](db::CanonicalText).
+//! feature for each database: `sqlx-postgres`, as [the module `db`](db#postgresql) says, and
+//! `sqlx-mysql` for [MySQL and MariaDB](db#mysql-and-mariadb). The feature `sqlx` alone gives what
+//! is the same in every driver of `sqlx`: [`FixedBytes`], [`FixedHash`] and [`FixedBits`] as bytes,
+//! and the forms [`OrderedBytes`](db::OrderedBytes) and [`CanonicalText`](db::CanonicalText).
 //!
 //! `sqlx` links the standard library. No feature turns on `std` or `alloc` of this crate, nor a
 //! runtime, TLS or the macros of `sqlx`. Bytes and texts take one heap block on their way to the
