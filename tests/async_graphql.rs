@@ -4,7 +4,10 @@
 use std::{
   future::Future,
   pin::pin,
-  sync::Arc,
+  sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+  },
   task::{Context, Poll, Wake, Waker},
   thread::{self, Thread},
 };
@@ -1142,4 +1145,206 @@ fn schema_executes_roundtrip_and_rejects_invalid_inputs() {
     ),
   );
   assert!(!bad_addr.errors.is_empty());
+}
+
+#[test]
+fn is_valid_refuses_bad_values_of_the_right_kind_for_every_scalar() {
+  type Dec2 = Decimal<U10, U2>;
+  type UDec2 = Decimal<U10, U2, u64>;
+  type Scaled2 = Scaled<Dec2>;
+  type UScaled2 = Scaled<UDec2>;
+  type Rounded2 = Rounded<Dec2, HalfEven>;
+
+  macro_rules! refused {
+    ($ty:ty, $good:expr, [$($bad:expr),+ $(,)?]) => {{
+      let good: Value = $good;
+      assert!(<$ty as ScalarType>::is_valid(&good));
+      assert!(<$ty as ScalarType>::parse(good).is_ok());
+      for bad in [$($bad),+] {
+        assert!(
+          !<$ty as ScalarType>::is_valid(&bad),
+          "expected is_valid == false for {} on {bad:?}",
+          core::any::type_name::<$ty>()
+        );
+        assert!(
+          <$ty as ScalarType>::parse(bad).is_err(),
+          "expected parse error for {}",
+          core::any::type_name::<$ty>()
+        );
+      }
+    }};
+  }
+
+  refused!(
+    FixedHash<U12>,
+    Value::String("0x0abc".into()),
+    [Value::String("0x1000".into()), binary(&[0x10, 0x00])]
+  );
+  refused!(
+    B32,
+    Value::String("0xa9059cbb".into()),
+    [
+      Value::String("0x1234".into()),
+      Value::String("0x1234567z".into()),
+      binary(&[0xa9, 0x05]),
+    ]
+  );
+  refused!(
+    FixedBits<U12>,
+    Value::String("0x0abc".into()),
+    [Value::String("0x1000".into()), binary(&[0x10, 0x00])]
+  );
+  refused!(
+    u7,
+    Value::Number(Number::from(127)),
+    [
+      Value::String("128".into()),
+      Value::String("-1".into()),
+      Value::String("0x".into()),
+      Value::Number(Number::from(128)),
+      Value::Number(Number::from(-1)),
+    ]
+  );
+  refused!(
+    i7,
+    Value::Number(Number::from(-64)),
+    [
+      Value::String("64".into()),
+      Value::String("-65".into()),
+      Value::String("-0x".into()),
+      Value::Number(Number::from(64)),
+      Value::Number(Number::from(-65)),
+    ]
+  );
+  refused!(
+    NonZeroU31,
+    Value::Number(Number::from(1)),
+    [
+      Value::String("0".into()),
+      Value::String("0x0".into()),
+      Value::Number(Number::from(0)),
+    ]
+  );
+  refused!(
+    NonZeroInt<U32>,
+    Value::Number(Number::from(-1)),
+    [
+      Value::String("0".into()),
+      Value::String("-0x0".into()),
+      Value::Number(Number::from(0)),
+    ]
+  );
+  refused!(
+    Dec2,
+    Value::String("1.25".into()),
+    [
+      Value::String("1.001".into()),
+      Value::String("NaN".into()),
+      Value::Number(Number::from(10_000_000_000_u64)),
+    ]
+  );
+  refused!(
+    UDec2,
+    Value::String("1.25".into()),
+    [
+      Value::String("-0.01".into()),
+      Value::Number(Number::from(-1)),
+    ]
+  );
+  refused!(
+    Scaled2,
+    Value::String("1.25".into()),
+    [
+      Value::String("1.001".into()),
+      Value::String("0e-70000".into()),
+    ]
+  );
+  refused!(
+    UScaled2,
+    Value::String("1.25".into()),
+    [
+      Value::String("-1.00".into()),
+      Value::Number(Number::from(-1)),
+    ]
+  );
+  refused!(
+    Rounded2,
+    Value::String("1.25".into()),
+    [
+      Value::String("1.001".into()),
+      Value::Number(Number::from(10_000_000_000_u64)),
+    ]
+  );
+  refused!(
+    Wrapping<u7>,
+    Value::Number(Number::from(42)),
+    [
+      Value::String("128".into()),
+      Value::Number(Number::from(128))
+    ]
+  );
+  refused!(
+    Saturating<i7>,
+    Value::Number(Number::from(-42)),
+    [Value::String("64".into()), Value::Number(Number::from(-65))]
+  );
+}
+
+struct CountingMutation {
+  calls: Arc<AtomicUsize>,
+}
+
+#[Object]
+impl CountingMutation {
+  async fn first(&self, v: Decimal<U10, U2>) -> Decimal<U10, U2> {
+    self.calls.fetch_add(1, Ordering::SeqCst);
+    v
+  }
+
+  async fn second(&self, v: Decimal<U10, U2>) -> Decimal<U10, U2> {
+    self.calls.fetch_add(1, Ordering::SeqCst);
+    v
+  }
+}
+
+#[test]
+#[cfg_attr(
+  miri,
+  ignore = "pest stack probing casts a stack pointer to usize under -Zmiri-strict-provenance"
+)]
+fn invalid_second_mutation_argument_runs_no_resolver() {
+  let calls = Arc::new(AtomicUsize::new(0));
+  let schema = Schema::new(
+    AllScalarsQuery,
+    CountingMutation {
+      calls: Arc::clone(&calls),
+    },
+    EmptySubscription,
+  );
+
+  // `"1.001"` has the right kind (`String`) for `Decimal_10_2`, but too many fraction digits;
+  // validation must reject the whole request before `first` runs.
+  let bad = block_on(schema.execute(Request::new(
+    r#"mutation { first(v: "1.00") second(v: "1.001") }"#,
+  )));
+  assert!(!bad.errors.is_empty());
+  assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+  // Control: when both arguments are valid, both mutations execute in order.
+  let good = block_on(schema.execute(Request::new(
+    r#"mutation { first(v: "1.00") second(v: "2.50") }"#,
+  )));
+  assert!(
+    good.errors.is_empty(),
+    "unexpected errors: {:?}",
+    good.errors
+  );
+  assert_eq!(
+    good.data,
+    value!({
+      "first": "1",
+      "second": "2.5"
+    })
+  );
+  assert_eq!(calls.load(Ordering::SeqCst), 2);
 }

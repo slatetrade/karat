@@ -18,7 +18,7 @@ use crate::{
   int,
   rounding::RoundingMode,
   u192, u256, u320, u384, u448, u512, u576, u640, u704, u768, u832, u896, u960, u1024,
-  width::{Array, ArraySize, FillsRepr, TypenumNumber},
+  width::{Array, ArraySize, Canonical, FillsRepr, TypenumNumber},
 };
 
 #[cfg(any(
@@ -515,17 +515,17 @@ pub trait FitsDigits<Repr>: DigitsOf<Repr> {}
 /// assert_eq!(describe(&entry), "fee: 12.5");
 /// ```
 ///
-/// For `typenum` unsigned numbers `Integral` and `Fraction`, the bound holds exactly when
-/// `Integral + Fraction` implements [`FitsDigits<Repr>`]. When it does not, the compiler reports
-/// the diagnostic of [`FitsDigits`], or, for a constant or method whose impl requires the bound,
-/// that the impl's bounds are not satisfied. This trait is sealed and cannot be implemented
+/// For canonical `typenum` unsigned numbers `Integral` and `Fraction`, the bound holds exactly
+/// when `Integral + Fraction` implements [`FitsDigits<Repr>`]. When it does not, the compiler
+/// reports the diagnostic of [`FitsDigits`], or, for a constant or method whose impl requires the
+/// bound, that the impl's bounds are not satisfied. This trait is sealed and cannot be implemented
 /// outside this crate.
 pub trait Layout<Repr>: LayoutDigits<Repr> {}
 
 impl<I, F, R> LayoutDigits<R> for (I, F)
 where
-  I: Unsigned + Add<F>,
-  F: Unsigned,
+  I: Unsigned + Canonical + Add<F>,
+  F: Unsigned + Canonical,
   Sum<I, F>: FitsDigits<R>,
 {
   type Digits = Sum<I, F>;
@@ -536,8 +536,8 @@ where
 
 impl<I, F, R> Layout<R> for (I, F)
 where
-  I: Unsigned + Add<F>,
-  F: Unsigned,
+  I: Unsigned + Canonical + Add<F>,
+  F: Unsigned + Canonical,
   Sum<I, F>: FitsDigits<R>,
 {
 }
