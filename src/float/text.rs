@@ -28,9 +28,23 @@ pub(super) const EXPONENT_LEN: usize = 6;
 
 /// The shortest decimal of a number, `digits * 10^exponent`, without zeros at the end of its digits.
 #[derive(Clone, Copy)]
-pub(crate) struct Shortest {
+pub struct Shortest {
   pub(crate) digits: u128,
   pub(crate) exponent: i32,
+}
+
+/// The shortest decimal of the finite number whose bits are `bits`, or zero digits at exponent 0
+/// for a zero.
+pub(super) const fn shortest_of<F: Spec>(bits: u128) -> Shortest {
+  let magnitude = bits & (u128::MAX >> (129 - F::BITS));
+  if magnitude == 0 {
+    Shortest {
+      digits: 0,
+      exponent: 0,
+    }
+  } else {
+    shortest::<F>(magnitude)
+  }
 }
 
 /// The shortest decimal of the number whose bits below the sign are `magnitude`, not zero.
@@ -444,15 +458,7 @@ fn write<F: Spec>(bits: u128, notation: Notation, f: &mut Formatter<'_>) -> fmt:
       write_long(f, sign, significand, exponent, precision, marker)
     };
   }
-  let magnitude = bits & (u128::MAX >> (129 - F::BITS));
-  let Shortest { digits, exponent } = if magnitude == 0 {
-    Shortest {
-      digits: 0,
-      exponent: 0,
-    }
-  } else {
-    shortest::<F>(magnitude)
-  };
+  let Shortest { digits, exponent } = shortest_of::<F>(bits);
   // Zeros, for those at the start of the lower half.
   let mut buffer = [b'0'; MAX_DIGITS];
   let (high, low) = split(digits);

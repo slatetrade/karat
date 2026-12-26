@@ -26,12 +26,44 @@ use crate::{
 };
 
 mod sealed {
-  /// Seals the float traits: only `Float`, `f32` and `f64` implement them.
-  pub trait Sealed {}
+  use super::super::{
+    Float,
+    format::{Binary32, Binary64, FloatLayout, FloatRepr},
+    text::{self, Shortest},
+  };
+  use crate::layout::Token;
 
-  impl<E, M, C, R> Sealed for super::Float<E, M, C, R> {}
-  impl Sealed for f32 {}
-  impl Sealed for f64 {}
+  /// Seals the float traits: only `Float`, `f32` and `f64` implement them.
+  pub trait Sealed {
+    /// The shortest decimal of the magnitude of the value, or zero for a zero. Requires a finite
+    /// value.
+    fn shortest(&self, token: Token) -> Shortest;
+  }
+
+  impl<E, M, C, R> Sealed for Float<E, M, C, R>
+  where
+    (E, M, C): FloatLayout<R>,
+    R: FloatRepr,
+  {
+    #[inline]
+    fn shortest(&self, token: Token) -> Shortest {
+      text::shortest_of::<(E, M, C)>(self.repr.word(token))
+    }
+  }
+
+  impl Sealed for f32 {
+    #[inline]
+    fn shortest(&self, _: Token) -> Shortest {
+      text::shortest_of::<Binary32>(u128::from(f32::to_bits(*self)))
+    }
+  }
+
+  impl Sealed for f64 {
+    #[inline]
+    fn shortest(&self, _: Token) -> Shortest {
+      text::shortest_of::<Binary64>(u128::from(f64::to_bits(*self)))
+    }
+  }
 }
 
 /// Dispatches a kernel on one or more `Float<E, M, C, R>` operands through `FloatCore::word`.

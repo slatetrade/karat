@@ -48,7 +48,8 @@ use sealed::{Sealed, SealedPair, SealedTriple};
 
 use super::{ConvertError, Decimal, DivideError, ParseError, QuantizeError, Scaled};
 use crate::{
-  FromFloatError,
+  BinaryFloat, FloatSource, FromFloatError,
+  aliases::f128,
   layout::{DivIntermediate, Layout, MutableStorage, Pick, Storage, Widen, WidenRepr},
   rounding::RoundingMode,
 };
@@ -592,14 +593,18 @@ pub trait ConstDecimalOne: DecimalOne + ConstFixedDecimal {
   const ONE: Self;
 }
 
-/// The conversions of a decimal number with the floats `f64` and `f32`: [`Decimal`] over any
-/// storage, or [`Scaled`] over such a decimal.
+/// The conversions of a decimal number with the floats: [`Decimal`] over any storage, or
+/// [`Scaled`] over such a decimal.
 ///
-/// The methods are [`to_f64`](Self::to_f64) and [`to_f32`](Self::to_f32), which round to the
-/// nearest float, ties to even; [`round_from_f64`](Self::round_from_f64), which reads the exact
-/// binary value of a float, and [`from_f64_shortest`](Self::from_f64_shortest), which reads its
-/// shortest text, each rounded once with a [`RoundingMode`] to the fraction digits of the type;
-/// and the `f32` form of each reading. Over an inline storage they are the inherent functions of
+/// The methods are [`to_f64`](Self::to_f64), [`to_f32`](Self::to_f32) and
+/// [`to_f128`](Self::to_f128), which round to the nearest float, ties to even;
+/// [`round_from_f64`](Self::round_from_f64) and [`round_from_float`](Self::round_from_float),
+/// which read the exact binary value of a float, and
+/// [`from_f64_shortest`](Self::from_f64_shortest) and
+/// [`from_float_shortest`](Self::from_float_shortest), which read its shortest text, each rounded
+/// once with a [`RoundingMode`] to the fraction digits of the type; and the `f32` form of each
+/// reading. A decimal is a [`FloatSource`](crate::FloatSource), so generic code converts it into
+/// any float, `T::round_from(&x, mode)`. Over an inline storage they are the inherent functions of
 /// the same names, which a concrete type reaches without this trait, also in constant contexts but
 /// for the two that read the shortest text; over a heap storage they are those of the inline twin,
 /// through this trait, but for those two, which are inherent for every storage. They are for
@@ -640,7 +645,7 @@ pub trait ConstDecimalOne: DecimalOne + ConstFixedDecimal {
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
-pub trait DecimalFloat: FixedDecimal {
+pub trait DecimalFloat: FixedDecimal + FloatSource {
   /// Converts the value to the nearest `f64`, ties to even, as [`Decimal::to_f64`] describes.
   #[must_use]
   fn to_f64(&self) -> f64;
@@ -648,6 +653,14 @@ pub trait DecimalFloat: FixedDecimal {
   /// Converts the value to the nearest `f32`, ties to even, as [`Decimal::to_f32`] describes.
   #[must_use]
   fn to_f32(&self) -> f32;
+
+  /// Converts the value to the nearest [`f128`](crate::aliases::f128), ties to even, as
+  /// [`Decimal::to_f128`] describes.
+  #[must_use]
+  #[inline]
+  fn to_f128(&self) -> f128 {
+    f128::round_from(self, RoundingMode::HalfEven)
+  }
 
   /// Converts the exact binary value of `value`, rounded once with `mode` to the fraction digits
   /// of the type, as [`Decimal::round_from_f64`] describes.
@@ -670,6 +683,18 @@ pub trait DecimalFloat: FixedDecimal {
   /// [`PosOverflow`](FromFloatError::PosOverflow) above it and
   /// [`NegOverflow`](FromFloatError::NegOverflow) below it.
   fn round_from_f32(value: f32, mode: RoundingMode) -> Result<Self, FromFloatError>;
+
+  /// Converts the exact binary value of `value`, a float of any format, rounded once with `mode`
+  /// to the fraction digits of the type, as [`Decimal::round_from_float`] describes.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`FromFloatError::Nan`] for NaN, [`Infinite`](FromFloatError::Infinite) for an
+  /// infinity, and for a rounded value outside the range of the type,
+  /// [`PosOverflow`](FromFloatError::PosOverflow) above it and
+  /// [`NegOverflow`](FromFloatError::NegOverflow) below it.
+  fn round_from_float<S: BinaryFloat>(value: S, mode: RoundingMode)
+  -> Result<Self, FromFloatError>;
 
   /// Converts the decimal that the shortest text of `value` names, rounded once with `mode` to the
   /// fraction digits of the type, as [`Decimal::from_f64_shortest`] describes.
@@ -694,6 +719,21 @@ pub trait DecimalFloat: FixedDecimal {
   /// [`NegOverflow`](FromFloatError::NegOverflow) below it.
   #[doc(alias = "from_f32")]
   fn from_f32_shortest(value: f32, mode: RoundingMode) -> Result<Self, FromFloatError>;
+
+  /// Converts the decimal that the shortest text of `value`, a float of any format, names, rounded
+  /// once with `mode` to the fraction digits of the type, as [`Decimal::from_float_shortest`]
+  /// describes.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`FromFloatError::Nan`] for NaN, [`Infinite`](FromFloatError::Infinite) for an
+  /// infinity, and for a rounded value outside the range of the type,
+  /// [`PosOverflow`](FromFloatError::PosOverflow) above it and
+  /// [`NegOverflow`](FromFloatError::NegOverflow) below it.
+  fn from_float_shortest<S: BinaryFloat>(
+    value: S,
+    mode: RoundingMode,
+  ) -> Result<Self, FromFloatError>;
 }
 
 /// The exact product of two decimal numbers: [`Decimal::exact_mul`].

@@ -5483,6 +5483,7 @@ mod with_serde {
 
 mod digits;
 mod floats;
+mod floats_bridge;
 #[cfg(any(
   feature = "std",
   feature = "alloc",

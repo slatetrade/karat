@@ -36,6 +36,11 @@ pub(crate) type DigitBuf<R> = Array<u8, <R as InlineCore>::DigitLen>;
 /// compute.
 pub(crate) type FloatScratch<R> = <<R as InlineCore>::FloatLen as ArraySize>::ArrayType<u64>;
 
+/// The wide float scratch of the storage `R`: the limbs in which its conversions with a float of
+/// any format compute.
+pub(crate) type WideFloatScratch<R> =
+  <<R as InlineCore>::WideFloatLen as ArraySize>::ArrayType<u64>;
+
 mod sealed {
   #[cfg(feature = "rand")]
   use crate::width::UintCore;
@@ -164,6 +169,11 @@ mod sealed {
     /// divided by, the 53 bits of an `f64` and two more. Only the code of one storage builds the
     /// array, by resizing the limbs of a coefficient.
     type FloatLen: ArraySize;
+
+    /// The limbs in which the conversions of the storage with a float of any format compute: as
+    /// `FloatLen`, for `bits(5^d) + 115` bits, the 113 bits of an `f128` and two more. One limb
+    /// more than `FloatLen` for the storages of 32 to 320 bits, and the same for the others.
+    type WideFloatLen: ArraySize;
 
     /// The unsigned integer storage of the same width, in which `rand` samples the coefficients.
     #[cfg(feature = "rand")]
@@ -626,19 +636,20 @@ pub trait WidenRepr<Target>: ReprWidensTo<Target> {}
 /// Implements the storage traits for the native storages, written `native`, whose rows copy the
 /// value to the storage's module in `int`, and for the wide storages, written `wide`, whose rows
 /// lend their limbs to the limb layer, `int::signed::b64` or `int::unsigned::b64`. Each storage is
-/// written with the `typenum` constants of the length of its digits and of its float scratch, as
-/// `i64 [U19, U2]`. Each is an inline storage, its own twin, and implements [`StorageCore`] by
-/// copies, the rows of [`InlineCore`], [`Storage`], [`InlineStorage`] and [`MutableStorage`].
+/// written with the `typenum` constants of the length of its digits, of its float scratch and of
+/// its wide float scratch, as `i64 [U19, U2, U3]`. Each is an inline storage, its own twin, and
+/// implements [`StorageCore`] by copies, the rows of [`InlineCore`], [`Storage`],
+/// [`InlineStorage`] and [`MutableStorage`].
 macro_rules! impl_storage {
   (
-    native signed: $($int:ident [$int_digits:ident, $int_float:ident]),+;
-    unsigned: $($uint:ident [$uint_digits:ident, $uint_float:ident]),+ $(,)?
+    native signed: $($int:ident [$int_digits:ident, $int_float:ident, $int_wide:ident]),+;
+    unsigned: $($uint:ident [$uint_digits:ident, $uint_float:ident, $uint_wide:ident]),+ $(,)?
   ) => {
     $(
       impl_storage!(@inline $int B0);
 
       impl InlineCore for $int {
-        impl_storage!(@lengths $int_digits, $int_float);
+        impl_storage!(@lengths $int_digits, $int_float, $int_wide);
 
         #[inline]
         fn is_negative(&self, _: Token) -> bool {
@@ -681,7 +692,7 @@ macro_rules! impl_storage {
       impl_storage!(@inline $uint B1);
 
       impl InlineCore for $uint {
-        impl_storage!(@lengths $uint_digits, $uint_float);
+        impl_storage!(@lengths $uint_digits, $uint_float, $uint_wide);
 
         #[inline]
         fn is_negative(&self, _: Token) -> bool {
@@ -717,14 +728,14 @@ macro_rules! impl_storage {
     )+
   };
   (
-    wide signed: $($int:ident [$int_digits:ident, $int_float:ident]),+;
-    unsigned: $($uint:ident [$uint_digits:ident, $uint_float:ident]),+ $(,)?
+    wide signed: $($int:ident [$int_digits:ident, $int_float:ident, $int_wide:ident]),+;
+    unsigned: $($uint:ident [$uint_digits:ident, $uint_float:ident, $uint_wide:ident]),+ $(,)?
   ) => {
     $(
       impl_storage!(@inline $int B0);
 
       impl InlineCore for $int {
-        impl_storage!(@lengths $int_digits, $int_float);
+        impl_storage!(@lengths $int_digits, $int_float, $int_wide);
 
         #[inline]
         fn is_negative(&self, _: Token) -> bool {
@@ -771,7 +782,7 @@ macro_rules! impl_storage {
       impl_storage!(@inline $uint B1);
 
       impl InlineCore for $uint {
-        impl_storage!(@lengths $uint_digits, $uint_float);
+        impl_storage!(@lengths $uint_digits, $uint_float, $uint_wide);
 
         #[inline]
         fn is_negative(&self, _: Token) -> bool {
@@ -847,12 +858,13 @@ macro_rules! impl_storage {
 
     impl MutableStorage for $repr {}
   };
-  // The lengths of the buffers of a storage: its digits, its text, which has two bytes more, and
-  // its float scratch.
-  (@lengths $digits:ident, $float:ident) => {
+  // The lengths of the buffers of a storage: its digits, its text, which has two bytes more, its
+  // float scratch and its wide float scratch.
+  (@lengths $digits:ident, $float:ident, $wide:ident) => {
     type DigitLen = typenum::consts::$digits;
     type TextLen = typenum::Sum<typenum::consts::$digits, typenum::consts::U2>;
     type FloatLen = typenum::consts::$float;
+    type WideFloatLen = typenum::consts::$wide;
   };
   (@native $sign:ident $repr:ident) => {
     #[inline]
@@ -1121,16 +1133,20 @@ macro_rules! impl_storage {
 }
 
 impl_storage!(
-  native signed: i8 [U3, U2], i16 [U5, U2], i32 [U10, U2], i64 [U19, U2], i128 [U39, U3];
-  unsigned: u8 [U3, U2], u16 [U5, U2], u32 [U10, U2], u64 [U20, U2], u128 [U39, U3],
+  native signed: i8 [U3, U2, U2], i16 [U5, U2, U2], i32 [U10, U2, U3], i64 [U19, U2, U3],
+    i128 [U39, U3, U4];
+  unsigned: u8 [U3, U2, U2], u16 [U5, U2, U2], u32 [U10, U2, U3], u64 [U20, U2, U3],
+    u128 [U39, U3, U4],
 );
 impl_storage!(
-  wide signed: i192 [U58, U3], i256 [U77, U4], i320 [U97, U5], i384 [U116, U6], i448 [U135, U7],
-    i512 [U154, U8], i576 [U174, U9], i640 [U193, U10], i704 [U212, U11], i768 [U231, U12],
-    i832 [U251, U13], i896 [U270, U14], i960 [U289, U15], i1024 [U308, U16];
-  unsigned: u192 [U58, U3], u256 [U78, U4], u320 [U97, U5], u384 [U116, U6], u448 [U135, U7],
-    u512 [U155, U8], u576 [U174, U9], u640 [U193, U10], u704 [U212, U11], u768 [U232, U12],
-    u832 [U251, U13], u896 [U270, U14], u960 [U289, U15], u1024 [U309, U16],
+  wide signed: i192 [U58, U3, U4], i256 [U77, U4, U5], i320 [U97, U5, U6], i384 [U116, U6, U6],
+    i448 [U135, U7, U7], i512 [U154, U8, U8], i576 [U174, U9, U9], i640 [U193, U10, U10],
+    i704 [U212, U11, U11], i768 [U231, U12, U12], i832 [U251, U13, U13], i896 [U270, U14, U14],
+    i960 [U289, U15, U15], i1024 [U308, U16, U16];
+  unsigned: u192 [U58, U3, U4], u256 [U78, U4, U5], u320 [U97, U5, U6], u384 [U116, U6, U6],
+    u448 [U135, U7, U7], u512 [U155, U8, U8], u576 [U174, U9, U9], u640 [U193, U10, U10],
+    u704 [U212, U11, U11], u768 [U232, U12, U12], u832 [U251, U13, U13], u896 [U270, U14, U14],
+    u960 [U289, U15, U15], u1024 [U309, U16, U16],
 );
 
 /// Implements [`ConvertFrom`] for every ordered pair of the listed native storages, each written as

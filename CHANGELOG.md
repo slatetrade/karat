@@ -114,6 +114,11 @@ FEATURES
   values in atomics, `from_mut` and `from_mut_slice` lend values as atomics, and `from_ptr` makes
   an atomic of a pointer. `from_mut` and `from_mut_slice` exist where a value is aligned as its
   atomic is: not for 128 bits, and not for 64 bits on 32-bit x86 Linux, for example.
+- `Float`, the bridge with the decimals: `Decimal` and `Scaled` of every storage are
+  `FloatSource`s, so `T::round_from(&x, mode)` gives any float, and `to_f128` the nearest `f128`.
+  `round_from_float` reads the exact binary value of a float of any format, as `round_from_f128`
+  does in a `const fn`, and `from_float_shortest` its shortest text; each rounds once.
+  `DecimalFloat` has them, for generic code, for `Scaled` and for the heap storages.
 
 PERFORMANCE
 

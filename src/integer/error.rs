@@ -25,11 +25,13 @@ impl TryNewError {
 /// The error returned by the conversions of a float to [`Uint`], [`Int`], [`Decimal`] and
 /// [`Float`] that report why the float has no value in the target type:
 /// [`round_from_f64`](crate::Uint::round_from_f64), which rounds the float with a mode, the
-/// decimals' [`from_f64_shortest`](crate::Decimal::from_f64_shortest), which reads its shortest
-/// text, the integers' [`exact_from_f64`](crate::Uint::exact_from_f64), which takes only an
-/// integer, `exact_from_f32`, `exact_from_f64` and `exact_from_f128` of [`Float`], which take only
-/// a value that the format holds, and their forms for an `f32`, an `f128` and any float, and by
-/// `exact_from` of [`Float`](crate::Float) and [`BinaryFloat`](crate::BinaryFloat), which takes
+/// decimals' [`round_from_float`](crate::Decimal::round_from_float),
+/// [`from_f64_shortest`](crate::Decimal::from_f64_shortest) and
+/// [`from_float_shortest`](crate::Decimal::from_float_shortest), which read its exact value or its
+/// shortest text, the integers' [`exact_from_f64`](crate::Uint::exact_from_f64), which takes only
+/// an integer, `exact_from_f32`, `exact_from_f64` and `exact_from_f128` of [`Float`], which take
+/// only a value that the format holds, and their forms for an `f32`, an `f128` and any float, and
+/// by `exact_from` of [`Float`](crate::Float) and [`BinaryFloat`](crate::BinaryFloat), which takes
 /// any source, a native integer included.
 ///
 /// The error does not contain the float. NaN, the infinities, a value above the range and one below
