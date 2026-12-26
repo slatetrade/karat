@@ -61,9 +61,9 @@ impl Kind {
   /// The narrowest type for every signed integer of `bits` bits.
   const fn of_integer(bits: u32) -> Self {
     match bits {
-      ..=16 => INT2,
-      ..=32 => INT4,
-      ..=64 => INT8,
+      0..=16 => INT2,
+      17..=32 => INT4,
+      33..=64 => INT8,
       _ => NUMERIC,
     }
   }

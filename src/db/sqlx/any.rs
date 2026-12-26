@@ -14,8 +14,8 @@ use crate::db::{DbError, number::Number};
 /// The narrowest type of a signed integer of `bits` bits.
 pub(super) fn integer(bits: u32) -> AnyTypeInfo {
   match bits {
-    ..=16 => <i16 as Type<Any>>::type_info(),
-    ..=32 => <i32 as Type<Any>>::type_info(),
+    0..=16 => <i16 as Type<Any>>::type_info(),
+    17..=32 => <i32 as Type<Any>>::type_info(),
     _ => <i64 as Type<Any>>::type_info(),
   }
 }
@@ -55,8 +55,8 @@ pub(super) fn write(
   buf: &mut <Any as Database>::ArgumentBuffer,
 ) -> Result<IsNull, BoxDynError> {
   match bits {
-    ..=16 => <i16 as Encode<'_, Any>>::encode(word as i16, buf),
-    ..=32 => <i32 as Encode<'_, Any>>::encode(word as i32, buf),
+    0..=16 => <i16 as Encode<'_, Any>>::encode(word as i16, buf),
+    17..=32 => <i32 as Encode<'_, Any>>::encode(word as i32, buf),
     _ => <i64 as Encode<'_, Any>>::encode(word, buf),
   }
 }
