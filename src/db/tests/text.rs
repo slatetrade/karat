@@ -23,8 +23,12 @@ use super::{
 use crate::{
   Decimal, FixedDecimal, HalfEven, Int, NonZeroInt, NonZeroUint, Rounded, Saturating, Uint,
   Wrapping,
+  aliases::{f16, f128},
+  bf16,
   bigint::{self, tier},
-  db::{CanonicalText, DbError, OrderedValue, TextValue, text::decimal_digits},
+  db::{CanonicalText, DbError, OrderedValue, TextValue, sealed::TextCore, text::decimal_digits},
+  f4e2m1, f6e2m3, f6e3m2, f8e4m3, f8e5m2, f80,
+  layout::Token,
   u320, u1024,
 };
 
@@ -131,6 +135,107 @@ fn wrappers_have_the_text_of_their_value() {
   assert_eq!(<Wrapping<Uint<U7>>>::from(CanonicalText(count)), count);
   let level = Saturating(Int::<U7>::new(-5));
   assert_eq!(<Saturating<Int<U7>>>::from(CanonicalText(level)), level);
+}
+
+/// The text of a float is its shortest one with an exponent, and no other reads.
+#[test]
+fn texts_of_floats() {
+  assert_text(f16::ONE, "1e0");
+  assert_text(f16::from_bits(0x2e66), "1e-1");
+  assert_text(f16::MIN, "-6.55e4");
+  assert_text(f16::NEG_INFINITY, "-inf");
+  assert_text(bf16::MIN_POSITIVE_SUBNORMAL, "9e-41");
+  assert_text(f8e4m3::MAX, "4.5e2");
+  assert_text(f6e2m3::MAX, "7.5e0");
+  assert_text(f128::MIN_POSITIVE_SUBNORMAL, "6e-4966");
+  // The longest of the two widest formats.
+  let longest = "-1.01214359626681964666747751103773335e-4908";
+  assert_eq!(longest.len(), CanonicalText::<f128>::MAX_LEN);
+  assert_text(
+    f128::from_bits(0x804e_fdfd_5c76_37f8_fc9c_5883_de09_c1e3),
+    longest,
+  );
+  let longest = "-1.01434755867870138754e-4908";
+  assert_eq!(longest.len(), CanonicalText::<f80>::MAX_LEN);
+  assert_text(f80::from_bits(0x804e_ff8c_d381_1efd_ebb5), longest);
+  // Cut within its exponent, a text can be that of another value.
+  for text in ["1.5e-4951", "1.5e-495"] {
+    assert!(text.parse::<CanonicalText<f128>>().is_ok(), "{text}");
+  }
+  // 0 and -0 are equal, and have two texts.
+  for (zero, text) in [(f16::ZERO, "0e0"), (f16::NEG_ZERO, "-0e0")] {
+    assert_text(zero, text);
+    let read: CanonicalText<f16> = text.parse().expect("a zero");
+    assert_eq!(read.0.to_bits(), zero.to_bits());
+  }
+  // The text identifies a value in its format alone: another format reads another number.
+  let narrow: CanonicalText<f16> = "1e-1".parse().expect("a text of an `f16`");
+  let wide: CanonicalText<bf16> = "1e-1".parse().expect("a text of a `bf16`");
+  assert_eq!((narrow.0.to_bits(), wide.0.to_bits()), (0x2e66, 0x3dcd));
+  assert!(f32::from(narrow.0) < f32::from(wide.0));
+  let text = CanonicalText(f16::from_bits(0x2e66));
+  assert_eq!(format!("{text:.3} {text:>9} {text:+}"), "1e-1 1e-1 1e-1");
+
+  assert_refusals! {
+    f16:
+      NotCanonical "0.1" "1E-1" "1.0e-1" "10e-2" "1e-01" "+1e-1" "1e+1" "0" "-0" "6.551e4" "1e-9"
+        "+inf" "Infinity",
+      Malformed "" "-" " 1e0" "1e0 " "1,5" "1_0e0" "e1" "0x1p3" "sNaN",
+      NotANumber "NaN" "nan" "-NaN",
+      OutOfRange "6.552e4" "-1e5" "1e999";
+    f8e4m3:
+      NotCanonical "4.48e2",
+      NotANumber "NaN",
+      Infinity "inf" "-Infinity",
+      OutOfRange "4.65e2" "1e3";
+    f6e2m3:
+      NotANumber "nan",
+      Infinity "inf",
+      OutOfRange "8e0";
+    f80:
+      NotCanonical "0.1",
+      NotANumber "NaN",
+      OutOfRange "1e5000";
+  }
+}
+
+/// Each value of the small formats has a text of its own, which reads as its bits, but a NaN, which
+/// has none; and the longest text has `MAX_LEN` characters.
+#[test]
+fn every_value_of_the_small_formats_has_one_text() {
+  let step = if tier().is_miri() { 251 } else { 1 };
+  macro_rules! check {
+    ($($float:ident: $bits:ident)+) => {$(
+      let mut longest = 0;
+      for bits in (0..1u32 << $float::BITS).step_by(step) {
+        let value = $float::from_bits(bits as $bits);
+        let text = CanonicalText(value).to_string();
+        let read = text.parse::<CanonicalText<$float>>();
+        if value.is_nan() {
+          assert_eq!(value.check(Token::new()), Err(DbError::NotANumber));
+          assert_eq!(read.err(), Some(DbError::NotANumber));
+          continue;
+        }
+        assert_eq!(value.check(Token::new()), Ok(()));
+        let read = read.map(|read| u32::from(read.0.to_bits()));
+        assert_eq!(read, Ok(bits), "{text}");
+        longest = longest.max(text.len());
+      }
+      if step == 1 {
+        assert_eq!(CanonicalText::<$float>::MAX_LEN, longest);
+      }
+    )+};
+  }
+  check! { f16: u16 bf16: u16 f8e4m3: u8 f8e5m2: u8 f6e2m3: u8 f6e3m2: u8 f4e2m1: u8 }
+
+  // A wrapper asks the value in it.
+  assert_eq!(
+    Wrapping(f16::NAN).check(Token::new()),
+    Err(DbError::NotANumber)
+  );
+  assert_eq!(f128::NAN.check(Token::new()), Err(DbError::NotANumber));
+  assert_eq!(Uint::<U7>::MAX.check(Token::new()), Ok(()));
+  assert_eq!(f16::from(CanonicalText(f16::ONE)), f16::ONE);
 }
 
 /// Reads every text of up to four symbols, of which a number has fourteen: those that read are the
