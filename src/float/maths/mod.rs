@@ -25,6 +25,7 @@ use crate::{RoundingMode, maths};
 pub use traits::FloatMaths;
 
 pub(super) mod algebraic;
+pub(super) mod circular;
 pub(super) mod exponential;
 mod fixed;
 mod ladder;
