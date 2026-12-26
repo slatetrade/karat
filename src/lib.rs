@@ -702,13 +702,14 @@
 //! [`AtomicFloat`], with an alias for each format, such as `AtomicF16`, holds a [`Float`], and
 //! [`AtomicF32`] and [`AtomicF64`] hold the native floats, with `fetch_add`, `fetch_sub`,
 //! `fetch_max`, `fetch_min`, `fetch_neg` and `fetch_abs`. `AtomicF80` and `AtomicF128` need the
-//! `portable-atomic` feature. [`AtomicBits`] provides atomic [`FixedBits`], sets of flags, with `fetch_and`, `fetch_or`,
-//! `fetch_xor` and `fetch_nand`, and with `bit_set`, `bit_clear` and `bit_toggle`, which change one
-//! bit and return its previous value. [`Atomic::get_mut`] and [`Atomic::get_mut_slice`] lend the
-//! values in atomics, [`Atomic::from_mut`] and [`Atomic::from_mut_slice`] lend values as atomics
-//! where the alignments agree, and [`Atomic::from_ptr`] makes an atomic of a pointer, as core's
-//! do. With the `serde` feature, `Atomic<T>` serializes and deserializes as `T`. With `schemars` it
-//! has the schema of `T`, and with `zeroize` a wipe leaves a zero in it.
+//! `portable-atomic` feature. [`AtomicBits`] provides atomic [`FixedBits`], sets of flags, with
+//! `fetch_and`, `fetch_or`, `fetch_xor` and `fetch_nand`, and with `bit_set`, `bit_clear` and
+//! `bit_toggle`, which change one bit and return its previous value. [`Atomic::get_mut`] and
+//! [`Atomic::get_mut_slice`] lend the values in atomics, [`Atomic::from_mut`] and
+//! [`Atomic::from_mut_slice`] lend values as atomics where the alignments agree, and
+//! [`Atomic::from_ptr`] makes an atomic of a pointer, as core's do. With the `serde` feature,
+//! `Atomic<T>` serializes and deserializes as `T`. With `schemars` it has the schema of `T`, and
+//! with `zeroize` a wipe leaves a zero in it.
 //!
 //! ```
 //! use core::sync::atomic::Ordering;

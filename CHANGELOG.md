@@ -80,9 +80,10 @@ FEATURES
   - `StandardUniform`, `OpenClosed01`, and `Open01` sample `Float` in every format and storage as
     they sample an `f32`: the multiples of `2^-n` in the interval, each with the same probability,
     where `n` is the precision of the format, or less where the format has no number so small.
-  - `UniformFloat` samples a range of `Float`: a uniform number, rounded into the format toward
-    negative infinity for `low..high`, which never gives `high`, and to nearest for `low..=high`. A
-    bound that is not finite and a width that is an infinity in `f128` are `Error::NonFinite`.
+  - `UniformFloat` samples a range of `Float`: a number on an even grid between the ends, as `rand`
+    does for an `f64`, rounded into the format toward negative infinity for `low..high`, which never
+    gives `high`, and to nearest for `low..=high`. A bound that is not finite and a width that is an
+    infinity in `f128` are `Error::NonFinite`.
   - One state of a generator gives the same value in every storage of a type, and the same `Float`
     on every target. The sequence can change in any release.
 - `Float`: with the `serde` feature, `Float` implements `Serialize` and `Deserialize`, in a form
