@@ -32,7 +32,9 @@ pub use traits::{
 };
 
 use crate::{
-  FromFloatError, int,
+  BinaryFloat, FromFloatError,
+  float::{convert, text::Shortest},
+  int,
   layout::{
     DigitBuf, DigitCount, DivIntermediate, InlineCore, Layout, LayoutDigits, Pick, Storage, Token,
     Widen, WidenRepr,
@@ -505,14 +507,29 @@ mod tests;
 /// magnitude that rounds beyond the largest `f32`, and a subnormal float or a zero for one that
 /// rounds below the smallest normal one.
 ///
+/// A float of any other format converts in the same two ways:
+/// [`round_from_float`](Self::round_from_float) reads the exact binary value of a
+/// [`Float`](crate::Float), an `f32` or an `f64`, and
+/// [`from_float_shortest`](Self::from_float_shortest) its shortest text, that of its own format. A
+/// decimal converts into any float with [`round_from`](crate::Float::round_from) of the float and
+/// its neighbors, rounded once with a mode, and into an [`f128`](crate::aliases::f128) with
+/// [`to_f128`](Self::to_f128). The shortest text of a narrow format has few digits: the
+/// [`f16`](crate::aliases::f16) 65504 reads as 65500 by its text and as 65504 by its value.
+///
+/// [`Up05`](RoundingMode::Up05) reads the last kept decimal digit when a float converts into a
+/// decimal, and the last bit of the float when a decimal converts into one.
+///
 /// ```
 /// use karat::{
 ///   Decimal, FromFloatError, RoundingMode,
-///   typenum::{U1, U2, U10, U26, U28},
+///   aliases::f16,
+///   bf16,
+///   typenum::{U1, U2, U8, U10, U26, U28},
 /// };
 ///
 /// type Price = Decimal<U10, U2>;
 /// type Fine = Decimal<U10, U28>;
+/// type Quote = Decimal<U10, U8>;
 ///
 /// let price: Price = "64250.5".parse()?;
 /// assert_eq!(price.to_f64(), 64250.5);
@@ -539,6 +556,18 @@ mod tests;
 ///
 /// assert_eq!(Price::round_from_f64(f64::NAN, RoundingMode::Down), Err(FromFloatError::Nan));
 /// assert_eq!(Price::round_from_f64(-0.0, RoundingMode::Down), Ok(Price::ZERO));
+///
+/// let tenth: Quote = "0.1".parse()?;
+/// let half = f16::round_from(&tenth, RoundingMode::HalfEven);
+/// assert_eq!(half.to_bits(), 0x2e66);
+/// assert_eq!(Quote::round_from_float(half, RoundingMode::HalfEven)?.to_string(), "0.09997559");
+/// assert_eq!(Quote::from_float_shortest(half, RoundingMode::HalfEven)?, tenth);
+///
+/// // A tie of `bf16`, decided by the mode.
+/// let tie: Quote = "1.00390625".parse()?;
+/// assert_eq!(bf16::round_from(&tie, RoundingMode::HalfEven).to_bits(), 0x3f80);
+/// assert_eq!(bf16::round_from(&tie, RoundingMode::HalfUp).to_bits(), 0x3f81);
+/// assert_eq!(Quote::from_float_shortest(tenth.to_f128(), RoundingMode::Down)?, tenth);
 /// # Ok::<(), Box<dyn core::error::Error>>(())
 /// ```
 ///
@@ -1090,7 +1119,7 @@ where
   /// the overflow of the sign, which every negative value but zero is for an unsigned storage.
   fn from_shortest(
     negative: bool,
-    digits: u64,
+    digits: u128,
     exponent: i32,
     mode: RoundingMode,
   ) -> Result<Self, FromFloatError> {
@@ -1100,9 +1129,9 @@ where
       FromFloatError::PosOverflow
     };
     // Zero, of either sign and in every mode, has no digit count, and this block has no zero of
-    // its storage but the one of a `u64`.
+    // its storage but the one of a `u128`.
     if digits == 0 {
-      let zero = 0u64.convert::<R::Inline>(Token::new());
+      let zero = 0u128.convert::<R::Inline>(Token::new());
       return Ok(Decimal::from_coeff(R::from_twin(zero, Token::new())));
     }
     // The place of the last digit in units of the last digit of the type. It and the count of
@@ -1121,16 +1150,16 @@ where
         None => return Err(overflow),
       }
     } else {
-      // A `u64` holds `10^19` and no higher power of ten.
+      // A `u128` holds `10^38` and no higher power of ten.
       let rounded = match u32::try_from(-places) {
-        Ok(dropped) if dropped <= 19 => {
-          let divisor = 10u64.pow(dropped);
+        Ok(dropped) if dropped <= 38 => {
+          let divisor = 10u128.pow(dropped);
           let (quotient, remainder) = (digits / divisor, digits % divisor);
-          quotient + int::u64::rounds_away(quotient, remainder, divisor, negative, mode) as u64
+          quotient + int::u128::rounds_away(quotient, remainder, divisor, negative, mode) as u128
         }
-        // `digits < 2^64 < 5 * 10^19`, so the quotient is zero, which ends in 0, and the
+        // `digits < 2^128 < 5 * 10^38`, so the quotient is zero, which ends in 0, and the
         // remainder is below half the divisor.
-        _ => rounding::increments(mode, negative, false, Ordering::Less, false, true) as u64,
+        _ => rounding::increments(mode, negative, false, Ordering::Less, false, true) as u128,
       };
       match rounded.checked_convert::<R::Inline>(Token::new()) {
         Some(coeff) if coeff.within_layout::<(I, F), R>(Token::new()) => coeff,
@@ -1199,7 +1228,7 @@ where
     // the sign, which the text of `-0.0` keeps and its digits do not.
     let parts = int::float::float_parts_f64(value)?;
     let (digits, exponent) = float::shortest(value);
-    Self::from_shortest(parts.negative, digits, exponent, mode)
+    Self::from_shortest(parts.negative, u128::from(digits), exponent, mode)
   }
 
   /// Converts the decimal that the shortest text of `value` names, as
@@ -1232,6 +1261,32 @@ where
     // The text of the `f32` itself: that of its `f64` has the digits that tell the value from the
     // other `f64`s, 17 for `0.1_f32`.
     let (digits, exponent) = float::shortest(value);
+    Self::from_shortest(parts.negative, u128::from(digits), exponent, mode)
+  }
+
+  /// Converts the decimal that the shortest text of `value`, a float of any format, names, rounded
+  /// once with `mode` to the fraction digits of the type. The text is the one of `value`'s own
+  /// format, which its `Display` writes: the [`f16`](crate::aliases::f16) nearest to 0.1 reads as
+  /// `0.1`. In a narrow format it has few digits, and is not the value: the `f16` 65504 reads as
+  /// 65500, and [`round_from_float`](Self::round_from_float) gives 65504.
+  ///
+  /// For interchange and display, not for arithmetic that must be exact.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`FromFloatError::Nan`] for NaN, [`Infinite`](FromFloatError::Infinite) for an
+  /// infinity, and for a rounded value outside the range of the type,
+  /// [`PosOverflow`](FromFloatError::PosOverflow) above [`MAX`](Self::MAX) and
+  /// [`NegOverflow`](FromFloatError::NegOverflow) below [`MIN`](Self::MIN), as every negative
+  /// rounded value is for an unsigned storage.
+  pub fn from_float_shortest<S: BinaryFloat>(
+    value: S,
+    mode: RoundingMode,
+  ) -> Result<Self, FromFloatError> {
+    // The parts first: they report a NaN and an infinity, which have no text of digits, and give
+    // the sign.
+    let parts = convert::finite(value.unpacked(Token::new()))?;
+    let Shortest { digits, exponent } = value.shortest(Token::new());
     Self::from_shortest(parts.negative, digits, exponent, mode)
   }
 }
