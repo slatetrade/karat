@@ -261,7 +261,12 @@ mod word;
 /// reference to one of them. It rounds the exact value of `x` once, whatever the two types are.
 /// `saturating_from`, `checked_from` and `exact_from` are the other forms of the table above, and
 /// `x.cast::<T>()` rounds to nearest, ties to even. These functions are generic, so they are not
-/// `const`; in a constant, convert through `f128`.
+/// `const`; in a constant, convert a float, or an integer whose value `f128` holds, through
+/// `f128`. A wider integer (more than 113 significant bits) rounds twice that way — for example,
+/// converting `2^113 + 1` to [`bf16`](crate::bf16) with
+/// [`RoundingMode::Up`](crate::RoundingMode::Up) through `f128` gives `0x7800` instead of `0x7801`
+/// — so in a constant convert its digits with `round_from_str` or `exact_from_str`, which are
+/// `const`.
 ///
 /// `x.widen::<T>()` converts into a format that holds every value of the format of `x`, which the
 /// compiler checks; [`FloatWidenFrom`] lists the pairs. Between two storages of one format, such
