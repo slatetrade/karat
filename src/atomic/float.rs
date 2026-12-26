@@ -57,9 +57,10 @@ impl<T: AtomicValue + BinaryFloat> Atomic<T> {
   /// Stores the maximum of the current value and `value`, returning the previous value.
   ///
   /// The maximum is that of [`BinaryFloat::max`]: `-0` is below `+0`, a NaN gives way to a number,
-  /// and of two NaNs the current one stays, quieted. Runs a compare-and-swap loop at every width,
-  /// loading and failing with [`Ordering::Relaxed`] and succeeding with `order`, which stores also
-  /// where the value does not change.
+  /// and of two NaNs the current one stays, quieted, or the result is the default NaN if one of
+  /// them is an unsupported [`X87`](crate::X87) encoding. Runs a compare-and-swap loop at every
+  /// width, loading and failing with [`Ordering::Relaxed`] and succeeding with `order`, which
+  /// stores also where the value does not change.
   #[inline]
   pub fn fetch_max(&self, value: T, order: Ordering) -> T {
     self.update(order, Ordering::Relaxed, |current| {
@@ -70,9 +71,10 @@ impl<T: AtomicValue + BinaryFloat> Atomic<T> {
   /// Stores the minimum of the current value and `value`, returning the previous value.
   ///
   /// The minimum is that of [`BinaryFloat::min`]: `-0` is below `+0`, a NaN gives way to a number,
-  /// and of two NaNs the current one stays, quieted. Runs a compare-and-swap loop at every width,
-  /// loading and failing with [`Ordering::Relaxed`] and succeeding with `order`, which stores also
-  /// where the value does not change.
+  /// and of two NaNs the current one stays, quieted, or the result is the default NaN if one of
+  /// them is an unsupported [`X87`](crate::X87) encoding. Runs a compare-and-swap loop at every
+  /// width, loading and failing with [`Ordering::Relaxed`] and succeeding with `order`, which
+  /// stores also where the value does not change.
   #[inline]
   pub fn fetch_min(&self, value: T, order: Ordering) -> T {
     self.update(order, Ordering::Relaxed, |current| {
