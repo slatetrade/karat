@@ -103,6 +103,17 @@ FEATURES
   `f128`; `Atomic<T>` has the schema of its value.
 - With the `zeroize` feature, `Float` implements `DefaultIsZeroes` in every storage (and a slice of
   floats is wiped too), becoming `+0`, and `Atomic<T>` implements `Zeroize`.
+- `Atomic<T>` for `Float` over a native storage, with the alias
+  `AtomicFloat<Exponent, Significand, Encoding, Repr>` and one for each format, `AtomicF16` to
+  `AtomicF4E2M1`, and for `f32` and `f64`, `AtomicF32` and `AtomicF64`: `fetch_add` and
+  `fetch_sub`, rounded to nearest, for the floats that have a NaN; `fetch_max` and `fetch_min`,
+  which order `-0` below `+0` and pass over a NaN; `fetch_neg` and `fetch_abs`; and `as_bits`, the
+  cell itself, where the format fills its storage. The exchanges compare bits. `AtomicF80` and
+  `AtomicF128` need the `portable-atomic` feature.
+- `Atomic<T>`: the casts of core's atomics, as `const fn`s: `get_mut` and `get_mut_slice` lend the
+  values in atomics, `from_mut` and `from_mut_slice` lend values as atomics, and `from_ptr` makes
+  an atomic of a pointer. `from_mut` and `from_mut_slice` exist where a value is aligned as its
+  atomic is: not for 128 bits, and not for 64 bits on 32-bit x86 Linux, for example.
 
 PERFORMANCE
 

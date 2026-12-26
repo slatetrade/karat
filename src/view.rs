@@ -3,6 +3,9 @@
 //! Every `unsafe` block and `unsafe impl` for viewing an inner type as its transparent wrapper (and
 //! back) lives in this module, governed by the [`Transparent`] contract and compile-time size and
 //! alignment assertions in every generic cast.
+//!
+//! The casts between a value and its atomic are in the submodule `atomic`, under a contract of
+//! their own: a value of an atomic may have an invariant, and a [`Transparent`] type may not.
 
 #[cfg(any(feature = "std", feature = "alloc"))]
 use core::mem::ManuallyDrop;
@@ -16,6 +19,27 @@ use std::sync::Arc;
 use std::{boxed::Box, rc::Rc, vec::Vec};
 
 use crate::{FixedBits, Saturating, Uint, Wrapping};
+
+#[cfg(any(
+  target_has_atomic = "8",
+  target_has_atomic = "16",
+  target_has_atomic = "32",
+  target_has_atomic = "64"
+))]
+pub(crate) mod atomic;
+// Core has no compare-and-swap here, and `portable-atomic` may have it.
+#[cfg(all(
+  feature = "portable-atomic",
+  not(any(
+    target_has_atomic = "8",
+    target_has_atomic = "16",
+    target_has_atomic = "32",
+    target_has_atomic = "64"
+  ))
+))]
+portable_atomic::cfg_has_atomic_cas! {
+  pub(crate) mod atomic;
+}
 
 /// A wrapper type whose layout, bit validity, interior mutability and drop glue are identical to
 /// [`Self::Inner`].

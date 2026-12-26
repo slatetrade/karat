@@ -778,7 +778,8 @@ pub struct Float<
 > {
   // The `1 + Exponent + Significand` bits of the encoding, sign on top; every bit of `Repr` at
   // index `BITS` or above is zero. A logical invariant, as `Uint`'s is: no `unsafe` code relies
-  // on it. Only this module and its submodules write the field.
+  // on it. Only this module, its submodules, and the atomics in `atomic`, with the storage that a
+  // cell holds, which is always that of a value of the format, write the field.
   pub(crate) repr: Repr,
   format: PhantomData<(Exponent, Significand, Encoding)>,
 }
