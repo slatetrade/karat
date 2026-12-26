@@ -22,14 +22,14 @@ use karat::{
 
 #[test]
 fn policy_modes_and_layout() {
-  assert_eq!(Up::MODE, RoundingMode::Up);
-  assert_eq!(Down::MODE, RoundingMode::Down);
-  assert_eq!(Ceiling::MODE, RoundingMode::Ceiling);
-  assert_eq!(Floor::MODE, RoundingMode::Floor);
-  assert_eq!(HalfUp::MODE, RoundingMode::HalfUp);
-  assert_eq!(HalfDown::MODE, RoundingMode::HalfDown);
-  assert_eq!(HalfEven::MODE, RoundingMode::HalfEven);
-  assert_eq!(Up05::MODE, RoundingMode::Up05);
+  assert_eq!(<Up as RoundingPolicy>::MODE, RoundingMode::Up);
+  assert_eq!(<Down as RoundingPolicy>::MODE, RoundingMode::Down);
+  assert_eq!(<Ceiling as RoundingPolicy>::MODE, RoundingMode::Ceiling);
+  assert_eq!(<Floor as RoundingPolicy>::MODE, RoundingMode::Floor);
+  assert_eq!(<HalfUp as RoundingPolicy>::MODE, RoundingMode::HalfUp);
+  assert_eq!(<HalfDown as RoundingPolicy>::MODE, RoundingMode::HalfDown);
+  assert_eq!(<HalfEven as RoundingPolicy>::MODE, RoundingMode::HalfEven);
+  assert_eq!(<Up05 as RoundingPolicy>::MODE, RoundingMode::Up05);
 
   assert_eq!(<ModUp as ModRoundingPolicy>::MODE, RoundingMode::Up);
   assert_eq!(<ModDown as ModRoundingPolicy>::MODE, RoundingMode::Down);
