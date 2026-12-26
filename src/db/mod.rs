@@ -100,7 +100,8 @@
 //! - `raw_sql` of `sqlx` reads the numbers, the texts and their arrays, and no bytes.
 //! - A `Decimal` and a `Scaled` read a number that they hold exactly, and nothing else. A `Decimal`
 //!   writes every fraction digit of its type, and a `Scaled` keeps its scale, to 16383, in a column
-//!   without one.
+//!   without one. A scale below the number of the value's own fraction digits is written as that
+//!   number, so 1.25 at the scale 0 reads back at the scale 2.
 //! - PostgreSQL rounds a value to the scale of the column when it is written, without an error:
 //!   1.005 becomes 1.01 in `NUMERIC(10, 2)`. Give the column the scale of the type.
 //! - A quotient, `avg` included, is rounded by the server and reads without an error where the type
@@ -371,6 +372,9 @@ mod sealed {
     /// The number of digits of the coefficient. The name is its own, so that `T::DIGITS` stays that
     /// of `FixedDecimal` where both are bounds of `T`.
     const COEFFICIENT_DIGITS: u32;
+
+    /// Whether the type is signed. The name is its own for the same reason.
+    const COEFFICIENT_SIGNED: bool;
 
     /// The coefficient, if an `i64` holds it, as it does up to 18 digits.
     fn coefficient(&self, token: Token) -> Option<i64>;
