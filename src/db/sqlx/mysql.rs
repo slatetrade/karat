@@ -3,9 +3,9 @@
 
 extern crate alloc;
 
-use core::fmt::{Display, Write as _};
+use core::fmt::{self, Display, Write};
 
-use self::alloc::{string::String, vec::Vec};
+use self::alloc::vec::Vec;
 use ::sqlx::{
   Decode, Encode, MySql, Type, TypeInfo, ValueRef,
   encode::IsNull,
@@ -45,6 +45,10 @@ const ROUNDED: &[Kind] = &[Kind::Decimal, Kind::Float, Kind::Double];
 
 impl Kind {
   fn of(ty: &MySqlTypeInfo) -> Option<Self> {
+    // `u64` is also compatible with `YEAR` and `BIT`, neither of which is an integer amount.
+    if matches!(ty.name(), "YEAR" | "BIT") {
+      return None;
+    }
     if <i64 as Type<MySql>>::compatible(ty) {
       return Some(Self::Signed);
     }
@@ -232,11 +236,33 @@ decode! {
 /// The longest text of a `DECIMAL`: a sign, 65 digits and the point.
 const DECIMAL_LEN: usize = 67;
 
+/// A stack buffer for the text of a `DECIMAL`.
+struct DecimalText {
+  bytes: [u8; DECIMAL_LEN],
+  len: usize,
+}
+
+impl Write for DecimalText {
+  fn write_str(&mut self, part: &str) -> fmt::Result {
+    let end = match self.len.checked_add(part.len()) {
+      Some(end) if end <= self.bytes.len() => end,
+      _ => return Err(fmt::Error),
+    };
+    self.bytes[self.len..end].copy_from_slice(part.as_bytes());
+    self.len = end;
+    Ok(())
+  }
+}
+
 /// Writes `number` as a `DECIMAL`.
 fn write_decimal(number: &impl Display, buf: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
-  let mut text = String::with_capacity(DECIMAL_LEN);
+  let mut text = DecimalText {
+    bytes: [0; DECIMAL_LEN],
+    len: 0,
+  };
   write!(text, "{number}")?;
-  <String as Encode<'_, MySql>>::encode(text, buf)
+  let text = core::str::from_utf8(&text.bytes[..text.len])?;
+  <&str as Encode<'_, MySql>>::encode(text, buf)
 }
 
 /// Writes an integer of `bits` bits, the low bytes of `word`, which has copies of the sign above

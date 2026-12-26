@@ -28,8 +28,8 @@ use self::alloc::boxed::Box;
 use super::{
   CanonicalText, Coefficient, CoefficientValue, DbError, OrderedBytes, OrderedValue, TextValue,
   bytes::{read_bits, read_seq},
-  number::{FromNumber, Number},
-  pg_wire::{PgNumeric, encode_decimal, encode_integer, encode_scaled},
+  number::FromNumber,
+  pg_wire::{PgNumeric, binary_number, encode_decimal, encode_integer, encode_scaled},
   sealed::FitsCoefficient,
 };
 use crate::{
@@ -119,24 +119,6 @@ fn extend_streamed_bytes(out: &mut BytesMut, len: usize, mut byte_at: impl FnMut
 // Reading a number
 // ============================================================================
 
-/// The number in `raw`, which has the type `ty`, in its binary format.
-fn number<'a>(ty: &Type, raw: &'a [u8]) -> Result<Number<'a>, DbError> {
-  Ok(match *ty {
-    Type::INT2 => i64::from(i16::from_be_bytes(all_of(raw)?)).into(),
-    Type::INT4 => i64::from(i32::from_be_bytes(all_of(raw)?)).into(),
-    Type::INT8 => i64::from_be_bytes(all_of(raw)?).into(),
-    Type::FLOAT4 => f32::from_be_bytes(all_of(raw)?).into(),
-    Type::FLOAT8 => f64::from_be_bytes(all_of(raw)?).into(),
-    Type::NUMERIC => Number::Numeric(raw),
-    _ => return Err(DbError::UnexpectedType),
-  })
-}
-
-/// `raw` as an array, or the error of a value with more or fewer bytes than its type has.
-fn all_of<const N: usize>(raw: &[u8]) -> Result<[u8; N], DbError> {
-  raw.try_into().map_err(|_| DbError::Malformed)
-}
-
 /// Implements `FromSql` for types that read a number, each with the PostgreSQL types that it reads.
 macro_rules! read_numbers {
   ($([$($generics:tt)*] [$($number:tt)*] [$($bounds:tt)*]: $($ty:ident)|+;)+) => {$(
@@ -151,7 +133,7 @@ macro_rules! read_numbers {
         if !<Self as FromSql<'a>>::accepts(ty) {
           return Err(Box::new(WrongType::new::<Self>(ty.clone())));
         }
-        Ok(Self::from_number(number(ty, raw)?)?)
+        Ok(Self::from_number(binary_number(ty.oid(), raw)?)?)
       }
 
       #[inline]
