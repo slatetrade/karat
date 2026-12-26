@@ -453,6 +453,8 @@ mod word;
 ///   `log` to any base;
 /// - the powers `powf` and `powi`, the roots `nth_root` and `cbrt`, and `compound`, which is
 ///   `(1 + x)^n`;
+/// - `sin`, `cos`, `tan` and the pair `sin_cos` of an angle in radians, and of one in half turns:
+///   `sin_pi`, `cos_pi`, `tan_pi` and `sin_cos_pi`;
 /// - `hypot`, the length of a hypotenuse, and `recip_sqrt`, the reciprocal of a square root.
 ///
 /// The `_round` form of each, as `exp_round`, takes a [`RoundingMode`](crate::RoundingMode), and
@@ -494,6 +496,11 @@ mod word;
 /// let interest = bf16::from_f64(0.001);
 /// assert_eq!(interest.compound(365).to_bits(), 0x3fb8); // 1.4375
 /// assert!((bf16::ONE + interest).powi(365) == bf16::ONE);
+/// // Every digit of the angle counts: 65504 radians are 10425 turns and a rest.
+/// assert_eq!(f16::MAX.sin().to_bits(), 0x3bce);
+/// // In half turns, the sine and the cosine of a quarter turn are exact.
+/// let (sin, cos) = f16::from_f64(0.5).sin_cos_pi();
+/// assert!(sin == f16::ONE && cos == f16::ZERO);
 /// // E4M3 has no infinity: the logarithm of a zero is its NaN, with a sign.
 /// assert_eq!(f8e4m3::ZERO.ln().to_bits(), 0xff);
 /// # }

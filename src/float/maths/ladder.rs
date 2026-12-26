@@ -76,20 +76,27 @@ impl<const N: usize> Approx<N> {
 
 /// The evaluations of the function `$name`, for operands past its special values and cutoffs.
 ///
-/// `$at` evaluates it in a number of limbs, and `$exact` gives its result where that is a
+/// `$at` evaluates it in a number of limbs, `at<F>` for one that reads the format, and `$exact` gives its result where that is a
 /// breakpoint, which no evaluation tells. The first evaluation has one limb for the formats of up
 /// to 32 bits, two for `f64` and `f80`, and three for `f128`. `$again` is what follows it: `$small`
 /// limbs for the formats of 16 bits or fewer, and for the others ten, but for `f32` two before
 /// them.
 macro_rules! ladder {
-  ($name:ident, $again:ident, $at:ident, $exact:ident, $small:literal, ($($x:ident: $t:ty),+)) => {
+  (
+    $name:ident,
+    $again:ident,
+    $at:ident $(<$format:ident>)?,
+    $exact:ident,
+    $small:literal,
+    ($($x:ident: $t:ty),+)
+  ) => {
     const fn $name<F: Spec>($($x: $t),+) -> Unpacked {
       let first = if F::BITS <= 32 {
-        $at::<1>($($x),+).unrounded(F::PRECISION)
+        $at::<$($format,)? 1>($($x),+).unrounded(F::PRECISION)
       } else if F::PRECISION <= 64 {
-        $at::<2>($($x),+).unrounded(F::PRECISION)
+        $at::<$($format,)? 2>($($x),+).unrounded(F::PRECISION)
       } else {
-        $at::<3>($($x),+).unrounded(F::PRECISION)
+        $at::<$($format,)? 3>($($x),+).unrounded(F::PRECISION)
       };
       if let Some(value) = first {
         return value;
@@ -104,14 +111,14 @@ macro_rules! ladder {
     #[inline(never)]
     const fn $again<F: Spec>($($x: $t),+) -> Unpacked {
       if F::BITS <= 16 {
-        return $at::<$small>($($x),+).last(F::PRECISION);
+        return $at::<$($format,)? $small>($($x),+).last(F::PRECISION);
       }
       if F::BITS == 32
-        && let Some(value) = $at::<2>($($x),+).unrounded(F::PRECISION)
+        && let Some(value) = $at::<$($format,)? 2>($($x),+).unrounded(F::PRECISION)
       {
         return value;
       }
-      $at::<10>($($x),+).last(F::PRECISION)
+      $at::<$($format,)? 10>($($x),+).last(F::PRECISION)
     }
   };
 }
@@ -126,7 +133,7 @@ macro_rules! unary {
     $again:ident,
     $special:ident,
     $cutoff:ident,
-    $at:ident,
+    $at:ident $(<$format:ident>)?,
     $exact:ident
   ) => {
     pub(in crate::float) const fn $name<F: Spec>(x: u128) -> Value {
@@ -140,7 +147,14 @@ macro_rules! unary {
       Value::Number($ladder::<F>(x))
     }
 
-    $crate::float::maths::ladder::ladder!($ladder, $again, $at, $exact, 1, (x: Unpacked));
+    $crate::float::maths::ladder::ladder!(
+      $ladder,
+      $again,
+      $at $(<$format>)?,
+      $exact,
+      1,
+      (x: Unpacked)
+    );
   };
 }
 
