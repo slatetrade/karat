@@ -1,7 +1,8 @@
 //! `rand` (`0.10`, `no_std`) distributions and unbiased uniform range samplers for karat's types.
 //!
 //! All implementations depend only on `rand` with `default-features = false` (`rand_core` in
-//! `core`), work on 16-, 32-, and 64-bit targets, and never introduce modulo bias:
+//! `core`), work on 16-, 32-, and 64-bit targets, and never introduce modulo bias for this crate's
+//! own types:
 //!
 //! - [`StandardUniform`] samples [`Uint`], [`Int`], [`FixedBits`], [`FixedBytes`], and
 //!   [`FixedHash`] uniformly over all `2^Bits` canonical bit patterns (masking or sign-extending
@@ -10,18 +11,22 @@
 //!   uniformly over all non-zero values via rejection sampling on the inline storage.
 //! - [`StandardUniform`] samples [`Decimal`] uniformly over all representable coefficients in
 //!   `MIN..=MAX` via unbiased rejection sampling.
-//! - [`StandardUniform`] samples [`Wrapping`], [`Saturating`], and [`Rounded`] by delegating to
-//!   their inner types.
+//! - [`StandardUniform`] samples [`Wrapping`], [`Saturating`], and [`Rounded`] as their inner type
+//!   does; for a native integer that is `rand`'s own algorithm and its use of the generator.
 //! - [`StandardUniform`], `OpenClosed01`, and `Open01` sample [`Float`](crate::Float) as they do an
 //!   `f32`: the multiples of `2^-n` in the interval, each with the same probability, for the
 //!   precision `n` of the format, or fewer bits where it has no number so small.
 //! - [`SampleUniform`] and [`UniformSampler`] (backing `rand::distr::Uniform` and
-//!   `RngExt::random_range`) are implemented for [`Uint`], [`Int`], [`Decimal`], [`Wrapping`],
-//!   [`Saturating`], and [`Rounded`] using bit-masked rejection sampling over the exact span
-//!   `high - low` (handling full-width `MIN..=MAX` spans without overflow, single-value ranges
-//!   with zero RNG draws, and returning [`Error::EmptyRange`] on empty intervals).
-//! - [`UniformFloat`] samples a range of [`Float`](crate::Float): a number that is uniform between
-//!   the ends, rounded into the format.
+//!   `RngExt::random_range`) are implemented for [`Uint`], [`Int`], and [`Decimal`] using
+//!   bit-masked rejection sampling without a bias over the exact span `high - low` (handling
+//!   full-width `MIN..=MAX` spans without overflow, single-value ranges with zero RNG draws, and
+//!   returning [`Error::EmptyRange`] on empty intervals).
+//! - [`SampleUniform`] and [`UniformSampler`] for [`Wrapping`], [`Saturating`], and [`Rounded`]
+//!   delegate to the inner type's sampler. For a native integer that is `rand`'s own algorithm,
+//!   with its tiny bias and its use of the generator; the "without a bias" promise is for this
+//!   crate's own types.
+//! - [`UniformFloat`] samples a range of [`Float`](crate::Float): a number on an even grid between
+//!   the ends, rounded into the format. Its own text says how fine the grid is.
 //!
 //! One state of a generator gives the same value in every storage of a type, and the same
 //! [`Float`](crate::Float) on every target. The sequence can change in any release.
@@ -419,6 +424,10 @@ where
   }
 }
 
+/// Samples [`Wrapping<T>`](Wrapping) as the inner type `T` does.
+///
+/// For a native integer that is `rand`'s own algorithm and its use of the generator; the
+/// "without a bias" promise is for this crate's own types.
 #[cfg_attr(docsrs, doc(cfg(feature = "rand")))]
 impl<T> Distribution<Wrapping<T>> for StandardUniform
 where
@@ -430,6 +439,10 @@ where
   }
 }
 
+/// Samples [`Saturating<T>`](Saturating) as the inner type `T` does.
+///
+/// For a native integer that is `rand`'s own algorithm and its use of the generator; the
+/// "without a bias" promise is for this crate's own types.
 #[cfg_attr(docsrs, doc(cfg(feature = "rand")))]
 impl<T> Distribution<Saturating<T>> for StandardUniform
 where
@@ -441,6 +454,10 @@ where
   }
 }
 
+/// Samples [`Rounded<D, P>`](Rounded) as the inner type `D` does.
+///
+/// For a native integer that is `rand`'s own algorithm and its use of the generator; the
+/// "without a bias" promise is for this crate's own types.
 #[cfg_attr(docsrs, doc(cfg(feature = "rand")))]
 impl<D, P> Distribution<Rounded<D, P>> for StandardUniform
 where
@@ -969,6 +986,10 @@ where
 // ============================================================================
 
 /// The [`UniformSampler`] back-end for [`Wrapping<T>`](Wrapping), over the sampler `S` of `T`.
+///
+/// Samples as the inner type `T` does: for a native integer that is `rand`'s own algorithm, with
+/// its tiny bias and its use of the generator. The "without a bias" promise is for this crate's
+/// own types.
 #[cfg_attr(docsrs, doc(cfg(feature = "rand")))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UniformWrapping<S> {
@@ -1032,12 +1053,20 @@ where
   }
 }
 
+/// Samples a range of [`Wrapping<T>`](Wrapping) as the inner type `T` does.
+///
+/// For a native integer that is `rand`'s own algorithm, with its tiny bias and its use of the
+/// generator; the "without a bias" promise is for this crate's own types.
 #[cfg_attr(docsrs, doc(cfg(feature = "rand")))]
 impl<T: SampleUniform> SampleUniform for Wrapping<T> {
   type Sampler = UniformWrapping<T::Sampler>;
 }
 
 /// The [`UniformSampler`] back-end for [`Saturating<T>`](Saturating), over the sampler `S` of `T`.
+///
+/// Samples as the inner type `T` does: for a native integer that is `rand`'s own algorithm, with
+/// its tiny bias and its use of the generator. The "without a bias" promise is for this crate's
+/// own types.
 #[cfg_attr(docsrs, doc(cfg(feature = "rand")))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UniformSaturating<S> {
@@ -1101,12 +1130,20 @@ where
   }
 }
 
+/// Samples a range of [`Saturating<T>`](Saturating) as the inner type `T` does.
+///
+/// For a native integer that is `rand`'s own algorithm, with its tiny bias and its use of the
+/// generator; the "without a bias" promise is for this crate's own types.
 #[cfg_attr(docsrs, doc(cfg(feature = "rand")))]
 impl<T: SampleUniform> SampleUniform for Saturating<T> {
   type Sampler = UniformSaturating<T::Sampler>;
 }
 
 /// The [`UniformSampler`] back-end for [`Rounded<D, P>`](Rounded), over the sampler `S` of `D`.
+///
+/// Samples as the inner type `D` does: for a native integer that is `rand`'s own algorithm, with
+/// its tiny bias and its use of the generator. The "without a bias" promise is for this crate's
+/// own types.
 #[cfg_attr(docsrs, doc(cfg(feature = "rand")))]
 pub struct UniformRounded<S, P> {
   inner: S,
@@ -1207,6 +1244,10 @@ where
   }
 }
 
+/// Samples a range of [`Rounded<D, P>`](Rounded) as the inner type `D` does.
+///
+/// For a native integer that is `rand`'s own algorithm, with its tiny bias and its use of the
+/// generator; the "without a bias" promise is for this crate's own types.
 #[cfg_attr(docsrs, doc(cfg(feature = "rand")))]
 impl<D: SampleUniform, P> SampleUniform for Rounded<D, P> {
   type Sampler = UniformRounded<D::Sampler, P>;
