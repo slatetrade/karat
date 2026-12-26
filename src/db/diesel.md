@@ -25,10 +25,11 @@ A schema says what each column holds, as `diesel print-schema` writes it, and th
 
 | Type | In the schema | Reads |
 |---|---|---|
-| [`Decimal`](crate::Decimal), [`Scaled`](crate::Scaled) | `Numeric` | `Numeric` |
+| [`Decimal`](crate::Decimal), [`Scaled`](crate::Scaled) | `Numeric`; on MySQL and MariaDB with at most 65 digits, 30 of them after the point | `Numeric` |
 | [`Rounded`](crate::Rounded) | `Numeric` | `Numeric`, `Float` and `Double`, rounded once |
 | [`Uint`](crate::Uint) to 15, 31 and 63 bits, [`Int`](crate::Int) to 16, 32 and 64 | `SmallInt`, `Integer`, `BigInt`, and `Numeric` | the same four, whatever its width |
-| wider integers | `Numeric` | the same four |
+| the same on MySQL and MariaDB | also `TinyInt`, for a `Uint` to 7 bits and an `Int` to 8, and for a `Uint` to 8, 16, 32 and 64 bits `Unsigned<TinyInt>`, `Unsigned<SmallInt>`, `Unsigned<Integer>` and `Unsigned<BigInt>` | all of these |
+| wider integers | `Numeric`; on MySQL and MariaDB a `Uint` to 215 bits and an `Int` to 216 | the same |
 | [`NonZeroUint`](crate::NonZeroUint), [`NonZeroInt`](crate::NonZeroInt) | as the integer | as the integer; zero is an error |
 | [`FixedBytes`](crate::FixedBytes), [`FixedHash`](crate::FixedHash), [`FixedBits`](crate::FixedBits), [`OrderedBytes`] | `Binary` | `Binary` |
 | [`CanonicalText`] | `Text` | `Text` |
@@ -90,6 +91,10 @@ fn above(connection: &mut PgConnection, limit: Price) -> QueryResult<Vec<Account
   One that the table does not name is [`UnexpectedType`](DbError::UnexpectedType).
 - `max`, `gt` and `order` go by the characters on a `Text` column. For a `Numeric` and a `Binary`
   `diesel` has no `max` and no `min`: `sql::<Nullable<Numeric>>("max(price)")`.
+- **On MySQL and MariaDB a wrong schema is converted, and not refused,** before this crate sees the
+  value: the table below.
+- On MySQL and MariaDB `cast::<Numeric>()` is `CAST(… AS decimal)`, a `DECIMAL(10, 0)`: from 10^10
+  on the server answers 9999999999, without an error, and a [`Coefficient`] reads that too.
 - `Vec<T>` and `Vec<Option<T>>` are the arrays of PostgreSQL. An array over a domain needs a cast,
   `prices::numeric[]`. A range of these types is written and not read, since `diesel` reads a range
   of its own types alone.
@@ -109,3 +114,24 @@ fn above(connection: &mut PgConnection, limit: Price) -> QueryResult<Vec<Account
   }
   # assert_eq!(refusal(&Error::NotFound), None);
   ```
+
+On MySQL and MariaDB `diesel` hands over a number as the type of its column, whichever number the
+schema names, but for `Double`. For every other pair the client library of the database converts the
+value to what the schema says:
+
+| The column | In the schema | Read, without an error |
+|---|---|---|
+| `VARCHAR` `12.50` | `BigInt`, or another integer type | 12, and as a [`Coefficient`] 0.00000012: the client library of MySQL reads the digits up to the first other character. That of MariaDB gives an error |
+| `VARCHAR(32)` | `Binary` | an `H256` whose bytes are the characters |
+| `BIGINT` 12345678 | `Binary` | its characters as the bytes of the `OrderedBytes<Uint<U64>>` 3544952156018063160. A decimal refuses bytes of another length, and those that do not begin with its scale |
+| `BIGINT` 250000000, the coefficient of 2.5 | `Text` | the `CanonicalText` 250000000 |
+| `BIGINT` 250000000 | `Double` | the [`Rounded`](crate::Rounded) 250000000, where an integer column is an error under every other type |
+| `FLOAT` 0.1 | `Double` | 0.10000000149011612, which is 0.11 in two digits with [`Up`](crate::Up) |
+| `DECIMAL` 1234567890.12345678 | `Double` | 1234567890.1234567 |
+
+Under `Text` every number is its text, and under `Binary` the bytes of that text. Under `Double`
+every number is a float first.
+
+So let `diesel print-schema` write the schema. And `diesel` does not tell bytes from a text, in a
+statement in SQL neither: a `BLOB` is read as a [`CanonicalText`], and the characters of a text as
+the bytes of a [`FixedBytes`](crate::FixedBytes), a hash or an [`OrderedBytes`] of their length.

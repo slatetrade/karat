@@ -49,7 +49,8 @@ pub(crate) mod unsigned;
   feature = "std",
   feature = "alloc",
   feature = "async-graphql",
-  feature = "postgres-types"
+  feature = "diesel-mariadb",
+  feature = "diesel-mysql",
   feature = "diesel-postgres",
   feature = "postgres-types",
   feature = "sqlx-postgres"

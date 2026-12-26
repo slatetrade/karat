@@ -730,6 +730,8 @@ macro_rules! limb_layer {
     /// `acc = acc * m + c`; the carry limb.
     #[cfg(any(
       test,
+      feature = "diesel-mariadb",
+      feature = "diesel-mysql",
       feature = "diesel-postgres",
       feature = "postgres-types",
       feature = "sqlx-any",

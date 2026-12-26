@@ -14,10 +14,21 @@ use ::diesel::{
 
 use crate::{Rounded, Saturating, Wrapping};
 
-#[cfg(feature = "diesel-postgres")]
+#[cfg(any(
+  feature = "diesel-mariadb",
+  feature = "diesel-mysql",
+  feature = "diesel-postgres"
+))]
+#[macro_use]
 mod backend;
-#[cfg(feature = "diesel-postgres")]
+#[cfg(any(
+  feature = "diesel-mariadb",
+  feature = "diesel-mysql",
+  feature = "diesel-postgres"
+))]
 mod buffer;
+#[cfg(any(feature = "diesel-mariadb", feature = "diesel-mysql"))]
+pub(super) mod mysql;
 #[cfg(feature = "diesel-postgres")]
 pub(super) mod postgres;
 
