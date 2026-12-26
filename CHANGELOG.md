@@ -76,6 +76,7 @@ FIXES
 - GraphQL scalar `is_valid` performs full value validation matching `parse`, so malformed scalar
   arguments are rejected during request validation before any resolver runs.
 - `FloatLayout` is sealed against downstream implementations with local storage types.
+- An unsigned `Coefficient` refuses the text `-0` as `DbError::Negative` instead of reading zero.
 
 # 0.1.0 (December 26th, 2026)
 
