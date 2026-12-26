@@ -9,8 +9,9 @@
 //! Nothing here takes the heap: a decimal and its groups fit buffers on the stack, and the encoder
 //! of the integers, in `pg_wire`, chooses the place of theirs.
 
-use core::{cmp::Ordering, convert::Infallible, fmt};
+use core::{cmp::Ordering, convert::Infallible};
 
+use super::DbError;
 use crate::{
   Decimal, Int, IntRepr, Layout, RoundingMode, Scaled, Storage, Uint, UintRepr,
   decimal::extract_coeff_mag_sign,
@@ -41,111 +42,6 @@ const CHUNK: u64 = NBASE.pow(4);
 /// The most groups of a decimal, whose 308 digits can start and end in a group that they do not
 /// fill.
 const DECIMAL_GROUPS: usize = 78;
-
-/// Error returned when encoding or decoding PostgreSQL binary `NUMERIC` or integer values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum PgNumericError {
-  /// The binary wire payload is truncated, has trailing bytes, invalid header fields, an
-  /// unrecognized sign tag, a base-10000 digit outside `0..=9999`, digits below its display scale,
-  /// or an invalid `INT2`/`INT4`/`INT8` byte length.
-  InvalidWireFormat,
-  /// The PostgreSQL `NUMERIC` value is `NaN`, which finite decimals and integers cannot represent.
-  NotANumber,
-  /// The PostgreSQL `NUMERIC` value is `+Infinity` or `-Infinity`, which finite decimals and
-  /// integers cannot represent.
-  Infinity,
-  /// A negative non-zero value cannot be represented in an unsigned decimal or unsigned integer.
-  NegativeUnsigned,
-  /// Zero cannot be represented in a non-zero integer (`NonZeroUint` or `NonZeroInt`).
-  ZeroForNonZero,
-  /// The PostgreSQL `NUMERIC` value has non-zero fractional digits beyond the target type's
-  /// precision.
-  PrecisionLoss,
-  /// The value exceeds the representable range of the target type or PostgreSQL's binary
-  /// `NUMERIC` capacity.
-  Overflow,
-  /// The display scale of a [`Scaled`](crate::Scaled) decimal exceeds PostgreSQL's binary
-  /// `NUMERIC` `dscale` limit (`16383`).
-  ScaleOverflow,
-}
-
-impl PgNumericError {
-  /// Returns `true` if this value is of type `InvalidWireFormat`. Returns `false` otherwise
-  #[must_use]
-  #[inline]
-  pub const fn is_invalid_wire_format(&self) -> bool {
-    matches!(self, Self::InvalidWireFormat)
-  }
-
-  /// Returns `true` if this value is of type `NotANumber`. Returns `false` otherwise
-  #[must_use]
-  #[inline]
-  pub const fn is_not_a_number(&self) -> bool {
-    matches!(self, Self::NotANumber)
-  }
-
-  /// Returns `true` if this value is of type `Infinity`. Returns `false` otherwise
-  #[must_use]
-  #[inline]
-  pub const fn is_infinity(&self) -> bool {
-    matches!(self, Self::Infinity)
-  }
-
-  /// Returns `true` if this value is of type `NegativeUnsigned`. Returns `false` otherwise
-  #[must_use]
-  #[inline]
-  pub const fn is_negative_unsigned(&self) -> bool {
-    matches!(self, Self::NegativeUnsigned)
-  }
-
-  /// Returns `true` if this value is of type `ZeroForNonZero`. Returns `false` otherwise
-  #[must_use]
-  #[inline]
-  pub const fn is_zero_for_non_zero(&self) -> bool {
-    matches!(self, Self::ZeroForNonZero)
-  }
-
-  /// Returns `true` if this value is of type `PrecisionLoss`. Returns `false` otherwise
-  #[must_use]
-  #[inline]
-  pub const fn is_precision_loss(&self) -> bool {
-    matches!(self, Self::PrecisionLoss)
-  }
-
-  /// Returns `true` if this value is of type `Overflow`. Returns `false` otherwise
-  #[must_use]
-  #[inline]
-  pub const fn is_overflow(&self) -> bool {
-    matches!(self, Self::Overflow)
-  }
-
-  /// Returns `true` if this value is of type `ScaleOverflow`. Returns `false` otherwise
-  #[must_use]
-  #[inline]
-  pub const fn is_scale_overflow(&self) -> bool {
-    matches!(self, Self::ScaleOverflow)
-  }
-}
-
-impl fmt::Display for PgNumericError {
-  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    f.write_str(match self {
-      Self::InvalidWireFormat => "invalid PostgreSQL binary wire format",
-      Self::NotANumber => "PostgreSQL NUMERIC NaN cannot be converted to the target type",
-      Self::Infinity => "PostgreSQL NUMERIC infinity cannot be converted to the target type",
-      Self::NegativeUnsigned => "negative value cannot be converted to an unsigned target type",
-      Self::ZeroForNonZero => "zero value cannot be converted to a non-zero integer type",
-      Self::PrecisionLoss => {
-        "PostgreSQL NUMERIC value cannot be represented without precision loss"
-      }
-      Self::Overflow => "value is out of range of the target type",
-      Self::ScaleOverflow => "decimal display scale exceeds PostgreSQL NUMERIC limit (16383)",
-    })
-  }
-}
-
-impl core::error::Error for PgNumericError {}
 
 /// A finite value in the parts of its wire form.
 pub(crate) struct PgNumeric<'a> {
@@ -263,18 +159,18 @@ where
 
 /// Calls `write` with the wire form of `value`, which shows its scale, or every fraction digit that
 /// it has if those are more. A scale above that of the wire form is
-/// [`PgNumericError::ScaleOverflow`].
+/// [`DbError::ScaleTooLarge`].
 #[inline]
 pub(crate) fn encode_scaled<I, F, R, T>(
   value: &Scaled<Decimal<I, F, R>>,
   write: impl FnOnce(&PgNumeric<'_>) -> T,
-) -> Result<T, PgNumericError>
+) -> Result<T, DbError>
 where
   R: Storage,
   (I, F): Layout<R>,
 {
   if value.scale() > NUMERIC_DSCALE_MAX {
-    return Err(PgNumericError::ScaleOverflow);
+    return Err(DbError::ScaleTooLarge);
   }
   Ok(encode_with_scale(value.value(), value.scale(), write))
 }
@@ -341,10 +237,8 @@ struct Parsed<'a> {
 }
 
 impl<'a> Parsed<'a> {
-  fn new(raw: &'a [u8]) -> Result<Self, PgNumericError> {
-    let (header, payload) = raw
-      .split_first_chunk::<8>()
-      .ok_or(PgNumericError::InvalidWireFormat)?;
+  fn new(raw: &'a [u8]) -> Result<Self, DbError> {
+    let (header, payload) = raw.split_first_chunk::<8>().ok_or(DbError::Malformed)?;
     let field = |index: usize| u16::from_be_bytes([header[index], header[index + 1]]);
     let (len, weight, sign, dscale) = (field(0), field(2) as i16, field(4), field(6));
     let negative = match sign {
@@ -352,9 +246,9 @@ impl<'a> Parsed<'a> {
       NUMERIC_NEG => true,
       // The sign alone makes a special value, as for the server's own reader: the other fields say
       // nothing, and a server writes the scale 32 with an infinity.
-      NUMERIC_NAN => return Err(PgNumericError::NotANumber),
-      NUMERIC_PINF | NUMERIC_NINF => return Err(PgNumericError::Infinity),
-      _ => return Err(PgNumericError::InvalidWireFormat),
+      NUMERIC_NAN => return Err(DbError::NotANumber),
+      NUMERIC_PINF | NUMERIC_NINF => return Err(DbError::Infinity),
+      _ => return Err(DbError::Malformed),
     };
     let (groups, odd) = payload.as_chunks::<2>();
     let malformed = |group: &[u8; 2]| u64::from(u16::from_be_bytes(*group)) >= NBASE;
@@ -363,7 +257,7 @@ impl<'a> Parsed<'a> {
       || dscale > NUMERIC_DSCALE_MAX
       || groups.iter().any(malformed)
     {
-      return Err(PgNumericError::InvalidWireFormat);
+      return Err(DbError::Malformed);
     }
 
     let nonzero = |group: &[u8; 2]| *group != [0, 0];
@@ -387,7 +281,7 @@ impl<'a> Parsed<'a> {
     // A scale that hides digits: the server's reader would drop them, and store another value.
     let last = u16::from_be_bytes(groups[last]);
     if lowest_place(parsed.last_weight(), last) < -i32::from(dscale) {
-      return Err(PgNumericError::InvalidWireFormat);
+      return Err(DbError::Malformed);
     }
     Ok(parsed)
   }
@@ -443,12 +337,12 @@ pub(crate) struct DecodedDecimal<I, F, R> {
 /// Decodes a PostgreSQL binary `NUMERIC` payload into a decimal, with the display scale of the
 /// payload.
 ///
-/// Digits below `10^-F` that are not zero are [`PgNumericError::PrecisionLoss`] without a `mode`,
+/// Digits below `10^-F` that are not zero are [`DbError::Inexact`] without a `mode`,
 /// and otherwise the value is rounded once, by `mode`.
 pub(crate) fn decode_decimal<I, F, R>(
   raw: &[u8],
   mode: Option<RoundingMode>,
-) -> Result<DecodedDecimal<I, F, R>, PgNumericError>
+) -> Result<DecodedDecimal<I, F, R>, DbError>
 where
   R: Storage,
   (I, F): Layout<R>,
@@ -460,10 +354,10 @@ where
     let place = highest_place(parsed.weight, u16::from_be_bytes(*first));
     let too_large = place >= integral as i32;
     if below_zero && (too_large || mode.is_none()) {
-      return Err(PgNumericError::NegativeUnsigned);
+      return Err(DbError::Negative);
     }
     if too_large {
-      return Err(PgNumericError::Overflow);
+      return Err(DbError::OutOfRange);
     }
   }
 
@@ -493,7 +387,7 @@ where
     _ => (0, 0, Ordering::Less, false),
   };
   if !exact && mode.is_none() {
-    return Err(PgNumericError::PrecisionLoss);
+    return Err(DbError::Inexact);
   }
 
   // The magnitude is below `10^308`, and one pass goes over the limbs in use.
@@ -507,7 +401,7 @@ where
     }
     Some(())
   })
-  .ok_or(PgNumericError::Overflow)?;
+  .ok_or(DbError::OutOfRange)?;
 
   let away = mode.is_some_and(|mode| {
     rounding::increments(
@@ -524,16 +418,14 @@ where
   }
   // What rounds to zero has no sign, so an unsigned type holds it.
   if below_zero && !b64::is_zero(&magnitude) {
-    return Err(PgNumericError::NegativeUnsigned);
+    return Err(DbError::Negative);
   }
 
   let coeff = R::Inline::checked_read_limbs(&magnitude, false, Token::new())
     .filter(|coeff| coeff.within_layout::<(I, F), R>(Token::new()))
-    .ok_or(PgNumericError::Overflow)?;
+    .ok_or(DbError::OutOfRange)?;
   let coeff = if parsed.negative {
-    coeff
-      .checked_neg(Token::new())
-      .ok_or(PgNumericError::Overflow)?
+    coeff.checked_neg(Token::new()).ok_or(DbError::OutOfRange)?
   } else {
     coeff
   };
@@ -546,22 +438,22 @@ where
 
 /// The integer of `parsed`, without its sign, as a value of `bits` bits. Requires a value that is
 /// not zero.
-fn read_integer<U: UintCore>(parsed: &Parsed<'_>, bits: u32) -> Result<U, PgNumericError> {
+fn read_integer<U: UintCore>(parsed: &Parsed<'_>, bits: u32) -> Result<U, DbError> {
   let last_weight = parsed.last_weight();
   if last_weight < 0 {
-    return Err(PgNumericError::PrecisionLoss);
+    return Err(DbError::Inexact);
   }
   // `10^place` has more than `3 * place` bits: a value far above the range costs no pass.
   let place = highest_place(parsed.weight, u16::from_be_bytes(parsed.groups[0]));
   if 3 * i64::from(place) >= i64::from(bits) {
-    return Err(PgNumericError::Overflow);
+    return Err(DbError::OutOfRange);
   }
   let mut value = U::zero(Token::new());
   append_digits(parsed.groups, 0, 4 * last_weight as u32, |scale, chunk| {
     value = value.checked_mul_add_u64(scale, chunk, bits, Token::new())?;
     Some(())
   })
-  .ok_or(PgNumericError::Overflow)?;
+  .ok_or(DbError::OutOfRange)?;
   Ok(value)
 }
 
@@ -570,7 +462,7 @@ fn read_integer<U: UintCore>(parsed: &Parsed<'_>, bits: u32) -> Result<U, PgNume
 pub(crate) fn decode_uint_numeric<B, R>(
   raw: &[u8],
   reject_zero: bool,
-) -> Result<Uint<B, R>, PgNumericError>
+) -> Result<Uint<B, R>, DbError>
 where
   B: FitsBits<R>,
   R: UintRepr,
@@ -578,12 +470,12 @@ where
   let parsed = Parsed::new(raw)?;
   if parsed.groups.is_empty() {
     if reject_zero {
-      return Err(PgNumericError::ZeroForNonZero);
+      return Err(DbError::Zero);
     }
     return Ok(Uint::wrap(R::zero(Token::new())));
   }
   if parsed.negative {
-    return Err(PgNumericError::NegativeUnsigned);
+    return Err(DbError::Negative);
   }
   let inline = read_integer::<R::Inline>(&parsed, B::U32)?;
   Ok(Uint::wrap(R::from_inline(inline, Token::new())))
@@ -591,10 +483,7 @@ where
 
 /// Decodes a PostgreSQL binary `NUMERIC` payload into [`Int<B, R>`], rejecting non-zero fractional
 /// digits, overflow, and (when `reject_zero` is `true`) zero.
-pub(crate) fn decode_int_numeric<B, R>(
-  raw: &[u8],
-  reject_zero: bool,
-) -> Result<Int<B, R>, PgNumericError>
+pub(crate) fn decode_int_numeric<B, R>(raw: &[u8], reject_zero: bool) -> Result<Int<B, R>, DbError>
 where
   B: FitsBits<R>,
   R: IntRepr,
@@ -602,7 +491,7 @@ where
   let parsed = Parsed::new(raw)?;
   if parsed.groups.is_empty() {
     if reject_zero {
-      return Err(PgNumericError::ZeroForNonZero);
+      return Err(DbError::Zero);
     }
     return Ok(Int::wrap(R::zero(Token::new())));
   }
@@ -612,7 +501,7 @@ where
     if mag.bit(bits - 1, bits, Token::new())
       && mag.trailing_zeros_bits(bits, Token::new()) != bits - 1
     {
-      return Err(PgNumericError::Overflow);
+      return Err(DbError::OutOfRange);
     }
     let (twos, _) = mag.overflowing_neg_bits(bits, Token::new());
     <R::Inline as IntCore>::from_words(|i| twos.word(i, Token::new()), bits, Token::new())
@@ -621,66 +510,5 @@ where
     <R::Inline as IntCore>::from_words(|i| mag.word(i, Token::new()), bits, Token::new())
   };
 
-  Ok(Int::wrap(R::from_inline(inline, Token::new())))
-}
-
-/// Decodes a signed 64-bit PostgreSQL `INT2`/`INT4`/`INT8` integer into [`Uint<B, R>`].
-pub(crate) fn decode_uint_i64<B, R>(
-  value: i64,
-  reject_zero: bool,
-) -> Result<Uint<B, R>, PgNumericError>
-where
-  B: FitsBits<R>,
-  R: UintRepr,
-{
-  if value < 0 {
-    return Err(PgNumericError::NegativeUnsigned);
-  }
-  if value == 0 {
-    if reject_zero {
-      return Err(PgNumericError::ZeroForNonZero);
-    }
-    return Ok(Uint::wrap(R::zero(Token::new())));
-  }
-  let bits = B::U32;
-  let u = value as u64;
-  if bits == 0 || (bits < 64 && u >= (1u64 << bits)) {
-    return Err(PgNumericError::Overflow);
-  }
-  let inline =
-    <R::Inline as UintCore>::from_words(|i| if i == 0 { u } else { 0 }, bits, Token::new());
-  Ok(Uint::wrap(R::from_inline(inline, Token::new())))
-}
-
-/// Decodes a signed 64-bit PostgreSQL `INT2`/`INT4`/`INT8` integer into [`Int<B, R>`].
-pub(crate) fn decode_int_i64<B, R>(
-  value: i64,
-  reject_zero: bool,
-) -> Result<Int<B, R>, PgNumericError>
-where
-  B: FitsBits<R>,
-  R: IntRepr,
-{
-  if value == 0 {
-    if reject_zero {
-      return Err(PgNumericError::ZeroForNonZero);
-    }
-    return Ok(Int::wrap(R::zero(Token::new())));
-  }
-  let bits = B::U32;
-  if bits == 0 {
-    return Err(PgNumericError::Overflow);
-  }
-  if bits < 64 {
-    let min = -(1i64 << (bits - 1));
-    let max = (1i64 << (bits - 1)) - 1;
-    if value < min || value > max {
-      return Err(PgNumericError::Overflow);
-    }
-  }
-  let low = value as u64;
-  let sign_ext = if value < 0 { u64::MAX } else { 0 };
-  let inline =
-    <R::Inline as IntCore>::from_words(|i| if i == 0 { low } else { sign_ext }, bits, Token::new());
   Ok(Int::wrap(R::from_inline(inline, Token::new())))
 }
