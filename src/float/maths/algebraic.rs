@@ -8,7 +8,7 @@ use super::{
     round::{self, Unpacked},
   },
   Approx, Value, beside, bit_length,
-  ladder::ladder,
+  ladder::{ladder, never},
   nan, number, one, operand, special,
 };
 
@@ -106,7 +106,10 @@ pub(in crate::float) const fn recip_sqrt<F: Spec>(x: u128) -> Value {
     FpCategory::Zero => Value::Pole(x.negative),
     _ if x.negative => Value::Invalid,
     FpCategory::Infinite => Value::Number(special(FpCategory::Zero, false)),
-    FpCategory::Subnormal | FpCategory::Normal => Value::Number(recip_sqrt_ladder::<F>(x)),
+    FpCategory::Subnormal | FpCategory::Normal => Value::Number(match recip_sqrt_exact::<F>(x) {
+      Some(value) => value,
+      None => recip_sqrt_ladder::<F>(x),
+    }),
   }
 }
 
@@ -129,7 +132,7 @@ ladder!(
   recip_sqrt_ladder,
   recip_sqrt_again,
   recip_sqrt_at,
-  recip_sqrt_exact,
+  never,
   1,
   (x: Unpacked)
 );
