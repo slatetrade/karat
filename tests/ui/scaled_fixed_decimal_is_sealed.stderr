@@ -1,7 +1,7 @@
 error[E0117]: only traits defined in the current crate can be implemented for types defined outside of the crate
-  --> tests/ui/scaled_fixed_decimal_is_sealed.rs:11:1
+  --> tests/ui/scaled_fixed_decimal_is_sealed.rs:12:1
    |
-11 | impl FixedDecimal for Scaled<Local> {
+12 | impl FixedDecimal for Scaled<Local> {
    | ^^^^^^^^^^^^^^^^^^^^^^-------------
    |                       |
    |                       `Scaled` is not defined in the current crate

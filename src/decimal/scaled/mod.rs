@@ -39,7 +39,8 @@ mod tests;
 ///
 /// ```
 /// use karat::{
-///   Decimal, FixedDecimal, Scaled,
+///   Decimal, Scaled,
+///   traits::FixedDecimal,
 ///   typenum::{U8, U11},
 /// };
 ///
@@ -148,7 +149,8 @@ mod tests;
 ///
 /// ```
 /// use karat::{
-///   Decimal, ExactMul, FixedDecimal, Scaled,
+///   Decimal, Scaled,
+///   traits::{ExactMul, FixedDecimal},
 ///   typenum::{U8, U10, U12},
 /// };
 ///

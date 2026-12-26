@@ -3,8 +3,9 @@
 
 use karat::{
   Ceiling, Decimal, Down, FixedBits, Floor, H256, HalfDown, HalfEven, HalfUp, Int, NonZeroUint,
-  Rounded, RoundingPolicy, Saturating, Uint, Up, Up05, Wrapping,
+  Rounded, Saturating, Uint, Up, Up05, Wrapping,
   db::{CanonicalText, Coefficient, DbError, OrderedBytes},
+  traits::RoundingPolicy,
   typenum::{U8, U10, U12, U16, U30, U63, U64},
   u31, u63, u256,
 };

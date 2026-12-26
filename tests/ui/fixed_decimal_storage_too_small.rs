@@ -1,4 +1,4 @@
-use karat::{Decimal, FixedDecimal, typenum::U10};
+use karat::{Decimal, traits::FixedDecimal, typenum::U10};
 
 fn zero<T: FixedDecimal>() -> T {
   T::zero()

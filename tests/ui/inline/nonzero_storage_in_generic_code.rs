@@ -1,4 +1,7 @@
-use karat::{BitWidth, FixedNonZero, NonZeroUint};
+use karat::{
+  NonZeroUint,
+  traits::{BitWidth, FixedNonZero},
+};
 
 // In generic code, a storage that is not one of `NonZeroUint` fails at the trait, which states the
 // storages.

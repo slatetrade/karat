@@ -1,4 +1,4 @@
-use karat::{Storage, Uint, typenum::U200};
+use karat::{Uint, traits::Storage, typenum::U200};
 
 // Code generic over the storage of a decimal.
 fn storage<R: Storage>() {}

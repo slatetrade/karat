@@ -1,4 +1,4 @@
-use karat::UintRepr;
+use karat::traits::UintRepr;
 
 // A bound `R: UintRepr` reaches the methods of its sealed supertrait, which take a token that only
 // the crate can make.

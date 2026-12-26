@@ -2,7 +2,8 @@
 #![cfg(feature = "maths")]
 
 use karat::{
-  Decimal, DecimalMaths, MathsError, RoundingMode, Scaled, dec, i192, i256, i384, i512, i1024,
+  Decimal, MathsError, RoundingMode, Scaled, dec, i192, i256, i384, i512, i1024,
+  traits::DecimalMaths,
   typenum::{
     U0, U1, U2, U3, U4, U6, U8, U10, U16, U18, U20, U21, U28, U50, U51, U53, U56, U67, U68, U71,
     U77, U100, U101, U201, U207, U208, U301, U304, U305, U306, U307, U308,
@@ -1065,7 +1066,7 @@ fn exact_representable_powers_all_modes() {
 
 #[test]
 fn cross_layout_powd() {
-  use karat::FixedDecimal;
+  use karat::traits::FixedDecimal;
 
   fn pow_generic<T: DecimalMaths, E: FixedDecimal>(x: &T, exp: &E, mode: RoundingMode) -> T {
     x.try_powd(exp, mode).unwrap()

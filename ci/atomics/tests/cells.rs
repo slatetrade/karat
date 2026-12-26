@@ -12,8 +12,9 @@ use std::{
 };
 
 use karat::{
-  Atomic, AtomicBits, AtomicDecimal, AtomicF64, AtomicI48, AtomicU48, AtomicU100, AtomicValue,
-  BinaryFloat, Decimal, FixedBits, Float, Ieee, Int, Uint, i48,
+  Atomic, AtomicBits, AtomicDecimal, AtomicF64, AtomicI48, AtomicU48, AtomicU100, Decimal,
+  FixedBits, Float, Ieee, Int, Uint, i48,
+  traits::{AtomicValue, BinaryFloat},
   typenum::{U5, U8, U10, U48, U64},
   u48, u100,
 };

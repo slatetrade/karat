@@ -153,7 +153,7 @@ fn word_shl(word: impl Fn(usize) -> u64, shift: u32, index: usize) -> u64 {
 /// ```
 /// # #[cfg(any(feature = "std", feature = "alloc"))]
 /// # {
-/// use karat::{FixedByteSeq, FixedBytes, typenum::U256};
+/// use karat::{FixedBytes, traits::FixedByteSeq, typenum::U256};
 ///
 /// type Boxed = FixedBytes<U256, Box<[u64; 4]>>;
 ///

@@ -1,4 +1,7 @@
-use karat::{Decimal, InlineStorage, Storage};
+use karat::{
+  Decimal,
+  traits::{InlineStorage, Storage},
+};
 
 // `Storage` does not require `Copy`, so a decimal over a storage that it bounds moves where it is
 // used.

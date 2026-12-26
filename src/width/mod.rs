@@ -1476,7 +1476,7 @@ mod sealed {
 /// them:
 ///
 /// ```
-/// use karat::{FitsBits, Uint};
+/// use karat::{Uint, traits::FitsBits};
 ///
 /// fn largest<B: FitsBits<[u64; 2]>>() -> Uint<B, [u64; 2]> {
 ///   Uint::<B, [u64; 2]>::MAX
@@ -4544,7 +4544,8 @@ limb_arrays!(
 ///
 /// ```
 /// use karat::{
-///   BitWidth, Int, Uint,
+///   Int, Uint,
+///   traits::BitWidth,
 ///   typenum::{Sum, U0, U1, U7, U24, U200, U1024},
 /// };
 ///

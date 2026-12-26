@@ -71,8 +71,9 @@ mod heap {
   use std::boxed::Box;
 
   use karat::{
-    ConvertError, Decimal, DecimalFloat, DivideError, FixedDecimal, Int, RoundingMode, i192, i256,
-    i320, i384, i448, i512, i576, i640, i704, i768, i832, i896, i960, i1024,
+    ConvertError, Decimal, DivideError, Int, RoundingMode, i192, i256, i320, i384, i448, i512,
+    i576, i640, i704, i768, i832, i896, i960, i1024,
+    traits::{DecimalFloat, FixedDecimal},
     typenum::{
       U1, U2, U9, U18, U19, U20, U29, U39, U48, U49, U58, U67, U68, U77, U78, U87, U96, U97, U106,
       U116, U125, U126, U135, U144, U145, U155, U174, U192, U193, U212, U232, U251, U256, U270,

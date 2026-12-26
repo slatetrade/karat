@@ -12,11 +12,12 @@ use ::rand::{
 };
 use karat::{
   B32, B160, B256, B2048, Decimal, FixedBits, FixedBytes, FixedHash, H1, H160, H256, H2048,
-  HalfEven, Int, Layout, NonZeroInt, NonZeroUint, Rounded, Saturating, Storage, Uint, Wrapping,
-  dec, i0, i1, i7, i192, i200, i256, i320, i1024, i4096,
+  HalfEven, Int, NonZeroInt, NonZeroUint, Rounded, Saturating, Uint, Wrapping, dec, i0, i1, i7,
+  i192, i200, i256, i320, i1024, i4096,
   rand::{
     UniformDecimal, UniformInt, UniformRounded, UniformSaturating, UniformUint, UniformWrapping,
   },
+  traits::{Layout, Storage},
   typenum::{U0, U1, U2, U7, U8, U10, U12, U18, U60, U64, U100, U128, U200, U256, U307, U308},
   u0, u1, u7, u192, u200, u256, u320, u1024, u4096,
 };
@@ -736,7 +737,10 @@ fn unbiased_uniformity_chi_squared() {
 fn heap_storages_rand() {
   use std::rc::Rc;
 
-  use karat::{FixedDecimal, FixedInteger, FixedNonZero, typenum::U320};
+  use karat::{
+    traits::{FixedDecimal, FixedInteger, FixedNonZero},
+    typenum::U320,
+  };
 
   let mut rng = SplitMix64::new(0xdead_beef_0000_0001);
 

@@ -1,4 +1,4 @@
-use karat::Storage;
+use karat::traits::Storage;
 
 fn storage<R: Storage>() {}
 
