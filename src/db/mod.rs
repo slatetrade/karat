@@ -93,7 +93,7 @@
 //! With every driver:
 //!
 //! - In `COPY … (FORMAT binary)` the server converts nothing: the column must have exactly the type
-//!   that the table above names.
+//!   that the table above names. Through `diesel` such a statement is written only, and not read.
 //! - A value of the server that a type does not hold is a [`DbError`], which
 //!   [`DbError::find`] finds in the error of the driver. A column of another type is the driver's
 //!   own error, `WrongType` in `postgres` and "mismatched types" in `sqlx`, and so is a `NULL` for
@@ -256,7 +256,8 @@
 //!   where an `i32` was bound before, and 1.5 is stored as 1069547520, without an error. The four
 //!   bytes of an `i32` are taken for a float in the same way.
 //! - In the text protocol of MySQL and MariaDB a `FLOAT` has six digits, which are enough for every
-//!   value of these formats.
+//!   value of these formats. Another number in such a column is rounded twice there: 1.000487 reads
+//!   into an `f16` as 1.001, and from a prepared statement as 1.
 //! - `raw_sql` on PostgreSQL gives each element of an array the type that was asked for, a `REAL`.
 //!   So it reads an array of `DOUBLE PRECISION` through an `f32`, rounded twice: 1.0004882812509095
 //!   reads as 1, and as 1.001 from a prepared statement. Read such an array with a prepared

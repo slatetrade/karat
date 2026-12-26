@@ -164,8 +164,9 @@ FEATURES
   - The feature `diesel`: `AsExpression` and `Queryable`, a decimal as `Numeric`, an integer as
     `SmallInt`, `Integer`, `BigInt` and `Numeric`, `FixedBytes`, `FixedHash`, `FixedBits` and
     `OrderedBytes` as `Binary`, `CanonicalText` as `Text`, and `Coefficient` as `BigInt`.
-  - The feature `diesel-postgres`: what `postgres-types` writes and reads, and their arrays. An
-    integer for a column that does not hold all of its values does not compile.
+  - The feature `diesel-postgres`: the decimals, integers, bytes and texts that `postgres-types`
+    writes and reads, and their arrays, but no floats. An integer for a column that does not hold
+    all of its values does not compile.
   - The features `diesel-mysql` and `diesel-mariadb`: decimals and integers of at most 65 digits,
     `TinyInt` and the four `Unsigned` types, bytes and texts.
   - The feature `diesel-sqlite`: integers to 64 bits, bytes and texts, and a `Rounded` from a float.

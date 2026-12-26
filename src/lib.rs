@@ -1206,7 +1206,7 @@
 //! crate. None but `diesel-sqlite` links the library of its database: `diesel` has no backend for
 //! SQLite without it, so that of the system is linked, or the one that the feature `bundled` of
 //! `libsqlite3-sys` builds. Beside the storage of a value and the buffer of `diesel`, bytes take
-//! one heap block, and so does an integer of more than 4119 bits in a `Numeric`.
+//! one heap block, and so do a text on SQLite and an integer of more than 4119 bits in a `Numeric`.
 //!
 //! # Optional `zeroize` integration
 //!
@@ -1235,7 +1235,8 @@
 //!   unwinding, without another allocation: the working space of wide arithmetic, where it is on
 //!   the heap (see [Working space](#working-space)), the digits that the iterator of `to_base_be`
 //!   holds, the groups of a long integer that is written as a `NUMERIC`, and the bytes of a value
-//!   that `diesel` copies into its buffer. A buffer that an operation returns is the caller's.
+//!   that `diesel` copies into its buffer. On SQLite `diesel` takes that block, or that of a text,
+//!   as it is, and does not zero it. A buffer that an operation returns is the caller's.
 //! - **Nothing on the stack is zeroed:** not the working space that stays there, which is all of it
 //!   up to [`WORK_STACK`], and at every width in a `const fn` and in an inline storage without
 //!   `small-stack`; not the copies of operands; and not a result, which is built on the stack and

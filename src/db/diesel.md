@@ -99,7 +99,10 @@ fn above(connection: &mut PgConnection, limit: Price) -> QueryResult<Vec<Account
   column has: karat refuses such a column when it is read, and nothing refuses it when it is
   written.
 - What comes back is read by the type that the server gives it, and not by the one of the schema.
-  One that the table does not name is [`UnexpectedType`](DbError::UnexpectedType).
+  One that the table does not name is [`UnexpectedType`](DbError::UnexpectedType). One wrong schema
+  is not noticed: a `bytea[]` that is called a `Binary`. Before `diesel` 2.4 an element of an array
+  comes with the type of its array, so that type is bytes too, and a whole array whose wire form has
+  the length of the type reads as one value.
 - `max`, `gt` and `order` go by the characters on a `Text` column. For a `Numeric` and a `Binary`
   `diesel` has no `max` and no `min`: `sql::<Nullable<Numeric>>("max(price)")`.
 - **On MySQL and MariaDB a wrong schema is converted, and not refused,** before this crate sees the
@@ -112,6 +115,9 @@ fn above(connection: &mut PgConnection, limit: Price) -> QueryResult<Vec<Account
 - `Vec<T>` and `Vec<Option<T>>` are the arrays of PostgreSQL. An array over a domain needs a cast,
   `prices::numeric[]`. A range of these types is written and not read, since `diesel` reads a range
   of its own types alone.
+- `copy_from` writes these types, into columns of exactly the types of the schema.
+  **`copy_to(…).load` does not read them:** a `COPY` sends no type with a value, and `diesel` panics
+  where one is asked for. Load such rows with a query.
 - The error of a value lies in the box of `diesel`'s own error, on reading and on writing. A `NULL`
   for a type that is no `Option` is `UnexpectedNullError` of `diesel`:
 
