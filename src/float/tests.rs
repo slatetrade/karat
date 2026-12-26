@@ -31,6 +31,8 @@ mod precision;
 mod rounding;
 #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
 mod sample;
+#[cfg(feature = "serde")]
+mod serde;
 mod shortest;
 mod sign;
 mod text;

@@ -21,10 +21,10 @@ use crate::{
 };
 
 /// The most digits of a shortest decimal, those of [`f128`](crate::aliases::f128).
-const MAX_DIGITS: usize = 36;
+pub(super) const MAX_DIGITS: usize = 36;
 
 /// The bytes of the longest exponent, `e-4966`.
-const EXPONENT_LEN: usize = 6;
+pub(super) const EXPONENT_LEN: usize = 6;
 
 /// The shortest decimal of a number, `digits * 10^exponent`, without zeros at the end of its digits.
 #[derive(Clone, Copy)]
