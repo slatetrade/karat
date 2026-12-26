@@ -71,6 +71,8 @@ FIXES
 - `mul_redc`, `square_redc`, `checked_mul_redc` and `checked_square_redc` reject width-zero types
   (modulus 0), returning `None` in the checked forms and panicking in the plain forms, as for every
   other zero modulus.
+- `Layout` rejects non-canonical `typenum` digit counts with leading zero bits (such as
+  `UInt<UTerm, B0>`), preventing `Decimal::ONE` and empty products from exceeding `MAX`.
 
 # 0.1.0 (December 26th, 2026)
 
