@@ -12828,6 +12828,91 @@ macro_rules! limb_layer_tests {
       }
     }
 
+    /// Checks `leading` of `N` limbs on `p`, a pattern of `B * N` bits read in two's complement
+    /// if `$signed`, against `floats::leading_of_pattern`.
+    fn check_leading<const N: usize>(p: &[bool]) {
+      let x = bigint::limbs_of_pattern::<Limb, N>(p, $signed);
+      assert_eq!(
+        leading(&x),
+        floats::leading_of_pattern(p, $signed),
+        "{}",
+        model::text(p)
+      );
+    }
+
+    /// Checks `leading` of `N` limbs against the bit model: at the patterns of
+    /// `float_bits_against_the_model`, at runs of `k` ones shifted by `j`, plus one, and their
+    /// complements, and at random patterns.
+    #[inline(never)]
+    fn leading_against_the_model<const N: usize>() {
+      let tier = bigint::tier();
+      let top = B * N as u32;
+      let mut patterns: Vec<Vec<bool>> = if top <= 16 {
+        let step = if tier.is_miri() { 61 } else { 1 };
+        (0..1u128 << top)
+          .step_by(step)
+          .map(|value| model::of_u128(value, top))
+          .collect()
+      } else if tier.is_miri() {
+        model::few_patterns(top, B)
+      } else {
+        bigint::bit_patterns_by::<Limb, N>(&[24, 25, 53, 54, 64, 65, 128, 129], !tier.is_full())
+          .iter()
+          .map(|limbs| bigint::pattern_of_limbs(limbs, top))
+          .collect()
+      };
+      for k in [1u32, 64, 127, 128, 129, 130, 192] {
+        for j in [0u32, 1, 63, 64, 65, 128] {
+          if j + k <= top {
+            let run = model::pattern(top, |i| i >= j && i < j + k);
+            let mut carry = true;
+            let plus_one: Vec<bool> = run
+              .iter()
+              .map(|&bit| {
+                let sum = bit != carry;
+                carry = bit && carry;
+                sum
+              })
+              .collect();
+            patterns.push(model::not(&run));
+            patterns.push(model::not(&plus_one));
+            patterns.push(run);
+            patterns.push(plus_one);
+            if j + k < top {
+              let power = model::only(top, Some(j + k));
+              patterns.push(model::not(&power));
+              patterns.push(power);
+            }
+          }
+        }
+      }
+      if !tier.is_miri() && top > 16 {
+        patterns.extend(floats::tie_patterns(top));
+        let random = if tier.is_full() { 4096 } else { 64 };
+        patterns.extend(floats::random_patterns(top, random, u64::from(top) ^ 0x4c45_4144));
+      }
+      for p in &patterns {
+        check_leading::<N>(p);
+      }
+    }
+
+    /// `leading` of no limbs to three and of the lengths that reach beyond 128 bits.
+    #[test]
+    fn leading_matches_the_model() {
+      const WIDE_EQ: usize = (128 / B) as usize;
+      const WIDE_ABOVE: usize = (128 / B) as usize + 1;
+      const WIDE_FAR: usize = (192 / B) as usize + 1;
+      leading_against_the_model::<0>();
+      leading_against_the_model::<1>();
+      leading_against_the_model::<2>();
+      leading_against_the_model::<WIDE_ABOVE>();
+      if !bigint::tier().is_miri() {
+        leading_against_the_model::<3>();
+        leading_against_the_model::<WIDE_EQ>();
+        leading_against_the_model::<WIDE_FAR>();
+      }
+    }
+
     /// Checks the placement of the rounded integers of `floats::rounded_samples` into `N` limbs at
     /// each width of `widths::<N>()` against the bit model, read in two's complement if `$signed`.
     #[inline(never)]
@@ -12853,6 +12938,46 @@ macro_rules! limb_layer_tests {
       if !bigint::tier().is_miri() {
         placement_against_the_model::<2>();
         placement_against_the_model::<3>();
+      }
+    }
+
+    /// Checks `place_wide` on the wide rounded samples of each width of `widths::<N>()` against
+    /// `floats::place_integer`.
+    #[inline(never)]
+    fn place_wide_against_the_model<const N: usize>() {
+      for bits in widths::<N>() {
+        for rounded in floats::wide_samples(bits, $signed) {
+          let pattern = floats::place_integer(
+            rounded.negative,
+            rounded.significand,
+            rounded.shift,
+            bits,
+            $signed,
+          )
+          .expect("wide sample is in range");
+          assert_eq!(
+            place_wide::<N>(rounded),
+            bigint::limbs_of_pattern::<Limb, N>(&pattern, $signed),
+            "place_wide {rounded:?} at {bits} bits"
+          );
+        }
+      }
+    }
+
+    /// `place_wide` into no limbs to three and into the lengths that reach beyond 128 bits.
+    #[test]
+    fn place_wide_matches_the_model() {
+      const WIDE_EQ: usize = (128 / B) as usize;
+      const WIDE_ABOVE: usize = (128 / B) as usize + 1;
+      const WIDE_FAR: usize = (192 / B) as usize + 1;
+      place_wide_against_the_model::<0>();
+      place_wide_against_the_model::<1>();
+      place_wide_against_the_model::<2>();
+      place_wide_against_the_model::<WIDE_ABOVE>();
+      if !bigint::tier().is_miri() {
+        place_wide_against_the_model::<3>();
+        place_wide_against_the_model::<WIDE_EQ>();
+        place_wide_against_the_model::<WIDE_FAR>();
       }
     }
   };
