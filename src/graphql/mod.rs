@@ -25,11 +25,7 @@ use core::{
   num::ParseIntError,
   str::FromStr,
 };
-use std::{
-  borrow::Cow,
-  format,
-  string::{String, ToString},
-};
+use std::{borrow::Cow, format, string::ToString, vec::Vec};
 
 use ::async_graphql::{
   Description, InputType, InputValueError, InputValueResult, Number, Scalar, ScalarType, TypeName,
@@ -40,8 +36,11 @@ use crate::{
   BytesRepr, CheckedCastFrom, Decimal, FitsBits, FitsBytes, FixedBits, FixedByteSeq, FixedBytes,
   FixedHash, FixedNonZero, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint,
   NonZeroUintRepr, ParseBytesError, ParseError, Rounded, Saturating, Scaled, Storage,
-  TryFromSliceError, Uint, UintRepr, Wrapping, bytes::repr::check_hex_str, int::parse_errors,
-  integer::Parts, layout::Token,
+  TryFromSliceError, Uint, UintRepr, Wrapping,
+  bytes::repr::check_hex_str,
+  int::{parse_errors, work::WorkBuf},
+  integer::Parts,
+  layout::Token,
 };
 
 // With `async-graphql/boxed-trait`, the expansion of `#[Scalar]` writes a bare `Box`, which a build
@@ -60,39 +59,48 @@ enum ScalarError<E> {
   /// Zero for a non-zero integer.
   Zero,
   /// A value of a kind that the scalar does not read.
-  Kind(Value),
+  Kind,
 }
 
 impl<E: fmt::Display> ScalarError<E> {
   /// The error of the scalar `T`.
-  fn of<T: InputType>(self) -> InputValueError<T> {
+  fn of<T: InputType>(self, value: Value) -> InputValueError<T> {
     match self {
       Self::Text(error) => InputValueError::custom(error),
       Self::OutOfRange => InputValueError::custom("number out of range"),
       Self::Zero => InputValueError::custom("zero is not a value of a non-zero integer"),
-      Self::Kind(value) => InputValueError::expected_type(value),
+      Self::Kind => InputValueError::expected_type(value),
     }
   }
 }
 
-#[inline]
-fn is_valid_hex_or_binary(value: &Value) -> bool {
-  matches!(value, Value::String(_) | Value::Binary(_))
+/// Why a value is not one of a hex/binary scalar (`FixedHash`, `FixedBytes`, `FixedBits`).
+enum BytesError {
+  /// A hexadecimal string that does not parse.
+  Hex(ParseBytesError),
+  /// A binary payload with the wrong length or unused high bits set.
+  Slice(TryFromSliceError),
+  /// A value of a kind that the scalar does not read.
+  Kind,
 }
 
-#[inline]
-fn is_valid_integer_or_string(value: &Value) -> bool {
-  match value {
-    Value::String(_) => true,
-    Value::Number(number) => is_integer(number),
-    _ => false,
+impl BytesError {
+  /// The error of the scalar `T`.
+  fn of<T: InputType>(self, value: Value) -> InputValueError<T> {
+    match self {
+      Self::Hex(error) => InputValueError::custom(error),
+      Self::Slice(error) => InputValueError::custom(error),
+      Self::Kind => InputValueError::expected_type(value),
+    }
   }
 }
 
-/// Returns `true` for an integer literal, and `false` for a float, also for one like `1.0`.
-#[inline]
-fn is_integer(number: &Number) -> bool {
-  number.is_i64() || number.is_u64()
+fn read_byte_seq<T: FixedByteSeq>(value: &Value) -> Result<T, BytesError> {
+  match value {
+    Value::String(text) => T::try_from_hex_str(text).map_err(BytesError::Hex),
+    Value::Binary(bytes) => T::try_from_slice(bytes).map_err(BytesError::Slice),
+    _ => Err(BytesError::Kind),
+  }
 }
 
 fn parse_fixed_bits_hex<B, R>(src: &str) -> Result<FixedBits<B, R>, ParseBytesError>
@@ -122,38 +130,57 @@ where
   FixedBits::checked_from_be_slice(bytes).ok_or(TryFromSliceError::Overflow)
 }
 
-/// Leaves the digits of an integer in its text, after the sign, and returns their radix: 16 after
-/// `0x` or `0X`, which goes, and 10 otherwise. The parser of the type reads the sign or refuses it.
-fn take_radix(text: &mut String) -> Result<u32, ParseIntError> {
+fn read_fixed_bits<B, R>(value: &Value) -> Result<FixedBits<B, R>, BytesError>
+where
+  B: FitsBits<R>,
+  R: UintRepr,
+{
+  match value {
+    Value::String(text) => parse_fixed_bits_hex(text).map_err(BytesError::Hex),
+    Value::Binary(bytes) => fixed_bits_of_bytes(bytes).map_err(BytesError::Slice),
+    _ => Err(BytesError::Kind),
+  }
+}
+
+/// Gives `parse` the digits of an integer's text, after the sign, and their radix: 16 after `0x` or
+/// `0X`, which goes, and 10 otherwise. The parser of the type reads the sign or refuses it.
+fn parse_text<T>(
+  text: &str,
+  parse: impl FnOnce(&[u8], u32) -> Result<T, ParseIntError>,
+) -> Result<T, ParseIntError> {
   let sign = usize::from(text.starts_with(['+', '-']));
   let Some(digits) = text[sign..]
     .strip_prefix('0')
     .and_then(|rest| rest.strip_prefix(['x', 'X']))
   else {
-    return Ok(10);
+    return parse(text.as_bytes(), 10);
   };
   // The parser would read a second sign, after the prefix.
   if !digits.starts_with(|first: char| first.is_ascii_hexdigit()) {
     return Err(parse_errors::INVALID_DIGIT);
   }
-  text.replace_range(sign..sign + 2, "");
-  Ok(16)
+  if sign == 0 {
+    return parse(digits.as_bytes(), 16);
+  }
+  // The prefix stands between the sign and the digits, so they are joined in a block of their own.
+  let mut joined = Vec::with_capacity(sign + digits.len());
+  joined.extend_from_slice(&text.as_bytes()[..sign]);
+  joined.extend_from_slice(digits.as_bytes());
+  parse(&WorkBuf::new(joined), 16)
 }
 
 /// Reads an integer: the digits of a text and their radix with `parse`, and an integer literal
 /// through the checked cast.
 fn read_integer<T>(
-  value: Value,
+  value: &Value,
   parse: impl FnOnce(&[u8], u32) -> Result<T, ParseIntError>,
 ) -> Result<T, ScalarError<ParseIntError>>
 where
   T: CheckedCastFrom<u64> + CheckedCastFrom<i64>,
 {
   let cast = match value {
-    Value::String(mut text) => {
-      return take_radix(&mut text)
-        .and_then(|radix| parse(text.as_bytes(), radix))
-        .map_err(ScalarError::Text);
+    Value::String(text) => {
+      return parse_text(text, parse).map_err(ScalarError::Text);
     }
     Value::Number(number) => {
       if let Some(literal) = number.as_u64() {
@@ -161,15 +188,15 @@ where
       } else if let Some(literal) = number.as_i64() {
         <T as CheckedCastFrom<i64>>::checked_cast_from(literal)
       } else {
-        return Err(ScalarError::Kind(Value::Number(number)));
+        return Err(ScalarError::Kind);
       }
     }
-    other => return Err(ScalarError::Kind(other)),
+    _ => return Err(ScalarError::Kind),
   };
   cast.ok_or(ScalarError::OutOfRange)
 }
 
-fn read_uint<B, R>(value: Value) -> Result<Uint<B, R>, ScalarError<ParseIntError>>
+fn read_uint<B, R>(value: &Value) -> Result<Uint<B, R>, ScalarError<ParseIntError>>
 where
   B: FitsBits<R>,
   R: UintRepr,
@@ -179,7 +206,7 @@ where
   })
 }
 
-fn read_int<B, R>(value: Value) -> Result<Int<B, R>, ScalarError<ParseIntError>>
+fn read_int<B, R>(value: &Value) -> Result<Int<B, R>, ScalarError<ParseIntError>>
 where
   B: FitsBits<R>,
   R: IntRepr,
@@ -189,9 +216,27 @@ where
   })
 }
 
+fn read_nonzero_uint<B, R>(value: &Value) -> Result<NonZeroUint<B, R>, ScalarError<ParseIntError>>
+where
+  B: FitsBits<R::Integer>,
+  R: NonZeroUintRepr,
+{
+  read_uint(value)
+    .and_then(|integer| <NonZeroUint<B, R> as FixedNonZero>::new(integer).ok_or(ScalarError::Zero))
+}
+
+fn read_nonzero_int<B, R>(value: &Value) -> Result<NonZeroInt<B, R>, ScalarError<ParseIntError>>
+where
+  B: FitsBits<R::Integer>,
+  R: NonZeroIntRepr,
+{
+  read_int(value)
+    .and_then(|integer| <NonZeroInt<B, R> as FixedNonZero>::new(integer).ok_or(ScalarError::Zero))
+}
+
 /// Reads a decimal with its `FromStr`: a text, or the digits of an integer literal. A float is not
 /// the decimal that was written, so it is of a kind that no decimal reads.
-fn read_decimal<T>(value: Value) -> Result<T, ScalarError<ParseError>>
+fn read_decimal<T>(value: &Value) -> Result<T, ScalarError<ParseError>>
 where
   T: FromStr<Err = ParseError>,
 {
@@ -203,10 +248,10 @@ where
       } else if let Some(literal) = number.as_i64() {
         literal.format_into(&mut NumBuffer::new()).parse()
       } else {
-        return Err(ScalarError::Kind(Value::Number(number)));
+        return Err(ScalarError::Kind);
       }
     }
-    other => return Err(ScalarError::Kind(other)),
+    _ => return Err(ScalarError::Kind),
   };
   parsed.map_err(ScalarError::Text)
 }
@@ -293,21 +338,14 @@ where
   B: FitsBytes<R> + Send + Sync,
   R: BytesRepr + Send + Sync + 'static,
 {
+  #[inline]
   fn parse(value: Value) -> InputValueResult<Self> {
-    match value {
-      Value::String(text) => {
-        <Self as FixedByteSeq>::try_from_hex_str(&text).map_err(InputValueError::custom)
-      }
-      Value::Binary(bytes) => {
-        <Self as FixedByteSeq>::try_from_slice(&bytes).map_err(InputValueError::custom)
-      }
-      other => Err(InputValueError::expected_type(other)),
-    }
+    read_byte_seq(&value).map_err(|error| error.of(value))
   }
 
   #[inline]
   fn is_valid(value: &Value) -> bool {
-    is_valid_hex_or_binary(value)
+    read_byte_seq::<Self>(value).is_ok()
   }
 
   #[inline]
@@ -334,21 +372,14 @@ where
   B: FitsBytes<R> + Send + Sync,
   R: BytesRepr + Send + Sync + 'static,
 {
+  #[inline]
   fn parse(value: Value) -> InputValueResult<Self> {
-    match value {
-      Value::String(text) => {
-        <Self as FixedByteSeq>::try_from_hex_str(&text).map_err(InputValueError::custom)
-      }
-      Value::Binary(bytes) => {
-        <Self as FixedByteSeq>::try_from_slice(&bytes).map_err(InputValueError::custom)
-      }
-      other => Err(InputValueError::expected_type(other)),
-    }
+    read_byte_seq(&value).map_err(|error| error.of(value))
   }
 
   #[inline]
   fn is_valid(value: &Value) -> bool {
-    is_valid_hex_or_binary(value)
+    read_byte_seq::<Self>(value).is_ok()
   }
 
   #[inline]
@@ -375,17 +406,14 @@ where
   B: FitsBits<R> + Send + Sync,
   R: UintRepr + Send + Sync + 'static,
 {
+  #[inline]
   fn parse(value: Value) -> InputValueResult<Self> {
-    match value {
-      Value::String(text) => parse_fixed_bits_hex(&text).map_err(InputValueError::custom),
-      Value::Binary(bytes) => fixed_bits_of_bytes(&bytes).map_err(InputValueError::custom),
-      other => Err(InputValueError::expected_type(other)),
-    }
+    read_fixed_bits(&value).map_err(|error| error.of(value))
   }
 
   #[inline]
   fn is_valid(value: &Value) -> bool {
-    is_valid_hex_or_binary(value)
+    read_fixed_bits::<B, R>(value).is_ok()
   }
 
   #[inline]
@@ -418,12 +446,12 @@ where
 {
   #[inline]
   fn parse(value: Value) -> InputValueResult<Self> {
-    read_uint(value).map_err(ScalarError::of)
+    read_uint(&value).map_err(|error| error.of(value))
   }
 
   #[inline]
   fn is_valid(value: &Value) -> bool {
-    is_valid_integer_or_string(value)
+    read_uint::<B, R>(value).is_ok()
   }
 
   #[inline]
@@ -452,12 +480,12 @@ where
 {
   #[inline]
   fn parse(value: Value) -> InputValueResult<Self> {
-    read_int(value).map_err(ScalarError::of)
+    read_int(&value).map_err(|error| error.of(value))
   }
 
   #[inline]
   fn is_valid(value: &Value) -> bool {
-    is_valid_integer_or_string(value)
+    read_int::<B, R>(value).is_ok()
   }
 
   #[inline]
@@ -486,14 +514,12 @@ where
 {
   #[inline]
   fn parse(value: Value) -> InputValueResult<Self> {
-    read_uint(value)
-      .and_then(|integer| <Self as FixedNonZero>::new(integer).ok_or(ScalarError::Zero))
-      .map_err(ScalarError::of)
+    read_nonzero_uint(&value).map_err(|error| error.of(value))
   }
 
   #[inline]
   fn is_valid(value: &Value) -> bool {
-    is_valid_integer_or_string(value)
+    read_nonzero_uint::<B, R>(value).is_ok()
   }
 
   #[inline]
@@ -522,14 +548,12 @@ where
 {
   #[inline]
   fn parse(value: Value) -> InputValueResult<Self> {
-    read_int(value)
-      .and_then(|integer| <Self as FixedNonZero>::new(integer).ok_or(ScalarError::Zero))
-      .map_err(ScalarError::of)
+    read_nonzero_int(&value).map_err(|error| error.of(value))
   }
 
   #[inline]
   fn is_valid(value: &Value) -> bool {
-    is_valid_integer_or_string(value)
+    read_nonzero_int::<B, R>(value).is_ok()
   }
 
   #[inline]
@@ -572,12 +596,12 @@ where
 {
   #[inline]
   fn parse(value: Value) -> InputValueResult<Self> {
-    read_decimal(value).map_err(ScalarError::of)
+    read_decimal(&value).map_err(|error| error.of(value))
   }
 
   #[inline]
   fn is_valid(value: &Value) -> bool {
-    is_valid_integer_or_string(value)
+    read_decimal::<Self>(value).is_ok()
   }
 
   #[inline]
@@ -620,12 +644,12 @@ where
 {
   #[inline]
   fn parse(value: Value) -> InputValueResult<Self> {
-    read_decimal(value).map_err(ScalarError::of)
+    read_decimal(&value).map_err(|error| error.of(value))
   }
 
   #[inline]
   fn is_valid(value: &Value) -> bool {
-    is_valid_integer_or_string(value)
+    read_decimal::<Self>(value).is_ok()
   }
 
   #[inline]

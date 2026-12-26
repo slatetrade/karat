@@ -73,6 +73,8 @@ FIXES
   other zero modulus.
 - `Layout` rejects non-canonical `typenum` digit counts with leading zero bits (such as
   `UInt<UTerm, B0>`), preventing `Decimal::ONE` and empty products from exceeding `MAX`.
+- GraphQL scalar `is_valid` performs full value validation matching `parse`, so malformed scalar
+  arguments are rejected during request validation before any resolver runs.
 
 # 0.1.0 (December 26th, 2026)
 
