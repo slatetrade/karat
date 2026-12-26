@@ -8,15 +8,19 @@
 //! | `Decimal`, `Scaled` | refused | the number itself | refused |
 //! | `Rounded` | refused | the number, rounded once | the shortest text of the float, rounded once |
 //! | `Uint`, `Int`, `NonZeroUint`, `NonZeroInt` | the number itself | the number itself | refused |
+//! | `Coefficient` | the coefficient | the coefficient, if the number shows no scale; else refused | refused |
 //!
 //! "Refused" is [`DbError::UnexpectedType`]. An integer is no decimal, because nothing tells
-//! whether 1250 counts units or cents, and a float is not the number that somebody wrote.
+//! whether 1250 counts units or cents, and a float is not the number that somebody wrote. A number
+//! with a scale, such as 12.00, is an amount and no coefficient, whatever its digits.
 
 use core::{num::ParseIntError, str::FromStr};
 
+use typenum::{Sum, U64, U128, U1024};
+
 use super::{
-  DbError,
-  pg_numeric::{decode_decimal, decode_int_numeric, decode_uint_numeric},
+  Coefficient, CoefficientValue, DbError,
+  pg_numeric::{self, decode_decimal, decode_int_numeric, decode_uint_numeric},
   text::{decimal_error, read_integer},
 };
 use crate::{
@@ -24,7 +28,7 @@ use crate::{
   RoundingPolicy, Scaled, Uint,
   decimal::parse,
   integer::Parts,
-  layout::{Layout, Storage},
+  layout::{Layout, Storage, Token},
   width::{FitsBits, IntRepr, NonZeroIntRepr, NonZeroUintRepr, UintRepr},
 };
 
@@ -249,4 +253,27 @@ where
     return Err(DbError::Inexact);
   }
   read_integer(integer, signed)
+}
+
+/// An integer that holds the 308 digits of the longest coefficient, and a sign.
+type WideCoefficient = Int<Sum<U1024, U64>, [u64; 17]>;
+
+impl<T: CoefficientValue> FromNumber for Coefficient<T> {
+  fn from_number(number: Number<'_>) -> Result<Self, DbError> {
+    // A `sum` over integers is a number that shows no scale.
+    let has_scale = match number {
+      Number::Numeric(raw) => pg_numeric::has_scale(raw)?,
+      Number::Text(text) => text.contains('.'),
+      Number::Int(_) | Number::Uint(_) | Number::Real(_) | Number::Double(_) => false,
+    };
+    if has_scale {
+      return Err(DbError::UnexpectedType);
+    }
+    // An `i128` holds 38 digits.
+    if T::COEFFICIENT_DIGITS <= 38 {
+      return Self::from_native(Int::<U128>::from_number(number)?.value());
+    }
+    let coefficient = WideCoefficient::from_number(number)?;
+    T::from_coefficient(coefficient.as_limbs(), Token::new()).map(Self)
+  }
 }

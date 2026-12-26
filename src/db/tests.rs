@@ -27,11 +27,12 @@ use typenum::{
 use crate::{
   Decimal, FixedDecimal, HalfEven, Int, NonZeroOf, Rounded, Scaled, Uint,
   bigint::{floats::Words, tier},
-  db::{CanonicalText, DbError, OrderedBytes, OrderedValue, TextValue},
+  db::{CanonicalText, CoefficientValue, DbError, OrderedBytes, OrderedValue, TextValue},
   i192, i256, i320, i384, i448, i512, i576, i640, i704, i768, i832, i896, i960, i1024, u192, u256,
   u320, u384, u448, u512, u576, u640, u704, u768, u832, u896, u960, u1024,
 };
 
+mod coefficient;
 #[cfg(feature = "postgres-types")]
 mod number;
 mod ordered;
@@ -70,6 +71,11 @@ assert_not_implemented!(Rounded<Scaled<Decimal<U12, U8>>, HalfEven>: TextValue);
 // A native integer is stored as the integer of its width.
 assert_not_implemented!(u64: OrderedValue);
 assert_not_implemented!(u64: TextValue);
+// The scale of a coefficient is that of the type, and an integer is stored as itself.
+assert_not_implemented!(Scaled<Decimal<U10, U8>>: CoefficientValue);
+assert_not_implemented!(Rounded<Scaled<Decimal<U10, U8>>, HalfEven>: CoefficientValue);
+assert_not_implemented!(Int<U64>: CoefficientValue);
+assert_not_implemented!(i64: CoefficientValue);
 
 /// The checks of one adapter, which the lists of types below run for each type.
 trait Check {
