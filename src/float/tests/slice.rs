@@ -61,13 +61,18 @@ fn check<S: Pattern, T: Pattern>(bits: &[u128], from: &Model, into: &Model, step
     );
   }
   #[cfg(any(feature = "std", feature = "alloc"))]
-  for (&x, y) in source.iter().zip(source.cast_to_vec::<T>()) {
-    assert_eq!(
-      y.bits(),
-      T::round_from(x, nearest).bits(),
-      "cast_to_vec of {:#x}",
-      x.bits()
-    );
+  {
+    let owned = source.cast_to_vec::<T>();
+    assert_eq!(owned.len(), source.len());
+    for (&x, y) in source.iter().zip(owned) {
+      assert_eq!(
+        y.bits(),
+        T::round_from(x, nearest).bits(),
+        "cast_to_vec of {:#x}",
+        x.bits()
+      );
+    }
+    assert!(<[S]>::cast_to_vec::<T>(&[]).is_empty());
   }
 
   for mode in MODES {
