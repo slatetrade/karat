@@ -896,8 +896,25 @@ mod wrappers;
 /// converts the `f64` of the same value, and [`IntegerFloat`](crate::IntegerFloat) gives them to
 /// generic code.
 ///
+/// Any float converts, and into any float: [`round_from_float`](Self::round_from_float),
+/// [`exact_from_float`](Self::exact_from_float), [`checked_from_float`](Self::checked_from_float),
+/// [`saturating_from_float`](Self::saturating_from_float) and
+/// [`strict_from_float`](Self::strict_from_float) take a [`Float`](crate::Float) of any format, an
+/// `f32` or an `f64`, with the rules of the `f64` forms, and
+/// [`round_from`](crate::Float::round_from) of the float and its neighbors take an integer of any
+/// width. Each rounds the exact value once. These are generic, so they are not `const`; for an
+/// [`f128`](crate::aliases::f128), which holds every value of the other formats, there are
+/// `const fn`s: [`to_f128`](Self::to_f128), [`round_from_f128`](Self::round_from_f128) and the
+/// four others.
+///
+/// [`Up05`](crate::RoundingMode::Up05) reads the last decimal digit of the integer when a float
+/// converts into one, so that 5.5 gives 6, and the last bit of the float when an integer converts
+/// into one, so that 257 gives 258 in a format of 8 bits of precision.
+///
 /// ```
-/// use karat::{FromFloatError, RoundingMode, Uint, typenum::U53, u7};
+/// use karat::{
+///   FromFloatError, RoundingMode, Uint, aliases::f16, bf16, f8e4m3, typenum::U53, u7, u256,
+/// };
 ///
 /// assert_eq!(u7::MAX.to_f64(), 127.0);
 /// assert_eq!(f64::from(Uint::<U53>::MAX), 9_007_199_254_740_991.0);
@@ -912,6 +929,13 @@ mod wrappers;
 /// assert_eq!(u7::exact_from_f64(126.5), Err(FromFloatError::Inexact));
 /// assert_eq!(u7::exact_from_f64(127.5), Err(FromFloatError::PosOverflow));
 /// assert_eq!(u7::exact_from_f64(-0.5), Err(FromFloatError::NegOverflow));
+///
+/// // From any format, and into any.
+/// assert_eq!(u7::round_from_float(f16::from_f64(5.5), RoundingMode::Up05), Ok(u7::new(6)));
+/// assert_eq!(u7::saturating_from_float(f8e4m3::MAX), u7::MAX);
+/// assert_eq!(bf16::round_from(u256::from(257u16), RoundingMode::Up05).to_bits(), 0x4381); // 258
+/// assert_eq!(u256::MAX.to_f128().to_f64(), 2f64.powi(256));
+/// assert_eq!(f16::from(u7::MAX).to_f64(), 127.0);
 /// ```
 ///
 /// # Overflow
@@ -1426,7 +1450,9 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// bits into `f32`, a bit more than for `Uint`, as the largest magnitude, that of `MIN`, is a power
 /// of two. The saturating conversion gives [`MIN`](Self::MIN) below the range and for negative
 /// infinity. A negative value that rounds to zero converts to zero, and `exact_from_f64` converts
-/// `-0.0` to zero and reports `-0.5` as inexact from one bit, where it is in the range.
+/// `-0.0` to zero and reports `-0.5` as inexact from one bit, where it is in the range. They hold
+/// for the generic forms and those of an `f128` too, and `From` converts an `Int` of one bit more
+/// than a `Uint` into most formats.
 ///
 /// ```
 /// use karat::{FromFloatError, Int, RoundingMode, i7, typenum::U54};

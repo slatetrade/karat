@@ -18,11 +18,35 @@ use sealed::HoldsExactly;
 
 use super::{Int, Uint, cast, traits::Sealed};
 use crate::{
-  FromFloatError, RoundingMode,
-  int::{self, float::FloatFormat},
+  BinaryFloat, FloatSource, FromFloatError, IntFromFloat, RoundingMode,
+  aliases::f128,
+  float::convert::{self, Source, Target},
+  int::{
+    self,
+    float::{FloatFormat, Rounded},
+  },
   layout::Token,
   width::{FitsBits, IntCore, IntRepr, UintCore, UintRepr},
 };
+
+mod bridge;
+
+pub(super) use crate::float::convert::f128_of;
+
+/// `value` rounded to an integer of the range of `I` with `mode`, or its error.
+#[inline]
+pub(super) const fn round_f128<I: Target>(
+  value: f128,
+  mode: RoundingMode,
+) -> Result<Rounded<u128>, FromFloatError> {
+  convert::round_in(convert::of_f128(value), mode, I::RANGE)
+}
+
+/// `value` if it is an integer in the range of `I`, or its error.
+#[inline]
+pub(super) const fn exact_f128<I: Target>(value: f128) -> Result<Rounded<u128>, FromFloatError> {
+  convert::exact_in(convert::of_f128(value), I::RANGE)
+}
 
 mod sealed {
   /// Implemented only for `B1`, the result of the comparison of `Bits` with the width whose every
@@ -299,6 +323,98 @@ macro_rules! float_methods {
         Err(error) => Err(error),
       }
     }
+
+    /// Converts the value to the nearest [`f128`](crate::aliases::f128), ties to even, as
+    /// [`to_f64`](Self::to_f64) converts it to an `f64`. A magnitude of at most 113 bits converts
+    /// exactly. One that rounds to `2^16384` or more, which only a width of more than 16,383 bits
+    /// holds, gives the infinity of the sign of the value, and zero gives `+0`.
+    #[must_use]
+    #[inline]
+    pub const fn to_f128(&self) -> $crate::aliases::f128 {
+      float::f128_of(float_methods!(@own $args leading(self)))
+    }
+
+    /// Converts `value`, truncated toward zero, or returns `None` if it is NaN or an infinity, or
+    /// if the truncated value is outside the range of `Bits` bits. In a constant it converts any
+    /// [`Float`](crate::Float), through its `to_f128`, which is exact.
+    #[must_use]
+    #[inline]
+    pub const fn checked_from_f128(value: $crate::aliases::f128) -> Option<Self> {
+      match Self::round_from_f128(value, $crate::RoundingMode::Down) {
+        Ok(integer) => Some(integer),
+        Err(_) => None,
+      }
+    }
+
+    /// Converts `value`, truncated toward zero, or the bound of the range of `Bits` bits that it
+    /// passes: [`MAX`](Self::MAX) above the range and for positive infinity, [`MIN`](Self::MIN)
+    /// below it and for negative infinity, and zero for NaN.
+    #[must_use]
+    #[inline]
+    pub const fn saturating_from_f128(value: $crate::aliases::f128) -> Self {
+      match Self::round_from_f128(value, $crate::RoundingMode::Down) {
+        Ok(integer) => integer,
+        Err($crate::FromFloatError::Nan) => Self::ZERO,
+        // An infinity, or a value outside the range, passes the bound of its sign.
+        Err(_) if value.is_sign_negative() => Self::MIN,
+        Err(_) => Self::MAX,
+      }
+    }
+
+    /// Converts `value`, truncated toward zero, as [`checked_from_f128`](Self::checked_from_f128)
+    /// does.
+    ///
+    /// # Panics
+    ///
+    /// Panics in every build, reporting the caller, if `value` is NaN or an infinity, or if the
+    /// truncated value is outside the range of `Bits` bits, with the message of the native
+    /// `to_int_strict`; [`checked_from_f128`](Self::checked_from_f128) returns `None` instead.
+    #[must_use]
+    #[inline]
+    #[track_caller]
+    pub const fn strict_from_f128(value: $crate::aliases::f128) -> Self {
+      match Self::checked_from_f128(value) {
+        Some(integer) => integer,
+        None => float::strict_float(),
+      }
+    }
+
+    /// Converts `value` rounded to an integer with `mode`, as
+    /// [`round_from_f64`](Self::round_from_f64) converts an `f64`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FromFloatError::Nan`](crate::FromFloatError::Nan) for NaN,
+    /// [`Infinite`](crate::FromFloatError::Infinite) for an infinity, and for a rounded value
+    /// outside the range of `Bits` bits, [`PosOverflow`](crate::FromFloatError::PosOverflow) above
+    /// [`MAX`](Self::MAX) and [`NegOverflow`](crate::FromFloatError::NegOverflow) below
+    /// [`MIN`](Self::MIN), as every negative rounded value is for `Uint`.
+    #[inline]
+    pub const fn round_from_f128(
+      value: $crate::aliases::f128,
+      mode: $crate::RoundingMode,
+    ) -> Result<Self, $crate::FromFloatError> {
+      match float::round_f128::<Self>(value, mode) {
+        Ok(rounded) => Ok(Self::wrap(float_methods!(@layer $args place_wide(rounded)))),
+        Err(error) => Err(error),
+      }
+    }
+
+    /// Converts `value` if it is an integer in the range of `Bits` bits, as
+    /// [`exact_from_f64`](Self::exact_from_f64) converts an `f64`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`exact_from_f64`](Self::exact_from_f64), in its order.
+    #[inline]
+    pub const fn exact_from_f128(
+      value: $crate::aliases::f128,
+    ) -> Result<Self, $crate::FromFloatError> {
+      match float::exact_f128::<Self>(value) {
+        Ok(rounded) => Ok(Self::wrap(float_methods!(@layer $args place_wide(rounded)))),
+        Err(error) => Err(error),
+      }
+    }
   };
 }
 
@@ -314,11 +430,18 @@ macro_rules! float_methods {
 /// `to_int_checked`, `to_int_saturating`, which `as` is, and `to_int_strict` do, still unstable
 /// ([#159913](https://github.com/rust-lang/rust/issues/159913));
 /// [`round_from_f64`](Self::round_from_f64), which rounds a float with a [`RoundingMode`];
-/// [`exact_from_f64`](Self::exact_from_f64), which takes a float only if it is an integer; and the
-/// `f32` form of each. The errors are those of [`FromFloatError`], which reports NaN, the
-/// infinities, a value above the range and one below it apart. The trait needs neither `Copy` nor a
-/// constant of a value, and every storage implements it, so the bound `B: BitWidth` provides it on
-/// `Uint<B>` and `Int<B>`; generic code calls the methods with the trait in scope.
+/// [`exact_from_f64`](Self::exact_from_f64), which takes a float only if it is an integer; the
+/// `f32` form of each; [`to_f128`](Self::to_f128); and the generic forms for a float of any
+/// format: [`checked_from_float`](Self::checked_from_float),
+/// [`saturating_from_float`](Self::saturating_from_float),
+/// [`strict_from_float`](Self::strict_from_float), [`round_from_float`](Self::round_from_float)
+/// and [`exact_from_float`](Self::exact_from_float). An integer is a
+/// [`FloatSource`](crate::FloatSource) and an [`IntFromFloat`](crate::IntFromFloat), so generic
+/// code also converts it into any float, `T::round_from(&x, mode)`. The errors are those of
+/// [`FromFloatError`], which reports NaN, the infinities, a value above the range and one below it
+/// apart. The trait needs neither `Copy` nor a constant of a value, and every storage implements
+/// it, so the bound `B: BitWidth` provides it on `Uint<B>` and `Int<B>`; generic code calls the
+/// methods with the trait in scope.
 ///
 /// ```
 /// use karat::{
@@ -345,7 +468,7 @@ macro_rules! float_methods {
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
-pub trait IntegerFloat: Sealed + Sized {
+pub trait IntegerFloat: Sealed + Sized + FloatSource + IntFromFloat {
   /// Converts the value to the nearest `f64`, ties to even, or to the infinity of its sign if its
   /// magnitude rounds to `2^1024` or more; zero gives `+0.0`.
   #[must_use]
@@ -441,6 +564,76 @@ pub trait IntegerFloat: Sealed + Sized {
   /// [`NegOverflow`](FromFloatError::NegOverflow) below it, and then
   /// [`Inexact`](FromFloatError::Inexact) for a value in the range that has a fraction.
   fn exact_from_f32(value: f32) -> Result<Self, FromFloatError>;
+
+  /// Converts the value to the nearest [`f128`](crate::aliases::f128), ties to even, or to the
+  /// infinity of its sign if its magnitude rounds to `2^16384` or more; zero gives `+0`.
+  #[must_use]
+  #[inline]
+  fn to_f128(&self) -> f128 {
+    f128::round_from(self, RoundingMode::HalfEven)
+  }
+
+  /// Converts `value`, a float of any format, truncated toward zero, or returns `None` if it is
+  /// NaN or an infinity, or if the truncated value is outside the range of `Bits` bits.
+  #[must_use]
+  #[inline]
+  fn checked_from_float<S: BinaryFloat>(value: S) -> Option<Self> {
+    value.to_int_checked()
+  }
+
+  /// Converts `value`, a float of any format, truncated toward zero, or the bound of the range of
+  /// `Bits` bits that it passes: `MAX` above the range and for positive infinity, `MIN` below it
+  /// and for negative infinity, and zero for NaN.
+  #[must_use]
+  #[inline]
+  fn saturating_from_float<S: BinaryFloat>(value: S) -> Self {
+    value.to_int_saturating()
+  }
+
+  /// Converts `value`, a float of any format, truncated toward zero.
+  ///
+  /// # Panics
+  ///
+  /// Panics if `value` is NaN or an infinity, or if the truncated value is outside the range of
+  /// `Bits` bits, reporting the caller.
+  #[must_use]
+  #[inline]
+  #[track_caller]
+  fn strict_from_float<S: BinaryFloat>(value: S) -> Self {
+    value.to_int_strict()
+  }
+
+  /// Converts `value`, a float of any format, rounded to an integer with `mode`; a negative value
+  /// that rounds to zero converts to zero.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`FromFloatError::Nan`] for NaN, [`Infinite`](FromFloatError::Infinite) for an
+  /// infinity, and for a rounded value outside the range of `Bits` bits,
+  /// [`PosOverflow`](FromFloatError::PosOverflow) above it and
+  /// [`NegOverflow`](FromFloatError::NegOverflow) below it.
+  #[inline]
+  fn round_from_float<S: BinaryFloat>(
+    value: S,
+    mode: RoundingMode,
+  ) -> Result<Self, FromFloatError> {
+    convert::rounded(Source::unpacked(&value, Token::new()), mode)
+  }
+
+  /// Converts `value`, a float of any format, if it is an integer in the range of `Bits` bits;
+  /// `-0.0` converts to zero.
+  ///
+  /// # Errors
+  ///
+  /// Returns the first error that applies, in this order: [`FromFloatError::Nan`] for NaN,
+  /// [`Infinite`](FromFloatError::Infinite) for an infinity, then for a value outside the range,
+  /// judged on the value itself, [`PosOverflow`](FromFloatError::PosOverflow) above it and
+  /// [`NegOverflow`](FromFloatError::NegOverflow) below it, and then
+  /// [`Inexact`](FromFloatError::Inexact) for a value in the range that has a fraction.
+  #[inline]
+  fn exact_from_float<S: BinaryFloat>(value: S) -> Result<Self, FromFloatError> {
+    convert::exact(Source::unpacked(&value, Token::new()))
+  }
 }
 
 /// Implements [`IntegerFloat`] for [`Uint`] and [`Int`], written `Integer: Repr, Core`, with the
@@ -548,6 +741,87 @@ macro_rules! float_traits {
 }
 
 float_traits!(Uint: UintRepr, UintCore; Int: IntRepr, IntCore);
+
+/// Implements the generic conversions from a float of any format as inherent methods on [`Uint`]
+/// and [`Int`] over every storage, so that a concrete type reaches them without importing
+/// [`IntegerFloat`].
+macro_rules! float_inherent_generic {
+  ($($integer:ident: $repr:ident);+ $(;)?) => {$(
+    impl<B: FitsBits<R>, R: $repr> $integer<B, R> {
+      /// Converts `value`, a float of any format, truncated toward zero, or returns `None` if it
+      /// is NaN or an infinity, or if the truncated value is outside the range of `Bits` bits. It
+      /// is [`to_int_checked`](crate::BinaryFloat::to_int_checked), called on the integer. It is
+      /// generic, so it is not `const`: [`checked_from_f128`](Self::checked_from_f128) is.
+      #[must_use]
+      #[inline]
+      pub fn checked_from_float<S: BinaryFloat>(value: S) -> Option<Self> {
+        <Self as IntegerFloat>::checked_from_float(value)
+      }
+
+      /// Converts `value`, a float of any format, truncated toward zero, or the bound of the range
+      /// of `Bits` bits that it passes: `MAX` above the range and for positive infinity, `MIN`
+      /// below it and for negative infinity, and zero for NaN. It is
+      /// [`to_int_saturating`](crate::BinaryFloat::to_int_saturating), called on the integer. It
+      /// is generic, so it is not `const`:
+      /// [`saturating_from_f128`](Self::saturating_from_f128) is.
+      #[must_use]
+      #[inline]
+      pub fn saturating_from_float<S: BinaryFloat>(value: S) -> Self {
+        <Self as IntegerFloat>::saturating_from_float(value)
+      }
+
+      /// Converts `value`, a float of any format, truncated toward zero, as
+      /// [`checked_from_float`](Self::checked_from_float) does. It is
+      /// [`to_int_strict`](crate::BinaryFloat::to_int_strict), called on the integer. It is
+      /// generic, so it is not `const`: [`strict_from_f128`](Self::strict_from_f128) is.
+      ///
+      /// # Panics
+      ///
+      /// Panics in every build, reporting the caller, if `value` is NaN or an infinity, or if the
+      /// truncated value is outside the range of `Bits` bits, with the message of the native
+      /// `to_int_strict`; [`checked_from_float`](Self::checked_from_float) returns `None` instead.
+      #[must_use]
+      #[inline]
+      #[track_caller]
+      pub fn strict_from_float<S: BinaryFloat>(value: S) -> Self {
+        <Self as IntegerFloat>::strict_from_float(value)
+      }
+
+      /// Converts `value`, a float of any format, rounded to an integer with `mode`, as
+      /// [`round_from_f128`](Self::round_from_f128) converts an `f128`. It is generic, so it is
+      /// not `const`: [`round_from_f128`](Self::round_from_f128) is.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`FromFloatError::Nan`] for NaN, [`Infinite`](FromFloatError::Infinite) for an
+      /// infinity, and for a rounded value outside the range of `Bits` bits,
+      /// [`PosOverflow`](FromFloatError::PosOverflow) above `MAX` and
+      /// [`NegOverflow`](FromFloatError::NegOverflow) below `MIN`, as every negative rounded value
+      /// is for `Uint`.
+      #[inline]
+      pub fn round_from_float<S: BinaryFloat>(
+        value: S,
+        mode: RoundingMode,
+      ) -> Result<Self, FromFloatError> {
+        <Self as IntegerFloat>::round_from_float(value, mode)
+      }
+
+      /// Converts `value`, a float of any format, if it is an integer in the range of `Bits` bits,
+      /// as [`exact_from_f128`](Self::exact_from_f128) converts an `f128`. It is generic, so it is
+      /// not `const`: [`exact_from_f128`](Self::exact_from_f128) is.
+      ///
+      /// # Errors
+      ///
+      /// Returns the errors of [`exact_from_f128`](Self::exact_from_f128), in its order.
+      #[inline]
+      pub fn exact_from_float<S: BinaryFloat>(value: S) -> Result<Self, FromFloatError> {
+        <Self as IntegerFloat>::exact_from_float(value)
+      }
+    }
+  )+};
+}
+
+float_inherent_generic!(Uint: UintRepr; Int: IntRepr);
 
 /// Implements `From` of `$integer` over every storage of `$repr` into each float of the list,
 /// written `float: format, Bits, of`, at the widths of at most `Bits` bits, every value of which

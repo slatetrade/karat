@@ -7,22 +7,32 @@ use core::num::FpCategory;
 
 use typenum::{U1, U2, U3, U4, U5, U7, U8, U10, U15, U64, U112};
 
-use sealed::{Source, Target};
+pub(crate) use sealed::{Source, Target};
 
+pub(crate) use super::round::Unpacked;
 use super::{
   Float,
   format::{
-    Binary32, Binary64, Encoding, FiniteOnly, FloatLayout, FloatRepr, Ieee, NanOnly, Spec, X87,
+    Binary32, Binary64, Binary128, BinaryFormat, Encoding, FiniteOnly, FloatLayout, FloatRepr,
+    Ieee, NanOnly, Spec, X87,
   },
-  round::{self, Outcome, Unpacked},
+  round::{self, Outcome},
   traits::BinaryFloat,
   word,
 };
-use crate::{FromFloatError, RoundingMode, layout::Token};
+use crate::{
+  FromFloatError, RoundingMode,
+  aliases::f128,
+  int::float::{FloatParts, IntegerRange, Leading, Rounded, round_wide},
+  layout::Token,
+};
 
 mod sealed {
   use super::Unpacked;
-  use crate::layout::Token;
+  use crate::{
+    int::float::{IntegerRange, Rounded},
+    layout::Token,
+  };
 
   /// What a conversion into a float reads of its source.
   pub trait Source {
@@ -32,23 +42,26 @@ mod sealed {
 
   /// What a conversion of a float into an integer builds.
   pub trait Target: Sized {
-    /// The value of `source` truncated toward zero, or `None` if it is a NaN or an infinity, or
-    /// outside the range of `Self`.
-    fn truncated(source: Unpacked, token: Token) -> Option<Self>;
+    /// The range of the integer.
+    const RANGE: IntegerRange;
 
-    /// The value of `source` truncated toward zero, or the bound of the range of `Self` that it
-    /// passes, as an infinity passes the bound of its sign, or zero if it is a NaN.
-    fn saturated(source: Unpacked, token: Token) -> Self;
+    /// The integer of `rounded`, which is in the range.
+    fn of_rounded(rounded: Rounded<u128>, token: Token) -> Self;
+
+    /// The largest integer of the range if `max`, and the smallest otherwise.
+    fn limit(max: bool, token: Token) -> Self;
   }
 }
 
 /// A value that converts into a float: what `round_from`, `saturating_from`, `checked_from` and
 /// `exact_from` of [`BinaryFloat`] take.
 ///
-/// The sources are every [`Float`] in every storage, `f32`, `f64`, the unsigned native integers
-/// `u8` to `u128` and `usize`, the signed native integers `i8` to `i128` and `isize`, and a
-/// reference `&S` to a source `S`, through any number of references. A source gives its whole
-/// value, so a conversion rounds once, whatever the two types are.
+/// The sources are every [`Float`] in every storage, `f32`, `f64`, [`Uint`](crate::Uint),
+/// [`Int`](crate::Int), [`NonZeroUint`](crate::NonZeroUint) and [`NonZeroInt`](crate::NonZeroInt)
+/// in every storage, the unsigned native integers `u8` to `u128` and `usize`, the signed native
+/// integers `i8` to `i128` and `isize`, their [`core::num::NonZero`], and a reference `&S` to a
+/// source `S`, through any number of references. A source gives its whole value, so a conversion
+/// rounds once, whatever the two types are.
 ///
 /// ```
 /// use karat::{BinaryFloat, FloatSource, RoundingMode, f8e5m2};
@@ -69,7 +82,7 @@ mod sealed {
 #[diagnostic::on_unimplemented(
   message = "`{Self}` does not convert into a float",
   label = "not a source of a float conversion",
-  note = "the sources are every `Float`, `f32`, `f64`, the native integers, and references to them"
+  note = "the sources are every `Float`, `f32`, `f64`, `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, the native integers and their `NonZero`, and references to them"
 )]
 pub trait FloatSource: Source {}
 
@@ -119,7 +132,7 @@ impl Source for f64 {
 impl FloatSource for f64 {}
 
 /// The integer of `magnitude` with the sign `negative`, taken apart. A zero is positive.
-const fn of_integer(negative: bool, magnitude: u128) -> Unpacked {
+pub(crate) const fn of_integer(negative: bool, magnitude: u128) -> Unpacked {
   let zero = magnitude == 0;
   Unpacked {
     category: if zero {
@@ -132,6 +145,40 @@ const fn of_integer(negative: bool, magnitude: u128) -> Unpacked {
     significand: magnitude,
     sticky: false,
   }
+}
+
+/// An integer taken apart, from its leading bits.
+pub(crate) const fn of_leading(leading: Leading) -> Unpacked {
+  // An integer of more bits than this overflows every format, whatever its exponent.
+  const MOST: u32 = 1 << 20;
+  let exponent = if leading.exponent < MOST {
+    leading.exponent
+  } else {
+    MOST
+  };
+  Unpacked {
+    exponent: exponent as i32,
+    sticky: leading.sticky,
+    ..of_integer(leading.negative, leading.significand)
+  }
+}
+
+/// The `f128` nearest to the integer of `leading`, ties to even.
+pub(crate) const fn f128_of(leading: Leading) -> f128 {
+  Float::wrap(round::convert::<Binary128>(of_leading(leading), RoundingMode::HalfEven).bits)
+}
+
+/// The value of `value` taken apart.
+pub(crate) const fn of_f128(value: f128) -> Unpacked {
+  round::of_f128(value)
+}
+
+/// Whether the format `T` holds every integer of `bits` bits, in two's complement if `signed`: the
+/// largest one has every bit set, and the smallest is a power of two.
+pub(crate) const fn holds_integers<T: BinaryFormat>(bits: u32, signed: bool) -> bool {
+  let ones = if signed { bits - 1 } else { bits };
+  holds_value::<T>(of_integer(false, (1 << ones) - 1))
+    && (!signed || holds_value::<T>(of_integer(true, 1 << ones)))
 }
 
 /// Makes the native integers of each sign sources: an integer is its magnitude at the exponent
@@ -472,66 +519,119 @@ widens! {
   (U15, U64, X87) => (U15, U112, Ieee);
 }
 
-/// An integer that a float converts into: the native integers `u8` to `u128`, `i8` to `i128`,
-/// `usize` and `isize`.
+/// An integer that a float converts into: [`Uint`](crate::Uint) and [`Int`](crate::Int) in every
+/// storage, and the native integers `u8` to `u128`, `i8` to `i128`, `usize` and `isize`.
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 #[diagnostic::on_unimplemented(
   message = "`{Self}` is not an integer that a float converts into",
-  note = "the integers are `u8` to `u128`, `i8` to `i128`, `usize` and `isize`"
+  note = "the integers are `Uint`, `Int`, `u8` to `u128`, `i8` to `i128`, `usize` and `isize`"
 )]
 pub trait IntFromFloat: Target {}
 
-/// The magnitude of `source` truncated toward zero, or `None` for a NaN, an infinity, and a
-/// magnitude of more than 128 bits, which no native integer holds.
-const fn truncate(source: Unpacked) -> Option<u128> {
+/// The value of `source`, a float, as the parts that round to an integer, or the error of a NaN or
+/// an infinity.
+const fn finite(source: Unpacked) -> Result<FloatParts<u128>, FromFloatError> {
+  debug_assert!(!source.sticky, "a float gives its whole value");
   match source.category {
-    FpCategory::Nan | FpCategory::Infinite => None,
-    FpCategory::Zero => Some(0),
-    FpCategory::Subnormal | FpCategory::Normal => {
-      let shift = source.exponent.unsigned_abs();
-      if source.exponent < 0 {
-        Some(source.significand.unbounded_shr(shift))
-      } else if shift <= source.significand.leading_zeros() {
-        Some(source.significand << shift)
-      } else {
-        None
-      }
-    }
+    FpCategory::Nan => Err(FromFloatError::Nan),
+    FpCategory::Infinite => Err(FromFloatError::Infinite),
+    FpCategory::Zero | FpCategory::Subnormal | FpCategory::Normal => Ok(FloatParts {
+      negative: source.negative,
+      significand: source.significand,
+      exponent: source.exponent,
+      // The largest precision of a format, that of `f128`.
+      precision: <Binary128 as Spec>::PRECISION,
+    }),
   }
 }
 
-/// Makes the native integers targets, by the magnitude and the bound of the range on its side.
+/// `source`, a float, rounded to an integer with `mode`, or the error of a float without a value or
+/// of an integer outside `range`.
+pub(crate) const fn round_in(
+  source: Unpacked,
+  mode: RoundingMode,
+  range: IntegerRange,
+) -> Result<Rounded<u128>, FromFloatError> {
+  let parts = match finite(source) {
+    Ok(parts) => parts,
+    Err(error) => return Err(error),
+  };
+  let rounded = round_wide(parts, mode);
+  match rounded.check_range(range.bits, range.signed) {
+    Ok(()) => Ok(rounded),
+    Err(error) => Err(error),
+  }
+}
+
+/// `source`, a float, if it is an integer in `range`, or the first error of a float without a
+/// value, of a value outside the range, judged on the value itself, and of a fraction.
+pub(crate) const fn exact_in(
+  source: Unpacked,
+  range: IntegerRange,
+) -> Result<Rounded<u128>, FromFloatError> {
+  let parts = match finite(source) {
+    Ok(parts) => parts,
+    Err(error) => return Err(error),
+  };
+  // `Up` gives the integer next to the value away from zero, which is outside the range exactly
+  // where the value is: the limits are integers on either side of zero.
+  let rounded = round_wide(parts, RoundingMode::Up);
+  match rounded.check_range(range.bits, range.signed) {
+    Ok(()) if parts.is_integer() => Ok(rounded),
+    Ok(()) => Err(FromFloatError::Inexact),
+    Err(error) => Err(error),
+  }
+}
+
+/// [`round_in`] as an integer of the type `I`.
+#[inline]
+pub(crate) fn rounded<I: Target>(
+  source: Unpacked,
+  mode: RoundingMode,
+) -> Result<I, FromFloatError> {
+  round_in(source, mode, I::RANGE).map(|rounded| I::of_rounded(rounded, Token::new()))
+}
+
+/// [`exact_in`] as an integer of the type `I`.
+#[inline]
+pub(crate) fn exact<I: Target>(source: Unpacked) -> Result<I, FromFloatError> {
+  exact_in(source, I::RANGE).map(|rounded| I::of_rounded(rounded, Token::new()))
+}
+
+/// `source`, a float, truncated toward zero, or the limit of the range of `I` that it passes, as
+/// an infinity passes that of its sign, or zero if it is a NaN.
+#[inline]
+pub(crate) fn saturated<I: Target>(source: Unpacked) -> I {
+  match rounded(source, RoundingMode::Down) {
+    Ok(integer) => integer,
+    Err(FromFloatError::Nan) => I::of_rounded(Rounded::ZERO, Token::new()),
+    Err(_) => I::limit(!source.negative, Token::new()),
+  }
+}
+
+/// Makes the native integers targets, by their range, placement and limits.
 macro_rules! integer_targets {
   ($($native:ident)+) => {$(
     impl Target for $native {
+      const RANGE: IntegerRange = IntegerRange {
+        bits: $native::BITS,
+        signed: $native::MIN != 0,
+      };
+
       #[inline]
-      fn truncated(source: Unpacked, _: Token) -> Option<Self> {
-        let magnitude = truncate(source)?;
-        // The magnitude of `MIN`, zero for an unsigned integer, or of `MAX`.
-        let bound = if source.negative {
-          $native::MIN.abs_diff(0)
+      fn of_rounded(rounded: Rounded<u128>, _: Token) -> Self {
+        let magnitude = (rounded.significand << rounded.shift) as $native;
+        if rounded.negative {
+          magnitude.wrapping_neg()
         } else {
-          $native::MAX.abs_diff(0)
-        };
-        if magnitude > bound as u128 {
-          None
-        } else if source.negative {
-          // The magnitude of `MIN` reads as `MIN`, and negates to it.
-          Some((magnitude as $native).wrapping_neg())
-        } else {
-          Some(magnitude as $native)
+          magnitude
         }
       }
 
       #[inline]
-      fn saturated(source: Unpacked, token: Token) -> Self {
-        match Self::truncated(source, token) {
-          Some(integer) => integer,
-          None if matches!(source.category, FpCategory::Nan) => 0,
-          None if source.negative => $native::MIN,
-          None => $native::MAX,
-        }
+      fn limit(max: bool, _: Token) -> Self {
+        if max { $native::MAX } else { $native::MIN }
       }
     }
 
