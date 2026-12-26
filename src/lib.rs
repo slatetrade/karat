@@ -1765,6 +1765,8 @@ mod hash;
 mod int;
 mod integer;
 mod layout;
+#[cfg(feature = "maths")]
+mod maths;
 #[cfg(feature = "num-traits")]
 #[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
 mod num_traits;
