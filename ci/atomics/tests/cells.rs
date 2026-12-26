@@ -5,15 +5,16 @@
 use std::{
   collections::HashSet,
   fmt::Debug,
+  ops::{Add, Sub},
   ptr,
   sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, SeqCst},
   thread,
 };
 
 use karat::{
-  Atomic, AtomicBits, AtomicDecimal, AtomicI48, AtomicU48, AtomicU100, AtomicValue, Decimal,
-  FixedBits, Int, Uint, i48,
-  typenum::{U8, U10, U48, U64},
+  Atomic, AtomicBits, AtomicDecimal, AtomicF64, AtomicI48, AtomicU48, AtomicU100, AtomicValue,
+  BinaryFloat, Decimal, FixedBits, Float, Ieee, Int, Uint, i48,
+  typenum::{U5, U8, U10, U48, U64},
   u48, u100,
 };
 
@@ -212,4 +213,128 @@ fn flags_reach_every_bit() {
     assert!(flags.bit_clear(index, AcqRel));
   }
   assert_eq!(flags.load(Relaxed).as_uint().value(), 0);
+}
+
+/// `f16` in a cell of 64 bits, which it does not fill: its sign is bit 15.
+type Half64 = Float<U5, U10, Ieee, u64>;
+
+/// What each method of a float leaves over `x` with the operand `v`: the sum, the difference, the
+/// maximum, the minimum, the negative and the magnitude.
+fn left<T>(x: T, v: T) -> [T; 6]
+where
+  T: AtomicValue + BinaryFloat + Add<Output = T> + Sub<Output = T>,
+{
+  let steps: [fn(&Atomic<T>, T) -> T; 6] = [
+    |atomic, v| atomic.fetch_add(v, AcqRel),
+    |atomic, v| atomic.fetch_sub(v, AcqRel),
+    |atomic, v| atomic.fetch_max(v, AcqRel),
+    |atomic, v| atomic.fetch_min(v, AcqRel),
+    |atomic, _| atomic.fetch_neg(AcqRel),
+    |atomic, _| atomic.fetch_abs(AcqRel),
+  ];
+  steps.map(|step| {
+    let atomic = Atomic::from(x);
+    assert!(step(&atomic, v) == x);
+    atomic.load(SeqCst)
+  })
+}
+
+#[test]
+fn floats_in_cells_of_64_bits() {
+  let rows: [(u64, u64, [u64; 6]); 3] = [
+    (
+      0x3ff0_0000_0000_1000,
+      0x4008_0000_0000_0000,
+      [
+        0x4010_0000_0000_0400,
+        0xbfff_ffff_ffff_f000,
+        0x4008_0000_0000_0000,
+        0x3ff0_0000_0000_1000,
+        0xbff0_0000_0000_1000,
+        0x3ff0_0000_0000_1000,
+      ],
+    ),
+    (
+      0xc200_0000_0004_0000,
+      0x4200_0000_000c_0000,
+      [
+        0x3ff0_0000_0000_0000,
+        0xc210_0000_0008_0000,
+        0x4200_0000_000c_0000,
+        0xc200_0000_0004_0000,
+        0x4200_0000_0004_0000,
+        0x4200_0000_0004_0000,
+      ],
+    ),
+    (
+      0x8000_0000_0000_0000,
+      0,
+      [0, 0x8000_0000_0000_0000, 0, 0x8000_0000_0000_0000, 0, 0],
+    ),
+  ];
+  for (x, v, expected) in rows {
+    assert_eq!(
+      left(f64::from_bits(x), f64::from_bits(v)).map(f64::to_bits),
+      expected,
+      "{x:#x}, {v:#x}"
+    );
+  }
+  let halves: [(u64, u64, [u64; 6]); 2] = [
+    (
+      0x3c00,
+      0x4000,
+      [0x4200, 0xbc00, 0x4000, 0x3c00, 0xbc00, 0x3c00],
+    ),
+    (
+      0x8000,
+      0x0000,
+      [0x0000, 0x8000, 0x0000, 0x8000, 0x0000, 0x0000],
+    ),
+  ];
+  for (x, v, expected) in halves {
+    let got = left(Half64::from_bits(x), Half64::from_bits(v)).map(|x| x.to_bits());
+    assert_eq!(got, expected, "{x:#x}, {v:#x}");
+  }
+
+  let sum = AtomicF64::new(0.0);
+  thread::scope(|scope| {
+    for _ in 0..4 {
+      scope.spawn(|| {
+        for _ in 0..2000 {
+          sum.fetch_add(1.0, Relaxed);
+        }
+      });
+    }
+  });
+  assert_eq!(sum.into_inner().to_bits(), 0x40bf_4000_0000_0000); // 8000
+  let in_core = cfg!(target_has_atomic = "64");
+  assert_eq!(
+    (AtomicF64::is_lock_free(), AtomicF64::is_always_lock_free()),
+    (in_core, in_core)
+  );
+  assert_eq!((size_of::<AtomicF64>(), align_of::<AtomicF64>()), (8, 8));
+}
+
+#[test]
+fn a_cell_lends_its_value_and_takes_a_pointer() {
+  /// Aligned for every atomic.
+  #[repr(C, align(16))]
+  struct Aligned<T>(T);
+
+  let mut atomic = AtomicU48::new(u48::ZERO);
+  *atomic.get_mut() = u48::new((1 << 47) | 5);
+  assert_eq!(atomic.load(Relaxed), u48::new((1 << 47) | 5));
+  let mut all = [const { AtomicU48::new(u48::ZERO) }; 3];
+  AtomicU48::get_mut_slice(&mut all)[1] = u48::MAX;
+  assert_eq!(
+    all.map(|atomic| atomic.load(Relaxed)),
+    [u48::ZERO, u48::MAX, u48::ZERO]
+  );
+
+  let mut memory = Aligned(u48::new(7));
+  // SAFETY: The pointer is aligned to 16 bytes, and no atomic to more. It points to the value in
+  // `memory`, which nothing else reaches before the last use of `atomic`.
+  let atomic = unsafe { AtomicU48::from_ptr(&raw mut memory.0) };
+  assert_eq!(atomic.fetch_add(u48::new(1 << 32), AcqRel), u48::new(7));
+  assert_eq!(memory.0, u48::new((1 << 32) | 7));
 }
