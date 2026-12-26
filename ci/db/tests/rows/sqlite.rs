@@ -217,7 +217,7 @@ fn a_decimal_column_holds_floats_and_integers() {
 
 #[test]
 fn rounded_reads_the_shortest_text_of_a_float() {
-  fn check<P: RoundingPolicy>(client: &mut Client) {
+  fn check<P: RoundingPolicy + 'static>(client: &mut Client) {
     let read: Rounded<Cents, P> = one(client, "SELECT 0.01", &[]).unwrap();
     assert_eq!(read.text(), "0.01", "{:?}", P::MODE);
   }

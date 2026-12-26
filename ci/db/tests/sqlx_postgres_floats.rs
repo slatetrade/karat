@@ -94,10 +94,10 @@ fn a_kept_statement_takes_a_float_for_an_integer() {
   let second = sqlx::query(into_r).bind(1250_i32).execute(&mut *connection);
   runtime.block_on(second).unwrap();
 
-  let floats = "SELECT d::text FROM x WHERE d IS NOT NULL ORDER BY d";
+  let floats = "SELECT d::text FROM x WHERE d IS NOT NULL ORDER BY x.d";
   let floats: Vec<String> = all(&mut client, floats, &[]).unwrap();
   assert_eq!(floats, ["7", "1069547520"]);
-  let integers = "SELECT r::text FROM x WHERE r IS NOT NULL ORDER BY r";
+  let integers = "SELECT r::text FROM x WHERE r IS NOT NULL ORDER BY x.r";
   let integers: Vec<String> = all(&mut client, integers, &[]).unwrap();
   assert_eq!(integers, ["1.752e-42", "1.5"]);
 }

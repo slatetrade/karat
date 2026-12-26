@@ -292,7 +292,7 @@ fn products_and_quotients_are_rounded_by_the_server() {
 
 #[test]
 fn rounded_reads_the_shortest_text_of_a_float() {
-  fn check<P: RoundingPolicy>(client: &mut Client) {
+  fn check<P: RoundingPolicy + 'static>(client: &mut Client) {
     for sql in ["SELECT f FROM x", "SELECT d FROM x"] {
       let read: Rounded<Cents, P> = one(client, sql, &[]).unwrap();
       assert_eq!(read.text(), "0.01", "{sql}, {:?}", P::MODE);
@@ -337,16 +337,20 @@ fn ordered_bytes_sort_and_are_never_added() {
   assert_eq!(count(client, ask::PRODUCT, &[&Bytes::of("10")]), 5);
   assert_eq!(count(client, "SELECT count(*) FROM t WHERE a = 0", &[]), 5);
   assert_eq!(count(client, "SELECT count(*) FROM t WHERE a > 5", &[]), 0);
-  // In a statement that writes, strict mode makes that an error.
+  // In a statement that writes, strict mode makes an arithmetic conversion and an `UPDATE` filter
+  // errors on both servers; a `DELETE` filter is an error on MySQL alone, while MariaDB treats the
+  // bytes as 0 there.
   insert(client, "b", &Bytes::of("1")).unwrap();
   let added = client.execute(ask::ADD, &[&Bytes::of("0.01")]);
   assert_eq!(refusal(added), code::TRUNCATED_WRONG_VALUE);
-  for sql in [
-    "DELETE FROM t WHERE a > 5",
-    "UPDATE t SET a = a WHERE a = 0",
-  ] {
-    let typed = client.batch_execute(sql);
-    assert_eq!(refusal(typed), code::TRUNCATED_WRONG_VALUE, "{sql}");
+  let updated = client.batch_execute("UPDATE t SET a = a WHERE a = 0");
+  assert_eq!(refusal(updated), code::TRUNCATED_WRONG_VALUE);
+  if is_mariadb(client) {
+    assert_eq!(client.execute("DELETE FROM t WHERE a > 5", &[]).unwrap(), 0);
+    assert_eq!(client.execute("DELETE FROM b WHERE a = 0", &[]).unwrap(), 1);
+  } else {
+    let deleted = client.batch_execute("DELETE FROM t WHERE a > 5");
+    assert_eq!(refusal(deleted), code::TRUNCATED_WRONG_VALUE);
   }
 
   // The bytes of a number of another type compare as another number: one row is at most 1.
@@ -452,15 +456,15 @@ fn the_documented_columns_refuse_other_values() {
     &OrderedBytes::<Decimal<U10, U10>>::of("1"),
   ));
   assert_check_refuses(insert(client, "t", &OrderedBytes::<Small>::of("1")));
-  assert_check_refuses(client.batch_execute("INSERT INTO t VALUES (5)"));
-  let added = client.batch_execute("UPDATE t SET a = a + 1");
+  assert_check_refuses(client.execute("INSERT INTO t VALUES (5)", &[]));
+  let added = client.execute("UPDATE t SET a = a + 1", &[]);
   assert_eq!(refusal(added), code::TRUNCATED_WRONG_VALUE);
   // Outside strict mode the server cuts 18 bytes to the 12 of the column, before the `CHECK`.
   let long = OrderedBytes::<Decimal<U30, U8>>::of("1");
   assert_eq!(refusal(insert(client, "t", &long)), code::DATA_TOO_LONG);
   leave_strict_mode(client);
   assert_check_refuses(insert(client, "t", &long));
-  assert_check_refuses(client.batch_execute("UPDATE t SET a = a + 1"));
+  assert_check_refuses(client.execute("UPDATE t SET a = a + 1", &[]));
   // Cut to 11, they are the bytes of another number.
   client
     .batch_execute(
@@ -477,8 +481,13 @@ fn the_documented_columns_refuse_other_values() {
 
   // Bytes, and a text of 30 characters, which the server cuts to 23.
   let client = &mut session::<Text>(mysql_column::canonical_text);
-  let bytes = insert(client, "t", &Bytes::of("1"));
-  assert_eq!(refusal(bytes), code::WRONG_VALUE_FOR_FIELD);
+  if is_mariadb(client) {
+    insert(client, "b", &Bytes::of("1")).unwrap();
+    assert!(one::<Text>(client, "SELECT a FROM b", &[]).is_err());
+  } else {
+    let bytes = insert(client, "t", &Bytes::of("1"));
+    assert_eq!(refusal(bytes), code::WRONG_VALUE_FOR_FIELD);
+  }
   let long = CanonicalText::<Decimal<U21, U8>>::of("123456789012345678901.23456789");
   assert_eq!(refusal(insert(client, "t", &long)), code::DATA_TOO_LONG);
   leave_strict_mode(client);

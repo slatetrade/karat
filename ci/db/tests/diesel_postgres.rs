@@ -250,6 +250,40 @@ fn a_row_is_written_and_read_by_the_query_builder() {
   assert_eq!(sum.text(), "9.00000001");
 }
 
+/// A `COPY` sends no type with a value, and `diesel` panics where one of karat's types asks for
+/// its OID.
+#[test]
+#[should_panic(expected = "zero oid")]
+fn rows_of_a_copy_are_not_read() {
+  let client = &mut connect();
+  let table = format!(
+    "CREATE TEMPORARY TABLE ledger (id bigint PRIMARY KEY, price numeric(20, 8) NOT NULL, {}, {}, \
+     shown text NOT NULL, reserve bytea)",
+    postgres_column::ordered_bytes("balance"),
+    postgres_column::coefficient("amount_e8"),
+  );
+  client.batch_execute(&table).unwrap();
+  let connection = &mut client.connection;
+  let row = Entry {
+    id: u63::new(1),
+    price: Price::of("2.5"),
+    balance: Price::of("2.5"),
+    amount_e8: Small::of("2.5"),
+    shown: CanonicalText::of("2.5"),
+    reserve: None,
+  };
+  diesel::insert_into(ledger::table)
+    .values(row)
+    .execute(connection)
+    .unwrap();
+  let rows = diesel::copy_to(ledger::table)
+    .load::<Entry, _>(connection)
+    .unwrap();
+  for entry in rows {
+    let _ = entry;
+  }
+}
+
 /// A statement in SQL has no schema: `bind` names the type of the value, and the server converts it
 /// to that of the column.
 #[test]
@@ -306,7 +340,7 @@ fn a_statement_in_sql_has_the_types_of_its_own_values() {
       .execute("INSERT INTO x VALUES (?)", &[value])
       .unwrap();
   }
-  let stored: Vec<String> = all(client, "SELECT n::text FROM x ORDER BY n", &[]).unwrap();
+  let stored: Vec<String> = all(client, "SELECT n::text FROM x ORDER BY x.n", &[]).unwrap();
   assert_eq!(stored, ["-5", "1.50000000", "1250"]);
 }
 
