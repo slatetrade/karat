@@ -76,6 +76,20 @@ fn a_text_is_no_bytes() {
   assert_type_refused::<OrderedBytes<Price>>(client, "SELECT t FROM x");
 }
 
+/// `YEAR` is no number to `sqlx`, although its `u64` is compatible with it.
+#[test]
+fn a_year_is_no_number() {
+  let client = &mut connect();
+  client
+    .batch_execute("CREATE TEMPORARY TABLE x (yr YEAR); INSERT INTO x VALUES (2024)")
+    .unwrap();
+  assert_type_refused::<Price>(client, "SELECT yr FROM x");
+  assert_type_refused::<Rounded<Price, HalfEven>>(client, "SELECT yr FROM x");
+  assert_type_refused::<Int<U64>>(client, "SELECT yr FROM x");
+  assert_type_refused::<Uint<U64>>(client, "SELECT yr FROM x");
+  assert_type_refused::<Coefficient<Small>>(client, "SELECT yr FROM x");
+}
+
 // 31 fraction digits, 66 digits, and an integer of 78 digits: no `DECIMAL` holds them.
 assert_not_impl_any!(Decimal<U30, U31>: Type<MySql>);
 assert_not_impl_any!(Decimal<U40, U26>: Type<MySql>);

@@ -1105,7 +1105,7 @@
 //!
 //! `sqlx` links the standard library. No feature turns on `std` or `alloc` of this crate, nor a
 //! runtime, TLS or the macros of `sqlx`. Bytes and texts take one heap block on their way to the
-//! driver, and so does a `DECIMAL` of MySQL, which is a text.
+//! driver.
 //!
 //! # Optional `diesel` integration
 //!
