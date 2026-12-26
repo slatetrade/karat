@@ -56,6 +56,19 @@ use typenum::{NonZero, U0, U7, U8, U10, U16, U20, U32, U64, U80, U128, U160, U20
   not(all(test, loom))
 ))]
 use crate::{Atomic, AtomicValue};
+#[cfg(all(
+  feature = "portable-atomic",
+  not(any(
+    target_has_atomic = "8",
+    target_has_atomic = "16",
+    target_has_atomic = "32",
+    target_has_atomic = "64"
+  )),
+  not(all(test, loom))
+))]
+portable_atomic::cfg_has_atomic_cas! {
+  use crate::{Atomic, AtomicValue};
+}
 use crate::{
   BinaryFormat, Decimal, FillsBytes, FillsRepr, FitsBits, FitsBytes, FixedBits, FixedBytes,
   FixedHash, Float, FloatLayout, FloatRepr, HalfEven, Ieee, InlineBytesRepr, InlineIntRepr,
@@ -568,6 +581,27 @@ unsafe impl<D, P> TransparentWrapper<D> for Rounded<D, P> {}
 //    `T`, because `T` is `Zeroable`. A cell of loom is a handle and not the storage, so a test
 //    build under loom has no such impl.
 unsafe impl<T> Zeroable for Atomic<T> where T: AtomicValue + Zeroable {}
+
+#[cfg(all(
+  feature = "portable-atomic",
+  not(any(
+    target_has_atomic = "8",
+    target_has_atomic = "16",
+    target_has_atomic = "32",
+    target_has_atomic = "64"
+  )),
+  not(all(test, loom))
+))]
+portable_atomic::cfg_has_atomic_cas! {
+  #[cfg_attr(docsrs, doc(cfg(feature = "bytemuck")))]
+  // SAFETY:
+  // 1. `Atomic<T>` is inhabited: `T` is, and `new` takes every `T`.
+  // 2. All zero bytes are a value. `Atomic<T>` is `#[repr(transparent)]` over its cell, which has
+  //    the size and the bit validity of the storage of `T` and holds it as `T` does, and zero
+  //    bytes are a `T`, because `T` is `Zeroable`. A cell of loom is a handle and not the
+  //    storage, so a test build under loom has no such impl.
+  unsafe impl<T> Zeroable for Atomic<T> where T: AtomicValue + Zeroable {}
+}
 
 /// Asserts that `T` has the size and the alignment of its storage `R`.
 const fn has_the_layout_of<T, R>() {
