@@ -1,7 +1,11 @@
-//! Operands of the logarithms next to one and next to the largest exact power of ten, and the ends of
-//! the range. Generated from MPFR 4.2.2: never edit a value.
+//! Operands of the logarithms next to one and next to the largest exact power of ten, the ends of the
+//! range, and what is next to the middle of two numbers. Generated from MPFR 4.2.2: never edit a
+//! value.
 
-use super::{Row, Second::None as N};
+use super::{
+  Row,
+  Second::{Float as F, None as N},
+};
 
 /// Rows of `f16`.
 pub(in super::super) const EDGES_F16: &[Row] = &[
@@ -32,6 +36,8 @@ pub(in super::super) const EDGES_F16: &[Row] = &[
   // the smallest number
   ("ln", 0x1, N, 0xcc28, 0b1111_1001),
   ("log10", 0x1, N, 0xc739, 0b0111_1001),
+  // the middle of two numbers
+  ("log", 0x3bfe, F(0x3c04), 0xb402, 0b1111_1001),
 ];
 
 /// Rows of `bf16`.
@@ -63,6 +69,8 @@ pub(in super::super) const EDGES_BF16: &[Row] = &[
   // the smallest number
   ("ln", 0x1, N, 0xc2b8, 0b1000_1001),
   ("log10", 0x1, N, 0xc220, 0b1000_1001),
+  // the middle of two numbers
+  ("log", 0x3f7e, F(0x3f84), 0xbe82, 0b1111_1001),
 ];
 
 /// Rows of `f32`.
@@ -94,6 +102,8 @@ pub(in super::super) const EDGES_F32: &[Row] = &[
   // the smallest number
   ("ln", 0x1, N, 0xc2ce_8ecf, 0b0111_1001),
   ("log10", 0x1, N, 0xc233_69f3, 0b0111_1001),
+  // the middle of two numbers
+  ("log", 0x3f7f_fffe, F(0x3f80_0004), 0xbe80_0002, 0b1111_1001),
 ];
 
 /// Rows of `f64`.
@@ -197,6 +207,14 @@ pub(in super::super) const EDGES_F64: &[Row] = &[
   // the smallest number
   ("ln", 0x1, N, 0xc087_4385_446d_71c3, 0b0000_1001),
   ("log10", 0x1, N, 0xc074_34e6_420f_4373, 0b0111_1001),
+  // the middle of two numbers
+  (
+    "log",
+    0x3fef_ffff_ffff_fffe,
+    F(0x3ff0_0000_0000_0004),
+    0xbfd0_0000_0000_0002,
+    0b1111_1001,
+  ),
 ];
 
 /// Rows of `f80`.
@@ -300,6 +318,22 @@ pub(in super::super) const EDGES_F80: &[Row] = &[
   // the smallest number
   ("ln", 0x1, N, 0xc00c_b21b_38b6_aa03_736b, 0b0111_1001),
   ("log10", 0x1, N, 0xc00b_9ab3_8198_428f_f9d0, 0b1111_1001),
+  // the middle of two numbers
+  (
+    "log",
+    0x3ffe_ffff_ffff_ffff_fffe,
+    F(0x3fff_8000_0000_0000_0004),
+    0xbffd_8000_0000_0000_0002,
+    0b1111_1001,
+  ),
+  // the smallest operand above the cutoff
+  (
+    "ln_1p",
+    0x3fbf_8000_0000_0000_0000,
+    N,
+    0x3fbe_ffff_ffff_ffff_ffff,
+    0b0111_0101,
+  ),
 ];
 
 /// Rows of `f128`.
@@ -414,5 +448,21 @@ pub(in super::super) const EDGES_F128: &[Row] = &[
     N,
     0xc00b_3653_051d_20c1_8a14_3b80_1b7c_5660,
     0b1111_1001,
+  ),
+  // the middle of two numbers
+  (
+    "log",
+    0x3ffe_ffff_ffff_ffff_ffff_ffff_ffff_fffe,
+    F(0x3fff_0000_0000_0000_0000_0000_0000_0004),
+    0xbffd_0000_0000_0000_0000_0000_0000_0002,
+    0b1111_1001,
+  ),
+  // the smallest operand above the cutoff
+  (
+    "ln_1p",
+    0x3f8e_0000_0000_0000_0000_0000_0000_0000,
+    N,
+    0x3f8d_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
+    0b0111_0101,
   ),
 ];

@@ -467,8 +467,8 @@ fn constants() {
   assert_eq!(CUBE.to_bits(), 0x4200);
   const POLE: f8e4m3 = f8e4m3::ZERO.ln();
   assert_eq!(POLE.to_bits(), 0xff);
-  // `1 + 2^-110` to the base `1 - 2^-112`: next to a number of the format by about `2^-221`.
-  const HARD: f128 = f128::from_bits((0x3fff << 112) | 4)
-    .log(&f128::from_bits(0x3ffe_ffff_ffff_ffff_ffff_ffff_ffff_fffe));
-  assert_eq!(HARD.to_bits(), 0xc000_ffff_ffff_ffff_ffff_ffff_ffff_fffb);
+  // `1 - 2^-112` to the base `1 + 2^-110`: next to the middle of two numbers by about `2^-335`.
+  const HARD: f128 = f128::from_bits(0x3ffe_ffff_ffff_ffff_ffff_ffff_ffff_fffe)
+    .log(&f128::from_bits((0x3fff << 112) | 4));
+  assert_eq!(HARD.to_bits(), 0xbffd_0000_0000_0000_0000_0000_0000_0003);
 }
