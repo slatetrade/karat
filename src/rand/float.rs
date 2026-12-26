@@ -1,8 +1,11 @@
 //! `rand` distributions and range samplers for [`Float`].
 //!
 //! The standard distributions give multiples of one power of two, as those of `rand` do for `f32`
-//! and `f64`. A range draws a number that is uniform between its ends and rounds it into the
-//! format.
+//! and `f64`. A range takes 53 random bits, or 113 for [`f80`](crate::f80) and
+//! [`f128`](crate::aliases::f128), to form a number from 0 to 1 on an even grid, scales it by the
+//! width, adds it to the lower end as `rand` does for `f64`, and rounds the result into the
+//! format. Values between the points of that grid do not come up, and the last bits of `f80` and
+//! `f128` are not exactly even.
 
 use ::rand::{
   Rng,
@@ -121,10 +124,14 @@ where
 
 /// The sampler of a range of floats, for [`Uniform`](::rand::distr::Uniform) and `random_range`.
 ///
-/// A sample is `low + u * (high - low)` for a uniform `u` in `[0, 1)`, rounded into the format:
+/// A sample takes 53 random bits, or 113 for [`f80`](crate::f80) and
+/// [`f128`](crate::aliases::f128), to form a number `u` from 0 to 1 on an even grid (multiples of
+/// `2^-53` or `2^-113` in `[0, 1)`), scales it by the width and adds it to the lower end as
+/// `low + u * (high - low)`, as `rand` does for `f64`, and rounds the result into the format:
 /// toward negative infinity in `low..high`, so that `high` is never drawn, and to nearest, ties to
-/// even, in `low..=high`. `Real` is the type that computes it: `f64` for the formats of 16 bits or
-/// fewer, and [`f128`](crate::aliases::f128) for [`f80`](crate::f80) and `f128`. A zero is `+0`.
+/// even, in `low..=high`. Values between the points of that grid do not come up, and the last bits
+/// of `f80` and `f128` are not exactly even. `Real` is the type that computes it: `f64` for the
+/// formats of 16 bits or fewer, and `f128` for `f80` and `f128`. A zero is `+0`.
 #[cfg_attr(docsrs, doc(cfg(feature = "rand")))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UniformFloat<T, Real> {
