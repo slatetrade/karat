@@ -784,10 +784,11 @@
 //! # Stored values
 //!
 //! The module [`db`] gives a decimal or an integer one form for a column, a key or a file:
-//! [`OrderedBytes`](db::OrderedBytes), bytes of a fixed length that sort as the values do, and
-//! [`CanonicalText`](db::CanonicalText), the one text of a value, which reads in no other spelling.
-//! The form depends on the type and the value, and never on the storage. What is no form of the
-//! type reads as a [`DbError`](db::DbError). The module needs no feature and no allocator.
+//! [`OrderedBytes`](db::OrderedBytes), bytes of a fixed length that sort as the values do,
+//! [`CanonicalText`](db::CanonicalText), the one text of a value, which reads in no other spelling,
+//! and [`Coefficient`](db::Coefficient), the coefficient of a decimal as an integer. The form
+//! depends on the type and the value, and never on the storage. What is no form of the type reads as
+//! a [`DbError`](db::DbError). The module needs no feature and no allocator.
 //!
 //! # `arbitrary`, `proptest` and `quickcheck`
 //!
@@ -1070,33 +1071,16 @@
 //!
 //! # Optional `postgres-types` integration
 //!
-//! The `postgres-types` (`0.2`) feature targets hosted environments (where `postgres-types` links
-//! the standard library) without turning on `std` or `alloc` of this crate. It implements
-//! `postgres_types::ToSql` and `postgres_types::FromSql` across all inline and heap storages. A
-//! value that a type does not hold is a [`DbError`](db::DbError), and a column of another type a
-//! `WrongType` of the driver. Beside the storage of a value and the buffer of the driver, an
-//! integer of more than 4119 bits that is written as a `NUMERIC` takes one heap block for its
-//! digits, and an error is a `Box`, as the traits require; nothing else allocates.
+//! With the `postgres-types` (`0.2`) feature, the crates `postgres` and `tokio-postgres` write and
+//! read the types of this crate in every storage: decimals as `NUMERIC`, integers as `SMALLINT`,
+//! `INTEGER`, `BIGINT` or `NUMERIC`, bytes, hashes and bits as `BYTEA`, arrays of each, and the
+//! forms of the module [`db`]. Its docs say [what each type writes and reads](db#postgresql), what
+//! the server does with the columns, and how to declare them.
 //!
-//! - [`Decimal`], [`Scaled`], and [`Rounded`]: PostgreSQL `NUMERIC` (and `NUMERIC[]` via
-//!   `postgres-types`'s blanket `Vec` / slice support). Bare [`Decimal`] and [`Scaled`] decode
-//!   strictly, rejecting `NaN`, `±Infinity`, negative values for unsigned storages, values beyond
-//!   the range, and non-zero fractional digits beyond `Fraction`
-//!   ([`DbError::Inexact`](db::DbError::Inexact)). [`Scaled`] preserves PostgreSQL's `dscale` (up
-//!   to `16383`). [`Rounded`] rounds excess fractional digits once under its [`RoundingPolicy`],
-//!   and also reads `REAL` and `DOUBLE PRECISION`, by the shortest text of the float, so that 0.01
-//!   stays 0.01 under every policy. No decimal reads an integer column, because 1250 may be cents.
-//!   Digits below the `dscale` of a value, which no server sends, are
-//!   [`DbError::Malformed`](db::DbError::Malformed) for every type.
-//! - [`FixedBytes`], [`FixedHash`], and [`FixedBits`]: PostgreSQL `BYTEA` (and `BYTEA[]`),
-//!   encoded as exact `BYTES` big-endian wire bytes and validated for exact length and zero unused
-//!   high bits on decode.
-//! - [`Uint`], [`Int`], [`NonZeroUint`], and [`NonZeroInt`]: `ToSql` accepts `NUMERIC` at every
-//!   width plus `INT2`, `INT4`, and `INT8` wherever the width fits (`<= 15`/`31`/`63` bits
-//!   unsigned, `<= 16`/`32`/`64` bits signed); `FromSql` decodes `INT2`, `INT4`, `INT8`, and
-//!   `NUMERIC` at every width, enforcing sign, range, integrality, and non-zero invariants. An
-//!   integer reads no float.
-//! - [`Wrapping`] and [`Saturating`]: transparent delegation to the inner type.
+//! `postgres-types` links the standard library, and the feature turns on neither `std` nor `alloc`
+//! of this crate. Beside the storage of a value and the buffer of the driver, an integer of more
+//! than 4119 bits that is written as a `NUMERIC` takes one heap block for its digits, and an error
+//! is a `Box`, as the traits require; nothing else allocates.
 //!
 //! # Optional `zeroize` integration
 //!

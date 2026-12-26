@@ -39,6 +39,11 @@ FEATURES
 - `OrderedBytes<T>` and `CanonicalText<T>` hold `Rounded<T, P>`, `Wrapping<T>` and `Saturating<T>`
   whenever they hold `T`, with `From` back to the wrapper; reading neither rounds nor wraps nor
   saturates.
+- `Coefficient<T>` in `karat::db` is the coefficient of a decimal as an integer: `to_i64` for a
+  type of at most 18 digits, and `try_from_i64` for one of any number.
+- With the `postgres-types` feature, the forms of `karat::db`: `OrderedBytes` as `BYTEA`,
+  `CanonicalText` as `TEXT` or `VARCHAR`, and `Coefficient` as `INT8`, which also reads `INT2`,
+  `INT4` and a `NUMERIC` without a scale, as the `sum` of a `BIGINT` column is one.
 
 # 0.1.0 (December 26th, 2026)
 
