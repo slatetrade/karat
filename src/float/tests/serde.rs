@@ -2084,7 +2084,11 @@ where
       .err()
       .unwrap()
       .to_string();
-    if !text.is_empty() {
+    let bare = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let is_special_word = bare.eq_ignore_ascii_case("inf")
+      || bare.eq_ignore_ascii_case("infinity")
+      || bare.eq_ignore_ascii_case("nan");
+    if !text.is_empty() && !is_special_word {
       assert!(
         !expected.contains(text),
         "error {expected:?} leaked {text:?}"

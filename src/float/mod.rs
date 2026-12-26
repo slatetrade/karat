@@ -460,8 +460,11 @@ mod word;
 /// read as the neighbor of the nearest: the number `1.000488281250000001` reads into `f16` as 1, and
 /// the string `"1.000488281250000001"`, which is rounded once, as 1.0009765625. The end of the range
 /// is such a middle too: a number that close to it can be an error where its string is not, or the
-/// other way round. In a build whose serde_json has `arbitrary_precision`, a number is read from its
-/// text as well.
+/// other way round. In a build whose serde_json has `arbitrary_precision`, a number read directly
+/// from JSON is read from its text as well, while one read out of a `serde_json::Value` may have
+/// been converted through `f64` when that `f64`'s shortest text matches the number (for example,
+/// `0.0009763240814208984` into `f16` is `0x13ff` directly and `0x1400` through a `Value`); its
+/// text, or a JSON string, is rounded once.
 ///
 /// `f80` and `f128` read from a string alone, `"1"` and not `1`, because a number arrives as an
 /// `f64`, which holds fewer digits than they do: `0.1` would read as another value.
