@@ -45,6 +45,10 @@ const ROUNDED: &[Kind] = &[Kind::Decimal, Kind::Float, Kind::Double];
 
 impl Kind {
   fn of(ty: &MySqlTypeInfo) -> Option<Self> {
+    // `u64` is also compatible with `YEAR` and `BIT`, neither of which is an integer amount.
+    if matches!(ty.name(), "YEAR" | "BIT") {
+      return None;
+    }
     if <i64 as Type<MySql>>::compatible(ty) {
       return Some(Self::Signed);
     }
