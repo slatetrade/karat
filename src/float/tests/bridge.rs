@@ -1948,7 +1948,7 @@ thread_local! {
   static CAPTURED: RefCell<Option<Option<Panic>>> = const { RefCell::new(None) };
 }
 
-fn panic_of<T>(f: impl FnOnce() -> T) -> Option<Panic> {
+pub(super) fn panic_of<T>(f: impl FnOnce() -> T) -> Option<Panic> {
   static HOOK: Once = Once::new();
   HOOK.call_once(|| {
     let previous = panic::take_hook();
@@ -1984,10 +1984,21 @@ fn panic_of<T>(f: impl FnOnce() -> T) -> Option<Panic> {
 
 macro_rules! panics_here {
   ($value:expr, $message:expr) => {{
-    let expected = Some((String::from($message), String::from(file!()), line!()));
-    assert_eq!(panic_of(|| $value), expected, "{}", stringify!($value));
+    let expected = Some((
+      std::string::String::from($message),
+      std::string::String::from(file!()),
+      line!(),
+    ));
+    assert_eq!(
+      $crate::float::tests::bridge::panic_of(|| $value),
+      expected,
+      "{}",
+      stringify!($value)
+    );
   }};
 }
+
+pub(super) use panics_here;
 
 #[test]
 fn out_of_floats_strict_panics() {
