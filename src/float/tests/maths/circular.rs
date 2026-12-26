@@ -371,7 +371,11 @@ fn constants() {
   assert_eq!(TURNS.0.to_bits(), f128::from_f64(0.5).sqrt().to_bits());
   assert_eq!(TURNS.1.to_bits(), TURNS.0.to_bits());
   assert_eq!((POLES.0.to_bits(), POLES.1.to_bits()), (0x7f, 0xff));
-  // The number of the format that is nearest to a multiple of `π/2`, relative to it.
-  const HARD: f128 = f128::from_bits(0x47ab_b19e_e7c3_29d7_d951_906d_1e11_b5cf).cos();
-  assert_eq!(HARD.to_bits(), 0x3f83_ad1a_2037_cd78_20f7_4848_3f5d_39c3);
+  // The number of the format that is nearest to a multiple of `π/2`. Three limbs decide its
+  // cosine; its sine is within `2^-247` of one, and takes ten.
+  const NEAREST: f128 = f128::from_bits(0x47ab_b19e_e7c3_29d7_d951_906d_1e11_b5cf);
+  const SMALL: f128 = NEAREST.cos();
+  const HARD: f128 = NEAREST.sin_round(RoundingMode::Down);
+  assert_eq!(SMALL.to_bits(), 0x3f83_ad1a_2037_cd78_20f7_4848_3f5d_39c3);
+  assert_eq!(HARD.to_bits(), 0x3ffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff);
 }
