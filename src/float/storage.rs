@@ -847,6 +847,29 @@ macro_rules! float_arithmetic_methods {
       self.sqrt_round(RoundingMode::HalfEven)
     }
 
+    /// Returns `self * a + b`, the exact value rounded once with `mode`.
+    ///
+    /// The two operators round twice, and can lose every digit where the product and `b` nearly
+    /// cancel. A zero times an infinity gives the default NaN, whatever `b` is, a NaN included;
+    /// otherwise the first NaN operand comes back quieted, in the order `self`, `a`, `b`. An exact
+    /// sum of zero is `+0`, or `-0` under [`RoundingMode::Floor`], but a zero product and a zero
+    /// `b` of one sign keep it. An unsupported [`X87`](crate::X87) operand gives the default NaN.
+    #[must_use]
+    #[inline]
+    pub const fn mul_add_round(&self, a: &Self, b: &Self, mode: RoundingMode) -> Self {
+      Self::of_word(kernel_word!(mul_add(self, a, b; mode)))
+    }
+
+    /// Returns `self * a + b`, the exact value rounded once to nearest, ties to even.
+    ///
+    /// See [`mul_add_round`](Self::mul_add_round) for the rules on NaNs, infinities, zeros and
+    /// unsupported [`X87`](crate::X87) operands.
+    #[must_use]
+    #[inline]
+    pub const fn mul_add(&self, a: &Self, b: &Self) -> Self {
+      self.mul_add_round(a, b, RoundingMode::HalfEven)
+    }
+
     /// Returns `self * 2^n`, rounded once with `mode`.
     ///
     /// It rounds only where the result is subnormal, and overflows as any other operation. A zero

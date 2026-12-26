@@ -96,6 +96,10 @@ FEATURES
   `cast_from_slice`, `round_from_slice` and `saturating_from_slice` write into a slice, and with
   the `std` or the `alloc` feature `cast_to_vec` returns a `Vec`. Each element is what the
   conversion of the single value gives.
+- `Float`: `mul_add_round` and `mul_add`, `self * a + b` with one rounding, in any `RoundingMode`
+  and to nearest, ties to even, as `const fn`s of every storage of the formats that have NaNs, and
+  through `FloatNan` for `f32` and `f64`. A zero times an infinity is invalid whatever the addend
+  is.
 
 PERFORMANCE
 
