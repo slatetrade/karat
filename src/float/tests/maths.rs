@@ -2,6 +2,7 @@
 //! where a function has them, special operands, each evaluation of a function by itself, and the
 //! numbers that the evaluations compute with.
 
+use core::num::FpCategory;
 use num_bigint::BigInt;
 use std::vec::Vec;
 
@@ -265,6 +266,12 @@ fn check_step<F: Spec, const N: usize>(
   Evaluated::new(approx)
 }
 
+/// Whether a result comes from a cutoff, an exact case or an evaluation. A special value does not:
+/// the default NaN, a pole, a zero, an infinity, a NaN operand.
+fn is_evaluated(value: Value) -> bool {
+  matches!(value, Value::Number(number) if matches!(number.category, FpCategory::Normal))
+}
+
 /// Checks every evaluation of a function in the format `$format` by itself, with `$at` in each
 /// number of limbs that `ladder!` gives it with `$small`: each rounds to `$expected`, and each
 /// meets the one in ten limbs. A result alone does not show an error in a longer evaluation, which
@@ -295,21 +302,26 @@ macro_rules! check_steps {
 }
 
 /// Checks every evaluation of the function `$function` of one operand by itself, for the operands of
-/// its stream that its cutoffs and its exact cases leave: all of them in the full tier.
+/// its stream that its special values, its cutoffs and its exact cases leave: all of them in the
+/// full tier.
 macro_rules! check_unary_steps {
   (
     $format:ident, $model:expr, $stream:expr, $function:ident, $cutoff:ident, $at:ident $(, $exact:ident)?
   ) => {{
     use $crate::{
       bigint::tier,
-      float::{round, tests::maths::{calls, check_steps, rounded}},
+      float::{round, tests::maths::{calls, check_steps, is_evaluated, rounded}},
     };
 
     let step = if tier().is_full() { 1 } else { 101 };
     for (x, _) in calls($model, $stream).into_iter().step_by(step) {
-      let a = round::unpack::<$format>(x);
-      if $cutoff::<$format>(a).is_none() $(&& $exact::<$format>(a).is_none())? {
-        check_steps!($format, $at, 1, (a), rounded::<$format>($function::<$format>(x)));
+      let (a, value) = (round::unpack::<$format>(x), $function::<$format>(x));
+      // An operand with a special value is none that a cutoff, an exact case or an evaluation takes.
+      if is_evaluated(value)
+        && $cutoff::<$format>(a).is_none()
+        $(&& $exact::<$format>(a).is_none())?
+      {
+        check_steps!($format, $at, 1, (a), rounded::<$format>(value));
       }
     }
   }};
