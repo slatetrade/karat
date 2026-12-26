@@ -731,8 +731,10 @@ macro_rules! limb_layer {
     #[cfg(any(
       test,
       feature = "postgres-types",
+      feature = "sqlx-any",
+      feature = "sqlx-mysql",
       feature = "sqlx-postgres",
-      feature = "sqlx-mysql"
+      feature = "sqlx-sqlite"
     ))]
     pub(crate) const fn mul_limb_in_place(acc: &mut [Limb], m: Limb, c: Limb) -> Limb {
       let mut carry = c;

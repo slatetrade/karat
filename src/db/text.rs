@@ -57,20 +57,27 @@ use crate::{
 /// - `sqlx`'s own adapter `Text<T>` takes every spelling: it reads `1.50` as 1.5, and then `=` does
 ///   not find the row.
 ///
-/// | SQL on the column | PostgreSQL, `text` | MySQL and MariaDB, `VARCHAR` |
-/// |---|---|---|
-/// | `=`, `<>`, `IN`, joins, `UNIQUE`, `GROUP BY`, `DISTINCT`, `count` | right | right |
-/// | `<`, `BETWEEN`, `ORDER BY`, range scans of an index, `max`, `min` | **by characters: 10 is less than 9** | the same |
-/// | `sum`, `avg`, `+`, `*` in a query | an error | a `DOUBLE`, right to 15 digits |
-/// | `UPDATE t SET a = a + 1` | an error | **a rounded amount is stored, and reads without an error** |
-/// | a number on the other side, `a > 5` | an error | compared as a `DOUBLE`, right to 15 digits |
+/// | SQL on the column | PostgreSQL, `text` | MySQL and MariaDB, `VARCHAR` | SQLite, no type |
+/// |---|---|---|---|
+/// | `=`, `<>`, `IN`, joins, `UNIQUE`, `GROUP BY`, `DISTINCT`, `count` | right | right | right |
+/// | `<`, `BETWEEN`, `ORDER BY`, range scans of an index, `max`, `min` | **by characters: 10 is less than 9** | the same | the same |
+/// | `sum`, `avg`, `+`, `*` in a query | an error | a `DOUBLE`, right to 15 digits | a `REAL`, right to 15 digits; **a filter `price * qty <= ?` is true for every row** |
+/// | `UPDATE t SET a = a + 1` | an error | **a rounded amount is stored, and reads without an error** | the `CHECK` refuses it |
+/// | a number on the other side, `a > 5` | an error | compared as a `DOUBLE`, right to 15 digits | **wrong, without an error:** a text is above every number |
 ///
 /// ```sql
 /// -- PostgreSQL, in any deterministic collation. A `varchar(n)` refuses a text that is too long.
 /// a text NOT NULL
 /// -- MySQL and MariaDB, one character longer than `MAX_LEN`, and never `CHAR`
 /// a VARCHAR(23) CHARACTER SET ascii COLLATE ascii_bin NOT NULL CHECK (CHAR_LENGTH(a) <= 22)
+/// -- SQLite, without a type, or `ANY` in a `STRICT` table
+/// a NOT NULL CHECK (typeof(a) = 'text')
 /// ```
+///
+/// A column that is declared `TEXT` on SQLite makes a text of the float that the server computed
+/// before the `CHECK` can see it: 83495913.46989421 and 0.00000001 are stored as
+/// `83495913.46989423`, which reads without an error. One that is declared `DECIMAL` stores
+/// 1.000000000000000001 as the integer 1.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(transparent)]
 pub struct CanonicalText<T>(
