@@ -21,7 +21,7 @@ bench = false
 alloc = ["karat/alloc"]
 
 [dependencies]
-karat = { path = "../..", default-features = false }
+karat = { path = "../..", default-features = false, features = ["maths"] }
 
 # A check of this `no_std` library in the default profile needs no unwinding either.
 [profile.dev]
