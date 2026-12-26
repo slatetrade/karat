@@ -16,6 +16,9 @@ use karat::{
   u0, u1, u7, u200, u256, u1024, u2048,
 };
 
+#[path = "num_traits/floats.rs"]
+mod floats;
+
 fn assert_generic_unsigned_ring<T>(a: T, b: T, sum: T, prod: T)
 where
   T: Unsigned
