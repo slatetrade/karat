@@ -825,6 +825,8 @@ pub struct Float<
   // With the `bytemuck` feature other crates write the bytes of the storage too: zero bytes at any
   // width, and other bytes only at a width that fills the storage, where every bit pattern is a
   // value.
+  // on it. Only this module, its submodules, and the atomics in `atomic`, with the storage that a
+  // cell holds, which is always that of a value of the format, write the field.
   pub(crate) repr: Repr,
   format: PhantomData<(Exponent, Significand, Encoding)>,
 }

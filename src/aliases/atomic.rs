@@ -1,6 +1,7 @@
-//! Width aliases for [`Atomic`] over the integer aliases of 1 to 63 bits and, with the
-//! `portable-atomic` feature, of 65 to 127 bits (omitting the native widths 8, 16, 32 and 64), in
-//! core's cells and, where core has none on the target, in `portable-atomic`'s.
+//! Width and format aliases for [`Atomic`] over the integer aliases of 1 to 63 bits and, with the
+//! `portable-atomic` feature, of 65 to 127 bits (omitting the native widths 8, 16, 32 and 64),
+//! over the binary floating-point formats and over `f32` and `f64`, in core's cells and, where
+//! core has none on the target, in `portable-atomic`'s.
 
 use crate::{Atomic, atomic::portable_rows};
 
@@ -27,7 +28,9 @@ macro_rules! cell_aliases {
     atomic_aliases! {
       $gate $owner $cell:
         AtomicU1 = u1, AtomicU2 = u2, AtomicU3 = u3, AtomicU4 = u4, AtomicU5 = u5, AtomicU6 = u6,
-        AtomicU7 = u7
+        AtomicU7 = u7,
+        AtomicF8E4M3 = f8e4m3, AtomicF8E5M2 = f8e5m2, AtomicF6E2M3 = f6e2m3, AtomicF6E3M2 = f6e3m2,
+        AtomicF4E2M1 = f4e2m1
     }
   };
   (i8 $gate:tt $owner:literal $cell:ident) => {
@@ -41,7 +44,8 @@ macro_rules! cell_aliases {
     atomic_aliases! {
       $gate $owner $cell:
         AtomicU9 = u9, AtomicU10 = u10, AtomicU11 = u11, AtomicU12 = u12, AtomicU13 = u13,
-        AtomicU14 = u14, AtomicU15 = u15
+        AtomicU14 = u14, AtomicU15 = u15,
+        AtomicF16 = f16, AtomicBf16 = bf16
     }
   };
   (i16 $gate:tt $owner:literal $cell:ident) => {
@@ -58,6 +62,11 @@ macro_rules! cell_aliases {
         AtomicU22 = u22, AtomicU23 = u23, AtomicU24 = u24, AtomicU25 = u25, AtomicU26 = u26,
         AtomicU27 = u27, AtomicU28 = u28, AtomicU29 = u29, AtomicU30 = u30, AtomicU31 = u31
     }
+
+    #[cfg $gate]
+    #[cfg_attr(docsrs, doc(cfg $gate))]
+    #[doc = concat!("An atomic `f32`, in ", $owner, "'s `", stringify!($cell), "`.")]
+    pub type AtomicF32 = Atomic<f32>;
   };
   (i32 $gate:tt $owner:literal $cell:ident) => {
     atomic_aliases! {
@@ -78,6 +87,11 @@ macro_rules! cell_aliases {
         AtomicU58 = u58, AtomicU59 = u59, AtomicU60 = u60, AtomicU61 = u61, AtomicU62 = u62,
         AtomicU63 = u63
     }
+
+    #[cfg $gate]
+    #[cfg_attr(docsrs, doc(cfg $gate))]
+    #[doc = concat!("An atomic `f64`, in ", $owner, "'s `", stringify!($cell), "`.")]
+    pub type AtomicF64 = Atomic<f64>;
   };
   (i64 $gate:tt $owner:literal $cell:ident) => {
     atomic_aliases! {
@@ -106,7 +120,8 @@ macro_rules! cell_aliases {
         AtomicU110 = u110, AtomicU111 = u111, AtomicU112 = u112, AtomicU113 = u113, AtomicU114 = u114,
         AtomicU115 = u115, AtomicU116 = u116, AtomicU117 = u117, AtomicU118 = u118, AtomicU119 = u119,
         AtomicU120 = u120, AtomicU121 = u121, AtomicU122 = u122, AtomicU123 = u123, AtomicU124 = u124,
-        AtomicU125 = u125, AtomicU126 = u126, AtomicU127 = u127
+        AtomicU125 = u125, AtomicU126 = u126, AtomicU127 = u127,
+        AtomicF80 = f80, AtomicF128 = f128
     }
   };
   (i128 $gate:tt $owner:literal $cell:ident) => {

@@ -122,6 +122,13 @@ FEATURES
     bound that is not finite and a width that is an infinity in `f128` are `Error::NonFinite`.
   - One state of a generator gives the same value in every storage of a type, and the same `Float`
     on every target. The sequence can change in any release.
+- `Atomic<T>` for `Float` over a native storage, with the alias
+  `AtomicFloat<Exponent, Significand, Encoding, Repr>` and one for each format, `AtomicF16` to
+  `AtomicF4E2M1`, and for `f32` and `f64`, `AtomicF32` and `AtomicF64`: `fetch_add` and
+  `fetch_sub`, rounded to nearest, for the floats that have a NaN; `fetch_max` and `fetch_min`,
+  which order `-0` below `+0` and pass over a NaN; `fetch_neg` and `fetch_abs`; and `as_bits`, the
+  cell itself, where the format fills its storage. The exchanges compare bits. `AtomicF80` and
+  `AtomicF128` need the `portable-atomic` feature.
 
 PERFORMANCE
 
