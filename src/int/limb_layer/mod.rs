@@ -3998,9 +3998,10 @@ macro_rules! limb_layer {
     /// `2 <= radix <= 36` and `limit <= B * N`, and `limit < B * N` if `power`.
     ///
     /// The digits are gathered in a `u64` and appended `chunk_digits(radix)` at a time, each chunk
-    /// with one pass over the limbs. The value only grows with each digit, so the limit checked
-    /// after each chunk and before a byte that is not a digit gives the error that a check after
-    /// each digit gives.
+    /// with one pass over the limbs. Leading zeros (and `_` separators when allowed) are skipped
+    /// first so padded inputs do not scan the limbs. The value only grows with each digit, so the
+    /// limit checked after each chunk and before a byte that is not a digit gives the error that a
+    /// check after each digit gives.
     pub(crate) const fn parse_magnitude<const N: usize, const UNDERSCORES: bool>(
       digits: &[u8],
       radix: u32,
@@ -4008,12 +4009,18 @@ macro_rules! limb_layer {
       power: bool,
       negative: bool,
     ) -> Result<[Limb; N], ParseIntError> {
+      let mut i = 0;
+      while i < digits.len() && (digits[i] == b'0' || (UNDERSCORES && digits[i] == b'_')) {
+        i += 1;
+      }
+      if i == digits.len() {
+        return Ok([0; N]);
+      }
       let per_chunk = chunk_digits(radix);
       let mut value = [0; N];
       // The digits since the last append, `radix` to their number, and their number: the first
       // two stay at most `radix^per_chunk <= u64::MAX`.
       let (mut chunk, mut scale, mut count) = (0, 1, 0);
-      let mut i = 0;
       while i < digits.len() {
         if UNDERSCORES && digits[i] == b'_' {
           i += 1;
@@ -4069,20 +4076,35 @@ macro_rules! limb_layer {
     /// a digit is not below `radix` or the value is `2^bits` or more. No digits are zero. Requires
     /// `2 <= radix <= 256` and `bits <= B * N`.
     ///
-    /// The digits are read from the most significant down, whatever the order of the slice, and
-    /// appended `chunk_digits(radix)` at a time, as [`parse_magnitude`] appends them.
+    /// The digits are read from the most significant down, whatever the order of the slice,
+    /// skipping leading zeros first, and appended `chunk_digits(radix)` at a time, as
+    /// [`parse_magnitude`] appends them.
     pub(crate) const fn checked_read_digits<const N: usize>(
       digits: &[u8],
       big_endian: bool,
       radix: u32,
       bits: u32,
     ) -> Option<[Limb; N]> {
+      let mut i = 0;
+      while i < digits.len() {
+        let digit = if big_endian {
+          digits[i]
+        } else {
+          digits[digits.len() - 1 - i]
+        };
+        if digit != 0 {
+          break;
+        }
+        i += 1;
+      }
+      if i == digits.len() {
+        return Some([0; N]);
+      }
       let per_chunk = chunk_digits(radix);
       let mut value = [0; N];
       // The digits since the last append, `radix` to their number, and their number: the first
       // two stay at most `radix^per_chunk <= u64::MAX`.
       let (mut chunk, mut scale, mut count) = (0, 1, 0);
-      let mut i = 0;
       while i < digits.len() {
         let digit = if big_endian {
           digits[i]
@@ -10390,10 +10412,10 @@ macro_rules! limb_layer {
       in self;
 
       /// `lhs * rhs / 2^bits` modulo `modulus`, Montgomery's product at the width `bits`, or `None`
-      /// if `inv` does not belong to `modulus`: if the lowest `min(64, bits)` bits of
-      /// `modulus * inv` are not all ones, as for every even modulus. At zero bits, zero. The
-      /// result is below `modulus` when `lhs` is, and below `lhs` otherwise. Requires
-      /// `bits <= B * N` and the three values below `2^bits`.
+      /// if `inv` does not belong to `modulus`: if `bits == 0`, or if the lowest `min(64, bits)`
+      /// bits of `modulus * inv` are not all ones, as for every even modulus. The result is below
+      /// `modulus` when `lhs` is, and below `lhs` otherwise. Requires `bits <= B * N` and the
+      /// three values below `2^bits`.
       const fn mul_redc_bits;
 
       /// `lhs * rhs / 2^bits` modulo `modulus`, placing working space according to `place`.
@@ -10408,7 +10430,7 @@ macro_rules! limb_layer {
         bits: u32,
       ) {
         if bits == 0 {
-          return Some([0; N]);
+          return None;
         }
         let [m0, ..] = modulus as &[Limb] else {
           return None;
@@ -10547,7 +10569,7 @@ macro_rules! limb_layer {
 
       entry<const N: usize>(value: &[Limb; N], modulus: &[Limb; N], inv: u64, bits: u32) {
         if bits == 0 {
-          return Some([0; N]);
+          return None;
         }
         let [m0, ..] = modulus as &[Limb] else {
           return None;
