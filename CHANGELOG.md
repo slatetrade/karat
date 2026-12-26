@@ -69,6 +69,16 @@ FEATURES
   and storage, and for `Atomic`.
 - With the `zerocopy` feature: `IntoBytes`, `Immutable`, `KnownLayout` and, over a storage of
   bytes, `Unaligned` for `Float` over every storage.
+- `Float`: with the `serde` feature, `Float` implements `Serialize` and `Deserialize`, in a form
+  that depends only on its format: the formats of 16 bits or fewer as the `f32` that holds the
+  value, read from any number of a human-readable data format, rounded to the nearest value, ties
+  to even, or from a string; `f80` and `f128` as their shortest text, read from a string alone,
+  since a number arrives as an `f64`, which holds fewer digits than they do. A number whose rounded
+  value is beyond the finite range is an error, and so is an infinity or a NaN that the format does
+  not have. JSON writes `null` for an infinity and a NaN of the former, as for an `f32`.
+  `karat::serde::float_text` writes every float, `f32` and `f64` included, as its text, with `NaN`
+  and `inf` by name, and `karat::serde::float_bits` as the integer of its bits, which keeps every
+  encoding. No error that karat builds names the input.
 
 PERFORMANCE
 
