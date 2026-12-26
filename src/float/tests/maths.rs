@@ -31,6 +31,7 @@ mod methods;
 mod native;
 mod numbers;
 mod power;
+mod status;
 
 /// A function in one format, on the bits of its operands.
 enum Function {
@@ -91,14 +92,19 @@ fn rounded<F: Spec>(value: Value) -> [u128; 8] {
   MODES.map(|mode| maths::finish::<F>(value, mode))
 }
 
-/// The results of the function `name` in every mode.
-fn results<F: Spec>(name: &str, x: u128, y: Second) -> [u128; 8] {
-  rounded::<F>(match (function::<F>(name), y) {
+/// What the function `name` gives before its rounding.
+fn value<F: Spec>(name: &str, x: u128, y: Second) -> Value {
+  match (function::<F>(name), y) {
     (Function::One(function), Second::None) => function(x),
     (Function::Two(function), Second::Float(y)) => function(x, y),
     (Function::Integer(function), Second::Integer(n)) => function(x, n),
     _ => panic!("{name} takes other operands"),
-  })
+  }
+}
+
+/// The results of the function `name` in every mode.
+fn results<F: Spec>(name: &str, x: u128, y: Second) -> [u128; 8] {
+  rounded::<F>(value::<F>(name, x, y))
 }
 
 /// A digest as [`golden`] defines it.
