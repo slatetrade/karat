@@ -41,7 +41,7 @@ fn check_8bit_exhaustive<F: Spec>(model: Model) {
       }
       let (a128, b128) = (u128::from(a), u128::from(b));
       for mode in MODES {
-        let exp = exact::quotient(model, a128, b128, mode);
+        let exp = exact::quotient(model, a128, b128, mode).bits;
         assert_eq!(
           u128::from(word::small::div::<F>(a, b, mode)),
           exp,
@@ -56,7 +56,7 @@ fn check_8bit_exhaustive<F: Spec>(model: Model) {
         wide_pairs += 1;
       }
 
-      let exp_rem = exact::residue(model, a128, b128, false);
+      let exp_rem = exact::residue(model, a128, b128, false).bits;
       assert_eq!(
         u128::from(word::small::rem::<F>(a, b)),
         exp_rem,
@@ -70,7 +70,7 @@ fn check_8bit_exhaustive<F: Spec>(model: Model) {
       );
       wide_pairs += 1;
 
-      let exp_remainder = exact::residue(model, a128, b128, true);
+      let exp_remainder = exact::residue(model, a128, b128, true).bits;
       assert_eq!(
         u128::from(word::small::remainder::<F>(a, b)),
         exp_remainder,
@@ -124,7 +124,7 @@ fn check_8bit_exhaustive<F: Spec>(model: Model) {
   for a in (0u32..256).step_by(val_stride) {
     let a128 = u128::from(a);
     for mode in MODES {
-      let exp = exact::root(model, a128, mode);
+      let exp = exact::root(model, a128, mode).bits;
       assert_eq!(
         u128::from(word::small::sqrt::<F>(a, mode)),
         exp,
@@ -138,7 +138,7 @@ fn check_8bit_exhaustive<F: Spec>(model: Model) {
     }
     for n in (-24..=24).chain(extra_exps) {
       for mode in MODES {
-        let exp = exact::scaled(model, a128, n, mode);
+        let exp = exact::scaled(model, a128, n, mode).bits;
         assert_eq!(
           u128::from(word::small::scalbn::<F>(a, n, mode)),
           exp,
@@ -330,7 +330,7 @@ fn check_16bit_recip(model: Model, one: u128, recip: fn(u16) -> u16) {
   };
   for bits in (0u32..65_536).step_by(stride) {
     let got = u128::from(recip(bits as u16));
-    let exp = exact::quotient(model, one, u128::from(bits), RoundingMode::HalfEven);
+    let exp = exact::quotient(model, one, u128::from(bits), RoundingMode::HalfEven).bits;
     assert_eq!(got, exp, "{model:?} recip a={bits:#06x}");
   }
 }
@@ -410,7 +410,7 @@ fn check_16bit_rem_and_euclid(
     } else {
       assert_eq!(
         u128::from(got_rem),
-        exact::residue(model, u128::from(a), u128::from(b), false),
+        exact::residue(model, u128::from(a), u128::from(b), false).bits,
         "{model:?} special rem a={a:#06x} b={b:#06x}"
       );
       assert_eq!(
@@ -426,7 +426,7 @@ fn check_16bit_rem_and_euclid(
     let (a128, b128) = (u128::from(a), u128::from(b));
     assert_eq!(
       u128::from(remainder(a, b)),
-      exact::residue(model, a128, b128, true),
+      exact::residue(model, a128, b128, true).bits,
       "{model:?} remainder a={a:#06x} b={b:#06x}"
     );
     assert_eq!(
@@ -491,7 +491,7 @@ fn check_16bit_sqrt(model: Model, sqrt_round: fn(u16, RoundingMode) -> u16, sqrt
     for mode in MODES {
       assert_eq!(
         u128::from(sqrt_round(a, mode)),
-        exact::root(model, u128::from(a), mode),
+        exact::root(model, u128::from(a), mode).bits,
         "{model:?} sqrt a={a:#06x} mode={mode:?}"
       );
     }
@@ -510,7 +510,7 @@ fn check_16bit_sqrt(model: Model, sqrt_round: fn(u16, RoundingMode) -> u16, sqrt
     for mode in MODES {
       assert_eq!(
         u128::from(sqrt_round(neg, mode)),
-        exact::root(model, u128::from(neg), mode),
+        exact::root(model, u128::from(neg), mode).bits,
         "{model:?} neg sqrt a={neg:#06x} mode={mode:?}"
       );
     }
@@ -725,20 +725,20 @@ fn check_wide_div<A: rustc_apfloat::Float>(
       for mode in MODES {
         assert_eq!(
           div(a, b, mode),
-          exact::quotient(model, a, b, mode),
+          exact::quotient(model, a, b, mode).bits,
           "model div {model:?} a={a:#x} b={b:#x} mode={mode:?}"
         );
       }
       assert_eq!(
         recip(a),
-        exact::quotient(model, one, a, RoundingMode::HalfEven),
+        exact::quotient(model, one, a, RoundingMode::HalfEven).bits,
         "model recip {model:?} a={a:#x}"
       );
     } else {
       for mode in MODEL_ONLY_MODES {
         assert_eq!(
           div(a, b, mode),
-          exact::quotient(model, a, b, mode),
+          exact::quotient(model, a, b, mode).bits,
           "model div {model:?} a={a:#x} b={b:#x} mode={mode:?}"
         );
       }
@@ -904,12 +904,12 @@ fn check_wide_rem_euclid<A: rustc_apfloat::Float>(
     let (a, b) = rem_pair(&mut words, model, i, i & 1 == 0);
     assert_eq!(
       rem(a, b),
-      exact::residue(model, a, b, false),
+      exact::residue(model, a, b, false).bits,
       "model rem {model:?} a={a:#x} b={b:#x}"
     );
     assert_eq!(
       remainder(a, b),
-      exact::residue(model, a, b, true),
+      exact::residue(model, a, b, true).bits,
       "model remainder {model:?} a={a:#x} b={b:#x}"
     );
     let (exp_div, exp_rem) = exact::euclid(model, a, b);
@@ -1046,7 +1046,7 @@ fn check_wide_sqrt(model: Model, seed: u64, sqrt_round: fn(u128, RoundingMode) -
     for mode in MODES {
       assert_eq!(
         sqrt_round(a, mode),
-        exact::root(model, a, mode),
+        exact::root(model, a, mode).bits,
         "wide sqrt {model:?} a={a:#x} mode={mode:?}"
       );
     }
@@ -1065,7 +1065,7 @@ fn check_wide_sqrt(model: Model, seed: u64, sqrt_round: fn(u128, RoundingMode) -
       for mode in MODES {
         assert_eq!(
           sqrt_round(a, mode),
-          exact::root(model, a, mode),
+          exact::root(model, a, mode).bits,
           "table interval {model:?} i={i} a={a:#x} mode={mode:?}"
         );
       }
@@ -1096,7 +1096,7 @@ fn check_wide_sqrt(model: Model, seed: u64, sqrt_round: fn(u128, RoundingMode) -
       for mode in MODES {
         assert_eq!(
           sqrt_round(a, mode),
-          exact::root(model, a, mode),
+          exact::root(model, a, mode).bits,
           "exact square {model:?} a={a:#x} mode={mode:?}"
         );
       }
@@ -1123,7 +1123,7 @@ fn check_wide_sqrt(model: Model, seed: u64, sqrt_round: fn(u128, RoundingMode) -
       for mode in MODES {
         assert_eq!(
           sqrt_round(a, mode),
-          exact::root(model, a, mode),
+          exact::root(model, a, mode).bits,
           "rounded square {model:?} a={a:#x} mode={mode:?}"
         );
       }
@@ -1225,7 +1225,7 @@ fn check_wide_scale<A: rustc_apfloat::Float>(
       for mode in MODES {
         assert_eq!(
           scalbn_round(a, n, mode),
-          exact::scaled(model, a, n, mode),
+          exact::scaled(model, a, n, mode).bits,
           "model scalbn {model:?} a={a:#x} n={n} mode={mode:?}"
         );
       }
@@ -1233,7 +1233,7 @@ fn check_wide_scale<A: rustc_apfloat::Float>(
       for mode in MODEL_ONLY_MODES {
         assert_eq!(
           scalbn_round(a, n, mode),
-          exact::scaled(model, a, n, mode),
+          exact::scaled(model, a, n, mode).bits,
           "model scalbn {model:?} a={a:#x} n={n} mode={mode:?}"
         );
       }
@@ -1339,13 +1339,13 @@ fn native_f32_div() {
     for mode in MODES {
       assert_eq!(
         u128::from(FloatNan::div_round(&x, &y, mode).to_bits()),
-        exact::quotient(F32, a, b, mode),
+        exact::quotient(F32, a, b, mode).bits,
         "f32 model div a={a:#010x} b={b:#010x} mode={mode:?}"
       );
     }
     assert_eq!(
       u128::from(FloatNan::recip(&x).to_bits()),
-      exact::quotient(F32, one, a, RoundingMode::HalfEven),
+      exact::quotient(F32, one, a, RoundingMode::HalfEven).bits,
       "f32 model recip a={a:#010x}"
     );
   }
@@ -1411,13 +1411,13 @@ fn native_f64_div() {
     for mode in MODES {
       assert_eq!(
         u128::from(FloatNan::div_round(&x, &y, mode).to_bits()),
-        exact::quotient(F64, a, b, mode),
+        exact::quotient(F64, a, b, mode).bits,
         "f64 model div a={a:#018x} b={b:#018x} mode={mode:?}"
       );
     }
     assert_eq!(
       u128::from(FloatNan::recip(&x).to_bits()),
-      exact::quotient(F64, one, a, RoundingMode::HalfEven),
+      exact::quotient(F64, one, a, RoundingMode::HalfEven).bits,
       "f64 model recip a={a:#018x}"
     );
   }
@@ -1504,12 +1504,12 @@ fn native_f32_rem_euclid() {
     let (x, y) = (f32::from_bits(a as u32), f32::from_bits(b as u32));
     assert_eq!(
       u128::from(word::small::rem::<Binary32>(a as u32, b as u32)),
-      exact::residue(F32, a, b, false),
+      exact::residue(F32, a, b, false).bits,
       "f32 model rem a={a:#010x} b={b:#010x}"
     );
     assert_eq!(
       u128::from(FloatNan::remainder(&x, &y).to_bits()),
-      exact::residue(F32, a, b, true),
+      exact::residue(F32, a, b, true).bits,
       "f32 model remainder a={a:#010x} b={b:#010x}"
     );
     let (exp_div, exp_rem) = exact::euclid(F32, a, b);
@@ -1619,12 +1619,12 @@ fn native_f64_rem_euclid() {
     let (x, y) = (f64::from_bits(a as u64), f64::from_bits(b as u64));
     assert_eq!(
       word::wide::rem::<Binary64>(a, b),
-      exact::residue(F64, a, b, false),
+      exact::residue(F64, a, b, false).bits,
       "f64 model rem a={a:#018x} b={b:#018x}"
     );
     assert_eq!(
       u128::from(FloatNan::remainder(&x, &y).to_bits()),
-      exact::residue(F64, a, b, true),
+      exact::residue(F64, a, b, true).bits,
       "f64 model remainder a={a:#018x} b={b:#018x}"
     );
     let (exp_div, exp_rem) = exact::euclid(F64, a, b);
@@ -1673,13 +1673,13 @@ fn native_f32_sqrt() {
     for mode in MODES {
       assert_eq!(
         u128::from(FloatNan::sqrt_round(&x, mode).to_bits()),
-        exact::root(F32, a, mode),
+        exact::root(F32, a, mode).bits,
         "f32 model sqrt a={a:#010x} mode={mode:?}"
       );
     }
     assert_eq!(
       u128::from(FloatNan::sqrt(&x).to_bits()),
-      exact::root(F32, a, RoundingMode::HalfEven),
+      exact::root(F32, a, RoundingMode::HalfEven).bits,
       "f32 model sqrt default a={a:#010x}"
     );
   }
@@ -1717,13 +1717,13 @@ fn native_f64_sqrt() {
     for mode in MODES {
       assert_eq!(
         u128::from(FloatNan::sqrt_round(&x, mode).to_bits()),
-        exact::root(F64, a, mode),
+        exact::root(F64, a, mode).bits,
         "f64 model sqrt a={a:#018x} mode={mode:?}"
       );
     }
     assert_eq!(
       u128::from(FloatNan::sqrt(&x).to_bits()),
-      exact::root(F64, a, RoundingMode::HalfEven),
+      exact::root(F64, a, RoundingMode::HalfEven).bits,
       "f64 model sqrt default a={a:#018x}"
     );
   }
@@ -1791,13 +1791,13 @@ fn native_f32_scale() {
     for mode in MODES {
       assert_eq!(
         u128::from(FloatNan::scalbn_round(&x, n, mode).to_bits()),
-        exact::scaled(F32, a, n, mode),
+        exact::scaled(F32, a, n, mode).bits,
         "f32 model scalbn a={a:#010x} n={n} mode={mode:?}"
       );
     }
     assert_eq!(
       u128::from(FloatNan::scalbn(&x, n).to_bits()),
-      exact::scaled(F32, a, n, RoundingMode::HalfEven),
+      exact::scaled(F32, a, n, RoundingMode::HalfEven).bits,
       "f32 model scalbn default a={a:#010x} n={n}"
     );
     assert_eq!(FloatNan::ilogb(&x), exact::ilogb(F32, a));
@@ -1868,13 +1868,13 @@ fn native_f64_scale() {
     for mode in MODES {
       assert_eq!(
         u128::from(FloatNan::scalbn_round(&x, n, mode).to_bits()),
-        exact::scaled(F64, a, n, mode),
+        exact::scaled(F64, a, n, mode).bits,
         "f64 model scalbn a={a:#018x} n={n} mode={mode:?}"
       );
     }
     assert_eq!(
       u128::from(FloatNan::scalbn(&x, n).to_bits()),
-      exact::scaled(F64, a, n, RoundingMode::HalfEven),
+      exact::scaled(F64, a, n, RoundingMode::HalfEven).bits,
       "f64 model scalbn default a={a:#018x} n={n}"
     );
     assert_eq!(FloatNan::ilogb(&x), exact::ilogb(F64, a));
@@ -1914,7 +1914,7 @@ where
         "array {model:?} div a={a:#x} b={b:#x} {mode:?}"
       );
       assert_eq!(
-        exact::quotient(model, a, b, mode),
+        exact::quotient(model, a, b, mode).bits,
         exp,
         "model {model:?} div a={a:#x} b={b:#x} {mode:?}"
       );
@@ -2256,7 +2256,7 @@ where
       "array rem {a:#x} {b:#x}"
     );
     assert_eq!(
-      exact::residue(model, a, b, false),
+      exact::residue(model, a, b, false).bits,
       exp_rem,
       "model rem {a:#x} {b:#x}"
     );
@@ -2272,7 +2272,7 @@ where
       "array remainder {a:#x} {b:#x}"
     );
     assert_eq!(
-      exact::residue(model, a, b, true),
+      exact::residue(model, a, b, true).bits,
       exp_remainder,
       "model remainder {a:#x} {b:#x}"
     );
@@ -2483,7 +2483,7 @@ where
         "array {model:?} sqrt a={a:#x} {mode:?}"
       );
       assert_eq!(
-        exact::root(model, a, mode),
+        exact::root(model, a, mode).bits,
         exp,
         "model {model:?} sqrt a={a:#x} {mode:?}"
       );
@@ -2787,7 +2787,7 @@ where
         "array {model:?} scalbn a={a:#x} n={n} {mode:?}"
       );
       assert_eq!(
-        exact::scaled(model, a, n, mode),
+        exact::scaled(model, a, n, mode).bits,
         exp,
         "model {model:?} scalbn a={a:#x} n={n} {mode:?}"
       );
@@ -2995,7 +2995,7 @@ where
     let a = <F<E, M, C, R> as BinaryFloat>::from_bits(R::from_u128(pa));
     let b = <F<E, M, C, R> as BinaryFloat>::from_bits(R::from_u128(pb));
 
-    let exp_div = exact::quotient(model, pa, pb, RoundingMode::HalfEven);
+    let exp_div = exact::quotient(model, pa, pb, RoundingMode::HalfEven).bits;
     assert_eq!((a / b).to_bits().to_u128(), exp_div);
     assert_eq!((a / &b).to_bits().to_u128(), exp_div);
     assert_eq!((&a / b).to_bits().to_u128(), exp_div);
@@ -3007,7 +3007,7 @@ where
     acc_ref /= &b;
     assert_eq!(acc_ref.to_bits().to_u128(), exp_div);
 
-    let exp_rem = exact::residue(model, pa, pb, false);
+    let exp_rem = exact::residue(model, pa, pb, false).bits;
     assert_eq!((a % b).to_bits().to_u128(), exp_rem);
     assert_eq!((a % &b).to_bits().to_u128(), exp_rem);
     assert_eq!((&a % b).to_bits().to_u128(), exp_rem);
@@ -3021,15 +3021,15 @@ where
 
     assert_eq!(
       (a + b).to_bits().to_u128(),
-      exact::sum(model, pa, pb, false, 0, RoundingMode::HalfEven)
+      exact::sum(model, pa, pb, false, 0, RoundingMode::HalfEven).bits
     );
     assert_eq!(
       (a - b).to_bits().to_u128(),
-      exact::sum(model, pa, pb, true, 0, RoundingMode::HalfEven)
+      exact::sum(model, pa, pb, true, 0, RoundingMode::HalfEven).bits
     );
     assert_eq!(
       (a * b).to_bits().to_u128(),
-      exact::product(model, pa, pb, RoundingMode::HalfEven)
+      exact::product(model, pa, pb, RoundingMode::HalfEven).bits
     );
   }
 }
@@ -3342,7 +3342,7 @@ fn generic_float_nan_mean() {
 
   let f80_vals = [f80::from_f64(1.0), f80::from_f64(2.0), f80::from_f64(4.0)];
   let f80_sum = f80_vals.iter().fold(f80::NEG_ZERO.to_bits(), |acc, v| {
-    exact::sum(F80, acc, v.to_bits(), false, 0, RoundingMode::HalfEven)
+    exact::sum(F80, acc, v.to_bits(), false, 0, RoundingMode::HalfEven).bits
   });
   assert_eq!(
     mean(&f80_vals, f80::from_f64(3.0)).to_bits(),
@@ -3352,6 +3352,7 @@ fn generic_float_nan_mean() {
       f80::from_f64(3.0).to_bits(),
       RoundingMode::HalfEven
     )
+    .bits
   );
 
   let f32_vals = [1.0_f32, 2.0, 4.0];
