@@ -662,7 +662,9 @@
 //! those of `f32` and `f64`: an [`aliases::f16`] nearest to 0.1 writes `0.1`. With a precision they
 //! write the exact value, rounded once, half to even. `parse` and `FromStr` read a text of any
 //! length, rounded once to nearest, and `round_from_str` in every [`RoundingMode`]; a text that
-//! cannot be read is a [`ParseFloatError`].
+//! cannot be read is a [`ParseFloatError`]. Where a format fills its storage, `from_bits_slice`
+//! and `as_bits_slice` view a slice of bits as floats and back without a copy (see
+//! [Views](Float#views)).
 //!
 //! ```
 //! use karat::{FloatClass, aliases::f16, bf16, f80};

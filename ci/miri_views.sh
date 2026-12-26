@@ -43,6 +43,7 @@ unset RUSTFLAGS
 # The tests of the casts, by module. One process runs them all.
 FILTERS=(
   atomic::tests::casts::
+  float::tests::views::
   integer::arithmetic::tests::views::
 )
 OUTPUT=$(mktemp)

@@ -123,6 +123,11 @@ FEATURES
   `cast_from_slice`, `round_from_slice` and `saturating_from_slice` write into a slice, and with
   the `std` or the `alloc` feature `cast_to_vec` returns a `Vec`. Each element is what the
   conversion of the single value gives.
+- `Float`: views without a copy, where the format fills its storage: `from_bits_slice`,
+  `from_bits_slice_mut`, `as_bits_slice` and `as_bits_slice_mut` as `const fn`s, and with the `std`
+  or the `alloc` feature `from_bits_vec` and `into_bits_vec`, which keep the allocation. `f80` has
+  them over `[u8; 10]` and `[u16; 5]` and not over its default `u128`, and `f6e2m3`, `f6e3m2` and
+  `f4e2m1` have none.
 
 PERFORMANCE
 
