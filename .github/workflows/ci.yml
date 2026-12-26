@@ -216,6 +216,12 @@ jobs:
               cargo build --manifest-path ci/atomics/Cargo.toml --target ${{ matrix.target }} --features critical-section
               RUSTFLAGS="$RUSTFLAGS --cfg portable_atomic_unsafe_assume_single_core" \
                 cargo build --manifest-path ci/atomics/Cargo.toml --target ${{ matrix.target }}
+              if [ "${{ matrix.target }}" = "thumbv6m-none-eabi" ]; then
+                RUSTFLAGS="$RUSTFLAGS --cfg portable_atomic_unsafe_assume_single_core" \
+                  cargo build --target ${{ matrix.target }} --no-default-features --features portable-atomic,bytemuck,zeroize,serde
+              else
+                cargo build --target ${{ matrix.target }} --no-default-features --features portable-atomic,bytemuck,zeroize,serde
+              fi
               ;;
             wasm32-unknown-unknown)
               cargo build --target ${{ matrix.target }}
