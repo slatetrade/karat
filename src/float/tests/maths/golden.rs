@@ -17,6 +17,7 @@
 pub(super) mod algebraic;
 pub(super) mod circular;
 pub(super) mod exponential;
+pub(super) mod hyperbolic;
 pub(super) mod inverse;
 pub(super) mod logarithm;
 pub(super) mod logarithm_edges;
