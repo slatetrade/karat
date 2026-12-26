@@ -357,8 +357,8 @@ macro_rules! core_tests {
       for bits in [0, 1, <$int>::BITS - 1, <$int>::BITS] {
         if bits == 0 {
           assert_eq!(native::inv_ring_bits(0, 0), Some(0));
-          assert_eq!(native::mul_redc_bits(0, 0, 0, 19, 0), Some(0));
-          assert_eq!(native::square_redc_bits(0, 0, 19, 0), Some(0));
+          assert_eq!(native::mul_redc_bits(0, 0, 0, 19, 0), None);
+          assert_eq!(native::square_redc_bits(0, 0, 19, 0), None);
           continue;
         }
         let r = BigInt::from(1u8) << bits;

@@ -830,3 +830,62 @@ fn digit_trait_surface() {
     );
   }
 }
+
+/// Thousands of leading zero digits from the most significant end give the exact result of the
+/// slice without those zeros, in both byte orders, over `u8` and `u64` limbs.
+#[test]
+fn leading_zero_digits_match_unpadded_slices() {
+  let pad = 4096usize;
+  let max_big = (BigUint::from(1u8) << 200usize) - 1u8;
+  let over_big = BigUint::from(1u8) << 200usize;
+
+  macro_rules! check_radix_padding {
+    ($ty:ty) => {{
+      for radix in [2u32, 10, 16, 256] {
+        let max_be: Vec<u8> = max_big.to_radix_le(radix).into_iter().rev().collect();
+        let over_be: Vec<u8> = over_big.to_radix_le(radix).into_iter().rev().collect();
+        let mut cases: Vec<Vec<u8>> = vec![Vec::new(), vec![1u8], max_be, over_be];
+        if radix < 256 {
+          cases.push(vec![radix as u8]);
+          cases.push(vec![1u8, radix as u8]);
+        }
+        for be in &cases {
+          let mut padded_be = vec![0u8; pad];
+          padded_be.extend_from_slice(be);
+          let expected = <$ty>::checked_from_radix_be(be, radix);
+          assert_eq!(
+            <$ty>::checked_from_radix_be(&padded_be, radix),
+            expected,
+            "be radix {radix} len {}",
+            be.len()
+          );
+          assert_eq!(
+            <$ty as UnsignedDigits>::checked_from_radix_be(&padded_be, radix),
+            expected,
+            "trait be radix {radix} len {}",
+            be.len()
+          );
+
+          let mut le: Vec<u8> = be.iter().rev().copied().collect();
+          assert_eq!(<$ty>::checked_from_radix_le(&le, radix), expected);
+          le.resize(le.len() + pad, 0u8);
+          assert_eq!(
+            <$ty>::checked_from_radix_le(&le, radix),
+            expected,
+            "le radix {radix} len {}",
+            be.len()
+          );
+          assert_eq!(
+            <$ty as UnsignedDigits>::checked_from_radix_le(&le, radix),
+            expected,
+            "trait le radix {radix} len {}",
+            be.len()
+          );
+        }
+      }
+    }};
+  }
+
+  check_radix_padding!(Uint<U200, [u8; 25]>);
+  check_radix_padding!(Uint<U200, [u64; 4]>);
+}

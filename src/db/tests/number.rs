@@ -465,6 +465,47 @@ fn coefficients_read_whole_numbers_without_a_scale() {
   }
 }
 
+/// A minus is negative before a zero too, which the signed integer that reads it does not keep.
+#[test]
+fn coefficients_of_unsigned_types_refuse_a_minus() {
+  assert_readings! {
+    Units<Decimal<U10, U8, u64>>:
+      Text("-0") => Negative,
+      Text("-000") => Negative,
+      Text("-5") => Negative,
+      Text("-x") => Malformed,
+      Text("0") => "0",
+      Text("000") => "0";
+    Units<Decimal<U0, U308, u1024>>:
+      Text("-0") => Negative,
+      Text("-000") => Negative,
+      Text("-5") => Negative,
+      Text("-x") => Malformed,
+      Text("0") => "0",
+      Text("000") => "0";
+    Units<Rounded<Decimal<U10, U8, u64>, Up>>:
+      Text("-0") => Negative,
+      Text("-000") => Negative,
+      Text("-x") => Malformed,
+      Text("0") => "0",
+      Text("000") => "0";
+    Units<Rounded<Decimal<U0, U308, u1024>, Up>>:
+      Text("-0") => Negative,
+      Text("-000") => Negative,
+      Text("-x") => Malformed,
+      Text("0") => "0",
+      Text("000") => "0";
+    Units<Decimal<U10, U8>>:
+      Text("-0") => "0",
+      Text("-000") => "0";
+    Units<Decimal<U31, U8>>:
+      Text("-0") => "0",
+      Text("-000") => "0";
+    Units<Rounded<Decimal<U10, U8>, Up>>:
+      Text("-0") => "0";
+  }
+}
+
 /// The digits on both sides of the 38 that an `i128` holds, and the most that a decimal has.
 #[test]
 fn long_coefficients() {
