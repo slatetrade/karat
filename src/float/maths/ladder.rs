@@ -1,6 +1,9 @@
 //! The rounding test, and the order of the evaluations of one function.
 
-use super::{super::round::Unpacked, Approx, number};
+use super::{
+  super::{format::Spec, round::Unpacked},
+  Approx, number,
+};
 
 /// Whether the bits of `limbs` from index `from` up to `to`, which is above it, are all equal.
 const fn is_uniform<const N: usize>(limbs: &[u64; N], from: usize, to: usize) -> bool {
@@ -113,4 +116,38 @@ macro_rules! ladder {
   };
 }
 
+/// The function `$name` of one operand: its special values by `$special`, its cutoffs by `$cutoff`,
+/// and then the evaluations that [`ladder!`] gives it, of which one limb decides every operand of
+/// the formats of 16 bits or fewer.
+macro_rules! unary {
+  (
+    $name:ident,
+    $ladder:ident,
+    $again:ident,
+    $special:ident,
+    $cutoff:ident,
+    $at:ident,
+    $exact:ident
+  ) => {
+    pub(in crate::float) const fn $name<F: Spec>(x: u128) -> Value {
+      let x = $crate::float::round::unpack::<F>(x);
+      if let Some(value) = $special(&x) {
+        return value;
+      }
+      if let Some(value) = $cutoff::<F>(x) {
+        return Value::Number(value);
+      }
+      Value::Number($ladder::<F>(x))
+    }
+
+    $crate::float::maths::ladder::ladder!($ladder, $again, $at, $exact, 1, (x: Unpacked));
+  };
+}
+
+/// The exact cases of a function that has none: its results are transcendental.
+pub(super) const fn never<F: Spec>(_: Unpacked) -> Option<Unpacked> {
+  None
+}
+
 pub(super) use ladder;
+pub(super) use unary;
