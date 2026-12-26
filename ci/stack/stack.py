@@ -125,6 +125,10 @@ DEC_OPS = [
     ("round_to", "round_to"),
     ("display", "Display"),
 ]
+FLOAT_WIDTHS = [16, 80, 128]
+FLOAT_OPS = [
+    ("display", "Display"),
+]
 
 BARE_METAL_TARGETS = [
     "thumbv6m-none-eabi",
@@ -1728,6 +1732,20 @@ def render_build_summary(data: dict[str, Any]) -> str:
                         vals.append("—")
                 if any_val:
                     lines.append(f"| `{path_kind}` `{label}` | " + " | ".join(vals) + " |")
+
+    # Floats by the width of the format.
+    float_paths = sorted(
+        {p["path_kind"] for p in data["probes"] if p["family"] == "float"}
+    )
+    if float_paths:
+        lines.extend(["", "#### Floats (chain in KiB)", ""])
+        lines.append("| Path / Op | " + " | ".join(str(w) for w in FLOAT_WIDTHS) + " |")
+        lines.append("|---|" + "|".join("---:" for _ in FLOAT_WIDTHS) + "|")
+        for path_kind in float_paths:
+            for op, label in FLOAT_OPS:
+                recs = [idx.get(("float", path_kind, op, w)) for w in FLOAT_WIDTHS]
+                vals = ["—" if rec is None else format_kib(rec["chain"]) for rec in recs]
+                lines.append(f"| `{path_kind}` `{label}` | " + " | ".join(vals) + " |")
 
     # Flags detail (functions the walk could not follow or measure).
     def emit_flag_section(title: str, mapping: dict[str, list[str]]) -> None:

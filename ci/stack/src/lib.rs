@@ -4,8 +4,8 @@
 //! `-Z emit-stack-sizes` writes, and every call from the disassembly, and sums the deepest chain
 //! below each probe.
 //!
-//! The features choose the build: with none, the inline integers and decimals, through their
-//! inherent `const fn`s and through the operators and the traits; with `alloc`, the same
+//! The features choose the build: with none, the inline integers, decimals and floats, through
+//! their inherent `const fn`s and through the operators and the traits; with `alloc`, the same
 //! operations on `Box` storages. The canaries are in every build.
 
 #![no_std]
@@ -40,6 +40,8 @@ macro_rules! probe {
 
 mod canary;
 mod decimals;
+#[cfg(not(feature = "alloc"))]
+mod floats;
 mod integers;
 
 /// Nothing runs, so no probe panics; the handler only completes the library.
