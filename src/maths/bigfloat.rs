@@ -16,6 +16,8 @@
 
 use core::cmp::Ordering;
 
+use crate::int::unsigned::b64;
+
 /// Rounds a normalized mantissa `m[0..prec]` up by 1 ULP, renormalizing on carry-out.
 #[inline]
 const fn round_up_mant<const M: usize>(m: &mut [u64; M], prec: usize, exp2: &mut i64) {
@@ -482,12 +484,16 @@ impl<const M: usize, const FULL: bool> BigFloat<M, FULL> {
     )
   }
 
-  /// Returns `self / other` via Knuth Algorithm D on normalized mantissas.
+  /// Returns `self / other` by schoolbook division: each limb of the quotient comes from the
+  /// reciprocal of the divisor's top two limbs, which is computed once.
   pub(crate) const fn div(&self, other: &Self) -> Self {
     let prec = self.prec();
-    debug_assert!(prec == other.prec() && !other.is_zero && prec >= 2);
+    debug_assert!(prec == other.prec() && !other.is_zero);
     if self.is_zero {
       return Self::zero(prec);
+    }
+    if prec == 1 {
+      return self.div_limb(other);
     }
     let neg = self.neg != other.neg;
     let mut ge = true;
@@ -524,30 +530,24 @@ impl<const M: usize, const FULL: bool> BigFloat<M, FULL> {
       }
       self.exp2.saturating_sub(other.exp2)
     };
-    let bn1 = other.mant[prec - 1] as u128;
-    let bn2 = other.mant[prec - 2] as u128;
+    let (d1, d0) = (other.mant[prec - 1], other.mant[prec - 2]);
+    let reciprocal = b64::reciprocal_pair(d1, d0);
     let mut q = [0u64; M];
     let mut j = prec;
     while j > 0 {
       j -= 1;
-      let u2 = u[j + prec] as u128;
-      let u1 = u[j + prec - 1] as u128;
-      let u0 = u[j + prec - 2] as u128;
-      let top = (u2 << 64) | u1;
-      let (mut qhat, mut rhat) = if u2 >= bn1 {
-        let qmax = u64::MAX as u128;
-        (qmax, top - qmax * bn1)
+      let (u2, u1, u0) = (u[j + prec], u[j + prec - 1], u[j + prec - 2]);
+      // The top limbs give the limb of the quotient or one more. Where the top two are those of
+      // the divisor, it is the largest, because what is left of the dividend is below the divisor.
+      let mut digit = if u2 == d1 && u1 == d0 {
+        u64::MAX
       } else {
-        (top / bn1, top % bn1)
+        b64::quotient_limb(u2, u1, u0, d1, d0, reciprocal).0
       };
-      while qhat > 0 && rhat < (1u128 << 64) && qhat * bn2 > ((rhat << 64) | u0) {
-        qhat -= 1;
-        rhat += bn1;
-      }
       let mut borrow = 0u64;
       let mut i = 0;
       while i < prec {
-        let t = qhat * other.mant[i] as u128 + borrow as u128;
+        let t = digit as u128 * other.mant[i] as u128 + borrow as u128;
         let (diff, bw) = u[j + i].overflowing_sub(t as u64);
         u[j + i] = diff;
         borrow = (t >> 64) as u64 + bw as u64;
@@ -555,7 +555,7 @@ impl<const M: usize, const FULL: bool> BigFloat<M, FULL> {
       }
       let (top_diff, underflow) = u[j + prec].overflowing_sub(borrow);
       if underflow {
-        qhat -= 1;
+        digit -= 1;
         let mut carry = 0u128;
         let mut i = 0;
         while i < prec {
@@ -568,7 +568,7 @@ impl<const M: usize, const FULL: bool> BigFloat<M, FULL> {
       } else {
         u[j + prec] = top_diff;
       }
-      q[j] = qhat as u64;
+      q[j] = digit;
     }
     // Up if twice the remainder is at least the divisor.
     let mut up = true;
@@ -595,13 +595,43 @@ impl<const M: usize, const FULL: bool> BigFloat<M, FULL> {
     }
   }
 
+  /// Returns `self / other` in one limb, for numbers that are not zero.
+  const fn div_limb(&self, other: &Self) -> Self {
+    let (n, d) = (self.mant[0], other.mant[0]);
+    let mut exp2 = self.exp2.saturating_sub(other.exp2);
+    // The high limb of the dividend has to be below the divisor.
+    let (high, low) = if n < d {
+      (n, 0)
+    } else {
+      exp2 = exp2.saturating_add(1);
+      (n >> 1, n << 63)
+    };
+    let (quotient, rest) = b64::div_2by1(high, low, d, b64::reciprocal(d));
+    let mut mant = [0u64; M];
+    mant[0] = quotient;
+    // Up if twice the remainder is at least the divisor.
+    if rest >= d - rest {
+      round_up_mant(&mut mant, 1, &mut exp2);
+    }
+    Self {
+      neg: self.neg != other.neg,
+      mant,
+      exp2,
+      prec: 1,
+      is_zero: false,
+    }
+  }
+
   /// Returns `sqrt(self)` for non-negative `self` using a `u128::isqrt` seed, right to 63 bits, and
   /// Newton's steps, each of which doubles the bits that are right.
   pub(crate) const fn sqrt(&self) -> Self {
     let prec = self.prec();
-    debug_assert!(!self.neg && prec >= 2);
+    debug_assert!(!self.neg);
     if self.is_zero {
       return *self;
+    }
+    if prec == 1 {
+      return self.sqrt_limb();
     }
     let top128 = ((self.mant[prec - 1] as u128) << 64) | self.mant[prec - 2] as u128;
     let (g_int, g_exp) = if (self.exp2 & 1) == 0 {
@@ -622,7 +652,8 @@ impl<const M: usize, const FULL: bool> BigFloat<M, FULL> {
       is_zero: false,
     };
     let steps = match prec {
-      0..=4 => 3,
+      0..=3 => 2,
+      4 => 3,
       5..=8 => 4,
       9..=20 => 5,
       21..=40 => 6,
@@ -635,5 +666,27 @@ impl<const M: usize, const FULL: bool> BigFloat<M, FULL> {
       step += 1;
     }
     x
+  }
+
+  /// Returns `sqrt(self)` in one limb, for a positive number.
+  const fn sqrt_limb(&self) -> Self {
+    // The mantissa times `2^64`, or half of it to make the exponent even.
+    let odd = self.exp2 & 1;
+    let radicand = ((self.mant[0] as u128) << 64) >> odd;
+    let root = radicand.isqrt();
+    let mut exp2 = self.exp2.saturating_add(odd) >> 1;
+    let mut mant = [0u64; M];
+    mant[0] = root as u64;
+    // Up if the root is above the middle, `root + 1/2`, whose square is `root^2 + root + 1/4`.
+    if radicand - root * root > root {
+      round_up_mant(&mut mant, 1, &mut exp2);
+    }
+    Self {
+      neg: false,
+      mant,
+      exp2,
+      prec: 1,
+      is_zero: false,
+    }
   }
 }

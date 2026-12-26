@@ -1,0 +1,13 @@
+error[E0599]: the method `recip_sqrt` exists for struct `karat::Float<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UTerm, B1>, B1>, FiniteOnly, u8>`, but its trait bounds were not satisfied
+ --> tests/ui/maths/float_without_nan.rs:6:23
+  |
+6 |   let _ = f6e2m3::ONE.recip_sqrt();
+  |                       ^^^^^^^^^^
+  |
+ ::: src/float/format.rs
+  |
+  | pub struct FiniteOnly;
+  | --------------------- doesn't satisfy `FiniteOnly: NanEncoding`
+  |
+  = note: the following trait bounds were not satisfied:
+          `FiniteOnly: NanEncoding`

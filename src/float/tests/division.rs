@@ -962,8 +962,9 @@ fn wide_f128_rem_euclid() {
   );
 }
 
-/// The canonical positive finite bit pattern immediately above `b` (requires `b < model.max_bits()`).
-fn next_canonical(model: Model, b: u128) -> u128 {
+/// The canonical positive bit pattern immediately above `b`, a finite one: infinity after the largest
+/// number.
+pub(super) fn next_canonical(model: Model, b: u128) -> u128 {
   match model.kind {
     Kind::X87 => {
       let sig_mask = u128::MAX >> (128 - model.sig_bits);
@@ -982,7 +983,7 @@ fn next_canonical(model: Model, b: u128) -> u128 {
 }
 
 /// The canonical non-negative finite bit pattern immediately below `b` (requires `b > 0`).
-fn prev_canonical(model: Model, b: u128) -> u128 {
+pub(super) fn prev_canonical(model: Model, b: u128) -> u128 {
   match model.kind {
     Kind::X87 => {
       let sig_mask = u128::MAX >> (128 - model.sig_bits);
@@ -1003,7 +1004,12 @@ fn prev_canonical(model: Model, b: u128) -> u128 {
 
 /// Draws a single encoding of `model` (mostly non-negative for square root, with occasional
 /// negatives, edge exponents, sparse significands, infinities, NaNs and x87 special encodings).
-fn single_value(words: &mut Words, model: Model, i: usize, mostly_positive: bool) -> u128 {
+pub(super) fn single_value(
+  words: &mut Words,
+  model: Model,
+  i: usize,
+  mostly_positive: bool,
+) -> u128 {
   let exp_max = (1i32 << model.exp_bits) - 1;
   let sign_bit = 1u128 << (model.bits() - 1);
   let sig_mask = u128::MAX >> (128 - model.sig_bits);

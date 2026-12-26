@@ -2,7 +2,7 @@
 //! sign and order, rounding, conversions, arithmetic, fused multiplication and addition, division,
 //! remainders, square root, powers of two, integral values, neighbors, the exceptions of IEEE 754,
 //! the powers of five, the shortest and exact decimal digits and text, parsing, mathematical
-//! constants, and the float traits.
+//! constants and functions, and the float traits.
 
 use core::fmt::Debug;
 
@@ -27,6 +27,8 @@ mod fused;
 mod generic;
 mod integers;
 mod integral;
+#[cfg(feature = "maths")]
+mod maths;
 mod order;
 mod parse;
 mod power;

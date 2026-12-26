@@ -1576,6 +1576,9 @@ pub use decimal::{
 #[cfg(feature = "maths")]
 #[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
 pub use decimal::{DecimalMaths, MathsError};
+#[cfg(feature = "maths")]
+#[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
+pub use float::FloatMaths;
 pub use float::{
   BinaryFloat, BinaryFormat, FiniteOnly, Float, FloatClass, FloatEncoding, FloatExceptions,
   FloatInfinity, FloatLayout, FloatNan, FloatRepr, FloatSlice, FloatSource, FloatWidenFrom, Ieee,

@@ -1192,6 +1192,104 @@ pub(super) fn quotient(model: Model, a: u128, b: u128, mode: RoundingMode) -> Ju
   from_rounding(settle(model, neg, k, step, half, unbounded, mode))
 }
 
+/// A result before its rounding.
+#[cfg(feature = "maths")]
+pub(super) enum Unrounded {
+  /// What special operands give, in every mode.
+  Settled(Judged),
+  /// A number that is not zero.
+  Number(Exact),
+}
+
+#[cfg(feature = "maths")]
+impl Unrounded {
+  /// The result in `mode`.
+  pub(super) fn round(&self, model: Model, mode: RoundingMode) -> Judged {
+    match self {
+      Self::Settled(judged) => judged.clone(),
+      Self::Number(value) => from_rounding(round(model, value, mode)),
+    }
+  }
+}
+
+/// `root * 2^exponent`, or a little more if `more`.
+#[cfg(feature = "maths")]
+fn near(root: BigInt, exponent: i32, more: bool) -> Unrounded {
+  let value = Exact {
+    negative: false,
+    significand: root,
+    exponent,
+  };
+  Unrounded::Number(if more { above(value) } else { value })
+}
+
+/// `sqrt(a^2 + b^2)`, by the integer root of a sum of squares.
+#[cfg(feature = "maths")]
+pub(super) fn hypot(model: Model, a: u128, b: u128) -> Unrounded {
+  let classes = [model.decode(a).0, model.decode(b).0];
+  let signaling = |class: &Class| matches!(class, Class::SignalingNan | Class::Unsupported);
+  if classes.contains(&Class::Infinity) && !classes.iter().any(signaling) {
+    let infinity = model.infinity_bits().expect("an operand is infinite");
+    return Unrounded::Settled(judged(infinity, ""));
+  }
+  if let Some(nan) = model_propagate(model, a, b) {
+    return Unrounded::Settled(nan);
+  }
+  let (x, e) = model.finite(a);
+  let (y, f) = model.finite(b);
+  let low = e.min(f);
+  let square = |significand: u128, exponent: i32| {
+    let side = BigInt::from(significand);
+    (&side * &side) << (2 * (exponent - low) as usize)
+  };
+  let sum = square(x, e) + square(y, f);
+  if sum.sign() == Sign::NoSign {
+    return Unrounded::Settled(judged(0, ""));
+  }
+  // The root of the integer part of `sum / 4^cut`, of two bits more than a breakpoint, is the
+  // integer part of the root over `2^cut`.
+  let cut = (sum.bits() as i32 - 2 * (model.precision() as i32 + 3)).div_euclid(2);
+  let shift = 2 * cut.unsigned_abs() as usize;
+  let (part, whole) = if cut < 0 {
+    (sum << shift, true)
+  } else {
+    let part = &sum >> shift;
+    let whole = &part << shift == sum;
+    (part, whole)
+  };
+  let root = part.sqrt();
+  let exact = whole && &root * &root == part;
+  near(root, low + cut, !exact)
+}
+
+/// `1 / sqrt(a)`, by the integer root of a power of two over `a`.
+#[cfg(feature = "maths")]
+pub(super) fn recip_sqrt(model: Model, a: u128) -> Unrounded {
+  if let Some(nan) = model_propagate(model, a, a) {
+    return Unrounded::Settled(nan);
+  }
+  let (class, negative) = model.decode(a);
+  if class.is_zero() {
+    let bits = overflow_bits(model, negative, RoundingMode::Up);
+    return Unrounded::Settled(judged(bits, "Z"));
+  }
+  if negative {
+    let nan = model.nan_bits().expect("format has NaN");
+    return Unrounded::Settled(judged(nan, "I"));
+  }
+  if matches!(class, Class::Infinity) {
+    return Unrounded::Settled(judged(0, ""));
+  }
+  // `1 / (x * 2^e)` is `(2^t / x) * 2^-(e + t)`, and `e + t` is even.
+  let (x, e) = model.finite(a);
+  let t = 2 * (model.precision() as i32 + 3) + (u128::BITS - x.leading_zeros()) as i32;
+  let t = t + (e + t).rem_euclid(2);
+  let (x, power) = (BigInt::from(x), BigInt::from(1u8) << (t as usize));
+  let root = (&power / &x).sqrt();
+  let rest = &root * &root * &x != power;
+  near(root, -(e + t) / 2, rest)
+}
+
 /// The square root of `a`, by squares of integers.
 pub(super) fn root(model: Model, a: u128, mode: RoundingMode) -> Judged {
   let (ca, neg) = model.decode(a);

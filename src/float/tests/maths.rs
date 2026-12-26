@@ -1,0 +1,269 @@
+//! Tests for the mathematical functions of the floats: expected results from MPFR, exact integers
+//! where a function has them, special operands, each evaluation of a function by itself, and the
+//! numbers that the evaluations compute with.
+
+use num_bigint::BigInt;
+use std::vec::Vec;
+
+use golden::{Digests, Row, Second, Stream};
+
+use super::{Model, division::next_canonical, exact};
+use crate::{
+  bigint::{MODES, from_limbs, tier},
+  float::{
+    format::Spec,
+    maths::{self, Value},
+  },
+  maths::Approx,
+};
+
+mod algebraic;
+mod golden;
+mod numbers;
+
+/// A function in one format, on the bits of its operands.
+enum Function {
+  One(fn(u128) -> Value),
+  Two(fn(u128, u128) -> Value),
+}
+
+/// The function that the expected results call `name`.
+fn function<F: Spec>(name: &str) -> Function {
+  match name {
+    "hypot" => Function::Two(maths::algebraic::hypot::<F>),
+    "recip_sqrt" => Function::One(maths::algebraic::recip_sqrt::<F>),
+    _ => panic!("no function is called {name}"),
+  }
+}
+
+/// The bits of `value` in `F` in every mode, in the order of [`MODES`].
+fn rounded<F: Spec>(value: Value) -> [u128; 8] {
+  MODES.map(|mode| maths::finish::<F>(value, mode))
+}
+
+/// The results of the function `name` in every mode.
+fn results<F: Spec>(name: &str, x: u128, y: Second) -> [u128; 8] {
+  rounded::<F>(match (function::<F>(name), y) {
+    (Function::One(function), Second::None) => function(x),
+    (Function::Two(function), Second::Float(y)) => function(x, y),
+    _ => panic!("{name} takes other operands"),
+  })
+}
+
+/// A digest as [`golden`] defines it.
+struct Digest(u64);
+
+impl Digest {
+  fn new() -> Self {
+    Self(0xcbf2_9ce4_8422_2325)
+  }
+
+  fn add<F: Spec>(&mut self, results: [u128; 8]) {
+    let bytes = F::BITS.div_ceil(8) as usize;
+    for bits in results {
+      for byte in &bits.to_le_bytes()[..bytes] {
+        self.0 = (self.0 ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3);
+      }
+    }
+  }
+}
+
+/// Compares the digests of blocks of `length` calls with the expected ones, for `call` giving the
+/// operands of a call by its index: every block in the full tier, and one of each function in an
+/// unoptimized build.
+fn check_blocks<F: Spec>(data: &[Digests], length: usize, call: impl Fn(usize) -> (u128, Second)) {
+  if tier().is_miri() {
+    return;
+  }
+  for &(name, digests) in data {
+    for (block, &expected) in digests.iter().enumerate() {
+      if !tier().is_full() && block != digests.len() / 4 {
+        continue;
+      }
+      let mut digest = Digest::new();
+      for index in block * length..(block + 1) * length {
+        let (x, y) = call(index);
+        digest.add::<F>(results::<F>(name, x, y));
+      }
+      assert_eq!(
+        digest.0,
+        expected,
+        "{name}, {} bits, block {block}",
+        F::BITS
+      );
+    }
+  }
+}
+
+/// Every encoding of a small format.
+fn check_encodings<F: Spec>(data: &[Digests]) {
+  let length = if F::BITS == 16 { 4096 } else { 256 };
+  check_blocks::<F>(data, length, |index| (index as u128, Second::None));
+}
+
+/// Every pair of encodings of a format of 8 bits, the second one innermost.
+fn check_pairs<F: Spec>(data: &[Digests]) {
+  check_blocks::<F>(data, 4096, |index| {
+    ((index >> 8) as u128, Second::Float((index & 255) as u128))
+  });
+}
+
+/// The generator of the streams, SplitMix64.
+struct Draws(u64);
+
+impl Draws {
+  fn next(&mut self) -> u64 {
+    self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let z = self.0;
+    let z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+  }
+
+  /// The bits of a number with an exponent from `low` to `high`.
+  fn float(&mut self, model: Model, low: i32, high: i32) -> u128 {
+    let draw = self.next();
+    let exponent = low + ((draw >> 1) % (high - low + 1) as u64) as i32;
+    let mut significand = u128::from(self.next());
+    if model.precision() > 64 {
+      significand |= u128::from(self.next()) << 64;
+    }
+    let top = 1u128 << (model.precision() - 1);
+    let significand = BigInt::from(significand & (top - 1) | top);
+    let lowest = exponent - model.precision() as i32;
+    exact::encode(model, draw & 1 == 1, &significand, lowest)
+  }
+}
+
+/// The operands of the calls of a stream: the first few of the 1024 under Miri.
+fn calls(model: Model, &(name, seed, ranges, _): &Stream) -> Vec<(u128, Second)> {
+  let count = if tier().is_miri() { 2 } else { 1024 };
+  let mut draws = Draws(seed);
+  let mut calls = Vec::with_capacity(count);
+  for _ in 0..count {
+    calls.push(match *ranges {
+      [low, high] => (draws.float(model, low, high), Second::None),
+      [low, high, from, to] => (
+        draws.float(model, low, high),
+        Second::Float(draws.float(model, from, to)),
+      ),
+      _ => panic!("the ranges of {name}"),
+    });
+  }
+  calls
+}
+
+/// The streams of a format.
+fn check_streams<F: Spec>(model: Model, data: &[Stream]) {
+  if tier().is_miri() {
+    return;
+  }
+  for stream in data {
+    let mut digest = Digest::new();
+    for (x, y) in calls(model, stream) {
+      digest.add::<F>(results::<F>(stream.0, x, y));
+    }
+    assert_eq!(digest.0, stream.3, "{}, {model:?}", stream.0);
+  }
+}
+
+/// The single results of a format: the first few under Miri.
+fn check_rows<F: Spec>(model: Model, data: &[Row]) {
+  let count = if tier().is_miri() { 2 } else { data.len() };
+  let sign = 1u128 << (model.bits() - 1);
+  for &(name, x, y, down, up) in &data[..count] {
+    let next = down & sign | next_canonical(model, down & !sign);
+    let expected: [u128; 8] =
+      core::array::from_fn(|mode| if up >> mode & 1 == 1 { next } else { down });
+    assert_eq!(
+      results::<F>(name, x, y),
+      expected,
+      "{name}, {model:?}, {x:#x} {y:x?}"
+    );
+  }
+}
+
+/// A value of an evaluation, as an integer times a power of two, and the exponent of its error.
+struct Evaluated {
+  significand: BigInt,
+  exponent: i64,
+  err: i64,
+}
+
+impl Evaluated {
+  fn new<const N: usize>(approx: &Approx<N, true>) -> Self {
+    let magnitude = from_limbs(&approx.value.mant, false);
+    Self {
+      significand: if approx.value.neg {
+        -magnitude
+      } else {
+        magnitude
+      },
+      exponent: approx.value.exp2 - 64 * N as i64,
+      err: approx.err,
+    }
+  }
+
+  /// Whether a number can be within the errors of both.
+  fn meets(&self, other: &Self) -> bool {
+    let low = self
+      .exponent
+      .min(other.exponent)
+      .min(self.err)
+      .min(other.err);
+    let at = |significand: &BigInt, exponent: i64| significand << ((exponent - low) as usize);
+    let distance = at(&self.significand, self.exponent) - at(&other.significand, other.exponent);
+    let one = BigInt::from(1u8);
+    distance.magnitude() <= (at(&one, self.err) + at(&one, other.err)).magnitude()
+  }
+}
+
+/// Checks an evaluation by itself: it rounds to `expected`, or leaves that to a longer one, which
+/// the `last` does not.
+fn check_step<F: Spec, const N: usize>(
+  approx: &Approx<N, true>,
+  last: bool,
+  expected: [u128; 8],
+) -> Evaluated {
+  match approx.unrounded(F::PRECISION) {
+    Some(value) => assert_eq!(
+      rounded::<F>(Value::Number(value)),
+      expected,
+      "{} bits, {N} limbs",
+      F::BITS
+    ),
+    None => assert!(!last, "{} bits: {N} limbs do not decide", F::BITS),
+  }
+  Evaluated::new(approx)
+}
+
+/// Checks every evaluation of a function in the format `$format` by itself, with `$at` in each
+/// number of limbs that `ladder!` gives it with `$small`: each rounds to `$expected`, and each
+/// meets the one in ten limbs. A result alone does not show an error in a longer evaluation, which
+/// hardly any operand reaches.
+macro_rules! check_steps {
+  ($format:ident, $at:ident, $small:expr, ($($x:expr),+), $expected:expr) => {{
+    use $crate::float::tests::maths::check_step;
+
+    let (small, few, expected) = ($small, $format::BITS <= 16, $expected);
+    let mut steps = std::vec::Vec::new();
+    if $format::BITS <= 32 {
+      let step = $at::<1>($($x),+);
+      steps.push(check_step::<$format, 1>(&step, few && small == 1, expected));
+    }
+    if $format::PRECISION <= 64 && (!few || small == 2) {
+      let step = $at::<2>($($x),+);
+      steps.push(check_step::<$format, 2>(&step, few, expected));
+    }
+    if $format::PRECISION > 64 {
+      let step = $at::<3>($($x),+);
+      steps.push(check_step::<$format, 3>(&step, false, expected));
+    }
+    let long = check_step::<$format, 10>(&$at::<10>($($x),+), true, expected);
+    for step in &steps {
+      assert!(step.meets(&long), "{} bits: the bounds do not meet", $format::BITS);
+    }
+  }};
+}
+
+pub(super) use check_steps;
