@@ -97,11 +97,19 @@ use crate::{
 /// a NOT NULL CHECK (typeof(a) = 'text')
 /// ```
 ///
+/// On MySQL `CHARACTER SET ascii` refuses non-ASCII bytes such as
+/// [`OrderedBytes`](super::OrderedBytes); MariaDB stores them, and reading them back is an error.
+///
 /// A column that is declared `TEXT` on SQLite makes a text of the float that the server computed
 /// before the `CHECK` can see it: 83495913.46989421 and 0.00000001 are stored as
 /// `83495913.46989423`, which reads without an error. One that is declared `DECIMAL` stores
 /// 1.000000000000000001 as the integer 1.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+  feature = "diesel",
+  derive(::diesel::expression::AsExpression, ::diesel::deserialize::FromSqlRow),
+  diesel(sql_type = ::diesel::sql_types::Text)
+)]
 #[repr(transparent)]
 pub struct CanonicalText<T>(
   /// The value.
