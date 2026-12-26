@@ -2,7 +2,7 @@ error[E0599]: the method `recip_sqrt` exists for struct `karat::Float<UInt<UInt<
  --> tests/ui/maths/float_without_nan.rs:6:23
   |
 6 |   let _ = f6e2m3::ONE.recip_sqrt();
-  |                       ^^^^^^^^^^
+  |                       ^^^^^^^^^^ method cannot be called due to unsatisfied trait bounds
   |
  ::: src/float/format.rs
   |
