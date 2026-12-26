@@ -1,0 +1,59 @@
+error[E0599]: the associated function or constant `ONE` exists for struct `Decimal<UInt<UTerm, B0>, UInt<UInt<UTerm, B1>, B0>, i8>`, but its trait bounds were not satisfied
+  --> tests/ui/non_canonical_digits.rs:10:33
+   |
+10 |   let _ = Decimal::<Zero1, U2>::ONE;
+   |                                 ^^^ associated function or constant cannot be called due to unsatisfied trait bounds
+   |
+  ::: $CARGO/typenum-$VERSION/src/uint.rs
+   |
+   | pub struct UInt<U, B> {
+   | --------------------- doesn't satisfy `UInt<UTerm, B0>: karat::width::sealed::Canonical`
+   |
+   = note: the following trait bounds were not satisfied:
+           `UInt<UTerm, B0>: karat::width::sealed::Canonical`
+           which is required by `(UInt<UTerm, B0>, UInt<UInt<UTerm, B1>, B0>): karat::Layout<i8>`
+
+error[E0599]: the associated function or constant `ZERO` exists for struct `Decimal<UInt<UTerm, B0>, UInt<UInt<UTerm, B1>, B0>, i8>`, but its trait bounds were not satisfied
+  --> tests/ui/non_canonical_digits.rs:11:37
+   |
+11 |   let _ = Decimal::<Zero1, U2, i8>::ZERO;
+   |                                     ^^^^ associated function or constant cannot be called due to unsatisfied trait bounds
+   |
+  ::: $CARGO/typenum-$VERSION/src/uint.rs
+   |
+   | pub struct UInt<U, B> {
+   | --------------------- doesn't satisfy `UInt<UTerm, B0>: karat::width::sealed::Canonical`
+   |
+   = note: the following trait bounds were not satisfied:
+           `UInt<UTerm, B0>: karat::width::sealed::Canonical`
+           which is required by `(UInt<UTerm, B0>, UInt<UInt<UTerm, B1>, B0>): karat::Layout<i8>`
+
+error[E0599]: the associated function or constant `ZERO` exists for struct `Decimal<UInt<UInt<UTerm, B1>, B0>, UInt<UTerm, B0>, i8>`, but its trait bounds were not satisfied
+  --> tests/ui/non_canonical_digits.rs:12:37
+   |
+12 |   let _ = Decimal::<U2, Zero1, i8>::ZERO;
+   |                                     ^^^^ associated function or constant cannot be called due to unsatisfied trait bounds
+   |
+  ::: $CARGO/typenum-$VERSION/src/uint.rs
+   |
+   | pub struct UInt<U, B> {
+   | --------------------- doesn't satisfy `UInt<UTerm, B0>: karat::width::sealed::Canonical`
+   |
+   = note: the following trait bounds were not satisfied:
+           `UInt<UTerm, B0>: karat::width::sealed::Canonical`
+           which is required by `(UInt<UInt<UTerm, B1>, B0>, UInt<UTerm, B0>): karat::Layout<i8>`
+
+error[E0599]: the associated function or constant `ZERO` exists for struct `Decimal<UInt<UInt<UTerm, B0>, B1>, UInt<UInt<UTerm, B1>, B0>, i16>`, but its trait bounds were not satisfied
+  --> tests/ui/non_canonical_digits.rs:13:37
+   |
+13 |   let _ = Decimal::<One2, U2, i16>::ZERO;
+   |                                     ^^^^ associated function or constant cannot be called due to unsatisfied trait bounds
+   |
+  ::: $CARGO/typenum-$VERSION/src/uint.rs
+   |
+   | pub struct UInt<U, B> {
+   | --------------------- doesn't satisfy `UInt<UTerm, B0>: karat::width::sealed::Canonical`
+   |
+   = note: the following trait bounds were not satisfied:
+           `UInt<UTerm, B0>: karat::width::sealed::Canonical`
+           which is required by `(UInt<UInt<UTerm, B0>, B1>, UInt<UInt<UTerm, B1>, B0>): karat::Layout<i16>`
