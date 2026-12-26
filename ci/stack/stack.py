@@ -139,6 +139,7 @@ FLOAT_OPS = [
     ("sin_cos", "sin_cos"),
     ("acos", "acos"),
     ("atan2", "atan2"),
+    ("asinh", "asinh"),
     ("hypot", "hypot"),
     ("recip_sqrt", "recip_sqrt"),
 ]
