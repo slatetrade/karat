@@ -106,6 +106,28 @@ impl<const M: usize, const FULL: bool> Approx<M, FULL> {
     }
   }
 
+  /// `self * k`, for an integer that is not zero.
+  ///
+  /// Bound: `|k|` times the error, and `u` of the product.
+  pub(crate) const fn mul_int(&self, k: i32) -> Self {
+    let size = k.unsigned_abs();
+    let bits = (u32::BITS - size.leading_zeros()) as i64;
+    let value = self.value.mul_u64(size as u64);
+    let err = larger(self.err + bits, value.bound(0)) + 1;
+    Self { value, err }.signed(k < 0)
+  }
+
+  /// `self / d`, for an integer that is not zero.
+  ///
+  /// Bound: the error over `|d|`, and `1.01 u` of the quotient.
+  pub(crate) const fn div_int(&self, d: i32) -> Self {
+    let size = d.unsigned_abs();
+    let bits = (u32::BITS - size.leading_zeros()) as i64;
+    let value = self.value.div_u64(size as u64);
+    let err = larger(self.err - bits + 1, value.bound(0)) + 1;
+    Self { value, err }.signed(d < 0)
+  }
+
   /// `self / divisor`, for a divisor whose relative error `d` is at most 1/4.
   ///
   /// Bound: the error of `self` over the divisor, and `d` times the quotient, both over `1 - d`,

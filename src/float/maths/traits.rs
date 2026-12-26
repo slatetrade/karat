@@ -6,7 +6,7 @@ use super::{
     format::{FloatLayout, FloatRepr, NanEncoding},
   },
   finish,
-  methods::float_functions,
+  methods::{float_functions, operand_type},
 };
 use crate::{RoundingMode, layout::Token};
 
@@ -14,13 +14,18 @@ use crate::{RoundingMode, layout::Token};
 macro_rules! declare_functions {
   ([] $(
     $(#[$rules:meta])+
-    $module:ident::$function:ident => $round:ident, $value:literal $(, $operand:ident)?;
+    $module:ident::$function:ident => $round:ident, $value:literal
+      $(, $operand:ident $(: $integer:ty)?)?;
   )+) => {$(
     #[doc = concat!("Returns `", $value, "`, the exact value rounded once with `mode`.")]
     #[doc = ""]
     $(#[$rules])+
     #[must_use]
-    fn $round(&self $(, $operand: &Self)?, mode: RoundingMode) -> Self;
+    fn $round(
+      &self
+      $(, $operand: operand_type!($($integer)?))?,
+      mode: RoundingMode,
+    ) -> Self;
 
     #[doc = concat!(
       "Returns `", $value, "`, the exact value rounded once to nearest, ties to even.\n\n",
@@ -29,22 +34,38 @@ macro_rules! declare_functions {
     )]
     #[must_use]
     #[inline]
-    fn $function(&self $(, $operand: &Self)?) -> Self {
+    fn $function(&self $(, $operand: operand_type!($($integer)?))?) -> Self {
       self.$round($($operand,)? RoundingMode::HalfEven)
     }
   )+};
+}
+
+/// The second operand of a function of the trait as a function takes it: the bits of a float, or an
+/// integer.
+macro_rules! operand_word {
+  ($operand:ident) => {
+    $operand.repr.word(Token::new())
+  };
+  ($operand:ident, $integer:ty) => {
+    $operand
+  };
 }
 
 /// Implements the functions of the list for [`Float`].
 macro_rules! implement_functions {
   ([] $(
     $(#[$rules:meta])+
-    $module:ident::$function:ident => $round:ident, $value:literal $(, $operand:ident)?;
+    $module:ident::$function:ident => $round:ident, $value:literal
+      $(, $operand:ident $(: $integer:ty)?)?;
   )+) => {$(
     #[inline]
-    fn $round(&self $(, $operand: &Self)?, mode: RoundingMode) -> Self {
+    fn $round(
+      &self
+      $(, $operand: operand_type!($($integer)?))?,
+      mode: RoundingMode,
+    ) -> Self {
       let value = super::$module::$function::<(E, M, C)>(
-        self.repr.word(Token::new()) $(, $operand.repr.word(Token::new()))?
+        self.repr.word(Token::new()) $(, operand_word!($operand $(, $integer)?))?
       );
       Self::wrap(R::from_word(finish::<(E, M, C)>(value, mode), Token::new()))
     }
