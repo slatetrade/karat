@@ -266,7 +266,7 @@ fn check_powers_of_one_operation<F: Spec>(model: Model, seed: u64) {
   let one = exact::encode(model, false, &BigInt::from(1u8), 0);
   let check = |x: u128| {
     let powers = [
-      (-1, MODES.map(|mode| exact::quotient(model, one, x, mode))),
+      (-1i32, MODES.map(|mode| exact::quotient(model, one, x, mode))),
       (1, MODES.map(|mode| exact::quotient(model, x, one, mode))),
       (2, MODES.map(|mode| exact::product(model, x, x, mode))),
     ];
