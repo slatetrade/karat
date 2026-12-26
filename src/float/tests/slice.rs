@@ -11,7 +11,7 @@ use typenum::{U2, U3, U5, U10};
 
 use super::{
   BF16, F4E2M1, F6E2M3, F6E3M2, F8E4M3, F8E5M2, F16, F32, F64, F80, F128, Model, StoragePattern,
-  exact::convert_pattern,
+  bridge::panics_here, exact::convert_pattern,
 };
 use crate::{
   BinaryFloat, FiniteOnly, Float, FloatSlice, Ieee, RoundingMode,
@@ -524,6 +524,11 @@ fn unequal_lengths_panic_before_a_write() {
       assert!(target.iter().all(|x| x.to_bits() == 0));
     }
   }
+  const UNEQUAL: &str = "the source and the target slice have different lengths";
+  let (mut to, from, up) = ([bf16::ZERO; 3], [1.0f32; 4], RoundingMode::Up);
+  panics_here!(to.cast_from_slice(&from), UNEQUAL);
+  panics_here!(to.round_from_slice(&from, up), UNEQUAL);
+  panics_here!(to.saturating_from_slice(&from, up), UNEQUAL);
 }
 
 /// Elements in other storages than the default one.
