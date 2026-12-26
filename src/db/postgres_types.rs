@@ -27,18 +27,18 @@ use typenum::{IsLessOrEqual, LeEq, U18};
 use self::alloc::boxed::Box;
 use super::{
   CanonicalText, Coefficient, CoefficientValue, DbError, OrderedBytes, OrderedValue, TextValue,
-  number::{FromNumber, Number},
-  pg_numeric::{PgNumeric, encode_decimal, encode_scaled},
-  pg_wire::encode_integer,
+  bytes::{read_bits, read_seq},
+  number::FromNumber,
+  pg_wire::{PgNumeric, binary_number, encode_decimal, encode_integer, encode_scaled},
   sealed::FitsCoefficient,
 };
 use crate::{
-  BytesRepr, Decimal, FitsBits, FitsBytes, FixedBits, FixedByteSeq, FixedBytes, FixedHash, Int,
-  IntRepr, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint, NonZeroUintRepr, Rounded,
-  RoundingPolicy, Saturating, Scaled, Storage, TryFromSliceError, Uint, UintRepr, Wrapping,
+  BytesRepr, Decimal, FitsBits, FitsBytes, FixedBits, FixedBytes, FixedHash, Int, IntRepr, Layout,
+  NonZeroInt, NonZeroIntRepr, NonZeroUint, NonZeroUintRepr, Rounded, RoundingPolicy, Saturating,
+  Scaled, Storage, Uint, UintRepr, Wrapping,
   integer::{Parts, byte_count},
   layout::Token,
-  width::{IntCore, UintCore},
+  width::IntCore,
 };
 
 /// Stack chunk size used when streaming `BYTEA` payloads wider than one chunk into `BytesMut`.
@@ -98,14 +98,6 @@ fn int_accepts_to_sql(bits: u32, ty: &Type) -> bool {
   }
 }
 
-/// The error of bytes that are not those of a value of their type.
-fn bytes_err(error: TryFromSliceError) -> BoxError {
-  box_err(match error {
-    TryFromSliceError::Length => DbError::Length,
-    TryFromSliceError::Overflow => DbError::OutOfRange,
-  })
-}
-
 /// Streams `len` big-endian bytes produced by `byte_at(index)` into `out` in
 /// [`BYTEA_STACK_BUF`]-byte stack chunks without allocating an intermediate buffer.
 #[cold]
@@ -127,24 +119,6 @@ fn extend_streamed_bytes(out: &mut BytesMut, len: usize, mut byte_at: impl FnMut
 // Reading a number
 // ============================================================================
 
-/// The number in `raw`, which has the type `ty`, in its binary format.
-fn number<'a>(ty: &Type, raw: &'a [u8]) -> Result<Number<'a>, DbError> {
-  Ok(match *ty {
-    Type::INT2 => i64::from(i16::from_be_bytes(all_of(raw)?)).into(),
-    Type::INT4 => i64::from(i32::from_be_bytes(all_of(raw)?)).into(),
-    Type::INT8 => i64::from_be_bytes(all_of(raw)?).into(),
-    Type::FLOAT4 => f32::from_be_bytes(all_of(raw)?).into(),
-    Type::FLOAT8 => f64::from_be_bytes(all_of(raw)?).into(),
-    Type::NUMERIC => Number::Numeric(raw),
-    _ => return Err(DbError::UnexpectedType),
-  })
-}
-
-/// `raw` as an array, or the error of a value with more or fewer bytes than its type has.
-fn all_of<const N: usize>(raw: &[u8]) -> Result<[u8; N], DbError> {
-  raw.try_into().map_err(|_| DbError::Malformed)
-}
-
 /// Implements `FromSql` for types that read a number, each with the PostgreSQL types that it reads.
 macro_rules! read_numbers {
   ($([$($generics:tt)*] [$($number:tt)*] [$($bounds:tt)*]: $($ty:ident)|+;)+) => {$(
@@ -159,7 +133,7 @@ macro_rules! read_numbers {
         if !<Self as FromSql<'a>>::accepts(ty) {
           return Err(Box::new(WrongType::new::<Self>(ty.clone())));
         }
-        Ok(Self::from_number(number(ty, raw)?)?)
+        Ok(Self::from_number(binary_number(ty.oid(), raw)?)?)
       }
 
       #[inline]
@@ -328,7 +302,7 @@ where
     if *ty != Type::BYTEA {
       return Err(Box::new(WrongType::new::<Self>(ty.clone())));
     }
-    <Self as FixedByteSeq>::try_from_slice(raw).map_err(bytes_err)
+    Ok(read_seq(raw)?)
   }
 
   #[inline]
@@ -373,7 +347,7 @@ where
     if *ty != Type::BYTEA {
       return Err(Box::new(WrongType::new::<Self>(ty.clone())));
     }
-    <Self as FixedByteSeq>::try_from_slice(raw).map_err(bytes_err)
+    Ok(read_seq(raw)?)
   }
 
   #[inline]
@@ -433,16 +407,7 @@ where
     if *ty != Type::BYTEA {
       return Err(Box::new(WrongType::new::<Self>(ty.clone())));
     }
-    let bytes = byte_count(B::U32);
-    if raw.len() != bytes {
-      return Err(box_err(DbError::Length));
-    }
-    let inline = <R::Inline as UintCore>::checked_read_bytes(raw, true, B::U32, Token::new())
-      .ok_or(DbError::OutOfRange)?;
-    Ok(Self::from_uint(Uint::wrap(R::from_inline(
-      inline,
-      Token::new(),
-    ))))
+    Ok(read_bits(raw)?)
   }
 
   #[inline]
