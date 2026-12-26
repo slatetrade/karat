@@ -9,10 +9,11 @@ use karat::{
   FixedDecimal, FixedHash, Floor, H1, H256, HalfDown, HalfEven, HalfUp, Int, Layout, NonZeroI1,
   NonZeroI7, NonZeroI15, NonZeroI17, NonZeroI31, NonZeroI33, NonZeroI63, NonZeroI65, NonZeroI256,
   NonZeroInt, NonZeroU1, NonZeroU7, NonZeroU15, NonZeroU31, NonZeroU63, NonZeroU256, NonZeroUint,
-  Rounded, RoundingPolicy, Saturating, Scaled, Storage, Uint, UintRepr, Up, Up05, Wrapping, b0, b1,
-  b256, b4096,
+  Rounded, RoundingPolicy, Saturating, Scaled, Storage, Uint, UintRepr, Up, Up05, Wrapping,
+  aliases::{f16, f128},
+  b0, b1, b256, b4096, bf16,
   db::{CanonicalText, Coefficient, DbError, OrderedBytes},
-  dec, h, i0, i1, i7, i15, i17, i31, i33, i63, i65, i256, i1024, i4096,
+  dec, f6e2m3, f8e4m3, h, i0, i1, i7, i15, i17, i31, i33, i63, i65, i256, i1024, i4096,
   typenum::{
     U0, U1, U2, U3, U4, U6, U8, U9, U10, U12, U16, U18, U20, U32, U38, U60, U64, U107, U128, U197,
     U200, U256, U305, U306, U307, U308, U4096, U8192,
@@ -768,6 +769,77 @@ fn rounded_reads_floats() {
   }
   let below = (-0.01f64).to_be_bytes();
   assert_db_err::<Rounded<Unsigned, HalfEven>>(&Type::FLOAT8, &below, DbError::Negative);
+}
+
+/// A float of at most 16 bits is an `f32` or an `f64` on the wire, whichever the server asks for,
+/// and the same number in both.
+#[test]
+fn floats_on_the_wire() {
+  // 0.10009765625, and the smallest of the numbers above zero.
+  let tenth = f16::from_bits(0x2e68);
+  assert_eq!(round_trip(&tenth, &Type::FLOAT4), [0x3d, 0xcd, 0, 0]);
+  assert_eq!(
+    round_trip(&tenth, &Type::FLOAT8),
+    [0x3f, 0xb9, 0xa0, 0, 0, 0, 0, 0]
+  );
+  let least = bf16::MIN_POSITIVE_SUBNORMAL;
+  assert_eq!(round_trip(&least, &Type::FLOAT4), [0, 0x01, 0, 0]);
+  assert_eq!(
+    round_trip(&least, &Type::FLOAT8),
+    [0x37, 0xa0, 0, 0, 0, 0, 0, 0]
+  );
+  assert_eq!(round_trip(&f8e4m3::MAX, &Type::FLOAT4), [0x43, 0xe0, 0, 0]);
+  assert_eq!(round_trip(&f16::NEG_ZERO, &Type::FLOAT4), [0x80, 0, 0, 0]);
+  assert_eq!(
+    round_trip(&f16::NEG_INFINITY, &Type::FLOAT4),
+    [0xff, 0x80, 0, 0]
+  );
+  let nan = encode(&f16::NAN, &Type::FLOAT4);
+  assert_eq!(nan, [0x7f, 0xc0, 0, 0]);
+  assert!(f16::from_sql(&Type::FLOAT4, &nan).unwrap().is_nan());
+  let list = vec![Some(f16::ONE), None];
+  round_trip(&list, &Type::FLOAT4_ARRAY);
+  round_trip(&list, &Type::FLOAT8_ARRAY);
+
+  for ty in [
+    Type::NUMERIC,
+    Type::INT4,
+    Type::INT8,
+    Type::TEXT,
+    Type::BYTEA,
+  ] {
+    assert_wrong_type_to_sql(&tenth, &ty);
+    assert_wrong_type_from_sql::<f16>(&ty, &[0x3d, 0xcd, 0, 0]);
+  }
+
+  // Rounded once, or an error.
+  let above_a_middle = 1.0004882812509095f64.to_be_bytes();
+  let read = f16::from_sql(&Type::FLOAT8, &above_a_middle).unwrap();
+  assert_eq!(read.to_bits(), 0x3c01);
+  let real = |value: f32| value.to_be_bytes();
+  assert_db_err::<f8e4m3>(&Type::FLOAT4, &real(1000.0), DbError::OutOfRange);
+  assert_db_err::<f8e4m3>(&Type::FLOAT4, &real(f32::INFINITY), DbError::Infinity);
+  assert_db_err::<f6e2m3>(&Type::FLOAT4, &real(f32::NAN), DbError::NotANumber);
+  assert_db_err::<f16>(&Type::FLOAT4, &real(1.0)[1..], DbError::Malformed);
+  let double = 1e300f64.to_be_bytes();
+  assert_db_err::<bf16>(&Type::FLOAT8, &double, DbError::OutOfRange);
+}
+
+/// The text of a float of any format, and no text for a NaN, of which nothing is written.
+#[test]
+fn texts_of_floats_on_the_wire() {
+  let tenth: f128 = "0.1".parse().unwrap();
+  assert_eq!(round_trip(&CanonicalText(tenth), &Type::TEXT), b"1e-1");
+  let tenth: f16 = "0.1".parse().unwrap();
+  assert_eq!(round_trip(&CanonicalText(tenth), &Type::VARCHAR), b"1e-1");
+  assert_db_err::<CanonicalText<f16>>(&Type::TEXT, b"0.1", DbError::NotCanonical);
+  assert_db_err::<CanonicalText<f16>>(&Type::TEXT, b"NaN", DbError::NotANumber);
+
+  let mut out = BytesMut::new();
+  let nan = CanonicalText(f128::NAN).to_sql_checked(&Type::TEXT, &mut out);
+  let error = nan.err().expect("a NaN has no text");
+  assert_eq!(DbError::find(&*error), Some(DbError::NotANumber));
+  assert!(out.is_empty());
 }
 
 /// The forms of `karat::db` on the wire, and the types that they take and refuse.
