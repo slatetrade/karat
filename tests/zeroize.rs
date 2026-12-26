@@ -1,19 +1,23 @@
 //! Integration tests for the `zeroize` (`1`, `no_std`) feature.
 #![cfg(feature = "zeroize")]
 
+use core::sync::atomic::Ordering;
+
 use ::zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 use karat::{
-  B8, B32, B64, B128, B160, B256, B2048, BytesReprMut, Decimal, Down, FixedBits, FixedBytes,
-  FixedHash, H1, H32, H64, H128, H160, H256, H512, H2048, HalfEven, Int, IntReprMut,
-  MutableStorage, NonZeroI1, NonZeroI7, NonZeroI256, NonZeroI4096, NonZeroInt, NonZeroU1,
-  NonZeroU7, NonZeroU256, NonZeroU4096, NonZeroUint, Rounded, Saturating, Scaled, Uint,
-  UintReprMut, Up, Wrapping, b0, b1, b8, b32, b64, b128, b256, b4096, i0, i1, i7, i256, i1024,
-  i4096,
+  AtomicDecimal, AtomicI7, AtomicU48, B8, B32, B64, B128, B160, B256, B2048, BytesReprMut, Decimal,
+  Down, FixedBits, FixedBytes, FixedHash, Float, H1, H32, H64, H128, H160, H256, H512, H2048,
+  HalfEven, Int, IntReprMut, MutableStorage, NonZeroI1, NonZeroI7, NonZeroI256, NonZeroI4096,
+  NonZeroInt, NonZeroU1, NonZeroU7, NonZeroU256, NonZeroU4096, NonZeroUint, Rounded, Saturating,
+  Scaled, Uint, UintReprMut, Up, Wrapping, X87,
+  aliases::{f16, f128},
+  b0, b1, b8, b32, b64, b128, b256, b4096, bf16, f4e2m1, f6e2m3, f6e3m2, f8e4m3, f8e5m2, f80, i0,
+  i1, i7, i256, i1024, i4096,
   typenum::{
-    U0, U1, U7, U8, U9, U10, U12, U16, U18, U20, U24, U32, U60, U64, U100, U128, U197, U200, U207,
-    U256, U308, U4096,
+    U0, U1, U7, U8, U9, U10, U12, U15, U16, U18, U20, U24, U32, U60, U64, U100, U128, U197, U200,
+    U207, U256, U308, U4096,
   },
-  u0, u1, u7, u256, u320, u1024, u4096,
+  u0, u1, u7, u48, u256, u320, u1024, u4096,
   web3::{Address, Pubkey},
 };
 
@@ -573,6 +577,66 @@ fn negative_trait_bounds_inline() {
   assert!(!implements_zeroize!(NonZeroInt<U256, [u64; 4]>));
   assert!(!implements_zeroize!(Wrapping<NonZeroU7>));
   assert!(!implements_zeroize!(Saturating<NonZeroI7>));
+}
+
+/// A float is `+0` after a wipe, all of whose bits are zero, and so is each one of a slice.
+#[test]
+fn floats_are_zeroized() {
+  macro_rules! check {
+    ($($format:ty: $zero:expr;)+) => {$(
+      for mut value in [<$format>::MAX, <$format>::NEG_ONE, <$format>::NEG_ZERO] {
+        value.zeroize();
+        assert_eq!(value.to_bits(), $zero);
+      }
+      let mut values = [<$format>::MIN; 5];
+      values[1..4].zeroize();
+      let wiped = values.map(|value| value.to_bits() == $zero);
+      assert_eq!(wiped, [false, true, true, true, false]);
+      assert!(implements_zeroize!($format));
+    )+};
+  }
+  check! {
+    f16: 0;
+    bf16: 0;
+    f80: 0;
+    f128: 0;
+    f8e4m3: 0;
+    f8e5m2: 0;
+    f6e2m3: 0;
+    f6e3m2: 0;
+    f4e2m1: 0;
+    Float<U15, U64, X87, [u8; 10]>: [0; 10];
+  }
+
+  assert_zeroize_on_drop(&Zeroizing::new(f16::NAN));
+}
+
+/// An atomic holds a zero of its type after a wipe.
+#[test]
+fn atomics_are_zeroized() {
+  let mut hits = AtomicU48::new(u48::MAX);
+  hits.zeroize();
+  assert_eq!(hits.load(Ordering::Relaxed), u48::ZERO);
+
+  // All the bits of the cell are set.
+  let mut level = AtomicI7::new(i7::new(-1));
+  level.zeroize();
+  assert_eq!(level.load(Ordering::Relaxed), i7::ZERO);
+
+  type Price = Decimal<U10, U8>;
+  let mut price = AtomicDecimal::<U10, U8>::new(Price::MIN);
+  price.zeroize();
+  assert_eq!(price.load(Ordering::Relaxed), Price::ZERO);
+
+  #[cfg(feature = "portable-atomic")]
+  {
+    let mut wide = karat::AtomicU100::new(karat::u100::MAX);
+    wide.zeroize();
+    assert_eq!(wide.load(Ordering::Relaxed), karat::u100::ZERO);
+  }
+
+  assert!(implements_zeroize!(AtomicU48));
+  assert_zeroize_on_drop(&Zeroizing::new(hits));
 }
 
 #[cfg(any(feature = "std", feature = "alloc"))]

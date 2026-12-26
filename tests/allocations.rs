@@ -5343,7 +5343,7 @@ mod with_rand {
 #[cfg(feature = "borsh")]
 mod with_borsh {
   use ::borsh::{from_slice, to_writer};
-  use karat::{FixedHash, b4096, i4096, typenum::U4096, u4096};
+  use karat::{FixedHash, b4096, f80, i4096, typenum::U4096, u4096};
 
   use super::*;
 
@@ -5366,6 +5366,8 @@ mod with_borsh {
     round_trips!(0, b4096, b4096::from_uint(u4096::MAX));
     round_trips!(0, FixedBytes<U4096>, FixedBytes::<U4096>::repeat_byte(0xa5));
     round_trips!(0, FixedHash<U4096>, FixedHash::<U4096>::repeat_byte(0xa5));
+    round_trips!(0, f80, f80::MAX);
+    round_trips!(0, karat::aliases::f128, karat::aliases::f128::MIN);
   }
 
   /// A value is checked before its storage is built, and a zero for a non-zero integer is refused

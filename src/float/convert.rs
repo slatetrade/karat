@@ -684,3 +684,13 @@ where
     if value { Self::ONE } else { Self::ZERO }
   }
 }
+
+#[cfg(all(feature = "schemars", target_has_atomic = "ptr"))]
+impl<E, M, C, R> Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  /// Whether an `f32` holds every value of the format, which `serde` then writes as a number.
+  pub(crate) const IN_F32: bool = holds::<(E, M, C), Binary32>();
+}

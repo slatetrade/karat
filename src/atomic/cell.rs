@@ -78,6 +78,12 @@ macro_rules! raw_cells {
         <$cell>::compare_exchange_weak(self, current, new, success, failure)
       }
 
+      #[cfg(all(feature = "zeroize", not(all(test, loom))))]
+      #[inline(always)]
+      fn wipe(&mut self) {
+        ::zeroize::Zeroize::zeroize(<$cell>::get_mut(self));
+      }
+
       #[inline(always)]
       fn is_lock_free() -> bool {
         $lock_free

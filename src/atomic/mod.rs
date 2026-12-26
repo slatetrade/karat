@@ -41,8 +41,12 @@ pub(crate) use portable_rows;
 mod cell;
 mod decimal;
 mod integer;
+#[cfg(all(feature = "schemars", target_has_atomic = "ptr"))]
+mod schemars;
 #[cfg(feature = "serde")]
 mod serde;
+#[cfg(all(feature = "zeroize", not(all(test, loom))))]
+mod zeroize;
 
 #[cfg(test)]
 mod tests;
@@ -83,6 +87,9 @@ mod sealed {
       success: Ordering,
       failure: Ordering,
     ) -> Result<Self::Raw, Self::Raw>;
+    /// Zeroes the integer in the cell with a write that the compiler keeps.
+    #[cfg(all(feature = "zeroize", not(all(test, loom))))]
+    fn wipe(&mut self);
     /// Whether the cell's operations take no lock.
     fn is_lock_free() -> bool;
   }
