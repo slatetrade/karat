@@ -1,5 +1,6 @@
 //! The heap blocks that karat allocates for itself and frees: the working space of the wide
-//! arithmetic, the digits behind an iterator, and the groups of a long `NUMERIC`.
+//! arithmetic, the digits behind an iterator, the groups of a long `NUMERIC`, and the bytes of a
+//! value on their way into the buffer of `diesel`.
 
 extern crate alloc;
 

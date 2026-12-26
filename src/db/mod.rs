@@ -72,6 +72,9 @@
 //! `Vec<T>` and `Vec<Option<T>>` are the arrays of these types. On a `NUMERIC` column SQL compares,
 //! sorts and adds as the values do, so there the type itself is the right form of a decimal.
 //!
+//! The crate `diesel`, with the feature `diesel-postgres`, writes and reads them by the types of
+//! its schema: the section on `diesel` has those types, and says where its errors are.
+//!
 //! `postgres` asks the server for the type of a parameter, and writes one that the table has for
 //! the value or nothing: every other column is an error. `sqlx` names the type itself, for an
 //! integer the narrowest that holds the whole type, and the server then converts the value to the
@@ -262,6 +265,7 @@
 //! holds, so writing or reading one there does not compile. Store its [`CanonicalText`], of at most
 //! 29 and 44 characters. To compute with it in SQL, store the `f64` of `to_f64`, which is rounded.
 #![cfg_attr(all(feature = "sqlx", not(doctest)), doc = include_str!("sqlx.md"))]
+#![cfg_attr(all(feature = "diesel", not(doctest)), doc = include_str!("diesel.md"))]
 
 pub use coefficient::{Coefficient, CoefficientValue};
 pub use error::DbError;
@@ -284,8 +288,14 @@ mod coefficient;
 mod error;
 mod ordered;
 // What the drivers share, in a build that has one of those that need it.
-#[cfg(any(feature = "postgres-types", feature = "sqlx"))]
+#[cfg(any(
+  feature = "diesel-postgres",
+  feature = "postgres-types",
+  feature = "sqlx"
+))]
 mod bytes;
+#[cfg(feature = "diesel")]
+mod diesel;
 #[cfg(any(
   feature = "postgres-types",
   feature = "sqlx-any",
@@ -295,6 +305,7 @@ mod bytes;
 ))]
 mod float;
 #[cfg(any(
+  feature = "diesel-postgres",
   feature = "postgres-types",
   feature = "sqlx-any",
   feature = "sqlx-mysql",
@@ -303,6 +314,7 @@ mod float;
 ))]
 mod number;
 #[cfg(any(
+  feature = "diesel-postgres",
   feature = "postgres-types",
   feature = "sqlx-any",
   feature = "sqlx-mysql",
@@ -310,7 +322,11 @@ mod number;
   feature = "sqlx-sqlite"
 ))]
 mod pg_numeric;
-#[cfg(any(feature = "postgres-types", feature = "sqlx-postgres"))]
+#[cfg(any(
+  feature = "diesel-postgres",
+  feature = "postgres-types",
+  feature = "sqlx-postgres"
+))]
 mod pg_wire;
 #[cfg(feature = "postgres-types")]
 mod postgres_types;
@@ -394,6 +410,19 @@ mod sealed {
   pub trait FitsCoefficient {}
 
   impl FitsCoefficient for typenum::B1 {}
+
+  /// Implemented only for `B1`, the result of `Bits <= n`, the bits of every integer that a column
+  /// of native integers holds.
+  #[cfg(feature = "diesel-postgres")]
+  #[diagnostic::on_unimplemented(
+    message = "the type of this column does not hold every value of this integer",
+    label = "this integer has more bits",
+    note = "`SmallInt`, `Integer` and `BigInt` hold a `Uint` of 15, 31 and 63 bits, and an `Int` of one bit more"
+  )]
+  pub trait FitsIntegerColumn {}
+
+  #[cfg(feature = "diesel-postgres")]
+  impl FitsIntegerColumn for typenum::B1 {}
 
   /// Implemented only for `B1`, the result of `Digits <= 65` and of `Fraction <= 30`, the digits
   /// that a `DECIMAL` of MySQL holds.

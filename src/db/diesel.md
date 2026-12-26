@@ -1,0 +1,111 @@
+# In a schema and in a query of `diesel`
+
+**Load a `sum` of coefficients as a `Coefficient`, and nothing else.** `diesel` gives a `sum` and an
+`avg` over a `BigInt` column the type `Numeric`, which is that of a decimal column too. So a plain
+decimal that has room for the number reads it as well, without an error, as an amount
+`10^Fraction` times too large. For a column `amount_e8` whose amounts are 116.5 together and 23.3
+on average:
+
+| | `Option<Coefficient<_>>` | the `Option` of a plain decimal |
+|---|---|---|
+| `sum(amount_e8)` | 116.5 | **11650000000** |
+| `avg(amount_e8)` | [`UnexpectedType`](DbError::UnexpectedType) (see [`Coefficient`]) | **2330000000** |
+| `sum(amount_e8).gt(…)` with 1000 | does not compile | **true: 1000 is compared with a coefficient** |
+
+To compare such a `sum`, write it in SQL and bind the coefficient:
+`sql::<Nullable<Bool>>("sum(amount_e8) > ").bind::<BigInt, _>(Coefficient(limit))`.
+
+A typed cast is read in the same way. `amount_e8.cast::<Numeric>()` is a `Numeric`, which a plain
+decimal reads as an amount `10^Fraction` times too large, and so does a `CanonicalText` after
+`cast::<Text>()`. The other way, `price.fallible_cast::<BigInt>()` is rounded by the server to a
+whole number, which a `Coefficient` reads without an error: 2.5 as 0.00000003.
+
+A schema says what each column holds, as `diesel print-schema` writes it, and these are the types.
+`Int2`, `Int4`, `Int8`, `Bytea` and `Varchar` are other names of them:
+
+| Type | In the schema | Reads |
+|---|---|---|
+| [`Decimal`](crate::Decimal), [`Scaled`](crate::Scaled) | `Numeric` | `Numeric` |
+| [`Rounded`](crate::Rounded) | `Numeric` | `Numeric`, `Float` and `Double`, rounded once |
+| [`Uint`](crate::Uint) to 15, 31 and 63 bits, [`Int`](crate::Int) to 16, 32 and 64 | `SmallInt`, `Integer`, `BigInt`, and `Numeric` | the same four, whatever its width |
+| wider integers | `Numeric` | the same four |
+| [`NonZeroUint`](crate::NonZeroUint), [`NonZeroInt`](crate::NonZeroInt) | as the integer | as the integer; zero is an error |
+| [`FixedBytes`](crate::FixedBytes), [`FixedHash`](crate::FixedHash), [`FixedBits`](crate::FixedBits), [`OrderedBytes`] | `Binary` | `Binary` |
+| [`CanonicalText`] | `Text` | `Text` |
+| [`Coefficient`] | `BigInt` | `BigInt`, and a `Numeric` without a scale |
+| [`Wrapping`](crate::Wrapping), [`Saturating`](crate::Saturating) | as the value | as the value |
+
+A field holds the form, or the plain decimal with the form in two attributes. The attributes do not
+reach into an `Option`, so the field of a nullable column holds the form:
+
+```rust,no_run
+use diesel::prelude::*;
+use karat::{
+  Decimal,
+  db::OrderedBytes,
+  typenum::{U8, U12},
+};
+
+type Price = Decimal<U12, U8>;
+type Balance = OrderedBytes<Price>;
+
+diesel::table! {
+  account (id) {
+    id -> BigInt,
+    balance -> Binary,
+    reserve -> Nullable<Binary>,
+  }
+}
+
+#[derive(Queryable, Selectable, Insertable)]
+#[diesel(table_name = account)]
+struct Account {
+  id: i64,
+  #[diesel(serialize_as = Balance, deserialize_as = Balance)]
+  balance: Price,
+  reserve: Option<Balance>,
+}
+
+/// The accounts that hold more than `limit`, the largest first.
+fn above(connection: &mut PgConnection, limit: Price) -> QueryResult<Vec<Account>> {
+  account::table
+    .filter(account::balance.gt(OrderedBytes(limit)))
+    .order(account::balance.desc())
+    .select(Account::as_select())
+    .load(connection)
+}
+# fn main() {}
+```
+
+- A value for a column of another type does not compile: a decimal for a `BigInt`, or an integer for
+  a column that does not hold all of its values, such as a `Uint<U64>` for a `BigInt`.
+- `sql_query` has no schema. `bind` names the type of the parameter there, and the server converts
+  the value to that of the column, without an error: 1.5 becomes 2 in an integer column, 16777217
+  becomes 16777216 in a `real`, and a coefficient in a `numeric` column is an amount `10^Fraction`
+  times too large.
+  The server does the same for the query builder where the schema names another type than the
+  column has: karat refuses such a column when it is read, and nothing refuses it when it is
+  written.
+- What comes back is read by the type that the server gives it, and not by the one of the schema.
+  One that the table does not name is [`UnexpectedType`](DbError::UnexpectedType).
+- `max`, `gt` and `order` go by the characters on a `Text` column. For a `Numeric` and a `Binary`
+  `diesel` has no `max` and no `min`: `sql::<Nullable<Numeric>>("max(price)")`.
+- `Vec<T>` and `Vec<Option<T>>` are the arrays of PostgreSQL. An array over a domain needs a cast,
+  `prices::numeric[]`. A range of these types is written and not read, since `diesel` reads a range
+  of its own types alone.
+- The error of a value lies in the box of `diesel`'s own error, on reading and on writing. A `NULL`
+  for a type that is no `Option` is `UnexpectedNullError` of `diesel`:
+
+  ```rust
+  use diesel::result::Error::{self, DeserializationError, SerializationError};
+  use karat::db::DbError;
+
+  /// Why a value was not read or not written, if this crate says it.
+  fn refusal(error: &Error) -> Option<DbError> {
+    match error {
+      DeserializationError(inner) | SerializationError(inner) => DbError::find(&**inner),
+      _ => None,
+    }
+  }
+  # assert_eq!(refusal(&Error::NotFound), None);
+  ```

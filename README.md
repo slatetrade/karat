@@ -318,6 +318,8 @@ The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, Decim
 | `sqlx-mysql` | No | `sqlx`, and MySQL and MariaDB through it: decimals as `DECIMAL`, integers, floats of at most 16 bits, and the coefficients of `karat::db`; turns on the feature `bigdecimal` of `sqlx-mysql` |
 | `sqlx-sqlite` | No | `sqlx`, and SQLite through it, with the SQLite that `sqlx` brings along: integers to 64 bits, floats of at most 16 bits, and decimals in the three forms of `karat::db` |
 | `sqlx-any` | No | `sqlx`, and what every server has through its driver `Any` |
+| `diesel` | No | The types that a value has in a schema of `diesel` 2; one of the next features writes and reads them; turns on no tier |
+| `diesel-postgres` | No | `diesel`, and PostgreSQL through it: decimals as `Numeric`, integers, bytes, hashes, arrays, and the forms of `karat::db` (requires a `std` target) |
 | `zeroize` | No | `Zeroize` of `zeroize` 1 for mutable inline and `Box` storages, except the non-zero integers, and zeroing of the heap blocks that `karat` allocates for itself before it frees them |
 | `bytemuck` | No | The traits of `bytemuck` 1 for the inline storages: slices of values as slices of bytes and back, without a copy; turns on no tier |
 | `zerocopy` | No | `IntoBytes`, `Immutable`, `KnownLayout` and `Unaligned` of `zerocopy` 0.8 for the inline storages: the bytes of a value, without the way back; turns on no tier |

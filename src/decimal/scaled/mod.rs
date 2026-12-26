@@ -192,6 +192,11 @@ mod tests;
 /// pointer is a niche, so the `Option` takes the size of the `Scaled`, a pointer and the scale
 /// with its padding.
 #[derive(Debug)]
+#[cfg_attr(
+  feature = "diesel",
+  derive(::diesel::expression::AsExpression, ::diesel::deserialize::FromSqlRow),
+  diesel(sql_type = ::diesel::sql_types::Numeric)
+)]
 pub struct Scaled<D> {
   value: D,
   scale: u16,

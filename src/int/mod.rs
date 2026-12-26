@@ -50,6 +50,7 @@ pub(crate) mod unsigned;
   feature = "alloc",
   feature = "async-graphql",
   feature = "postgres-types"
+  feature = "diesel-postgres",
   feature = "postgres-types",
   feature = "sqlx-postgres"
 ))]

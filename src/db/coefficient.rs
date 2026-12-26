@@ -98,7 +98,15 @@ use crate::{
 /// decimal and a text are stored too, without an error: 2.5 as 3, which is 0.00000003. Beside a
 /// `sum` MySQL gives the parameter thirty fraction digits, and the result is no coefficient:
 /// `sum(amount_e8) + CAST(? AS SIGNED)`.
+///
+/// `diesel` gives a `sum` of the column the type `Numeric`, which the plain decimal has too. Load
+/// it as an `Option<Coefficient<_>>`, and never compare it with an amount.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+  feature = "diesel",
+  derive(::diesel::expression::AsExpression, ::diesel::deserialize::FromSqlRow),
+  diesel(sql_type = ::diesel::sql_types::BigInt)
+)]
 #[repr(transparent)]
 pub struct Coefficient<T>(
   /// The value.
