@@ -28,8 +28,8 @@ use super::{
 };
 use crate::{
   BinaryFloat, BoundedCastFrom, FiniteOnly, FixedInteger, Float, FloatLayout, FloatSource,
-  FromFloatError, Ieee, Int, IntegerFloat, NanOnly, NonZeroInt, NonZeroUint, RoundingMode, Uint,
-  X87,
+  FromFloatError, Ieee, Int, IntegerFloat, NanOnly, NonZeroInt, NonZeroUint, ParseFloatError,
+  ParseFloatErrorKind, RoundingMode, Uint, X87,
   aliases::{
     self, bf16, f4e2m1, f6e2m3, f6e3m2, f8e4m3, f8e5m2, f80, i7, i1024, u0, u7, u256, u1024,
   },
@@ -1054,6 +1054,42 @@ fn const_and_generic_usage() {
   assert_eq!(most::<u7>(), 7);
   assert_eq!(most::<Int<U200>>(), 200);
   assert_eq!(most::<u64>(), 64);
+}
+
+#[test]
+fn wide_integer_const_conversion_avoids_double_rounding() {
+  const N: Uint<U128> = Uint::<U128>::new((1u128 << 113) + 1);
+  const DIGITS: &str = "10384593717069655257060992658440193";
+  assert_eq!(DIGITS.parse::<u128>(), Ok(N.value()));
+
+  // Converting `2^113 + 1` through `f128` rounds to `2^113` first, so `bf16` upward gives
+  // `0x7800` instead of `0x7801`.
+  const VIA_F128: bf16 = bf16::round_from_f128(N.to_f128(), RoundingMode::Up);
+  const EXACT_VIA_F128: Result<bf16, FromFloatError> = bf16::exact_from_f128(N.to_f128());
+  assert_eq!(VIA_F128.to_bits(), 0x7800);
+  assert_eq!(EXACT_VIA_F128.map(|x| x.to_bits()), Ok(0x7800));
+
+  // Direct conversion and `const` decimal parsing round once, giving `0x7801` and `Inexact`.
+  const VIA_STR: Result<bf16, ParseFloatError> = bf16::round_from_str(DIGITS, RoundingMode::Up);
+  const EXACT_VIA_STR: Result<bf16, ParseFloatError> = bf16::exact_from_str(DIGITS);
+  assert_eq!(VIA_STR.map(|x| x.to_bits()), Ok(0x7801));
+  assert_eq!(
+    EXACT_VIA_STR.map_err(|e| e.kind()),
+    Err(ParseFloatErrorKind::Inexact)
+  );
+  assert_eq!(bf16::round_from(N, RoundingMode::Up).to_bits(), 0x7801);
+  assert_eq!(
+    bf16::round_from(N.value(), RoundingMode::Up).to_bits(),
+    0x7801
+  );
+  assert_eq!(
+    bf16::exact_from(N).map(|x| x.to_bits()),
+    Err(FromFloatError::Inexact)
+  );
+  assert_eq!(
+    bf16::exact_from(N.value()).map(|x| x.to_bits()),
+    Err(FromFloatError::Inexact)
+  );
 }
 
 /// Independent big-integer oracle for `round_from_float(bits, mode)` into `(target_bits, signed)`.
