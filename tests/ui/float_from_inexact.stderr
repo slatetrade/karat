@@ -65,10 +65,10 @@ error[E0277]: the trait bound `karat::Float<UInt<UInt<UInt<UTerm, B1>, B0>, B1>,
   = help: the following other types implement trait `From<T>`:
             `karat::Float<E, M, C, Q>` implements `From<Uint<B, R>>`
             `karat::Float<E, M, C, Q>` implements `From<karat::Int<B, R>>`
+            `karat::Float<E, M, C, R>` implements `From<CanonicalText<karat::Float<E, M, C, R>>>`
             `karat::Float<E, M, C, R>` implements `From<bool>`
             `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, UInt<UInt<UInt<UTerm, B1>, B1>, B1>, Ieee, R>` implements `From<i8>`
             `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, UInt<UInt<UInt<UTerm, B1>, B1>, B1>, Ieee, R>` implements `From<u8>`
             `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B1>, UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, X87, R>` implements `From<f32>`
             `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B1>, UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, X87, R>` implements `From<f64>`
-            `karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B1>, UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, X87, R>` implements `From<i16>`
           and $N others

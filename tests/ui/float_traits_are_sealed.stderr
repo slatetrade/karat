@@ -85,16 +85,16 @@ help: the trait `FloatSource` is not implemented for `MyFloat`
    |
  4 | struct MyFloat;
    | ^^^^^^^^^^^^^^
-   = note: the sources are every `Float`, `f32`, `f64`, `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, the native integers and their `NonZero`, and references to them
+   = note: the sources are every `Float`, `f32`, `f64`, `Decimal`, `Scaled`, `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, the native integers and their `NonZero`, and references to them
    = help: the following other types implement trait `FloatSource`:
              &S
-             NonZeroInt<B, R>
-             NonZeroUint<B, R>
-             Uint<B, R>
-             f32
-             f64
-             i128
-             i16
+             Decimal<I, F, Uint<B, Arc<[u64; N]>>>
+             Decimal<I, F, Uint<B, Box<[u64; N]>>>
+             Decimal<I, F, Uint<B, Rc<[u64; N]>>>
+             Decimal<I, F, Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 16]>>
+             Decimal<I, F, Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 8]>>
+             Decimal<I, F, Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B1>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 9]>>
+             Decimal<I, F, Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 10]>>
            and $N others
 note: required by a bound in `BinaryFloat`
   --> src/float/traits.rs
@@ -118,12 +118,17 @@ help: the trait `karat::float::traits::sealed::Sealed` is not implemented for `M
 help: the following other types implement trait `karat::float::traits::sealed::Sealed`
   --> src/float/traits.rs
    |
-   |   impl<E, M, C, R> Sealed for super::Float<E, M, C, R> {}
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `karat::Float<E, M, C, R>`
-   |   impl Sealed for f32 {}
-   |   ^^^^^^^^^^^^^^^^^^^ `f32`
-   |   impl Sealed for f64 {}
-   |   ^^^^^^^^^^^^^^^^^^^ `f64`
+   | /   impl<E, M, C, R> Sealed for Float<E, M, C, R>
+   | |   where
+   | |     (E, M, C): FloatLayout<R>,
+   | |     R: FloatRepr,
+   | |_________________^ `karat::Float<E, M, C, R>`
+...
+   |     impl Sealed for f32 {
+   |     ^^^^^^^^^^^^^^^^^^^ `f32`
+...
+   |     impl Sealed for f64 {
+   |     ^^^^^^^^^^^^^^^^^^^ `f64`
 note: required by a bound in `BinaryFloat`
   --> src/float/traits.rs
    |
