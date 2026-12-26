@@ -1,6 +1,6 @@
 use super::{DbError, sealed::OrderedCore};
 use crate::{
-  Decimal, Int, NonZeroInt, NonZeroUint, Uint, i1024, int,
+  Decimal, Int, NonZeroInt, NonZeroUint, Rounded, Saturating, Uint, Wrapping, i1024, int,
   integer::Parts,
   layout::{InlineCore, Layout, LayoutDigits, Storage, Token},
   u1024,
@@ -77,14 +77,18 @@ pub struct OrderedBytes<T>(
 );
 
 /// A type that [`OrderedBytes`] holds: [`Decimal`], [`Uint`], [`Int`], [`NonZeroUint`] and
-/// [`NonZeroInt`], in every storage.
+/// [`NonZeroInt`], in every storage, and each of them in a [`Rounded`], a [`Wrapping`] or a
+/// [`Saturating`].
+///
+/// A wrapper has the bytes of the value in it, and reading them neither rounds nor wraps nor
+/// saturates: bytes that are no value of the type in the wrapper are an error.
 ///
 /// A [`Scaled`](crate::Scaled) is none, since the bytes have no place for the scale of its text:
 /// store its `value()` and its `scale()` in two columns. This trait is sealed and cannot be
 /// implemented outside this crate.
 #[diagnostic::on_unimplemented(
   message = "`OrderedBytes` does not hold this type",
-  note = "it holds a `Decimal`, a `Uint`, an `Int`, a `NonZeroUint` or a `NonZeroInt`",
+  note = "it holds a `Decimal`, a `Uint`, an `Int`, a `NonZeroUint` or a `NonZeroInt`, alone or in a `Rounded`, a `Wrapping` or a `Saturating`",
   note = "store a `Scaled` in two columns, its `value()` and its `scale()`, and a native integer as the `Uint` or the `Int` of its width"
 )]
 pub trait OrderedValue: OrderedCore {}
@@ -184,6 +188,40 @@ macro_rules! held {
 }
 
 held_types!(held);
+
+/// Implements the adapter for a wrapper, whose bytes are those of the value in it, written
+/// `[parameters] type, constructor, wrapper => value`.
+macro_rules! held_wrapper {
+  ([$held:ident $(, $policy:ident)?] $wrapper:ty, $new:expr, $this:ident => $value:expr) => {
+    impl<$held: OrderedValue $(, $policy)?> OrderedValue for $wrapper {}
+
+    impl<$held: OrderedCore $(, $policy)?> OrderedCore for $wrapper {
+      const ORDERED_LEN: usize = $held::ORDERED_LEN;
+
+      #[inline]
+      fn write_ordered(&self, out: &mut [u8], token: Token) {
+        let $this = self;
+        $value.write_ordered(out, token);
+      }
+
+      #[inline]
+      fn read_ordered(bytes: &[u8], token: Token) -> Result<Self, DbError> {
+        $held::read_ordered(bytes, token).map($new)
+      }
+    }
+
+    impl<$held $(, $policy)?> From<OrderedBytes<$wrapper>> for $wrapper {
+      #[inline]
+      fn from(stored: OrderedBytes<Self>) -> Self {
+        stored.0
+      }
+    }
+  };
+}
+
+held_wrapper!([T, P] Rounded<T, P>, Rounded::new, this => this.as_inner());
+held_wrapper!([T] Wrapping<T>, Wrapping, this => this.0);
+held_wrapper!([T] Saturating<T>, Saturating, this => this.0);
 
 /// The bytes of `Fraction`, before the coefficient of a decimal.
 const SCALE_LEN: usize = 2;

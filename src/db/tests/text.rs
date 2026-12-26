@@ -21,7 +21,8 @@ use super::{
   Check, check_all_integers, check_decimals, check_heap_storages, of_coefficient, samples,
 };
 use crate::{
-  Decimal, FixedDecimal, Int, NonZeroInt, NonZeroUint, Uint,
+  Decimal, FixedDecimal, HalfEven, Int, NonZeroInt, NonZeroUint, Rounded, Saturating, Uint,
+  Wrapping,
   bigint::{self, tier},
   db::{CanonicalText, DbError, OrderedValue, TextValue, text::decimal_digits},
   u320, u1024,
@@ -101,6 +102,35 @@ fn other_texts_do_not_read() {
         "-57896044618658097711785492504343953926634992332820282019728792003956564819969",
       NotCanonical "-00";
   }
+}
+
+/// A wrapper has the text of the value in it, and reading applies no policy to it.
+#[test]
+fn wrappers_have_the_text_of_their_value() {
+  type Price = Rounded<Decimal<U12, U8>, HalfEven>;
+
+  let price: Price = "1.50".parse().expect("a price");
+  assert_text(price, "1.5");
+  assert_text(Wrapping(Uint::<U7>::new(5)), "5");
+  assert_text(Saturating(Int::<U7>::new(-64)), "-64");
+  assert_refusals! {
+    Price:
+      Inexact "1.000000005",
+      NotCanonical "1.50";
+    Wrapping<Uint<U7>>:
+      OutOfRange "128",
+      Negative "-1";
+    Saturating<Int<U7>>:
+      OutOfRange "64" "-65";
+  }
+
+  assert_eq!(CanonicalText::<Price>::MAX_LEN, 22);
+  assert_eq!(CanonicalText::<Wrapping<Uint<U7>>>::MAX_LEN, 3);
+  assert_eq!(Price::from(CanonicalText(price)), price);
+  let count = Wrapping(Uint::<U7>::new(5));
+  assert_eq!(<Wrapping<Uint<U7>>>::from(CanonicalText(count)), count);
+  let level = Saturating(Int::<U7>::new(-5));
+  assert_eq!(<Saturating<Int<U7>>>::from(CanonicalText(level)), level);
 }
 
 /// Reads every text of up to four symbols, of which a number has fourteen: those that read are the
