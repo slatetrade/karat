@@ -70,6 +70,14 @@ impl<'a> From<&'a str> for Number<'a> {
   }
 }
 
+impl<'a> From<&'a [u8]> for Number<'a> {
+  /// The binary `NUMERIC` in `raw`.
+  #[inline]
+  fn from(raw: &'a [u8]) -> Self {
+    Self::Numeric(raw)
+  }
+}
+
 /// A type that reads the numbers of a server.
 pub(crate) trait FromNumber: Sized {
   /// The value that `number` gives by the table above, or why it gives none.
