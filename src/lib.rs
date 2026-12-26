@@ -1144,9 +1144,9 @@
 //!   output regardless of `generator.contract()`:
 //!   - [`Decimal`] and [`Scaled`] emit `"type": "string"` with exact decimal patterns, in which a
 //!     `Scaled` may show zeros beyond the fraction digits of its type, `"x-rust-type"`,
-//!     `"x-karat-digits"`, and distinct signed/unsigned schema names and IDs. That of a [`Scaled`]
-//!     does not count the zeros at the end: a text of more than 65535 fraction digits passes it and
-//!     does not read.
+//!     `"x-karat-digits"`, and distinct signed/unsigned schema names and IDs. The pattern of a
+//!     `Scaled` does not count the zeros at the end: a text of more than 65535 fraction digits
+//!     passes it and does not read.
 //!   - [`FixedBits`], [`FixedBytes`], and [`FixedHash`] emit `"type": "string"` matching `"^0x$"`
 //!     at zero bits or `"^0x[0-9a-fA-F]*$"`, with the first digits bounded for a width that is no
 //!     multiple of 8, and exact `minLength` / `maxLength`.
