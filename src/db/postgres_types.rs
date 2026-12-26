@@ -221,7 +221,8 @@ where
   (I, F): Layout<R>,
 {
   /// Encodes this scaled decimal as a canonical PostgreSQL binary `NUMERIC` value preserving its
-  /// display scale (up to `16383`).
+  /// display scale (up to `16383`). A scale below the number of the value's own fraction digits is
+  /// written as that number, so 1.25 at the scale 0 reads back at the scale 2.
   #[inline]
   fn to_sql(&self, ty: &Type, out: &mut BytesMut) -> SqlResult<IsNull> {
     if *ty != Type::NUMERIC {
