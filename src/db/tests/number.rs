@@ -1,23 +1,29 @@
-//! What each type makes of each kind of number that a server sends, as literals; and every amount
-//! of two decimals as a float, under every policy.
+//! What each type makes of each kind of number that a server sends, as literals; every amount of
+//! two decimals as a float, under every policy; and every coefficient of small types.
 
-use core::{any::type_name, fmt::Display};
+use core::{
+  any::type_name,
+  fmt::{self, Display},
+};
 use std::{
   format,
   string::{String, ToString},
+  vec::Vec,
 };
 
-use typenum::{U0, U2, U7, U256};
+use num_bigint::BigInt;
+use typenum::{U0, U1, U2, U4, U7, U8, U10, U11, U12, U30, U31, U256, U308};
 
-use super::hex;
+use super::{hex, of_coefficient};
 use crate::{
-  Ceiling, Decimal, Down, Floor, HalfDown, HalfEven, HalfUp, Int, NonZeroInt, NonZeroUint, Rounded,
-  RoundingPolicy, Scaled, Uint, Up, Up05,
+  Ceiling, Decimal, Down, FixedDecimal, Floor, HalfDown, HalfEven, HalfUp, Int, NonZeroInt,
+  NonZeroUint, Rounded, RoundingPolicy, Scaled, Uint, Up, Up05,
   bigint::tier,
   db::{
-    DbError,
+    Coefficient, CoefficientValue, DbError,
     number::{FromNumber, Number},
   },
+  u1024,
 };
 
 /// Asserts that a `T` reads `number` as the value with the text `expected`, or refuses it so.
@@ -325,4 +331,171 @@ fn amounts_come_back_from_floats() {
   check::<HalfDown>();
   check::<HalfEven>();
   check::<Up05>();
+}
+
+/// The decimal whose coefficient `number` is.
+fn read_units<T: CoefficientValue>(number: Number<'_>) -> Result<T, DbError> {
+  Coefficient::<T>::from_number(number).map(Coefficient::into_inner)
+}
+
+/// A decimal that is read as its coefficient.
+struct Units<T>(T);
+
+impl<T: CoefficientValue> FromNumber for Units<T> {
+  fn from_number(number: Number<'_>) -> Result<Self, DbError> {
+    read_units(number).map(Self)
+  }
+}
+
+impl<T: Display> Display for Units<T> {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    self.0.fmt(f)
+  }
+}
+
+#[test]
+fn coefficients_read_whole_numbers_without_a_scale() {
+  assert_readings! {
+    Units<Decimal<U10, U8>>:
+      Int(250_000_000) => "2.5",
+      Int(-500_000_000) => "-5",
+      Int(12) => "0.00000012",
+      Int(999_999_999_999_999_999) => "9999999999.99999999",
+      Int(1_000_000_000_000_000_000) => OutOfRange,
+      Int(i64::MIN) => OutOfRange,
+      Uint(250_000_000) => "2.5",
+      Uint(u64::MAX) => OutOfRange,
+      Numeric("0002 0002 0000 0000 0074 1388") => "116.5",
+      Numeric("0001 0000 0000 0000 000c") => "0.00000012",
+      Numeric("0001 0000 0000 0008 000c") => UnexpectedType,
+      Numeric("0002 0002 0000 0008 0017 0bb8") => UnexpectedType,
+      Numeric("0000 0000 0000 0000") => "0",
+      Numeric("0000 0000 0000 0008") => UnexpectedType,
+      Numeric("0000 0000 c000 0000") => NotANumber,
+      Numeric("0000 0000 d000 0020") => Infinity,
+      Text("11650000000") => "116.5",
+      Text("12.00000000") => UnexpectedType,
+      Text("12.") => UnexpectedType,
+      Text("2.5") => UnexpectedType,
+      Text("1000000000000000000") => OutOfRange,
+      Text("12x") => Malformed,
+      Text("") => Malformed,
+      Text("NaN") => NotANumber,
+      Text("-Infinity") => Infinity,
+      Real(12.0) => UnexpectedType,
+      Double(12.0) => UnexpectedType;
+    Units<Decimal<U10, U8, u64>>:
+      Int(250_000_000) => "2.5",
+      Int(-1) => Negative,
+      Numeric("0001 0000 4000 0000 0001") => Negative,
+      Text("-1") => Negative;
+    Units<Rounded<Decimal<U10, U8>, Up>>:
+      Int(250_000_000) => "2.5",
+      Text("0.1") => UnexpectedType;
+    // 19 and 20 digits, of which an `i64` and a `u64` hold a part.
+    Units<Decimal<U11, U8>>:
+      Int(i64::MAX) => "92233720368.54775807",
+      Int(i64::MIN) => "-92233720368.54775808",
+      Uint(u64::MAX) => OutOfRange,
+      Numeric("0005 0004 0000 0000 039a 0d2c 0170 1565 16b0") => "92233720368.54775808";
+    Units<Decimal<U12, U8>>:
+      Uint(u64::MAX) => "184467440737.09551615",
+      Text("99999999999999999999") => "999999999999.99999999",
+      Text("100000000000000000000") => OutOfRange;
+  }
+}
+
+/// The digits on both sides of the 38 that an `i128` holds, and the most that a decimal has.
+#[test]
+fn long_coefficients() {
+  let nines = "9".repeat(308);
+  let one = format!("1{}", "0".repeat(308));
+  assert_reads::<Units<Decimal<U30, U8>>>(
+    Number::Text(&nines[..38]),
+    Ok(&format!("{}.99999999", &nines[..30])),
+  );
+  assert_reads::<Units<Decimal<U30, U8>>>(Number::Text(&one[..39]), Err(DbError::OutOfRange));
+  assert_reads::<Units<Decimal<U31, U8>>>(
+    Number::Text(&format!("-{}", &nines[..39])),
+    Ok(&format!("-{}.99999999", &nines[..31])),
+  );
+  assert_reads::<Units<Decimal<U31, U8>>>(Number::Text(&one[..40]), Err(DbError::OutOfRange));
+  assert_reads::<Units<Decimal<U0, U308, u1024>>>(Number::Text(&nines), Ok(&format!("0.{nines}")));
+  assert_reads::<Units<Decimal<U0, U308, u1024>>>(Number::Text(&one), Err(DbError::OutOfRange));
+  assert_reads::<Units<Decimal<U0, U308, u1024>>>(Number::Int(-1), Err(DbError::Negative));
+}
+
+/// The wire form of the integer `value` as a `NUMERIC` that shows `scale` fraction digits.
+fn wire_of(value: i64, scale: u16) -> Vec<u8> {
+  let mut groups = Vec::new();
+  let mut rest = value.unsigned_abs();
+  while rest > 0 {
+    groups.insert(0, (rest % 10_000) as u16);
+    rest /= 10_000;
+  }
+  let weight = groups.len().saturating_sub(1) as u16;
+  // A server ends with a group that is not zero.
+  while groups.last() == Some(&0) {
+    groups.pop();
+  }
+  let sign = if value < 0 { 0x4000 } else { 0 };
+  let header = [groups.len() as u16, weight, sign, scale];
+  header
+    .into_iter()
+    .chain(groups)
+    .flat_map(u16::to_be_bytes)
+    .collect()
+}
+
+/// Every coefficient of a type of at most four digits, and those beside them, from each kind of
+/// number that holds one, and from none that shows a scale.
+#[test]
+fn every_coefficient_of_small_types_from_a_server() {
+  #[inline(never)]
+  fn check<T: CoefficientValue + FixedDecimal>() {
+    let limit = 10i64.pow(T::DIGITS);
+    for coefficient in -limit..=limit {
+      let expected = if coefficient.abs() == limit && (T::SIGNED || coefficient > 0) {
+        Err(DbError::OutOfRange)
+      } else if coefficient < 0 && !T::SIGNED {
+        Err(DbError::Negative)
+      } else {
+        Ok(of_coefficient::<T>(&BigInt::from(coefficient)))
+      };
+      let read = read_units::<T>;
+      let text = coefficient.to_string();
+      assert_eq!(read(Number::Int(coefficient)), expected, "{text}");
+      assert_eq!(read(Number::Text(&text)), expected, "{text}");
+      assert_eq!(
+        read(Number::Numeric(&wire_of(coefficient, 0))),
+        expected,
+        "{text}"
+      );
+      if let Ok(unsigned) = u64::try_from(coefficient) {
+        assert_eq!(read(Number::Uint(unsigned)), expected, "{text}");
+      }
+      let scaled = wire_of(coefficient, 2);
+      assert_eq!(
+        read(Number::Numeric(&scaled)),
+        Err(DbError::UnexpectedType),
+        "{text}"
+      );
+      let scaled = format!("{text}.00");
+      assert_eq!(
+        read(Number::Text(&scaled)),
+        Err(DbError::UnexpectedType),
+        "{text}"
+      );
+    }
+  }
+
+  check::<Decimal<U1, U0>>();
+  check::<Decimal<U0, U2, u8>>();
+  if tier().is_miri() {
+    return;
+  }
+  check::<Decimal<U2, U1>>();
+  check::<Decimal<U2, U2>>();
+  check::<Decimal<U0, U4, u16>>();
+  check::<Decimal<U2, U2, u1024>>();
 }

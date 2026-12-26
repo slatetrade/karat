@@ -291,6 +291,8 @@ mod sealed {
 
   /// Seals [`Layout`](super::Layout) and carries the digit counts as constants.
   pub trait LayoutDigits<Repr> {
+    /// The total number of digits, as a type.
+    type Digits;
     /// The number of integral digits.
     const INTEGRAL: u32;
     /// The number of fraction digits.
@@ -526,6 +528,7 @@ where
   F: Unsigned,
   Sum<I, F>: FitsDigits<R>,
 {
+  type Digits = Sum<I, F>;
   const INTEGRAL: u32 = I::U32;
   const FRACTION: u32 = F::U32;
   const DIGITS: u32 = I::U32 + F::U32;
