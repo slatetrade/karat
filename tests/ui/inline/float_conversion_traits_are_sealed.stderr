@@ -1,23 +1,23 @@
 error[E0277]: the trait bound `Local: karat::float::convert::sealed::Source` is not satisfied
- --> tests/ui/float_conversion_traits_are_sealed.rs:3:29
+ --> tests/ui/inline/float_conversion_traits_are_sealed.rs:3:29
   |
 3 | impl karat::traits::FloatSource for Local {}
   |                             ^^^^^ unsatisfied trait bound
   |
 help: the trait `karat::float::convert::sealed::Source` is not implemented for `Local`
- --> tests/ui/float_conversion_traits_are_sealed.rs:1:1
+ --> tests/ui/inline/float_conversion_traits_are_sealed.rs:1:1
   |
 1 | struct Local;
   | ^^^^^^^^^^^^
   = help: the following other types implement trait `karat::float::convert::sealed::Source`:
             &S
-            Decimal<I, F, Uint<B, Arc<[u64; N]>>>
-            Decimal<I, F, Uint<B, Box<[u64; N]>>>
-            Decimal<I, F, Uint<B, Rc<[u64; N]>>>
             Decimal<I, F, Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 16]>>
             Decimal<I, F, Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 8]>>
             Decimal<I, F, Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B1>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 9]>>
             Decimal<I, F, Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 10]>>
+            Decimal<I, F, Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B1>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 11]>>
+            Decimal<I, F, Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 12]>>
+            Decimal<I, F, Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B0>, B1>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 13]>>
           and $N others
 note: required by a bound in `FloatSource`
  --> src/float/convert.rs
@@ -26,24 +26,24 @@ note: required by a bound in `FloatSource`
   |                        ^^^^^^ required by this bound in `FloatSource`
   = note: `FloatSource` is a "sealed trait", because to implement it you also need to implement `karat::float::convert::sealed::Source`, which is not accessible; this is usually done to force you to use one of the provided types that already implement it
   = help: the following types implement the trait:
-            karat::Decimal<I, F, karat::Uint<B, std::boxed::Box<[u64; N]>>>
-            karat::Decimal<I, F, karat::Int<B, std::boxed::Box<[u64; N]>>>
-            karat::Decimal<I, F, karat::Uint<B, std::rc::Rc<[u64; N]>>>
-            karat::Decimal<I, F, karat::Int<B, std::rc::Rc<[u64; N]>>>
-            karat::Decimal<I, F, karat::Uint<B, std::sync::Arc<[u64; N]>>>
-            karat::Decimal<I, F, karat::Int<B, std::sync::Arc<[u64; N]>>>
+            karat::Scaled<D>
             karat::Decimal<I, F, i8>
             karat::Decimal<I, F, i16>
+            karat::Decimal<I, F, i32>
+            karat::Decimal<I, F, i64>
+            karat::Decimal<I, F, i128>
+            karat::Decimal<I, F, karat::Int<karat::typenum::UInt<karat::typenum::UInt<karat::typenum::UInt<karat::typenum::UInt<karat::typenum::UInt<karat::typenum::UInt<karat::typenum::UInt<karat::typenum::UInt<karat::typenum::UTerm, karat::typenum::B1>, karat::typenum::B1>, karat::typenum::B0>, karat::typenum::B0>, karat::typenum::B0>, karat::typenum::B0>, karat::typenum::B0>, karat::typenum::B0>, [u64; 3]>>
+            karat::Decimal<I, F, karat::Int<karat::typenum::UInt<karat::typenum::UInt<karat::typenum::UInt<karat::typenum::UInt<karat::typenum::UInt<karat::typenum::UInt<karat::typenum::UInt<karat::typenum::UInt<karat::typenum::UInt<karat::typenum::UTerm, karat::typenum::B1>, karat::typenum::B0>, karat::typenum::B0>, karat::typenum::B0>, karat::typenum::B0>, karat::typenum::B0>, karat::typenum::B0>, karat::typenum::B0>, karat::typenum::B0>, [u64; 4]>>
           and $N others
 
 error[E0277]: the trait bound `Local: karat::float::convert::sealed::Target` is not satisfied
- --> tests/ui/float_conversion_traits_are_sealed.rs:4:30
+ --> tests/ui/inline/float_conversion_traits_are_sealed.rs:4:30
   |
 4 | impl karat::traits::IntFromFloat for Local {}
   |                              ^^^^^ unsatisfied trait bound
   |
 help: the trait `karat::float::convert::sealed::Target` is not implemented for `Local`
- --> tests/ui/float_conversion_traits_are_sealed.rs:1:1
+ --> tests/ui/inline/float_conversion_traits_are_sealed.rs:1:1
   |
 1 | struct Local;
   | ^^^^^^^^^^^^
@@ -75,13 +75,13 @@ note: required by a bound in `IntFromFloat`
           and $N others
 
 error[E0277]: the trait bound `Local: BinaryFloat` is not satisfied
- --> tests/ui/float_conversion_traits_are_sealed.rs:5:6
+ --> tests/ui/inline/float_conversion_traits_are_sealed.rs:5:6
   |
 5 | impl karat::traits::FloatWidenFrom<Local> for f32 {}
   |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
   |
 help: the trait `BinaryFloat` is not implemented for `Local`
- --> tests/ui/float_conversion_traits_are_sealed.rs:1:1
+ --> tests/ui/inline/float_conversion_traits_are_sealed.rs:1:1
   |
 1 | struct Local;
   | ^^^^^^^^^^^^

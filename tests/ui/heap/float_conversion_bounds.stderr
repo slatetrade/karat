@@ -1,5 +1,5 @@
 error[E0277]: `str` does not convert into a float
- --> tests/ui/float_conversion_bounds.rs:4:28
+ --> tests/ui/heap/float_conversion_bounds.rs:4:28
   |
 4 |   let _ = bf16::round_from("1", RoundingMode::Down);
   |           ---------------- ^^^ not a source of a float conversion
@@ -28,7 +28,7 @@ note: required by a bound in `karat::float::convert::<impl karat::Float<E, M, C,
   |                        ^^^^^^^^^^^ required by this bound in `karat::float::convert::<impl Float<E, M, C, R>>::round_from`
 
 error[E0277]: `&str` does not convert into a float
- --> tests/ui/float_conversion_bounds.rs:4:28
+ --> tests/ui/heap/float_conversion_bounds.rs:4:28
   |
 4 |   let _ = bf16::round_from("1", RoundingMode::Down);
   |           ---------------- ^^^ not a source of a float conversion
@@ -57,7 +57,7 @@ note: required by a bound in `karat::float::convert::<impl karat::Float<E, M, C,
   |                        ^^^^^^^^^^^ required by this bound in `karat::float::convert::<impl Float<E, M, C, R>>::round_from`
 
 error[E0277]: `f32` is not an integer that a float converts into
- --> tests/ui/float_conversion_bounds.rs:5:38
+ --> tests/ui/heap/float_conversion_bounds.rs:5:38
   |
 5 |   let _ = bf16::ONE.to_int_checked::<f32>();
   |                     --------------   ^^^ the trait `IntFromFloat` is not implemented for `f32`

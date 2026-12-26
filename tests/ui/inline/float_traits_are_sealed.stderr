@@ -1,0 +1,142 @@
+error[E0046]: not all trait items implemented, missing: `Repr`, `BITS`, `EXPONENT_BITS`, `SIGNIFICAND_BITS`, `EXPONENT_BIAS`, `RADIX`, `MANTISSA_DIGITS`, `DIGITS`, `MIN_EXP`, `MAX_EXP`, `MIN_10_EXP`, `MAX_10_EXP`, `ZERO`, `NEG_ZERO`, `ONE`, `NEG_ONE`, `MAX`, `MIN`, `MIN_POSITIVE`, `MIN_POSITIVE_SUBNORMAL`, `MAX_SUBNORMAL`, `EPSILON`, `to_bits`, `from_bits`, `try_from_bits`, `wrapping_from_bits`, `is_nan`, `is_infinite`, `is_finite`, `is_zero`, `is_normal`, `is_subnormal`, `is_sign_positive`, `is_sign_negative`, `is_canonical`, `classify`, `class`, `abs`, `neg`, `copysign`, `signum`, `total_cmp`, `max`, `min`, `maximum`, `minimum`, `clamp`, `round_to_integral`, `floor`, `ceil`, `trunc`, `round`, `round_ties_even`, `fract`, `next_up`, `next_down`, `to_f32`, `to_f64`, `round_to_f32`, `round_to_f64`, `to_f128`, `round_from`, `saturating_from`, `checked_from`, `exact_from`, `round_from_str`, `saturating_from_str`, `checked_from_str`, `exact_from_str`
+  --> tests/ui/inline/float_traits_are_sealed.rs:26:1
+   |
+26 | impl karat::traits::BinaryFloat for MyFloat {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `Repr`, `BITS`, `EXPONENT_BITS`, `SIGNIFICAND_BITS`, `EXPONENT_BIAS`, `RADIX`, `MANTISSA_DIGITS`, `DIGITS`, `MIN_EXP`, `MAX_EXP`, `MIN_10_EXP`, `MAX_10_EXP`, `ZERO`, `NEG_ZERO`, `ONE`, `NEG_ONE`, `MAX`, `MIN`, `MIN_POSITIVE`, `MIN_POSITIVE_SUBNORMAL`, `MAX_SUBNORMAL`, `EPSILON`, `to_bits`, `from_bits`, `try_from_bits`, `wrapping_from_bits`, `is_nan`, `is_infinite`, `is_finite`, `is_zero`, `is_normal`, `is_subnormal`, `is_sign_positive`, `is_sign_negative`, `is_canonical`, `classify`, `class`, `abs`, `neg`, `copysign`, `signum`, `total_cmp`, `max`, `min`, `maximum`, `minimum`, `clamp`, `round_to_integral`, `floor`, `ceil`, `trunc`, `round`, `round_ties_even`, `fract`, `next_up`, `next_down`, `to_f32`, `to_f64`, `round_to_f32`, `round_to_f64`, `to_f128`, `round_from`, `saturating_from`, `checked_from`, `exact_from`, `round_from_str`, `saturating_from_str`, `checked_from_str`, `exact_from_str` in implementation
+   |
+   = help: implement the missing item: `type Repr = /* Type */;`
+   = help: implement the missing item: `const BITS: u32 = 42;`
+   = help: implement the missing item: `const EXPONENT_BITS: u32 = 42;`
+   = help: implement the missing item: `const SIGNIFICAND_BITS: u32 = 42;`
+   = help: implement the missing item: `const EXPONENT_BIAS: i32 = 42;`
+   = help: implement the missing item: `const RADIX: u32 = 42;`
+   = help: implement the missing item: `const MANTISSA_DIGITS: u32 = 42;`
+   = help: implement the missing item: `const DIGITS: u32 = 42;`
+   = help: implement the missing item: `const MIN_EXP: i32 = 42;`
+   = help: implement the missing item: `const MAX_EXP: i32 = 42;`
+   = help: implement the missing item: `const MIN_10_EXP: i32 = 42;`
+   = help: implement the missing item: `const MAX_10_EXP: i32 = 42;`
+   = help: implement the missing item: `const ZERO: Self = /* value */;`
+   = help: implement the missing item: `const NEG_ZERO: Self = /* value */;`
+   = help: implement the missing item: `const ONE: Self = /* value */;`
+   = help: implement the missing item: `const NEG_ONE: Self = /* value */;`
+   = help: implement the missing item: `const MAX: Self = /* value */;`
+   = help: implement the missing item: `const MIN: Self = /* value */;`
+   = help: implement the missing item: `const MIN_POSITIVE: Self = /* value */;`
+   = help: implement the missing item: `const MIN_POSITIVE_SUBNORMAL: Self = /* value */;`
+   = help: implement the missing item: `const MAX_SUBNORMAL: Self = /* value */;`
+   = help: implement the missing item: `const EPSILON: Self = /* value */;`
+   = help: implement the missing item: `fn to_bits(&self) -> <Self as BinaryFloat>::Repr { todo!() }`
+   = help: implement the missing item: `fn from_bits(_: <Self as BinaryFloat>::Repr) -> Self { todo!() }`
+   = help: implement the missing item: `fn try_from_bits(_: <Self as BinaryFloat>::Repr) -> Result<Self, TryNewError> { todo!() }`
+   = help: implement the missing item: `fn wrapping_from_bits(_: <Self as BinaryFloat>::Repr) -> Self { todo!() }`
+   = help: implement the missing item: `fn is_nan(&self) -> bool { todo!() }`
+   = help: implement the missing item: `fn is_infinite(&self) -> bool { todo!() }`
+   = help: implement the missing item: `fn is_finite(&self) -> bool { todo!() }`
+   = help: implement the missing item: `fn is_zero(&self) -> bool { todo!() }`
+   = help: implement the missing item: `fn is_normal(&self) -> bool { todo!() }`
+   = help: implement the missing item: `fn is_subnormal(&self) -> bool { todo!() }`
+   = help: implement the missing item: `fn is_sign_positive(&self) -> bool { todo!() }`
+   = help: implement the missing item: `fn is_sign_negative(&self) -> bool { todo!() }`
+   = help: implement the missing item: `fn is_canonical(&self) -> bool { todo!() }`
+   = help: implement the missing item: `fn classify(&self) -> FpCategory { todo!() }`
+   = help: implement the missing item: `fn class(&self) -> FloatClass { todo!() }`
+   = help: implement the missing item: `fn abs(&self) -> Self { todo!() }`
+   = help: implement the missing item: `fn neg(&self) -> Self { todo!() }`
+   = help: implement the missing item: `fn copysign(&self, _: &Self) -> Self { todo!() }`
+   = help: implement the missing item: `fn signum(&self) -> Self { todo!() }`
+   = help: implement the missing item: `fn total_cmp(&self, _: &Self) -> std::cmp::Ordering { todo!() }`
+   = help: implement the missing item: `fn max(&self, _: &Self) -> Self { todo!() }`
+   = help: implement the missing item: `fn min(&self, _: &Self) -> Self { todo!() }`
+   = help: implement the missing item: `fn maximum(&self, _: &Self) -> Self { todo!() }`
+   = help: implement the missing item: `fn minimum(&self, _: &Self) -> Self { todo!() }`
+   = help: implement the missing item: `fn clamp(&self, _: &Self, _: &Self) -> Self { todo!() }`
+   = help: implement the missing item: `fn round_to_integral(&self, _: RoundingMode) -> Self { todo!() }`
+   = help: implement the missing item: `fn floor(&self) -> Self { todo!() }`
+   = help: implement the missing item: `fn ceil(&self) -> Self { todo!() }`
+   = help: implement the missing item: `fn trunc(&self) -> Self { todo!() }`
+   = help: implement the missing item: `fn round(&self) -> Self { todo!() }`
+   = help: implement the missing item: `fn round_ties_even(&self) -> Self { todo!() }`
+   = help: implement the missing item: `fn fract(&self) -> Self { todo!() }`
+   = help: implement the missing item: `fn next_up(&self) -> Self { todo!() }`
+   = help: implement the missing item: `fn next_down(&self) -> Self { todo!() }`
+   = help: implement the missing item: `fn to_f32(&self) -> f32 { todo!() }`
+   = help: implement the missing item: `fn to_f64(&self) -> f64 { todo!() }`
+   = help: implement the missing item: `fn round_to_f32(&self, _: RoundingMode) -> f32 { todo!() }`
+   = help: implement the missing item: `fn round_to_f64(&self, _: RoundingMode) -> f64 { todo!() }`
+   = help: implement the missing item: `fn to_f128(&self) -> karat::Float<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B1>, UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B0>, B0>, B0>, B0>> { todo!() }`
+   = help: implement the missing item: `fn round_from<S>(_: S, _: RoundingMode) -> Self where S: FloatSource { todo!() }`
+   = help: implement the missing item: `fn saturating_from<S>(_: S, _: RoundingMode) -> Self where S: FloatSource { todo!() }`
+   = help: implement the missing item: `fn checked_from<S>(_: S, _: RoundingMode) -> Option<Self> where S: FloatSource { todo!() }`
+   = help: implement the missing item: `fn exact_from<S>(_: S) -> Result<Self, FromFloatError> where S: FloatSource { todo!() }`
+   = help: implement the missing item: `fn round_from_str(_: &str, _: RoundingMode) -> Result<Self, karat::ParseFloatError> { todo!() }`
+   = help: implement the missing item: `fn saturating_from_str(_: &str, _: RoundingMode) -> Result<Self, karat::ParseFloatError> { todo!() }`
+   = help: implement the missing item: `fn checked_from_str(_: &str, _: RoundingMode) -> Result<Self, karat::ParseFloatError> { todo!() }`
+   = help: implement the missing item: `fn exact_from_str(_: &str) -> Result<Self, karat::ParseFloatError> { todo!() }`
+
+error[E0277]: `MyFloat` does not convert into a float
+  --> tests/ui/inline/float_traits_are_sealed.rs:26:29
+   |
+26 | impl karat::traits::BinaryFloat for MyFloat {}
+   |                             ^^^^^^^ not a source of a float conversion
+   |
+help: the trait `FloatSource` is not implemented for `MyFloat`
+  --> tests/ui/inline/float_traits_are_sealed.rs:4:1
+   |
+ 4 | struct MyFloat;
+   | ^^^^^^^^^^^^^^
+   = note: the sources are every `Float`, `f32`, `f64`, `Decimal`, `Scaled`, `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, the native integers and their `NonZero`, and references to them
+   = help: the following other types implement trait `FloatSource`:
+             &S
+             Decimal<I, F, Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 16]>>
+             Decimal<I, F, Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 8]>>
+             Decimal<I, F, Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B1>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 9]>>
+             Decimal<I, F, Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 10]>>
+             Decimal<I, F, Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B1>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 11]>>
+             Decimal<I, F, Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 12]>>
+             Decimal<I, F, Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B0>, B1>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 13]>>
+           and $N others
+note: required by a bound in `BinaryFloat`
+  --> src/float/traits.rs
+   |
+   | pub trait BinaryFloat:
+...
+   |   + FloatSource
+   |     ^^^^^^^^^^^ required by this bound in `BinaryFloat`
+
+error[E0277]: the trait bound `MyFloat: karat::float::traits::sealed::Sealed` is not satisfied
+  --> tests/ui/inline/float_traits_are_sealed.rs:26:29
+   |
+26 | impl karat::traits::BinaryFloat for MyFloat {}
+   |                             ^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `karat::float::traits::sealed::Sealed` is not implemented for `MyFloat`
+  --> tests/ui/inline/float_traits_are_sealed.rs:4:1
+   |
+ 4 | struct MyFloat;
+   | ^^^^^^^^^^^^^^
+help: the following other types implement trait `karat::float::traits::sealed::Sealed`
+  --> src/float/traits.rs
+   |
+   | /   impl<E, M, C, R> Sealed for Float<E, M, C, R>
+   | |   where
+   | |     (E, M, C): FloatLayout<R>,
+   | |     R: FloatRepr,
+   | |_________________^ `karat::Float<E, M, C, R>`
+...
+   |     impl Sealed for f32 {
+   |     ^^^^^^^^^^^^^^^^^^^ `f32`
+...
+   |     impl Sealed for f64 {
+   |     ^^^^^^^^^^^^^^^^^^^ `f64`
+note: required by a bound in `BinaryFloat`
+  --> src/float/traits.rs
+   |
+   | pub trait BinaryFloat:
+   |   sealed::Sealed
+   |   ^^^^^^^^^^^^^^ required by this bound in `BinaryFloat`
+   = note: `BinaryFloat` is a "sealed trait", because to implement it you also need to implement `karat::float::traits::sealed::Sealed`, which is not accessible; this is usually done to force you to use one of the provided types that already implement it
+   = help: the following types implement the trait:
+             karat::Float<E, M, C, R>
+             f32
+             f64
