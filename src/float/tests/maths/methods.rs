@@ -37,7 +37,7 @@ macro_rules! second {
 macro_rules! compare_functions {
   ([$float:ident, $format:ident, $x:ident, $y:ident, $a:ident, $b:ident, $bits:ident] $(
     $(#[$rules:meta])+
-    $module:ident::$function:ident => $round:ident, $value:literal
+    $module:ident::$function:ident => $round:ident, $status:ident, $value:literal
       $(, $operand:ident $(: $integer:ty)?)?;
   )+) => {$(
     let value = maths::$module::$function::<$format>(
@@ -68,7 +68,7 @@ macro_rules! compare_functions {
 macro_rules! compare_pairs {
   ([$float:ident, $format:ident, $x:ident, $a:ident, $bits:ident] $(
     $(#[$rules:meta])+
-    $module:ident::$function:ident => $round:ident, $value:literal;
+    $module:ident::$function:ident => $round:ident, $status:ident, $value:literal;
   )+) => {$(
     let (first, second) = maths::$module::$function::<$format>($x);
     let expected = [rounded::<$format>(first), rounded::<$format>(second)];
@@ -88,18 +88,66 @@ macro_rules! compare_pairs {
   )+};
 }
 
+/// Compares the methods that give the exceptions too with the function itself, rounded with them,
+/// for the operands of [`compare_functions`].
+macro_rules! compare_statuses {
+  ([$float:ident, $format:ident, $x:ident, $y:ident, $a:ident, $b:ident, $bits:ident] $(
+    $(#[$rules:meta])+
+    $module:ident::$function:ident => $round:ident, $status:ident, $value:literal
+      $(, $operand:ident $(: $integer:ty)?)?;
+  )+) => {$(
+    let value = maths::$module::$function::<$format>(
+      $x $(, second!($operand $(, $integer)?, $y, $y))?
+    );
+    assert_eq!(stringify!($status), concat!(stringify!($function), "_status"));
+    for mode in MODES {
+      let (result, raised) =
+        $float::$status(&$a $(, second!($operand $(, $integer)?, $y, &$b))?, mode);
+      let expected = maths::finish_status::<$format>(value, mode);
+      assert_eq!(($bits(result), raised), expected, stringify!($status));
+    }
+  )+};
+}
+
+/// As [`compare_statuses`], for the functions that give two numbers.
+macro_rules! compare_pair_statuses {
+  ([$float:ident, $format:ident, $x:ident, $a:ident, $bits:ident] $(
+    $(#[$rules:meta])+
+    $module:ident::$function:ident => $round:ident, $status:ident, $value:literal;
+  )+) => {$(
+    let (first, second) = maths::$module::$function::<$format>($x);
+    assert_eq!(stringify!($status), concat!(stringify!($function), "_status"));
+    for mode in MODES {
+      let ((sin, cos), raised) = $float::$status(&$a, mode);
+      let (first, of_first) = maths::finish_status::<$format>(first, mode);
+      let (second, of_second) = maths::finish_status::<$format>(second, mode);
+      assert_eq!(($bits(sin), $bits(cos)), (first, second), stringify!($status));
+      assert_eq!(raised, of_first | of_second, stringify!($status));
+    }
+  )+};
+}
+
 macro_rules! check_storage {
   ($name:ident, $e:ty, $m:ty, $c:ty, $storage:ty, $pairs:expr) => {
-    #[inline(never)]
     fn $name(pairs: &[(u128, u128)]) {
       type F = Float<$e, $m, $c, $storage>;
       type S = ($e, $m, $c);
       let float = |bits: u128| <F as BinaryFloat>::from_bits(StoragePattern::from_u128(bits));
       let bits = |value: F| BinaryFloat::to_bits(&value).to_u128();
-      for &(x, y) in pairs {
-        let (a, b) = (float(x), float(y));
+      #[inline(never)]
+      fn results(x: u128, y: u128, a: F, b: F, bits: impl Fn(F) -> u128) {
         float_functions!(compare_functions![F, S, x, y, a, b, bits]);
         float_pairs!(compare_pairs![F, S, x, a, bits]);
+      }
+      #[inline(never)]
+      fn exceptions(x: u128, y: u128, a: F, b: F, bits: impl Fn(F) -> u128) {
+        float_functions!(compare_statuses![F, S, x, y, a, b, bits]);
+        float_pairs!(compare_pair_statuses![F, S, x, a, bits]);
+      }
+      for &(x, y) in pairs {
+        let (a, b) = (float(x), float(y));
+        results(x, y, a, b, bits);
+        exceptions(x, y, a, b, bits);
       }
     }
     $name($pairs);

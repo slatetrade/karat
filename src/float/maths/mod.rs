@@ -17,6 +17,7 @@
 use core::num::FpCategory;
 
 use super::{
+  FloatExceptions,
   format::Spec,
   round::{self, Unpacked},
   word,
@@ -63,6 +64,23 @@ pub(super) const fn finish<F: Spec>(value: Value, mode: RoundingMode) -> u128 {
     Value::Number(number) => number,
   };
   round::convert::<F>(number, mode).bits
+}
+
+/// As [`finish`], with the exceptions that the function raised.
+pub(super) const fn finish_status<F: Spec>(
+  value: Value,
+  mode: RoundingMode,
+) -> (u128, FloatExceptions) {
+  let mut raised = FloatExceptions::NONE;
+  match value {
+    Value::Invalid => raised.invalid = true,
+    Value::Pole(_) => raised.divide_by_zero = true,
+    Value::Number(number) => {
+      let converted = round::convert::<F>(number, mode);
+      return (converted.bits, round::exceptions(&number, &converted));
+    }
+  }
+  (finish::<F>(value, mode), raised)
 }
 
 /// A zero, an infinity, or a NaN without a payload.

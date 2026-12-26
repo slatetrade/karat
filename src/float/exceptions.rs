@@ -11,8 +11,8 @@ use core::ops::{BitOr, BitOrAssign};
 ///
 /// | Exception | Raised when |
 /// |---|---|
-/// | [`is_invalid`](Self::is_invalid) | the operation has no result (`∞ - ∞`, `0 * ∞` including in `mul_add` whatever the addend is, `0 / 0`, `∞ / ∞`, the remainder of an infinity or by a zero, the square root of a negative value other than `-0`), an operand is a signaling NaN (including an unsupported [`X87`](crate::X87) encoding, even beside a quiet NaN that comes first and is the result), or a conversion finds no value in the target (a NaN into [`FiniteOnly`](crate::FiniteOnly), an infinity into [`NanOnly`](crate::NanOnly) or [`FiniteOnly`](crate::FiniteOnly)) |
-/// | [`is_divide_by_zero`](Self::is_divide_by_zero) | a nonzero finite number is divided by zero (not an infinity over zero, whose result is exact) |
+/// | [`is_invalid`](Self::is_invalid) | the operation has no result (`∞ - ∞`, `0 * ∞` including in `mul_add` whatever the addend is, `0 / 0`, `∞ / ∞`, the remainder of an infinity or by a zero, the square root of a negative value other than `-0`, a mathematical function outside its domain, as the logarithm of -1 or the sine of an infinity), an operand is a signaling NaN (including an unsupported [`X87`](crate::X87) encoding, even beside a quiet NaN that comes first and is the result), or a conversion finds no value in the target (a NaN into [`FiniteOnly`](crate::FiniteOnly), an infinity into [`NanOnly`](crate::NanOnly) or [`FiniteOnly`](crate::FiniteOnly)) |
+/// | [`is_divide_by_zero`](Self::is_divide_by_zero) | a nonzero finite number is divided by zero (not an infinity over zero, whose result is exact), or a mathematical function of finite operands has a pole, as the logarithm at zero |
 /// | [`is_overflow`](Self::is_overflow) | the exact result, rounded as if the exponent had no bound above, exceeds `MAX` in magnitude, in every mode (including where the result is `MAX` itself, or the NaN of [`NanOnly`](crate::NanOnly)); inexact comes with it |
 /// | [`is_underflow`](Self::is_underflow) | the result is inexact and tiny: the exact result, rounded to the precision as if the exponent had no bound below, is less than the smallest normal value in magnitude |
 /// | [`is_inexact`](Self::is_inexact) | the result is not the exact one |
@@ -66,7 +66,8 @@ impl FloatExceptions {
     self.invalid
   }
 
-  /// Returns `true` if a number other than zero was divided by a zero.
+  /// Returns `true` if a number other than zero was divided by a zero, or a mathematical function
+  /// had a pole.
   #[must_use]
   #[inline]
   pub const fn is_divide_by_zero(&self) -> bool {

@@ -420,10 +420,10 @@ mod word;
 /// `add_status`, `sub_status`, `mul_status`, `div_status`, `rem_status`, `remainder_status`,
 /// `sqrt_status`, `mul_add_status` and `scalbn_status` for the formats that have NaNs, and
 /// `round_to_integral_status`, `round_from_status` and its forms for `f32`, `f64` and `f128`,
-/// `round_to_f32_status`, `round_to_f64_status` and `round_from_str_status` for every format. The
-/// result is that of the plain form, by the bits. [`FloatExceptions`] says when each is raised.
-/// The other operations have no such form. What `x.recip()` raises, `div_status` of 1 by `x`
-/// tells.
+/// `round_to_f32_status`, `round_to_f64_status` and `round_from_str_status` for every format. With
+/// the `maths` feature each mathematical function has one too, such as `exp_status`. The result is
+/// that of the plain form, by the bits. [`FloatExceptions`] says when each is raised. The other
+/// operations have no such form. What `x.recip()` raises, `div_status` of 1 by `x` tells.
 ///
 /// # Integral values and neighbors
 ///
@@ -462,8 +462,9 @@ mod word;
 ///
 /// They are the functions that IEEE 754-2019 recommends, but for `powr`, and those of `f64` beside
 /// them. The `_round` form of each, as `exp_round`, takes a [`RoundingMode`](crate::RoundingMode),
-/// and the short one rounds to nearest, ties to even. The trait `FloatMaths` has them for generic
-/// code, and for `f32` and `f64`.
+/// and the short one rounds to nearest, ties to even. The `_status` form, as `exp_status`, gives
+/// the [exceptions](#exceptions) beside the result. The trait `FloatMaths` has the other two forms
+/// for generic code, and for `f32` and `f64`.
 ///
 /// Every function returns the exact mathematical value rounded once, as [Rounding](#rounding)
 /// describes, with the same bits on every target, at run time and in a constant. It is evaluated in
@@ -509,8 +510,10 @@ mod word;
 /// // The angle of the point (-1, 1), in radians and in half turns.
 /// assert_eq!(f16::ONE.atan2(&-f16::ONE).to_bits(), 0x40b6);
 /// assert!(f16::ONE.atan2_pi(&-f16::ONE) == f16::from_f64(0.75));
-/// // E4M3 has no infinity: the logarithm of a zero is its NaN, with a sign.
+/// // E4M3 has no infinity: the logarithm of a zero is its NaN, with a sign. It has a pole there.
 /// assert_eq!(f8e4m3::ZERO.ln().to_bits(), 0xff);
+/// let (_, raised) = f8e4m3::ZERO.ln_status(RoundingMode::HalfEven);
+/// assert!(raised.is_divide_by_zero() && !raised.is_invalid());
 /// # }
 /// ```
 ///
