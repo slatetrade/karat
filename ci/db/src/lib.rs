@@ -19,6 +19,7 @@ use karat::{
   feature = "diesel-mysql",
   feature = "diesel-postgres",
   feature = "diesel-sqlite",
+  feature = "rusqlite",
   feature = "sqlx-any",
   feature = "sqlx-mysql",
   feature = "sqlx-postgres",
@@ -45,6 +46,10 @@ pub mod client;
 ))]
 pub mod diesel_client;
 
+/// The client that `rusqlite` has.
+#[cfg(feature = "rusqlite")]
+pub mod rusqlite_client;
+
 // The examples of karat's docs, which need derives that karat does not turn on.
 #[cfg(all(doctest, feature = "sqlx-postgres"))]
 #[doc = include_str!("../../../src/db/sqlx.md")]
@@ -54,6 +59,11 @@ struct SqlxExamples;
 #[cfg(all(doctest, feature = "diesel-postgres"))]
 #[doc = include_str!("../../../src/db/diesel.md")]
 struct DieselExamples;
+
+// The example of karat's docs, which needs a SQLite, and karat links none for it.
+#[cfg(all(doctest, feature = "rusqlite"))]
+#[doc = include_str!("../../../src/db/rusqlite.md")]
+struct RusqliteExamples;
 
 /// 20 digits, 8 of them after the point.
 pub type Price = Decimal<U12, U8>;

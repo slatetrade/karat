@@ -200,6 +200,6 @@ jobs:
       - name: Install Rust
         run: rustup update stable --no-self-update && rustup default stable
       - name: Apply clippy lints
-        run: cargo clippy --manifest-path ci/db/Cargo.toml --all-targets --features sqlx-sqlite,sqlx-any,diesel-sqlite
+        run: cargo clippy --manifest-path ci/db/Cargo.toml --all-targets --features sqlx-sqlite,sqlx-any,diesel-sqlite,rusqlite
       - name: Ask SQLite
-        run: cargo test --manifest-path ci/db/Cargo.toml --features sqlx-sqlite,sqlx-any,diesel-sqlite
+        run: cargo test --manifest-path ci/db/Cargo.toml --features sqlx-sqlite,sqlx-any,diesel-sqlite,rusqlite

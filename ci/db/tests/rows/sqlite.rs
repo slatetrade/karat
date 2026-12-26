@@ -58,6 +58,19 @@ fn an_integer_column_computes_with_integers() {
   insert(client, "b", &Id::new(1)).unwrap();
   let sum = one::<Id>(client, "SELECT sum(a) FROM b", &[]);
   assert_eq!(refusal(sum), code::ERROR);
+
+  // Below the smallest integer the difference is a float too. From SQLite 3.55 on a column that is
+  // declared `INTEGER` makes the smallest integer of that float again, without an error.
+  client.batch_execute("DELETE FROM b").unwrap();
+  insert(client, "b", &Id::MIN).unwrap();
+  assert_type_refused::<Id>(client, "SELECT a - 1 FROM b");
+  client.batch_execute("UPDATE b SET a = a - 1").unwrap();
+  let from_55 = "SELECT CAST(substr(sqlite_version(), 3) AS REAL) >= 55";
+  if count(client, from_55, &[]) == 1 {
+    assert_eq!(one::<Id>(client, "SELECT a FROM b", &[]).unwrap(), Id::MIN);
+  } else {
+    assert_type_refused::<Id>(client, "SELECT a FROM b");
+  }
 }
 
 #[test]
@@ -317,6 +330,7 @@ fn a_value_of_another_type_is_refused() {
   }
   check! {
     Int<U64>: "1.0" "'12'" "x'3132'";
+    u63: "9223372036854775808";
     Rounded<Price, HalfEven>: "1250" "'1.5'" "x'312e35'";
     H256: "'0123456789abcdef0123456789abcdef'" "12";
     OrderedBytes<Price>: "'01234567890'" "12" "1.5";
@@ -325,7 +339,31 @@ fn a_value_of_another_type_is_refused() {
   }
 }
 
-/// A `NULL` has the type of its column to one driver, and none to the other.
+/// A value of the right type is never cut, filled up, wrapped or taken for one of another scale.
+#[test]
+fn a_value_that_the_type_does_not_hold_is_refused() {
+  let client = &mut connect();
+  macro_rules! check {
+    ($($ty:ty: $value:literal => $error:ident;)+) => {$(
+      let sql = concat!("SELECT ", $value);
+      assert_eq!(unread(one::<$ty>(client, sql, &[])), DbError::$error, "{sql}");
+    )+};
+  }
+  check! {
+    u31: "2147483648" => OutOfRange;
+    u31: "-1" => Negative;
+    Int<U16>: "-32769" => OutOfRange;
+    Coefficient<Small>: "1000000000000000000" => OutOfRange;
+    H256: "x'a5'" => Length;
+    H256: "zeroblob(33)" => Length;
+    FixedBits<U12>: "x'f000'" => OutOfRange;
+    OrderedBytes<Price>: "x'0008800000000005F5E1'" => Length;
+    OrderedBytes<Price>: "x'0009800000000005F5E100'" => Scale;
+    OrderedBytes<Price>: "x'0008FFFFFFFFFFFFFFFFFF'" => OutOfRange;
+  }
+}
+
+/// A `NULL` has the type of its column to one driver, and none to the others.
 #[test]
 fn a_null_is_none_or_an_error() {
   let client = &mut connect();

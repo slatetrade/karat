@@ -176,8 +176,9 @@
 //! SQLite has no decimal type: a column declared `DECIMAL` turns a text into a float or an integer.
 //! So a decimal has no form of its own there, and writing one does not compile. Choose
 //! [`OrderedBytes`] to compare and sort, [`CanonicalText`] to read by eye, and [`Coefficient`] to
-//! add in SQL. The crate `sqlx`, with the feature `sqlx-sqlite`, and the crate `diesel`, with the
-//! feature `diesel-sqlite`, write and read these types:
+//! add in SQL. The crate `sqlx`, with the feature `sqlx-sqlite`, the crate `diesel`, with the
+//! feature `diesel-sqlite`, and the crate `rusqlite`, with the feature `rusqlite`, write and read
+//! these types:
 //!
 //! | Type | Writes | Reads |
 //! |---|---|---|
@@ -192,15 +193,18 @@
 //! [`u63`](crate::u63).
 //!
 //! - An integer that passes 2^63 in an expression becomes a float, which an integer type refuses to
-//!   read, and a `sum` that passes it is an error.
+//!   read, and a `sum` that passes it is an error. From SQLite 3.55 on one such float is an integer
+//!   again: an `UPDATE` whose result is a little below -2^63 stores -2^63 in a column declared
+//!   `INTEGER`, without an error.
 //! - A `DECIMAL` column of an old table holds floats and integers. `SELECT CAST(price AS REAL)`
 //!   reads into a `Rounded`, up to 2^53.
 //! - An `UPDATE` that adds in SQL on a column declared `TEXT` stores a rounded amount that reads
 //!   back without an error. So the columns that the docs of `CanonicalText` and `Coefficient` ask
 //!   for have no declared type.
-//! - A `NULL` is an error for a type that is no `Option`, `UnexpectedNullError` of both crates,
-//!   although `sqlx` itself reads one as 0 and as an empty text. The other errors are those of
-//!   PostgreSQL through the same crate.
+//! - A `NULL` is an error for a type that is no `Option`: `UnexpectedNullError` of `sqlx` and of
+//!   `diesel`, although `sqlx` itself reads one as 0 and as an empty text, and `InvalidColumnType`
+//!   of `rusqlite`. The other errors of `sqlx` and `diesel` are those of PostgreSQL through the
+//!   same crate, and the section on `rusqlite` says what its own are.
 //!
 //! # `Any`
 //!
@@ -270,6 +274,7 @@
 //! 29 and 44 characters. To compute with it in SQL, store the `f64` of `to_f64`, which is rounded.
 #![cfg_attr(all(feature = "sqlx", not(doctest)), doc = include_str!("sqlx.md"))]
 #![cfg_attr(all(feature = "diesel", not(doctest)), doc = include_str!("diesel.md"))]
+#![cfg_attr(all(feature = "rusqlite", not(doctest)), doc = include_str!("rusqlite.md"))]
 
 pub use coefficient::{Coefficient, CoefficientValue};
 pub use error::DbError;
@@ -298,6 +303,7 @@ mod ordered;
   feature = "diesel-postgres",
   feature = "diesel-sqlite",
   feature = "postgres-types",
+  feature = "rusqlite",
   feature = "sqlx"
 ))]
 mod bytes;
@@ -317,6 +323,7 @@ mod float;
   feature = "diesel-postgres",
   feature = "diesel-sqlite",
   feature = "postgres-types",
+  feature = "rusqlite",
   feature = "sqlx-any",
   feature = "sqlx-mysql",
   feature = "sqlx-postgres",
@@ -329,6 +336,7 @@ mod number;
   feature = "diesel-postgres",
   feature = "diesel-sqlite",
   feature = "postgres-types",
+  feature = "rusqlite",
   feature = "sqlx-any",
   feature = "sqlx-mysql",
   feature = "sqlx-postgres",
@@ -343,6 +351,8 @@ mod pg_numeric;
 mod pg_wire;
 #[cfg(feature = "postgres-types")]
 mod postgres_types;
+#[cfg(feature = "rusqlite")]
+mod rusqlite;
 #[cfg(feature = "sqlx")]
 mod sqlx;
 mod text;
@@ -491,7 +501,7 @@ mod sealed {
 
   /// Implemented only for `B1`, the result of `Bits <= 63` for an unsigned integer and of
   /// `Bits <= 64` for a signed one, whose values an `i64` holds.
-  #[cfg(any(feature = "sqlx-any", feature = "sqlx-sqlite"))]
+  #[cfg(any(feature = "rusqlite", feature = "sqlx-any", feature = "sqlx-sqlite"))]
   #[diagnostic::on_unimplemented(
     message = "SQLite's INTEGER holds an integer of at most 63 bits, or 64 with a sign",
     label = "this integer has more bits",
@@ -499,6 +509,6 @@ mod sealed {
   )]
   pub trait FitsSqlInteger {}
 
-  #[cfg(any(feature = "sqlx-any", feature = "sqlx-sqlite"))]
+  #[cfg(any(feature = "rusqlite", feature = "sqlx-any", feature = "sqlx-sqlite"))]
   impl FitsSqlInteger for typenum::B1 {}
 }

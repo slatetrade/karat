@@ -175,6 +175,11 @@ FEATURES
     `TinyInt` and the four `Unsigned` types, bytes and texts.
   - The feature `diesel-sqlite`: integers to 64 bits, bytes and texts, and a `Rounded` from a float.
     A decimal has no type there, and holding one does not compile.
+- Optional `rusqlite` (`0.43`, `default-features = false`) integration across all inline and heap
+  storages, for SQLite, with the errors of `karat::db`: integers to 63 bits, or 64 with a sign, and
+  `Coefficient` as `INTEGER`, `FixedBytes`, `FixedHash`, `FixedBits` and `OrderedBytes` as `BLOB`,
+  `CanonicalText` as `TEXT`, and a `Rounded` read from a `REAL`. A decimal has no type there, since
+  SQLite has none: store it as `OrderedBytes`, `CanonicalText` or `Coefficient`.
 - With the `maths` feature, `Float` has mathematical functions for the formats that have NaNs:
   `hypot` and `recip_sqrt`, to nearest, ties to even, and `hypot_round` and `recip_sqrt_round` in
   every `RoundingMode`, `const fn`s of every storage that round the exact value once. `FloatMaths`

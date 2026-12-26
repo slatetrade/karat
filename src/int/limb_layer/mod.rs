@@ -735,6 +735,7 @@ macro_rules! limb_layer {
       feature = "diesel-postgres",
       feature = "diesel-sqlite",
       feature = "postgres-types",
+      feature = "rusqlite",
       feature = "sqlx-any",
       feature = "sqlx-mysql",
       feature = "sqlx-postgres",

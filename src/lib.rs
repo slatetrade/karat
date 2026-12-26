@@ -1213,6 +1213,19 @@
 //! `libsqlite3-sys` builds. Beside the storage of a value and the buffer of `diesel`, bytes take
 //! one heap block, and so do a text on SQLite and an integer of more than 4119 bits in a `Numeric`.
 //!
+//! # Optional `rusqlite` integration
+//!
+//! The crate `rusqlite` (`0.43`) writes and reads the types of this crate on [SQLite](db#sqlite),
+//! in every storage: integers to 63 bits, or 64 with a sign, as `INTEGER`, bytes, hashes and bits
+//! as `BLOB`, and a decimal in the forms of the module [`db`], since SQLite has no type for one.
+//! That module also says [what `rusqlite` itself does](db#in-a-statement-of-rusqlite) with a value:
+//! first of all, a named parameter that a call leaves out keeps the amount of another row.
+//!
+//! `rusqlite` links the standard library, and the feature turns on neither `std` nor `alloc` of
+//! this crate. The program chooses the SQLite that is linked, by the features of its own
+//! `rusqlite`, such as `bundled`. Beside the storage of a value, bytes and texts take one heap
+//! block on their way to SQLite, which copies them.
+//!
 //! # Optional `zeroize` integration
 //!
 //! The `zeroize` (`1`, `default-features = false`) feature is pure `no_std` and turns on neither
@@ -1240,8 +1253,9 @@
 //!   unwinding, without another allocation: the working space of wide arithmetic, where it is on
 //!   the heap (see [Working space](#working-space)), the digits that the iterator of `to_base_be`
 //!   holds, the groups of a long integer that is written as a `NUMERIC`, and the bytes of a value
-//!   that `diesel` copies into its buffer. On SQLite `diesel` takes that block, or that of a text,
-//!   as it is, and does not zero it. A buffer that an operation returns is the caller's.
+//!   that `diesel` copies into its buffer. On SQLite `diesel` and `rusqlite` take that block, or
+//!   that of a text, as it is, and do not zero it. A buffer that an operation returns is the
+//!   caller's.
 //! - **Nothing on the stack is zeroed:** not the working space that stays there, which is all of it
 //!   up to [`WORK_STACK`], and at every width in a `const fn` and in an inline storage without
 //!   `small-stack`; not the copies of operands; and not a result, which is built on the stack and

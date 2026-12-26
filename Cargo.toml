@@ -119,6 +119,11 @@ diesel-mariadb = ["diesel", "diesel/mariadb_backend"]
 # none. `diesel` has no backend for it without its library, so this feature links that of the
 # system, or the one that the feature `bundled` of `libsqlite3-sys` builds.
 diesel-sqlite = ["diesel", "diesel/sqlite"]
+# `rusqlite` (`0.43`) without its default features, on hosted targets: SQLite with integers of 64
+# bits, bytes and texts, and no decimal, since SQLite has none. The program chooses the SQLite that
+# is linked, by the features of its own `rusqlite`. `std` forwards nothing, since `rusqlite` has no
+# such feature. A driver too.
+rusqlite = ["dep:rusqlite"]
 # `zeroize` (`1`) without its default features: pure `no_std` zeroing of all mutable inline and
 # `Box` storages, and of each heap block that karat allocates for itself before it is freed.
 # `alloc` and `std` forward `zeroize?/alloc` and `zeroize?/std`.
@@ -155,6 +160,9 @@ postgres-types = { version = "0.2", default-features = false, optional = true }
 proptest = { version = "1", default-features = false, features = ["std"], optional = true }
 quickcheck = { version = "1", default-features = false, optional = true }
 rand = { version = "0.10", default-features = false, optional = true }
+# Not `0.44` before `sqlx` and `diesel` allow the `libsqlite3-sys` that it needs: Cargo takes one
+# version of a crate that links `sqlite3`, for all optional dependencies of this manifest together.
+rusqlite = { version = "0.43", default-features = false, optional = true }
 serde_core = { version = "1", default-features = false, optional = true }
 sha3 = { version = "0.10", default-features = false, optional = true }
 sqlx = { version = "0.9", default-features = false, optional = true }
