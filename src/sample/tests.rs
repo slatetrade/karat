@@ -126,8 +126,8 @@ fn scripted<R: InlineStorage>(digits: u32, fraction: u32, answers: &[u32]) -> Bi
 }
 
 /// Answers `below` along one path of choices, recording the bound of each choice, so that
-/// `leaves` can step to the next path.
-struct Odometer<'p> {
+/// `paths` can step to the next path.
+pub(crate) struct Odometer<'p> {
   path: &'p mut Vec<(u32, u32)>,
   next: usize,
 }
@@ -154,14 +154,12 @@ impl Source for Odometer<'_> {
   }
 }
 
-/// Calls `visit` with every path of choices, as `(answer, bound)` pairs, that starts with the
-/// answers `prefix`, and with the coefficient that the path gives for `digits` digits, `fraction`
-/// of them fraction digits.
-fn leaves<R: InlineStorage>(
-  digits: u32,
-  fraction: u32,
+/// Calls `visit` with every path of choices that starts with the answers `prefix`, as
+/// `(answer, bound)` pairs, and with what `draw` makes of it.
+pub(crate) fn paths<T>(
   prefix: &[u32],
-  mut visit: impl FnMut(&[(u32, u32)], R),
+  mut draw: impl FnMut(&mut Odometer<'_>) -> T,
+  mut visit: impl FnMut(&[(u32, u32)], T),
 ) {
   let mut path: Vec<(u32, u32)> = prefix.iter().map(|&answer| (answer, 0)).collect();
   loop {
@@ -169,10 +167,10 @@ fn leaves<R: InlineStorage>(
       path: &mut path,
       next: 0,
     };
-    let coeff = generate(&mut source, digits, fraction);
+    let value = draw(&mut source);
     let drawn = source.next;
     assert_eq!(drawn, path.len(), "every recorded choice is drawn");
-    visit(&path, coeff);
+    visit(&path, value);
     // The last choice after the prefix that has another answer takes it, and the choices after
     // it are drawn again.
     loop {
@@ -187,6 +185,18 @@ fn leaves<R: InlineStorage>(
       path.pop();
     }
   }
+}
+
+/// Calls `visit` with every path of choices, as `(answer, bound)` pairs, that starts with the
+/// answers `prefix`, and with the coefficient that the path gives for `digits` digits, `fraction`
+/// of them fraction digits.
+fn leaves<R: InlineStorage>(
+  digits: u32,
+  fraction: u32,
+  prefix: &[u32],
+  visit: impl FnMut(&[(u32, u32)], R),
+) {
+  paths(prefix, |source| generate(source, digits, fraction), visit);
 }
 
 /// `coeff` as a big integer, read through the widest storage of its sign.
