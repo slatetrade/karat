@@ -5370,6 +5370,17 @@ mod with_postgres_types {
     allocates!(0, 0; value.to_sql(&Type::NUMERIC, &mut out)).unwrap();
     let back = allocates!(1, 0; Boxed::from_sql(&Type::NUMERIC, &out)).unwrap();
     assert_eq!(back, value);
+
+    // From the other types too. An error allocates its own box alone.
+    let read = |raw: &[u8]| Boxed::from_sql(&Type::INT8, raw);
+    assert!(allocates!(1, 0; read(&[0, 0, 0, 0, 0, 0, 0, 5])).is_ok());
+    assert!(allocates!(1, 0; read(&[0xff; 8])).is_err());
+
+    type Amount = Rounded<Decimal<U10, U8, Int<U256, Box<[u64; 4]>>>, HalfEven>;
+    let read = |float: f64| Amount::from_sql(&Type::FLOAT8, &float.to_be_bytes());
+    assert!(allocates!(1, 0; read(0.01)).is_ok());
+    assert!(allocates!(1, 0; read(f64::NAN)).is_err());
+    assert!(allocates!(1, 0; read(1e10)).is_err());
   }
 }
 

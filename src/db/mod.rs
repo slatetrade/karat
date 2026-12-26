@@ -3,10 +3,11 @@
 //!
 //! [`OrderedBytes<T>`](OrderedBytes) and [`CanonicalText<T>`](CanonicalText) hold a
 //! [`Decimal`](crate::Decimal), a [`Uint`](crate::Uint), an [`Int`](crate::Int), a
-//! [`NonZeroUint`](crate::NonZeroUint) or a [`NonZeroInt`](crate::NonZeroInt), in any storage. The
-//! form depends on the type and the value, and never on the storage. Within one type, equal values
-//! have equal forms and different values different ones, so a store that compares bytes finds a
-//! value without knowing the type.
+//! [`NonZeroUint`](crate::NonZeroUint) or a [`NonZeroInt`](crate::NonZeroInt), in any storage,
+//! alone or in a [`Rounded`](crate::Rounded), a [`Wrapping`](crate::Wrapping) or a
+//! [`Saturating`](crate::Saturating). The form depends on the type and the value, and never on the
+//! storage. Within one type, equal values have equal forms and different values different ones, so
+//! a store that compares bytes finds a value without knowing the type.
 //!
 //! | | [`OrderedBytes`] | [`CanonicalText`] |
 //! |---|---|---|
@@ -42,9 +43,6 @@
 
 pub use error::DbError;
 pub use ordered::{OrderedBytes, OrderedValue};
-#[cfg(feature = "postgres-types")]
-#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
-pub use pg_numeric::PgNumericError;
 pub use text::{CanonicalText, TextValue};
 
 /// Hands each type that the adapters hold to the macro `$each`, as three groups of tokens: its
@@ -61,6 +59,9 @@ macro_rules! held_types {
 
 mod error;
 mod ordered;
+// What the drivers share, in a build that has one.
+#[cfg(feature = "postgres-types")]
+mod number;
 #[cfg(feature = "postgres-types")]
 mod pg_numeric;
 #[cfg(feature = "postgres-types")]
