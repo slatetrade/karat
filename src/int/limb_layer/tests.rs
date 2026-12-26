@@ -7563,8 +7563,8 @@ macro_rules! limb_layer_tests {
       check_montgomery_fallbacks::<HALVES>(&[2, HALVES]);
     }
 
-    /// Rejects every wrong `inv` and every even modulus at `widths::<N>()` for `N` from 1 to 3,
-    /// while zero bits return `Some([0; N])` with any `inv`.
+    /// Rejects every wrong `inv`, every even modulus, and zero bits at `widths::<N>()` for `N`
+    /// from 1 to 3.
     #[test]
     #[cfg_attr(
       all(miri, target_pointer_width = "32"),
@@ -7579,15 +7579,15 @@ macro_rules! limb_layer_tests {
         for bits in widths::<N>() {
           if bits == 0 {
             for inv in [0, 1, 42, u64::MAX] {
-              assert_eq!(mul_redc_bits(&[0; N], &[0; N], &[0; N], inv, 0), Some([0; N]));
-              assert_eq!(square_redc_bits(&[0; N], &[0; N], inv, 0), Some([0; N]));
+              assert_eq!(mul_redc_bits(&[0; N], &[0; N], &[0; N], inv, 0), None);
+              assert_eq!(square_redc_bits(&[0; N], &[0; N], inv, 0), None);
               assert_eq!(
                 mul_redc_bits_at(&[0; N], &[0; N], &[0; N], inv, 0, crate::layout::Work::Heap),
-                Some([0; N])
+                None
               );
               assert_eq!(
                 square_redc_bits_at(&[0; N], &[0; N], inv, 0, crate::layout::Work::Heap),
-                Some([0; N])
+                None
               );
             }
             continue;
@@ -9235,6 +9235,32 @@ macro_rules! limb_layer_tests {
       assert_eq!(
         kind(parse_magnitude::<1, true>(b"999_999z", 10, 4, false, false)),
         Err(IntErrorKind::PosOverflow)
+      );
+
+      // Thousands of leading zeros and `_` separators match the unpadded text and digit slices.
+      let mut padded_us = Vec::with_capacity(4100);
+      for k in 0..4096 {
+        padded_us.push(if k % 5 == 0 { b'_' } else { b'0' });
+      }
+      assert_eq!(
+        parse_magnitude::<3, true>(&padded_us, 10, full, false, false),
+        Ok([0; 3])
+      );
+      assert_eq!(
+        kind(parse_magnitude::<3, false>(&padded_us, 10, full, false, false)),
+        Err(IntErrorKind::InvalidDigit)
+      );
+      let mut with_digit = padded_us.clone();
+      with_digit.extend_from_slice(b"7_f");
+      assert_eq!(
+        parse_magnitude::<3, true>(&with_digit, 16, full, false, false),
+        parse_magnitude::<3, false>(b"7f", 16, full, false, false)
+      );
+      let mut with_bad = padded_us;
+      with_bad.push(b'z');
+      assert_eq!(
+        kind(parse_magnitude::<3, true>(&with_bad, 10, full, false, false)),
+        Err(IntErrorKind::InvalidDigit)
       );
     }
   };
