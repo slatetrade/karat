@@ -1,0 +1,19 @@
+error[E0599]: the method `as_bits` exists for struct `karat::Atomic<karat::Float<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UTerm, B1>, B1>, FiniteOnly, u8>>`, but its trait bounds were not satisfied
+ --> tests/ui/atomic/atomic_float_partial_bits.rs:5:16
+  |
+5 |   let _ = cell.as_bits();
+  |                ^^^^^^^ method cannot be called due to unsatisfied trait bounds
+  |
+ ::: $CARGO/typenum-$VERSION/src/uint.rs
+  |
+  | pub struct UInt<U, B> {
+  | --------------------- doesn't satisfy `UInt<UInt<UInt<UTerm, B1>, B1>, B0>: FillsRepr<u8>`
+  |
+ ::: $CARGO/typenum-$VERSION/src/bit.rs
+  |
+  | pub struct B0;
+  | ------------- doesn't satisfy `B0: karat::width::sealed::NativeReprFilled`
+  |
+  = note: the following trait bounds were not satisfied:
+          `B0: karat::width::sealed::NativeReprFilled`
+          which is required by `UInt<UInt<UInt<UTerm, B1>, B1>, B0>: FillsRepr<u8>`
