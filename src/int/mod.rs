@@ -48,6 +48,7 @@ pub(crate) mod unsigned;
 #[cfg(any(
   feature = "std",
   feature = "alloc",
+  feature = "async-graphql",
   feature = "diesel-mariadb",
   feature = "diesel-mysql",
   feature = "diesel-postgres",

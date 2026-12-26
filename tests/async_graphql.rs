@@ -492,6 +492,29 @@ fn integer_and_nonzero_scalars_threshold_and_errors() {
 }
 
 #[test]
+fn a_signed_hexadecimal_text_is_read_without_its_prefix() {
+  for (text, expected) in [
+    ("-0x2a", n!(-42 as i256)),
+    ("+0x2a", n!(42)),
+    ("-0X2A", n!(-42)),
+  ] {
+    let value = Value::String(text.into());
+    assert!(<i256 as ScalarType>::is_valid(&value), "{text}");
+    assert_eq!(
+      <i256 as ScalarType>::parse(value).unwrap(),
+      expected,
+      "{text}"
+    );
+  }
+
+  for text in ["-0x-2a", "-0x", "+0x+1", "-0x80"] {
+    let value = Value::String(text.into());
+    assert!(!<i7 as ScalarType>::is_valid(&value), "{text}");
+    assert!(<i7 as ScalarType>::parse(value).is_err(), "{text}");
+  }
+}
+
+#[test]
 fn decimal_scaled_and_wrappers_roundtrip_and_errors() {
   type SignedPrice = Decimal<U10, U8>;
   type UnsignedPrice = Decimal<U10, U8, u64>;

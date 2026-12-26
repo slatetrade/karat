@@ -7629,11 +7629,8 @@ macro_rules! limb_layer_tests {
         }
       }
       let empty: [Limb; 0] = [];
-      assert_eq!(
-        mul_redc_bits::<0>(&empty, &empty, &empty, 7, 0),
-        Some(empty)
-      );
-      assert_eq!(square_redc_bits::<0>(&empty, &empty, 7, 0), Some(empty));
+      assert_eq!(mul_redc_bits::<0>(&empty, &empty, &empty, 7, 0), None);
+      assert_eq!(square_redc_bits::<0>(&empty, &empty, 7, 0), None);
       check::<1>();
       check::<2>();
       check::<3>();
