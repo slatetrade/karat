@@ -4,7 +4,7 @@
 use core::{cmp::Ordering, num::FpCategory};
 
 #[cfg(feature = "maths")]
-use super::maths::methods::float_maths_methods;
+use super::maths::methods::{float_functions, float_methods};
 use super::{
   Float, FloatClass, FloatExceptions, ParseFloatError,
   constants::{self, float_constants},
@@ -1434,7 +1434,7 @@ macro_rules! float_storage {
     where
       (E, M, C): FloatLayout<$repr>,
     {
-      float_maths_methods!();
+      float_functions!(float_methods![]);
     }
   };
   ([$limb:ident; N], $layer:ident) => {
@@ -1723,7 +1723,7 @@ macro_rules! float_storage {
     where
       (E, M, C): FloatLayout<[$limb; N]>,
     {
-      float_maths_methods!();
+      float_functions!(float_methods![]);
     }
   };
 }

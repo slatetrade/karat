@@ -1,55 +1,84 @@
-//! The mathematical functions as `const fn`s of each storage of [`Float`](crate::Float).
+//! The list of the mathematical functions with their documentation, and the methods that each
+//! storage of [`Float`](crate::Float) makes of it. The trait `FloatMaths` reads the same list.
 
-/// Emits the mathematical functions for a storage impl: each in a given mode, and to nearest, ties
-/// to even.
-macro_rules! float_maths_methods {
-  () => {
-    /// Returns `sqrt(self^2 + other^2)`, the exact value rounded once with `mode`.
-    ///
-    /// It overflows only where the exact value does. An infinity and anything but a signaling NaN
-    /// give `+∞`, and otherwise the first NaN operand comes back quieted. A zero gives the
-    /// magnitude of the other operand, `+0` for two. An unsupported [`X87`](crate::X87) operand
-    /// gives the default NaN.
-    #[must_use]
-    #[inline]
-    pub const fn hypot_round(&self, other: &Self, mode: RoundingMode) -> Self {
-      let value = $crate::float::maths::algebraic::hypot::<(E, M, C)>(self.word(), other.word());
-      Self::of_word($crate::float::maths::finish::<(E, M, C)>(value, mode))
-    }
+/// Passes the mathematical functions to the macro `$callback`, after the tokens `$args`. An entry
+/// has the rules on special operands as its docs, the function by its module, the name of its form
+/// with a mode, what it computes, and its second operand if it has one.
+macro_rules! float_functions {
+  ($callback:ident! $args:tt) => {
+    $callback! { $args
+      /// It is 1 for a zero, `+∞` for positive infinity and `+0` for negative infinity. A NaN
+      /// comes back quieted, and an unsupported [`X87`](crate::X87) operand gives the default NaN.
+      exponential::exp => exp_round, "e^self";
 
-    /// Returns `sqrt(self^2 + other^2)`, the exact value rounded once to nearest, ties to even.
-    ///
-    /// See [`hypot_round`](Self::hypot_round) for the rules on overflow, NaNs, infinities, zeros
-    /// and unsupported [`X87`](crate::X87) operands.
-    #[must_use]
-    #[inline]
-    pub const fn hypot(&self, other: &Self) -> Self {
-      self.hypot_round(other, RoundingMode::HalfEven)
-    }
+      /// It is 1 for a zero, `+∞` for positive infinity and `+0` for negative infinity. A NaN
+      /// comes back quieted, and an unsupported [`X87`](crate::X87) operand gives the default NaN.
+      exponential::exp2 => exp2_round, "2^self";
 
-    /// Returns `1 / sqrt(self)`, the exact value rounded once with `mode`.
-    ///
-    /// A zero gives the infinity of its sign, whatever the mode, or the NaN with that sign in a
-    /// format without infinities, and positive infinity gives `+0`. Any other negative value,
-    /// negative infinity included, gives the default NaN. A NaN comes back quieted. An unsupported
-    /// [`X87`](crate::X87) operand gives the default NaN.
-    #[must_use]
-    #[inline]
-    pub const fn recip_sqrt_round(&self, mode: RoundingMode) -> Self {
-      let value = $crate::float::maths::algebraic::recip_sqrt::<(E, M, C)>(self.word());
-      Self::of_word($crate::float::maths::finish::<(E, M, C)>(value, mode))
-    }
+      /// It is 1 for a zero, `+∞` for positive infinity and `+0` for negative infinity. A NaN
+      /// comes back quieted, and an unsupported [`X87`](crate::X87) operand gives the default NaN.
+      exponential::exp10 => exp10_round, "10^self";
 
-    /// Returns `1 / sqrt(self)`, the exact value rounded once to nearest, ties to even.
-    ///
-    /// See [`recip_sqrt_round`](Self::recip_sqrt_round) for the rules on zeros, infinities,
-    /// negative values, NaNs and unsupported [`X87`](crate::X87) operands.
-    #[must_use]
-    #[inline]
-    pub const fn recip_sqrt(&self) -> Self {
-      self.recip_sqrt_round(RoundingMode::HalfEven)
+      /// It keeps the digits that the power and a subtraction lose next to zero. A zero comes back
+      /// as it is, positive infinity gives `+∞`, and negative infinity gives -1. A NaN comes back
+      /// quieted, and an unsupported [`X87`](crate::X87) operand gives the default NaN.
+      exponential::exp_m1 => exp_m1_round, "e^self - 1";
+
+      /// It keeps the digits that the power and a subtraction lose next to zero. A zero comes back
+      /// as it is, positive infinity gives `+∞`, and negative infinity gives -1. A NaN comes back
+      /// quieted, and an unsupported [`X87`](crate::X87) operand gives the default NaN.
+      exponential::exp2_m1 => exp2_m1_round, "2^self - 1";
+
+      /// It keeps the digits that the power and a subtraction lose next to zero. A zero comes back
+      /// as it is, positive infinity gives `+∞`, and negative infinity gives -1. A NaN comes back
+      /// quieted, and an unsupported [`X87`](crate::X87) operand gives the default NaN.
+      exponential::exp10_m1 => exp10_m1_round, "10^self - 1";
+
+      /// It overflows only where the exact value does. An infinity and anything but a signaling NaN
+      /// give `+∞`, and otherwise the first NaN operand comes back quieted. A zero gives the
+      /// magnitude of the other operand, `+0` for two. An unsupported [`X87`](crate::X87) operand
+      /// gives the default NaN.
+      algebraic::hypot => hypot_round, "sqrt(self^2 + other^2)", other;
+
+      /// A zero gives the infinity of its sign, whatever the mode, or the NaN with that sign in a
+      /// format without infinities, and positive infinity gives `+0`. Any other negative value,
+      /// negative infinity included, gives the default NaN. A NaN comes back quieted, and an
+      /// unsupported [`X87`](crate::X87) operand gives the default NaN.
+      algebraic::recip_sqrt => recip_sqrt_round, "1 / sqrt(self)";
     }
   };
 }
 
-pub(in crate::float) use float_maths_methods;
+/// Emits the functions of the list for a storage impl: each in a given mode, and to nearest, ties to
+/// even.
+macro_rules! float_methods {
+  ([] $(
+    $(#[$rules:meta])+
+    $module:ident::$function:ident => $round:ident, $value:literal $(, $operand:ident)?;
+  )+) => {$(
+    #[doc = concat!("Returns `", $value, "`, the exact value rounded once with `mode`.")]
+    #[doc = ""]
+    $(#[$rules])+
+    #[must_use]
+    #[inline]
+    pub const fn $round(&self $(, $operand: &Self)?, mode: RoundingMode) -> Self {
+      let value =
+        $crate::float::maths::$module::$function::<(E, M, C)>(self.word() $(, $operand.word())?);
+      Self::of_word($crate::float::maths::finish::<(E, M, C)>(value, mode))
+    }
+
+    #[doc = concat!(
+      "Returns `", $value, "`, the exact value rounded once to nearest, ties to even.\n\n",
+      "See [`", stringify!($round), "`](Self::", stringify!($round),
+      ") for the rules on special operands."
+    )]
+    #[must_use]
+    #[inline]
+    pub const fn $function(&self $(, $operand: &Self)?) -> Self {
+      self.$round($($operand,)? RoundingMode::HalfEven)
+    }
+  )+};
+}
+
+pub(in crate::float) use float_functions;
+pub(in crate::float) use float_methods;
