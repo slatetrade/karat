@@ -52,11 +52,12 @@ assert_eq!(largest.0.to_string(), "2.49");
 - `row.get("balance")` reads the first column of that name, without an error where a join has two.
   Give them names of their own with `AS`.
 - `rusqlite` does not look at the type of a value. This crate does. A value of another type, one
-  that the type does not hold, and the text of a NaN, which is not written, are each a [`DbError`],
-  which [`DbError::find`] finds in `rusqlite::Error`.
+  that the type does not hold, and a NaN, which is not written, are each a [`DbError`], which
+  [`DbError::find`] finds in `rusqlite::Error`.
 - A function that the program gives to SQLite reads and writes the same types. One that adds two
   [`CanonicalText`] adds them exactly, where `+` in SQL adds floats. An error of this crate inside
   it reaches the caller as a text, in which `find` finds nothing.
 - `rarray` takes `Value`s, and each is compared as what it is. So give it the form of the column:
-  `Value::Integer(coefficient.to_i64())`, `Value::Blob(bytes.to_bytes_vec())` or
-  `Value::Text(text.to_string())`.
+  `Value::Integer(coefficient.to_i64())`, `Value::Blob(bytes.to_bytes_vec())`,
+  `Value::Text(text.to_string())` or, for a [`Float`](crate::Float) of at most 16 bits,
+  `Value::Real(weight.into())`, which is a `NULL` where the float is a NaN.

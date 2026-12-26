@@ -1216,10 +1216,11 @@
 //! # Optional `rusqlite` integration
 //!
 //! The crate `rusqlite` (`0.43`) writes and reads the types of this crate on [SQLite](db#sqlite),
-//! in every storage: integers to 63 bits, or 64 with a sign, as `INTEGER`, bytes, hashes and bits
-//! as `BLOB`, and a decimal in the forms of the module [`db`], since SQLite has no type for one.
-//! That module also says [what `rusqlite` itself does](db#in-a-statement-of-rusqlite) with a value:
-//! first of all, a named parameter that a call leaves out keeps the amount of another row.
+//! in every storage: integers to 63 bits, or 64 with a sign, as `INTEGER`, floats of at most 16
+//! bits as [`REAL`](db#floats), bytes, hashes and bits as `BLOB`, and a decimal in the forms of the
+//! module [`db`], since SQLite has no type for one. That module also says
+//! [what `rusqlite` itself does](db#in-a-statement-of-rusqlite) with a value: first of all, a named
+//! parameter that a call leaves out keeps the amount of another row.
 //!
 //! `rusqlite` links the standard library, and the feature turns on neither `std` nor `alloc` of
 //! this crate. The program chooses the SQLite that is linked, by the features of its own

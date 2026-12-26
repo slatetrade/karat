@@ -179,7 +179,9 @@ FEATURES
   storages, for SQLite, with the errors of `karat::db`: integers to 63 bits, or 64 with a sign, and
   `Coefficient` as `INTEGER`, `FixedBytes`, `FixedHash`, `FixedBits` and `OrderedBytes` as `BLOB`,
   `CanonicalText` as `TEXT`, and a `Rounded` read from a `REAL`. A decimal has no type there, since
-  SQLite has none: store it as `OrderedBytes`, `CanonicalText` or `Coefficient`.
+  SQLite has none: store it as `OrderedBytes`, `CanonicalText` or `Coefficient`. `Float` of at most
+  16 bits is a `REAL`, and reads an `INTEGER` too, rounded once. A NaN is an error on writing,
+  because SQLite would store a `NULL`.
 - With the `maths` feature, `Float` has mathematical functions for the formats that have NaNs:
   `hypot` and `recip_sqrt`, to nearest, ties to even, and `hypot_round` and `recip_sqrt_round` in
   every `RoundingMode`, `const fn`s of every storage that round the exact value once. `FloatMaths`

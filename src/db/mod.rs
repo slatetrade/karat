@@ -226,9 +226,9 @@
 //!
 //! # Floats
 //!
-//! With the features `postgres-types`, `sqlx-postgres`, `sqlx-mysql`, `sqlx-sqlite` and `sqlx-any`
-//! a [`Float`](crate::Float) of at most 16 bits is a number in a column of floats. Such a column
-//! holds each of its values exactly, and SQL compares, sorts and adds them as numbers:
+//! With the features `postgres-types`, `rusqlite`, `sqlx-postgres`, `sqlx-mysql`, `sqlx-sqlite` and
+//! `sqlx-any` a [`Float`](crate::Float) of at most 16 bits is a number in a column of floats. Such
+//! a column holds each of its values exactly, and SQL compares, sorts and adds them as numbers:
 //!
 //! | Server | The column | Reads | NaN and infinity |
 //! |---|---|---|---|
@@ -311,6 +311,7 @@ mod bytes;
 mod diesel;
 #[cfg(any(
   feature = "postgres-types",
+  feature = "rusqlite",
   feature = "sqlx-any",
   feature = "sqlx-mysql",
   feature = "sqlx-postgres",

@@ -15,13 +15,15 @@ use typenum::{IsLessOrEqual, LeEq, U18, U63, U64};
 use super::{
   CanonicalText, Coefficient, CoefficientValue, DbError, OrderedBytes, OrderedValue, TextValue,
   bytes::{read_bits, read_seq},
+  float::FitsReal,
   number::{FromNumber, Number},
   sealed::{FitsCoefficient, FitsSqlInteger},
 };
 use crate::{
-  BytesRepr, Decimal, FitsBits, FitsBytes, FixedBits, FixedByteSeq, FixedBytes, FixedHash, Int,
-  IntRepr, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint, NonZeroUintRepr, Rounded,
-  RoundingPolicy, Saturating, Scaled, Storage, Uint, UintRepr, Wrapping,
+  BinaryFloat, BytesRepr, Decimal, FitsBits, FitsBytes, FixedBits, FixedByteSeq, FixedBytes,
+  FixedHash, Float, FloatLayout, FloatRepr, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr,
+  NonZeroUint, NonZeroUintRepr, Rounded, RoundingPolicy, Saturating, Scaled, Storage, Uint,
+  UintRepr, Wrapping,
   integer::Parts,
   layout::Token,
   width::{IntCore, UintCore},
@@ -126,6 +128,27 @@ where
 {
   fn to_sql(&self) -> ::rusqlite::Result<ToSqlOutput<'_>> {
     Ok(self.to_i64().into())
+  }
+}
+
+// SQLite keeps a whole float as an integer in a column that is declared `NUMERIC`, and a float has
+// no unit that the integer could be mistaken in. So both kinds of number are read.
+read_numbers! {
+  [E, M, C, R] [Float<E, M, C, R>] [(E, M, C): FloatLayout<R> + FitsReal, R: FloatRepr];
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "rusqlite")))]
+impl<E, M, C, R> ToSql for Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R> + FitsReal,
+  R: FloatRepr,
+{
+  /// Writes the `f64` of the same value. SQLite stores a `NULL` for a NaN, so that is an error.
+  fn to_sql(&self) -> ::rusqlite::Result<ToSqlOutput<'_>> {
+    if BinaryFloat::is_nan(self) {
+      return Err(unwritten(DbError::NotANumber));
+    }
+    Ok(BinaryFloat::to_f64(self).into())
   }
 }
 
