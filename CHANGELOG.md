@@ -144,6 +144,10 @@ FEATURES
     the point, as `DECIMAL`, integers in the integer type of their width and from 65 bits on as
     `DECIMAL`, to 215 bits or 216 with a sign, and `Coefficient` as `BIGINT`. `Rounded` also reads
     `FLOAT` and `DOUBLE`, by the shortest text of the float.
+  - The features `sqlx-sqlite` and `sqlx-any`, for SQLite and for the driver `Any`: integers to 63
+    bits, or 64 with a sign, and `Coefficient` as native integers, and `Rounded` read from a float.
+    A decimal has no type there, since SQLite has none: store it as `OrderedBytes`,
+    `CanonicalText` or `Coefficient`.
 
 PERFORMANCE
 
