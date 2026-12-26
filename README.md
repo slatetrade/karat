@@ -288,7 +288,7 @@ Implemented against `serde_core`, whose traits `serde` re-exports, with zero cra
 
 ### Fuzzing & Property Testing
 
-The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, DecimalValueTree}`), and `quickcheck` features share a magnitude-balanced generator (1/8 edge values including rounding ties `5 * 10^k` and `15 * 10^k`, uniform digit-length sampling, and decimal-truncation shrinking) for `Decimal` and `RoundingMode`.
+The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, DecimalValueTree, FloatStrategy, FloatValueTree}`), and `quickcheck` features share a magnitude-balanced generator (1/8 edge values including rounding ties `5 * 10^k` and `15 * 10^k`, uniform digit-length sampling, and decimal-truncation shrinking) for `Decimal` and `RoundingMode`. A `Float` is an edge value of its format one time in eight (zeros, subnormal numbers, one, `MAX`, infinity, NaN) and uniform bits otherwise, and shrinks toward zero, few significant bits and one.
 
 ---
 
@@ -304,7 +304,7 @@ The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, Decim
 | `portable-atomic` | No | `Atomic` of 65 to 128 bits, and of the widths that core lacks on a target, through `portable-atomic` |
 | `arbitrary` | No | `arbitrary::Arbitrary` for `Decimal` and `RoundingMode` (requires a `std` target) |
 | `proptest` | No | `proptest::arbitrary::Arbitrary` and `karat::proptest` strategies (uses `proptest/std`) |
-| `quickcheck` | No | `quickcheck::Arbitrary` for `Decimal` and `RoundingMode` |
+| `quickcheck` | No | `quickcheck::Arbitrary` for `Decimal`, `Float` and `RoundingMode` |
 | `maths` | No | Roots, powers, exponentials, logarithms and trigonometric functions of `Decimal`, `Scaled` and `Rounded`, each rounded once from the exact result, in `no_std` without a dependency |
 | `num-traits` | No | The traits of `num-traits` 0.2 for the integers, their `Wrapping` and `Saturating` wrappers and the decimals; turns on no tier |
 | `rand` | No | Uniform sampling with `rand` 0.10, over every value of a type and over ranges, without a bias; turns on no tier |

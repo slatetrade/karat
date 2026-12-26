@@ -1,5 +1,5 @@
-//! `arbitrary` support: [`Decimal`], [`RoundingMode`], [`FixedBytes`], and [`FixedHash`] from
-//! unstructured bytes, for fuzzing.
+//! `arbitrary` support: [`Decimal`], [`Float`], [`RoundingMode`], [`FixedBytes`], and [`FixedHash`]
+//! from unstructured bytes, for fuzzing.
 //!
 //! Each choice of the generator reads the minimal number of bytes through
 //! `Unstructured::int_in_range` (zero bytes for one value, one byte for up to 256 values, two
@@ -10,7 +10,8 @@
 use ::arbitrary::{Arbitrary, Error, Result, Unstructured};
 
 use crate::{
-  BytesRepr, Decimal, FitsBytes, FixedBytes, FixedHash, Rounded, RoundingMode,
+  BytesRepr, Decimal, FitsBytes, FixedBytes, FixedHash, Float, FloatLayout, FloatRepr, Rounded,
+  RoundingMode, float,
   integer::byte_count,
   layout::{Layout, LayoutDigits, Storage, Token},
   sample::{self, Source},
@@ -198,6 +199,30 @@ where
   #[inline]
   fn size_hint(depth: usize) -> (usize, Option<usize>) {
     D::size_hint(depth)
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "arbitrary")))]
+impl<'a, E, M, C, R> Arbitrary<'a> for Float<E, M, C, R>
+where
+  R: FloatRepr,
+  (E, M, C): FloatLayout<R>,
+{
+  /// Draws a float as the crate documentation describes, reading one byte per choice. Once the data
+  /// runs out, every further choice is the first one, so empty data gives `+0`.
+  fn arbitrary(u: &mut Unstructured<'a>) -> Result<Self> {
+    let mut source = Bytes {
+      data: u,
+      error: None,
+    };
+    let value = float::sample::float(&mut source);
+    source.finish(value)
+  }
+
+  fn size_hint(depth: usize) -> (usize, Option<usize>) {
+    let _ = depth;
+    // Each choice reads one byte. An edge value takes two choices, and no pattern fewer.
+    (2, Some(float::sample::choices::<E, M, C, R>()))
   }
 }
 

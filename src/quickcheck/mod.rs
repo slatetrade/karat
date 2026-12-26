@@ -1,4 +1,4 @@
-//! `quickcheck` support: generation and shrinking for [`Decimal`], [`RoundingMode`],
+//! `quickcheck` support: generation and shrinking for [`Decimal`], [`Float`], [`RoundingMode`],
 //! [`FixedBytes`], and [`FixedHash`].
 //!
 //! The choices come from `Gen::choose` over an identity table, which is uniform and stable across
@@ -11,12 +11,15 @@
 #[cfg(not(feature = "std"))]
 extern crate std;
 
+use core::iter;
 use std::boxed::Box;
 
 use ::quickcheck::{Arbitrary, Gen};
 
 use crate::{
-  BytesRepr, Decimal, FitsBytes, FixedBytes, FixedHash, Rounded, RoundingMode,
+  BytesRepr, Decimal, FitsBytes, FixedBytes, FixedHash, Float, FloatLayout, FloatRepr, Rounded,
+  RoundingMode,
+  float::{self, sample::Search},
   layout::{Layout, Storage, Token},
   sample::{self, BytesChain, Chain, MODES, Source},
 };
@@ -146,6 +149,40 @@ where
   /// Delegates shrinking to `D`.
   fn shrink(&self) -> Box<dyn Iterator<Item = Self>> {
     Box::new(self.as_inner().shrink().map(Self::new))
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "quickcheck")))]
+impl<E, M, C, R> Arbitrary for Float<E, M, C, R>
+where
+  E: 'static,
+  M: 'static,
+  C: 'static,
+  R: FloatRepr + 'static,
+  (E, M, C): FloatLayout<R>,
+{
+  /// Draws a float as the crate documentation describes. The size of `g` is not used.
+  fn arbitrary(g: &mut Gen) -> Self {
+    float::sample::float(&mut Choices(g))
+  }
+
+  /// Shrinks a float toward zero, and a number toward few significant bits and toward one.
+  ///
+  /// Returns, in this order and without the value itself: `+0`; for a NaN the default NaN, for an
+  /// infinity `+∞` and then the largest number of its sign, and for an [`X87`](crate::X87)
+  /// pseudo-denormal the canonical encoding of its value; for a number the highest set bit of its
+  /// significand alone, then its two highest, and so on; the magnitude of a negative number; and
+  /// the number with the exponent 0 and then with exponents ever nearer to its own, each halfway
+  /// from the last one. Each is simpler than the value, which is never among them. The iterator is
+  /// boxed, as the trait requires.
+  fn shrink(&self) -> Box<dyn Iterator<Item = Self>> {
+    let mut search = Search::new(self.repr.word(Token::new()));
+    // As if every candidate passed: the trait does not say which do.
+    Box::new(iter::from_fn(move || {
+      search
+        .passed::<(E, M, C)>()
+        .then(|| Self::wrap(R::from_word(search.current, Token::new())))
+    }))
   }
 }
 

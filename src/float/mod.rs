@@ -15,6 +15,8 @@ mod convert;
 mod format;
 mod power;
 mod round;
+#[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
+pub(crate) mod sample;
 mod storage;
 mod text;
 mod traits;
