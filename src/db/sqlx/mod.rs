@@ -237,6 +237,7 @@ macro_rules! wrappers {
     impl<'r, DB: Database, T: Decode<'r, DB>> Decode<'r, DB> for $wrapper<T> {
       #[inline]
       fn decode(value: DB::ValueRef<'r>) -> Result<Self, BoxDynError> {
+        refuse_null(&value)?;
         <T as Decode<'r, DB>>::decode(value).map($wrapper)
       }
     }
