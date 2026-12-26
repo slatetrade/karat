@@ -6,7 +6,8 @@ use core::{
 };
 
 use karat::{
-  ConvertError, Decimal, FixedDecimal, ParseError, QuantizeError, RoundingMode,
+  ConvertError, Decimal, ParseError, QuantizeError, RoundingMode,
+  traits::FixedDecimal,
   typenum::{U0, U1},
 };
 

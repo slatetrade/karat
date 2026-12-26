@@ -5,6 +5,10 @@ BREAKING CHANGES
 - The `postgres-types` integration reports `DbError`, which gains `UnexpectedType` and
   `ScaleTooLarge` (with `is_unexpected_type` and `is_scale_too_large`), in place of `PgNumericError`
   and `TryFromSliceError`. `PgNumericError` is removed.
+- The traits are in the new module `karat::traits` and no longer at the root:
+  `use karat::traits::FixedDecimal`. `use karat::*` brings types, aliases and macros alone into
+  scope, so it no longer hides the methods of a native number behind a reference, such as
+  `x.max(0.0)` for `x: &f32`.
 
 FEATURES
 

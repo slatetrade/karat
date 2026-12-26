@@ -1,4 +1,4 @@
-use karat::{FixedInteger, IntegerAssign};
+use karat::traits::{FixedInteger, IntegerAssign};
 
 // `FixedInteger` has the operators on values but not their compound assignments, which
 // `IntegerAssign` adds for a storage that holds the value in place.

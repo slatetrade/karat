@@ -1,5 +1,6 @@
 use karat::{
-  FillsRepr, Int, Uint,
+  Int, Uint,
+  traits::FillsRepr,
   typenum::{U9, U129},
 };
 

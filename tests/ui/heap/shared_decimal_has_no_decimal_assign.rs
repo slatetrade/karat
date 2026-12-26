@@ -1,7 +1,8 @@
 use std::rc::Rc;
 
 use karat::{
-  Decimal, DecimalAssign, Uint,
+  Decimal, Uint,
+  traits::DecimalAssign,
   typenum::{U18, U60, U320},
 };
 

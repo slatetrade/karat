@@ -1,5 +1,6 @@
 use karat::{
-  Decimal, ExactMul, Scaled,
+  Decimal, Scaled,
+  traits::ExactMul,
   typenum::{U0, U1},
 };
 

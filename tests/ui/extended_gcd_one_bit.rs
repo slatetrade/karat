@@ -1,4 +1,4 @@
-use karat::{ExtendedGcd, Uint, typenum::U1};
+use karat::{Uint, traits::ExtendedGcd, typenum::U1};
 
 fn coefficients<T: ExtendedGcd>(a: T, b: T) {
   let _ = a.extended_gcd(&b);

@@ -1,6 +1,6 @@
 use core::num::NonZero;
 
-use karat::{NonZeroUint, WidenFrom, typenum::U16, u7};
+use karat::{NonZeroUint, traits::WidenFrom, typenum::U16, u7};
 
 fn main() {
   // An integer may be zero, so `widen` takes into a non-zero integer only a non-zero source;

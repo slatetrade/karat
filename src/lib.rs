@@ -54,10 +54,10 @@
 //!
 //! Every decimal type has the constants `INTEGRAL`, `FRACTION` and `DIGITS`, its digit counts, and
 //! every type over an inline storage `SIGNED`, whether its storage is signed. Generic code reaches
-//! the constants and methods through traits in two layers, the general one for every storage and
-//! the const one for every inline storage. The general layer, [`FixedDecimal`], with the digit
-//! counts, the queries, the arithmetic, the operators `+` and `-` on values, `Sum` and the
-//! functions `zero`, `max_value` and `min_value`, [`SignedFixedDecimal`] and
+//! the constants and methods through traits of [`traits`] in two layers, the general one for every
+//! storage and the const one for every inline storage. The general layer, [`FixedDecimal`], with
+//! the digit counts, the queries, the arithmetic, the operators `+` and `-` on values, `Sum` and
+//! the functions `zero`, `max_value` and `min_value`, [`SignedFixedDecimal`] and
 //! [`UnsignedFixedDecimal`], for each sign, and [`DecimalOne`], with `one`, requires `Clone` but
 //! not `Copy`; over an inline storage, its functions return the inherent constants `ZERO`, `MAX`,
 //! `MIN` and `ONE`. The const layer, [`ConstFixedDecimal`] and [`ConstDecimalOne`], adds `Copy`,
@@ -84,7 +84,8 @@
 //!
 //! ```
 //! use karat::{
-//!   Decimal, FixedDecimal, Scaled,
+//!   Decimal, Scaled,
+//!   traits::FixedDecimal,
 //!   typenum::{U8, U10},
 //! };
 //!
@@ -271,6 +272,7 @@
 //! [`FromFloatError`] (see [Floats](Uint#floats)). The same conversions exist with every
 //! [`Float`], generic over the format, and as `const fn`s for [`aliases::f128`].
 //!
+//! All traits are in [`traits`], and `use karat::*` brings none of them into scope.
 //! Generic code reaches the same items through traits, each with one implementation for every
 //! storage of a kind and for the ten fixed-width native integers (`u8` to `u128` and `i8` to
 //! `i128`; `usize` and `isize` are omitted because their bit width varies with the target), in two
@@ -308,7 +310,8 @@
 //!
 //! ```
 //! use karat::{
-//!   BitWidth, CheckedCastFrom, CheckedOps, FixedInteger, Int, RoundingMode, Uint, i7, i256, n,
+//!   Int, RoundingMode, Uint, i7, i256, n,
+//!   traits::{BitWidth, CheckedCastFrom, CheckedOps, FixedInteger},
 //!   typenum::{U7, U24, U200},
 //!   u7,
 //! };
@@ -1545,9 +1548,7 @@ portable_atomic::cfg_has_atomic_cas! {
   target_has_atomic = "32",
   target_has_atomic = "64"
 ))]
-pub use atomic::{
-  Atomic, AtomicBits, AtomicDecimal, AtomicFloat, AtomicInt, AtomicUint, AtomicValue,
-};
+pub use atomic::{Atomic, AtomicBits, AtomicDecimal, AtomicFloat, AtomicInt, AtomicUint};
 #[cfg(all(
   feature = "portable-atomic",
   not(any(
@@ -1558,31 +1559,20 @@ pub use atomic::{
   ))
 ))]
 portable_atomic::cfg_has_atomic_cas! {
-  pub use atomic::{
-  Atomic, AtomicBits, AtomicDecimal, AtomicFloat, AtomicInt, AtomicUint, AtomicValue,
-};
+  pub use atomic::{Atomic, AtomicBits, AtomicDecimal, AtomicFloat, AtomicInt, AtomicUint};
 }
 pub use bytes::{
-  ByteCount, ByteWidth, ByteWidthOf, BytesRepr, BytesReprMut, ConstFixedByteSeq, FillsBytes,
-  FitsBytes, FixedByteSeq, FixedBytes, FixedBytesArray, FixedBytesN, InlineBytesRepr,
-  ParseBytesError, TryFromSliceError,
+  ByteWidthOf, FixedBytes, FixedBytesArray, FixedBytesN, ParseBytesError, TryFromSliceError,
 };
+#[cfg(feature = "maths")]
+#[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
+pub use decimal::MathsError;
 pub use decimal::{
-  ConstDecimalOne, ConstFixedDecimal, ConvertError, ConvertTo, Decimal, DecimalAssign,
-  DecimalFloat, DecimalOne, DivRound, DivideError, ExactMul, FixedDecimal, ParseError,
-  ParseErrorKind, QuantizeError, Rounded, Scaled, SignedFixedDecimal, UnsignedFixedDecimal,
-  WidenTo,
+  ConvertError, Decimal, DivideError, ParseError, ParseErrorKind, QuantizeError, Rounded, Scaled,
 };
-#[cfg(feature = "maths")]
-#[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
-pub use decimal::{DecimalMaths, MathsError};
-#[cfg(feature = "maths")]
-#[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
-pub use float::FloatMaths;
 pub use float::{
-  BinaryFloat, BinaryFormat, FiniteOnly, Float, FloatClass, FloatEncoding, FloatExceptions,
-  FloatInfinity, FloatLayout, FloatNan, FloatRepr, FloatSlice, FloatSource, FloatWidenFrom, Ieee,
-  InfinityEncoding, IntFromFloat, NanEncoding, NanOnly, ParseFloatError, ParseFloatErrorKind, X87,
+  FiniteOnly, Float, FloatClass, FloatExceptions, Ieee, NanOnly, ParseFloatError,
+  ParseFloatErrorKind, X87,
 };
 pub use hash::{Abbr, FixedHash, HashBytes, HashBytesArray};
 #[cfg(feature = "bs58")]
@@ -1592,26 +1582,14 @@ pub use hash::{Base58Display, ParseBase58Error};
 #[cfg_attr(docsrs, doc(cfg(feature = "eip55")))]
 pub use hash::{Eip55Address, ParseEip55Error};
 pub use integer::{
-  ArrayInteger, BoundedCastFrom, ByteArray, CheckedCastFrom, CheckedOps, ConstFixedInteger,
-  ConstIntegerOne, ConstNonZeroLimits, ExtendedGcd, FieldOf, FixedBits, FixedInteger, FixedNonZero,
-  FromByteArray, FromFloatError, FromLimbs, Int, IntegerAssign, IntegerBits, IntegerByteOrder,
-  IntegerBytes, IntegerFloat, IntegerMath, IntegerNonZero, IntegerOne, ModularOps, NativeInteger,
-  NonZeroInt, NonZeroLimits, NonZeroOf, NonZeroUint, OverflowingOps, ParseBitsError, Saturating,
-  SaturatingOps, SignedBits, SignedFixedInteger, SignedMath, SignedNonZero, StrictOps,
-  TruncateFrom, TryNewError, Uint, UncheckedOps, UnsignedBits, UnsignedDigits,
-  UnsignedFixedInteger, UnsignedMath, UnsignedNonZero, WidenFrom, Wrapping, WrappingOps,
+  FixedBits, FromFloatError, Int, NonZeroInt, NonZeroOf, NonZeroUint, ParseBitsError, Saturating,
+  TryNewError, Uint, Wrapping,
 };
-pub use layout::{
-  DigitCount, DivIntermediate, FitsDigits, InlineStorage, Layout, MutableStorage, Pick, Storage,
-  Widen, WidenRepr,
-};
-pub use rounding::{
-  Ceiling, Down, Floor, HalfDown, HalfEven, HalfUp, RoundingMode, RoundingPolicy, Up, Up05,
-};
-pub use width::{
-  ArraySize, BitWidth, FillsRepr, FitsBits, InlineIntRepr, InlineUintRepr, IntRepr, IntReprMut,
-  LimbArray, Limbs, NonZeroIntRepr, NonZeroUintRepr, UintRepr, UintReprMut, WholeBytes,
-};
+pub use rounding::{Ceiling, Down, Floor, HalfDown, HalfEven, HalfUp, RoundingMode, Up, Up05};
+pub use width::Limbs;
+
+// The modules of the crate name the traits from the root.
+pub(crate) use traits::*;
 
 /// Clamps a byte limit to `usize::MAX` on 16-bit targets so `WORK_STACK` compiles without
 /// overflowing `usize`.
@@ -1790,6 +1768,7 @@ mod schemars;
 #[cfg(feature = "serde")]
 #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
 pub mod serde;
+pub mod traits;
 mod view;
 pub mod web3;
 mod width;

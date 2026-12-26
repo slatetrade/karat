@@ -1,4 +1,4 @@
-fn nan<T: karat::FloatNan>() -> T {
+fn nan<T: karat::traits::FloatNan>() -> T {
   T::NAN
 }
 

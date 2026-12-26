@@ -5,14 +5,14 @@ use core::sync::atomic::Ordering;
 
 use ::zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 use karat::{
-  AtomicDecimal, AtomicI7, AtomicU48, B8, B32, B64, B128, B160, B256, B2048, BytesReprMut, Decimal,
-  Down, FixedBits, FixedBytes, FixedHash, Float, H1, H32, H64, H128, H160, H256, H512, H2048,
-  HalfEven, Int, IntReprMut, MutableStorage, NonZeroI1, NonZeroI7, NonZeroI256, NonZeroI4096,
-  NonZeroInt, NonZeroU1, NonZeroU7, NonZeroU256, NonZeroU4096, NonZeroUint, Rounded, Saturating,
-  Scaled, Uint, UintReprMut, Up, Wrapping, X87,
+  AtomicDecimal, AtomicI7, AtomicU48, B8, B32, B64, B128, B160, B256, B2048, Decimal, Down,
+  FixedBits, FixedBytes, FixedHash, Float, H1, H32, H64, H128, H160, H256, H512, H2048, HalfEven,
+  Int, NonZeroI1, NonZeroI7, NonZeroI256, NonZeroI4096, NonZeroInt, NonZeroU1, NonZeroU7,
+  NonZeroU256, NonZeroU4096, NonZeroUint, Rounded, Saturating, Scaled, Uint, Up, Wrapping, X87,
   aliases::{f16, f128},
   b0, b1, b8, b32, b64, b128, b256, b4096, bf16, f4e2m1, f6e2m3, f6e3m2, f8e4m3, f8e5m2, f80, i0,
   i1, i7, i256, i1024, i4096,
+  traits::{BytesReprMut, IntReprMut, MutableStorage, UintReprMut},
   typenum::{
     U0, U1, U7, U8, U9, U10, U12, U15, U16, U18, U20, U24, U32, U60, U64, U100, U128, U197, U200,
     U207, U256, U308, U4096,
@@ -647,10 +647,12 @@ mod heap {
 
   use ::zeroize::{Zeroize, Zeroizing};
   use karat::{
-    ArrayInteger, Decimal, ExtendedGcd, FixedBits, FixedByteSeq, FixedBytes, FixedDecimal,
-    FixedHash, FixedInteger, FromLimbs, HalfEven, Int, IntegerMath, IntegerOne, ModularOps,
-    NonZeroInt, NonZeroUint, Rounded, Saturating, Scaled, Uint, UnsignedMath, Wrapping,
-    WrappingOps,
+    Decimal, FixedBits, FixedBytes, FixedHash, HalfEven, Int, NonZeroInt, NonZeroUint, Rounded,
+    Saturating, Scaled, Uint, Wrapping,
+    traits::{
+      ArrayInteger, ExtendedGcd, FixedByteSeq, FixedDecimal, FixedInteger, FromLimbs, IntegerMath,
+      IntegerOne, ModularOps, UnsignedMath, WrappingOps,
+    },
     typenum::{U0, U18, U20, U24, U32, U56, U60, U64, U160, U197, U200, U256, U320, U4096},
     web3::BoxedBloom,
   };

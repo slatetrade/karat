@@ -1,5 +1,6 @@
 use karat::{
-  BitWidth, Int, IntegerBits, Uint,
+  Int, Uint,
+  traits::{BitWidth, IntegerBits},
   typenum::{U9, U256},
 };
 

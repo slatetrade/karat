@@ -1,4 +1,7 @@
-use karat::{BinaryFloat, FloatSlice, RoundingMode};
+use karat::{
+  RoundingMode,
+  traits::{BinaryFloat, FloatSlice},
+};
 
 struct Weights;
 

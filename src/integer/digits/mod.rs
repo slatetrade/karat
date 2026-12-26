@@ -343,7 +343,7 @@ macro_rules! digit_methods {
 /// digit 0. A radix or a base outside its range panics, reporting the caller.
 ///
 /// ```
-/// use karat::{UnsignedDigits, u7};
+/// use karat::{traits::UnsignedDigits, u7};
 ///
 /// // The value of digits in a base, read back from those of the value.
 /// fn again<T: UnsignedDigits>(value: &T, base: u64) -> Option<T> {

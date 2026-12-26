@@ -1,4 +1,4 @@
-use karat::{ConstFixedInteger, FixedInteger};
+use karat::traits::{ConstFixedInteger, FixedInteger};
 
 // `FixedInteger` does not require `Copy`, so the second use of `value` is a use after a move.
 fn twice<T: FixedInteger>(value: T) -> T {

@@ -65,7 +65,10 @@ mod sealed {
 /// two types are.
 ///
 /// ```
-/// use karat::{BinaryFloat, FloatSource, RoundingMode, f8e5m2};
+/// use karat::{
+///   RoundingMode, f8e5m2,
+///   traits::{BinaryFloat, FloatSource},
+/// };
 ///
 /// /// The values in the format `T`, those beyond its range as its limits.
 /// fn quantize<S: FloatSource, T: BinaryFloat>(values: impl IntoIterator<Item = S>) -> Vec<T> {

@@ -27,7 +27,7 @@ mod sealed {
 /// an infinity and a NaN too. The buffer that a method writes is the slice that it is called on.
 ///
 /// ```
-/// use karat::{FloatSlice, RoundingMode, bf16, f8e4m3};
+/// use karat::{RoundingMode, bf16, f8e4m3, traits::FloatSlice};
 ///
 /// let floats = [1.0_f32, 0.3, -500.0];
 /// let mut weights = [bf16::ZERO; 3];

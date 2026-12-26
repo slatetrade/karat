@@ -42,12 +42,14 @@ use std::{
 };
 
 use karat::{
-  ArrayInteger, B256, CheckedCastFrom, CheckedOps, ExtendedGcd, FixedBits, FixedByteSeq,
-  FixedBytes, FixedInteger, FixedNonZero, FromLimbs, Int, IntegerBits, IntegerByteOrder,
-  IntegerFloat, IntegerMath, IntegerOne, ModularOps, NonZeroInt, NonZeroLimits, NonZeroUint,
-  Saturating, SaturatingOps, SignedBits, SignedFixedInteger, SignedNonZero, Uint, UnsignedBits,
-  UnsignedDigits, UnsignedFixedInteger, UnsignedMath, UnsignedNonZero, WidenFrom, Wrapping,
-  WrappingOps,
+  B256, FixedBits, FixedBytes, Int, NonZeroInt, NonZeroUint, Saturating, Uint, Wrapping,
+  traits::{
+    ArrayInteger, CheckedCastFrom, CheckedOps, ExtendedGcd, FixedByteSeq, FixedInteger,
+    FixedNonZero, FromLimbs, IntegerBits, IntegerByteOrder, IntegerFloat, IntegerMath, IntegerOne,
+    ModularOps, NonZeroLimits, SaturatingOps, SignedBits, SignedFixedInteger, SignedNonZero,
+    UnsignedBits, UnsignedDigits, UnsignedFixedInteger, UnsignedMath, UnsignedNonZero, WidenFrom,
+    WrappingOps,
+  },
   typenum::{U0, U7, U12, U100, U128, U130, U256},
 };
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
@@ -2596,9 +2598,9 @@ macro_rules! heap_decimal {
     };
 
     use karat::{
-      BinaryFloat, Decimal, DecimalFloat, DecimalOne, FixedDecimal, RoundingMode, Scaled,
-      SignedFixedDecimal,
+      Decimal, RoundingMode, Scaled,
       aliases::{f16, f128},
+      traits::{BinaryFloat, DecimalFloat, DecimalOne, FixedDecimal, SignedFixedDecimal},
       typenum::{U8, U10, U18, U58, U60, U320},
     };
 
@@ -3186,7 +3188,7 @@ fn work_stack_matches_cfg() {
 #[cfg(any(feature = "std", feature = "alloc"))]
 mod working_space {
   use karat::{
-    OverflowingOps,
+    traits::OverflowingOps,
     typenum::{U2048, U4096, U8192, U16384, U65536},
   };
 
@@ -4319,7 +4321,8 @@ mod fixed_hash {
   #[cfg(any(feature = "std", feature = "alloc"))]
   mod boxed {
     use karat::{
-      FixedByteSeq, FixedBytes, H256,
+      FixedBytes, H256,
+      traits::FixedByteSeq,
       typenum::{U0, U128, U160},
       web3::BoxedBloom,
     };
@@ -5515,7 +5518,8 @@ mod with_postgres_types {
 mod zeroize_allocations {
   use ::zeroize::{Zeroize, Zeroizing};
   use karat::{
-    Decimal, FixedDecimal, FixedHash, HalfEven, Rounded, Scaled,
+    Decimal, FixedHash, HalfEven, Rounded, Scaled,
+    traits::FixedDecimal,
     typenum::{U20, U56, U160, U4096},
     web3::BoxedBloom,
   };

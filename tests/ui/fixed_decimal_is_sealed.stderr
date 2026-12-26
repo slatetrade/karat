@@ -1,13 +1,13 @@
 error[E0277]: the trait bound `Local: karat::decimal::traits::sealed::Sealed` is not satisfied
-  --> tests/ui/fixed_decimal_is_sealed.rs:53:23
+  --> tests/ui/fixed_decimal_is_sealed.rs:54:23
    |
-53 | impl FixedDecimal for Local {
+54 | impl FixedDecimal for Local {
    |                       ^^^^^ unsatisfied trait bound
    |
 help: the trait `karat::decimal::traits::sealed::Sealed` is not implemented for `Local`
-  --> tests/ui/fixed_decimal_is_sealed.rs:15:1
+  --> tests/ui/fixed_decimal_is_sealed.rs:16:1
    |
-15 | struct Local;
+16 | struct Local;
    | ^^^^^^^^^^^^
 help: the following other types implement trait `karat::decimal::traits::sealed::Sealed`
   --> src/decimal/traits/mod.rs

@@ -7,11 +7,12 @@
 use core::fmt::Debug;
 
 use karat::{
-  BinaryFloat, Float, Ieee,
+  Float, Ieee,
   aliases::{f16, f128},
   bf16,
   db::{CanonicalText, DbError, TextValue},
   f4e2m1, f6e2m3, f6e3m2, f8e4m3, f8e5m2, f80,
+  traits::BinaryFloat,
   typenum::{U5, U10},
 };
 use karat_db_tests::{ASCENDING, Form, VALUES, ask, tables, texts};
