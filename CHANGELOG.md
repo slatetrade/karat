@@ -75,6 +75,7 @@ FIXES
   `UInt<UTerm, B0>`), preventing `Decimal::ONE` and empty products from exceeding `MAX`.
 - GraphQL scalar `is_valid` performs full value validation matching `parse`, so malformed scalar
   arguments are rejected during request validation before any resolver runs.
+- `FloatLayout` is sealed against downstream implementations with local storage types.
 
 # 0.1.0 (December 26th, 2026)
 

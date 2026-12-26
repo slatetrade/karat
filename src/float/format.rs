@@ -123,6 +123,9 @@ mod sealed {
     float_constants!(declare_constants![R]);
   }
 
+  /// Seals [`FloatLayout`](super::FloatLayout).
+  pub trait LayoutOf<Repr> {}
+
   /// Carries the value constants of the format `F` in the storage `R`, as its impls of
   /// [`FloatValues`].
   pub struct Values<F, R>(PhantomData<(F, R)>);
@@ -278,7 +281,15 @@ pub trait FloatRepr: sealed::FloatCore {}
 /// `F::Bits: FitsBits<R>`.
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
-pub trait FloatLayout<Repr>: BinaryFormat {}
+pub trait FloatLayout<Repr>: BinaryFormat + sealed::LayoutOf<Repr> {}
+
+impl<F, R> sealed::LayoutOf<R> for F
+where
+  F: BinaryFormat,
+  R: FloatRepr,
+  F::Bits: FitsBits<R>,
+{
+}
 
 impl<F, R> FloatLayout<R> for F
 where
