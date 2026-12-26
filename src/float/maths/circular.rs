@@ -233,7 +233,7 @@ const fn tan_pi_special(x: &Unpacked) -> Option<Value> {
 }
 
 /// Whether `|x|` is so small that `x^2` is below the precision.
-const fn is_tiny<F: Spec>(x: &Unpacked) -> bool {
+pub(super) const fn is_tiny<F: Spec>(x: &Unpacked) -> bool {
   bit_length(x) <= -(F::PRECISION.div_ceil(2) as i32)
 }
 
