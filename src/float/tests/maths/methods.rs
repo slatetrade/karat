@@ -25,7 +25,8 @@ macro_rules! second {
 macro_rules! compare_functions {
   ([$float:ident, $format:ident, $x:ident, $y:ident, $a:ident, $b:ident, $bits:ident] $(
     $(#[$rules:meta])+
-    $module:ident::$function:ident => $round:ident, $value:literal $(, $operand:ident)?;
+    $module:ident::$function:ident => $round:ident, $value:literal
+      $(, $operand:ident $(: $integer:ty)?)?;
   )+) => {$(
     let value = maths::$module::$function::<$format>($x $(, second!($operand, $y))?);
     let expected = rounded::<$format>(value);

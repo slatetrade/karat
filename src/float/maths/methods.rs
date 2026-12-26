@@ -3,7 +3,8 @@
 
 /// Passes the mathematical functions to the macro `$callback`, after the tokens `$args`. An entry
 /// has the rules on special operands as its docs, the function by its module, the name of its form
-/// with a mode, what it computes, and its second operand if it has one.
+/// with a mode, what it computes, and its second operand if it has one: a float of the same type,
+/// or an integer with its type.
 macro_rules! float_functions {
   ($callback:ident! $args:tt) => {
     $callback! { $args
@@ -93,21 +94,38 @@ macro_rules! float_functions {
   };
 }
 
+/// The type of a second operand: a float, or the integer that the list names.
+macro_rules! operand_type {
+  () => {
+    &Self
+  };
+  ($integer:ty) => {
+    $integer
+  };
+}
+
 /// Emits the functions of the list for a storage impl: each in a given mode, and to nearest, ties to
 /// even.
 macro_rules! float_methods {
   ([] $(
     $(#[$rules:meta])+
-    $module:ident::$function:ident => $round:ident, $value:literal $(, $operand:ident)?;
+    $module:ident::$function:ident => $round:ident, $value:literal
+      $(, $operand:ident $(: $integer:ty)?)?;
   )+) => {$(
     #[doc = concat!("Returns `", $value, "`, the exact value rounded once with `mode`.")]
     #[doc = ""]
     $(#[$rules])+
     #[must_use]
     #[inline]
-    pub const fn $round(&self $(, $operand: &Self)?, mode: RoundingMode) -> Self {
-      let value =
-        $crate::float::maths::$module::$function::<(E, M, C)>(self.word() $(, $operand.word())?);
+    pub const fn $round(
+      &self
+      $(, $operand: $crate::float::maths::methods::operand_type!($($integer)?))?,
+      mode: RoundingMode,
+    ) -> Self {
+      let value = $crate::float::maths::$module::$function::<(E, M, C)>(
+        self.word()
+        $(, $crate::float::maths::methods::operand_word!($operand $(, $integer)?))?
+      );
       Self::of_word($crate::float::maths::finish::<(E, M, C)>(value, mode))
     }
 
@@ -118,11 +136,26 @@ macro_rules! float_methods {
     )]
     #[must_use]
     #[inline]
-    pub const fn $function(&self $(, $operand: &Self)?) -> Self {
+    pub const fn $function(
+      &self
+      $(, $operand: $crate::float::maths::methods::operand_type!($($integer)?))?
+    ) -> Self {
       self.$round($($operand,)? RoundingMode::HalfEven)
     }
   )+};
 }
 
+/// The second operand as a function takes it: the bits of a float, or an integer.
+macro_rules! operand_word {
+  ($operand:ident) => {
+    $operand.word()
+  };
+  ($operand:ident, $integer:ty) => {
+    $operand
+  };
+}
+
 pub(in crate::float) use float_functions;
 pub(in crate::float) use float_methods;
+pub(in crate::float) use operand_type;
+pub(in crate::float) use operand_word;
