@@ -130,8 +130,9 @@ macro_rules! float_functions {
       circular::cos => cos_round, "cos(self)";
 
       /// The angle is in radians, however large. A zero comes back as it is, and an infinity gives
-      /// the default NaN. A NaN comes back quieted, and an unsupported [`X87`](crate::X87) operand
-      /// gives the default NaN.
+      /// the default NaN. Only `f16` has operands whose tangent is beyond its largest number,
+      /// `±177.5`. A NaN comes back quieted, and an unsupported [`X87`](crate::X87) operand gives
+      /// the default NaN.
       circular::tan => tan_round, "tan(self)";
 
       /// The angle is in half turns. It is exact for a multiple of 1/2: 1 or -1, and for an integer
