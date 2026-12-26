@@ -200,6 +200,17 @@ fn operand<const N: usize>(words: &mut Words, below: i64) -> (Approx<N, true>, D
   (Approx { value, err }, exact)
 }
 
+/// An integer that is not zero, of any length.
+fn integer(words: &mut Words) -> i32 {
+  let word = words.next();
+  let value = match word % 8 {
+    0 => i32::MIN,
+    1 => i32::MAX,
+    _ => (word >> 32) as i32 >> ((word >> 3) % 32),
+  };
+  if value == 0 { 1 } else { value }
+}
+
 /// Checks that the error which each operation states holds the exact result of exact operands.
 fn check_errors<const N: usize>(seed: u64) {
   let mut words = Words::new(seed);
@@ -231,6 +242,21 @@ fn check_errors<const N: usize>(seed: u64) {
       "root of {x:?}"
     );
     assert!(x.within(&high.times(&high)), "root of {x:?}");
+
+    let k = integer(&mut words);
+    // `x` is the magnitude since the root: the rules take the magnitude of `a` too.
+    let a = a.signed(a.value.neg);
+    let factor = Dyadic {
+      significand: BigInt::from(k),
+      exponent: 0,
+    };
+    let product = a.mul_int(k);
+    let error = x.times(&factor).minus(&Dyadic::of(&product.value));
+    assert!(error.within(&Dyadic::power(product.err)), "{x:?} * {k}");
+    let quotient = a.div_int(k);
+    let error = x.minus(&Dyadic::of(&quotient.value).times(&factor));
+    let most = Dyadic::power(quotient.err).times(&factor);
+    assert!(error.within(&most), "{x:?} / {k}");
 
     // What cancels has no error of its own.
     let nothing = a.add(&a.signed(true));

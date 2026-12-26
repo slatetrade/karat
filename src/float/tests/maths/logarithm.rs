@@ -119,7 +119,7 @@ fn check_evaluations<F: Spec>(model: Model, data: &[Stream]) {
       }
       "log" => {
         let step = if tier().is_full() { 1 } else { 101 };
-        for (x, base) in calls(model, stream).into_iter().step_by(step) {
+        for (x, base) in calls::<F>(model, stream).into_iter().step_by(step) {
           let Second::Float(base) = base else {
             panic!("a logarithm without a base");
           };

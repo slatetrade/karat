@@ -10,13 +10,15 @@
 //! or, for a precision above 64 bits, two more: its sign is `r & 1`, its exponent
 //! `E = low + (r >> 1) % (high - low + 1)`, and its significand `m` the other draws, the low 64
 //! bits first, cut to the `p` low bits with bit `p - 1` set: the value is `m * 2^(E - p)`. The
-//! ranges of an entry are `low` and `high` of the first operand, then of the second. Each call
-//! draws its operands in order.
+//! ranges of an entry are `low` and `high` of the first operand, then of the second. An integer
+//! takes one draw `r` and is `low + (r >> 1) % (high - low + 1)`. Each call draws its operands in
+//! order.
 
 pub(super) mod algebraic;
 pub(super) mod exponential;
 pub(super) mod logarithm;
 pub(super) mod logarithm_edges;
+pub(super) mod power;
 
 /// The second operand of a call.
 #[derive(Clone, Copy, Debug)]
@@ -25,6 +27,8 @@ pub(super) enum Second {
   None,
   /// The bits of a float.
   Float(u128),
+  /// An integer.
+  Integer(i32),
 }
 
 /// A function, and the digest of each block of its operands.

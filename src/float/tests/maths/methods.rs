@@ -13,10 +13,13 @@ use crate::{
   float::maths::{self, methods::float_functions},
 };
 
-/// The second operand of a function that has one.
+/// The second operand of a function that has one: `$value`, or a small integer from the bits `$y`.
 macro_rules! second {
-  ($operand:ident, $value:expr) => {
+  ($operand:ident, $y:ident, $value:expr) => {
     $value
+  };
+  ($operand:ident, $integer:ty, $y:ident, $value:expr) => {
+    <$integer>::from($y as i8)
   };
 }
 
@@ -28,18 +31,24 @@ macro_rules! compare_functions {
     $module:ident::$function:ident => $round:ident, $value:literal
       $(, $operand:ident $(: $integer:ty)?)?;
   )+) => {$(
-    let value = maths::$module::$function::<$format>($x $(, second!($operand, $y))?);
+    let value = maths::$module::$function::<$format>(
+      $x $(, second!($operand $(, $integer)?, $y, $y))?
+    );
     let expected = rounded::<$format>(value);
     assert_eq!(stringify!($round), concat!(stringify!($function), "_round"));
     for (index, mode) in MODES.into_iter().enumerate() {
-      let method = $float::$round(&$a $(, second!($operand, &$b))?, mode);
+      let method =
+        $float::$round(&$a $(, second!($operand $(, $integer)?, $y, &$b))?, mode);
       assert_eq!($bits(method), expected[index], stringify!($round));
-      let item = FloatMaths::$round(&$a $(, second!($operand, &$b))?, mode);
+      let item =
+        FloatMaths::$round(&$a $(, second!($operand $(, $integer)?, $y, &$b))?, mode);
       assert_eq!($bits(item), expected[index], stringify!($round));
       if matches!(mode, RoundingMode::HalfEven) {
-        let method = $float::$function(&$a $(, second!($operand, &$b))?);
+        let method =
+          $float::$function(&$a $(, second!($operand $(, $integer)?, $y, &$b))?);
         assert_eq!($bits(method), expected[index], stringify!($function));
-        let item = FloatMaths::$function(&$a $(, second!($operand, &$b))?);
+        let item =
+          FloatMaths::$function(&$a $(, second!($operand $(, $integer)?, $y, &$b))?);
         assert_eq!($bits(item), expected[index], stringify!($function));
       }
     }
