@@ -456,7 +456,7 @@ mod word;
 /// 64 to 192 bits, by the format, with a proved bound of the error. If the bound does not decide the
 /// rounding, and the value is not exact, it is evaluated again with more precision, up to 640 bits,
 /// which decide every operand. An operand picked at random needs that less than once in a billion
-/// calls. It takes ten to thirty times as long and, optimized, up to 2 KiB of stack, but no heap.
+/// calls. It takes ten to thirty times as long and, optimized, up to 3 KiB of stack, but no heap.
 ///
 /// ```
 /// # #[cfg(feature = "maths")]
