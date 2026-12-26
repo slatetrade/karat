@@ -292,6 +292,11 @@ impl<'a> Parsed<'a> {
   }
 }
 
+/// Whether `raw` shows a scale: a number of fraction digits that is not zero, whatever the digits.
+pub(crate) fn has_scale(raw: &[u8]) -> Result<bool, DbError> {
+  Ok(Parsed::new(raw)?.dscale != 0)
+}
+
 /// Appends to a number the digits of `groups` and then `count` digits of the value `tail`: calls
 /// `append(scale, chunk)` for each step, which makes `number * scale + chunk` of the number, and
 /// stops where it returns `None`. A step has up to 19 digits, those of four groups and of a tail of

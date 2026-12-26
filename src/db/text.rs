@@ -54,6 +54,19 @@ use crate::{
 /// - Give the column room for [`MAX_LEN`](Self::MAX_LEN) characters. A text that is cut can be the
 ///   canonical text of another value, as `123.45` is where `123.456` was written, and reading
 ///   cannot tell.
+///
+/// | SQL on the column | PostgreSQL, `text` |
+/// |---|---|
+/// | `=`, `<>`, `IN`, joins, `UNIQUE`, `GROUP BY`, `DISTINCT`, `count` | right |
+/// | `<`, `BETWEEN`, `ORDER BY`, range scans of an index, `max`, `min` | **by characters: 10 is less than 9** |
+/// | `sum`, `avg`, `+`, `*` in a query | an error |
+/// | `UPDATE t SET a = a + $1` | an error |
+/// | a number on the other side, `a > 5` | an error |
+///
+/// ```sql
+/// -- PostgreSQL, in any deterministic collation. A `varchar(n)` refuses a text that is too long.
+/// a text NOT NULL
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(transparent)]
 pub struct CanonicalText<T>(
