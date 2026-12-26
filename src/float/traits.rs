@@ -26,15 +26,27 @@ use crate::{
 };
 
 mod sealed {
-  use super::super::{
-    Float,
-    format::{Binary32, Binary64, FloatLayout, FloatRepr},
-    text::{self, Shortest},
+  use crate::{
+    float::{
+      Float,
+      format::{Binary32, Binary64, FloatLayout, FloatRepr, Spec},
+      text::{self, Shortest},
+    },
+    layout::Token,
   };
-  use crate::layout::Token;
 
-  /// Seals the float traits: only `Float`, `f32` and `f64` implement them.
-  pub trait Sealed {
+  /// Seals the float traits: only `Float`, `f32` and `f64` implement them. It gives the conversions
+  /// of slices the format and the bits of an element, and the decimals the shortest text of a value.
+  pub trait Sealed: Sized {
+    /// The format.
+    type Format: Spec;
+
+    /// The bits, zero above those of the format.
+    fn word(self, token: Token) -> u128;
+
+    /// The float with the bits `word`, which must be an encoding of the format.
+    fn from_word(word: u128, token: Token) -> Self;
+
     /// The shortest decimal of the magnitude of the value, or zero for a zero. Requires a finite
     /// value.
     fn shortest(&self, token: Token) -> Shortest;
@@ -45,6 +57,18 @@ mod sealed {
     (E, M, C): FloatLayout<R>,
     R: FloatRepr,
   {
+    type Format = (E, M, C);
+
+    #[inline(always)]
+    fn word(self, token: Token) -> u128 {
+      self.repr.word(token)
+    }
+
+    #[inline(always)]
+    fn from_word(word: u128, token: Token) -> Self {
+      Self::wrap(R::from_word(word, token))
+    }
+
     #[inline]
     fn shortest(&self, token: Token) -> Shortest {
       text::shortest_of::<(E, M, C)>(self.repr.word(token))
@@ -52,6 +76,18 @@ mod sealed {
   }
 
   impl Sealed for f32 {
+    type Format = Binary32;
+
+    #[inline(always)]
+    fn word(self, _: Token) -> u128 {
+      self.to_bits() as u128
+    }
+
+    #[inline(always)]
+    fn from_word(word: u128, _: Token) -> Self {
+      Self::from_bits(word as u32)
+    }
+
     #[inline]
     fn shortest(&self, _: Token) -> Shortest {
       text::shortest_of::<Binary32>(u128::from(f32::to_bits(*self)))
@@ -59,6 +95,18 @@ mod sealed {
   }
 
   impl Sealed for f64 {
+    type Format = Binary64;
+
+    #[inline(always)]
+    fn word(self, _: Token) -> u128 {
+      self.to_bits() as u128
+    }
+
+    #[inline(always)]
+    fn from_word(word: u128, _: Token) -> Self {
+      Self::from_bits(word as u64)
+    }
+
     #[inline]
     fn shortest(&self, _: Token) -> Shortest {
       text::shortest_of::<Binary64>(u128::from(f64::to_bits(*self)))

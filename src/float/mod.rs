@@ -9,6 +9,7 @@ pub use format::{
   BinaryFormat, FiniteOnly, FloatEncoding, FloatLayout, FloatRepr, Ieee, InfinityEncoding,
   NanEncoding, NanOnly, X87,
 };
+pub use slice::FloatSlice;
 pub use traits::{BinaryFloat, FloatInfinity, FloatNan};
 
 use constants::float_constants;
@@ -29,6 +30,7 @@ mod round;
 pub(crate) mod sample;
 #[cfg(feature = "serde")]
 mod serde;
+mod slice;
 mod storage;
 pub(crate) mod text;
 mod traits;

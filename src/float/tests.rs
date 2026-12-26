@@ -38,6 +38,7 @@ mod sample;
 mod serde;
 mod shortest;
 mod sign;
+mod slice;
 mod text;
 mod traits;
 mod widen;

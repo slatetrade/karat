@@ -1,0 +1,23 @@
+[package]
+name = "karat-vector"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Conversions of slices of floats, whose instructions a CI step lists. Never run."
+
+[lib]
+path = "src/lib.rs"
+test = false
+doctest = false
+bench = false
+
+# A workspace of its own: karat's manifest is a workspace root, and this package is not one of its
+# members.
+[workspace]
+
+[dependencies]
+karat = { path = "../..", default-features = false }
+
+[profile.release]
+opt-level = 3
+codegen-units = 1

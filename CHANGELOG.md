@@ -119,6 +119,10 @@ FEATURES
   `round_from_float` reads the exact binary value of a float of any format, as `round_from_f128`
   does in a `const fn`, and `from_float_shortest` its shortest text; each rounds once.
   `DecimalFloat` has them, for generic code, for `Scaled` and for the heap storages.
+- `FloatSlice`: conversions between slices of any two floats, `f32` and `f64` included:
+  `cast_from_slice`, `round_from_slice` and `saturating_from_slice` write into a slice, and with
+  the `std` or the `alloc` feature `cast_to_vec` returns a `Vec`. Each element is what the
+  conversion of the single value gives.
 
 PERFORMANCE
 

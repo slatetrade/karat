@@ -673,6 +673,10 @@
 //! assert_eq!(f80::from_le_bytes(one_bytes).class(), FloatClass::PositiveNormal);
 //! ```
 //!
+//! [`FloatSlice`] converts whole slices between any two floats, `f32` and `f64` included, as in
+//! `weights.cast_from_slice(&floats)`. Each element is what the conversion of the single value
+//! gives.
+//!
 //! # Atomics
 //!
 //! [`Atomic<T>`](Atomic) provides lock-free atomic integers for [`Uint`] and [`Int`] of 1 to 64
@@ -1528,7 +1532,7 @@ pub use decimal::{
 pub use decimal::{DecimalMaths, MathsError};
 pub use float::{
   BinaryFloat, BinaryFormat, FiniteOnly, Float, FloatClass, FloatEncoding, FloatExceptions,
-  FloatInfinity, FloatLayout, FloatNan, FloatRepr, FloatSource, FloatWidenFrom, Ieee,
+  FloatInfinity, FloatLayout, FloatNan, FloatRepr, FloatSlice, FloatSource, FloatWidenFrom, Ieee,
   InfinityEncoding, IntFromFloat, NanEncoding, NanOnly, ParseFloatError, ParseFloatErrorKind, X87,
 };
 pub use hash::{Abbr, FixedHash, HashBytes, HashBytesArray};

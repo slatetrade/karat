@@ -53,6 +53,8 @@ jobs:
       run: cargo fmt --manifest-path ci/atomics/Cargo.toml -- --check
     - name: Check the formatting of the database tests
       run: cargo fmt --manifest-path ci/db/Cargo.toml -- --check
+    - name: Check the formatting of the slice conversions of ci/vector
+      run: cargo fmt --manifest-path ci/vector/Cargo.toml -- --check
 
 
   # Apply clippy lints
@@ -496,6 +498,16 @@ jobs:
         cargo hack build --each-feature --exclude-features "$drivers"
         cargo hack build --feature-powerset --depth 2 --group-features alloy-primitives,async-graphql --group-features bytemuck,zerocopy --exclude-features "$drivers"
         cargo build --features "$features"
+    # Whether a loop runs on a vector unit shows in its instructions alone. The step lists them, and
+    # never judges a count.
+    - name: List the packed instructions of the slice conversions
+      shell: bash
+      run: |
+        for cpu in x86-64 x86-64-v3; do
+          RUSTFLAGS="$RUSTFLAGS -C target-cpu=$cpu" cargo rustc --release --lib \
+            --manifest-path ci/vector/Cargo.toml --target-dir "ci/vector/target/$cpu" -- --emit asm
+          python3 ci/vector/report.py "$cpu" "ci/vector/target/$cpu"/release/deps/karat_vector-*.s
+        done
   
   # The feature sets take hours one after the other, so three jobs share them. The first one also
   # runs the steps after them.
