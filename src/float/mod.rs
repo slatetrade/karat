@@ -9,6 +9,8 @@ pub use format::{
   BinaryFormat, FiniteOnly, FloatEncoding, FloatLayout, FloatRepr, Ieee, InfinityEncoding,
   NanEncoding, NanOnly, X87,
 };
+#[cfg(feature = "maths")]
+pub use maths::FloatMaths;
 pub use slice::FloatSlice;
 pub use traits::{BinaryFloat, FloatInfinity, FloatNan};
 
@@ -23,6 +25,8 @@ mod division;
 mod error;
 mod exceptions;
 mod format;
+#[cfg(feature = "maths")]
+mod maths;
 mod parse;
 mod power;
 mod round;
@@ -439,6 +443,42 @@ mod word;
 /// themselves for [`FiniteOnly`]. A NaN returns itself quieted, an unsupported [`X87`] encoding
 /// returns the default NaN, and every [`X87`] result is canonical.
 ///
+/// # Mathematical functions
+///
+/// With the `maths` feature, the formats that have NaNs have mathematical functions, `const fn`s of
+/// every storage: `hypot`, the length of a hypotenuse, and `recip_sqrt`, the reciprocal of a square
+/// root. The `_round` form of each, as `hypot_round`, takes a
+/// [`RoundingMode`](crate::RoundingMode), and the short one rounds to nearest, ties to even. The
+/// trait `FloatMaths` has them for generic code.
+///
+/// Every function returns the exact mathematical value rounded once, as [Rounding](#rounding)
+/// describes, with the same bits on every target, at run time and in a constant. It is evaluated in
+/// 64 to 192 bits, by the format, with a proved bound of the error. If the bound does not decide the
+/// rounding, and the value is not exact, it is evaluated again with more precision, up to 640 bits,
+/// which decide every operand. An operand picked at random needs that less than once in a billion
+/// calls. It takes ten to thirty times as long and, optimized, up to 3 KiB of stack, but no heap.
+///
+/// ```
+/// # #[cfg(feature = "maths")]
+/// # {
+/// use karat::{RoundingMode, aliases::f16, f8e4m3};
+///
+/// // The squares are beyond the range, and the root of their sum is not.
+/// let (x, y) = (f16::from_f64(300.0), f16::from_f64(400.0));
+/// assert!((x * x).is_infinite());
+/// assert!(x.hypot(&y) == f16::from_f64(500.0));
+/// // One rounding, where the root and its reciprocal round twice.
+/// let x = f16::from_f64(17.0);
+/// assert_eq!(x.recip_sqrt().to_bits(), 0x33c3);
+/// assert_eq!(x.sqrt().recip().to_bits(), 0x33c2);
+/// // In a constant, in any mode.
+/// const DIAGONAL: f16 = f16::ONE.hypot_round(&f16::ONE, RoundingMode::Up);
+/// assert_eq!(DIAGONAL.to_bits(), 0x3da9);
+/// // E4M3 has no infinity: the reciprocal root of a zero is its NaN.
+/// assert!(f8e4m3::ZERO.recip_sqrt().is_nan());
+/// # }
+/// ```
+///
 /// # Text
 ///
 /// [`Display`](core::fmt::Display), [`Debug`](core::fmt::Debug), [`LowerExp`](core::fmt::LowerExp)
@@ -791,15 +831,6 @@ mod word;
 /// assert!((f8e4m3::ONE / f8e4m3::ZERO).is_nan());
 /// assert_eq!(f16::from_f64(10.0).frexp().1, 4); // 0.625 * 2^4
 /// ```
-#[cfg_attr(
-  feature = "zerocopy",
-  derive(
-    zerocopy::Immutable,
-    zerocopy::IntoBytes,
-    zerocopy::KnownLayout,
-    zerocopy::Unaligned
-  )
-)]
 ///
 /// ```
 /// use karat::aliases::f16;
@@ -809,6 +840,15 @@ mod word;
 /// assert!(x * y + f16::NEG_ONE == f16::ZERO);
 /// assert_eq!(x.mul_add(&y, &f16::NEG_ONE).to_bits(), 0x8010); // -2^-20
 /// ```
+#[cfg_attr(
+  feature = "zerocopy",
+  derive(
+    zerocopy::Immutable,
+    zerocopy::IntoBytes,
+    zerocopy::KnownLayout,
+    zerocopy::Unaligned
+  )
+)]
 #[repr(transparent)]
 pub struct Float<
   Exponent,
@@ -818,15 +858,11 @@ pub struct Float<
 > {
   // The `1 + Exponent + Significand` bits of the encoding, sign on top; every bit of `Repr` at
   // index `BITS` or above is zero. A logical invariant, as `Uint`'s is: no `unsafe` code relies
-  // on it. Only this module and its submodules write the field. A mutable view of the bits writes
-  // it too, and exists only where the format fills `Repr`, so that every value of `Repr` is a
-  // float.
-  // on it. Only this module and its submodules write the field.
-  // With the `bytemuck` feature other crates write the bytes of the storage too: zero bytes at any
-  // width, and other bytes only at a width that fills the storage, where every bit pattern is a
-  // value.
   // on it. Only this module, its submodules, and the atomics in `atomic`, with the storage that a
-  // cell holds, which is always that of a value of the format, write the field.
+  // cell holds, which is always that of a value of the format, write the field. A mutable view of
+  // the bits writes it too, and exists only where the format fills `Repr`, so that every value of
+  // `Repr` is a float. With the `bytemuck` feature other crates write the bytes of the storage:
+  // zero bytes at any width, and other bytes only at a width that fills the storage.
   pub(crate) repr: Repr,
   format: PhantomData<(Exponent, Significand, Encoding)>,
 }

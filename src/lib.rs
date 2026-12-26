@@ -702,15 +702,14 @@
 //! [`AtomicFloat`], with an alias for each format, such as `AtomicF16`, holds a [`Float`], and
 //! [`AtomicF32`] and [`AtomicF64`] hold the native floats, with `fetch_add`, `fetch_sub`,
 //! `fetch_max`, `fetch_min`, `fetch_neg` and `fetch_abs`. `AtomicF80` and `AtomicF128` need the
-//! `portable-atomic` feature. [`AtomicBits`] provides atomic [`FixedBits`], sets of flags, with `fetch_and`, `fetch_or`,
-//! `fetch_xor` and `fetch_nand`, and with `bit_set`, `bit_clear` and `bit_toggle`, which change one
-//! bit and return its previous value. With the `serde` feature, `Atomic<T>` serializes and
-//! deserializes as `T`. With `schemars` it has the schema of `T`, and with `zeroize` a wipe leaves
-//! a zero in it.
-//! bit and return its previous value. [`Atomic::get_mut`] and [`Atomic::get_mut_slice`] lend the
-//! values in atomics, [`Atomic::from_mut`] and [`Atomic::from_mut_slice`] lend values as atomics
-//! where the alignments agree, and [`Atomic::from_ptr`] makes an atomic of a pointer, as core's
-//! do. With the `serde` feature, `Atomic<T>` serializes and deserializes as `T`.
+//! `portable-atomic` feature. [`AtomicBits`] provides atomic [`FixedBits`], sets of flags, with
+//! `fetch_and`, `fetch_or`, `fetch_xor` and `fetch_nand`, and with `bit_set`, `bit_clear` and
+//! `bit_toggle`, which change one bit and return its previous value. [`Atomic::get_mut`] and
+//! [`Atomic::get_mut_slice`] lend the values in atomics, [`Atomic::from_mut`] and
+//! [`Atomic::from_mut_slice`] lend values as atomics where the alignments agree, and
+//! [`Atomic::from_ptr`] makes an atomic of a pointer, as core's do. With the `serde` feature,
+//! `Atomic<T>` serializes and deserializes as `T`. With `schemars` it has the schema of `T`, and
+//! with `zeroize` a wipe leaves a zero in it.
 //!
 //! ```
 //! use core::sync::atomic::Ordering;
@@ -1145,7 +1144,9 @@
 //!   output regardless of `generator.contract()`:
 //!   - [`Decimal`] and [`Scaled`] emit `"type": "string"` with exact decimal patterns, in which a
 //!     `Scaled` may show zeros beyond the fraction digits of its type, `"x-rust-type"`,
-//!     `"x-karat-digits"`, and distinct signed/unsigned schema names and IDs.
+//!     `"x-karat-digits"`, and distinct signed/unsigned schema names and IDs. The pattern of a
+//!     `Scaled` does not count the zeros at the end: a text of more than 65535 fraction digits
+//!     passes it and does not read.
 //!   - [`FixedBits`], [`FixedBytes`], and [`FixedHash`] emit `"type": "string"` matching `"^0x$"`
 //!     at zero bits or `"^0x[0-9a-fA-F]*$"`, with the first digits bounded for a width that is no
 //!     multiple of 8, and exact `minLength` / `maxLength`.
@@ -1207,7 +1208,7 @@
 //! crate. None but `diesel-sqlite` links the library of its database: `diesel` has no backend for
 //! SQLite without it, so that of the system is linked, or the one that the feature `bundled` of
 //! `libsqlite3-sys` builds. Beside the storage of a value and the buffer of `diesel`, bytes take
-//! one heap block, and so does an integer of more than 4119 bits in a `Numeric`.
+//! one heap block, and so do a text on SQLite and an integer of more than 4119 bits in a `Numeric`.
 //!
 //! # Optional `zeroize` integration
 //!
@@ -1236,7 +1237,8 @@
 //!   unwinding, without another allocation: the working space of wide arithmetic, where it is on
 //!   the heap (see [Working space](#working-space)), the digits that the iterator of `to_base_be`
 //!   holds, the groups of a long integer that is written as a `NUMERIC`, and the bytes of a value
-//!   that `diesel` copies into its buffer. A buffer that an operation returns is the caller's.
+//!   that `diesel` copies into its buffer. On SQLite `diesel` takes that block, or that of a text,
+//!   as it is, and does not zero it. A buffer that an operation returns is the caller's.
 //! - **Nothing on the stack is zeroed:** not the working space that stays there, which is all of it
 //!   up to [`WORK_STACK`], and at every width in a `const fn` and in an inline storage without
 //!   `small-stack`; not the copies of operands; and not a result, which is built on the stack and
@@ -1574,11 +1576,12 @@ pub use decimal::{
 #[cfg(feature = "maths")]
 #[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
 pub use decimal::{DecimalMaths, MathsError};
+#[cfg(feature = "maths")]
+#[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
+pub use float::FloatMaths;
 pub use float::{
-  BinaryFloat, BinaryFormat, FiniteOnly, Float, FloatClass, FloatEncoding, FloatInfinity,
-  FloatLayout, FloatNan, FloatRepr, FloatSlice, FloatSource, FloatWidenFrom, Ieee,
   BinaryFloat, BinaryFormat, FiniteOnly, Float, FloatClass, FloatEncoding, FloatExceptions,
-  FloatInfinity, FloatLayout, FloatNan, FloatRepr, FloatSource, FloatWidenFrom, Ieee,
+  FloatInfinity, FloatLayout, FloatNan, FloatRepr, FloatSlice, FloatSource, FloatWidenFrom, Ieee,
   InfinityEncoding, IntFromFloat, NanEncoding, NanOnly, ParseFloatError, ParseFloatErrorKind, X87,
 };
 pub use hash::{Abbr, FixedHash, HashBytes, HashBytesArray};

@@ -615,7 +615,10 @@ macro_rules! kernels {
       /// either is unsupported, and otherwise the first NaN, quieted. The operation is invalid if
       /// either is signaling, as an unsupported one is.
       #[inline(always)]
-      const fn propagate<F: Spec>(a: $word, b: $word) -> Option<Packed<$word>> {
+      pub(in crate::float) const fn propagate<F: Spec>(
+        a: $word,
+        b: $word,
+      ) -> Option<Packed<$word>> {
         let nan = if is_unsupported::<F>(a) || is_unsupported::<F>(b) {
           default_nan::<F>()
         } else if is_nan::<F>(a) {

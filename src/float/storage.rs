@@ -3,6 +3,8 @@
 
 use core::{cmp::Ordering, num::FpCategory};
 
+#[cfg(feature = "maths")]
+use super::maths::methods::float_maths_methods;
 use super::{
   Float, FloatClass, FloatExceptions, ParseFloatError,
   constants::{self, float_constants},
@@ -1425,6 +1427,15 @@ macro_rules! float_storage {
       float_arithmetic_methods!();
       float_arithmetic_status_methods!();
     }
+
+    #[cfg(feature = "maths")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
+    impl<E, M, C: NanEncoding> Float<E, M, C, $repr>
+    where
+      (E, M, C): FloatLayout<$repr>,
+    {
+      float_maths_methods!();
+    }
   };
   ([$limb:ident; N], $layer:ident) => {
     impl<const N: usize> FloatCore for [$limb; N] {
@@ -1704,6 +1715,15 @@ macro_rules! float_storage {
     {
       float_arithmetic_methods!();
       float_arithmetic_status_methods!();
+    }
+
+    #[cfg(feature = "maths")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
+    impl<E, M, C: NanEncoding, const N: usize> Float<E, M, C, [$limb; N]>
+    where
+      (E, M, C): FloatLayout<[$limb; N]>,
+    {
+      float_maths_methods!();
     }
   };
 }
