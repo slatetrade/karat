@@ -1,13 +1,13 @@
 error[E0277]: the trait bound `Weights: karat::float::slice::sealed::Sealed` is not satisfied
- --> tests/ui/heap/float_slice_is_sealed.rs:6:21
+ --> tests/ui/heap/float_slice_is_sealed.rs:9:21
   |
-6 | impl FloatSlice for Weights {
+9 | impl FloatSlice for Weights {
   |                     ^^^^^^^ unsatisfied trait bound
   |
 help: the trait `karat::float::slice::sealed::Sealed` is not implemented for `Weights`
- --> tests/ui/heap/float_slice_is_sealed.rs:3:1
+ --> tests/ui/heap/float_slice_is_sealed.rs:6:1
   |
-3 | struct Weights;
+6 | struct Weights;
   | ^^^^^^^^^^^^^^
 help: the trait `karat::float::slice::sealed::Sealed` is implemented for `[F]`
  --> src/float/slice.rs

@@ -1,12 +1,12 @@
 error[E0368]: binary assignment operation `+=` cannot be applied to type `Decimal<I, F, R>`
-  --> tests/ui/storage_has_no_compound_assignment.rs:11:3
+  --> tests/ui/storage_has_no_compound_assignment.rs:14:3
    |
-11 |   total += value;
+14 |   total += value;
    |   -----^^^^^^^^^
    |   |
    |   cannot use `+=` on type `Decimal<I, F, R>`
    |
 help: consider further restricting type parameter `R` with trait `MutableStorage`
    |
- 8 |   R: Storage + karat::traits::MutableStorage,
-   |              +++++++++++++++++++++++
+11 |   R: Storage + karat::traits::MutableStorage,
+   |              +++++++++++++++++++++++++++++++

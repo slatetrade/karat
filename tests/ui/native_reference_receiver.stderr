@@ -21,7 +21,7 @@ note: the `checked_next_multiple_of` call is resolved to the method in `karat::t
   --> tests/ui/native_reference_receiver.rs:10:15
    |
  1 | use karat::traits::CheckedOps;
-   |     ----------------- `karat::traits::CheckedOps` imported here
+   |     ------------------------- `karat::traits::CheckedOps` imported here
 ...
 10 |     let _ = x.checked_next_multiple_of(2);
    |               ^^^^^^^^^^^^^^^^^^^^^^^^ refers to `karat::traits::CheckedOps::checked_next_multiple_of`

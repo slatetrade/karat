@@ -1,7 +1,7 @@
 error[E0277]: `widen` cannot reduce the number of integral digits
-  --> tests/ui/widen_to_fewer_digits.rs:12:48
+  --> tests/ui/widen_to_fewer_digits.rs:13:48
    |
-12 |   let _fewer_integral: Decimal<U2, U8> = widen(Decimal::<U10, U8>::ZERO);
+13 |   let _fewer_integral: Decimal<U2, U8> = widen(Decimal::<U10, U8>::ZERO);
    |                                          ----- ^^^^^^^^^^^^^^^^^^^^^^^^ the target `Integral` is smaller than the source `Integral`
    |                                          |
    |                                          required by a bound introduced by this call
@@ -16,15 +16,15 @@ help: the trait `karat::layout::sealed::IntegralNotReduced` is implemented for `
    = note: required for `(UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>)` to implement `Widen<(UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>)>`
    = note: required for `Decimal<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, i64>` to implement `WidenTo<Decimal<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, i64>>`
 note: required by a bound in `widen`
-  --> tests/ui/widen_to_fewer_digits.rs:6:13
+  --> tests/ui/widen_to_fewer_digits.rs:7:13
    |
- 6 | fn widen<T: WidenTo<U>, U>(value: T) -> U {
+ 7 | fn widen<T: WidenTo<U>, U>(value: T) -> U {
    |             ^^^^^^^^^^ required by this bound in `widen`
 
 error[E0277]: `widen` cannot reduce the number of fraction digits
-  --> tests/ui/widen_to_fewer_digits.rs:13:49
+  --> tests/ui/widen_to_fewer_digits.rs:14:49
    |
-13 |   let _fewer_fraction: Decimal<U10, U4> = widen(Decimal::<U10, U8>::ZERO);
+14 |   let _fewer_fraction: Decimal<U10, U4> = widen(Decimal::<U10, U8>::ZERO);
    |                                           ----- ^^^^^^^^^^^^^^^^^^^^^^^^ the target `Fraction` is smaller than the source `Fraction`
    |                                           |
    |                                           required by a bound introduced by this call
@@ -39,7 +39,7 @@ help: the trait `karat::layout::sealed::FractionNotReduced` is implemented for `
    = note: required for `(UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>)` to implement `Widen<(UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, UInt<UInt<UInt<UTerm, B1>, B0>, B0>)>`
    = note: required for `Decimal<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, i64>` to implement `WidenTo<Decimal<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, UInt<UInt<UInt<UTerm, B1>, B0>, B0>, i64>>`
 note: required by a bound in `widen`
-  --> tests/ui/widen_to_fewer_digits.rs:6:13
+  --> tests/ui/widen_to_fewer_digits.rs:7:13
    |
- 6 | fn widen<T: WidenTo<U>, U>(value: T) -> U {
+ 7 | fn widen<T: WidenTo<U>, U>(value: T) -> U {
    |             ^^^^^^^^^^ required by this bound in `widen`

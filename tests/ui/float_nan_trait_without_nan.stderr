@@ -20,4 +20,4 @@ note: required by a bound in `nan`
  --> tests/ui/float_nan_trait_without_nan.rs:1:11
   |
 1 | fn nan<T: karat::traits::FloatNan>() -> T {
-  |           ^^^^^^^^^^^^^^^ required by this bound in `nan`
+  |           ^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `nan`

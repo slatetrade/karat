@@ -2,7 +2,7 @@ error[E0046]: not all trait items implemented, missing: `Repr`, `BITS`, `EXPONEN
   --> tests/ui/inline/float_traits_are_sealed.rs:26:1
    |
 26 | impl karat::traits::BinaryFloat for MyFloat {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `Repr`, `BITS`, `EXPONENT_BITS`, `SIGNIFICAND_BITS`, `EXPONENT_BIAS`, `RADIX`, `MANTISSA_DIGITS`, `DIGITS`, `MIN_EXP`, `MAX_EXP`, `MIN_10_EXP`, `MAX_10_EXP`, `ZERO`, `NEG_ZERO`, `ONE`, `NEG_ONE`, `MAX`, `MIN`, `MIN_POSITIVE`, `MIN_POSITIVE_SUBNORMAL`, `MAX_SUBNORMAL`, `EPSILON`, `to_bits`, `from_bits`, `try_from_bits`, `wrapping_from_bits`, `is_nan`, `is_infinite`, `is_finite`, `is_zero`, `is_normal`, `is_subnormal`, `is_sign_positive`, `is_sign_negative`, `is_canonical`, `classify`, `class`, `abs`, `neg`, `copysign`, `signum`, `total_cmp`, `max`, `min`, `maximum`, `minimum`, `clamp`, `round_to_integral`, `floor`, `ceil`, `trunc`, `round`, `round_ties_even`, `fract`, `next_up`, `next_down`, `to_f32`, `to_f64`, `round_to_f32`, `round_to_f64`, `to_f128`, `round_from`, `saturating_from`, `checked_from`, `exact_from`, `round_from_str`, `saturating_from_str`, `checked_from_str`, `exact_from_str` in implementation
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `Repr`, `BITS`, `EXPONENT_BITS`, `SIGNIFICAND_BITS`, `EXPONENT_BIAS`, `RADIX`, `MANTISSA_DIGITS`, `DIGITS`, `MIN_EXP`, `MAX_EXP`, `MIN_10_EXP`, `MAX_10_EXP`, `ZERO`, `NEG_ZERO`, `ONE`, `NEG_ONE`, `MAX`, `MIN`, `MIN_POSITIVE`, `MIN_POSITIVE_SUBNORMAL`, `MAX_SUBNORMAL`, `EPSILON`, `to_bits`, `from_bits`, `try_from_bits`, `wrapping_from_bits`, `is_nan`, `is_infinite`, `is_finite`, `is_zero`, `is_normal`, `is_subnormal`, `is_sign_positive`, `is_sign_negative`, `is_canonical`, `classify`, `class`, `abs`, `neg`, `copysign`, `signum`, `total_cmp`, `max`, `min`, `maximum`, `minimum`, `clamp`, `round_to_integral`, `floor`, `ceil`, `trunc`, `round`, `round_ties_even`, `fract`, `next_up`, `next_down`, `to_f32`, `to_f64`, `round_to_f32`, `round_to_f64`, `to_f128`, `round_from`, `saturating_from`, `checked_from`, `exact_from`, `round_from_str`, `saturating_from_str`, `checked_from_str`, `exact_from_str` in implementation
    |
    = help: implement the missing item: `type Repr = /* Type */;`
    = help: implement the missing item: `const BITS: u32 = 42;`
@@ -75,10 +75,10 @@ error[E0046]: not all trait items implemented, missing: `Repr`, `BITS`, `EXPONEN
    = help: implement the missing item: `fn exact_from_str(_: &str) -> Result<Self, karat::ParseFloatError> { todo!() }`
 
 error[E0277]: `MyFloat` does not convert into a float
-  --> tests/ui/inline/float_traits_are_sealed.rs:26:29
+  --> tests/ui/inline/float_traits_are_sealed.rs:26:37
    |
 26 | impl karat::traits::BinaryFloat for MyFloat {}
-   |                             ^^^^^^^ not a source of a float conversion
+   |                                     ^^^^^^^ not a source of a float conversion
    |
 help: the trait `FloatSource` is not implemented for `MyFloat`
   --> tests/ui/inline/float_traits_are_sealed.rs:4:1
@@ -105,10 +105,10 @@ note: required by a bound in `BinaryFloat`
    |     ^^^^^^^^^^^ required by this bound in `BinaryFloat`
 
 error[E0277]: the trait bound `MyFloat: karat::float::traits::sealed::Sealed` is not satisfied
-  --> tests/ui/inline/float_traits_are_sealed.rs:26:29
+  --> tests/ui/inline/float_traits_are_sealed.rs:26:37
    |
 26 | impl karat::traits::BinaryFloat for MyFloat {}
-   |                             ^^^^^^^ unsatisfied trait bound
+   |                                     ^^^^^^^ unsatisfied trait bound
    |
 help: the trait `karat::float::traits::sealed::Sealed` is not implemented for `MyFloat`
   --> tests/ui/inline/float_traits_are_sealed.rs:4:1
