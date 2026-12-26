@@ -1,6 +1,6 @@
-//! The powers of five that the text of the floats needs, as tables that the compiler builds, the
-//! products with them, and the logarithms that choose a power. A power of ten is one of five and a
-//! shift.
+//! The powers of five that writing and reading the text of the floats need, as tables that the
+//! compiler builds, the products with them, and the logarithms that choose a power. A power of ten
+//! is one of five and a shift.
 
 use crate::int::unsigned::b64;
 
@@ -25,9 +25,22 @@ pub(super) const fn floor_log2_pow5(exponent: i32) -> i32 {
 /// The largest power of five that a limb holds.
 const FIVE_27: u64 = 5u64.pow(27);
 
+/// A positive number known to a few units of its 128th bit.
+pub(super) struct Approximation {
+  /// The number is at least `(significand - below) * 2^exponent` and at most
+  /// `(significand + above) * 2^exponent`; the top bit of `significand` is set.
+  pub(super) significand: u128,
+  pub(super) exponent: i32,
+  pub(super) below: u128,
+  pub(super) above: u128,
+  /// Where `below` and `above` are zero, whether the number is more than its `significand` says,
+  /// by less than one unit. Otherwise `false`.
+  pub(super) sticky: bool,
+}
+
 /// The powers of the formats wider than 32 bits, in 256 bits.
 pub(super) mod wide {
-  use super::{FIVE_27, b64};
+  use super::{Approximation, FIVE_27, b64};
 
   /// The bits of a power.
   pub(in crate::float) const BITS: i32 = 256;
@@ -37,6 +50,8 @@ pub(super) mod wide {
   /// The first and the last entry of `POWERS`, in steps.
   const FIRST: i32 = -93;
   const LAST: i32 = 91;
+  /// The largest exponent of an exact power.
+  const EXACT: i32 = 110;
 
   /// `5^(54 * k)` for each `k` from `FIRST` to `LAST`: its top 256 bits, rounded up.
   static POWERS: [[u64; 4]; (LAST - FIRST + 1) as usize] = {
@@ -160,16 +175,50 @@ pub(super) mod wide {
     let left = product[3] & ((1 << shift) - 1) | product[2] | product[1] >> 56;
     whole | (left != 0) as u128
   }
+
+  /// `value * 10^exponent`, or with `more` a number above it by less than `10^exponent`. Requires
+  /// `value != 0`, at least `10^37` with `more`, and an exponent of [`power`].
+  pub(in crate::float) const fn approximate(
+    value: u128,
+    exponent: i32,
+    more: bool,
+  ) -> Approximation {
+    let zeros = value.leading_zeros();
+    let product = multiply(value << zeros, &power(exponent));
+    // The factors have their top bits set, so the product has 383 or 384 bits.
+    let shift = product[5].leading_zeros();
+    let top = (product[5] as u128) << 64 | product[4] as u128;
+    let significand = top << shift | (product[3] >> 63) as u128 & shift as u128;
+    // The bits below, less than one unit.
+    let rest = product[3] << shift | product[2] | product[1] | product[0] != 0;
+    let is_exact = matches!(exponent, 0..=EXACT);
+    // A power that is not exact is less than 3 units of its last bit too large, and the product so
+    // by a small part of one unit. The digits that follow add less than one to `value`: less than
+    // `2^(zeros + 1)` units.
+    let below = !is_exact as u128;
+    let above = if more { 1 + (2 << zeros) } else { below };
+    Approximation {
+      significand,
+      exponent: exponent + super::floor_log2_pow5(exponent) + 1 - zeros as i32 - shift as i32,
+      below,
+      above,
+      sticky: is_exact && !more && rest,
+    }
+  }
 }
 
 /// The powers of the formats of up to 32 bits, in 64 bits.
 pub(super) mod small {
+  use super::Approximation;
+
   /// The bits of a power.
   pub(in crate::float) const BITS: i32 = 64;
 
   /// The first and the last exponent of `POWERS`.
   const FIRST: i32 = -64;
   const LAST: i32 = 45;
+  /// The largest exponent of an exact power.
+  const EXACT: i32 = 27;
 
   /// `5^k` for each `k` from `FIRST` to `LAST`: its top 64 bits, rounded up.
   static POWERS: [u64; (LAST - FIRST + 1) as usize] = {
@@ -198,5 +247,31 @@ pub(super) mod small {
     // The product is less than `2^26` above the exact one.
     let left = (product as u64 & ((1 << shift) - 1)) >> 28;
     (product >> shift) as u32 | (left != 0) as u32
+  }
+
+  /// As the `approximate` of the wide powers, for a `value` of at least `10^18` with `more`.
+  pub(in crate::float) const fn approximate(
+    value: u64,
+    exponent: i32,
+    more: bool,
+  ) -> Approximation {
+    let zeros = value.leading_zeros();
+    let value = value << zeros;
+    let power = power(exponent);
+    // The factors have their top bits set, so the product, which is exact, has 127 or 128 bits.
+    let product = value as u128 * power as u128;
+    let shift = product.leading_zeros();
+    let is_exact = matches!(exponent, 0..=EXACT);
+    // A power that is not exact is less than one unit of its last bit too large. The digits that
+    // follow add less than one to the value.
+    let below = if is_exact { 0 } else { value as u128 };
+    let above = if more { (power as u128) << zeros } else { 0 };
+    Approximation {
+      significand: product << shift,
+      exponent: exponent + super::floor_log2_pow5(exponent) - 63 - zeros as i32 - shift as i32,
+      below: below << shift,
+      above: above << shift,
+      sticky: false,
+    }
   }
 }

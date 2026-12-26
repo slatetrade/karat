@@ -44,6 +44,15 @@ FEATURES
 - With the `postgres-types` feature, the forms of `karat::db`: `OrderedBytes` as `BYTEA`,
   `CanonicalText` as `TEXT` or `VARCHAR`, and `Coefficient` as `INT8`, which also reads `INT2`,
   `INT4` and a `NUMERIC` without a scale, as the `sum` of a `BIGINT` column is one.
+- `Float`:
+  - `parse`, `FromStr`, `round_from_str`, `saturating_from_str`, `checked_from_str` and
+    `exact_from_str` read the texts that `f64` reads, of any length and with any exponent, and
+    round once, in any `RoundingMode`; all but `FromStr` are `const fn`s of every storage, and
+    `BinaryFloat` has them for `f32` and `f64` too. They allocate nothing. The error is
+    `ParseFloatError`, whose `kind` is a `ParseFloatErrorKind`.
+  - The formats with NaNs, and `FloatNan`, have 21 mathematical constants, `PI` to
+    `FRAC_2_SQRT_PI`, named as in `core::f64::consts`, each rounded once to nearest.
+  - `to_degrees` and `to_radians`, for the formats with NaNs.
 
 # 0.1.0 (December 26th, 2026)
 
