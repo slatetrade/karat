@@ -8,6 +8,8 @@ extern crate alloc;
 
 use self::alloc::vec;
 
+#[cfg(any(feature = "postgres-types", feature = "sqlx-postgres"))]
+use super::number::Number;
 use super::{
   DbError,
   pg_numeric::{CHUNK, NBASE, NUMERIC_DSCALE_MAX, NUMERIC_NEG, NUMERIC_POS, lowest_place},
@@ -237,4 +239,78 @@ fn encode_in<U: UintCore, T>(
     return Err(DbError::OutOfRange);
   }
   Ok(write(&PgNumeric::new(groups, 0, 0, negative)))
+}
+
+/// The number in `raw`, in PostgreSQL's binary format for the built-in type `oid`: exact
+/// big-endian bytes for fixed-width integers and floats, or [`DbError::Malformed`] for any other
+/// length.
+#[cfg(any(feature = "postgres-types", feature = "sqlx-postgres"))]
+pub(crate) fn binary_number(oid: u32, raw: &[u8]) -> Result<Number<'_>, DbError> {
+  Ok(match oid {
+    21 => i64::from(i16::from_be_bytes(all_of(raw)?)).into(),
+    23 => i64::from(i32::from_be_bytes(all_of(raw)?)).into(),
+    20 => i64::from_be_bytes(all_of(raw)?).into(),
+    700 => f32::from_be_bytes(all_of(raw)?).into(),
+    701 => f64::from_be_bytes(all_of(raw)?).into(),
+    1700 => Number::Numeric(raw),
+    _ => return Err(DbError::UnexpectedType),
+  })
+}
+
+/// `raw` as an array, or the error of a value with more or fewer bytes than its type has.
+#[cfg(any(feature = "postgres-types", feature = "sqlx-postgres"))]
+fn all_of<const N: usize>(raw: &[u8]) -> Result<[u8; N], DbError> {
+  raw.try_into().map_err(|_| DbError::Malformed)
+}
+
+#[cfg(all(test, any(feature = "postgres-types", feature = "sqlx-postgres")))]
+mod tests {
+  use super::{DbError, Number, binary_number};
+
+  #[test]
+  fn binary_numbers_require_exact_wire_lengths() {
+    let zeros = [0u8; 16];
+    let cases: [(u32, usize); 5] = [
+      (21, 2),  // INT2
+      (23, 4),  // INT4
+      (20, 8),  // INT8
+      (700, 4), // FLOAT4
+      (701, 8), // FLOAT8
+    ];
+    for (oid, len) in cases {
+      for bad_len in [0, len - 1, len + 1, 2 * len] {
+        assert_eq!(
+          binary_number(oid, &zeros[..bad_len]).err(),
+          Some(DbError::Malformed),
+          "oid {oid}, len {bad_len}"
+        );
+      }
+    }
+
+    assert!(matches!(
+      binary_number(21, &(-1234_i16).to_be_bytes()),
+      Ok(Number::Int(-1234))
+    ));
+    assert!(matches!(
+      binary_number(23, &(-123_456_i32).to_be_bytes()),
+      Ok(Number::Int(-123_456))
+    ));
+    assert!(matches!(
+      binary_number(20, &(-1_234_567_890_123_i64).to_be_bytes()),
+      Ok(Number::Int(-1_234_567_890_123))
+    ));
+    assert!(matches!(
+      binary_number(700, &1.5_f32.to_be_bytes()),
+      Ok(Number::Real(v)) if v.to_bits() == 1.5_f32.to_bits()
+    ));
+    assert!(matches!(
+      binary_number(701, &(-2.5_f64).to_be_bytes()),
+      Ok(Number::Double(v)) if v.to_bits() == (-2.5_f64).to_bits()
+    ));
+    assert!(matches!(
+      binary_number(1700, &[1, 2]),
+      Ok(Number::Numeric(bytes)) if bytes == [1, 2]
+    ));
+    assert_eq!(binary_number(25, &[]).err(), Some(DbError::UnexpectedType));
+  }
 }

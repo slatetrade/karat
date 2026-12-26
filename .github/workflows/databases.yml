@@ -93,6 +93,8 @@ jobs:
           cargo test --test postgres_types --no-default-features --features postgres-types,triomphe
           cargo test --test allocations --features postgres-types,triomphe -- with_postgres_types
           cargo test --test allocations --features postgres-types,zeroize,triomphe -- zeroize_allocations
+          cargo test --lib --features sqlx-postgres -- db::
+          cargo test --lib --no-default-features --features sqlx-postgres -- db::
 
   postgres:
     name: postgres ${{ matrix.version }}
