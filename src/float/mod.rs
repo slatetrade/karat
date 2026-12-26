@@ -259,8 +259,13 @@ mod word;
 /// a native integer or its [`core::num::NonZero`], or a reference to one of them. It rounds the
 /// exact value of `x` once, whatever the two types are. `saturating_from`, `checked_from` and
 /// `exact_from` are the other forms of the table above, and `x.cast::<T>()` rounds to nearest,
-/// ties to even. These functions are generic, so they are not `const`; in a constant, convert
-/// through `f128`. A decimal reads a float back by its exact value or by its shortest text, with
+/// ties to even. These functions are generic, so they are not `const`; in a constant, convert a
+/// float, or an integer whose value `f128` holds, through `f128`. A wider integer (more than 113
+/// significant bits) and a decimal can round twice that way: `2^113 + 1` into
+/// [`bf16`](crate::bf16) with [`RoundingMode::Up`](crate::RoundingMode::Up) gives `0x7800` instead
+/// of `0x7801`, and `65520 - 10^-30` into `f16` an infinity instead of 65504. In a constant,
+/// convert their digits with `round_from_str` or `exact_from_str`, which are `const`. A decimal
+/// reads a float back by its exact value or by its shortest text, with
 /// [`round_from_float`](crate::Decimal::round_from_float) and
 /// [`from_float_shortest`](crate::Decimal::from_float_shortest).
 ///
