@@ -3,6 +3,8 @@
 
 mod decimal;
 mod float;
+#[cfg(feature = "maths")]
+mod functions;
 mod integer;
 #[cfg(feature = "maths")]
 mod powers;

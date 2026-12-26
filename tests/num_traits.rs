@@ -18,6 +18,9 @@ use karat::{
 
 #[path = "num_traits/floats.rs"]
 mod floats;
+#[cfg(feature = "maths")]
+#[path = "num_traits/functions.rs"]
+mod functions;
 
 fn assert_generic_unsigned_ring<T>(a: T, b: T, sum: T, prod: T)
 where
