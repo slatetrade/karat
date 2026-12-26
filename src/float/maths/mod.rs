@@ -28,6 +28,7 @@ pub(super) mod algebraic;
 pub(super) mod circular;
 pub(super) mod exponential;
 mod fixed;
+pub(super) mod inverse;
 mod ladder;
 pub(super) mod logarithm;
 pub(super) mod methods;

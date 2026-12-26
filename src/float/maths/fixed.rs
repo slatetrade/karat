@@ -4,6 +4,8 @@
 //! A *fraction* is `N` limbs for a number from 0 up to 1, least significant limb first. The errors
 //! count in units of its last place.
 
+use core::cmp::Ordering;
+
 use super::{Approx, BigFloat, one, table::Tables};
 use crate::{
   int::unsigned::b64,
@@ -51,11 +53,29 @@ const fn sum<const N: usize>(a: &[u64; N], b: &[u64; N]) -> [u64; N] {
   sum
 }
 
+/// `value * multiplier / 2^shift`, rounded down, modulo one, for a shift from 1 to 63.
+const fn scaled<const N: usize>(value: &[u64; N], multiplier: u64, shift: u32) -> [u64; N] {
+  let (product, above) = times(value, multiplier);
+  let mut result = b64::shift_right(&product, shift);
+  result[N - 1] |= above << (64 - shift);
+  result
+}
+
 /// The difference of two fractions, which is one.
 const fn difference<const N: usize>(a: &[u64; N], b: &[u64; N]) -> [u64; N] {
   let (difference, borrow) = b64::overflowing_sub(a, b);
   debug_assert!(!borrow, "a difference of fractions is below zero");
   difference
+}
+
+/// The distance of two fractions, and whether the first is the smaller one.
+const fn distance<const N: usize>(a: &[u64; N], b: &[u64; N]) -> ([u64; N], bool) {
+  let (above, is_below) = b64::overflowing_sub(a, b);
+  if is_below {
+    (difference(b, a), true)
+  } else {
+    (above, false)
+  }
 }
 
 /// A power series in a fraction, whose coefficients are entries of a table, `step` apart.
@@ -136,6 +156,13 @@ const COS: Series = Series {
   lowest: [[2, 2, 2], [10, 2, 2], [18, 10, 2]],
 };
 
+/// `1/3 - x/5 + x^2/7 - …` for `x < 2^-21`.
+const ATAN: Series = Series {
+  step: 2,
+  last: [5, 11, 17],
+  lowest: [[3, 3, 3], [7, 3, 3], [13, 7, 3]],
+};
+
 /// `2^62 / ln(2)`, rounded down.
 const INVERSE_LN_2: u64 = 0x5c55_1d94_ae0b_f85d;
 
@@ -158,11 +185,9 @@ const fn exp_fraction<const N: usize>(r: &[u64; N]) -> [u64; N] {
 /// `(1 + g) * multiplier / 2^shift - 1` for a fraction `g`, where that is a fraction, for a
 /// multiplier up to `2^shift` and a shift up to 20.
 const fn scaled_less_one<const N: usize>(g: &[u64; N], multiplier: u64, shift: u32) -> [u64; N] {
-  let (product, above) = times(g, multiplier);
-  let mut result = b64::shift_right(&product, shift);
+  let mut result = scaled(g, multiplier, shift);
   // Modulo one: a multiplier of `2^shift` adds nothing.
-  let high = result[N - 1] | above << (64 - shift);
-  result[N - 1] = high.wrapping_add(multiplier << (64 - shift));
+  result[N - 1] = result[N - 1].wrapping_add(multiplier << (64 - shift));
   result
 }
 
@@ -170,6 +195,18 @@ const fn scaled_less_one<const N: usize>(g: &[u64; N], multiplier: u64, shift: u
 const fn lessened<const N: usize>(value: &[u64; N], part: &[u64; N]) -> [u64; N] {
   let (rest, _) = b64::overflowing_sub(value, &high_product(value, part, N));
   rest
+}
+
+/// `1 - atan(v) / v`, for a fraction `v` below `2^-10.5`.
+const fn atan_part<const N: usize>(v: &[u64; N]) -> [u64; N] {
+  let square = high_product(v, v, N);
+  let series = ATAN.at(&square, Tables::<N>::INVERSES, true);
+  high_product(&square, &series, N)
+}
+
+/// The top three limbs of a positive number.
+const fn top_limbs<const N: usize>(x: &BigFloat<N>) -> Approx<3> {
+  Approx::exact(BigFloat::<3>::from_const(&x.mant, x.exp2, 3))
 }
 
 impl<const N: usize> Approx<N> {
@@ -464,5 +501,109 @@ impl<const N: usize> Approx<N> {
         err,
       },
     )
+  }
+
+  /// `atan(self / divisor)`, for two positive numbers, of which the divisor is not the smaller one.
+  ///
+  /// With the multiple `i/32` next to the quotient, `atan(n/d) = atan(i/32) + atan(n'/d')` for
+  /// `n' = n - d i/32` and `d' = d + n i/32`, and once more with `j/1024`. Those two are in the
+  /// tables, and the last quotient is below `2^-10.5` and has a short series.
+  ///
+  /// Bound: 21.3, 22.3 and 23.3 units of the last place for one, two and three limbs, or 6.8, 13.3
+  /// and 19.6 of its own last place for a quotient below `2^-12`, and twice the relative errors of
+  /// the operands.
+  pub(in crate::float) const fn atan(&self, divisor: &Self) -> Self {
+    let (n, d) = (&self.value, &divisor.value);
+    debug_assert!(!n.is_zero && !matches!(n.cmp_abs(d), Ordering::Greater));
+    if N > 3 {
+      return self.atan_again(divisor);
+    }
+    let width = 64 * N as i64;
+    let inexact = larger(self.relative_err(), divisor.relative_err()) + 1;
+    let apart = d.exp2 - n.exp2;
+    if apart >= 13 {
+      let quotient = n.div(d);
+      let v = b64::shift_right(&quotient.mant, -quotient.exp2 as u32);
+      let mant = lessened(&quotient.mant, &atan_part(&v));
+      let value = BigFloat::from_limbs_slice(&mant, false, N, quotient.exp2 - width);
+      let places = if N == 1 { 3 } else { 11 };
+      let err = value.exp2 + larger(places - width, inexact) + 1;
+      return Self { value, err };
+    }
+    // Both on one scale, on which the divisor is from 1/4 up to 1/2.
+    let d = b64::shift_right(&d.mant, 1);
+    let n = b64::shift_right(&n.mant, 1 + apart as u32);
+    let (high_n, high_d) = (n[N - 1] >> 32, d[N - 1] >> 32);
+    let i = (64 * high_n + high_d) / (2 * high_d);
+    let (n, d, is_below_i) = {
+      let (rest, is_below) = distance(&n, &scaled(&d, i, 5));
+      (rest, sum(&d, &scaled(&n, i, 5)), is_below)
+    };
+    let (high_n, high_d) = (n[N - 1] >> 32, d[N - 1] >> 32);
+    let j = (2048 * high_n + high_d) / (2 * high_d);
+    let (n, d, is_below_j) = {
+      let (rest, is_below) = distance(&n, &scaled(&d, j, 10));
+      (rest, sum(&d, &scaled(&n, j, 10)), is_below)
+    };
+    let last = if b64::is_zero(&n) {
+      n
+    } else {
+      let n = BigFloat::from_limbs_slice(&n, false, N, 0);
+      let quotient = n.div(&BigFloat::from_limbs_slice(&d, false, N, 0));
+      let v = b64::shift_right(&quotient.mant, -quotient.exp2 as u32);
+      lessened(&v, &atan_part(&v))
+    };
+    let step = &Tables::<N>::ATAN_1024[j as usize];
+    let rest = if is_below_j {
+      difference(step, &last)
+    } else {
+      sum(step, &last)
+    };
+    let step = &Tables::<N>::ATAN_32[i as usize];
+    let angle = if is_below_i {
+      difference(step, &rest)
+    } else {
+      sum(step, &rest)
+    };
+    let value = BigFloat::from_limbs_slice(&angle, false, N, -width);
+    Self {
+      value,
+      err: larger(5 - width, value.exp2 + inexact) + 1,
+    }
+  }
+
+  /// As [`atan`](Self::atan), in more than three limbs.
+  ///
+  /// With `y`, the angle in three limbs, `atan(n/d) = y + atan(z)` for
+  /// `z = (n cos(y) - d sin(y)) / (d cos(y) + n sin(y))`, whatever `y` is. `z` is below `2^-150`,
+  /// and three terms of its series leave out less than `2^-1050`.
+  const fn atan_again(&self, divisor: &Self) -> Self {
+    let first = top_limbs(&self.value).atan(&top_limbs(&divisor.value));
+    let exp2 = first.value.exp2 - 192;
+    let y = Self::exact(BigFloat::from_limbs_slice(
+      &first.value.mant,
+      false,
+      N,
+      exp2,
+    ));
+    let (sin, cos) = y.sin_cos();
+    let across = self.mul(&cos).sub(&divisor.mul(&sin));
+    if across.value.is_zero {
+      // The quotient is `y` itself, and so small that its angle is no other number of `N` limbs.
+      let err = across.err - divisor.value.exp2 + 2;
+      return y.add(&Self {
+        value: across.value,
+        err,
+      });
+    }
+    let z = across.div(&divisor.mul(&cos).add(&self.mul(&sin)));
+    let square = z.value.mul(&z.value);
+    let cube = z.value.mul(&square);
+    let fifth = cube.mul(&square).div_u64(5);
+    let rest = z.value.sub(&cube.div_u64(3)).add(&fifth);
+    y.add(&Self {
+      value: rest,
+      err: z.err + 1,
+    })
   }
 }

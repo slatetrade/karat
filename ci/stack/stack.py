@@ -137,6 +137,8 @@ FLOAT_OPS = [
     ("compound", "compound"),
     ("tan", "tan"),
     ("sin_cos", "sin_cos"),
+    ("acos", "acos"),
+    ("atan2", "atan2"),
     ("hypot", "hypot"),
     ("recip_sqrt", "recip_sqrt"),
 ]
