@@ -1,7 +1,8 @@
 //! Bit patterns of the value constants of each binary floating-point format, computed once as
 //! `u128` words, and the kernels on the bits: classification, sign, order, rounding, unpacking,
-//! arithmetic, integral rounding, neighbors and the shortest decimal digits, in a `u32` family for
-//! the formats of up to 32 bits and a `u128` family for the wider ones.
+//! arithmetic, division, remainders, square root, powers of two, integral rounding, neighbors and
+//! the shortest decimal digits, in a `u32` family for the formats of up to 32 bits and a `u128`
+//! family for the wider ones.
 
 use super::format::{Encoding, Spec};
 
@@ -130,7 +131,7 @@ macro_rules! kernels {
       use core::{cmp::Ordering, num::FpCategory};
 
       use super::super::{
-        FloatClass,
+        FloatClass, division,
         format::{Encoding, Spec},
         power,
         round::{Packed, Unpacked},
@@ -959,6 +960,238 @@ macro_rules! kernels {
       #[inline]
       pub(in crate::float) const fn mul<F: Spec>(a: $word, b: $word, mode: RoundingMode) -> $word {
         product::<F>(a, b, mode).bits
+      }
+
+      /// The infinity with the sign `negative`, or the NaN that stands for it where the encoding
+      /// has none.
+      #[inline(always)]
+      const fn unbounded<F: Spec>(negative: bool) -> $word {
+        overflow::<F>(negative, RoundingMode::Up).bits
+      }
+
+      /// `a / b`, rounded once with `mode`.
+      #[inline]
+      const fn quotient<F: Spec>(a: $word, b: $word, mode: RoundingMode) -> Packed<$word> {
+        if let Some(nan) = propagate::<F>(a, b) {
+          return unrounded(nan);
+        }
+        let negative = is_sign_negative::<F>(a) != is_sign_negative::<F>(b);
+        if is_infinite::<F>(a) || is_zero::<F>(b) {
+          let invalid = if is_infinite::<F>(a) {
+            is_infinite::<F>(b)
+          } else {
+            is_zero::<F>(a)
+          };
+          return unrounded(if invalid {
+            default_nan::<F>()
+          } else {
+            unbounded::<F>(negative)
+          });
+        }
+        if is_zero::<F>(a) || is_infinite::<F>(b) {
+          return unrounded(signed::<F>(negative, 0));
+        }
+        let (a, b) = (parts::<F>(a), parts::<F>(b));
+        // As far as gives the quotient `PRECISION + 1` or `PRECISION + 2` bits.
+        let shift = F::PRECISION + 1 + a.0.leading_zeros() - b.0.leading_zeros();
+        let (quotient, rest) = division::$family::divide::<F>(a.0, b.0, shift);
+        let exponent = a.1 - b.1 - shift as i32;
+        round_pack::<F>(negative, exponent, quotient, rest != 0, mode)
+      }
+
+      #[inline]
+      pub(in crate::float) const fn div<F: Spec>(a: $word, b: $word, mode: RoundingMode) -> $word {
+        quotient::<F>(a, b, mode).bits
+      }
+
+      /// `a - n * b`, which is exact, for the integer `n` next to `a / b`: the one toward zero, or
+      /// if `nearest` the nearest, the even one of two.
+      #[inline]
+      const fn residue<F: Spec>(a: $word, b: $word, nearest: bool) -> Packed<$word> {
+        if let Some(nan) = propagate::<F>(a, b) {
+          return unrounded(nan);
+        }
+        if is_infinite::<F>(a) || is_zero::<F>(b) {
+          return unrounded(default_nan::<F>());
+        }
+        let negative = is_sign_negative::<F>(a);
+        let (x, y) = (parts::<F>(a), parts::<F>(b));
+        let (negative, rest, exponent) = if is_infinite::<F>(b) || x.1 + 1 < y.1 {
+          // `|a|` is below half of `|b|`.
+          (negative, x.0, x.1)
+        } else {
+          let (rest, divisor, exponent, odd) = if x.1 < y.1 {
+            // One binade apart: `|a|` is below `|b|`, whose significand doubles at the exponent of
+            // `a`.
+            (x.0, y.0 << 1, x.1, false)
+          } else {
+            let (n, rest) = division::$family::divide::<F>(x.0, y.0, (x.1 - y.1) as u32);
+            (rest, y.0, y.1, n & 1 == 1)
+          };
+          let twice = rest << 1;
+          if nearest && (twice > divisor || (twice == divisor && odd)) {
+            (!negative, divisor - rest, exponent)
+          } else {
+            (negative, rest, exponent)
+          }
+        };
+        if rest == 0 {
+          return unrounded(signed::<F>(negative, 0));
+        }
+        // Below `2^PRECISION`, at an exponent of the format: nothing is rounded.
+        round_pack::<F>(negative, exponent, rest, false, RoundingMode::Down)
+      }
+
+      #[inline]
+      pub(in crate::float) const fn rem<F: Spec>(a: $word, b: $word) -> $word {
+        residue::<F>(a, b, false).bits
+      }
+
+      #[inline]
+      pub(in crate::float) const fn remainder<F: Spec>(a: $word, b: $word) -> $word {
+        residue::<F>(a, b, true).bits
+      }
+
+      /// The integer `n` of `a = n * b + r` with `0 <= r < |b|`, rounded once to nearest, ties to
+      /// even.
+      #[inline]
+      pub(in crate::float) const fn div_euclid<F: Spec>(a: $word, b: $word) -> $word {
+        if !is_finite::<F>(a) || is_zero::<F>(a) || is_nan::<F>(b) || is_zero::<F>(b) {
+          return quotient::<F>(a, b, RoundingMode::HalfEven).bits;
+        }
+        let negative = is_sign_negative::<F>(a) != is_sign_negative::<F>(b);
+        let (x, y) = (parts::<F>(a), parts::<F>(b));
+        if is_infinite::<F>(b) || x.1 < y.1 {
+          // `0 < |a| < |b|`.
+          let n = if is_sign_negative::<F>(a) {
+            super::one::<F>() as $word
+          } else {
+            0
+          };
+          return signed::<F>(negative, n);
+        }
+        let apart = (x.1 - y.1) as u32;
+        // The largest shift that keeps the quotient below `2^(BITS - 1)`. A quotient with that
+        // shift has more bits than the precision.
+        let most = $word::BITS - 2 + x.0.leading_zeros() - y.0.leading_zeros();
+        let shift = if apart < most { apart } else { most };
+        let above = apart - shift;
+        let (quotient, rest) = division::$family::divide::<F>(x.0, y.0, shift);
+        // The exact `|a / b|` is `(quotient + rest / |b|) * 2^above`. A negative `a` takes the
+        // integer above it.
+        let up = is_sign_negative::<F>(a) && rest != 0;
+        let (n, gap) = if up {
+          (quotient + 1, y.0 - rest)
+        } else {
+          (quotient, rest)
+        };
+        // `gap * 2^above < |b|`: no integer lies between `|a / b|` and `n * 2^above`, which is the
+        // result.
+        if gap <= (y.0 - 1).unbounded_shr(above) {
+          if n == 0 {
+            signed::<F>(negative, 0)
+          } else {
+            round_pack::<F>(negative, above as i32, n, false, RoundingMode::HalfEven).bits
+          }
+        } else {
+          round_pack::<F>(
+            negative,
+            above as i32,
+            quotient,
+            true,
+            RoundingMode::HalfEven,
+          )
+          .bits
+        }
+      }
+
+      /// The remainder `r` of `a = n * b + r` with `0 <= r < |b|`, rounded once to nearest, ties
+      /// to even.
+      #[inline]
+      pub(in crate::float) const fn rem_euclid<F: Spec>(a: $word, b: $word) -> $word {
+        let rest = residue::<F>(a, b, false).bits;
+        if is_zero::<F>(rest) || !is_sign_negative::<F>(rest) {
+          return rest;
+        }
+        // `rest` is exact, so this rounds once. A NaN passes through the sum as it is.
+        sum::<F>(rest, abs::<F>(b), false, 0, RoundingMode::HalfEven).bits
+      }
+
+      /// The square root of `a`, rounded once with `mode`.
+      #[inline]
+      const fn root<F: Spec>(a: $word, mode: RoundingMode) -> Packed<$word> {
+        if let Some(nan) = propagate::<F>(a, a) {
+          return unrounded(nan);
+        }
+        if is_zero::<F>(a) {
+          return unrounded(a);
+        }
+        if is_sign_negative::<F>(a) {
+          return unrounded(default_nan::<F>());
+        }
+        if is_infinite::<F>(a) {
+          return unrounded(a);
+        }
+        let (significand, exponent) = parts::<F>(a);
+        // The leading bit at the top of the word, or one below it to make the exponent even. The
+        // lowest bit is zero, so nothing is lost.
+        let zeros = significand.leading_zeros();
+        let (mut radicand, mut exponent) = (significand << zeros, exponent - zeros as i32);
+        if exponent & 1 == 1 {
+          radicand >>= 1;
+          exponent += 1;
+        }
+        let (root, scale, inexact) = division::$family::root::<F>(radicand);
+        round_pack::<F>(false, exponent / 2 - scale, root, inexact, mode)
+      }
+
+      #[inline]
+      pub(in crate::float) const fn sqrt<F: Spec>(a: $word, mode: RoundingMode) -> $word {
+        root::<F>(a, mode).bits
+      }
+
+      /// `a * 2^n`, rounded once with `mode`.
+      #[inline]
+      const fn scale<F: Spec>(a: $word, n: i32, mode: RoundingMode) -> Packed<$word> {
+        if let Some(nan) = propagate::<F>(a, a) {
+          return unrounded(nan);
+        }
+        if is_zero::<F>(a) || is_infinite::<F>(a) {
+          return unrounded(a);
+        }
+        // No format spans `2^16` binades: a larger `n` changes no result, and the sum stays in
+        // `i32`.
+        const MOST: i32 = 1 << 16;
+        let n = if n > MOST {
+          MOST
+        } else if n < -MOST {
+          -MOST
+        } else {
+          n
+        };
+        let (significand, exponent) = parts::<F>(a);
+        round_pack::<F>(
+          is_sign_negative::<F>(a),
+          exponent + n,
+          significand,
+          false,
+          mode,
+        )
+      }
+
+      #[inline]
+      pub(in crate::float) const fn scalbn<F: Spec>(a: $word, n: i32, mode: RoundingMode) -> $word {
+        scale::<F>(a, n, mode).bits
+      }
+
+      /// The exponent of the leading bit of `a`, or `None` if `a` is zero, an infinity or a NaN.
+      #[inline]
+      pub(in crate::float) const fn ilogb<F: Spec>(a: $word) -> Option<i32> {
+        if !is_finite::<F>(a) || is_zero::<F>(a) {
+          return None;
+        }
+        let (significand, exponent) = parts::<F>(a);
+        Some(exponent + ($word::BITS - 1 - significand.leading_zeros()) as i32)
       }
 
       /// Takes an encoding of `F` apart into its category, sign, exponent and significand or NaN

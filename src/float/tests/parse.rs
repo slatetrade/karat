@@ -201,7 +201,7 @@ fn check_parsed_against_model<F: Spec>(
   };
   let (k, step, half) = exact::place(&model, digits, power);
   for &mode in modes {
-    let exp = exact::settle(&model, negative, k.clone(), step, half, mode);
+    let exp = exact::settle(model, negative, k.clone(), step, half, mode);
     assert_eq!(
       parse::rounded::<F>(text, mode),
       Ok(exp.bits),
@@ -228,7 +228,7 @@ fn check_parsed_against_model<F: Spec>(
       "checked {model:?} text={text} mode={mode:?}"
     );
   }
-  let up = exact::settle(&model, negative, k, step, half, RoundingMode::Up);
+  let up = exact::settle(model, negative, k, step, half, RoundingMode::Up);
   let ex = if up.overflow {
     Err(ParseFloatError::new(ParseFloatErrorKind::Overflow))
   } else if up.inexact {
@@ -265,14 +265,14 @@ fn check_boundary<F: Spec>(
     )
   };
 
-  let mut check_one = |d: BigInt, p: i64| {
+  let check_one = |words: &mut Words, d: BigInt, p: i64| {
     let neg = (words.next() & 1) != 0;
     let text = exact::spell(neg, &d, p, words);
     check_parsed_against_model::<F>(model, &text, neg, &d, p, modes);
   };
 
   // 1. The exact boundary.
-  check_one(digits.clone(), power);
+  check_one(words, digits.clone(), power);
 
   // 2. The boundary with trailing zeros and a 1.
   let max_z = match tier() {
@@ -282,11 +282,11 @@ fn check_boundary<F: Spec>(
   };
   let z = 1 + (words.next() % max_z) as u32;
   let above_d = &digits * BigInt::from(10u8).pow(z + 1) + 1u8;
-  check_one(above_d, power - i64::from(z + 1));
+  check_one(words, above_d, power - i64::from(z + 1));
 
   // 3. Just below the boundary: `digits * 10^45 - 1` at `power - 45`.
   let below_d = &digits * BigInt::from(10u8).pow(45) - 1u8;
-  check_one(below_d, power - 45);
+  check_one(words, below_d, power - 45);
 
   // 4. Prefixes of 18, 19, 20, 37, 38 and 39 digits, and each plus one in the last place.
   if all_kinds {
@@ -295,8 +295,8 @@ fn check_boundary<F: Spec>(
       if decimal.len() > cut {
         let cut_d = BigInt::parse_bytes(&decimal.as_bytes()[..cut], 10).unwrap();
         let cut_p = power + (decimal.len() - cut) as i64;
-        check_one(cut_d.clone(), cut_p);
-        check_one(cut_d + 1u8, cut_p);
+        check_one(words, cut_d.clone(), cut_p);
+        check_one(words, cut_d + 1u8, cut_p);
       }
     }
   }
@@ -1047,7 +1047,7 @@ fn check_literal_rows<T>(
       } else {
         let (k, step, half) = exact::place(&model, &digits, power);
         for (idx, &mode) in MODES.iter().enumerate() {
-          let settled = exact::settle(&model, neg, k.clone(), step, half, mode);
+          let settled = exact::settle(model, neg, k.clone(), step, half, mode);
           assert_eq!(
             settled.bits, expected[idx],
             "model {model:?} {text} {mode:?}"

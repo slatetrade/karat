@@ -17,6 +17,7 @@ mod arithmetic;
 mod constants;
 pub(crate) mod convert;
 mod digits;
+mod division;
 mod error;
 mod format;
 mod parse;
@@ -291,12 +292,12 @@ mod word;
 ///
 /// Formats whose encoding has NaNs, [`Ieee`], [`X87`] and [`NanOnly`], have arithmetic.
 /// [`FiniteOnly`] has none, because an invalid operation has no result there. `add_round`,
-/// `sub_round` and `mul_round`, `const fn`s of every storage, round the exact result once in a
-/// [`RoundingMode`](crate::RoundingMode), as [Rounding](#rounding) describes. The operators `+`,
-/// `-` and `*`, in every form of values and references, with `+=`, `-=` and `*=`, round to
-/// nearest, ties to even, and so does `midpoint`, the mean of two values, which does not overflow.
-/// No native float arithmetic takes part, so the results, NaNs included, are the same on every
-/// target.
+/// `sub_round`, `mul_round`, `div_round` and `sqrt_round`, `const fn`s of every storage, round the
+/// exact result once in a [`RoundingMode`](crate::RoundingMode), as [Rounding](#rounding)
+/// describes. The operators `+`, `-`, `*`, `/` and `%`, in every form of values and references,
+/// with their assignments, round to nearest, ties to even, and so do `sqrt`, `recip` and
+/// `midpoint`, the mean of two values, which does not overflow. No native float arithmetic takes
+/// part, so the results, NaNs included, are the same on every target.
 ///
 /// For `a + b` (and `a - b` as `a + (-b)`, with a NaN `b` keeping its sign), the first row that
 /// fits decides:
@@ -321,6 +322,42 @@ mod word;
 /// | an infinity | the infinity of the product's sign |
 /// | a zero | the zero of the product's sign |
 /// | two nonzero finite numbers | the exact product, rounded once with the mode; one that rounds to zero keeps its sign |
+///
+/// For `a / b`, whose sign is the exclusive or of the signs of the operands:
+///
+/// | Operands | Result |
+/// |---|---|
+/// | either is an unsupported [`X87`] encoding | the default NaN, whatever the other is |
+/// | either is a NaN | the first NaN operand, quieted |
+/// | `0 / 0`, `∞ / ∞` | the default NaN |
+/// | `∞ / y` for any other `y`, and `x / 0` for a nonzero number `x` | the infinity with the quotient's sign, in every mode; [`NanOnly`] gives its NaN with that sign |
+/// | `0 / y` and `x / ∞` otherwise | the zero with the quotient's sign |
+/// | two nonzero finite numbers | the exact quotient, rounded once with the mode; one that rounds to zero keeps its sign |
+///
+/// For `rem` and `remainder`:
+///
+/// | Operands | Result |
+/// |---|---|
+/// | either is an unsupported [`X87`] encoding | the default NaN, whatever the other is |
+/// | either is a NaN | the first NaN operand, quieted |
+/// | `x` is an infinity, or `y` is a zero | the default NaN |
+/// | `y` is an infinity | `x` itself (canonical, for an [`X87`] pseudo-denormal) |
+/// | two finite numbers | the exact value; a zero has the sign of `x` |
+///
+/// A nonzero number over a zero gives the infinity with the sign of the quotient in every mode, or
+/// the NaN with that sign in [`NanOnly`]. The square root of `-0` is `-0`, and that of any other
+/// negative value the default NaN.
+///
+/// `%` and `rem` give the remainder of the division rounded toward zero, as for `f32`, and
+/// `remainder` that of the division to the nearest integer, ties to even, as IEEE 754's
+/// `remainder`. Both are exact. `div_euclid` and `rem_euclid` give the integer `n` and the
+/// remainder `r` with `x = n * y + r` and `0 <= r < |y|`, each the exact value rounded once to
+/// nearest, ties to even: `div_euclid` gives the exact integer also where the quotient `x / y`
+/// rounds up to the next one, and `rem_euclid` of a value just below zero can round to `|y|`
+/// itself.
+///
+/// `scalbn` and `scalbn_round` multiply by a power of two, `ilogb` gives the exponent of the
+/// leading bit, and `frexp` splits a value into a fraction from 0.5 to 1 and a power of two.
 ///
 /// `Sum` adds in the order of the iterator, from `-0`, and `Product` multiplies from 1. Each step
 /// rounds, so the result can depend on the order: in [`f16`](crate::aliases::f16) the sum of
@@ -594,6 +631,28 @@ mod word;
 /// assert_eq!(TENTH.to_string(), "0.1");
 /// assert_eq!(f128::PI.to_string(), "3.1415926535897932384626433832795028");
 /// # Ok::<(), karat::ParseFloatError>(())
+/// ```
+///
+/// ```
+/// use karat::{RoundingMode, aliases::f16, f8e4m3};
+///
+/// let (one, three) = (f16::ONE, f16::from_f64(3.0));
+/// assert_eq!((one / three).to_bits(), 0x3555);
+/// assert_eq!(one.div_round(&three, RoundingMode::Up).to_bits(), 0x3556);
+/// assert_eq!(f16::from_f64(2.0).sqrt().to_bits(), 0x3da8);
+/// // The remainders are exact.
+/// let (x, y) = (f16::from_f64(-7.0), f16::from_f64(4.0));
+/// assert!(x % y == f16::from_f64(-3.0));
+/// assert!(x.remainder(&y) == one);
+/// assert!(x.div_euclid(&y) == f16::from_f64(-2.0));
+/// assert!(x.rem_euclid(&y) == one);
+/// // 5 / 1.6669921875 rounds to 3, and the integer below the exact quotient is 2.
+/// let y = f16::from_bits(0x3eab);
+/// assert!(f16::from_f64(5.0) / y == three);
+/// assert!(f16::from_f64(5.0).div_euclid(&y) == f16::from_f64(2.0));
+/// // E4M3 has no infinity: a division by zero gives its NaN.
+/// assert!((f8e4m3::ONE / f8e4m3::ZERO).is_nan());
+/// assert_eq!(f16::from_f64(10.0).frexp().1, 4); // 0.625 * 2^4
 /// ```
 #[repr(transparent)]
 pub struct Float<

@@ -53,6 +53,12 @@ FEATURES
   - The formats with NaNs, and `FloatNan`, have 21 mathematical constants, `PI` to
     `FRAC_2_SQRT_PI`, named as in `core::f64::consts`, each rounded once to nearest.
   - `to_degrees` and `to_radians`, for the formats with NaNs.
+- `Float`: division, square root, remainders and powers of two for the formats that have NaNs:
+  `div_round` and `sqrt_round`, which round the exact result once in any `RoundingMode`, `/`, `/=`,
+  `recip` and `sqrt`, to nearest, ties to even; `%`, `%=` and `rem`, the exact remainder of the
+  division toward zero, and `remainder`, that of the division to nearest; `div_euclid` and
+  `rem_euclid`, each the exact value rounded once; `scalbn` and `scalbn_round`, `ilogb` and
+  `frexp`. `FloatNan` has them for generic code, `rem` as `%`, and for `f32` and `f64`.
 
 # 0.1.0 (December 26th, 2026)
 

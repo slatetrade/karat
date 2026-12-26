@@ -1,0 +1,27 @@
+error[E0599]: the associated function or constant `PI` exists for struct `karat::Float<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UTerm, B1>, B1>, FiniteOnly, u8>`, but its trait bounds were not satisfied
+ --> tests/ui/float_constant_without_nan.rs:2:26
+  |
+2 |   let _ = karat::f6e2m3::PI;
+  |                          ^^ associated function or constant cannot be called due to unsatisfied trait bounds
+  |
+ ::: src/float/format.rs
+  |
+  | pub struct FiniteOnly;
+  | --------------------- doesn't satisfy `FiniteOnly: NanEncoding`
+  |
+  = note: the following trait bounds were not satisfied:
+          `FiniteOnly: NanEncoding`
+
+error[E0599]: the associated function or constant `E` exists for struct `karat::Float<UInt<UInt<UTerm, B1>, B0>, UInt<UTerm, B1>, FiniteOnly, u8>`, but its trait bounds were not satisfied
+ --> tests/ui/float_constant_without_nan.rs:3:26
+  |
+3 |   let _ = karat::f4e2m1::E;
+  |                          ^ associated function or constant cannot be called due to unsatisfied trait bounds
+  |
+ ::: src/float/format.rs
+  |
+  | pub struct FiniteOnly;
+  | --------------------- doesn't satisfy `FiniteOnly: NanEncoding`
+  |
+  = note: the following trait bounds were not satisfied:
+          `FiniteOnly: NanEncoding`

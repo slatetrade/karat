@@ -25,7 +25,7 @@ use crate::{
 };
 
 /// The seven rounding modes other than `HalfEven`.
-const OTHER_MODES: [RoundingMode; 7] = [
+pub(super) const OTHER_MODES: [RoundingMode; 7] = [
   RoundingMode::Up,
   RoundingMode::Down,
   RoundingMode::Ceiling,
@@ -36,7 +36,7 @@ const OTHER_MODES: [RoundingMode; 7] = [
 ];
 
 /// The three rounding modes that `rustc_apfloat` does not provide.
-const MODEL_ONLY_MODES: [RoundingMode; 3] =
+pub(super) const MODEL_ONLY_MODES: [RoundingMode; 3] =
   [RoundingMode::Up, RoundingMode::HalfDown, RoundingMode::Up05];
 
 #[derive(Clone, Copy, Debug)]
@@ -147,17 +147,17 @@ fn exhaustive_8bit_mini() {
 }
 
 /// The magnitudes of a 16-bit format with infinities as `f64`s, all exact.
-struct Line {
+pub(super) struct Line {
   /// The value of each canonical magnitude, by its bits, and after `MAX` the value one step above
   /// it, at the bits of the infinity.
-  value: Vec<f64>,
+  pub(super) value: Vec<f64>,
   /// The middle between `value[k]` and `value[k + 1]`.
-  edge: Vec<f64>,
+  pub(super) edge: Vec<f64>,
 }
 
 impl Line {
   /// Builds the exact magnitude table and midpoint table of a 16-bit IEEE format.
-  fn new(model: Model) -> Self {
+  pub(super) fn new(model: Model) -> Self {
     let max = model.max_bits() as usize;
     let mut value = Vec::with_capacity(max + 2);
     for k in 0..=max {
@@ -173,7 +173,7 @@ impl Line {
   }
 
   /// Decodes every 16-bit pattern of `model` to its `f64` value (infinities and NaNs included).
-  fn decode_all(&self, model: Model) -> Vec<f64> {
+  pub(super) fn decode_all(&self, model: Model) -> Vec<f64> {
     let infinity = model.infinity_bits().expect("16-bit format has infinity") as usize;
     let mut table = Vec::with_capacity(65_536);
     for bits in 0u32..65_536 {
@@ -197,7 +197,7 @@ impl Line {
   }
 
   /// All non-NaN 16-bit encodings of `model`.
-  fn non_nan(model: Model) -> Vec<u16> {
+  pub(super) fn non_nan(model: Model) -> Vec<u16> {
     let infinity = model.infinity_bits().expect("16-bit format has infinity") as u16;
     let mut out = Vec::with_capacity((usize::from(infinity) + 1) * 2);
     for mag in 0..=infinity {
@@ -213,7 +213,7 @@ impl Line {
 /// Whether `bits` is `exact` rounded to nearest, ties to even, by the definition: `exact` lies
 /// between the two middles around the result, or on one of them if the result is even.
 #[inline]
-fn is_nearest(model: Model, line: &Line, bits: u16, exact: f64) -> bool {
+pub(super) fn is_nearest(model: Model, line: &Line, bits: u16, exact: f64) -> bool {
   let sign = 1u16 << 15;
   let (magnitude, infinity) = (
     bits & !sign,
@@ -248,7 +248,7 @@ fn two_sum(a: f64, b: f64) -> (f64, f64) {
 /// The nonzero value `s + t`, where `s` is its rounding to an `f64`, rounded with `mode`, by a
 /// search among the values of the format.
 #[inline]
-fn searched(model: Model, line: &Line, s: f64, t: f64, mode: RoundingMode) -> u128 {
+pub(super) fn searched(model: Model, line: &Line, s: f64, t: f64, mode: RoundingMode) -> u128 {
   let negative = s < 0.0;
   let (s, t) = if negative { (-s, -t) } else { (s, t) };
   let last = line.value.len() - 1;
@@ -2141,7 +2141,7 @@ fn check_storage_parity<E, M, C, R, D>(
   }
 }
 
-fn parity_pairs(model: Model, seed: u64) -> Vec<(u128, u128)> {
+pub(super) fn parity_pairs(model: Model, seed: u64) -> Vec<(u128, u128)> {
   let mask = u128::MAX >> (128 - model.bits());
   let mut words = Words::new(seed);
   let mut pairs = Vec::with_capacity(64);
