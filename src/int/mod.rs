@@ -556,11 +556,10 @@ macro_rules! native {
       }
 
       /// `lhs * rhs / 2^bits` modulo `modulus`, Montgomery's product at the width `bits`, or
-      /// `None` if `inv` does not belong to `modulus`: if the lowest `min(64, bits)` bits of
-      /// `modulus * inv` are not all ones, as for every even modulus; at zero bits, zero, as the
-      /// limb layer of the same width gives it on one limb. The result is below `modulus` when
-      /// `lhs` is, and below `lhs` otherwise. Requires `bits <= BITS` and the three values below
-      /// `2^bits`.
+      /// `None` if `inv` does not belong to `modulus`: if `bits == 0`, or if the lowest
+      /// `min(64, bits)` bits of `modulus * inv` are not all ones, as for every even modulus. The
+      /// result is below `modulus` when `lhs` is, and below `lhs` otherwise. Requires
+      /// `bits <= BITS` and the three values below `2^bits`.
       #[inline]
       pub(crate) const fn mul_redc_bits(
         lhs: $uint,

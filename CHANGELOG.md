@@ -66,6 +66,12 @@ PERFORMANCE
   and `checked_from_radix_le`) skips leading zeros before chunking, avoiding limb passes for zero
   prefixes.
 
+FIXES
+
+- `mul_redc`, `square_redc`, `checked_mul_redc` and `checked_square_redc` reject width-zero types
+  (modulus 0), returning `None` in the checked forms and panicking in the plain forms, as for every
+  other zero modulus.
+
 # 0.1.0 (December 26th, 2026)
 
 FEATURES
