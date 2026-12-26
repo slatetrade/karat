@@ -11,6 +11,7 @@ pub use traits::{BinaryFloat, FloatInfinity, FloatNan};
 
 use format::{FloatValues, Spec};
 
+mod arithmetic;
 mod convert;
 mod digits;
 mod format;
@@ -262,6 +263,45 @@ mod word;
 ///
 /// Between two formats of `Float`, `widen` is the lossless conversion.
 ///
+/// # Arithmetic
+///
+/// Formats whose encoding has NaNs, [`Ieee`], [`X87`] and [`NanOnly`], have arithmetic.
+/// [`FiniteOnly`] has none, because an invalid operation has no result there. `add_round`,
+/// `sub_round` and `mul_round`, `const fn`s of every storage, round the exact result once in a
+/// [`RoundingMode`](crate::RoundingMode), as [Rounding](#rounding) describes. The operators `+`,
+/// `-` and `*`, in every form of values and references, with `+=`, `-=` and `*=`, round to
+/// nearest, ties to even, and so does `midpoint`, the mean of two values, which does not overflow.
+/// No native float arithmetic takes part, so the results, NaNs included, are the same on every
+/// target.
+///
+/// For `a + b` (and `a - b` as `a + (-b)`, with a NaN `b` keeping its sign), the first row that
+/// fits decides:
+///
+/// | Operands | Result |
+/// |---|---|
+/// | either is an unsupported [`X87`] encoding | the default NaN, whatever the other is |
+/// | either is a NaN | the first NaN operand, quieted; in `a - b` a NaN `b` keeps its own sign |
+/// | two infinities of opposite signs | the default NaN |
+/// | an infinity | that infinity |
+/// | two zeros of one sign | the zero of that sign, in every mode |
+/// | exact sum is zero otherwise | `+0`, and `-0` under [`RoundingMode::Floor`](crate::RoundingMode::Floor) |
+/// | two finite numbers otherwise | the exact sum, rounded once with the mode |
+///
+/// For `a * b`, whose sign is the exclusive or of the signs of the operands:
+///
+/// | Operands | Result |
+/// |---|---|
+/// | either is an unsupported [`X87`] encoding | the default NaN, whatever the other is |
+/// | either is a NaN | the first NaN operand, quieted |
+/// | a zero and an infinity | the default NaN, positive whatever the signs |
+/// | an infinity | the infinity of the product's sign |
+/// | a zero | the zero of the product's sign |
+/// | two nonzero finite numbers | the exact product, rounded once with the mode; one that rounds to zero keeps its sign |
+///
+/// `Sum` adds in the order of the iterator, from `-0`, and `Product` multiplies from 1. Each step
+/// rounds, so the result can depend on the order: in [`f16`](crate::aliases::f16) the sum of
+/// 2048, 1 and 1 is 2048, and that of 1, 1 and 2048 is 2050.
+///
 /// # Integral values and neighbors
 ///
 /// Each storage provides `round_to_integral(mode)` (IEEE 754 `roundToIntegral`), `floor`, `ceil`,
@@ -320,9 +360,9 @@ mod word;
 /// an integral value, the neighbors, the conversions into `f32`, `f64` and
 /// [`f128`](crate::aliases::f128), the conversions from any [`FloatSource`] and into the native
 /// integers, and the text of a value to generic code for every [`Float`] and for `f32` and `f64`.
-/// [`FloatNan`] adds `NAN` and `is_signaling_nan` for formats with [`NanEncoding`] (plus `f32` and
-/// `f64`), and [`FloatInfinity`] adds `INFINITY` and `NEG_INFINITY` for formats with
-/// [`InfinityEncoding`] (plus `f32` and `f64`). The single bound `(E, M, C): BinaryFormat` gives
+/// [`FloatNan`] adds `NAN`, `is_signaling_nan` and the arithmetic for formats with [`NanEncoding`]
+/// (plus `f32` and `f64`), and [`FloatInfinity`] adds `INFINITY` and `NEG_INFINITY` for formats
+/// with [`InfinityEncoding`] (plus `f32` and `f64`). The single bound `(E, M, C): BinaryFormat` gives
 /// `Float<E, M, C>` [`BinaryFloat`] in its default storage:
 ///
 /// ```
@@ -456,6 +496,21 @@ mod word;
 /// );
 /// assert_eq!(format!("{} {:.0}", f8e4m3::MAX, f8e4m3::MAX), "450 448");
 /// assert_eq!(format!("{:.3e}", f80::MIN_POSITIVE_SUBNORMAL), "3.645e-4951");
+/// ```
+///
+/// ```
+/// use karat::{RoundingMode, aliases::f16, f8e4m3};
+///
+/// // Each operation rounds the exact result once, in any mode.
+/// let tiny = f16::MIN_POSITIVE_SUBNORMAL;
+/// assert!(f16::ONE + tiny == f16::ONE);
+/// assert_eq!(f16::ONE.add_round(&tiny, RoundingMode::Up).to_bits(), 0x3c01);
+/// assert_eq!(f16::ONE.sub_round(&tiny, RoundingMode::Floor).to_bits(), 0x3bff);
+/// // E4M3 has no infinity: an overflow gives its NaN, or `MAX` toward zero.
+/// assert!((f8e4m3::MAX + f8e4m3::MAX).is_nan());
+/// assert!(f8e4m3::MAX.add_round(&f8e4m3::MAX, RoundingMode::Down) == f8e4m3::MAX);
+/// // The mean does not overflow.
+/// assert!(f16::MAX.midpoint(&f16::MAX) == f16::MAX);
 /// ```
 #[repr(transparent)]
 pub struct Float<

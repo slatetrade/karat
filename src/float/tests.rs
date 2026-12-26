@@ -10,6 +10,7 @@ use typenum::{U3, U4};
 use super::{FloatRepr, X87};
 use crate::bigint::{Limb, Tier, floats::Words, structured_patterns, tier};
 
+mod arithmetic;
 mod bits;
 mod classes;
 mod convert;

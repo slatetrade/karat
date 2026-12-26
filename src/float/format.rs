@@ -197,7 +197,8 @@ impl FloatEncoding for FiniteOnly {}
 
 /// An encoding of [`Float`](super::Float) that has NaNs: [`Ieee`], [`X87`] and [`NanOnly`].
 ///
-/// Bounds [`Float::NAN`](super::Float::NAN) and operations that can produce NaN.
+/// Bounds [`Float::NAN`](super::Float::NAN) and operations that can produce NaN, such as the
+/// arithmetic.
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 #[diagnostic::on_unimplemented(

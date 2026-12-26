@@ -4,8 +4,9 @@
 use core::{
   cmp::Ordering,
   fmt::{Debug, Display, LowerExp, UpperExp},
+  iter::{Product, Sum},
   num::FpCategory,
-  ops::Neg,
+  ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign},
 };
 
 use super::{
@@ -462,12 +463,29 @@ pub trait BinaryFloat:
   }
 }
 
-/// Binary floating-point types whose encoding has NaNs: every [`Float`] with a [`NanEncoding`]
-/// ([`Ieee`](crate::Ieee), [`X87`](crate::X87) and [`NanOnly`](crate::NanOnly)), and `f32` and
-/// `f64`.
+/// Binary floating-point types whose encoding has NaNs, and with them the arithmetic: every
+/// [`Float`] with a [`NanEncoding`] ([`Ieee`](crate::Ieee), [`X87`](crate::X87) and
+/// [`NanOnly`](crate::NanOnly)), and `f32` and `f64`.
+///
+/// The supertraits give generic code the operators `+`, `-` and `*` with a value on the right,
+/// their assignments, `Sum` and `Product`. For `f32` and `f64` those are the native ones, which
+/// round to nearest, ties to even, and leave the bits of a NaN result open;
+/// [`add_round`](Self::add_round) and the other methods follow the rules of [`Float`] for them
+/// too. Call [`midpoint`](Self::midpoint) on them fully qualified: they have an inherent method of
+/// that name.
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
-pub trait FloatNan: BinaryFloat {
+pub trait FloatNan:
+  BinaryFloat
+  + Add<Output = Self>
+  + Sub<Output = Self>
+  + Mul<Output = Self>
+  + AddAssign
+  + SubAssign
+  + MulAssign
+  + Sum
+  + Product
+{
   /// The default quiet NaN: positive, quiet, with a zero payload.
   const NAN: Self;
 
@@ -475,6 +493,38 @@ pub trait FloatNan: BinaryFloat {
   /// encodings).
   #[must_use]
   fn is_signaling_nan(&self) -> bool;
+
+  /// Returns `self + rhs`, the exact sum rounded once with `mode`.
+  ///
+  /// The first NaN operand comes back quieted, and infinities of opposite signs give the default
+  /// NaN. An exact sum of zero is `+0`, or `-0` under [`RoundingMode::Floor`], but two zeros of
+  /// one sign keep it. An unsupported [`X87`](crate::X87) operand gives the default NaN.
+  #[must_use]
+  fn add_round(&self, rhs: &Self, mode: RoundingMode) -> Self;
+
+  /// Returns `self - rhs`, the exact difference rounded once with `mode`.
+  ///
+  /// It is the sum of `self` and `-rhs`, but a NaN `rhs` keeps its own sign. See
+  /// [`add_round`](Self::add_round) for the rules on NaNs, infinities, zeros and unsupported
+  /// [`X87`](crate::X87) operands.
+  #[must_use]
+  fn sub_round(&self, rhs: &Self, mode: RoundingMode) -> Self;
+
+  /// Returns `self * rhs`, the exact product rounded once with `mode`.
+  ///
+  /// The first NaN operand comes back quieted, and a zero times an infinity gives the default NaN.
+  /// A product that is zero or rounds to zero has the sign of the exact product. An unsupported
+  /// [`X87`](crate::X87) operand gives the default NaN.
+  #[must_use]
+  fn mul_round(&self, rhs: &Self, mode: RoundingMode) -> Self;
+
+  /// Returns the mean of `self` and `rhs`, `(self + rhs) / 2`, the exact value rounded once to
+  /// nearest, ties to even.
+  ///
+  /// It does not overflow for two finite operands. NaNs, infinities and zeros behave as in
+  /// [`add_round`](Self::add_round).
+  #[must_use]
+  fn midpoint(&self, rhs: &Self) -> Self;
 }
 
 /// Binary floating-point types whose encoding has infinities: every [`Float`] with an
@@ -813,6 +863,38 @@ where
   fn is_signaling_nan(&self) -> bool {
     repr_kernel!(is_signaling_nan(self))
   }
+
+  #[inline]
+  fn add_round(&self, rhs: &Self, mode: RoundingMode) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(add(self, rhs; mode)),
+      Token::new(),
+    ))
+  }
+
+  #[inline]
+  fn sub_round(&self, rhs: &Self, mode: RoundingMode) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(sub(self, rhs; mode)),
+      Token::new(),
+    ))
+  }
+
+  #[inline]
+  fn mul_round(&self, rhs: &Self, mode: RoundingMode) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(mul(self, rhs; mode)),
+      Token::new(),
+    ))
+  }
+
+  #[inline]
+  fn midpoint(&self, rhs: &Self) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(midpoint(self, rhs)),
+      Token::new(),
+    ))
+  }
 }
 
 impl<E, M, C, R> FloatInfinity for Float<E, M, C, R>
@@ -1081,6 +1163,41 @@ impl FloatNan for f32 {
   fn is_signaling_nan(&self) -> bool {
     word::small::is_signaling_nan::<Binary32>(f32::to_bits(*self))
   }
+
+  #[inline]
+  fn add_round(&self, rhs: &Self, mode: RoundingMode) -> Self {
+    f32::from_bits(word::small::add::<Binary32>(
+      f32::to_bits(*self),
+      f32::to_bits(*rhs),
+      mode,
+    ))
+  }
+
+  #[inline]
+  fn sub_round(&self, rhs: &Self, mode: RoundingMode) -> Self {
+    f32::from_bits(word::small::sub::<Binary32>(
+      f32::to_bits(*self),
+      f32::to_bits(*rhs),
+      mode,
+    ))
+  }
+
+  #[inline]
+  fn mul_round(&self, rhs: &Self, mode: RoundingMode) -> Self {
+    f32::from_bits(word::small::mul::<Binary32>(
+      f32::to_bits(*self),
+      f32::to_bits(*rhs),
+      mode,
+    ))
+  }
+
+  #[inline]
+  fn midpoint(&self, rhs: &Self) -> Self {
+    f32::from_bits(word::small::midpoint::<Binary32>(
+      f32::to_bits(*self),
+      f32::to_bits(*rhs),
+    ))
+  }
 }
 
 impl FloatInfinity for f32 {
@@ -1339,6 +1456,41 @@ impl FloatNan for f64 {
   #[inline]
   fn is_signaling_nan(&self) -> bool {
     word::wide::is_signaling_nan::<Binary64>(u128::from(f64::to_bits(*self)))
+  }
+
+  #[inline]
+  fn add_round(&self, rhs: &Self, mode: RoundingMode) -> Self {
+    f64::from_bits(word::wide::add::<Binary64>(
+      u128::from(f64::to_bits(*self)),
+      u128::from(f64::to_bits(*rhs)),
+      mode,
+    ) as u64)
+  }
+
+  #[inline]
+  fn sub_round(&self, rhs: &Self, mode: RoundingMode) -> Self {
+    f64::from_bits(word::wide::sub::<Binary64>(
+      u128::from(f64::to_bits(*self)),
+      u128::from(f64::to_bits(*rhs)),
+      mode,
+    ) as u64)
+  }
+
+  #[inline]
+  fn mul_round(&self, rhs: &Self, mode: RoundingMode) -> Self {
+    f64::from_bits(word::wide::mul::<Binary64>(
+      u128::from(f64::to_bits(*self)),
+      u128::from(f64::to_bits(*rhs)),
+      mode,
+    ) as u64)
+  }
+
+  #[inline]
+  fn midpoint(&self, rhs: &Self) -> Self {
+    f64::from_bits(word::wide::midpoint::<Binary64>(
+      u128::from(f64::to_bits(*self)),
+      u128::from(f64::to_bits(*rhs)),
+    ) as u64)
   }
 }
 
