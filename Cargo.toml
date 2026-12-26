@@ -110,6 +110,10 @@ diesel = ["dep:diesel"]
 # PostgreSQL through `diesel`: `Numeric`, `SmallInt`, `Integer` and `BigInt`, bytes, texts, and the
 # arrays of each.
 diesel-postgres = ["diesel", "diesel/postgres_backend"]
+# MySQL and MariaDB through `diesel`, which has a backend for each: `Numeric` of at most 65 digits,
+# every integer type of theirs, bytes and texts.
+diesel-mysql = ["diesel", "diesel/mysql_backend"]
+diesel-mariadb = ["diesel", "diesel/mariadb_backend"]
 # `zeroize` (`1`) without its default features: pure `no_std` zeroing of all mutable inline and
 # `Box` storages, and of each heap block that karat allocates for itself before it is freed.
 # `alloc` and `std` forward `zeroize?/alloc` and `zeroize?/std`.
