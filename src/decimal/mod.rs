@@ -156,7 +156,8 @@ mod tests;
 ///
 /// ```
 /// use karat::{
-///   Decimal, FixedDecimal,
+///   Decimal,
+///   traits::FixedDecimal,
 ///   typenum::{U2, U8, U10},
 /// };
 ///

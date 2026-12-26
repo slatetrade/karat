@@ -1,5 +1,6 @@
 use karat::{
-  ConvertError, ConvertTo, Decimal, RoundingMode, Scaled,
+  ConvertError, Decimal, RoundingMode, Scaled,
+  traits::ConvertTo,
   typenum::{U0, U1},
 };
 

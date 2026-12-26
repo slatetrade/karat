@@ -1,4 +1,4 @@
-use karat::{ConstFixedDecimal, FixedDecimal};
+use karat::traits::{ConstFixedDecimal, FixedDecimal};
 
 // `FixedDecimal` has the operators on values but not their compound assignments, which
 // `DecimalAssign` adds for a storage that holds the value in place.

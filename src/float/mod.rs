@@ -629,7 +629,8 @@ mod word;
 ///
 /// ```
 /// use karat::{
-///   BinaryFloat, BinaryFormat, Float, Ieee, NanOnly,
+///   Float, Ieee, NanOnly,
+///   traits::{BinaryFloat, BinaryFormat},
 ///   typenum::{U3, U4, U7, U8},
 /// };
 ///
@@ -659,7 +660,8 @@ mod word;
 ///
 /// ```
 /// use karat::{
-///   BinaryFormat, Float, Ieee, NanOnly,
+///   Float, Ieee, NanOnly,
+///   traits::BinaryFormat,
 ///   typenum::{U3, U4, U7, U8},
 /// };
 ///

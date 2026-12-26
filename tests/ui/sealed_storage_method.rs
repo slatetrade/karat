@@ -1,4 +1,4 @@
-use karat::{InlineStorage, Storage};
+use karat::traits::{InlineStorage, Storage};
 
 // A bound `R: InlineStorage` reaches the rows of its sealed supertrait, which take a token that
 // only the crate can make.

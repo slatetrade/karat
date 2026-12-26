@@ -627,7 +627,7 @@ fn a_wrapper_wraps_in_place() {
 #[test]
 fn the_heap_functions_take_the_types() {
   use ::bytemuck::allocation::{TransparentWrapperAlloc, zeroed_vec};
-  use karat::FromLimbs;
+  use karat::traits::FromLimbs;
 
   let values = vec![BoxedUint::from_limbs([1, 2, 3, 4]); 3];
   let block = values.as_ptr();

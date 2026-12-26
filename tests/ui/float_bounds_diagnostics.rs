@@ -1,5 +1,5 @@
-fn infinity<C: karat::InfinityEncoding>() {}
-fn storage<R: karat::FloatRepr>() {}
+fn infinity<C: karat::traits::InfinityEncoding>() {}
+fn storage<R: karat::traits::FloatRepr>() {}
 
 fn main() {
   infinity::<karat::NanOnly>();

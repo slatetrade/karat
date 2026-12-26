@@ -232,7 +232,7 @@ where
 /// `a.to_int_strict()` raise the `unstable_name_collisions` lint while std's own are unstable.
 ///
 /// ```
-/// use karat::{BinaryFloat, bf16};
+/// use karat::{bf16, traits::BinaryFloat};
 ///
 /// fn max_abs<T: BinaryFloat>(a: &T, b: &T) -> T {
 ///   a.abs().max(&b.abs())

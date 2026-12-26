@@ -28,5 +28,5 @@ error[E0277]: `Uint` and `Int` have a default storage only for 0 to 65536 bits
   = note: generic code adds the bound `B: BitWidth`, as in `fn f<B: BitWidth>(x: Uint<B>)`, or names the storage, as in `Uint<B, [u64; 4]>`
 help: consider restricting type parameter `B` with trait `BitWidth`
   |
-7 | fn generic<B: karat::BitWidth>(_: Uint<B>) {}
+7 | fn generic<B: karat::traits::BitWidth>(_: Uint<B>) {}
   |             +++++++++++++++++

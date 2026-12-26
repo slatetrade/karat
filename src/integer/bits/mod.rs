@@ -59,7 +59,11 @@ mod sealed {
 /// Code generic over a width `B: BitWidth` states the bound on the integer that it extracts:
 ///
 /// ```
-/// use karat::{BitWidth, FieldOf, IntegerBits, Uint, u7};
+/// use karat::{
+///   Uint,
+///   traits::{BitWidth, FieldOf, IntegerBits},
+///   u7,
+/// };
 ///
 /// fn unpack_from_u32<B>(word: u32, start_bit: u32) -> Uint<B>
 /// where
@@ -285,7 +289,7 @@ macro_rules! field_table {
       #[track_caller]
       fn extract_u8(value: u8, start_bit: u32) -> Self
       where
-        Self: $crate::FieldOf<u8>
+        Self: $crate::traits::FieldOf<u8>
       {
         Self::field(value as u128, start_bit, u8::BITS)
       }
@@ -301,7 +305,7 @@ macro_rules! field_table {
       #[track_caller]
       fn extract_u16(value: u16, start_bit: u32) -> Self
       where
-        Self: $crate::FieldOf<u16>
+        Self: $crate::traits::FieldOf<u16>
       {
         Self::field(value as u128, start_bit, u16::BITS)
       }
@@ -317,7 +321,7 @@ macro_rules! field_table {
       #[track_caller]
       fn extract_u32(value: u32, start_bit: u32) -> Self
       where
-        Self: $crate::FieldOf<u32>
+        Self: $crate::traits::FieldOf<u32>
       {
         Self::field(value as u128, start_bit, u32::BITS)
       }
@@ -333,7 +337,7 @@ macro_rules! field_table {
       #[track_caller]
       fn extract_u64(value: u64, start_bit: u32) -> Self
       where
-        Self: $crate::FieldOf<u64>
+        Self: $crate::traits::FieldOf<u64>
       {
         Self::field(value as u128, start_bit, u64::BITS)
       }
@@ -349,7 +353,7 @@ macro_rules! field_table {
       #[track_caller]
       fn extract_u128(value: u128, start_bit: u32) -> Self
       where
-        Self: $crate::FieldOf<u128>
+        Self: $crate::traits::FieldOf<u128>
       {
         Self::field(value, start_bit, u128::BITS)
       }
@@ -365,7 +369,7 @@ macro_rules! field_table {
       #[track_caller]
       fn extract_i8(value: i8, start_bit: u32) -> Self
       where
-        Self: $crate::FieldOf<i8>
+        Self: $crate::traits::FieldOf<i8>
       {
         Self::field(value.cast_unsigned() as u128, start_bit, i8::BITS)
       }
@@ -381,7 +385,7 @@ macro_rules! field_table {
       #[track_caller]
       fn extract_i16(value: i16, start_bit: u32) -> Self
       where
-        Self: $crate::FieldOf<i16>
+        Self: $crate::traits::FieldOf<i16>
       {
         Self::field(value.cast_unsigned() as u128, start_bit, i16::BITS)
       }
@@ -397,7 +401,7 @@ macro_rules! field_table {
       #[track_caller]
       fn extract_i32(value: i32, start_bit: u32) -> Self
       where
-        Self: $crate::FieldOf<i32>
+        Self: $crate::traits::FieldOf<i32>
       {
         Self::field(value.cast_unsigned() as u128, start_bit, i32::BITS)
       }
@@ -413,7 +417,7 @@ macro_rules! field_table {
       #[track_caller]
       fn extract_i64(value: i64, start_bit: u32) -> Self
       where
-        Self: $crate::FieldOf<i64>
+        Self: $crate::traits::FieldOf<i64>
       {
         Self::field(value.cast_unsigned() as u128, start_bit, i64::BITS)
       }
@@ -429,7 +433,7 @@ macro_rules! field_table {
       #[track_caller]
       fn extract_i128(value: i128, start_bit: u32) -> Self
       where
-        Self: $crate::FieldOf<i128>
+        Self: $crate::traits::FieldOf<i128>
       {
         Self::field(value.cast_unsigned(), start_bit, i128::BITS)
       }
@@ -460,7 +464,7 @@ macro_rules! cast_other {
 /// inherent methods remain constant.
 macro_rules! read_bit {
   ([$core:ident], $self:ident, $index:expr) => {
-    $crate::IntegerBits::bit(&$self, $index)
+    $crate::traits::IntegerBits::bit(&$self, $index)
   };
   ($args:tt, $self:ident, $index:expr) => {
     $self.bit($index)

@@ -229,7 +229,11 @@ mod wrappers;
 /// ```
 /// # #[cfg(any(feature = "std", feature = "alloc"))]
 /// # {
-/// use karat::{ArrayInteger, FixedInteger, Uint, typenum::U4096};
+/// use karat::{
+///   Uint,
+///   traits::{ArrayInteger, FixedInteger},
+///   typenum::U4096,
+/// };
 ///
 /// type U4096x64 = Uint<U4096, Box<[u64; 64]>>;
 ///
@@ -279,7 +283,11 @@ mod wrappers;
 /// # {
 /// use std::rc::Rc;
 ///
-/// use karat::{ArrayInteger, IntegerBits, Uint, typenum::U256};
+/// use karat::{
+///   Uint,
+///   traits::{ArrayInteger, IntegerBits},
+///   typenum::U256,
+/// };
 ///
 /// type Shared = Uint<U256, Rc<[u64; 4]>>;
 ///
@@ -835,7 +843,8 @@ mod wrappers;
 ///
 /// ```
 /// use karat::{
-///   CheckedCastFrom, NonZeroUint, Uint, i7,
+///   NonZeroUint, Uint, i7,
+///   traits::CheckedCastFrom,
 ///   typenum::{U16, U200},
 ///   u7, u256,
 /// };

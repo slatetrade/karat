@@ -149,7 +149,8 @@ fn main() -> Result<(), ParseError> {
 
 ```rust
 use karat::{
-  Decimal, FixedInteger, ParseError, Uint, dec,
+  Decimal, ParseError, Uint, dec,
+  traits::FixedInteger,
   typenum::{U18, U60, U320, U4096},
   u320,
 };
@@ -212,6 +213,8 @@ When `Repr` is omitted, `karat` selects the smallest signed storage that holds `
 
 ### Generic Trait Layers (Decimals)
 
+Generic code reaches decimals through the traits of the module `karat::traits`.
+
 | Layer | Traits | Scope |
 |---|---|---|
 | General (`Clone`, no `Copy`) | `FixedDecimal`, `SignedFixedDecimal`, `UnsignedFixedDecimal`, `DecimalOne`, `DecimalAssign` | All storages (inline and heap); provides `zero()`, `min_value()`, `max_value()`, `one()`, arithmetic, and `to_inline`/`from_inline` |
@@ -247,6 +250,8 @@ When `Repr` is omitted, `karat` selects the smallest signed storage that holds `
 Non-zero counterparts backed by `core::num::NonZero<N>` for native storages (giving `Option<NonZeroOf<u7>>` the same size as `u8`), limb arrays, or heap pointers (keeping `Option` pointer-sized). Supports panic-free `Uint / NonZeroUint` and `Uint % NonZeroUint`, bitwise `|`, unary `-` on `NonZeroInt`, full native `NonZero` `const fn` methods, `TryFrom`, and checked/widening casts.
 
 ### Generic Trait Layers (Integers)
+
+The traits of the integers are in the module `karat::traits`; `Limbs` and `NonZeroOf`, listed with them, are type aliases at the root.
 
 - **Core:** `FixedInteger`, `IntegerOne`, `IntegerAssign`, `ConstFixedInteger`, `ConstIntegerOne`, `UnsignedFixedInteger`, `SignedFixedInteger`, `BitWidth`, `WholeBytes`, `FitsBits`, `FillsRepr`
 - **Construction & limbs:** `NativeInteger`, `ArrayInteger`, `FromLimbs`, `ArraySize`, `LimbArray`, `Limbs`

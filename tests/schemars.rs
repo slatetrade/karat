@@ -8,10 +8,11 @@ use ::schemars::{
   schema_for,
 };
 use karat::{
-  Atomic, AtomicValue, B160, B256, Decimal, FixedBits, FixedBytes, FixedHash, H1, H160, H256,
-  HalfEven, Int, NonZeroI1, NonZeroI7, NonZeroI65, NonZeroI129, NonZeroI256, NonZeroInt, NonZeroU1,
-  NonZeroU7, NonZeroU65, NonZeroU129, NonZeroU256, NonZeroUint, Rounded, RoundingMode, Saturating,
-  Scaled, Uint, Wrapping, b0, b1, b160, b256, i0, i1, i7, i48, i65, i100, i129, i256, i4096,
+  Atomic, B160, B256, Decimal, FixedBits, FixedBytes, FixedHash, H1, H160, H256, HalfEven, Int,
+  NonZeroI1, NonZeroI7, NonZeroI65, NonZeroI129, NonZeroI256, NonZeroInt, NonZeroU1, NonZeroU7,
+  NonZeroU65, NonZeroU129, NonZeroU256, NonZeroUint, Rounded, RoundingMode, Saturating, Scaled,
+  Uint, Wrapping, b0, b1, b160, b256, i0, i1, i7, i48, i65, i100, i129, i256, i4096,
+  traits::AtomicValue,
   typenum::{U0, U1, U4, U6, U8, U10, U12, U16, U18, U60, U64, U128, U160, U308, U4096},
   u0, u1, u7, u65, u100, u129, u256, u320, u1024, u4096,
 };

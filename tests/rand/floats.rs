@@ -12,10 +12,11 @@ use ::rand::{
   },
 };
 use karat::{
-  BinaryFloat, FiniteOnly, Float, Ieee, NanOnly, X87,
+  FiniteOnly, Float, Ieee, NanOnly, X87,
   aliases::{f16, f128},
   bf16, f4e2m1, f6e2m3, f6e3m2, f8e4m3, f8e5m2, f80,
   rand::UniformFloat,
+  traits::BinaryFloat,
   typenum::{U1, U2, U3, U4, U5, U7, U8, U10, U15, U64, U112},
 };
 use num_bigint::BigInt;

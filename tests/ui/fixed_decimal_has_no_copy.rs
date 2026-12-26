@@ -1,4 +1,4 @@
-use karat::{ConstFixedDecimal, FixedDecimal};
+use karat::traits::{ConstFixedDecimal, FixedDecimal};
 
 // `FixedDecimal` does not require `Copy`, so `repr`, which takes the value, moves it.
 fn repr_and_value<T: FixedDecimal>(value: T) -> (T::Repr, T) {

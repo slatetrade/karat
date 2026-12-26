@@ -8,7 +8,7 @@ error[E0382]: use of moved value: `value`
   |          |
   |          `value` moved due to this method call
   |
-note: `karat::FixedDecimal::repr` takes ownership of the receiver `self`, which moves `value`
+note: `karat::traits::FixedDecimal::repr` takes ownership of the receiver `self`, which moves `value`
  --> src/decimal/traits/mod.rs
   |
   | pub trait FixedDecimal:

@@ -1,4 +1,4 @@
-use karat::InlineStorage;
+use karat::traits::InlineStorage;
 
 fn inline_storage<R: InlineStorage>() {}
 

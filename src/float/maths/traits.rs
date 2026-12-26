@@ -18,7 +18,7 @@ use crate::{RoundingMode, layout::Token};
 /// as `const fn`s of every storage, and [says](Float#mathematical-functions) how they compute.
 ///
 /// ```
-/// use karat::{FloatMaths, aliases::f16, bf16};
+/// use karat::{aliases::f16, bf16, traits::FloatMaths};
 ///
 /// /// The distance of two points of a plane.
 /// fn distance<T: FloatMaths>([ax, ay]: [T; 2], [bx, by]: [T; 2]) -> T {

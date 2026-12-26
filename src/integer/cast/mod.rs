@@ -186,7 +186,8 @@ mod sealed {
 ///
 /// ```
 /// use karat::{
-///   CheckedCastFrom, Int, NonZeroUint, i7,
+///   Int, NonZeroUint, i7,
+///   traits::CheckedCastFrom,
 ///   typenum::{U7, U200},
 ///   u7,
 /// };
@@ -271,7 +272,7 @@ pub trait CheckedCastFrom<S>: CastPair<S> + Sized {
 /// ```
 /// use core::num::NonZero;
 ///
-/// use karat::{BoundedCastFrom, Int, i7, typenum::U12, u7};
+/// use karat::{Int, i7, traits::BoundedCastFrom, typenum::U12, u7};
 ///
 /// // A wrapping cast keeps the low bits of the value, which may all be zero.
 /// assert_eq!(u7::wrapping_cast_from(300u16), u7::new(44));
@@ -331,7 +332,8 @@ pub trait BoundedCastFrom<S>: CheckedCastFrom<S> {
 /// use core::num::NonZero;
 ///
 /// use karat::{
-///   Int, Uint, WidenFrom, i7,
+///   Int, Uint, i7,
+///   traits::WidenFrom,
 ///   typenum::{U16, U200},
 ///   u7,
 /// };
@@ -376,7 +378,7 @@ pub trait WidenFrom<S>: CastPair<S> + Sized {
 /// ```
 /// use core::num::NonZero;
 ///
-/// use karat::{Int, TruncateFrom, typenum::U12, u7};
+/// use karat::{Int, traits::TruncateFrom, typenum::U12, u7};
 ///
 /// assert_eq!(u7::truncate_from(300u16), u7::new(44));
 /// assert_eq!(u7::checked_truncate_from(300u16), None);

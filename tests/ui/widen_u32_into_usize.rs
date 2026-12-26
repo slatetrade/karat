@@ -1,5 +1,6 @@
 use karat::{
-  Uint, WidenFrom,
+  Uint,
+  traits::WidenFrom,
   typenum::{U16, U17},
 };
 

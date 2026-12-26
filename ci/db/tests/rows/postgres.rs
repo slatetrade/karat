@@ -5,8 +5,9 @@ use core::fmt::Debug;
 
 use karat::{
   Ceiling, Decimal, Down, Floor, H256, HalfDown, HalfEven, HalfUp, Int, NonZeroUint, Rounded,
-  RoundingPolicy, Scaled, Uint, Up, Up05,
+  Scaled, Uint, Up, Up05,
   db::{CanonicalText, Coefficient, DbError, OrderedBytes},
+  traits::RoundingPolicy,
   typenum::{U8, U10, U63, U64, U128},
   u15, u31, u63, u256,
 };

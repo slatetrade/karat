@@ -10,10 +10,11 @@ use core::{
 use std::io;
 
 use karat::{
-  B8, B32, B128, B160, B256, B512, B520, B768, B1024, B2048, FixedBits, FixedByteSeq, FixedBytes,
+  B8, B32, B128, B160, B256, B512, B520, B768, B1024, B2048, FixedBits, FixedBytes,
   FixedBytesArray, FixedHash, H1, H8, H20, H128, H160, H256, H768, H2048, HashBytesArray, b0, b1,
   b16, b256, b2048, b4096,
   serde::{fixed_hex, hex_no_prefix, raw_bytes},
+  traits::FixedByteSeq,
   web3::{Address, BlockNonce, Bloom, CompressedPubkey, EthSignature, Selector, Signature, TxHash},
 };
 use serde_core::{Serialize, de::DeserializeOwned};

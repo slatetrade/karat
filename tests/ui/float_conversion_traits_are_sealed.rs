@@ -1,7 +1,7 @@
 struct Local;
 
-impl karat::FloatSource for Local {}
-impl karat::IntFromFloat for Local {}
-impl karat::FloatWidenFrom<Local> for f32 {}
+impl karat::traits::FloatSource for Local {}
+impl karat::traits::IntFromFloat for Local {}
+impl karat::traits::FloatWidenFrom<Local> for f32 {}
 
 fn main() {}

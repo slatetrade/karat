@@ -1,7 +1,7 @@
 error[E0277]: the trait bound `Local: karat::float::convert::sealed::Source` is not satisfied
  --> tests/ui/float_conversion_traits_are_sealed.rs:3:29
   |
-3 | impl karat::FloatSource for Local {}
+3 | impl karat::traits::FloatSource for Local {}
   |                             ^^^^^ unsatisfied trait bound
   |
 help: the trait `karat::float::convert::sealed::Source` is not implemented for `Local`
@@ -39,7 +39,7 @@ note: required by a bound in `FloatSource`
 error[E0277]: the trait bound `Local: karat::float::convert::sealed::Target` is not satisfied
  --> tests/ui/float_conversion_traits_are_sealed.rs:4:30
   |
-4 | impl karat::IntFromFloat for Local {}
+4 | impl karat::traits::IntFromFloat for Local {}
   |                              ^^^^^ unsatisfied trait bound
   |
 help: the trait `karat::float::convert::sealed::Target` is not implemented for `Local`
@@ -77,7 +77,7 @@ note: required by a bound in `IntFromFloat`
 error[E0277]: the trait bound `Local: BinaryFloat` is not satisfied
  --> tests/ui/float_conversion_traits_are_sealed.rs:5:6
   |
-5 | impl karat::FloatWidenFrom<Local> for f32 {}
+5 | impl karat::traits::FloatWidenFrom<Local> for f32 {}
   |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
   |
 help: the trait `BinaryFloat` is not implemented for `Local`

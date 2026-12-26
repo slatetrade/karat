@@ -585,7 +585,7 @@ macro_rules! byte_methods {
 /// generic code calls the methods with the trait in scope.
 ///
 /// ```
-/// use karat::{Int, IntegerBytes, Uint, i7, typenum::U200};
+/// use karat::{Int, Uint, i7, traits::IntegerBytes, typenum::U200};
 ///
 /// // The bytes of a value, most significant first, as hexadecimal digits.
 /// fn hex<T: IntegerBytes>(value: &T) -> String {
@@ -757,7 +757,8 @@ pub trait IntegerBytes: Sealed + Sized {
 ///
 /// ```
 /// use karat::{
-///   ByteArray, Int, Uint,
+///   Int, Uint,
+///   traits::ByteArray,
 ///   typenum::{U12, U24},
 /// };
 ///
@@ -812,7 +813,7 @@ pub trait ByteArray: IntegerBytes {
 /// The methods are the inherent items of the same names, which never fail.
 ///
 /// ```
-/// use karat::{FromByteArray, Int, Uint, typenum::U24};
+/// use karat::{Int, Uint, traits::FromByteArray, typenum::U24};
 ///
 /// // A value from the bytes of the network order, most significant first.
 /// fn from_network<T: FromByteArray>(bytes: T::Bytes) -> T {
@@ -851,7 +852,11 @@ pub trait FromByteArray: ByteArray {
 /// storage is, to return the value itself where the order is that of the target.
 ///
 /// ```
-/// use karat::{BitWidth, IntegerByteOrder, Uint, WholeBytes, typenum::U24};
+/// use karat::{
+///   Uint,
+///   traits::{BitWidth, IntegerByteOrder, WholeBytes},
+///   typenum::U24,
+/// };
 ///
 /// fn reversed<B: BitWidth + WholeBytes>(value: &Uint<B>) -> Uint<B> {
 ///   value.swap_bytes()

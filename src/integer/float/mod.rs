@@ -445,7 +445,8 @@ macro_rules! float_methods {
 ///
 /// ```
 /// use karat::{
-///   BitWidth, FromFloatError, Int, IntegerFloat, RoundingMode, Uint,
+///   FromFloatError, Int, RoundingMode, Uint,
+///   traits::{BitWidth, IntegerFloat},
 ///   typenum::{U8, U200},
 /// };
 ///

@@ -122,7 +122,8 @@ mod sealed {
 ///
 /// ```
 /// use karat::{
-///   Decimal, FixedDecimal,
+///   Decimal,
+///   traits::FixedDecimal,
 ///   typenum::{U2, U8, U10},
 /// };
 ///
@@ -347,7 +348,8 @@ pub trait FixedDecimal:
 ///
 /// ```
 /// use karat::{
-///   Decimal, DecimalAssign,
+///   Decimal,
+///   traits::DecimalAssign,
 ///   typenum::{U8, U10},
 /// };
 ///
@@ -397,7 +399,8 @@ where
 ///
 /// ```
 /// use karat::{
-///   ConstFixedDecimal, Decimal,
+///   Decimal,
+///   traits::ConstFixedDecimal,
 ///   typenum::{U2, U8, U10},
 /// };
 ///
@@ -451,7 +454,8 @@ pub trait ConstFixedDecimal: DecimalAssign + FixedDecimal<Inline = Self> + Copy 
 ///
 /// ```
 /// use karat::{
-///   Decimal, SignedFixedDecimal,
+///   Decimal,
+///   traits::SignedFixedDecimal,
 ///   typenum::{U8, U10},
 /// };
 ///
@@ -502,7 +506,8 @@ pub trait SignedFixedDecimal: FixedDecimal + Neg<Output = Self> {
 ///
 /// ```
 /// use karat::{
-///   Decimal, UnsignedFixedDecimal,
+///   Decimal,
+///   traits::UnsignedFixedDecimal,
 ///   typenum::{U8, U10},
 /// };
 ///
@@ -536,7 +541,8 @@ pub trait UnsignedFixedDecimal: FixedDecimal {}
 ///
 /// ```
 /// use karat::{
-///   Decimal, DecimalOne,
+///   Decimal,
+///   traits::DecimalOne,
 ///   typenum::{U2, U8, U10},
 /// };
 ///
@@ -571,7 +577,8 @@ pub trait DecimalOne: FixedDecimal {
 ///
 /// ```
 /// use karat::{
-///   ConstDecimalOne, Decimal,
+///   Decimal,
+///   traits::ConstDecimalOne,
 ///   typenum::{U8, U10},
 /// };
 ///
@@ -618,7 +625,8 @@ pub trait ConstDecimalOne: DecimalOne + ConstFixedDecimal {
 ///
 /// ```
 /// use karat::{
-///   Decimal, DecimalFloat, FromFloatError, RoundingMode, Scaled,
+///   Decimal, FromFloatError, RoundingMode, Scaled,
+///   traits::DecimalFloat,
 ///   typenum::{U2, U8, U10},
 /// };
 ///
@@ -750,7 +758,8 @@ pub trait DecimalFloat: FixedDecimal + FloatSource {
 ///
 /// ```
 /// use karat::{
-///   Decimal, ExactMul, FixedDecimal,
+///   Decimal,
+///   traits::{ExactMul, FixedDecimal},
 ///   typenum::{U8, U10, U12, U16, U22},
 /// };
 ///
@@ -794,7 +803,8 @@ pub trait ExactMul<Rhs = Self>: SealedPair<Rhs> {
 ///
 /// ```
 /// use karat::{
-///   Decimal, WidenTo,
+///   Decimal,
+///   traits::WidenTo,
 ///   typenum::{U2, U4, U8, U10, U18, U20},
 /// };
 ///
@@ -828,7 +838,8 @@ pub trait WidenTo<T>: SealedPair<T> {
 ///
 /// ```
 /// use karat::{
-///   ConvertError, ConvertTo, Decimal, RoundingMode,
+///   ConvertError, Decimal, RoundingMode,
+///   traits::ConvertTo,
 ///   typenum::{U2, U8, U10},
 /// };
 ///
@@ -884,7 +895,8 @@ pub trait ConvertTo<T>: SealedPair<T> {
 ///
 /// ```
 /// use karat::{
-///   Decimal, DivRound, DivideError, RoundingMode,
+///   Decimal, DivideError, RoundingMode,
+///   traits::DivRound,
 ///   typenum::{U2, U8, U10, U12},
 /// };
 ///

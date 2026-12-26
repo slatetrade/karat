@@ -8,10 +8,11 @@ use ::borsh::{
   io::{self, ErrorKind},
 };
 use karat::{
-  B160, B256, BytesRepr, Decimal, FitsBits, FitsBytes, FixedBits, FixedBytes, FixedHash, H1, H160,
-  H256, HalfEven, Int, Layout, NonZeroI1, NonZeroI7, NonZeroI256, NonZeroInt, NonZeroU1, NonZeroU7,
-  NonZeroU256, NonZeroUint, Rounded, RoundingMode, Saturating, Scaled, Storage, Uint, UintRepr,
-  Wrapping, b0, b256, b4096, dec, h, i0, i1, i7, i256, i320, i4096,
+  B160, B256, Decimal, FixedBits, FixedBytes, FixedHash, H1, H160, H256, HalfEven, Int, NonZeroI1,
+  NonZeroI7, NonZeroI256, NonZeroInt, NonZeroU1, NonZeroU7, NonZeroU256, NonZeroUint, Rounded,
+  RoundingMode, Saturating, Scaled, Uint, Wrapping, b0, b256, b4096, dec, h, i0, i1, i7, i256,
+  i320, i4096,
+  traits::{BytesRepr, FitsBits, FitsBytes, Layout, Storage, UintRepr},
   typenum::{
     U0, U1, U2, U4, U8, U9, U10, U12, U16, U18, U32, U60, U64, U128, U197, U256, U308, U4096,
   },
@@ -549,7 +550,7 @@ fn generic_minimal_bounds_borsh() {
 fn heap_storages_borsh() {
   use std::rc::Rc;
 
-  use karat::{FixedNonZero, typenum::U320};
+  use karat::{traits::FixedNonZero, typenum::U320};
 
   type BoxU256 = Uint<U256, Box<[u64; 4]>>;
   type RcI256 = Int<U256, Rc<[u64; 4]>>;
@@ -642,7 +643,7 @@ fn heap_storages_borsh() {
 #[test]
 fn triomphe_storages_borsh() {
   use karat::{
-    FixedNonZero,
+    traits::FixedNonZero,
     typenum::{U160, U320},
   };
 

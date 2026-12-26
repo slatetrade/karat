@@ -2,7 +2,7 @@
 
 #![no_std]
 
-use karat::{FloatSlice, aliases::f16, bf16, f8e4m3};
+use karat::{aliases::f16, bf16, f8e4m3, traits::FloatSlice};
 
 macro_rules! conversions {
   ($($name:ident: $source:ty => $target:ty;)+) => {$(

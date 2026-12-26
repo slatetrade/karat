@@ -1,5 +1,6 @@
 use karat::{
-  ConstIntegerOne, Int, Uint,
+  Int, Uint,
+  traits::ConstIntegerOne,
   typenum::{U0, U1},
 };
 

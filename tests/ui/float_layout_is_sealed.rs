@@ -1,5 +1,6 @@
 use karat::{
-  FloatLayout, Ieee,
+  Ieee,
+  traits::FloatLayout,
   typenum::{U15, U112},
 };
 

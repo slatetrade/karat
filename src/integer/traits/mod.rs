@@ -221,8 +221,10 @@ mod sealed {
 ///
 /// ```
 /// use karat::{
-///   BitWidth, CheckedOps, FixedInteger, Int, Uint, u7, u256,
+///   Int, Uint,
+///   traits::{BitWidth, CheckedOps, FixedInteger},
 ///   typenum::{U7, U200},
+///   u7, u256,
 /// };
 ///
 /// fn is_max<T: FixedInteger>(value: T) -> bool {
@@ -378,7 +380,7 @@ pub trait FixedInteger:
 /// ```
 /// use core::ops::AddAssign;
 ///
-/// use karat::{IntegerAssign, Uint, i7, typenum::U200, u7};
+/// use karat::{Uint, i7, traits::IntegerAssign, typenum::U200, u7};
 ///
 /// // The sum of the values, each added by reference.
 /// fn total<T: IntegerAssign + for<'a> AddAssign<&'a T>>(values: &[T]) -> T {
@@ -430,11 +432,7 @@ pub trait IntegerAssign:
 /// `Int<B>`, as it provides [`FixedInteger`].
 ///
 /// ```
-/// use karat::{
-///   ConstFixedInteger, Int, Uint,
-///   typenum::U7,
-///   u7,
-/// };
+/// use karat::{Int, Uint, traits::ConstFixedInteger, typenum::U7, u7};
 ///
 /// // The smallest value, zero and the largest value, in a constant context.
 /// const fn limits<T: ConstFixedInteger>() -> [T; 3] {
@@ -477,7 +475,8 @@ pub trait ConstFixedInteger: IntegerAssign + Copy {
 ///
 /// ```
 /// use karat::{
-///   BitWidth, FixedInteger, Uint, UnsignedFixedInteger, i7,
+///   Uint, i7,
+///   traits::{BitWidth, FixedInteger, UnsignedFixedInteger},
 ///   typenum::{U7, U200},
 ///   u7,
 /// };
@@ -547,7 +546,8 @@ pub trait UnsignedFixedInteger: Sealed + Sized {
 ///
 /// ```
 /// use karat::{
-///   BitWidth, Int, SignedFixedInteger, Uint, i7, i256,
+///   Int, Uint, i7, i256,
+///   traits::{BitWidth, SignedFixedInteger},
 ///   typenum::U7,
 ///   u7,
 /// };
@@ -608,7 +608,12 @@ pub trait SignedFixedInteger: Sealed + Sized + Neg<Output = Self> {
 /// `Int<B>`.
 ///
 /// ```
-/// use karat::{BitWidth, CheckedOps, IntegerOne, Uint, typenum::NonZero, u7};
+/// use karat::{
+///   Uint,
+///   traits::{BitWidth, CheckedOps, IntegerOne},
+///   typenum::NonZero,
+///   u7,
+/// };
 ///
 /// fn successor<B: BitWidth + NonZero>(value: Uint<B>) -> Option<Uint<B>> {
 ///   value.checked_add(&Uint::<B>::ONE)
@@ -645,7 +650,7 @@ pub trait IntegerOne: FixedInteger + Product {
 /// implements this trait too.
 ///
 /// ```
-/// use karat::{ConstIntegerOne, Int, Uint, typenum::U7};
+/// use karat::{Int, Uint, traits::ConstIntegerOne, typenum::U7};
 ///
 /// // Zero and one, in a constant context.
 /// const fn units<T: ConstIntegerOne>() -> [T; 2] {
@@ -678,7 +683,7 @@ pub trait ConstIntegerOne: IntegerOne + ConstFixedInteger {
 /// constants.
 ///
 /// ```
-/// use karat::{Int, NativeInteger, Uint, typenum::U7};
+/// use karat::{Int, Uint, traits::NativeInteger, typenum::U7};
 ///
 /// fn doubled<T: NativeInteger<Native = u8>>(value: T) -> Option<T> {
 ///   T::try_new(value.value().checked_mul(2)?).ok()
@@ -728,7 +733,8 @@ pub trait NativeInteger: ConstFixedInteger {
 ///
 /// ```
 /// use karat::{
-///   ArrayInteger, Int, i256,
+///   Int, i256,
+///   traits::ArrayInteger,
 ///   typenum::{U100, U200},
 /// };
 ///
@@ -811,7 +817,7 @@ pub trait ArrayInteger: Sealed + Sized {
 /// storage of one.
 ///
 /// ```
-/// use karat::{FromLimbs, Uint, u256, typenum::U24};
+/// use karat::{Uint, traits::FromLimbs, typenum::U24, u256};
 ///
 /// fn from_bytes<T: FromLimbs<Array = [u8; 3]>>(bytes: [u8; 3]) -> T {
 ///   T::from_limbs(bytes)
@@ -841,7 +847,11 @@ pub trait FromLimbs: ArrayInteger {
 /// calls the methods with this trait in scope.
 ///
 /// ```
-/// use karat::{BitWidth, OverflowingOps, Uint, u7};
+/// use karat::{
+///   Uint,
+///   traits::{BitWidth, OverflowingOps},
+///   u7,
+/// };
 ///
 /// fn wrapped_sum<B: BitWidth>(a: Uint<B>, b: Uint<B>) -> (Uint<B>, bool) {
 ///   a.overflowing_add(&b)
@@ -869,7 +879,11 @@ pub trait OverflowingOps: Sealed + Sized {
 /// Generic code, such as code over `B: BitWidth`, calls the methods with this trait in scope.
 ///
 /// ```
-/// use karat::{BitWidth, CheckedOps, Uint, u7};
+/// use karat::{
+///   Uint,
+///   traits::{BitWidth, CheckedOps},
+///   u7,
+/// };
 ///
 /// fn total<B: BitWidth>(values: &[Uint<B>]) -> Option<Uint<B>> {
 ///   values.iter().try_fold(Uint::<B>::ZERO, |sum, value| sum.checked_add(value))
@@ -894,7 +908,10 @@ pub trait CheckedOps: Sealed + Sized {
 /// calls the methods with this trait in scope.
 ///
 /// ```
-/// use karat::{BitWidth, Int, WrappingOps, i7};
+/// use karat::{
+///   Int, i7,
+///   traits::{BitWidth, WrappingOps},
+/// };
 ///
 /// // The sum of the values modulo `2^Bits`.
 /// fn checksum<B: BitWidth>(values: &[Int<B>]) -> Int<B> {
@@ -920,7 +937,11 @@ pub trait WrappingOps: Sealed + Sized {
 /// calls the methods with this trait in scope.
 ///
 /// ```
-/// use karat::{BitWidth, SaturatingOps, Uint, u7};
+/// use karat::{
+///   Uint,
+///   traits::{BitWidth, SaturatingOps},
+///   u7,
+/// };
 ///
 /// fn clamped_total<B: BitWidth>(values: &[Uint<B>]) -> Uint<B> {
 ///   values.iter().fold(Uint::<B>::ZERO, |sum, value| sum.saturating_add(value))
@@ -945,7 +966,11 @@ pub trait SaturatingOps: Sealed + Sized {
 /// such as code over `B: BitWidth`, calls the methods with this trait in scope.
 ///
 /// ```
-/// use karat::{BitWidth, StrictOps, Uint, u7};
+/// use karat::{
+///   Uint,
+///   traits::{BitWidth, StrictOps},
+///   u7,
+/// };
 ///
 /// // Panics if the total does not fit in `B` bits.
 /// fn total<B: BitWidth>(values: &[Uint<B>]) -> Uint<B> {
@@ -979,7 +1004,11 @@ pub trait StrictOps: Sealed + Sized {
 /// `i8` to `i128` is a method of [`SignedFixedInteger`].
 ///
 /// ```
-/// use karat::{BitWidth, UncheckedOps, Uint, u7};
+/// use karat::{
+///   Uint,
+///   traits::{BitWidth, UncheckedOps},
+///   u7,
+/// };
 ///
 /// // The distance between two values, the larger minus the smaller.
 /// fn distance<B: BitWidth>(a: Uint<B>, b: Uint<B>) -> Uint<B> {
@@ -1019,7 +1048,11 @@ pub trait UncheckedOps: Sealed + Sized {
 /// values, use a constant-time crate such as `crypto-bigint`.
 ///
 /// ```
-/// use karat::{BitWidth, Int, IntegerMath, Uint, i7, u7};
+/// use karat::{
+///   Int, Uint, i7,
+///   traits::{BitWidth, IntegerMath},
+///   u7,
+/// };
 ///
 /// // The number of decimal digits of a value.
 /// fn digits<B: BitWidth>(value: Uint<B>) -> u32 {
@@ -1074,7 +1107,7 @@ pub trait IntegerMath: Sealed + Sized {
 /// crate such as `crypto-bigint`.
 ///
 /// ```
-/// use karat::{ExtendedGcd, i7};
+/// use karat::{i7, traits::ExtendedGcd};
 ///
 /// // The Bezout coefficients of two values of any width, through the trait.
 /// fn bezout<T: ExtendedGcd>(a: &T, b: &T) -> (T::Magnitude, T::Coefficient, T::Coefficient) {
@@ -1114,7 +1147,11 @@ pub trait ExtendedGcd: IntegerMath {
 /// forms.
 ///
 /// ```
-/// use karat::{BitWidth, Uint, UnsignedMath, u7};
+/// use karat::{
+///   Uint,
+///   traits::{BitWidth, UnsignedMath},
+///   u7,
+/// };
 ///
 /// // The capacity of a buffer for `len` elements, a power of two.
 /// fn capacity<B: BitWidth>(len: Uint<B>) -> Option<Uint<B>> {
@@ -1161,7 +1198,10 @@ pub trait UnsignedMath: Sealed + Sized {
 /// constant contexts.
 ///
 /// ```
-/// use karat::{BitWidth, Int, SignedMath, i7};
+/// use karat::{
+///   Int, i7,
+///   traits::{BitWidth, SignedMath},
+/// };
 ///
 /// fn root<B: BitWidth>(value: Int<B>) -> Option<Int<B>> {
 ///   value.checked_isqrt()
@@ -1220,7 +1260,11 @@ pub trait SignedMath: Sealed + Sized {
 /// `crypto-bigint` for constant-time modular arithmetic.
 ///
 /// ```
-/// use karat::{BitWidth, ModularOps, Uint, i7, u7};
+/// use karat::{
+///   Uint, i7,
+///   traits::{BitWidth, ModularOps},
+///   u7,
+/// };
 ///
 /// fn power<B: BitWidth>(base: Uint<B>, exp: Uint<B>, modulus: Uint<B>) -> Uint<B> {
 ///   base.pow_mod(&exp, &modulus)
@@ -1297,7 +1341,11 @@ pub trait ModularOps: Sealed + Sized {
 /// [Method resolution on native integers](FixedInteger#method-resolution-on-native-integers)).
 ///
 /// ```
-/// use karat::{BitWidth, FieldOf, IntegerBits, Uint, i7, u7};
+/// use karat::{
+///   Uint, i7,
+///   traits::{BitWidth, FieldOf, IntegerBits},
+///   u7,
+/// };
 ///
 /// // The number of ones of the values.
 /// fn ones<B: BitWidth>(values: &[Uint<B>]) -> u32 {
@@ -1345,7 +1393,11 @@ pub trait IntegerBits: Sealed + Sized {
 /// [`UnsignedFixedInteger`], the signed integer of the same width in a storage of the same size.
 ///
 /// ```
-/// use karat::{BitWidth, Int, Uint, UnsignedBits, i7, u7};
+/// use karat::{
+///   Int, Uint, i7,
+///   traits::{BitWidth, UnsignedBits},
+///   u7,
+/// };
 ///
 /// // The bits of an unsigned value read in two's complement.
 /// fn signed<B: BitWidth>(value: Uint<B>) -> Int<B> {
@@ -1371,7 +1423,11 @@ pub trait UnsignedBits: Sealed + Sized + UnsignedFixedInteger {
 /// [`IntegerMath`], the unsigned integer of the same width in a storage of the same size.
 ///
 /// ```
-/// use karat::{BitWidth, Int, SignedBits, Uint, i7, u7};
+/// use karat::{
+///   Int, Uint, i7,
+///   traits::{BitWidth, SignedBits},
+///   u7,
+/// };
 ///
 /// // The bits of a signed value, its two's complement, read unsigned.
 /// fn unsigned<B: BitWidth>(value: Int<B>) -> Uint<B> {
@@ -1419,7 +1475,8 @@ pub trait SignedBits: Sealed + Sized + IntegerMath {
 /// use core::num::NonZero;
 ///
 /// use karat::{
-///   BitWidth, FixedNonZero, NonZeroUint,
+///   NonZeroUint,
+///   traits::{BitWidth, FixedNonZero},
 ///   typenum::{U7, U200},
 ///   u7,
 /// };
@@ -1544,11 +1601,7 @@ pub trait FixedNonZero:
 /// ```
 /// use core::num::NonZero;
 ///
-/// use karat::{
-///   NonZeroInt, NonZeroUint, UnsignedNonZero,
-///   typenum::U7,
-///   i7, u7,
-/// };
+/// use karat::{NonZeroInt, NonZeroUint, i7, traits::UnsignedNonZero, typenum::U7, u7};
 ///
 /// // The number of decimal digits of a value.
 /// fn digits<T: UnsignedNonZero>(value: &T) -> u32 {
@@ -1587,11 +1640,7 @@ pub trait UnsignedNonZero: FixedNonZero {
 /// ```
 /// use core::num::NonZero;
 ///
-/// use karat::{
-///   NonZeroInt, SignedNonZero,
-///   typenum::U7,
-///   u7,
-/// };
+/// use karat::{NonZeroInt, traits::SignedNonZero, typenum::U7, u7};
 ///
 /// // The distance from zero, which also holds that of `MIN`.
 /// fn distance<T: SignedNonZero>(value: &T) -> T::Unsigned {
@@ -1631,9 +1680,9 @@ pub trait SignedNonZero: FixedNonZero {
 /// use core::num::NonZero as NativeNonZero;
 ///
 /// use karat::{
-///   BitWidth, NonZeroInt, NonZeroLimits,
+///   NonZeroInt, i7,
+///   traits::{BitWidth, NonZeroLimits},
 ///   typenum::{NonZero, U7},
-///   i7,
 /// };
 ///
 /// // The largest of the values, or the smallest value of the type if there are none.
@@ -1676,7 +1725,7 @@ pub trait NonZeroLimits: FixedNonZero {
 /// ```
 /// use core::num::NonZero;
 ///
-/// use karat::{ConstNonZeroLimits, NonZeroInt, NonZeroUint, typenum::U7};
+/// use karat::{NonZeroInt, NonZeroUint, traits::ConstNonZeroLimits, typenum::U7};
 ///
 /// // The limits, in a constant context.
 /// const fn limits<T: ConstNonZeroLimits>() -> [T; 2] {
@@ -1708,7 +1757,11 @@ pub trait ConstNonZeroLimits: NonZeroLimits + Copy {
 /// ```
 /// use core::num::NonZero;
 ///
-/// use karat::{FixedNonZero, IntegerNonZero, NonZeroOf, i256, u7};
+/// use karat::{
+///   NonZeroOf, i256,
+///   traits::{FixedNonZero, IntegerNonZero},
+///   u7,
+/// };
 ///
 /// const FIVE: NonZeroOf<u7> = NonZeroOf::<u7>::new(u7::new(5)).unwrap();
 ///

@@ -8,7 +8,8 @@
 //! are plain ones.
 
 use karat::{
-  Decimal, DecimalMaths, FixedDecimal, RoundingMode,
+  Decimal, RoundingMode,
+  traits::{DecimalMaths, FixedDecimal},
   typenum::{
     U0, U1, U2, U3, U18, U19, U56, U57, U71, U72, U100, U101, U128, U129, U153, U154, U200, U201,
     U204, U205, U294, U295, U306, U307,

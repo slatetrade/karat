@@ -5,15 +5,17 @@ use ::postgres_types::{
   Format, FromSql, IsNull, ToSql, Type, WasNull, WrongType, private::BytesMut,
 };
 use karat::{
-  B160, B256, BytesRepr, Ceiling, Decimal, Down, FitsBits, FitsBytes, FixedBits, FixedBytes,
-  FixedDecimal, FixedHash, Floor, H1, H256, HalfDown, HalfEven, HalfUp, Int, Layout, NonZeroI1,
-  NonZeroI7, NonZeroI15, NonZeroI17, NonZeroI31, NonZeroI33, NonZeroI63, NonZeroI65, NonZeroI256,
-  NonZeroInt, NonZeroU1, NonZeroU7, NonZeroU15, NonZeroU31, NonZeroU63, NonZeroU256, NonZeroUint,
-  Rounded, RoundingPolicy, Saturating, Scaled, Storage, Uint, UintRepr, Up, Up05, Wrapping,
+  B160, B256, Ceiling, Decimal, Down, FixedBits, FixedBytes, FixedHash, Floor, H1, H256, HalfDown,
+  HalfEven, HalfUp, Int, NonZeroI1, NonZeroI7, NonZeroI15, NonZeroI17, NonZeroI31, NonZeroI33,
+  NonZeroI63, NonZeroI65, NonZeroI256, NonZeroInt, NonZeroU1, NonZeroU7, NonZeroU15, NonZeroU31,
+  NonZeroU63, NonZeroU256, NonZeroUint, Rounded, Saturating, Scaled, Uint, Up, Up05, Wrapping,
   aliases::{f16, f128},
   b0, b1, b256, b4096, bf16,
   db::{CanonicalText, Coefficient, DbError, OrderedBytes},
   dec, f6e2m3, f8e4m3, h, i0, i1, i7, i15, i17, i31, i33, i63, i65, i256, i1024, i4096,
+  traits::{
+    BytesRepr, FitsBits, FitsBytes, FixedDecimal, Layout, RoundingPolicy, Storage, UintRepr,
+  },
   typenum::{
     U0, U1, U2, U3, U4, U6, U8, U9, U10, U12, U16, U18, U20, U32, U38, U60, U64, U107, U128, U197,
     U200, U256, U305, U306, U307, U308, U4096, U8192,
@@ -506,7 +508,7 @@ fn wire_forms_of_integers_against_their_text() {
 #[cfg(any(feature = "std", feature = "alloc"))]
 #[test]
 fn an_integer_beyond_the_range_of_numeric_does_not_encode() {
-  use karat::{FixedInteger, typenum::U524288};
+  use karat::{traits::FixedInteger, typenum::U524288};
 
   // `2^524288 - 1` has 157827 digits, and a `NUMERIC` holds 131072 before its point.
   let huge = <Uint<U524288, Box<[u64; 8192]>> as FixedInteger>::max_value();
@@ -1395,7 +1397,7 @@ fn wrappers_arrays_nulls_and_generics() {
 fn heap_storages_postgres_types() {
   use std::rc::Rc;
 
-  use karat::{FixedNonZero, typenum::U320};
+  use karat::{traits::FixedNonZero, typenum::U320};
 
   type BoxU256 = Uint<U256, Box<[u64; 4]>>;
   type RcI256 = Int<U256, Rc<[u64; 4]>>;
@@ -1506,7 +1508,7 @@ fn heap_storages_postgres_types() {
 #[test]
 fn triomphe_storages_postgres_types() {
   use karat::{
-    FixedNonZero,
+    traits::FixedNonZero,
     typenum::{U160, U320},
   };
 

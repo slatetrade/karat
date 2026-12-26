@@ -1,5 +1,6 @@
 use karat::{
-  ConvertTo, Decimal, Scaled,
+  Decimal, Scaled,
+  traits::ConvertTo,
   typenum::{U2, U8, U10},
 };
 

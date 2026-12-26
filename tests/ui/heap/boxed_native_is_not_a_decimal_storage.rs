@@ -1,4 +1,4 @@
-use karat::Storage;
+use karat::traits::Storage;
 
 // Code generic over the storage of a decimal.
 fn storage<R: Storage>() {}

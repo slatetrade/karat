@@ -11,7 +11,7 @@ error[E0599]: the associated function or constant `ONE` exists for struct `Decim
    |
    = note: the following trait bounds were not satisfied:
            `UInt<UTerm, B0>: karat::width::sealed::Canonical`
-           which is required by `(UInt<UTerm, B0>, UInt<UInt<UTerm, B1>, B0>): karat::Layout<i8>`
+           which is required by `(UInt<UTerm, B0>, UInt<UInt<UTerm, B1>, B0>): karat::traits::Layout<i8>`
 
 error[E0599]: the associated function or constant `ZERO` exists for struct `Decimal<UInt<UTerm, B0>, UInt<UInt<UTerm, B1>, B0>, i8>`, but its trait bounds were not satisfied
   --> tests/ui/non_canonical_digits.rs:11:37
@@ -26,7 +26,7 @@ error[E0599]: the associated function or constant `ZERO` exists for struct `Deci
    |
    = note: the following trait bounds were not satisfied:
            `UInt<UTerm, B0>: karat::width::sealed::Canonical`
-           which is required by `(UInt<UTerm, B0>, UInt<UInt<UTerm, B1>, B0>): karat::Layout<i8>`
+           which is required by `(UInt<UTerm, B0>, UInt<UInt<UTerm, B1>, B0>): karat::traits::Layout<i8>`
 
 error[E0599]: the associated function or constant `ZERO` exists for struct `Decimal<UInt<UInt<UTerm, B1>, B0>, UInt<UTerm, B0>, i8>`, but its trait bounds were not satisfied
   --> tests/ui/non_canonical_digits.rs:12:37
@@ -41,7 +41,7 @@ error[E0599]: the associated function or constant `ZERO` exists for struct `Deci
    |
    = note: the following trait bounds were not satisfied:
            `UInt<UTerm, B0>: karat::width::sealed::Canonical`
-           which is required by `(UInt<UInt<UTerm, B1>, B0>, UInt<UTerm, B0>): karat::Layout<i8>`
+           which is required by `(UInt<UInt<UTerm, B1>, B0>, UInt<UTerm, B0>): karat::traits::Layout<i8>`
 
 error[E0599]: the associated function or constant `ZERO` exists for struct `Decimal<UInt<UInt<UTerm, B0>, B1>, UInt<UInt<UTerm, B1>, B0>, i16>`, but its trait bounds were not satisfied
   --> tests/ui/non_canonical_digits.rs:13:37
@@ -56,4 +56,4 @@ error[E0599]: the associated function or constant `ZERO` exists for struct `Deci
    |
    = note: the following trait bounds were not satisfied:
            `UInt<UTerm, B0>: karat::width::sealed::Canonical`
-           which is required by `(UInt<UInt<UTerm, B0>, B1>, UInt<UInt<UTerm, B1>, B0>): karat::Layout<i16>`
+           which is required by `(UInt<UInt<UTerm, B0>, B1>, UInt<UInt<UTerm, B1>, B0>): karat::traits::Layout<i16>`

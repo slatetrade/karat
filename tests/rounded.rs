@@ -8,13 +8,14 @@ use core::{
 use std::collections::hash_map::DefaultHasher;
 
 use karat::{
-  Ceiling, Decimal, Down, Floor, HalfDown, HalfEven, HalfUp, Rounded, RoundingMode, RoundingPolicy,
-  Scaled, Up, Up05, dec, i1024,
+  Ceiling, Decimal, Down, Floor, HalfDown, HalfEven, HalfUp, Rounded, RoundingMode, Scaled, Up,
+  Up05, dec, i1024,
   rounding::{
     Ceiling as ModCeiling, Down as ModDown, Floor as ModFloor, HalfDown as ModHalfDown,
     HalfEven as ModHalfEven, HalfUp as ModHalfUp, RoundingPolicy as ModRoundingPolicy, Up as ModUp,
     Up05 as ModUp05,
   },
+  traits::RoundingPolicy,
   typenum::{U0, U2, U4, U8, U10, U20, U56, U100, U207, U208},
   u256, u1024,
 };

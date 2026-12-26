@@ -4,7 +4,7 @@ use core::{
   str::FromStr,
 };
 
-use karat::FixedNonZero;
+use karat::traits::FixedNonZero;
 
 // The seal of `FixedNonZero` holds even for a type with every supertrait and item.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]

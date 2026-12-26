@@ -23,6 +23,6 @@ macro_rules! write_nothing {
 
 write_nothing!(Debug Display LowerExp UpperExp);
 
-impl karat::BinaryFloat for MyFloat {}
+impl karat::traits::BinaryFloat for MyFloat {}
 
 fn main() {}

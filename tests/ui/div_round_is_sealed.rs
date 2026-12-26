@@ -1,5 +1,6 @@
 use karat::{
-  Decimal, DivRound, DivideError, RoundingMode,
+  Decimal, DivideError, RoundingMode,
+  traits::DivRound,
   typenum::{U0, U1},
 };
 

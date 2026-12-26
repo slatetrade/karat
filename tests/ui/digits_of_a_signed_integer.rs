@@ -1,4 +1,4 @@
-use karat::{UnsignedDigits, i7};
+use karat::{i7, traits::UnsignedDigits};
 
 // The digits in a base are those of an unsigned integer: an `Int` does not implement the trait.
 fn digits<T: UnsignedDigits>(value: &T) -> Vec<u64> {

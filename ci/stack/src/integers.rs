@@ -51,7 +51,8 @@ mod operators {
   use core::{fmt, hint::black_box};
 
   use karat::{
-    CheckedOps, FixedInteger, Int, IntegerMath, Uint, UnsignedDigits, WrappingOps,
+    Int, Uint,
+    traits::{CheckedOps, FixedInteger, IntegerMath, UnsignedDigits, WrappingOps},
     typenum::{U64, U128, U256, U512, U1024, U2048, U4096, U8192, U16384, U32768, U65536},
   };
 
@@ -128,7 +129,8 @@ mod heap {
   use std::boxed::Box;
 
   use karat::{
-    CheckedOps, FixedInteger, Int, IntegerMath, Uint, UnsignedDigits, WrappingOps,
+    Int, Uint,
+    traits::{CheckedOps, FixedInteger, IntegerMath, UnsignedDigits, WrappingOps},
     typenum::{U256, U512, U1024, U2048, U4096, U8192, U16384, U32768, U65536},
   };
 

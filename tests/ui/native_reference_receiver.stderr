@@ -17,14 +17,14 @@ note: method defined here
    | pub trait CheckedOps: Sealed + Sized {
    |   checked_table!(trait_items![]);
    |   ------------------------------ in this macro invocation
-note: the `checked_next_multiple_of` call is resolved to the method in `karat::CheckedOps`, shadowing the method of the same name on the inherent impl for `core::num::<impl u8>`
+note: the `checked_next_multiple_of` call is resolved to the method in `karat::traits::CheckedOps`, shadowing the method of the same name on the inherent impl for `core::num::<impl u8>`
   --> tests/ui/native_reference_receiver.rs:10:15
    |
- 1 | use karat::CheckedOps;
-   |     ----------------- `karat::CheckedOps` imported here
+ 1 | use karat::traits::CheckedOps;
+   |     ----------------- `karat::traits::CheckedOps` imported here
 ...
 10 |     let _ = x.checked_next_multiple_of(2);
-   |               ^^^^^^^^^^^^^^^^^^^^^^^^ refers to `karat::CheckedOps::checked_next_multiple_of`
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^ refers to `karat::traits::CheckedOps::checked_next_multiple_of`
    = note: this error originates in the macro `checked_table` (in Nightly builds, run with -Z macro-backtrace for more info)
 help: consider borrowing here
    |

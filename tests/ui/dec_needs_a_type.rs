@@ -1,4 +1,4 @@
-use karat::{Decimal, FixedDecimal, dec, typenum::U1};
+use karat::{Decimal, dec, traits::FixedDecimal, typenum::U1};
 
 type D = Decimal<U1, U1>;
 

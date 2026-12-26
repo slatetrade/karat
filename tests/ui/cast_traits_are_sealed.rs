@@ -1,4 +1,4 @@
-use karat::{CheckedCastFrom, WidenFrom};
+use karat::traits::{CheckedCastFrom, WidenFrom};
 
 // The seal of the casts holds for a target of another crate, and for a source of another crate
 // into a native integer.

@@ -499,7 +499,8 @@ pub trait FitsDigits<Repr>: DigitsOf<Repr> {}
 ///
 /// ```
 /// use karat::{
-///   Decimal, Layout, Storage,
+///   Decimal,
+///   traits::{Layout, Storage},
 ///   typenum::{U2, U4},
 /// };
 ///
