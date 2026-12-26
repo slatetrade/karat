@@ -66,19 +66,27 @@ fn outcomes<T: Value, const N: usize>(
   (outcomes, held)
 }
 
-/// Two threads run one step each, and this one reads the cell once meanwhile. The two results and
-/// the last value are those of one of the two orders, and the read sees a value that one of them
-/// holds.
+/// One thread runs the first step and this one the second, and a third reads the cell once
+/// meanwhile. The two results and the last value are those of one of the two orders, and the read
+/// sees a value that one of them holds.
 fn check_one_order<T: Value>(start: i128, steps: [Step<T>; 2]) {
   let (outcomes, held) = outcomes(start, &steps, &[[0, 1], [1, 0]]);
   loom::model(move || {
     let atom = Arc::new(Atomic::<T>::from(T::of(start)));
-    let handles = steps.map(|step| {
+    let [step0, step1] = steps;
+    let other = {
       let atom = Arc::clone(&atom);
-      thread::spawn(move || step.run(&atom, Ordering::Relaxed))
-    });
-    let seen = atom.load(Ordering::Relaxed).number();
-    let results = handles.map(|handle| handle.join().unwrap());
+      thread::spawn(move || step0.run(&atom, Ordering::Relaxed))
+    };
+    // The reader starts last. loom finds the other orders of an exchange from the last access of
+    // the cell alone, and the load of a loop would hide a read that came before it.
+    let reader = {
+      let atom = Arc::clone(&atom);
+      thread::spawn(move || atom.load(Ordering::Relaxed).number())
+    };
+    let second = step1.run(&atom, Ordering::Relaxed);
+    let results = [other.join().unwrap(), second];
+    let seen = reader.join().unwrap();
     let last = atom.load(Ordering::Relaxed).number();
     assert!(held.contains(&seen), "a read saw {seen:?}");
     assert!(
@@ -1010,3 +1018,4 @@ mod any_type {
 }
 
 mod flags;
+mod floats;
