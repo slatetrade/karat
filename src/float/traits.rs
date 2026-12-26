@@ -6,7 +6,7 @@ use core::{
   fmt::{Debug, Display, LowerExp, UpperExp},
   iter::{Product, Sum},
   num::FpCategory,
-  ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign},
+  ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Rem, RemAssign, Sub, SubAssign},
   str::FromStr,
 };
 
@@ -556,13 +556,16 @@ pub trait BinaryFloat:
 /// and the arithmetic: every [`Float`] with a [`NanEncoding`] ([`Ieee`](crate::Ieee),
 /// [`X87`](crate::X87) and [`NanOnly`](crate::NanOnly)), and `f32` and `f64`.
 ///
-/// The supertraits give generic code the operators `+`, `-` and `*` with a value on the right,
-/// their assignments, `Sum` and `Product`. For `f32` and `f64` those are the native ones, which
-/// round to nearest, ties to even, and leave the bits of a NaN result open;
+/// The supertraits give generic code the operators `+`, `-`, `*`, `/` and `%` with a value on the
+/// right, their assignments, `Sum` and `Product`. For `f32` and `f64` those are the native ones,
+/// which round to nearest, ties to even, and leave the bits of a NaN result open;
 /// [`add_round`](Self::add_round) and the other methods follow the rules of [`Float`] for them
-/// too. Call [`midpoint`](Self::midpoint), [`to_degrees`](Self::to_degrees) and
-/// [`to_radians`](Self::to_radians) on them fully qualified: they have inherent methods of these
-/// names.
+/// too. Call [`midpoint`](Self::midpoint), [`to_degrees`](Self::to_degrees),
+/// [`to_radians`](Self::to_radians), [`sqrt`](Self::sqrt), [`recip`](Self::recip),
+/// [`div_euclid`](Self::div_euclid) and [`rem_euclid`](Self::rem_euclid) on them fully qualified:
+/// they have inherent methods of these names. [`div_euclid`](Self::div_euclid) differs from that of
+/// `f32` and `f64`, which rounds the quotient before it takes the integer and so can give the next
+/// one.
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait FloatNan:
@@ -570,9 +573,13 @@ pub trait FloatNan:
   + Add<Output = Self>
   + Sub<Output = Self>
   + Mul<Output = Self>
+  + Div<Output = Self>
+  + Rem<Output = Self>
   + AddAssign
   + SubAssign
   + MulAssign
+  + DivAssign
+  + RemAssign
   + Sum
   + Product
 {
@@ -632,6 +639,112 @@ pub trait FloatNan:
   /// zeros behave as in [`mul_round`](Self::mul_round).
   #[must_use]
   fn to_radians(&self) -> Self;
+
+  /// Returns `self / rhs`, the exact quotient rounded once with `mode`.
+  ///
+  /// The first NaN operand comes back quieted. A zero over a zero and an infinity over an infinity
+  /// give the default NaN. A nonzero number over a zero gives the infinity with the sign of the
+  /// quotient, whatever the mode, or the NaN with that sign in a format without infinities. A
+  /// quotient that is zero or rounds to zero has the sign of the exact quotient. An unsupported
+  /// [`X87`](crate::X87) operand gives the default NaN.
+  #[must_use]
+  fn div_round(&self, rhs: &Self, mode: RoundingMode) -> Self;
+
+  /// Returns `1 / self`, the exact reciprocal rounded once to nearest, ties to even.
+  ///
+  /// See [`div_round`](Self::div_round) for the rules on NaNs, infinities, zeros and unsupported
+  /// [`X87`](crate::X87) operands.
+  #[must_use]
+  #[inline]
+  fn recip(&self) -> Self {
+    Self::ONE.div_round(self, RoundingMode::HalfEven)
+  }
+
+  /// Returns `self - n * rhs`, exactly, for the integer `n` nearest to `self / rhs`, the even one
+  /// of two, as IEEE 754's `remainder` does.
+  ///
+  /// Its magnitude is at most half that of `rhs`, and a zero has the sign of `self`. The special
+  /// operands are those of `%` ([`Rem::rem`]).
+  #[must_use]
+  fn remainder(&self, rhs: &Self) -> Self;
+
+  /// Returns the integer `n` for which `self - n * rhs` is at least zero and less than the
+  /// magnitude of `rhs`, rounded once to nearest, ties to even.
+  ///
+  /// It is exact while `n` has at most [`MANTISSA_DIGITS`](BinaryFloat::MANTISSA_DIGITS) bits,
+  /// also where `self / rhs` rounds up to the next integer. The `div_euclid` of `f32` and `f64`
+  /// rounds the quotient before it takes the integer, and so can give the next one; this method
+  /// does not. A zero, an infinity and a zero `rhs` give what `self / rhs` gives; a finite `self`
+  /// over an infinity gives zero, or a one for a negative `self`, with the sign of the quotient.
+  #[must_use]
+  fn div_euclid(&self, rhs: &Self) -> Self;
+
+  /// Returns the remainder of `self` by `rhs` that is at least zero and less than the magnitude of
+  /// `rhs`, rounded once to nearest, ties to even.
+  ///
+  /// A negative `self` that is small beside `rhs` can round to the magnitude of `rhs` itself. A
+  /// zero has the sign of `self`. The special operands are those of `%` ([`Rem::rem`]), but a
+  /// negative number gives infinity for an infinite `rhs`.
+  #[must_use]
+  fn rem_euclid(&self, rhs: &Self) -> Self;
+
+  /// Returns the square root of `self`, the exact root rounded once with `mode`.
+  ///
+  /// The root of `-0` is `-0`, and that of any other negative value, negative infinity included,
+  /// is the default NaN. A NaN comes back quieted. An unsupported [`X87`](crate::X87) operand
+  /// gives the default NaN.
+  #[must_use]
+  fn sqrt_round(&self, mode: RoundingMode) -> Self;
+
+  /// Returns the square root of `self`, the exact root rounded once to nearest, ties to even.
+  ///
+  /// See [`sqrt_round`](Self::sqrt_round) for the rules on negative values, NaNs and unsupported
+  /// [`X87`](crate::X87) operands.
+  #[must_use]
+  #[inline]
+  fn sqrt(&self) -> Self {
+    self.sqrt_round(RoundingMode::HalfEven)
+  }
+
+  /// Returns `self * 2^n`, rounded once with `mode`.
+  ///
+  /// It rounds only where the result is subnormal, and overflows as any other operation. A zero
+  /// and an infinity come back unchanged, and a NaN quieted. An unsupported [`X87`](crate::X87)
+  /// operand gives the default NaN.
+  #[must_use]
+  fn scalbn_round(&self, n: i32, mode: RoundingMode) -> Self;
+
+  /// Returns `self * 2^n`, rounded once to nearest, ties to even.
+  ///
+  /// See [`scalbn_round`](Self::scalbn_round) for the rules on overflow, zeros, infinities, NaNs
+  /// and unsupported [`X87`](crate::X87) operands.
+  #[must_use]
+  #[inline]
+  fn scalbn(&self, n: i32) -> Self {
+    self.scalbn_round(n, RoundingMode::HalfEven)
+  }
+
+  /// Returns the exponent of the leading bit of `self`, the integer `e` with
+  /// `2^e <= |self| < 2^(e + 1)`, or `None` if `self` is a zero, an infinity or a NaN.
+  ///
+  /// It is the true exponent of a subnormal number too. For `f32` and `f64` this differs from
+  /// their unstable method of the same name, which has a value for a zero and for an infinity.
+  #[must_use]
+  fn ilogb(&self) -> Option<i32>;
+
+  /// Splits `self` into a fraction and a power of two: the pair `(m, e)` with `self = m * 2^e` and
+  /// `0.5 <= |m| < 1`, exactly.
+  ///
+  /// A zero and an infinity come back unchanged, and a NaN quieted, each with the exponent 0.
+  #[must_use]
+  #[inline]
+  fn frexp(&self) -> (Self, i32) {
+    let exponent = match self.ilogb() {
+      Some(exponent) => exponent + 1,
+      None => 0,
+    };
+    (self.scalbn(-exponent), exponent)
+  }
 }
 
 /// Binary floating-point types whose encoding has infinities: every [`Float`] with an
@@ -1062,6 +1175,74 @@ where
     ));
     FloatNan::mul_round(self, &factor, RoundingMode::HalfEven)
   }
+
+  #[inline]
+  fn div_round(&self, rhs: &Self, mode: RoundingMode) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(div(self, rhs; mode)),
+      Token::new(),
+    ))
+  }
+
+  #[inline]
+  fn remainder(&self, rhs: &Self) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(remainder(self, rhs)),
+      Token::new(),
+    ))
+  }
+
+  #[inline]
+  fn div_euclid(&self, rhs: &Self) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(div_euclid(self, rhs)),
+      Token::new(),
+    ))
+  }
+
+  #[inline]
+  fn rem_euclid(&self, rhs: &Self) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(rem_euclid(self, rhs)),
+      Token::new(),
+    ))
+  }
+
+  #[inline]
+  fn sqrt_round(&self, mode: RoundingMode) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(sqrt(self; mode)),
+      Token::new(),
+    ))
+  }
+
+  #[inline]
+  fn scalbn_round(&self, n: i32, mode: RoundingMode) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(scalbn(self; n; mode)),
+      Token::new(),
+    ))
+  }
+
+  #[inline]
+  fn ilogb(&self) -> Option<i32> {
+    repr_kernel!(ilogb(self))
+  }
+}
+
+impl<E, M, C: NanEncoding, R> Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  /// The remainder of the division of `self` by `rhs` rounded toward zero, for `%`.
+  #[inline]
+  pub(super) fn rem_toward_zero(&self, rhs: &Self) -> Self {
+    Self::wrap(R::from_word(
+      repr_kernel_word!(rem(self, rhs)),
+      Token::new(),
+    ))
+  }
 }
 
 impl<E, M, C, R> FloatInfinity for Float<E, M, C, R>
@@ -1379,6 +1560,58 @@ impl FloatNan for f32 {
     let factor = Self::from_bits(const { constants::bits::<Binary32>(constants::RADIANS) as u32 });
     FloatNan::mul_round(self, &factor, RoundingMode::HalfEven)
   }
+
+  #[inline]
+  fn div_round(&self, rhs: &Self, mode: RoundingMode) -> Self {
+    f32::from_bits(word::small::div::<Binary32>(
+      f32::to_bits(*self),
+      f32::to_bits(*rhs),
+      mode,
+    ))
+  }
+
+  #[inline]
+  fn remainder(&self, rhs: &Self) -> Self {
+    f32::from_bits(word::small::remainder::<Binary32>(
+      f32::to_bits(*self),
+      f32::to_bits(*rhs),
+    ))
+  }
+
+  #[inline]
+  fn div_euclid(&self, rhs: &Self) -> Self {
+    f32::from_bits(word::small::div_euclid::<Binary32>(
+      f32::to_bits(*self),
+      f32::to_bits(*rhs),
+    ))
+  }
+
+  #[inline]
+  fn rem_euclid(&self, rhs: &Self) -> Self {
+    f32::from_bits(word::small::rem_euclid::<Binary32>(
+      f32::to_bits(*self),
+      f32::to_bits(*rhs),
+    ))
+  }
+
+  #[inline]
+  fn sqrt_round(&self, mode: RoundingMode) -> Self {
+    f32::from_bits(word::small::sqrt::<Binary32>(f32::to_bits(*self), mode))
+  }
+
+  #[inline]
+  fn scalbn_round(&self, n: i32, mode: RoundingMode) -> Self {
+    f32::from_bits(word::small::scalbn::<Binary32>(
+      f32::to_bits(*self),
+      n,
+      mode,
+    ))
+  }
+
+  #[inline]
+  fn ilogb(&self) -> Option<i32> {
+    word::small::ilogb::<Binary32>(f32::to_bits(*self))
+  }
 }
 
 impl FloatInfinity for f32 {
@@ -1686,6 +1919,54 @@ impl FloatNan for f64 {
   fn to_radians(&self) -> Self {
     let factor = Self::from_bits(const { constants::bits::<Binary64>(constants::RADIANS) as u64 });
     FloatNan::mul_round(self, &factor, RoundingMode::HalfEven)
+  }
+
+  #[inline]
+  fn div_round(&self, rhs: &Self, mode: RoundingMode) -> Self {
+    f64::from_bits(word::wide::div::<Binary64>(
+      u128::from(f64::to_bits(*self)),
+      u128::from(f64::to_bits(*rhs)),
+      mode,
+    ) as u64)
+  }
+
+  #[inline]
+  fn remainder(&self, rhs: &Self) -> Self {
+    f64::from_bits(word::wide::remainder::<Binary64>(
+      u128::from(f64::to_bits(*self)),
+      u128::from(f64::to_bits(*rhs)),
+    ) as u64)
+  }
+
+  #[inline]
+  fn div_euclid(&self, rhs: &Self) -> Self {
+    f64::from_bits(word::wide::div_euclid::<Binary64>(
+      u128::from(f64::to_bits(*self)),
+      u128::from(f64::to_bits(*rhs)),
+    ) as u64)
+  }
+
+  #[inline]
+  fn rem_euclid(&self, rhs: &Self) -> Self {
+    f64::from_bits(word::wide::rem_euclid::<Binary64>(
+      u128::from(f64::to_bits(*self)),
+      u128::from(f64::to_bits(*rhs)),
+    ) as u64)
+  }
+
+  #[inline]
+  fn sqrt_round(&self, mode: RoundingMode) -> Self {
+    f64::from_bits(word::wide::sqrt::<Binary64>(u128::from(f64::to_bits(*self)), mode) as u64)
+  }
+
+  #[inline]
+  fn scalbn_round(&self, n: i32, mode: RoundingMode) -> Self {
+    f64::from_bits(word::wide::scalbn::<Binary64>(u128::from(f64::to_bits(*self)), n, mode) as u64)
+  }
+
+  #[inline]
+  fn ilogb(&self) -> Option<i32> {
+    word::wide::ilogb::<Binary64>(u128::from(f64::to_bits(*self)))
   }
 }
 

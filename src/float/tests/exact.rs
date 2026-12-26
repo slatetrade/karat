@@ -334,56 +334,6 @@ pub(super) fn place(model: &Model, digits: &BigInt, power: i64) -> (BigInt, i32,
   (k, step, half)
 }
 
-/// Settles a placed value `(k, step, half)` with sign `negative` in `model` under `mode`.
-pub(super) fn settle(
-  model: &Model,
-  negative: bool,
-  k: BigInt,
-  step: i32,
-  half: Option<Ordering>,
-  mode: RoundingMode,
-) -> Rounding {
-  let (k, inexact) = match half {
-    None => (k, false),
-    Some(half) => {
-      let odd = (&k % 2u8).sign() != Sign::NoSign;
-      let away = steps_away(mode, negative, half, odd);
-      (if away { k + 1u8 } else { k }, true)
-    }
-  };
-  let exceeds_max = if k.sign() == Sign::NoSign {
-    false
-  } else {
-    let k_top = step + k.bits() as i32 - 1;
-    let max_top = model.emax();
-    if k_top > max_top {
-      true
-    } else if k_top < max_top {
-      false
-    } else {
-      let (max_sig, max_exp) = model.finite(model.max_bits());
-      let max_sig_big = BigInt::from(max_sig);
-      if step >= max_exp {
-        (&k << ((step - max_exp) as usize)) > max_sig_big
-      } else {
-        k > (&max_sig_big << ((max_exp - step) as usize))
-      }
-    }
-  };
-  if exceeds_max {
-    return Rounding {
-      bits: overflow_bits(*model, negative, mode),
-      overflow: true,
-      inexact: true,
-    };
-  }
-  Rounding {
-    bits: encode(*model, negative, &k, step),
-    overflow: false,
-    inexact,
-  }
-}
-
 /// Spells `(-1)^negative * digits * 10^power` in a random valid decimal form (with optional sign,
 /// leading and trailing zeros, decimal point placement, and `e`/`E` exponent).
 pub(super) fn spell(negative: bool, digits: &BigInt, power: i64, words: &mut Words) -> String {
@@ -769,6 +719,342 @@ pub(super) fn product(model: Model, a: u128, b: u128, mode: RoundingMode) -> u12
     exponent: ea + eb,
   };
   round(model, &exact, mode).bits
+}
+
+/// Rounds the positive magnitude between `k * 2^step` and `(k + 1) * 2^step`, `step` being the
+/// step of the format there. `half` is its order against the middle of the two, or `None` if it is
+/// `k * 2^step`.
+pub(super) fn settle(
+  model: Model,
+  negative: bool,
+  k: BigInt,
+  step: i32,
+  half: Option<Ordering>,
+  mode: RoundingMode,
+) -> Rounding {
+  assert!(k.sign() != Sign::Minus);
+  let (k, inexact) = match half {
+    None => (k, false),
+    Some(ord) => {
+      let odd = (&k % 2u8).sign() != Sign::NoSign;
+      let away = steps_away(mode, negative, ord, odd);
+      (if away { k + 1u8 } else { k }, true)
+    }
+  };
+
+  let exceeds_max = if k.sign() == Sign::NoSign {
+    false
+  } else {
+    let k_top = step + k.bits() as i32 - 1;
+    let max_top = model.emax();
+    if k_top > max_top {
+      true
+    } else if k_top < max_top {
+      false
+    } else {
+      let (max_sig, max_exp) = model.finite(model.max_bits());
+      let max_sig_big = BigInt::from(max_sig);
+      if step >= max_exp {
+        (&k << ((step - max_exp) as usize)) > max_sig_big
+      } else {
+        k > (&max_sig_big << ((max_exp - step) as usize))
+      }
+    }
+  };
+
+  if exceeds_max {
+    return Rounding {
+      bits: overflow_bits(model, negative, mode),
+      overflow: true,
+      inexact: true,
+    };
+  }
+
+  Rounding {
+    bits: encode(model, negative, &k, step),
+    overflow: false,
+    inexact,
+  }
+}
+
+/// `a / b`, by products of integers.
+pub(super) fn quotient(model: Model, a: u128, b: u128, mode: RoundingMode) -> u128 {
+  if let Some(nan) = model_propagate(model, a, b) {
+    return nan;
+  }
+  let sign_bit = 1u128 << (model.bits() - 1);
+  let (ca, a_neg) = model.decode(a);
+  let (cb, b_neg) = model.decode(b);
+  let neg = a_neg != b_neg;
+  let sign = if neg { sign_bit } else { 0 };
+  if matches!(ca, Class::Infinity) || cb.is_zero() {
+    let invalid = if matches!(ca, Class::Infinity) {
+      matches!(cb, Class::Infinity)
+    } else {
+      ca.is_zero()
+    };
+    return if invalid {
+      model.nan_bits().expect("format has NaN")
+    } else {
+      overflow_bits(model, neg, RoundingMode::Up)
+    };
+  }
+  if ca.is_zero() || matches!(cb, Class::Infinity) {
+    return sign;
+  }
+  let (x, e) = model.finite(a);
+  let (y, f) = model.finite(b);
+  let lx = (u128::BITS - x.leading_zeros()) as i32;
+  let ly = (u128::BITS - y.leading_zeros()) as i32;
+  let below = if lx <= ly {
+    (x << (ly - lx) as u32) < y
+  } else {
+    x < (y << (lx - ly) as u32)
+  };
+  let top = e - f + lx - ly - i32::from(below);
+  let p = model.precision() as i32;
+  let step = top.max(model.emin()) - (p - 1);
+  let shift = e - f - step;
+  let (n, d) = if shift >= 0 {
+    (BigInt::from(x) << (shift as usize), BigInt::from(y))
+  } else {
+    (BigInt::from(x), BigInt::from(y) << ((-shift) as usize))
+  };
+  let k = &n / &d;
+  let prod = &k * &d;
+  assert!(prod <= n && n < &prod + &d);
+  let half = if prod == n {
+    None
+  } else {
+    Some((&n << 1usize).cmp(&(((&k << 1usize) + 1u8) * &d)))
+  };
+  settle(model, neg, k, step, half, mode).bits
+}
+
+/// The square root of `a`, by squares of integers.
+pub(super) fn root(model: Model, a: u128, mode: RoundingMode) -> u128 {
+  let (ca, neg) = model.decode(a);
+  if ca.is_unsupported() {
+    return model.nan_bits().expect("format has NaN");
+  }
+  if matches!(ca, Class::QuietNan | Class::SignalingNan) {
+    return model_quiet(model, a);
+  }
+  if ca.is_zero() {
+    return a;
+  }
+  if neg {
+    return model.nan_bits().expect("format has NaN");
+  }
+  if matches!(ca, Class::Infinity) {
+    return a;
+  }
+  let (x, e) = model.finite(a);
+  let lx = (u128::BITS - x.leading_zeros()) as i32;
+  let top = (e + lx - 1).div_euclid(2);
+  let p = model.precision() as i32;
+  let step = top.max(model.emin()) - (p - 1);
+  let shift = e - 2 * step;
+  let (k, half) = if shift >= 0 {
+    let n = BigInt::from(x) << (shift as usize);
+    let k = n.sqrt();
+    let k2 = &k * &k;
+    let kp1 = &k + 1u8;
+    assert!(k2 <= n && n < &kp1 * &kp1);
+    let half = if k2 == n {
+      None
+    } else {
+      let two_k1 = (&k << 1usize) + 1u8;
+      Some((&n << 2usize).cmp(&(&two_k1 * &two_k1)))
+    };
+    (k, half)
+  } else {
+    let s = (-shift) as usize;
+    let x_big = BigInt::from(x);
+    let k = (&x_big >> s).sqrt();
+    let k2 = (&k * &k) << s;
+    let kp1 = &k + 1u8;
+    assert!(k2 <= x_big && x_big < ((&kp1 * &kp1) << s));
+    let half = if k2 == x_big {
+      None
+    } else {
+      let two_k1 = (&k << 1usize) + 1u8;
+      Some((&x_big << 2usize).cmp(&((&two_k1 * &two_k1) << s)))
+    };
+    (k, half)
+  };
+  settle(model, false, k, step, half, mode).bits
+}
+
+/// `rem` and `remainder`, by the division of integers.
+pub(super) fn residue(model: Model, a: u128, b: u128, nearest: bool) -> u128 {
+  if let Some(nan) = model_propagate(model, a, b) {
+    return nan;
+  }
+  let (ca, a_neg) = model.decode(a);
+  let (cb, _) = model.decode(b);
+  if matches!(ca, Class::Infinity) || cb.is_zero() {
+    return model.nan_bits().expect("format has NaN");
+  }
+  let sign_bit = 1u128 << (model.bits() - 1);
+  if matches!(cb, Class::Infinity) {
+    if ca.is_zero() {
+      return a;
+    }
+    let (x, e) = model.finite(a);
+    return encode(model, a_neg, &BigInt::from(x), e);
+  }
+  if ca.is_zero() {
+    return a;
+  }
+  let (x, e) = model.finite(a);
+  let (y, f) = model.finite(b);
+  let common = e.min(f);
+  let big_x = BigInt::from(x) << ((e - common) as usize);
+  let big_y = BigInt::from(y) << ((f - common) as usize);
+  let n = &big_x / &big_y;
+  let r = &big_x - &n * &big_y;
+  assert!(r.sign() != Sign::Minus && r < big_y);
+  let (neg, mag) = if nearest {
+    let twice = &r << 1usize;
+    let odd = (&n % 2u8).sign() != Sign::NoSign;
+    if twice > big_y || (twice == big_y && odd) {
+      (!a_neg, &big_y - &r)
+    } else {
+      (a_neg, r)
+    }
+  } else {
+    (a_neg, r)
+  };
+  if mag.sign() == Sign::NoSign {
+    return if a_neg { sign_bit } else { 0 };
+  }
+  encode(model, neg, &mag, common)
+}
+
+/// `div_euclid` and `rem_euclid`.
+pub(super) fn euclid(model: Model, a: u128, b: u128) -> (u128, u128) {
+  if let Some(nan) = model_propagate(model, a, b) {
+    return (nan, nan);
+  }
+  let (ca, a_neg) = model.decode(a);
+  let (cb, b_neg) = model.decode(b);
+  let sign_bit = 1u128 << (model.bits() - 1);
+  let q_neg = a_neg != b_neg;
+  let q_sign = if q_neg { sign_bit } else { 0 };
+  if matches!(ca, Class::Infinity) || cb.is_zero() {
+    return (
+      quotient(model, a, b, RoundingMode::HalfEven),
+      model.nan_bits().expect("format has NaN"),
+    );
+  }
+  if ca.is_zero() {
+    return (q_sign, a);
+  }
+  if matches!(cb, Class::Infinity) {
+    let div_bits = if a_neg {
+      q_sign | encode(model, false, &BigInt::from(1u8), 0)
+    } else {
+      q_sign
+    };
+    let rem_bits = if a_neg {
+      model.infinity_bits().expect("format has infinity")
+    } else {
+      let (x, e) = model.finite(a);
+      encode(model, false, &BigInt::from(x), e)
+    };
+    return (div_bits, rem_bits);
+  }
+  let (x, e) = model.finite(a);
+  let (y, f) = model.finite(b);
+  let common = e.min(f);
+  let big_x = BigInt::from(x) << ((e - common) as usize);
+  let big_y = BigInt::from(y) << ((f - common) as usize);
+  let q_trunc = &big_x / &big_y;
+  let rem_trunc = &big_x - &q_trunc * &big_y;
+  assert!(rem_trunc.sign() != Sign::Minus && rem_trunc < big_y);
+  let (n_mag, r_mag) = if a_neg && rem_trunc.sign() != Sign::NoSign {
+    (q_trunc + 1u8, &big_y - &rem_trunc)
+  } else {
+    (q_trunc, rem_trunc)
+  };
+  let div_bits = if n_mag.sign() == Sign::NoSign {
+    q_sign
+  } else {
+    round(
+      model,
+      &Exact {
+        negative: q_neg,
+        significand: n_mag,
+        exponent: 0,
+      },
+      RoundingMode::HalfEven,
+    )
+    .bits
+  };
+  let rem_bits = if r_mag.sign() == Sign::NoSign {
+    if a_neg { sign_bit } else { 0 }
+  } else {
+    round(
+      model,
+      &Exact {
+        negative: false,
+        significand: r_mag,
+        exponent: common,
+      },
+      RoundingMode::HalfEven,
+    )
+    .bits
+  };
+  (div_bits, rem_bits)
+}
+
+/// `a * 2^n`.
+pub(super) fn scaled(model: Model, a: u128, n: i32, mode: RoundingMode) -> u128 {
+  let (ca, neg) = model.decode(a);
+  if ca.is_unsupported() {
+    return model.nan_bits().expect("format has NaN");
+  }
+  if matches!(ca, Class::QuietNan | Class::SignalingNan) {
+    return model_quiet(model, a);
+  }
+  if ca.is_zero() || matches!(ca, Class::Infinity) {
+    return a;
+  }
+  let (x, e) = model.finite(a);
+  let n = n.clamp(-70_000, 70_000);
+  round(
+    model,
+    &Exact {
+      negative: neg,
+      significand: BigInt::from(x),
+      exponent: e + n,
+    },
+    mode,
+  )
+  .bits
+}
+
+/// The exponent of the leading bit of `a`, or `None` for zero, infinity and NaN.
+pub(super) fn ilogb(model: Model, a: u128) -> Option<i32> {
+  let (ca, _) = model.decode(a);
+  if !matches!(ca, Class::Subnormal | Class::Normal | Class::PseudoDenormal) {
+    return None;
+  }
+  let (sig, exp) = model.finite(a);
+  Some(exp + (u128::BITS - 1 - sig.leading_zeros()) as i32)
+}
+
+/// `(m, e)` with `a = m * 2^e` and `0.5 <= |m| < 1`, or `(scalbn(a, 0), 0)` for zero, infinity
+/// and NaN.
+pub(super) fn frexp(model: Model, a: u128) -> (u128, i32) {
+  match ilogb(model, a) {
+    Some(e) => {
+      let exp = e + 1;
+      (scaled(model, a, -exp, RoundingMode::HalfEven), exp)
+    }
+    None => (scaled(model, a, 0, RoundingMode::HalfEven), 0),
+  }
 }
 
 #[test]

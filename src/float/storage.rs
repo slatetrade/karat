@@ -750,6 +750,147 @@ macro_rules! float_arithmetic_methods {
       let factor = Self::of_word(const { constants::bits::<(E, M, C)>(constants::RADIANS) });
       self.mul_round(&factor, RoundingMode::HalfEven)
     }
+
+    /// Returns `self / rhs`, the exact quotient rounded once with `mode`.
+    ///
+    /// The first NaN operand comes back quieted. A zero over a zero and an infinity over an
+    /// infinity give the default NaN. A nonzero number over a zero gives the infinity with the sign
+    /// of the quotient, whatever the mode, or the NaN with that sign in a format without
+    /// infinities. A quotient that is zero or rounds to zero has the sign of the exact quotient. An
+    /// unsupported [`X87`](crate::X87) operand gives the default NaN.
+    #[must_use]
+    #[inline]
+    pub const fn div_round(&self, rhs: &Self, mode: RoundingMode) -> Self {
+      Self::of_word(kernel_word!(div(self, rhs; mode)))
+    }
+
+    /// Returns `1 / self`, the exact reciprocal rounded once to nearest, ties to even.
+    ///
+    /// See [`div_round`](Self::div_round) for the rules on NaNs, infinities, zeros and unsupported
+    /// [`X87`](crate::X87) operands.
+    #[must_use]
+    #[inline]
+    pub const fn recip(&self) -> Self {
+      Self::ONE.div_round(self, RoundingMode::HalfEven)
+    }
+
+    /// Returns the remainder of the division of `self` by `rhs` rounded toward zero, exactly, as
+    /// `%` does.
+    ///
+    /// It has the sign of `self`, a zero included, and is smaller in magnitude than `rhs`. An
+    /// infinite `self` and a zero `rhs` give the default NaN, and an infinite `rhs` gives `self`.
+    /// For [`f80`](crate::f80) and [`f128`](crate::aliases::f128), the time grows with the
+    /// distance of the exponents, one step for every 64 binades. An unsupported
+    /// [`X87`](crate::X87) operand gives the default NaN.
+    #[must_use]
+    #[inline]
+    pub const fn rem(&self, rhs: &Self) -> Self {
+      Self::of_word(kernel_word!(rem(self, rhs)))
+    }
+
+    /// Returns `self - n * rhs`, exactly, for the integer `n` nearest to `self / rhs`, the even
+    /// one of two, as IEEE 754's `remainder` does.
+    ///
+    /// Its magnitude is at most half that of `rhs`, and a zero has the sign of `self`. The special
+    /// operands are those of [`rem`](Self::rem).
+    #[must_use]
+    #[inline]
+    pub const fn remainder(&self, rhs: &Self) -> Self {
+      Self::of_word(kernel_word!(remainder(self, rhs)))
+    }
+
+    /// Returns the integer `n` for which `self - n * rhs` is at least zero and less than the
+    /// magnitude of `rhs`, rounded once to nearest, ties to even.
+    ///
+    /// It is exact while `n` has at most [`MANTISSA_DIGITS`](Self::MANTISSA_DIGITS) bits, also
+    /// where `self / rhs` rounds up to the next integer. The `div_euclid` of `f32` and `f64`
+    /// rounds the quotient before it takes the integer, and so can give the next one; this method
+    /// does not. A zero, an infinity and a zero `rhs` give what `self / rhs` gives; a finite
+    /// `self` over an infinity gives zero, or a one for a negative `self`, with the sign of the
+    /// quotient.
+    #[must_use]
+    #[inline]
+    pub const fn div_euclid(&self, rhs: &Self) -> Self {
+      Self::of_word(kernel_word!(div_euclid(self, rhs)))
+    }
+
+    /// Returns the remainder of `self` by `rhs` that is at least zero and less than the magnitude
+    /// of `rhs`, rounded once to nearest, ties to even.
+    ///
+    /// A negative `self` that is small beside `rhs` can round to the magnitude of `rhs` itself. A
+    /// zero has the sign of `self`. The special operands are those of [`rem`](Self::rem), but a
+    /// negative number gives infinity for an infinite `rhs`.
+    #[must_use]
+    #[inline]
+    pub const fn rem_euclid(&self, rhs: &Self) -> Self {
+      Self::of_word(kernel_word!(rem_euclid(self, rhs)))
+    }
+
+    /// Returns the square root of `self`, the exact root rounded once with `mode`.
+    ///
+    /// The root of `-0` is `-0`, and that of any other negative value, negative infinity included,
+    /// is the default NaN. A NaN comes back quieted. An unsupported [`X87`](crate::X87) operand
+    /// gives the default NaN.
+    #[must_use]
+    #[inline]
+    pub const fn sqrt_round(&self, mode: RoundingMode) -> Self {
+      Self::of_word(kernel_word!(sqrt(self; mode)))
+    }
+
+    /// Returns the square root of `self`, the exact root rounded once to nearest, ties to even.
+    ///
+    /// See [`sqrt_round`](Self::sqrt_round) for the rules on negative values, NaNs and unsupported
+    /// [`X87`](crate::X87) operands.
+    #[must_use]
+    #[inline]
+    pub const fn sqrt(&self) -> Self {
+      self.sqrt_round(RoundingMode::HalfEven)
+    }
+
+    /// Returns `self * 2^n`, rounded once with `mode`.
+    ///
+    /// It rounds only where the result is subnormal, and overflows as any other operation. A zero
+    /// and an infinity come back unchanged, and a NaN quieted. An unsupported [`X87`](crate::X87)
+    /// operand gives the default NaN.
+    #[must_use]
+    #[inline]
+    pub const fn scalbn_round(&self, n: i32, mode: RoundingMode) -> Self {
+      Self::of_word(kernel_word!(scalbn(self; n; mode)))
+    }
+
+    /// Returns `self * 2^n`, rounded once to nearest, ties to even.
+    ///
+    /// See [`scalbn_round`](Self::scalbn_round) for the rules on overflow, zeros, infinities, NaNs
+    /// and unsupported [`X87`](crate::X87) operands.
+    #[must_use]
+    #[inline]
+    pub const fn scalbn(&self, n: i32) -> Self {
+      self.scalbn_round(n, RoundingMode::HalfEven)
+    }
+
+    /// Returns the exponent of the leading bit of `self`, the integer `e` with
+    /// `2^e <= |self| < 2^(e + 1)`, or `None` if `self` is a zero, an infinity or a NaN.
+    ///
+    /// It is the true exponent of a subnormal number too.
+    #[must_use]
+    #[inline]
+    pub const fn ilogb(&self) -> Option<i32> {
+      kernel!(ilogb(self))
+    }
+
+    /// Splits `self` into a fraction and a power of two: the pair `(m, e)` with `self = m * 2^e`
+    /// and `0.5 <= |m| < 1`, exactly.
+    ///
+    /// A zero and an infinity come back unchanged, and a NaN quieted, each with the exponent 0.
+    #[must_use]
+    #[inline]
+    pub const fn frexp(&self) -> (Self, i32) {
+      let exponent = match self.ilogb() {
+        Some(exponent) => exponent + 1,
+        None => 0,
+      };
+      (self.scalbn(-exponent), exponent)
+    }
   };
 }
 
