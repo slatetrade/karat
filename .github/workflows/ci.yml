@@ -600,6 +600,14 @@ jobs:
         cargo test --test decimal_maths --features maths,triomphe
         cargo test --test rounded --features serde,maths,arbitrary,proptest,quickcheck,triomphe
         cargo test --test allocations --features maths,triomphe -- decimal_maths rounded_decimal
+    # The other steps in release have no `maths`, and in debug these tests take a sample.
+    - name: Run the Full tier of the mathematical functions of the floats
+      if: matrix.part == 2
+      shell: bash
+      run: |
+        cargo test --release --lib --features maths,triomphe -- float::tests::maths | tee maths.log
+        # A filter that matches no test passes too.
+        grep -E '^test result: ok\. [1-9][0-9]* passed' maths.log
     - name: Run num-traits and rand integration tests
       if: matrix.part == 3
       run: |
