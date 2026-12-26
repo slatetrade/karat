@@ -72,9 +72,10 @@ macro_rules! float_functions {
 
       /// Where one of the two logarithms is infinite or zero, it is what their division gives, with
       /// `-∞` for the logarithm of a zero and `+0` for that of one: an infinity for a base of one, a
-      /// zero for an infinite base, and the default NaN for two zeros or two infinities. A negative
-      /// operand gives the default NaN too. Otherwise the first NaN operand comes back quieted, and an
-      /// unsupported [`X87`](crate::X87) operand gives the default NaN.
+      /// zero for an infinite base, and the default NaN for two zeros or two infinities. A NaN
+      /// operand comes first: the first of them comes back quieted, and an unsupported
+      /// [`X87`](crate::X87) operand gives the default NaN. Of other operands, a negative one gives
+      /// the default NaN too.
       logarithm::log => log_round, "ln(self) / ln(base)", base;
 
       /// It overflows only where the exact value does. An infinity and anything but a signaling NaN

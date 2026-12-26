@@ -372,8 +372,9 @@ fn check_nans<F: Spec>(model: Model, names: &[&str]) {
 fn check_nan_pairs<F: Spec>(model: Model, name: &str) {
   let nans = nan_operands(model);
   let one = exact::encode(model, false, &BigInt::from(1u8), 0);
+  let minus_one = exact::encode(model, true, &BigInt::from(1u8), 0);
   let infinity = model.infinity_bits().unwrap_or(one);
-  let others = [0, one, model.max_bits(), infinity];
+  let others = [0, one, minus_one, model.max_bits(), infinity];
   let nan = model.nan_bits().expect("the format has a NaN");
   let check = |x: u128, y: u128, first: u128| {
     let unsupported = [x, y].map(|bits| model.decode(bits).0.is_unsupported());
