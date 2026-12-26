@@ -16,6 +16,8 @@
 
 use core::cmp::Ordering;
 
+use crate::int::unsigned::b64;
+
 /// Rounds a normalized mantissa `m[0..prec]` up by 1 ULP, renormalizing on carry-out.
 #[inline]
 const fn round_up_mant<const M: usize>(m: &mut [u64; M], prec: usize, exp2: &mut i64) {
@@ -482,7 +484,8 @@ impl<const M: usize, const FULL: bool> BigFloat<M, FULL> {
     )
   }
 
-  /// Returns `self / other` via Knuth Algorithm D on normalized mantissas.
+  /// Returns `self / other` by schoolbook division: each limb of the quotient comes from the
+  /// reciprocal of the divisor's top two limbs, which is computed once.
   pub(crate) const fn div(&self, other: &Self) -> Self {
     let prec = self.prec();
     debug_assert!(prec == other.prec() && !other.is_zero && prec >= 2);
@@ -524,30 +527,24 @@ impl<const M: usize, const FULL: bool> BigFloat<M, FULL> {
       }
       self.exp2.saturating_sub(other.exp2)
     };
-    let bn1 = other.mant[prec - 1] as u128;
-    let bn2 = other.mant[prec - 2] as u128;
+    let (d1, d0) = (other.mant[prec - 1], other.mant[prec - 2]);
+    let reciprocal = b64::reciprocal_pair(d1, d0);
     let mut q = [0u64; M];
     let mut j = prec;
     while j > 0 {
       j -= 1;
-      let u2 = u[j + prec] as u128;
-      let u1 = u[j + prec - 1] as u128;
-      let u0 = u[j + prec - 2] as u128;
-      let top = (u2 << 64) | u1;
-      let (mut qhat, mut rhat) = if u2 >= bn1 {
-        let qmax = u64::MAX as u128;
-        (qmax, top - qmax * bn1)
+      let (u2, u1, u0) = (u[j + prec], u[j + prec - 1], u[j + prec - 2]);
+      // The top limbs give the limb of the quotient or one more. Where the top two are those of
+      // the divisor, it is the largest, because what is left of the dividend is below the divisor.
+      let mut digit = if u2 == d1 && u1 == d0 {
+        u64::MAX
       } else {
-        (top / bn1, top % bn1)
+        b64::quotient_limb(u2, u1, u0, d1, d0, reciprocal).0
       };
-      while qhat > 0 && rhat < (1u128 << 64) && qhat * bn2 > ((rhat << 64) | u0) {
-        qhat -= 1;
-        rhat += bn1;
-      }
       let mut borrow = 0u64;
       let mut i = 0;
       while i < prec {
-        let t = qhat * other.mant[i] as u128 + borrow as u128;
+        let t = digit as u128 * other.mant[i] as u128 + borrow as u128;
         let (diff, bw) = u[j + i].overflowing_sub(t as u64);
         u[j + i] = diff;
         borrow = (t >> 64) as u64 + bw as u64;
@@ -555,7 +552,7 @@ impl<const M: usize, const FULL: bool> BigFloat<M, FULL> {
       }
       let (top_diff, underflow) = u[j + prec].overflowing_sub(borrow);
       if underflow {
-        qhat -= 1;
+        digit -= 1;
         let mut carry = 0u128;
         let mut i = 0;
         while i < prec {
@@ -568,7 +565,7 @@ impl<const M: usize, const FULL: bool> BigFloat<M, FULL> {
       } else {
         u[j + prec] = top_diff;
       }
-      q[j] = qhat as u64;
+      q[j] = digit;
     }
     // Up if twice the remainder is at least the divisor.
     let mut up = true;
