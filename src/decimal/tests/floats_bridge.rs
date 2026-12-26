@@ -46,6 +46,7 @@ use crate::{
     BF16, Class, F4E2M1, F6E2M3, F6E3M2, F8E4M3, F8E5M2, F16, F32, F64, F80, F128, Model,
     StoragePattern,
     exact::{self, Exact},
+    exceptions::letters,
   },
   i192, i256, i320, i384, i448, i512, i576, i640, i704, i768, i832, i896, i960, i1024, u192, u256,
   u320, u384, u448, u512, u576, u640, u704, u768, u832, u896, u960, u1024,
@@ -2018,4 +2019,130 @@ fn the_bridge_example_in_the_docs() -> Result<(), FromFloatError> {
     tenth
   );
   Ok(())
+}
+
+/// `Scaled` reads the value that its decimal reads, in every mode.
+#[test]
+fn scaled_reads_the_value_of_its_decimal() {
+  type Cents = Scaled<Decimal<U10, U2, i64>>;
+  type Fine = Scaled<Di64>;
+  let tenth = aliases::f16::from_bits(0x2e66); // 0.0999755859375, whose text is 0.1
+  let eighth = aliases::f16::from_bits(0x3000);
+  let cents = [
+    "0.10", "0.09", "0.10", "0.09", "0.10", "0.10", "0.10", "0.09",
+  ];
+  let fine = [
+    "0.09997559",
+    "0.09997558",
+    "0.09997559",
+    "0.09997558",
+    "0.09997559",
+    "0.09997559",
+    "0.09997559",
+    "0.09997558",
+  ];
+  let shortest = [
+    "0.13", "0.12", "0.13", "0.12", "0.13", "0.12", "0.12", "0.12",
+  ];
+  for (index, mode) in MODES.into_iter().enumerate() {
+    let text = |read: Result<Cents, FromFloatError>| read.unwrap().to_string();
+    assert_eq!(
+      text(Cents::round_from_float(tenth, mode)),
+      cents[index],
+      "{mode}"
+    );
+    assert_eq!(
+      text(Cents::from_float_shortest(eighth, mode)),
+      shortest[index],
+      "{mode}"
+    );
+    assert_eq!(
+      Fine::round_from_float(tenth, mode).unwrap().to_string(),
+      fine[index],
+      "{mode}"
+    );
+  }
+  for (x, error) in [
+    (aliases::f16::NAN, FromFloatError::Nan),
+    (aliases::f16::NEG_INFINITY, FromFloatError::Infinite),
+  ] {
+    assert_eq!(Fine::round_from_float(x, RoundingMode::Down), Err(error));
+    assert_eq!(Fine::from_float_shortest(x, RoundingMode::Down), Err(error));
+  }
+}
+
+#[test]
+fn a_decimal_raises_what_its_rounding_raises() {
+  let rows: [(&str, [(u16, &str); 8]); 5] = [
+    ("0.5", [(0x3800, ""); 8]),
+    (
+      "65519.99999999",
+      [
+        (0x7c00, "OX"),
+        (0x7bff, "X"),
+        (0x7c00, "OX"),
+        (0x7bff, "X"),
+        (0x7bff, "X"),
+        (0x7bff, "X"),
+        (0x7bff, "X"),
+        (0x7bff, "X"),
+      ],
+    ),
+    // Both give 2^-14 to nearest. Rounded to 11 bits alone, the first stays below it.
+    (
+      "0.00006102",
+      [
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+        (0x0400, "UX"),
+        (0x0400, "UX"),
+        (0x0400, "UX"),
+        (0x03ff, "UX"),
+      ],
+    ),
+    (
+      "0.00006103",
+      [
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+        (0x0400, "X"),
+        (0x0400, "X"),
+        (0x0400, "X"),
+        (0x03ff, "UX"),
+      ],
+    ),
+    (
+      "-70000",
+      [
+        (0xfc00, "OX"),
+        (0xfbff, "OX"),
+        (0xfbff, "OX"),
+        (0xfc00, "OX"),
+        (0xfc00, "OX"),
+        (0xfc00, "OX"),
+        (0xfc00, "OX"),
+        (0xfbff, "OX"),
+      ],
+    ),
+  ];
+  for (text, cells) in rows {
+    let (decimal, scaled): (Di64, Scaled<Di64>) = (value(text), value(text));
+    for (mode, (bits, flags)) in MODES.into_iter().zip(cells) {
+      for (got, raised) in [
+        aliases::f16::round_from_status(&decimal, mode),
+        aliases::f16::round_from_status(&scaled, mode),
+      ] {
+        let raised: String = letters(raised).into_iter().collect();
+        assert_eq!(
+          (got.to_bits(), raised.as_str()),
+          (bits, flags),
+          "{text} {mode}"
+        );
+      }
+    }
+  }
 }

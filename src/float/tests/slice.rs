@@ -11,7 +11,7 @@ use typenum::{U2, U3, U5, U10};
 
 use super::{
   BF16, F4E2M1, F6E2M3, F6E3M2, F8E4M3, F8E5M2, F16, F32, F64, F80, F128, Model, StoragePattern,
-  exact::convert_pattern,
+  bridge::panics_here, exact::convert_pattern,
 };
 use crate::{
   BinaryFloat, FiniteOnly, Float, FloatSlice, Ieee, RoundingMode,
@@ -61,13 +61,18 @@ fn check<S: Pattern, T: Pattern>(bits: &[u128], from: &Model, into: &Model, step
     );
   }
   #[cfg(any(feature = "std", feature = "alloc"))]
-  for (&x, y) in source.iter().zip(source.cast_to_vec::<T>()) {
-    assert_eq!(
-      y.bits(),
-      T::round_from(x, nearest).bits(),
-      "cast_to_vec of {:#x}",
-      x.bits()
-    );
+  {
+    let owned = source.cast_to_vec::<T>();
+    assert_eq!(owned.len(), source.len());
+    for (&x, y) in source.iter().zip(owned) {
+      assert_eq!(
+        y.bits(),
+        T::round_from(x, nearest).bits(),
+        "cast_to_vec of {:#x}",
+        x.bits()
+      );
+    }
+    assert!(<[S]>::cast_to_vec::<T>(&[]).is_empty());
   }
 
   for mode in MODES {
@@ -122,8 +127,20 @@ macro_rules! small_sources {
         (Tier::Debug, 9..) => (61, 8),
         (Tier::Debug | Tier::Full, _) => (1, 1),
       };
-      // The special patterns lie at the ends of both halves.
-      let ends = (0..4).chain(count / 2 - 4..count / 2 + 4).chain(count - 4..count);
+      let sign = count / 2;
+      let specials = [
+        Some($from.max_bits()),
+        $from.infinity_bits(),
+        $from.nan_bits(),
+      ]
+      .into_iter()
+      .flatten()
+      .flat_map(move |bits| [bits, bits | sign]);
+      // The ends of both halves, together with `MAX`, `MIN`, infinities, and default NaNs.
+      let ends = (0..4)
+        .chain(sign - 4..sign + 4)
+        .chain(count - 4..count)
+        .chain(specials);
       let some: Vec<u128> = (0..count).step_by(step).chain(ends).collect();
       let every: Vec<u128> = (0..count).step_by(if tier().is_miri() { step } else { 1 }).collect();
       small_sources!(@into $source $from, &some, &every, model;
@@ -519,6 +536,11 @@ fn unequal_lengths_panic_before_a_write() {
       assert!(target.iter().all(|x| x.to_bits() == 0));
     }
   }
+  const UNEQUAL: &str = "the source and the target slice have different lengths";
+  let (mut to, from, up) = ([bf16::ZERO; 3], [1.0f32; 4], RoundingMode::Up);
+  panics_here!(to.cast_from_slice(&from), UNEQUAL);
+  panics_here!(to.round_from_slice(&from, up), UNEQUAL);
+  panics_here!(to.saturating_from_slice(&from, up), UNEQUAL);
 }
 
 /// Elements in other storages than the default one.

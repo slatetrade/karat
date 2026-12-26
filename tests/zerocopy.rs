@@ -5,10 +5,10 @@ use ::zerocopy::{
   FromBytes, FromZeros, Immutable, IntoBytes, KnownLayout, TryFromBytes, Unaligned,
 };
 use karat::{
-  Decimal, Down, FixedBits, FixedBytesArray, H160, H256, Int, NonZeroI7, NonZeroU256, NonZeroUint,
-  Rounded, RoundingMode, Saturating, Scaled, Uint, Wrapping, b256, bf16, dec, f6e2m3, f80, i7,
-  i256,
-  typenum::{U2, U8, U10, U12, U20, U32, U200, U256},
+  Decimal, Down, FixedBits, FixedBytesArray, Float, H160, H256, Int, NonZeroI7, NonZeroU256,
+  NonZeroUint, Rounded, RoundingMode, Saturating, Scaled, Uint, Wrapping, X87, b256, bf16, dec,
+  f6e2m3, f8e4m3, f80, i7, i256,
+  typenum::{U2, U8, U10, U12, U15, U20, U32, U64, U200, U256},
   u0, u7, u256,
 };
 
@@ -78,10 +78,13 @@ const _: () = {
   assert!(implements!(Price: Immutable));
   assert!(implements!(u256: KnownLayout));
   assert!(implements!(Price: KnownLayout));
+  assert!(implements!(bf16: KnownLayout));
 
   // Over a storage of bytes.
   assert!(implements!(u7: Unaligned));
   assert!(implements!(Uint<U256, [u8; 32]>: Unaligned));
+  assert!(implements!(f8e4m3: Unaligned));
+  assert!(implements!(Float<U15, U64, X87, [u8; 10]>: Unaligned));
 
   // The next constant denies these traits to the types, which says something only if the probe
   // finds them on a storage.
@@ -111,6 +114,7 @@ const _: () = {
   assert!(!implements!(FixedBytesArray<32>: IntoBytes));
   // Limbs of eight bytes ask for an alignment.
   assert!(!implements!(u256: Unaligned));
+  assert!(!implements!(bf16: Unaligned));
   // A `Scaled` has padding.
   assert!(!implements!(Scaled<Price>: IntoBytes));
   // A pointer is not its bytes.

@@ -173,7 +173,8 @@ jobs:
             # turns on no dependency. With `portable-atomic` it builds the atomics of 128 bits and
             # of the widths that core lacks; on `thumbv6m-none-eabi` there are none until the final
             # binary chooses how that crate provides them. The package in `ci/atomics` names the
-            # atomics, and builds them without a choice and with each of the two.
+            # atomic integers, decimals, flags, and floats, and builds them without a choice and
+            # with each of the two.
             *-none-*)
               cargo build --target ${{ matrix.target }} --no-default-features
               cargo build --target ${{ matrix.target }} --no-default-features --features small-stack
@@ -216,6 +217,12 @@ jobs:
               cargo build --manifest-path ci/atomics/Cargo.toml --target ${{ matrix.target }} --features critical-section
               RUSTFLAGS="$RUSTFLAGS --cfg portable_atomic_unsafe_assume_single_core" \
                 cargo build --manifest-path ci/atomics/Cargo.toml --target ${{ matrix.target }}
+              if [ "${{ matrix.target }}" = "thumbv6m-none-eabi" ]; then
+                RUSTFLAGS="$RUSTFLAGS --cfg portable_atomic_unsafe_assume_single_core" \
+                  cargo build --target ${{ matrix.target }} --no-default-features --features portable-atomic,bytemuck,zeroize,serde
+              else
+                cargo build --target ${{ matrix.target }} --no-default-features --features portable-atomic,bytemuck,zeroize,serde
+              fi
               ;;
             wasm32-unknown-unknown)
               cargo build --target ${{ matrix.target }}

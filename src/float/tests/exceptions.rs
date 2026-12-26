@@ -27,7 +27,7 @@ use crate::{
 
 /// Formats `raised` into the letters `I`, `Z`, `O`, `U` and `X` in canonical order through the
 /// five predicates of [`FloatExceptions`].
-fn letters(raised: FloatExceptions) -> Vec<char> {
+pub(crate) fn letters(raised: FloatExceptions) -> Vec<char> {
   let mut out = Vec::new();
   if raised.is_invalid() {
     out.push('I');
@@ -729,7 +729,7 @@ fn check_wide_exceptions<A: rustc_apfloat::Float>(model: Model, seed: u64, ops: 
       sign_bit | 1u128
     };
 
-    // Operands for add/sub/rem with close exponents (at most 200 apart).
+    // Operands for add/sub/rem with close exponents (at most 100 apart).
     let ea = match target {
       Some(t) => (t + bias).clamp(0, exp_max),
       None => (words.next() % (exp_max as u64 + 1)) as i32,
@@ -2346,6 +2346,36 @@ fn parse_status_rows_and_errors() {
       assert_eq!((v.to_bits(), letters(e)), (mdl.bits, mdl.raised));
     }
   }
+
+  // The middle between `2^emin` and the value of the precision below it, and one digit more: only
+  // the exceptions tell them apart.
+  for model in [F80, F128] {
+    let p = model.precision();
+    let places = (p as i32 + 1 - model.emin()) as u32; // 16447 and 16496
+    let digits = ((BigInt::from(1u8) << (p as usize + 1)) - 1u8) * BigInt::from(5u8).pow(places);
+    for text in [
+      format!("{digits}e-{places}"),
+      format!("{digits}1e-{}", places + 1),
+      "1e5000".into(),
+      "-1e-5000".into(),
+    ] {
+      for mode in MODES {
+        let mdl = exact::parse_decimal_judged(model, &text, mode);
+        let (bits, raised) = if matches!(model.kind, Kind::X87) {
+          let (v, e) = f80::round_from_str_status(&text, mode).unwrap();
+          (v.to_bits(), e)
+        } else {
+          let (v, e) = aliases::f128::round_from_str_status(&text, mode).unwrap();
+          (v.to_bits(), e)
+        };
+        assert_eq!(
+          (bits, letters(raised)),
+          (mdl.bits, mdl.raised),
+          "{model:?} {mode:?}"
+        );
+      }
+    }
+  }
 }
 
 /// Checks every encoding of a small source format into one target format in all eight modes.
@@ -2470,15 +2500,17 @@ fn canonical_step(model: Model, bits: u128, up: bool) -> Option<u128> {
 }
 
 /// Checks conversions from `src_model` into `dst_model` at `2^emin * (1 - j * 2^-(p + 3))` and
-/// `MAX + j * (step / 8)` for `j` in `1..=16`, each also with `±1 ulp` of the source, in both
-/// signs and all eight modes.
+/// `MAX + j * (step / 8)` for `j` in `1..=16` (a subset under Miri), skipping any edge that
+/// `src_model` does not represent exactly or that overflows it. Each representable edge is also
+/// checked with `±1 ulp` of the source, in both signs and all eight modes; returns the number of
+/// comparisons made.
 #[inline(never)]
 fn check_conversion_edges(
   src_model: Model,
   dst_model: Model,
   typed: Option<fn(u128, RoundingMode) -> (u128, FloatExceptions)>,
   generic: fn(u128, RoundingMode) -> (u128, FloatExceptions),
-) {
+) -> usize {
   let p = dst_model.precision();
   let (max_sig, max_exp) = dst_model.finite(dst_model.max_bits());
   let src_sign = 1u128 << (src_model.bits() - 1);
@@ -2487,6 +2519,7 @@ fn check_conversion_edges(
   } else {
     &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
   };
+  let mut comparisons = 0usize;
 
   for &j in js {
     let underflow_edge = Exact {
@@ -2514,6 +2547,7 @@ fn check_conversion_edges(
       for mag in neighbors.into_iter().flatten() {
         for bits in [mag, mag | src_sign] {
           for mode in MODES {
+            comparisons += 1;
             let exp = exact::convert_judged(src_model, dst_model, bits, mode);
             let (gb, ge) = generic(bits, mode);
             assert_eq!(
@@ -2534,10 +2568,11 @@ fn check_conversion_edges(
       }
     }
   }
+  comparisons
 }
 
-macro_rules! check_target_edges {
-  ($dst_ty:ty, $dst_model:expr) => {
+macro_rules! check_edge_from {
+  (F32 => $dst_ty:ty, $dst_model:expr) => {
     check_conversion_edges(
       F32,
       $dst_model,
@@ -2549,7 +2584,9 @@ macro_rules! check_target_edges {
         let (v, e) = <$dst_ty>::round_from_status(f32::from_bits(b as u32), m);
         (v.to_bits().to_u128(), e)
       },
-    );
+    )
+  };
+  (F64 => $dst_ty:ty, $dst_model:expr) => {
     check_conversion_edges(
       F64,
       $dst_model,
@@ -2561,11 +2598,15 @@ macro_rules! check_target_edges {
         let (v, e) = <$dst_ty>::round_from_status(f64::from_bits(b as u64), m);
         (v.to_bits().to_u128(), e)
       },
-    );
+    )
+  };
+  (F80 => $dst_ty:ty, $dst_model:expr) => {
     check_conversion_edges(F80, $dst_model, None, |b, m| {
       let (v, e) = <$dst_ty>::round_from_status(f80::from_bits(b), m);
       (v.to_bits().to_u128(), e)
-    });
+    })
+  };
+  (F128 => $dst_ty:ty, $dst_model:expr) => {
     check_conversion_edges(
       F128,
       $dst_model,
@@ -2577,40 +2618,71 @@ macro_rules! check_target_edges {
         let (v, e) = <$dst_ty>::round_from_status(aliases::f128::from_bits(b), m);
         (v.to_bits().to_u128(), e)
       },
-    );
+    )
+  };
+}
+
+macro_rules! check_target_edges {
+  ($dst_ty:ty, $dst_model:expr, $expected:expr) => {
+    assert_eq!(check_edge_from!(F32 => $dst_ty, $dst_model), $expected);
+    assert_eq!(check_edge_from!(F64 => $dst_ty, $dst_model), $expected);
+    assert_eq!(check_edge_from!(F80 => $dst_ty, $dst_model), $expected);
+    assert_eq!(check_edge_from!(F128 => $dst_ty, $dst_model), $expected);
   };
 }
 
 #[test]
 fn conversions_at_edges() {
-  check_target_edges!(aliases::f16, F16);
-  check_target_edges!(bf16, BF16);
-  check_target_edges!(aliases::f128, F128);
-  check_target_edges!(f80, F80);
-  check_target_edges!(f8e4m3, F8E4M3);
-  check_target_edges!(f8e5m2, F8E5M2);
-  check_target_edges!(f6e2m3, F6E2M3);
-  check_target_edges!(f6e3m2, F6E3M2);
-  check_target_edges!(f4e2m1, F4E2M1);
+  let both_edges = if tier().is_miri() {
+    240 + 240
+  } else {
+    768 + 768
+  };
+
+  check_target_edges!(aliases::f16, F16, both_edges);
+  assert!(check_edge_from!(F32 => bf16, BF16) > 0);
+  assert_eq!(check_edge_from!(F64 => bf16, BF16), both_edges);
+  assert_eq!(check_edge_from!(F80 => bf16, BF16), both_edges);
+  assert_eq!(check_edge_from!(F128 => bf16, BF16), both_edges);
+  assert_eq!(check_edge_from!(F128 => aliases::f128, F128), 48);
+  assert!(check_edge_from!(F80 => f80, F80) > 0);
+  assert!(check_edge_from!(F128 => f80, F80) > 0);
+  check_target_edges!(f8e4m3, F8E4M3, both_edges);
+  check_target_edges!(f8e5m2, F8E5M2, both_edges);
+  check_target_edges!(f6e2m3, F6E2M3, both_edges);
+  check_target_edges!(f6e3m2, F6E3M2, both_edges);
+  check_target_edges!(f4e2m1, F4E2M1, both_edges);
 
   // Also test `round_to_f32_status` and `round_to_f64_status` at `f32` and `f64` edges from
   // `f80` and `f128` (sources with more than 32 bits).
-  check_conversion_edges(F80, F32, None, |b, m| {
-    let (v, e) = f80::from_bits(b).round_to_f32_status(m);
-    (u128::from(v.to_bits()), e)
-  });
-  check_conversion_edges(F128, F32, None, |b, m| {
-    let (v, e) = aliases::f128::from_bits(b).round_to_f32_status(m);
-    (u128::from(v.to_bits()), e)
-  });
-  check_conversion_edges(F80, F64, None, |b, m| {
-    let (v, e) = f80::from_bits(b).round_to_f64_status(m);
-    (u128::from(v.to_bits()), e)
-  });
-  check_conversion_edges(F128, F64, None, |b, m| {
-    let (v, e) = aliases::f128::from_bits(b).round_to_f64_status(m);
-    (u128::from(v.to_bits()), e)
-  });
+  assert_eq!(
+    check_conversion_edges(F80, F32, None, |b, m| {
+      let (v, e) = f80::from_bits(b).round_to_f32_status(m);
+      (u128::from(v.to_bits()), e)
+    }),
+    both_edges
+  );
+  assert_eq!(
+    check_conversion_edges(F128, F32, None, |b, m| {
+      let (v, e) = aliases::f128::from_bits(b).round_to_f32_status(m);
+      (u128::from(v.to_bits()), e)
+    }),
+    both_edges
+  );
+  assert_eq!(
+    check_conversion_edges(F80, F64, None, |b, m| {
+      let (v, e) = f80::from_bits(b).round_to_f64_status(m);
+      (u128::from(v.to_bits()), e)
+    }),
+    both_edges
+  );
+  assert_eq!(
+    check_conversion_edges(F128, F64, None, |b, m| {
+      let (v, e) = aliases::f128::from_bits(b).round_to_f64_status(m);
+      (u128::from(v.to_bits()), e)
+    }),
+    both_edges
+  );
 }
 
 /// Checks `u32`, `i64` and `u128` conversions through `round_from_status` into one target format:

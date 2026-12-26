@@ -185,6 +185,28 @@ fn positive_zero<T: BinaryFloat>(value: T) -> T {
 /// with the same results as every other target.
 const HARDWARE: bool = !cfg!(all(target_arch = "x86", not(target_feature = "sse2")));
 
+/// `high - low` rounded to nearest, ties to even, either in hardware or on integers.
+#[inline]
+fn f64_width(low: f64, high: f64, hardware: bool) -> f64 {
+  if hardware {
+    high - low
+  } else {
+    high.sub_round(&low, RoundingMode::HalfEven)
+  }
+}
+
+/// `low + u * width`, with the product and the sum rounded one after the other, either in hardware
+/// or on integers.
+#[inline]
+fn f64_number(low: f64, width: f64, u: f64, hardware: bool) -> f64 {
+  if hardware {
+    low + u * width
+  } else {
+    let part = u.mul_round(&width, RoundingMode::HalfEven);
+    low.add_round(&part, RoundingMode::HalfEven)
+  }
+}
+
 impl RangeArithmetic for f64 {
   #[inline]
   fn bound<T: BinaryFloat>(bound: &T) -> Self {
@@ -193,11 +215,7 @@ impl RangeArithmetic for f64 {
 
   #[inline]
   fn width(low: Self, high: Self) -> Option<Self> {
-    Some(if HARDWARE {
-      high - low
-    } else {
-      high.sub_round(&low, RoundingMode::HalfEven)
-    })
+    Some(f64_width(low, high, HARDWARE))
   }
 
   #[inline]
@@ -210,12 +228,7 @@ impl RangeArithmetic for f64 {
     let u = (rng.next_u64() >> (u64::BITS - f64::MANTISSA_DIGITS)) as f64 * UNIT;
     // The product and the sum are rounded one after the other. A fused operation would give other
     // samples on the targets that have it.
-    let number = if HARDWARE {
-      range.low + u * range.width
-    } else {
-      let part = u.mul_round(&range.width, RoundingMode::HalfEven);
-      range.low.add_round(&part, RoundingMode::HalfEven)
-    };
+    let number = f64_number(range.low, range.width, u, HARDWARE);
     let value = T::round_from(number, range.mode());
     // The sum can round up to `high`.
     positive_zero(if value < range.high {
@@ -333,5 +346,55 @@ where
   #[inline]
   fn sample<RngT: Rng + ?Sized>(&self, rng: &mut RngT) -> Self::X {
     Real::sample(self, rng)
+  }
+}
+
+#[cfg(all(test, not(all(target_arch = "x86", not(target_feature = "sse2")))))]
+mod tests {
+  use super::{f64_number, f64_width};
+  use crate::{bf16, bigint::floats::Words};
+
+  fn next_bound(words: &mut Words, index: usize) -> f64 {
+    if index.is_multiple_of(2) {
+      loop {
+        let candidate = bf16::from_bits(words.next() as u16);
+        if candidate.is_finite() {
+          return candidate.to_f64();
+        }
+      }
+    } else {
+      let raw = words.next();
+      let sign = raw & (1u64 << 63);
+      // Biased exponent in `0..=2044` keeps `|x| < 2^1022`, so `high - low` is finite.
+      let exp = ((raw >> 52) & 0x7ff) % 2045;
+      let mant = raw & ((1u64 << 52) - 1);
+      f64::from_bits(sign | (exp << 52) | mant)
+    }
+  }
+
+  #[test]
+  fn software_f64_matches_hardware() {
+    const UNIT: f64 = 1.0 / (1u64 << f64::MANTISSA_DIGITS) as f64;
+    let mut words = Words::new(0x5261_6e64_6636_3401);
+    for index in 0..10_000 {
+      let a = next_bound(&mut words, index);
+      let b = next_bound(&mut words, index);
+      let (low, high) = if a <= b { (a, b) } else { (b, a) };
+      let u = (words.next() >> (u64::BITS - f64::MANTISSA_DIGITS)) as f64 * UNIT;
+      let hw_width = f64_width(low, high, true);
+      let sw_width = f64_width(low, high, false);
+      assert_eq!(
+        sw_width.to_bits(),
+        hw_width.to_bits(),
+        "width({low:?}, {high:?})"
+      );
+      let hw_number = f64_number(low, hw_width, u, true);
+      let sw_number = f64_number(low, sw_width, u, false);
+      assert_eq!(
+        sw_number.to_bits(),
+        hw_number.to_bits(),
+        "number({low:?}, {hw_width:?}, {u:?})"
+      );
+    }
   }
 }

@@ -21,7 +21,7 @@ mod convert;
 mod digits;
 mod division;
 pub(crate) mod exact;
-mod exceptions;
+pub(crate) mod exceptions;
 mod formats;
 mod fused;
 mod generic;

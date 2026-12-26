@@ -110,6 +110,10 @@ fn bytes_and_errors() {
     from_slice::<f80>(&[0, 0, 0, 0, 0, 0, 0, 0x80, 0, 0]).unwrap_err(),
     "non-canonical encoding of a floating-point number",
   );
+  refused(
+    from_slice::<f6e2m3>(&[0x40]).unwrap_err(),
+    "unused high bits violate bit-width invariant",
+  );
   // A byte too few and a byte too many.
   assert_eq!(
     from_slice::<f80>(&one[..9]).unwrap_err().kind(),
