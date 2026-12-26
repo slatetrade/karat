@@ -104,6 +104,14 @@ macro_rules! small_formats {
           assert_eq!(single.to_bits(), (value as f32).to_bits(), "{bits:#x}");
           assert_eq!(double.to_bits(), value.to_bits(), "{bits:#x}");
         }
+        let as_single: f32 = x.as_();
+        let as_double: f64 = x.as_();
+        if value.is_nan() {
+          assert!(as_single.is_nan() && as_double.is_nan(), "{bits:#x}");
+        } else {
+          assert_eq!(as_single.to_bits(), (value as f32).to_bits(), "{bits:#x}");
+          assert_eq!(as_double.to_bits(), value.to_bits(), "{bits:#x}");
+        }
       }
     }
   )+};
@@ -159,6 +167,28 @@ fn wide_formats_into_the_natives() {
   }
 }
 
+#[test]
+fn wide_formats_as_the_native_floats() {
+  macro_rules! rows {
+    ($($format:ident $bits:literal => $single:literal, $double:literal;)+) => {$(
+      let x = $format::from_bits($bits);
+      let (single, double): (f32, f64) = (x.as_(), x.as_());
+      assert_eq!(
+        (single.to_bits(), double.to_bits()),
+        ($single, $double),
+        "{:#x}",
+        x.to_bits()
+      );
+    )+};
+  }
+  rows! {
+    f80 0x3fff_8000_0080_0000_0001 => 0x3f80_0001, 0x3ff0_0000_1000_0000;
+    f128 0x3fff_0000_0100_0000_0000_0000_0000_0001 => 0x3f80_0001, 0x3ff0_0000_1000_0000;
+    f80 0x3ffb_cccc_cccc_cccc_cccd => 0x3dcc_cccd, 0x3fb9_9999_9999_999a;
+    f80 0x7ffe_ffff_ffff_ffff_ffff => 0x7f80_0000, 0x7ff0_0000_0000_0000;
+  }
+}
+
 /// A format with infinities takes every number, and another one only those that it holds after the
 /// rounding: `FromPrimitive`, `cast`, which is `NumCast`, and `as_`.
 #[test]
@@ -196,6 +226,13 @@ fn from_the_natives() {
     from_f32 f32::NEG_INFINITY => bf16 Some(0xff80), 0xff80, f8e4m3 None, 0xff;
     from_f64 f64::NAN => f16 Some(0x7e00), 0x7e00, f8e4m3 Some(0x7f), 0x7f, f6e2m3 None, 0x00;
     from_f64 1e300f64 => f8e5m2 Some(0x7c), 0x7c, f8e4m3 None, 0x7f, f6e3m2 None, 0x1f;
+    // Large `f64` values with a fraction: keeps the lower side of `INTEGERS` at `2^53`.
+    from_f64 16777216.5f64 => f80 Some(0x4017_8000_0040_0000_0000), 0x4017_8000_0040_0000_0000,
+      f128 Some(0x4017_0000_0080_0000_0000_0000_0000_0000),
+      0x4017_0000_0080_0000_0000_0000_0000_0000;
+    from_f64 4503599627370495.5f64 => f80 Some(0x4032_ffff_ffff_ffff_f800),
+      0x4032_ffff_ffff_ffff_f800, f128 Some(0x4032_ffff_ffff_ffff_f000_0000_0000_0000),
+      0x4032_ffff_ffff_ffff_f000_0000_0000_0000;
     // Each of these is rounded twice through an `f64`, or refused above 64 bits.
     from_u64 (1u64 << 60) + (1 << 52) + 1 => bf16 Some(0x5d81), 0x5d81;
     from_i64 i64::MAX => f80 Some(0x403d_ffff_ffff_ffff_fffe), 0x403d_ffff_ffff_ffff_fffe,
