@@ -1,5 +1,11 @@
-use super::{Decimal, ParseError, ParseErrorKind};
-use crate::layout::{InlineCore, Layout, Storage, Token};
+use core::cmp::Ordering;
+
+use super::{Decimal, ParseError, ParseErrorKind, rounded::from_magnitude};
+use crate::{
+  int::unsigned::b64,
+  layout::{InlineCore, Layout, Storage, Token},
+  rounding::{self, RoundingMode},
+};
 
 /// Where a valid finite input keeps the digits of its coefficient.
 pub(super) struct Digits {
@@ -176,34 +182,129 @@ pub(super) const fn scan(
   })
 }
 
-/// Reads `input` as [`Decimal::parse`] does, with its grammar and its errors, for a decimal over
-/// any storage. Not `const`, as the methods of a trait cannot be. It computes in the inline storage
-/// and builds the storage of the decimal last, so that an error builds none.
-pub(crate) fn read<I, F, R>(input: &[u8]) -> Result<Decimal<I, F, R>, ParseError>
+/// Reads `input` with the grammar of [`Decimal::parse`], for a decimal over any storage: the
+/// decimal, the scale of the text, if a `u16` holds it, and whether the decimal is the number of
+/// the text.
+///
+/// Without a `mode` it always is, and the errors are those of `parse`. With one, a number that has
+/// a digit below the last fraction digit of the type is rounded once, and a negative number for an
+/// unsigned storage is [`Negative`](ParseErrorKind::Negative) unless it rounds to zero.
+///
+/// Not `const`, as the methods of a trait cannot be. It computes in the inline storage and builds
+/// the storage of the decimal last, so that an error builds none.
+pub(crate) fn read<I, F, R>(
+  input: &[u8],
+  mode: Option<RoundingMode>,
+) -> Result<(Decimal<I, F, R>, Option<u16>, bool), ParseError>
 where
   R: Storage,
   (I, F): Layout<R>,
 {
-  let digits = scan(
+  let scanned = scan(
     input,
     Decimal::<I, F, R>::INTEGRAL,
     Decimal::<I, F, R>::FRACTION,
-    R::SIGNED,
-  )?;
+    // With a mode, the sign is looked at once the value is rounded.
+    R::SIGNED || mode.is_some(),
+  );
+  let digits = match (scanned, mode) {
+    (Ok(digits), _) => digits,
+    (Err(error), Some(mode)) if error.kind().is_inexact() => {
+      return round(input, mode).map(|value| (value, None, false));
+    }
+    (Err(error), Some(_)) if error.kind().is_out_of_range() => {
+      return Err(beyond::<R>(input[0] == b'-'));
+    }
+    (Err(error), _) => return Err(error),
+  };
   // `scan` has checked the range, so neither the digits nor the power of ten overflows.
   let magnitude = 0u64
     .convert::<R::Inline>(Token::new())
     .push_digits(input, digits.start, digits.end, Token::new())
     .mul_pow10(digits.scale, Token::new());
   let coefficient = if digits.negative {
-    // `scan` refuses a minus for an unsigned storage, which alone has no negation.
+    // An unsigned storage negates zero alone.
     magnitude
       .checked_neg(Token::new())
       .ok_or(ParseError::new(ParseErrorKind::Negative))?
   } else {
     magnitude
   };
-  Ok(Decimal::from_coeff(R::from_twin(coefficient, Token::new())))
+  let value = Decimal::from_coeff(R::from_twin(coefficient, Token::new()));
+  Ok((value, digits.text_scale, true))
+}
+
+/// The error of a value beyond the range of a decimal over `R`: below zero, an unsigned storage
+/// holds nothing.
+fn beyond<R: Storage>(negative: bool) -> ParseError {
+  ParseError::new(if negative && !R::SIGNED {
+    ParseErrorKind::Negative
+  } else {
+    ParseErrorKind::OutOfRange
+  })
+}
+
+/// A limit of fraction digits that hardly a text passes, but for one with an exponent far below
+/// zero, so that [`scan`] finds the digits of a number that a type does not hold exactly.
+const MOST_PLACES: u32 = i32::MAX as u32;
+
+/// The number that `input` writes, rounded once with `mode` to the type. Requires that [`scan`]
+/// finds `input` inexact for the type, and no other fault: at least one digit is dropped, and the
+/// integral digits fit.
+fn round<I, F, R>(input: &[u8], mode: RoundingMode) -> Result<Decimal<I, F, R>, ParseError>
+where
+  R: Storage,
+  (I, F): Layout<R>,
+{
+  let negative = input[0] == b'-';
+  // The digits that are kept stand in `start..cut`. `half` compares those that are dropped with
+  // half a unit of the last kept digit.
+  let (start, cut, half) = match scan(input, Decimal::<I, F, R>::INTEGRAL, MOST_PLACES, true) {
+    Ok(digits) => {
+      // The places of the last digit below the last one of the type: as many digits are dropped.
+      let mut places = MOST_PLACES - Decimal::<I, F, R>::FRACTION - digits.scale;
+      let mut cut = digits.end;
+      while places > 0 && cut > digits.start {
+        cut -= 1;
+        places -= u32::from(input[cut].is_ascii_digit());
+      }
+      // The first dropped digit decides, which is a zero where places are left over. The last digit
+      // is not zero, so a 5 is half a unit only if it is the last one.
+      let half = match input[cut] {
+        _ if places > 0 => Ordering::Less,
+        b'0'..=b'4' => Ordering::Less,
+        b'5' if cut + 1 == digits.end => Ordering::Equal,
+        _ => Ordering::Greater,
+      };
+      (digits.start, cut, half)
+    }
+    // The last digit is more than `MOST_PLACES` places below the point. In a text of at most a
+    // gigabyte the first one is then far below the last one of the type, too. A longer text stays
+    // inexact.
+    Err(error) if input.len() as u64 > 1 << 30 => return Err(error),
+    Err(_) => (0, 0, Ordering::Less),
+  };
+  let kept = &input[start..cut];
+  let last = kept.iter().rfind(|byte| byte.is_ascii_digit());
+  let last = last.map_or(0, |digit| digit - b'0');
+  let mut magnitude: [u64; 16] = 0u64
+    .convert::<R::Inline>(Token::new())
+    .push_digits(input, start, cut, Token::new())
+    .magnitude(Token::new());
+  if rounding::increments(
+    mode,
+    negative,
+    false,
+    half,
+    last % 2 == 1,
+    last.is_multiple_of(5),
+  ) {
+    // At most `10^308`, which 1024 bits hold.
+    magnitude = b64::overflowing_add(&magnitude, &b64::one()).0;
+  }
+  from_magnitude::<I, F, R, 16>(negative, &magnitude)
+    .map(Decimal::<I, F, R>::from_inline)
+    .ok_or_else(|| beyond::<R>(negative))
 }
 
 /// Returns `true` if `input[start..]` is `inf`, `infinity`, or `nan` or `snan` followed by any
