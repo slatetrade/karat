@@ -292,7 +292,7 @@ fn products_and_quotients_are_rounded_by_the_server() {
 
 #[test]
 fn rounded_reads_the_shortest_text_of_a_float() {
-  fn check<P: RoundingPolicy>(client: &mut Client) {
+  fn check<P: RoundingPolicy + 'static>(client: &mut Client) {
     for sql in ["SELECT f FROM x", "SELECT d FROM x"] {
       let read: Rounded<Cents, P> = one(client, sql, &[]).unwrap();
       assert_eq!(read.text(), "0.01", "{sql}, {:?}", P::MODE);

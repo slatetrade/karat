@@ -268,7 +268,7 @@ fn special_values_are_refused() {
 
 #[test]
 fn rounded_reads_the_shortest_text_of_a_float() {
-  fn check<P: RoundingPolicy>(client: &mut Client) {
+  fn check<P: RoundingPolicy + 'static>(client: &mut Client) {
     for sql in ["SELECT 0.01::real", "SELECT 0.01::double precision"] {
       let read: Rounded<Cents, P> = one(client, sql, &[]).unwrap();
       assert_eq!(read.text(), "0.01", "{sql}, {:?}", P::MODE);
