@@ -80,8 +80,10 @@ use crate::{
 /// amount_e8 bigint NOT NULL CHECK (amount_e8 BETWEEN -999999999999999999 AND 999999999999999999)
 /// ```
 ///
-/// `postgres-types` writes a `Coefficient` as an `INT8` alone. Beside a `sum`, which is a
-/// `NUMERIC`, cast the parameter: `sum(amount_e8) > $1::bigint`.
+/// `postgres` writes a `Coefficient` to a `BIGINT` alone. Beside a `sum`, which is a `NUMERIC`,
+/// cast the parameter: `sum(amount_e8) > $1::bigint`. `sqlx` needs no cast there. But it also
+/// writes the coefficient into a `NUMERIC` column, as an amount `10^Fraction` times too large,
+/// without an error.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(transparent)]
 pub struct Coefficient<T>(

@@ -50,6 +50,8 @@ pub(crate) mod unsigned;
   feature = "alloc",
   feature = "async-graphql",
   feature = "postgres-types"
+  feature = "postgres-types",
+  feature = "sqlx-postgres"
 ))]
 pub(crate) mod work;
 
