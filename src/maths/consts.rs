@@ -2,7 +2,8 @@
 //!
 //! The mantissas of `ln(2)`, `ln(10)` and `pi / 2` hold the 80 limbs of the longest evaluation, that
 //! of a decimal, and a shorter one takes the top limbs. The unit tests of the decimals derive each
-//! from two integer series.
+//! from two integer series. The inverses of the logarithms hold the 10 limbs of the longest
+//! evaluation of a float.
 
 /// Normalized exponent of `ln(2)` in `BigFloat` (`ln(2) in [0.5, 1)`).
 pub(crate) const LN_2_EXP2: i64 = 0;
@@ -264,3 +265,35 @@ pub(crate) const PI_OVER_2_MANT: [u64; 80] = [
 
 /// Top 64 bits of `sqrt(2) / 2` (`floor(sqrt(2)/2 * 2^64)`), used for `ln` normalization.
 pub(crate) const SQRT_2_OVER_2_TOP: u64 = 0xb504f333f9de6484;
+
+/// Binary exponent of `1 / ln(2)`: the mantissa is at most one.
+pub(crate) const INVERSE_LN_2_EXP2: i64 = 1;
+/// Normalized 640-bit mantissa of `1 / ln(2)`, truncated, in little-endian 64-bit limbs.
+pub(crate) const INVERSE_LN_2_MANT: [u64; 10] = [
+  0xb21b43d579d5a206,
+  0x2fe294932617d9d5,
+  0xc4bfaf0353df39b3,
+  0xea90b9e60c4a909f,
+  0x24d92f75c16be0b3,
+  0xde1c43f755176cd6,
+  0x8b25166cd1a13247,
+  0xeb577aa8dd695a58,
+  0xbe87fed0691d3e88,
+  0xb8aa3b295c17f0bb,
+];
+
+/// Binary exponent of `1 / ln(10)`: the mantissa is at most one.
+pub(crate) const INVERSE_LN_10_EXP2: i64 = -1;
+/// Normalized 640-bit mantissa of `1 / ln(10)`, truncated, in little-endian 64-bit limbs.
+pub(crate) const INVERSE_LN_10_MANT: [u64; 10] = [
+  0x400720058c1dc4da,
+  0x4356bd1948d06ff9,
+  0x6fa2b8d2c8cda7b3,
+  0x18ce3bd9fd38dcbc,
+  0x92235592c6464a15,
+  0x75424efa1402f3f2,
+  0x3a3f2d44f78ea53c,
+  0x3ee3460245c9a202,
+  0x355baaafad33dc32,
+  0xde5bd8a937287195,
+];
