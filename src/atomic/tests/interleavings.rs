@@ -1008,3 +1008,5 @@ mod any_type {
     );
   }
 }
+
+mod flags;
