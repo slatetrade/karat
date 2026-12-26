@@ -13,15 +13,18 @@
 //! - [`Decimal`]: exact little-endian bytes of the canonical `R::Inline` coefficient;
 //!   deserialization checks `|c| <= 10^(Integral + Fraction) - 1`.
 //! - [`Scaled`]: inner decimal bytes followed by `scale: u16` in little-endian (`0..=65535`).
+//! - [`Float`]: the `ceil(BITS / 8)` bytes of its encoding, **little-endian**. A NaN is refused in
+//!   both directions, and a pseudo-denormal, which is written as the normal number of its value,
+//!   when it is read.
 //! - [`Rounded`], [`Wrapping`], and [`Saturating`]: transparent delegation to the inner value.
 //! - [`RoundingMode`]: deterministic single-byte discriminant `0..=7` (`Up = 0` .. `Up05 = 7`).
 
 use ::borsh::{BorshDeserialize, BorshSerialize, io};
 
 use crate::{
-  BytesRepr, Decimal, FitsBits, FitsBytes, FixedBits, FixedBytes, FixedHash, Int, IntRepr, Layout,
-  NonZeroInt, NonZeroIntRepr, NonZeroUint, NonZeroUintRepr, Rounded, RoundingMode, Saturating,
-  Scaled, Storage, Uint, UintRepr, Wrapping,
+  BinaryFloat, BytesRepr, Decimal, FitsBits, FitsBytes, FixedBits, FixedBytes, FixedHash, Float,
+  FloatLayout, FloatRepr, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint,
+  NonZeroUintRepr, Rounded, RoundingMode, Saturating, Scaled, Storage, Uint, UintRepr, Wrapping,
   bytes::repr::sets_unused_bits,
   integer::{Parts, byte_count},
   layout::{InlineCore, Token},
@@ -383,6 +386,69 @@ where
   #[inline]
   fn deserialize_reader<Rd: io::Read>(reader: &mut Rd) -> io::Result<Self> {
     Uint::<B, R>::deserialize_reader(reader).map(Self::from_uint)
+  }
+}
+
+// ============================================================================
+// `Float` (little-endian)
+// ============================================================================
+
+/// Returns an `InvalidData` error for a NaN, or for an encoding that is not the one of its value.
+#[cold]
+fn invalid_float(message: &'static str) -> io::Error {
+  io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "borsh")))]
+impl<E, M, C, R> BorshSerialize for Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  /// Writes the `ceil(BITS / 8)` bytes of the encoding, least significant byte first. A NaN is
+  /// `ErrorKind::InvalidData`, as for `f32`, and a pseudo-denormal is written as the normal number
+  /// of its value.
+  #[inline]
+  fn serialize<W: io::Write>(&self, writer: &mut W) -> io::Result<()> {
+    if BinaryFloat::is_nan(self) {
+      return Err(invalid_float(
+        "For portability reasons we do not allow to serialize NaNs.",
+      ));
+    }
+    let value = if BinaryFloat::is_canonical(self) {
+      *self
+    } else {
+      BinaryFloat::round_from(*self, RoundingMode::HalfEven)
+    };
+    let word = value.repr.word(Token::new());
+    writer.write_all(&word.to_le_bytes()[..byte_count(<Self as BinaryFloat>::BITS)])
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "borsh")))]
+impl<E, M, C, R> BorshDeserialize for Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  /// Reads the `ceil(BITS / 8)` bytes of the encoding, least significant byte first, and rejects
+  /// with `ErrorKind::InvalidData` all that no float writes: a NaN, bits at or above `BITS`, and a
+  /// pseudo-denormal.
+  #[inline]
+  fn deserialize_reader<Rd: io::Read>(reader: &mut Rd) -> io::Result<Self> {
+    let word = read_bits::<u128, _>(reader, <Self as BinaryFloat>::BITS, false)?;
+    let value = Self::wrap(R::from_word(word, Token::new()));
+    if BinaryFloat::is_nan(&value) {
+      return Err(invalid_float(
+        "For portability reasons we do not allow to deserialize NaNs.",
+      ));
+    }
+    if !BinaryFloat::is_canonical(&value) {
+      return Err(invalid_float(
+        "non-canonical encoding of a floating-point number",
+      ));
+    }
+    Ok(value)
   }
 }
 

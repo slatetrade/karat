@@ -19,6 +19,9 @@ use karat::{
   web3::{Address, Pubkey},
 };
 
+#[path = "borsh/floats.rs"]
+mod floats;
+
 fn round_trip<T>(value: &T) -> Vec<u8>
 where
   T: BorshSerialize + BorshDeserialize + PartialEq + core::fmt::Debug,
