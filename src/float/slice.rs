@@ -170,21 +170,29 @@ fn lanes<S: BinaryFloat, T: BinaryFloat, const SATURATING: bool>(
 }
 
 /// Whether elements may go through the lanes on this target. [`lane`] and [`encode`] compute with
-/// subnormal `f32`s and with the exact error of an `f32` addition, which takes the arithmetic of
-/// IEEE 754.
+/// subnormal `f32`s and with the exact error of an `f32` addition, which takes IEEE 754 arithmetic
+/// without flushing subnormals to zero.
 ///
-/// - Bare metal has no vector unit to gain from, and a second form of the rounding takes flash.
-/// - The x87 unit does not round to an `f32` after each operation.
-/// - The vector units of 32-bit ARM, and of PowerPC without VSX, flush subnormals to zero.
-///   `target_feature` does not show these units to a stable compiler, so the architectures stand
-///   here. Little-endian 64-bit PowerPC always has VSX.
-const LANES: bool = !cfg!(any(
-  target_os = "none",
-  target_os = "espidf",
-  all(target_arch = "x86", not(target_feature = "sse2")),
-  target_arch = "arm",
-  target_arch = "powerpc",
-  all(target_arch = "powerpc64", target_endian = "big"),
+/// Only targets outside bare metal (`none`, `espidf`, which have no vector unit to gain from and
+/// where a second form of the rounding takes flash) on architectures known to round each operation
+/// to `f32` and keep subnormal `f32`s are listed here, including `x86` with SSE2 and little-endian
+/// 64-bit PowerPC, which always has VSX. Every other target — such as `x86` without SSE2 (x87),
+/// 32-bit ARM, PowerPC without VSX (whose vector features are not exposed to a stable compiler),
+/// and C-SKY — takes the integer path.
+const LANES: bool = cfg!(all(
+  not(any(target_os = "none", target_os = "espidf")),
+  any(
+    target_arch = "x86_64",
+    all(target_arch = "x86", target_feature = "sse2"),
+    target_arch = "aarch64",
+    target_arch = "arm64ec",
+    target_arch = "wasm32",
+    target_arch = "wasm64",
+    target_arch = "riscv64",
+    target_arch = "loongarch64",
+    target_arch = "s390x",
+    all(target_arch = "powerpc64", target_endian = "little"),
+  )
 ));
 
 /// Whether an element of the format `S` goes into the format `T` through the bits of an `f32`: from
