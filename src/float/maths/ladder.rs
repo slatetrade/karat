@@ -1,0 +1,116 @@
+//! The rounding test, and the order of the evaluations of one function.
+
+use super::{super::round::Unpacked, Approx, number};
+
+/// Whether the bits of `limbs` from index `from` up to `to`, which is above it, are all equal.
+const fn is_uniform<const N: usize>(limbs: &[u64; N], from: usize, to: usize) -> bool {
+  let (mut ones, mut zeros) = (false, false);
+  let mut i = from / 64;
+  while 64 * i < to {
+    let mut mask = u64::MAX;
+    if 64 * i < from {
+      mask <<= from - 64 * i;
+    }
+    if 64 * (i + 1) > to {
+      mask &= u64::MAX >> (64 * (i + 1) - to);
+    }
+    ones |= limbs[i] & mask != 0;
+    zeros |= !limbs[i] & mask != 0;
+    i += 1;
+  }
+  !(ones && zeros)
+}
+
+impl<const N: usize> Approx<N> {
+  /// The value for the one rounding to `precision` bits, or `None` if a breakpoint may be within
+  /// the error, or on its edge.
+  ///
+  /// With an error of at most `2^g` units of the last place, and `w` bits below the last one of a
+  /// breakpoint, the bits `g + 1` to `w - 1` tell: where they are not all equal, the low `w` bits
+  /// are at least `2^(g + 1)` and below `2^w - 2^(g + 1)`, so the exact value is between the same
+  /// two breakpoints as this one, and is neither of them. In a subnormal result, fewer numbers are
+  /// breakpoints, and all of them are among these.
+  pub(in crate::float) const fn unrounded(&self, precision: u32) -> Option<Unpacked> {
+    if self.value.is_zero {
+      return None;
+    }
+    let w = 64 * N - precision as usize - 1;
+    let units = self.err - self.value.bound(0);
+    let g = if units > 0 { units as usize } else { 0 };
+    if g + 1 >= w || is_uniform(&self.value.mant, g + 1, w) {
+      return None;
+    }
+    Some(self.top())
+  }
+
+  /// As [`unrounded`](Self::unrounded), for the last evaluation of a function: if it does not
+  /// decide either, the value stands as it was computed. No operand is known that gets there.
+  pub(in crate::float) const fn last(&self, precision: u32) -> Unpacked {
+    match self.unrounded(precision) {
+      Some(value) => value,
+      None => {
+        // A cutoff or an exact case that is missing ends here, and could still round well by luck.
+        if cfg!(any(debug_assertions, test)) {
+          panic!("the last evaluation does not decide the rounding");
+        }
+        self.top()
+      }
+    }
+  }
+
+  /// The top 128 bits of the value, or the 64 of one limb, with something below them.
+  const fn top(&self) -> Unpacked {
+    let high = self.value.mant[N - 1] as u128;
+    let (significand, length) = if N == 1 {
+      (high, 64)
+    } else {
+      (high << 64 | self.value.mant[N - 2] as u128, 128)
+    };
+    let exponent = (self.value.exp2 - length) as i32;
+    number(self.value.neg, significand, exponent, true)
+  }
+}
+
+/// The evaluations of the function `$name`, for operands past its special values and cutoffs.
+///
+/// `$at` evaluates it in a number of limbs, and `$exact` gives its result where that is a
+/// breakpoint, which no evaluation tells. The first evaluation has one limb for the formats of up
+/// to 32 bits, two for `f64` and `f80`, and three for `f128`. `$again` is what follows it: `$small`
+/// limbs for the formats of 16 bits or fewer, and for the others ten, but for `f32` two before
+/// them.
+macro_rules! ladder {
+  ($name:ident, $again:ident, $at:ident, $exact:ident, $small:literal, ($($x:ident: $t:ty),+)) => {
+    const fn $name<F: Spec>($($x: $t),+) -> Unpacked {
+      let first = if F::BITS <= 32 {
+        $at::<1>($($x),+).unrounded(F::PRECISION)
+      } else if F::PRECISION <= 64 {
+        $at::<2>($($x),+).unrounded(F::PRECISION)
+      } else {
+        $at::<3>($($x),+).unrounded(F::PRECISION)
+      };
+      if let Some(value) = first {
+        return value;
+      }
+      match $exact::<F>($($x),+) {
+        Some(value) => value,
+        None => $again::<F>($($x),+),
+      }
+    }
+
+    #[cold]
+    #[inline(never)]
+    const fn $again<F: Spec>($($x: $t),+) -> Unpacked {
+      if F::BITS <= 16 {
+        return $at::<$small>($($x),+).last(F::PRECISION);
+      }
+      if F::BITS == 32
+        && let Some(value) = $at::<2>($($x),+).unrounded(F::PRECISION)
+      {
+        return value;
+      }
+      $at::<10>($($x),+).last(F::PRECISION)
+    }
+  };
+}
+
+pub(super) use ladder;

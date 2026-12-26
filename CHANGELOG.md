@@ -59,43 +59,6 @@ FEATURES
   division toward zero, and `remainder`, that of the division to nearest; `div_euclid` and
   `rem_euclid`, each the exact value rounded once; `scalbn` and `scalbn_round`, `ilogb` and
   `frexp`. `FloatNan` has them for generic code, `rem` as `%`, and for `f32` and `f64`.
-- `Float`: views without a copy, where the format fills its storage: `from_bits_slice`,
-  `from_bits_slice_mut`, `as_bits_slice` and `as_bits_slice_mut` as `const fn`s, and with the `std`
-  or the `alloc` feature `from_bits_vec` and `into_bits_vec`, which keep the allocation. `f80` has
-  them over `[u8; 10]` and `[u16; 5]` and not over its default `u128`, and `f6e2m3`, `f6e3m2` and
-  `f4e2m1` have none.
-- With the `bytemuck` feature: `Pod` for `Float` in a format that fills its storage, which `f80`
-  does over `[u8; 10]` and `[u16; 5]` and not over `u128`; `Zeroable` for `Float` in every format
-  and storage, and for `Atomic`.
-- With the `zerocopy` feature: `IntoBytes`, `Immutable`, `KnownLayout` and, over a storage of
-  bytes, `Unaligned` for `Float` over every storage.
-- `Float`: with the `serde` feature, `Float` implements `Serialize` and `Deserialize`, in a form
-  that depends only on its format: the formats of 16 bits or fewer as the `f32` that holds the
-  value, read from any number of a human-readable data format, rounded to the nearest value, ties
-  to even, or from a string; `f80` and `f128` as their shortest text, read from a string alone,
-  since a number arrives as an `f64`, which holds fewer digits than they do. A number whose rounded
-  value is beyond the finite range is an error, and so is an infinity or a NaN that the format does
-  not have. JSON writes `null` for an infinity and a NaN of the former, as for an `f32`.
-  `karat::serde::float_text` writes every float, `f32` and `f64` included, as its text, with `NaN`
-  and `inf` by name, and `karat::serde::float_bits` as the integer of its bits, which keeps every
-  encoding. No error that karat builds names the input.
-- With the `borsh` feature, `Float` writes the `ceil(BITS / 8)` little-endian bytes of its
-  encoding, as `borsh` does an `f32`, and refuses a NaN in both directions. A pseudo-denormal of
-  `f80` is written as the normal number of its value, and does not read.
-- With the `schemars` feature, `Float` is a `number` between the numbers that JSON has for the ends
-  of its range, in the formats of 16 bits or fewer, and a `string` with a pattern in `f80` and
-  `f128`; `Atomic<T>` has the schema of its value.
-- With the `zeroize` feature, `Float` implements `DefaultIsZeroes` in every storage (and a slice of
-  floats is wiped too), becoming `+0`, and `Atomic<T>` implements `Zeroize`.
-- `Float`, the bridge with the decimals: `Decimal` and `Scaled` of every storage are
-  `FloatSource`s, so `T::round_from(&x, mode)` gives any float, and `to_f128` the nearest `f128`.
-  `round_from_float` reads the exact binary value of a float of any format, as `round_from_f128`
-  does in a `const fn`, and `from_float_shortest` its shortest text; each rounds once.
-  `DecimalFloat` has them, for generic code, for `Scaled` and for the heap storages.
-- `FloatSlice`: conversions between slices of any two floats, `f32` and `f64` included:
-  `cast_from_slice`, `round_from_slice` and `saturating_from_slice` write into a slice, and with
-  the `std` or the `alloc` feature `cast_to_vec` returns a `Vec`. Each element is what the
-  conversion of the single value gives.
 - `Float`: `mul_add_round` and `mul_add`, `self * a + b` with one rounding, in any `RoundingMode`
   and to nearest, ties to even, as `const fn`s of every storage of the formats that have NaNs, and
   through `FloatNan` for `f32` and `f64`. A zero times an infinity is invalid whatever the addend
@@ -117,11 +80,30 @@ FEATURES
   - `StandardUniform`, `OpenClosed01`, and `Open01` sample `Float` in every format and storage as
     they sample an `f32`: the multiples of `2^-n` in the interval, each with the same probability,
     where `n` is the precision of the format, or less where the format has no number so small.
-  - `UniformFloat` samples a range of `Float`: a uniform number, rounded into the format toward
-    negative infinity for `low..high`, which never gives `high`, and to nearest for `low..=high`. A
-    bound that is not finite and a width that is an infinity in `f128` are `Error::NonFinite`.
+  - `UniformFloat` samples a range of `Float`: a number on an even grid between the ends, as `rand`
+    does for an `f64`, rounded into the format toward negative infinity for `low..high`, which never
+    gives `high`, and to nearest for `low..=high`. A bound that is not finite and a width that is an
+    infinity in `f128` are `Error::NonFinite`.
   - One state of a generator gives the same value in every storage of a type, and the same `Float`
     on every target. The sequence can change in any release.
+- `Float`: with the `serde` feature, `Float` implements `Serialize` and `Deserialize`, in a form
+  that depends only on its format: the formats of 16 bits or fewer as the `f32` that holds the
+  value, read from any number of a human-readable data format, rounded to the nearest value, ties
+  to even, or from a string; `f80` and `f128` as their shortest text, read from a string alone,
+  since a number arrives as an `f64`, which holds fewer digits than they do. A number whose rounded
+  value is beyond the finite range is an error, and so is an infinity or a NaN that the format does
+  not have. JSON writes `null` for an infinity and a NaN of the former, as for an `f32`.
+  `karat::serde::float_text` writes every float, `f32` and `f64` included, as its text, with `NaN`
+  and `inf` by name, and `karat::serde::float_bits` as the integer of its bits, which keeps every
+  encoding. No error that karat builds names the input.
+- With the `borsh` feature, `Float` writes the `ceil(BITS / 8)` little-endian bytes of its
+  encoding, as `borsh` does an `f32`, and refuses a NaN in both directions. A pseudo-denormal of
+  `f80` is written as the normal number of its value, and does not read.
+- With the `schemars` feature, `Float` is a `number` between the numbers that JSON has for the ends
+  of its range, in the formats of 16 bits or fewer, and a `string` with a pattern in `f80` and
+  `f128`; `Atomic<T>` has the schema of its value.
+- With the `zeroize` feature, `Float` implements `DefaultIsZeroes` in every storage (and a slice of
+  floats is wiped too), becoming `+0`, and `Atomic<T>` implements `Zeroize`.
 - `Atomic<T>` for `Float` over a native storage, with the alias
   `AtomicFloat<Exponent, Significand, Encoding, Repr>` and one for each format, `AtomicF16` to
   `AtomicF4E2M1`, and for `f32` and `f64`, `AtomicF32` and `AtomicF64`: `fetch_add` and
@@ -133,6 +115,25 @@ FEATURES
   values in atomics, `from_mut` and `from_mut_slice` lend values as atomics, and `from_ptr` makes
   an atomic of a pointer. `from_mut` and `from_mut_slice` exist where a value is aligned as its
   atomic is: not for 128 bits, and not for 64 bits on 32-bit x86 Linux, for example.
+- `Float`, the bridge with the decimals: `Decimal` and `Scaled` of every storage are
+  `FloatSource`s, so `T::round_from(&x, mode)` gives any float, and `to_f128` the nearest `f128`.
+  `round_from_float` reads the exact binary value of a float of any format, as `round_from_f128`
+  does in a `const fn`, and `from_float_shortest` its shortest text; each rounds once.
+  `DecimalFloat` has them, for generic code, for `Scaled` and for the heap storages.
+- `FloatSlice`: conversions between slices of any two floats, `f32` and `f64` included:
+  `cast_from_slice`, `round_from_slice` and `saturating_from_slice` write into a slice, and with
+  the `std` or the `alloc` feature `cast_to_vec` returns a `Vec`. Each element is what the
+  conversion of the single value gives.
+- `Float`: views without a copy, where the format fills its storage: `from_bits_slice`,
+  `from_bits_slice_mut`, `as_bits_slice` and `as_bits_slice_mut` as `const fn`s, and with the `std`
+  or the `alloc` feature `from_bits_vec` and `into_bits_vec`, which keep the allocation. `f80` has
+  them over `[u8; 10]` and `[u16; 5]` and not over its default `u128`, and `f6e2m3`, `f6e3m2` and
+  `f4e2m1` have none.
+- With the `bytemuck` feature: `Pod` for `Float` in a format that fills its storage, which `f80`
+  does over `[u8; 10]` and `[u16; 5]` and not over `u128`; `Zeroable` for `Float` in every format
+  and storage, and for `Atomic`.
+- With the `zerocopy` feature: `IntoBytes`, `Immutable`, `KnownLayout` and, over a storage of
+  bytes, `Unaligned` for `Float` over every storage.
 - Optional `sqlx` (`0.9`, `default-features = false`) integration across all inline and heap
   storages, with the errors of `karat::db`:
   - The feature `sqlx`: `FixedBytes`, `FixedHash`, `FixedBits` and `OrderedBytes` as bytes, and
@@ -163,12 +164,17 @@ FEATURES
   - The feature `diesel`: `AsExpression` and `Queryable`, a decimal as `Numeric`, an integer as
     `SmallInt`, `Integer`, `BigInt` and `Numeric`, `FixedBytes`, `FixedHash`, `FixedBits` and
     `OrderedBytes` as `Binary`, `CanonicalText` as `Text`, and `Coefficient` as `BigInt`.
-  - The feature `diesel-postgres`: what `postgres-types` writes and reads, and their arrays. An
-    integer for a column that does not hold all of its values does not compile.
+  - The feature `diesel-postgres`: the decimals, integers, bytes and texts that `postgres-types`
+    writes and reads, and their arrays, but no floats. An integer for a column that does not hold
+    all of its values does not compile.
   - The features `diesel-mysql` and `diesel-mariadb`: decimals and integers of at most 65 digits,
     `TinyInt` and the four `Unsigned` types, bytes and texts.
   - The feature `diesel-sqlite`: integers to 64 bits, bytes and texts, and a `Rounded` from a float.
     A decimal has no type there, and holding one does not compile.
+- With the `maths` feature, `Float` has mathematical functions for the formats that have NaNs:
+  `hypot` and `recip_sqrt`, to nearest, ties to even, and `hypot_round` and `recip_sqrt_round` in
+  every `RoundingMode`, `const fn`s of every storage that round the exact value once. `FloatMaths`
+  has them for generic code.
 
 PERFORMANCE
 
