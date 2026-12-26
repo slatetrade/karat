@@ -164,6 +164,9 @@ mod sealed {
     /// of `FixedDecimal` where both are bounds of `T`.
     const COEFFICIENT_DIGITS: u32;
 
+    /// Whether the type is signed. The name is its own for the same reason.
+    const COEFFICIENT_SIGNED: bool;
+
     /// The coefficient, if an `i64` holds it, as it does up to 18 digits.
     fn coefficient(&self, token: Token) -> Option<i64>;
 
