@@ -729,7 +729,7 @@ fn check_wide_exceptions<A: rustc_apfloat::Float>(model: Model, seed: u64, ops: 
       sign_bit | 1u128
     };
 
-    // Operands for add/sub/rem with close exponents (at most 200 apart).
+    // Operands for add/sub/rem with close exponents (at most 100 apart).
     let ea = match target {
       Some(t) => (t + bias).clamp(0, exp_max),
       None => (words.next() % (exp_max as u64 + 1)) as i32,
@@ -2500,8 +2500,10 @@ fn canonical_step(model: Model, bits: u128, up: bool) -> Option<u128> {
 }
 
 /// Checks conversions from `src_model` into `dst_model` at `2^emin * (1 - j * 2^-(p + 3))` and
-/// `MAX + j * (step / 8)` for `j` in `1..=16`, each also with `±1 ulp` of the source, in both
-/// signs and all eight modes.
+/// `MAX + j * (step / 8)` for `j` in `1..=16` (a subset under Miri), skipping any edge that
+/// `src_model` does not represent exactly or that overflows it. Each representable edge is also
+/// checked with `±1 ulp` of the source, in both signs and all eight modes; returns the number of
+/// comparisons made.
 #[inline(never)]
 fn check_conversion_edges(
   src_model: Model,

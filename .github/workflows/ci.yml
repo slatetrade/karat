@@ -173,7 +173,8 @@ jobs:
             # turns on no dependency. With `portable-atomic` it builds the atomics of 128 bits and
             # of the widths that core lacks; on `thumbv6m-none-eabi` there are none until the final
             # binary chooses how that crate provides them. The package in `ci/atomics` names the
-            # atomics, and builds them without a choice and with each of the two.
+            # atomic integers, decimals, flags, and floats, and builds them without a choice and
+            # with each of the two.
             *-none-*)
               cargo build --target ${{ matrix.target }} --no-default-features
               cargo build --target ${{ matrix.target }} --no-default-features --features small-stack

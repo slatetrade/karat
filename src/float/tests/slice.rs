@@ -127,8 +127,20 @@ macro_rules! small_sources {
         (Tier::Debug, 9..) => (61, 8),
         (Tier::Debug | Tier::Full, _) => (1, 1),
       };
-      // The special patterns lie at the ends of both halves.
-      let ends = (0..4).chain(count / 2 - 4..count / 2 + 4).chain(count - 4..count);
+      let sign = count / 2;
+      let specials = [
+        Some($from.max_bits()),
+        $from.infinity_bits(),
+        $from.nan_bits(),
+      ]
+      .into_iter()
+      .flatten()
+      .flat_map(move |bits| [bits, bits | sign]);
+      // The ends of both halves, together with `MAX`, `MIN`, infinities, and default NaNs.
+      let ends = (0..4)
+        .chain(sign - 4..sign + 4)
+        .chain(count - 4..count)
+        .chain(specials);
       let some: Vec<u128> = (0..count).step_by(step).chain(ends).collect();
       let every: Vec<u128> = (0..count).step_by(if tier().is_miri() { step } else { 1 }).collect();
       small_sources!(@into $source $from, &some, &every, model;
