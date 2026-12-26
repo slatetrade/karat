@@ -133,6 +133,13 @@ FEATURES
   values in atomics, `from_mut` and `from_mut_slice` lend values as atomics, and `from_ptr` makes
   an atomic of a pointer. `from_mut` and `from_mut_slice` exist where a value is aligned as its
   atomic is: not for 128 bits, and not for 64 bits on 32-bit x86 Linux, for example.
+- Optional `sqlx` (`0.9`, `default-features = false`) integration across all inline and heap
+  storages, with the errors of `karat::db`:
+  - The feature `sqlx`: `FixedBytes`, `FixedHash`, `FixedBits` and `OrderedBytes` as bytes, and
+    `CanonicalText` as text, in every driver of `sqlx`. A `NULL` is an error for a type that is no
+    `Option`, in SQLite too.
+  - The feature `sqlx-postgres`: what `postgres-types` writes and reads, and their arrays, in the
+    binary format and, but for bytes, in the text format of `raw_sql`.
 
 PERFORMANCE
 
