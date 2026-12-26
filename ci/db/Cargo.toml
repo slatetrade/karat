@@ -5,9 +5,6 @@ edition = "2024"
 publish = false
 description = "Asks the database servers themselves what they do with the forms of karat's types."
 
-[lib]
-doctest = false
-
 # A workspace of its own: karat's manifest is a workspace root, and this package is not one of its
 # members.
 [workspace]
@@ -15,10 +12,14 @@ doctest = false
 [features]
 # One for each driver. A job turns on those of the server that it has.
 postgres-types = ["karat/postgres-types", "dep:postgres"]
+sqlx-postgres = ["karat/sqlx-postgres", "sqlx/postgres", "dep:tokio"]
 
 [dependencies]
 karat = { path = "../.." }
 postgres = { version = "0.19", optional = true }
+# `sqlx-toml` for the file `sqlx.toml`: without it `sqlx` refuses to build beside one.
+sqlx = { version = "0.9", default-features = false, features = ["macros", "runtime-tokio", "sqlx-toml"], optional = true }
+tokio = { version = "1", features = ["rt"], optional = true }
 
 [dev-dependencies]
 static_assertions = "1"
