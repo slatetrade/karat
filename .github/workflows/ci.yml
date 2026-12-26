@@ -526,9 +526,10 @@ jobs:
       shell: bash
       run: |
         for cpu in x86-64 x86-64-v3; do
+          assembly="$PWD/ci/vector/target/$cpu.s"
           RUSTFLAGS="$RUSTFLAGS -C target-cpu=$cpu" cargo rustc --release --lib \
-            --manifest-path ci/vector/Cargo.toml --target-dir "ci/vector/target/$cpu" -- --emit asm
-          python3 ci/vector/report.py "$cpu" "ci/vector/target/$cpu"/release/deps/karat_vector-*.s
+            --manifest-path ci/vector/Cargo.toml --target-dir "ci/vector/target/$cpu" -- --emit "asm=$assembly"
+          python3 ci/vector/report.py "$cpu" "$assembly"
         done
   
   # The feature sets take hours one after the other, so three jobs share them. The first one also
