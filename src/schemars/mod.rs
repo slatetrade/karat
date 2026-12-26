@@ -19,6 +19,11 @@
 //!   schema gives the digits of the largest magnitude, and not its value: for 65..=128 bits as the
 //!   exclusive bounds of `"type": "integer"` with `format: "uint128"` / `"int128"`, powers of ten,
 //!   and above 128 bits in the pattern and the `maxLength` of a decimal `"type": "string"`.
+//! - [`Float`]: `"type": "number"` with `"format": "float"` for a format that an `f32` holds, whose
+//!   `minimum` and `maximum` are the numbers that JSON has for the ends of the range, and
+//!   `"type": "string"` with the pattern of the text for the others. The only texts that pass and
+//!   do not read are beyond the range: they have the exponent of the largest value and a larger
+//!   significand, or more than 4932 digits before the point.
 //! - [`Rounded`], [`Wrapping`], and [`Saturating`]: transparent delegation to the inner type.
 //! - [`RoundingMode`]: `"type": "string"` enum matching karat's lowercase `serde` variant names.
 
@@ -28,9 +33,10 @@ use self::alloc::{borrow::Cow, format};
 use ::schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 
 use crate::{
-  BytesRepr, Decimal, FitsBits, FitsBytes, FixedBits, FixedBytes, FixedDecimal, FixedHash, Int,
-  IntRepr, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint, NonZeroUintRepr, Rounded, RoundingMode,
-  Saturating, Scaled, Storage, Uint, UintRepr, Wrapping,
+  BinaryFloat, BytesRepr, Decimal, FitsBits, FitsBytes, FixedBits, FixedBytes, FixedDecimal,
+  FixedHash, Float, FloatLayout, FloatRepr, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr,
+  NonZeroUint, NonZeroUintRepr, Rounded, RoundingMode, Saturating, Scaled, Storage, Uint, UintRepr,
+  Wrapping,
 };
 
 /// Builds the JSON Schema for a fixed-point decimal (`Decimal` or `Scaled`).
@@ -456,6 +462,63 @@ where
 
   fn json_schema(_: &mut SchemaGenerator) -> Schema {
     nonzero_int_schema(B::U32)
+  }
+}
+
+// ============================================================================
+// `Float`
+// ============================================================================
+
+/// The texts of [`f80`](crate::f80) and [`f128`](crate::aliases::f128): those of `{:?}`, with any
+/// number of digits. An exponent is at most the 4932 of their largest values.
+const FLOAT_TEXT: &str = concat!(
+  r"^(NaN|-?(inf|[0-9]+(\.[0-9]+)?(e-[0-9]+)?|[0-9](\.[0-9]+)?",
+  r"e([0-9]{1,3}|[1-3][0-9]{3}|4[0-8][0-9]{2}|49[0-2][0-9]|493[0-2])))$",
+);
+
+/// Builds the JSON Schema for a float that is written as an `f32`, whose largest value is `max`.
+fn float_schema(max: f32) -> Schema {
+  // The number that JSON has for `max`: its shortest digits, which can name one a little above it.
+  let bound = format!("{max:?}").parse::<f64>().unwrap_or(f64::from(max));
+  json_schema!({
+    "type": "number",
+    "format": "float",
+    "minimum": -bound,
+    "maximum": bound,
+  })
+}
+
+#[cfg_attr(docsrs, doc(cfg(all(feature = "schemars", target_has_atomic = "ptr"))))]
+impl<E, M, C, R> JsonSchema for Float<E, M, C, R>
+where
+  (E, M, C): FloatLayout<R>,
+  R: FloatRepr,
+{
+  fn schema_name() -> Cow<'static, str> {
+    let bits = <Self as BinaryFloat>::BITS;
+    let exponent = <Self as BinaryFloat>::EXPONENT_BITS;
+    let significand = <Self as BinaryFloat>::SIGNIFICAND_BITS;
+    // The aliases: one of 8 bits or fewer names both fields, and `bf16` is as wide as `f16`.
+    match (bits, exponent) {
+      (16, 8) => Cow::Borrowed("Bf16"),
+      (..=8, _) => Cow::Owned(format!("F{bits}E{exponent}M{significand}")),
+      _ => Cow::Owned(format!("F{bits}")),
+    }
+  }
+
+  fn schema_id() -> Cow<'static, str> {
+    Cow::Owned(format!("karat::{}", Self::schema_name()))
+  }
+
+  fn json_schema(_: &mut SchemaGenerator) -> Schema {
+    if Self::IN_F32 {
+      float_schema(BinaryFloat::to_f32(&<Self as BinaryFloat>::MAX))
+    } else {
+      json_schema!({
+        "type": "string",
+        "pattern": FLOAT_TEXT,
+      })
+    }
   }
 }
 
