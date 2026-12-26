@@ -650,8 +650,11 @@
 //! [`Uint`] or an [`Int`], truncated. The formats that have NaNs add, subtract, multiply, divide
 //! and take square roots, with the operators to nearest, ties to even, and with `add_round`,
 //! `sub_round`, `mul_round`, `div_round` and `sqrt_round` in every [`RoundingMode`], each result
-//! rounded once; they have exact and Euclidean remainders, and the mathematical constants, such as
-//! [`Float::PI`]; [`FloatNan`] has the arithmetic for generic code. `Display`, `Debug` and the
+//! rounded once; `mul_add` and `mul_add_round` multiply and add with one rounding; they have exact
+//! and Euclidean remainders, and the mathematical constants, such as
+//! [`Float::PI`]; [`FloatNan`] has the arithmetic for generic code. The status forms, such as
+//! `div_status`, return a result with the exceptions of IEEE 754 that it raised, as
+//! [`FloatExceptions`]. `Display`, `Debug` and the
 //! exponent formats write the shortest digits that identify a value in its own format, laid out as
 //! those of `f32` and `f64`: an [`aliases::f16`] nearest to 0.1 writes `0.1`. With a precision they
 //! write the exact value, rounded once, half to even. `parse` and `FromStr` read a text of any
@@ -980,18 +983,36 @@
 //!   `CheckedRem`, and `SaturatingMul`, and with the `maths` feature `Pow<u32>`, which rounds the
 //!   exact power once under the policy. The free functions `num_traits::pow` and
 //!   `num_traits::checked_pow` multiply [`Rounded`] values, and so round at each step.
+//! - [`Float`] has `Bounded`, `TotalOrder`, `ToPrimitive`, `FromPrimitive`, `NumCast`, and
+//!   `AsPrimitive` in both directions, also between two formats. The formats whose encoding has a
+//!   NaN add `Zero`, `ConstZero`, `One`, `ConstOne`, `Num`, `Signed`, `Inv`, `MulAdd`,
+//!   `MulAddAssign`, `Euclid`, and `FloatConst`: the operators, methods and constants of [`Float`]
+//!   under the names of the traits. The free function `num_traits::pow` multiplies, and so rounds
+//!   at each step.
 //!
 //! `One`, `Num`, `Unsigned` and `Signed` are on the types that hold one: they need 1 bit for
-//! [`Uint`], 2 for [`Int`], and one integral digit for [`Rounded`].
+//! [`Uint`], 2 for [`Int`], and one integral digit for [`Rounded`]. On [`Float`] they need a format
+//! with arithmetic.
 //!
 //! `Num::from_str_radix` takes a radix from 2 to 36 for the integers. 10 is the only radix of
-//! [`Rounded`], and any other is an error, [`ParseErrorKind::InvalidSyntax`].
+//! [`Rounded`] and [`Float`], and any other is an error: [`ParseErrorKind::InvalidSyntax`] for the
+//! first and [`ParseFloatErrorKind::UnsupportedRadix`] for the second.
+//!
+//! Where `MulAdd` is in scope, `x.mul_add(a, b)` on a [`Float`] is the method of the trait, which
+//! takes its operands by value. `Float::mul_add(&x, &a, &b)` is that of the type, with the same
+//! result.
 //!
 //! These traits are left out:
 //!
-//! - `NumCast` is on no type. It converts through `ToPrimitive`, whose widest integers have 128
-//!   bits, so a wider value would lose digits in a float or be refused. The casts of this crate,
-//!   such as [`CheckedCastFrom`] and [`WidenFrom`], take every width.
+//! - `NumCast` is on [`Float`] alone. It converts through `ToPrimitive`, whose widest integers have
+//!   128 bits, so a wider value would lose digits or be refused. The casts of this crate, such as
+//!   [`CheckedCastFrom`] and [`WidenFrom`], take every width. A [`Float`] rounds a native number
+//!   once, but a source that needs more than a 128-bit integer or an `f64` is cut or rounded on
+//!   the way. [`Float::round_from`] rounds its source once.
+//! - `FloatCore` and `num_traits::Float` are on no type. Both have `powi`, and the second the
+//!   transcendental functions, which [`Float`] does not have.
+//! - `Unsigned` and the `Checked*`, `Wrapping*` and `Saturating*` traits are not on [`Float`], as
+//!   they are not on `f32`: an overflow gives an infinity or a NaN.
 //! - `WrappingShl` and `WrappingShr` are not on [`Wrapping`]. They require shifts by a `usize`, and
 //!   those of the wrapper take a `u32`.
 //! - `Zero` and `ConstZero` are not on [`FixedBits`], [`FixedBytes`] and [`FixedHash`]. They require
@@ -1001,12 +1022,15 @@
 //!
 //! | Conversion | Of or into | Rule | Example |
 //! |---|---|---|---|
-//! | `ToPrimitive::to_i8` to `to_usize` | [`Decimal`], [`Scaled`], [`Rounded`] | drops the fraction, whatever the policy | 9.99 is 9; -0.99 is 0, also as a `u8` |
-//! | `ToPrimitive::to_f32`, `to_f64` | every type | the nearest float, or `None` where that is infinite | 0.1 is `0.1f64` |
+//! | `ToPrimitive::to_i8` to `to_usize` | [`Decimal`], [`Scaled`], [`Rounded`], [`Float`] | drops the fraction, whatever the policy | 9.99 is 9; -0.99 is 0, also as a `u8` |
+//! | `ToPrimitive::to_f32`, `to_f64` | every type but [`Float`] | the nearest float, or `None` where that is infinite | 0.1 is `0.1f64` |
+//! | `ToPrimitive::to_f32`, `to_f64` | [`Float`] | the nearest float, an infinity beyond its range, and never `None` | the largest [`f80`] is `f64::INFINITY` |
 //! | `FromPrimitive::from_f32`, `from_f64` | [`Uint`], [`Int`] | drops the fraction | 42.75 is 42; -0.9 is 0 |
 //! | `FromPrimitive::from_f32`, `from_f64` | [`Decimal`], [`Scaled`] | rounds the exact value of the float `HalfEven` | with two fraction digits, `1.005f64`, which is below 1.005, is 1.00, and 0.004 is 0.00 |
 //! | `FromPrimitive::from_f32`, `from_f64` | [`Rounded`] | rounds the exact value of the float under the policy | with two fraction digits, 1.125 is 1.13 under [`Up`] |
 //! | `AsPrimitive` | [`Uint`], [`Int`] | wraps, and from a float saturates, as `as` does | 300 is 44 as a [`u7`]; NaN is 0 |
+//! | `AsPrimitive` | [`Float`] | into an integer drops the fraction and saturates, as `as` does; into a float gives the nearest value, as [`Float::cast`] does | 300 is 255 as a `u8`; NaN is 0 |
+//! | `FromPrimitive`, `NumCast` | [`Float`] | the nearest value, ties to even; beyond the range an infinity, or `None` in a format without infinities; `None` too for an infinity or a NaN that the format does not have | 65520 is an infinity in an [`f16`](aliases::f16); 465 is `None` in an [`f8e4m3`] |
 //!
 //! These methods panic. The others do not, and the operators that a trait requires panic as they do
 //! without it:
@@ -1031,8 +1055,31 @@
 //! the decimals and their wrappers, also without a bias, for `Uniform` and `random_range`. An empty
 //! range is an error of `Uniform` and a panic of `random_range`, as for the native integers.
 //!
-//! One state of a generator gives the same value in every storage of a type. The sequence can
-//! change in any release.
+//! A [`Float`] is sampled as `rand` samples an `f32`, in every format and storage.
+//! `StandardUniform` gives one of the multiples of `2^-n` from 0 to `1 - 2^-n`, each with the same
+//! probability, `OpenClosed01` one from `2^-n` to 1, and `Open01` one of the odd multiples between
+//! 0 and 1. `n` is the precision of the format, or less where the format has no number so small:
+//!
+//! | | [`f16`](aliases::f16) | [`bf16`] | [`f80`] | [`f128`](aliases::f128) | [`f8e4m3`] | [`f8e5m2`] | [`f6e2m3`] | [`f6e3m2`] | [`f4e2m1`] |
+//! |---|---|---|---|---|---|---|---|---|---|
+//! | `n` | 11 | 8 | 64 | 113 | 4 | 3 | 3 | 3 | 1 |
+//!
+//! With few bits the grid is coarse, and the mean of `StandardUniform`, `1/2 - 2^-(n + 1)`, is
+//! visibly below one half: 0.4375 for three bits, and 0.25 for an [`f4e2m1`], whose samples are 0
+//! and 0.5.
+//!
+//! A range of floats, whose sampler is `UniformFloat`, takes a number that is uniform between the
+//! ends and rounds it into the format, so it reaches the small values too. `low..high` rounds
+//! toward negative infinity: a value comes as often as the gap above it is wide, and `high` never
+//! comes. `low..=high` rounds to nearest, ties to even, and each end comes with half a gap. A zero
+//! is `+0`.
+//!
+//! A bound that is a NaN or an infinity is the error `NonFinite` of `Uniform` and a panic of
+//! `random_range`, and so is a range whose width is an infinity in [`f128`](aliases::f128), such as
+//! that from `MIN` to `MAX` of [`f80`].
+//!
+//! One state of a generator gives the same value in every storage of a type, and the same [`Float`]
+//! on every target. The sequence can change in any release.
 //!
 //! # Optional `borsh` and `schemars` integrations
 //!
@@ -1441,9 +1488,9 @@ pub use decimal::{
 #[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
 pub use decimal::{DecimalMaths, MathsError};
 pub use float::{
-  BinaryFloat, BinaryFormat, FiniteOnly, Float, FloatClass, FloatEncoding, FloatInfinity,
-  FloatLayout, FloatNan, FloatRepr, FloatSource, FloatWidenFrom, Ieee, InfinityEncoding,
-  IntFromFloat, NanEncoding, NanOnly, ParseFloatError, ParseFloatErrorKind, X87,
+  BinaryFloat, BinaryFormat, FiniteOnly, Float, FloatClass, FloatEncoding, FloatExceptions,
+  FloatInfinity, FloatLayout, FloatNan, FloatRepr, FloatSource, FloatWidenFrom, Ieee,
+  InfinityEncoding, IntFromFloat, NanEncoding, NanOnly, ParseFloatError, ParseFloatErrorKind, X87,
 };
 pub use hash::{Abbr, FixedHash, HashBytes, HashBytesArray};
 #[cfg(feature = "bs58")]

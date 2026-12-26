@@ -65,7 +65,7 @@ fn check_8bit_exhaustive<F: Spec>(model: Model) {
       }
       let (a128, b128) = (u128::from(a), u128::from(b));
       for mode in MODES {
-        let exp_add = exact::sum(model, a128, b128, false, 0, mode);
+        let exp_add = exact::sum(model, a128, b128, false, 0, mode).bits;
         assert_eq!(
           u128::from(word::small::add::<F>(a, b, mode)),
           exp_add,
@@ -79,7 +79,7 @@ fn check_8bit_exhaustive<F: Spec>(model: Model) {
         );
         wide_count += 1;
 
-        let exp_sub = exact::sum(model, a128, b128, true, 0, mode);
+        let exp_sub = exact::sum(model, a128, b128, true, 0, mode).bits;
         assert_eq!(
           u128::from(word::small::sub::<F>(a, b, mode)),
           exp_sub,
@@ -93,7 +93,7 @@ fn check_8bit_exhaustive<F: Spec>(model: Model) {
         );
         wide_count += 1;
 
-        let exp_mul = exact::product(model, a128, b128, mode);
+        let exp_mul = exact::product(model, a128, b128, mode).bits;
         assert_eq!(
           u128::from(word::small::mul::<F>(a, b, mode)),
           exp_mul,
@@ -108,7 +108,7 @@ fn check_8bit_exhaustive<F: Spec>(model: Model) {
         wide_count += 1;
       }
 
-      let exp_mid = exact::sum(model, a128, b128, false, -1, RoundingMode::HalfEven);
+      let exp_mid = exact::sum(model, a128, b128, false, -1, RoundingMode::HalfEven).bits;
       assert_eq!(
         u128::from(word::small::midpoint::<F>(a, b)),
         exp_mid,
@@ -239,7 +239,7 @@ pub(super) fn is_nearest(model: Model, line: &Line, bits: u16, exact: f64) -> bo
 
 /// `a + b` as its rounding to an `f64` and the exact error of that rounding.
 #[inline]
-fn two_sum(a: f64, b: f64) -> (f64, f64) {
+pub(super) fn two_sum(a: f64, b: f64) -> (f64, f64) {
   let sum = a + b;
   let part = sum - a;
   (sum, (a - (sum - part)) + (b - part))
@@ -757,30 +757,30 @@ fn check_wide_add_sub<A: rustc_apfloat::Float>(
       for mode in MODES {
         assert_eq!(
           add(a, b, mode),
-          exact::sum(model, a, b, false, 0, mode),
+          exact::sum(model, a, b, false, 0, mode).bits,
           "model add {model:?} a={a:#x} b={b:#x} mode={mode:?}"
         );
         assert_eq!(
           sub(a, b, mode),
-          exact::sum(model, a, b, true, 0, mode),
+          exact::sum(model, a, b, true, 0, mode).bits,
           "model sub {model:?} a={a:#x} b={b:#x} mode={mode:?}"
         );
       }
       assert_eq!(
         mid(a, b),
-        exact::sum(model, a, b, false, -1, RoundingMode::HalfEven),
+        exact::sum(model, a, b, false, -1, RoundingMode::HalfEven).bits,
         "model midpoint {model:?} a={a:#x} b={b:#x}"
       );
     } else {
       for mode in MODEL_ONLY_MODES {
         assert_eq!(
           add(a, b, mode),
-          exact::sum(model, a, b, false, 0, mode),
+          exact::sum(model, a, b, false, 0, mode).bits,
           "model add {model:?} a={a:#x} b={b:#x} mode={mode:?}"
         );
         assert_eq!(
           sub(a, b, mode),
-          exact::sum(model, a, b, true, 0, mode),
+          exact::sum(model, a, b, true, 0, mode).bits,
           "model sub {model:?} a={a:#x} b={b:#x} mode={mode:?}"
         );
       }
@@ -857,7 +857,7 @@ fn check_wide_mul<A: rustc_apfloat::Float>(
       for mode in MODES {
         assert_eq!(
           mul(a, b, mode),
-          exact::product(model, a, b, mode),
+          exact::product(model, a, b, mode).bits,
           "model mul {model:?} a={a:#x} b={b:#x} mode={mode:?}"
         );
       }
@@ -865,7 +865,7 @@ fn check_wide_mul<A: rustc_apfloat::Float>(
       for mode in MODEL_ONLY_MODES {
         assert_eq!(
           mul(a, b, mode),
-          exact::product(model, a, b, mode),
+          exact::product(model, a, b, mode).bits,
           "model mul {model:?} a={a:#x} b={b:#x} mode={mode:?}"
         );
       }
@@ -961,18 +961,18 @@ fn native_f32_add_sub() {
     for mode in MODES {
       assert_eq!(
         u128::from(FloatNan::add_round(&x, &y, mode).to_bits()),
-        exact::sum(F32, a, b, false, 0, mode),
+        exact::sum(F32, a, b, false, 0, mode).bits,
         "f32 model add a={a:#010x} b={b:#010x} mode={mode:?}"
       );
       assert_eq!(
         u128::from(FloatNan::sub_round(&x, &y, mode).to_bits()),
-        exact::sum(F32, a, b, true, 0, mode),
+        exact::sum(F32, a, b, true, 0, mode).bits,
         "f32 model sub a={a:#010x} b={b:#010x} mode={mode:?}"
       );
     }
     assert_eq!(
       u128::from(FloatNan::midpoint(&x, &y).to_bits()),
-      exact::sum(F32, a, b, false, -1, RoundingMode::HalfEven),
+      exact::sum(F32, a, b, false, -1, RoundingMode::HalfEven).bits,
       "f32 model midpoint a={a:#010x} b={b:#010x}"
     );
   }
@@ -1050,18 +1050,18 @@ fn native_f64_add_sub() {
     for mode in MODES {
       assert_eq!(
         u128::from(FloatNan::add_round(&x, &y, mode).to_bits()),
-        exact::sum(F64, a, b, false, 0, mode),
+        exact::sum(F64, a, b, false, 0, mode).bits,
         "f64 model add a={a:#018x} b={b:#018x} mode={mode:?}"
       );
       assert_eq!(
         u128::from(FloatNan::sub_round(&x, &y, mode).to_bits()),
-        exact::sum(F64, a, b, true, 0, mode),
+        exact::sum(F64, a, b, true, 0, mode).bits,
         "f64 model sub a={a:#018x} b={b:#018x} mode={mode:?}"
       );
     }
     assert_eq!(
       u128::from(FloatNan::midpoint(&x, &y).to_bits()),
-      exact::sum(F64, a, b, false, -1, RoundingMode::HalfEven),
+      exact::sum(F64, a, b, false, -1, RoundingMode::HalfEven).bits,
       "f64 model midpoint a={a:#018x} b={b:#018x}"
     );
   }
@@ -1118,7 +1118,7 @@ fn native_f32_mul() {
     for mode in MODES {
       assert_eq!(
         u128::from(FloatNan::mul_round(&x, &y, mode).to_bits()),
-        exact::product(F32, a, b, mode),
+        exact::product(F32, a, b, mode).bits,
         "f32 model mul a={a:#010x} b={b:#010x} mode={mode:?}"
       );
     }
@@ -1176,7 +1176,7 @@ fn native_f64_mul() {
     for mode in MODES {
       assert_eq!(
         u128::from(FloatNan::mul_round(&x, &y, mode).to_bits()),
-        exact::product(F64, a, b, mode),
+        exact::product(F64, a, b, mode).bits,
         "f64 model mul a={a:#018x} b={b:#018x} mode={mode:?}"
       );
     }
@@ -1207,17 +1207,17 @@ where
         Op::Add => (
           da.add_round(&db, mode).to_bits().to_u128(),
           aa.add_round(&ab, mode).to_bits().to_u128(),
-          exact::sum(model, a, b, false, 0, mode),
+          exact::sum(model, a, b, false, 0, mode).bits,
         ),
         Op::Sub => (
           da.sub_round(&db, mode).to_bits().to_u128(),
           aa.sub_round(&ab, mode).to_bits().to_u128(),
-          exact::sum(model, a, b, true, 0, mode),
+          exact::sum(model, a, b, true, 0, mode).bits,
         ),
         Op::Mul => (
           da.mul_round(&db, mode).to_bits().to_u128(),
           aa.mul_round(&ab, mode).to_bits().to_u128(),
-          exact::product(model, a, b, mode),
+          exact::product(model, a, b, mode).bits,
         ),
       };
       assert_eq!(
@@ -1266,7 +1266,7 @@ where
       "array midpoint {model:?} a={a:#x} b={b:#x}"
     );
     assert_eq!(
-      exact::sum(model, a, b, false, -1, RoundingMode::HalfEven),
+      exact::sum(model, a, b, false, -1, RoundingMode::HalfEven).bits,
       exp,
       "model midpoint {model:?} a={a:#x} b={b:#x}"
     );
@@ -1987,7 +1987,7 @@ where
     let a = <F<E, M, C, R> as BinaryFloat>::from_bits(R::from_u128(pa));
     let b = <F<E, M, C, R> as BinaryFloat>::from_bits(R::from_u128(pb));
 
-    let exp_add = exact::sum(model, pa, pb, false, 0, RoundingMode::HalfEven);
+    let exp_add = exact::sum(model, pa, pb, false, 0, RoundingMode::HalfEven).bits;
     assert_eq!((a + b).to_bits().to_u128(), exp_add);
     assert_eq!((a + &b).to_bits().to_u128(), exp_add);
     assert_eq!((&a + b).to_bits().to_u128(), exp_add);
@@ -1999,7 +1999,7 @@ where
     acc_ref += &b;
     assert_eq!(acc_ref.to_bits().to_u128(), exp_add);
 
-    let exp_sub = exact::sum(model, pa, pb, true, 0, RoundingMode::HalfEven);
+    let exp_sub = exact::sum(model, pa, pb, true, 0, RoundingMode::HalfEven).bits;
     assert_eq!((a - b).to_bits().to_u128(), exp_sub);
     assert_eq!((a - &b).to_bits().to_u128(), exp_sub);
     assert_eq!((&a - b).to_bits().to_u128(), exp_sub);
@@ -2011,7 +2011,7 @@ where
     acc_ref -= &b;
     assert_eq!(acc_ref.to_bits().to_u128(), exp_sub);
 
-    let exp_mul = exact::product(model, pa, pb, RoundingMode::HalfEven);
+    let exp_mul = exact::product(model, pa, pb, RoundingMode::HalfEven).bits;
     assert_eq!((a * b).to_bits().to_u128(), exp_mul);
     assert_eq!((a * &b).to_bits().to_u128(), exp_mul);
     assert_eq!((&a * b).to_bits().to_u128(), exp_mul);
@@ -2044,13 +2044,13 @@ where
     F::<E, M, C, R>::NAN,
   ] {
     let bits = one_val.to_bits().to_u128();
-    let exp_s = exact::sum(model, neg_zero_bits, bits, false, 0, RoundingMode::HalfEven);
+    let exp_s = exact::sum(model, neg_zero_bits, bits, false, 0, RoundingMode::HalfEven).bits;
     let owned_s: F<E, M, C, R> = [one_val].into_iter().sum();
     let borrowed_s: F<E, M, C, R> = [one_val].iter().sum();
     assert_eq!(owned_s.to_bits().to_u128(), exp_s);
     assert_eq!(borrowed_s.to_bits().to_u128(), exp_s);
 
-    let exp_p = exact::product(model, one_bits, bits, RoundingMode::HalfEven);
+    let exp_p = exact::product(model, one_bits, bits, RoundingMode::HalfEven).bits;
     let owned_p: F<E, M, C, R> = [one_val].into_iter().product();
     let borrowed_p: F<E, M, C, R> = [one_val].iter().product();
     assert_eq!(owned_p.to_bits().to_u128(), exp_p);
@@ -2061,7 +2061,7 @@ where
     let raw: [u128; 8] = core::array::from_fn(|_| draw(&mut words));
     let vals = raw.map(|p| <F<E, M, C, R> as BinaryFloat>::from_bits(R::from_u128(p)));
     let exp_s = raw.into_iter().fold(neg_zero_bits, |acc, x| {
-      exact::sum(model, acc, x, false, 0, RoundingMode::HalfEven)
+      exact::sum(model, acc, x, false, 0, RoundingMode::HalfEven).bits
     });
     let owned_s: F<E, M, C, R> = vals.into_iter().sum();
     let borrowed_s: F<E, M, C, R> = vals.iter().sum();
@@ -2069,7 +2069,7 @@ where
     assert_eq!(borrowed_s.to_bits().to_u128(), exp_s);
 
     let exp_p = raw.into_iter().fold(one_bits, |acc, x| {
-      exact::product(model, acc, x, RoundingMode::HalfEven)
+      exact::product(model, acc, x, RoundingMode::HalfEven).bits
     });
     let owned_p: F<E, M, C, R> = vals.into_iter().product();
     let borrowed_p: F<E, M, C, R> = vals.iter().product();
@@ -2357,7 +2357,8 @@ fn generic_float_nan_horner() {
       sum,
       u128::from(f16_x.to_bits()),
       RoundingMode::HalfEven,
-    );
+    )
+    .bits;
     exact::sum(
       F16,
       prod,
@@ -2366,6 +2367,7 @@ fn generic_float_nan_horner() {
       0,
       RoundingMode::HalfEven,
     )
+    .bits
   });
   assert_eq!(
     u128::from(horner(&f16_coeffs, f16_x).to_bits()),
@@ -2381,8 +2383,8 @@ fn generic_float_nan_horner() {
   ];
   let f80_x = f80::from_f64(1.75);
   let f80_expected = f80_coeffs.iter().fold(0u128, |sum, c| {
-    let prod = exact::product(F80, sum, f80_x.to_bits(), RoundingMode::HalfEven);
-    exact::sum(F80, prod, c.to_bits(), false, 0, RoundingMode::HalfEven)
+    let prod = exact::product(F80, sum, f80_x.to_bits(), RoundingMode::HalfEven).bits;
+    exact::sum(F80, prod, c.to_bits(), false, 0, RoundingMode::HalfEven).bits
   });
   assert_eq!(horner(&f80_coeffs, f80_x).to_bits(), f80_expected);
 

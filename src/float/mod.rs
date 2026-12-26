@@ -4,6 +4,7 @@ use core::marker::PhantomData;
 
 pub use convert::{FloatSource, FloatWidenFrom, IntFromFloat};
 pub use error::{ParseFloatError, ParseFloatErrorKind};
+pub use exceptions::FloatExceptions;
 pub use format::{
   BinaryFormat, FiniteOnly, FloatEncoding, FloatLayout, FloatRepr, Ieee, InfinityEncoding,
   NanEncoding, NanOnly, X87,
@@ -19,6 +20,7 @@ pub(crate) mod convert;
 mod digits;
 mod division;
 mod error;
+mod exceptions;
 mod format;
 mod parse;
 mod power;
@@ -304,6 +306,12 @@ mod word;
 /// `midpoint`, the mean of two values, which does not overflow. No native float arithmetic takes
 /// part, so the results, NaNs included, are the same on every target.
 ///
+/// `x.mul_add(&y, &z)` is `x * y + z` with one rounding, to nearest, ties to even, and
+/// `mul_add_round` takes the mode. The two operators round the product and then the sum, and where
+/// the two nearly cancel nothing but the first rounding may be left. A zero times an infinity
+/// gives the default NaN, whatever `z` is, a NaN included; otherwise the first NaN operand comes
+/// back quieted, in the order `x`, `y`, `z`.
+///
 /// For `a + b` (and `a - b` as `a + (-b)`, with a NaN `b` keeping its sign), the first row that
 /// fits decides:
 ///
@@ -368,6 +376,17 @@ mod word;
 /// rounds, so the result can depend on the order: in [`f16`](crate::aliases::f16) the sum of
 /// 2048, 1 and 1 is 2048, and that of 1, 1 and 2048 is 2050. `to_degrees` and `to_radians`
 /// multiply by the factor rounded into the format, as `f64` does.
+///
+/// # Exceptions
+///
+/// Many operations have a form that also returns the exceptions of IEEE 754 that they raised:
+/// `add_status`, `sub_status`, `mul_status`, `div_status`, `rem_status`, `remainder_status`,
+/// `sqrt_status`, `mul_add_status` and `scalbn_status` for the formats that have NaNs, and
+/// `round_to_integral_status`, `round_from_status` and its forms for `f32`, `f64` and `f128`,
+/// `round_to_f32_status`, `round_to_f64_status` and `round_from_str_status` for every format. The
+/// result is that of the plain form, by the bits. [`FloatExceptions`] says when each is raised.
+/// The other operations have no such form. What `x.recip()` raises, `div_status` of 1 by `x`
+/// tells.
 ///
 /// # Integral values and neighbors
 ///
@@ -658,6 +677,15 @@ mod word;
 /// // E4M3 has no infinity: a division by zero gives its NaN.
 /// assert!((f8e4m3::ONE / f8e4m3::ZERO).is_nan());
 /// assert_eq!(f16::from_f64(10.0).frexp().1, 4); // 0.625 * 2^4
+/// ```
+///
+/// ```
+/// use karat::aliases::f16;
+///
+/// // 1 + 2^-10 and 1 - 2^-10: the product rounds to 1, and `mul_add` keeps what it lacks.
+/// let (x, y) = (f16::from_bits(0x3c01), f16::from_bits(0x3bfe));
+/// assert!(x * y + f16::NEG_ONE == f16::ZERO);
+/// assert_eq!(x.mul_add(&y, &f16::NEG_ONE).to_bits(), 0x8010); // -2^-20
 /// ```
 #[repr(transparent)]
 pub struct Float<

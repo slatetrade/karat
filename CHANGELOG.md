@@ -59,6 +59,32 @@ FEATURES
   division toward zero, and `remainder`, that of the division to nearest; `div_euclid` and
   `rem_euclid`, each the exact value rounded once; `scalbn` and `scalbn_round`, `ilogb` and
   `frexp`. `FloatNan` has them for generic code, `rem` as `%`, and for `f32` and `f64`.
+- `Float`: `mul_add_round` and `mul_add`, `self * a + b` with one rounding, in any `RoundingMode`
+  and to nearest, ties to even, as `const fn`s of every storage of the formats that have NaNs, and
+  through `FloatNan` for `f32` and `f64`. A zero times an infinity is invalid whatever the addend
+  is.
+- `Float`: the exceptions of IEEE 754: `FloatExceptions` holds invalid, divide by zero, overflow,
+  underflow and inexact, and `add_status`, `sub_status`, `mul_status`, `div_status`, `rem_status`,
+  `remainder_status`, `sqrt_status`, `mul_add_status`, `scalbn_status`, `round_to_integral_status`,
+  `round_from_status` with its `f32`, `f64` and `f128` forms, `round_to_f32_status`,
+  `round_to_f64_status` and `round_from_str_status` return them with the result of the plain form.
+  Underflow is decided after rounding.
+- With the `num-traits` feature, `Float` implements `Bounded`, `TotalOrder`, `ToPrimitive`,
+  `FromPrimitive`, `NumCast`, and `AsPrimitive` (both ways with the native numbers, and between two
+  formats) in every format and storage, and in the formats whose encoding has NaNs `Zero`,
+  `ConstZero`, `One`, `ConstOne`, `Num`, `Signed`, `Inv`, `MulAdd`, `MulAddAssign`, `Euclid`, and
+  `FloatConst`. `FromPrimitive` and `NumCast` return `None` where the format does not have the
+  value. `Num::from_str_radix` takes the radix 10 alone: any other is the new
+  `ParseFloatErrorKind::UnsupportedRadix`.
+- With the `rand` feature, `Float` is sampled in every format and storage:
+  - `StandardUniform`, `OpenClosed01`, and `Open01` sample `Float` in every format and storage as
+    they sample an `f32`: the multiples of `2^-n` in the interval, each with the same probability,
+    where `n` is the precision of the format, or less where the format has no number so small.
+  - `UniformFloat` samples a range of `Float`: a uniform number, rounded into the format toward
+    negative infinity for `low..high`, which never gives `high`, and to nearest for `low..=high`. A
+    bound that is not finite and a width that is an infinity in `f128` are `Error::NonFinite`.
+  - One state of a generator gives the same value in every storage of a type, and the same `Float`
+    on every target. The sequence can change in any release.
 
 PERFORMANCE
 

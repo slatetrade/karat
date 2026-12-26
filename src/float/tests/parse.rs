@@ -201,7 +201,15 @@ fn check_parsed_against_model<F: Spec>(
   };
   let (k, step, half) = exact::place(&model, digits, power);
   for &mode in modes {
-    let exp = exact::settle(model, negative, k.clone(), step, half, mode);
+    let exp = exact::settle(
+      model,
+      negative,
+      k.clone(),
+      step,
+      half,
+      (k.clone(), half),
+      mode,
+    );
     assert_eq!(
       parse::rounded::<F>(text, mode),
       Ok(exp.bits),
@@ -228,7 +236,15 @@ fn check_parsed_against_model<F: Spec>(
       "checked {model:?} text={text} mode={mode:?}"
     );
   }
-  let up = exact::settle(model, negative, k, step, half, RoundingMode::Up);
+  let up = exact::settle(
+    model,
+    negative,
+    k.clone(),
+    step,
+    half,
+    (k, half),
+    RoundingMode::Up,
+  );
   let ex = if up.overflow {
     Err(ParseFloatError::new(ParseFloatErrorKind::Overflow))
   } else if up.inexact {
@@ -1047,7 +1063,7 @@ fn check_literal_rows<T>(
       } else {
         let (k, step, half) = exact::place(&model, &digits, power);
         for (idx, &mode) in MODES.iter().enumerate() {
-          let settled = exact::settle(model, neg, k.clone(), step, half, mode);
+          let settled = exact::settle(model, neg, k.clone(), step, half, (k.clone(), half), mode);
           assert_eq!(
             settled.bits, expected[idx],
             "model {model:?} {text} {mode:?}"
@@ -2206,6 +2222,7 @@ fn parse_float_error_contract() {
       ParseFloatErrorKind::Inexact,
       "float cannot be represented exactly in the target format",
     ),
+    (ParseFloatErrorKind::UnsupportedRadix, "the radix is not 10"),
   ];
 
   for (idx, &(kind, message)) in cases.iter().enumerate() {
@@ -2219,6 +2236,7 @@ fn parse_float_error_contract() {
       kind.is_unrepresentable(),
       kind.is_overflow(),
       kind.is_inexact(),
+      kind.is_unsupported_radix(),
     ];
     for (j, &flag) in flags.iter().enumerate() {
       assert_eq!(flag, j == idx, "predicate {j} for {kind:?}");
