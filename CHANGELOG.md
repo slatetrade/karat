@@ -38,6 +38,15 @@ FEATURES
 
 FEATURES
 
+- `Float`: the arithmetic of the formats that have NaNs: `add_round`, `sub_round` and `mul_round`,
+  `const fn`s of every storage that round the exact result once in any `RoundingMode`; `+`, `-`,
+  `*` and their assignments, to nearest, ties to even; `midpoint`, the exact mean rounded once;
+  `Sum`, from `-0`, and `Product`, which round at every step. The first NaN operand comes back
+  quieted, and an invalid operation gives the default NaN. `FloatNan` has the methods and the
+  operators for generic code, and for `f32` and `f64`.
+
+FEATURES
+
 - `Decimal<Integral, Fraction, Repr>`: exact fixed-point decimal numbers with type-level digit
   counts, stored in a native integer from `i8` to `i128` or from `u8` to `u128` (up to 38 digits),
   or in a wide integer from `i192` to `i1024` or from `u192` to `u1024` (up to 307 digits, or 308 in
