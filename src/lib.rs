@@ -1235,6 +1235,8 @@
 //! | Type | From bytes and to bytes: `Pod` | To bytes only: `NoUninit` | All zero bytes: `Zeroable` |
 //! |---|---|---|---|
 //! | [`Uint`], [`Int`], [`FixedBits`] | a width that fills the storage | - | every width |
+//! | [`Float`] | a format that fills the storage | - | every format |
+//! | [`Atomic`] | - | - | yes |
 //! | [`FixedBytes`], [`FixedHash`] | a width that fills the storage, over `u8` or `[u8; N]` | - | every width |
 //! | [`Decimal`] | with a check of the range: `CheckedBitPattern`, `NoUninit` | - | yes |
 //! | [`NonZeroUint`], [`NonZeroInt`] | - | every width | - |
@@ -1263,8 +1265,8 @@
 //!   range of the type. A [`Rounded`] is read with the check of the type inside.
 //! - **Read the other types through their storage.** Some bytes are no value of theirs: the byte
 //!   `0x80` is no [`u7`]. Cast the bytes to the storage and check each value: with
-//!   [`Uint::try_new`] or [`Uint::checked_from_limbs`] at a width below that of the storage, or
-//!   with [`NonZeroUint::new`].
+//!   [`Uint::try_new`] or [`Uint::checked_from_limbs`] at a width below that of the storage, with
+//!   [`Float::try_from_bits`] in such a format, or with [`NonZeroUint::new`].
 //! - **Write an integer below the width of its storage through the storage too,** `value()` or
 //!   `as_limbs()`, or with the `zerocopy` feature: `bytes_of` does not take a [`u7`].
 //! - **Write several decimals or non-zero integers as a slice,** with `cast_slice`. `bytemuck` has
@@ -1309,16 +1311,17 @@
 //! weakly forwards `zerocopy?/std`. It gives the bytes of a value, and does not read values from
 //! bytes:
 //!
-//! - [`Uint`], [`Int`], [`NonZeroUint`], [`NonZeroInt`], [`FixedBits`], [`Decimal`], [`Rounded`],
-//!   [`Wrapping`] and [`Saturating`] have `IntoBytes`, `Immutable` and `KnownLayout` over every
-//!   inline storage and at every width, and `Unaligned` over `u8`, `i8` and `[u8; N]`. So a
-//!   `#[repr(C)]` struct with such fields can derive them.
+//! - [`Uint`], [`Int`], [`NonZeroUint`], [`NonZeroInt`], [`FixedBits`], [`Decimal`], [`Float`],
+//!   [`Rounded`], [`Wrapping`] and [`Saturating`] have `IntoBytes`, `Immutable` and `KnownLayout`
+//!   over every inline storage and at every width, and `Unaligned` over `u8`, `i8` and `[u8; N]`.
+//!   So a `#[repr(C)]` struct with such fields can derive them.
 //! - **No type of this crate has `FromBytes`, `FromZeros` or `TryFromBytes`.** `zerocopy` has its
 //!   traits implemented by its derives alone, and a derive cannot ask that the width fill the
 //!   storage: it would read the byte `0x80` as a [`u7`] of 128. Read the storage, and make the
 //!   value of it with [`Uint::from_limbs`], or with a constructor that checks it, such as
-//!   [`Uint::checked_from_limbs`], [`Uint::try_new`], [`Decimal::from_repr`] or
-//!   [`NonZeroUint::new`]. The `bytemuck` feature reads the widths that fill their storage.
+//!   [`Uint::checked_from_limbs`], [`Uint::try_new`], [`Float::try_from_bits`],
+//!   [`Decimal::from_repr`] or [`NonZeroUint::new`]. The `bytemuck` feature reads the widths that
+//!   fill their storage.
 //! - **The bytes are the memory of the storage, in the byte order of the target,** as with
 //!   [`bytemuck`](#optional-bytemuck-integration).
 //! - **[`FixedBytes`] and [`FixedHash`] have none of the traits.** Over words, such as those of an

@@ -422,7 +422,8 @@ pub trait AtomicValue: sealed::AtomicCell {}
 pub struct Atomic<T: AtomicValue> {
   // The cell holds the storage of a value of `T`, as `T` holds it: a partial width zero-extended
   // (`Uint`, `FixedBits` and `Float`) or sign-extended (`Int`) into the cell's high bits. Every
-  // method writes a value of `T`, so every read is one.
+  // method writes a value of `T`, so every read is one. With the `bytemuck` feature other crates
+  // write zero bytes too, where they are a value of `T`.
   cell: <T as sealed::AtomicCell>::Cell,
   value: PhantomData<T>,
 }

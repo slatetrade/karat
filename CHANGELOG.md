@@ -128,6 +128,11 @@ FEATURES
   or the `alloc` feature `from_bits_vec` and `into_bits_vec`, which keep the allocation. `f80` has
   them over `[u8; 10]` and `[u16; 5]` and not over its default `u128`, and `f6e2m3`, `f6e3m2` and
   `f4e2m1` have none.
+- With the `bytemuck` feature: `Pod` for `Float` in a format that fills its storage, which `f80`
+  does over `[u8; 10]` and `[u16; 5]` and not over `u128`; `Zeroable` for `Float` in every format
+  and storage, and for `Atomic`.
+- With the `zerocopy` feature: `IntoBytes`, `Immutable`, `KnownLayout` and, over a storage of
+  bytes, `Unaligned` for `Float` over every storage.
 
 PERFORMANCE
 

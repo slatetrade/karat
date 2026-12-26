@@ -800,6 +800,15 @@ mod word;
 /// assert!(x * y + f16::NEG_ONE == f16::ZERO);
 /// assert_eq!(x.mul_add(&y, &f16::NEG_ONE).to_bits(), 0x8010); // -2^-20
 /// ```
+#[cfg_attr(
+  feature = "zerocopy",
+  derive(
+    zerocopy::Immutable,
+    zerocopy::IntoBytes,
+    zerocopy::KnownLayout,
+    zerocopy::Unaligned
+  )
+)]
 #[repr(transparent)]
 pub struct Float<
   Exponent,
@@ -812,7 +821,8 @@ pub struct Float<
   // on it. Only this module, its submodules, and the atomics in `atomic`, with the storage that a
   // cell holds, which is always that of a value of the format, write the field. A mutable view of
   // the bits writes it too, and exists only where the format fills `Repr`, so that every value of
-  // `Repr` is a float.
+  // `Repr` is a float. With the `bytemuck` feature other crates write the bytes of the storage:
+  // zero bytes at any width, and other bytes only at a width that fills the storage.
   pub(crate) repr: Repr,
   format: PhantomData<(Exponent, Significand, Encoding)>,
 }
