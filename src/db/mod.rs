@@ -74,7 +74,8 @@
 //!   the driver's `WrongType`, and a `NULL` for a type that is no `Option` its `WasNull`.
 //! - A `Decimal` and a `Scaled` read a number that they hold exactly, and nothing else. A `Decimal`
 //!   writes every fraction digit of its type, and a `Scaled` keeps its scale, to 16383, in a column
-//!   without one.
+//!   without one. A scale below the number of the value's own fraction digits is written as that
+//!   number, so 1.25 at the scale 0 reads back at the scale 2.
 //! - PostgreSQL rounds a value to the scale of the column when it is written, without an error:
 //!   1.005 becomes 1.01 in `NUMERIC(10, 2)`. Give the column the scale of the type.
 //! - A quotient, `avg` included, is rounded by the server and reads without an error where the type
