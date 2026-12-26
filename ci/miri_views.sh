@@ -42,11 +42,12 @@ unset RUSTFLAGS
 
 # The tests of the casts, by module. One process runs them all.
 FILTERS=(
+  atomic::tests::casts::
   float::tests::views::
   integer::arithmetic::tests::views::
 )
 OUTPUT=$(mktemp)
-cargo miri test --tests --target "$TARGET" --lib --features triomphe -- "${FILTERS[@]}" | tee "$OUTPUT"
+cargo miri test --tests --target "$TARGET" --lib --features portable-atomic,triomphe -- "${FILTERS[@]}" | tee "$OUTPUT"
 
 # Every test in the file of a module must have passed: one that is lost, or that a `cfg` leaves out,
 # fails nowhere else.

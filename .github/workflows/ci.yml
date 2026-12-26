@@ -908,6 +908,8 @@ jobs:
 
   # Guards the casts, which are in `src/view.rs`, under Miri with Tree Borrows and Stacked Borrows
   # on 64-bit and 32-bit Linux while the full Miri workflow in `miri.yml` is paused.
+  # Guards the casts, which are in `src/view.rs` and in `src/view/`, under Miri with Tree Borrows and
+  # Stacked Borrows on 64-bit and 32-bit Linux while the full Miri workflow in `miri.yml` is paused.
   miri-views:
     name: miri-views-${{ matrix.target }}-${{ matrix.model }}
     strategy:
