@@ -13,7 +13,8 @@
 //! with `std` or `alloc` and without `triomphe`. A build with `triomphe` takes neither.
 //! `tests/ui/heap` also holds the cases that implement a trait whose items the `std` or the `alloc`
 //! feature adds, which need those items to print one error. The cases in `tests/ui/atomic` list
-//! the types that `Atomic` holds and run in builds without the `portable-atomic` feature.
+//! the types that `Atomic` holds and run in builds without the `portable-atomic` feature. The cases
+//! in `tests/ui/maths` need `--features maths`.
 //!
 //! A build with `alloy-primitives`, `postgres-types`, `schemars` or `zerocopy` takes no case at
 //! all. Impls of these features' dependencies, such as that of `From<PgLsn>` for `u64`, join the
@@ -47,6 +48,8 @@ fn ui() {
     // and a case that reads the features fails as well.
     #[cfg(feature = "serde")]
     cases.compile_fail("tests/ui/serde/*.rs");
+    #[cfg(feature = "maths")]
+    cases.compile_fail("tests/ui/maths/*.rs");
     // A list of implementors includes the heap storages in a build that has them.
     #[cfg(not(any(feature = "std", feature = "alloc", feature = "triomphe")))]
     cases.compile_fail("tests/ui/inline/*.rs");
