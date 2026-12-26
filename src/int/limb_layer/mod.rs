@@ -10404,10 +10404,10 @@ macro_rules! limb_layer {
       in self;
 
       /// `lhs * rhs / 2^bits` modulo `modulus`, Montgomery's product at the width `bits`, or `None`
-      /// if `inv` does not belong to `modulus`: if the lowest `min(64, bits)` bits of
-      /// `modulus * inv` are not all ones, as for every even modulus. At zero bits, zero. The
-      /// result is below `modulus` when `lhs` is, and below `lhs` otherwise. Requires
-      /// `bits <= B * N` and the three values below `2^bits`.
+      /// if `inv` does not belong to `modulus`: if `bits == 0`, or if the lowest `min(64, bits)`
+      /// bits of `modulus * inv` are not all ones, as for every even modulus. The result is below
+      /// `modulus` when `lhs` is, and below `lhs` otherwise. Requires `bits <= B * N` and the
+      /// three values below `2^bits`.
       const fn mul_redc_bits;
 
       /// `lhs * rhs / 2^bits` modulo `modulus`, placing working space according to `place`.
@@ -10422,7 +10422,7 @@ macro_rules! limb_layer {
         bits: u32,
       ) {
         if bits == 0 {
-          return Some([0; N]);
+          return None;
         }
         let [m0, ..] = modulus as &[Limb] else {
           return None;
@@ -10561,7 +10561,7 @@ macro_rules! limb_layer {
 
       entry<const N: usize>(value: &[Limb; N], modulus: &[Limb; N], inv: u64, bits: u32) {
         if bits == 0 {
-          return Some([0; N]);
+          return None;
         }
         let [m0, ..] = modulus as &[Limb] else {
           return None;
