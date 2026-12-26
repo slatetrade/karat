@@ -129,6 +129,8 @@ FLOAT_WIDTHS = [16, 80, 128]
 FLOAT_OPS = [
     ("display", "Display"),
     ("parse", "parse"),
+    ("hypot", "hypot"),
+    ("recip_sqrt", "recip_sqrt"),
 ]
 
 BARE_METAL_TARGETS = [
