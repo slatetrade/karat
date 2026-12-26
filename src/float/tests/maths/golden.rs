@@ -14,6 +14,7 @@
 //! draws its operands in order.
 
 pub(super) mod algebraic;
+pub(super) mod exponential;
 
 /// The second operand of a call.
 #[derive(Clone, Copy, Debug)]

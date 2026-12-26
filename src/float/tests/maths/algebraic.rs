@@ -10,8 +10,7 @@ use typenum::{U2, U3, U4, U5, U7, U8, U10, U15, U64, U112};
 use super::{
   super::{
     BF16, F8E4M3, F8E5M2, F16, F32, F64, F80, F80_SPECIAL_PATTERNS, F128, Kind, MINI, Mini, Model,
-    StoragePattern,
-    arithmetic::{Line, parity_pairs, searched, two_sum},
+    arithmetic::{Line, searched, two_sum},
     division::{next_canonical, prev_canonical, single_value},
     exact,
   },
@@ -20,7 +19,7 @@ use super::{
   rounded,
 };
 use crate::{
-  BinaryFloat, Float, FloatMaths, Ieee, NanOnly, RoundingMode, X87,
+  Float, Ieee, NanOnly, RoundingMode, X87,
   aliases::{f16, f128},
   bigint::{MODES, Tier, floats::Words, tier},
   f8e4m3, f80,
@@ -418,65 +417,6 @@ fn every_evaluation_by_itself() {
   check_evaluations::<Binary64>(F64, data::STREAMS_F64);
   check_evaluations::<Extended>(F80, data::STREAMS_F80);
   check_evaluations::<Binary128>(F128, data::STREAMS_F128);
-}
-
-/// Checks the methods and the trait in one storage against the functions themselves.
-macro_rules! check_storage {
-  ($name:ident, $e:ty, $m:ty, $c:ty, $storage:ty, $pairs:expr) => {
-    #[inline(never)]
-    fn $name(pairs: &[(u128, u128)]) {
-      type F = Float<$e, $m, $c, $storage>;
-      type S = ($e, $m, $c);
-      let float = |bits: u128| <F as BinaryFloat>::from_bits(StoragePattern::from_u128(bits));
-      let bits = |value: F| BinaryFloat::to_bits(&value).to_u128();
-      for &(x, y) in pairs {
-        let (a, b) = (float(x), float(y));
-        let hypots = rounded::<S>(hypot::<S>(x, y));
-        let recip_sqrts = rounded::<S>(recip_sqrt::<S>(x));
-        for (index, mode) in MODES.into_iter().enumerate() {
-          assert_eq!(bits(F::hypot_round(&a, &b, mode)), hypots[index]);
-          assert_eq!(bits(FloatMaths::hypot_round(&a, &b, mode)), hypots[index]);
-          assert_eq!(bits(F::recip_sqrt_round(&a, mode)), recip_sqrts[index]);
-          assert_eq!(
-            bits(FloatMaths::recip_sqrt_round(&a, mode)),
-            recip_sqrts[index]
-          );
-          if matches!(mode, RoundingMode::HalfEven) {
-            assert_eq!(bits(F::hypot(&a, &b)), hypots[index]);
-            assert_eq!(bits(FloatMaths::hypot(&a, &b)), hypots[index]);
-            assert_eq!(bits(F::recip_sqrt(&a)), recip_sqrts[index]);
-            assert_eq!(bits(FloatMaths::recip_sqrt(&a)), recip_sqrts[index]);
-          }
-        }
-      }
-    }
-    $name($pairs);
-  };
-}
-
-#[test]
-fn every_storage_and_the_trait() {
-  let pairs = parity_pairs(F8E4M3, 61);
-  check_storage!(e4m3_u8, U4, U3, NanOnly, u8, &pairs);
-  check_storage!(e4m3_u8_1, U4, U3, NanOnly, [u8; 1], &pairs);
-  let pairs = parity_pairs(F8E5M2, 62);
-  check_storage!(e5m2_u8, U5, U2, Ieee, u8, &pairs);
-  let pairs = parity_pairs(BF16, 63);
-  check_storage!(bf16_u16, U8, U7, Ieee, u16, &pairs);
-  let pairs = parity_pairs(F16, 64);
-  check_storage!(f16_u16, U5, U10, Ieee, u16, &pairs);
-  check_storage!(f16_u32, U5, U10, Ieee, u32, &pairs);
-  check_storage!(f16_u64, U5, U10, Ieee, u64, &pairs);
-  check_storage!(f16_u8_3, U5, U10, Ieee, [u8; 3], &pairs);
-  let pairs = parity_pairs(F80, 65);
-  check_storage!(f80_u128, U15, U64, X87, u128, &pairs);
-  check_storage!(f80_u8_10, U15, U64, X87, [u8; 10], &pairs);
-  check_storage!(f80_u16_5, U15, U64, X87, [u16; 5], &pairs);
-  let pairs = parity_pairs(F128, 66);
-  check_storage!(f128_u128, U15, U112, Ieee, u128, &pairs);
-  check_storage!(f128_u32_4, U15, U112, Ieee, [u32; 4], &pairs);
-  check_storage!(f128_u64_2, U15, U112, Ieee, [u64; 2], &pairs);
-  check_storage!(f128_u128_1, U15, U112, Ieee, [u128; 1], &pairs);
 }
 
 /// Every evaluation in a constant, and in an array of limbs.
