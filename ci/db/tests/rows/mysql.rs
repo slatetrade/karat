@@ -452,15 +452,15 @@ fn the_documented_columns_refuse_other_values() {
     &OrderedBytes::<Decimal<U10, U10>>::of("1"),
   ));
   assert_check_refuses(insert(client, "t", &OrderedBytes::<Small>::of("1")));
-  assert_check_refuses(client.batch_execute("INSERT INTO t VALUES (5)"));
-  let added = client.batch_execute("UPDATE t SET a = a + 1");
+  assert_check_refuses(client.execute("INSERT INTO t VALUES (5)", &[]));
+  let added = client.execute("UPDATE t SET a = a + 1", &[]);
   assert_eq!(refusal(added), code::TRUNCATED_WRONG_VALUE);
   // Outside strict mode the server cuts 18 bytes to the 12 of the column, before the `CHECK`.
   let long = OrderedBytes::<Decimal<U30, U8>>::of("1");
   assert_eq!(refusal(insert(client, "t", &long)), code::DATA_TOO_LONG);
   leave_strict_mode(client);
   assert_check_refuses(insert(client, "t", &long));
-  assert_check_refuses(client.batch_execute("UPDATE t SET a = a + 1"));
+  assert_check_refuses(client.execute("UPDATE t SET a = a + 1", &[]));
   // Cut to 11, they are the bytes of another number.
   client
     .batch_execute(

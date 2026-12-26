@@ -25,7 +25,8 @@ mod code {
   pub const CHECK_VIOLATION: [&str; 1] = ["check"];
   pub const DATA_OUT_OF_RANGE: &str = "22003";
   pub const DATA_TOO_LONG: &str = "22001";
-  pub const DUPLICATE_ENTRY: &str = "unique";
+  // `diesel`'s `batch_execute` reports `DatabaseErrorKind::Unknown` and only sets the SQLSTATE.
+  pub const DUPLICATE_ENTRY: &str = "23000";
   pub const OUT_OF_RANGE: &str = "22003";
   pub const TRUNCATED_WRONG_VALUE: &str = "22007";
   pub const WRONG_VALUE_FOR_FIELD: &str = "22007";

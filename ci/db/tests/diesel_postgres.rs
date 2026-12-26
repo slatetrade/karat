@@ -340,7 +340,7 @@ fn a_statement_in_sql_has_the_types_of_its_own_values() {
       .execute("INSERT INTO x VALUES (?)", &[value])
       .unwrap();
   }
-  let stored: Vec<String> = all(client, "SELECT n::text FROM x ORDER BY n", &[]).unwrap();
+  let stored: Vec<String> = all(client, "SELECT n::text FROM x ORDER BY x.n", &[]).unwrap();
   assert_eq!(stored, ["-5", "1.50000000", "1250"]);
 }
 
