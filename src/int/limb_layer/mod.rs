@@ -4999,16 +4999,25 @@ macro_rules! limb_layer {
       ((low >> 64) as u32, ((high - 1) >> 64) as u32)
     }
 
-    /// A lower bound on 2^48 log2(x), less than two units below it. The high
+    /// The least s with `2^s f² >= 64(e + 2f)`. With a one-limb base, f is
+    /// in 1..=127. The largest s is 38, at f = 1 and e = u32::MAX - 1.
+    const fn log_steps(e: u32, f: u32) -> u32 {
+      debug_assert!(f > 0 && f < Limb::BITS && f <= e && e < u32::MAX);
+      let f = f as u64;
+      let below = (64 * (e as u64 + 2 * f) - 1) / (f * f);
+      u64::BITS - below.leading_zeros()
+    }
+
+    /// A lower bound on 2^s log2(x), less than two units below it. The high
     /// 64 bits of x, padded on the right, represent a mantissa in `[1, 2)`.
     /// Truncating it loses less than 2^-62 in log2. Each squaring extracts
     /// one bit and the rounding losses, discounted by 2^(-step), total less
-    /// than 2^-61 including the initial truncation. The final tail is below 2^-48.
-    const fn log2_lower(mut h: u64, e: u32) -> u128 {
-      debug_assert!(h.leading_zeros() == 0);
+    /// than 2^-61 including the initial truncation. The tail is below 2^-s.
+    const fn log2_lower(mut h: u64, e: u32, s: u32) -> u128 {
+      debug_assert!(h.leading_zeros() == 0 && s <= 48);
       let mut v = e as u128;
       let mut i = 0;
-      while i < 48 {
+      while i < s {
         let p = h as u128 * h as u128;
         let bit = p >> 127;
         v = (v << 1) | bit;
@@ -5019,9 +5028,9 @@ macro_rules! limb_layer {
     }
 
     /// Scaled logarithm of a positive magnitude with top bit e.
-    const fn scaled_log(value: &[Limb], e: u32) -> u128 {
+    const fn scaled_log(value: &[Limb], e: u32, s: u32) -> u128 {
       let high = window(value, e.saturating_sub(63)) as u64;
-      log2_lower(high << 63u32.saturating_sub(e), e)
+      log2_lower(high << 63u32.saturating_sub(e), e, s)
     }
 
     /// Bounds for the integer logarithm when `value >= base >= 2`. From the top
@@ -5035,17 +5044,23 @@ macro_rules! limb_layer {
       refine: bool,
     ) -> (u32, u32) {
       debug_assert!(f > 0 && f <= e && e < u32::MAX);
-      let mut low = e / (f + 1);
-      if low == 0 {
-        low = 1;
+      if e / 2 < f {
+        return (1, 1);
       }
-      let mut high = e / f;
+      // When the base occupies half the bits, avoid both divisions.
+      // For f > 1, 2f <= e <= 2f+1 gives e/(f+1) = 1 and e/f = 2.
+      let (mut low, mut high) = if e / 2 == f && f > 1 {
+        (1, 2)
+      } else {
+        (e / (f + 1), e / f)
+      };
       if refine && low != high {
-        let v = scaled_log(value, e);
-        let b = scaled_log(base, f);
-        // v/(b+2) <= log_base(value) < (v+2)/b. With b >= 2^48 and
-        // log2(value) < 2^32 this interval is narrower than one. The
-        // strict upper endpoint gives floor((v+1)/b) for the integer bound.
+        let s = if base.len() == 1 { log_steps(e, f) } else { 48 };
+        let v = scaled_log(value, e, s);
+        let b = scaled_log(base, f, s);
+        // v/(b+2) <= log_base(value) < (v+2)/b. Since b >= f·2^s and
+        // v < (e+1)·2^s, the width 2(1 + v/(b+2))/b is less than
+        // 2(2 + e/f)/(f·2^s) <= 1/32. The upper endpoint is strict.
         let lower = v / (b + 2);
         let upper = (v + 1) / b;
         if lower > low as u128 {
@@ -5115,6 +5130,41 @@ macro_rules! limb_layer {
       }
     }
 
+    const LOG_FIXED_LIMBS: usize = (1024 / Limb::BITS) as usize;
+
+    /// The largest power of `base >= 2` that fits in a limb, and its exponent.
+    #[inline]
+    const fn log_group(base: Limb) -> (Limb, u32) {
+      // The square fits exactly when the upper half of the base is zero.
+      if base >> (Limb::BITS / 2) != 0 {
+        return (base, 1);
+      }
+      let step = Limb::MAX.ilog(base);
+      (base.pow(step), step)
+    }
+
+    /// A one-limb base in at most 1024 bits of storage. Both arrays together
+    /// take at most 256 bytes. The value has at least two significant limbs,
+    /// so the first group always fits. Each success at least doubles the power.
+    #[inline(never)]
+    const fn log_fixed<const N: usize>(value: &[Limb; N], base: Limb) -> u32 {
+      debug_assert!(N <= LOG_FIXED_LIMBS && base >= 2);
+      let (mut factor, mut step) = log_group(base);
+      let mut power = [0; N];
+      power[0] = factor;
+      let mut log = step;
+      loop {
+        match mul_add_limb(&power, factor, 0) {
+          (product, 0) if le(&product, value) => {
+            power = product;
+            log += step;
+          }
+          _ if step > 1 => (factor, step) = (base, 1),
+          _ => return log,
+        }
+      }
+    }
+
     /// A single-limb base advances by its largest power in a limb until that
     /// step fails, then by individual factors. The first group always fits
     /// since the value has at least two limbs. Every success at least doubles
@@ -5128,8 +5178,7 @@ macro_rules! limb_layer {
       let mut len = base.len();
       let mut step = 1;
       if len == 1 {
-        step = Limb::MAX.ilog(base[0]);
-        power[0] = base[0].pow(step);
+        (power[0], step) = log_group(base[0]);
       } else {
         copy_limbs(power.split_at_mut(len).0, base);
       }
@@ -5149,10 +5198,16 @@ macro_rules! limb_layer {
       }
     }
 
-    /// Binary powers start at the product crossover. General bases also have
-    /// two 48-step logarithms to amortize, which small values avoid.
-    const fn log_binary<const DECIMAL: bool>(n: usize, t: Thresholds) -> bool {
-      n >= t.karatsuba && (DECIMAL || n > (1024 / Limb::BITS) as usize)
+    /// A one-limb base can amortize the shorter estimate as soon as the
+    /// value exceeds 1024 bits. PLAIN must still use the two-array loop.
+    const fn log_binary<const DECIMAL: bool>(n: usize, base_len: usize, t: Thresholds) -> bool {
+      if DECIMAL {
+        return n >= t.karatsuba;
+      }
+      if base_len == 1 {
+        return n > LOG_FIXED_LIMBS && t.karatsuba != usize::MAX;
+      }
+      n > LOG_FIXED_LIMBS && n >= t.karatsuba
     }
 
     /// The power takes n limbs. Its product has input length sum at most n+1,
@@ -5162,7 +5217,8 @@ macro_rules! limb_layer {
       if n < 2 {
         return 0;
       }
-      if !log_binary::<DECIMAL>(n, t) {
+      // A one-limb base reaches the binary path first, bounding every base.
+      if !log_binary::<DECIMAL>(n, 1, t) {
         return if DECIMAL { n } else { n.saturating_mul(2) };
       }
       let sum = n.saturating_add(1);
@@ -5177,7 +5233,7 @@ macro_rules! limb_layer {
 
     #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
     const fn log_arrays<const DECIMAL: bool>(n: usize) -> usize {
-      if !log_binary::<DECIMAL>(n, THRESHOLDS) {
+      if !log_binary::<DECIMAL>(n, 1, THRESHOLDS) {
         if DECIMAL { 1 } else { 2 }
       } else if log_need::<DECIMAL>(n, THRESHOLDS) <= n.saturating_mul(3) {
         3
@@ -5193,8 +5249,9 @@ macro_rules! limb_layer {
       high: u32,
       t: Thresholds,
     ) -> usize {
-      if !DECIMAL && high == 2 && !log_binary::<false>(n, t) {
-        base_len.saturating_mul(2)
+      if !DECIMAL && !log_binary::<false>(n, base_len, t) {
+        let len = if high == 2 { base_len } else { n };
+        len.saturating_mul(2)
       } else {
         log_need::<DECIMAL>(n, t)
       }
@@ -5211,7 +5268,7 @@ macro_rules! limb_layer {
     ) -> u32 {
       let n = value.len();
       debug_assert!(work.len() >= log_work::<DECIMAL>(n, base.len(), high, t));
-      if log_binary::<DECIMAL>(n, t) {
+      if log_binary::<DECIMAL>(n, base.len(), t) {
         let (power, scratch) = work.split_at_mut(n);
         return high - pow_le_in(power, base, high, value, scratch, t).is_none() as u32;
       }
@@ -5271,6 +5328,21 @@ macro_rules! limb_layer {
       budget: 1,
     }
 
+    /// A short value and a short base in a wide storage both have long runs
+    /// of high zero limbs. Test those four at a time before the final scan.
+    #[inline]
+    const fn log_trim<const N: usize>(value: &[Limb; N]) -> &[Limb] {
+      if const { N <= LOG_FIXED_LIMBS } {
+        return trim(value);
+      }
+      let mut n = N;
+      while n >= 4 && (value[n - 1] | value[n - 2] | value[n - 3] | value[n - 4]) == 0 {
+        n -= 4;
+      }
+      let head = value.split_at(n).0;
+      head.split_at(slice_significant(head)).0
+    }
+
     $crate::int::limb_layer::work_shells! {
       in self;
 
@@ -5280,8 +5352,8 @@ macro_rules! limb_layer {
       /// The runtime form with working space placed according to `place`.
       fn checked_log_other_at;
 
-      entry<const N: usize>(value: &[Limb; N], base: &[Limb]) {
-        let value = trim(value);
+      entry<const N: usize>(array: &[Limb; N], base: &[Limb]) {
+        let value = log_trim(array);
         if base.is_empty() || slice_is_one(base) || value.is_empty() {
           return None;
         }
@@ -5291,12 +5363,16 @@ macro_rules! limb_layer {
         if value.len() == 1 {
           return Some(value[0].ilog(base[0]));
         }
-        let e = slice_bits(value) - 1;
-        let f = slice_bits(base) - 1;
-        if slice_trailing_zeros(base) == f {
+        let f = MagSlice::<false>::plain(base).bit_length() - 1;
+        let power_of_two = slice_trailing_zeros(base) == f;
+        if const { N <= LOG_FIXED_LIMBS } && base.len() == 1 && !power_of_two {
+          return Some(log_fixed(array, base[0]));
+        }
+        let e = MagSlice::<false>::plain(value).bit_length() - 1;
+        if power_of_two {
           return Some(e / f);
         }
-        let refine = log_binary::<false>(value.len(), THRESHOLDS);
+        let refine = log_binary::<false>(value.len(), base.len(), THRESHOLDS);
         let (low, high) = log_interval(value, base, e, f, refine);
         if low == high {
           return Some(low);
@@ -5317,7 +5393,7 @@ macro_rules! limb_layer {
       value: &[Limb; N],
       base: &[Limb; N],
     ) -> Option<u32> {
-      let base = trim(base);
+      let base = log_trim(base);
       if matches!(base, [10]) {
         checked_ilog10(value)
       } else {
@@ -5330,7 +5406,7 @@ macro_rules! limb_layer {
       base: &[Limb; N],
       place: Work,
     ) -> Option<u32> {
-      let base = trim(base);
+      let base = log_trim(base);
       if matches!(base, [10]) {
         checked_ilog10_at(value, place)
       } else {
