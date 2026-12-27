@@ -45,6 +45,13 @@ mod inline {
     )+};
   }
 
+  // Square root scales the coefficient to twice its width. A rational exponent can take the
+  // integer root of the unscaled numerator.
+  probe!("decimal", "inherent", "sqrt", 1024, l 1, p 1;
+    fn(a: &Decimal<U289, U18, i1024>, mode: RoundingMode) a.try_sqrt(mode));
+  probe!("decimal", "inherent", "powd", 1024, l 1, p 1;
+    fn(a: &Decimal<U289, U18, i1024>, e: &Decimal<U1, U1>, mode: RoundingMode) a.try_powd(e, mode));
+
   storages! {
     64: i64; U0, U0, U0, U0;
     128: i128; U20, U10, U10, U20;
@@ -127,6 +134,12 @@ mod heap {
         ) fmt::Display::fmt(a, f));
     )+};
   }
+
+  type Wide = Decimal<U289, U18, Int<U1024, Box<[u64; 16]>>>;
+  probe!("decimal", "box", "sqrt", 1024, l 1, p 0;
+    fn(a: &Wide, mode: RoundingMode) a.try_sqrt(mode));
+  probe!("decimal", "box", "powd", 1024, l 1, p 0;
+    fn(a: &Wide, e: &Decimal<U1, U1>, mode: RoundingMode) a.try_powd(e, mode));
 
   storages! {
     192: i192, U192, 3; U39, U20, U19, U39;

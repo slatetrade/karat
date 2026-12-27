@@ -26,15 +26,23 @@ const EXPONENT_LEN: usize = 11;
 /// time and written through a buffer of 64 bytes, whatever their number.
 pub(crate) fn write_pow2<L: Copy + Into<u128>>(
   limbs: &[L],
+  negative_width: Option<u32>,
   shift: u32,
   upper: bool,
   f: &mut Formatter<'_>,
 ) -> fmt::Result {
   let limb_bits = 8 * size_of::<L>() as u64;
   // The number of bits up to the highest one, and of the digits that hold them, one for zero.
-  let bit_len = match limbs.iter().rposition(|&limb| limb.into() != 0) {
-    Some(top) => top as u64 * limb_bits + u64::from(u128::BITS - limbs[top].into().leading_zeros()),
-    None => 0,
+  // A negative integer has its top logical bit set. The storage may
+  // continue its sign through the rest of the last limb and beyond it.
+  let bit_len = match negative_width {
+    Some(bits) => u64::from(bits),
+    None => match limbs.iter().rposition(|&limb| limb.into() != 0) {
+      Some(top) => {
+        top as u64 * limb_bits + u64::from(u128::BITS - limbs[top].into().leading_zeros())
+      }
+      None => 0,
+    },
   };
   let count = bit_len.div_ceil(u64::from(shift)).max(1);
   let prefix = match (f.alternate(), shift) {
@@ -54,7 +62,9 @@ pub(crate) fn write_pow2<L: Copy + Into<u128>>(
       let chunk = remaining.min(64) as usize;
       for slot in &mut buf[..chunk] {
         remaining -= 1;
-        *slot = digits[digit_at(limbs, remaining * u64::from(shift), shift)];
+        let at = remaining * u64::from(shift);
+        let width = u64::from(shift).min(bit_len - at) as u32;
+        *slot = digits[digit_at(limbs, at, width)];
       }
       f.write_str(ascii(&buf[..chunk])?)?;
     }
@@ -84,82 +94,115 @@ fn digit_at<L: Copy + Into<u128>>(limbs: &[L], index: u64, shift: u32) -> usize 
 /// precision `p`, exactly `p` digits: zeros added to fill them, or the digits rounded half to even
 /// on the first dropped digit and whether a later one is not zero, which can carry into the
 /// exponent, as `999` at a precision of 1 gives `1.0e3`. The exponent is the number of digits
-/// after the first. The added zeros are written in chunks. Requires fewer than `10^10` digits.
+/// after the first. The added zeros are written in chunks. The input is the decimal text of
+/// an integer with fewer than `2^32` bits.
 pub(crate) fn write_integer_exp(
   f: &mut Formatter<'_>,
   negative: bool,
   digits: &[u8],
   marker: u8,
 ) -> fmt::Result {
-  let (&first, rest) = digits.split_first().ok_or(fmt::Error)?;
-  let mut exponent = rest.len();
-  // The mantissa: `lead`, then after the point the digits `head` as they are, the digit `bumped`
-  // that rounding raised, and `zeros` zeros.
-  let (mut lead, mut head, mut bumped, mut zeros) = (first, rest, None, 0);
+  debug_assert!(!digits.is_empty());
+  write_integer_exp_from(f, negative, digits, marker)
+}
+
+/// A nonempty decimal magnitude, indexed from the most significant digit.
+/// A stream can exceed usize on a target with 16-bit pointers.
+pub(crate) trait DecimalSource {
+  fn digits(&self) -> u32;
+  fn digit(&self, index: u32) -> u8;
+  /// The last digit different from `byte` in the first `end` digits.
+  fn last_other(&self, end: u32, byte: u8) -> Option<u32>;
+  fn write_range(&self, f: &mut Formatter<'_>, start: u32, end: u32) -> fmt::Result;
+}
+
+impl DecimalSource for [u8] {
+  fn digits(&self) -> u32 {
+    self.len() as u32
+  }
+
+  fn digit(&self, index: u32) -> u8 {
+    self[index as usize]
+  }
+
+  fn last_other(&self, end: u32, byte: u8) -> Option<u32> {
+    self[..end as usize]
+      .iter()
+      .rposition(|&d| d != byte)
+      .map(|i| i as u32)
+  }
+
+  fn write_range(&self, f: &mut Formatter<'_>, start: u32, end: u32) -> fmt::Result {
+    f.write_str(ascii(&self[start as usize..end as usize])?)
+  }
+}
+
+/// Round once, before computing the padding. A carry changes at most one
+/// non-nine digit and replaces the remaining kept digits with zeros.
+pub(crate) fn write_integer_exp_from<D: DecimalSource + ?Sized>(
+  f: &mut Formatter<'_>,
+  negative: bool,
+  digits: &D,
+  marker: u8,
+) -> fmt::Result {
+  let count = digits.digits();
+  let mut exponent = count - 1;
+  let mut lead = digits.digit(0);
+  let mut end = count;
+  let mut bumped = None;
+  let mut zeros = 0;
   match f.precision() {
-    None => {
-      let significant = rest
-        .iter()
-        .rposition(|&digit| digit != b'0')
-        .map_or(0, |last| last + 1);
-      head = &rest[..significant];
-    }
-    Some(precision) if precision >= rest.len() => zeros = precision - rest.len(),
-    Some(precision) => {
-      let (kept, dropped) = rest.split_at(precision);
-      head = kept;
-      let last_kept = kept.last().copied().unwrap_or(first);
-      let round_up = match dropped[0] {
-        b'6'..=b'9' => true,
-        b'5' => dropped[1..].iter().any(|&digit| digit != b'0') || last_kept % 2 == 1,
-        _ => false,
-      };
-      if round_up {
-        // The carry turns the trailing nines into zeros and raises the digit before them.
-        match kept.iter().rposition(|&digit| digit != b'9') {
-          Some(k) => {
-            head = &kept[..k];
-            bumped = Some(kept[k] + 1);
-            zeros = precision - k - 1;
-          }
+    None => end = digits.last_other(count, b'0').map_or(1, |i| i + 1),
+    Some(p) if p as u64 >= u64::from(exponent) => zeros = p - exponent as usize,
+    Some(p) => {
+      end = p as u32 + 1;
+      let next = digits.digit(end);
+      let up = next > b'5'
+        || (next == b'5'
+          && (digits.digit(end - 1) & 1 != 0 || digits.last_other(count, b'0') > Some(end)));
+      if up {
+        match digits.last_other(end, b'9') {
           None => {
-            head = &[];
-            zeros = precision;
-            if first == b'9' {
-              // Every digit was a nine: the mantissa is `10`, written as `1` and one more power
-              // of ten.
-              lead = b'1';
-              exponent += 1;
-            } else {
-              lead = first + 1;
-            }
+            lead = b'1';
+            exponent += 1;
+            end = 1;
+            zeros = p;
+          }
+          Some(0) => {
+            lead += 1;
+            end = 1;
+            zeros = p;
+          }
+          Some(i) => {
+            bumped = Some(digits.digit(i) + 1);
+            end = i;
+            zeros = p - i as usize;
           }
         }
       }
     }
   }
-
-  // The precision, or without one at most `rest.len()`, so the sum does not overflow.
-  let fraction_len = head.len() + usize::from(bumped.is_some()) + zeros;
-  let mut exponent_buf = [0; EXPONENT_LEN];
-  let exponent_text = exponent_text(&mut exponent_buf, marker, exponent)?;
-  let len = exp_body_len(fraction_len, exponent_text.len());
+  let fraction_len = f
+    .precision()
+    .unwrap_or_else(|| usize::try_from(end - 1).unwrap_or(usize::MAX));
+  let mut buf = [0; EXPONENT_LEN];
+  let text = exponent_text(&mut buf, marker, exponent)?;
   let sign = if negative {
     Some('-')
   } else {
     f.sign_plus().then_some('+')
   };
-  pad(f, sign, "", len, |f| {
+  pad(f, sign, "", exp_body_len(fraction_len, text.len()), |f| {
     f.write_char(char::from(lead))?;
     if fraction_len > 0 {
       f.write_char('.')?;
-      f.write_str(ascii(head)?)?;
+      digits.write_range(f, 1, end)?;
       if let Some(digit) = bumped {
         f.write_char(char::from(digit))?;
       }
       write_zeros(f, zeros)?;
     }
-    f.write_str(exponent_text)
+    f.write_str(text)
   })
 }
 
@@ -184,7 +227,7 @@ pub(crate) const fn exp_body_len(fraction_len: usize, exponent_len: usize) -> us
 fn exponent_text(
   buf: &mut [u8; EXPONENT_LEN],
   marker: u8,
-  mut exponent: usize,
+  mut exponent: u32,
 ) -> Result<&str, fmt::Error> {
   let mut start = EXPONENT_LEN;
   loop {

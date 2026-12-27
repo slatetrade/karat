@@ -10,7 +10,7 @@ use core::{fmt, num::ParseIntError, str::FromStr};
 use super::digits;
 use super::{Int, Uint};
 #[cfg(any(feature = "std", feature = "alloc"))]
-use crate::width::IntCore;
+use crate::{int::output::OutputKind, width::IntCore};
 use crate::{
   layout::Token,
   width::{FitsBits, IntRepr, UintRepr},
@@ -25,14 +25,14 @@ pub(crate) const fn check_radix(radix: u32) {
   }
 }
 
-// One item for every storage, which computes on the inline storage and allocates the text alone.
 #[cfg(any(feature = "std", feature = "alloc"))]
 impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
   /// The text of the value in `radix`, from 2 to 36: its digits, with lowercase letters, and `"0"`
   /// for zero, with no sign and no prefix, which [`from_str_radix`](Self::from_str_radix) reads
   /// back. The radixes 2, 8, 16 and 10 give the text of `{:b}`, `{:o}`, `{:x}` and `Display`. The
   /// `String` is allocated once, with the capacity that the digits need: this is the form of
-  /// `Display`'s text whose digits are on the heap.
+  /// `Display`'s text whose digits are on the heap. Radixes other than powers of two can also
+  /// take one temporary block of [working space](crate#working-space).
   ///
   /// ```
   /// use karat::{Uint, typenum::U200, u7};
@@ -57,11 +57,25 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
       36,
       "to_str_radix: radix must lie in the range `[2, 36]`",
     );
-    digits::write_text(self.repr.inline(Token::new()), false, radix, B::U32)
+    if const { size_of::<R::Inline>() > 16 && digits::fixed::<R::Inline>(R::HEAP, 64) }
+      && !radix.is_power_of_two()
+    {
+      return digits::write_text(digits::fixed_bytes::<_, true>(
+        self.repr.inline(Token::new()),
+        B::U32,
+        radix,
+        true,
+        false,
+      ));
+    }
+    digits::write_text(
+      self
+        .repr
+        .radix_bytes(radix, OutputKind::Text, Token::with_heap(R::HEAP)),
+    )
   }
 }
 
-// The magnitude is computed on the inline storage, so that a heap storage allocates the text alone.
 #[cfg(any(feature = "std", feature = "alloc"))]
 impl<B: FitsBits<R>, R: IntRepr> Int<B, R> {
   /// The text of the value in `radix`, from 2 to 36: `-` before the digits of the magnitude of a
@@ -69,6 +83,8 @@ impl<B: FitsBits<R>, R: IntRepr> Int<B, R> {
   /// [`from_str_radix`](Self::from_str_radix) reads back. The radix formats write the `Bits` bits
   /// of a negative value instead: `{:x}` of `i7` -1 is `7f`, and `to_str_radix(16)` is `-1`. The
   /// `String` is allocated once, with the capacity that the digits and the sign need.
+  /// Radixes other than powers of two can also take one temporary block of
+  /// [working space](crate#working-space).
   ///
   /// ```
   /// use karat::i7;
@@ -92,9 +108,23 @@ impl<B: FitsBits<R>, R: IntRepr> Int<B, R> {
       36,
       "to_str_radix: radix must lie in the range `[2, 36]`",
     );
-    let value = self.repr.inline(Token::new());
-    let magnitude = value.unsigned_abs(Token::new());
-    digits::write_text(&magnitude, value.is_negative(Token::new()), radix, B::U32)
+    if const { size_of::<R::Inline>() > 16 && digits::fixed::<R::Inline>(R::HEAP, 64) }
+      && !radix.is_power_of_two()
+    {
+      let value = self.repr.inline(Token::new());
+      return digits::write_text(digits::fixed_bytes::<_, true>(
+        &value.unsigned_abs(Token::new()),
+        B::U32,
+        radix,
+        true,
+        value.is_negative(Token::new()),
+      ));
+    }
+    digits::write_text(
+      self
+        .repr
+        .radix_bytes(radix, OutputKind::Text, Token::with_heap(R::HEAP)),
+    )
   }
 }
 
@@ -105,7 +135,7 @@ impl<B: FitsBits<R>, R: UintRepr> FromStr for Uint<B, R> {
   /// radix 10 does, with the errors of the native integers.
   #[inline]
   fn from_str(src: &str) -> Result<Self, ParseIntError> {
-    R::from_str_radix_bits(src.as_bytes(), 10, B::U32, Token::new()).map(Self::wrap)
+    R::from_str_radix_bits(src.as_bytes(), 10, B::U32, Token::with_heap(R::HEAP)).map(Self::wrap)
   }
 }
 
@@ -116,7 +146,7 @@ impl<B: FitsBits<R>, R: IntRepr> FromStr for Int<B, R> {
   /// the radix 10 does, with the errors of the native integers.
   #[inline]
   fn from_str(src: &str) -> Result<Self, ParseIntError> {
-    R::from_str_radix_bits(src.as_bytes(), 10, B::U32, Token::new()).map(Self::wrap)
+    R::from_str_radix_bits(src.as_bytes(), 10, B::U32, Token::with_heap(R::HEAP)).map(Self::wrap)
   }
 }
 
@@ -167,11 +197,10 @@ macro_rules! text_formats {
       /// zeros, then the exponent; a precision gives exactly that many digits after the point,
       /// zeros added or the digits rounded half to even, which can carry into the exponent. Width,
       /// fill, alignment, `+` and `0` are honored as for `Display`. A native storage writes as its
-      /// native integer does, and an array writes the decimal digits that `Display` writes, with a
-      /// buffer of the same size.
+      /// native integer does. An array uses the same conversion as `Display`.
       #[inline]
       fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.repr.fmt_exp($upper, f, Token::new())
+        self.repr.fmt_exp($upper, f, Token::with_heap(R::HEAP))
       }
     }
 
@@ -184,7 +213,7 @@ macro_rules! text_formats {
       /// with `-` before a negative value.
       #[inline]
       fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.repr.fmt_exp($upper, f, Token::new())
+        self.repr.fmt_exp($upper, f, Token::with_heap(R::HEAP))
       }
     }
   )+};

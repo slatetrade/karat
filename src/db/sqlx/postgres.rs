@@ -22,12 +22,13 @@ use crate::{
     CanonicalText, Coefficient, CoefficientValue, DbError, OrderedBytes,
     float::FitsReal,
     number::{FromNumber, Number},
-    pg_wire::{PgNumeric, binary_number, encode_decimal, encode_integer, encode_scaled},
+    pg_wire::{
+      PgNumeric, binary_number, encode_decimal, encode_integer, encode_scaled, encode_signed,
+    },
     sealed::FitsCoefficient,
   },
   integer::Parts,
   layout::Token,
-  width::IntCore,
 };
 
 /// A built-in type of PostgreSQL, by its OID and by that of its array. Neither ever changes, and
@@ -247,7 +248,7 @@ where
     match Kind::of_integer(B::U32.saturating_add(1)) {
       NUMERIC => {
         let value = self.repr.inline(Token::new());
-        encode_integer(value, B::U32, false, |numeric| write_numeric(numeric, buf))?;
+        encode_integer(value, B::U32, |numeric| write_numeric(numeric, buf))?;
       }
       kind => write_word(kind, self.repr.word(0, Token::new()), buf),
     }
@@ -266,11 +267,7 @@ where
     match Kind::of_integer(B::U32) {
       NUMERIC => {
         let value = self.repr.inline(Token::new());
-        let negative = value.is_negative(Token::new());
-        let magnitude = value.unsigned_abs(Token::new());
-        encode_integer(&magnitude, B::U32, negative, |numeric| {
-          write_numeric(numeric, buf)
-        })?;
+        encode_signed(value, B::U32, |numeric| write_numeric(numeric, buf))?;
       }
       kind => write_word(kind, self.repr.word(0, Token::new()), buf),
     }

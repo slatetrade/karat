@@ -5,19 +5,19 @@
 //! Two stems, each with one role. A `radix`, from 2 to 256, has its digits in bytes: the
 //! constructors read them from a slice, also in constant contexts. A `base`, from 2 up, has its
 //! digits in `u64`: the constructors read them from an iterator, and `to_base_le` writes them as
-//! one, without allocation. A constructor returns `None` for a digit that is not below its base and
+//! one. A constructor returns `None` for a digit that is not below its base and
 //! for a value outside the width; no digits are zero, and zeros above the value are read. A radix
 //! or a base outside its range panics, reporting the caller, before any digit is read.
 //!
-//! Every value is computed on the inline storage, a native integer or an array of limbs: the
-//! iterator of the digits keeps the quotient of each division of the lent value, and a reader
-//! stores its value only once it is known, so that a heap storage allocates only the integer that
-//! a constructor returns.
+//! A reader stores its result only after validation. A wide input can take
+//! one temporary block of working space. An output iterator owns its
+//! quotient, inline or in one private allocation for a nonzero heap input.
 
 use core::iter::FusedIterator;
 
 use super::{Uint, traits::Sealed};
 use crate::{
+  int::output,
   layout::Token,
   width::{FitsBits, UintCore, UintRepr},
 };
@@ -40,14 +40,6 @@ pub(crate) const fn check_base(base: u64, message: &str) {
   }
 }
 
-/// The largest power of `base` in a `u64`, and its exponent: the digits that one division by it
-/// gives. Requires `base >= 2`.
-#[inline]
-const fn chunk_of(base: u64) -> (u64, u32) {
-  let per_chunk = u64::MAX.ilog(base);
-  (base.pow(per_chunk), per_chunk)
-}
-
 /// The number of digits of `base` that a writer reserves for a value of `bit_len` significant
 /// bits, `ceil(bit_len / floor(log2(base)))`: at least the number of its digits, as `base^count`
 /// is at least `2^bit_len`. Requires `base >= 2`.
@@ -59,42 +51,37 @@ fn digit_capacity(bit_len: u32, base: u64) -> usize {
   usize::try_from(bit_len.div_ceil(base.ilog2())).unwrap_or(usize::MAX)
 }
 
-/// The digits of a value in a base, least significant first, without the zeros above the highest
-/// one: what is left of the value is divided by the largest power of the base in a `u64`, and the
-/// digits of a chunk are taken from the remainder.
-struct BaseDigits<I> {
-  /// What is left of the value above the chunks that were divided off.
-  rest: I,
-  /// The base.
+/// An owned, low-end cursor. Binary groups read the original words,
+/// other bases replace the quotient only when a fresh group is needed.
+struct BaseDigits<I: UintCore> {
+  state: Option<I::DigitState>,
   base: u64,
-  /// The largest power of `base` in a `u64`.
+  bits: u32,
+  offset: u32,
+  words: usize,
   power: u64,
-  /// Its exponent: the digits of a chunk.
-  per_chunk: u32,
-  /// The digits of the current chunk that were not given yet.
+  width: u32,
   chunk: u64,
-  /// Their number, if the chunk is not the last.
   left: u32,
-  /// Whether `rest` is zero, so that the current chunk ends at its highest digit.
-  last: bool,
 }
 
 impl<I: UintCore> BaseDigits<I> {
-  /// The digits of `value` in `base`, from the first division of the lent value, whose quotient
-  /// it keeps. Requires `base >= 2`.
-  #[inline]
-  fn new(value: &I, base: u64) -> Self {
-    let (power, per_chunk) = chunk_of(base);
-    let (rest, chunk) = value.div_rem_u64(power, Token::new());
-    let last = rest.is_zero(Token::new());
+  fn new(value: &I, base: u64, bits: u32) -> Self {
+    let (power, width) = if base.is_power_of_two() {
+      (0, base.ilog2())
+    } else {
+      output::chunk_of(base)
+    };
     Self {
-      rest,
+      state: (bits != 0).then(|| value.digit_state(Token::new())),
       base,
+      bits,
+      offset: 0,
+      words: bits.div_ceil(64) as usize,
       power,
-      per_chunk,
-      chunk,
-      left: per_chunk,
-      last,
+      width,
+      chunk: 0,
+      left: 0,
     }
   }
 }
@@ -104,18 +91,26 @@ impl<I: UintCore> Iterator for BaseDigits<I> {
 
   #[inline]
   fn next(&mut self) -> Option<u64> {
-    if self.left == 0 {
-      if self.last {
+    let state = self.state.as_mut()?;
+    if self.power == 0 {
+      if self.offset >= self.bits {
         return None;
       }
-      (self.rest, self.chunk) = self.rest.div_rem_u64(self.power, Token::new());
-      self.last = self.rest.is_zero(Token::new());
-      self.left = self.per_chunk;
+      let digit = output::group_bits(self.offset, self.width, |i| {
+        I::digit_word(state, i, Token::new())
+      });
+      self.offset = self.offset.saturating_add(self.width);
+      return Some(digit);
     }
-    // A chunk below others has all its digits, its zeros among them; the last one ends at its
-    // highest digit that is not zero, and zero has none.
-    if self.last && self.chunk == 0 {
-      self.left = 0;
+    if self.left == 0 {
+      if self.words == 0 {
+        return None;
+      }
+      (self.words, self.chunk) = I::take_chunk(state, self.words, self.power, Token::new());
+      self.left = self.width;
+    }
+    // Zero digits inside a nonfinal group retain their positions.
+    if self.words == 0 && self.chunk == 0 {
       return None;
     }
     let digit = self.chunk % self.base;
@@ -125,137 +120,167 @@ impl<I: UintCore> Iterator for BaseDigits<I> {
   }
 }
 
-// After its first `None`, `left` is zero and `last` is set, so it returns `None` for ever.
 impl<I: UintCore> FusedIterator for BaseDigits<I> {}
 
-/// The value of `digits` in `base`, most significant first, as an integer of `bits` bits, or
-/// `None` if a digit is not below `base` or the value is `2^bits` or more. Requires `base >= 2`.
-fn read_be<I: UintCore>(digits: impl Iterator<Item = u64>, base: u64, bits: u32) -> Option<I> {
-  let (_, per_chunk) = chunk_of(base);
-  let mut value = I::zero(Token::new());
-  // The digits since the last chunk was added, `base` to their number, and their number: the first
-  // two stay at most `base^per_chunk <= u64::MAX`.
-  let (mut chunk, mut scale, mut count) = (0u64, 1u64, 0u32);
-  for digit in digits {
-    if digit >= base {
-      return None;
-    }
-    chunk = chunk * base + digit;
-    scale *= base;
-    count += 1;
-    if count == per_chunk {
-      value = value.checked_mul_add_u64(scale, chunk, bits, Token::new())?;
-      (chunk, scale, count) = (0, 1, 0);
-    }
-  }
-  if count > 0 {
-    value = value.checked_mul_add_u64(scale, chunk, bits, Token::new())?;
-  }
-  Some(value)
-}
-
-/// The value of `digits` in `base`, least significant first, as an integer of `bits` bits, or
-/// `None` if a digit is not below `base` or the value is `2^bits` or more. Requires `base >= 2`.
-fn read_le<I: UintCore>(digits: impl Iterator<Item = u64>, base: u64, bits: u32) -> Option<I> {
-  let (_, per_chunk) = chunk_of(base);
-  let mut value = I::zero(Token::new());
-  // The weight of the next chunk, or `None` once it is `2^bits` or more, as one is at zero bits.
-  let mut weight = I::zero(Token::new()).checked_mul_add_u64(0, 1, bits, Token::new());
-  // The digits since the last chunk was added, weighted by `base` to their position in it, the
-  // weight of the next one, and their number: the first two stay at most `base^per_chunk`.
-  let (mut chunk, mut scale, mut count) = (0u64, 1u64, 0u32);
-  for digit in digits {
-    if digit >= base {
-      return None;
-    }
-    chunk += digit * scale;
-    count += 1;
-    if count == per_chunk {
-      add_chunk(&mut value, &mut weight, chunk, base, count, bits)?;
-      (chunk, scale, count) = (0, 1, 0);
-    } else {
-      scale *= base;
-    }
-  }
-  add_chunk(&mut value, &mut weight, chunk, base, count, bits)?;
-  Some(value)
-}
-
-/// Adds `chunk` times `weight` to `value`, and scales `weight` by `base^count`, or returns `None`
-/// if the sum is `2^bits` or more. A `weight` of `None` is `2^bits` or more, which only a zero
-/// chunk leaves the sum below. Requires `count <= chunk_of(base).1`.
-fn add_chunk<I: UintCore>(
-  value: &mut I,
-  weight: &mut Option<I>,
-  chunk: u64,
-  base: u64,
-  count: u32,
-  bits: u32,
-) -> Option<()> {
-  if chunk != 0 {
-    let term = weight
-      .as_ref()?
-      .checked_mul_add_u64(chunk, 0, bits, Token::new())?;
-    let (sum, overflow) = value.overflowing_add_bits(&term, bits, Token::new());
-    if overflow {
-      return None;
-    }
-    *value = sum;
-  }
-  if count > 0
-    && let Some(current) = weight.as_ref()
-  {
-    *weight = current.checked_mul_add_u64(base.pow(count), 0, bits, Token::new());
-  }
-  Some(())
-}
-
-/// The digits of `value`, of `bits` bits, in `radix` as bytes, most significant first if
-/// `big_endian`: the one digit 0 for zero. Requires `2 <= radix <= 256`.
+/// A fixed quotient lives in the inline twin. A spilling call keeps the
+/// quotient in its work block or in the returned base-digit buffer.
 #[cfg(any(feature = "std", feature = "alloc"))]
-fn radix_digits<I: UintCore>(
-  value: &I,
-  radix: u32,
-  bits: u32,
-  big_endian: bool,
-) -> std::vec::Vec<u8> {
-  let bit_len = bits - value.leading_zeros_bits(bits, Token::new());
-  let mut digits = std::vec::Vec::with_capacity(digit_capacity(bit_len, radix.into()).max(1));
-  // Each digit is below `radix`, at most 256, so it fits a byte.
-  digits.extend(BaseDigits::new(value, radix.into()).map(|digit| digit as u8));
-  if digits.is_empty() {
-    digits.push(0);
+pub(super) const fn fixed<I>(heap: bool, max_bytes: usize) -> bool {
+  size_of::<I>() <= max_bytes
+    && (!Token::with_heap(heap).place().is_heap() || size_of::<I>() <= crate::WORK_STACK)
+}
+
+/// Emit low groups first. The quotient type and the caller's constant
+/// base stay visible through the entire loop. Only the final group can
+/// omit leading zeros.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[inline(always)]
+fn fixed_digits<I: UintCore>(value: &I, bits: u32, base: u64, mut emit: impl FnMut(u64)) {
+  if const { size_of::<I>() <= 8 } || bits <= 64 {
+    let mut x = value.word(0, Token::new());
+    if const { size_of::<I>() == 8 } && base == 10 && x >= 10u64.pow(19) {
+      // A 20-digit word starts with one. Split it off before the
+      // fixed-length loop, retaining all 19 lower digits even at 10^19.
+      x -= 10u64.pow(19);
+      for _ in 0..19 {
+        emit(x % 10);
+        x /= 10;
+      }
+      emit(1);
+      return;
+    }
+    while x != 0 {
+      emit(x % base);
+      x /= base;
+    }
+    return;
   }
-  if big_endian {
+  let (power, width) = output::chunk_of(base);
+  let (mut quotient, mut chunk) = value.div_rem_u64(power, Token::new());
+  while !quotient.is_zero(Token::new()) {
+    for _ in 0..width {
+      emit(chunk % base);
+      chunk /= base;
+    }
+    (quotient, chunk) = quotient.div_rem_u64(power, Token::new());
+  }
+  while chunk != 0 {
+    emit(chunk % base);
+    chunk /= base;
+  }
+}
+
+/// For the larger fixed base collectors, keep one inline quotient
+/// and carry its live length between divisions. The last word can
+/// supply its digits directly, even when it spans two groups.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[inline(always)]
+fn fixed_base<I: UintCore>(value: &I, bits: u32, base: u64, mut emit: impl FnMut(u64)) {
+  let mut words = bits.div_ceil(64) as usize;
+  let mut quotient = value.digit_state(Token::new());
+  let (power, width) = output::chunk_of(base);
+  while words > 1 {
+    // The dividend exceeds every word-sized power, so the entire
+    // remainder group is significant, including any high zeros.
+    let (next, mut chunk) = I::take_chunk(&mut quotient, words, power, Token::new());
+    for _ in 0..width {
+      emit(chunk % base);
+      chunk /= base;
+    }
+    words = next;
+  }
+  debug_assert!(words == 1);
+  let mut last = I::digit_word(&quotient, 0, Token::new());
+  while last != 0 {
+    emit(last % base);
+    last /= base;
+  }
+}
+
+/// Nonbinary byte digits or text. Each call fixes the alphabet and
+/// direction before entering the digit loop.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[inline]
+pub(super) fn fixed_bytes<I: UintCore, const TEXT: bool>(
+  value: &I,
+  width: u32,
+  radix: u32,
+  be: bool,
+  negative: bool,
+) -> std::vec::Vec<u8> {
+  let bits = width - value.leading_zeros_bits(width, Token::new());
+  let cap = digit_capacity(bits, radix.into())
+    .max(1)
+    .saturating_add(usize::from(negative));
+  let mut digits = std::vec::Vec::with_capacity(cap);
+  let push = |d: u64| {
+    digits.push(if TEXT {
+      b"0123456789abcdefghijklmnopqrstuvwxyz"[d as usize]
+    } else {
+      d as u8
+    });
+  };
+  // A runtime radix still gets constant divisions for decimal groups.
+  if radix == 10 {
+    fixed_digits(value, bits, 10, push);
+  } else {
+    fixed_digits(value, bits, radix.into(), push);
+  }
+  if digits.is_empty() {
+    digits.push(if TEXT { b'0' } else { 0 });
+  }
+  if negative {
+    digits.push(b'-');
+  }
+  if be {
     digits.reverse();
   }
   digits
 }
 
-/// The text of the magnitude `magnitude`, of `bits` bits, in `radix` with lowercase letters, after
-/// `-` if `negative`: `"0"` for zero. Requires `2 <= radix <= 36`.
+/// Fill the returned buffer from the right. After d digits the quotient
+/// is below base^(capacity-d), so it fits in the remaining 64-bit words.
+/// Every slot stays inside the wipe guard, including unused leading slots.
 #[cfg(any(feature = "std", feature = "alloc"))]
-pub(crate) fn write_text<I: UintCore>(
-  magnitude: &I,
-  negative: bool,
-  radix: u32,
-  bits: u32,
-) -> std::string::String {
-  const ALPHABET: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
-  let bit_len = bits - magnitude.leading_zeros_bits(bits, Token::new());
-  let capacity = digit_capacity(bit_len, radix.into())
-    .max(1)
-    .saturating_add(usize::from(negative));
-  let mut text = std::vec::Vec::with_capacity(capacity);
-  // Each digit is below `radix`, at most 36, so it indexes the alphabet.
-  text.extend(BaseDigits::new(magnitude, radix.into()).map(|digit| ALPHABET[digit as usize]));
-  if text.is_empty() {
-    text.push(b'0');
+fn fill_base<I: UintCore>(value: &I, bits: u32, base: u64, out: &mut [u64]) -> usize {
+  if base.is_power_of_two() {
+    let shift = base.ilog2();
+    for (i, slot) in out.iter_mut().rev().enumerate() {
+      *slot = output::group_bits(i as u32 * shift, shift, |j| value.word(j, Token::new()));
+    }
+    return 0;
   }
-  if negative {
-    text.push(b'-');
+  if base <= 256
+    && bits.div_ceil(64) as usize >= output::TREE_WORDS
+    && let Some(start) = value.base_tree(base as u32, out, Token::with_heap(I::HEAP))
+  {
+    return start;
   }
-  text.reverse();
+  let mut words = bits.div_ceil(64) as usize;
+  for (i, slot) in out[..words].iter_mut().enumerate() {
+    *slot = value.word(i, Token::new());
+  }
+  let (power, width) = output::chunk_of(base);
+  let mut start = out.len();
+  while words != 0 {
+    let (len, mut chunk) = crate::int::unsigned::b64::div_rem_chunk_assign(out, words, power);
+    words = len;
+    for _ in 0..width {
+      start -= 1;
+      debug_assert!(start >= words);
+      out[start] = chunk % base;
+      chunk /= base;
+      if words == 0 && chunk == 0 {
+        break;
+      }
+    }
+  }
+  start
+}
+
+/// The core emits only ASCII digits, lowercase letters and a possible minus.
+#[cfg(any(feature = "std", feature = "alloc"))]
+pub(crate) fn write_text(text: std::vec::Vec<u8>) -> std::string::String {
   match std::string::String::from_utf8(text) {
     Ok(text) => text,
     Err(_) => not_ascii(),
@@ -406,8 +431,8 @@ pub trait UnsignedDigits: Sealed + Sized {
   fn checked_from_base_le<I: IntoIterator<Item = u64>>(digits: I, base: u64) -> Option<Self>;
 
   /// The digits of the value in `base`, least significant first, without the zeros above the
-  /// highest one, so zero has none. The iterator holds what is left of the value, not a borrow of
-  /// it, and allocates nothing.
+  /// highest one, so zero has none. For a nonzero heap integer the iterator owns one fresh
+  /// allocation. It borrows nothing and advancing it never allocates.
   ///
   /// # Panics
   ///
@@ -452,8 +477,8 @@ pub trait UnsignedDigits: Sealed + Sized {
   fn to_radix_le(&self, radix: u32) -> std::vec::Vec<u8>;
 }
 
-// The constructors from a slice call the row of the storage, which a heap storage answers with one
-// allocation for a value and none for `None`; the other methods are the inherent ones.
+// The constructors from a slice pass the original storage's working-space
+// policy to the limb layer. The other methods are the inherent ones.
 impl<B: FitsBits<R>, R: UintRepr> UnsignedDigits for Uint<B, R> {
   #[inline]
   #[track_caller]
@@ -463,7 +488,7 @@ impl<B: FitsBits<R>, R: UintRepr> UnsignedDigits for Uint<B, R> {
       256,
       "checked_from_radix_be: radix must lie in the range `[2, 256]`",
     );
-    R::checked_read_digits(digits, true, radix, B::U32, Token::new()).map(Self::wrap)
+    R::checked_read_digits(digits, true, radix, B::U32, Token::with_heap(R::HEAP)).map(Self::wrap)
   }
 
   #[inline]
@@ -474,7 +499,7 @@ impl<B: FitsBits<R>, R: UintRepr> UnsignedDigits for Uint<B, R> {
       256,
       "checked_from_radix_le: radix must lie in the range `[2, 256]`",
     );
-    R::checked_read_digits(digits, false, radix, B::U32, Token::new()).map(Self::wrap)
+    R::checked_read_digits(digits, false, radix, B::U32, Token::with_heap(R::HEAP)).map(Self::wrap)
   }
 
   #[inline]
@@ -545,8 +570,14 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
   #[track_caller]
   pub fn checked_from_base_be<I: IntoIterator<Item = u64>>(digits: I, base: u64) -> Option<Self> {
     check_base(base, "checked_from_base_be: base must be at least 2");
-    let value = read_be::<R::Inline>(digits.into_iter(), base, B::U32)?;
-    Some(Self::wrap(R::from_inline(value, Token::new())))
+    R::read_base(
+      digits.into_iter(),
+      base,
+      true,
+      B::U32,
+      Token::with_heap(R::HEAP),
+    )
+    .map(Self::wrap)
   }
 
   /// Creates an integer from its digits in `base`, least significant first, as
@@ -570,15 +601,21 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
   #[track_caller]
   pub fn checked_from_base_le<I: IntoIterator<Item = u64>>(digits: I, base: u64) -> Option<Self> {
     check_base(base, "checked_from_base_le: base must be at least 2");
-    let value = read_le::<R::Inline>(digits.into_iter(), base, B::U32)?;
-    Some(Self::wrap(R::from_inline(value, Token::new())))
+    R::read_base(
+      digits.into_iter(),
+      base,
+      false,
+      B::U32,
+      Token::with_heap(R::HEAP),
+    )
+    .map(Self::wrap)
   }
 
   /// The digits of the value in `base`, least significant first, without the zeros above the
-  /// highest one, so zero has none, as an iterator that allocates nothing. It holds what is left
-  /// of the value, not a borrow of it, so a function can return the iterator of a local value, and
-  /// it divides the value by the largest power of `base` in a `u64` once for each run of that many
-  /// digits.
+  /// highest one, so zero has none. The iterator owns its copy, so a function can return the
+  /// digits of a local value. A nonzero heap integer takes one private allocation. Zero and
+  /// inline integers take none. Advancing never allocates. Powers of two read the bits directly.
+  /// Other bases divide once per group of digits that fits a `u64`.
   ///
   /// ```
   /// use karat::{Uint, typenum::U100, u7};
@@ -597,12 +634,14 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
   #[track_caller]
   pub fn to_base_le(&self, base: u64) -> impl FusedIterator<Item = u64> + use<B, R> {
     check_base(base, "to_base_le: base must be at least 2");
-    BaseDigits::new(self.repr.inline(Token::new()), base)
+    let bits = B::U32 - self.repr.leading_zeros_bits(B::U32, Token::new());
+    BaseDigits::new(&self.repr, base, bits)
   }
 
   /// The digits of the value in `base`, most significant first, without the zeros above the
   /// highest one, so zero has none: those of [`to_base_le`](Self::to_base_le) in reverse order,
-  /// collected in a `Vec` of the capacity that they need, which zero does not allocate. Without
+  /// collected in a `Vec` of the capacity that they need, which zero does not allocate. Wide
+  /// conversions in bases through 256 may also use [working space](crate#working-space). Without
   /// the `std` and the `alloc` features, a caller fills a buffer from `to_base_le` and reads it
   /// backwards.
   ///
@@ -622,12 +661,36 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
   #[track_caller]
   pub fn to_base_be(&self, base: u64) -> impl FusedIterator<Item = u64> + use<B, R> {
     check_base(base, "to_base_be: base must be at least 2");
-    let value = self.repr.inline(Token::new());
-    let bit_len = B::U32 - value.leading_zeros_bits(B::U32, Token::new());
-    let mut digits = std::vec::Vec::with_capacity(digit_capacity(bit_len, base));
-    digits.extend(BaseDigits::new(value, base));
-    let digits = crate::int::work::WorkBuf::new(digits);
-    (0..digits.len()).rev().map(move |index| digits[index])
+    let bits = B::U32 - self.repr.leading_zeros_bits(B::U32, Token::new());
+    let capacity = digit_capacity(bits, base);
+    let (digits, start) = if const { fixed::<R::Inline>(R::HEAP, 64) } {
+      let mut digits = crate::int::work::WorkBuf::new(std::vec::Vec::with_capacity(capacity));
+      let value = self.repr.inline(Token::new());
+      if base.is_power_of_two() {
+        let shift = base.ilog2();
+        for i in 0..capacity {
+          digits.push_reserved(output::group_bits(i as u32 * shift, shift, |j| {
+            value.word(j, Token::new())
+          }));
+        }
+      } else if const { size_of::<R::Inline>() > 32 } && bits > 64 {
+        fixed_base(value, bits, base, |d| digits.push_reserved(d));
+      } else {
+        fixed_digits(value, bits, base, |d| digits.push_reserved(d));
+      }
+      (digits, 0)
+    } else {
+      let mut digits = crate::int::work::WorkBuf::new(std::vec![0; capacity]);
+      let start = fill_base(&self.repr, bits, base, &mut digits);
+      (digits, start)
+    };
+    (start..digits.len()).map(move |index| {
+      if const { fixed::<R::Inline>(R::HEAP, 64) } {
+        digits[digits.len() - 1 - index]
+      } else {
+        digits[index]
+      }
+    })
   }
 
   /// The digits of the value in `radix`, a byte each, most significant first: the one digit 0 for
@@ -657,7 +720,12 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
       256,
       "to_radix_be: radix must lie in the range `[2, 256]`",
     );
-    radix_digits(self.repr.inline(Token::new()), radix, B::U32, true)
+    if const { fixed::<R::Inline>(R::HEAP, 128) } && !radix.is_power_of_two() {
+      return fixed_bytes::<_, false>(self.repr.inline(Token::new()), B::U32, radix, true, false);
+    }
+    self
+      .repr
+      .radix_bytes(radix, output::OutputKind::Big, Token::with_heap(R::HEAP))
   }
 
   /// The digits of the value in `radix`, a byte each, least significant first: the one digit 0
@@ -684,6 +752,11 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
       256,
       "to_radix_le: radix must lie in the range `[2, 256]`",
     );
-    radix_digits(self.repr.inline(Token::new()), radix, B::U32, false)
+    if const { fixed::<R::Inline>(R::HEAP, 128) } && !radix.is_power_of_two() {
+      return fixed_bytes::<_, false>(self.repr.inline(Token::new()), B::U32, radix, false, false);
+    }
+    self
+      .repr
+      .radix_bytes(radix, output::OutputKind::Little, Token::with_heap(R::HEAP))
   }
 }

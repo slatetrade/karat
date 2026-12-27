@@ -287,12 +287,38 @@ fn read_integer<U: UintCore>(parsed: &Parsed<'_>, bits: u32) -> Result<U, DbErro
   if 3 * i64::from(place) >= i64::from(bits) {
     return Err(DbError::OutOfRange);
   }
-  let mut value = U::zero(Token::new());
-  append_digits(parsed.groups, 0, 4 * last_weight as u32, |scale, chunk| {
-    value = value.checked_mul_add_u64(scale, chunk, bits, Token::new())?;
-    Some(())
-  })
-  .ok_or(DbError::OutOfRange)?;
+  // Seed with one to four groups. Every subsequent complete step
+  // multiplies by the same constant, including implicit zero groups.
+  let first = 1 + (parsed.groups.len() - 1) % 4;
+  let (head, rest) = parsed.groups.split_at(first);
+  let seed = head
+    .iter()
+    .fold(0u64, |v, &g| v * NBASE + u64::from(u16::from_be_bytes(g)));
+  if u64::BITS - seed.leading_zeros() > bits {
+    return Err(DbError::OutOfRange);
+  }
+  let mut value = U::from_words(|i| if i == 0 { seed } else { 0 }, bits, Token::new());
+  let (blocks, tail) = rest.as_chunks::<4>();
+  debug_assert!(tail.is_empty());
+  for &group in blocks {
+    let [a, b, c, d] = group.map(|x| u64::from(u16::from_be_bytes(x)));
+    let chunk = (a * NBASE + b) * (NBASE * NBASE) + (c * NBASE + d);
+    value = value
+      .checked_mul_add_u64(CHUNK, chunk, bits, Token::new())
+      .ok_or(DbError::OutOfRange)?;
+  }
+  let zeros = last_weight as u32;
+  for _ in 0..zeros / 4 {
+    value = value
+      .checked_mul_add_u64(CHUNK, 0, bits, Token::new())
+      .ok_or(DbError::OutOfRange)?;
+  }
+  if !zeros.is_multiple_of(4) {
+    let power = NBASE.pow(zeros % 4);
+    value = value
+      .checked_mul_add_u64(power, 0, bits, Token::new())
+      .ok_or(DbError::OutOfRange)?;
+  }
   Ok(value)
 }
 

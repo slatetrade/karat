@@ -463,3 +463,37 @@ fn display_ignores_format_flags() {
   assert_ignores_flags(NonZeroUint::<U7>::MAX, "127");
   assert_ignores_flags(NonZeroInt::<U7>::MIN, "-64");
 }
+
+#[test]
+fn canonical_spelling_follows_all_integer_errors() {
+  type Wrapped = CanonicalText<Wrapping<Saturating<Int<U8>>>>;
+  for (s, err) in [
+    ("-00", DbError::NotCanonical),
+    ("-012", DbError::NotCanonical),
+    ("+127", DbError::NotCanonical),
+    ("+128", DbError::OutOfRange),
+    ("-0129", DbError::OutOfRange),
+    ("-0129!", DbError::Malformed),
+  ] {
+    assert_eq!(s.parse::<Wrapped>(), Err(err));
+  }
+  assert_eq!("-128".parse::<Wrapped>().unwrap().to_string(), "-128");
+  assert_eq!("0".parse::<Wrapped>().unwrap().to_string(), "0");
+  assert_eq!(
+    "-0".parse::<CanonicalText<NonZeroInt<U7>>>(),
+    Err(DbError::Zero)
+  );
+  assert_eq!(
+    "+0".parse::<CanonicalText<NonZeroUint<U7>>>(),
+    Err(DbError::Zero)
+  );
+  assert_eq!(
+    "-0".parse::<CanonicalText<Uint<U7>>>(),
+    Err(DbError::Negative)
+  );
+  let long = "0".repeat(if tier().is_miri() { 64 } else { 65_537 });
+  let read = |suffix: &str| format!("{long}{suffix}").parse::<CanonicalText<Uint<U8>>>();
+  assert_eq!(read("255"), Err(DbError::NotCanonical));
+  assert_eq!(read("256"), Err(DbError::OutOfRange));
+  assert_eq!(read("256x"), Err(DbError::Malformed));
+}

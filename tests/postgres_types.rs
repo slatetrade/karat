@@ -1542,3 +1542,166 @@ fn triomphe_storages_postgres_types() {
   let tri_dec_arr = vec![tri_dec];
   round_trip(&tri_dec_arr, &Type::NUMERIC_ARRAY);
 }
+
+/// Plain wire oracle. Divide the whole binary magnitude by 10^16 and
+/// split its remainder into four groups, keeping the weight before
+/// dropping low zero groups.
+fn plain_numeric(words: &[u64], negative: bool) -> Vec<u8> {
+  let mut x = words.to_vec();
+  let mut low = Vec::new();
+  while x.iter().any(|&v| v != 0) {
+    let mut r = 0u128;
+    for word in x.iter_mut().rev() {
+      let window = (r << 64) | u128::from(*word);
+      *word = (window / 10_000_000_000_000_000) as u64;
+      r = window % 10_000_000_000_000_000;
+    }
+    let last = x.iter().all(|&v| v == 0);
+    for _ in 0..4 {
+      if last && r == 0 {
+        break;
+      }
+      low.push((r % 10_000) as i16);
+      r /= 10_000;
+    }
+  }
+  let weight = low.len().saturating_sub(1) as i16;
+  let sign = if negative && !low.is_empty() {
+    NUMERIC_NEG
+  } else {
+    NUMERIC_POS
+  };
+  let start = low.iter().position(|&x| x != 0).unwrap_or(low.len());
+  low[start..].reverse();
+  build_pg_numeric(&low[start..], weight, sign, 0)
+}
+
+#[test]
+fn numeric_matches_plain_word_division_in_both_directions() {
+  type U = Uint<U8192>;
+  type I = Int<U8192>;
+  let check = |words: [u64; 128]| {
+    let unsigned = U::from_limbs(words);
+    let bytes = plain_numeric(&words, false);
+    assert_eq!(encode(&unsigned, &Type::NUMERIC), bytes);
+    assert_eq!(U::from_sql(&Type::NUMERIC, &bytes).unwrap(), unsigned);
+
+    let mut carry = true;
+    let negative = I::from_limbs(words.map(|w| {
+      let (lo, next) = (!w).overflowing_add(u64::from(carry));
+      carry = next;
+      lo
+    }));
+    let bytes = plain_numeric(&words, true);
+    assert_eq!(encode(&negative, &Type::NUMERIC), bytes);
+    assert_eq!(I::from_sql(&Type::NUMERIC, &bytes).unwrap(), negative);
+  };
+  check([0; 128]);
+  for bits in [
+    1usize, 13, 14, 52, 53, 54, 63, 64, 65, 127, 128, 129, 256, 1024, 1025, 4096, 4118, 4119, 4120,
+    4121, 8191, 8192,
+  ] {
+    let mut words = [0u64; 128];
+    let i = (bits - 1) / 64;
+    words[i] = 1 << ((bits - 1) % 64);
+    check(words);
+    if bits < 8192 {
+      for (j, w) in words[..i].iter_mut().enumerate() {
+        *w = if j % 3 == 0 {
+          u64::MAX
+        } else {
+          0x871c_2ade_b6a4_3f91
+        };
+      }
+      words[0] |= 1;
+      check(words);
+    }
+  }
+  for exp in [4, 16, 32, 64, 320, 1232, 1240, 2000] {
+    let p = U::from(10u8).pow(exp);
+    for x in [p - U::ONE, p, p + U::ONE] {
+      check(x.to_limbs());
+    }
+  }
+
+  let short = [u64::MAX; 4];
+  assert_eq!(
+    round_trip(&u256::MAX, &Type::NUMERIC),
+    plain_numeric(&short, false)
+  );
+  assert_eq!(
+    round_trip(&i256::MIN, &Type::NUMERIC),
+    plain_numeric(&[0, 0, 0, 1 << 63], true)
+  );
+  assert_eq!(
+    round_trip(&Uint::<U64>::MAX, &Type::NUMERIC),
+    plain_numeric(&[u64::MAX], false)
+  );
+  assert_eq!(
+    round_trip(&Int::<U128>::MIN, &Type::NUMERIC),
+    plain_numeric(&[0, 1 << 63], true)
+  );
+}
+
+#[test]
+fn numeric_external_lengths_are_checked_before_conversion() {
+  let mut raw = build_pg_numeric(&[1], i16::MAX, NUMERIC_POS, 0);
+  assert_db_err::<u256>(&Type::NUMERIC, &raw, DbError::OutOfRange);
+  raw[..2].copy_from_slice(&u16::MAX.to_be_bytes());
+  assert_db_err::<u256>(&Type::NUMERIC, &raw, DbError::Malformed);
+  raw[4..6].copy_from_slice(&NUMERIC_NAN.to_be_bytes());
+  assert_db_err::<i256>(&Type::NUMERIC, &raw, DbError::NotANumber);
+  let mut long = build_pg_numeric(&[1], 0, NUMERIC_POS, 0);
+  long.resize(131_080, 0);
+  assert_db_err::<i256>(&Type::NUMERIC, &long, DbError::Malformed);
+  let mut tail = build_pg_numeric(&[1, 0, 0, 0, 123], 5, NUMERIC_NEG, 0);
+  assert_eq!(
+    i256::from_sql(&Type::NUMERIC, &tail).unwrap().to_string(),
+    "-100000000000001230000"
+  );
+  tail[2..4].copy_from_slice(&3i16.to_be_bytes());
+  tail[6..8].copy_from_slice(&4u16.to_be_bytes());
+  assert_db_err::<i256>(&Type::NUMERIC, &tail, DbError::Inexact);
+  assert_db_err::<u256>(&Type::NUMERIC, &tail, DbError::Negative);
+}
+
+#[test]
+fn numeric_negative_partial_word_uses_the_declared_width() {
+  // The magnitude of -2^64 starts at the second word. The sign above
+  // bit 64 occupies most of the storage, in either limb layout.
+  type Narrow = Int<karat::typenum::U65, [u8; 256]>;
+  type Wide = Int<karat::typenum::U65, [u128; 16]>;
+  for (text, words) in [
+    ("-18446744073709551616", [0, 1]),
+    ("-18446744073709551615", [u64::MAX, 0]),
+    ("-1", [1, 0]),
+  ] {
+    let expected = plain_numeric(&words, true);
+    let narrow = text.parse::<Narrow>().unwrap();
+    let wide = text.parse::<Wide>().unwrap();
+    assert_eq!(round_trip(&narrow, &Type::NUMERIC), expected);
+    assert_eq!(round_trip(&wide, &Type::NUMERIC), expected);
+  }
+}
+
+#[test]
+fn numeric_short_values_match_plain_writer() {
+  // Every narrower integer value is in one of these two domains.
+  for bits in u16::MIN..=u16::MAX {
+    let unsigned = Uint::<U16>::new(bits);
+    let bytes = plain_numeric(&[u64::from(bits)], false);
+    assert_eq!(encode(&unsigned, &Type::NUMERIC), bytes);
+    assert_eq!(
+      Uint::<U16>::from_sql(&Type::NUMERIC, &bytes).unwrap(),
+      unsigned
+    );
+    let n = bits as i16;
+    let signed = Int::<U16>::new(n);
+    let bytes = plain_numeric(&[u64::from(n.unsigned_abs())], n < 0);
+    assert_eq!(encode(&signed, &Type::NUMERIC), bytes);
+    assert_eq!(
+      Int::<U16>::from_sql(&Type::NUMERIC, &bytes).unwrap(),
+      signed
+    );
+  }
+}

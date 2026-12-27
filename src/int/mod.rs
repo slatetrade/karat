@@ -40,7 +40,9 @@ mod half_limbs;
 mod limb_layer;
 
 pub(crate) mod float;
+pub(crate) mod input;
 pub(crate) mod order;
+pub(crate) mod output;
 pub(crate) mod parse_errors;
 pub(crate) mod signed;
 pub(crate) mod slice;
@@ -48,7 +50,6 @@ pub(crate) mod unsigned;
 #[cfg(any(
   feature = "std",
   feature = "alloc",
-  feature = "async-graphql",
   feature = "diesel-mariadb",
   feature = "diesel-mysql",
   feature = "diesel-postgres",
@@ -430,9 +431,12 @@ macro_rules! native {
         if n > log2 {
           return 1;
         }
-        // Newton's method from above the root, as in the limb layers: `x0^n >= 2^(log2 + 1)`, and
-        // each step is `floor(((n - 1) * x + q) / n)` for `q = floor(value / x^(n - 1))`.
-        let mut x: $uint = 1 << (log2 / n + 1);
+        // x^n > value, so the first quotient is strictly below x. A shift past
+        // the word gives zero, just as division by an overflowing power would.
+        let r = log2 / n + 1;
+        let mut x: $uint = 1 << r;
+        let first = value.unbounded_shr(r * (n - 1));
+        x -= (x - first - 1) / n as $uint + 1;
         loop {
           // A power that overflows is above `value`.
           let quotient = match x.checked_pow(n - 1) {
@@ -442,7 +446,7 @@ macro_rules! native {
           if quotient >= x {
             return x;
           }
-          // `n <= log2 < BITS`, so `n` fits.
+          // floor(((n - 1) * x + quotient) / n), with n <= log2 < BITS.
           x -= (x - quotient - 1) / n as $uint + 1;
         }
       }
@@ -928,6 +932,38 @@ macro_rules! native {
       #[inline]
       pub(crate) const fn digit_value(byte: u8, radix: u32) -> Option<u32> {
         (byte as char).to_digit(radix)
+      }
+
+      /// The magnitude in ruint's grammar, with no sign. Overflow
+      /// stops arithmetic but every remaining byte must pass syntax.
+      #[cfg(feature = "serde")]
+      pub(crate) const fn separated_digits(
+        digits: &[u8],
+        radix: u32,
+        bits: u32,
+      ) -> Result<$uint, ParseIntError> {
+        let mut value: Option<$uint> = Some(0);
+        let mut i = 0;
+        while i < digits.len() {
+          let byte = digits[i];
+          i += 1;
+          if byte == b'_' {
+            continue;
+          }
+          let Some(d) = digit_value(byte, radix) else {
+            return Err(parse_errors::INVALID_DIGIT);
+          };
+          if let Some(n) = value {
+            value = match n.checked_mul(radix as $uint) {
+              Some(product) => product.checked_add(d as $uint),
+              None => None,
+            };
+          }
+        }
+        match value {
+          Some(n) if n <= max_of_bits(bits) => Ok(n),
+          _ => Err(parse_errors::POS_OVERFLOW),
+        }
       }
 
       /// Parses `src`, an optional `+` and the digits of `radix`, as a value of `bits` bits, with
@@ -2009,6 +2045,18 @@ macro_rules! native {
           [b'-', digits @ ..] => (true, digits),
           digits => (false, digits),
         };
+        signed_digits(digits, radix, bits, negative)
+      }
+
+      /// Signed accumulation also accepts a sign separated from the
+      /// digits by a radix prefix. The caller has checked the sign.
+      #[inline]
+      pub(crate) const fn signed_digits(
+        digits: &[u8],
+        radix: u32,
+        bits: u32,
+        negative: bool,
+      ) -> Result<$int, ParseIntError> {
         let (min, max) = (min_of_bits(bits), max_of_bits(bits));
         let mut value: $int = 0;
         let mut i = 0;

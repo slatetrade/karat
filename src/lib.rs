@@ -526,14 +526,16 @@
 //!
 //! # Working space
 //!
-//! Wide-integer multiplication, division, remainder, exponentiation, greatest common divisor,
-//! least common multiple, extended greatest common divisor, `inv_ring`, the Montgomery products
-//! (`mul_redc`, `square_redc`, and their checked forms), and the arithmetic modulo a modulus of
-//! [`ModularOps`] allocate working space
+//! Wide-integer multiplication, division, remainder, exponentiation, roots, `ilog`, `ilog10`,
+//! decimal and exponent formatting, collected digit output, integer parsing and digit input,
+//! greatest common divisor, least common multiple, extended greatest common divisor, `inv_ring`,
+//! the Montgomery products (`mul_redc`, `square_redc`, and their checked forms), and the
+//! arithmetic modulo a modulus of [`ModularOps`] allocate working space
 //! ("scratch" and "working space" refer to the same temporary buffers) on the heap when a closed
 //! byte bound exceeds [`WORK_STACK`], `std` or `alloc` is enabled, and either the call is on a
 //! heap storage (`Box`, `Rc`, `Arc`, or `triomphe::Arc`) or the `small-stack` feature is enabled
 //! for an operator, trait, or non-`const` `widening_mul` call on an inline array storage `[L; N]`.
+//! The fixed arrays for one-limb logarithm bases in the table below stay on the stack.
 //! At most one temporary block is allocated per call and freed before returning (including on
 //! `None`, before `lcm`'s overflow panic, or on unwinding), while short operands whose need fits
 //! in a local stack buffer of at most 1024 bytes (capped at `WORK_STACK`, whose documentation
@@ -581,22 +583,37 @@
 //! Enabling `small-stack` obeys Cargo feature unification across the build graph: if any crate
 //! turns `small-stack` on with `std` or `alloc`, trait, operator, and non-`const` `widening_mul`
 //! calls on **every** crate's inline array integers above `WORK_STACK` place working space on the
-//! heap. Libraries should leave `small-stack` off and let the binary choose it; code that must
+//! heap, with the same exception for the fixed logarithm arrays.
+//! Libraries should leave `small-stack` off and let the binary choose it. Code that must
 //! never allocate can call the inherent `const fn` methods or set `karat_work_stack = "max"`. Under
 //! either target default, integers whose storage holds at most 256 bits and all decimals never
 //! allocate working space. A power computes at the width of its storage, so a power of an integer
 //! in a wider storage can take the working space of that width.
 //!
-//! Results are still returned by value and cross the stack, and [`Uint::isqrt`], roots,
-//! logarithms, and text formatting compute on the stack, so a heap storage does not bound total
-//! stack frame size by `WORK_STACK` alone. Maximum working-space array bounds (where `N` is the
-//! storage's limb count) and default spill widths for 64-bit limbs are:
+//! Results returned by value can cross the stack. Small digit buffers, recursive calls and
+//! the writer's own frames also contribute to the total stack size.
+//! Maximum working-space array bounds (where `N` is the storage's limb count) and default spill
+//! widths for 64-bit limbs are:
 //!
 //! | Operation | Working space (at most) | Results | Heap spill (64 KiB) | Heap spill (1 KiB) |
 //! |---|---|---|---|---|
 //! | `*`, `overflowing_mul` | 4 arrays (plain fallback: 0) | 1 | never (up to 65536 bits) | above 2048 bits |
 //! | `carrying_mul`, `carrying_mul_add`, non-`const` `widening_mul` | 3 arrays (plain fallback: 0) | 2 | never (up to 65536 bits) | above 2688 bits |
 //! | `pow`, `overflowing_pow`, `checked_pow` | 6 arrays (plain fallback: 3) | 1 | never (up to 65536 bits) | from 2048 bits |
+//! | `isqrt`, `nth_root(2)` and checked forms | 2 arrays (3 from 171 limbs) | 1 | never (up to 65536 bits) | above 4096 bits |
+//! | `nth_root`, `checked_nth_root` for higher degrees | 4 arrays (6 from 63 limbs) | 1 | never (up to 65536 bits) | above 2048 bits |
+//! | `ilog10`, `checked_ilog10` | 1 array (3 from 32 limbs, 5 from 63) | 0 | never (up to 65536 bits) | above 3968 bits |
+//! | `ilog`, `checked_ilog`, one-limb base other than ten, storage up to 1024 bits | 2 stack arrays (256 bytes total at most) | 0 | never | never |
+//! | `ilog`, `checked_ilog` otherwise (ten uses `ilog10`) | 2 arrays (3 from 17 limbs, 5 from 63) | 0 | never (up to 65536 bits) | above 3968 bits |
+//! | `Display`, `Debug`, `LowerExp`, `UpperExp` | 2 arrays (8 from 32 limbs) | 0 | never (up to 65536 bits) | above 2496 bits |
+//! | `to_str_radix` | 1 array (2 for signed fixed conversion, 8 from 32 limbs) | 1 string | never (up to 65536 bits) | above 2432 bits |
+//! | `to_radix_be`, `to_radix_le` | 1 array (8 from 32 limbs) | 1 vector | never (up to 65536 bits) | above 2368 bits |
+//! | `to_base_be` | fixed quotient up to 512 bits, 8 arrays from 32 limbs for bases through 256, otherwise none | 1 vector if nonempty | never (up to 65536 bits) | above 2368 bits |
+//! | `to_base_le` | none | 1 private copy if nonempty | never | never |
+//! | `FromStr`, `from_str_radix`, `checked_from_radix_be/le` | 1 array (8 from 750 limbs) | 1 | never (up to 65536 bits) | above 8192 bits |
+//! | `checked_from_base_be` | 1 array | 1 | never (up to 65536 bits) | above 8192 bits |
+//! | `checked_from_base_le` | 2 arrays (1 for powers of two) | 1 | never (up to 65536 bits) | above 4096 bits (8192 for powers of two) |
+//! | serde integer byte output and sequence input | one byte per 8 bits, rounded up | 0–1 | never | never (up to 8192 bits) |
 //! | `/`, `%`, checked/Euclidean/rounded divisions, `reduce_mod`, `is_multiple_of` | 3 arrays (4 from 128 limbs) | 1–2 | never (up to 65536 bits) | above 2688 bits |
 //! | `gcd`, `lcm`, `checked_lcm` | 4 arrays (5 from 128 limbs, 6 from 658; 0 up to 128 bits) | 1 | never (up to 65536 bits) | above 2048 bits |
 //! | `extended_gcd` | 5 arrays (6 from 32 limbs, 9 from 566; 0 up to 128 bits) | 3 | above 58240 bits | above 1600 bits |
@@ -609,10 +626,58 @@
 //! | `inv_mod`, `checked_inv_mod` | 6 arrays (7 from 32 limbs, 10 from 566; 0 up to 128 bits) | 1 | above 52416 bits | above 1344 bits |
 //! | `pow_mod`, `checked_pow_mod` | `K + 10` arrays (`K` in `1..=64` by budget; 0 at 0 limbs) | 1 | above 7040 up to 8192 bits, above 12480 up to 16384, above 20160 | above 256 bits |
 //!
-//! The lengths from which an operation takes more arrays are the same for limbs of 64 bits and
-//! fewer, and about half as long for limbs of 128 bits, but for the last ones of `gcd`, `lcm`,
-//! `checked_lcm`, `extended_gcd` and `inv_mod`, where the half-GCD steps start. Those go by the
-//! limb: 658 limbs of 64 bits for the first three and 566 for the other two, 1160 and 768 limbs of
+//! Roots of magnitudes that fit in 128 bits use no working space. A square root divides the
+//! input in halves, extending the high root with one division and at most one correction.
+//! Higher degrees refine the root of the high bits with one or two Newton steps per level
+//! and at most one final power comparison. A short root at a large degree is found by
+//! trying its bits from the top. When the faster kernels exceed the stack budget, the stack-only
+//! forms use two arrays for square roots and four for higher roots. A short operand can still
+//! fit the local buffer above a spill width.
+//!
+//! [`ilog2`](Uint::ilog2), logarithms with a power-of-two base and logarithms decided by their
+//! bounds take no working space. Base ten uses bounds from the highest set bit and switches to
+//! binary powering at 32 limbs (16 with 128-bit limbs). For other one-limb bases, storages of
+//! at most 1024 bits multiply by the largest power of the base that fits in a limb, then by the
+//! base itself. Their two fixed arrays stay on the stack even on heap storages and at limit zero.
+//!
+//! For bases other than ten the binary path requires more than 1024 significant bits. A base of
+//! more than one limb also requires the value to reach the same limb threshold as for ten.
+//! The leading 64 bits of each operand narrow the bounds, with the precision for a one-limb
+//! base chosen from the two bit lengths. At most one exact power comparison remains. Short
+//! operands of wider storages and the stack-only fallback use successive products over the
+//! significant limbs. The five-array form starts at 63 limbs (31 with 128-bit limbs) once the
+//! binary path applies. With 64-bit limbs the array bound passes 1 KiB above 2688 bits, but
+//! through 62 limbs the comparison still fits the local buffer.
+//!
+//! Integer output in power-of-two bases takes no working space. Decimal formatting and
+//! collected byte digits need no work allocation for magnitudes through 128 bits. From 32
+//! significant working words, conversion by divide and conquer can use eight arrays of the original
+//! storage. The words have 64 bits for limbs through 64 bits and 128 bits for larger limbs.
+//! Narrow storage must also hold 32 full working words. If the tree exceeds the stack budget,
+//! a stack-only call can use repeated division. Where a fixed quotient fits the stack policy,
+//! `to_radix_be` and `to_radix_le` use it through 1024 storage bits, `to_str_radix` and
+//! `to_base_be` through 512. Signed fixed conversion also takes the magnitude, at most
+//! 64 bytes. Other plain `to_base_be` calls divide in the returned buffer itself.
+//! `to_base_le` owns its quotient, with a private allocation for a nonzero heap integer
+//! even with `triomphe` alone. The table excludes fixed byte buffers
+//! of at most 309 bytes and any allocations by the destination, such as `to_string`.
+//!
+//! Integer text and byte slices are read at most twice. Leading zeros do not increase the
+//! working space. Power-of-two radixes pack into the result without a work block. For other
+//! radixes, a prefix fitting in 128 bits needs no work block either. A large input can use
+//! divide and conquer from 750 storage limbs (375 for 128-bit limbs) when its significant
+//! digits can reach that length. On the stack the plain reader uses the result itself.
+//! A failed read never allocates a result, but a comparison near the limit can still take
+//! temporary working space. An inherent `const fn` and an integer literal always use the stack.
+//!
+//! Base iterators are consumed once. A nonbinary stream can take a work block after its
+//! accumulator or weight exceeds 128 bits. Binary streams use four fixed 64-bit words before
+//! needing a wider region. A little-endian stream defers advancing the weight across zeros.
+//!
+//! Most other operations take more arrays at the same lengths for limbs of 64 bits and fewer,
+//! and at about half those lengths for limbs of 128 bits. The last thresholds of `gcd`, `lcm`,
+//! `checked_lcm`, `extended_gcd` and `inv_mod`, where the half-GCD steps start, go by the limb.
+//! These are 658 limbs of 64 bits for the first three and 566 for the other two, 1160 and 768 of
 //! 32 bits, and 329 and 283 of 128 bits. Limbs of 8 and 16 bits take none of these steps, and so at
 //! most 5, 6 and 7 arrays.
 //!
@@ -752,10 +817,10 @@
 //! operations at each width, the deepest stack that one call takes, as a CI job measures it from
 //! the frame sizes that the compiler reports, on `thumbv6m-none-eabi`, `thumbv7em-none-eabihf` and
 //! `riscv32imc-unknown-none-elf` (the largest of the three) and on `x86_64-unknown-linux-gnu`. A
-//! cycle of calls counts for `ceil(log2(limbs)) + 1` levels of its frames, where `limbs` is the
-//! operand's number of limbs: the depth of a recursion that at least halves its operands, as every
-//! recursion in this crate does. The `Display` rows stop where `core::fmt` calls the sink through
-//! `&mut dyn Write`: a thread that formats needs the sink's own frames on top of them.
+//! cycle that halves its operands counts for `ceil(log2(limbs)) + 1` levels. For integer conversion
+//! the job follows the larger child down to 32 groups on input and 16 on output, separately counting
+//! the arithmetic inside each level. Formatting rows stop where `core::fmt` calls the sink
+//! through `&mut dyn Write`. A thread that formats needs the sink's own frames on top of them.
 //!
 #![doc = include_str!("stack.md")]
 //!
@@ -765,10 +830,9 @@
 //! [`RoundingMode`], the integers [`Uint`], [`Int`], [`NonZeroUint`] and [`NonZeroInt`], their
 //! [`Wrapping`] and [`Saturating`] wrappers, [`FixedBits`], [`FixedBytes`], [`FixedHash`],
 //! [`Atomic`], which is written and read as its value, and every [`Float`]. The impls are written
-//! against `serde_core`,
-//! whose traits `serde` re-exports. The feature enables `serde_core` without its default features
-//! and nothing else, so it turns on no feature in any other crate of a build, and it needs no
-//! allocation in karat.
+//! against `serde_core`, whose traits `serde` re-exports. The feature enables `serde_core`
+//! without its default features and works without an allocator. Integer text and byte helpers
+//! follow the [working-space limits](#working-space) when `std` or `alloc` is enabled.
 //!
 //! A decimal is written as a string, the text that `Display` writes, and read from a string in the
 //! syntax of [`parse`](Decimal::parse), in every format, human-readable or binary. Reading
@@ -1188,9 +1252,9 @@
 //! how to declare them.
 //!
 //! `postgres-types` links the standard library, and the feature turns on neither `std` nor `alloc`
-//! of this crate. Beside the storage of a value and the buffer of the driver, an integer of more
-//! than 4119 bits that is written as a `NUMERIC` takes one heap block for its digits, and an error
-//! is a `Box`, as the traits require; nothing else allocates.
+//! of this crate. An integer magnitude of more than 4119 bits written as a `NUMERIC` takes one
+//! heap block for its groups. Text conversions follow the [working-space limits](#working-space).
+//! The driver owns its buffer and boxes errors.
 //!
 //! # Optional `sqlx` integration
 //!
@@ -1249,9 +1313,11 @@
 //!   the type cannot promise to be.
 //! - A heap block that karat allocates for itself is zeroed before it is freed, on return and on
 //!   unwinding, without another allocation: the working space of wide arithmetic, where it is on
-//!   the heap (see [Working space](#working-space)), the digits that the iterator of `to_base_be`
-//!   holds, the groups of a long integer that is written as a `NUMERIC`, and the bytes of a value
-//!   that `diesel` copies into its buffer. On SQLite `diesel` takes that block, or that of a text,
+//!   the heap (see [Working space](#working-space)), temporary integer byte buffers in serde,
+//!   the digits held by `to_base_be`, the
+//!   private heap copy held by `to_base_le`, the groups of a long integer that is written as a
+//!   `NUMERIC`, and the bytes of a value that `diesel` copies into its buffer. On SQLite `diesel`
+//!   takes that block, or that of a text,
 //!   as it is, and does not zero it. A buffer that an operation returns is the caller's.
 //! - **Nothing on the stack is zeroed:** not the working space that stays there, which is all of it
 //!   up to [`WORK_STACK`], and at every width in a `const fn` and in an inline storage without
@@ -1643,7 +1709,7 @@ const DEFAULT_WORK_STACK: usize = if cfg!(any(target_os = "none", target_os = "e
   cap_work_stack(65_536)
 };
 
-/// The most bytes of working space that a call able to take the heap keeps on the stack, set by
+/// The stack budget in bytes for working space that can move to the heap, set by
 /// `--cfg karat_work_stack="..."`.
 ///
 /// The default is `1024` (1 KiB) on `target_os = "none"` and `target_os = "espidf"`, and `65_536`
@@ -1654,9 +1720,11 @@ const DEFAULT_WORK_STACK: usize = if cfg!(any(target_os = "none", target_os = "e
 /// A call can take the heap with `std` or `alloc`: one on a heap storage, or, with the
 /// `small-stack` feature, an operator, a trait method or the non-`const` `widening_mul` on an
 /// inline array storage. Where the closed-form byte bound of its working space exceeds
-/// `WORK_STACK`, it allocates that space on the heap and frees it before returning. On a target
-/// with 16-bit pointers, the divisions, the powers, the gcd family and the arithmetic modulo a
-/// modulus do not keep to `"256"` and `"512"`: a call whose bound is within the limit takes its
+/// `WORK_STACK`, it allocates that space on the heap and frees it before returning. An exception
+/// is `ilog` or `checked_ilog` with a one-limb base other than ten in storage up to 1024 bits.
+/// Its two arrays always stay on the stack and together take at most 256 bytes. On a target
+/// with 16-bit pointers, the divisions, powers, roots, logarithms, the gcd family and arithmetic
+/// modulo a modulus do not keep to `"256"` and `"512"`: a call within the limit can take its
 /// working space from a local buffer of 1024 bytes. An inherent `const fn`, and every call without
 /// `std` or `alloc`, computes on the stack at any limit. The products, divisions, powers and gcd
 /// family of an [`Int`] also hold the magnitudes of their operands on the stack at every limit: two

@@ -62,23 +62,11 @@ pub(crate) const fn reject(kind: Kind) -> ! {
   }
 }
 
-/// Returns `true` if `byte` is an ASCII digit of `radix` (2, 8, 10 or 16).
-#[inline]
-const fn is_digit(byte: u8, radix: u32) -> bool {
-  match radix {
-    2 => matches!(byte, b'0'..=b'1'),
-    8 => matches!(byte, b'0'..=b'7'),
-    10 => byte.is_ascii_digit(),
-    16 => byte.is_ascii_hexdigit(),
-    _ => false,
-  }
-}
-
-/// Splits `text` into whether it had a leading `-`, the radix of its prefix (`0x`, `0o`, `0b` or
-/// decimal), and the slice of digits and `_` separators after any prefix. Rejects every byte that
-/// is neither a digit of the radix nor `_`, a decimal text starting with `_`, and a text with no
-/// digit.
-pub(crate) const fn split(text: &str) -> Result<(bool, u32, &[u8]), Kind> {
+/// Validate the complete token before applying sign and range rules. The
+/// array conversion reuses the digit count and power-of-two evidence.
+const fn split_scanned(
+  text: &str,
+) -> Result<(bool, int::input::Input<'_>, int::input::Scan), Kind> {
   let (negative, rest) = match text.as_bytes() {
     [b'-', rest @ ..] => (true, rest),
     bytes => (false, bytes),
@@ -87,25 +75,23 @@ pub(crate) const fn split(text: &str) -> Result<(bool, u32, &[u8]), Kind> {
     [b'0', b'x', digits @ ..] => (16, digits),
     [b'0', b'o', digits @ ..] => (8, digits),
     [b'0', b'b', digits @ ..] => (2, digits),
-    // In Rust, a decimal integer literal starts with an ASCII digit, never `_`.
     [b'0'..=b'9', ..] => (10, rest),
     _ => return Err(Kind::NotAnInteger),
   };
-  let mut has_digit = false;
-  let mut i = 0;
-  while i < digits.len() {
-    let byte = digits[i];
-    if is_digit(byte, radix) {
-      has_digit = true;
-    } else if byte != b'_' {
-      return Err(Kind::NotAnInteger);
-    }
-    i += 1;
-  }
-  if has_digit {
-    Ok((negative, radix, digits))
+  let src = int::input::Input::text(digits, radix, true);
+  let scan = src.scan::<false>(u64::MAX);
+  if scan.any && scan.end == digits.len() {
+    Ok((negative, src, scan))
   } else {
     Err(Kind::NotAnInteger)
+  }
+}
+
+/// The sign, radix and validated digits of a literal, retaining separators.
+pub(crate) const fn split(text: &str) -> Result<(bool, u32, &[u8]), Kind> {
+  match split_scanned(text) {
+    Ok((negative, src, _)) => Ok((negative, src.radix, src.bytes)),
+    Err(kind) => Err(kind),
   }
 }
 
@@ -134,13 +120,14 @@ const fn parse_u128(digits: &[u8], radix: u32) -> Result<u128, Kind> {
   Ok(value)
 }
 
-/// Maps a `ParseIntError` from `parse_magnitude` to [`Kind`].
+/// Only the range can fail after the whole token has passed the grammar.
 #[inline]
 const fn map_parse_error(error: ParseIntError) -> Kind {
-  match error.kind() {
-    IntErrorKind::PosOverflow | IntErrorKind::NegOverflow => Kind::OutOfRange,
-    _ => Kind::NotAnInteger,
-  }
+  debug_assert!(matches!(
+    error.kind(),
+    IntErrorKind::PosOverflow | IntErrorKind::NegOverflow
+  ));
+  Kind::OutOfRange
 }
 
 /// Implements [`IntegerLiteral`] for [`Uint`], [`Int`], [`NonZeroUint`] and [`NonZeroInt`] over
@@ -251,14 +238,15 @@ macro_rules! array_literals {
     pub(crate) const fn $parse_uint<B: FitsBits<[$limb; N]>, const N: usize>(
       text: &str,
     ) -> Result<Uint<B, [$limb; N]>, Kind> {
-      let (negative, radix, digits) = match split(text) {
+      let (negative, src, scan) = match split_scanned(text) {
         Ok(parts) => parts,
         Err(kind) => return Err(kind),
       };
       if negative {
         return Err(Kind::Negative);
       }
-      match int::unsigned::$layer::parse_magnitude::<N, true>(digits, radix, B::U32, false, false) {
+      let limit = int::input::Limit::new(B::U32, false, false);
+      match int::unsigned::$layer::literal_magnitude::<N>(src, scan, limit) {
         Ok(limbs) => Ok(Uint::wrap(limbs)),
         Err(error) => Err(map_parse_error(error)),
       }
@@ -267,19 +255,12 @@ macro_rules! array_literals {
     pub(crate) const fn $parse_int<B: FitsBits<[$limb; N]>, const N: usize>(
       text: &str,
     ) -> Result<Int<B, [$limb; N]>, Kind> {
-      let (negative, radix, digits) = match split(text) {
+      let (negative, src, scan) = match split_scanned(text) {
         Ok(parts) => parts,
         Err(kind) => return Err(kind),
       };
-      // Zero bits hold only zero, the one magnitude below `2^0`.
-      let bits = B::U32;
-      let (limit, power) = if bits == 0 {
-        (0, false)
-      } else {
-        (bits - 1, negative)
-      };
-      match int::unsigned::$layer::parse_magnitude::<N, true>(digits, radix, limit, power, negative)
-      {
+      let limit = int::input::Limit::new(B::U32, true, negative);
+      match int::unsigned::$layer::literal_magnitude::<N>(src, scan, limit) {
         Ok(magnitude) if negative => Ok(Int::wrap(int::signed::$layer::wrapping_neg(&magnitude))),
         Ok(magnitude) => Ok(Int::wrap(magnitude)),
         Err(error) => Err(map_parse_error(error)),

@@ -17,10 +17,11 @@ import math
 import os
 from pathlib import Path, PurePosixPath
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
-from typing import Any
+from typing import Any, NamedTuple
 
 # Canonical probe and canary symbol formats.
 PROBE_RE = re.compile(
@@ -94,6 +95,7 @@ X86_JCC_RE = re.compile(
 )
 
 # Canonical ordering and display labels for report tables.
+BUILDS = ("inline", "heap", "small-stack")
 INT_WIDTHS = [64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536]
 DEC_WIDTHS = [64, 128, 192, 256, 320, 384, 448, 512, 576, 640, 704, 768, 832, 896, 960, 1024]
 
@@ -106,15 +108,49 @@ UINT_OPS = [
     ("div_exact", "checked_div_exact"),
     ("widening_mul", "widening_mul"),
     ("isqrt", "isqrt"),
+    ("nth_root", "nth_root"),
+    ("cube_root", "nth_root(3)"),
+    ("large_degree", "nth_root(bits/2)"),
+    ("ilog10", "ilog10"),
+    ("ilog", "ilog"),
+    ("ilog_wide", "ilog (half-width base)"),
     ("display", "Display"),
+    ("lower_exp", "LowerExp"),
+    ("text_3", "to_str_radix(3)"),
+    ("text_16", "to_str_radix(16)"),
+    ("to_radix_be", "to_radix_be"),
+    ("to_radix_le", "to_radix_le"),
+    ("base_cursor", "to_base_le construction"),
+    ("to_base_be", "to_base_be"),
     ("from_str_radix", "from_str_radix"),
+    ("from_str", "FromStr"),
+    ("parse_radix", "from_str_radix (runtime radix)"),
+    ("parse_binary", "from_str_radix (binary)"),
+    ("parse_nonzero", "nonzero FromStr"),
+    ("from_radix_le", "checked_from_radix_le"),
+    ("from_base_be", "checked_from_base_be"),
+    ("from_base_le", "checked_from_base_le"),
     ("to_base_le", "to_base_le"),
     ("from_radix_be", "checked_from_radix_be"),
 ]
 INT_OPS = [
+    ("from_str_radix", "from_str_radix"),
+    ("from_str", "FromStr"),
+    ("parse_nonzero", "nonzero FromStr"),
+    ("display", "Display"),
+    ("lower_exp", "LowerExp"),
+    ("lower_hex", "LowerHex"),
+    ("text_3", "to_str_radix(3)"),
+    ("text_16", "to_str_radix(16)"),
     ("mul", "*"),
     ("div", "/"),
     ("rem", "%"),
+    ("isqrt", "isqrt"),
+    ("nth_root", "nth_root"),
+    ("cube_root", "nth_root(3)"),
+    ("ilog10", "ilog10"),
+    ("ilog", "ilog"),
+    ("ilog_wide", "ilog (half-width base)"),
 ]
 DEC_OPS = [
     ("add", "checked_add"),
@@ -123,6 +159,8 @@ DEC_OPS = [
     ("exact_mul", "exact_mul"),
     ("div_round", "div_round"),
     ("round_to", "round_to"),
+    ("sqrt", "try_sqrt"),
+    ("powd", "try_powd"),
     ("display", "Display"),
 ]
 FLOAT_WIDTHS = [16, 80, 128]
@@ -195,8 +233,97 @@ def format_kib(nbytes: int) -> str:
 def recursion_depth(bits: int | None) -> int:
     if bits is None:
         return 1
-    limbs = max(1, bits // 64)
-    return math.ceil(math.log2(limbs)) + 1
+    units = max(1, (bits + 63) // 64)
+    return 1 + (units - 1).bit_length()
+
+
+TEXT_LIMBS = {"display_l16": 16, "display_l32": 32, "display_l128": 128}
+TREE_OPS = {"display", "lower_exp", "text_3", "text_16", "to_radix_be", "to_radix_le", "to_base_be", *TEXT_LIMBS}
+TEXT_OPS = TREE_OPS | {"lower_hex", "base_cursor", "to_base_le"}
+INPUT_LIMBS = {"parse_l16": 16, "parse_l32": 32, "parse_l128": 128}
+INPUT_TREE_OPS = {"from_str_radix", "from_str", "parse_radix", "parse_binary",
+                  "parse_nonzero", "from_radix_be", "from_radix_le", *INPUT_LIMBS}
+STORAGE_LIMBS = {**TEXT_LIMBS, **INPUT_LIMBS}
+
+
+def short_integer_chain(op: str, bits: int, results: int, chain: int) -> bool:
+    # A sink or a heap cursor can legitimately keep no whole array.
+    return bits >= 256 and chain < bits // 8 and (op not in TEXT_OPS or results > 0)
+
+
+def chunk_depth(slots: int, leaf: int = 16) -> int:
+    depth = 1
+    while slots > leaf:
+        low = 1 << ((2 * slots // 3).bit_length() - 1)
+        slots = max(low, slots - low)
+        depth += 1
+    return depth
+
+
+class RootDepths(NamedTuple):
+    kernels: int
+    square: int
+    lift: int
+    chunks: int = 1
+
+
+def probe_depths(bits: int, op: str) -> int | RootDepths:
+    if op in INPUT_TREE_OPS:
+        limb = INPUT_LIMBS.get(op, 64)
+        if (bits + limb - 1) // limb < (375 if limb == 128 else 750):
+            return 1
+        # Even a rejected last group can use the entire count cap.
+        word = max(64, limb)
+        slots = (bits + word - 9) // (word - 8)
+        units = max(slots, (bits + 63) // 64)
+        return RootDepths(2 * (units - 1).bit_length() + 2, 1, 1, chunk_depth(slots, 32))
+    if op in ("from_base_be", "from_base_le"):
+        return 1
+    if op in TREE_OPS:
+        word = max(64, TEXT_LIMBS.get(op, 64))
+        if bits < 32 * word:
+            return 1
+        # The slot bound uses the least possible log2 of a full group.
+        # Count a pieces call before each balanced split, including u64 halves.
+        slots = (bits + word - 9) // (word - 8)
+        units = max(2, (bits + 63) // 64)
+        return RootDepths(2 * (units - 1).bit_length() + 2, 1, 1, chunk_depth(slots))
+    if op not in ("isqrt", "sqrt", "nth_root", "cube_root", "large_degree", "powd"):
+        return recursion_depth(bits)
+    # Decimal square root scales into 32 limbs. The exact rational-power numerator has 16.
+    m = {"sqrt": 2048, "powd": 1024}.get(op, bits)
+    kernels = recursion_depth(m)
+    h = max(1, (m + 127) // 128)
+    square = 1 + (h - 1).bit_length()
+    # For r = ceil(m/k) and c = ceil(log2(k-1)), a lift needs p = r-c >= 4
+    # and omits at least floor(p/2) bits. The child's p is at most ceil(p/2).
+    lift = 1
+    if m > 128 and op in ("nth_root", "cube_root", "powd"):
+        for k in range(3, m):
+            c = (k - 2).bit_length()
+            p = (m + k - 1) // k - c
+            levels = 1
+            while p >= 4 and (p + c) * k > 128:
+                p = (p + 1) // 2
+                levels += 1
+            lift = max(lift, levels)
+            # Once even p=4 exceeds the scalar cutoff in this bound, only p
+            # limits the depth. Its initial value cannot grow with the degree.
+            if op == "cube_root" or (4 + c) * k > 128:
+                break
+    return RootDepths(kernels, square, lift)
+
+
+def cycle_depth(names: list[str], depths: int | RootDepths) -> int:
+    if isinstance(depths, int):
+        return depths
+    # A nested division or product is a separate cycle, with its own length bound.
+    return max(
+        depths.square if "sqrtrem" in name else
+        depths.chunks if "emit_chunks_in" in name or "read_chunks_in" in name else
+        depths.lift if "root_lift" in name else depths.kernels
+        for name in names
+    )
 
 
 def strip_crate_hashes(name: str) -> str:
@@ -1097,7 +1224,7 @@ class CallGraphEvaluator:
                 u = comp[0]
                 self.scc_is_cycle.append(u in adj.get(u, set()))
 
-        self._dp_cache: dict[int, tuple[list[int], list[tuple[Any, ...]]]] = {}
+        self._dp_cache: dict[int | RootDepths, tuple[list[int], list[tuple[Any, ...]]]] = {}
 
     def frame_of(self, u: NodeKey) -> int:
         return self.frames.get(u, 0)
@@ -1115,7 +1242,7 @@ class CallGraphEvaluator:
     def display_of(self, u: NodeKey) -> str:
         return self.display_names.get(u, u[-1])
 
-    def _eval_k(self, k: int) -> tuple[list[int], list[tuple[Any, ...]]]:
+    def _eval_k(self, k: int | RootDepths) -> tuple[list[int], list[tuple[Any, ...]]]:
         if k in self._dp_cache:
             return self._dp_cache[k]
 
@@ -1179,17 +1306,18 @@ class CallGraphEvaluator:
                             best_exit = cand
                             best_exit_w = ("tail", u, w)
 
-                d_scc[scc_id] = k * one_level + best_exit
-                witness[scc_id] = ("cycle", k, one_level, best_exit_w)
+                depth = cycle_depth([self.display_of(u) for u in comp], k)
+                d_scc[scc_id] = depth * one_level + best_exit
+                witness[scc_id] = ("cycle", depth, one_level, best_exit_w)
 
         self._dp_cache[k] = (d_scc, witness)
         return d_scc, witness
 
-    def chain_bytes(self, root: NodeKey, k: int) -> int:
+    def chain_bytes(self, root: NodeKey, k: int | RootDepths) -> int:
         d_scc, _ = self._eval_k(k)
         return d_scc[self.node_to_scc[root]]
 
-    def deepest_path(self, root: NodeKey, k: int) -> list[dict[str, Any]]:
+    def deepest_path(self, root: NodeKey, k: int | RootDepths) -> list[dict[str, Any]]:
         _, witness = self._eval_k(k)
         path: list[dict[str, Any]] = []
         visited_sccs: set[int] = set()
@@ -1437,8 +1565,64 @@ def evaluate_canaries(
     return results, errors
 
 
+def work_stack_location(table: SymbolTable) -> tuple[str, str, int]:
+    """Locate the retained object, excluding undefined references and section symbols."""
+    found = []
+    for member, listing in zip(table.member_names, table.dem_members):
+        for item in listing.get("Symbols", []):
+            sym = item["Symbol"]
+            if sym["Type"]["Name"] != "Object" or not sym["Section"]["Value"]:
+                continue
+            if "KARAT_PROBE_WORK_STACK" in sym["Name"]["Name"]:
+                if sym["Size"] != 8:
+                    raise MethodBrokenError("WORK_STACK must have eight bytes")
+                found.append((member, sym["Section"]["Name"], sym["Value"]))
+    if len(found) != 1:
+        raise MethodBrokenError(f"expected one WORK_STACK object, found {len(found)}")
+    return found[0]
+
+
+def decode_work_stack(dump: str, member: str, section: str, offset: int) -> int:
+    """Read eight little-endian bytes, possibly crossing two llvm-objdump lines."""
+    selected = active = False
+    data = bytearray()
+    for line in dump.splitlines():
+        header = MEMBER_HEADER_RE.match(line)
+        if header:
+            selected = extract_member_name(header["member"] or header["file"]) == member
+            active = False
+        elif line.startswith("Contents of section "):
+            active = selected and line == f"Contents of section {section}:"
+        elif active:
+            # The four groups of four bytes precede a printable rendering.
+            row = re.match(r"^\s*([0-9a-fA-F]+)\s+(.+)", line)
+            if row:
+                start = int(row[1], 16)
+                try:
+                    raw = bytes.fromhex(row[2][:35])
+                except ValueError as exc:
+                    raise MethodBrokenError(f"invalid WORK_STACK section line: {line}") from exc
+                pos = offset + len(data) - start
+                if 0 <= pos < len(raw):
+                    data.extend(raw[pos:pos + 8 - len(data)])
+                    if len(data) == 8:
+                        return int.from_bytes(data, "little")
+    raise MethodBrokenError(f"missing WORK_STACK bytes in {member}:{section}+{offset}")
+
+
+def read_work_stack(objdump: str, directory: Path, table: SymbolTable) -> int:
+    member, section, offset = work_stack_location(table)
+    result = subprocess.run(
+        [objdump, "--full-contents", f"--section={section}", directory / "libkarat_stack_probes.a"],
+        capture_output=True, text=True,
+    )
+    if result.returncode:
+        raise MethodBrokenError(f"could not dump WORK_STACK: {result.stderr}")
+    return decode_work_stack(result.stdout, member, section, offset)
+
+
 def analyze_directory(
-    arch: str, target: str, opt: str, build: str, directory: Path
+    arch: str, target: str, opt: str, build: str, directory: Path, objdump: str
 ) -> tuple[dict[str, Any], str]:
     symbols_path = directory / "symbols.json"
     demangled_path = directory / "symbols-demangled.json"
@@ -1497,10 +1681,12 @@ def analyze_directory(
             continue
         root = sym_table.probes[raw_probe_name]
         bits = meta["bits"]
-        k = recursion_depth(bits)
+        integer = meta["family"] in ("uint", "int")
+        op = meta["op"]
+        depths = recursion_depth(bits) if not integer and op in TEXT_OPS else probe_depths(bits, op)
         own = evaluator.frame_of(root)
-        chain = evaluator.chain_bytes(root, k)
-        path = evaluator.deepest_path(root, k)
+        chain = evaluator.chain_bytes(root, depths)
+        path = evaluator.deepest_path(root, depths)
         tree_nodes = sorted(evaluator.reachable(root))
 
         array_bytes = bits // 8
@@ -1509,7 +1695,7 @@ def analyze_directory(
         if meta["family"] in ("uint", "int") and bits >= 1024:
             arrays_val = round((chain - r_count * array_bytes) / array_bytes, 1)
 
-        folded = meta["family"] in ("uint", "int") and bits >= 256 and chain < array_bytes
+        folded = integer and short_integer_chain(op, bits, r_count, chain)
         if folded:
             flag_folded.append(
                 {
@@ -1546,6 +1732,7 @@ def analyze_directory(
                 seen_cyc_sccs.add(sid)
                 comp = sorted(evaluator.sccs[sid])
                 comp_names = [evaluator.display_of(x) for x in comp]
+                k = cycle_depth(comp_names, depths)
                 one_level = sum(evaluator.frame_of(x) + evaluator.c for x in comp)
                 p_cycles.append(
                     {
@@ -1568,7 +1755,9 @@ def analyze_directory(
                 "l": meta["l"],
                 "p": meta["p"],
                 "array_bytes": array_bytes,
-                "recursion_depth": k,
+                "limb_bits": STORAGE_LIMBS.get(op, 64) if integer and bits > 128 else None,
+                "chunk_depth": depths.chunks if isinstance(depths, RootDepths) else 1,
+                "recursion_depth": max(depths) if isinstance(depths, RootDepths) else depths,
                 "own": own,
                 "chain": chain,
                 "kib": float(format_kib(chain)),
@@ -1600,6 +1789,7 @@ def analyze_directory(
         "target": target,
         "opt": opt,
         "build": build,
+        "work_stack": read_work_stack(objdump, directory, sym_table),
         "arch": arch,
         "probe_count": len(probes_out),
         "canaries": canaries,
@@ -1625,6 +1815,7 @@ def render_build_summary(data: dict[str, Any]) -> str:
     lines: list[str] = [
         f"### Build `{data['build']}` (`{data['target']}`, `opt-level = {data['opt']}`)",
         "",
+        f"- `WORK_STACK`: {data['work_stack']} bytes",
         (
             f"- **Counts:** probes={data['probe_count']}, "
             f"missing frames={len(flags['missing_frames'])}, "
@@ -1635,6 +1826,9 @@ def render_build_summary(data: dict[str, Any]) -> str:
             f"folded={len(flags['folded_probes'])}"
         ),
     ]
+    lines.append("- Integer conversions follow the larger child of the 2/3 split to 16 slots "
+                 "on output and 32 on input. "
+                 "Nested arithmetic cycles allow a pieces call per halving and two extra levels.")
     if flags["no_probes"]:
         lines.append("- **Warning:** build contained no operation probes.")
     if flags["readobj_warnings"]:
@@ -1823,12 +2017,12 @@ def load_cells(report_dir: Path) -> list[dict[str, Any]]:
                 "toolchain": "?",
                 "rustc_version": "unknown",
                 "notes": ["missing cell.json"],
-                "builds": {"inline": "broken: missing cell.json", "heap": "broken: missing cell.json"},
+                "builds": {b: "broken: missing cell.json" for b in BUILDS},
                 "times_s": {},
             }
 
         builds_data: dict[str, dict[str, Any] | None] = {}
-        for b in ("inline", "heap"):
+        for b in BUILDS:
             s_path = child / b / "stack.json"
             if s_path.is_file():
                 builds_data[b] = json.loads(s_path.read_text(encoding="utf-8"))
@@ -1867,20 +2061,33 @@ def generate_report(report_dir: Path) -> str:
     summary: list[str] = ["# Stack workflow report", "", "## Cells", ""]
     summary.extend(
         [
-            "| Target | Opt | Compiler | Inline | Heap | Total (s) | Notes |",
-            "|---|---|---|---|---|---:|---|",
+            "| Target | Opt | Compiler | Inline | Heap | Small-stack | Total (s) | Notes |",
+            "|---|---|---|---|---|---|---:|---|",
         ]
     )
     for cell in cells:
         m = cell["meta"]
         comp = short_rustc_version(m.get("rustc_version", "unknown"))
-        in_st = m.get("builds", {}).get("inline", "missing")
-        hp_st = m.get("builds", {}).get("heap", "missing")
+        states = " | ".join(m.get("builds", {}).get(b, "missing") for b in BUILDS)
         tot = m.get("times_s", {}).get("total", "—")
         notes = "; ".join(m.get("notes", [])) or "—"
         summary.append(
-            f"| `{m['target']}` | `{m['opt']}` | `{comp}` | {in_st} | {hp_st} | {tot} | {notes} |"
+            f"| `{m['target']}` | `{m['opt']}` | `{comp}` | {states} | {tot} | {notes} |"
         )
+
+    supplemental = [
+        (build, p)
+        for c in cells for build in BUILDS for p in (c["data"].get(build) or {}).get("probes", [])
+        if p["op"] in STORAGE_LIMBS
+    ]
+    if supplemental:
+        summary.extend(["", "## Integer conversion by storage limb width", "",
+                        "| Build | Operation | Bits | Limb bits | Maximum chain (KiB) |",
+                        "|---|---|---:|---:|---:|"])
+        for build, op, bits, limb in sorted({(b, p["op"], p["bits"], p["limb_bits"]) for b, p in supplemental}):
+            maximum = max(p["chain"] for b, p in supplemental
+                          if b == build and p["op"] == op and p["bits"] == bits and p["limb_bits"] == limb)
+            summary.append(f"| {build} | {op} | {bits} | {limb} | {format_kib(maximum)} |")
 
     # Bare-metal table at opt-level = s (max over the three bare-metal targets).
     bm_s_cells = [by_key.get((t, "s")) for t in BARE_METAL_TARGETS]
@@ -1893,6 +2100,7 @@ def generate_report(report_dir: Path) -> str:
         for build, paths in (
             ("inline", [("uint", "inherent"), ("uint", "operators"), ("int", "inherent"), ("int", "operators")]),
             ("heap", [("uint", "box"), ("int", "box")]),
+            ("small-stack", [("uint", "operators"), ("int", "operators")]),
         ):
             lookups = [
                 probe_lookup(c["data"][build])
@@ -1913,7 +2121,7 @@ def generate_report(report_dir: Path) -> str:
                             row.append("—")
                     if any_v:
                         summary.append(
-                            f"| `{fam}` `{pkind}` `{label}` | " + " | ".join(row) + " |"
+                            f"| `{build}` `{fam}` `{pkind}` `{label}` | " + " | ".join(row) + " |"
                         )
 
     # Working-space array counts: optimized (s, z, 3) vs unoptimized (0), widths >= 4096.
@@ -1988,7 +2196,7 @@ def generate_report(report_dir: Path) -> str:
         cell = by_key.get((tgt, opt_l))
         if cell is None:
             continue
-        for build in ("inline", "heap"):
+        for build in BUILDS:
             bd = cell["data"].get(build)
             if bd is None:
                 summary.append(
@@ -2028,7 +2236,7 @@ def generate_report(report_dir: Path) -> str:
     any_flags = False
     for cell in cells:
         m = cell["meta"]
-        for build in ("inline", "heap"):
+        for build in BUILDS:
             bd = cell["data"].get(build)
             if bd is None:
                 any_flags = True
@@ -2076,7 +2284,7 @@ def generate_report(report_dir: Path) -> str:
         if m.get("notes"):
             full_lines.append("- Notes: " + "; ".join(m["notes"]))
         full_lines.append("")
-        for build in ("inline", "heap"):
+        for build in BUILDS:
             bd = cell["data"].get(build)
             if bd is None:
                 full_lines.append(f"### Build `{build}`: missing or broken")
@@ -2087,16 +2295,16 @@ def generate_report(report_dir: Path) -> str:
 
     # First-width table: for each (family, path, op), narrowest width reaching each stripped function.
     full_lines.extend(["## First-width table (algorithms ladder)", ""])
-    first_width: dict[tuple[str, str, str], dict[str, int]] = defaultdict(dict)
+    first_width: dict[tuple[str, str, str, str], dict[str, int]] = defaultdict(dict)
     for cell in cells:
         if str(cell["meta"]["opt"]) not in ("s", "3"):
             continue
-        for build in ("inline", "heap"):
+        for build in BUILDS:
             bd = cell["data"].get(build)
             if bd is None:
                 continue
             for p in bd.get("probes", []):
-                key = (p["family"], p["path_kind"], p["op"])
+                key = (build, p["family"], p["path_kind"], p["op"])
                 w = p["bits"]
                 fw_map = first_width[key]
                 for fn in p.get("tree", []):
@@ -2105,10 +2313,10 @@ def generate_report(report_dir: Path) -> str:
                         fw_map[stripped] = w
 
     for key in sorted(first_width.keys()):
-        fam, pkind, op = key
+        build, fam, pkind, op = key
         full_lines.extend(
             [
-                f"### `{fam}` / `{pkind}` / `{op}`",
+                f"### `{build}` / `{fam}` / `{pkind}` / `{op}`",
                 "",
                 "| Function | Narrowest width |",
                 "|---|---:|",
@@ -2505,6 +2713,136 @@ class StackSelfTests(unittest.TestCase):
         self.assertEqual(k, 5)
         self.assertEqual(ev.chain_bytes(("G", "r"), k), 330)
 
+    def test_root_depths(self) -> None:
+        self.assertEqual(probe_depths(0, "isqrt"), RootDepths(1, 1, 1))
+        self.assertEqual(probe_depths(257, "isqrt"), RootDepths(4, 3, 1))
+        self.assertEqual(probe_depths(1024, "sqrt"), RootDepths(6, 5, 1))
+        self.assertEqual(probe_depths(65536, "large_degree"), RootDepths(11, 10, 1))
+        self.assertEqual(probe_depths(65536, "cube_root"), RootDepths(11, 10, 11))
+        self.assertEqual(probe_depths(65536, "nth_root"), RootDepths(11, 10, 12))
+        self.assertEqual(probe_depths(65536, "powd"), probe_depths(1024, "nth_root"))
+        lift = "karat::int::unsigned::b64::root_lift"
+        ev = self._make_eval("thumbv6m", {lift: 16, "div": 32},
+                             calls={lift: [lift, "div"], "div": ["div"]})
+        for bits in (129, 256, 257, 512, 1024, 4096, 65536):
+            k = probe_depths(bits, "nth_root")
+            self.assertEqual(ev.chain_bytes(("G", lift), k), k.lift * 16 + k.kernels * 32)
+            self.assertEqual(cycle_depth(["b64::sqrtrem"], k), k.square)
+            for degree in (3, 5, 16, 17, 18, 19, 257):
+                m = bits
+                levels = 1
+                c = (degree - 2).bit_length()
+                while m > 128:
+                    r = (m + degree - 1) // degree
+                    if r < c + 4:
+                        break
+                    one = (r - c) // 2
+                    two = 3 * (m - 1 - (c - 1) * degree) // (4 * degree)
+                    e = two if m - one * degree > 128 >= m - two * degree else one
+                    m -= degree * e
+                    levels += 1
+                self.assertGreaterEqual(k.lift, levels)
+                if degree == 3:
+                    self.assertGreaterEqual(probe_depths(bits, "cube_root").lift, levels)
+
+    def test_input_depths(self) -> None:
+        exact = [1] * 33
+        for k in range(33, 1200):
+            j = 1
+            while 3 * j <= k:
+                j *= 2
+            exact.append(1 + max(exact[j], exact[k - j]))
+            self.assertEqual(chunk_depth(k, 32), exact[k])
+            self.assertGreaterEqual(exact[k], exact[k - 1])
+        for op in INPUT_TREE_OPS:
+            limb = INPUT_LIMBS.get(op, 64)
+            first = (375 if limb == 128 else 750) * limb
+            self.assertEqual(probe_depths(first - limb, op), 1)
+            for bits in (first, 65536):
+                d = probe_depths(bits, op)
+                count = math.ceil(bits / (max(64, limb) - 8))
+                self.assertEqual(cycle_depth(["b64::read_chunks_in"], d), exact[count])
+                self.assertEqual(cycle_depth(["read_chunks_in", "multiply"], d), max(d.chunks, d.kernels))
+            self.assertIsNotNone(parse_probe_name(f"karat_probe__uint__box__{op}__65536__l1__p0"))
+        for op in ("from_base_be", "from_base_le"):
+            self.assertEqual(probe_depths(65536, op), 1)
+
+    def test_output_depths(self) -> None:
+        exact = [1] * 17
+        for k in range(17, 1200):
+            low = 1
+            while 6 * low <= 2 * k:
+                low *= 2
+            exact.append(1 + max(exact[low], exact[k - low]))
+            self.assertEqual(chunk_depth(k), exact[k])
+            self.assertGreaterEqual(exact[k], exact[k - 1])
+        self.assertEqual(probe_depths(1024, "display"), 1)
+        self.assertEqual(probe_depths(2048, "display_l128"), 1)
+        for op in TREE_OPS:
+            d = probe_depths(65536, op)
+            word = max(64, TEXT_LIMBS.get(op, 64))
+            self.assertEqual(cycle_depth(["b64::emit_chunks_in"], d), exact[math.ceil(65536 / (word - 8))])
+            self.assertEqual(cycle_depth(["square", "emit_chunks_in"], d), max(d.chunks, d.kernels))
+        for op in TEXT_OPS:
+            self.assertIsNotNone(parse_probe_name(f"karat_probe__uint__box__{op}__4096__l0__p0"))
+        self.assertFalse(short_integer_chain("to_base_le", 65536, 0, 256))
+        self.assertTrue(short_integer_chain("to_base_le", 65536, 1, 256))
+        self.assertFalse(short_integer_chain("display", 65536, 0, 256))
+        self.assertTrue(short_integer_chain("mul", 65536, 0, 256))
+
+    def test_log_depths(self) -> None:
+        # Only the multiplication and square kernels inside the power recurse.
+        for op in ("ilog10", "ilog", "ilog_wide"):
+            for width in INT_WIDTHS:
+                self.assertEqual(probe_depths(width, op), recursion_depth(width))
+                self.assertIn(op, dict(UINT_OPS))
+                self.assertIn(op, dict(INT_OPS))
+
+    def test_work_stack_object(self) -> None:
+        table = SymbolTable()
+        table.member_names = ["p.o"]
+        sym = {"Name": {"Name": "karat_stack_probes::KARAT_PROBE_WORK_STACK"},
+               "Type": {"Name": "Object"}, "Size": 8, "Value": 12,
+               "Section": {"Name": ".rodata", "Value": 7}}
+        table.dem_members = [{"Symbols": [{"Symbol": sym}]}]
+        loc = work_stack_location(table)
+        self.assertEqual(loc, ("p.o", ".rodata", 12))
+        dump = (
+            "lib.a(q.o):\tfile format elf32-littlearm\nContents of section .rodata:\n"
+            " 0000 00000000 00000000 00000000 ffffffff  ................\n"
+            "lib.a(p.o):\tfile format elf32-littlearm\nContents of section .rodata:\n"
+            " 0000 00000000 00000000 00000000 00040000  ................\n"
+            " 0010 00000000                             ....\n"
+        )
+        self.assertEqual(decode_work_stack(dump, *loc), 1024)
+        for limit in (0, 256, 65536, 2**32 - 1, 2**64 - 1):
+            raw = limit.to_bytes(8, "little").hex()
+            line = f" 0000 {raw[:8]} {raw[8:]}                    ........"
+            standalone = f"p.o:\tfile format elf64-x86-64\nContents of section .rodata:\n{line}"
+            self.assertEqual(decode_work_stack(standalone, "p.o", ".rodata", 0), limit)
+        with self.assertRaises(MethodBrokenError):
+            decode_work_stack(dump.split(" 0010")[0], *loc)
+        with self.assertRaises(MethodBrokenError):
+            work_stack_location(SymbolTable())
+        sym["Size"] = 4
+        with self.assertRaises(MethodBrokenError):
+            work_stack_location(table)
+        sym["Size"] = 8
+        table.dem_members[0]["Symbols"] *= 2
+        with self.assertRaises(MethodBrokenError):
+            work_stack_location(table)
+
+    def test_small_stack_cell(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = Path(tmp) / "stack-cell-x86_64-unknown-linux-gnu-3"
+            arm = cell / "small-stack"
+            arm.mkdir(parents=True)
+            (arm / "stack.json").write_text('{"work_stack": 512}', encoding="utf-8")
+            loaded, = load_cells(Path(tmp))
+            self.assertEqual(loaded["data"]["small-stack"]["work_stack"], 512)
+            self.assertIsNone(loaded["data"]["inline"])
+            self.assertIsNone(loaded["data"]["heap"])
+
     def test_mutual_component_no_exit(self) -> None:
         ev = self._make_eval(
             "thumbv6m", {"p": 32, "q": 48}, calls={"p": ["q"], "q": ["p"]}
@@ -2690,6 +3028,7 @@ def cmd_analyze(args: argparse.Namespace) -> int:
             opt=args.opt,
             build=args.build,
             directory=directory,
+            objdump=args.objdump,
         )
     except NoFramesError as exc:
         print(f"stack.py analyze: {exc}", file=sys.stderr)
@@ -2734,7 +3073,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_an.add_argument("--arch", required=True, choices=["thumbv6m", "thumbv7em", "riscv32", "x86_64"])
     p_an.add_argument("--target", required=True)
     p_an.add_argument("--opt", required=True)
-    p_an.add_argument("--build", required=True)
+    p_an.add_argument("--build", required=True, choices=BUILDS)
+    p_an.add_argument("--objdump", required=True)
     p_an.add_argument("--dir", required=True)
     p_an.set_defaults(func=cmd_analyze)
 

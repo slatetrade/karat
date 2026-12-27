@@ -26,11 +26,10 @@ use crate::{
   db::{
     DbError,
     number::{FromNumber, Number},
-    pg_wire::{PgNumeric, encode_decimal, encode_integer, encode_scaled},
+    pg_wire::{PgNumeric, encode_decimal, encode_integer, encode_scaled, encode_signed},
   },
   integer::Parts,
   layout::Token,
-  width::IntCore,
 };
 
 /// The number in `raw`, in the binary format of the type `oid`.
@@ -143,7 +142,7 @@ where
   /// An integer of more than 131072 digits is [`DbError::OutOfRange`].
   fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, Pg>) -> serialize::Result {
     let value = self.repr.inline(Token::new());
-    encode_integer(value, B::U32, false, |numeric| write_numeric(numeric, out))?
+    encode_integer(value, B::U32, |numeric| write_numeric(numeric, out))?
   }
 }
 
@@ -156,11 +155,7 @@ where
   /// An integer of more than 131072 digits is [`DbError::OutOfRange`].
   fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, Pg>) -> serialize::Result {
     let value = self.repr.inline(Token::new());
-    let negative = value.is_negative(Token::new());
-    let magnitude = value.unsigned_abs(Token::new());
-    encode_integer(&magnitude, B::U32, negative, |numeric| {
-      write_numeric(numeric, out)
-    })?
+    encode_signed(value, B::U32, |numeric| write_numeric(numeric, out))?
   }
 }
 

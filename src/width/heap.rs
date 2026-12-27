@@ -61,7 +61,7 @@ pub trait ArrayRepr:
   + InlineIntRepr
   + UintRepr<Signed = Self, NonZero = Self>
   + IntRepr<Unsigned = Self, NonZero = Self>
-  + UintCore<Inline = Self, Complement = Self, NonZeroStorage = Self>
+  + UintCore<Inline = Self, Complement = Self, NonZeroStorage = Self, DigitState = Self>
   + IntCore<Inline = Self, Magnitude = Self, NonZeroStorage = Self>
 {
 }
@@ -78,6 +78,54 @@ macro_rules! array_limbs {
 }
 
 array_limbs!(u8, u16, u32, u64, u128);
+
+/// The privately owned quotient of a base iterator. Even an iterator
+/// over a shared integer mutates only its own fresh allocation.
+pub struct DigitOwner<L: ArrayLimb, const N: usize>
+where
+  [L; N]: ArrayRepr,
+{
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  data: Box<[L; N]>,
+  #[cfg(not(any(feature = "std", feature = "alloc")))]
+  data: TriompheArc<[L; N]>,
+}
+
+impl<L: ArrayLimb, const N: usize> DigitOwner<L, N>
+where
+  [L; N]: ArrayRepr,
+{
+  fn new(value: &[L; N]) -> Self {
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    let data = boxed_zero();
+    #[cfg(not(any(feature = "std", feature = "alloc")))]
+    let data = triomphe_zero();
+    let mut owner = Self { data };
+    owner.array_mut().copy_from_slice(value);
+    owner
+  }
+
+  fn array_mut(&mut self) -> &mut [L; N] {
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    {
+      &mut self.data
+    }
+    #[cfg(not(any(feature = "std", feature = "alloc")))]
+    {
+      TriompheArc::get_mut(&mut self.data).expect("the digit state is never shared")
+    }
+  }
+}
+
+#[cfg(feature = "zeroize")]
+impl<L: ArrayLimb, const N: usize> Drop for DigitOwner<L, N>
+where
+  [L; N]: ArrayRepr,
+{
+  fn drop(&mut self) {
+    <[L; N] as super::MutableRepr>::zeroize_repr(self.array_mut(), Token::new());
+  }
+}
 
 /// The zero of `N` limbs in a `Box`, built in its allocation: `vec!` of zero limbs takes zeroed
 /// memory, and the conversion of the boxed slice into the boxed array keeps the allocation, so no
@@ -198,6 +246,17 @@ macro_rules! heap_rows {
     #[inline]
     fn fmt_exp(&self, upper: bool, f: &mut fmt::Formatter<'_>, token: Token) -> fmt::Result {
       <[L; N] as $core>::fmt_exp(self.borrow(), upper, f, token)
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline]
+    fn radix_bytes(
+      &self,
+      radix: u32,
+      kind: crate::int::output::OutputKind,
+      token: Token,
+    ) -> std::vec::Vec<u8> {
+      <[L; N] as $core>::radix_bytes(self.borrow(), radix, kind, token)
     }
 
     #[inline]
@@ -719,6 +778,36 @@ macro_rules! heap_storage {
       type NonZeroStorage = Self;
       type Inline = [L; N];
       type ProductWork = <[L; N] as UintCore>::ProductWork;
+      type DigitState = DigitOwner<L, N>;
+
+      #[cfg(feature = "serde")]
+      #[inline]
+      fn read_ruint(
+        digits: &[u8], radix: u32, bits: u32, token: Token,
+      ) -> Result<Self, ParseIntError> {
+        <[L; N] as UintCore>::read_ruint(digits, radix, bits, token).map(uint)
+      }
+
+      fn digit_state(&self, _: Token) -> Self::DigitState {
+        DigitOwner::new(self.borrow())
+      }
+
+      #[inline]
+      fn digit_word(state: &Self::DigitState, index: usize, token: Token) -> u64 {
+        <[L; N] as UintCore>::word(&state.data, index, token)
+      }
+
+      #[inline]
+      fn take_chunk(
+        state: &mut Self::DigitState, words: usize, divisor: u64, token: Token,
+      ) -> (usize, u64) {
+        <[L; N] as UintCore>::take_chunk(state.array_mut(), words, divisor, token)
+      }
+
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      fn base_tree(&self, base: u32, digits: &mut [u64], token: Token) -> Option<usize> {
+        <[L; N] as UintCore>::base_tree(self.borrow(), base, digits, token)
+      }
 
       const HEAP: bool = true;
 
@@ -939,6 +1028,17 @@ macro_rules! heap_storage {
       }
 
       #[inline]
+      fn read_base<I: Iterator<Item = u64>>(
+        digits: I,
+        base: u64,
+        be: bool,
+        bits: u32,
+        token: Token,
+      ) -> Option<Self> {
+        <[L; N] as UintCore>::read_base(digits, base, be, bits, token).map(uint)
+      }
+
+      #[inline]
       fn with_be_bytes<T>(&self, bits: u32, read: impl FnOnce(&[u8]) -> T, token: Token) -> T {
         <[L; N] as UintCore>::with_be_bytes(self.borrow(), bits, read, token)
       }
@@ -998,6 +1098,13 @@ macro_rules! heap_storage {
       const HEAP: bool = true;
 
       heap_rows!(IntCore, int, $zero);
+
+      #[cfg(feature = "async-graphql")]
+      #[inline]
+      fn negative_hex(digits: &[u8], bits: u32, token: Token) -> Result<Self, ParseIntError> {
+        <[L; N] as IntCore>::negative_hex(digits, bits, token).map(int)
+      }
+
       heap_storage!(@writes $kind, IntCore, cast_unsigned_bits, saturating_cast_unsigned_bits);
 
       #[inline]

@@ -889,3 +889,388 @@ fn leading_zero_digits_match_unpadded_slices() {
   check_radix_padding!(Uint<U200, [u8; 25]>);
   check_radix_padding!(Uint<U200, [u64; 4]>);
 }
+
+#[test]
+fn output_digits_at_word_edges() {
+  macro_rules! check {
+    ($limb:ty, $n:literal) => {{
+      type U = Uint<U4096, [$limb; $n]>;
+      type I = Int<U4096, [$limb; $n]>;
+      let mut a = [0; $n];
+      a[0] = 3;
+      a[$n / 2] = <$limb>::MAX;
+      a[$n - 1] = <$limb>::MAX;
+      let x = U::from_limbs(a);
+      let big = bigint::from_limbs(&a, false);
+      let signed = bigint::from_limbs(&a, true);
+      let neg = I::from_limbs(a);
+      assert_eq!(x.to_string(), big.to_string());
+      assert_eq!(neg.to_string(), signed.to_string());
+      // Both magnitudes are odd, so the default precision keeps the last digit.
+      let scientific = |a: &BigInt| {
+        let s = a.magnitude().to_str_radix(10);
+        format!("{}.{}e{}", &s[..1], &s[1..], s.len() - 1)
+      };
+      assert_eq!(format!("{x:e}"), scientific(&big));
+      assert_eq!(format!("{neg:e}"), format!("-{}", scientific(&signed)));
+      for base in [3, 10, 1000, 1 << 31, 1 << 32, 1 << 33, 1 << 63, u64::MAX] {
+        let mut expected = bigint::digits_of(&big, base);
+        let mut le = x.to_base_le(base);
+        for &digit in &expected {
+          assert_eq!(le.next(), Some(digit));
+        }
+        assert_eq!((le.next(), le.next()), (None, None));
+        expected.reverse();
+        #[cfg(any(feature = "std", feature = "alloc"))]
+        assert_eq!(x.to_base_be(base).collect::<Vec<_>>(), expected);
+      }
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      for radix in 2..=256 {
+        if !tier().is_full() && ![2, 3, 8, 10, 16, 36, 64, 255, 256].contains(&radix) {
+          continue;
+        }
+        if radix <= 36 {
+          assert_eq!(x.to_str_radix(radix), big.to_str_radix(radix));
+          assert_eq!(neg.to_str_radix(radix), signed.to_str_radix(radix));
+        }
+        assert_eq!(x.to_radix_le(radix), big.magnitude().to_radix_le(radix));
+        assert_eq!(x.to_radix_be(radix), big.magnitude().to_radix_be(radix));
+      }
+    }};
+  }
+  if cfg!(miri) {
+    return;
+  }
+  check!(u8, 512);
+  check!(u16, 256);
+  check!(u32, 128);
+  check!(u64, 64);
+  check!(u128, 32);
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn output_at_the_widest_default_width() {
+  if !tier().is_full() {
+    return;
+  }
+  let x = Widest::MAX;
+  let big = (BigUint::from(1u8) << 65536u32) - 1u8;
+  assert_eq!(x.to_string(), big.to_str_radix(10));
+  for radix in [3, 10, 16, 36] {
+    assert_eq!(x.to_str_radix(radix), big.to_str_radix(radix));
+  }
+  for radix in [10, 255, 256] {
+    assert_eq!(x.to_radix_be(radix), big.to_radix_be(radix));
+  }
+}
+
+/// Panics on one extra pull, including a second poll after the first None.
+struct CountedDigits<'a> {
+  values: &'a [u64],
+  limit: usize,
+  pulls: usize,
+}
+
+impl Iterator for CountedDigits<'_> {
+  type Item = u64;
+
+  fn next(&mut self) -> Option<Self::Item> {
+    assert!(self.pulls < self.limit);
+    self.pulls += 1;
+    self.values.get(self.pulls - 1).copied()
+  }
+
+  fn size_hint(&self) -> (usize, Option<usize>) {
+    panic!("a one-shot reader must not size the input")
+  }
+}
+
+#[test]
+fn input_stream_stops_on_the_same_item() {
+  for be in [false, true] {
+    for (values, base, limit, ok) in [
+      (&[1u64, 10, 0][..], 10, 2, false),
+      (&[9; 20][..], 10, 19, false),
+      (&[255; 8][..], 256, 7, false),
+      (&[1, 2, 8][..], 10, 4, false),
+      (&[1, 0, 1][..], 10, 4, true),
+      (&[0; 19][..], 10, 20, true),
+      (&[][..], u64::MAX, 1, true),
+    ] {
+      let mut it = CountedDigits {
+        values,
+        limit,
+        pulls: 0,
+      };
+      let v = if be {
+        u7::checked_from_base_be(&mut it, base)
+      } else {
+        u7::checked_from_base_le(&mut it, base)
+      };
+      assert_eq!(v.is_some(), ok);
+      assert_eq!(it.pulls, limit);
+    }
+    // At this point the accumulator is wider than its scalar prefix.
+    let mut data = [1u64; 80];
+    data[63] = 10;
+    let mut it = CountedDigits {
+      values: &data,
+      limit: 64,
+      pulls: 0,
+    };
+    let failed = if be {
+      u4096::checked_from_base_be(&mut it, 10)
+    } else {
+      u4096::checked_from_base_le(&mut it, 10)
+    };
+    assert!(failed.is_none());
+    assert_eq!(it.pulls, 64);
+  }
+  if tier().is_full() {
+    let tail = core::iter::once(7).chain(core::iter::repeat_n(0, 1_000_000));
+    assert_eq!(
+      u4096::checked_from_base_le(tail, 10),
+      Some(u4096::from(7u8))
+    );
+    let head = core::iter::repeat_n(0, 1_000_000).chain(core::iter::once(7));
+    assert_eq!(
+      u4096::checked_from_base_be(head, 10),
+      Some(u4096::from(7u8))
+    );
+  }
+}
+
+#[test]
+fn input_stream_promotes_without_losing_the_group() {
+  if cfg!(miri) {
+    return;
+  }
+  // A nonzero group after seven full zero groups advances the LE weight
+  // through the scalar boundary. One more group overflows 512 bits.
+  let ten = BigInt::from(10u8);
+  let mut values = vec![ten.pow(152) + 1u8, ten.pow(171) + 1u8];
+  for bit in [127u32, 128, 129, 255, 256, 257, 510, 511, 512] {
+    let at = BigInt::from(1u8) << bit;
+    values.extend([&at - 1u8, at.clone(), &at + 3u8]);
+  }
+  macro_rules! check {
+    ($limb:ty,$n:literal) => {{
+      type U = Uint<U512, [$limb; $n]>;
+      for v in &values {
+        let expected = bigint::to_limbs_of::<$limb, $n>(v, false).map(U::from_limbs);
+        for base in [
+          2,
+          3,
+          10,
+          127,
+          256,
+          1000,
+          1 << 31,
+          1 << 32,
+          1 << 33,
+          1 << 63,
+          u64::MAX,
+        ] {
+          let digits = bigint::digits_of(v, base);
+          assert_eq!(
+            U::checked_from_base_le(digits.iter().copied(), base),
+            expected,
+            "{v} in {base}"
+          );
+          assert_eq!(
+            U::checked_from_base_be(digits.iter().rev().copied(), base),
+            expected,
+            "{v} in {base}"
+          );
+        }
+      }
+    }};
+  }
+  check!(u8, 64);
+  check!(u16, 32);
+  check!(u32, 16);
+  check!(u64, 8);
+  check!(u128, 4);
+}
+
+#[test]
+fn fixed_digit_groups_and_storage_cutoffs() {
+  if cfg!(miri) {
+    return;
+  }
+  // The same 256-bit value on either side of the 512- and 1024-bit
+  // storage cutoffs. A group of zero digits in the middle must survive.
+  macro_rules! check {
+    ($n:literal) => {{
+      type U = Uint<U256, [u64; $n]>;
+      type I = Int<U256, [u64; $n]>;
+      for radix in [3u32, 7, 10, 16, 36, 255] {
+        let c = BigUint::from(radix).pow(u64::MAX.ilog(u64::from(radix)));
+        let at = c.pow(3);
+        for value in [&at - 1u8, at.clone(), &at + 1u8, &at + &c + 1u8] {
+          let be = value.to_radix_be(radix);
+          let mut le = be.clone();
+          le.reverse();
+          let expected = BigInt::from(value.clone());
+          let x = U::checked_from_limbs(bigint::to_limbs::<$n>(&expected, false).unwrap()).unwrap();
+          let minus = -expected;
+          let y = I::checked_from_limbs(bigint::to_limbs::<$n>(&minus, true).unwrap()).unwrap();
+          if radix <= 36 {
+            assert_eq!(U::from_str_radix(&value.to_str_radix(radix), radix), Ok(x));
+            assert_eq!(I::from_str_radix(&minus.to_str_radix(radix), radix), Ok(y));
+            #[cfg(any(feature = "std", feature = "alloc"))]
+            {
+              assert_eq!(x.to_str_radix(radix), value.to_str_radix(radix));
+              assert_eq!(y.to_str_radix(radix), minus.to_str_radix(radix));
+            }
+          }
+          #[cfg(any(feature = "std", feature = "alloc"))]
+          {
+            assert_eq!(x.to_radix_be(radix), be);
+            assert_eq!(x.to_radix_le(radix), le);
+            for base in [u64::from(radix), 1000, 1 << 33, u64::MAX] {
+              let mut digits = big_digits(&value, base);
+              digits.reverse();
+              assert_eq!(x.to_base_be(base).collect::<Vec<_>>(), digits);
+            }
+          }
+          let mut padded = vec![0; 64];
+          padded.extend_from_slice(&be);
+          le.extend(core::iter::repeat_n(0, 64));
+          assert_eq!(
+            <U as UnsignedDigits>::checked_from_radix_be(&padded, radix),
+            Some(x)
+          );
+          assert_eq!(U::checked_from_radix_le(&le, radix), Some(x));
+          *padded.last_mut().unwrap() = radix as u8;
+          assert_eq!(U::checked_from_radix_be(&padded, radix), None);
+        }
+      }
+    }};
+  }
+  check!(7);
+  check!(8);
+  check!(9);
+  check!(15);
+  check!(16);
+  check!(17);
+}
+
+#[test]
+fn fixed_decimal_bytes_at_each_group_boundary() {
+  let max = (BigUint::from(1u8) << 256u32) - 1u8;
+  let mut be = max.to_radix_be(10);
+  assert_eq!(be.len(), 78);
+  for pos in 0..be.len() {
+    let saved = be[pos];
+    for bad in [10, 48, 255] {
+      be[pos] = bad;
+      assert_eq!(u256::checked_from_radix_be(&be, 10), None);
+      assert_eq!(
+        <u256 as UnsignedDigits>::checked_from_radix_be(&be, 10),
+        None
+      );
+    }
+    be[pos] = saved;
+  }
+  assert_eq!(u256::checked_from_radix_be(&be, 10), Some(u256::MAX));
+  *be.last_mut().unwrap() += 1;
+  assert_eq!(u256::checked_from_radix_be(&be, 10), None);
+}
+
+#[test]
+fn fixed_decimal_leading_group_lengths() {
+  type U = Uint<U1024, [u64; 16]>;
+  let mut digits = vec![0; 64];
+  let mut number = BigInt::ZERO;
+  let count = if tier().is_miri() { 39 } else { 309 };
+  for i in 0..count {
+    let d = if i % 38 < 19 { 9u8 } else { 0 };
+    digits.push(d);
+    number = number * 10u8 + d;
+    let want = bigint::to_limbs::<16>(&number, false).map(U::from_limbs);
+    assert_eq!(U::checked_from_radix_be(&digits, 10), want);
+    assert_eq!(
+      <U as UnsignedDigits>::checked_from_radix_be(&digits, 10),
+      want
+    );
+  }
+  type Small = Uint<U7, [u8; 1]>;
+  assert_eq!(
+    Small::checked_from_radix_be(&[1, 2, 7], 10),
+    Some(Small::MAX)
+  );
+  assert_eq!(Small::checked_from_radix_be(&[1, 2, 8], 10), None);
+  assert_eq!(Small::checked_from_radix_be(&[2, 5, 6], 10), None);
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn fixed_output_last_word_and_decimal_carry() {
+  let power = 10u64.pow(19);
+  for word in [power - 1, power, power + 1, u64::MAX] {
+    let expected = BigUint::from(word);
+    assert_eq!(word.to_radix_be(10), expected.to_radix_be(10));
+    assert_eq!(word.to_radix_le(10), expected.to_radix_le(10));
+  }
+
+  if tier().is_miri() {
+    return;
+  }
+  // After one full group the remaining word can still hold seven
+  // base-1000 digits. The low group must contribute all six zeros.
+  let c = BigInt::from(1000u64).pow(6);
+  for value in [
+    BigInt::from(u64::MAX),
+    BigInt::from(1u8) << 64u32,
+    &c * u64::MAX,
+    c.pow(8) + 1u8,
+    BigInt::from(10u8).pow(154),
+    (BigInt::from(1u8) << 512u32) - 1u8,
+  ] {
+    for base in [3, 10, 1000, (1 << 32) + 1, u64::MAX] {
+      let mut expected = bigint::digits_of(&value, base);
+      expected.reverse();
+      macro_rules! check {
+        ($limb:ty, $n:literal) => {{
+          let limbs = bigint::to_limbs_of::<$limb, $n>(&value, false).unwrap();
+          let x = Uint::<U512, [$limb; $n]>::from_limbs(limbs);
+          assert_eq!(x.to_base_be(base).collect::<Vec<_>>(), expected);
+        }};
+      }
+      check!(u8, 64);
+      check!(u16, 32);
+      check!(u32, 16);
+      check!(u64, 8);
+      check!(u128, 4);
+    }
+  }
+}
+
+#[test]
+fn input_raw_radices_and_partial_top_bits() {
+  type U = Uint<U129, [u8; 17]>;
+  let last = (BigUint::from(1u8) << 129u32) - 1u8;
+  for b in 2..=256 {
+    let mut be = last.to_radix_be(b);
+    let mut le = be.clone();
+    le.reverse();
+    assert_eq!(U::checked_from_radix_be(&be, b), Some(U::MAX));
+    assert_eq!(
+      <U as UnsignedDigits>::checked_from_radix_le(&le, b),
+      Some(U::MAX)
+    );
+    be.insert(0, 1);
+    le.push(1);
+    assert!(U::checked_from_radix_be(&be, b).is_none());
+    assert!(U::checked_from_radix_le(&le, b).is_none());
+  }
+  for byte in 0..=u8::MAX {
+    for radix in [2, 3, 10, 16, 128, 255, 256] {
+      let expected = (u32::from(byte) < radix).then(|| U::from(byte));
+      assert_eq!(U::checked_from_radix_be(&[0, byte], radix), expected);
+      assert_eq!(U::checked_from_radix_le(&[byte, 0], radix), expected);
+    }
+  }
+}

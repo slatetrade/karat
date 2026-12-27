@@ -19,13 +19,15 @@ use crate::{
   decimal::extract_coeff_mag_sign,
   int::{unsigned::b64, work::WorkBuf},
   layout::Token,
-  width::UintCore,
+  width::{IntCore, UintCore},
 };
 
-/// The groups of the buffer on the stack, 1240 digits.
-const STACK_GROUPS: usize = 310;
-/// The bits of an integer whose digits the buffer always holds: `2^4119 < 10^1240`.
+/// At 4119 bits the final 1240 digits need at most 310 groups,
+/// while the initial binary magnitude needs 317 slots.
 const STACK_BITS: u32 = 4119;
+const SLOT_BITS: u32 = 13;
+const SLOT_MASK: u16 = (1 << SLOT_BITS) - 1;
+const STACK_SLOTS: usize = STACK_BITS.div_ceil(SLOT_BITS) as usize;
 
 /// The most groups that a `NUMERIC` has before its point.
 const NUMERIC_GROUPS: usize = 32_768;
@@ -46,6 +48,15 @@ pub(crate) struct PgNumeric<'a> {
 }
 
 impl<'a> PgNumeric<'a> {
+  /// Count the whole place span before removing trailing zeros.
+  /// At 435412 bits both a legal and an excessive count are possible.
+  pub(super) fn integer(groups: &'a [u16], negative: bool) -> Result<Self, DbError> {
+    if groups.len() > NUMERIC_GROUPS {
+      return Err(DbError::OutOfRange);
+    }
+    Ok(Self::new(groups, 0, 0, negative))
+  }
+
   /// The value of `groups`, of which the last counts `10_000^last_weight`, negated if `negative`.
   /// It shows `dscale` fraction digits, or all that it has if those are more: a server drops the
   /// digits below the scale. Requires the weight of the first group to fit the header.
@@ -200,45 +211,164 @@ where
   ))
 }
 
-/// Calls `write` with the wire form of `value`, which has `bits` bits, negated if `negative`. An
-/// integer above `10^131072 - 1` is [`DbError::OutOfRange`].
-///
-/// The bit length of the value chooses the place of its groups before the first division: a buffer
-/// on the stack, or, above [`STACK_BITS`], one heap block.
+/// Through 1024 storage bits the fixed quotient is small and a 78-group
+/// buffer holds every integer. Both integer encoders borrow inline storage.
+#[inline]
 pub(crate) fn encode_integer<U: UintCore, T>(
   value: &U,
   bits: u32,
-  negative: bool,
   write: impl FnOnce(&PgNumeric<'_>) -> T,
 ) -> Result<T, DbError> {
-  let len = value
-    .highest_one_bits(bits, Token::new())
-    .map_or(0, |index| index + 1);
+  if const { size_of::<U>() <= 128 } {
+    return Ok(encode_small(value, false, write));
+  }
+  let len = bits - value.leading_zeros_bits(bits, Token::new());
+  encode_words(len, false, |i| value.word(i, Token::new()), write)
+}
+
+/// In a negative value the carry of complement plus one stops at
+/// the first nonzero word. Words above that one need only inversion.
+#[inline]
+pub(crate) fn encode_signed<I: IntCore<Magnitude: UintCore>, T>(
+  value: &I,
+  bits: u32,
+  write: impl FnOnce(&PgNumeric<'_>) -> T,
+) -> Result<T, DbError> {
+  let negative = value.is_negative(Token::new());
+  if const { size_of::<I>() <= 128 } {
+    return Ok(encode_small(
+      &value.unsigned_abs(Token::new()),
+      negative,
+      write,
+    ));
+  }
+  if !negative {
+    let len = bits - value.leading_zeros_bits(bits, Token::new());
+    return encode_words(len, false, |i| value.word(i, Token::new()), write);
+  }
+  let first = (value.trailing_zeros_bits(bits, Token::new()) / 64) as usize;
+  let word = |i| {
+    let raw = value.word(i, Token::new());
+    if i <= first { raw.wrapping_neg() } else { !raw }
+  };
+  let mut last = (bits.div_ceil(64) - 1) as usize;
+  while last > first && word(last) == 0 {
+    last -= 1;
+  }
+  let len = last as u32 * 64 + (64 - word(last).leading_zeros());
+  encode_words(len, true, word, write)
+}
+
+#[inline]
+fn encode_small<U: UintCore, T>(
+  value: &U,
+  negative: bool,
+  write: impl FnOnce(&PgNumeric<'_>) -> T,
+) -> T {
+  let mut groups = [0u16; 78];
+  let start = fill_groups(value, &mut groups);
+  write(&PgNumeric::new(&groups[start..], 0, 0, negative))
+}
+
+fn encode_words<T>(
+  len: u32,
+  negative: bool,
+  word: impl Fn(usize) -> u64,
+  write: impl FnOnce(&PgNumeric<'_>) -> T,
+) -> Result<T, DbError> {
+  if len > NUMERIC_BITS {
+    return Err(DbError::OutOfRange);
+  }
+  if len <= 64 {
+    return Ok(encode_small(&word(0), negative, write));
+  }
+  let slots = len.div_ceil(SLOT_BITS) as usize;
+  let run = |storage: &mut [u16]| {
+    let groups = &mut storage[..slots];
+    pack(groups, word);
+    let start = convert_groups(groups);
+    Ok(write(&PgNumeric::integer(&groups[start..], negative)?))
+  };
   if len <= STACK_BITS {
-    encode_in(value, negative, &mut [0u16; STACK_GROUPS], write)
-  } else if len <= NUMERIC_BITS {
-    // A group holds more than 13 bits.
-    let mut groups = WorkBuf::new(vec![0u16; len as usize / 13 + 1]);
-    encode_in(value, negative, &mut groups, write)
+    run(&mut [0; STACK_SLOTS])
   } else {
-    Err(DbError::OutOfRange)
+    let mut storage = WorkBuf::new(vec![0; slots]);
+    run(&mut storage)
   }
 }
 
-/// [`encode_integer`] with the zeroed `groups` as the place of the groups. Requires them to hold
-/// every digit of `value`.
-fn encode_in<U: UintCore, T>(
-  value: &U,
-  negative: bool,
-  groups: &mut [u16],
-  write: impl FnOnce(&PgNumeric<'_>) -> T,
-) -> Result<T, DbError> {
-  let start = fill_groups(value, groups);
-  let groups = &groups[start..];
-  if groups.len() > NUMERIC_GROUPS {
-    return Err(DbError::OutOfRange);
+/// Pack a zero-extended magnitude low end first. Before a refill at
+/// most 12 bits remain, so adding a word always fits the reservoir.
+fn pack(slots: &mut [u16], word: impl Fn(usize) -> u64) {
+  let mut reservoir = 0u128;
+  let mut live = 0;
+  let mut i = 0;
+  for slot in slots {
+    if live < SLOT_BITS {
+      reservoir |= u128::from(word(i)) << live;
+      live += 64;
+      i += 1;
+    }
+    *slot = reservoir as u16 & SLOT_MASK;
+    reservoir >>= SLOT_BITS;
+    live -= SLOT_BITS;
   }
-  Ok(write(&PgNumeric::new(groups, 0, 0, negative)))
+}
+
+/// Divide four base-8192 slots at a time by 10^16. A leading partial
+/// block has at most 39 bits, so it starts the remainder. Each further
+/// window is below 10^16 * 2^52. Its normalized high word is below D
+/// and its quotient fits in the same four slots.
+fn take_four(slots: &mut [u16]) -> u64 {
+  const SHIFT: u32 = CHUNK.leading_zeros();
+  const D: u64 = CHUNK << SHIFT;
+  const V: u64 = b64::reciprocal(D);
+
+  let (blocks, high) = slots.as_chunks_mut::<4>();
+  let mut rem = 0u64;
+  for &slot in high.iter().rev() {
+    rem = (rem << SLOT_BITS) | u64::from(slot);
+  }
+  for block in blocks.iter_mut().rev() {
+    let [a, b, c, d] = (*block).map(u64::from);
+    let part = a | (b << 13) | (c << 26) | (d << 39);
+    let window = ((u128::from(rem) << 52) | u128::from(part)) << SHIFT;
+    let (q, r) = b64::div_2by1((window >> 64) as u64, window as u64, D, V);
+    *block = [
+      q as u16 & SLOT_MASK,
+      (q >> 13) as u16 & SLOT_MASK,
+      (q >> 26) as u16 & SLOT_MASK,
+      (q >> 39) as u16,
+    ];
+    rem = r >> SHIFT;
+  }
+  rem
+}
+
+/// Replace the packed magnitude with the suffix of big-endian groups.
+/// Since 10^16 > 2^52, a step frees at least four slots or ends the
+/// conversion. The last remainder needs at most as many groups as the
+/// remaining magnitude had slots, since 10000 > 8192.
+fn convert_groups(storage: &mut [u16]) -> usize {
+  let mut used = storage.len();
+  let mut start = used;
+  while used != 0 {
+    let mut chunk = take_four(&mut storage[..used]);
+    used = used.saturating_sub(4);
+    while used != 0 && storage[used - 1] == 0 {
+      used -= 1;
+    }
+    for _ in 0..4 {
+      if used == 0 && chunk == 0 {
+        break;
+      }
+      start -= 1;
+      debug_assert!(start >= used);
+      storage[start] = (chunk % NBASE) as u16;
+      chunk /= NBASE;
+    }
+  }
+  start
 }
 
 /// The number in `raw`, in PostgreSQL's binary format for the built-in type `oid`: exact

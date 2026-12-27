@@ -2,6 +2,13 @@
 
 BREAKING CHANGES
 
+- With `std` or `alloc`, serde's integer byte helpers can take a temporary block above
+  `WORK_STACK` on heap storage or with `small-stack`. A borrowed input needs no byte buffer.
+- A wide integer reader can allocate one temporary block of working space under `WORK_STACK`,
+  even if the input eventually fails its range check. Only success allocates a result.
+- For a nonzero heap integer, `to_base_le` now allocates a private copy. Wide integer
+  formatting and collected output can also allocate one block of working space under the
+  same limits as arithmetic.
 - The `postgres-types` integration reports `DbError`, which gains `UnexpectedType` and
   `ScaleTooLarge` (with `is_unexpected_type` and `is_scale_too_large`), in place of `PgNumericError`
   and `TryFromSliceError`. `PgNumericError` is removed.
@@ -192,12 +199,30 @@ FEATURES
   The `eip55` feature adds checked Ethereum address conversions.
   With `bs58`, `FixedBytes` and `FixedHash` gain `from_js_base58` and `to_js_base58` for plain
   Base58 strings.
+- `Uint` and `Int` compute wide square roots by divide and conquer. Other roots refine a
+  root of the high bits by Newton's method or find a short root bit by bit. The roots share
+  one working space across all steps and follow `WORK_STACK` on heap storages and with
+  `small-stack`. The inherent methods of inline integers remain `const fn`s.
+- `Uint` and `Int` narrow wide integer logarithms to at most two possible exponents and decide
+  between them by comparing one exact power. `ilog10`, `ilog` and their checked forms follow
+  `WORK_STACK` on heap storages and with `small-stack`, except that `ilog` and `checked_ilog` for
+  one-limb bases other than ten in storage up to 1024 bits keep their two arrays on the stack
+  (at most 256 bytes together). `ilog2` needs no working space.
+- `Uint` and `Int` convert wide decimal and radix output by divide and conquer. Decimal and
+  exponent formatting and collected digits can use one temporary block under `WORK_STACK`.
+  Power-of-two radixes read bits directly. `to_base_le` owns one private allocation for a
+  nonzero heap integer, and advancing the iterator allocates nothing.
+- `Uint`, `Int` and their nonzero forms read integer text with bounded prefix checks. Byte
+  digits and text in power-of-two radixes pack directly, and wide inputs in other radixes
+  can use divide and conquer. Base iterators are read once. Inline parsing stays `const`.
+- Serde reads separated `ruint` digits directly. GraphQL reads signed hexadecimal without
+  copying the input, and `CanonicalText` checks integer spelling before allocating a result.
+  PostgreSQL integer `NUMERIC` conversion reuses its group buffer for wide magnitudes.
 
 PERFORMANCE
 
 - Integer text and digit-slice parsing (`from_str_radix`, `FromStr`, `n!`, `checked_from_radix_be`
-  and `checked_from_radix_le`) skips leading zeros before chunking, avoiding limb passes for zero
-  prefixes.
+  and `checked_from_radix_le`) avoids limb passes for leading zeros.
 
 FIXES
 

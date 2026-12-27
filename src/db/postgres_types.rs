@@ -30,7 +30,9 @@ use super::{
   bytes::{read_bits, read_seq},
   float::FitsReal,
   number::FromNumber,
-  pg_wire::{PgNumeric, binary_number, encode_decimal, encode_integer, encode_scaled},
+  pg_wire::{
+    PgNumeric, binary_number, encode_decimal, encode_integer, encode_scaled, encode_signed,
+  },
   sealed::FitsCoefficient,
 };
 use crate::{
@@ -39,7 +41,6 @@ use crate::{
   NonZeroUintRepr, Rounded, RoundingPolicy, Saturating, Scaled, Storage, Uint, UintRepr, Wrapping,
   integer::{Parts, byte_count},
   layout::Token,
-  width::IntCore,
 };
 
 /// Stack chunk size used when streaming `BYTEA` payloads wider than one chunk into `BytesMut`.
@@ -451,8 +452,7 @@ where
       }
       Type::NUMERIC => {
         let inline = self.repr.inline(Token::new());
-        encode_integer(inline, B::U32, false, |numeric| write_numeric(numeric, out))
-          .map_err(box_err)
+        encode_integer(inline, B::U32, |numeric| write_numeric(numeric, out)).map_err(box_err)
       }
       _ => Err(Box::new(WrongType::new::<Self>(ty.clone()))),
     }
@@ -494,12 +494,7 @@ where
       }
       Type::NUMERIC => {
         let inline = self.repr.inline(Token::new());
-        let negative = inline.is_negative(Token::new());
-        let mag = inline.unsigned_abs(Token::new());
-        encode_integer(&mag, B::U32, negative, |numeric| {
-          write_numeric(numeric, out)
-        })
-        .map_err(box_err)
+        encode_signed(inline, B::U32, |numeric| write_numeric(numeric, out)).map_err(box_err)
       }
       _ => Err(Box::new(WrongType::new::<Self>(ty.clone()))),
     }
