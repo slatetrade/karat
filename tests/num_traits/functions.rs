@@ -221,8 +221,9 @@ fn integer_decode_gives_the_value_back() {
 fn integer_decode_of_the_wide_formats() {
   macro_rules! rows {
     ($($format:ident $bits:literal => $expected:expr;)+) => {$(
-      let x = $format::from_bits($bits);
-      assert_eq!(FloatCore::integer_decode(x), $expected, "{} {:#x}", stringify!($format), $bits);
+      let bits: u128 = $bits;
+      let decoded = FloatCore::integer_decode($format::from_bits(bits));
+      assert_eq!(decoded, $expected, "{} {bits:#x}", stringify!($format));
     )+};
   }
   rows! {
