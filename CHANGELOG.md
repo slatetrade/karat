@@ -181,7 +181,8 @@ FEATURES
   `sin_cos`, `sin_pi`, `cos_pi`, `tan_pi`, `sin_cos_pi`, `asin`, `acos`, `atan`, `asin_pi`,
   `acos_pi`, `atan_pi`, `atan2`, `atan2_pi`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`,
   `hypot` and `recip_sqrt`, to nearest, ties to even, and the `_round` form of each, as `exp_round`,
-  in every `RoundingMode`. They are `const fn`s of every storage that round the exact value once.
+  in every `RoundingMode`. The `_status` form, as `exp_status`, gives the exceptions of IEEE 754
+  beside the result. They are `const fn`s of every storage that round the exact value once.
   `FloatMaths` has them for generic code, and for `f32` and `f64`.
 
 PERFORMANCE
