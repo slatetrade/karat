@@ -42,6 +42,8 @@ std = [
   "zerocopy?/std",
   "zeroize?/std",
   "alloy-primitives?/std",
+  "js-sys?/std",
+  "wasm-bindgen?/std",
 ]
 # Moves working space above `WORK_STACK` for inline integers' operators and trait methods onto the
 # heap when `std` or `alloc` is also enabled.
@@ -140,6 +142,8 @@ alloy-primitives = ["dep:alloy-primitives"]
 # `async-graphql` (`7`) without its default features: collision-free GraphQL scalar implementations
 # on hosted targets.
 async-graphql = ["dep:async-graphql"]
+# Both bindings link alloc on the JavaScript target. Neither turns on a tier of karat.
+wasm = ["dep:wasm-bindgen", "dep:js-sys"]
 
 [dependencies]
 thiserror = { version = "2", default-features = false }
@@ -176,6 +180,10 @@ zeroize = { version = "1", default-features = false, optional = true }
 alloy-primitives = { version = "1", default-features = false, optional = true }
 schemars = { version = "1", default-features = false, optional = true }
 triomphe = { version = "0.1", default-features = false, optional = true }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+js-sys = { version = "0.3", default-features = false, optional = true }
+wasm-bindgen = { version = "0.2", default-features = false, optional = true }
 
 [dev-dependencies]
 bigdecimal = "0.4"

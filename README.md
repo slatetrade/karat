@@ -333,6 +333,7 @@ The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, Decim
 | `zerocopy` | No | `IntoBytes`, `Immutable`, `KnownLayout` and `Unaligned` of `zerocopy` 0.8 for the inline storages: the bytes of a value, without the way back; turns on no tier |
 | `alloy-primitives` | No | Lossless `From` conversions both ways between `Uint`, `Int`, `FixedBits`, `FixedBytes`, `FixedHash` and the `alloy-primitives` 1 types of the same width, in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere) |
 | `async-graphql` | No | GraphQL scalars of `async-graphql` 7, with names that do not collide, for the integers, decimals, bits, byte arrays and hashes in `Send + Sync` storages, on hosted targets |
+| `wasm` | No | Exact conversions through `traits::WasmValue` on `wasm32-unknown-unknown`. Integers use JavaScript bigints and prices use strings. The bindings link `alloc` without enabling a karat heap tier. |
 
 `std` and `alloc` are independent tiers — neither enables the other, `small-stack` changes nothing without `std` or `alloc`, and no optional dependency feature enables `std` or `alloc`.
 
