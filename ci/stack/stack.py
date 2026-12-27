@@ -111,6 +111,9 @@ UINT_OPS = [
     ("nth_root", "nth_root"),
     ("cube_root", "nth_root(3)"),
     ("large_degree", "nth_root(bits/2)"),
+    ("ilog10", "ilog10"),
+    ("ilog", "ilog"),
+    ("ilog_wide", "ilog (half-width base)"),
     ("display", "Display"),
     ("from_str_radix", "from_str_radix"),
     ("to_base_le", "to_base_le"),
@@ -123,6 +126,9 @@ INT_OPS = [
     ("isqrt", "isqrt"),
     ("nth_root", "nth_root"),
     ("cube_root", "nth_root(3)"),
+    ("ilog10", "ilog10"),
+    ("ilog", "ilog"),
+    ("ilog_wide", "ilog (half-width base)"),
 ]
 DEC_OPS = [
     ("add", "checked_add"),
@@ -2631,6 +2637,14 @@ class StackSelfTests(unittest.TestCase):
                     m -= degree * (r // 2)
                     levels += 1
                 self.assertGreaterEqual(k.lift, levels)
+
+    def test_log_depths(self) -> None:
+        # Only the multiplication and square kernels inside the power recurse.
+        for op in ("ilog10", "ilog", "ilog_wide"):
+            for width in INT_WIDTHS:
+                self.assertEqual(probe_depths(width, op), recursion_depth(width))
+                self.assertIn(op, dict(UINT_OPS))
+                self.assertIn(op, dict(INT_OPS))
 
     def test_work_stack_object(self) -> None:
         table = SymbolTable()

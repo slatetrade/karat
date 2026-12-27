@@ -679,9 +679,16 @@ jobs:
         cargo test --test async_graphql --no-default-features --features async-graphql,triomphe
         cargo test --doc --features alloy-primitives
         cargo test --doc --features async-graphql
-    - name: Run the arithmetic tests without overflow checks and the Full tier of the integer serde and triomphe tests
+    - name: Run the Full tier of integer arithmetic, limb roots and logarithms, serde and triomphe
       if: matrix.part == 1
-      run: cargo test --release --lib --features serde,triomphe,portable-atomic integer::arithmetic
+      run: >-
+        cargo test --release --lib --features serde,triomphe,portable-atomic --
+        integer::arithmetic
+        roots_match_big_integers square_root_correction_and_full_quotient_digit
+        normalized_root_division_preserves_the_quotient_bit square_root_normalization
+        root_lifts_and_search_in_their_working_space root_workspace_bounds
+        capped_powers_and_a_wide_gap_divisor root_on_each_side_of_a_perfect_power
+        logarithms_match_big_integers limb_logs_
     # A process of its own, with the features of the step before, so that nothing is built again:
     # the tests of the integers and those of the decimals each capture panics with a hook that they
     # install, and a panic that fell while the other hook was being installed would not be captured.

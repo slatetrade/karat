@@ -3,6 +3,39 @@
 //! (`operators`); in the heap build on `Box` storages from 256 bits (`box`), and in the
 //! `small-stack` build through the inline operators and traits with `alloc`.
 
+// An odd half-width base rules out the power-of-two shortcut.
+#[cfg(not(feature = "alloc"))]
+macro_rules! logarithms {
+  ($family:literal, $path:literal, $bits:literal, $ty:ty) => {
+    probe!($family, $path, "ilog10", $bits, l 0, p 0;
+      fn(a: &$ty) a.ilog10());
+    probe!($family, $path, "ilog", $bits, l 0, p 0;
+      fn(a: &$ty, base: &$ty) a.ilog(base));
+    probe!($family, $path, "ilog_wide", $bits, l 0, p 0;
+      fn(a: &$ty) {
+        const BASE: $ty = <$ty>::ONE.wrapping_shl($bits / 2 - 1).wrapping_add(&<$ty>::ONE);
+        a.ilog(&BASE)
+      });
+  };
+}
+
+// Borrow both operands to exclude construction of a box from the measured chain.
+macro_rules! trait_logarithms {
+  ($family:literal, $path:literal, $bits:literal, $ty:ty) => {
+    probe!($family, $path, "ilog10", $bits, l 0, p 0;
+      fn(a: &$ty) <$ty as IntegerMath>::ilog10(a));
+    probe!($family, $path, "ilog", $bits, l 0, p 0;
+      fn(a: &$ty, base: &$ty) <$ty as IntegerMath>::ilog(a, base));
+    probe!($family, $path, "ilog_wide", $bits, l 0, p 0;
+      fn(a: &$ty, base: &$ty) {
+        if base.leading_zeros() != $bits / 2 || !base.bit(0) {
+          return;
+        }
+        <$ty as IntegerMath>::ilog(a, base)
+      });
+  };
+}
+
 #[cfg(not(feature = "alloc"))]
 mod inherent {
   use karat::{
@@ -34,6 +67,8 @@ mod inherent {
         fn(a: &$i, degree: u32) a.nth_root(degree));
       probe!("int", "inherent", "cube_root", $bits, l 1, p 1;
         fn(a: &$i) a.nth_root(3));
+      logarithms!("uint", "inherent", $bits, $u);
+      logarithms!("int", "inherent", $bits, $i);
       probe!("uint", "inherent", "from_str_radix", $bits, l 1, p 1;
         fn(text: &str) <$u>::from_str_radix(text, 10));
       probe!("uint", "inherent", "from_radix_be", $bits, l 1, p 1;
@@ -94,6 +129,8 @@ mod operators {
         fn(a: &$i, degree: u32) <$i as IntegerMath>::nth_root(a, degree));
       probe!("int", "operators", "cube_root", $bits, l 1, p 1;
         fn(a: &$i) <$i as IntegerMath>::nth_root(a, 3));
+      trait_logarithms!("uint", "operators", $bits, $u);
+      trait_logarithms!("int", "operators", $bits, $i);
       probe!("uint", "operators", "display", $bits, l 0, p 0;
         fn(a: &$u, f: &mut fmt::Formatter<'_>) fmt::Display::fmt(a, f));
       probe!("uint", "operators", "from_str_radix", $bits, l 1, p 1;
@@ -155,7 +192,7 @@ mod heap {
 
   use karat::{
     Int, Uint,
-    traits::{CheckedOps, FixedInteger, IntegerMath, UnsignedDigits, WrappingOps},
+    traits::{CheckedOps, FixedInteger, IntegerBits, IntegerMath, UnsignedDigits, WrappingOps},
     typenum::{U256, U512, U1024, U2048, U4096, U8192, U16384, U32768, U65536},
   };
 
@@ -184,6 +221,8 @@ mod heap {
         fn(a: &$i, degree: u32) <$i as IntegerMath>::nth_root(a, degree));
       probe!("int", "box", "cube_root", $bits, l 1, p 0;
         fn(a: &$i) <$i as IntegerMath>::nth_root(a, 3));
+      trait_logarithms!("uint", "box", $bits, $u);
+      trait_logarithms!("int", "box", $bits, $i);
       probe!("uint", "box", "display", $bits, l 0, p 0;
         fn(a: &$u, f: &mut fmt::Formatter<'_>) fmt::Display::fmt(a, f));
       probe!("uint", "box", "from_str_radix", $bits, l 1, p 0;
