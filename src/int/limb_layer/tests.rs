@@ -16,6 +16,60 @@
 /// for an upper layer over the lower layer `m`.
 macro_rules! limb_layer_tests {
   (@output_tree) => {
+    #[test]
+    fn limb_input_tree_in_exact_space() {
+      if cfg!(miri) {
+        return;
+      }
+      for radix in 3u32..=255 {
+        if radix.is_power_of_two()
+          || (!bigint::tier().is_full() && ![3, 10, 36, 139, 255].contains(&radix))
+        {
+          continue;
+        }
+        let group = input_group(radix);
+        let c = BigInt::from(group.power);
+        let at = c.pow(128);
+        for value in [&at - 1u8, at.clone(), &at + 1u8, &at + c.pow(32) + 1u8] {
+          let mut digits = value.magnitude().to_radix_be(radix);
+          let limit = input::Limit::new(value.bits() as u32, false, false);
+          for be in [true, false] {
+            if !be {
+              digits.reverse();
+            }
+            let src = input::Input::raw(&digits, radix, be);
+            let plan = input_plan::<1024, false>(src, limit, None).unwrap();
+            let k = group.slots(plan.scan);
+            let need = input_need(k);
+            assert!(need <= 8 * limit.capacity().div_ceil(B) as usize);
+            let mut work = vec![HIGH; need + 2];
+            let used = input_tree_in(src, plan, limit, &mut work[1..=need]).unwrap();
+            assert_eq!((work[0], work[need + 1]), (HIGH, HIGH));
+            assert_eq!(bigint::from_limbs(&work[1..=used], false), value, "radix {radix}");
+          }
+        }
+      }
+
+      // All twos in base three at the count cap represent more than N+1
+      // limbs. An invalid suffix must not hide that overflow.
+      let limit = input::Limit::new(65536, false, false);
+      let group = input_group(3);
+      let mut bytes = vec![b'2'; group.cap(limit) as usize];
+      bytes.push(b'!');
+      let src = input::Input::text(&bytes, 3, false);
+      let plan = input_plan::<1024, false>(src, limit, None).unwrap();
+      let mut work = vec![HIGH; input_need(group.slots(plan.scan))];
+      assert_eq!(input_tree_in(src, plan, limit, &mut work), Err(parse_errors::POS_OVERFLOW));
+      assert!((BigInt::from(3u8).pow(bytes.len() as u32 - 1) - 1u8).bits() > 65536 + u64::from(B));
+
+      // Even the N+1 low limbs can all be zero at an admissible digit count.
+      let mut text = (BigInt::from(1u8) << (65536 + B)).to_str_radix(3);
+      text.push('!');
+      let src = input::Input::text(text.as_bytes(), 3, false);
+      let plan = input_plan::<1024, false>(src, limit, None).unwrap();
+      assert_eq!(input_tree_in(src, plan, limit, &mut work), Err(parse_errors::POS_OVERFLOW));
+    }
+
     fn check_output_tree(x: &[Limb], radix: u32) {
       let bits = slice_bits(x);
       let a = bits.div_ceil(B) as usize;
@@ -86,6 +140,38 @@ macro_rules! limb_layer_tests {
 
     /// The limb with only its top bit set.
     const HIGH: Limb = 1 << (B - 1);
+
+    #[test]
+    fn limb_input_plan_at_thresholds() {
+      if cfg!(miri) {
+        return;
+      }
+      assert_eq!(INPUT_LIMBS, if B == 128 { 375 } else { 750 });
+      let limit = input::Limit::new(1024 * B, false, false);
+      let before = bigint::max(INPUT_BITS, false);
+      let digits = bigint::ilog(&before, &BigInt::from(10u8)).unwrap() as usize;
+      for count in [digits, digits + 1] {
+        let mut text = vec![b'0'; 63];
+        text.extend(core::iter::repeat_n(b'9', count));
+        let src = input::Input::text(&text, 10, false);
+        let plan = input_plan::<1024, false>(src, limit, None).unwrap();
+        assert_eq!(plan.bits > INPUT_BITS, count > digits);
+        assert_eq!(plan.scan.start, 63);
+        assert_eq!(plan.scan.count, count as u64);
+      }
+      for radix in 3u32..=255 {
+        if radix.is_power_of_two() {
+          continue;
+        }
+        let group = input_group(radix);
+        let u = B.max(64);
+        assert!(group.power.ilog2() >= u - 8);
+        let k = group.cap(limit) / u64::from(group.width);
+        let j = output::low_span(k as usize);
+        let capacity = 8 * 1024 * u64::from(B) / u64::from(u);
+        assert!(4 * k + k / 2 + 2 * j as u64 - 1 <= capacity);
+      }
+    }
 
     #[test]
     fn limb_output_replaces_only_the_divided_words() {

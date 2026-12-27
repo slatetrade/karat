@@ -1786,3 +1786,193 @@ fn output_stops_at_the_first_writer_error() {
     assert!(f.failed);
   }
 }
+
+/// Check syntax before each multiply, then check the exact new prefix.
+/// Up to three digits in base 36 and all 16-bit limits fit comfortably in i32.
+fn reference_prefix(text: &[u8], radix: u32, bits: u32, signed: bool) -> Result<i32, IntErrorKind> {
+  let (negative, digits) = match text {
+    [] => return Err(IntErrorKind::Empty),
+    [b'+' | b'-'] => return Err(IntErrorKind::InvalidDigit),
+    [b'+', rest @ ..] => (false, rest),
+    [b'-', rest @ ..] if signed => (true, rest),
+    _ => (false, text),
+  };
+  let (lo, hi) = if bits == 0 {
+    (0, 0)
+  } else if signed {
+    (-(1i32 << (bits - 1)), (1i32 << (bits - 1)) - 1)
+  } else {
+    (0, (1i32 << bits) - 1)
+  };
+  let mut value = 0i32;
+  for &b in digits {
+    let digit = char::from(b)
+      .to_digit(radix)
+      .ok_or(IntErrorKind::InvalidDigit)? as i32;
+    value = value * radix as i32 + if negative { -digit } else { digit };
+    if value < lo {
+      return Err(IntErrorKind::NegOverflow);
+    }
+    if value > hi {
+      return Err(IntErrorKind::PosOverflow);
+    }
+  }
+  Ok(value)
+}
+
+#[test]
+fn integer_input_all_short_strings() {
+  use crate::{int, layout::Work};
+  if !tier().is_full() {
+    return;
+  }
+  const ALPHABET: &[u8] = b"019aZ+-_!";
+  for len in 0..=3 {
+    let mut bytes = [0; 3];
+    for mut code in 0..ALPHABET.len().pow(len) {
+      let text = &mut bytes[..len as usize];
+      for byte in text.iter_mut() {
+        *byte = ALPHABET[code % ALPHABET.len()];
+        code /= ALPHABET.len();
+      }
+      for radix in 2..=36 {
+        for bits in 0..=16 {
+          let u = reference_prefix(text, radix, bits, false);
+          let i = reference_prefix(text, radix, bits, true);
+          let unsigned = |a| i32::from(u16::from_le_bytes(a));
+          let signed = |a| i32::from(i16::from_le_bytes(a));
+          assert_eq!(
+            kind(int::u16::from_str_radix_bits(text, radix, bits)).map(i32::from),
+            u
+          );
+          assert_eq!(
+            kind(int::i16::from_str_radix_bits(text, radix, bits)).map(i32::from),
+            i
+          );
+          assert_eq!(
+            kind(int::unsigned::b8::from_str_radix_bits::<2>(
+              text, radix, bits
+            ))
+            .map(unsigned),
+            u,
+            "{text:?} radix {radix} unsigned {bits}"
+          );
+          assert_eq!(
+            kind(int::signed::b8::from_str_radix_bits::<2>(text, radix, bits)).map(signed),
+            i,
+            "{text:?} radix {radix} signed {bits}"
+          );
+          let at = |sign| {
+            int::unsigned::b8::from_str_radix_bits_at::<2>(text, radix, bits, sign, Work::Heap)
+          };
+          assert_eq!(kind(at(false)).map(unsigned), u);
+          assert_eq!(kind(at(true)).map(signed), i);
+        }
+      }
+    }
+  }
+}
+
+#[test]
+#[deny(long_running_const_eval)]
+fn integer_input_constants_at_256_bits() {
+  const MAX: &str =
+    "115792089237316195423570985008687907853269984665640564039457584007913129639935";
+  const MIN: &str =
+    "-57896044618658097711785492504343953926634992332820282019728792003956564819968";
+  const DIGITS: [u8; 78] = {
+    let mut data = [0; 78];
+    let mut i = 0;
+    while i < 78 {
+      data[i] = MAX.as_bytes()[i] - b'0';
+      i += 1;
+    }
+    data
+  };
+  macro_rules! check {
+    ($limb:ty,$n:literal) => {{
+      type U = Uint<U256, [$limb; $n]>;
+      type I = Int<U256, [$limb; $n]>;
+      const UNSIGNED: Result<U, ParseIntError> = U::from_str_radix(MAX, 10);
+      const SIGNED: Result<I, ParseIntError> = I::from_str_radix(MIN, 10);
+      const RAW: Option<U> = U::checked_from_radix_be(&DIGITS, 10);
+      const LITERAL: U =
+        crate::n!(115792089237316195423570985008687907853269984665640564039457584007913129639935);
+      assert_eq!(UNSIGNED, Ok(U::MAX));
+      assert_eq!(SIGNED, Ok(I::MIN));
+      assert_eq!(RAW, Some(U::MAX));
+      assert_eq!(LITERAL, U::MAX);
+      for (text, err) in [
+        (format!("{MAX}!"), IntErrorKind::InvalidDigit),
+        (format!("{MAX}0!"), IntErrorKind::PosOverflow),
+        (
+          format!("{}!", BigInt::from(1u8) << 256u32),
+          IntErrorKind::PosOverflow,
+        ),
+      ] {
+        assert_eq!(kind(U::from_str_radix(&text, 10)), Err(err));
+        assert_eq!(kind(text.parse::<U>()), Err(err));
+      }
+      assert_eq!(
+        kind(format!("{MIN}!").parse::<I>()),
+        Err(IntErrorKind::InvalidDigit)
+      );
+      let past = format!("-{}!", (BigInt::from(1u8) << 255u32) + 1u8);
+      assert_eq!(kind(past.parse::<I>()), Err(IntErrorKind::NegOverflow));
+    }};
+  }
+  check!(u8, 32);
+  check!(u16, 16);
+  check!(u32, 8);
+  check!(u64, 4);
+  check!(u128, 2);
+}
+
+#[test]
+fn integer_input_wide_boundaries() {
+  if !tier().is_full() {
+    return;
+  }
+  let limit = BigInt::from(1u8) << 65535u32;
+  let max = (&limit << 1u32) - 1u8;
+  let min = format!("-{limit}");
+  let too_negative = format!("-{}!", &limit + 1u8);
+  let decimal = max.to_string();
+  let raw = max.magnitude().to_radix_be(10);
+  let mut le = raw.clone();
+  le.reverse();
+  macro_rules! check {
+    ($limb:ty, $n:literal, $parse:ident) => {{
+      type U = Uint<typenum::U65536, [$limb; $n]>;
+      type I = Int<typenum::U65536, [$limb; $n]>;
+      assert_eq!(decimal.parse::<U>(), Ok(U::MAX));
+      assert_eq!(U::from_str_radix(&decimal, 10), Ok(U::MAX));
+      assert_eq!(min.parse::<I>(), Ok(I::MIN));
+      assert_eq!(
+        kind(too_negative.parse::<I>()),
+        Err(IntErrorKind::NegOverflow)
+      );
+      assert_eq!(
+        kind(format!("{decimal}!").parse::<U>()),
+        Err(IntErrorKind::InvalidDigit)
+      );
+      assert_eq!(U::checked_from_radix_be(&raw, 10), Some(U::MAX));
+      assert_eq!(
+        <U as UnsignedDigits>::checked_from_radix_le(&le, 10),
+        Some(U::MAX)
+      );
+      let text = max.to_str_radix(3);
+      assert_eq!(<U as FixedInteger>::from_str_radix(&text, 3), Ok(U::MAX));
+      let separated = decimal.replace('9', "9__");
+      assert_eq!(
+        crate::integer::literal::$parse::<typenum::U65536, $n>(&separated),
+        Ok(U::MAX)
+      );
+    }};
+  }
+  check!(u8, 8192, parse_array_u8);
+  check!(u16, 4096, parse_array_u16);
+  check!(u32, 2048, parse_array_u32);
+  check!(u64, 1024, parse_array_u64);
+  check!(u128, 512, parse_array_u128);
+}

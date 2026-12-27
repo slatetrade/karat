@@ -772,8 +772,8 @@ mod boxed {
     allocates!(1, 0; std::iter::empty::<&Boxed>().product::<Boxed>());
   }
 
-  /// Each way of building an integer allocates once: zero in zeroed memory, and every other value
-  /// from its array. `clone` allocates the copy.
+  /// Each constructor allocates its result once. Parsing a value above the scalar
+  /// range can also take working space. `clone` allocates the copy.
   #[test]
   fn construction_allocates_once() {
     let zeroed = ZEROED.get();
@@ -790,7 +790,8 @@ mod boxed {
     allocates!(1, 0; <BoxedInt as FixedInteger>::min_value());
     allocates!(1, 0; Boxed::from(5u64));
     allocates!(1, 0; Boxed::checked_cast_from(5u64));
-    let parsed = allocates!(1, 0; "340282366920938463463374607431768211456".parse::<Boxed>());
+    let parsed =
+      allocates!(1 + WORK, WORK; "340282366920938463463374607431768211456".parse::<Boxed>());
     assert!(parsed.is_ok());
     let inline = black_box(Inline::from(5u64));
     allocates!(1, 0; Boxed::widen_from(&inline));
@@ -1971,7 +1972,7 @@ macro_rules! shared_storage {
         allocates!(1, 0; std::iter::empty::<&Shared>().product::<Shared>());
       }
 
-      /// Each way of building an integer allocates once.
+      /// One result allocation per constructor, plus any temporary parsing block.
       #[test]
       fn construction_allocates_once() {
         allocates!(1, 0; <Shared as FixedInteger>::zero());
@@ -1982,7 +1983,8 @@ macro_rules! shared_storage {
         allocates!(1, 0; <SharedInt as FixedInteger>::min_value());
         allocates!(1, 0; Shared::from(5u64));
         allocates!(1, 0; Shared::checked_cast_from(5u64));
-        let parsed = allocates!(1, 0; "340282366920938463463374607431768211456".parse::<Shared>());
+        let parsed =
+          allocates!(1 + WORK, WORK; "340282366920938463463374607431768211456".parse::<Shared>());
         assert!(parsed.is_ok());
         let inline = black_box(Inline::from(5u64));
         allocates!(1, 0; Shared::widen_from(&inline));
@@ -3275,6 +3277,92 @@ mod working_space {
   /// Returns an observed 4096-bit boxed integer with `len` significant limbs.
   fn boxed4096(len: usize, low: u64) -> Boxed4096 {
     black_box(Boxed4096::from_limbs(limbs_at(len, low)))
+  }
+
+  #[test]
+  fn input_distinguishes_early_and_late_failure() {
+    use core::num::IntErrorKind;
+
+    let max = black_box(Inline::MAX.to_string());
+    let invalid = format!("{max}!");
+    let excess = format!("{max}0!");
+    let long = format!("{}!", "9".repeat(10_000));
+    let padded = format!("{}7", "0".repeat(10_000));
+    assert!(allocates!(1, 0; padded.parse::<Boxed256>()).is_ok());
+    assert!(allocates!(0, 0; long.parse::<Boxed256>()).is_err());
+    assert!(allocates!(0, 0; "x".parse::<Boxed256>()).is_err());
+    assert!(allocates!(1 + WORK, WORK; max.parse::<Boxed256>()).is_ok());
+    let e = allocates!(WORK, WORK; invalid.parse::<Boxed256>()).unwrap_err();
+    assert_eq!(*e.kind(), IntErrorKind::InvalidDigit);
+    let e = allocates!(WORK, WORK; excess.parse::<Boxed256>()).unwrap_err();
+    assert_eq!(*e.kind(), IntErrorKind::PosOverflow);
+    assert!(allocates!(1 + WORK, WORK; Boxed256::from_str_radix(&max,10)).is_ok());
+    let min = black_box(Inline256Int::MIN.to_string());
+    assert!(allocates!(1 + WORK, WORK; min.parse::<Boxed256Int>()).is_ok());
+    let low = format!("{min}0!");
+    let e = allocates!(WORK, WORK; low.parse::<Boxed256Int>()).unwrap_err();
+    assert_eq!(*e.kind(), IntErrorKind::NegOverflow);
+    let binary = "f".repeat(64);
+    assert!(allocates!(1, 0; Boxed256::from_str_radix(&binary,16)).is_ok());
+    assert_eq!(
+      allocates!(0, 0; Inline::from_str_radix(&max,10)).unwrap(),
+      Inline::MAX
+    );
+    assert_eq!(
+      allocates!(INLINE_WORK, INLINE_WORK; max.parse::<Inline>()).unwrap(),
+      Inline::MAX
+    );
+    let digits = max.bytes().map(|b| b - b'0').collect::<Vec<_>>();
+    assert!(allocates!(1 + WORK, WORK; Boxed256::checked_from_radix_be(&digits,10)).is_some());
+    assert!(allocates!(1, 0; Boxed256::checked_from_radix_le(&[255;32],256)).is_some());
+    let mut bad = digits;
+    bad.push(10);
+    assert!(allocates!(0, 0; Boxed256::checked_from_radix_be(&bad,10)).is_none());
+  }
+
+  #[test]
+  fn input_stream_reserves_once_after_promotion() {
+    let be = usize::from(karat::WORK_STACK < 512);
+    let le = usize::from(karat::WORK_STACK < 1024);
+    let digits = black_box([9u64; 100]);
+    assert!(allocates!(1 + be, be; Boxed4096::checked_from_base_be(digits,10)).is_some());
+    assert!(allocates!(1 + le, le; Boxed4096::checked_from_base_le(digits,10)).is_some());
+    let mut bad = digits;
+    bad[83] = 10;
+    assert!(allocates!(be, be; Boxed4096::checked_from_base_be(bad,10)).is_none());
+    assert!(allocates!(le, le; Boxed4096::checked_from_base_le(bad,10)).is_none());
+    for little in [true, false] {
+      let digits = if little { OVER_LE } else { OVER_BE };
+      let words = digits.map(u64::from);
+      let x = allocates!(1 + be, be; if little {
+        Boxed4096::checked_from_base_le(words,256)
+      } else {
+        Boxed4096::checked_from_base_be(words,256)
+      });
+      assert_eq!(x.unwrap().as_limbs()[4], 1);
+    }
+    let zeros = core::iter::once(1).chain(core::iter::repeat_n(0, 10000));
+    assert!(allocates!(1, 0; Boxed4096::checked_from_base_le(zeros,10)).is_some());
+    let text = "9".repeat(100);
+    let plain = usize::from(karat::WORK_STACK < 7 * 8);
+    assert!(allocates!(1 + plain, plain; text.parse::<Boxed4096NonZero>()).is_ok());
+    assert!(allocates!(0, 0; "0000".parse::<Boxed4096NonZero>()).is_err());
+  }
+
+  #[test]
+  #[inline(never)]
+  fn input_tree_keeps_the_failed_magnitude_in_one_block() {
+    let work = usize::from(karat::WORK_STACK < 8usize.saturating_mul(8192));
+    let valid = black_box(format!("1{}", "0".repeat(19728)));
+    let invalid = format!("{valid}!");
+    let overflow = format!("{}!", "9".repeat(19729));
+    let raw = valid.bytes().map(|b| b - b'0').collect::<Vec<_>>();
+    assert!(allocates!(1 + work, work; valid.parse::<Boxed65536>()).is_ok());
+    assert!(allocates!(work, work; invalid.parse::<Boxed65536>()).is_err());
+    assert!(allocates!(work, work; overflow.parse::<Boxed65536>()).is_err());
+    assert!(allocates!(1 + work, work; Boxed65536::checked_from_radix_be(&raw,10)).is_some());
+    let short = black_box(format!("{}1", "0".repeat(65536)));
+    assert!(allocates!(1, 0; short.parse::<Boxed65536>()).is_ok());
   }
 
   #[test]
@@ -5990,6 +6078,11 @@ mod zeroize_allocations {
     frees_zeroed!(1 + output; odd.to_base_be(10).next());
     frees_zeroed!(1; odd.to_base_le(10).next());
     frees_zeroed!(1; odd.to_base_le(1 << 63).count());
+    let input = "9".repeat(1234);
+    let one = usize::from(karat::WORK_STACK < 512);
+    frees_zeroed!(one; input.parse::<Boxed>());
+    frees_zeroed!(one; Boxed::checked_from_base_be([9;100], 10));
+    frees_zeroed!(usize::from(karat::WORK_STACK < 1024); Boxed::checked_from_base_le([9;100],10));
   }
 
   /// So are the groups of a long integer on their way to PostgreSQL.
