@@ -128,12 +128,12 @@ unary!(
   never
 );
 
-/// `1 + x` for a number above -1, where it can be a power of 2 or of 10: then `x` is an integer below
-/// `2^PRECISION`, or a multiple of `2^-PRECISION`.
-const fn one_plus<F: Spec>(x: &Unpacked) -> Option<Unpacked> {
+/// `1 + x` for a number above -1, where it can have at most `PRECISION + 1` bits, as a breakpoint
+/// and every root of one has.
+pub(super) const fn one_plus<F: Spec>(x: &Unpacked) -> Option<Unpacked> {
   let (odd, exponent) = odd_part(x);
-  let precision = F::PRECISION as i32;
-  if exponent < -precision || bit_length(x) > precision {
+  let most = F::PRECISION as i32 + 1;
+  if exponent < -most || bit_length(x) > most {
     return None;
   }
   let (one, part, lowest) = if exponent < 0 {
