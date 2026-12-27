@@ -178,10 +178,10 @@ FEATURES
 - With the `maths` feature, `Float` has mathematical functions for the formats that have NaNs:
   `exp`, `exp2`, `exp10`, `exp_m1`, `exp2_m1`, `exp10_m1`, `ln`, `log2`, `log10`, `ln_1p`,
   `log2_1p`, `log10_1p`, `log`, `powf`, `powi`, `nth_root`, `cbrt`, `compound`, `sin`, `cos`, `tan`,
-  `sin_cos`, `sin_pi`, `cos_pi`, `tan_pi`, `sin_cos_pi`, `hypot` and `recip_sqrt`, to nearest, ties
-  to even, and the `_round` form of each, as `exp_round`, in every `RoundingMode`. They are
-  `const fn`s of every storage that round the exact value once. `FloatMaths` has them for generic
-  code.
+  `sin_cos`, `sin_pi`, `cos_pi`, `tan_pi`, `sin_cos_pi`, `asin`, `acos`, `atan`, `asin_pi`,
+  `acos_pi`, `atan_pi`, `atan2`, `atan2_pi`, `hypot` and `recip_sqrt`, to nearest, ties to even, and
+  the `_round` form of each, as `exp_round`, in every `RoundingMode`. They are `const fn`s of every
+  storage that round the exact value once. `FloatMaths` has them for generic code.
 
 PERFORMANCE
 
