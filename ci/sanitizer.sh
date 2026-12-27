@@ -2,6 +2,9 @@
 
 set -ex
 
+RUSTUP_TOOLCHAIN=$(<"$(dirname "${BASH_SOURCE[0]}")/nightly")
+export RUSTUP_TOOLCHAIN
+
 # The builds of karat's tests fill a standard runner when they keep incremental caches, debug info,
 # or more than one rustc job at once, so build without the caches, run one rustc job at a time, and
 # keep no debug info: a sanitizer's report then names the functions and no lines.

@@ -1,5 +1,3 @@
-# The Windows checks: rustfmt, clippy, build and test on windows-latest. The checks on Linux
-# are in `ci.yml`, the checks on macOS in `macos.yml`, and Miri in `miri.yml`.
 name: Windows
 
 on:
@@ -23,132 +21,60 @@ on:
   schedule:
     - cron: "0 1 1 * *"
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -Dwarnings
   RUST_BACKTRACE: 1
-  nightly: nightly
-  stable: stable
+  CARGO_INCREMENTAL: 0
+  CARGO_BUILD_JOBS: 1
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
-  # Check formatting
-  rustfmt:
-    name: rustfmt
-    strategy:
-      matrix:
-        os:
-          - windows-latest
-    runs-on: ${{ matrix.os }}
-    steps:
-    - uses: actions/checkout@v7
-    - name: Install Rust
-      # --no-self-update is necessary because the windows environment cannot self-update rustup.exe.
-      run: rustup update stable --no-self-update && rustup default stable
-    - name: Check formatting
-      run: cargo fmt --all -- --check
-
-
-  # Apply clippy lints
-  clippy:
-    name: clippy
-    strategy:
-      matrix:
-        os:
-          - windows-latest
-    runs-on: ${{ matrix.os }}
-    steps:
-    - uses: actions/checkout@v7
-    - name: Install Rust
-      # --no-self-update is necessary because the windows environment cannot self-update rustup.exe.
-      run: rustup update stable --no-self-update && rustup default stable
-    - name: Install cargo-hack
-      run: cargo install cargo-hack
-    - name: Apply clippy lints
-      shell: bash
-      run: |
-        drivers=$(ci/features.sh --drivers)
-        features=$(ci/features.sh)
-        cargo hack clippy --each-feature --exclude-features "$drivers"
-        cargo clippy --features "$features"
-
-  build:
-    name: build
-    strategy:
-      matrix:
-        os:
-          - windows-latest
-    runs-on: ${{ matrix.os }}
-    steps:
-    - uses: actions/checkout@v7
-    - name: Cache cargo build and registry
-      uses: actions/cache@v6
-      with:
-        path: |
-          ~/.cargo/registry
-          ~/.cargo/git
-          target
-        key: ${{ runner.os }}-build-${{ hashFiles('**/Cargo.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-build-
-    - name: Install Rust
-      # --no-self-update is necessary because the windows environment cannot self-update rustup.exe.
-      run: rustup update stable --no-self-update && rustup default stable
-    - name: Install cargo-hack
-      run: cargo install cargo-hack
-    - name: Cache ~/.cargo
-      uses: actions/cache@v6
-      with:
-        path: ~/.cargo
-        key: ${{ runner.os }}-coverage-dotcargo
-    - name: Run build
-      shell: bash
-      run: |
-        drivers=$(ci/features.sh --drivers)
-        features=$(ci/features.sh)
-        cargo hack build --each-feature --exclude-features "$drivers"
-        cargo hack build --feature-powerset --depth 2 --group-features alloy-primitives,async-graphql --group-features bytemuck,zerocopy --group-features alloy-rlp,subtle,num-bigint,parity-scale-codec,ndarray,defmt,rkyv --exclude-features "$drivers"
-        cargo build --features "$features"
-
   test:
-    name: test
-    strategy:
-      matrix:
-        os:
-          - windows-latest
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
     steps:
-    - uses: actions/checkout@v7
-    - name: Cache cargo build and registry
-      uses: actions/cache@v6
-      with:
-        path: |
-          ~/.cargo/registry
-          ~/.cargo/git
-          target
-        key: ${{ runner.os }}-test-${{ hashFiles('**/Cargo.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-test-
-    - name: Install Rust
-      # --no-self-update is necessary because the windows environment cannot self-update rustup.exe.
-      run: rustup update stable --no-self-update && rustup default stable
-    - name: Install cargo-hack
-      run: cargo install cargo-hack
-    - name: Cache ~/.cargo
-      uses: actions/cache@v6
-      with:
-        path: ~/.cargo
-        key: ${{ runner.os }}-coverage-dotcargo
-    - name: Run test
-      shell: bash
-      run: |
-        drivers=$(ci/features.sh --drivers)
-        features=$(ci/features.sh)
-        cargo hack test --each-feature --exclude-features "$drivers"
-        cargo test --features "$features"
-    - name: Run the arithmetic tests without overflow checks and the Full tier of the integer serde and triomphe tests
-      run: cargo test --release --lib --features serde,triomphe integer::arithmetic
-    # A process of its own, with the features of the step before, so that nothing is built again:
-    # the tests of the integers and those of the decimals each capture panics with a hook that they
-    # install, and a panic that fell while the other hook was being installed would not be captured.
-    - name: Run the decimal operators without overflow checks and the Full tier of the decimal float conversions, of the heap decimals and of the products and quotients of `Rounded`
-      run: cargo test --release --lib --features serde,triomphe -- decimal::tests::operators decimal::tests::floats decimal::tests::heap decimal::tests::rounded
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        id: rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Check the C formats, stack and vector probes, and atomic cells
+        run: bash ci/native.sh probes
+      # The stable compiler snapshots (test = false) run in the Linux ui job.
+      - name: Run unit tests, integration tests and examples with all features
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
+        run: cargo test --all-features --no-fail-fast
+      - name: Check core alone and test allocations without std
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
+        run: bash ci/native.sh memory
+      - name: Test optimized arithmetic, layouts and atomics
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
+        run: bash ci/native.sh release
+      - name: Run 32-bit tests and check Windows on ARM64
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
+        run: bash ci/native.sh windows
+      - name: Run Diesel, SQLx and Any against SQLite in memory
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
+        run: bash ci/sqlite.sh
+      - name: Install the PostgreSQL and MySQL client libraries
+        id: clients
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $root = $env:VCPKG_INSTALLATION_ROOT
+          if (!$root) { $root = Split-Path (Get-Command vcpkg.exe).Source }
+          & "$root\vcpkg.exe" install libpq:x64-windows libmysql:x64-windows
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
+          "VCPKGRS_DYNAMIC=1" >> $env:GITHUB_ENV
+          "$root\installed\x64-windows\bin" >> $env:GITHUB_PATH
+      - name: Link and load the Diesel clients
+        if: ${{ !cancelled() && steps.clients.outcome == 'success' }}
+        run: bash ci/native.sh clients
