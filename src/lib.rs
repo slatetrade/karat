@@ -1665,6 +1665,10 @@ pub use typenum;
 #[doc(no_inline)]
 pub use aliases::root::*;
 
+#[cfg(feature = "rkyv")]
+#[cfg_attr(docsrs, doc(cfg(feature = "rkyv")))]
+pub use archive::{ArchiveError, ArchivedValue, CheckedValue};
+
 #[cfg(any(
   target_has_atomic = "8",
   target_has_atomic = "16",
@@ -1852,6 +1856,9 @@ mod alloy;
 #[cfg(feature = "arbitrary")]
 #[cfg_attr(docsrs, doc(cfg(feature = "arbitrary")))]
 mod arbitrary;
+#[cfg(feature = "rkyv")]
+#[cfg_attr(docsrs, doc(cfg(feature = "rkyv")))]
+mod archive;
 #[cfg(any(
   target_has_atomic = "8",
   target_has_atomic = "16",

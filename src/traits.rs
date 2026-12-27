@@ -27,6 +27,9 @@
 //! reference, and does not compile. `(*x).max(0.0)` calls the inherent one. A glob import brings
 //! every such trait into scope; `use karat::*` brings none.
 
+#[cfg(feature = "rkyv")]
+#[cfg_attr(docsrs, doc(cfg(feature = "rkyv")))]
+pub use crate::archive::ArchiveValue;
 #[cfg(any(
   target_has_atomic = "8",
   target_has_atomic = "16",

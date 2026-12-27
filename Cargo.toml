@@ -25,6 +25,7 @@ alloc = [
   "bs58?/alloc",
   "bytemuck?/extern_crate_alloc",
   "rand?/alloc",
+  "rkyv?/alloc",
   "zerocopy?/alloc",
   "zeroize?/alloc",
 ]
@@ -37,6 +38,7 @@ std = [
   "bytemuck?/extern_crate_std",
   "num-traits?/std",
   "rand?/std",
+  "rkyv?/std",
   "borsh?/std",
   "schemars?/std",
   "zerocopy?/std",
@@ -92,6 +94,9 @@ rand = ["dep:rand"]
 # `borsh` (`1`) without its default features: fixed-size binary serialization for `no_std` +
 # `alloc`. `std` forwards `borsh?/std`.
 borsh = ["dep:borsh"]
+# Fixed-width archives with structural byte checking. The packed fields use zerocopy derives
+# without turning on the zerocopy integration for native values.
+rkyv = ["dep:rkyv", "dep:zerocopy"]
 # Fixed-size SCALE. The codec links `alloc` even without `std`.
 parity-scale-codec = ["dep:parity-scale-codec"]
 # Integer conversions. `num-bigint` links `alloc` even without `std`.
@@ -179,6 +184,7 @@ proptest = { version = "1", default-features = false, features = ["std"], option
 pyo3 = { version = "0.30", default-features = false, optional = true }
 quickcheck = { version = "1", default-features = false, optional = true }
 rand = { version = "0.10", default-features = false, optional = true }
+rkyv = { version = "0.8", default-features = false, features = ["bytecheck"], optional = true }
 serde_core = { version = "1", default-features = false, optional = true }
 sha3 = { version = "0.10", default-features = false, optional = true }
 sqlx = { version = "0.9", default-features = false, optional = true }
