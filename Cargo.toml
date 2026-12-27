@@ -24,7 +24,6 @@ default = ["std"]
 alloc = [
   "bs58?/alloc",
   "bytemuck?/extern_crate_alloc",
-  "defmt?/alloc",
   "rand?/alloc",
   "zerocopy?/alloc",
   "zeroize?/alloc",
@@ -104,7 +103,7 @@ subtle = ["dep:subtle"]
 alloy-rlp = ["dep:alloy-rlp"]
 ndarray = ["dep:ndarray"]
 # `defmt` 1 for bare metal only. The final program supplies the logger. On other targets
-# the feature turns nothing on. `alloc` forwards `defmt?/alloc`.
+# the feature turns nothing on.
 defmt = ["dep:defmt"]
 # `schemars` (`1`) without its default features: JSON Schema generation for `no_std` + `alloc` on
 # targets with atomic pointers. `std` forwards `schemars?/std`.

@@ -302,7 +302,7 @@ The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, Decim
 | Feature | Default | Description |
 |---|---|---|
 | `std` | Yes | Links `std`, provides heap storages and `Vec`/`String` helpers, and turns on the `std` of `thiserror` and of each enabled dependency that has one, except `serde_core` |
-| `alloc` | No | Enables heap storages and `Vec`/`String` helpers in `no_std` builds via `alloc`, and the `alloc` of `bs58`, `defmt`, `rand` and `zeroize` where they are enabled |
+| `alloc` | No | Enables heap storages and `Vec`/`String` helpers in `no_std` builds via `alloc`, and the `alloc` of `bs58`, `rand` and `zeroize` where they are enabled |
 | `small-stack` | No | Moves working space above `WORK_STACK` for inline integers' operators and trait methods onto the heap when `std` or `alloc` is enabled |
 | `serde` | No | `Serialize` and `Deserialize` via `serde_core` plus `karat::serde` helpers; turns on no tier or dependency features |
 | `triomphe` | No | Enables `triomphe::Arc<[L; N]>` read-only heap storage on targets with atomic pointers (no-op elsewhere) |

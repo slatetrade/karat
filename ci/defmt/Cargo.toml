@@ -13,6 +13,9 @@ bench = false
 
 [workspace]
 
+[features]
+alloc = ["karat/alloc"]
+
 [target.'cfg(target_os = "none")'.dependencies]
 karat = { path = "../..", default-features = false, features = ["defmt"] }
 defmt = { version = "1", default-features = false }

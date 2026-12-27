@@ -4,6 +4,9 @@
 #![no_std]
 #![cfg(target_os = "none")]
 
+#[cfg(feature = "alloc")]
+extern crate alloc as std;
+
 use defmt::{Format, Formatter};
 use karat::{
   Decimal, FixedBits, FixedBytes, FixedHash, HalfEven, Int, NonZeroInt, NonZeroUint, Rounded,
@@ -78,4 +81,12 @@ probes!(
   parse_bytes: karat::ParseBytesError,
   try_from_slice: karat::TryFromSliceError,
   database: karat::db::DbError,
+);
+
+#[cfg(feature = "alloc")]
+probes!(
+  boxed_integer: Uint<U9, std::boxed::Box<[u32; 3]>>,
+  shared_integer: Int<U256, std::rc::Rc<[u64; 4]>>,
+  boxed_decimal: Decimal<U8, U2, Int<U256, std::boxed::Box<[u64; 4]>>>,
+  shared_hash: FixedHash<U256, std::rc::Rc<[u8; 32]>>,
 );

@@ -253,6 +253,7 @@ jobs:
           if [[ "${{ matrix.target }}" == thumbv6m-none-eabi ]]; then
             rustup target add riscv32imc-unknown-none-elf
             targets+=(--target riscv32imc-unknown-none-elf)
+            cargo build --manifest-path ci/defmt/Cargo.toml --target-dir target --features alloc "${targets[@]}"
           fi
           cargo build --manifest-path ci/defmt/Cargo.toml --target-dir target "${targets[@]}"
 
@@ -342,11 +343,13 @@ jobs:
           echo "::error::--features defmt must enable defmt without std or alloc on thumbv6m"
           exit 1
         fi
-        lines=$(packages alloc,defmt --target thumbv6m-none-eabi)
-        if ! grep -E '^defmt v' <<<"$lines" | listing alloc; then
-          echo "::error::--features alloc,defmt does not forward alloc to defmt on thumbv6m"
-          exit 1
-        fi
+        for target in thumbv6m-none-eabi riscv32imc-unknown-none-elf; do
+          lines=$(packages alloc,defmt --target "$target")
+          if ! grep -E '^defmt v' <<<"$lines" || grep -E '^defmt v' <<<"$lines" | listing alloc; then
+            echo "::error::--features alloc,defmt must enable defmt without its alloc feature on $target"
+            exit 1
+          fi
+        done
         for feature in ${INTEROP//,/ }; do
           lines=$(packages "std,$feature")
           if ! grep -E "^$feature v" <<<"$lines" | listing std; then
