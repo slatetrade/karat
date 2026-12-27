@@ -34,13 +34,15 @@ fn integer_decode<T: FloatInfinity + FloatNan>(x: T) -> (u64, i16, i8) {
   let leading = T::MANTISSA_DIGITS > T::SIGNIFICAND_BITS && field != 0;
   let significand = stored | u128::from(leading) << T::SIGNIFICAND_BITS;
   let excess = (u128::BITS - significand.leading_zeros()).saturating_sub(u64::BITS);
+  let is_cut = excess > significand.trailing_zeros();
   assert!(
-    x.is_nan() || excess <= significand.trailing_zeros(),
+    x.is_nan() || !is_cut,
     "the number has more than 64 significant bits"
   );
   let lowest = field.max(1) as i32 - T::EXPONENT_BIAS - (T::MANTISSA_DIGITS as i32 - 1);
   (
-    (significand >> excess) as u64,
+    // A NaN stays one where the move drops all of its payload.
+    (significand >> excess) as u64 | u64::from(is_cut),
     (lowest + excess as i32) as i16,
     if x.is_sign_negative() { -1 } else { 1 },
   )
@@ -146,7 +148,8 @@ macro_rules! common_methods {
     /// `(significand, exponent, sign)` with `self = sign * significand * 2^exponent`, exactly. The
     /// significand has every bit that the format has, the leading one included. An infinity and a
     /// NaN give the fields of their encoding, as an `f32` does in `num-traits`: an exponent above
-    /// that of every number, and for an infinity the leading bit alone.
+    /// that of every number, and for an infinity the leading bit alone. An unsupported
+    /// [`X87`](crate::X87) encoding gives those of the default NaN.
     ///
     /// # Panics
     ///

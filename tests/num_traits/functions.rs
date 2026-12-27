@@ -246,8 +246,9 @@ fn integer_decode_of_the_wide_formats() {
     f128 0x0000_0000_0000_0001_ffff_ffff_ffff_fffe => (u64::MAX, -16493, 1);
     f128 0x0000_0000_0000_0000_0000_0000_0000_0000 => (0, -16494, 1);
     f128 0x7fff_0000_0000_0000_0000_0000_0000_0000 => (1 << 63, 16321, 1);
-    // A NaN drops the bits of its payload that do not fit.
-    f128 0xffff_8000_0000_0000_0000_0000_0000_0001 => (3 << 62, 16321, -1);
+    // A NaN drops the bits of its payload that do not fit, and has its lowest bit set for them.
+    f128 0xffff_8000_0000_0000_0000_0000_0000_0001 => ((3 << 62) | 1, 16321, -1);
+    f128 0x7fff_0000_0000_0000_0000_0000_0000_0001 => ((1 << 63) | 1, 16321, 1);
   }
 }
 
