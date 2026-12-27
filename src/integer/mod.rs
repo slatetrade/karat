@@ -16,6 +16,8 @@ pub use bits::FieldOf;
 pub(crate) use bytes::byte_count;
 pub use bytes::{ByteArray, FromByteArray, IntegerByteOrder, IntegerBytes};
 pub use cast::{BoundedCastFrom, CheckedCastFrom, TruncateFrom, WidenFrom};
+#[cfg(feature = "num-bigint")]
+pub(crate) use convert::{neg_overflow, pos_overflow};
 pub use digits::UnsignedDigits;
 pub use error::{FromFloatError, ParseBitsError, TryNewError};
 pub use fixed_bits::FixedBits;

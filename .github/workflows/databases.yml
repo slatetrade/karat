@@ -71,7 +71,7 @@ jobs:
           free -h
       - name: Build each driver in each tier
         run: |
-          drivers=$(ci/features.sh --drivers)
+          drivers=$(ci/features.sh --databases)
           for driver in ${drivers//,/ }; do
             for features in "$driver" "$driver,alloc" "$driver,std"; do
               cargo clippy --no-default-features --features "$features"

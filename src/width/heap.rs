@@ -127,6 +127,28 @@ where
   }
 }
 
+// SCALE charges the full array, including padding limbs. Even a zero-sized Box counts as a
+// reference, so Some(0) still calls both input hooks. Rc and Arc have strong and weak counts,
+// and triomphe has only a strong count.
+#[cfg(feature = "parity-scale-codec")]
+macro_rules! heap_bytes {
+  (Box, $array:ty) => {
+    Some(size_of::<$array>())
+  };
+  (TriompheArc, $array:ty) => {
+    Some(size_of::<(usize, $array)>())
+  };
+  (Rc, $array:ty) => {
+    Some(size_of::<(usize, usize, $array)>())
+  };
+  (Arc, $array:ty) => {
+    Some(size_of::<(usize, usize, $array)>())
+  };
+}
+
+#[cfg(feature = "parity-scale-codec")]
+pub(crate) use heap_bytes;
+
 /// The zero of `N` limbs in a `Box`, built in its allocation: `vec!` of zero limbs takes zeroed
 /// memory, and the conversion of the boxed slice into the boxed array keeps the allocation, so no
 /// array of the limbs is on the stack.
@@ -811,6 +833,9 @@ macro_rules! heap_storage {
 
       const HEAP: bool = true;
 
+      #[cfg(feature = "parity-scale-codec")]
+      const HEAP_BYTES: Option<usize> = heap_bytes!($pointer, [L; N]);
+
       heap_rows!(UintCore, uint, $zero);
       heap_storage!(@writes $kind, UintCore, cast_signed_bits, saturating_cast_signed_bits);
 
@@ -1043,6 +1068,12 @@ macro_rules! heap_storage {
         <[L; N] as UintCore>::with_be_bytes(self.borrow(), bits, read, token)
       }
 
+      #[cfg(any(feature = "num-bigint", feature = "parity-scale-codec"))]
+      #[inline]
+      fn with_byte_buffer<T>(bits: u32, use_buf: impl FnOnce(&mut [u8]) -> T, token: Token) -> T {
+        <[L; N] as UintCore>::with_byte_buffer(bits, use_buf, token)
+      }
+
       #[inline]
       fn try_from_be_bytes_with<E>(
         bits: u32,
@@ -1096,6 +1127,9 @@ macro_rules! heap_storage {
       type ProductWork = <[L; N] as IntCore>::ProductWork;
 
       const HEAP: bool = true;
+
+      #[cfg(feature = "parity-scale-codec")]
+      const HEAP_BYTES: Option<usize> = <Self as UintCore>::HEAP_BYTES;
 
       heap_rows!(IntCore, int, $zero);
 

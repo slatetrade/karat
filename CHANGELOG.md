@@ -16,6 +16,9 @@ BREAKING CHANGES
   `use karat::traits::FixedDecimal`. `use karat::*` brings types, aliases and macros alone into
   scope, so it no longer hides the methods of a native number behind a reference, such as
   `x.max(0.0)` for `x: &f32`.
+- When comparing a karat value with its `rkyv` archive or checked view, put the native
+  value on the right. Write `view > limit` in place of `limit < view`. This preserves type
+  inference for native comparisons such as `price == text.parse().unwrap()`.
 
 FEATURES
 
@@ -218,6 +221,24 @@ FEATURES
 - Serde reads separated `ruint` digits directly. GraphQL reads signed hexadecimal without
   copying the input, and `CanonicalText` checks integer spelling before allocating a result.
   PostgreSQL integer `NUMERIC` conversion reuses its group buffer for wide magnitudes.
+- With `alloy-rlp`, unsigned integers use Ethereum scalar encoding. Fixed bytes, hashes and bits
+  retain their full width. A failed read leaves the input unchanged.
+- With `subtle`, integers, bits, bytes and hashes have constant-time equality and, where `Copy`,
+  conditional selection. Unsigned integers also have constant-time ordering.
+- With `num-bigint`, owned and borrowed integers convert exactly to and from `BigUint` and `BigInt`.
+  An out-of-range value gives the same `TryFromIntError` as a native integer conversion.
+- With `parity-scale-codec`, the fixed Borsh layouts except floats are also SCALE layouts, with
+  memory tracking on decode.
+- With `ndarray`, integers, decimals, floats and their arithmetic wrappers are scalar right operands.
+- With `defmt` on bare metal, integers through 128 bits use native formats. Wider integers,
+  decimals, bytes, hashes, bits, floats, rounding modes and errors send their `Display` text.
+- With `pyo3`, integers, decimals, bytes, bits, hashes and floats convert to and from Python
+  objects without rounding. Hashes accept either case and write lowercase. Arithmetic wrappers
+  support any value with the corresponding PyO3 conversion. Exceptions raised in Python by
+  `__index__` keep their type and traceback.
+- With `rkyv`, integers, decimals, bits, bytes, hashes, floats, rounding modes and their wrappers
+  have fixed-width archives. `access` checks the structure. Use `checked()` to validate the value
+  in place, or `try_to_native()` or deserialization to check and copy it.
 
 PERFORMANCE
 

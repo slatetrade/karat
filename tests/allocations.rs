@@ -6241,3 +6241,107 @@ fn graphql_signed_text_needs_no_joined_buffer() {
   let long = black_box(Value::String("9".repeat(65_537)));
   assert!(!allocates!(0, 0; <Signed as ScalarType>::is_valid(&long)));
 }
+
+#[cfg(all(feature = "rkyv", any(feature = "std", feature = "alloc")))]
+#[test]
+fn archive_allocates_only_the_result() {
+  use karat::{Decimal, typenum::U2};
+  use rkyv::{
+    Archived,
+    api::low,
+    rancor::Failure,
+    ser::{allocator::SubAllocator, writer::Buffer},
+  };
+
+  type Value = NonZeroUint<U130, Box<[u64; 3]>>;
+  type Price = Decimal<U2, U2, Int<U256, Rc<[u64; 4]>>>;
+  let zero = [0; 17];
+  let bad = [0x7f; 32];
+  assert!(allocates!(0, 0; low::from_bytes::<Value, Failure>(&zero)).is_err());
+  assert!(allocates!(0, 0; low::from_bytes::<Price, Failure>(&bad)).is_err());
+  let mut bytes = [0; 32];
+  bytes[0] = 42;
+  let price = allocates!(1, 0; low::from_bytes::<Price, Failure>(&bytes)).unwrap();
+  let mut out = [0; 32];
+  let buffer = Buffer::from(&mut out);
+  let stored = allocates!(0, 0; low::to_bytes_in_with_alloc::<_, _, Failure>(
+    &price, buffer, SubAllocator::empty()
+  ))
+  .unwrap();
+  let raw = allocates!(0, 0; low::access::<Archived<Price>, Failure>(&stored)).unwrap();
+  let checked = allocates!(0, 0; raw.checked()).unwrap();
+  assert!(allocates!(0, 0; checked == price));
+  let copy = allocates!(1, 0; checked.try_to_native()).unwrap();
+  assert_eq!(copy, price);
+  let value = allocates!(1, 0; low::from_bytes::<Value, Failure>(&bytes[..17])).unwrap();
+  assert!(
+    allocates!(0, 0; low::access::<Archived<Value>, Failure>(&bytes[..17]).unwrap().eq(&value))
+  );
+}
+
+#[cfg(feature = "parity-scale-codec")]
+mod with_scale {
+  use super::*;
+  use karat::{
+    Decimal, HalfEven, Rounded, Scaled, i4096,
+    typenum::{U2, U4096},
+  };
+  use parity_scale_codec::{Decode, Encode};
+
+  fn check<T: Encode + Decode + Eq + core::fmt::Debug>(value: T, size: usize, blocks: usize) {
+    let mut out = Vec::<u8>::with_capacity(size);
+    assert_eq!(allocates!(0, 0; value.size_hint()), size);
+    assert_eq!(allocates!(0, 0; value.encoded_size()), size);
+    allocates!(0, 0; value.encode_to(&mut out));
+    allocates!(0, 0; value.using_encoded(|bytes| assert_eq!(bytes, out)));
+    let result = allocates!(blocks, 0; T::decode(&mut &out[..])).unwrap();
+    assert_eq!(result, value);
+  }
+
+  #[test]
+  fn only_the_result_allocates() {
+    check(i4096::MIN, 512, 0);
+    check(Wrapping(Inline::MAX), 32, 0);
+    check(FixedBytes::<U4096>::repeat_byte(0xa5), 512, 0);
+    let scaled = Scaled::new(Decimal::<U2, U2>::MAX, u16::MAX);
+    check(Rounded::<_, HalfEven>::new(scaled), 4, 0);
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    {
+      type Empty = Uint<U0, Box<[u64; 0]>>;
+      type Wide = Uint<U4096, Box<[u64; 64]>>;
+      check(<Empty as FixedInteger>::zero(), 0, 0);
+      check(<Wide as FixedInteger>::max_value(), 512, 1);
+      let mut input = &[0u8; 512][..];
+      let mut reader = parity_scale_codec::MemTrackingInput::new(&mut input, 1);
+      assert!(allocates!(0, 0; Wide::decode(&mut reader)).is_err());
+    }
+  }
+}
+
+#[cfg(all(feature = "alloy-rlp", target_has_atomic = "ptr"))]
+#[test]
+fn rlp_uses_the_callers_buffer() {
+  use alloy_rlp::{Decodable, Encodable};
+  use karat::u4096;
+
+  let value = black_box(u4096::MAX);
+  let mut out = Vec::<u8>::with_capacity(515);
+  assert_eq!(allocates!(0, 0; value.length()), 515);
+  allocates!(0, 0; value.encode(&mut out));
+  assert_eq!(
+    allocates!(0, 0; u4096::decode(&mut &out[..])).unwrap(),
+    value
+  );
+}
+
+#[cfg(feature = "num-bigint")]
+#[test]
+fn oversized_integer_needs_no_copy() {
+  use num_bigint::{BigInt, BigUint};
+
+  let huge = BigUint::ONE << 1_000_000usize;
+  assert!(allocates!(0, 0; Inline::try_from(&huge)).is_err());
+  let negative = -BigInt::from(huge);
+  assert!(allocates!(0, 0; Int::<U256>::try_from(&negative)).is_err());
+  assert!(allocates!(0, 0; Inline::try_from(&negative)).is_err());
+}

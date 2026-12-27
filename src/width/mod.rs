@@ -17,6 +17,15 @@ use typenum::{
 
 pub use array_size::ArraySize;
 pub(crate) use array_size::{Array, ArrayLength};
+#[cfg(all(
+  feature = "parity-scale-codec",
+  any(
+    feature = "std",
+    feature = "alloc",
+    all(feature = "triomphe", target_has_atomic = "ptr")
+  )
+))]
+pub(crate) use heap::heap_bytes;
 #[cfg(any(
   feature = "std",
   feature = "alloc",
@@ -374,6 +383,10 @@ mod sealed {
     /// Whether arithmetic over this storage may place working space on the heap.
     const HEAP: bool = false;
 
+    /// Bytes of the block holding one value, including reference counts, or none if inline.
+    #[cfg(feature = "parity-scale-codec")]
+    const HEAP_BYTES: Option<usize> = None;
+
     /// Lends the value, as its inline storage.
     fn inline(&self, token: Token) -> &Self::Inline;
 
@@ -451,6 +464,11 @@ mod sealed {
     /// a buffer on the stack of the size of the inline storage. Requires `bits` to be at most the
     /// bits of the storage.
     fn with_be_bytes<T>(&self, bits: u32, read: impl FnOnce(&[u8]) -> T, token: Token) -> T;
+
+    /// Lends a zeroed slice of `ceil(bits / 8)` bytes on the stack. The inline storage must
+    /// hold `bits` bits. The caller chooses the byte order.
+    #[cfg(any(feature = "num-bigint", feature = "parity-scale-codec"))]
+    fn with_byte_buffer<T>(bits: u32, use_buf: impl FnOnce(&mut [u8]) -> T, token: Token) -> T;
 
     /// The integer whose low `ceil(bits / 8)` bytes, most significant first, `fill` writes into a
     /// zeroed buffer on the stack of the size of the inline storage, or the error of `fill`.
@@ -987,6 +1005,10 @@ mod sealed {
 
     /// Whether arithmetic over this storage may place working space on the heap.
     const HEAP: bool = false;
+
+    /// Bytes of the block holding one value, including reference counts, or none if inline.
+    #[cfg(feature = "parity-scale-codec")]
+    const HEAP_BYTES: Option<usize> = None;
 
     /// Lends the value, as its inline storage.
     fn inline(&self, token: Token) -> &Self::Inline;
@@ -1993,6 +2015,13 @@ macro_rules! array_storage {
           core::array::from_fn(|i| self[N - 1 - i].to_be_bytes());
         let raw = raw.as_flattened();
         read(&raw[raw.len() - byte_count(bits)..])
+      }
+
+      #[cfg(any(feature = "num-bigint", feature = "parity-scale-codec"))]
+      #[inline]
+      fn with_byte_buffer<T>(bits: u32, use_buf: impl FnOnce(&mut [u8]) -> T, _: Token) -> T {
+        let mut buf = [[0u8; size_of::<$limb>()]; N];
+        use_buf(&mut buf.as_flattened_mut()[..byte_count(bits)])
       }
 
       #[inline]
@@ -3385,6 +3414,12 @@ macro_rules! native_storage {
       fn with_be_bytes<T>(&self, bits: u32, read: impl FnOnce(&[u8]) -> T, _: Token) -> T {
         let raw = self.to_be_bytes();
         read(&raw[raw.len() - byte_count(bits)..])
+      }
+
+      #[cfg(any(feature = "num-bigint", feature = "parity-scale-codec"))]
+      #[inline]
+      fn with_byte_buffer<T>(bits: u32, use_buf: impl FnOnce(&mut [u8]) -> T, _: Token) -> T {
+        use_buf(&mut [0u8; size_of::<$uint>()][..byte_count(bits)])
       }
 
       #[inline]
