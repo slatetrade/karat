@@ -198,6 +198,33 @@ macro_rules! float_functions {
       /// infinite `self` 1/2, and two infinities 1/4 or 3/4.
       inverse::atan2_pi => atan2_pi_round, "atan2(self, x) / π", x;
 
+      /// A zero and an infinity come back as they are. A NaN comes back quieted, and an unsupported
+      /// [`X87`](crate::X87) operand gives the default NaN.
+      hyperbolic::sinh => sinh_round, "sinh(self)";
+
+      /// It is 1 for a zero, and `+∞` for an infinity. A NaN comes back quieted, and an unsupported
+      /// [`X87`](crate::X87) operand gives the default NaN.
+      hyperbolic::cosh => cosh_round, "cosh(self)";
+
+      /// A zero comes back as it is, and an infinity gives 1 with its sign. A NaN comes back
+      /// quieted, and an unsupported [`X87`](crate::X87) operand gives the default NaN.
+      hyperbolic::tanh => tanh_round, "tanh(self)";
+
+      /// A zero and an infinity come back as they are. A NaN comes back quieted, and an unsupported
+      /// [`X87`](crate::X87) operand gives the default NaN.
+      hyperbolic::asinh => asinh_round, "asinh(self)";
+
+      /// It is `+0` for 1, and positive infinity comes back as it is. Anything below 1, negative
+      /// infinity included, gives the default NaN. A NaN comes back quieted, and an unsupported
+      /// [`X87`](crate::X87) operand gives the default NaN.
+      hyperbolic::acosh => acosh_round, "acosh(self)";
+
+      /// A zero comes back as it is. 1 and -1 give an infinity with their sign, whatever the mode,
+      /// or the NaN with that sign in a format without infinities. A magnitude above 1, an infinity
+      /// included, gives the default NaN. A NaN comes back quieted, and an unsupported
+      /// [`X87`](crate::X87) operand gives the default NaN.
+      hyperbolic::atanh => atanh_round, "atanh(self)";
+
       /// It overflows only where the exact value does. An infinity and anything but a signaling NaN
       /// give `+∞`, and otherwise the first NaN operand comes back quieted. A zero gives the
       /// magnitude of the other operand, `+0` for two. An unsupported [`X87`](crate::X87) operand

@@ -14,7 +14,7 @@ use super::{
   circular::is_tiny,
   is_one,
   ladder::{ladder, never, unary},
-  nan, number, odd_part, one, operand, special,
+  magnitude, nan, number, odd_part, one, special,
 };
 use crate::maths::consts;
 
@@ -24,10 +24,6 @@ const fn pi_over_2<const N: usize>() -> Approx<N> {
 
 const fn inverse_pi<const N: usize>() -> Approx<N> {
   Approx::from_const(&consts::INVERSE_PI_MANT, consts::INVERSE_PI_EXP2, N)
-}
-
-const fn magnitude<const N: usize>(x: &Unpacked) -> Approx<N> {
-  operand(&number(false, x.significand, x.exponent, false))
 }
 
 /// The angle of the point `(x, y)`, for two positive numbers. It is turned to that of `(-x, y)` if
