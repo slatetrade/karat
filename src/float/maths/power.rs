@@ -5,10 +5,11 @@ use core::num::FpCategory;
 
 use super::{
   super::{
+    division,
     format::Spec,
     round::{self, Unpacked},
   },
-  Approx, Value, beside, beyond, bit_length, is_one,
+  Approx, Value, beside, beyond, bit_length, is_integral, is_one,
   logarithm::one_plus,
   nan, number, odd_part, operand, special,
 };
@@ -75,6 +76,16 @@ const fn power_last_step<F: Spec, const N: usize>(x: Unpacked, power: Power) -> 
 /// The evaluations of a power, with the limbs that `ladder!` gives a function of two operands. It
 /// is not that macro because the cutoffs read what each evaluation computes first.
 const fn power_ladder<F: Spec>(x: Unpacked, power: Power) -> Unpacked {
+  // The length of the base tells whether its power to an integer has few bits, and then it is a few
+  // products. A root takes longer, so it waits for an evaluation that leaves the rounding open.
+  let is_quick = match power {
+    Power::Float(y) => is_integral(&y),
+    Power::Times(_) | Power::Compound(_) => true,
+    Power::Root(_) => false,
+  };
+  if is_quick && let Some(value) = power_exact::<F>(x, power) {
+    return value;
+  }
   let first = if F::BITS <= 32 {
     power_step::<F, 1>(x, power)
   } else if F::PRECISION <= 64 {
@@ -85,10 +96,10 @@ const fn power_ladder<F: Spec>(x: Unpacked, power: Power) -> Unpacked {
   if let Some(value) = first {
     return value;
   }
-  match power_exact::<F>(x, power) {
-    Some(value) => value,
-    None => power_again::<F>(x, power),
+  if !is_quick && let Some(value) = power_exact::<F>(x, power) {
+    return value;
   }
+  power_again::<F>(x, power)
 }
 
 #[cold]
@@ -105,8 +116,8 @@ const fn power_again<F: Spec>(x: Unpacked, power: Power) -> Unpacked {
   power_last_step::<F, 10>(x, power)
 }
 
-/// The power where it is a breakpoint, or right beside one for a reason that no evaluation sees, of
-/// operands that [`power_cutoff`] leaves.
+/// The power where it is a breakpoint, or right beside one for a reason that no evaluation sees.
+/// One that is beyond every format may be left to [`power_cutoff`].
 pub(in crate::float) const fn power_exact<F: Spec>(x: Unpacked, power: Power) -> Option<Unpacked> {
   match power {
     Power::Float(y) => powf_exact::<F>(&x, y.negative, odd_part(&y)),
@@ -128,13 +139,21 @@ const fn powf_exact<F: Spec>(
 ) -> Option<Unpacked> {
   let (mut m, mut e) = odd_part(x);
   if m == 1 {
-    // The exponent of the power, `e * k * 2^f`, is below `2^17` by the cutoff. So is `k` if it is
-    // an integer, and `e` is below `2^15`.
-    if k >> 17 != 0 || f < -15 || f < 0 && e % (1 << -f) != 0 {
+    // The exponent of the power is `e * k * 2^f`. From `2^17` on it is beyond every format, and so
+    // it is with a larger `k` or `2^f`. `e` is below `2^15`.
+    if k >> 17 != 0 || f < -15 || f > 16 || f < 0 && e % (1 << -f) != 0 {
       return None;
     }
-    let part = if f < 0 { e >> -f } else { e << f };
-    let exponent = part * k as i32;
+    let part = if f < 0 {
+      (e >> -f) as i64
+    } else {
+      (e as i64) << f
+    };
+    let exponent = part * k as i64;
+    if exponent.unsigned_abs() >> 17 != 0 {
+      return None;
+    }
+    let exponent = exponent as i32;
     return Some(number(
       false,
       1,
@@ -154,6 +173,11 @@ const fn powf_exact<F: Spec>(
     (m, e, f) = (root, e / 2, f + 1);
   }
   let times = (k << f) as i32;
+  // With `l` bits, `m` is at least `2^(l - 1)`.
+  let bits = u128::BITS - m.leading_zeros();
+  if (bits - 1) * times.unsigned_abs() > F::PRECISION {
+    return None;
+  }
   let mut value = 1u128;
   let mut i = 0;
   while i < times {
@@ -240,16 +264,49 @@ const fn power_special(x: &Unpacked, negative: bool, inverse: bool) -> Option<Va
   })
 }
 
+/// The square of a positive number.
+const fn square(x: &Unpacked) -> Unpacked {
+  let (low, high) = int::u128::carrying_mul_add(x.significand, x.significand, 0, 0);
+  if high == 0 {
+    return number(false, low, 2 * x.exponent, false);
+  }
+  // The top 128 bits, and a sticky bit for the bits below them.
+  let free = high.leading_zeros();
+  let dropped = u128::BITS - free;
+  number(
+    false,
+    (high << free) | (low >> dropped),
+    2 * x.exponent + dropped as i32,
+    low << free != 0,
+  )
+}
+
+/// The reciprocal of a positive number, with `PRECISION + 1` bits or one more.
+const fn reciprocal<F: Spec>(x: &Unpacked) -> Unpacked {
+  let shift = F::PRECISION + u128::BITS - x.significand.leading_zeros();
+  let (quotient, rest) = if F::BITS <= u32::BITS {
+    let (quotient, rest) = division::small::divide::<F>(1, x.significand as u32, shift);
+    (quotient as u128, rest as u128)
+  } else {
+    division::wide::divide::<F>(1, x.significand, shift)
+  };
+  number(false, quotient, -x.exponent - shift as i32, rest != 0)
+}
+
 /// The power of the magnitude of `x`, negative if the flag is set.
 const fn power<F: Spec>(x: Unpacked, power: Power, negative: bool) -> Value {
   let base = Unpacked {
     negative: false,
     ..x
   };
-  Value::Number(Unpacked {
-    negative,
-    ..power_ladder::<F>(base, power)
-  })
+  let value = match power {
+    // One division, nothing, or one product.
+    Power::Times(-1) => reciprocal::<F>(&base),
+    Power::Times(1) => base,
+    Power::Times(2) => square(&base),
+    _ => power_ladder::<F>(base, power),
+  };
+  Value::Number(Unpacked { negative, ..value })
 }
 
 /// `x^y`.
@@ -277,15 +334,22 @@ pub(in crate::float) const fn powf<F: Spec>(x: u128, y: u128) -> Value {
   }
   // `y` is an odd number times `2^exponent`: an odd integer at 0, an even one above, and no integer
   // below.
-  let (_, exponent) = odd_part(&y);
+  let (odd, exponent) = odd_part(&y);
   if x.negative && is_number(&x) && exponent < 0 {
     return Value::Invalid;
   }
   let negative = x.negative && exponent == 0;
-  match power_special(&x, negative, y.negative) {
-    Some(value) => value,
-    None => power::<F>(x, Power::Float(y), negative),
+  if let Some(value) = power_special(&x, negative, y.negative) {
+    return value;
   }
+  // For 1 and 2 of either sign as integers, `power` has a shorter way.
+  let exponent = if odd == 1 && (exponent == 0 || exponent == 1) {
+    let n = 1 << exponent;
+    Power::Times(if y.negative { -n } else { n })
+  } else {
+    Power::Float(y)
+  };
+  power::<F>(x, exponent, negative)
 }
 
 /// `x^n`.
