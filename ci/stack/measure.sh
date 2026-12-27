@@ -53,20 +53,17 @@ target_dir="${CARGO_TARGET_DIR:-$here/target}"
 out_dir="$here/target/out"
 
 rm -rf "$out_dir"
-mkdir -p "$out_dir/inline" "$out_dir/heap"
+mkdir -p "$out_dir/inline" "$out_dir/heap" "$out_dir/small-stack"
 
 toolchain="stable"
 use_std_mem=1
 use_lto=1
 notes=()
-inline_state="pending"
-heap_state="pending"
-inline_build_s=0
-inline_tools_s=0
-inline_analyze_s=0
-heap_build_s=0
-heap_tools_s=0
-heap_analyze_s=0
+builds=(inline heap small-stack)
+state=(pending pending pending)
+build_s=(0 0 0)
+tools_s=(0 0 0)
+analyze_s=(0 0 0)
 cell_start="$SECONDS"
 failed=0
 
@@ -93,14 +90,18 @@ write_cell_outputs() {
   CELL_TOOLCHAIN="$toolchain" \
   CELL_RUSTC_VV="$rustc_vv" \
   CELL_NOTES="$notes_joined" \
-  CELL_INLINE_STATE="$inline_state" \
-  CELL_HEAP_STATE="$heap_state" \
-  CELL_INLINE_BUILD_S="$inline_build_s" \
-  CELL_INLINE_TOOLS_S="$inline_tools_s" \
-  CELL_INLINE_ANALYZE_S="$inline_analyze_s" \
-  CELL_HEAP_BUILD_S="$heap_build_s" \
-  CELL_HEAP_TOOLS_S="$heap_tools_s" \
-  CELL_HEAP_ANALYZE_S="$heap_analyze_s" \
+  CELL_INLINE_STATE="${state[0]}" \
+  CELL_INLINE_BUILD_S="${build_s[0]}" \
+  CELL_INLINE_TOOLS_S="${tools_s[0]}" \
+  CELL_INLINE_ANALYZE_S="${analyze_s[0]}" \
+  CELL_HEAP_STATE="${state[1]}" \
+  CELL_HEAP_BUILD_S="${build_s[1]}" \
+  CELL_HEAP_TOOLS_S="${tools_s[1]}" \
+  CELL_HEAP_ANALYZE_S="${analyze_s[1]}" \
+  CELL_SMALL_STACK_STATE="${state[2]}" \
+  CELL_SMALL_STACK_BUILD_S="${build_s[2]}" \
+  CELL_SMALL_STACK_TOOLS_S="${tools_s[2]}" \
+  CELL_SMALL_STACK_ANALYZE_S="${analyze_s[2]}" \
   CELL_TOTAL_S="$total_s" \
   python3 - <<'PY'
 import json
@@ -112,6 +113,7 @@ notes = [line for line in os.environ["CELL_NOTES"].splitlines() if line]
 rustc_vv = os.environ["CELL_RUSTC_VV"]
 rustc_line = rustc_vv.splitlines()[0] if rustc_vv else "unknown"
 
+builds = ("inline", "heap", "small-stack")
 cell = {
     "target": os.environ["CELL_TARGET"],
     "opt": os.environ["CELL_OPT"],
@@ -121,19 +123,15 @@ cell = {
     "rustc_vv": rustc_vv,
     "notes": notes,
     "builds": {
-        "inline": os.environ["CELL_INLINE_STATE"],
-        "heap": os.environ["CELL_HEAP_STATE"],
+        b: os.environ[f"CELL_{b.upper().replace('-', '_')}_STATE"] for b in builds
     },
     "times_s": {
-        "inline": {
-            "build": int(os.environ["CELL_INLINE_BUILD_S"]),
-            "tools": int(os.environ["CELL_INLINE_TOOLS_S"]),
-            "analyze": int(os.environ["CELL_INLINE_ANALYZE_S"]),
-        },
-        "heap": {
-            "build": int(os.environ["CELL_HEAP_BUILD_S"]),
-            "tools": int(os.environ["CELL_HEAP_TOOLS_S"]),
-            "analyze": int(os.environ["CELL_HEAP_ANALYZE_S"]),
+        **{
+            b: {
+                step: int(os.environ[f"CELL_{b.upper().replace('-', '_')}_{step.upper()}_S"])
+                for step in ("build", "tools", "analyze")
+            }
+            for b in builds
         },
         "total": int(os.environ["CELL_TOTAL_S"]),
     },
@@ -144,21 +142,15 @@ lines = [
     f"## Cell `{cell['target']}` (`opt-level = {cell['opt']}`)",
     "",
     f"- **Compiler:** `{rustc_line}` (toolchain `{cell['toolchain']}`)",
-    f"- **States:** inline `{cell['builds']['inline']}`, heap `{cell['builds']['heap']}`",
-    (
-        "- **Times (s):** "
-        f"inline build={cell['times_s']['inline']['build']} tools={cell['times_s']['inline']['tools']} "
-        f"analyze={cell['times_s']['inline']['analyze']}; "
-        f"heap build={cell['times_s']['heap']['build']} tools={cell['times_s']['heap']['tools']} "
-        f"analyze={cell['times_s']['heap']['analyze']}; "
-        f"total={cell['times_s']['total']}"
-    ),
+    "- **States:** " + ", ".join(f"{b} `{cell['builds'][b]}`" for b in builds),
+    f"- **Total time:** {cell['times_s']['total']}s",
+    *(f"- {b}: " + ", ".join(f"{k}={v}s" for k, v in cell["times_s"][b].items()) for b in builds),
 ]
 if notes:
     lines.append("- **Notes:** " + "; ".join(notes))
 lines.append("")
 
-for build in ("inline", "heap"):
+for build in builds:
     build_summary = out_dir / build / "summary.md"
     if build_summary.is_file():
         lines.append(build_summary.read_text(encoding="utf-8").rstrip())
@@ -199,6 +191,8 @@ run_cargo_build() {
   local features=()
   if [ "$build" = "heap" ]; then
     features=(--features alloc)
+  elif [ "$build" = "small-stack" ]; then
+    features=(--features small-stack)
   fi
 
   local env_args=(
@@ -234,10 +228,7 @@ run_cargo_build() {
 run_llvm_tools() {
   local build="$1"
   local build_dir="$out_dir/$build"
-  local host
-  host="$(rustc +"$toolchain" -vV | sed -n 's/^host: //p')"
-  local tools
-  tools="$(rustc +"$toolchain" --print sysroot)/lib/rustlib/$host/bin"
+  local tools="$2"
 
   (
     cd "$build_dir"
@@ -287,148 +278,75 @@ build_first_with_fallbacks() {
 }
 
 measure_build() {
-  local build="$1"
+  local slot="$1"
+  local build="${builds[slot]}"
   local build_dir="$out_dir/$build"
   local log_file="$build_dir/build.log"
-  local t0
+  local t0 rc host tools
+  local retry=""
 
-  t0="$SECONDS"
-  if [ "$build" = "inline" ]; then
-    if ! build_first_with_fallbacks; then
-      inline_build_s=$((SECONDS - t0))
-      inline_state="broken: build"
-      failed=1
-      return 1
-    fi
-    inline_build_s=$((SECONDS - t0))
-  else
-    if ! run_cargo_build "$toolchain" "$use_std_mem" "$use_lto" "heap" "$log_file"; then
-      heap_build_s=$((SECONDS - t0))
-      heap_state="broken: build"
-      echo "::error::heap build failed for $target (opt=$opt)" >&2
-      tail -n 100 "$log_file" >&2 || true
-      failed=1
-      return 1
-    fi
-    heap_build_s=$((SECONDS - t0))
-  fi
-
-  cp "$target_dir/$target/release/libkarat_stack_probes.a" "$build_dir/libkarat_stack_probes.a"
-
-  t0="$SECONDS"
-  if ! run_llvm_tools "$build"; then
-    if [ "$build" = "inline" ]; then
-      inline_tools_s=$((SECONDS - t0))
-      inline_state="broken: tools"
-    else
-      heap_tools_s=$((SECONDS - t0))
-      heap_state="broken: tools"
-    fi
-    failed=1
-    return 1
-  fi
-  if [ "$build" = "inline" ]; then
-    inline_tools_s=$((SECONDS - t0))
-  else
-    heap_tools_s=$((SECONDS - t0))
-  fi
-
-  t0="$SECONDS"
-  local rc=0
-  python3 "$here/stack.py" analyze \
-    --arch "$arch" \
-    --target "$target" \
-    --opt "$opt" \
-    --build "$build" \
-    --dir "$build_dir" || rc=$?
-
-  if [ "$rc" -eq 3 ] && [ "$use_lto" -eq 1 ]; then
-    use_lto=0
-    add_note "fat LTO dropped stack-sizes sections; rebuilt with CARGO_PROFILE_RELEASE_LTO=false"
-    local rb_t0="$SECONDS"
-    if ! run_cargo_build "$toolchain" "$use_std_mem" 0 "$build" "$log_file"; then
-      if [ "$build" = "inline" ]; then
-        inline_build_s=$((inline_build_s + SECONDS - rb_t0))
-        inline_state="broken: build (no-lto)"
-      else
-        heap_build_s=$((heap_build_s + SECONDS - rb_t0))
-        heap_state="broken: build (no-lto)"
+  while true; do
+    t0="$SECONDS"
+    if [ "$build" = inline ] && [ -z "$retry" ]; then
+      if ! build_first_with_fallbacks; then
+        build_s[slot]=$((SECONDS - t0))
+        state[slot]="broken: build"
+        return 1
       fi
+    elif ! run_cargo_build "$toolchain" "$use_std_mem" "$use_lto" "$build" "$log_file"; then
+      build_s[slot]=$((build_s[slot] + SECONDS - t0))
+      state[slot]="broken: build$retry"
+      echo "::error::$build build failed for $target (opt=$opt)" >&2
       tail -n 100 "$log_file" >&2 || true
-      failed=1
       return 1
     fi
-    if [ "$build" = "inline" ]; then
-      inline_build_s=$((inline_build_s + SECONDS - rb_t0))
-    else
-      heap_build_s=$((heap_build_s + SECONDS - rb_t0))
-    fi
-    cp "$target_dir/$target/release/libkarat_stack_probes.a" "$build_dir/libkarat_stack_probes.a"
-
-    local rt_t0="$SECONDS"
-    if ! run_llvm_tools "$build"; then
-      if [ "$build" = "inline" ]; then
-        inline_tools_s=$((inline_tools_s + SECONDS - rt_t0))
-        inline_state="broken: tools (no-lto)"
-      else
-        heap_tools_s=$((heap_tools_s + SECONDS - rt_t0))
-        heap_state="broken: tools (no-lto)"
-      fi
-      failed=1
+    build_s[slot]=$((build_s[slot] + SECONDS - t0))
+    if ! cp "$target_dir/$target/release/libkarat_stack_probes.a" "$build_dir/"; then
+      state[slot]="broken: archive$retry"
       return 1
     fi
-    if [ "$build" = "inline" ]; then
-      inline_tools_s=$((inline_tools_s + SECONDS - rt_t0))
-    else
-      heap_tools_s=$((heap_tools_s + SECONDS - rt_t0))
-    fi
 
-    local ra_t0="$SECONDS"
+    t0="$SECONDS"
+    host="$(rustc +"$toolchain" -vV | sed -n 's/^host: //p')"
+    tools="$(rustc +"$toolchain" --print sysroot)/lib/rustlib/$host/bin"
+    if ! run_llvm_tools "$build" "$tools"; then
+      tools_s[slot]=$((tools_s[slot] + SECONDS - t0))
+      state[slot]="broken: tools$retry"
+      return 1
+    fi
+    tools_s[slot]=$((tools_s[slot] + SECONDS - t0))
+
+    t0="$SECONDS"
     rc=0
     python3 "$here/stack.py" analyze \
       --arch "$arch" \
       --target "$target" \
       --opt "$opt" \
       --build "$build" \
+      --objdump "$tools/llvm-objdump" \
       --dir "$build_dir" || rc=$?
-    if [ "$build" = "inline" ]; then
-      inline_analyze_s=$((SECONDS - ra_t0))
-    else
-      heap_analyze_s=$((SECONDS - ra_t0))
+    analyze_s[slot]=$((analyze_s[slot] + SECONDS - t0))
+    if [ "$rc" -eq 0 ]; then
+      state[slot]="measured"
+      return 0
     fi
-  else
-    if [ "$build" = "inline" ]; then
-      inline_analyze_s=$((SECONDS - t0))
-    else
-      heap_analyze_s=$((SECONDS - t0))
+    if [ "$rc" -ne 3 ] || [ "$use_lto" -ne 1 ]; then
+      state[slot]="broken: analyze (exit $rc)"
+      return 1
     fi
-  fi
-
-  if [ "$rc" -eq 0 ]; then
-    if [ "$build" = "inline" ]; then
-      inline_state="measured"
-    else
-      heap_state="measured"
-    fi
-    return 0
-  fi
-
-  if [ "$build" = "inline" ]; then
-    inline_state="broken: analyze (exit $rc)"
-  else
-    heap_state="broken: analyze (exit $rc)"
-  fi
-  failed=1
-  return 1
+    use_lto=0
+    retry=" (no-lto)"
+    add_note "fat LTO dropped stack-sizes sections; rebuilt with CARGO_PROFILE_RELEASE_LTO=false"
+  done
 }
 
-measure_build "inline" || true
-# Skip heap only if every inline build fallback failed; otherwise keep going so both builds report.
-if [ "$inline_state" != "broken: build" ]; then
-  measure_build "heap" || true
-else
-  heap_state="broken: skipped after inline build failure"
-  failed=1
-fi
+measure_build 0 || failed=1
+for slot in 1 2; do
+  if [ "${state[0]}" = "broken: build" ]; then
+    state[slot]="broken: skipped after inline build failure"
+  else
+    measure_build "$slot" || failed=1
+  fi
+done
 
 exit "$failed"

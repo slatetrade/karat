@@ -1,6 +1,7 @@
 //! The probes of `Uint` and `Int` in their default storages from 64 to 65536 bits: in the inline
 //! build through the inherent `const fn`s (`inherent`) and through the operators and the traits
-//! (`operators`); in the heap build on `Box` storages from 256 bits (`box`).
+//! (`operators`); in the heap build on `Box` storages from 256 bits (`box`), and in the
+//! `small-stack` build through the inline operators and traits with `alloc`.
 
 #[cfg(not(feature = "alloc"))]
 mod inherent {
@@ -21,6 +22,18 @@ mod inherent {
       probe!("uint", "inherent", "div_exact", $bits, l 1, p 1;
         fn(a: &$u, b: &$u) a.checked_div_exact(b));
       probe!("uint", "inherent", "isqrt", $bits, l 1, p 1; fn(a: &$u) a.isqrt());
+      probe!("uint", "inherent", "nth_root", $bits, l 1, p 1;
+        fn(a: &$u, degree: u32) a.nth_root(degree));
+      probe!("uint", "inherent", "cube_root", $bits, l 1, p 1;
+        fn(a: &$u) a.nth_root(3));
+      probe!("uint", "inherent", "large_degree", $bits, l 1, p 1;
+        fn(a: &$u) a.nth_root($bits / 2));
+      probe!("int", "inherent", "isqrt", $bits, l 1, p 1;
+        fn(a: &$i) a.isqrt());
+      probe!("int", "inherent", "nth_root", $bits, l 1, p 1;
+        fn(a: &$i, degree: u32) a.nth_root(degree));
+      probe!("int", "inherent", "cube_root", $bits, l 1, p 1;
+        fn(a: &$i) a.nth_root(3));
       probe!("uint", "inherent", "from_str_radix", $bits, l 1, p 1;
         fn(text: &str) <$u>::from_str_radix(text, 10));
       probe!("uint", "inherent", "from_radix_be", $bits, l 1, p 1;
@@ -46,7 +59,7 @@ mod inherent {
   }
 }
 
-#[cfg(not(feature = "alloc"))]
+#[cfg(any(not(feature = "alloc"), feature = "small-stack"))]
 mod operators {
   use core::{fmt, hint::black_box};
 
@@ -69,6 +82,18 @@ mod operators {
         fn(a: &$u, b: &$u) <$u as CheckedOps>::checked_div_exact(a, b));
       probe!("uint", "operators", "isqrt", $bits, l 1, p 1;
         fn(a: &$u) <$u as IntegerMath>::isqrt(a));
+      probe!("uint", "operators", "nth_root", $bits, l 1, p 1;
+        fn(a: &$u, degree: u32) <$u as IntegerMath>::nth_root(a, degree));
+      probe!("uint", "operators", "cube_root", $bits, l 1, p 1;
+        fn(a: &$u) <$u as IntegerMath>::nth_root(a, 3));
+      probe!("uint", "operators", "large_degree", $bits, l 1, p 1;
+        fn(a: &$u) <$u as IntegerMath>::nth_root(a, $bits / 2));
+      probe!("int", "operators", "isqrt", $bits, l 1, p 1;
+        fn(a: &$i) <$i as IntegerMath>::isqrt(a));
+      probe!("int", "operators", "nth_root", $bits, l 1, p 1;
+        fn(a: &$i, degree: u32) <$i as IntegerMath>::nth_root(a, degree));
+      probe!("int", "operators", "cube_root", $bits, l 1, p 1;
+        fn(a: &$i) <$i as IntegerMath>::nth_root(a, 3));
       probe!("uint", "operators", "display", $bits, l 0, p 0;
         fn(a: &$u, f: &mut fmt::Formatter<'_>) fmt::Display::fmt(a, f));
       probe!("uint", "operators", "from_str_radix", $bits, l 1, p 1;
@@ -123,7 +148,7 @@ mod operators {
   }
 }
 
-#[cfg(feature = "alloc")]
+#[cfg(all(feature = "alloc", not(feature = "small-stack")))]
 mod heap {
   use core::{fmt, hint::black_box};
   use std::boxed::Box;
@@ -147,6 +172,18 @@ mod heap {
         fn(a: &$u, b: &$u) <$u as CheckedOps>::checked_div_exact(a, b));
       probe!("uint", "box", "isqrt", $bits, l 1, p 0;
         fn(a: &$u) <$u as IntegerMath>::isqrt(a));
+      probe!("uint", "box", "nth_root", $bits, l 1, p 0;
+        fn(a: &$u, degree: u32) <$u as IntegerMath>::nth_root(a, degree));
+      probe!("uint", "box", "cube_root", $bits, l 1, p 0;
+        fn(a: &$u) <$u as IntegerMath>::nth_root(a, 3));
+      probe!("uint", "box", "large_degree", $bits, l 1, p 0;
+        fn(a: &$u) <$u as IntegerMath>::nth_root(a, $bits / 2));
+      probe!("int", "box", "isqrt", $bits, l 1, p 0;
+        fn(a: &$i) <$i as IntegerMath>::isqrt(a));
+      probe!("int", "box", "nth_root", $bits, l 1, p 0;
+        fn(a: &$i, degree: u32) <$i as IntegerMath>::nth_root(a, degree));
+      probe!("int", "box", "cube_root", $bits, l 1, p 0;
+        fn(a: &$i) <$i as IntegerMath>::nth_root(a, 3));
       probe!("uint", "box", "display", $bits, l 0, p 0;
         fn(a: &$u, f: &mut fmt::Formatter<'_>) fmt::Display::fmt(a, f));
       probe!("uint", "box", "from_str_radix", $bits, l 1, p 0;
