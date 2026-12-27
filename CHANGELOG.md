@@ -9,9 +9,6 @@ BREAKING CHANGES
   `use karat::traits::FixedDecimal`. `use karat::*` brings types, aliases and macros alone into
   scope, so it no longer hides the methods of a native number behind a reference, such as
   `x.max(0.0)` for `x: &f32`.
-- When comparing a karat value with its `rkyv` archive or checked view, put the native
-  value on the right. Write `view > limit` in place of `limit < view`. This preserves type
-  inference for native comparisons such as `price == text.parse().unwrap()`.
 
 FEATURES
 
@@ -205,7 +202,6 @@ FEATURES
   objects without rounding. Hashes accept either case and write lowercase. Arithmetic wrappers
   support any value with the corresponding PyO3 conversion. Exceptions raised in Python by
   `__index__` keep their type and traceback.
-  support any value with the corresponding PyO3 conversion.
 - With `rkyv`, integers, decimals, bits, bytes, hashes, floats, rounding modes and their wrappers
   have fixed-width archives. `access` checks the structure. Use `checked()` to validate the value
   in place, or `try_to_native()` or deserialization to check and copy it.
