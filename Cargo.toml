@@ -42,6 +42,11 @@ std = [
   "zerocopy?/std",
   "zeroize?/std",
   "alloy-primitives?/std",
+  "alloy-rlp?/std",
+  "ndarray?/std",
+  "num-bigint?/std",
+  "parity-scale-codec?/std",
+  "subtle?/std",
 ]
 # Moves working space above `WORK_STACK` for inline integers' operators and trait methods onto the
 # heap when `std` or `alloc` is also enabled.
@@ -87,6 +92,16 @@ rand = ["dep:rand"]
 # `borsh` (`1`) without its default features: fixed-size binary serialization for `no_std` +
 # `alloc`. `std` forwards `borsh?/std`.
 borsh = ["dep:borsh"]
+# Fixed-size SCALE. The codec links `alloc` even without `std`.
+parity-scale-codec = ["dep:parity-scale-codec"]
+# Integer conversions. `num-bigint` links `alloc` even without `std`.
+num-bigint = ["dep:num-bigint"]
+# Comparison and selection on native limbs, including arrays and 128-bit limbs. No allocator.
+subtle = ["dep:subtle"]
+# Both link `alloc`. `bytes` in alloy-rlp uses atomic pointers. On targets without them,
+# ndarray's fallback needs the application to provide compare-and-swap.
+alloy-rlp = ["dep:alloy-rlp"]
+ndarray = ["dep:ndarray"]
 # `schemars` (`1`) without its default features: JSON Schema generation for `no_std` + `alloc` on
 # targets with atomic pointers. `std` forwards `schemars?/std`.
 schemars = ["dep:schemars"]
@@ -153,7 +168,9 @@ bs58 = { version = "0.5", default-features = false, optional = true }
 # lengths up to 32 and on some greater ones.
 bytemuck = { version = "1", default-features = false, features = ["min_const_generics"], optional = true }
 diesel = { version = "2", default-features = false, optional = true }
+num-bigint = { version = "0.5", default-features = false, optional = true }
 num-traits = { version = "0.2", default-features = false, optional = true }
+parity-scale-codec = { version = "3", default-features = false, features = ["max-encoded-len"], optional = true }
 portable-atomic = { version = "1", default-features = false, features = ["fallback"], optional = true }
 postgres-types = { version = "0.2", default-features = false, optional = true }
 proptest = { version = "1", default-features = false, features = ["std"], optional = true }
@@ -166,14 +183,16 @@ sqlx = { version = "0.9", default-features = false, optional = true }
 # in the crate of the driver and not in `sqlx`, where it would change what `query!` makes of a
 # `DECIMAL` column. `sqlx` pins the driver to its own version, so both lines move together.
 sqlx-mysql = { version = "0.9", default-features = false, features = ["bigdecimal"], optional = true }
+subtle = { version = "2", default-features = false, features = ["const-generics", "i128"], optional = true }
 # `derive`, because `zerocopy` lets its traits be implemented by its derives alone.
 zerocopy = { version = "0.8", default-features = false, features = ["derive"], optional = true }
 zeroize = { version = "1", default-features = false, optional = true }
 
-# `alloy-primitives`, `schemars`, and `triomphe` build only where pointers are atomic, so those
-# dependencies exist only there: on another target those features turn nothing on.
+# On a target without atomic pointers these features turn nothing on.
 [target.'cfg(target_has_atomic = "ptr")'.dependencies]
 alloy-primitives = { version = "1", default-features = false, optional = true }
+alloy-rlp = { version = "0.3", default-features = false, optional = true }
+ndarray = { version = "0.17", default-features = false, optional = true }
 schemars = { version = "1", default-features = false, optional = true }
 triomphe = { version = "0.1", default-features = false, optional = true }
 

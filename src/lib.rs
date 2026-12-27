@@ -1128,6 +1128,138 @@
 //! One state of a generator gives the same value in every storage of a type, and the same [`Float`]
 //! on every target. The sequence can change in any release.
 //!
+//! # Optional `alloy-rlp` integration
+//!
+//! With `alloy-rlp` 0.3, [`Uint`], [`NonZeroUint`] and a [`Wrapping`] or [`Saturating`] of a
+//! [`Uint`] encode as Ethereum scalars, most significant byte first, with no leading zero.
+//! Zero is the empty string (`0x80`). [`FixedBytes`], [`FixedHash`] and [`FixedBits`] keep all
+//! `BYTES` in big-endian order. A single byte below `0x80` stands alone in either encoding.
+//! The dependency links `alloc` in `no_std`. The feature does nothing without atomic pointers.
+//! Give `encode` room for `length()` bytes. A fixed-capacity `BufMut` can panic if it fills up.
+//!
+//! `Decodable::decode` consumes exactly one string on success and leaves the input unchanged on
+//! **every** error, including a malformed header. It reports `LeadingZero` for a padded scalar,
+//! `Overflow` for excess bits, `UnexpectedLength` for the wrong fixed length, and
+//! `Custom("non-zero integer cannot be zero")` for an empty nonzero scalar.
+//!
+//! ```
+//! # #[cfg(all(feature = "alloy-rlp", target_has_atomic = "ptr"))]
+//! # {
+//! use alloy_rlp::{Decodable, encode};
+//! use karat::{FixedBits, u256};
+//! assert_eq!(encode(u256::ONE), [1]);
+//! assert_eq!(encode(FixedBits::from_uint(u256::ONE)).len(), 33);
+//! let mut input = &[0x80, 1][..];
+//! assert_eq!(u256::decode(&mut input).unwrap(), u256::ZERO);
+//! assert_eq!(input, &[1]);
+//! # }
+//! ```
+//!
+//! # Optional `subtle` integration
+//!
+//! Karat's arithmetic, parsing and text formatting are **not constant-time**. The traits of
+//! `subtle` 2 do not make them so. They work in `no_std` without an allocator. Builds with debug
+//! assertions can scan for a nonzero limb and are outside the timing claim.
+//!
+//! [`Uint`], [`Int`], [`NonZeroUint`], [`NonZeroInt`], [`FixedBits`], [`FixedBytes`] and
+//! [`FixedHash`] implement `ConstantTimeEq`, and `ConditionallySelectable` when `Copy`. [`Uint`]
+//! also implements `ConstantTimeGreater` and `ConstantTimeLess`. Each operation visits the whole
+//! storage in an order fixed by its type. Check the optimized instructions for the compiler and
+//! target you use. Neither the compiler nor the processor guarantees constant time.
+//!
+//! The inherent `ct_eq` of byte strings and hashes returns `bool`. Name the trait for a `Choice`.
+//!
+//! ```
+//! # #[cfg(feature = "subtle")]
+//! # {
+//! use karat::{B256, H256};
+//! use subtle::{Choice, ConstantTimeEq};
+//! let bytes = B256::ZERO;
+//! let hash = H256::ZERO;
+//! let a: Choice = ConstantTimeEq::ct_eq(&bytes, &bytes);
+//! let b: Choice = ConstantTimeEq::ct_eq(&hash, &hash);
+//! assert!(bool::from(a & b));
+//! # }
+//! ```
+//!
+//! # Optional `num-bigint` integration
+//!
+//! `num-bigint` 0.5 links `alloc` in `no_std`. Owned and borrowed integers convert exactly.
+//! `BigInt` takes either sign by `From`. `BigUint` takes unsigned values by `From` and signed ones
+//! by `TryFrom`. Both accept the nonzero types too. [`Uint`] and [`Int`] take either big integer
+//! by `TryFrom`, checking its bit count before copying digits. Out-of-range values give the same
+//! [`TryFromIntError`](core::num::TryFromIntError) as a native integer conversion. For a
+//! [`Decimal`] convert its coefficient, and for a [`Float`] its bits.
+//!
+//! ```
+//! # #[cfg(feature = "num-bigint")]
+//! # {
+//! use karat::{i7, u7};
+//! use num_bigint::BigInt;
+//! let n = BigInt::from(i7::MIN);
+//! assert_eq!(i7::try_from(&n), Ok(i7::MIN));
+//! assert_eq!(u7::try_from(n), Err(u8::try_from(-1i8).unwrap_err()));
+//! # }
+//! ```
+//!
+//! # Optional `parity-scale-codec` integration
+//!
+//! SCALE (`parity-scale-codec` 3, `no_std` with `alloc`) uses the fixed Borsh layout below.
+//! Integers of 8, 16, 32, 64 and 128 bits match the native SCALE integers. [`FixedBits`] is
+//! little-endian, [`FixedBytes`] and [`FixedHash`] big-endian. A [`Scaled`] decimal appends its
+//! two-byte little-endian scale. [`Float`] is excluded because `Encode` cannot reject a NaN.
+//! There is no `Compact` implementation. Convert an unsigned value of at most 128 bits to a
+//! native unsigned integer first for compact encoding.
+//!
+//! `Encode`, `EncodeLike`, `Decode`, `DecodeWithMemTracking` and `MaxEncodedLen` work across
+//! storages. The reader checks padding, sign extension, nonzero values and decimal bounds before
+//! allocating the result. `using_encoded` can use a stack buffer the size of the inline storage.
+//! Use `encode_to` to stream wide integers. For untrusted collections, bound the element count
+//! separately, especially for zero-bit values that consume no input.
+//!
+//! ```
+//! # #[cfg(feature = "parity-scale-codec")]
+//! # {
+//! use karat::{Int, typenum::U9};
+//! use parity_scale_codec::{Decode, Encode};
+//! assert_eq!(Int::<U9>::MIN.encode(), [0, 0xff]);
+//! assert!(Int::<U9>::decode(&mut &[0, 1][..]).is_err());
+//! # }
+//! ```
+//!
+//! # Optional `ndarray` integration
+//!
+//! `ndarray` 0.17 links `alloc` in `no_std`. The feature does nothing without atomic pointers.
+//! Arrays can hold any `Clone` element. `ScalarOperand` lets [`Uint`], [`Int`], [`Decimal`],
+//! [`Scaled`], [`Rounded`], [`Wrapping`], [`Saturating`] and [`Float`] appear on the right of
+//! an elementwise operator. The element must support that operator. For decimal multiplication
+//! choose a rounding policy with [`Rounded`].
+//!
+//! ```
+//! # #[cfg(all(feature = "ndarray", target_has_atomic = "ptr"))]
+//! # {
+//! use karat::{Decimal, HalfEven, Rounded, dec, typenum::{U2, U8}};
+//! use ndarray::arr1;
+//! type Price = Rounded<Decimal<U8, U2>, HalfEven>;
+//! let prices = arr1(&[Price::new(dec!(1.25)), Price::new(dec!(1.75))]);
+//! let half = Price::new(dec!(0.50));
+//! assert_eq!((&prices * half)[0], Price::new(dec!(0.62)));
+//! # }
+//! ```
+//!
+//! Enable `num-traits` too for `sum` (which needs `Zero` and addition) and `dot` (which also
+//! needs `One`, `Copy`, subtraction, multiplication and division).
+//!
+//! ```
+//! # #[cfg(all(feature = "ndarray", feature = "num-traits", target_has_atomic = "ptr"))]
+//! # {
+//! use karat::{Uint, typenum::U16};
+//! let a = ndarray::arr1(&[Uint::<U16>::new(3), Uint::<U16>::new(4)]);
+//! assert_eq!(a.sum().value(), 7);
+//! assert_eq!(a.dot(&a).value(), 25);
+//! # }
+//! ```
+//!
 //! # Optional `borsh` and `schemars` integrations
 //!
 //! Both `borsh` (`1`) and `schemars` (`1`) are `no_std` + `alloc` optional features that turn on
@@ -1759,6 +1891,12 @@ mod integer;
 mod layout;
 #[cfg(feature = "maths")]
 mod maths;
+#[cfg(all(feature = "ndarray", target_has_atomic = "ptr"))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "ndarray", target_has_atomic = "ptr"))))]
+mod ndarray;
+#[cfg(feature = "num-bigint")]
+#[cfg_attr(docsrs, doc(cfg(feature = "num-bigint")))]
+mod num_bigint;
 #[cfg(feature = "num-traits")]
 #[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
 mod num_traits;
@@ -1770,15 +1908,27 @@ mod quickcheck;
 #[cfg(feature = "rand")]
 #[cfg_attr(docsrs, doc(cfg(feature = "rand")))]
 pub mod rand;
+#[cfg(all(feature = "alloy-rlp", target_has_atomic = "ptr"))]
+#[cfg_attr(
+  docsrs,
+  doc(cfg(all(feature = "alloy-rlp", target_has_atomic = "ptr")))
+)]
+mod rlp;
 pub mod rounding;
 #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
 mod sample;
+#[cfg(feature = "parity-scale-codec")]
+#[cfg_attr(docsrs, doc(cfg(feature = "parity-scale-codec")))]
+mod scale;
 #[cfg(all(feature = "schemars", target_has_atomic = "ptr"))]
 #[cfg_attr(docsrs, doc(cfg(all(feature = "schemars", target_has_atomic = "ptr"))))]
 mod schemars;
 #[cfg(feature = "serde")]
 #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
 pub mod serde;
+#[cfg(feature = "subtle")]
+#[cfg_attr(docsrs, doc(cfg(feature = "subtle")))]
+mod subtle;
 pub mod traits;
 mod view;
 pub mod web3;

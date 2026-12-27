@@ -187,6 +187,15 @@ FEATURES
   in every `RoundingMode`. The `_status` form, as `exp_status`, gives the exceptions of IEEE 754
   beside the result. They are `const fn`s of every storage that round the exact value once.
   `FloatMaths` has them for generic code, and for `f32` and `f64`.
+- With `alloy-rlp`, unsigned integers use Ethereum scalar encoding. Fixed bytes, hashes and bits
+  retain their full width. A failed read leaves the input unchanged.
+- With `subtle`, integers, bits, bytes and hashes have constant-time equality and, where `Copy`,
+  conditional selection. Unsigned integers also have constant-time ordering.
+- With `num-bigint`, owned and borrowed integers convert exactly to and from `BigUint` and `BigInt`.
+  An out-of-range value gives the same `TryFromIntError` as a native integer conversion.
+- With `parity-scale-codec`, the fixed Borsh layouts except floats are also SCALE layouts, with
+  memory tracking on decode.
+- With `ndarray`, integers, decimals, floats and their arithmetic wrappers are scalar right operands.
 
 PERFORMANCE
 
