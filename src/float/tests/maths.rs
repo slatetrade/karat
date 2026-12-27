@@ -21,6 +21,7 @@ use crate::{
 };
 
 mod algebraic;
+mod circular;
 mod exponential;
 mod golden;
 mod logarithm;
@@ -56,6 +57,12 @@ fn function<F: Spec>(name: &str) -> Function {
     "nth_root" => Function::Integer(maths::power::nth_root::<F>),
     "cbrt" => Function::One(maths::power::cbrt::<F>),
     "compound" => Function::Integer(maths::power::compound::<F>),
+    "sin" => Function::One(maths::circular::sin::<F>),
+    "cos" => Function::One(maths::circular::cos::<F>),
+    "tan" => Function::One(maths::circular::tan::<F>),
+    "sin_pi" => Function::One(maths::circular::sin_pi::<F>),
+    "cos_pi" => Function::One(maths::circular::cos_pi::<F>),
+    "tan_pi" => Function::One(maths::circular::tan_pi::<F>),
     "hypot" => Function::Two(maths::algebraic::hypot::<F>),
     "recip_sqrt" => Function::One(maths::algebraic::recip_sqrt::<F>),
     _ => panic!("no function is called {name}"),
@@ -302,28 +309,36 @@ fn is_evaluated(value: Value) -> bool {
 }
 
 /// Checks every evaluation of a function in the format `$format` by itself, with `$at` in each
-/// number of limbs that `ladder!` gives it with `$small`: each rounds to `$expected`, and each
+/// number of limbs that `ladder!` gives it with `$small`, `at<F>` for one that reads the format: each
+/// rounds to `$expected`, and each
 /// meets the one in ten limbs. A result alone does not show an error in a longer evaluation, which
 /// hardly any operand reaches.
 macro_rules! check_steps {
-  ($format:ident, $at:ident, $small:expr, ($($x:expr),+), $expected:expr) => {{
+  (
+    $format:ident,
+    $at:ident $(<$reads:ident>)?,
+    $small:expr,
+    ($($x:expr),+),
+    $expected:expr
+  ) => {{
     use $crate::float::tests::maths::check_step;
 
     let (small, few, expected) = ($small, $format::BITS <= 16, $expected);
     let mut steps = std::vec::Vec::new();
     if $format::BITS <= 32 {
-      let step = $at::<1>($($x),+);
+      let step = $at::<$($reads,)? 1>($($x),+);
       steps.push(check_step::<$format, 1>(&step, few && small == 1, expected));
     }
     if $format::PRECISION <= 64 && (!few || small == 2) {
-      let step = $at::<2>($($x),+);
+      let step = $at::<$($reads,)? 2>($($x),+);
       steps.push(check_step::<$format, 2>(&step, few, expected));
     }
     if $format::PRECISION > 64 {
-      let step = $at::<3>($($x),+);
+      let step = $at::<$($reads,)? 3>($($x),+);
       steps.push(check_step::<$format, 3>(&step, false, expected));
     }
-    let long = check_step::<$format, 10>(&$at::<10>($($x),+), true, expected);
+    let long = $at::<$($reads,)? 10>($($x),+);
+    let long = check_step::<$format, 10>(&long, true, expected);
     for step in &steps {
       assert!(step.meets(&long), "{} bits: the bounds do not meet", $format::BITS);
     }

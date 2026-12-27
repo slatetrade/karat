@@ -10,7 +10,10 @@ use super::{
 use crate::{
   BinaryFloat, Float, FloatMaths, Ieee, NanOnly, RoundingMode, X87,
   bigint::MODES,
-  float::maths::{self, methods::float_functions},
+  float::maths::{
+    self,
+    methods::{float_functions, float_pairs},
+  },
 };
 
 /// The second operand of a function that has one: `$value`, or a small integer from the bits `$y`.
@@ -55,6 +58,30 @@ macro_rules! compare_functions {
   )+};
 }
 
+/// As [`compare_functions`], for the functions that give two numbers.
+macro_rules! compare_pairs {
+  ([$float:ident, $format:ident, $x:ident, $a:ident, $bits:ident] $(
+    $(#[$rules:meta])+
+    $module:ident::$function:ident => $round:ident, $value:literal;
+  )+) => {$(
+    let (first, second) = maths::$module::$function::<$format>($x);
+    let expected = [rounded::<$format>(first), rounded::<$format>(second)];
+    assert_eq!(stringify!($round), concat!(stringify!($function), "_round"));
+    let check = |(first, second): ($float, $float), index: usize, name: &str| {
+      let results = [$bits(first), $bits(second)];
+      assert_eq!(results, expected.map(|results| results[index]), "{name}");
+    };
+    for (index, mode) in MODES.into_iter().enumerate() {
+      check($float::$round(&$a, mode), index, stringify!($round));
+      check(FloatMaths::$round(&$a, mode), index, stringify!($round));
+      if matches!(mode, RoundingMode::HalfEven) {
+        check($float::$function(&$a), index, stringify!($function));
+        check(FloatMaths::$function(&$a), index, stringify!($function));
+      }
+    }
+  )+};
+}
+
 macro_rules! check_storage {
   ($name:ident, $e:ty, $m:ty, $c:ty, $storage:ty, $pairs:expr) => {
     #[inline(never)]
@@ -66,6 +93,7 @@ macro_rules! check_storage {
       for &(x, y) in pairs {
         let (a, b) = (float(x), float(y));
         float_functions!(compare_functions![F, S, x, y, a, b, bits]);
+        float_pairs!(compare_pairs![F, S, x, a, bits]);
       }
     }
     $name($pairs);
