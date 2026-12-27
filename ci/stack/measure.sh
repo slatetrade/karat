@@ -264,18 +264,20 @@ build_first_with_fallbacks() {
     return 0
   fi
 
-  rustup toolchain install nightly --profile minimal --component rust-src,llvm-tools --no-self-update \
+  local nightly
+  nightly=$(<"$here/../nightly")
+  rustup toolchain install "$nightly" --profile minimal --component rust-src,llvm-tools --no-self-update \
     >>"$log_file" 2>&1 || true
 
-  if run_cargo_build "nightly" 1 "$use_lto" "inline" "$log_file"; then
-    toolchain="nightly"
+  if run_cargo_build "$nightly" 1 "$use_lto" "inline" "$log_file"; then
+    toolchain="$nightly"
     use_std_mem=1
     add_note "fell back to nightly toolchain"
     return 0
   fi
 
-  if run_cargo_build "nightly" 0 "$use_lto" "inline" "$log_file"; then
-    toolchain="nightly"
+  if run_cargo_build "$nightly" 0 "$use_lto" "inline" "$log_file"; then
+    toolchain="$nightly"
     use_std_mem=0
     add_note "fell back to nightly toolchain without compiler-builtins-mem"
     return 0

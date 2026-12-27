@@ -1,44 +1,14 @@
 #!/bin/bash
 set -eo pipefail
 
-if [ -z "$1" ]; then
-  echo "Error: TARGET is not provided (usage: ci/miri_views.sh <target> <tb|sb>)" >&2
-  exit 1
-fi
-
-if [ -z "$2" ]; then
-  echo "Error: MODEL is not provided (usage: ci/miri_views.sh <target> <tb|sb>)" >&2
-  exit 1
-fi
-
-if [ "$#" -gt 2 ]; then
-  echo "Error: unexpected extra arguments (usage: ci/miri_views.sh <target> <tb|sb>)" >&2
-  exit 1
+if [ "$#" -ne 2 ] || [ -z "$1" ]; then
+  echo "usage: $0 <target> <tb|sb>" >&2
+  exit 2
 fi
 
 TARGET=$1
-MODEL=$2
-
-case "$MODEL" in
-  tb | sb) ;;
-  *)
-    echo "Error: MODEL must be 'tb' or 'sb', got '$MODEL'" >&2
-    exit 1
-    ;;
-esac
-
-# Nightly compilers after this one exhaust the runner's memory on this crate's tests.
-NIGHTLY=nightly-2026-12-18
-rustup toolchain install "$NIGHTLY" --component miri
-rustup override set "$NIGHTLY"
-cargo miri setup
-
-export MIRIFLAGS="-Zmiri-strict-provenance -Zmiri-disable-isolation -Zmiri-symbolic-alignment-check"
-if [ "$MODEL" = tb ]; then
-  MIRIFLAGS="$MIRIFLAGS -Zmiri-tree-borrows"
-fi
-# The workflow denies warnings for the stable compiler, not for this one.
-unset RUSTFLAGS
+source "$(dirname "${BASH_SOURCE[0]}")/miri_env.sh"
+miri_setup "$TARGET" "$2"
 
 # The tests of the casts, by module. One process runs them all.
 FILTERS=(
@@ -47,7 +17,9 @@ FILTERS=(
   integer::arithmetic::tests::views::
 )
 OUTPUT=$(mktemp)
-cargo miri test --tests --target "$TARGET" --lib --features portable-atomic,triomphe -- "${FILTERS[@]}" | tee "$OUTPUT"
+trap 'rm -f "$OUTPUT"' EXIT
+cargo miri test --target "$TARGET" --lib --features portable-atomic,triomphe -- \
+  --color never --format pretty "${FILTERS[@]}" | tee "$OUTPUT"
 
 # Every test in the file of a module must have passed: one that is lost, or that a `cfg` leaves out,
 # fails nowhere else.
