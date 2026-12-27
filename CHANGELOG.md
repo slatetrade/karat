@@ -196,6 +196,8 @@ FEATURES
 - With `parity-scale-codec`, the fixed Borsh layouts except floats are also SCALE layouts, with
   memory tracking on decode.
 - With `ndarray`, integers, decimals, floats and their arithmetic wrappers are scalar right operands.
+- With `pyo3`, integers, decimals, bytes, bits, hashes, floats and their wrappers convert to and
+  from Python objects without rounding.
 
 PERFORMANCE
 

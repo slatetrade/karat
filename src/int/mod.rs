@@ -53,6 +53,7 @@ pub(crate) mod unsigned;
   feature = "diesel-mysql",
   feature = "diesel-postgres",
   feature = "postgres-types",
+  feature = "pyo3",
   feature = "sqlx-postgres"
 ))]
 pub(crate) mod work;

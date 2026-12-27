@@ -102,6 +102,8 @@ subtle = ["dep:subtle"]
 # ndarray's fallback needs the application to provide compare-and-swap.
 alloy-rlp = ["dep:alloy-rlp"]
 ndarray = ["dep:ndarray"]
+# Hosted Python conversions. The extension chooses its macros and Python ABI.
+pyo3 = ["dep:pyo3"]
 # `schemars` (`1`) without its default features: JSON Schema generation for `no_std` + `alloc` on
 # targets with atomic pointers. `std` forwards `schemars?/std`.
 schemars = ["dep:schemars"]
@@ -174,6 +176,7 @@ parity-scale-codec = { version = "3", default-features = false, features = ["max
 portable-atomic = { version = "1", default-features = false, features = ["fallback"], optional = true }
 postgres-types = { version = "0.2", default-features = false, optional = true }
 proptest = { version = "1", default-features = false, features = ["std"], optional = true }
+pyo3 = { version = "0.30", default-features = false, optional = true }
 quickcheck = { version = "1", default-features = false, optional = true }
 rand = { version = "0.10", default-features = false, optional = true }
 serde_core = { version = "1", default-features = false, optional = true }

@@ -1383,8 +1383,9 @@
 //!   unwinding, without another allocation: the working space of wide arithmetic, where it is on
 //!   the heap (see [Working space](#working-space)), the digits that the iterator of `to_base_be`
 //!   holds, the groups of a long integer that is written as a `NUMERIC`, and the bytes of a value
-//!   that `diesel` copies into its buffer. On SQLite `diesel` takes that block, or that of a text,
-//!   as it is, and does not zero it. A buffer that an operation returns is the caller's.
+//!   that `diesel` copies into its buffer. This also covers karat's temporary buffers for Python
+//!   conversions, excluding Python's own objects. On SQLite `diesel` takes that block, or that of
+//!   a text, as it is, and does not zero it. A buffer that an operation returns is the caller's.
 //! - **Nothing on the stack is zeroed:** not the working space that stays there, which is all of it
 //!   up to [`WORK_STACK`], and at every width in a `const fn` and in an inline storage without
 //!   `small-stack`; not the copies of operands; and not a result, which is built on the stack and
@@ -1903,6 +1904,9 @@ mod num_traits;
 #[cfg(feature = "proptest")]
 #[cfg_attr(docsrs, doc(cfg(feature = "proptest")))]
 pub mod proptest;
+#[cfg(any(feature = "pyo3", test))]
+#[cfg_attr(docsrs, doc(cfg(feature = "pyo3")))]
+pub mod python;
 #[cfg(feature = "quickcheck")]
 mod quickcheck;
 #[cfg(feature = "rand")]
