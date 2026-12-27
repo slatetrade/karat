@@ -77,8 +77,9 @@ bs58 = ["dep:bs58"]
 # inverses, all of them in half turns too, `atan2`, the hyperbolic functions and their inverses,
 # `hypot` and `recip_sqrt`.
 maths = []
-# `num-traits` without its default features: pure `no_std` numeric trait implementations, among
-# them the powers of `Rounded` where `maths` is on too. `std` forwards `num-traits?/std`.
+# `num-traits` without its default features: pure `no_std` numeric trait implementations, among them
+# the powers of `Rounded` and the function traits of `Float` where `maths` is on too. `std` forwards
+# `num-traits?/std`.
 num-traits = ["dep:num-traits"]
 # `rand` without its default features: pure `no_std` `StandardUniform` and unbiased `SampleUniform`
 # / `UniformSampler` implementations. `alloc` and `std` forward `rand?/alloc` and `rand?/std`.
