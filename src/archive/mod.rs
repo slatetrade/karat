@@ -20,6 +20,7 @@ mod float;
 mod integer;
 mod mode;
 mod pack;
+mod view;
 mod wrappers;
 
 /// Why archived bytes cannot represent the requested value.
