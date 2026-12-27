@@ -19,6 +19,10 @@ exclude = ["/.github/", "/art/", "/ci/"]
 name = "ui"
 test = false
 
+[[bench]]
+name = "integers"
+harness = false
+
 [features]
 default = ["std"]
 alloc = [
