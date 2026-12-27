@@ -430,9 +430,12 @@ macro_rules! native {
         if n > log2 {
           return 1;
         }
-        // Newton's method from above the root, as in the limb layers: `x0^n >= 2^(log2 + 1)`, and
-        // each step is `floor(((n - 1) * x + q) / n)` for `q = floor(value / x^(n - 1))`.
-        let mut x: $uint = 1 << (log2 / n + 1);
+        // x^n > value, so the first quotient is strictly below x. A shift past
+        // the word gives zero, just as division by an overflowing power would.
+        let r = log2 / n + 1;
+        let mut x: $uint = 1 << r;
+        let first = value.unbounded_shr(r * (n - 1));
+        x -= (x - first - 1) / n as $uint + 1;
         loop {
           // A power that overflows is above `value`.
           let quotient = match x.checked_pow(n - 1) {
@@ -442,7 +445,7 @@ macro_rules! native {
           if quotient >= x {
             return x;
           }
-          // `n <= log2 < BITS`, so `n` fits.
+          // floor(((n - 1) * x + quotient) / n), with n <= log2 < BITS.
           x -= (x - quotient - 1) / n as $uint + 1;
         }
       }
