@@ -446,17 +446,23 @@ mod word;
 /// # Mathematical functions
 ///
 /// With the `maths` feature, the formats that have NaNs have mathematical functions, `const fn`s of
-/// every storage: the powers `exp`, `exp2` and `exp10` of `e`, 2 and 10, the same less one, as
-/// `exp_m1`, the logarithms `ln`, `log2` and `log10`, the same of one and a number, as `ln_1p`, and
-/// `log` to any base, `hypot`, the length of a hypotenuse, and `recip_sqrt`, the reciprocal of a
-/// square root. The `_round` form of each, as `exp_round`, takes a [`RoundingMode`](crate::RoundingMode), and the
-/// short one rounds to nearest, ties to even. The trait `FloatMaths` has them for generic code.
+/// every storage:
+///
+/// - `exp`, `exp2` and `exp10`, and the same less one: `exp_m1`, `exp2_m1` and `exp10_m1`;
+/// - `ln`, `log2` and `log10`, the same of one and a number: `ln_1p`, `log2_1p` and `log10_1p`, and
+///   `log` to any base;
+/// - the powers `powf` and `powi`, the roots `nth_root` and `cbrt`, and `compound`, which is
+///   `(1 + x)^n`;
+/// - `hypot`, the length of a hypotenuse, and `recip_sqrt`, the reciprocal of a square root.
+///
+/// The `_round` form of each, as `exp_round`, takes a [`RoundingMode`](crate::RoundingMode), and
+/// the short one rounds to nearest, ties to even. The trait `FloatMaths` has them for generic code.
 ///
 /// Every function returns the exact mathematical value rounded once, as [Rounding](#rounding)
 /// describes, with the same bits on every target, at run time and in a constant. It is evaluated in
 /// 64 to 192 bits, by the format, with a proved bound of the error. If the bound does not decide the
 /// rounding, and the value is not exact, it is evaluated again with more precision, up to 640 bits.
-/// No operand is known that needs more than 345 of them. In the formats of 16 bits or fewer, 64 bits
+/// No operand is known that needs more than 447 of them. In the formats of 16 bits or fewer, 64 bits
 /// decide every operand of a function that has one, and an operand of [`f80`](crate::f80) or
 /// [`f128`](crate::aliases::f128) picked at random needs a second evaluation about once in
 /// `2^40` calls. That one takes some hundred times as long and, optimized, up to 6 KiB of stack,
@@ -465,7 +471,7 @@ mod word;
 /// ```
 /// # #[cfg(feature = "maths")]
 /// # {
-/// use karat::{RoundingMode, aliases::f16, f8e4m3};
+/// use karat::{RoundingMode, aliases::f16, bf16, f8e4m3};
 ///
 /// // The squares are beyond the range, and the root of their sum is not.
 /// let (x, y) = (f16::from_f64(300.0), f16::from_f64(400.0));
@@ -484,6 +490,10 @@ mod word;
 /// assert!(x.exp() == f16::ONE && x.exp_m1() == x);
 /// // The logarithm of a power of ten is exact.
 /// assert!(f16::from_f64(1000.0).log10() == f16::from_f64(3.0));
+/// // 0.1% a day for a year: the sum of 1 and the interest would round to 1.
+/// let interest = bf16::from_f64(0.001);
+/// assert_eq!(interest.compound(365).to_bits(), 0x3fb8); // 1.4375
+/// assert!((bf16::ONE + interest).powi(365) == bf16::ONE);
 /// // E4M3 has no infinity: the logarithm of a zero is its NaN, with a sign.
 /// assert_eq!(f8e4m3::ZERO.ln().to_bits(), 0xff);
 /// # }
