@@ -131,6 +131,8 @@ FLOAT_OPS = [
     ("parse", "parse"),
     ("exp", "exp"),
     ("exp10_m1", "exp10_m1"),
+    ("log2", "log2"),
+    ("log", "log"),
     ("hypot", "hypot"),
     ("recip_sqrt", "recip_sqrt"),
 ]
