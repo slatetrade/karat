@@ -24,6 +24,10 @@ macro_rules! formats {
       fn(x: &$float) x.log2());
     probe!("float", "inherent", "log", $bits, l 0, p 1;
       fn(x: &$float, y: &$float) x.log(y));
+    probe!("float", "inherent", "powf", $bits, l 0, p 1;
+      fn(x: &$float, y: &$float) x.powf(y));
+    probe!("float", "inherent", "compound", $bits, l 0, p 1;
+      fn(x: &$float, n: i32) x.compound(n));
     probe!("float", "inherent", "hypot", $bits, l 0, p 1;
       fn(x: &$float, y: &$float) x.hypot(y));
     probe!("float", "inherent", "recip_sqrt", $bits, l 0, p 1;
