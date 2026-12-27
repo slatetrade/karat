@@ -144,7 +144,7 @@ macro_rules! unary {
   };
 }
 
-/// The exact cases of a function that has none: its results are transcendental.
+/// The cutoffs, or the exact cases, of a function that has none.
 pub(super) const fn never<F: Spec>(_: Unpacked) -> Option<Unpacked> {
   None
 }

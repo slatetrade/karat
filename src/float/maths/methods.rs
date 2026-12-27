@@ -34,6 +34,50 @@ macro_rules! float_functions {
       /// quieted, and an unsupported [`X87`](crate::X87) operand gives the default NaN.
       exponential::exp10_m1 => exp10_m1_round, "10^self - 1";
 
+      /// A zero gives `-∞`, whatever the mode, or the NaN with a sign in a format without
+      /// infinities, one gives `+0`, and positive infinity `+∞`. A negative value, negative infinity
+      /// included, gives the default NaN. A NaN comes back quieted, and an unsupported
+      /// [`X87`](crate::X87) operand gives the default NaN.
+      logarithm::ln => ln_round, "ln(self)";
+
+      /// A zero gives `-∞`, whatever the mode, or the NaN with a sign in a format without
+      /// infinities, one gives `+0`, and positive infinity `+∞`. A negative value, negative infinity
+      /// included, gives the default NaN. A NaN comes back quieted, and an unsupported
+      /// [`X87`](crate::X87) operand gives the default NaN.
+      logarithm::log2 => log2_round, "log2(self)";
+
+      /// A zero gives `-∞`, whatever the mode, or the NaN with a sign in a format without
+      /// infinities, one gives `+0`, and positive infinity `+∞`. A negative value, negative infinity
+      /// included, gives the default NaN. A NaN comes back quieted, and an unsupported
+      /// [`X87`](crate::X87) operand gives the default NaN.
+      logarithm::log10 => log10_round, "log10(self)";
+
+      /// It keeps the digits that a sum with 1 loses next to zero. A zero comes back as it is, -1
+      /// gives `-∞`, whatever the mode, or the NaN with a sign in a format without infinities, and
+      /// positive infinity gives `+∞`. A value below -1 gives the default NaN. A NaN comes back
+      /// quieted, and an unsupported [`X87`](crate::X87) operand gives the default NaN.
+      logarithm::ln_1p => ln_1p_round, "ln(1 + self)";
+
+      /// It keeps the digits that a sum with 1 loses next to zero. A zero comes back as it is, -1
+      /// gives `-∞`, whatever the mode, or the NaN with a sign in a format without infinities, and
+      /// positive infinity gives `+∞`. A value below -1 gives the default NaN. A NaN comes back
+      /// quieted, and an unsupported [`X87`](crate::X87) operand gives the default NaN.
+      logarithm::log2_1p => log2_1p_round, "log2(1 + self)";
+
+      /// It keeps the digits that a sum with 1 loses next to zero. A zero comes back as it is, -1
+      /// gives `-∞`, whatever the mode, or the NaN with a sign in a format without infinities, and
+      /// positive infinity gives `+∞`. A value below -1 gives the default NaN. A NaN comes back
+      /// quieted, and an unsupported [`X87`](crate::X87) operand gives the default NaN.
+      logarithm::log10_1p => log10_1p_round, "log10(1 + self)";
+
+      /// Where one of the two logarithms is infinite or zero, it is what their division gives, with
+      /// `-∞` for the logarithm of a zero and `+0` for that of one: an infinity for a base of one, a
+      /// zero for an infinite base, and the default NaN for two zeros or two infinities. A NaN
+      /// operand comes first: the first of them comes back quieted, and an unsupported
+      /// [`X87`](crate::X87) operand gives the default NaN. Of other operands, a negative one gives
+      /// the default NaN too.
+      logarithm::log => log_round, "ln(self) / ln(base)", base;
+
       /// It overflows only where the exact value does. An infinity and anything but a signaling NaN
       /// give `+∞`, and otherwise the first NaN operand comes back quieted. A zero gives the
       /// magnitude of the other operand, `+0` for two. An unsupported [`X87`](crate::X87) operand
