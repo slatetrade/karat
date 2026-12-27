@@ -321,6 +321,7 @@ The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, Decim
 | `num-bigint` | No | Exact integer conversions with `BigUint` and `BigInt` 0.5, in `no_std` with `alloc` |
 | `parity-scale-codec` | No | Fixed-width SCALE with the same bytes as Borsh, excluding floats, in `no_std` with `alloc` |
 | `ndarray` | No | Scalar right operands for array operators, in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere). Enable `num-traits` too for `sum` and `dot` |
+| `defmt` | No | `defmt::Format` on bare metal (`target_os = "none"`, no-op elsewhere). Integers through 128 bits use native formats. Wider integers, decimals, floats, bits, bytes, hashes, modes and errors send their `Display` text |
 | `pyo3` | No | Exact Python conversions for integers, decimals, bytes, hashes and floats. Links `std`. The extension chooses its ABI |
 | `schemars` | No | `JsonSchema` of `schemars` 1 for the forms that `serde` writes, in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere) |
 | `postgres-types` | No | PostgreSQL through `postgres` and `tokio-postgres`: decimals as `NUMERIC`, integers, floats of at most 16 bits, bytes, hashes, and the forms of `karat::db`; turns on no tier (requires a `std` target) |

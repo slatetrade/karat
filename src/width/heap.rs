@@ -79,15 +79,13 @@ macro_rules! array_limbs {
 
 array_limbs!(u8, u16, u32, u64, u128);
 
-// SCALE charges the full array, even if only some limbs are on the wire. Rc and Arc have
-// strong and weak counts, triomphe has only a strong count, and a zero-sized Box has no block.
+// SCALE charges the full array, including padding limbs. Even a zero-sized Box counts as a
+// reference, so Some(0) still calls both input hooks. Rc and Arc have strong and weak counts,
+// and triomphe has only a strong count.
 #[cfg(feature = "parity-scale-codec")]
 macro_rules! heap_bytes {
   (Box, $array:ty) => {
-    match size_of::<$array>() {
-      0 => None,
-      bytes => Some(bytes),
-    }
+    Some(size_of::<$array>())
   };
   (TriompheArc, $array:ty) => {
     Some(size_of::<(usize, $array)>())
