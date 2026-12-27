@@ -1290,6 +1290,40 @@ pub(super) fn recip_sqrt(model: Model, a: u128) -> Unrounded {
   near(root, -(e + t) / 2, rest)
 }
 
+/// `base^(times / degree)` for a positive number, by the integer root of a power of its
+/// significand, to some bits more than a breakpoint has.
+#[cfg(feature = "maths")]
+pub(super) fn power(model: Model, base: &Exact, times: i32, degree: u32) -> Exact {
+  let significand = base.significand.pow(times.unsigned_abs());
+  let exponent = base.exponent * times;
+  let bits = significand.bits() as i32;
+  // The power is `part * 2^(exponent - shift)`, or a little more, with an integer `part` of at
+  // least `degree` times the bits of the root, and with an exponent that `degree` divides.
+  let wanted = degree as i32 * (model.precision() as i32 + 3);
+  let shift = if times < 0 {
+    wanted + bits
+  } else {
+    (wanted - bits).max(0)
+  };
+  let shift = shift + (exponent - shift).rem_euclid(degree as i32);
+  let one = BigInt::from(1u8) << (shift as usize);
+  let (part, whole) = if times < 0 {
+    let part = &one / &significand;
+    let whole = &part * &significand == one;
+    (part, whole)
+  } else {
+    (significand * one, true)
+  };
+  let root = part.nth_root(degree);
+  let exact = whole && root.pow(degree) == part;
+  let value = Exact {
+    negative: false,
+    significand: root,
+    exponent: (exponent - shift) / degree as i32,
+  };
+  if exact { value } else { above(value) }
+}
+
 /// The square root of `a`, by squares of integers.
 pub(super) fn root(model: Model, a: u128, mode: RoundingMode) -> Judged {
   let (ca, neg) = model.decode(a);

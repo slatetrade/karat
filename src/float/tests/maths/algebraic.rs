@@ -390,7 +390,7 @@ fn rows() {
 /// Every evaluation by itself, for the operands of the streams that reach one.
 fn check_evaluations<F: Spec>(model: Model, data: &[Stream]) {
   for stream in data {
-    for (x, y) in calls(model, stream) {
+    for (x, y) in calls::<F>(model, stream) {
       let a = round::unpack::<F>(x);
       match y {
         Second::Float(y) => {
@@ -404,6 +404,7 @@ fn check_evaluations<F: Spec>(model: Model, data: &[Stream]) {
             check_steps!(F, recip_sqrt_at, 1, (a), rounded::<F>(recip_sqrt::<F>(x)));
           }
         }
+        Second::Integer(_) => panic!("{} takes no integer", stream.0),
       }
     }
   }
