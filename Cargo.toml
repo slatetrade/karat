@@ -73,7 +73,8 @@ bs58 = ["dep:bs58"]
 # Pure `no_std` mathematical functions with zero external dependencies: `sqrt`, `pow*`, `exp`, `ln`,
 # `log10`, `log2`, `sin`, `cos`, `tan`, and constants on `Decimal`, `Scaled`, and `Rounded`, and on
 # `Float` `exp`, `exp2`, `exp10`, each of them less one, `ln`, `log2`, `log10`, each of them of one
-# and a number, `log`, `powf`, `powi`, `nth_root`, `cbrt`, `compound`, `hypot` and `recip_sqrt`.
+# and a number, `log`, `powf`, `powi`, `nth_root`, `cbrt`, `compound`, `sin`, `cos`, `tan`, the same
+# of half turns, `hypot` and `recip_sqrt`.
 maths = []
 # `num-traits` without its default features: pure `no_std` numeric trait implementations, among
 # them the powers of `Rounded` where `maths` is on too. `std` forwards `num-traits?/std`.
