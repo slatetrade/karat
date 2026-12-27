@@ -41,6 +41,13 @@ assert_not_implemented! {
   f16: ::num_traits::PrimInt;
   // It has no infinity, from which a search for a minimum could start.
   f8e4m3: ::num_traits::float::FloatCore;
+  // No functions without a NaN.
+  f6e2m3: ::num_traits::Pow<i32>;
+}
+
+#[cfg(feature = "std")]
+assert_not_implemented! {
+  f8e4m3: ::num_traits::Float;
 }
 
 /// What the encodings of the largest exponent field are.
