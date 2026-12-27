@@ -51,11 +51,19 @@ const fn sum<const N: usize>(a: &[u64; N], b: &[u64; N]) -> [u64; N] {
   sum
 }
 
-/// A power series in a fraction, whose coefficient `c_k` is entry `k` of a table.
+/// The difference of two fractions, which is one.
+const fn difference<const N: usize>(a: &[u64; N], b: &[u64; N]) -> [u64; N] {
+  let (difference, borrow) = b64::overflowing_sub(a, b);
+  debug_assert!(!borrow, "a difference of fractions is below zero");
+  difference
+}
+
+/// A power series in a fraction, whose coefficients are entries of a table, `step` apart.
 ///
 /// The terms of a high degree are small, so Horner's rule starts in one limb, and goes on in two and
 /// in three where the argument has them.
 struct Series {
+  step: usize,
   /// The last index, for an argument of one, two and three limbs.
   last: [usize; 3],
   /// For each of these, the lowest index in one limb, in two and in three.
@@ -63,7 +71,8 @@ struct Series {
 }
 
 impl Series {
-  /// `c_2 + c_3 x + c_4 x^2 + …` up to the last index, or with alternating signs.
+  /// `c_i + c_(i + step) x + c_(i + 2 step) x^2 + …` from the lowest index `i` up to the last, or with
+  /// alternating signs.
   const fn at<const N: usize>(
     &self,
     x: &[u64; N],
@@ -76,7 +85,7 @@ impl Series {
     let mut limbs = 1;
     while limbs <= N {
       while k > self.lowest[N - 1][limbs - 1] {
-        k -= 1;
+        k -= self.step;
         let product = high_product(x, &sum, limbs);
         // The coefficient in as many limbs.
         let mut coefficient = [0; N];
@@ -101,14 +110,30 @@ impl Series {
 
 /// `1/2! + x/3! + x^2/4! + …` for `x < 2^-10`.
 const EXP: Series = Series {
+  step: 1,
   last: [6, 11, 15],
   lowest: [[2, 2, 2], [7, 2, 2], [13, 7, 2]],
 };
 
 /// `1/2 - x/3 + x^2/4 - …` for `x < 2^-10`, or the same terms with one sign.
 const LN: Series = Series {
+  step: 1,
   last: [7, 13, 19],
   lowest: [[2, 2, 2], [7, 2, 2], [13, 7, 2]],
+};
+
+/// `1/3! - x/5! + x^2/7! - …` for `x < 2^-14`.
+const SIN: Series = Series {
+  step: 2,
+  last: [7, 13, 19],
+  lowest: [[3, 3, 3], [9, 3, 3], [19, 9, 3]],
+};
+
+/// `1/2! - x/4! + x^2/6! - …` for `x < 2^-14`.
+const COS: Series = Series {
+  step: 2,
+  last: [6, 12, 18],
+  lowest: [[2, 2, 2], [10, 2, 2], [18, 10, 2]],
 };
 
 /// `2^62 / ln(2)`, rounded down.
@@ -139,6 +164,12 @@ const fn scaled_less_one<const N: usize>(g: &[u64; N], multiplier: u64, shift: u
   let high = result[N - 1] | above << (64 - shift);
   result[N - 1] = high.wrapping_add(multiplier << (64 - shift));
   result
+}
+
+/// `value * (1 - part)`, for two fractions.
+const fn lessened<const N: usize>(value: &[u64; N], part: &[u64; N]) -> [u64; N] {
+  let (rest, _) = b64::overflowing_sub(value, &high_product(value, part, N));
+  rest
 }
 
 impl<const N: usize> Approx<N> {
@@ -343,5 +374,95 @@ impl<const N: usize> Approx<N> {
       return self.next_to_zero(&LN, Tables::<N>::INVERSES, !x.neg);
     }
     one().add(self).ln()
+  }
+
+  /// `(sin(self), cos(self))`, for a number up to `π/4` in magnitude that is not zero.
+  ///
+  /// The two of `i/64`, the multiple next to the magnitude, are in the tables. Those of the
+  /// difference `v` are `v (1 - a)` and `1 - b`, for a short series each.
+  ///
+  /// Bound: 6.6, 15.1 and 25.7 units of the last place for one, two and three limbs, or the error
+  /// of `self`. The sine of a number below 1/128 has 6.4, 1035 and 1560 units of its own last place.
+  /// In ten limbs, `2^10 u` relative to each, or the error of `self`.
+  pub(in crate::float) const fn sin_cos(&self) -> (Self, Self) {
+    let r = &self.value;
+    debug_assert!(!r.is_zero && r.exp2 <= 0);
+    let width = 64 * N as i64;
+    if N > 3 {
+      let (sin, cos) = series::sin_cos(r);
+      let sin_err = larger(sin.exp2 + 10 - width, self.err) + 1;
+      let cos_err = larger(10 - width, self.err) + 1;
+      return (
+        Self {
+          value: sin,
+          err: sin_err,
+        },
+        Self {
+          value: cos,
+          err: cos_err,
+        },
+      );
+    }
+    let fraction = b64::shift_right(&r.mant, -r.exp2 as u32);
+    let i = (fraction[N - 1] + (1 << 57)) >> 58;
+    let mut step = [0; N];
+    step[N - 1] = i << 58;
+    let (above, is_below) = b64::overflowing_sub(&fraction, &step);
+    let v = if is_below {
+      b64::overflowing_sub(&step, &fraction).0
+    } else {
+      above
+    };
+    let square = high_product(&v, &v, N);
+    let factorials = Tables::<N>::INVERSE_FACTORIALS;
+    let a = high_product(&square, &SIN.at(&square, factorials, true), N);
+    let b = high_product(&square, &COS.at(&square, factorials, true), N);
+    let kernel = N as i64 + 2 - width;
+    if i == 0 {
+      let mant = lessened(&r.mant, &a);
+      let sin = BigFloat::from_limbs_slice(&mant, r.neg, N, r.exp2 - width);
+      let (rest, is_less) = b64::overflowing_sub(&[0; N], &b);
+      let cos = if is_less {
+        BigFloat::from_limbs_slice(&rest, false, N, -width)
+      } else {
+        one().value
+      };
+      let places = if N == 1 { 3 } else { 11 };
+      let sin_err = larger(sin.exp2 - width + places, self.err) + 1;
+      // The cosine moves by at most 1/64 of what the number does.
+      let cos_err = larger(kernel, self.err - 6) + 1;
+      return (
+        Self {
+          value: sin,
+          err: sin_err,
+        },
+        Self {
+          value: cos,
+          err: cos_err,
+        },
+      );
+    }
+    let sin_v = lessened(&v, &a);
+    let sin_i = &Tables::<N>::SIN_64[i as usize];
+    let cos_i = &Tables::<N>::COS_64[i as usize];
+    let (sin, cos) = (lessened(sin_i, &b), lessened(cos_i, &b));
+    let to_sin = high_product(cos_i, &sin_v, N);
+    let to_cos = high_product(sin_i, &sin_v, N);
+    let (sin, cos) = if is_below {
+      (difference(&sin, &to_sin), sum(&cos, &to_cos))
+    } else {
+      (sum(&sin, &to_sin), difference(&cos, &to_cos))
+    };
+    let err = larger(kernel, self.err) + 1;
+    (
+      Self {
+        value: BigFloat::from_limbs_slice(&sin, r.neg, N, -width),
+        err,
+      },
+      Self {
+        value: BigFloat::from_limbs_slice(&cos, false, N, -width),
+        err,
+      },
+    )
   }
 }
