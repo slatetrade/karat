@@ -43,7 +43,7 @@ fn judged(bits: u128, letters: &str) -> Judged {
   }
 }
 
-fn from_rounding(r: Rounding) -> Judged {
+pub(super) fn from_rounding(r: Rounding) -> Judged {
   let mut raised = Vec::new();
   if r.overflow {
     raised.push('O');
