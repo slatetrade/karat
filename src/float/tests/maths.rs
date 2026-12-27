@@ -26,11 +26,13 @@ mod golden;
 mod logarithm;
 mod methods;
 mod numbers;
+mod power;
 
 /// A function in one format, on the bits of its operands.
 enum Function {
   One(fn(u128) -> Value),
   Two(fn(u128, u128) -> Value),
+  Integer(fn(u128, i32) -> Value),
 }
 
 /// The function that the expected results call `name`.
@@ -49,6 +51,11 @@ fn function<F: Spec>(name: &str) -> Function {
     "log2_1p" => Function::One(maths::logarithm::log2_1p::<F>),
     "log10_1p" => Function::One(maths::logarithm::log10_1p::<F>),
     "log" => Function::Two(maths::logarithm::log::<F>),
+    "powf" => Function::Two(maths::power::powf::<F>),
+    "powi" => Function::Integer(maths::power::powi::<F>),
+    "nth_root" => Function::Integer(maths::power::nth_root::<F>),
+    "cbrt" => Function::One(maths::power::cbrt::<F>),
+    "compound" => Function::Integer(maths::power::compound::<F>),
     "hypot" => Function::Two(maths::algebraic::hypot::<F>),
     "recip_sqrt" => Function::One(maths::algebraic::recip_sqrt::<F>),
     _ => panic!("no function is called {name}"),
@@ -65,6 +72,7 @@ fn results<F: Spec>(name: &str, x: u128, y: Second) -> [u128; 8] {
   rounded::<F>(match (function::<F>(name), y) {
     (Function::One(function), Second::None) => function(x),
     (Function::Two(function), Second::Float(y)) => function(x, y),
+    (Function::Integer(function), Second::Integer(n)) => function(x, n),
     _ => panic!("{name} takes other operands"),
   })
 }
@@ -120,11 +128,21 @@ fn check_encodings<F: Spec>(data: &[Digests]) {
   check_blocks::<F>(data, length, |index| (index as u128, Second::None));
 }
 
-/// Every pair of encodings of a format of 8 bits, the second one innermost.
+/// Every pair of encodings of a format of 8 bits, the second one innermost, or every encoding and
+/// every integer from -128 to 127.
 fn check_pairs<F: Spec>(data: &[Digests]) {
-  check_blocks::<F>(data, 4096, |index| {
-    ((index >> 8) as u128, Second::Float((index & 255) as u128))
-  });
+  for entry in data {
+    let integer = matches!(function::<F>(entry.0), Function::Integer(_));
+    check_blocks::<F>(core::slice::from_ref(entry), 4096, |index| {
+      let (x, y) = (index >> 8, index & 255);
+      let second = if integer {
+        Second::Integer(y as i32 - 128)
+      } else {
+        Second::Float(y as u128)
+      };
+      (x as u128, second)
+    });
+  }
 }
 
 /// The generator of the streams, SplitMix64.
@@ -137,6 +155,11 @@ impl Draws {
     let z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     let z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     z ^ (z >> 31)
+  }
+
+  /// An integer from `low` to `high`.
+  fn integer(&mut self, low: i32, high: i32) -> i32 {
+    low + ((self.next() >> 1) % (high - low + 1) as u64) as i32
   }
 
   /// The bits of a number with an exponent from `low` to `high`.
@@ -155,17 +178,23 @@ impl Draws {
 }
 
 /// The operands of the calls of a stream: the first few of the 1024 under Miri.
-fn calls(model: Model, &(name, seed, ranges, _): &Stream) -> Vec<(u128, Second)> {
+fn calls<F: Spec>(model: Model, &(name, seed, ranges, _): &Stream) -> Vec<(u128, Second)> {
+  let integer = matches!(function::<F>(name), Function::Integer(_));
   let count = if tier().is_miri() { 2 } else { 1024 };
   let mut draws = Draws(seed);
   let mut calls = Vec::with_capacity(count);
   for _ in 0..count {
     calls.push(match *ranges {
       [low, high] => (draws.float(model, low, high), Second::None),
-      [low, high, from, to] => (
-        draws.float(model, low, high),
-        Second::Float(draws.float(model, from, to)),
-      ),
+      [low, high, from, to] => {
+        let x = draws.float(model, low, high);
+        let second = if integer {
+          Second::Integer(draws.integer(from, to))
+        } else {
+          Second::Float(draws.float(model, from, to))
+        };
+        (x, second)
+      }
       _ => panic!("the ranges of {name}"),
     });
   }
@@ -179,7 +208,7 @@ fn check_streams<F: Spec>(model: Model, data: &[Stream]) {
   }
   for stream in data {
     let mut digest = Digest::new();
-    for (x, y) in calls(model, stream) {
+    for (x, y) in calls::<F>(model, stream) {
       digest.add::<F>(results::<F>(stream.0, x, y));
     }
     assert_eq!(digest.0, stream.3, "{}, {model:?}", stream.0);
@@ -314,7 +343,7 @@ macro_rules! check_unary_steps {
     };
 
     let step = if tier().is_full() { 1 } else { 101 };
-    for (x, _) in calls($model, $stream).into_iter().step_by(step) {
+    for (x, _) in calls::<$format>($model, $stream).into_iter().step_by(step) {
       let (a, value) = (round::unpack::<$format>(x), $function::<$format>(x));
       // An operand with a special value is none that a cutoff, an exact case or an evaluation takes.
       if is_evaluated(value)
