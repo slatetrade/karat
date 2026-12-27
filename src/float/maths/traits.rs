@@ -25,7 +25,7 @@ macro_rules! operand_word {
 macro_rules! declare_functions {
   ([] $(
     $(#[$rules:meta])+
-    $module:ident::$function:ident => $round:ident, $value:literal
+    $module:ident::$function:ident => $round:ident, $status:ident, $value:literal
       $(, $operand:ident $(: $integer:ty)?)?;
   )+) => {$(
     #[doc = concat!("Returns `", $value, "`, the exact value rounded once with `mode`.")]
@@ -61,7 +61,7 @@ macro_rules! declare_functions {
 macro_rules! declare_pairs {
   ([] $(
     $(#[$rules:meta])+
-    $module:ident::$function:ident => $round:ident, $value:literal;
+    $module:ident::$function:ident => $round:ident, $status:ident, $value:literal;
   )+) => {$(
     #[doc = concat!("Returns `", $value, "`, each the exact value rounded once with `mode`.")]
     #[doc = ""]
