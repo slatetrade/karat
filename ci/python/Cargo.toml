@@ -1,0 +1,23 @@
+[package]
+name = "karat-python"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+doctest = false
+bench = false
+
+[workspace]
+
+[features]
+abi3-py39 = ["pyo3/abi3-py39"]
+alloc = ["karat/alloc"]
+std = ["karat/std"]
+zeroize = ["karat/zeroize"]
+
+[dependencies]
+karat = { path = "../..", default-features = false, features = ["pyo3"] }
+pyo3 = { version = "0.30", default-features = false, features = ["macros"] }
