@@ -25,7 +25,8 @@ fn read<T: FromStr<Err = ParseError>>(obj: &Bound<'_, PyAny>, integral: u32) -> 
     if n.is_instance_of::<PyBool>() {
       return Err(expected("expected a decimal.Decimal or an int"));
     }
-    // Even the largest decimal needs at most 1024 bits. No integer is formatted as text.
+    // Even at 1024 bits, the 309 digits that _pydecimal can format here are below
+    // Python's smallest nonzero limit of 640.
     integer::check_size(n, codec::integer_bits(integral))?;
     amount = decimal.call1((integer::exact(n)?,))?;
     &amount

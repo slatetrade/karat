@@ -38,10 +38,6 @@ pub(super) fn decimal<T: FromStr<Err = ParseError>>(bytes: &[u8]) -> Result<T, E
 }
 
 pub(super) fn hash<T: FromStr<Err = ParseBytesError>>(bytes: &[u8]) -> Result<T, Error> {
-  // The ordinary parser also takes an uppercase prefix and digits.
-  if bytes.iter().any(u8::is_ascii_uppercase) {
-    return Err(Error::Hex);
-  }
   let text = core::str::from_utf8(bytes).map_err(|_| Error::Hex)?;
   text.parse::<T>().map_err(|e| match e {
     ParseBytesError::Overflow => Error::HighBits,

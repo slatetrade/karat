@@ -75,12 +75,15 @@ fn decimal_spellings() {
 #[test]
 fn hash_spelling() {
   type H = FixedHash<U12>;
-  assert_eq!(
-    hash::<H>(b"0x0abc"),
-    Ok(H::try_from_slice(&[10, 188]).unwrap())
-  );
+  let expected = H::try_from_slice(&[10, 188]).unwrap();
+  for text in ["0x0abc", "0X0abc", "0x0AbC", "0X0ABC"] {
+    let value = hash::<H>(text.as_bytes()).unwrap();
+    assert_eq!(value, expected);
+    assert_eq!(format(&mut [0; 6], &value).unwrap(), b"0x0abc");
+  }
   assert_eq!(hash::<H>(b"0x1000"), Err(Error::HighBits));
-  for text in ["0X0abc", "0x0abC", "0x0ab!", "0xabc", "0y0abc"] {
+  assert_eq!(hash::<H>(b"0XFaBC"), Err(Error::HighBits));
+  for text in ["0x0ab!", "0xabc", "0y0abc", "0X0ABG"] {
     assert_eq!(hash::<H>(text.as_bytes()), Err(Error::Hex));
   }
   assert_eq!(hash::<H>(&[0xff]), Err(Error::Hex));

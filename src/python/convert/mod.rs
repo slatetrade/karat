@@ -1,4 +1,4 @@
-//! PyO3 entry points. Only the types listed here may be read through a wrapper.
+//! PyO3 entry points for karat values and transparent arithmetic wrappers.
 
 use pyo3::{
   exceptions::{PyOverflowError, PyTypeError, PyValueError},
@@ -114,28 +114,48 @@ conversions!(
     R: Storage, (I, F): Layout<R>, Decimal<I, F, R>: FixedDecimal,
     Scaled<Decimal<I, F, R>>: core::str::FromStr<Err = crate::ParseError>
   ],
-  [T, P] Rounded<T, P> => PyAny where [T: Value],
-  [T] Wrapping<T> => PyAny where [T: Value],
-  [T] Saturating<T> => PyAny where [T: Value],
 );
 
 macro_rules! transparent {
-  ($ty:ty, [$($param:ident),*], $new:expr, $this:ident => $inner:expr) => {
-    impl<T: Value, $($param),*> Value for $ty {
-      type Target = PyAny;
+  ($ty:ty, [$($param:ident),*], $new:expr, $this:ident => $owned:expr, $borrowed:expr) => {
+    #[cfg_attr(docsrs, doc(cfg(feature = "pyo3")))]
+    impl<'a, 'py, T: FromPyObject<'a, 'py>, $($param),*> FromPyObject<'a, 'py> for $ty {
+      type Error = T::Error;
 
-      fn read(obj: &Bound<'_, PyAny>) -> PyResult<Self> {
-        T::read(obj).map($new)
+      fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        T::extract(obj).map($new)
       }
+    }
 
-      fn write<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    #[cfg_attr(docsrs, doc(cfg(feature = "pyo3")))]
+    impl<'py, T: IntoPyObject<'py>, $($param),*> IntoPyObject<'py> for $ty {
+      type Target = T::Target;
+      type Output = T::Output;
+      type Error = T::Error;
+
+      fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         let $this = self;
-        $inner.write(py).map(Bound::into_any)
+        IntoPyObject::into_pyobject($owned, py)
+      }
+    }
+
+    #[cfg_attr(docsrs, doc(cfg(feature = "pyo3")))]
+    impl<'a, 'py, T, $($param),*> IntoPyObject<'py> for &'a $ty
+    where
+      &'a T: IntoPyObject<'py>,
+    {
+      type Target = <&'a T as IntoPyObject<'py>>::Target;
+      type Output = <&'a T as IntoPyObject<'py>>::Output;
+      type Error = <&'a T as IntoPyObject<'py>>::Error;
+
+      fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
+        let $this = self;
+        IntoPyObject::into_pyobject($borrowed, py)
       }
     }
   };
 }
 
-transparent!(Rounded<T, P>, [P], Rounded::new, this => this.as_inner());
-transparent!(Wrapping<T>, [], Wrapping, this => this.0);
-transparent!(Saturating<T>, [], Saturating, this => this.0);
+transparent!(Rounded<T, P>, [P], Rounded::new, this => this.into_inner(), this.as_inner());
+transparent!(Wrapping<T>, [], Wrapping, this => this.0, &this.0);
+transparent!(Saturating<T>, [], Saturating, this => this.0, &this.0);
