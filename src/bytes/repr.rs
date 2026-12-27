@@ -25,6 +25,10 @@ mod sealed {
     /// `[L; N]` for heap storages).
     type Inline: BytesCore + Copy;
 
+    /// Bytes of the block holding one value, including reference counts, or none if inline.
+    #[cfg(feature = "parity-scale-codec")]
+    const HEAP_BYTES: Option<usize> = None;
+
     /// Borrows the value in its inline storage.
     fn inline(&self, token: Token) -> &Self::Inline;
 

@@ -79,6 +79,30 @@ macro_rules! array_limbs {
 
 array_limbs!(u8, u16, u32, u64, u128);
 
+// SCALE charges the full array, even if only some limbs are on the wire. Rc and Arc have
+// strong and weak counts, triomphe has only a strong count, and a zero-sized Box has no block.
+#[cfg(feature = "parity-scale-codec")]
+macro_rules! heap_bytes {
+  (Box, $array:ty) => {
+    match size_of::<$array>() {
+      0 => None,
+      bytes => Some(bytes),
+    }
+  };
+  (TriompheArc, $array:ty) => {
+    Some(size_of::<(usize, $array)>())
+  };
+  (Rc, $array:ty) => {
+    Some(size_of::<(usize, usize, $array)>())
+  };
+  (Arc, $array:ty) => {
+    Some(size_of::<(usize, usize, $array)>())
+  };
+}
+
+#[cfg(feature = "parity-scale-codec")]
+pub(crate) use heap_bytes;
+
 /// The zero of `N` limbs in a `Box`, built in its allocation: `vec!` of zero limbs takes zeroed
 /// memory, and the conversion of the boxed slice into the boxed array keeps the allocation, so no
 /// array of the limbs is on the stack.
@@ -722,6 +746,9 @@ macro_rules! heap_storage {
 
       const HEAP: bool = true;
 
+      #[cfg(feature = "parity-scale-codec")]
+      const HEAP_BYTES: Option<usize> = heap_bytes!($pointer, [L; N]);
+
       heap_rows!(UintCore, uint, $zero);
       heap_storage!(@writes $kind, UintCore, cast_signed_bits, saturating_cast_signed_bits);
 
@@ -943,6 +970,12 @@ macro_rules! heap_storage {
         <[L; N] as UintCore>::with_be_bytes(self.borrow(), bits, read, token)
       }
 
+      #[cfg(any(feature = "num-bigint", feature = "parity-scale-codec"))]
+      #[inline]
+      fn with_byte_buffer<T>(bits: u32, use_buf: impl FnOnce(&mut [u8]) -> T, token: Token) -> T {
+        <[L; N] as UintCore>::with_byte_buffer(bits, use_buf, token)
+      }
+
       #[inline]
       fn try_from_be_bytes_with<E>(
         bits: u32,
@@ -996,6 +1029,9 @@ macro_rules! heap_storage {
       type ProductWork = <[L; N] as IntCore>::ProductWork;
 
       const HEAP: bool = true;
+
+      #[cfg(feature = "parity-scale-codec")]
+      const HEAP_BYTES: Option<usize> = <Self as UintCore>::HEAP_BYTES;
 
       heap_rows!(IntCore, int, $zero);
       heap_storage!(@writes $kind, IntCore, cast_unsigned_bits, saturating_cast_unsigned_bits);
