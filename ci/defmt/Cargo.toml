@@ -1,0 +1,22 @@
+[package]
+name = "karat-defmt-probes"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Compile karat's defmt implementations for bare-metal targets."
+
+[lib]
+crate-type = ["rlib"]
+test = false
+doctest = false
+bench = false
+
+[workspace]
+
+[target.'cfg(target_os = "none")'.dependencies]
+karat = { path = "../..", default-features = false, features = ["defmt"] }
+defmt = { version = "1", default-features = false }
+
+[lints.rust]
+rust_2018_idioms = { level = "warn", priority = -1 }
+single_use_lifetimes = "warn"

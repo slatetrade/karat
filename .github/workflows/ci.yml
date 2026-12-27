@@ -50,6 +50,8 @@ jobs:
       run: cargo fmt --all -- --check
     - name: Check the formatting of the stack probes
       run: cargo fmt --manifest-path ci/stack/Cargo.toml -- --check
+    - name: Check the formatting of the defmt probes
+      run: cargo fmt --manifest-path ci/defmt/Cargo.toml -- --check
     - name: Check the formatting of the package of atomics
       run: cargo fmt --manifest-path ci/atomics/Cargo.toml -- --check
     - name: Check the formatting of the database tests
@@ -243,6 +245,16 @@ jobs:
               cargo build --target ${{ matrix.target }} --no-default-features --features "alloc,$INTEROP"
               ;;
           esac
+      - name: Build the defmt probes
+        if: matrix.target == 'thumbv6m-none-eabi' || matrix.target == 'thumbv7em-none-eabihf'
+        shell: bash
+        run: |
+          targets=(--target "${{ matrix.target }}")
+          if [[ "${{ matrix.target }}" == thumbv6m-none-eabi ]]; then
+            rustup target add riscv32imc-unknown-none-elf
+            targets+=(--target riscv32imc-unknown-none-elf)
+          fi
+          cargo build --manifest-path ci/defmt/Cargo.toml --target-dir target "${targets[@]}"
 
   build:
     name: build
@@ -284,7 +296,7 @@ jobs:
       run: |
         packages() {
           cargo tree -e no-dev,no-build,no-proc-macro --prefix none -f '{p} [{f}]' \
-            --no-default-features --features "$1"
+            --no-default-features --features "$1" "${@:2}"
         }
         listing() {
           grep -E "\[([^]]*,)?($1)(,[^]]*)?\]"
@@ -317,6 +329,24 @@ jobs:
             exit 1
           fi
         done
+        # Hosted linkers can require defmt logger symbols even when the program never logs.
+        for target in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc wasm32-unknown-unknown; do
+          lines=$(packages defmt --target "$target")
+          if grep -E '^defmt v' <<<"$lines"; then
+            echo "::error::--features defmt pulls defmt on $target"
+            exit 1
+          fi
+        done
+        lines=$(packages defmt --target thumbv6m-none-eabi)
+        if ! grep -E '^defmt v' <<<"$lines" || listing 'std|alloc' <<<"$lines"; then
+          echo "::error::--features defmt must enable defmt without std or alloc on thumbv6m"
+          exit 1
+        fi
+        lines=$(packages alloc,defmt --target thumbv6m-none-eabi)
+        if ! grep -E '^defmt v' <<<"$lines" | listing alloc; then
+          echo "::error::--features alloc,defmt does not forward alloc to defmt on thumbv6m"
+          exit 1
+        fi
         for feature in ${INTEROP//,/ }; do
           lines=$(packages "std,$feature")
           if ! grep -E "^$feature v" <<<"$lines" | listing std; then
@@ -570,7 +600,7 @@ jobs:
         drivers=$(ci/features.sh --drivers)
         features=$(ci/features.sh)
         cargo hack build --each-feature --exclude-features "$drivers"
-        cargo hack build --feature-powerset --depth 2 --group-features alloy-primitives,async-graphql --group-features bytemuck,zerocopy --group-features alloy-rlp,subtle,num-bigint,parity-scale-codec,ndarray --exclude-features "$drivers"
+        cargo hack build --feature-powerset --depth 2 --group-features alloy-primitives,async-graphql --group-features bytemuck,zerocopy --group-features alloy-rlp,subtle,num-bigint,parity-scale-codec,ndarray,defmt --exclude-features "$drivers"
         cargo build --features "$features"
     # Whether a loop runs on a vector unit shows in its instructions alone. The step lists them, and
     # never judges a count.
