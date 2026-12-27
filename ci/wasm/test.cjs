@@ -11,7 +11,7 @@ const w = require(resolve(process.argv[2]));
 const tier = process.argv[3];
 assert.ok(['inline', 'alloc', 'std', 'extended'].includes(tier));
 assert.equal(w.client_features(), {
-  inline: '', alloc: 'alloc', std: 'std', extended: 'alloc,std,eip55,zeroize,triomphe',
+  inline: '', alloc: 'alloc', std: 'std', extended: 'alloc,std,eip55,bs58,zeroize,triomphe',
 }[tier]);
 
 const errors = {
@@ -34,6 +34,7 @@ const errors = {
   length: 'the length does not match the type',
   high: 'bits above the width must be zero',
   hex: 'invalid hexadecimal prefix, digits or case',
+  base58: 'invalid character in a Base58 string',
   checksum: 'invalid EIP-55 address checksum',
   shared: 'a shared buffer cannot be read as a value',
   view: 'the byte view is detached or out of bounds',
@@ -76,7 +77,11 @@ function kinds() {
     number: [w.half, w.brain, w.e4m3, w.e5m2, w.e2m3, w.e3m2, w.e2m1],
     bytes: [w.digest, w.flags, w.half_bits, w.extended, w.quad],
   };
-  if (tier === 'extended') readers.string.push(w.recipient, w.lenient);
+  if (tier === 'extended') {
+    readers.string.push(w.recipient, w.lenient, w.key_from_base58, w.signature_from_base58,
+      w.bytes_from_base58, w.key_to_base58);
+    readers.bytes.push(w.bytes_to_base58);
+  }
   for (const [kind, functions] of Object.entries(readers)) {
     for (const read of functions) {
       fails(() => read(), kind);
@@ -245,6 +250,86 @@ function hashes() {
     equal(w.recipient, undefined);
     equal(w.lenient, undefined);
   }
+}
+
+function base58() {
+  if (tier !== 'extended') {
+    equal(Object.getOwnPropertyNames(w).filter(name => name.includes('base58')), []);
+    return;
+  }
+
+  const system = '1'.repeat(32);
+  const token = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
+  const tokenHex = '06ddf6e1d765a193d9cbe146ceeb79ac1cb485ed5f5b37913a8cf5857eff00a9';
+  const signature =
+    '5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW';
+  const signatureHex = 'e069ef2fbe487298f22ffecbed57a45de555160d7152f1f9c3269cde05e428fc' +
+    'aa5e622f727c45cbd5446af507ae6394cab8e3a4e0787289698822583b479c0f';
+  for (const [text, raw] of [[system, '00'.repeat(32)], [token, tokenHex]]) {
+    equal(w.key_from_base58(text), '0x' + raw);
+    equal(w.key_to_base58('0x' + raw), text);
+    equal(w.bytes_from_base58(text), hex(raw));
+    equal(w.bytes_to_base58(hex(raw)), text);
+  }
+  equal(w.signature_from_base58(signature), '0x' + signatureHex);
+  equal(w.signature_to_base58('0x' + signatureHex), signature);
+  fails(() => w.hash(token), 'length');
+  fails(() => w.digest(token), 'bytes');
+
+  const alphabet = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  for (const [size, cap, decode, encode] of [
+    [32, 44, w.key_from_base58, w.key_to_base58],
+    [64, 88, w.signature_from_base58, w.signature_to_base58],
+  ]) {
+    const lengths = new Set();
+    for (let zeros = 0; zeros <= size; zeros++) {
+      const raw = '0x' + '00'.repeat(zeros) + 'ff'.repeat(size - zeros);
+      let value = BigInt(raw);
+      let digits = '';
+      for (let i = 0; i < cap && value !== 0n; i++) {
+        digits = alphabet[Number(value % 58n)] + digits;
+        value /= 58n;
+      }
+      equal(value, 0n);
+      const text = '1'.repeat(zeros) + digits;
+      lengths.add(text.length);
+      equal(decode(text), raw);
+      equal(encode(raw), text);
+    }
+    for (let n = 0; n <= cap + 2; n++) {
+      equal(lengths.has(n), size <= n && n <= cap);
+      if (n !== size) fails(() => decode('1'.repeat(n)), n > cap ? 'long' : 'length');
+    }
+    fails(() => decode('z'.repeat(cap)), 'length');
+    for (const c of ['0', 'O', 'I', 'l', ' ', '\0']) {
+      fails(() => decode('1'.repeat(size - 1) + c), 'base58');
+    }
+    for (const c of ['é', '\ud83d\ude80']) {
+      fails(() => decode('1'.repeat(size - 1) + c), 'ascii');
+    }
+    for (const c of ['\ud800', '\udfff']) {
+      fails(() => decode('1'.repeat(cap - 1) + c), 'surrogate');
+      fails(() => decode('1'.repeat(cap) + c), 'long');
+    }
+  }
+  equal(w.empty_from_base58(''), new Uint8Array());
+  equal(w.empty_to_base58(new Uint8Array()), '');
+  fails(() => w.empty_from_base58('1'), 'long');
+  equal(w.bit_from_base58('2'), '0x01');
+  equal(w.bit_to_base58('0x01'), '2');
+  fails(() => w.bit_from_base58('3'), 'high');
+  fails(() => w.bit_from_base58('5Q'), 'long');
+  equal(w.nine_from_base58('15Q'), '0x00ff');
+  equal(w.nine_to_base58('0x00ff'), '15Q');
+  equal(w.twelve_from_base58('2Dc'), hex('0fff'));
+  equal(w.twelve_to_base58(hex('0fff')), '2Dc');
+  fails(() => w.twelve_from_base58('2Dd'), 'high');
+  const wide = new Uint8Array(16384);
+  equal(w.wide_from_base58('1'.repeat(wide.length)), wide);
+  equal(w.wide_to_base58(wide), '1'.repeat(wide.length));
+  fails(() => w.wide_from_base58('1'.repeat(22376)), 'long');
+  fails(() => w.oversized_from_base58(''), 'width');
+  fails(() => w.oversized_to_base58(), 'width');
 }
 
 function views() {
@@ -458,6 +543,7 @@ async function main() {
   integers();
   amounts();
   hashes();
+  base58();
   views();
   await changingBytes();
   storage();

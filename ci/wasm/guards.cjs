@@ -81,6 +81,23 @@ try {
     observe(long, rejects(read, 'the string exceeds the limit for this type'), 0);
   }
   for (const read of [w.hash, w.address]) observe(long, rejects(read, size), 0);
+  if (w.key_from_base58) {
+    const tooLong = 'the string exceeds the limit for this type';
+    for (const [read, bytes, cap] of [
+      [w.key_from_base58, 32, 44],
+      [w.bytes_from_base58, 32, 44],
+      [w.signature_from_base58, 64, 88],
+    ]) {
+      observe('1'.repeat(bytes - 1), rejects(read, size), 0);
+      observe('1'.repeat(bytes), read, bytes);
+      observe('1'.repeat(cap), rejects(read, size), cap);
+      observe('1'.repeat(cap + 1), rejects(read, tooLong), 0);
+      observe(long, rejects(read, tooLong), 0);
+    }
+    observe('1', rejects(w.empty_from_base58, tooLong), 0);
+    observe('5Q', rejects(w.bit_from_base58, tooLong), 0);
+    observe('15Q', w.nine_from_base58, 3);
+  }
   for (const read of [w.flags, w.flag_bytes]) {
     observe(bytes, rejects(read, size), 0);
     observe(common, rejects(read, shared), 0);

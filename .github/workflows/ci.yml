@@ -126,7 +126,7 @@ jobs:
         cargo check --all-features
         rustup target add wasm32-unknown-unknown
         cargo check --lib --target wasm32-unknown-unknown --no-default-features --features wasm
-        cargo check --lib --target wasm32-unknown-unknown --features wasm,eip55
+        cargo check --lib --target wasm32-unknown-unknown --features wasm,eip55,bs58
 
   wasm:
     name: JavaScript in Node
@@ -151,14 +151,14 @@ jobs:
     - name: Check each tier of the library and its documentation
       shell: bash
       run: |
-        for features in wasm alloc,wasm std,wasm alloc,wasm,eip55,zeroize,triomphe; do
+        for features in wasm wasm,bs58 alloc,wasm std,wasm alloc,wasm,eip55,bs58,zeroize,triomphe; do
           cargo clippy --lib --target wasm32-unknown-unknown --no-default-features \
             --features "$features" -- -D warnings
         done
         export RUSTDOCFLAGS=-Dwarnings
         cargo doc --no-deps --features wasm
         cargo doc --no-deps --target wasm32-unknown-unknown --no-default-features \
-          --features wasm,alloc,eip55
+          --features wasm,alloc,eip55,bs58
     # The CLI reads the schema of the library linked into the client. The root lock file
     # can resolve a different version, even in the same checkout.
     - name: Resolve the client's wasm-bindgen version
@@ -704,8 +704,9 @@ jobs:
       if: matrix.part == 3
       run: |
         cargo test --lib --no-default-features --features wasm -- wasm::
-        cargo test --lib --no-default-features --features alloc,wasm,eip55,zeroize -- wasm::
-        cargo test --release --lib --features wasm,eip55,zeroize,triomphe -- wasm::
+        cargo test --lib --no-default-features --features wasm,bs58 -- wasm::tests::base58
+        cargo test --lib --no-default-features --features alloc,wasm,eip55,bs58,zeroize -- wasm::
+        cargo test --release --lib --features wasm,eip55,bs58,zeroize,triomphe -- wasm::
     - name: Run Web3 codec and serde integration tests
       # Once: the parts share the feature sets above, not this step.
       if: matrix.part == 1

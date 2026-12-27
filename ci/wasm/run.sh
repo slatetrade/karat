@@ -23,7 +23,7 @@ for tier in inline alloc std extended; do
     inline) ;;
     alloc) args=(--features alloc) ;;
     std) args=(--features std) ;;
-    extended) args=(--features alloc,std,eip55,zeroize,triomphe) ;;
+    extended) args=(--features alloc,std,eip55,bs58,zeroize,triomphe) ;;
   esac
   echo "Building $tier"
   cargo clippy --manifest-path "$manifest" --locked --target "$target" \

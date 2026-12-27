@@ -26,6 +26,7 @@ pub fn client_features() -> String {
     cfg!(feature = "alloc").then_some("alloc"),
     cfg!(feature = "std").then_some("std"),
     cfg!(feature = "eip55").then_some("eip55"),
+    cfg!(feature = "bs58").then_some("bs58"),
     cfg!(feature = "zeroize").then_some("zeroize"),
     cfg!(feature = "triomphe").then_some("triomphe"),
   ]
@@ -216,6 +217,52 @@ pub fn recipient(value: JsValue) -> Result<JsValue, WasmError> {
 #[wasm_bindgen]
 pub fn lenient(value: JsValue) -> Result<JsValue, WasmError> {
   Ok(H160::from_js_eip55_lenient(&value)?.to_js_eip55())
+}
+
+#[cfg(feature = "bs58")]
+mod base58 {
+  use karat::{
+    typenum::U9,
+    web3::{Pubkey, Signature},
+  };
+
+  use super::*;
+
+  // Observe each direction separately through the default bytes or hexadecimal text.
+  macro_rules! pair {
+    ($ty:ty, $decode:ident, $encode:ident) => {
+      #[wasm_bindgen]
+      pub fn $decode(value: JsValue) -> Result<JsValue, WasmError> {
+        <$ty>::from_js_base58(&value)?.to_js()
+      }
+
+      #[wasm_bindgen]
+      pub fn $encode(value: JsValue) -> Result<JsValue, WasmError> {
+        <$ty>::from_js(&value)?.to_js_base58()
+      }
+    };
+  }
+
+  pair!(Pubkey, key_from_base58, key_to_base58);
+  pair!(Signature, signature_from_base58, signature_to_base58);
+  pair!(B256, bytes_from_base58, bytes_to_base58);
+  pair!(FixedBytes<U0>, empty_from_base58, empty_to_base58);
+  pair!(FixedHash<U9>, nine_from_base58, nine_to_base58);
+  pair!(FixedBytes<U12>, twelve_from_base58, twelve_to_base58);
+  pair!(FixedHash<U1>, bit_from_base58, bit_to_base58);
+  pair!(FixedBytes<U131072, [u128; 1024]>, wide_from_base58, wide_to_base58);
+
+  type Beyond = FixedHash<TooWide, [u128; 2048]>;
+
+  #[wasm_bindgen]
+  pub fn oversized_from_base58(value: JsValue) -> Result<JsValue, WasmError> {
+    Beyond::from_js_base58(&value)?.to_js_base58()
+  }
+
+  #[wasm_bindgen]
+  pub fn oversized_to_base58() -> Result<JsValue, WasmError> {
+    Beyond::ZERO.to_js_base58()
+  }
 }
 
 macro_rules! small_float {
