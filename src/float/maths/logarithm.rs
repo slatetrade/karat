@@ -293,7 +293,8 @@ pub(in crate::float) const fn log_exact<F: Spec>(x: Unpacked, base: Unpacked) ->
     }
     u = (u.0 / v.0, u.1 - v.1, u.2 - v.2);
   }
-  // `m^i * n^j = 1` for odd parts above one, so `i` and `j` have opposite signs, and `m^|i| = n^|j|`.
+  // `m^i * n^j = 1` for odd parts above one, so `i` and `j` have opposite signs,
+  // and `m^|i| = n^|j|`.
   let (_, i, j) = if v.0 == 1 { v } else { u };
   let (i, j) = (i.unsigned_abs(), j.unsigned_abs());
   if m == 1 || n == 1 || i as i64 * e as i64 != j as i64 * f as i64 {

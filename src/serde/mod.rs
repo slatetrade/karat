@@ -119,13 +119,13 @@
 //!   its string is not, or the other way round. A string is rounded once.
 //! - [`f80`](crate::f80) and [`f128`](crate::aliases::f128) read from a string alone, `"1"` and not
 //!   `1`: a number arrives as an `f64`, which holds fewer digits than they do.
-//! - A NaN keeps its sign and its payload only in a data format that keeps the bits of an `f32`, and
-//!   a signaling NaN becomes quiet. [`float_bits`] keeps every encoding.
+//! - A NaN keeps its sign and its payload only in a data format that keeps the bits of an `f32`,
+//!   and a signaling NaN becomes quiet. [`float_bits`] keeps every encoding.
 //! - In a human-readable data format, the formats of 16 bits or fewer need `deserialize_any`: one
 //!   without it, such as serde-json-core, does not read them. It reads both helpers, but for the
 //!   `float_bits` of 80 and 128 bits, as for `u128`.
-//! - A float of 16 bits or fewer takes a string, so in an untagged enum of a float and a string, the
-//!   JSON string `"5"` selects the float, where a native float leaves it to the string.
+//! - A float of 16 bits or fewer takes a string, so in an untagged enum of a float and a string,
+//!   the JSON string `"5"` selects the float, where a native float leaves it to the string.
 //!
 //! # Helpers
 //!
@@ -179,10 +179,10 @@
 //!   `NonZero`.
 //! - [`float_text`]: the shortest text of a float, as `{:?}` writes it, as a string in every data
 //!   format, with `NaN`, `inf` and `-inf` by name. A text whose number is beyond the range is an
-//!   error. Its trait [`FloatText`](float_text::FloatText) takes every [`Float`](crate::Float), `f32`
-//!   and `f64`.
-//! - [`float_bits`]: the bits of a float as an unsigned integer, in the form that [`typed`] gives an
-//!   integer of the width of its format, which keeps every encoding. Its trait
+//!   error. Its trait [`FloatText`](float_text::FloatText) takes every
+//!   [`Float`](crate::Float), `f32` and `f64`.
+//! - [`float_bits`]: the bits of a float as an unsigned integer, in the form that [`typed`] gives
+//!   an integer of the width of its format, which keeps every encoding. Its trait
 //!   [`FloatBits`](float_bits::FloatBits) takes the same floats.
 //!
 //! `required` on an `Option` field does not compile, with a note that names `optional`, and
@@ -769,8 +769,8 @@ where
 
 /// Reads serde_json's number token from `map`: one entry, whose key is the token and whose value is
 /// the text of a number, of which `read` makes a value, or `None` for a text that the path does not
-/// take. Such a text, a map without an entry, with another key or with a second entry gets the fixed
-/// message. karat cannot tell the token from a map of that one entry.
+/// take. Such a text, a map without an entry, with another key or with a second entry gets the
+/// fixed message. karat cannot tell the token from a map of that one entry.
 pub(crate) fn read_number_token<'de, A, V>(
   mut map: A,
   expected: Expected<'_>,

@@ -935,11 +935,13 @@ jobs:
 
       # Run with valgrind
       # - name: Run valgrind foo
-      #   run: valgrind --error-exitcode=1 --leak-check=full --show-leak-kinds=all ./target/debug/foo
+      #   run: valgrind --error-exitcode=1 --leak-check=full --show-leak-kinds=all
+      #     ./target/debug/foo
       #   working-directory: integration
 
-  # Guards the casts, which are in `src/view.rs` and in `src/view/`, under Miri with Tree Borrows and
-  # Stacked Borrows on 64-bit and 32-bit Linux while the full Miri workflow in `miri.yml` is paused.
+  # Guards the casts, which are in `src/view.rs` and in `src/view/`, under Miri with Tree Borrows
+  # and Stacked Borrows on 64-bit and 32-bit Linux while the full Miri workflow
+  # in `miri.yml` is paused.
   miri-views:
     name: miri-views-${{ matrix.target }}-${{ matrix.model }}
     strategy:

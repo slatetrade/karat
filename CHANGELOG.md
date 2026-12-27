@@ -361,12 +361,12 @@ FEATURES
   in every format, `Scaled` likewise with the scale of its text, and `RoundingMode` as its lowercase
   name, read leniently, without allocation in karat. A `Scaled` whose scale is above the fraction
   digits of its decimal is written through `collect_str`, as an integer above 128 bits is, and any
-  other through a buffer on the stack, as a `Decimal` is. No error that karat builds names the input:
-  every input but a string gets the fixed message `expected a decimal value as a string`, which also
-  replaces a format error built from karat's description of the expected input; an error that a
-  format builds without karat's description of the expected input passes through as the format wrote
-  it, and every other format error keeps its category. The impls use `serde_core`, whose traits
-  `serde` re-exports, and the feature enables no feature of any other crate.
+  other through a buffer on the stack, as a `Decimal` is. No error that karat builds names the
+  input: every input but a string gets the fixed message `expected a decimal value as a string`,
+  which also replaces a format error built from karat's description of the expected input; an error
+  that a format builds without karat's description of the expected input passes through as the
+  format wrote it, and every other format error keeps its category. The impls use `serde_core`,
+  whose traits `serde` re-exports, and the feature enables no feature of any other crate.
 - The `serde` feature implements `Serialize` and `Deserialize` for `Uint`, `Int`, `NonZeroUint` and
   `NonZeroInt`, at every width and in every storage, without allocation in karat. A value of up to
   128 bits is written as a number through the method of the smallest native integer of its sign
@@ -382,8 +382,8 @@ FEATURES
   float prints the same digits. Floats never read. A non-zero integer is written as its integer, and
   zero does not read. No error that karat builds names the input; an error that a format builds
   without karat's description of the expected input passes through as the format wrote it.
-- The public module `karat::serde`, with helpers for `#[serde(with = "...")]`, each a module with the
-  leaves `required`, for a field of the type, and `optional`, for an `Option` of it, which take
+- The public module `karat::serde`, with helpers for `#[serde(with = "...")]`, each a module with
+  the leaves `required`, for a field of the type, and `optional`, for an `Option` of it, which take
   karat's integers and the native integers through a sealed trait: `decimal` writes and reads the
   decimal text at every width; `quantity` Ethereum's JSON-RPC QUANTITY, `0x` and the lowercase
   hexadecimal digits without leading zeros, for unsigned integers, read as go-ethereum's `hexutil`
@@ -396,12 +396,12 @@ FEATURES
   the form of ruint's `Uint`, its hexadecimal text in a human-readable format and its big-endian
   bytes in another, and reads everything that ruint 1.21 reads.
 - The public module `karat::db`: one form of a decimal or an integer for a column, a key or a file,
-  which depends on the type and the value and never on the storage. `OrderedBytes<T>` writes bytes of
-  a fixed length, `BYTES`, that sort as the values do, in a fixed layout, and `try_from_slice` reads
-  them. `CanonicalText<T>` writes the one canonical text of a value, whatever the flags of the format,
-  in at most `MAX_LEN` bytes, and reads no other spelling. Both hold a `Decimal`, a `Uint`, an `Int`,
-  a `NonZeroUint` or a `NonZeroInt` in every storage. `DbError` says why a form does not read, and
-  `DbError::find` finds it among the sources of another error.
+  which depends on the type and the value and never on the storage. `OrderedBytes<T>` writes bytes
+  of a fixed length, `BYTES`, that sort as the values do, in a fixed layout, and `try_from_slice`
+  reads them. `CanonicalText<T>` writes the one canonical text of a value, whatever the flags of the
+  format, in at most `MAX_LEN` bytes, and reads no other spelling. Both hold a `Decimal`, a `Uint`,
+  an `Int`, a `NonZeroUint` or a `NonZeroInt` in every storage. `DbError` says why a form does not
+  read, and `DbError::find` finds it among the sources of another error.
 - Heap storages, with the `std` feature or the `alloc` feature: `Uint`, `Int`, `NonZeroUint` and
   `NonZeroInt` in a `Box<[L; N]>`, for limbs `L` from `u8` to `u128`, at every width that the array
   `[L; N]` holds, such as `Uint<U4096, Box<[u64; 64]>>`. The integer has the size of a pointer, is
@@ -414,14 +414,14 @@ FEATURES
   signs do, stores its result in that allocation, while a cast, such as `checked_cast`, builds its
   target from the words of the source and frees a source given by value; when `std` or `alloc` is
   enabled, operations whose working space exceeds `WORK_STACK` bytes allocate at most one
-  temporary working-space block and free it before returning. `From` moves a `Box<[L; N]>` out of an integer, and into one whose width fills the
-  array, without a copy, and `ArrayInteger` reads and builds the limbs. serde writes and reads a
-  boxed integer as the inline integer of its width. `Rc<[L; N]>` and, on a target with atomic
-  pointers, `Arc<[L; N]>` are storages too, read-only: a clone shares the value, a method makes at
-  most one allocation for each integer that it returns and a fold one, beside the one temporary block
-  that working space above `WORK_STACK` takes for a call, a whole `Product` included; a method that
-  takes a shared integer by value allocates its result and gives up its share; and there is no
-  compound assignment.
+  temporary working-space block and free it before returning. `From` moves a `Box<[L; N]>` out of an
+  integer, and into one whose width fills the array, without a copy, and `ArrayInteger` reads and
+  builds the limbs. serde writes and reads a boxed integer as the inline integer of its width.
+  `Rc<[L; N]>` and, on a target with atomic pointers, `Arc<[L; N]>` are storages too, read-only: a
+  clone shares the value, a method makes at most one allocation for each integer that it returns and
+  a fold one, beside the one temporary block that working space above `WORK_STACK` takes for a call,
+  a whole `Product` included; a method that takes a shared integer by value allocates its result and
+  gives up its share; and there is no compound assignment.
   The `triomphe` feature adds `triomphe::Arc<[L; N]>`, a storage of the same kind without a weak
   count, on a target with atomic pointers. An integer in an `Arc` or a `triomphe::Arc` is `Send` and
   `Sync`, and one in an `Rc` is neither.
@@ -431,9 +431,9 @@ FEATURES
   feature extending the policy to inline array integers' trait methods and operators when `std` or
   `alloc` is enabled, local stack scratch for short operands, and low-stack basecase fallbacks in
   stack-only product `const` shells when fast working arrays exceed the stack budget. A product or a
-  power of the checked and the saturating methods or of `Saturating` multiplies nothing, and takes no
-  working space, where the bit lengths of its operands prove that it overflows, as they do for nearly
-  every overflow in a storage of more than 8 limbs.
+  power of the checked and the saturating methods or of `Saturating` multiplies nothing, and takes
+  no working space, where the bit lengths of its operands prove that it overflows, as they do for
+  nearly every overflow in a storage of more than 8 limbs.
 - Heap storages of `Decimal`, with the `std` or the `alloc` feature: a wide integer of 192 to 1024
   bits in a `Box`, an `Rc` or an `Arc` of its limbs, and with the `triomphe` feature in a
   `triomphe::Arc`, as in `Decimal<U60, U18, Uint<U320, Box<[u64; 5]>>>`. The decimal has the size

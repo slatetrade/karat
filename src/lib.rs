@@ -641,9 +641,10 @@
 //! classification (`is_nan` to `is_canonical`, `classify`, and `class` returning [`FloatClass`])
 //! as `const fn`s, and the single bound `(E, M, C): BinaryFormat` gives generic code every
 //! constant in the default storage but `NAN`, the mathematical constants, `INFINITY` and
-//! `NEG_INFINITY`, which also need `C: NanEncoding` or `C: InfinityEncoding`. Every storage also provides the sign and the order
-//! as `const fn`s, with `PartialEq` and `PartialOrd`, and the traits [`BinaryFloat`], [`FloatNan`]
-//! and [`FloatInfinity`] for generic code, implemented for `f32` and `f64` too. Each storage
+//! `NEG_INFINITY`, which also need `C: NanEncoding` or `C: InfinityEncoding`.
+//! Every storage also provides the sign and the order as `const fn`s, with `PartialEq` and
+//! `PartialOrd`, and the traits [`BinaryFloat`], [`FloatNan`] and [`FloatInfinity`] for generic
+//! code, implemented for `f32` and `f64` too. Each storage
 //! converts from `f32`, `f64` and [`aliases::f128`] in five forms, to the nearest value, rounded
 //! in a mode, saturating, checked and exact, and to them, rounds to an integral value in every
 //! mode, and steps to the next value up and down, as `const fn`s. A conversion rounds the exact
@@ -724,7 +725,10 @@
 //! let hits = AtomicU7::new(u7::new(127));
 //! assert_eq!(hits.fetch_add(u7::new(1), Ordering::Relaxed), u7::new(127));
 //! assert_eq!(hits.load(Ordering::Relaxed), u7::ZERO);
-//! assert_eq!(AtomicI12::new(i12::MAX).fetch_checked_add(i12::ONE, Ordering::AcqRel), Err(i12::MAX));
+//! assert_eq!(
+//!   AtomicI12::new(i12::MAX).fetch_checked_add(i12::ONE, Ordering::AcqRel),
+//!   Err(i12::MAX)
+//! );
 //! ```
 //!
 //! # `typenum`
@@ -789,11 +793,11 @@
 //! written and read as its integer, and zero does not read. [`FixedBits`], [`FixedBytes`], and
 //! [`FixedHash`] are written and read as fixed-width `0x` lowercase hexadecimal strings (`0x`
 //! followed by `2 * BYTES` digits) in every format, human-readable or binary, and are also
-//! accepted by `karat::serde::{fixed_hex, raw_bytes, hex_no_prefix}` (with `karat::serde::{be_bytes,
-//! le_bytes}` also accepting [`FixedBits`], `karat::serde::{eip55, eip55_strict}` accepting
-//! `FixedHash<U160, R>` under the `eip55` feature, and `karat::serde::base58` accepting
-//! [`FixedBytes`] and [`FixedHash`] under the `bs58` feature). The forms, the formats and the
-//! limits are in [`serde`](Uint#serde).
+//! accepted by `karat::serde::{fixed_hex, raw_bytes, hex_no_prefix}` (with
+//! `karat::serde::{be_bytes, le_bytes}` also accepting [`FixedBits`],
+//! `karat::serde::{eip55, eip55_strict}` accepting `FixedHash<U160, R>` under the `eip55` feature,
+//! and `karat::serde::base58` accepting [`FixedBytes`] and [`FixedHash`] under the `bs58` feature).
+//! The forms, the formats and the limits are in [`serde`](Uint#serde).
 //!
 //! A float is written in a form that depends only on its format: [`f80`] and [`aliases::f128`] as
 //! their shortest text, read from a string alone, since a number arrives as an `f64`, which holds
@@ -830,9 +834,9 @@
 //! [`OrderedBytes`](db::OrderedBytes), bytes of a fixed length that sort as the values do,
 //! [`CanonicalText`](db::CanonicalText), the one text of a value, which reads in no other spelling,
 //! and [`Coefficient`](db::Coefficient), the coefficient of a decimal as an integer. The form
-//! depends on the type and the value, and never on the storage. What is no form of the type reads as
-//! a [`DbError`](db::DbError). The module needs no feature and no allocator. `CanonicalText` holds
-//! a [`Float`] of every format too.
+//! depends on the type and the value, and never on the storage. What is no form of the type reads
+//! as a [`DbError`](db::DbError). The module needs no feature and no allocator. `CanonicalText`
+//! holds a [`Float`] of every format too.
 //!
 //! # `arbitrary`, `proptest` and `quickcheck`
 //!
@@ -891,8 +895,8 @@
 //! flags, `0x55..`/`0xaa..`, and leading/trailing zero-byte prefixes) with probability 1/8 and
 //! uniform canonical bytes with probability 7/8, shrinking by clearing trailing non-zero bytes and
 //! bits toward zero. The `proptest` feature enables the `std` feature of `proptest` and adds the
-//! module `karat::proptest`, with the strategies and value trees for decimals, floats, `FixedBytes`,
-//! and `FixedHash`.
+//! module `karat::proptest`, with the strategies and value trees for decimals, floats,
+//! `FixedBytes`, and `FixedHash`.
 //!
 //! They shrink a failing float toward zero, and a number toward few significant bits and toward
 //! one. They try `+0`; for a NaN the default NaN, and for an infinity `+∞` and the largest number
@@ -988,9 +992,9 @@
 //! nor `alloc`. It adds `sqrt`, `powi`, `powu`, `powd`, `powf`, `exp`, `exp_m1`, `ln`, `log10`,
 //! `log2`, `sin`, `cos`, `tan`, `sin_cos`, and mathematical constants (`try_pi`, `try_tau`,
 //! `try_e`, `try_ln2`, `try_ln10`, `try_sqrt2`) across all 1–308 digits and every storage on
-//! [`Decimal`], [`Scaled`], [`Rounded`], and via the sealed `DecimalMaths` trait. Those of [`Float`]
-//! are described [there](Float#mathematical-functions), with the sealed trait `FloatMaths`, which
-//! has them for `f32` and `f64` too.
+//! [`Decimal`], [`Scaled`], [`Rounded`], and via the sealed `DecimalMaths` trait. Those of
+//! [`Float`] are described [there](Float#mathematical-functions), with the sealed trait
+//! `FloatMaths`, which has them for `f32` and `f64` too.
 //!
 //! Every function returns the exact result, rounded once under the mode. An evaluation has a proved
 //! bound of its error, and where the bound leaves more than one rounding, the function is evaluated
@@ -1060,8 +1064,8 @@
 //!   they are not on `f32`: an overflow gives an infinity or a NaN.
 //! - `WrappingShl` and `WrappingShr` are not on [`Wrapping`]. They require shifts by a `usize`, and
 //!   those of the wrapper take a `u32`.
-//! - `Zero` and `ConstZero` are not on [`FixedBits`], [`FixedBytes`] and [`FixedHash`]. They require
-//!   `Add`, which bits and bytes do not have.
+//! - `Zero` and `ConstZero` are not on [`FixedBits`], [`FixedBytes`] and [`FixedHash`]. They
+//!   require `Add`, which bits and bytes do not have.
 //!
 //! These conversions change the value, and the other ones give the exact value or `None`:
 //!

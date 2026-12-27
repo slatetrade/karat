@@ -1458,8 +1458,8 @@ trait DigitBuffer {
   fn zero_digits() -> Self::Digits;
 }
 
-/// Implements [`DigitBuffer`] for karat's unsigned integers, written `Integer, ..`, and for unsigned
-/// native integers and their `NonZero`, written `natives native, ..`.
+/// Implements [`DigitBuffer`] for karat's unsigned integers, written `Integer, ..`, and for
+/// unsigned native integers and their `NonZero`, written `natives native, ..`.
 macro_rules! digit_buffers {
   (natives $($native:ident),+) => {$(
     impl DigitBuffer for $native {

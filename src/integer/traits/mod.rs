@@ -49,8 +49,8 @@
 //! `NonZero<uN>`, `&NonZero<uN>`, `NonZero<iN>` and `&NonZero<iN>`).
 //!
 //! The non-zero traits have the same two layers: [`FixedNonZero`], [`UnsignedNonZero`],
-//! [`SignedNonZero`] and [`NonZeroLimits`] need neither `Copy` nor a constant, so that every storage
-//! implements them, and [`ConstNonZeroLimits`] adds `Copy` and the limits as constants.
+//! [`SignedNonZero`] and [`NonZeroLimits`] need neither `Copy` nor a constant, so that every
+//! storage implements them, and [`ConstNonZeroLimits`] adds `Copy` and the limits as constants.
 //! [`core::num::NonZero`] of `u8` to `u128` implements [`FixedNonZero`] (`Integer = uN`),
 //! [`UnsignedNonZero`] (`Signed = NonZero<iN>`), [`NonZeroLimits`], [`ConstNonZeroLimits`] and
 //! [`IntegerByteOrder`], and [`core::num::NonZero`] of `i8` to `i128` implements [`FixedNonZero`]

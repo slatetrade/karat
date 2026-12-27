@@ -1,7 +1,7 @@
-# karat's types in database servers. The servers themselves are asked, each through every driver that
-# has a feature here, what they do with the values that karat writes: `ci/db` holds the questions and
-# the answers, those that the docs warn of included. And every driver is built in every tier, since
-# the other workflows leave the drivers out.
+# karat's types in database servers. The servers themselves are asked, each through every driver
+# that has a feature here, what they do with the values that karat writes: `ci/db` holds the
+# questions and the answers, those that the docs warn of included. And every driver is built in
+# every tier, since the other workflows leave the drivers out.
 name: Databases
 
 on:

@@ -825,8 +825,9 @@ macro_rules! int_sign_table {
       }
 
       /// The absolute value, `|self|`. The absolute value of `MIN` is outside the range of the
-      /// type, except at zero bits, where `MIN` is zero: the method then panics or returns `MIN`, as
-      /// `overflow-checks` decides for the native integers (see [Overflow](crate::Int#overflow)).
+      /// type, except at zero bits, where `MIN` is zero: the method then panics or returns `MIN`,
+      /// as `overflow-checks` decides for the native integers (see
+      /// [Overflow](crate::Int#overflow)).
       #[track_caller]
       fn abs(&self) -> Self {
         match self.checked_abs() {
