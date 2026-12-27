@@ -223,12 +223,22 @@ def probe_depths(bits: int, op: str) -> int | RootDepths:
     kernels = recursion_depth(m)
     h = max(1, (m + 127) // 128)
     square = 1 + (h - 1).bit_length()
-    # A lift with r = ceil(m/k) root bits only recurses for r >= 3 ceil(log2 k) >= 6.
-    # Thus k < m/5 and the child has m - k floor(r/2) <= (m+k)/2 < 3m/5 bits.
+    # For r = ceil(m/k) and c = ceil(log2(k-1)), a lift needs p = r-c >= 4
+    # and omits at least floor(p/2) bits. The child's p is at most ceil(p/2).
     lift = 1
-    while m > 128 and op in ("nth_root", "cube_root", "powd"):
-        m = m * 3 // 5
-        lift += 1
+    if m > 128 and op in ("nth_root", "cube_root", "powd"):
+        for k in range(3, m):
+            c = (k - 2).bit_length()
+            p = (m + k - 1) // k - c
+            levels = 1
+            while p >= 4 and (p + c) * k > 128:
+                p = (p + 1) // 2
+                levels += 1
+            lift = max(lift, levels)
+            # Once even p=4 exceeds the scalar cutoff in this bound, only p
+            # limits the depth. Its initial value cannot grow with the degree.
+            if op == "cube_root" or (4 + c) * k > 128:
+                break
     return RootDepths(kernels, square, lift)
 
 
@@ -2614,6 +2624,9 @@ class StackSelfTests(unittest.TestCase):
         self.assertEqual(probe_depths(257, "isqrt"), RootDepths(4, 3, 1))
         self.assertEqual(probe_depths(1024, "sqrt"), RootDepths(6, 5, 1))
         self.assertEqual(probe_depths(65536, "large_degree"), RootDepths(11, 10, 1))
+        self.assertEqual(probe_depths(65536, "cube_root"), RootDepths(11, 10, 11))
+        self.assertEqual(probe_depths(65536, "nth_root"), RootDepths(11, 10, 12))
+        self.assertEqual(probe_depths(65536, "powd"), probe_depths(1024, "nth_root"))
         lift = "karat::int::unsigned::b64::root_lift"
         ev = self._make_eval("thumbv6m", {lift: 16, "div": 32},
                              calls={lift: [lift, "div"], "div": ["div"]})
@@ -2621,16 +2634,22 @@ class StackSelfTests(unittest.TestCase):
             k = probe_depths(bits, "nth_root")
             self.assertEqual(ev.chain_bytes(("G", lift), k), k.lift * 16 + k.kernels * 32)
             self.assertEqual(cycle_depth(["b64::sqrtrem"], k), k.square)
-            for degree in (3, 5, 17, 257):
+            for degree in (3, 5, 16, 17, 18, 19, 257):
                 m = bits
                 levels = 1
+                c = (degree - 2).bit_length()
                 while m > 128:
                     r = (m + degree - 1) // degree
-                    if r < 3 * (degree - 1).bit_length():
+                    if r < c + 4:
                         break
-                    m -= degree * (r // 2)
+                    one = (r - c) // 2
+                    two = 3 * (m - 1 - (c - 1) * degree) // (4 * degree)
+                    e = two if m - one * degree > 128 >= m - two * degree else one
+                    m -= degree * e
                     levels += 1
                 self.assertGreaterEqual(k.lift, levels)
+                if degree == 3:
+                    self.assertGreaterEqual(probe_depths(bits, "cube_root").lift, levels)
 
     def test_work_stack_object(self) -> None:
         table = SymbolTable()
