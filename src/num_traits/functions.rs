@@ -148,8 +148,9 @@ macro_rules! common_methods {
     /// `(significand, exponent, sign)` with `self = sign * significand * 2^exponent`, exactly. The
     /// significand has every bit that the format has, the leading one included. An infinity and a
     /// NaN give the fields of their encoding, as an `f32` does in `num-traits`: an exponent above
-    /// that of every number, and for an infinity the leading bit alone. An unsupported
-    /// [`X87`](crate::X87) encoding gives those of the default NaN.
+    /// that of every number, and for an infinity the leading bit alone. The significand of a NaN
+    /// of an [`f128`](crate::aliases::f128) is cut to 64 bits, with the lowest one set if the cut
+    /// drops any. An unsupported [`X87`](crate::X87) encoding gives the fields of the default NaN.
     ///
     /// # Panics
     ///
