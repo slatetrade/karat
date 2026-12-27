@@ -187,6 +187,11 @@ FEATURES
   in every `RoundingMode`. The `_status` form, as `exp_status`, gives the exceptions of IEEE 754
   beside the result. They are `const fn`s of every storage that round the exact value once.
   `FloatMaths` has them for generic code, and for `f32` and `f64`.
+- `wasm` lets a Rust web client exchange exact integers, prices, byte arrays, hashes and binary
+  floats with JavaScript through `traits::WasmValue`. Invalid inputs return `wasm::WasmError`.
+  The `eip55` feature adds checked Ethereum address conversions.
+  With `bs58`, `FixedBytes` and `FixedHash` gain `from_js_base58` and `to_js_base58` for plain
+  Base58 strings.
 
 PERFORMANCE
 

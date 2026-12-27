@@ -1494,6 +1494,23 @@
 //! );
 //! # }
 //! ```
+//!
+//! # JavaScript through `wasm-bindgen`
+//!
+//! On `wasm32-unknown-unknown` the `wasm` feature adds `karat::traits::WasmValue`. Take
+//! `wasm_bindgen::JsValue` in a JavaScript export, read it with `T::from_js(&input)?` and
+//! write a value with `value.to_js()`. A `Result<JsValue, karat::wasm::WasmError>` throws
+//! a JavaScript `Error` on failure without exposing the value.
+//!
+//! Integers use bigints even for one bit. Decimals use strings, and [`Scaled`] preserves the
+//! scale of a price. Reading a [`Rounded`] is exact too. Byte and bit arrays use `Uint8Array`,
+//! and hashes use prefixed hex of either case without checking EIP-55. With `eip55`, use
+//! `H160::from_js_eip55` or `H160::from_js_eip55_lenient` to check an address. Small floats
+//! use numbers that fit exactly, [`f80`] and [`aliases::f128`] their big-endian bytes.
+//! With `bs58`, [`FixedBytes`] and [`FixedHash`] read and write plain Base58 strings through
+//! `from_js_base58` and `to_js_base58`.
+//! The `karat::wasm` module describes the limits and raw float encodings. The bindings link
+//! `alloc` and are dependencies only on the JavaScript target.
 #![doc(
   html_logo_url = "https://raw.githubusercontent.com/slatetrade/karat/main/art/logo-slate.png"
 )]
@@ -1781,6 +1798,9 @@ mod schemars;
 pub mod serde;
 pub mod traits;
 mod view;
+#[cfg(feature = "wasm")]
+#[cfg_attr(docsrs, doc(cfg(feature = "wasm")))]
+pub mod wasm;
 pub mod web3;
 mod width;
 #[cfg(feature = "zeroize")]

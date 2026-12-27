@@ -78,6 +78,12 @@ pub use crate::layout::{
   Widen, WidenRepr,
 };
 pub use crate::rounding::RoundingPolicy;
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+#[cfg_attr(
+  docsrs,
+  doc(cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))
+)]
+pub use crate::wasm::js::WasmValue;
 pub use crate::width::{
   ArraySize, BitWidth, FillsRepr, FitsBits, InlineIntRepr, InlineUintRepr, IntRepr, IntReprMut,
   LimbArray, NonZeroIntRepr, NonZeroUintRepr, UintRepr, UintReprMut, WholeBytes,
