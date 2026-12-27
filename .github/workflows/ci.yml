@@ -1,7 +1,7 @@
 # The checks on Linux: rustfmt, clippy, the oldest supported Rust, build, test, ui, the atomic tests
-# on AArch64, the atomics under loom, the atomics on 32-bit PowerPC, cross, sanitizer, valgrind and
-# coverage. The checks on macOS are in `macos.yml`, the checks on Windows in `windows.yml`, and Miri
-# in `miri.yml`.
+# on AArch64, the atomics under loom, the atomics on 32-bit PowerPC, cross, JavaScript in Node,
+# sanitizer, valgrind and coverage. The checks on macOS are in `macos.yml`, those on Windows
+# in `windows.yml`, and Miri in `miri.yml`.
 name: CI
 
 on:
@@ -55,6 +55,8 @@ jobs:
       run: cargo fmt --manifest-path ci/db/Cargo.toml -- --check
     - name: Check the formatting of the slice conversions of ci/vector
       run: cargo fmt --manifest-path ci/vector/Cargo.toml -- --check
+    - name: Check the formatting of the WebAssembly client
+      run: cargo fmt --manifest-path ci/wasm/Cargo.toml -- --check
 
 
   # Apply clippy lints
@@ -122,6 +124,66 @@ jobs:
         cargo check --no-default-features
         cargo check
         cargo check --all-features
+        rustup target add wasm32-unknown-unknown
+        cargo check --lib --target wasm32-unknown-unknown --no-default-features --features wasm
+        cargo check --lib --target wasm32-unknown-unknown --features wasm,eip55
+
+  wasm:
+    name: JavaScript in Node
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-node@v6
+      with:
+        node-version: '24.x'
+    - name: Install Rust and the WebAssembly target
+      run: |
+        rustup update stable --no-self-update
+        rustup default stable
+        rustup component add clippy
+        rustup target add wasm32-unknown-unknown
+        rustc -Vv
+        node --version
+        jq --version
+        bash --version
+        gzip --version
+    - name: Check each tier of the library and its documentation
+      shell: bash
+      run: |
+        for features in wasm alloc,wasm std,wasm alloc,wasm,eip55,zeroize,triomphe; do
+          cargo clippy --lib --target wasm32-unknown-unknown --no-default-features \
+            --features "$features" -- -D warnings
+        done
+        export RUSTDOCFLAGS=-Dwarnings
+        cargo doc --no-deps --features wasm
+        cargo doc --no-deps --target wasm32-unknown-unknown --no-default-features \
+          --features wasm,alloc,eip55
+    # The CLI reads the schema of the library linked into the client. The root lock file
+    # can resolve a different version, even in the same checkout.
+    - name: Resolve the client's wasm-bindgen version
+      id: bindings
+      shell: bash
+      run: |
+        manifest=ci/wasm/Cargo.toml
+        cargo generate-lockfile --manifest-path "$manifest"
+        metadata=$(cargo metadata --manifest-path "$manifest" --locked --all-features \
+          --filter-platform wasm32-unknown-unknown --format-version 1)
+        version=$(jq -er '
+          [.packages[] | select(.name == "wasm-bindgen") | .version] | unique |
+          if length == 1 then .[0] else error("expected one wasm-bindgen version") end
+        ' <<<"$metadata")
+        jq -r '.packages[] | select(.name == "js-sys" or .name == "wasm-bindgen")
+          | [.name, .version] | @tsv' <<<"$metadata"
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/karat-bindgen/bin/wasm-bindgen
+        key: ${{ runner.os }}-${{ runner.arch }}-karat-bindgen-${{ steps.bindings.outputs.version }}
+    - name: Build the client and exercise the JavaScript exports
+      env:
+        WB_VERSION: ${{ steps.bindings.outputs.version }}
+      run: bash ci/wasm/run.sh
 
   # Run tests on some extra platforms
   cross:
@@ -212,6 +274,8 @@ jobs:
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,zerocopy
               cargo build --target ${{ matrix.target }} --no-default-features --features alloy-primitives
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,alloy-primitives
+              cargo build --target ${{ matrix.target }} --no-default-features --features wasm
+              cargo build --target ${{ matrix.target }} --no-default-features --features alloc,wasm
               cargo build --target ${{ matrix.target }} --no-default-features --features portable-atomic
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,portable-atomic
               cargo build --manifest-path ci/atomics/Cargo.toml --target ${{ matrix.target }}
@@ -233,6 +297,11 @@ jobs:
             *)
               cargo build --target ${{ matrix.target }}
               cargo build --target ${{ matrix.target }} --features portable-atomic
+              case "${{ matrix.target }}" in
+                i686-unknown-linux-gnu|powerpc64-unknown-linux-gnu|wasm32-*)
+                  cargo build --target ${{ matrix.target }} --features wasm
+                  ;;
+              esac
               ;;
           esac
 
@@ -275,8 +344,10 @@ jobs:
       shell: bash
       run: |
         packages() {
+          local features=$1
+          shift
           cargo tree -e no-dev,no-build,no-proc-macro --prefix none -f '{p} [{f}]' \
-            --no-default-features --features "$1"
+            --no-default-features --features "$features" "$@"
         }
         listing() {
           grep -E "\[([^]]*,)?($1)(,[^]]*)?\]"
@@ -288,7 +359,7 @@ jobs:
             exit 1
           fi
         done
-        for feature in small-stack serde arbitrary proptest quickcheck triomphe portable-atomic eip55 bs58 maths num-traits rand borsh schemars postgres-types sqlx sqlx-postgres sqlx-mysql sqlx-sqlite sqlx-any diesel diesel-postgres diesel-mysql diesel-mariadb diesel-sqlite zeroize bytemuck zerocopy alloy-primitives async-graphql; do
+        for feature in small-stack serde arbitrary proptest quickcheck triomphe portable-atomic eip55 bs58 maths num-traits rand borsh schemars postgres-types sqlx sqlx-postgres sqlx-mysql sqlx-sqlite sqlx-any diesel diesel-postgres diesel-mysql diesel-mariadb diesel-sqlite zeroize bytemuck zerocopy alloy-primitives async-graphql wasm; do
           lines=$(packages "$feature")
           if listing 'std|alloc' <<<"${lines%%$'\n'*}"; then
             echo "::error::the feature $feature turns on a tier of this crate"
@@ -308,6 +379,41 @@ jobs:
             echo "::error::a build with the features '$features' has a std feature on"
             exit 1
           fi
+        done
+        for target in x86_64-unknown-linux-gnu thumbv6m-none-eabi; do
+          lines=$(packages wasm --target "$target")
+          if grep -E '^(js-sys|wasm-bindgen) v' <<<"$lines"; then
+            echo "::error::wasm pulls JavaScript bindings on $target"
+            exit 1
+          fi
+        done
+        for features in std alloc wasm alloc,wasm std,wasm; do
+          lines=$(packages "$features" --target wasm32-unknown-unknown)
+          root=${lines%%$'\n'*}
+          for tier in std alloc; do
+            if [[ ",$features," == *",$tier,"* ]]; then
+              listing "$tier" <<<"$root"
+            elif listing "$tier" <<<"$root"; then
+              echo "::error::$features turns on $tier of karat on WebAssembly"
+              exit 1
+            fi
+          done
+          for name in wasm-bindgen js-sys; do
+            if [[ "$features" != *wasm* ]]; then
+              if grep -E "^$name v" <<<"$lines"; then
+                echo "::error::$features pulls $name"
+                exit 1
+              fi
+              continue
+            fi
+            binding=$(grep -E "^$name v" <<<"$lines")
+            if [[ "$features" == std,wasm ]]; then
+              listing std <<<"$binding"
+            elif listing std <<<"$binding"; then
+              echo "::error::$features turns on std of $name"
+              exit 1
+            fi
+          done
         done
         lines=$(packages std,triomphe)
         if ! grep -E '^triomphe v' <<<"$lines" | listing std; then
@@ -519,7 +625,7 @@ jobs:
         drivers=$(ci/features.sh --drivers)
         features=$(ci/features.sh)
         cargo hack build --each-feature --exclude-features "$drivers"
-        cargo hack build --feature-powerset --depth 2 --group-features alloy-primitives,async-graphql --group-features bytemuck,zerocopy --exclude-features "$drivers"
+        cargo hack build --feature-powerset --depth 2 --group-features alloy-primitives,async-graphql,wasm --group-features bytemuck,zerocopy --exclude-features "$drivers"
         cargo build --features "$features"
     # Whether a loop runs on a vector unit shows in its instructions alone. The step lists them, and
     # never judges a count.
@@ -594,6 +700,12 @@ jobs:
       run: |
         features=$(ci/features.sh)
         cargo test --features "$features"
+    - name: Check JavaScript representations without a host runtime
+      if: matrix.part == 3
+      run: |
+        cargo test --lib --no-default-features --features wasm -- wasm::
+        cargo test --lib --no-default-features --features alloc,wasm,eip55,zeroize -- wasm::
+        cargo test --release --lib --features wasm,eip55,zeroize,triomphe -- wasm::
     - name: Run Web3 codec and serde integration tests
       # Once: the parts share the feature sets above, not this step.
       if: matrix.part == 1
