@@ -119,6 +119,39 @@ macro_rules! float_functions {
       /// NaN.
       power::compound => compound_round, "(1 + self)^periods", periods: i32;
 
+      /// The angle is in radians, however large. A zero comes back as it is, and an infinity gives
+      /// the default NaN. A NaN comes back quieted, and an unsupported [`X87`](crate::X87) operand
+      /// gives the default NaN.
+      circular::sin => sin_round, "sin(self)";
+
+      /// The angle is in radians, however large. It is 1 for a zero, and an infinity gives the
+      /// default NaN. A NaN comes back quieted, and an unsupported [`X87`](crate::X87) operand
+      /// gives the default NaN.
+      circular::cos => cos_round, "cos(self)";
+
+      /// The angle is in radians, however large. A zero comes back as it is, and an infinity gives
+      /// the default NaN. Only `f16` has operands whose tangent is beyond its largest number,
+      /// `±177.5`. A NaN comes back quieted, and an unsupported [`X87`](crate::X87) operand gives
+      /// the default NaN.
+      circular::tan => tan_round, "tan(self)";
+
+      /// The angle is in half turns. It is exact for a multiple of 1/2: 1 or -1, and for an integer
+      /// a zero with the sign of `self`. An infinity gives the default NaN. A NaN comes back
+      /// quieted, and an unsupported [`X87`](crate::X87) operand gives the default NaN.
+      circular::sin_pi => sin_pi_round, "sin(π * self)";
+
+      /// The angle is in half turns. It is exact for a multiple of 1/2: 1 for an even integer, -1
+      /// for an odd one, and `+0` between them. An infinity gives the default NaN. A NaN comes back
+      /// quieted, and an unsupported [`X87`](crate::X87) operand gives the default NaN.
+      circular::cos_pi => cos_pi_round, "cos(π * self)";
+
+      /// The angle is in half turns. An integer `n` gives a zero with the sign of `self` if it is
+      /// even, and with the other one if it is odd. `n + 1/2` gives `+∞` for an even `n` and `-∞`
+      /// for an odd one, whatever the mode, or the NaN with that sign in a format without
+      /// infinities. An infinity gives the default NaN. A NaN comes back quieted, and an
+      /// unsupported [`X87`](crate::X87) operand gives the default NaN.
+      circular::tan_pi => tan_pi_round, "tan(π * self)";
+
       /// It overflows only where the exact value does. An infinity and anything but a signaling NaN
       /// give `+∞`, and otherwise the first NaN operand comes back quieted. A zero gives the
       /// magnitude of the other operand, `+0` for two. An unsupported [`X87`](crate::X87) operand
@@ -141,6 +174,23 @@ macro_rules! operand_type {
   };
   ($integer:ty) => {
     $integer
+  };
+}
+
+/// Passes the functions that give two numbers, as [`float_functions`] passes the others.
+macro_rules! float_pairs {
+  ($callback:ident! $args:tt) => {
+    $callback! { $args
+      /// The two share their evaluations, and together cost little more than one of them. The angle
+      /// is in radians, however large. A zero gives itself and 1, and an infinity the default NaN
+      /// twice. A NaN comes back quieted, twice, and an unsupported [`X87`](crate::X87) operand
+      /// gives the default NaN twice.
+      circular::sin_cos => sin_cos_round, "(sin(self), cos(self))";
+
+      /// The two share their evaluations, and together cost little more than one of them. The angle
+      /// is in half turns. Special operands give what `sin_pi` and `cos_pi` give.
+      circular::sin_cos_pi => sin_cos_pi_round, "(sin(π * self), cos(π * self))";
+    }
   };
 }
 
@@ -185,6 +235,38 @@ macro_rules! float_methods {
   )+};
 }
 
+/// As [`float_methods`], for the functions that give two numbers.
+macro_rules! pair_methods {
+  ([] $(
+    $(#[$rules:meta])+
+    $module:ident::$function:ident => $round:ident, $value:literal;
+  )+) => {$(
+    #[doc = concat!("Returns `", $value, "`, each the exact value rounded once with `mode`.")]
+    #[doc = ""]
+    $(#[$rules])+
+    #[must_use]
+    #[inline]
+    pub const fn $round(&self, mode: RoundingMode) -> (Self, Self) {
+      let (first, second) = $crate::float::maths::$module::$function::<(E, M, C)>(self.word());
+      (
+        Self::of_word($crate::float::maths::finish::<(E, M, C)>(first, mode)),
+        Self::of_word($crate::float::maths::finish::<(E, M, C)>(second, mode)),
+      )
+    }
+
+    #[doc = concat!(
+      "Returns `", $value, "`, each the exact value rounded once to nearest, ties to even.\n\n",
+      "See [`", stringify!($round), "`](Self::", stringify!($round),
+      ") for the rules on special operands."
+    )]
+    #[must_use]
+    #[inline]
+    pub const fn $function(&self) -> (Self, Self) {
+      self.$round(RoundingMode::HalfEven)
+    }
+  )+};
+}
+
 /// The second operand as a function takes it: the bits of a float, or an integer.
 macro_rules! operand_word {
   ($operand:ident) => {
@@ -197,5 +279,7 @@ macro_rules! operand_word {
 
 pub(in crate::float) use float_functions;
 pub(in crate::float) use float_methods;
+pub(in crate::float) use float_pairs;
 pub(in crate::float) use operand_type;
 pub(in crate::float) use operand_word;
+pub(in crate::float) use pair_methods;

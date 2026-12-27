@@ -6,7 +6,7 @@ use super::{
     format::{FloatLayout, FloatRepr, NanEncoding},
   },
   finish,
-  methods::{float_functions, operand_type},
+  methods::{float_functions, float_pairs, operand_type},
 };
 use crate::{RoundingMode, layout::Token};
 
@@ -72,6 +72,48 @@ macro_rules! implement_functions {
   )+};
 }
 
+/// Declares the functions that give two numbers, as `declare_functions` does the others.
+macro_rules! declare_pairs {
+  ([] $(
+    $(#[$rules:meta])+
+    $module:ident::$function:ident => $round:ident, $value:literal;
+  )+) => {$(
+    #[doc = concat!("Returns `", $value, "`, each the exact value rounded once with `mode`.")]
+    #[doc = ""]
+    $(#[$rules])+
+    #[must_use]
+    fn $round(&self, mode: RoundingMode) -> (Self, Self);
+
+    #[doc = concat!(
+      "Returns `", $value, "`, each the exact value rounded once to nearest, ties to even.\n\n",
+      "See [`", stringify!($round), "`](Self::", stringify!($round),
+      ") for the rules on special operands."
+    )]
+    #[must_use]
+    #[inline]
+    fn $function(&self) -> (Self, Self) {
+      self.$round(RoundingMode::HalfEven)
+    }
+  )+};
+}
+
+/// Implements the functions that give two numbers for [`Float`].
+macro_rules! implement_pairs {
+  ([] $(
+    $(#[$rules:meta])+
+    $module:ident::$function:ident => $round:ident, $value:literal;
+  )+) => {$(
+    #[inline]
+    fn $round(&self, mode: RoundingMode) -> (Self, Self) {
+      let (first, second) = super::$module::$function::<(E, M, C)>(self.repr.word(Token::new()));
+      let number = |value| {
+        Self::wrap(R::from_word(finish::<(E, M, C)>(value, mode), Token::new()))
+      };
+      (number(first), number(second))
+    }
+  )+};
+}
+
 /// Mathematical functions of the binary floating-point types whose encoding has NaNs: every
 /// [`Float`] with a [`NanEncoding`] ([`Ieee`](crate::Ieee), [`X87`](crate::X87) and
 /// [`NanOnly`](crate::NanOnly)).
@@ -99,6 +141,7 @@ macro_rules! implement_functions {
 #[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
 pub trait FloatMaths: FloatNan {
   float_functions!(declare_functions![]);
+  float_pairs!(declare_pairs![]);
 }
 
 impl<E, M, C, R> FloatMaths for Float<E, M, C, R>
@@ -108,4 +151,5 @@ where
   R: FloatRepr,
 {
   float_functions!(implement_functions![]);
+  float_pairs!(implement_pairs![]);
 }
