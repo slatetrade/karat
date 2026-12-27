@@ -52,6 +52,8 @@ jobs:
       run: cargo fmt --manifest-path ci/stack/Cargo.toml -- --check
     - name: Check the formatting of the package of atomics
       run: cargo fmt --manifest-path ci/atomics/Cargo.toml -- --check
+    - name: Check the formatting of the Python extension
+      run: cargo fmt --manifest-path ci/python/Cargo.toml -- --check
     - name: Check the formatting of the database tests
       run: cargo fmt --manifest-path ci/db/Cargo.toml -- --check
     - name: Check the formatting of the slice conversions of ci/vector
@@ -106,6 +108,30 @@ jobs:
         cargo clippy --lib --test async_graphql --no-default-features --features alloc,async-graphql
         cargo clippy --lib --test async_graphql --features async-graphql,async-graphql/boxed-trait
         cargo clippy --lib --test async_graphql --no-default-features --features async-graphql,async-graphql/boxed-trait
+
+  python:
+    name: Python
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install Rust
+      run: rustup update stable --no-self-update && rustup default stable
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.15'
+    - name: Check the library without PyO3 macros or a stable ABI
+      run: |
+        cargo clippy --lib --no-default-features --features pyo3
+        RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --features pyo3
+    - name: Run the extension with the version-specific API
+      run: ci/python/run.sh native
+    - name: Run the extension with the Python 3.9 stable ABI
+      run: ci/python/run.sh abi3
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.15t'
+    - name: Run the extension on free-threaded Python
+      run: ci/python/run.sh free
 
   # The oldest Rust that `rust-version` in Cargo.toml promises. Cargo chooses versions of the
   # dependencies that build with it.
