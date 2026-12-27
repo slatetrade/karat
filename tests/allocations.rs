@@ -1849,6 +1849,11 @@ macro_rules! shared_storage {
         allocates!(1 + WORK, WORK; dense.isqrt());
         allocates!(1 + WORK, WORK; dense.nth_root(3));
         assert!(allocates!(0, 0; dense.checked_nth_root(0)).is_none());
+        let three = shared(3);
+        let maximum = largest();
+        assert_eq!(allocates!(WORK, WORK; maximum.ilog10()), 77);
+        assert_eq!(allocates!(WORK, WORK; maximum.ilog(&three)), 161);
+        assert_eq!(allocates!(0, 0; a.ilog(&three)), 12);
         allocates!(1 + WORK, WORK; a.wrapping_pow(3));
         allocates!(1, 0; a.checked_add(&b));
         allocates!(1, 0; a.wrapping_mul(&b));
@@ -3323,6 +3328,93 @@ mod working_space {
     let other = usize::from(karat::WORK_STACK < 6 * 8192);
     allocates!(1 + square, square; a.isqrt());
     allocates!(1 + other, other; a.nth_root(5));
+  }
+
+  #[test]
+  fn logarithms_take_work_only_for_ambiguous_intervals() {
+    let three = black_box(Boxed4096::from(3u8));
+    let ten = black_box(Boxed4096::from(10u8));
+    let two = black_box(Boxed4096::from(2u8));
+    let zero = black_box(Boxed4096::from(0u8));
+    let one = black_box(Boxed4096::from(1u8));
+    let mut limbs = [0u64; 64];
+    limbs[63] = 1 << 62;
+    let decided = black_box(Boxed4096::from_limbs(limbs));
+    assert_eq!(allocates!(0, 0; zero.checked_ilog10()), None);
+    assert_eq!(allocates!(0, 0; zero.checked_ilog(&three)), None);
+    assert_eq!(allocates!(0, 0; decided.checked_ilog(&one)), None);
+    assert_eq!(allocates!(0, 0; decided.ilog2()), 4094);
+    assert_eq!(allocates!(0, 0; decided.ilog(&two)), 4094);
+    assert_eq!(allocates!(0, 0; decided.ilog10()), 1232);
+    assert_eq!(allocates!(0, 0; decided.ilog(&three)), 2583);
+    assert_eq!(allocates!(0, 0; three.ilog(&decided)), 0);
+    assert_eq!(allocates!(0, 0; decided.ilog(&decided)), 1);
+
+    // Both powers have 64 significant limbs, crossing the five-array threshold.
+    let binary = black_box(Inline4096::from(3u8).pow(2560));
+    let decimal = black_box(Inline4096::from(10u8).pow(1220));
+    let x = black_box(Boxed4096::from_limbs(binary.to_limbs()));
+    let y = black_box(Boxed4096::from_limbs(decimal.to_limbs()));
+    let work = usize::from(karat::WORK_STACK < 5 * 512);
+    assert_eq!(allocates!(work, work; x.ilog(&three)), 2560);
+    assert_eq!(allocates!(work, work; y.ilog10()), 1220);
+    assert_eq!(allocates!(work, work; y.ilog(&ten)), 1220);
+    let signed = black_box(Boxed4096Int::from_limbs(binary.to_limbs()));
+    let positive = black_box(Boxed4096Int::from(3i8));
+    let negative = black_box(Boxed4096Int::from(-3i8));
+    assert_eq!(allocates!(work, work; signed.ilog(&positive)), 2560);
+    assert_eq!(allocates!(0, 0; negative.checked_ilog10()), None);
+    assert_eq!(allocates!(0, 0; negative.checked_ilog(&positive)), None);
+    assert_eq!(allocates!(0, 0; signed.checked_ilog(&negative)), None);
+    let signed = black_box(Boxed4096Int::from_limbs(decimal.to_limbs()));
+    assert_eq!(allocates!(work, work; signed.ilog10()), 1220);
+    let nonzero = Boxed4096NonZero::new(y).unwrap();
+    assert_eq!(allocates!(work, work; nonzero.ilog10()), 1220);
+
+    let base = black_box(Inline4096::from(3u8));
+    let inline = if cfg!(feature = "small-stack") {
+      work
+    } else {
+      0
+    };
+    assert_eq!(allocates!(0, 0; binary.ilog(&base)), 2560);
+    assert_eq!(allocates!(0, 0; decimal.ilog10()), 1220);
+    assert_eq!(
+      allocates!(inline, inline; IntegerMath::ilog(&binary, &base)),
+      2560
+    );
+    assert_eq!(
+      allocates!(inline, inline; IntegerMath::ilog10(&decimal)),
+      1220
+    );
+
+    // A short comparison in a wide type fits even the 256-byte local buffer.
+    let short = black_box(Boxed4096::from_limbs(base.pow(500).to_limbs()));
+    assert_eq!(allocates!(WORK, WORK; short.ilog(&three)), 500);
+    let short = black_box(Boxed4096::from_limbs(
+      Inline4096::from(10u8).pow(75).to_limbs(),
+    ));
+    assert_eq!(allocates!(WORK, WORK; short.ilog10()), 75);
+  }
+
+  // Five storage arrays exceed the desktop default. The 62-limb power takes
+  // just 125 limbs. The 63-limb one can require recursive scratch.
+  #[test]
+  #[inline(never)]
+  fn logarithms_cross_the_local_buffer_in_padded_storage() {
+    type Padded = Uint<U4096, Box<[u64; 2048]>>;
+    let three = black_box(Padded::from(3u8));
+    let power = |exp| {
+      let mut limbs = [0u64; 2048];
+      limbs[..64].copy_from_slice(Inline4096::from(3u8).pow(exp).as_limbs());
+      black_box(Padded::checked_from_limbs(limbs).unwrap())
+    };
+    let last = power(2500);
+    let next = power(2520);
+    let small = usize::from(karat::WORK_STACK < 125 * 8);
+    let work = usize::from(karat::WORK_STACK < 5usize.saturating_mul(2048 * 8));
+    assert_eq!(allocates!(small, small; last.ilog(&three)), 2500);
+    assert_eq!(allocates!(work, work; next.ilog(&three)), 2520);
   }
 
   /// Products and powers on `Box`: short operands, and a square that the result holds, allocate no
@@ -5775,6 +5867,11 @@ mod zeroize_allocations {
     frees_zeroed!(WORK; a.wrapping_pow(3));
     frees_zeroed!(usize::from(karat::WORK_STACK < 48 * 8); a.isqrt());
     frees_zeroed!(usize::from(karat::WORK_STACK < 98 * 8); a.nth_root(3));
+    let three = black_box(Boxed::from(3u8));
+    let p = black_box(three.pow(2560));
+    let work = usize::from(karat::WORK_STACK < 5 * 512);
+    frees_zeroed!(work; p.ilog(&three));
+    frees_zeroed!(work; odd.ilog10());
     frees_zeroed!(WORK; odd.gcd(&a));
     frees_zeroed!(WORK; odd.extended_gcd(&a));
     frees_zeroed!(WORK; odd.checked_lcm(&a));

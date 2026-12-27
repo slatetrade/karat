@@ -4171,8 +4171,227 @@ macro_rules! limb_layer_tests {
       }
     }
 
-    /// Checks the logarithms of `N` limbs at the powers of ten and the values below them, and at
-    /// `[Limb::MAX; N]` to the bases of [`bases`], against `num-bigint`.
+    // For the byte bound, the fractional part of 8 log10(2) lies strictly between
+    // these neighbouring fractions. A rational strictly between them has denominator
+    // at least the sum of theirs, more than the bytes in any supported value.
+    #[test]
+    fn limb_logs_decimal_capacity_and_high_exponents() {
+      const {
+        let scale = 1u128 << 61;
+        let fraction = LOG10_2 - 2 * scale;
+        let (a, b) = (62_934_211u128, 154_159_848u128);
+        let (c, d) = (329_670_231u128, 807_540_317u128);
+        assert!(a * scale < b * fraction && (fraction + 1) * d < c * scale);
+        assert!(b * c - a * d == 1 && b + d > 1 << 29);
+      }
+      assert_eq!(decimal_interval(0), (0, 0));
+      assert_eq!(decimal_interval(1_923_400_329), (579_001_192, 579_001_193));
+      assert_eq!(decimal_interval(u32::MAX - 1), (1_292_913_985, 1_292_913_986));
+      for e in [0, 63, 64, 65535, 65536, u32::MAX - 1] {
+        let low = u128::from(e) << 48;
+        assert_eq!(log2_lower(1u64 << 63, e), low);
+        assert_eq!(log2_lower(u64::MAX, e), low + (1u128 << 48) - 1);
+      }
+    }
+
+    #[test]
+    fn limb_logs_every_small_value_and_base() {
+      if !bigint::tier().is_full() {
+        return;
+      }
+      let max = u32::from(u16::MAX);
+      for x in 0..=max {
+        let value = from_u32::<2>(x);
+        assert_eq!(checked_ilog10(&value), x.checked_ilog10());
+        for b in [2, 3, 7, 10, 17, 255, 256] {
+          assert_eq!(checked_ilog(&value, &from_u32(b)), x.checked_ilog(b));
+        }
+      }
+      for b in 2..=max {
+        let base = from_u32::<2>(b);
+        let mut power = b;
+        let mut k = 1;
+        while power <= max {
+          for x in power - 1..=(power + 1).min(max) {
+            let expected = k - u32::from(x < power);
+            let value = from_u32::<2>(x);
+            assert_eq!(checked_ilog(&value, &base), Some(expected), "x={x}, b={b}");
+            if x >= b {
+              let (lo, hi) = log_interval(trim(&value), trim(&base), x.ilog2(), b.ilog2(), true);
+              assert!(lo <= expected && expected <= hi && hi - lo <= 1);
+            }
+          }
+          // Both factors are at most u16::MAX.
+          power *= b;
+          k += 1;
+        }
+      }
+    }
+
+    /// Checks both placement policies and the unrounded interval at a known exponent.
+    fn log_at_power<const N: usize>(power: &BigInt, b: &BigInt, k: u32) {
+      let base: [Limb; N] = bigint::to_limbs_of(b, false).unwrap();
+      for delta in [-1i32, 0, 1] {
+        let Some(value) = bigint::to_limbs_of::<Limb, N>(&(power + delta), false) else {
+          assert_eq!(delta, 1);
+          assert_eq!(*power, bigint::max(N as u32 * B, false));
+          continue;
+        };
+        let expected = k - u32::from(delta < 0);
+        assert_eq!(checked_ilog(&value, &base), Some(expected), "base {b}, {k}, {delta}");
+        assert_eq!(checked_ilog_at(&value, &base, Work::Heap), Some(expected));
+        let x = trim(&value);
+        let e = slice_bits(x) - 1;
+        if *b == BigInt::from(10u8) {
+          let (lo, hi) = decimal_interval(e);
+          assert!(lo <= expected && expected <= hi && hi - lo <= 1);
+          assert_eq!(checked_ilog10(&value), Some(expected));
+          assert_eq!(checked_ilog10_at(&value, Work::Heap), Some(expected));
+          if x.len() > 1 {
+            log_with_dirty_work::<true>(x, &[10], expected, THRESHOLDS);
+          }
+        } else if expected > 0 && x.len() > 1 {
+          log_with_dirty_work::<false>(x, trim(&base), expected, THRESHOLDS);
+        }
+        if expected > 0 {
+          let y = trim(&base);
+          let f = slice_bits(y) - 1;
+          for refine in [false, true] {
+            let (lo, hi) = log_interval(x, y, e, f, refine);
+            assert!(lo <= expected && expected <= hi && (!refine || hi - lo <= 1));
+          }
+        }
+      }
+    }
+
+    /// The first power to enter each limb count, and its neighbours. Neither
+    /// of the two bases is a power of two, so the transition is inside the limb.
+    #[inline(never)]
+    fn log_crossovers<const N: usize>(lengths: &[usize]) {
+      for n in lengths {
+        let previous = bigint::max((*n as u32 - 1) * B, false);
+        for b in [BigInt::from(3u8), BigInt::from(10u8)] {
+          let k = bigint::ilog(&previous, &b).unwrap() + 1;
+          log_at_power::<N>(&b.pow(k), &b, k);
+        }
+      }
+    }
+
+    #[test]
+    fn limb_logs_at_crossovers() {
+      if cfg!(miri) {
+        log_crossovers::<8>(&[3, 5]);
+        return;
+      }
+      let b = BigInt::from(3u8);
+      log_at_power::<132>(&b.pow(500), &b, 500);
+      let b = BigInt::from(7u64.pow(20));
+      log_at_power::<132>(&b.pow(18), &b, 18);
+      let b = (BigInt::from(1u8) << (3 * B + 1)) + 1u8;
+      log_at_power::<132>(&b.pow(2), &b, 2);
+      log_at_power::<132>(&b.pow(9), &b, 9);
+      log_crossovers::<132>(&[
+        15, 16, 17, 30, 31, 32, 33, 62, 63, 64, 65, 66, 127, 128, 129, 130,
+      ]);
+      if bigint::tier().is_full() {
+        log_crossovers::<1024>(&[255, 256, 257, 511, 512, 513, 1024]);
+      }
+    }
+
+    fn log_with_dirty_work<const DECIMAL: bool>(
+      x: &[Limb],
+      b: &[Limb],
+      expected: u32,
+      t: Thresholds,
+    ) {
+      let e = slice_bits(x) - 1;
+      let (lo, hi) = if DECIMAL {
+        decimal_interval(e)
+      } else {
+        log_interval(x, b, e, slice_bits(b) - 1, log_binary::<false>(x.len(), t))
+      };
+      assert!(lo <= expected && expected <= hi);
+      if lo != hi {
+        let need = log_work::<DECIMAL>(x.len(), b.len(), hi, t);
+        assert!(need <= log_need::<DECIMAL>(x.len(), t));
+        let mut work = vec![HIGH; need + 2];
+        let log = log_in::<DECIMAL>(x, b, hi, &mut work[1..=need], t);
+        assert_eq!(log, expected);
+        assert_eq!((work[0], work[need + 1]), (HIGH, HIGH));
+      }
+    }
+
+    #[test]
+    fn limb_logs_trial_limits_and_separate_arrays() {
+      let mut out = [HIGH; 2];
+      let max = [Limb::MAX; 2];
+      // The minimum length, the last carry and the low word of the comparison
+      // each reject a different product.
+      assert_eq!(log_product(&mut out, &[1, 1], &[1, 1], &max), None);
+      assert_eq!(log_product(&mut out, &max, &[3], &max), None);
+      assert_eq!(log_product(&mut out, &[1, 1], &[3], &[2, 3]), None);
+      assert_eq!(log_product(&mut out, &[1, 1], &[3], &[3, 3]), Some(2));
+      assert_eq!(out, [3, 3]);
+
+      let exp = Limb::MAX.ilog(3) + 2;
+      let p = BigInt::from(3u8).pow(exp);
+      let ten = BigInt::from(10u8).pow(MAX_STEP + 1);
+      for delta in [-1i32, 0, 1] {
+        let x = bigint::to_limbs_of::<Limb, 2>(&(&p + delta), false).unwrap();
+        let y = bigint::to_limbs_of::<Limb, 2>(&(&ten + delta), false).unwrap();
+        let below = u32::from(delta < 0);
+        assert_eq!(log_single_arrays::<2>(&x, &[3]), exp - below);
+        assert_eq!(decimal_log_single::<2>(&y, MAX_STEP + 1), MAX_STEP + 1 - below);
+      }
+    }
+
+    #[test]
+    fn limb_logs_exact_work_and_plain_fallbacks() {
+      let mut rng = Rng(0xbb67_ae85_84ca_a73b);
+      let last = if cfg!(miri) { 4 } else { 40 };
+      for n in 2..=last {
+        let value = rng.significant::<40>(n);
+        let x = trim(&value);
+        let big = bigint::from_limbs(x, false);
+        let wide = rng.significant::<40>(n.div_ceil(2));
+        let mixed: [Limb; 2] = [3, 1];
+        for b in [&mixed[..1], &[10][..], &[Limb::MAX][..], &mixed[..], trim(&wide)] {
+          let base = bigint::from_limbs(b, false);
+          if base < BigInt::from(2u8) || base > big {
+            continue;
+          }
+          let expected = bigint::ilog(&big, &base).unwrap();
+          let mut acc = [HIGH; 40];
+          let mut trial = [HIGH; 40];
+          assert_eq!(log_plain(x, b, &mut acc, &mut trial), expected);
+          for t in [PLAIN, THRESHOLDS, LOWERED[0]] {
+            if base == BigInt::from(10u8) {
+              log_with_dirty_work::<true>(x, b, expected, t);
+            } else {
+              log_with_dirty_work::<false>(x, b, expected, t);
+            }
+          }
+        }
+      }
+    }
+
+    #[test]
+    fn limb_logs_workspace_bounds() {
+      let limit = if cfg!(miri) { 40 } else { 1024 };
+      let mut largest = [0; 2];
+      for n in (0..=limit).chain((1056..=8192).step_by(64).filter(|_| bigint::tier().is_full())) {
+        let counts = [log_arrays::<false>(n), log_arrays::<true>(n)];
+        for t in [THRESHOLDS, PLAIN] {
+          let needs = [log_need::<false>(n, t), log_need::<true>(n, t)];
+          for j in 0..2 {
+            largest[j] = largest[j].max(needs[j]);
+            assert!(largest[j] <= counts[j] * n, "{n} limbs");
+          }
+        }
+      }
+    }
+
+    /// The powers of each base and their neighbours, and the maximum value.
     fn logarithms_against_big_integers<const N: usize>() {
       let largest = bigint::from_limbs(&[Limb::MAX; N], false);
       let ten: [Limb; N] = bigint::to_limbs_of(&BigInt::from(10u8), false).expect("ten");
@@ -4191,6 +4410,15 @@ macro_rules! limb_layer_tests {
           bigint::ilog(&largest, &base),
           "log({largest}) to the base {base}"
         );
+        if !cfg!(miri) && base >= BigInt::from(2u8) {
+          let mut power = base.clone();
+          let mut k = 1;
+          while power <= largest {
+            log_at_power::<N>(&power, &base, k);
+            power *= &base;
+            k += 1;
+          }
+        }
       }
     }
 

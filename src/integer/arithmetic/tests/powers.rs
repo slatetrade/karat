@@ -221,6 +221,88 @@ fn roots_in_256_bit_constants() {
   check!(u128, 2);
 }
 
+fn logs_of_width<B: FitsBits<[u8; 2]>>() {
+  let bits = Uint::<B, [u8; 2]>::BITS;
+  let limit = 1i32 << bits;
+  let ub = Uint::<B, [u8; 2]>::checked_from_limbs([3, 0]);
+  let ib = Int::<B, [u8; 2]>::checked_from_limbs([3, 0]);
+  for raw in 0..limit {
+    let signed = if raw > (limit - 1) / 2 {
+      raw - limit
+    } else {
+      raw
+    };
+    let u = Uint::<B, [u8; 2]>::checked_from_limbs((raw as u16).to_le_bytes()).unwrap();
+    let i = Int::<B, [u8; 2]>::checked_from_limbs((signed as i16).to_le_bytes()).unwrap();
+    assert_eq!(u.checked_ilog10(), raw.checked_ilog10());
+    assert_eq!(IntegerMath::checked_ilog10(&i), signed.checked_ilog10());
+    if let Some(base) = &ub {
+      assert_eq!(IntegerMath::checked_ilog(&u, base), raw.checked_ilog(3));
+    }
+    if let Some(base) = &ib {
+      assert_eq!(i.checked_ilog(base), signed.checked_ilog(3));
+    }
+  }
+}
+
+#[test]
+fn logarithms_of_all_encodings_through_sixteen_bits() {
+  if tier().is_full() {
+    logs_of_width::<U0>();
+    logs_of_width::<U1>();
+    logs_of_width::<U2>();
+    logs_of_width::<U3>();
+    logs_of_width::<U4>();
+    logs_of_width::<U5>();
+    logs_of_width::<U6>();
+    logs_of_width::<U7>();
+    logs_of_width::<U8>();
+    logs_of_width::<U9>();
+    logs_of_width::<U10>();
+    logs_of_width::<U11>();
+    logs_of_width::<U12>();
+    logs_of_width::<U13>();
+    logs_of_width::<U14>();
+    logs_of_width::<U15>();
+    logs_of_width::<U16>();
+  }
+}
+
+#[test]
+#[deny(long_running_const_eval)]
+fn logarithms_in_constant_contexts() {
+  macro_rules! check {
+    ($limb:ty, $n:literal) => {{
+      type U = Uint<U256, [$limb; $n]>;
+      type I = Int<U256, [$limb; $n]>;
+      const THREE: U = {
+        let mut limbs = [0; $n];
+        limbs[0] = 3;
+        U::from_limbs(limbs)
+      };
+      const DECIMAL: u32 = U::MAX.ilog10();
+      const GENERAL: u32 = U::MAX.ilog(&THREE);
+      const BAD_VALUE: Option<u32> = I::MIN.checked_ilog10();
+      const BAD_BASE: Option<u32> = I::MAX.checked_ilog(&I::MIN);
+      assert_eq!((DECIMAL, GENERAL), (77, 161));
+      assert_eq!((BAD_VALUE, BAD_BASE), (None, None));
+    }};
+  }
+  check!(u8, 32);
+  check!(u16, 16);
+  check!(u32, 8);
+  check!(u64, 4);
+  check!(u128, 2);
+
+  const THREE: u4096 = u4096::ONE
+    .wrapping_add(&u4096::ONE)
+    .wrapping_add(&u4096::ONE);
+  const POWER: u4096 = THREE.pow(2560);
+  const ABOVE: u32 = POWER.ilog(&THREE);
+  const BELOW: u32 = POWER.wrapping_sub(&u4096::ONE).ilog(&THREE);
+  assert_eq!((BELOW, ABOVE), (2559, 2560));
+}
+
 /// The [`Roots`] that the functions return for `a`, of at most 64 bits, at each degree of
 /// `degrees`, computed in `i128`.
 fn expected_roots(a: i128, degrees: &[u32]) -> Roots<i128> {
