@@ -4,15 +4,20 @@
 use typenum::{U2, U3, U4, U5, U7, U8, U10, U15, U64, U112};
 
 use super::{
-  super::{BF16, F8E4M3, F8E5M2, F16, F80, F128, StoragePattern, arithmetic::parity_pairs},
+  super::{
+    BF16, F8E4M3, F8E5M2, F16, F32, F64, F80, F128, StoragePattern, arithmetic::parity_pairs,
+  },
   rounded,
 };
 use crate::{
   BinaryFloat, Float, FloatMaths, Ieee, NanOnly, RoundingMode, X87,
   bigint::MODES,
-  float::maths::{
-    self,
-    methods::{float_functions, float_pairs},
+  float::{
+    format::{Binary32, Binary64},
+    maths::{
+      self,
+      methods::{float_functions, float_pairs},
+    },
   },
 };
 
@@ -27,7 +32,8 @@ macro_rules! second {
 }
 
 /// Compares the methods and the items of the trait with the function itself, for the operands `$x`
-/// and `$y`, which `$a` and `$b` hold as floats.
+/// and `$y`, which `$a` and `$b` hold as floats. `$float` is the type with the methods, or the
+/// trait for a type that has none.
 macro_rules! compare_functions {
   ([$float:ident, $format:ident, $x:ident, $y:ident, $a:ident, $b:ident, $bits:ident] $(
     $(#[$rules:meta])+
@@ -67,7 +73,7 @@ macro_rules! compare_pairs {
     let (first, second) = maths::$module::$function::<$format>($x);
     let expected = [rounded::<$format>(first), rounded::<$format>(second)];
     assert_eq!(stringify!($round), concat!(stringify!($function), "_round"));
-    let check = |(first, second): ($float, $float), index: usize, name: &str| {
+    let check = |(first, second), index: usize, name: &str| {
       let results = [$bits(first), $bits(second)];
       assert_eq!(results, expected.map(|results| results[index]), "{name}");
     };
@@ -98,6 +104,31 @@ macro_rules! check_storage {
     }
     $name($pairs);
   };
+}
+
+/// The items of the trait for `f32` and `f64`, which have no methods of ours.
+macro_rules! check_native {
+  ($name:ident, $float:ident, $word:ident, $format:ident, $pairs:expr) => {
+    #[inline(never)]
+    fn $name(pairs: &[(u128, u128)]) {
+      let float = |bits: u128| $float::from_bits(bits as $word);
+      let bits = |value: $float| u128::from(value.to_bits());
+      for &(x, y) in pairs {
+        let (a, b) = (float(x), float(y));
+        float_functions!(compare_functions![FloatMaths, $format, x, y, a, b, bits]);
+        float_pairs!(compare_pairs![FloatMaths, $format, x, a, bits]);
+      }
+    }
+    $name($pairs);
+  };
+}
+
+#[test]
+fn every_item_of_the_native_types() {
+  let pairs = parity_pairs(F32, 67);
+  check_native!(native_f32, f32, u32, Binary32, &pairs);
+  let pairs = parity_pairs(F64, 68);
+  check_native!(native_f64, f64, u64, Binary64, &pairs);
 }
 
 #[test]
