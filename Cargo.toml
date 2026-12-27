@@ -24,6 +24,7 @@ default = ["std"]
 alloc = [
   "bs58?/alloc",
   "bytemuck?/extern_crate_alloc",
+  "defmt?/alloc",
   "rand?/alloc",
   "zerocopy?/alloc",
   "zeroize?/alloc",
@@ -102,6 +103,9 @@ subtle = ["dep:subtle"]
 # ndarray's fallback needs the application to provide compare-and-swap.
 alloy-rlp = ["dep:alloy-rlp"]
 ndarray = ["dep:ndarray"]
+# `defmt` 1 for bare metal only. The final program supplies the logger. On other targets
+# the feature turns nothing on. `alloc` forwards `defmt?/alloc`.
+defmt = ["dep:defmt"]
 # `schemars` (`1`) without its default features: JSON Schema generation for `no_std` + `alloc` on
 # targets with atomic pointers. `std` forwards `schemars?/std`.
 schemars = ["dep:schemars"]
@@ -195,6 +199,10 @@ alloy-rlp = { version = "0.3", default-features = false, optional = true }
 ndarray = { version = "0.17", default-features = false, optional = true }
 schemars = { version = "1", default-features = false, optional = true }
 triomphe = { version = "0.1", default-features = false, optional = true }
+
+# A hosted linker can require the logger symbols even when the program logs nothing.
+[target.'cfg(target_os = "none")'.dependencies]
+defmt = { version = "1", default-features = false, optional = true }
 
 [dev-dependencies]
 bigdecimal = "0.4"

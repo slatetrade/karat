@@ -196,6 +196,8 @@ FEATURES
 - With `parity-scale-codec`, the fixed Borsh layouts except floats are also SCALE layouts, with
   memory tracking on decode.
 - With `ndarray`, integers, decimals, floats and their arithmetic wrappers are scalar right operands.
+- With `defmt` on bare metal, integers through 128 bits use native formats. Wider integers,
+  decimals, bytes, hashes, bits, floats, rounding modes and errors send their `Display` text.
 
 PERFORMANCE
 

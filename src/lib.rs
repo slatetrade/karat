@@ -1260,6 +1260,31 @@
 //! # }
 //! ```
 //!
+//! # Optional `defmt` integration
+//!
+//! On bare metal (`target_os = "none"`), the `defmt` feature implements `defmt::Format` from
+//! `defmt` 1. On every other target the feature turns nothing on. The final program supplies
+//! the logger and linker configuration. The feature needs no allocator. The `alloc` tier
+//! weakly forwards `defmt?/alloc`.
+//!
+//! [`Uint`], [`Int`] and their nonzero forms use the smallest native integer of the same sign
+//! that holds the type, from 8 to 128 bits. The host can apply hints such as `{:#x}`.
+//! [`Wrapping`] and [`Saturating`] pass the formatter to the inner value.
+//!
+//! Wider integers, [`Decimal`], [`Scaled`], [`Rounded`], [`FixedBytes`], [`FixedHash`],
+//! [`FixedBits`], [`Float`], [`RoundingMode`] and the errors available without other features
+//! send their `Display` text through `Display2Format`. These values are formatted on the device,
+//! so host hints have no effect. Hashes retain the full `0x`-prefixed text.
+//!
+//! ```text
+//! use defmt::{Format, Formatter};
+//! use karat::u24;
+//!
+//! fn write_count(count: &u24, fmt: Formatter<'_>) {
+//!   count.format(fmt);
+//! }
+//! ```
+//!
 //! # Optional `borsh` and `schemars` integrations
 //!
 //! Both `borsh` (`1`) and `schemars` (`1`) are `no_std` + `alloc` optional features that turn on
@@ -1880,6 +1905,9 @@ mod bytemuck;
 mod bytes;
 pub mod db;
 mod decimal;
+#[cfg(all(feature = "defmt", target_os = "none"))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "defmt", target_os = "none"))))]
+mod defmt;
 mod float;
 mod format;
 #[cfg(feature = "async-graphql")]

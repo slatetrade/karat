@@ -302,7 +302,7 @@ The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, Decim
 | Feature | Default | Description |
 |---|---|---|
 | `std` | Yes | Links `std`, provides heap storages and `Vec`/`String` helpers, and turns on the `std` of `thiserror` and of each enabled dependency that has one, except `serde_core` |
-| `alloc` | No | Enables heap storages and `Vec`/`String` helpers in `no_std` builds via `alloc`, and the `alloc` of `bs58`, `rand` and `zeroize` where they are enabled |
+| `alloc` | No | Enables heap storages and `Vec`/`String` helpers in `no_std` builds via `alloc`, and the `alloc` of `bs58`, `defmt`, `rand` and `zeroize` where they are enabled |
 | `small-stack` | No | Moves working space above `WORK_STACK` for inline integers' operators and trait methods onto the heap when `std` or `alloc` is enabled |
 | `serde` | No | `Serialize` and `Deserialize` via `serde_core` plus `karat::serde` helpers; turns on no tier or dependency features |
 | `triomphe` | No | Enables `triomphe::Arc<[L; N]>` read-only heap storage on targets with atomic pointers (no-op elsewhere) |
@@ -321,6 +321,7 @@ The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, Decim
 | `num-bigint` | No | Exact integer conversions with `BigUint` and `BigInt` 0.5, in `no_std` with `alloc` |
 | `parity-scale-codec` | No | Fixed-width SCALE with the same bytes as Borsh, excluding floats, in `no_std` with `alloc` |
 | `ndarray` | No | Scalar right operands for array operators, in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere). Enable `num-traits` too for `sum` and `dot` |
+| `defmt` | No | `defmt::Format` on bare metal (`target_os = "none"`, no-op elsewhere). Integers through 128 bits use native formats. Wider integers, decimals, floats, bits, bytes, hashes, modes and errors send their `Display` text |
 | `schemars` | No | `JsonSchema` of `schemars` 1 for the forms that `serde` writes, in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere) |
 | `postgres-types` | No | PostgreSQL through `postgres` and `tokio-postgres`: decimals as `NUMERIC`, integers, floats of at most 16 bits, bytes, hashes, and the forms of `karat::db`; turns on no tier (requires a `std` target) |
 | `sqlx` | No | What is the same in every driver of `sqlx` 0.9: bytes, hashes, bits, and the forms of `karat::db` as bytes and as text; turns on no tier (requires a `std` target) |
