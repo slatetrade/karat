@@ -129,6 +129,8 @@ FLOAT_WIDTHS = [16, 80, 128]
 FLOAT_OPS = [
     ("display", "Display"),
     ("parse", "parse"),
+    ("exp", "exp"),
+    ("exp10_m1", "exp10_m1"),
     ("hypot", "hypot"),
     ("recip_sqrt", "recip_sqrt"),
 ]

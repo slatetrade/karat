@@ -16,6 +16,10 @@ macro_rules! formats {
       fn(x: &$float, f: &mut fmt::Formatter<'_>) fmt::Display::fmt(x, f));
     probe!("float", "inherent", "parse", $bits, l 0, p 1;
       fn(text: &str) <$float>::parse(text));
+    probe!("float", "inherent", "exp", $bits, l 0, p 1;
+      fn(x: &$float) x.exp());
+    probe!("float", "inherent", "exp10_m1", $bits, l 0, p 1;
+      fn(x: &$float) x.exp10_m1());
     probe!("float", "inherent", "hypot", $bits, l 0, p 1;
       fn(x: &$float, y: &$float) x.hypot(y));
     probe!("float", "inherent", "recip_sqrt", $bits, l 0, p 1;
