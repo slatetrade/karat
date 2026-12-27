@@ -615,10 +615,11 @@
 //!
 //! Roots of magnitudes that fit in 128 bits use no working space. A square root divides the
 //! input in halves, extending the high root with one division and at most one correction.
-//! Higher degrees refine the root of the high bits with at most three Newton tests per level.
-//! A short root at a large degree is found by trying its bits from the top. The stack-only
-//! forms use two and four arrays respectively when the faster kernels exceed the stack budget.
-//! A short operand can still fit the local buffer above a spill width.
+//! Higher degrees refine the root of the high bits with one or two Newton steps per level
+//! and at most one final power comparison. A short root at a large degree is found by
+//! trying its bits from the top. When the faster kernels exceed the stack budget, the stack-only
+//! forms use two arrays for square roots and four for higher roots. A short operand can still
+//! fit the local buffer above a spill width.
 //!
 //! [`ilog2`](Uint::ilog2), logarithms with a power-of-two base and logarithms decided by their
 //! bounds take no working space. For base ten the bounds come from the highest set bit. For

@@ -3278,6 +3278,14 @@ mod working_space {
   fn roots_take_one_block_for_all_levels() {
     use karat::traits::SignedMath;
 
+    let mut limbs = [0; 64];
+    limbs[0] = u64::MAX;
+    let word = black_box(Boxed4096::from_limbs(limbs));
+    allocates!(1, 0; word.isqrt());
+    allocates!(1, 0; word.nth_root(17));
+    let inline = black_box(Inline4096::from_limbs(limbs));
+    allocates!(0, 0; IntegerMath::isqrt(&inline));
+    allocates!(0, 0; IntegerMath::nth_root(&inline, 17));
     let small = boxed256([5, 1, 0, 0]);
     allocates!(1, 0; small.isqrt());
     allocates!(1, 0; small.nth_root(3));

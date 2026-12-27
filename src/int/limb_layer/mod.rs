@@ -10353,9 +10353,7 @@ macro_rules! limb_layer {
       let whole = (shift / Limb::BITS) as usize;
       input[0] = 0;
       let carry = shift_left_into(input.split_at_mut(whole).1, value, n, shift % Limb::BITS);
-      if whole + n < input.len() {
-        input[n] = carry;
-      }
+      debug_assert!(whole + n == input.len() && carry == 0);
       let (root, rest) = out.split_at_mut(h);
       sqrtrem(input, root, scratch, t);
       // floor(floor(sqrt(v * 4^c)) / 2^c) = floor(sqrt(v)).
@@ -10540,10 +10538,9 @@ macro_rules! limb_layer {
       clear(out.split_at_mut(i).1);
     }
 
-    /// Raises the upper bound (the prefix root plus one) by `e` bits. Its
-    /// destination includes the extra bit when the bound is a power of two.
+    /// Shifts the upper bound by `e` bits. Its destination includes the extra
+    /// bit when the bound is a power of two.
     const fn lift_seed(x: &mut [Limb], e: u32) {
-      increment(x, 1);
       let whole = (e / Limb::BITS) as usize;
       if whole != 0 {
         let mut i = x.len();
@@ -10557,6 +10554,83 @@ macro_rules! limb_layer {
       if bits != 0 {
         shl_assign(x, bits);
       }
+    }
+
+    /// Bits omitted from the root and whether to take a second Newton step.
+    /// Requires `m > 128`, `k >= 3` and `r = ceil(m/k)`.
+    /// For real root ρ and positive error δ, the next error before rounding is
+    /// at most (k-1)δ²/(2x) < δ²/2^p, by expanding (1-δ/x)^k to second order.
+    /// Here p = 1 + (m-1)/k - ceil(log2(k-1)), since ρ >= 2^((m-1)/k).
+    /// Starting within 2^e, the error is below one after one step for 2e <= p,
+    /// or after two for 4e <= 3p. Use two only to reach a scalar child directly.
+    const fn root_plan(m: u32, r: u32, k: u32) -> (u32, bool) {
+      let c = (k - 2).ilog2() + 1;
+      // Saving just one bit costs a power and quotient in place of one bit trial.
+      if r < c + 4 {
+        return (0, false);
+      }
+      let one = (r - c) / 2;
+      if m - k * one > 128 {
+        // Retaining the fraction of p can bring the child down to a scalar.
+        let two = (3 * (m - 1 - (c - 1) * k) as u64 / (4 * k as u64)) as u32;
+        if m - k * two <= 128 {
+          return (two, true);
+        }
+      }
+      (one, false)
+    }
+
+    /// One Newton step from `X = x << shift`, returning true if X is already the
+    /// floor. The dividend is `v >> (shift*(k-1))`, with one spare high limb. Thus
+    /// dividing by x^(k-1) gives exactly floor(v / X^(k-1)).
+    const fn root_step(
+      x: &mut [Limb],
+      shift: u32,
+      k: u32,
+      dividend: &mut [Limb],
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> bool {
+      let n = dividend.len() - 1;
+      let prefix = dividend.split_at(n).0;
+      let base = x.split_at(slice_significant(x)).0;
+      // The divisor fits. For X > ρ, (k-1)(X-ρ) <= (k-1)2^e <= ρ
+      // since the omitted count e is at most r-c-1. Thus
+      // (ρ/X)^(k-1) >= 1 - (k-1)(X-ρ)/X >= 1/k and ρ >= k.
+      if n <= (128 / Limb::BITS) as usize {
+        debug_assert!(shift > 0);
+        let y = slice_to_u128(base);
+        let upper = y << shift;
+        let q = slice_to_u128(prefix) / y.pow(k - 1);
+        debug_assert!(q < upper);
+        write_scalar_root(x, upper - 1 - (upper - 1 - q) / k as u128);
+        return false;
+      }
+      let (power, scratch) = work.split_at_mut(n);
+      let d = pow_le_in(power, base, k - 1, prefix, scratch, t)
+        .expect("the Newton divisor fits the shifted dividend");
+      let qn = root_quotient(dividend, power.split_at_mut(d).0, scratch, t);
+      let q = scratch.split_at(qn).0;
+      if shift == 0 && !matches!(cmp_slices(base, q), Ordering::Greater) {
+        return true;
+      }
+      if shift != 0 {
+        lift_seed(x, shift);
+        debug_assert!(matches!(
+          cmp_slices(x.split_at(slice_significant(x)).0, q), Ordering::Greater
+        ));
+      }
+      // floor(((k-1)X + q) / k) without a wide sum. AM-GM keeps the
+      // iterate at or above the floor of ρ.
+      let gap = power.split_at_mut(x.len()).0;
+      copy_limbs(gap, x);
+      sub_assign(gap, q);
+      decrement(gap);
+      let len = slice_significant(gap);
+      divide_gap(gap.split_at_mut(len).0, k);
+      sub_assign(x, gap);
+      decrement(x);
+      false
     }
 
     /// Root of the m-bit prefix `value >> offset`, with `degree >= 3`. Each child
@@ -10581,9 +10655,9 @@ macro_rules! limb_layer {
         return;
       }
 
-      // A short root can have a degree large enough that ordinary Newton steps
-      // decrease the candidate by just one. There are at most 94 bits to try.
-      if r < 3 * ((degree - 1).ilog2() + 1) {
+      let (e, twice) = root_plan(m, r, degree);
+      // The leading bit is known. At most 34 bits remain to try.
+      if e == 0 {
         let (prefix, tail) = work.split_at_mut(n);
         shift_right_mag(prefix, value, offset);
         let (power, scratch) = tail.split_at_mut(n);
@@ -10602,46 +10676,49 @@ macro_rules! limb_layer {
         return;
       }
 
-      // The child has ceil(r/2) root bits. If it gives a, then (a+1)^degree
-      // exceeds the truncated prefix by at least one, hence x = (a+1) * 2^e
-      // is strictly above the real root and within 2^e of it.
-      let e = r / 2;
+      // If the child gives a, then (a+1)^degree exceeds the truncated prefix
+      // by at least one. Thus ρ < (a+1) * 2^e <= ρ + 2^e, even at an exact power.
       let skip = e * degree;
       root_lift(x, value, offset + skip, m - skip, degree, work, t);
-      lift_seed(x, e);
+      increment(x, 1);
+      // If one more factor of two makes the first division native, move it
+      // from the even multiplier to the shift. This leaves the seed unchanged.
+      let bits = m - skip + e;
+      let shift = if bits > 128 && bits - 128 < degree && x[0] & 1 == 0 {
+        shr_assign(x, 1);
+        e + 1
+      } else {
+        e
+      };
+      // The child has at least c+1 root bits, and at least eleven for
+      // cubes. Even with the extra shift, the dividend has room for r+1 bits.
+      debug_assert!(shift <= r - 2);
+      let drop = shift * (degree - 1);
+      let first = (m - drop).div_ceil(Limb::BITS) as usize;
+      let (short, tail) = work.split_at_mut(first + 1);
+      shift_right_mag(short.split_at_mut(first).0, value, offset + drop);
+      root_step(x, shift, degree, short, tail, t);
+
       let (dividend, tail) = work.split_at_mut(n + 1);
-      let (power, scratch) = tail.split_at_mut(n);
-      let mut step = 0;
-      loop {
+      if twice {
+        shift_right_mag(dividend.split_at_mut(n).0, value, offset);
+        if root_step(x, 0, degree, dividend, tail, t) {
+          return;
+        }
+      }
+      // Only the floor and its successor remain. The final power can use
+      // the extra product limb, but needs no quotient.
+      let cap: &[Limb] = if offset == 0 && !value.is_negative() {
+        value.limbs
+      } else {
         let prefix = dividend.split_at_mut(n).0;
         shift_right_mag(prefix, value, offset);
-        let len = slice_significant(x);
-        let base = x.split_at(len).0;
-        let qn = match pow_le_in(power, base, degree - 1, prefix, scratch, t) {
-          None => 0,
-          Some(d) => root_quotient(dividend, power.split_at_mut(d).0, scratch, t),
-        };
-        let q = scratch.split_at(qn).0;
-        if !matches!(cmp_slices(base, q), Ordering::Greater) {
-          return;
-        }
-        // For positive error δ, the next error is at most degree * δ² / 2^r
-        // by the quadratic upper bound on (1 - δ/x)^degree. After two steps it
-        // is below degree³ / 2^r <= 1. If still too high, x is the ceiling.
-        if step == 2 {
-          decrement(x);
-          return;
-        }
-        // floor(((degree - 1)x + q) / degree), without a wide sum. AM-GM
-        // keeps the iterate at or above the floor of the root.
-        let gap = power.split_at_mut(len).0;
-        copy_limbs(gap, base);
-        sub_assign(gap, q);
-        decrement(gap);
-        divide_gap(gap, degree);
-        sub_assign(x, gap);
+        prefix
+      };
+      let (power, scratch) = tail.split_at_mut(n);
+      let base = x.split_at(slice_significant(x)).0;
+      if pow_le_in(power, base, degree, cap, scratch, t).is_none() {
         decrement(x);
-        step += 1;
       }
     }
 
@@ -10742,22 +10819,9 @@ macro_rules! limb_layer {
       }
     }
 
-    /// Cases that need no working space. Requires a positive degree.
+    /// Cases that need no working space after the single-limb and identity cases.
     const fn root_short(out: &mut [Limb], value: MagSlice<'_, true>, degree: u32) -> bool {
-      if value.is_zero() || degree == 1 {
-        value.write_into(out);
-        return true;
-      }
-      if value.len() == 1 {
-        let limb = value.limb(0);
-        out[0] = if degree == 2 {
-          limb.isqrt()
-        } else {
-          $crate::int::$limb::nth_root(limb, degree)
-        };
-        clear(out.split_at_mut(1).1);
-        return true;
-      }
+      debug_assert!(value.len() >= 2 && degree >= 2);
       if value.fits_u128() {
         write_scalar_root(out, scalar_root(value.to_u128(), degree));
         return true;
@@ -10899,8 +10963,8 @@ macro_rules! limb_layer {
       root_single::<N, SQRT>(out, value, degree);
     }
 
-    /// Writes a root, with the sign of the input. A negative input requires
-    /// an odd degree. `SQRT` is true exactly for degree two.
+    /// Writes a root of degree at least two of a magnitude of at least two limbs.
+    /// A negative input requires an odd degree. `SQRT` is true exactly for degree two.
     pub(crate) const fn root_into<const N: usize, const SQRT: bool>(
       out: &mut [Limb; N],
       value: MagSlice<'_, true>,
@@ -10942,11 +11006,41 @@ macro_rules! limb_layer {
       root_into::<N, SQRT>(out, value, degree);
     }
 
-    /// The square root of `value`, rounded down.
-    pub(crate) const fn isqrt<const N: usize>(value: &[Limb; N]) -> [Limb; N] {
+    #[inline]
+    const fn root_from_word<const N: usize>(root: Limb) -> [Limb; N] {
       let mut out = [0; N];
-      root_into::<N, true>(&mut out, MagSlice::plain(trim(value)), 2);
+      out[0] = root;
       out
+    }
+
+    // Keep the magnitude view, result buffer and workspace dispatch out of
+    // the frame that returns a single-limb root.
+    #[inline(never)]
+    const fn root_many<const N: usize, const SQRT: bool>(value: &[Limb], degree: u32) -> [Limb; N] {
+      let mut out = [0; N];
+      root_into::<N, SQRT>(&mut out, MagSlice::plain(value), degree);
+      out
+    }
+
+    #[inline(never)]
+    fn root_many_at<const N: usize, const SQRT: bool>(
+      value: &[Limb],
+      degree: u32,
+      place: Work,
+    ) -> [Limb; N] {
+      let mut out = [0; N];
+      root_into_at::<N, SQRT>(&mut out, MagSlice::plain(value), degree, place);
+      out
+    }
+
+    /// The square root of `value`, rounded down.
+    #[inline]
+    pub(crate) const fn isqrt<const N: usize>(value: &[Limb; N]) -> [Limb; N] {
+      match top_limb(value) {
+        None => [0; N],
+        Some(0) => root_from_word(value[0].isqrt()),
+        Some(i) => root_many::<N, true>(value.split_at(i + 1).0, 2),
+      }
     }
 
     #[inline]
@@ -10959,12 +11053,15 @@ macro_rules! limb_layer {
       value: &[Limb; N],
       place: Work,
     ) -> Option<[Limb; N]> {
-      let mut out = [0; N];
-      root_into_at::<N, true>(&mut out, MagSlice::plain(trim(value)), 2, place);
-      Some(out)
+      Some(match top_limb(value) {
+        None => [0; N],
+        Some(0) => root_from_word(value[0].isqrt()),
+        Some(i) => root_many_at::<N, true>(value.split_at(i + 1).0, 2, place),
+      })
     }
 
     /// The `n`th root of `value`, rounded down. Requires `n >= 1`.
+    #[inline]
     pub(crate) const fn nth_root<const N: usize>(value: &[Limb; N], n: u32) -> [Limb; N] {
       if n == 1 {
         return *value;
@@ -10972,12 +11069,15 @@ macro_rules! limb_layer {
       if n == 2 {
         return isqrt(value);
       }
-      let mut out = [0; N];
-      root_into::<N, false>(&mut out, MagSlice::plain(trim(value)), n);
-      out
+      match top_limb(value) {
+        None => [0; N],
+        Some(0) => root_from_word($crate::int::$limb::nth_root(value[0], n)),
+        Some(i) => root_many::<N, false>(value.split_at(i + 1).0, n),
+      }
     }
 
     /// The `n`th root of `value`, rounded down, or `None` for degree zero.
+    #[inline]
     pub(crate) const fn checked_nth_root<const N: usize>(
       value: &[Limb; N],
       n: u32,
@@ -10985,6 +11085,7 @@ macro_rules! limb_layer {
       if n == 0 { None } else { Some(nth_root(value, n)) }
     }
 
+    #[inline]
     pub(crate) fn checked_nth_root_at<const N: usize>(
       value: &[Limb; N],
       n: u32,
@@ -10999,9 +11100,11 @@ macro_rules! limb_layer {
       if n == 2 {
         return checked_isqrt_at(value, place);
       }
-      let mut out = [0; N];
-      root_into_at::<N, false>(&mut out, MagSlice::plain(trim(value)), n, place);
-      Some(out)
+      Some(match top_limb(value) {
+        None => [0; N],
+        Some(0) => root_from_word($crate::int::$limb::nth_root(value[0], n)),
+        Some(i) => root_many_at::<N, false>(value.split_at(i + 1).0, n, place),
+      })
     }
 
     /// The smallest power of two at least `value`, wrapped to `bits` bits, and whether it is
@@ -16669,6 +16772,7 @@ macro_rules! limb_layer {
     }
 
     /// The square root of `value`, rounded down, or `None` if `value` is negative.
+    #[inline]
     pub(crate) const fn checked_isqrt<const N: usize>(value: &[Limb; N]) -> Option<[Limb; N]> {
       if is_negative(value) {
         None
@@ -16677,6 +16781,7 @@ macro_rules! limb_layer {
       }
     }
 
+    #[inline]
     pub(crate) fn checked_isqrt_at<const N: usize>(
       value: &[Limb; N],
       place: Work,
@@ -16688,43 +16793,77 @@ macro_rules! limb_layer {
       }
     }
 
+    #[inline]
+    const fn negative_word_root<const N: usize>(word: Limb, n: u32) -> [Limb; N] {
+      let mut out = [Limb::MAX; N];
+      out[0] = $crate::int::$limb::nth_root(word, n).wrapping_neg();
+      out
+    }
+
+    #[inline(never)]
+    const fn negative_root_many<const N: usize>(
+      mag: $unsigned::MagSlice<'_, true>,
+      n: u32,
+    ) -> [Limb; N] {
+      let mut out = [0; N];
+      $unsigned::root_into::<N, false>(&mut out, mag, n);
+      out
+    }
+
+    #[inline(never)]
+    fn negative_root_many_at<const N: usize>(
+      mag: $unsigned::MagSlice<'_, true>,
+      n: u32,
+      place: Work,
+    ) -> [Limb; N] {
+      let mut out = [0; N];
+      $unsigned::root_into_at::<N, false>(&mut out, mag, n, place);
+      out
+    }
+
     /// The `n`th root of `value`, rounded toward zero, or `None` if `n` is zero or `value` is
     /// negative and `n` even.
+    #[inline]
     pub(crate) const fn checked_nth_root<const N: usize>(
       value: &[Limb; N],
       n: u32,
     ) -> Option<[Limb; N]> {
-      if n == 0 || (is_negative(value) && n.is_multiple_of(2)) {
+      if !is_negative(value) {
+        return $unsigned::checked_nth_root(value, n);
+      }
+      if n.is_multiple_of(2) {
         return None;
       }
       if n == 1 {
         return Some(*value);
       }
-      if n == 2 {
-        return Some($unsigned::isqrt(value));
+      let mag = mag_slice(value);
+      if mag.len() == 1 {
+        return Some(negative_word_root(mag.limb(0), n));
       }
-      let mut out = [0; N];
-      $unsigned::root_into::<N, false>(&mut out, mag_slice(value), n);
-      Some(out)
+      Some(negative_root_many(mag, n))
     }
 
+    #[inline]
     pub(crate) fn checked_nth_root_at<const N: usize>(
       value: &[Limb; N],
       n: u32,
       place: Work,
     ) -> Option<[Limb; N]> {
-      if n == 0 || (is_negative(value) && n.is_multiple_of(2)) {
+      if !is_negative(value) {
+        return $unsigned::checked_nth_root_at(value, n, place);
+      }
+      if n.is_multiple_of(2) {
         return None;
       }
       if n == 1 {
         return Some(*value);
       }
-      if n == 2 {
-        return $unsigned::checked_isqrt_at(value, place);
+      let mag = mag_slice(value);
+      if mag.len() == 1 {
+        return Some(negative_word_root(mag.limb(0), n));
       }
-      let mut out = [0; N];
-      $unsigned::root_into_at::<N, false>(&mut out, mag_slice(value), n, place);
-      Some(out)
+      Some(negative_root_many_at(mag, n, place))
     }
 
     /// The logarithm of `value` to the base `base`, rounded down, or `None` if `value` is not
