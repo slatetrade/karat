@@ -5,10 +5,7 @@ use core::{
 };
 
 use super::{ArchiveValue, ArchivedValue, CheckedValue, order};
-use crate::{
-  Decimal, FixedBits, FixedBytes, FixedHash, Float, Int, NonZeroInt, NonZeroUint, Rounded,
-  RoundingMode, Saturating, Scaled, Uint, Wrapping, layout::Token,
-};
+use crate::layout::Token;
 
 impl<T: ArchiveValue> fmt::Debug for ArchivedValue<T> {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -96,57 +93,3 @@ impl<T: ArchiveValue + PartialOrd> PartialOrd<T> for ArchivedValue<T> {
     self.checked().ok()?.partial_cmp(other)
   }
 }
-
-macro_rules! reverse {
-  (eq [$($param:ident),*] $ty:ty $(where $bound:ident)?) => {
-    impl<$($param),*> PartialEq<ArchivedValue<$ty>> for $ty $(where Self: $bound)? {
-      fn eq(&self, other: &ArchivedValue<Self>) -> bool {
-        other.eq(self)
-      }
-    }
-
-    impl<$($param),*> PartialEq<CheckedValue<'_, $ty>> for $ty $(where Self: $bound)? {
-      fn eq(&self, other: &CheckedValue<'_, Self>) -> bool {
-        other.eq(self)
-      }
-    }
-  };
-  ($([$($param:ident),+] $ty:ty),+ $(,)?) => {$(
-    reverse!(eq [$($param),+] $ty where ArchiveValue);
-
-    impl<$($param),*> PartialOrd<ArchivedValue<$ty>> for $ty
-    where
-      Self: ArchiveValue + PartialOrd,
-    {
-      fn partial_cmp(&self, other: &ArchivedValue<Self>) -> Option<Ordering> {
-        other.partial_cmp(self).map(Ordering::reverse)
-      }
-    }
-
-    impl<$($param),*> PartialOrd<CheckedValue<'_, $ty>> for $ty
-    where
-      Self: ArchiveValue + PartialOrd,
-    {
-      fn partial_cmp(&self, other: &CheckedValue<'_, Self>) -> Option<Ordering> {
-        other.partial_cmp(self).map(Ordering::reverse)
-      }
-    }
-  )+};
-}
-
-reverse!(
-  [B, R] Uint<B, R>,
-  [B, R] Int<B, R>,
-  [B, R] NonZeroUint<B, R>,
-  [B, R] NonZeroInt<B, R>,
-  [B, R] FixedBits<B, R>,
-  [B, R] FixedBytes<B, R>,
-  [B, R] FixedHash<B, R>,
-  [I, F, R] Decimal<I, F, R>,
-  [I, F, R] Scaled<Decimal<I, F, R>>,
-  [T, P] Rounded<T, P>,
-  [T] Wrapping<T>,
-  [T] Saturating<T>,
-  [E, M, C, R] Float<E, M, C, R>,
-);
-reverse!(eq [] RoundingMode);

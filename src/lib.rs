@@ -1226,9 +1226,15 @@
 //! }
 //! assert!(exceeds(bad, Price::ZERO).is_err());
 //! let good = access::<Archived<Price>, Failure>(&[0xd2, 0x04]).unwrap();
+//! assert_eq!(*good, Price::from_repr(1234).unwrap());
 //! assert!(exceeds(good, Price::ZERO).unwrap());
 //! # }
 //! ```
+//!
+//! Put the archive or checked view on the left when comparing with a native value. For
+//! `raw: &Archived<Price>`, write `*raw == expected` or `raw.checked()? > limit`. The `?`
+//! propagates a validation error. This direction lets a native `price` determine the type of
+//! `text.parse()` in `price == text.parse().unwrap()`.
 //!
 //! `rkyv` 0.8 with bytecheck works in `no_std` without an allocator via `rkyv::api::low`.
 //! `alloc` and `std` independently forward to the dependency and make its high-level API

@@ -44,9 +44,9 @@ fn archive_public_bounds() {
     let output = write(&value, storage);
     let raw: &Archived<Uint<B, R>> = read::<Uint<B, R>>(&output);
     let view: CheckedValue<'_, Uint<B, R>> = raw.checked().unwrap();
-    assert!(view == value && value == *raw);
+    assert!(view == value && *raw == value);
     let copy = low::from_bytes::<Uint<B, R>, Failure>(&output).unwrap();
-    assert!(copy == view);
+    assert!(view == copy);
   }
 
   check(Uint::<U7>::MAX, &mut [0; 1]);
@@ -91,6 +91,15 @@ fn archive_public_bounds() {
 }
 
 #[test]
+fn archive_preserves_native_parse_inference() {
+  let price = Price::from_repr(-123).unwrap();
+  let text = "-1.23";
+  assert!(price == text.parse().unwrap());
+  assert!(price < "0".parse().unwrap());
+  assert_eq!(Scaled::new(price, 4), text.parse().unwrap());
+}
+
+#[test]
 fn archive_checked_price_in_parent() {
   #[derive(Archive, Serialize, Deserialize, Debug, PartialEq, PartialOrd)]
   #[rkyv(compare(PartialEq, PartialOrd), derive(Debug))]
@@ -111,6 +120,12 @@ fn archive_checked_price_in_parent() {
   let raw = low::access::<ArchivedEvent, Failure>(&bytes).unwrap();
   assert_eq!(event, *raw);
   assert_eq!(raw.partial_cmp(&event), Some(Ordering::Equal));
+  let higher = Event {
+    price: Price::ZERO,
+    ..event
+  };
+  assert_eq!(higher.partial_cmp(raw), Some(Ordering::Greater));
+  assert_eq!(raw.partial_cmp(&higher), Some(Ordering::Less));
   assert!(raw.price.checked().unwrap() < Price::ZERO);
   assert_eq!(low::from_bytes::<Event, Failure>(&bytes).unwrap(), event);
 
@@ -159,9 +174,10 @@ fn archive_every_pattern_is_readable() {
   invalid::<RoundingMode>(&[8], ArchiveError::Mode);
   let malformed = read::<Uint<U7>>(&[0xff]);
   let zero = Uint::<U7>::ZERO;
+  let valid = read::<Uint<U7>>(&[0]);
   assert_eq!(malformed.partial_cmp(&zero), None);
-  assert_eq!(zero.partial_cmp(malformed), None);
-  assert_eq!(malformed.partial_cmp(read::<Uint<U7>>(&[0])), None);
+  assert_eq!(valid.partial_cmp(malformed), None);
+  assert_eq!(malformed.partial_cmp(valid), None);
 }
 
 #[test]
@@ -213,7 +229,7 @@ fn archive_native_and_borrowed_order() {
   let pos = read::<Int<U9>>(&[0x80, 0]);
   let minus = Int::<U9>::new(-129);
   assert_eq!(*neg, minus);
-  assert!(minus < *pos);
+  assert!(pos.checked().unwrap() > minus);
   assert!(*pos > minus);
   assert!(neg < pos);
   assert_eq!(
@@ -233,8 +249,7 @@ fn archive_native_and_borrowed_order() {
   assert_eq!(format!("{b}"), "-1.23");
   let raw = read::<RoundingMode>(&[7]);
   let mode = raw.checked().unwrap();
-  assert_eq!(RoundingMode::Up05, *raw);
-  assert_eq!(RoundingMode::Up05, mode);
+  assert_eq!(*raw, RoundingMode::Up05);
   assert_eq!(mode, RoundingMode::Up05);
   assert_eq!(format!("{mode}"), "up05");
   let bits = read::<FixedBits<U12>>(&[0xbc, 0x0a]).checked().unwrap();

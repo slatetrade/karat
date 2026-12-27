@@ -153,6 +153,7 @@ fn format_value<T: fmt::Debug + fmt::Display>(
 ///
 /// Every bit pattern is readable. `as_bytes()` borrows the original bytes. `checked()` returns a
 /// [`CheckedValue`] or an [`ArchiveError`]. `try_to_native()` validates and copies the value.
+/// Put the archive on the left when comparing with a native value, as in `*raw == expected`.
 /// Comparisons with invalid bytes give `false` for equality and `None` for ordering, even
 /// against the same bytes. Debug prints `<invalid karat value>`. Only a checked view offers
 /// value display, total ordering and hashing where supported.
@@ -188,6 +189,7 @@ pub struct PackedValue<T, A> {
 
 /// A borrow of the validated bytes of `T`. The bytes stay in the archive.
 ///
+/// Compare to a native value with the view on the left, as in `raw.checked()? > limit`.
 /// Equality, ordering and hashing follow `T`, including the rules for signed zeros, NaNs
 /// and the presentation scale of a decimal. Formatting a wide integer uses the stack space
 /// of the inline integer and its digits.

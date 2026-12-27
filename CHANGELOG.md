@@ -9,6 +9,9 @@ BREAKING CHANGES
   `use karat::traits::FixedDecimal`. `use karat::*` brings types, aliases and macros alone into
   scope, so it no longer hides the methods of a native number behind a reference, such as
   `x.max(0.0)` for `x: &f32`.
+- When comparing a karat value with its `rkyv` archive or checked view, put the native
+  value on the right. Write `view > limit` in place of `limit < view`. This preserves type
+  inference for native comparisons such as `price == text.parse().unwrap()`.
 
 FEATURES
 
