@@ -246,6 +246,23 @@ fn archive_native_and_borrowed_order() {
 }
 
 #[test]
+fn archive_float_with_spare_limbs() {
+  use karat::{Ieee, typenum::U8};
+
+  type Wide = Float<U8, U7, Ieee, [u32; 8]>;
+  let raw = read::<Wide>(&[0xc0, 0x3f]);
+  let two = read::<Wide>(&[0, 0x40]);
+  let value = raw.checked().unwrap();
+  assert!(raw < two);
+  assert!(value > Wide::ONE);
+  assert_eq!(format!("{value}"), "1.5");
+  assert_eq!(format!("{raw:?}"), "1.5");
+  let native: Wide = value.try_to_native().unwrap();
+  assert_eq!(native.to_bits(), [0x3fc0, 0, 0, 0, 0, 0, 0, 0]);
+  assert_eq!(&*write(&native, &mut [0; 2]), &[0xc0, 0x3f]);
+}
+
+#[test]
 fn archive_float_encodings_survive() {
   type Half = Float<karat::typenum::U5, karat::typenum::U10>;
   let nan = read::<Half>(&[1, 0x7e]);
