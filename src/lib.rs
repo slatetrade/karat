@@ -1507,6 +1507,8 @@
 //! and hashes use prefixed hex of either case without checking EIP-55. With `eip55`, use
 //! `H160::from_js_eip55` or `H160::from_js_eip55_lenient` to check an address. Small floats
 //! use numbers that fit exactly, [`f80`] and [`aliases::f128`] their big-endian bytes.
+//! With `bs58`, [`FixedBytes`] and [`FixedHash`] read and write plain Base58 strings through
+//! `from_js_base58` and `to_js_base58`.
 //! The `karat::wasm` module describes the limits and raw float encodings. The bindings link
 //! `alloc` and are dependencies only on the JavaScript target.
 #![doc(

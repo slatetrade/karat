@@ -52,6 +52,8 @@ pub enum WasmError {
   HighBits,
   /// Invalid hexadecimal prefix, digits or case.
   InvalidHex,
+  /// A character is outside the Bitcoin/Solana Base58 alphabet.
+  InvalidBase58,
   /// Invalid EIP-55 address checksum.
   Checksum,
   /// A shared buffer cannot be read as a value.
@@ -92,6 +94,7 @@ impl WasmError {
       Self::Length => "the length does not match the type",
       Self::HighBits => "bits above the width must be zero",
       Self::InvalidHex => "invalid hexadecimal prefix, digits or case",
+      Self::InvalidBase58 => "invalid character in a Base58 string",
       Self::Checksum => "invalid EIP-55 address checksum",
       Self::SharedBuffer => "a shared buffer cannot be read as a value",
       Self::InvalidView => "the byte view is detached or out of bounds",
@@ -234,6 +237,13 @@ impl WasmError {
   #[inline]
   pub const fn is_invalid_hex(&self) -> bool {
     matches!(self, Self::InvalidHex)
+  }
+
+  /// Returns `true` for [`InvalidBase58`](Self::InvalidBase58).
+  #[must_use]
+  #[inline]
+  pub const fn is_invalid_base58(&self) -> bool {
+    matches!(self, Self::InvalidBase58)
   }
 
   /// Returns `true` for [`Checksum`](Self::Checksum).

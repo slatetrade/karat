@@ -58,6 +58,8 @@
 //!   to allow unchecksummed single-case text too, and `address.to_js_eip55()` to write it.
 //!   For bytes use `hash.as_fixed_bytes().to_js()` and
 //!   `H256::from_fixed_bytes(B256::from_js(&x)?)`.
+//! - With `bs58`, `FixedBytes` and `FixedHash` also have `from_js_base58` and `to_js_base58`
+//!   for plain Base58 strings such as Solana addresses and signatures, without a checksum.
 //! - A [`Float`](crate::Float) of 4, 6, 8 or 16 bits uses a primitive number. Only exact values
 //!   read, including both signs of zero and infinities where the format has them. NaN fails
 //!   in both directions. `f80` and `f128` use a `Uint8Array` of 10 and 16 bytes respectively.
@@ -89,6 +91,11 @@
 //! for the values and up to 65,852 bytes of scratch for a long scaled text. On other targets
 //! only [`WasmError`] and [`MAX_BITS`] are available.
 
+#[cfg(all(
+  feature = "bs58",
+  any(test, all(target_arch = "wasm32", target_os = "unknown"))
+))]
+mod base58;
 #[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
 mod buffer;
 #[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
