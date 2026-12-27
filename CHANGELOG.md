@@ -2,6 +2,8 @@
 
 BREAKING CHANGES
 
+- A wide integer reader can allocate one temporary block of working space under `WORK_STACK`,
+  even if the input eventually fails its range check. Only success allocates a result.
 - For a nonzero heap integer, `to_base_le` now allocates a private copy. Wide integer
   formatting and collected output can also allocate one block of working space under the
   same limits as arithmetic.
@@ -203,12 +205,14 @@ FEATURES
   exponent formatting and collected digits can use one temporary block under `WORK_STACK`.
   Power-of-two radixes read bits directly. `to_base_le` owns one private allocation for a
   nonzero heap integer, and advancing the iterator allocates nothing.
+- `Uint`, `Int` and their nonzero forms read integer text with bounded prefix checks. Byte
+  digits and text in power-of-two radixes pack directly, and wide inputs in other radixes
+  can use divide and conquer. Base iterators are read once. Inline parsing stays `const`.
 
 PERFORMANCE
 
 - Integer text and digit-slice parsing (`from_str_radix`, `FromStr`, `n!`, `checked_from_radix_be`
-  and `checked_from_radix_le`) skips leading zeros before chunking, avoiding limb passes for zero
-  prefixes.
+  and `checked_from_radix_le`) avoids limb passes for leading zeros.
 
 FIXES
 

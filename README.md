@@ -277,6 +277,8 @@ For a one-limb base other than ten in storage up to 1024 bits, `ilog` and `check
 
 `to_base_le` returns an independent iterator. For a nonzero heap integer it makes one private allocation, wiped on drop with `zeroize`. Iteration itself never allocates. `to_base_be` reserves one vector for a nonempty result.
 
+Integer readers make at most two passes over a text or digit slice and consume a base iterator once. The storage width bounds their working space, including on a failed read. Wide readers follow `WORK_STACK` with at most one temporary block. Inline `const fn` parsers and `n!` use the stack.
+
 ---
 
 ## Serde & Testing

@@ -216,7 +216,8 @@ mod wrappers;
 /// heap storage of any widths and signs, and the functions of the cast traits take a borrowed
 /// source, as in `u256::widen_from(&x)`, which copies the limbs and leaves `x` whole.
 ///
-/// Results cross the stack by value. Decimal output can move its working space to the heap.
+/// Results cross the stack by value. Integer input and decimal output can move their working
+/// space to the heap.
 /// The [stack table](crate#stack) gives measured examples at each width. Multiplication,
 /// division, remainder, exponentiation, [`isqrt`](Self::isqrt), [`nth_root`](Self::nth_root),
 /// [`ilog`](Self::ilog), [`ilog10`](Self::ilog10), greatest common divisor, least common multiple,
@@ -536,7 +537,10 @@ mod wrappers;
 /// is `PosOverflow`. The range is that of `Bits`, not of the storage, so `"200"` overflows
 /// [`u7`](crate::u7) although its `u8` holds 200, and zero bits read every spelling of zero, such
 /// as `"0"`, `"+0"` and `"00"`, and nothing else. A radix outside 2 to 36 panics in every build,
-/// reporting the caller. In a constant, the work grows with the number of digits and with the
+/// reporting the caller. A read makes at most two passes over the bytes. Leading zeros take
+/// linear time and no extra working space. The storage width bounds all temporary storage.
+/// Wide values can use a tree of powers of the radix (see [Working space](crate#working-space)).
+/// In a constant, the work grows with the number of digits and with the
 /// number of limbs of the storage. A text or a digit sequence that fills 65536 bits in
 /// `[u64; 1024]`, or 16384 bits in `[u8; 2048]`, can exceed the compiler's default limit for
 /// evaluating a constant, so such a constant may need `#[allow(long_running_const_eval)]`, and an
@@ -738,11 +742,15 @@ mod wrappers;
 /// | `to_le_bytes_trimmed_vec`, `to_be_bytes_trimmed_vec` | no byte |
 /// | `to_str_radix` | `"0"` |
 ///
-/// A constructor allocates only the heap integer it returns. `to_base_le` makes a private copy,
+/// A constructor allocates a heap result only on success. Reading a wide value can also require
+/// one temporary block of [working space](crate#working-space). `to_base_le` makes a private copy,
 /// with one allocation for a nonzero heap integer and none otherwise. It advances without
 /// allocating. The collected writers reserve one `Vec` for a nonempty result and may use one
 /// temporary block of [working space](crate#working-space).
 ///
+/// A byte slice takes at most two passes. The base readers consume an iterator once without
+/// relying on a length hint. An invalid digit stops the read immediately. Overflow stops it at
+/// the end of the current group of digits that fits in a `u64`, including a shorter last group.
 /// Power-of-two bases read groups of bits directly. The lazy iterator divides the remaining
 /// words once per group of other digits that fits in a `u64`. Wide collected output through
 /// base 256 can split the value by powers of the base and convert the parts independently.

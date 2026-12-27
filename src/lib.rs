@@ -527,7 +527,7 @@
 //! # Working space
 //!
 //! Wide-integer multiplication, division, remainder, exponentiation, roots, `ilog`, `ilog10`,
-//! decimal and exponent formatting, collected digit output,
+//! decimal and exponent formatting, collected digit output, integer parsing and digit input,
 //! greatest common divisor, least common multiple, extended greatest common divisor, `inv_ring`,
 //! the Montgomery products (`mul_redc`, `square_redc`, and their checked forms), and the
 //! arithmetic modulo a modulus of [`ModularOps`] allocate working space
@@ -610,6 +610,9 @@
 //! | `to_radix_be`, `to_radix_le` | 1 array (8 from 32 limbs) | 1 vector | never (up to 65536 bits) | above 2368 bits |
 //! | `to_base_be` | 8 arrays from 32 limbs for bases through 256, otherwise none | 1 vector if nonempty | never (up to 65536 bits) | above 2368 bits |
 //! | `to_base_le` | none | 1 private copy if nonempty | never | never |
+//! | `FromStr`, `from_str_radix`, `checked_from_radix_be/le` | 1 array (8 from 750 limbs) | 1 | never (up to 65536 bits) | above 8192 bits |
+//! | `checked_from_base_be` | 1 array | 1 | never (up to 65536 bits) | above 8192 bits |
+//! | `checked_from_base_le` | 2 arrays (1 for powers of two) | 1 | never (up to 65536 bits) | above 4096 bits (8192 for powers of two) |
 //! | `/`, `%`, checked/Euclidean/rounded divisions, `reduce_mod`, `is_multiple_of` | 3 arrays (4 from 128 limbs) | 1–2 | never (up to 65536 bits) | above 2688 bits |
 //! | `gcd`, `lcm`, `checked_lcm` | 4 arrays (5 from 128 limbs, 6 from 658; 0 up to 128 bits) | 1 | never (up to 65536 bits) | above 2048 bits |
 //! | `extended_gcd` | 5 arrays (6 from 32 limbs, 9 from 566; 0 up to 128 bits) | 3 | above 58240 bits | above 1600 bits |
@@ -654,6 +657,18 @@
 //! the returned buffer itself. `to_base_le` owns its quotient, with a private allocation for
 //! a nonzero heap integer even with `triomphe` alone. The table excludes fixed byte buffers
 //! of at most 309 bytes and any allocations by the destination, such as `to_string`.
+//!
+//! Integer text and byte slices are read at most twice. Leading zeros do not increase the
+//! working space. Power-of-two radixes pack into the result without a work block. For other
+//! radixes, a prefix fitting in 128 bits needs no work block either. A large input can use
+//! divide and conquer from 750 storage limbs (375 for 128-bit limbs) when its significant
+//! digits can reach that length. On the stack the plain reader uses the result itself.
+//! A failed read never allocates a result, but a comparison near the limit can still take
+//! temporary working space. An inherent `const fn` and an integer literal always use the stack.
+//!
+//! Base iterators are consumed once. A nonbinary stream can take a work block after its
+//! accumulator or weight exceeds 128 bits. Binary streams use four fixed 64-bit words before
+//! needing a wider region. A little-endian stream defers advancing the weight across zeros.
 //!
 //! Most other operations take more arrays at the same lengths for limbs of 64 bits and fewer,
 //! and at about half those lengths for limbs of 128 bits. The last thresholds of `gcd`, `lcm`,
@@ -798,8 +813,8 @@
 //! operations at each width, the deepest stack that one call takes, as a CI job measures it from
 //! the frame sizes that the compiler reports, on `thumbv6m-none-eabi`, `thumbv7em-none-eabihf` and
 //! `riscv32imc-unknown-none-elf` (the largest of the three) and on `x86_64-unknown-linux-gnu`. A
-//! cycle that halves its operands counts for `ceil(log2(limbs)) + 1` levels. For integer output
-//! the job follows the larger child of each split down to 16 digit groups, separately counting
+//! cycle that halves its operands counts for `ceil(log2(limbs)) + 1` levels. For integer conversion
+//! the job follows the larger child down to 32 groups on input and 16 on output, separately counting
 //! the arithmetic inside each level. Formatting rows stop where `core::fmt` calls the sink
 //! through `&mut dyn Write`. A thread that formats needs the sink's own frames on top of them.
 //!
