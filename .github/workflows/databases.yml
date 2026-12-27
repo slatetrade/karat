@@ -83,6 +83,7 @@ jobs:
           cargo clippy --lib --test postgres_types --no-default-features --features postgres-types
           cargo clippy --lib --test postgres_types --no-default-features --features alloc,postgres-types
           cargo clippy --lib --test allocations --features postgres-types,zeroize,small-stack,triomphe
+          cargo check --bench callers --features serde,async-graphql,postgres-types
       - name: Run the tests of the drivers that need no server
         run: |
           cargo test --lib --features postgres-types,diesel-postgres,diesel-mysql,diesel-mariadb -- db::
