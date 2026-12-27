@@ -457,10 +457,13 @@ mod word;
 ///   `sin_pi`, `cos_pi`, `tan_pi` and `sin_cos_pi`;
 /// - `asin`, `acos`, `atan` and `atan2`, the angle of a point, in radians, and the same in half
 ///   turns: `asin_pi`, `acos_pi`, `atan_pi` and `atan2_pi`;
+/// - `sinh`, `cosh` and `tanh`, and their inverses `asinh`, `acosh` and `atanh`;
 /// - `hypot`, the length of a hypotenuse, and `recip_sqrt`, the reciprocal of a square root.
 ///
-/// The `_round` form of each, as `exp_round`, takes a [`RoundingMode`](crate::RoundingMode), and
-/// the short one rounds to nearest, ties to even. The trait `FloatMaths` has them for generic code.
+/// They are the functions that IEEE 754-2019 recommends, but for `powr`, and those of `f64` beside
+/// them. The `_round` form of each, as `exp_round`, takes a [`RoundingMode`](crate::RoundingMode),
+/// and the short one rounds to nearest, ties to even. The trait `FloatMaths` has them for generic
+/// code.
 ///
 /// Every function returns the exact mathematical value rounded once, as [Rounding](#rounding)
 /// describes, with the same bits on every target, at run time and in a constant. It is evaluated in
