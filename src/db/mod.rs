@@ -380,7 +380,7 @@ mod sealed {
     /// Writes the one text of the value, whatever the flags of `f`.
     fn fmt_text(&self, f: &mut fmt::Formatter<'_>, token: Token) -> fmt::Result;
 
-    /// The value that `text` writes, in any spelling that the type parses.
+    /// Read exactly the spelling that `fmt_text` writes.
     fn read_text(text: &str, token: Token) -> Result<Self, DbError>;
 
     /// The error of a value that has no text of its own, as the NaN of a float has none. A driver
