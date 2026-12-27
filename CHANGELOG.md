@@ -176,9 +176,10 @@ FEATURES
   - The feature `diesel-sqlite`: integers to 64 bits, bytes and texts, and a `Rounded` from a float.
     A decimal has no type there, and holding one does not compile.
 - With the `maths` feature, `Float` has mathematical functions for the formats that have NaNs:
-  `hypot` and `recip_sqrt`, to nearest, ties to even, and `hypot_round` and `recip_sqrt_round` in
-  every `RoundingMode`, `const fn`s of every storage that round the exact value once. `FloatMaths`
-  has them for generic code.
+  `exp`, `exp2`, `exp10`, `exp_m1`, `exp2_m1`, `exp10_m1`, `hypot` and `recip_sqrt`, to nearest, ties
+  to even, and the `_round` form of each, as `exp_round`, in every `RoundingMode`. They are
+  `const fn`s of every storage that round the exact value once. `FloatMaths` has them for generic
+  code.
 
 PERFORMANCE
 
