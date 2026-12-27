@@ -182,7 +182,7 @@ FEATURES
   `acos_pi`, `atan_pi`, `atan2`, `atan2_pi`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`,
   `hypot` and `recip_sqrt`, to nearest, ties to even, and the `_round` form of each, as `exp_round`,
   in every `RoundingMode`. They are `const fn`s of every storage that round the exact value once.
-  `FloatMaths` has them for generic code.
+  `FloatMaths` has them for generic code, and for `f32` and `f64`.
 
 PERFORMANCE
 
