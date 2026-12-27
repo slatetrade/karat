@@ -1197,9 +1197,22 @@ mod boxed {
 
     let read = |text: &str| text.parse::<CanonicalText<BoxedNonZero>>();
     assert!(allocates!(1, 0; read("3")).is_ok());
-    assert!(allocates!(1, 1; read("+3")).is_err());
+    // A spelling error is decided before constructing the heap integer.
+    assert_eq!(
+      allocates!(0, 0; read("+3")),
+      Err(karat::db::DbError::NotCanonical)
+    );
     assert!(allocates!(0, 0; read("0")).is_err());
     assert!(allocates!(0, 0; read("x")).is_err());
+    let max = Inline::MAX.to_string();
+    let other = format!("+{max}");
+    // Only parsing can take work. Checking canonicality neither builds
+    // a second magnitude nor formats the successful value.
+    assert!(allocates!(1 + WORK, WORK; read(&max)).is_ok());
+    assert_eq!(
+      allocates!(WORK, WORK; read(&other)),
+      Err(karat::db::DbError::NotCanonical)
+    );
   }
 
   /// The casts of the cast traits build their target from the words of their source, also where
@@ -6104,6 +6117,28 @@ mod zeroize_allocations {
     let blocks = freed(|| value.to_sql(&Type::NUMERIC, &mut out).unwrap());
     assert_eq!(blocks, [1, 0]);
   }
+
+  #[cfg(feature = "serde")]
+  #[test]
+  fn integer_serde_buffers_are_wiped_on_failure() {
+    use karat::serde::be_bytes;
+    use serde_core::de::value::{Error, SeqDeserializer};
+    type Heap = Uint<U256, Box<[u64; 4]>>;
+    #[derive(serde_full::Serialize)]
+    #[serde(crate = "serde_full")]
+    struct Bytes(#[serde(with = "karat::serde::be_bytes::required")] Heap);
+    let seq = SeqDeserializer::<_, Error>::new([255u8; 32].into_iter());
+    assert_eq!(
+      freed(|| be_bytes::required::deserialize::<Heap, _>(seq).unwrap()),
+      [WORK, 0]
+    );
+    let value = Bytes(Heap::from_limbs([u64::MAX; 4]));
+    // Postcard's fixed output is too short. Its error owns no bytes.
+    assert_eq!(
+      freed(|| postcard::to_slice(&value, &mut [0; 1]).unwrap_err()),
+      [WORK, 0]
+    );
+  }
 }
 
 /// Writing and reading floats with postcard allocates nothing, for valid values and for errors.
@@ -6137,4 +6172,62 @@ fn float_serde_allocates_nothing() {
 
   let len = postcard::to_slice("1e5000", &mut buf).unwrap().len();
   assert!(allocates!(0, 0; postcard::from_bytes::<f128>(&buf[..len])).is_err());
+}
+
+#[cfg(all(feature = "serde", any(feature = "std", feature = "alloc")))]
+#[test]
+fn integer_serde_buffers_follow_the_storage() {
+  use karat::serde::{be_bytes, le_bytes, ruint};
+  use serde_core::de::value::{BytesDeserializer, Error, SeqDeserializer, StrDeserializer};
+
+  type Heap = Uint<U256, Box<[u64; 4]>>;
+  type Positive = NonZeroUint<U256, Box<[u64; 4]>>;
+
+  #[derive(serde_full::Serialize)]
+  #[serde(crate = "serde_full")]
+  struct Binary(#[serde(with = "karat::serde::be_bytes::required")] Heap);
+
+  let value = Binary(black_box(Heap::from_limbs([u64::MAX; 4])));
+  let mut out = [0; 40];
+  assert_eq!(
+    allocates!(WORK, WORK; postcard::to_slice(&value, &mut out).unwrap().len()),
+    33
+  );
+  assert_eq!(&out[1..33], &[255; 32]);
+  let raw = black_box([255u8; 32]);
+  let input = || BytesDeserializer::<Error>::new(&raw);
+  let sequence = || SeqDeserializer::<_, Error>::new(raw.iter().copied());
+  // A borrowed byte string is already contiguous. A sequence requires
+  // a temporary buffer of the width, released on both exits.
+  assert!(allocates!(1, 0; be_bytes::required::deserialize::<Heap, _>(input())).is_ok());
+  assert!(
+    allocates!(1 + WORK, WORK; le_bytes::required::deserialize::<Positive, _>(sequence())).is_ok()
+  );
+  let small = WORK * usize::from(cfg!(feature = "small-stack"));
+  assert!(
+    allocates!(small, small; be_bytes::required::deserialize::<Inline, _>(sequence())).is_ok()
+  );
+
+  let max = Inline::MAX.to_string().replace('1', "1_");
+  let digits = || StrDeserializer::<Error>::new(&max);
+  assert!(
+    allocates!(1 + WORK, WORK; ruint::required::deserialize::<Positive, _>(digits())).is_ok()
+  );
+  let hex = format!("0x{}", "_ff".repeat(32));
+  let text = StrDeserializer::<Error>::new(&hex);
+  assert!(allocates!(1, 0; ruint::required::deserialize::<Heap, _>(text)).is_ok());
+}
+
+#[cfg(all(feature = "async-graphql", any(feature = "std", feature = "alloc")))]
+#[test]
+fn graphql_signed_text_needs_no_joined_buffer() {
+  use async_graphql::{ScalarType, Value};
+  type Signed = Int<U256, [u64; 4]>;
+  type Nonzero = NonZeroInt<U256, Box<[u64; 4]>>;
+  let padded = black_box(Value::String(format!("-0x{}1", "0".repeat(65_537))));
+  assert!(allocates!(0, 0; <Signed as ScalarType>::is_valid(&padded)));
+  let zero = black_box(Value::String("-0x0".into()));
+  assert!(!allocates!(0, 0; <Nonzero as ScalarType>::is_valid(&zero)));
+  let long = black_box(Value::String("9".repeat(65_537)));
+  assert!(!allocates!(0, 0; <Signed as ScalarType>::is_valid(&long)));
 }

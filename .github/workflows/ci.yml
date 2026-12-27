@@ -601,7 +601,7 @@ jobs:
         cargo test --test web3_codecs --features serde,eip55,bs58
         cargo test --test web3_codecs --no-default-features --features serde,eip55,bs58
         cargo test --test web3_codecs --no-default-features --features alloc,serde,eip55,bs58
-        cargo test --test allocations --features serde,eip55,bs58,triomphe -- fixed_bytes fixed_hash
+        cargo test --test allocations --features serde,eip55,bs58,triomphe -- fixed_bytes fixed_hash integer_serde_buffers
         cargo test --doc --features serde,eip55,bs58 -- serde::eip55 serde::base58
     - name: Run maths and Rounded integration tests
       if: matrix.part == 2
@@ -674,6 +674,7 @@ jobs:
         cargo test --test alloy_primitives --no-default-features --features alloc,alloy-primitives
         cargo test --test alloy_primitives --no-default-features --features alloy-primitives,triomphe
         cargo test --test async_graphql --features async-graphql,triomphe
+        cargo test --test allocations --features async-graphql,triomphe -- graphql_signed_text
         cargo test --test async_graphql --no-default-features --features async-graphql
         cargo test --test async_graphql --no-default-features --features alloc,async-graphql
         cargo test --test async_graphql --no-default-features --features async-graphql,triomphe
@@ -703,6 +704,7 @@ jobs:
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --features small-stack --lib integer::arithmetic
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --features small-stack --test allocations
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --features small-stack,zeroize --test allocations
+        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --features serde,small-stack,zeroize --test allocations -- integer_serde_buffers stored_forms_build_only_what_they_return
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="1k"' cargo test --lib -- integer::arithmetic products_within_their_bound
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --lib -- products_of_a_fold_share_their_working_space stack_only_buffers_and_their_limits
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="256"' cargo test --lib -- integer::arithmetic stack_only_buffers_and_their_limits short_exact_divisors_and_single_array_fallbacks

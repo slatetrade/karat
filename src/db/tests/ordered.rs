@@ -549,3 +549,54 @@ fn copy_bytes_to_panics_on_a_short_buffer() {
   let mut buf = [0; 10];
   OrderedBytes(Decimal::<U12, U8>::ZERO).copy_bytes_to(&mut buf);
 }
+
+/// The byte writer by the original two steps. Start with the unmodified
+/// two's-complement words, then flip the high bit of the first byte.
+fn plain_integer_bytes(words: &[u64], len: usize, signed: bool) -> Vec<u8> {
+  let mut bytes: Vec<_> = (0..len)
+    .rev()
+    .map(|i| (words[i / 8] >> (8 * (i % 8))) as u8)
+    .collect();
+  if signed && let Some(first) = bytes.first_mut() {
+    *first ^= 0x80;
+  }
+  bytes
+}
+
+#[test]
+fn ordered_integer_bytes_match_plain_writer() {
+  if tier().is_miri() {
+    return;
+  }
+  for x in i16::MIN..=i16::MAX {
+    let bytes = plain_integer_bytes(&[x as u64], 2, true);
+    let value = Int::<typenum::U16>::new(x);
+    let mut out = [0; 2];
+    assert_eq!(OrderedBytes(value).copy_bytes_to(&mut out), 2);
+    assert_eq!(out.as_slice(), bytes.as_slice());
+    assert_eq!(
+      OrderedBytes::try_from_slice(&bytes),
+      Ok(OrderedBytes(value))
+    );
+  }
+  for n in [0i128, -1, 1, i64::MIN as i128, 1i128 << 63, -(1i128 << 64)] {
+    let words = [n as u64, (n >> 64) as u64];
+    let bytes = plain_integer_bytes(&words, 9, true);
+    assert_bytes(
+      Int::<U65, [u64; 2]>::checked_from_limbs(words).unwrap(),
+      &bytes,
+    );
+  }
+  let words = [0, u64::MAX, 1, 0x8012_3456_789a_bcde];
+  assert_bytes(
+    i256::from_limbs(words),
+    &plain_integer_bytes(&words, 32, true),
+  );
+  assert_bytes(
+    u256::from_limbs(words),
+    &plain_integer_bytes(&words, 32, false),
+  );
+  let long = vec![0u8; 65537];
+  assert_refused::<Int<U65>>(&long, DbError::Length);
+  assert_refused::<NonZeroUint<U256>>(&long, DbError::Length);
+}
