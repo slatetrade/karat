@@ -29,6 +29,7 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -Dwarnings
   RUST_BACKTRACE: 1
+  INTEROP: alloy-rlp,subtle,num-bigint,parity-scale-codec,ndarray
   nightly: nightly
   stable: stable
 
@@ -83,6 +84,7 @@ jobs:
         cargo clippy --lib --test num_traits --test allocations --features num-traits,maths,triomphe
         cargo clippy --lib --test rand --test allocations --features rand,triomphe
         cargo clippy --lib --test borsh --test allocations --features borsh,triomphe
+        cargo clippy --lib --tests --features "$INTEROP,borsh,num-traits,triomphe"
         cargo clippy --lib --test schemars --features schemars,serde,triomphe
         cargo clippy --lib --test schemars --features schemars,triomphe
         cargo clippy --lib --features zeroize
@@ -235,6 +237,12 @@ jobs:
               cargo build --target ${{ matrix.target }} --features portable-atomic
               ;;
           esac
+          case "${{ matrix.target }}" in
+            *-none-*|wasm32-unknown-unknown|i686-*|powerpc64-*)
+              cargo build --target ${{ matrix.target }} --no-default-features --features "$INTEROP"
+              cargo build --target ${{ matrix.target }} --no-default-features --features "alloc,$INTEROP"
+              ;;
+          esac
 
   build:
     name: build
@@ -288,24 +296,53 @@ jobs:
             exit 1
           fi
         done
-        for feature in small-stack serde arbitrary proptest quickcheck triomphe portable-atomic eip55 bs58 maths num-traits rand borsh schemars postgres-types sqlx sqlx-postgres sqlx-mysql sqlx-sqlite sqlx-any diesel diesel-postgres diesel-mysql diesel-mariadb diesel-sqlite zeroize bytemuck zerocopy alloy-primitives async-graphql; do
+        for feature in small-stack serde arbitrary proptest quickcheck triomphe portable-atomic eip55 bs58 maths num-traits rand borsh alloy-rlp subtle num-bigint parity-scale-codec ndarray schemars postgres-types sqlx sqlx-postgres sqlx-mysql sqlx-sqlite sqlx-any diesel diesel-postgres diesel-mysql diesel-mariadb diesel-sqlite zeroize bytemuck zerocopy alloy-primitives async-graphql; do
           lines=$(packages "$feature")
           if listing 'std|alloc' <<<"${lines%%$'\n'*}"; then
             echo "::error::the feature $feature turns on a tier of this crate"
             exit 1
           fi
         done
-        for feature in eip55 bs58 maths num-traits rand borsh zeroize bytemuck zerocopy portable-atomic; do
+        for feature in eip55 bs58 maths num-traits rand borsh alloy-rlp subtle num-bigint parity-scale-codec ndarray zeroize bytemuck zerocopy portable-atomic; do
           lines=$(packages "$feature")
           if listing 'std|alloc|extern_crate_std|extern_crate_alloc' <<<"$lines"; then
             echo "::error::the feature $feature turns on std or alloc in a dependency"
             exit 1
           fi
         done
-        for features in '' small-stack alloc alloc,small-stack serde alloc,serde triomphe alloc,serde,triomphe eip55 bs58 eip55,bs58 serde,eip55,bs58 alloc,eip55 alloc,bs58 alloc,serde,eip55,bs58 maths alloc,maths serde,maths alloc,serde,maths num-traits alloc,num-traits maths,num-traits rand alloc,rand num-traits,rand alloc,num-traits,rand borsh alloc,borsh schemars alloc,schemars borsh,schemars alloc,borsh,schemars zeroize alloc,zeroize alloc,small-stack,zeroize bytemuck alloc,bytemuck zerocopy alloc,zerocopy alloy-primitives alloc,alloy-primitives portable-atomic alloc,portable-atomic; do
+        for features in '' small-stack alloc alloc,small-stack serde alloc,serde triomphe alloc,serde,triomphe eip55 bs58 eip55,bs58 serde,eip55,bs58 alloc,eip55 alloc,bs58 alloc,serde,eip55,bs58 maths alloc,maths serde,maths alloc,serde,maths num-traits alloc,num-traits maths,num-traits rand alloc,rand num-traits,rand alloc,num-traits,rand borsh alloc,borsh alloy-rlp alloc,alloy-rlp subtle alloc,subtle num-bigint alloc,num-bigint parity-scale-codec alloc,parity-scale-codec ndarray alloc,ndarray schemars alloc,schemars borsh,schemars alloc,borsh,schemars zeroize alloc,zeroize alloc,small-stack,zeroize bytemuck alloc,bytemuck zerocopy alloc,zerocopy alloy-primitives alloc,alloy-primitives portable-atomic alloc,portable-atomic; do
           lines=$(packages "$features")
           if listing 'std|extern_crate_std' <<<"$lines"; then
             echo "::error::a build with the features '$features' has a std feature on"
+            exit 1
+          fi
+        done
+        for feature in ${INTEROP//,/ }; do
+          lines=$(packages "std,$feature")
+          if ! grep -E "^$feature v" <<<"$lines" | listing std; then
+            echo "::error::--features std,$feature does not forward std to $feature"
+            exit 1
+          fi
+          lines=$(packages "$feature")
+          if ! grep -E "^$feature v" <<<"$lines"; then
+            echo "::error::--features $feature does not enable $feature"
+            exit 1
+          fi
+          # Both num-bigint and ndarray depend on num-traits themselves.
+          for dep in ${INTEROP//,/ } num-traits portable-atomic triomphe sha3 bs58 bytemuck zerocopy rand borsh schemars postgres-types diesel sqlx zeroize alloy-primitives async-graphql serde_core arbitrary proptest quickcheck; do
+            case "$feature,$dep" in
+              num-bigint,num-traits|ndarray,num-traits) continue ;;
+            esac
+            if [[ "$dep" != "$feature" ]] && grep -E "^$dep v" <<<"$lines"; then
+              echo "::error::--features $feature pulls an unrelated dependency $dep"
+              exit 1
+            fi
+          done
+        done
+        for tier in std alloc; do
+          lines=$(packages "$tier")
+          if grep -E "^(${INTEROP//,/|}) v" <<<"$lines"; then
+            echo "::error::--features $tier pulls an optional dependency"
             exit 1
           fi
         done
@@ -500,6 +537,20 @@ jobs:
         fi
         lines=$(
           cargo tree -e no-dev,no-build,no-proc-macro --prefix none -f '{p} [{f}]' \
+            --no-default-features --features "$INTEROP" --target thumbv6m-none-eabi
+        )
+        if grep -E '^(alloy-rlp|ndarray) v' <<<"$lines"; then
+          echo "::error::a dependency requiring atomic pointers is enabled on thumbv6m"
+          exit 1
+        fi
+        for feature in subtle num-bigint parity-scale-codec; do
+          if ! grep -E "^$feature v" <<<"$lines"; then
+            echo "::error::missing $feature on thumbv6m"
+            exit 1
+          fi
+        done
+        lines=$(
+          cargo tree -e no-dev,no-build,no-proc-macro --prefix none -f '{p} [{f}]' \
             --no-default-features --features portable-atomic --target thumbv6m-none-eabi
         )
         if ! grep -E '^portable-atomic v' <<<"$lines"; then
@@ -519,7 +570,7 @@ jobs:
         drivers=$(ci/features.sh --drivers)
         features=$(ci/features.sh)
         cargo hack build --each-feature --exclude-features "$drivers"
-        cargo hack build --feature-powerset --depth 2 --group-features alloy-primitives,async-graphql --group-features bytemuck,zerocopy --exclude-features "$drivers"
+        cargo hack build --feature-powerset --depth 2 --group-features alloy-primitives,async-graphql --group-features bytemuck,zerocopy --group-features alloy-rlp,subtle,num-bigint,parity-scale-codec,ndarray --exclude-features "$drivers"
         cargo build --features "$features"
     # Whether a loop runs on a vector unit shows in its instructions alone. The step lists them, and
     # never judges a count.
@@ -630,6 +681,16 @@ jobs:
         cargo test --test rand --no-default-features --features rand
         cargo test --test rand --no-default-features --features alloc,rand
         cargo test --test allocations --features rand,triomphe -- with_rand
+    - name: Check RLP, SCALE, subtle, num-bigint and ndarray
+      if: matrix.part == 2
+      shell: bash
+      run: |
+        tests=(rlp::tests scale::tests subtle::tests num_bigint::tests ndarray::tests)
+        cargo test --lib --no-default-features --features "$INTEROP" -- "${tests[@]}"
+        cargo test --lib --no-default-features --features "alloc,$INTEROP" -- "${tests[@]}"
+        cargo test --lib --features "$INTEROP,borsh,num-traits,triomphe" -- "${tests[@]}"
+        cargo test --test allocations --features "$INTEROP,triomphe" -- with_scale rlp_uses oversized_integer
+        cargo test --doc --features "$INTEROP,num-traits"
     - name: Run borsh and schemars integration tests
       if: matrix.part == 2
       run: |

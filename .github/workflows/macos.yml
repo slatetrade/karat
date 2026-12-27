@@ -103,7 +103,7 @@ jobs:
         drivers=$(ci/features.sh --drivers)
         features=$(ci/features.sh)
         cargo hack build --each-feature --exclude-features "$drivers"
-        cargo hack build --feature-powerset --depth 2 --group-features alloy-primitives,async-graphql --group-features bytemuck,zerocopy --exclude-features "$drivers"
+        cargo hack build --feature-powerset --depth 2 --group-features alloy-primitives,async-graphql --group-features bytemuck,zerocopy --group-features alloy-rlp,subtle,num-bigint,parity-scale-codec,ndarray --exclude-features "$drivers"
         cargo build --features "$features"
 
   test:
