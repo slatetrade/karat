@@ -26,6 +26,30 @@ fn limb_input_decimal_lanes() {
 }
 
 #[test]
+fn limb_input_hex_lanes() {
+  for i in 0..8 {
+    for b in 0..=u8::MAX {
+      let mut bytes = *b"aB04Fe91";
+      bytes[i] = b;
+      let expected = bytes.iter().try_fold(0u32, |n, &d| {
+        char::from(d).to_digit(16).map(|digit| 16 * n + digit)
+      });
+      assert_eq!(hex_eight(u64::from_be_bytes(bytes)), expected, "{i}, {b}");
+    }
+  }
+}
+
+#[test]
+fn limb_input_fixed_group_widths() {
+  for b in 2..=256u64 {
+    let (power, s) = crate::int::output::chunk_of(b);
+    assert_eq!(s, u32::from(crate::int::output::RADIX_WIDTH[b as usize]));
+    assert_eq!(Some(power), b.checked_pow(s));
+    assert!(b.checked_pow(s + 1).is_none());
+  }
+}
+
+#[test]
 fn limb_input_scan_ends_before_junk() {
   for radix in 2..=36 {
     for bad in 0..=u8::MAX {

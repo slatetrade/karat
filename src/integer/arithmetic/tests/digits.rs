@@ -1095,6 +1095,91 @@ fn input_stream_promotes_without_losing_the_group() {
 }
 
 #[test]
+fn fixed_digit_groups_and_storage_cutoffs() {
+  if cfg!(miri) {
+    return;
+  }
+  // The same 256-bit value on either side of the 512- and 1024-bit
+  // storage cutoffs. A group of zero digits in the middle must survive.
+  macro_rules! check {
+    ($n:literal) => {{
+      type U = Uint<U256, [u64; $n]>;
+      type I = Int<U256, [u64; $n]>;
+      for radix in [3u32, 7, 10, 16, 36, 255] {
+        let c = BigUint::from(radix).pow(u64::MAX.ilog(u64::from(radix)));
+        let at = c.pow(3);
+        for value in [&at - 1u8, at.clone(), &at + 1u8, &at + &c + 1u8] {
+          let be = value.to_radix_be(radix);
+          let mut le = be.clone();
+          le.reverse();
+          let expected = BigInt::from(value.clone());
+          let x = U::checked_from_limbs(bigint::to_limbs::<$n>(&expected, false).unwrap()).unwrap();
+          let minus = -expected;
+          let y = I::checked_from_limbs(bigint::to_limbs::<$n>(&minus, true).unwrap()).unwrap();
+          if radix <= 36 {
+            assert_eq!(U::from_str_radix(&value.to_str_radix(radix), radix), Ok(x));
+            assert_eq!(I::from_str_radix(&minus.to_str_radix(radix), radix), Ok(y));
+            #[cfg(any(feature = "std", feature = "alloc"))]
+            {
+              assert_eq!(x.to_str_radix(radix), value.to_str_radix(radix));
+              assert_eq!(y.to_str_radix(radix), minus.to_str_radix(radix));
+            }
+          }
+          #[cfg(any(feature = "std", feature = "alloc"))]
+          {
+            assert_eq!(x.to_radix_be(radix), be);
+            assert_eq!(x.to_radix_le(radix), le);
+            for base in [u64::from(radix), 1000, 1 << 33, u64::MAX] {
+              let mut digits = big_digits(&value, base);
+              digits.reverse();
+              assert_eq!(x.to_base_be(base).collect::<Vec<_>>(), digits);
+            }
+          }
+          let mut padded = vec![0; 64];
+          padded.extend_from_slice(&be);
+          le.extend(core::iter::repeat_n(0, 64));
+          assert_eq!(
+            <U as UnsignedDigits>::checked_from_radix_be(&padded, radix),
+            Some(x)
+          );
+          assert_eq!(U::checked_from_radix_le(&le, radix), Some(x));
+          *padded.last_mut().unwrap() = radix as u8;
+          assert_eq!(U::checked_from_radix_be(&padded, radix), None);
+        }
+      }
+    }};
+  }
+  check!(7);
+  check!(8);
+  check!(9);
+  check!(15);
+  check!(16);
+  check!(17);
+}
+
+#[test]
+fn fixed_decimal_bytes_at_each_group_boundary() {
+  let max = (BigUint::from(1u8) << 256u32) - 1u8;
+  let mut be = max.to_radix_be(10);
+  assert_eq!(be.len(), 78);
+  for pos in 0..be.len() {
+    let saved = be[pos];
+    for bad in [10, 48, 255] {
+      be[pos] = bad;
+      assert_eq!(u256::checked_from_radix_be(&be, 10), None);
+      assert_eq!(
+        <u256 as UnsignedDigits>::checked_from_radix_be(&be, 10),
+        None
+      );
+    }
+    be[pos] = saved;
+  }
+  assert_eq!(u256::checked_from_radix_be(&be, 10), Some(u256::MAX));
+  *be.last_mut().unwrap() += 1;
+  assert_eq!(u256::checked_from_radix_be(&be, 10), None);
+}
+
+#[test]
 fn input_raw_radices_and_partial_top_bits() {
   type U = Uint<U129, [u8; 17]>;
   let last = (BigUint::from(1u8) << 129u32) - 1u8;

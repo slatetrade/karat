@@ -606,9 +606,9 @@
 //! | `ilog`, `checked_ilog`, one-limb base other than ten, storage up to 1024 bits | 2 stack arrays (256 bytes total at most) | 0 | never | never |
 //! | `ilog`, `checked_ilog` otherwise (ten uses `ilog10`) | 2 arrays (3 from 17 limbs, 5 from 63) | 0 | never (up to 65536 bits) | above 3968 bits |
 //! | `Display`, `Debug`, `LowerExp`, `UpperExp` | 2 arrays (8 from 32 limbs) | 0 | never (up to 65536 bits) | above 2496 bits |
-//! | `to_str_radix` | 1 array (8 from 32 limbs) | 1 string | never (up to 65536 bits) | above 2432 bits |
+//! | `to_str_radix` | 1 array (2 for signed fixed conversion, 8 from 32 limbs) | 1 string | never (up to 65536 bits) | above 2432 bits |
 //! | `to_radix_be`, `to_radix_le` | 1 array (8 from 32 limbs) | 1 vector | never (up to 65536 bits) | above 2368 bits |
-//! | `to_base_be` | 8 arrays from 32 limbs for bases through 256, otherwise none | 1 vector if nonempty | never (up to 65536 bits) | above 2368 bits |
+//! | `to_base_be` | fixed quotient up to 512 bits, 8 arrays from 32 limbs for bases through 256, otherwise none | 1 vector if nonempty | never (up to 65536 bits) | above 2368 bits |
 //! | `to_base_le` | none | 1 private copy if nonempty | never | never |
 //! | `FromStr`, `from_str_radix`, `checked_from_radix_be/le` | 1 array (8 from 750 limbs) | 1 | never (up to 65536 bits) | above 8192 bits |
 //! | `checked_from_base_be` | 1 array | 1 | never (up to 65536 bits) | above 8192 bits |
@@ -649,13 +649,16 @@
 //! through 62 limbs the comparison still fits the local buffer.
 //!
 //! Integer output in power-of-two bases takes no working space. Decimal formatting and
-//! collected byte digits need none for magnitudes through 128 bits. From 32 significant
-//! working words, conversion by divide and conquer can use eight arrays of the original
+//! collected byte digits need no work allocation for magnitudes through 128 bits. From 32
+//! significant working words, conversion by divide and conquer can use eight arrays of the original
 //! storage. The words have 64 bits for limbs through 64 bits and 128 bits for larger limbs.
 //! Narrow storage must also hold 32 full working words. If the tree exceeds the stack budget,
-//! a stack-only call can use repeated division. The plain `to_base_be` conversion divides in
-//! the returned buffer itself. `to_base_le` owns its quotient, with a private allocation for
-//! a nonzero heap integer even with `triomphe` alone. The table excludes fixed byte buffers
+//! a stack-only call can use repeated division. Where a fixed quotient fits the stack policy,
+//! `to_radix_be` and `to_radix_le` use it through 1024 storage bits, `to_str_radix` and
+//! `to_base_be` through 512. Signed fixed conversion also takes the magnitude, at most
+//! 64 bytes. Other plain `to_base_be` calls divide in the returned buffer itself.
+//! `to_base_le` owns its quotient, with a private allocation for a nonzero heap integer
+//! even with `triomphe` alone. The table excludes fixed byte buffers
 //! of at most 309 bytes and any allocations by the destination, such as `to_string`.
 //!
 //! Integer text and byte slices are read at most twice. Leading zeros do not increase the

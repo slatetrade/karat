@@ -1669,6 +1669,41 @@ fn leading_zeros_match_unpadded_text() {
 }
 
 #[test]
+fn fixed_decimal_pairs_and_exponents() {
+  if cfg!(miri) {
+    return;
+  }
+  let ten = BigInt::from(10u8);
+  let high = ten.pow(148) * 125u8;
+  let pattern = BigInt::parse_bytes(b"7988653409113475009", 10).unwrap();
+  for v in [
+    high.clone(),
+    &high + 1u8,
+    &high + pattern,
+    ten.pow(152) - 1u8,
+  ] {
+    let negative = -&v;
+    macro_rules! check {
+      ($limb:ty, $n:literal) => {{
+        type U = Uint<typenum::U512, [$limb; $n]>;
+        type I = Int<typenum::U512, [$limb; $n]>;
+        let x = U::from_limbs(bigint::to_limbs_of::<$limb, $n>(&v, false).unwrap());
+        let y = I::from_limbs(bigint::to_limbs_of::<$limb, $n>(&negative, true).unwrap());
+        assert_eq!(x.to_string(), v.to_string());
+        assert_eq!(y.to_string(), negative.to_string());
+        assert_eq!(format!("{x:e}"), exp_of(&v, None, 'e'));
+        assert_eq!(format!("{y:.1E}"), exp_of(&negative, Some(1), 'E'));
+      }};
+    }
+    check!(u8, 64);
+    check!(u16, 32);
+    check!(u32, 16);
+    check!(u64, 8);
+    check!(u128, 4);
+  }
+}
+
+#[test]
 fn decimal_output_across_chunk_boundaries() {
   if cfg!(miri) {
     return;
@@ -1896,11 +1931,16 @@ fn integer_input_constants_at_256_bits() {
       const UNSIGNED: Result<U, ParseIntError> = U::from_str_radix(MAX, 10);
       const SIGNED: Result<I, ParseIntError> = I::from_str_radix(MIN, 10);
       const RAW: Option<U> = U::checked_from_radix_be(&DIGITS, 10);
+      const HEX: Result<U, ParseIntError> = U::from_str_radix(
+        "+00000000fFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfF",
+        16,
+      );
       const LITERAL: U =
         crate::n!(115792089237316195423570985008687907853269984665640564039457584007913129639935);
       assert_eq!(UNSIGNED, Ok(U::MAX));
       assert_eq!(SIGNED, Ok(I::MIN));
       assert_eq!(RAW, Some(U::MAX));
+      assert_eq!(HEX, Ok(U::MAX));
       assert_eq!(LITERAL, U::MAX);
       for (text, err) in [
         (format!("{MAX}!"), IntErrorKind::InvalidDigit),
@@ -1926,6 +1966,84 @@ fn integer_input_constants_at_256_bits() {
   check!(u32, 8);
   check!(u64, 4);
   check!(u128, 2);
+}
+
+#[test]
+fn integer_input_hex_words_and_prefix_errors() {
+  let hex = "D40ea5bF003E1C967012ee4a39e854A1df405C71A0b7336c5bcd8106CF927ae5";
+  let zeros = "0".repeat(64);
+  for start in 0..hex.len() {
+    let tail = &hex[start..];
+    let value = BigInt::parse_bytes(tail.as_bytes(), 16).unwrap();
+    let text = format!("+{zeros}{tail}");
+    macro_rules! check {
+      ($limb:ty, $n:literal) => {{
+        type U = Uint<U256, [$limb; $n]>;
+        let expected = U::from_limbs(bigint::to_limbs_of::<$limb, $n>(&value, false).unwrap());
+        assert_eq!(U::from_str_radix(tail, 16), Ok(expected));
+        assert_eq!(<U as FixedInteger>::from_str_radix(&text, 16), Ok(expected));
+      }};
+    }
+    check!(u8, 32);
+    check!(u16, 16);
+    check!(u32, 8);
+    check!(u64, 4);
+    check!(u128, 2);
+    let bad = format!("{}!{}", &hex[..start], &hex[start + 1..]);
+    assert_eq!(
+      kind(u256::from_str_radix(&bad, 16)),
+      Err(IntErrorKind::InvalidDigit)
+    );
+  }
+  let max = "F".repeat(64);
+  assert_eq!(
+    kind(u256::from_str_radix(&format!("{max}!"), 16)),
+    Err(IntErrorKind::InvalidDigit)
+  );
+  assert_eq!(
+    kind(u256::from_str_radix(&format!("{max}0!"), 16)),
+    Err(IntErrorKind::PosOverflow)
+  );
+  let min = format!("-{zeros}8{}", "0".repeat(63));
+  assert_eq!(i256::from_str_radix(&min, 16), Ok(i256::MIN));
+  assert_eq!(
+    kind(i256::from_str_radix(&format!("{min}!"), 16)),
+    Err(IntErrorKind::InvalidDigit)
+  );
+  let past = format!("-8{}1", "0".repeat(62));
+  for suffix in ["", "!"] {
+    assert_eq!(
+      kind(i256::from_str_radix(&format!("{past}{suffix}"), 16)),
+      Err(IntErrorKind::NegOverflow)
+    );
+  }
+  type Partial = Uint<U129, [u64; 3]>;
+  let low = "f".repeat(32);
+  assert_eq!(
+    Partial::from_str_radix(&format!("1{low}"), 16),
+    Ok(Partial::MAX)
+  );
+  assert_eq!(
+    kind(Partial::from_str_radix(&format!("2{low}"), 16)),
+    Err(IntErrorKind::PosOverflow)
+  );
+  assert_eq!(
+    kind(Partial::from_str_radix(&format!("2{}!", &low[..31]), 16)),
+    Err(IntErrorKind::InvalidDigit)
+  );
+  let text = format!("{zeros}{}", "aF".repeat(512));
+  assert_eq!(
+    u4096::from_str_radix(&text, 16),
+    Ok(u4096::from_limbs([0xafaf_afaf_afaf_afaf; 64]))
+  );
+  if tier().is_full() {
+    type U = Uint<typenum::U65536>;
+    let text = format!("{zeros}{}", "aF".repeat(8192));
+    assert_eq!(
+      U::from_str_radix(&text, 16),
+      Ok(U::from_limbs([0xafaf_afaf_afaf_afaf; 1024]))
+    );
+  }
 }
 
 #[test]

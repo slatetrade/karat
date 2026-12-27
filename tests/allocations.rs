@@ -475,6 +475,8 @@ macro_rules! writes_vectors_and_text {
     assert_eq!(allocates!(0, 1; digits.count()), 256);
     let digits = allocates!(1, 0; most.to_base_be(10));
     assert_eq!(allocates!(0, 1; digits.count()), 78);
+    let digits = allocates!(1, 0; most.to_base_be(1000));
+    assert_eq!(allocates!(0, 1; digits.count()), 26);
     let digits = allocates!(1, 0; most.to_base_be(256));
     assert_eq!(allocates!(0, 1; digits.count()), 32);
     let digits = allocates!(0, 0; zero.to_base_be(10));
@@ -510,7 +512,9 @@ macro_rules! writes_vectors_and_text {
     assert_eq!(allocates!(1, 0; greatest.to_str_radix(2)).len(), 255);
     assert_eq!(allocates!(1, 0; nothing.to_str_radix(2)), "0");
     assert_eq!(allocates!(1, 0; nonzero.to_str_radix(2)).len(), 256);
-    assert_eq!(allocates!(1, 0; nonzero.to_str_radix(36)).len(), 50);
+    // Nonzero forwards the same storage policy as its integer. At limit
+    // zero a spilling call keeps the radix-36 quotient in one work block.
+    assert_eq!(allocates!(1 + work, work; nonzero.to_str_radix(36)).len(), 50);
     assert_eq!(allocates!(1, 0; negative.to_str_radix(2)).len(), 257);
     assert_eq!(allocates!(1 + work, work; negative.to_str_radix(36)).len(), 51);
 
@@ -6074,6 +6078,9 @@ mod zeroize_allocations {
 
     // The digits of an iterator that is read to its end, and of one that is not.
     let output = usize::from(karat::WORK_STACK < 8 * 512);
+    let fixed = black_box(Inline::MAX);
+    frees_zeroed!(1; fixed.to_base_be(1000).next());
+    frees_zeroed!(1; fixed.to_base_be(3).count());
     frees_zeroed!(1 + output; odd.to_base_be(10).count());
     frees_zeroed!(1 + output; odd.to_base_be(10).next());
     frees_zeroed!(1; odd.to_base_le(10).next());
