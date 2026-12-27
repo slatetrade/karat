@@ -71,8 +71,8 @@ eip55 = ["dep:sha3"]
 # and `FixedHash`. `alloc` and `std` forward `bs58?/alloc` and `bs58?/std`.
 bs58 = ["dep:bs58"]
 # Pure `no_std` mathematical functions with zero external dependencies: `sqrt`, `pow*`, `exp`, `ln`,
-# `log10`, `log2`, `sin`, `cos`, `tan`, and constants on `Decimal`, `Scaled`, and `Rounded`, and
-# `hypot` and `recip_sqrt` on `Float`.
+# `log10`, `log2`, `sin`, `cos`, `tan`, and constants on `Decimal`, `Scaled`, and `Rounded`, and on
+# `Float` `exp`, `exp2`, `exp10`, each of them less one, `hypot` and `recip_sqrt`.
 maths = []
 # `num-traits` without its default features: pure `no_std` numeric trait implementations, among
 # them the powers of `Rounded` where `maths` is on too. `std` forwards `num-traits?/std`.

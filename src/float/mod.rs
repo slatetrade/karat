@@ -446,17 +446,20 @@ mod word;
 /// # Mathematical functions
 ///
 /// With the `maths` feature, the formats that have NaNs have mathematical functions, `const fn`s of
-/// every storage: `hypot`, the length of a hypotenuse, and `recip_sqrt`, the reciprocal of a square
-/// root. The `_round` form of each, as `hypot_round`, takes a
-/// [`RoundingMode`](crate::RoundingMode), and the short one rounds to nearest, ties to even. The
-/// trait `FloatMaths` has them for generic code.
+/// every storage: the powers `exp`, `exp2` and `exp10` of `e`, 2 and 10, the same less one, as
+/// `exp_m1`, `hypot`, the length of a hypotenuse, and `recip_sqrt`, the reciprocal of a square root.
+/// The `_round` form of each, as `exp_round`, takes a [`RoundingMode`](crate::RoundingMode), and the
+/// short one rounds to nearest, ties to even. The trait `FloatMaths` has them for generic code.
 ///
 /// Every function returns the exact mathematical value rounded once, as [Rounding](#rounding)
 /// describes, with the same bits on every target, at run time and in a constant. It is evaluated in
 /// 64 to 192 bits, by the format, with a proved bound of the error. If the bound does not decide the
-/// rounding, and the value is not exact, it is evaluated again with more precision, up to 640 bits,
-/// which decide every operand. An operand picked at random needs that less than once in a billion
-/// calls. It takes ten to thirty times as long and, optimized, up to 3 KiB of stack, but no heap.
+/// rounding, and the value is not exact, it is evaluated again with more precision, up to 640 bits.
+/// No operand is known that needs more than 345 of them. In the formats of 16 bits or fewer, 64 bits
+/// decide every operand of a function that has one, and an operand of [`f80`](crate::f80) or
+/// [`f128`](crate::aliases::f128) picked at random needs a second evaluation about once in
+/// `2^40` calls. That one takes some hundred times as long and, optimized, up to 4 KiB of stack,
+/// but no heap.
 ///
 /// ```
 /// # #[cfg(feature = "maths")]
@@ -472,8 +475,12 @@ mod word;
 /// assert_eq!(x.recip_sqrt().to_bits(), 0x33c3);
 /// assert_eq!(x.sqrt().recip().to_bits(), 0x33c2);
 /// // In a constant, in any mode.
-/// const DIAGONAL: f16 = f16::ONE.hypot_round(&f16::ONE, RoundingMode::Up);
-/// assert_eq!(DIAGONAL.to_bits(), 0x3da9);
+/// const E: f16 = f16::ONE.exp();
+/// const BELOW_E: f16 = f16::ONE.exp_round(RoundingMode::Down);
+/// assert_eq!((E.to_bits(), BELOW_E.to_bits()), (0x4170, 0x416f));
+/// // The power itself rounds to one.
+/// let x = f16::MIN_POSITIVE;
+/// assert!(x.exp() == f16::ONE && x.exp_m1() == x);
 /// // E4M3 has no infinity: the reciprocal root of a zero is its NaN.
 /// assert!(f8e4m3::ZERO.recip_sqrt().is_nan());
 /// # }

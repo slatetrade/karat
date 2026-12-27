@@ -25,8 +25,11 @@ use crate::{RoundingMode, maths};
 pub use traits::FloatMaths;
 
 pub(super) mod algebraic;
+pub(super) mod exponential;
+mod fixed;
 mod ladder;
 pub(super) mod methods;
+pub(super) mod table;
 mod traits;
 
 /// A number of `N` limbs.
@@ -96,10 +99,37 @@ pub(super) const fn beside(
   number(negative, below, exponent - zeros as i32, true)
 }
 
+/// A number beyond every format: above its largest, or between zero and its smallest if not `up`.
+const fn beyond(negative: bool, up: bool) -> Unpacked {
+  number(negative, 1 << 127, if up { 40_000 } else { -40_000 }, true)
+}
+
+/// Whether a number that is not zero is an integer.
+const fn is_integral(x: &Unpacked) -> bool {
+  x.exponent + x.significand.trailing_zeros() as i32 >= 0
+}
+
+/// The integral part of the magnitude of a number, or `u32::MAX` from `2^32` on.
+const fn integral_part(x: &Unpacked) -> u32 {
+  if bit_length(x) > 32 {
+    u32::MAX
+  } else if x.exponent >= 0 {
+    (x.significand << x.exponent) as u32
+  } else if x.exponent > -128 {
+    (x.significand >> -x.exponent) as u32
+  } else {
+    0
+  }
+}
+
 /// The exponent `e` of a number that is not zero, with `2^(e - 1) <= |x| < 2^e`, as a [`BigFloat`]
 /// has it.
 const fn bit_length(x: &Unpacked) -> i32 {
   x.exponent + (u128::BITS - x.significand.leading_zeros()) as i32
+}
+
+const fn one<const N: usize>() -> Approx<N> {
+  Approx::exact(BigFloat::from_u64(1, N))
 }
 
 /// A finite operand that is not zero. `N` limbs hold all of its bits.
