@@ -192,6 +192,7 @@ jobs:
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,maths
               cargo build --target ${{ matrix.target }} --no-default-features --features num-traits
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,num-traits
+              cargo build --target ${{ matrix.target }} --no-default-features --features maths,num-traits
               cargo build --target ${{ matrix.target }} --no-default-features --features rand
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,rand
               cargo build --target ${{ matrix.target }} --no-default-features --features num-traits,rand
@@ -301,7 +302,7 @@ jobs:
             exit 1
           fi
         done
-        for features in '' small-stack alloc alloc,small-stack serde alloc,serde triomphe alloc,serde,triomphe eip55 bs58 eip55,bs58 serde,eip55,bs58 alloc,eip55 alloc,bs58 alloc,serde,eip55,bs58 maths alloc,maths serde,maths alloc,serde,maths num-traits alloc,num-traits rand alloc,rand num-traits,rand alloc,num-traits,rand borsh alloc,borsh schemars alloc,schemars borsh,schemars alloc,borsh,schemars zeroize alloc,zeroize alloc,small-stack,zeroize bytemuck alloc,bytemuck zerocopy alloc,zerocopy alloy-primitives alloc,alloy-primitives portable-atomic alloc,portable-atomic; do
+        for features in '' small-stack alloc alloc,small-stack serde alloc,serde triomphe alloc,serde,triomphe eip55 bs58 eip55,bs58 serde,eip55,bs58 alloc,eip55 alloc,bs58 alloc,serde,eip55,bs58 maths alloc,maths serde,maths alloc,serde,maths num-traits alloc,num-traits maths,num-traits rand alloc,rand num-traits,rand alloc,num-traits,rand borsh alloc,borsh schemars alloc,schemars borsh,schemars alloc,borsh,schemars zeroize alloc,zeroize alloc,small-stack,zeroize bytemuck alloc,bytemuck zerocopy alloc,zerocopy alloy-primitives alloc,alloy-primitives portable-atomic alloc,portable-atomic; do
           lines=$(packages "$features")
           if listing 'std|extern_crate_std' <<<"$lines"; then
             echo "::error::a build with the features '$features' has a std feature on"
@@ -623,6 +624,7 @@ jobs:
         cargo test --test num_traits --features num-traits,maths,triomphe
         cargo test --test num_traits --no-default-features --features num-traits
         cargo test --test num_traits --no-default-features --features alloc,num-traits
+        cargo test --test num_traits --no-default-features --features maths,num-traits
         cargo test --test allocations --features num-traits,maths,triomphe -- with_num_traits
         cargo test --test rand --features rand,triomphe
         cargo test --test rand --no-default-features --features rand
