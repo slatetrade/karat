@@ -2095,8 +2095,8 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn checked_ilog(&self, base: &Self, _: Token) -> Option<u32> {
-        unsigned::$lower::checked_ilog(self, base)
+      fn checked_ilog(&self, base: &Self, token: Token) -> Option<u32> {
+        unsigned::$lower::checked_ilog_at(self, base, token.place())
       }
 
       #[inline]
@@ -2105,8 +2105,8 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn checked_ilog10(&self, _: Token) -> Option<u32> {
-        unsigned::$lower::checked_ilog10(self)
+      fn checked_ilog10(&self, token: Token) -> Option<u32> {
+        unsigned::$lower::checked_ilog10_at(self, token.place())
       }
 
       #[inline]
@@ -2738,8 +2738,8 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn checked_ilog(&self, base: &Self, _: Token) -> Option<u32> {
-        signed::$upper::checked_ilog(self, base)
+      fn checked_ilog(&self, base: &Self, token: Token) -> Option<u32> {
+        signed::$upper::checked_ilog_at(self, base, token.place())
       }
 
       #[inline]
@@ -2748,8 +2748,8 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn checked_ilog10(&self, _: Token) -> Option<u32> {
-        signed::$upper::checked_ilog10(self)
+      fn checked_ilog10(&self, token: Token) -> Option<u32> {
+        signed::$upper::checked_ilog10_at(self, token.place())
       }
 
       #[inline]

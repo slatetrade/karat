@@ -271,7 +271,7 @@ The traits of the integers are in the module `karat::traits`; `Limbs` and `NonZe
 | `Rc<[L; N]>` / `Arc<[L; N]>` | No (trait layer) | Pointer-sized (`Arc` is `Send + Sync`) | Read-only (allocates result) | `std` or `alloc` |
 | `triomphe::Arc<[L; N]>` | No (trait layer) | Pointer-sized, no weak count (`Send + Sync`) | Read-only (allocates result) | `triomphe` (+ atomic ptrs) |
 
-Heap storages keep stored values off the stack, and a `None` or `Err` return allocates nothing for a result. Results cross the stack by value, while multiplication, division, remainder, exponentiation, integer roots, the GCD family, and modular and Montgomery arithmetic move working space larger than `WORK_STACK` (default `1024` bytes on `target_os = "none"` / `"espidf"`, `65_536` bytes elsewhere, overridable via `--cfg karat_work_stack="..."`) onto the heap when `std` or `alloc` is enabled, in one block that is freed before the return; the `small-stack` feature extends the same limit to inline array integers' operators and trait methods.
+Heap storages keep stored values off the stack, and a `None` or `Err` return allocates nothing for a result. Results cross the stack by value, while multiplication, division, remainder, exponentiation, integer roots, `ilog10`, `ilog`, the GCD family, and modular and Montgomery arithmetic move working space larger than `WORK_STACK` (default `1024` bytes on `target_os = "none"` / `"espidf"`, `65_536` bytes elsewhere, overridable via `--cfg karat_work_stack="..."`) onto the heap when `std` or `alloc` is enabled, in one block that is freed before the return; the `small-stack` feature extends the same limit to inline array integers' operators and trait methods.
 
 ---
 
