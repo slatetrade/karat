@@ -1,9 +1,13 @@
-//! Public integer roots. Input construction and the power for each boundary pair are untimed.
+//! Public integer roots and logarithms. Input construction and boundary powers are untimed.
+//! Select one family with `cargo bench --bench integers -- roots/` or the filter `logarithms/`.
 
 use std::{hint::black_box, time::Duration};
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use karat::{traits::IntegerMath, u256, u512, u1024, u4096};
+use karat::{
+  traits::{CheckedOps, IntegerMath},
+  u256, u512, u1024, u4096,
+};
 
 fn roots(c: &mut Criterion) {
   macro_rules! width {
@@ -51,6 +55,59 @@ fn roots(c: &mut Criterion) {
   width!(u4096, 4096);
 }
 
+fn logarithms(c: &mut Criterion) {
+  macro_rules! width {
+    ($ty:ty, $bits:literal) => {{
+      let mut group = c.benchmark_group(concat!("logarithms/", stringify!($ty)));
+      group.warm_up_time(Duration::from_millis(100));
+      group.measurement_time(Duration::from_millis(450));
+      let dense = <$ty>::from_le_bytes([0xb7; $bits / 8]);
+      let short = <$ty>::from(0x1234_5679u32);
+      let mut bytes = [0xb7; $bits / 8];
+      bytes[$bits / 16..].fill(0);
+      let wide = <$ty>::from_le_bytes(bytes);
+      let mut word = [0; $bits / 8];
+      word[..8].copy_from_slice(&7u64.pow(20).to_le_bytes());
+      for (name, base) in [
+        ("ilog10", <$ty>::from(10u8)),
+        ("ilog_3", <$ty>::from(3u8)),
+        ("ilog_7_pow_20", <$ty>::from_le_bytes(word)),
+        ("ilog_half_width", wide),
+      ] {
+        let mut power = base;
+        while let Some(next) = CheckedOps::checked_mul(&power, &base) {
+          power = next;
+        }
+        for (case, value) in [
+          ("dense", dense),
+          ("short", short),
+          ("power", power),
+          ("predecessor", power - <$ty>::from(1u8)),
+        ] {
+          let id = BenchmarkId::new(name, case);
+          if name == "ilog10" {
+            group.bench_with_input(id, &value, |b, x| {
+              b.iter(|| IntegerMath::ilog10(black_box(x)));
+            });
+          } else {
+            group.bench_with_input(id, &value, |b, x| {
+              b.iter(|| IntegerMath::ilog(black_box(x), black_box(&base)));
+            });
+          }
+        }
+      }
+      group.finish();
+    }};
+  }
+
+  width!(u64, 64);
+  width!(u128, 128);
+  width!(u256, 256);
+  width!(u512, 512);
+  width!(u1024, 1024);
+  width!(u4096, 4096);
+}
+
 criterion_group! {
   name = integers;
   config = Criterion::default()
@@ -59,6 +116,6 @@ criterion_group! {
     .warm_up_time(Duration::from_millis(150))
     .measurement_time(Duration::from_millis(650))
     .nresamples(2_000);
-  targets = roots
+  targets = roots, logarithms
 }
 criterion_main!(integers);
