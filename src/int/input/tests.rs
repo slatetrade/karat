@@ -26,6 +26,35 @@ fn limb_input_decimal_lanes() {
 }
 
 #[test]
+fn limb_input_raw_decimal_lanes() {
+  for i in 0..19 {
+    let mut raw = [9, 1, 8, 2, 7, 3, 6, 4, 5, 0, 9, 1, 8, 2, 7, 3, 6, 4, 5];
+    for byte in 0..=u8::MAX {
+      raw[i] = byte;
+      let expected = raw
+        .iter()
+        .try_fold(0u64, |n, &d| (d < 10).then(|| n * 10 + u64::from(d)));
+      assert_eq!(raw_decimal_group(&raw), expected, "lane {i}, byte {byte}");
+    }
+  }
+  assert_eq!(raw_decimal_group(&[0; 19]), Some(0));
+  assert_eq!(raw_decimal_group(&[9; 19]), Some(10u64.pow(19) - 1));
+}
+
+#[test]
+fn limb_input_ascii_digits() {
+  for b in 0..=u8::MAX {
+    let d = match b {
+      b'0'..=b'9' => b - b'0',
+      b'a'..=b'z' => b - b'a' + 10,
+      b'A'..=b'Z' => b - b'A' + 10,
+      _ => u8::MAX,
+    };
+    assert_eq!(ASCII_DIGIT[b as usize], d);
+  }
+}
+
+#[test]
 fn limb_input_hex_lanes() {
   for i in 0..8 {
     for b in 0..=u8::MAX {

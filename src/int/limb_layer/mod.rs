@@ -4014,6 +4014,9 @@ macro_rules! limb_layer {
       radix: u32,
       bits: u32,
     ) -> Option<[Limb; N]> {
+      if const { N <= (1024 / Limb::BITS) as usize } && big_endian && radix == 10 {
+        return fixed_decimal_be(digits, bits);
+      }
       let src = input::Input::raw(digits, radix, big_endian);
       match read_inline(src, input::Limit::new(bits, false, false), None) {
         Ok(x) => Some(x),
