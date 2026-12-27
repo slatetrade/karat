@@ -323,6 +323,46 @@ macro_rules! input_rows {
       }
     }
 
+    /// A byte slice has just one failure result, so it can be grouped
+    /// from the right. Only the leading group can be short. Seed it
+    /// directly and use a constant multiplier for every following group.
+    #[inline]
+    const fn fixed_decimal_be<const N: usize>(mut digits: &[u8], bits: u32) -> Option<[Limb; N]> {
+      while let [0, rest @ ..] = digits {
+        digits = rest;
+      }
+      let len = digits.len();
+      let first = if len <= 19 { len } else { 1 + (len - 1) % 19 };
+      let (head, mut rest) = digits.split_at(first);
+      let mut seed = 0u64;
+      let mut i = 0;
+      while i < head.len() {
+        let digit = head[i];
+        if digit > 9 {
+          return None;
+        }
+        seed = seed * 10 + digit as u64;
+        i += 1;
+      }
+      if bits < 64 && seed >> bits != 0 {
+        return None;
+      }
+      let mut value = [0; N];
+      set_word(&mut value, 0, seed);
+      while let Some((group, tail)) = rest.split_first_chunk::<19>() {
+        let Some(chunk) = input::raw_decimal_group(group) else {
+          return None;
+        };
+        let Some(next) = append_chunk(&value, 10u64.pow(19), chunk, bits, false) else {
+          return None;
+        };
+        value = next;
+        rest = tail;
+      }
+      debug_assert!(rest.is_empty());
+      Some(value)
+    }
+
     /// Raw digits or unseparated text. Track the scale alongside the
     /// group so a short final group never needs a separate power.
     #[inline]
@@ -332,51 +372,54 @@ macro_rules! input_rows {
       mut pos: usize,
     ) -> Result<[Limb; N], ParseIntError> {
       let radix = src.radix;
-      let width = output::RADIX_WIDTH[radix as usize] as u32;
+      let width = output::RADIX_WIDTH[radix as usize] as usize;
       let mut value = [0; N];
-      let (mut chunk, mut scale, mut count) = (0u64, 1u64, 0);
+      let mut first = true;
       while pos < src.bytes.len() {
-        let digit = if RAW {
-          let i = if matches!(src.kind, input::Kind::Big) {
-            pos
+        let end = pos + smaller(width, src.bytes.len() - pos);
+        let (mut chunk, mut scale) = (0u64, 1u64);
+        while pos < end {
+          let digit = if RAW {
+            let i = if matches!(src.kind, input::Kind::Big) {
+              pos
+            } else {
+              src.bytes.len() - 1 - pos
+            };
+            let d = src.bytes[i] as u32;
+            if d >= radix {
+              return Err(parse_errors::INVALID_DIGIT);
+            }
+            d
           } else {
-            src.bytes.len() - 1 - pos
+            let d = input::ASCII_DIGIT[src.bytes[pos] as usize] as u32;
+            if d >= radix {
+              break;
+            }
+            d
           };
-          let d = src.bytes[i] as u32;
-          if d >= radix {
-            return Err(parse_errors::INVALID_DIGIT);
+          pos += 1;
+          chunk = chunk * radix as u64 + digit as u64;
+          scale *= radix as u64;
+        }
+        // Check even a short seed before storing it in a narrow array.
+        if first {
+          if limit.exponent < 64 && !limit.scalar(chunk as u128) {
+            return Err(limit.overflow());
           }
-          d
-        } else {
-          let Some(d) = (src.bytes[pos] as char).to_digit(radix) else {
-            break;
-          };
-          d
-        };
-        pos += 1;
-        chunk = chunk * radix as u64 + digit as u64;
-        scale *= radix as u64;
-        count += 1;
-        if count == width {
+          set_word(&mut value, 0, chunk);
+          first = false;
+        } else if scale != 1 {
           value = match append_chunk(&value, scale, chunk, limit.exponent, limit.inclusive) {
             Some(next) => next,
             None => return Err(limit.overflow()),
           };
-          (chunk, scale, count) = (0, 1, 0);
+        }
+        // The valid prefix of a failed group can already be out of range.
+        if pos < end {
+          return Err(parse_errors::INVALID_DIGIT);
         }
       }
-      // The valid part of an incomplete group can overflow before a bad byte.
-      if count != 0 {
-        value = match append_chunk(&value, scale, chunk, limit.exponent, limit.inclusive) {
-          Some(next) => next,
-          None => return Err(limit.overflow()),
-        };
-      }
-      if pos == src.bytes.len() {
-        Ok(value)
-      } else {
-        Err(parse_errors::INVALID_DIGIT)
-      }
+      Ok(value)
     }
 
     /// At most ceil(capacity/4) significant hex digits can fit. They
@@ -805,6 +848,16 @@ macro_rules! input_rows {
       bits: u32,
       place: Work,
     ) -> Option<[Limb; N]> {
+      // The small plain reader needs at most one array. Keep its
+      // direct Option path when it fits or cannot spill.
+      if const { N <= (1024 / Limb::BITS) as usize }
+        && (const {
+          !cfg!(any(feature = "std", feature = "alloc"))
+            || N.saturating_mul(LIMB_BYTES) <= $crate::WORK_STACK
+        } || !place.is_heap())
+      {
+        return checked_read_digits(digits, be, radix, bits);
+      }
       read_at(
         input::Input::raw(digits, radix, be),
         input::Limit::new(bits, false, false),

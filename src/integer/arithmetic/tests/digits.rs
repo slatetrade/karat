@@ -1180,6 +1180,75 @@ fn fixed_decimal_bytes_at_each_group_boundary() {
 }
 
 #[test]
+fn fixed_decimal_leading_group_lengths() {
+  type U = Uint<U1024, [u64; 16]>;
+  let mut digits = vec![0; 64];
+  let mut number = BigInt::ZERO;
+  let count = if tier().is_miri() { 39 } else { 309 };
+  for i in 0..count {
+    let d = if i % 38 < 19 { 9u8 } else { 0 };
+    digits.push(d);
+    number = number * 10u8 + d;
+    let want = bigint::to_limbs::<16>(&number, false).map(U::from_limbs);
+    assert_eq!(U::checked_from_radix_be(&digits, 10), want);
+    assert_eq!(
+      <U as UnsignedDigits>::checked_from_radix_be(&digits, 10),
+      want
+    );
+  }
+  type Small = Uint<U7, [u8; 1]>;
+  assert_eq!(
+    Small::checked_from_radix_be(&[1, 2, 7], 10),
+    Some(Small::MAX)
+  );
+  assert_eq!(Small::checked_from_radix_be(&[1, 2, 8], 10), None);
+  assert_eq!(Small::checked_from_radix_be(&[2, 5, 6], 10), None);
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn fixed_output_last_word_and_decimal_carry() {
+  let power = 10u64.pow(19);
+  for word in [power - 1, power, power + 1, u64::MAX] {
+    let expected = BigUint::from(word);
+    assert_eq!(word.to_radix_be(10), expected.to_radix_be(10));
+    assert_eq!(word.to_radix_le(10), expected.to_radix_le(10));
+  }
+
+  if tier().is_miri() {
+    return;
+  }
+  // After one full group the remaining word can still hold seven
+  // base-1000 digits. The low group must contribute all six zeros.
+  let c = BigInt::from(1000u64).pow(6);
+  for value in [
+    BigInt::from(u64::MAX),
+    BigInt::from(1u8) << 64u32,
+    &c * u64::MAX,
+    c.pow(8) + 1u8,
+    BigInt::from(10u8).pow(154),
+    (BigInt::from(1u8) << 512u32) - 1u8,
+  ] {
+    for base in [3, 10, 1000, (1 << 32) + 1, u64::MAX] {
+      let mut expected = bigint::digits_of(&value, base);
+      expected.reverse();
+      macro_rules! check {
+        ($limb:ty, $n:literal) => {{
+          let limbs = bigint::to_limbs_of::<$limb, $n>(&value, false).unwrap();
+          let x = Uint::<U512, [$limb; $n]>::from_limbs(limbs);
+          assert_eq!(x.to_base_be(base).collect::<Vec<_>>(), expected);
+        }};
+      }
+      check!(u8, 64);
+      check!(u16, 32);
+      check!(u32, 16);
+      check!(u64, 8);
+      check!(u128, 4);
+    }
+  }
+}
+
+#[test]
 fn input_raw_radices_and_partial_top_bits() {
   type U = Uint<U129, [u8; 17]>;
   let last = (BigUint::from(1u8) << 129u32) - 1u8;

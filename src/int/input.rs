@@ -124,6 +124,20 @@ impl Scan {
 pub(crate) const SKIP: u32 = 256;
 pub(crate) const INVALID: u32 = 257;
 
+/// A single range check covers malformed bytes and digits too large
+/// for the radix. The sentinel exceeds every text radix.
+pub(crate) const ASCII_DIGIT: [u8; 256] = {
+  let mut digits = [u8::MAX; 256];
+  let mut i = 0;
+  while i < digits.len() {
+    if let Some(d) = (i as u8 as char).to_digit(36) {
+      digits[i] = d as u8;
+    }
+    i += 1;
+  }
+  digits
+};
+
 impl<'a> Input<'a> {
   pub(crate) const fn text(bytes: &'a [u8], radix: u32, separated: bool) -> Self {
     Self {
@@ -339,10 +353,33 @@ const fn decimal_eight(word: u64) -> Option<u64> {
   if (digits | word.wrapping_add(0x4646_4646_4646_4646)) & 0x8080_8080_8080_8080 != 0 {
     return None;
   }
+  Some(join_eight(digits))
+}
+
+/// The first (most significant) digit occupies the low byte.
+#[inline]
+const fn join_eight(digits: u64) -> u64 {
   // Adjacent digits give two-digit lanes, then four and eight.
   let pairs = (digits * 10 + (digits >> 8)) & 0x00ff_00ff_00ff_00ff;
   let quads = (pairs * 100 + (pairs >> 16)) & 0x0000_ffff_0000_ffff;
-  Some((quads & 0xffff) * 10_000 + (quads >> 32))
+  (quads & 0xffff) * 10_000 + (quads >> 32)
+}
+
+/// A complete big-endian group of raw digits. A byte at least 128
+/// sets its own high bit, and adding 118 sets it for 10 through 127.
+/// No valid lower byte carries into its neighbor.
+#[inline]
+pub(crate) const fn raw_decimal_group(group: &[u8; 19]) -> Option<u64> {
+  const BIAS: u64 = 0x7676_7676_7676_7676;
+  let (pairs, tail) = group.as_chunks::<8>();
+  let hi = u64::from_le_bytes(pairs[0]);
+  let lo = u64::from_le_bytes(pairs[1]);
+  let bad = hi | lo | hi.wrapping_add(BIAS) | lo.wrapping_add(BIAS);
+  if bad & 0x8080_8080_8080_8080 != 0 || tail[0] > 9 || tail[1] > 9 || tail[2] > 9 {
+    return None;
+  }
+  let last = tail[0] as u64 * 100 + tail[1] as u64 * 10 + tail[2] as u64;
+  Some(join_eight(hi) * 100_000_000_000 + join_eight(lo) * 1000 + last)
 }
 
 /// Eight ASCII hex digits, most significant first. The high bits of

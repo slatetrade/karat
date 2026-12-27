@@ -138,6 +138,17 @@ pub(super) const fn fixed<I>(heap: bool, max_bytes: usize) -> bool {
 fn fixed_digits<I: UintCore>(value: &I, bits: u32, base: u64, mut emit: impl FnMut(u64)) {
   if const { size_of::<I>() <= 8 } || bits <= 64 {
     let mut x = value.word(0, Token::new());
+    if const { size_of::<I>() == 8 } && base == 10 && x >= 10u64.pow(19) {
+      // A 20-digit word starts with one. Split it off before the
+      // fixed-length loop, retaining all 19 lower digits even at 10^19.
+      x -= 10u64.pow(19);
+      for _ in 0..19 {
+        emit(x % 10);
+        x /= 10;
+      }
+      emit(1);
+      return;
+    }
     while x != 0 {
       emit(x % base);
       x /= base;
@@ -156,6 +167,33 @@ fn fixed_digits<I: UintCore>(value: &I, bits: u32, base: u64, mut emit: impl FnM
   while chunk != 0 {
     emit(chunk % base);
     chunk /= base;
+  }
+}
+
+/// For the larger fixed base collectors, keep one inline quotient
+/// and carry its live length between divisions. The last word can
+/// supply its digits directly, even when it spans two groups.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[inline(always)]
+fn fixed_base<I: UintCore>(value: &I, bits: u32, base: u64, mut emit: impl FnMut(u64)) {
+  let mut words = bits.div_ceil(64) as usize;
+  let mut quotient = value.digit_state(Token::new());
+  let (power, width) = output::chunk_of(base);
+  while words > 1 {
+    // The dividend exceeds every word-sized power, so the entire
+    // remainder group is significant, including any high zeros.
+    let (next, mut chunk) = I::take_chunk(&mut quotient, words, power, Token::new());
+    for _ in 0..width {
+      emit(chunk % base);
+      chunk /= base;
+    }
+    words = next;
+  }
+  debug_assert!(words == 1);
+  let mut last = I::digit_word(&quotient, 0, Token::new());
+  while last != 0 {
+    emit(last % base);
+    last /= base;
   }
 }
 
@@ -635,6 +673,8 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
             value.word(j, Token::new())
           }));
         }
+      } else if const { size_of::<R::Inline>() > 32 } && bits > 64 {
+        fixed_base(value, bits, base, |d| digits.push_reserved(d));
       } else {
         fixed_digits(value, bits, base, |d| digits.push_reserved(d));
       }

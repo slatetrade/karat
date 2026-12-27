@@ -1969,6 +1969,47 @@ fn integer_input_constants_at_256_bits() {
 }
 
 #[test]
+fn fixed_radix_seed_and_partial_error_order() {
+  type U = Uint<U7, [u8; 1]>;
+  type I = Int<U7, [u8; 1]>;
+  assert_eq!(U::from_str_radix("3J", 36), Ok(U::MAX));
+  assert_eq!(
+    kind(U::from_str_radix("3k!", 36)),
+    Err(IntErrorKind::PosOverflow)
+  );
+  assert_eq!(
+    kind(U::from_str_radix("3J!", 36)),
+    Err(IntErrorKind::InvalidDigit)
+  );
+  assert_eq!(I::from_str_radix("-1S", 36), Ok(I::MIN));
+  assert_eq!(
+    kind(I::from_str_radix("-1t!", 36)),
+    Err(IntErrorKind::NegOverflow)
+  );
+  for n in [11, 12, 13, 23, 24, 25, 48, 49] {
+    let text = "z".repeat(n);
+    let x = BigInt::from(36u8).pow(n as u32) - 1u8;
+    let want = u256::from_limbs(bigint::to_limbs::<4>(&x, false).unwrap());
+    assert_eq!(u256::from_str_radix(&text, 36), Ok(want));
+    assert_eq!(
+      kind(u256::from_str_radix(&format!("{text}!"), 36)),
+      Err(IntErrorKind::InvalidDigit)
+    );
+  }
+  let limit = BigInt::from(1u8) << 255u32;
+  let min = format!("-{}!", limit.to_str_radix(36));
+  let past = format!("-{}!", (limit + 1u8).to_str_radix(36));
+  assert_eq!(
+    kind(i256::from_str_radix(&min, 36)),
+    Err(IntErrorKind::InvalidDigit)
+  );
+  assert_eq!(
+    kind(i256::from_str_radix(&past, 36)),
+    Err(IntErrorKind::NegOverflow)
+  );
+}
+
+#[test]
 fn integer_input_hex_words_and_prefix_errors() {
   let hex = "D40ea5bF003E1C967012ee4a39e854A1df405C71A0b7336c5bcd8106CF927ae5";
   let zeros = "0".repeat(64);

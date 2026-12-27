@@ -3383,6 +3383,16 @@ mod working_space {
   }
 
   #[test]
+  fn fixed_base_collector_borrows_the_boxed_input() {
+    type Boxed512 = Uint<karat::typenum::U512, Box<[u64; 8]>>;
+    let value = black_box(Boxed512::from_limbs([u64::MAX; 8]));
+    // Only the returned digits need an owner, even at limit zero.
+    let digits = allocates!(1, 0; value.to_base_be(1000));
+    assert_eq!(allocates!(0, 1; digits.count()), 52);
+    assert_eq!(*value.as_limbs(), [u64::MAX; 8]);
+  }
+
+  #[test]
   fn output_uses_one_work_block_and_releases_it_on_error() {
     use core::fmt::{self, Write};
 
