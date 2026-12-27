@@ -5775,3 +5775,68 @@ fn float_serde_allocates_nothing() {
   let len = postcard::to_slice("1e5000", &mut buf).unwrap().len();
   assert!(allocates!(0, 0; postcard::from_bytes::<f128>(&buf[..len])).is_err());
 }
+
+#[cfg(feature = "parity-scale-codec")]
+mod with_scale {
+  use super::*;
+  use karat::{
+    Decimal, HalfEven, Rounded, Scaled, i4096,
+    typenum::{U2, U4096},
+  };
+  use parity_scale_codec::{Decode, Encode};
+
+  fn check<T: Encode + Decode + Eq + core::fmt::Debug>(value: T, size: usize, blocks: usize) {
+    let mut out = Vec::<u8>::with_capacity(size);
+    assert_eq!(allocates!(0, 0; value.size_hint()), size);
+    assert_eq!(allocates!(0, 0; value.encoded_size()), size);
+    allocates!(0, 0; value.encode_to(&mut out));
+    allocates!(0, 0; value.using_encoded(|bytes| assert_eq!(bytes, out)));
+    let result = allocates!(blocks, 0; T::decode(&mut &out[..])).unwrap();
+    assert_eq!(result, value);
+  }
+
+  #[test]
+  fn only_the_result_allocates() {
+    check(i4096::MIN, 512, 0);
+    check(Wrapping(Inline::MAX), 32, 0);
+    check(FixedBytes::<U4096>::repeat_byte(0xa5), 512, 0);
+    let scaled = Scaled::new(Decimal::<U2, U2>::MAX, u16::MAX);
+    check(Rounded::<_, HalfEven>::new(scaled), 4, 0);
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    {
+      type Wide = Uint<U4096, Box<[u64; 64]>>;
+      check(<Wide as FixedInteger>::max_value(), 512, 1);
+      let mut input = &[0u8; 512][..];
+      let mut reader = parity_scale_codec::MemTrackingInput::new(&mut input, 1);
+      assert!(allocates!(0, 0; Wide::decode(&mut reader)).is_err());
+    }
+  }
+}
+
+#[cfg(all(feature = "alloy-rlp", target_has_atomic = "ptr"))]
+#[test]
+fn rlp_uses_the_callers_buffer() {
+  use alloy_rlp::{Decodable, Encodable};
+  use karat::u4096;
+
+  let value = black_box(u4096::MAX);
+  let mut out = Vec::<u8>::with_capacity(515);
+  assert_eq!(allocates!(0, 0; value.length()), 515);
+  allocates!(0, 0; value.encode(&mut out));
+  assert_eq!(
+    allocates!(0, 0; u4096::decode(&mut &out[..])).unwrap(),
+    value
+  );
+}
+
+#[cfg(feature = "num-bigint")]
+#[test]
+fn oversized_integer_needs_no_copy() {
+  use num_bigint::{BigInt, BigUint};
+
+  let huge = BigUint::ONE << 1_000_000usize;
+  assert!(allocates!(0, 0; Inline::try_from(&huge)).is_err());
+  let negative = -BigInt::from(huge);
+  assert!(allocates!(0, 0; Int::<U256>::try_from(&negative)).is_err());
+  assert!(allocates!(0, 0; Inline::try_from(&negative)).is_err());
+}
