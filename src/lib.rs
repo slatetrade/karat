@@ -1028,7 +1028,9 @@
 //!   NaN add `Zero`, `ConstZero`, `One`, `ConstOne`, `Num`, `Signed`, `Inv`, `MulAdd`,
 //!   `MulAddAssign`, `Euclid`, and `FloatConst`: the operators, methods and constants of [`Float`]
 //!   under the names of the traits. The free function `num_traits::pow` multiplies, and so rounds
-//!   at each step.
+//!   at each step. With the `maths` feature these formats have `Pow<i32>` and `Pow` by a float of
+//!   their own type, the exact power rounded once, and those with infinities `FloatCore`. With
+//!   `std` besides, the latter have `num_traits::Float` too, and through it `Real`.
 //!
 //! `One`, `Num`, `Unsigned` and `Signed` are on the types that hold one: they need 1 bit for
 //! [`Uint`], 2 for [`Int`], and one integral digit for [`Rounded`]. On [`Float`] they need a format
@@ -1040,7 +1042,8 @@
 //!
 //! Where `MulAdd` is in scope, `x.mul_add(a, b)` on a [`Float`] is the method of the trait, which
 //! takes its operands by value. `Float::mul_add(&x, &a, &b)` is that of the type, with the same
-//! result.
+//! result. It is the same with `FloatCore` and `num_traits::Float`: in the scope of the second,
+//! `x.powf(y)` takes `y` by value.
 //!
 //! These traits are left out:
 //!
@@ -1049,8 +1052,10 @@
 //!   [`CheckedCastFrom`] and [`WidenFrom`], take every width. A [`Float`] rounds a native number
 //!   once, but a source that needs more than a 128-bit integer or an `f64` is cut or rounded on
 //!   the way. [`Float::round_from`] rounds its source once.
-//! - `FloatCore` and `num_traits::Float` are on no type. Both have `powi`, and the second the
-//!   transcendental functions, which [`Float`] does not have.
+//! - `FloatCore` and `num_traits::Float` are on [`Float`] alone, and need the `maths` feature: both
+//!   have `powi`, which rounds the exact power once. The second needs `std` too, since `num-traits`
+//!   has it only with `std` or `libm`. [`f8e4m3`] has neither, because it has no infinity, from
+//!   which a search for a minimum starts.
 //! - `Unsigned` and the `Checked*`, `Wrapping*` and `Saturating*` traits are not on [`Float`], as
 //!   they are not on `f32`: an overflow gives an infinity or a NaN.
 //! - `WrappingShl` and `WrappingShr` are not on [`Wrapping`]. They require shifts by a `usize`, and
@@ -1084,6 +1089,8 @@
 //! | `Signed::abs_sub` | [`Int`] | the difference is out of range and `overflow-checks` is on; it wraps otherwise |
 //! | `Signed::abs_sub` | [`Rounded`] | the difference is out of range, in every build |
 //! | `Pow::pow` | [`Rounded`] | the rounded power is out of range, in every build |
+//! | `clamp` of `FloatCore` and `num_traits::Float` | [`Float`] | the minimum is above the maximum, or one of them is a NaN, in every build |
+//! | `integer_decode` of `FloatCore` and `num_traits::Float` | [`Float`] | a number of an [`f128`](aliases::f128) has more than 64 significant bits, as 0.1 has; `num_rational::Ratio::from_float` and the hash of `ordered_float::OrderedFloat` call it |
 //!
 //! ## `rand`
 //!

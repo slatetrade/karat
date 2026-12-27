@@ -79,7 +79,10 @@ FEATURES
   `ConstZero`, `One`, `ConstOne`, `Num`, `Signed`, `Inv`, `MulAdd`, `MulAddAssign`, `Euclid`, and
   `FloatConst`. `FromPrimitive` and `NumCast` return `None` where the format does not have the
   value. `Num::from_str_radix` takes the radix 10 alone: any other is the new
-  `ParseFloatErrorKind::UnsupportedRadix`.
+  `ParseFloatErrorKind::UnsupportedRadix`. With the `maths` feature too, the formats with NaNs have
+  `Pow<i32>` and `Pow` by themselves, and those with infinities `FloatCore`, and with `std`
+  `num_traits::Float`. Their `integer_decode` panics for an `f128` with more than 64 significant
+  bits, which its `u64` cannot hold.
 - With the `rand` feature, `Float` is sampled in every format and storage:
   - `StandardUniform`, `OpenClosed01`, and `Open01` sample `Float` in every format and storage as
     they sample an `f32`: the multiples of `2^-n` in the interval, each with the same probability,
