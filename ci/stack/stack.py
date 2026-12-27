@@ -115,11 +115,23 @@ UINT_OPS = [
     ("ilog", "ilog"),
     ("ilog_wide", "ilog (half-width base)"),
     ("display", "Display"),
+    ("lower_exp", "LowerExp"),
+    ("text_3", "to_str_radix(3)"),
+    ("text_16", "to_str_radix(16)"),
+    ("to_radix_be", "to_radix_be"),
+    ("to_radix_le", "to_radix_le"),
+    ("base_cursor", "to_base_le construction"),
+    ("to_base_be", "to_base_be"),
     ("from_str_radix", "from_str_radix"),
     ("to_base_le", "to_base_le"),
     ("from_radix_be", "checked_from_radix_be"),
 ]
 INT_OPS = [
+    ("display", "Display"),
+    ("lower_exp", "LowerExp"),
+    ("lower_hex", "LowerHex"),
+    ("text_3", "to_str_radix(3)"),
+    ("text_16", "to_str_radix(16)"),
     ("mul", "*"),
     ("div", "/"),
     ("rem", "%"),
@@ -215,13 +227,42 @@ def recursion_depth(bits: int | None) -> int:
     return 1 + (units - 1).bit_length()
 
 
+TEXT_LIMBS = {"display_l16": 16, "display_l32": 32, "display_l128": 128}
+TREE_OPS = {"display", "lower_exp", "text_3", "text_16", "to_radix_be", "to_radix_le", "to_base_be", *TEXT_LIMBS}
+TEXT_OPS = TREE_OPS | {"lower_hex", "base_cursor", "to_base_le"}
+
+
+def short_integer_chain(op: str, bits: int, results: int, chain: int) -> bool:
+    # A sink or a heap cursor can legitimately keep no whole array.
+    return bits >= 256 and chain < bits // 8 and (op not in TEXT_OPS or results > 0)
+
+
+def chunk_depth(slots: int) -> int:
+    depth = 1
+    while slots > 16:
+        low = 1 << ((2 * slots // 3).bit_length() - 1)
+        slots = max(low, slots - low)
+        depth += 1
+    return depth
+
+
 class RootDepths(NamedTuple):
     kernels: int
     square: int
     lift: int
+    chunks: int = 1
 
 
 def probe_depths(bits: int, op: str) -> int | RootDepths:
+    if op in TREE_OPS:
+        word = max(64, TEXT_LIMBS.get(op, 64))
+        if bits < 32 * word:
+            return 1
+        # The slot bound uses the least possible log2 of a full group.
+        # Count a pieces call before each balanced split, including u64 halves.
+        slots = (bits + word - 9) // (word - 8)
+        units = max(2, (bits + 63) // 64)
+        return RootDepths(2 * (units - 1).bit_length() + 2, 1, 1, chunk_depth(slots))
     if op not in ("isqrt", "sqrt", "nth_root", "cube_root", "large_degree", "powd"):
         return recursion_depth(bits)
     # Decimal square root scales into 32 limbs. The exact rational-power numerator has 16.
@@ -254,6 +295,7 @@ def cycle_depth(names: list[str], depths: int | RootDepths) -> int:
     # A nested division or product is a separate cycle, with its own length bound.
     return max(
         depths.square if "sqrtrem" in name else
+        depths.chunks if "emit_chunks_in" in name else
         depths.lift if "root_lift" in name else depths.kernels
         for name in names
     )
@@ -1614,7 +1656,9 @@ def analyze_directory(
             continue
         root = sym_table.probes[raw_probe_name]
         bits = meta["bits"]
-        depths = probe_depths(bits, meta["op"])
+        integer = meta["family"] in ("uint", "int")
+        op = meta["op"]
+        depths = recursion_depth(bits) if not integer and op in TEXT_OPS else probe_depths(bits, op)
         own = evaluator.frame_of(root)
         chain = evaluator.chain_bytes(root, depths)
         path = evaluator.deepest_path(root, depths)
@@ -1626,7 +1670,7 @@ def analyze_directory(
         if meta["family"] in ("uint", "int") and bits >= 1024:
             arrays_val = round((chain - r_count * array_bytes) / array_bytes, 1)
 
-        folded = meta["family"] in ("uint", "int") and bits >= 256 and chain < array_bytes
+        folded = integer and short_integer_chain(op, bits, r_count, chain)
         if folded:
             flag_folded.append(
                 {
@@ -1686,6 +1730,8 @@ def analyze_directory(
                 "l": meta["l"],
                 "p": meta["p"],
                 "array_bytes": array_bytes,
+                "limb_bits": TEXT_LIMBS.get(op, 64) if integer and bits > 128 else None,
+                "chunk_depth": depths.chunks if isinstance(depths, RootDepths) else 1,
                 "recursion_depth": max(depths) if isinstance(depths, RootDepths) else depths,
                 "own": own,
                 "chain": chain,
@@ -1755,6 +1801,8 @@ def render_build_summary(data: dict[str, Any]) -> str:
             f"folded={len(flags['folded_probes'])}"
         ),
     ]
+    lines.append("- Integer output follows the larger child of the 2/3 split to 16 slots. "
+                 "Nested arithmetic cycles allow a pieces call per halving and two extra levels.")
     if flags["no_probes"]:
         lines.append("- **Warning:** build contained no operation probes.")
     if flags["readobj_warnings"]:
@@ -2000,6 +2048,20 @@ def generate_report(report_dir: Path) -> str:
         summary.append(
             f"| `{m['target']}` | `{m['opt']}` | `{comp}` | {states} | {tot} | {notes} |"
         )
+
+    supplemental = [
+        (build, p)
+        for c in cells for build in BUILDS for p in (c["data"].get(build) or {}).get("probes", [])
+        if p["op"] in TEXT_LIMBS
+    ]
+    if supplemental:
+        summary.extend(["", "## Display by storage limb width", "",
+                        "| Build | Bits | Limb bits | Maximum chain (KiB) |",
+                        "|---|---:|---:|---:|"])
+        for build, bits, limb in sorted({(b, p["bits"], p["limb_bits"]) for b, p in supplemental}):
+            maximum = max(p["chain"] for b, p in supplemental
+                          if b == build and p["bits"] == bits and p["limb_bits"] == limb)
+            summary.append(f"| {build} | {bits} | {limb} | {format_kib(maximum)} |")
 
     # Bare-metal table at opt-level = s (max over the three bare-metal targets).
     bm_s_cells = [by_key.get((t, "s")) for t in BARE_METAL_TARGETS]
@@ -2656,6 +2718,29 @@ class StackSelfTests(unittest.TestCase):
                 self.assertGreaterEqual(k.lift, levels)
                 if degree == 3:
                     self.assertGreaterEqual(probe_depths(bits, "cube_root").lift, levels)
+
+    def test_output_depths(self) -> None:
+        exact = [1] * 17
+        for k in range(17, 1200):
+            low = 1
+            while 6 * low <= 2 * k:
+                low *= 2
+            exact.append(1 + max(exact[low], exact[k - low]))
+            self.assertEqual(chunk_depth(k), exact[k])
+            self.assertGreaterEqual(exact[k], exact[k - 1])
+        self.assertEqual(probe_depths(1024, "display"), 1)
+        self.assertEqual(probe_depths(2048, "display_l128"), 1)
+        for op in TREE_OPS:
+            d = probe_depths(65536, op)
+            word = max(64, TEXT_LIMBS.get(op, 64))
+            self.assertEqual(cycle_depth(["b64::emit_chunks_in"], d), exact[math.ceil(65536 / (word - 8))])
+            self.assertEqual(cycle_depth(["square", "emit_chunks_in"], d), max(d.chunks, d.kernels))
+        for op in TEXT_OPS:
+            self.assertIsNotNone(parse_probe_name(f"karat_probe__uint__box__{op}__4096__l0__p0"))
+        self.assertFalse(short_integer_chain("to_base_le", 65536, 0, 256))
+        self.assertTrue(short_integer_chain("to_base_le", 65536, 1, 256))
+        self.assertFalse(short_integer_chain("display", 65536, 0, 256))
+        self.assertTrue(short_integer_chain("mul", 65536, 0, 256))
 
     def test_log_depths(self) -> None:
         # Only the multiplication and square kernels inside the power recurse.

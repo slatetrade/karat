@@ -3,6 +3,46 @@
 //! (`operators`); in the heap build on `Box` storages from 256 bits (`box`), and in the
 //! `small-stack` build through the inline operators and traits with `alloc`.
 
+macro_rules! text_output {
+  ($path:literal, $bits:literal, $u:ty, $i:ty, $cursor:literal) => {
+    probe!("uint", $path, "display", $bits, l 0, p 0;
+      fn(a: &$u, f: &mut fmt::Formatter<'_>) fmt::Display::fmt(a, f));
+    probe!("uint", $path, "lower_exp", $bits, l 0, p 0;
+      fn(a: &$u, f: &mut fmt::Formatter<'_>) fmt::LowerExp::fmt(a, f));
+    probe!("int", $path, "display", $bits, l 0, p 0;
+      fn(a: &$i, f: &mut fmt::Formatter<'_>) fmt::Display::fmt(a, f));
+    probe!("int", $path, "lower_exp", $bits, l 0, p 0;
+      fn(a: &$i, f: &mut fmt::Formatter<'_>) fmt::LowerExp::fmt(a, f));
+    probe!("int", $path, "lower_hex", $bits, l 0, p 0;
+      fn(a: &$i, f: &mut fmt::Formatter<'_>) fmt::LowerHex::fmt(a, f));
+    probe!("uint", $path, "base_cursor", $bits, l 0, p $cursor;
+      fn(a: &$u, base: u64) a.to_base_le(base));
+    probe!("uint", $path, "to_base_le", $bits, l 0, p $cursor;
+      fn(a: &$u, base: u64) {
+        for digit in a.to_base_le(base) {
+          black_box(digit);
+        }
+      });
+    #[cfg(feature = "alloc")]
+    probe!("uint", $path, "to_base_be", $bits, l 0, p 0;
+      fn(a: &$u, base: u64) a.to_base_be(base));
+    #[cfg(feature = "alloc")]
+    probe!("uint", $path, "to_radix_be", $bits, l 0, p 0;
+      fn(a: &$u, radix: u32) a.to_radix_be(radix));
+    #[cfg(feature = "alloc")]
+    probe!("uint", $path, "to_radix_le", $bits, l 0, p 0;
+      fn(a: &$u, radix: u32) a.to_radix_le(radix));
+    #[cfg(feature = "alloc")]
+    probe!("uint", $path, "text_3", $bits, l 0, p 0; fn(a: &$u) a.to_str_radix(3));
+    #[cfg(feature = "alloc")]
+    probe!("uint", $path, "text_16", $bits, l 0, p 0; fn(a: &$u) a.to_str_radix(16));
+    #[cfg(feature = "alloc")]
+    probe!("int", $path, "text_3", $bits, l 0, p 0; fn(a: &$i) a.to_str_radix(3));
+    #[cfg(feature = "alloc")]
+    probe!("int", $path, "text_16", $bits, l 0, p 0; fn(a: &$i) a.to_str_radix(16));
+  };
+}
+
 // An odd half-width base rules out the power-of-two shortcut.
 #[cfg(not(feature = "alloc"))]
 macro_rules! logarithms {
@@ -131,16 +171,9 @@ mod operators {
         fn(a: &$i) <$i as IntegerMath>::nth_root(a, 3));
       trait_logarithms!("uint", "operators", $bits, $u);
       trait_logarithms!("int", "operators", $bits, $i);
-      probe!("uint", "operators", "display", $bits, l 0, p 0;
-        fn(a: &$u, f: &mut fmt::Formatter<'_>) fmt::Display::fmt(a, f));
+      text_output!("operators", $bits, $u, $i, 1);
       probe!("uint", "operators", "from_str_radix", $bits, l 1, p 1;
         fn(text: &str) <$u as FixedInteger>::from_str_radix(text, 10));
-      probe!("uint", "operators", "to_base_le", $bits, l 1, p 1;
-        fn(a: &$u) {
-          for digit in a.to_base_le(10) {
-            black_box(digit);
-          }
-        });
       probe!("uint", "operators", "from_radix_be", $bits, l 1, p 1;
         fn(digits: &[u8]) <$u as UnsignedDigits>::checked_from_radix_be(digits, 10));
       probe!("int", "operators", "mul", $bits, l 1, p 1; fn(a: &$i, b: &$i) a * b);
@@ -223,16 +256,9 @@ mod heap {
         fn(a: &$i) <$i as IntegerMath>::nth_root(a, 3));
       trait_logarithms!("uint", "box", $bits, $u);
       trait_logarithms!("int", "box", $bits, $i);
-      probe!("uint", "box", "display", $bits, l 0, p 0;
-        fn(a: &$u, f: &mut fmt::Formatter<'_>) fmt::Display::fmt(a, f));
+      text_output!("box", $bits, $u, $i, 0);
       probe!("uint", "box", "from_str_radix", $bits, l 1, p 0;
         fn(text: &str) <$u as FixedInteger>::from_str_radix(text, 10));
-      probe!("uint", "box", "to_base_le", $bits, l 1, p 1;
-        fn(a: &$u) {
-          for digit in a.to_base_le(10) {
-            black_box(digit);
-          }
-        });
       probe!("uint", "box", "from_radix_be", $bits, l 1, p 0;
         fn(digits: &[u8]) <$u as UnsignedDigits>::checked_from_radix_be(digits, 10));
       probe!("int", "box", "mul", $bits, l 1, p 0; fn(a: &$i, b: &$i) a * b);
@@ -271,4 +297,31 @@ mod heap {
     16384 => Uint<U16384, Box<[u64; 256]>>;
     32768 => Uint<U32768, Box<[u64; 512]>>;
   }
+}
+
+// The two packed inputs and the wide-word kernel, at the first tree width
+// and at the largest standard width.
+mod limb_output {
+  use core::fmt;
+  use karat::{
+    Uint,
+    typenum::{U2048, U4096, U65536},
+  };
+
+  macro_rules! sample {
+    ($op:literal, $bits:literal, $width:ty, $limb:ty, $n:literal) => {
+      #[cfg(any(not(feature = "alloc"), feature = "small-stack"))]
+      probe!("uint", "operators", $op, $bits, l 0, p 0;
+        fn(a: &Uint<$width, [$limb; $n]>, f: &mut fmt::Formatter<'_>) fmt::Display::fmt(a, f));
+      #[cfg(all(feature = "alloc", not(feature = "small-stack")))]
+      probe!("uint", "box", $op, $bits, l 0, p 0;
+        fn(a: &Uint<$width, std::boxed::Box<[$limb; $n]>>, f: &mut fmt::Formatter<'_>) fmt::Display::fmt(a, f));
+    };
+  }
+  sample!("display_l16", 2048, U2048, u16, 128);
+  sample!("display_l32", 2048, U2048, u32, 64);
+  sample!("display_l128", 4096, U4096, u128, 32);
+  sample!("display_l16", 65536, U65536, u16, 4096);
+  sample!("display_l32", 65536, U65536, u32, 2048);
+  sample!("display_l128", 65536, U65536, u128, 512);
 }
