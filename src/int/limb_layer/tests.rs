@@ -4218,10 +4218,49 @@ macro_rules! limb_layer_tests {
       assert_eq!(decimal_interval(0), (0, 0));
       assert_eq!(decimal_interval(1_923_400_329), (579_001_192, 579_001_193));
       assert_eq!(decimal_interval(u32::MAX - 1), (1_292_913_985, 1_292_913_986));
+    }
+
+    #[test]
+    fn limb_logs_precision_and_error_bound() {
       for e in [0, 63, 64, 65535, 65536, u32::MAX - 1] {
-        let low = u128::from(e) << 48;
-        assert_eq!(log2_lower(1u64 << 63, e), low);
-        assert_eq!(log2_lower(u64::MAX, e), low + (1u128 << 48) - 1);
+        for s in 1..=48 {
+          let low = u128::from(e) << s;
+          assert_eq!(log2_lower(1u64 << 63, e, s), low);
+          assert_eq!(log2_lower(u64::MAX, e, s), low + (1u128 << s) - 1);
+        }
+      }
+      for f in 1..B {
+        for e in [f, 1023, 4095, 65535, u32::MAX - 1] {
+          let s = log_steps(e, f);
+          assert!((1..=38).contains(&s));
+          let target = 64 * (u128::from(e) + 2 * u128::from(f));
+          let scaled = u128::from(f).pow(2) << s;
+          assert!(scaled / 2 < target && target <= scaled, "{e}, {f}, {s}");
+        }
+      }
+      for (e, s) in [(1022, 16), (1023, 17), (4095, 19), (65535, 23), (u32::MAX - 1, 38)] {
+        assert_eq!(log_steps(e, 1), s);
+      }
+      // At 4029 the eighteenth bit rules out 2541. At 4048 the chosen
+      // precision leaves a comparison that 48 fractional bits would avoid.
+      for (e, expected) in [(4029, (2542, 2542)), (4048, (2553, 2554))] {
+        let mut value = [0; (4096 / B) as usize];
+        value[(e / B) as usize] = 1 << (e % B);
+        assert_eq!(log_interval(trim(&value), &[3], e, 1, true), expected);
+        assert_eq!(checked_ilog(&value, &from_u32(3)), Some(expected.1));
+      }
+      // At x = 2^4095 and base 7^20, six bits give a ratio interval
+      // wider than 1/32 even with the actual scaled logarithms.
+      let base = 7u64.pow(20);
+      let f = base.ilog2();
+      if f < B {
+        let s = log_steps(4095, f);
+        assert_eq!(s, 7);
+        for bits in [s - 1, s] {
+          let v = log2_lower(1u64 << 63, 4095, bits);
+          let b = log2_lower(base << base.leading_zeros(), f, bits);
+          assert_eq!(64 * (v + b + 2) < b * (b + 2), bits == s);
+        }
       }
     }
 
@@ -4309,6 +4348,57 @@ macro_rules! limb_layer_tests {
     }
 
     #[test]
+    fn limb_logs_word_base_paths() {
+      let half: Limb = 1 << (B / 2);
+      for b in [3, half - 1, half, half + 1, Limb::MAX] {
+        let (factor, step) = log_group(b);
+        assert_eq!(b.checked_pow(step), Some(factor));
+        assert!(factor.checked_mul(b).is_none());
+      }
+      let three = BigInt::from(3u8);
+      let k = 2 * Limb::MAX.ilog(3);
+      log_at_power::<2>(&three.pow(k), &three, k);
+      for base in [BigInt::from(half - 1), BigInt::from(half + 1)] {
+        log_at_power::<2>(&base.pow(3), &base, 3);
+      }
+      let large = BigInt::from(Limb::MAX);
+      log_at_power::<2>(&large.pow(2), &large, 2);
+      const N: usize = (1024 / B) as usize;
+      let x = [Limb::MAX; N];
+      let base = from_u32::<N>(3);
+      assert_eq!(checked_ilog(&x, &base), Some(646));
+      assert_eq!(checked_ilog_at(&x, &base, Work::Heap), Some(646));
+
+      // All offsets within the group, including a partial group at the low end.
+      let mut a = [0; 133];
+      assert!(log_trim(&a).is_empty());
+      for i in 0..a.len() {
+        a[i] = HIGH;
+        assert_eq!(log_trim(&a), &a[..=i]);
+        a[i] = 0;
+      }
+    }
+
+    #[test]
+    fn limb_logs_around_half_width() {
+      for f in [1u32, 2, B - 1, B, B + 1] {
+        let base = (BigInt::from(1u8) << f) + 1u8;
+        let b = bigint::to_limbs_of::<Limb, 4>(&base, false).unwrap();
+        for e in 2 * f - 1..=2 * f + 2 {
+          let x = BigInt::from(1u8) << e;
+          let value = bigint::to_limbs_of::<Limb, 4>(&x, false).unwrap();
+          if x >= base {
+            assert_eq!(
+              log_interval(trim(&value), trim(&b), e, f, false),
+              ((e / (f + 1)).max(1), e / f),
+            );
+          }
+          assert_eq!(checked_ilog(&value, &b), bigint::ilog(&x, &base));
+        }
+      }
+    }
+
+    #[test]
     fn limb_logs_at_crossovers() {
       if cfg!(miri) {
         log_crossovers::<8>(&[3, 5]);
@@ -4318,11 +4408,14 @@ macro_rules! limb_layer_tests {
       log_at_power::<132>(&b.pow(500), &b, 500);
       let b = BigInt::from(7u64.pow(20));
       log_at_power::<132>(&b.pow(18), &b, 18);
+      if B >= 64 {
+        log_at_power::<132>(&b.pow(19), &b, 19);
+      }
       let b = (BigInt::from(1u8) << (3 * B + 1)) + 1u8;
       log_at_power::<132>(&b.pow(2), &b, 2);
       log_at_power::<132>(&b.pow(9), &b, 9);
       log_crossovers::<132>(&[
-        15, 16, 17, 30, 31, 32, 33, 62, 63, 64, 65, 66, 127, 128, 129, 130,
+        8, 9, 10, 15, 16, 17, 18, 30, 31, 32, 33, 34, 62, 63, 64, 65, 66, 127, 128, 129, 130,
       ]);
       if bigint::tier().is_full() {
         log_crossovers::<1024>(&[255, 256, 257, 511, 512, 513, 1024]);
@@ -4339,7 +4432,8 @@ macro_rules! limb_layer_tests {
       let (lo, hi) = if DECIMAL {
         decimal_interval(e)
       } else {
-        log_interval(x, b, e, slice_bits(b) - 1, log_binary::<false>(x.len(), t))
+        let refine = log_binary::<false>(x.len(), b.len(), t);
+        log_interval(x, b, e, slice_bits(b) - 1, refine)
       };
       assert!(lo <= expected && expected <= hi);
       if lo != hi {
@@ -4408,6 +4502,17 @@ macro_rules! limb_layer_tests {
 
     #[test]
     fn limb_logs_workspace_bounds() {
+      let n = (1024 / B) as usize;
+      assert!(!log_binary::<false>(n, 1, THRESHOLDS));
+      assert!(log_binary::<false>(n + 1, 1, THRESHOLDS));
+      assert!(!log_binary::<false>(n + 1, 1, PLAIN));
+      assert_eq!(log_work::<false>(n, 1, 3, THRESHOLDS), 2 * n);
+      assert_eq!(log_work::<false>(n + 1, 1, 3, PLAIN), 2 * (n + 1));
+      if n + 1 < THRESHOLDS.karatsuba {
+        assert_eq!(log_work::<false>(n + 1, 1, 3, THRESHOLDS), 2 * (n + 1) + 1);
+        assert_eq!(log_work::<false>(n + 1, 2, 3, THRESHOLDS), 2 * (n + 1));
+        assert_eq!(log_work::<false>(n + 1, 2, 2, THRESHOLDS), 4);
+      }
       let limit = if cfg!(miri) { 40 } else { 1024 };
       let mut largest = [0; 2];
       for n in (0..=limit).chain((1056..=8192).step_by(64).filter(|_| bigint::tier().is_full())) {

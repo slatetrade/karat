@@ -1852,7 +1852,7 @@ macro_rules! shared_storage {
         let three = shared(3);
         let maximum = largest();
         assert_eq!(allocates!(WORK, WORK; maximum.ilog10()), 77);
-        assert_eq!(allocates!(WORK, WORK; maximum.ilog(&three)), 161);
+        assert_eq!(allocates!(0, 0; maximum.ilog(&three)), 161);
         assert_eq!(allocates!(0, 0; a.ilog(&three)), 12);
         allocates!(1 + WORK, WORK; a.wrapping_pow(3));
         allocates!(1, 0; a.checked_add(&b));
@@ -3198,7 +3198,7 @@ fn work_stack_matches_cfg() {
 mod working_space {
   use karat::{
     traits::OverflowingOps,
-    typenum::{U2048, U4096, U8192, U16384, U65536},
+    typenum::{U1024, U2048, U4096, U8192, U16384, U65536},
   };
 
   use super::*;
@@ -3336,6 +3336,32 @@ mod working_space {
     let other = usize::from(karat::WORK_STACK < 6 * 8192);
     allocates!(1 + square, square; a.isqrt());
     allocates!(1 + other, other; a.nth_root(5));
+  }
+
+  #[test]
+  fn word_logarithms_use_the_storage_then_the_significant_width() {
+    type Small = Uint<U1024, [u64; 16]>;
+    type Boxed = Uint<U1024, Box<[u64; 16]>>;
+    let base = black_box(Small::from(3u8));
+    let power = black_box(base.pow(646));
+    assert_eq!(allocates!(0, 0; IntegerMath::ilog(&power, &base)), 646);
+    let x = black_box(Boxed::from_limbs(power.to_limbs()));
+    let b = black_box(Boxed::from(3u8));
+    assert_eq!(allocates!(0, 0; x.ilog(&b)), 646);
+
+    // The same value in wider storage needs 32 work limbs. The next
+    // power crosses the binary threshold and needs 17 + 18 limbs.
+    let b = black_box(Boxed4096::from(3u8));
+    let power = |k| {
+      black_box(Boxed4096::from_limbs(
+        Inline4096::from(3u8).pow(k).to_limbs(),
+      ))
+    };
+    let short = power(646);
+    let next = power(647);
+    let work = usize::from(karat::WORK_STACK < 35 * 8);
+    assert_eq!(allocates!(WORK, WORK; short.ilog(&b)), 646);
+    assert_eq!(allocates!(work, work; next.ilog(&b)), 647);
   }
 
   #[test]
