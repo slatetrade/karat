@@ -1819,7 +1819,7 @@ impl<B: FitsBits<R>, R: UintRepr + Clone> FixedInteger for Uint<B, R> {
   #[track_caller]
   fn from_str_radix(src: &str, radix: u32) -> Result<Self, ParseIntError> {
     check_radix(radix);
-    R::from_str_radix_bits(src.as_bytes(), radix, B::U32, Token::new()).map(Self::wrap)
+    R::from_str_radix_bits(src.as_bytes(), radix, B::U32, Token::with_heap(R::HEAP)).map(Self::wrap)
   }
 
   #[cfg(any(feature = "std", feature = "alloc"))]
@@ -1856,7 +1856,7 @@ impl<B: FitsBits<R>, R: IntRepr + Clone> FixedInteger for Int<B, R> {
   #[track_caller]
   fn from_str_radix(src: &str, radix: u32) -> Result<Self, ParseIntError> {
     check_radix(radix);
-    R::from_str_radix_bits(src.as_bytes(), radix, B::U32, Token::new()).map(Self::wrap)
+    R::from_str_radix_bits(src.as_bytes(), radix, B::U32, Token::with_heap(R::HEAP)).map(Self::wrap)
   }
 
   #[cfg(any(feature = "std", feature = "alloc"))]

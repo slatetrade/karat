@@ -1020,6 +1020,17 @@ macro_rules! heap_storage {
       }
 
       #[inline]
+      fn read_base<I: Iterator<Item = u64>>(
+        digits: I,
+        base: u64,
+        be: bool,
+        bits: u32,
+        token: Token,
+      ) -> Option<Self> {
+        <[L; N] as UintCore>::read_base(digits, base, be, bits, token).map(uint)
+      }
+
+      #[inline]
       fn with_be_bytes<T>(&self, bits: u32, read: impl FnOnce(&[u8]) -> T, token: Token) -> T {
         <[L; N] as UintCore>::with_be_bytes(self.borrow(), bits, read, token)
       }

@@ -112,7 +112,7 @@ impl<B: FitsBits<R>, R: UintRepr> FromStr for Uint<B, R> {
   /// radix 10 does, with the errors of the native integers.
   #[inline]
   fn from_str(src: &str) -> Result<Self, ParseIntError> {
-    R::from_str_radix_bits(src.as_bytes(), 10, B::U32, Token::new()).map(Self::wrap)
+    R::from_str_radix_bits(src.as_bytes(), 10, B::U32, Token::with_heap(R::HEAP)).map(Self::wrap)
   }
 }
 
@@ -123,7 +123,7 @@ impl<B: FitsBits<R>, R: IntRepr> FromStr for Int<B, R> {
   /// the radix 10 does, with the errors of the native integers.
   #[inline]
   fn from_str(src: &str) -> Result<Self, ParseIntError> {
-    R::from_str_radix_bits(src.as_bytes(), 10, B::U32, Token::new()).map(Self::wrap)
+    R::from_str_radix_bits(src.as_bytes(), 10, B::U32, Token::with_heap(R::HEAP)).map(Self::wrap)
   }
 }
 

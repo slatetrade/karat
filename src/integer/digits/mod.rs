@@ -9,7 +9,8 @@
 //! for a value outside the width; no digits are zero, and zeros above the value are read. A radix
 //! or a base outside its range panics, reporting the caller, before any digit is read.
 //!
-//! A reader stores its value only once it is known. An iterator owns its
+//! A reader stores its result only after validation. A wide input can take
+//! one temporary block of working space. An output iterator owns its
 //! quotient, inline or in one private allocation for a nonzero heap input.
 
 use core::iter::FusedIterator;
@@ -37,14 +38,6 @@ pub(crate) const fn check_base(base: u64, message: &str) {
   if base < 2 {
     panic!("{}", message);
   }
-}
-
-/// The largest power of `base` in a `u64`, and its exponent: the digits that one division by it
-/// gives. Requires `base >= 2`.
-#[inline]
-const fn chunk_of(base: u64) -> (u64, u32) {
-  let per_chunk = u64::MAX.ilog(base);
-  (base.pow(per_chunk), per_chunk)
 }
 
 /// The number of digits of `base` that a writer reserves for a value of `bit_len` significant
@@ -128,88 +121,6 @@ impl<I: UintCore> Iterator for BaseDigits<I> {
 }
 
 impl<I: UintCore> FusedIterator for BaseDigits<I> {}
-
-/// The value of `digits` in `base`, most significant first, as an integer of `bits` bits, or
-/// `None` if a digit is not below `base` or the value is `2^bits` or more. Requires `base >= 2`.
-fn read_be<I: UintCore>(digits: impl Iterator<Item = u64>, base: u64, bits: u32) -> Option<I> {
-  let (_, per_chunk) = chunk_of(base);
-  let mut value = I::zero(Token::new());
-  // The digits since the last chunk was added, `base` to their number, and their number: the first
-  // two stay at most `base^per_chunk <= u64::MAX`.
-  let (mut chunk, mut scale, mut count) = (0u64, 1u64, 0u32);
-  for digit in digits {
-    if digit >= base {
-      return None;
-    }
-    chunk = chunk * base + digit;
-    scale *= base;
-    count += 1;
-    if count == per_chunk {
-      value = value.checked_mul_add_u64(scale, chunk, bits, Token::new())?;
-      (chunk, scale, count) = (0, 1, 0);
-    }
-  }
-  if count > 0 {
-    value = value.checked_mul_add_u64(scale, chunk, bits, Token::new())?;
-  }
-  Some(value)
-}
-
-/// The value of `digits` in `base`, least significant first, as an integer of `bits` bits, or
-/// `None` if a digit is not below `base` or the value is `2^bits` or more. Requires `base >= 2`.
-fn read_le<I: UintCore>(digits: impl Iterator<Item = u64>, base: u64, bits: u32) -> Option<I> {
-  let (_, per_chunk) = chunk_of(base);
-  let mut value = I::zero(Token::new());
-  // The weight of the next chunk, or `None` once it is `2^bits` or more, as one is at zero bits.
-  let mut weight = I::zero(Token::new()).checked_mul_add_u64(0, 1, bits, Token::new());
-  // The digits since the last chunk was added, weighted by `base` to their position in it, the
-  // weight of the next one, and their number: the first two stay at most `base^per_chunk`.
-  let (mut chunk, mut scale, mut count) = (0u64, 1u64, 0u32);
-  for digit in digits {
-    if digit >= base {
-      return None;
-    }
-    chunk += digit * scale;
-    count += 1;
-    if count == per_chunk {
-      add_chunk(&mut value, &mut weight, chunk, base, count, bits)?;
-      (chunk, scale, count) = (0, 1, 0);
-    } else {
-      scale *= base;
-    }
-  }
-  add_chunk(&mut value, &mut weight, chunk, base, count, bits)?;
-  Some(value)
-}
-
-/// Adds `chunk` times `weight` to `value`, and scales `weight` by `base^count`, or returns `None`
-/// if the sum is `2^bits` or more. A `weight` of `None` is `2^bits` or more, which only a zero
-/// chunk leaves the sum below. Requires `count <= chunk_of(base).1`.
-fn add_chunk<I: UintCore>(
-  value: &mut I,
-  weight: &mut Option<I>,
-  chunk: u64,
-  base: u64,
-  count: u32,
-  bits: u32,
-) -> Option<()> {
-  if chunk != 0 {
-    let term = weight
-      .as_ref()?
-      .checked_mul_add_u64(chunk, 0, bits, Token::new())?;
-    let (sum, overflow) = value.overflowing_add_bits(&term, bits, Token::new());
-    if overflow {
-      return None;
-    }
-    *value = sum;
-  }
-  if count > 0
-    && let Some(current) = weight.as_ref()
-  {
-    *weight = current.checked_mul_add_u64(base.pow(count), 0, bits, Token::new());
-  }
-  Some(())
-}
 
 /// Fill the returned buffer from the right. After d digits the quotient
 /// is below base^(capacity-d), so it fits in the remaining 64-bit words.
@@ -450,8 +361,8 @@ pub trait UnsignedDigits: Sealed + Sized {
   fn to_radix_le(&self, radix: u32) -> std::vec::Vec<u8>;
 }
 
-// The constructors from a slice call the row of the storage, which a heap storage answers with one
-// allocation for a value and none for `None`; the other methods are the inherent ones.
+// The constructors from a slice pass the original storage's working-space
+// policy to the limb layer. The other methods are the inherent ones.
 impl<B: FitsBits<R>, R: UintRepr> UnsignedDigits for Uint<B, R> {
   #[inline]
   #[track_caller]
@@ -461,7 +372,7 @@ impl<B: FitsBits<R>, R: UintRepr> UnsignedDigits for Uint<B, R> {
       256,
       "checked_from_radix_be: radix must lie in the range `[2, 256]`",
     );
-    R::checked_read_digits(digits, true, radix, B::U32, Token::new()).map(Self::wrap)
+    R::checked_read_digits(digits, true, radix, B::U32, Token::with_heap(R::HEAP)).map(Self::wrap)
   }
 
   #[inline]
@@ -472,7 +383,7 @@ impl<B: FitsBits<R>, R: UintRepr> UnsignedDigits for Uint<B, R> {
       256,
       "checked_from_radix_le: radix must lie in the range `[2, 256]`",
     );
-    R::checked_read_digits(digits, false, radix, B::U32, Token::new()).map(Self::wrap)
+    R::checked_read_digits(digits, false, radix, B::U32, Token::with_heap(R::HEAP)).map(Self::wrap)
   }
 
   #[inline]
@@ -543,8 +454,14 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
   #[track_caller]
   pub fn checked_from_base_be<I: IntoIterator<Item = u64>>(digits: I, base: u64) -> Option<Self> {
     check_base(base, "checked_from_base_be: base must be at least 2");
-    let value = read_be::<R::Inline>(digits.into_iter(), base, B::U32)?;
-    Some(Self::wrap(R::from_inline(value, Token::new())))
+    R::read_base(
+      digits.into_iter(),
+      base,
+      true,
+      B::U32,
+      Token::with_heap(R::HEAP),
+    )
+    .map(Self::wrap)
   }
 
   /// Creates an integer from its digits in `base`, least significant first, as
@@ -568,8 +485,14 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
   #[track_caller]
   pub fn checked_from_base_le<I: IntoIterator<Item = u64>>(digits: I, base: u64) -> Option<Self> {
     check_base(base, "checked_from_base_le: base must be at least 2");
-    let value = read_le::<R::Inline>(digits.into_iter(), base, B::U32)?;
-    Some(Self::wrap(R::from_inline(value, Token::new())))
+    R::read_base(
+      digits.into_iter(),
+      base,
+      false,
+      B::U32,
+      Token::with_heap(R::HEAP),
+    )
+    .map(Self::wrap)
   }
 
   /// The digits of the value in `base`, least significant first, without the zeros above the

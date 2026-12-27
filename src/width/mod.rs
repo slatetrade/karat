@@ -464,6 +464,16 @@ mod sealed {
       token: Token,
     ) -> Option<Self>;
 
+    /// Read a one-shot iterator of digits below `base`, checking overflow
+    /// at the end of each group that fits in a u64.
+    fn read_base<I: Iterator<Item = u64>>(
+      digits: I,
+      base: u64,
+      be: bool,
+      bits: u32,
+      token: Token,
+    ) -> Option<Self>;
+
     /// `self * factor + addend` if it has `bits` bits, or `None` otherwise. Requires `bits` to be
     /// at most the bits of the storage.
     fn checked_mul_add_u64(
@@ -1909,9 +1919,9 @@ macro_rules! array_storage {
         src: &[u8],
         radix: u32,
         bits: u32,
-        _: Token,
+        token: Token,
       ) -> Result<Self, ParseIntError> {
-        unsigned::$lower::from_str_radix_bits(src, radix, bits)
+        unsigned::$lower::from_str_radix_bits_at(src, radix, bits, false, token.place())
       }
 
       #[inline]
@@ -1935,9 +1945,20 @@ macro_rules! array_storage {
         big_endian: bool,
         radix: u32,
         bits: u32,
-        _: Token,
+        token: Token,
       ) -> Option<Self> {
-        unsigned::$lower::checked_read_digits(digits, big_endian, radix, bits)
+        unsigned::$lower::checked_read_digits_at(digits, big_endian, radix, bits, token.place())
+      }
+
+      #[inline]
+      fn read_base<I: Iterator<Item = u64>>(
+        digits: I,
+        base: u64,
+        be: bool,
+        bits: u32,
+        token: Token,
+      ) -> Option<Self> {
+        unsigned::$lower::read_base(digits, base, be, bits, token.place())
       }
 
       #[inline]
@@ -2568,9 +2589,9 @@ macro_rules! array_storage {
         src: &[u8],
         radix: u32,
         bits: u32,
-        _: Token,
+        token: Token,
       ) -> Result<Self, ParseIntError> {
-        signed::$upper::from_str_radix_bits(src, radix, bits)
+        unsigned::$lower::from_str_radix_bits_at(src, radix, bits, true, token.place())
       }
 
       // The limbs hold the two's complement of the value and the copies of its sign, which the
@@ -3302,6 +3323,19 @@ macro_rules! native_storage {
         _: Token,
       ) -> Option<Self> {
         int::$uint::checked_read_digits(digits, big_endian, radix, bits)
+      }
+
+      #[inline]
+      fn read_base<I: Iterator<Item = u64>>(
+        digits: I,
+        base: u64,
+        be: bool,
+        bits: u32,
+        _: Token,
+      ) -> Option<Self> {
+        let seed = int::input::Stream::new(digits, base, be, bits).scalar()?;
+        debug_assert!(seed.pending.is_none());
+        Some(seed.value as $uint)
       }
 
       #[inline]

@@ -1131,7 +1131,7 @@ pub(crate) fn parse_unsigned<B: FitsBits<R::Integer>, R: NonZeroUintRepr>(
     src.as_bytes(),
     radix,
     B::U32,
-    Token::new(),
+    Token::with_heap(<R::Integer as UintCore>::HEAP),
   )?;
   if integer.is_zero(Token::new()) {
     return Err(parse_errors::ZERO);
@@ -1152,7 +1152,7 @@ pub(crate) fn parse_signed<B: FitsBits<R::Integer>, R: NonZeroIntRepr>(
     src.as_bytes(),
     radix,
     B::U32,
-    Token::new(),
+    Token::with_heap(<R::Integer as IntCore>::HEAP),
   )?;
   if integer.is_zero(Token::new()) {
     return Err(parse_errors::ZERO);
