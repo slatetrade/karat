@@ -14,6 +14,8 @@ use zerocopy::IntoBytes;
 use crate::layout::Token;
 use pack::Pack;
 
+mod bytes;
+mod integer;
 mod pack;
 
 /// Why archived bytes cannot represent the requested value.
@@ -238,3 +240,37 @@ fn write_bytes<T: Codec>(out: Place<Bytes<T>>, byte: impl Fn(usize) -> u8) {
     value
   });
 }
+
+macro_rules! archives {
+  ($([$($p:ident),*] $ty:ty),+ $(,)?) => {$(
+    #[cfg_attr(docsrs, doc(cfg(feature = "rkyv")))]
+    impl<$($p),*> Archive for $ty where Self: ArchiveValue {
+      type Archived = ArchivedValue<Self>;
+      type Resolver = ();
+
+      fn resolve(&self, _: (), out: Place<Self::Archived>) {
+        munge!(let PackedValue { payload, kind: _ } = out);
+        self.write_field(payload, Token::new());
+      }
+    }
+
+    #[cfg_attr(docsrs, doc(cfg(feature = "rkyv")))]
+    impl<$($p,)* S: Fallible + ?Sized> Serialize<S> for $ty where Self: ArchiveValue {
+      fn serialize(&self, _: &mut S) -> Result<(), S::Error> {
+        Ok(())
+      }
+    }
+  )+};
+}
+
+use crate::{FixedBits, FixedBytes, FixedHash, Int, NonZeroInt, NonZeroUint, Uint};
+
+archives!(
+  [B, R] Uint<B, R>,
+  [B, R] Int<B, R>,
+  [B, R] NonZeroUint<B, R>,
+  [B, R] NonZeroInt<B, R>,
+  [B, R] FixedBits<B, R>,
+  [B, R] FixedBytes<B, R>,
+  [B, R] FixedHash<B, R>,
+);
