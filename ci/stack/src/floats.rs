@@ -28,6 +28,10 @@ macro_rules! formats {
       fn(x: &$float, y: &$float) x.powf(y));
     probe!("float", "inherent", "compound", $bits, l 0, p 1;
       fn(x: &$float, n: i32) x.compound(n));
+    probe!("float", "inherent", "tan", $bits, l 0, p 1;
+      fn(x: &$float) x.tan());
+    probe!("float", "inherent", "sin_cos", $bits, l 0, p 1;
+      fn(x: &$float) x.sin_cos());
     probe!("float", "inherent", "hypot", $bits, l 0, p 1;
       fn(x: &$float, y: &$float) x.hypot(y));
     probe!("float", "inherent", "recip_sqrt", $bits, l 0, p 1;
