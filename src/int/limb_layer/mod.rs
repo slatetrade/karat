@@ -22,6 +22,9 @@
 //! `work_shells!` chooses the working space of the logarithms and the operations modulo a modulus
 //! or a power of two.
 
+mod conversion;
+pub(crate) use conversion::{chunk_tree, output_rows};
+
 /// Writes the shells of one operation of a layer that takes working space, in the module that
 /// invokes it, so that every such operation has the same guards:
 ///
@@ -253,6 +256,8 @@ macro_rules! limb_layer {
 
     /// The type of a limb: an unsigned integer of `B` bits.
     type Limb = $limb;
+
+    $crate::int::limb_layer::output_rows!();
 
     /// The exponent of `TEN_POW`: one limb operation scales by at most this many decimal digits.
     const MAX_STEP: u32 = Limb::MAX.ilog10();
@@ -2769,65 +2774,10 @@ macro_rules! limb_layer {
       if divisor == 0 {
         panic!("attempt to divide by zero");
       }
-      // The value is divided as 64-bit words, two a limb of 128 bits, one a limb of 64, and one for
-      // each `64 / B` limbs of a narrower limb, the top one partial, by the two-by-one step of the
-      // `u64` layer with the reciprocal of the shifted divisor: no division of 128 bits by 64. The
-      // words above the top significant one are zero, and so are their quotients.
-      let len = significant_limbs(value);
-      let mut words = if Limb::BITS == 128 {
-        2 * len
-      } else if Limb::BITS == 64 {
-        len
-      } else {
-        len.div_ceil((u64::BITS / Limb::BITS) as usize)
-      };
-      // The top limb of 128 bits may hold nothing in its high word.
-      if words > 0 && word(value, words - 1) == 0 {
-        words -= 1;
-      }
-      // One word divides as a `u64`, one hardware division, as one limb does in `div_rem_limb`, and
-      // a value of no words as the word zero: neither takes a reciprocal.
-      if words <= 1 {
-        let low = word(value, 0);
-        let mut quotient = [0; N];
-        set_word(&mut quotient, 0, low / divisor);
-        return (quotient, low % divisor);
-      }
-      let shift = divisor.leading_zeros();
-      let d = divisor << shift;
-      let v = $crate::int::unsigned::b64::reciprocal(d);
-      let mut quotient = [0; N];
-      let mut high = word(value, words - 1);
-      // The bits that the shift moves out of the top word start the remainder.
-      let mut remainder = if shift == 0 {
-        0
-      } else {
-        high >> (u64::BITS - shift)
-      };
-      let mut k = words;
-      while k > 0 {
-        k -= 1;
-        let low = if k > 0 { word(value, k - 1) } else { 0 };
-        let digit = if shift == 0 {
-          high
-        } else {
-          high << shift | low >> (u64::BITS - shift)
-        };
-        if remainder == 0 {
-          // As in `div_rem_limb_by`: the word alone, which holds the shifted divisor once or not
-          // at all.
-          let once = digit >= d;
-          set_word(&mut quotient, k, once as u64);
-          remainder = if once { digit - d } else { digit };
-        } else {
-          let (digit_quotient, digit_remainder) =
-            $crate::int::unsigned::b64::div_2by1(remainder, digit, d, v);
-          set_word(&mut quotient, k, digit_quotient);
-          remainder = digit_remainder;
-        }
-        high = low;
-      }
-      (quotient, remainder >> shift)
+      let mut quotient = *value;
+      let words = mag_slice(value).bit_length().div_ceil(64) as usize;
+      let (_, remainder) = div_rem_chunk_assign(&mut quotient, words, divisor);
+      (quotient, remainder)
     }
 
     /// Writes `digit` as the 64-bit word at `index` of `value`, which [`word`] reads, into a value
@@ -3862,7 +3812,10 @@ macro_rules! limb_layer {
       value: &[Limb; N],
       buf: &mut [u8],
     ) -> usize {
-      let mut value = *value;
+      write_digits_owned(*value, buf)
+    }
+
+    const fn write_digits_owned<const N: usize>(mut value: [Limb; N], buf: &mut [u8]) -> usize {
       let mut start = buf.len();
       // `10^MAX_STEP` as the division takes it, with its reciprocal, a constant.
       let (d, shift, v) = POW10_RECIPROCALS[MAX_STEP as usize - 1];
@@ -5751,6 +5704,12 @@ macro_rules! limb_layer {
       let shift = divisor.leading_zeros();
       let d = divisor << shift;
       let v = $reciprocal(d);
+      div_rem_by_in_place(value, d, shift, v)
+    }
+
+    /// Divides a nonempty prefix by a precomputed normalized divisor.
+    const fn div_rem_by_in_place(value: &mut [Limb], d: Limb, shift: u32, v: Limb) -> Limb {
+      let len = value.len();
       let mut remainder = if shift == 0 {
         0
       } else {
@@ -16357,7 +16316,7 @@ macro_rules! limb_layer {
     }
 
     /// The magnitude of `value`, read without a copy.
-    const fn mag_slice<const N: usize>(value: &[Limb; N]) -> $unsigned::MagSlice<'_, true> {
+    pub(crate) const fn mag_slice<const N: usize>(value: &[Limb; N]) -> $unsigned::MagSlice<'_, true> {
       if !is_negative(value) {
         return $unsigned::MagSlice::plain($unsigned::trim(value));
       }

@@ -1,0 +1,350 @@
+//! Shared radix conversion parameters and consumers of little-endian chunks.
+
+use core::fmt::{self, Formatter};
+
+use crate::format::{self, DecimalSource};
+
+/// The tree pays for its powers from 32 significant working words.
+pub(crate) const TREE_WORDS: usize = 32;
+pub(crate) const LEAF: usize = 16;
+
+/// The largest power of two at most floor(2k/3), for k >= 2. Thus each
+/// child has at least a third of the slots and neither has more than 2k/3.
+pub(crate) const fn low_span(k: usize) -> usize {
+  1 << (k - k.div_ceil(3)).ilog2()
+}
+
+/// All chunks below the top have exactly `width` digits, including zero chunks.
+pub(crate) trait ChunkSink {
+  type Result;
+  fn write<L: Copy + Into<u128>>(&mut self, chunks: &[L], width: u32) -> Self::Result;
+}
+
+pub(crate) struct Decimal<'a, 'b> {
+  pub(crate) f: &'a mut Formatter<'b>,
+  pub(crate) negative: bool,
+  pub(crate) marker: Option<u8>,
+}
+
+impl Decimal<'_, '_> {
+  pub(crate) fn bytes(&mut self, digits: &[u8]) -> fmt::Result {
+    match self.marker {
+      Some(marker) => format::write_integer_exp(self.f, self.negative, digits, marker),
+      None => self
+        .f
+        .pad_integral(!self.negative, "", format::ascii(digits)?),
+    }
+  }
+
+  pub(crate) fn scalar(&mut self, x: u128) -> fmt::Result {
+    let mut bytes = [0; 39];
+    let start = decimal_bytes(x, &mut bytes);
+    self.bytes(&bytes[start..])
+  }
+
+  /// Two separate arrays also work on targets where their combined
+  /// length would exceed the maximum size of a single object.
+  pub(crate) fn parts<L: Copy + Into<u128>>(
+    &mut self,
+    low: &[L],
+    high: &[L],
+    width: u32,
+  ) -> fmt::Result {
+    let count = low.len() + high.len();
+    let top = high
+      .last()
+      .or_else(|| low.last())
+      .copied()
+      .expect("a nonzero chunk");
+    let top: u128 = top.into();
+    let len = (count as u32 - 1) * width + top.ilog10() + 1;
+    let digits = Chunks {
+      low,
+      high,
+      width,
+      len,
+    };
+    if let Some(marker) = self.marker {
+      return format::write_integer_exp_from(self.f, self.negative, &digits, marker);
+    }
+    let sign = if self.negative {
+      Some('-')
+    } else {
+      self.f.sign_plus().then_some('+')
+    };
+    format::pad(
+      self.f,
+      sign,
+      "",
+      usize::try_from(len).unwrap_or(usize::MAX),
+      |f| digits.write_range(f, 0, len),
+    )
+  }
+}
+
+impl ChunkSink for Decimal<'_, '_> {
+  type Result = fmt::Result;
+
+  fn write<L: Copy + Into<u128>>(&mut self, chunks: &[L], width: u32) -> fmt::Result {
+    self.parts(chunks, &[], width)
+  }
+}
+
+const fn decimal_bytes(value: u128, buf: &mut [u8]) -> usize {
+  if value <= u64::MAX as u128 {
+    super::u64::write_digits(value as u64, buf)
+  } else {
+    super::u128::write_digits(value, buf)
+  }
+}
+
+struct Chunks<'a, L> {
+  low: &'a [L],
+  high: &'a [L],
+  width: u32,
+  len: u32,
+}
+
+impl<L: Copy + Into<u128>> Chunks<'_, L> {
+  /// Decode the complete group containing `index`, returning its start
+  /// counted from the first digit and its length.
+  fn group(&self, index: u32, buf: &mut [u8; 39]) -> (u32, usize) {
+    let i = (self.len - 1 - index) / self.width;
+    let end = self.len - i * self.width;
+    let start = end.saturating_sub(self.width);
+    let i = i as usize;
+    let value = if i < self.low.len() {
+      self.low[i]
+    } else {
+      self.high[i - self.low.len()]
+    };
+    let n = (end - start) as usize;
+    let first = decimal_bytes(value.into(), &mut buf[..n]);
+    buf[..first].fill(b'0');
+    (start, n)
+  }
+}
+
+impl<L: Copy + Into<u128>> DecimalSource for Chunks<'_, L> {
+  fn digits(&self) -> u32 {
+    self.len
+  }
+
+  fn digit(&self, index: u32) -> u8 {
+    let mut buf = [0; 39];
+    let (start, _) = self.group(index, &mut buf);
+    buf[(index - start) as usize]
+  }
+
+  fn last_other(&self, mut end: u32, byte: u8) -> Option<u32> {
+    let mut buf = [0; 39];
+    while end != 0 {
+      let (start, _) = self.group(end - 1, &mut buf);
+      if let Some(i) = buf[..(end - start) as usize]
+        .iter()
+        .rposition(|&d| d != byte)
+      {
+        return Some(start + i as u32);
+      }
+      end = start;
+    }
+    None
+  }
+
+  fn write_range(&self, f: &mut Formatter<'_>, mut start: u32, end: u32) -> fmt::Result {
+    let mut batch = [0; 128];
+    let mut used = 0;
+    let mut buf = [0; 39];
+    while start < end {
+      let (at, n) = self.group(start, &mut buf);
+      let stop = end.min(at + n as u32);
+      let part = &buf[(start - at) as usize..(stop - at) as usize];
+      if used + part.len() > batch.len() {
+        f.write_str(format::ascii(&batch[..used])?)?;
+        used = 0;
+      }
+      batch[used..used + part.len()].copy_from_slice(part);
+      used += part.len();
+      start = stop;
+    }
+    f.write_str(format::ascii(&batch[..used])?)
+  }
+}
+
+/// Up to 63 bits of an unsigned value at `offset`. The word reader
+/// supplies zeros above the top bit, including a missing high word.
+#[inline]
+pub(crate) fn group_bits(offset: u32, width: u32, word: impl Fn(usize) -> u64) -> u64 {
+  let i = (offset / 64) as usize;
+  let shift = offset % 64;
+  let mut bits = word(i) >> shift;
+  if shift + width > 64 {
+    bits |= word(i + 1) << (64 - shift);
+  }
+  bits & ((1u64 << width) - 1)
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+mod collected {
+  use super::ChunkSink;
+  use std::vec::Vec;
+
+  /// Representation of the digits returned to the caller.
+  #[derive(Clone, Copy)]
+  pub enum OutputKind {
+    /// Lowercase text of the magnitude, with an optional minus.
+    Text,
+    /// Most significant byte digit first.
+    Big,
+    /// Least significant byte digit first.
+    Little,
+  }
+
+  pub(crate) struct Bytes {
+    data: Vec<u8>,
+    kind: OutputKind,
+    negative: bool,
+    radix: u32,
+  }
+
+  impl Bytes {
+    pub(crate) fn new(bits: u32, radix: u32, kind: OutputKind, negative: bool) -> Self {
+      // radix^count >= 2^bits. The sign consumes one additional byte.
+      let count = bits.div_ceil(radix.ilog2()).max(1);
+      let cap = usize::try_from(count)
+        .unwrap_or(usize::MAX)
+        .saturating_add(usize::from(negative));
+      Self {
+        data: Vec::with_capacity(cap),
+        kind,
+        negative,
+        radix,
+      }
+    }
+
+    #[inline]
+    pub(crate) fn push(&mut self, digit: u8) {
+      self.data.push(match self.kind {
+        OutputKind::Text => b"0123456789abcdefghijklmnopqrstuvwxyz"[digit as usize],
+        _ => digit,
+      });
+    }
+
+    fn bits(&mut self, bits: u32, word: impl Fn(usize) -> u64) {
+      let shift = self.radix.ilog2();
+      for i in 0..bits.div_ceil(shift) {
+        self.push(super::group_bits(i * shift, shift, &word) as u8);
+      }
+    }
+
+    pub(crate) fn chunk(&mut self, mut x: u64, width: u32, last: bool) {
+      let base = u64::from(self.radix);
+      for _ in 0..width {
+        let digit = x % base;
+        x /= base;
+        self.push(digit as u8);
+        if last && x == 0 {
+          break;
+        }
+      }
+    }
+
+    pub(crate) fn finish(mut self) -> Vec<u8> {
+      if self.data.is_empty() {
+        self.push(0);
+      }
+      if self.negative {
+        self.data.push(b'-');
+      }
+      if !matches!(self.kind, OutputKind::Little) {
+        self.data.reverse();
+      }
+      self.data
+    }
+  }
+
+  /// Small magnitudes need no working space, even in a wide storage.
+  pub(crate) fn scalar_bytes(mut x: u128, negative: bool, radix: u32, kind: OutputKind) -> Vec<u8> {
+    let bits = u128::BITS - x.leading_zeros();
+    let mut out = Bytes::new(bits, radix, kind, negative);
+    if radix.is_power_of_two() {
+      out.bits(bits, |i| x.unbounded_shr((i as u32) * 64) as u64);
+    } else {
+      if x > u64::MAX as u128 {
+        let (power, width) = super::chunk_of(radix.into());
+        let p = u128::from(power);
+        while x >= p {
+          out.chunk((x % p) as u64, width, false);
+          x /= p;
+        }
+      }
+      out.chunk(x as u64, 64, true);
+    }
+    out.finish()
+  }
+
+  /// Splits a chunk into exactly its allotted digits, except for the
+  /// globally most significant one. Only 128-bit limbs need a wide divide.
+  fn expand<L: Copy + Into<u128>>(chunks: &[L], width: u32, radix: u64, mut emit: impl FnMut(u64)) {
+    for (i, &chunk) in chunks.iter().enumerate() {
+      let last = i + 1 == chunks.len();
+      let mut x: u128 = chunk.into();
+      for _ in 0..width {
+        let digit = if size_of::<L>() <= 8 {
+          let r = x as u64 % radix;
+          x = (x as u64 / radix) as u128;
+          r
+        } else {
+          let r = x % u128::from(radix);
+          x /= u128::from(radix);
+          r as u64
+        };
+        emit(digit);
+        if last && x == 0 {
+          break;
+        }
+      }
+    }
+  }
+
+  impl ChunkSink for Bytes {
+    type Result = ();
+
+    fn write<L: Copy + Into<u128>>(&mut self, chunks: &[L], width: u32) {
+      expand(chunks, width, self.radix.into(), |d| self.push(d as u8));
+    }
+  }
+
+  pub(crate) struct Base<'a> {
+    pub(crate) digits: &'a mut [u64],
+    pub(crate) base: u64,
+  }
+
+  impl ChunkSink for Base<'_> {
+    type Result = usize;
+
+    fn write<L: Copy + Into<u128>>(&mut self, chunks: &[L], width: u32) -> usize {
+      let mut at = self.digits.len();
+      expand(chunks, width, self.base, |d| {
+        at -= 1;
+        self.digits[at] = d;
+      });
+      at
+    }
+  }
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+pub(crate) use collected::{Base, Bytes, OutputKind, scalar_bytes};
+
+/// Largest whole group that fits in a 64-bit word.
+pub(crate) const fn chunk_of(base: u64) -> (u64, u32) {
+  if base == 10 {
+    (10_000_000_000_000_000_000, 19)
+  } else if base >> 32 != 0 {
+    (base, 1)
+  } else {
+    let width = u64::MAX.ilog(base);
+    (base.pow(width), width)
+  }
+}
