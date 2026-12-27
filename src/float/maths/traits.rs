@@ -114,9 +114,11 @@ macro_rules! declare_pairs {
 /// # `f32` and `f64`
 ///
 /// These two have the functions through this trait alone: in every mode, with the same bits on
-/// every target, and without `std`. Those of `std` are faster, but their precision is not specified
-/// and can differ from one platform to the next. Call the ones of this trait fully qualified, as in
-/// `FloatMaths::exp(&x)`: wherever `std` is linked, `x.exp()` is the function of `std`.
+/// every target, and without `std`. (A 32-bit x86 target without SSE2 can quiet a signaling NaN of
+/// these two on the way to a function, as Rust documents it.) Those of `std` are faster, but their
+/// precision is not specified and can differ from one platform to the next. Call the ones of this
+/// trait fully qualified, as in `FloatMaths::exp(&x)`: wherever `std` is linked, `x.exp()` is the
+/// function of `std`.
 ///
 /// ```
 /// use core::f64::consts::E;
