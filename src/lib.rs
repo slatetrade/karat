@@ -534,6 +534,7 @@
 //! byte bound exceeds [`WORK_STACK`], `std` or `alloc` is enabled, and either the call is on a
 //! heap storage (`Box`, `Rc`, `Arc`, or `triomphe::Arc`) or the `small-stack` feature is enabled
 //! for an operator, trait, or non-`const` `widening_mul` call on an inline array storage `[L; N]`.
+//! The fixed arrays for one-limb logarithm bases in the table below stay on the stack.
 //! At most one temporary block is allocated per call and freed before returning (including on
 //! `None`, before `lcm`'s overflow panic, or on unwinding), while short operands whose need fits
 //! in a local stack buffer of at most 1024 bytes (capped at `WORK_STACK`, whose documentation
@@ -581,7 +582,8 @@
 //! Enabling `small-stack` obeys Cargo feature unification across the build graph: if any crate
 //! turns `small-stack` on with `std` or `alloc`, trait, operator, and non-`const` `widening_mul`
 //! calls on **every** crate's inline array integers above `WORK_STACK` place working space on the
-//! heap. Libraries should leave `small-stack` off and let the binary choose it; code that must
+//! heap, with the same exception for the fixed logarithm arrays.
+//! Libraries should leave `small-stack` off and let the binary choose it. Code that must
 //! never allocate can call the inherent `const fn` methods or set `karat_work_stack = "max"`. Under
 //! either target default, integers whose storage holds at most 256 bits and all decimals never
 //! allocate working space. A power computes at the width of its storage, so a power of an integer
@@ -600,7 +602,8 @@
 //! | `isqrt`, `nth_root(2)` and checked forms | 2 arrays (3 from 171 limbs) | 1 | never (up to 65536 bits) | above 4096 bits |
 //! | `nth_root`, `checked_nth_root` for higher degrees | 4 arrays (6 from 63 limbs) | 1 | never (up to 65536 bits) | above 2048 bits |
 //! | `ilog10`, `checked_ilog10` | 1 array (3 from 32 limbs, 5 from 63) | 0 | never (up to 65536 bits) | above 3968 bits |
-//! | `ilog`, `checked_ilog` | 2 arrays (3 from 32 limbs, 5 from 63) | 0 | never (up to 65536 bits) | above 3968 bits |
+//! | `ilog`, `checked_ilog`, one-limb base other than ten, storage up to 1024 bits | 2 stack arrays (256 bytes total at most) | 0 | never | never |
+//! | `ilog`, `checked_ilog` otherwise (ten uses `ilog10`) | 2 arrays (3 from 17 limbs, 5 from 63) | 0 | never (up to 65536 bits) | above 3968 bits |
 //! | `/`, `%`, checked/Euclidean/rounded divisions, `reduce_mod`, `is_multiple_of` | 3 arrays (4 from 128 limbs) | 1–2 | never (up to 65536 bits) | above 2688 bits |
 //! | `gcd`, `lcm`, `checked_lcm` | 4 arrays (5 from 128 limbs, 6 from 658; 0 up to 128 bits) | 1 | never (up to 65536 bits) | above 2048 bits |
 //! | `extended_gcd` | 5 arrays (6 from 32 limbs, 9 from 566; 0 up to 128 bits) | 3 | above 58240 bits | above 1600 bits |
@@ -622,15 +625,19 @@
 //! fit the local buffer above a spill width.
 //!
 //! [`ilog2`](Uint::ilog2), logarithms with a power-of-two base and logarithms decided by their
-//! bounds take no working space. For base ten the bounds come from the highest set bit. For
-//! other bases, wide operands use the leading 64 bits of both numbers to narrow the bounds.
-//! The binary path compares at most one exact power. Shorter values and the stack-only
-//! fallback use successive products over the significant limbs, one array for ten and two for
-//! other bases. Base ten switches to binary powering at 32 limbs (16 with 128-bit limbs).
-//! Other bases also require more than 1024 significant bits. The five-array form starts at
-//! 63 limbs (31 with 128-bit limbs) once both conditions hold. With 64-bit limbs the array
-//! bound passes 1 KiB above 2688 bits, but through 62 limbs the comparison still fits the
-//! local buffer.
+//! bounds take no working space. Base ten uses bounds from the highest set bit and switches to
+//! binary powering at 32 limbs (16 with 128-bit limbs). For other one-limb bases, storages of
+//! at most 1024 bits multiply by the largest power of the base that fits in a limb, then by the
+//! base itself. Their two fixed arrays stay on the stack even on heap storages and at limit zero.
+//!
+//! For bases other than ten the binary path requires more than 1024 significant bits. A base of
+//! more than one limb also requires the value to reach the same limb threshold as for ten.
+//! The leading 64 bits of each operand narrow the bounds, with the precision for a one-limb
+//! base chosen from the two bit lengths. At most one exact power comparison remains. Short
+//! operands of wider storages and the stack-only fallback use successive products over the
+//! significant limbs. The five-array form starts at 63 limbs (31 with 128-bit limbs) once the
+//! binary path applies. With 64-bit limbs the array bound passes 1 KiB above 2688 bits, but
+//! through 62 limbs the comparison still fits the local buffer.
 //!
 //! Most other operations take more arrays at the same lengths for limbs of 64 bits and fewer,
 //! and at about half those lengths for limbs of 128 bits. The last thresholds of `gcd`, `lcm`,
@@ -1649,7 +1656,7 @@ const DEFAULT_WORK_STACK: usize = if cfg!(any(target_os = "none", target_os = "e
   cap_work_stack(65_536)
 };
 
-/// The most bytes of working space that a call able to take the heap keeps on the stack, set by
+/// The stack budget in bytes for working space that can move to the heap, set by
 /// `--cfg karat_work_stack="..."`.
 ///
 /// The default is `1024` (1 KiB) on `target_os = "none"` and `target_os = "espidf"`, and `65_536`
@@ -1660,7 +1667,9 @@ const DEFAULT_WORK_STACK: usize = if cfg!(any(target_os = "none", target_os = "e
 /// A call can take the heap with `std` or `alloc`: one on a heap storage, or, with the
 /// `small-stack` feature, an operator, a trait method or the non-`const` `widening_mul` on an
 /// inline array storage. Where the closed-form byte bound of its working space exceeds
-/// `WORK_STACK`, it allocates that space on the heap and frees it before returning. On a target
+/// `WORK_STACK`, it allocates that space on the heap and frees it before returning. An exception
+/// is `ilog` or `checked_ilog` with a one-limb base other than ten in storage up to 1024 bits.
+/// Its two arrays always stay on the stack and together take at most 256 bytes. On a target
 /// with 16-bit pointers, the divisions, powers, roots, logarithms, the gcd family and arithmetic
 /// modulo a modulus do not keep to `"256"` and `"512"`: a call within the limit can take its
 /// working space from a local buffer of 1024 bytes. An inherent `const fn`, and every call without

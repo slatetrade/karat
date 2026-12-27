@@ -193,7 +193,9 @@ FEATURES
   `small-stack`. The inherent methods of inline integers remain `const fn`s.
 - `Uint` and `Int` narrow wide integer logarithms to at most two possible exponents and decide
   between them by comparing one exact power. `ilog10`, `ilog` and their checked forms follow
-  `WORK_STACK` on heap storages and with `small-stack`. `ilog2` needs no working space.
+  `WORK_STACK` on heap storages and with `small-stack`, except that `ilog` and `checked_ilog` for
+  one-limb bases other than ten in storage up to 1024 bits keep their two arrays on the stack
+  (at most 256 bytes together). `ilog2` needs no working space.
 
 PERFORMANCE
 

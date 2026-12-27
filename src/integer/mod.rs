@@ -223,7 +223,8 @@ mod wrappers;
 /// extended greatest common divisor, [`inv_ring`](Self::inv_ring), the Montgomery products, and the
 /// arithmetic modulo a modulus of [`ModularOps`] move working space above
 /// [`WORK_STACK`](crate::WORK_STACK) to the heap when `std` or `alloc` is enabled (see
-/// [Working space](crate#working-space)).
+/// [Working space](crate#working-space)). For a one-limb base other than ten in storage up to
+/// 1024 bits, `ilog` and `checked_ilog` keep at most 256 bytes of working arrays on the stack.
 ///
 /// ```
 /// # #[cfg(any(feature = "std", feature = "alloc"))]
