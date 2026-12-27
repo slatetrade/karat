@@ -24,6 +24,15 @@
 
 mod conversion;
 pub(crate) use conversion::{chunk_tree, output_rows};
+mod readers;
+#[cfg(any(
+  test,
+  feature = "std",
+  feature = "alloc",
+  not(target_pointer_width = "16")
+))]
+pub(crate) use readers::input_tree;
+pub(crate) use readers::{input_rows, stream_rows};
 
 /// Writes the shells of one operation of a layer that takes working space, in the module that
 /// invokes it, so that every such operation has the same guards:
@@ -258,6 +267,7 @@ macro_rules! limb_layer {
     type Limb = $limb;
 
     $crate::int::limb_layer::output_rows!();
+    $crate::int::limb_layer::input_rows!();
 
     /// The exponent of `TEN_POW`: one limb operation scales by at most this many decimal digits.
     const MAX_STEP: u32 = Limb::MAX.ilog10();
@@ -3885,22 +3895,6 @@ macro_rules! limb_layer {
       append(&value, scale, chunk)
     }
 
-    /// The number of digits of `radix` that a `u64` gathers before they are appended: the largest
-    /// `k` with `radix^k <= u64::MAX`, such as 63 for binary, 19 for decimal, 12 for radix 36 and 7
-    /// for radix 256. Requires `2 <= radix <= 256`.
-    #[inline]
-    const fn chunk_digits(radix: u32) -> u32 {
-      u64::MAX.ilog(radix as u64)
-    }
-
-    /// The value of the digit `byte` in `radix`, an ASCII digit or letter of either case below
-    /// `radix`, as `char::to_digit` reads it, or `None` for every other byte. Requires
-    /// `2 <= radix <= 36`.
-    #[inline]
-    const fn digit_value(byte: u8, radix: u32) -> Option<u32> {
-      (byte as char).to_digit(radix)
-    }
-
     /// `value * scale + add` modulo `2^(B * N)`, and what carried out of the top limb, which is
     /// below `2^64`.
     const fn mul_add_chunk<const N: usize>(
@@ -3952,12 +3946,6 @@ macro_rules! limb_layer {
     /// `InvalidDigit`, unless the digits before it already exceed the limit, which is
     /// `PosOverflow`, or `NegOverflow` if `negative`. No digits are zero. Requires
     /// `2 <= radix <= 36` and `limit <= B * N`, and `limit < B * N` if `power`.
-    ///
-    /// The digits are gathered in a `u64` and appended `chunk_digits(radix)` at a time, each chunk
-    /// with one pass over the limbs. Leading zeros (and `_` separators when allowed) are skipped
-    /// first so padded inputs do not scan the limbs. The value only grows with each digit, so the
-    /// limit checked after each chunk and before a byte that is not a digit gives the error that a
-    /// check after each digit gives.
     pub(crate) const fn parse_magnitude<const N: usize, const UNDERSCORES: bool>(
       digits: &[u8],
       radix: u32,
@@ -3965,49 +3953,13 @@ macro_rules! limb_layer {
       power: bool,
       negative: bool,
     ) -> Result<[Limb; N], ParseIntError> {
-      let mut i = 0;
-      while i < digits.len() && (digits[i] == b'0' || (UNDERSCORES && digits[i] == b'_')) {
-        i += 1;
-      }
-      if i == digits.len() {
-        return Ok([0; N]);
-      }
-      let per_chunk = chunk_digits(radix);
-      let mut value = [0; N];
-      // The digits since the last append, `radix` to their number, and their number: the first
-      // two stay at most `radix^per_chunk <= u64::MAX`.
-      let (mut chunk, mut scale, mut count) = (0, 1, 0);
-      while i < digits.len() {
-        if UNDERSCORES && digits[i] == b'_' {
-          i += 1;
-          continue;
-        }
-        let digit = match digit_value(digits[i], radix) {
-          Some(digit) => digit,
-          // The digits before the byte decide whether an overflow came first.
-          None => {
-            return match append_chunk(&value, scale, chunk, limit, power) {
-              Some(_) => Err(parse_errors::INVALID_DIGIT),
-              None => Err(parse_errors::overflow(negative)),
-            };
-          }
-        };
-        chunk = chunk * radix as u64 + digit as u64;
-        scale *= radix as u64;
-        count += 1;
-        if count == per_chunk {
-          value = match append_chunk(&value, scale, chunk, limit, power) {
-            Some(value) => value,
-            None => return Err(parse_errors::overflow(negative)),
-          };
-          (chunk, scale, count) = (0, 1, 0);
-        }
-        i += 1;
-      }
-      match append_chunk(&value, scale, chunk, limit, power) {
-        Some(value) => Ok(value),
-        None => Err(parse_errors::overflow(negative)),
-      }
+      let src = input::Input::text(digits, radix, UNDERSCORES);
+      let bound = input::Limit {
+        exponent: limit,
+        inclusive: power,
+        negative,
+      };
+      read_inline(src, bound, None)
     }
 
     /// Parses `src`, an optional `+` and the digits of `radix`, as a value of `bits` bits, with the
@@ -4019,70 +3971,28 @@ macro_rules! limb_layer {
       radix: u32,
       bits: u32,
     ) -> Result<[Limb; N], ParseIntError> {
-      match src {
-        [] => Err(parse_errors::EMPTY),
-        [b'+' | b'-'] => Err(parse_errors::INVALID_DIGIT),
-        [b'+', digits @ ..] => parse_magnitude::<N, false>(digits, radix, bits, false, false),
-        digits => parse_magnitude::<N, false>(digits, radix, bits, false, false),
-      }
+      let (input, _) = match input::Input::string(src, radix, bits, false) {
+        Ok(parts) => parts,
+        Err(e) => return Err(e),
+      };
+      parse_magnitude::<N, false>(input.bytes, radix, bits, false, false)
     }
 
     /// The integer whose digits in `radix`, a byte each, are `digits`, most significant first if
     /// `big_endian` and least significant first otherwise, as a value of `bits` bits, or `None` if
     /// a digit is not below `radix` or the value is `2^bits` or more. No digits are zero. Requires
     /// `2 <= radix <= 256` and `bits <= B * N`.
-    ///
-    /// The digits are read from the most significant down, whatever the order of the slice,
-    /// skipping leading zeros first, and appended `chunk_digits(radix)` at a time, as
-    /// [`parse_magnitude`] appends them.
     pub(crate) const fn checked_read_digits<const N: usize>(
       digits: &[u8],
       big_endian: bool,
       radix: u32,
       bits: u32,
     ) -> Option<[Limb; N]> {
-      let mut i = 0;
-      while i < digits.len() {
-        let digit = if big_endian {
-          digits[i]
-        } else {
-          digits[digits.len() - 1 - i]
-        };
-        if digit != 0 {
-          break;
-        }
-        i += 1;
+      let src = input::Input::raw(digits, radix, big_endian);
+      match read_inline(src, input::Limit::new(bits, false, false), None) {
+        Ok(x) => Some(x),
+        Err(_) => None,
       }
-      if i == digits.len() {
-        return Some([0; N]);
-      }
-      let per_chunk = chunk_digits(radix);
-      let mut value = [0; N];
-      // The digits since the last append, `radix` to their number, and their number: the first
-      // two stay at most `radix^per_chunk <= u64::MAX`.
-      let (mut chunk, mut scale, mut count) = (0, 1, 0);
-      while i < digits.len() {
-        let digit = if big_endian {
-          digits[i]
-        } else {
-          digits[digits.len() - 1 - i]
-        };
-        if digit as u32 >= radix {
-          return None;
-        }
-        chunk = chunk * radix as u64 + digit as u64;
-        scale *= radix as u64;
-        count += 1;
-        if count == per_chunk {
-          value = match append_chunk(&value, scale, chunk, bits, false) {
-            Some(value) => value,
-            None => return None,
-          };
-          (chunk, scale, count) = (0, 1, 0);
-        }
-        i += 1;
-      }
-      append_chunk(&value, scale, chunk, bits, false)
     }
 
     /// Returns `true` if `value < 2^bits`: every bit at index `bits` or above is zero.
@@ -15055,7 +14965,7 @@ macro_rules! limb_layer {
       FromFloatError,
       int::{
         float::{self, FloatFormat, Leading, Rounded},
-        order, parse_errors, slice,
+        order, slice,
       },
       layout::Work,
       rounding::RoundingMode,
@@ -15387,23 +15297,16 @@ macro_rules! limb_layer {
       radix: u32,
       bits: u32,
     ) -> Result<[Limb; N], ParseIntError> {
-      let (negative, digits) = match src {
-        [] => return Err(parse_errors::EMPTY),
-        [b'+' | b'-'] => return Err(parse_errors::INVALID_DIGIT),
-        [b'+', digits @ ..] => (false, digits),
-        [b'-', digits @ ..] => (true, digits),
-        digits => (false, digits),
+      let (input, limit) = match $crate::int::input::Input::string(src, radix, bits, true) {
+        Ok(parts) => parts,
+        Err(e) => return Err(e),
       };
-      // Zero bits hold only zero, the one magnitude below `2^0`.
-      let (limit, power) = if bits == 0 {
-        (0, false)
-      } else {
-        (bits - 1, negative)
-      };
-      match $unsigned::parse_magnitude::<N, false>(digits, radix, limit, power, negative) {
+      match $unsigned::parse_magnitude::<N, false>(
+        input.bytes, radix, limit.exponent, limit.inclusive, limit.negative,
+      ) {
         // A magnitude of at most `2^(bits - 1)` negates in `N` limbs to a value whose bits above
         // the width copy its sign.
-        Ok(magnitude) if negative => Ok(wrapping_neg(&magnitude)),
+        Ok(magnitude) if limit.negative => Ok(wrapping_neg(&magnitude)),
         result => result,
       }
     }

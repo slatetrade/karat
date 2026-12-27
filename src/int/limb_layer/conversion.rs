@@ -3,6 +3,14 @@
 
 macro_rules! chunk_tree {
   () => {
+    #[cfg(any(
+      test,
+      feature = "std",
+      feature = "alloc",
+      not(target_pointer_width = "16")
+    ))]
+    $crate::int::limb_layer::input_tree!();
+
     /// A non-power-of-two radix in `3..=255`. The largest power C in one
     /// word has floor(log2 C) >= B-8 since C times the radix no longer fits.
     #[derive(Clone, Copy)]

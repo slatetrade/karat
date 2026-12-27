@@ -1,0 +1,528 @@
+//! Integer input in logical most-significant-first order. A scan borrows
+//! its source and records only the significant prefix and its boundary.
+
+use core::num::ParseIntError;
+
+use super::parse_errors;
+
+#[cfg(any(
+  test,
+  feature = "std",
+  feature = "alloc",
+  not(target_pointer_width = "16")
+))]
+pub(crate) const LEAF: usize = 32;
+
+/// The upper bound is exclusive at 2^exponent, except for a negative
+/// signed magnitude, for which the power itself is representable.
+#[derive(Clone, Copy)]
+pub(crate) struct Limit {
+  pub(crate) exponent: u32,
+  pub(crate) inclusive: bool,
+  pub(crate) negative: bool,
+}
+
+impl Limit {
+  pub(crate) const fn new(bits: u32, signed: bool, negative: bool) -> Self {
+    Self {
+      exponent: if signed { bits.saturating_sub(1) } else { bits },
+      inclusive: negative && bits != 0,
+      negative,
+    }
+  }
+
+  pub(crate) const fn capacity(self) -> u32 {
+    self.exponent + self.inclusive as u32
+  }
+
+  pub(crate) const fn accepts(self, width: u64, single: bool) -> bool {
+    width <= self.exponent as u64 || (self.inclusive && width == self.exponent as u64 + 1 && single)
+  }
+
+  pub(crate) const fn scalar(self, value: u128) -> bool {
+    self.accepts(
+      (128 - value.leading_zeros()) as u64,
+      value.is_power_of_two(),
+    )
+  }
+
+  pub(crate) const fn overflow(self) -> ParseIntError {
+    parse_errors::overflow(self.negative)
+  }
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+  Text,
+  Literal,
+  Big,
+  Little,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Input<'a> {
+  pub(crate) bytes: &'a [u8],
+  pub(crate) radix: u32,
+  kind: Kind,
+}
+
+/// Positions are in logical order. `end` excludes the first invalid byte.
+/// A count above the supplied cap proves overflow without reading a suffix.
+#[derive(Clone, Copy)]
+pub(crate) struct Scan {
+  pub(crate) start: usize,
+  pub(crate) end: usize,
+  pub(crate) count: u64,
+  pub(crate) any: bool,
+  pub(crate) scalar: Option<u128>,
+  first: u32,
+  single: bool,
+}
+
+impl Scan {
+  /// Check the count before multiplying. Literal validation can have
+  /// visited a whole token even if the first few digits already overflow.
+  pub(crate) const fn fits_binary(self, shift: u32, limit: Limit) -> bool {
+    if self.count == 0 {
+      return true;
+    }
+    self.count <= limit.capacity().div_ceil(shift) as u64
+      && limit.accepts(
+        (self.count - 1) * shift as u64 + (32 - self.first.leading_zeros()) as u64,
+        self.single,
+      )
+  }
+}
+
+pub(crate) const SKIP: u32 = 256;
+pub(crate) const INVALID: u32 = 257;
+
+impl<'a> Input<'a> {
+  pub(crate) const fn text(bytes: &'a [u8], radix: u32, separated: bool) -> Self {
+    Self {
+      bytes,
+      radix,
+      kind: if separated { Kind::Literal } else { Kind::Text },
+    }
+  }
+
+  pub(crate) const fn raw(bytes: &'a [u8], radix: u32, be: bool) -> Self {
+    Self {
+      bytes,
+      radix,
+      kind: if be { Kind::Big } else { Kind::Little },
+    }
+  }
+
+  pub(crate) const fn string(
+    bytes: &'a [u8],
+    radix: u32,
+    bits: u32,
+    signed: bool,
+  ) -> Result<(Self, Limit), ParseIntError> {
+    let (negative, digits) = match bytes {
+      [] => return Err(parse_errors::EMPTY),
+      [b'+' | b'-'] => return Err(parse_errors::INVALID_DIGIT),
+      [b'+', tail @ ..] => (false, tail),
+      [b'-', tail @ ..] if signed => (true, tail),
+      digits => (false, digits),
+    };
+    Ok((
+      Self::text(digits, radix, false),
+      Limit::new(bits, signed, negative),
+    ))
+  }
+
+  #[cfg(any(
+    test,
+    feature = "std",
+    feature = "alloc",
+    not(target_pointer_width = "16")
+  ))]
+  pub(crate) const fn is_raw(self) -> bool {
+    matches!(self.kind, Kind::Big | Kind::Little)
+  }
+
+  pub(crate) const fn decimal_text(self) -> bool {
+    self.radix == 10 && matches!(self.kind, Kind::Text)
+  }
+
+  /// Keep padding out of the first group. Even a single leading zero
+  /// could turn a full group into two, costing another array product.
+  #[inline]
+  pub(crate) const fn plain_start(self, known: Option<Scan>) -> usize {
+    if let Some(scan) = known {
+      return scan.start;
+    }
+    let mut i = 0;
+    while i < self.bytes.len() {
+      let padding = match self.kind {
+        Kind::Text => self.bytes[i] == b'0',
+        Kind::Literal => matches!(self.bytes[i], b'0' | b'_'),
+        Kind::Big => self.bytes[i] == 0,
+        Kind::Little => self.bytes[self.bytes.len() - 1 - i] == 0,
+      };
+      if !padding {
+        break;
+      }
+      i += 1;
+    }
+    i
+  }
+
+  #[inline]
+  pub(crate) const fn digit(self, pos: usize) -> u32 {
+    let d = match self.kind {
+      Kind::Big => self.bytes[pos] as u32,
+      Kind::Little => self.bytes[self.bytes.len() - 1 - pos] as u32,
+      Kind::Text | Kind::Literal => {
+        let b = self.bytes[pos];
+        if matches!(self.kind, Kind::Literal) && b == b'_' {
+          return SKIP;
+        }
+        if b.is_ascii_digit() {
+          (b - b'0') as u32
+        } else {
+          let letter = (b | 32).wrapping_sub(b'a');
+          if letter >= 26 {
+            return INVALID;
+          }
+          letter as u32 + 10
+        }
+      }
+    };
+    if d < self.radix { d } else { INVALID }
+  }
+
+  /// Validate a byte before counting it. A later invalid byte cannot
+  /// override overflow of the valid prefix. On a spilling call retain a
+  /// scalar while it fits, so short inputs never need a work block.
+  pub(crate) const fn scan<const SCALAR: bool>(self, cap: u64) -> Scan {
+    let mut s = Scan {
+      start: 0,
+      end: 0,
+      count: 0,
+      any: false,
+      first: 0,
+      single: false,
+      scalar: if SCALAR { Some(0) } else { None },
+    };
+    while s.end < self.bytes.len() {
+      let d = self.digit(s.end);
+      if d == INVALID {
+        break;
+      }
+      s.end += 1;
+      if d == SKIP {
+        continue;
+      }
+      s.any = true;
+      if s.count == 0 {
+        if d == 0 {
+          continue;
+        }
+        s.first = d;
+        s.single = d.is_power_of_two();
+        s.start = s.end - 1;
+      } else if d != 0 {
+        s.single = false;
+      }
+      s.count += 1;
+      if s.count > cap {
+        break;
+      }
+      if SCALAR && let Some(x) = s.scalar {
+        s.scalar = match x.checked_mul(self.radix as u128) {
+          Some(product) => product.checked_add(d as u128),
+          None => None,
+        };
+      }
+    }
+    if s.count == 0 {
+      s.start = s.end;
+    }
+    s
+  }
+
+  /// Read up to `width` digits. On an invalid byte, pos stays on that
+  /// byte and the pending group still participates in the range check.
+  #[inline]
+  pub(crate) const fn group<const DECIMAL: bool>(
+    self,
+    pos: &mut usize,
+    end: usize,
+    width: u32,
+  ) -> (u64, u32) {
+    let mut chunk = 0u64;
+    let mut count = 0;
+    if DECIMAL {
+      while width - count >= 8 && end - *pos >= 8 {
+        let i = *pos;
+        let b = self.bytes;
+        let word = u64::from_le_bytes([
+          b[i],
+          b[i + 1],
+          b[i + 2],
+          b[i + 3],
+          b[i + 4],
+          b[i + 5],
+          b[i + 6],
+          b[i + 7],
+        ]);
+        let Some(group) = decimal_eight(word) else {
+          break;
+        };
+        chunk = chunk * 100_000_000 + group;
+        count += 8;
+        *pos += 8;
+      }
+    }
+    while count < width && *pos < end {
+      if DECIMAL {
+        let d = self.bytes[*pos].wrapping_sub(b'0');
+        if d > 9 {
+          break;
+        }
+        chunk = chunk * 10 + d as u64;
+      } else {
+        let d = self.digit(*pos);
+        if d == INVALID {
+          break;
+        }
+        if d == SKIP {
+          *pos += 1;
+          continue;
+        }
+        chunk = chunk * self.radix as u64 + d as u64;
+      }
+      count += 1;
+      *pos += 1;
+    }
+    (chunk, count)
+  }
+}
+
+/// All eight lanes are ASCII digits exactly when neither biased
+/// expression has a high bit. At the first bad byte, the valid lower
+/// bytes can have propagated neither a carry nor a borrow into it.
+#[inline]
+const fn decimal_eight(word: u64) -> Option<u64> {
+  let digits = word.wrapping_sub(0x3030_3030_3030_3030);
+  if (digits | word.wrapping_add(0x4646_4646_4646_4646)) & 0x8080_8080_8080_8080 != 0 {
+    return None;
+  }
+  // Adjacent digits give two-digit lanes, then four and eight.
+  let pairs = (digits * 10 + (digits >> 8)) & 0x00ff_00ff_00ff_00ff;
+  let quads = (pairs * 100 + (pairs >> 16)) & 0x0000_ffff_0000_ffff;
+  Some((quads & 0xffff) * 10_000 + (quads >> 32))
+}
+
+/// The power and digit count of one working word, 64 or 128 bits.
+#[cfg(any(
+  test,
+  feature = "std",
+  feature = "alloc",
+  not(target_pointer_width = "16")
+))]
+#[derive(Clone, Copy)]
+pub(crate) struct Group {
+  pub(crate) power: u128,
+  pub(crate) width: u32,
+}
+
+#[cfg(any(
+  test,
+  feature = "std",
+  feature = "alloc",
+  not(target_pointer_width = "16")
+))]
+#[derive(Clone, Copy)]
+pub(crate) struct Plan {
+  pub(crate) group: Group,
+  pub(crate) scan: Scan,
+  /// Upper bound on the significant width of an accepted value.
+  pub(crate) bits: u32,
+}
+
+#[cfg(any(
+  test,
+  feature = "std",
+  feature = "alloc",
+  not(target_pointer_width = "16")
+))]
+impl Group {
+  /// One more significant digit would force at least C^ceil(M/log2_floor(C)).
+  pub(crate) const fn cap(self, limit: Limit) -> u64 {
+    limit.capacity().div_ceil(self.power.ilog2()) as u64 * self.width as u64
+  }
+
+  pub(crate) const fn slots(self, scan: Scan) -> usize {
+    scan.count.div_ceil(self.width as u64) as usize
+  }
+}
+
+/// One group at the same boundary at which the streaming API checks
+/// overflow. Invalid digits stop the iterator immediately, even in a group.
+#[derive(Clone, Copy)]
+pub(crate) struct Chunk {
+  pub(crate) scale: u64,
+  pub(crate) value: u64,
+}
+
+pub(crate) struct Stream<I> {
+  digits: I,
+  base: u64,
+  pub(crate) be: bool,
+  pub(crate) bits: u32,
+  pub(crate) factor: u64,
+  width: u32,
+  done: bool,
+}
+
+/// A scalar prefix and the group that first needs a larger accumulator.
+/// For little endian, `gap` counts full groups since the last live weight.
+pub(crate) struct Seed {
+  pub(crate) value: u128,
+  pub(crate) weight: u128,
+  pub(crate) gap: u32,
+  pub(crate) pending: Option<Chunk>,
+}
+
+impl<I: Iterator<Item = u64>> Stream<I> {
+  pub(crate) const fn new(digits: I, base: u64, be: bool, bits: u32) -> Self {
+    let (factor, width) = super::output::chunk_of(base);
+    Self {
+      digits,
+      base,
+      be,
+      bits,
+      factor,
+      width,
+      done: false,
+    }
+  }
+
+  /// A partial last group consumes the first None and must not poll again.
+  pub(crate) fn next_chunk(&mut self) -> Result<Option<Chunk>, ()> {
+    if self.done {
+      return Ok(None);
+    }
+    let (mut scale, mut value) = (1, 0);
+    for _ in 0..self.width {
+      let Some(digit) = self.digits.next() else {
+        self.done = true;
+        break;
+      };
+      if digit >= self.base {
+        return Err(());
+      }
+      if self.be {
+        value = value * self.base + digit;
+      } else {
+        value += digit * scale;
+      }
+      scale *= self.base;
+    }
+    Ok((scale != 1).then_some(Chunk { scale, value }))
+  }
+
+  /// Postpone multiplying a little-endian weight until the next
+  /// nonzero group. A tail of zeros takes no magnitude operations.
+  pub(crate) fn scalar(&mut self) -> Option<Seed> {
+    let mut seed = Seed {
+      value: 0,
+      weight: 1,
+      gap: 0,
+      pending: None,
+    };
+    let limit = Limit::new(self.bits, false, false);
+    while let Some(chunk) = self.next_chunk().ok()? {
+      let next = if self.be {
+        if seed.value == 0 && chunk.value == 0 {
+          continue;
+        }
+        seed
+          .value
+          .checked_mul(chunk.scale as u128)
+          .and_then(|n| n.checked_add(chunk.value as u128))
+      } else {
+        if chunk.value == 0 {
+          seed.gap = seed.gap.saturating_add(1);
+          continue;
+        }
+        if self.past_weight(seed.gap) {
+          return None;
+        }
+        while seed.gap != 0 {
+          let Some(next) = seed.weight.checked_mul(self.factor as u128) else {
+            break;
+          };
+          seed.weight = next;
+          seed.gap -= 1;
+        }
+        if seed.gap != 0 {
+          None
+        } else {
+          seed
+            .weight
+            .checked_mul(chunk.value as u128)
+            .and_then(|n| n.checked_add(seed.value))
+        }
+      };
+      let Some(value) = next else {
+        if self.bits <= 128 {
+          return None;
+        }
+        seed.pending = Some(chunk);
+        return Some(seed);
+      };
+      if !limit.scalar(value) {
+        return None;
+      }
+      seed.value = value;
+      if !self.be {
+        seed.gap = 1;
+      }
+    }
+    Some(seed)
+  }
+
+  /// Every still-pending full group multiplies a positive weight by at
+  /// least 2^floor(log2 factor). Saturating the count cannot hide excess.
+  pub(crate) const fn past_weight(&self, gap: u32) -> bool {
+    gap as u64 * self.factor.ilog2() as u64 >= self.bits as u64
+  }
+
+  /// For a binary base, append groups from low positions upward. In
+  /// big endian reverse the bits of each group so the whole result can
+  /// be reversed once, after its significant length becomes known.
+  pub(crate) fn next_bits(&mut self, pos: &mut u32) -> Result<Option<(u32, u64)>, ()> {
+    while let Some(chunk) = self.next_chunk()? {
+      let width = chunk.scale.trailing_zeros();
+      let live = u64::BITS - chunk.value.leading_zeros();
+      let start = *pos;
+      if self.be {
+        let take = if start == 0 { live } else { width };
+        if take == 0 {
+          continue;
+        }
+        if take > self.bits - start {
+          return Err(());
+        }
+        *pos += take;
+        return Ok(Some((start, chunk.value.reverse_bits() >> (64 - take))));
+      }
+      if live > self.bits - start {
+        return Err(());
+      }
+      *pos = start.saturating_add(width).min(self.bits);
+      if live != 0 {
+        return Ok(Some((start, chunk.value)));
+      }
+    }
+    Ok(None)
+  }
+}
+
+#[cfg(test)]
+mod tests;
