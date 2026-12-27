@@ -216,7 +216,7 @@ mod wrappers;
 /// heap storage of any widths and signs, and the functions of the cast traits take a borrowed
 /// source, as in `u256::widen_from(&x)`, which copies the limbs and leaves `x` whole.
 ///
-/// Results cross the stack by value. Text formatting computes on the stack.
+/// Results cross the stack by value. Decimal output can move its working space to the heap.
 /// The [stack table](crate#stack) gives measured examples at each width. Multiplication,
 /// division, remainder, exponentiation, [`isqrt`](Self::isqrt), [`nth_root`](Self::nth_root),
 /// [`ilog`](Self::ilog), [`ilog10`](Self::ilog10), greatest common divisor, least common multiple,
@@ -559,15 +559,16 @@ mod wrappers;
 /// `UpperHex` write the digits of the value, and the exponent formats `LowerExp` and `UpperExp` its
 /// scientific notation, both with every flag as the native integers have it: in particular, the
 /// precision of `{:e}` rounds the digits after the first half to even, which
-/// [`Decimal`](crate::Decimal) never does. Nothing allocates: a native storage writes as its native
-/// integer does, and an array writes its radix digits through a buffer of 64 bytes and its decimal
-/// digits through the buffer of `Display`, on the stack.
+/// [`Decimal`](crate::Decimal) never does. A native storage uses its native formatter. An array
+/// writes radix digits through a buffer of 64 bytes. Wide decimal and exponent formats use
+/// [working space](crate#working-space) and stream the digits to the formatter in batches.
 ///
 /// With the `std` or the `alloc` feature, [`to_str_radix`](Self::to_str_radix) returns the text
 /// that `from_str_radix` reads back as a `String`, in any radix from 2 to 36, with lowercase
 /// letters and `"0"` for zero, and panics for another radix. The radixes 2, 8, 16 and 10 give the
 /// texts of `{:b}`, `{:o}`, `{:x}` and `Display`, so `to_str_radix(10)` is the form of `Display`'s
-/// text whose digits are on the heap. It allocates the `String` alone, once, on every storage. For
+/// text whose digits are on the heap. The `String` takes one allocation. A nonbinary radix can
+/// also take one temporary block of [working space](crate#working-space). For
 /// [`Int`] it writes `-` and the digits of the magnitude, where the radix formats write the bits:
 /// `{:x}` of [`i7`](crate::i7) -1 is `7f`, and `to_str_radix(16)` is `-1`.
 ///
@@ -719,7 +720,7 @@ mod wrappers;
 /// as the words of another representation or runs of decimal digits. Each returns `None` for a
 /// digit that is not below the base and for a value above `MAX`; no digits are zero, and zeros
 /// above the value are read. [`to_base_le`](Self::to_base_le) returns the digits of a value, least
-/// significant first, as an iterator that holds what is left of the value and allocates nothing.
+/// significant first, as an iterator that owns what is left of the value.
 /// With the `std` or the `alloc` feature, [`to_base_be`](Self::to_base_be) returns them most
 /// significant first, from a `Vec`, and [`to_radix_be`](Self::to_radix_be) and
 /// [`to_radix_le`](Self::to_radix_le) return the digits of a radix as bytes in a `Vec`; without
@@ -737,18 +738,15 @@ mod wrappers;
 /// | `to_le_bytes_trimmed_vec`, `to_be_bytes_trimmed_vec` | no byte |
 /// | `to_str_radix` | `"0"` |
 ///
-/// On an inline storage, the constructors and `to_base_le` allocate nothing, and the other writers
-/// allocate their `Vec` once, with the capacity that the digits need, which for zero in
-/// `to_base_be` is none. On a heap storage, a constructor allocates the integer that it returns,
-/// and nothing when it returns `None`; `to_base_le` allocates nothing, and the writers their `Vec`
-/// alone.
+/// A constructor allocates only the heap integer it returns. `to_base_le` makes a private copy,
+/// with one allocation for a nonzero heap integer and none otherwise. It advances without
+/// allocating. The collected writers reserve one `Vec` for a nonempty result and may use one
+/// temporary block of [working space](crate#working-space).
 ///
-/// A writer divides the value by the largest power of the base in a `u64` once for each run of
-/// that many digits, and a reader multiplies by it, so a value of `n` limbs and `d` digits costs
-/// about `n * d / k` limb operations, where `k` is the digits of such a run: 19 for decimal, 7 for
-/// the radix 256 and 1 for a base of `2^32` or more. A wide value thus costs time quadratic in its
-/// width, as its text does; the constants of the widest widths may need the attribute of the
-/// section [Text](Uint#text).
+/// Power-of-two bases read groups of bits directly. The lazy iterator divides the remaining
+/// words once per group of other digits that fits in a `u64`. Wide collected output through
+/// base 256 can split the value by powers of the base and convert the parts independently.
+/// For large constants see [Text](Uint#text).
 ///
 /// The `const fn`s are one function of each inline storage, so `Uint::checked_from_radix_be(..)`
 /// with only an expected type, and no storage named, is ambiguous (E0034), as
@@ -3734,12 +3732,11 @@ macro_rules! integer_traits {
     {
       /// Writes the value in decimal, honoring width, fill, alignment, `+` and `0` as integers do.
       ///
-      /// A native integer writes its value as the native integer does. In an array, the digits take
-      /// a stack buffer of `3 * N`, `5 * N`, `10 * N`, `20 * N` or `39 * N` bytes for limbs of 8,
-      /// 16, 32, 64 or 128 bits, and time quadratic in `N`.
+      /// A native integer uses its native formatter. Large arrays split the magnitude into
+      /// groups of decimal digits by divide and conquer when the working space permits.
       #[inline]
       fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.repr.fmt_decimal(f, Token::new())
+        self.repr.fmt_decimal(f, Token::with_heap(R::HEAP))
       }
     }
 

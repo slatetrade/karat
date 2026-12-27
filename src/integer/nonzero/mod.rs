@@ -1081,7 +1081,7 @@ macro_rules! nonzero_traits {
       fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         <R::Integer as $core>::with_nonzero(
           &self.value.repr,
-          |integer| integer.fmt_decimal(f, Token::new()),
+          |integer| integer.fmt_decimal(f, Token::with_heap(<R::Integer as $core>::HEAP)),
           Token::new(),
         )
       }
@@ -1223,7 +1223,7 @@ macro_rules! nonzero_formats {
       fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         <R::Integer as UintCore>::with_nonzero(
           &self.value.repr,
-          |integer| integer.fmt_exp($upper, f, Token::new()),
+          |integer| integer.fmt_exp($upper, f, Token::with_heap(<R::Integer as UintCore>::HEAP)),
           Token::new(),
         )
       }
@@ -1235,7 +1235,7 @@ macro_rules! nonzero_formats {
       fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         <R::Integer as IntCore>::with_nonzero(
           &self.value.repr,
-          |integer| integer.fmt_exp($upper, f, Token::new()),
+          |integer| integer.fmt_exp($upper, f, Token::with_heap(<R::Integer as IntCore>::HEAP)),
           Token::new(),
         )
       }

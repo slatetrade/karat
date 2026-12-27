@@ -335,6 +335,26 @@ mod sealed {
     /// itself for a native integer or an array of limbs, and the array of a heap storage.
     type Inline: UintCore;
 
+    /// Privately owned quotient of the low-to-high digit iterator.
+    type DigitState;
+
+    /// Make a private copy for a nonempty iterator.
+    fn digit_state(&self, token: Token) -> Self::DigitState;
+    /// Read a zero-extended word of the copy.
+    fn digit_word(state: &Self::DigitState, index: usize, token: Token) -> u64;
+    /// Divide the live words and return the remaining length and remainder.
+    fn take_chunk(
+      state: &mut Self::DigitState,
+      words: usize,
+      divisor: u64,
+      token: Token,
+    ) -> (usize, u64);
+
+    /// Fill a suffix of `digits` using the output tree, returning its start,
+    /// or `None` when the caller should divide in the digit buffer instead.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    fn base_tree(&self, base: u32, digits: &mut [u64], token: Token) -> Option<usize>;
+
     /// The working space that the steps of a fold of products share, which
     /// [`overflowing_mul_bits_in_fold`](Self::overflowing_mul_bits_in_fold) takes: nothing for a
     /// native integer, and for an array of limbs at most one heap block, which the first step whose
@@ -387,6 +407,15 @@ mod sealed {
     /// the flags of `f` as integers do: a precision below the digits after the first rounds them
     /// half to even.
     fn fmt_exp(&self, upper: bool, f: &mut fmt::Formatter<'_>, token: Token) -> fmt::Result;
+
+    /// Magnitude digits, with the sign only for text. The caller has validated the radix.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    fn radix_bytes(
+      &self,
+      radix: u32,
+      kind: crate::int::output::OutputKind,
+      token: Token,
+    ) -> std::vec::Vec<u8>;
 
     /// The value of `src`, an optional `+` and the digits of `radix`, as an integer of `bits` bits,
     /// or the error of the native `from_str_radix`. Requires `2 <= radix <= 36` and `bits` to be at
@@ -979,6 +1008,15 @@ mod sealed {
     /// the flags of `f` as integers do: a precision below the digits after the first rounds them
     /// half to even.
     fn fmt_exp(&self, upper: bool, f: &mut fmt::Formatter<'_>, token: Token) -> fmt::Result;
+
+    /// Magnitude digits, with the sign only for text. The caller has validated the radix.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    fn radix_bytes(
+      &self,
+      radix: u32,
+      kind: crate::int::output::OutputKind,
+      token: Token,
+    ) -> std::vec::Vec<u8>;
 
     /// The value of `src`, an optional `+` or `-` and the digits of `radix`, as an integer of
     /// `bits` bits in two's complement, or the error of the native `from_str_radix`. Requires
@@ -1771,6 +1809,28 @@ macro_rules! array_storage {
     }
 
     impl<const N: usize> UintCore for [$limb; N] {
+      type DigitState = Self;
+
+      #[inline]
+      fn digit_state(&self, _: Token) -> Self {
+        *self
+      }
+
+      #[inline]
+      fn digit_word(state: &Self, index: usize, _: Token) -> u64 {
+        unsigned::$lower::word(state, index)
+      }
+
+      #[inline]
+      fn take_chunk(state: &mut Self, words: usize, divisor: u64, _: Token) -> (usize, u64) {
+        unsigned::$lower::div_rem_chunk_assign(state, words, divisor)
+      }
+
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      fn base_tree(&self, base: u32, digits: &mut [u64], token: Token) -> Option<usize> {
+        unsigned::$lower::base_tree(self, base, digits, token.place())
+      }
+
       type Complement = Self;
       type NonZeroStorage = Self;
       type Inline = Self;
@@ -1817,8 +1877,8 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn fmt_decimal(&self, f: &mut fmt::Formatter<'_>, _: Token) -> fmt::Result {
-        fmt_magnitude::<_, N, { unsigned::$lower::DIGITS_PER_LIMB }>(self, unsigned::$lower::write_digits_into, true, f)
+      fn fmt_decimal(&self, f: &mut fmt::Formatter<'_>, token: Token) -> fmt::Result {
+        unsigned::$lower::fmt_magnitude::<N, false>(unsigned::$lower::mag_slice(self), f, None, token.place())
       }
 
       #[inline]
@@ -1829,18 +1889,19 @@ macro_rules! array_storage {
         f: &mut fmt::Formatter<'_>,
         _: Token,
       ) -> fmt::Result {
-        format::write_pow2(self, shift, upper, f)
+        format::write_pow2(self, None, shift, upper, f)
       }
 
       #[inline]
-      fn fmt_exp(&self, upper: bool, f: &mut fmt::Formatter<'_>, _: Token) -> fmt::Result {
-        fmt_magnitude_exp::<_, N, { unsigned::$lower::DIGITS_PER_LIMB }>(
-          self,
-          unsigned::$lower::write_digits_into,
-          true,
-          upper,
-          f,
+      fn fmt_exp(&self, upper: bool, f: &mut fmt::Formatter<'_>, token: Token) -> fmt::Result {
+        unsigned::$lower::fmt_magnitude::<N, false>(
+          unsigned::$lower::mag_slice(self), f, Some(if upper { b'E' } else { b'e' }), token.place(),
         )
+      }
+
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      fn radix_bytes(&self, radix: u32, kind: int::output::OutputKind, token: Token) -> std::vec::Vec<u8> {
+        unsigned::$lower::radix_bytes::<N, false>(unsigned::$lower::mag_slice(self), radix, kind, token.place())
       }
 
       #[inline]
@@ -2473,13 +2534,8 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn fmt_decimal(&self, f: &mut fmt::Formatter<'_>, _: Token) -> fmt::Result {
-        fmt_magnitude::<_, N, { unsigned::$lower::DIGITS_PER_LIMB }>(
-          &signed::$upper::unsigned_abs(self),
-          unsigned::$lower::write_digits_into,
-          !signed::$upper::is_negative(self),
-          f,
-        )
+      fn fmt_decimal(&self, f: &mut fmt::Formatter<'_>, token: Token) -> fmt::Result {
+        unsigned::$lower::fmt_magnitude::<N, true>(signed::$upper::mag_slice(self), f, None, token.place())
       }
 
       #[inline]
@@ -2491,18 +2547,20 @@ macro_rules! array_storage {
         f: &mut fmt::Formatter<'_>,
         _: Token,
       ) -> fmt::Result {
-        format::write_pow2(&signed::$upper::cast_unsigned_bits(self, bits), shift, upper, f)
+        let width = signed::$upper::is_negative(self).then_some(bits);
+        format::write_pow2(self, width, shift, upper, f)
       }
 
       #[inline]
-      fn fmt_exp(&self, upper: bool, f: &mut fmt::Formatter<'_>, _: Token) -> fmt::Result {
-        fmt_magnitude_exp::<_, N, { unsigned::$lower::DIGITS_PER_LIMB }>(
-          &signed::$upper::unsigned_abs(self),
-          unsigned::$lower::write_digits_into,
-          !signed::$upper::is_negative(self),
-          upper,
-          f,
+      fn fmt_exp(&self, upper: bool, f: &mut fmt::Formatter<'_>, token: Token) -> fmt::Result {
+        unsigned::$lower::fmt_magnitude::<N, true>(
+          signed::$upper::mag_slice(self), f, Some(if upper { b'E' } else { b'e' }), token.place(),
         )
+      }
+
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      fn radix_bytes(&self, radix: u32, kind: int::output::OutputKind, token: Token) -> std::vec::Vec<u8> {
+        unsigned::$lower::radix_bytes::<N, true>(signed::$upper::mag_slice(self), radix, kind, token.place())
       }
 
       #[inline]
@@ -3111,6 +3169,35 @@ macro_rules! native_storage {
     }
 
     impl UintCore for $uint {
+      type DigitState = Self;
+
+      #[inline]
+      fn digit_state(&self, _: Token) -> Self {
+        *self
+      }
+
+      #[inline]
+      fn digit_word(state: &Self, index: usize, _: Token) -> u64 {
+        int::$uint::word(*state, index)
+      }
+
+      #[inline]
+      fn take_chunk(state: &mut Self, _: usize, divisor: u64, _: Token) -> (usize, u64) {
+        let (q, r) = int::$uint::div_rem_chunk(*state, divisor);
+        *state = q;
+        (($uint::BITS - q.leading_zeros()).div_ceil(64) as usize, r)
+      }
+
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      fn base_tree(&self, _: u32, _: &mut [u64], _: Token) -> Option<usize> {
+        None
+      }
+
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      fn radix_bytes(&self, radix: u32, kind: int::output::OutputKind, _: Token) -> std::vec::Vec<u8> {
+        int::output::scalar_bytes(*self as u128, false, radix, kind)
+      }
+
       type Complement = $int;
       type NonZeroStorage = core::num::NonZero<$uint>;
       type Inline = Self;
@@ -3753,6 +3840,11 @@ macro_rules! native_storage {
     }
 
     impl IntCore for $int {
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      fn radix_bytes(&self, radix: u32, kind: int::output::OutputKind, _: Token) -> std::vec::Vec<u8> {
+        int::output::scalar_bytes((*self).unsigned_abs() as u128, *self < 0, radix, kind)
+      }
+
       type Magnitude = $uint;
       type NonZeroStorage = core::num::NonZero<$int>;
       type Inline = Self;
@@ -4854,53 +4946,6 @@ pub(crate) fn u128_of_words(word: impl Fn(usize) -> u64, bits: u32) -> u128 {
   } else {
     low
   }
-}
-
-/// The result of `write` on the decimal digits of `magnitude`, without leading zeros (zero is a
-/// single `0`), which `write_digits_into` writes to a buffer on the stack of `DIGITS` bytes for
-/// each limb. Requires each limb to add at most `DIGITS` digits.
-fn with_digits<L, const N: usize, const DIGITS: usize, T>(
-  magnitude: &[L; N],
-  write_digits_into: impl FnOnce(&[L; N], &mut [u8]) -> usize,
-  write: impl FnOnce(&[u8]) -> T,
-) -> T {
-  // No limbs hold only zero, and leave no room in the buffer for its digit.
-  if N == 0 {
-    return write(b"0");
-  }
-  let mut buf = [[0; DIGITS]; N];
-  let buf = buf.as_flattened_mut();
-  let start = write_digits_into(magnitude, buf);
-  write(&buf[start..])
-}
-
-/// Writes `magnitude` in decimal with `write_digits_into`, negative unless `is_nonnegative`,
-/// honoring the flags of `f` as integers do. Requires each limb to add at most `DIGITS` digits.
-fn fmt_magnitude<L, const N: usize, const DIGITS: usize>(
-  magnitude: &[L; N],
-  write_digits_into: impl FnOnce(&[L; N], &mut [u8]) -> usize,
-  is_nonnegative: bool,
-  f: &mut fmt::Formatter<'_>,
-) -> fmt::Result {
-  with_digits::<L, N, DIGITS, _>(magnitude, write_digits_into, |digits| {
-    f.pad_integral(is_nonnegative, "", format::ascii(digits)?)
-  })
-}
-
-/// Writes `magnitude`, whose decimal digits `write_digits_into` writes, negative unless
-/// `is_nonnegative`, in scientific notation with `E` if `upper` and `e` otherwise, honoring the
-/// flags of `f` as integers do. Requires each limb to add at most `DIGITS` digits.
-fn fmt_magnitude_exp<L, const N: usize, const DIGITS: usize>(
-  magnitude: &[L; N],
-  write_digits_into: impl FnOnce(&[L; N], &mut [u8]) -> usize,
-  is_nonnegative: bool,
-  upper: bool,
-  f: &mut fmt::Formatter<'_>,
-) -> fmt::Result {
-  let marker = if upper { b'E' } else { b'e' };
-  with_digits::<L, N, DIGITS, _>(magnitude, write_digits_into, |digits| {
-    format::write_integer_exp(f, !is_nonnegative, digits, marker)
-  })
 }
 
 /// Writes the native unsigned integer `value` in the radix `2^shift` with its own radix format,
