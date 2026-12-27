@@ -5841,7 +5841,9 @@ mod with_scale {
     check(Rounded::<_, HalfEven>::new(scaled), 4, 0);
     #[cfg(any(feature = "std", feature = "alloc"))]
     {
+      type Empty = Uint<U0, Box<[u64; 0]>>;
       type Wide = Uint<U4096, Box<[u64; 64]>>;
+      check(<Empty as FixedInteger>::zero(), 0, 0);
       check(<Wide as FixedInteger>::max_value(), 512, 1);
       let mut input = &[0u8; 512][..];
       let mut reader = parity_scale_codec::MemTrackingInput::new(&mut input, 1);

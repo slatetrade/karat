@@ -1,6 +1,8 @@
 //! Integers use native PyO3 conversions through 128 bits and one byte string above that.
 
 use pyo3::{
+  PyTypeInfo,
+  exceptions::{PyOverflowError, PyTypeError},
   prelude::*,
   types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyString},
 };
@@ -15,6 +17,21 @@ fn wrong_type() -> PyErr {
   expected("expected an int or an object with __index__")
 }
 
+// A refusal from a CPython intrinsic has no Python frame at this boundary. In particular,
+// a Python __index__ can itself raise TypeError. Keep its exception and traceback intact.
+fn translate<E: PyTypeInfo>(
+  py: Python<'_>,
+  replacement: fn() -> PyErr,
+) -> impl FnOnce(PyErr) -> PyErr {
+  move |error: PyErr| {
+    if error.value(py).is_exact_instance_of::<E>() && error.traceback(py).is_none() {
+      replacement()
+    } else {
+      error
+    }
+  }
+}
+
 fn integer<'py>(obj: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyInt>> {
   if obj.is_instance_of::<PyBool>() {
     return Err(wrong_type());
@@ -27,11 +44,11 @@ fn integer<'py>(obj: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyInt>> {
   }
   // The index protocol looks up the special method on the type, bypassing instance
   // attributes. Never retry it after an exception or a bad result.
-  let result = obj
-    .py()
+  let py = obj.py();
+  let result = py
     .import("_operator")?
     .call_method1("index", (obj,))
-    .map_err(|_| wrong_type())?;
+    .map_err(translate::<PyTypeError>(py, wrong_type))?;
   if result.is_instance_of::<PyBool>() {
     return Err(wrong_type());
   }
@@ -43,7 +60,10 @@ pub(super) fn check_size(n: &Bound<'_, PyInt>, bits: u32) -> PyResult<()> {
     .py()
     .get_type::<PyInt>()
     .call_method1("bit_length", (n,))?;
-  if size.extract::<u64>().map_err(|_| range())? > u64::from(bits) {
+  let size = size
+    .extract::<u64>()
+    .map_err(translate::<PyOverflowError>(n.py(), range))?;
+  if size > u64::from(bits) {
     return Err(range());
   }
   Ok(())
@@ -69,26 +89,31 @@ fn signed_arg(py: Python<'_>, signed: bool) -> PyResult<Bound<'_, PyDict>> {
 }
 
 fn read<T: IntegerBytes>(obj: &Bound<'_, PyAny>, bits: u32, signed: bool) -> PyResult<T> {
+  let py = obj.py();
   let n = integer(obj)?;
   check_size(&n, bits)?;
   if bits <= 128 {
     let n = exact(&n)?;
     macro_rules! native {
       ($ty:ty) => {{
-        let value = n.extract::<$ty>().map_err(|_| range())?;
+        let value = n
+          .extract::<$ty>()
+          .map_err(translate::<PyOverflowError>(py, range))?;
         T::checked_from_le_slice(&value.to_le_bytes())
       }};
     }
     return match (bits <= 64, signed) {
       (true, false) => native!(u64),
       (true, true) => native!(i64),
+      // Some PyO3 paths report a negative u128 as ValueError. Check the exact int's
+      // sign first, without calling a subclass's comparison or catching ValueError.
+      (false, false) if n.lt(0)? => None,
       (false, false) => native!(u128),
       (false, true) => native!(i128),
     }
     .ok_or_else(range);
   }
 
-  let py = obj.py();
   let bytes = py
     .get_type::<PyInt>()
     .call_method(
@@ -96,7 +121,7 @@ fn read<T: IntegerBytes>(obj: &Bound<'_, PyAny>, bits: u32, signed: bool) -> PyR
       (&n, T::BYTES, "little"),
       Some(&signed_arg(py, signed)?),
     )
-    .map_err(|_| range())?;
+    .map_err(translate::<PyOverflowError>(py, range))?;
   let bytes = bytes.cast::<PyBytes>().map_err(|_| conversion())?;
   // to_bytes checks the rounded byte width. Check the declared width as well.
   T::checked_from_le_slice(bytes.as_bytes()).ok_or_else(range)

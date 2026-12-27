@@ -196,8 +196,12 @@ FEATURES
 - With `parity-scale-codec`, the fixed Borsh layouts except floats are also SCALE layouts, with
   memory tracking on decode.
 - With `ndarray`, integers, decimals, floats and their arithmetic wrappers are scalar right operands.
+- With `defmt` on bare metal, integers through 128 bits use native formats. Wider integers,
+  decimals, bytes, hashes, bits, floats, rounding modes and errors send their `Display` text.
 - With `pyo3`, integers, decimals, bytes, bits, hashes and floats convert to and from Python
   objects without rounding. Hashes accept either case and write lowercase. Arithmetic wrappers
+  support any value with the corresponding PyO3 conversion. Exceptions raised in Python by
+  `__index__` keep their type and traceback.
   support any value with the corresponding PyO3 conversion.
 - With `rkyv`, integers, decimals, bits, bytes, hashes, floats, rounding modes and their wrappers
   have fixed-width archives. `access` checks the structure. Use `checked()` to validate the value

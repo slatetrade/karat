@@ -1267,7 +1267,8 @@
 //!
 //! `Encode`, `EncodeLike`, `Decode`, `DecodeWithMemTracking` and `MaxEncodedLen` work across
 //! storages. The reader checks padding, sign extension, nonzero values and decimal bounds before
-//! allocating the result. `using_encoded` can use a stack buffer the size of the inline storage.
+//! allocating the result. A boxed value counts toward the depth limit even if the box holds
+//! zero bytes. `using_encoded` can use a stack buffer the size of the inline storage.
 //! Use `encode_to` to stream wide integers. For untrusted collections, bound the element count
 //! separately, especially for zero-bit values that consume no input.
 //!
@@ -1312,6 +1313,30 @@
 //! assert_eq!(a.sum().value(), 7);
 //! assert_eq!(a.dot(&a).value(), 25);
 //! # }
+//! ```
+//!
+//! # Optional `defmt` integration
+//!
+//! On bare metal (`target_os = "none"`), the `defmt` feature implements `defmt::Format` from
+//! `defmt` 1. On every other target the feature turns nothing on. The final program supplies
+//! the logger and linker configuration. The feature needs no allocator.
+//!
+//! [`Uint`], [`Int`] and their nonzero forms use the smallest native integer of the same sign
+//! that holds the type, from 8 to 128 bits. The host can apply hints such as `{:#x}`.
+//! [`Wrapping`] and [`Saturating`] pass the formatter to the inner value.
+//!
+//! Wider integers, [`Decimal`], [`Scaled`], [`Rounded`], [`FixedBytes`], [`FixedHash`],
+//! [`FixedBits`], [`Float`], [`RoundingMode`] and the errors available without other features
+//! send their `Display` text through `Display2Format`. These values are formatted on the device,
+//! so host hints have no effect. Hashes retain the full `0x`-prefixed text.
+//!
+//! ```text
+//! use defmt::{Format, Formatter};
+//! use karat::u24;
+//!
+//! fn write_count(count: &u24, fmt: Formatter<'_>) {
+//!   count.format(fmt);
+//! }
 //! ```
 //!
 //! # Optional `borsh` and `schemars` integrations
@@ -1942,6 +1967,9 @@ mod bytemuck;
 mod bytes;
 pub mod db;
 mod decimal;
+#[cfg(all(feature = "defmt", target_os = "none"))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "defmt", target_os = "none"))))]
+mod defmt;
 mod float;
 mod format;
 #[cfg(feature = "async-graphql")]

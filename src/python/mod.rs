@@ -39,8 +39,15 @@
 //! in both directions. The two wide formats preserve every bit, even of a signaling NaN.
 //! Bytes must fill exactly the width rounded up to whole bytes, with any spare high bits zero.
 //!
-//! A wrong type gives `TypeError`, including a failed `__index__`. A number outside the range
-//! gives `OverflowError`. Other invalid values, including inexact ones, give `ValueError`.
+//! A wrong type gives `TypeError`, including a missing `__index__` or a non-integer result.
+//! A number outside the range gives `OverflowError`. Other invalid values, including inexact
+//! ones, give `ValueError`.
+//!
+//! Exceptions raised in Python by `__index__` keep their tracebacks, even for `TypeError`.
+//! Warnings turned into errors also propagate. A native index method that raises a plain
+//! `TypeError` without a Python traceback is indistinguishable from a protocol error and
+//! gets the same fixed message.
+//!
 //! For a fixed exponent, reading a decimal takes linear time and Python space in its coefficient
 //! digits. Karat's temporary heap buffers are wiped with `zeroize`. This excludes the stack and
 //! all Python objects, including temporary integers, bytes and strings.

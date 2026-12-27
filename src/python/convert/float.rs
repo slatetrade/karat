@@ -44,6 +44,10 @@ where
 
     let n = Self::BITS.div_ceil(8) as usize;
     let raw = self.repr.word(Token::new()).to_be_bytes();
-    Ok(PyBytes::new(py, &raw[16 - n..]).into_any())
+    PyBytes::new_with(py, n, |dst| {
+      dst.copy_from_slice(&raw[16 - n..]);
+      Ok(())
+    })
+    .map(Bound::into_any)
   }
 }
