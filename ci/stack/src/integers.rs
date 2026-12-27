@@ -3,6 +3,31 @@
 //! (`operators`); in the heap build on `Box` storages from 256 bits (`box`), and in the
 //! `small-stack` build through the inline operators and traits with `alloc`.
 
+macro_rules! text_input {
+  ($path:literal, $bits:literal, $u:ty, $i:ty, $keep:literal) => {
+    probe!("uint", $path, "parse_radix", $bits, l 1, p $keep;
+      fn(text: &str, radix: u32) <$u as FixedInteger>::from_str_radix(text, radix));
+    probe!("uint", $path, "parse_binary", $bits, l 1, p $keep;
+      fn(text: &str) <$u as FixedInteger>::from_str_radix(text, 2));
+    probe!("uint", $path, "from_str", $bits, l 1, p $keep;
+      fn(text: &str) text.parse::<$u>());
+    probe!("int", $path, "from_str_radix", $bits, l 1, p $keep;
+      fn(text: &str, radix: u32) <$i as FixedInteger>::from_str_radix(text, radix));
+    probe!("int", $path, "from_str", $bits, l 1, p $keep;
+      fn(text: &str) text.parse::<$i>());
+    probe!("uint", $path, "parse_nonzero", $bits, l 1, p $keep;
+      fn(text: &str) text.parse::<karat::NonZeroOf<$u>>());
+    probe!("int", $path, "parse_nonzero", $bits, l 1, p $keep;
+      fn(text: &str) text.parse::<karat::NonZeroOf<$i>>());
+    probe!("uint", $path, "from_radix_le", $bits, l 1, p $keep;
+      fn(digits: &[u8], radix: u32) <$u as UnsignedDigits>::checked_from_radix_le(digits, radix));
+    probe!("uint", $path, "from_base_be", $bits, l 1, p $keep;
+      fn(digits: &[u64], base: u64) <$u as UnsignedDigits>::checked_from_base_be(digits.iter().copied(), base));
+    probe!("uint", $path, "from_base_le", $bits, l 1, p $keep;
+      fn(digits: &[u64], base: u64) <$u as UnsignedDigits>::checked_from_base_le(digits.iter().copied(), base));
+  };
+}
+
 macro_rules! text_output {
   ($path:literal, $bits:literal, $u:ty, $i:ty, $cursor:literal) => {
     probe!("uint", $path, "display", $bits, l 0, p 0;
@@ -113,6 +138,12 @@ mod inherent {
         fn(text: &str) <$u>::from_str_radix(text, 10));
       probe!("uint", "inherent", "from_radix_be", $bits, l 1, p 1;
         fn(digits: &[u8]) <$u>::checked_from_radix_be(digits, 10));
+      probe!("uint", "inherent", "from_radix_le", $bits, l 1, p 1;
+        fn(digits: &[u8], radix: u32) <$u>::checked_from_radix_le(digits, radix));
+      probe!("uint", "inherent", "parse_binary", $bits, l 1, p 1;
+        fn(text: &str) <$u>::from_str_radix(text, 2));
+      probe!("int", "inherent", "from_str_radix", $bits, l 1, p 1;
+        fn(text: &str, radix: u32) <$i>::from_str_radix(text, radix));
       probe!("int", "inherent", "mul", $bits, l 1, p 1; fn(a: &$i, b: &$i) a.wrapping_mul(b));
       probe!("int", "inherent", "div", $bits, l 2, p 1; fn(a: &$i, b: &$i) a.checked_div(b));
       probe!("int", "inherent", "rem", $bits, l 2, p 1; fn(a: &$i, b: &$i) a.checked_rem(b));
@@ -172,6 +203,7 @@ mod operators {
       trait_logarithms!("uint", "operators", $bits, $u);
       trait_logarithms!("int", "operators", $bits, $i);
       text_output!("operators", $bits, $u, $i, 1);
+      text_input!("operators", $bits, $u, $i, 1);
       probe!("uint", "operators", "from_str_radix", $bits, l 1, p 1;
         fn(text: &str) <$u as FixedInteger>::from_str_radix(text, 10));
       probe!("uint", "operators", "from_radix_be", $bits, l 1, p 1;
@@ -257,6 +289,7 @@ mod heap {
       trait_logarithms!("uint", "box", $bits, $u);
       trait_logarithms!("int", "box", $bits, $i);
       text_output!("box", $bits, $u, $i, 0);
+      text_input!("box", $bits, $u, $i, 0);
       probe!("uint", "box", "from_str_radix", $bits, l 1, p 0;
         fn(text: &str) <$u as FixedInteger>::from_str_radix(text, 10));
       probe!("uint", "box", "from_radix_be", $bits, l 1, p 0;
@@ -324,4 +357,32 @@ mod limb_output {
   sample!("display_l16", 65536, U65536, u16, 4096);
   sample!("display_l32", 65536, U65536, u32, 2048);
   sample!("display_l128", 65536, U65536, u128, 512);
+}
+
+mod limb_input {
+  use karat::{
+    Uint,
+    traits::FixedInteger,
+    typenum::{U8192, U16384, U32768, U65536},
+  };
+
+  macro_rules! sample {
+    ($op:literal, $bits:literal, $width:ty, $limb:ty, $n:literal) => {
+      #[cfg(any(not(feature = "alloc"), feature = "small-stack"))]
+      probe!("uint", "operators", $op, $bits, l 1, p 1;
+        fn(s: &str, r: u32) <Uint<$width, [$limb; $n]> as FixedInteger>::from_str_radix(s, r));
+      #[cfg(all(feature = "alloc", not(feature = "small-stack")))]
+      probe!("uint", "box", $op, $bits, l 1, p 0;
+        fn(s: &str, r: u32) <Uint<$width, std::boxed::Box<[$limb; $n]>> as FixedInteger>::from_str_radix(s, r));
+    };
+  }
+
+  sample!("parse_l16", 8192, U8192, u16, 512);
+  sample!("parse_l16", 16384, U16384, u16, 1024);
+  sample!("parse_l16", 65536, U65536, u16, 4096);
+  sample!("parse_l32", 16384, U16384, u32, 512);
+  sample!("parse_l32", 32768, U32768, u32, 1024);
+  sample!("parse_l32", 65536, U65536, u32, 2048);
+  sample!("parse_l128", 32768, U32768, u128, 256);
+  sample!("parse_l128", 65536, U65536, u128, 512);
 }
