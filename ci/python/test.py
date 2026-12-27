@@ -15,11 +15,13 @@ import decimal
 from decimal import Decimal as D, localcontext
 from importlib.util import module_from_spec, spec_from_file_location
 import math
+import operator
 import random
 import struct
 import sysconfig
 from threading import Barrier
 from timeit import timeit
+import warnings
 
 
 # Both implementations advertise decimal.Decimal for pickling.
@@ -416,6 +418,76 @@ def contexts():
         decimal.Decimal = D
 
 
+class Index:
+    def __init__(self, value):
+        self.value = value
+        self.calls = 0
+
+    def __index__(self):
+        self.calls += 1
+        return self.value
+
+
+def index_errors(integer_names):
+    class UserFailure(Exception):
+        pass
+
+    class UserTypeError(TypeError):
+        pass
+
+    class RaisingIndex(Index):
+        def __index__(self):
+            self.calls += 1
+            try:
+                if isinstance(self.value, Warning):
+                    warnings.warn(self.value)
+                    return 1
+                raise self.value
+            except BaseException as exc:
+                self.original = exc.__traceback__
+                raise
+
+    class SubInt(int):
+        pass
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        # Some CPython versions warn after __index__ returns an int subclass. Others
+        # reject that result or accept it without warning. Use the interpreter as oracle.
+        try:
+            result = operator.index(Index(SubInt(7)))
+        except Warning as exc:
+            refusal = type(exc), str(exc)
+        except TypeError:
+            refusal = INTEGER
+        else:
+            refusal = None
+
+        for read in (k.read_u64, k.read_i128, k.read_u256, k.read_nested):
+            index = Index(SubInt(7))
+            if refusal is None:
+                same(read(index), read(result))
+            else:
+                fails(refusal, read, index)
+            assert index.calls == 1
+
+        # Also exercise argument extraction by a typed PyO3 function.
+        for read in (k.read64, *(pair(name)[0] for name in integer_names)):
+            for kind in (KeyboardInterrupt, SystemExit, MemoryError, UserFailure, TypeError,
+                         UserTypeError, ValueError, OverflowError, UserWarning):
+                error = kind("from __index__")
+                index = RaisingIndex(error)
+                try:
+                    read(index)
+                except kind as exc:
+                    assert exc is error
+                    assert index.original.tb_frame.f_code is RaisingIndex.__index__.__code__
+                    assert exc.__traceback__.tb_next is index.original
+                else:
+                    raise AssertionError(f"lost {kind.__name__} from __index__")
+                assert index.calls == 1
+
+
 def refusals():
     class NoConversions:
         calls = 0
@@ -427,17 +499,6 @@ def refusals():
         __int__ = __float__ = __bytes__ = __str__ = __repr__ = unexpected
         __len__ = __iter__ = __getattribute__ = unexpected
 
-    class Index:
-        def __init__(self, value):
-            self.value = value
-            self.calls = 0
-
-        def __index__(self):
-            self.calls += 1
-            if isinstance(self.value, Exception):
-                raise self.value
-            return self.value
-
     class Fake:
         pass
 
@@ -447,6 +508,7 @@ def refusals():
              complex(1), memoryview(b"12")]
     integer_names = ("u0", "i1", "u64", "i128", "u129", "i256", "u65536", "nzi1",
                      "nzu16", "nzi256", "wrapping", "saturating", "nested")
+    index_errors(integer_names)
     amount_names = ("price", "unsigned", "fraction", "whole", "tick", "quote", "rounded", "large")
     sequences = ("bits12", "bytes12", "bytes0", "bits65536")
     small = ("e2m1", "e2m3", "e3m2", "e4m3", "e5m2", "bf16", "half")
@@ -469,7 +531,7 @@ def refusals():
                 fails(error, read, index)
                 assert index.calls == 0
             else:
-                for value in (ValueError("private"), OverflowError("private"), 1.25, "1", None):
+                for value in (1.25, "1", None):
                     index = Index(value)
                     fails(INTEGER, read, index)
                     assert index.calls == 1
@@ -506,7 +568,7 @@ def subclasses():
         __float__ = __index__ = lie
 
     class Text(str):
-        __len__ = __str__ = __index__ = encode = __getitem__ = lie
+        __len__ = __str__ = __index__ = encode = isascii = __getitem__ = lie
 
     class Bytes(bytes):
         __len__ = __bytes__ = __iter__ = __getitem__ = lie
@@ -518,6 +580,7 @@ def subclasses():
         same(k.read_i128(Integer(n)), n.to_bytes(16, "big", signed=True))
     same(k.read_u64(Integer(42)), b"\0" * 7 + b"*")
     same(k.read_u128(Integer(2**128 - 1)), b"\xff" * 16)
+    fails(RANGE, k.read_u128, Integer(-1))
     same(k.read_i256(Integer(-(1 << 255))), b"\x80" + bytes(31))
     same(k.read_price(Integer(-5)), -500000000)
     fails(RANGE, k.read_u256, Integer(1 << 500000))
@@ -532,6 +595,7 @@ def subclasses():
     fails(INTEGER, k.read_u64, Number(1))
     fails(INTEGER, k.read_i256, Text("1"))
     same(k.read_hash12(Text("0x0abc")), b"\x0a\xbc")
+    fails(HEX, k.read_hash12, Text("0x0\ud80000"))
     fails(LENGTH, k.read_hash12, Text("0x0abc" + "a" * 1000000))
     for cls in (Bytes, Array):
         for read in (k.read_bytes12, k.read_bits12):
