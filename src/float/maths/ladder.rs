@@ -76,11 +76,12 @@ impl<const N: usize> Approx<N> {
 
 /// The evaluations of the function `$name`, for operands past its special values and cutoffs.
 ///
-/// `$at` evaluates it in a number of limbs, `at<F>` for one that reads the format, and `$exact` gives its result where that is a
-/// breakpoint, which no evaluation tells. The first evaluation has one limb for the formats of up
-/// to 32 bits, two for `f64` and `f80`, and three for `f128`. `$again` is what follows it: `$small`
-/// limbs for the formats of 16 bits or fewer, and for the others ten, but for `f32` two before
-/// them.
+/// `$at` evaluates it in a number of limbs, `at<F>` for one that reads the format. The first
+/// evaluation has one limb for the formats of up to 32 bits, two for `f64` and `f80`, and three for
+/// `f128`. Where it leaves the rounding open, `$exact` gives the result if that is a breakpoint,
+/// which no evaluation tells; a function of one operand, which shows that at a glance, asks before,
+/// and passes [`never`]. `$again` is what follows: `$small` limbs for the formats of 16 bits or
+/// fewer, and for the others ten, but for `f32` two before them.
 macro_rules! ladder {
   (
     $name:ident,
@@ -124,8 +125,8 @@ macro_rules! ladder {
 }
 
 /// The function `$name` of one operand: its special values by `$special`, its cutoffs by `$cutoff`,
-/// and then the evaluations that [`ladder!`] gives it, of which one limb decides every operand of
-/// the formats of 16 bits or fewer.
+/// its exact cases by `$exact`, and then the evaluations that [`ladder!`] gives it, of which one
+/// limb decides every operand of the formats of 16 bits or fewer.
 macro_rules! unary {
   (
     $name:ident,
@@ -144,6 +145,9 @@ macro_rules! unary {
       if let Some(value) = $cutoff::<F>(x) {
         return Value::Number(value);
       }
+      if let Some(value) = $exact::<F>(x) {
+        return Value::Number(value);
+      }
       Value::Number($ladder::<F>(x))
     }
 
@@ -151,7 +155,7 @@ macro_rules! unary {
       $ladder,
       $again,
       $at $(<$format>)?,
-      $exact,
+      never,
       1,
       (x: Unpacked)
     );
