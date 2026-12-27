@@ -23,11 +23,11 @@ fn sin_cos_pi(x: f64) -> (f64, f64) {
 }
 
 /// A function of `f32` by its name, and the same for `f64`.
-type One = (&'static str, fn(&f32) -> f32, fn(f64) -> f64);
-type Two = (&'static str, fn(&f32, &f32) -> f32, fn(f64, f64) -> f64);
-type Integer = (&'static str, fn(&f32, i32) -> f32, fn(f64, i32) -> f64);
+pub(super) type One = (&'static str, fn(&f32) -> f32, fn(f64) -> f64);
+pub(super) type Two = (&'static str, fn(&f32, &f32) -> f32, fn(f64, f64) -> f64);
+pub(super) type Integer = (&'static str, fn(&f32, i32) -> f32, fn(f64, i32) -> f64);
 
-const ONE: [One; 32] = [
+pub(super) const ONE: [One; 32] = [
   ("exp", FloatMaths::exp, f64::exp),
   ("exp2", FloatMaths::exp2, f64::exp2),
   ("exp10", FloatMaths::exp10, |x| 10.0f64.powf(x)),
@@ -66,7 +66,7 @@ const ONE: [One; 32] = [
   ("atanh", FloatMaths::atanh, |x| x.abs().atanh().copysign(x)),
 ];
 
-const TWO: [Two; 5] = [
+pub(super) const TWO: [Two; 5] = [
   ("log", FloatMaths::log, |x, base| x.ln() / base.ln()),
   ("powf", FloatMaths::powf, f64::powf),
   ("atan2", FloatMaths::atan2, f64::atan2),
@@ -74,7 +74,7 @@ const TWO: [Two; 5] = [
   ("hypot", FloatMaths::hypot, f64::hypot),
 ];
 
-const INTEGER: [Integer; 3] = [
+pub(super) const INTEGER: [Integer; 3] = [
   ("powi", FloatMaths::powi, |x, n| x.powf(f64::from(n))),
   ("nth_root", FloatMaths::nth_root, |x, n| {
     let root = x.abs().powf(1.0 / f64::from(n));
