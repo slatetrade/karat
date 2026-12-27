@@ -2777,12 +2777,28 @@ macro_rules! limb_layer {
 
     /// Quotient and remainder of `value / divisor`, a divisor of up to 64 bits, which a limb
     /// narrower than 64 bits does not hold. A zero divisor panics, as native division does.
+    #[inline]
     pub(crate) const fn div_rem_chunk<const N: usize>(
       value: &[Limb; N],
       divisor: u64,
     ) -> ([Limb; N], u64) {
       if divisor == 0 {
         panic!("attempt to divide by zero");
+      }
+      if const { Limb::BITS == 64 && N <= 16 } {
+        // The fixed quotient and the shifted input have the same word
+        // boundaries. No packing or half-word replacement is needed.
+        let len = significant_limbs(value);
+        if len <= 1 {
+          let low = word(value, 0);
+          let mut quotient = [0; N];
+          set_word(&mut quotient, 0, low / divisor);
+          return (quotient, low % divisor);
+        }
+        let shift = divisor.leading_zeros();
+        let d = (divisor << shift) as Limb;
+        let (q, r) = div_rem_limb_by(value, len, d, shift, $reciprocal(d));
+        return (q, r as u64);
       }
       let mut quotient = *value;
       let words = mag_slice(value).bit_length().div_ceil(64) as usize;
@@ -3845,13 +3861,20 @@ macro_rules! limb_layer {
             }
           }
         }
-        // A less significant chunk has all `MAX_STEP` digits, including its leading zeros.
-        let mut written = 0;
-        while written < MAX_STEP {
+        // Every lower group has MAX_STEP digits. Taking pairs halves
+        // the chain of dependent divisions and preserves internal zeros.
+        let mut pairs = MAX_STEP / 2;
+        while pairs != 0 {
+          start -= 2;
+          let pair = output::DECIMAL_PAIRS[(chunk % 100) as usize];
+          buf[start] = pair[0];
+          buf[start + 1] = pair[1];
+          chunk /= 100;
+          pairs -= 1;
+        }
+        if !MAX_STEP.is_multiple_of(2) {
           start -= 1;
-          buf[start] = b'0' + (chunk % 10) as u8;
-          chunk /= 10;
-          written += 1;
+          buf[start] = b'0' + chunk as u8;
         }
       }
     }
@@ -3946,6 +3969,7 @@ macro_rules! limb_layer {
     /// `InvalidDigit`, unless the digits before it already exceed the limit, which is
     /// `PosOverflow`, or `NegOverflow` if `negative`. No digits are zero. Requires
     /// `2 <= radix <= 36` and `limit <= B * N`, and `limit < B * N` if `power`.
+    #[inline]
     pub(crate) const fn parse_magnitude<const N: usize, const UNDERSCORES: bool>(
       digits: &[u8],
       radix: u32,
@@ -3966,6 +3990,7 @@ macro_rules! limb_layer {
     /// errors of the native `from_str_radix`: `Empty` for no bytes, `InvalidDigit` for a lone sign,
     /// and those of [`parse_magnitude`] for the digits. A `-` is a byte that is not a digit, as for
     /// the native unsigned integers. Requires `2 <= radix <= 36` and `bits <= B * N`.
+    #[inline]
     pub(crate) const fn from_str_radix_bits<const N: usize>(
       src: &[u8],
       radix: u32,
@@ -3982,6 +4007,7 @@ macro_rules! limb_layer {
     /// `big_endian` and least significant first otherwise, as a value of `bits` bits, or `None` if
     /// a digit is not below `radix` or the value is `2^bits` or more. No digits are zero. Requires
     /// `2 <= radix <= 256` and `bits <= B * N`.
+    #[inline]
     pub(crate) const fn checked_read_digits<const N: usize>(
       digits: &[u8],
       big_endian: bool,
@@ -15292,6 +15318,7 @@ macro_rules! limb_layer {
     /// `InvalidDigit` for a lone sign, and those of `parse_magnitude` for the magnitude, which is
     /// at most `2^(bits - 1) - 1`, or `2^(bits - 1)` after `-`, and zero at zero bits. Requires
     /// `2 <= radix <= 36` and `bits <= B * N`.
+    #[inline]
     pub(crate) const fn from_str_radix_bits<const N: usize>(
       src: &[u8],
       radix: u32,

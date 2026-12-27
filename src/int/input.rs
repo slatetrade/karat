@@ -52,7 +52,7 @@ impl Limit {
 }
 
 #[derive(Clone, Copy)]
-enum Kind {
+pub(crate) enum Kind {
   Text,
   Literal,
   Big,
@@ -63,7 +63,7 @@ enum Kind {
 pub(crate) struct Input<'a> {
   pub(crate) bytes: &'a [u8],
   pub(crate) radix: u32,
-  kind: Kind,
+  pub(crate) kind: Kind,
 }
 
 /// Positions are in logical order. `end` excludes the first invalid byte.
@@ -114,6 +114,7 @@ impl<'a> Input<'a> {
     }
   }
 
+  #[inline]
   pub(crate) const fn string(
     bytes: &'a [u8],
     radix: u32,
@@ -315,6 +316,27 @@ const fn decimal_eight(word: u64) -> Option<u64> {
   let pairs = (digits * 10 + (digits >> 8)) & 0x00ff_00ff_00ff_00ff;
   let quads = (pairs * 100 + (pairs >> 16)) & 0x0000_ffff_0000_ffff;
   Some((quads & 0xffff) * 10_000 + (quads >> 32))
+}
+
+/// Eight ASCII hex digits, most significant first. The high bits of
+/// each pair of biased sums differ only inside the corresponding range.
+/// Fold case only for letters, since 0x10 | 0x20 would pass as '0'.
+/// Mask to seven bits to prevent carries and check the high bits separately.
+#[inline]
+pub(crate) const fn hex_eight(word: u64) -> Option<u32> {
+  let ascii = word & 0x7f7f_7f7f_7f7f_7f7f;
+  let digit = (ascii + 0x5050_5050_5050_5050) ^ (ascii + 0x4646_4646_4646_4646);
+  let folded = ascii | 0x2020_2020_2020_2020;
+  let letter = (folded + 0x1f1f_1f1f_1f1f_1f1f) ^ (folded + 0x1919_1919_1919_1919);
+  if (word | !(digit | letter)) & 0x8080_8080_8080_8080 != 0 {
+    return None;
+  }
+  // The low nibble of a letter is 1..=6. Bit six distinguishes it
+  // from a decimal digit. Join adjacent nibbles, then bytes, then pairs.
+  let digits = (word & 0x0f0f_0f0f_0f0f_0f0f) + ((word >> 6) & 0x0101_0101_0101_0101) * 9;
+  let pairs = (digits | (digits >> 4)) & 0x00ff_00ff_00ff_00ff;
+  let quads = (pairs | (pairs >> 8)) & 0x0000_ffff_0000_ffff;
+  Some((quads | (quads >> 16)) as u32)
 }
 
 /// The power and digit count of one working word, 64 or 128 bits.

@@ -420,12 +420,14 @@ macro_rules! output_rows {
     /// Preserve fixed bounds on both the division and the byte buffer
     /// for small types. The largest buffer holds ceil(1024 log10(2)).
     #[inline(never)]
-    fn decimal_fixed<const N: usize, const BYTES: usize, const S: bool>(
-      value: MagSlice<'_, S>,
+    fn decimal_fixed<const N: usize, const BYTES: usize>(
+      raw: &[Limb; N],
       out: &mut output::Decimal<'_, '_>,
     ) -> core::fmt::Result {
-      let mut magnitude = [0; N];
-      value.write_into(&mut magnitude);
+      let mut magnitude = *raw;
+      if out.negative {
+        negate_in_place(&mut magnitude);
+      }
       let mut buf = [0; BYTES];
       let start = write_digits_owned(magnitude, &mut buf);
       out.bytes(&buf[start..])
@@ -436,7 +438,10 @@ macro_rules! output_rows {
       run(&mut [0; LOCAL_LIMBS])
     }
 
+    /// `value` is the trimmed magnitude of `raw`. Keep the original
+    /// array for the fixed writer so its copy has a constant size.
     pub(crate) fn fmt_magnitude<const N: usize, const S: bool>(
+      raw: &[Limb; N],
       value: MagSlice<'_, S>,
       f: &mut core::fmt::Formatter<'_>,
       marker: Option<u8>,
@@ -467,13 +472,13 @@ macro_rules! output_rows {
         });
       }
       if const { N <= (256 / Limb::BITS) as usize } {
-        return decimal_fixed::<N, 78, S>(value, &mut out);
+        return decimal_fixed::<N, 78>(raw, &mut out);
       }
       if const { N <= (512 / Limb::BITS) as usize } {
-        return decimal_fixed::<N, 155, S>(value, &mut out);
+        return decimal_fixed::<N, 155>(raw, &mut out);
       }
       if const { N <= (1024 / Limb::BITS) as usize } {
-        return decimal_fixed::<N, 309, S>(value, &mut out);
+        return decimal_fixed::<N, 309>(raw, &mut out);
       }
       if const { N.saturating_mul(2) > LOCAL_LIMBS } && slots <= LOCAL_LIMBS {
         return output_local(|work| {

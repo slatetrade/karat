@@ -8,6 +8,17 @@ use crate::format::{self, DecimalSource};
 pub(crate) const TREE_WORDS: usize = 32;
 pub(crate) const LEAF: usize = 16;
 
+/// Two decimal digits, including a leading zero, in display order.
+pub(crate) const DECIMAL_PAIRS: [[u8; 2]; 100] = {
+  let mut pairs = [[0; 2]; 100];
+  let mut i = 0;
+  while i < pairs.len() {
+    pairs[i] = [b'0' + i as u8 / 10, b'0' + i as u8 % 10];
+    i += 1;
+  }
+  pairs
+};
+
 /// The largest power of two at most floor(2k/3), for k >= 2. Thus each
 /// child has at least a third of the slots and neither has more than 2k/3.
 pub(crate) const fn low_span(k: usize) -> usize {
@@ -337,14 +348,31 @@ mod collected {
 #[cfg(any(feature = "std", feature = "alloc"))]
 pub(crate) use collected::{Base, Bytes, OutputKind, scalar_bytes};
 
+/// Digits per word for byte radixes. Computing an integer logarithm at
+/// run time can cost more than reading or writing the entire group.
+pub(crate) const RADIX_WIDTH: [u8; 257] = {
+  let mut widths = [0; 257];
+  let mut radix = 2;
+  while radix < widths.len() {
+    widths[radix] = u64::MAX.ilog(radix as u64) as u8;
+    radix += 1;
+  }
+  widths
+};
+
 /// Largest whole group that fits in a 64-bit word.
+#[inline]
 pub(crate) const fn chunk_of(base: u64) -> (u64, u32) {
   if base == 10 {
     (10_000_000_000_000_000_000, 19)
   } else if base >> 32 != 0 {
     (base, 1)
   } else {
-    let width = u64::MAX.ilog(base);
+    let width = if base <= 256 {
+      RADIX_WIDTH[base as usize] as u32
+    } else {
+      u64::MAX.ilog(base)
+    };
     (base.pow(width), width)
   }
 }

@@ -46,6 +46,15 @@ impl<L: WorkLimb> WorkBuf<L> {
   pub(crate) fn new(buf: Vec<L>) -> Self {
     Self { buf }
   }
+
+  /// Append within a reserved block so no earlier allocation is freed
+  /// while it still holds digits.
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  #[inline]
+  pub(crate) fn push_reserved(&mut self, digit: L) {
+    debug_assert!(self.buf.len() < self.buf.capacity());
+    self.buf.push(digit);
+  }
 }
 
 impl<L: WorkLimb> Deref for WorkBuf<L> {

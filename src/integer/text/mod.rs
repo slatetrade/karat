@@ -10,7 +10,7 @@ use core::{fmt, num::ParseIntError, str::FromStr};
 use super::digits;
 use super::{Int, Uint};
 #[cfg(any(feature = "std", feature = "alloc"))]
-use crate::int::output::OutputKind;
+use crate::{int::output::OutputKind, width::IntCore};
 use crate::{
   layout::Token,
   width::{FitsBits, IntRepr, UintRepr},
@@ -57,6 +57,17 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
       36,
       "to_str_radix: radix must lie in the range `[2, 36]`",
     );
+    if const { size_of::<R::Inline>() > 16 && digits::fixed::<R::Inline>(R::HEAP, 64) }
+      && !radix.is_power_of_two()
+    {
+      return digits::write_text(digits::fixed_bytes::<_, true>(
+        self.repr.inline(Token::new()),
+        B::U32,
+        radix,
+        true,
+        false,
+      ));
+    }
     digits::write_text(
       self
         .repr
@@ -97,6 +108,18 @@ impl<B: FitsBits<R>, R: IntRepr> Int<B, R> {
       36,
       "to_str_radix: radix must lie in the range `[2, 36]`",
     );
+    if const { size_of::<R::Inline>() > 16 && digits::fixed::<R::Inline>(R::HEAP, 64) }
+      && !radix.is_power_of_two()
+    {
+      let value = self.repr.inline(Token::new());
+      return digits::write_text(digits::fixed_bytes::<_, true>(
+        &value.unsigned_abs(Token::new()),
+        B::U32,
+        radix,
+        true,
+        value.is_negative(Token::new()),
+      ));
+    }
     digits::write_text(
       self
         .repr

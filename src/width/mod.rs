@@ -1888,7 +1888,9 @@ macro_rules! array_storage {
 
       #[inline]
       fn fmt_decimal(&self, f: &mut fmt::Formatter<'_>, token: Token) -> fmt::Result {
-        unsigned::$lower::fmt_magnitude::<N, false>(unsigned::$lower::mag_slice(self), f, None, token.place())
+        unsigned::$lower::fmt_magnitude::<N, false>(
+          self, unsigned::$lower::mag_slice(self), f, None, token.place(),
+        )
       }
 
       #[inline]
@@ -1904,8 +1906,9 @@ macro_rules! array_storage {
 
       #[inline]
       fn fmt_exp(&self, upper: bool, f: &mut fmt::Formatter<'_>, token: Token) -> fmt::Result {
+        let marker = if upper { b'E' } else { b'e' };
         unsigned::$lower::fmt_magnitude::<N, false>(
-          unsigned::$lower::mag_slice(self), f, Some(if upper { b'E' } else { b'e' }), token.place(),
+          self, unsigned::$lower::mag_slice(self), f, Some(marker), token.place(),
         )
       }
 
@@ -2556,7 +2559,9 @@ macro_rules! array_storage {
 
       #[inline]
       fn fmt_decimal(&self, f: &mut fmt::Formatter<'_>, token: Token) -> fmt::Result {
-        unsigned::$lower::fmt_magnitude::<N, true>(signed::$upper::mag_slice(self), f, None, token.place())
+        unsigned::$lower::fmt_magnitude::<N, true>(
+          self, signed::$upper::mag_slice(self), f, None, token.place(),
+        )
       }
 
       #[inline]
@@ -2574,8 +2579,9 @@ macro_rules! array_storage {
 
       #[inline]
       fn fmt_exp(&self, upper: bool, f: &mut fmt::Formatter<'_>, token: Token) -> fmt::Result {
+        let marker = if upper { b'E' } else { b'e' };
         unsigned::$lower::fmt_magnitude::<N, true>(
-          signed::$upper::mag_slice(self), f, Some(if upper { b'E' } else { b'e' }), token.place(),
+          self, signed::$upper::mag_slice(self), f, Some(marker), token.place(),
         )
       }
 

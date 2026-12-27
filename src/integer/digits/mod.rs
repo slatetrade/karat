@@ -122,6 +122,84 @@ impl<I: UintCore> Iterator for BaseDigits<I> {
 
 impl<I: UintCore> FusedIterator for BaseDigits<I> {}
 
+/// A fixed quotient lives in the inline twin. A spilling call keeps the
+/// quotient in its work block or in the returned base-digit buffer.
+#[cfg(any(feature = "std", feature = "alloc"))]
+pub(super) const fn fixed<I>(heap: bool, max_bytes: usize) -> bool {
+  size_of::<I>() <= max_bytes
+    && (!Token::with_heap(heap).place().is_heap() || size_of::<I>() <= crate::WORK_STACK)
+}
+
+/// Emit low groups first. The quotient type and the caller's constant
+/// base stay visible through the entire loop. Only the final group can
+/// omit leading zeros.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[inline(always)]
+fn fixed_digits<I: UintCore>(value: &I, bits: u32, base: u64, mut emit: impl FnMut(u64)) {
+  if const { size_of::<I>() <= 8 } || bits <= 64 {
+    let mut x = value.word(0, Token::new());
+    while x != 0 {
+      emit(x % base);
+      x /= base;
+    }
+    return;
+  }
+  let (power, width) = output::chunk_of(base);
+  let (mut quotient, mut chunk) = value.div_rem_u64(power, Token::new());
+  while !quotient.is_zero(Token::new()) {
+    for _ in 0..width {
+      emit(chunk % base);
+      chunk /= base;
+    }
+    (quotient, chunk) = quotient.div_rem_u64(power, Token::new());
+  }
+  while chunk != 0 {
+    emit(chunk % base);
+    chunk /= base;
+  }
+}
+
+/// Nonbinary byte digits or text. Each call fixes the alphabet and
+/// direction before entering the digit loop.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[inline]
+pub(super) fn fixed_bytes<I: UintCore, const TEXT: bool>(
+  value: &I,
+  width: u32,
+  radix: u32,
+  be: bool,
+  negative: bool,
+) -> std::vec::Vec<u8> {
+  let bits = width - value.leading_zeros_bits(width, Token::new());
+  let cap = digit_capacity(bits, radix.into())
+    .max(1)
+    .saturating_add(usize::from(negative));
+  let mut digits = std::vec::Vec::with_capacity(cap);
+  let push = |d: u64| {
+    digits.push(if TEXT {
+      b"0123456789abcdefghijklmnopqrstuvwxyz"[d as usize]
+    } else {
+      d as u8
+    });
+  };
+  // A runtime radix still gets constant divisions for decimal groups.
+  if radix == 10 {
+    fixed_digits(value, bits, 10, push);
+  } else {
+    fixed_digits(value, bits, radix.into(), push);
+  }
+  if digits.is_empty() {
+    digits.push(if TEXT { b'0' } else { 0 });
+  }
+  if negative {
+    digits.push(b'-');
+  }
+  if be {
+    digits.reverse();
+  }
+  digits
+}
+
 /// Fill the returned buffer from the right. After d digits the quotient
 /// is below base^(capacity-d), so it fits in the remaining 64-bit words.
 /// Every slot stays inside the wipe guard, including unused leading slots.
@@ -546,9 +624,33 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
   pub fn to_base_be(&self, base: u64) -> impl FusedIterator<Item = u64> + use<B, R> {
     check_base(base, "to_base_be: base must be at least 2");
     let bits = B::U32 - self.repr.leading_zeros_bits(B::U32, Token::new());
-    let mut digits = crate::int::work::WorkBuf::new(std::vec![0; digit_capacity(bits, base)]);
-    let start = fill_base(&self.repr, bits, base, &mut digits);
-    (start..digits.len()).map(move |index| digits[index])
+    let capacity = digit_capacity(bits, base);
+    let (digits, start) = if const { fixed::<R::Inline>(R::HEAP, 64) } {
+      let mut digits = crate::int::work::WorkBuf::new(std::vec::Vec::with_capacity(capacity));
+      let value = self.repr.inline(Token::new());
+      if base.is_power_of_two() {
+        let shift = base.ilog2();
+        for i in 0..capacity {
+          digits.push_reserved(output::group_bits(i as u32 * shift, shift, |j| {
+            value.word(j, Token::new())
+          }));
+        }
+      } else {
+        fixed_digits(value, bits, base, |d| digits.push_reserved(d));
+      }
+      (digits, 0)
+    } else {
+      let mut digits = crate::int::work::WorkBuf::new(std::vec![0; capacity]);
+      let start = fill_base(&self.repr, bits, base, &mut digits);
+      (digits, start)
+    };
+    (start..digits.len()).map(move |index| {
+      if const { fixed::<R::Inline>(R::HEAP, 64) } {
+        digits[digits.len() - 1 - index]
+      } else {
+        digits[index]
+      }
+    })
   }
 
   /// The digits of the value in `radix`, a byte each, most significant first: the one digit 0 for
@@ -578,6 +680,9 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
       256,
       "to_radix_be: radix must lie in the range `[2, 256]`",
     );
+    if const { fixed::<R::Inline>(R::HEAP, 128) } && !radix.is_power_of_two() {
+      return fixed_bytes::<_, false>(self.repr.inline(Token::new()), B::U32, radix, true, false);
+    }
     self
       .repr
       .radix_bytes(radix, output::OutputKind::Big, Token::with_heap(R::HEAP))
@@ -607,6 +712,9 @@ impl<B: FitsBits<R>, R: UintRepr> Uint<B, R> {
       256,
       "to_radix_le: radix must lie in the range `[2, 256]`",
     );
+    if const { fixed::<R::Inline>(R::HEAP, 128) } && !radix.is_power_of_two() {
+      return fixed_bytes::<_, false>(self.repr.inline(Token::new()), B::U32, radix, false, false);
+    }
     self
       .repr
       .radix_bytes(radix, output::OutputKind::Little, Token::with_heap(R::HEAP))

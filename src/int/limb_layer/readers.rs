@@ -277,6 +277,7 @@ macro_rules! input_rows {
 
     /// A full-array product on the common widths. Seed with the first
     /// nonzero group without multiplying a zero accumulator.
+    #[inline]
     const fn fixed_input<const N: usize, const DECIMAL: bool>(
       src: input::Input<'_>,
       limit: input::Limit,
@@ -320,6 +321,119 @@ macro_rules! input_rows {
       } else {
         Err(parse_errors::INVALID_DIGIT)
       }
+    }
+
+    /// Raw digits or unseparated text. Track the scale alongside the
+    /// group so a short final group never needs a separate power.
+    #[inline]
+    const fn fixed_radix<const N: usize, const RAW: bool>(
+      src: input::Input<'_>,
+      limit: input::Limit,
+      mut pos: usize,
+    ) -> Result<[Limb; N], ParseIntError> {
+      let radix = src.radix;
+      let width = output::RADIX_WIDTH[radix as usize] as u32;
+      let mut value = [0; N];
+      let (mut chunk, mut scale, mut count) = (0u64, 1u64, 0);
+      while pos < src.bytes.len() {
+        let digit = if RAW {
+          let i = if matches!(src.kind, input::Kind::Big) {
+            pos
+          } else {
+            src.bytes.len() - 1 - pos
+          };
+          let d = src.bytes[i] as u32;
+          if d >= radix {
+            return Err(parse_errors::INVALID_DIGIT);
+          }
+          d
+        } else {
+          let Some(d) = (src.bytes[pos] as char).to_digit(radix) else {
+            break;
+          };
+          d
+        };
+        pos += 1;
+        chunk = chunk * radix as u64 + digit as u64;
+        scale *= radix as u64;
+        count += 1;
+        if count == width {
+          value = match append_chunk(&value, scale, chunk, limit.exponent, limit.inclusive) {
+            Some(next) => next,
+            None => return Err(limit.overflow()),
+          };
+          (chunk, scale, count) = (0, 1, 0);
+        }
+      }
+      // The valid part of an incomplete group can overflow before a bad byte.
+      if count != 0 {
+        value = match append_chunk(&value, scale, chunk, limit.exponent, limit.inclusive) {
+          Some(next) => next,
+          None => return Err(limit.overflow()),
+        };
+      }
+      if pos == src.bytes.len() {
+        Ok(value)
+      } else {
+        Err(parse_errors::INVALID_DIGIT)
+      }
+    }
+
+    /// At most ceil(capacity/4) significant hex digits can fit. They
+    /// fit the physical array and every proper prefix is in range, so
+    /// any invalid byte precedes overflow even when read backwards.
+    const fn hex_input<const N: usize>(
+      mut src: input::Input<'_>,
+      limit: input::Limit,
+    ) -> Result<[Limb; N], ParseIntError> {
+      let whole = (limit.exponent / 4) as u64;
+      if src.bytes.len() as u64 > whole {
+        while let [b'0', rest @ ..] = src.bytes {
+          src.bytes = rest;
+        }
+        let cap = limit.capacity().div_ceil(4) as u64;
+        if src.bytes.len() as u64 > cap {
+          // A valid prefix of cap + 1 digits is already too large.
+          let scan = src.scan::<false>(cap);
+          return if scan.fits_binary(4, limit) {
+            Err(parse_errors::INVALID_DIGIT)
+          } else {
+            Err(limit.overflow())
+          };
+        }
+      }
+      let (head, groups) = src.bytes.as_rchunks::<8>();
+      let mut out = [0; N];
+      let mut i = groups.len();
+      while i != 0 {
+        i -= 1;
+        let Some(word) = input::hex_eight(u64::from_be_bytes(groups[i])) else {
+          return Err(parse_errors::INVALID_DIGIT);
+        };
+        // The last starting bit fits u32 even if the rounded end does not.
+        let pos = (groups.len() - 1 - i) as u32 * 32;
+        place_group(&mut out, pos, word as u64);
+      }
+      if !head.is_empty() {
+        let mut word = 0;
+        let mut j = 0;
+        while j < head.len() {
+          let Some(digit) = (head[j] as char).to_digit(16) else {
+            return Err(parse_errors::INVALID_DIGIT);
+          };
+          word = (word << 4) | digit as u64;
+          j += 1;
+        }
+        place_group(&mut out, groups.len() as u32 * 32, word);
+      }
+      if src.bytes.len() as u64 > whole {
+        // The first byte was nonzero and all digits have passed validation.
+        let used = (src.bytes.len() - 1) / (Limb::BITS as usize / 4) + 1;
+        if !input_fits(&out, used, limit) {
+          return Err(limit.overflow());
+        }
+      }
+      Ok(out)
     }
 
     /// A valid nonzero group starts below the limit. Only the last
@@ -476,15 +590,21 @@ macro_rules! input_rows {
       limit: input::Limit,
       known: Option<input::Scan>,
     ) -> Result<[Limb; N], ParseIntError> {
+      if src.radix == 16 && matches!(src.kind, input::Kind::Text) {
+        return hex_input(src, limit);
+      }
       if src.radix.is_power_of_two() {
         return binary_input(src, limit, known);
       }
       if const { N <= (1024 / Limb::BITS) as usize } {
         let start = src.plain_start(known);
-        return if src.decimal_text() {
-          fixed_input::<N, true>(src, limit, start)
-        } else {
-          fixed_input::<N, false>(src, limit, start)
+        return match src.kind {
+          input::Kind::Text if src.radix == 10 => fixed_input::<N, true>(src, limit, start),
+          input::Kind::Text if src.radix > 10 || const { N > (512 / Limb::BITS) as usize } => {
+            fixed_radix::<N, false>(src, limit, start)
+          }
+          input::Kind::Text | input::Kind::Literal => fixed_input::<N, false>(src, limit, start),
+          input::Kind::Big | input::Kind::Little => fixed_radix::<N, true>(src, limit, start),
         };
       }
       #[cfg(target_pointer_width = "16")]
@@ -592,6 +712,7 @@ macro_rules! input_rows {
       })
     }
 
+    #[inline]
     fn read_at<const N: usize>(
       src: input::Input<'_>,
       limit: input::Limit,
@@ -625,6 +746,7 @@ macro_rules! input_rows {
       Ok(out)
     }
 
+    #[inline]
     pub(crate) fn checked_read_digits_at<const N: usize>(
       digits: &[u8],
       be: bool,
@@ -649,6 +771,7 @@ pub(crate) use input_rows;
 macro_rules! stream_rows {
   () => {
     /// Store a group at a validated offset in previously unused bits.
+    #[inline]
     pub(crate) const fn place_group(x: &mut [Limb], pos: u32, mut group: u64) {
       let mut i = (pos / Limb::BITS) as usize;
       let mut offset = pos % Limb::BITS;
