@@ -1213,7 +1213,8 @@
 //!
 //! `Encode`, `EncodeLike`, `Decode`, `DecodeWithMemTracking` and `MaxEncodedLen` work across
 //! storages. The reader checks padding, sign extension, nonzero values and decimal bounds before
-//! allocating the result. `using_encoded` can use a stack buffer the size of the inline storage.
+//! allocating the result. A boxed value counts toward the depth limit even if the box holds
+//! zero bytes. `using_encoded` can use a stack buffer the size of the inline storage.
 //! Use `encode_to` to stream wide integers. For untrusted collections, bound the element count
 //! separately, especially for zero-bit values that consume no input.
 //!
@@ -1264,8 +1265,7 @@
 //!
 //! On bare metal (`target_os = "none"`), the `defmt` feature implements `defmt::Format` from
 //! `defmt` 1. On every other target the feature turns nothing on. The final program supplies
-//! the logger and linker configuration. The feature needs no allocator. The `alloc` tier
-//! weakly forwards `defmt?/alloc`.
+//! the logger and linker configuration. The feature needs no allocator.
 //!
 //! [`Uint`], [`Int`] and their nonzero forms use the smallest native integer of the same sign
 //! that holds the type, from 8 to 128 bits. The host can apply hints such as `{:#x}`.

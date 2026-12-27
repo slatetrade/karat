@@ -239,40 +239,62 @@ fn borsh_layout() {
 
 #[test]
 fn memory_limits() {
-  use parity_scale_codec::MemTrackingInput;
+  use parity_scale_codec::{DecodeLimit, MemTrackingInput};
 
-  fn charge<T: DecodeWithMemTracking>(bytes: &[u8], cost: usize) {
+  fn charge<T: DecodeWithMemTracking>(bytes: &[u8], block: Option<usize>) {
+    let mut input = bytes;
+    assert_eq!(
+      T::decode_with_depth_limit(0, &mut input).is_err(),
+      block.is_some()
+    );
+    let mut input = bytes;
+    assert!(T::decode_with_depth_limit(1, &mut input).is_ok());
+
+    let cost = block.unwrap_or(0);
     let mut input = bytes;
     let mut reader = MemTrackingInput::new(&mut input, cost + 1);
     assert!(T::decode(&mut reader).is_ok());
     assert_eq!(reader.used_mem(), cost);
+    // The limit is exclusive. Even a zero-byte charge reaches a limit of zero.
     let mut input = bytes;
     let mut reader = MemTrackingInput::new(&mut input, cost);
-    assert_eq!(T::decode(&mut reader).is_err(), cost != 0);
+    assert_eq!(T::decode(&mut reader).is_err(), block.is_some());
   }
-  charge::<Uint<U9, [u64; 4]>>(&[1, 0], 0);
-  charge::<Int<U16>>(&[0, 0], 0);
-  charge::<FixedBytes<U9>>(&[0, 1], 0);
-  charge::<Small>(&[0; 2], 0);
+  charge::<Uint<U0>>(&[], None);
+  charge::<FixedBytes<U0>>(&[], None);
+  charge::<Uint<U9, [u64; 4]>>(&[1, 0], None);
+  charge::<Int<U16>>(&[0, 0], None);
+  charge::<FixedBytes<U9>>(&[0, 1], None);
+  charge::<Small>(&[0; 2], None);
   #[cfg(any(feature = "std", feature = "alloc"))]
   {
     use std::{boxed::Box, rc::Rc};
+    type Empty = Uint<U0, Box<[u64; 0]>>;
     type R = Box<[u64; 4]>;
-    charge::<Uint<U0, Box<[u64; 0]>>>(&[], 0);
-    charge::<FixedBytes<U0, Box<[u8; 0]>>>(&[], 0);
-    charge::<Uint<U9, R>>(&[1, 0], 32);
-    charge::<NonZeroInt<U9, R>>(&[0xff, 0xff], 32);
-    charge::<FixedBytes<U256, R>>(&[1; 32], 32);
-    charge::<Scaled<Decimal<U2, U2, Int<U256, R>>>>(&[0; 34], 32);
+    charge::<Box<[u8; 0]>>(&[], Some(0));
+    charge::<Empty>(&[], Some(0));
+    // Siblings can share a depth limit of one only if the first box restores the depth.
+    charge::<(Wrapping<Empty>, Saturating<Empty>)>(&[], Some(0));
+    charge::<Int<U0, Box<[u64; 0]>>>(&[], Some(0));
+    charge::<FixedBits<U0, Box<[u64; 0]>>>(&[], Some(0));
+    charge::<FixedBytes<U0, Box<[u8; 0]>>>(&[], Some(0));
+    charge::<FixedHash<U0, Box<[u8; 0]>>>(&[], Some(0));
+    charge::<Uint<U0, R>>(&[], Some(32));
+    charge::<Uint<U9, R>>(&[1, 0], Some(32));
+    charge::<NonZeroInt<U9, R>>(&[0xff, 0xff], Some(32));
+    charge::<FixedBytes<U256, R>>(&[1; 32], Some(32));
+    charge::<Scaled<Decimal<U2, U2, Int<U256, R>>>>(&[0; 34], Some(32));
     charge::<Decimal<U2, U2, Uint<U256, Rc<[u64; 4]>>>>(
       &[0; 32],
-      size_of::<(usize, usize, [u64; 4])>(),
+      Some(size_of::<(usize, usize, [u64; 4])>()),
     );
-    charge::<FixedHash<U9, Rc<[u8; 2]>>>(&[0, 1], size_of::<(usize, usize, [u8; 2])>());
+    charge::<FixedHash<U0, Rc<[u8; 0]>>>(&[], Some(size_of::<(usize, usize)>()));
+    charge::<FixedHash<U9, Rc<[u8; 2]>>>(&[0, 1], Some(size_of::<(usize, usize, [u8; 2])>()));
     #[cfg(target_has_atomic = "ptr")]
     {
       type Shared = std::sync::Arc<[u64; 4]>;
-      let bytes = size_of::<(usize, usize, [u64; 4])>();
+      let bytes = Some(size_of::<(usize, usize, [u64; 4])>());
+      charge::<Uint<U0, std::sync::Arc<[u8; 0]>>>(&[], Some(size_of::<(usize, usize)>()));
       charge::<Int<U256, Shared>>(&[0; 32], bytes);
       charge::<FixedBytes<U256, Shared>>(&[0; 32], bytes);
     }
@@ -284,7 +306,8 @@ fn memory_limits() {
   #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
   {
     type Shared = triomphe::Arc<[u64; 4]>;
-    let bytes = size_of::<(usize, [u64; 4])>();
+    let bytes = Some(size_of::<(usize, [u64; 4])>());
+    charge::<Uint<U0, triomphe::Arc<[u8; 0]>>>(&[], Some(size_of::<usize>()));
     charge::<Uint<U256, Shared>>(&[0; 32], bytes);
     charge::<FixedHash<U256, Shared>>(&[0; 32], bytes);
     charge::<Decimal<U2, U2, Int<U256, Shared>>>(&[0; 32], bytes);
