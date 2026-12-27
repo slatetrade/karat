@@ -15,8 +15,12 @@ use crate::layout::Token;
 use pack::Pack;
 
 mod bytes;
+mod decimal;
+mod float;
 mod integer;
+mod mode;
 mod pack;
+mod wrappers;
 
 /// Why archived bytes cannot represent the requested value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -263,7 +267,10 @@ macro_rules! archives {
   )+};
 }
 
-use crate::{FixedBits, FixedBytes, FixedHash, Int, NonZeroInt, NonZeroUint, Uint};
+use crate::{
+  Decimal, FixedBits, FixedBytes, FixedHash, Float, Int, NonZeroInt, NonZeroUint, Rounded,
+  RoundingMode, Saturating, Scaled, Uint, Wrapping,
+};
 
 archives!(
   [B, R] Uint<B, R>,
@@ -273,4 +280,11 @@ archives!(
   [B, R] FixedBits<B, R>,
   [B, R] FixedBytes<B, R>,
   [B, R] FixedHash<B, R>,
+  [I, F, R] Decimal<I, F, R>,
+  [I, F, R] Scaled<Decimal<I, F, R>>,
+  [T, P] Rounded<T, P>,
+  [T] Wrapping<T>,
+  [T] Saturating<T>,
+  [E, M, C, R] Float<E, M, C, R>,
+  [] RoundingMode,
 );
