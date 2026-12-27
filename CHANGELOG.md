@@ -199,6 +199,9 @@ FEATURES
 - With `pyo3`, integers, decimals, bytes, bits, hashes and floats convert to and from Python
   objects without rounding. Hashes accept either case and write lowercase. Arithmetic wrappers
   support any value with the corresponding PyO3 conversion.
+- With `rkyv`, integers, decimals, bits, bytes, hashes, floats, rounding modes and their wrappers
+  have fixed-width archives. `access` checks the structure. Use `checked()` to validate the value
+  in place, or `try_to_native()` or deserialization to check and copy it.
 
 PERFORMANCE
 

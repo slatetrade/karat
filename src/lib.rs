@@ -1202,6 +1202,60 @@
 //! # }
 //! ```
 //!
+//! # Optional `rkyv` integration
+//!
+//! **An archive that passes `rkyv::access` can still hold an invalid price. Call `checked()?`
+//! before using it.** Access checks the structure. `ArchivedValue::checked` checks the value
+//! without allocating. `ArchivedValue::try_to_native` and `rkyv` deserialization check it too.
+//!
+//! ```
+//! # #[cfg(feature = "rkyv")]
+//! # {
+//! use karat::{ArchiveError, Decimal, typenum::U2};
+//! use rkyv::{Archived, api::low::access, rancor::Failure};
+//!
+//! type Price = Decimal<U2, U2, i16>;
+//! // This passes access. The coefficient 10,000 is too large for a four-digit price.
+//! let bad = access::<Archived<Price>, Failure>(&[0x10, 0x27]).unwrap();
+//! assert_eq!(bad.checked().unwrap_err(), ArchiveError::Coefficient);
+//! assert_eq!(bad.try_to_native(), Err(ArchiveError::Coefficient));
+//!
+//! fn exceeds(raw: &Archived<Price>, limit: Price) -> Result<bool, ArchiveError> {
+//!   let price = raw.checked()?;
+//!   Ok(price > limit)
+//! }
+//! assert!(exceeds(bad, Price::ZERO).is_err());
+//! let good = access::<Archived<Price>, Failure>(&[0xd2, 0x04]).unwrap();
+//! assert!(exceeds(good, Price::ZERO).unwrap());
+//! # }
+//! ```
+//!
+//! `rkyv` 0.8 with bytecheck works in `no_std` without an allocator via `rkyv::api::low`.
+//! `alloc` and `std` independently forward to the dependency and make its high-level API
+//! available. The feature uses zerocopy derives internally. It enables neither the native
+//! `zerocopy` integration nor a particular archive format setting.
+//!
+//! Every field has alignment one. Integers, fixed bytes, hashes, bits, decimals, scales and
+//! rounding modes have the same bytes as Borsh and SCALE. Integers and [`FixedBits`] use
+//! `ceil(BITS / 8)` little-endian bytes. High bits are zero or copies of the sign. The
+//! nonzero types also reject zero. [`FixedBytes`] and [`FixedHash`] use that many big-endian
+//! bytes. Zero bits take no bytes. [`Decimal`] uses its full inline coefficient width,
+//! little-endian, and checks the digit bound. [`Scaled<Decimal>`](Scaled) adds a little-endian
+//! `u16`. [`RoundingMode`] takes one byte, 0 through 7 in declaration order.
+//!
+//! [`Float`] preserves the exact encoding, including NaN payloads and all x87 encodings,
+//! in `ceil(BITS / 8)` little-endian bytes with zero high bits. [`Rounded`], [`Wrapping`]
+//! and [`Saturating`] take exactly the bytes of an archivable karat value inside them.
+//! Limb size, excess capacity and heap ownership change no bytes. Changing a decimal's
+//! coefficient width changes its layout. A shared pointer is read back as a fresh value.
+//! Serializing a wide field can use stack space proportional to its archived width.
+//!
+//! Choose the schema and frame each record separately. `access` locates the root at the end
+//! of the buffer. Other fields can depend on the format settings of `rkyv`. A checked borrow
+//! offers native comparisons, formatting, and ordering and hashing where the native type
+//! supports them. Raw archives have only partial comparisons and debug formatting. They
+//! cannot serve directly as ordered or hashed keys and have no setter through `Seal`.
+//!
 //! # Optional `parity-scale-codec` integration
 //!
 //! SCALE (`parity-scale-codec` 3, `no_std` with `alloc`) uses the fixed Borsh layout below.

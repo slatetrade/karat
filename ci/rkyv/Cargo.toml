@@ -1,0 +1,20 @@
+[package]
+name = "karat-archive-formats"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+karat = { path = "../..", default-features = false, features = ["rkyv"] }
+rkyv = { version = "0.8", default-features = false, features = ["bytecheck"] }
+
+[features]
+little_endian = ["rkyv/little_endian"]
+big_endian = ["rkyv/big_endian"]
+aligned = ["rkyv/aligned"]
+unaligned = ["rkyv/unaligned"]
+pointer_width_16 = ["rkyv/pointer_width_16"]
+pointer_width_32 = ["rkyv/pointer_width_32"]
+pointer_width_64 = ["rkyv/pointer_width_64"]

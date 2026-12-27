@@ -23,6 +23,9 @@ mod pack;
 mod view;
 mod wrappers;
 
+#[cfg(test)]
+mod tests;
+
 /// Why archived bytes cannot represent the requested value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ArchiveError {
