@@ -5,7 +5,7 @@
 //! A series returns its value alone. How far that value can be from the exact one depends on the
 //! arguments that the series gets, so each family of functions states the bound where it calls one.
 
-pub(crate) use approx::Approx;
+pub(crate) use approx::{Approx, larger};
 pub(crate) use bigfloat::BigFloat;
 
 mod approx;
