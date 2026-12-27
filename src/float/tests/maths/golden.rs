@@ -15,6 +15,8 @@
 
 pub(super) mod algebraic;
 pub(super) mod exponential;
+pub(super) mod logarithm;
+pub(super) mod logarithm_edges;
 
 /// The second operand of a call.
 #[derive(Clone, Copy, Debug)]
