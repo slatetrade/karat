@@ -1003,7 +1003,7 @@ mod wrappers;
 /// and its value, never on its storage. Up to 128 bits it is a number, written through the method
 /// of the smallest native integer of its sign that holds `Bits` bits, so that every format writes
 /// it as that native integer of the same value; above 128 bits it is its decimal text, the text of
-/// `Display`, written through `collect_str`, which karat streams with no buffer and no allocation:
+/// `Display`, streamed through `collect_str` with the usual [working space](crate#working-space).
 ///
 /// | `Bits` | `Uint` | `Int` |
 /// |---|---|---|

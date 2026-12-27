@@ -3,7 +3,11 @@
 //! `#[serde(with = "...")]`.
 //!
 //! The impls are written against `serde_core`, whose traits `serde` re-exports. The feature turns
-//! on no feature of any other crate, and karat allocates nothing to write or read a value.
+//! on no feature of any other crate. Integer text follows the usual
+//! [working-space limits](crate#working-space). For `be_bytes`, `le_bytes` and the byte form
+//! of `ruint`, serialization and sequence input use a buffer of the width, at most 1024 bytes.
+//! With `std` or `alloc`, a heap storage or `small-stack` may place it on the heap above
+//! `WORK_STACK`. A borrowed byte string needs no temporary buffer.
 //!
 //! # The forms of the types
 //!
@@ -47,8 +51,8 @@
 //!
 //! The text of [`FixedBits`](crate::FixedBits), of an integer above 128 bits, and of a `Scaled`
 //! whose scale is above the fraction digits of its decimal, is written through `collect_str`,
-//! which karat streams with no buffer and
-//! no allocation. A format that keeps serde's default `collect_str`, such as bincode, ciborium,
+//! which streams the text to the format. A format that keeps serde's default `collect_str`,
+//! such as bincode, ciborium,
 //! rmp-serde or toml, collects the text in a `String` of its own.
 //!
 //! # Errors

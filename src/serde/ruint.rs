@@ -21,6 +21,8 @@
 //! radix, of either case, any number of leading zeros, and `_` anywhere among them, which counts
 //! for nothing. No sign or whitespace reads, and a text without digits, such as `""`, `"0x"` or
 //! `"_"`, is zero. A `char` reads as the string of that one character, as ruint reads it.
+//! The spelling is checked before the range, even when an early prefix is already too large.
+//! Separators and leading zeros do not increase the reader's working space.
 //!
 //! It reads everything that ruint 1.21 reads, and more in three places: at zero bits ruint reads
 //! `"0x0"` alone, and this module every string whose value in ruint's grammar is zero; ruint takes
