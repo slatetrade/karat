@@ -105,8 +105,15 @@ impl<B: FitsBytes<R>, R: BytesRepr> Value for FixedHash<B, R> {
     if text.code_point_len()? != 2 + 2 * Self::BYTES {
       return Err(length());
     }
-    let bytes = text.encode_utf8().map_err(|_| Error::Hex)?;
-    Ok(codec::hash(bytes.as_bytes())?)
+    // Reject even unpaired surrogates as invalid hex before asking Python to encode them.
+    let ascii = obj
+      .py()
+      .get_type::<PyString>()
+      .call_method1("isascii", (text,))?;
+    if !ascii.is_truthy()? {
+      return Err(Error::Hex.into());
+    }
+    Ok(codec::hash(text.encode_utf8()?.as_bytes())?)
   }
 
   fn write<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyString>> {

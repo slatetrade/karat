@@ -198,7 +198,8 @@ FEATURES
 - With `ndarray`, integers, decimals, floats and their arithmetic wrappers are scalar right operands.
 - With `pyo3`, integers, decimals, bytes, bits, hashes and floats convert to and from Python
   objects without rounding. Hashes accept either case and write lowercase. Arithmetic wrappers
-  support any value with the corresponding PyO3 conversion.
+  support any value with the corresponding PyO3 conversion. Exceptions raised in Python by
+  `__index__` keep their type and traceback.
 
 PERFORMANCE
 

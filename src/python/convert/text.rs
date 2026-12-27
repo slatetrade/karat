@@ -4,10 +4,10 @@ extern crate alloc;
 
 use core::fmt;
 
-use pyo3::{prelude::*, types::PyString};
+use pyo3::{exceptions::PyMemoryError, prelude::*, types::PyString};
 
 use self::alloc::vec::Vec;
-use super::{codec, invalid};
+use super::codec;
 use crate::int::work::WorkBuf;
 
 pub(super) fn render<'py>(
@@ -24,7 +24,7 @@ pub(super) fn render<'py>(
     let mut buf = Vec::new();
     buf
       .try_reserve_exact(cap)
-      .map_err(|_| invalid("cannot reserve conversion space"))?;
+      .map_err(|_| PyMemoryError::new_err("cannot reserve conversion space"))?;
     buf.resize(cap, 0);
     work = WorkBuf::new(buf);
     &mut work[..]
