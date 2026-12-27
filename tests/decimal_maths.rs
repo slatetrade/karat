@@ -26,6 +26,38 @@ const ALL_MODES: [RoundingMode; 8] = [
 ];
 
 #[test]
+fn wide_integer_roots_preserve_the_decimal_rounding_boundary() {
+  use num_bigint::BigInt;
+
+  type Whole = Decimal<U307, U0, i1024>;
+  type Exponent = Decimal<U1, U1>;
+  let decimal = |n: BigInt| n.to_string().parse::<Whole>().unwrap();
+  let r = BigInt::from(10u8).pow(48) + 5u8;
+  let root = decimal(r.clone());
+  let previous = decimal(&r - 1u8);
+  let next = decimal(&r + 1u8);
+  let square = decimal(r.pow(2));
+  let below = decimal(r.pow(2) - 1u8);
+  let above = decimal(r.pow(2) + 1u8);
+  let fifth = decimal(r.pow(5));
+  for mode in ALL_MODES {
+    assert_eq!(square.try_sqrt(mode), Ok(root));
+    assert_eq!(fifth.try_powd(&dec!(0.2 as Exponent), mode), Ok(root));
+    // The floors end in 4 below the exact square and in 5 above it.
+    let down = matches!(
+      mode,
+      RoundingMode::Down | RoundingMode::Floor | RoundingMode::Up05
+    );
+    let up = matches!(
+      mode,
+      RoundingMode::Up | RoundingMode::Ceiling | RoundingMode::Up05
+    );
+    assert_eq!(below.try_sqrt(mode), Ok(if down { previous } else { root }));
+    assert_eq!(above.try_sqrt(mode), Ok(if up { next } else { root }));
+  }
+}
+
+#[test]
 fn sqrt_exact_all_eight_modes() {
   type D8 = Decimal<U10, U8>;
   let sqrt2_expected = [

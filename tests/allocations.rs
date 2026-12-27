@@ -1845,6 +1845,10 @@ macro_rules! shared_storage {
         allocates!(1, 0; &a << 7u32);
         allocates!(1, 0; &a >> 7u32);
         allocates!(1, 0; a.isqrt());
+        let dense = black_box(Shared::from_limbs([0xaaaa_aaaa_aaaa_aaaa; 4]));
+        allocates!(1 + WORK, WORK; dense.isqrt());
+        allocates!(1 + WORK, WORK; dense.nth_root(3));
+        assert!(allocates!(0, 0; dense.checked_nth_root(0)).is_none());
         allocates!(1 + WORK, WORK; a.wrapping_pow(3));
         allocates!(1, 0; a.checked_add(&b));
         allocates!(1, 0; a.wrapping_mul(&b));
@@ -3263,6 +3267,62 @@ mod working_space {
   /// Returns an observed 4096-bit boxed integer with `len` significant limbs.
   fn boxed4096(len: usize, low: u64) -> Boxed4096 {
     black_box(Boxed4096::from_limbs(limbs_at(len, low)))
+  }
+
+  #[test]
+  fn roots_take_one_block_for_all_levels() {
+    use karat::traits::SignedMath;
+
+    let small = boxed256([5, 1, 0, 0]);
+    allocates!(1, 0; small.isqrt());
+    allocates!(1, 0; small.nth_root(3));
+    let dense = boxed256([0xaaaa_aaaa_aaaa_aaaa; 4]);
+    allocates!(1 + WORK, WORK; dense.isqrt());
+    allocates!(1 + WORK, WORK; dense.nth_root(2));
+    allocates!(1 + WORK, WORK; dense.nth_root(3));
+    allocates!(1 + WORK, WORK; dense.nth_root(19));
+    allocates!(1, 0; dense.nth_root(1));
+    allocates!(1, 0; dense.nth_root(256));
+    allocates!(1, 0; dense.nth_root(u32::MAX));
+    assert!(allocates!(0, 0; dense.checked_nth_root(0)).is_none());
+
+    // At 64 limbs sqrt uses 96 limbs, the other roots exceed the local buffer.
+    let square = usize::from(karat::WORK_STACK < 96 * 8);
+    let other = usize::from(karat::WORK_STACK < 6 * 64 * 8);
+    let a = black_box(Boxed4096::from_limbs([0xaaaa_aaaa_aaaa_aaaa; 64]));
+    allocates!(1 + square, square; a.isqrt());
+    allocates!(1 + square, square; a.nth_root(2));
+    for k in [3, 5, 17, 2048] {
+      allocates!(1 + other, other; a.nth_root(k));
+    }
+    let negative = black_box(Boxed4096Int::from_limbs([0xaaaa_aaaa_aaaa_aaaa; 64]));
+    assert!(allocates!(0, 0; negative.checked_isqrt()).is_none());
+    assert!(allocates!(0, 0; negative.checked_nth_root(4)).is_none());
+    allocates!(1 + other, other; negative.nth_root(3));
+    let positive = black_box(Boxed4096Int::from_limbs([5; 64]));
+    allocates!(1 + square, square; positive.checked_isqrt());
+    let inline = black_box(Inline4096::from_limbs([0xaaaa_aaaa_aaaa_aaaa; 64]));
+    let i = usize::from(cfg!(feature = "small-stack"));
+    allocates!(0, 0; inline.isqrt());
+    allocates!(0, 0; inline.nth_root(3));
+    allocates!(i * square, i * square; IntegerMath::isqrt(&inline));
+    allocates!(i * other, i * other; IntegerMath::nth_root(&inline, 3));
+    let short = boxed4096(3, 7);
+    allocates!(1 + WORK, WORK; short.nth_root(5));
+    let maximum = <Boxed4096 as FixedInteger>::max_value();
+    allocates!(1, 0; maximum.isqrt());
+    let power = boxed4096(64, 0);
+    allocates!(1, 0; power.nth_root(3));
+  }
+
+  #[test]
+  #[inline(never)]
+  fn widest_roots_use_the_storage_bound() {
+    let a = black_box(Boxed65536::from_limbs([0xaaaa_aaaa_aaaa_aaaa; 1024]));
+    let square = usize::from(karat::WORK_STACK < 3 * 8192);
+    let other = usize::from(karat::WORK_STACK < 6 * 8192);
+    allocates!(1 + square, square; a.isqrt());
+    allocates!(1 + other, other; a.nth_root(5));
   }
 
   /// Products and powers on `Box`: short operands, and a square that the result holds, allocate no
@@ -5713,6 +5773,8 @@ mod zeroize_allocations {
     frees_zeroed!(WORK; &odd / &b);
     frees_zeroed!(WORK; &odd % &b);
     frees_zeroed!(WORK; a.wrapping_pow(3));
+    frees_zeroed!(usize::from(karat::WORK_STACK < 48 * 8); a.isqrt());
+    frees_zeroed!(usize::from(karat::WORK_STACK < 98 * 8); a.nth_root(3));
     frees_zeroed!(WORK; odd.gcd(&a));
     frees_zeroed!(WORK; odd.extended_gcd(&a));
     frees_zeroed!(WORK; odd.checked_lcm(&a));

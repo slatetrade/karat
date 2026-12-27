@@ -3915,12 +3915,9 @@ macro_rules! limb_layer_tests {
       division_and_powers_against_big_integers::<3>();
     }
 
-    /// Checks the roots of `[Limb::MAX; N]`, which take the most Newton steps of `N` limbs, and of
-    /// the perfect squares, cubes and fifth powers of `N` limbs with their neighbors, against
-    /// `num-bigint`.
+    /// Checks the roots of `[Limb::MAX; N]` and of perfect squares, cubes and fifth powers
+    /// and their neighbors against `num-bigint`.
     fn roots_against_big_integers<const N: usize>() {
-      // Above 4096 bits, which only limbs of more than 64 bits reach here, the values take no
-      // path that narrower ones do not, and the time grows faster than the width.
       if B as usize * N > 4096 {
         return;
       }
@@ -3945,8 +3942,7 @@ macro_rules! limb_layer_tests {
           value.sqrt(),
           "{value}"
         );
-        // Degrees of more than one limb of 8 bits, which `nth_root` takes in limbs, and degrees
-        // above the logarithm, whose root is one.
+        // Degrees wider than one limb, and degrees above the logarithm, whose root is one.
         for n in [2, 3, 5, 64, 255, 256, 300, 511, 1000, u32::MAX] {
           assert_eq!(
             bigint::from_limbs(&nth_root(&limbs, n), false),
@@ -3969,6 +3965,210 @@ macro_rules! limb_layer_tests {
       roots_against_big_integers::<4>();
       roots_against_big_integers::<8>();
       roots_against_big_integers::<64>();
+    }
+
+    /// Tests the root and its remainder separately. The upper bits of the residual
+    /// participate in the next division even when only the root is returned.
+    fn check_sqrtrem(value: &[Limb], t: Thresholds, scratch: usize) {
+      let h = value.len() / 2;
+      let mut a = value.to_vec();
+      let mut s = vec![Limb::MAX; h];
+      let mut w = vec![HIGH; scratch + 2];
+      sqrtrem(&mut a, &mut s, &mut w[1..=scratch], t);
+      assert_eq!((w[0], w[scratch + 1]), (HIGH, HIGH));
+      let input = bigint::from_limbs(value, false);
+      let root = bigint::from_limbs(&s, false);
+      assert_eq!(root, input.sqrt());
+      assert_eq!(bigint::from_limbs(&a[..=h], false), input - &root * &root);
+    }
+
+    #[test]
+    fn square_root_correction_and_full_quotient_digit() {
+      // The first is (β²/2 + 1)² - 1, with an ordinary borrow. In the
+      // second the tentative low digit is β and the high digit is already full.
+      check_sqrtrem(&[0, 0, 1, HIGH >> 1], PLAIN, 2);
+      check_sqrtrem(&[Limb::MAX; 4], PLAIN, 2);
+      check_sqrtrem(&[1, 0, 0, (HIGH >> 1) + 1], PLAIN, 2);
+      check_sqrtrem(&[Limb::MAX, Limb::MAX], PLAIN, 0);
+    }
+
+    #[test]
+    fn normalized_root_division_preserves_the_quotient_bit() {
+      for (a, d) in [
+        ([0, HIGH, 0], [0, HIGH]),
+        ([1, HIGH, 0], [2, HIGH]),
+        ([0, HIGH, 0], [1, 1]),
+        ([Limb::MAX, Limb::MAX, 0], [0, HIGH >> 1]),
+      ] {
+        let expected = bigint::from_limbs(&a, false) / bigint::from_limbs(&d, false);
+        let mut dividend = a;
+        dividend[2] = HIGH;
+        let mut divisor = d;
+        let mut work = [HIGH; 3];
+        // The quotient routine requires its divisor not to exceed the prefix.
+        if expected != BigInt::ZERO {
+          let n = root_quotient(&mut dividend, &mut divisor, &mut work, PLAIN);
+          assert_eq!(bigint::from_limbs(&work[..n], false), expected);
+        } else {
+          assert_eq!(div_normalized(&mut [], &mut dividend[..2], &d, &mut [], PLAIN), 0);
+          assert_eq!(dividend[..2], a[..2]);
+        }
+      }
+    }
+
+    #[test]
+    fn square_root_normalization() {
+      let mut rng = Rng(0x14a7_5338_0ab0_f429);
+      for n in [17, 18] {
+        for shift in 0..B {
+          if cfg!(miri) && ![0, 1, B - 1].contains(&shift) {
+            continue;
+          }
+          let mut a = rng.significant::<18>(n);
+          a[n - 1] = HIGH >> shift;
+          let expected = bigint::from_limbs(&a, false).sqrt();
+          for actual in [isqrt(&a), nth_root(&a, 2), checked_isqrt_at(&a, Work::Heap).unwrap()] {
+            assert_eq!(bigint::from_limbs(&actual, false), expected, "{n}, shift {shift}");
+          }
+          let mut root = [Limb::MAX; 18];
+          sqrt_single(&mut root, MagSlice::plain(trim(&a)));
+          assert_eq!(bigint::from_limbs(&root, false), expected);
+        }
+      }
+    }
+
+    fn roots_in_exact_space(a: &[Limb], t: Thresholds) {
+      let n = a.len();
+      if n <= (128 / B) as usize {
+        return;
+      }
+      let value = MagSlice::<true>::plain(a);
+      let input = bigint::from_limbs(a, false);
+      let bits = value.bit_length();
+      let mut out = vec![Limb::MAX; n + 1];
+      let sqrt_len = sqrt_need(n, t);
+      if n.is_multiple_of(2) && a[n - 1] >= HIGH >> 1 {
+        check_sqrtrem(a, t, sqrt_len - n);
+      }
+      let mut w = vec![HIGH; sqrt_len + 2];
+      root_in::<true>(&mut out, value, 2, &mut w[1..=sqrt_len], t);
+      assert_eq!((w[0], w[sqrt_len + 1]), (HIGH, HIGH));
+      assert_eq!(bigint::from_limbs(&out, false), input.sqrt());
+
+      let len = nth_root_need(n, t);
+      let mut w = vec![HIGH; len + 2];
+      for k in [3, 5, 17, 19, 257, bits / 2, bits - 1] {
+        if k >= bits {
+          continue;
+        }
+        out.fill(Limb::MAX);
+        root_in::<false>(&mut out, value, k, &mut w[1..=len], t);
+        assert_eq!((w[0], w[len + 1]), (HIGH, HIGH));
+        let root = bigint::from_limbs(&out, false);
+        assert!(root.pow(k) <= input, "{n} limbs, degree {k}");
+        assert!((&root + 1u8).pow(k) > input, "{n} limbs, degree {k}");
+      }
+    }
+
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn root_lifts_and_search_in_their_working_space() {
+      let mut rng = Rng(0xa723_4669_1123_0ad5);
+      let lengths: core::ops::RangeInclusive<usize> = if cfg!(miri) { 17..=17 } else { 1..=40 };
+      for n in lengths {
+        let mut a = rng.significant::<40>(n);
+        a[n - 1] |= HIGH;
+        roots_in_exact_space(&a[..n], THRESHOLDS);
+        if !cfg!(miri) && (n.is_multiple_of(5) || n == 19) {
+          roots_in_exact_space(&a[..n], PLAIN);
+          for t in LOWERED {
+            roots_in_exact_space(&a[..n], t);
+          }
+        }
+      }
+      if bigint::tier().is_full() {
+        for n in [
+          62, 63, 64, 65, 86, 87, 88, 126, 127, 128, 129, 170, 171, 172, 254, 255, 256,
+          257, 511, 512, 1024,
+        ] {
+          let mut a = rng.significant::<1024>(n);
+          a[n - 1] |= HIGH;
+          roots_in_exact_space(&a[..n], THRESHOLDS);
+        }
+      }
+    }
+
+    #[test]
+    fn root_workspace_bounds() {
+      for t in [THRESHOLDS, PLAIN] {
+        let (mut square, mut other) = (0, 0);
+        let max = if cfg!(miri) { 32 } else { 1024 };
+        for n in (0..=max).chain((1056..=8192).step_by(64).filter(|_| bigint::tier().is_full())) {
+          square = square.max(sqrt_need(n, t));
+          other = other.max(nth_root_need(n, t));
+          let a = root_bound::<true>(n, t);
+          let b = root_bound::<false>(n, t);
+          assert!(square <= a && a <= root_arrays::<true>(n) * n, "sqrt, {n}");
+          assert!(other <= b && b <= root_arrays::<false>(n) * n, "root, {n}");
+        }
+      }
+    }
+
+    #[test]
+    fn capped_powers_and_a_wide_gap_divisor() {
+      let cap = [Limb::MAX; 20];
+      let mut power = [HIGH; 20];
+      let mut work = [HIGH; 80];
+      let top = B * 20;
+      for exp in [0, 1, top - 1, top, u32::MAX] {
+        let len = pow_le_in(&mut power, &[2], exp, &cap, &mut work, THRESHOLDS);
+        if exp < top {
+          assert_eq!(bigint::from_limbs(&power[..len.unwrap()], false), BigInt::from(1u8) << exp);
+        } else {
+          assert!(len.is_none());
+        }
+      }
+      let bases: [Limb; 3] = [3, 7, 19];
+      for base in bases {
+        let expected = BigInt::from(base).pow(19);
+        for delta in [-1i32, 0, 1] {
+          let limit = &expected + delta;
+          let limbs: [Limb; 20] = bigint::to_limbs_of(&limit, false).unwrap();
+          let n = significant_limbs(&limbs);
+          let len = pow_le_in(&mut power[..n], &[base], 19, &limbs[..n], &mut work, THRESHOLDS);
+          assert_eq!(len.is_some(), delta >= 0);
+          if let Some(len) = len {
+            assert_eq!(bigint::from_limbs(&power[..len], false), expected);
+          }
+        }
+      }
+      for divisor in [3, 257, 65537, u32::MAX] {
+        let mut gap = cap;
+        divide_gap(&mut gap, divisor);
+        assert_eq!(bigint::from_limbs(&gap, false), bigint::from_limbs(&cap, false) / divisor);
+      }
+    }
+
+    #[test]
+    fn root_on_each_side_of_a_perfect_power() {
+      let a = (BigInt::from(1u8) << 61u32) + 12345u32;
+      for (base, k) in [(a, 3), (BigInt::from(17u8), 43), (BigInt::from(3u8), 129)] {
+        let exact = base.pow(k);
+        for delta in [-1i32, 0, 1] {
+          let number = &exact + delta;
+          let limbs: [Limb; 32] = bigint::to_limbs_of(&number, false).unwrap();
+          let expected = if delta < 0 { &base - 1u8 } else { base.clone() };
+          let mut single = [HIGH; 32];
+          root_single::<32, false>(&mut single, MagSlice::plain(trim(&limbs)), k);
+          let placed = checked_nth_root_at(&limbs, k, Work::Heap).unwrap();
+          for root in [nth_root(&limbs, k), placed, single] {
+            assert_eq!(bigint::from_limbs(&root, false), expected, "{k}, delta {delta}");
+          }
+        }
+      }
     }
 
     /// Checks the logarithms of `N` limbs at the powers of ten and the values below them, and at
