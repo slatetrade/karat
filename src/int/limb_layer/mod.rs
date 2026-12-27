@@ -19,8 +19,8 @@
 //! Everything else uses the methods of the limb type. The upper layer takes the signed integer of
 //! `B` bits and the module of the lower layer for the same limb type.
 //!
-//! In both layers, `work_shells!` writes the shells of the operations modulo a modulus and modulo a
-//! power of two, which choose where the working space of their computation is.
+//! `work_shells!` chooses the working space of the logarithms and the operations modulo a modulus
+//! or a power of two.
 
 /// Writes the shells of one operation of a layer that takes working space, in the module that
 /// invokes it, so that every such operation has the same guards:
@@ -4989,75 +4989,352 @@ macro_rules! limb_layer {
     /// `floor(log10(2) * 2^64)`.
     const LOG10_2: u128 = 0x4d10_4d42_7de7_fbcc;
 
-    /// The base-10 logarithm of `value` rounded down, or `None` for zero.
-    pub(crate) const fn checked_ilog10<const N: usize>(value: &[Limb; N]) -> Option<u32> {
-      let log2 = match checked_ilog2(value) {
-        Some(log2) => log2,
-        None => return None,
-      };
-      // With `e = floor(log2 * log10(2))`, `10^e <= 2^log2 <= value < 2^(log2 + 1) < 10^(e + 2)`,
-      // so the logarithm is `e` or `e + 1`. The estimate is `e` or `e - 1`: the error of `LOG10_2`
-      // times `log2 < 2^32` is below `2^-32`. No more than two products by powers of ten correct
-      // it, and none divides.
-      let mut log = ((log2 as u128 * LOG10_2) >> 64) as u32;
-      while matches!(checked_mul_pow10(&one(), log + 1), Some(power) if le(&power, value)) {
-        log += 1;
-      }
-      Some(log)
+    /// If e is the top bit, the value lies in `[2^e, 2^(e+1))`. The upper bound
+    /// is strict, so subtract one before discarding the fractional bits. The
+    /// interval has length less than log10(2) + 2^-31, hence at most one boundary.
+    const fn decimal_interval(e: u32) -> (u32, u32) {
+      let e = e as u128;
+      let low = e * LOG10_2;
+      let high = (e + 1) * (LOG10_2 + 1);
+      ((low >> 64) as u32, ((high - 1) >> 64) as u32)
     }
 
-    /// The logarithm of `value` to the base `base`, rounded down, or `None` if `value` is zero or
-    /// `base` is below 2.
+    /// A lower bound on 2^48 log2(x), less than two units below it. The high
+    /// 64 bits of x, padded on the right, represent a mantissa in `[1, 2)`.
+    /// Truncating it loses less than 2^-62 in log2. Each squaring extracts
+    /// one bit and the rounding losses, discounted by 2^(-step), total less
+    /// than 2^-61 including the initial truncation. The final tail is below 2^-48.
+    const fn log2_lower(mut h: u64, e: u32) -> u128 {
+      debug_assert!(h.leading_zeros() == 0);
+      let mut v = e as u128;
+      let mut i = 0;
+      while i < 48 {
+        let p = h as u128 * h as u128;
+        let bit = p >> 127;
+        v = (v << 1) | bit;
+        h = (p >> (63 + bit as u32)) as u64;
+        i += 1;
+      }
+      v
+    }
+
+    /// Scaled logarithm of a positive magnitude with top bit e.
+    const fn scaled_log(value: &[Limb], e: u32) -> u128 {
+      let high = window(value, e.saturating_sub(63)) as u64;
+      log2_lower(high << 63u32.saturating_sub(e), e)
+    }
+
+    /// Bounds for the integer logarithm when `value >= base >= 2`. From the top
+    /// bits alone, `base^k <= value` implies `fk <= e`, and `base^k < 2^((f+1)k)`.
+    /// Both bit counts fit in u32, so their top indices are below u32::MAX.
+    const fn log_interval(
+      value: &[Limb],
+      base: &[Limb],
+      e: u32,
+      f: u32,
+      refine: bool,
+    ) -> (u32, u32) {
+      debug_assert!(f > 0 && f <= e && e < u32::MAX);
+      let mut low = e / (f + 1);
+      if low == 0 {
+        low = 1;
+      }
+      let mut high = e / f;
+      if refine && low != high {
+        let v = scaled_log(value, e);
+        let b = scaled_log(base, f);
+        // v/(b+2) <= log_base(value) < (v+2)/b. With b >= 2^48 and
+        // log2(value) < 2^32 this interval is narrower than one. The
+        // strict upper endpoint gives floor((v+1)/b) for the integer bound.
+        let lower = v / (b + 2);
+        let upper = (v + 1) / b;
+        if lower > low as u128 {
+          low = lower as u32;
+        }
+        if upper < high as u128 {
+          high = upper as u32;
+        }
+        debug_assert!(low <= high && high - low <= 1);
+      }
+      (low, high)
+    }
+
+    /// Decides between `exp - 1` and `exp` by growing 10^exp from its first
+    /// partial chunk. For a non-singleton decimal interval this power fits in
+    /// the input's whole limbs. At a byte boundary rounding up log10(2)
+    /// cannot cross an integer. The interval for 8 log10(2) contains no
+    /// rational with denominator at most 2^29 (the maximum byte count).
+    const fn decimal_log_plain(value: &[Limb], exp: u32, power: &mut [Limb]) -> u32 {
+      let first = 1 + (exp - 1) % MAX_STEP;
+      power[0] = Limb::pow(10, first);
+      let mut len = 1;
+      let mut done = first;
+      while done < exp {
+        let carry = scale_assign(power.split_at_mut(len).0, TEN_POW);
+        if carry != 0 {
+          debug_assert!(len < value.len());
+          power[len] = carry;
+          len += 1;
+        }
+        done += MAX_STEP;
+      }
+      exp - matches!(cmp_slices(power.split_at(len).0, value), Ordering::Greater) as u32
+    }
+
+    /// Tries `a * b` against `value`. Holding the final carry in a limb keeps
+    /// the trial within one array even when the product would need one more.
+    /// All three inputs are positive and trimmed.
+    const fn log_product(
+      out: &mut [Limb],
+      a: &[Limb],
+      b: &[Limb],
+      value: &[Limb],
+    ) -> Option<usize> {
+      let mut len = a.len() + b.len() - 1;
+      if len > value.len() {
+        return None;
+      }
+      let mut carry = mul_limb(out.split_at_mut(a.len()).0, a, b[0]);
+      let mut j = 1;
+      while j < b.len() {
+        out[a.len() + j - 1] = carry;
+        carry = mul_limb_add(part_mut(out, j, a.len()), a, b[j]);
+        j += 1;
+      }
+      if carry != 0 {
+        if len == value.len() {
+          return None;
+        }
+        out[len] = carry;
+        len += 1;
+      }
+      if len == value.len() && is_below(value, 0, out.split_at(len).0) {
+        None
+      } else {
+        Some(len)
+      }
+    }
+
+    /// A single-limb base advances by its largest power in a limb until that
+    /// step fails, then by individual factors. The first group always fits
+    /// since the value has at least two limbs. Every success at least doubles
+    /// the power, so the exponent never exceeds the index of the top bit.
+    const fn log_plain<'a>(
+      value: &[Limb],
+      base: &[Limb],
+      mut power: &'a mut [Limb],
+      mut trial: &'a mut [Limb],
+    ) -> u32 {
+      let mut len = base.len();
+      let mut step = 1;
+      if len == 1 {
+        step = Limb::MAX.ilog(base[0]);
+        power[0] = base[0].pow(step);
+      } else {
+        copy_limbs(power.split_at_mut(len).0, base);
+      }
+      let group = [power[0]];
+      let mut log = step;
+      loop {
+        let factor: &[Limb] = if step > 1 { &group } else { base };
+        match log_product(trial, power.split_at(len).0, factor, value) {
+          Some(next) => {
+            (power, trial) = (trial, power);
+            len = next;
+            log += step;
+          }
+          None if step > 1 => step = 1,
+          None => return log,
+        }
+      }
+    }
+
+    /// Binary powers start at the product crossover. General bases also have
+    /// two 48-step logarithms to amortize, which small values avoid.
+    const fn log_binary<const DECIMAL: bool>(n: usize, t: Thresholds) -> bool {
+      n >= t.karatsuba && (DECIMAL || n > (1024 / Limb::BITS) as usize)
+    }
+
+    /// The power takes n limbs. Its product has input length sum at most n+1,
+    /// with at most 5/2 times that many scratch limbs. Below twice the first
+    /// crossover both operands cannot be long enough to recurse.
+    const fn log_need<const DECIMAL: bool>(n: usize, t: Thresholds) -> usize {
+      if n < 2 {
+        return 0;
+      }
+      if !log_binary::<DECIMAL>(n, t) {
+        return if DECIMAL { n } else { n.saturating_mul(2) };
+      }
+      let sum = n.saturating_add(1);
+      let mut need = n.saturating_add(sum);
+      if sum >= smaller(t.karatsuba, t.square_karatsuba).saturating_mul(2) {
+        need = need
+          .saturating_add(sum.saturating_mul(2))
+          .saturating_add(sum / 2);
+      }
+      need
+    }
+
+    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
+    const fn log_arrays<const DECIMAL: bool>(n: usize) -> usize {
+      if !log_binary::<DECIMAL>(n, THRESHOLDS) {
+        if DECIMAL { 1 } else { 2 }
+      } else if log_need::<DECIMAL>(n, THRESHOLDS) <= n.saturating_mul(3) {
+        3
+      } else {
+        5
+      }
+    }
+
+    /// A plain comparison at the second power needs just the square.
+    const fn log_work<const DECIMAL: bool>(
+      n: usize,
+      base_len: usize,
+      high: u32,
+      t: Thresholds,
+    ) -> usize {
+      if !DECIMAL && high == 2 && !log_binary::<false>(n, t) {
+        base_len.saturating_mul(2)
+      } else {
+        log_need::<DECIMAL>(n, t)
+      }
+    }
+
+    /// The interval has not decided the result. On the binary path `high` is
+    /// the only remaining boundary. Equality belongs to the higher exponent.
+    const fn log_in<const DECIMAL: bool>(
+      value: &[Limb],
+      base: &[Limb],
+      high: u32,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> u32 {
+      let n = value.len();
+      debug_assert!(work.len() >= log_work::<DECIMAL>(n, base.len(), high, t));
+      if log_binary::<DECIMAL>(n, t) {
+        let (power, scratch) = work.split_at_mut(n);
+        return high - pow_le_in(power, base, high, value, scratch, t).is_none() as u32;
+      }
+      if DECIMAL {
+        return decimal_log_plain(value, high, work);
+      }
+      if high == 2 {
+        // The value is at least the base. A single square decides 1 or 2.
+        let square = work.split_at_mut(2 * base.len()).0;
+        square_basecase(square, base);
+        let len = slice_significant(square);
+        return 2 - matches!(cmp_slices(square.split_at(len).0, value), Ordering::Greater) as u32;
+      }
+      let (power, trial) = work.split_at_mut(n);
+      log_plain(value, base, power, trial)
+    }
+
+    // Separate frames keep the full arrays off the short-operand buffer's path.
+    #[inline(never)]
+    const fn decimal_log_single<const N: usize>(value: &[Limb], high: u32) -> u32 {
+      decimal_log_plain(value, high, &mut [0; N])
+    }
+
+    #[inline(never)]
+    const fn log_single_arrays<const N: usize>(value: &[Limb], base: &[Limb]) -> u32 {
+      log_plain(value, base, &mut [0; N], &mut [0; N])
+    }
+
+    $crate::int::limb_layer::work_shells! {
+      in self;
+
+      /// The base-10 logarithm rounded down, or `None` for zero.
+      const fn checked_ilog10;
+
+      /// The decimal logarithm with working space placed according to `place`.
+      fn checked_ilog10_at;
+
+      entry<const N: usize>(value: &[Limb; N]) {
+        let value = trim(value);
+        match value {
+          [] => return None,
+          [word] => return Some(word.ilog10()),
+          _ => {}
+        }
+        let (low, high) = decimal_interval(slice_bits(value) - 1);
+        if low == high {
+          return Some(low);
+        }
+      }
+      body(value: &[Limb], high: u32) -> u32 {
+        |work, t| log_in::<true>(value, &[10], high, work, t)
+      }
+      need: |t| log_need::<true>(value.len(), t),
+      bound: log_need::<true>,
+      arrays: log_arrays::<true> => 1, 3, 5;
+      single: decimal_log_single::<N>(value, high),
+      budget: 1,
+    }
+
+    $crate::int::limb_layer::work_shells! {
+      in self;
+
+      /// The logarithm in a trimmed base other than ten.
+      const fn checked_log_other;
+
+      /// The runtime form with working space placed according to `place`.
+      fn checked_log_other_at;
+
+      entry<const N: usize>(value: &[Limb; N], base: &[Limb]) {
+        let value = trim(value);
+        if base.is_empty() || slice_is_one(base) || value.is_empty() {
+          return None;
+        }
+        if matches!(cmp_slices(value, base), Ordering::Less) {
+          return Some(0);
+        }
+        if value.len() == 1 {
+          return Some(value[0].ilog(base[0]));
+        }
+        let e = slice_bits(value) - 1;
+        let f = slice_bits(base) - 1;
+        if slice_trailing_zeros(base) == f {
+          return Some(e / f);
+        }
+        let refine = log_binary::<false>(value.len(), THRESHOLDS);
+        let (low, high) = log_interval(value, base, e, f, refine);
+        if low == high {
+          return Some(low);
+        }
+      }
+      body(value: &[Limb], base: &[Limb], high: u32) -> u32 {
+        |work, t| log_in::<false>(value, base, high, work, t)
+      }
+      need: |t| log_work::<false>(value.len(), base.len(), high, t),
+      bound: log_need::<false>,
+      arrays: log_arrays::<false> => 2, 3, 5;
+      single: log_single_arrays::<N>(value, base),
+      budget: 2,
+    }
+
+    /// The logarithm rounded down, or `None` for zero or a base below two.
     pub(crate) const fn checked_ilog<const N: usize>(
       value: &[Limb; N],
       base: &[Limb; N],
     ) -> Option<u32> {
-      let (log2, base_log2) = match (checked_ilog2(value), checked_ilog2(base)) {
-        (Some(log2), Some(base_log2)) if base_log2 >= 1 => (log2, base_log2),
-        _ => return None,
-      };
-      if matches!(cmp(value, base), Ordering::Less) {
-        return Some(0);
+      let base = trim(base);
+      if matches!(base, [10]) {
+        checked_ilog10(value)
+      } else {
+        checked_log_other(value, base)
       }
-      // A power of two, `2^k`: the logarithm `m` has `k * m <= log2 < k * (m + 1)`.
-      if eq(base, &pow2(base_log2)) {
-        return Some(log2 / base_log2);
-      }
-      let mut ten = [0; N];
-      ten[0] = 10;
-      if eq(base, &ten) {
-        return checked_ilog10(value);
-      }
-      // The power of the base reached, and its exponent, the logarithm once no further product
-      // stays at most `value`.
-      let mut power = one::<N>();
-      let mut log = 0;
-      if base_log2 < Limb::BITS {
-        // A base of one limb, `b`, which is neither 2 nor 10 here: products by `b^m`, the largest
-        // power of `b` in a limb, and then by `b`, each a product by one limb.
-        let b = base[0];
-        let m = Limb::MAX.ilog(b);
-        let (mut factor, mut exp) = (b.pow(m), m);
-        loop {
-          match mul_add_limb(&power, factor, 0) {
-            (product, 0) if le(&product, value) => {
-              power = product;
-              log += exp;
-            }
-            _ if exp > 1 => (factor, exp) = (b, 1),
-            _ => return Some(log),
-          }
-        }
-      }
-      // A wider base, of at least `B` bits: at most `N` products.
-      loop {
-        match overflowing_mul(&power, base) {
-          (product, false) if le(&product, value) => {
-            power = product;
-            log += 1;
-          }
-          _ => return Some(log),
-        }
+    }
+
+    pub(crate) fn checked_ilog_at<const N: usize>(
+      value: &[Limb; N],
+      base: &[Limb; N],
+      place: Work,
+    ) -> Option<u32> {
+      let base = trim(base);
+      if matches!(base, [10]) {
+        checked_ilog10_at(value, place)
+      } else {
+        checked_log_other_at(value, base, place)
       }
     }
 
@@ -16463,6 +16740,18 @@ macro_rules! limb_layer {
       }
     }
 
+    pub(crate) fn checked_ilog_at<const N: usize>(
+      value: &[Limb; N],
+      base: &[Limb; N],
+      place: Work,
+    ) -> Option<u32> {
+      if is_negative(value) || is_negative(base) {
+        None
+      } else {
+        $unsigned::checked_ilog_at(value, base, place)
+      }
+    }
+
     /// The base-2 logarithm of `value` rounded down, or `None` if `value` is not positive.
     pub(crate) const fn checked_ilog2<const N: usize>(value: &[Limb; N]) -> Option<u32> {
       if is_negative(value) {
@@ -16478,6 +16767,14 @@ macro_rules! limb_layer {
         None
       } else {
         $unsigned::checked_ilog10(value)
+      }
+    }
+
+    pub(crate) fn checked_ilog10_at<const N: usize>(value: &[Limb; N], place: Work) -> Option<u32> {
+      if is_negative(value) {
+        None
+      } else {
+        $unsigned::checked_ilog10_at(value, place)
       }
     }
 
