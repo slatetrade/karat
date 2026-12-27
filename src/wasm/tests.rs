@@ -6,6 +6,8 @@ use std::{
 
 use super::{MAX_BITS, WasmError as E, buffer, codec};
 
+#[cfg(feature = "bs58")]
+mod base58;
 mod floats;
 mod integers;
 mod text;
@@ -104,6 +106,11 @@ fn messages_and_predicates() {
       E::InvalidHex,
       E::is_invalid_hex,
       "invalid hexadecimal prefix, digits or case",
+    ),
+    (
+      E::InvalidBase58,
+      E::is_invalid_base58,
+      "invalid character in a Base58 string",
     ),
     (
       E::Checksum,
