@@ -79,7 +79,10 @@ FEATURES
   `ConstZero`, `One`, `ConstOne`, `Num`, `Signed`, `Inv`, `MulAdd`, `MulAddAssign`, `Euclid`, and
   `FloatConst`. `FromPrimitive` and `NumCast` return `None` where the format does not have the
   value. `Num::from_str_radix` takes the radix 10 alone: any other is the new
-  `ParseFloatErrorKind::UnsupportedRadix`.
+  `ParseFloatErrorKind::UnsupportedRadix`. With the `maths` feature too, the formats with NaNs have
+  `Pow<i32>` and `Pow` by themselves, and those with infinities `FloatCore`, and with `std`
+  `num_traits::Float`. Their `integer_decode` panics for an `f128` with more than 64 significant
+  bits, which its `u64` cannot hold.
 - With the `rand` feature, `Float` is sampled in every format and storage:
   - `StandardUniform`, `OpenClosed01`, and `Open01` sample `Float` in every format and storage as
     they sample an `f32`: the multiples of `2^-n` in the interval, each with the same probability,
@@ -181,8 +184,9 @@ FEATURES
   `sin_cos`, `sin_pi`, `cos_pi`, `tan_pi`, `sin_cos_pi`, `asin`, `acos`, `atan`, `asin_pi`,
   `acos_pi`, `atan_pi`, `atan2`, `atan2_pi`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`,
   `hypot` and `recip_sqrt`, to nearest, ties to even, and the `_round` form of each, as `exp_round`,
-  in every `RoundingMode`. They are `const fn`s of every storage that round the exact value once.
-  `FloatMaths` has them for generic code.
+  in every `RoundingMode`. The `_status` form, as `exp_status`, gives the exceptions of IEEE 754
+  beside the result. They are `const fn`s of every storage that round the exact value once.
+  `FloatMaths` has them for generic code, and for `f32` and `f64`.
 
 PERFORMANCE
 

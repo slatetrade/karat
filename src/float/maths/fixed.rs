@@ -213,8 +213,8 @@ impl<const N: usize> Approx<N> {
   /// `e^self`, for a number below `2^15` in magnitude that is not zero.
   ///
   /// It is `2^k * e^r` with `self = k * ln(2) + r`. Bound: that of `e^r`, and twice the error of
-  /// `r`: two units of the last place of the scaled argument, from its cut and from `k` times that
-  /// of `ln(2)`, or the error of `self`.
+  /// `r`: up to four units of the last place of the scaled argument, from the two cuts and from `k`
+  /// times that of `ln(2)`, or the error of `self`.
   pub(in crate::float) const fn exp(&self) -> Self {
     let t = &self.value;
     debug_assert!(!t.is_zero && t.exp2 <= 15);

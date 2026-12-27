@@ -28,8 +28,10 @@ mod hyperbolic;
 mod inverse;
 mod logarithm;
 mod methods;
+mod native;
 mod numbers;
 mod power;
+mod status;
 
 /// A function in one format, on the bits of its operands.
 enum Function {
@@ -90,14 +92,19 @@ fn rounded<F: Spec>(value: Value) -> [u128; 8] {
   MODES.map(|mode| maths::finish::<F>(value, mode))
 }
 
-/// The results of the function `name` in every mode.
-fn results<F: Spec>(name: &str, x: u128, y: Second) -> [u128; 8] {
-  rounded::<F>(match (function::<F>(name), y) {
+/// What the function `name` gives before its rounding.
+fn value<F: Spec>(name: &str, x: u128, y: Second) -> Value {
+  match (function::<F>(name), y) {
     (Function::One(function), Second::None) => function(x),
     (Function::Two(function), Second::Float(y)) => function(x, y),
     (Function::Integer(function), Second::Integer(n)) => function(x, n),
     _ => panic!("{name} takes other operands"),
-  })
+  }
+}
+
+/// The results of the function `name` in every mode.
+fn results<F: Spec>(name: &str, x: u128, y: Second) -> [u128; 8] {
+  rounded::<F>(value::<F>(name, x, y))
 }
 
 /// A digest as [`golden`] defines it.
@@ -224,6 +231,16 @@ fn calls<F: Spec>(model: Model, &(name, seed, ranges, _): &Stream) -> Vec<(u128,
   calls
 }
 
+/// The operands that the evaluations of a function are checked with one by one: those of its
+/// stream, each of them in the full tier, and those of its single results.
+fn operands<F: Spec>(model: Model, stream: &Stream, rows: &[Row]) -> Vec<(u128, Second)> {
+  let step = if tier().is_full() { 1 } else { 101 };
+  let rows = if tier().is_miri() { &rows[..0] } else { rows };
+  let hard = rows.iter().filter(|row| row.0 == stream.0);
+  let calls = calls::<F>(model, stream).into_iter().step_by(step);
+  calls.chain(hard.map(|row| (row.1, row.2))).collect()
+}
+
 /// The streams of a format.
 fn check_streams<F: Spec>(model: Model, data: &[Stream]) {
   if tier().is_miri() {
@@ -325,10 +342,10 @@ fn is_evaluated(value: Value) -> bool {
 }
 
 /// Checks every evaluation of a function in the format `$format` by itself, with `$at` in each
-/// number of limbs that `ladder!` gives it with `$small`, `at<F>` for one that reads the format: each
-/// rounds to `$expected`, and each
-/// meets the one in ten limbs. A result alone does not show an error in a longer evaluation, which
-/// hardly any operand reaches.
+/// number of limbs that `ladder!` gives it with `$small`, `at<F>` for one that reads the format:
+/// each rounds to `$expected`, and each meets the one in ten limbs. A result alone does not show an
+/// error in a longer evaluation, which hardly any operand reaches. In `f32` two limbs decide every
+/// operand that is known.
 macro_rules! check_steps {
   (
     $format:ident,
@@ -347,7 +364,7 @@ macro_rules! check_steps {
     }
     if $format::PRECISION <= 64 && (!few || small == 2) {
       let step = $at::<$($reads,)? 2>($($x),+);
-      steps.push(check_step::<$format, 2>(&step, few, expected));
+      steps.push(check_step::<$format, 2>(&step, $format::BITS <= 32, expected));
     }
     if $format::PRECISION > 64 {
       let step = $at::<$($reads,)? 3>($($x),+);
@@ -361,20 +378,18 @@ macro_rules! check_steps {
   }};
 }
 
-/// Checks every evaluation of the function `$function` of one operand by itself, for the operands of
-/// its stream that its special values, its cutoffs and its exact cases leave: all of them in the
-/// full tier.
+/// Checks every evaluation of the function `$function` of one operand by itself, for those of the
+/// `$operands` that its special values, its cutoffs and its exact cases leave.
 macro_rules! check_unary_steps {
   (
-    $format:ident, $model:expr, $stream:expr, $function:ident, $cutoff:ident, $at:ident $(, $exact:ident)?
+    $format:ident, $operands:expr, $function:ident, $cutoff:ident, $at:ident $(, $exact:ident)?
   ) => {{
-    use $crate::{
-      bigint::tier,
-      float::{round, tests::maths::{calls, check_steps, is_evaluated, rounded}},
+    use $crate::float::{
+      round,
+      tests::maths::{check_steps, is_evaluated, rounded},
     };
 
-    let step = if tier().is_full() { 1 } else { 101 };
-    for (x, _) in calls::<$format>($model, $stream).into_iter().step_by(step) {
+    for (x, _) in $operands {
       let (a, value) = (round::unpack::<$format>(x), $function::<$format>(x));
       // An operand with a special value is none that a cutoff, an exact case or an evaluation takes.
       if is_evaluated(value)

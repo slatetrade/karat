@@ -8,14 +8,16 @@
 //! 1. The special values: NaNs, infinities, zeros, and operands without a result.
 //! 2. The cutoffs: operands whose result is closer to a breakpoint than an evaluation could tell,
 //!    but on a side of it that the function itself tells.
-//! 3. An evaluation in a few limbs, with a bound of its error. If no breakpoint is within the
+//! 3. The exact cases: operands whose result is a breakpoint. Where it takes long to tell one, that
+//!    waits for an evaluation that leaves the rounding open.
+//! 4. An evaluation in a few limbs, with a bound of its error. If no breakpoint is within the
 //!    bound, the exact value rounds as the computed one does, in every mode.
-//! 4. The exact cases: operands whose result is a breakpoint.
 //! 5. The evaluation again, in more limbs.
 
 use core::num::FpCategory;
 
 use super::{
+  FloatExceptions,
   format::Spec,
   round::{self, Unpacked},
   word,
@@ -62,6 +64,23 @@ pub(super) const fn finish<F: Spec>(value: Value, mode: RoundingMode) -> u128 {
     Value::Number(number) => number,
   };
   round::convert::<F>(number, mode).bits
+}
+
+/// As [`finish`], with the exceptions that the function raised.
+pub(super) const fn finish_status<F: Spec>(
+  value: Value,
+  mode: RoundingMode,
+) -> (u128, FloatExceptions) {
+  let mut raised = FloatExceptions::NONE;
+  match value {
+    Value::Invalid => raised.invalid = true,
+    Value::Pole(_) => raised.divide_by_zero = true,
+    Value::Number(number) => {
+      let converted = round::convert::<F>(number, mode);
+      return (converted.bits, round::exceptions(&number, &converted));
+    }
+  }
+  (finish::<F>(value, mode), raised)
 }
 
 /// A zero, an infinity, or a NaN without a payload.
