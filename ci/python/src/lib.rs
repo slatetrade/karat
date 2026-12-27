@@ -20,6 +20,33 @@ use pyo3::{
 type Price = Decimal<U10, U8>;
 type Quote = Scaled<Price>;
 type Large = Decimal<U308, U0, u1024>;
+type Wrapped<T> = Rounded<Wrapping<Saturating<T>>, HalfEven>;
+
+// Each direction must follow from its own public bound, even if the other two are absent.
+fn wrapper_bounds<'a, 'py, R, W, B: 'a>()
+where
+  R: FromPyObject<'a, 'py>,
+  W: IntoPyObject<'py>,
+  &'a B: IntoPyObject<'py>,
+{
+  fn read<'a, 'py, T, U>()
+  where
+    T: FromPyObject<'a, 'py>,
+    U: FromPyObject<'a, 'py, Error = T::Error>,
+  {
+  }
+
+  fn write<'py, T, U>()
+  where
+    T: IntoPyObject<'py>,
+    U: IntoPyObject<'py, Target = T::Target, Output = T::Output, Error = T::Error>,
+  {
+  }
+
+  read::<R, Wrapped<R>>();
+  write::<W, Wrapped<W>>();
+  write::<&'a B, &'a Wrapped<B>>();
+}
 
 fn bad_sample() -> PyErr {
   PyValueError::new_err("invalid reference value")
@@ -77,6 +104,13 @@ fn from_sequence<T: FixedByteSeq>(raw: &Bound<'_, PyAny>) -> PyResult<T> {
 }
 
 fn integers(module: &Bound<'_, PyModule>) -> PyResult<()> {
+  wrapper_bounds::<i64, i64, i64>();
+  pair::<Wrapped<i64>>(
+    module,
+    "native",
+    |py, x| x.into_inner().0.0.into_py_any(py),
+    |raw| Ok(Rounded::new(Wrapping(Saturating(raw.extract()?)))),
+  )?;
   macro_rules! widths {
     ($($n:literal),+) => {$(
       pair::<Uint<U<$n>>>(module, concat!("u", $n), integer, from_bytes)?;

@@ -1,28 +1,48 @@
 """Check the two directions independently. Requires only CPython's standard library."""
 
+import sys
+
+mode = sys.argv[2]
+force_python = "--python-decimal" in sys.argv
+if force_python:
+    # Select the fallback before either the script or the extension imports decimal.
+    sys.modules.pop("decimal", None)
+    sys.modules["_decimal"] = None
+
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import decimal
 from decimal import Decimal as D, localcontext
 from importlib.util import module_from_spec, spec_from_file_location
 import math
 import random
 import struct
-import sys
 import sysconfig
 from threading import Barrier
 from timeit import timeit
 
 
+# Both implementations advertise decimal.Decimal for pickling.
+if D is getattr(sys.modules.get("_decimal"), "Decimal", None):
+    implementation = "_decimal"
+else:
+    import _pydecimal
+    assert D is _pydecimal.Decimal
+    implementation = "_pydecimal"
+print(sys.version, mode, implementation, flush=True)
+if mode in ("native", "abi3"):
+    assert implementation == "_decimal", "this run requires the C decimal module"
+if force_python:
+    assert implementation == "_pydecimal"
+
 spec = spec_from_file_location("karat_python", sys.argv[1])
 k = module_from_spec(spec)
 sys.modules[spec.name] = k
 spec.loader.exec_module(k)
-mode = sys.argv[2]
 assert k.abi3 == (mode == "abi3")
 assert bool(sysconfig.get_config_var("Py_GIL_DISABLED")) == (mode == "free")
 if mode == "free":
     assert not sys._is_gil_enabled()
-print(sys.version, mode, flush=True)
 
 INTEGER = TypeError, "expected an int or an object with __index__"
 AMOUNT = TypeError, "expected a decimal.Decimal or an int"
@@ -68,11 +88,15 @@ def same(got, expected):
         assert got == expected
 
 
+def writes(write, value, raw):
+    same(write(raw), value)
+    same(write(raw, "borrow"), value)
+
+
 def directions(name, value, raw):
     read, write = pair(name)
     same(read(value), raw)
-    same(write(raw), value)
-    same(write(raw, "borrow"), value)
+    writes(write, value, raw)
 
 
 def threads():
@@ -141,6 +165,13 @@ def integer_samples(bits, signed):
 
 
 def integers():
+    if hasattr(sys, "get_int_max_str_digits"):
+        assert sys.get_int_max_str_digits() == 640
+    for n in (-2**63, -1, 0, 1, 2**63 - 1):
+        directions("native", n, n)
+    # PyO3 accepts bool for a native i64, even inside all three wrappers.
+    same(k.read_native(True), 1)
+    same(k.read_native(False), 0)
     for bits in (*range(17), 31, 32, 33, 53, 63, 64, 65, 127, 128, 129, 255, 256,
                  257, 511, 512, 513, 1024, 4096, 65535, 65536):
         for signed in (False, True):
@@ -215,6 +246,7 @@ def sequences():
                 same(write(raw), raw)
             same(rh(raw), raw)
             same(rh(text), raw)
+            same(rh(text.upper()), raw)
             same(wh(raw), text)
         for bad in {n + 1, n - 1}:
             if bad < 0:
@@ -235,7 +267,15 @@ def sequences():
         directions(name, "0x" + raw.hex() if name == "hash256" else raw, raw)
     if k.heap:
         directions("shared", "0x" + raw.hex(), raw)
-    for text in ("0X0abc", "0x0Abc", "0x0ABC", "0y0000", "0x000g", "0x0_00",
+    # One EIP-55 address and the same digits with a checksum error.
+    address = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"
+    raw = bytes.fromhex(address[2:])
+    for text in (address, "0x5A" + address[4:], "0X" + address[2:]):
+        same(k.read_hash160(text), raw)
+        same(k.write_hash160(raw), address.lower())
+    for text in ("0X0abc", "0x0Abc", "0x0ABC"):
+        same(k.read_hash12(text), b"\x0a\xbc")
+    for text in ("0y0000", "0x000g", "0X0ABG", "0x0_00",
                  "0x0\x0000", "0x0é00", "0x0\ud80000", "0x0\U0001f60000"):
         fails(HEX, k.read_hash12, text)
     fails(LENGTH, k.read_hash12, "0x0ab")
@@ -243,6 +283,53 @@ def sequences():
     for read in (k.read_bits12, k.read_bytes12, k.read_hash12, k.read_extended):
         fails(LENGTH, read, bytes(1000000))
     fails(LENGTH, k.read_bytes12, bytearray(1000000))
+
+
+@contextmanager
+def long_construction():
+    # _pydecimal parses coefficient text through int. Leave the limit in force for reads.
+    if implementation == "_decimal" or not hasattr(sys, "set_int_max_str_digits"):
+        yield
+        return
+    limit = sys.get_int_max_str_digits()
+    try:
+        sys.set_int_max_str_digits(0)
+        yield
+    finally:
+        sys.set_int_max_str_digits(limit)
+
+
+def long_decimals():
+    coefficient = (10**308 - 1).to_bytes(128, "big")
+    with long_construction():
+        exact = D("1." + "0" * 100000)
+        inexact = D("1." + "0" * 100000 + "1")
+        quote = D("1." + "0" * 65535)
+        large = D("9" * 308 + "." + "0" * 65535)
+        for write in (k.write_quote, k.write_tick):
+            writes(write, quote, (100000000, 65535))
+        writes(k.write_large, large, (coefficient, 65535))
+
+    if hasattr(sys, "get_int_max_str_digits"):
+        assert sys.get_int_max_str_digits() == 640
+    for read in (k.read_price, k.read_rounded, k.read_unsigned):
+        same(read(exact), 100000000)
+        fails(INEXACT, read, inexact)
+    for read in (k.read_quote, k.read_tick):
+        same(read(quote), (100000000, 65535))
+    same(k.read_large(large), (coefficient, 65535))
+
+    # One integral digit and 639 or 640 fractional digits straddle the limit.
+    same(k.write_quote((100000000, 639)), D("1." + "0" * 639))
+    if implementation == "_pydecimal" and hasattr(sys, "get_int_max_str_digits"):
+        try:
+            D("1." + "0" * 640)
+        except ValueError as exc:
+            fails((ValueError, str(exc)), k.write_quote, (100000000, 640))
+        else:
+            raise AssertionError("expected the Python integer digit limit on construction")
+    else:
+        same(k.write_quote((100000000, 640)), D("1." + "0" * 640))
 
 
 def decimals():
@@ -257,8 +344,6 @@ def decimals():
         same(read(D("123E+2")), 1230000000000)
         same(read(D("0E-999999")), 0)
         same(write(123000000), D("1.23"))
-        same(read(D("1." + "0" * 100000)), 100000000)
-        fails(INEXACT, read, D("1." + "0" * 100000 + "1"))
         if name != "unsigned":
             directions(name, D("-9999999999.99999999"), 1 - 10**18)
             same(read(D("-0.00")), 0)
@@ -268,7 +353,6 @@ def decimals():
         directions(name, D("12.3400"), (1234000000, 4))
         directions(name, D("-0.0000000100"), (-1, 10))
         directions(name, D("0.00"), (0, 2))
-        directions(name, D("1." + "0" * 65535), (100000000, 65535))
         same(read(D("-0.00")), (0, 2))
         same(read(D("123.400E+1")), (123400000000, 2))
         same(read(D("1E+4")), (10**12, 0))
@@ -305,7 +389,7 @@ def decimals():
     coeff = (limit - 1).to_bytes(128, "big")
     same(k.read_large(limit - 1), (coeff, 0))
     fails(RANGE, k.read_large, limit)
-    directions("large", D("9" * 308 + "." + "0" * 65535), (coeff, 65535))
+    long_decimals()
     if k.heap:
         raw = (-123000000).to_bytes(32, "big", signed=True)
         directions("boxed_quote", D("-1.2300"), (raw, 4))
@@ -442,6 +526,8 @@ def subclasses():
     same(k.read_quote(Amount("1.2300")), (123000000, 4))
     fails(NONFINITE, k.read_quote, Amount("sNaN"))
     fails(NEGATIVE, k.read_unsigned, Amount("-0.000"))
+    fails(RANGE, k.read_price, Amount("1E+999999"))
+    fails(INEXACT, k.read_price, Amount("1E-999999"))
     same(k.read_half(Number(-0.0)), 0x8000)
     fails(INTEGER, k.read_u64, Number(1))
     fails(INTEGER, k.read_i256, Text("1"))
@@ -536,10 +622,17 @@ if __name__ == "__main__":
     threads()
     refusals()
     subclasses()
-    integers()
-    sequences()
+    if not force_python:
+        integers()
+        sequences()
     decimals()
     contexts()
-    floats()
-    timings()
-    print("Python conversions passed")
+    if not force_python:
+        floats()
+        timings()
+    if mode == "free" and implementation == "_decimal":
+        # A runner with libmpdec still needs a fresh interpreter for the fallback class.
+        import subprocess
+        subprocess.run([sys.executable, "-I", __file__, sys.argv[1], mode, "--python-decimal"],
+                       check=True)
+    print("Python conversions passed", mode, implementation)
