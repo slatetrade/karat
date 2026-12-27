@@ -187,6 +187,9 @@ FEATURES
   in every `RoundingMode`. The `_status` form, as `exp_status`, gives the exceptions of IEEE 754
   beside the result. They are `const fn`s of every storage that round the exact value once.
   `FloatMaths` has them for generic code, and for `f32` and `f64`.
+- CI checks the ownership of test modules in the Miri shards, runs a sample of the mathematical
+  functions under Miri, checks native layouts and database linking on macOS and Windows, and
+  runs the SQLite tests under Valgrind.
 
 PERFORMANCE
 
