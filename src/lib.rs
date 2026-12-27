@@ -526,10 +526,10 @@
 //!
 //! # Working space
 //!
-//! Wide-integer multiplication, division, remainder, exponentiation, greatest common divisor,
-//! least common multiple, extended greatest common divisor, `inv_ring`, the Montgomery products
-//! (`mul_redc`, `square_redc`, and their checked forms), and the arithmetic modulo a modulus of
-//! [`ModularOps`] allocate working space
+//! Wide-integer multiplication, division, remainder, exponentiation, roots, greatest common
+//! divisor, least common multiple, extended greatest common divisor, `inv_ring`, the Montgomery
+//! products (`mul_redc`, `square_redc`, and their checked forms), and the arithmetic modulo a
+//! modulus of [`ModularOps`] allocate working space
 //! ("scratch" and "working space" refer to the same temporary buffers) on the heap when a closed
 //! byte bound exceeds [`WORK_STACK`], `std` or `alloc` is enabled, and either the call is on a
 //! heap storage (`Box`, `Rc`, `Arc`, or `triomphe::Arc`) or the `small-stack` feature is enabled
@@ -587,16 +587,18 @@
 //! allocate working space. A power computes at the width of its storage, so a power of an integer
 //! in a wider storage can take the working space of that width.
 //!
-//! Results are still returned by value and cross the stack, and [`Uint::isqrt`], roots,
-//! logarithms, and text formatting compute on the stack, so a heap storage does not bound total
-//! stack frame size by `WORK_STACK` alone. Maximum working-space array bounds (where `N` is the
-//! storage's limb count) and default spill widths for 64-bit limbs are:
+//! Results are returned by value and cross the stack. Logarithms and text formatting compute
+//! on the stack, so a heap storage does not bound total stack frame size by `WORK_STACK` alone.
+//! Maximum working-space array bounds (where `N` is the storage's limb count) and default spill
+//! widths for 64-bit limbs are:
 //!
 //! | Operation | Working space (at most) | Results | Heap spill (64 KiB) | Heap spill (1 KiB) |
 //! |---|---|---|---|---|
 //! | `*`, `overflowing_mul` | 4 arrays (plain fallback: 0) | 1 | never (up to 65536 bits) | above 2048 bits |
 //! | `carrying_mul`, `carrying_mul_add`, non-`const` `widening_mul` | 3 arrays (plain fallback: 0) | 2 | never (up to 65536 bits) | above 2688 bits |
 //! | `pow`, `overflowing_pow`, `checked_pow` | 6 arrays (plain fallback: 3) | 1 | never (up to 65536 bits) | from 2048 bits |
+//! | `isqrt`, `nth_root(2)` and checked forms | 2 arrays (3 from 171 limbs) | 1 | never (up to 65536 bits) | above 4096 bits |
+//! | `nth_root`, `checked_nth_root` for higher degrees | 4 arrays (6 from 63 limbs) | 1 | never (up to 65536 bits) | above 2048 bits |
 //! | `/`, `%`, checked/Euclidean/rounded divisions, `reduce_mod`, `is_multiple_of` | 3 arrays (4 from 128 limbs) | 1–2 | never (up to 65536 bits) | above 2688 bits |
 //! | `gcd`, `lcm`, `checked_lcm` | 4 arrays (5 from 128 limbs, 6 from 658; 0 up to 128 bits) | 1 | never (up to 65536 bits) | above 2048 bits |
 //! | `extended_gcd` | 5 arrays (6 from 32 limbs, 9 from 566; 0 up to 128 bits) | 3 | above 58240 bits | above 1600 bits |
@@ -608,6 +610,13 @@
 //! | `mul_mod`, `checked_mul_mod` | 4 arrays (5 from 32 limbs, 7 from 64; 0 at 1 limb) | 1 | never (up to 65536 bits) | above 1984 bits |
 //! | `inv_mod`, `checked_inv_mod` | 6 arrays (7 from 32 limbs, 10 from 566; 0 up to 128 bits) | 1 | above 52416 bits | above 1344 bits |
 //! | `pow_mod`, `checked_pow_mod` | `K + 10` arrays (`K` in `1..=64` by budget; 0 at 0 limbs) | 1 | above 7040 up to 8192 bits, above 12480 up to 16384, above 20160 | above 256 bits |
+//!
+//! Roots of magnitudes that fit in 128 bits use no working space. A square root divides the
+//! input in halves, extending the high root with one division and at most one correction.
+//! Higher degrees refine the root of the high bits with at most three Newton tests per level.
+//! A short root at a large degree is found by trying its bits from the top. The stack-only
+//! forms use two and four arrays respectively when the faster kernels exceed the stack budget.
+//! A short operand can still fit the local buffer above a spill width.
 //!
 //! The lengths from which an operation takes more arrays are the same for limbs of 64 bits and
 //! fewer, and about half as long for limbs of 128 bits, but for the last ones of `gcd`, `lcm`,
@@ -1638,7 +1647,7 @@ const DEFAULT_WORK_STACK: usize = if cfg!(any(target_os = "none", target_os = "e
 /// `small-stack` feature, an operator, a trait method or the non-`const` `widening_mul` on an
 /// inline array storage. Where the closed-form byte bound of its working space exceeds
 /// `WORK_STACK`, it allocates that space on the heap and frees it before returning. On a target
-/// with 16-bit pointers, the divisions, the powers, the gcd family and the arithmetic modulo a
+/// with 16-bit pointers, the divisions, powers, roots, the gcd family and the arithmetic modulo a
 /// modulus do not keep to `"256"` and `"512"`: a call whose bound is within the limit takes its
 /// working space from a local buffer of 1024 bytes. An inherent `const fn`, and every call without
 /// `std` or `alloc`, computes on the stack at any limit. The products, divisions, powers and gcd

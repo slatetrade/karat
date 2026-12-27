@@ -187,6 +187,10 @@ FEATURES
   in every `RoundingMode`. The `_status` form, as `exp_status`, gives the exceptions of IEEE 754
   beside the result. They are `const fn`s of every storage that round the exact value once.
   `FloatMaths` has them for generic code, and for `f32` and `f64`.
+- `Uint` and `Int` compute wide square roots by divide and conquer. Other roots refine a
+  root of the high bits by Newton's method or find a short root bit by bit. The roots share
+  one working space across all steps and follow `WORK_STACK` on heap storages and with
+  `small-stack`. The inherent methods of inline integers remain `const fn`s.
 
 PERFORMANCE
 

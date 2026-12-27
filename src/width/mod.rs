@@ -2085,13 +2085,13 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn checked_isqrt(&self, _: Token) -> Option<Self> {
-        unsigned::$lower::checked_isqrt(self)
+      fn checked_isqrt(&self, token: Token) -> Option<Self> {
+        unsigned::$lower::checked_isqrt_at(self, token.place())
       }
 
       #[inline]
-      fn checked_nth_root(&self, n: u32, _: Token) -> Option<Self> {
-        unsigned::$lower::checked_nth_root(self, n)
+      fn checked_nth_root(&self, n: u32, token: Token) -> Option<Self> {
+        unsigned::$lower::checked_nth_root_at(self, n, token.place())
       }
 
       #[inline]
@@ -2728,13 +2728,13 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn checked_isqrt(&self, _: Token) -> Option<Self> {
-        signed::$upper::checked_isqrt(self)
+      fn checked_isqrt(&self, token: Token) -> Option<Self> {
+        signed::$upper::checked_isqrt_at(self, token.place())
       }
 
       #[inline]
-      fn checked_nth_root(&self, n: u32, _: Token) -> Option<Self> {
-        signed::$upper::checked_nth_root(self, n)
+      fn checked_nth_root(&self, n: u32, token: Token) -> Option<Self> {
+        signed::$upper::checked_nth_root_at(self, n, token.place())
       }
 
       #[inline]

@@ -216,12 +216,11 @@ mod wrappers;
 /// heap storage of any widths and signs, and the functions of the cast traits take a borrowed
 /// source, as in `u256::widen_from(&x)`, which copies the limbs and leaves `x` whole.
 ///
-/// Results cross the stack by value, and operations whose working space is not moved under the
-/// [working-space policy](crate#working-space) — such as [`isqrt`](Self::isqrt), roots, logarithms,
-/// and text formatting — compute on the stack: the [stack table](crate#stack) gives the stack that
-/// the square root, the text and the other main operations take at each width. Multiplication,
-/// division, remainder, exponentiation, greatest common divisor, least common multiple, extended
-/// greatest common divisor, [`inv_ring`](Self::inv_ring), the Montgomery products, and the
+/// Results cross the stack by value. Logarithms and text formatting compute on the stack.
+/// The [stack table](crate#stack) gives measured examples at each width. Multiplication,
+/// division, remainder, exponentiation, [`isqrt`](Self::isqrt), [`nth_root`](Self::nth_root),
+/// greatest common divisor, least common multiple, extended greatest common divisor,
+/// [`inv_ring`](Self::inv_ring), the Montgomery products, and the
 /// arithmetic modulo a modulus of [`ModularOps`] move working space above
 /// [`WORK_STACK`](crate::WORK_STACK) to the heap when `std` or `alloc` is enabled (see
 /// [Working space](crate#working-space)).
