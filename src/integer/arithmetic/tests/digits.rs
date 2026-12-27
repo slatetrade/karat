@@ -889,3 +889,78 @@ fn leading_zero_digits_match_unpadded_slices() {
   check_radix_padding!(Uint<U200, [u8; 25]>);
   check_radix_padding!(Uint<U200, [u64; 4]>);
 }
+
+#[test]
+fn output_digits_at_word_edges() {
+  macro_rules! check {
+    ($limb:ty, $n:literal) => {{
+      type U = Uint<U4096, [$limb; $n]>;
+      type I = Int<U4096, [$limb; $n]>;
+      let mut a = [0; $n];
+      a[0] = 3;
+      a[$n / 2] = <$limb>::MAX;
+      a[$n - 1] = <$limb>::MAX;
+      let x = U::from_limbs(a);
+      let big = bigint::from_limbs(&a, false);
+      let signed = bigint::from_limbs(&a, true);
+      let neg = I::from_limbs(a);
+      assert_eq!(x.to_string(), big.to_string());
+      assert_eq!(neg.to_string(), signed.to_string());
+      // Both magnitudes are odd, so the default precision keeps the last digit.
+      let scientific = |a: &BigInt| {
+        let s = a.magnitude().to_str_radix(10);
+        format!("{}.{}e{}", &s[..1], &s[1..], s.len() - 1)
+      };
+      assert_eq!(format!("{x:e}"), scientific(&big));
+      assert_eq!(format!("{neg:e}"), format!("-{}", scientific(&signed)));
+      for base in [3, 10, 1000, 1 << 31, 1 << 32, 1 << 33, 1 << 63, u64::MAX] {
+        let mut expected = bigint::digits_of(&big, base);
+        let mut le = x.to_base_le(base);
+        for &digit in &expected {
+          assert_eq!(le.next(), Some(digit));
+        }
+        assert_eq!((le.next(), le.next()), (None, None));
+        expected.reverse();
+        #[cfg(any(feature = "std", feature = "alloc"))]
+        assert_eq!(x.to_base_be(base).collect::<Vec<_>>(), expected);
+      }
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      for radix in 2..=256 {
+        if !tier().is_full() && ![2, 3, 8, 10, 16, 36, 64, 255, 256].contains(&radix) {
+          continue;
+        }
+        if radix <= 36 {
+          assert_eq!(x.to_str_radix(radix), big.to_str_radix(radix));
+          assert_eq!(neg.to_str_radix(radix), signed.to_str_radix(radix));
+        }
+        assert_eq!(x.to_radix_le(radix), big.magnitude().to_radix_le(radix));
+        assert_eq!(x.to_radix_be(radix), big.magnitude().to_radix_be(radix));
+      }
+    }};
+  }
+  if cfg!(miri) {
+    return;
+  }
+  check!(u8, 512);
+  check!(u16, 256);
+  check!(u32, 128);
+  check!(u64, 64);
+  check!(u128, 32);
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn output_at_the_widest_default_width() {
+  if !tier().is_full() {
+    return;
+  }
+  let x = Widest::MAX;
+  let big = (BigUint::from(1u8) << 65536u32) - 1u8;
+  assert_eq!(x.to_string(), big.to_str_radix(10));
+  for radix in [3, 10, 16, 36] {
+    assert_eq!(x.to_str_radix(radix), big.to_str_radix(radix));
+  }
+  for radix in [10, 255, 256] {
+    assert_eq!(x.to_radix_be(radix), big.to_radix_be(radix));
+  }
+}

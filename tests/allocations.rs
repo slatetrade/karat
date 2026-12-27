@@ -16,9 +16,8 @@
 //!
 //! The digits and the forms that return a `Vec` or a `String` are counted too, in a heap storage
 //! and in the inline twin: a constructor from digits builds the integer that it returns and
-//! nothing for `None`, the iterator of the digits, least significant first, allocates nothing, and
-//! a form that returns a `Vec` or a `String` allocates it once, with a capacity that it does not
-//! outgrow, and not at all where it is empty.
+//! nothing for `None`. A nonempty lazy iterator over a heap value owns one allocation. A collected
+//! writer reserves its result once and may also use a single block of working space.
 //!
 //! The decimals over a heap storage are counted last, by the same rules but one, which their docs
 //! give: a decimal stores the value that it computed, so in a shared storage a result that equals
@@ -409,7 +408,7 @@ const OVER_WORDS_LE: [u64; 9] = [0, 0, 0, 0, 0, 0, 0, 0, 1];
 /// that it returns, once in a heap storage and never inline, and not at all for `None`, whether a
 /// digit is not below the base or the value is `2^256`: a reader that built a value and dropped it
 /// would return the same `None`, and only the count tells the two apart. The iterator of the
-/// digits allocates nothing.
+/// digits owns one copy in the storage's allocation tier.
 macro_rules! reads_digits {
   ($uint:ty, $built:literal) => {{
     let radix_be = <$uint as UnsignedDigits>::checked_from_radix_be;
@@ -437,22 +436,29 @@ macro_rules! reads_digits {
     assert!(allocates!($built, 0; <$uint>::checked_from_base_le([7, 2, 1], 10)).is_some());
 
     let largest = black_box(<$uint as FixedInteger>::max_value());
-    assert_eq!(allocates!(0, 0; largest.to_base_le(10).count()), 78);
+    let mut digits = allocates!($built, 0; largest.to_base_le(10));
+    assert_eq!(allocates!(0, 0; digits.next()), Some(5));
+    // Digit 21 of 2^256 - 1 is in the second 19-digit group.
+    assert_eq!(allocates!(0, 0; digits.nth(20)), Some(9));
+    allocates!(0, $built; drop(digits));
+    assert_eq!(allocates!($built, $built; largest.to_base_le(10).count()), 78);
+    let zero = black_box(<$uint as FixedInteger>::zero());
+    assert_eq!(allocates!(0, 0; zero.to_base_le(10).count()), 0);
   }};
 }
 
 /// Asserts that each form of the integers `$uint` and `$int`, of 256 bits, and of their non-zero
 /// integers `$nonzero` and `$nonzero_int`, that returns a `Vec` or a `String` allocates what it
-/// returns, once, and nothing else, in a heap storage as in an inline one, and that the digits of a
+/// returns once, plus any work block for a nonbinary radix, and that the digits of a
 /// base, most significant first, are collected in one `Vec`, which their iterator frees. Each
 /// capacity is a bound of what is written, which the largest value meets exactly in the bases and
 /// the radixes 2 and 256, and the smallest signed one in the radix 2 with its sign: a writer that
 /// reserved one less would reallocate, which the allocator counts. What is empty is not allocated:
-/// the digits of zero in a base, and its trimmed bytes. The text of a signed integer builds no
-/// magnitude in the heap, which would count a second allocation and a free.
+/// the digits of zero in a base, and its trimmed bytes.
 #[cfg(any(feature = "std", feature = "alloc"))]
 macro_rules! writes_vectors_and_text {
-  ($uint:ty, $int:ty, $nonzero:ty, $nonzero_int:ty) => {{
+  ($uint:ty, $int:ty, $nonzero:ty, $nonzero_int:ty, $work:expr) => {{
+    let work = $work;
     let most = black_box(<$uint as FixedInteger>::max_value());
     let zero = black_box(<$uint as FixedInteger>::min_value());
     let least = black_box(<$int as FixedInteger>::min_value());
@@ -477,10 +483,10 @@ macro_rules! writes_vectors_and_text {
     // The digits of a radix, which fill the capacity in the radixes 2 and 256.
     assert_eq!(allocates!(1, 0; most.to_radix_le(2)).len(), 256);
     assert_eq!(allocates!(1, 0; most.to_radix_be(2)).len(), 256);
-    assert_eq!(allocates!(1, 0; most.to_radix_le(3)).len(), 162);
-    assert_eq!(allocates!(1, 0; most.to_radix_be(3)).len(), 162);
-    assert_eq!(allocates!(1, 0; most.to_radix_le(10)).len(), 78);
-    assert_eq!(allocates!(1, 0; most.to_radix_be(10)).len(), 78);
+    assert_eq!(allocates!(1 + work, work; most.to_radix_le(3)).len(), 162);
+    assert_eq!(allocates!(1 + work, work; most.to_radix_be(3)).len(), 162);
+    assert_eq!(allocates!(1 + work, work; most.to_radix_le(10)).len(), 78);
+    assert_eq!(allocates!(1 + work, work; most.to_radix_be(10)).len(), 78);
     assert_eq!(allocates!(1, 0; most.to_radix_le(256)).len(), 32);
     assert_eq!(allocates!(1, 0; most.to_radix_be(256)).len(), 32);
     assert_eq!(allocates!(1, 0; zero.to_radix_le(2)), [0]);
@@ -494,11 +500,11 @@ macro_rules! writes_vectors_and_text {
 
     // The text, which fills the capacity in the radix 2, with the sign of a negative value.
     assert_eq!(allocates!(1, 0; most.to_str_radix(2)).len(), 256);
-    assert_eq!(allocates!(1, 0; most.to_str_radix(36)).len(), 50);
+    assert_eq!(allocates!(1 + work, work; most.to_str_radix(36)).len(), 50);
     assert_eq!(allocates!(1, 0; zero.to_str_radix(2)), "0");
     assert_eq!(allocates!(1, 0; zero.to_str_radix(36)), "0");
     assert_eq!(allocates!(1, 0; least.to_str_radix(2)).len(), 257);
-    assert_eq!(allocates!(1, 0; least.to_str_radix(36)).len(), 51);
+    assert_eq!(allocates!(1 + work, work; least.to_str_radix(36)).len(), 51);
     assert_eq!(allocates!(1, 0; minus_one.to_str_radix(2)), "-1");
     assert_eq!(allocates!(1, 0; minus_one.to_str_radix(36)), "-1");
     assert_eq!(allocates!(1, 0; greatest.to_str_radix(2)).len(), 255);
@@ -506,7 +512,7 @@ macro_rules! writes_vectors_and_text {
     assert_eq!(allocates!(1, 0; nonzero.to_str_radix(2)).len(), 256);
     assert_eq!(allocates!(1, 0; nonzero.to_str_radix(36)).len(), 50);
     assert_eq!(allocates!(1, 0; negative.to_str_radix(2)).len(), 257);
-    assert_eq!(allocates!(1, 0; negative.to_str_radix(36)).len(), 51);
+    assert_eq!(allocates!(1 + work, work; negative.to_str_radix(36)).len(), 51);
 
     // The bytes: the 32 of the width, and the shortest ones, of which zero has none.
     assert_eq!(allocates!(1, 0; most.to_le_bytes_vec()).len(), 32);
@@ -542,8 +548,7 @@ fn the_inline_twin_reads_digits_without_allocating() {
   reads_digits!(Inline, 0);
 }
 
-/// On the inline twin, each form that returns a `Vec` or a `String` allocates what it returns and
-/// nothing else, as on a heap storage.
+/// Only `small-stack` permits a work allocation on the inline twin.
 #[cfg(any(feature = "std", feature = "alloc"))]
 #[test]
 fn the_inline_twin_allocates_what_a_writer_returns() {
@@ -551,7 +556,8 @@ fn the_inline_twin_allocates_what_a_writer_returns() {
     Inline,
     Int<U256, [u64; 4]>,
     NonZeroUint<U256, [u64; 4]>,
-    NonZeroInt<U256, [u64; 4]>
+    NonZeroInt<U256, [u64; 4]>,
+    WORK * usize::from(cfg!(feature = "small-stack"))
   );
 }
 
@@ -1202,17 +1208,16 @@ mod boxed {
   }
 
   /// A constructor from digits builds the integer that it returns and nothing for `None`, and the
-  /// iterator of the digits allocates nothing.
+  /// iterator of the digits owns one private copy.
   #[test]
   fn digits_are_read_into_the_integer_alone() {
     reads_digits!(Boxed, 1);
   }
 
-  /// Each form that returns a `Vec` or a `String` allocates what it returns, once, and nothing
-  /// else: the limbs stay in their box.
+  /// Each writer allocates its result once, plus any temporary working space.
   #[test]
   fn vectors_and_texts_are_allocated_once() {
-    writes_vectors_and_text!(Boxed, BoxedInt, BoxedNonZero, BoxedNonZeroInt);
+    writes_vectors_and_text!(Boxed, BoxedInt, BoxedNonZero, BoxedNonZeroInt, WORK);
   }
 
   /// `Wrapping` and `Saturating` over `Box` obey the integer's allocation contract: an operator on
@@ -2414,19 +2419,17 @@ macro_rules! shared_storage {
       }
 
       /// A constructor from digits builds the integer that it returns and nothing for `None`, and
-      /// the iterator of the digits allocates nothing.
+      /// the iterator of the digits owns one private copy.
       #[test]
       fn digits_are_read_into_the_integer_alone() {
         reads_digits!(Shared, 1);
       }
 
-      /// Each form that returns a `Vec` or a `String` allocates what it returns, once, and nothing
-      /// else. The forms need the `std` or the `alloc` feature, which a build with `triomphe`
-      /// alone does not have.
+      /// Each writer allocates its result once, plus any temporary working space.
       #[cfg(any(feature = "std", feature = "alloc"))]
       #[test]
       fn vectors_and_texts_are_allocated_once() {
-        writes_vectors_and_text!(Shared, SharedInt, SharedNonZero, SharedNonZeroInt);
+        writes_vectors_and_text!(Shared, SharedInt, SharedNonZero, SharedNonZeroInt, WORK);
       }
 
       /// `Wrapping` and `Saturating` over a shared pointer allocate their result once, release any
@@ -3272,6 +3275,70 @@ mod working_space {
   /// Returns an observed 4096-bit boxed integer with `len` significant limbs.
   fn boxed4096(len: usize, low: u64) -> Boxed4096 {
     black_box(Boxed4096::from_limbs(limbs_at(len, low)))
+  }
+
+  #[test]
+  fn output_uses_one_work_block_and_releases_it_on_error() {
+    use core::fmt::{self, Write};
+
+    struct Sink(usize);
+    impl Write for Sink {
+      fn write_str(&mut self, s: &str) -> fmt::Result {
+        if !s.is_empty() {
+          self.0 = self.0.checked_sub(1).ok_or(fmt::Error)?;
+        }
+        Ok(())
+      }
+    }
+
+    let work = usize::from(karat::WORK_STACK < 8 * 512);
+    let inline_work = work * usize::from(cfg!(feature = "small-stack"));
+    let a = black_box(Boxed4096::from_limbs([u64::MAX; 64]));
+    let b = black_box(Inline4096::MAX);
+    let neg = black_box(<Boxed4096Int as FixedInteger>::min_value());
+    let small = black_box(Boxed4096::from(123u8));
+    let mut sink = Sink(usize::MAX);
+    allocates!(0, 0; write!(sink, "{small} {small:e} {neg:#x} {neg:o} {neg:b}")).unwrap();
+    allocates!(work, work; write!(sink, "{a}")).unwrap();
+    allocates!(work, work; write!(sink, "{a:?}")).unwrap();
+    allocates!(work, work; write!(sink, "{neg:.5e}")).unwrap();
+    allocates!(work, work; write!(sink, "{a:E}")).unwrap();
+    allocates!(inline_work, inline_work; write!(sink, "{b}")).unwrap();
+    assert!(allocates!(work, work; write!(Sink(1), "{a}")).is_err());
+    let nz = Boxed4096NonZero::new(a.clone()).unwrap();
+    allocates!(work, work; write!(sink, "{nz:e}")).unwrap();
+    let (expected, [alloc, free]) = counted(|| b.to_string());
+    let (actual, counts) = counted(|| a.to_string());
+    assert_eq!(actual, expected);
+    assert_eq!(
+      counts,
+      [alloc - inline_work + work, free - inline_work + work]
+    );
+    assert_eq!(allocates!(1, 0; neg.to_str_radix(16)).len(), 1025);
+    assert_eq!(allocates!(1 + work, work; a.to_str_radix(10)), expected);
+    assert_eq!(allocates!(1 + work, work; a.to_radix_le(10)).len(), 1234);
+    assert_eq!(allocates!(1 + work, work; a.to_radix_be(10)).len(), 1234);
+    let digits = allocates!(1 + work, work; a.to_base_be(10));
+    assert_eq!(allocates!(0, 1; digits.count()), 1234);
+    let grouped = allocates!(1, 0; a.to_base_be(1000));
+    assert_eq!(allocates!(0, 1; grouped.count()), 412);
+
+    // At 2048 bits the 33 slots, 31 ladder words and 49 division
+    // words still fit a 1 KiB local buffer.
+    let x = black_box(Uint::<U2048, Box<[u64; 32]>>::from_limbs([u64::MAX; 32]));
+    let local = usize::from(karat::WORK_STACK < 113 * 8);
+    allocates!(local, local; write!(sink, "{x}")).unwrap();
+
+    // The 39- and 40-word magnitudes both split off 16 groups and
+    // require 127 and 129 work words respectively.
+    let mut limbs = [0; 64];
+    limbs[..39].fill(u64::MAX);
+    let last = black_box(Boxed4096::from_limbs(limbs));
+    limbs[39] = u64::MAX;
+    let next = black_box(Boxed4096::from_limbs(limbs));
+    let short_work = usize::from(karat::WORK_STACK < 127 * 8);
+    allocates!(short_work, short_work; write!(sink, "{last}")).unwrap();
+    allocates!(work, work; write!(sink, "{next}")).unwrap();
   }
 
   #[test]
@@ -5918,8 +5985,11 @@ mod zeroize_allocations {
     frees_zeroed!(WORK; [&a, &b, &one].into_iter().product::<Boxed>());
 
     // The digits of an iterator that is read to its end, and of one that is not.
-    frees_zeroed!(1; odd.to_base_be(10).count());
-    frees_zeroed!(1; odd.to_base_be(10).next());
+    let output = usize::from(karat::WORK_STACK < 8 * 512);
+    frees_zeroed!(1 + output; odd.to_base_be(10).count());
+    frees_zeroed!(1 + output; odd.to_base_be(10).next());
+    frees_zeroed!(1; odd.to_base_le(10).next());
+    frees_zeroed!(1; odd.to_base_le(1 << 63).count());
   }
 
   /// So are the groups of a long integer on their way to PostgreSQL.

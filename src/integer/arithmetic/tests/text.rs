@@ -1667,3 +1667,122 @@ fn leading_zeros_match_unpadded_text() {
     Err(IntErrorKind::Zero)
   );
 }
+
+#[test]
+fn decimal_output_across_chunk_boundaries() {
+  if cfg!(miri) {
+    return;
+  }
+  // The last digit distinguishes a true tie from a sticky bit many
+  // chunks below the retained mantissa.
+  let p = BigInt::from(10u8).pow(998);
+  let value = |x: &BigInt| u4096::from_limbs(bigint::to_limbs::<64>(x, false).unwrap());
+  for (head, even, above) in [
+    (125u32, "1.2e1000", "1.3e1000"),
+    (135, "1.4e1000", "1.4e1000"),
+  ] {
+    let number = &p * head;
+    let x = value(&number);
+    let y = value(&(&number + 1u8));
+    assert_eq!(format!("{x:.1e}"), even);
+    assert_eq!(format!("{y:.1e}"), above);
+    assert_eq!(format!("{x:e}"), format!("1.{}e1000", head % 100));
+    assert_eq!(format!("{y}"), (&number + 1u8).to_string());
+    assert_eq!(
+      format!("{x:🙂^1010}"),
+      format!("{:^1010}", number.to_string()).replace(' ', "🙂")
+    );
+    let neg = Int::<U4096>::from_limbs(bigint::to_limbs::<64>(&-number, true).unwrap());
+    assert_eq!(
+      format!("{neg:025.1E}"),
+      format!("-{:0>24}", even.replace('e', "E"))
+    );
+  }
+  let x = value(&(&p * 100u8 - 1u8));
+  assert_eq!(format!("{x:.0e}"), "1e1000");
+  for precision in [18, 19, 20, 37, 38, 39, 127, 128, 129, 997] {
+    assert_eq!(
+      format!("{x:.precision$E}"),
+      format!("1.{}E1000", "0".repeat(precision))
+    );
+  }
+  let nine = BigInt::from(10u8).pow(1000);
+  let carry = value(&(&nine * 13u8 - 1u8));
+  assert_eq!(
+    format!("{carry:.40e}"),
+    format!("1.3{}e1001", "0".repeat(39))
+  );
+  let power = value(&nine);
+  assert_eq!(
+    format!("{power:+.1010E}"),
+    format!("+1.{}E1000", "0".repeat(1010))
+  );
+}
+
+#[test]
+fn decimal_output_of_short_magnitudes_in_padded_storage() {
+  let n = BigInt::from(10u8).pow(201) + 17u8;
+  let a = Uint::<U4096, [u64; 64]>::from_limbs(bigint::to_limbs::<64>(&n, false).unwrap());
+  let b =
+    Int::<U4096, [u64; 128]>::checked_from_limbs(bigint::to_limbs::<128>(&(-&n), true).unwrap())
+      .unwrap();
+  assert_eq!(a.to_string(), n.to_string());
+  assert_eq!(b.to_string(), format!("-{n}"));
+  assert_eq!(format!("{a:e}"), format!("1.{}17e201", "0".repeat(199)));
+  assert_eq!(format!("{b:.0E}"), "-1E201");
+}
+
+#[test]
+fn signed_radix_output_masks_padding() {
+  type Padded = Int<U200, [u64; 64]>;
+  let minus_one = Padded::checked_from_limbs([u64::MAX; 64]).unwrap();
+  let raw = (BigUint::from(1u8) << 200u32) - 1u8;
+  assert_eq!(
+    format!("{minus_one:#b}"),
+    format!("0b{}", raw.to_str_radix(2))
+  );
+  assert_eq!(format!("{minus_one:o}"), raw.to_str_radix(8));
+  assert_eq!(
+    format!("{minus_one:+#055X}"),
+    format!("+0x00{}", "F".repeat(50))
+  );
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  assert_eq!(minus_one.to_str_radix(16), "-1");
+}
+
+#[test]
+fn output_stops_at_the_first_writer_error() {
+  use core::fmt::{self, Write};
+  struct Stops {
+    left: usize,
+    failed: bool,
+  }
+  impl Write for Stops {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+      assert!(!self.failed);
+      if !s.is_empty() {
+        if self.left == 0 {
+          self.failed = true;
+          return Err(fmt::Error);
+        }
+        self.left -= 1;
+      }
+      Ok(())
+    }
+  }
+  let x = u4096::MAX;
+  for left in [0, 1, 2, 3] {
+    let mut f = Stops {
+      left,
+      failed: false,
+    };
+    assert!(write!(f, "{x:+.1400e}").is_err());
+    assert!(f.failed);
+    let mut f = Stops {
+      left,
+      failed: false,
+    };
+    assert!(write!(f, "{x}").is_err());
+    assert!(f.failed);
+  }
+}

@@ -15,6 +15,63 @@
 /// `limb_layer_tests!(unsigned)` for a lower layer, and `limb_layer_tests!(signed unsigned: m)`
 /// for an upper layer over the lower layer `m`.
 macro_rules! limb_layer_tests {
+  (@output_tree) => {
+    fn check_output_tree(x: &[Limb], radix: u32) {
+      let bits = slice_bits(x);
+      let a = bits.div_ceil(B) as usize;
+      let plan = radix_plan(radix, bits);
+      let need = output_need(a, plan, THRESHOLDS);
+      assert!(need <= 8 * a);
+      let mut work = vec![HIGH; need + 2];
+      let result = write_tree(a, plan, |i| x[i], |chunks, width| {
+        assert_eq!(width, Limb::MAX.ilog(radix as Limb));
+        assert_ne!(chunks.last(), Some(&0));
+        let c = BigInt::from(radix).pow(width);
+        let mut value = BigInt::ZERO;
+        for &chunk in chunks.iter().rev() {
+          assert!(BigInt::from(chunk) < c);
+          value = value * &c + BigInt::from(chunk);
+        }
+        value
+      }, &mut work[1..=need]);
+      assert_eq!((work[0], work[need + 1]), (HIGH, HIGH));
+      assert_eq!(result, bigint::from_limbs(x, false), "{a} words, radix {radix}");
+    }
+
+    #[test]
+    fn limb_output_tree_in_exact_space() {
+      let mut rng = Rng(0x8e35_67f4_0124_3145);
+      if cfg!(miri) {
+        check_output_tree(&[Limb::MAX; 32], 10);
+        return;
+      }
+      for n in [32, 33, 40, 47, 48, 63, 64, 65, 95, 96, 127, 128, 129] {
+        let mut x = rng.significant::<129>(n);
+        x[n-1] |= HIGH;
+        for radix in [3, 10, 36, 255] {
+          check_output_tree(&x[..n], radix);
+        }
+      }
+      for radix in 3u32..=255 {
+        if radix.is_power_of_two() { continue; }
+        let c = BigInt::from(radix).pow(Limb::MAX.ilog(radix as Limb));
+        let boundary = c.pow(64);
+        for value in [&boundary - 1u8, boundary.clone(), &boundary + 1u8, &boundary + c.pow(32) + 1u8] {
+          let words = bigint::to_limbs_of::<Limb, 65>(&value, false).unwrap();
+          check_output_tree(&words, radix);
+        }
+      }
+      if bigint::tier().is_full() {
+        for n in [191, 255, 256, 257, 511, 512, 1024] {
+          let x = rng.significant::<1024>(n);
+          for radix in [3, 10, 36, 255] {
+            check_output_tree(&x[..n], radix);
+          }
+        }
+      }
+    }
+  };
+
   (unsigned) => {
     use core::cmp::Ordering;
     use std::{format, string::ToString, vec, vec::Vec};
@@ -29,6 +86,24 @@ macro_rules! limb_layer_tests {
 
     /// The limb with only its top bit set.
     const HIGH: Limb = 1 << (B - 1);
+
+    #[test]
+    fn limb_output_replaces_only_the_divided_words() {
+      let mut rng = Rng(0x3456_e29a_f011_b712);
+      for n in 0..=17 {
+        let x = if n == 0 { [0; 17] } else { rng.significant::<17>(n) };
+        let big = bigint::from_limbs(&x, false);
+        for divisor in [1, 3, 1 << 32, 10_000_000_000_000_000_000u64, u64::MAX] {
+          let mut a = x;
+          let words = big.bits().div_ceil(64) as usize;
+          let (len, r) = div_rem_chunk_assign(&mut a, words, divisor);
+          let expected = &big / divisor;
+          assert_eq!(bigint::from_limbs(&a, false), expected);
+          assert_eq!(len, expected.bits().div_ceil(64) as usize);
+          assert_eq!(BigInt::from(r), &big % divisor);
+        }
+      }
+    }
 
     /// The number of bits of the widest values that the tests of digits write: 4096, or under Miri,
     /// which divides many narrow limbs slowly, 512 for limbs narrower than 32 bits.
