@@ -613,6 +613,7 @@
 //! | `FromStr`, `from_str_radix`, `checked_from_radix_be/le` | 1 array (8 from 750 limbs) | 1 | never (up to 65536 bits) | above 8192 bits |
 //! | `checked_from_base_be` | 1 array | 1 | never (up to 65536 bits) | above 8192 bits |
 //! | `checked_from_base_le` | 2 arrays (1 for powers of two) | 1 | never (up to 65536 bits) | above 4096 bits (8192 for powers of two) |
+//! | serde integer byte output and sequence input | one byte per 8 bits, rounded up | 0–1 | never | never (up to 8192 bits) |
 //! | `/`, `%`, checked/Euclidean/rounded divisions, `reduce_mod`, `is_multiple_of` | 3 arrays (4 from 128 limbs) | 1–2 | never (up to 65536 bits) | above 2688 bits |
 //! | `gcd`, `lcm`, `checked_lcm` | 4 arrays (5 from 128 limbs, 6 from 658; 0 up to 128 bits) | 1 | never (up to 65536 bits) | above 2048 bits |
 //! | `extended_gcd` | 5 arrays (6 from 32 limbs, 9 from 566; 0 up to 128 bits) | 3 | above 58240 bits | above 1600 bits |
@@ -829,10 +830,9 @@
 //! [`RoundingMode`], the integers [`Uint`], [`Int`], [`NonZeroUint`] and [`NonZeroInt`], their
 //! [`Wrapping`] and [`Saturating`] wrappers, [`FixedBits`], [`FixedBytes`], [`FixedHash`],
 //! [`Atomic`], which is written and read as its value, and every [`Float`]. The impls are written
-//! against `serde_core`,
-//! whose traits `serde` re-exports. The feature enables `serde_core` without its default features
-//! and nothing else, so it turns on no feature in any other crate of a build, and it needs no
-//! allocation in karat.
+//! against `serde_core`, whose traits `serde` re-exports. The feature enables `serde_core`
+//! without its default features and works without an allocator. Integer text and byte helpers
+//! follow the [working-space limits](#working-space) when `std` or `alloc` is enabled.
 //!
 //! A decimal is written as a string, the text that `Display` writes, and read from a string in the
 //! syntax of [`parse`](Decimal::parse), in every format, human-readable or binary. Reading
@@ -1252,9 +1252,9 @@
 //! how to declare them.
 //!
 //! `postgres-types` links the standard library, and the feature turns on neither `std` nor `alloc`
-//! of this crate. Beside the storage of a value and the buffer of the driver, an integer of more
-//! than 4119 bits that is written as a `NUMERIC` takes one heap block for its digits, and an error
-//! is a `Box`, as the traits require; nothing else allocates.
+//! of this crate. An integer magnitude of more than 4119 bits written as a `NUMERIC` takes one
+//! heap block for its groups. Text conversions follow the [working-space limits](#working-space).
+//! The driver owns its buffer and boxes errors.
 //!
 //! # Optional `sqlx` integration
 //!
@@ -1313,7 +1313,8 @@
 //!   the type cannot promise to be.
 //! - A heap block that karat allocates for itself is zeroed before it is freed, on return and on
 //!   unwinding, without another allocation: the working space of wide arithmetic, where it is on
-//!   the heap (see [Working space](#working-space)), the digits held by `to_base_be`, the
+//!   the heap (see [Working space](#working-space)), temporary integer byte buffers in serde,
+//!   the digits held by `to_base_be`, the
 //!   private heap copy held by `to_base_le`, the groups of a long integer that is written as a
 //!   `NUMERIC`, and the bytes of a value that `diesel` copies into its buffer. On SQLite `diesel`
 //!   takes that block, or that of a text,

@@ -285,7 +285,7 @@ Integer readers make at most two passes over a text or digit slice and consume a
 
 ### `serde` Feature
 
-Implemented against `serde_core`, whose traits `serde` re-exports, with zero crate-side allocation and without turning on features of any other crate:
+Implemented against `serde_core`, whose traits `serde` re-exports. The feature enables no features of other crates. Integer text and byte helpers follow `WORK_STACK`. A borrowed byte string needs no temporary buffer.
 
 - **`Decimal` & `Scaled`:** Always serialized as strings and deserialized strictly from strings (never binary floats) in both human-readable and binary formats.
 - **Integers & `NonZero`:** Up to 128 bits as native integers; above 128 bits as decimal strings. Error messages never echo rejected input payloads.

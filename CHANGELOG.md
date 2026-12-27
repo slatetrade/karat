@@ -2,6 +2,8 @@
 
 BREAKING CHANGES
 
+- With `std` or `alloc`, serde's integer byte helpers can take a temporary block above
+  `WORK_STACK` on heap storage or with `small-stack`. A borrowed input needs no byte buffer.
 - A wide integer reader can allocate one temporary block of working space under `WORK_STACK`,
   even if the input eventually fails its range check. Only success allocates a result.
 - For a nonzero heap integer, `to_base_le` now allocates a private copy. Wide integer
@@ -208,6 +210,9 @@ FEATURES
 - `Uint`, `Int` and their nonzero forms read integer text with bounded prefix checks. Byte
   digits and text in power-of-two radixes pack directly, and wide inputs in other radixes
   can use divide and conquer. Base iterators are read once. Inline parsing stays `const`.
+- Serde reads separated `ruint` digits directly. GraphQL reads signed hexadecimal without
+  copying the input, and `CanonicalText` checks integer spelling before allocating a result.
+  PostgreSQL integer `NUMERIC` conversion reuses its group buffer for wide magnitudes.
 
 PERFORMANCE
 
