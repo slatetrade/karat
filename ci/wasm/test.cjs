@@ -377,6 +377,28 @@ function views() {
     const alias = new Uint8Array(w.client_memory().buffer, 0, 2);
     fails(() => reader(alias), 'memory');
   }
+  const memory = w.client_memory();
+  const alias = new Uint8Array(memory.buffer, 0, 2);
+  const proto = Object.getPrototypeOf(memory);
+  // Keep the glue's static strings readable even if it consults the shadow.
+  const decoy = memory.buffer.slice(0);
+  fails(() => {
+    Object.defineProperty(memory, 'buffer', { configurable: true, value: decoy });
+    try {
+      return w.flags(alias);
+    } finally {
+      delete memory.buffer;
+    }
+  }, 'memory');
+  fails(() => {
+    const shadow = Object.create(proto, { buffer: { get() { return decoy; } } });
+    Object.setPrototypeOf(memory, shadow);
+    try {
+      return w.flag_bytes(alias);
+    } finally {
+      Object.setPrototypeOf(memory, proto);
+    }
+  }, 'memory');
   equal(w.digest(new Uint8Array(32)), new Uint8Array(32));
   const large = new Uint8Array(16384).fill(0xc3);
   equal(w.large_bytes(large), large);

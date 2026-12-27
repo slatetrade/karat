@@ -1,12 +1,18 @@
 //! Copies of unshared JavaScript byte views.
 
-use js_sys::{ArrayBuffer, Function, Object, Symbol, Uint8Array, WebAssembly};
-use wasm_bindgen::{JsCast, JsValue};
+use js_sys::{ArrayBuffer, Function, Object, Symbol, Uint8Array};
+use wasm_bindgen::{JsCast, JsValue, prelude::wasm_bindgen};
 
 use super::{WasmError, WasmValue, buffer::scratch, codec, field, sealed};
 use crate::{
   BytesRepr, FitsBits, FitsBytes, FixedBits, FixedByteSeq, FixedBytes, IntegerBytes, UintRepr,
 };
+
+#[wasm_bindgen]
+extern "C" {
+  #[wasm_bindgen(thread_local_v2, js_namespace = ["WebAssembly", "Memory"], js_name = prototype)]
+  static MEMORY_PROTOTYPE: Object;
+}
 
 fn intrinsic(proto: &Object, key: &JsValue, slot: &str) -> Result<Function, WasmError> {
   let descriptor = Object::get_own_property_descriptor(proto, key);
@@ -31,7 +37,8 @@ fn snapshot(value: &JsValue, n: u32) -> Result<Uint8Array, WasmError> {
   if actual != JsValue::from_str("Uint8Array") {
     return Err(WasmError::ExpectedUint8Array);
   }
-  let buffer = intrinsic(&ta, &JsValue::from_str("buffer"), "get")?
+  let buffer_key = JsValue::from_str("buffer");
+  let buffer = intrinsic(&ta, &buffer_key, "get")?
     .call0(value)
     .map_err(|_| WasmError::InvalidView)?;
   // The ArrayBuffer getter rejects shared stores even where the SharedArrayBuffer
@@ -41,12 +48,13 @@ fn snapshot(value: &JsValue, n: u32) -> Result<Uint8Array, WasmError> {
     .call0(&buffer)
     .map_err(|_| WasmError::SharedBuffer)?;
 
-  // An allocation here could grow this memory and detach or resize a view of it.
-  let memory = wasm_bindgen::memory();
-  let here = memory
-    .dyn_ref::<WebAssembly::Memory>()
-    .ok_or(WasmError::Conversion)?;
-  if buffer == here.buffer() {
+  // The exported memory can shadow its buffer. Read the current one from the built-in
+  // getter on each call, since growth can replace it and detach views of the old one.
+  let here = MEMORY_PROTOTYPE
+    .with(|proto| intrinsic(proto, &buffer_key, "get"))?
+    .call0(&wasm_bindgen::memory())
+    .map_err(|_| WasmError::Conversion)?;
+  if buffer == here {
     return Err(WasmError::WasmMemory);
   }
 
