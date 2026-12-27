@@ -29,8 +29,6 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -Dwarnings
   RUST_BACKTRACE: 1
-  nightly: nightly
-  stable: stable
 
 jobs:
   # Check formatting
@@ -867,9 +865,6 @@ jobs:
           - memory
           - thread
     runs-on: ubuntu-latest
-    # Nightly compilers after this one exhaust the runner's memory on these builds.
-    env:
-      nightly: nightly-2026-12-18
     steps:
       - uses: actions/checkout@v7
       - name: Cache cargo registry
@@ -882,7 +877,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-sanitizer-registry-
       - name: Install Rust
-        run: rustup update $nightly && rustup default $nightly
+        run: |
+          nightly=$(<ci/nightly)
+          rustup toolchain install "$nightly" --profile minimal --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$nightly" >> "$GITHUB_ENV"
       - name: Install rust-src
         if: matrix.sanitizer == 'memory' || matrix.sanitizer == 'thread'
         run: rustup component add rust-src
@@ -902,44 +900,31 @@ jobs:
           (while sleep 30; do free -m | awk '/^Mem:/ { used = $3 } /^Swap:/ { print "memory in use: " used " MiB, swap in use: " $3 " MiB" }'; done) &
           ci/sanitizer.sh ${{ matrix.sanitizer }}
 
-  # valgrind
+  # Miri cannot call SQLite. Cargo supplies the name of each test binary to Memcheck, so
+  # neither Cargo nor the compiler runs under Valgrind.
   valgrind:
-    name: valgrind
+    name: valgrind (SQLite)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_BUILD_JOBS: 2
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v7
-      - name: Cache cargo build and registry
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ubuntu-latest-valgrind-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ubuntu-latest-valgrind-
-
-      - name: Install Rust ${{ env.stable }}
-        uses: actions-rs/toolchain@v1
-        with:
-            toolchain: ${{ env.stable }}
-            override: true
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
       - name: Install Valgrind
         run: |
-          sudo apt-get update -y
-          sudo apt-get install -y valgrind
-      # Compile tests
-      # - name: cargo build foo
-      #   run: cargo build --bin foo
-      #   working-directory: integration
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends valgrind
+      - name: Run Diesel, SQLx and Any against SQLite in memory
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: >-
+            valgrind --error-exitcode=1 --leak-check=full --errors-for-leak-kinds=definite,indirect
+        run: bash ci/sqlite.sh --target x86_64-unknown-linux-gnu
 
-      # Run with valgrind
-      # - name: Run valgrind foo
-      #   run: valgrind --error-exitcode=1 --leak-check=full --show-leak-kinds=all ./target/debug/foo
-      #   working-directory: integration
-
-  # Guards the casts, which are in `src/view.rs` and in `src/view/`, under Miri with Tree Borrows and
-  # Stacked Borrows on 64-bit and 32-bit Linux while the full Miri workflow in `miri.yml` is paused.
+  # Check the casts and keep the full workflow's inventory current even when it is disabled.
   miri-views:
     name: miri-views-${{ matrix.target }}-${{ matrix.model }}
     strategy:
@@ -954,6 +939,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Check the Miri groups against the test sources
+        if: matrix.model == 'tb' && matrix.target == 'x86_64-unknown-linux-gnu'
+        run: bash ci/miri_groups.sh --check
       - name: Cache cargo build and registry
         uses: actions/cache@v6
         with:
@@ -961,7 +949,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-miri-views-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-miri-views-${{ matrix.target }}-${{ hashFiles('ci/nightly', 'Cargo.toml') }}
           restore-keys: |
             ${{ runner.os }}-miri-views-${{ matrix.target }}-
       # The build script of `alloca`, a dependency of `criterion`, compiles C for the target, and
@@ -999,7 +987,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-miri-bytes-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-miri-bytes-${{ matrix.target }}-${{ hashFiles('ci/nightly', 'Cargo.toml') }}
           restore-keys: |
             ${{ runner.os }}-miri-bytes-${{ matrix.target }}-
       # The build script of `alloca`, a dependency of `criterion`, compiles C for the target, and
@@ -1029,11 +1017,9 @@ jobs:
       - cross
       - test
       - sanitizer
-    # Nightly compilers after this one exhaust the runner's memory on these builds. Coverage regions
-    # do not come from the debug info, so the builds have none, and one job at a time keeps the
+    # Coverage regions do not come from the debug info, so the builds have none. One job keeps the
     # library, its test build and the test binaries from being compiled at once.
     env:
-      nightly: nightly-2026-12-18
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -1041,7 +1027,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install nightly Rust with LLVM tools
-        run: rustup toolchain install $nightly --profile minimal --component llvm-tools-preview --no-self-update
+        run: rustup toolchain install "$(<ci/nightly)" --profile minimal --component llvm-tools-preview --no-self-update
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
       - name: Cache cargo registry and git
@@ -1070,7 +1056,7 @@ jobs:
         run: |
           features=$(ci/features.sh async-graphql)
           (while sleep 30; do free -m | awk '/^Mem:/ { used = $3 } /^Swap:/ { print "memory in use: " used " MiB, swap in use: " $3 " MiB" }'; done) &
-          cargo +$nightly llvm-cov --workspace --features "$features" --doctests --lcov --output-path lcov.info
+          cargo +"$(<ci/nightly)" llvm-cov --workspace --features "$features" --doctests --lcov --output-path lcov.info
       - name: Upload to codecov.io
         uses: codecov/codecov-action@v7
         with:
