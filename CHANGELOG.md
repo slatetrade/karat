@@ -2,6 +2,9 @@
 
 BREAKING CHANGES
 
+- For a nonzero heap integer, `to_base_le` now allocates a private copy. Wide integer
+  formatting and collected output can also allocate one block of working space under the
+  same limits as arithmetic.
 - The `postgres-types` integration reports `DbError`, which gains `UnexpectedType` and
   `ScaleTooLarge` (with `is_unexpected_type` and `is_scale_too_large`), in place of `PgNumericError`
   and `TryFromSliceError`. `PgNumericError` is removed.
@@ -196,6 +199,10 @@ FEATURES
   `WORK_STACK` on heap storages and with `small-stack`, except that `ilog` and `checked_ilog` for
   one-limb bases other than ten in storage up to 1024 bits keep their two arrays on the stack
   (at most 256 bytes together). `ilog2` needs no working space.
+- `Uint` and `Int` convert wide decimal and radix output by divide and conquer. Decimal and
+  exponent formatting and collected digits can use one temporary block under `WORK_STACK`.
+  Power-of-two radixes read bits directly. `to_base_le` owns one private allocation for a
+  nonzero heap integer, and advancing the iterator allocates nothing.
 
 PERFORMANCE
 

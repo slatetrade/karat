@@ -526,7 +526,8 @@
 //!
 //! # Working space
 //!
-//! Wide-integer multiplication, division, remainder, exponentiation, roots, `ilog` and `ilog10`,
+//! Wide-integer multiplication, division, remainder, exponentiation, roots, `ilog`, `ilog10`,
+//! decimal and exponent formatting, collected digit output,
 //! greatest common divisor, least common multiple, extended greatest common divisor, `inv_ring`,
 //! the Montgomery products (`mul_redc`, `square_redc`, and their checked forms), and the
 //! arithmetic modulo a modulus of [`ModularOps`] allocate working space
@@ -589,8 +590,8 @@
 //! allocate working space. A power computes at the width of its storage, so a power of an integer
 //! in a wider storage can take the working space of that width.
 //!
-//! Results are returned by value and cross the stack. Text formatting computes on the stack,
-//! so a heap storage does not bound total stack frame size by `WORK_STACK` alone.
+//! Results returned by value can cross the stack. Small digit buffers, recursive calls and
+//! the writer's own frames also contribute to the total stack size.
 //! Maximum working-space array bounds (where `N` is the storage's limb count) and default spill
 //! widths for 64-bit limbs are:
 //!
@@ -604,6 +605,11 @@
 //! | `ilog10`, `checked_ilog10` | 1 array (3 from 32 limbs, 5 from 63) | 0 | never (up to 65536 bits) | above 3968 bits |
 //! | `ilog`, `checked_ilog`, one-limb base other than ten, storage up to 1024 bits | 2 stack arrays (256 bytes total at most) | 0 | never | never |
 //! | `ilog`, `checked_ilog` otherwise (ten uses `ilog10`) | 2 arrays (3 from 17 limbs, 5 from 63) | 0 | never (up to 65536 bits) | above 3968 bits |
+//! | `Display`, `Debug`, `LowerExp`, `UpperExp` | 2 arrays (8 from 32 limbs) | 0 | never (up to 65536 bits) | above 2496 bits |
+//! | `to_str_radix` | 1 array (8 from 32 limbs) | 1 string | never (up to 65536 bits) | above 2432 bits |
+//! | `to_radix_be`, `to_radix_le` | 1 array (8 from 32 limbs) | 1 vector | never (up to 65536 bits) | above 2368 bits |
+//! | `to_base_be` | 8 arrays from 32 limbs for bases through 256, otherwise none | 1 vector if nonempty | never (up to 65536 bits) | above 2368 bits |
+//! | `to_base_le` | none | 1 private copy if nonempty | never | never |
 //! | `/`, `%`, checked/Euclidean/rounded divisions, `reduce_mod`, `is_multiple_of` | 3 arrays (4 from 128 limbs) | 1–2 | never (up to 65536 bits) | above 2688 bits |
 //! | `gcd`, `lcm`, `checked_lcm` | 4 arrays (5 from 128 limbs, 6 from 658; 0 up to 128 bits) | 1 | never (up to 65536 bits) | above 2048 bits |
 //! | `extended_gcd` | 5 arrays (6 from 32 limbs, 9 from 566; 0 up to 128 bits) | 3 | above 58240 bits | above 1600 bits |
@@ -638,6 +644,16 @@
 //! significant limbs. The five-array form starts at 63 limbs (31 with 128-bit limbs) once the
 //! binary path applies. With 64-bit limbs the array bound passes 1 KiB above 2688 bits, but
 //! through 62 limbs the comparison still fits the local buffer.
+//!
+//! Integer output in power-of-two bases takes no working space. Decimal formatting and
+//! collected byte digits need none for magnitudes through 128 bits. From 32 significant
+//! working words, conversion by divide and conquer can use eight arrays of the original
+//! storage. The words have 64 bits for limbs through 64 bits and 128 bits for larger limbs.
+//! Narrow storage must also hold 32 full working words. If the tree exceeds the stack budget,
+//! a stack-only call can use repeated division. The plain `to_base_be` conversion divides in
+//! the returned buffer itself. `to_base_le` owns its quotient, with a private allocation for
+//! a nonzero heap integer even with `triomphe` alone. The table excludes fixed byte buffers
+//! of at most 309 bytes and any allocations by the destination, such as `to_string`.
 //!
 //! Most other operations take more arrays at the same lengths for limbs of 64 bits and fewer,
 //! and at about half those lengths for limbs of 128 bits. The last thresholds of `gcd`, `lcm`,
@@ -782,10 +798,10 @@
 //! operations at each width, the deepest stack that one call takes, as a CI job measures it from
 //! the frame sizes that the compiler reports, on `thumbv6m-none-eabi`, `thumbv7em-none-eabihf` and
 //! `riscv32imc-unknown-none-elf` (the largest of the three) and on `x86_64-unknown-linux-gnu`. A
-//! cycle of calls counts for `ceil(log2(limbs)) + 1` levels of its frames, where `limbs` is the
-//! operand's number of limbs: the depth of a recursion that at least halves its operands, as every
-//! recursion in this crate does. The `Display` rows stop where `core::fmt` calls the sink through
-//! `&mut dyn Write`: a thread that formats needs the sink's own frames on top of them.
+//! cycle that halves its operands counts for `ceil(log2(limbs)) + 1` levels. For integer output
+//! the job follows the larger child of each split down to 16 digit groups, separately counting
+//! the arithmetic inside each level. Formatting rows stop where `core::fmt` calls the sink
+//! through `&mut dyn Write`. A thread that formats needs the sink's own frames on top of them.
 //!
 #![doc = include_str!("stack.md")]
 //!
@@ -1279,9 +1295,10 @@
 //!   the type cannot promise to be.
 //! - A heap block that karat allocates for itself is zeroed before it is freed, on return and on
 //!   unwinding, without another allocation: the working space of wide arithmetic, where it is on
-//!   the heap (see [Working space](#working-space)), the digits that the iterator of `to_base_be`
-//!   holds, the groups of a long integer that is written as a `NUMERIC`, and the bytes of a value
-//!   that `diesel` copies into its buffer. On SQLite `diesel` takes that block, or that of a text,
+//!   the heap (see [Working space](#working-space)), the digits held by `to_base_be`, the
+//!   private heap copy held by `to_base_le`, the groups of a long integer that is written as a
+//!   `NUMERIC`, and the bytes of a value that `diesel` copies into its buffer. On SQLite `diesel`
+//!   takes that block, or that of a text,
 //!   as it is, and does not zero it. A buffer that an operation returns is the caller's.
 //! - **Nothing on the stack is zeroed:** not the working space that stays there, which is all of it
 //!   up to [`WORK_STACK`], and at every width in a `const fn` and in an inline storage without
