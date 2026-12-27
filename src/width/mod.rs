@@ -338,6 +338,16 @@ mod sealed {
     /// Privately owned quotient of the low-to-high digit iterator.
     type DigitState;
 
+    /// Unsigned digits after ruint's optional prefix. Separators are
+    /// allowed anywhere and syntax takes priority over overflow.
+    #[cfg(feature = "serde")]
+    fn read_ruint(
+      digits: &[u8],
+      radix: u32,
+      bits: u32,
+      token: Token,
+    ) -> Result<Self, ParseIntError>;
+
     /// Make a private copy for a nonempty iterator.
     fn digit_state(&self, token: Token) -> Self::DigitState;
     /// Read a zero-extended word of the copy.
@@ -965,6 +975,11 @@ mod sealed {
     /// [`UintCore::Inline`]. Its magnitude is an unsigned storage, so generic code can compute
     /// the magnitude of a lent value without a storage of its own.
     type Inline: IntCore<Magnitude: UintCore>;
+
+    /// Negative hexadecimal with the sign and prefix already consumed.
+    /// The first digit has been checked.
+    #[cfg(feature = "async-graphql")]
+    fn negative_hex(digits: &[u8], bits: u32, token: Token) -> Result<Self, ParseIntError>;
 
     /// The working space that the steps of a fold of products share, as for
     /// [`UintCore::ProductWork`].
@@ -1821,6 +1836,14 @@ macro_rules! array_storage {
     impl<const N: usize> UintCore for [$limb; N] {
       type DigitState = Self;
 
+      #[cfg(feature = "serde")]
+      #[inline]
+      fn read_ruint(
+        digits: &[u8], radix: u32, bits: u32, token: Token,
+      ) -> Result<Self, ParseIntError> {
+        unsigned::$lower::read_ruint_at(digits, radix, bits, token.place())
+      }
+
       #[inline]
       fn digit_state(&self, _: Token) -> Self {
         *self
@@ -2508,6 +2531,12 @@ macro_rules! array_storage {
     }
 
     impl<const N: usize> IntCore for [$limb; N] {
+      #[cfg(feature = "async-graphql")]
+      #[inline]
+      fn negative_hex(digits: &[u8], bits: u32, token: Token) -> Result<Self, ParseIntError> {
+        unsigned::$lower::negative_hex_at(digits, bits, token.place())
+      }
+
       type Magnitude = Self;
       type NonZeroStorage = Self;
       type Inline = Self;
@@ -3196,6 +3225,14 @@ macro_rules! native_storage {
     }
 
     impl UintCore for $uint {
+      #[cfg(feature = "serde")]
+      #[inline]
+      fn read_ruint(
+        digits: &[u8], radix: u32, bits: u32, _: Token,
+      ) -> Result<Self, ParseIntError> {
+        int::$uint::separated_digits(digits, radix, bits)
+      }
+
       type DigitState = Self;
 
       #[inline]
@@ -3880,6 +3917,12 @@ macro_rules! native_storage {
     }
 
     impl IntCore for $int {
+      #[cfg(feature = "async-graphql")]
+      #[inline]
+      fn negative_hex(digits: &[u8], bits: u32, _: Token) -> Result<Self, ParseIntError> {
+        int::$int::signed_digits(digits, 16, bits, true)
+      }
+
       #[cfg(any(feature = "std", feature = "alloc"))]
       fn radix_bytes(&self, radix: u32, kind: int::output::OutputKind, _: Token) -> std::vec::Vec<u8> {
         int::output::scalar_bytes((*self).unsigned_abs() as u128, *self < 0, radix, kind)

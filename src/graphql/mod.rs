@@ -25,7 +25,7 @@ use core::{
   num::ParseIntError,
   str::FromStr,
 };
-use std::{borrow::Cow, format, string::ToString, vec::Vec};
+use std::{borrow::Cow, format, string::ToString};
 
 use ::async_graphql::{
   Description, InputType, InputValueError, InputValueResult, Number, Scalar, ScalarType, TypeName,
@@ -34,13 +34,14 @@ use ::async_graphql::{
 
 use crate::{
   BytesRepr, CheckedCastFrom, Decimal, FitsBits, FitsBytes, FixedBits, FixedByteSeq, FixedBytes,
-  FixedHash, FixedNonZero, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint,
-  NonZeroUintRepr, ParseBytesError, ParseError, Rounded, Saturating, Scaled, Storage,
-  TryFromSliceError, Uint, UintRepr, Wrapping,
+  FixedHash, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint, NonZeroUintRepr,
+  ParseBytesError, ParseError, Rounded, Saturating, Scaled, Storage, TryFromSliceError, Uint,
+  UintRepr, Wrapping,
   bytes::repr::check_hex_str,
-  int::{parse_errors, work::WorkBuf},
+  int::parse_errors,
   integer::Parts,
   layout::Token,
+  width::{IntCore, UintCore},
 };
 
 // With `async-graphql/boxed-trait`, the expansion of `#[Scalar]` writes a bare `Box`, which a build
@@ -112,7 +113,7 @@ where
   if digits.is_empty() {
     return Ok(FixedBits::from_uint(Uint::wrap(R::zero(Token::new()))));
   }
-  match R::from_str_radix_bits(digits, 16, B::U32, Token::new()) {
+  match R::from_str_radix_bits(digits, 16, B::U32, Token::with_heap(R::HEAP)) {
     Ok(repr) => Ok(FixedBits::from_uint(Uint::wrap(repr))),
     Err(_) => Err(ParseBytesError::Overflow),
   }
@@ -142,50 +143,54 @@ where
   }
 }
 
-/// Gives `parse` the digits of an integer's text, after the sign, and their radix: 16 after `0x` or
-/// `0X`, which goes, and 10 otherwise. The parser of the type reads the sign or refuses it.
+/// A decimal text keeps its sign. A hex prefix separates the sign from
+/// the magnitude, whose first byte must itself be a digit.
 fn parse_text<T>(
   text: &str,
-  parse: impl FnOnce(&[u8], u32) -> Result<T, ParseIntError>,
+  parse: impl FnOnce(&[u8], u32, bool) -> Result<T, ParseIntError>,
 ) -> Result<T, ParseIntError> {
-  let sign = usize::from(text.starts_with(['+', '-']));
-  let Some(digits) = text[sign..]
-    .strip_prefix('0')
-    .and_then(|rest| rest.strip_prefix(['x', 'X']))
-  else {
-    return parse(text.as_bytes(), 10);
+  let (negative, rest) = match text.as_bytes() {
+    [b'-', tail @ ..] => (true, tail),
+    [b'+', tail @ ..] => (false, tail),
+    bytes => (false, bytes),
   };
-  // The parser would read a second sign, after the prefix.
-  if !digits.starts_with(|first: char| first.is_ascii_hexdigit()) {
+  let [b'0', b'x' | b'X', digits @ ..] = rest else {
+    return parse(text.as_bytes(), 10, false);
+  };
+  if !digits.first().is_some_and(u8::is_ascii_hexdigit) {
     return Err(parse_errors::INVALID_DIGIT);
   }
-  if sign == 0 {
-    return parse(digits.as_bytes(), 16);
-  }
-  // The prefix stands between the sign and the digits, so they are joined in a block of their own.
-  let mut joined = Vec::with_capacity(sign + digits.len());
-  joined.extend_from_slice(&text.as_bytes()[..sign]);
-  joined.extend_from_slice(digits.as_bytes());
-  parse(&WorkBuf::new(joined), 16)
+  parse(digits, 16, negative)
 }
 
-/// Reads an integer: the digits of a text and their radix with `parse`, and an integer literal
-/// through the checked cast.
 fn read_integer<T>(
   value: &Value,
-  parse: impl FnOnce(&[u8], u32) -> Result<T, ParseIntError>,
+  reject_zero: bool,
+  parse: impl FnOnce(&[u8], u32, bool) -> Result<T, ParseIntError>,
 ) -> Result<T, ScalarError<ParseIntError>>
 where
   T: CheckedCastFrom<u64> + CheckedCastFrom<i64>,
 {
   let cast = match value {
     Value::String(text) => {
-      return parse_text(text, parse).map_err(ScalarError::Text);
+      return parse_text(text, parse).map_err(|error| {
+        if error == parse_errors::ZERO {
+          ScalarError::Zero
+        } else {
+          ScalarError::Text(error)
+        }
+      });
     }
     Value::Number(number) => {
       if let Some(literal) = number.as_u64() {
+        if reject_zero && literal == 0 {
+          return Err(ScalarError::Zero);
+        }
         <T as CheckedCastFrom<u64>>::checked_cast_from(literal)
       } else if let Some(literal) = number.as_i64() {
+        if reject_zero && literal == 0 {
+          return Err(ScalarError::Zero);
+        }
         <T as CheckedCastFrom<i64>>::checked_cast_from(literal)
       } else {
         return Err(ScalarError::Kind);
@@ -196,23 +201,42 @@ where
   cast.ok_or(ScalarError::OutOfRange)
 }
 
-fn read_uint<B, R>(value: &Value) -> Result<Uint<B, R>, ScalarError<ParseIntError>>
+fn read_uint<B, R>(
+  value: &Value,
+  reject_zero: bool,
+) -> Result<Uint<B, R>, ScalarError<ParseIntError>>
 where
   B: FitsBits<R>,
   R: UintRepr,
 {
-  read_integer(value, |digits, radix| {
-    R::from_str_radix_bits(digits, radix, B::U32, Token::new()).map(Uint::wrap)
+  read_integer(value, reject_zero, |digits, radix, negative_hex| {
+    if negative_hex {
+      return Err(parse_errors::INVALID_DIGIT);
+    }
+    let repr = R::Inline::from_str_radix_bits(digits, radix, B::U32, Token::with_heap(R::HEAP))?;
+    if reject_zero && repr.is_zero(Token::new()) {
+      return Err(parse_errors::ZERO);
+    }
+    Ok(Uint::wrap(R::from_inline(repr, Token::new())))
   })
 }
 
-fn read_int<B, R>(value: &Value) -> Result<Int<B, R>, ScalarError<ParseIntError>>
+fn read_int<B, R>(value: &Value, reject_zero: bool) -> Result<Int<B, R>, ScalarError<ParseIntError>>
 where
   B: FitsBits<R>,
   R: IntRepr,
 {
-  read_integer(value, |digits, radix| {
-    R::from_str_radix_bits(digits, radix, B::U32, Token::new()).map(Int::wrap)
+  read_integer(value, reject_zero, |digits, radix, negative_hex| {
+    let token = Token::with_heap(R::HEAP);
+    let repr = if negative_hex {
+      R::Inline::negative_hex(digits, B::U32, token)?
+    } else {
+      R::Inline::from_str_radix_bits(digits, radix, B::U32, token)?
+    };
+    if reject_zero && repr.is_zero(Token::new()) {
+      return Err(parse_errors::ZERO);
+    }
+    Ok(Int::wrap(R::from_inline(repr, Token::new())))
   })
 }
 
@@ -221,8 +245,7 @@ where
   B: FitsBits<R::Integer>,
   R: NonZeroUintRepr,
 {
-  read_uint(value)
-    .and_then(|integer| <NonZeroUint<B, R> as FixedNonZero>::new(integer).ok_or(ScalarError::Zero))
+  read_uint(value, true).map(<NonZeroUint<B, R> as Parts>::known)
 }
 
 fn read_nonzero_int<B, R>(value: &Value) -> Result<NonZeroInt<B, R>, ScalarError<ParseIntError>>
@@ -230,8 +253,7 @@ where
   B: FitsBits<R::Integer>,
   R: NonZeroIntRepr,
 {
-  read_int(value)
-    .and_then(|integer| <NonZeroInt<B, R> as FixedNonZero>::new(integer).ok_or(ScalarError::Zero))
+  read_int(value, true).map(<NonZeroInt<B, R> as Parts>::known)
 }
 
 /// Reads a decimal with its `FromStr`: a text, or the digits of an integer literal. A float is not
@@ -446,12 +468,12 @@ where
 {
   #[inline]
   fn parse(value: Value) -> InputValueResult<Self> {
-    read_uint(&value).map_err(|error| error.of(value))
+    read_uint(&value, false).map_err(|error| error.of(value))
   }
 
   #[inline]
   fn is_valid(value: &Value) -> bool {
-    read_uint::<B, R>(value).is_ok()
+    read_uint::<B, R>(value, false).is_ok()
   }
 
   #[inline]
@@ -480,12 +502,12 @@ where
 {
   #[inline]
   fn parse(value: Value) -> InputValueResult<Self> {
-    read_int(&value).map_err(|error| error.of(value))
+    read_int(&value, false).map_err(|error| error.of(value))
   }
 
   #[inline]
   fn is_valid(value: &Value) -> bool {
-    read_int::<B, R>(value).is_ok()
+    read_int::<B, R>(value, false).is_ok()
   }
 
   #[inline]

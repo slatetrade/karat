@@ -730,6 +730,57 @@ macro_rules! input_rows {
       read_inline(src, limit, None)
     }
 
+    #[cfg(feature = "serde")]
+    #[inline]
+    pub(crate) fn read_ruint_at<const N: usize>(
+      digits: &[u8],
+      radix: u32,
+      bits: u32,
+      place: Work,
+    ) -> Result<[Limb; N], ParseIntError> {
+      let limit = input::Limit::new(bits, false, false);
+      if radix == 10 {
+        // Syntax precedes range. Keep the eight-digit decoder for
+        // unseparated strings, without copying or accepting a sign.
+        let mut separated = false;
+        for &d in digits {
+          if d == b'_' {
+            separated = true;
+          } else if !d.is_ascii_digit() {
+            return Err(parse_errors::INVALID_DIGIT);
+          }
+        }
+        return read_at(input::Input::text(digits, radix, separated), limit, place);
+      }
+      // Within this field overflow can only occur at the very last
+      // digit, so the packed hex reader already gives syntax priority.
+      if radix == 16 && digits.len() as u64 <= bits.div_ceil(4) as u64 && !digits.contains(&b'_') {
+        return hex_input(input::Input::text(digits, 16, false), limit);
+      }
+      let src = input::Input::text(digits, radix, true);
+      if digits.len() as u64 <= (bits / radix.ilog2()) as u64 {
+        return binary_input(src, limit, None);
+      }
+      let scan = src.scan::<false>(u64::MAX);
+      if scan.end != digits.len() {
+        return Err(parse_errors::INVALID_DIGIT);
+      }
+      binary_input(src, limit, Some(scan))
+    }
+
+    #[cfg(feature = "async-graphql")]
+    #[inline]
+    pub(crate) fn negative_hex_at<const N: usize>(
+      digits: &[u8],
+      bits: u32,
+      place: Work,
+    ) -> Result<[Limb; N], ParseIntError> {
+      let src = input::Input::text(digits, 16, false);
+      let mut out = read_at(src, input::Limit::new(bits, true, true), place)?;
+      negate_in_place(&mut out);
+      Ok(out)
+    }
+
     #[inline]
     pub(crate) fn from_str_radix_bits_at<const N: usize>(
       bytes: &[u8],

@@ -50,7 +50,6 @@ pub(crate) mod unsigned;
 #[cfg(any(
   feature = "std",
   feature = "alloc",
-  feature = "async-graphql",
   feature = "diesel-mariadb",
   feature = "diesel-mysql",
   feature = "diesel-postgres",
@@ -933,6 +932,38 @@ macro_rules! native {
       #[inline]
       pub(crate) const fn digit_value(byte: u8, radix: u32) -> Option<u32> {
         (byte as char).to_digit(radix)
+      }
+
+      /// The magnitude in ruint's grammar, with no sign. Overflow
+      /// stops arithmetic but every remaining byte must pass syntax.
+      #[cfg(feature = "serde")]
+      pub(crate) const fn separated_digits(
+        digits: &[u8],
+        radix: u32,
+        bits: u32,
+      ) -> Result<$uint, ParseIntError> {
+        let mut value: Option<$uint> = Some(0);
+        let mut i = 0;
+        while i < digits.len() {
+          let byte = digits[i];
+          i += 1;
+          if byte == b'_' {
+            continue;
+          }
+          let Some(d) = digit_value(byte, radix) else {
+            return Err(parse_errors::INVALID_DIGIT);
+          };
+          if let Some(n) = value {
+            value = match n.checked_mul(radix as $uint) {
+              Some(product) => product.checked_add(d as $uint),
+              None => None,
+            };
+          }
+        }
+        match value {
+          Some(n) if n <= max_of_bits(bits) => Ok(n),
+          _ => Err(parse_errors::POS_OVERFLOW),
+        }
       }
 
       /// Parses `src`, an optional `+` and the digits of `radix`, as a value of `bits` bits, with
@@ -2014,6 +2045,18 @@ macro_rules! native {
           [b'-', digits @ ..] => (true, digits),
           digits => (false, digits),
         };
+        signed_digits(digits, radix, bits, negative)
+      }
+
+      /// Signed accumulation also accepts a sign separated from the
+      /// digits by a radix prefix. The caller has checked the sign.
+      #[inline]
+      pub(crate) const fn signed_digits(
+        digits: &[u8],
+        radix: u32,
+        bits: u32,
+        negative: bool,
+      ) -> Result<$int, ParseIntError> {
         let (min, max) = (min_of_bits(bits), max_of_bits(bits));
         let mut value: $int = 0;
         let mut i = 0;

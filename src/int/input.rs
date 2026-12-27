@@ -5,6 +5,33 @@ use core::num::ParseIntError;
 
 use super::parse_errors;
 
+/// Word `index` from the low end of a byte field, zero padded above
+/// the field. A storage may request more words than the field holds.
+#[inline]
+pub(crate) const fn byte_word(bytes: &[u8], big_endian: bool, index: usize) -> u64 {
+  let offset = index.saturating_mul(8);
+  if offset >= bytes.len() {
+    return 0;
+  }
+  let mut word = [0; 8];
+  if big_endian {
+    let end = bytes.len() - offset;
+    let rest = bytes.split_at(end).0;
+    if let Some(full) = rest.last_chunk::<8>() {
+      return u64::from_be_bytes(*full);
+    }
+    word.split_at_mut(8 - end).1.copy_from_slice(rest);
+    u64::from_be_bytes(word)
+  } else {
+    let rest = bytes.split_at(offset).1;
+    if let Some(full) = rest.first_chunk::<8>() {
+      return u64::from_le_bytes(*full);
+    }
+    word.split_at_mut(rest.len()).0.copy_from_slice(rest);
+    u64::from_le_bytes(word)
+  }
+}
+
 #[cfg(any(
   test,
   feature = "std",

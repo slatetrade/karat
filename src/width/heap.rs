@@ -780,6 +780,14 @@ macro_rules! heap_storage {
       type ProductWork = <[L; N] as UintCore>::ProductWork;
       type DigitState = DigitOwner<L, N>;
 
+      #[cfg(feature = "serde")]
+      #[inline]
+      fn read_ruint(
+        digits: &[u8], radix: u32, bits: u32, token: Token,
+      ) -> Result<Self, ParseIntError> {
+        <[L; N] as UintCore>::read_ruint(digits, radix, bits, token).map(uint)
+      }
+
       fn digit_state(&self, _: Token) -> Self::DigitState {
         DigitOwner::new(self.borrow())
       }
@@ -1090,6 +1098,13 @@ macro_rules! heap_storage {
       const HEAP: bool = true;
 
       heap_rows!(IntCore, int, $zero);
+
+      #[cfg(feature = "async-graphql")]
+      #[inline]
+      fn negative_hex(digits: &[u8], bits: u32, token: Token) -> Result<Self, ParseIntError> {
+        <[L; N] as IntCore>::negative_hex(digits, bits, token).map(int)
+      }
+
       heap_storage!(@writes $kind, IntCore, cast_unsigned_bits, saturating_cast_unsigned_bits);
 
       #[inline]
