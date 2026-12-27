@@ -4153,9 +4153,40 @@ macro_rules! limb_layer_tests {
     }
 
     #[test]
+    fn root_lift_step_bounds() {
+      // The cube switches when the one-step child grows from 128 to 129 bits.
+      // At 256 bits and degree 19 the fractional root-bit bound saves a level.
+      for (m, k, e, twice) in [
+        (130u32, 3, 21, false),
+        (254, 3, 42, false),
+        (255, 3, 63, true),
+        (256, 3, 63, true),
+        (251, 17, 8, true),
+        (512, 17, 13, false),
+        (152, 19, 0, false),
+        (153, 19, 2, false),
+        (256, 19, 7, true),
+      ] {
+        assert_eq!(root_plan(m, m.div_ceil(k), k), (e, twice), "{m} bits, degree {k}");
+      }
+    }
+
+    #[test]
     fn root_on_each_side_of_a_perfect_power() {
       let a = (BigInt::from(1u8) << 61u32) + 12345u32;
-      for (base, k) in [(a, 3), (BigInt::from(17u8), 43), (BigInt::from(3u8), 129)] {
+      // Just below the first two cubes the last comparison must subtract one.
+      // Omitting one more bit leaves an excess of two after one and two steps
+      // respectively. The next two cubes are on seed boundaries. The fourth
+      // has an even multiplier that brings the first dividend down to 128 bits.
+      for (base, k) in [
+        (BigInt::from((1u128 << 43) + 1), 3),
+        (BigInt::from((1u128 << 85) + 1), 3),
+        (BigInt::from((1u128 << 43) + (1u128 << 21)), 3),
+        (BigInt::from((1u128 << 85) + (1u128 << 63)), 3),
+        (a, 3),
+        (BigInt::from(17u8), 43),
+        (BigInt::from(3u8), 129),
+      ] {
         let exact = base.pow(k);
         for delta in [-1i32, 0, 1] {
           let number = &exact + delta;

@@ -144,13 +144,56 @@ fn roots_of_all_encodings_through_sixteen_bits() {
 }
 
 #[test]
+fn one_limb_roots_in_wide_storages() {
+  macro_rules! check {
+    ($bits:ty, $n:literal) => {{
+      type U = Uint<$bits, [u64; $n]>;
+      type I = Int<$bits, [u64; $n]>;
+      for a in [0i128, 1, 0x1234_5679, i128::from(u64::MAX), 1 << 64] {
+        let mut limbs = [0; $n];
+        limbs[0] = a as u64;
+        limbs[1] = (a >> 64) as u64;
+        let u = U::from_limbs(limbs);
+        let i = I::from_limbs(limbs);
+        let neg = i.wrapping_neg();
+        let expected = BigInt::from(a.isqrt());
+        let root = both!(IntegerMath::isqrt(&u));
+        assert_eq!(bigint::from_limbs(root.as_limbs(), false), expected);
+        let root = both!(IntegerMath::isqrt(&i));
+        assert_eq!(bigint::from_limbs(root.as_limbs(), true), expected);
+        for k in [1, 3, 5, 17, 33, 63, 64] {
+          let expected = BigInt::from(bigint::nth_root(a, k));
+          let root = both!(IntegerMath::nth_root(&u, k));
+          assert_eq!(bigint::from_limbs(root.as_limbs(), false), expected);
+          let root = both!(IntegerMath::nth_root(&i, k));
+          assert_eq!(bigint::from_limbs(root.as_limbs(), true), expected);
+          let root = both!(IntegerMath::checked_nth_root(&neg, k));
+          if k.is_multiple_of(2) && a != 0 {
+            assert!(root.is_none());
+          } else {
+            assert_eq!(
+              bigint::from_limbs(root.unwrap().as_limbs(), true),
+              -expected
+            );
+          }
+        }
+      }
+    }};
+  }
+  check!(U256, 4);
+  check!(typenum::U512, 8);
+  check!(U1024, 16);
+  check!(U4096, 64);
+}
+
+#[test]
 fn roots_at_the_short_search_boundary() {
-  // At degree 17 the switch is at 15 root bits. Test a carry into the
-  // next bit and the third Newton test immediately below an exact power.
-  for bits in [14u32, 15, 16] {
+  // At degree 19 the switch is at nine root bits. Degree 17 exercises
+  // the scalar child near a 256-bit power and the carry out of the root.
+  for (k, bits) in [(19, 8u32), (19, 9), (19, 10), (17, 14), (17, 15), (17, 16)] {
     for base in [(1u32 << (bits - 1)) + 3, (1u32 << bits) - 1] {
       let x = BigInt::from(base);
-      let power = x.pow(17);
+      let power = x.pow(k);
       for delta in [-1i32, 0, 1] {
         let a = &power + delta;
         let expected = if delta < 0 { &x - 1u8 } else { x.clone() };
@@ -159,13 +202,29 @@ fn roots_at_the_short_search_boundary() {
         let limbs = bigint::to_limbs::<8>(&-a, true).unwrap();
         let i = Int::<typenum::U320, [u64; 8]>::checked_from_limbs(limbs).unwrap();
         assert_eq!(
-          bigint::from_limbs(u.nth_root(17).as_limbs(), false),
+          bigint::from_limbs(u.nth_root(k).as_limbs(), false),
           expected
         );
-        let root = IntegerMath::nth_root(&i, 17);
+        let root = IntegerMath::nth_root(&i, k);
         assert_eq!(bigint::from_limbs(root.as_limbs(), true), -expected);
         assert_eq!(i.checked_nth_root(18), None);
       }
+    }
+  }
+}
+
+#[test]
+fn seventeenth_roots_across_lifts() {
+  // The 251-bit power uses the two-step plan over a scalar child.
+  // The 506-bit power needs one more level.
+  type U = Uint<typenum::U512, [u64; 8]>;
+  for base in [0x69d3u32, 0x34d3_d3d3] {
+    let power = BigInt::from(base).pow(17);
+    for delta in [-1i32, 0, 1] {
+      let limbs = bigint::to_limbs::<8>(&(&power + delta), false).unwrap();
+      let value = U::from_limbs(limbs);
+      let expected = U::from(base - u32::from(delta < 0));
+      assert_eq!(both!(IntegerMath::nth_root(&value, 17)), expected);
     }
   }
 }
@@ -183,7 +242,8 @@ fn roots_in_256_bit_constants() {
       const CUBE: U = INPUT.nth_root(3);
       const FIFTH: U = INPUT.nth_root(5);
       const SEVENTEENTH: U = INPUT.nth_root(17);
-      const SEARCH: U = INPUT.nth_root(19);
+      const NINETEENTH: U = INPUT.nth_root(19);
+      const SEARCH: U = INPUT.nth_root(63);
       const SIGNED: I = NEGATIVE.nth_root(3);
       const MIN: I = I::MIN.nth_root(5);
       const HUGE: U = U::MAX.nth_root(u32::MAX);
@@ -193,7 +253,8 @@ fn roots_in_256_bit_constants() {
         (3, CUBE),
         (5, FIFTH),
         (17, SEVENTEENTH),
-        (19, SEARCH),
+        (19, NINETEENTH),
+        (63, SEARCH),
       ] {
         assert_eq!(
           bigint::from_limbs(&root.to_limbs(), false),
