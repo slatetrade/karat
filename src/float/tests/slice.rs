@@ -519,7 +519,8 @@ fn every_length_and_offset() {
 #[test]
 fn unequal_lengths_panic_before_a_write() {
   let source = [1.0f32; 4];
-  let methods: [fn(&mut [bf16], &[f32]); 3] = [
+  type Method = fn(&mut [bf16], &[f32]);
+  let methods: [Method; 3] = [
     |target, source| target.cast_from_slice(source),
     |target, source| target.round_from_slice(source, RoundingMode::Up),
     |target, source| target.saturating_from_slice(source, RoundingMode::Up),

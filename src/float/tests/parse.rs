@@ -40,7 +40,7 @@ type SpecF4E2M1 = (U2, U1, FiniteOnly);
 /// Tests every text of up to `n` characters over `0 1 . e + - _ ` against core's `f64::from_str`.
 #[test]
 fn grammar_alphabet_against_core() {
-  const ALPHABET: [u8; 8] = [b'0', b'1', b'.', b'e', b'+', b'-', b'_', b' '];
+  const ALPHABET: [u8; 8] = *b"01.e+-_ ";
   let (max_len, expected_count) = match tier() {
     Tier::Full => (6usize, 299_593usize),
     Tier::Debug => (4usize, 4_681usize),
@@ -1940,13 +1940,16 @@ const STORAGE_TEXTS: [&str; 16] = [
   "-NaN",
 ];
 
+type Parse<F> = fn(&str) -> Result<F, ParseFloatError>;
+type RoundedParse<F> = fn(&str, RoundingMode) -> Result<F, ParseFloatError>;
+
 struct ParseOps<E, M, C, R> {
   to_bits: fn(&Float<E, M, C, R>) -> R,
-  parse: fn(&str) -> Result<Float<E, M, C, R>, ParseFloatError>,
-  round_from_str: fn(&str, RoundingMode) -> Result<Float<E, M, C, R>, ParseFloatError>,
-  saturating_from_str: fn(&str, RoundingMode) -> Result<Float<E, M, C, R>, ParseFloatError>,
-  checked_from_str: fn(&str, RoundingMode) -> Result<Float<E, M, C, R>, ParseFloatError>,
-  exact_from_str: fn(&str) -> Result<Float<E, M, C, R>, ParseFloatError>,
+  parse: Parse<Float<E, M, C, R>>,
+  round_from_str: RoundedParse<Float<E, M, C, R>>,
+  saturating_from_str: RoundedParse<Float<E, M, C, R>>,
+  checked_from_str: RoundedParse<Float<E, M, C, R>>,
+  exact_from_str: Parse<Float<E, M, C, R>>,
 }
 
 macro_rules! parse_ops_for {

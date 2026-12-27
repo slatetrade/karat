@@ -81,6 +81,8 @@ mod heap {
     },
   };
 
+  type BoxedDecimal<I, F, W, const N: usize> = Decimal<I, F, Int<W, Box<[u64; N]>>>;
+
   /// The probes of one `Box` decimal storage from 192 to 1024 bits. `exact_mul` returns an inline
   /// decimal in the default storage `$s`, while every other operation returns a `Box` decimal.
   macro_rules! storages {
@@ -110,13 +112,13 @@ mod heap {
           b: &Decimal<U1, U1>,
           mode: RoundingMode
         ) {
-          let quotient: Result<Decimal<$iq, U18, Int<$w, Box<[u64; $limbs]>>>, DivideError> =
+          let quotient: Result<BoxedDecimal<$iq, U18, $w, $limbs>, DivideError> =
             a.div_round(b, mode);
           quotient
         });
       probe!("decimal", "box", "round_to", $bits, l 1, p 0;
         fn(a: Decimal<$i, U18, Int<$w, Box<[u64; $limbs]>>>, mode: RoundingMode) {
-          let rounded: Result<Decimal<$i, U2, Int<$w, Box<[u64; $limbs]>>>, ConvertError> =
+          let rounded: Result<BoxedDecimal<$i, U2, $w, $limbs>, ConvertError> =
             a.round_to(mode);
           rounded
         });

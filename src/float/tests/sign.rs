@@ -3,8 +3,8 @@
 use typenum::{U1, U2, U3, U4, U5, U7, U8, U10, U15, U64, U112};
 
 use super::{
-  BF16, Class, F4E2M1, F6E2M3, F6E3M2, F8E4M3, F8E5M2, F16, F80, F80_SPECIAL_PATTERNS, F128, Kind,
-  Model, StoragePattern, small_encodings, wide_patterns,
+  BF16, Binary, Class, F4E2M1, F6E2M3, F6E3M2, F8E4M3, F8E5M2, F16, F80, F80_SPECIAL_PATTERNS,
+  F128, Kind, Model, StoragePattern, Unary, small_encodings, wide_patterns,
 };
 use crate::{
   FiniteOnly, Float, FloatLayout, Ieee, NanOnly, X87,
@@ -14,10 +14,10 @@ use crate::{
 struct SignOps<E, M, C, R> {
   from_bits: fn(R) -> Float<E, M, C, R>,
   to_bits: fn(&Float<E, M, C, R>) -> R,
-  abs: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
-  neg: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
-  copysign: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
-  signum: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
+  abs: Unary<Float<E, M, C, R>>,
+  neg: Unary<Float<E, M, C, R>>,
+  copysign: Binary<Float<E, M, C, R>>,
+  signum: Unary<Float<E, M, C, R>>,
 }
 
 /// Independent model of `signum` for a format and bit pattern.

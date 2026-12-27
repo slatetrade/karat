@@ -41,7 +41,7 @@ fn check_small_core<F: Spec>(model: Model, expected_full: usize) -> usize {
       for exp in exp_lo..=exp_hi {
         for negative in [false, true] {
           for mode in MODES {
-            if idx % stride == 0 {
+            if idx.is_multiple_of(stride) {
               let small = word::small::round_pack::<F>(negative, exp, sig, sticky, mode);
               let wide = word::wide::round_pack::<F>(negative, exp, u128::from(sig), sticky, mode);
               let base = Exact {

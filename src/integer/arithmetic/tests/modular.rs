@@ -390,10 +390,10 @@ fn check_u65536() {
 }
 
 /// Checks `inv_mod` and `checked_inv_mod` of a value modulo an odd modulus that fills the `$n`
-/// limbs of `Uint<$bits, [$limb; $n]>`, by the product of the value and its inverse, as `num-bigint`
-/// takes tens of thousands of steps for an inverse of this length. `$common` is the greatest common
-/// divisor of the two that `$seed` gives: one where the value has an inverse, and otherwise a factor
-/// that both have.
+/// limbs of `Uint<$bits, [$limb; $n]>`, by the product of the value and its inverse, as
+/// `num-bigint` takes tens of thousands of steps for an inverse of this length. `$common` is the
+/// greatest common divisor of the two that `$seed` gives: one where the value has an inverse, and
+/// otherwise a factor that both have.
 macro_rules! check_long_inverse {
   ($limb:ty, $n:literal, $bits:ty, $seed:literal, $common:literal) => {{
     type U = Uint<$bits, [$limb; $n]>;
