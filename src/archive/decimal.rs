@@ -124,7 +124,7 @@ where
   }
 
   fn hash_field<H: Hasher>(bytes: &[u8], state: &mut H, _: Token) {
-    R::Inline::read_le(bytes).hash(state);
+    Hash::hash(&R::Inline::read_le(bytes), state);
   }
 
   fn fmt_field(bytes: &[u8], _: bool, f: &mut fmt::Formatter<'_>, _: Token) -> fmt::Result {

@@ -4,7 +4,7 @@ use core::{
   hash::{Hash, Hasher},
 };
 
-use super::{ArchiveValue, ArchivedValue, CheckedValue};
+use super::{ArchiveValue, ArchivedValue, CheckedValue, order};
 use crate::{
   Decimal, FixedBits, FixedBytes, FixedHash, Float, Int, NonZeroInt, NonZeroUint, Rounded,
   RoundingMode, Saturating, Scaled, Uint, Wrapping, layout::Token,
@@ -61,7 +61,7 @@ impl<T: ArchiveValue + Eq> Eq for CheckedValue<'_, T> {}
 
 impl<T: ArchiveValue<Order = Ordering> + Ord> Ord for CheckedValue<'_, T> {
   fn cmp(&self, other: &Self) -> Ordering {
-    T::compare_fields(self.bytes, other.bytes, Token::new())
+    order::<T>(T::compare_fields(self.bytes, other.bytes, Token::new()))
   }
 }
 
@@ -98,21 +98,21 @@ impl<T: ArchiveValue + PartialOrd> PartialOrd<T> for ArchivedValue<T> {
 }
 
 macro_rules! reverse {
-  (eq [$($param:ident),*] $ty:ty) => {
-    impl<$($param),*> PartialEq<ArchivedValue<$ty>> for $ty where Self: ArchiveValue {
+  (eq [$($param:ident),*] $ty:ty $(where $bound:ident)?) => {
+    impl<$($param),*> PartialEq<ArchivedValue<$ty>> for $ty $(where Self: $bound)? {
       fn eq(&self, other: &ArchivedValue<Self>) -> bool {
         other.eq(self)
       }
     }
 
-    impl<$($param),*> PartialEq<CheckedValue<'_, $ty>> for $ty where Self: ArchiveValue {
+    impl<$($param),*> PartialEq<CheckedValue<'_, $ty>> for $ty $(where Self: $bound)? {
       fn eq(&self, other: &CheckedValue<'_, Self>) -> bool {
         other.eq(self)
       }
     }
   };
-  ($([$($param:ident),*] $ty:ty),+ $(,)?) => {$(
-    reverse!(eq [$($param),*] $ty);
+  ($([$($param:ident),+] $ty:ty),+ $(,)?) => {$(
+    reverse!(eq [$($param),+] $ty where ArchiveValue);
 
     impl<$($param),*> PartialOrd<ArchivedValue<$ty>> for $ty
     where

@@ -72,13 +72,22 @@ fn archive_public_bounds() {
   );
 
   fn wrappers<T: ArchiveValue, P>() {
-    fn accepts<V: Archive<Archived = ArchivedValue<V>> + ArchiveValue>() {}
-    accepts::<Wrapping<T>>();
-    accepts::<Saturating<T>>();
-    accepts::<Rounded<T, P>>();
+    fn accepts<V, O>()
+    where
+      V: ArchiveValue<Order = O> + Archive<Archived = ArchivedValue<V>>,
+      O: Into<Option<Ordering>>,
+    {
+    }
+    accepts::<Wrapping<T>, T::Order>();
+    accepts::<Saturating<T>, T::Order>();
+    accepts::<Rounded<T, P>, T::Order>();
   }
   enum Policy {}
+  let _: <RoundingMode as ArchiveValue>::Order = Ordering::Equal;
+  let _: <karat::bf16 as ArchiveValue>::Order = None::<Ordering>;
   wrappers::<Price, Policy>();
+  wrappers::<RoundingMode, Policy>();
+  wrappers::<karat::bf16, Policy>();
 }
 
 #[test]
@@ -222,7 +231,10 @@ fn archive_native_and_borrowed_order() {
   assert_eq!(a.scale(), 4);
   assert_eq!(format!("{a}"), "-1.2300");
   assert_eq!(format!("{b}"), "-1.23");
-  let mode = read::<RoundingMode>(&[7]).checked().unwrap();
+  let raw = read::<RoundingMode>(&[7]);
+  let mode = raw.checked().unwrap();
+  assert_eq!(RoundingMode::Up05, *raw);
+  assert_eq!(RoundingMode::Up05, mode);
   assert_eq!(mode, RoundingMode::Up05);
   assert_eq!(format!("{mode}"), "up05");
   let bits = read::<FixedBits<U12>>(&[0xbc, 0x0a]).checked().unwrap();

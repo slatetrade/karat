@@ -91,7 +91,7 @@ impl ArchiveError {
 /// fn accepts<T: rkyv::Archive>() {}
 /// accepts::<karat::Wrapping<u64>>();
 /// ```
-pub trait ArchiveValue: Codec<Comparison = <Self as ArchiveValue>::Order> {
+pub trait ArchiveValue: Codec {
   /// `Ordering` for exact values and modes, `Option<Ordering>` for floats. A mode only
   /// uses the result for equality.
   type Order: Into<Option<Ordering>>;
@@ -100,6 +100,12 @@ pub trait ArchiveValue: Codec<Comparison = <Self as ArchiveValue>::Order> {
 #[doc(hidden)]
 impl<T: Codec> ArchiveValue for T {
   type Order = T::Comparison;
+}
+
+// Only the blanket impl above relates the two types. An equality on the supertrait
+// would also define Comparison through Order, making the projections recursive.
+const fn order<T: Codec>(value: T::Comparison) -> <T as ArchiveValue>::Order {
+  value
 }
 
 /// Seals `ArchiveValue`. Only the writer and checked borrows may call operations whose
@@ -250,25 +256,28 @@ fn write_bytes<T: Codec>(out: Place<Bytes<T>>, byte: impl Fn(usize) -> u8) {
 }
 
 macro_rules! archives {
-  ($([$($p:ident),*] $ty:ty),+ $(,)?) => {$(
+  ($([$($p:ident),+] $ty:ty),+ $(,)?) => {$(
+    archives!(one [$($p),+] $ty where ArchiveValue);
+  )+};
+  (one [$($p:ident),*] $ty:ty $(where $bound:ident)?) => {
     #[cfg_attr(docsrs, doc(cfg(feature = "rkyv")))]
-    impl<$($p),*> Archive for $ty where Self: ArchiveValue {
+    impl<$($p),*> Archive for $ty $(where Self: $bound)? {
       type Archived = ArchivedValue<Self>;
       type Resolver = ();
 
       fn resolve(&self, _: (), out: Place<Self::Archived>) {
         munge!(let PackedValue { payload, kind: _ } = out);
-        self.write_field(payload, Token::new());
+        <Self as Codec>::write_field(self, payload, Token::new());
       }
     }
 
     #[cfg_attr(docsrs, doc(cfg(feature = "rkyv")))]
-    impl<$($p,)* S: Fallible + ?Sized> Serialize<S> for $ty where Self: ArchiveValue {
+    impl<$($p,)* S: Fallible + ?Sized> Serialize<S> for $ty $(where Self: $bound)? {
       fn serialize(&self, _: &mut S) -> Result<(), S::Error> {
         Ok(())
       }
     }
-  )+};
+  };
 }
 
 use crate::{
@@ -290,5 +299,5 @@ archives!(
   [T] Wrapping<T>,
   [T] Saturating<T>,
   [E, M, C, R] Float<E, M, C, R>,
-  [] RoundingMode,
 );
+archives!(one [] RoundingMode);

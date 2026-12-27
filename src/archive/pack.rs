@@ -75,7 +75,7 @@ where
   type Out = C;
 
   fn write(out: Place<C>, next: &mut impl FnMut() -> u8) {
-    chunk(out, next);
+    chunk::<C>(out, next);
   }
 }
 
@@ -100,7 +100,7 @@ where
 
   fn write(out: Place<Self::Out>, next: &mut impl FnMut() -> u8) {
     munge!(let Join { head, rest } = out);
-    chunk(head, next);
+    chunk::<C>(head, next);
     <UInt<U, X> as Pack<[C; 2]>>::write(rest, next);
   }
 }
