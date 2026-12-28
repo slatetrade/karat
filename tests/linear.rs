@@ -8,7 +8,7 @@ use karat::{
     ArrayInteger, CheckedOps, FixedInteger, IntegerBits, IntegerBytes, IntegerMath, OverflowingOps,
     SaturatingOps, SignedFixedInteger, UnsignedFixedInteger, WrappingOps,
   },
-  typenum::{U0, U1, U65, U256, U257, U1024, U65536},
+  typenum::{U0, U1, U65, U256, U257, U960, U1023, U1024, U65536},
 };
 use num_bigint::{BigInt, Sign};
 
@@ -28,7 +28,12 @@ where
 
 fn check<U, I>()
 where
-  U: FixedInteger + ArrayInteger + IntegerBytes + UnsignedFixedInteger<Signed = I>,
+  U: FixedInteger
+    + ArrayInteger
+    + IntegerBytes
+    + IntegerBits
+    + SaturatingOps
+    + UnsignedFixedInteger<Signed = I>,
   I: FixedInteger
     + ArrayInteger
     + IntegerBytes
@@ -58,7 +63,13 @@ where
   assert_eq!(unsigned(U::max_value()), mask);
 
   let mut seed = 0x2e97_5017_dcec_6519u64;
-  let mut values = vec![min.clone(), max.clone(), BigInt::from(0u8)];
+  let mut values = vec![
+    min.clone(),
+    max.clone(),
+    BigInt::from(0u8),
+    wrap(&BigInt::from(-1i8)),
+    wrap(&BigInt::from(1u8)),
+  ];
   for _ in 0..if cfg!(miri) { 1 } else { 6 } {
     let mut bytes = vec![0; bits.div_ceil(8) as usize];
     for b in &mut bytes {
@@ -96,12 +107,15 @@ where
     ] {
       assert_eq!(a.checked_shl(n).is_some(), n < bits);
       assert_eq!(a.checked_shr(n).is_some(), n < bits);
+      assert_eq!(unsigned(u.unbounded_shr(n)), &raw >> n.min(bits));
       assert_eq!(signed(a.unbounded_shr(n)), x >> n.min(bits));
       assert_eq!(signed(a.unbounded_shl(n)), wrap(&(x << n.min(bits))));
       if bits != 0 {
         let k = n % bits;
         let rotated = (&raw >> k) | (&raw << (bits - k));
         assert_eq!(signed(a.rotate_right(n)), wrap(&rotated));
+        let left = (&raw << k) | (&raw >> (bits - k));
+        assert_eq!(unsigned(u.rotate_left(n)), left & &mask);
       }
     }
 
@@ -143,11 +157,30 @@ where
         (minus >= min).then_some(minus)
       );
       let delta = &raw - &pattern;
+      let total = &raw + &pattern;
+      assert_eq!(
+        unsigned(u.saturating_add(&v)),
+        total.clone().min(mask.clone())
+      );
+      assert_eq!(
+        unsigned(u.saturating_sub(&v)),
+        delta.clone().max(0u8.into())
+      );
+      let (out, flag) = u.carrying_add(&v, true);
+      assert_eq!(
+        (unsigned(out), flag),
+        ((&total + 1u8) & &mask, total >= mask)
+      );
       assert_eq!(
         u.checked_signed_diff(&v).map(signed),
         (min <= delta && delta <= max).then_some(delta)
       );
       let mixed = &raw + y;
+      let fits = mixed.sign() != Sign::Minus && mixed <= mask;
+      assert_eq!(
+        u.checked_add_signed(&b).map(unsigned),
+        fits.then_some(mixed.clone())
+      );
       assert_eq!(
         unsigned(u.saturating_add_signed(&b)),
         mixed.clamp(0u8.into(), mask.clone())
@@ -168,7 +201,12 @@ fn padded_and_full_heap_results() {
   check::<Uint<U1, Box<[u8; 2]>>, Int<U1, Box<[u8; 2]>>>();
   check::<Uint<U65, Box<[u32; 4]>>, Int<U65, Box<[u32; 4]>>>();
   if !cfg!(miri) {
+    check::<Uint<U256, Box<[u64; 4]>>, Int<U256, Box<[u64; 4]>>>();
     check::<Uint<U257, Box<[u128; 4]>>, Int<U257, Box<[u128; 4]>>>();
+    check::<Uint<U960, Box<[u64; 15]>>, Int<U960, Box<[u64; 15]>>>();
+    check::<Uint<U1023, Box<[u64; 16]>>, Int<U1023, Box<[u64; 16]>>>();
+    check::<Uint<U1024, Box<[u64; 16]>>, Int<U1024, Box<[u64; 16]>>>();
+    check::<Uint<U1024, Box<[u64; 17]>>, Int<U1024, Box<[u64; 17]>>>();
     check::<Uint<U1024, Box<[u16; 64]>>, Int<U1024, Box<[u16; 64]>>>();
     check::<Uint<U65536, Box<[u64; 1024]>>, Int<U65536, Box<[u64; 1024]>>>();
   }

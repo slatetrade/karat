@@ -3321,6 +3321,27 @@ mod working_space {
   type Inline8192 = Uint<U8192, [u64; 128]>;
   type Inline8192Int = Int<U8192, [u64; 128]>;
 
+  // A constant starts with its repeated word and patches just its boundary.
+  // Even beyond the inline limit there is no zeroed allocation request.
+  #[test]
+  fn boxed_constants_use_one_ordinary_allocation() {
+    let before = ZEROED.get();
+    let one = allocates!(1, 0; Boxed256Int::one());
+    let min = allocates!(1, 0; Boxed4096Int::min_value());
+    let max = allocates!(1, 0; Boxed4096Int::max_value());
+    let wide_one = allocates!(1, 0; Boxed65536::one());
+    let all = allocates!(1, 0; Boxed65536::max_value());
+    assert_eq!(ZEROED.get(), before);
+    assert_eq!(one.as_limbs(), &[1, 0, 0, 0]);
+    assert_eq!(min.as_limbs()[63], 1 << 63);
+    assert!(min.as_limbs()[..63].iter().all(|&x| x == 0));
+    assert_eq!(max.as_limbs()[63], u64::MAX >> 1);
+    assert!(max.as_limbs()[..63].iter().all(|&x| x == u64::MAX));
+    assert_eq!(wide_one.as_limbs()[0], 1);
+    assert!(wide_one.as_limbs()[1..].iter().all(|&x| x == 0));
+    assert!(all.as_limbs().iter().all(|&x| x == u64::MAX));
+  }
+
   #[test]
   fn linear_results_need_no_work_block() {
     let all = allocates!(1, 0; Boxed65536::max_value());
