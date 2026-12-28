@@ -3,8 +3,8 @@
 //! The traits on one decimal type form two layers. The general layer, [`FixedDecimal`], the sign
 //! traits and [`DecimalOne`], requires `Clone` but not `Copy`, and has zero, the limits and one as
 //! the functions `zero`, `max_value`, `min_value` and `one`. Over an inline storage they return the
-//! inherent constants `ZERO`, `MAX`, `MIN` and `ONE`, and the other items mirror inherent items of
-//! the same names, which concrete types reach without the trait. The const layer,
+//! inherent constants `ZERO`, `MAX`, `MIN` and `ONE`. The arithmetic mirrors inherent methods.
+//! The coefficient byte methods belong to [`FixedDecimal`] on every storage. The const layer,
 //! [`ConstFixedDecimal`] and [`ConstDecimalOne`], adds `Copy` and the constants themselves, which
 //! are the inherent constants and which a generic `const fn` can read. Each of these traits has
 //! one implementation for each inline storage, which `storage_decimal!` emits next to the inherent
@@ -92,12 +92,13 @@ mod sealed {
 /// decimal.
 ///
 /// Over an inline storage, [`zero`](Self::zero), [`max_value`](Self::max_value) and
-/// [`min_value`](Self::min_value) return the inherent constants `ZERO`, `MAX` and `MIN`, and have
-/// no inherent counterparts; the other constants and methods are the inherent items of the same
-/// names, which a concrete type reaches without this trait, also in constant contexts. A decimal
-/// over a heap storage computes arithmetic in its inline twin. [`as_repr`](Self::as_repr) borrows
-/// the coefficient in its original storage. This trait requires `Clone`, so generic code bounded by
-/// it alone clones a value that it uses again, or computes with it in
+/// [`min_value`](Self::min_value) return the inherent constants `ZERO`, `MAX` and `MIN`.
+/// The coefficient byte methods [`checked_copy_coefficient_le`](Self::checked_copy_coefficient_le)
+/// and [`checked_from_coefficient_le`](Self::checked_from_coefficient_le) require this trait
+/// even on inline decimals. A heap decimal computes arithmetic in its inline twin.
+/// [`as_repr`](Self::as_repr) borrows the coefficient in its original storage.
+/// This trait requires `Clone`, so generic code bounded by it alone clones a value
+/// that it uses again, or computes with it in
 /// [`to_inline`](Self::to_inline), which is `Copy`, and stores the result once with
 /// [`from_inline`](Self::from_inline); [`ConstFixedDecimal`] adds `Copy` and the constants `ZERO`,
 /// `MAX` and `MIN`. Generic code reaches the items through this trait, which `Decimal<I, F, R>`

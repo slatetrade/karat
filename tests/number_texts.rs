@@ -575,7 +575,7 @@ fn each_byte_replaced_on_256_bit_texts() {
   }
 
   // Prefixed: 256-bit good texts across all 4 radixes (hex, octal, binary, decimal).
-  let max_256 = (BigUint::from(1u8) << 256) - BigUint::from(1u8);
+  let max_256 = (BigUint::from(1u8) << 256usize) - BigUint::from(1u8);
   let prefixed_goods = [
     format!("0x{}", max_256.to_str_radix(16)),
     format!("0o{}", max_256.to_str_radix(8)),

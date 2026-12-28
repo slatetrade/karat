@@ -1,5 +1,5 @@
-//! Plain-byte hexadecimal quantity, prefixed radix, and fixed-width hexadecimal readers and
-//! writers without `serde` or heap allocation (beyond a heap result).
+//! Hexadecimal quantities, prefixed integers and fixed-width hexadecimal strings on byte
+//! slices without `serde`. Decimal input follows the integer working-space policy.
 
 use core::{
   fmt,
@@ -45,8 +45,7 @@ mod sealed {
 
 /// Why a text is not a number, and at which byte the text first broke a rule.
 ///
-/// Returned by [`QuantityText`](crate::traits::QuantityText) and
-/// [`FixedHexText`](crate::traits::FixedHexText). The error carries no copy of the input;
+/// Returned by [`QuantityText`] and [`FixedHexText`]. The error carries no copy of the input.
 /// [`kind`](Self::kind) names the first rule that failed and [`index`](Self::index) gives its byte
 /// offset in the input slice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -108,9 +107,7 @@ impl fmt::Display for ParseNumberError {
 
 impl core::error::Error for ParseNumberError {}
 
-/// The rule that a number text first broke when read by
-/// [`QuantityText`](crate::traits::QuantityText) or
-/// [`FixedHexText`](crate::traits::FixedHexText).
+/// The first rule that failed when [`QuantityText`] or [`FixedHexText`] read the input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ParseNumberErrorKind {
@@ -120,7 +117,7 @@ pub enum ParseNumberErrorKind {
   Prefix,
   /// Nothing follows the `0x` or `0X` prefix.
   NoDigits,
-  /// A byte after the prefix is not a valid digit for the grammar and radix.
+  /// A byte in the digits is invalid for the grammar and radix.
   InvalidDigit,
   /// A quantity begins with `0` followed by another byte.
   LeadingZero,
@@ -191,9 +188,12 @@ impl ParseNumberErrorKind {
 }
 
 /// Unsigned integers that read and write Ethereum JSON-RPC hexadecimal quantities (`0x` without
-/// leading zeros, `0x0` for zero) and prefixed radix texts (`0x`, `0o`, `0b`, or decimal, with
-/// optional `_` separators) directly over raw byte slices without `serde` or heap allocation
-/// (beyond a heap storage result).
+/// leading zeros, `0x0` for zero) and read prefixed integers (`0x`, `0o`, `0b`, or decimal, with
+/// optional `_` separators) directly on byte slices without `serde`.
+///
+/// Writing uses the caller's buffer. Binary, octal and hexadecimal reads allocate only
+/// the result for a heap storage. Decimal input can also use temporary
+/// [working space](crate#working-space) on the heap.
 ///
 /// Implemented for [`Uint`] and [`NonZeroUint`] over every storage, and for `u8` through `u128`
 /// and their [`NonZero`].
@@ -338,7 +338,7 @@ pub trait FixedHexText: sealed::Sealed + Sized {
 const fn quantity_len_from_bits(bit_len: u32) -> usize {
   let digits = bit_len.div_ceil(4);
   let digits = if digits == 0 { 1 } else { digits };
-  let len = 2u64 + u64::from(digits);
+  let len = 2u64 + digits as u64;
   assert!(
     len <= usize::MAX as u64,
     "the quantity text length does not fit in `usize`"
@@ -350,7 +350,7 @@ const fn quantity_len_from_bits(bit_len: u32) -> usize {
 /// `2 + 2 * ceil(bits / 8)`.
 #[inline]
 const fn fixed_hex_len(bits: u32) -> usize {
-  let len = 2u64 + 2u64 * u64::from(bits.div_ceil(8));
+  let len = 2u64 + 2u64 * bits.div_ceil(8) as u64;
   assert!(
     len <= usize::MAX as u64,
     "the fixed hexadecimal text length does not fit in `usize`"

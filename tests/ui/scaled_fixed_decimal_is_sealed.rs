@@ -39,6 +39,14 @@ impl FixedDecimal for Scaled<Local> {
     None
   }
 
+  fn checked_copy_coefficient_le(&self, _: &mut [u8]) -> Option<()> {
+    None
+  }
+
+  fn checked_from_coefficient_le(_: &[u8]) -> Option<Self> {
+    None
+  }
+
   fn zero() -> Self {
     Scaled::new(Local, 0)
   }

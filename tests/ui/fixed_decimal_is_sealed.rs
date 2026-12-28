@@ -81,6 +81,14 @@ impl FixedDecimal for Local {
     Some(Self)
   }
 
+  fn checked_copy_coefficient_le(&self, _: &mut [u8]) -> Option<()> {
+    Some(())
+  }
+
+  fn checked_from_coefficient_le(_: &[u8]) -> Option<Self> {
+    Some(Self)
+  }
+
   fn zero() -> Self {
     Self
   }

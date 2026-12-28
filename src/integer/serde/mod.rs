@@ -19,10 +19,10 @@
 //!
 //! The helper modules of `karat::serde` write and read through the same paths, each with a fixed
 //! message of its own: `decimal` writes the decimal text and reads with the visitor of the
-//! defaults, without serde_json's number token; `quantity` writes the text of `{:#x}` and
-//! `fixed_hex` the digits of the words of the casts, and both read their grammars on the bytes of a
-//! string, building the value with the casts from words that they decode from the digits, with no
-//! buffer; `typed` writes as the defaults do and asks every format for the class of the width,
+//! defaults, without serde_json's number token. `quantity` writes the text of `{:#x}` and
+//! `fixed_hex` writes two digits per byte after the prefix. They read the string's bytes
+//! through [`QuantityText`] and [`FixedHexText`] and map the errors to the helper's messages.
+//! `typed` writes as the defaults do and asks every format for the class of the width,
 //! with a visitor that takes the form of the defaults alone, through their value paths;
 //! `be_bytes` and `le_bytes` write the words through a borrowed buffer of the width,
 //! and read a byte string, or a sequence of bytes into that buffer, each element
@@ -783,8 +783,7 @@ where
 /// first of its rules that `text` breaks, in this order: the prefix `0x` or `0X`; exactly two
 /// digits for each byte of the width of `T`; every byte a hexadecimal digit, of either case; the
 /// bits of the first byte above the width zeros, for both signs; and, for a non-zero `T`, a value
-/// that is not zero. The digits are the pattern of the `Bits` bits of the value, which the casts
-/// read in two's complement for a signed `T`.
+/// that is not zero. The digits encode the low `Bits` bits in two's complement for a signed `T`.
 fn parse_fixed_hex<T: CheckedTarget + FixedHexText>(text: &[u8]) -> Result<T, Rejection> {
   T::from_fixed_hex(text).map_err(|error| match error.kind() {
     ParseNumberErrorKind::Empty | ParseNumberErrorKind::Prefix => Rejection::Text(FIXED_HEX_PREFIX),

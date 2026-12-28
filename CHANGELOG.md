@@ -248,9 +248,9 @@ FEATURES
   one odd integer. Borrow `MontyParams` or name the modulus with `monty_modulus!`. Both implement
   `MontyOps`, including squaring, inversion and powers with a public exponent of any width.
   `MontyParams` can be cloned and uses only the modulus for equality and hashing.
-- `QuantityText` and `FixedHexText` read and write the hexadecimal numbers of Ethereum's JSON-RPC
-  as plain bytes, without `serde` and without an allocation, and `ParseNumberError` says what is
-  wrong and at which byte.
+- `QuantityText` and `FixedHexText` read and write hexadecimal quantities and fixed-width hex on
+  byte slices without `serde`. `from_prefixed` also reads binary, octal and decimal integers.
+  `ParseNumberError` gives the rule and byte index.
 - `FixedDecimal::checked_copy_coefficient_le` and `checked_from_coefficient_le` move the coefficient
   of a decimal over any storage to and from little-endian bytes of any length.
 

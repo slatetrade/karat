@@ -145,6 +145,8 @@ miri_groups=(
   "6 common @glob_import"
   "9 common @linear"
   "10 common @monty"
+  # Leave the exhaustive byte substitutions and megabyte inputs to the native suite.
+  "5 common @number_texts error_kind_predicates_and_display every_rule_and_index_across_types_and_storages bounds_for_all_thirteen_widths writing_matches_format_and_serde decimal_coefficients_all_storages_and_scaled non_default_limb_and_nonzero_round_trips"
   # A single proptest binary with a suite per decimal layout. Spread its expanded tests
   # over the shards so the 64-bit jobs do not spend a whole job on the oracle alone.
   "split common @oracle"
