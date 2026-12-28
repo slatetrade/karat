@@ -240,5 +240,5 @@ macro_rules! impl_array_size {
 
 array_size_table!(impl_array_size);
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_floats, karat_test_storage))))]
 mod tests;

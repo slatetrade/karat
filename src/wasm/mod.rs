@@ -93,17 +93,26 @@
 
 #[cfg(all(
   feature = "bs58",
-  any(test, all(target_arch = "wasm32", target_os = "unknown"))
+  any(
+    all(test, not(any(karat_test_integers, karat_test_floats))),
+    all(target_arch = "wasm32", target_os = "unknown")
+  )
 ))]
 mod base58;
-#[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
+#[cfg(any(
+  all(test, not(any(karat_test_integers, karat_test_floats))),
+  all(target_arch = "wasm32", target_os = "unknown")
+))]
 mod buffer;
-#[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
+#[cfg(any(
+  all(test, not(any(karat_test_integers, karat_test_floats))),
+  all(target_arch = "wasm32", target_os = "unknown")
+))]
 mod codec;
 mod error;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub(crate) mod js;
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
 mod tests;
 
 pub use error::WasmError;

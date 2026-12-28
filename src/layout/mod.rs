@@ -1842,5 +1842,5 @@ impl Pick<typenum::consts::U308> for B1 {
   type Storage = u1024;
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_floats, karat_test_storage))))]
 mod tests;

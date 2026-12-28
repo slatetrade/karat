@@ -3779,5 +3779,5 @@ macro_rules! integer_traits {
 integer_traits!(Uint, UintRepr);
 integer_traits!(Int, IntRepr);
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_floats, karat_test_storage))))]
 mod tests;

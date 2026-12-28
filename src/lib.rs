@@ -1817,7 +1817,22 @@ extern crate alloc as std;
 #[cfg(any(feature = "std", test, feature = "async-graphql"))]
 extern crate std;
 
+// A test module excludes the other two parts, so a plain cargo test includes all three.
+#[cfg(all(
+  test,
+  any(
+    all(karat_test_integers, karat_test_floats),
+    all(karat_test_integers, karat_test_storage),
+    all(karat_test_floats, karat_test_storage)
+  )
+))]
+compile_error!("choose at most one karat test part");
+
 #[cfg(test)]
+#[cfg_attr(
+  any(karat_test_integers, karat_test_floats, karat_test_storage),
+  allow(dead_code, reason = "each part uses a subset of the shared oracles")
+)]
 mod bigint;
 
 /// The examples of the README, as doc tests.
@@ -2012,7 +2027,11 @@ pub(crate) const TABLE_BUDGET: usize =
 /// The short buffer, in bytes, of the operations that can take the heap: a kibibyte, or
 /// `WORK_STACK` where that is less, so that a low limit moves their short working space to the heap
 /// too.
-#[cfg(any(test, feature = "std", feature = "alloc"))]
+#[cfg(any(
+  all(test, not(any(karat_test_floats, karat_test_storage))),
+  feature = "std",
+  feature = "alloc"
+))]
 pub(crate) const LOCAL_WORK: usize = if WORK_STACK < 1024 { WORK_STACK } else { 1024 };
 
 pub mod aliases;
@@ -2083,7 +2102,10 @@ mod num_traits;
 #[cfg(feature = "proptest")]
 #[cfg_attr(docsrs, doc(cfg(feature = "proptest")))]
 pub mod proptest;
-#[cfg(any(feature = "pyo3", test))]
+#[cfg(any(
+  feature = "pyo3",
+  all(test, not(any(karat_test_integers, karat_test_floats)))
+))]
 #[cfg_attr(docsrs, doc(cfg(feature = "pyo3")))]
 pub mod python;
 #[cfg(feature = "quickcheck")]

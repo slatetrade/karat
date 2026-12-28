@@ -3,7 +3,7 @@
 //! The unit tests derive every table and every expansion from integer series, the logarithms and
 //! `pi` from two each.
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_integers, karat_test_storage))))]
 pub(super) use crate::maths::consts::SQRT_2_OVER_2_TOP;
 pub(super) use crate::maths::consts::{
   LN_2_EXP2, LN_2_MANT, LN_10_EXP2, LN_10_MANT, PI_OVER_2_EXP2, PI_OVER_2_MANT,

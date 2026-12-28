@@ -327,7 +327,7 @@ macro_rules! wrappers {
 
 wrappers!(Wrapping, Saturating);
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
 mod tests {
   use super::{DbError, FLOAT4, FLOAT8, INT2, INT4, INT8, Kind, Number, binary_number};
 

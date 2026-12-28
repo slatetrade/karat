@@ -23,7 +23,7 @@ mod pack;
 mod view;
 mod wrappers;
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
 mod tests;
 
 /// Why archived bytes cannot represent the requested value.
