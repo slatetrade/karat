@@ -23,6 +23,8 @@ limb_layer!(
   reciprocal: reciprocal
 );
 
+super::limb_layer::chunk_tree!();
+
 // Pins the derived step to 38 digits, the most that a `u128` holds, and the bound on the digits of
 // a limb to 39. A smaller step or a larger bound would give the same results with more limb
 // operations or more stack, so no test would notice it.
@@ -32,5 +34,5 @@ const _: () = assert!(
     && DIGITS_PER_LIMB == 39
 );
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
 mod tests;

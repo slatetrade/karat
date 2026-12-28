@@ -1,6 +1,6 @@
 //! The standard conversions of [`Uint`] and [`Int`] with the native integers and `bool`, by
-//! direction: `From` from `u8` to `u128` and `i8` to `i128` where the width holds every value of the
-//! native integer, which the sealed marker `HoldsEvery` checks, and `TryFrom` from `usize` and
+//! direction: `From` from `u8` to `u128` and `i8` to `i128` where the width holds every value of
+//! the native integer, which the sealed marker `HoldsEvery` checks, and `TryFrom` from `usize` and
 //! `isize` at every width; `TryFrom` into each native integer at every width; and `From` from
 //! `bool` where the width holds one, and `TryFrom` into `bool`. `TryFrom` converts an integer into
 //! the non-zero integer of the same width and storage, [`NonZeroUint`] or [`NonZeroInt`], with the
