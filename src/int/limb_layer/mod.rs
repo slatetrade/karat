@@ -5597,19 +5597,14 @@ macro_rules! limb_layer {
       (carry, any == 0)
     }
 
-    /// The schoolbook division in three arrays on the stack.
-    #[cfg(not(target_pointer_width = "16"))]
-    #[inline(never)]
-    const fn small_long<const N: usize, const Q: bool, const R: bool>(
-      q: &mut [Limb],
-      r: &mut [Limb],
-      a: &[Limb; N],
-      b: &[Limb; N],
-      ln: usize,
-      dn: usize,
+    /// Schoolbook division in caller-supplied working space `work` (`>= ln + dn + 1` limbs).
+    const fn small_long_in<const N: usize, const Q: bool, const R: bool>(
+      work: &mut [Limb],
+      (q, r): (&mut [Limb], &mut [Limb]),
+      (a, b): (&[Limb; N], &[Limb; N]),
+      (ln, dn): (usize, usize),
     ) -> bool {
-      let mut work: [[Limb; N]; 3] = [[0; N]; 3];
-      let (np, rest) = work.as_flattened_mut().split_at_mut(ln + 1);
+      let (np, rest) = work.split_at_mut(ln + 1);
       let (dp, _) = rest.split_at_mut(dn);
       let shift = b[dn - 1].leading_zeros();
       let lost = shift_left_into(dp, b, dn, shift);
@@ -5635,6 +5630,21 @@ macro_rules! limb_layer {
       zero_limbs(rem) == dn
     }
 
+    /// The schoolbook division in three arrays on the stack.
+    #[cfg(not(target_pointer_width = "16"))]
+    #[inline(never)]
+    const fn small_long<const N: usize, const Q: bool, const R: bool>(
+      q: &mut [Limb],
+      r: &mut [Limb],
+      a: &[Limb; N],
+      b: &[Limb; N],
+      ln: usize,
+      dn: usize,
+    ) -> bool {
+      let mut work: [[Limb; N]; 3] = [[0; N]; 3];
+      small_long_in::<N, Q, R>(work.as_flattened_mut(), (q, r), (a, b), (ln, dn))
+    }
+
     /// The schoolbook division in a 192-byte work buffer on 16-bit targets.
     #[cfg(target_pointer_width = "16")]
     #[inline(never)]
@@ -5647,30 +5657,7 @@ macro_rules! limb_layer {
       dn: usize,
     ) -> bool {
       let mut work: [Limb; 192 / LIMB_BYTES] = [0; 192 / LIMB_BYTES];
-      let (np, rest) = work.split_at_mut(ln + 1);
-      let (dp, _) = rest.split_at_mut(dn);
-      let shift = b[dn - 1].leading_zeros();
-      let lost = shift_left_into(dp, b, dn, shift);
-      debug_assert!(lost == 0, "normalization dropped divisor bits");
-      let top = shift_left_into(np, a, ln, shift);
-      np[ln] = top;
-      let nn = if top != 0 { ln + 1 } else { ln };
-      let (np, _) = np.split_at_mut(nn);
-      let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
-      let high = divide_schoolbook(np, dp, v);
-      let (rem, digits) = np.split_at(dn);
-      if Q {
-        let mut j = 0;
-        while j < digits.len() {
-          q[j] = digits[j];
-          j += 1;
-        }
-        q[digits.len()] = high;
-      }
-      if R {
-        right_shift_run(r.split_at_mut(dn).0, rem, 0, shift);
-      }
-      zero_limbs(rem) == dn
+      small_long_in::<N, Q, R>(&mut work, (q, r), (a, b), (ln, dn))
     }
 
     /// Divides magnitudes of at most 64 bytes, of `dn` significant limbs in the divisor, and writes

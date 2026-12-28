@@ -373,12 +373,12 @@ fn split_prefixed(text: &[u8]) -> (&[u8], u32, usize) {
 /// Writes `0x` followed by `digits` lowercase hexadecimal digits of a `bits`-bit value into the
 /// start of `buf`, masking bits at or above `bits` to zero. Returns `None` and leaves `buf`
 /// unchanged if `buf` is shorter than `2 + digits`.
-fn write_hex_text<'b>(
+fn write_hex_text(
   bits: u32,
   digits: usize,
   word: impl Fn(usize) -> u64,
-  buf: &'b mut [u8],
-) -> Option<&'b str> {
+  buf: &mut [u8],
+) -> Option<&str> {
   let len = 2usize.checked_add(digits)?;
   let out = buf.get_mut(..len)?;
   out[0] = b'0';
