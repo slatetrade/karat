@@ -22,12 +22,12 @@ use crate::{
   width::{IntCore, UintCore},
 };
 
-/// At 4119 bits the final 1240 digits need at most 310 groups,
-/// while the initial binary magnitude needs 317 slots.
+/// A cell holds one quotient word or four base-10000 groups.
+/// Each complete division removes at least 53 bits.
 const STACK_BITS: u32 = 4119;
-const SLOT_BITS: u32 = 13;
-const SLOT_MASK: u16 = (1 << SLOT_BITS) - 1;
-const STACK_SLOTS: usize = STACK_BITS.div_ceil(SLOT_BITS) as usize;
+const CELL_BITS: u32 = CHUNK.ilog2();
+const STACK_CELLS: usize = STACK_BITS.div_ceil(CELL_BITS) as usize;
+type Cell = [u16; 4];
 
 /// The most groups that a `NUMERIC` has before its point.
 const NUMERIC_GROUPS: usize = 32_768;
@@ -211,15 +211,15 @@ where
   ))
 }
 
-/// Through 1024 storage bits the fixed quotient is small and a 78-group
-/// buffer holds every integer. Both integer encoders borrow inline storage.
+/// Through 256 storage bits the fixed quotient is cheap. Both integer
+/// encoders borrow inline storage, including the twin of a heap value.
 #[inline]
 pub(crate) fn encode_integer<U: UintCore, T>(
   value: &U,
   bits: u32,
   write: impl FnOnce(&PgNumeric<'_>) -> T,
 ) -> Result<T, DbError> {
-  if const { size_of::<U>() <= 128 } {
+  if const { size_of::<U>() <= 32 } {
     return Ok(encode_small(value, false, write));
   }
   let len = bits - value.leading_zeros_bits(bits, Token::new());
@@ -235,7 +235,7 @@ pub(crate) fn encode_signed<I: IntCore<Magnitude: UintCore>, T>(
   write: impl FnOnce(&PgNumeric<'_>) -> T,
 ) -> Result<T, DbError> {
   let negative = value.is_negative(Token::new());
-  if const { size_of::<I>() <= 128 } {
+  if const { size_of::<I>() <= 32 } {
     return Ok(encode_small(
       &value.unsigned_abs(Token::new()),
       negative,
@@ -265,7 +265,7 @@ fn encode_small<U: UintCore, T>(
   negative: bool,
   write: impl FnOnce(&PgNumeric<'_>) -> T,
 ) -> T {
-  let mut groups = [0u16; 78];
+  let mut groups = [0u16; 20];
   let start = fill_groups(value, &mut groups);
   write(&PgNumeric::new(&groups[start..], 0, 0, negative))
 }
@@ -282,91 +282,98 @@ fn encode_words<T>(
   if len <= 64 {
     return Ok(encode_small(&word(0), negative, write));
   }
-  let slots = len.div_ceil(SLOT_BITS) as usize;
-  let run = |storage: &mut [u16]| {
-    let groups = &mut storage[..slots];
-    pack(groups, word);
-    let start = convert_groups(groups);
-    Ok(write(&PgNumeric::integer(&groups[start..], negative)?))
-  };
-  if len <= STACK_BITS {
-    run(&mut [0; STACK_SLOTS])
-  } else {
-    let mut storage = WorkBuf::new(vec![0; slots]);
-    run(&mut storage)
-  }
-}
-
-/// Pack a zero-extended magnitude low end first. Before a refill at
-/// most 12 bits remain, so adding a word always fits the reservoir.
-fn pack(slots: &mut [u16], word: impl Fn(usize) -> u64) {
-  let mut reservoir = 0u128;
-  let mut live = 0;
-  let mut i = 0;
-  for slot in slots {
-    if live < SLOT_BITS {
-      reservoir |= u128::from(word(i)) << live;
-      live += 64;
-      i += 1;
+  let cells = len.div_ceil(CELL_BITS) as usize;
+  let words = len.div_ceil(64) as usize;
+  let run = |storage: &mut [Cell]| {
+    let cells = &mut storage[..cells];
+    for (i, dst) in cells[..words].iter_mut().enumerate() {
+      *dst = store_word(word(i));
     }
-    *slot = reservoir as u16 & SLOT_MASK;
-    reservoir >>= SLOT_BITS;
-    live -= SLOT_BITS;
+    let start = convert_groups(cells, words);
+    Ok(write(&PgNumeric::integer(
+      &cells.as_flattened()[start..],
+      negative,
+    )?))
+  };
+  if len <= 1024 {
+    run(&mut [[0; 4]; 1024u32.div_ceil(CELL_BITS) as usize])
+  } else if len <= STACK_BITS {
+    run(&mut [[0; 4]; STACK_CELLS])
+  } else {
+    let mut storage = WorkBuf::new(vec![0u16; 4 * cells]);
+    run(storage.as_chunks_mut::<4>().0)
   }
 }
 
-/// Divide four base-8192 slots at a time by 10^16. A leading partial
-/// block has at most 39 bits, so it starts the remainder. Each further
-/// window is below 10^16 * 2^52. Its normalized high word is below D
-/// and its quotient fits in the same four slots.
-fn take_four(slots: &mut [u16]) -> u64 {
+/// The four slots form a little-endian word until the quotient gives
+/// up their cell. The final groups instead run most significant first.
+#[inline]
+const fn store_word(x: u64) -> Cell {
+  [
+    x as u16,
+    (x >> 16) as u16,
+    (x >> 32) as u16,
+    (x >> 48) as u16,
+  ]
+}
+
+#[inline]
+const fn load_word([a, b, c, d]: Cell) -> u64 {
+  a as u64 | (b as u64) << 16 | (c as u64) << 32 | (d as u64) << 48
+}
+
+/// Divide the live words by 10^16, keeping the remainder normalized
+/// across the loop. The shifted-out bits of the next word occupy the
+/// low SHIFT zero bits of that remainder, keeping the high word below D.
+#[inline]
+fn take_four(words: &mut [Cell]) -> u64 {
   const SHIFT: u32 = CHUNK.leading_zeros();
   const D: u64 = CHUNK << SHIFT;
   const V: u64 = b64::reciprocal(D);
 
-  let (blocks, high) = slots.as_chunks_mut::<4>();
-  let mut rem = 0u64;
-  for &slot in high.iter().rev() {
-    rem = (rem << SLOT_BITS) | u64::from(slot);
+  debug_assert!(words.len() > 1);
+  let (low, top) = words.split_at_mut(words.len() - 1);
+  let high = load_word(top[0]);
+  top[0] = store_word(high / CHUNK);
+  let mut rem = (high % CHUNK) << SHIFT;
+  for cell in low.iter_mut().rev() {
+    let x = load_word(*cell);
+    let (q, r) = b64::div_2by1(rem | (x >> (64 - SHIFT)), x << SHIFT, D, V);
+    *cell = store_word(q);
+    rem = r;
   }
-  for block in blocks.iter_mut().rev() {
-    let [a, b, c, d] = (*block).map(u64::from);
-    let part = a | (b << 13) | (c << 26) | (d << 39);
-    let window = ((u128::from(rem) << 52) | u128::from(part)) << SHIFT;
-    let (q, r) = b64::div_2by1((window >> 64) as u64, window as u64, D, V);
-    *block = [
-      q as u16 & SLOT_MASK,
-      (q >> 13) as u16 & SLOT_MASK,
-      (q >> 26) as u16 & SLOT_MASK,
-      (q >> 39) as u16,
-    ];
-    rem = r >> SHIFT;
-  }
-  rem
+  rem >> SHIFT
 }
 
-/// Replace the packed magnitude with the suffix of big-endian groups.
-/// Since 10^16 > 2^52, a step frees at least four slots or ends the
-/// conversion. The last remainder needs at most as many groups as the
-/// remaining magnitude had slots, since 10000 > 8192.
-fn convert_groups(storage: &mut [u16]) -> usize {
-  let mut used = storage.len();
-  let mut start = used;
-  while used != 0 {
-    let mut chunk = take_four(&mut storage[..used]);
-    used = used.saturating_sub(4);
-    while used != 0 && storage[used - 1] == 0 {
-      used -= 1;
-    }
-    for _ in 0..4 {
-      if used == 0 && chunk == 0 {
-        break;
-      }
-      start -= 1;
-      debug_assert!(start >= used);
-      storage[start] = (chunk % NBASE) as u16;
-      chunk /= NBASE;
-    }
+/// A k-cell input is below CHUNK^k. After division its quotient is
+/// below CHUNK^(k-1), so it fits in k-1 full words. Store all four
+/// remainder groups in the released cell, including interior zeros.
+fn convert_groups(cells: &mut [Cell], mut used: usize) -> usize {
+  let mut end = cells.len();
+  while used > 1 {
+    let chunk = take_four(&mut cells[..used]);
+    // A word-sized divisor removes at most one significant word.
+    used -= usize::from(cells[used - 1] == [0; 4]);
+    end -= 1;
+    debug_assert!(used <= end);
+    let hi = (chunk / (NBASE * NBASE)) as u32;
+    let lo = (chunk % (NBASE * NBASE)) as u32;
+    cells[end] = [
+      (hi / 10_000) as u16,
+      (hi % 10_000) as u16,
+      (lo / 10_000) as u16,
+      (lo % 10_000) as u16,
+    ];
+  }
+  // A final word may need five groups. Load it before overwriting
+  // any of its slots, and stop only once its leading digit is out.
+  let mut top = load_word(cells[0]);
+  let mut start = end * 4;
+  let groups = cells.as_flattened_mut();
+  while top != 0 {
+    start -= 1;
+    groups[start] = (top % NBASE) as u16;
+    top /= NBASE;
   }
   start
 }
