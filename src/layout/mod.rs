@@ -775,15 +775,7 @@ macro_rules! impl_storage {
 
         #[inline]
         fn round_div(&self, divisor: &Self, mode: RoundingMode, _: Token) -> Self {
-          // As for a native storage, negating both operands makes the divisor positive.
-          let (value, divisor) = (self.as_limbs(), divisor.as_limbs());
-          let (rounded, _, _) = if int::signed::b64::is_negative(divisor) {
-            let (value, divisor) = (int::signed::b64::neg(value), int::signed::b64::neg(divisor));
-            int::signed::b64::round_div(&value, &divisor, mode)
-          } else {
-            int::signed::b64::round_div(value, divisor, mode)
-          };
-          Self::from_limbs(rounded)
+          int::$int::rounded_quotient(self, divisor, mode)
         }
 
         #[inline]
@@ -817,9 +809,7 @@ macro_rules! impl_storage {
 
         #[inline]
         fn round_div(&self, divisor: &Self, mode: RoundingMode, _: Token) -> Self {
-          let (rounded, _, _) =
-            int::unsigned::b64::round_div(self.as_limbs(), divisor.as_limbs(), mode);
-          Self::from_limbs(rounded)
+          int::$uint::rounded_quotient(self, divisor, mode)
         }
 
         #[inline]
@@ -963,11 +953,9 @@ macro_rules! impl_storage {
     }
 
     #[inline]
-    fn round_div_pow10(&self, exp: u32, mode: RoundingMode, _: Token) -> Self {
-      // `10^exp` is positive, as the rounding step requires of the divisor.
-      let divisor = int::$sign::b64::pow10(exp);
-      let (rounded, _, _) = int::$sign::b64::round_div(self.as_limbs(), &divisor, mode);
-      Self::from_limbs(rounded)
+    fn round_div_pow10(&self, exp: u32, mode: RoundingMode, token: Token) -> Self {
+      let divisor = Self::from_limbs(int::$sign::b64::pow10(exp));
+      self.round_div(&divisor, mode, token)
     }
 
     #[inline]
