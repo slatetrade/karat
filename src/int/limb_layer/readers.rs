@@ -870,3 +870,232 @@ macro_rules! input_rows {
   };
 }
 
+pub(crate) use input_rows;
+
+/// The 256-bit binary prefix is common to all arrays. Other streams
+/// can leave scalar arithmetic when a group exceeds 128 bits.
+macro_rules! stream_rows {
+  () => {
+    /// Store a group at a validated offset in previously unused bits.
+    #[inline]
+    pub(crate) const fn place_group(x: &mut [Limb], pos: u32, mut group: u64) {
+      let mut i = (pos / Limb::BITS) as usize;
+      let mut offset = pos % Limb::BITS;
+      while group != 0 {
+        x[i] |= (group as Limb) << offset;
+        group = group.unbounded_shr(Limb::BITS - offset);
+        offset = 0;
+        i += 1;
+      }
+    }
+
+    pub(crate) fn reverse_groups(x: &mut [Limb], bits: u32) {
+      let used = bits.div_ceil(Limb::BITS) as usize;
+      let live = &mut x[..used];
+      live.reverse();
+      for word in live.iter_mut() {
+        *word = word.reverse_bits();
+      }
+      let excess = bits % Limb::BITS;
+      if excess != 0 {
+        shr_assign(live, Limb::BITS - excess);
+      }
+    }
+
+    fn finish_binary<I: Iterator<Item = u64>>(
+      stream: &mut input::Stream<I>,
+      x: &mut [Limb],
+      prefix: &[u64; 4],
+      mut pos: u32,
+      pending: (u32, u64),
+    ) -> Option<()> {
+      for (index, &word) in prefix.iter().enumerate() {
+        place_group(x, index as u32 * 64, word);
+      }
+      place_group(x, pending.0, pending.1);
+      while let Some((at, word)) = stream.next_bits(&mut pos).ok()? {
+        place_group(x, at, word);
+      }
+      if stream.be {
+        reverse_groups(x, pos);
+      }
+      Some(())
+    }
+
+    #[inline(never)]
+    fn binary_stream_array<const N: usize, I: Iterator<Item = u64>>(
+      stream: &mut input::Stream<I>,
+      prefix: &[u64; 4],
+      pos: u32,
+      pending: (u32, u64),
+    ) -> Option<[Limb; N]> {
+      let mut out = [0; N];
+      finish_binary(stream, &mut out, prefix, pos, pending)?;
+      Some(out)
+    }
+
+    fn binary_stream<const N: usize, I: Iterator<Item = u64>>(
+      stream: &mut input::Stream<I>,
+      place: Work,
+    ) -> Option<[Limb; N]> {
+      use $crate::int::unsigned::b64;
+      let mut prefix = [0u64; 4];
+      let mut pos = 0;
+      while let Some((start, word)) = stream.next_bits(&mut pos).ok()? {
+        // A final partial little-endian group can end beyond bit 256
+        // while its last nonzero bit is still in the four words.
+        let end = if stream.be {
+          pos
+        } else {
+          start + (64 - word.leading_zeros())
+        };
+        if end > 256 {
+          #[cfg(any(feature = "std", feature = "alloc"))]
+          if place.is_heap() && const { spills(1, N) } {
+            let need = stream.bits.div_ceil(Limb::BITS) as usize;
+            return with_work(need, |x| {
+              finish_binary(stream, x, &prefix, pos, (start, word))?;
+              Some(Parsed::Native(x).into_array())
+            });
+          }
+          #[cfg(not(any(feature = "std", feature = "alloc")))]
+          let _ = place;
+          return binary_stream_array(stream, &prefix, pos, (start, word));
+        }
+        b64::place_group(&mut prefix, start, word);
+      }
+      if stream.be {
+        b64::reverse_groups(&mut prefix, pos);
+      }
+      let mut out = [0; N];
+      for (i, word) in prefix.into_iter().enumerate() {
+        set_word(&mut out, i, word);
+      }
+      Some(out)
+    }
+
+    /// Store a u128 at the bottom of a zeroed region wider than 128 bits.
+    const fn seed_words(x: &mut [Limb], value: u128) -> usize {
+      place_group(x, 0, value as u64);
+      place_group(x, 64, (value >> 64) as u64);
+      (128 - value.leading_zeros()).div_ceil(Limb::BITS) as usize
+    }
+
+    /// Add weight * chunk directly. The old value is below the
+    /// weight. The carry is at most the multiplier, even with the
+    /// addition of a full limb: (β-1)m + m + (β-1) < β(m+1).
+    const fn add_weighted(
+      value: &mut [Limb],
+      weight: &[Limb],
+      chunk: u64,
+      limit: input::Limit,
+    ) -> Option<usize> {
+      let mut carry = 0;
+      let mut i = 0;
+      while i < weight.len() {
+        let (product, high) = mul_cofactor(weight[i], chunk, carry);
+        let (sum, overflow) = product.overflowing_add(value[i]);
+        value[i] = sum;
+        carry = high + overflow as u64;
+        i += 1;
+      }
+      store_input_carry(value, i, carry, limit)
+    }
+
+    fn finish_stream<I: Iterator<Item = u64>>(
+      stream: &mut input::Stream<I>,
+      seed: input::Seed,
+      mut chunk: input::Chunk,
+      value: &mut [Limb],
+      weight: &mut [Limb],
+    ) -> Option<usize> {
+      let limit = input::Limit::new(stream.bits, false, false);
+      let mut used = seed_words(value, seed.value);
+      let mut gap = seed.gap;
+      let mut wn = if stream.be {
+        0
+      } else {
+        seed_words(weight, seed.weight)
+      };
+      loop {
+        if stream.be {
+          used = append_chunk_assign(value, used, chunk.scale, chunk.value, limit)?;
+        } else {
+          if chunk.value != 0 {
+            if stream.past_weight(gap) {
+              return None;
+            }
+            while gap > 0 {
+              wn = append_chunk_assign(weight, wn, stream.factor, 0, limit)?;
+              gap -= 1;
+            }
+            used = add_weighted(value, &weight[..wn], chunk.value, limit)?;
+          }
+          gap = gap.saturating_add(1);
+        }
+        chunk = match stream.next_chunk().ok()? {
+          Some(next) => next,
+          None => return Some(used),
+        };
+      }
+    }
+
+    /// A separate frame keeps the weight off the big-endian path.
+    #[inline(never)]
+    fn stream_with_weight<const N: usize, I: Iterator<Item = u64>>(
+      stream: &mut input::Stream<I>,
+      seed: input::Seed,
+      next: input::Chunk,
+      value: &mut [Limb; N],
+    ) -> Option<usize> {
+      finish_stream(stream, seed, next, value, &mut [0; N])
+    }
+
+    #[inline(never)]
+    fn stream_array<const N: usize, I: Iterator<Item = u64>>(
+      stream: &mut input::Stream<I>,
+      seed: input::Seed,
+      next: input::Chunk,
+    ) -> Option<[Limb; N]> {
+      let mut value = [0; N];
+      if stream.be {
+        finish_stream(stream, seed, next, &mut value, &mut [])?;
+      } else {
+        stream_with_weight(stream, seed, next, &mut value)?;
+      }
+      Some(value)
+    }
+
+    pub(crate) fn read_base<const N: usize, I: Iterator<Item = u64>>(
+      digits: I,
+      base: u64,
+      be: bool,
+      bits: u32,
+      place: Work,
+    ) -> Option<[Limb; N]> {
+      let mut stream = input::Stream::new(digits, base, be, bits);
+      if base.is_power_of_two() {
+        return binary_stream(&mut stream, place);
+      }
+      let seed = stream.scalar()?;
+      let Some(next) = seed.pending else {
+        return Some(from_u128(seed.value));
+      };
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if place.is_heap() && spills(if be { 1 } else { 2 }, N) {
+        let n = bits.div_ceil(Limb::BITS) as usize;
+        let need = if be { n } else { n.saturating_mul(2) };
+        if fits_allocation(need, isize::MAX as usize) {
+          return with_work(need, |work| {
+            let (value, weight) = work.split_at_mut(n);
+            let used = finish_stream(&mut stream, seed, next, value, weight)?;
+            Some(Parsed::Native(&value[..used]).into_array())
+          });
+        }
+      }
+      stream_array(&mut stream, seed, next)
+    }
+  };
+}
+
+pub(crate) use stream_rows;

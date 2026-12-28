@@ -49,5 +49,5 @@ limb_layer!(
 // or more stack, so no test would notice it.
 const _: () = assert!(MAX_STEP == 4 && TEN_POW == 10_000 && DIGITS_PER_LIMB == 5);
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
 mod tests;
