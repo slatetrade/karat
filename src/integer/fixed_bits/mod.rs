@@ -469,7 +469,7 @@ macro_rules! fixed_bits_shift_operator {
           .repr
           .inline(Token::new())
           .$row(rhs, B::U32, Token::new());
-        self.uint.repr.set_inline(value, Token::new());
+        self.uint.repr.set_inline(&value, Token::new());
         self
       }
     }
@@ -488,12 +488,7 @@ macro_rules! fixed_bits_shift_operator {
 
       #[inline]
       fn $method(self, rhs: u32) -> FixedBits<B, R> {
-        let value = self
-          .uint
-          .repr
-          .inline(Token::new())
-          .$row(rhs, B::U32, Token::new());
-        FixedBits::from_uint(Uint::wrap(R::from_inline(value, Token::new())))
+        FixedBits::from_uint(Uint::wrap(self.uint.repr.$row(rhs, B::U32, Token::new())))
       }
     }
 
@@ -514,7 +509,7 @@ macro_rules! fixed_bits_shift_operator {
           .repr
           .inline(Token::new())
           .$row(rhs, B::U32, Token::new());
-        self.uint.repr.set_inline(value, Token::new());
+        self.uint.repr.set_inline(&value, Token::new());
       }
     }
 

@@ -237,6 +237,9 @@ FEATURES
 - With `rkyv`, integers, decimals, bits, bytes, hashes, floats, rounding modes and their wrappers
   have fixed-width archives. `access` checks the structure. Use `checked()` to validate the value
   in place, or `try_to_native()` or deserialization to check and copy it.
+- Heap integers fill their results directly for bounds, bit operations, shifts, rotations,
+  byte swaps, midpoints, absolute differences, mixed signs and the wrapping, overflowing,
+  carrying, borrowing and saturating forms of addition, subtraction and negation.
 
 PERFORMANCE
 

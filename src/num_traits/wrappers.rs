@@ -433,7 +433,7 @@ macro_rules! impl_wrapper_pow {
       #[inline]
       fn pow(mut self, rhs: u32) -> Self {
         let power = $compute::<R>(self.0.repr.inline(Token::new()), rhs, B::U32);
-        self.0.repr.set_inline(power, Token::new());
+        self.0.repr.set_inline(&power, Token::new());
         self
       }
     }
@@ -455,7 +455,7 @@ macro_rules! impl_wrapper_pow {
       #[inline]
       fn pow(self, rhs: u32) -> $wrapper<$type<B, R>> {
         let power = $compute::<R>(self.0.repr.inline(Token::new()), rhs, B::U32);
-        $wrapper($type::wrap(R::from_inline(power, Token::new())))
+        $wrapper($type::wrap(R::from_inline(&power, Token::new())))
       }
     }
 

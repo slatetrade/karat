@@ -342,7 +342,7 @@ mod sealed {
 
     /// The storage that computes the values of this storage and holds one inline: the storage
     /// itself for a native integer or an array of limbs, and the array of a heap storage.
-    type Inline: UintCore;
+    type Inline: UintCore + Copy;
 
     /// Privately owned quotient of the low-to-high digit iterator.
     type DigitState;
@@ -391,14 +391,65 @@ mod sealed {
     fn inline(&self, token: Token) -> &Self::Inline;
 
     /// A storage of the value `value`: `value` itself, or a new allocation that holds it.
-    fn from_inline(value: Self::Inline, token: Token) -> Self;
+    fn from_inline(value: &Self::Inline, token: Token) -> Self;
+
+    /// Lends fresh, initialized result storage to a total writer exactly once.
+    /// Only the storage escapes with the writer's scalar result.
+    fn build<T>(fill: impl FnOnce(&mut Self::Inline) -> T, token: Token) -> (Self, T);
 
     /// Stores the value `value`: in place where the storage holds its value in place, and
     /// otherwise in a new allocation, which replaces the storage.
-    fn set_inline(&mut self, value: Self::Inline, token: Token);
+    fn set_inline(&mut self, value: &Self::Inline, token: Token);
 
     /// Zero.
     fn zero(token: Token) -> Self;
+
+    /// One. The logical width must hold it.
+    fn one_value(token: Token) -> Self;
+
+    /// The upper or lower bound of a value of this width.
+    fn bound_bits(bits: u32, max: bool, token: Token) -> Self;
+
+    /// Replace a constant without allocating a second owner for a mutable storage.
+    #[cfg(feature = "num-traits")]
+    #[inline]
+    fn set_small(&mut self, one: bool, token: Token) {
+      *self = if one {
+        Self::one_value(token)
+      } else {
+        Self::zero(token)
+      };
+    }
+
+    /// Set a bit after the caller has validated its index.
+    #[inline]
+    fn put_bit(&mut self, index: u32, set: bool, bits: u32, token: Token) {
+      *self = self
+        .with_bit(index, set, bits, token)
+        .expect("index below width");
+    }
+
+    /// The sum clamped to the logical width. A heap result holds either outcome.
+    #[inline]
+    fn saturating_add_bits(&self, rhs: &Self, bits: u32, token: Token) -> Self {
+      let (value, overflow) = self.overflowing_add_bits(rhs, bits, token);
+      if overflow {
+        Self::bound_bits(bits, true, Token::new())
+      } else {
+        value
+      }
+    }
+
+    /// The difference clamped to the logical width. A heap result holds either outcome.
+    #[inline]
+    fn saturating_sub_bits(&self, rhs: &Self, bits: u32, token: Token) -> Self {
+      let (value, overflow) = self.overflowing_sub_bits(rhs, bits, token);
+      if overflow {
+        Self::bound_bits(bits, false, Token::new())
+      } else {
+        value
+      }
+    }
 
     /// Compares the values of `self` and `other`.
     fn compare(&self, other: &Self, token: Token) -> Ordering;
@@ -608,27 +659,63 @@ mod sealed {
     fn borrowing_sub_bits(&self, rhs: &Self, borrow: bool, bits: u32, token: Token)
     -> (Self, bool);
 
-    /// `self + rhs` modulo `2^bits`, in the inline storage, and where the exact sum lies relative
+    /// `self + rhs` modulo `2^bits`, and where the exact sum lies relative
     /// to `0..2^bits`: `Less` if negative, `Equal` if below `2^bits`, and `Greater` if `2^bits` or
     /// more. Requires `bits` to be at most the bits of the storage, `self` to have `bits` bits,
     /// and `rhs` to have `bits` signed bits.
-    fn add_signed_bits(
+    fn add_signed_bits(&self, rhs: &Self::Complement, bits: u32, token: Token) -> (Self, Ordering);
+
+    /// The mixed sum if it fits. A heap row checks before allocating.
+    #[inline]
+    fn checked_add_signed_bits(
       &self,
       rhs: &Self::Complement,
       bits: u32,
       token: Token,
-    ) -> (Self::Inline, Ordering);
+    ) -> Option<Self> {
+      let (value, flag) = self.add_signed_bits(rhs, bits, token);
+      if !flag.is_eq() { None } else { Some(value) }
+    }
 
-    /// `self - rhs` modulo `2^bits`, in the inline storage, and where the exact difference lies
+    /// The mixed sum, clamped to the range of the left operand.
+    #[inline]
+    fn saturating_add_signed_bits(&self, rhs: &Self::Complement, bits: u32, token: Token) -> Self {
+      let (value, flag) = self.add_signed_bits(rhs, bits, token);
+      if !flag.is_eq() {
+        Self::bound_bits(bits, flag.is_gt(), Token::new())
+      } else {
+        value
+      }
+    }
+
+    /// `self - rhs` modulo `2^bits`, and where the exact difference lies
     /// relative to `0..2^bits`, as [`add_signed_bits`](Self::add_signed_bits) reports the sum.
     /// Requires `bits` to be at most the bits of the storage, `self` to have `bits` bits, and
     /// `rhs` to have `bits` signed bits.
-    fn sub_signed_bits(
+    fn sub_signed_bits(&self, rhs: &Self::Complement, bits: u32, token: Token) -> (Self, Ordering);
+
+    /// The mixed difference if it fits. A heap row checks before allocating.
+    #[inline]
+    fn checked_sub_signed_bits(
       &self,
       rhs: &Self::Complement,
       bits: u32,
       token: Token,
-    ) -> (Self::Inline, Ordering);
+    ) -> Option<Self> {
+      let (value, flag) = self.sub_signed_bits(rhs, bits, token);
+      if !flag.is_eq() { None } else { Some(value) }
+    }
+
+    /// The mixed difference, clamped to the range of the left operand.
+    #[inline]
+    fn saturating_sub_signed_bits(&self, rhs: &Self::Complement, bits: u32, token: Token) -> Self {
+      let (value, flag) = self.sub_signed_bits(rhs, bits, token);
+      if !flag.is_eq() {
+        Self::bound_bits(bits, flag.is_gt(), Token::new())
+      } else {
+        value
+      }
+    }
 
     /// `self - rhs` as a two's complement integer of `bits` bits, in the storage of the other
     /// sign, or `None` if it is outside the signed range of `bits` bits. Requires `bits` to be at
@@ -1001,7 +1088,7 @@ mod sealed {
     /// The storage that computes the values of this storage and holds one inline, as for
     /// [`UintCore::Inline`]. Its magnitude is an unsigned storage, so generic code can compute
     /// the magnitude of a lent value without a storage of its own.
-    type Inline: IntCore<Magnitude: UintCore>;
+    type Inline: IntCore<Magnitude: UintCore> + Copy;
 
     /// Negative hexadecimal with the sign and prefix already consumed.
     /// The first digit has been checked.
@@ -1023,13 +1110,75 @@ mod sealed {
     fn inline(&self, token: Token) -> &Self::Inline;
 
     /// A storage of the value `value`, as for [`UintCore::from_inline`].
-    fn from_inline(value: Self::Inline, token: Token) -> Self;
+    fn from_inline(value: &Self::Inline, token: Token) -> Self;
+
+    /// Lends fresh, initialized result storage to a total writer exactly once.
+    /// Only the storage escapes with the writer's scalar result.
+    fn build<T>(fill: impl FnOnce(&mut Self::Inline) -> T, token: Token) -> (Self, T);
 
     /// Stores the value `value`, as for [`UintCore::set_inline`].
-    fn set_inline(&mut self, value: Self::Inline, token: Token);
+    fn set_inline(&mut self, value: &Self::Inline, token: Token);
 
     /// Zero.
     fn zero(token: Token) -> Self;
+
+    /// One. The logical width must hold it.
+    fn one_value(token: Token) -> Self;
+
+    /// The upper or lower bound of a value of this width.
+    fn bound_bits(bits: u32, max: bool, token: Token) -> Self;
+
+    /// Replace a constant without allocating a second owner for a mutable storage.
+    #[cfg(feature = "num-traits")]
+    #[inline]
+    fn set_small(&mut self, one: bool, token: Token) {
+      *self = if one {
+        Self::one_value(token)
+      } else {
+        Self::zero(token)
+      };
+    }
+
+    /// Set a bit after the caller has validated its index.
+    #[inline]
+    fn put_bit(&mut self, index: u32, set: bool, bits: u32, token: Token) {
+      *self = self
+        .with_bit(index, set, bits, token)
+        .expect("index below width");
+    }
+
+    /// The sum clamped to the logical width. A heap result holds either outcome.
+    #[inline]
+    fn saturating_add_bits(&self, rhs: &Self, bits: u32, token: Token) -> Self {
+      let (value, overflow) = self.overflowing_add_bits(rhs, bits, token);
+      if overflow {
+        Self::bound_bits(bits, !self.is_negative(Token::new()), Token::new())
+      } else {
+        value
+      }
+    }
+
+    /// The difference clamped to the logical width. A heap result holds either outcome.
+    #[inline]
+    fn saturating_sub_bits(&self, rhs: &Self, bits: u32, token: Token) -> Self {
+      let (value, overflow) = self.overflowing_sub_bits(rhs, bits, token);
+      if overflow {
+        Self::bound_bits(bits, !self.is_negative(Token::new()), Token::new())
+      } else {
+        value
+      }
+    }
+
+    /// The negation clamped to the logical width. A heap result holds either outcome.
+    #[inline]
+    fn saturating_neg_bits(&self, bits: u32, token: Token) -> Self {
+      let (value, overflow) = self.overflowing_neg_bits(bits, token);
+      if overflow {
+        Self::bound_bits(bits, true, Token::new())
+      } else {
+        value
+      }
+    }
 
     /// Compares the values of `self` and `other`.
     fn compare(&self, other: &Self, token: Token) -> Ordering;
@@ -1194,25 +1343,61 @@ mod sealed {
     fn borrowing_sub_bits(&self, rhs: &Self, borrow: bool, bits: u32, token: Token)
     -> (Self, bool);
 
-    /// `self + rhs` wrapped to `bits` bits, in the inline storage, and whether the exact sum is
+    /// `self + rhs` wrapped to `bits` bits, and whether the exact sum is
     /// outside the range of `bits` bits. Requires `bits` to be at most the bits of the storage,
     /// `self` to have `bits` bits, and `rhs` to have `bits` unsigned bits.
-    fn add_unsigned_bits(
+    fn add_unsigned_bits(&self, rhs: &Self::Magnitude, bits: u32, token: Token) -> (Self, bool);
+
+    /// The mixed sum if it fits. A heap row checks before allocating.
+    #[inline]
+    fn checked_add_unsigned_bits(
       &self,
       rhs: &Self::Magnitude,
       bits: u32,
       token: Token,
-    ) -> (Self::Inline, bool);
+    ) -> Option<Self> {
+      let (value, flag) = self.add_unsigned_bits(rhs, bits, token);
+      if flag { None } else { Some(value) }
+    }
 
-    /// `self - rhs` wrapped to `bits` bits, in the inline storage, and whether the exact
+    /// The mixed sum, clamped to the range of the left operand.
+    #[inline]
+    fn saturating_add_unsigned_bits(&self, rhs: &Self::Magnitude, bits: u32, token: Token) -> Self {
+      let (value, flag) = self.add_unsigned_bits(rhs, bits, token);
+      if flag {
+        Self::bound_bits(bits, true, Token::new())
+      } else {
+        value
+      }
+    }
+
+    /// `self - rhs` wrapped to `bits` bits, and whether the exact
     /// difference is outside the range of `bits` bits. Requires `bits` to be at most the bits of
     /// the storage, `self` to have `bits` bits, and `rhs` to have `bits` unsigned bits.
-    fn sub_unsigned_bits(
+    fn sub_unsigned_bits(&self, rhs: &Self::Magnitude, bits: u32, token: Token) -> (Self, bool);
+
+    /// The mixed difference if it fits. A heap row checks before allocating.
+    #[inline]
+    fn checked_sub_unsigned_bits(
       &self,
       rhs: &Self::Magnitude,
       bits: u32,
       token: Token,
-    ) -> (Self::Inline, bool);
+    ) -> Option<Self> {
+      let (value, flag) = self.sub_unsigned_bits(rhs, bits, token);
+      if flag { None } else { Some(value) }
+    }
+
+    /// The mixed difference, clamped to the range of the left operand.
+    #[inline]
+    fn saturating_sub_unsigned_bits(&self, rhs: &Self::Magnitude, bits: u32, token: Token) -> Self {
+      let (value, flag) = self.sub_unsigned_bits(rhs, bits, token);
+      if flag {
+        Self::bound_bits(bits, false, Token::new())
+      } else {
+        value
+      }
+    }
 
     /// `self * rhs + carry` as two values of `bits` bits, the low one first: the unsigned value of
     /// its low `bits` bits, the sum modulo `2^bits`, in the storage of the magnitude, and the sum
@@ -1906,18 +2091,37 @@ macro_rules! array_storage {
       }
 
       #[inline(always)]
-      fn from_inline(value: Self, _: Token) -> Self {
-        value
+      fn from_inline(value: &Self, _: Token) -> Self {
+        *value
+      }
+
+      #[inline]
+      fn build<T>(fill: impl FnOnce(&mut Self) -> T, _: Token) -> (Self, T) {
+        let mut value = [0; N];
+        let result = fill(&mut value);
+        (value, result)
       }
 
       #[inline(always)]
-      fn set_inline(&mut self, value: Self, _: Token) {
-        *self = value;
+      fn set_inline(&mut self, value: &Self, _: Token) {
+        *self = *value;
       }
 
       #[inline]
       fn zero(_: Token) -> Self {
         [0; N]
+      }
+
+      #[inline]
+      fn one_value(_: Token) -> Self {
+        unsigned::$lower::one()
+      }
+
+      #[inline]
+      fn bound_bits(bits: u32, max: bool, _: Token) -> Self {
+        let mut out = [0; N];
+        unsigned::$lower::bound_into(&mut out, bits, false, max);
+        out
       }
 
       #[inline]
@@ -2602,18 +2806,37 @@ macro_rules! array_storage {
       }
 
       #[inline(always)]
-      fn from_inline(value: Self, _: Token) -> Self {
-        value
+      fn from_inline(value: &Self, _: Token) -> Self {
+        *value
+      }
+
+      #[inline]
+      fn build<T>(fill: impl FnOnce(&mut Self) -> T, _: Token) -> (Self, T) {
+        let mut value = [0; N];
+        let result = fill(&mut value);
+        (value, result)
       }
 
       #[inline(always)]
-      fn set_inline(&mut self, value: Self, _: Token) {
-        *self = value;
+      fn set_inline(&mut self, value: &Self, _: Token) {
+        *self = *value;
       }
 
       #[inline]
       fn zero(_: Token) -> Self {
         [0; N]
+      }
+
+      #[inline]
+      fn one_value(_: Token) -> Self {
+        unsigned::$lower::one()
+      }
+
+      #[inline]
+      fn bound_bits(bits: u32, max: bool, _: Token) -> Self {
+        let mut out = [0; N];
+        unsigned::$lower::bound_into(&mut out, bits, true, max);
+        out
       }
 
       #[inline]
@@ -3327,18 +3550,35 @@ macro_rules! native_storage {
       }
 
       #[inline(always)]
-      fn from_inline(value: Self, _: Token) -> Self {
-        value
+      fn from_inline(value: &Self, _: Token) -> Self {
+        *value
+      }
+
+      #[inline]
+      fn build<T>(fill: impl FnOnce(&mut Self) -> T, _: Token) -> (Self, T) {
+        let mut value = 0;
+        let result = fill(&mut value);
+        (value, result)
       }
 
       #[inline(always)]
-      fn set_inline(&mut self, value: Self, _: Token) {
-        *self = value;
+      fn set_inline(&mut self, value: &Self, _: Token) {
+        *self = *value;
       }
 
       #[inline]
       fn zero(_: Token) -> Self {
         0
+      }
+
+      #[inline]
+      fn one_value(_: Token) -> Self {
+        1
+      }
+
+      #[inline]
+      fn bound_bits(bits: u32, max: bool, _: Token) -> Self {
+        if max { int::$uint::max_of_bits(bits) } else { 0 }
       }
 
       #[inline]
@@ -4013,18 +4253,35 @@ macro_rules! native_storage {
       }
 
       #[inline(always)]
-      fn from_inline(value: Self, _: Token) -> Self {
-        value
+      fn from_inline(value: &Self, _: Token) -> Self {
+        *value
+      }
+
+      #[inline]
+      fn build<T>(fill: impl FnOnce(&mut Self) -> T, _: Token) -> (Self, T) {
+        let mut value = 0;
+        let result = fill(&mut value);
+        (value, result)
       }
 
       #[inline(always)]
-      fn set_inline(&mut self, value: Self, _: Token) {
-        *self = value;
+      fn set_inline(&mut self, value: &Self, _: Token) {
+        *self = *value;
       }
 
       #[inline]
       fn zero(_: Token) -> Self {
         0
+      }
+
+      #[inline]
+      fn one_value(_: Token) -> Self {
+        1
+      }
+
+      #[inline]
+      fn bound_bits(bits: u32, max: bool, _: Token) -> Self {
+        if max { int::$int::max_of_bits(bits) } else { int::$int::min_of_bits(bits) }
       }
 
       #[inline]

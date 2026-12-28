@@ -3,14 +3,9 @@
 //! pointers in an `Arc`, with the `std` or the `alloc` feature; and on such a target in a
 //! `triomphe::Arc`, with the `triomphe` feature.
 //!
-//! The array is the inline storage of the pointer, `Inline`, whose rows compute every value. Each
-//! row of a heap storage lends the arrays of its operands to the row of the same name of the
-//! array, through `Borrow`, and puts each array that it returns in an allocation of its own, as
-//! `from_inline` does. The exceptions are zero, which is built in its allocation, and the
-//! conversions with the non-zero storage, which is the pointer itself. A `Box` holds its value in
-//! place: it stores a value and the casts between the signs, the saturating ones among them, in
-//! its allocation. The shared pointers never write a value that they hold: they replace the pointer
-//! with a new allocation.
+//! A heap row borrows its operands. A total writer fills a fresh allocation in place through
+//! `build`. A row that still computes an inline result lends it to `from_inline`. A `Box` stores
+//! into its own allocation. Shared pointers replace the pointer and leave other owners alone.
 
 #[cfg(any(feature = "std", feature = "alloc"))]
 use core::borrow::BorrowMut;
@@ -57,7 +52,8 @@ pub trait ArrayLimb: Copy {
   note = "a heap storage holds an array `[u8; N]` to `[u128; N]`"
 )]
 pub trait ArrayRepr:
-  InlineUintRepr
+  Destinations
+  + InlineUintRepr
   + InlineIntRepr
   + UintRepr<Signed = Self, NonZero = Self>
   + IntRepr<Unsigned = Self, NonZero = Self>
@@ -65,6 +61,72 @@ pub trait ArrayRepr:
   + IntCore<Inline = Self, Magnitude = Self, NonZeroStorage = Self>
 {
 }
+
+/// Array destinations shared by both signs. The storage supplies the signedness and
+/// the concrete limb layer supplies the same overwrite kernels as the const methods.
+macro_rules! destinations {
+  ([$($limb:ident => $layer:ident),+] $rows:tt) => {
+    /// Overwrite kernels for the physical arrays of heap integers.
+    pub trait Destinations: Sized {
+      destinations!(@declare $rows);
+    }
+
+    $(
+      impl<const N: usize> Destinations for [$limb; N] {
+        destinations!(@implement $layer N $rows);
+      }
+    )+
+  };
+  (@declare {
+    $(fn $name:ident $(<$(const $flag:ident: bool),+>)?
+      ($($arg:ident: $ty:ty),*) $(-> $ret:ty)?;)*
+  }) => {
+    $(
+      #[doc = concat!("Array entry for `", stringify!($name), "` in the unsigned limb layer.")]
+      fn $name $(<$(const $flag: bool),+>)? ($($arg: $ty),*) $(-> $ret)?;
+    )*
+  };
+  (@implement $layer:ident $n:ident {
+    $(fn $name:ident $(<$(const $flag:ident: bool),+>)?
+      ($($arg:ident: $ty:ty),*) $(-> $ret:ty)?;)*
+  }) => {
+    $(
+      #[inline]
+      fn $name $(<$(const $flag: bool),+>)? ($($arg: $ty),*) $(-> $ret)? {
+        crate::int::unsigned::$layer::$name::<$n $(, $($flag),+)?>($($arg),*)
+      }
+    )*
+  };
+}
+
+destinations!([u8 => b8, u16 => b16, u32 => b32, u64 => b64, u128 => b128] {
+  fn bound_into(out: &mut Self, bits: u32, signed: bool, max: bool);
+  fn set_bit_assign(out: &mut Self, index: u32, set: bool, bits: u32, signed: bool);
+  fn isolate_into(out: &mut Self, index: Option<u32>, bits: u32, signed: bool);
+  fn extract_into(out: &mut Self, source: u128, start: u32, bits: u32, signed: bool);
+  fn and_into(out: &mut Self, lhs: &Self, rhs: &Self);
+  fn or_into(out: &mut Self, lhs: &Self, rhs: &Self);
+  fn xor_into(out: &mut Self, lhs: &Self, rhs: &Self);
+  fn not_into(out: &mut Self, value: &Self, bits: u32, signed: bool);
+  fn reverse_into<const BYTES: bool>(out: &mut Self, value: &Self, bits: u32, signed: bool);
+  fn rotate_into<const LEFT: bool>(out: &mut Self, value: &Self, n: u32, bits: u32, signed: bool);
+  fn shift_into<const LEFT: bool>(out: &mut Self, value: &Self, n: u32, bits: u32, signed: bool);
+  fn shift_is_exact<const LEFT: bool>(value: &Self, rhs: u32, bits: u32, signed: bool) -> bool;
+  fn wrapping_shift_into<const LEFT: bool>(
+    out: &mut Self, value: &Self, n: u32, bits: u32, signed: bool
+  ) -> bool;
+  fn add_sub_bits_into<const SUB: bool, const SIGNED: bool>(
+    out: &mut Self, lhs: Option<&Self>, rhs: &Self, carry: bool, bits: u32
+  ) -> bool;
+  fn mixed_into<const SUB: bool, const SIGNED: bool>(
+    out: Option<&mut Self>, lhs: &Self, rhs: &Self, bits: u32
+  ) -> Ordering;
+  fn signed_diff_into(out: Option<&mut Self>, lhs: &Self, rhs: &Self, bits: u32) -> bool;
+  fn midpoint_into(out: &mut Self, lhs: &Self, rhs: &Self, signed: bool);
+  fn abs_diff_into(out: &mut Self, lhs: &Self, rhs: &Self, signed: bool);
+  fn signum_into(out: &mut Self, value: &Self);
+  fn magnitude_into(out: &mut Self, value: &Self);
+});
 
 /// Implements [`ArrayLimb`] for each limb type, and [`ArrayRepr`] for its arrays.
 macro_rules! array_limbs {
@@ -196,6 +258,38 @@ fn triomphe_zero<L: ArrayLimb, const N: usize>() -> TriompheArc<[L; N]> {
   TriompheArc::new([L::ZERO; N])
 }
 
+/// Write a result while its allocation is still private. No pointer or weak reference
+/// escapes before the writer returns, so a shared pointer must be unique here.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[inline]
+fn boxed_build<L: ArrayLimb, const N: usize, T>(
+  fill: impl FnOnce(&mut [L; N]) -> T,
+) -> (Box<[L; N]>, T) {
+  let mut value = boxed_zero();
+  let result = fill(&mut value);
+  (value, result)
+}
+
+macro_rules! shared_build {
+  ($build:ident, $zero:ident, $pointer:ident) => {
+    #[inline]
+    fn $build<L: ArrayLimb, const N: usize, T>(
+      fill: impl FnOnce(&mut [L; N]) -> T,
+    ) -> ($pointer<[L; N]>, T) {
+      let mut value = $zero();
+      let result = fill($pointer::get_mut(&mut value).expect("fresh result is unique"));
+      (value, result)
+    }
+  };
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+shared_build!(rc_build, rc_zero, Rc);
+#[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
+shared_build!(arc_build, arc_zero, Arc);
+#[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+shared_build!(triomphe_build, triomphe_zero, TriompheArc);
+
 /// Panics on a slice of limbs whose length is not that of its array: a bug of this crate, as the
 /// slice is made with the length of the array.
 #[cfg(any(feature = "std", feature = "alloc"))]
@@ -208,36 +302,48 @@ fn length() -> ! {
 /// `from_inline` of [`UintCore`].
 #[inline(always)]
 fn uint<P: UintCore>(value: P::Inline) -> P {
-  P::from_inline(value, Token::new())
+  P::from_inline(&value, Token::new())
 }
 
 /// The signed storage of `value`, the array that a row returns, in an allocation of its own: the
 /// `from_inline` of [`IntCore`].
 #[inline(always)]
 fn int<P: IntCore>(value: P::Inline) -> P {
-  P::from_inline(value, Token::new())
+  P::from_inline(&value, Token::new())
 }
 
-/// Emits the rows that the storage cores of a heap storage of the array `[L; N]` share, written
-/// `Core, new, zero`, where `new` puts an array that a row returns in an allocation of its own and
-/// `zero` builds zero in its allocation. Each row lends the arrays of the receiver and of every
-/// operand to the row of the same name of the array, and passes its result on with each array in
-/// it put in an allocation of its own.
+/// Shared rows of the two cores. `$build` lends the destination directly and `$new`
+/// adapts rows that return an inline value.
 macro_rules! heap_rows {
-  ($core:ident, $new:ident, $zero:ident) => {
+  ($core:ident, $new:ident, $zero:ident, $build:ident, $signed:literal) => {
     #[inline(always)]
     fn inline(&self, _: Token) -> &[L; N] {
       self.borrow()
     }
 
     #[inline]
-    fn from_inline(value: [L; N], _: Token) -> Self {
-      Self::new(value)
+    fn from_inline(value: &[L; N], _: Token) -> Self {
+      $build(|out| out.copy_from_slice(value)).0
+    }
+
+    #[inline]
+    fn build<T>(fill: impl FnOnce(&mut [L; N]) -> T, _: Token) -> (Self, T) {
+      $build(fill)
     }
 
     #[inline]
     fn zero(_: Token) -> Self {
       $zero()
+    }
+
+    #[inline]
+    fn one_value(_: Token) -> Self {
+      $build(|out| <[L; N]>::isolate_into(out, Some(0), 1, false)).0
+    }
+
+    #[inline]
+    fn bound_bits(bits: u32, max: bool, _: Token) -> Self {
+      $build(|out| <[L; N]>::bound_into(out, bits, $signed, max)).0
     }
 
     #[inline]
@@ -316,10 +422,8 @@ macro_rules! heap_rows {
     }
 
     #[inline]
-    fn from_field_bits(source: u128, start: u32, bits: u32, token: Token) -> Self {
-      $new(<[L; N] as $core>::from_field_bits(
-        source, start, bits, token,
-      ))
+    fn from_field_bits(source: u128, start: u32, bits: u32, _: Token) -> Self {
+      $build(|out| <[L; N]>::extract_into(out, source, start, bits, $signed)).0
     }
 
     #[inline]
@@ -328,12 +432,8 @@ macro_rules! heap_rows {
     }
 
     #[inline]
-    fn swap_bytes_bits(&self, bits: u32, token: Token) -> Self {
-      $new(<[L; N] as $core>::swap_bytes_bits(
-        self.borrow(),
-        bits,
-        token,
-      ))
+    fn swap_bytes_bits(&self, bits: u32, _: Token) -> Self {
+      $build(|out| <[L; N]>::reverse_into::<true>(out, self.borrow(), bits, $signed)).0
     }
 
     #[inline]
@@ -347,17 +447,71 @@ macro_rules! heap_rows {
     }
 
     #[inline]
-    fn overflowing_add_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool) {
-      let (value, overflow) =
-        <[L; N] as $core>::overflowing_add_bits(self.borrow(), rhs.borrow(), bits, token);
-      ($new(value), overflow)
+    fn overflowing_add_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, bool) {
+      $build(|out| {
+        <[L; N]>::add_sub_bits_into::<false, $signed>(
+          out,
+          Some(self.borrow()),
+          rhs.borrow(),
+          false,
+          bits,
+        )
+      })
     }
 
     #[inline]
-    fn overflowing_sub_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool) {
-      let (value, overflow) =
-        <[L; N] as $core>::overflowing_sub_bits(self.borrow(), rhs.borrow(), bits, token);
-      ($new(value), overflow)
+    fn saturating_add_bits(&self, rhs: &Self, bits: u32, _: Token) -> Self {
+      $build(|out| {
+        if <[L; N]>::add_sub_bits_into::<false, $signed>(
+          out,
+          Some(self.borrow()),
+          rhs.borrow(),
+          false,
+          bits,
+        ) {
+          let max = if $signed {
+            !<[L; N] as IntCore>::is_negative(self.borrow(), Token::new())
+          } else {
+            true
+          };
+          <[L; N]>::bound_into(out, bits, $signed, max);
+        }
+      })
+      .0
+    }
+
+    #[inline]
+    fn overflowing_sub_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, bool) {
+      $build(|out| {
+        <[L; N]>::add_sub_bits_into::<true, $signed>(
+          out,
+          Some(self.borrow()),
+          rhs.borrow(),
+          false,
+          bits,
+        )
+      })
+    }
+
+    #[inline]
+    fn saturating_sub_bits(&self, rhs: &Self, bits: u32, _: Token) -> Self {
+      $build(|out| {
+        if <[L; N]>::add_sub_bits_into::<true, $signed>(
+          out,
+          Some(self.borrow()),
+          rhs.borrow(),
+          false,
+          bits,
+        ) {
+          let max = if $signed {
+            !<[L; N] as IntCore>::is_negative(self.borrow(), Token::new())
+          } else {
+            false
+          };
+          <[L; N]>::bound_into(out, bits, $signed, max);
+        }
+      })
+      .0
     }
 
     #[inline]
@@ -403,29 +557,36 @@ macro_rules! heap_rows {
     }
 
     #[inline]
-    fn overflowing_neg_bits(&self, bits: u32, token: Token) -> (Self, bool) {
-      let (value, overflow) = <[L; N] as $core>::overflowing_neg_bits(self.borrow(), bits, token);
-      ($new(value), overflow)
+    fn overflowing_neg_bits(&self, bits: u32, _: Token) -> (Self, bool) {
+      $build(|out| {
+        <[L; N]>::add_sub_bits_into::<true, $signed>(out, None, self.borrow(), false, bits)
+      })
     }
 
     #[inline]
-    fn carrying_add_bits(&self, rhs: &Self, carry: bool, bits: u32, token: Token) -> (Self, bool) {
-      let (value, overflow) =
-        <[L; N] as $core>::carrying_add_bits(self.borrow(), rhs.borrow(), carry, bits, token);
-      ($new(value), overflow)
+    fn carrying_add_bits(&self, rhs: &Self, carry: bool, bits: u32, _: Token) -> (Self, bool) {
+      $build(|out| {
+        <[L; N]>::add_sub_bits_into::<false, $signed>(
+          out,
+          Some(self.borrow()),
+          rhs.borrow(),
+          carry,
+          bits,
+        )
+      })
     }
 
     #[inline]
-    fn borrowing_sub_bits(
-      &self,
-      rhs: &Self,
-      borrow: bool,
-      bits: u32,
-      token: Token,
-    ) -> (Self, bool) {
-      let (value, overflow) =
-        <[L; N] as $core>::borrowing_sub_bits(self.borrow(), rhs.borrow(), borrow, bits, token);
-      ($new(value), overflow)
+    fn borrowing_sub_bits(&self, rhs: &Self, borrow: bool, bits: u32, _: Token) -> (Self, bool) {
+      $build(|out| {
+        <[L; N]>::add_sub_bits_into::<true, $signed>(
+          out,
+          Some(self.borrow()),
+          rhs.borrow(),
+          borrow,
+          bits,
+        )
+      })
     }
 
     #[inline]
@@ -511,32 +672,28 @@ macro_rules! heap_rows {
     }
 
     #[inline]
-    fn midpoint(&self, rhs: &Self, token: Token) -> Self {
-      $new(<[L; N] as $core>::midpoint(
-        self.borrow(),
-        rhs.borrow(),
-        token,
-      ))
+    fn midpoint(&self, rhs: &Self, _: Token) -> Self {
+      $build(|out| <[L; N]>::midpoint_into(out, self.borrow(), rhs.borrow(), $signed)).0
     }
 
     #[inline]
-    fn and(&self, rhs: &Self, token: Token) -> Self {
-      $new(<[L; N] as $core>::and(self.borrow(), rhs.borrow(), token))
+    fn and(&self, rhs: &Self, _: Token) -> Self {
+      $build(|out| <[L; N]>::and_into(out, self.borrow(), rhs.borrow())).0
     }
 
     #[inline]
-    fn or(&self, rhs: &Self, token: Token) -> Self {
-      $new(<[L; N] as $core>::or(self.borrow(), rhs.borrow(), token))
+    fn or(&self, rhs: &Self, _: Token) -> Self {
+      $build(|out| <[L; N]>::or_into(out, self.borrow(), rhs.borrow())).0
     }
 
     #[inline]
-    fn xor(&self, rhs: &Self, token: Token) -> Self {
-      $new(<[L; N] as $core>::xor(self.borrow(), rhs.borrow(), token))
+    fn xor(&self, rhs: &Self, _: Token) -> Self {
+      $build(|out| <[L; N]>::xor_into(out, self.borrow(), rhs.borrow())).0
     }
 
     #[inline]
-    fn not_bits(&self, bits: u32, token: Token) -> Self {
-      $new(<[L; N] as $core>::not_bits(self.borrow(), bits, token))
+    fn not_bits(&self, bits: u32, _: Token) -> Self {
+      $build(|out| <[L; N]>::not_into(out, self.borrow(), bits, $signed)).0
     }
 
     #[inline]
@@ -575,94 +732,68 @@ macro_rules! heap_rows {
     }
 
     #[inline]
-    fn isolate_highest_one_bits(&self, bits: u32, token: Token) -> Self {
-      $new(<[L; N] as $core>::isolate_highest_one_bits(
-        self.borrow(),
-        bits,
-        token,
-      ))
+    fn isolate_highest_one_bits(&self, bits: u32, _: Token) -> Self {
+      let index = <[L; N] as $core>::highest_one_bits(self.borrow(), bits, Token::new());
+      $build(|out| <[L; N]>::isolate_into(out, index, bits, $signed)).0
     }
 
     #[inline]
-    fn isolate_lowest_one_bits(&self, bits: u32, token: Token) -> Self {
-      $new(<[L; N] as $core>::isolate_lowest_one_bits(
-        self.borrow(),
-        bits,
-        token,
-      ))
+    fn isolate_lowest_one_bits(&self, bits: u32, _: Token) -> Self {
+      let index = <[L; N] as $core>::lowest_one(self.borrow(), Token::new());
+      $build(|out| <[L; N]>::isolate_into(out, index, bits, $signed)).0
     }
 
     #[inline]
-    fn reverse_bits_bits(&self, bits: u32, token: Token) -> Self {
-      $new(<[L; N] as $core>::reverse_bits_bits(
-        self.borrow(),
-        bits,
-        token,
-      ))
+    fn reverse_bits_bits(&self, bits: u32, _: Token) -> Self {
+      $build(|out| <[L; N]>::reverse_into::<false>(out, self.borrow(), bits, $signed)).0
     }
 
     #[inline]
-    fn rotate_left_bits(&self, n: u32, bits: u32, token: Token) -> Self {
-      $new(<[L; N] as $core>::rotate_left_bits(
-        self.borrow(),
-        n,
-        bits,
-        token,
-      ))
+    fn rotate_left_bits(&self, n: u32, bits: u32, _: Token) -> Self {
+      $build(|out| <[L; N]>::rotate_into::<true>(out, self.borrow(), n, bits, $signed)).0
     }
 
     #[inline]
-    fn rotate_right_bits(&self, n: u32, bits: u32, token: Token) -> Self {
-      $new(<[L; N] as $core>::rotate_right_bits(
-        self.borrow(),
-        n,
-        bits,
-        token,
-      ))
+    fn rotate_right_bits(&self, n: u32, bits: u32, _: Token) -> Self {
+      $build(|out| <[L; N]>::rotate_into::<false>(out, self.borrow(), n, bits, $signed)).0
     }
 
     #[inline]
-    fn overflowing_shl_bits(&self, rhs: u32, bits: u32, token: Token) -> (Self, bool) {
-      let (value, overflow) =
-        <[L; N] as $core>::overflowing_shl_bits(self.borrow(), rhs, bits, token);
-      ($new(value), overflow)
+    fn overflowing_shl_bits(&self, rhs: u32, bits: u32, _: Token) -> (Self, bool) {
+      $build(|out| <[L; N]>::wrapping_shift_into::<true>(out, self.borrow(), rhs, bits, $signed))
     }
 
     #[inline]
-    fn overflowing_shr_bits(&self, rhs: u32, bits: u32, token: Token) -> (Self, bool) {
-      let (value, overflow) =
-        <[L; N] as $core>::overflowing_shr_bits(self.borrow(), rhs, bits, token);
-      ($new(value), overflow)
+    fn overflowing_shr_bits(&self, rhs: u32, bits: u32, _: Token) -> (Self, bool) {
+      $build(|out| <[L; N]>::wrapping_shift_into::<false>(out, self.borrow(), rhs, bits, $signed))
     }
 
     #[inline]
-    fn unbounded_shl_bits(&self, rhs: u32, bits: u32, token: Token) -> Self {
-      $new(<[L; N] as $core>::unbounded_shl_bits(
-        self.borrow(),
-        rhs,
-        bits,
-        token,
-      ))
+    fn unbounded_shl_bits(&self, rhs: u32, bits: u32, _: Token) -> Self {
+      $build(|out| <[L; N]>::shift_into::<true>(out, self.borrow(), rhs, bits, $signed)).0
     }
 
     #[inline]
-    fn unbounded_shr_bits(&self, rhs: u32, bits: u32, token: Token) -> Self {
-      $new(<[L; N] as $core>::unbounded_shr_bits(
-        self.borrow(),
-        rhs,
-        bits,
-        token,
-      ))
+    fn unbounded_shr_bits(&self, rhs: u32, bits: u32, _: Token) -> Self {
+      $build(|out| <[L; N]>::shift_into::<false>(out, self.borrow(), rhs, bits, $signed)).0
     }
 
     #[inline]
     fn shl_exact_bits(&self, rhs: u32, bits: u32, token: Token) -> Option<Self> {
-      <[L; N] as $core>::shl_exact_bits(self.borrow(), rhs, bits, token).map($new)
+      if <[L; N]>::shift_is_exact::<true>(self.borrow(), rhs, bits, $signed) {
+        Some(<Self as $core>::unbounded_shl_bits(self, rhs, bits, token))
+      } else {
+        None
+      }
     }
 
     #[inline]
     fn shr_exact_bits(&self, rhs: u32, bits: u32, token: Token) -> Option<Self> {
-      <[L; N] as $core>::shr_exact_bits(self.borrow(), rhs, bits, token).map($new)
+      if <[L; N]>::shift_is_exact::<false>(self.borrow(), rhs, bits, $signed) {
+        Some(<Self as $core>::unbounded_shr_bits(self, rhs, bits, token))
+      } else {
+        None
+      }
     }
 
     #[inline]
@@ -671,8 +802,17 @@ macro_rules! heap_rows {
     }
 
     #[inline]
-    fn with_bit(&self, index: u32, set: bool, bits: u32, token: Token) -> Option<Self> {
-      <[L; N] as $core>::with_bit(self.borrow(), index, set, bits, token).map($new)
+    fn with_bit(&self, index: u32, set: bool, bits: u32, _: Token) -> Option<Self> {
+      if index >= bits {
+        return None;
+      }
+      Some(
+        $build(|out| {
+          out.copy_from_slice(&self[..]);
+          <[L; N]>::set_bit_assign(out, index, set, bits, $signed);
+        })
+        .0,
+      )
     }
 
     // The pointer is its own non-zero storage, so the conversions with the non-zero storage pass it
@@ -765,13 +905,13 @@ macro_rules! heap_rows {
 
 /// Implements the storage traits of [`Uint`], [`Int`] and their non-zero integers, the storage
 /// cores and the width relations, for the arrays of limbs in the heap pointer `$pointer`, written
-/// `pointer, zero, kind, [cfg]`, where `zero` builds zero in its allocation, `kind` is `in_place`
-/// for a pointer that writes its array through `BorrowMut` and `shared` for one that never writes
+/// `pointer, zero, build, kind, [cfg]`. The `build` helper lends a fresh allocation. `kind` is
+/// `in_place` for a pointer that writes through `BorrowMut` and `shared` for one that never writes
 /// it, and `cfg` is the predicate of the features and the target that give the pointer, which the
 /// docs show. Each storage core delegates to the array through `heap_rows!`, and the rows that
 /// differ between the cores are written for each.
 macro_rules! heap_storage {
-  ($pointer:ident, $zero:ident, $kind:ident, [$cfg:meta]) => {
+  ($pointer:ident, $zero:ident, $build:ident, $kind:ident, [$cfg:meta]) => {
     // The width relations of the array, so that generic code bounded by `B: FitsBits<[L; N]>` has
     // `B: FitsBits<$pointer<[L; N]>>`, and a width that the array does not hold reports the error
     // of the array.
@@ -836,8 +976,8 @@ macro_rules! heap_storage {
       #[cfg(feature = "parity-scale-codec")]
       const HEAP_BYTES: Option<usize> = heap_bytes!($pointer, [L; N]);
 
-      heap_rows!(UintCore, uint, $zero);
-      heap_storage!(@writes $kind, UintCore, cast_signed_bits, saturating_cast_signed_bits);
+      heap_rows!(UintCore, uint, $zero, $build, false);
+      heap_storage!(@writes $kind, UintCore, false, cast_signed_bits, saturating_cast_signed_bits);
 
       #[inline]
       fn fmt_pow2(
@@ -855,9 +995,33 @@ macro_rules! heap_storage {
         &self,
         rhs: &Self::Complement,
         bits: u32,
-        token: Token,
-      ) -> (Self::Inline, Ordering) {
-        <[L; N] as UintCore>::add_signed_bits(self.borrow(), rhs.borrow(), bits, token)
+        _: Token,
+      ) -> (Self, Ordering) {
+        $build(|out| {
+          <[L; N]>::mixed_into::<false, false>(Some(out), self.borrow(), rhs.borrow(), bits)
+        })
+      }
+
+      #[inline]
+      fn checked_add_signed_bits(
+        &self, rhs: &Self::Complement, bits: u32, token: Token,
+      ) -> Option<Self> {
+        if <[L; N]>::mixed_into::<false, false>(None, self.borrow(), rhs.borrow(), bits).is_eq() {
+          Some(self.add_signed_bits(rhs, bits, token).0)
+        } else {
+          None
+        }
+      }
+
+      #[inline]
+      fn saturating_add_signed_bits(&self, rhs: &Self::Complement, bits: u32, _: Token) -> Self {
+        $build(|out| {
+          let order =
+            <[L; N]>::mixed_into::<false, false>(Some(out), self.borrow(), rhs.borrow(), bits);
+          if !order.is_eq() {
+            <[L; N]>::bound_into(out, bits, false, order.is_gt());
+          }
+        }).0
       }
 
       #[inline]
@@ -865,9 +1029,33 @@ macro_rules! heap_storage {
         &self,
         rhs: &Self::Complement,
         bits: u32,
-        token: Token,
-      ) -> (Self::Inline, Ordering) {
-        <[L; N] as UintCore>::sub_signed_bits(self.borrow(), rhs.borrow(), bits, token)
+        _: Token,
+      ) -> (Self, Ordering) {
+        $build(|out| {
+          <[L; N]>::mixed_into::<true, false>(Some(out), self.borrow(), rhs.borrow(), bits)
+        })
+      }
+
+      #[inline]
+      fn checked_sub_signed_bits(
+        &self, rhs: &Self::Complement, bits: u32, token: Token,
+      ) -> Option<Self> {
+        if <[L; N]>::mixed_into::<true, false>(None, self.borrow(), rhs.borrow(), bits).is_eq() {
+          Some(self.sub_signed_bits(rhs, bits, token).0)
+        } else {
+          None
+        }
+      }
+
+      #[inline]
+      fn saturating_sub_signed_bits(&self, rhs: &Self::Complement, bits: u32, _: Token) -> Self {
+        $build(|out| {
+          let order =
+            <[L; N]>::mixed_into::<true, false>(Some(out), self.borrow(), rhs.borrow(), bits);
+          if !order.is_eq() {
+            <[L; N]>::bound_into(out, bits, false, order.is_gt());
+          }
+        }).0
       }
 
       #[inline]
@@ -875,10 +1063,15 @@ macro_rules! heap_storage {
         &self,
         rhs: &Self,
         bits: u32,
-        token: Token,
+        _: Token,
       ) -> Option<Self::Complement> {
-        <[L; N] as UintCore>::checked_signed_diff_bits(self.borrow(), rhs.borrow(), bits, token)
-          .map(int)
+        if !<[L; N]>::signed_diff_into(None, self.borrow(), rhs.borrow(), bits) {
+          return None;
+        }
+        Some($build(|out| {
+          let fits = <[L; N]>::signed_diff_into(Some(out), self.borrow(), rhs.borrow(), bits);
+          debug_assert!(fits);
+        }).0)
       }
 
       // No method of `Uint` calls the two products of a heap storage, as the rows of `Uint`
@@ -998,12 +1191,8 @@ macro_rules! heap_storage {
       }
 
       #[inline]
-      fn abs_diff(&self, rhs: &Self, token: Token) -> Self {
-        uint(<[L; N] as UintCore>::abs_diff(
-          self.borrow(),
-          rhs.borrow(),
-          token,
-        ))
+      fn abs_diff(&self, rhs: &Self, _: Token) -> Self {
+        $build(|out| <[L; N]>::abs_diff_into(out, self.borrow(), rhs.borrow(), false)).0
       }
 
       #[inline]
@@ -1141,7 +1330,7 @@ macro_rules! heap_storage {
       #[cfg(feature = "parity-scale-codec")]
       const HEAP_BYTES: Option<usize> = <Self as UintCore>::HEAP_BYTES;
 
-      heap_rows!(IntCore, int, $zero);
+      heap_rows!(IntCore, int, $zero, $build, true);
 
       #[cfg(feature = "async-graphql")]
       #[inline]
@@ -1149,7 +1338,9 @@ macro_rules! heap_storage {
         <[L; N] as IntCore>::negative_hex(digits, bits, token).map(int)
       }
 
-      heap_storage!(@writes $kind, IntCore, cast_unsigned_bits, saturating_cast_unsigned_bits);
+      heap_storage!(
+        @writes $kind, IntCore, true, cast_unsigned_bits, saturating_cast_unsigned_bits
+      );
 
       #[inline]
       fn fmt_pow2(
@@ -1174,14 +1365,23 @@ macro_rules! heap_storage {
       }
 
       #[inline]
-      fn signum(&self, token: Token) -> Self {
-        int(<[L; N] as IntCore>::signum(self.borrow(), token))
+      fn signum(&self, _: Token) -> Self {
+        $build(|out| <[L; N]>::signum_into(out, self.borrow())).0
+      }
+
+      #[inline]
+      fn saturating_neg_bits(&self, bits: u32, _: Token) -> Self {
+        $build(|out| {
+          if <[L; N]>::add_sub_bits_into::<true, true>(out, None, self.borrow(), false, bits) {
+            <[L; N]>::bound_into(out, bits, true, true);
+          }
+        }).0
       }
 
       // The magnitudes are unsigned storages, which are the pointer too.
       #[inline]
-      fn unsigned_abs(&self, token: Token) -> Self {
-        uint(<[L; N] as IntCore>::unsigned_abs(self.borrow(), token))
+      fn unsigned_abs(&self, _: Token) -> Self {
+        $build(|out| <[L; N]>::magnitude_into(out, self.borrow())).0
       }
 
       #[inline]
@@ -1189,9 +1389,34 @@ macro_rules! heap_storage {
         &self,
         rhs: &Self::Magnitude,
         bits: u32,
-        token: Token,
-      ) -> (Self::Inline, bool) {
-        <[L; N] as IntCore>::add_unsigned_bits(self.borrow(), rhs.borrow(), bits, token)
+        _: Token,
+      ) -> (Self, bool) {
+        let (value, order) = $build(|out| {
+          <[L; N]>::mixed_into::<false, true>(Some(out), self.borrow(), rhs.borrow(), bits)
+        });
+        (value, !order.is_eq())
+      }
+
+      #[inline]
+      fn checked_add_unsigned_bits(
+        &self, rhs: &Self::Magnitude, bits: u32, token: Token,
+      ) -> Option<Self> {
+        if <[L; N]>::mixed_into::<false, true>(None, self.borrow(), rhs.borrow(), bits).is_eq() {
+          Some(self.add_unsigned_bits(rhs, bits, token).0)
+        } else {
+          None
+        }
+      }
+
+      #[inline]
+      fn saturating_add_unsigned_bits(&self, rhs: &Self::Magnitude, bits: u32, _: Token) -> Self {
+        $build(|out| {
+          let order =
+            <[L; N]>::mixed_into::<false, true>(Some(out), self.borrow(), rhs.borrow(), bits);
+          if !order.is_eq() {
+            <[L; N]>::bound_into(out, bits, true, order.is_gt());
+          }
+        }).0
       }
 
       #[inline]
@@ -1199,9 +1424,34 @@ macro_rules! heap_storage {
         &self,
         rhs: &Self::Magnitude,
         bits: u32,
-        token: Token,
-      ) -> (Self::Inline, bool) {
-        <[L; N] as IntCore>::sub_unsigned_bits(self.borrow(), rhs.borrow(), bits, token)
+        _: Token,
+      ) -> (Self, bool) {
+        let (value, order) = $build(|out| {
+          <[L; N]>::mixed_into::<true, true>(Some(out), self.borrow(), rhs.borrow(), bits)
+        });
+        (value, !order.is_eq())
+      }
+
+      #[inline]
+      fn checked_sub_unsigned_bits(
+        &self, rhs: &Self::Magnitude, bits: u32, token: Token,
+      ) -> Option<Self> {
+        if <[L; N]>::mixed_into::<true, true>(None, self.borrow(), rhs.borrow(), bits).is_eq() {
+          Some(self.sub_unsigned_bits(rhs, bits, token).0)
+        } else {
+          None
+        }
+      }
+
+      #[inline]
+      fn saturating_sub_unsigned_bits(&self, rhs: &Self::Magnitude, bits: u32, _: Token) -> Self {
+        $build(|out| {
+          let order =
+            <[L; N]>::mixed_into::<true, true>(Some(out), self.borrow(), rhs.borrow(), bits);
+          if !order.is_eq() {
+            <[L; N]>::bound_into(out, bits, true, order.is_gt());
+          }
+        }).0
       }
 
       // The low half is a magnitude in an allocation of its own, as `unsigned_abs` returns it, and
@@ -1245,12 +1495,8 @@ macro_rules! heap_storage {
       }
 
       #[inline]
-      fn abs_diff(&self, rhs: &Self, token: Token) -> Self {
-        uint(<[L; N] as IntCore>::abs_diff(
-          self.borrow(),
-          rhs.borrow(),
-          token,
-        ))
+      fn abs_diff(&self, rhs: &Self, _: Token) -> Self {
+        $build(|out| <[L; N]>::abs_diff_into(out, self.borrow(), rhs.borrow(), true)).0
       }
 
       #[inline]
@@ -1342,10 +1588,21 @@ macro_rules! heap_storage {
   // A pointer that holds its value in place stores a value in its allocation, and the casts between
   // the signs, the saturating ones among them, whose storage is the pointer again, store their
   // result in the allocation that they consume.
-  (@writes in_place, $core:ident, $($cast:ident),+) => {
+  (@writes in_place, $core:ident, $signed:literal, $($cast:ident),+) => {
     #[inline]
-    fn set_inline(&mut self, value: [L; N], _: Token) {
-      *BorrowMut::<[L; N]>::borrow_mut(self) = value;
+    fn put_bit(&mut self, index: u32, set: bool, bits: u32, _: Token) {
+      <[L; N]>::set_bit_assign(self.borrow_mut(), index, set, bits, $signed);
+    }
+
+    #[cfg(feature = "num-traits")]
+    #[inline]
+    fn set_small(&mut self, one: bool, _: Token) {
+      <[L; N]>::isolate_into(self.borrow_mut(), one.then_some(0), u32::from(one), false);
+    }
+
+    #[inline]
+    fn set_inline(&mut self, value: &[L; N], _: Token) {
+      BorrowMut::<[L; N]>::borrow_mut(self).copy_from_slice(value);
     }
 
     $(
@@ -1359,10 +1616,10 @@ macro_rules! heap_storage {
   };
   // A shared pointer never writes the array that it holds, which other owners may read: a value
   // replaces the pointer with a new allocation, and so does the result of each cast.
-  (@writes shared, $core:ident, $($cast:ident),+) => {
+  (@writes shared, $core:ident, $signed:literal, $($cast:ident),+) => {
     #[inline]
-    fn set_inline(&mut self, value: [L; N], _: Token) {
-      *self = Self::new(value);
+    fn set_inline(&mut self, value: &[L; N], token: Token) {
+      *self = <Self as $core>::from_inline(value, token);
     }
 
     $(
@@ -1398,6 +1655,7 @@ macro_rules! heap_storage {
 heap_storage!(
   Box,
   boxed_zero,
+  boxed_build,
   in_place,
   [any(feature = "std", feature = "alloc")]
 );
@@ -1405,6 +1663,7 @@ heap_storage!(
 heap_storage!(
   Rc,
   rc_zero,
+  rc_build,
   shared,
   [any(feature = "std", feature = "alloc")]
 );
@@ -1412,6 +1671,7 @@ heap_storage!(
 heap_storage!(
   Arc,
   arc_zero,
+  arc_build,
   shared,
   [all(
     any(feature = "std", feature = "alloc"),
@@ -1422,6 +1682,7 @@ heap_storage!(
 heap_storage!(
   TriompheArc,
   triomphe_zero,
+  triomphe_build,
   shared,
   [all(feature = "triomphe", target_has_atomic = "ptr")]
 );

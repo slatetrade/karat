@@ -734,7 +734,7 @@ macro_rules! float_traits {
     // `Up` judges the range on the value itself, as the inherent `exact_parts` reads it.
     let integer = <R::Inline as $core>::from_float(parts, RoundingMode::Up, B::U32, Token::new())?;
     if parts.is_integer() {
-      Ok(Self::wrap(R::from_inline(integer, Token::new())))
+      Ok(Self::wrap(R::from_inline(&integer, Token::new())))
     } else {
       Err(FromFloatError::Inexact)
     }

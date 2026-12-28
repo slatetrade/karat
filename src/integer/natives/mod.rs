@@ -54,8 +54,15 @@ macro_rules! native_trait_pair {
       }
 
       #[inline]
-      fn of(repr: Self) -> Self {
-        repr
+      fn build<T>(fill: impl FnOnce(&mut Self) -> T) -> (Self, T) {
+        let mut value = 0;
+        let result = fill(&mut value);
+        (value, result)
+      }
+
+      #[inline]
+      fn of(repr: &Self) -> Self {
+        *repr
       }
 
       #[inline]
@@ -69,8 +76,8 @@ macro_rules! native_trait_pair {
       }
 
       #[inline]
-      fn store(&mut self, repr: Self) {
-        *self = repr;
+      fn store(&mut self, repr: &Self) {
+        *self = *repr;
       }
 
       #[inline]
@@ -111,8 +118,15 @@ macro_rules! native_trait_pair {
       }
 
       #[inline]
-      fn of(repr: Self) -> Self {
-        repr
+      fn build<T>(fill: impl FnOnce(&mut Self) -> T) -> (Self, T) {
+        let mut value = 0;
+        let result = fill(&mut value);
+        (value, result)
+      }
+
+      #[inline]
+      fn of(repr: &Self) -> Self {
+        *repr
       }
 
       #[inline]
@@ -126,8 +140,8 @@ macro_rules! native_trait_pair {
       }
 
       #[inline]
-      fn store(&mut self, repr: Self) {
-        *self = repr;
+      fn store(&mut self, repr: &Self) {
+        *self = *repr;
       }
 
       #[inline]

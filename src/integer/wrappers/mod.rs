@@ -702,15 +702,26 @@ fn saturating_int_neg<R: IntRepr>(value: &R::Inline, bits: u32) -> R::Inline {
 }
 
 /// Implements a binary arithmetic operator in all four value/reference combinations and all four
-/// compound assignment forms (`W`, `&W`, `T`, `&T`) by computing on the lent inline storages and
-/// storing in place on owned operands and mutable targets.
+/// compound assignment forms (`W`, `&W`, `T`, `&T`). A borrowed pair can build its result
+/// directly. Owned operands and mutable targets keep their storage.
 macro_rules! wrapper_binary_operator {
+  (@borrow $a:ident, $b:ident, $type:ident, $compute:ident, $ops:ident::$direct:ident) => {
+    $ops::$direct(&$a.0, &$b.0)
+  };
+  (@borrow $a:ident, $b:ident, $type:ident, $compute:ident) => {{
+    let value = $compute::<R>(
+      $a.0.repr.inline(Token::new()),
+      $b.0.repr.inline(Token::new()),
+      $type::<B, R>::BITS,
+    );
+    $type::wrap(R::from_inline(&value, Token::new()))
+  }};
   (
     $(#[$meta:meta])*
     $wrapper:ident<$type:ident: $repr:ident, $repr_mut:ident>;
     $op:ident $method:ident,
     $assign:ident $assign_method:ident,
-    $compute:ident
+    $compute:ident $(=> $ops:ident::$direct:ident)?
   ) => {
     impl<B: FitsBits<R>, R: $repr> $op for $wrapper<$type<B, R>> {
       type Output = Self;
@@ -723,7 +734,7 @@ macro_rules! wrapper_binary_operator {
           rhs.0.repr.inline(Token::new()),
           $type::<B, R>::BITS,
         );
-        self.0.repr.set_inline(value, Token::new());
+        self.0.repr.set_inline(&value, Token::new());
         self
       }
     }
@@ -739,7 +750,7 @@ macro_rules! wrapper_binary_operator {
           rhs.0.repr.inline(Token::new()),
           $type::<B, R>::BITS,
         );
-        self.0.repr.set_inline(value, Token::new());
+        self.0.repr.set_inline(&value, Token::new());
         self
       }
     }
@@ -755,7 +766,7 @@ macro_rules! wrapper_binary_operator {
           rhs.0.repr.inline(Token::new()),
           $type::<B, R>::BITS,
         );
-        rhs.0.repr.set_inline(value, Token::new());
+        rhs.0.repr.set_inline(&value, Token::new());
         rhs
       }
     }
@@ -766,12 +777,7 @@ macro_rules! wrapper_binary_operator {
       #[inline]
       $(#[$meta])*
       fn $method(self, rhs: &$wrapper<$type<B, R>>) -> $wrapper<$type<B, R>> {
-        let value = $compute::<R>(
-          self.0.repr.inline(Token::new()),
-          rhs.0.repr.inline(Token::new()),
-          $type::<B, R>::BITS,
-        );
-        $wrapper($type::wrap(R::from_inline(value, Token::new())))
+        $wrapper(wrapper_binary_operator!(@borrow self, rhs, $type, $compute $(, $ops::$direct)?))
       }
     }
 
@@ -784,7 +790,7 @@ macro_rules! wrapper_binary_operator {
           rhs.repr.inline(Token::new()),
           $type::<B, R>::BITS,
         );
-        self.0.repr.set_inline(value, Token::new());
+        self.0.repr.set_inline(&value, Token::new());
       }
     }
 
@@ -953,7 +959,7 @@ macro_rules! wrapping_shift_operator {
           .inline(Token::new())
           .$row(rhs, $type::<B, R>::BITS, Token::new())
           .0;
-        self.0.repr.set_inline(value, Token::new());
+        self.0.repr.set_inline(&value, Token::new());
         self
       }
     }
@@ -972,13 +978,9 @@ macro_rules! wrapping_shift_operator {
 
       #[inline]
       fn $method(self, rhs: u32) -> Wrapping<$type<B, R>> {
-        let value = self
-          .0
-          .repr
-          .inline(Token::new())
-          .$row(rhs, $type::<B, R>::BITS, Token::new())
-          .0;
-        Wrapping($type::wrap(R::from_inline(value, Token::new())))
+        Wrapping($type::wrap(
+          self.0.repr.$row(rhs, $type::<B, R>::BITS, Token::new()).0,
+        ))
       }
     }
 
@@ -1000,7 +1002,7 @@ macro_rules! wrapping_shift_operator {
           .inline(Token::new())
           .$row(rhs, $type::<B, R>::BITS, Token::new())
           .0;
-        self.0.repr.set_inline(value, Token::new());
+        self.0.repr.set_inline(&value, Token::new());
       }
     }
 
@@ -1027,7 +1029,7 @@ macro_rules! wrapping_neg_operator {
           .inline(Token::new())
           .overflowing_neg_bits($type::<B, R>::BITS, Token::new())
           .0;
-        self.0.repr.set_inline(value, Token::new());
+        self.0.repr.set_inline(&value, Token::new());
         self
       }
     }
@@ -1037,13 +1039,13 @@ macro_rules! wrapping_neg_operator {
 
       #[inline]
       fn neg(self) -> Wrapping<$type<B, R>> {
-        let value = self
-          .0
-          .repr
-          .inline(Token::new())
-          .overflowing_neg_bits($type::<B, R>::BITS, Token::new())
-          .0;
-        Wrapping($type::wrap(R::from_inline(value, Token::new())))
+        Wrapping($type::wrap(
+          self
+            .0
+            .repr
+            .overflowing_neg_bits($type::<B, R>::BITS, Token::new())
+            .0,
+        ))
       }
     }
   };
@@ -1071,7 +1073,7 @@ macro_rules! wrapper_folds {
         for value in iter {
           total = $add_step::<R>(&total, value.0.repr.inline(Token::new()), bits);
         }
-        first.0.repr.set_inline(total, Token::new());
+        first.0.repr.set_inline(&total, Token::new());
         first
       }
     }
@@ -1085,7 +1087,7 @@ macro_rules! wrapper_folds {
         for value in iter {
           total = $add_step::<R>(&total, value.0.repr.inline(Token::new()), bits);
         }
-        Self($type::wrap(R::from_inline(total, Token::new())))
+        Self($type::wrap(R::from_inline(&total, Token::new())))
       }
     }
 
@@ -1103,7 +1105,7 @@ macro_rules! wrapper_folds {
         }
         // A store can allocate, so the block goes first.
         drop(work);
-        first.0.repr.set_inline(total, Token::new());
+        first.0.repr.set_inline(&total, Token::new());
         first
       }
     }
@@ -1119,7 +1121,7 @@ macro_rules! wrapper_folds {
           total = $mul_step::<R>(&total, value.0.repr.inline(Token::new()), bits, &mut work);
         }
         drop(work);
-        Self($type::wrap(R::from_inline(total, Token::new())))
+        Self($type::wrap(R::from_inline(&total, Token::new())))
       }
     }
   };
@@ -1128,11 +1130,11 @@ macro_rules! wrapper_folds {
 // `Wrapping<Uint<B, R>>` operators and folds.
 wrapper_binary_operator!(
   Wrapping<Uint: UintRepr, UintReprMut>;
-  Add add, AddAssign add_assign, wrapping_uint_add
+  Add add, AddAssign add_assign, wrapping_uint_add => WrappingOps::wrapping_add
 );
 wrapper_binary_operator!(
   Wrapping<Uint: UintRepr, UintReprMut>;
-  Sub sub, SubAssign sub_assign, wrapping_uint_sub
+  Sub sub, SubAssign sub_assign, wrapping_uint_sub => WrappingOps::wrapping_sub
 );
 wrapper_binary_operator!(
   Wrapping<Uint: UintRepr, UintReprMut>;
@@ -1168,11 +1170,11 @@ wrapper_folds!(
 // `Wrapping<Int<B, R>>` operators and folds.
 wrapper_binary_operator!(
   Wrapping<Int: IntRepr, IntReprMut>;
-  Add add, AddAssign add_assign, wrapping_int_add
+  Add add, AddAssign add_assign, wrapping_int_add => WrappingOps::wrapping_add
 );
 wrapper_binary_operator!(
   Wrapping<Int: IntRepr, IntReprMut>;
-  Sub sub, SubAssign sub_assign, wrapping_int_sub
+  Sub sub, SubAssign sub_assign, wrapping_int_sub => WrappingOps::wrapping_sub
 );
 wrapper_binary_operator!(
   Wrapping<Int: IntRepr, IntReprMut>;
@@ -1208,11 +1210,11 @@ wrapper_folds!(
 // `Saturating<Uint<B, R>>` operators and folds (no unary `-`, no shifts).
 wrapper_binary_operator!(
   Saturating<Uint: UintRepr, UintReprMut>;
-  Add add, AddAssign add_assign, saturating_uint_add
+  Add add, AddAssign add_assign, saturating_uint_add => SaturatingOps::saturating_add
 );
 wrapper_binary_operator!(
   Saturating<Uint: UintRepr, UintReprMut>;
-  Sub sub, SubAssign sub_assign, saturating_uint_sub
+  Sub sub, SubAssign sub_assign, saturating_uint_sub => SaturatingOps::saturating_sub
 );
 wrapper_binary_operator!(
   Saturating<Uint: UintRepr, UintReprMut>;
@@ -1239,11 +1241,11 @@ wrapper_folds!(
 // `Saturating<Int<B, R>>` operators and folds (with saturating unary `-`, no shifts).
 wrapper_binary_operator!(
   Saturating<Int: IntRepr, IntReprMut>;
-  Add add, AddAssign add_assign, saturating_int_add
+  Add add, AddAssign add_assign, saturating_int_add => SaturatingOps::saturating_add
 );
 wrapper_binary_operator!(
   Saturating<Int: IntRepr, IntReprMut>;
-  Sub sub, SubAssign sub_assign, saturating_int_sub
+  Sub sub, SubAssign sub_assign, saturating_int_sub => SaturatingOps::saturating_sub
 );
 wrapper_binary_operator!(
   Saturating<Int: IntRepr, IntReprMut>;
@@ -1273,7 +1275,7 @@ impl<B: FitsBits<R>, R: IntRepr> Neg for Saturating<Int<B, R>> {
   #[inline]
   fn neg(mut self) -> Self {
     let value = saturating_int_neg::<R>(self.0.repr.inline(Token::new()), Int::<B, R>::BITS);
-    self.0.repr.set_inline(value, Token::new());
+    self.0.repr.set_inline(&value, Token::new());
     self
   }
 }
@@ -1283,8 +1285,12 @@ impl<B: FitsBits<R>, R: IntRepr> Neg for &Saturating<Int<B, R>> {
 
   #[inline]
   fn neg(self) -> Saturating<Int<B, R>> {
-    let value = saturating_int_neg::<R>(self.0.repr.inline(Token::new()), Int::<B, R>::BITS);
-    Saturating(Int::wrap(R::from_inline(value, Token::new())))
+    Saturating(Int::wrap(
+      self
+        .0
+        .repr
+        .saturating_neg_bits(Int::<B, R>::BITS, Token::new()),
+    ))
   }
 }
 

@@ -401,7 +401,7 @@ macro_rules! integer_text {
         ) {
           return Err(DbError::NotCanonical);
         }
-        let $value = <$integers as $core>::from_inline(inline, Token::new());
+        let $value = <$integers as $core>::from_inline(&inline, Token::new());
         Ok($build)
       }
     }

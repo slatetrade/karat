@@ -217,7 +217,7 @@ where
     if reject_zero && repr.is_zero(Token::new()) {
       return Err(parse_errors::ZERO);
     }
-    Ok(Uint::wrap(R::from_inline(repr, Token::new())))
+    Ok(Uint::wrap(R::from_inline(&repr, Token::new())))
   })
 }
 
@@ -236,7 +236,7 @@ where
     if reject_zero && repr.is_zero(Token::new()) {
       return Err(parse_errors::ZERO);
     }
-    Ok(Int::wrap(R::from_inline(repr, Token::new())))
+    Ok(Int::wrap(R::from_inline(&repr, Token::new())))
   })
 }
 

@@ -1195,7 +1195,7 @@ macro_rules! byte_traits {
           x
         } else {
           let swapped = x.repr.inline(Token::new()).swap_bytes_bits(B::U32, Token::new());
-          x.repr.set_inline(swapped, Token::new());
+          x.repr.set_inline(&swapped, Token::new());
           x
         }
       }
@@ -1204,7 +1204,7 @@ macro_rules! byte_traits {
       fn from_le(mut x: Self) -> Self {
         if cfg!(target_endian = "big") {
           let swapped = x.repr.inline(Token::new()).swap_bytes_bits(B::U32, Token::new());
-          x.repr.set_inline(swapped, Token::new());
+          x.repr.set_inline(&swapped, Token::new());
           x
         } else {
           x

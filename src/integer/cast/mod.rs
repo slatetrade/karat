@@ -893,7 +893,7 @@ macro_rules! nonzero_participants {
         if integer.is_zero(Token::new()) {
           return None;
         }
-        let repr = <R::Integer as $core>::from_inline(integer, Token::new());
+        let repr = <R::Integer as $core>::from_inline(&integer, Token::new());
         Some(Self {
           value: $integer::wrap(repr.known_nonzero(Token::new())),
         })

@@ -1453,7 +1453,7 @@ impl<B: FitsBits<R::Integer>, R: NonZeroUintRepr> RuintDigits for NonZeroUint<B,
     if value.is_zero(Token::new()) {
       return Err(parse_errors::ZERO);
     }
-    let repr = <R::Integer as UintCore>::from_inline(value, Token::new());
+    let repr = <R::Integer as UintCore>::from_inline(&value, Token::new());
     Ok(<Self as Parts>::known(Uint::wrap(repr)))
   }
 }

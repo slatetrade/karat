@@ -222,9 +222,12 @@ macro_rules! integer_bits_table {
       /// native method is unstable ([#144336](https://github.com/rust-lang/rust/issues/144336)),
       /// and this one follows it.
       fn shl_exact(&self, rhs: u32) -> Option<Self>
+        => storage {
+          self.repr.shl_exact_bits(rhs, Self::BITS, Token::new()).map(Self::wrap)
+        }
         = prim shl_exact_bits(self; rhs, Self::BITS) as shifted {
           match shifted {
-            Some(shifted) => Some(Self::of(shifted)),
+            Some(shifted) => Some(Self::of(&shifted)),
             None => None,
           }
         }
@@ -234,9 +237,12 @@ macro_rules! integer_bits_table {
       /// method is unstable ([#144336](https://github.com/rust-lang/rust/issues/144336)), and this
       /// one follows it.
       fn shr_exact(&self, rhs: u32) -> Option<Self>
+        => storage {
+          self.repr.shr_exact_bits(rhs, Self::BITS, Token::new()).map(Self::wrap)
+        }
         = prim shr_exact_bits(self; rhs, Self::BITS) as shifted {
           match shifted {
-            Some(shifted) => Some(Self::of(shifted)),
+            Some(shifted) => Some(Self::of(&shifted)),
             None => None,
           }
         }
@@ -257,9 +263,15 @@ macro_rules! integer_bits_table {
       /// width cannot be written.
       #[track_caller]
       fn set_bit(&mut self, index: u32, value: bool)
+        => storage {
+          if index >= Self::BITS {
+            $crate::integer::arithmetic::domain::bit_index();
+          }
+          self.repr.put_bit(index, value, Self::BITS, Token::new());
+        }
         = prim with_bit(self; index, value, Self::BITS) as changed {
           match changed {
-            Some(changed) => self.store(changed),
+            Some(changed) => self.store(&changed),
             None => $crate::integer::arithmetic::domain::bit_index(),
           }
         }
@@ -636,7 +648,7 @@ macro_rules! bit_operator {
       #[inline]
       fn $method(mut self, rhs: Self) -> Self {
         let value = bit_operator!(@combine self.repr, rhs.repr, $primitive);
-        self.repr.set_inline(value, Token::new());
+        self.repr.set_inline(&value, Token::new());
         self
       }
     }
@@ -647,7 +659,7 @@ macro_rules! bit_operator {
       #[inline]
       fn $method(mut self, rhs: &Self) -> Self {
         let value = bit_operator!(@combine self.repr, rhs.repr, $primitive);
-        self.repr.set_inline(value, Token::new());
+        self.repr.set_inline(&value, Token::new());
         self
       }
     }
@@ -658,7 +670,7 @@ macro_rules! bit_operator {
       #[inline]
       fn $method(self, mut rhs: $type<B, R>) -> $type<B, R> {
         let value = bit_operator!(@combine self.repr, rhs.repr, $primitive);
-        rhs.repr.set_inline(value, Token::new());
+        rhs.repr.set_inline(&value, Token::new());
         rhs
       }
     }
@@ -683,7 +695,7 @@ macro_rules! bit_operator {
       #[inline]
       fn $assign_method(&mut self, rhs: &Self) {
         let value = bit_operator!(@combine self.repr, rhs.repr, $primitive);
-        self.repr.set_inline(value, Token::new());
+        self.repr.set_inline(&value, Token::new());
       }
     }
   };
@@ -727,7 +739,7 @@ macro_rules! not_operator {
           .repr
           .inline(Token::new())
           .not_bits(Self::BITS, Token::new());
-        self.repr.set_inline(value, Token::new());
+        self.repr.set_inline(&value, Token::new());
         self
       }
     }
@@ -837,7 +849,7 @@ macro_rules! shift_operator {
       fn $method(mut self, rhs: $amount) -> Self {
         let value =
           shift_operator!(@shifted self.repr, rhs, $reduce as $wide, Self::BITS, $row, $forward);
-        self.repr.set_inline(value, Token::new());
+        self.repr.set_inline(&value, Token::new());
         self
       }
     }
@@ -858,7 +870,7 @@ macro_rules! shift_operator {
       fn $assign_method(&mut self, rhs: $amount) {
         let value =
           shift_operator!(@shifted self.repr, rhs, $reduce as $wide, Self::BITS, $row, $forward);
-        self.repr.set_inline(value, Token::new());
+        self.repr.set_inline(&value, Token::new());
       }
     }
 

@@ -108,7 +108,7 @@ macro_rules! integers {
           return Err(ArchiveError::Zero);
         }
         Ok(Self::known($int::wrap(R::Integer::from_inline(
-          inline,
+          &inline,
           Token::new(),
         ))))
       }

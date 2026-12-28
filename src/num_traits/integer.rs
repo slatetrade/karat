@@ -13,9 +13,7 @@ use typenum::{IsGreater, NonZero, True, U1};
 use crate::{
   BoundedCastFrom, CheckedCastFrom, CheckedOps, Int, IntegerFloat, IntegerMath, Saturating,
   SaturatingOps, SignedFixedInteger, Uint, WrappingOps,
-  integer::{
-    check_radix, domain, overflow, signed_inline_one, signed_one, unsigned_inline_one, unsigned_one,
-  },
+  integer::{check_radix, domain, overflow, signed_one, unsigned_one},
   layout::Token,
   width::{FitsBits, InlineIntRepr, InlineUintRepr, IntCore, IntRepr, UintCore, UintRepr},
 };
@@ -28,8 +26,7 @@ macro_rules! impl_integer_common {
     $core:ident,
     $inline_repr:ident,
     [$($one_bound:tt)+],
-    $one_fn:ident,
-    $inline_one_fn:ident
+    $one_fn:ident
   ) => {
     #[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
     impl<B: FitsBits<R>, R: $repr> Zero for $type<B, R> {
@@ -40,9 +37,7 @@ macro_rules! impl_integer_common {
 
       #[inline]
       fn set_zero(&mut self) {
-        self
-          .repr
-          .set_inline(<R::Inline as $core>::zero(Token::new()), Token::new());
+        <R as $core>::set_small(&mut self.repr, false, Token::new());
       }
 
       #[inline]
@@ -65,9 +60,7 @@ macro_rules! impl_integer_common {
 
       #[inline]
       fn set_one(&mut self) {
-        self
-          .repr
-          .set_inline($inline_one_fn::<B, R>(), Token::new());
+        <R as $core>::set_small(&mut self.repr, true, Token::new());
       }
 
       #[inline]
@@ -208,8 +201,8 @@ macro_rules! impl_integer_common {
         );
         match division {
           Some((quotient, remainder, false)) => (
-            Self::wrap(R::from_inline(quotient, Token::new())),
-            Self::wrap(R::from_inline(remainder, Token::new())),
+            Self::wrap(R::from_inline(&quotient, Token::new())),
+            Self::wrap(R::from_inline(&remainder, Token::new())),
           ),
           Some((_, _, true)) => overflow::div(),
           None => domain::div_by_zero(),
@@ -239,8 +232,8 @@ macro_rules! impl_integer_common {
         );
         match division {
           Some((quotient, remainder, false)) => Some((
-            Self::wrap(R::from_inline(quotient, Token::new())),
-            Self::wrap(R::from_inline(remainder, Token::new())),
+            Self::wrap(R::from_inline(&quotient, Token::new())),
+            Self::wrap(R::from_inline(&remainder, Token::new())),
           )),
           _ => None,
         }
@@ -353,7 +346,7 @@ macro_rules! impl_integer_common {
         if overflows {
           overflow::forward_pow();
         }
-        self.repr.set_inline(power, Token::new());
+        self.repr.set_inline(&power, Token::new());
         self
       }
     }
@@ -562,8 +555,7 @@ impl_integer_common!(
   UintCore,
   InlineUintRepr,
   [NonZero],
-  unsigned_one,
-  unsigned_inline_one
+  unsigned_one
 );
 impl_integer_common!(
   Int,
@@ -571,20 +563,19 @@ impl_integer_common!(
   IntCore,
   InlineIntRepr,
   [IsGreater<U1, Output = True>],
-  signed_one,
-  signed_inline_one
+  signed_one
 );
 
 #[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
 impl<B: FitsBits<R>, R: UintRepr> Bounded for Uint<B, R> {
   #[inline]
   fn min_value() -> Self {
-    Self::wrap(R::zero(Token::new()))
+    Self::wrap(R::bound_bits(B::U32, false, Token::new()))
   }
 
   #[inline]
   fn max_value() -> Self {
-    Self::wrap(R::from_words(|_| u64::MAX, B::U32, Token::new()))
+    Self::wrap(R::bound_bits(B::U32, true, Token::new()))
   }
 }
 
@@ -592,40 +583,12 @@ impl<B: FitsBits<R>, R: UintRepr> Bounded for Uint<B, R> {
 impl<B: FitsBits<R>, R: IntRepr> Bounded for Int<B, R> {
   #[inline]
   fn min_value() -> Self {
-    if B::U32 == 0 {
-      return Self::wrap(R::zero(Token::new()));
-    }
-    let sign_bit = B::U32 - 1;
-    let sign_word = (sign_bit / 64) as usize;
-    let sign_mask = 1u64 << (sign_bit % 64);
-    Self::wrap(R::from_words(
-      |index| if index == sign_word { sign_mask } else { 0 },
-      B::U32,
-      Token::new(),
-    ))
+    Self::wrap(R::bound_bits(B::U32, false, Token::new()))
   }
 
   #[inline]
   fn max_value() -> Self {
-    if B::U32 <= 1 {
-      return Self::wrap(R::zero(Token::new()));
-    }
-    let top_bit = B::U32 - 1;
-    let top_word = (top_bit / 64) as usize;
-    let top_mask = (1u64 << (top_bit % 64)) - 1;
-    Self::wrap(R::from_words(
-      |index| {
-        if index < top_word {
-          u64::MAX
-        } else if index == top_word {
-          top_mask
-        } else {
-          0
-        }
-      },
-      B::U32,
-      Token::new(),
-    ))
+    Self::wrap(R::bound_bits(B::U32, true, Token::new()))
   }
 }
 

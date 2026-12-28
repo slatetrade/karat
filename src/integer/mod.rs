@@ -9,9 +9,7 @@ use core::{
 };
 
 #[cfg(feature = "num-traits")]
-pub(crate) use arithmetic::{
-  domain, overflow, signed_inline_one, signed_one, unsigned_inline_one, unsigned_one,
-};
+pub(crate) use arithmetic::{domain, overflow, signed_one, unsigned_one};
 pub use bits::FieldOf;
 pub(crate) use bytes::byte_count;
 pub use bytes::{ByteArray, FromByteArray, IntegerByteOrder, IntegerBytes};
@@ -218,8 +216,10 @@ mod wrappers;
 /// heap storage of any widths and signs, and the functions of the cast traits take a borrowed
 /// source, as in `u256::widen_from(&x)`, which copies the limbs and leaves `x` whole.
 ///
-/// Results cross the stack by value. Integer input and decimal output can move their working
-/// space to the heap.
+/// Bit operations, shifts, rotations, byte swaps, midpoints, absolute differences and wrapping,
+/// overflowing and saturating addition and subtraction can fill a fresh heap result directly.
+/// Other results can cross the stack by value. Integer input and decimal output can move their
+/// working space to the heap.
 /// The [stack table](crate#stack) gives measured examples at each width. Multiplication,
 /// division, remainder, exponentiation, [`isqrt`](Self::isqrt), [`nth_root`](Self::nth_root),
 /// [`ilog`](Self::ilog), [`ilog10`](Self::ilog10), greatest common divisor, least common multiple,
@@ -2217,8 +2217,8 @@ macro_rules! array_integers {
 
       /// Wraps `repr`, the storage that a row computes from the storages of its operands.
       #[inline]
-      const fn of(repr: [$limb; N]) -> Self {
-        Self::wrap(repr)
+      const fn of(repr: &[$limb; N]) -> Self {
+        Self::wrap(*repr)
       }
 
       /// Wraps `repr`, the signed storage that a mixed-sign row computes.
@@ -2235,8 +2235,8 @@ macro_rules! array_integers {
 
       /// Stores `repr`, the storage that a row computes from the storage of the value.
       #[inline]
-      const fn store(&mut self, repr: [$limb; N]) {
-        self.repr = repr;
+      const fn store(&mut self, repr: &[$limb; N]) {
+        self.repr = *repr;
       }
 
       /// Returns `true` if `repr`, a storage that a row computes, holds zero.
@@ -2551,8 +2551,8 @@ macro_rules! array_integers {
 
       /// Wraps `repr`, the storage that a row computes from the storages of its operands.
       #[inline]
-      const fn of(repr: [$limb; N]) -> Self {
-        Self::wrap(repr)
+      const fn of(repr: &[$limb; N]) -> Self {
+        Self::wrap(*repr)
       }
 
       /// Wraps `repr`, the unsigned storage that a mixed-sign row computes.
@@ -2569,8 +2569,8 @@ macro_rules! array_integers {
 
       /// Stores `repr`, the storage that a row computes from the storage of the value.
       #[inline]
-      const fn store(&mut self, repr: [$limb; N]) {
-        self.repr = repr;
+      const fn store(&mut self, repr: &[$limb; N]) {
+        self.repr = *repr;
       }
 
       /// Returns `true` if `repr`, a storage that a row computes, holds zero.
@@ -3034,8 +3034,8 @@ macro_rules! native_integers {
 
       /// Wraps `repr`, the storage that a row computes from the storages of its operands.
       #[inline]
-      const fn of(repr: $uint) -> Self {
-        Self::wrap(repr)
+      const fn of(repr: &$uint) -> Self {
+        Self::wrap(*repr)
       }
 
       /// Wraps `repr`, the signed storage that a mixed-sign row computes.
@@ -3052,8 +3052,8 @@ macro_rules! native_integers {
 
       /// Stores `repr`, the storage that a row computes from the storage of the value.
       #[inline]
-      const fn store(&mut self, repr: $uint) {
-        self.repr = repr;
+      const fn store(&mut self, repr: &$uint) {
+        self.repr = *repr;
       }
 
       /// Returns `true` if `repr`, a storage that a row computes, holds zero.
@@ -3379,8 +3379,8 @@ macro_rules! native_integers {
 
       /// Wraps `repr`, the storage that a row computes from the storages of its operands.
       #[inline]
-      const fn of(repr: $int) -> Self {
-        Self::wrap(repr)
+      const fn of(repr: &$int) -> Self {
+        Self::wrap(*repr)
       }
 
       /// Wraps `repr`, the unsigned storage that a mixed-sign row computes.
@@ -3397,8 +3397,8 @@ macro_rules! native_integers {
 
       /// Stores `repr`, the storage that a row computes from the storage of the value.
       #[inline]
-      const fn store(&mut self, repr: $int) {
-        self.repr = repr;
+      const fn store(&mut self, repr: &$int) {
+        self.repr = *repr;
       }
 
       /// Returns `true` if `repr`, a storage that a row computes, holds zero.

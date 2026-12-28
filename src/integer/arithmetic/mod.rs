@@ -83,7 +83,7 @@ macro_rules! overflowing_table {
       fn overflowing_div(&self, rhs: &Self) -> (Self, bool)
         = prim div_rem_bits(self, rhs; Self::BITS) as division {
           match division {
-            Some((quotient, _, overflow)) => (Self::of(quotient), overflow),
+            Some((quotient, _, overflow)) => (Self::of(&quotient), overflow),
             None => $crate::integer::arithmetic::domain::div_by_zero(),
           }
         }
@@ -99,7 +99,7 @@ macro_rules! overflowing_table {
       fn overflowing_rem(&self, rhs: &Self) -> (Self, bool)
         = prim div_rem_bits(self, rhs; Self::BITS) as division {
           match division {
-            Some((_, remainder, overflow)) => (Self::of(remainder), overflow),
+            Some((_, remainder, overflow)) => (Self::of(&remainder), overflow),
             None => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
         }
@@ -116,7 +116,7 @@ macro_rules! overflowing_table {
       fn overflowing_div_euclid(&self, rhs: &Self) -> (Self, bool)
         = prim div_rem_euclid_bits(self, rhs; Self::BITS) as division {
           match division {
-            Some((quotient, _, overflow)) => (Self::of(quotient), overflow),
+            Some((quotient, _, overflow)) => (Self::of(&quotient), overflow),
             None => $crate::integer::arithmetic::domain::div_by_zero(),
           }
         }
@@ -132,7 +132,7 @@ macro_rules! overflowing_table {
       fn overflowing_rem_euclid(&self, rhs: &Self) -> (Self, bool)
         = prim div_rem_euclid_bits(self, rhs; Self::BITS) as division {
           match division {
-            Some((_, remainder, overflow)) => (Self::of(remainder), overflow),
+            Some((_, remainder, overflow)) => (Self::of(&remainder), overflow),
             None => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
         }
@@ -186,7 +186,7 @@ macro_rules! checked_table {
       fn checked_add(&self, rhs: &Self) -> Option<Self>
         = prim overflowing_add_bits(self, rhs; Self::BITS) as sum {
           match sum {
-            (sum, false) => Some(Self::of(sum)),
+            (sum, false) => Some(Self::of(&sum)),
             (_, true) => None,
           }
         }
@@ -196,7 +196,7 @@ macro_rules! checked_table {
       fn checked_sub(&self, rhs: &Self) -> Option<Self>
         = prim overflowing_sub_bits(self, rhs; Self::BITS) as difference {
           match difference {
-            (difference, false) => Some(Self::of(difference)),
+            (difference, false) => Some(Self::of(&difference)),
             (_, true) => None,
           }
         }
@@ -206,7 +206,7 @@ macro_rules! checked_table {
       fn checked_mul(&self, rhs: &Self) -> Option<Self>
         = prim checked_mul_bits(self, rhs; Self::BITS) as product {
           match product {
-            Some(product) => Some(Self::of(product)),
+            Some(product) => Some(Self::of(&product)),
             None => None,
           }
         }
@@ -217,7 +217,7 @@ macro_rules! checked_table {
       fn checked_neg(&self) -> Option<Self>
         = prim overflowing_neg_bits(self; Self::BITS) as negated {
           match negated {
-            (negated, false) => Some(Self::of(negated)),
+            (negated, false) => Some(Self::of(&negated)),
             (_, true) => None,
           }
         }
@@ -228,7 +228,7 @@ macro_rules! checked_table {
       fn checked_div(&self, rhs: &Self) -> Option<Self>
         = prim div_rem_bits(self, rhs; Self::BITS) as division {
           match division {
-            Some((quotient, _, false)) => Some(Self::of(quotient)),
+            Some((quotient, _, false)) => Some(Self::of(&quotient)),
             _ => None,
           }
         }
@@ -239,7 +239,7 @@ macro_rules! checked_table {
       fn checked_rem(&self, rhs: &Self) -> Option<Self>
         = prim div_rem_bits(self, rhs; Self::BITS) as division {
           match division {
-            Some((_, remainder, false)) => Some(Self::of(remainder)),
+            Some((_, remainder, false)) => Some(Self::of(&remainder)),
             _ => None,
           }
         }
@@ -250,7 +250,7 @@ macro_rules! checked_table {
       fn checked_div_euclid(&self, rhs: &Self) -> Option<Self>
         = prim div_rem_euclid_bits(self, rhs; Self::BITS) as division {
           match division {
-            Some((quotient, _, false)) => Some(Self::of(quotient)),
+            Some((quotient, _, false)) => Some(Self::of(&quotient)),
             _ => None,
           }
         }
@@ -261,7 +261,7 @@ macro_rules! checked_table {
       fn checked_rem_euclid(&self, rhs: &Self) -> Option<Self>
         = prim div_rem_euclid_bits(self, rhs; Self::BITS) as division {
           match division {
-            Some((_, remainder, false)) => Some(Self::of(remainder)),
+            Some((_, remainder, false)) => Some(Self::of(&remainder)),
             _ => None,
           }
         }
@@ -271,7 +271,7 @@ macro_rules! checked_table {
       fn checked_pow(&self, exp: u32) -> Option<Self>
         = prim checked_pow_bits(self; exp, Self::BITS) as power {
           match power {
-            Some(power) => Some(Self::of(power)),
+            Some(power) => Some(Self::of(&power)),
             None => None,
           }
         }
@@ -280,9 +280,16 @@ macro_rules! checked_table {
       /// is at zero bits. The bits shifted out at the top are lost, as for the native method;
       /// [`shl_exact`](crate::IntegerBits::shl_exact) returns `None` for them instead.
       fn checked_shl(&self, rhs: u32) -> Option<Self>
+        => storage {
+          if rhs >= Self::BITS {
+            None
+          } else {
+            Some(Self::wrap(self.repr.unbounded_shl_bits(rhs, Self::BITS, Token::new())))
+          }
+        }
         = prim overflowing_shl_bits(self; rhs, Self::BITS) as shifted {
           match shifted {
-            (shifted, false) => Some(Self::of(shifted)),
+            (shifted, false) => Some(Self::of(&shifted)),
             (_, true) => None,
           }
         }
@@ -290,9 +297,16 @@ macro_rules! checked_table {
       /// Checked shift right: `self >> rhs`, arithmetic for `Int`, or `None` if `rhs` is `Bits`
       /// or more, as every amount is at zero bits.
       fn checked_shr(&self, rhs: u32) -> Option<Self>
+        => storage {
+          if rhs >= Self::BITS {
+            None
+          } else {
+            Some(Self::wrap(self.repr.unbounded_shr_bits(rhs, Self::BITS, Token::new())))
+          }
+        }
         = prim overflowing_shr_bits(self; rhs, Self::BITS) as shifted {
           match shifted {
-            (shifted, false) => Some(Self::of(shifted)),
+            (shifted, false) => Some(Self::of(&shifted)),
             (_, true) => None,
           }
         }
@@ -303,7 +317,7 @@ macro_rules! checked_table {
       fn checked_next_multiple_of(&self, rhs: &Self) -> Option<Self>
         = prim next_multiple_of_bits(self, rhs; Self::BITS) as multiple {
           match multiple {
-            Some((multiple, false)) => Some(Self::of(multiple)),
+            Some((multiple, false)) => Some(Self::of(&multiple)),
             _ => None,
           }
         }
@@ -314,7 +328,7 @@ macro_rules! checked_table {
       fn checked_div_exact(&self, rhs: &Self) -> Option<Self>
         = prim checked_div_exact_bits(self, rhs; Self::BITS) as quotient {
           match quotient {
-            Some(quotient) => Some(Self::of(quotient)),
+            Some(quotient) => Some(Self::of(&quotient)),
             None => None,
           }
         }
@@ -426,7 +440,11 @@ macro_rules! saturating_table {
     $callback! { $args
       /// Saturating addition: `self + rhs`, or the bound of the range of the type that the sum
       /// passes.
-      fn saturating_add(&self, rhs: &Self) -> Self {
+      fn saturating_add(&self, rhs: &Self) -> Self
+        => storage {
+          Self::wrap(self.repr.saturating_add_bits(&rhs.repr, Self::BITS, Token::new()))
+        }
+      {
         match self.checked_add(rhs) {
           Some(sum) => sum,
           None => Self::bound(true),
@@ -435,7 +453,11 @@ macro_rules! saturating_table {
 
       /// Saturating subtraction: `self - rhs`, or the bound of the range of the type that the
       /// difference passes.
-      fn saturating_sub(&self, rhs: &Self) -> Self {
+      fn saturating_sub(&self, rhs: &Self) -> Self
+        => storage {
+          Self::wrap(self.repr.saturating_sub_bits(&rhs.repr, Self::BITS, Token::new()))
+        }
+      {
         match self.checked_sub(rhs) {
           Some(difference) => difference,
           None => Self::bound(false),
@@ -462,7 +484,7 @@ macro_rules! saturating_table {
       fn saturating_div(&self, rhs: &Self) -> Self
         = prim div_rem_bits(self, rhs; Self::BITS) as division {
           match division {
-            Some((quotient, _, false)) => Self::of(quotient),
+            Some((quotient, _, false)) => Self::of(&quotient),
             Some((_, _, true)) => Self::bound(true),
             None => $crate::integer::arithmetic::domain::div_by_zero(),
           }
@@ -482,7 +504,11 @@ macro_rules! saturating_table {
     $callback! { $args
       /// Saturating addition: `self + rhs`, or the bound of the range of the type that the sum
       /// passes.
-      fn saturating_add(&self, rhs: &Self) -> Self {
+      fn saturating_add(&self, rhs: &Self) -> Self
+        => storage {
+          Self::wrap(self.repr.saturating_add_bits(&rhs.repr, Self::BITS, Token::new()))
+        }
+      {
         match self.checked_add(rhs) {
           Some(sum) => sum,
           // The sum passes `MIN` exactly when `rhs` is negative.
@@ -498,7 +524,11 @@ macro_rules! saturating_table {
 
       /// Saturating subtraction: `self - rhs`, or the bound of the range of the type that the
       /// difference passes.
-      fn saturating_sub(&self, rhs: &Self) -> Self {
+      fn saturating_sub(&self, rhs: &Self) -> Self
+        => storage {
+          Self::wrap(self.repr.saturating_sub_bits(&rhs.repr, Self::BITS, Token::new()))
+        }
+      {
         match self.checked_sub(rhs) {
           Some(difference) => difference,
           // The difference passes `MAX` exactly when `rhs` is negative.
@@ -540,7 +570,7 @@ macro_rules! saturating_table {
       fn saturating_div(&self, rhs: &Self) -> Self
         = prim div_rem_bits(self, rhs; Self::BITS) as division {
           match division {
-            Some((quotient, _, false)) => Self::of(quotient),
+            Some((quotient, _, false)) => Self::of(&quotient),
             Some((_, _, true)) => Self::bound(true),
             None => $crate::integer::arithmetic::domain::div_by_zero(),
           }
@@ -638,7 +668,7 @@ macro_rules! strict_table {
       fn strict_div(&self, rhs: &Self) -> Self
         = prim div_rem_bits(self, rhs; Self::BITS) as division {
           match division {
-            Some((quotient, _, false)) => Self::of(quotient),
+            Some((quotient, _, false)) => Self::of(&quotient),
             Some((_, _, true)) => $crate::integer::arithmetic::overflow::div(),
             None => $crate::integer::arithmetic::domain::div_by_zero(),
           }
@@ -655,7 +685,7 @@ macro_rules! strict_table {
       fn strict_rem(&self, rhs: &Self) -> Self
         = prim div_rem_bits(self, rhs; Self::BITS) as division {
           match division {
-            Some((_, remainder, false)) => Self::of(remainder),
+            Some((_, remainder, false)) => Self::of(&remainder),
             Some((_, _, true)) => $crate::integer::arithmetic::overflow::rem(),
             None => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
@@ -672,7 +702,7 @@ macro_rules! strict_table {
       fn strict_div_euclid(&self, rhs: &Self) -> Self
         = prim div_rem_euclid_bits(self, rhs; Self::BITS) as division {
           match division {
-            Some((quotient, _, false)) => Self::of(quotient),
+            Some((quotient, _, false)) => Self::of(&quotient),
             Some((_, _, true)) => $crate::integer::arithmetic::overflow::div(),
             None => $crate::integer::arithmetic::domain::div_by_zero(),
           }
@@ -689,7 +719,7 @@ macro_rules! strict_table {
       fn strict_rem_euclid(&self, rhs: &Self) -> Self
         = prim div_rem_euclid_bits(self, rhs; Self::BITS) as division {
           match division {
-            Some((_, remainder, false)) => Self::of(remainder),
+            Some((_, remainder, false)) => Self::of(&remainder),
             Some((_, _, true)) => $crate::integer::arithmetic::overflow::rem(),
             None => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
@@ -766,7 +796,11 @@ macro_rules! int_sign_table {
     $callback! { $args
       /// Saturating negation: `-self`, or `MAX` if the negation is outside the range of the type,
       /// as it is for `MIN`, except at zero bits, where `MIN` is zero.
-      fn saturating_neg(&self) -> Self {
+      fn saturating_neg(&self) -> Self
+        => storage {
+          Self::wrap(self.repr.saturating_neg_bits(Self::BITS, Token::new()))
+        }
+      {
         match self.checked_neg() {
           Some(negated) => negated,
           None => Self::bound(true),
@@ -803,9 +837,10 @@ macro_rules! int_sign_table {
       /// Saturating absolute value: `|self|`, or `MAX` if it is outside the range of the type, as
       /// it is for `MIN`, except at zero bits, where `MIN` is zero.
       fn saturating_abs(&self) -> Self {
-        match self.checked_abs() {
-          Some(abs) => abs,
-          None => Self::bound(true),
+        if self.is_negative() {
+          self.saturating_neg()
+        } else {
+          self.duplicate()
         }
       }
 
@@ -864,7 +899,7 @@ macro_rules! uint_wide_table {
       fn carrying_mul(&self, rhs: &Self, carry: &Self) -> (Self, Self)
         = prim carrying_mul_bits(self, rhs, carry; Self::BITS) as halves {
           let (low, high) = halves;
-          (Self::of(low), Self::of(high))
+          (Self::of(&low), Self::of(&high))
         }
 
       /// Multiplication with a carry and an addend: the low and the high half of
@@ -876,7 +911,7 @@ macro_rules! uint_wide_table {
       fn carrying_mul_add(&self, rhs: &Self, carry: &Self, add: &Self) -> (Self, Self)
         = prim carrying_mul_add_bits(self, rhs, carry, add; Self::BITS) as halves {
           let (low, high) = halves;
-          (Self::of(low), Self::of(high))
+          (Self::of(&low), Self::of(&high))
         }
     }
   };
@@ -914,7 +949,7 @@ macro_rules! int_wide_table {
       fn carrying_mul(&self, rhs: &Self, carry: &Self) -> (cast_other!($args, Unsigned), Self)
         = prim storage carrying_mul_bits(self, rhs, carry; Self::BITS) as halves {
           let (low, high) = halves;
-          (Self::complement(low), Self::of(high))
+          (Self::complement(low), Self::of(&high))
         }
 
       /// Multiplication with a carry and an addend: the low and the high half of
@@ -930,7 +965,7 @@ macro_rules! int_wide_table {
       ) -> (cast_other!($args, Unsigned), Self)
         = prim storage carrying_mul_add_bits(self, rhs, carry, add; Self::BITS) as halves {
           let (low, high) = halves;
-          (Self::complement(low), Self::of(high))
+          (Self::complement(low), Self::of(&high))
         }
     }
   };
@@ -946,9 +981,12 @@ macro_rules! uint_mixed_table {
       /// Checked addition with a signed integer: `self + rhs`, or `None` if the sum is outside
       /// the range of the type.
       fn checked_add_signed(&self, rhs: &cast_other!($args, Signed)) -> Option<Self>
+        => storage {
+          self.repr.checked_add_signed_bits(&rhs.repr, Self::BITS, Token::new()).map(Self::wrap)
+        }
         = prim storage add_signed_bits(self, rhs; Self::BITS) as sum {
           match sum {
-            (sum, ::core::cmp::Ordering::Equal) => Some(Self::of(sum)),
+            (sum, ::core::cmp::Ordering::Equal) => Some(Self::of(&sum)),
             _ => None,
           }
         }
@@ -956,9 +994,13 @@ macro_rules! uint_mixed_table {
       /// Overflowing addition with a signed integer: `self + rhs` modulo `2^Bits`, within the
       /// range of the type, and whether the exact sum is outside that range.
       fn overflowing_add_signed(&self, rhs: &cast_other!($args, Signed)) -> (Self, bool)
+        => storage {
+          let (value, flag) = self.repr.add_signed_bits(&rhs.repr, Self::BITS, Token::new());
+          (Self::wrap(value), !flag.is_eq())
+        }
         = prim storage add_signed_bits(self, rhs; Self::BITS) as sum {
           let (sum, order) = sum;
-          (Self::of(sum), !order.is_eq())
+          (Self::of(&sum), !order.is_eq())
         }
 
       /// Wrapping addition with a signed integer: `self + rhs` modulo `2^Bits`, within the range
@@ -970,9 +1012,12 @@ macro_rules! uint_mixed_table {
       /// Saturating addition with a signed integer: `self + rhs`, or the bound of the range of
       /// the type that the sum passes: `MIN`, which is zero, below zero, and `MAX` above `MAX`.
       fn saturating_add_signed(&self, rhs: &cast_other!($args, Signed)) -> Self
+        => storage {
+          Self::wrap(self.repr.saturating_add_signed_bits(&rhs.repr, Self::BITS, Token::new()))
+        }
         = prim storage add_signed_bits(self, rhs; Self::BITS) as sum {
           match sum {
-            (sum, ::core::cmp::Ordering::Equal) => Self::of(sum),
+            (sum, ::core::cmp::Ordering::Equal) => Self::of(&sum),
             (_, ::core::cmp::Ordering::Less) => Self::bound(false),
             (_, ::core::cmp::Ordering::Greater) => Self::bound(true),
           }
@@ -995,9 +1040,12 @@ macro_rules! uint_mixed_table {
       /// Checked subtraction of a signed integer: `self - rhs`, or `None` if the difference is
       /// outside the range of the type.
       fn checked_sub_signed(&self, rhs: &cast_other!($args, Signed)) -> Option<Self>
+        => storage {
+          self.repr.checked_sub_signed_bits(&rhs.repr, Self::BITS, Token::new()).map(Self::wrap)
+        }
         = prim storage sub_signed_bits(self, rhs; Self::BITS) as difference {
           match difference {
-            (difference, ::core::cmp::Ordering::Equal) => Some(Self::of(difference)),
+            (difference, ::core::cmp::Ordering::Equal) => Some(Self::of(&difference)),
             _ => None,
           }
         }
@@ -1005,9 +1053,13 @@ macro_rules! uint_mixed_table {
       /// Overflowing subtraction of a signed integer: `self - rhs` modulo `2^Bits`, within the
       /// range of the type, and whether the exact difference is outside that range.
       fn overflowing_sub_signed(&self, rhs: &cast_other!($args, Signed)) -> (Self, bool)
+        => storage {
+          let (value, flag) = self.repr.sub_signed_bits(&rhs.repr, Self::BITS, Token::new());
+          (Self::wrap(value), !flag.is_eq())
+        }
         = prim storage sub_signed_bits(self, rhs; Self::BITS) as difference {
           let (difference, order) = difference;
-          (Self::of(difference), !order.is_eq())
+          (Self::of(&difference), !order.is_eq())
         }
 
       /// Wrapping subtraction of a signed integer: `self - rhs` modulo `2^Bits`, within the range
@@ -1020,9 +1072,12 @@ macro_rules! uint_mixed_table {
       /// the type that the difference passes: `MIN`, which is zero, below zero, and `MAX` above
       /// `MAX`.
       fn saturating_sub_signed(&self, rhs: &cast_other!($args, Signed)) -> Self
+        => storage {
+          Self::wrap(self.repr.saturating_sub_signed_bits(&rhs.repr, Self::BITS, Token::new()))
+        }
         = prim storage sub_signed_bits(self, rhs; Self::BITS) as difference {
           match difference {
-            (difference, ::core::cmp::Ordering::Equal) => Self::of(difference),
+            (difference, ::core::cmp::Ordering::Equal) => Self::of(&difference),
             (_, ::core::cmp::Ordering::Less) => Self::bound(false),
             (_, ::core::cmp::Ordering::Greater) => Self::bound(true),
           }
@@ -1065,9 +1120,12 @@ macro_rules! int_mixed_table {
       /// Checked addition with an unsigned integer: `self + rhs`, or `None` if the sum is outside
       /// the range of the type.
       fn checked_add_unsigned(&self, rhs: &cast_other!($args, Unsigned)) -> Option<Self>
+        => storage {
+          self.repr.checked_add_unsigned_bits(&rhs.repr, Self::BITS, Token::new()).map(Self::wrap)
+        }
         = prim storage add_unsigned_bits(self, rhs; Self::BITS) as sum {
           match sum {
-            (sum, false) => Some(Self::of(sum)),
+            (sum, false) => Some(Self::of(&sum)),
             (_, true) => None,
           }
         }
@@ -1075,9 +1133,13 @@ macro_rules! int_mixed_table {
       /// Overflowing addition with an unsigned integer: `self + rhs` wrapped to the range of the
       /// type, and whether the exact sum is outside that range.
       fn overflowing_add_unsigned(&self, rhs: &cast_other!($args, Unsigned)) -> (Self, bool)
+        => storage {
+          let (value, flag) = self.repr.add_unsigned_bits(&rhs.repr, Self::BITS, Token::new());
+          (Self::wrap(value), flag)
+        }
         = prim storage add_unsigned_bits(self, rhs; Self::BITS) as sum {
           let (sum, overflow) = sum;
-          (Self::of(sum), overflow)
+          (Self::of(&sum), overflow)
         }
 
       /// Wrapping addition with an unsigned integer: `self + rhs` modulo `2^Bits`, within the
@@ -1089,9 +1151,12 @@ macro_rules! int_mixed_table {
       /// Saturating addition with an unsigned integer: `self + rhs`, or `MAX` if the sum is
       /// outside the range of the type.
       fn saturating_add_unsigned(&self, rhs: &cast_other!($args, Unsigned)) -> Self
+        => storage {
+          Self::wrap(self.repr.saturating_add_unsigned_bits(&rhs.repr, Self::BITS, Token::new()))
+        }
         = prim storage add_unsigned_bits(self, rhs; Self::BITS) as sum {
           match sum {
-            (sum, false) => Self::of(sum),
+            (sum, false) => Self::of(&sum),
             (_, true) => Self::bound(true),
           }
         }
@@ -1113,9 +1178,12 @@ macro_rules! int_mixed_table {
       /// Checked subtraction of an unsigned integer: `self - rhs`, or `None` if the difference is
       /// outside the range of the type.
       fn checked_sub_unsigned(&self, rhs: &cast_other!($args, Unsigned)) -> Option<Self>
+        => storage {
+          self.repr.checked_sub_unsigned_bits(&rhs.repr, Self::BITS, Token::new()).map(Self::wrap)
+        }
         = prim storage sub_unsigned_bits(self, rhs; Self::BITS) as difference {
           match difference {
-            (difference, false) => Some(Self::of(difference)),
+            (difference, false) => Some(Self::of(&difference)),
             (_, true) => None,
           }
         }
@@ -1123,9 +1191,13 @@ macro_rules! int_mixed_table {
       /// Overflowing subtraction of an unsigned integer: `self - rhs` wrapped to the range of the
       /// type, and whether the exact difference is outside that range.
       fn overflowing_sub_unsigned(&self, rhs: &cast_other!($args, Unsigned)) -> (Self, bool)
+        => storage {
+          let (value, flag) = self.repr.sub_unsigned_bits(&rhs.repr, Self::BITS, Token::new());
+          (Self::wrap(value), flag)
+        }
         = prim storage sub_unsigned_bits(self, rhs; Self::BITS) as difference {
           let (difference, overflow) = difference;
-          (Self::of(difference), overflow)
+          (Self::of(&difference), overflow)
         }
 
       /// Wrapping subtraction of an unsigned integer: `self - rhs` modulo `2^Bits`, within the
@@ -1137,9 +1209,12 @@ macro_rules! int_mixed_table {
       /// Saturating subtraction of an unsigned integer: `self - rhs`, or `MIN` if the difference
       /// is outside the range of the type.
       fn saturating_sub_unsigned(&self, rhs: &cast_other!($args, Unsigned)) -> Self
+        => storage {
+          Self::wrap(self.repr.saturating_sub_unsigned_bits(&rhs.repr, Self::BITS, Token::new()))
+        }
         = prim storage sub_unsigned_bits(self, rhs; Self::BITS) as difference {
           match difference {
-            (difference, false) => Self::of(difference),
+            (difference, false) => Self::of(&difference),
             (_, true) => Self::bound(false),
           }
         }
@@ -1175,10 +1250,10 @@ macro_rules! integer_math_table {
       fn pow(&self, exp: u32) -> Self
         = prim overflowing_pow_bits(self; exp, Self::BITS) as power {
           match power {
-            (power, false) => Self::of(power),
+            (power, false) => Self::of(&power),
             (power, true) => {
               $crate::integer::arithmetic::overflow::forward_pow();
-              Self::of(power)
+              Self::of(&power)
             }
           }
         }
@@ -1220,7 +1295,7 @@ macro_rules! integer_math_table {
       fn div_floor(&self, rhs: &Self) -> Self
         = prim div_floor_bits(self, rhs; Self::BITS) as division {
           match division {
-            Some((quotient, false)) => Self::of(quotient),
+            Some((quotient, false)) => Self::of(&quotient),
             Some((_, true)) => $crate::integer::arithmetic::overflow::div(),
             None => $crate::integer::arithmetic::domain::div_by_zero(),
           }
@@ -1236,7 +1311,7 @@ macro_rules! integer_math_table {
       fn div_ceil(&self, rhs: &Self) -> Self
         = prim div_ceil_bits(self, rhs; Self::BITS) as division {
           match division {
-            Some((quotient, false)) => Self::of(quotient),
+            Some((quotient, false)) => Self::of(&quotient),
             Some((_, true)) => $crate::integer::arithmetic::overflow::div(),
             None => $crate::integer::arithmetic::domain::div_by_zero(),
           }
@@ -1256,10 +1331,10 @@ macro_rules! integer_math_table {
       fn next_multiple_of(&self, rhs: &Self) -> Self
         = prim next_multiple_of_bits(self, rhs; Self::BITS) as multiple {
           match multiple {
-            Some((multiple, false)) => Self::of(multiple),
+            Some((multiple, false)) => Self::of(&multiple),
             Some((multiple, true)) => {
               $crate::integer::arithmetic::overflow::forward_add();
-              Self::of(multiple)
+              Self::of(&multiple)
             }
             None => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
@@ -1280,7 +1355,7 @@ macro_rules! integer_math_table {
           match division {
             Some((quotient, remainder, false)) => {
               if Self::holds_zero(&remainder) {
-                Some(Self::of(quotient))
+                Some(Self::of(&quotient))
               } else {
                 None
               }
@@ -1300,7 +1375,7 @@ macro_rules! integer_math_table {
       fn isqrt(&self) -> Self
         = prim checked_isqrt(self) as root {
           match root {
-            Some(root) => Self::of(root),
+            Some(root) => Self::of(&root),
             // Every unsigned value has a square root.
             None => $crate::integer::arithmetic::domain::sqrt_of_negative(),
           }
@@ -1311,7 +1386,7 @@ macro_rules! integer_math_table {
       fn checked_nth_root(&self, n: u32) -> Option<Self>
         = prim checked_nth_root(self; n) as root {
           match root {
-            Some(root) => Some(Self::of(root)),
+            Some(root) => Some(Self::of(&root)),
             None => None,
           }
         }
@@ -1476,7 +1551,7 @@ macro_rules! extended_gcd_table {
         -> (Self, cast_other!($args, Coefficient), cast_other!($args, Coefficient))
         = prim storage extended_gcd(self, other) as bezout {
           match bezout {
-            (gcd, x, y) => (Self::of(gcd), Self::complement(x), Self::complement(y)),
+            (gcd, x, y) => (Self::of(&gcd), Self::complement(x), Self::complement(y)),
           }
         }
     }
@@ -1502,7 +1577,7 @@ macro_rules! extended_gcd_table {
         -> (cast_other!($args, Magnitude), Self, Self)
         = prim storage extended_gcd(self, other) as bezout {
           match bezout {
-            (gcd, x, y) => (Self::complement(gcd), Self::of(x), Self::of(y)),
+            (gcd, x, y) => (Self::complement(gcd), Self::of(&x), Self::of(&y)),
           }
         }
     }
@@ -1533,10 +1608,10 @@ macro_rules! uint_math_table {
       fn next_power_of_two(&self) -> Self
         = prim next_power_of_two_bits(self; Self::BITS) as power {
           match power {
-            (power, false) => Self::of(power),
+            (power, false) => Self::of(&power),
             (power, true) => {
               $crate::integer::arithmetic::overflow::forward_add();
-              Self::of(power)
+              Self::of(&power)
             }
           }
         }
@@ -1546,7 +1621,7 @@ macro_rules! uint_math_table {
       fn checked_next_power_of_two(&self) -> Option<Self>
         = prim next_power_of_two_bits(self; Self::BITS) as power {
           match power {
-            (power, false) => Some(Self::of(power)),
+            (power, false) => Some(Self::of(&power)),
             (_, true) => None,
           }
         }
@@ -1555,7 +1630,7 @@ macro_rules! uint_math_table {
       /// outside the range of the type.
       fn wrapping_next_power_of_two(&self) -> Self
         = prim next_power_of_two_bits(self; Self::BITS) as power {
-          Self::of(power.0)
+          Self::of(&power.0)
         }
 
       /// Inverse modulo `2^Bits`: the value whose product with `self`, wrapped to the width, is
@@ -1570,7 +1645,7 @@ macro_rules! uint_math_table {
       fn inv_ring(&self) -> Option<Self>
         = prim inv_ring_bits(self; Self::BITS) as inverse {
           match inverse {
-            Some(inverse) => Some(Self::of(inverse)),
+            Some(inverse) => Some(Self::of(&inverse)),
             None => None,
           }
         }
@@ -1593,7 +1668,7 @@ macro_rules! uint_math_table {
       fn mul_redc(&self, rhs: &Self, modulus: &Self, inv: u64) -> Self
         = prim mul_redc_bits(self, rhs, modulus; inv, Self::BITS) as product {
           match product {
-            Some(product) => Self::of(product),
+            Some(product) => Self::of(&product),
             None => $crate::integer::arithmetic::domain::montgomery_inverse(),
           }
         }
@@ -1603,7 +1678,7 @@ macro_rules! uint_math_table {
       fn checked_mul_redc(&self, rhs: &Self, modulus: &Self, inv: u64) -> Option<Self>
         = prim mul_redc_bits(self, rhs, modulus; inv, Self::BITS) as product {
           match product {
-            Some(product) => Some(Self::of(product)),
+            Some(product) => Some(Self::of(&product)),
             None => None,
           }
         }
@@ -1621,7 +1696,7 @@ macro_rules! uint_math_table {
       fn square_redc(&self, modulus: &Self, inv: u64) -> Self
         = prim square_redc_bits(self, modulus; inv, Self::BITS) as square {
           match square {
-            Some(square) => Self::of(square),
+            Some(square) => Self::of(&square),
             None => $crate::integer::arithmetic::domain::montgomery_inverse(),
           }
         }
@@ -1631,7 +1706,7 @@ macro_rules! uint_math_table {
       fn checked_square_redc(&self, modulus: &Self, inv: u64) -> Option<Self>
         = prim square_redc_bits(self, modulus; inv, Self::BITS) as square {
           match square {
-            Some(square) => Some(Self::of(square)),
+            Some(square) => Some(Self::of(&square)),
             None => None,
           }
         }
@@ -1649,7 +1724,7 @@ macro_rules! int_math_table {
       fn checked_isqrt(&self) -> Option<Self>
         = prim checked_isqrt(self) as root {
           match root {
-            Some(root) => Some(Self::of(root)),
+            Some(root) => Some(Self::of(&root)),
             None => None,
           }
         }
@@ -2018,7 +2093,7 @@ macro_rules! binary_operator {
         let value = binary_operator!(
           @compute self.repr, rhs.repr, Self::BITS, R::HEAP, $primitive, $forward
         );
-        self.repr.set_inline(value, Token::new());
+        self.repr.set_inline(&value, Token::new());
         self
       }
     }
@@ -2032,7 +2107,7 @@ macro_rules! binary_operator {
         let value = binary_operator!(
           @compute self.repr, rhs.repr, Self::BITS, R::HEAP, $primitive, $forward
         );
-        self.repr.set_inline(value, Token::new());
+        self.repr.set_inline(&value, Token::new());
         self
       }
     }
@@ -2046,7 +2121,7 @@ macro_rules! binary_operator {
         let bits = $type::<B, R>::BITS;
         let value =
           binary_operator!(@compute self.repr, rhs.repr, bits, R::HEAP, $primitive, $forward);
-        rhs.repr.set_inline(value, Token::new());
+        rhs.repr.set_inline(&value, Token::new());
         rhs
       }
     }
@@ -2060,7 +2135,7 @@ macro_rules! binary_operator {
         let bits = $type::<B, R>::BITS;
         let value =
           binary_operator!(@compute self.repr, rhs.repr, bits, R::HEAP, $primitive, $forward);
-        $type::wrap(R::from_inline(value, Token::new()))
+        $type::wrap(R::from_inline(&value, Token::new()))
       }
     }
 
@@ -2079,7 +2154,7 @@ macro_rules! binary_operator {
         let value = binary_operator!(
           @compute self.repr, rhs.repr, Self::BITS, R::HEAP, $primitive, $forward
         );
-        self.repr.set_inline(value, Token::new());
+        self.repr.set_inline(&value, Token::new());
       }
     }
   };
@@ -2149,7 +2224,7 @@ macro_rules! division_operator {
         let value = division_operator!(
           @part self.repr, rhs.repr, Self::BITS, R::HEAP, $part, $by_zero, $overflow
         );
-        self.repr.set_inline(value, Token::new());
+        self.repr.set_inline(&value, Token::new());
         self
       }
     }
@@ -2163,7 +2238,7 @@ macro_rules! division_operator {
         let value = division_operator!(
           @part self.repr, rhs.repr, Self::BITS, R::HEAP, $part, $by_zero, $overflow
         );
-        self.repr.set_inline(value, Token::new());
+        self.repr.set_inline(&value, Token::new());
         self
       }
     }
@@ -2178,7 +2253,7 @@ macro_rules! division_operator {
         let value = division_operator!(
           @part self.repr, rhs.repr, bits, R::HEAP, $part, $by_zero, $overflow
         );
-        rhs.repr.set_inline(value, Token::new());
+        rhs.repr.set_inline(&value, Token::new());
         rhs
       }
     }
@@ -2208,7 +2283,7 @@ macro_rules! division_operator {
         let value = division_operator!(
           @part self.repr, rhs.repr, Self::BITS, R::HEAP, $part, $by_zero, $overflow
         );
-        self.repr.set_inline(value, Token::new());
+        self.repr.set_inline(&value, Token::new());
       }
     }
   };
@@ -2247,7 +2322,7 @@ impl<B: FitsBits<R>, R: IntRepr> Neg for Int<B, R> {
     if overflow {
       overflow::forward_neg();
     }
-    self.repr.set_inline(value, Token::new());
+    self.repr.set_inline(&value, Token::new());
     self
   }
 }
@@ -2265,7 +2340,7 @@ impl<B: FitsBits<R>, R: IntRepr> Neg for &Int<B, R> {
     if overflow {
       overflow::forward_neg();
     }
-    Int::wrap(R::from_inline(value, Token::new()))
+    Int::wrap(R::from_inline(&value, Token::new()))
   }
 }
 
@@ -2289,17 +2364,16 @@ pub(crate) fn signed_inline_one<B: FitsBits<R>, R: IntRepr>() -> R::Inline {
   }
 }
 
-/// One in the storage `R`, which `IntegerOne` returns and `Product` gives for no item: the inline
-/// one, stored once.
+/// One in the storage of the integer, also the identity of an empty product.
 #[inline]
 pub(crate) fn unsigned_one<B: FitsBits<R>, R: UintRepr>() -> Uint<B, R> {
-  Uint::wrap(R::from_inline(unsigned_inline_one::<B, R>(), Token::new()))
+  Uint::wrap(R::one_value(Token::new()))
 }
 
 /// One in the storage `R`, as [`unsigned_one`] gives it.
 #[inline]
 pub(crate) fn signed_one<B: FitsBits<R>, R: IntRepr>() -> Int<B, R> {
-  Int::wrap(R::from_inline(signed_inline_one::<B, R>(), Token::new()))
+  Int::wrap(R::one_value(Token::new()))
 }
 
 /// Implements `Sum`, which adds from zero, and `Product`, which multiplies from one for a width
@@ -2343,7 +2417,7 @@ macro_rules! folds {
             @step total, value.repr, Self::BITS, R::HEAP, overflowing_add_bits, forward_add
           );
         }
-        first.repr.set_inline(total, Token::new());
+        first.repr.set_inline(&total, Token::new());
         first
       }
     }
@@ -2356,7 +2430,7 @@ macro_rules! folds {
             @step total, value.repr, Self::BITS, R::HEAP, overflowing_add_bits, forward_add
           );
         }
-        Self::wrap(R::from_inline(total, Token::new()))
+        Self::wrap(R::from_inline(&total, Token::new()))
       }
     }
 
@@ -2380,7 +2454,7 @@ macro_rules! folds {
         }
         // A store can allocate, so the block goes first.
         drop(work);
-        first.repr.set_inline(total, Token::new());
+        first.repr.set_inline(&total, Token::new());
         first
       }
     }
@@ -2396,7 +2470,7 @@ macro_rules! folds {
           );
         }
         drop(work);
-        Self::wrap(R::from_inline(total, Token::new()))
+        Self::wrap(R::from_inline(&total, Token::new()))
       }
     }
   };

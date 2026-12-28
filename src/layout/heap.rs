@@ -63,12 +63,12 @@ macro_rules! decimal_storages {
 
       #[inline]
       fn from_twin(value: Self::Twin, token: Token) -> Self {
-        Self::wrap(<$pointer<[u64; N]> as $core>::from_inline(value.repr, token))
+        Self::wrap(<$pointer<[u64; N]> as $core>::from_inline(&value.repr, token))
       }
 
       #[inline]
       fn set_twin(&mut self, value: Self::Twin, token: Token) {
-        <$pointer<[u64; N]> as $core>::set_inline(&mut self.repr, value.repr, token);
+        <$pointer<[u64; N]> as $core>::set_inline(&mut self.repr, &value.repr, token);
       }
     }
 

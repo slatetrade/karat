@@ -24,7 +24,7 @@ macro_rules! modular_table {
       fn pow_mod(&self, exp: &Self, modulus: &Self) -> Self
         = prim pow_mod(self, exp, modulus) as power {
           match power {
-            Some(power) => Self::of(power),
+            Some(power) => Self::of(&power),
             None => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
         }
@@ -34,7 +34,7 @@ macro_rules! modular_table {
       fn checked_pow_mod(&self, exp: &Self, modulus: &Self) -> Option<Self>
         = prim pow_mod(self, exp, modulus) as power {
           match power {
-            Some(power) => Some(Self::of(power)),
+            Some(power) => Some(Self::of(&power)),
             None => None,
           }
         }
@@ -57,7 +57,7 @@ macro_rules! modular_table {
       fn pow_mod(&self, exp: &Self, modulus: &Self) -> Self
         = prim pow_mod(self, exp, modulus) as power {
           match power {
-            Some(Some(power)) => Self::of(power),
+            Some(Some(power)) => Self::of(&power),
             Some(None) => $crate::integer::arithmetic::domain::pow_mod_without_inverse(),
             None => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
@@ -68,7 +68,7 @@ macro_rules! modular_table {
       fn checked_pow_mod(&self, exp: &Self, modulus: &Self) -> Option<Self>
         = prim pow_mod(self, exp, modulus) as power {
           match power {
-            Some(Some(power)) => Some(Self::of(power)),
+            Some(Some(power)) => Some(Self::of(&power)),
             _ => None,
           }
         }
@@ -87,7 +87,7 @@ macro_rules! modular_table {
       fn reduce_mod(&self, modulus: &Self) -> Self
         = prim div_rem_euclid_bits(self, modulus; Self::BITS) as division {
           match division {
-            Some((_, remainder, _)) => Self::of(remainder),
+            Some((_, remainder, _)) => Self::of(&remainder),
             None => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
         }
@@ -97,7 +97,7 @@ macro_rules! modular_table {
       fn checked_reduce_mod(&self, modulus: &Self) -> Option<Self>
         = prim div_rem_euclid_bits(self, modulus; Self::BITS) as division {
           match division {
-            Some((_, remainder, _)) => Some(Self::of(remainder)),
+            Some((_, remainder, _)) => Some(Self::of(&remainder)),
             None => None,
           }
         }
@@ -113,7 +113,7 @@ macro_rules! modular_table {
       fn add_mod(&self, rhs: &Self, modulus: &Self) -> Self
         = prim add_mod(self, rhs, modulus) as sum {
           match sum {
-            Some(sum) => Self::of(sum),
+            Some(sum) => Self::of(&sum),
             None => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
         }
@@ -123,7 +123,7 @@ macro_rules! modular_table {
       fn checked_add_mod(&self, rhs: &Self, modulus: &Self) -> Option<Self>
         = prim add_mod(self, rhs, modulus) as sum {
           match sum {
-            Some(sum) => Some(Self::of(sum)),
+            Some(sum) => Some(Self::of(&sum)),
             None => None,
           }
         }
@@ -139,7 +139,7 @@ macro_rules! modular_table {
       fn sub_mod(&self, rhs: &Self, modulus: &Self) -> Self
         = prim sub_mod(self, rhs, modulus) as difference {
           match difference {
-            Some(difference) => Self::of(difference),
+            Some(difference) => Self::of(&difference),
             None => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
         }
@@ -149,7 +149,7 @@ macro_rules! modular_table {
       fn checked_sub_mod(&self, rhs: &Self, modulus: &Self) -> Option<Self>
         = prim sub_mod(self, rhs, modulus) as difference {
           match difference {
-            Some(difference) => Some(Self::of(difference)),
+            Some(difference) => Some(Self::of(&difference)),
             None => None,
           }
         }
@@ -164,7 +164,7 @@ macro_rules! modular_table {
       fn neg_mod(&self, modulus: &Self) -> Self
         = prim neg_mod(self, modulus) as negation {
           match negation {
-            Some(negation) => Self::of(negation),
+            Some(negation) => Self::of(&negation),
             None => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
         }
@@ -174,7 +174,7 @@ macro_rules! modular_table {
       fn checked_neg_mod(&self, modulus: &Self) -> Option<Self>
         = prim neg_mod(self, modulus) as negation {
           match negation {
-            Some(negation) => Some(Self::of(negation)),
+            Some(negation) => Some(Self::of(&negation)),
             None => None,
           }
         }
@@ -190,7 +190,7 @@ macro_rules! modular_table {
       fn mul_mod(&self, rhs: &Self, modulus: &Self) -> Self
         = prim mul_mod(self, rhs, modulus) as product {
           match product {
-            Some(product) => Self::of(product),
+            Some(product) => Self::of(&product),
             None => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
         }
@@ -200,7 +200,7 @@ macro_rules! modular_table {
       fn checked_mul_mod(&self, rhs: &Self, modulus: &Self) -> Option<Self>
         = prim mul_mod(self, rhs, modulus) as product {
           match product {
-            Some(product) => Some(Self::of(product)),
+            Some(product) => Some(Self::of(&product)),
             None => None,
           }
         }
@@ -220,7 +220,7 @@ macro_rules! modular_table {
       fn inv_mod(&self, modulus: &Self) -> Option<Self>
         = prim inv_mod(self, modulus) as inverse {
           match inverse {
-            Some(Some(inverse)) => Some(Self::of(inverse)),
+            Some(Some(inverse)) => Some(Self::of(&inverse)),
             Some(None) => None,
             None => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
@@ -231,7 +231,7 @@ macro_rules! modular_table {
       fn checked_inv_mod(&self, modulus: &Self) -> Option<Self>
         = prim inv_mod(self, modulus) as inverse {
           match inverse {
-            Some(Some(inverse)) => Some(Self::of(inverse)),
+            Some(Some(inverse)) => Some(Self::of(&inverse)),
             _ => None,
           }
         }
