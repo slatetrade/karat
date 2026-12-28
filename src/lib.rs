@@ -252,10 +252,9 @@
 //! `bitand`, `bitor`, `bitxor` and `not` do the bitwise operations as `const fn`s for constant
 //! contexts.
 //!
-//! Use [`ModularOps`] for single operations. For a chain with one odd modulus, [`Monty`] borrows
-//! [`MontyParams`] and [`ConstMonty`] uses a modulus type named by [`monty_modulus!`]. With four
-//! 64-bit limbs an encoded product takes 36 limb multiplications, and entering the ring costs
-//! another 36 per factor. See [`MontyParams`] for the comparison and [`MontyOps`] for generic code.
+//! Use [`ModularOps`] for a single sum or product. For a chain with one odd modulus, [`Monty`]
+//! borrows [`MontyParams`] and [`ConstMonty`] uses a modulus type named by [`monty_modulus!`].
+//! See [`MontyParams`] for when to use `pow_mod` and [`MontyOps`] for generic code.
 //!
 //! The integers convert between any widths and signs with the casts of the native integers, still
 //! unstable: `checked_cast`, `wrapping_cast`, `saturating_cast`, `strict_cast` and the `unsafe`

@@ -14,19 +14,21 @@ mod tests;
 
 /// Parameters shared by a chain of operations on [`Monty`] values with one odd modulus.
 ///
-/// Use [`ModularOps`](crate::traits::ModularOps) for a single operation. Use [`Monty`] when
-/// intermediate values stay in the same ring. For example, with four full 64-bit limbs one
-/// Montgomery product takes 36 limb multiplications. A full product and ordinary schoolbook
-/// reduction with four ordinary quotient digits take 45, including the divisor reciprocal.
-/// Encoding each fresh factor costs another 36. At 512 bits the same count is 136 versus
-/// 145 with eight full limbs. Actual timings depend on the target.
-/// For one long power prefer [`pow_mod`](crate::traits::ModularOps::pow_mod), which can
-/// use windows where [`Monty`] scans the bits one at a time.
+/// Use [`ModularOps`](crate::traits::ModularOps) for a single sum or product. Use [`Monty`] when
+/// intermediate values stay in the same ring. In the 256-bit benchmark, a chain of products
+/// took 0.41 times as long as repeated `mul_mod` calls. For squares the ratio was 0.26.
+///
+/// For a long public exponent with the base already in Montgomery form, `Monty::pow` scans
+/// the exponent one bit at a time. It was twice as fast as
+/// [`pow_mod`](crate::traits::ModularOps::pow_mod) at 256 bits and 1.5 times as fast at
+/// 512 bits. For a single long power, prefer the windowed `pow_mod` from 2048 bits, the
+/// first measured width where it was faster. The crossover depends on the target and exponent.
 ///
 /// Construct parameters once with `MontyParams::<U>::checked_new(m)` or, for a known odd
 /// modulus, `MontyParams::<U>::new(m)`. `U` is an inline [`Uint`]. The parameters hold the
 /// modulus, the reduced radix and its reduced square, plus the negated low-limb inverse and
-/// the modulus length. The radix is `2^Bits` even in a wider storage.
+/// the modulus length. The radix is `2^Bits` even in a wider storage. Cloning copies all three
+/// integers. Equality and hashing use only the modulus.
 ///
 /// ```
 /// use karat::{MontyParams, u7};
@@ -46,6 +48,7 @@ mod tests;
 /// **Timing.** Both forms are variable-time, including comparison, reduction, inversion and
 /// exponentiation. They implement no `subtle` traits. Use public inputs only. For secrets use
 /// a library with constant-time arithmetic such as `crypto-bigint`.
+#[derive(Clone)]
 pub struct MontyParams<I> {
   modulus: I,
   one: I,

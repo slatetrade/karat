@@ -242,6 +242,7 @@ FEATURES
 - `Monty` and `ConstMonty` keep a `Uint` in Montgomery form across a chain of operations modulo
   one odd integer. Borrow `MontyParams` or name the modulus with `monty_modulus!`. Both implement
   `MontyOps`, including squaring, inversion and powers with a public exponent of any width.
+  `MontyParams` can be cloned and uses only the modulus for equality and hashing.
 
 PERFORMANCE
 

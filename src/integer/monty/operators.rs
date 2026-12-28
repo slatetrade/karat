@@ -1,4 +1,4 @@
-//! Only the two element types participate in these comparisons and operators.
+//! Equality and hashing for parameters and residues, and operators for residues.
 
 use core::{
   hash::{Hash, Hasher},
@@ -6,7 +6,23 @@ use core::{
   ops,
 };
 
-use super::{ConstMonty, Monty, MontyOps};
+use super::{ConstMonty, Monty, MontyOps, MontyParams};
+
+impl<I: PartialEq> PartialEq for MontyParams<I> {
+  #[inline]
+  fn eq(&self, rhs: &Self) -> bool {
+    self.modulus == rhs.modulus
+  }
+}
+
+impl<I: Eq> Eq for MontyParams<I> {}
+
+impl<I: Hash> Hash for MontyParams<I> {
+  #[inline]
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    self.modulus.hash(state);
+  }
+}
 
 impl<U: Clone, I> Clone for Monty<'_, U, I> {
   #[inline]
@@ -35,7 +51,7 @@ impl<M, U: Copy> Copy for ConstMonty<M, U> {}
 impl<U, I: PartialEq> Monty<'_, U, I> {
   #[inline]
   pub(super) fn same_ring(&self, rhs: &Self) -> bool {
-    core::ptr::eq(self.params, rhs.params) || self.params.modulus == rhs.params.modulus
+    core::ptr::eq(self.params, rhs.params) || self.params == rhs.params
   }
 }
 
@@ -49,7 +65,7 @@ impl<U: Eq, I: Eq> Eq for Monty<'_, U, I> {}
 
 impl<U: Hash, I: Hash> Hash for Monty<'_, U, I> {
   fn hash<H: Hasher>(&self, state: &mut H) {
-    self.params.modulus.hash(state);
+    self.params.hash(state);
     self.value.hash(state);
   }
 }

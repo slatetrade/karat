@@ -11593,9 +11593,9 @@ macro_rules! limb_layer {
 
     /// `value * value / 2^bits` modulo `modulus` in the separated form, with `a` and `m` the
     /// significant limbs of the two values, computed in `work`, which holds at least
-    /// `square_redc_need(a, m, bits, t)` limbs: the squaring by `square`, then
-    /// `montgomery_reduce_slice`. The positive lengths may include leading zeros, including
-    /// all of `value` for a zero residue. Requires `inv` checked and lifted.
+    /// `square_redc_need(a, m, bits, t)` limbs: the squaring of the significant limbs by `square`,
+    /// which computes each product of two limbs once, then `montgomery_reduce_slice`. Requires
+    /// nonzero `value` and `inv` checked and lifted.
     const fn square_redc_in<const N: usize>(
       value: &[Limb; N],
       modulus: &[Limb; N],

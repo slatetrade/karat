@@ -86,6 +86,20 @@ fn hash(x: impl Hash) -> u64 {
 }
 
 #[test]
+fn parameters_are_keyed_by_the_modulus() {
+  let modulus = u256::from_limbs([17, 0, 0, 1]);
+  let p = MontyParams::<u256>::new(modulus);
+  let cloned = p.clone();
+  assert_eq!(cloned, p);
+  assert_eq!(cloned.encode(&u256::ONE), p.one());
+  assert_eq!(hash(&cloned), hash(modulus));
+  assert_ne!(p, MontyParams::<u256>::new(u256::from_limbs([17, 0, 0, 2])));
+
+  let keys = std::collections::HashSet::from([cloned]);
+  assert!(keys.contains(&MontyParams::<u256>::new(modulus)));
+}
+
+#[test]
 fn identity_is_the_modulus_and_the_residue() {
   let p = MontyParams::<u7>::new(u7::new(101));
   let q = MontyParams::<u7>::new(u7::new(101));
