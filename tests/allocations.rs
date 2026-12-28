@@ -4431,9 +4431,111 @@ mod fixed_bytes {
     }
   }
 
+  // Wide padded storage (520 bytes > 512) exercises in-place allocation for every moved
+  // operation on both `FixedBytes` and `FixedHash`, plus zero allocations on refused inputs.
+  macro_rules! bytes_direct_results {
+    ($pointer:ident, $shared:literal) => {{
+      type Wide = FixedBytes<U4096, $pointer<[u64; 65]>>;
+      type Partial = FixedBytes<U4095, $pointer<[u64; 65]>>;
+      type WideHash = FixedHash<U4096, $pointer<[u64; 65]>>;
+      type PartialHash = FixedHash<U4095, $pointer<[u64; 65]>>;
+
+      let shared: bool = $shared;
+      let raw_a = [0x5au8; 512];
+      let raw_b = [0xa5u8; 512];
+      let mut ok_partial = [0x5au8; 512];
+      ok_partial[0] &= 0x7f;
+      let mut bad_partial = [0x00u8; 512];
+      bad_partial[0] = 0x80;
+      let too_long = [0u8; 513];
+
+      let hex_a = format!("0x{}", "5a".repeat(512));
+      let hex_bad_digit = format!("0x{}5g", "5a".repeat(511));
+      let hex_bad_partial = format!("0x80{}", "00".repeat(511));
+      let hex_bare = "5a".repeat(512);
+
+      let z = allocates!(1, 0; Wide::zero());
+      assert_eq!(z.as_words()[0], 0);
+      let rep = allocates!(1, 0; Wide::repeat_byte(0x5a));
+      assert_eq!(rep.as_words()[0], 0);
+      let a = allocates!(1, 0; Wide::from_be_bytes(black_box(raw_a)));
+      let b = allocates!(1, 0; Wide::from_be_bytes(black_box(raw_b)));
+      assert_eq!(a.as_words()[0], 0);
+
+      assert!(allocates!(1, 0; Partial::checked_from_be_bytes(black_box(ok_partial))).is_some());
+      assert!(allocates!(0, 0; Partial::checked_from_be_bytes(black_box(bad_partial))).is_none());
+
+      assert!(allocates!(1, 0; Wide::try_from_slice(black_box(&raw_a))).is_ok());
+      assert!(allocates!(0, 0; Wide::try_from_slice(black_box(&raw_a[..511]))).is_err());
+      assert!(allocates!(0, 0; Partial::try_from_slice(black_box(&bad_partial))).is_err());
+
+      assert!(allocates!(1, 0; Wide::left_padding_from(black_box(&raw_a[..16]))).is_some());
+      assert!(allocates!(0, 0; Wide::left_padding_from(black_box(&too_long))).is_none());
+      assert!(allocates!(1, 0; Wide::right_padding_from(black_box(&raw_a[..16]))).is_some());
+      assert!(allocates!(0, 0; Wide::right_padding_from(black_box(&too_long))).is_none());
+
+      assert!(allocates!(1, 0; Wide::try_from_hex_str(black_box(&hex_a))).is_ok());
+      assert!(allocates!(1, 0; Wide::try_from_hex_str(black_box(&hex_bare))).is_ok());
+      assert!(allocates!(0, 0; Wide::try_from_hex_str(black_box("0x00"))).is_err());
+      assert!(allocates!(0, 0; Wide::try_from_hex_str(black_box(&hex_bad_digit))).is_err());
+      assert!(allocates!(0, 0; Partial::try_from_hex_str(black_box(&hex_bad_partial))).is_err());
+
+      assert!(allocates!(1, 0; black_box(hex_a.as_str()).parse::<Wide>()).is_ok());
+      assert!(allocates!(0, 0; black_box(hex_bare.as_str()).parse::<Wide>()).is_err());
+      assert!(allocates!(0, 0; black_box(hex_bad_digit.as_str()).parse::<Wide>()).is_err());
+      assert!(allocates!(0, 0; black_box(hex_bad_partial.as_str()).parse::<Partial>()).is_err());
+
+      let uint = black_box(a.to_uint_be());
+      assert_eq!(allocates!(1, 0; Wide::from_uint_be(uint)).as_words()[0], 0);
+
+      let witness = shared.then(|| (a.clone(), std::ptr::from_ref(a.as_words())));
+      let r_and = allocates!(1, 0; &a & &b);
+      let r_or = allocates!(1, 0; &a | &b);
+      let r_xor = allocates!(1, 0; &a ^ &b);
+      let r_not = allocates!(1, 0; !&a);
+      let r_shl = allocates!(1, 0; &a << 137u32);
+      let r_shr = allocates!(1, 0; &a >> 137u32);
+      let r_rol = allocates!(1, 0; a.rotate_left(137));
+      let r_ror = allocates!(1, 0; a.rotate_right(137));
+      let r_rev = allocates!(1, 0; a.reverse_bits());
+      let r_swp = allocates!(1, 0; a.swap_bytes());
+      for res in [
+        &r_and, &r_or, &r_xor, &r_not, &r_shl, &r_shr, &r_rol, &r_ror, &r_rev, &r_swp,
+      ] {
+        assert_eq!(res.as_words()[0], 0);
+      }
+      if let Some((kept, addr)) = witness {
+        assert_eq!(std::ptr::from_ref(kept.as_words()), addr);
+        assert_eq!(kept, a);
+        assert_ne!(std::ptr::from_ref(r_xor.as_words()), addr);
+      }
+
+      // `FixedHash` direct-result rows and zero-allocation `common_prefix_len`.
+      let ha = allocates!(1, 0; WideHash::repeat_byte(0x5a));
+      let hb = allocates!(1, 0; WideHash::from_be_bytes(black_box(raw_b)));
+      assert!(allocates!(1, 0; WideHash::try_from_slice(black_box(&raw_a))).is_ok());
+      assert!(allocates!(1, 0; WideHash::try_from_hex_str(black_box(&hex_a))).is_ok());
+      assert!(allocates!(1, 0; black_box(hex_a.as_str()).parse::<WideHash>()).is_ok());
+      assert!(allocates!(0, 0; PartialHash::try_from_slice(black_box(&bad_partial))).is_err());
+      assert!(
+        allocates!(0, 0; PartialHash::try_from_hex_str(black_box(&hex_bad_partial))).is_err()
+      );
+      assert_eq!(allocates!(1, 0; &ha ^ &hb).as_words()[0], 0);
+      assert_eq!(allocates!(1, 0; ha.xor_distance(&hb)).as_words()[0], 0);
+      assert_eq!(allocates!(1, 0; &ha << 73u32).as_words()[0], 0);
+      assert_eq!(allocates!(1, 0; ha.rotate_left(73)).as_words()[0], 0);
+      assert_eq!(allocates!(1, 0; ha.reverse_bits()).as_words()[0], 0);
+      assert_eq!(allocates!(1, 0; ha.swap_bytes()).as_words()[0], 0);
+      assert_eq!(allocates!(0, 0; ha.common_prefix_len(&hb)), 0);
+    }};
+  }
+
   #[cfg(any(feature = "std", feature = "alloc"))]
   mod boxed {
-    use karat::typenum::U160;
+    use karat::{
+      FixedHash,
+      typenum::{U160, U4095, U4096},
+    };
 
     use super::*;
 
@@ -4629,6 +4731,28 @@ mod fixed_bytes {
       });
       assert_panics_without_allocating(|| target.set_bit(256, true));
     }
+
+    #[test]
+    fn direct_results_in_place() {
+      bytes_direct_results!(Box, false);
+
+      // Zero-bit boxed results perform zero allocations across all moved operations.
+      let z = allocates!(0, 0; Box0::zero());
+      let z2 = allocates!(0, 0; Box0::repeat_byte(0xaa));
+      assert!(allocates!(0, 0; Box0::try_from_slice(&[])).is_ok());
+      assert!(allocates!(0, 0; Box0::try_from_hex_str("0x")).is_ok());
+      assert!(allocates!(0, 0; "0x".parse::<Box0>()).is_ok());
+      allocates!(0, 0; &z & &z2);
+      allocates!(0, 0; &z | &z2);
+      allocates!(0, 0; &z ^ &z2);
+      allocates!(0, 0; !&z);
+      allocates!(0, 0; &z << 1u32);
+      allocates!(0, 0; &z >> 1u32);
+      allocates!(0, 0; z.rotate_left(1));
+      allocates!(0, 0; z.rotate_right(1));
+      allocates!(0, 0; z.reverse_bits());
+      allocates!(0, 0; z.swap_bytes());
+    }
   }
 
   macro_rules! shared_fixed_bytes {
@@ -4759,6 +4883,16 @@ mod fixed_bytes {
 
           #[cfg(any(feature = "std", feature = "alloc"))]
           assert_eq!(allocates!(1, 0; a.to_vec()).len(), 32);
+        }
+
+        #[test]
+        fn direct_results_in_place() {
+          use karat::{
+            FixedHash,
+            typenum::{U4095, U4096},
+          };
+
+          bytes_direct_results!($pointer, true);
         }
       }
     };

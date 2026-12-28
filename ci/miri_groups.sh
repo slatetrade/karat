@@ -129,6 +129,7 @@ miri_groups=(
   "1 db @postgres_types decimal_exact_wire_vectors heap_storages_postgres_types triomphe_storages_postgres_types"
 
   "2 common aliases::tests"
+  "3 common bytes::repr::tests"
   "3 common bytes::tests"
   "4 common hash::tests"
   "5 common layout::tests"
@@ -141,6 +142,7 @@ miri_groups=(
 
   "2 common @allocations"
   "4 common @bytemuck"
+  "6 common @bytes_results"
   "5 common @bytes_serde"
   "6 common @glob_import"
   "9 common @linear"

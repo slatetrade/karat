@@ -173,9 +173,14 @@ fn word_shl(word: impl Fn(usize) -> u64, shift: u32, index: usize) -> u64 {
 /// that fails. `to_vec` allocates the vector, and `Vec::from` takes over a `Box<[u8; N]>` that the
 /// bytes fill.
 ///
-/// Every result but a clone and zero crosses the stack as an array before it is stored, also that
-/// of `parse`, so a value of 1 MiB in a `Box` takes more than 1 MiB of stack to read. The zero of a
-/// `triomphe::Arc` crosses it too.
+/// Constructors (`repeat_byte`, `from_be_bytes`, `checked_from_be_bytes`, `try_from_slice`,
+/// `left_padding_from`, `right_padding_from`, `try_from_hex_str`, `from_hex_str`, `FromStr`,
+/// `from_uint_be` and `from_fixed_bits_be`), operators on references (`&a & &b`, `&a | &b`,
+/// `&a ^ &b`, `!&a`, `&a << n` and `&a >> n`), rotations, reversals and byte swaps build their
+/// result in its heap allocation; a `Box` can stage up to `min(512, WORK_STACK)` bytes inline,
+/// including padding. Owned and compound-assignment operators, fallible one-shot readers (such
+/// as Base58 and serde sequence decoding), and the zero of a `triomphe::Arc` can still cross
+/// the stack as an array.
 ///
 /// # Examples
 ///

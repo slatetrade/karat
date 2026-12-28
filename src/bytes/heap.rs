@@ -8,7 +8,7 @@ use core::{borrow::Borrow, cmp::Ordering};
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
 use std::sync::Arc;
 #[cfg(any(feature = "std", feature = "alloc"))]
-use std::{boxed::Box, rc::Rc, vec, vec::Vec};
+use std::{boxed::Box, rc::Rc, vec::Vec};
 
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
@@ -18,12 +18,11 @@ use super::repr::{BytesCoreMut, BytesReprMut};
 use super::{
   BytesRepr, FillsBytes, FitsBytes, FixedBytes, InlineBytesRepr, ParseBytesError,
   TryFromSliceError,
-  repr::{BytesCore, hex_str_panic},
+  repr::{BytesCore, check_hex_str, hex_str_panic, sets_unused_bits},
   width::{BytesFillOf, BytesFitOf},
 };
-#[cfg(any(feature = "std", feature = "alloc"))]
-use crate::integer::byte_count;
 use crate::{
+  integer::byte_count,
   layout::Token,
   width::{ArrayLimb, LimbArray, WholeBytes},
 };
@@ -37,15 +36,138 @@ pub trait ArrayBytesRepr: InlineBytesRepr + BytesCore<Inline = Self> {
   fn boxed_into_vec(boxed: Box<Self>, bits: u32, token: Token) -> Vec<u8> {
     <Self as BytesCore>::with_be_bytes(&boxed, bits, |bytes| bytes.to_vec(), token)
   }
+
+  /// Writes `byte` into the low `bytes` active bytes of `out` and zeroes leading words.
+  fn repeat_byte_into(out: &mut Self, byte: u8, bytes: usize, token: Token);
+
+  /// Writes big-endian `src` followed by `zeros` zero bytes into `out`, overwriting every word.
+  fn from_be_slice_into(out: &mut Self, src: &[u8], zeros: usize, token: Token);
+
+  /// Writes validated ASCII hexadecimal digits into `out`, overwriting every word.
+  fn from_hex_digits_into(out: &mut Self, digits: &[u8], token: Token);
+
+  /// Writes `bits` bits from ascending LSB-first 64-bit words into `out`, overwriting every word.
+  fn from_le_words_into(out: &mut Self, word: impl Fn(usize) -> u64, bits: u32, token: Token);
+
+  /// Writes `lhs & rhs` into `out`.
+  fn and_into(out: &mut Self, lhs: &Self, rhs: &Self, token: Token);
+
+  /// Writes `lhs | rhs` into `out`.
+  fn or_into(out: &mut Self, lhs: &Self, rhs: &Self, token: Token);
+
+  /// Writes `lhs ^ rhs` into `out`.
+  fn xor_into(out: &mut Self, lhs: &Self, rhs: &Self, token: Token);
+
+  /// Writes `!value` masked to `bits` bits into `out`.
+  fn not_bits_into(out: &mut Self, value: &Self, bits: u32, token: Token);
+
+  /// Writes `value << rhs` masked to `bits` bits into `out`.
+  fn shl_into(out: &mut Self, value: &Self, rhs: u32, bits: u32, token: Token);
+
+  /// Writes `value >> rhs` for `bits` bits into `out`.
+  fn shr_into(out: &mut Self, value: &Self, rhs: u32, bits: u32, token: Token);
+
+  /// Writes the `bits` active bits of `value` rotated left by `n` into `out`.
+  fn rotate_left_into(out: &mut Self, value: &Self, n: u32, bits: u32, token: Token);
+
+  /// Writes the `bits` active bits of `value` rotated right by `n` into `out`.
+  fn rotate_right_into(out: &mut Self, value: &Self, n: u32, bits: u32, token: Token);
+
+  /// Writes the `bits` active bits of `value` in reverse order into `out`.
+  fn reverse_bits_into(out: &mut Self, value: &Self, bits: u32, token: Token);
+
+  /// Writes the `bits / 8` active bytes of `value` in reverse order into `out`.
+  fn swap_bytes_into(out: &mut Self, value: &Self, bits: u32, token: Token);
+}
+
+macro_rules! bytes_destinations {
+  ($layer:ident) => {
+    #[inline]
+    fn repeat_byte_into(out: &mut Self, byte: u8, bytes: usize, _: Token) {
+      super::repr::$layer::repeat_byte_into(out, byte, bytes);
+    }
+
+    #[inline]
+    fn from_be_slice_into(out: &mut Self, src: &[u8], zeros: usize, _: Token) {
+      super::repr::$layer::from_be_slice_into(out, src, zeros);
+    }
+
+    #[inline]
+    fn from_hex_digits_into(out: &mut Self, digits: &[u8], _: Token) {
+      super::repr::$layer::from_hex_digits_into(out, digits);
+    }
+
+    #[inline]
+    fn from_le_words_into(out: &mut Self, word: impl Fn(usize) -> u64, bits: u32, _: Token) {
+      super::repr::$layer::from_le_words_into(out, word, bits);
+    }
+
+    #[inline]
+    fn and_into(out: &mut Self, lhs: &Self, rhs: &Self, _: Token) {
+      super::repr::$layer::and_into(out, lhs, rhs);
+    }
+
+    #[inline]
+    fn or_into(out: &mut Self, lhs: &Self, rhs: &Self, _: Token) {
+      super::repr::$layer::or_into(out, lhs, rhs);
+    }
+
+    #[inline]
+    fn xor_into(out: &mut Self, lhs: &Self, rhs: &Self, _: Token) {
+      super::repr::$layer::xor_into(out, lhs, rhs);
+    }
+
+    #[inline]
+    fn not_bits_into(out: &mut Self, value: &Self, bits: u32, _: Token) {
+      super::repr::$layer::not_bits_into(out, value, bits);
+    }
+
+    #[inline]
+    fn shl_into(out: &mut Self, value: &Self, rhs: u32, bits: u32, _: Token) {
+      super::repr::$layer::shl_into(out, value, rhs, bits);
+    }
+
+    #[inline]
+    fn shr_into(out: &mut Self, value: &Self, rhs: u32, bits: u32, _: Token) {
+      super::repr::$layer::shr_into(out, value, rhs, bits);
+    }
+
+    #[inline]
+    fn rotate_left_into(out: &mut Self, value: &Self, n: u32, bits: u32, _: Token) {
+      super::repr::$layer::rotate_left_into(out, value, n, bits);
+    }
+
+    #[inline]
+    fn rotate_right_into(out: &mut Self, value: &Self, n: u32, bits: u32, _: Token) {
+      super::repr::$layer::rotate_right_into(out, value, n, bits);
+    }
+
+    #[inline]
+    fn reverse_bits_into(out: &mut Self, value: &Self, bits: u32, _: Token) {
+      super::repr::$layer::reverse_bits_into(out, value, bits);
+    }
+
+    #[inline]
+    fn swap_bytes_into(out: &mut Self, value: &Self, bits: u32, _: Token) {
+      super::repr::$layer::swap_bytes_into(out, value, bits);
+    }
+  };
 }
 
 macro_rules! impl_array_bytes_repr {
-  ($($limb:ident),+ $(,)?) => {$(
-    impl<const N: usize> ArrayBytesRepr for [$limb; N] {}
+  ($($limb:ident => $layer:ident),+ $(,)?) => {$(
+    impl<const N: usize> ArrayBytesRepr for [$limb; N] {
+      bytes_destinations!($layer);
+    }
   )+};
 }
 
-impl_array_bytes_repr!(u16, u32, u64, u128);
+impl_array_bytes_repr!(
+  u16 => array_u16,
+  u32 => array_u32,
+  u64 => array_u64,
+  u128 => array_u128,
+);
 
 impl<const N: usize> ArrayBytesRepr for [u8; N] {
   /// Moves the allocation into the vector where the wire bytes fill the array.
@@ -59,55 +181,12 @@ impl<const N: usize> ArrayBytesRepr for [u8; N] {
       <Self as BytesCore>::with_be_bytes(&boxed, bits, |bytes| bytes.to_vec(), token)
     }
   }
-}
 
-/// Allocates zeroed `[L; N]` directly in a `Box` without placing `[L; N]` on the stack.
-#[cfg(any(feature = "std", feature = "alloc"))]
-fn boxed_zero<L: ArrayLimb, const N: usize>() -> Box<[L; N]> {
-  match vec![L::ZERO; N].into_boxed_slice().try_into() {
-    Ok(zero) => zero,
-    Err(_) => length(),
-  }
-}
-
-/// Allocates zeroed `[L; N]` directly in an `Rc` in one allocation.
-#[cfg(any(feature = "std", feature = "alloc"))]
-fn rc_zero<L: ArrayLimb, const N: usize>() -> Rc<[L; N]> {
-  match core::iter::repeat_n(L::ZERO, N)
-    .collect::<Rc<[L]>>()
-    .try_into()
-  {
-    Ok(zero) => zero,
-    Err(_) => length(),
-  }
-}
-
-/// Allocates zeroed `[L; N]` directly in an `Arc` in one allocation.
-#[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
-fn arc_zero<L: ArrayLimb, const N: usize>() -> Arc<[L; N]> {
-  match core::iter::repeat_n(L::ZERO, N)
-    .collect::<Arc<[L]>>()
-    .try_into()
-  {
-    Ok(zero) => zero,
-    Err(_) => length(),
-  }
-}
-
-/// Allocates zeroed `[L; N]` in a `triomphe::Arc` in one allocation.
-#[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
-fn triomphe_zero<L: ArrayLimb, const N: usize>() -> TriompheArc<[L; N]> {
-  TriompheArc::new([L::ZERO; N])
-}
-
-#[cfg(any(feature = "std", feature = "alloc"))]
-#[cold]
-fn length() -> ! {
-  panic!("a slice of words does not have the length of its array")
+  bytes_destinations!(array_u8);
 }
 
 macro_rules! heap_bytes_storage {
-  ($pointer:ident, $zero:ident, $kind:ident, [$cfg:meta]) => {
+  ($pointer:ident, $zero:ident, $build:ident, $kind:ident, [$cfg:meta]) => {
     impl<B, L, const N: usize> BytesFitOf<$pointer<[L; N]>> for B where B: BytesFitOf<[L; N]> {}
 
     impl<B, L, const N: usize> BytesFillOf<$pointer<[L; N]>> for B where B: BytesFillOf<[L; N]> {}
@@ -136,8 +215,13 @@ macro_rules! heap_bytes_storage {
       }
 
       #[inline]
-      fn from_inline(value: [L; N], _: Token) -> Self {
-        Self::new(value)
+      fn from_inline(value: &[L; N], _: Token) -> Self {
+        crate::width::heap::$build(L::ZERO, |out| out.copy_from_slice(value)).0
+      }
+
+      #[inline]
+      fn build<T>(fill: impl FnOnce(&mut [L; N]) -> T, _: Token) -> (Self, T) {
+        crate::width::heap::$build(L::ZERO, fill)
       }
 
       heap_bytes_storage!(@set_inline $kind);
@@ -146,7 +230,7 @@ macro_rules! heap_bytes_storage {
 
       #[inline]
       fn zero(_: Token) -> Self {
-        $zero()
+        crate::width::heap::$zero()
       }
 
       #[inline]
@@ -185,7 +269,11 @@ macro_rules! heap_bytes_storage {
 
       #[inline]
       fn repeat_byte(byte: u8, bits: u32, token: Token) -> Self {
-        Self::new(<[L; N] as BytesCore>::repeat_byte(byte, bits, token))
+        let bytes = byte_count(bits);
+        crate::width::heap::$build(L::ZERO, |out| {
+          <[L; N] as ArrayBytesRepr>::repeat_byte_into(out, byte, bytes, token);
+        })
+        .0
       }
 
       #[inline]
@@ -195,17 +283,37 @@ macro_rules! heap_bytes_storage {
 
       #[inline]
       fn try_read_be_bytes(src: &[u8], bits: u32, token: Token) -> Result<Self, TryFromSliceError> {
-        <[L; N] as BytesCore>::try_read_be_bytes(src, bits, token).map(Self::new)
+        if src.len() != byte_count(bits) {
+          return Err(TryFromSliceError::Length);
+        }
+        if sets_unused_bits(src, bits) {
+          return Err(TryFromSliceError::Overflow);
+        }
+        Ok(
+          crate::width::heap::$build(L::ZERO, |out| {
+            <[L; N] as ArrayBytesRepr>::from_be_slice_into(out, src, 0, token);
+          })
+          .0,
+        )
       }
 
       #[inline]
       fn from_be_slice(src: &[u8], zeros: usize, token: Token) -> Self {
-        Self::new(<[L; N] as BytesCore>::from_be_slice(src, zeros, token))
+        crate::width::heap::$build(L::ZERO, |out| {
+          <[L; N] as ArrayBytesRepr>::from_be_slice_into(out, src, zeros, token);
+        })
+        .0
       }
 
       #[inline]
       fn try_from_hex_str(src: &str, bits: u32, token: Token) -> Result<Self, ParseBytesError> {
-        <[L; N] as BytesCore>::try_from_hex_str(src, bits, token).map(Self::new)
+        let digits = check_hex_str(src, bits)?;
+        Ok(
+          crate::width::heap::$build(L::ZERO, |out| {
+            <[L; N] as ArrayBytesRepr>::from_hex_digits_into(out, digits, token);
+          })
+          .0,
+        )
       }
 
       #[inline]
@@ -220,55 +328,58 @@ macro_rules! heap_bytes_storage {
 
       #[inline]
       fn from_le_words(word: impl Fn(usize) -> u64, bits: u32, token: Token) -> Self {
-        Self::new(<[L; N] as BytesCore>::from_le_words(word, bits, token))
+        crate::width::heap::$build(L::ZERO, |out| {
+          <[L; N] as ArrayBytesRepr>::from_le_words_into(out, word, bits, token);
+        })
+        .0
       }
 
       #[inline]
       fn and(&self, rhs: &Self, token: Token) -> Self {
-        Self::new(<[L; N] as BytesCore>::and(
-          self.borrow(),
-          rhs.borrow(),
-          token,
-        ))
+        crate::width::heap::$build(L::ZERO, |out| {
+          <[L; N] as ArrayBytesRepr>::and_into(out, self.borrow(), rhs.borrow(), token);
+        })
+        .0
       }
 
       #[inline]
       fn or(&self, rhs: &Self, token: Token) -> Self {
-        Self::new(<[L; N] as BytesCore>::or(self.borrow(), rhs.borrow(), token))
+        crate::width::heap::$build(L::ZERO, |out| {
+          <[L; N] as ArrayBytesRepr>::or_into(out, self.borrow(), rhs.borrow(), token);
+        })
+        .0
       }
 
       #[inline]
       fn xor(&self, rhs: &Self, token: Token) -> Self {
-        Self::new(<[L; N] as BytesCore>::xor(
-          self.borrow(),
-          rhs.borrow(),
-          token,
-        ))
+        crate::width::heap::$build(L::ZERO, |out| {
+          <[L; N] as ArrayBytesRepr>::xor_into(out, self.borrow(), rhs.borrow(), token);
+        })
+        .0
       }
 
       #[inline]
       fn not_bits(&self, bits: u32, token: Token) -> Self {
-        Self::new(<[L; N] as BytesCore>::not_bits(self.borrow(), bits, token))
+        crate::width::heap::$build(L::ZERO, |out| {
+          <[L; N] as ArrayBytesRepr>::not_bits_into(out, self.borrow(), bits, token);
+        })
+        .0
       }
 
       #[inline]
       fn shl_bits(&self, rhs: u32, bits: u32, token: Token) -> Self {
-        Self::new(<[L; N] as BytesCore>::shl_bits(
-          self.borrow(),
-          rhs,
-          bits,
-          token,
-        ))
+        crate::width::heap::$build(L::ZERO, |out| {
+          <[L; N] as ArrayBytesRepr>::shl_into(out, self.borrow(), rhs, bits, token);
+        })
+        .0
       }
 
       #[inline]
       fn shr_bits(&self, rhs: u32, bits: u32, token: Token) -> Self {
-        Self::new(<[L; N] as BytesCore>::shr_bits(
-          self.borrow(),
-          rhs,
-          bits,
-          token,
-        ))
+        crate::width::heap::$build(L::ZERO, |out| {
+          <[L; N] as ArrayBytesRepr>::shr_into(out, self.borrow(), rhs, bits, token);
+        })
+        .0
       }
 
       #[inline]
@@ -284,6 +395,11 @@ macro_rules! heap_bytes_storage {
       #[inline]
       fn leading_zeros_bits(&self, bits: u32, token: Token) -> u32 {
         <[L; N] as BytesCore>::leading_zeros_bits(self.borrow(), bits, token)
+      }
+
+      #[inline]
+      fn common_prefix_len_bits(&self, other: &Self, bits: u32, token: Token) -> u32 {
+        <[L; N] as BytesCore>::common_prefix_len_bits(self.borrow(), other.borrow(), bits, token)
       }
 
       #[inline]
@@ -303,40 +419,34 @@ macro_rules! heap_bytes_storage {
 
       #[inline]
       fn reverse_bits_bits(&self, bits: u32, token: Token) -> Self {
-        Self::new(<[L; N] as BytesCore>::reverse_bits_bits(
-          self.borrow(),
-          bits,
-          token,
-        ))
+        crate::width::heap::$build(L::ZERO, |out| {
+          <[L; N] as ArrayBytesRepr>::reverse_bits_into(out, self.borrow(), bits, token);
+        })
+        .0
       }
 
       #[inline]
       fn rotate_left_bits(&self, n: u32, bits: u32, token: Token) -> Self {
-        Self::new(<[L; N] as BytesCore>::rotate_left_bits(
-          self.borrow(),
-          n,
-          bits,
-          token,
-        ))
+        crate::width::heap::$build(L::ZERO, |out| {
+          <[L; N] as ArrayBytesRepr>::rotate_left_into(out, self.borrow(), n, bits, token);
+        })
+        .0
       }
 
       #[inline]
       fn rotate_right_bits(&self, n: u32, bits: u32, token: Token) -> Self {
-        Self::new(<[L; N] as BytesCore>::rotate_right_bits(
-          self.borrow(),
-          n,
-          bits,
-          token,
-        ))
+        crate::width::heap::$build(L::ZERO, |out| {
+          <[L; N] as ArrayBytesRepr>::rotate_right_into(out, self.borrow(), n, bits, token);
+        })
+        .0
       }
 
       #[inline]
       fn swap_bytes_bits(&self, bits: u32, token: Token) -> Self {
-        Self::new(<[L; N] as BytesCore>::swap_bytes_bits(
-          self.borrow(),
-          bits,
-          token,
-        ))
+        crate::width::heap::$build(L::ZERO, |out| {
+          <[L; N] as ArrayBytesRepr>::swap_bytes_into(out, self.borrow(), bits, token);
+        })
+        .0
       }
     }
 
@@ -351,7 +461,7 @@ macro_rules! heap_bytes_storage {
       #[must_use]
       #[inline]
       pub fn zero() -> Self {
-        Self::wrap($zero())
+        Self::wrap(crate::width::heap::$zero())
       }
 
       /// Returns `true` if every bit is zero.
@@ -511,14 +621,14 @@ macro_rules! heap_bytes_storage {
   };
   (@set_inline in_place) => {
     #[inline]
-    fn set_inline(&mut self, value: [L; N], _: Token) {
-      *self.borrow_mut() = value;
+    fn set_inline(&mut self, value: &[L; N], _: Token) {
+      BorrowMut::<[L; N]>::borrow_mut(self).copy_from_slice(value);
     }
   };
   (@set_inline shared) => {
     #[inline]
-    fn set_inline(&mut self, value: [L; N], _: Token) {
-      *self = Self::new(value);
+    fn set_inline(&mut self, value: &[L; N], token: Token) {
+      *self = <Self as BytesCore>::from_inline(value, token);
     }
   };
   (@into_vec in_place) => {
@@ -598,6 +708,7 @@ macro_rules! heap_bytes_storage {
 heap_bytes_storage!(
   Box,
   boxed_zero,
+  boxed_build,
   in_place,
   [any(feature = "std", feature = "alloc")]
 );
@@ -606,6 +717,7 @@ heap_bytes_storage!(
 heap_bytes_storage!(
   Rc,
   rc_zero,
+  rc_build,
   shared,
   [any(feature = "std", feature = "alloc")]
 );
@@ -614,6 +726,7 @@ heap_bytes_storage!(
 heap_bytes_storage!(
   Arc,
   arc_zero,
+  arc_build,
   shared,
   [all(
     any(feature = "std", feature = "alloc"),
@@ -625,6 +738,7 @@ heap_bytes_storage!(
 heap_bytes_storage!(
   TriompheArc,
   triomphe_zero,
+  triomphe_build,
   shared,
   [all(feature = "triomphe", target_has_atomic = "ptr")]
 );

@@ -18,7 +18,7 @@ impl<B: FitsBytes<R>, R: BytesRepr> Not for FixedBytes<B, R> {
       .repr
       .inline(Token::new())
       .not_bits(B::U32, Token::new());
-    self.repr.set_inline(value, Token::new());
+    self.repr.set_inline(&value, Token::new());
     self
   }
 }
@@ -28,11 +28,7 @@ impl<B: FitsBytes<R>, R: BytesRepr> Not for &FixedBytes<B, R> {
 
   #[inline]
   fn not(self) -> FixedBytes<B, R> {
-    let value = self
-      .repr
-      .inline(Token::new())
-      .not_bits(B::U32, Token::new());
-    FixedBytes::wrap(R::from_inline(value, Token::new()))
+    FixedBytes::wrap(self.repr.not_bits(B::U32, Token::new()))
   }
 }
 
@@ -47,7 +43,7 @@ macro_rules! fixed_bytes_bitwise_operator {
           .repr
           .inline(Token::new())
           .$core(rhs.repr.inline(Token::new()), Token::new());
-        self.repr.set_inline(value, Token::new());
+        self.repr.set_inline(&value, Token::new());
         self
       }
     }
@@ -61,7 +57,7 @@ macro_rules! fixed_bytes_bitwise_operator {
           .repr
           .inline(Token::new())
           .$core(rhs.repr.inline(Token::new()), Token::new());
-        self.repr.set_inline(value, Token::new());
+        self.repr.set_inline(&value, Token::new());
         self
       }
     }
@@ -75,7 +71,7 @@ macro_rules! fixed_bytes_bitwise_operator {
           .repr
           .inline(Token::new())
           .$core(rhs.repr.inline(Token::new()), Token::new());
-        rhs.repr.set_inline(value, Token::new());
+        rhs.repr.set_inline(&value, Token::new());
         rhs
       }
     }
@@ -85,11 +81,7 @@ macro_rules! fixed_bytes_bitwise_operator {
 
       #[inline]
       fn $method(self, rhs: &FixedBytes<B, R>) -> FixedBytes<B, R> {
-        let value = self
-          .repr
-          .inline(Token::new())
-          .$core(rhs.repr.inline(Token::new()), Token::new());
-        FixedBytes::wrap(R::from_inline(value, Token::new()))
+        FixedBytes::wrap(self.repr.$core(&rhs.repr, Token::new()))
       }
     }
 
@@ -100,7 +92,7 @@ macro_rules! fixed_bytes_bitwise_operator {
           .repr
           .inline(Token::new())
           .$core(rhs.repr.inline(Token::new()), Token::new());
-        self.repr.set_inline(value, Token::new());
+        self.repr.set_inline(&value, Token::new());
       }
     }
 
@@ -128,7 +120,7 @@ macro_rules! fixed_bytes_shift_operator {
           .repr
           .inline(Token::new())
           .$core(rhs, B::U32, Token::new());
-        self.repr.set_inline(value, Token::new());
+        self.repr.set_inline(&value, Token::new());
         self
       }
     }
@@ -147,11 +139,7 @@ macro_rules! fixed_bytes_shift_operator {
 
       #[inline]
       fn $method(self, rhs: u32) -> FixedBytes<B, R> {
-        let value = self
-          .repr
-          .inline(Token::new())
-          .$core(rhs, B::U32, Token::new());
-        FixedBytes::wrap(R::from_inline(value, Token::new()))
+        FixedBytes::wrap(self.repr.$core(rhs, B::U32, Token::new()))
       }
     }
 
@@ -171,7 +159,7 @@ macro_rules! fixed_bytes_shift_operator {
           .repr
           .inline(Token::new())
           .$core(rhs, B::U32, Token::new());
-        self.repr.set_inline(value, Token::new());
+        self.repr.set_inline(&value, Token::new());
       }
     }
 

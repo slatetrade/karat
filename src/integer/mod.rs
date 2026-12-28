@@ -219,10 +219,12 @@ mod wrappers;
 /// source, as in `u256::widen_from(&x)`, which copies the limbs and leaves `x` whole.
 ///
 /// For bit operations, shifts, rotations, byte swaps, midpoints, absolute differences and
-/// wrapping, overflowing or saturating addition and subtraction, a fresh boxed result can
-/// use one inline array up to `min(512, WORK_STACK)` bytes before boxing. The size includes
-/// padding. Larger boxed results of these methods are written in their allocation. This choice
-/// leaves the allocation count unchanged. Other results can cross the stack by value. Integer
+/// wrapping, overflowing or saturating addition and subtraction — as well as fresh operations
+/// and conversions of [`FixedBytes`](crate::FixedBytes) and [`FixedHash`](crate::FixedHash) — a
+/// fresh boxed result can use one inline array up to `min(512, WORK_STACK)` bytes before
+/// boxing. The size includes padding. Larger boxed results of these methods are written in
+/// their allocation. This choice leaves the allocation count unchanged. Other results can cross
+/// the stack by value. Integer
 /// input and decimal output can move their working space to the heap.
 /// The [stack table](crate#stack) gives measured examples at each width. Multiplication,
 /// division, remainder, exponentiation, [`isqrt`](Self::isqrt), [`nth_root`](Self::nth_root),

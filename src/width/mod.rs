@@ -59,7 +59,7 @@ mod array_size;
   feature = "alloc",
   all(feature = "triomphe", target_has_atomic = "ptr")
 ))]
-mod heap;
+pub(crate) mod heap;
 
 mod sealed {
   use core::{

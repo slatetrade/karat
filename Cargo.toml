@@ -28,6 +28,10 @@ name = "linear"
 harness = false
 
 [[bench]]
+name = "fixed_bytes"
+harness = false
+
+[[bench]]
 name = "monty"
 harness = false
 

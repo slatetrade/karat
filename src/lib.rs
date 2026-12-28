@@ -594,8 +594,9 @@
 //! allocate working space. A power computes at the width of its storage, so a power of an integer
 //! in a wider storage can take the working space of that width.
 //!
-//! Results returned by value can cross the stack. The [boxed integer](Uint#heap-storages)
-//! result builder can stage one array of at most `min(512, WORK_STACK)` bytes, including padding.
+//! Results returned by value can cross the stack. The boxed result builder for
+//! [integers](Uint#heap-storages), [`FixedBytes`](FixedBytes#heap-storages) and [`FixedHash`]
+//! can stage one array of at most `min(512, WORK_STACK)` bytes, including padding.
 //! It writes larger results in their allocation. Small digit buffers, recursive calls and the
 //! writer's own frames also contribute to the total stack size.
 //! Maximum working-space array bounds (where `N` is the storage's limb count) and default spill
@@ -1991,7 +1992,8 @@ const DEFAULT_WORK_STACK: usize = if cfg!(any(target_os = "none", target_os = "e
 /// family of an [`Int`] also hold the magnitudes of their operands on the stack at every limit: two
 /// arrays of the storage for a binary operation, one for a power.
 ///
-/// The boxed integer result builder may stage one array of up to 512 bytes, including padding.
+/// The boxed result builder for integers, [`FixedBytes`] and [`FixedHash`] may stage one array
+/// of up to 512 bytes, including padding.
 /// At `"256"` the cap is 256 bytes. At `"0"` it fills every nonempty result in its allocation.
 /// This bounds the array payload. The entire call chain can take more stack.
 ///
