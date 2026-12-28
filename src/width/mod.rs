@@ -2125,9 +2125,7 @@ macro_rules! array_storage {
 
       #[inline]
       fn bound_bits(bits: u32, max: bool, _: Token) -> Self {
-        let mut out = [0; N];
-        unsigned::$lower::bound_into(&mut out, bits, false, max);
-        out
+        unsigned::$lower::bound_of_bits(bits, false, max)
       }
 
       #[inline]
@@ -2755,8 +2753,7 @@ macro_rules! array_storage {
 
       #[inline]
       fn from_words(word: impl Fn(usize) -> u64, bits: u32, _: Token) -> Self {
-        let mut out = [0; N];
-        limbs_of_words_into(&mut out, word, |low| low as $limb);
+        let mut out = limbs_of_words(word, |low| low as $limb);
         unsigned::$lower::extend_assign(&mut out, bits, false);
         out
       }
@@ -2857,9 +2854,7 @@ macro_rules! array_storage {
 
       #[inline]
       fn bound_bits(bits: u32, max: bool, _: Token) -> Self {
-        let mut out = [0; N];
-        unsigned::$lower::bound_into(&mut out, bits, true, max);
-        out
+        unsigned::$lower::bound_of_bits(bits, true, max)
       }
 
       #[inline]
@@ -3403,8 +3398,7 @@ macro_rules! array_storage {
 
       #[inline]
       fn from_words(word: impl Fn(usize) -> u64, bits: u32, _: Token) -> Self {
-        let mut out = [0; N];
-        limbs_of_words_into(&mut out, word, |low| low as $limb);
+        let mut out = limbs_of_words(word, |low| low as $limb);
         unsigned::$lower::extend_assign(&mut out, bits, true);
         out
       }
@@ -5368,35 +5362,79 @@ fn hash_words<L: Copy + Into<u128>, H: Hasher>(limbs: &[L], bits: u32, fill: L, 
   }
 }
 
+/// The `N` limbs of type `L`, least significant first, of the integer whose 64-bit words `word`
+/// gives, least significant first, as [`hash_words`] joins the limbs into words: for limbs of
+/// `B <= 64` bits, limb `i` holds the bits of word `i / (64 / B)` from `B * (i % (64 / B))` up,
+/// and a limb of 128 bits joins two words, the low one first. `limb` keeps the low bits of its
+/// argument as a limb. Each word is read once in ascending order, since `word` can decode the
+/// digits of a text.
+#[inline]
+fn limbs_of_words<L, const N: usize>(
+  word: impl Fn(usize) -> u64,
+  limb: impl Fn(u128) -> L,
+) -> [L; N] {
+  if const { size_of::<L>() == 8 } {
+    core::array::from_fn(|i| limb(u128::from(word(i))))
+  } else if const { size_of::<L>() == 16 } {
+    core::array::from_fn(|i| {
+      let low = u128::from(word(2 * i));
+      let high = u128::from(word(2 * i + 1));
+      limb(low | high << 64)
+    })
+  } else {
+    let limb_bits = 8 * size_of::<L>();
+    let per_word = 64 / limb_bits;
+    // The word that holds a limb of at most 64 bits, read at the first limb of the word: `from_fn`
+    // makes the limbs in ascending order.
+    let mut current = 0;
+    core::array::from_fn(|i| {
+      if i.is_multiple_of(per_word) {
+        current = word(i / per_word);
+      }
+      limb(u128::from(current >> (limb_bits * (i % per_word))))
+    })
+  }
+}
+
 /// Writes the `N` limbs of type `L`, least significant first, of the integer whose 64-bit words
 /// `word` gives, least significant first, into `out`, overwriting every limb, as [`hash_words`]
 /// joins the limbs into words: for limbs of `B <= 64` bits, limb `i` holds the bits of word
 /// `i / (64 / B)` from `B * (i % (64 / B))` up, and a limb of 128 bits joins two words, the low
 /// one first. `limb` keeps the low bits of its argument as a limb. Each word is read once in
 /// ascending order, since `word` can decode the digits of a text.
+#[cfg(any(
+  all(test, not(any(karat_test_floats, karat_test_storage))),
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
 #[inline]
 fn limbs_of_words_into<L, const N: usize>(
   out: &mut [L; N],
   word: impl Fn(usize) -> u64,
   limb: impl Fn(u128) -> L,
 ) {
-  let limb_bits = 8 * size_of::<L>();
-  // The word that holds a limb of at most 64 bits, read at the first limb of the word.
-  let mut current = 0;
-  let mut i = 0;
-  while i < N {
-    out[i] = if limb_bits == 128 {
+  if const { size_of::<L>() == 8 } {
+    for (i, slot) in out.iter_mut().enumerate() {
+      *slot = limb(u128::from(word(i)));
+    }
+  } else if const { size_of::<L>() == 16 } {
+    for (i, slot) in out.iter_mut().enumerate() {
       let low = u128::from(word(2 * i));
       let high = u128::from(word(2 * i + 1));
-      limb(low | high << 64)
-    } else {
-      let per_word = 64 / limb_bits;
-      if i % per_word == 0 {
+      *slot = limb(low | high << 64);
+    }
+  } else {
+    let limb_bits = 8 * size_of::<L>();
+    let per_word = 64 / limb_bits;
+    // The word that holds a limb of at most 64 bits, read at the first limb of the word.
+    let mut current = 0;
+    for (i, slot) in out.iter_mut().enumerate() {
+      if i.is_multiple_of(per_word) {
         current = word(i / per_word);
       }
-      limb(u128::from(current >> (limb_bits * (i % per_word))))
-    };
-    i += 1;
+      *slot = limb(u128::from(current >> (limb_bits * (i % per_word))));
+    }
   }
 }
 

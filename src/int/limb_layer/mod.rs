@@ -521,6 +521,24 @@ macro_rules! limb_layer {
       }
     }
 
+    /// The bound of `bits` bits, starting from the repeated fill word and adjusting only the
+    /// partial or sign limb and any spare limbs.
+    #[inline]
+    pub(crate) const fn bound_of_bits<const N: usize>(
+      bits: u32,
+      signed: bool,
+      max: bool,
+    ) -> [Limb; N] {
+      let low = if signed { bits.saturating_sub(1) } else { bits };
+      let mut out = [if max && low != 0 { Limb::MAX } else { 0 }; N];
+      if max && low != 0 {
+        extend_assign(&mut out, low, false);
+      } else if !max && signed && bits != 0 {
+        set_bit_assign(&mut out, bits - 1, true, bits, true);
+      }
+      out
+    }
+
     /// The maximum has ones below the sign bit (or below the width). The signed minimum
     /// has exactly the complementary bits, except at width zero.
     #[inline]
@@ -4692,10 +4710,9 @@ macro_rules! limb_layer {
     }
 
     /// `2^bits - 1`, the largest value of `bits` bits. Requires `bits <= B * N`.
+    #[inline]
     pub(crate) const fn max_of_bits<const N: usize>(bits: u32) -> [Limb; N] {
-      let mut out = [0; N];
-      bound_into(&mut out, bits, false, true);
-      out
+      bound_of_bits(bits, false, true)
     }
 
     /// `value` modulo `2^bits`: every bit at index `bits` or above cleared. Requires
@@ -15099,12 +15116,20 @@ macro_rules! limb_layer {
     /// `64 * index + 63`, extended beyond the limbs by copies of `fill`: zero for an unsigned
     /// integer, and the bits of its sign for one in two's complement. A word joins `64 / B` limbs,
     /// the least significant first, or is the low or the high half of a limb of 128 bits.
+    #[inline]
     pub(crate) const fn extended_word<const N: usize>(
       value: &[Limb; N],
       index: usize,
       fill: Limb,
     ) -> u64 {
-      if Limb::BITS == 128 {
+      if const { Limb::BITS == 64 } {
+        return if index < N {
+          value[index] as u64
+        } else {
+          fill as u64
+        };
+      }
+      if const { Limb::BITS == 128 } {
         let limb = if index / 2 < N { value[index / 2] } else { fill };
         return (limb as u128 >> (64 * (index % 2))) as u64;
       }
@@ -15280,8 +15305,229 @@ macro_rules! limb_layer {
       leading_of(value, false)
     }
 
+    /// Replaces `out` with `-out` modulo `2^(B * N)`.
+    #[inline]
+    pub(crate) const fn neg_assign<const N: usize>(out: &mut [Limb; N]) {
+      let mut carry = true;
+      let mut i = 0;
+      while i < N {
+        let (limb, overflow) = (!out[i]).overflowing_add(carry as Limb);
+        out[i] = limb;
+        carry = overflow;
+        i += 1;
+      }
+    }
+
+    /// Writes the integer of `rounded` (a 64-bit significand) into `out`, in two's complement if
+    /// `signed`, overwriting every limb. Requires the value to be in the range of `B * N` bits.
+    #[cfg(any(
+      all(test, not(any(karat_test_integers, karat_test_floats))),
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) const fn place_u64_into<const N: usize>(
+      out: &mut [Limb; N],
+      rounded: Rounded,
+      signed: bool,
+    ) {
+      if rounded.significand == 0 {
+        clear(out);
+        return;
+      }
+      let whole = rounded.shift / Limb::BITS;
+      if whole as u64 >= N as u64 {
+        clear(out);
+        debug_assert!(false, "the integer passes the limbs");
+        return;
+      }
+      let start = whole as usize;
+      let offset = rounded.shift % Limb::BITS;
+      let neg = signed && rounded.negative;
+      // For arrays up to 1024 bits, zero-fill, place the 64-bit significand directly (at most two
+      // limbs when `Limb` is 64 or 128 bits), then negate in place if signed and negative.
+      if const { N <= (1024 / Limb::BITS) as usize } {
+        clear(out);
+        if const { Limb::BITS >= 64 } {
+          let sig = rounded.significand as Limb;
+          out[start] = sig << offset;
+          if offset != 0 {
+            let high = sig >> (Limb::BITS - offset);
+            if start + 1 < N {
+              out[start + 1] = high;
+            } else {
+              debug_assert!(high == 0, "the integer passes the limbs");
+            }
+          }
+        } else {
+          let mut i = start;
+          let mut rest = rounded.significand;
+          let mut off = offset;
+          while rest != 0 && i < N {
+            out[i] = (rest as Limb) << off;
+            rest >>= Limb::BITS - off;
+            off = 0;
+            i += 1;
+          }
+          debug_assert!(rest == 0, "the integer passes the limbs");
+        }
+        if neg {
+          neg_assign(out);
+        }
+        return;
+      }
+      let mut i = 0;
+      while i < start {
+        out[i] = 0;
+        i += 1;
+      }
+      let mut carry = true;
+      if const { Limb::BITS >= 64 } {
+        let sig = rounded.significand as Limb;
+        let low = sig << offset;
+        if neg {
+          let (negated, overflow) = (!low).overflowing_add(carry as Limb);
+          out[i] = negated;
+          carry = overflow;
+        } else {
+          out[i] = low;
+        }
+        i += 1;
+        if offset != 0 {
+          let high = sig >> (Limb::BITS - offset);
+          if i < N {
+            if neg {
+              let (negated, overflow) = (!high).overflowing_add(carry as Limb);
+              out[i] = negated;
+              carry = overflow;
+            } else {
+              out[i] = high;
+            }
+            i += 1;
+          } else {
+            debug_assert!(high == 0, "the integer passes the limbs");
+          }
+        }
+      } else {
+        let mut rest = rounded.significand;
+        let mut off = offset;
+        while rest != 0 && i < N {
+          let word = (rest as Limb) << off;
+          if neg {
+            let (negated, overflow) = (!word).overflowing_add(carry as Limb);
+            out[i] = negated;
+            carry = overflow;
+          } else {
+            out[i] = word;
+          }
+          rest >>= Limb::BITS - off;
+          off = 0;
+          i += 1;
+        }
+        debug_assert!(rest == 0, "the integer passes the limbs");
+      }
+      let tail = if neg && !carry { Limb::MAX } else { 0 };
+      while i < N {
+        out[i] = tail;
+        i += 1;
+      }
+    }
+
+    /// The integer of `rounded` (a 64-bit significand), in two's complement if `signed`. Requires
+    /// the value to be in the range of `B * N` bits.
+    #[inline]
+    const fn place_u64<const N: usize>(rounded: Rounded, signed: bool) -> [Limb; N] {
+      let mut out = [0; N];
+      if rounded.significand != 0 {
+        let whole = rounded.shift / Limb::BITS;
+        if whole as u64 >= N as u64 {
+          debug_assert!(false, "the integer passes the limbs");
+        } else {
+          let start = whole as usize;
+          let offset = rounded.shift % Limb::BITS;
+          let neg = signed && rounded.negative;
+          if !neg || const { N <= (1024 / Limb::BITS) as usize } {
+            if const { Limb::BITS >= 64 } {
+              let sig = rounded.significand as Limb;
+              out[start] = sig << offset;
+              if offset != 0 {
+                let high = sig >> (Limb::BITS - offset);
+                if start + 1 < N {
+                  out[start + 1] = high;
+                } else {
+                  debug_assert!(high == 0, "the integer passes the limbs");
+                }
+              }
+            } else {
+              let mut i = start;
+              let mut rest = rounded.significand;
+              let mut off = offset;
+              while rest != 0 && i < N {
+                out[i] = (rest as Limb) << off;
+                rest >>= Limb::BITS - off;
+                off = 0;
+                i += 1;
+              }
+              debug_assert!(rest == 0, "the integer passes the limbs");
+            }
+            if neg {
+              neg_assign(&mut out);
+            }
+          } else {
+            let mut i = start;
+            let mut carry = true;
+            if const { Limb::BITS >= 64 } {
+              let sig = rounded.significand as Limb;
+              let (negated, overflow) = (!(sig << offset)).overflowing_add(carry as Limb);
+              out[i] = negated;
+              carry = overflow;
+              i += 1;
+              if offset != 0 {
+                let high = sig >> (Limb::BITS - offset);
+                if i < N {
+                  let (negated, overflow) = (!high).overflowing_add(carry as Limb);
+                  out[i] = negated;
+                  carry = overflow;
+                  i += 1;
+                } else {
+                  debug_assert!(high == 0, "the integer passes the limbs");
+                }
+              }
+            } else {
+              let mut rest = rounded.significand;
+              let mut off = offset;
+              while rest != 0 && i < N {
+                let word = (rest as Limb) << off;
+                let (negated, overflow) = (!word).overflowing_add(carry as Limb);
+                out[i] = negated;
+                carry = overflow;
+                rest >>= Limb::BITS - off;
+                off = 0;
+                i += 1;
+              }
+              debug_assert!(rest == 0, "the integer passes the limbs");
+            }
+            if !carry {
+              while i < N {
+                out[i] = Limb::MAX;
+                i += 1;
+              }
+            }
+          }
+        }
+      }
+      out
+    }
+
     /// Writes the integer of `rounded` into `out`, in two's complement if `signed`, overwriting
     /// every limb. Requires the value to be in the range of `B * N` bits.
+    #[cfg(any(
+      all(test, not(any(karat_test_integers, karat_test_floats))),
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
     #[inline]
     pub(crate) const fn place_wide_into<const N: usize>(
       out: &mut [Limb; N],
@@ -15333,51 +15579,97 @@ macro_rules! limb_layer {
       }
     }
 
-    /// Writes `rounded`, a float rounded to an integer, into `out` if it fits in `bits` bits,
-    /// unsigned or in two's complement if `signed`, or returns the range error without writing.
-    /// Requires `bits <= B * N`.
-    #[inline]
-    pub(crate) const fn place_magnitude_into<const N: usize>(
-      out: &mut [Limb; N],
-      rounded: Rounded,
-      bits: u32,
-      signed: bool,
-    ) -> Result<(), FromFloatError> {
-      match float::check_range(rounded, bits, signed) {
-        Ok(()) => {
-          place_wide_into(
-            out,
-            Rounded {
-              negative: rounded.negative,
-              significand: rounded.significand as u128,
-              shift: rounded.shift,
-            },
-            signed,
-          );
-          Ok(())
-        }
-        Err(error) => Err(error),
-      }
-    }
-
     /// `rounded`, a float rounded to an integer, as a value of `bits` bits, or the error of a value
     /// outside their range: `NegOverflow` for a negative value but zero, and `PosOverflow` for a
     /// magnitude of more than `bits` bits. Requires `bits <= B * N`.
+    #[inline]
     pub(crate) const fn place_magnitude<const N: usize>(
       rounded: Rounded,
       bits: u32,
     ) -> Result<[Limb; N], FromFloatError> {
-      let mut out = [0; N];
-      match place_magnitude_into(&mut out, rounded, bits, false) {
-        Ok(()) => Ok(out),
+      match float::check_range(rounded, bits, false) {
+        Ok(()) => Ok(place_u64(rounded, false)),
+        Err(error) => Err(error),
+      }
+    }
+
+    /// `rounded`, a float rounded to an integer, as a value of `bits` bits in two's complement, or
+    /// the error of a value outside their range. Requires `bits <= B * N`.
+    #[inline]
+    pub(crate) const fn place_magnitude_signed<const N: usize>(
+      rounded: Rounded,
+      bits: u32,
+    ) -> Result<[Limb; N], FromFloatError> {
+      match float::check_range(rounded, bits, true) {
+        Ok(()) => Ok(place_u64(rounded, true)),
         Err(error) => Err(error),
       }
     }
 
     /// The integer of `rounded`. Requires it to be zero or positive, and below `2^(B * N)`.
+    #[inline]
     pub(crate) const fn place_wide<const N: usize>(rounded: Rounded<u128>) -> [Limb; N] {
+      let mut limbs = [0; N];
+      if rounded.significand != 0 {
+        let whole = rounded.shift / Limb::BITS;
+        if whole as u64 >= N as u64 {
+          debug_assert!(false, "the integer passes the limbs");
+        } else {
+          let mut rest = rounded.significand;
+          let mut offset = rounded.shift % Limb::BITS;
+          let mut i = whole as usize;
+          while rest != 0 && i < N {
+            limbs[i] = (rest as Limb) << offset;
+            // The limb took the low `B - offset` bits, which can be all 128.
+            rest = match rest.checked_shr(Limb::BITS - offset) {
+              Some(rest) => rest,
+              None => 0,
+            };
+            offset = 0;
+            i += 1;
+          }
+          debug_assert!(rest == 0, "the integer passes the limbs");
+        }
+      }
+      limbs
+    }
+
+    /// The negative two's complement integer of `rounded`. Requires `rounded.negative` and the
+    /// value to be in the range of `B * N` bits.
+    #[inline]
+    pub(crate) const fn place_wide_negative<const N: usize>(rounded: Rounded<u128>) -> [Limb; N] {
       let mut out = [0; N];
-      place_wide_into(&mut out, rounded, false);
+      if rounded.significand != 0 {
+        let whole = rounded.shift / Limb::BITS;
+        if whole as u64 >= N as u64 {
+          debug_assert!(false, "the integer passes the limbs");
+        } else {
+          let mut i = whole as usize;
+          let mut carry = true;
+          let mut rest = rounded.significand;
+          let mut offset = rounded.shift % Limb::BITS;
+          while rest != 0 && i < N {
+            let word = (rest as Limb) << offset;
+            let (negated, overflow) = (!word).overflowing_add(carry as Limb);
+            out[i] = negated;
+            carry = overflow;
+            // The limb took the low `B - offset` bits, which can be all 128.
+            rest = match rest.checked_shr(Limb::BITS - offset) {
+              Some(rest) => rest,
+              None => 0,
+            };
+            offset = 0;
+            i += 1;
+          }
+          debug_assert!(rest == 0, "the integer passes the limbs");
+          if !carry {
+            while i < N {
+              out[i] = Limb::MAX;
+              i += 1;
+            }
+          }
+        }
+      }
       out
     }
 
@@ -15398,9 +15690,86 @@ macro_rules! limb_layer {
       }
     }
 
+    /// Writes `N` full limbs from `chunks` in little-endian or big-endian byte order. The fixed
+    /// trip count `N` lets little-endian reads copy directly and big-endian reads swap in parallel.
+    #[inline(always)]
+    const fn read_full_chunks<const N: usize>(
+      out: &mut [Limb; N],
+      chunks: &[[u8; LIMB_BYTES]; N],
+      big_endian: bool,
+    ) {
+      let mut i = 0;
+      if !big_endian {
+        while i < N {
+          out[i] = Limb::from_le_bytes(chunks[i]);
+          i += 1;
+        }
+      } else {
+        while i < N {
+          out[i] = Limb::from_be_bytes(chunks[N - 1 - i]);
+          i += 1;
+        }
+      }
+    }
+
+    /// Builds `N` full limbs from `chunks` in little-endian or big-endian byte order.
+    #[inline(always)]
+    const fn from_full_chunks<const N: usize>(
+      chunks: &[[u8; LIMB_BYTES]; N],
+      big_endian: bool,
+    ) -> [Limb; N] {
+      let mut out = [0; N];
+      read_full_chunks(&mut out, chunks, big_endian);
+      out
+    }
+
+    /// Builds `N` limbs from `chunks.len() < N` full chunks, an optional final partial limb `rem`,
+    /// and trailing copies of `fill`.
+    #[inline(always)]
+    const fn read_partial_bytes<const N: usize>(
+      chunks: &[[u8; LIMB_BYTES]],
+      rem: &[u8],
+      big_endian: bool,
+      fill: u8,
+    ) -> [Limb; N] {
+      let mut out = [Limb::from_le_bytes([fill; LIMB_BYTES]); N];
+      let count = chunks.len();
+      let mut i = 0;
+      if !big_endian {
+        while i < count {
+          out[i] = Limb::from_le_bytes(chunks[i]);
+          i += 1;
+        }
+        if !rem.is_empty() {
+          let mut buf = [fill; LIMB_BYTES];
+          let (head, _) = buf.split_at_mut(rem.len());
+          head.copy_from_slice(rem);
+          out[i] = Limb::from_le_bytes(buf);
+        }
+      } else {
+        while i < count {
+          out[i] = Limb::from_be_bytes(chunks[count - 1 - i]);
+          i += 1;
+        }
+        if !rem.is_empty() {
+          let mut buf = [fill; LIMB_BYTES];
+          let (_, tail) = buf.split_at_mut(LIMB_BYTES - rem.len());
+          tail.copy_from_slice(rem);
+          out[i] = Limb::from_be_bytes(buf);
+        }
+      }
+      out
+    }
+
     /// Writes the low `B * N` bits of the integer in `bytes`, least significant byte first, or
     /// most significant first if `big_endian`, extended beyond its bytes by copies of `fill`, into
     /// `out`, overwriting every limb.
+    #[cfg(any(
+      all(test, not(any(karat_test_integers, karat_test_floats))),
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
     #[inline]
     pub(crate) const fn read_bytes_into<const N: usize>(
       out: &mut [Limb; N],
@@ -15408,36 +15777,104 @@ macro_rules! limb_layer {
       big_endian: bool,
       fill: u8,
     ) {
-      let mut i = 0;
-      while i < N {
-        let mut word: Limb = 0;
-        let mut j = 0;
-        while j < LIMB_BYTES {
-          let byte = slice::byte(bytes, LIMB_BYTES * i + j, big_endian, fill) as Limb;
-          word |= byte << (8 * j) as u32;
-          j += 1;
+      let cap = N * LIMB_BYTES;
+      if !big_endian {
+        let src = match bytes.split_at_checked(cap) {
+          Some((head, _)) => head,
+          None => bytes,
+        };
+        let (chunks, rem) = src.as_chunks::<LIMB_BYTES>();
+        if let Some(full) = chunks.first_chunk::<N>() {
+          read_full_chunks(out, full, false);
+          return;
         }
-        out[i] = word;
-        i += 1;
+        let mut i = 0;
+        while i < chunks.len() {
+          out[i] = Limb::from_le_bytes(chunks[i]);
+          i += 1;
+        }
+        if !rem.is_empty() {
+          let mut buf = [fill; LIMB_BYTES];
+          let (head, _) = buf.split_at_mut(rem.len());
+          head.copy_from_slice(rem);
+          out[i] = Limb::from_le_bytes(buf);
+          i += 1;
+        }
+        let fill_limb = Limb::from_le_bytes([fill; LIMB_BYTES]);
+        while i < N {
+          out[i] = fill_limb;
+          i += 1;
+        }
+      } else {
+        let src = match bytes.len().checked_sub(cap) {
+          Some(start) => bytes.split_at(start).1,
+          None => bytes,
+        };
+        let (rem, chunks) = src.as_rchunks::<LIMB_BYTES>();
+        if let Some(full) = chunks.first_chunk::<N>() {
+          read_full_chunks(out, full, true);
+          return;
+        }
+        let count = chunks.len();
+        let mut i = 0;
+        while i < count {
+          out[i] = Limb::from_be_bytes(chunks[count - 1 - i]);
+          i += 1;
+        }
+        if !rem.is_empty() {
+          let mut buf = [fill; LIMB_BYTES];
+          let (_, tail) = buf.split_at_mut(LIMB_BYTES - rem.len());
+          tail.copy_from_slice(rem);
+          out[i] = Limb::from_be_bytes(buf);
+          i += 1;
+        }
+        let fill_limb = Limb::from_be_bytes([fill; LIMB_BYTES]);
+        while i < N {
+          out[i] = fill_limb;
+          i += 1;
+        }
       }
     }
 
     /// The low `B * N` bits of the integer in `bytes`, least significant byte first, or most
     /// significant first if `big_endian`, extended beyond its bytes by copies of `fill`: zero for
     /// an unsigned integer, and the bits of its sign for one in two's complement.
+    #[inline]
     pub(crate) const fn read_bytes<const N: usize>(
       bytes: &[u8],
       big_endian: bool,
       fill: u8,
     ) -> [Limb; N] {
-      let mut value = [0; N];
-      read_bytes_into(&mut value, bytes, big_endian, fill);
-      value
+      let cap = N * LIMB_BYTES;
+      if !big_endian {
+        let src = match bytes.split_at_checked(cap) {
+          Some((head, _)) => head,
+          None => bytes,
+        };
+        let (chunks, rem) = src.as_chunks::<LIMB_BYTES>();
+        if let Some(full) = chunks.first_chunk::<N>() {
+          from_full_chunks(full, false)
+        } else {
+          read_partial_bytes(chunks, rem, false, fill)
+        }
+      } else {
+        let src = match bytes.len().checked_sub(cap) {
+          Some(start) => bytes.split_at(start).1,
+          None => bytes,
+        };
+        let (rem, chunks) = src.as_rchunks::<LIMB_BYTES>();
+        if let Some(full) = chunks.first_chunk::<N>() {
+          from_full_chunks(full, true)
+        } else {
+          read_partial_bytes(chunks, rem, true, fill)
+        }
+      }
     }
 
     /// The integer in `bytes`, least significant byte first, or most significant first if
     /// `big_endian`, unsigned, as a value of `bits` bits, or `None` if it is `2^bits` or more,
     /// whatever the number of bytes. No bytes are zero. Requires `bits <= B * N`.
+    #[inline]
     pub(crate) const fn checked_read_bytes<const N: usize>(
       bytes: &[u8],
       big_endian: bool,
@@ -15458,28 +15895,9 @@ macro_rules! limb_layer {
       big_endian: bool,
       bits: u32,
     ) -> [Limb; N] {
-      let mut out = [0; N];
-      read_bytes_into(&mut out, bytes, big_endian, 0);
+      let mut out = read_bytes(bytes, big_endian, 0);
       extend_assign(&mut out, bits, false);
       out
-    }
-
-    /// Writes the integer in `bytes` into `out`, or the bound of `bits` bits that it passes,
-    /// overwriting every limb. Requires `bits <= B * N`.
-    #[inline]
-    pub(crate) const fn saturating_read_bytes_into<const N: usize>(
-      out: &mut [Limb; N],
-      bytes: &[u8],
-      big_endian: bool,
-      bits: u32,
-      signed: bool,
-    ) {
-      let fill = slice::fill(bytes, big_endian, signed);
-      if slice::fits_bits(bytes, big_endian, bits, signed) {
-        read_bytes_into(out, bytes, big_endian, fill);
-      } else {
-        bound_into(out, bits, signed, fill == 0);
-      }
     }
 
     /// The integer in `bytes`, read as [`checked_read_bytes`] reads it, or `2^bits - 1`, the
@@ -15490,9 +15908,11 @@ macro_rules! limb_layer {
       big_endian: bool,
       bits: u32,
     ) -> [Limb; N] {
-      let mut out = [0; N];
-      saturating_read_bytes_into(&mut out, bytes, big_endian, bits, false);
-      out
+      if slice::fits_bits(bytes, big_endian, bits, false) {
+        read_bytes(bytes, big_endian, 0)
+      } else {
+        bound_of_bits(bits, false, true)
+      }
     }
 
     /// Bits `start..start + bits` of `source`, zero-extended to `N` limbs: bit `start + k` of
@@ -15534,6 +15954,7 @@ macro_rules! limb_layer {
     /// complement if `signed` and unsigned otherwise, is within the range of `bits` bits: every bit
     /// from index `bits` up is zero for an unsigned integer, and every bit from index `bits - 1` up
     /// copies the sign for a signed one, whose zero bits hold only zero, as for an unsigned one.
+    #[inline]
     pub(crate) const fn limbs_fit_bits(limbs: &[Limb], bits: u32, signed: bool) -> bool {
       // The lowest bit that must equal the bits of `fill`, and `fill`.
       let (low, fill) = if signed && bits > 0 {
@@ -15567,36 +15988,50 @@ macro_rules! limb_layer {
 
     /// Writes the low `B * N` bits of the integer in `limbs`, least significant limb first,
     /// extended beyond its limbs by copies of `fill`, into `out`, overwriting every limb.
+    #[cfg(any(
+      all(test, not(any(karat_test_integers, karat_test_floats))),
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
     #[inline]
     pub(crate) const fn read_limbs_into<const N: usize>(
       out: &mut [Limb; N],
       limbs: &[Limb],
       fill: Limb,
     ) {
-      let len = if limbs.len() < N { limbs.len() } else { N };
-      let mut i = 0;
-      while i < len {
-        out[i] = limbs[i];
-        i += 1;
-      }
-      while i < N {
-        out[i] = fill;
-        i += 1;
+      if let Some(head) = limbs.first_chunk::<N>() {
+        out.copy_from_slice(head);
+      } else {
+        let (head, tail) = out.split_at_mut(limbs.len());
+        head.copy_from_slice(limbs);
+        let mut i = 0;
+        while i < tail.len() {
+          tail[i] = fill;
+          i += 1;
+        }
       }
     }
 
     /// The low `B * N` bits of the integer in `limbs`, least significant limb first, extended
     /// beyond its limbs by copies of `fill`: zero for an unsigned integer, and the bits of its sign
     /// for one in two's complement.
+    #[inline]
     pub(crate) const fn read_limbs<const N: usize>(limbs: &[Limb], fill: Limb) -> [Limb; N] {
-      let mut value = [0; N];
-      read_limbs_into(&mut value, limbs, fill);
-      value
+      if let Some(head) = limbs.first_chunk::<N>() {
+        *head
+      } else {
+        let mut value = [fill; N];
+        let (head, _) = value.split_at_mut(limbs.len());
+        head.copy_from_slice(limbs);
+        value
+      }
     }
 
     /// The integer in `limbs`, least significant limb first, unsigned, as a value of `bits` bits,
     /// or `None` if it is `2^bits` or more, whatever the number of limbs. No limbs are zero.
     /// Requires `bits <= B * N`.
+    #[inline]
     pub(crate) const fn checked_read_limbs<const N: usize>(
       limbs: &[Limb],
       bits: u32,
@@ -15615,27 +16050,9 @@ macro_rules! limb_layer {
       limbs: &[Limb],
       bits: u32,
     ) -> [Limb; N] {
-      let mut out = [0; N];
-      read_limbs_into(&mut out, limbs, 0);
+      let mut out = read_limbs(limbs, 0);
       extend_assign(&mut out, bits, false);
       out
-    }
-
-    /// Writes the integer in `limbs` into `out`, or the bound of `bits` bits that it passes,
-    /// overwriting every limb. Requires `bits <= B * N`.
-    #[inline]
-    pub(crate) const fn saturating_read_limbs_into<const N: usize>(
-      out: &mut [Limb; N],
-      limbs: &[Limb],
-      bits: u32,
-      signed: bool,
-    ) {
-      let fill = limbs_fill(limbs, signed);
-      if limbs_fit_bits(limbs, bits, signed) {
-        read_limbs_into(out, limbs, fill);
-      } else {
-        bound_into(out, bits, signed, fill == 0);
-      }
     }
 
     /// The integer in `limbs`, read as [`checked_read_limbs`] reads it, or `2^bits - 1`, the
@@ -15645,9 +16062,11 @@ macro_rules! limb_layer {
       limbs: &[Limb],
       bits: u32,
     ) -> [Limb; N] {
-      let mut out = [0; N];
-      saturating_read_limbs_into(&mut out, limbs, bits, false);
-      out
+      if limbs_fit_bits(limbs, bits, false) {
+        read_limbs(limbs, 0)
+      } else {
+        bound_of_bits(bits, false, true)
+      }
     }
   };
   (signed limb: $limb:ident, signed: $signed:ident, unsigned: $unsigned:ident) => {
@@ -16044,17 +16463,14 @@ macro_rules! limb_layer {
     /// `bits <= B * N`.
     #[inline]
     pub(crate) const fn max_of_bits<const N: usize>(bits: u32) -> [Limb; N] {
-      let mut out = [0; N];
-      $unsigned::bound_into(&mut out, bits, true, true);
-      out
+      $unsigned::bound_of_bits(bits, true, true)
     }
 
     /// `-2^(bits - 1)`, the smallest value of `bits` bits, or zero for zero bits. Requires
     /// `bits <= B * N`.
+    #[inline]
     pub(crate) const fn min_of_bits<const N: usize>(bits: u32) -> [Limb; N] {
-      let mut out = [0; N];
-      $unsigned::bound_into(&mut out, bits, true, false);
-      out
+      $unsigned::bound_of_bits(bits, true, false)
     }
 
     /// `lhs + rhs` wrapped to `bits` bits, and whether the sum is outside the range of `bits`
@@ -17818,28 +18234,33 @@ macro_rules! limb_layer {
     /// `rounded`, a float rounded to an integer, as a value of `bits` bits in two's complement, or
     /// the error of a value outside their range: `NegOverflow` below `-2^(bits - 1)`, and
     /// `PosOverflow` above `2^(bits - 1) - 1`. Requires `bits <= B * N`.
+    #[inline]
     pub(crate) const fn place_magnitude<const N: usize>(
       rounded: Rounded,
       bits: u32,
     ) -> Result<[Limb; N], FromFloatError> {
-      let mut out = [0; N];
-      match $unsigned::place_magnitude_into(&mut out, rounded, bits, true) {
-        Ok(()) => Ok(out),
-        Err(error) => Err(error),
-      }
+      $unsigned::place_magnitude_signed(rounded, bits)
     }
 
     /// The integer of `rounded` in two's complement. Requires it to be in the range of `B * N` bits.
+    #[inline]
     pub(crate) const fn place_wide<const N: usize>(rounded: Rounded<u128>) -> [Limb; N] {
-      let mut out = [0; N];
-      $unsigned::place_wide_into(&mut out, rounded, true);
-      out
+      if !rounded.negative || const { N <= (1024 / Limb::BITS) as usize } {
+        let mut out = $unsigned::place_wide(rounded);
+        if rounded.negative && rounded.significand != 0 {
+          $unsigned::neg_assign(&mut out);
+        }
+        out
+      } else {
+        $unsigned::place_wide_negative(rounded)
+      }
     }
 
     /// The integer in `bytes`, least significant byte first, or most significant first if
     /// `big_endian`, in two's complement of `8 * bytes.len()` bits, as a value of `bits` bits, or
     /// `None` if it is outside their range, whatever the number of bytes. No bytes are zero, and
     /// zero bits hold only zero. Requires `bits <= B * N`.
+    #[inline]
     pub(crate) const fn checked_read_bytes<const N: usize>(
       bytes: &[u8],
       big_endian: bool,
@@ -17861,9 +18282,8 @@ macro_rules! limb_layer {
       big_endian: bool,
       bits: u32,
     ) -> [Limb; N] {
-      let mut out = [0; N];
       let fill = slice::fill(bytes, big_endian, true);
-      $unsigned::read_bytes_into(&mut out, bytes, big_endian, fill);
+      let mut out = $unsigned::read_bytes(bytes, big_endian, fill);
       $unsigned::extend_assign(&mut out, bits, true);
       out
     }
@@ -17871,14 +18291,18 @@ macro_rules! limb_layer {
     /// The integer in `bytes`, read as [`checked_read_bytes`] reads it, or the bound of the range
     /// of `bits` bits that it passes: the smallest value below the range, which only a negative
     /// integer is, and the largest above it. Requires `bits <= B * N`.
+    #[inline]
     pub(crate) const fn saturating_read_bytes<const N: usize>(
       bytes: &[u8],
       big_endian: bool,
       bits: u32,
     ) -> [Limb; N] {
-      let mut out = [0; N];
-      $unsigned::saturating_read_bytes_into(&mut out, bytes, big_endian, bits, true);
-      out
+      let fill = slice::fill(bytes, big_endian, true);
+      if slice::fits_bits(bytes, big_endian, bits, true) {
+        $unsigned::read_bytes(bytes, big_endian, fill)
+      } else {
+        $unsigned::bound_of_bits(bits, true, fill == 0)
+      }
     }
 
     /// Bits `start..start + bits` of `source` in two's complement, sign-extended to `N` limbs,
@@ -17908,6 +18332,7 @@ macro_rules! limb_layer {
     /// The integer in `limbs`, least significant limb first, in two's complement of the bits of
     /// its limbs, as a value of `bits` bits, or `None` if it is outside their range, whatever the
     /// number of limbs. No limbs are zero, and zero bits hold only zero. Requires `bits <= B * N`.
+    #[inline]
     pub(crate) const fn checked_read_limbs<const N: usize>(
       limbs: &[Limb],
       bits: u32,
@@ -17926,9 +18351,8 @@ macro_rules! limb_layer {
       limbs: &[Limb],
       bits: u32,
     ) -> [Limb; N] {
-      let mut out = [0; N];
       let fill = $unsigned::limbs_fill(limbs, true);
-      $unsigned::read_limbs_into(&mut out, limbs, fill);
+      let mut out = $unsigned::read_limbs(limbs, fill);
       $unsigned::extend_assign(&mut out, bits, true);
       out
     }
@@ -17936,13 +18360,17 @@ macro_rules! limb_layer {
     /// The integer in `limbs`, read as [`checked_read_limbs`] reads it, or the bound of the range
     /// of `bits` bits that it passes: the smallest value below the range, which only a negative
     /// integer is, and the largest above it. Requires `bits <= B * N`.
+    #[inline]
     pub(crate) const fn saturating_read_limbs<const N: usize>(
       limbs: &[Limb],
       bits: u32,
     ) -> [Limb; N] {
-      let mut out = [0; N];
-      $unsigned::saturating_read_limbs_into(&mut out, limbs, bits, true);
-      out
+      let fill = $unsigned::limbs_fill(limbs, true);
+      if $unsigned::limbs_fit_bits(limbs, bits, true) {
+        $unsigned::read_limbs(limbs, fill)
+      } else {
+        $unsigned::bound_of_bits(bits, true, fill == 0)
+      }
     }
   };
 }
