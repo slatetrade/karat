@@ -1162,12 +1162,18 @@
 //! assertions can scan for a nonzero limb and are outside the timing claim.
 //!
 //! [`Uint`], [`Int`], [`NonZeroUint`], [`NonZeroInt`], [`FixedBits`], [`FixedBytes`] and
-//! [`FixedHash`] implement `ConstantTimeEq`, and `ConditionallySelectable` when `Copy`. [`Uint`]
-//! also implements `ConstantTimeGreater` and `ConstantTimeLess`. Each operation visits the whole
-//! storage in an order fixed by its type. Check the optimized instructions for the compiler and
-//! target you use. Neither the compiler nor the processor guarantees constant time.
+//! [`FixedHash`] implement `ConstantTimeEq`. [`Uint`] also implements `ConstantTimeGreater` and
+//! `ConstantTimeLess`. Each operation visits the whole storage in an order fixed by its type.
+//! Check the optimized instructions for the compiler and target you use. Neither the compiler
+//! nor the processor guarantees constant time.
+//!
+//! [`Uint`], [`NonZeroUint`], [`FixedBits`], [`FixedBytes`] and [`FixedHash`] implement
+//! `ConditionallySelectable` when `Copy`. Signed integers omit it because `subtle` would also
+//! give them `ConditionallyNegatable`, whose variable-time negation panics at `MIN` with overflow
+//! checks even for a false choice. Use `cast_unsigned` to select between unsigned bit patterns.
 //!
 //! The inherent `ct_eq` of byte strings and hashes returns `bool`. Name the trait for a `Choice`.
+//! For generic storage, `a.ct_eq(b)` is ambiguous with both `FixedByteSeq` and `ConstantTimeEq`.
 //!
 //! ```
 //! # #[cfg(feature = "subtle")]
@@ -1211,8 +1217,9 @@
 //! There is no `Compact` implementation. Convert an unsigned value of at most 128 bits to a
 //! native unsigned integer first for compact encoding.
 //!
-//! `Encode`, `EncodeLike`, `Decode`, `DecodeWithMemTracking` and `MaxEncodedLen` work across
-//! storages. The reader checks padding, sign extension, nonzero values and decimal bounds before
+//! Every storage supports `Encode`, `Decode`, `DecodeWithMemTracking` and `MaxEncodedLen`.
+//! Karat implements `EncodeLike<Self>` only, even when two storages give identical bytes.
+//! The reader checks padding, sign extension, nonzero values and decimal bounds before
 //! allocating the result. A boxed value counts toward the depth limit even if the box holds
 //! zero bytes. `using_encoded` can use a stack buffer the size of the inline storage.
 //! Use `encode_to` to stream wide integers. For untrusted collections, bound the element count

@@ -189,8 +189,9 @@ FEATURES
   `FloatMaths` has them for generic code, and for `f32` and `f64`.
 - With `alloy-rlp`, unsigned integers use Ethereum scalar encoding. Fixed bytes, hashes and bits
   retain their full width. A failed read leaves the input unchanged.
-- With `subtle`, integers, bits, bytes and hashes have constant-time equality and, where `Copy`,
-  conditional selection. Unsigned integers also have constant-time ordering.
+- With `subtle`, integers, bits, bytes and hashes implement `ConstantTimeEq`. The unsigned types,
+  bits, bytes and hashes support conditional selection when `Copy`, and `Uint` supports ordering.
+  Timing depends on the compiler and target. Arithmetic, parsing and text remain variable-time.
 - With `num-bigint`, owned and borrowed integers convert exactly to and from `BigUint` and `BigInt`.
   An out-of-range value gives the same `TryFromIntError` as a native integer conversion.
 - With `parity-scale-codec`, the fixed Borsh layouts except floats are also SCALE layouts, with
