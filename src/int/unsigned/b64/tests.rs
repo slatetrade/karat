@@ -3,6 +3,7 @@ use crate::int::limb_layer::tests::limb_layer_tests;
 // The tests that every instance shares, with their helpers and the imports that the tests below
 // use as well.
 limb_layer_tests!(unsigned);
+limb_layer_tests!(@output_tree);
 
 fn from_u128(value: u128) -> [u64; 2] {
   [value as u64, (value >> 64) as u64]

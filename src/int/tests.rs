@@ -423,8 +423,8 @@ core_tests!(
 );
 
 /// Tests of the modules for the wide storages against `num-bigint`. Each storage is listed with its
-/// number of limbs, the most digits it holds, and whether twice the largest coefficient of that many
-/// digits still fits it.
+/// number of limbs, the most digits it holds, and whether twice the largest coefficient of that
+/// many digits still fits it.
 macro_rules! wide_tests {
   ($($sign:ident $int:ident: $limbs:literal, $digits:literal, $sums_fit:literal),+ $(,)?) => {$(
     mod $int {
@@ -2527,16 +2527,104 @@ mod bits {
   }
 }
 
-/// The parsers of the native layers, at the texts of `bigint::parse_texts` and next to the limits,
-/// in the radixes of `bigint::parse_radixes`: at the full width of each native integer against its
-/// own `from_str_radix`, and at narrower widths against `bigint::parse`, the model of the native
-/// parser at the width. Under Miri, every full width, and two narrower widths of `u8` and `i8`.
+/// Decimal output and the parsers of the native layers. The inputs from `bigint::parse_texts`
+/// and those next to the limits are checked in the radixes of `bigint::parse_radixes` against
+/// the native `from_str_radix` at full width and against `bigint::parse` at narrower widths.
+/// Under Miri, every full width and two narrower widths of `u8` and `i8`.
 mod text {
-  use std::{string::String, vec, vec::Vec};
+  use std::{format, string::String, vec, vec::Vec};
 
   use num_bigint::BigInt;
 
   use crate::{bigint, int};
+
+  fn check_buffer(expected: &str, write: impl Fn(&mut [u8]) -> usize) {
+    for prefix in [0, 7] {
+      let mut buf = [0xa5; 46];
+      let start = write(&mut buf[..prefix + expected.len()]);
+      assert_eq!(start, prefix, "{expected}");
+      assert!(buf[..start].iter().all(|&b| b == 0xa5), "{expected}");
+      assert_eq!(&buf[start..start + expected.len()], expected.as_bytes());
+    }
+  }
+
+  #[test]
+  fn decimal_magnitudes_at_digit_boundaries() {
+    fn check(x: u128) {
+      let expected = format!("{x}");
+      check_buffer(&expected, |buf| int::u128::write_digits(x, buf));
+      if let Ok(word) = u64::try_from(x) {
+        check_buffer(&format!("{word}"), |buf| int::u64::write_digits(word, buf));
+      }
+      assert_eq!(format!("{}", crate::u256::from(x)), expected);
+    }
+
+    for limit in [u128::from(u64::MAX), u128::MAX] {
+      for exp in 0..=limit.ilog10() {
+        let first = 10u128.pow(exp);
+        let last = if exp == limit.ilog10() {
+          limit
+        } else {
+          first * 10 - 1
+        };
+        for x in [first - 1, first, first + 1, first.midpoint(last), last] {
+          check(x);
+        }
+      }
+    }
+    let p = 10u128.pow(19);
+    for x in [p * 100 + 7, p * p + p, p * p + 100_000_001, p << 64] {
+      for value in [x - 1, x, x + 1] {
+        check(value);
+      }
+    }
+    let min = format!("{}", i128::MIN);
+    check_buffer(&min[1..], |buf| int::i128::write_digits(i128::MIN, buf));
+    let min = format!("{}", i64::MIN);
+    check_buffer(&min[1..], |buf| int::i64::write_digits(i64::MIN, buf));
+    if !bigint::tier().is_miri() {
+      for x in bigint::structured_patterns(128) {
+        check(x);
+      }
+    }
+  }
+
+  #[test]
+  fn decimal_magnitudes_through_sixteen_bits() {
+    let last = if bigint::tier().is_miri() {
+      255
+    } else {
+      u16::MAX
+    };
+    for x in 0..=last {
+      let expected = format!("{x}");
+      check_buffer(&expected, |buf| int::u16::write_digits(x, buf));
+      if let Ok(byte) = u8::try_from(x) {
+        check_buffer(&expected, |buf| int::u8::write_digits(byte, buf));
+      }
+    }
+  }
+
+  #[test]
+  fn decimal_runs_across_separators_and_group_edges() {
+    let digits = "12345678900000000010000000001234567890";
+    let value = digits.parse::<u128>().unwrap();
+    for i in 0..=digits.len() {
+      let text = format!("9{}_.__{}8", &digits[..i], &digits[i..]);
+      let bytes = text.as_bytes();
+      let end = bytes.len() - 1;
+      assert_eq!(int::u128::push_digits(0, bytes, 1, end), value);
+      assert_eq!(int::i128::push_digits(0, bytes, 1, end), value as i128);
+      assert_eq!(
+        int::unsigned::b64::push_digits(&[0; 2], bytes, 1, end),
+        [value as u64, (value >> 64) as u64]
+      );
+      assert_eq!(
+        int::unsigned::b128::push_digits(&[0], bytes, 1, end),
+        [value]
+      );
+    }
+  }
 
   /// Checks the parsers of the native layers `$uint` and `$int`: at their full width against
   /// their `from_str_radix`, and at each width of `$widths` against the model.

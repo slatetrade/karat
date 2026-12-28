@@ -2848,10 +2848,8 @@ fn ruint_reads_more_than_ruint_in_three_places() {
   assert_de_tokens(&with_ruint::Required(5u8).readable(), &tokens);
 }
 
-/// `ruint` reads a decimal string through a buffer of three digits for each byte of the width,
-/// which holds the 2467 digits of the largest value of 8192 bits, read with leading zeros and `_`
-/// too; a value above, of as many digits as the largest value, of one more or of more than the
-/// buffer holds, is too large.
+/// The 2467 digits of the largest 8192-bit value, with and without padding.
+/// An excessive magnitude can have exactly the same number of digits.
 #[test]
 fn ruint_reads_2467_decimal_digits_into_8192_bits() {
   type Wide = Uint<U8192>;
@@ -3122,4 +3120,95 @@ fn ruint_in_options_and_serde_buffer() {
       assert_eq!(result.as_ref(), Ok(&five), "{json}");
     }
   }
+}
+
+/// A declared length is advisory. Only the actual elements decide the
+/// error, including when a long sequence has surplus after the width.
+#[test]
+fn byte_fields_ignore_hostile_hints_and_drain_surplus() {
+  struct Hinted {
+    left: usize,
+    hint: usize,
+  }
+  impl<'de> de::SeqAccess<'de> for Hinted {
+    type Error = de::value::Error;
+
+    fn next_element_seed<T: de::DeserializeSeed<'de>>(
+      &mut self,
+      seed: T,
+    ) -> Result<Option<T::Value>, Self::Error> {
+      if self.left == 0 {
+        return Ok(None);
+      }
+      self.left -= 1;
+      seed
+        .deserialize(de::value::U8Deserializer::<Self::Error>::new(1))
+        .map(Some)
+    }
+
+    fn size_hint(&self) -> Option<usize> {
+      Some(self.hint)
+    }
+  }
+
+  for hint in [0, usize::MAX] {
+    for n in [0, 31, 32, 33, 8193] {
+      for form in 0..3 {
+        let mut seq = Hinted { left: n, hint };
+        let d = de::value::SeqAccessDeserializer::new(&mut seq);
+        let read: Result<u256, _> = match form {
+          0 => be_bytes::required::deserialize(d),
+          1 => le_bytes::required::deserialize(d),
+          _ => ruint::required::deserialize(d),
+        };
+        if n == 32 {
+          assert_eq!(read.unwrap(), u256::from_limbs([0x0101_0101_0101_0101; 4]));
+        } else {
+          assert_eq!(read.unwrap_err().to_string(), wrong_byte_count(32));
+        }
+        assert_eq!(seq.left, 0);
+      }
+    }
+  }
+  let long = vec![1; 65537];
+  assert_eq!(bytes_value::<u256>(&long), Err(wrong_byte_count(32)));
+}
+
+#[test]
+fn ruint_separators_preserve_syntax_priority() {
+  let n = if tier().is_full() { 1_000_000 } else { 4096 };
+  let padding = "_".repeat(n);
+  let excess = "9".repeat(n);
+  let invalid = parse_error::<u8>("g");
+  for text in [
+    format!("{excess}!"),
+    format!("0x1{excess}_!"),
+    format!("0b1{}2", "0".repeat(n)),
+    format!("0o1{}8", "7".repeat(n)),
+  ] {
+    let json = format!("\"{text}\"");
+    assert_eq!(ruint_from_json::<u64>(&json).unwrap_err(), invalid);
+    assert_eq!(ruint_from_json::<u256>(&json).unwrap_err(), invalid);
+    assert_eq!(
+      ruint_from_json::<NonZeroUint<U256>>(&json).unwrap_err(),
+      invalid
+    );
+  }
+  for text in ["0X_f_F_", "0O_3__7_7", "0B1111_1111", "_2_5_5_"] {
+    let json = format!("\"{text}{padding}\"");
+    assert_eq!(ruint_from_json::<u8>(&json), Ok(255));
+    assert_eq!(ruint_from_json::<u256>(&json), Ok(u256::from(255u8)));
+  }
+  let empty = format!("\"0X{padding}\"");
+  assert_eq!(ruint_from_json::<u256>(&empty), Ok(u256::ZERO));
+  assert_eq!(
+    ruint_from_json::<NonZeroUint<U256>>(&empty).unwrap_err(),
+    parse_error::<NonZero<u8>>("0")
+  );
+
+  // At this width a byte-limb storage can take the conversion tree.
+  type Narrow = Uint<U8192, [u8; 1024]>;
+  let max = ((num_bigint::BigUint::from(1u8) << 8192u32) - 1u8).to_string();
+  let separated = format!("\"__0_{}__\"", max.replace('1', "__1__"));
+  assert_eq!(ruint_from_json::<Narrow>(&separated), Ok(Narrow::MAX));
 }

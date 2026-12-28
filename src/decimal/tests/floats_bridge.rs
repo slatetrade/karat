@@ -204,7 +204,7 @@ fn midpoint_floor(sig: u128, exp: i32, fraction: u32, max_coeff: &BigInt) -> Opt
   let mid_exp = exp - 1;
   // Rough magnitude check before shifting.
   let approx_top = mid_exp + (u128::BITS - (2 * sig + 1).leading_zeros()) as i32;
-  if approx_top > 1100 || approx_top < -1200 {
+  if !(-1200..=1100).contains(&approx_top) {
     return None;
   }
   let num = BigInt::from(2 * sig + 1) * bigint::pow10(fraction);
@@ -770,6 +770,10 @@ fn golden_decimals_into_floats() {
 
 /// `Scaled` converts into any float by its value, whatever its scale.
 #[test]
+#[expect(
+  clippy::needless_borrows_for_generic_args,
+  reason = "compare borrowed Scaled values with the decimal reference from value()"
+)]
 fn scaled_converts_into_any_float_ignoring_scale() {
   let a: Scaled<Di64> = value("0.1");
   let b: Scaled<Di64> = value("0.10000000");
@@ -811,6 +815,10 @@ fn to_f128_in_constants() {
 ))]
 #[test]
 fn heap_storages_convert_into_any_float() {
+  #[expect(
+    clippy::needless_borrows_for_generic_args,
+    reason = "compare both storages through borrowed sources"
+  )]
   fn check<T: DecimalFloat>()
   where
     T::Inline: DecimalFloat,
@@ -1001,14 +1009,16 @@ fn float_samples<T: FixedDecimal>(model: Model, words: &mut Words) -> Vec<u128> 
   patterns
 }
 
+type RoundFromFloat<S, T> = fn(S, RoundingMode) -> Result<T, FromFloatError>;
+
 /// Checks `T::round_from_float` (via `DecimalFloat` and the inherent function `inherent`), and
 /// optionally `f64`/`f32`/`f128` inherent counterparts, across all 8 modes.
 #[inline(never)]
 fn check_float_into_decimal<T: DecimalFloat, S: FloatBits>(
   model: Model,
   base_seed: u64,
-  inherent: fn(S, RoundingMode) -> Result<T, FromFloatError>,
-  extra: Option<fn(S, RoundingMode) -> Result<T, FromFloatError>>,
+  inherent: RoundFromFloat<S, T>,
+  extra: Option<RoundFromFloat<S, T>>,
 ) {
   let mut words = Words::new(seed::<T>(base_seed));
   for bits in float_samples::<T>(model, &mut words) {
@@ -1990,6 +2000,10 @@ fn generic_round_trip_through_f128() {
 
 /// Mirrors the new statements of the `# Floats` doc example on `Decimal`.
 #[test]
+#[expect(
+  clippy::needless_borrows_for_generic_args,
+  reason = "the example passes decimals by reference"
+)]
 fn the_bridge_example_in_the_docs() -> Result<(), FromFloatError> {
   type Quote = Decimal<U10, U8>;
 
@@ -2072,6 +2086,10 @@ fn scaled_reads_the_value_of_its_decimal() {
 }
 
 #[test]
+#[expect(
+  clippy::needless_borrows_for_generic_args,
+  reason = "check the status flags for borrowed Decimal and Scaled sources"
+)]
 fn a_decimal_raises_what_its_rounding_raises() {
   let rows: [(&str, [(u16, &str); 8]); 5] = [
     ("0.5", [(0x3800, ""); 8]),

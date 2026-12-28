@@ -244,7 +244,7 @@ where
     if byte_len - 1 > 256 {
       v.push(0);
     }
-    if byte_len - 1 >= 2 {
+    if byte_len > 2 {
       v.push(0);
     }
     v.extend(core::iter::repeat_n(0x42u8, byte_len - 1));

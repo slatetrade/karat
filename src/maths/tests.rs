@@ -10,8 +10,8 @@ fn fields<const N: usize, const FULL: bool>(x: &BigFloat<N, FULL>) -> (bool, [u6
   (x.neg, x.mant, x.exp2, x.is_zero)
 }
 
-/// A random number of the exponent `exp2`, with a precision that is chosen at run time and with that
-/// of its capacity. The field `prec` of the second is wrong on purpose: nothing may read it.
+/// A random number of the exponent `exp2`, with a precision that is chosen at run time and with
+/// that of its capacity. The field `prec` of the second is wrong on purpose: nothing may read it.
 fn random<const N: usize>(words: &mut Words, exp2: i64) -> (BigFloat<N, false>, BigFloat<N, true>) {
   let mut mant: [u64; N] = core::array::from_fn(|_| words.next());
   mant[N - 1] |= 1 << 63;
@@ -111,8 +111,8 @@ fn a_fixed_precision_is_the_capacity() {
   }
 }
 
-/// Every operation and every series computes in a constant. The literals are the top 192 bits of the
-/// exact values, computed with MPFR, least significant limb first.
+/// Every operation and every series computes in a constant. The literals are the top 192 bits of
+/// the exact values, computed with MPFR, least significant limb first.
 #[test]
 fn kernels_compute_in_constants() {
   type Number = BigFloat<4, true>;

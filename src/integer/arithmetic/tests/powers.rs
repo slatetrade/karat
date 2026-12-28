@@ -89,6 +89,281 @@ fn roots_through_traits<T: IntegerMath, V>(x: &T, degrees: &[u32], value: fn(&T)
   root_results!(x, degrees, value)
 }
 
+/// Every encoding, including sign extension into a wider storage. The reference
+/// root is found by bisection using checked native powers.
+fn roots_of_width<B: FitsBits<[u8; 2]>>() {
+  let bits = Uint::<B, [u8; 2]>::BITS;
+  let limit = 1i32 << bits;
+  for raw in 0..limit {
+    let a = if raw > (limit - 1) / 2 {
+      raw - limit
+    } else {
+      raw
+    };
+    let u = Uint::<B, [u8; 2]>::checked_from_limbs((raw as u16).to_le_bytes()).unwrap();
+    let i = Int::<B, [u8; 2]>::checked_from_limbs((a as i16).to_le_bytes()).unwrap();
+    assert_eq!(
+      u16::from_le_bytes(u.isqrt().to_limbs()),
+      (raw as u16).isqrt()
+    );
+    for k in [1, 2, 3, 5, 17] {
+      let unsigned = bigint::nth_root(i128::from(raw), k);
+      let signed = (a >= 0 || !k.is_multiple_of(2)).then(|| bigint::nth_root(i128::from(a), k));
+      let root = IntegerMath::nth_root(&u, k);
+      assert_eq!(i128::from(u16::from_le_bytes(root.to_limbs())), unsigned);
+      assert_eq!(
+        i.checked_nth_root(k)
+          .map(|v| i128::from(i16::from_le_bytes(v.to_limbs()))),
+        signed,
+      );
+    }
+  }
+}
+
+#[test]
+fn roots_of_all_encodings_through_sixteen_bits() {
+  if tier().is_full() {
+    roots_of_width::<U0>();
+    roots_of_width::<U1>();
+    roots_of_width::<U2>();
+    roots_of_width::<U3>();
+    roots_of_width::<U4>();
+    roots_of_width::<U5>();
+    roots_of_width::<U6>();
+    roots_of_width::<U7>();
+    roots_of_width::<U8>();
+    roots_of_width::<U9>();
+    roots_of_width::<U10>();
+    roots_of_width::<U11>();
+    roots_of_width::<U12>();
+    roots_of_width::<U13>();
+    roots_of_width::<U14>();
+    roots_of_width::<U15>();
+    roots_of_width::<U16>();
+  }
+}
+
+#[test]
+fn one_limb_roots_in_wide_storages() {
+  macro_rules! check {
+    ($bits:ty, $n:literal) => {{
+      type U = Uint<$bits, [u64; $n]>;
+      type I = Int<$bits, [u64; $n]>;
+      for a in [0i128, 1, 0x1234_5679, i128::from(u64::MAX), 1 << 64] {
+        let mut limbs = [0; $n];
+        limbs[0] = a as u64;
+        limbs[1] = (a >> 64) as u64;
+        let u = U::from_limbs(limbs);
+        let i = I::from_limbs(limbs);
+        let neg = i.wrapping_neg();
+        let expected = BigInt::from(a.isqrt());
+        let root = both!(IntegerMath::isqrt(&u));
+        assert_eq!(bigint::from_limbs(root.as_limbs(), false), expected);
+        let root = both!(IntegerMath::isqrt(&i));
+        assert_eq!(bigint::from_limbs(root.as_limbs(), true), expected);
+        for k in [1, 3, 5, 17, 33, 63, 64] {
+          let expected = BigInt::from(bigint::nth_root(a, k));
+          let root = both!(IntegerMath::nth_root(&u, k));
+          assert_eq!(bigint::from_limbs(root.as_limbs(), false), expected);
+          let root = both!(IntegerMath::nth_root(&i, k));
+          assert_eq!(bigint::from_limbs(root.as_limbs(), true), expected);
+          let root = both!(IntegerMath::checked_nth_root(&neg, k));
+          if k.is_multiple_of(2) && a != 0 {
+            assert!(root.is_none());
+          } else {
+            assert_eq!(
+              bigint::from_limbs(root.unwrap().as_limbs(), true),
+              -expected
+            );
+          }
+        }
+      }
+    }};
+  }
+  check!(U256, 4);
+  check!(typenum::U512, 8);
+  check!(U1024, 16);
+  check!(U4096, 64);
+}
+
+#[test]
+fn roots_at_the_short_search_boundary() {
+  // At degree 19 the switch is at nine root bits. Degree 17 exercises
+  // the scalar child near a 256-bit power and the carry out of the root.
+  for (k, bits) in [(19, 8u32), (19, 9), (19, 10), (17, 14), (17, 15), (17, 16)] {
+    for base in [(1u32 << (bits - 1)) + 3, (1u32 << bits) - 1] {
+      let x = BigInt::from(base);
+      let power = x.pow(k);
+      for delta in [-1i32, 0, 1] {
+        let a = &power + delta;
+        let expected = if delta < 0 { &x - 1u8 } else { x.clone() };
+        let limbs = bigint::to_limbs::<8>(&a, false).unwrap();
+        let u = Uint::<typenum::U320, [u64; 8]>::checked_from_limbs(limbs).unwrap();
+        let limbs = bigint::to_limbs::<8>(&-a, true).unwrap();
+        let i = Int::<typenum::U320, [u64; 8]>::checked_from_limbs(limbs).unwrap();
+        assert_eq!(
+          bigint::from_limbs(u.nth_root(k).as_limbs(), false),
+          expected
+        );
+        let root = IntegerMath::nth_root(&i, k);
+        assert_eq!(bigint::from_limbs(root.as_limbs(), true), -expected);
+        assert_eq!(i.checked_nth_root(18), None);
+      }
+    }
+  }
+}
+
+#[test]
+fn seventeenth_roots_across_lifts() {
+  // The 251-bit power uses the two-step plan over a scalar child.
+  // The 506-bit power needs one more level.
+  type U = Uint<typenum::U512, [u64; 8]>;
+  for base in [0x69d3u32, 0x34d3_d3d3] {
+    let power = BigInt::from(base).pow(17);
+    for delta in [-1i32, 0, 1] {
+      let limbs = bigint::to_limbs::<8>(&(&power + delta), false).unwrap();
+      let value = U::from_limbs(limbs);
+      let expected = U::from(base - u32::from(delta < 0));
+      assert_eq!(both!(IntegerMath::nth_root(&value, 17)), expected);
+    }
+  }
+}
+
+#[test]
+#[deny(long_running_const_eval)]
+fn roots_in_256_bit_constants() {
+  macro_rules! check {
+    ($limb:ty, $n:literal) => {{
+      type U = Uint<U256, [$limb; $n]>;
+      type I = Int<U256, [$limb; $n]>;
+      const INPUT: U = U::from_limbs([<$limb>::MAX / 3 * 2; $n]);
+      const NEGATIVE: I = I::from_limbs([<$limb>::MAX / 3 * 2; $n]);
+      const SQUARE: U = INPUT.isqrt();
+      const CUBE: U = INPUT.nth_root(3);
+      const FIFTH: U = INPUT.nth_root(5);
+      const SEVENTEENTH: U = INPUT.nth_root(17);
+      const NINETEENTH: U = INPUT.nth_root(19);
+      const SEARCH: U = INPUT.nth_root(63);
+      const SIGNED: I = NEGATIVE.nth_root(3);
+      const MIN: I = I::MIN.nth_root(5);
+      const HUGE: U = U::MAX.nth_root(u32::MAX);
+      let input = bigint::from_limbs(&INPUT.to_limbs(), false);
+      for (degree, root) in [
+        (2, SQUARE),
+        (3, CUBE),
+        (5, FIFTH),
+        (17, SEVENTEENTH),
+        (19, NINETEENTH),
+        (63, SEARCH),
+      ] {
+        assert_eq!(
+          bigint::from_limbs(&root.to_limbs(), false),
+          input.nth_root(degree)
+        );
+        assert_eq!(IntegerMath::nth_root(&INPUT, degree), root);
+      }
+      let negative = bigint::from_limbs(&NEGATIVE.to_limbs(), true);
+      assert_eq!(
+        bigint::from_limbs(&SIGNED.to_limbs(), true),
+        negative.nth_root(3)
+      );
+      assert_eq!(IntegerMath::nth_root(&NEGATIVE, 3), SIGNED);
+      assert_eq!(
+        bigint::from_limbs(&MIN.to_limbs(), true),
+        -(BigInt::from(1u8) << 51u32)
+      );
+      assert_eq!(HUGE, U::ONE);
+    }};
+  }
+  check!(u8, 32);
+  check!(u16, 16);
+  check!(u32, 8);
+  check!(u64, 4);
+  check!(u128, 2);
+}
+
+fn logs_of_width<B: FitsBits<[u8; 2]>>() {
+  let bits = Uint::<B, [u8; 2]>::BITS;
+  let limit = 1i32 << bits;
+  let ub = Uint::<B, [u8; 2]>::checked_from_limbs([3, 0]);
+  let ib = Int::<B, [u8; 2]>::checked_from_limbs([3, 0]);
+  for raw in 0..limit {
+    let signed = if raw > (limit - 1) / 2 {
+      raw - limit
+    } else {
+      raw
+    };
+    let u = Uint::<B, [u8; 2]>::checked_from_limbs((raw as u16).to_le_bytes()).unwrap();
+    let i = Int::<B, [u8; 2]>::checked_from_limbs((signed as i16).to_le_bytes()).unwrap();
+    assert_eq!(u.checked_ilog10(), raw.checked_ilog10());
+    assert_eq!(IntegerMath::checked_ilog10(&i), signed.checked_ilog10());
+    if let Some(base) = &ub {
+      assert_eq!(IntegerMath::checked_ilog(&u, base), raw.checked_ilog(3));
+    }
+    if let Some(base) = &ib {
+      assert_eq!(i.checked_ilog(base), signed.checked_ilog(3));
+    }
+  }
+}
+
+#[test]
+fn logarithms_of_all_encodings_through_sixteen_bits() {
+  if tier().is_full() {
+    logs_of_width::<U0>();
+    logs_of_width::<U1>();
+    logs_of_width::<U2>();
+    logs_of_width::<U3>();
+    logs_of_width::<U4>();
+    logs_of_width::<U5>();
+    logs_of_width::<U6>();
+    logs_of_width::<U7>();
+    logs_of_width::<U8>();
+    logs_of_width::<U9>();
+    logs_of_width::<U10>();
+    logs_of_width::<U11>();
+    logs_of_width::<U12>();
+    logs_of_width::<U13>();
+    logs_of_width::<U14>();
+    logs_of_width::<U15>();
+    logs_of_width::<U16>();
+  }
+}
+
+#[test]
+#[deny(long_running_const_eval)]
+fn logarithms_in_constant_contexts() {
+  macro_rules! check {
+    ($limb:ty, $n:literal) => {{
+      type U = Uint<U256, [$limb; $n]>;
+      type I = Int<U256, [$limb; $n]>;
+      const THREE: U = {
+        let mut limbs = [0; $n];
+        limbs[0] = 3;
+        U::from_limbs(limbs)
+      };
+      const DECIMAL: u32 = U::MAX.ilog10();
+      const GENERAL: u32 = U::MAX.ilog(&THREE);
+      const BAD_VALUE: Option<u32> = I::MIN.checked_ilog10();
+      const BAD_BASE: Option<u32> = I::MAX.checked_ilog(&I::MIN);
+      assert_eq!((DECIMAL, GENERAL), (77, 161));
+      assert_eq!((BAD_VALUE, BAD_BASE), (None, None));
+    }};
+  }
+  check!(u8, 32);
+  check!(u16, 16);
+  check!(u32, 8);
+  check!(u64, 4);
+  check!(u128, 2);
+
+  const THREE: u4096 = u4096::ONE
+    .wrapping_add(&u4096::ONE)
+    .wrapping_add(&u4096::ONE);
+  const POWER: u4096 = THREE.pow(2560);
+  const ABOVE: u32 = POWER.ilog(&THREE);
+  const BELOW: u32 = POWER.wrapping_sub(&u4096::ONE).ilog(&THREE);
+  assert_eq!((BELOW, ABOVE), (2559, 2560));
+}
+
 /// The [`Roots`] that the functions return for `a`, of at most 64 bits, at each degree of
 /// `degrees`, computed in `i128`.
 fn expected_roots(a: i128, degrees: &[u32]) -> Roots<i128> {

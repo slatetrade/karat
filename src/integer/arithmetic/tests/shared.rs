@@ -198,10 +198,10 @@ macro_rules! row {
   };
 }
 
-/// Formats with `write`, as a format argument.
-pub(super) struct Text<F>(F);
+/// Borrow the writer so the five formats share one implementation across all limb and heap types.
+pub(super) struct Text<'a>(&'a dyn Fn(&mut fmt::Formatter<'_>) -> fmt::Result);
 
-impl<F: Fn(&mut fmt::Formatter<'_>) -> fmt::Result> fmt::Display for Text<F> {
+impl fmt::Display for Text<'_> {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     (self.0)(f)
   }
@@ -209,7 +209,8 @@ impl<F: Fn(&mut fmt::Formatter<'_>) -> fmt::Result> fmt::Display for Text<F> {
 
 /// The texts that `write` gives with no flags and with the flags `+`, `#`, a fill and a width, and
 /// `0` with a precision, each of which the rows of the formats honor as the integers do.
-pub(super) fn texts(write: impl Fn(&mut fmt::Formatter<'_>) -> fmt::Result) -> [String; 5] {
+#[inline(never)]
+pub(super) fn texts(write: &dyn Fn(&mut fmt::Formatter<'_>) -> fmt::Result) -> [String; 5] {
   let text = Text(write);
   [
     format!("{text}"),
@@ -435,14 +436,14 @@ macro_rules! common_rows {
       $core::hash_limbs(a, bits, &mut array, Token::new());
       assert_eq!(heap.0, array.0, "hash_limbs of {a:?}");
       assert_eq!(
-        texts(|f| $core::fmt_decimal(&x, f, Token::new())),
-        texts(|f| $core::fmt_decimal(a, f, Token::new())),
+        texts(&|f| $core::fmt_decimal(&x, f, Token::new())),
+        texts(&|f| $core::fmt_decimal(a, f, Token::new())),
         "fmt_decimal of {a:?}"
       );
       for upper in [false, true] {
         assert_eq!(
-          texts(|f| $core::fmt_exp(&x, upper, f, Token::new())),
-          texts(|f| $core::fmt_exp(a, upper, f, Token::new())),
+          texts(&|f| $core::fmt_exp(&x, upper, f, Token::new())),
+          texts(&|f| $core::fmt_exp(a, upper, f, Token::new())),
           "fmt_exp of {a:?}"
         );
       }
@@ -538,7 +539,7 @@ macro_rules! common_rows {
       // The text of the value, in decimal, also with a digit more, which overflows the width where
       // the value is not zero.
       let decimal = |f: &mut fmt::Formatter<'_>| $core::fmt_decimal(a, f, Token::new());
-      let text = format!("{x}", x = Text(decimal));
+      let text = format!("{x}", x = Text(&decimal));
       for src in [text.clone(), format!("{text}0"), format!("+{text}")] {
         row!($core::from_str_radix_bits(src.as_bytes(), 10, bits));
       }
@@ -650,8 +651,8 @@ where
     let x = P::new(*a);
     for (shift, upper) in [(1, false), (3, false), (4, false), (4, true)] {
       assert_eq!(
-        texts(|f| UintCore::fmt_pow2(&x, shift, upper, f, Token::new())),
-        texts(|f| UintCore::fmt_pow2(a, shift, upper, f, Token::new())),
+        texts(&|f| UintCore::fmt_pow2(&x, shift, upper, f, Token::new())),
+        texts(&|f| UintCore::fmt_pow2(a, shift, upper, f, Token::new())),
         "fmt_pow2 of {a:?}"
       );
     }
@@ -785,8 +786,8 @@ where
     let x = P::new(*a);
     for (shift, upper) in [(1, false), (3, false), (4, false), (4, true)] {
       assert_eq!(
-        texts(|f| IntCore::fmt_pow2(&x, bits, shift, upper, f, Token::new())),
-        texts(|f| IntCore::fmt_pow2(a, bits, shift, upper, f, Token::new())),
+        texts(&|f| IntCore::fmt_pow2(&x, bits, shift, upper, f, Token::new())),
+        texts(&|f| IntCore::fmt_pow2(a, bits, shift, upper, f, Token::new())),
         "fmt_pow2 of {a:?}"
       );
     }
@@ -1335,8 +1336,8 @@ where
 }
 
 /// The results of the methods of `Uint` alone, of `UnsignedFixedInteger`, `UnsignedMath` and
-/// `UnsignedBits`, on `a` and `b`, as the limbs of the integers that they return, each where it does
-/// not panic.
+/// `UnsignedBits`, on `a` and `b`, as the limbs of the integers that they return,
+/// each where it does not panic.
 #[inline(never)]
 pub(super) fn unsigned_methods<T>(a: &T, b: &T) -> Vec<String>
 where
@@ -2879,9 +2880,9 @@ macro_rules! shared_tests {
     /// A clone shares the allocation of its source, and so do the non-zero `new` and `get`; every
     /// operation that returns an integer, the operators with owned operands, `set_bit`, the casts
     /// between the signs, the saturating ones also where they saturate, `carrying_add`,
-    /// `borrowing_sub`, the byte order of `from_be` and `from_le`, and `Sum` and `Product` of values
-    /// and of references among them, leaves every other owner of an operand its value and its
-    /// allocation, and gives its result an allocation of its own.
+    /// `borrowing_sub`, the byte order of `from_be` and `from_le`, and `Sum` and `Product` of
+    /// values and of references among them, leaves every other owner of an operand its value and
+    /// its allocation, and gives its result an allocation of its own.
     #[test]
     fn shared_values_are_never_written() {
       type U = Uint<U256, $pointer<[u64; 4]>>;

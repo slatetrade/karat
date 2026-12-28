@@ -1174,3 +1174,35 @@ fn invalid_grammars_signs_and_out_of_range_boundaries() {
     Err(Kind::OutOfRange)
   );
 }
+
+#[test]
+fn integer_input_literal_checks_the_whole_grammar() {
+  let excess = "9".repeat(96);
+  assert_eq!(parse_array_u64::<U256, 4>(&excess), Err(Kind::OutOfRange));
+  assert_eq!(
+    parse_array_u64::<U256, 4>(&format!("{excess}_!")),
+    Err(Kind::NotAnInteger)
+  );
+  assert_eq!(
+    parse_array_u64::<U256, 4>(&format!("-{excess}")),
+    Err(Kind::Negative)
+  );
+  assert_eq!(
+    parse_array_u64::<U256, 4>(&format!("-{excess}!")),
+    Err(Kind::NotAnInteger)
+  );
+  assert_eq!(
+    parse_array_i8::<U8, 1>("-0x__8_0___").unwrap().to_limbs(),
+    [128]
+  );
+  assert_eq!(parse_array_i8::<U8, 1>("-0x8_1"), Err(Kind::OutOfRange));
+  if tier().is_full() {
+    let separators = "_".repeat(1_000_000);
+    let text = format!("0x{separators}ff__");
+    assert_eq!(parse_array_u64::<U256, 4>(&text), Ok(u256::from(255u8)));
+    assert_eq!(
+      parse_array_u64::<U256, 4>(&format!("0x{separators}")),
+      Err(Kind::NotAnInteger)
+    );
+  }
+}

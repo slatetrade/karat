@@ -1528,8 +1528,8 @@ fn mirror(mode: RoundingMode) -> RoundingMode {
 /// Picks between the integers below and above the exact quotient by their distances to it, scaled
 /// by `|divisor|`, and breaks a tie by direction or parity, taking the direction from the sign of
 /// the exact quotient. `Up05` has no distance: it reads the last digit of the integer toward zero.
-/// The crate instead makes the divisor positive and compares the remainder of a division toward zero
-/// with its distance to the divisor.
+/// The crate instead makes the divisor positive and compares the remainder of a division toward
+/// zero with its distance to the divisor.
 fn oracle_round(value: &BigInt, divisor: &BigInt, mode: RoundingMode) -> BigInt {
   // `/` rounds toward zero, which is the floor unless the exact quotient is negative and not an
   // integer.

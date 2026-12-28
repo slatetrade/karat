@@ -9,7 +9,7 @@ use typenum::{U1, U2, U3, U4, U5, U7, U8, U10, U15, U64, U112};
 
 use super::{
   BF16, Class, F4E2M1, F6E2M3, F6E3M2, F8E4M3, F8E5M2, F16, F32, F64, F80, F128, MINI, Mini, Model,
-  StoragePattern, exact,
+  RoundedUnary, StoragePattern, Unary, exact,
   order::model_quiet,
   small_encodings,
   traits::{F32_SAMPLES, F64_SAMPLES},
@@ -65,13 +65,13 @@ struct IntegralOps<E, M, C, R> {
   from_bits: fn(R) -> Float<E, M, C, R>,
   to_bits: fn(&Float<E, M, C, R>) -> R,
   to_f64: fn(&Float<E, M, C, R>) -> f64,
-  round_to_integral: fn(&Float<E, M, C, R>, RoundingMode) -> Float<E, M, C, R>,
-  floor: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
-  ceil: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
-  trunc: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
-  round: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
-  round_ties_even: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
-  fract: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
+  round_to_integral: RoundedUnary<Float<E, M, C, R>>,
+  floor: Unary<Float<E, M, C, R>>,
+  ceil: Unary<Float<E, M, C, R>>,
+  trunc: Unary<Float<E, M, C, R>>,
+  round: Unary<Float<E, M, C, R>>,
+  round_ties_even: Unary<Float<E, M, C, R>>,
+  fract: Unary<Float<E, M, C, R>>,
 }
 
 macro_rules! integral_ops_for {
@@ -761,8 +761,8 @@ fn check_small_neighbors<E, M, C, R>(
   model: Model,
   from_bits: fn(R) -> Float<E, M, C, R>,
   to_bits: fn(&Float<E, M, C, R>) -> R,
-  next_up: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
-  next_down: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
+  next_up: Unary<Float<E, M, C, R>>,
+  next_down: Unary<Float<E, M, C, R>>,
 ) where
   (E, M, C): FloatLayout<R>,
   R: StoragePattern,

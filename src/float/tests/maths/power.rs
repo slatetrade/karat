@@ -717,7 +717,8 @@ fn constants() {
   assert_eq!(INTEREST.to_bits(), 0x3fb8);
   const POLE: f8e4m3 = f8e4m3::ZERO.powi(-2);
   assert_eq!(POLE.to_bits(), 0x7f);
-  // `1 - 2^-110` to the power `-(1 - 5 * 2^-113) / 4`: above the number after one by about `2^-446`.
+  // `1 - 2^-110` to the power `-(1 - 5 * 2^-113) / 4`:
+  // above the number after one by about `2^-446`.
   const HARD: f128 = f128::from_bits(0x3ffe_ffff_ffff_ffff_ffff_ffff_ffff_fff8)
     .powf(&f128::from_bits(0xbffc_ffff_ffff_ffff_ffff_ffff_ffff_fffb));
   assert_eq!(HARD.to_bits(), (0x3fff << 112) | 1);
