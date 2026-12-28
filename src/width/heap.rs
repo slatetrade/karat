@@ -421,6 +421,19 @@ fn boxed_in_place<L: ArrayLimb, const N: usize, T>(
   (value, result)
 }
 
+/// Copies an array straight into a fresh box without zeroing the allocation first.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[inline]
+fn boxed_copy<L: ArrayLimb, const N: usize>(value: &[L; N]) -> Box<[L; N]> {
+  if const { stages_box::<[L; N]>() } {
+    return Box::new(*value);
+  }
+  match Box::<[L]>::from(value.as_slice()).try_into() {
+    Ok(copy) => copy,
+    Err(_) => length(),
+  }
+}
+
 /// Allocates three zeroed boxes up front and lends them together, avoiding three
 /// staged stack arrays at once.
 #[cfg(any(feature = "std", feature = "alloc"))]
@@ -1682,10 +1695,10 @@ macro_rules! heap_storage {
           return Box::new(<[L; N] as UintCore>::gcd(self.borrow(), rhs.borrow(), token));
         });
         if <[L; N] as UintCore>::is_zero(rhs.borrow(), Token::new()) {
-          return <Self as UintCore>::from_inline(self.borrow(), Token::new());
+          return heap_storage!(@copy $kind, self.borrow());
         }
         if <[L; N] as UintCore>::is_zero(self.borrow(), Token::new()) {
-          return <Self as UintCore>::from_inline(rhs.borrow(), Token::new());
+          return heap_storage!(@copy $kind, rhs.borrow());
         }
         $build(L::ZERO, |out| {
           <[L; N]>::gcd_into_at::<false, true>(out, self.borrow(), rhs.borrow(), token.place());
@@ -2152,13 +2165,19 @@ macro_rules! heap_storage {
   (@div_wrap shared, $new:ident, $value:expr) => {
     $new($value)
   };
+  (@copy in_place, $value:expr) => {
+    boxed_copy($value)
+  };
+  (@copy shared, $value:expr) => {
+    <Self as UintCore>::from_inline($value, Token::new())
+  };
   (@short_gcd in_place, $body:block) => {
     if const { size_of::<[L; N]>() <= 64 && stages_box::<[L; N]>() } $body
   };
   (@short_gcd shared, $body:block) => {};
   (@short_gcd_triple in_place, $body:block) => {
     if const {
-      size_of::<[L; N]>() <= 64 && size_of::<[L; N]>().saturating_mul(3) <= BOX_INLINE_BYTES
+      size_of::<[L; N]>() <= 16 && size_of::<[L; N]>().saturating_mul(3) <= BOX_INLINE_BYTES
     } $body
   };
   (@short_gcd_triple shared, $body:block) => {};

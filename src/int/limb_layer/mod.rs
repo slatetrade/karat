@@ -10481,12 +10481,26 @@ macro_rules! limb_layer {
 
     /// Writes the magnitude `value`, shifted right by `shift` bits, into `out`, padding with zero
     /// limbs past `value`.
+    #[inline]
     const fn shift_right_mag<const SIGNED: bool>(
       out: &mut [Limb],
       value: MagSlice<'_, SIGNED>,
       shift: u32,
     ) {
       let (at, bits) = ((shift / Limb::BITS) as usize, shift % Limb::BITS);
+      if bits == 0 {
+        if !value.is_negative() {
+          let avail = value.len().saturating_sub(at);
+          let n = smaller(out.len(), avail);
+          copy_limbs(out.split_at_mut(n).0, part(value.limbs, at, n));
+          clear(out.split_at_mut(n).1);
+          return;
+        }
+        if at <= value.first_nz && at < value.len() {
+          value.drop_low_zeros(at).write_into(out);
+          return;
+        }
+      }
       let mut i = 0;
       while i < out.len() {
         let src = at.saturating_add(i);
@@ -10840,9 +10854,17 @@ macro_rules! limb_layer {
       let width = divisor.len();
       let x_bits = slice_bits(x.split_at(width).0);
       if x_bits == 0 {
-        clear(y);
-        if N > 0 {
-          y[0] = 1;
+        if divisor.is_negative() {
+          let mut i = 0;
+          while i < N {
+            y[i] = Limb::MAX;
+            i += 1;
+          }
+        } else {
+          clear(y);
+          if N > 0 {
+            y[0] = 1;
+          }
         }
         return;
       }
@@ -10897,8 +10919,11 @@ macro_rules! limb_layer {
           division_t,
         );
       }
+      if divisor.is_negative() {
+        negate_in_place(y.split_at_mut(k).0);
+      }
       sign_fill(y, k);
-      if negative {
+      if negative != other.is_negative() {
         negate_in_place(x.split_at_mut(width).0);
       }
       sign_fill(x, width);
@@ -11515,7 +11540,6 @@ macro_rules! limb_layer {
       let at = common_zero_limbs(a.limbs, b.limbs);
       let (a_trim, b_trim) = (a.drop_low_zeros(at), b.drop_low_zeros(at));
       extended_gcd_stack_into((gcd, x, y), a_trim, b_trim, at);
-      finish_signed_bezout::<N, SIGNED>(x, y, a.is_negative(), b.is_negative());
     }
 
     /// Extended greatest common divisor of `lhs` and `rhs` written directly into disjoint
@@ -11591,14 +11615,12 @@ macro_rules! limb_layer {
           with_work(need, |work| {
             extended_gcd_in((gcd, x, y), a_trim, b_trim, at, work, THRESHOLDS);
           });
-          finish_signed_bezout::<N, SIGNED>(x, y, a.is_negative(), b.is_negative());
           return;
         }
       }
       #[cfg(not(any(feature = "std", feature = "alloc")))]
       let _ = heap;
       extended_gcd_stack_into((gcd, x, y), a_trim, b_trim, at);
-      finish_signed_bezout::<N, SIGNED>(x, y, a.is_negative(), b.is_negative());
     }
 
     $crate::int::limb_layer::division_rows!(self, false);
@@ -14971,7 +14993,7 @@ macro_rules! limb_layer {
     const fn mag_view<const N: usize, const SIGNED: bool>(
       value: &[Limb; N],
     ) -> MagSlice<'_, SIGNED> {
-      if !SIGNED || limbs_fill(value, true) == 0 {
+      if !SIGNED {
         return MagSlice::plain(trim(value));
       }
       let view = operand_view(value, true);
