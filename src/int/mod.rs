@@ -2831,7 +2831,15 @@ macro_rules! wide {
         Ok(plan) => plan,
         Err(_) => panic!("attempt to divide by zero"),
       };
-      super::unsigned::b64::division_into(None, None, a, b, plan, super::DivMode::Truncate).exact
+      super::unsigned::b64::division_into::<$limbs, $signed>(
+        None,
+        None,
+        a,
+        b,
+        plan,
+        super::DivMode::Truncate,
+      )
+      .exact
     }
 
     /// Truncating remainder and whether the quotient would round away from zero.

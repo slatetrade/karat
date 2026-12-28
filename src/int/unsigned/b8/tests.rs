@@ -1625,16 +1625,18 @@ fn division_dirty_destinations() {
       (DivMode::Euclid, x.div_euclid(y), x.rem_euclid(y)),
     ] {
       let (mut quo, mut rem) = ([0xa5; 3], [0x5a; 3]);
-      let flags = division_into(Some(&mut quo), Some(&mut rem), &a, &b, plan, rule);
+      let flags = division_into::<3, SIGNED>(Some(&mut quo), Some(&mut rem), &a, &b, plan, rule);
       assert_eq!((quo, rem, flags.exact), (words(q), words(r), exact));
       quo.fill(0xa5);
       rem.fill(0x5a);
-      let q_only = division_into_at(Some(&mut quo), None, &a, &b, plan, rule, Work::Stack);
-      let r_only = division_into_at(None, Some(&mut rem), &a, &b, plan, rule, Work::Heap);
+      let q_only =
+        division_into_at::<3, SIGNED>(Some(&mut quo), None, &a, &b, plan, rule, Work::Stack);
+      let r_only =
+        division_into_at::<3, SIGNED>(None, Some(&mut rem), &a, &b, plan, rule, Work::Heap);
       assert_eq!((quo, q_only.exact), (words(q), exact));
       assert_eq!((rem, r_only.exact), (words(r), exact));
     }
-    let test = division_into(None, None, &a, &b, plan, DivMode::Truncate);
+    let test = division_into::<3, SIGNED>(None, None, &a, &b, plan, DivMode::Truncate);
     assert_eq!(test.exact, exact);
   }
 

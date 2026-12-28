@@ -44,6 +44,14 @@ macro_rules! division {
       UnsignedMath::is_multiple_of(black_box(&$a), black_box(&$d))
     );
   };
+  (digit, $group:ident, $a:ident, $d:ident) => {
+    measure!($group, "div_digit", black_box(&$a) / black_box(&$d));
+    measure!(
+      $group,
+      "both_digit",
+      Euclid::div_rem_euclid(black_box(&$a), black_box(&$d))
+    );
+  };
 }
 
 // A double-width result must itself have a default storage. Keep the expensive
@@ -107,10 +115,12 @@ fn products(c: &mut Criterion) {
       }
       let half = <U as FromLimbs>::from_limbs(limbs);
       let positive = <I as FromLimbs>::from_limbs(limbs);
+      let digit = WrappingOps::wrapping_shr(&full, 10);
       arithmetic!($size, group, a, x, full, limb);
       division!(group, a, limb, "limb");
       division!(group, a, half, "half");
       division!(group, a, full, "full");
+      division!(digit, group, a, digit);
       measure!(
         group,
         "euclid_negative",

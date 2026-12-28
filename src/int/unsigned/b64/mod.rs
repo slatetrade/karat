@@ -164,7 +164,7 @@ pub(crate) const fn rounds_away<const N: usize>(
     return false;
   }
   let half = if needs_half(DivMode::Round(mode)) {
-    compare_half(MagSlice::plain(remainder), MagSlice::plain(divisor))
+    compare_half::<false, false>(MagSlice::plain(remainder), MagSlice::plain(divisor))
   } else {
     Ordering::Less
   };

@@ -173,7 +173,7 @@ destinations!([u8 => b8, u16 => b16, u32 => b32, u64 => b64, u128 => b128] {
   fn division_plan<const SIGNED: bool>(
     lhs: &Self, rhs: &Self, bits: u32
   ) -> Result<DivPlan, DivError>;
-  fn division_into_at(
+  fn division_into_at<const SIGNED: bool>(
     q: Option<&mut Self>, r: Option<&mut Self>, lhs: &Self, rhs: &Self, plan: DivPlan,
     mode: DivMode, place: Work
   ) -> DivFlags;
@@ -455,7 +455,7 @@ fn int<P: IntCore>(value: P::Inline) -> P {
 // The quotient and next multiple can still fail after division. Keep the
 // pending inline array out of all paths whose result is decided up front.
 #[inline(never)]
-fn pending_exact<L: ArrayLimb, const N: usize, T>(
+fn pending_exact<L: ArrayLimb, const N: usize, const SIGNED: bool, T>(
   lhs: &[L; N],
   rhs: &[L; N],
   plan: DivPlan,
@@ -466,8 +466,15 @@ where
   [L; N]: ArrayRepr,
 {
   let mut q = [L::ZERO; N];
-  let flags =
-    <[L; N]>::division_into_at(Some(&mut q), None, lhs, rhs, plan, DivMode::Truncate, work);
+  let flags = <[L; N]>::division_into_at::<SIGNED>(
+    Some(&mut q),
+    None,
+    lhs,
+    rhs,
+    plan,
+    DivMode::Truncate,
+    work,
+  );
   if flags.exact { Some(publish(&q)) } else { None }
 }
 
@@ -486,7 +493,7 @@ where
   [L; N]: ArrayRepr,
 {
   let mut out = [L::ZERO; N];
-  let flags = <[L; N]>::division_into_at(
+  let flags = <[L; N]>::division_into_at::<SIGNED>(
     None,
     Some(&mut out),
     lhs,
@@ -821,10 +828,14 @@ macro_rules! heap_rows {
     fn quotient_bits(
       &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
     ) -> Result<Self, DivError> {
+      heap_storage!(@short_div $kind, {
+        return <[L; N] as $core>::quotient_bits(self.borrow(), rhs.borrow(), bits, mode, token)
+          .map(|value| heap_storage!(@div_wrap $kind, $new, value));
+      });
       let (a, b): (&[L; N], &[L; N]) = (self.borrow(), rhs.borrow());
       let plan = <[L; N]>::division_plan::<$signed>(a, b, bits)?;
       Ok($build(L::ZERO, |out| {
-        <[L; N]>::division_into_at(Some(out), None, a, b, plan, mode, token.place());
+        <[L; N]>::division_into_at::<$signed>(Some(out), None, a, b, plan, mode, token.place());
       }).0)
     }
 
@@ -832,10 +843,14 @@ macro_rules! heap_rows {
     fn remainder_bits(
       &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
     ) -> Result<Self, DivError> {
+      heap_storage!(@short_div $kind, {
+        return <[L; N] as $core>::remainder_bits(self.borrow(), rhs.borrow(), bits, mode, token)
+          .map(|value| heap_storage!(@div_wrap $kind, $new, value));
+      });
       let (a, b): (&[L; N], &[L; N]) = (self.borrow(), rhs.borrow());
       let plan = <[L; N]>::division_plan::<$signed>(a, b, bits)?;
       Ok($build(L::ZERO, |out| {
-        <[L; N]>::division_into_at(None, Some(out), a, b, plan, mode, token.place());
+        <[L; N]>::division_into_at::<$signed>(None, Some(out), a, b, plan, mode, token.place());
       }).0)
     }
 
@@ -844,10 +859,19 @@ macro_rules! heap_rows {
     fn quotient_remainder_bits(
       &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
     ) -> Result<(Self, Self), DivError> {
+      heap_storage!(@short_div $kind, {
+        return <[L; N] as $core>::quotient_remainder_bits(
+          self.borrow(), rhs.borrow(), bits, mode, token,
+        )
+        .map(|(q, r)| (
+          heap_storage!(@div_wrap $kind, $new, q),
+          heap_storage!(@div_wrap $kind, $new, r),
+        ));
+      });
       let (a, b): (&[L; N], &[L; N]) = (self.borrow(), rhs.borrow());
       let plan = <[L; N]>::division_plan::<$signed>(a, b, bits)?;
       Ok(heap_storage!(@pair $kind, $build, |q, r| {
-        <[L; N]>::division_into_at(Some(q), Some(r), a, b, plan, mode, token.place());
+        <[L; N]>::division_into_at::<$signed>(Some(q), Some(r), a, b, plan, mode, token.place());
       }))
     }
 
@@ -855,16 +879,20 @@ macro_rules! heap_rows {
     fn exact_division_bits(
       &self, rhs: &Self, bits: u32, token: Token,
     ) -> Result<Option<Self>, DivError> {
+      heap_storage!(@short_div $kind, {
+        return <[L; N] as $core>::exact_division_bits(self.borrow(), rhs.borrow(), bits, token)
+          .map(|q| q.map(|value| heap_storage!(@div_wrap $kind, $new, value)));
+      });
       let (a, b): (&[L; N], &[L; N]) = (self.borrow(), rhs.borrow());
       let plan = <[L; N]>::division_plan::<$signed>(a, b, bits)?;
       match plan.kind {
         DivKind::Below if plan.lhs.len != 0 => Ok(None),
         DivKind::Unit | DivKind::Equal | DivKind::Below => Ok(Some($build(L::ZERO, |out| {
-          <[L; N]>::division_into_at(
+          <[L; N]>::division_into_at::<$signed>(
             Some(out), None, a, b, plan, DivMode::Truncate, token.place(),
           );
         }).0)),
-        _ => Ok(pending_exact(a, b, plan, token.place(), |out| {
+        _ => Ok(pending_exact::<L, N, $signed, _>(a, b, plan, token.place(), |out| {
           <Self as $core>::from_inline(out, Token::new())
         })),
       }
@@ -873,6 +901,10 @@ macro_rules! heap_rows {
     #[inline]
     #[track_caller]
     fn multiple_bits(&self, rhs: &Self, bits: u32, checked: bool, token: Token) -> Option<Self> {
+      heap_storage!(@short_div $kind, {
+        return <[L; N] as $core>::multiple_bits(self.borrow(), rhs.borrow(), bits, checked, token)
+          .map(|value| heap_storage!(@div_wrap $kind, $new, value));
+      });
       let (a, b): (&[L; N], &[L; N]) = (self.borrow(), rhs.borrow());
       let plan = match <[L; N]>::division_plan::<$signed>(a, b, bits) {
         Ok(plan) => plan,
@@ -894,7 +926,7 @@ macro_rules! heap_rows {
         // Otherwise |rhs| <= |lhs| here. A spare whole limb within the logical
         // width leaves room for both the sum of magnitudes and a sign bit.
         _ if !same || plan.lhs.len < full_limbs as usize => Some($build(L::ZERO, |out| {
-          let flags = <[L; N]>::division_into_at(
+          let flags = <[L; N]>::division_into_at::<$signed>(
             None, Some(out), a, b, plan, DivMode::Multiple, token.place(),
           );
           let overflow = <[L; N]>::finish_multiple::<$signed>(out, a, b, bits, plan, flags.exact);
@@ -907,7 +939,7 @@ macro_rules! heap_rows {
 
     #[inline]
     fn overflowing_pow_bits(&self, exp: u32, bits: u32, token: Token) -> (Self, bool) {
-      heap_storage!(@short $kind, !$signed, {
+      heap_storage!(@short $kind, true, {
         let (value, flag) = <[L; N] as $core>::overflowing_pow_bits(
           self.borrow(), exp, bits, token,
         );
@@ -2017,6 +2049,18 @@ macro_rules! heap_storage {
     if const { $enabled && size_of::<[L; N]>() <= 128 && stages_box::<[L; N]>() } $body
   };
   (@short shared, $enabled:expr, $body:block) => {};
+  (@short_div in_place, $body:block) => {
+    if const { stages_box::<[L; N]>() } $body
+  };
+  (@short_div shared, $body:block) => {
+    if const { size_of::<[L; N]>() <= 64 } $body
+  };
+  (@div_wrap in_place, $new:ident, $value:expr) => {
+    Box::new($value)
+  };
+  (@div_wrap shared, $new:ident, $value:expr) => {
+    $new($value)
+  };
   (@pair in_place, $build:ident, $($args:tt)*) => {
     heap_storage!(@both boxed_in_place, $build, $($args)*)
   };

@@ -2595,24 +2595,14 @@ macro_rules! array_storage {
       fn quotient_bits(
         &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
       ) -> Result<Self, DivError> {
-        let plan = unsigned::$lower::division_plan::<N, false>(self, rhs, bits)?;
-        let mut out = [0; N];
-        unsigned::$lower::division_into_at(
-          Some(&mut out), None, self, rhs, plan, mode, token.place(),
-        );
-        Ok(out)
+        unsigned::$lower::quotient_bits_at::<N, false>(self, rhs, bits, mode, token.place())
       }
 
       #[inline]
       fn remainder_bits(
         &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
       ) -> Result<Self, DivError> {
-        let plan = unsigned::$lower::division_plan::<N, false>(self, rhs, bits)?;
-        let mut out = [0; N];
-        unsigned::$lower::division_into_at(
-          None, Some(&mut out), self, rhs, plan, mode, token.place(),
-        );
-        Ok(out)
+        unsigned::$lower::remainder_bits_at::<N, false>(self, rhs, bits, mode, token.place())
       }
 
       #[cfg(any(test, feature = "num-traits"))]
@@ -2620,42 +2610,22 @@ macro_rules! array_storage {
       fn quotient_remainder_bits(
         &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
       ) -> Result<(Self, Self), DivError> {
-        let plan = unsigned::$lower::division_plan::<N, false>(self, rhs, bits)?;
-        let (mut q, mut r) = ([0; N], [0; N]);
-        unsigned::$lower::division_into_at(
-          Some(&mut q), Some(&mut r), self, rhs, plan, mode, token.place(),
-        );
-        Ok((q, r))
+        unsigned::$lower::quotient_remainder_bits_at::<N, false>(
+          self, rhs, bits, mode, token.place(),
+        )
       }
 
       #[inline]
       fn exact_division_bits(
         &self, rhs: &Self, bits: u32, token: Token,
       ) -> Result<Option<Self>, DivError> {
-        let plan = unsigned::$lower::division_plan::<N, false>(self, rhs, bits)?;
-        let mut q = [0; N];
-        let flags = unsigned::$lower::division_into_at(
-          Some(&mut q), None, self, rhs, plan, DivMode::Truncate, token.place(),
-        );
-        Ok(flags.exact.then_some(q))
+        unsigned::$lower::exact_division_bits_at::<N, false>(self, rhs, bits, token.place())
       }
 
       #[inline]
       #[track_caller]
       fn multiple_bits(&self, rhs: &Self, bits: u32, checked: bool, token: Token) -> Option<Self> {
-        let plan = match unsigned::$lower::division_plan::<N, false>(self, rhs, bits) {
-          Ok(plan) => plan,
-          Err(DivError::Zero) => return None,
-          Err(DivError::Overflow) => return Some(*self),
-        };
-        let mut out = [0; N];
-        let flags = unsigned::$lower::division_into_at(
-          None, Some(&mut out), self, rhs, plan, DivMode::Multiple, token.place(),
-        );
-        let overflow = unsigned::$lower::finish_multiple::<N, false>(
-          &mut out, self, rhs, bits, plan, flags.exact,
-        );
-        int::accept_multiple(Some((out, overflow)), checked)
+        unsigned::$lower::multiple_bits_at::<N, false>(self, rhs, bits, checked, token.place())
       }
 
       #[inline]
@@ -3331,24 +3301,14 @@ macro_rules! array_storage {
       fn quotient_bits(
         &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
       ) -> Result<Self, DivError> {
-        let plan = unsigned::$lower::division_plan::<N, true>(self, rhs, bits)?;
-        let mut out = [0; N];
-        unsigned::$lower::division_into_at(
-          Some(&mut out), None, self, rhs, plan, mode, token.place(),
-        );
-        Ok(out)
+        unsigned::$lower::quotient_bits_at::<N, true>(self, rhs, bits, mode, token.place())
       }
 
       #[inline]
       fn remainder_bits(
         &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
       ) -> Result<Self, DivError> {
-        let plan = unsigned::$lower::division_plan::<N, true>(self, rhs, bits)?;
-        let mut out = [0; N];
-        unsigned::$lower::division_into_at(
-          None, Some(&mut out), self, rhs, plan, mode, token.place(),
-        );
-        Ok(out)
+        unsigned::$lower::remainder_bits_at::<N, true>(self, rhs, bits, mode, token.place())
       }
 
       #[cfg(any(test, feature = "num-traits"))]
@@ -3356,42 +3316,22 @@ macro_rules! array_storage {
       fn quotient_remainder_bits(
         &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
       ) -> Result<(Self, Self), DivError> {
-        let plan = unsigned::$lower::division_plan::<N, true>(self, rhs, bits)?;
-        let (mut q, mut r) = ([0; N], [0; N]);
-        unsigned::$lower::division_into_at(
-          Some(&mut q), Some(&mut r), self, rhs, plan, mode, token.place(),
-        );
-        Ok((q, r))
+        unsigned::$lower::quotient_remainder_bits_at::<N, true>(
+          self, rhs, bits, mode, token.place(),
+        )
       }
 
       #[inline]
       fn exact_division_bits(
         &self, rhs: &Self, bits: u32, token: Token,
       ) -> Result<Option<Self>, DivError> {
-        let plan = unsigned::$lower::division_plan::<N, true>(self, rhs, bits)?;
-        let mut q = [0; N];
-        let flags = unsigned::$lower::division_into_at(
-          Some(&mut q), None, self, rhs, plan, DivMode::Truncate, token.place(),
-        );
-        Ok(flags.exact.then_some(q))
+        unsigned::$lower::exact_division_bits_at::<N, true>(self, rhs, bits, token.place())
       }
 
       #[inline]
       #[track_caller]
       fn multiple_bits(&self, rhs: &Self, bits: u32, checked: bool, token: Token) -> Option<Self> {
-        let plan = match unsigned::$lower::division_plan::<N, true>(self, rhs, bits) {
-          Ok(plan) => plan,
-          Err(DivError::Zero) => return None,
-          Err(DivError::Overflow) => return Some(*self),
-        };
-        let mut out = [0; N];
-        let flags = unsigned::$lower::division_into_at(
-          None, Some(&mut out), self, rhs, plan, DivMode::Multiple, token.place(),
-        );
-        let overflow = unsigned::$lower::finish_multiple::<N, true>(
-          &mut out, self, rhs, bits, plan, flags.exact,
-        );
-        int::accept_multiple(Some((out, overflow)), checked)
+        unsigned::$lower::multiple_bits_at::<N, true>(self, rhs, bits, checked, token.place())
       }
 
       #[inline]

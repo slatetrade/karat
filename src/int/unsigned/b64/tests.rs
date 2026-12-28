@@ -398,11 +398,12 @@ fn division_destination_workspace() {
       for mode in [RoundingMode::HalfEven, RoundingMode::Up05] {
         let mut rem = [1; N];
         let rule = DivMode::Round(mode);
-        let flags = division_into_at(None, Some(&mut rem), &a, &b, plan, rule, Work::Heap);
+        let flags =
+          division_into_at::<N, true>(None, Some(&mut rem), &a, &b, plan, rule, Work::Heap);
         let away = quotient != bigint::round(&x, &y, mode);
         assert_eq!(flags.away, away);
         assert_eq!(bigint::from_limbs(&rem, true), remainder);
-        let flags = division_request(None, Some(&mut rem), &a, &b, plan, rule).single();
+        let flags = division_request::<N, true>(None, Some(&mut rem), &a, &b, plan, rule).single();
         assert_eq!(flags.away, away);
       }
       for q in [true, false] {
@@ -418,7 +419,7 @@ fn division_destination_workspace() {
         for r in [true, false] {
           let mut work = vec![0xa5; need + 2];
           let (mut quo, mut rem) = ([1; N], [2; N]);
-          let request = division_request(
+          let request = division_request::<N, true>(
             q.then_some(&mut quo),
             r.then_some(&mut rem),
             &a,
@@ -435,7 +436,7 @@ fn division_destination_workspace() {
           if r {
             assert_eq!(bigint::from_limbs(&rem, true), remainder);
           }
-          let flags = division_request(
+          let flags = division_request::<N, true>(
             q.then_some(&mut quo),
             r.then_some(&mut rem),
             &a,
@@ -511,5 +512,297 @@ fn division_rounding_and_exact_signs() {
       let out = b64::exact_quotient_bits(&a, &b, 512);
       assert_eq!(bigint::from_limbs(&out, true), *factor);
     }
+  }
+}
+
+#[test]
+fn small_division_matches_the_writer() {
+  use crate::int::unsigned::{b32, b64};
+
+  fn next_u64(state: &mut u64) -> u64 {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    *state
+  }
+
+  fn sample_values(bits: u32, signed: bool, seed: &mut u64) -> Vec<BigInt> {
+    if bits == 0 {
+      return vec![BigInt::ZERO];
+    }
+    let modulus = BigInt::from(1u8) << (bits as usize);
+    let (min, max) = if signed {
+      let half = BigInt::from(1u8) << ((bits - 1) as usize);
+      (-&half, half - 1u8)
+    } else {
+      (BigInt::ZERO, &modulus - 1u8)
+    };
+    let mut values = Vec::new();
+    let mut push = |v: BigInt| {
+      if v >= min && v <= max && !values.contains(&v) {
+        values.push(v);
+      }
+    };
+    push(BigInt::ZERO);
+    push(BigInt::from(1u8));
+    push(BigInt::from(2u8));
+    push(BigInt::from(3u8));
+    push(max.clone());
+    push(&max - 1u8);
+    if signed {
+      push(min.clone());
+      push(&min + 1u8);
+      push(BigInt::from(-1i8));
+      push(BigInt::from(-2i8));
+    }
+    if bits >= 3 {
+      let pow2 = BigInt::from(1u8) << ((bits / 2) as usize);
+      push(&pow2 - 1u8);
+      push(pow2.clone());
+      push(&pow2 + 1u8);
+      if signed {
+        push(-(&pow2 - 1u8));
+        push(-&pow2);
+        push(-(&pow2 + 1u8));
+      }
+    }
+    if bits > 10 {
+      push(&max >> 10usize);
+    }
+    let randoms = if cfg!(miri) { 1 } else { 3 };
+    let byte_count = (bits as usize).div_ceil(8);
+    for _ in 0..randoms {
+      let mut bytes = vec![0u8; byte_count];
+      for chunk in bytes.chunks_mut(8) {
+        let word = next_u64(seed).to_le_bytes();
+        chunk.copy_from_slice(&word[..chunk.len()]);
+      }
+      let extra = bits % 8;
+      if extra != 0 {
+        bytes[byte_count - 1] &= (1u8 << extra) - 1;
+      }
+      let raw = BigInt::from_bytes_le(num_bigint::Sign::Plus, &bytes);
+      let value = if signed && raw > max {
+        raw - &modulus
+      } else {
+        raw
+      };
+      push(value);
+    }
+    if cfg!(miri) && values.len() > 7 {
+      let mut thin = Vec::new();
+      for idx in [0, 1, 2, 4, 6, values.len() - 2, values.len() - 1] {
+        let v = values[idx].clone();
+        if !thin.contains(&v) {
+          thin.push(v);
+        }
+      }
+      return thin;
+    }
+    values
+  }
+
+  fn oracle(x: &BigInt, y: &BigInt, mode: DivMode) -> (BigInt, BigInt, bool, bool) {
+    let tq = x / y;
+    let tr = x % y;
+    let exact = tr == BigInt::ZERO;
+    match mode {
+      DivMode::Truncate => (tq, tr, exact, false),
+      DivMode::Euclid => {
+        let adj = !exact && x < &BigInt::ZERO;
+        let q = if adj {
+          if y < &BigInt::ZERO {
+            &tq + 1u8
+          } else {
+            &tq - 1u8
+          }
+        } else {
+          tq
+        };
+        let r = x - &q * y;
+        (q, r, exact, adj)
+      }
+      DivMode::Multiple => {
+        let mag = if tr < BigInt::ZERO { -tr } else { tr };
+        (tq, mag, exact, false)
+      }
+      DivMode::Round(rm) => {
+        let (num, den) = if y < &BigInt::ZERO {
+          (-x, -y)
+        } else {
+          (x.clone(), y.clone())
+        };
+        let q = bigint::round(&num, &den, rm);
+        let away = q != tq;
+        (q, tr, exact, away)
+      }
+    }
+  }
+
+  macro_rules! check_layer {
+    ($mod:ident, $limb:ty, $n:literal, $widths:expr, $seed:ident) => {{
+      const LIMB_BITS: u32 = <$limb>::BITS;
+      let mut modes = vec![DivMode::Truncate, DivMode::Euclid, DivMode::Multiple];
+      for rm in bigint::MODES {
+        modes.push(DivMode::Round(rm));
+      }
+      let check_sign = |bits: u32, signed: bool, seed: &mut u64| {
+        let values = sample_values(bits, signed, seed);
+        let min = if signed && bits > 0 {
+          -(BigInt::from(1u8) << ((bits - 1) as usize))
+        } else {
+          BigInt::ZERO
+        };
+        let mut limbs_list: Vec<[$limb; $n]> = Vec::with_capacity(values.len());
+        for v in &values {
+          limbs_list.push(bigint::to_limbs_of::<$limb, $n>(v, signed).unwrap());
+        }
+        for (xi, x) in values.iter().enumerate() {
+          let a = &limbs_list[xi];
+          for (yi, y) in values.iter().enumerate() {
+            let b = &limbs_list[yi];
+            let expected_err = if *y == BigInt::ZERO {
+              Some(DivError::Zero)
+            } else if signed && bits > 0 && *y == BigInt::from(-1i8) && *x == min {
+              Some(DivError::Overflow)
+            } else {
+              None
+            };
+            for &mode in &modes {
+              let small = if signed {
+                $mod::small_division::<$n, true>(a, b, bits, mode)
+              } else {
+                $mod::small_division::<$n, false>(a, b, bits, mode)
+              };
+              let plan = if signed {
+                $mod::division_plan::<$n, true>(a, b, bits)
+              } else {
+                $mod::division_plan::<$n, false>(a, b, bits)
+              };
+              if let Some(err) = expected_err {
+                assert_eq!(small.err(), Some(err));
+                assert_eq!(plan.err(), Some(err));
+                continue;
+              }
+              let (sq, sr, sf) = small.unwrap();
+              let plan = plan.unwrap();
+              let (mut wq, mut wr) = ([<$limb>::MAX; $n], [<$limb>::MAX; $n]);
+              let wf = if signed {
+                $mod::division_into::<$n, true>(Some(&mut wq), Some(&mut wr), a, b, plan, mode)
+              } else {
+                $mod::division_into::<$n, false>(Some(&mut wq), Some(&mut wr), a, b, plan, mode)
+              };
+              assert_eq!(sq, wq);
+              assert_eq!(sr, wr);
+              assert_eq!((sf.exact, sf.away), (wf.exact, wf.away));
+              let (eq, er, eexact, eaway) = oracle(x, y, mode);
+              let r_signed = signed && !matches!(mode, DivMode::Multiple);
+              assert_eq!(bigint::from_limbs(&sq, signed), eq);
+              assert_eq!(bigint::from_limbs(&sr, r_signed), er);
+              assert_eq!((sf.exact, sf.away), (eexact, eaway));
+              if const { $n * LIMB_BITS <= 128 }
+                && matches!(mode, DivMode::Truncate | DivMode::Euclid)
+              {
+                let to_u128 = |arr: &[$limb; $n]| -> u128 {
+                  let mut raw = 0u128;
+                  for (i, &w) in arr.iter().enumerate() {
+                    raw |= (w as u128) << (i as u32 * LIMB_BITS);
+                  }
+                  if signed && arr[$n - 1] >> (LIMB_BITS - 1) != 0 && const { $n * LIMB_BITS < 128 }
+                  {
+                    raw |= (!0u128).unbounded_shl($n as u32 * LIMB_BITS);
+                  }
+                  raw
+                };
+                if signed {
+                  let (ax, by) = (to_u128(a) as i128, to_u128(b) as i128);
+                  let (nq, nr) = if matches!(mode, DivMode::Euclid) {
+                    (ax.div_euclid(by), ax.rem_euclid(by))
+                  } else {
+                    (ax / by, ax % by)
+                  };
+                  assert_eq!(to_u128(&sq) as i128, nq);
+                  assert_eq!(to_u128(&sr) as i128, nr);
+                } else {
+                  let (ax, by) = (to_u128(a), to_u128(b));
+                  assert_eq!(to_u128(&sq), ax / by);
+                  assert_eq!(to_u128(&sr), ax % by);
+                }
+              }
+            }
+            let small_mult = if signed {
+              $mod::small_next_multiple_of_bits::<$n, true>(a, b, bits)
+            } else {
+              $mod::small_next_multiple_of_bits::<$n, false>(a, b, bits)
+            };
+            let writer_mult = {
+              let plan = if signed {
+                $mod::division_plan::<$n, true>(a, b, bits)
+              } else {
+                $mod::division_plan::<$n, false>(a, b, bits)
+              };
+              match plan {
+                Ok(plan) => {
+                  let mut out = [<$limb>::MAX; $n];
+                  let flags = if signed {
+                    $mod::division_into::<$n, true>(
+                      None,
+                      Some(&mut out),
+                      a,
+                      b,
+                      plan,
+                      DivMode::Multiple,
+                    )
+                  } else {
+                    $mod::division_into::<$n, false>(
+                      None,
+                      Some(&mut out),
+                      a,
+                      b,
+                      plan,
+                      DivMode::Multiple,
+                    )
+                  };
+                  let overflow = if signed {
+                    $mod::finish_multiple::<$n, true>(&mut out, a, b, bits, plan, flags.exact)
+                  } else {
+                    $mod::finish_multiple::<$n, false>(&mut out, a, b, bits, plan, flags.exact)
+                  };
+                  Some((out, overflow))
+                }
+                Err(DivError::Zero) => None,
+                Err(DivError::Overflow) => Some((*a, false)),
+              }
+            };
+            assert_eq!(small_mult, writer_mult);
+          }
+        }
+      };
+      for &bits in $widths {
+        check_sign(bits, false, &mut $seed);
+        check_sign(bits, true, &mut $seed);
+      }
+    }};
+  }
+
+  let mut seed = 0x51a7_e7ad_e123_4567u64;
+  if cfg!(miri) {
+    check_layer!(b64, u64, 1, &[0u32, 1, 63, 64], seed);
+    check_layer!(b64, u64, 2, &[65u32, 128], seed);
+    check_layer!(b64, u64, 3, &[130u32, 192], seed);
+    check_layer!(b64, u64, 4, &[255u32, 256], seed);
+    check_layer!(b64, u64, 8, &[511u32, 512], seed);
+    check_layer!(b32, u32, 1, &[0u32, 1, 31, 32], seed);
+    check_layer!(b32, u32, 2, &[33u32, 64], seed);
+    check_layer!(b32, u32, 5, &[159u32, 160], seed);
+  } else {
+    check_layer!(b64, u64, 1, &[0u32, 1, 7, 63, 64], seed);
+    check_layer!(b64, u64, 2, &[0u32, 1, 65, 127, 128], seed);
+    check_layer!(b64, u64, 3, &[1u32, 130, 191, 192], seed);
+    check_layer!(b64, u64, 4, &[1u32, 130, 255, 256], seed);
+    check_layer!(b64, u64, 8, &[1u32, 257, 511, 512], seed);
+    check_layer!(b32, u32, 1, &[0u32, 1, 17, 31, 32], seed);
+    check_layer!(b32, u32, 2, &[1u32, 33, 63, 64], seed);
+    check_layer!(b32, u32, 5, &[1u32, 97, 159, 160], seed);
   }
 }
