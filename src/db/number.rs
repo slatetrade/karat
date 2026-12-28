@@ -25,7 +25,7 @@ use typenum::{Sum, U64, U128, U1024};
 use super::{
   Coefficient, CoefficientValue, DbError,
   pg_numeric::{self, decode_decimal, decode_int_numeric, decode_uint_numeric},
-  text::{decimal_error, read_integer},
+  text::{check_integer, decimal_error},
 };
 use crate::{
   CheckedCastFrom, Decimal, Float, FloatLayout, FloatRepr, FromFloatError, Int, NonZeroInt,
@@ -256,13 +256,24 @@ where
     "Infinity" | "-Infinity" => return Err(DbError::Infinity),
     _ => text.split_once('.').unwrap_or((text, "")),
   };
-  if !fraction.bytes().all(|digit| digit.is_ascii_digit()) {
-    return Err(DbError::Malformed);
+  let mut inexact = false;
+  for digit in fraction.bytes() {
+    if !digit.is_ascii_digit() {
+      return Err(DbError::Malformed);
+    }
+    inexact |= digit != b'0';
   }
-  if fraction.bytes().any(|digit| digit != b'0') {
+  if inexact {
     return Err(DbError::Inexact);
   }
-  read_integer(integer, signed)
+  check_integer(integer, signed)?;
+  integer.parse().map_err(|error: ParseIntError| {
+    if *error.kind() == core::num::IntErrorKind::Zero {
+      DbError::Zero
+    } else {
+      DbError::OutOfRange
+    }
+  })
 }
 
 /// An integer that holds the 308 digits of the longest coefficient, and a sign.

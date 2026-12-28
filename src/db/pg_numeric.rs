@@ -287,12 +287,50 @@ fn read_integer<U: UintCore>(parsed: &Parsed<'_>, bits: u32) -> Result<U, DbErro
   if 3 * i64::from(place) >= i64::from(bits) {
     return Err(DbError::OutOfRange);
   }
-  let mut value = U::zero(Token::new());
-  append_digits(parsed.groups, 0, 4 * last_weight as u32, |scale, chunk| {
-    value = value.checked_mul_add_u64(scale, chunk, bits, Token::new())?;
-    Some(())
-  })
-  .ok_or(DbError::OutOfRange)?;
+  // Seed with one to four groups. Every subsequent complete step
+  // multiplies by the same constant, including implicit zero groups.
+  let first = 1 + (parsed.groups.len() - 1) % 4;
+  let (head, rest) = parsed.groups.split_at(first);
+  let seed = head
+    .iter()
+    .fold(0u64, |v, &g| v * NBASE + u64::from(u16::from_be_bytes(g)));
+  if u64::BITS - seed.leading_zeros() > bits {
+    return Err(DbError::OutOfRange);
+  }
+  let (blocks, tail) = rest.as_chunks::<4>();
+  debug_assert!(tail.is_empty());
+  let chunks = blocks.iter().map(|&group| {
+    let [a, b, c, d] = group.map(|x| u64::from(u16::from_be_bytes(x)));
+    (a * NBASE + b) * (NBASE * NBASE) + (c * NBASE + d)
+  });
+  let zeros = last_weight as u32;
+  if const { size_of::<U>() > 64 } {
+    // Beyond eight words multiplying the full storage for every block
+    // costs more than tracking the live prefix of the result.
+    let full = chunks
+      .chain(core::iter::repeat_n(0, (zeros / 4) as usize))
+      .map(|chunk| (CHUNK, chunk));
+    let last = (!zeros.is_multiple_of(4)).then(|| (NBASE.pow(zeros % 4), 0));
+    return U::checked_from_chunks(seed, full.chain(last), bits, Token::new())
+      .ok_or(DbError::OutOfRange);
+  }
+  let mut value = U::from_words(|i| if i == 0 { seed } else { 0 }, bits, Token::new());
+  for chunk in chunks {
+    value = value
+      .checked_mul_add_u64(CHUNK, chunk, bits, Token::new())
+      .ok_or(DbError::OutOfRange)?;
+  }
+  for _ in 0..zeros / 4 {
+    value = value
+      .checked_mul_add_u64(CHUNK, 0, bits, Token::new())
+      .ok_or(DbError::OutOfRange)?;
+  }
+  if !zeros.is_multiple_of(4) {
+    let power = NBASE.pow(zeros % 4);
+    value = value
+      .checked_mul_add_u64(power, 0, bits, Token::new())
+      .ok_or(DbError::OutOfRange)?;
+  }
   Ok(value)
 }
 

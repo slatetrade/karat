@@ -1371,3 +1371,57 @@ fn invalid_second_mutation_argument_runs_no_resolver() {
   );
   assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn detached_integer_sign_preserves_range_and_syntax_errors() {
+  let min = format!("-0X8{}", "0".repeat(63));
+  let past = format!("-0x8{}1", "0".repeat(62));
+  let invalid = "x".parse::<i256>().unwrap_err();
+  let low = "-129".parse::<i8>().unwrap_err();
+  assert_eq!(
+    <i256 as ScalarType>::parse(Value::String(min.clone())).unwrap(),
+    i256::MIN
+  );
+  assert_eq!(
+    <u256 as ScalarType>::parse(Value::String("+0Xff".into())).unwrap(),
+    u256::from(255u8)
+  );
+  for (s, expected) in [
+    (format!("{min}!"), &invalid),
+    (format!("{past}!"), &low),
+    (format!("-0x{}-1", "0".repeat(64)), &invalid),
+    (format!("-0x{}!", "f".repeat(65_537)), &low),
+  ] {
+    assert_eq!(
+      rejection::<i256>(Value::String(s)),
+      format!("Failed to parse \"I256\": {expected}")
+    );
+  }
+  for s in ["-0x80!", "-0x81!", "-0x+1", "+0X-1"] {
+    let err = if s == "-0x81!" { &low } else { &invalid };
+    let value = Value::String(s.into());
+    assert_eq!(
+      rejection::<Int<U8>>(value.clone()),
+      format!("Failed to parse \"I8\": {err}")
+    );
+    assert_eq!(
+      rejection::<Int<U8, [u8; 1]>>(value),
+      format!("Failed to parse \"I8\": {err}")
+    );
+  }
+  let padded = format!("-0x{}1", "0".repeat(65_537));
+  assert_eq!(
+    <i256 as ScalarType>::parse(Value::String(padded)).unwrap(),
+    -i256::ONE
+  );
+  let bad = Value::String("f".repeat(65_537));
+  assert!(!<b256 as ScalarType>::is_valid(&bad));
+  assert!(!<b256 as ScalarType>::is_valid(&binary(&[0; 33])));
+  for s in ["-0x0", "+0X00", "-0"] {
+    assert!(
+      rejection::<NonZeroI256>(Value::String(s.into()))
+        .ends_with("zero is not a value of a non-zero integer")
+    );
+  }
+  assert!(rejection::<NonZeroU256>(Value::String("-0x0".into())).ends_with(&invalid.to_string()));
+}

@@ -1,6 +1,5 @@
 use core::{
   fmt::{self, Write as _},
-  num::{IntErrorKind, ParseIntError},
   str::FromStr,
 };
 
@@ -9,8 +8,9 @@ use crate::{
   BinaryFloat, Decimal, Float, FloatLayout, FloatRepr, Int, NonZeroInt, NonZeroUint, ParseError,
   ParseErrorKind, ParseFloatErrorKind, Rounded, RoundingMode, Saturating, Uint, Wrapping,
   decimal::parse,
+  integer::Parts,
   layout::{Layout, Storage, Token},
-  width::{FitsBits, IntRepr, NonZeroIntRepr, NonZeroUintRepr, UintRepr},
+  width::{FitsBits, IntCore, IntRepr, NonZeroIntRepr, NonZeroUintRepr, UintCore, UintRepr},
 };
 
 /// A value as its one canonical text, in a column that SQL stores, finds and returns, but never
@@ -192,15 +192,20 @@ impl<T: TextValue> FromStr for CanonicalText<T> {
   /// round is `NotCanonical` like every other spelling, one beyond its range `OutOfRange`, the name
   /// of a NaN `NotANumber`, and that of an infinity `Infinity` where the format has none.
   ///
-  /// Over a heap storage the value is built before its text is compared, so `NotCanonical` costs an
-  /// allocation. The other errors allocate nothing.
+  /// An integer allocates a heap result only after the spelling is checked. A long input can
+  /// still take temporary [working space](crate#working-space). A decimal or float is built
+  /// before its canonical text is compared.
   fn from_str(text: &str) -> Result<Self, DbError> {
-    let value = Self(T::read_text(text, Token::new())?);
-    let mut rest = Rest(text);
-    match write!(rest, "{value}") {
-      Ok(()) if rest.0.is_empty() => Ok(value),
-      _ => Err(DbError::NotCanonical),
-    }
+    T::read_text(text, Token::new()).map(Self)
+  }
+}
+
+fn check_rendering<T: TextValue>(value: T, text: &str) -> Result<T, DbError> {
+  let mut rest = Rest(text);
+  let stored = CanonicalText(value);
+  match write!(rest, "{stored}") {
+    Ok(()) if rest.0.is_empty() => Ok(stored.0),
+    _ => Err(DbError::NotCanonical),
   }
 }
 
@@ -294,9 +299,9 @@ where
   }
 
   fn read_text(text: &str, _: Token) -> Result<Self, DbError> {
-    parse::read(text.as_bytes(), None)
-      .map(|(value, ..)| value)
-      .map_err(|error| decimal_error(error, text))
+    let (value, ..) =
+      parse::read(text.as_bytes(), None).map_err(|error| decimal_error(error, text))?;
+    check_rendering(value, text)
   }
 }
 
@@ -350,7 +355,7 @@ where
       _ => DbError::Malformed,
     })?;
     value.check(Token::new())?;
-    Ok(value)
+    check_rendering(value, text)
   }
 
   /// A NaN has a sign and a payload, and its text shows neither.
@@ -365,7 +370,8 @@ where
 /// Implements [`TextCore`] for the integer `$integer`, whose storage `$repr` holds the integers of
 /// `$integers`, and which is signed if `$signed`.
 macro_rules! integer_text {
-  ($integer:ident, $repr:ident, $integers:ty, $signed:literal) => {
+  ($integer:ident, $repr:ident, $integers:ty, $core:ident,
+   $signed:literal, $nonzero:literal, $value:ident => $build:expr) => {
     impl<B: FitsBits<$integers>, R: $repr> TextCore for $integer<B, R> {
       const MAX_LEN: usize = integer_text_len(B::U32, $signed);
 
@@ -376,16 +382,38 @@ macro_rules! integer_text {
 
       #[inline]
       fn read_text(text: &str, _: Token) -> Result<Self, DbError> {
-        read_integer(text, $signed)
+        check_integer(text, $signed)?;
+        let inline = <<$integers as $core>::Inline as $core>::from_str_radix_bits(
+          text.as_bytes(),
+          10,
+          B::U32,
+          Token::with_heap(<$integers as $core>::HEAP),
+        )
+        .map_err(|_| DbError::OutOfRange)?;
+        if $nonzero && inline.is_zero(Token::new()) {
+          return Err(DbError::Zero);
+        }
+        // After grammar, range and zero, only an extra plus, a leading
+        // zero or negative zero can differ from Display.
+        if matches!(
+          text.as_bytes(),
+          [b'+', ..] | [b'-', b'0', ..] | [b'0', _, ..]
+        ) {
+          return Err(DbError::NotCanonical);
+        }
+        let $value = <$integers as $core>::from_inline(inline, Token::new());
+        Ok($build)
       }
     }
   };
 }
 
-integer_text!(Uint, UintRepr, R, false);
-integer_text!(Int, IntRepr, R, true);
-integer_text!(NonZeroUint, NonZeroUintRepr, R::Integer, false);
-integer_text!(NonZeroInt, NonZeroIntRepr, R::Integer, true);
+integer_text!(Uint, UintRepr, R, UintCore, false, false, repr => Uint::wrap(repr));
+integer_text!(Int, IntRepr, R, IntCore, true, false, repr => Int::wrap(repr));
+integer_text!(NonZeroUint, NonZeroUintRepr, R::Integer, UintCore, false, true,
+  repr => <Self as Parts>::known(Uint::wrap(repr)));
+integer_text!(NonZeroInt, NonZeroIntRepr, R::Integer, IntCore, true, true,
+  repr => <Self as Parts>::known(Int::wrap(repr)));
 
 /// The length of the longest text of an integer of `bits` bits: the digits of `2^bits - 1`, or for
 /// a signed integer the sign and the digits of `-2^(bits - 1)`, and one for the zero of no bits.
@@ -415,12 +443,8 @@ pub(super) const fn decimal_digits(bits: u32) -> u32 {
   ((bits as u128 * 5_553_023_288_523_357_132) >> 64) as u32 + 1
 }
 
-/// The integer that `text` writes in decimal digits after an optional sign, or the error of one
-/// that the type does not hold, which is signed if `signed`.
-pub(super) fn read_integer<T>(text: &str, signed: bool) -> Result<T, DbError>
-where
-  T: FromStr<Err = ParseIntError>,
-{
+/// Grammar and sign shared by canonical text and SQL numbers.
+pub(super) fn check_integer(text: &str, signed: bool) -> Result<(), DbError> {
   // The syntax and the sign come before the parser of the integer, which reports the overflow of
   // `1000x` before it reaches the `x`, and the minus of an unsigned integer as no digit.
   let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
@@ -430,11 +454,5 @@ where
   if !signed && text.starts_with('-') {
     return Err(DbError::Negative);
   }
-  text.parse().map_err(|error: ParseIntError| {
-    if *error.kind() == IntErrorKind::Zero {
-      DbError::Zero
-    } else {
-      DbError::OutOfRange
-    }
-  })
+  Ok(())
 }

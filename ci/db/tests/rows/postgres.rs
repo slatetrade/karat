@@ -21,8 +21,8 @@ use super::{
   connect, insert, one, refusal, unread,
 };
 
-/// A session whose tables `t`, `o` and `b` have the columns that `column` declares, with every value
-/// in the form `T`.
+/// A session whose tables `t`, `o` and `b` have the columns that `column` declares, with every
+/// value in the form `T`.
 fn session<T: Storable>(column: impl Fn(&str) -> String) -> Client {
   let mut client = connect();
   client.batch_execute(&tables(column)).expect("the tables");
@@ -317,8 +317,8 @@ fn ordered_bytes_sort_and_are_never_added() {
   assert_tells_apart::<Bytes>(client);
 }
 
-/// Asserts that the server refuses to compute with the column of the form `T`, or to compare it with
-/// a number.
+/// Asserts that the server refuses to compute with the column of the form `T`,
+/// or to compare it with a number.
 #[track_caller]
 fn assert_is_never_a_number<T: Storable>(client: &mut Client) {
   let sum = one::<Price>(client, ask::SUM, &[]);

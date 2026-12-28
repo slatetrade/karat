@@ -1,5 +1,5 @@
-//! What only `diesel` does on MySQL and MariaDB: a column of each type that a schema names, and what
-//! the client library of the database makes of a column that the schema calls by another type.
+//! What only `diesel` does on MySQL and MariaDB: a column of each type that a schema names, and
+//! what the client library of the database makes of a column that the schema calls by another type.
 
 use diesel::{
   dsl::sql,
