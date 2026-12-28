@@ -6488,3 +6488,146 @@ fn oversized_integer_needs_no_copy() {
   assert!(allocates!(0, 0; Int::<U256>::try_from(&negative)).is_err());
   assert!(allocates!(0, 0; Inline::try_from(&negative)).is_err());
 }
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn number_texts_and_decimal_coefficients_allocate_only_results() {
+  use karat::{
+    Decimal, FixedHash, Scaled, i256,
+    traits::{FixedDecimal, FixedHexText, QuantityText},
+    typenum::{U18, U58, U200},
+  };
+
+  type BoxU256 = Uint<U256, Box<[u64; 4]>>;
+  type BoxI256 = Int<U256, Box<[u64; 4]>>;
+  type BoxNzU256 = NonZeroUint<U256, Box<[u64; 4]>>;
+  type BoxNzI256 = NonZeroInt<U256, Box<[u64; 4]>>;
+  type BoxBits256 = FixedBits<U256, Box<[u64; 4]>>;
+  type BoxBytes256 = FixedBytes<U256, Box<[u64; 4]>>;
+  type BoxHash256 = FixedHash<U256, Box<[u64; 4]>>;
+  type BoxU200 = Uint<U200, Box<[u64; 4]>>;
+  type BoxDec = Decimal<U58, U18, BoxI256>;
+  type BoxScaled = Scaled<BoxDec>;
+
+  let u = black_box(BoxU256::from(0xdead_beef_u64));
+  let i = black_box(BoxI256::from(-42i64));
+  let nzu = black_box(BoxNzU256::new(BoxU256::from(7u64)).unwrap());
+  let nzi = black_box(BoxNzI256::new(BoxI256::from(-7i64)).unwrap());
+  let bits = black_box(BoxBits256::from_uint(BoxU256::from(0x1234u64)));
+  let bytes = black_box(BoxBytes256::repeat_byte(0xab));
+  let hash = black_box(BoxHash256::repeat_byte(0xcd));
+
+  let mut buf = [0u8; 66];
+  assert_eq!(allocates!(0, 0; u.quantity_len()), 10);
+  assert_eq!(
+    allocates!(0, 0; u.write_quantity(&mut buf)),
+    Some("0xdeadbeef")
+  );
+  assert_eq!(allocates!(0, 0; u.write_quantity(&mut buf[..9])), None);
+  assert_eq!(allocates!(0, 0; nzu.quantity_len()), 3);
+  assert_eq!(allocates!(0, 0; nzu.write_quantity(&mut buf)), Some("0x7"));
+
+  assert!(allocates!(0, 0; u.write_fixed_hex(&mut buf)).is_some());
+  assert!(allocates!(0, 0; u.write_fixed_hex(&mut buf[..65])).is_none());
+  assert!(allocates!(0, 0; i.write_fixed_hex(&mut buf)).is_some());
+  assert!(allocates!(0, 0; nzu.write_fixed_hex(&mut buf)).is_some());
+  assert!(allocates!(0, 0; nzi.write_fixed_hex(&mut buf)).is_some());
+  assert!(allocates!(0, 0; bits.write_fixed_hex(&mut buf)).is_some());
+  assert!(allocates!(0, 0; bytes.write_fixed_hex(&mut buf)).is_some());
+  assert!(allocates!(0, 0; hash.write_fixed_hex(&mut buf)).is_some());
+
+  // Good reads allocate once (plus one temporary work block on wide decimal under WORK_STACK=0).
+  assert!(allocates!(1, 0; <BoxU256 as QuantityText>::from_quantity(b"0xdeadbeef")).is_ok());
+  assert!(allocates!(1, 0; BoxU256::from_quantity(b"0x0")).is_ok());
+  assert!(allocates!(1, 0; BoxNzU256::from_quantity(b"0x7")).is_ok());
+  assert!(allocates!(1, 0; BoxU256::from_prefixed(b"0xde_ad_be_ef")).is_ok());
+  assert!(allocates!(1, 0; BoxU256::from_prefixed(b"0o77_77")).is_ok());
+  assert!(allocates!(1, 0; BoxU256::from_prefixed(b"0b1010_0101")).is_ok());
+  assert!(allocates!(1, 0; BoxU256::from_prefixed(b"123_456")).is_ok());
+  let wide_dec = Inline::MAX.to_string();
+  assert!(allocates!(1 + WORK, WORK; BoxU256::from_prefixed(wide_dec.as_bytes())).is_ok());
+  assert!(allocates!(1, 0; BoxNzU256::from_prefixed(b"0x00_07")).is_ok());
+
+  let good_hex = format!("0x{}", "a5".repeat(32));
+  let good_bytes = good_hex.as_bytes();
+  assert!(allocates!(1, 0; <BoxU256 as FixedHexText>::from_fixed_hex(good_bytes)).is_ok());
+  assert!(allocates!(1, 0; BoxI256::from_fixed_hex(good_bytes)).is_ok());
+  assert!(allocates!(1, 0; BoxNzU256::from_fixed_hex(good_bytes)).is_ok());
+  assert!(allocates!(1, 0; BoxNzI256::from_fixed_hex(good_bytes)).is_ok());
+  assert!(allocates!(1, 0; BoxBits256::from_fixed_hex(good_bytes)).is_ok());
+  assert!(allocates!(1, 0; BoxBytes256::from_fixed_hex(good_bytes)).is_ok());
+  assert!(allocates!(1, 0; BoxHash256::from_fixed_hex(good_bytes)).is_ok());
+
+  // Refused texts allocate nothing.
+  let over_hex = format!("0x1{}", "0".repeat(64));
+  let zero_hex = format!("0x{}", "0".repeat(64));
+  for bad in [
+    b"".as_slice(),
+    b"123",
+    b"0x",
+    b"0x01",
+    b"0xdeadbeeg",
+    over_hex.as_bytes(),
+  ] {
+    assert!(allocates!(0, 0; BoxU256::from_quantity(bad)).is_err());
+    assert!(allocates!(0, 0; BoxNzU256::from_quantity(bad)).is_err());
+  }
+  assert!(allocates!(0, 0; BoxNzU256::from_quantity(b"0x0")).is_err());
+  assert!(allocates!(0, 0; BoxU256::from_prefixed(b"0xdeadbeeg")).is_err());
+  assert!(allocates!(0, 0; BoxU256::from_prefixed(over_hex.as_bytes())).is_err());
+  assert!(allocates!(0, 0; BoxU256::from_prefixed(b"123z")).is_err());
+  assert!(allocates!(0, 0; BoxNzU256::from_prefixed(b"0x0")).is_err());
+  assert!(allocates!(0, 0; BoxNzU256::from_prefixed(b"")).is_err());
+
+  let bad_digit_hex = format!("0x{}g", "0".repeat(63));
+  for bad in [
+    b"".as_slice(),
+    b"00",
+    b"0x00",
+    over_hex.as_bytes(),
+    bad_digit_hex.as_bytes(),
+  ] {
+    assert!(allocates!(0, 0; BoxU256::from_fixed_hex(bad)).is_err());
+    assert!(allocates!(0, 0; BoxI256::from_fixed_hex(bad)).is_err());
+    assert!(allocates!(0, 0; BoxBits256::from_fixed_hex(bad)).is_err());
+    assert!(allocates!(0, 0; BoxBytes256::from_fixed_hex(bad)).is_err());
+    assert!(allocates!(0, 0; BoxHash256::from_fixed_hex(bad)).is_err());
+  }
+  assert!(allocates!(0, 0; BoxNzU256::from_fixed_hex(zero_hex.as_bytes())).is_err());
+  assert!(allocates!(0, 0; BoxNzI256::from_fixed_hex(zero_hex.as_bytes())).is_err());
+  let over_u200 = format!("0x01{}", "0".repeat(50));
+  assert!(allocates!(0, 0; BoxU200::from_fixed_hex(over_u200.as_bytes())).is_err());
+
+  // Decimal coefficient byte methods on boxed Decimal and Scaled.
+  let dec = black_box("12345.6789".parse::<BoxDec>().unwrap());
+  let scaled = black_box("-12345.678900".parse::<BoxScaled>().unwrap());
+  let mut cbuf = [0u8; 32];
+  assert_eq!(
+    allocates!(0, 0; dec.checked_copy_coefficient_le(&mut cbuf)),
+    Some(())
+  );
+  assert_eq!(
+    allocates!(0, 0; dec.checked_copy_coefficient_le(&mut cbuf[..1])),
+    None
+  );
+  assert_eq!(
+    allocates!(0, 0; scaled.checked_copy_coefficient_le(&mut cbuf)),
+    Some(())
+  );
+  assert_eq!(
+    allocates!(0, 0; scaled.checked_copy_coefficient_le(&mut cbuf[..1])),
+    None
+  );
+
+  assert!(allocates!(1, 0; <BoxDec as FixedDecimal>::checked_from_coefficient_le(&cbuf)).is_some());
+  assert!(allocates!(1, 0; BoxScaled::checked_from_coefficient_le(&cbuf)).is_some());
+
+  // Refused coefficient: too wide for i256, and 10^76 (fits i256, exceeds DIGITS = 76).
+  let too_wide = [0x01u8; 33];
+  assert!(allocates!(0, 0; BoxDec::checked_from_coefficient_le(&too_wide)).is_none());
+  assert!(allocates!(0, 0; BoxScaled::checked_from_coefficient_le(&too_wide)).is_none());
+  let ten_pow_76 = i256::from_str_radix(&format!("1{}", "0".repeat(76)), 10).unwrap();
+  let over_digits = ten_pow_76.to_le_bytes();
+  assert!(allocates!(0, 0; BoxDec::checked_from_coefficient_le(&over_digits)).is_none());
+  assert!(allocates!(0, 0; BoxScaled::checked_from_coefficient_le(&over_digits)).is_none());
+}
