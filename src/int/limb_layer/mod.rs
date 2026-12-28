@@ -10565,9 +10565,9 @@ macro_rules! limb_layer {
       let (at, bits) = ((shift / Limb::BITS) as usize, shift % Limb::BITS);
       if bits == 0 {
         if !value.is_negative() {
-          let avail = value.len().saturating_sub(at);
-          let n = smaller(out.len(), avail);
-          copy_limbs(out.split_at_mut(n).0, part(value.limbs, at, n));
+          let start = smaller(at, value.len());
+          let n = smaller(out.len(), value.len() - start);
+          copy_limbs(out.split_at_mut(n).0, part(value.limbs, start, n));
           clear(out.split_at_mut(n).1);
           return;
         }
