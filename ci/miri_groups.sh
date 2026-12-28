@@ -153,6 +153,7 @@ miri_groups=(
   # over the shards so the 64-bit jobs do not spend a whole job on the oracle alone.
   "split common @oracle"
   "6 common @readers"
+  "6 common @products"
   "2 common @rounded"
   "8 common @sources"
   "7 common @zerocopy"

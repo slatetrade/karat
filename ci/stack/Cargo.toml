@@ -17,12 +17,16 @@ bench = false
 [workspace]
 
 [features]
+# The public paired division entry lives on Euclid.
+default = ["num-traits"]
+num-traits = ["dep:num-traits", "karat/num-traits"]
 # The heap storages, and with them the probes of the heap build.
 alloc = ["karat/alloc"]
 small-stack = ["alloc", "karat/small-stack"]
 
 [dependencies]
 karat = { path = "../..", default-features = false, features = ["maths"] }
+num-traits = { version = "0.2", default-features = false, optional = true }
 
 # A check of this `no_std` library in the default profile needs no unwinding either.
 [profile.dev]

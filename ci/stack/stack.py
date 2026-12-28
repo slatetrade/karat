@@ -126,14 +126,40 @@ INT_LINEAR = LINEAR_OPS + [
     ("bound", "min_value"),
 ]
 
+PRODUCT_OPS = [
+    ("wrapping_mul", "wrapping_mul"),
+    ("saturating_mul", "saturating_mul"),
+    ("pow", "wrapping_pow"),
+]
+UINT_PRODUCTS = PRODUCT_OPS + [
+    ("carrying_mul", "carrying_mul"),
+    ("next_power", "checked_next_power_of_two"),
+]
+INT_PRODUCTS = PRODUCT_OPS + [
+    ("carrying_mul_add", "carrying_mul_add"),
+    ("saturating_pow", "saturating_pow"),
+]
+
+DIVISION_OPS = [
+    ("div", "/"),
+    ("rem", "%"),
+    ("div_pair", "div_rem_euclid"),
+    ("div_exact", "checked_div_exact"),
+]
+UINT_DIVISIONS = DIVISION_OPS + [("multiple", "is_multiple_of")]
+INT_DIVISIONS = DIVISION_OPS + [
+    ("floor", "div_floor"),
+    ("ceil", "div_ceil"),
+    ("rem_euclid", "rem_euclid"),
+    ("next_multiple", "checked_next_multiple_of"),
+]
+
 UINT_OPS = [
     *UINT_LINEAR,
     ("add", "+"),
     ("mul", "*"),
-    ("div", "/"),
-    ("rem", "%"),
-    ("pow", "wrapping_pow"),
-    ("div_exact", "checked_div_exact"),
+    *UINT_DIVISIONS,
+    *UINT_PRODUCTS,
     ("widening_mul", "widening_mul"),
     ("isqrt", "isqrt"),
     ("nth_root", "nth_root"),
@@ -163,6 +189,8 @@ UINT_OPS = [
 ]
 INT_OPS = [
     *INT_LINEAR,
+    *INT_PRODUCTS,
+    ("widening_mul", "widening_mul"),
     ("from_str_radix", "from_str_radix"),
     ("from_str", "FromStr"),
     ("parse_nonzero", "nonzero FromStr"),
@@ -172,8 +200,7 @@ INT_OPS = [
     ("text_3", "to_str_radix(3)"),
     ("text_16", "to_str_radix(16)"),
     ("mul", "*"),
-    ("div", "/"),
-    ("rem", "%"),
+    *INT_DIVISIONS,
     ("isqrt", "isqrt"),
     ("nth_root", "nth_root"),
     ("cube_root", "nth_root(3)"),
@@ -274,7 +301,11 @@ INPUT_TREE_OPS = {"from_str_radix", "from_str", "parse_radix", "parse_binary",
                   "parse_nonzero", "from_radix_be", "from_radix_le", *INPUT_LIMBS}
 ADD_LIMBS = {"add_l16": 16, "add_l32": 32, "add_l128": 128}
 STORAGE_LIMBS = {**TEXT_LIMBS, **INPUT_LIMBS, **ADD_LIMBS}
-DIRECT_OPS = {op for op, _ in UINT_LINEAR + INT_LINEAR} | set(ADD_LIMBS)
+DIRECT_OPS = {
+    op for op, _ in (
+        UINT_LINEAR + INT_LINEAR + UINT_PRODUCTS + INT_PRODUCTS + UINT_DIVISIONS + INT_DIVISIONS
+    )
+} | set(ADD_LIMBS) | {"isqrt", "nth_root", "cube_root", "large_degree"}
 
 
 def short_integer_chain(op: str, bits: int, results: int, chain: int) -> bool:
@@ -2523,7 +2554,7 @@ def generate_report(report_dir: Path) -> str:
         for op, label in INT_OPS:
             vals = []
             for w in INT_WIDTHS:
-                if w < 256:
+                if w < 256 or (op == "widening_mul" and w == 65536):
                     vals.append("—")
                 else:
                     vals.append(cell_str_int(heap_lookups, missing_heap, "int", ["box"], op, w))

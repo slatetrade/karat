@@ -56,6 +56,56 @@ macro_rules! linear {
   };
 }
 
+// Count only returned integer arrays. Exact quotients and next multiples
+// can also keep a pending array inside the measured call until validation.
+macro_rules! divisions {
+  ($path:literal, $bits:literal, $u:ty, $i:ty, $one:literal, $both:literal) => {
+    probe!("uint", $path, "multiple", $bits, l 0, p 0;
+      fn(a: &$u, b: &$u) <$u as karat::traits::UnsignedMath>::is_multiple_of(a, b));
+    #[cfg(feature = "num-traits")]
+    probe!("uint", $path, "div_pair", $bits, l $both, p $both;
+      fn(a: &$u, b: &$u) <$u as num_traits::Euclid>::div_rem_euclid(a, b));
+    #[cfg(feature = "num-traits")]
+    probe!("int", $path, "div_pair", $bits, l $both, p $both;
+      fn(a: &$i, b: &$i) <$i as num_traits::Euclid>::div_rem_euclid(a, b));
+    probe!("int", $path, "floor", $bits, l $one, p $one;
+      fn(a: &$i, b: &$i) <$i as IntegerMath>::div_floor(a, b));
+    probe!("int", $path, "ceil", $bits, l $one, p $one;
+      fn(a: &$i, b: &$i) <$i as IntegerMath>::div_ceil(a, b));
+    probe!("int", $path, "rem_euclid", $bits, l $one, p $one;
+      fn(a: &$i, b: &$i) <$i as IntegerMath>::rem_euclid(a, b));
+    probe!("int", $path, "div_exact", $bits, l $one, p $one;
+      fn(a: &$i, b: &$i) <$i as CheckedOps>::checked_div_exact(a, b));
+    probe!("int", $path, "next_multiple", $bits, l $one, p $one;
+      fn(a: &$i, b: &$i) <$i as CheckedOps>::checked_next_multiple_of(a, b));
+  };
+}
+
+macro_rules! products {
+  ($path:literal, $bits:literal, $u:ty, $i:ty, $one:literal, $two:literal) => {
+    probe!("uint", $path, "wrapping_mul", $bits, l $one, p $one;
+      fn(a: &$u, b: &$u) <$u as WrappingOps>::wrapping_mul(a, b));
+    probe!("int", $path, "wrapping_mul", $bits, l $one, p $one;
+      fn(a: &$i, b: &$i) <$i as WrappingOps>::wrapping_mul(a, b));
+    probe!("uint", $path, "saturating_mul", $bits, l $one, p $one;
+      fn(a: &$u, b: &$u) <$u as karat::traits::SaturatingOps>::saturating_mul(a, b));
+    probe!("int", $path, "saturating_mul", $bits, l $one, p $one;
+      fn(a: &$i, b: &$i) <$i as karat::traits::SaturatingOps>::saturating_mul(a, b));
+    probe!("uint", $path, "carrying_mul", $bits, l $two, p $two;
+      fn(a: &$u, b: &$u, c: &$u)
+        <$u as karat::traits::UnsignedFixedInteger>::carrying_mul(a, b, c));
+    probe!("int", $path, "carrying_mul_add", $bits, l $two, p $two;
+      fn(a: &$i, b: &$i, c: &$i, d: &$i)
+        <$i as karat::traits::SignedFixedInteger>::carrying_mul_add(a, b, c, d));
+    probe!("int", $path, "pow", $bits, l $one, p $one;
+      fn(a: &$i, exp: u32) <$i as WrappingOps>::wrapping_pow(a, exp));
+    probe!("int", $path, "saturating_pow", $bits, l $one, p $one;
+      fn(a: &$i, exp: u32) <$i as karat::traits::SaturatingOps>::saturating_pow(a, exp));
+    probe!("uint", $path, "next_power", $bits, l $one, p $one;
+      fn(a: &$u) <$u as karat::traits::UnsignedMath>::checked_next_power_of_two(a));
+  };
+}
+
 macro_rules! text_input {
   ($path:literal, $bits:literal, $u:ty, $i:ty, $keep:literal) => {
     probe!("uint", $path, "parse_radix", $bits, l 1, p $keep;
@@ -167,8 +217,8 @@ mod inherent {
     ($($bits:literal => $u:ty, $i:ty;)+) => {$(
       probe!("uint", "inherent", "add", $bits, l 1, p 1; fn(a: &$u, b: &$u) a.wrapping_add(b));
       probe!("uint", "inherent", "mul", $bits, l 1, p 1; fn(a: &$u, b: &$u) a.wrapping_mul(b));
-      probe!("uint", "inherent", "div", $bits, l 2, p 1; fn(a: &$u, b: &$u) a.checked_div(b));
-      probe!("uint", "inherent", "rem", $bits, l 2, p 1; fn(a: &$u, b: &$u) a.checked_rem(b));
+      probe!("uint", "inherent", "div", $bits, l 1, p 1; fn(a: &$u, b: &$u) a.checked_div(b));
+      probe!("uint", "inherent", "rem", $bits, l 1, p 1; fn(a: &$u, b: &$u) a.checked_rem(b));
       probe!("uint", "inherent", "pow", $bits, l 1, p 1; fn(a: &$u, exp: u32) a.wrapping_pow(exp));
       probe!("uint", "inherent", "div_exact", $bits, l 1, p 1;
         fn(a: &$u, b: &$u) a.checked_div_exact(b));
@@ -198,8 +248,8 @@ mod inherent {
       probe!("int", "inherent", "from_str_radix", $bits, l 1, p 1;
         fn(text: &str, radix: u32) <$i>::from_str_radix(text, radix));
       probe!("int", "inherent", "mul", $bits, l 1, p 1; fn(a: &$i, b: &$i) a.wrapping_mul(b));
-      probe!("int", "inherent", "div", $bits, l 2, p 1; fn(a: &$i, b: &$i) a.checked_div(b));
-      probe!("int", "inherent", "rem", $bits, l 2, p 1; fn(a: &$i, b: &$i) a.checked_rem(b));
+      probe!("int", "inherent", "div", $bits, l 1, p 1; fn(a: &$i, b: &$i) a.checked_div(b));
+      probe!("int", "inherent", "rem", $bits, l 1, p 1; fn(a: &$i, b: &$i) a.checked_rem(b));
     )+};
   }
 
@@ -233,8 +283,8 @@ mod operators {
     ($($bits:literal => $u:ty, $i:ty;)+) => {$(
       probe!("uint", "operators", "add", $bits, l 1, p 1; fn(a: &$u, b: &$u) a + b);
       probe!("uint", "operators", "mul", $bits, l 1, p 1; fn(a: &$u, b: &$u) a * b);
-      probe!("uint", "operators", "div", $bits, l 2, p 1; fn(a: &$u, b: &$u) a / b);
-      probe!("uint", "operators", "rem", $bits, l 2, p 1; fn(a: &$u, b: &$u) a % b);
+      probe!("uint", "operators", "div", $bits, l 1, p 1; fn(a: &$u, b: &$u) a / b);
+      probe!("uint", "operators", "rem", $bits, l 1, p 1; fn(a: &$u, b: &$u) a % b);
       probe!("uint", "operators", "pow", $bits, l 1, p 1;
         fn(a: &$u, exp: u32) <$u as WrappingOps>::wrapping_pow(a, exp));
       probe!("uint", "operators", "div_exact", $bits, l 1, p 1;
@@ -258,13 +308,15 @@ mod operators {
       text_output!("operators", $bits, $u, $i, 1);
       text_input!("operators", $bits, $u, $i, 1);
       linear!("operators", $bits, $u, $i, 1);
+      products!("operators", $bits, $u, $i, 1, 2);
+      divisions!("operators", $bits, $u, $i, 1, 2);
       probe!("uint", "operators", "from_str_radix", $bits, l 1, p 1;
         fn(text: &str) <$u as FixedInteger>::from_str_radix(text, 10));
       probe!("uint", "operators", "from_radix_be", $bits, l 1, p 1;
         fn(digits: &[u8]) <$u as UnsignedDigits>::checked_from_radix_be(digits, 10));
       probe!("int", "operators", "mul", $bits, l 1, p 1; fn(a: &$i, b: &$i) a * b);
-      probe!("int", "operators", "div", $bits, l 2, p 1; fn(a: &$i, b: &$i) a / b);
-      probe!("int", "operators", "rem", $bits, l 2, p 1; fn(a: &$i, b: &$i) a % b);
+      probe!("int", "operators", "div", $bits, l 1, p 1; fn(a: &$i, b: &$i) a / b);
+      probe!("int", "operators", "rem", $bits, l 1, p 1; fn(a: &$i, b: &$i) a % b);
     )+};
   }
 
@@ -273,6 +325,9 @@ mod operators {
     ($($bits:literal => $u:ty;)+) => {$(
       probe!("uint", "operators", "widening_mul", $bits, l 2, p 2;
         fn(a: &$u, b: &$u) a.widening_mul(b));
+      probe!("int", "operators", "widening_mul", $bits, l 2, p 2;
+        fn(a: &<$u as karat::traits::UnsignedFixedInteger>::Signed,
+           b: &<$u as karat::traits::UnsignedFixedInteger>::Signed) a.widening_mul(b));
     )+};
   }
 
@@ -320,38 +375,40 @@ mod heap {
     ($($bits:literal => $u:ty, $i:ty;)+) => {$(
       probe!("uint", "box", "add", $bits, l 1, p 0; fn(a: &$u, b: &$u) a + b);
       probe!("uint", "box", "mul", $bits, l 1, p 0; fn(a: &$u, b: &$u) a * b);
-      probe!("uint", "box", "div", $bits, l 2, p 0; fn(a: &$u, b: &$u) a / b);
-      probe!("uint", "box", "rem", $bits, l 2, p 0; fn(a: &$u, b: &$u) a % b);
-      probe!("uint", "box", "pow", $bits, l 1, p 0;
+      probe!("uint", "box", "div", $bits, l 0, p 0; fn(a: &$u, b: &$u) a / b);
+      probe!("uint", "box", "rem", $bits, l 0, p 0; fn(a: &$u, b: &$u) a % b);
+      probe!("uint", "box", "pow", $bits, l 0, p 0;
         fn(a: &$u, exp: u32) <$u as WrappingOps>::wrapping_pow(a, exp));
-      probe!("uint", "box", "div_exact", $bits, l 1, p 0;
+      probe!("uint", "box", "div_exact", $bits, l 0, p 0;
         fn(a: &$u, b: &$u) <$u as CheckedOps>::checked_div_exact(a, b));
-      probe!("uint", "box", "isqrt", $bits, l 1, p 0;
+      probe!("uint", "box", "isqrt", $bits, l 0, p 0;
         fn(a: &$u) <$u as IntegerMath>::isqrt(a));
-      probe!("uint", "box", "nth_root", $bits, l 1, p 0;
+      probe!("uint", "box", "nth_root", $bits, l 0, p 0;
         fn(a: &$u, degree: u32) <$u as IntegerMath>::nth_root(a, degree));
-      probe!("uint", "box", "cube_root", $bits, l 1, p 0;
+      probe!("uint", "box", "cube_root", $bits, l 0, p 0;
         fn(a: &$u) <$u as IntegerMath>::nth_root(a, 3));
-      probe!("uint", "box", "large_degree", $bits, l 1, p 0;
+      probe!("uint", "box", "large_degree", $bits, l 0, p 0;
         fn(a: &$u) <$u as IntegerMath>::nth_root(a, $bits / 2));
-      probe!("int", "box", "isqrt", $bits, l 1, p 0;
+      probe!("int", "box", "isqrt", $bits, l 0, p 0;
         fn(a: &$i) <$i as IntegerMath>::isqrt(a));
-      probe!("int", "box", "nth_root", $bits, l 1, p 0;
+      probe!("int", "box", "nth_root", $bits, l 0, p 0;
         fn(a: &$i, degree: u32) <$i as IntegerMath>::nth_root(a, degree));
-      probe!("int", "box", "cube_root", $bits, l 1, p 0;
+      probe!("int", "box", "cube_root", $bits, l 0, p 0;
         fn(a: &$i) <$i as IntegerMath>::nth_root(a, 3));
       trait_logarithms!("uint", "box", $bits, $u);
       trait_logarithms!("int", "box", $bits, $i);
       text_output!("box", $bits, $u, $i, 0);
       text_input!("box", $bits, $u, $i, 0);
       linear!("box", $bits, $u, $i, 0);
+      products!("box", $bits, $u, $i, 0, 0);
+      divisions!("box", $bits, $u, $i, 0, 0);
       probe!("uint", "box", "from_str_radix", $bits, l 1, p 0;
         fn(text: &str) <$u as FixedInteger>::from_str_radix(text, 10));
       probe!("uint", "box", "from_radix_be", $bits, l 1, p 0;
         fn(digits: &[u8]) <$u as UnsignedDigits>::checked_from_radix_be(digits, 10));
       probe!("int", "box", "mul", $bits, l 1, p 0; fn(a: &$i, b: &$i) a * b);
-      probe!("int", "box", "div", $bits, l 2, p 0; fn(a: &$i, b: &$i) a / b);
-      probe!("int", "box", "rem", $bits, l 2, p 0; fn(a: &$i, b: &$i) a % b);
+      probe!("int", "box", "div", $bits, l 0, p 0; fn(a: &$i, b: &$i) a / b);
+      probe!("int", "box", "rem", $bits, l 0, p 0; fn(a: &$i, b: &$i) a % b);
     )+};
   }
 
@@ -360,6 +417,9 @@ mod heap {
     ($($bits:literal => $u:ty;)+) => {$(
       probe!("uint", "box", "widening_mul", $bits, l 2, p 2;
         fn(a: &$u, b: &$u) a.widening_mul(b));
+      probe!("int", "box", "widening_mul", $bits, l 2, p 2;
+        fn(a: &<$u as karat::traits::UnsignedFixedInteger>::Signed,
+           b: &<$u as karat::traits::UnsignedFixedInteger>::Signed) a.widening_mul(b));
     )+};
   }
 

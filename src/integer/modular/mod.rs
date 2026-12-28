@@ -85,20 +85,24 @@ macro_rules! modular_table {
       /// Panics if `modulus` is zero, in every build, with the message of the native remainder.
       #[track_caller]
       fn reduce_mod(&self, modulus: &Self) -> Self
-        = prim div_rem_euclid_bits(self, modulus; Self::BITS) as division {
+        = prim storage remainder_bits(self, modulus; Self::BITS,
+            $crate::int::DivMode::Euclid) as division {
           match division {
-            Some((_, remainder, _)) => Self::of(&remainder),
-            None => $crate::integer::arithmetic::domain::rem_by_zero(),
+            Ok(value) => division_value!($args, value),
+            Err($crate::int::DivError::Overflow) => Self::zero_result(),
+            Err($crate::int::DivError::Zero) => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
         }
 
       /// Checked remainder modulo a modulus: the remainder of [`reduce_mod`](Self::reduce_mod), or
       /// `None` if `modulus` is zero.
       fn checked_reduce_mod(&self, modulus: &Self) -> Option<Self>
-        = prim div_rem_euclid_bits(self, modulus; Self::BITS) as division {
+        = prim storage remainder_bits(self, modulus; Self::BITS,
+            $crate::int::DivMode::Euclid) as division {
           match division {
-            Some((_, remainder, _)) => Some(Self::of(&remainder)),
-            None => None,
+            Ok(value) => Some(division_value!($args, value)),
+            Err($crate::int::DivError::Overflow) => Some(Self::zero_result()),
+            Err($crate::int::DivError::Zero) => None,
           }
         }
 

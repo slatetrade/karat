@@ -26,10 +26,8 @@
 //!   arguments; the inherent callback takes the type from its arguments;
 //! - `= prim name(operands; arguments) as result { body }` binds what `name` returns for the
 //!   operands and the scalar arguments, such as `Self::BITS`, to `result`, and returns `body`. It
-//!   works with inline results, which it copies with `Self::of(&value)` and tests for
-//!   zero with `Self::holds_zero`, for the results that a derived body, generic over the storage,
-//!   cannot compute: it can neither test a divisor for zero nor read the constant one. A generic
-//!   implementation computes `name` on the inline storages that the operands lend, so that the row
+//!   works with inline results, which it copies with `Self::of(&value)`.
+//!   A generic implementation computes `name` on the inline storages the operands lend, so it
 //!   builds only the storage that it returns. Without a return type, as in
 //!   `fn set_bit(&mut self, ..) = prim name(self; ..) as result { body }`, the method returns
 //!   nothing, and its body may store a value with `self.store`.
@@ -51,11 +49,8 @@
 //! implementations so that the trait declaration enforces it. A row writes `Self::bound(max)` for
 //! the largest value if `max` and the smallest otherwise, `self.duplicate()` for a copy of the
 //! value, and `Self::field(source, start, source_bits)` for a bit field of a native source: an
-//! inherent block defines these, `of`, `store` and `holds_zero` as `const fn`s that read the
-//! constants, copy the value, extract the field, write the storage and test a storage for zero,
-//! and the generic implementations reach them through the helper trait `Rows` of `integer::traits`,
-//! which asks the storage for the limits, clones the value, extracts into the storage and
-//! tests the inline storage.
+//! inherent block defines these, `of`, `store` and `zero_result` as `const fn`s. Generic
+//! implementations reach the corresponding storage operations through `Rows` in `integer::traits`.
 //!
 //! An unchecked row, `unsafe fn name(..) -> Self = unchecked method(operands), "message";`,
 //! declares an unsafe method whose caller guarantees that `method`, the overflowing method of the

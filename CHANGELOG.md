@@ -257,6 +257,14 @@ FEATURES
   constructors, borrowed bitwise operators and shifts, rotations, bit reversals and byte swaps.
   Boxes can stage up to `min(512, WORK_STACK)` bytes inline.
 - Heap integers read words, bytes, limbs, floats and other integers straight into their storage.
+- Heap integers fill the returned storage for wrapping, overflowing and saturating products
+  and powers, both halves of a carrying product, roots and the next power of two. A widening
+  product builds its inline result from the operands' words. Signed products and powers
+  include any temporary magnitudes in the working-space bound.
+- Integer division writes the requested quotient, remainder or pair. Heap results with
+  known success follow the box staging limit and the shared-storage placement rules.
+  Divisibility needs no result array. Signed division reads magnitudes without full-width
+  copies of the operands.
 
 PERFORMANCE
 

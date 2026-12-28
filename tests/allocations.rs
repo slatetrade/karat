@@ -4106,6 +4106,16 @@ mod working_space {
     let (a256, b256) = (boxed256([1_000_000, 0, 0, 0]), boxed256([7, 0, 0, 0]));
     allocates!(1, 0; &a256 * &b256);
 
+    let dense = boxed256([0xdad5_c1e7_af38_7491; 4]);
+    allocates!(1 + WORK, WORK; dense.wrapping_pow(3));
+    allocates!(1, 0; dense.wrapping_mul(&dense));
+    let packed = black_box(Int::<U256, Box<[u32; 8]>>::min_value());
+    allocates!(0, 0; packed.widening_mul(&packed));
+    let wide = black_box(Boxed65536::max_value());
+    let factor = black_box(Boxed65536::from(7u8));
+    allocates!(1, 0; wide.wrapping_mul(&factor));
+    allocates!(1, 0; factor.wrapping_mul(&wide));
+
     let a32 = boxed4096(32, 3);
     let b32 = boxed4096(32, 5);
     allocates!(1 + WORK, WORK; &a32 * &b32);
@@ -4132,6 +4142,35 @@ mod working_space {
     let szero = black_box(<Boxed4096Int as FixedInteger>::zero());
     allocates!(2 + WORK, WORK; sa.carrying_mul(&sb, &szero));
     allocates!(2 + WORK, WORK; sa.carrying_mul_add(&sb, &szero, &sb));
+  }
+
+  #[test]
+  fn product_results_share_only_the_scratch() {
+    let a = black_box(Boxed4096Int::from_limbs([0x8765_4321_a123_9877; 64]));
+    let b = black_box(Boxed4096Int::from_limbs([0x9321_0fed_abcd_4321; 64]));
+    // Both negative input magnitudes are live alongside the low product,
+    // or the full product and its scratch. Each exact need exceeds 1 KiB.
+    let low = usize::from(karat::WORK_STACK < 6 * 512);
+    let full = usize::from(karat::WORK_STACK < 7 * 512);
+    allocates!(1 + low, low; a.overflowing_mul(&b));
+    allocates!(2 + full, full; a.carrying_mul_add(&b, &a, &b));
+    allocates!(1 + full, full; a.wrapping_pow(5));
+    allocates!(1, 0; a.saturating_mul(&b));
+    allocates!(1, 0; a.saturating_pow(5));
+    let (x, y) = (Wrapping(a), Wrapping(b));
+    allocates!(1 + low, low; &x * &y);
+    let (x, y) = (Saturating(x.0), Saturating(y.0));
+    allocates!(1, 0; &x * &y);
+    let short = black_box(Boxed4096Int::from(-3i8));
+    allocates!(1, 0; short.wrapping_pow(2));
+    let max = black_box(Boxed4096::max_value());
+    assert!(allocates!(0, 0; max.checked_next_power_of_two()).is_none());
+    allocates!(1, 0; max.wrapping_next_power_of_two());
+    let top = max.isolate_highest_one();
+    assert!(allocates!(1, 0; top.checked_next_power_of_two()).is_some());
+    let a = black_box(Boxed4096::from_limbs([3; 64]));
+    let work = usize::from(karat::WORK_STACK < 5 * 512);
+    allocates!(2 + work, work; a.carrying_mul(&a, &a));
   }
 
   /// A `Product` of boxed values takes at most one block of working space for the whole fold,
@@ -4253,6 +4292,65 @@ mod working_space {
     allocates!(WORK, WORK; UnsignedMath::is_multiple_of(&div_a4096, &div_b4096));
   }
 
+  #[test]
+  fn division_result_selection() {
+    type U = Uint<U8192, Box<[u64; 128]>>;
+    type I = Int<U8192, Box<[u64; 128]>>;
+    let mut words = [0; 128];
+    words[0] = 3;
+    words[63] = 1;
+    let divisor = black_box(U::from_limbs(words));
+    let d = black_box(I::from_limbs(words));
+    let a = black_box(U::max_value());
+    let x = black_box(I::min_value());
+    // The normalized dividend and divisor alone exceed 1 KiB. A quotient
+    // uses four arrays at the halves threshold. Omitting it requires five.
+    let q = usize::from(karat::WORK_STACK < 4 * 1024);
+    let r = usize::from(karat::WORK_STACK < 5 * 1024);
+    allocates!(1 + q, q; &a / &divisor);
+    allocates!(1 + r, r; &a % &divisor);
+    allocates!(1 + q, q; x.div_floor(&d));
+    allocates!(1 + q, q; x.div_ceil(&d));
+    allocates!(1 + r, r; x.rem_euclid(&d));
+    allocates!(1 + r, r; x.checked_next_multiple_of(&d));
+    assert!(!allocates!(r, r; a.is_multiple_of(&divisor)));
+    assert!(allocates!(q, q; x.checked_div_exact(&d)).is_none());
+    let nz = NonZeroUint::<U8192, Box<[u64; 128]>>::new(divisor.clone()).unwrap();
+    allocates!(1 + q, q; &a / &nz);
+    allocates!(1 + r, r; &a % &nz);
+    #[cfg(feature = "num-traits")]
+    {
+      let (quotient, rem) = allocates!(2 + q, q; num_traits::Euclid::div_rem_euclid(&x, &d));
+      assert_eq!(quotient, x.div_euclid(&d));
+      assert_eq!(rem, x.rem_euclid(&d));
+      assert_ne!(quotient.as_limbs().as_ptr(), rem.as_limbs().as_ptr());
+    }
+    let (zero, one, minus) = (
+      black_box(I::zero()),
+      black_box(I::one()),
+      black_box(I::from(-1i8)),
+    );
+    assert!(allocates!(0, 0; x.checked_div(&minus)).is_none());
+    assert!(allocates!(0, 0; x.checked_rem_euclid(&minus)).is_none());
+    assert!(allocates!(0, 0; x.checked_next_multiple_of(&zero)).is_none());
+    assert!(allocates!(0, 0; one.checked_div_exact(&d)).is_none());
+    assert_eq!(allocates!(1, 0; x.next_multiple_of(&minus)), x);
+    assert_eq!(allocates!(1, 0; one.next_multiple_of(&d)), d);
+    let small = black_box(I::from(17i8));
+    let seven = black_box(I::from(7i8));
+    assert_eq!(
+      allocates!(1, 0; small.next_multiple_of(&seven)),
+      I::from(21i8)
+    );
+    assert_eq!(allocates!(1, 0; x.div_exact(&one)), Some(x.clone()));
+    assert_eq!(allocates!(1, 0; &one % &d), one);
+    assert_eq!(allocates!(1, 0; x.wrapping_rem(&minus)), zero);
+    assert_panics_without_allocating(|| x.div_exact(&minus));
+    assert_panics_without_allocating(|| x.div_floor(&minus));
+    assert_panics_without_allocating(|| &x % &zero);
+    assert_panics_without_allocating(|| x.next_multiple_of(&zero));
+  }
+
   /// Mixed-width and equal-width `widening_mul` on `Box` operands delegates working space to the
   /// heap regardless of whether the boxed storage is the left or right operand, and whether it is
   /// the wider or the narrower one, while returning an inline result. The boxed operands have 32
@@ -4267,19 +4365,20 @@ mod working_space {
     allocates!(WORK, WORK; a4096.widening_mul(&inline2048));
     allocates!(WORK, WORK; inline2048.widening_mul(&a4096));
 
-    // The boxed operand is the narrower: the product is computed in the inline storage of 128
-    // limbs, and the box still places its working space on the heap.
+    // The narrower box still selects heap work. Even the input words
+    // alone (32 + 128) exceed the 128-word local buffer.
     let inline8192 = black_box(Inline8192::from_limbs([3u64; 128]));
-    allocates!(WORK, WORK; a4096.widening_mul(&inline8192));
-    allocates!(WORK, WORK; inline8192.widening_mul(&a4096));
+    let work = usize::from(karat::WORK_STACK < 6 * 192 * 8);
+    allocates!(work, work; a4096.widening_mul(&inline8192));
+    allocates!(work, work; inline8192.widening_mul(&a4096));
 
     let sa4096 = black_box(-Boxed4096Int::from_limbs(limbs_at(32, 3)));
     let sb4096 = black_box(Boxed4096Int::from_limbs(limbs_at(32, 5)));
     allocates!(WORK, WORK; sa4096.widening_mul(&sb4096));
 
     let signed8192 = black_box(Inline8192Int::from_limbs([3u64; 128]));
-    allocates!(WORK, WORK; sa4096.widening_mul(&signed8192));
-    allocates!(WORK, WORK; signed8192.widening_mul(&sa4096));
+    allocates!(work, work; sa4096.widening_mul(&signed8192));
+    allocates!(work, work; signed8192.widening_mul(&sa4096));
   }
 
   /// `gcd`, `lcm`, `checked_lcm` and `extended_gcd` on `Box`: zero operands and operands of at
@@ -6735,9 +6834,23 @@ mod zeroize_allocations {
     let one = black_box(<Boxed as IntegerOne>::one());
     let odd = black_box(<Boxed as FixedInteger>::max_value());
 
+    let negative = black_box(Int::<U4096, Box<[u64; 64]>>::from_limbs([u64::MAX - 3; 64]));
+    let carry = usize::from(karat::WORK_STACK < 7 * 512);
+    frees_zeroed!(carry; negative.carrying_mul(&negative, &negative));
+    frees_zeroed!(carry; negative.wrapping_pow(3));
+    frees_zeroed!(usize::from(karat::WORK_STACK < 6 * 1024); negative.widening_mul(&negative));
     frees_zeroed!(WORK; &a * &b);
     frees_zeroed!(WORK; &odd / &b);
     frees_zeroed!(WORK; &odd % &b);
+    // Halves write an omitted quotient into the same guarded allocation.
+    type Larger = Uint<karat::typenum::U8192, Box<[u64; 128]>>;
+    let mut limbs = [0; 128];
+    limbs[..64].fill(7);
+    let d = black_box(Larger::from_limbs(limbs));
+    let n = black_box(Larger::max_value());
+    let remainder_work = usize::from(karat::WORK_STACK < 5 * 1024);
+    frees_zeroed!(remainder_work; &n % &d);
+    frees_zeroed!(remainder_work; n.is_multiple_of(&d));
     frees_zeroed!(WORK; a.wrapping_pow(3));
     frees_zeroed!(usize::from(karat::WORK_STACK < 48 * 8); a.isqrt());
     frees_zeroed!(usize::from(karat::WORK_STACK < 98 * 8); a.nth_root(3));

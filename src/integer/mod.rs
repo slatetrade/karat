@@ -8,8 +8,9 @@ use core::{
   num::ParseIntError,
 };
 
+pub(crate) use arithmetic::overflow;
 #[cfg(feature = "num-traits")]
-pub(crate) use arithmetic::{domain, overflow, signed_one, unsigned_one};
+pub(crate) use arithmetic::{domain, signed_one, unsigned_one};
 pub use bits::FieldOf;
 pub(crate) use bytes::byte_count;
 pub use bytes::{ByteArray, FromByteArray, IntegerByteOrder, IntegerBytes};
@@ -219,12 +220,15 @@ mod wrappers;
 /// source, as in `u256::widen_from(&x)`, which copies the limbs and leaves `x` whole.
 ///
 /// The boxed result builder handles bounds, bit operations, shifts, rotations, byte swaps,
-/// midpoints, absolute differences, mixed, wrapping, overflowing or saturating addition and
-/// subtraction, word constructors, byte and limb readers, conversions from floats and integer
-/// casts. It can stage one array of up to `min(512, WORK_STACK)` bytes inline, including padding.
-/// It writes larger results in their allocation. This choice leaves the allocation count
-/// unchanged. See [`FixedBytes` and `FixedHash`](crate::FixedBytes#heap-storages) for the byte
-/// operations with the same limit.
+/// midpoints, absolute differences, roots, the next power of two, mixed sums, wrapping, overflowing
+/// or saturating sums, differences, products and powers, quotients and remainders, word
+/// constructors, byte and limb readers, conversions from floats and integer casts. It can stage one
+/// array of up to `min(512, WORK_STACK)` bytes inline, including padding. A carrying product or
+/// paired division stages at most one array. Exact division and the next multiple can keep an
+/// inline result until success is known. Larger results of the methods with known success are
+/// written in their allocation. This choice leaves the allocation count unchanged. See
+/// [`FixedBytes` and `FixedHash`](crate::FixedBytes#heap-storages) for the byte operations with the
+/// same limit.
 /// Other results can cross the stack by value. Integer input and decimal output can move their
 /// working space to the heap.
 /// The [stack table](crate#stack) gives measured examples at each width. Multiplication,
@@ -2249,10 +2253,10 @@ macro_rules! array_integers {
         self.repr = *repr;
       }
 
-      /// Returns `true` if `repr`, a storage that a row computes, holds zero.
+      /// The zero remainder of an overflowing division.
       #[inline]
-      const fn holds_zero(repr: &[$limb; N]) -> bool {
-        int::unsigned::$lower::is_zero(repr)
+      const fn zero_result() -> Self {
+        Self::ZERO
       }
 
       /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if
@@ -2584,10 +2588,10 @@ macro_rules! array_integers {
         self.repr = *repr;
       }
 
-      /// Returns `true` if `repr`, a storage that a row computes, holds zero.
+      /// The zero remainder of an overflowing division.
       #[inline]
-      const fn holds_zero(repr: &[$limb; N]) -> bool {
-        int::signed::$upper::is_zero(repr)
+      const fn zero_result() -> Self {
+        Self::ZERO
       }
 
       /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if
@@ -3067,10 +3071,10 @@ macro_rules! native_integers {
         self.repr = *repr;
       }
 
-      /// Returns `true` if `repr`, a storage that a row computes, holds zero.
+      /// The zero remainder of an overflowing division.
       #[inline]
-      const fn holds_zero(repr: &$uint) -> bool {
-        int::$uint::is_zero(*repr)
+      const fn zero_result() -> Self {
+        Self::ZERO
       }
 
       /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if
@@ -3412,10 +3416,10 @@ macro_rules! native_integers {
         self.repr = *repr;
       }
 
-      /// Returns `true` if `repr`, a storage that a row computes, holds zero.
+      /// The zero remainder of an overflowing division.
       #[inline]
-      const fn holds_zero(repr: &$int) -> bool {
-        int::$int::is_zero(*repr)
+      const fn zero_result() -> Self {
+        Self::ZERO
       }
 
       /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if

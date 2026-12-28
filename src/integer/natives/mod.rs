@@ -81,8 +81,8 @@ macro_rules! native_trait_pair {
       }
 
       #[inline]
-      fn holds_zero(repr: &Self) -> bool {
-        *repr == 0
+      fn zero_result() -> Self {
+        0
       }
 
       #[inline]
@@ -145,8 +145,8 @@ macro_rules! native_trait_pair {
       }
 
       #[inline]
-      fn holds_zero(repr: &Self) -> bool {
-        *repr == 0
+      fn zero_result() -> Self {
+        0
       }
 
       #[inline]

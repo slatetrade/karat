@@ -692,8 +692,8 @@ macro_rules! storage_decimal {
         if !int::$repr::is_positive($($by)* step.repr) {
           return Err(QuantizeError::InvalidStep);
         }
-        let (_, remainder, away) =
-          int::$repr::round_div($($by)* self.repr, $($by)* step.repr, mode);
+        let (remainder, away) =
+          int::$repr::rounded_remainder($($by)* self.repr, $($by)* step.repr, mode);
         // The remainder has the sign of `self` and a smaller magnitude, so the multiple toward
         // zero, `self - remainder`, exists and is in range. Only the step away from zero can leave
         // the storage or the decimal range.
@@ -727,8 +727,7 @@ macro_rules! storage_decimal {
         }
         // A coefficient is never `MIN`, so the division does not overflow, even for a step of
         // `-1`.
-        let (_, remainder) = int::$repr::div_rem($($by)* self.repr, $($by)* step.repr);
-        int::$repr::is_zero($($by)* remainder)
+        int::$repr::divides_evenly($($by)* self.repr, $($by)* step.repr)
       }
 
       /// Returns `-self`. Never fails, because the range is symmetric.
@@ -1081,8 +1080,8 @@ macro_rules! storage_decimal {
         if !int::$repr::is_positive($($by)* step.repr) {
           return Err(QuantizeError::InvalidStep);
         }
-        let (_, remainder, away) =
-          int::$repr::round_div($($by)* self.repr, $($by)* step.repr, mode);
+        let (remainder, away) =
+          int::$repr::rounded_remainder($($by)* self.repr, $($by)* step.repr, mode);
         // The remainder is at most `self`, so the multiple below, `self - remainder`, exists and is
         // in range. Only the step up can leave the storage or the decimal range.
         let rounded = match int::$repr::checked_sub($($by)* self.repr, $($by)* remainder) {
@@ -1106,8 +1105,7 @@ macro_rules! storage_decimal {
         if int::$repr::is_zero($($by)* step.repr) {
           return int::$repr::is_zero($($by)* self.repr);
         }
-        let (_, remainder) = int::$repr::div_rem($($by)* self.repr, $($by)* step.repr);
-        int::$repr::is_zero($($by)* remainder)
+        int::$repr::divides_evenly($($by)* self.repr, $($by)* step.repr)
       }
 
       /// The magnitude of the coefficient in the scratch of the conversions with a float of any
@@ -1188,7 +1186,8 @@ macro_rules! storage_decimal {
         // Both values have `Fraction` digits, so the remainder of the coefficients is that of the
         // values. A coefficient is never the `MIN` of a signed storage, so the division does not
         // overflow, even for a divisor of `-1`.
-        let (_, remainder) = int::$repr::div_rem($($by)* self.repr, $($by)* rhs.repr);
+        let (remainder, _) =
+          int::$repr::rounded_remainder($($by)* self.repr, $($by)* rhs.repr, RoundingMode::Down);
         Some(Self::from_coeff(remainder))
       }
 
@@ -1390,8 +1389,8 @@ macro_rules! storage_decimal {
           return Ok(*self);
         }
         let place = len - digits.get();
-        let (rounded, _, _) =
-          int::$repr::round_div($($by)* self.repr, $($by)* int::$repr::pow10(place), mode);
+        let rounded =
+          int::$repr::rounded_quotient($($by)* self.repr, $($by)* int::$repr::pow10(place), mode);
         // The product is at most `10^(Integral + Fraction)` in magnitude, which the storage holds:
         // only the range of the type rejects a carry.
         let coeff = int::$repr::mul_pow10($($by)* rounded, place);

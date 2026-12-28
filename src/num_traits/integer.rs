@@ -193,19 +193,12 @@ macro_rules! impl_integer_common {
       #[inline]
       #[track_caller]
       fn div_rem_euclid(&self, v: &Self) -> (Self, Self) {
-        // Divided in the inline storages: a panic builds no integer.
-        let division = self.repr.inline(Token::new()).div_rem_euclid_bits(
-          v.repr.inline(Token::new()),
-          B::U32,
-          Token::with_heap(R::HEAP),
-        );
-        match division {
-          Some((quotient, remainder, false)) => (
-            Self::wrap(R::from_inline(&quotient, Token::new())),
-            Self::wrap(R::from_inline(&remainder, Token::new())),
-          ),
-          Some((_, _, true)) => overflow::div(),
-          None => domain::div_by_zero(),
+        match self.repr.quotient_remainder_bits(
+          &v.repr, B::U32, crate::int::DivMode::Euclid, Token::with_heap(R::HEAP),
+        ) {
+          Ok((q, r)) => (Self::wrap(q), Self::wrap(r)),
+          Err(crate::int::DivError::Overflow) => overflow::div(),
+          Err(crate::int::DivError::Zero) => domain::div_by_zero(),
         }
       }
     }
@@ -224,19 +217,9 @@ macro_rules! impl_integer_common {
 
       #[inline]
       fn checked_div_rem_euclid(&self, v: &Self) -> Option<(Self, Self)> {
-        // Divided in the inline storages: `None` builds no integer.
-        let division = self.repr.inline(Token::new()).div_rem_euclid_bits(
-          v.repr.inline(Token::new()),
-          B::U32,
-          Token::with_heap(R::HEAP),
-        );
-        match division {
-          Some((quotient, remainder, false)) => Some((
-            Self::wrap(R::from_inline(&quotient, Token::new())),
-            Self::wrap(R::from_inline(&remainder, Token::new())),
-          )),
-          _ => None,
-        }
+        self.repr.quotient_remainder_bits(
+          &v.repr, B::U32, crate::int::DivMode::Euclid, Token::with_heap(R::HEAP),
+        ).ok().map(|(q, r)| (Self::wrap(q), Self::wrap(r)))
       }
     }
 

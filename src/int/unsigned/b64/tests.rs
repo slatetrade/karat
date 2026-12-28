@@ -213,3 +213,303 @@ fn division_estimates_reach_two_pow_64() {
   );
   check_division(&a, &b);
 }
+
+/// Sums of lengths around N straddle the direct write,
+/// the extra word and the truncated product. A one-limb guard surrounds
+/// each exact request. Neither magnitude copy may overlap the scratch.
+#[test]
+fn product_workspace_phases() {
+  if cfg!(miri) {
+    return;
+  }
+  const N: usize = 96;
+  let modulus = BigInt::from(1u8) << (64 * N);
+  let mask = &modulus - 1u8;
+  // A carry into free space belongs in the result. Only a carry past
+  // the physical end sets the flag, and every spare limb must be cleared.
+  let mut factor = [0; N];
+  factor[0] = 7;
+  for len in [0, 1, N - 2, N - 1, N] {
+    let mut x = [0; N];
+    x[..len].fill(u64::MAX);
+    let expected = bigint::from_limbs(&x, false) * 7u8;
+    for (a, b) in [(&x, &factor), (&factor, &x)] {
+      let mut out = [0xa5; N];
+      let flag = product_into_at::<N, false>(&mut out, a, b, 64 * N as u32, false, Work::Heap);
+      assert_eq!(bigint::from_limbs(&out, false), &expected & &mask);
+      assert_eq!(flag, expected >= modulus);
+    }
+  }
+  let input = |len: usize, negative: bool| {
+    let mut x = [0; N];
+    x[..len].fill(0x5634_5953_d151_45df);
+    x[0] = 0;
+    if negative {
+      negate_in_place(&mut x);
+    }
+    x
+  };
+  for (la, lb) in [
+    (32, 32),
+    (63, 32),
+    (64, 32),
+    (65, 32),
+    (80, 32),
+    (72, 58),
+    (96, 96),
+  ] {
+    for (na, nb) in [(false, false), (false, true), (true, false), (true, true)] {
+      let (x, y) = (input(la, na), input(lb, nb));
+      let (a, b) = (operand_view(&x, true), operand_view(&y, true));
+      let z = bigint::from_limbs(&x, true) * bigint::from_limbs(&y, true);
+      let mag = if na != nb { -&z } else { z.clone() };
+      for wide in [false, true] {
+        let need = direct_mul_need(a, b, N, wide);
+        let bound = direct_mul_bound(N, wide, na || nb);
+        assert!(need <= bound && bound <= direct_mul_arrays(N, wide, na || nb) * N);
+        let mut buf = vec![0x5a; need + 2];
+        let (mut low, mut high) = ([0; N], [0; N]);
+        let flag = direct_mul_in(
+          &mut low,
+          if wide { Some(&mut high) } else { None },
+          (&x, &y),
+          a,
+          b,
+          &mut buf[1..=need],
+        );
+        assert_eq!((buf[0], buf[need + 1]), (0x5a, 0x5a));
+        assert_eq!(bigint::from_limbs(&low, false), &mag & &mask);
+        if wide {
+          assert_eq!(bigint::from_limbs(&high, false), &mag >> (64 * N));
+        } else {
+          assert_eq!(flag, mag >= modulus);
+        }
+      }
+      let (mut low, mut high) = ([1; N], [1; N]);
+      carry_into_at::<N, true>(
+        &mut low,
+        &mut high,
+        &x,
+        &y,
+        (&x, Some(&y)),
+        64 * N as u32,
+        Work::Heap,
+      );
+      let sum = z + bigint::from_limbs(&x, true) + bigint::from_limbs(&y, true);
+      assert_eq!(bigint::from_limbs(&low, false), &sum & &mask);
+      assert_eq!(bigint::from_limbs(&high, true), sum >> (64 * N));
+    }
+  }
+  for len in [2, 32, 43, 48, 49, 96] {
+    for negative in [false, true] {
+      let x = input(len, negative);
+      let a = operand_view(&x, true);
+      for exp in [2, 3, 5] {
+        let value = bigint::from_limbs(&x, true).pow(exp);
+        let mag = if negative && exp & 1 != 0 {
+          -value
+        } else {
+          value
+        };
+        let check = |out: &[u64; N], flag| {
+          assert_eq!(bigint::from_limbs(out, false), &mag & &mask);
+          assert_eq!(flag, mag >= modulus);
+        };
+        let mut out = [1; N];
+        let flag = direct_pow_rows(&mut out, a, exp);
+        check(&out, flag);
+        for t in [THRESHOLDS, PLAIN] {
+          let need = direct_pow_need(a, exp, N, t);
+          let bound = direct_pow_bound(N, negative, t);
+          assert!(need <= bound && bound <= direct_pow_arrays(N, negative) * N);
+          let mut buf = vec![0x5a; need + 2];
+          out.fill(1);
+          let flag = direct_pow_in(&mut out, a, exp, &mut buf[1..=need], t);
+          assert_eq!((buf[0], buf[need + 1]), (0x5a, 0x5a));
+          check(&out, flag);
+        }
+      }
+    }
+  }
+  let mut x = [u64::MAX; 32];
+  x[31] = 0x7fff_ffff;
+  let word = |i: usize| x[i];
+  let z = bigint::from_limbs(&x, false).pow(2);
+  let bits = 31 * 64 + 31;
+  let out = wide_words_at::<63>(word, word, (bits, bits), false, Work::Heap);
+  assert_eq!(bigint::from_limbs(&out, false), z);
+  assert!(wide_words_need(32, 32, 63) <= wide_words_bound(63));
+  assert_eq!(wide_words_bound(62), 0);
+  assert_eq!(wide_words_need(31, 64, 95), 0);
+  assert!(wide_words_need(32, 64, 96) <= wide_words_bound(96));
+}
+
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+#[test]
+fn product_dirty_root_outputs() {
+  let inputs = [
+    [0; 4],
+    [121, 0, 0, 0],
+    [u64::MAX - 26, u64::MAX, u64::MAX, u64::MAX],
+    [1, 2, 3, 4],
+    [1, 2, 3, u64::MAX - 7],
+  ];
+  for x in inputs {
+    let value = bigint::from_limbs(&x, true);
+    for degree in [1, 2, 3, 5, 259] {
+      if degree == 2 && value < BigInt::ZERO {
+        continue;
+      }
+      let mut out = [0xa5; 4];
+      root_result_at::<4, true>(&mut out, &x, degree, Work::Heap);
+      assert_eq!(bigint::from_limbs(&out, true), value.nth_root(degree));
+    }
+  }
+}
+
+/// A missing quotient changes the live scratch only at the halves boundary.
+/// Both normalizing carries and all four destination selections are exercised.
+#[test]
+fn division_destination_workspace() {
+  if cfg!(miri) {
+    return;
+  }
+  const N: usize = 192;
+  let k = THRESHOLDS.division_halves;
+  for (ln, dn) in [(N, k - 1), (2 * k - 1, k), (2 * k, k), (N, k), (N, k + 1)] {
+    for carry in [false, true] {
+      let mut a = [0u64; N];
+      let mut b = [0u64; N];
+      a[..ln].fill(0x1234_5678_abcd_0123);
+      b[..dn].fill(0x2234_5678_abcd_0127);
+      if carry {
+        a[ln - 1] = 1 << 62;
+      }
+      a[0] = 0;
+      negate_in_place(&mut a);
+      let (x, y) = (bigint::from_limbs(&a, true), bigint::from_limbs(&b, true));
+      let plan = division_plan::<N, true>(&a, &b, N as u32 * 64).unwrap();
+      let (quotient, remainder) = (&x / &y, &x % &y);
+      let exact = remainder == BigInt::ZERO;
+      for mode in [RoundingMode::HalfEven, RoundingMode::Up05] {
+        let mut rem = [1; N];
+        let rule = DivMode::Round(mode);
+        let flags = division_into_at(None, Some(&mut rem), &a, &b, plan, rule, Work::Heap);
+        let away = quotient != bigint::round(&x, &y, mode);
+        assert_eq!(flags.away, away);
+        assert_eq!(bigint::from_limbs(&rem, true), remainder);
+        let flags = division_request(None, Some(&mut rem), &a, &b, plan, rule).single();
+        assert_eq!(flags.away, away);
+      }
+      for q in [true, false] {
+        let extra = if !q && dn >= k && ln - dn >= k {
+          ln - dn + usize::from(carry)
+        } else {
+          0
+        };
+        let need = division_need(ln, dn, carry, !q, THRESHOLDS);
+        assert_eq!(need, div_rem_need(ln, dn, carry, THRESHOLDS) + extra);
+        let bound = division_bound(N, !q, THRESHOLDS);
+        assert!(need <= bound && bound <= division_arrays(N, !q) * N);
+        for r in [true, false] {
+          let mut work = vec![0xa5; need + 2];
+          let (mut quo, mut rem) = ([1; N], [2; N]);
+          let request = division_request(
+            q.then_some(&mut quo),
+            r.then_some(&mut rem),
+            &a,
+            &b,
+            plan,
+            DivMode::Truncate,
+          );
+          let flags = request.long_in(&mut work[1..=need], THRESHOLDS);
+          assert_eq!((work[0], work[need + 1]), (0xa5, 0xa5));
+          assert_eq!(flags.exact, exact);
+          if q {
+            assert_eq!(bigint::from_limbs(&quo, true), quotient);
+          }
+          if r {
+            assert_eq!(bigint::from_limbs(&rem, true), remainder);
+          }
+          let flags = division_request(
+            q.then_some(&mut quo),
+            r.then_some(&mut rem),
+            &a,
+            &b,
+            plan,
+            DivMode::Euclid,
+          )
+          .single();
+          assert_eq!(flags.exact, exact);
+          if q {
+            assert_eq!(bigint::from_limbs(&quo, true), &quotient - u8::from(!exact));
+          }
+          if r {
+            assert_eq!(
+              bigint::from_limbs(&rem, true),
+              if exact { BigInt::ZERO } else { &remainder + &y }
+            );
+          }
+        }
+      }
+    }
+  }
+}
+
+#[test]
+fn division_rounding_and_exact_signs() {
+  use crate::int::signed::b64;
+  let raw = |x: &BigInt| bigint::to_limbs_of::<u64, 8>(x, true).unwrap();
+  // Each half comparison happens on a different dividend length or shift.
+  for width in [3usize, 64, 65, 127, 129, 191, 192] {
+    let d = (BigInt::from(1u8) << width) + 2u8;
+    for q in [0u32, 1, 2, 5, 10, 11] {
+      for delta in [-1i8, 0, 1] {
+        let value = &d * q + (&d >> 1usize) + delta;
+        for x in [&value, &-&value] {
+          for y in [&d, &-&d] {
+            let (a, b) = (raw(x), raw(y));
+            let numerator = if y < &BigInt::ZERO { -x } else { x.clone() };
+            for mode in bigint::MODES {
+              let expected = bigint::round(&numerator, &d, mode);
+              let rule = DivMode::Round(mode);
+              let out = b64::quotient_bits(&a, &b, 512, rule).unwrap();
+              assert_eq!(bigint::from_limbs(&out, true), expected);
+              let (r, flags) = division_part::<8, true, true>(&a, &b, 512, rule).unwrap();
+              assert_eq!(bigint::from_limbs(&r, true), x % y);
+              assert_eq!(flags.away, expected != x / y);
+            }
+          }
+        }
+      }
+    }
+  }
+  // The high word changes the Up05 decision in both directions.
+  for q in [
+    BigInt::from(1u8) << 128usize,
+    (BigInt::from(1u8) << 128usize) + 4u8,
+  ] {
+    let x = raw(&(&q * 7u8 + 1u8));
+    let d = raw(&BigInt::from(7u8));
+    let rule = DivMode::Round(RoundingMode::Up05);
+    let (r, flags) = division_part::<8, false, true>(&x, &d, 512, rule).unwrap();
+    assert_eq!(flags.away, &q % 5u8 == BigInt::ZERO);
+    assert_eq!(r, raw(&BigInt::from(1u8)));
+  }
+  // The divisor's low span must be copied for a negative whole-limb
+  // shift, and shifted and complemented in the same span otherwise.
+  for shift in [0usize, 1, 63, 64, 65] {
+    let d = -(((BigInt::from(1u8) << 130usize) + 3u8) << shift);
+    let q = (BigInt::from(1u8) << 191usize) + 7u8;
+    for factor in [&q, &-&q] {
+      let a = raw(&(&d * factor));
+      let b = raw(&d);
+      let out = b64::exact_quotient_bits(&a, &b, 512);
+      assert_eq!(bigint::from_limbs(&out, true), *factor);
+    }
+  }
+}
