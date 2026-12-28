@@ -1176,6 +1176,49 @@ macro_rules! limb_layer {
       add_sub_order::<N, SUB, SIGNED>(out, lhs, rhs, bits, !SIGNED)
     }
 
+    /// Returns `true` if `lhs + rhs` (or `lhs - rhs` when `SUB`) fits in `bits` bits, with the
+    /// same predicate as the overflow flag of `add_sub_bits_into` for zero carry/borrow.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) const fn add_sub_fits<const N: usize, const SUB: bool, const SIGNED: bool>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> bool {
+      add_sub_order::<N, SUB, SIGNED>(None, lhs, rhs, bits, SIGNED).is_eq()
+    }
+
+    /// Returns `true` if `-value` fits in `bits` bits, with the same predicate as the overflow
+    /// flag of `add_sub_bits_into` for negation.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) const fn neg_fits<const N: usize, const SIGNED: bool>(
+      value: &[Limb; N],
+      bits: u32,
+    ) -> bool {
+      if !SIGNED {
+        is_zero(value)
+      } else if bits == 0 || limbs_fill(value, true) == 0 {
+        true
+      } else {
+        let top = ((bits - 1) / Limb::BITS) as usize;
+        let sign: Limb = 1 << ((bits - 1) % Limb::BITS);
+        let mask = sign | (sign - 1);
+        if (value[top] & mask) != sign {
+          return true;
+        }
+        zero_limbs(value.split_at(top).0) != top
+      }
+    }
+
     /// For long carry chains check the range from the high end before writing.
     /// A fitting sum or difference already has the correct extension in all N limbs.
     #[inline]

@@ -641,9 +641,29 @@ mod sealed {
     /// be at most the bits of the storage and both values to have `bits` bits.
     fn overflowing_add_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool);
 
+    /// `self + rhs` if it fits in `bits` bits, or `None` otherwise. A heap storage above the
+    /// inline limit checks range before allocating.
+    #[inline]
+    fn checked_add_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
+      match self.overflowing_add_bits(rhs, bits, token) {
+        (value, false) => Some(value),
+        (_, true) => None,
+      }
+    }
+
     /// `self - rhs` modulo `2^bits`, and whether `rhs` is greater than `self`. Requires `bits` to
     /// be at most the bits of the storage and both values to have `bits` bits.
     fn overflowing_sub_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool);
+
+    /// `self - rhs` if it fits in `bits` bits, or `None` otherwise. A heap storage above the
+    /// inline limit checks range before allocating.
+    #[inline]
+    fn checked_sub_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
+      match self.overflowing_sub_bits(rhs, bits, token) {
+        (value, false) => Some(value),
+        (_, true) => None,
+      }
+    }
 
     /// `self * rhs` modulo `2^bits`, and whether the product is `2^bits` or more. Requires `bits`
     /// to be at most the bits of the storage and both values to have `bits` bits.
@@ -691,6 +711,16 @@ mod sealed {
     /// `-self` modulo `2^bits`, and whether `self` is not zero. Requires `bits` to be at most the
     /// bits of the storage and the value to have `bits` bits.
     fn overflowing_neg_bits(&self, bits: u32, token: Token) -> (Self, bool);
+
+    /// `-self` if it fits in `bits` bits, or `None` otherwise. A heap storage above the inline
+    /// limit checks range before allocating.
+    #[inline]
+    fn checked_neg_bits(&self, bits: u32, token: Token) -> Option<Self> {
+      match self.overflowing_neg_bits(bits, token) {
+        (value, false) => Some(value),
+        (_, true) => None,
+      }
+    }
 
     /// `self + rhs + carry` modulo `2^bits`, and whether the sum is `2^bits` or more: a row of its
     /// own, so that a storage builds only the sum that it returns. Requires `bits` to be at most
@@ -1383,10 +1413,30 @@ mod sealed {
     /// bits.
     fn overflowing_add_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool);
 
+    /// `self + rhs` if it fits in `bits` bits, or `None` otherwise. A heap storage above the
+    /// inline limit checks range before allocating.
+    #[inline]
+    fn checked_add_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
+      match self.overflowing_add_bits(rhs, bits, token) {
+        (value, false) => Some(value),
+        (_, true) => None,
+      }
+    }
+
     /// `self - rhs` wrapped to `bits` bits, and whether the difference is outside the range of
     /// `bits` bits. Requires `bits` to be at most the bits of the storage and both values to have
     /// `bits` bits.
     fn overflowing_sub_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool);
+
+    /// `self - rhs` if it fits in `bits` bits, or `None` otherwise. A heap storage above the
+    /// inline limit checks range before allocating.
+    #[inline]
+    fn checked_sub_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
+      match self.overflowing_sub_bits(rhs, bits, token) {
+        (value, false) => Some(value),
+        (_, true) => None,
+      }
+    }
 
     /// `self * rhs` wrapped to `bits` bits, and whether the product is outside the range of `bits`
     /// bits. Requires `bits` to be at most the bits of the storage and both values to have `bits`
@@ -1439,6 +1489,16 @@ mod sealed {
     /// bits, as it is only for the smallest value. Requires `bits` to be at most the bits of the
     /// storage and the value to have `bits` bits.
     fn overflowing_neg_bits(&self, bits: u32, token: Token) -> (Self, bool);
+
+    /// `-self` if it fits in `bits` bits, or `None` otherwise. A heap storage above the inline
+    /// limit checks range before allocating.
+    #[inline]
+    fn checked_neg_bits(&self, bits: u32, token: Token) -> Option<Self> {
+      match self.overflowing_neg_bits(bits, token) {
+        (value, false) => Some(value),
+        (_, true) => None,
+      }
+    }
 
     /// `self + rhs + carry` wrapped to `bits` bits, and whether the exact sum is outside the range
     /// of `bits` bits: a row of its own, as [`UintCore::carrying_add_bits`] is. Requires `bits` to

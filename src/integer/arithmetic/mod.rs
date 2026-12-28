@@ -198,14 +198,20 @@ macro_rules! overflowing_table {
 // `zero_extend`, `fits_bits`, `sign_extend`, `is_negative`, `is_zero` and `eq`, the
 // `overflowing_add_bits`, `overflowing_sub_bits` and `overflowing_neg_bits` over them, and
 // `overflowing_shl_bits` and `overflowing_shr_bits`; for the native storages from the native
-// layers' `overflowing_*_bits`, `checked_mul_bits` and `checked_div_exact_bits`. A change to one of
-// those functions, or to the call or the flag of one of these rows, requires revisiting those
-// unsafe blocks.
+// layers' `overflowing_*_bits`, `checked_mul_bits` and `checked_div_exact_bits`. Heap storages
+// above `min(512, WORK_STACK)` bytes check the same range predicate before allocating via
+// `add_sub_fits` and `neg_fits` (`checked_add_bits`, `checked_sub_bits`, `checked_neg_bits`),
+// matching the flag of `overflowing_*_bits` while `unchecked_*` stays on inline primitives. A
+// change to one of those functions, or to the call or the flag of one of these rows, requires
+// revisiting those unsafe blocks.
 macro_rules! checked_table {
   ($callback:ident! $args:tt) => {
     $callback! { $args
       /// Checked addition: `self + rhs`, or `None` if the sum is outside the range of the type.
       fn checked_add(&self, rhs: &Self) -> Option<Self>
+        => storage {
+          self.repr.checked_add_bits(&rhs.repr, Self::BITS, Token::new()).map(Self::wrap)
+        }
         = prim overflowing_add_bits(self, rhs; Self::BITS) as sum {
           match sum {
             (sum, false) => Some(Self::of(&sum)),
@@ -216,6 +222,9 @@ macro_rules! checked_table {
       /// Checked subtraction: `self - rhs`, or `None` if the difference is outside the range of
       /// the type.
       fn checked_sub(&self, rhs: &Self) -> Option<Self>
+        => storage {
+          self.repr.checked_sub_bits(&rhs.repr, Self::BITS, Token::new()).map(Self::wrap)
+        }
         = prim overflowing_sub_bits(self, rhs; Self::BITS) as difference {
           match difference {
             (difference, false) => Some(Self::of(&difference)),
@@ -237,6 +246,9 @@ macro_rules! checked_table {
       /// unless `self` is zero, and for `Int` if `self` is `MIN`, except at zero bits, where `MIN`
       /// is zero.
       fn checked_neg(&self) -> Option<Self>
+        => storage {
+          self.repr.checked_neg_bits(Self::BITS, Token::new()).map(Self::wrap)
+        }
         = prim overflowing_neg_bits(self; Self::BITS) as negated {
           match negated {
             (negated, false) => Some(Self::of(&negated)),
@@ -2220,11 +2232,30 @@ macro_rules! binary_operator {
     }
     value
   }};
+  (@ref_op $type:ident, $r:ty, $lhs:expr, $rhs:expr, $bits:expr, $primitive:ident, $forward:ident,
+    checked: $checked:ident) => {{
+    if const { <$r>::HEAP } {
+      let token = Token::with_heap(true);
+      if let Some(value) = $lhs.repr.$checked(&$rhs.repr, $bits, token) {
+        return $type::wrap(value);
+      }
+      overflow::$forward();
+      return $type::wrap($lhs.repr.$primitive(&$rhs.repr, $bits, token).0);
+    }
+    let value =
+      binary_operator!(@compute $lhs.repr, $rhs.repr, $bits, <$r>::HEAP, $primitive, $forward);
+    $type::wrap(<$r>::from_inline(&value, Token::new()))
+  }};
+  (@ref_op $type:ident, $r:ty, $lhs:expr, $rhs:expr, $bits:expr, $primitive:ident, $forward:ident) => {{
+    let value =
+      binary_operator!(@compute $lhs.repr, $rhs.repr, $bits, <$r>::HEAP, $primitive, $forward);
+    $type::wrap(<$r>::from_inline(&value, Token::new()))
+  }};
   (
     $type:ident: $repr:ident, $repr_mut:ident;
     $op:ident $method:ident,
     $assign:ident $assign_method:ident,
-    $primitive:ident, $forward:ident
+    $primitive:ident, $forward:ident $(, checked: $checked:ident)?
   ) => {
     impl<B: FitsBits<R>, R: $repr> $op for $type<B, R> {
       type Output = Self;
@@ -2275,9 +2306,9 @@ macro_rules! binary_operator {
       #[track_caller]
       fn $method(self, rhs: &$type<B, R>) -> $type<B, R> {
         let bits = $type::<B, R>::BITS;
-        let value =
-          binary_operator!(@compute self.repr, rhs.repr, bits, R::HEAP, $primitive, $forward);
-        $type::wrap(R::from_inline(&value, Token::new()))
+        binary_operator!(
+          @ref_op $type, R, self, rhs, bits, $primitive, $forward $(, checked: $checked)?
+        )
       }
     }
 
@@ -2304,11 +2335,11 @@ macro_rules! binary_operator {
 
 binary_operator!(
   Uint: UintRepr, UintReprMut;
-  Add add, AddAssign add_assign, overflowing_add_bits, forward_add
+  Add add, AddAssign add_assign, overflowing_add_bits, forward_add, checked: checked_add_bits
 );
 binary_operator!(
   Uint: UintRepr, UintReprMut;
-  Sub sub, SubAssign sub_assign, overflowing_sub_bits, forward_sub
+  Sub sub, SubAssign sub_assign, overflowing_sub_bits, forward_sub, checked: checked_sub_bits
 );
 binary_operator!(
   Uint: UintRepr, UintReprMut;
@@ -2316,11 +2347,11 @@ binary_operator!(
 );
 binary_operator!(
   Int: IntRepr, IntReprMut;
-  Add add, AddAssign add_assign, overflowing_add_bits, forward_add
+  Add add, AddAssign add_assign, overflowing_add_bits, forward_add, checked: checked_add_bits
 );
 binary_operator!(
   Int: IntRepr, IntReprMut;
-  Sub sub, SubAssign sub_assign, overflowing_sub_bits, forward_sub
+  Sub sub, SubAssign sub_assign, overflowing_sub_bits, forward_sub, checked: checked_sub_bits
 );
 binary_operator!(
   Int: IntRepr, IntReprMut;
@@ -2468,10 +2499,18 @@ impl<B: FitsBits<R>, R: IntRepr> Neg for &Int<B, R> {
   #[inline]
   #[track_caller]
   fn neg(self) -> Int<B, R> {
+    let bits = Int::<B, R>::BITS;
+    if const { R::HEAP } {
+      if let Some(value) = self.repr.checked_neg_bits(bits, Token::new()) {
+        return Int::wrap(value);
+      }
+      overflow::forward_neg();
+      return Int::wrap(self.repr.overflowing_neg_bits(bits, Token::new()).0);
+    }
     let (value, overflow) = self
       .repr
       .inline(Token::new())
-      .overflowing_neg_bits(Int::<B, R>::BITS, Token::new());
+      .overflowing_neg_bits(bits, Token::new());
     if overflow {
       overflow::forward_neg();
     }

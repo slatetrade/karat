@@ -164,6 +164,10 @@ destinations!([u8 => b8, u16 => b16, u32 => b32, u64 => b64, u128 => b128] {
   fn add_sub_bits_into<const SUB: bool, const SIGNED: bool>(
     out: &mut Self, lhs: Option<&Self>, rhs: &Self, carry: bool, bits: u32
   ) -> bool;
+  fn add_sub_fits<const SUB: bool, const SIGNED: bool>(
+    lhs: &Self, rhs: &Self, bits: u32
+  ) -> bool;
+  fn neg_fits<const SIGNED: bool>(value: &Self, bits: u32) -> bool;
   fn saturating_into<const SUB: bool, const SIGNED: bool>(
     out: &mut Self, lhs: &Self, rhs: &Self, bits: u32
   );
@@ -417,17 +421,15 @@ fn triomphe_repeat<L: ArrayLimb, const N: usize>(word: L) -> TriompheArc<[L; N]>
   TriompheArc::new([word; N])
 }
 
-/// Stage at most one small array before boxing. Count the entire physical
-/// array, including padding, and respect smaller work limits.
-#[cfg(any(feature = "std", feature = "alloc"))]
+/// Stage at most one small array before boxing or sharing. Count the entire
+/// physical array, including padding, and respect smaller work limits.
 const BOX_INLINE_BYTES: usize = if crate::WORK_STACK < 512 {
   crate::WORK_STACK
 } else {
   512
 };
 
-#[cfg(any(feature = "std", feature = "alloc"))]
-const fn stages_box<T>() -> bool {
+pub(crate) const fn stages_box<T>() -> bool {
   size_of::<T>() <= BOX_INLINE_BYTES
 }
 
@@ -785,6 +787,34 @@ macro_rules! heap_rows {
     }
 
     #[inline]
+    fn checked_add_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
+      heap_storage!(@short_late {
+        return match <[L; N] as $core>::overflowing_add_bits(
+          self.borrow(), rhs.borrow(), bits, token,
+        ) {
+          (value, false) => Some(Self::new(value)),
+          (_, true) => None,
+        };
+      });
+      if !<[L; N]>::add_sub_fits::<false, $signed>(self.borrow(), rhs.borrow(), bits) {
+        return None;
+      }
+      Some(
+        $build(L::ZERO, |out| {
+          let overflow = <[L; N]>::add_sub_bits_into::<false, $signed>(
+            out,
+            Some(self.borrow()),
+            rhs.borrow(),
+            false,
+            bits,
+          );
+          debug_assert!(!overflow);
+        })
+        .0,
+      )
+    }
+
+    #[inline]
     fn saturating_add_bits(&self, rhs: &Self, bits: u32, _: Token) -> Self {
       $build(L::ZERO, |out| {
         <[L; N]>::saturating_into::<false, $signed>(out, self.borrow(), rhs.borrow(), bits)
@@ -803,6 +833,34 @@ macro_rules! heap_rows {
           bits,
         )
       })
+    }
+
+    #[inline]
+    fn checked_sub_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
+      heap_storage!(@short_late {
+        return match <[L; N] as $core>::overflowing_sub_bits(
+          self.borrow(), rhs.borrow(), bits, token,
+        ) {
+          (value, false) => Some(Self::new(value)),
+          (_, true) => None,
+        };
+      });
+      if !<[L; N]>::add_sub_fits::<true, $signed>(self.borrow(), rhs.borrow(), bits) {
+        return None;
+      }
+      Some(
+        $build(L::ZERO, |out| {
+          let overflow = <[L; N]>::add_sub_bits_into::<true, $signed>(
+            out,
+            Some(self.borrow()),
+            rhs.borrow(),
+            false,
+            bits,
+          );
+          debug_assert!(!overflow);
+        })
+        .0,
+      )
     }
 
     #[inline]
@@ -888,6 +946,27 @@ macro_rules! heap_rows {
       $build(L::ZERO, |out| {
         <[L; N]>::add_sub_bits_into::<true, $signed>(out, None, self.borrow(), false, bits)
       })
+    }
+
+    #[inline]
+    fn checked_neg_bits(&self, bits: u32, token: Token) -> Option<Self> {
+      heap_storage!(@short_late {
+        return match <[L; N] as $core>::overflowing_neg_bits(self.borrow(), bits, token) {
+          (value, false) => Some(Self::new(value)),
+          (_, true) => None,
+        };
+      });
+      if !<[L; N]>::neg_fits::<$signed>(self.borrow(), bits) {
+        return None;
+      }
+      Some(
+        $build(L::ZERO, |out| {
+          let overflow =
+            <[L; N]>::add_sub_bits_into::<true, $signed>(out, None, self.borrow(), false, bits);
+          debug_assert!(!overflow);
+        })
+        .0,
+      )
     }
 
     #[inline]
@@ -2429,6 +2508,9 @@ macro_rules! heap_storage {
     if const { $enabled && size_of::<[L; N]>() <= 128 && stages_box::<[L; N]>() } $body
   };
   (@short shared, $enabled:expr, $body:block) => {};
+  (@short_late $body:block) => {
+    if const { stages_box::<[L; N]>() } $body
+  };
   (@short_div in_place, $body:block) => {
     if const { stages_box::<[L; N]>() } $body
   };
