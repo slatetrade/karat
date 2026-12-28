@@ -440,6 +440,21 @@ where
     D::from_repr(repr).map(Self::from)
   }
 
+  /// Fills the whole of `buf` with the coefficient of the decimal, least significant byte first,
+  /// ignoring the scale; or returns `None`, and leaves `buf` unchanged, if the coefficient does
+  /// not fit in `buf.len()` bytes.
+  #[inline]
+  fn checked_copy_coefficient_le(&self, buf: &mut [u8]) -> Option<()> {
+    self.value.checked_copy_coefficient_le(buf)
+  }
+
+  /// Creates a value with scale 0 from the integer coefficient in `bytes`, least significant byte
+  /// first, or returns `None` if it is outside the range of `D`.
+  #[inline]
+  fn checked_from_coefficient_le(bytes: &[u8]) -> Option<Self> {
+    D::checked_from_coefficient_le(bytes).map(Self::from)
+  }
+
   /// Returns zero with scale 0.
   #[inline]
   fn zero() -> Self {
