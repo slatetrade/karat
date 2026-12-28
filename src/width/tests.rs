@@ -9,7 +9,7 @@ use typenum::{
   U8191, U8192, U10000, U16383, U16384, U32767, U32768, U65535, U65536, U131072, Unsigned,
 };
 
-use super::{BitWidth, FitsBits, LimbArray, Limbs, limbs_of_words};
+use super::{BitWidth, FitsBits, LimbArray, Limbs, limbs_of_words_into};
 use crate::{
   Int, Uint, i192, i256, i320, i384, i448, i512, i768, i1024, i2048, i4096, u192, u256, u320, u384,
   u448, u512, u768, u1024, u2048, u4096,
@@ -185,7 +185,8 @@ fn aliases_are_defaults() {
 }
 
 /// The limbs of four words whose bytes count from 0 up, for each limb type, with the last limb of
-/// the last word left out where a word holds several; and each word is read once.
+/// the last word left out where a word holds several; and each word is read once in ascending
+/// order.
 #[test]
 fn limbs_of_words_read_each_word_once() {
   let words: [u64; 4] =
@@ -194,8 +195,13 @@ fn limbs_of_words_read_each_word_once() {
     ($($limb:ident: $count:literal),+ $(,)?) => {$({
       const BYTES: usize = size_of::<$limb>();
       let reads = Cell::new([0; 4]);
-      let limbs: [$limb; $count] = limbs_of_words(
+      let next = Cell::new(0usize);
+      let mut limbs = [0 as $limb; $count];
+      limbs_of_words_into(
+        &mut limbs,
         |index| {
+          assert_eq!(index, next.get(), "ascending order for {}", stringify!($limb));
+          next.set(index + 1);
           let mut counts = reads.get();
           counts[index] += 1;
           reads.set(counts);
@@ -210,4 +216,72 @@ fn limbs_of_words_read_each_word_once() {
     })+};
   }
   check!(u8: 31, u16: 15, u32: 7, u64: 4, u128: 2);
+}
+
+/// `limbs_of_words_into` overwrites every limb regardless of dirty prior contents, reading each
+/// required 64-bit word once in ascending order across all limb types and lengths.
+#[test]
+fn limbs_of_words_dirty_destinations() {
+  let words: [u64; 4] =
+    array::from_fn(|i| u64::from_le_bytes(array::from_fn(|k| (8 * i + k + 1) as u8)));
+  macro_rules! check_dirty {
+    ($limb:ident, $count:literal, $expected_reads:literal) => {{
+      const BYTES: usize = size_of::<$limb>();
+      let alt: [$limb; $count] = array::from_fn(|i| {
+        let byte = if i % 2 == 0 { 0x55 } else { 0xaa };
+        $limb::from_le_bytes([byte; BYTES])
+      });
+      let expected: [$limb; $count] =
+        array::from_fn(|i| $limb::from_le_bytes(array::from_fn(|k| (BYTES * i + k + 1) as u8)));
+      for dirty in [[0 as $limb; $count], [$limb::MAX; $count], alt] {
+        let next = Cell::new(0usize);
+        let mut out = dirty;
+        limbs_of_words_into(
+          &mut out,
+          |index| {
+            assert_eq!(
+              index,
+              next.get(),
+              "order for [{}; {}]",
+              stringify!($limb),
+              $count
+            );
+            next.set(index + 1);
+            words[index]
+          },
+          |low| low as $limb,
+        );
+        assert_eq!(out, expected, "dirty [{}; {}]", stringify!($limb), $count);
+        assert_eq!(
+          next.get(),
+          $expected_reads,
+          "reads for [{}; {}]",
+          stringify!($limb),
+          $count
+        );
+      }
+    }};
+  }
+  check_dirty!(u8, 0, 0);
+  check_dirty!(u8, 1, 1);
+  check_dirty!(u8, 7, 1);
+  check_dirty!(u8, 8, 1);
+  check_dirty!(u8, 9, 2);
+  check_dirty!(u8, 31, 4);
+  check_dirty!(u16, 0, 0);
+  check_dirty!(u16, 1, 1);
+  check_dirty!(u16, 4, 1);
+  check_dirty!(u16, 5, 2);
+  check_dirty!(u16, 15, 4);
+  check_dirty!(u32, 0, 0);
+  check_dirty!(u32, 1, 1);
+  check_dirty!(u32, 2, 1);
+  check_dirty!(u32, 3, 2);
+  check_dirty!(u32, 7, 4);
+  check_dirty!(u64, 0, 0);
+  check_dirty!(u64, 1, 1);
+  check_dirty!(u64, 4, 4);
+  check_dirty!(u128, 0, 0);
+  check_dirty!(u128, 1, 2);
+  check_dirty!(u128, 2, 4);
 }
