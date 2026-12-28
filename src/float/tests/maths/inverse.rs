@@ -349,7 +349,7 @@ fn check_first_evaluations<const N: usize>(seed: u64) {
       1 => (1, 12),
       _ => (1 + (word >> 8) % 2048, 11),
     };
-    let product = from_limbs(&d, false) * k >> shift as usize;
+    let product = (from_limbs(&d, false) * k) >> shift as usize;
     let zeros = 64 * N as u64 - product.bits();
     let near = to_limbs::<N>(&(product << zeros as usize), false).expect("N limbs");
     let (near, exp2) = moved(&near, -(zeros as i64), (more >> 8) % 5);

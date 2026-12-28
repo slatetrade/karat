@@ -880,7 +880,7 @@ mod heap {
     };
     check(&[]);
     for a in &values {
-      check(&[a.clone()]);
+      check(core::slice::from_ref(a));
       for b in &values {
         for c in &values[..3] {
           check(&[a.clone(), b.clone(), c.clone()]);

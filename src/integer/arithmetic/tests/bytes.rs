@@ -918,8 +918,8 @@ fn bytes_of_16384_bits() {
   );
 }
 
-/// The number of bytes of a width is counted in `u32`, which holds every width, and then narrowed to
-/// `usize`: it rounds up to whole bytes from zero bits to `u32::MAX` bits, the widest width.
+/// The number of bytes of a width is counted in `u32`, which holds every width, and then narrowed
+/// to `usize`: it rounds up to whole bytes from zero bits to `u32::MAX` bits, the widest width.
 #[test]
 fn byte_counts_round_up_in_u32() {
   use crate::integer::bytes::byte_count;

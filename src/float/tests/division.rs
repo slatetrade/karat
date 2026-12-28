@@ -7,7 +7,8 @@ use rustc_apfloat::{Float as _, IEK_INF, IEK_NAN, IEK_ZERO, ieee};
 use typenum::{U2, U3, U4, U5, U7, U8, U10, U15, U64, U112};
 
 use super::{
-  BF16, F8E4M3, F8E5M2, F16, F32, F64, F80, F128, Kind, MINI, Mini, Model, StoragePattern,
+  BF16, Binary, F8E4M3, F8E5M2, F16, F32, F64, F80, F128, Kind, MINI, Mini, Model, RoundedBinary,
+  RoundedUnary, StoragePattern, Unary,
   arithmetic::{Line, MODEL_ONLY_MODES, OTHER_MODES, is_nearest, parity_pairs, searched},
   convert::APFLOAT_MODES,
   exact::{self, Exact},
@@ -762,7 +763,7 @@ fn wide_f128_div() {
   check_wide_div::<ieee::Quad>(
     F128,
     aliases::f128::ONE.to_bits(),
-    129_01,
+    129 * 100 + 1,
     |a, b, m| {
       aliases::f128::from_bits(a)
         .div_round(&aliases::f128::from_bits(b), m)
@@ -942,7 +943,7 @@ fn wide_f80_rem_euclid() {
 fn wide_f128_rem_euclid() {
   check_wide_rem_euclid::<ieee::Quad>(
     F128,
-    129_02,
+    129 * 100 + 2,
     |a, b| aliases::f128::rem(&aliases::f128::from_bits(a), &aliases::f128::from_bits(b)).to_bits(),
     |a, b| {
       aliases::f128::from_bits(a)
@@ -962,8 +963,8 @@ fn wide_f128_rem_euclid() {
   );
 }
 
-/// The canonical positive bit pattern immediately above `b`, a finite one: infinity after the largest
-/// number.
+/// The canonical positive bit pattern immediately above `b`,
+/// a finite one: infinity after the largest number.
 pub(super) fn next_canonical(model: Model, b: u128) -> u128 {
   match model.kind {
     Kind::X87 => {
@@ -1144,7 +1145,7 @@ fn wide_f80_sqrt() {
 
 #[test]
 fn wide_f128_sqrt() {
-  check_wide_sqrt(F128, 129_03, |a, m| {
+  check_wide_sqrt(F128, 129 * 100 + 3, |a, m| {
     aliases::f128::from_bits(a).sqrt_round(m).to_bits()
   });
 }
@@ -1213,7 +1214,7 @@ fn check_wide_scale<A: rustc_apfloat::Float>(
       let expected_log = if ap_log == IEK_ZERO || ap_log == IEK_INF || ap_log == IEK_NAN {
         None
       } else {
-        Some(i32::from(ap_log))
+        Some(ap_log)
       };
       assert_eq!(ilogb(a), expected_log, "apfloat ilogb {model:?} a={a:#x}");
 
@@ -1222,7 +1223,7 @@ fn check_wide_scale<A: rustc_apfloat::Float>(
       let expected_frexp = if ap_exp == IEK_INF || ap_exp == IEK_NAN {
         exact::frexp(model, a)
       } else {
-        (ap_frac.to_bits(), i32::from(ap_exp))
+        (ap_frac.to_bits(), ap_exp)
       };
       assert_eq!(frexp(a), expected_frexp, "apfloat frexp {model:?} a={a:#x}");
     }
@@ -1275,7 +1276,7 @@ fn wide_f80_scale() {
 fn wide_f128_scale() {
   check_wide_scale::<ieee::Quad>(
     F128,
-    129_04,
+    129 * 100 + 4,
     |a, n, m| aliases::f128::from_bits(a).scalbn_round(n, m).to_bits(),
     |a| aliases::f128::from_bits(a).ilogb(),
     |a| {
@@ -1767,7 +1768,7 @@ fn native_f32_scale() {
     let expected_log = if ap_log == IEK_ZERO || ap_log == IEK_INF || ap_log == IEK_NAN {
       None
     } else {
-      Some(i32::from(ap_log))
+      Some(ap_log)
     };
     assert_eq!(
       FloatNan::ilogb(&x),
@@ -1781,7 +1782,7 @@ fn native_f32_scale() {
     let expected_frexp = if ap_exp == IEK_INF || ap_exp == IEK_NAN {
       exact::frexp(F32, a)
     } else {
-      (ap_frac.to_bits(), i32::from(ap_exp))
+      (ap_frac.to_bits(), ap_exp)
     };
     assert_eq!(
       (u128::from(got_m.to_bits()), got_e),
@@ -1844,7 +1845,7 @@ fn native_f64_scale() {
     let expected_log = if ap_log == IEK_ZERO || ap_log == IEK_INF || ap_log == IEK_NAN {
       None
     } else {
-      Some(i32::from(ap_log))
+      Some(ap_log)
     };
     assert_eq!(
       FloatNan::ilogb(&x),
@@ -1858,7 +1859,7 @@ fn native_f64_scale() {
     let expected_frexp = if ap_exp == IEK_INF || ap_exp == IEK_NAN {
       exact::frexp(F64, a)
     } else {
-      (ap_frac.to_bits(), i32::from(ap_exp))
+      (ap_frac.to_bits(), ap_exp)
     };
     assert_eq!(
       (u128::from(got_m.to_bits()), got_e),
@@ -2982,6 +2983,7 @@ fn const_evaluation() {
 /// Checks `/`, `/=`, `%`, `%=` (every value/reference form) and confirms `+`, `-` and `*` still
 /// match the exact model under `HalfEven`.
 #[inline(never)]
+#[expect(clippy::op_ref, reason = "the operators on references are under test")]
 fn check_operators<E, M, C, R>(model: Model, seed: u64)
 where
   C: NanEncoding,
@@ -3048,21 +3050,25 @@ fn operators() {
   check_operators::<U15, U64, X87, [u32; 3]>(F80, 34_04);
 }
 
+type Scalbn<F> = fn(&F, i32) -> F;
+type RoundedScalbn<F> = fn(&F, i32, RoundingMode) -> F;
+type Frexp<F> = fn(&F) -> (F, i32);
+
 struct InherentDivOps<E, M, C, R> {
   from_bits: fn(R) -> Float<E, M, C, R>,
   to_bits: fn(&Float<E, M, C, R>) -> R,
-  div_round: fn(&Float<E, M, C, R>, &Float<E, M, C, R>, RoundingMode) -> Float<E, M, C, R>,
-  recip: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
-  rem: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
-  remainder: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
-  div_euclid: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
-  rem_euclid: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
-  sqrt_round: fn(&Float<E, M, C, R>, RoundingMode) -> Float<E, M, C, R>,
-  sqrt: fn(&Float<E, M, C, R>) -> Float<E, M, C, R>,
-  scalbn_round: fn(&Float<E, M, C, R>, i32, RoundingMode) -> Float<E, M, C, R>,
-  scalbn: fn(&Float<E, M, C, R>, i32) -> Float<E, M, C, R>,
+  div_round: RoundedBinary<Float<E, M, C, R>>,
+  recip: Unary<Float<E, M, C, R>>,
+  rem: Binary<Float<E, M, C, R>>,
+  remainder: Binary<Float<E, M, C, R>>,
+  div_euclid: Binary<Float<E, M, C, R>>,
+  rem_euclid: Binary<Float<E, M, C, R>>,
+  sqrt_round: RoundedUnary<Float<E, M, C, R>>,
+  sqrt: Unary<Float<E, M, C, R>>,
+  scalbn_round: RoundedScalbn<Float<E, M, C, R>>,
+  scalbn: Scalbn<Float<E, M, C, R>>,
   ilogb: fn(&Float<E, M, C, R>) -> Option<i32>,
-  frexp: fn(&Float<E, M, C, R>) -> (Float<E, M, C, R>, i32),
+  frexp: Frexp<Float<E, M, C, R>>,
 }
 
 macro_rules! inherent_div_ops {

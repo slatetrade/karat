@@ -574,7 +574,7 @@ fn byte_arrays_swap_bytes_and_big_endian_order() {
 
       if FB::BITS % 8 != 0 {
         let mut bad_be = max.to_be_bytes();
-        bad_be[0] |= 1 << (FB::BITS % 8);
+        bad_be[core::hint::black_box(0usize)] |= 1 << (FB::BITS % 8);
         assert_eq!(FB::checked_from_be_bytes(bad_be), None);
 
         let mut bad_le = max.to_le_bytes();
@@ -765,7 +765,8 @@ fn formatting_at_all_boundary_widths_with_padding_and_flags() {
 
 #[test]
 fn each_parse_bits_error_answers_its_own_predicate_alone() {
-  let cases: [(ParseBitsError, fn(&ParseBitsError) -> bool); 4] = [
+  type Case = (ParseBitsError, fn(&ParseBitsError) -> bool);
+  let cases: [Case; 4] = [
     (ParseBitsError::Prefix, ParseBitsError::is_prefix),
     (ParseBitsError::Length, ParseBitsError::is_length),
     (
@@ -1295,8 +1296,9 @@ fn serde_default_and_helpers_preserve_forms_and_messages() {
   // Exact rejection messages preserved for `FixedBits`, `serde::fixed_hex` on `FixedBits`,
   // `Uint`, and `NonZeroUint` (whose non-zero zero check remains intact).
   let std_invalid = u8::from_str_radix("g", 16).unwrap_err().to_string();
-  let std_overflow = u8::from_str_radix("256", 10).unwrap_err().to_string();
-  let std_zero = core::num::NonZero::<u8>::from_str_radix("0", 10)
+  let std_overflow = "256".parse::<u8>().unwrap_err().to_string();
+  let std_zero = "0"
+    .parse::<core::num::NonZero<u8>>()
     .unwrap_err()
     .to_string();
 

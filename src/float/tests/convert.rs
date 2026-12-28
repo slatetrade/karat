@@ -33,7 +33,8 @@ pub(super) const APFLOAT_MODES: [(RoundingMode, Round); 5] = [
   (RoundingMode::Down, Round::TowardZero),
 ];
 
-/// The canonical non-negative finite pattern immediately above `b` (requires `b < model.max_bits()`).
+/// The canonical non-negative finite pattern immediately above `b`
+/// (requires `b < model.max_bits()`).
 fn next_canonical(model: Model, b: u128) -> u128 {
   match model.kind {
     Kind::X87 => {
@@ -91,7 +92,8 @@ fn gap_expected(
   }
 }
 
-/// Five-form conversion operations from source bits `u128` into a target `Float` (returning `u128`).
+/// Five-form conversion operations from source bits `u128` into a
+/// target `Float` (returning `u128`).
 struct FromForms {
   from: fn(u128) -> u128,
   round: fn(u128, RoundingMode) -> u128,
@@ -988,7 +990,8 @@ fn special_value_tables() {
     Err(Inexact)
   );
 
-  // Special values into floats across all eight modes and all five forms, default and array storage.
+  // Special values into floats across all eight modes and all five forms,
+  // default and array storage.
   macro_rules! check_special_into {
     ($def:ty, $arr:ty, $from:ident, $round:ident, $sat:ident, $chk:ident, $ex:ident,
      $src:expr, $r:expr, $s:expr, $c:expr, $e:expr) => {{
@@ -1769,24 +1772,27 @@ fn round_trip_through_f128() {
   });
 }
 
+type CheckedFrom<S, F> = fn(S, RoundingMode) -> Option<F>;
+type ExactFrom<S, F> = fn(S) -> Result<F, FromFloatError>;
+
 struct StorageConvOps<E, M, C, R> {
   from_bits: fn(R) -> Float<E, M, C, R>,
   to_bits: fn(&Float<E, M, C, R>) -> R,
   from_f32: fn(f32) -> Float<E, M, C, R>,
   round_from_f32: fn(f32, RoundingMode) -> Float<E, M, C, R>,
   saturating_from_f32: fn(f32, RoundingMode) -> Float<E, M, C, R>,
-  checked_from_f32: fn(f32, RoundingMode) -> Option<Float<E, M, C, R>>,
-  exact_from_f32: fn(f32) -> Result<Float<E, M, C, R>, FromFloatError>,
+  checked_from_f32: CheckedFrom<f32, Float<E, M, C, R>>,
+  exact_from_f32: ExactFrom<f32, Float<E, M, C, R>>,
   from_f64: fn(f64) -> Float<E, M, C, R>,
   round_from_f64: fn(f64, RoundingMode) -> Float<E, M, C, R>,
   saturating_from_f64: fn(f64, RoundingMode) -> Float<E, M, C, R>,
-  checked_from_f64: fn(f64, RoundingMode) -> Option<Float<E, M, C, R>>,
-  exact_from_f64: fn(f64) -> Result<Float<E, M, C, R>, FromFloatError>,
+  checked_from_f64: CheckedFrom<f64, Float<E, M, C, R>>,
+  exact_from_f64: ExactFrom<f64, Float<E, M, C, R>>,
   from_f128: fn(aliases::f128) -> Float<E, M, C, R>,
   round_from_f128: fn(aliases::f128, RoundingMode) -> Float<E, M, C, R>,
   saturating_from_f128: fn(aliases::f128, RoundingMode) -> Float<E, M, C, R>,
-  checked_from_f128: fn(aliases::f128, RoundingMode) -> Option<Float<E, M, C, R>>,
-  exact_from_f128: fn(aliases::f128) -> Result<Float<E, M, C, R>, FromFloatError>,
+  checked_from_f128: CheckedFrom<aliases::f128, Float<E, M, C, R>>,
+  exact_from_f128: ExactFrom<aliases::f128, Float<E, M, C, R>>,
   to_f32: fn(&Float<E, M, C, R>) -> f32,
   round_to_f32: fn(&Float<E, M, C, R>, RoundingMode) -> f32,
   to_f64: fn(&Float<E, M, C, R>) -> f64,

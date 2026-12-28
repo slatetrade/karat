@@ -127,7 +127,8 @@ fn random_magnitude(bit_len: u32, words: &mut Words) -> BigInt {
   bigint::from_limbs(&limbs, false)
 }
 
-/// Boundary, tie and random integers of `bits` bits (signed if `signed`) for a target precision `p`.
+/// Boundary, tie and random integers of `bits` bits (signed if `signed`)
+/// for a target precision `p`.
 fn integer_samples(bits: u32, signed: bool, precision: u32, seed: u64) -> Vec<BigInt> {
   let min = bigint::min(bits, signed);
   let max = bigint::max(bits, signed);
@@ -751,6 +752,10 @@ fn into_f128_overflow() {
 
 /// Checks that a non-zero source converts identically to its underlying integer under `HalfEven`
 /// and `Up05`, by value and by reference, across representative floats.
+#[expect(
+  clippy::needless_borrows_for_generic_args,
+  reason = "both owned and borrowed non-zero sources are under test"
+)]
 fn check_nonzero_pair<N: FloatSource + Copy, I: FloatSource>(nz: N, raw: &I) {
   for mode in [RoundingMode::HalfEven, RoundingMode::Up05] {
     assert_eq!(
@@ -782,7 +787,8 @@ fn check_nonzero_pair<N: FloatSource + Copy, I: FloatSource>(nz: N, raw: &I) {
 
 #[test]
 fn into_floats_nonzero() {
-  // Karat non-zero integers: NonZeroUint<U200>, NonZeroInt<U7, NonZero<i8>>, NonZeroInt<U256, [u64; 4]>.
+  // Karat non-zero integers: NonZeroUint<U200>, NonZeroInt<U7, NonZero<i8>>,
+  // NonZeroInt<U256, [u64; 4]>.
   let u200_vals = integer_samples(200, false, 113, 0x4001);
   for v in u200_vals
     .iter()

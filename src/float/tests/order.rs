@@ -8,8 +8,8 @@ use std::{panic, vec, vec::Vec};
 use typenum::{U1, U2, U3, U4, U5, U7, U8, U10};
 
 use super::{
-  BF16, Class, F4E2M1, F6E2M3, F6E3M2, F8E4M3, F8E5M2, F16, F80, F80_SPECIAL_PATTERNS, F128, Kind,
-  Model, StoragePattern, small_encodings,
+  BF16, Binary, Class, F4E2M1, F6E2M3, F6E3M2, F8E4M3, F8E5M2, F16, F80, F80_SPECIAL_PATTERNS,
+  F128, Kind, Model, StoragePattern, Ternary, small_encodings,
 };
 use crate::{
   FiniteOnly, Float, FloatLayout, Ieee, NanOnly,
@@ -254,12 +254,12 @@ pub(super) fn model_clamp(
 struct OrderOps<E, M, C, R> {
   from_bits: fn(R) -> Float<E, M, C, R>,
   to_bits: fn(&Float<E, M, C, R>) -> R,
-  total_cmp: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Ordering,
-  max: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
-  min: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
-  maximum: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
-  minimum: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
-  clamp: fn(&Float<E, M, C, R>, &Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
+  total_cmp: Binary<Float<E, M, C, R>, Ordering>,
+  max: Binary<Float<E, M, C, R>>,
+  min: Binary<Float<E, M, C, R>>,
+  maximum: Binary<Float<E, M, C, R>>,
+  minimum: Binary<Float<E, M, C, R>>,
+  clamp: Ternary<Float<E, M, C, R>>,
 }
 
 macro_rules! order_ops_for {

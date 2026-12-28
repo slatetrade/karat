@@ -515,9 +515,12 @@ fn draw_edge_sig(words: &mut Words, model: Model, exp: i32, allow_unsupported: b
   match model.kind {
     Kind::X87 => {
       let j = 1u128 << (model.sig_bits - 1);
-      if exp != 0 && (!allow_unsupported || !words.next().is_multiple_of(32)) {
-        (j | frac) & sig_mask
-      } else if exp == 0 && words.next().is_multiple_of(16) {
+      let set_j = if exp == 0 {
+        words.next().is_multiple_of(16)
+      } else {
+        !allow_unsupported || !words.next().is_multiple_of(32)
+      };
+      if set_j {
         (j | frac) & sig_mask
       } else {
         frac & sig_mask
@@ -903,7 +906,7 @@ fn check_wide_exceptions<A: rustc_apfloat::Float>(model: Model, seed: u64, ops: 
 
 #[test]
 fn wide_f16_exceptions() {
-  check_wide_exceptions::<ieee::Half>(F16, 51_16, &wide_status_ops!(aliases::f16));
+  check_wide_exceptions::<ieee::Half>(F16, 51_16_u64, &wide_status_ops!(aliases::f16));
 }
 
 #[test]
@@ -1739,7 +1742,7 @@ macro_rules! check_storage_parity {
 
 #[test]
 fn storage_parity_f16() {
-  let ops = parity_operands(F16, 61_16);
+  let ops = parity_operands(F16, 61_16_u64);
   check_storage_parity!(nan, s_u16, U5, U10, Ieee, u16, u16, &ops);
   check_storage_parity!(nan, s_u32, U5, U10, Ieee, u16, u32, &ops);
   check_storage_parity!(nan, s_u128, U5, U10, Ieee, u16, u128, &ops);
@@ -2098,7 +2101,8 @@ fn special_table_conversions() {
 fn parse_status_rows_and_errors() {
   type F16Arr = Float<U5, U10, Ieee, [u8; 2]>;
 
-  let f16_rows: [(&str, bool, [(u16, &str); 8]); 10] = [
+  type Row = (&'static str, bool, [(u16, &'static str); 8]);
+  let f16_rows: [Row; 10] = [
     (
       "1",
       true,
@@ -2499,6 +2503,8 @@ fn canonical_step(model: Model, bits: u128, up: bool) -> Option<u128> {
   }
 }
 
+type ConvertStatus = fn(u128, RoundingMode) -> (u128, FloatExceptions);
+
 /// Checks conversions from `src_model` into `dst_model` at `2^emin * (1 - j * 2^-(p + 3))` and
 /// `MAX + j * (step / 8)` for `j` in `1..=16` (a subset under Miri), skipping any edge that
 /// `src_model` does not represent exactly or that overflows it. Each representable edge is also
@@ -2508,8 +2514,8 @@ fn canonical_step(model: Model, bits: u128, up: bool) -> Option<u128> {
 fn check_conversion_edges(
   src_model: Model,
   dst_model: Model,
-  typed: Option<fn(u128, RoundingMode) -> (u128, FloatExceptions)>,
-  generic: fn(u128, RoundingMode) -> (u128, FloatExceptions),
+  typed: Option<ConvertStatus>,
+  generic: ConvertStatus,
 ) -> usize {
   let p = dst_model.precision();
   let (max_sig, max_exp) = dst_model.finite(dst_model.max_bits());
@@ -2791,7 +2797,7 @@ macro_rules! check_integers_for {
 
 #[test]
 fn conversions_integers() {
-  check_integers_for!(aliases::f16, F16, 71_16);
+  check_integers_for!(aliases::f16, F16, 71_16_u64);
   check_integers_for!(bf16, BF16, 71_17);
   check_integers_for!(aliases::f128, F128, 71_128);
   check_integers_for!(f80, F80, 71_80);
@@ -2927,7 +2933,7 @@ fn apfloat_conversions_from_natives() {
     let (v, e) = f80::round_from_f64_status(f64::from_bits(b as u64), m);
     (v.to_bits(), e)
   });
-  check_apfloat_convert::<ieee::Double, ieee::Quad>(F64, F128, 81_16, |b, m| {
+  check_apfloat_convert::<ieee::Double, ieee::Quad>(F64, F128, 81_16_u64, |b, m| {
     let (v, e) = aliases::f128::round_from_f64_status(f64::from_bits(b as u64), m);
     (v.to_bits(), e)
   });
@@ -2989,7 +2995,7 @@ fn apfloat_conversions_from_wide() {
     let (v, e) = f80::round_from_f128_status(aliases::f128::from_bits(b), m);
     (v.to_bits(), e)
   });
-  check_apfloat_convert::<ieee::Quad, ieee::Single>(F128, F32, 82_16, |b, m| {
+  check_apfloat_convert::<ieee::Quad, ieee::Single>(F128, F32, 82_16_u64, |b, m| {
     let (v, e) = aliases::f128::from_bits(b).round_to_f32_status(m);
     (u128::from(v.to_bits()), e)
   });

@@ -27,8 +27,10 @@ use crate::{
   u512, u576, u640, u704, u768, u832, u896, u960, u1024,
 };
 
+type PredicateCase<T> = (T, fn(&T) -> bool);
+
 /// Each value of `cases` answers `true` to the predicate beside it, and `false` to the others.
-fn assert_own_predicate_alone<T: Debug, const N: usize>(cases: [(T, fn(&T) -> bool); N]) {
+fn assert_own_predicate_alone<T: Debug, const N: usize>(cases: [PredicateCase<T>; N]) {
   for (i, (value, _)) in cases.iter().enumerate() {
     for (j, (_, predicate)) in cases.iter().enumerate() {
       assert_eq!(predicate(value), i == j, "{value:?}, predicate {j}");

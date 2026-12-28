@@ -324,8 +324,8 @@ fn ct_eq_const_and_single_bit_sweeps() {
   const NE_H256: bool = H256::repeat_byte(0xa5).ct_eq(&H256::ZERO);
   const EQ_B256: bool = B256::repeat_byte(0x11).ct_eq(&B256::repeat_byte(0x11));
 
-  assert!(EQ_U0 && EQ_B0 && EQ_H32 && EQ_H160 && EQ_H256 && EQ_B256);
-  assert!(!NE_H32 && !NE_H160 && !NE_H256);
+  const { assert!(EQ_U0 && EQ_B0 && EQ_H32 && EQ_H160 && EQ_H256 && EQ_B256) };
+  const { assert!(!NE_H32 && !NE_H160 && !NE_H256) };
 
   // Flip every single bit on several widths/storages and verify ct_eq detects each one.
   fn sweep_ct_eq<T: ConstFixedByteSeq>(base: T) {
@@ -409,6 +409,7 @@ fn kademlia_xor_distance_and_common_prefix_len() {
 }
 
 #[test]
+#[expect(clippy::op_ref, reason = "the operators on references are under test")]
 fn bitwise_shifts_and_bit_queries() {
   let a = h!("0x0f0f_a5a5" as H32);
   let b_val = h!("0xff00_55aa" as H32);
@@ -859,8 +860,8 @@ fn b_and_h_macros_const_runtime_hygiene_and_storages() {
   assert_eq!(via_as_b, B32::from_be_bytes([0xca, 0xfe, 0xba, 0xbe]));
 
   // `&'static` const promotion for both inferred and `as Type` forms.
-  const REF_B: &'static B32 = &b!("0xa905_9cbb");
-  const REF_H: &'static H32 = &h!("0xdead_beef");
+  const REF_B: &B32 = &b!("0xa905_9cbb");
+  const REF_H: &H32 = &h!("0xdead_beef");
   let prom_b: &'static B32 = &b!("0xa905_9cbb" as B32);
   let prom_h: &'static H32 = &h!("0xdead_beef" as H32);
   assert_eq!(*REF_B, *prom_b);

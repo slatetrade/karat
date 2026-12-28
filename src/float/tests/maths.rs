@@ -306,8 +306,8 @@ impl Evaluated {
   }
 }
 
-/// `mant * 2^(exp2 - 64 N)`, moved by up to two units of its last place: down for a `by` of 0 and 1,
-/// and up for one of 3 and 4.
+/// `mant * 2^(exp2 - 64 N)`, moved by up to two units of its last place: down for a `by` of 0 and
+/// 1, and up for one of 3 and 4.
 fn moved<const N: usize>(mant: &[u64; N], exp2: i64, by: u64) -> ([u64; N], i64) {
   let value = from_limbs(mant, false) + by - 2u8;
   // Below a power of two the bits all move up.
@@ -391,7 +391,8 @@ macro_rules! check_unary_steps {
 
     for (x, _) in $operands {
       let (a, value) = (round::unpack::<$format>(x), $function::<$format>(x));
-      // An operand with a special value is none that a cutoff, an exact case or an evaluation takes.
+      // An operand with a special value is none that a cutoff,
+      // an exact case or an evaluation takes.
       if is_evaluated(value)
         && $cutoff::<$format>(a).is_none()
         $(&& $exact::<$format>(a).is_none())?
@@ -424,8 +425,8 @@ fn nan_operands(model: Model) -> Vec<u128> {
   operands
 }
 
-/// Checks that functions of one operand give back a NaN, quieted, and the default NaN for an encoding
-/// that x87 does not support.
+/// Checks that functions of one operand give back a NaN, quieted, and the default NaN for an
+/// encoding that x87 does not support.
 fn check_nans<F: Spec>(model: Model, names: &[&str]) {
   let nan = model.nan_bits().expect("the format has a NaN");
   for name in names {
@@ -442,8 +443,8 @@ fn check_nans<F: Spec>(model: Model, names: &[&str]) {
   }
 }
 
-/// Checks that a function of two operands gives back the first NaN of them, quieted, and the default
-/// NaN if either is an encoding that x87 does not support.
+/// Checks that a function of two operands gives back the first NaN of them, quieted, and the
+/// default NaN if either is an encoding that x87 does not support.
 fn check_nan_pairs<F: Spec>(model: Model, name: &str) {
   let nans = nan_operands(model);
   let one = exact::encode(model, false, &BigInt::from(1u8), 0);

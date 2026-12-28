@@ -694,14 +694,15 @@ fn classify_const_eval() {
 
   assert_eq!(CAT_F16, FpCategory::Normal);
   assert_eq!(CLS_BF16, FloatClass::NegativeZero);
-  assert!(!PSEUDO_CANON);
+  const { assert!(!PSEUDO_CANON) };
   assert_eq!(PSEUDO_CAT, FpCategory::Normal);
-  assert!(UNNORMAL_SNAN);
+  const { assert!(UNNORMAL_SNAN) };
 }
 
 #[test]
 fn each_float_class_answers_its_own_predicate_alone() {
-  let cases: [(FloatClass, fn(&FloatClass) -> bool); 10] = [
+  type Case = (FloatClass, fn(&FloatClass) -> bool);
+  let cases: [Case; 10] = [
     (FloatClass::SignalingNan, FloatClass::is_signaling_nan),
     (FloatClass::QuietNan, FloatClass::is_quiet_nan),
     (

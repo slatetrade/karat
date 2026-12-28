@@ -450,9 +450,9 @@ fn native_integers_cast_into_karat_integers() {
   );
 }
 
-/// `widen` and `truncate` between karat integers and the native integers, both ways, at the pairs of
-/// the same sign whose widths the bounds accept, `usize` and `isize` among them as 16 bits, against
-/// the bit model.
+/// `widen` and `truncate` between karat integers and the native integers, both ways, at the pairs
+/// of the same sign whose widths the bounds accept, `usize` and `isize` among them as 16 bits,
+/// against the bit model.
 #[test]
 fn karat_and_native_integers_widen_and_truncate() {
   pairs!(check_widen:

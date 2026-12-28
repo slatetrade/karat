@@ -1,6 +1,6 @@
-//! Operands of the logarithms next to one and next to the largest exact power of ten, the ends of the
-//! range, and what is next to the middle of two numbers. Generated from MPFR 4.2.2: never edit a
-//! value.
+//! Operands of the logarithms next to one and next to the largest exact power of ten, the ends of
+//! the range, and what is next to the middle of two numbers.
+//! Generated from MPFR 4.2.2: never edit a value.
 
 use super::{
   Row,

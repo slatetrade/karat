@@ -465,9 +465,9 @@ wide_frame!(
 );
 
 /// Checks 65536-bit unsigned and signed `gcd`, `checked_lcm` and `extended_gcd` in 1024 limbs of 64
-/// bits, above the 658 limbs from which `gcd` and `checked_lcm` take the subquadratic half-GCD steps
-/// and the 566 from which `extended_gcd` does, in dedicated frames, run in the optimized `Full`
-/// tier.
+/// bits, above the 658 limbs from which `gcd` and `checked_lcm` take the subquadratic half-GCD
+/// steps and the 566 from which `extended_gcd` does, in dedicated frames,
+/// run in the optimized `Full` tier.
 #[inline(never)]
 fn check_u65536() {
   type U = Uint<U65536>;
@@ -573,11 +573,11 @@ fn check_i65536() {
   );
 }
 
-/// Asserts that `gcd` is the greatest common divisor of `a` and `b`, which are positive, and that `x`
-/// and `y` are the coefficients that Euclid's algorithm gives, without its steps, of which values of
-/// thousands of bits take tens of thousands: `gcd` divides both values and is `a * x + b * y`, which
-/// every common divisor divides, and no other coefficients are within `b / (2 * gcd)` and
-/// `a / (2 * gcd)`.
+/// Asserts that `gcd` is the greatest common divisor of `a` and `b`, which are positive, and that
+/// `x` and `y` are the coefficients that Euclid's algorithm gives, without its steps, of which
+/// values of thousands of bits take tens of thousands: `gcd` divides both values and is
+/// `a * x + b * y`, which every common divisor divides, and no other coefficients are within
+/// `b / (2 * gcd)` and `a / (2 * gcd)`.
 fn assert_bezout(a: &BigInt, b: &BigInt, [gcd, x, y]: [BigInt; 3]) {
   assert_eq!(a * &x + b * &y, gcd, "the identity");
   assert_eq!(

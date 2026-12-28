@@ -78,8 +78,9 @@ macro_rules! assert_native {
   })+};
 }
 
-/// Asserts that [`ArrayInteger`] creates and returns the limbs that the inherent `checked_from_limbs`,
-/// `to_limbs` and `as_limbs` do, for each type and pattern of limbs, inside and outside its range.
+/// Asserts that [`ArrayInteger`] creates and returns the limbs that the inherent
+/// `checked_from_limbs`, `to_limbs` and `as_limbs` do, for each type and pattern of limbs, inside
+/// and outside its range.
 macro_rules! assert_array {
   ($($ty:ty: [$($limbs:expr),+ $(,)?];)+) => {$({
     type T = $ty;
@@ -241,12 +242,12 @@ fn check_layers<T: ConstFixedInteger>() {
 fn check_width<B: BitWidth>(bits: u32) {
   assert_eq!(Uint::<B>::BITS, bits);
   assert_eq!(Int::<B>::BITS, bits);
-  assert!(!Uint::<B>::SIGNED);
-  assert!(Int::<B>::SIGNED);
+  const { assert!(!Uint::<B>::SIGNED) };
+  const { assert!(Int::<B>::SIGNED) };
   assert_eq!(<Uint<B> as FixedInteger>::BITS, bits);
   assert_eq!(<Int<B> as FixedInteger>::BITS, bits);
-  assert!(!<Uint<B> as FixedInteger>::SIGNED);
-  assert!(<Int<B> as FixedInteger>::SIGNED);
+  const { assert!(!<Uint<B> as FixedInteger>::SIGNED) };
+  const { assert!(<Int<B> as FixedInteger>::SIGNED) };
   assert_eq!(
     <Uint<B> as ConstFixedInteger>::MIN,
     <Uint<B> as ConstFixedInteger>::ZERO

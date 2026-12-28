@@ -287,7 +287,7 @@ fn check_first_evaluations<const N: usize>(seed: u64) {
     check_first::<N>(mant, -((words.next() % 40) as i64) - 1);
     check_first::<N>(mant, -((words.next() % 16_384) as i64) - 1);
     // From 1/2 up to `π/4`, whose top limb is `0xc90f_…`.
-    mant[N - 1] = (1 << 63) | mant[N - 1] % 0x490f_0000_0000_0000;
+    mant[N - 1] = (1 << 63) | (mant[N - 1] % 0x490f_0000_0000_0000);
     check_first::<N>(mant, 0);
   }
 }
@@ -317,8 +317,8 @@ fn check_pair<F: Spec>(x: u128) {
   );
 }
 
-/// Checks the pairs for special operands, for the operands of the streams and of the single results,
-/// and for every encoding of a small format.
+/// Checks the pairs for special operands, for the operands of the streams and of the single
+/// results, and for every encoding of a small format.
 fn check_pairs_of<F: Spec>(model: Model, streams: &[Stream], rows: &[Row]) {
   let sign = 1u128 << (model.bits() - 1);
   let mut operands: Vec<u128> = rows.iter().map(|row| row.1).collect();

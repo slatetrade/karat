@@ -15,6 +15,117 @@
 /// `limb_layer_tests!(unsigned)` for a lower layer, and `limb_layer_tests!(signed unsigned: m)`
 /// for an upper layer over the lower layer `m`.
 macro_rules! limb_layer_tests {
+  (@output_tree) => {
+    #[test]
+    fn limb_input_tree_in_exact_space() {
+      if cfg!(miri) {
+        return;
+      }
+      for radix in 3u32..=255 {
+        if radix.is_power_of_two()
+          || (!bigint::tier().is_full() && ![3, 10, 36, 139, 255].contains(&radix))
+        {
+          continue;
+        }
+        let group = input_group(radix);
+        let c = BigInt::from(group.power);
+        let at = c.pow(128);
+        for value in [&at - 1u8, at.clone(), &at + 1u8, &at + c.pow(32) + 1u8] {
+          let mut digits = value.magnitude().to_radix_be(radix);
+          let limit = input::Limit::new(value.bits() as u32, false, false);
+          for be in [true, false] {
+            if !be {
+              digits.reverse();
+            }
+            let src = input::Input::raw(&digits, radix, be);
+            let plan = input_plan::<1024, false>(src, limit, None).unwrap();
+            let k = group.slots(plan.scan);
+            let need = input_need(k);
+            assert!(need <= 8 * limit.capacity().div_ceil(B) as usize);
+            let mut work = vec![HIGH; need + 2];
+            let used = input_tree_in(src, plan, limit, &mut work[1..=need]).unwrap();
+            assert_eq!((work[0], work[need + 1]), (HIGH, HIGH));
+            assert_eq!(bigint::from_limbs(&work[1..=used], false), value, "radix {radix}");
+          }
+        }
+      }
+
+      // All twos in base three at the count cap represent more than N+1
+      // limbs. An invalid suffix must not hide that overflow.
+      let limit = input::Limit::new(65536, false, false);
+      let group = input_group(3);
+      let mut bytes = vec![b'2'; group.cap(limit) as usize];
+      bytes.push(b'!');
+      let src = input::Input::text(&bytes, 3, false);
+      let plan = input_plan::<1024, false>(src, limit, None).unwrap();
+      let mut work = vec![HIGH; input_need(group.slots(plan.scan))];
+      assert_eq!(input_tree_in(src, plan, limit, &mut work), Err(parse_errors::POS_OVERFLOW));
+      assert!((BigInt::from(3u8).pow(bytes.len() as u32 - 1) - 1u8).bits() > 65536 + u64::from(B));
+
+      // Even the N+1 low limbs can all be zero at an admissible digit count.
+      let mut text = (BigInt::from(1u8) << (65536 + B)).to_str_radix(3);
+      text.push('!');
+      let src = input::Input::text(text.as_bytes(), 3, false);
+      let plan = input_plan::<1024, false>(src, limit, None).unwrap();
+      assert_eq!(input_tree_in(src, plan, limit, &mut work), Err(parse_errors::POS_OVERFLOW));
+    }
+
+    fn check_output_tree(x: &[Limb], radix: u32) {
+      let bits = slice_bits(x);
+      let a = bits.div_ceil(B) as usize;
+      let plan = radix_plan(radix, bits);
+      let need = output_need(a, plan, THRESHOLDS);
+      assert!(need <= 8 * a);
+      let mut work = vec![HIGH; need + 2];
+      let result = write_tree(a, plan, |i| x[i], |chunks, width| {
+        assert_eq!(width, Limb::MAX.ilog(radix as Limb));
+        assert_ne!(chunks.last(), Some(&0));
+        let c = BigInt::from(radix).pow(width);
+        let mut value = BigInt::ZERO;
+        for &chunk in chunks.iter().rev() {
+          assert!(BigInt::from(chunk) < c);
+          value = value * &c + BigInt::from(chunk);
+        }
+        value
+      }, &mut work[1..=need]);
+      assert_eq!((work[0], work[need + 1]), (HIGH, HIGH));
+      assert_eq!(result, bigint::from_limbs(x, false), "{a} words, radix {radix}");
+    }
+
+    #[test]
+    fn limb_output_tree_in_exact_space() {
+      let mut rng = Rng(0x8e35_67f4_0124_3145);
+      if cfg!(miri) {
+        check_output_tree(&[Limb::MAX; 32], 10);
+        return;
+      }
+      for n in [32, 33, 40, 47, 48, 63, 64, 65, 95, 96, 127, 128, 129] {
+        let mut x = rng.significant::<129>(n);
+        x[n-1] |= HIGH;
+        for radix in [3, 10, 36, 255] {
+          check_output_tree(&x[..n], radix);
+        }
+      }
+      for radix in 3u32..=255 {
+        if radix.is_power_of_two() { continue; }
+        let c = BigInt::from(radix).pow(Limb::MAX.ilog(radix as Limb));
+        let boundary = c.pow(64);
+        for value in [&boundary - 1u8, boundary.clone(), &boundary + 1u8, &boundary + c.pow(32) + 1u8] {
+          let words = bigint::to_limbs_of::<Limb, 65>(&value, false).unwrap();
+          check_output_tree(&words, radix);
+        }
+      }
+      if bigint::tier().is_full() {
+        for n in [191, 255, 256, 257, 511, 512, 1024] {
+          let x = rng.significant::<1024>(n);
+          for radix in [3, 10, 36, 255] {
+            check_output_tree(&x[..n], radix);
+          }
+        }
+      }
+    }
+  };
+
   (unsigned) => {
     use core::cmp::Ordering;
     use std::{format, string::ToString, vec, vec::Vec};
@@ -29,6 +140,56 @@ macro_rules! limb_layer_tests {
 
     /// The limb with only its top bit set.
     const HIGH: Limb = 1 << (B - 1);
+
+    #[test]
+    fn limb_input_plan_at_thresholds() {
+      if cfg!(miri) {
+        return;
+      }
+      assert_eq!(INPUT_LIMBS, if B == 128 { 375 } else { 750 });
+      let limit = input::Limit::new(1024 * B, false, false);
+      let before = bigint::max(INPUT_BITS, false);
+      let digits = bigint::ilog(&before, &BigInt::from(10u8)).unwrap() as usize;
+      for count in [digits, digits + 1] {
+        let mut text = vec![b'0'; 63];
+        text.extend(core::iter::repeat_n(b'9', count));
+        let src = input::Input::text(&text, 10, false);
+        let plan = input_plan::<1024, false>(src, limit, None).unwrap();
+        assert_eq!(plan.bits > INPUT_BITS, count > digits);
+        assert_eq!(plan.scan.start, 63);
+        assert_eq!(plan.scan.count, count as u64);
+      }
+      for radix in 3u32..=255 {
+        if radix.is_power_of_two() {
+          continue;
+        }
+        let group = input_group(radix);
+        let u = B.max(64);
+        assert!(group.power.ilog2() >= u - 8);
+        let k = group.cap(limit) / u64::from(group.width);
+        let j = output::low_span(k as usize);
+        let capacity = 8 * 1024 * u64::from(B) / u64::from(u);
+        assert!(4 * k + k / 2 + 2 * j as u64 - 1 <= capacity);
+      }
+    }
+
+    #[test]
+    fn limb_output_replaces_only_the_divided_words() {
+      let mut rng = Rng(0x3456_e29a_f011_b712);
+      for n in 0..=17 {
+        let x = if n == 0 { [0; 17] } else { rng.significant::<17>(n) };
+        let big = bigint::from_limbs(&x, false);
+        for divisor in [1, 3, 1 << 32, 10_000_000_000_000_000_000u64, u64::MAX] {
+          let mut a = x;
+          let words = big.bits().div_ceil(64) as usize;
+          let (len, r) = div_rem_chunk_assign(&mut a, words, divisor);
+          let expected = &big / divisor;
+          assert_eq!(bigint::from_limbs(&a, false), expected);
+          assert_eq!(len, expected.bits().div_ceil(64) as usize);
+          assert_eq!(BigInt::from(r), &big % divisor);
+        }
+      }
+    }
 
     /// The number of bits of the widest values that the tests of digits write: 4096, or under Miri,
     /// which divides many narrow limbs slowly, 512 for limbs narrower than 32 bits.
@@ -1848,6 +2009,7 @@ macro_rules! limb_layer_tests {
         square_toom3: 5,
         division_halves: 4,
         hensel_halves: 2,
+        log_power: 2,
         whole_inverse: 2,
         gcd_long: usize::MAX,
         gcdext_long: usize::MAX,
@@ -1864,6 +2026,7 @@ macro_rules! limb_layer_tests {
         square_toom3: 5,
         division_halves: 4,
         hensel_halves: 3,
+        log_power: 3,
         whole_inverse: 3,
         gcd_long: usize::MAX,
         gcdext_long: usize::MAX,
@@ -1880,6 +2043,7 @@ macro_rules! limb_layer_tests {
         square_toom3: 6,
         division_halves: 5,
         hensel_halves: 4,
+        log_power: 4,
         whole_inverse: 4,
         gcd_long: usize::MAX,
         gcdext_long: usize::MAX,
@@ -3915,12 +4079,9 @@ macro_rules! limb_layer_tests {
       division_and_powers_against_big_integers::<3>();
     }
 
-    /// Checks the roots of `[Limb::MAX; N]`, which take the most Newton steps of `N` limbs, and of
-    /// the perfect squares, cubes and fifth powers of `N` limbs with their neighbors, against
-    /// `num-bigint`.
+    /// Checks the roots of `[Limb::MAX; N]` and of perfect squares, cubes and fifth powers
+    /// and their neighbors against `num-bigint`.
     fn roots_against_big_integers<const N: usize>() {
-      // Above 4096 bits, which only limbs of more than 64 bits reach here, the values take no
-      // path that narrower ones do not, and the time grows faster than the width.
       if B as usize * N > 4096 {
         return;
       }
@@ -3945,8 +4106,7 @@ macro_rules! limb_layer_tests {
           value.sqrt(),
           "{value}"
         );
-        // Degrees of more than one limb of 8 bits, which `nth_root` takes in limbs, and degrees
-        // above the logarithm, whose root is one.
+        // Degrees wider than one limb, and degrees above the logarithm, whose root is one.
         for n in [2, 3, 5, 64, 255, 256, 300, 511, 1000, u32::MAX] {
           assert_eq!(
             bigint::from_limbs(&nth_root(&limbs, n), false),
@@ -3971,8 +4131,583 @@ macro_rules! limb_layer_tests {
       roots_against_big_integers::<64>();
     }
 
-    /// Checks the logarithms of `N` limbs at the powers of ten and the values below them, and at
-    /// `[Limb::MAX; N]` to the bases of [`bases`], against `num-bigint`.
+    /// Tests the root and its remainder separately. The upper bits of the residual
+    /// participate in the next division even when only the root is returned.
+    fn check_sqrtrem(value: &[Limb], t: Thresholds, scratch: usize) {
+      let h = value.len() / 2;
+      let mut a = value.to_vec();
+      let mut s = vec![Limb::MAX; h];
+      let mut w = vec![HIGH; scratch + 2];
+      sqrtrem(&mut a, &mut s, &mut w[1..=scratch], t);
+      assert_eq!((w[0], w[scratch + 1]), (HIGH, HIGH));
+      let input = bigint::from_limbs(value, false);
+      let root = bigint::from_limbs(&s, false);
+      assert_eq!(root, input.sqrt());
+      assert_eq!(bigint::from_limbs(&a[..=h], false), input - &root * &root);
+    }
+
+    #[test]
+    fn square_root_correction_and_full_quotient_digit() {
+      // The first is (β²/2 + 1)² - 1, with an ordinary borrow. In the
+      // second the tentative low digit is β and the high digit is already full.
+      check_sqrtrem(&[0, 0, 1, HIGH >> 1], PLAIN, 2);
+      check_sqrtrem(&[Limb::MAX; 4], PLAIN, 2);
+      check_sqrtrem(&[1, 0, 0, (HIGH >> 1) + 1], PLAIN, 2);
+      check_sqrtrem(&[Limb::MAX, Limb::MAX], PLAIN, 0);
+    }
+
+    #[test]
+    fn normalized_root_division_preserves_the_quotient_bit() {
+      for (a, d) in [
+        ([0, HIGH, 0], [0, HIGH]),
+        ([1, HIGH, 0], [2, HIGH]),
+        ([0, HIGH, 0], [1, 1]),
+        ([Limb::MAX, Limb::MAX, 0], [0, HIGH >> 1]),
+      ] {
+        let expected = bigint::from_limbs(&a, false) / bigint::from_limbs(&d, false);
+        let mut dividend = a;
+        dividend[2] = HIGH;
+        let mut divisor = d;
+        let mut work = [HIGH; 3];
+        // The quotient routine requires its divisor not to exceed the prefix.
+        if expected != BigInt::ZERO {
+          let n = root_quotient(&mut dividend, &mut divisor, &mut work, PLAIN);
+          assert_eq!(bigint::from_limbs(&work[..n], false), expected);
+        } else {
+          assert_eq!(div_normalized(&mut [], &mut dividend[..2], &d, &mut [], PLAIN), 0);
+          assert_eq!(dividend[..2], a[..2]);
+        }
+      }
+    }
+
+    #[test]
+    fn square_root_normalization() {
+      let mut rng = Rng(0x14a7_5338_0ab0_f429);
+      for n in [17, 18] {
+        for shift in 0..B {
+          if cfg!(miri) && ![0, 1, B - 1].contains(&shift) {
+            continue;
+          }
+          let mut a = rng.significant::<18>(n);
+          a[n - 1] = HIGH >> shift;
+          let expected = bigint::from_limbs(&a, false).sqrt();
+          for actual in [isqrt(&a), nth_root(&a, 2), checked_isqrt_at(&a, Work::Heap).unwrap()] {
+            assert_eq!(bigint::from_limbs(&actual, false), expected, "{n}, shift {shift}");
+          }
+          let mut root = [Limb::MAX; 18];
+          sqrt_single(&mut root, MagSlice::plain(trim(&a)));
+          assert_eq!(bigint::from_limbs(&root, false), expected);
+        }
+      }
+    }
+
+    fn roots_in_exact_space(a: &[Limb], t: Thresholds) {
+      let n = a.len();
+      if n <= (128 / B) as usize {
+        return;
+      }
+      let value = MagSlice::<true>::plain(a);
+      let input = bigint::from_limbs(a, false);
+      let bits = value.bit_length();
+      let mut out = vec![Limb::MAX; n + 1];
+      let sqrt_len = sqrt_need(n, t);
+      if n.is_multiple_of(2) && a[n - 1] >= HIGH >> 1 {
+        check_sqrtrem(a, t, sqrt_len - n);
+      }
+      let mut w = vec![HIGH; sqrt_len + 2];
+      root_in::<true>(&mut out, value, 2, &mut w[1..=sqrt_len], t);
+      assert_eq!((w[0], w[sqrt_len + 1]), (HIGH, HIGH));
+      assert_eq!(bigint::from_limbs(&out, false), input.sqrt());
+
+      let len = nth_root_need(n, t);
+      let mut w = vec![HIGH; len + 2];
+      for k in [3, 5, 17, 19, 257, bits / 2, bits - 1] {
+        if k >= bits {
+          continue;
+        }
+        out.fill(Limb::MAX);
+        root_in::<false>(&mut out, value, k, &mut w[1..=len], t);
+        assert_eq!((w[0], w[len + 1]), (HIGH, HIGH));
+        let root = bigint::from_limbs(&out, false);
+        assert!(root.pow(k) <= input, "{n} limbs, degree {k}");
+        assert!((&root + 1u8).pow(k) > input, "{n} limbs, degree {k}");
+      }
+    }
+
+    #[test]
+    #[cfg_attr(
+      all(miri, target_pointer_width = "32"),
+      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
+    )]
+    fn root_lifts_and_search_in_their_working_space() {
+      let mut rng = Rng(0xa723_4669_1123_0ad5);
+      let lengths: core::ops::RangeInclusive<usize> = if cfg!(miri) { 17..=17 } else { 1..=40 };
+      for n in lengths {
+        let mut a = rng.significant::<40>(n);
+        a[n - 1] |= HIGH;
+        roots_in_exact_space(&a[..n], THRESHOLDS);
+        if !cfg!(miri) && (n.is_multiple_of(5) || n == 19) {
+          roots_in_exact_space(&a[..n], PLAIN);
+          for t in LOWERED {
+            roots_in_exact_space(&a[..n], t);
+          }
+        }
+      }
+      if bigint::tier().is_full() {
+        for n in [
+          62, 63, 64, 65, 86, 87, 88, 126, 127, 128, 129, 170, 171, 172, 254, 255, 256,
+          257, 511, 512, 1024,
+        ] {
+          let mut a = rng.significant::<1024>(n);
+          a[n - 1] |= HIGH;
+          roots_in_exact_space(&a[..n], THRESHOLDS);
+        }
+      }
+    }
+
+    #[test]
+    fn root_workspace_bounds() {
+      for t in [THRESHOLDS, PLAIN] {
+        let (mut square, mut other) = (0, 0);
+        let max = if cfg!(miri) { 32 } else { 1024 };
+        for n in (0..=max).chain((1056..=8192).step_by(64).filter(|_| bigint::tier().is_full())) {
+          square = square.max(sqrt_need(n, t));
+          other = other.max(nth_root_need(n, t));
+          let a = root_bound::<true>(n, t);
+          let b = root_bound::<false>(n, t);
+          assert!(square <= a && a <= root_arrays::<true>(n) * n, "sqrt, {n}");
+          assert!(other <= b && b <= root_arrays::<false>(n) * n, "root, {n}");
+        }
+      }
+    }
+
+    #[test]
+    fn capped_powers_and_a_wide_gap_divisor() {
+      let cap = [Limb::MAX; 20];
+      let mut power = [HIGH; 20];
+      let mut work = [HIGH; 80];
+      let top = B * 20;
+      for exp in [0, 1, top - 1, top, u32::MAX] {
+        let len = pow_le_in(&mut power, &[2], exp, &cap, &mut work, THRESHOLDS);
+        if exp < top {
+          assert_eq!(bigint::from_limbs(&power[..len.unwrap()], false), BigInt::from(1u8) << exp);
+        } else {
+          assert!(len.is_none());
+        }
+      }
+      let bases: [Limb; 3] = [3, 7, 19];
+      for base in bases {
+        let expected = BigInt::from(base).pow(19);
+        for delta in [-1i32, 0, 1] {
+          let limit = &expected + delta;
+          let limbs: [Limb; 20] = bigint::to_limbs_of(&limit, false).unwrap();
+          let n = significant_limbs(&limbs);
+          let len = pow_le_in(&mut power[..n], &[base], 19, &limbs[..n], &mut work, THRESHOLDS);
+          assert_eq!(len.is_some(), delta >= 0);
+          if let Some(len) = len {
+            assert_eq!(bigint::from_limbs(&power[..len], false), expected);
+          }
+        }
+      }
+      for divisor in [3, 257, 65537, u32::MAX] {
+        let mut gap = cap;
+        divide_gap(&mut gap, divisor);
+        assert_eq!(bigint::from_limbs(&gap, false), bigint::from_limbs(&cap, false) / divisor);
+      }
+    }
+
+    #[test]
+    fn root_lift_step_bounds() {
+      // The cube switches when the one-step child grows from 128 to 129 bits.
+      // At 256 bits and degree 19 the fractional root-bit bound saves a level.
+      for (m, k, e, twice) in [
+        (130u32, 3, 21, false),
+        (254, 3, 42, false),
+        (255, 3, 63, true),
+        (256, 3, 63, true),
+        (251, 17, 8, true),
+        (512, 17, 13, false),
+        (152, 19, 0, false),
+        (153, 19, 2, false),
+        (256, 19, 7, true),
+      ] {
+        assert_eq!(root_plan(m, m.div_ceil(k), k), (e, twice), "{m} bits, degree {k}");
+      }
+    }
+
+    #[test]
+    fn root_on_each_side_of_a_perfect_power() {
+      let a = (BigInt::from(1u8) << 61u32) + 12345u32;
+      // Just below the first two cubes the last comparison must subtract one.
+      // Omitting one more bit leaves an excess of two after one and two steps
+      // respectively. The next two cubes are on seed boundaries. The fourth
+      // has an even multiplier that brings the first dividend down to 128 bits.
+      for (base, k) in [
+        (BigInt::from((1u128 << 43) + 1), 3),
+        (BigInt::from((1u128 << 85) + 1), 3),
+        (BigInt::from((1u128 << 43) + (1u128 << 21)), 3),
+        (BigInt::from((1u128 << 85) + (1u128 << 63)), 3),
+        (a, 3),
+        (BigInt::from(17u8), 43),
+        (BigInt::from(3u8), 129),
+      ] {
+        let exact = base.pow(k);
+        for delta in [-1i32, 0, 1] {
+          let number = &exact + delta;
+          let limbs: [Limb; 32] = bigint::to_limbs_of(&number, false).unwrap();
+          let expected = if delta < 0 { &base - 1u8 } else { base.clone() };
+          let mut single = [HIGH; 32];
+          root_single::<32, false>(&mut single, MagSlice::plain(trim(&limbs)), k);
+          let placed = checked_nth_root_at(&limbs, k, Work::Heap).unwrap();
+          for root in [nth_root(&limbs, k), placed, single] {
+            assert_eq!(bigint::from_limbs(&root, false), expected, "{k}, delta {delta}");
+          }
+        }
+      }
+    }
+
+    // For the byte bound, the fractional part of 8 log10(2) lies strictly between
+    // these neighbouring fractions. A rational strictly between them has denominator
+    // at least the sum of theirs, more than the bytes in any supported value.
+    #[test]
+    fn limb_logs_decimal_capacity_and_high_exponents() {
+      const {
+        let scale = 1u128 << 61;
+        let fraction = LOG10_2 - 2 * scale;
+        let (a, b) = (62_934_211u128, 154_159_848u128);
+        let (c, d) = (329_670_231u128, 807_540_317u128);
+        assert!(a * scale < b * fraction && (fraction + 1) * d < c * scale);
+        assert!(b * c - a * d == 1 && b + d > 1 << 29);
+      }
+      assert_eq!(decimal_interval(0), (0, 0));
+      assert_eq!(decimal_interval(1_923_400_329), (579_001_192, 579_001_193));
+      assert_eq!(decimal_interval(u32::MAX - 1), (1_292_913_985, 1_292_913_986));
+    }
+
+    #[test]
+    fn limb_logs_precision_and_error_bound() {
+      for e in [0, 63, 64, 65535, 65536, u32::MAX - 1] {
+        for s in 1..=48 {
+          let low = u128::from(e) << s;
+          assert_eq!(log2_lower(1u64 << 63, e, s), low);
+          assert_eq!(log2_lower(u64::MAX, e, s), low + (1u128 << s) - 1);
+        }
+      }
+      for f in 1..B {
+        for e in [f, 1023, 4095, 65535, u32::MAX - 1] {
+          let s = log_steps(e, f);
+          assert!((1..=38).contains(&s));
+          let target = 64 * (u128::from(e) + 2 * u128::from(f));
+          let scaled = u128::from(f).pow(2) << s;
+          assert!(scaled / 2 < target && target <= scaled, "{e}, {f}, {s}");
+        }
+      }
+      for (e, s) in [(1022, 16), (1023, 17), (4095, 19), (65535, 23), (u32::MAX - 1, 38)] {
+        assert_eq!(log_steps(e, 1), s);
+      }
+      // At 4029 the eighteenth bit rules out 2541. At 4048 the chosen
+      // precision leaves a comparison that 48 fractional bits would avoid.
+      for (e, expected) in [(4029, (2542, 2542)), (4048, (2553, 2554))] {
+        let mut value = [0; (4096 / B) as usize];
+        value[(e / B) as usize] = 1 << (e % B);
+        assert_eq!(log_interval(trim(&value), &[3], e, 1, true), expected);
+        assert_eq!(checked_ilog(&value, &from_u32(3)), Some(expected.1));
+      }
+      // At x = 2^4095 and base 7^20, six bits give a ratio interval
+      // wider than 1/32 even with the actual scaled logarithms.
+      let base = 7u64.pow(20);
+      let f = base.ilog2();
+      if f < B {
+        let s = log_steps(4095, f);
+        assert_eq!(s, 7);
+        for bits in [s - 1, s] {
+          let v = log2_lower(1u64 << 63, 4095, bits);
+          let b = log2_lower(base << base.leading_zeros(), f, bits);
+          assert_eq!(64 * (v + b + 2) < b * (b + 2), bits == s);
+        }
+      }
+    }
+
+    #[test]
+    fn limb_logs_every_small_value_and_base() {
+      if !bigint::tier().is_full() {
+        return;
+      }
+      let max = u32::from(u16::MAX);
+      for x in 0..=max {
+        let value = from_u32::<2>(x);
+        assert_eq!(checked_ilog10(&value), x.checked_ilog10());
+        for b in [2, 3, 7, 10, 17, 255, 256] {
+          assert_eq!(checked_ilog(&value, &from_u32(b)), x.checked_ilog(b));
+        }
+      }
+      for b in 2..=max {
+        let base = from_u32::<2>(b);
+        let mut power = b;
+        let mut k = 1;
+        while power <= max {
+          for x in power - 1..=(power + 1).min(max) {
+            let expected = k - u32::from(x < power);
+            let value = from_u32::<2>(x);
+            assert_eq!(checked_ilog(&value, &base), Some(expected), "x={x}, b={b}");
+            if x >= b {
+              let (lo, hi) = log_interval(trim(&value), trim(&base), x.ilog2(), b.ilog2(), true);
+              assert!(lo <= expected && expected <= hi && hi - lo <= 1);
+            }
+          }
+          // Both factors are at most u16::MAX.
+          power *= b;
+          k += 1;
+        }
+      }
+    }
+
+    /// Checks both placement policies and the unrounded interval at a known exponent.
+    fn log_at_power<const N: usize>(power: &BigInt, b: &BigInt, k: u32) {
+      let base: [Limb; N] = bigint::to_limbs_of(b, false).unwrap();
+      for delta in [-1i32, 0, 1] {
+        let Some(value) = bigint::to_limbs_of::<Limb, N>(&(power + delta), false) else {
+          assert_eq!(delta, 1);
+          assert_eq!(*power, bigint::max(N as u32 * B, false));
+          continue;
+        };
+        let expected = k - u32::from(delta < 0);
+        assert_eq!(checked_ilog(&value, &base), Some(expected), "base {b}, {k}, {delta}");
+        assert_eq!(checked_ilog_at(&value, &base, Work::Heap), Some(expected));
+        let x = trim(&value);
+        let e = slice_bits(x) - 1;
+        if *b == BigInt::from(10u8) {
+          let (lo, hi) = decimal_interval(e);
+          assert!(lo <= expected && expected <= hi && hi - lo <= 1);
+          assert_eq!(checked_ilog10(&value), Some(expected));
+          assert_eq!(checked_ilog10_at(&value, Work::Heap), Some(expected));
+          if x.len() > 1 {
+            log_with_dirty_work::<true>(x, &[10], expected, THRESHOLDS);
+          }
+        } else if expected > 0 && x.len() > 1 {
+          log_with_dirty_work::<false>(x, trim(&base), expected, THRESHOLDS);
+        }
+        if expected > 0 {
+          let y = trim(&base);
+          let f = slice_bits(y) - 1;
+          for refine in [false, true] {
+            let (lo, hi) = log_interval(x, y, e, f, refine);
+            assert!(lo <= expected && expected <= hi && (!refine || hi - lo <= 1));
+          }
+        }
+      }
+    }
+
+    /// The first power to enter each limb count, and its neighbours. Neither
+    /// of the two bases is a power of two, so the transition is inside the limb.
+    #[inline(never)]
+    fn log_crossovers<const N: usize>(lengths: &[usize]) {
+      for n in lengths {
+        let previous = bigint::max((*n as u32 - 1) * B, false);
+        for b in [BigInt::from(3u8), BigInt::from(10u8)] {
+          let k = bigint::ilog(&previous, &b).unwrap() + 1;
+          log_at_power::<N>(&b.pow(k), &b, k);
+        }
+      }
+    }
+
+    #[test]
+    fn limb_logs_word_base_paths() {
+      let half: Limb = 1 << (B / 2);
+      for b in [3, half - 1, half, half + 1, Limb::MAX] {
+        let (factor, step) = log_group(b);
+        assert_eq!(b.checked_pow(step), Some(factor));
+        assert!(factor.checked_mul(b).is_none());
+      }
+      let three = BigInt::from(3u8);
+      let k = 2 * Limb::MAX.ilog(3);
+      log_at_power::<2>(&three.pow(k), &three, k);
+      for base in [BigInt::from(half - 1), BigInt::from(half + 1)] {
+        log_at_power::<2>(&base.pow(3), &base, 3);
+      }
+      let large = BigInt::from(Limb::MAX);
+      log_at_power::<2>(&large.pow(2), &large, 2);
+      const N: usize = (1024 / B) as usize;
+      let x = [Limb::MAX; N];
+      let base = from_u32::<N>(3);
+      assert_eq!(checked_ilog(&x, &base), Some(646));
+      assert_eq!(checked_ilog_at(&x, &base, Work::Heap), Some(646));
+
+      // All offsets within the group, including a partial group at the low end.
+      let mut a = [0; 133];
+      assert!(log_trim(&a).is_empty());
+      for i in 0..a.len() {
+        a[i] = HIGH;
+        assert_eq!(log_trim(&a), &a[..=i]);
+        a[i] = 0;
+      }
+    }
+
+    #[test]
+    fn limb_logs_around_half_width() {
+      for f in [1u32, 2, B - 1, B, B + 1] {
+        let base = (BigInt::from(1u8) << f) + 1u8;
+        let b = bigint::to_limbs_of::<Limb, 4>(&base, false).unwrap();
+        for e in 2 * f - 1..=2 * f + 2 {
+          let x = BigInt::from(1u8) << e;
+          let value = bigint::to_limbs_of::<Limb, 4>(&x, false).unwrap();
+          if x >= base {
+            assert_eq!(
+              log_interval(trim(&value), trim(&b), e, f, false),
+              ((e / (f + 1)).max(1), e / f),
+            );
+          }
+          assert_eq!(checked_ilog(&value, &b), bigint::ilog(&x, &base));
+        }
+      }
+    }
+
+    #[test]
+    fn limb_logs_at_crossovers() {
+      if cfg!(miri) {
+        log_crossovers::<8>(&[3, 5]);
+        return;
+      }
+      let b = BigInt::from(3u8);
+      log_at_power::<132>(&b.pow(500), &b, 500);
+      let b = BigInt::from(7u64.pow(20));
+      log_at_power::<132>(&b.pow(18), &b, 18);
+      if B >= 64 {
+        log_at_power::<132>(&b.pow(19), &b, 19);
+      }
+      let b = (BigInt::from(1u8) << (3 * B + 1)) + 1u8;
+      log_at_power::<132>(&b.pow(2), &b, 2);
+      log_at_power::<132>(&b.pow(9), &b, 9);
+      log_crossovers::<132>(&[
+        8, 9, 10, 15, 16, 17, 18, 30, 31, 32, 33, 34, 62, 63, 64, 65, 66, 127, 128, 129, 130,
+      ]);
+      if bigint::tier().is_full() {
+        log_crossovers::<1024>(&[255, 256, 257, 511, 512, 513, 1024]);
+      }
+    }
+
+    fn log_with_dirty_work<const DECIMAL: bool>(
+      x: &[Limb],
+      b: &[Limb],
+      expected: u32,
+      t: Thresholds,
+    ) {
+      let e = slice_bits(x) - 1;
+      let (lo, hi) = if DECIMAL {
+        decimal_interval(e)
+      } else {
+        let refine = log_binary::<false>(x.len(), b.len(), t);
+        log_interval(x, b, e, slice_bits(b) - 1, refine)
+      };
+      assert!(lo <= expected && expected <= hi);
+      if lo != hi {
+        let need = log_work::<DECIMAL>(x.len(), b.len(), hi, t);
+        assert!(need <= log_need::<DECIMAL>(x.len(), t));
+        let mut work = vec![HIGH; need + 2];
+        let log = log_in::<DECIMAL>(x, b, lo, hi, &mut work[1..=need], t);
+        assert_eq!(log, expected);
+        assert_eq!((work[0], work[need + 1]), (HIGH, HIGH));
+      }
+    }
+
+    #[test]
+    fn limb_logs_trial_limits_and_separate_arrays() {
+      let mut out = [HIGH; 2];
+      let max = [Limb::MAX; 2];
+      // The minimum length, the last carry and the low word of the comparison
+      // each reject a different product.
+      assert_eq!(log_product(&mut out, &[1, 1], &[1, 1], &max), None);
+      assert_eq!(log_product(&mut out, &max, &[3], &max), None);
+      assert_eq!(log_product(&mut out, &[1, 1], &[3], &[2, 3]), None);
+      assert_eq!(log_product(&mut out, &[1, 1], &[3], &[3, 3]), Some(2));
+      assert_eq!(out, [3, 3]);
+
+      let exp = Limb::MAX.ilog(3) + 2;
+      let p = BigInt::from(3u8).pow(exp);
+      let ten = BigInt::from(10u8).pow(MAX_STEP + 1);
+      for delta in [-1i32, 0, 1] {
+        let x = bigint::to_limbs_of::<Limb, 2>(&(&p + delta), false).unwrap();
+        let y = bigint::to_limbs_of::<Limb, 2>(&(&ten + delta), false).unwrap();
+        let below = u32::from(delta < 0);
+        assert_eq!(log_single_arrays::<2>(&x, &[3]), exp - below);
+        assert_eq!(decimal_log_single::<2>(&y, MAX_STEP + 1), MAX_STEP + 1 - below);
+      }
+    }
+
+    #[test]
+    fn limb_logs_exact_work_and_plain_fallbacks() {
+      let mut rng = Rng(0xbb67_ae85_84ca_a73b);
+      let last = if cfg!(miri) { 4 } else { 40 };
+      for n in 2..=last {
+        let value = rng.significant::<40>(n);
+        let x = trim(&value);
+        let big = bigint::from_limbs(x, false);
+        let wide = rng.significant::<40>(n.div_ceil(2));
+        let mixed: [Limb; 2] = [3, 1];
+        for b in [&mixed[..1], &[10][..], &[Limb::MAX][..], &mixed[..], trim(&wide)] {
+          let base = bigint::from_limbs(b, false);
+          if base < BigInt::from(2u8) || base > big {
+            continue;
+          }
+          let expected = bigint::ilog(&big, &base).unwrap();
+          let mut acc = [HIGH; 40];
+          let mut trial = [HIGH; 40];
+          assert_eq!(log_plain(x, b, &mut acc, &mut trial), expected);
+          for t in [PLAIN, THRESHOLDS, LOWERED[0]] {
+            if base == BigInt::from(10u8) {
+              log_with_dirty_work::<true>(x, b, expected, t);
+            } else {
+              log_with_dirty_work::<false>(x, b, expected, t);
+            }
+          }
+        }
+      }
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "high - low == 1")]
+    fn limb_logs_binary_rejects_three_candidates() {
+      let high = decimal_interval(B).1;
+      log_in::<true>(&[0, 1], &[10], high - 2, high, &mut [0; 5], LOWERED[0]);
+    }
+
+    #[test]
+    fn limb_logs_workspace_bounds() {
+      let n = (1024 / B) as usize;
+      // Enable binary powering while leaving all products on their base cases.
+      let t = Thresholds { log_power: n + 2, ..PLAIN };
+      assert_eq!(log_need::<true>(n + 1, t), n + 1);
+      assert_eq!(log_need::<true>(n + 2, t), 2 * (n + 2) + 1);
+      assert_eq!(log_need::<true>(2 * t.log_power - 1, t), 4 * t.log_power - 1);
+      assert!(log_binary::<false>(n + 1, 1, t));
+      assert!(!log_binary::<false>(n + 1, 2, t));
+      assert!(log_binary::<false>(n + 2, 2, t));
+      assert!(!log_binary::<false>(n, 1, THRESHOLDS));
+      assert!(log_binary::<false>(n + 1, 1, THRESHOLDS));
+      assert!(!log_binary::<false>(n + 1, 1, PLAIN));
+      assert_eq!(log_work::<false>(n, 1, 3, THRESHOLDS), 2 * n);
+      assert_eq!(log_work::<false>(n + 1, 1, 3, PLAIN), 2 * (n + 1));
+      if n + 1 < THRESHOLDS.log_power {
+        assert_eq!(log_work::<false>(n + 1, 1, 3, THRESHOLDS), 2 * (n + 1) + 1);
+        assert_eq!(log_work::<false>(n + 1, 2, 3, THRESHOLDS), 2 * (n + 1));
+        assert_eq!(log_work::<false>(n + 1, 2, 2, THRESHOLDS), 4);
+      }
+      let limit = if cfg!(miri) { 40 } else { 1024 };
+      let mut largest = [0; 2];
+      for n in (0..=limit).chain((1056..=8192).step_by(64).filter(|_| bigint::tier().is_full())) {
+        let counts = [log_arrays::<false>(n), log_arrays::<true>(n)];
+        for t in [THRESHOLDS, PLAIN] {
+          let needs = [log_need::<false>(n, t), log_need::<true>(n, t)];
+          for j in 0..2 {
+            largest[j] = largest[j].max(needs[j]);
+            assert!(largest[j] <= counts[j] * n, "{n} limbs");
+          }
+        }
+      }
+    }
+
+    /// The powers of each base and their neighbours, and the maximum value.
     fn logarithms_against_big_integers<const N: usize>() {
       let largest = bigint::from_limbs(&[Limb::MAX; N], false);
       let ten: [Limb; N] = bigint::to_limbs_of(&BigInt::from(10u8), false).expect("ten");
@@ -3991,6 +4726,15 @@ macro_rules! limb_layer_tests {
           bigint::ilog(&largest, &base),
           "log({largest}) to the base {base}"
         );
+        if !cfg!(miri) && base >= BigInt::from(2u8) {
+          let mut power = base.clone();
+          let mut k = 1;
+          while power <= largest {
+            log_at_power::<N>(&power, &base, k);
+            power *= &base;
+            k += 1;
+          }
+        }
       }
     }
 
@@ -4955,6 +5699,7 @@ macro_rules! limb_layer_tests {
       square_toom3: 32,
       division_halves: 4,
       hensel_halves: 4,
+      log_power: 4,
       whole_inverse: 4,
       gcd_long: usize::MAX,
       gcdext_long: usize::MAX,
@@ -5625,9 +6370,9 @@ macro_rules! limb_layer_tests {
       }
     }
 
-    /// `extended_gcd` of a multiple and its divisor, in both orders, and of a value with itself, for
-    /// `2^65536 - 1` and its divisors `2^32768 - 1`, `(2^65536 - 1) / 3` and 1, and for the even
-    /// `(2^30000 - 1) * 2^50` and its divisor `(2^10000 - 1) * 2^3`: in each form against
+    /// `extended_gcd` of a multiple and its divisor, in both orders, and of a value with itself,
+    /// for `2^65536 - 1` and its divisors `2^32768 - 1`, `(2^65536 - 1) / 3` and 1, and for the
+    /// even `(2^30000 - 1) * 2^50` and its divisor `(2^10000 - 1) * 2^3`: in each form against
     /// `num-integer`, and the limb products of the reconstruction, which `bezout_cost` counts.
     /// With the multiple as `lhs`, the steps track its coefficient, which is zero, so that the
     /// second coefficient is 1 and the reconstruction is skipped: it would run Hensel's division of
@@ -5923,9 +6668,9 @@ macro_rules! limb_layer_tests {
       }
     }
 
-    /// What `euclid_invert` returns for `value` modulo `modulus`, the larger one, and the two values
-    /// and the two magnitudes that it leaves, called as `invert_into` calls it but for the limbs of
-    /// the magnitudes from `from` up, which start as `above` and not as zeros.
+    /// What `euclid_invert` returns for `value` modulo `modulus`, the larger one, and the two
+    /// values and the two magnitudes that it leaves, called as `invert_into` calls it but for the
+    /// limbs of the magnitudes from `from` up, which start as `above` and not as zeros.
     fn euclid_invert_under(
       above: [Limb; 2],
       from: usize,
@@ -5949,9 +6694,9 @@ macro_rules! limb_layer_tests {
       (odd, [a, b], [x, y])
     }
 
-    /// The steps of `inv_mod` run over the limbs that the magnitudes of the cosequence have reached,
-    /// and over none above: Lehmer's at `THRESHOLDS`, and the half-GCD ones, which `extended_gcd`
-    /// takes too, at lowered thresholds. The noise and the values are those of
+    /// The steps of `inv_mod` run over the limbs that the magnitudes of the cosequence have
+    /// reached, and over none above: Lehmer's at `THRESHOLDS`, and the half-GCD ones, which
+    /// `extended_gcd` takes too, at lowered thresholds. The noise and the values are those of
     /// `the_cosequence_runs_over_the_limbs_of_its_magnitudes`. A half-GCD step runs over one limb
     /// more than the longer magnitude and the longest entry of its matrix have together, which for
     /// these values is at most two more than the next magnitude has.
@@ -6891,6 +7636,7 @@ macro_rules! limb_layer_tests {
         square_toom3: 32,
         division_halves: 4,
         hensel_halves: 4,
+        log_power: 4,
         whole_inverse: 4,
         gcd_long: 8,
         gcdext_long: 7,
@@ -6907,6 +7653,7 @@ macro_rules! limb_layer_tests {
         square_toom3: 32,
         division_halves: 4,
         hensel_halves: 4,
+        log_power: 4,
         whole_inverse: 4,
         gcd_long: 9,
         gcdext_long: 8,
@@ -6923,6 +7670,7 @@ macro_rules! limb_layer_tests {
         square_toom3: 32,
         division_halves: 5,
         hensel_halves: 4,
+        log_power: 4,
         whole_inverse: 4,
         gcd_long: 12,
         gcdext_long: 10,
@@ -11280,6 +12028,7 @@ macro_rules! limb_layer_tests {
       square_toom3: 5,
       division_halves: 4,
       hensel_halves: 2,
+      log_power: 2,
       whole_inverse: 2,
       gcd_long: usize::MAX,
       gcdext_long: usize::MAX,
@@ -11828,6 +12577,7 @@ macro_rules! limb_layer_tests {
       square_toom3: 32,
       division_halves: 4,
       hensel_halves: 4,
+      log_power: 4,
       whole_inverse: 4,
       gcd_long: 8,
       gcdext_long: 7,
