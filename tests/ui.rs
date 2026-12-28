@@ -26,18 +26,12 @@ use std::process::Command;
 #[test]
 #[cfg_attr(miri, ignore)]
 fn ui() {
-  // The archive integration enables the zerocopy dependency without its karat feature.
-  #[allow(
-    unexpected_cfgs,
-    reason = "some manifests do not offer the rkyv feature"
-  )]
-  const RKYV: bool = cfg!(feature = "rkyv");
   if stable_compiler()
-    && !RKYV
     && !cfg!(any(
       feature = "alloy-primitives",
       feature = "parity-scale-codec",
       feature = "postgres-types",
+      feature = "rkyv",
       feature = "schemars",
       feature = "zerocopy"
     ))
