@@ -242,6 +242,374 @@ macro_rules! work_shells {
       }
     }
   };
+  (
+    in $layer:tt;
+
+    $(#[$shell_meta:meta])*
+    const fn $shell:ident;
+
+    $(#[$at_meta:meta])*
+    fn $at:ident;
+
+    $(#[$into_meta:meta])*
+    fn $into:ident;
+
+    entry<const $n:ident: usize>($($param:ident: $param_ty:ty),* $(,)?) { $($entry:tt)* }
+    write($($arg:ident: $arg_ty:ty),* $(,)?) {
+      |$out:ident, $work:ident, $body_t:ident| $body:expr
+    }
+    need: |$need_t:ident| $need:expr,
+    bound: $bound:path,
+    arrays: $arrays:path => $least:tt $(, $more:tt)*;
+    single: $single:expr,
+    $(budget: $plain:tt,)?
+    $(table: $table:ident,)?
+    $(heap: { $($on_heap:tt)* },)?
+  ) => {
+    $(#[$shell_meta])*
+    pub(crate) const fn $shell<const $n: usize>($($param: $param_ty),*) -> Option<[Limb; $n]> {
+      $($entry)*
+      Some($shell::on_stack::<$n>(($($arg,)*)))
+    }
+
+    $(#[$at_meta])*
+    pub(crate) fn $at<const $n: usize>($($param: $param_ty,)* place: Work) -> Option<[Limb; $n]> {
+      $($entry)*
+      let mut out = [0; $n];
+      $into::<$n>(&mut out, ($($arg,)*), place);
+      Some(out)
+    }
+
+    $(#[$into_meta])*
+    #[inline]
+    pub(crate) fn $into<const $n: usize>(
+      $out: &mut [Limb; $n],
+      ($($arg,)*): ($($arg_ty,)*),
+      place: Work,
+    ) {
+      let heap = place.is_heap();
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if heap && const { $layer::spills($arrays($n), $n) } {
+        const {
+          assert!($bound($n, $layer::THRESHOLDS) <= $arrays($n).saturating_mul($n))
+        };
+        $($($on_heap)*)?
+        let $need_t = $layer::THRESHOLDS;
+        let need = $need;
+        if $layer::fits_allocation(need, isize::MAX as usize) {
+          $layer::with_work(need, |$work| {
+            let $body_t = $layer::THRESHOLDS;
+            $body
+          });
+          return;
+        }
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = heap;
+      $shell::on_stack_into::<$n>($out, ($($arg,)*));
+    }
+
+    /// The forms of the working space on the stack, which take the variables of the shells' body as
+    /// one tuple and write into the caller's zeroed array.
+    mod $shell {
+      use super::*;
+
+      /// The body in the local buffer alone, kept in its own frame so that short operands do not
+      /// reserve full-width scratch.
+      #[inline(never)]
+      const fn local_into<const $n: usize>(
+        $out: &mut [Limb; $n],
+        ($($arg,)*): ($($arg_ty,)*),
+        need: usize,
+        $body_t: $layer::Thresholds,
+      ) {
+        let mut buffer: [Limb; $layer::LOCAL_LIMBS] = [0; $layer::LOCAL_LIMBS];
+        let ($work, _) = buffer.split_at_mut(need);
+        $body
+      }
+
+      /// The body in `K` arrays of the storage, kept in its own frame so that short operands that
+      /// take the local buffer never allocate `[[Limb; N]; K]`.
+      #[cfg(not(target_pointer_width = "16"))]
+      #[inline(never)]
+      const fn on_arrays_into<const $n: usize, const K: usize>(
+        $out: &mut [Limb; $n],
+        ($($arg,)*): ($($arg_ty,)*),
+        $body_t: $layer::Thresholds,
+      ) {
+        let mut arrays: [[Limb; $n]; K] = [[0; $n]; K];
+        let $work = arrays.as_flattened_mut();
+        $body
+      }
+
+      /// The body in `K` arrays of the storage, or, in a storage whose arrays hold more than the
+      /// local buffer, in that buffer for operands whose need it holds. `on_stack_into` checks that
+      /// `K` arrays hold every need of the width.
+      #[cfg(not(target_pointer_width = "16"))]
+      pub(super) const fn on_into<const $n: usize, const K: usize>(
+        $out: &mut [Limb; $n],
+        ($($arg,)*): ($($arg_ty,)*),
+      ) {
+        if const { K.saturating_mul($n) > $layer::LOCAL_LIMBS } {
+          let $need_t = $layer::THRESHOLDS;
+          let need = $need;
+          if need <= $layer::LOCAL_LIMBS {
+            local_into::<$n>($out, ($($arg,)*), need, $layer::THRESHOLDS);
+            return;
+          }
+        }
+        on_arrays_into::<$n, K>($out, ($($arg,)*), $layer::THRESHOLDS);
+      }
+
+      /// The body where no `K` arrays of the storage are declared: in the local buffer at
+      /// `THRESHOLDS` where it holds the need, then at `PLAIN`, each with the largest table of
+      /// powers that fits beside the rest, and otherwise in single arrays of the storage, or in
+      /// none.
+      pub(super) const fn bounded_into<const $n: usize>(
+        $out: &mut [Limb; $n],
+        ($($arg,)*): ($($arg_ty,)*),
+      ) {
+        $(
+          if const { $layer::buffer_passes_budget($plain, $n) } {
+            *$out = $single;
+            return;
+          }
+        )?
+        $(let _ = $table;)?
+        let mut plain = false;
+        loop {
+          let $need_t = if plain { $layer::PLAIN } else { $layer::THRESHOLDS };
+          $(
+            let $table = {
+              let mut $table = 0;
+              if $need <= $layer::LOCAL_LIMBS {
+                $table = $layer::LOCAL_LIMBS;
+                while $need > $layer::LOCAL_LIMBS {
+                  $table /= 2;
+                }
+              }
+              $table
+            };
+          )?
+          let need = $need;
+          if need <= $layer::LOCAL_LIMBS {
+            local_into::<$n>($out, ($($arg,)*), need, $need_t);
+            return;
+          }
+          if plain {
+            *$out = $single;
+            return;
+          }
+          plain = true;
+        }
+      }
+
+      /// The body on the stack, writing into the caller's zeroed array.
+      pub(super) const fn on_stack_into<const $n: usize>(
+        $out: &mut [Limb; $n],
+        args: ($($arg_ty,)*),
+      ) {
+        #[cfg(target_pointer_width = "16")]
+        {
+          bounded_into::<$n>($out, args);
+        }
+        #[cfg(not(target_pointer_width = "16"))]
+        {
+          const {
+            assert!($bound($n, $layer::THRESHOLDS) <= $arrays($n).saturating_mul($n))
+          };
+          if const { !$layer::arrays_fit_object($arrays($n), $n) } {
+            bounded_into::<$n>($out, args);
+            return;
+          }
+          $(
+            if const { $layer::over_budget($arrays($n), $plain, $n) } {
+              bounded_into::<$n>($out, args);
+              return;
+            }
+          )?
+          $(
+            if const { $arrays($n) == $more } {
+              on_into::<$n, $more>($out, args);
+              return;
+            }
+          )*
+          on_into::<$n, $least>($out, args);
+        }
+      }
+
+      /// The body on the stack, returning a fresh array.
+      pub(super) const fn on_stack<const $n: usize>(args: ($($arg_ty,)*)) -> [Limb; $n] {
+        let mut out = [0; $n];
+        on_stack_into::<$n>(&mut out, args);
+        out
+      }
+    }
+  };
+  (
+    in $layer:tt;
+
+    mod $mod_name:ident;
+
+    $(#[$into_meta:meta])*
+    fn $into:ident;
+
+    write<const $n:ident: usize>($($arg:ident: $arg_ty:ty),* $(,)?) {
+      |$out:ident, $work:ident, $body_t:ident| $body:expr
+    }
+    need: |$need_t:ident| $need:expr,
+    bound: $bound:path,
+    arrays: $arrays:path => $least:tt $(, $more:tt)*;
+    single: $single:expr,
+    $(budget: $plain:tt,)?
+    $(table: $table:ident,)?
+    $(heap: { $($on_heap:tt)* },)?
+  ) => {
+    $(#[$into_meta])*
+    #[inline]
+    pub(crate) fn $into<const $n: usize>(
+      $out: &mut [Limb; $n],
+      ($($arg,)*): ($($arg_ty,)*),
+      place: Work,
+    ) {
+      let heap = place.is_heap();
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if heap && const { $layer::spills($arrays($n), $n) } {
+        const {
+          assert!($bound($n, $layer::THRESHOLDS) <= $arrays($n).saturating_mul($n))
+        };
+        $($($on_heap)*)?
+        let $need_t = $layer::THRESHOLDS;
+        let need = $need;
+        if $layer::fits_allocation(need, isize::MAX as usize) {
+          $layer::with_work(need, |$work| {
+            let $body_t = $layer::THRESHOLDS;
+            $body
+          });
+          return;
+        }
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = heap;
+      $mod_name::on_stack_into::<$n>($out, ($($arg,)*));
+    }
+
+    mod $mod_name {
+      use super::*;
+
+      #[inline(never)]
+      const fn local_into<const $n: usize>(
+        $out: &mut [Limb; $n],
+        ($($arg,)*): ($($arg_ty,)*),
+        need: usize,
+        $body_t: $layer::Thresholds,
+      ) {
+        let mut buffer: [Limb; $layer::LOCAL_LIMBS] = [0; $layer::LOCAL_LIMBS];
+        let ($work, _) = buffer.split_at_mut(need);
+        $body
+      }
+
+      #[cfg(not(target_pointer_width = "16"))]
+      #[inline(never)]
+      const fn on_arrays_into<const $n: usize, const K: usize>(
+        $out: &mut [Limb; $n],
+        ($($arg,)*): ($($arg_ty,)*),
+        $body_t: $layer::Thresholds,
+      ) {
+        let mut arrays: [[Limb; $n]; K] = [[0; $n]; K];
+        let $work = arrays.as_flattened_mut();
+        $body
+      }
+
+      #[cfg(not(target_pointer_width = "16"))]
+      pub(super) const fn on_into<const $n: usize, const K: usize>(
+        $out: &mut [Limb; $n],
+        ($($arg,)*): ($($arg_ty,)*),
+      ) {
+        if const { K.saturating_mul($n) > $layer::LOCAL_LIMBS } {
+          let $need_t = $layer::THRESHOLDS;
+          let need = $need;
+          if need <= $layer::LOCAL_LIMBS {
+            local_into::<$n>($out, ($($arg,)*), need, $layer::THRESHOLDS);
+            return;
+          }
+        }
+        on_arrays_into::<$n, K>($out, ($($arg,)*), $layer::THRESHOLDS);
+      }
+
+      pub(super) const fn bounded_into<const $n: usize>(
+        $out: &mut [Limb; $n],
+        ($($arg,)*): ($($arg_ty,)*),
+      ) {
+        $(
+          if const { $layer::buffer_passes_budget($plain, $n) } {
+            *$out = $single;
+            return;
+          }
+        )?
+        $(let _ = $table;)?
+        let mut plain = false;
+        loop {
+          let $need_t = if plain { $layer::PLAIN } else { $layer::THRESHOLDS };
+          $(
+            let $table = {
+              let mut $table = 0;
+              if $need <= $layer::LOCAL_LIMBS {
+                $table = $layer::LOCAL_LIMBS;
+                while $need > $layer::LOCAL_LIMBS {
+                  $table /= 2;
+                }
+              }
+              $table
+            };
+          )?
+          let need = $need;
+          if need <= $layer::LOCAL_LIMBS {
+            local_into::<$n>($out, ($($arg,)*), need, $need_t);
+            return;
+          }
+          if plain {
+            *$out = $single;
+            return;
+          }
+          plain = true;
+        }
+      }
+
+      pub(super) const fn on_stack_into<const $n: usize>(
+        $out: &mut [Limb; $n],
+        args: ($($arg_ty,)*),
+      ) {
+        #[cfg(target_pointer_width = "16")]
+        {
+          bounded_into::<$n>($out, args);
+        }
+        #[cfg(not(target_pointer_width = "16"))]
+        {
+          const {
+            assert!($bound($n, $layer::THRESHOLDS) <= $arrays($n).saturating_mul($n))
+          };
+          if const { !$layer::arrays_fit_object($arrays($n), $n) } {
+            bounded_into::<$n>($out, args);
+            return;
+          }
+          $(
+            if const { $layer::over_budget($arrays($n), $plain, $n) } {
+              bounded_into::<$n>($out, args);
+              return;
+            }
+          )?
+          $(
+            if const { $arrays($n) == $more } {
+              on_into::<$n, $more>($out, args);
+              return;
+            }
+          )*
+          on_into::<$n, $least>($out, args);
+        }
+      }
+    }
+  };
 }
 
 /// The two signs share the destination kernels. Keep const callers and
@@ -14532,6 +14900,24 @@ macro_rules! limb_layer {
       if n < THRESHOLDS.hensel_halves { 0 } else { 3 }
     }
 
+    /// Writes the inverse of the odd `value` modulo `2^bits` into the zeroed `out`, with the
+    /// scratch in `work`. Requires `1 <= bits <= B * N` and `value < 2^bits`.
+    const fn inv_ring_into<const N: usize>(
+      out: &mut [Limb; N],
+      value: &[Limb; N],
+      bits: u32,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let len = bits.div_ceil(Limb::BITS) as usize;
+      invert_odd(out.split_at_mut(len).0, value, work, t);
+      let rem = bits % Limb::BITS;
+      if rem != 0 {
+        let limbs: &mut [Limb] = out;
+        limbs[len - 1] &= ((1 as Limb) << rem) - 1;
+      }
+    }
+
     /// The inverse of the odd `value` modulo `2^bits`, by `invert_odd` in the array that it
     /// returns, with the scratch in `work`. Requires `1 <= bits <= B * N` and `value < 2^bits`.
     const fn inv_ring_in<const N: usize>(
@@ -14541,9 +14927,20 @@ macro_rules! limb_layer {
       t: Thresholds,
     ) -> [Limb; N] {
       let mut inverse = [0; N];
-      let len = bits.div_ceil(Limb::BITS) as usize;
-      invert_odd(inverse.split_at_mut(len).0, value, work, t);
-      zero_extend(&inverse, bits)
+      inv_ring_into(&mut inverse, value, bits, work, t);
+      inverse
+    }
+
+    /// Whether `value` has an inverse modulo `2^bits`.
+    #[inline]
+    pub(crate) const fn inv_ring_ready<const N: usize>(value: &[Limb; N], bits: u32) -> bool {
+      if bits == 0 {
+        return true;
+      }
+      match value as &[Limb] {
+        [low, ..] => *low & 1 != 0,
+        [] => false,
+      }
     }
 
     $crate::int::limb_layer::work_shells! {
@@ -14557,6 +14954,9 @@ macro_rules! limb_layer {
       /// The inverse of `value` modulo `2^bits`, placing working space according to `place`.
       /// Requires `bits <= B * N` and `value < 2^bits`.
       fn inv_ring_bits_at;
+
+      /// Writes the inverse of the odd `value` modulo `2^bits` into the zeroed `out`.
+      fn inv_ring_bits_into;
 
       entry<const N: usize>(value: &[Limb; N], bits: u32) {
         if bits == 0 {
@@ -14574,8 +14974,8 @@ macro_rules! limb_layer {
           return Some(inv_ring_in(value, bits, &mut [], PLAIN));
         }
       }
-      body(value: &[Limb; N], bits: u32) -> [Limb; N] {
-        |work, t| inv_ring_in(value, bits, work, t)
+      write(value: &[Limb; N], bits: u32) {
+        |out, work, t| inv_ring_into(out, value, bits, work, t)
       }
       need: |t| exact_divide_need(
         bits.div_ceil(Limb::BITS) as usize,
@@ -14586,6 +14986,28 @@ macro_rules! limb_layer {
       arrays: inv_ring_arrays => 3;
       single: inv_ring_in(value, bits, &mut [], PLAIN),
       budget: 0,
+    }
+
+    /// Writes the inverse of `value` modulo `2^bits` into `out` (already zeroed when `ZEROED`
+    /// holds). Requires `inv_ring_ready(value, bits)`.
+    #[inline]
+    pub(crate) fn inv_ring_row_into<const N: usize, const ZEROED: bool>(
+      out: &mut [Limb; N],
+      value: &[Limb; N],
+      bits: u32,
+      place: Work,
+    ) {
+      if !ZEROED {
+        clear(out);
+      }
+      if bits == 0 {
+        return;
+      }
+      if const { N < THRESHOLDS.hensel_halves } {
+        inv_ring_into(out, value, bits, &mut [], PLAIN);
+        return;
+      }
+      inv_ring_bits_into(out, (value, bits), place);
     }
 
     /// `lhs * rhs / 2^bits` modulo `modulus` by CIOS over the first `len` limbs of `lhs` and of
@@ -14611,29 +15033,37 @@ macro_rules! limb_layer {
       product
     }
 
-    /// `t / 2^bits` modulo `modulus`, for the product `t` of an operand of `a` significant limbs
-    /// with another value below `2^bits`, in `buffer`: the rows over the `m` significant limbs of
-    /// `modulus`, then the end of the reduction into `max(a, m)` limbs.
+    /// Writes `t / 2^bits` modulo `modulus` into the zeroed `out`, for the product `t` of an
+    /// operand of `a` significant limbs with another value below `2^bits`, in `buffer`.
     #[inline]
-    const fn montgomery_reduce_slice<const N: usize>(
+    const fn montgomery_reduce_into<const N: usize>(
+      out: &mut [Limb; N],
       buffer: &mut [Limb],
       modulus: &[Limb; N],
       a: usize,
       m: usize,
       inv: Limb,
       bits: u32,
-    ) -> [Limb; N] {
+    ) {
       let over = montgomery_rows(buffer, modulus.split_at(m).0, inv, bits);
       let out_len = larger(a, m);
-      let mut result = [0; N];
       montgomery_finish(
-        result.split_at_mut(out_len).0,
+        out.split_at_mut(out_len).0,
         buffer,
         over,
         modulus.split_at(out_len).0,
         bits,
       );
-      result
+    }
+
+    /// Whether `inv` matches `modulus` at width `bits` for Montgomery reduction.
+    #[inline]
+    pub(crate) const fn montgomery_ready<const N: usize>(
+      modulus: &[Limb; N],
+      inv: u64,
+      bits: u32,
+    ) -> bool {
+      bits != 0 && !modulus.is_empty() && montgomery_inverse_matches(modulus, inv, bits)
     }
 
     /// Exact limbs of working space that `mul_redc_in` uses for nonzero operands of `a` and `b`
@@ -14664,19 +15094,15 @@ macro_rules! limb_layer {
       if n < THRESHOLDS.karatsuba { 0 } else { 5 }
     }
 
-    /// `lhs * rhs / 2^bits` modulo `modulus` in the separated form, with `a`, `b` and `m` the
-    /// significant limbs of the three values, computed in `work`, which holds at least
-    /// `mul_redc_need(a, b, m, bits, t)` limbs: the product of the significant limbs by `multiply`,
-    /// then `montgomery_reduce_slice`. Requires nonzero operands and `inv` checked and lifted.
-    const fn mul_redc_in<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      modulus: &[Limb; N],
+    /// Writes `lhs * rhs / 2^bits` modulo `modulus` in the separated form into the zeroed `out`.
+    const fn mul_redc_into<const N: usize>(
+      out: &mut [Limb; N],
+      (lhs, rhs, modulus): (&[Limb; N], &[Limb; N], &[Limb; N]),
       (a, b, m): (usize, usize, usize),
       (inv, bits): (Limb, u32),
       work: &mut [Limb],
       t: Thresholds,
-    ) -> [Limb; N] {
+    ) {
       debug_assert!(
         a > 0 && b > 0 && m > 0 && work.len() >= mul_redc_need(a, b, m, bits, t),
         "the working space is short"
@@ -14696,7 +15122,26 @@ macro_rules! limb_layer {
         buffer[i] = 0;
         i += 1;
       }
-      montgomery_reduce_slice(buffer, modulus, a, m, inv, bits)
+      montgomery_reduce_into(out, buffer, modulus, a, m, inv, bits);
+    }
+
+    /// `lhs * rhs / 2^bits` modulo `modulus` in the separated form, with `a`, `b` and `m` the
+    /// significant limbs of the three values, computed in `work`, which holds at least
+    /// `mul_redc_need(a, b, m, bits, t)` limbs: the product of the significant limbs by `multiply`,
+    /// then `montgomery_reduce_into`. Requires nonzero operands and `inv` checked and lifted.
+    #[cfg(test)]
+    const fn mul_redc_in<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      lens: (usize, usize, usize),
+      reduction: (Limb, u32),
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> [Limb; N] {
+      let mut out = [0; N];
+      mul_redc_into(&mut out, (lhs, rhs, modulus), lens, reduction, work, t);
+      out
     }
 
     $crate::int::limb_layer::work_shells! {
@@ -14712,6 +15157,9 @@ macro_rules! limb_layer {
       /// `lhs * rhs / 2^bits` modulo `modulus`, placing working space according to `place`.
       /// Requires `bits <= B * N` and the three values below `2^bits`.
       fn mul_redc_bits_at;
+
+      /// Writes `lhs * rhs / 2^bits` modulo `modulus` into the zeroed `out`.
+      fn mul_redc_bits_into;
 
       entry<const N: usize>(
         lhs: &[Limb; N],
@@ -14742,20 +15190,58 @@ macro_rules! limb_layer {
           return Some(mul_redc_cios(lhs, rhs, modulus, len, reduction));
         }
       }
-      body(
+      write(
         lhs: &[Limb; N],
         rhs: &[Limb; N],
         modulus: &[Limb; N],
         lens: (usize, usize, usize),
         reduction: (Limb, u32),
-      ) -> [Limb; N] {
-        |work, t| mul_redc_in(lhs, rhs, modulus, lens, reduction, work, t)
+      ) {
+        |out, work, t| mul_redc_into(out, (lhs, rhs, modulus), lens, reduction, work, t)
       }
       need: |t| mul_redc_need(lens.0, lens.1, lens.2, reduction.1, t),
       bound: mul_redc_bound,
       arrays: mul_redc_arrays => 5;
       single: mul_redc_cios(lhs, rhs, modulus, larger(lens.0, lens.2), reduction),
       budget: 0,
+    }
+
+    /// Writes `lhs * rhs / 2^bits` modulo `modulus` into `out` (already zeroed when `ZEROED`
+    /// holds). Requires `montgomery_ready(modulus, inv, bits)`.
+    #[inline]
+    pub(crate) fn mul_redc_row_into<const N: usize, const ZEROED: bool>(
+      out: &mut [Limb; N],
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      (inv, bits): (u64, u32),
+      place: Work,
+    ) {
+      if !ZEROED {
+        clear(out);
+      }
+      let [m0, ..] = modulus as &[Limb] else {
+        return;
+      };
+      let (a, b) = (significant_limbs(lhs), significant_limbs(rhs));
+      if a == 0 || b == 0 {
+        return;
+      }
+      let lens = (a, b, significant_limbs(modulus));
+      let reduction = (montgomery_limb_inverse(*m0, inv), bits);
+      if const { N < THRESHOLDS.karatsuba } {
+        let len = larger(lens.0, lens.2);
+        montgomery_cios(
+          out.split_at_mut(len).0,
+          lhs.split_at(len).0,
+          rhs,
+          modulus.split_at(len).0,
+          reduction.0,
+          reduction.1,
+        );
+        return;
+      }
+      mul_redc_bits_into(out, (lhs, rhs, modulus, lens, reduction), place);
     }
 
     /// Exact limbs of working space that `square_redc_in` uses for a nonzero operand of `a`
@@ -14793,19 +15279,16 @@ macro_rules! limb_layer {
       }
     }
 
-    /// `value * value / 2^bits` modulo `modulus` in the separated form, with `a` and `m` the
-    /// significant limbs of the two values, computed in `work`, which holds at least
-    /// `square_redc_need(a, m, bits, t)` limbs: the squaring of the significant limbs by `square`,
-    /// which computes each product of two limbs once, then `montgomery_reduce_slice`. Requires
-    /// nonzero `value` and `inv` checked and lifted.
-    const fn square_redc_in<const N: usize>(
+    /// Writes `value * value / 2^bits` modulo `modulus` in the separated form into the zeroed `out`.
+    const fn square_redc_into<const N: usize>(
+      out: &mut [Limb; N],
       value: &[Limb; N],
       modulus: &[Limb; N],
       (a, m): (usize, usize),
       (inv, bits): (Limb, u32),
       work: &mut [Limb],
       t: Thresholds,
-    ) -> [Limb; N] {
+    ) {
       debug_assert!(
         a > 0 && m > 0 && work.len() >= square_redc_need(a, m, bits, t),
         "the working space is short"
@@ -14824,7 +15307,26 @@ macro_rules! limb_layer {
         buffer[i] = 0;
         i += 1;
       }
-      montgomery_reduce_slice(buffer, modulus, a, m, inv, bits)
+      montgomery_reduce_into(out, buffer, modulus, a, m, inv, bits);
+    }
+
+    /// `value * value / 2^bits` modulo `modulus` in the separated form, with `a` and `m` the
+    /// significant limbs of the two values, computed in `work`, which holds at least
+    /// `square_redc_need(a, m, bits, t)` limbs: the squaring of the significant limbs by `square`,
+    /// which computes each product of two limbs once, then `montgomery_reduce_into`. Requires
+    /// nonzero `value` and `inv` checked and lifted.
+    #[cfg(any(test, not(target_pointer_width = "16")))]
+    const fn square_redc_in<const N: usize>(
+      value: &[Limb; N],
+      modulus: &[Limb; N],
+      lens: (usize, usize),
+      reduction: (Limb, u32),
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> [Limb; N] {
+      let mut out = [0; N];
+      square_redc_into(&mut out, value, modulus, lens, reduction, work, t);
+      out
     }
 
     /// `square_redc_in` with the schoolbook squaring, which takes no scratch, in two arrays of the
@@ -14858,6 +15360,9 @@ macro_rules! limb_layer {
       /// Requires `bits <= B * N` and both values below `2^bits`.
       fn square_redc_bits_at;
 
+      /// Writes `value * value / 2^bits` modulo `modulus` into the zeroed `out`.
+      fn square_redc_bits_into;
+
       entry<const N: usize>(value: &[Limb; N], modulus: &[Limb; N], inv: u64, bits: u32) {
         if bits == 0 {
           return None;
@@ -14875,19 +15380,44 @@ macro_rules! limb_layer {
         let lens = (a, significant_limbs(modulus));
         let reduction = (montgomery_limb_inverse(*m0, inv), bits);
       }
-      body(
+      write(
         value: &[Limb; N],
         modulus: &[Limb; N],
         lens: (usize, usize),
         reduction: (Limb, u32),
-      ) -> [Limb; N] {
-        |work, t| square_redc_in(value, modulus, lens, reduction, work, t)
+      ) {
+        |out, work, t| square_redc_into(out, value, modulus, lens, reduction, work, t)
       }
       need: |t| square_redc_need(lens.0, lens.1, reduction.1, t),
       bound: square_redc_bound,
       arrays: square_redc_arrays => 2, 5;
       single: square_redc_plain(value, modulus, lens, reduction),
       budget: 2,
+    }
+
+    /// Writes `value * value / 2^bits` modulo `modulus` into `out` (already zeroed when `ZEROED`
+    /// holds). Requires `montgomery_ready(modulus, inv, bits)`.
+    #[inline]
+    pub(crate) fn square_redc_row_into<const N: usize, const ZEROED: bool>(
+      out: &mut [Limb; N],
+      value: &[Limb; N],
+      modulus: &[Limb; N],
+      (inv, bits): (u64, u32),
+      place: Work,
+    ) {
+      if !ZEROED {
+        clear(out);
+      }
+      let [m0, ..] = modulus as &[Limb] else {
+        return;
+      };
+      let a = significant_limbs(value);
+      if a == 0 {
+        return;
+      }
+      let lens = (a, significant_limbs(modulus));
+      let reduction = (montgomery_limb_inverse(*m0, inv), bits);
+      square_redc_bits_into(out, (value, modulus, lens, reduction), place);
     }
 
     /// The value of a trimmed slice, or, where `SIGNED`, the magnitude of an integer in two's
@@ -15874,13 +16404,14 @@ macro_rules! limb_layer {
       }
     }
 
-    /// `lhs * rhs` modulo a modulus of the single limb `m0` above one, with the sign that the
-    /// operands' signs give the product, without working space.
-    pub(crate) const fn mul_mod_one_limb<const N: usize, const SIGNED: bool>(
+    /// `lhs * rhs` modulo a single-limb modulus `m0` above one, with the sign that the operands'
+    /// signs give the product, as a limb.
+    #[inline]
+    pub(crate) const fn mul_mod_one_limb_val<const SIGNED: bool>(
       lhs: MagSlice<'_, SIGNED>,
       rhs: MagSlice<'_, SIGNED>,
       m0: Limb,
-    ) -> [Limb; N] {
+    ) -> Limb {
       let (l0, r0) = (limb_residue(lhs, m0), limb_residue(rhs, m0));
       let (low, high) = $carrying_mul_add(l0, r0, 0, 0);
       let rem = if high == 0 {
@@ -15888,12 +16419,24 @@ macro_rules! limb_layer {
       } else {
         $div_rem_wide(high, low, m0).1
       };
-      let mut out = [0; N];
-      out[0] = if lhs.is_negative() != rhs.is_negative() && rem != 0 {
+      if lhs.is_negative() != rhs.is_negative() && rem != 0 {
         m0 - rem
       } else {
         rem
-      };
+      }
+    }
+
+    /// `lhs * rhs` modulo a modulus of the single limb `m0` above one, with the sign that the
+    /// operands' signs give the product, without working space.
+    pub(crate) const fn mul_mod_one_limb<const N: usize, const SIGNED: bool>(
+      lhs: MagSlice<'_, SIGNED>,
+      rhs: MagSlice<'_, SIGNED>,
+      m0: Limb,
+    ) -> [Limb; N] {
+      let mut out = [0; N];
+      if let [low, ..] = &mut out as &mut [Limb] {
+        *low = mul_mod_one_limb_val(lhs, rhs, m0);
+      }
       out
     }
 
@@ -15905,7 +16448,7 @@ macro_rules! limb_layer {
     /// place. Where `reduces_first` holds, those longer than the modulus are reduced before, so
     /// that the product costs what the modulus's length makes it and not what theirs do: the
     /// residue of the longer one is in `out`, and that of the other at the end of `work`.
-    const fn mul_mod_into<const SIGNED: bool>(
+    pub(crate) const fn mul_mod_into<const SIGNED: bool>(
       out: &mut [Limb],
       lhs: MagSlice<'_, SIGNED>,
       rhs: MagSlice<'_, SIGNED>,
@@ -15961,6 +16504,7 @@ macro_rules! limb_layer {
     }
 
     /// `mul_mod_into` in an array of the storage.
+    #[cfg(test)]
     pub(crate) const fn mul_mod_in<const N: usize, const SIGNED: bool>(
       lhs: MagSlice<'_, SIGNED>,
       rhs: MagSlice<'_, SIGNED>,
@@ -16041,6 +16585,9 @@ macro_rules! limb_layer {
       /// `lhs * rhs` modulo `modulus`, placing working space according to `place`.
       fn mul_mod_at;
 
+      /// Writes `lhs * rhs` modulo `modulus` into the zeroed `out`.
+      fn mul_mod_into_at;
+
       entry<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N], modulus: &[Limb; N]) {
         let modulus = mag_slice(modulus);
         if modulus.is_zero() {
@@ -16057,17 +16604,47 @@ macro_rules! limb_layer {
           return Some(mul_mod_one_limb(lhs, rhs, modulus.limb(0)));
         }
       }
-      body(
+      write(
         lhs: MagSlice<'_, false>,
         rhs: MagSlice<'_, false>,
         modulus: MagSlice<'_, false>,
-      ) -> [Limb; N] {
-        |work, t| mul_mod_in(lhs, rhs, modulus, work, t)
+      ) {
+        |out, work, t| mul_mod_into(out.split_at_mut(modulus.len()).0, lhs, rhs, modulus, work, t)
       }
       need: |t| mul_mod_need(lhs.len(), rhs.len(), modulus.len(), t),
       bound: mul_mod_bound,
       arrays: mul_mod_arrays => 2, 4, 5, 7;
       single: mul_mod_single_arrays(lhs, rhs, modulus),
+    }
+
+    /// Writes `lhs * rhs` modulo the nonzero `modulus` into `out` (already zeroed when `ZEROED`
+    /// holds).
+    #[inline]
+    pub(crate) fn mul_mod_row_into<const N: usize, const ZEROED: bool>(
+      out: &mut [Limb; N],
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      place: Work,
+    ) {
+      if !ZEROED {
+        clear(out);
+      }
+      let modulus = mag_slice(modulus);
+      if modulus.is_one() {
+        return;
+      }
+      let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
+      if lhs.is_zero() || rhs.is_zero() {
+        return;
+      }
+      if modulus.len() == 1 {
+        if let [low, ..] = out as &mut [Limb] {
+          *low = mul_mod_one_limb_val(lhs, rhs, modulus.limb(0));
+        }
+        return;
+      }
+      mul_mod_into_at(out, (lhs, rhs, modulus), place);
     }
 
     /// Exact limbs of working space that `add_sub_mod_in` uses for `lhs`, `rhs` and the nonzero
@@ -16227,7 +16804,7 @@ macro_rules! limb_layer {
     /// `lhs + rhs`, or `lhs - rhs` where `SUB`, modulo `modulus`, into `out`, of as many limbs and
     /// zero at the start, when `add_mod_need` is zero (`modulus` of one limb, or at least one
     /// operand below `modulus` while the other takes no working space).
-    const fn add_sub_short_into<const SIGNED: bool, const SUB: bool>(
+    pub(crate) const fn add_sub_short_into<const SIGNED: bool, const SUB: bool>(
       out: &mut [Limb],
       lhs: MagSlice<'_, SIGNED>,
       rhs: MagSlice<'_, SIGNED>,
@@ -16278,7 +16855,7 @@ macro_rules! limb_layer {
 
     /// `lhs + rhs`, or `lhs - rhs` where `SUB`, modulo `modulus`, into `out`, of as many limbs,
     /// when `add_mod_need` is positive, computed in `work` of at least that many limbs.
-    const fn add_sub_into<const SIGNED: bool, const SUB: bool>(
+    pub(crate) const fn add_sub_into<const SIGNED: bool, const SUB: bool>(
       out: &mut [Limb],
       lhs: MagSlice<'_, SIGNED>,
       rhs: MagSlice<'_, SIGNED>,
@@ -16318,6 +16895,7 @@ macro_rules! limb_layer {
     }
 
     /// `add_sub_into` in an array of the storage.
+    #[cfg(test)]
     pub(crate) const fn add_sub_mod_in<const N: usize, const SIGNED: bool, const SUB: bool>(
       lhs: MagSlice<'_, SIGNED>,
       rhs: MagSlice<'_, SIGNED>,
@@ -16368,6 +16946,9 @@ macro_rules! limb_layer {
       /// `lhs + rhs` modulo `modulus`, placing working space according to `place`.
       fn add_mod_at;
 
+      /// Writes `lhs + rhs` modulo `modulus` into the zeroed `out`.
+      fn add_mod_into_at;
+
       entry<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N], modulus: &[Limb; N]) {
         let modulus = mag_slice(modulus);
         if modulus.is_zero() {
@@ -16378,17 +16959,46 @@ macro_rules! limb_layer {
           return Some(add_sub_mod_short::<N, false, false>(lhs, rhs, modulus));
         }
       }
-      body(
+      write(
         lhs: MagSlice<'_, false>,
         rhs: MagSlice<'_, false>,
         modulus: MagSlice<'_, false>,
-      ) -> [Limb; N] {
-        |work, t| add_sub_mod_in::<N, false, false>(lhs, rhs, modulus, work, t)
+      ) {
+        |out, work, t| add_sub_into::<false, false>(
+          out.split_at_mut(modulus.len()).0,
+          lhs,
+          rhs,
+          modulus,
+          work,
+          t,
+        )
       }
       need: |t| add_mod_need(lhs, rhs, modulus, t),
       bound: add_mod_bound,
       arrays: add_mod_arrays => 4, 5;
       single: add_sub_mod_single_arrays::<N, false, false>(lhs, rhs, modulus),
+    }
+
+    /// Writes `lhs + rhs` modulo the nonzero `modulus` into `out` (already zeroed when `ZEROED`
+    /// holds).
+    #[inline]
+    pub(crate) fn add_mod_row_into<const N: usize, const ZEROED: bool>(
+      out: &mut [Limb; N],
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      place: Work,
+    ) {
+      if !ZEROED {
+        clear(out);
+      }
+      let modulus = mag_slice(modulus);
+      let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
+      if add_mod_need(lhs, rhs, modulus, THRESHOLDS) == 0 {
+        add_sub_short_into::<false, false>(out.split_at_mut(modulus.len()).0, lhs, rhs, modulus);
+        return;
+      }
+      add_mod_into_at(out, (lhs, rhs, modulus), place);
     }
 
     $crate::int::limb_layer::work_shells! {
@@ -16400,6 +17010,9 @@ macro_rules! limb_layer {
       /// `lhs - rhs` modulo `modulus`, placing working space according to `place`.
       fn sub_mod_at;
 
+      /// Writes `lhs - rhs` modulo `modulus` into the zeroed `out`.
+      fn sub_mod_into_at;
+
       entry<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N], modulus: &[Limb; N]) {
         let modulus = mag_slice(modulus);
         if modulus.is_zero() {
@@ -16410,17 +17023,46 @@ macro_rules! limb_layer {
           return Some(add_sub_mod_short::<N, false, true>(lhs, rhs, modulus));
         }
       }
-      body(
+      write(
         lhs: MagSlice<'_, false>,
         rhs: MagSlice<'_, false>,
         modulus: MagSlice<'_, false>,
-      ) -> [Limb; N] {
-        |work, t| add_sub_mod_in::<N, false, true>(lhs, rhs, modulus, work, t)
+      ) {
+        |out, work, t| add_sub_into::<false, true>(
+          out.split_at_mut(modulus.len()).0,
+          lhs,
+          rhs,
+          modulus,
+          work,
+          t,
+        )
       }
       need: |t| add_mod_need(lhs, rhs, modulus, t),
       bound: add_mod_bound,
       arrays: add_mod_arrays => 4, 5;
       single: add_sub_mod_single_arrays::<N, false, true>(lhs, rhs, modulus),
+    }
+
+    /// Writes `lhs - rhs` modulo the nonzero `modulus` into `out` (already zeroed when `ZEROED`
+    /// holds).
+    #[inline]
+    pub(crate) fn sub_mod_row_into<const N: usize, const ZEROED: bool>(
+      out: &mut [Limb; N],
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      place: Work,
+    ) {
+      if !ZEROED {
+        clear(out);
+      }
+      let modulus = mag_slice(modulus);
+      let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
+      if add_mod_need(lhs, rhs, modulus, THRESHOLDS) == 0 {
+        add_sub_short_into::<false, true>(out.split_at_mut(modulus.len()).0, lhs, rhs, modulus);
+        return;
+      }
+      sub_mod_into_at(out, (lhs, rhs, modulus), place);
     }
 
     /// Closed-form bound on `neg_mod`'s working space for any operands of a storage of `n` limbs:
@@ -16450,6 +17092,25 @@ macro_rules! limb_layer {
       }
     }
 
+    /// Writes `-value` modulo the nonzero `modulus` into `out` (of as many limbs as `modulus`),
+    /// using `work` of at least `residue_need(value, modulus, t)` limbs.
+    pub(crate) const fn neg_mod_into<const SIGNED: bool>(
+      out_mn: &mut [Limb],
+      value: MagSlice<'_, SIGNED>,
+      modulus: MagSlice<'_, SIGNED>,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) {
+      debug_assert!(
+        work.len() >= residue_need(value, modulus, t),
+        "the working space is short"
+      );
+      residue_into(out_mn, value, modulus, work, t);
+      if !value.is_negative() {
+        negate_residue(out_mn, modulus);
+      }
+    }
+
     /// `-value` modulo the nonzero `modulus`, computed in the array that it returns and, where
     /// `rem_takes_work` holds, in `work` of at least `residue_need(value, modulus, t)` limbs.
     pub(crate) const fn neg_mod_in<const N: usize, const SIGNED: bool>(
@@ -16458,16 +17119,9 @@ macro_rules! limb_layer {
       work: &mut [Limb],
       t: Thresholds,
     ) -> [Limb; N] {
-      debug_assert!(
-        work.len() >= residue_need(value, modulus, t),
-        "the working space is short"
-      );
       let mut out = [0; N];
       let out_mn = out.split_at_mut(modulus.len()).0;
-      residue_into(out_mn, value, modulus, work, t);
-      if !value.is_negative() {
-        negate_residue(out_mn, modulus);
-      }
+      neg_mod_into(out_mn, value, modulus, work, t);
       out
     }
 
@@ -16493,6 +17147,9 @@ macro_rules! limb_layer {
       /// `-value` modulo `modulus`, placing working space according to `place`.
       fn neg_mod_at;
 
+      /// Writes `-value` modulo `modulus` into the zeroed `out`.
+      fn neg_mod_into_at;
+
       entry<const N: usize>(value: &[Limb; N], modulus: &[Limb; N]) {
         let modulus = mag_slice(modulus);
         if modulus.is_zero() {
@@ -16503,13 +17160,40 @@ macro_rules! limb_layer {
           return Some(neg_mod_in(value, modulus, &mut [], THRESHOLDS));
         }
       }
-      body(value: MagSlice<'_, false>, modulus: MagSlice<'_, false>) -> [Limb; N] {
-        |work, t| neg_mod_in(value, modulus, work, t)
+      write(value: MagSlice<'_, false>, modulus: MagSlice<'_, false>) {
+        |out, work, t| neg_mod_into(out.split_at_mut(modulus.len()).0, value, modulus, work, t)
       }
       need: |t| residue_need(value, modulus, t),
       bound: neg_mod_bound,
       arrays: neg_mod_arrays => 3, 4;
       single: neg_mod_single_arrays(value, modulus),
+    }
+
+    /// Writes `-value` modulo the nonzero `modulus` into `out` (already zeroed when `ZEROED`
+    /// holds).
+    #[inline]
+    pub(crate) fn neg_mod_row_into<const N: usize, const ZEROED: bool>(
+      out: &mut [Limb; N],
+      value: &[Limb; N],
+      modulus: &[Limb; N],
+      place: Work,
+    ) {
+      if !ZEROED {
+        clear(out);
+      }
+      let modulus = mag_slice(modulus);
+      let value = mag_slice(value);
+      if !rem_takes_work(value, modulus) {
+        neg_mod_into(
+          out.split_at_mut(modulus.len()).0,
+          value,
+          modulus,
+          &mut [],
+          THRESHOLDS,
+        );
+        return;
+      }
+      neg_mod_into_at(out, (value, modulus), place);
     }
 
     /// The inverse of `v`, or of `-v` where `negative`, modulo `m` (`m >= 2`) in `u128`, without
@@ -16826,7 +17510,7 @@ macro_rules! limb_layer {
 
     /// Sets every limb of `limbs` to zero.
     #[inline]
-    const fn clear(limbs: &mut [Limb]) {
+    pub(crate) const fn clear(limbs: &mut [Limb]) {
       let mut i = 0;
       while i < limbs.len() {
         limbs[i] = 0;
@@ -17642,6 +18326,7 @@ macro_rules! limb_layer {
     }
 
     /// `base^exp` modulo `modulus`, as `power_into` takes them, in an array of the storage.
+    #[cfg(test)]
     const fn pow_mod_in<const N: usize>(
       base: MagSlice<'_, false>,
       exp: MagSlice<'_, false>,
@@ -17676,9 +18361,13 @@ macro_rules! limb_layer {
         if is_zero(&power) {
           return power;
         }
-        power = mul_mod::bounded::<N>((mag_slice(&power), mag_slice(&power), modulus));
+        let mut next = [0; N];
+        mul_mod::bounded_into::<N>(&mut next, (mag_slice(&power), mag_slice(&power), modulus));
+        power = next;
         if exp.bit(i) && !is_zero(&power) {
-          power = mul_mod::bounded::<N>((mag_slice(&power), base, modulus));
+          let mut next = [0; N];
+          mul_mod::bounded_into::<N>(&mut next, (mag_slice(&power), base, modulus));
+          power = next;
         }
       }
       power
@@ -17694,6 +18383,9 @@ macro_rules! limb_layer {
       /// `base^exp` modulo `modulus`, placing working space according to `place` (with the heap
       /// window table capped at `16 * TABLE_BUDGET` bytes).
       fn pow_mod_at;
+
+      /// Writes `base^exp` modulo `modulus` into the zeroed `out`.
+      fn pow_mod_into_at;
 
       entry<const N: usize>(base: &[Limb; N], exp: &[Limb; N], modulus: &[Limb; N]) {
         let modulus = mag_slice(modulus);
@@ -17724,14 +18416,22 @@ macro_rules! limb_layer {
         // The capacity of the window table: that of the stack's arrays.
         let cap = const { table_arrays(N).saturating_mul(N) };
       }
-      body(
+      write(
         base: MagSlice<'_, false>,
         exp: MagSlice<'_, false>,
         modulus: MagSlice<'_, false>,
         t_bits: u32,
         cap: usize,
-      ) -> [Limb; N] {
-        |work, t| pow_mod_in(base, exp, modulus, (t_bits, cap), work, t)
+      ) {
+        |out, work, t| power_into(
+          out.split_at_mut(modulus.len()).0,
+          base,
+          exp,
+          modulus,
+          (t_bits, cap),
+          work,
+          t,
+        )
       }
       need: |t| pow_mod_need(base, exp, modulus, (t_bits, cap), t),
       bound: pow_mod_bound,
@@ -17739,6 +18439,55 @@ macro_rules! limb_layer {
       single: pow_mod_single_arrays(base, exp, modulus),
       table: cap,
       heap: { let cap = const { heap_table_limbs($crate::TABLE_BUDGET) }; },
+    }
+
+    /// Writes `base^exp` modulo the nonzero `modulus` into `out` (already zeroed when `ZEROED`
+    /// holds).
+    #[inline]
+    pub(crate) fn pow_mod_row_into<const N: usize, const ZEROED: bool>(
+      out: &mut [Limb; N],
+      base: &[Limb; N],
+      exp: &[Limb; N],
+      modulus: &[Limb; N],
+      place: Work,
+    ) {
+      if !ZEROED {
+        clear(out);
+      }
+      let modulus = mag_slice(modulus);
+      if modulus.is_one() {
+        return;
+      }
+      let exp = mag_slice(exp);
+      if exp.is_zero() {
+        if let [low, ..] = out as &mut [Limb] {
+          *low = 1;
+        }
+        return;
+      }
+      let base = mag_slice(base);
+      if base.is_zero() {
+        return;
+      }
+      if base.is_one() {
+        if let [low, ..] = out as &mut [Limb] {
+          *low = 1;
+        }
+        return;
+      }
+      if exp.is_one() && !rem_takes_work(base, modulus) {
+        residue_into(
+          out.split_at_mut(modulus.len()).0,
+          base,
+          modulus,
+          &mut [],
+          THRESHOLDS,
+        );
+        return;
+      }
+      let t_bits = slice_trailing_zeros(modulus.limbs);
+      let cap = const { table_arrays(N).saturating_mul(N) };
+      pow_mod_into_at(out, (base, exp, modulus, t_bits, cap), place);
     }
 
     /// Zero-extends or truncates `value` to `M` limbs.
@@ -19536,6 +20285,9 @@ macro_rules! limb_layer {
       /// `lhs + rhs` modulo `|modulus|`, placing working space according to `place`.
       fn add_mod_at;
 
+      /// Writes `lhs + rhs` modulo `|modulus|` into the zeroed `out`.
+      fn add_mod_into_at;
+
       entry<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N], modulus: &[Limb; N]) {
         let modulus = mag_slice(modulus);
         if modulus.is_zero() {
@@ -19546,17 +20298,51 @@ macro_rules! limb_layer {
           return Some($unsigned::add_sub_mod_short::<N, true, false>(lhs, rhs, modulus));
         }
       }
-      body(
+      write(
         lhs: $unsigned::MagSlice<'_, true>,
         rhs: $unsigned::MagSlice<'_, true>,
         modulus: $unsigned::MagSlice<'_, true>,
-      ) -> [Limb; N] {
-        |work, t| $unsigned::add_sub_mod_in::<N, true, false>(lhs, rhs, modulus, work, t)
+      ) {
+        |out, work, t| $unsigned::add_sub_into::<true, false>(
+          out.split_at_mut(modulus.len()).0,
+          lhs,
+          rhs,
+          modulus,
+          work,
+          t,
+        )
       }
       need: |t| $unsigned::add_mod_need(lhs, rhs, modulus, t),
       bound: $unsigned::add_mod_bound,
       arrays: $unsigned::add_mod_arrays => 4, 5;
       single: $unsigned::add_sub_mod_single_arrays::<N, true, false>(lhs, rhs, modulus),
+    }
+
+    /// Writes `lhs + rhs` modulo nonzero `|modulus|` into `out` (already zeroed when `ZEROED`
+    /// holds).
+    #[inline]
+    pub(crate) fn signed_add_mod_row_into<const N: usize, const ZEROED: bool>(
+      out: &mut [Limb; N],
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      place: Work,
+    ) {
+      if !ZEROED {
+        $unsigned::clear(out);
+      }
+      let modulus = mag_slice(modulus);
+      let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
+      if $unsigned::add_mod_need(lhs, rhs, modulus, $unsigned::THRESHOLDS) == 0 {
+        $unsigned::add_sub_short_into::<true, false>(
+          out.split_at_mut(modulus.len()).0,
+          lhs,
+          rhs,
+          modulus,
+        );
+        return;
+      }
+      add_mod_into_at(out, (lhs, rhs, modulus), place);
     }
 
     $crate::int::limb_layer::work_shells! {
@@ -19568,6 +20354,9 @@ macro_rules! limb_layer {
       /// `lhs - rhs` modulo `|modulus|`, placing working space according to `place`.
       fn sub_mod_at;
 
+      /// Writes `lhs - rhs` modulo `|modulus|` into the zeroed `out`.
+      fn sub_mod_into_at;
+
       entry<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N], modulus: &[Limb; N]) {
         let modulus = mag_slice(modulus);
         if modulus.is_zero() {
@@ -19578,17 +20367,51 @@ macro_rules! limb_layer {
           return Some($unsigned::add_sub_mod_short::<N, true, true>(lhs, rhs, modulus));
         }
       }
-      body(
+      write(
         lhs: $unsigned::MagSlice<'_, true>,
         rhs: $unsigned::MagSlice<'_, true>,
         modulus: $unsigned::MagSlice<'_, true>,
-      ) -> [Limb; N] {
-        |work, t| $unsigned::add_sub_mod_in::<N, true, true>(lhs, rhs, modulus, work, t)
+      ) {
+        |out, work, t| $unsigned::add_sub_into::<true, true>(
+          out.split_at_mut(modulus.len()).0,
+          lhs,
+          rhs,
+          modulus,
+          work,
+          t,
+        )
       }
       need: |t| $unsigned::add_mod_need(lhs, rhs, modulus, t),
       bound: $unsigned::add_mod_bound,
       arrays: $unsigned::add_mod_arrays => 4, 5;
       single: $unsigned::add_sub_mod_single_arrays::<N, true, true>(lhs, rhs, modulus),
+    }
+
+    /// Writes `lhs - rhs` modulo nonzero `|modulus|` into `out` (already zeroed when `ZEROED`
+    /// holds).
+    #[inline]
+    pub(crate) fn signed_sub_mod_row_into<const N: usize, const ZEROED: bool>(
+      out: &mut [Limb; N],
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      place: Work,
+    ) {
+      if !ZEROED {
+        $unsigned::clear(out);
+      }
+      let modulus = mag_slice(modulus);
+      let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
+      if $unsigned::add_mod_need(lhs, rhs, modulus, $unsigned::THRESHOLDS) == 0 {
+        $unsigned::add_sub_short_into::<true, true>(
+          out.split_at_mut(modulus.len()).0,
+          lhs,
+          rhs,
+          modulus,
+        );
+        return;
+      }
+      sub_mod_into_at(out, (lhs, rhs, modulus), place);
     }
 
     $crate::int::limb_layer::work_shells! {
@@ -19599,6 +20422,9 @@ macro_rules! limb_layer {
 
       /// `-value` modulo `|modulus|`, placing working space according to `place`.
       fn neg_mod_at;
+
+      /// Writes `-value` modulo `|modulus|` into the zeroed `out`.
+      fn neg_mod_into_at;
 
       entry<const N: usize>(value: &[Limb; N], modulus: &[Limb; N]) {
         let modulus = mag_slice(modulus);
@@ -19611,16 +20437,48 @@ macro_rules! limb_layer {
           return Some($unsigned::neg_mod_in(value, modulus, &mut [], t));
         }
       }
-      body(
+      write(
         value: $unsigned::MagSlice<'_, true>,
         modulus: $unsigned::MagSlice<'_, true>,
-      ) -> [Limb; N] {
-        |work, t| $unsigned::neg_mod_in(value, modulus, work, t)
+      ) {
+        |out, work, t| $unsigned::neg_mod_into(
+          out.split_at_mut(modulus.len()).0,
+          value,
+          modulus,
+          work,
+          t,
+        )
       }
       need: |t| $unsigned::residue_need(value, modulus, t),
       bound: $unsigned::neg_mod_bound,
       arrays: $unsigned::neg_mod_arrays => 3, 4;
       single: $unsigned::neg_mod_single_arrays(value, modulus),
+    }
+
+    /// Writes `-value` modulo nonzero `|modulus|` into `out` (already zeroed when `ZEROED` holds).
+    #[inline]
+    pub(crate) fn signed_neg_mod_row_into<const N: usize, const ZEROED: bool>(
+      out: &mut [Limb; N],
+      value: &[Limb; N],
+      modulus: &[Limb; N],
+      place: Work,
+    ) {
+      if !ZEROED {
+        $unsigned::clear(out);
+      }
+      let modulus = mag_slice(modulus);
+      let value = mag_slice(value);
+      if !$unsigned::rem_takes_work(value, modulus) {
+        $unsigned::neg_mod_into(
+          out.split_at_mut(modulus.len()).0,
+          value,
+          modulus,
+          &mut [],
+          $unsigned::THRESHOLDS,
+        );
+        return;
+      }
+      neg_mod_into_at(out, (value, modulus), place);
     }
 
     $crate::int::limb_layer::work_shells! {
@@ -19631,6 +20489,9 @@ macro_rules! limb_layer {
 
       /// `lhs * rhs` modulo `|modulus|`, placing working space according to `place`.
       fn mul_mod_at;
+
+      /// Writes `lhs * rhs` modulo `|modulus|` into the zeroed `out`.
+      fn mul_mod_into_at;
 
       entry<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N], modulus: &[Limb; N]) {
         let modulus = mag_slice(modulus);
@@ -19648,17 +20509,54 @@ macro_rules! limb_layer {
           return Some($unsigned::mul_mod_one_limb(lhs, rhs, modulus.limb(0)));
         }
       }
-      body(
+      write(
         lhs: $unsigned::MagSlice<'_, true>,
         rhs: $unsigned::MagSlice<'_, true>,
         modulus: $unsigned::MagSlice<'_, true>,
-      ) -> [Limb; N] {
-        |work, t| $unsigned::mul_mod_in(lhs, rhs, modulus, work, t)
+      ) {
+        |out, work, t| $unsigned::mul_mod_into(
+          out.split_at_mut(modulus.len()).0,
+          lhs,
+          rhs,
+          modulus,
+          work,
+          t,
+        )
       }
       need: |t| $unsigned::mul_mod_need(lhs.len(), rhs.len(), modulus.len(), t),
       bound: $unsigned::mul_mod_bound,
       arrays: $unsigned::mul_mod_arrays => 2, 4, 5, 7;
       single: $unsigned::mul_mod_single_arrays(lhs, rhs, modulus),
+    }
+
+    /// Writes `lhs * rhs` modulo nonzero `|modulus|` into `out` (already zeroed when `ZEROED`
+    /// holds).
+    #[inline]
+    pub(crate) fn signed_mul_mod_row_into<const N: usize, const ZEROED: bool>(
+      out: &mut [Limb; N],
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      place: Work,
+    ) {
+      if !ZEROED {
+        $unsigned::clear(out);
+      }
+      let modulus = mag_slice(modulus);
+      if modulus.is_one() {
+        return;
+      }
+      let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
+      if lhs.is_zero() || rhs.is_zero() {
+        return;
+      }
+      if modulus.len() == 1 {
+        if let [low, ..] = out as &mut [Limb] {
+          *low = $unsigned::mul_mod_one_limb_val(lhs, rhs, modulus.limb(0));
+        }
+        return;
+      }
+      mul_mod_into_at(out, (lhs, rhs, modulus), place);
     }
 
     $crate::int::limb_layer::work_shells! {
@@ -19907,6 +20805,96 @@ macro_rules! limb_layer {
       single: pow_mod_single_arrays(base, exp, modulus),
       table: cap,
       heap: { let cap = const { $unsigned::heap_table_limbs($crate::TABLE_BUDGET) }; },
+    }
+
+    $crate::int::limb_layer::work_shells! {
+      in $unsigned;
+
+      mod pow_mod_nonneg;
+
+      /// Writes `base^exp` modulo `|modulus|` for a non-negative `exp` into the zeroed `out`.
+      fn pow_mod_nonneg_into_at;
+
+      write<const N: usize>(
+        base: $unsigned::MagSlice<'_, true>,
+        exp: $unsigned::MagSlice<'_, true>,
+        modulus: $unsigned::MagSlice<'_, true>,
+        t_bits: u32,
+        cap: usize,
+      ) {
+        |out, work, t| {
+          let out_mn = out.split_at_mut(modulus.len()).0;
+          $unsigned::power_into(out_mn, base, exp, modulus, (t_bits, cap), work, t);
+          if negates_power(base, exp) {
+            $unsigned::negate_residue(out_mn, modulus);
+          }
+        }
+      }
+      need: |t| $unsigned::pow_mod_need(base, exp, modulus, (t_bits, cap), t),
+      bound: $unsigned::pow_mod_bound,
+      arrays: $unsigned::pow_mod_arrays => 11, 12, 14, 18, 26, 42, 74;
+      single: match pow_mod_single_arrays(base, exp, modulus) {
+        Some(power) => power,
+        None => [0; N],
+      },
+      table: cap,
+      heap: { let cap = const { $unsigned::heap_table_limbs($crate::TABLE_BUDGET) }; },
+    }
+
+    /// Writes `base^exp` modulo nonzero `|modulus|` for a non-negative `exp` into `out` (already
+    /// zeroed when `ZEROED` holds).
+    #[inline]
+    pub(crate) fn signed_pow_mod_nonneg_row_into<const N: usize, const ZEROED: bool>(
+      out: &mut [Limb; N],
+      base: &[Limb; N],
+      exp: &[Limb; N],
+      modulus: &[Limb; N],
+      place: Work,
+    ) {
+      if !ZEROED {
+        $unsigned::clear(out);
+      }
+      let t_bits = match lowest_one(modulus) {
+        Some(t_bits) => t_bits,
+        None => return,
+      };
+      let modulus = mag_slice(modulus);
+      if modulus.is_one() {
+        return;
+      }
+      let exp = mag_slice(exp);
+      if exp.is_zero() {
+        if let [low, ..] = out as &mut [Limb] {
+          *low = 1;
+        }
+        return;
+      }
+      let base = mag_slice(base);
+      if base.is_zero() {
+        return;
+      }
+      if base.is_one() {
+        if !base.is_negative() || exp.is_even() {
+          if let [low, ..] = out as &mut [Limb] {
+            *low = 1;
+          }
+        } else {
+          let out_mn = out.split_at_mut(modulus.len()).0;
+          out_mn[0] = 1;
+          $unsigned::rsub_mag_assign(out_mn, modulus);
+        }
+        return;
+      }
+      if exp.is_one() && !$unsigned::rem_takes_work(base, modulus) {
+        let out_mn = out.split_at_mut(modulus.len()).0;
+        $unsigned::residue_into(out_mn, base, modulus, &mut [], $unsigned::THRESHOLDS);
+        if base.is_negative() {
+          $unsigned::negate_residue(out_mn, modulus);
+        }
+        return;
+      }
+      let cap = const { $unsigned::table_arrays(N).saturating_mul(N) };
+      pow_mod_nonneg_into_at(out, (base, exp, modulus, t_bits, cap), place);
     }
 
     /// `base^exp` wrapped to `bits` bits, and whether it is outside the range of `bits` bits.

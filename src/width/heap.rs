@@ -137,6 +137,12 @@ macro_rules! destinations {
       crate::int::unsigned::$layer::$name::<$n $(, $($flag),+)?>($($arg),*)
     }
   };
+  (@impl_fn $layer:ident $n:ident [signed] $name:ident $(<$(const $flag:ident: bool),+>)? ($($arg:ident: $ty:ty),*) $(-> $ret:ty)?) => {
+    #[inline]
+    fn $name $(<$(const $flag: bool),+>)? ($($arg: $ty),*) $(-> $ret)? {
+      crate::int::signed::$layer::$name::<$n $(, $($flag),+)?>($($arg),*)
+    }
+  };
 }
 
 destinations!([u8 => b8, u16 => b16, u32 => b32, u64 => b64, u128 => b128] {
@@ -198,6 +204,47 @@ destinations!([u8 => b8, u16 => b16, u32 => b32, u64 => b64, u128 => b128] {
   );
   fn extended_gcd_into_at<const SIGNED: bool, const ZEROED: bool>(
     out: (&mut Self, &mut Self, &mut Self), lhs: &Self, rhs: &Self, place: Work
+  );
+  fn inv_ring_ready(value: &Self, bits: u32) -> bool;
+  fn inv_ring_row_into<const ZEROED: bool>(
+    out: &mut Self, value: &Self, bits: u32, place: Work
+  );
+  fn montgomery_ready(modulus: &Self, inv: u64, bits: u32) -> bool;
+  fn mul_redc_row_into<const ZEROED: bool>(
+    out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, params: (u64, u32), place: Work
+  );
+  fn square_redc_row_into<const ZEROED: bool>(
+    out: &mut Self, value: &Self, modulus: &Self, params: (u64, u32), place: Work
+  );
+  fn add_mod_row_into<const ZEROED: bool>(
+    out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
+  );
+  fn sub_mod_row_into<const ZEROED: bool>(
+    out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
+  );
+  fn neg_mod_row_into<const ZEROED: bool>(
+    out: &mut Self, value: &Self, modulus: &Self, place: Work
+  );
+  fn mul_mod_row_into<const ZEROED: bool>(
+    out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
+  );
+  fn pow_mod_row_into<const ZEROED: bool>(
+    out: &mut Self, base: &Self, exp: &Self, modulus: &Self, place: Work
+  );
+  [signed] fn signed_add_mod_row_into<const ZEROED: bool>(
+    out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
+  );
+  [signed] fn signed_sub_mod_row_into<const ZEROED: bool>(
+    out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
+  );
+  [signed] fn signed_neg_mod_row_into<const ZEROED: bool>(
+    out: &mut Self, value: &Self, modulus: &Self, place: Work
+  );
+  [signed] fn signed_mul_mod_row_into<const ZEROED: bool>(
+    out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
+  );
+  [signed] fn signed_pow_mod_nonneg_row_into<const ZEROED: bool>(
+    out: &mut Self, base: &Self, exp: &Self, modulus: &Self, place: Work
   );
 });
 
@@ -1609,12 +1656,18 @@ macro_rules! heap_storage {
         })
       }
 
-      // The Montgomery rows are reached by no method of `Uint`, whose rows
-      // compute them on the arrays that the operands lend: the core requires them, and each puts
-      // its result in an allocation of its own.
       #[inline]
       fn inv_ring_bits(&self, bits: u32, token: Token) -> Option<Self> {
-        <[L; N] as UintCore>::inv_ring_bits(self.borrow(), bits, token).map(uint)
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as UintCore>::inv_ring_bits(self.borrow(), bits, token).map(Box::new);
+        });
+        if !<[L; N]>::inv_ring_ready(self.borrow(), bits) {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::inv_ring_row_into::<true>(out, self.borrow(), bits, token.place());
+        })
+        .0)
       }
 
       #[inline]
@@ -1626,15 +1679,31 @@ macro_rules! heap_storage {
         bits: u32,
         token: Token,
       ) -> Option<Self> {
-        <[L; N] as UintCore>::mul_redc_bits(
-          self.borrow(),
-          rhs.borrow(),
-          modulus.borrow(),
-          inv,
-          bits,
-          token,
-        )
-        .map(uint)
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as UintCore>::mul_redc_bits(
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            inv,
+            bits,
+            token,
+          )
+          .map(Box::new);
+        });
+        if !<[L; N]>::montgomery_ready(modulus.borrow(), inv, bits) {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::mul_redc_row_into::<true>(
+            out,
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            (inv, bits),
+            token.place(),
+          );
+        })
+        .0)
       }
 
       #[inline]
@@ -1645,37 +1714,148 @@ macro_rules! heap_storage {
         bits: u32,
         token: Token,
       ) -> Option<Self> {
-        <[L; N] as UintCore>::square_redc_bits(self.borrow(), modulus.borrow(), inv, bits, token)
-          .map(uint)
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as UintCore>::square_redc_bits(
+            self.borrow(),
+            modulus.borrow(),
+            inv,
+            bits,
+            token,
+          )
+          .map(Box::new);
+        });
+        if !<[L; N]>::montgomery_ready(modulus.borrow(), inv, bits) {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::square_redc_row_into::<true>(
+            out,
+            self.borrow(),
+            modulus.borrow(),
+            (inv, bits),
+            token.place(),
+          );
+        })
+        .0)
       }
 
       #[inline]
       fn add_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
-        <[L; N] as UintCore>::add_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
-          .map(uint)
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as UintCore>::add_mod(
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token,
+          )
+          .map(Box::new);
+        });
+        if <[L; N] as UintCore>::is_zero(modulus.borrow(), Token::new()) {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::add_mod_row_into::<true>(
+            out,
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token.place(),
+          );
+        })
+        .0)
       }
 
       #[inline]
       fn sub_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
-        <[L; N] as UintCore>::sub_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
-          .map(uint)
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as UintCore>::sub_mod(
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token,
+          )
+          .map(Box::new);
+        });
+        if <[L; N] as UintCore>::is_zero(modulus.borrow(), Token::new()) {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::sub_mod_row_into::<true>(
+            out,
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token.place(),
+          );
+        })
+        .0)
       }
 
       #[inline]
       fn mul_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
-        <[L; N] as UintCore>::mul_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
-          .map(uint)
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as UintCore>::mul_mod(
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token,
+          )
+          .map(Box::new);
+        });
+        if <[L; N] as UintCore>::is_zero(modulus.borrow(), Token::new()) {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::mul_mod_row_into::<true>(
+            out,
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token.place(),
+          );
+        })
+        .0)
       }
 
       #[inline]
       fn neg_mod(&self, modulus: &Self, token: Token) -> Option<Self> {
-        <[L; N] as UintCore>::neg_mod(self.borrow(), modulus.borrow(), token).map(uint)
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as UintCore>::neg_mod(self.borrow(), modulus.borrow(), token)
+            .map(Box::new);
+        });
+        if <[L; N] as UintCore>::is_zero(modulus.borrow(), Token::new()) {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::neg_mod_row_into::<true>(out, self.borrow(), modulus.borrow(), token.place());
+        })
+        .0)
       }
 
       #[inline]
       fn pow_mod(&self, exp: &Self, modulus: &Self, token: Token) -> Option<Self> {
-        <[L; N] as UintCore>::pow_mod(self.borrow(), exp.borrow(), modulus.borrow(), token)
-          .map(uint)
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as UintCore>::pow_mod(
+            self.borrow(),
+            exp.borrow(),
+            modulus.borrow(),
+            token,
+          )
+          .map(Box::new);
+        });
+        if <[L; N] as UintCore>::is_zero(modulus.borrow(), Token::new()) {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::pow_mod_row_into::<true>(
+            out,
+            self.borrow(),
+            exp.borrow(),
+            modulus.borrow(),
+            token.place(),
+          );
+        })
+        .0)
       }
 
       #[inline]
@@ -2077,31 +2257,135 @@ macro_rules! heap_storage {
 
       #[inline]
       fn add_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
-        <[L; N] as IntCore>::add_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
-          .map(int)
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as IntCore>::add_mod(
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token,
+          )
+          .map(Box::new);
+        });
+        if <[L; N] as IntCore>::is_zero(modulus.borrow(), Token::new()) {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::signed_add_mod_row_into::<true>(
+            out,
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token.place(),
+          );
+        })
+        .0)
       }
 
       #[inline]
       fn sub_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
-        <[L; N] as IntCore>::sub_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
-          .map(int)
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as IntCore>::sub_mod(
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token,
+          )
+          .map(Box::new);
+        });
+        if <[L; N] as IntCore>::is_zero(modulus.borrow(), Token::new()) {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::signed_sub_mod_row_into::<true>(
+            out,
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token.place(),
+          );
+        })
+        .0)
       }
 
       #[inline]
       fn mul_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
-        <[L; N] as IntCore>::mul_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
-          .map(int)
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as IntCore>::mul_mod(
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token,
+          )
+          .map(Box::new);
+        });
+        if <[L; N] as IntCore>::is_zero(modulus.borrow(), Token::new()) {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::signed_mul_mod_row_into::<true>(
+            out,
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token.place(),
+          );
+        })
+        .0)
       }
 
       #[inline]
       fn neg_mod(&self, modulus: &Self, token: Token) -> Option<Self> {
-        <[L; N] as IntCore>::neg_mod(self.borrow(), modulus.borrow(), token).map(int)
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as IntCore>::neg_mod(self.borrow(), modulus.borrow(), token)
+            .map(Box::new);
+        });
+        if <[L; N] as IntCore>::is_zero(modulus.borrow(), Token::new()) {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::signed_neg_mod_row_into::<true>(
+            out,
+            self.borrow(),
+            modulus.borrow(),
+            token.place(),
+          );
+        })
+        .0)
       }
 
       #[inline]
       fn pow_mod(&self, exp: &Self, modulus: &Self, token: Token) -> Option<Option<Self>> {
-        <[L; N] as IntCore>::pow_mod(self.borrow(), exp.borrow(), modulus.borrow(), token)
-          .map(|power| power.map(int))
+        if <[L; N] as IntCore>::is_zero(modulus.borrow(), Token::new()) {
+          return None;
+        }
+        if <[L; N] as IntCore>::is_negative(exp.borrow(), Token::new()) {
+          return <[L; N] as IntCore>::pow_mod(
+            self.borrow(),
+            exp.borrow(),
+            modulus.borrow(),
+            token,
+          )
+          .map(|power| power.map(int));
+        }
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as IntCore>::pow_mod(
+            self.borrow(),
+            exp.borrow(),
+            modulus.borrow(),
+            token,
+          )
+          .map(|power| power.map(Box::new));
+        });
+        Some(Some($build(L::ZERO, |out| {
+          <[L; N]>::signed_pow_mod_nonneg_row_into::<true>(
+            out,
+            self.borrow(),
+            exp.borrow(),
+            modulus.borrow(),
+            token.place(),
+          );
+        })
+        .0))
       }
 
       #[inline]
@@ -2175,6 +2459,10 @@ macro_rules! heap_storage {
     if const { size_of::<[L; N]>() <= 64 && stages_box::<[L; N]>() } $body
   };
   (@short_gcd shared, $body:block) => {};
+  (@short_mod in_place, $body:block) => {
+    if const { size_of::<[L; N]>() <= 64 && stages_box::<[L; N]>() } $body
+  };
+  (@short_mod shared, $body:block) => {};
   (@short_gcd_triple in_place, $body:block) => {
     if const {
       size_of::<[L; N]>() <= 16 && size_of::<[L; N]>().saturating_mul(3) <= BOX_INLINE_BYTES

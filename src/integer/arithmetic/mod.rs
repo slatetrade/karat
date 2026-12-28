@@ -1744,6 +1744,9 @@ macro_rules! uint_math_table {
       /// Runs in variable time; for secret values, use a constant-time crate such as
       /// `crypto-bigint`.
       fn inv_ring(&self) -> Option<Self>
+        => storage {
+          self.repr.inv_ring_bits(Self::BITS, Token::with_heap(Self::HEAP)).map(Self::wrap)
+        }
         = prim inv_ring_bits(self; Self::BITS) as inverse {
           match inverse {
             Some(inverse) => Some(Self::of(&inverse)),
@@ -1767,6 +1770,18 @@ macro_rules! uint_math_table {
       /// [`checked_mul_redc`](Self::checked_mul_redc) returns `None` instead.
       #[track_caller]
       fn mul_redc(&self, rhs: &Self, modulus: &Self, inv: u64) -> Self
+        => storage {
+          match self.repr.mul_redc_bits(
+            &rhs.repr,
+            &modulus.repr,
+            inv,
+            Self::BITS,
+            Token::with_heap(Self::HEAP),
+          ) {
+            Some(product) => Self::wrap(product),
+            None => $crate::integer::arithmetic::domain::montgomery_inverse(),
+          }
+        }
         = prim mul_redc_bits(self, rhs, modulus; inv, Self::BITS) as product {
           match product {
             Some(product) => Self::of(&product),
@@ -1777,6 +1792,12 @@ macro_rules! uint_math_table {
       /// Checked Montgomery product: the product of [`mul_redc`](Self::mul_redc), or `None` where
       /// it panics, if `inv` does not belong to `modulus`, as for every even modulus.
       fn checked_mul_redc(&self, rhs: &Self, modulus: &Self, inv: u64) -> Option<Self>
+        => storage {
+          self
+            .repr
+            .mul_redc_bits(&rhs.repr, &modulus.repr, inv, Self::BITS, Token::with_heap(Self::HEAP))
+            .map(Self::wrap)
+        }
         = prim mul_redc_bits(self, rhs, modulus; inv, Self::BITS) as product {
           match product {
             Some(product) => Some(Self::of(&product)),
@@ -1795,6 +1816,17 @@ macro_rules! uint_math_table {
       /// [`checked_square_redc`](Self::checked_square_redc) returns `None` instead.
       #[track_caller]
       fn square_redc(&self, modulus: &Self, inv: u64) -> Self
+        => storage {
+          match self.repr.square_redc_bits(
+            &modulus.repr,
+            inv,
+            Self::BITS,
+            Token::with_heap(Self::HEAP),
+          ) {
+            Some(square) => Self::wrap(square),
+            None => $crate::integer::arithmetic::domain::montgomery_inverse(),
+          }
+        }
         = prim square_redc_bits(self, modulus; inv, Self::BITS) as square {
           match square {
             Some(square) => Self::of(&square),
@@ -1805,6 +1837,12 @@ macro_rules! uint_math_table {
       /// Checked Montgomery square: the square of [`square_redc`](Self::square_redc), or `None`
       /// where it panics, if `inv` does not belong to `modulus`, as for every even modulus.
       fn checked_square_redc(&self, modulus: &Self, inv: u64) -> Option<Self>
+        => storage {
+          self
+            .repr
+            .square_redc_bits(&modulus.repr, inv, Self::BITS, Token::with_heap(Self::HEAP))
+            .map(Self::wrap)
+        }
         = prim square_redc_bits(self, modulus; inv, Self::BITS) as square {
           match square {
             Some(square) => Some(Self::of(&square)),
