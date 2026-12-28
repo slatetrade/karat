@@ -300,7 +300,9 @@ where
 
   fn with_bytes<T>(&self, f: impl FnOnce(&[u8]) -> T) -> T {
     // A sealed decimal storage holds at most 1024 bits, followed here by a u16.
-    let mut buf = [0; 128 + 2];
+    const CAPACITY: usize = 128 + 2;
+    const { assert!(Self::LEN <= CAPACITY) };
+    let mut buf = [0; CAPACITY];
     let (value, scale) = buf[..Self::LEN].split_at_mut(Self::LEN - 2);
     self
       .value()

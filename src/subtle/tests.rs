@@ -1,9 +1,38 @@
 use core::fmt::Debug;
 
-use typenum::{U0, U7, U8, U9, U16, U65, U128, U256};
+use ::subtle::ConditionallyNegatable;
+use typenum::{U0, U7, U8, U9, U16, U65, U128, U197, U256};
 
 use super::*;
-use crate::{bigint::floats::Words, i0, i7, u0, u7};
+use crate::{FitsBits, bigint::floats::Words, i0, i7, u0, u7};
+
+// If the trait applies, both impls supply item and its type argument is ambiguous.
+macro_rules! assert_not_implemented {
+  ($($ty:ty: $bound:path;)+) => {$(
+    const _: fn() = || {
+      trait Once<A> {
+        fn item() {}
+      }
+      impl<T> Once<()> for T {}
+      impl<T: $bound> Once<u8> for T {}
+      let _ = <$ty as Once<_>>::item;
+    };
+  )+};
+}
+
+assert_not_implemented! {
+  i7: ConditionallySelectable;
+  Int<U256>: ConditionallySelectable;
+  NonZeroInt<U7>: ConditionallySelectable;
+  NonZeroInt<U256>: ConditionallySelectable;
+  Int<U256>: ConditionallyNegatable;
+  NonZeroInt<U256>: ConditionallyNegatable;
+  Uint<U256>: ConditionallyNegatable;
+  NonZeroUint<U256>: ConditionallyNegatable;
+  FixedBits<U256>: ConditionallyNegatable;
+  FixedBytes<U256>: ConditionallyNegatable;
+  FixedHash<U256>: ConditionallyNegatable;
+}
 
 fn equality<T: ConstantTimeEq + Eq>(a: &T, b: &T) {
   assert!(bool::from(a.ct_eq(a)));
@@ -38,13 +67,14 @@ fn order<T: ConstantTimeLess + Ord>(a: &T, b: &T) {
 #[test]
 fn native_and_empty() {
   order(&u0::ZERO, &u0::ZERO);
-  select(i0::ZERO, i0::ZERO);
+  equality(&i0::ZERO, &i0::ZERO);
   select(FixedBytes::<U0>::ZERO, FixedBytes::<U0>::ZERO);
   select(u7::ZERO, u7::MAX);
-  select(i7::MIN, i7::MAX);
-  select(NonZeroInt::<U7>::MIN, NonZeroInt::<U7>::MAX);
+  equality(&i7::MIN, &i7::MAX);
+  select(i7::MIN.cast_unsigned(), i7::MAX.cast_unsigned());
+  equality(&NonZeroInt::<U7>::MIN, &NonZeroInt::<U7>::MAX);
   select(NonZeroUint::<U128>::MIN, NonZeroUint::<U128>::MAX);
-  select(Int::<U128>::MIN, Int::<U128>::MAX);
+  equality(&Int::<U128>::MIN, &Int::<U128>::MAX);
   select(FixedBits::<U9>::ZERO, FixedBits::from_uint(Uint::<U9>::MAX));
   let a = FixedBytes::<U9>::ZERO;
   let b = FixedBytes::<U9>::try_from_slice(&[1, 0]).unwrap();
@@ -65,7 +95,7 @@ fn every_byte_pair_and_every_short_word() {
     let y = Uint::<U8>::new(b);
     order(&x, &y);
     select(x, y);
-    select(Int::<U8>::new(a as i8), Int::<U8>::new(b as i8));
+    equality(&Int::<U8>::new(a as i8), &Int::<U8>::new(b as i8));
     let x = Uint::<U16, [u8; 2]>::from_limbs([b, a]);
     let y = Uint::<U16, [u8; 2]>::from_limbs([a, b]);
     order(&x, &y);
@@ -95,7 +125,10 @@ fn highest_difference_wins() {
     let b = Uint::<U256>::from_limbs(other);
     order(&a, &b);
     select(a, b);
-    select(Int::<U256>::from_limbs(raw), Int::<U256>::from_limbs(other));
+    equality(
+      &Int::<U256>::from_limbs(raw),
+      &Int::<U256>::from_limbs(other),
+    );
     select(FixedBits::from_uint(a), FixedBits::from_uint(b));
     select(
       FixedHash::<U256>::from_be_bytes(a.to_be_bytes::<32>()),
@@ -113,13 +146,67 @@ fn array_limbs() {
       type S = Int<U256, R>;
       order(&U::ZERO, &U::MAX);
       select(U::ONE, U::MAX);
-      select(S::MIN, S::MAX);
-      select(NonZeroInt::<U256, R>::MIN, NonZeroInt::<U256, R>::MAX);
+      equality(&S::MIN, &S::MAX);
+      equality(&NonZeroInt::<U256, R>::MIN, &NonZeroInt::<U256, R>::MAX);
       select(FixedBytes::<U256, R>::ZERO, FixedBytes::<U256, R>::repeat_byte(0xff));
       select(FixedHash::<U256, R>::ZERO, FixedHash::<U256, R>::repeat_byte(0x80));
     })+};
   }
   limbs!(u8; 32, u16; 16, u32; 8, u64; 4, u128; 2);
+}
+
+fn flip_each_bit<R: UintRepr + IntRepr + BytesRepr>()
+where
+  U197: FitsBits<R> + FitsBytes<R>,
+{
+  use crate::{FixedByteSeq, IntegerBytes};
+
+  fn different<T: ConstantTimeEq>(a: &T, b: &T) {
+    assert!(bool::from(b.ct_eq(b)));
+    assert!(!bool::from(a.ct_eq(b)));
+    assert!(bool::from(b.ct_ne(a)));
+  }
+
+  // Starting with two set bits keeps both operands nonzero even when one bit is cleared.
+  let mut initial = [0u8; 25];
+  initial[24] = 3;
+  let unsigned = Uint::<U197, R>::checked_from_be_slice(&initial).unwrap();
+  let signed = Int::<U197, R>::checked_from_be_slice(&initial).unwrap();
+  let nonzero_u =
+    NonZeroUint::<U197, <R as UintRepr>::NonZero>::try_from(unsigned.clone()).unwrap();
+  let nonzero_i = NonZeroInt::<U197, <R as IntRepr>::NonZero>::try_from(signed.clone()).unwrap();
+  let bits = FixedBits::from_uint(unsigned);
+  let hash = FixedHash::from_fixed_bytes(FixedBytes::<U197, R>::try_from_slice(&initial).unwrap());
+  for bit in 0..197 {
+    let mut changed = initial;
+    changed[24 - bit / 8] ^= 1 << (bit % 8);
+    let u = FixedBits::from_uint(Uint::<U197, R>::checked_from_be_slice(&changed).unwrap());
+    // Flipping bit 196 sets the sign, which must extend through the unused storage bits.
+    let i = Int::<U197, R>::wrapping_from_be_slice(&changed);
+    let h = FixedHash::from_fixed_bytes(FixedBytes::<U197, R>::try_from_slice(&changed).unwrap());
+    order(bits.as_uint(), u.as_uint());
+    different(&bits, &u);
+    different(&signed, &i);
+    different(hash.as_fixed_bytes(), h.as_fixed_bytes());
+    different(&hash, &h);
+    different(
+      &nonzero_u,
+      &NonZeroUint::<U197, <R as UintRepr>::NonZero>::try_from(u.into_uint()).unwrap(),
+    );
+    different(
+      &nonzero_i,
+      &NonZeroInt::<U197, <R as IntRepr>::NonZero>::try_from(i).unwrap(),
+    );
+  }
+}
+
+#[test]
+fn partial_top_limb_differences() {
+  flip_each_bit::<[u8; 25]>();
+  flip_each_bit::<[u16; 13]>();
+  flip_each_bit::<[u32; 7]>();
+  flip_each_bit::<[u64; 4]>();
+  flip_each_bit::<[u128; 2]>();
 }
 
 #[cfg(any(
@@ -131,6 +218,7 @@ fn array_limbs() {
 fn heap_comparisons() {
   macro_rules! heap {
     ($ptr:ident) => {{
+      flip_each_bit::<$ptr<[u16; 13]>>();
       type R = $ptr<[u64; 4]>;
       type U = Uint<U256, R>;
       type S = Int<U256, R>;

@@ -198,6 +198,15 @@ pub struct CheckedValue<'a, T> {
   kind: PhantomData<fn() -> T>,
 }
 
+impl<T> Clone for CheckedValue<'_, T> {
+  #[inline]
+  fn clone(&self) -> Self {
+    *self
+  }
+}
+
+impl<T> Copy for CheckedValue<'_, T> {}
+
 impl<T: ArchiveValue> ArchivedValue<T> {
   /// Borrows the entire field, including any invalid bits.
   #[must_use]
