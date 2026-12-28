@@ -4254,31 +4254,6 @@ macro_rules! limb_layer {
       carry
     }
 
-    /// `divide_schoolbook` for a two-limb normalized divisor: `quotient_limb` gives each quotient
-    /// limb and two-limb remainder directly, with no low limbs to subtract or add back.
-    const fn divide_schoolbook_2(np: &mut [Limb], d1: Limb, d0: Limb, v: Limb) -> Limb {
-      let nn = np.len();
-      let mut r1 = np[nn - 1];
-      let mut r0 = np[nn - 2];
-      let top = r1 > d1 || (r1 == d1 && r0 >= d0);
-      if top {
-        let (low, borrow) = r0.overflowing_sub(d0);
-        r0 = low;
-        r1 = r1 - d1 - borrow as Limb;
-      }
-      let mut j = nn - 2;
-      while j > 0 {
-        j -= 1;
-        let (quotient, next_r1, next_r0) = quotient_limb(r1, r0, np[j], d1, d0, v);
-        np[j + 2] = quotient;
-        r1 = next_r1;
-        r0 = next_r0;
-      }
-      np[0] = r0;
-      np[1] = r1;
-      top as Limb
-    }
-
     /// Divides the `np.len()` limbs of `np` by the `dp.len()` limbs of `dp`, whose top limb has its
     /// high bit set, with `v` the reciprocal of `dp`'s top two limbs. Leaves the remainder in the
     /// low `dp.len()` limbs of `np` and quotient limb `j` in `np[dp.len() + j]`, for each `j` below
@@ -4287,9 +4262,6 @@ macro_rules! limb_layer {
     /// `np.len() >= dp.len()`.
     const fn divide_schoolbook(np: &mut [Limb], dp: &[Limb], v: Limb) -> Limb {
       let (nn, dn) = (np.len(), dp.len());
-      if dn == 2 {
-        return divide_schoolbook_2(np, dp[1], dp[0], v);
-      }
       let (d1, d0) = (dp[dn - 1], dp[dn - 2]);
       // The top `dn` limbs, below `2 * dp`, lose `dp` once if they are not below it. Each window
       // below then has its top `dn` limbs below `dp`, so its quotient limb fits, and no limb above
@@ -5588,7 +5560,7 @@ macro_rules! limb_layer {
       true
     }
 
-    const fn small_div_rem_takes_work<const N: usize>(
+    const fn small_takes_work<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
       ln: usize,
@@ -5600,259 +5572,186 @@ macro_rules! limb_layer {
             && rhs[dn - 1].leading_zeros() >= lhs[ln - 1].leading_zeros() + Limb::BITS / 2))
     }
 
-    const fn small_div_rem_carries<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
+    /// `a - digit * b` over the low `dn` limbs, written into `r` if `R`: the borrow, and whether
+    /// every limb is zero.
+    #[inline(always)]
+    const fn small_submul<const N: usize, const R: bool>(
+      r: &mut [Limb],
+      a: &[Limb; N],
+      b: &[Limb; N],
+      dn: usize,
+      digit: Limb,
+    ) -> (Limb, bool) {
+      let mut carry: Limb = 0;
+      let mut any: Limb = 0;
+      let mut i = 0;
+      while i < dn && i < N {
+        let (low, high) = $carrying_mul_add(digit, b[i], carry, !a[i]);
+        if R {
+          r[i] = !low;
+        }
+        any |= !low;
+        carry = high;
+        i += 1;
+      }
+      (carry, any == 0)
+    }
+
+    /// The schoolbook division in three arrays on the stack.
+    #[cfg(not(target_pointer_width = "16"))]
+    #[inline(never)]
+    const fn small_long<const N: usize, const Q: bool, const R: bool>(
+      q: &mut [Limb],
+      r: &mut [Limb],
+      a: &[Limb; N],
+      b: &[Limb; N],
       ln: usize,
       dn: usize,
     ) -> bool {
-      lhs[ln - 1].leading_zeros() < rhs[dn - 1].leading_zeros()
-    }
-
-    const fn small_div_rem_short<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      ln: usize,
-      dn: usize,
-    ) -> ([Limb; N], [Limb; N]) {
-      debug_assert!(dn >= 1);
-      if dn == 1 {
-        let (quotient, remainder) = div_rem_limb_below(lhs, ln, rhs[0]);
-        let mut wide = [0; N];
-        wide[0] = remainder;
-        return (quotient, wide);
-      }
-      if ln < dn {
-        return ([0; N], *lhs);
-      }
-      let (dividend_zeros, divisor_zeros) =
-        (lhs[ln - 1].leading_zeros(), rhs[dn - 1].leading_zeros());
-      if divisor_zeros < dividend_zeros
-        || (divisor_zeros == dividend_zeros && matches!(cmp_below(lhs, rhs, dn), Ordering::Less))
-      {
-        return ([0; N], *lhs);
-      }
-      if divisor_zeros == dividend_zeros {
-        return (one(), overflowing_sub(lhs, rhs).0);
-      }
-      let mut estimate = top_bits(lhs[ln - 1], lhs[ln - 2], dividend_zeros)
-        / top_bits(rhs[dn - 1], rhs[dn - 2], dividend_zeros);
-      let mut remainder = *lhs;
-      if submul_limb(&mut remainder, 0, rhs, dn, estimate) != 0 {
-        estimate -= 1;
-        let carry = add_back(&mut remainder, 0, rhs.split_at(dn).0);
-        debug_assert!(carry, "the add-back cancels the borrow");
-      }
-      let mut quotient = [0; N];
-      quotient[0] = estimate;
-      (quotient, remainder)
-    }
-
-    const fn small_div_rem_in<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      ln: usize,
-      dn: usize,
-      work: &mut [Limb],
-    ) -> ([Limb; N], [Limb; N]) {
-      debug_assert!(
-        work.len() >= div_rem_need(ln, dn, small_div_rem_carries(lhs, rhs, ln, dn), PLAIN),
-        "the working space is short"
-      );
-      let (np, rest) = work.split_at_mut(ln + 1);
+      let mut work: [[Limb; N]; 3] = [[0; N]; 3];
+      let (np, rest) = work.as_flattened_mut().split_at_mut(ln + 1);
       let (dp, _) = rest.split_at_mut(dn);
-      let shift = rhs[dn - 1].leading_zeros();
-      let lost = shift_left_into(dp, rhs, dn, shift);
+      let shift = b[dn - 1].leading_zeros();
+      let lost = shift_left_into(dp, b, dn, shift);
       debug_assert!(lost == 0, "normalization dropped divisor bits");
-      let top = shift_left_into(np, lhs, ln, shift);
+      let top = shift_left_into(np, a, ln, shift);
       np[ln] = top;
       let nn = if top != 0 { ln + 1 } else { ln };
       let (np, _) = np.split_at_mut(nn);
       let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
-      let mut quotient = [0; N];
-      let qn = nn - dn;
       let high = divide_schoolbook(np, dp, v);
-      let mut j = 0;
-      while j < qn {
-        quotient[j] = np[dn + j];
-        j += 1;
-      }
-      quotient[qn] = high;
-      (quotient, shift_right_from::<N>(np, dn, shift))
-    }
-
-    #[cfg(not(target_pointer_width = "16"))]
-    #[inline(never)]
-    const fn small_div_rem_shifted<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      ln: usize,
-      dn: usize,
-    ) -> ([Limb; N], [Limb; N]) {
-      let mut work: [[Limb; N]; 3] = [[0; N]; 3];
-      small_div_rem_in(lhs, rhs, ln, dn, work.as_flattened_mut())
-    }
-
-    #[cfg(target_pointer_width = "16")]
-    #[inline(never)]
-    const fn small_div_rem_shifted<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      ln: usize,
-      dn: usize,
-    ) -> ([Limb; N], [Limb; N]) {
-      let mut work: [Limb; 192 / LIMB_BYTES] = [0; 192 / LIMB_BYTES];
-      small_div_rem_in(lhs, rhs, ln, dn, &mut work)
-    }
-
-    #[inline(never)]
-    const fn small_div_rem_work<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      ln: usize,
-      dn: usize,
-    ) -> ([Limb; N], [Limb; N]) {
-      if rhs[dn - 1].leading_zeros() == 0 {
-        // Already normalized: divide in place in a copy of `lhs`, using `rhs[..dn]` directly.
-        let mut rem = *lhs;
-        let dp = rhs.split_at(dn).0;
-        let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
-        let qn = ln - dn;
-        let high = divide_schoolbook(rem.split_at_mut(ln).0, dp, v);
-        let mut quotient = [0; N];
+      let (rem, digits) = np.split_at(dn);
+      if Q {
         let mut j = 0;
-        while j < qn {
-          quotient[j] = rem[dn + j];
-          rem[dn + j] = 0;
+        while j < digits.len() {
+          q[j] = digits[j];
           j += 1;
         }
-        quotient[qn] = high;
-        return (quotient, rem);
+        q[digits.len()] = high;
       }
-      small_div_rem_shifted(lhs, rhs, ln, dn)
+      if R {
+        right_shift_run(r.split_at_mut(dn).0, rem, 0, shift);
+      }
+      zero_limbs(rem) == dn
     }
 
-    /// Unsigned quotient and remainder on magnitudes for widths up to 512 bits.
-    /// Requires `N >= 2` and `dn >= 1`.
-    #[inline]
-    const fn small_div_rem<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
+    /// The schoolbook division in a 192-byte work buffer on 16-bit targets.
+    #[cfg(target_pointer_width = "16")]
+    #[inline(never)]
+    const fn small_long<const N: usize, const Q: bool, const R: bool>(
+      q: &mut [Limb],
+      r: &mut [Limb],
+      a: &[Limb; N],
+      b: &[Limb; N],
+      ln: usize,
       dn: usize,
-    ) -> ([Limb; N], [Limb; N]) {
-      let ln = significant_limbs(lhs);
-      if !small_div_rem_takes_work(lhs, rhs, ln, dn) {
-        return small_div_rem_short(lhs, rhs, ln, dn);
-      }
-      small_div_rem_work(lhs, rhs, ln, dn)
-    }
-
-    const fn round_small_tie<const N: usize>(
-      q: &[Limb; N],
-      r: &[Limb; N],
-      d: &[Limb; N],
-      negative: bool,
-      rm: RoundingMode,
     ) -> bool {
-      let half = if needs_half(DivMode::Round(rm)) {
-        compare_half::<false, false>(MagSlice::plain(r), MagSlice::plain(d))
-      } else {
-        Ordering::Less
-      };
-      round_increment(q.as_slice(), negative, rm, half)
+      let mut work: [Limb; 192 / LIMB_BYTES] = [0; 192 / LIMB_BYTES];
+      let (np, rest) = work.split_at_mut(ln + 1);
+      let (dp, _) = rest.split_at_mut(dn);
+      let shift = b[dn - 1].leading_zeros();
+      let lost = shift_left_into(dp, b, dn, shift);
+      debug_assert!(lost == 0, "normalization dropped divisor bits");
+      let top = shift_left_into(np, a, ln, shift);
+      np[ln] = top;
+      let nn = if top != 0 { ln + 1 } else { ln };
+      let (np, _) = np.split_at_mut(nn);
+      let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
+      let high = divide_schoolbook(np, dp, v);
+      let (rem, digits) = np.split_at(dn);
+      if Q {
+        let mut j = 0;
+        while j < digits.len() {
+          q[j] = digits[j];
+          j += 1;
+        }
+        q[digits.len()] = high;
+      }
+      if R {
+        right_shift_run(r.split_at_mut(dn).0, rem, 0, shift);
+      }
+      zero_limbs(rem) == dn
     }
 
-    #[inline]
-    const fn round_small_quotient<const N: usize>(
-      q: &mut [Limb; N],
-      r: &[Limb; N],
-      d: &[Limb; N],
-      negative: bool,
-      rm: RoundingMode,
+    /// Divides magnitudes of at most 64 bytes, of `dn` significant limbs in the divisor, and writes
+    /// the quotient if `Q` and the remainder if `R` into the caller's zeroed limbs. Tells whether
+    /// the division is exact.
+    const fn small_divide<const N: usize, const Q: bool, const R: bool>(
+      q: &mut [Limb],
+      r: &mut [Limb],
+      a: &[Limb; N],
+      b: &[Limb; N],
+      dn: usize,
     ) -> bool {
-      let away = match rm {
-        RoundingMode::Up => true,
-        RoundingMode::Down => false,
-        RoundingMode::Ceiling => !negative,
-        RoundingMode::Floor => negative,
-        _ => round_small_tie(q, r, d, negative, rm),
-      };
-      if away {
-        let carry = increment(q, 1);
-        debug_assert!(!carry);
+      let ln = significant_limbs(a);
+      if small_takes_work(a, b, ln, dn) {
+        return small_long::<N, Q, R>(q, r, a, b, ln, dn);
       }
-      away
-    }
-
-    #[inline]
-    const fn small_division_signed<const N: usize, const REM: bool>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-      mode: DivMode,
-    ) -> Result<([Limb; N], [Limb; N], DivFlags), DivError> {
-      let a_neg = limbs_fill(lhs, true) != 0;
-      let b_neg = limbs_fill(rhs, true) != 0;
-      let a_mag = if a_neg {
-        let mut m = *lhs;
-        negate_in_place(&mut m);
-        m
-      } else {
-        *lhs
-      };
-      let b_mag = if b_neg {
-        let mut m = *rhs;
-        negate_in_place(&mut m);
-        m
-      } else {
-        *rhs
-      };
-      let dn = significant_limbs(&b_mag);
-      if dn == 0 {
-        return Err(DivError::Zero);
-      }
-      if a_neg
-        && b_neg
-        && dn == 1
-        && b_mag[0] == 1
-        && significant_bits(&a_mag, significant_limbs(&a_mag)) == bits as u64
-      {
-        return Err(DivError::Overflow);
-      }
-      let (mut q, mut r) = small_div_rem(&a_mag, &b_mag, dn);
-      let exact = is_zero(&r);
-      let euclid = matches!(mode, DivMode::Euclid) && a_neg && !exact;
-      let negative = a_neg != b_neg;
-      let away = if euclid {
-        let carry = increment(&mut q, 1);
-        debug_assert!(!carry);
-        true
-      } else if !exact && let DivMode::Round(rm) = mode {
-        round_small_quotient(&mut q, &r, &b_mag, negative, rm)
-      } else {
-        false
-      };
-      if negative {
-        negate_in_place(&mut q);
-      }
-      if REM {
-        if euclid {
-          rsub_mag_assign(&mut r, MagSlice::<false>::plain(&b_mag));
-        } else if !exact && a_neg && !matches!(mode, DivMode::Multiple) {
-          negate_in_place(&mut r);
+      if ln >= dn {
+        if dn == 1 {
+          let value = MagSlice::plain(a.split_at(ln).0);
+          let (rem, _) = divide_word::<false, Q, false, true>(q, value, b[0]);
+          if R {
+            r[0] = rem;
+          }
+          return rem == 0;
+        }
+        // From here on the dividend has as many limbs as the divisor.
+        let (x, y) = (a[ln - 1].leading_zeros(), b[dn - 1].leading_zeros());
+        if x == y {
+          let order = cmp_below(a, b, dn);
+          if !matches!(order, Ordering::Less) {
+            if Q {
+              q[0] = 1;
+            }
+            if R {
+              let mut borrow = false;
+              let mut i = 0;
+              while i < dn && i < N {
+                (r[i], borrow) = add_sub_word::<true>(a[i], b[i], borrow);
+                i += 1;
+              }
+            }
+            return matches!(order, Ordering::Equal);
+          }
+        } else if x < y {
+          let mut digit =
+            top_bits(a[ln - 1], a[ln - 2], x) / top_bits(b[dn - 1], b[dn - 2], x);
+          let (borrow, mut exact) = small_submul::<N, R>(r, a, b, dn, digit);
+          if borrow != 0 {
+            // The digit was one too many, which is rare.
+            digit -= 1;
+            exact = small_submul::<N, R>(r, a, b, dn, digit).1;
+          }
+          if Q {
+            q[0] = digit;
+          }
+          return exact;
         }
       }
-      Ok((q, r, DivFlags { exact, away }))
+      // The dividend is below the divisor.
+      if R {
+        copy_limbs(r, a.as_slice());
+      }
+      ln == 0
     }
 
-    /// Signed or unsigned division on small arrays up to 512 bits, matching `division_into`.
+    /// One division of at most 64 bytes, as `division_into` does it: writes the quotient if `Q` and
+    /// the remainder if `R` into the caller's zeroed arrays, and leaves the other one alone.
     #[inline]
-    pub(super) const fn small_division<const N: usize, const SIGNED: bool, const REM: bool>(
+    pub(super) const fn small_into<
+      const N: usize,
+      const SIGNED: bool,
+      const Q: bool,
+      const R: bool,
+    >(
+      q: &mut [Limb; N],
+      r: &mut [Limb; N],
       lhs: &[Limb; N],
       rhs: &[Limb; N],
       bits: u32,
       mode: DivMode,
-    ) -> Result<([Limb; N], [Limb; N], DivFlags), DivError> {
+    ) -> Result<DivFlags, DivError> {
       if const { N == 0 } {
         return Err(DivError::Zero);
       }
@@ -5869,56 +5768,126 @@ macro_rules! limb_layer {
         if a_neg && b_neg && b_mag == 1 && Limb::BITS - a_mag.leading_zeros() == bits {
           return Err(DivError::Overflow);
         }
-        let mut q = a_mag / b_mag;
-        let mut r = a_mag % b_mag;
-        let exact = r == 0;
+        let mut quo = a_mag / b_mag;
+        let mut rem = a_mag % b_mag;
+        let exact = rem == 0;
         let euclid = SIGNED && matches!(mode, DivMode::Euclid) && a_neg && !exact;
         let negative = SIGNED && (a_neg != b_neg);
         let mut away = euclid;
         if let (false, DivMode::Round(rm)) = (exact, mode) {
-          away = $crate::int::$limb::rounds_away(q, r, b_mag, negative, rm);
+          away = $crate::int::$limb::rounds_away(quo, rem, b_mag, negative, rm);
         }
+        if Q {
+          if away {
+            quo += 1;
+          }
+          if negative {
+            quo = quo.wrapping_neg();
+          }
+          q[0] = quo;
+        }
+        if R {
+          if euclid {
+            rem = b_mag - rem;
+          } else if !exact && a_neg && !matches!(mode, DivMode::Multiple) {
+            rem = rem.wrapping_neg();
+          }
+          r[0] = rem;
+        }
+        return Ok(DivFlags { exact, away });
+      }
+      // The top limb of the dividend below that of the divisor: the quotient is zero.
+      if !SIGNED
+        && !matches!(mode, DivMode::Round(_))
+        && let (Some(&a_top), Some(&b_top)) = (lhs.last(), rhs.last())
+        && a_top < b_top
+      {
+        if R {
+          *r = *lhs;
+        }
+        return Ok(DivFlags {
+          exact: is_zero(lhs),
+          away: false,
+        });
+      }
+      let a_neg = SIGNED && limbs_fill(lhs, true) != 0;
+      let b_neg = SIGNED && limbs_fill(rhs, true) != 0;
+      let (mut a_mag, mut b_mag);
+      let (a, b) = if SIGNED {
+        (a_mag, b_mag) = (*lhs, *rhs);
+        if a_neg {
+          negate_in_place(&mut a_mag);
+        }
+        if b_neg {
+          negate_in_place(&mut b_mag);
+        }
+        (&a_mag, &b_mag)
+      } else {
+        (lhs, rhs)
+      };
+      let dn = significant_limbs(b);
+      if dn == 0 {
+        return Err(DivError::Zero);
+      }
+      if a_neg
+        && b_neg
+        && dn == 1
+        && b[0] == 1
+        && significant_bits(a, significant_limbs(a)) == bits as u64
+      {
+        return Err(DivError::Overflow);
+      }
+      // A rounding reads the last digit of the quotient, and one to the nearest the remainder too.
+      // `spare` holds the one that the caller does not want.
+      let (rounds, nearest) = (matches!(mode, DivMode::Round(_)), needs_half(mode));
+      let mut spare = [0; N];
+      let exact = if Q && R {
+        small_divide::<N, true, true>(q, r, a, b, dn)
+      } else if Q && nearest {
+        small_divide::<N, true, true>(q, &mut spare, a, b, dn)
+      } else if Q {
+        small_divide::<N, true, false>(q, &mut [], a, b, dn)
+      } else if R && rounds {
+        small_divide::<N, true, true>(&mut spare, r, a, b, dn)
+      } else if R {
+        small_divide::<N, false, true>(&mut [], r, a, b, dn)
+      } else {
+        debug_assert!(!rounds, "a rounding needs the quotient or the remainder");
+        small_divide::<N, false, false>(&mut [], &mut [], a, b, dn)
+      };
+      let negative = a_neg != b_neg;
+      let away = !exact
+        && match mode {
+          DivMode::Truncate | DivMode::Multiple => false,
+          DivMode::Euclid => a_neg,
+          DivMode::Round(rm) => {
+            let quotient: &[Limb; N] = if Q { q } else { &spare };
+            let half = if nearest {
+              let rem: &[Limb; N] = if R { r } else { &spare };
+              compare_half::<false, false>(MagSlice::plain(rem), MagSlice::plain(b))
+            } else {
+              Ordering::Less
+            };
+            round_increment(quotient.as_slice(), negative, rm, half)
+          }
+        };
+      if Q {
         if away {
-          q += 1;
+          let carry = increment(q, 1);
+          debug_assert!(!carry);
         }
         if negative {
-          q = q.wrapping_neg();
+          negate_in_place(q);
         }
-        if REM {
-          if euclid {
-            r = b_mag - r;
-          } else if !exact && a_neg && !matches!(mode, DivMode::Multiple) {
-            r = r.wrapping_neg();
-          }
+      }
+      if R && a_neg && !matches!(mode, DivMode::Multiple) {
+        if !matches!(mode, DivMode::Euclid) {
+          negate_in_place(r);
+        } else if away {
+          rsub_mag_assign(r, MagSlice::<false>::plain(b));
         }
-        let mut q_arr = [0; N];
-        let mut r_arr = [0; N];
-        q_arr[0] = q;
-        r_arr[0] = r;
-        return Ok((q_arr, r_arr, DivFlags { exact, away }));
       }
-      if !SIGNED {
-        // When the top limb of `lhs` is below `rhs`, `rhs` is nonzero and `lhs < rhs`.
-        let (mut q, r) = if let (Some(&a_top), Some(&b_top)) = (lhs.last(), rhs.last())
-          && a_top < b_top
-        {
-          ([0; N], *lhs)
-        } else {
-          let dn = significant_limbs(rhs);
-          if dn == 0 {
-            return Err(DivError::Zero);
-          }
-          small_div_rem(lhs, rhs, dn)
-        };
-        let exact = is_zero(&r);
-        let away = if !exact && let DivMode::Round(rm) = mode {
-          round_small_quotient(&mut q, &r, rhs, false, rm)
-        } else {
-          false
-        };
-        return Ok((q, r, DivFlags { exact, away }));
-      }
-      small_division_signed::<N, REM>(lhs, rhs, bits, mode)
+      Ok(DivFlags { exact, away })
     }
 
     #[inline]
@@ -5927,13 +5896,20 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       bits: u32,
     ) -> Option<([Limb; N], bool)> {
-      let (mut out, exact) =
-        match small_division::<N, SIGNED, true>(lhs, rhs, bits, DivMode::Multiple) {
-          Ok((_, r, flags)) => (r, flags.exact),
-          Err(DivError::Zero) => return None,
-          // Every value is a multiple of -1, even the signed minimum.
-          Err(DivError::Overflow) => return Some((*lhs, false)),
-        };
+      let mut out = [0; N];
+      let exact = match small_into::<N, SIGNED, false, true>(
+        &mut [0; N],
+        &mut out,
+        lhs,
+        rhs,
+        bits,
+        DivMode::Multiple,
+      ) {
+        Ok(flags) => flags.exact,
+        Err(DivError::Zero) => return None,
+        // Every value is a multiple of -1, even the signed minimum.
+        Err(DivError::Overflow) => return Some((*lhs, false)),
+      };
       if exact {
         return Some((*lhs, false));
       }
@@ -5999,7 +5975,18 @@ macro_rules! limb_layer {
       place: Work,
     ) -> Result<[Limb; N], DivError> {
       if uses_small_division::<N>(place) {
-        return small_division::<N, SIGNED, false>(lhs, rhs, bits, mode).map(|(q, _, _)| q);
+        let mut q = [0; N];
+        return match small_into::<N, SIGNED, true, false>(
+          &mut q,
+          &mut [0; N],
+          lhs,
+          rhs,
+          bits,
+          mode,
+        ) {
+          Ok(_) => Ok(q),
+          Err(error) => Err(error),
+        };
       }
       let plan = division_plan::<N, SIGNED>(lhs, rhs, bits)?;
       let mut out = [0; N];
@@ -6016,7 +6003,18 @@ macro_rules! limb_layer {
       place: Work,
     ) -> Result<[Limb; N], DivError> {
       if uses_small_division::<N>(place) {
-        return small_division::<N, SIGNED, true>(lhs, rhs, bits, mode).map(|(_, r, _)| r);
+        let mut r = [0; N];
+        return match small_into::<N, SIGNED, false, true>(
+          &mut [0; N],
+          &mut r,
+          lhs,
+          rhs,
+          bits,
+          mode,
+        ) {
+          Ok(_) => Ok(r),
+          Err(error) => Err(error),
+        };
       }
       let plan = division_plan::<N, SIGNED>(lhs, rhs, bits)?;
       let mut out = [0; N];
@@ -6034,7 +6032,18 @@ macro_rules! limb_layer {
       place: Work,
     ) -> Result<([Limb; N], [Limb; N]), DivError> {
       if uses_small_division::<N>(place) {
-        return small_division::<N, SIGNED, true>(lhs, rhs, bits, mode).map(|(q, r, _)| (q, r));
+        let mut pair = ([0; N], [0; N]);
+        return match small_into::<N, SIGNED, true, true>(
+          &mut pair.0,
+          &mut pair.1,
+          lhs,
+          rhs,
+          bits,
+          mode,
+        ) {
+          Ok(_) => Ok(pair),
+          Err(error) => Err(error),
+        };
       }
       let plan = division_plan::<N, SIGNED>(lhs, rhs, bits)?;
       let mut pair = ([0; N], [0; N]);
@@ -6058,8 +6067,18 @@ macro_rules! limb_layer {
       place: Work,
     ) -> Result<Option<[Limb; N]>, DivError> {
       if uses_small_division::<N>(place) {
-        return small_division::<N, SIGNED, false>(lhs, rhs, bits, DivMode::Truncate)
-          .map(|(q, _, flags)| flags.exact.then_some(q));
+        let mut q = [0; N];
+        return match small_into::<N, SIGNED, true, false>(
+          &mut q,
+          &mut [0; N],
+          lhs,
+          rhs,
+          bits,
+          DivMode::Truncate,
+        ) {
+          Ok(flags) => Ok(flags.exact.then_some(q)),
+          Err(error) => Err(error),
+        };
       }
       let plan = division_plan::<N, SIGNED>(lhs, rhs, bits)?;
       let mut q = [0; N];
@@ -6116,8 +6135,14 @@ macro_rules! limb_layer {
       lhs: &[Limb; N], rhs: &[Limb; N], bits: u32, mode: DivMode,
     ) -> Result<([Limb; N], DivFlags), DivError> {
       if const { N * LIMB_BYTES <= 64 } {
-        return match small_division::<N, SIGNED, REM>(lhs, rhs, bits, mode) {
-          Ok((q, r, flags)) => Ok((if REM { r } else { q }, flags)),
+        let mut out = [0; N];
+        let res = if REM {
+          small_into::<N, SIGNED, false, true>(&mut [0; N], &mut out, lhs, rhs, bits, mode)
+        } else {
+          small_into::<N, SIGNED, true, false>(&mut out, &mut [0; N], lhs, rhs, bits, mode)
+        };
+        return match res {
+          Ok(flags) => Ok((out, flags)),
           Err(error) => Err(error),
         };
       }
@@ -6138,8 +6163,16 @@ macro_rules! limb_layer {
       lhs: &[Limb; N], rhs: &[Limb; N], bits: u32, mode: DivMode,
     ) -> Result<([Limb; N], [Limb; N], bool), DivError> {
       if const { N * LIMB_BYTES <= 64 } {
-        return match small_division::<N, SIGNED, true>(lhs, rhs, bits, mode) {
-          Ok((q, r, flags)) => Ok((q, r, flags.away)),
+        let mut pair = ([0; N], [0; N]);
+        return match small_into::<N, SIGNED, true, true>(
+          &mut pair.0,
+          &mut pair.1,
+          lhs,
+          rhs,
+          bits,
+          mode,
+        ) {
+          Ok(flags) => Ok((pair.0, pair.1, flags.away)),
           Err(error) => Err(error),
         };
       }
@@ -11097,8 +11130,15 @@ macro_rules! limb_layer {
     /// Every multiple of zero is zero. A nonzero divisor needs no result arrays.
     pub(crate) const fn is_multiple_of<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> bool {
       if const { N * LIMB_BYTES <= 64 } {
-        return match small_division::<N, false, false>(lhs, rhs, 0, DivMode::Truncate) {
-          Ok((_, _, flags)) => flags.exact,
+        return match small_into::<N, false, false, false>(
+          &mut [0; N],
+          &mut [0; N],
+          lhs,
+          rhs,
+          0,
+          DivMode::Truncate,
+        ) {
+          Ok(flags) => flags.exact,
           Err(_) => is_zero(lhs),
         };
       }
@@ -11115,8 +11155,15 @@ macro_rules! limb_layer {
       lhs: &[Limb; N], rhs: &[Limb; N], place: Work,
     ) -> bool {
       if uses_small_division::<N>(place) {
-        return match small_division::<N, false, false>(lhs, rhs, 0, DivMode::Truncate) {
-          Ok((_, _, flags)) => flags.exact,
+        return match small_into::<N, false, false, false>(
+          &mut [0; N],
+          &mut [0; N],
+          lhs,
+          rhs,
+          0,
+          DivMode::Truncate,
+        ) {
+          Ok(flags) => flags.exact,
           Err(_) => is_zero(lhs),
         };
       }

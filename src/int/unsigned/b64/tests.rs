@@ -670,31 +670,110 @@ fn small_division_matches_the_writer() {
               None
             };
             for &mode in &modes {
-              let small = if signed {
-                $mod::small_division::<$n, true, true>(a, b, bits, mode)
+              let (mut sq, mut sr) = ([0; $n], [0; $n]);
+              let (mut q_only, mut r_untouched) = ([0; $n], [0; $n]);
+              let (mut q_untouched, mut r_only) = ([0; $n], [0; $n]);
+              let (mut q_none, mut r_none) = ([0; $n], [0; $n]);
+              let res_qr = if signed {
+                $mod::small_into::<$n, true, true, true>(&mut sq, &mut sr, a, b, bits, mode)
               } else {
-                $mod::small_division::<$n, false, true>(a, b, bits, mode)
+                $mod::small_into::<$n, false, true, true>(&mut sq, &mut sr, a, b, bits, mode)
               };
-              let small_q = if signed {
-                $mod::small_division::<$n, true, false>(a, b, bits, mode)
+              let res_q = if signed {
+                $mod::small_into::<$n, true, true, false>(
+                  &mut q_only,
+                  &mut r_untouched,
+                  a,
+                  b,
+                  bits,
+                  mode,
+                )
               } else {
-                $mod::small_division::<$n, false, false>(a, b, bits, mode)
+                $mod::small_into::<$n, false, true, false>(
+                  &mut q_only,
+                  &mut r_untouched,
+                  a,
+                  b,
+                  bits,
+                  mode,
+                )
+              };
+              let res_r = if signed {
+                $mod::small_into::<$n, true, false, true>(
+                  &mut q_untouched,
+                  &mut r_only,
+                  a,
+                  b,
+                  bits,
+                  mode,
+                )
+              } else {
+                $mod::small_into::<$n, false, false, true>(
+                  &mut q_untouched,
+                  &mut r_only,
+                  a,
+                  b,
+                  bits,
+                  mode,
+                )
+              };
+              let res_none = if !matches!(mode, DivMode::Round(_)) {
+                Some(if signed {
+                  $mod::small_into::<$n, true, false, false>(
+                    &mut q_none,
+                    &mut r_none,
+                    a,
+                    b,
+                    bits,
+                    mode,
+                  )
+                } else {
+                  $mod::small_into::<$n, false, false, false>(
+                    &mut q_none,
+                    &mut r_none,
+                    a,
+                    b,
+                    bits,
+                    mode,
+                  )
+                })
+              } else {
+                None
               };
               let plan = if signed {
                 $mod::division_plan::<$n, true>(a, b, bits)
               } else {
                 $mod::division_plan::<$n, false>(a, b, bits)
               };
+              assert_eq!(r_untouched, [0; $n]);
+              assert_eq!(q_untouched, [0; $n]);
+              assert_eq!(q_none, [0; $n]);
+              assert_eq!(r_none, [0; $n]);
               if let Some(err) = expected_err {
-                assert_eq!(small.err(), Some(err));
-                assert_eq!(small_q.err(), Some(err));
+                assert_eq!(res_qr.err(), Some(err));
+                assert_eq!(res_q.err(), Some(err));
+                assert_eq!(res_r.err(), Some(err));
+                if let Some(rn) = res_none {
+                  assert_eq!(rn.err(), Some(err));
+                }
+                assert_eq!(sq, [0; $n]);
+                assert_eq!(sr, [0; $n]);
+                assert_eq!(q_only, [0; $n]);
+                assert_eq!(r_only, [0; $n]);
                 assert_eq!(plan.err(), Some(err));
                 continue;
               }
-              let (sq, sr, sf) = small.unwrap();
-              let (sq2, _, sf2) = small_q.unwrap();
-              assert_eq!(sq, sq2);
-              assert_eq!((sf.exact, sf.away), (sf2.exact, sf2.away));
+              let sf = res_qr.unwrap();
+              let sf_q = res_q.unwrap();
+              let sf_r = res_r.unwrap();
+              assert_eq!(q_only, sq);
+              assert_eq!(r_only, sr);
+              assert_eq!((sf_q.exact, sf_q.away), (sf.exact, sf.away));
+              assert_eq!((sf_r.exact, sf_r.away), (sf.exact, sf.away));
+              if let Some(rn) = res_none {
+                let sf_n = rn.unwrap();
+                assert_eq!((sf_n.exact, sf_n.away), (sf.exact, sf.away));
+              }
               let plan = plan.unwrap();
               let (mut wq, mut wr) = ([<$limb>::MAX; $n], [<$limb>::MAX; $n]);
               let wf = if signed {
