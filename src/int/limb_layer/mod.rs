@@ -605,13 +605,22 @@ macro_rules! limb_layer {
       false
     }
 
-    /// The borrow in `0 - value` stops changing at the first nonzero limb.
-    /// Every higher limb is then complemented independently.
+    /// The borrow out of `0 - value` is set exactly when `!value + 1` has no carry out.
+    /// A short fixed chain avoids a search. On longer arrays the first nonzero limb
+    /// settles the borrow and the remaining limbs can be complemented independently.
     #[inline]
     const fn negate_into<const N: usize>(
       out: &mut [Limb; N], value: &[Limb; N],
     ) -> bool {
       let mut i = 0;
+      if const { N <= (1024 / Limb::BITS) as usize } {
+        let mut carry = true;
+        while i < N {
+          (out[i], carry) = (!value[i]).overflowing_add(carry as Limb);
+          i += 1;
+        }
+        return !carry;
+      }
       while i < N && value[i] == 0 {
         out[i] = 0;
         i += 1;
@@ -711,6 +720,19 @@ macro_rules! limb_layer {
     pub(crate) const fn saturating_into<const N: usize, const SUB: bool, const SIGNED: bool>(
       out: &mut [Limb; N], lhs: &[Limb; N], rhs: &[Limb; N], bits: u32,
     ) {
+      // For a few words the carry can select the unsigned maximum without a
+      // second result path. Include overflow into padding before clearing it.
+      if const { !SIGNED && !SUB && N <= 4 } {
+        let carry = add_sub_low::<N, false>(out, lhs, rhs, N, false);
+        let mask = ((carry | !fits_bits(out, bits)) as Limb).wrapping_neg();
+        let mut i = 0;
+        while i < N {
+          out[i] |= mask;
+          i += 1;
+        }
+        extend_assign(out, bits, false);
+        return;
+      }
       if const { N < 16 } {
         if add_sub_bits_into::<N, SUB, SIGNED>(out, Some(lhs), rhs, false, bits) {
           let max = if SIGNED { limbs_fill(lhs, true) == 0 } else { !SUB };

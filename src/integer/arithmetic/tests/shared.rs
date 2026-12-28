@@ -256,7 +256,10 @@ fn boxed_build_placement() {
   }
   check::<255>(crate::WORK_STACK >= 255);
   check::<256>(crate::WORK_STACK >= 256);
-  check::<257>(false);
+  check::<257>(crate::WORK_STACK >= 257);
+  check::<511>(crate::WORK_STACK >= 511);
+  check::<512>(crate::WORK_STACK >= 512);
+  check::<513>(false);
 }
 
 /// A second owner of the value of `storage`, for a shared pointer, which then keeps that value when
@@ -437,7 +440,7 @@ macro_rules! common_rows {
     );
     // A small box copies the writer's array. A zero-sized box has no payload address.
     if !P::IN_PLACE || storage_bytes != 0 {
-      let staged = P::IN_PLACE && storage_bytes <= crate::WORK_STACK.min(256);
+      let staged = P::IN_PLACE && storage_bytes <= crate::WORK_STACK.min(512);
       assert_eq!(address(built.array()) != filled_at, staged);
     }
     assert_eq!(built.array(), &samples.values[0]);

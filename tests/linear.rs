@@ -32,6 +32,7 @@ where
     + ArrayInteger
     + IntegerBytes
     + IntegerBits
+    + OverflowingOps
     + SaturatingOps
     + UnsignedFixedInteger<Signed = I>,
   I: FixedInteger
@@ -84,6 +85,9 @@ where
     let a = I::checked_from_le_slice(&x.to_signed_bytes_le()).unwrap();
     let raw = x & &mask;
     let u = U::checked_from_le_slice(&raw.to_signed_bytes_le()).unwrap();
+    let (negated, borrow) = u.overflowing_neg();
+    assert_eq!(unsigned(negated), (-&raw) & &mask);
+    assert_eq!(borrow, raw.sign() == Sign::Plus);
     assert_eq!(signed(a.wrapping_neg()), wrap(&-x));
     assert_eq!(
       unsigned(a.unsigned_abs()),
@@ -203,6 +207,7 @@ fn padded_and_full_heap_results() {
   if !cfg!(miri) {
     check::<Uint<U256, Box<[u64; 4]>>, Int<U256, Box<[u64; 4]>>>();
     check::<Uint<U257, Box<[u128; 4]>>, Int<U257, Box<[u128; 4]>>>();
+    check::<Uint<U257, Box<[u64; 5]>>, Int<U257, Box<[u64; 5]>>>();
     check::<Uint<U960, Box<[u64; 15]>>, Int<U960, Box<[u64; 15]>>>();
     check::<Uint<U1023, Box<[u64; 16]>>, Int<U1023, Box<[u64; 16]>>>();
     check::<Uint<U1024, Box<[u64; 16]>>, Int<U1024, Box<[u64; 16]>>>();

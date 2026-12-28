@@ -52,6 +52,9 @@ fn linear_dirty_destinations() {
         let flag = add_sub_bits_into::<3, true, true>(&mut out, None, &sa, false, bits);
         assert_eq!((out, flag), (bytes(signed(-x)), !fits(-x)));
         out = dirty;
+        let flag = add_sub_bits_into::<3, true, false>(&mut out, None, &ua, false, bits);
+        assert_eq!((out, flag), (bytes((-a) & mask), a != 0));
+        out = dirty;
         let order = mixed_into::<3, false, false>(Some(&mut out), &ua, &sb, bits);
         assert_eq!(order, (a + y).cmp(&(a + y).clamp(0, mask)));
         assert_eq!(out, bytes((a + y) & mask));
@@ -73,6 +76,10 @@ fn linear_dirty_destinations() {
             assert_eq!(out, bytes($expected), "{}", stringify!($write));
           }};
         }
+        check!(
+          (a + b).min(mask),
+          saturating_into::<3, false, false>(&mut out, &ua, &ub, bits)
+        );
         check!(x & y, and_into(&mut out, &sa, &sb));
         check!(x | y, or_into(&mut out, &sa, &sb));
         check!(x ^ y, xor_into(&mut out, &sa, &sb));

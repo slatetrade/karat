@@ -259,13 +259,13 @@ fn triomphe_repeat<L: ArrayLimb, const N: usize>(word: L) -> TriompheArc<[L; N]>
   TriompheArc::new([word; N])
 }
 
-/// Small fixed arrays can be scalarized before boxing. Bound the one result
-/// being staged by the smallest positive work limit, and disable staging at zero.
+/// Stage at most one small array before boxing. Count the entire physical
+/// array, including padding, and respect smaller work limits.
 #[cfg(any(feature = "std", feature = "alloc"))]
-const BOX_INLINE_BYTES: usize = if crate::WORK_STACK < 256 {
+const BOX_INLINE_BYTES: usize = if crate::WORK_STACK < 512 {
   crate::WORK_STACK
 } else {
-  256
+  512
 };
 
 /// Initialize the payload to the requested word. A total writer can overwrite

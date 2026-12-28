@@ -218,7 +218,7 @@ mod wrappers;
 ///
 /// For bit operations, shifts, rotations, byte swaps, midpoints, absolute differences and
 /// wrapping, overflowing or saturating addition and subtraction, a fresh boxed result can
-/// use one inline array up to `min(256, WORK_STACK)` bytes before boxing. The size includes
+/// use one inline array up to `min(512, WORK_STACK)` bytes before boxing. The size includes
 /// padding. Larger boxed results of these methods are written in their allocation. This choice
 /// leaves the allocation count unchanged. Other results can cross the stack by value. Integer
 /// input and decimal output can move their working space to the heap.
