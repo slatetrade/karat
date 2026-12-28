@@ -60,9 +60,9 @@
 //!   `H256::from_fixed_bytes(B256::from_js(&x)?)`.
 //! - With `bs58`, `FixedBytes` and `FixedHash` also have `from_js_base58` and `to_js_base58`
 //!   for plain Base58 strings such as Solana addresses and signatures, without a checksum.
-//!   Reading and writing take quadratic time in the type's width in the worst case. A JavaScript
-//!   implementation of the decoding loop took a few thousand steps at 64 bytes and about a tenth
-//!   of a second at 65,536 bits. The reader rejects overlong text before reading any character.
+//!   Both take time quadratic in the width of the type: microseconds at 64 bytes, but in the
+//!   order of a tenth of a second at 65,536 bits. The reader refuses a text that is too long for
+//!   the type before it reads a character.
 //! - A [`Float`](crate::Float) of 4, 6, 8 or 16 bits uses a primitive number. Only exact values
 //!   read, including both signs of zero and infinities where the format has them. NaN fails
 //!   in both directions. `f80` and `f128` use a `Uint8Array` of 10 and 16 bytes respectively.
