@@ -270,6 +270,8 @@ FEATURES
 - Modular and Montgomery operations of heap integers write their results in place.
 - `pow_mod` with an odd modulus of up to 1024 bits runs on fixed arrays, and `Monty::pow`
   takes windows for exponents of more than 64 bits.
+- Checked, strict and parsed results of heap integers are computed within the working space, not
+  in an extra array on the stack.
 
 PERFORMANCE
 

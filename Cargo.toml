@@ -53,6 +53,10 @@ name = "modular"
 harness = false
 
 [[bench]]
+name = "late"
+harness = false
+
+[[bench]]
 name = "callers"
 harness = false
 required-features = ["serde", "async-graphql", "postgres-types"]
