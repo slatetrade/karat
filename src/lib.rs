@@ -594,11 +594,11 @@
 //! allocate working space. A power computes at the width of its storage, so a power of an integer
 //! in a wider storage can take the working space of that width.
 //!
-//! Results returned by value can cross the stack. The boxed result builder for
-//! [integers](Uint#heap-storages), [`FixedBytes`](FixedBytes#heap-storages) and [`FixedHash`]
-//! can stage one array of at most `min(512, WORK_STACK)` bytes, including padding.
-//! It writes larger results in their allocation. Small digit buffers, recursive calls and the
-//! writer's own frames also contribute to the total stack size.
+//! Results returned by value can cross the stack. The boxed result builder can stage one array
+//! of at most `min(512, WORK_STACK)` bytes, including padding. It writes larger results in their
+//! allocation. The heap storage docs list the operations that use it for
+//! [integers](Uint#heap-storages) and for [`FixedBytes` and `FixedHash`](FixedBytes#heap-storages).
+//! Small digit buffers, recursive calls and the writer's own frames also contribute to stack use.
 //! Maximum working-space array bounds (where `N` is the storage's limb count) and default spill
 //! widths for 64-bit limbs are:
 //!

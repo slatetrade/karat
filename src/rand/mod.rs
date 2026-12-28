@@ -28,6 +28,9 @@
 //! - [`UniformFloat`] samples a range of [`Float`](crate::Float): a number on an even grid between
 //!   the ends, rounded into the format. Its own text says how fine the grid is.
 //!
+//! When sampling a [`Uint`] or [`Int`], [`StandardUniform`] draws all the words into inline
+//! storage before allocating the result. A generator can panic on any draw.
+//!
 //! One state of a generator gives the same value in every storage of a type, and the same
 //! [`Float`](crate::Float) on every target. The sequence can change in any release.
 

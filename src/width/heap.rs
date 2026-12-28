@@ -42,6 +42,26 @@ pub trait ArrayLimb: Copy {
   const ZERO: Self;
   /// The limb with every bit set.
   const ONES: Self;
+  /// Returns `true` if `limbs` fits in `bits` bits, in two's complement if `signed`.
+  fn limbs_fit_bits(limbs: &[Self], bits: u32, signed: bool) -> bool;
+  /// The extension limb for `limbs`, in two's complement if `signed`.
+  fn limbs_fill(limbs: &[Self], signed: bool) -> Self;
+  /// Writes `limbs` into `out`, extended by `fill`, overwriting every limb.
+  fn read_limbs_into<const N: usize>(out: &mut [Self; N], limbs: &[Self], fill: Self);
+  /// Writes `limbs` into `out`, or the bound of `bits` bits that it passes, overwriting every limb.
+  fn saturating_read_limbs_into<const N: usize>(
+    out: &mut [Self; N],
+    limbs: &[Self],
+    bits: u32,
+    signed: bool,
+  );
+  /// Writes the low `bits` bits of `word` into `out`, zero- or sign-extended, overwriting every limb.
+  fn from_words_into<const N: usize>(
+    out: &mut [Self; N],
+    word: impl Fn(usize) -> u64,
+    bits: u32,
+    signed: bool,
+  );
 }
 
 /// An array of limbs, `[u8; N]` to `[u128; N]`, the inline storage of a heap storage. The
@@ -131,21 +151,62 @@ destinations!([u8 => b8, u16 => b16, u32 => b32, u64 => b64, u128 => b128] {
   fn midpoint_into(out: &mut Self, lhs: &Self, rhs: &Self, signed: bool);
   fn abs_diff_into(out: &mut Self, lhs: &Self, rhs: &Self, signed: bool);
   fn magnitude_into(out: &mut Self, value: &Self);
+  fn read_bytes_into(out: &mut Self, bytes: &[u8], big_endian: bool, fill: u8);
+  fn saturating_read_bytes_into(
+    out: &mut Self, bytes: &[u8], big_endian: bool, bits: u32, signed: bool
+  );
+  fn place_wide_into(out: &mut Self, rounded: Rounded<u128>, signed: bool);
 });
 
 /// Implements [`ArrayLimb`] for each limb type, and [`ArrayRepr`] for its arrays.
 macro_rules! array_limbs {
-  ($($limb:ident),+ $(,)?) => {$(
+  ($($limb:ident => $layer:ident),+ $(,)?) => {$(
     impl ArrayLimb for $limb {
       const ZERO: Self = 0;
       const ONES: Self = <$limb>::MAX;
+
+      #[inline]
+      fn limbs_fit_bits(limbs: &[Self], bits: u32, signed: bool) -> bool {
+        crate::int::unsigned::$layer::limbs_fit_bits(limbs, bits, signed)
+      }
+
+      #[inline]
+      fn limbs_fill(limbs: &[Self], signed: bool) -> Self {
+        crate::int::unsigned::$layer::limbs_fill(limbs, signed)
+      }
+
+      #[inline]
+      fn read_limbs_into<const N: usize>(out: &mut [Self; N], limbs: &[Self], fill: Self) {
+        crate::int::unsigned::$layer::read_limbs_into(out, limbs, fill);
+      }
+
+      #[inline]
+      fn saturating_read_limbs_into<const N: usize>(
+        out: &mut [Self; N],
+        limbs: &[Self],
+        bits: u32,
+        signed: bool,
+      ) {
+        crate::int::unsigned::$layer::saturating_read_limbs_into(out, limbs, bits, signed);
+      }
+
+      #[inline]
+      fn from_words_into<const N: usize>(
+        out: &mut [Self; N],
+        word: impl Fn(usize) -> u64,
+        bits: u32,
+        signed: bool,
+      ) {
+        super::limbs_of_words_into(out, word, |low| low as $limb);
+        crate::int::unsigned::$layer::extend_assign(out, bits, signed);
+      }
     }
 
     impl<const N: usize> ArrayRepr for [$limb; N] {}
   )+};
 }
 
-array_limbs!(u8, u16, u32, u64, u128);
+array_limbs!(u8 => b8, u16 => b16, u32 => b32, u64 => b64, u128 => b128);
 
 /// The privately owned quotient of a base iterator. Even an iterator
 /// over a shared integer mutates only its own fresh allocation.
@@ -443,22 +504,35 @@ macro_rules! heap_rows {
     }
 
     #[inline]
-    fn checked_read_bytes(bytes: &[u8], big_endian: bool, bits: u32, token: Token) -> Option<Self> {
-      <[L; N] as $core>::checked_read_bytes(bytes, big_endian, bits, token).map($new)
+    fn checked_read_bytes(bytes: &[u8], big_endian: bool, bits: u32, _: Token) -> Option<Self> {
+      if !crate::int::slice::fits_bits(bytes, big_endian, bits, $signed) {
+        return None;
+      }
+      let fill = crate::int::slice::fill(bytes, big_endian, $signed);
+      Some(
+        $build(L::ZERO, |out| {
+          <[L; N]>::read_bytes_into(out, bytes, big_endian, fill)
+        })
+        .0,
+      )
     }
 
     #[inline]
-    fn wrapping_read_bytes(bytes: &[u8], big_endian: bool, bits: u32, token: Token) -> Self {
-      $new(<[L; N] as $core>::wrapping_read_bytes(
-        bytes, big_endian, bits, token,
-      ))
+    fn wrapping_read_bytes(bytes: &[u8], big_endian: bool, bits: u32, _: Token) -> Self {
+      let fill = crate::int::slice::fill(bytes, big_endian, $signed);
+      $build(L::ZERO, |out| {
+        <[L; N]>::read_bytes_into(out, bytes, big_endian, fill);
+        <[L; N]>::extend_assign(out, bits, $signed);
+      })
+      .0
     }
 
     #[inline]
-    fn saturating_read_bytes(bytes: &[u8], big_endian: bool, bits: u32, token: Token) -> Self {
-      $new(<[L; N] as $core>::saturating_read_bytes(
-        bytes, big_endian, bits, token,
-      ))
+    fn saturating_read_bytes(bytes: &[u8], big_endian: bool, bits: u32, _: Token) -> Self {
+      $build(L::ZERO, |out| {
+        <[L; N]>::saturating_read_bytes_into(out, bytes, big_endian, bits, $signed)
+      })
+      .0
     }
 
     #[inline]
@@ -915,8 +989,8 @@ macro_rules! heap_rows {
     }
 
     #[inline]
-    fn from_words(word: impl Fn(usize) -> u64, bits: u32, token: Token) -> Self {
-      $new(<[L; N] as $core>::from_words(word, bits, token))
+    fn from_words(word: impl Fn(usize) -> u64, bits: u32, _: Token) -> Self {
+      $build(L::ZERO, |out| L::from_words_into(out, word, bits, $signed)).0
     }
 
     #[inline]
@@ -929,9 +1003,16 @@ macro_rules! heap_rows {
       parts: FloatParts,
       mode: RoundingMode,
       bits: u32,
-      token: Token,
+      _: Token,
     ) -> Result<Self, FromFloatError> {
-      <[L; N] as $core>::from_float(parts, mode, bits, token).map($new)
+      let rounded = crate::int::float::round_magnitude(parts, mode);
+      crate::int::float::check_range(rounded, bits, $signed)?;
+      let wide = Rounded {
+        negative: rounded.negative,
+        significand: u128::from(rounded.significand),
+        shift: rounded.shift,
+      };
+      Ok($build(L::ZERO, |out| <[L; N]>::place_wide_into(out, wide, $signed)).0)
     }
 
     #[inline]
@@ -940,29 +1021,40 @@ macro_rules! heap_rows {
     }
 
     #[inline]
-    fn place_wide(rounded: Rounded<u128>, token: Token) -> Self {
-      $new(<[L; N] as $core>::place_wide(rounded, token))
+    fn place_wide(rounded: Rounded<u128>, _: Token) -> Self {
+      $build(L::ZERO, |out| {
+        <[L; N]>::place_wide_into(out, rounded, $signed)
+      })
+      .0
     }
 
     // The readers of limbs leave out the clause `where Self: ReprLimb` of the trait, as those of
     // the arrays do: under it, `<Self as ReprLimb>::Limb` would not normalize to `L`.
     #[inline]
-    fn checked_read_limbs(
-      limbs: &[<Self as ReprLimb>::Limb],
-      bits: u32,
-      token: Token,
-    ) -> Option<Self> {
-      <[L; N] as $core>::checked_read_limbs(limbs, bits, token).map($new)
+    fn checked_read_limbs(limbs: &[<Self as ReprLimb>::Limb], bits: u32, _: Token) -> Option<Self> {
+      if !L::limbs_fit_bits(limbs, bits, $signed) {
+        return None;
+      }
+      let fill = L::limbs_fill(limbs, $signed);
+      Some($build(L::ZERO, |out| L::read_limbs_into(out, limbs, fill)).0)
     }
 
     #[inline]
-    fn wrapping_read_limbs(limbs: &[<Self as ReprLimb>::Limb], bits: u32, token: Token) -> Self {
-      $new(<[L; N] as $core>::wrapping_read_limbs(limbs, bits, token))
+    fn wrapping_read_limbs(limbs: &[<Self as ReprLimb>::Limb], bits: u32, _: Token) -> Self {
+      let fill = L::limbs_fill(limbs, $signed);
+      $build(L::ZERO, |out| {
+        L::read_limbs_into(out, limbs, fill);
+        <[L; N]>::extend_assign(out, bits, $signed);
+      })
+      .0
     }
 
     #[inline]
-    fn saturating_read_limbs(limbs: &[<Self as ReprLimb>::Limb], bits: u32, token: Token) -> Self {
-      $new(<[L; N] as $core>::saturating_read_limbs(limbs, bits, token))
+    fn saturating_read_limbs(limbs: &[<Self as ReprLimb>::Limb], bits: u32, _: Token) -> Self {
+      $build(L::ZERO, |out| {
+        L::saturating_read_limbs_into(out, limbs, bits, $signed)
+      })
+      .0
     }
   };
 }

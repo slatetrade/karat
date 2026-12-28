@@ -78,6 +78,15 @@ limb_layer!(
   reciprocal: reciprocal
 );
 
+/// `value` in limbs. Requires `value < 2^(64 * N)`.
+pub(crate) const fn from_u64<const N: usize>(value: u64) -> [u64; N] {
+  let mut limbs = [0; N];
+  if value != 0 {
+    limbs[0] = value;
+  }
+  limbs
+}
+
 super::limb_layer::chunk_tree!();
 
 // Pins the derived step to 19 digits, the most that a `u64` holds, and the bound on the digits of

@@ -290,13 +290,11 @@ The traits of the integers are in the module `karat::traits`; `Limbs` and `NonZe
 
 Heap storages keep stored values off the stack. A `None` or `Err` return allocates no result.
 The boxed result builder can stage one array of up to `min(512, WORK_STACK)` bytes inline,
-including padding. It fills larger boxes in their allocation. This applies to integer bounds,
-bit operations, shifts, rotations, byte swaps, midpoints, absolute differences and mixed,
-wrapping, overflowing or saturating addition and subtraction.
-For `FixedBytes` and `FixedHash`, the same limit applies to construction from bytes, hex,
-`Uint` or `FixedBits`, bitwise operators and shifts on references, rotations, bit reversals
-and byte swaps. Other results can cross the stack by value. In particular, owned operators
-and compound assignments can put the full array on the stack even when they reuse a box.
+including padding. It fills larger boxes in their allocation. The heap storage docs list the
+operations that use this builder for [integers][integer-heap] and for
+[`FixedBytes` and `FixedHash`][bytes-heap].
+Other results can cross the stack by value. For example, owned byte operators and compound
+assignments can put the full array on the stack even when they reuse a box.
 `Monty` and `ConstMonty` compute on inline limbs and allocate a fresh boxed residue for a boxed
 result, even when an operator takes an owned operand.
 
@@ -408,5 +406,7 @@ Copyright (c) 2026 SlateTrade Authors.
 [github-url]: https://github.com/slatetrade/karat
 [crates-url]: https://crates.io/crates/karat
 [docs-url]: https://docs.rs/karat
+[integer-heap]: https://docs.rs/karat/latest/karat/struct.Uint.html#heap-storages
+[bytes-heap]: https://docs.rs/karat/latest/karat/struct.FixedBytes.html#heap-storages
 [ci-url]: https://github.com/slatetrade/karat/actions/workflows/ci.yml
 [codecov-url]: https://app.codecov.io/gh/slatetrade/karat

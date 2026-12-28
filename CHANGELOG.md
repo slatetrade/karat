@@ -256,6 +256,7 @@ FEATURES
 - `FixedBytes` and `FixedHash` build heap results in place for byte, hex, integer and bit-array
   constructors, borrowed bitwise operators and shifts, rotations, bit reversals and byte swaps.
   Boxes can stage up to `min(512, WORK_STACK)` bytes inline.
+- Heap integers read words, bytes, limbs, floats and other integers straight into their storage.
 
 PERFORMANCE
 

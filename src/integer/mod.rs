@@ -218,12 +218,13 @@ mod wrappers;
 /// heap storage of any widths and signs, and the functions of the cast traits take a borrowed
 /// source, as in `u256::widen_from(&x)`, which copies the limbs and leaves `x` whole.
 ///
-/// For bit operations, shifts, rotations, byte swaps, midpoints, absolute differences and
-/// wrapping, overflowing or saturating addition and subtraction, a fresh boxed result can
-/// use one inline array up to `min(512, WORK_STACK)` bytes before boxing. The size includes
-/// padding. Larger boxed results of these methods are written in their allocation. This choice
-/// leaves the allocation count unchanged. The [heap storage rules](crate::FixedBytes#heap-storages)
-/// for `FixedBytes` and [`FixedHash`](crate::FixedHash) list the operations with the same limit.
+/// The boxed result builder handles bounds, bit operations, shifts, rotations, byte swaps,
+/// midpoints, absolute differences, mixed, wrapping, overflowing or saturating addition and
+/// subtraction, word constructors, byte and limb readers, conversions from floats and integer
+/// casts. It can stage one array of up to `min(512, WORK_STACK)` bytes inline, including padding.
+/// It writes larger results in their allocation. This choice leaves the allocation count
+/// unchanged. See [`FixedBytes` and `FixedHash`](crate::FixedBytes#heap-storages) for the byte
+/// operations with the same limit.
 /// Other results can cross the stack by value. Integer input and decimal output can move their
 /// working space to the heap.
 /// The [stack table](crate#stack) gives measured examples at each width. Multiplication,

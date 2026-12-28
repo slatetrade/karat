@@ -128,6 +128,301 @@ fn linear_dirty_destinations() {
   }
 }
 
+/// Source overwrite kernels overwrite every limb, including the spare byte, regardless of prior
+/// dirty contents, and `place_magnitude_into` leaves dirty memory untouched on range error.
+#[test]
+fn sources_dirty_destinations() {
+  use crate::int::signed::b8 as signed;
+
+  let dirty_patterns = [[0u8; 3], [0xff; 3], [0x55, 0xaa, 0x55]];
+  let slices: &[&[u8]] = &[
+    &[],
+    &[0],
+    &[1],
+    &[0x7f],
+    &[0x80],
+    &[0xff],
+    &[0x55, 0xaa],
+    &[0x00, 0x80],
+    &[0xff, 0x7f],
+    &[0x12, 0x34, 0x56],
+    &[0xff, 0xff, 0xff],
+    &[0x01, 0x00, 0x00, 0x00],
+    &[0xfe, 0xff, 0xff, 0xff],
+    &[0x00, 0x00, 0x00, 0x80],
+  ];
+  let rounded_cases: &[Rounded] = &[
+    Rounded {
+      negative: false,
+      significand: 0,
+      shift: 0,
+    },
+    Rounded {
+      negative: true,
+      significand: 0,
+      shift: 40,
+    },
+    Rounded {
+      negative: false,
+      significand: 1,
+      shift: 0,
+    },
+    Rounded {
+      negative: true,
+      significand: 1,
+      shift: 0,
+    },
+    Rounded {
+      negative: false,
+      significand: 0x5a,
+      shift: 3,
+    },
+    Rounded {
+      negative: true,
+      significand: 0x5a,
+      shift: 3,
+    },
+    Rounded {
+      negative: false,
+      significand: 0x7f,
+      shift: 0,
+    },
+    Rounded {
+      negative: true,
+      significand: 0x80,
+      shift: 0,
+    },
+    Rounded {
+      negative: false,
+      significand: 0x100,
+      shift: 7,
+    },
+    Rounded {
+      negative: true,
+      significand: 0x100,
+      shift: 7,
+    },
+    Rounded {
+      negative: false,
+      significand: 0x5a3c,
+      shift: 0,
+    },
+    Rounded {
+      negative: true,
+      significand: 0x5a3c,
+      shift: 0,
+    },
+    Rounded {
+      negative: false,
+      significand: 1,
+      shift: 16,
+    },
+    Rounded {
+      negative: true,
+      significand: 1,
+      shift: 16,
+    },
+    Rounded {
+      negative: false,
+      significand: 0xffff,
+      shift: 8,
+    },
+  ];
+  let widths: &[u32] = if cfg!(miri) {
+    &[0, 1, 7, 8, 12, 16]
+  } else {
+    &[0, 1, 2, 7, 8, 9, 12, 15, 16]
+  };
+
+  for &bits in widths {
+    for &dirty in &dirty_patterns {
+      for &bytes in slices {
+        for be in [false, true] {
+          for fill in [0u8, 0xff] {
+            let mut out = dirty;
+            read_bytes_into::<3>(&mut out, bytes, be, fill);
+            assert_eq!(out, read_bytes::<3>(bytes, be, fill));
+          }
+          let mut out = dirty;
+          read_bytes_into::<3>(&mut out, bytes, be, 0);
+          extend_assign(&mut out, bits, false);
+          assert_eq!(out, wrapping_read_bytes::<3>(bytes, be, bits));
+
+          let mut out = dirty;
+          read_bytes_into::<3>(&mut out, bytes, be, slice::fill(bytes, be, true));
+          extend_assign(&mut out, bits, true);
+          assert_eq!(out, signed::wrapping_read_bytes::<3>(bytes, be, bits));
+
+          let mut out = dirty;
+          saturating_read_bytes_into::<3>(&mut out, bytes, be, bits, false);
+          assert_eq!(out, saturating_read_bytes::<3>(bytes, be, bits));
+
+          let mut out = dirty;
+          saturating_read_bytes_into::<3>(&mut out, bytes, be, bits, true);
+          assert_eq!(out, signed::saturating_read_bytes::<3>(bytes, be, bits));
+        }
+
+        for fill in [0u8, 0xff] {
+          let mut out = dirty;
+          read_limbs_into::<3>(&mut out, bytes, fill);
+          assert_eq!(out, read_limbs::<3>(bytes, fill));
+        }
+        let mut out = dirty;
+        read_limbs_into::<3>(&mut out, bytes, 0);
+        extend_assign(&mut out, bits, false);
+        assert_eq!(out, wrapping_read_limbs::<3>(bytes, bits));
+
+        let mut out = dirty;
+        read_limbs_into::<3>(&mut out, bytes, limbs_fill(bytes, true));
+        extend_assign(&mut out, bits, true);
+        assert_eq!(out, signed::wrapping_read_limbs::<3>(bytes, bits));
+
+        let mut out = dirty;
+        saturating_read_limbs_into::<3>(&mut out, bytes, bits, false);
+        assert_eq!(out, saturating_read_limbs::<3>(bytes, bits));
+
+        let mut out = dirty;
+        saturating_read_limbs_into::<3>(&mut out, bytes, bits, true);
+        assert_eq!(out, signed::saturating_read_limbs::<3>(bytes, bits));
+      }
+
+      for &rounded in rounded_cases {
+        for is_signed in [false, true] {
+          let mut out = dirty;
+          let res = place_magnitude_into::<3>(&mut out, rounded, bits, is_signed);
+          let expected = if is_signed {
+            signed::place_magnitude::<3>(rounded, bits)
+          } else {
+            place_magnitude::<3>(rounded, bits)
+          };
+          match expected {
+            Ok(want) => {
+              assert_eq!(res, Ok(()));
+              assert_eq!(out, want);
+            }
+            Err(err) => {
+              assert_eq!(res, Err(err));
+              assert_eq!(out, dirty);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  let wide_unsigned: &[Rounded<u128>] = &[
+    Rounded {
+      negative: false,
+      significand: 0,
+      shift: 0,
+    },
+    Rounded {
+      negative: false,
+      significand: 0,
+      shift: 100,
+    },
+    Rounded {
+      negative: false,
+      significand: 1,
+      shift: 0,
+    },
+    Rounded {
+      negative: false,
+      significand: 0x55aa33,
+      shift: 0,
+    },
+    Rounded {
+      negative: false,
+      significand: 0xffffff,
+      shift: 0,
+    },
+    Rounded {
+      negative: false,
+      significand: 1,
+      shift: 23,
+    },
+    Rounded {
+      negative: false,
+      significand: 0x100,
+      shift: 15,
+    },
+    Rounded {
+      negative: false,
+      significand: 0x5a,
+      shift: 11,
+    },
+    Rounded {
+      negative: false,
+      significand: 0x1234,
+      shift: 5,
+    },
+  ];
+  let wide_signed: &[Rounded<u128>] = &[
+    Rounded {
+      negative: false,
+      significand: 0,
+      shift: 0,
+    },
+    Rounded {
+      negative: true,
+      significand: 0,
+      shift: 100,
+    },
+    Rounded {
+      negative: false,
+      significand: 0x7fffff,
+      shift: 0,
+    },
+    Rounded {
+      negative: true,
+      significand: 1,
+      shift: 0,
+    },
+    Rounded {
+      negative: true,
+      significand: 0x100,
+      shift: 7,
+    },
+    Rounded {
+      negative: true,
+      significand: 0x100,
+      shift: 8,
+    },
+    Rounded {
+      negative: true,
+      significand: 0x100,
+      shift: 15,
+    },
+    Rounded {
+      negative: true,
+      significand: 1,
+      shift: 23,
+    },
+    Rounded {
+      negative: true,
+      significand: 0x5a,
+      shift: 11,
+    },
+    Rounded {
+      negative: true,
+      significand: 0x55aa33,
+      shift: 0,
+    },
+  ];
+  for &dirty in &dirty_patterns {
+    for &wide in wide_unsigned {
+      let mut out = dirty;
+      place_wide_into::<3>(&mut out, wide, false);
+      assert_eq!(out, place_wide::<3>(wide));
+    }
+    for &wide in wide_signed {
+      let mut out = dirty;
+      place_wide_into::<3>(&mut out, wide, true);
+      assert_eq!(out, signed::place_wide::<3>(wide));
+    }
+  }
+}
+
 /// Steps whose window has the divisor's top limb on top, where the quotient of the window's top two
 /// limbs by that limb, `2^8` or `2^8 + 1`, does not fit a limb, and the three-by-two step divides
 /// the window as any other.

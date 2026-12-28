@@ -25,7 +25,6 @@ use super::{
   ConstFixedInteger, FixedInteger, Int, IntegerBits, IntegerByteOrder, SaturatingOps,
   SignedFixedInteger, Uint, UnsignedMath, WrappingOps,
   arithmetic::{domain, signed_inline_one, signed_one, unsigned_inline_one, unsigned_one},
-  cast::ones_below,
 };
 use crate::{
   layout::Token,
@@ -417,26 +416,14 @@ crate::view::transparent_views!(
 /// saturating operators.
 #[inline]
 fn unsigned_inline_limit<R: UintRepr>(bits: u32, max: bool) -> R::Inline {
-  if max {
-    <R::Inline as UintCore>::from_words(|index| ones_below(bits, index), bits, Token::new())
-  } else {
-    <R::Inline as UintCore>::zero(Token::new())
-  }
+  <R::Inline as UintCore>::bound_bits(bits, max, Token::new())
 }
 
 /// The largest (`max == true`) or smallest (`max == false`) signed value of `bits` bits in the
-/// inline storage of `R`, built from its 64-bit words as `cast::limit` builds it.
+/// inline storage of `R`.
 #[inline]
 fn signed_inline_limit<R: IntRepr>(bits: u32, max: bool) -> R::Inline {
-  let magnitude = bits.saturating_sub(1);
-  <R::Inline as IntCore>::from_words(
-    |index| {
-      let ones = ones_below(magnitude, index);
-      if max { ones } else { !ones }
-    },
-    bits,
-    Token::new(),
-  )
+  <R::Inline as IntCore>::bound_bits(bits, max, Token::new())
 }
 
 /// The limit that the product of `lhs` and `rhs`, outside the range of `bits` bits, passes: the
