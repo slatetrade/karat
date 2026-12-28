@@ -1,8 +1,8 @@
 //! The constants of the series.
 //!
-//! The mantissas of `ln(2)`, `ln(10)` and `pi / 2` hold the 80 limbs of the longest evaluation, that
-//! of a decimal, and a shorter one takes the top limbs. The unit tests of the decimals derive each
-//! from two integer series. The inverses of the logarithms and of `π` hold the 10 limbs of the
+//! The mantissas of `ln(2)`, `ln(10)` and `pi / 2` hold the 80 limbs of the longest evaluation,
+//! that of a decimal, and a shorter one takes the top limbs. The unit tests of the decimals derive
+//! each from two integer series. The inverses of the logarithms and of `π` hold the 10 limbs of the
 //! longest evaluation of a float.
 
 /// Normalized exponent of `ln(2)` in `BigFloat` (`ln(2) in [0.5, 1)`).

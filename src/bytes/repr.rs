@@ -25,6 +25,10 @@ mod sealed {
     /// `[L; N]` for heap storages).
     type Inline: BytesCore + Copy;
 
+    /// Bytes of the block holding one value, including reference counts, or none if inline.
+    #[cfg(feature = "parity-scale-codec")]
+    const HEAP_BYTES: Option<usize> = None;
+
     /// Borrows the value in its inline storage.
     fn inline(&self, token: Token) -> &Self::Inline;
 
@@ -235,8 +239,8 @@ pub(crate) const fn hex_str_panic(err: ParseBytesError) -> ! {
   }
 }
 
-/// Returns `true` if the canonical big-endian wire bytes `bytes` of a value of `bits` bits set a bit
-/// at or above `bits`, which only the first byte of a partial width can.
+/// Returns `true` if the canonical big-endian wire bytes `bytes` of a value of `bits` bits set a
+/// bit at or above `bits`, which only the first byte of a partial width can.
 #[inline]
 pub(crate) const fn sets_unused_bits(bytes: &[u8], bits: u32) -> bool {
   let rem = bits % 8;

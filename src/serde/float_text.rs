@@ -15,7 +15,8 @@
 //! can round twice before karat sees it.
 //!
 //! Every input that is not a string gets the fixed message
-//! `expected a floating-point number as a string, such as "0.1": a number can lose digits on the way`.
+//! `expected a floating-point number as a string, such as "0.1":
+//! a number can lose digits on the way`.
 //! A string that is refused gets the text of its [`ParseFloatError`](crate::ParseFloatError). No
 //! error that karat builds names the input.
 //!

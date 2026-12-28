@@ -917,9 +917,7 @@ fn check_basic_common<T: Bits>(
   as_ptr: fn(&Atomic<T>) -> *mut T,
   always_lock_free: fn() -> bool,
   expect_lock_free: Option<bool>,
-  a_bits: u128,
-  b_bits: u128,
-  c_bits: u128,
+  [a_bits, b_bits, c_bits]: [u128; 3],
 ) {
   if let Some(expected) = expect_lock_free {
     assert_eq!(Atomic::<T>::is_lock_free(), expected);
@@ -1069,9 +1067,7 @@ fn basics() {
           Atomic::<$ty>::as_ptr,
           Atomic::<$ty>::is_always_lock_free,
           Some(true),
-          $a,
-          $b,
-          $c,
+          [$a, $b, $c],
         );
       }
       $fn_name();
@@ -1088,9 +1084,7 @@ fn basics() {
           Atomic::<$ty>::as_ptr,
           Atomic::<$ty>::is_always_lock_free,
           $lock_free,
-          $a,
-          $b,
-          $c,
+          [$a, $b, $c],
         );
         check_basic_arith::<$ty>($a, $b);
       }

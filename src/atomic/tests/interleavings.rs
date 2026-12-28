@@ -159,8 +159,8 @@ fn check_fence<T: Value>(start: i128, step: Step<T>, order: Ordering) {
   });
 }
 
-/// Another thread raises a flag and stores `bound` with `Release`. `step` is refused at `bound`, and
-/// the thread that ran it then sees the flag.
+/// Another thread raises a flag and stores `bound` with `Release`. `step` is refused at `bound`,
+/// and the thread that ran it then sees the flag.
 fn check_refused<T: Value>(start: i128, bound: i128, step: Step<T>, order: Ordering) {
   loom::model(move || {
     let shared = Arc::new((Atomic::<T>::from(T::of(start)), AtomicBool::new(false)));

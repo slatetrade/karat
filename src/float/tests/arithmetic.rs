@@ -10,8 +10,8 @@ use std::vec::Vec;
 use typenum::{U2, U3, U4, U5, U7, U8, U10, U15, U64, U112};
 
 use super::{
-  BF16, Class, F8E4M3, F8E5M2, F16, F32, F64, F80, F128, Kind, MINI, Mini, Model, StoragePattern,
-  convert::APFLOAT_MODES, exact, order::model_quiet,
+  BF16, Binary, Class, F8E4M3, F8E5M2, F16, F32, F64, F80, F128, Kind, MINI, Mini, Model,
+  RoundedBinary, StoragePattern, convert::APFLOAT_MODES, exact, order::model_quiet,
 };
 use crate::{
   BinaryFloat, Float, FloatLayout, FloatNan, Ieee, NanEncoding, NanOnly, RoundingMode, X87,
@@ -803,7 +803,7 @@ fn wide_f80_add_sub() {
 fn wide_f128_add_sub() {
   check_wide_add_sub::<ieee::Quad>(
     F128,
-    128_01,
+    128 * 100 + 1,
     |a, b, m| {
       aliases::f128::from_bits(a)
         .add_round(&aliases::f128::from_bits(b), m)
@@ -882,7 +882,7 @@ fn wide_f80_mul() {
 
 #[test]
 fn wide_f128_mul() {
-  check_wide_mul::<ieee::Quad>(F128, 128_02, |a, b, m| {
+  check_wide_mul::<ieee::Quad>(F128, 128 * 100 + 2, |a, b, m| {
     aliases::f128::from_bits(a)
       .mul_round(&aliases::f128::from_bits(b), m)
       .to_bits()
@@ -1967,6 +1967,7 @@ fn const_evaluation() {
 /// Checks `+`, `-`, `*`, `+=`, `-=`, `*=` (every value/reference form) and `Sum`/`Product`
 /// (owned and borrowed) against the exact model under `HalfEven`.
 #[inline(never)]
+#[expect(clippy::op_ref, reason = "the operators on references are under test")]
 fn check_operators_and_folds<E, M, C, R>(model: Model, seed: u64)
 where
   C: NanEncoding,
@@ -2101,10 +2102,10 @@ fn operators_and_folds() {
 #[inline(never)]
 fn check_storage_parity<E, M, C, R, D>(
   pairs: &[(u128, u128)],
-  add_r: fn(&Float<E, M, C, R>, &Float<E, M, C, R>, RoundingMode) -> Float<E, M, C, R>,
-  sub_r: fn(&Float<E, M, C, R>, &Float<E, M, C, R>, RoundingMode) -> Float<E, M, C, R>,
-  mul_r: fn(&Float<E, M, C, R>, &Float<E, M, C, R>, RoundingMode) -> Float<E, M, C, R>,
-  mid_r: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
+  add_r: RoundedBinary<Float<E, M, C, R>>,
+  sub_r: RoundedBinary<Float<E, M, C, R>>,
+  mul_r: RoundedBinary<Float<E, M, C, R>>,
+  mid_r: Binary<Float<E, M, C, R>>,
 ) where
   C: NanEncoding,
   (E, M, C): FloatLayout<R> + FloatLayout<D>,
@@ -2246,10 +2247,10 @@ fn storage_parity_f128() {
 struct InherentNanOps<E, M, C, R> {
   from_bits: fn(R) -> Float<E, M, C, R>,
   to_bits: fn(&Float<E, M, C, R>) -> R,
-  add_round: fn(&Float<E, M, C, R>, &Float<E, M, C, R>, RoundingMode) -> Float<E, M, C, R>,
-  sub_round: fn(&Float<E, M, C, R>, &Float<E, M, C, R>, RoundingMode) -> Float<E, M, C, R>,
-  mul_round: fn(&Float<E, M, C, R>, &Float<E, M, C, R>, RoundingMode) -> Float<E, M, C, R>,
-  midpoint: fn(&Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
+  add_round: RoundedBinary<Float<E, M, C, R>>,
+  sub_round: RoundedBinary<Float<E, M, C, R>>,
+  mul_round: RoundedBinary<Float<E, M, C, R>>,
+  midpoint: Binary<Float<E, M, C, R>>,
 }
 
 macro_rules! inherent_nan_ops {

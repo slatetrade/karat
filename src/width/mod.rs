@@ -17,6 +17,15 @@ use typenum::{
 
 pub use array_size::ArraySize;
 pub(crate) use array_size::{Array, ArrayLength};
+#[cfg(all(
+  feature = "parity-scale-codec",
+  any(
+    feature = "std",
+    feature = "alloc",
+    all(feature = "triomphe", target_has_atomic = "ptr")
+  )
+))]
+pub(crate) use heap::heap_bytes;
 #[cfg(any(
   feature = "std",
   feature = "alloc",
@@ -83,9 +92,9 @@ mod sealed {
   impl<U, B, X> Canonical for UInt<UInt<U, B>, X> where UInt<U, B>: Canonical {}
 
   /// Seals [`ArraySize`](super::ArraySize), [`BitWidth`](super::BitWidth) and
-  /// [`DigitCount`](crate::DigitCount), the traits that only `typenum` numbers implement. Two impls,
-  /// for `UTerm` and for every `UInt`, cover every number, and the orphan rules keep other crates
-  /// from implementing a trait of this crate for a type of `typenum`, so no other crate can
+  /// [`DigitCount`](crate::DigitCount), the traits that only `typenum` numbers implement. Two
+  /// impls, for `UTerm` and for every `UInt`, cover every number, and the orphan rules keep other
+  /// crates from implementing a trait of this crate for a type of `typenum`, so no other crate can
   /// implement this trait and none can implement the traits it seals.
   pub trait TypenumNumber {}
 
@@ -238,9 +247,9 @@ mod sealed {
   /// the constants of an associated type, which each storage computes with its own `const fn`s.
   pub struct Width<B, R>(PhantomData<(B, R)>);
 
-  /// The default storages of `Self` bits, chosen by `Small`, the result of `Self <= 128`: `B1` reads
-  /// the native table and `B0` takes `Limbs<Self>`. The supertraits make the compiler check each
-  /// row of the table.
+  /// The default storages of `Self` bits, chosen by `Small`, the result of `Self <= 128`: `B1`
+  /// reads the native table and `B0` takes `Limbs<Self>`. The supertraits make the compiler check
+  /// each row of the table.
   // Only `BitWidth` asks for this trait, for a `UInt`. The table has every number from 1 to 128 and
   // one impl covers `B0`, so a width finds no impl only when it compares as at most 128 without
   // being in the table: when it has leading zero bits.
@@ -335,6 +344,36 @@ mod sealed {
     /// itself for a native integer or an array of limbs, and the array of a heap storage.
     type Inline: UintCore;
 
+    /// Privately owned quotient of the low-to-high digit iterator.
+    type DigitState;
+
+    /// Unsigned digits after ruint's optional prefix. Separators are
+    /// allowed anywhere and syntax takes priority over overflow.
+    #[cfg(feature = "serde")]
+    fn read_ruint(
+      digits: &[u8],
+      radix: u32,
+      bits: u32,
+      token: Token,
+    ) -> Result<Self, ParseIntError>;
+
+    /// Make a private copy for a nonempty iterator.
+    fn digit_state(&self, token: Token) -> Self::DigitState;
+    /// Read a zero-extended word of the copy.
+    fn digit_word(state: &Self::DigitState, index: usize, token: Token) -> u64;
+    /// Divide the live words and return the remaining length and remainder.
+    fn take_chunk(
+      state: &mut Self::DigitState,
+      words: usize,
+      divisor: u64,
+      token: Token,
+    ) -> (usize, u64);
+
+    /// Fill a suffix of `digits` using the output tree, returning its start,
+    /// or `None` when the caller should divide in the digit buffer instead.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    fn base_tree(&self, base: u32, digits: &mut [u64], token: Token) -> Option<usize>;
+
     /// The working space that the steps of a fold of products share, which
     /// [`overflowing_mul_bits_in_fold`](Self::overflowing_mul_bits_in_fold) takes: nothing for a
     /// native integer, and for an array of limbs at most one heap block, which the first step whose
@@ -343,6 +382,10 @@ mod sealed {
 
     /// Whether arithmetic over this storage may place working space on the heap.
     const HEAP: bool = false;
+
+    /// Bytes of the block holding one value, including reference counts, or none if inline.
+    #[cfg(feature = "parity-scale-codec")]
+    const HEAP_BYTES: Option<usize> = None;
 
     /// Lends the value, as its inline storage.
     fn inline(&self, token: Token) -> &Self::Inline;
@@ -388,6 +431,15 @@ mod sealed {
     /// half to even.
     fn fmt_exp(&self, upper: bool, f: &mut fmt::Formatter<'_>, token: Token) -> fmt::Result;
 
+    /// Magnitude digits, with the sign only for text. The caller has validated the radix.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    fn radix_bytes(
+      &self,
+      radix: u32,
+      kind: crate::int::output::OutputKind,
+      token: Token,
+    ) -> std::vec::Vec<u8>;
+
     /// The value of `src`, an optional `+` and the digits of `radix`, as an integer of `bits` bits,
     /// or the error of the native `from_str_radix`. Requires `2 <= radix <= 36` and `bits` to be at
     /// most the bits of the storage.
@@ -413,6 +465,11 @@ mod sealed {
     /// bits of the storage.
     fn with_be_bytes<T>(&self, bits: u32, read: impl FnOnce(&[u8]) -> T, token: Token) -> T;
 
+    /// Lends a zeroed slice of `ceil(bits / 8)` bytes on the stack. The inline storage must
+    /// hold `bits` bits. The caller chooses the byte order.
+    #[cfg(any(feature = "num-bigint", feature = "parity-scale-codec"))]
+    fn with_byte_buffer<T>(bits: u32, use_buf: impl FnOnce(&mut [u8]) -> T, token: Token) -> T;
+
     /// The integer whose low `ceil(bits / 8)` bytes, most significant first, `fill` writes into a
     /// zeroed buffer on the stack of the size of the inline storage, or the error of `fill`.
     /// Requires `bits` to be at most the bits of the storage, and `fill` to leave the bits at index
@@ -435,12 +492,31 @@ mod sealed {
       token: Token,
     ) -> Option<Self>;
 
+    /// Read a one-shot iterator of digits below `base`, checking overflow
+    /// at the end of each group that fits in a u64.
+    fn read_base<I: Iterator<Item = u64>>(
+      digits: I,
+      base: u64,
+      be: bool,
+      bits: u32,
+      token: Token,
+    ) -> Option<Self>;
+
     /// `self * factor + addend` if it has `bits` bits, or `None` otherwise. Requires `bits` to be
     /// at most the bits of the storage.
     fn checked_mul_add_u64(
       &self,
       factor: u64,
       addend: u64,
+      bits: u32,
+      token: Token,
+    ) -> Option<Self>;
+
+    /// Start from a nonzero seed that fits `bits`. Append prevalidated
+    /// groups in order of decreasing significance. Each scale is positive.
+    fn checked_from_chunks(
+      seed: u64,
+      chunks: impl Iterator<Item = (u64, u64)>,
       bits: u32,
       token: Token,
     ) -> Option<Self>;
@@ -927,12 +1003,21 @@ mod sealed {
     /// the magnitude of a lent value without a storage of its own.
     type Inline: IntCore<Magnitude: UintCore>;
 
+    /// Negative hexadecimal with the sign and prefix already consumed.
+    /// The first digit has been checked.
+    #[cfg(feature = "async-graphql")]
+    fn negative_hex(digits: &[u8], bits: u32, token: Token) -> Result<Self, ParseIntError>;
+
     /// The working space that the steps of a fold of products share, as for
     /// [`UintCore::ProductWork`].
     type ProductWork: Default;
 
     /// Whether arithmetic over this storage may place working space on the heap.
     const HEAP: bool = false;
+
+    /// Bytes of the block holding one value, including reference counts, or none if inline.
+    #[cfg(feature = "parity-scale-codec")]
+    const HEAP_BYTES: Option<usize> = None;
 
     /// Lends the value, as its inline storage.
     fn inline(&self, token: Token) -> &Self::Inline;
@@ -979,6 +1064,15 @@ mod sealed {
     /// the flags of `f` as integers do: a precision below the digits after the first rounds them
     /// half to even.
     fn fmt_exp(&self, upper: bool, f: &mut fmt::Formatter<'_>, token: Token) -> fmt::Result;
+
+    /// Magnitude digits, with the sign only for text. The caller has validated the radix.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    fn radix_bytes(
+      &self,
+      radix: u32,
+      kind: crate::int::output::OutputKind,
+      token: Token,
+    ) -> std::vec::Vec<u8>;
 
     /// The value of `src`, an optional `+` or `-` and the digits of `radix`, as an integer of
     /// `bits` bits in two's complement, or the error of the native `from_str_radix`. Requires
@@ -1771,6 +1865,36 @@ macro_rules! array_storage {
     }
 
     impl<const N: usize> UintCore for [$limb; N] {
+      type DigitState = Self;
+
+      #[cfg(feature = "serde")]
+      #[inline]
+      fn read_ruint(
+        digits: &[u8], radix: u32, bits: u32, token: Token,
+      ) -> Result<Self, ParseIntError> {
+        unsigned::$lower::read_ruint_at(digits, radix, bits, token.place())
+      }
+
+      #[inline]
+      fn digit_state(&self, _: Token) -> Self {
+        *self
+      }
+
+      #[inline]
+      fn digit_word(state: &Self, index: usize, _: Token) -> u64 {
+        unsigned::$lower::word(state, index)
+      }
+
+      #[inline]
+      fn take_chunk(state: &mut Self, words: usize, divisor: u64, _: Token) -> (usize, u64) {
+        unsigned::$lower::div_rem_chunk_assign(state, words, divisor)
+      }
+
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      fn base_tree(&self, base: u32, digits: &mut [u64], token: Token) -> Option<usize> {
+        unsigned::$lower::base_tree(self, base, digits, token.place())
+      }
+
       type Complement = Self;
       type NonZeroStorage = Self;
       type Inline = Self;
@@ -1817,8 +1941,10 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn fmt_decimal(&self, f: &mut fmt::Formatter<'_>, _: Token) -> fmt::Result {
-        fmt_magnitude::<_, N, { unsigned::$lower::DIGITS_PER_LIMB }>(self, unsigned::$lower::write_digits_into, true, f)
+      fn fmt_decimal(&self, f: &mut fmt::Formatter<'_>, token: Token) -> fmt::Result {
+        unsigned::$lower::fmt_magnitude::<N, false>(
+          self, unsigned::$lower::mag_slice(self), f, None, token.place(),
+        )
       }
 
       #[inline]
@@ -1829,18 +1955,20 @@ macro_rules! array_storage {
         f: &mut fmt::Formatter<'_>,
         _: Token,
       ) -> fmt::Result {
-        format::write_pow2(self, shift, upper, f)
+        format::write_pow2(self, None, shift, upper, f)
       }
 
       #[inline]
-      fn fmt_exp(&self, upper: bool, f: &mut fmt::Formatter<'_>, _: Token) -> fmt::Result {
-        fmt_magnitude_exp::<_, N, { unsigned::$lower::DIGITS_PER_LIMB }>(
-          self,
-          unsigned::$lower::write_digits_into,
-          true,
-          upper,
-          f,
+      fn fmt_exp(&self, upper: bool, f: &mut fmt::Formatter<'_>, token: Token) -> fmt::Result {
+        let marker = if upper { b'E' } else { b'e' };
+        unsigned::$lower::fmt_magnitude::<N, false>(
+          self, unsigned::$lower::mag_slice(self), f, Some(marker), token.place(),
         )
+      }
+
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      fn radix_bytes(&self, radix: u32, kind: int::output::OutputKind, token: Token) -> std::vec::Vec<u8> {
+        unsigned::$lower::radix_bytes::<N, false>(unsigned::$lower::mag_slice(self), radix, kind, token.place())
       }
 
       #[inline]
@@ -1848,9 +1976,9 @@ macro_rules! array_storage {
         src: &[u8],
         radix: u32,
         bits: u32,
-        _: Token,
+        token: Token,
       ) -> Result<Self, ParseIntError> {
-        unsigned::$lower::from_str_radix_bits(src, radix, bits)
+        unsigned::$lower::from_str_radix_bits_at(src, radix, bits, false, token.place())
       }
 
       #[inline]
@@ -1874,9 +2002,20 @@ macro_rules! array_storage {
         big_endian: bool,
         radix: u32,
         bits: u32,
-        _: Token,
+        token: Token,
       ) -> Option<Self> {
-        unsigned::$lower::checked_read_digits(digits, big_endian, radix, bits)
+        unsigned::$lower::checked_read_digits_at(digits, big_endian, radix, bits, token.place())
+      }
+
+      #[inline]
+      fn read_base<I: Iterator<Item = u64>>(
+        digits: I,
+        base: u64,
+        be: bool,
+        bits: u32,
+        token: Token,
+      ) -> Option<Self> {
+        unsigned::$lower::read_base(digits, base, be, bits, token.place())
       }
 
       #[inline]
@@ -1885,6 +2024,13 @@ macro_rules! array_storage {
           core::array::from_fn(|i| self[N - 1 - i].to_be_bytes());
         let raw = raw.as_flattened();
         read(&raw[raw.len() - byte_count(bits)..])
+      }
+
+      #[cfg(any(feature = "num-bigint", feature = "parity-scale-codec"))]
+      #[inline]
+      fn with_byte_buffer<T>(bits: u32, use_buf: impl FnOnce(&mut [u8]) -> T, _: Token) -> T {
+        let mut buf = [[0u8; size_of::<$limb>()]; N];
+        use_buf(&mut buf.as_flattened_mut()[..byte_count(bits)])
       }
 
       #[inline]
@@ -1903,6 +2049,22 @@ macro_rules! array_storage {
       #[inline]
       fn checked_mul_add_u64(&self, factor: u64, addend: u64, bits: u32, _: Token) -> Option<Self> {
         unsigned::$lower::append_chunk(self, factor, addend, bits, false)
+      }
+
+      #[inline]
+      fn checked_from_chunks(
+        seed: u64,
+        chunks: impl Iterator<Item = (u64, u64)>,
+        bits: u32,
+        _: Token,
+      ) -> Option<Self> {
+        let mut value = [0; N];
+        let limit = int::input::Limit::new(bits, false, false);
+        let mut used = unsigned::$lower::append_chunk_assign(&mut value, 0, 1, seed, limit)?;
+        for (scale, chunk) in chunks {
+          used = unsigned::$lower::append_chunk_assign(&mut value, used, scale, chunk, limit)?;
+        }
+        Some(value)
       }
 
       #[inline]
@@ -2085,18 +2247,18 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn checked_isqrt(&self, _: Token) -> Option<Self> {
-        unsigned::$lower::checked_isqrt(self)
+      fn checked_isqrt(&self, token: Token) -> Option<Self> {
+        unsigned::$lower::checked_isqrt_at(self, token.place())
       }
 
       #[inline]
-      fn checked_nth_root(&self, n: u32, _: Token) -> Option<Self> {
-        unsigned::$lower::checked_nth_root(self, n)
+      fn checked_nth_root(&self, n: u32, token: Token) -> Option<Self> {
+        unsigned::$lower::checked_nth_root_at(self, n, token.place())
       }
 
       #[inline]
-      fn checked_ilog(&self, base: &Self, _: Token) -> Option<u32> {
-        unsigned::$lower::checked_ilog(self, base)
+      fn checked_ilog(&self, base: &Self, token: Token) -> Option<u32> {
+        unsigned::$lower::checked_ilog_at(self, base, token.place())
       }
 
       #[inline]
@@ -2105,8 +2267,8 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn checked_ilog10(&self, _: Token) -> Option<u32> {
-        unsigned::$lower::checked_ilog10(self)
+      fn checked_ilog10(&self, token: Token) -> Option<u32> {
+        unsigned::$lower::checked_ilog10_at(self, token.place())
       }
 
       #[inline]
@@ -2423,6 +2585,12 @@ macro_rules! array_storage {
     }
 
     impl<const N: usize> IntCore for [$limb; N] {
+      #[cfg(feature = "async-graphql")]
+      #[inline]
+      fn negative_hex(digits: &[u8], bits: u32, token: Token) -> Result<Self, ParseIntError> {
+        unsigned::$lower::negative_hex_at(digits, bits, token.place())
+      }
+
       type Magnitude = Self;
       type NonZeroStorage = Self;
       type Inline = Self;
@@ -2473,12 +2641,9 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn fmt_decimal(&self, f: &mut fmt::Formatter<'_>, _: Token) -> fmt::Result {
-        fmt_magnitude::<_, N, { unsigned::$lower::DIGITS_PER_LIMB }>(
-          &signed::$upper::unsigned_abs(self),
-          unsigned::$lower::write_digits_into,
-          !signed::$upper::is_negative(self),
-          f,
+      fn fmt_decimal(&self, f: &mut fmt::Formatter<'_>, token: Token) -> fmt::Result {
+        unsigned::$lower::fmt_magnitude::<N, true>(
+          self, signed::$upper::mag_slice(self), f, None, token.place(),
         )
       }
 
@@ -2491,18 +2656,21 @@ macro_rules! array_storage {
         f: &mut fmt::Formatter<'_>,
         _: Token,
       ) -> fmt::Result {
-        format::write_pow2(&signed::$upper::cast_unsigned_bits(self, bits), shift, upper, f)
+        let width = signed::$upper::is_negative(self).then_some(bits);
+        format::write_pow2(self, width, shift, upper, f)
       }
 
       #[inline]
-      fn fmt_exp(&self, upper: bool, f: &mut fmt::Formatter<'_>, _: Token) -> fmt::Result {
-        fmt_magnitude_exp::<_, N, { unsigned::$lower::DIGITS_PER_LIMB }>(
-          &signed::$upper::unsigned_abs(self),
-          unsigned::$lower::write_digits_into,
-          !signed::$upper::is_negative(self),
-          upper,
-          f,
+      fn fmt_exp(&self, upper: bool, f: &mut fmt::Formatter<'_>, token: Token) -> fmt::Result {
+        let marker = if upper { b'E' } else { b'e' };
+        unsigned::$lower::fmt_magnitude::<N, true>(
+          self, signed::$upper::mag_slice(self), f, Some(marker), token.place(),
         )
+      }
+
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      fn radix_bytes(&self, radix: u32, kind: int::output::OutputKind, token: Token) -> std::vec::Vec<u8> {
+        unsigned::$lower::radix_bytes::<N, true>(signed::$upper::mag_slice(self), radix, kind, token.place())
       }
 
       #[inline]
@@ -2510,9 +2678,9 @@ macro_rules! array_storage {
         src: &[u8],
         radix: u32,
         bits: u32,
-        _: Token,
+        token: Token,
       ) -> Result<Self, ParseIntError> {
-        signed::$upper::from_str_radix_bits(src, radix, bits)
+        unsigned::$lower::from_str_radix_bits_at(src, radix, bits, true, token.place())
       }
 
       // The limbs hold the two's complement of the value and the copies of its sign, which the
@@ -2728,18 +2896,18 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn checked_isqrt(&self, _: Token) -> Option<Self> {
-        signed::$upper::checked_isqrt(self)
+      fn checked_isqrt(&self, token: Token) -> Option<Self> {
+        signed::$upper::checked_isqrt_at(self, token.place())
       }
 
       #[inline]
-      fn checked_nth_root(&self, n: u32, _: Token) -> Option<Self> {
-        signed::$upper::checked_nth_root(self, n)
+      fn checked_nth_root(&self, n: u32, token: Token) -> Option<Self> {
+        signed::$upper::checked_nth_root_at(self, n, token.place())
       }
 
       #[inline]
-      fn checked_ilog(&self, base: &Self, _: Token) -> Option<u32> {
-        signed::$upper::checked_ilog(self, base)
+      fn checked_ilog(&self, base: &Self, token: Token) -> Option<u32> {
+        signed::$upper::checked_ilog_at(self, base, token.place())
       }
 
       #[inline]
@@ -2748,8 +2916,8 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn checked_ilog10(&self, _: Token) -> Option<u32> {
-        signed::$upper::checked_ilog10(self)
+      fn checked_ilog10(&self, token: Token) -> Option<u32> {
+        signed::$upper::checked_ilog10_at(self, token.place())
       }
 
       #[inline]
@@ -3111,6 +3279,43 @@ macro_rules! native_storage {
     }
 
     impl UintCore for $uint {
+      #[cfg(feature = "serde")]
+      #[inline]
+      fn read_ruint(
+        digits: &[u8], radix: u32, bits: u32, _: Token,
+      ) -> Result<Self, ParseIntError> {
+        int::$uint::separated_digits(digits, radix, bits)
+      }
+
+      type DigitState = Self;
+
+      #[inline]
+      fn digit_state(&self, _: Token) -> Self {
+        *self
+      }
+
+      #[inline]
+      fn digit_word(state: &Self, index: usize, _: Token) -> u64 {
+        int::$uint::word(*state, index)
+      }
+
+      #[inline]
+      fn take_chunk(state: &mut Self, _: usize, divisor: u64, _: Token) -> (usize, u64) {
+        let (q, r) = int::$uint::div_rem_chunk(*state, divisor);
+        *state = q;
+        (($uint::BITS - q.leading_zeros()).div_ceil(64) as usize, r)
+      }
+
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      fn base_tree(&self, _: u32, _: &mut [u64], _: Token) -> Option<usize> {
+        None
+      }
+
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      fn radix_bytes(&self, radix: u32, kind: int::output::OutputKind, _: Token) -> std::vec::Vec<u8> {
+        int::output::scalar_bytes(*self as u128, false, radix, kind)
+      }
+
       type Complement = $int;
       type NonZeroStorage = core::num::NonZero<$uint>;
       type Inline = Self;
@@ -3218,9 +3423,28 @@ macro_rules! native_storage {
       }
 
       #[inline]
+      fn read_base<I: Iterator<Item = u64>>(
+        digits: I,
+        base: u64,
+        be: bool,
+        bits: u32,
+        _: Token,
+      ) -> Option<Self> {
+        let seed = int::input::Stream::new(digits, base, be, bits).scalar()?;
+        debug_assert!(seed.pending.is_none());
+        Some(seed.value as $uint)
+      }
+
+      #[inline]
       fn with_be_bytes<T>(&self, bits: u32, read: impl FnOnce(&[u8]) -> T, _: Token) -> T {
         let raw = self.to_be_bytes();
         read(&raw[raw.len() - byte_count(bits)..])
+      }
+
+      #[cfg(any(feature = "num-bigint", feature = "parity-scale-codec"))]
+      #[inline]
+      fn with_byte_buffer<T>(bits: u32, use_buf: impl FnOnce(&mut [u8]) -> T, _: Token) -> T {
+        use_buf(&mut [0u8; size_of::<$uint>()][..byte_count(bits)])
       }
 
       #[inline]
@@ -3238,6 +3462,20 @@ macro_rules! native_storage {
       #[inline]
       fn checked_mul_add_u64(&self, factor: u64, addend: u64, bits: u32, _: Token) -> Option<Self> {
         int::$uint::checked_mul_add_chunk(*self, factor, addend, bits)
+      }
+
+      #[inline]
+      fn checked_from_chunks(
+        seed: u64,
+        chunks: impl Iterator<Item = (u64, u64)>,
+        bits: u32,
+        _: Token,
+      ) -> Option<Self> {
+        let mut value = seed as $uint;
+        for (scale, chunk) in chunks {
+          value = int::$uint::checked_mul_add_chunk(value, scale, chunk, bits)?;
+        }
+        Some(value)
       }
 
       #[inline]
@@ -3753,6 +3991,17 @@ macro_rules! native_storage {
     }
 
     impl IntCore for $int {
+      #[cfg(feature = "async-graphql")]
+      #[inline]
+      fn negative_hex(digits: &[u8], bits: u32, _: Token) -> Result<Self, ParseIntError> {
+        int::$int::signed_digits(digits, 16, bits, true)
+      }
+
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      fn radix_bytes(&self, radix: u32, kind: int::output::OutputKind, _: Token) -> std::vec::Vec<u8> {
+        int::output::scalar_bytes((*self).unsigned_abs() as u128, *self < 0, radix, kind)
+      }
+
       type Magnitude = $uint;
       type NonZeroStorage = core::num::NonZero<$int>;
       type Inline = Self;
@@ -4795,8 +5044,8 @@ bit_table!(impl_bits);
 /// reads as `fill`. A limb of 128 bits holds two words, the low one first, and `N` such limbs hold
 /// every word of `bits <= 128 * N` bits, so they never read `fill`.
 ///
-/// Every storage of a value of `bits` bits writes the same words, so the hash does not depend on the
-/// limb type or the number of limbs.
+/// Every storage of a value of `bits` bits writes the same words, so the hash does not depend on
+/// the limb type or the number of limbs.
 fn hash_words<L: Copy + Into<u128>, H: Hasher>(limbs: &[L], bits: u32, fill: L, state: &mut H) {
   let limb_bits = 8 * size_of::<L>() as u32;
   for word in 0..bits.div_ceil(64) as usize {
@@ -4856,53 +5105,6 @@ pub(crate) fn u128_of_words(word: impl Fn(usize) -> u64, bits: u32) -> u128 {
   }
 }
 
-/// The result of `write` on the decimal digits of `magnitude`, without leading zeros (zero is a
-/// single `0`), which `write_digits_into` writes to a buffer on the stack of `DIGITS` bytes for
-/// each limb. Requires each limb to add at most `DIGITS` digits.
-fn with_digits<L, const N: usize, const DIGITS: usize, T>(
-  magnitude: &[L; N],
-  write_digits_into: impl FnOnce(&[L; N], &mut [u8]) -> usize,
-  write: impl FnOnce(&[u8]) -> T,
-) -> T {
-  // No limbs hold only zero, and leave no room in the buffer for its digit.
-  if N == 0 {
-    return write(b"0");
-  }
-  let mut buf = [[0; DIGITS]; N];
-  let buf = buf.as_flattened_mut();
-  let start = write_digits_into(magnitude, buf);
-  write(&buf[start..])
-}
-
-/// Writes `magnitude` in decimal with `write_digits_into`, negative unless `is_nonnegative`,
-/// honoring the flags of `f` as integers do. Requires each limb to add at most `DIGITS` digits.
-fn fmt_magnitude<L, const N: usize, const DIGITS: usize>(
-  magnitude: &[L; N],
-  write_digits_into: impl FnOnce(&[L; N], &mut [u8]) -> usize,
-  is_nonnegative: bool,
-  f: &mut fmt::Formatter<'_>,
-) -> fmt::Result {
-  with_digits::<L, N, DIGITS, _>(magnitude, write_digits_into, |digits| {
-    f.pad_integral(is_nonnegative, "", format::ascii(digits)?)
-  })
-}
-
-/// Writes `magnitude`, whose decimal digits `write_digits_into` writes, negative unless
-/// `is_nonnegative`, in scientific notation with `E` if `upper` and `e` otherwise, honoring the
-/// flags of `f` as integers do. Requires each limb to add at most `DIGITS` digits.
-fn fmt_magnitude_exp<L, const N: usize, const DIGITS: usize>(
-  magnitude: &[L; N],
-  write_digits_into: impl FnOnce(&[L; N], &mut [u8]) -> usize,
-  is_nonnegative: bool,
-  upper: bool,
-  f: &mut fmt::Formatter<'_>,
-) -> fmt::Result {
-  let marker = if upper { b'E' } else { b'e' };
-  with_digits::<L, N, DIGITS, _>(magnitude, write_digits_into, |digits| {
-    format::write_integer_exp(f, !is_nonnegative, digits, marker)
-  })
-}
-
 /// Writes the native unsigned integer `value` in the radix `2^shift` with its own radix format,
 /// binary for 1, octal for 3 and hexadecimal for 4, in uppercase if `upper`.
 fn fmt_native_pow2<T>(value: &T, shift: u32, upper: bool, f: &mut fmt::Formatter<'_>) -> fmt::Result
@@ -4917,5 +5119,5 @@ where
   }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_floats, karat_test_storage))))]
 mod tests;

@@ -317,7 +317,8 @@ fn every_pair_of_bf16() {
   check_every_pair::<Brain>(BF16, 52);
 }
 
-/// Checks `hypot` of random numbers of a 16-bit format in every mode, by a search among the squares.
+/// Checks `hypot` of random numbers of a 16-bit format in every mode,
+/// by a search among the squares.
 fn check_search<F: Spec>(model: Model, seed: u64) {
   let line = Line::new(model);
   let squares = Line {

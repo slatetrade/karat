@@ -114,6 +114,15 @@ impl Pieces<'_> {
   const fn take(&mut self, most: u32) -> (u64, u32) {
     let (mut value, mut taken) = (0, 0);
     while taken < most && self.next < self.digits.len() {
+      if most - taken >= 8
+        && self.digits.len() - self.next >= 8
+        && let Some(group) = crate::int::input::decimal_eight_at(self.digits, self.next)
+      {
+        value = value * 100_000_000 + group;
+        taken += 8;
+        self.next += 8;
+        continue;
+      }
       let byte = self.digits[self.next];
       if byte != b'.' {
         value = value * 10 + (byte - b'0') as u64;

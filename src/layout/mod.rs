@@ -109,6 +109,10 @@ mod sealed {
     /// `true` for a signed storage.
     const SIGNED: bool = !<Self::IsUnsigned as typenum::Bit>::BOOL;
 
+    /// Bytes of the block holding the coefficient, including reference counts, or none if inline.
+    #[cfg(feature = "parity-scale-codec")]
+    const HEAP_BYTES: Option<usize> = None;
+
     /// The inline storage that computes the coefficients of this storage and holds one: the storage
     /// itself for an inline storage.
     type Twin: InlineCore<IsUnsigned = Self::IsUnsigned>;
@@ -274,6 +278,17 @@ mod sealed {
       reader: &mut Rd,
       token: Token,
     ) -> ::borsh::io::Result<Self>;
+
+    /// Lends the full little-endian coefficient, without a length prefix.
+    #[cfg(feature = "parity-scale-codec")]
+    fn scale_with_bytes<T>(&self, f: impl FnOnce(&[u8]) -> T, token: Token) -> T;
+
+    /// Reads the full little-endian coefficient. The decimal checks its digit bound.
+    #[cfg(feature = "parity-scale-codec")]
+    fn scale_decode<D: ::parity_scale_codec::Input>(
+      input: &mut D,
+      token: Token,
+    ) -> Result<Self, ::parity_scale_codec::Error>;
   }
 
   /// Converts values of the native storage `Source` to this storage. Implemented between every
@@ -918,6 +933,7 @@ macro_rules! impl_storage {
     impl_storage!(@read $sign $repr);
     impl_storage!(@bits native $sign);
     impl_storage!(@borsh);
+    impl_storage!(@scale);
   };
   (@wide $sign:ident $repr:ident) => {
     #[inline]
@@ -973,6 +989,7 @@ macro_rules! impl_storage {
     impl_storage!(@read $sign $repr);
     impl_storage!(@bits wide);
     impl_storage!(@borsh);
+    impl_storage!(@scale);
   };
   // The bits of a storage as an unsigned integer: a native integer of the same width, or the
   // limbs of a wide storage.
@@ -1129,6 +1146,22 @@ macro_rules! impl_storage {
       _: Token,
     ) -> ::borsh::io::Result<Self> {
       <Self as ::borsh::BorshDeserialize>::deserialize_reader(reader)
+    }
+  };
+  (@scale) => {
+    #[cfg(feature = "parity-scale-codec")]
+    #[inline]
+    fn scale_with_bytes<T>(&self, f: impl FnOnce(&[u8]) -> T, _: Token) -> T {
+      ::parity_scale_codec::Encode::using_encoded(self, f)
+    }
+
+    #[cfg(feature = "parity-scale-codec")]
+    #[inline]
+    fn scale_decode<D: ::parity_scale_codec::Input>(
+      input: &mut D,
+      _: Token,
+    ) -> Result<Self, ::parity_scale_codec::Error> {
+      <Self as ::parity_scale_codec::Decode>::decode(input)
     }
   };
 }
@@ -1809,5 +1842,5 @@ impl Pick<typenum::consts::U308> for B1 {
   type Storage = u1024;
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_floats, karat_test_storage))))]
 mod tests;

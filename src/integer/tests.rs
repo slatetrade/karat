@@ -20,7 +20,8 @@ use crate::{
 
 #[test]
 fn each_from_float_error_answers_its_own_predicate_alone() {
-  let cases: [(FromFloatError, fn(&FromFloatError) -> bool); 5] = [
+  type Case = (FromFloatError, fn(&FromFloatError) -> bool);
+  let cases: [Case; 5] = [
     (FromFloatError::Nan, FromFloatError::is_nan),
     (FromFloatError::Infinite, FromFloatError::is_infinite),
     (FromFloatError::PosOverflow, FromFloatError::is_pos_overflow),
@@ -1396,9 +1397,9 @@ fn every_limb_type_holds_the_same_values() {
   storages_agree!(Int, true, U4096, 64, [u128; 32]);
 }
 
-/// Tests of one native storage against the native integer and `num-bigint`. Each type is listed with
-/// its sign, `signed` or `unsigned`, its number of bits, its native integer, and `partial` when the
-/// native integer has more bits than the type.
+/// Tests of one native storage against the native integer and `num-bigint`. Each type is listed
+/// with its sign, `signed` or `unsigned`, its number of bits, its native integer, and `partial`
+/// when the native integer has more bits than the type.
 macro_rules! native_tests {
   ($(
     $module:ident: $ty:ty, $sign:ident, $bits:literal, $native:ident $(, $partial:ident)?
@@ -1803,8 +1804,8 @@ fn assert_same_text(value: &dyn Text, reference: &dyn Text) {
 }
 
 /// Asserts that `natives`, values in a native storage `N`, agree with the same values in the array
-/// storage `A` of `K` limbs of type `L`: the limits, the limbs, the text under each format, the hash
-/// calls, the queries that `queries` compares, and the order of every pair.
+/// storage `A` of `K` limbs of type `L`: the limits, the limbs, the text under each format, the
+/// hash calls, the queries that `queries` compares, and the order of every pair.
 fn assert_array_agrees<N, A, L, const K: usize>(natives: &[N], signed: bool, queries: fn(&N, &A))
 where
   N: ConstFixedInteger,
@@ -2063,9 +2064,9 @@ mod zero_bits {
     native_128: u128, i128;
   );
 
-  /// Checks the arrays of each limb type: no limbs, which zero bits fill, so that `from_limbs` takes
-  /// the empty array and the type is zero-sized, and one and two limbs, which hold zero only when
-  /// every limb is zero. Each through the inherent `const fn`s and the traits.
+  /// Checks the arrays of each limb type: no limbs, which zero bits fill, so that `from_limbs`
+  /// takes the empty array and the type is zero-sized, and one and two limbs, which hold zero only
+  /// when every limb is zero. Each through the inherent `const fn`s and the traits.
   macro_rules! arrays {
     ($($module:ident: $limb:ident);+ $(;)?) => {$(
       mod $module {

@@ -40,19 +40,30 @@ mod half_limbs;
 mod limb_layer;
 
 pub(crate) mod float;
+pub(crate) mod input;
 pub(crate) mod order;
+pub(crate) mod output;
 pub(crate) mod parse_errors;
+// Only the storage part exercises every entry point generated for every limb width.
+#[cfg_attr(
+  all(test, any(karat_test_integers, karat_test_floats)),
+  allow(dead_code)
+)]
 pub(crate) mod signed;
 pub(crate) mod slice;
+#[cfg_attr(
+  all(test, any(karat_test_integers, karat_test_floats)),
+  allow(dead_code)
+)]
 pub(crate) mod unsigned;
 #[cfg(any(
   feature = "std",
   feature = "alloc",
-  feature = "async-graphql",
   feature = "diesel-mariadb",
   feature = "diesel-mysql",
   feature = "diesel-postgres",
   feature = "postgres-types",
+  feature = "pyo3",
   feature = "sqlx-postgres"
 ))]
 pub(crate) mod work;
@@ -77,16 +88,13 @@ macro_rules! native {
       /// Writes the decimal digits of `value` to the end of `buf`, without leading zeros (zero is
       /// a single `0`), and returns the index of the first digit. Requires `buf` to hold the digits
       /// of `value`.
-      pub(crate) const fn write_digits(mut value: $uint, buf: &mut [u8]) -> usize {
-        let mut start = buf.len();
-        loop {
-          start -= 1;
-          buf[start] = b'0' + (value % 10) as u8;
-          value /= 10;
-          if value == 0 {
-            return start;
-          }
+      #[inline]
+      pub(crate) const fn write_digits(value: $uint, buf: &mut [u8]) -> usize {
+        if const { $uint::BITS == 128 } && value as u128 > u64::MAX as u128 {
+          // At most two splits by the reciprocal of 10^19 leave a single word.
+          return super::unsigned::b64::write_digits_into(&to_limbs(value), buf);
         }
+        super::output::decimal_word(value as u64, buf)
       }
 
       /// `value * 10^exp`, or `None` if the product is not representable. Requires `10^exp` to be
@@ -430,9 +438,12 @@ macro_rules! native {
         if n > log2 {
           return 1;
         }
-        // Newton's method from above the root, as in the limb layers: `x0^n >= 2^(log2 + 1)`, and
-        // each step is `floor(((n - 1) * x + q) / n)` for `q = floor(value / x^(n - 1))`.
-        let mut x: $uint = 1 << (log2 / n + 1);
+        // x^n > value, so the first quotient is strictly below x. A shift past
+        // the word gives zero, just as division by an overflowing power would.
+        let r = log2 / n + 1;
+        let mut x: $uint = 1 << r;
+        let first = value.unbounded_shr(r * (n - 1));
+        x -= (x - first - 1) / n as $uint + 1;
         loop {
           // A power that overflows is above `value`.
           let quotient = match x.checked_pow(n - 1) {
@@ -442,7 +453,7 @@ macro_rules! native {
           if quotient >= x {
             return x;
           }
-          // `n <= log2 < BITS`, so `n` fits.
+          // floor(((n - 1) * x + quotient) / n), with n <= log2 < BITS.
           x -= (x - quotient - 1) / n as $uint + 1;
         }
       }
@@ -928,6 +939,38 @@ macro_rules! native {
       #[inline]
       pub(crate) const fn digit_value(byte: u8, radix: u32) -> Option<u32> {
         (byte as char).to_digit(radix)
+      }
+
+      /// The magnitude in ruint's grammar, with no sign. Overflow
+      /// stops arithmetic but every remaining byte must pass syntax.
+      #[cfg(feature = "serde")]
+      pub(crate) const fn separated_digits(
+        digits: &[u8],
+        radix: u32,
+        bits: u32,
+      ) -> Result<$uint, ParseIntError> {
+        let mut value: Option<$uint> = Some(0);
+        let mut i = 0;
+        while i < digits.len() {
+          let byte = digits[i];
+          i += 1;
+          if byte == b'_' {
+            continue;
+          }
+          let Some(d) = digit_value(byte, radix) else {
+            return Err(parse_errors::INVALID_DIGIT);
+          };
+          if let Some(n) = value {
+            value = match n.checked_mul(radix as $uint) {
+              Some(product) => product.checked_add(d as $uint),
+              None => None,
+            };
+          }
+        }
+        match value {
+          Some(n) if n <= max_of_bits(bits) => Ok(n),
+          _ => Err(parse_errors::POS_OVERFLOW),
+        }
       }
 
       /// Parses `src`, an optional `+` and the digits of `radix`, as a value of `bits` bits, with
@@ -2009,6 +2052,18 @@ macro_rules! native {
           [b'-', digits @ ..] => (true, digits),
           digits => (false, digits),
         };
+        signed_digits(digits, radix, bits, negative)
+      }
+
+      /// Signed accumulation also accepts a sign separated from the
+      /// digits by a radix prefix. The caller has checked the sign.
+      #[inline]
+      pub(crate) const fn signed_digits(
+        digits: &[u8],
+        radix: u32,
+        bits: u32,
+        negative: bool,
+      ) -> Result<$int, ParseIntError> {
         let (min, max) = (min_of_bits(bits), max_of_bits(bits));
         let mut value: $int = 0;
         let mut i = 0;
@@ -2288,7 +2343,7 @@ macro_rules! native {
 
     /// Appends the ASCII digits in `bytes[start..end]` to `value`, computing `value * 10 + d` for
     /// each digit `d` and skipping every other byte, such as the separators `_` and `.`. Requires
-    /// a representable result.
+    /// `value` not to be negative and a representable result.
     pub(crate) const fn push_digits(
       mut value: $int,
       bytes: &[u8],
@@ -2297,6 +2352,14 @@ macro_rules! native {
     ) -> $int {
       let mut i = start;
       while i < end {
+        if const { $int::BITS >= 64 }
+          && end - i >= 8
+          && let Some(group) = super::input::decimal_eight_at(bytes, i)
+        {
+          value = value * (100_000_000u32 as $int) + group as $int;
+          i += 8;
+          continue;
+        }
         let byte = bytes[i];
         if byte.is_ascii_digit() {
           value = value * 10 + (byte - b'0') as $int;
@@ -2650,5 +2713,5 @@ wide!(signed i896: 14);
 wide!(signed i960: 15);
 wide!(signed i1024: 16);
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
 mod tests;

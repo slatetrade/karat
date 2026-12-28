@@ -2,6 +2,13 @@
 
 BREAKING CHANGES
 
+- With `std` or `alloc`, serde's integer byte helpers can take a temporary block above
+  `WORK_STACK` on heap storage or with `small-stack`. A borrowed input needs no byte buffer.
+- A wide integer reader can allocate one temporary block of working space under `WORK_STACK`,
+  even if the input eventually fails its range check. Only success allocates a result.
+- For a nonzero heap integer, `to_base_le` now allocates a private copy. Wide integer
+  formatting and collected output can also allocate one block of working space under the
+  same limits as arithmetic.
 - The `postgres-types` integration reports `DbError`, which gains `UnexpectedType` and
   `ScaleTooLarge` (with `is_unexpected_type` and `is_scale_too_large`), in place of `PgNumericError`
   and `TryFromSliceError`. `PgNumericError` is removed.
@@ -187,12 +194,57 @@ FEATURES
   in every `RoundingMode`. The `_status` form, as `exp_status`, gives the exceptions of IEEE 754
   beside the result. They are `const fn`s of every storage that round the exact value once.
   `FloatMaths` has them for generic code, and for `f32` and `f64`.
+- `wasm` lets a Rust web client exchange exact integers, prices, byte arrays, hashes and binary
+  floats with JavaScript through `traits::WasmValue`. Invalid inputs return `wasm::WasmError`.
+  The `eip55` feature adds checked Ethereum address conversions.
+  With `bs58`, `FixedBytes` and `FixedHash` gain `from_js_base58` and `to_js_base58` for plain
+  Base58 strings.
+- `Uint` and `Int` compute wide square roots by divide and conquer. Other roots refine a
+  root of the high bits by Newton's method or find a short root bit by bit. The roots share
+  one working space across all steps and follow `WORK_STACK` on heap storages and with
+  `small-stack`. The inherent methods of inline integers remain `const fn`s.
+- `Uint` and `Int` narrow wide integer logarithms to at most two possible exponents and decide
+  between them by comparing one exact power. `ilog10`, `ilog` and their checked forms follow
+  `WORK_STACK` on heap storages and with `small-stack`, except that `ilog` and `checked_ilog` for
+  one-limb bases other than ten in storage up to 1024 bits keep their two arrays on the stack
+  (at most 256 bytes together). `ilog2` needs no working space.
+- `Uint` and `Int` convert wide decimal and radix output by divide and conquer. Decimal and
+  exponent formatting and collected digits can use one temporary block under `WORK_STACK`.
+  Power-of-two radixes read bits directly. `to_base_le` owns one private allocation for a
+  nonzero heap integer, and advancing the iterator allocates nothing.
+- `Uint`, `Int` and their nonzero forms read integer text with bounded prefix checks. Byte
+  digits and text in power-of-two radixes pack directly, and wide inputs in other radixes
+  can use divide and conquer. Base iterators are read once. Inline parsing stays `const`.
+- Serde reads separated `ruint` digits directly. GraphQL reads signed hexadecimal without
+  copying the input, and `CanonicalText` checks integer spelling before allocating a result.
+  PostgreSQL integer `NUMERIC` conversion reuses its group buffer for wide magnitudes.
+- With `alloy-rlp`, unsigned integers use Ethereum scalar encoding. Fixed bytes, hashes and bits
+  retain their full width. A failed read leaves the input unchanged.
+- With `subtle`, integers, bits, bytes and hashes implement `ConstantTimeEq`. The unsigned types,
+  bits, bytes and hashes support conditional selection when `Copy`, and `Uint` supports ordering.
+  Timing depends on the compiler and target. Arithmetic, parsing and text remain variable-time.
+- With `num-bigint`, owned and borrowed integers convert exactly to and from `BigUint` and `BigInt`.
+  An out-of-range value gives the same `TryFromIntError` as a native integer conversion.
+- With `parity-scale-codec`, the fixed Borsh layouts except floats are also SCALE layouts, with
+  memory tracking on decode.
+- With `ndarray`, integers, decimals, floats and their arithmetic wrappers are scalar right operands.
+- With `defmt` on bare metal, integers through 128 bits use native formats. Wider integers,
+  decimals, bytes, hashes, bits, floats, rounding modes and errors send their `Display` text.
+- With `pyo3`, integers, decimals, bytes, bits, hashes and floats convert to and from Python
+  objects without rounding. Hashes accept either case and write lowercase. Arithmetic wrappers
+  support any value with the corresponding PyO3 conversion. Exceptions raised in Python by
+  `__index__` keep their type and traceback.
+- With `rkyv`, integers, decimals, bits, bytes, hashes, floats, rounding modes and their wrappers
+  have fixed-width archives. `access` checks the structure. Use `checked()` to validate the value
+  in place, or `try_to_native()` or deserialization to check and copy it.
 
 PERFORMANCE
 
 - Integer text and digit-slice parsing (`from_str_radix`, `FromStr`, `n!`, `checked_from_radix_be`
-  and `checked_from_radix_le`) skips leading zeros before chunking, avoiding limb passes for zero
-  prefixes.
+  and `checked_from_radix_le`) avoids limb passes for leading zeros.
+- Integers, `Decimal` and `Float` write decimal digits in pairs and split wide magnitudes into
+  groups of 19 digits. Radix output over 128-bit limbs splits each chunk into 64-bit pieces.
+  `Decimal` over 64-bit and wider storages and `Float` read runs of eight digits at a time.
 
 FIXES
 
@@ -361,12 +413,12 @@ FEATURES
   in every format, `Scaled` likewise with the scale of its text, and `RoundingMode` as its lowercase
   name, read leniently, without allocation in karat. A `Scaled` whose scale is above the fraction
   digits of its decimal is written through `collect_str`, as an integer above 128 bits is, and any
-  other through a buffer on the stack, as a `Decimal` is. No error that karat builds names the input:
-  every input but a string gets the fixed message `expected a decimal value as a string`, which also
-  replaces a format error built from karat's description of the expected input; an error that a
-  format builds without karat's description of the expected input passes through as the format wrote
-  it, and every other format error keeps its category. The impls use `serde_core`, whose traits
-  `serde` re-exports, and the feature enables no feature of any other crate.
+  other through a buffer on the stack, as a `Decimal` is. No error that karat builds names the
+  input: every input but a string gets the fixed message `expected a decimal value as a string`,
+  which also replaces a format error built from karat's description of the expected input; an error
+  that a format builds without karat's description of the expected input passes through as the
+  format wrote it, and every other format error keeps its category. The impls use `serde_core`,
+  whose traits `serde` re-exports, and the feature enables no feature of any other crate.
 - The `serde` feature implements `Serialize` and `Deserialize` for `Uint`, `Int`, `NonZeroUint` and
   `NonZeroInt`, at every width and in every storage, without allocation in karat. A value of up to
   128 bits is written as a number through the method of the smallest native integer of its sign
@@ -382,8 +434,8 @@ FEATURES
   float prints the same digits. Floats never read. A non-zero integer is written as its integer, and
   zero does not read. No error that karat builds names the input; an error that a format builds
   without karat's description of the expected input passes through as the format wrote it.
-- The public module `karat::serde`, with helpers for `#[serde(with = "...")]`, each a module with the
-  leaves `required`, for a field of the type, and `optional`, for an `Option` of it, which take
+- The public module `karat::serde`, with helpers for `#[serde(with = "...")]`, each a module with
+  the leaves `required`, for a field of the type, and `optional`, for an `Option` of it, which take
   karat's integers and the native integers through a sealed trait: `decimal` writes and reads the
   decimal text at every width; `quantity` Ethereum's JSON-RPC QUANTITY, `0x` and the lowercase
   hexadecimal digits without leading zeros, for unsigned integers, read as go-ethereum's `hexutil`
@@ -396,12 +448,12 @@ FEATURES
   the form of ruint's `Uint`, its hexadecimal text in a human-readable format and its big-endian
   bytes in another, and reads everything that ruint 1.21 reads.
 - The public module `karat::db`: one form of a decimal or an integer for a column, a key or a file,
-  which depends on the type and the value and never on the storage. `OrderedBytes<T>` writes bytes of
-  a fixed length, `BYTES`, that sort as the values do, in a fixed layout, and `try_from_slice` reads
-  them. `CanonicalText<T>` writes the one canonical text of a value, whatever the flags of the format,
-  in at most `MAX_LEN` bytes, and reads no other spelling. Both hold a `Decimal`, a `Uint`, an `Int`,
-  a `NonZeroUint` or a `NonZeroInt` in every storage. `DbError` says why a form does not read, and
-  `DbError::find` finds it among the sources of another error.
+  which depends on the type and the value and never on the storage. `OrderedBytes<T>` writes bytes
+  of a fixed length, `BYTES`, that sort as the values do, in a fixed layout, and `try_from_slice`
+  reads them. `CanonicalText<T>` writes the one canonical text of a value, whatever the flags of the
+  format, in at most `MAX_LEN` bytes, and reads no other spelling. Both hold a `Decimal`, a `Uint`,
+  an `Int`, a `NonZeroUint` or a `NonZeroInt` in every storage. `DbError` says why a form does not
+  read, and `DbError::find` finds it among the sources of another error.
 - Heap storages, with the `std` feature or the `alloc` feature: `Uint`, `Int`, `NonZeroUint` and
   `NonZeroInt` in a `Box<[L; N]>`, for limbs `L` from `u8` to `u128`, at every width that the array
   `[L; N]` holds, such as `Uint<U4096, Box<[u64; 64]>>`. The integer has the size of a pointer, is
@@ -414,14 +466,14 @@ FEATURES
   signs do, stores its result in that allocation, while a cast, such as `checked_cast`, builds its
   target from the words of the source and frees a source given by value; when `std` or `alloc` is
   enabled, operations whose working space exceeds `WORK_STACK` bytes allocate at most one
-  temporary working-space block and free it before returning. `From` moves a `Box<[L; N]>` out of an integer, and into one whose width fills the
-  array, without a copy, and `ArrayInteger` reads and builds the limbs. serde writes and reads a
-  boxed integer as the inline integer of its width. `Rc<[L; N]>` and, on a target with atomic
-  pointers, `Arc<[L; N]>` are storages too, read-only: a clone shares the value, a method makes at
-  most one allocation for each integer that it returns and a fold one, beside the one temporary block
-  that working space above `WORK_STACK` takes for a call, a whole `Product` included; a method that
-  takes a shared integer by value allocates its result and gives up its share; and there is no
-  compound assignment.
+  temporary working-space block and free it before returning. `From` moves a `Box<[L; N]>` out of an
+  integer, and into one whose width fills the array, without a copy, and `ArrayInteger` reads and
+  builds the limbs. serde writes and reads a boxed integer as the inline integer of its width.
+  `Rc<[L; N]>` and, on a target with atomic pointers, `Arc<[L; N]>` are storages too, read-only: a
+  clone shares the value, a method makes at most one allocation for each integer that it returns and
+  a fold one, beside the one temporary block that working space above `WORK_STACK` takes for a call,
+  a whole `Product` included; a method that takes a shared integer by value allocates its result and
+  gives up its share; and there is no compound assignment.
   The `triomphe` feature adds `triomphe::Arc<[L; N]>`, a storage of the same kind without a weak
   count, on a target with atomic pointers. An integer in an `Arc` or a `triomphe::Arc` is `Send` and
   `Sync`, and one in an `Rc` is neither.
@@ -431,9 +483,9 @@ FEATURES
   feature extending the policy to inline array integers' trait methods and operators when `std` or
   `alloc` is enabled, local stack scratch for short operands, and low-stack basecase fallbacks in
   stack-only product `const` shells when fast working arrays exceed the stack budget. A product or a
-  power of the checked and the saturating methods or of `Saturating` multiplies nothing, and takes no
-  working space, where the bit lengths of its operands prove that it overflows, as they do for nearly
-  every overflow in a storage of more than 8 limbs.
+  power of the checked and the saturating methods or of `Saturating` multiplies nothing, and takes
+  no working space, where the bit lengths of its operands prove that it overflows, as they do for
+  nearly every overflow in a storage of more than 8 limbs.
 - Heap storages of `Decimal`, with the `std` or the `alloc` feature: a wide integer of 192 to 1024
   bits in a `Box`, an `Rc` or an `Arc` of its limbs, and with the `triomphe` feature in a
   `triomphe::Arc`, as in `Decimal<U60, U18, Uint<U320, Box<[u64; 5]>>>`. The decimal has the size

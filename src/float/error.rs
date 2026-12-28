@@ -54,8 +54,8 @@ pub enum ParseFloatErrorKind {
   /// The number is in the range of the format, which does not hold it exactly. Only
   /// `exact_from_str` reports it.
   Inexact,
-  /// The radix is not 10. Only `from_str_radix` of the trait `num_traits::Num` reports it, which the
-  /// feature `num-traits` implements.
+  /// The radix is not 10. Only `from_str_radix` of the trait `num_traits::Num` reports it, which
+  /// the feature `num-traits` implements.
   UnsupportedRadix,
 }
 

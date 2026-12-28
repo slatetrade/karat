@@ -19,13 +19,15 @@ use crate::{
   decimal::extract_coeff_mag_sign,
   int::{unsigned::b64, work::WorkBuf},
   layout::Token,
-  width::UintCore,
+  width::{IntCore, UintCore},
 };
 
-/// The groups of the buffer on the stack, 1240 digits.
-const STACK_GROUPS: usize = 310;
-/// The bits of an integer whose digits the buffer always holds: `2^4119 < 10^1240`.
+/// A cell holds one quotient word or four base-10000 groups.
+/// Each complete division removes at least 53 bits.
 const STACK_BITS: u32 = 4119;
+const CELL_BITS: u32 = CHUNK.ilog2();
+const STACK_CELLS: usize = STACK_BITS.div_ceil(CELL_BITS) as usize;
+type Cell = [u16; 4];
 
 /// The most groups that a `NUMERIC` has before its point.
 const NUMERIC_GROUPS: usize = 32_768;
@@ -46,6 +48,15 @@ pub(crate) struct PgNumeric<'a> {
 }
 
 impl<'a> PgNumeric<'a> {
+  /// Count the whole place span before removing trailing zeros.
+  /// At 435412 bits both a legal and an excessive count are possible.
+  pub(super) fn integer(groups: &'a [u16], negative: bool) -> Result<Self, DbError> {
+    if groups.len() > NUMERIC_GROUPS {
+      return Err(DbError::OutOfRange);
+    }
+    Ok(Self::new(groups, 0, 0, negative))
+  }
+
   /// The value of `groups`, of which the last counts `10_000^last_weight`, negated if `negative`.
   /// It shows `dscale` fraction digits, or all that it has if those are more: a server drops the
   /// digits below the scale. Requires the weight of the first group to fit the header.
@@ -200,45 +211,171 @@ where
   ))
 }
 
-/// Calls `write` with the wire form of `value`, which has `bits` bits, negated if `negative`. An
-/// integer above `10^131072 - 1` is [`DbError::OutOfRange`].
-///
-/// The bit length of the value chooses the place of its groups before the first division: a buffer
-/// on the stack, or, above [`STACK_BITS`], one heap block.
+/// Through 256 storage bits the fixed quotient is cheap. Both integer
+/// encoders borrow inline storage, including the twin of a heap value.
+#[inline]
 pub(crate) fn encode_integer<U: UintCore, T>(
   value: &U,
   bits: u32,
-  negative: bool,
   write: impl FnOnce(&PgNumeric<'_>) -> T,
 ) -> Result<T, DbError> {
-  let len = value
-    .highest_one_bits(bits, Token::new())
-    .map_or(0, |index| index + 1);
-  if len <= STACK_BITS {
-    encode_in(value, negative, &mut [0u16; STACK_GROUPS], write)
-  } else if len <= NUMERIC_BITS {
-    // A group holds more than 13 bits.
-    let mut groups = WorkBuf::new(vec![0u16; len as usize / 13 + 1]);
-    encode_in(value, negative, &mut groups, write)
+  if const { size_of::<U>() <= 32 } {
+    return Ok(encode_small(value, false, write));
+  }
+  let len = bits - value.leading_zeros_bits(bits, Token::new());
+  encode_words(len, false, |i| value.word(i, Token::new()), write)
+}
+
+/// In a negative value the carry of complement plus one stops at
+/// the first nonzero word. Words above that one need only inversion.
+#[inline]
+pub(crate) fn encode_signed<I: IntCore<Magnitude: UintCore>, T>(
+  value: &I,
+  bits: u32,
+  write: impl FnOnce(&PgNumeric<'_>) -> T,
+) -> Result<T, DbError> {
+  let negative = value.is_negative(Token::new());
+  if const { size_of::<I>() <= 32 } {
+    return Ok(encode_small(
+      &value.unsigned_abs(Token::new()),
+      negative,
+      write,
+    ));
+  }
+  if !negative {
+    let len = bits - value.leading_zeros_bits(bits, Token::new());
+    return encode_words(len, false, |i| value.word(i, Token::new()), write);
+  }
+  let first = (value.trailing_zeros_bits(bits, Token::new()) / 64) as usize;
+  let word = |i| {
+    let raw = value.word(i, Token::new());
+    if i <= first { raw.wrapping_neg() } else { !raw }
+  };
+  let mut last = (bits.div_ceil(64) - 1) as usize;
+  while last > first && word(last) == 0 {
+    last -= 1;
+  }
+  let len = last as u32 * 64 + (64 - word(last).leading_zeros());
+  encode_words(len, true, word, write)
+}
+
+#[inline]
+fn encode_small<U: UintCore, T>(
+  value: &U,
+  negative: bool,
+  write: impl FnOnce(&PgNumeric<'_>) -> T,
+) -> T {
+  let mut groups = [0u16; 20];
+  let start = fill_groups(value, &mut groups);
+  write(&PgNumeric::new(&groups[start..], 0, 0, negative))
+}
+
+fn encode_words<T>(
+  len: u32,
+  negative: bool,
+  word: impl Fn(usize) -> u64,
+  write: impl FnOnce(&PgNumeric<'_>) -> T,
+) -> Result<T, DbError> {
+  if len > NUMERIC_BITS {
+    return Err(DbError::OutOfRange);
+  }
+  if len <= 64 {
+    return Ok(encode_small(&word(0), negative, write));
+  }
+  let cells = len.div_ceil(CELL_BITS) as usize;
+  let words = len.div_ceil(64) as usize;
+  let run = |storage: &mut [Cell]| {
+    let cells = &mut storage[..cells];
+    for (i, dst) in cells[..words].iter_mut().enumerate() {
+      *dst = store_word(word(i));
+    }
+    let start = convert_groups(cells, words);
+    Ok(write(&PgNumeric::integer(
+      &cells.as_flattened()[start..],
+      negative,
+    )?))
+  };
+  if len <= 1024 {
+    run(&mut [[0; 4]; 1024u32.div_ceil(CELL_BITS) as usize])
+  } else if len <= STACK_BITS {
+    run(&mut [[0; 4]; STACK_CELLS])
   } else {
-    Err(DbError::OutOfRange)
+    let mut storage = WorkBuf::new(vec![0u16; 4 * cells]);
+    run(storage.as_chunks_mut::<4>().0)
   }
 }
 
-/// [`encode_integer`] with the zeroed `groups` as the place of the groups. Requires them to hold
-/// every digit of `value`.
-fn encode_in<U: UintCore, T>(
-  value: &U,
-  negative: bool,
-  groups: &mut [u16],
-  write: impl FnOnce(&PgNumeric<'_>) -> T,
-) -> Result<T, DbError> {
-  let start = fill_groups(value, groups);
-  let groups = &groups[start..];
-  if groups.len() > NUMERIC_GROUPS {
-    return Err(DbError::OutOfRange);
+/// The four slots form a little-endian word until the quotient gives
+/// up their cell. The final groups instead run most significant first.
+#[inline]
+const fn store_word(x: u64) -> Cell {
+  [
+    x as u16,
+    (x >> 16) as u16,
+    (x >> 32) as u16,
+    (x >> 48) as u16,
+  ]
+}
+
+#[inline]
+const fn load_word([a, b, c, d]: Cell) -> u64 {
+  a as u64 | (b as u64) << 16 | (c as u64) << 32 | (d as u64) << 48
+}
+
+/// Divide the live words by 10^16, keeping the remainder normalized
+/// across the loop. The shifted-out bits of the next word occupy the
+/// low SHIFT zero bits of that remainder, keeping the high word below D.
+#[inline]
+fn take_four(words: &mut [Cell]) -> u64 {
+  const SHIFT: u32 = CHUNK.leading_zeros();
+  const D: u64 = CHUNK << SHIFT;
+  const V: u64 = b64::reciprocal(D);
+
+  debug_assert!(words.len() > 1);
+  let (low, top) = words.split_at_mut(words.len() - 1);
+  let high = load_word(top[0]);
+  top[0] = store_word(high / CHUNK);
+  let mut rem = (high % CHUNK) << SHIFT;
+  for cell in low.iter_mut().rev() {
+    let x = load_word(*cell);
+    let (q, r) = b64::div_2by1(rem | (x >> (64 - SHIFT)), x << SHIFT, D, V);
+    *cell = store_word(q);
+    rem = r;
   }
-  Ok(write(&PgNumeric::new(groups, 0, 0, negative)))
+  rem >> SHIFT
+}
+
+/// A k-cell input is below CHUNK^k. After division its quotient is
+/// below CHUNK^(k-1), so it fits in k-1 full words. Store all four
+/// remainder groups in the released cell, including interior zeros.
+fn convert_groups(cells: &mut [Cell], mut used: usize) -> usize {
+  let mut end = cells.len();
+  while used > 1 {
+    let chunk = take_four(&mut cells[..used]);
+    // A word-sized divisor removes at most one significant word.
+    used -= usize::from(cells[used - 1] == [0; 4]);
+    end -= 1;
+    debug_assert!(used <= end);
+    let hi = (chunk / (NBASE * NBASE)) as u32;
+    let lo = (chunk % (NBASE * NBASE)) as u32;
+    cells[end] = [
+      (hi / 10_000) as u16,
+      (hi % 10_000) as u16,
+      (lo / 10_000) as u16,
+      (lo % 10_000) as u16,
+    ];
+  }
+  // A final word may need five groups. Load it before overwriting
+  // any of its slots, and stop only once its leading digit is out.
+  let mut top = load_word(cells[0]);
+  let mut start = end * 4;
+  let groups = cells.as_flattened_mut();
+  while top != 0 {
+    start -= 1;
+    groups[start] = (top % NBASE) as u16;
+    top /= NBASE;
+  }
+  start
 }
 
 /// The number in `raw`, in PostgreSQL's binary format for the built-in type `oid`: exact
@@ -263,7 +400,11 @@ fn all_of<const N: usize>(raw: &[u8]) -> Result<[u8; N], DbError> {
   raw.try_into().map_err(|_| DbError::Malformed)
 }
 
-#[cfg(all(test, any(feature = "postgres-types", feature = "sqlx-postgres")))]
+#[cfg(all(
+  test,
+  not(any(karat_test_integers, karat_test_floats)),
+  any(feature = "postgres-types", feature = "sqlx-postgres")
+))]
 mod tests {
   use super::{DbError, Number, binary_number};
 

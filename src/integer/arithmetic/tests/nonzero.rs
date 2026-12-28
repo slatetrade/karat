@@ -170,9 +170,9 @@ fn standard_traits_are_those_of_the_integer() {
   assert_eq!(hash_of(&native), hash_of(&i7::new(-5)));
 }
 
-/// Construction and the limits of zero bits and one bit, in a native and an array storage: zero bits
-/// hold no value but zero, so `new` returns `None` there in every storage; one unsigned bit holds
-/// 1 and one signed bit -1, each both `MIN` and `MAX`.
+/// Construction and the limits of zero bits and one bit, in a native and an array storage: zero
+/// bits hold no value but zero, so `new` returns `None` there in every storage; one unsigned bit
+/// holds 1 and one signed bit -1, each both `MIN` and `MAX`.
 #[test]
 fn zero_bits_and_one_bit_construction() {
   assert_eq!(NonZeroUint::<U0, NonZero<u8>>::new(Uint::ZERO), None);
@@ -1211,9 +1211,9 @@ fn pattern_pairs(patterns: &[Vec<bool>]) -> Vec<(Vec<bool>, Vec<bool>)> {
     .collect()
 }
 
-/// Checks the rows of the non-zero integer of `$ty`, an integer of the sign `$sign`, at the patterns
-/// `$patterns` and the pairs `$pairs`, which are not zero: through the traits against the rows of
-/// the integer, and through the inherent `const fn`s against the traits, at the amounts
+/// Checks the rows of the non-zero integer of `$ty`, an integer of the sign `$sign`, at the
+/// patterns `$patterns` and the pairs `$pairs`, which are not zero: through the traits against the
+/// rows of the integer, and through the inherent `const fn`s against the traits, at the amounts
 /// `$amounts`. Returns the results as text, which depends only on the values.
 macro_rules! check_wide {
   (unsigned; $ty:ty, $patterns:expr, $pairs:expr, $amounts:expr) => {{

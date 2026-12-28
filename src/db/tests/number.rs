@@ -8,6 +8,7 @@ use core::{
 use std::{
   format,
   string::{String, ToString},
+  vec,
   vec::Vec,
 };
 
@@ -599,4 +600,65 @@ fn every_coefficient_of_small_types_from_a_server() {
   check::<Decimal<U2, U2>>();
   check::<Decimal<U0, U4, u16>>();
   check::<Decimal<U2, U2, u1024>>();
+}
+
+#[test]
+fn numeric_chunk_carry_and_storage_width() {
+  use crate::{layout::Token, width::UintCore};
+
+  fn read<T: UintCore>(bits: u32) -> Option<T> {
+    let scale = 10u64.pow(16);
+    let chunks = [(scale, scale - 1), (10_000, 1)];
+    T::checked_from_chunks(12, chunks.into_iter(), bits, Token::new())
+  }
+
+  let value = 1_299_999_999_999_999_990_001u128;
+  let bits = value.ilog2() + 1;
+  assert_eq!(read::<u128>(bits), Some(value));
+  assert_eq!(read::<u128>(bits - 1), None);
+  assert_eq!(read::<[u8; 16]>(bits), Some(value.to_le_bytes()));
+  assert_eq!(read::<[u8; 16]>(bits - 1), None);
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    type Heap = std::boxed::Box<[u8; 16]>;
+    assert_eq!(*read::<Heap>(bits).unwrap(), value.to_le_bytes());
+    assert!(read::<Heap>(bits - 1).is_none());
+  }
+}
+
+#[test]
+fn numeric_group_limit_precedes_trailing_zero_removal() {
+  use crate::db::pg_wire::PgNumeric;
+  let mut groups = vec![0; 32_769];
+  groups[0] = 1;
+  let last = PgNumeric::integer(&groups[..32_768], true).unwrap();
+  let mut wire = Vec::new();
+  last.write_wire(|bytes| wire.extend_from_slice(bytes));
+  assert_eq!(wire, hex("0001 7fff 4000 0000 0001"));
+  assert_eq!(
+    PgNumeric::integer(&groups, false).err(),
+    Some(DbError::OutOfRange)
+  );
+}
+
+#[test]
+fn fraction_syntax_precedes_exactness_and_integer_range() {
+  assert_readings! {
+    Uint<U8>:
+      Text("+000255.000") => "255",
+      Text("255.") => "255",
+      Text("-999.1") => Inexact,
+      Text("999x.1") => Inexact,
+      Text("999x.1x") => Malformed,
+      Text("-0.0") => Negative,
+      Text("256x.0") => Malformed,
+      Text("256.0") => OutOfRange;
+    NonZeroInt<U8>:
+      Text("-00.0") => Zero,
+      Text("-00.1") => Inexact;
+  }
+  let mut text = format!("999.1{}", "0".repeat(65_537));
+  assert_reads::<Int<U8>>(Number::Text(&text), Err(DbError::Inexact));
+  text.push('x');
+  assert_reads::<Int<U8>>(Number::Text(&text), Err(DbError::Malformed));
 }

@@ -16,6 +16,8 @@ pub use bits::FieldOf;
 pub(crate) use bytes::byte_count;
 pub use bytes::{ByteArray, FromByteArray, IntegerByteOrder, IntegerBytes};
 pub use cast::{BoundedCastFrom, CheckedCastFrom, TruncateFrom, WidenFrom};
+#[cfg(feature = "num-bigint")]
+pub(crate) use convert::{neg_overflow, pos_overflow};
 pub use digits::UnsignedDigits;
 pub use error::{FromFloatError, ParseBitsError, TryNewError};
 pub use fixed_bits::FixedBits;
@@ -216,15 +218,16 @@ mod wrappers;
 /// heap storage of any widths and signs, and the functions of the cast traits take a borrowed
 /// source, as in `u256::widen_from(&x)`, which copies the limbs and leaves `x` whole.
 ///
-/// Results cross the stack by value, and operations whose working space is not moved under the
-/// [working-space policy](crate#working-space) — such as [`isqrt`](Self::isqrt), roots, logarithms,
-/// and text formatting — compute on the stack: the [stack table](crate#stack) gives the stack that
-/// the square root, the text and the other main operations take at each width. Multiplication,
-/// division, remainder, exponentiation, greatest common divisor, least common multiple, extended
-/// greatest common divisor, [`inv_ring`](Self::inv_ring), the Montgomery products, and the
+/// Results cross the stack by value. Integer input and decimal output can move their working
+/// space to the heap.
+/// The [stack table](crate#stack) gives measured examples at each width. Multiplication,
+/// division, remainder, exponentiation, [`isqrt`](Self::isqrt), [`nth_root`](Self::nth_root),
+/// [`ilog`](Self::ilog), [`ilog10`](Self::ilog10), greatest common divisor, least common multiple,
+/// extended greatest common divisor, [`inv_ring`](Self::inv_ring), the Montgomery products, and the
 /// arithmetic modulo a modulus of [`ModularOps`] move working space above
 /// [`WORK_STACK`](crate::WORK_STACK) to the heap when `std` or `alloc` is enabled (see
-/// [Working space](crate#working-space)).
+/// [Working space](crate#working-space)). For a one-limb base other than ten in storage up to
+/// 1024 bits, `ilog` and `checked_ilog` keep at most 256 bytes of working arrays on the stack.
 ///
 /// ```
 /// # #[cfg(any(feature = "std", feature = "alloc"))]
@@ -536,7 +539,10 @@ mod wrappers;
 /// is `PosOverflow`. The range is that of `Bits`, not of the storage, so `"200"` overflows
 /// [`u7`](crate::u7) although its `u8` holds 200, and zero bits read every spelling of zero, such
 /// as `"0"`, `"+0"` and `"00"`, and nothing else. A radix outside 2 to 36 panics in every build,
-/// reporting the caller. In a constant, the work grows with the number of digits and with the
+/// reporting the caller. A read makes at most two passes over the bytes. Leading zeros take
+/// linear time and no extra working space. The storage width bounds all temporary storage.
+/// Wide values can use a tree of powers of the radix (see [Working space](crate#working-space)).
+/// In a constant, the work grows with the number of digits and with the
 /// number of limbs of the storage. A text or a digit sequence that fills 65536 bits in
 /// `[u64; 1024]`, or 16384 bits in `[u8; 2048]`, can exceed the compiler's default limit for
 /// evaluating a constant, so such a constant may need `#[allow(long_running_const_eval)]`, and an
@@ -559,15 +565,16 @@ mod wrappers;
 /// `UpperHex` write the digits of the value, and the exponent formats `LowerExp` and `UpperExp` its
 /// scientific notation, both with every flag as the native integers have it: in particular, the
 /// precision of `{:e}` rounds the digits after the first half to even, which
-/// [`Decimal`](crate::Decimal) never does. Nothing allocates: a native storage writes as its native
-/// integer does, and an array writes its radix digits through a buffer of 64 bytes and its decimal
-/// digits through the buffer of `Display`, on the stack.
+/// [`Decimal`](crate::Decimal) never does. A native storage uses its native formatter. An array
+/// writes radix digits through a buffer of 64 bytes. Wide decimal and exponent formats use
+/// [working space](crate#working-space) and stream the digits to the formatter in batches.
 ///
 /// With the `std` or the `alloc` feature, [`to_str_radix`](Self::to_str_radix) returns the text
 /// that `from_str_radix` reads back as a `String`, in any radix from 2 to 36, with lowercase
 /// letters and `"0"` for zero, and panics for another radix. The radixes 2, 8, 16 and 10 give the
 /// texts of `{:b}`, `{:o}`, `{:x}` and `Display`, so `to_str_radix(10)` is the form of `Display`'s
-/// text whose digits are on the heap. It allocates the `String` alone, once, on every storage. For
+/// text whose digits are on the heap. The `String` takes one allocation. A nonbinary radix can
+/// also take one temporary block of [working space](crate#working-space). For
 /// [`Int`] it writes `-` and the digits of the magnitude, where the radix formats write the bits:
 /// `{:x}` of [`i7`](crate::i7) -1 is `7f`, and `to_str_radix(16)` is `-1`.
 ///
@@ -719,7 +726,7 @@ mod wrappers;
 /// as the words of another representation or runs of decimal digits. Each returns `None` for a
 /// digit that is not below the base and for a value above `MAX`; no digits are zero, and zeros
 /// above the value are read. [`to_base_le`](Self::to_base_le) returns the digits of a value, least
-/// significant first, as an iterator that holds what is left of the value and allocates nothing.
+/// significant first, as an iterator that owns what is left of the value.
 /// With the `std` or the `alloc` feature, [`to_base_be`](Self::to_base_be) returns them most
 /// significant first, from a `Vec`, and [`to_radix_be`](Self::to_radix_be) and
 /// [`to_radix_le`](Self::to_radix_le) return the digits of a radix as bytes in a `Vec`; without
@@ -737,18 +744,19 @@ mod wrappers;
 /// | `to_le_bytes_trimmed_vec`, `to_be_bytes_trimmed_vec` | no byte |
 /// | `to_str_radix` | `"0"` |
 ///
-/// On an inline storage, the constructors and `to_base_le` allocate nothing, and the other writers
-/// allocate their `Vec` once, with the capacity that the digits need, which for zero in
-/// `to_base_be` is none. On a heap storage, a constructor allocates the integer that it returns,
-/// and nothing when it returns `None`; `to_base_le` allocates nothing, and the writers their `Vec`
-/// alone.
+/// A constructor allocates a heap result only on success. Reading a wide value can also require
+/// one temporary block of [working space](crate#working-space). `to_base_le` makes a private copy,
+/// with one allocation for a nonzero heap integer and none otherwise. It advances without
+/// allocating. The collected writers reserve one `Vec` for a nonempty result and may use one
+/// temporary block of [working space](crate#working-space).
 ///
-/// A writer divides the value by the largest power of the base in a `u64` once for each run of
-/// that many digits, and a reader multiplies by it, so a value of `n` limbs and `d` digits costs
-/// about `n * d / k` limb operations, where `k` is the digits of such a run: 19 for decimal, 7 for
-/// the radix 256 and 1 for a base of `2^32` or more. A wide value thus costs time quadratic in its
-/// width, as its text does; the constants of the widest widths may need the attribute of the
-/// section [Text](Uint#text).
+/// A byte slice takes at most two passes. The base readers consume an iterator once without
+/// relying on a length hint. An invalid digit stops the read immediately. Overflow stops it at
+/// the end of the current group of digits that fits in a `u64`, including a shorter last group.
+/// Power-of-two bases read groups of bits directly. The lazy iterator divides the remaining
+/// words once per group of other digits that fits in a `u64`. Wide collected output through
+/// base 256 can split the value by powers of the base and convert the parts independently.
+/// For large constants see [Text](Uint#text).
 ///
 /// The `const fn`s are one function of each inline storage, so `Uint::checked_from_radix_be(..)`
 /// with only an expected type, and no storage named, is ambiguous (E0034), as
@@ -956,11 +964,11 @@ mod wrappers;
 /// methods overflow, and `pow` to an exponentiation. With one profile for the build, karat's
 /// `overflow-checks` and yours agree and they behave as the native integers do. With a per-package
 /// override, which setting applies depends on where the code is generated: an unoptimized build
-/// follows karat's setting; an optimized build panics only when both karat's and your crate's checks
-/// are on. `pow` follows your crate's setting in an unoptimized build too, as the native `pow`
-/// does, since that is the operation it repeats, and in a constant an overflowing `pow` fails to
-/// compile in every build. At zero bits, which hold no one, `pow(0)` and the next power of two of
-/// zero overflow: `checked_pow(0)` returns `None` there.
+/// follows karat's setting; an optimized build panics only when both karat's and your crate's
+/// checks are on. `pow` follows your crate's setting in an unoptimized build too, as the native
+/// `pow` does, since that is the operation it repeats, and in a constant an overflowing `pow` fails
+/// to compile in every build. At zero bits, which hold no one, `pow(0)` and the next power of two
+/// of zero overflow: `checked_pow(0)` returns `None` there.
 ///
 /// The operators `<<` and `>>` overflow on an amount that is `Bits` or more, or negative, of any
 /// primitive integer type, and forward the overflow to a native shift, so that with overflow
@@ -997,7 +1005,7 @@ mod wrappers;
 /// and its value, never on its storage. Up to 128 bits it is a number, written through the method
 /// of the smallest native integer of its sign that holds `Bits` bits, so that every format writes
 /// it as that native integer of the same value; above 128 bits it is its decimal text, the text of
-/// `Display`, written through `collect_str`, which karat streams with no buffer and no allocation:
+/// `Display`, streamed through `collect_str` with the usual [working space](crate#working-space).
 ///
 /// | `Bits` | `Uint` | `Int` |
 /// |---|---|---|
@@ -1017,9 +1025,9 @@ mod wrappers;
 /// native integer of the class, so `u7` rejects 128. Every other input, a float included, gets the
 /// fixed message `expected an integer`; a number outside the range gets the text of std's
 /// [`TryFromIntError`](core::num::TryFromIntError), and a string that does not parse the text of
-/// std's [`ParseIntError`](core::num::ParseIntError). No error that karat builds names the input; an
-/// error that a format builds without karat's description of the expected input passes through as
-/// the format wrote it.
+/// std's [`ParseIntError`](core::num::ParseIntError). No error that karat builds names the input;
+/// an error that a format builds without karat's description of the expected input passes through
+/// as the format wrote it.
 ///
 /// The defaults have these limits:
 ///
@@ -1043,9 +1051,9 @@ mod wrappers;
 ///   does, since serde's buffer holds no 128-bit integer. [`decimal`] writes a string, which reads
 ///   there.
 /// - serde_test's bare deserializer panics when it is asked whether it is human-readable, so a test
-///   wraps a value of 0 to 64 or of more than 128 bits with `readable()` or `compact()`. And a karat
-///   integer takes a decimal string, so in an untagged enum of an integer and a string, the JSON
-///   string `"5"` selects the integer, where a native integer leaves it to the string.
+///   wraps a value of 0 to 64 or of more than 128 bits with `readable()` or `compact()`. And a
+///   karat integer takes a decimal string, so in an untagged enum of an integer and a string, the
+///   JSON string `"5"` selects the integer, where a native integer leaves it to the string.
 ///
 // The helper modules exist only with the feature; without it, their names link to the crate's
 // section on the feature.
@@ -1442,10 +1450,10 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// `From` converts a native signed integer, `i8` to `i128`, into an `Int` whose width holds every
 /// value of it, and a native unsigned integer, `u8` to `u128`, into one with a bit more for the
 /// sign, so that a literal without a suffix, an `i32`, converts: `i256::from(5)` compiles, where
-/// `u256::from(5)` does not. `TryFrom` converts a `usize` or an `isize` at every width, and an `Int`
-/// of any width into each native integer, as for [`Uint`], and `From<bool>` converts from two bits,
-/// as `ONE` exists. The comparisons with the native integers are those of [`Uint`], with the same
-/// cost to inference: a negative value is below every unsigned integer, as in
+/// `u256::from(5)` does not. `TryFrom` converts a `usize` or an `isize` at every width, and an
+/// `Int` of any width into each native integer, as for [`Uint`], and `From<bool>` converts from two
+/// bits, as `ONE` exists. The comparisons with the native integers are those of [`Uint`], with the
+/// same cost to inference: a negative value is below every unsigned integer, as in
 /// `Int::<U7>::new(-1) < 0u8`.
 ///
 /// ```
@@ -1500,9 +1508,10 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// [`Uint`]. With one profile for the build, karat's `overflow-checks` and yours agree and they
 /// behave as the native integers do. With a per-package override, which setting applies depends on
 /// where the code is generated: an unoptimized build follows karat's setting; an optimized build
-/// panics only when both karat's and your crate's checks are on; `pow` follows your crate's setting,
-/// and fails to compile in a constant, as for [`Uint`]. [`abs`](Self::abs) handles `MIN` in the
-/// same way, as the native `abs` does; in a constant, where `abs` is the only method other than
+/// panics only when both karat's and your crate's checks are on;
+/// `pow` follows your crate's setting, and fails to compile in a constant, as for [`Uint`].
+/// [`abs`](Self::abs) handles `MIN` in the same way, as the native `abs` does; in a constant,
+/// where `abs` is the only method other than
 /// `pow` that forwards an overflow, karat's setting applies and the error names the native value
 /// (`i8::MIN`). One bit holds -1 and 0 and no one, so `MIN.pow(0)`, which is one, overflows to -1:
 /// it panics with overflow checks and returns -1 without them, `saturating_pow(0)` returns `MAX`,
@@ -1581,8 +1590,9 @@ pub struct Int<Bits, Repr = <Bits as BitWidth>::Signed> {
 /// [`NonZeroOf`](crate::NonZeroOf) names the non-zero integer of an integer, such as
 /// `NonZeroOf<u7>` for `NonZeroUint<U7>`.
 ///
-/// The type has the size, alignment and ABI of `Repr`. In a native storage, `Option` of the type has
-/// the size, alignment and call ABI of the native integer, and `None` is the bit pattern of zero,
+/// The type has the size, alignment and ABI of `Repr`.
+/// In a native storage, `Option` of the type has the size, alignment and call ABI of the native
+/// integer, and `None` is the bit pattern of zero,
 /// as for the native `NonZero`: `Option<NonZeroUint<U7>>` takes one byte. An array has no value
 /// that it cannot hold, so `Option` of an array storage adds a tag. Each storage gives a distinct
 /// type, as for [`Uint`]. With the `std` or the `alloc` feature, `Repr` can also be an array of
@@ -1635,7 +1645,8 @@ pub struct Int<Bits, Repr = <Bits as BitWidth>::Signed> {
 /// assert_eq!(NonZeroUint::<U7>::MAX.get(), u7::MAX);
 /// assert!(NonZeroUint::<U7>::MIN < five);
 ///
-/// // The storage is the native `NonZero` of the storage of `u7`, a `u8`, and `None` takes its niche.
+/// // The storage is the native `NonZero` of the storage of `u7`,
+/// // a `u8`, and `None` takes its niche.
 /// let _: NonZeroUint<U7, NonZero<u8>> = five;
 /// assert_eq!(size_of::<Option<NonZeroUint<U7>>>(), 1);
 ///
@@ -2137,8 +2148,9 @@ macro_rules! array_integers {
         "-bit limbs, least significant first."
       )]
       ///
-      /// `Bits` fills the limbs, so every bit pattern is a value and this never fails. For a width that
-      /// leaves bits unused, [`checked_from_limbs`](Self::checked_from_limbs) checks the limbs instead.
+      /// `Bits` fills the limbs, so every bit pattern is a value and this never fails. For a width
+      /// that leaves bits unused, [`checked_from_limbs`](Self::checked_from_limbs)
+      /// checks the limbs instead.
       #[must_use]
       #[inline]
       pub const fn from_limbs(limbs: [$limb; N]) -> Self
@@ -2460,8 +2472,9 @@ macro_rules! array_integers {
         "-bit limbs, least significant first, in two's complement."
       )]
       ///
-      /// `Bits` fills the limbs, so every bit pattern is a value and this never fails. For a width that
-      /// leaves bits unused, [`checked_from_limbs`](Self::checked_from_limbs) checks the limbs instead.
+      /// `Bits` fills the limbs, so every bit pattern is a value and this never fails. For a width
+      /// that leaves bits unused, [`checked_from_limbs`](Self::checked_from_limbs)
+      /// checks the limbs instead.
       #[must_use]
       #[inline]
       pub const fn from_limbs(limbs: [$limb; N]) -> Self
@@ -3734,12 +3747,11 @@ macro_rules! integer_traits {
     {
       /// Writes the value in decimal, honoring width, fill, alignment, `+` and `0` as integers do.
       ///
-      /// A native integer writes its value as the native integer does. In an array, the digits take
-      /// a stack buffer of `3 * N`, `5 * N`, `10 * N`, `20 * N` or `39 * N` bytes for limbs of 8,
-      /// 16, 32, 64 or 128 bits, and time quadratic in `N`.
+      /// A native integer uses its native formatter. Large arrays split the magnitude into
+      /// groups of decimal digits by divide and conquer when the working space permits.
       #[inline]
       fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.repr.fmt_decimal(f, Token::new())
+        self.repr.fmt_decimal(f, Token::with_heap(R::HEAP))
       }
     }
 
@@ -3772,5 +3784,5 @@ macro_rules! integer_traits {
 integer_traits!(Uint, UintRepr);
 integer_traits!(Int, IntRepr);
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_floats, karat_test_storage))))]
 mod tests;

@@ -6,12 +6,17 @@
 //!
 //! The features choose the build: with none, the inline integers, decimals and floats, through
 //! their inherent `const fn`s and through the operators and the traits; with `alloc`, the same
-//! operations on `Box` storages. The canaries are in every build.
+//! operations on `Box` storages. With `small-stack` the operators and traits use inline integers
+//! with heap working space enabled. The canaries are in every build.
 
 #![no_std]
 
-#[cfg(feature = "alloc")]
+#[cfg(all(feature = "alloc", not(feature = "small-stack")))]
 extern crate alloc as std;
+
+/// Fixed wire size and byte order across the targets, including `usize::MAX`.
+#[used]
+pub static KARAT_PROBE_WORK_STACK: [u8; 8] = (karat::WORK_STACK as u64).to_le_bytes();
 
 /// One probe: an exported function that is never inlined, whose operands reach the operation
 /// through `black_box`, and whose result stays in its frame. Its name carries the family, the path,
@@ -39,6 +44,7 @@ macro_rules! probe {
 }
 
 mod canary;
+#[cfg(not(feature = "small-stack"))]
 mod decimals;
 #[cfg(not(feature = "alloc"))]
 mod floats;

@@ -1,2 +1,7 @@
 # Bash runs these scripts on Windows too, where a checkout would end their lines with CRLF.
 *.sh text eol=lf
+ci/nightly text eol=lf
+tests/decimal_maths/*.tsv text eol=lf
+tests/ui/**/*.stderr text eol=lf
+ci/db/schema/*.sql text eol=lf
+ci/stack/selftest/** text eol=lf

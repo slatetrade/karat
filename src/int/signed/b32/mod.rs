@@ -7,5 +7,5 @@ use super::limb_layer::limb_layer;
 
 limb_layer!(signed limb: u32, signed: i32, unsigned: b32);
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
 mod tests;

@@ -349,7 +349,11 @@ where
   }
 }
 
-#[cfg(all(test, not(all(target_arch = "x86", not(target_feature = "sse2")))))]
+#[cfg(all(
+  test,
+  not(any(karat_test_integers, karat_test_storage)),
+  not(all(target_arch = "x86", not(target_feature = "sse2")))
+))]
 mod tests {
   use super::{f64_number, f64_width};
   use crate::{bf16, bigint::floats::Words};

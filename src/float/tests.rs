@@ -46,6 +46,13 @@ mod traits;
 mod views;
 mod widen;
 
+type Unary<F> = fn(&F) -> F;
+type Binary<F, Output = F> = fn(&F, &F) -> Output;
+type Ternary<F> = fn(&F, &F, &F) -> F;
+type RoundedUnary<F> = fn(&F, crate::RoundingMode) -> F;
+type RoundedBinary<F> = fn(&F, &F, crate::RoundingMode) -> F;
+type TryFromBits<R, F> = fn(R) -> Result<F, crate::TryNewError>;
+
 /// The encoding kind in the independent test model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {

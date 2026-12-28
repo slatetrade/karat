@@ -65,7 +65,7 @@ mod scaled;
 mod storage;
 mod traits;
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_integers, karat_test_storage))))]
 mod tests;
 
 /// An exact fixed-point decimal number with at most `Integral` integer digits and exactly
