@@ -45,7 +45,7 @@ use sealed::{
 use crate::{
   FromFloatError, Int, RoundingMode, Uint, format,
   int::{
-    self,
+    self, DivError, DivMode,
     float::{FloatFormat, FloatParts, Leading, Rounded},
     signed, unsigned,
   },
@@ -71,7 +71,10 @@ mod sealed {
   use super::{FitsBits, InlineIntRepr, InlineUintRepr, IntRepr, UintRepr};
   use crate::{
     FromFloatError, Int, RoundingMode, Uint,
-    int::float::{FloatFormat, FloatParts, Leading, Rounded},
+    int::{
+      DivError, DivMode,
+      float::{FloatFormat, FloatParts, Leading, Rounded},
+    },
     layout::Token,
   };
 
@@ -773,35 +776,46 @@ mod sealed {
     /// Returns `true` if the value is one.
     fn is_one(&self, token: Token) -> bool;
 
-    /// The quotient and the remainder of `self / rhs`, and `false`, which no unsigned quotient
-    /// overflows, or `None` if `rhs` is zero. Requires both values to have `bits` bits.
-    fn div_rem_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, Self, bool)>;
+    /// Quotient only. The integer rows select truncation, Euclidean division,
+    /// floor or ceiling. Both operands must fit the logical width.
+    fn quotient_bits(
+      &self,
+      rhs: &Self,
+      bits: u32,
+      mode: DivMode,
+      token: Token,
+    ) -> Result<Self, DivError>;
 
-    /// The Euclidean quotient and remainder of `self / rhs`, which for unsigned values are those
-    /// of [`div_rem_bits`](Self::div_rem_bits).
-    fn div_rem_euclid_bits(
+    /// Remainder only, truncating or Euclidean.
+    fn remainder_bits(
+      &self,
+      rhs: &Self,
+      bits: u32,
+      mode: DivMode,
+      token: Token,
+    ) -> Result<Self, DivError>;
+
+    /// Compute both parts in one division, rejecting overflow before allocation.
+    #[cfg(any(test, feature = "num-traits"))]
+    fn quotient_remainder_bits(
+      &self,
+      rhs: &Self,
+      bits: u32,
+      mode: DivMode,
+      token: Token,
+    ) -> Result<(Self, Self), DivError>;
+
+    /// A nonzero remainder gives Ok(None). Domain failures precede this test.
+    fn exact_division_bits(
       &self,
       rhs: &Self,
       bits: u32,
       token: Token,
-    ) -> Option<(Self, Self, bool)>;
+    ) -> Result<Option<Self>, DivError>;
 
-    /// `self / rhs` rounded down, and `false`, or `None` if `rhs` is zero. Requires both values to
-    /// have `bits` bits.
-    fn div_floor_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)>;
-
-    /// `self / rhs` rounded up, and `false`, or `None` if `rhs` is zero. Requires both values to
-    /// have `bits` bits.
-    fn div_ceil_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)>;
-
-    /// The smallest multiple of `rhs` at least `self`, modulo `2^bits`, and whether it is
-    /// `2^bits` or more, or `None` if `rhs` is zero. Requires `bits` to be at most the bits of the
-    /// storage and both values to have `bits` bits.
-    fn next_multiple_of_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)>;
-
-    /// `self / rhs` if `rhs` divides `self`, or `None` if `rhs` is zero or the division leaves a
-    /// remainder. Requires both values to have `bits` bits.
-    fn checked_div_exact_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self>;
+    /// Next multiple with checked or profile overflow handling.
+    #[track_caller]
+    fn multiple_bits(&self, rhs: &Self, bits: u32, checked: bool, token: Token) -> Option<Self>;
 
     /// `self^exp` modulo `2^bits`, and whether it is `2^bits` or more. Requires `bits` to be at
     /// most the bits of the storage and the value to have `bits` bits.
@@ -1486,41 +1500,46 @@ mod sealed {
     /// The absolute value as an unsigned integer, which has the bits of the value.
     fn unsigned_abs(&self, token: Token) -> Self::Magnitude;
 
-    /// The quotient and the remainder of `self / rhs` rounded toward zero, the remainder with the
-    /// sign of `self`, and whether the quotient is outside the range of `bits` bits, as it is only
-    /// for the smallest value divided by -1, whose quotient wraps to the smallest value; or `None`
-    /// if `rhs` is zero. Requires `bits` to be at most the bits of the storage and both values to
-    /// have `bits` bits.
-    fn div_rem_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, Self, bool)>;
+    /// Quotient only. The integer rows select truncation, Euclidean division,
+    /// floor or ceiling. Both operands must fit the logical width.
+    fn quotient_bits(
+      &self,
+      rhs: &Self,
+      bits: u32,
+      mode: DivMode,
+      token: Token,
+    ) -> Result<Self, DivError>;
 
-    /// The Euclidean quotient and remainder of `self / rhs`, the remainder never negative, and
-    /// whether the quotient is outside the range of `bits` bits, as for
-    /// [`div_rem_bits`](Self::div_rem_bits).
-    fn div_rem_euclid_bits(
+    /// Remainder only, truncating or Euclidean.
+    fn remainder_bits(
+      &self,
+      rhs: &Self,
+      bits: u32,
+      mode: DivMode,
+      token: Token,
+    ) -> Result<Self, DivError>;
+
+    /// Compute both parts in one division, rejecting overflow before allocation.
+    #[cfg(any(test, feature = "num-traits"))]
+    fn quotient_remainder_bits(
+      &self,
+      rhs: &Self,
+      bits: u32,
+      mode: DivMode,
+      token: Token,
+    ) -> Result<(Self, Self), DivError>;
+
+    /// A nonzero remainder gives Ok(None). Domain failures precede this test.
+    fn exact_division_bits(
       &self,
       rhs: &Self,
       bits: u32,
       token: Token,
-    ) -> Option<(Self, Self, bool)>;
+    ) -> Result<Option<Self>, DivError>;
 
-    /// `self / rhs` rounded down, and whether it is outside the range of `bits` bits, or `None` if
-    /// `rhs` is zero, as for [`div_rem_bits`](Self::div_rem_bits).
-    fn div_floor_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)>;
-
-    /// `self / rhs` rounded up, and whether it is outside the range of `bits` bits, or `None` if
-    /// `rhs` is zero, as for [`div_rem_bits`](Self::div_rem_bits).
-    fn div_ceil_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)>;
-
-    /// For a positive `rhs` the smallest multiple of `rhs` at least `self`, and for a negative
-    /// `rhs` the largest at most `self`, wrapped to `bits` bits, and whether it is outside the
-    /// range of `bits` bits; or `None` if `rhs` is zero. Requires `bits` to be at most the bits of
-    /// the storage and both values to have `bits` bits.
-    fn next_multiple_of_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)>;
-
-    /// `self / rhs` if `rhs` divides `self` and the quotient is within the range of `bits` bits,
-    /// or `None` otherwise. Requires `bits` to be at most the bits of the storage and both values
-    /// to have `bits` bits.
-    fn checked_div_exact_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self>;
+    /// Next multiple with checked or profile overflow handling.
+    #[track_caller]
+    fn multiple_bits(&self, rhs: &Self, bits: u32, checked: bool, token: Token) -> Option<Self>;
 
     /// `self^exp` wrapped to `bits` bits, and whether it is outside the range of `bits` bits.
     /// Requires `bits` to be at most the bits of the storage and the value to have `bits` bits.
@@ -2486,38 +2505,70 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn div_rem_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, Self, bool)> {
-        unsigned::$lower::div_rem_bits_at(self, rhs, bits, token.place())
+      fn quotient_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
+      ) -> Result<Self, DivError> {
+        let plan = unsigned::$lower::division_plan::<N, false>(self, rhs, bits)?;
+        let mut out = [0; N];
+        unsigned::$lower::division_into_at(
+          Some(&mut out), None, self, rhs, plan, mode, token.place(),
+        );
+        Ok(out)
       }
 
       #[inline]
-      fn div_rem_euclid_bits(
-        &self,
-        rhs: &Self,
-        bits: u32,
-        token: Token,
-      ) -> Option<(Self, Self, bool)> {
-        unsigned::$lower::div_rem_euclid_bits_at(self, rhs, bits, token.place())
+      fn remainder_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
+      ) -> Result<Self, DivError> {
+        let plan = unsigned::$lower::division_plan::<N, false>(self, rhs, bits)?;
+        let mut out = [0; N];
+        unsigned::$lower::division_into_at(
+          None, Some(&mut out), self, rhs, plan, mode, token.place(),
+        );
+        Ok(out)
+      }
+
+      #[cfg(any(test, feature = "num-traits"))]
+      #[inline]
+      fn quotient_remainder_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
+      ) -> Result<(Self, Self), DivError> {
+        let plan = unsigned::$lower::division_plan::<N, false>(self, rhs, bits)?;
+        let (mut q, mut r) = ([0; N], [0; N]);
+        unsigned::$lower::division_into_at(
+          Some(&mut q), Some(&mut r), self, rhs, plan, mode, token.place(),
+        );
+        Ok((q, r))
       }
 
       #[inline]
-      fn div_floor_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
-        unsigned::$lower::div_floor_bits_at(self, rhs, bits, token.place())
+      fn exact_division_bits(
+        &self, rhs: &Self, bits: u32, token: Token,
+      ) -> Result<Option<Self>, DivError> {
+        let plan = unsigned::$lower::division_plan::<N, false>(self, rhs, bits)?;
+        let mut q = [0; N];
+        let flags = unsigned::$lower::division_into_at(
+          Some(&mut q), None, self, rhs, plan, DivMode::Truncate, token.place(),
+        );
+        Ok(flags.exact.then_some(q))
       }
 
       #[inline]
-      fn div_ceil_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
-        unsigned::$lower::div_ceil_bits_at(self, rhs, bits, token.place())
-      }
-
-      #[inline]
-      fn next_multiple_of_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
-        unsigned::$lower::next_multiple_of_bits_at(self, rhs, bits, token.place())
-      }
-
-      #[inline]
-      fn checked_div_exact_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
-        unsigned::$lower::checked_div_exact_bits_at(self, rhs, bits, token.place())
+      #[track_caller]
+      fn multiple_bits(&self, rhs: &Self, bits: u32, checked: bool, token: Token) -> Option<Self> {
+        let plan = match unsigned::$lower::division_plan::<N, false>(self, rhs, bits) {
+          Ok(plan) => plan,
+          Err(DivError::Zero) => return None,
+          Err(DivError::Overflow) => return Some(*self),
+        };
+        let mut out = [0; N];
+        let flags = unsigned::$lower::division_into_at(
+          None, Some(&mut out), self, rhs, plan, DivMode::Multiple, token.place(),
+        );
+        let overflow = unsigned::$lower::finish_multiple::<N, false>(
+          &mut out, self, rhs, bits, plan, flags.exact,
+        );
+        int::accept_multiple(Some((out, overflow)), checked)
       }
 
       #[inline]
@@ -3168,38 +3219,70 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn div_rem_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, Self, bool)> {
-        signed::$upper::div_rem_bits_at(self, rhs, bits, token.place())
+      fn quotient_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
+      ) -> Result<Self, DivError> {
+        let plan = unsigned::$lower::division_plan::<N, true>(self, rhs, bits)?;
+        let mut out = [0; N];
+        unsigned::$lower::division_into_at(
+          Some(&mut out), None, self, rhs, plan, mode, token.place(),
+        );
+        Ok(out)
       }
 
       #[inline]
-      fn div_rem_euclid_bits(
-        &self,
-        rhs: &Self,
-        bits: u32,
-        token: Token,
-      ) -> Option<(Self, Self, bool)> {
-        signed::$upper::div_rem_euclid_bits_at(self, rhs, bits, token.place())
+      fn remainder_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
+      ) -> Result<Self, DivError> {
+        let plan = unsigned::$lower::division_plan::<N, true>(self, rhs, bits)?;
+        let mut out = [0; N];
+        unsigned::$lower::division_into_at(
+          None, Some(&mut out), self, rhs, plan, mode, token.place(),
+        );
+        Ok(out)
+      }
+
+      #[cfg(any(test, feature = "num-traits"))]
+      #[inline]
+      fn quotient_remainder_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
+      ) -> Result<(Self, Self), DivError> {
+        let plan = unsigned::$lower::division_plan::<N, true>(self, rhs, bits)?;
+        let (mut q, mut r) = ([0; N], [0; N]);
+        unsigned::$lower::division_into_at(
+          Some(&mut q), Some(&mut r), self, rhs, plan, mode, token.place(),
+        );
+        Ok((q, r))
       }
 
       #[inline]
-      fn div_floor_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
-        signed::$upper::div_floor_bits_at(self, rhs, bits, token.place())
+      fn exact_division_bits(
+        &self, rhs: &Self, bits: u32, token: Token,
+      ) -> Result<Option<Self>, DivError> {
+        let plan = unsigned::$lower::division_plan::<N, true>(self, rhs, bits)?;
+        let mut q = [0; N];
+        let flags = unsigned::$lower::division_into_at(
+          Some(&mut q), None, self, rhs, plan, DivMode::Truncate, token.place(),
+        );
+        Ok(flags.exact.then_some(q))
       }
 
       #[inline]
-      fn div_ceil_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
-        signed::$upper::div_ceil_bits_at(self, rhs, bits, token.place())
-      }
-
-      #[inline]
-      fn next_multiple_of_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
-        signed::$upper::next_multiple_of_bits_at(self, rhs, bits, token.place())
-      }
-
-      #[inline]
-      fn checked_div_exact_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
-        signed::$upper::checked_div_exact_bits_at(self, rhs, bits, token.place())
+      #[track_caller]
+      fn multiple_bits(&self, rhs: &Self, bits: u32, checked: bool, token: Token) -> Option<Self> {
+        let plan = match unsigned::$lower::division_plan::<N, true>(self, rhs, bits) {
+          Ok(plan) => plan,
+          Err(DivError::Zero) => return None,
+          Err(DivError::Overflow) => return Some(*self),
+        };
+        let mut out = [0; N];
+        let flags = unsigned::$lower::division_into_at(
+          None, Some(&mut out), self, rhs, plan, DivMode::Multiple, token.place(),
+        );
+        let overflow = unsigned::$lower::finish_multiple::<N, true>(
+          &mut out, self, rhs, bits, plan, flags.exact,
+        );
+        int::accept_multiple(Some((out, overflow)), checked)
       }
 
       #[inline]
@@ -3965,33 +4048,38 @@ macro_rules! native_storage {
       // The layer is named by its path, as in `IntCore` below: method syntax on `self`, a
       // `&$uint`, would find these methods before the inherent methods of the same names.
       #[inline]
-      fn div_rem_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, Self, bool)> {
-        int::$uint::div_rem_bits(*self, *rhs, bits)
+      fn quotient_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, _: Token,
+      ) -> Result<Self, DivError> {
+        int::$uint::quotient_bits(*self, *rhs, bits, mode)
       }
 
       #[inline]
-      fn div_rem_euclid_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, Self, bool)> {
-        int::$uint::div_rem_euclid_bits(*self, *rhs, bits)
+      fn remainder_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, _: Token,
+      ) -> Result<Self, DivError> {
+        int::$uint::remainder_bits(*self, *rhs, bits, mode)
+      }
+
+      #[cfg(any(test, feature = "num-traits"))]
+      #[inline]
+      fn quotient_remainder_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, _: Token,
+      ) -> Result<(Self, Self), DivError> {
+        int::$uint::division_pair_bits(*self, *rhs, bits, mode)
       }
 
       #[inline]
-      fn div_floor_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        int::$uint::div_floor_bits(*self, *rhs, bits)
+      fn exact_division_bits(
+        &self, rhs: &Self, bits: u32, _: Token,
+      ) -> Result<Option<Self>, DivError> {
+        int::$uint::exact_division_bits(*self, *rhs, bits)
       }
 
       #[inline]
-      fn div_ceil_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        int::$uint::div_ceil_bits(*self, *rhs, bits)
-      }
-
-      #[inline]
-      fn next_multiple_of_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        int::$uint::next_multiple_of_bits(*self, *rhs, bits)
-      }
-
-      #[inline]
-      fn checked_div_exact_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<Self> {
-        int::$uint::checked_div_exact_bits(*self, *rhs, bits)
+      #[track_caller]
+      fn multiple_bits(&self, rhs: &Self, bits: u32, checked: bool, _: Token) -> Option<Self> {
+        int::$uint::multiple_bits(*self, *rhs, bits, checked)
       }
 
       #[inline]
@@ -4620,33 +4708,38 @@ macro_rules! native_storage {
       }
 
       #[inline]
-      fn div_rem_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, Self, bool)> {
-        int::$int::div_rem_bits(*self, *rhs, bits)
+      fn quotient_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, _: Token,
+      ) -> Result<Self, DivError> {
+        int::$int::quotient_bits(*self, *rhs, bits, mode)
       }
 
       #[inline]
-      fn div_rem_euclid_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, Self, bool)> {
-        int::$int::div_rem_euclid_bits(*self, *rhs, bits)
+      fn remainder_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, _: Token,
+      ) -> Result<Self, DivError> {
+        int::$int::remainder_bits(*self, *rhs, bits, mode)
+      }
+
+      #[cfg(any(test, feature = "num-traits"))]
+      #[inline]
+      fn quotient_remainder_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, _: Token,
+      ) -> Result<(Self, Self), DivError> {
+        int::$int::division_pair_bits(*self, *rhs, bits, mode)
       }
 
       #[inline]
-      fn div_floor_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        int::$int::div_floor_bits(*self, *rhs, bits)
+      fn exact_division_bits(
+        &self, rhs: &Self, bits: u32, _: Token,
+      ) -> Result<Option<Self>, DivError> {
+        int::$int::exact_division_bits(*self, *rhs, bits)
       }
 
       #[inline]
-      fn div_ceil_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        int::$int::div_ceil_bits(*self, *rhs, bits)
-      }
-
-      #[inline]
-      fn next_multiple_of_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        int::$int::next_multiple_of_bits(*self, *rhs, bits)
-      }
-
-      #[inline]
-      fn checked_div_exact_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<Self> {
-        int::$int::checked_div_exact_bits(*self, *rhs, bits)
+      #[track_caller]
+      fn multiple_bits(&self, rhs: &Self, bits: u32, checked: bool, _: Token) -> Option<Self> {
+        int::$int::multiple_bits(*self, *rhs, bits, checked)
       }
 
       #[inline]
