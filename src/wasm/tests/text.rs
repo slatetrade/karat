@@ -112,15 +112,22 @@ fn decimal_coefficient_and_scale() {
     99
   );
   let p = codec::decimal::<Price>("1.25").unwrap();
+  for (minimum, expected, shown) in [
+    (0, "1.25", 2),
+    (1, "1.25", 2),
+    (2, "1.25", 2),
+    (4, "1.2500", 4),
+  ] {
+    let text = codec::scaled(&Scaled::new(p, minimum), string).unwrap();
+    assert_eq!(text, expected);
+    let read = codec::decimal::<Quote>(&text).unwrap();
+    assert_eq!(read.value(), &p);
+    assert_eq!(read.scale(), shown);
+  }
   assert_eq!(
-    codec::scaled(&Scaled::new(p, 0), string),
-    Err(E::ScaleTooSmall)
+    codec::scaled(&Scaled::new(Price::MIN, 0), string).unwrap(),
+    "-9999999999.99999999"
   );
-  assert_eq!(
-    codec::scaled(&Scaled::new(p, 1), string),
-    Err(E::ScaleTooSmall)
-  );
-  assert_eq!(codec::scaled(&Scaled::new(p, 2), string).unwrap(), "1.25");
   assert_eq!(codec::decimal::<Quote>("0e-65536"), Err(E::ScaleTooLarge));
   assert_eq!(codec::decimal::<Price>("0e-65536").unwrap().repr(), 0);
   for scale in [65534u16, 65535] {

@@ -139,11 +139,8 @@ pub(super) fn scaled<D: FixedDecimal, T>(
   x: &Scaled<D>,
   finish: impl FnOnce(&str) -> Result<T, WasmError>,
 ) -> Result<T, WasmError> {
-  let scale = u32::from(x.scale());
-  if x.value().fraction_digits() > scale {
-    return Err(WasmError::ScaleTooSmall);
-  }
-  let cap = D::INTEGRAL.max(1) + scale + 2;
+  let places = D::FRACTION.max(u32::from(x.scale()));
+  let cap = D::INTEGRAL.max(1) + places + 2;
   render(cap as usize, format_args!("{x}"), finish)
 }
 

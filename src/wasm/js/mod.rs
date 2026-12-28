@@ -36,8 +36,8 @@ pub trait WasmValue: sealed::Sealed + Sized {
   ///
   /// # Errors
   ///
-  /// Returns [`WasmError`] if the representation would lose a scale or a NaN encoding,
-  /// the width is unsupported or the conversion fails.
+  /// Returns [`WasmError`] if the representation would lose a NaN encoding, the width
+  /// is unsupported or the conversion fails.
   fn to_js(&self) -> Result<JsValue, WasmError>;
 }
 
