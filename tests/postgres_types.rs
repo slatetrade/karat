@@ -1598,8 +1598,8 @@ fn numeric_matches_plain_word_division_in_both_directions() {
   };
   check([0; 128]);
   for bits in [
-    1usize, 13, 14, 52, 53, 54, 63, 64, 65, 127, 128, 129, 256, 1024, 1025, 4096, 4118, 4119, 4120,
-    4121, 8191, 8192,
+    1usize, 13, 14, 52, 53, 54, 63, 64, 65, 105, 106, 107, 127, 128, 129, 158, 159, 160, 255, 256,
+    257, 511, 512, 513, 1023, 1024, 1025, 4095, 4096, 4118, 4119, 4120, 4121, 8191, 8192,
   ] {
     let mut words = [0u64; 128];
     let i = (bits - 1) / 64;
@@ -1617,7 +1617,15 @@ fn numeric_matches_plain_word_division_in_both_directions() {
       check(words);
     }
   }
-  for exp in [4, 16, 32, 64, 320, 1232, 1240, 2000] {
+  // At this boundary the quotient stays two words long. Immediately
+  // below it the last word needs five groups after a full remainder.
+  for (high, low) in [(10u64.pow(16) - 1, u64::MAX), (10u64.pow(16), 0)] {
+    let mut words = [0; 128];
+    words[0] = low;
+    words[1] = high;
+    check(words);
+  }
+  for exp in [4, 8, 12, 16, 20, 24, 28, 32, 64, 320, 1232, 1240, 2000] {
     let p = U::from(10u8).pow(exp);
     for x in [p - U::ONE, p, p + U::ONE] {
       check(x.to_limbs());
@@ -1641,6 +1649,56 @@ fn numeric_matches_plain_word_division_in_both_directions() {
     round_trip(&Int::<U128>::MIN, &Type::NUMERIC),
     plain_numeric(&[0, 1 << 63], true)
   );
+}
+
+#[test]
+fn numeric_at_fixed_and_live_word_boundaries() {
+  use karat::typenum::{U320, U512, U576, U1024};
+
+  macro_rules! compare {
+    ($width:ty, $n:literal) => {{
+      let words = core::array::from_fn::<_, $n, _>(|i| {
+        if i % 3 == 0 {
+          0
+        } else {
+          0x1234_5678_9abc_def0u64
+        }
+      });
+      let x = Uint::<$width>::from_limbs(words);
+      assert_eq!(round_trip(&x, &Type::NUMERIC), plain_numeric(&words, false));
+      let mut min = [0u64; $n];
+      min[$n - 1] = 1 << 63;
+      assert_eq!(
+        round_trip(&Int::<$width>::MIN, &Type::NUMERIC),
+        plain_numeric(&min, true)
+      );
+    }};
+  }
+  compare!(U256, 4);
+  compare!(U320, 5);
+  compare!(U512, 8);
+  compare!(U576, 9);
+  compare!(U1024, 16);
+  compare!(U4096, 64);
+
+  let mut above = [0u64; 10];
+  above[9] = 1;
+  let overflow = plain_numeric(&above, false);
+  let implicit = build_pg_numeric(&[1], 44, NUMERIC_POS, 0);
+  let max = plain_numeric(&[u64::MAX; 9], false);
+  macro_rules! check_limb {
+    ($limb:ty, $n:literal) => {{
+      type U = Uint<U576, [$limb; $n]>;
+      assert_eq!(U::from_sql(&Type::NUMERIC, &max).unwrap(), U::MAX);
+      assert_db_err::<U>(&Type::NUMERIC, &overflow, DbError::OutOfRange);
+      assert_db_err::<U>(&Type::NUMERIC, &implicit, DbError::OutOfRange);
+    }};
+  }
+  check_limb!(u8, 72);
+  check_limb!(u16, 36);
+  check_limb!(u32, 18);
+  check_limb!(u64, 9);
+  check_limb!(u128, 5);
 }
 
 #[test]

@@ -603,6 +603,30 @@ fn every_coefficient_of_small_types_from_a_server() {
 }
 
 #[test]
+fn numeric_chunk_carry_and_storage_width() {
+  use crate::{layout::Token, width::UintCore};
+
+  fn read<T: UintCore>(bits: u32) -> Option<T> {
+    let scale = 10u64.pow(16);
+    let chunks = [(scale, scale - 1), (10_000, 1)];
+    T::checked_from_chunks(12, chunks.into_iter(), bits, Token::new())
+  }
+
+  let value = 1_299_999_999_999_999_990_001u128;
+  let bits = value.ilog2() + 1;
+  assert_eq!(read::<u128>(bits), Some(value));
+  assert_eq!(read::<u128>(bits - 1), None);
+  assert_eq!(read::<[u8; 16]>(bits), Some(value.to_le_bytes()));
+  assert_eq!(read::<[u8; 16]>(bits - 1), None);
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    type Heap = std::boxed::Box<[u8; 16]>;
+    assert_eq!(*read::<Heap>(bits).unwrap(), value.to_le_bytes());
+    assert!(read::<Heap>(bits - 1).is_none());
+  }
+}
+
+#[test]
 fn numeric_group_limit_precedes_trailing_zero_removal() {
   use crate::db::pg_wire::PgNumeric;
   let mut groups = vec![0; 32_769];

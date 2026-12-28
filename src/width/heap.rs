@@ -1096,6 +1096,16 @@ macro_rules! heap_storage {
       }
 
       #[inline]
+      fn checked_from_chunks(
+        seed: u64,
+        chunks: impl Iterator<Item = (u64, u64)>,
+        bits: u32,
+        token: Token,
+      ) -> Option<Self> {
+        <[L; N] as UintCore>::checked_from_chunks(seed, chunks, bits, token).map(uint)
+      }
+
+      #[inline]
       fn div_rem_u64(&self, divisor: u64, token: Token) -> (Self, u64) {
         let (quotient, remainder) =
           <[L; N] as UintCore>::div_rem_u64(self.borrow(), divisor, token);

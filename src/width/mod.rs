@@ -512,6 +512,15 @@ mod sealed {
       token: Token,
     ) -> Option<Self>;
 
+    /// Start from a nonzero seed that fits `bits`. Append prevalidated
+    /// groups in order of decreasing significance. Each scale is positive.
+    fn checked_from_chunks(
+      seed: u64,
+      chunks: impl Iterator<Item = (u64, u64)>,
+      bits: u32,
+      token: Token,
+    ) -> Option<Self>;
+
     /// The quotient and the remainder of the value divided by `divisor`. Requires `divisor != 0`.
     fn div_rem_u64(&self, divisor: u64, token: Token) -> (Self, u64);
 
@@ -2043,6 +2052,22 @@ macro_rules! array_storage {
       }
 
       #[inline]
+      fn checked_from_chunks(
+        seed: u64,
+        chunks: impl Iterator<Item = (u64, u64)>,
+        bits: u32,
+        _: Token,
+      ) -> Option<Self> {
+        let mut value = [0; N];
+        let limit = int::input::Limit::new(bits, false, false);
+        let mut used = unsigned::$lower::append_chunk_assign(&mut value, 0, 1, seed, limit)?;
+        for (scale, chunk) in chunks {
+          used = unsigned::$lower::append_chunk_assign(&mut value, used, scale, chunk, limit)?;
+        }
+        Some(value)
+      }
+
+      #[inline]
       fn div_rem_u64(&self, divisor: u64, _: Token) -> (Self, u64) {
         unsigned::$lower::div_rem_chunk(self, divisor)
       }
@@ -3437,6 +3462,20 @@ macro_rules! native_storage {
       #[inline]
       fn checked_mul_add_u64(&self, factor: u64, addend: u64, bits: u32, _: Token) -> Option<Self> {
         int::$uint::checked_mul_add_chunk(*self, factor, addend, bits)
+      }
+
+      #[inline]
+      fn checked_from_chunks(
+        seed: u64,
+        chunks: impl Iterator<Item = (u64, u64)>,
+        bits: u32,
+        _: Token,
+      ) -> Option<Self> {
+        let mut value = seed as $uint;
+        for (scale, chunk) in chunks {
+          value = int::$uint::checked_mul_add_chunk(value, scale, chunk, bits)?;
+        }
+        Some(value)
       }
 
       #[inline]
