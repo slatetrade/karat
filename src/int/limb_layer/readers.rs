@@ -202,7 +202,9 @@ macro_rules! input_rows {
 
     /// Multiply just the live prefix. A u64 carry can span several
     /// narrow limbs. Reject it before any access past the region.
-    const fn append_chunk_assign(
+    /// The input or the added chunk must be nonzero, and the scale positive.
+    #[inline]
+    pub(crate) const fn append_chunk_assign(
       x: &mut [Limb],
       used: usize,
       scale: u64,

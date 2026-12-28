@@ -297,17 +297,29 @@ fn read_integer<U: UintCore>(parsed: &Parsed<'_>, bits: u32) -> Result<U, DbErro
   if u64::BITS - seed.leading_zeros() > bits {
     return Err(DbError::OutOfRange);
   }
-  let mut value = U::from_words(|i| if i == 0 { seed } else { 0 }, bits, Token::new());
   let (blocks, tail) = rest.as_chunks::<4>();
   debug_assert!(tail.is_empty());
-  for &group in blocks {
+  let chunks = blocks.iter().map(|&group| {
     let [a, b, c, d] = group.map(|x| u64::from(u16::from_be_bytes(x)));
-    let chunk = (a * NBASE + b) * (NBASE * NBASE) + (c * NBASE + d);
+    (a * NBASE + b) * (NBASE * NBASE) + (c * NBASE + d)
+  });
+  let zeros = last_weight as u32;
+  if const { size_of::<U>() > 64 } {
+    // Beyond eight words multiplying the full storage for every block
+    // costs more than tracking the live prefix of the result.
+    let full = chunks
+      .chain(core::iter::repeat_n(0, (zeros / 4) as usize))
+      .map(|chunk| (CHUNK, chunk));
+    let last = (!zeros.is_multiple_of(4)).then(|| (NBASE.pow(zeros % 4), 0));
+    return U::checked_from_chunks(seed, full.chain(last), bits, Token::new())
+      .ok_or(DbError::OutOfRange);
+  }
+  let mut value = U::from_words(|i| if i == 0 { seed } else { 0 }, bits, Token::new());
+  for chunk in chunks {
     value = value
       .checked_mul_add_u64(CHUNK, chunk, bits, Token::new())
       .ok_or(DbError::OutOfRange)?;
   }
-  let zeros = last_weight as u32;
   for _ in 0..zeros / 4 {
     value = value
       .checked_mul_add_u64(CHUNK, 0, bits, Token::new())
