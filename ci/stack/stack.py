@@ -96,6 +96,7 @@ X86_JCC_RE = re.compile(
 
 # Canonical ordering and display labels for report tables.
 BUILDS = ("inline", "heap", "small-stack")
+SHORT_CUBE_PROBE = ("uint", "inherent", "cube_root", 65536)
 INT_WIDTHS = [64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536]
 DEC_WIDTHS = [64, 128, 192, 256, 320, 384, 448, 512, 576, 640, 704, 768, 832, 896, 960, 1024]
 
@@ -1250,6 +1251,28 @@ class CallGraphEvaluator:
         d_scc, _ = self._eval_k(k)
         return d_scc[self.node_to_scc[root]]
 
+    def short_cube_root_bytes(self, root: NodeKey) -> int:
+        """Estimate the inherent cube root of a 200-bit value in Uint<U65536>."""
+        # Four significant u64 limbs need 3*4+2 limbs in the local buffer. A
+        # constant input alone cannot prune the other arm of an out-of-line
+        # call. Drop only the separate array frame. Arrays inlined into a
+        # shared caller still count, as do the full-width result frames.
+        nodes = {
+            u for u in self.reachable(root)
+            if "root_arrays_into" not in self.display_of(u)
+        }
+        short = CallGraphEvaluator(
+            self.arch,
+            {u: self.frames[u] for u in nodes if u in self.frames},
+            {u: self.calls[u] & nodes for u in nodes if u in self.calls},
+            {u: self.tail_calls[u] & nodes for u in nodes if u in self.tail_calls},
+            {u: self.indirect_calls[u] for u in nodes if u in self.indirect_calls},
+            {u: self.indirect_jumps[u] for u in nodes if u in self.indirect_jumps},
+            {u: self.display_of(u) for u in nodes},
+            {u: self.raw_of(u) for u in nodes},
+        )
+        return short.chain_bytes(root, probe_depths(200, "cube_root"))
+
     def deepest_path(self, root: NodeKey, k: int | RootDepths) -> list[dict[str, Any]]:
         _, witness = self._eval_k(k)
         path: list[dict[str, Any]] = []
@@ -1701,6 +1724,8 @@ def analyze_directory(
                 "outlined": p_outlined,
             }
         )
+        if (meta["family"], meta["path"], meta["op"], bits) == SHORT_CUBE_PROBE:
+            probes_out[-1]["short_chain"] = evaluator.short_cube_root_bytes(root)
 
     flags_out = {
         "missing_frames": {k: sorted(set(v)) for k, v in sorted(flag_missing.items())},
@@ -2001,6 +2026,19 @@ def generate_report(report_dir: Path) -> str:
             f"| `{m['target']}` | `{m['opt']}` | `{comp}` | {states} | {tot} | {notes} |"
         )
 
+    cube_rows = [
+        "", "## `Uint<U65536>::nth_root(3)` (inherent, chain in KiB)", "",
+        "| Target | Opt | 200-bit value (estimated) | Longest chain |",
+        "|---|---|---:|---:|",
+    ]
+    for cell in cells:
+        m = cell["meta"]
+        rec = probe_lookup(cell["data"].get("inline")).get(SHORT_CUBE_PROBE)
+        short = format_kib(rec["short_chain"]) if rec and "short_chain" in rec else "—"
+        longest = format_kib(rec["chain"]) if rec else "—"
+        cube_rows.append(f"| `{m['target']}` | `{m['opt']}` | {short} | {longest} |")
+    summary.extend(cube_rows)
+
     # Bare-metal table at opt-level = s (max over the three bare-metal targets).
     bm_s_cells = [by_key.get((t, "s")) for t in BARE_METAL_TARGETS]
     summary.extend(["", '## Bare metal at `opt-level = "s"` (max of 3 targets, KiB)', ""])
@@ -2187,7 +2225,7 @@ def generate_report(report_dir: Path) -> str:
     summary_text = "\n".join(summary).rstrip() + "\n"
 
     # ---- Build stack-full.md (every cell + first-width table) ----
-    full_lines: list[str] = ["# Full stack measurements", ""]
+    full_lines: list[str] = ["# Full stack measurements", *cube_rows, ""]
     for cell in cells:
         m = cell["meta"]
         full_lines.append(f"## Cell `{m['target']}` (`opt-level = {m['opt']}`)")
@@ -2656,6 +2694,24 @@ class StackSelfTests(unittest.TestCase):
                 self.assertGreaterEqual(k.lift, levels)
                 if degree == 3:
                     self.assertGreaterEqual(probe_depths(bits, "cube_root").lift, levels)
+
+    def test_short_cube_root(self) -> None:
+        local = "b64::root_local::<false>"
+        arrays = "b64::root_arrays_into::<1024, false, 6>"
+        lift = "b64::root_lift"
+        root = ("G", "probe")
+        frames = {"probe": 8192, "dispatch": 64, local: 1024, arrays: 49152, lift: 32}
+        calls = {"probe": ["dispatch"], "dispatch": [local], local: [lift], lift: [lift]}
+        short = 8192 + 64 + 1024 + 2 * 32
+        direct = self._make_eval("thumbv7em", frames, {**calls, "dispatch": [local, arrays]})
+        self.assertEqual(direct.short_cube_root_bytes(root), short)
+        ev = self._make_eval("thumbv7em", frames, calls, {"dispatch": [arrays]})
+        self.assertEqual(ev.short_cube_root_bytes(root), short)
+        self.assertEqual(ev.chain_bytes(root, probe_depths(65536, "cube_root")), 8192 + 49152)
+        # Merging the arrays into the caller must raise the short row too.
+        frames["dispatch"] += frames.pop(arrays)
+        merged = self._make_eval("thumbv7em", frames, calls)
+        self.assertEqual(merged.short_cube_root_bytes(root), short + 49152)
 
     def test_log_depths(self) -> None:
         # Only the multiplication and square kernels inside the power recurse.
