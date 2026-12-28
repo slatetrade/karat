@@ -1,4 +1,5 @@
-//! The encodings, the nine standard binary formats and the layout traits of [`Float`](super::Float).
+//! The encodings, the nine standard binary formats and the layout traits
+//! of [`Float`](super::Float).
 
 use typenum::{
   U1, U2, U3, U4, U5, U6, U7, U8, U10, U11, U15, U16, U23, U52, U64, U80, U112, U128, Unsigned,

@@ -1,8 +1,8 @@
 //! The mathematical functions of [`Float`](super::Float), each its exact value rounded once.
 //!
 //! A function reads the bits of its operands and gives a [`Value`], which knows no rounding mode,
-//! and [`finish`] rounds that once, as the arithmetic rounds a sum. A *breakpoint* is a number of at
-//! most `PRECISION + 1` bits, that is a value of the format or the middle of two: between two
+//! and [`finish`] rounds that once, as the arithmetic rounds a sum. A *breakpoint* is a number of
+//! at most `PRECISION + 1` bits, that is a value of the format or the middle of two: between two
 //! neighboring ones no mode changes its result. So a function goes through these steps:
 //!
 //! 1. The special values: NaNs, infinities, zeros, and operands without a result.
@@ -183,8 +183,8 @@ const fn magnitude<const N: usize>(x: &Unpacked) -> Approx<N> {
   operand(&number(false, x.significand, x.exponent, false))
 }
 
-/// What two operands give if one of them is a NaN, by the rule of the arithmetic: the default NaN if
-/// either is unsupported, and otherwise the first NaN.
+/// What two operands give if one of them is a NaN, by the rule of the arithmetic: the default NaN
+/// if either is unsupported, and otherwise the first NaN.
 const fn nan<F: Spec>(x: u128, y: u128) -> Option<Value> {
   let (bits, signaling) = if F::BITS <= u32::BITS {
     match word::small::propagate::<F>(x as u32, y as u32) {

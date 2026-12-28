@@ -23,7 +23,7 @@ use crate::{
 
 #[cfg(any(feature = "std", feature = "alloc"))]
 mod heap;
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_integers, karat_test_storage))))]
 mod tests;
 
 /// A decimal and the scale of the text it came from: the number of fraction digits that the text

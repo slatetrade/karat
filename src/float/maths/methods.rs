@@ -36,20 +36,20 @@ macro_rules! float_functions {
       exponential::exp10_m1 => exp10_m1_round, exp10_m1_status, "10^self - 1";
 
       /// A zero gives `-∞`, whatever the mode, or the NaN with a sign in a format without
-      /// infinities, one gives `+0`, and positive infinity `+∞`. A negative value, negative infinity
-      /// included, gives the default NaN. A NaN comes back quieted, and an unsupported
+      /// infinities, one gives `+0`, and positive infinity `+∞`. A negative value, negative
+      /// infinity included, gives the default NaN. A NaN comes back quieted, and an unsupported
       /// [`X87`](crate::X87) operand gives the default NaN.
       logarithm::ln => ln_round, ln_status, "ln(self)";
 
       /// A zero gives `-∞`, whatever the mode, or the NaN with a sign in a format without
-      /// infinities, one gives `+0`, and positive infinity `+∞`. A negative value, negative infinity
-      /// included, gives the default NaN. A NaN comes back quieted, and an unsupported
+      /// infinities, one gives `+0`, and positive infinity `+∞`. A negative value, negative
+      /// infinity included, gives the default NaN. A NaN comes back quieted, and an unsupported
       /// [`X87`](crate::X87) operand gives the default NaN.
       logarithm::log2 => log2_round, log2_status, "log2(self)";
 
       /// A zero gives `-∞`, whatever the mode, or the NaN with a sign in a format without
-      /// infinities, one gives `+0`, and positive infinity `+∞`. A negative value, negative infinity
-      /// included, gives the default NaN. A NaN comes back quieted, and an unsupported
+      /// infinities, one gives `+0`, and positive infinity `+∞`. A negative value, negative
+      /// infinity included, gives the default NaN. A NaN comes back quieted, and an unsupported
       /// [`X87`](crate::X87) operand gives the default NaN.
       logarithm::log10 => log10_round, log10_status, "log10(self)";
 
@@ -72,8 +72,8 @@ macro_rules! float_functions {
       logarithm::log10_1p => log10_1p_round, log10_1p_status, "log10(1 + self)";
 
       /// Where one of the two logarithms is infinite or zero, it is what their division gives, with
-      /// `-∞` for the logarithm of a zero and `+0` for that of one: an infinity for a base of one, a
-      /// zero for an infinite base, and the default NaN for two zeros or two infinities. A NaN
+      /// `-∞` for the logarithm of a zero and `+0` for that of one: an infinity for a base of one,
+      /// a zero for an infinite base, and the default NaN for two zeros or two infinities. A NaN
       /// operand comes first: the first of them comes back quieted, and an unsupported
       /// [`X87`](crate::X87) operand gives the default NaN. Of other operands, a negative one gives
       /// the default NaN too.
