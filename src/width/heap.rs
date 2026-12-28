@@ -174,6 +174,62 @@ pub trait ArrayLimb: Copy {
   fn write_u128_into<const N: usize>(out: &mut [Self; N], value: u128);
   /// Writes four 64-bit words into zeroed `out`.
   fn write_words4_into<const N: usize>(out: &mut [Self; N], words: [u64; 4]);
+  /// Parses text in `radix` directly into a freshly allocated owner on success.
+  fn from_str_radix_at_with<const N: usize, P>(
+    bytes: &[u8],
+    radix: u32,
+    bits: u32,
+    signed: bool,
+    nonzero: bool,
+    place: Work,
+    alloc_zero: fn() -> P,
+    payload_mut: fn(&mut P) -> &mut [Self; N],
+  ) -> Result<P, ParseIntError>;
+  /// Parses raw digits in `radix` directly into a freshly allocated owner on success.
+  fn checked_read_digits_at_with<const N: usize, P>(
+    digits: &[u8],
+    be: bool,
+    radix: u32,
+    bits: u32,
+    place: Work,
+    alloc_zero: fn() -> P,
+    payload_mut: fn(&mut P) -> &mut [Self; N],
+  ) -> Option<P>;
+  /// Parses a one-shot base iterator directly into a freshly allocated owner on success.
+  fn read_base_at_with<const N: usize, I: Iterator<Item = u64>, P>(
+    digits: I,
+    base: u64,
+    be: bool,
+    bits: u32,
+    place: Work,
+    alloc_zero: fn() -> P,
+    payload_mut: fn(&mut P) -> &mut [Self; N],
+  ) -> Option<P>;
+  /// Parses separated `ruint` digits directly into a freshly allocated owner on success.
+  fn read_ruint_at_with<const N: usize, P>(
+    digits: &[u8],
+    radix: u32,
+    bits: u32,
+    place: Work,
+    alloc_zero: fn() -> P,
+    payload_mut: fn(&mut P) -> &mut [Self; N],
+  ) -> Result<P, ParseIntError>;
+  /// Parses unseparated hex digits directly into a freshly allocated owner on success.
+  fn read_hex_digits_at_with<const N: usize, P>(
+    digits: &[u8],
+    bits: u32,
+    alloc_zero: fn() -> P,
+    payload_mut: fn(&mut P) -> &mut [Self; N],
+  ) -> Result<P, ParseIntError>;
+  /// Parses negative hex digits directly into a freshly allocated owner on success.
+  #[cfg(feature = "async-graphql")]
+  fn negative_hex_at_with<const N: usize, P>(
+    digits: &[u8],
+    bits: u32,
+    nonzero: bool,
+    alloc_zero: fn() -> P,
+    payload_mut: fn(&mut P) -> &mut [Self; N],
+  ) -> Result<P, ParseIntError>;
 }
 
 /// An array of limbs, `[u8; N]` to `[u128; N]`, the inline storage of a heap storage. The
@@ -576,6 +632,123 @@ macro_rules! array_limbs {
         crate::int::unsigned::$layer::place_group(out, 128, words[2]);
         crate::int::unsigned::$layer::place_group(out, 192, words[3]);
       }
+
+      #[inline]
+      fn from_str_radix_at_with<const N: usize, P>(
+        bytes: &[u8],
+        radix: u32,
+        bits: u32,
+        signed: bool,
+        nonzero: bool,
+        place: Work,
+        alloc_zero: fn() -> P,
+        payload_mut: fn(&mut P) -> &mut [Self; N],
+      ) -> Result<P, ParseIntError> {
+        crate::int::unsigned::$layer::from_str_radix_at_with::<N, P>(
+          bytes,
+          radix,
+          bits,
+          signed,
+          nonzero,
+          place,
+          alloc_zero,
+          payload_mut,
+        )
+      }
+
+      #[inline]
+      fn checked_read_digits_at_with<const N: usize, P>(
+        digits: &[u8],
+        be: bool,
+        radix: u32,
+        bits: u32,
+        place: Work,
+        alloc_zero: fn() -> P,
+        payload_mut: fn(&mut P) -> &mut [Self; N],
+      ) -> Option<P> {
+        crate::int::unsigned::$layer::checked_read_digits_at_with::<N, P>(
+          digits,
+          be,
+          radix,
+          bits,
+          place,
+          alloc_zero,
+          payload_mut,
+        )
+      }
+
+      #[inline]
+      fn read_base_at_with<const N: usize, I: Iterator<Item = u64>, P>(
+        digits: I,
+        base: u64,
+        be: bool,
+        bits: u32,
+        place: Work,
+        alloc_zero: fn() -> P,
+        payload_mut: fn(&mut P) -> &mut [Self; N],
+      ) -> Option<P> {
+        crate::int::unsigned::$layer::read_base_at_with::<N, I, P>(
+          digits,
+          base,
+          be,
+          bits,
+          place,
+          alloc_zero,
+          payload_mut,
+        )
+      }
+
+      #[inline]
+      fn read_ruint_at_with<const N: usize, P>(
+        digits: &[u8],
+        radix: u32,
+        bits: u32,
+        place: Work,
+        alloc_zero: fn() -> P,
+        payload_mut: fn(&mut P) -> &mut [Self; N],
+      ) -> Result<P, ParseIntError> {
+        crate::int::unsigned::$layer::read_ruint_at_with::<N, P>(
+          digits,
+          radix,
+          bits,
+          place,
+          alloc_zero,
+          payload_mut,
+        )
+      }
+
+      #[inline]
+      fn read_hex_digits_at_with<const N: usize, P>(
+        digits: &[u8],
+        bits: u32,
+        alloc_zero: fn() -> P,
+        payload_mut: fn(&mut P) -> &mut [Self; N],
+      ) -> Result<P, ParseIntError> {
+        crate::int::unsigned::$layer::read_hex_digits_at_with::<N, P>(
+          digits,
+          bits,
+          alloc_zero,
+          payload_mut,
+        )
+      }
+
+      #[cfg(feature = "async-graphql")]
+      #[inline]
+      fn negative_hex_at_with<const N: usize, P>(
+        digits: &[u8],
+        bits: u32,
+        nonzero: bool,
+        alloc_zero: fn() -> P,
+        payload_mut: fn(&mut P) -> &mut [Self; N],
+      ) -> Result<P, ParseIntError> {
+        crate::int::unsigned::$layer::negative_hex_at_with::<N, P>(
+          digits,
+          bits,
+          nonzero,
+          alloc_zero,
+          payload_mut,
+        )
+      }
     }
 
     impl<const N: usize> ArrayRepr for [$limb; N] {}
@@ -918,7 +1091,45 @@ macro_rules! heap_rows {
       bits: u32,
       token: Token,
     ) -> Result<Self, ParseIntError> {
-      <[L; N] as $core>::from_str_radix_bits(src, radix, bits, token).map($new)
+      heap_storage!(@short_late {
+        return <[L; N] as $core>::from_str_radix_bits(src, radix, bits, token).map(Self::new);
+      });
+      L::from_str_radix_at_with::<N, Self>(
+        src,
+        radix,
+        bits,
+        $signed,
+        false,
+        token.place(),
+        $zero,
+        heap_storage!(@payload_mut $kind),
+      )
+    }
+
+    #[inline]
+    fn from_str_radix_nonzero_bits(
+      src: &[u8],
+      radix: u32,
+      bits: u32,
+      token: Token,
+    ) -> Result<Self, ParseIntError> {
+      heap_storage!(@short_late {
+        let value = <[L; N] as $core>::from_str_radix_bits(src, radix, bits, token)?;
+        if <[L; N] as $core>::is_zero(&value, Token::new()) {
+          return Err(crate::int::parse_errors::ZERO);
+        }
+        return Ok(Self::new(value));
+      });
+      L::from_str_radix_at_with::<N, Self>(
+        src,
+        radix,
+        bits,
+        $signed,
+        true,
+        token.place(),
+        $zero,
+        heap_storage!(@payload_mut $kind),
+      )
     }
 
     #[inline]
@@ -2040,12 +2251,30 @@ macro_rules! heap_storage {
       fn read_ruint(
         digits: &[u8], radix: u32, bits: u32, token: Token,
       ) -> Result<Self, ParseIntError> {
-        <[L; N] as UintCore>::read_ruint(digits, radix, bits, token).map(uint)
+        heap_storage!(@short_late {
+          return <[L; N] as UintCore>::read_ruint(digits, radix, bits, token).map(Self::new);
+        });
+        L::read_ruint_at_with::<N, Self>(
+          digits,
+          radix,
+          bits,
+          token.place(),
+          $zero,
+          heap_storage!(@payload_mut $kind),
+        )
       }
 
       #[inline]
       fn read_hex_digits(digits: &[u8], bits: u32, token: Token) -> Result<Self, ParseIntError> {
-        <[L; N] as UintCore>::read_hex_digits(digits, bits, token).map(uint)
+        heap_storage!(@short_late {
+          return <[L; N] as UintCore>::read_hex_digits(digits, bits, token).map(Self::new);
+        });
+        L::read_hex_digits_at_with::<N, Self>(
+          digits,
+          bits,
+          $zero,
+          heap_storage!(@payload_mut $kind),
+        )
       }
 
       fn digit_state(&self, _: Token) -> Self::DigitState {
@@ -2524,7 +2753,21 @@ macro_rules! heap_storage {
         bits: u32,
         token: Token,
       ) -> Option<Self> {
-        <[L; N] as UintCore>::checked_read_digits(digits, big_endian, radix, bits, token).map(uint)
+        heap_storage!(@short_late {
+          return <[L; N] as UintCore>::checked_read_digits(
+            digits, big_endian, radix, bits, token,
+          )
+          .map(Self::new);
+        });
+        L::checked_read_digits_at_with::<N, Self>(
+          digits,
+          big_endian,
+          radix,
+          bits,
+          token.place(),
+          $zero,
+          heap_storage!(@payload_mut $kind),
+        )
       }
 
       #[inline]
@@ -2535,7 +2778,18 @@ macro_rules! heap_storage {
         bits: u32,
         token: Token,
       ) -> Option<Self> {
-        <[L; N] as UintCore>::read_base(digits, base, be, bits, token).map(uint)
+        heap_storage!(@short_late {
+          return <[L; N] as UintCore>::read_base(digits, base, be, bits, token).map(Self::new);
+        });
+        L::read_base_at_with::<N, I, Self>(
+          digits,
+          base,
+          be,
+          bits,
+          token.place(),
+          $zero,
+          heap_storage!(@payload_mut $kind),
+        )
       }
 
       #[inline]
@@ -2555,7 +2809,19 @@ macro_rules! heap_storage {
         fill: impl FnOnce(&mut [u8]) -> Result<(), E>,
         token: Token,
       ) -> Result<Self, E> {
-        <[L; N] as UintCore>::try_from_be_bytes_with(bits, fill, token).map(uint)
+        heap_storage!(@short_late {
+          return <[L; N] as UintCore>::try_from_be_bytes_with(bits, fill, token).map(Self::new);
+        });
+        #[cfg(any(feature = "std", feature = "alloc"))]
+        {
+          let mut buf = crate::int::work::WorkBuf::new(vec![0u8; crate::integer::byte_count(bits)]);
+          fill(&mut buf)?;
+          Ok($build(L::ZERO, |out| <[L; N]>::read_bytes_into(out, &buf, true, 0)).0)
+        }
+        #[cfg(not(any(feature = "std", feature = "alloc")))]
+        {
+          <[L; N] as UintCore>::try_from_be_bytes_with(bits, fill, token).map(Self::new)
+        }
       }
 
       #[inline]
@@ -2626,7 +2892,39 @@ macro_rules! heap_storage {
       #[cfg(feature = "async-graphql")]
       #[inline]
       fn negative_hex(digits: &[u8], bits: u32, token: Token) -> Result<Self, ParseIntError> {
-        <[L; N] as IntCore>::negative_hex(digits, bits, token).map(int)
+        heap_storage!(@short_late {
+          return <[L; N] as IntCore>::negative_hex(digits, bits, token).map(Self::new);
+        });
+        L::negative_hex_at_with::<N, Self>(
+          digits,
+          bits,
+          false,
+          $zero,
+          heap_storage!(@payload_mut $kind),
+        )
+      }
+
+      #[cfg(feature = "async-graphql")]
+      #[inline]
+      fn negative_hex_nonzero(
+        digits: &[u8],
+        bits: u32,
+        token: Token,
+      ) -> Result<Self, ParseIntError> {
+        heap_storage!(@short_late {
+          let value = <[L; N] as IntCore>::negative_hex(digits, bits, token)?;
+          if <[L; N] as IntCore>::is_zero(&value, Token::new()) {
+            return Err(crate::int::parse_errors::ZERO);
+          }
+          return Ok(Self::new(value));
+        });
+        L::negative_hex_at_with::<N, Self>(
+          digits,
+          bits,
+          true,
+          $zero,
+          heap_storage!(@payload_mut $kind),
+        )
       }
 
       heap_storage!(
@@ -3045,6 +3343,12 @@ macro_rules! heap_storage {
   (@short shared, $enabled:expr, $body:block) => {};
   (@short_late $body:block) => {
     if const { stages_box::<[L; N]>() } $body
+  };
+  (@payload_mut in_place) => {
+    |ptr: &mut Self| &mut **ptr
+  };
+  (@payload_mut shared) => {
+    |ptr: &mut Self| Self::get_mut(ptr).expect("fresh result is unique")
   };
   (@short_div in_place, $body:block) => {
     if const { stages_box::<[L; N]>() } $body

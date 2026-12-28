@@ -536,6 +536,22 @@ mod sealed {
       token: Token,
     ) -> Result<Self, ParseIntError>;
 
+    /// Like [`from_str_radix_bits`](Self::from_str_radix_bits), rejecting zero after syntax and
+    /// range checks without building a heap result for zero.
+    #[inline]
+    fn from_str_radix_nonzero_bits(
+      src: &[u8],
+      radix: u32,
+      bits: u32,
+      token: Token,
+    ) -> Result<Self, ParseIntError> {
+      let value = Self::from_str_radix_bits(src, radix, bits, token)?;
+      if value.is_zero(Token::new()) {
+        return Err(crate::int::parse_errors::ZERO);
+      }
+      Ok(value)
+    }
+
     /// Writes the low `out.len()` bytes of the storage to `out`, least significant first, or most
     /// significant first if `big_endian`. Requires `out.len()` to be at most the bytes of the
     /// storage.
@@ -1241,6 +1257,17 @@ mod sealed {
     #[cfg(feature = "async-graphql")]
     fn negative_hex(digits: &[u8], bits: u32, token: Token) -> Result<Self, ParseIntError>;
 
+    /// Like [`negative_hex`](Self::negative_hex), rejecting zero without building a heap result.
+    #[cfg(feature = "async-graphql")]
+    #[inline]
+    fn negative_hex_nonzero(digits: &[u8], bits: u32, token: Token) -> Result<Self, ParseIntError> {
+      let value = Self::negative_hex(digits, bits, token)?;
+      if value.is_zero(Token::new()) {
+        return Err(crate::int::parse_errors::ZERO);
+      }
+      Ok(value)
+    }
+
     /// The working space that the steps of a fold of products share, as for
     /// [`UintCore::ProductWork`].
     type ProductWork: Default;
@@ -1378,6 +1405,22 @@ mod sealed {
       bits: u32,
       token: Token,
     ) -> Result<Self, ParseIntError>;
+
+    /// Like [`from_str_radix_bits`](Self::from_str_radix_bits), rejecting zero after syntax and
+    /// range checks without building a heap result for zero.
+    #[inline]
+    fn from_str_radix_nonzero_bits(
+      src: &[u8],
+      radix: u32,
+      bits: u32,
+      token: Token,
+    ) -> Result<Self, ParseIntError> {
+      let value = Self::from_str_radix_bits(src, radix, bits, token)?;
+      if value.is_zero(Token::new()) {
+        return Err(crate::int::parse_errors::ZERO);
+      }
+      Ok(value)
+    }
 
     /// Writes the low `out.len()` bytes of the storage to `out`, least significant first, or most
     /// significant first if `big_endian`: the two's complement of the value, extended by copies of

@@ -27,6 +27,45 @@ use crate::{
   width::{ArrayLimb, LimbArray, WholeBytes},
 };
 
+/// Holds an unpublished unique owner whose byte payload is lent to a fallible closure.
+/// `commit` hands out the pointer on success; dropping without committing frees it after wiping
+/// the whole payload when `zeroize` is enabled, including when the closure panics.
+struct Pending<P, const N: usize> {
+  ptr: Option<P>,
+  payload: fn(&mut P) -> &mut [u8; N],
+}
+
+impl<P, const N: usize> Pending<P, N> {
+  #[inline]
+  fn new(ptr: P, payload: fn(&mut P) -> &mut [u8; N]) -> Self {
+    Self {
+      ptr: Some(ptr),
+      payload,
+    }
+  }
+
+  #[inline]
+  fn bytes_mut(&mut self) -> &mut [u8; N] {
+    let ptr = self.ptr.as_mut().expect("pending owner is live");
+    (self.payload)(ptr)
+  }
+
+  #[inline]
+  fn commit(mut self) -> P {
+    self.ptr.take().expect("pending owner is live")
+  }
+}
+
+#[cfg(feature = "zeroize")]
+impl<P, const N: usize> Drop for Pending<P, N> {
+  #[inline]
+  fn drop(&mut self) {
+    if let Some(ref mut ptr) = self.ptr {
+      ::zeroize::Zeroize::zeroize((self.payload)(ptr).as_mut_slice());
+    }
+  }
+}
+
 /// An inline array storage `[L; N]` (`L` in `u8`, `u16`, `u32`, `u64`, `u128`) backing a heap
 /// pointer storage of [`FixedBytes`].
 pub trait ArrayBytesRepr: InlineBytesRepr + BytesCore<Inline = Self> {
@@ -36,6 +75,16 @@ pub trait ArrayBytesRepr: InlineBytesRepr + BytesCore<Inline = Self> {
   fn boxed_into_vec(boxed: Box<Self>, bits: u32, token: Token) -> Vec<u8> {
     <Self as BytesCore>::with_be_bytes(&boxed, bits, |bytes| bytes.to_vec(), token)
   }
+
+  /// Fallible big-endian byte fill for heap storages above the inline staging limit.
+  fn try_from_be_bytes_heap<P, E>(
+    bits: u32,
+    fill: impl FnOnce(&mut [u8]) -> Result<(), E>,
+    alloc_zero: fn() -> P,
+    payload_mut: fn(&mut P) -> &mut Self,
+    build_from_slice: impl FnOnce(&[u8]) -> P,
+    from_inline: fn(Self) -> P,
+  ) -> Result<P, E>;
 
   /// Writes `byte` into the low `bytes` active bytes of `out` and zeroes leading words.
   fn repeat_byte_into(out: &mut Self, byte: u8, bytes: usize, token: Token);
@@ -157,6 +206,29 @@ macro_rules! bytes_destinations {
 macro_rules! impl_array_bytes_repr {
   ($($limb:ident => $layer:ident),+ $(,)?) => {$(
     impl<const N: usize> ArrayBytesRepr for [$limb; N] {
+      #[inline]
+      fn try_from_be_bytes_heap<P, E>(
+        bits: u32,
+        fill: impl FnOnce(&mut [u8]) -> Result<(), E>,
+        _alloc_zero: fn() -> P,
+        _payload_mut: fn(&mut P) -> &mut Self,
+        build_from_slice: impl FnOnce(&[u8]) -> P,
+        from_inline: fn(Self) -> P,
+      ) -> Result<P, E> {
+        #[cfg(any(feature = "std", feature = "alloc"))]
+        {
+          let _ = from_inline;
+          let mut buf = crate::int::work::WorkBuf::new(std::vec![0u8; byte_count(bits)]);
+          fill(&mut buf)?;
+          Ok(build_from_slice(&buf))
+        }
+        #[cfg(not(any(feature = "std", feature = "alloc")))]
+        {
+          let _ = build_from_slice;
+          <Self as BytesCore>::try_from_be_bytes_with(bits, fill, Token::new()).map(from_inline)
+        }
+      }
+
       bytes_destinations!($layer);
     }
   )+};
@@ -180,6 +252,21 @@ impl<const N: usize> ArrayBytesRepr for [u8; N] {
     } else {
       <Self as BytesCore>::with_be_bytes(&boxed, bits, |bytes| bytes.to_vec(), token)
     }
+  }
+
+  #[inline]
+  fn try_from_be_bytes_heap<P, E>(
+    bits: u32,
+    fill: impl FnOnce(&mut [u8]) -> Result<(), E>,
+    alloc_zero: fn() -> P,
+    payload_mut: fn(&mut P) -> &mut Self,
+    _build_from_slice: impl FnOnce(&[u8]) -> P,
+    _from_inline: fn(Self) -> P,
+  ) -> Result<P, E> {
+    let mut pending = Pending::new(alloc_zero(), payload_mut);
+    let start = N - byte_count(bits);
+    fill(&mut pending.bytes_mut()[start..])?;
+    Ok(pending.commit())
   }
 
   bytes_destinations!(array_u8);
@@ -259,7 +346,22 @@ macro_rules! heap_bytes_storage {
         fill: impl FnOnce(&mut [u8]) -> Result<(), E>,
         token: Token,
       ) -> Result<Self, E> {
-        <[L; N] as BytesCore>::try_from_be_bytes_with(bits, fill, token).map(Self::new)
+        if const { crate::width::heap::stages_box::<[L; N]>() } {
+          return <[L; N] as BytesCore>::try_from_be_bytes_with(bits, fill, token).map(Self::new);
+        }
+        <[L; N] as ArrayBytesRepr>::try_from_be_bytes_heap(
+          bits,
+          fill,
+          crate::width::heap::$zero,
+          heap_bytes_storage!(@payload_mut $kind),
+          |bytes| {
+            crate::width::heap::$build(L::ZERO, |out| {
+              <[L; N] as ArrayBytesRepr>::from_be_slice_into(out, bytes, 0, token);
+            })
+            .0
+          },
+          Self::new,
+        )
       }
 
       #[inline]
@@ -618,6 +720,12 @@ macro_rules! heap_bytes_storage {
         Self::wrap(words)
       }
     }
+  };
+  (@payload_mut in_place) => {
+    |ptr: &mut Self| &mut **ptr
+  };
+  (@payload_mut shared) => {
+    |ptr: &mut Self| Self::get_mut(ptr).expect("fresh result is unique")
   };
   (@set_inline in_place) => {
     #[inline]

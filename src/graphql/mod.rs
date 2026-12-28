@@ -213,11 +213,13 @@ where
     if negative_hex {
       return Err(parse_errors::INVALID_DIGIT);
     }
-    let repr = R::Inline::from_str_radix_bits(digits, radix, B::U32, Token::with_heap(R::HEAP))?;
-    if reject_zero && repr.is_zero(Token::new()) {
-      return Err(parse_errors::ZERO);
-    }
-    Ok(Uint::wrap(R::from_inline(&repr, Token::new())))
+    let token = Token::with_heap(R::HEAP);
+    let repr = if reject_zero {
+      R::from_str_radix_nonzero_bits(digits, radix, B::U32, token)?
+    } else {
+      R::from_str_radix_bits(digits, radix, B::U32, token)?
+    };
+    Ok(Uint::wrap(repr))
   })
 }
 
@@ -229,14 +231,17 @@ where
   read_integer(value, reject_zero, |digits, radix, negative_hex| {
     let token = Token::with_heap(R::HEAP);
     let repr = if negative_hex {
-      R::Inline::negative_hex(digits, B::U32, token)?
+      if reject_zero {
+        R::negative_hex_nonzero(digits, B::U32, token)?
+      } else {
+        R::negative_hex(digits, B::U32, token)?
+      }
+    } else if reject_zero {
+      R::from_str_radix_nonzero_bits(digits, radix, B::U32, token)?
     } else {
-      R::Inline::from_str_radix_bits(digits, radix, B::U32, token)?
+      R::from_str_radix_bits(digits, radix, B::U32, token)?
     };
-    if reject_zero && repr.is_zero(Token::new()) {
-      return Err(parse_errors::ZERO);
-    }
-    Ok(Int::wrap(R::from_inline(&repr, Token::new())))
+    Ok(Int::wrap(repr))
   })
 }
 
