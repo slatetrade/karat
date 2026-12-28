@@ -373,6 +373,20 @@ pub(crate) fn write_fixed_hex(
   })
 }
 
+/// Encodes the eight hexadecimal digits of `x`, most significant nibble first, in uppercase if
+/// `upper` and lowercase otherwise.
+#[inline]
+pub(crate) const fn eight_digits(x: u32, upper: bool) -> [u8; 8] {
+  let v = x as u64;
+  let v = (v << 16 | v) & 0x0000_ffff_0000_ffff;
+  let v = (v << 8 | v) & 0x00ff_00ff_00ff_00ff;
+  let v = (v << 4 | v) & 0x0f0f_0f0f_0f0f_0f0f;
+  // One in each byte whose digit is a letter.
+  let letters = ((v + 0x0606_0606_0606_0606) >> 4) & 0x0101_0101_0101_0101;
+  let step = if upper { 7 } else { 39 };
+  (v + 0x3030_3030_3030_3030 + letters * step).to_be_bytes()
+}
+
 /// The value of `byte` as a hexadecimal digit of either case, or `None` for any other byte, among
 /// them a sign, `_`, whitespace and every byte of a character outside ASCII.
 #[inline]
@@ -391,7 +405,15 @@ pub(crate) fn hex_digit(byte: u8) -> Option<u64> {
 pub(crate) fn hex_word(digits: &[u8], index: usize) -> u64 {
   // The digits of the words below `index` end the text.
   let end = digits.len().saturating_sub(index.saturating_mul(16));
-  digits[end.saturating_sub(16)..end]
+  let chunk = &digits[end.saturating_sub(16)..end];
+  if let Some((hi, rest)) = chunk.split_first_chunk::<8>()
+    && let Some((lo, [])) = rest.split_first_chunk::<8>()
+  {
+    let hi = crate::int::input::hex_eight(u64::from_be_bytes(*hi)).unwrap_or(0);
+    let lo = crate::int::input::hex_eight(u64::from_be_bytes(*lo)).unwrap_or(0);
+    return u64::from(hi) << 32 | u64::from(lo);
+  }
+  chunk
     .iter()
     .fold(0, |word, &digit| word << 4 | hex_digit(digit).unwrap_or(0))
 }

@@ -775,7 +775,6 @@ macro_rules! input_rows {
       read_inline(src, limit, None)
     }
 
-    #[cfg(feature = "serde")]
     #[inline]
     pub(crate) fn read_ruint_at<const N: usize>(
       digits: &[u8],
@@ -811,6 +810,17 @@ macro_rules! input_rows {
         return Err(parse_errors::INVALID_DIGIT);
       }
       binary_input(src, limit, Some(scan))
+    }
+
+    #[inline]
+    pub(crate) const fn hex_input_digits<const N: usize>(
+      digits: &[u8],
+      bits: u32,
+    ) -> Result<[Limb; N], ParseIntError> {
+      hex_input(
+        input::Input::text(digits, 16, false),
+        input::Limit::new(bits, false, false),
+      )
     }
 
     #[cfg(feature = "async-graphql")]
