@@ -1681,6 +1681,12 @@ macro_rules! heap_storage {
         heap_storage!(@short_gcd $kind, {
           return Box::new(<[L; N] as UintCore>::gcd(self.borrow(), rhs.borrow(), token));
         });
+        if <[L; N] as UintCore>::is_zero(rhs.borrow(), Token::new()) {
+          return <Self as UintCore>::from_inline(self.borrow(), Token::new());
+        }
+        if <[L; N] as UintCore>::is_zero(self.borrow(), Token::new()) {
+          return <Self as UintCore>::from_inline(rhs.borrow(), Token::new());
+        }
         $build(L::ZERO, |out| {
           <[L; N]>::gcd_into_at::<false, true>(out, self.borrow(), rhs.borrow(), token.place());
         })
@@ -2020,6 +2026,12 @@ macro_rules! heap_storage {
         heap_storage!(@short_gcd $kind, {
           return Box::new(<[L; N] as IntCore>::gcd(self.borrow(), rhs.borrow(), token));
         });
+        if <[L; N] as IntCore>::is_zero(rhs.borrow(), Token::new()) {
+          return <Self as IntCore>::unsigned_abs(self, Token::new());
+        }
+        if <[L; N] as IntCore>::is_zero(self.borrow(), Token::new()) {
+          return <Self as IntCore>::unsigned_abs(rhs, Token::new());
+        }
         $build(L::ZERO, |out| {
           <[L; N]>::gcd_into_at::<true, true>(out, self.borrow(), rhs.borrow(), token.place());
         })

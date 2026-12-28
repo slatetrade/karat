@@ -9798,11 +9798,28 @@ macro_rules! limb_layer {
 
     /// Greatest common divisor of `|lhs|` and `|rhs|` written directly into `out` (already zeroed
     /// when `ZEROED` holds), reading negative operands without stack copies when `SIGNED`.
+    #[inline]
     pub(crate) const fn gcd_into<const N: usize, const SIGNED: bool, const ZEROED: bool>(
       out: &mut [Limb; N],
       lhs: &[Limb; N],
       rhs: &[Limb; N],
     ) {
+      if const { N == 1 } {
+        let raw_a = lhs[0];
+        let raw_b = rhs[0];
+        let a = if SIGNED && (raw_a >> (Limb::BITS - 1)) != 0 {
+          raw_a.wrapping_neg()
+        } else {
+          raw_a
+        };
+        let b = if SIGNED && (raw_b >> (Limb::BITS - 1)) != 0 {
+          raw_b.wrapping_neg()
+        } else {
+          raw_b
+        };
+        out[0] = gcd_u128(a as u128, b as u128) as Limb;
+        return;
+      }
       let (a, b) = (mag_view::<N, SIGNED>(lhs), mag_view::<N, SIGNED>(rhs));
       if a.is_zero() {
         if ZEROED {
@@ -9842,6 +9859,10 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       place: Work,
     ) {
+      if const { N == 1 } {
+        gcd_into::<N, SIGNED, ZEROED>(out, lhs, rhs);
+        return;
+      }
       let (a, b) = (mag_view::<N, SIGNED>(lhs), mag_view::<N, SIGNED>(rhs));
       if a.is_zero() {
         if ZEROED {
@@ -10519,21 +10540,55 @@ macro_rules! limb_layer {
       }
     }
 
-    /// Extended greatest common divisor of `a` and `b` of at most 128 bits without working space,
-    /// placing `x` and `y` in two's complement over `N` limbs into `(gcd, x, y)` (already zeroed
-    /// when `ZEROED` holds).
-    const fn extended_gcd_u128_into<const N: usize, const ZEROED: bool>(
-      (gcd, x, y): (&mut [Limb; N], &mut [Limb; N], &mut [Limb; N]),
-      mut a: u128,
-      mut b: u128,
-    ) {
-      if !ZEROED {
-        clear(gcd);
-        clear(x);
-        clear(y);
-      }
+    /// Scalar Euclidean extended GCD on `u64` magnitudes: returns `(gcd, |x|, |y|, even)` where
+    /// `x` is negative when `!even` and `y` is negative when `even`. Every intermediate cofactor
+    /// stays at most `max(a, b)`.
+    const fn extended_gcd_u64_raw(mut a: u64, mut b: u64) -> (u64, u64, u64, bool) {
       if a == 0 && b == 0 {
-        return;
+        return (0, 0, 0, true);
+      }
+      let (mut s0, mut s1): (u64, u64) = (1, 0);
+      let (mut t0, mut t1): (u64, u64) = (0, 1);
+      let mut even = true;
+      if a < b {
+        (a, b) = (b, a);
+        (s0, s1) = (s1, s0);
+        (t0, t1) = (t1, t0);
+        even = false;
+      }
+      while b != 0 {
+        let d1 = a - b;
+        let (q, r) = if d1 < b {
+          (1, d1)
+        } else {
+          let d2 = d1 - b;
+          if d2 < b {
+            (2, d2)
+          } else {
+            let d3 = d2 - b;
+            if d3 < b {
+              (3, d3)
+            } else {
+              (a / b, a % b)
+            }
+          }
+        };
+        a = b;
+        b = r;
+        (s0, s1) = (s1, s0 + q * s1);
+        (t0, t1) = (t1, t0 + q * t1);
+        even = !even;
+      }
+      (a, s0, t0, even)
+    }
+
+    /// Scalar Euclidean extended GCD on `u128` magnitudes: returns `(gcd, |x|, |y|, even)` where
+    /// `x` is negative when `!even` and `y` is negative when `even`.
+    #[inline]
+    const fn extended_gcd_u128_raw(mut a: u128, mut b: u128) -> (u128, u128, u128, bool) {
+      if (a | b) <= u64::MAX as u128 {
+        let (g, s0, t0, even) = extended_gcd_u64_raw(a as u64, b as u64);
+        return (g as u128, s0 as u128, t0 as u128, even);
       }
       let (mut s0, mut s1): (u128, u128) = (1, 0);
       let (mut t0, mut t1): (u128, u128) = (0, 1);
@@ -10567,8 +10622,65 @@ macro_rules! limb_layer {
         (t0, t1) = (t1, t0 + q * t1);
         even = !even;
       }
-      set_word(gcd, 0, a as u64);
-      set_word(gcd, 1, (a >> 64) as u64);
+      (a, s0, t0, even)
+    }
+
+    /// Extended greatest common divisor of `a` and `b` of at most 128 bits without working space,
+    /// placing `x` and `y` in two's complement over `N` limbs.
+    #[inline]
+    const fn extended_gcd_u128<const N: usize>(
+      a: u128,
+      b: u128,
+    ) -> ([Limb; N], [Limb; N], [Limb; N]) {
+      let (g, s0, t0, even) = extended_gcd_u128_raw(a, b);
+      if const { N == 1 } {
+        let mut gcd = [0; N];
+        let mut x = [0; N];
+        let mut y = [0; N];
+        gcd[0] = g as Limb;
+        let x0 = s0 as Limb;
+        let y0 = t0 as Limb;
+        x[0] = if !even { x0.wrapping_neg() } else { x0 };
+        y[0] = if even { y0.wrapping_neg() } else { y0 };
+        return (gcd, x, y);
+      }
+      let gcd = from_u128(g);
+      let mut x = from_u128(s0);
+      if !even {
+        negate_in_place(&mut x);
+      }
+      let mut y = from_u128(t0);
+      if even {
+        negate_in_place(&mut y);
+      }
+      (gcd, x, y)
+    }
+
+    /// Extended greatest common divisor of `a` and `b` of at most 128 bits without working space,
+    /// placing `x` and `y` in two's complement over `N` limbs into `(gcd, x, y)` (already zeroed
+    /// when `ZEROED` holds).
+    #[inline]
+    const fn extended_gcd_u128_into<const N: usize, const ZEROED: bool>(
+      (gcd, x, y): (&mut [Limb; N], &mut [Limb; N], &mut [Limb; N]),
+      a: u128,
+      b: u128,
+    ) {
+      let (g, s0, t0, even) = extended_gcd_u128_raw(a, b);
+      if const { N == 1 } {
+        gcd[0] = g as Limb;
+        let x0 = s0 as Limb;
+        let y0 = t0 as Limb;
+        x[0] = if !even { x0.wrapping_neg() } else { x0 };
+        y[0] = if even { y0.wrapping_neg() } else { y0 };
+        return;
+      }
+      if !ZEROED {
+        clear(gcd);
+        clear(x);
+        clear(y);
+      }
+      set_word(gcd, 0, g as u64);
+      set_word(gcd, 1, (g >> 64) as u64);
       set_word(x, 0, s0 as u64);
       set_word(x, 1, (s0 >> 64) as u64);
       if !even {
@@ -11263,11 +11375,10 @@ macro_rules! limb_layer {
       if la == 0 {
         return (*rhs, [0; N], one());
       }
-      let (mut gcd, mut x, mut y) = ([0; N], [0; N], [0; N]);
       if let ((a, true), (b, true)) = (low_u128(lhs, 0), low_u128(rhs, 0)) {
-        extended_gcd_u128_into::<N, true>((&mut gcd, &mut x, &mut y), a, b);
-        return (gcd, x, y);
+        return extended_gcd_u128(a, b);
       }
+      let (mut gcd, mut x, mut y) = ([0; N], [0; N], [0; N]);
       let at = common_zero_limbs(lhs, rhs);
       let (a, b) = (
         MagSlice::<false>::plain(part(lhs, at, la - at)),
@@ -11294,10 +11405,8 @@ macro_rules! limb_layer {
       if la == 0 {
         return (*rhs, [0; N], one());
       }
-      let (mut gcd, mut x, mut y) = ([0; N], [0; N], [0; N]);
       if let ((a, true), (b, true)) = (low_u128(lhs, 0), low_u128(rhs, 0)) {
-        extended_gcd_u128_into::<N, true>((&mut gcd, &mut x, &mut y), a, b);
-        return (gcd, x, y);
+        return extended_gcd_u128(a, b);
       }
       let heap = place.is_heap();
       #[cfg(any(feature = "std", feature = "alloc"))]
@@ -11312,6 +11421,7 @@ macro_rules! limb_layer {
         );
         let need = extended_gcd_need(a.len(), b.len(), THRESHOLDS);
         if fits_allocation(need, isize::MAX as usize) {
+          let (mut gcd, mut x, mut y) = ([0; N], [0; N], [0; N]);
           with_work(need, |work| {
             extended_gcd_in((&mut gcd, &mut x, &mut y), a, b, at, work, THRESHOLDS);
           });
@@ -11326,11 +11436,35 @@ macro_rules! limb_layer {
     /// Extended greatest common divisor of `lhs` and `rhs` written directly into disjoint
     /// destinations `(gcd, x, y)` (already zeroed when `ZEROED` holds), reading signed magnitudes
     /// without stack copies when `SIGNED`.
+    #[inline]
     pub(crate) const fn extended_gcd_into<const N: usize, const SIGNED: bool, const ZEROED: bool>(
       (gcd, x, y): (&mut [Limb; N], &mut [Limb; N], &mut [Limb; N]),
       lhs: &[Limb; N],
       rhs: &[Limb; N],
     ) {
+      if const { N == 1 } {
+        let raw_a = lhs[0];
+        let raw_b = rhs[0];
+        let a_neg = SIGNED && (raw_a >> (Limb::BITS - 1)) != 0;
+        let b_neg = SIGNED && (raw_b >> (Limb::BITS - 1)) != 0;
+        let a = (if a_neg { raw_a.wrapping_neg() } else { raw_a }) as u128;
+        let b = (if b_neg { raw_b.wrapping_neg() } else { raw_b }) as u128;
+        let (g, s0, t0, even) = extended_gcd_u128_raw(a, b);
+        gcd[0] = g as Limb;
+        let x0 = s0 as Limb;
+        let y0 = t0 as Limb;
+        x[0] = if (!even) != a_neg {
+          x0.wrapping_neg()
+        } else {
+          x0
+        };
+        y[0] = if even != b_neg {
+          y0.wrapping_neg()
+        } else {
+          y0
+        };
+        return;
+      }
       let (a, b) = (mag_view::<N, SIGNED>(lhs), mag_view::<N, SIGNED>(rhs));
       if a.is_zero() && b.is_zero() {
         if !ZEROED {
@@ -11393,6 +11527,10 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       place: Work,
     ) {
+      if const { N == 1 } {
+        extended_gcd_into::<N, SIGNED, ZEROED>((gcd, x, y), lhs, rhs);
+        return;
+      }
       let (a, b) = (mag_view::<N, SIGNED>(lhs), mag_view::<N, SIGNED>(rhs));
       if a.is_zero() && b.is_zero() {
         if !ZEROED {

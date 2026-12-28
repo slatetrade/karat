@@ -4408,8 +4408,8 @@ mod working_space {
     let sa = black_box(-Boxed4096Int::from_limbs(limbs_at(32, 3)));
     let sb = black_box(Boxed4096Int::from_limbs(limbs_at(32, 5)));
     let s_zero = black_box(<Boxed4096Int as FixedInteger>::zero());
-    let s_short_a = black_box(-Boxed4096Int::from_limbs(limbs_at(0, 97)));
-    let s_short_b = black_box(Boxed4096Int::from_limbs(limbs_at(0, 35)));
+    let s_short_a = black_box(-Boxed4096Int::from_limbs(limbs_at(2, 97)));
+    let s_short_b = black_box(Boxed4096Int::from_limbs(limbs_at(2, 35)));
     allocates!(1, 0; sa.gcd(&s_zero));
     allocates!(1, 0; s_zero.gcd(&sa));
     allocates!(3, 0; sa.extended_gcd(&s_zero));
