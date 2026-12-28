@@ -399,6 +399,13 @@ function views() {
       Object.setPrototypeOf(memory, proto);
     }
   }, 'memory');
+  const emptyAlias = new Uint8Array(memory.buffer, 0, 0);
+  const saved = w.flags(want);
+  memory.grow(1);
+  equal(w.flags(saved), want);
+  fails(() => w.flags(alias), 'length');
+  fails(() => w.empty_bytes(emptyAlias), 'view');
+  fails(() => w.flags(new Uint8Array(memory.buffer, 0, 2)), 'memory');
   equal(w.digest(new Uint8Array(32)), new Uint8Array(32));
   const large = new Uint8Array(16384).fill(0xc3);
   equal(w.large_bytes(large), large);
