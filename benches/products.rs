@@ -5,7 +5,7 @@ use std::{hint::black_box, time::Duration};
 use criterion::{Criterion, criterion_group, criterion_main};
 use karat::{
   Int, Uint,
-  traits::{FromLimbs, IntegerMath, UnsignedMath, WrappingOps},
+  traits::{CheckedOps, FromLimbs, IntegerMath, UnsignedMath, WrappingOps},
   typenum::{U64, U256, U512, U1024, U4096, U65536},
 };
 use num_traits::Euclid;
@@ -116,6 +116,40 @@ fn products(c: &mut Criterion) {
         "euclid_negative",
         IntegerMath::div_euclid(black_box(&x), black_box(&positive))
       );
+      if U::BITS <= 1024 {
+        let short = U::from(97u8);
+        let small = U::from(7u8);
+        measure!(group, "short_div", black_box(&short) / black_box(&small));
+      }
+      if U::BITS == 256 {
+        let multiple = WrappingOps::wrapping_shl(&half, 63);
+        measure!(group, "below", black_box(&limb) / black_box(&full));
+        measure!(
+          group,
+          "floor",
+          IntegerMath::div_floor(black_box(&x), black_box(&positive))
+        );
+        measure!(
+          group,
+          "ceil",
+          IntegerMath::div_ceil(black_box(&a), black_box(&half))
+        );
+        measure!(
+          group,
+          "rem_euclid",
+          IntegerMath::rem_euclid(black_box(&x), black_box(&positive))
+        );
+        measure!(
+          group,
+          "exact",
+          CheckedOps::checked_div_exact(black_box(&multiple), black_box(&half))
+        );
+        measure!(
+          group,
+          "next_multiple",
+          CheckedOps::checked_next_multiple_of(black_box(&a), black_box(&half))
+        );
+      }
       group.finish();
     }};
   }
