@@ -3391,6 +3391,408 @@ macro_rules! limb_layer {
       finish_product::<N, SIGNED>(out, carried, negative, bits, saturate)
     }
 
+    /// Copies a computed magnitude region into zeroed `out`, restores sign if `negative`,
+    /// and extends to `bits` bits.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) const fn finish_region_into<const N: usize, const SIGNED: bool>(
+      out: &mut [Limb; N],
+      src: &[Limb],
+      negative: bool,
+      bits: u32,
+    ) {
+      copy_limbs(out.split_at_mut(src.len()).0, src);
+      if negative {
+        negate_in_place(out);
+      }
+      extend_assign(out, bits, SIGNED);
+    }
+
+    /// Decides a checked or forwarded product by operand bit lengths before any result allocation.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) const fn decide_product<const N: usize, const SIGNED: bool>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> $crate::int::ProductDecision {
+      use $crate::int::ProductDecision;
+      let a = operand_view(lhs, SIGNED);
+      let b = operand_view(rhs, SIGNED);
+      if a.is_zero() || b.is_zero() {
+        return ProductDecision::Zero;
+      }
+      let s = a.bit_length() as u64 + b.bit_length() as u64;
+      if !SIGNED {
+        if s <= bits as u64 {
+          ProductDecision::Fits
+        } else if s >= bits as u64 + 2 {
+          ProductDecision::Overflows
+        } else {
+          ProductDecision::Open
+        }
+      } else if s < bits as u64 {
+        ProductDecision::Fits
+      } else if s >= bits as u64 + 2 {
+        ProductDecision::Overflows
+      } else if s == bits as u64 + 1 {
+        if a.neg != b.neg && a.exponent_of_two().is_some() && b.exponent_of_two().is_some() {
+          ProductDecision::Min
+        } else {
+          ProductDecision::Overflows
+        }
+      } else {
+        ProductDecision::Open
+      }
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    const fn magnitude_rows_slice(
+      out: &mut [Limb],
+      a: MagSlice<'_, true>,
+      b: MagSlice<'_, true>,
+    ) -> bool {
+      let n = out.len();
+      let mut overflow = a.len().saturating_add(b.len()) >= n.saturating_add(2);
+      let mut i = 0;
+      while i < a.len() {
+        let x = a.limb(i);
+        let mut carry = 0;
+        let mut j = 0;
+        while j < b.len() && i + j < n {
+          (out[i + j], carry) = $carrying_mul_add(x, b.limb(j), carry, out[i + j]);
+          j += 1;
+        }
+        if i + j < n {
+          out[i + j] = carry;
+        } else {
+          overflow |= carry != 0;
+        }
+        i += 1;
+      }
+      overflow
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    const fn open_product_bound(n: usize, signed: bool) -> usize {
+      n.saturating_add(direct_mul_bound(n, false, signed))
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    const fn open_product_arrays(n: usize, signed: bool) -> usize {
+      1 + direct_mul_arrays(n, false, signed)
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    const fn open_product_need(a: MagSlice<'_, true>, b: MagSlice<'_, true>, n: usize) -> usize {
+      let (la, lb) = (a.len(), b.len());
+      let rn = smaller(n, la.saturating_add(lb));
+      let kernel = if smaller(la, lb) < THRESHOLDS.karatsuba {
+        0
+      } else if la.saturating_add(lb) <= n {
+        multiply_need(la, lb, THRESHOLDS)
+          .saturating_add(product_copy_len(a, false, n))
+          .saturating_add(product_copy_len(b, false, n))
+      } else {
+        direct_mul_need(a, b, n, false)
+      };
+      rn.saturating_add(kernel)
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[track_caller]
+    fn open_product_in<const N: usize, const SIGNED: bool, R>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      a: MagSlice<'_, true>,
+      b: MagSlice<'_, true>,
+      bits: u32,
+      checked: bool,
+      work: &mut [Limb],
+      publish: impl FnOnce(&[Limb], bool, bool) -> R,
+    ) -> Option<R> {
+      let (la, lb) = (a.len(), b.len());
+      let rn = smaller(N, la + lb);
+      let negative = a.neg != b.neg;
+      let (prod, rest) = work.split_at_mut(rn);
+      let carried = if smaller(la, lb) < THRESHOLDS.karatsuba {
+        magnitude_rows_slice(prod, a, b)
+      } else if la + lb <= N {
+        let (ac, rest) = rest.split_at_mut(product_copy_len(a, false, N));
+        let (bc, scratch) = rest.split_at_mut(product_copy_len(b, false, N));
+        let ap = product_operand(lhs, a, ac);
+        let bp = product_operand(rhs, b, bc);
+        multiply(
+          prod,
+          ap.split_at(la).0,
+          bp.split_at(lb).0,
+          scratch,
+          THRESHOLDS,
+        );
+        false
+      } else {
+        let Some(prod_arr) = prod.first_chunk_mut::<N>() else {
+          unreachable!();
+        };
+        direct_mul_in(prod_arr, None, (lhs, rhs), a, b, rest)
+      };
+      let (overflow, needs_finish) = if let Some(prod_arr) = prod.first_chunk_mut::<N>() {
+        (
+          finish_product::<N, SIGNED>(prod_arr, carried, negative, bits, false),
+          false,
+        )
+      } else {
+        debug_assert!(!carried);
+        let over = if SIGNED {
+          let len = slice_significant(prod);
+          let trimmed = prod.split_at(len).0;
+          let p_bits = slice_bits(trimmed);
+          if negative {
+            p_bits > bits
+              || (p_bits == bits && MagSlice::<false>::plain(trimmed).exponent_of_two().is_none())
+          } else {
+            p_bits >= bits
+          }
+        } else {
+          !fits_bits(prod, bits)
+        };
+        (over, negative || over)
+      };
+      if overflow {
+        if checked {
+          return None;
+        }
+        $crate::integer::arithmetic::overflow::forward_mul();
+      }
+      Some(publish(prod, needs_finish, negative))
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline(never)]
+    #[track_caller]
+    fn open_product_spill_local<const N: usize, const SIGNED: bool, R>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      a: MagSlice<'_, true>,
+      b: MagSlice<'_, true>,
+      bits: u32,
+      checked: bool,
+      need: usize,
+      publish: impl FnOnce(&[Limb], bool, bool) -> R,
+    ) -> Option<R> {
+      let mut local = [0; SPILL_LIMBS];
+      open_product_in::<N, SIGNED, R>(
+        lhs,
+        rhs,
+        a,
+        b,
+        bits,
+        checked,
+        local.split_at_mut(need).0,
+        publish,
+      )
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline(never)]
+    #[track_caller]
+    fn open_product_local<const N: usize, const SIGNED: bool, R>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      a: MagSlice<'_, true>,
+      b: MagSlice<'_, true>,
+      bits: u32,
+      checked: bool,
+      need: usize,
+      publish: impl FnOnce(&[Limb], bool, bool) -> R,
+    ) -> Option<R> {
+      let mut local = [0; LOCAL_LIMBS];
+      open_product_in::<N, SIGNED, R>(
+        lhs,
+        rhs,
+        a,
+        b,
+        bits,
+        checked,
+        local.split_at_mut(need).0,
+        publish,
+      )
+    }
+
+    #[cfg(all(
+      not(target_pointer_width = "16"),
+      any(
+        feature = "std",
+        feature = "alloc",
+        all(feature = "triomphe", target_has_atomic = "ptr")
+      )
+    ))]
+    #[inline(never)]
+    #[track_caller]
+    fn open_product_arrays_frame<const N: usize, const SIGNED: bool, const K: usize, R>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      a: MagSlice<'_, true>,
+      b: MagSlice<'_, true>,
+      bits: u32,
+      checked: bool,
+      publish: impl FnOnce(&[Limb], bool, bool) -> R,
+    ) -> Option<R> {
+      let mut buf = [[0; N]; K];
+      open_product_in::<N, SIGNED, R>(
+        lhs,
+        rhs,
+        a,
+        b,
+        bits,
+        checked,
+        buf.as_flattened_mut(),
+        publish,
+      )
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline(never)]
+    #[track_caller]
+    fn open_product_single<const N: usize, const SIGNED: bool, R>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      a: MagSlice<'_, true>,
+      b: MagSlice<'_, true>,
+      bits: u32,
+      checked: bool,
+      publish: impl FnOnce(&[Limb], bool, bool) -> R,
+    ) -> Option<R> {
+      let mut out = [0; N];
+      let carried = magnitude_rows(&mut out, None, a, b);
+      let negative = a.neg != b.neg;
+      let overflow = finish_product::<N, SIGNED>(&mut out, carried, negative, bits, false);
+      if overflow {
+        if checked {
+          return None;
+        }
+        $crate::integer::arithmetic::overflow::forward_mul();
+      }
+      Some(publish(&out, false, negative))
+    }
+
+    /// Computes an open product (where bit lengths did not decide overflow) inside working space,
+    /// lending the region to `publish` only when accepted or after overflow forwarding returns.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    #[track_caller]
+    pub(crate) fn open_product_at_with<const N: usize, const SIGNED: bool, R>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      checked: bool,
+      place: Work,
+      publish: impl FnOnce(&[Limb], bool, bool) -> R,
+    ) -> Option<R> {
+      const {
+        assert!(
+          open_product_bound(N, SIGNED) <= open_product_arrays(N, SIGNED).saturating_mul(N)
+        );
+      }
+      let a = operand_view(lhs, SIGNED);
+      let b = operand_view(rhs, SIGNED);
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if place.is_heap() && const { spills(open_product_arrays(N, SIGNED), N) } {
+        let need = open_product_need(a, b, N);
+        if fits_allocation(need, isize::MAX as usize) {
+          if need <= SPILL_LIMBS {
+            return open_product_spill_local::<N, SIGNED, R>(
+              lhs, rhs, a, b, bits, checked, need, publish,
+            );
+          }
+          let mut work = $crate::int::work::WorkBuf::new($crate::std::vec![0; need]);
+          return open_product_in::<N, SIGNED, R>(
+            lhs, rhs, a, b, bits, checked, &mut work, publish,
+          );
+        }
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = place;
+      if const {
+        cfg!(target_pointer_width = "16")
+          || open_product_arrays(N, SIGNED).saturating_mul(N) > LOCAL_LIMBS
+      } {
+        let need = open_product_need(a, b, N);
+        if need <= LOCAL_LIMBS {
+          return open_product_local::<N, SIGNED, R>(
+            lhs, rhs, a, b, bits, checked, need, publish,
+          );
+        }
+      }
+      #[cfg(not(target_pointer_width = "16"))]
+      {
+        if const { open_product_arrays(N, SIGNED) == 1 && arrays_fit_object(1, N) } {
+          return open_product_arrays_frame::<N, SIGNED, 1, R>(
+            lhs, rhs, a, b, bits, checked, publish,
+          );
+        }
+        if const {
+          open_product_arrays(N, SIGNED) == 5
+            && arrays_fit_object(5, N)
+            && 5usize.saturating_mul(N).saturating_mul(LIMB_BYTES) <= $crate::TABLE_BUDGET
+        } {
+          return open_product_arrays_frame::<N, SIGNED, 5, R>(
+            lhs, rhs, a, b, bits, checked, publish,
+          );
+        }
+        if const {
+          open_product_arrays(N, SIGNED) == 7
+            && arrays_fit_object(7, N)
+            && 7usize.saturating_mul(N).saturating_mul(LIMB_BYTES) <= $crate::TABLE_BUDGET
+        } {
+          return open_product_arrays_frame::<N, SIGNED, 7, R>(
+            lhs, rhs, a, b, bits, checked, publish,
+          );
+        }
+      }
+      open_product_single::<N, SIGNED, R>(lhs, rhs, a, b, bits, checked, publish)
+    }
+
     /// A signed addend extends into the high half with all ones. Its
     /// extension and a carry from the low half cancel when both are present.
     #[inline]
@@ -13149,6 +13551,300 @@ macro_rules! limb_layer {
         None => direct_pow_long::<N, SIGNED>(out, a, exp, place),
       };
       finish_product::<N, SIGNED>(out, overflow, negative, bits, saturate)
+    }
+
+    /// Decides a checked or forwarded power before any result allocation.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) const fn decide_power<const N: usize, const SIGNED: bool>(
+      base: &[Limb; N],
+      exp: u32,
+      bits: u32,
+    ) -> $crate::int::PowerDecision {
+      use $crate::int::PowerDecision;
+      if exp == 0 {
+        return if (!SIGNED && bits >= 1) || (SIGNED && bits >= 2) {
+          PowerDecision::One
+        } else {
+          PowerDecision::Overflows
+        };
+      }
+      if exp == 1 {
+        return PowerDecision::CopyBase;
+      }
+      let a = operand_view(base, SIGNED);
+      if a.is_zero() {
+        return PowerDecision::Zero;
+      }
+      let negative = a.neg && (exp & 1 != 0);
+      if a.is_one() {
+        return if negative {
+          PowerDecision::CopyBase
+        } else if (!SIGNED && bits >= 1) || (SIGNED && bits >= 2) {
+          PowerDecision::One
+        } else {
+          PowerDecision::Overflows
+        };
+      }
+      if let Some(k) = a.exponent_of_two() {
+        let bit = (k as u64).saturating_mul(exp as u64);
+        return if !SIGNED {
+          if bit < bits as u64 {
+            PowerDecision::PowerOfTwo(bit as u32)
+          } else {
+            PowerDecision::Overflows
+          }
+        } else if bit < (bits as u64).saturating_sub(1) {
+          if negative {
+            PowerDecision::NegPowerOfTwo(bit as u32)
+          } else {
+            PowerDecision::PowerOfTwo(bit as u32)
+          }
+        } else if negative && bits > 0 && bit == (bits - 1) as u64 {
+          PowerDecision::Min
+        } else {
+          PowerDecision::Overflows
+        };
+      }
+      let a_bits = a.bit_length() as u64;
+      let upper = a_bits.saturating_mul(exp as u64);
+      if (!SIGNED && upper <= bits as u64) || (SIGNED && upper < bits as u64) {
+        return PowerDecision::Fits;
+      }
+      if N >= LENGTHS_FROM
+        && bits > 0
+        && a_bits.saturating_sub(1).saturating_mul(exp as u64)
+          >= (bits as u64).saturating_sub(SIGNED as u64)
+      {
+        return PowerDecision::Overflows;
+      }
+      PowerDecision::Open
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    const fn open_pow_bound(n: usize, signed: bool, t: Thresholds) -> usize {
+      n.saturating_add(direct_pow_bound(n, signed, t))
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    const fn open_pow_arrays(n: usize, signed: bool) -> usize {
+      1 + direct_pow_arrays(n, signed)
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    const fn open_pow_need(a: MagSlice<'_, true>, exp: u32, n: usize, t: Thresholds) -> usize {
+      n.saturating_add(direct_pow_need(a, exp, n, t))
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    fn open_pow_in<const N: usize, const SIGNED: bool, R>(
+      a: MagSlice<'_, true>,
+      exp: u32,
+      bits: u32,
+      checked: bool,
+      work: &mut [Limb],
+      t: Thresholds,
+      publish: impl FnOnce(&[Limb]) -> R,
+    ) -> Option<R> {
+      let (out_slice, rest) = work.split_at_mut(N);
+      let Some(out_arr) = out_slice.first_chunk_mut::<N>() else {
+        unreachable!();
+      };
+      let carried = direct_pow_in(out_arr, a, exp, rest, t);
+      let negative = a.neg && (exp & 1 != 0);
+      let overflow = finish_product::<N, SIGNED>(out_arr, carried, negative, bits, false);
+      if overflow {
+        if checked {
+          return None;
+        }
+        $crate::integer::arithmetic::overflow::forward_pow();
+      }
+      Some(publish(out_arr))
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline(never)]
+    fn open_pow_spill_local<const N: usize, const SIGNED: bool, R>(
+      a: MagSlice<'_, true>,
+      exp: u32,
+      bits: u32,
+      checked: bool,
+      need: usize,
+      publish: impl FnOnce(&[Limb]) -> R,
+    ) -> Option<R> {
+      let mut local = [0; SPILL_LIMBS];
+      open_pow_in::<N, SIGNED, R>(
+        a,
+        exp,
+        bits,
+        checked,
+        local.split_at_mut(need).0,
+        THRESHOLDS,
+        publish,
+      )
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline(never)]
+    fn open_pow_local<const N: usize, const SIGNED: bool, const FAST: bool, R>(
+      a: MagSlice<'_, true>,
+      exp: u32,
+      bits: u32,
+      checked: bool,
+      need: usize,
+      publish: impl FnOnce(&[Limb]) -> R,
+    ) -> Option<R> {
+      let mut local = [0; LOCAL_LIMBS];
+      let t = if FAST { THRESHOLDS } else { PLAIN };
+      open_pow_in::<N, SIGNED, R>(a, exp, bits, checked, local.split_at_mut(need).0, t, publish)
+    }
+
+    #[cfg(all(
+      not(target_pointer_width = "16"),
+      any(
+        feature = "std",
+        feature = "alloc",
+        all(feature = "triomphe", target_has_atomic = "ptr")
+      )
+    ))]
+    #[inline(never)]
+    fn open_pow_arrays_frame<const N: usize, const SIGNED: bool, const K: usize, R>(
+      a: MagSlice<'_, true>,
+      exp: u32,
+      bits: u32,
+      checked: bool,
+      publish: impl FnOnce(&[Limb]) -> R,
+    ) -> Option<R> {
+      let mut buf = [[0; N]; K];
+      let t = if K <= 5 { PLAIN } else { THRESHOLDS };
+      open_pow_in::<N, SIGNED, R>(a, exp, bits, checked, buf.as_flattened_mut(), t, publish)
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline(never)]
+    fn open_pow_single<const N: usize, const SIGNED: bool, R>(
+      a: MagSlice<'_, true>,
+      exp: u32,
+      bits: u32,
+      checked: bool,
+      publish: impl FnOnce(&[Limb]) -> R,
+    ) -> Option<R> {
+      let mut out = [0; N];
+      let carried = direct_pow_rows(&mut out, a, exp);
+      let negative = a.neg && (exp & 1 != 0);
+      let overflow = finish_product::<N, SIGNED>(&mut out, carried, negative, bits, false);
+      if overflow {
+        if checked {
+          return None;
+        }
+        $crate::integer::arithmetic::overflow::forward_pow();
+      }
+      Some(publish(&out))
+    }
+
+    /// Computes an open power (where bit lengths did not decide overflow) inside working space,
+    /// lending the finalized limbs to `publish` only when accepted or after overflow forwarding.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) fn open_power_at_with<const N: usize, const SIGNED: bool, R>(
+      base: &[Limb; N],
+      exp: u32,
+      bits: u32,
+      checked: bool,
+      place: Work,
+      publish: impl FnOnce(&[Limb]) -> R,
+    ) -> Option<R> {
+      const {
+        assert!(
+          open_pow_bound(N, SIGNED, THRESHOLDS) <= open_pow_arrays(N, SIGNED).saturating_mul(N)
+        );
+      }
+      let a = operand_view(base, SIGNED);
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if place.is_heap() && const { spills(open_pow_arrays(N, SIGNED), N) } {
+        let need = open_pow_need(a, exp, N, THRESHOLDS);
+        if fits_allocation(need, isize::MAX as usize) {
+          if need <= SPILL_LIMBS {
+            return open_pow_spill_local::<N, SIGNED, R>(a, exp, bits, checked, need, publish);
+          }
+          let mut work = $crate::int::work::WorkBuf::new($crate::std::vec![0; need]);
+          return open_pow_in::<N, SIGNED, R>(a, exp, bits, checked, &mut work, THRESHOLDS, publish);
+        }
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = place;
+      if const {
+        cfg!(target_pointer_width = "16")
+          || open_pow_arrays(N, SIGNED).saturating_mul(N) > LOCAL_LIMBS
+      } {
+        let need = open_pow_need(a, exp, N, THRESHOLDS);
+        if need <= LOCAL_LIMBS {
+          return open_pow_local::<N, SIGNED, true, R>(a, exp, bits, checked, need, publish);
+        }
+        if const {
+          cfg!(target_pointer_width = "16")
+            || open_pow_bound(N, SIGNED, THRESHOLDS).saturating_mul(LIMB_BYTES)
+              > $crate::TABLE_BUDGET
+        } {
+          let plain = open_pow_need(a, exp, N, PLAIN);
+          if plain <= LOCAL_LIMBS {
+            return open_pow_local::<N, SIGNED, false, R>(a, exp, bits, checked, plain, publish);
+          }
+        }
+      }
+      #[cfg(not(target_pointer_width = "16"))]
+      {
+        if const {
+          overflowing_pow_fast_arrays(N) == 6
+            && arrays_fit_object(open_pow_arrays(N, SIGNED), N)
+            && open_pow_bound(N, SIGNED, THRESHOLDS).saturating_mul(LIMB_BYTES)
+              <= $crate::TABLE_BUDGET
+        } {
+          if SIGNED {
+            return open_pow_arrays_frame::<N, SIGNED, 8, R>(a, exp, bits, checked, publish);
+          }
+          return open_pow_arrays_frame::<N, SIGNED, 7, R>(a, exp, bits, checked, publish);
+        }
+        if const { SIGNED && arrays_fit_object(5, N) } {
+          return open_pow_arrays_frame::<N, SIGNED, 5, R>(a, exp, bits, checked, publish);
+        }
+        if const { !SIGNED && arrays_fit_object(4, N) } {
+          return open_pow_arrays_frame::<N, SIGNED, 4, R>(a, exp, bits, checked, publish);
+        }
+      }
+      open_pow_single::<N, SIGNED, R>(a, exp, bits, checked, publish)
     }
 
     /// `base^exp` modulo `2^(B * N)`, and whether it is `2^(B * N)` or more, using only single

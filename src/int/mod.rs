@@ -95,6 +95,40 @@ pub struct DivFlags {
   pub(crate) away: bool,
 }
 
+/// Outcome of deciding a product before any result allocation.
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+#[derive(Clone, Copy)]
+pub(crate) enum ProductDecision {
+  Zero,
+  Min,
+  Fits,
+  Overflows,
+  Open,
+}
+
+/// Outcome of deciding a power before any result allocation.
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+#[derive(Clone, Copy)]
+pub(crate) enum PowerDecision {
+  Zero,
+  One,
+  CopyBase,
+  Min,
+  PowerOfTwo(u32),
+  NegPowerOfTwo(u32),
+  Fits,
+  Overflows,
+  Open,
+}
+
 pub(crate) mod float;
 pub(crate) mod input;
 pub(crate) mod order;

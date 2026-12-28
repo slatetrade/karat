@@ -696,6 +696,17 @@ mod sealed {
     /// requires.
     fn checked_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self>;
 
+    /// `self * rhs`, forwarding overflow via `overflow::forward_mul` before allocating a result.
+    #[inline]
+    #[track_caller]
+    fn forward_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Self {
+      let (value, overflow) = self.overflowing_mul_bits(rhs, bits, token);
+      if overflow {
+        crate::integer::arithmetic::overflow::forward_mul();
+      }
+      value
+    }
+
     /// `self * rhs` if it is below `2^bits`, or `None` otherwise, as
     /// [`checked_mul_bits`](Self::checked_mul_bits) gives it, as a step of a fold of products whose
     /// steps share `work`, as those of
@@ -880,6 +891,16 @@ mod sealed {
     /// [`checked_mul_bits`](Self::checked_mul_bits) is. Requires what
     /// [`overflowing_pow_bits`](Self::overflowing_pow_bits) requires.
     fn checked_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Option<Self>;
+
+    /// `self^exp`, forwarding overflow via `overflow::forward_pow` before allocating a result.
+    #[inline]
+    fn forward_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Self {
+      let (value, overflow) = self.overflowing_pow_bits(exp, bits, token);
+      if overflow {
+        crate::integer::arithmetic::overflow::forward_pow();
+      }
+      value
+    }
 
     /// The square root of the value, rounded down, which every unsigned value has.
     fn checked_isqrt(&self, token: Token) -> Option<Self>;
@@ -1473,6 +1494,17 @@ mod sealed {
     /// [`overflowing_mul_bits`](Self::overflowing_mul_bits) requires.
     fn checked_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self>;
 
+    /// `self * rhs`, forwarding overflow via `overflow::forward_mul` before allocating a result.
+    #[inline]
+    #[track_caller]
+    fn forward_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Self {
+      let (value, overflow) = self.overflowing_mul_bits(rhs, bits, token);
+      if overflow {
+        crate::integer::arithmetic::overflow::forward_mul();
+      }
+      value
+    }
+
     /// `self * rhs` if it is within the range of `bits` bits, or `None` otherwise, as
     /// [`checked_mul_bits`](Self::checked_mul_bits) gives it, as a step of a fold of products whose
     /// steps share `work`, as those of
@@ -1662,6 +1694,16 @@ mod sealed {
     /// as [`UintCore::checked_mul_bits`] is. Requires what
     /// [`overflowing_pow_bits`](Self::overflowing_pow_bits) requires.
     fn checked_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Option<Self>;
+
+    /// `self^exp`, forwarding overflow via `overflow::forward_pow` before allocating a result.
+    #[inline]
+    fn forward_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Self {
+      let (value, overflow) = self.overflowing_pow_bits(exp, bits, token);
+      if overflow {
+        crate::integer::arithmetic::overflow::forward_pow();
+      }
+      value
+    }
 
     /// The square root of the value, rounded down, or `None` if the value is negative.
     fn checked_isqrt(&self, token: Token) -> Option<Self>;

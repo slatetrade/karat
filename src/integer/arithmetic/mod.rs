@@ -235,6 +235,10 @@ macro_rules! checked_table {
       /// Checked multiplication: `self * rhs`, or `None` if the product is outside the range of
       /// the type.
       fn checked_mul(&self, rhs: &Self) -> Option<Self>
+        => storage {
+          self.repr.checked_mul_bits(&rhs.repr, Self::BITS, Token::with_heap(Self::HEAP))
+            .map(Self::wrap)
+        }
         = prim checked_mul_bits(self, rhs; Self::BITS) as product {
           match product {
             Some(product) => Some(Self::of(&product)),
@@ -307,6 +311,9 @@ macro_rules! checked_table {
       /// Checked exponentiation: `self^exp`, or `None` if the power is outside the range of the
       /// type, as `self^0`, one, is at zero bits and for `Int` of one bit.
       fn checked_pow(&self, exp: u32) -> Option<Self>
+        => storage {
+          self.repr.checked_pow_bits(exp, Self::BITS, Token::with_heap(Self::HEAP)).map(Self::wrap)
+        }
         = prim checked_pow_bits(self; exp, Self::BITS) as power {
           match power {
             Some(power) => Some(Self::of(&power)),
@@ -1337,6 +1344,9 @@ macro_rules! integer_math_table {
       /// integers (see [Overflow](crate::Uint#overflow)), and in a constant it fails to compile in
       /// every build.
       fn pow(&self, exp: u32) -> Self
+        => storage {
+          Self::wrap(self.repr.forward_pow_bits(exp, Self::BITS, Token::with_heap(Self::HEAP)))
+        }
         = prim overflowing_pow_bits(self; exp, Self::BITS) as power {
           match power {
             (power, false) => Self::of(&power),
@@ -2246,7 +2256,11 @@ macro_rules! binary_operator {
       binary_operator!(@compute $lhs.repr, $rhs.repr, $bits, <$r>::HEAP, $primitive, $forward);
     $type::wrap(<$r>::from_inline(&value, Token::new()))
   }};
-  (@ref_op $type:ident, $r:ty, $lhs:expr, $rhs:expr, $bits:expr, $primitive:ident, $forward:ident) => {{
+  (@ref_op $type:ident, $r:ty, $lhs:expr, $rhs:expr, $bits:expr, $primitive:ident, $forward:ident,
+    forward_op: $forward_op:ident) => {{
+    if const { <$r>::HEAP } {
+      return $type::wrap($lhs.repr.$forward_op(&$rhs.repr, $bits, Token::with_heap(true)));
+    }
     let value =
       binary_operator!(@compute $lhs.repr, $rhs.repr, $bits, <$r>::HEAP, $primitive, $forward);
     $type::wrap(<$r>::from_inline(&value, Token::new()))
@@ -2255,7 +2269,7 @@ macro_rules! binary_operator {
     $type:ident: $repr:ident, $repr_mut:ident;
     $op:ident $method:ident,
     $assign:ident $assign_method:ident,
-    $primitive:ident, $forward:ident $(, checked: $checked:ident)?
+    $primitive:ident, $forward:ident, $ref_kind:ident: $ref_fn:ident
   ) => {
     impl<B: FitsBits<R>, R: $repr> $op for $type<B, R> {
       type Output = Self;
@@ -2307,7 +2321,7 @@ macro_rules! binary_operator {
       fn $method(self, rhs: &$type<B, R>) -> $type<B, R> {
         let bits = $type::<B, R>::BITS;
         binary_operator!(
-          @ref_op $type, R, self, rhs, bits, $primitive, $forward $(, checked: $checked)?
+          @ref_op $type, R, self, rhs, bits, $primitive, $forward, $ref_kind: $ref_fn
         )
       }
     }
@@ -2343,7 +2357,7 @@ binary_operator!(
 );
 binary_operator!(
   Uint: UintRepr, UintReprMut;
-  Mul mul, MulAssign mul_assign, overflowing_mul_bits, forward_mul
+  Mul mul, MulAssign mul_assign, overflowing_mul_bits, forward_mul, forward_op: forward_mul_bits
 );
 binary_operator!(
   Int: IntRepr, IntReprMut;
@@ -2355,7 +2369,7 @@ binary_operator!(
 );
 binary_operator!(
   Int: IntRepr, IntReprMut;
-  Mul mul, MulAssign mul_assign, overflowing_mul_bits, forward_mul
+  Mul mul, MulAssign mul_assign, overflowing_mul_bits, forward_mul, forward_op: forward_mul_bits
 );
 
 /// Implements the division operator `$op`, `/` or `%`, in its four forms of values and references,

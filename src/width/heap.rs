@@ -25,7 +25,7 @@ use super::{IntReprMut, MutableRepr, UintReprMut};
 use crate::{
   FromFloatError, Int, RoundingMode, Uint,
   int::{
-    DivError, DivFlags, DivKind, DivMode, DivPlan,
+    DivError, DivFlags, DivKind, DivMode, DivPlan, PowerDecision, ProductDecision,
     float::{FloatFormat, FloatParts, Leading, Rounded},
   },
   layout::{Token, Work},
@@ -68,6 +68,46 @@ pub trait ArrayLimb: Copy {
     bits: u32,
     signed: bool,
   );
+  /// Negates `out` in place in two's complement.
+  fn negate_in_place<const N: usize>(out: &mut [Self; N]);
+  /// Copies a magnitude region into zeroed `out`, negates if `negative`, and extends to `bits`.
+  fn finish_region_into<const N: usize, const SIGNED: bool>(
+    out: &mut [Self; N],
+    src: &[Self],
+    negative: bool,
+    bits: u32,
+  );
+  /// Decides a product by operand bit lengths before any result allocation.
+  fn decide_product<const N: usize, const SIGNED: bool>(
+    lhs: &[Self; N],
+    rhs: &[Self; N],
+    bits: u32,
+  ) -> ProductDecision;
+  /// Computes an open product inside working space and lends the region to `publish`.
+  #[track_caller]
+  fn open_product_at_with<const N: usize, const SIGNED: bool, R>(
+    lhs: &[Self; N],
+    rhs: &[Self; N],
+    bits: u32,
+    checked: bool,
+    place: Work,
+    publish: impl FnOnce(&[Self], bool, bool) -> R,
+  ) -> Option<R>;
+  /// Decides a power by operand bit lengths before any result allocation.
+  fn decide_power<const N: usize, const SIGNED: bool>(
+    base: &[Self; N],
+    exp: u32,
+    bits: u32,
+  ) -> PowerDecision;
+  /// Computes an open power inside working space and lends the finalized limbs to `publish`.
+  fn open_power_at_with<const N: usize, const SIGNED: bool, R>(
+    base: &[Self; N],
+    exp: u32,
+    bits: u32,
+    checked: bool,
+    place: Work,
+    publish: impl FnOnce(&[Self]) -> R,
+  ) -> Option<R>;
 }
 
 /// An array of limbs, `[u8; N]` to `[u128; N]`, the inline storage of a heap storage. The
@@ -300,6 +340,68 @@ macro_rules! array_limbs {
         if !(bits.is_multiple_of(<$limb>::BITS) && (bits / <$limb>::BITS) as u64 == N as u64) {
           crate::int::unsigned::$layer::extend_assign(out, bits, signed);
         }
+      }
+
+      #[inline]
+      fn negate_in_place<const N: usize>(out: &mut [Self; N]) {
+        crate::int::unsigned::$layer::negate_in_place(out);
+      }
+
+      #[inline]
+      fn finish_region_into<const N: usize, const SIGNED: bool>(
+        out: &mut [Self; N],
+        src: &[Self],
+        negative: bool,
+        bits: u32,
+      ) {
+        crate::int::unsigned::$layer::finish_region_into::<N, SIGNED>(out, src, negative, bits);
+      }
+
+      #[inline]
+      fn decide_product<const N: usize, const SIGNED: bool>(
+        lhs: &[Self; N],
+        rhs: &[Self; N],
+        bits: u32,
+      ) -> ProductDecision {
+        crate::int::unsigned::$layer::decide_product::<N, SIGNED>(lhs, rhs, bits)
+      }
+
+      #[inline]
+      #[track_caller]
+      fn open_product_at_with<const N: usize, const SIGNED: bool, R>(
+        lhs: &[Self; N],
+        rhs: &[Self; N],
+        bits: u32,
+        checked: bool,
+        place: Work,
+        publish: impl FnOnce(&[Self], bool, bool) -> R,
+      ) -> Option<R> {
+        crate::int::unsigned::$layer::open_product_at_with::<N, SIGNED, R>(
+          lhs, rhs, bits, checked, place, publish,
+        )
+      }
+
+      #[inline]
+      fn decide_power<const N: usize, const SIGNED: bool>(
+        base: &[Self; N],
+        exp: u32,
+        bits: u32,
+      ) -> PowerDecision {
+        crate::int::unsigned::$layer::decide_power::<N, SIGNED>(base, exp, bits)
+      }
+
+      #[inline]
+      fn open_power_at_with<const N: usize, const SIGNED: bool, R>(
+        base: &[Self; N],
+        exp: u32,
+        bits: u32,
+        checked: bool,
+        place: Work,
+        publish: impl FnOnce(&[Self]) -> R,
+      ) -> Option<R> {
+        crate::int::unsigned::$layer::open_power_at_with::<N, SIGNED, R>(
+          base, exp, bits, checked, place, publish,
+        )
       }
     }
 
@@ -926,7 +1028,109 @@ macro_rules! heap_rows {
 
     #[inline]
     fn checked_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
-      <[L; N] as $core>::checked_mul_bits(self.borrow(), rhs.borrow(), bits, token).map($new)
+      heap_storage!(@short_late {
+        return <[L; N] as $core>::checked_mul_bits(self.borrow(), rhs.borrow(), bits, token)
+          .map(Self::new);
+      });
+      match L::decide_product::<N, $signed>(self.borrow(), rhs.borrow(), bits) {
+        ProductDecision::Zero => Some($zero()),
+        ProductDecision::Min => Some(<Self as $core>::bound_bits(bits, false, Token::new())),
+        ProductDecision::Fits => Some(
+          $build(L::ZERO, |out| {
+            let overflow = <[L; N]>::product_into_at::<$signed>(
+              out,
+              self.borrow(),
+              rhs.borrow(),
+              bits,
+              false,
+              token.place(),
+            );
+            debug_assert!(!overflow);
+          })
+          .0,
+        ),
+        ProductDecision::Overflows => None,
+        ProductDecision::Open => L::open_product_at_with::<N, $signed, _>(
+          self.borrow(),
+          rhs.borrow(),
+          bits,
+          true,
+          token.place(),
+          |limbs, needs_finish, negative| {
+            $build(L::ZERO, |out| {
+              if needs_finish {
+                L::finish_region_into::<N, $signed>(out, limbs, negative, bits);
+              } else {
+                out[..limbs.len()].copy_from_slice(limbs);
+              }
+            })
+            .0
+          },
+        ),
+      }
+    }
+
+    #[inline]
+    #[track_caller]
+    fn forward_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Self {
+      heap_storage!(@short_late {
+        let (value, overflow) =
+          <[L; N] as $core>::overflowing_mul_bits(self.borrow(), rhs.borrow(), bits, token);
+        if overflow {
+          crate::integer::arithmetic::overflow::forward_mul();
+        }
+        return Self::new(value);
+      });
+      match L::decide_product::<N, $signed>(self.borrow(), rhs.borrow(), bits) {
+        ProductDecision::Zero => $zero(),
+        ProductDecision::Min => <Self as $core>::bound_bits(bits, false, Token::new()),
+        ProductDecision::Fits => {
+          $build(L::ZERO, |out| {
+            let overflow = <[L; N]>::product_into_at::<$signed>(
+              out,
+              self.borrow(),
+              rhs.borrow(),
+              bits,
+              false,
+              token.place(),
+            );
+            debug_assert!(!overflow);
+          })
+          .0
+        }
+        ProductDecision::Overflows => {
+          crate::integer::arithmetic::overflow::forward_mul();
+          $build(L::ZERO, |out| {
+            <[L; N]>::product_into_at::<$signed>(
+              out,
+              self.borrow(),
+              rhs.borrow(),
+              bits,
+              false,
+              token.place(),
+            );
+          })
+          .0
+        }
+        ProductDecision::Open => L::open_product_at_with::<N, $signed, _>(
+          self.borrow(),
+          rhs.borrow(),
+          bits,
+          false,
+          token.place(),
+          |limbs, needs_finish, negative| {
+            $build(L::ZERO, |out| {
+              if needs_finish {
+                L::finish_region_into::<N, $signed>(out, limbs, negative, bits);
+              } else {
+                out[..limbs.len()].copy_from_slice(limbs);
+              }
+            })
+            .0
+          },
+        )
+        .expect("forwarded product always produces a value"),
+      }
     }
 
     #[inline]
@@ -1142,7 +1346,119 @@ macro_rules! heap_rows {
 
     #[inline]
     fn checked_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Option<Self> {
-      <[L; N] as $core>::checked_pow_bits(self.borrow(), exp, bits, token).map($new)
+      heap_storage!(@short_late {
+        return <[L; N] as $core>::checked_pow_bits(self.borrow(), exp, bits, token).map(Self::new);
+      });
+      match L::decide_power::<N, $signed>(self.borrow(), exp, bits) {
+        PowerDecision::Zero => Some($zero()),
+        PowerDecision::One => Some(<Self as $core>::one_value(Token::new())),
+        PowerDecision::CopyBase => Some(<Self as $core>::from_inline(self.borrow(), Token::new())),
+        PowerDecision::Min => Some(<Self as $core>::bound_bits(bits, false, Token::new())),
+        PowerDecision::PowerOfTwo(bit) => Some(
+          $build(L::ZERO, |out| {
+            <[L; N]>::set_bit_assign(out, bit, true, bits, $signed);
+          })
+          .0,
+        ),
+        PowerDecision::NegPowerOfTwo(bit) => Some(
+          $build(L::ZERO, |out| {
+            <[L; N]>::set_bit_assign(out, bit, true, bits, true);
+            L::negate_in_place(out);
+          })
+          .0,
+        ),
+        PowerDecision::Fits => Some(
+          $build(L::ZERO, |out| {
+            let overflow = <[L; N]>::power_into_at::<$signed>(
+              out,
+              self.borrow(),
+              exp,
+              bits,
+              false,
+              token.place(),
+            );
+            debug_assert!(!overflow);
+          })
+          .0,
+        ),
+        PowerDecision::Overflows => None,
+        PowerDecision::Open => L::open_power_at_with::<N, $signed, _>(
+          self.borrow(),
+          exp,
+          bits,
+          true,
+          token.place(),
+          |limbs| $build(L::ZERO, |out| out.copy_from_slice(limbs)).0,
+        ),
+      }
+    }
+
+    #[inline]
+    fn forward_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Self {
+      heap_storage!(@short_late {
+        let (value, overflow) =
+          <[L; N] as $core>::overflowing_pow_bits(self.borrow(), exp, bits, token);
+        if overflow {
+          crate::integer::arithmetic::overflow::forward_pow();
+        }
+        return Self::new(value);
+      });
+      match L::decide_power::<N, $signed>(self.borrow(), exp, bits) {
+        PowerDecision::Zero => $zero(),
+        PowerDecision::One => <Self as $core>::one_value(Token::new()),
+        PowerDecision::CopyBase => <Self as $core>::from_inline(self.borrow(), Token::new()),
+        PowerDecision::Min => <Self as $core>::bound_bits(bits, false, Token::new()),
+        PowerDecision::PowerOfTwo(bit) => {
+          $build(L::ZERO, |out| {
+            <[L; N]>::set_bit_assign(out, bit, true, bits, $signed);
+          })
+          .0
+        }
+        PowerDecision::NegPowerOfTwo(bit) => {
+          $build(L::ZERO, |out| {
+            <[L; N]>::set_bit_assign(out, bit, true, bits, true);
+            L::negate_in_place(out);
+          })
+          .0
+        }
+        PowerDecision::Fits => {
+          $build(L::ZERO, |out| {
+            let overflow = <[L; N]>::power_into_at::<$signed>(
+              out,
+              self.borrow(),
+              exp,
+              bits,
+              false,
+              token.place(),
+            );
+            debug_assert!(!overflow);
+          })
+          .0
+        }
+        PowerDecision::Overflows => {
+          crate::integer::arithmetic::overflow::forward_pow();
+          $build(L::ZERO, |out| {
+            <[L; N]>::power_into_at::<$signed>(
+              out,
+              self.borrow(),
+              exp,
+              bits,
+              false,
+              token.place(),
+            );
+          })
+          .0
+        }
+        PowerDecision::Open => L::open_power_at_with::<N, $signed, _>(
+          self.borrow(),
+          exp,
+          bits,
+          false,
+          token.place(),
+          |limbs| $build(L::ZERO, |out| out.copy_from_slice(limbs)).0,
+        )
+        .expect("forwarded power always produces a value"),
+      }
     }
 
     #[inline]
