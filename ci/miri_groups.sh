@@ -143,10 +143,12 @@ miri_groups=(
   "4 common @bytemuck"
   "5 common @bytes_serde"
   "6 common @glob_import"
+  "9 common @linear"
   "10 common @monty"
   # A single proptest binary with a suite per decimal layout. Spread its expanded tests
   # over the shards so the 64-bit jobs do not spend a whole job on the oracle alone.
   "split common @oracle"
+  "6 common @readers"
   "2 common @rounded"
   "7 common @zerocopy"
   "8 common @zeroize"
