@@ -193,6 +193,12 @@ destinations!([u8 => b8, u16 => b16, u32 => b32, u64 => b64, u128 => b128] {
   ) -> bool;
   fn next_exponent(value: &Self) -> u32;
   fn root_result_at<const SIGNED: bool>(out: &mut Self, value: &Self, degree: u32, place: Work);
+  fn gcd_into_at<const SIGNED: bool, const ZEROED: bool>(
+    out: &mut Self, lhs: &Self, rhs: &Self, place: Work
+  );
+  fn extended_gcd_into_at<const SIGNED: bool, const ZEROED: bool>(
+    out: (&mut Self, &mut Self, &mut Self), lhs: &Self, rhs: &Self, place: Work
+  );
 });
 
 /// Implements [`ArrayLimb`] for each limb type, and [`ArrayRepr`] for its arrays.
@@ -413,6 +419,26 @@ fn boxed_in_place<L: ArrayLimb, const N: usize, T>(
   };
   let result = fill(&mut value);
   (value, result)
+}
+
+/// Allocates three zeroed boxes up front and lends them together, avoiding three
+/// staged stack arrays at once.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[inline]
+fn boxed_triple<L: ArrayLimb, const N: usize>(
+  fill: impl FnOnce(&mut [L; N], &mut [L; N], &mut [L; N]),
+) -> (Box<[L; N]>, Box<[L; N]>, Box<[L; N]>) {
+  let (mut a, mut b, mut c) = if const { stages_box::<[L; N]>() } {
+    (
+      Box::new([L::ZERO; N]),
+      Box::new([L::ZERO; N]),
+      Box::new([L::ZERO; N]),
+    )
+  } else {
+    (boxed_zero(), boxed_zero(), boxed_zero())
+  };
+  fill(&mut a, &mut b, &mut c);
+  (a, b, c)
 }
 
 macro_rules! shared_build {
@@ -1652,7 +1678,13 @@ macro_rules! heap_storage {
 
       #[inline]
       fn gcd(&self, rhs: &Self, token: Token) -> Self {
-        uint(<[L; N] as UintCore>::gcd(self.borrow(), rhs.borrow(), token))
+        heap_storage!(@short_gcd $kind, {
+          return Box::new(<[L; N] as UintCore>::gcd(self.borrow(), rhs.borrow(), token));
+        });
+        $build(L::ZERO, |out| {
+          <[L; N]>::gcd_into_at::<false, true>(out, self.borrow(), rhs.borrow(), token.place());
+        })
+        .0
       }
 
       #[inline]
@@ -1668,9 +1700,19 @@ macro_rules! heap_storage {
         &self,
         rhs: &Self,
         token: Token,
-      ) -> (Self::Inline, Self::Complement, Self::Complement) {
-        let (gcd, x, y) = <[L; N] as UintCore>::extended_gcd(self.borrow(), rhs.borrow(), token);
-        (gcd, int(x), int(y))
+      ) -> (Self, Self::Complement, Self::Complement) {
+        heap_storage!(@short_gcd_triple $kind, {
+          let (gcd, x, y) = <[L; N] as UintCore>::extended_gcd(self.borrow(), rhs.borrow(), token);
+          return (Box::new(gcd), Box::new(x), Box::new(y));
+        });
+        heap_storage!(@triple $kind, $zero, $pointer, |gcd, x, y| {
+          <[L; N]>::extended_gcd_into_at::<false, true>(
+            (gcd, x, y),
+            self.borrow(),
+            rhs.borrow(),
+            token.place(),
+          );
+        })
       }
 
       #[inline]
@@ -1975,7 +2017,13 @@ macro_rules! heap_storage {
 
       #[inline]
       fn gcd(&self, rhs: &Self, token: Token) -> Self {
-        uint(<[L; N] as IntCore>::gcd(self.borrow(), rhs.borrow(), token))
+        heap_storage!(@short_gcd $kind, {
+          return Box::new(<[L; N] as IntCore>::gcd(self.borrow(), rhs.borrow(), token));
+        });
+        $build(L::ZERO, |out| {
+          <[L; N]>::gcd_into_at::<true, true>(out, self.borrow(), rhs.borrow(), token.place());
+        })
+        .0
       }
 
       #[inline]
@@ -1987,13 +2035,19 @@ macro_rules! heap_storage {
       }
 
       #[inline]
-      fn extended_gcd(
-        &self,
-        rhs: &Self,
-        token: Token,
-      ) -> (Self::Magnitude, Self::Inline, Self::Inline) {
-        let (gcd, x, y) = <[L; N] as IntCore>::extended_gcd(self.borrow(), rhs.borrow(), token);
-        (uint(gcd), x, y)
+      fn extended_gcd(&self, rhs: &Self, token: Token) -> (Self::Magnitude, Self, Self) {
+        heap_storage!(@short_gcd_triple $kind, {
+          let (gcd, x, y) = <[L; N] as IntCore>::extended_gcd(self.borrow(), rhs.borrow(), token);
+          return (Box::new(gcd), Box::new(x), Box::new(y));
+        });
+        heap_storage!(@triple $kind, $zero, $pointer, |gcd, x, y| {
+          <[L; N]>::extended_gcd_into_at::<true, true>(
+            (gcd, x, y),
+            self.borrow(),
+            rhs.borrow(),
+            token.place(),
+          );
+        })
       }
 
       #[inline]
@@ -2086,6 +2140,16 @@ macro_rules! heap_storage {
   (@div_wrap shared, $new:ident, $value:expr) => {
     $new($value)
   };
+  (@short_gcd in_place, $body:block) => {
+    if const { size_of::<[L; N]>() <= 64 && stages_box::<[L; N]>() } $body
+  };
+  (@short_gcd shared, $body:block) => {};
+  (@short_gcd_triple in_place, $body:block) => {
+    if const {
+      size_of::<[L; N]>() <= 64 && size_of::<[L; N]>().saturating_mul(3) <= BOX_INLINE_BYTES
+    } $body
+  };
+  (@short_gcd_triple shared, $body:block) => {};
   (@pair in_place, $build:ident, $($args:tt)*) => {
     heap_storage!(@both boxed_in_place, $build, $($args)*)
   };
@@ -2095,6 +2159,21 @@ macro_rules! heap_storage {
   (@both $outer:ident, $inner:ident, |$lo:ident, $hi:ident| $body:block) => {
     $outer(L::ZERO, |$lo| $inner(L::ZERO, |$hi| $body).0)
   };
+  (@triple in_place, $zero:ident, $pointer:ident, |$a:ident, $b:ident, $c:ident| $body:block) => {
+    boxed_triple(|$a, $b, $c| $body)
+  };
+  (@triple shared, $zero:ident, $pointer:ident, |$a:ident, $b:ident, $c:ident| $body:block) => {{
+    let mut a = $zero();
+    let mut b = $zero();
+    let mut c = $zero();
+    {
+      let $a = $pointer::get_mut(&mut a).expect("fresh result is unique");
+      let $b = $pointer::get_mut(&mut b).expect("fresh result is unique");
+      let $c = $pointer::get_mut(&mut c).expect("fresh result is unique");
+      $body
+    }
+    (a, b, c)
+  }};
 
   // A pointer that holds its value in place stores a value in its allocation, and the casts between
   // the signs, the saturating ones among them, whose storage is the pointer again, store their

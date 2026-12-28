@@ -5938,7 +5938,16 @@ macro_rules! limb_layer_tests {
     ) -> [Limb; N] {
       let (a, b, za, zb) = reduced(lhs, rhs);
       let mut work = vec![fill; gcd_need(a.len(), b.len(), t)];
-      gcd_in(a, b, za.min(zb), &mut work, t)
+      let mut out = [0; N];
+      gcd_in::<N, false>(
+        &mut out,
+        MagSlice::plain(a),
+        MagSlice::plain(b),
+        za.min(zb),
+        &mut work,
+        t,
+      );
+      out
     }
 
     /// `checked_lcm_bits_in` as `gcd_in_its_need` runs `gcd_in`.
@@ -5964,7 +5973,16 @@ macro_rules! limb_layer_tests {
     ) -> ([Limb; N], [Limb; N], [Limb; N]) {
       let (a, b, at) = trimmed(lhs, rhs);
       let mut work = vec![fill; extended_gcd_need(a.len(), b.len(), t)];
-      extended_gcd_in(a, b, at, &mut work, t)
+      let (mut g, mut x, mut y) = ([0; N], [0; N], [0; N]);
+      extended_gcd_in::<N, false>(
+        (&mut g, &mut x, &mut y),
+        MagSlice::plain(a),
+        MagSlice::plain(b),
+        at,
+        &mut work,
+        t,
+      );
+      (g, x, y)
     }
 
     /// Runs `gcd_in`, `checked_lcm_bits_in` and `extended_gcd_in` in 20 limbs (at least 160 bits
@@ -6347,7 +6365,14 @@ macro_rules! limb_layer_tests {
       }
       check(extended_gcd(lhs, rhs), "in the shell");
       let (a, b, at) = trimmed(lhs, rhs);
-      check(extended_gcd_single_arrays(a, b, at), "in single arrays");
+      let (mut g, mut x, mut y) = ([0; N], [0; N], [0; N]);
+      extended_gcd_single_arrays::<N, false>(
+        (&mut g, &mut x, &mut y),
+        MagSlice::plain(a),
+        MagSlice::plain(b),
+        at,
+      );
+      check((g, x, y), "in single arrays");
     }
 
     /// `extended_gcd` of `3 * G` and `2 * G`, of each with itself, and of `3 * U + 1` and `U`, all
@@ -6637,7 +6662,11 @@ macro_rules! limb_layer_tests {
     /// The cost of the steps of `extended_gcd` for `lhs` and `rhs`, which are not zero.
     fn extended_gcd_cost<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> StepsCost {
       let (a, b, _) = trimmed(lhs, rhs);
-      let (other, divisor) = if tracks_lhs(a, b) { (a, b) } else { (b, a) };
+      let (other, divisor) = if tracks_lhs(MagSlice::<false>::plain(a), MagSlice::plain(b)) {
+        (a, b)
+      } else {
+        (b, a)
+      };
       steps_cost(other, divisor, 0, true).0
     }
 
@@ -6653,7 +6682,12 @@ macro_rules! limb_layer_tests {
       let (la, lb) = (tracked.len(), untracked.len());
       let n = la.max(lb);
       let (mut a, mut b): (Vec<Limb>, Vec<Limb>) = (vec![0; n + 1], vec![0; n]);
-      let ((an, bn), in_order) = load_ordered(&mut a, &mut b, tracked, untracked);
+      let ((an, bn), in_order) = load_ordered(
+        &mut a,
+        &mut b,
+        MagSlice::<false>::plain(tracked),
+        MagSlice::plain(untracked),
+      );
       let [mut x, mut y] = above.map(|limb| {
         let mut magnitude: Vec<Limb> = vec![0; lb];
         magnitude[from..].fill(limb);
@@ -6807,7 +6841,12 @@ macro_rules! limb_layer_tests {
       let bits = slice_bits(b);
       for (floor, least) in [(bits, bits), (bits - 1, bits - 66), (500, 435), (300, 235)] {
         let (mut high, mut low): (Vec<Limb>, Vec<Limb>) = (vec![0; n + 1], vec![0; n]);
-        let (lens, _) = load_ordered(&mut high, &mut low, a, b);
+        let (lens, _) = load_ordered(
+          &mut high,
+          &mut low,
+          MagSlice::<false>::plain(a),
+          MagSlice::plain(b),
+        );
         let mut scratch: Vec<Limb> = vec![0; n];
         let gn = gcd_steps(&mut high, &mut low, lens, &mut scratch, floor, THRESHOLDS);
         assert_eq!(gn, 0, "a floor of {floor}");
@@ -6860,11 +6899,14 @@ macro_rules! limb_layer_tests {
           significant_limbs(&divisor),
         );
         let mut work = vec![NOISE; extended_gcd_need(on, dn, THRESHOLDS)];
-        let derived = bezout_coefficients(
-          &mut tracked,
+        let mut derived = [0; N];
+        bezout_coefficients(
+          (&mut tracked, &mut derived),
           &gcd[..gn],
-          &other[..on],
-          &divisor[..dn],
+          (
+            MagSlice::<false>::plain(&other[..on]),
+            MagSlice::plain(&divisor[..dn]),
+          ),
           *x < BigInt::ZERO,
           &mut work,
           THRESHOLDS,
@@ -7091,25 +7133,54 @@ macro_rules! limb_layer_tests {
       let bits = B * N as u32;
       let (a, b, za, zb) = reduced(lhs, rhs);
       let (c, d, at) = trimmed(lhs, rhs);
-      check_the_gcd_family(
-        lhs,
-        rhs,
-        expected,
-        (
-          gcd_single_arrays(a, b, za.min(zb), 0),
-          checked_lcm_bits_single_arrays(a, b, za.max(zb), bits),
-          extended_gcd_single_arrays(c, d, at),
-        ),
-        "single arrays",
+      let (mut g_single, mut eg_single, mut ex_single, mut ey_single) =
+        ([0; N], [0; N], [0; N], [0; N]);
+      gcd_single_arrays::<N, false>(
+        &mut g_single,
+        MagSlice::plain(a),
+        MagSlice::plain(b),
+        za.min(zb),
+        0,
+      );
+      extended_gcd_single_arrays::<N, false>(
+        (&mut eg_single, &mut ex_single, &mut ey_single),
+        MagSlice::plain(c),
+        MagSlice::plain(d),
+        at,
       );
       check_the_gcd_family(
         lhs,
         rhs,
         expected,
         (
-          gcd_bounded(a, b, za.min(zb)),
+          g_single,
+          checked_lcm_bits_single_arrays(a, b, za.max(zb), bits),
+          (eg_single, ex_single, ey_single),
+        ),
+        "single arrays",
+      );
+      let (mut g_bounded, mut eg_bounded, mut ex_bounded, mut ey_bounded) =
+        ([0; N], [0; N], [0; N], [0; N]);
+      gcd_bounded::<N, false>(
+        &mut g_bounded,
+        MagSlice::plain(a),
+        MagSlice::plain(b),
+        za.min(zb),
+      );
+      extended_gcd_bounded::<N, false>(
+        (&mut eg_bounded, &mut ex_bounded, &mut ey_bounded),
+        MagSlice::plain(c),
+        MagSlice::plain(d),
+        at,
+      );
+      check_the_gcd_family(
+        lhs,
+        rhs,
+        expected,
+        (
+          g_bounded,
           checked_lcm_bits_bounded(a, b, za.max(zb), bits),
-          extended_gcd_bounded(c, d, at),
+          (eg_bounded, ex_bounded, ey_bounded),
         ),
         "ladder",
       );
@@ -7755,7 +7826,15 @@ macro_rules! limb_layer_tests {
       let need_g = gcd_need(a.len(), b.len(), t);
       for fill in [Limb::MAX, 0] {
         let mut work = vec![fill; need_g];
-        let got_g = gcd_body::<N, true>(a, b, at, &mut work, t);
+        let mut got_g = [0; N];
+        gcd_body::<N, true, false>(
+          &mut got_g,
+          MagSlice::plain(a),
+          MagSlice::plain(b),
+          at,
+          &mut work,
+          t,
+        );
         assert_eq!(got_g, plain_g, "hgcd gcd mismatch on ({big_a}, {big_b})");
       }
 
@@ -7784,7 +7863,16 @@ macro_rules! limb_layer_tests {
       let need_e = extended_gcd_need(a.len(), b.len(), t);
       for fill in [Limb::MAX, 0] {
         let mut work = vec![fill; need_e];
-        let got_ext = extended_gcd_body::<N, true>(a, b, at, &mut work, t);
+        let (mut eg, mut ex, mut ey) = ([0; N], [0; N], [0; N]);
+        extended_gcd_body::<N, true, false>(
+          (&mut eg, &mut ex, &mut ey),
+          MagSlice::plain(a),
+          MagSlice::plain(b),
+          at,
+          &mut work,
+          t,
+        );
+        let got_ext = (eg, ex, ey);
         assert_eq!(
           got_ext, plain_ext,
           "hgcd extended_gcd mismatch on ({big_a}, {big_b})"

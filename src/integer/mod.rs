@@ -221,14 +221,15 @@ mod wrappers;
 ///
 /// The boxed result builder handles bounds, bit operations, shifts, rotations, byte swaps,
 /// midpoints, absolute differences, roots, the next power of two, mixed sums, wrapping, overflowing
-/// or saturating sums, differences, products and powers, quotients and remainders, word
-/// constructors, byte and limb readers, conversions from floats and integer casts. It can stage one
-/// array of up to `min(512, WORK_STACK)` bytes inline, including padding. A carrying product or
-/// paired division stages at most one array. Exact division and the next multiple can keep an
-/// inline result until success is known. Larger results of the methods with known success are
-/// written in their allocation. This choice leaves the allocation count unchanged. See
-/// [`FixedBytes` and `FixedHash`](crate::FixedBytes#heap-storages) for the byte operations with the
-/// same limit.
+/// or saturating sums, differences, products and powers, quotients and remainders, greatest common
+/// divisor, extended greatest common divisor, word constructors, byte and limb readers, conversions
+/// from floats and integer casts. It can stage one array of up to `min(512, WORK_STACK)` bytes
+/// inline, including padding. A carrying product or paired division stages at most one array, and
+/// `extended_gcd` allocates its three results directly without holding three wide arrays on the
+/// stack. Exact division and the next multiple can keep an inline result until success is known.
+/// Larger results of the methods with known success are written in their allocation. This choice
+/// leaves the allocation count unchanged. See [`FixedBytes` and
+/// `FixedHash`](crate::FixedBytes#heap-storages) for the byte operations with the same limit.
 /// Other results can cross the stack by value. Integer input and decimal output can move their
 /// working space to the heap.
 /// The [stack table](crate#stack) gives measured examples at each width. Multiplication,

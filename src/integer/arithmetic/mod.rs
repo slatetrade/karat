@@ -1627,6 +1627,10 @@ macro_rules! extended_gcd_table {
       #[doc(alias = "xgcd")]
       fn extended_gcd(&self, other: &Self)
         -> (Self, cast_other!($args, Coefficient), cast_other!($args, Coefficient))
+        => storage {
+          let (gcd, x, y) = self.repr.extended_gcd(&other.repr, Token::with_heap(Self::HEAP));
+          (Self::wrap(gcd), Self::complement(x), Self::complement(y))
+        }
         = prim storage extended_gcd(self, other) as bezout {
           match bezout {
             (gcd, x, y) => (Self::of(&gcd), Self::complement(x), Self::complement(y)),
@@ -1653,6 +1657,10 @@ macro_rules! extended_gcd_table {
       #[doc(alias = "xgcd")]
       fn extended_gcd(&self, other: &Self)
         -> (cast_other!($args, Magnitude), Self, Self)
+        => storage {
+          let (gcd, x, y) = self.repr.extended_gcd(&other.repr, Token::with_heap(Self::HEAP));
+          (Self::complement(gcd), Self::wrap(x), Self::wrap(y))
+        }
         = prim storage extended_gcd(self, other) as bezout {
           match bezout {
             (gcd, x, y) => (Self::complement(gcd), Self::of(&x), Self::of(&y)),

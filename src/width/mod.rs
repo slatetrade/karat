@@ -883,14 +883,10 @@ mod sealed {
     fn checked_lcm_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self>;
 
     /// Extended greatest common divisor of `self` and `rhs`: `(gcd, x, y)` with
-    /// `gcd = self * x + rhs * y`, where `gcd` is in the inline storage and `x` and `y` are in the
+    /// `gcd = self * x + rhs * y`, where `gcd` is in this storage and `x` and `y` are in the
     /// signed storage of the same size. Requires the storage to hold at least two bits, or both
     /// values to be zero.
-    fn extended_gcd(
-      &self,
-      rhs: &Self,
-      token: Token,
-    ) -> (Self::Inline, Self::Complement, Self::Complement);
+    fn extended_gcd(&self, rhs: &Self, token: Token) -> (Self, Self::Complement, Self::Complement);
 
     /// Returns `true` if the value is a multiple of `rhs`: if `self / rhs` leaves no remainder, or
     /// if both are zero.
@@ -1641,12 +1637,8 @@ mod sealed {
 
     /// Extended greatest common divisor of `self` and `rhs`: `(gcd, x, y)` with
     /// `gcd = self * x + rhs * y`, where `gcd` is in the unsigned storage of the same size and `x`
-    /// and `y` are in the inline storage.
-    fn extended_gcd(
-      &self,
-      rhs: &Self,
-      token: Token,
-    ) -> (Self::Magnitude, Self::Inline, Self::Inline);
+    /// and `y` are in this storage.
+    fn extended_gcd(&self, rhs: &Self, token: Token) -> (Self::Magnitude, Self, Self);
 
     /// `self + rhs` modulo `|modulus|`, from zero to `|modulus| - 1`, or `None` if `modulus` is
     /// zero. The result is below the magnitude of the modulus, so the width does not enter.

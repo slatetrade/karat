@@ -265,6 +265,8 @@ FEATURES
   known success follow the box staging limit and the shared-storage placement rules.
   Divisibility needs no result array. Signed division reads magnitudes without full-width
   copies of the operands.
+- `gcd` and `extended_gcd` of heap integers write their results in place and read signed
+  operands without copies on the stack.
 
 PERFORMANCE
 
