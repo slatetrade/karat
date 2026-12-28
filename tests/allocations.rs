@@ -436,6 +436,300 @@ macro_rules! linear_results {
   }};
 }
 
+// One row for each byte, limb, float, cast, hex and ordered-bytes source built directly into
+// heap storage, plus refused inputs and zero-bit widths.
+macro_rules! source_results {
+  ($pointer:ident, $zst_allocs:expr) => {{
+    use karat::{
+      FromFloatError, RoundingMode,
+      aliases::{f16, f128},
+      db::OrderedBytes,
+      traits::{
+        BoundedCastFrom, ByteArray, FixedHexText, FromByteArray, IntegerBytes, TruncateFrom,
+      },
+      typenum::U64,
+    };
+
+    type U = Uint<U130, $pointer<[u64; 4]>>;
+    type I = Int<U130, $pointer<[u64; 4]>>;
+    type NzU = NonZeroUint<U130, $pointer<[u64; 4]>>;
+    type NzI = NonZeroInt<U130, $pointer<[u64; 4]>>;
+    type U8Limb = Uint<U130, $pointer<[u8; 18]>>;
+    type I8Limb = Int<U130, $pointer<[u8; 18]>>;
+    type U256Heap = Uint<U256, $pointer<[u64; 4]>>;
+    type I256Heap = Int<U256, $pointer<[u64; 4]>>;
+    type U64Heap = Uint<U64, $pointer<[u64; 2]>>;
+    type I64Heap = Int<U64, $pointer<[u64; 2]>>;
+    type NzU64Heap = NonZeroUint<U64, $pointer<[u64; 2]>>;
+    type NzI64Heap = NonZeroInt<U64, $pointer<[u64; 2]>>;
+    type U0Empty = Uint<U0, $pointer<[u64; 0]>>;
+    type I0Empty = Int<U0, $pointer<[u64; 0]>>;
+    type U0Spare = Uint<U0, $pointer<[u64; 1]>>;
+    type I0Spare = Int<U0, $pointer<[u64; 1]>>;
+    type NzU0Empty = NonZeroUint<U0, $pointer<[u64; 0]>>;
+
+    // Byte slice readers (LE and BE), in-range, overflowing, saturating and refused.
+    let mut le_ok_u = [0x55u8; 17];
+    le_ok_u[16] = 0x03;
+    let mut le_bad_u = le_ok_u;
+    le_bad_u[16] = 0x04;
+    let mut be_ok_u = le_ok_u;
+    be_ok_u.reverse();
+    let mut be_bad_u = le_bad_u;
+    be_bad_u.reverse();
+
+    let mut le_ok_i = [0xaau8; 17];
+    le_ok_i[16] = 0xfe;
+    let mut le_bad_hi_i = [0x55u8; 17];
+    le_bad_hi_i[16] = 0x02;
+    let mut le_bad_lo_i = [0x00u8; 17];
+    le_bad_lo_i[16] = 0xfc;
+    let mut be_ok_i = le_ok_i;
+    be_ok_i.reverse();
+    let mut be_bad_hi_i = le_bad_hi_i;
+    be_bad_hi_i.reverse();
+    let mut be_bad_lo_i = le_bad_lo_i;
+    be_bad_lo_i.reverse();
+
+    assert!(allocates!(1, 0; U::checked_from_le_slice(&le_ok_u)).is_some());
+    assert!(allocates!(0, 0; U::checked_from_le_slice(&le_bad_u)).is_none());
+    assert!(allocates!(1, 0; U::checked_from_be_slice(&be_ok_u)).is_some());
+    assert!(allocates!(0, 0; U::checked_from_be_slice(&be_bad_u)).is_none());
+    assert_eq!(allocates!(1, 0; U::wrapping_from_le_slice(&le_bad_u)).to_limbs()[3], 0);
+    assert_eq!(allocates!(1, 0; U::wrapping_from_be_slice(&be_bad_u)).to_limbs()[3], 0);
+    assert!(!allocates!(1, 0; U::overflowing_from_le_slice(&le_ok_u)).1);
+    assert!(allocates!(1, 0; U::overflowing_from_le_slice(&le_bad_u)).1);
+    assert!(!allocates!(1, 0; U::overflowing_from_be_slice(&be_ok_u)).1);
+    assert!(allocates!(1, 0; U::overflowing_from_be_slice(&be_bad_u)).1);
+    assert_eq!(allocates!(1, 0; U::saturating_from_le_slice(&le_bad_u)), U::max_value());
+    assert_eq!(allocates!(1, 0; U::saturating_from_be_slice(&be_bad_u)), U::max_value());
+    assert_eq!(allocates!(1, 0; U::saturating_from_le_slice(&le_ok_u)).to_limbs()[3], 0);
+    assert_eq!(allocates!(1, 0; U::strict_from_le_slice(&le_ok_u)).to_limbs()[3], 0);
+    assert_eq!(allocates!(1, 0; U::strict_from_be_slice(&be_ok_u)).to_limbs()[3], 0);
+    assert_panics_without_allocating(|| U::strict_from_le_slice(black_box(&le_bad_u)));
+    assert_panics_without_allocating(|| U::strict_from_be_slice(black_box(&be_bad_u)));
+
+    assert!(allocates!(1, 0; I::checked_from_le_slice(&le_ok_i)).is_some());
+    assert!(allocates!(0, 0; I::checked_from_le_slice(&le_bad_hi_i)).is_none());
+    assert!(allocates!(0, 0; I::checked_from_le_slice(&le_bad_lo_i)).is_none());
+    assert!(allocates!(1, 0; I::checked_from_be_slice(&be_ok_i)).is_some());
+    assert!(allocates!(0, 0; I::checked_from_be_slice(&be_bad_hi_i)).is_none());
+    assert_eq!(allocates!(1, 0; I::wrapping_from_le_slice(&le_bad_lo_i)).to_limbs()[3], 0);
+    assert_eq!(allocates!(1, 0; I::wrapping_from_be_slice(&be_bad_lo_i)).to_limbs()[3], 0);
+    assert!(!allocates!(1, 0; I::overflowing_from_le_slice(&le_ok_i)).1);
+    assert!(allocates!(1, 0; I::overflowing_from_le_slice(&le_bad_lo_i)).1);
+    assert!(!allocates!(1, 0; I::overflowing_from_be_slice(&be_ok_i)).1);
+    assert!(allocates!(1, 0; I::overflowing_from_be_slice(&be_bad_hi_i)).1);
+    assert_eq!(allocates!(1, 0; I::saturating_from_le_slice(&le_bad_hi_i)), I::max_value());
+    assert_eq!(allocates!(1, 0; I::saturating_from_le_slice(&le_bad_lo_i)), I::min_value());
+    assert_eq!(allocates!(1, 0; I::saturating_from_be_slice(&be_bad_hi_i)), I::max_value());
+    assert_eq!(allocates!(1, 0; I::saturating_from_be_slice(&be_bad_lo_i)), I::min_value());
+    assert_eq!(allocates!(1, 0; I::strict_from_le_slice(&le_ok_i)).to_limbs()[3], u64::MAX);
+    assert_eq!(allocates!(1, 0; I::strict_from_be_slice(&be_ok_i)).to_limbs()[3], u64::MAX);
+    assert_panics_without_allocating(|| I::strict_from_le_slice(black_box(&le_bad_hi_i)));
+    assert_panics_without_allocating(|| I::strict_from_be_slice(black_box(&be_bad_lo_i)));
+
+    // Byte array readers (`ByteArray` and `FromByteArray`).
+    assert!(allocates!(1, 0; U::checked_from_le_bytes(le_ok_u)).is_some());
+    assert!(allocates!(0, 0; U::checked_from_le_bytes(le_bad_u)).is_none());
+    assert!(allocates!(1, 0; U::checked_from_be_bytes(be_ok_u)).is_some());
+    assert!(allocates!(0, 0; U::checked_from_be_bytes(be_bad_u)).is_none());
+    assert!(allocates!(1, 0; I::checked_from_ne_bytes(if cfg!(target_endian = "big") { be_ok_i } else { le_ok_i })).is_some());
+    assert!(allocates!(0, 0; I::checked_from_ne_bytes(if cfg!(target_endian = "big") { be_bad_hi_i } else { le_bad_hi_i })).is_none());
+    let full_bytes = [0x3cu8; 32];
+    let _ = allocates!(1, 0; U256Heap::from_le_bytes(full_bytes));
+    let _ = allocates!(1, 0; U256Heap::from_be_bytes(full_bytes));
+    let _ = allocates!(1, 0; I256Heap::from_ne_bytes(full_bytes));
+
+    // Limb slice readers (`u64` and `u8` limbs).
+    let ok_u_limbs = [1u64, 2, 3, 0];
+    let bad_u_limbs = [1u64, 2, 4, 0];
+    let ok_i_limbs = [1u64, 2, u64::MAX - 1, u64::MAX];
+    let bad_hi_i_limbs = [0u64, 0, 2, 0];
+    let bad_lo_i_limbs = [0u64, 0, u64::MAX - 3, u64::MAX];
+
+    assert!(allocates!(1, 0; U::checked_from_limbs_slice(&ok_u_limbs)).is_some());
+    assert!(allocates!(0, 0; U::checked_from_limbs_slice(&bad_u_limbs)).is_none());
+    assert_eq!(allocates!(1, 0; U::wrapping_from_limbs_slice(&bad_u_limbs)).to_limbs(), [1, 2, 0, 0]);
+    assert!(!allocates!(1, 0; U::overflowing_from_limbs_slice(&ok_u_limbs)).1);
+    assert!(allocates!(1, 0; U::overflowing_from_limbs_slice(&bad_u_limbs)).1);
+    assert_eq!(allocates!(1, 0; U::saturating_from_limbs_slice(&bad_u_limbs)), U::max_value());
+    assert_eq!(allocates!(1, 0; U::strict_from_limbs_slice(&ok_u_limbs)).to_limbs(), ok_u_limbs);
+    assert_panics_without_allocating(|| U::strict_from_limbs_slice(black_box(&bad_u_limbs)));
+
+    assert!(allocates!(1, 0; I::checked_from_limbs_slice(&ok_i_limbs)).is_some());
+    assert!(allocates!(0, 0; I::checked_from_limbs_slice(&bad_hi_i_limbs)).is_none());
+    assert!(allocates!(0, 0; I::checked_from_limbs_slice(&bad_lo_i_limbs)).is_none());
+    assert_eq!(allocates!(1, 0; I::wrapping_from_limbs_slice(&bad_lo_i_limbs)).to_limbs(), [0; 4]);
+    assert!(!allocates!(1, 0; I::overflowing_from_limbs_slice(&ok_i_limbs)).1);
+    assert!(allocates!(1, 0; I::overflowing_from_limbs_slice(&bad_hi_i_limbs)).1);
+    assert_eq!(allocates!(1, 0; I::saturating_from_limbs_slice(&bad_hi_i_limbs)), I::max_value());
+    assert_eq!(allocates!(1, 0; I::saturating_from_limbs_slice(&bad_lo_i_limbs)), I::min_value());
+    assert_eq!(allocates!(1, 0; I::strict_from_limbs_slice(&ok_i_limbs)).to_limbs(), ok_i_limbs);
+    assert_panics_without_allocating(|| I::strict_from_limbs_slice(black_box(&bad_lo_i_limbs)));
+
+    assert!(allocates!(1, 0; U8Limb::checked_from_limbs_slice(&le_ok_u)).is_some());
+    assert!(allocates!(0, 0; U8Limb::checked_from_limbs_slice(&le_bad_u)).is_none());
+    assert_eq!(allocates!(1, 0; I8Limb::saturating_from_limbs_slice(&le_bad_lo_i)), I8Limb::min_value());
+
+    // Float readers (`f64`, `f32`, `f16`, `f128`).
+    assert!(allocates!(1, 0; U::checked_from_f64(123.75)).is_some());
+    assert!(allocates!(0, 0; U::checked_from_f64(-1.0)).is_none());
+    assert!(allocates!(0, 0; U::checked_from_f64(f64::NAN)).is_none());
+    assert!(allocates!(0, 0; U::checked_from_f64(2.0f64.powi(130))).is_none());
+    assert!(allocates!(1, 0; I::checked_from_f64(-123.75)).is_some());
+    assert!(allocates!(0, 0; I::checked_from_f64(2.0f64.powi(129))).is_none());
+    assert!(allocates!(1, 0; U::checked_from_f32(42.5)).is_some());
+    assert!(allocates!(0, 0; U::checked_from_f32(f32::INFINITY)).is_none());
+    assert!(allocates!(1, 0; I::checked_from_f32(-42.5)).is_some());
+    assert!(allocates!(0, 0; I::checked_from_f32(f32::NEG_INFINITY)).is_none());
+
+    assert_eq!(allocates!(1, 0; U::saturating_from_f64(f64::INFINITY)), U::max_value());
+    assert_eq!(allocates!(1, 0; U::saturating_from_f64(f64::NEG_INFINITY)), U::zero());
+    assert_eq!(allocates!(1, 0; U::saturating_from_f64(f64::NAN)), U::zero());
+    assert_eq!(allocates!(1, 0; I::saturating_from_f64(f64::INFINITY)), I::max_value());
+    assert_eq!(allocates!(1, 0; I::saturating_from_f64(f64::NEG_INFINITY)), I::min_value());
+    assert_eq!(allocates!(1, 0; I::saturating_from_f32(f32::NEG_INFINITY)), I::min_value());
+    assert_eq!(allocates!(1, 0; U::saturating_from_f32(f32::INFINITY)), U::max_value());
+
+    let _ = allocates!(1, 0; U::strict_from_f64(42.0));
+    let _ = allocates!(1, 0; I::strict_from_f32(-42.0));
+    assert_panics_without_allocating(|| U::strict_from_f64(black_box(-1.0)));
+    assert_panics_without_allocating(|| I::strict_from_f32(black_box(f32::NAN)));
+
+    assert!(allocates!(1, 0; U::round_from_f64(2.5, RoundingMode::HalfEven)).is_ok());
+    assert_eq!(
+      allocates!(0, 0; U::round_from_f64(-0.5, RoundingMode::Up)),
+      Err(FromFloatError::NegOverflow)
+    );
+    assert!(allocates!(1, 0; I::round_from_f32(-2.5, RoundingMode::Floor)).is_ok());
+    assert_eq!(
+      allocates!(0, 0; I::round_from_f32(f32::NAN, RoundingMode::Down)),
+      Err(FromFloatError::Nan)
+    );
+
+    assert!(allocates!(1, 0; U::exact_from_f64(-0.0)).is_ok());
+    assert_eq!(allocates!(0, 0; U::exact_from_f64(0.5)), Err(FromFloatError::Inexact));
+    assert_eq!(allocates!(0, 0; U::exact_from_f64(-0.5)), Err(FromFloatError::NegOverflow));
+    assert!(allocates!(1, 0; I::exact_from_f64(-2.0f64.powi(129))).is_ok());
+    assert_eq!(
+      allocates!(0, 0; I::exact_from_f64(2.0f64.powi(129))),
+      Err(FromFloatError::PosOverflow)
+    );
+    assert!(allocates!(1, 0; I::exact_from_f32(-16.0)).is_ok());
+    assert_eq!(allocates!(0, 0; I::exact_from_f32(-0.5)), Err(FromFloatError::Inexact));
+
+    assert!(allocates!(1, 0; U::checked_from_float(f16::ONE)).is_some());
+    assert!(allocates!(0, 0; U::checked_from_float(f16::NAN)).is_none());
+    assert_eq!(allocates!(1, 0; I::saturating_from_float(f128::NEG_INFINITY)), I::min_value());
+    assert!(allocates!(1, 0; I::round_from_float(f128::from_f64(-3.5), RoundingMode::HalfUp)).is_ok());
+    assert!(allocates!(0, 0; U::exact_from_float(f128::from_f64(0.5))).is_err());
+    assert_panics_without_allocating(|| I::strict_from_float(black_box(f16::INFINITY)));
+
+    // Casts (checked, wrapping, saturating, strict, widen, truncate, NonZero targets, From).
+    let wide_u = allocates!(1, 0; U256Heap::max_value());
+    let wide_i = allocates!(1, 0; I256Heap::min_value());
+    let small_u = allocates!(1, 0; U64Heap::from(99u64));
+    let small_i = allocates!(1, 0; I64Heap::from(-99i64));
+    let nz_small_u = allocates!(1, 0; NzU64Heap::checked_cast_from(77u64)).unwrap();
+    let nz_small_i = allocates!(1, 0; NzI64Heap::checked_cast_from(-77i64)).unwrap();
+
+    assert!(allocates!(0, 0; U::checked_cast_from(&wide_u)).is_none());
+    assert!(allocates!(1, 0; U::checked_cast_from(&small_u)).is_some());
+    assert!(allocates!(0, 0; I::checked_cast_from(&wide_i)).is_none());
+    assert!(allocates!(1, 0; I::checked_cast_from(&small_i)).is_some());
+    assert_eq!(allocates!(1, 0; U::wrapping_cast_from(&wide_u)), U::max_value());
+    assert_eq!(allocates!(1, 0; I::wrapping_cast_from(&wide_i)), I::zero());
+    assert_eq!(allocates!(1, 0; U::saturating_cast_from(&wide_u)), U::max_value());
+    assert_eq!(allocates!(1, 0; U::saturating_cast_from(&wide_i)), U::zero());
+    assert_eq!(allocates!(1, 0; I::saturating_cast_from(&wide_u)), I::max_value());
+    assert_eq!(allocates!(1, 0; I::saturating_cast_from(&wide_i)), I::min_value());
+    assert_eq!(allocates!(1, 0; U::strict_cast_from(&small_u)).to_limbs()[0], 99);
+    assert_panics_without_allocating(|| U::strict_cast_from(black_box(&wide_u)));
+    assert_panics_without_allocating(|| I::strict_cast_from(black_box(&wide_i)));
+
+    assert_eq!(allocates!(1, 0; U::widen_from(&small_u)).to_limbs(), [99, 0, 0, 0]);
+    assert_eq!(
+      allocates!(1, 0; I::widen_from(&small_i)).to_limbs(),
+      [(-99i64) as u64, u64::MAX, u64::MAX, u64::MAX]
+    );
+    assert_eq!(allocates!(1, 0; NzU::widen_from(&nz_small_u)).as_integer().to_limbs()[0], 77);
+    assert_eq!(allocates!(1, 0; NzI::widen_from(&nz_small_i)).as_integer().to_limbs()[3], u64::MAX);
+
+    assert_eq!(allocates!(1, 0; U64Heap::truncate_from(&wide_u)), U64Heap::max_value());
+    assert!(allocates!(0, 0; U64Heap::checked_truncate_from(&wide_u)).is_none());
+    assert_eq!(allocates!(1, 0; U64Heap::saturating_truncate_from(&wide_u)), U64Heap::max_value());
+    assert_eq!(allocates!(1, 0; I64Heap::saturating_truncate_from(&wide_i)), I64Heap::min_value());
+
+    // Non-zero cast targets: zero and out-of-range refuse before allocating.
+    assert!(allocates!(0, 0; NzU::checked_cast_from(0u64)).is_none());
+    assert!(allocates!(0, 0; NzI::checked_cast_from(0i64)).is_none());
+    assert!(allocates!(0, 0; NzU::checked_cast_from(&wide_u)).is_none());
+    assert!(allocates!(0, 0; NzI::checked_cast_from(&wide_i)).is_none());
+    assert!(allocates!(1, 0; NzU::checked_cast_from(&small_u)).is_some());
+    assert!(allocates!(1, 0; NzI::checked_cast_from(&small_i)).is_some());
+    assert_panics_without_allocating(|| NzU::strict_cast_from(black_box(0u64)));
+    assert_panics_without_allocating(|| NzI::strict_cast_from(black_box(0i64)));
+
+    let _ = allocates!(1, 0; U::from(true));
+    let _ = allocates!(1, 0; I::from(true));
+
+    // Zero-bit widths: empty storage vs spare limb.
+    assert!(allocates!($zst_allocs, 0; U0Empty::checked_from_le_slice(&[])).is_some());
+    assert!(allocates!($zst_allocs, 0; I0Empty::checked_from_be_slice(&[0])).is_some());
+    assert!(allocates!($zst_allocs, 0; U0Empty::checked_from_limbs_slice(&[])).is_some());
+    assert!(allocates!($zst_allocs, 0; I0Empty::exact_from_f64(-0.0)).is_ok());
+    assert!(allocates!($zst_allocs, 0; U0Empty::checked_cast_from(0u64)).is_some());
+    assert!(allocates!(0, 0; U0Empty::checked_from_le_slice(&[1])).is_none());
+    assert!(allocates!(0, 0; I0Empty::checked_from_be_slice(&[0xff])).is_none());
+    assert!(allocates!(0, 0; U0Empty::checked_from_limbs_slice(&[1])).is_none());
+    assert!(allocates!(0, 0; I0Empty::exact_from_f64(1.0)).is_err());
+    assert!(allocates!(0, 0; U0Empty::checked_cast_from(1u64)).is_none());
+    assert!(allocates!(0, 0; NzU0Empty::checked_cast_from(0u64)).is_none());
+
+    assert_eq!(allocates!(1, 0; U0Spare::checked_from_le_slice(&[])).unwrap().to_limbs(), [0]);
+    assert_eq!(allocates!(1, 0; I0Spare::saturating_from_be_slice(&[0xff])).to_limbs(), [0]);
+    assert!(allocates!(0, 0; U0Spare::checked_from_le_slice(&[1])).is_none());
+    assert!(allocates!(0, 0; I0Spare::checked_from_limbs_slice(&[1])).is_none());
+    assert!(allocates!(0, 0; U0Spare::round_from_f64(1.0, RoundingMode::Down)).is_err());
+    assert!(allocates!(0, 0; I0Spare::checked_cast_from(-1i64)).is_none());
+
+    // Direct callers: FixedHexText and OrderedBytes on integers and non-zero integers.
+    let hex_nz = b"0x03ffffffffffffffffffffffffffffffff";
+    let hex_zero = b"0x0000000000000000000000000000000000";
+    let hex_bad = b"0x0400000000000000000000000000000000";
+    assert!(allocates!(1, 0; U::from_fixed_hex(hex_nz)).is_ok());
+    assert!(allocates!(0, 0; U::from_fixed_hex(hex_bad)).is_err());
+    assert!(allocates!(1, 0; I::from_fixed_hex(hex_nz)).is_ok());
+    assert!(allocates!(1, 0; NzU::from_fixed_hex(hex_nz)).is_ok());
+    assert!(allocates!(0, 0; NzU::from_fixed_hex(hex_zero)).is_err());
+    assert!(allocates!(1, 0; NzI::from_fixed_hex(hex_nz)).is_ok());
+    assert!(allocates!(0, 0; NzI::from_fixed_hex(hex_zero)).is_err());
+
+    let mut ord_u = [0u8; OrderedBytes::<U>::BYTES];
+    ord_u[16] = 1;
+    let mut ord_u_bad = [0u8; OrderedBytes::<U>::BYTES];
+    ord_u_bad[0] = 0x04;
+    let ord_u_zero = [0u8; OrderedBytes::<U>::BYTES];
+    assert!(allocates!(1, 0; OrderedBytes::<U>::try_from_slice(&ord_u)).is_ok());
+    assert!(allocates!(0, 0; OrderedBytes::<U>::try_from_slice(&ord_u_bad)).is_err());
+    assert!(allocates!(1, 0; OrderedBytes::<NzU>::try_from_slice(&ord_u)).is_ok());
+    assert!(allocates!(0, 0; OrderedBytes::<NzU>::try_from_slice(&ord_u_zero)).is_err());
+    assert!(allocates!(0, 0; OrderedBytes::<NzU>::try_from_slice(&ord_u_bad)).is_err());
+
+    let mut ord_i_zero = [0u8; OrderedBytes::<I>::BYTES];
+    ord_i_zero[0] = 0x80;
+    let mut ord_i_pos = ord_i_zero;
+    ord_i_pos[16] = 1;
+    let ord_i_bad = [0u8; OrderedBytes::<I>::BYTES];
+    assert!(allocates!(1, 0; OrderedBytes::<I>::try_from_slice(&ord_i_pos)).is_ok());
+    assert!(allocates!(0, 0; OrderedBytes::<I>::try_from_slice(&ord_i_bad)).is_err());
+    assert!(allocates!(1, 0; OrderedBytes::<NzI>::try_from_slice(&ord_i_pos)).is_ok());
+    assert!(allocates!(0, 0; OrderedBytes::<NzI>::try_from_slice(&ord_i_zero)).is_err());
+    assert!(allocates!(0, 0; OrderedBytes::<NzI>::try_from_slice(&ord_i_bad)).is_err());
+  }};
+}
+
 /// The digits of `2^256` in the radix 256, most significant first: one more than the largest value
 /// of 256 bits.
 const OVER_BE: [u8; 33] = {
@@ -650,6 +944,45 @@ mod boxed {
     assert_eq!(before, address(&a));
     let swapped = allocates!(1, 0; a.swap_bytes());
     assert_eq!(swapped.to_limbs(), [128, 0, 0, 7 << 56]);
+  }
+
+  #[test]
+  fn source_rows_fill_the_returned_box() {
+    use karat::{
+      RoundingMode,
+      traits::BoundedCastFrom,
+      typenum::{Diff, U8, U2048, U4096},
+    };
+
+    source_results!(Box, 0);
+
+    // Physical array staging boundaries: 255, 256, 257 and 511, 512, 513 bytes.
+    macro_rules! check_boundary {
+      ($bits:ty, $n:literal) => {{
+        type U = Uint<$bits, Box<[u8; $n]>>;
+        type I = Int<$bits, Box<[u8; $n]>>;
+        let ok = [0x55u8; $n];
+        let mut over = [0x55u8; $n + 2];
+        over[$n + 1] = 0x7f;
+        assert!(allocates!(1, 0; U::checked_from_le_slice(&ok[..U::BYTES])).is_some());
+        assert!(allocates!(0, 0; U::checked_from_le_slice(&over)).is_none());
+        assert_eq!(allocates!(1, 0; U::saturating_from_le_slice(&over)), U::max_value());
+        assert!(allocates!(1, 0; I::checked_from_limbs_slice(&ok[..I::BYTES])).is_some());
+        assert!(allocates!(0, 0; I::checked_from_limbs_slice(&over)).is_none());
+        assert_eq!(allocates!(1, 0; I::saturating_from_limbs_slice(&over)), I::max_value());
+        assert!(allocates!(1, 0; U::round_from_f64(2.0f64.powi(500), RoundingMode::Down)).is_ok());
+        assert!(allocates!(0, 0; U::round_from_f64(-1.0, RoundingMode::Down)).is_err());
+        assert!(allocates!(1, 0; I::checked_cast_from(-7i64)).is_some());
+        assert_eq!(allocates!(1, 0; U::saturating_cast_from(-7i64)), U::zero());
+      }};
+    }
+
+    check_boundary!(Diff<U2048, U8>, 255);
+    check_boundary!(U2048, 256);
+    check_boundary!(U2048, 257);
+    check_boundary!(Diff<U4096, U8>, 511);
+    check_boundary!(U4096, 512);
+    check_boundary!(U4096, 513);
   }
 
   /// The boxed unsigned integer of `value`, observed.
@@ -1905,6 +2238,16 @@ macro_rules! shared_storage {
         assert_panics_without_allocating(|| a.set_bit(256, false));
         let swapped = allocates!(1, 0; a.swap_bytes());
         assert_eq!(swapped.to_limbs(), [128, 0, 0, 7 << 56]);
+      }
+
+      #[test]
+      fn source_rows_fill_a_fresh_shared_result() {
+        source_results!($pointer, 1);
+        let a = shared_int(-7);
+        let witness = a.clone();
+        let widened = allocates!(1, 0; Int::<U256, $pointer<[u64; 4]>>::widen_from(&a));
+        assert_ne!(address(&widened), address(&a));
+        assert_eq!(witness.to_limbs(), [(-7i64) as u64, u64::MAX, u64::MAX, u64::MAX]);
       }
 
       /// The shared unsigned integer of `value`, with one owner, observed.

@@ -945,7 +945,7 @@ jobs:
         cargo test --doc --features async-graphql
     - name: Run the Full tier of integer arithmetic, serde and triomphe
       if: matrix.part == 1
-      run: ci/test-parts.sh integers cargo test --release --lib --features serde,triomphe,portable-atomic -- integer::arithmetic
+      run: ci/test-parts.sh integers cargo test --release --lib --features serde,triomphe,portable-atomic -- integer::arithmetic limbs_of_words_dirty_destinations
     - name: Run the Full tier of limb roots, logarithms, text and atomics
       if: matrix.part == 1
       run: >-
@@ -956,7 +956,7 @@ jobs:
         root_lifts_and_search_in_their_working_space root_workspace_bounds
         capped_powers_and_a_wide_gap_divisor root_on_each_side_of_a_perfect_power
         logarithms_match_big_integers limb_logs_ limb_output_ limb_input_
-        linear_dirty_destinations
+        linear_dirty_destinations sources_dirty_destinations
     # The decimal and integer tests install process-wide panic hooks and must run separately.
     - name: Run the Full tier of decimal operators, conversions, heap, Rounded and floats
       if: matrix.part == 1

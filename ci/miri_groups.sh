@@ -152,6 +152,7 @@ miri_groups=(
   "split common @oracle"
   "6 common @readers"
   "2 common @rounded"
+  "8 common @sources"
   "7 common @zerocopy"
   "8 common @zeroize"
   # The stable compiler supplies trybuild's stderr snapshots. GraphQL 7.2.1 fails to compile
