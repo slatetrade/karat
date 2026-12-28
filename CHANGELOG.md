@@ -244,6 +244,10 @@ FEATURES
   shifts, rotations, byte swaps, midpoints, absolute differences, mixed signs and the wrapping,
   overflowing, carrying, borrowing and saturating forms of addition, subtraction and negation.
   Boxes can stage up to `min(512, WORK_STACK)` bytes inline.
+- Heap integers fill the returned storage for wrapping, overflowing and saturating products
+  and powers, both halves of a carrying product, roots and the next power of two. A widening
+  product builds its inline result from the operands' words. Signed products and powers
+  include any temporary magnitudes in the working-space bound.
 
 PERFORMANCE
 

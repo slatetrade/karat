@@ -556,13 +556,12 @@
 //! storage in a local buffer of at most 1024 bytes and at most the budget, and the others in their
 //! arrays where these fit the budget, and by rows where they do not. The other stack-only
 //! operations keep short operands in a buffer of 1024 bytes at any limit, and the others in their
-//! arrays. `overflowing_pow` takes three arrays and plain basecase products, in place of six
-//! arrays, where six pass the budget, and under a budget below 1024 bytes it takes those three in
-//! place of the buffer where they are no larger. `inv_ring`, `mul_redc` and `square_redc` do the
-//! same where their three, five and five arrays pass the budget, with plain forms that take none,
-//! none and two. A lower limit never takes more stack than the default. So does that of the text
-//! of a [`Float`], which takes at most 2,112 bytes, for an [`f80`] or an [`aliases::f128`]
-//! written with a precision or read next to the middle of two values, whatever `WORK_STACK` is.
+//! arrays. Where the fast arrays exceed the budget, a power can use plain products in three
+//! arrays for an unsigned base or four for a signed base. `inv_ring`, `mul_redc` and `square_redc`
+//! use plain forms taking zero, zero and two arrays where their fast forms of three, five and
+//! five arrays exceed the budget. A lower limit never takes more stack than the default.
+//! Text conversion of a [`Float`] takes at most 2,112 bytes at every limit. The largest case is
+//! an [`f80`] or an [`aliases::f128`] written with a precision or read near a rounding midpoint.
 //!
 //! [`WORK_STACK`] defaults to `1024` bytes (1 KiB) on `target_os = "none"` and
 //! `target_os = "espidf"`, and `65_536` bytes (64 KiB) elsewhere, and can be overridden at build
@@ -599,9 +598,13 @@
 //!
 //! | Operation | Working space (at most) | Results | Heap spill (64 KiB) | Heap spill (1 KiB) |
 //! |---|---|---|---|---|
-//! | `*`, `overflowing_mul` | 4 arrays (plain fallback: 0) | 1 | never (up to 65536 bits) | above 2048 bits |
-//! | `carrying_mul`, `carrying_mul_add`, non-`const` `widening_mul` | 3 arrays (plain fallback: 0) | 2 | never (up to 65536 bits) | above 2688 bits |
-//! | `pow`, `overflowing_pow`, `checked_pow` | 6 arrays (plain fallback: 3) | 1 | never (up to 65536 bits) | from 2048 bits |
+//! | `Uint` product | 4 arrays from 32 limbs | 1 | never (up to 65536 bits) | above 2048 bits |
+//! | `Int` product | 6 arrays from 32 limbs | 1 | never (up to 65536 bits) | from 2048 bits |
+//! | `Uint` carrying product | 5 arrays on heap storage, 3 inline | 2 | never (up to 65536 bits) | from 2048 bits on heap storage, above 2688 bits inline |
+//! | `Int` carrying product | 7 arrays from 32 limbs | 2 | never (up to 65536 bits) | from 2048 bits |
+//! | `widening_mul` | 6 arrays of the combined width from 63 words | 1 inline | never | from 4032 physical bits combined |
+//! | `Uint` power | 3 arrays, 6 from 32 limbs | 1 | never (up to 65536 bits) | from 2048 bits |
+//! | `Int` power | 4 arrays, 7 from 32 limbs | 1 | never (up to 65536 bits) | from 2048 bits |
 //! | `isqrt`, `nth_root(2)` and checked forms | 2 arrays (3 from 171 limbs) | 1 | never (up to 65536 bits) | above 4096 bits |
 //! | `nth_root`, `checked_nth_root` for higher degrees | 4 arrays (6 from 63 limbs) | 1 | never (up to 65536 bits) | above 2048 bits |
 //! | `ilog10`, `checked_ilog10` | 1 array (3 from 32 limbs, 5 from 63) | 0 | never (up to 65536 bits) | above 3968 bits |
@@ -687,11 +690,13 @@
 //! entries of the window table of `pow_mod`, halves where the table alone would pass the budget, at
 //! 64 KiB above 8192 and above 16384 bits, so the widths just above these stay on the stack.
 //!
-//! Beside the working space, and at every limit, the products, divisions, powers and functions of
-//! the gcd family of an [`Int`] hold the magnitudes of their operands on the stack: two arrays of
-//! the storage for a binary operation, one for a power. [`widening_mul`](Uint::widening_mul), of
-//! `Uint` and of `Int`, also holds two arrays of the wider operand's inline storage: the other
-//! operand at that width, and a zero carry.
+//! A carrying product returns both halves. At most one small boxed half is staged. Above the
+//! row-product threshold a contiguous product may take two arrays of work before the split.
+//! Signed products and powers borrow the magnitudes or include them in the same work block.
+//! [`widening_mul`](Uint::widening_mul) reads each operand in 64-bit words. Its array count uses
+//! the combined width, including padding, and either operand can select heap work.
+//! Product folds, signed division and the signed gcd family can still hold two operand
+//! magnitudes on the stack beside their working space.
 //!
 //! # Floats
 //!
@@ -1551,8 +1556,8 @@
 //!   does not zero it. A buffer that an operation returns is the caller's.
 //! - **Nothing on the stack is zeroed:** not the working space that stays there, which is all of it
 //!   up to [`WORK_STACK`], and at every width in a `const fn` and in an inline storage without
-//!   `small-stack`; not the copies of operands; and not a result, which is built on the stack and
-//!   then moved to its place, also into a `Box`. A value that is moved, or dropped outside
+//!   `small-stack`; not the copies of operands or results staged on the stack, including a small
+//!   result moved into a `Box`. A value that is moved, or dropped outside
 //!   `Zeroizing`, leaves its bytes where they were, and so does an operand that an operation takes
 //!   by value.
 //! - **The feature does not make an operation safe for a key.** The time that karat's operations
@@ -1975,9 +1980,8 @@ const DEFAULT_WORK_STACK: usize = if cfg!(any(target_os = "none", target_os = "e
 /// with 16-bit pointers, the divisions, powers, roots, logarithms, the gcd family and arithmetic
 /// modulo a modulus do not keep to `"256"` and `"512"`: a call within the limit can take its
 /// working space from a local buffer of 1024 bytes. An inherent `const fn`, and every call without
-/// `std` or `alloc`, computes on the stack at any limit. The products, divisions, powers and gcd
-/// family of an [`Int`] also hold the magnitudes of their operands on the stack at every limit: two
-/// arrays of the storage for a binary operation, one for a power.
+/// `std` or `alloc`, computes on the stack at any limit. Signed division, product folds and the
+/// gcd family can also hold two operand magnitudes on the stack at every limit.
 ///
 /// The boxed integer result builder may stage one array of up to 512 bytes, including padding.
 /// At `"256"` the cap is 256 bytes. At `"0"` it fills every nonempty result in its allocation.

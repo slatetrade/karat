@@ -275,7 +275,10 @@ Heap storages keep stored values off the stack. A `None` or `Err` return allocat
 The boxed integer builder can stage one array of up to `min(512, WORK_STACK)` bytes inline,
 including padding. It fills larger boxes in their allocation. This applies to bounds, bit
 operations, shifts, rotations, byte swaps, midpoints, absolute differences and mixed, wrapping,
-overflowing or saturating addition and subtraction. Other results can cross the stack by value.
+overflowing or saturating addition and subtraction. It also applies to wrapping, overflowing
+and saturating products and powers, products with a carry, roots and the next power of two.
+A carrying product can stage only one of its halves. A widening product returns the inline
+integer of the combined width. Other results can cross the stack by value.
 
 Multiplication, division, remainder, exponentiation, integer roots, `ilog10`, `ilog`, decimal
 formatting, collected digits, the GCD family, and modular and Montgomery arithmetic move working
