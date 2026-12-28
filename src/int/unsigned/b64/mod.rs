@@ -86,5 +86,25 @@ super::limb_layer::chunk_tree!();
 const _: () =
   assert!(MAX_STEP == 19 && TEN_POW == 10_000_000_000_000_000_000 && DIGITS_PER_LIMB == 20);
 
+/// The caller already has both unsigned magnitudes. Compare twice the
+/// remainder in place and reduce the quotient modulo five only for Up05.
+pub(crate) const fn rounds_away<const N: usize>(
+  quotient: &[Limb; N],
+  remainder: &[Limb; N],
+  divisor: &[Limb; N],
+  negative: bool,
+  mode: RoundingMode,
+) -> bool {
+  if is_zero(remainder) {
+    return false;
+  }
+  let half = if needs_half(DivMode::Round(mode)) {
+    compare_half(MagSlice::plain(remainder), MagSlice::plain(divisor))
+  } else {
+    Ordering::Less
+  };
+  round_increment(quotient, negative, mode, half)
+}
+
 #[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
 mod tests;
