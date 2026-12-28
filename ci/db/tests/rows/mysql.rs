@@ -1,5 +1,5 @@
-//! What MySQL and MariaDB do with karat's types, the same through every driver. The file of a driver
-//! takes these tests in as a module, and gives them its client and the codes of its errors.
+//! What MySQL and MariaDB do with karat's types, the same through every driver. The file of a
+//! driver takes these tests in as a module, and gives them its client and the codes of its errors.
 
 use core::fmt::Debug;
 

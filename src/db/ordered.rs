@@ -403,10 +403,17 @@ fn read_signed<R: IntCore>(bytes: &[u8], bits: u32) -> Result<R, DbError> {
   if !matches!(top >> (7 - unused), 0 | -1) {
     return Err(DbError::OutOfRange);
   }
-  // Of the low `bits` bits, only the top one can be the flipped one, and `top` gives its value.
-  R::wrapping_read_bytes(bytes, true, bits, Token::new())
-    .with_bit(bits - 1, top < 0, bits, Token::new())
-    .ok_or(DbError::OutOfRange)
+  // Undo the order bit in its source word, before sign extension.
+  let at = bytes.len() - 1;
+  let mask = 0x80u64 << (8 * (at % 8));
+  Ok(R::from_words(
+    |i| {
+      let word = int::input::byte_word(bytes, true, i);
+      if i == at / 8 { word ^ mask } else { word }
+    },
+    bits,
+    Token::new(),
+  ))
 }
 
 impl<B: FitsBits<R::Integer>, R: NonZeroUintRepr> OrderedCore for NonZeroUint<B, R> {

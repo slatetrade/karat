@@ -590,7 +590,8 @@ impl<B: FitsBits<R>, R: UintRepr> HexNoPrefix for FixedBits<B, R> {}
 // `karat::serde::raw_bytes` for `FixedBytes`, `FixedHash`, and `FixedBits`
 // ============================================================================
 
-/// A type that `raw_bytes` writes and reads as its `ceil(BITS / 8)` canonical big-endian wire bytes.
+/// A type that `raw_bytes` writes and reads
+/// as its `ceil(BITS / 8)` canonical big-endian wire bytes.
 trait WireBytes: Sized {
   /// The number of active bits.
   const BITS: u32;

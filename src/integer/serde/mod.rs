@@ -4,7 +4,7 @@
 //!
 //! Up to 128 bits, a value is written through the method of its class, the smallest native integer
 //! of its sign that holds the width, and above 128 bits as its decimal text, through `collect_str`,
-//! which streams `Display` with no buffer and no allocation. The value of a class is the low 128
+//! which streams `Display` to the format. The value of a class is the low 128
 //! bits of the words that the casts read, cut to the class with `as`.
 //!
 //! Reading asks a human-readable format for any value at 0 to 64 bits and above 128 bits, and
@@ -24,14 +24,13 @@
 //! string, building the value with the casts from words that they decode from the digits, with no
 //! buffer; `typed` writes as the defaults do and asks every format for the class of the width,
 //! with a visitor that takes the form of the defaults alone, through their value paths;
-//! `be_bytes` and `le_bytes` write the bytes of the words of the casts through the array of the
-//! bytes of the width, and read a byte string, or a sequence of bytes into that array, each element
+//! `be_bytes` and `le_bytes` write the words through a borrowed buffer of the width,
+//! and read a byte string, or a sequence of bytes into that buffer, each element
 //! read by a seed of their own, building the value with the casts from the words of the bytes; and
 //! `ruint` writes the text of `quantity` in a human-readable format and the bytes of `be_bytes` in
 //! another, and reads, whatever the format says of itself, the integers that a format gives, the
-//! bytes as `be_bytes` reads them, and ruint's grammar, decoding the digits of a radix that is a
-//! power of two into the array of the bytes, and copying decimal digits into a buffer of the width
-//! for `FromStr`. The sealed trait of each helper is implemented here for every type that its paths
+//! bytes as `be_bytes` reads them, and ruint's grammar directly from the separated digits.
+//! The sealed trait of each helper is implemented here for every type that its paths
 //! take, and its public trait for karat's integers and the native integers that it serves.
 
 use core::{
@@ -47,12 +46,12 @@ use serde_core::{
 };
 
 use super::{
-  FixedBits, Int, NonZeroInt, NonZeroUint, ParseBitsError, Saturating, Uint, Wrapping,
+  FixedBits, Int, NonZeroInt, NonZeroUint, ParseBitsError, Parts, Saturating, Uint, Wrapping,
   cast::{CastSource, CheckedTarget, try_cast},
 };
 use crate::{
   format::{check_fixed_hex, hex_digit, hex_word, write_fixed_hex_digits},
-  int::parse_errors,
+  int::{input::byte_word, parse_errors},
   layout::Token,
   serde::{
     BeBytesCore, DecimalStringCore, Expected, FixedHexCore, LeBytesCore, QuantityCore,
@@ -60,7 +59,9 @@ use crate::{
     le_bytes::LeBytes, quantity::Quantity, read, read_number_token, reject_inputs,
     ruint::RuintForm, typed::Typed,
   },
-  width::{self, FitsBits, IntRepr, LimbArray, NonZeroIntRepr, NonZeroUintRepr, UintRepr},
+  width::{
+    self, FitsBits, IntRepr, LimbArray, NonZeroIntRepr, NonZeroUintRepr, UintCore, UintRepr,
+  },
 };
 
 /// What the defaults read, whose fixed message is `expected an integer`.
@@ -597,7 +598,7 @@ helper! {
 /// `Trait for bytes Integer: Repr, ..` and `Trait for bytes nonzero Name: Repr, ..`.
 macro_rules! helper_impls {
   ($trait:ident for bytes nonzero $($name:ident: $repr:ident),+) => {$(
-    // The bound on `u8` names the array of the bytes of the width, as `ByteBuffer` needs it.
+    // The bound on `u8` fixes the byte count used by `ByteBuffer`.
     #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
     impl<B: FitsBits<R::Integer>, R: $repr, const M: usize> $trait for $name<B, R>
     where
@@ -606,7 +607,7 @@ macro_rules! helper_impls {
     }
   )+};
   ($trait:ident for bytes $($integer:ident: $repr:ident),+) => {$(
-    // The bound on `u8` names the array of the bytes of the width, as `ByteBuffer` needs it.
+    // The bound on `u8` fixes the byte count used by `ByteBuffer`.
     #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
     impl<B: FitsBits<R>, R: $repr, const M: usize> $trait for $integer<B, R>
     where
@@ -994,57 +995,55 @@ helper! {
 helper_impls!(Typed for Uint: UintRepr, Int: IntRepr);
 helper_impls!(Typed for nonzero NonZeroUint: NonZeroUintRepr, NonZeroInt: NonZeroIntRepr);
 
-/// The array of the bytes of a value of a type, `[u8; BYTES]`, through which the bytes helpers
-/// write a value and read a sequence of bytes: for karat's integers the array of the width that
-/// `u8: LimbArray<B>` names, as for `ByteArray`, which exists up to 8192 bits, and for a native
-/// integer and its `NonZero` the array of its size.
+/// The width alone sizes the contiguous bytes for serialization or
+/// sequence input. A borrowed byte string needs no temporary buffer.
 trait ByteBuffer {
-  /// The array.
-  type Bytes: AsMut<[u8]>;
-
-  /// The array, of zeros.
-  fn zero_bytes() -> Self::Bytes;
+  fn with_bytes<T>(body: impl FnOnce(&mut [u8]) -> T) -> T;
 }
 
-/// Implements [`ByteBuffer`] for karat's integers, written `Integer, ..`, and for native integers
-/// and their `NonZero`, written `natives native, ..`.
 macro_rules! byte_buffers {
   (natives $($native:ident),+) => {$(
     impl ByteBuffer for $native {
-      type Bytes = [u8; size_of::<$native>()];
-
       #[inline]
-      fn zero_bytes() -> Self::Bytes {
-        [0; size_of::<$native>()]
+      fn with_bytes<T>(body: impl FnOnce(&mut [u8]) -> T) -> T {
+        body(&mut [0; size_of::<$native>()])
       }
     }
 
     impl ByteBuffer for NonZero<$native> {
-      type Bytes = [u8; size_of::<$native>()];
-
       #[inline]
-      fn zero_bytes() -> Self::Bytes {
-        [0; size_of::<$native>()]
+      fn with_bytes<T>(body: impl FnOnce(&mut [u8]) -> T) -> T {
+        <$native as ByteBuffer>::with_bytes(body)
       }
     }
   )+};
-  ($($integer:ident),+) => {$(
-    // The bound on `u8` fixes `M` at `BYTES`, so that `Bytes` is the array of the width.
-    impl<B, R, const M: usize> ByteBuffer for $integer<B, R>
+  ($($integer:ident: $repr:ident, $storage:ty, $core:ident);+ $(;)?) => {$(
+    impl<B, R: $repr, const M: usize> ByteBuffer for $integer<B, R>
     where
       u8: LimbArray<B, Array = [u8; M]>,
     {
-      type Bytes = [u8; M];
-
       #[inline]
-      fn zero_bytes() -> [u8; M] {
-        [0; M]
+      fn with_bytes<T>(body: impl FnOnce(&mut [u8]) -> T) -> T {
+        // LimbArray bounds M by 1024, even with a wider padded storage.
+        #[cfg(any(feature = "std", feature = "alloc"))]
+        if const {
+          M > crate::WORK_STACK
+            && Token::with_heap(<$storage as width::$core>::HEAP).place().is_heap()
+        } {
+          return crate::int::unsigned::b8::with_work(M, body);
+        }
+        body(&mut [0; M])
       }
     }
   )+};
 }
 
-byte_buffers!(Uint, Int, NonZeroUint, NonZeroInt);
+byte_buffers! {
+  Uint: UintRepr, R, UintCore;
+  Int: IntRepr, R, IntCore;
+  NonZeroUint: NonZeroUintRepr, R::Integer, UintCore;
+  NonZeroInt: NonZeroIntRepr, R::Integer, IntCore;
+}
 byte_buffers!(natives u8, u16, u32, u64, u128, i8, i16, i32, i64, i128);
 
 /// Writes the bytes of `value`, most significant first if `big_endian`, through `serialize_bytes`
@@ -1057,18 +1056,20 @@ where
   T: CastSource + ByteBuffer,
   S: Serializer,
 {
-  let mut buffer = T::zero_bytes();
-  let bytes = buffer.as_mut();
-  let count = bytes.len();
-  for (position, byte) in bytes.iter_mut().enumerate() {
-    let i = if big_endian {
-      count - 1 - position
+  T::with_bytes(|bytes| {
+    if big_endian {
+      for (i, part) in bytes.rchunks_mut(8).enumerate() {
+        let word = value.word(i).to_be_bytes();
+        part.copy_from_slice(&word[8 - part.len()..]);
+      }
     } else {
-      position
-    };
-    *byte = (value.word(i / 8) >> (8 * (i % 8))) as u8;
-  }
-  serializer.serialize_bytes(bytes)
+      for (i, part) in bytes.chunks_mut(8).enumerate() {
+        let word = value.word(i).to_le_bytes();
+        part.copy_from_slice(&word[..part.len()]);
+      }
+    }
+    serializer.serialize_bytes(bytes)
+  })
 }
 
 /// Writes the bytes of `value`, most significant first, through `serialize_bytes`.
@@ -1093,25 +1094,6 @@ where
 /// bits, so that the count overflows nothing and no length is cast to `u32`.
 fn byte_count<T: CheckedTarget>() -> u64 {
   u64::from(T::BITS.div_ceil(8))
-}
-
-/// The 64-bit word at `index` of the value whose bytes are `bytes`, most significant first if
-/// `big_endian`: its bytes from `8 * index` to `8 * index + 7`, counted from the least significant,
-/// and zero beyond the bytes.
-fn word_of_bytes(bytes: &[u8], big_endian: bool, index: usize) -> u64 {
-  // The byte at `at` from the least significant, if there is one.
-  let byte = |at: usize| {
-    let at = if big_endian {
-      bytes.len().checked_sub(at)?.checked_sub(1)?
-    } else {
-      at
-    };
-    bytes.get(at).copied()
-  };
-  let start = index.saturating_mul(8);
-  (0..8).rev().fold(0, |word, k| {
-    word << 8 | u64::from(byte(start.saturating_add(k)).unwrap_or(0))
-  })
 }
 
 /// The rejection of `top`, the most significant byte of the bytes of a value of `T`, which has at
@@ -1155,7 +1137,7 @@ fn value_of_bytes<T: CheckedTarget>(bytes: &[u8], big_endian: bool) -> Result<T,
   if let Some(rejection) = top.and_then(|&top| top_byte_rejection::<T>(top)) {
     return Err(rejection);
   }
-  T::from_words(|index| word_of_bytes(bytes, big_endian, index))
+  T::from_words(|index| byte_word(bytes, big_endian, index))
     .ok_or(Rejection::Parse(parse_errors::ZERO))
 }
 
@@ -1263,22 +1245,23 @@ where
   T: CheckedTarget + ByteBuffer,
   A: SeqAccess<'de>,
 {
-  let mut buffer = T::zero_bytes();
-  let bytes = buffer.as_mut();
-  for byte in bytes.iter_mut() {
-    match seq.next_element_seed(ByteSeed { expected })? {
-      Some(element) => *byte = element,
-      None => return Ok(Err(Rejection::Bytes(byte_count::<T>()))),
+  // A sequence's size hint is neither a length check nor a storage bound.
+  T::with_bytes(|bytes| {
+    for byte in bytes.iter_mut() {
+      match seq.next_element_seed(ByteSeed { expected })? {
+        Some(element) => *byte = element,
+        None => return Ok(Err(Rejection::Bytes(byte_count::<T>()))),
+      }
     }
-  }
-  let mut surplus = false;
-  while seq.next_element::<IgnoredAny>()?.is_some() {
-    surplus = true;
-  }
-  if surplus {
-    return Ok(Err(Rejection::Bytes(byte_count::<T>())));
-  }
-  Ok(value_of_bytes(bytes, big_endian))
+    let mut surplus = false;
+    while seq.next_element::<IgnoredAny>()?.is_some() {
+      surplus = true;
+    }
+    if surplus {
+      return Ok(Err(Rejection::Bytes(byte_count::<T>())));
+    }
+    Ok(value_of_bytes(bytes, big_endian))
+  })
 }
 
 /// Reads the bytes of a value of `T`, most significant first if `big_endian`: a byte string of
@@ -1445,60 +1428,56 @@ helper_impls!(LeBytes for bytes Uint: UintRepr, Int: IntRepr, FixedBits: UintRep
 helper_impls!(LeBytes for bytes nonzero NonZeroUint: NonZeroUintRepr, NonZeroInt: NonZeroIntRepr);
 helper_impls!(LeBytes for natives u8, u16, u32, u64, u128, i8, i16, i32, i64, i128);
 
-/// The buffer of the decimal digits of a value of a type, through which `ruint` reads a decimal
-/// string: `[[u8; 3]; BYTES]`, three bytes for each byte of the width, which hold the digits of
-/// every value of the width, as a byte adds at most 2.41 decimal digits. For karat's unsigned
-/// integers `BYTES` is the length of the array that `u8: LimbArray<B>` names, which exists up to
-/// 8192 bits, and for an unsigned native integer and its `NonZero` the bytes of its size.
-trait DigitBuffer {
-  /// The buffer.
-  type Digits: AsMut<[[u8; 3]]>;
-
-  /// The buffer, of zeros.
-  fn zero_digits() -> Self::Digits;
+/// The unsigned magnitude after an optional radix prefix. There is
+/// no sign and separators alone represent zero.
+trait RuintDigits: Sized {
+  fn read_ruint(digits: &[u8], radix: u32) -> Result<Self, ParseIntError>;
 }
 
-/// Implements [`DigitBuffer`] for karat's unsigned integers, written `Integer, ..`, and for unsigned
-/// native integers and their `NonZero`, written `natives native, ..`.
-macro_rules! digit_buffers {
-  (natives $($native:ident),+) => {$(
-    impl DigitBuffer for $native {
-      type Digits = [[u8; 3]; size_of::<$native>()];
+impl<B: FitsBits<R>, R: UintRepr> RuintDigits for Uint<B, R> {
+  #[inline]
+  fn read_ruint(digits: &[u8], radix: u32) -> Result<Self, ParseIntError> {
+    <R as UintCore>::read_ruint(digits, radix, B::U32, Token::with_heap(R::HEAP)).map(Self::wrap)
+  }
+}
 
+impl<B: FitsBits<R::Integer>, R: NonZeroUintRepr> RuintDigits for NonZeroUint<B, R> {
+  #[inline]
+  fn read_ruint(digits: &[u8], radix: u32) -> Result<Self, ParseIntError> {
+    let value = <<R::Integer as UintCore>::Inline as UintCore>::read_ruint(
+      digits,
+      radix,
+      B::U32,
+      Token::with_heap(<R::Integer as UintCore>::HEAP),
+    )?;
+    if value.is_zero(Token::new()) {
+      return Err(parse_errors::ZERO);
+    }
+    let repr = <R::Integer as UintCore>::from_inline(value, Token::new());
+    Ok(<Self as Parts>::known(Uint::wrap(repr)))
+  }
+}
+
+macro_rules! native_ruint {
+  ($($native:ident),+) => {$(
+    impl RuintDigits for $native {
       #[inline]
-      fn zero_digits() -> Self::Digits {
-        [[0; 3]; size_of::<$native>()]
+      fn read_ruint(digits: &[u8], radix: u32) -> Result<Self, ParseIntError> {
+        <$native as UintCore>::read_ruint(digits, radix, $native::BITS, Token::new())
       }
     }
 
-    impl DigitBuffer for NonZero<$native> {
-      type Digits = [[u8; 3]; size_of::<$native>()];
-
+    impl RuintDigits for NonZero<$native> {
       #[inline]
-      fn zero_digits() -> Self::Digits {
-        [[0; 3]; size_of::<$native>()]
-      }
-    }
-  )+};
-  ($($integer:ident),+) => {$(
-    // The bound on `u8` fixes `M` at `BYTES`, so that `Digits` has three bytes for each byte of
-    // the width.
-    impl<B, R, const M: usize> DigitBuffer for $integer<B, R>
-    where
-      u8: LimbArray<B, Array = [u8; M]>,
-    {
-      type Digits = [[u8; 3]; M];
-
-      #[inline]
-      fn zero_digits() -> [[u8; 3]; M] {
-        [[0; 3]; M]
+      fn read_ruint(digits: &[u8], radix: u32) -> Result<Self, ParseIntError> {
+        let n = <$native as RuintDigits>::read_ruint(digits, radix)?;
+        NonZero::new(n).ok_or(parse_errors::ZERO)
       }
     }
   )+};
 }
 
-digit_buffers!(Uint, NonZeroUint);
-digit_buffers!(natives u8, u16, u32, u64, u128);
+native_ruint!(u8, u16, u32, u64, u128);
 
 /// Writes `value` in ruint's form: in a human-readable format as a QUANTITY, the text that
 /// `quantity` writes, and in another as its bytes, most significant first, as `be_bytes` writes
@@ -1522,116 +1501,14 @@ where
 /// outside ASCII are invalid digits; the range of `T`; and, for a non-zero `T`, a value that is not
 /// zero. `_` counts for nothing, any number of leading zeros reads, and a text without digits is
 /// zero.
-fn parse_ruint<T>(text: &[u8]) -> Result<T, Rejection>
-where
-  T: CheckedTarget + FromStr<Err = ParseIntError> + ByteBuffer + DigitBuffer,
-{
-  match text {
-    [b'0', b'x' | b'X', digits @ ..] => parse_ruint_power_of_two(digits, 4),
-    [b'0', b'o' | b'O', digits @ ..] => parse_ruint_power_of_two(digits, 3),
-    [b'0', b'b' | b'B', digits @ ..] => parse_ruint_power_of_two(digits, 1),
-    digits => parse_ruint_decimal(digits),
-  }
-}
-
-/// The value in `T` of `digits`, the digits of a string in ruint's grammar of the radix `2^bits`
-/// after its prefix, with `_` anywhere among them, or the error of the first rule that they break:
-/// every byte `_` or a digit of the radix, of either case; the range of `T`; and, for a non-zero
-/// `T`, a value that is not zero. The range is checked without forming the value, a product of the
-/// number of digits or a cast of it to `u32`. The digits after the leading zeros are then decoded
-/// once, from the last, into the array of the bytes of `T`, least significant first, where the
-/// three bits of an octal digit may straddle two bytes, and the casts read the value from the
-/// words of the bytes: decoding the digits again for every word would read the whole text once for
-/// each limb of the storage.
-fn parse_ruint_power_of_two<T>(digits: &[u8], bits: u32) -> Result<T, Rejection>
-where
-  T: CheckedTarget + ByteBuffer,
-{
-  // The value of `byte` as a digit of the radix, or `None` for `_` and every other byte.
-  let digit = |byte: u8| hex_digit(byte).filter(|&digit| digit >> bits == 0);
-  if !digits
-    .iter()
-    .all(|&byte| byte == b'_' || digit(byte).is_some())
-  {
-    return Err(Rejection::Parse(parse_errors::INVALID_DIGIT));
-  }
-  // The digits after the leading zeros, counted without `_`. With none, the value is zero, which
-  // every width holds. Otherwise the value has the bits of its first digit, one to `bits`, and
-  // `bits` for each digit after it.
-  let mut significant = digits
-    .iter()
-    .filter_map(|&byte| digit(byte))
-    .skip_while(|&digit| digit == 0);
-  let mut count = 0;
-  if let Some(first) = significant.next() {
-    let first_bits = u64::BITS - first.leading_zeros();
-    let rest = significant.count();
-    let in_range = first_bits <= T::BITS && rest as u64 <= u64::from((T::BITS - first_bits) / bits);
-    if !in_range {
-      return Err(Rejection::Parse(parse_errors::POS_OVERFLOW));
-    }
-    count = rest + 1;
-  }
-  let mut buffer = T::zero_bytes();
-  let bytes = buffer.as_mut();
-  // The bit at which the digit starts, below `Bits` for every digit after the leading zeros, as the
-  // range holds, and so in the bytes.
-  let mut start = 0usize;
-  let significant = digits
-    .iter()
-    .rev()
-    .filter_map(|&byte| digit(byte))
-    .take(count);
-  for digit in significant {
-    let (index, offset) = (start / 8, start % 8);
-    bytes[index] |= (digit << offset) as u8;
-    // The bits of the digit above the byte, which are zeros unless the value has the next byte.
-    if let Some(next) = bytes.get_mut(index + 1) {
-      *next |= (digit >> (8 - offset)) as u8;
-    }
-    start += bits as usize;
-  }
-  T::from_words(|index| word_of_bytes(bytes, false, index))
-    .ok_or(Rejection::Parse(parse_errors::ZERO))
-}
-
-/// The value in `T` of `digits`, the decimal digits of a string in ruint's grammar, with `_`
-/// anywhere among them, or the error of the first rule that they break: every byte `_` or an ASCII
-/// digit; the range of `T`; and, for a non-zero `T`, a value that is not zero. The digits after the
-/// leading zeros are copied, without `_`, into the buffer of the decimal digits of `T`, which holds
-/// the digits of every value of the width, so that a digit beyond it makes a value too large, and
-/// `FromStr` parses them, with no allocation.
-fn parse_ruint_decimal<T>(digits: &[u8]) -> Result<T, Rejection>
-where
-  T: CheckedTarget + FromStr<Err = ParseIntError> + DigitBuffer,
-{
-  if !digits
-    .iter()
-    .all(|&byte| byte == b'_' || byte.is_ascii_digit())
-  {
-    return Err(Rejection::Parse(parse_errors::INVALID_DIGIT));
-  }
-  let mut buffer = T::zero_digits();
-  let text = buffer.as_mut().as_flattened_mut();
-  let mut len = 0;
-  let significant = digits
-    .iter()
-    .filter(|byte| byte.is_ascii_digit())
-    .skip_while(|&&byte| byte == b'0');
-  for &digit in significant {
-    let Some(slot) = text.get_mut(len) else {
-      return Err(Rejection::Parse(parse_errors::POS_OVERFLOW));
-    };
-    *slot = digit;
-    len += 1;
-  }
-  if len == 0 {
-    return T::from_words(|_| 0).ok_or(Rejection::Parse(parse_errors::ZERO));
-  }
-  // The buffer holds ASCII digits alone, which are UTF-8.
-  let text = core::str::from_utf8(&text[..len])
-    .map_err(|_| Rejection::Parse(parse_errors::INVALID_DIGIT))?;
-  text.parse().map_err(Rejection::Parse)
+fn parse_ruint<T: RuintDigits>(text: &[u8]) -> Result<T, Rejection> {
+  let (digits, radix) = match text {
+    [b'0', b'x' | b'X', digits @ ..] => (digits, 16),
+    [b'0', b'o' | b'O', digits @ ..] => (digits, 8),
+    [b'0', b'b' | b'B', digits @ ..] => (digits, 2),
+    digits => (digits, 10),
+  };
+  T::read_ruint(digits, radix).map_err(Rejection::Parse)
 }
 
 /// Reads an unsigned integer of type `T` in ruint's form, whatever the format says of itself: a
@@ -1645,7 +1522,7 @@ struct RuintVisitor<'a, T> {
 
 impl<'de, T> Visitor<'de> for RuintVisitor<'_, T>
 where
-  T: CheckedTarget + FromStr<Err = ParseIntError> + ByteBuffer + DigitBuffer,
+  T: CheckedTarget + ByteBuffer + RuintDigits,
 {
   type Value = Result<T, Rejection>;
 
@@ -1724,7 +1601,7 @@ fn drive_ruint<'de, T, D>(
   expected: Expected<'_>,
 ) -> Result<Result<T, Rejection>, D::Error>
 where
-  T: CheckedTarget + FromStr<Err = ParseIntError> + ByteBuffer + DigitBuffer,
+  T: CheckedTarget + ByteBuffer + RuintDigits,
   D: Deserializer<'de>,
 {
   let visitor = RuintVisitor {
@@ -1741,7 +1618,7 @@ where
 helper! {
   RuintFormCore, RUINT;
   write(CastSource + fmt::LowerHex + ByteBuffer) with serialize_ruint, RuintSome;
-  read(CheckedTarget + FromStr<Err = ParseIntError> + ByteBuffer + DigitBuffer)
+  read(CheckedTarget + ByteBuffer + RuintDigits)
     with drive_ruint, RuintOption;
 }
 
