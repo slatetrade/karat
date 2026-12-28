@@ -399,11 +399,12 @@ fn division_destination_workspace() {
         let mut rem = [1; N];
         let rule = DivMode::Round(mode);
         let flags =
-          division_into_at::<N, true>(None, Some(&mut rem), &a, &b, plan, rule, Work::Heap);
+          division_into_at::<N, true, false>(None, Some(&mut rem), &a, &b, plan, rule, Work::Heap);
         let away = quotient != bigint::round(&x, &y, mode);
         assert_eq!(flags.away, away);
         assert_eq!(bigint::from_limbs(&rem, true), remainder);
-        let flags = division_request::<N, true>(None, Some(&mut rem), &a, &b, plan, rule).single();
+        let flags =
+          division_request::<N, true, false>(None, Some(&mut rem), &a, &b, plan, rule).single();
         assert_eq!(flags.away, away);
       }
       for q in [true, false] {
@@ -419,7 +420,7 @@ fn division_destination_workspace() {
         for r in [true, false] {
           let mut work = vec![0xa5; need + 2];
           let (mut quo, mut rem) = ([1; N], [2; N]);
-          let request = division_request::<N, true>(
+          let request = division_request::<N, true, false>(
             q.then_some(&mut quo),
             r.then_some(&mut rem),
             &a,
@@ -436,7 +437,7 @@ fn division_destination_workspace() {
           if r {
             assert_eq!(bigint::from_limbs(&rem, true), remainder);
           }
-          let flags = division_request::<N, true>(
+          let flags = division_request::<N, true, false>(
             q.then_some(&mut quo),
             r.then_some(&mut rem),
             &a,
@@ -688,9 +689,23 @@ fn small_division_matches_the_writer() {
               let plan = plan.unwrap();
               let (mut wq, mut wr) = ([<$limb>::MAX; $n], [<$limb>::MAX; $n]);
               let wf = if signed {
-                $mod::division_into::<$n, true>(Some(&mut wq), Some(&mut wr), a, b, plan, mode)
+                $mod::division_into::<$n, true, false>(
+                  Some(&mut wq),
+                  Some(&mut wr),
+                  a,
+                  b,
+                  plan,
+                  mode,
+                )
               } else {
-                $mod::division_into::<$n, false>(Some(&mut wq), Some(&mut wr), a, b, plan, mode)
+                $mod::division_into::<$n, false, false>(
+                  Some(&mut wq),
+                  Some(&mut wr),
+                  a,
+                  b,
+                  plan,
+                  mode,
+                )
               };
               assert_eq!(sq, wq);
               assert_eq!(sr, wr);
@@ -745,7 +760,7 @@ fn small_division_matches_the_writer() {
                 Ok(plan) => {
                   let mut out = [<$limb>::MAX; $n];
                   let flags = if signed {
-                    $mod::division_into::<$n, true>(
+                    $mod::division_into::<$n, true, false>(
                       None,
                       Some(&mut out),
                       a,
@@ -754,7 +769,7 @@ fn small_division_matches_the_writer() {
                       DivMode::Multiple,
                     )
                   } else {
-                    $mod::division_into::<$n, false>(
+                    $mod::division_into::<$n, false, false>(
                       None,
                       Some(&mut out),
                       a,

@@ -4760,7 +4760,7 @@ macro_rules! limb_layer {
       Ok(DivPlan { lhs: div_operand(a), rhs: div_operand(b), kind })
     }
 
-    struct Division<'a, 'o, const N: usize, const SIGNED: bool> {
+    struct Division<'a, 'o, const N: usize, const SIGNED: bool, const ZEROED: bool> {
       a: MagSlice<'a, SIGNED>,
       b: MagSlice<'a, SIGNED>,
       q: Option<&'o mut [Limb; N]>,
@@ -4817,19 +4817,33 @@ macro_rules! limb_layer {
       )
     }
 
-    /// Writes `|a| - |b|` into `out` and zeroes the spare limbs above `b.len()`.
-    /// Requires `a.len() == b.len()` and `|a| >= |b|`.
+    /// Writes `|a| - |b|` into `out` and zeroes the spare limbs above `b.len()`
+    /// unless `ZEROED` holds. Requires `a.len() == b.len()` and `|a| >= |b|`.
     #[inline]
-    const fn sub_mag_into<const SIGNED: bool>(
-      out: &mut [Limb], a: MagSlice<'_, SIGNED>, b: MagSlice<'_, SIGNED>,
+    const fn sub_mag_into<const N: usize, const SIGNED: bool, const ZEROED: bool>(
+      out: &mut [Limb; N], a: MagSlice<'_, SIGNED>, b: MagSlice<'_, SIGNED>,
     ) {
       let n = b.len();
       let (low, high) = out.split_at_mut(n);
       if !a.is_negative() && !b.is_negative() {
+        let a_lo = a.limbs.split_at(n).0;
+        let b_lo = b.limbs.split_at(n).0;
         let mut borrow = false;
         let mut i = 0;
+        if const { usize::BITS == 64 && Limb::BITS == 64 && N >= 16 } {
+          while i + 1 < n {
+            let x = a_lo[i] as u128 | ((a_lo[i + 1] as u128) << 64);
+            let y = b_lo[i] as u128 | ((b_lo[i + 1] as u128) << 64);
+            let (pair, first) = x.overflowing_sub(y);
+            let (pair, second) = pair.overflowing_sub(borrow as u128);
+            low[i] = pair as Limb;
+            low[i + 1] = (pair >> 64) as Limb;
+            borrow = first | second;
+            i += 2;
+          }
+        }
         while i < n {
-          (low[i], borrow) = sub_with_borrow(a.limbs[i], b.limbs[i], borrow);
+          (low[i], borrow) = add_sub_word::<true>(a_lo[i], b_lo[i], borrow);
           i += 1;
         }
         debug_assert!(!borrow);
@@ -4838,10 +4852,48 @@ macro_rules! limb_layer {
         let borrow = sub_mag_assign(low, b);
         debug_assert!(!borrow);
       }
-      clear(high);
+      if !ZEROED {
+        clear(high);
+      }
     }
 
-    impl<const N: usize, const SIGNED: bool> Division<'_, '_, N, SIGNED> {
+    /// Writes `|a| - q * |b|` into `out` in one pass for non-negative inputs,
+    /// returning the borrow limb and whether the result is zero.
+    #[inline]
+    const fn submul_mag_into<const N: usize, const SIGNED: bool, const ZEROED: bool>(
+      out: &mut [Limb; N], a: MagSlice<'_, SIGNED>, b: MagSlice<'_, SIGNED>, q: Limb,
+    ) -> (Limb, bool) {
+      let n = b.len();
+      let (low, high) = out.split_at_mut(n);
+      let (borrow, exact) = if !a.is_negative() && !b.is_negative() {
+        let a_lo = a.limbs.split_at(n).0;
+        let b_lo = b.limbs.split_at(n).0;
+        let mut carry: Limb = 0;
+        let mut any: Limb = 0;
+        let mut i = 0;
+        while i < n {
+          let (prod_lo, prod_hi) = $carrying_mul_add(q, b_lo[i], carry, 0);
+          let (diff, under) = a_lo[i].overflowing_sub(prod_lo);
+          low[i] = diff;
+          any |= diff;
+          carry = prod_hi + under as Limb;
+          i += 1;
+        }
+        (carry, any == 0)
+      } else {
+        a.copy_into(low);
+        let borrow = submul_mag_limb(low, b, q);
+        (borrow, zero_limbs(low) == n)
+      };
+      if !ZEROED {
+        clear(high);
+      }
+      (borrow, exact)
+    }
+
+    impl<const N: usize, const SIGNED: bool, const ZEROED: bool>
+      Division<'_, '_, N, SIGNED, ZEROED>
+    {
       /// A nonzero remainder implies |divisor| >= 2, so a unit increase
       /// in quotient magnitude fits. Euclidean division increases it for
       /// a negative dividend even when the truncating quotient is zero.
@@ -4922,7 +4974,7 @@ macro_rules! limb_layer {
         let (exact, half) = if let Some(ref mut r) = self.r {
           if digit == 1 {
             // Preflight excluded equality, so the remainder cannot be zero.
-            sub_mag_into(*r, self.a, self.b);
+            sub_mag_into::<N, SIGNED, ZEROED>(*r, self.a, self.b);
             let half = if needs_half(self.mode) {
               compare_half::<false, SIGNED>(MagSlice::plain(r.split_at(n).0), self.b)
             } else {
@@ -4930,13 +4982,14 @@ macro_rules! limb_layer {
             };
             (false, half)
           } else {
-            self.a.write_into(*r);
-            if submul_mag_limb(r.split_at_mut(n).0, self.b, digit) != 0 {
+            let (borrow, mut exact) =
+              submul_mag_into::<N, SIGNED, ZEROED>(*r, self.a, self.b, digit);
+            if borrow != 0 {
               digit -= 1;
               let carry = add_mag_n(r.split_at_mut(n).0, self.b);
               debug_assert!(carry, "the add-back cancels the borrow");
+              exact = zero_limbs(r.split_at(n).0) == n;
             }
-            let exact = is_zero(&**r);
             let half = if !exact && needs_half(self.mode) {
               compare_half::<false, SIGNED>(MagSlice::plain(r.split_at(n).0), self.b)
             } else {
@@ -4959,7 +5012,9 @@ macro_rules! limb_layer {
         };
         if let Some(ref mut q) = self.q {
           q[0] = digit;
-          clear(q.split_at_mut(1).1);
+          if !ZEROED {
+            clear(q.split_at_mut(1).1);
+          }
         }
         self.finish(exact, half, digit)
       }
@@ -4971,19 +5026,27 @@ macro_rules! limb_layer {
         let exact = match kind {
           DivKind::Unit => {
             if let Some(ref mut q) = self.q {
-              self.a.write_into(*q);
+              if ZEROED {
+                self.a.copy_into(q.split_at_mut(self.a.len()).0);
+              } else {
+                self.a.write_into(*q);
+              }
             }
-            if let Some(ref mut r) = self.r {
+            if !ZEROED && let Some(ref mut r) = self.r {
               clear(*r);
             }
             true
           }
           DivKind::Below => {
-            if let Some(ref mut q) = self.q {
+            if !ZEROED && let Some(ref mut q) = self.q {
               clear(*q);
             }
             if let Some(ref mut r) = self.r {
-              self.a.write_into(*r);
+              if ZEROED {
+                self.a.copy_into(r.split_at_mut(self.a.len()).0);
+              } else {
+                self.a.write_into(*r);
+              }
             }
             if needs_half(self.mode) {
               half = compare_half::<SIGNED, SIGNED>(self.a, self.b);
@@ -4993,9 +5056,11 @@ macro_rules! limb_layer {
           DivKind::Equal => {
             if let Some(ref mut q) = self.q {
               q[0] = 1;
-              clear(q.split_at_mut(1).1);
+              if !ZEROED {
+                clear(q.split_at_mut(1).1);
+              }
             }
-            if let Some(ref mut r) = self.r {
+            if !ZEROED && let Some(ref mut r) = self.r {
               clear(*r);
             }
             true
@@ -5003,11 +5068,11 @@ macro_rules! limb_layer {
           DivKind::Word => {
             let d = self.b.limb(0);
             let rem = if let Some(ref mut q) = self.q {
-              divide_word::<SIGNED, true, false>(*q, self.a, d).0
+              divide_word::<SIGNED, true, false, ZEROED>(*q, self.a, d).0
             } else if matches!(self.mode, DivMode::Round(
               RoundingMode::HalfEven | RoundingMode::Up05
             )) {
-              let (rem, digit) = divide_word::<SIGNED, false, true>(&mut [], self.a, d);
+              let (rem, digit) = divide_word::<SIGNED, false, true, false>(&mut [], self.a, d);
               last = digit;
               rem
             } else {
@@ -5015,7 +5080,9 @@ macro_rules! limb_layer {
             };
             if let Some(ref mut r) = self.r {
               r[0] = rem;
-              clear(r.split_at_mut(1).1);
+              if !ZEROED {
+                clear(r.split_at_mut(1).1);
+              }
             }
             if needs_half(self.mode) {
               half = if rem < d - rem { Ordering::Less }
@@ -5054,17 +5121,24 @@ macro_rules! limb_layer {
       last
     }
 
-    /// STORE and DIGIT are compile-time choices. No destination test,
+    /// STORE, DIGIT and ZEROED are compile-time choices. No destination test,
     /// decimal reduction or sign conversion survives inside an unsigned
     /// quotient loop. `value` can have leading zero limbs.
     #[inline]
-    const fn divide_word<const SIGNED: bool, const STORE: bool, const DIGIT: bool>(
+    const fn divide_word<
+      const SIGNED: bool,
+      const STORE: bool,
+      const DIGIT: bool,
+      const ZEROED: bool,
+    >(
       out: &mut [Limb], value: MagSlice<'_, SIGNED>, divisor: Limb,
     ) -> (Limb, Limb) {
       let len = value.len();
       let q = if STORE {
         let (q, padding) = out.split_at_mut(len);
-        clear(padding);
+        if !ZEROED {
+          clear(padding);
+        }
         q
       } else {
         out
@@ -5142,12 +5216,15 @@ macro_rules! limb_layer {
       if omit && pair == 4 { 5 } else { pair }
     }
 
-    impl<const N: usize, const SIGNED: bool> Division<'_, '_, N, SIGNED> {
+    impl<const N: usize, const SIGNED: bool, const ZEROED: bool>
+      Division<'_, '_, N, SIGNED, ZEROED>
+    {
       /// The shift preserves exactness and the comparison with half the
       /// divisor. Only a requested remainder is shifted back.
+      #[inline]
       const fn normalized(
-        mut self, rem: &[Limb], dp: &[Limb], shift: u32, last: Limb,
-      ) -> DivFlags {
+        &mut self, rem: &[Limb], dp: &[Limb], shift: u32, last: Limb,
+      ) -> (bool, Ordering, Limb) {
         let exact = zero_limbs(rem) == rem.len();
         let half = if !exact && needs_half(self.mode) {
           compare_half::<false, false>(MagSlice::plain(rem), MagSlice::plain(dp))
@@ -5156,16 +5233,19 @@ macro_rules! limb_layer {
         };
         if let Some(ref mut r) = self.r {
           let (low, padding) = r.split_at_mut(rem.len());
-          shift_right_into(low, rem, 0, shift);
-          clear(padding);
+          right_shift_run(low, rem, 0, shift);
+          if !ZEROED {
+            clear(padding);
+          }
         }
-        self.finish(exact, half, last)
+        (exact, half, last)
       }
 
       /// Schoolbook leaves the low quotient digits in the high part
       /// of np. The halves kernel needs a distinct output even when
       /// the caller will discard those digits.
-      const fn long_in(mut self, work: &mut [Limb], t: Thresholds) -> DivFlags {
+      #[inline]
+      const fn long_in_raw(&mut self, work: &mut [Limb], t: Thresholds) -> (bool, Ordering, Limb) {
         let (ln, dn) = (self.a.len(), self.b.len());
         debug_assert!(ln >= dn && dn >= 2 && work.len() >= self.need(t));
         let (np, rest) = work.split_at_mut(ln + 1);
@@ -5179,7 +5259,13 @@ macro_rules! limb_layer {
         let (np, _) = np.split_at_mut(nn);
         let qn = nn - dn;
         let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
-        let halves = halves_for(ln, dn, t);
+        let halves = if const { N < 2 * THRESHOLDS.division_halves }
+          && t.division_halves >= THRESHOLDS.division_halves
+        {
+          false
+        } else {
+          halves_for(ln, dn, t)
+        };
         let high = if halves {
           if let Some(ref mut q) = self.q {
             divide_by_halves(q.split_at_mut(qn).0, np, dp, v, scratch, t)
@@ -5195,7 +5281,9 @@ macro_rules! limb_layer {
             copy_limbs(q.split_at_mut(qn).0, np.split_at(dn).1);
           }
           q[qn] = high;
-          clear(q.split_at_mut(qn + 1).1);
+          if !ZEROED {
+            clear(q.split_at_mut(qn + 1).1);
+          }
         }
         let last = if self.q.is_none() {
           let low = if halves { scratch.split_at(qn).0 } else { np.split_at(dn).1 };
@@ -5206,10 +5294,16 @@ macro_rules! limb_layer {
         self.normalized(np.split_at(dn).0, dp, shift, last)
       }
 
+      #[cfg(test)]
+      const fn long_in(mut self, work: &mut [Limb], t: Thresholds) -> DivFlags {
+        let (exact, half, last) = self.long_in_raw(work, t);
+        self.finish(exact, half, last)
+      }
+
       /// Each array fits separately. Keep the normalization carry in a
       /// scalar and consume that window first, even for a full dividend.
       #[inline(never)]
-      const fn single(mut self) -> DivFlags {
+      const fn single_raw(&mut self) -> (bool, Ordering, Limb) {
         let (ln, dn) = (self.a.len(), self.b.len());
         let mut numerator = [0; N];
         let mut divisor = [0; N];
@@ -5232,7 +5326,9 @@ macro_rules! limb_layer {
           let qn = ln - dn;
           copy_limbs(q.split_at_mut(qn).0, np.split_at(dn).1);
           q[qn] = high;
-          clear(q.split_at_mut(qn + 1).1);
+          if !ZEROED {
+            clear(q.split_at_mut(qn + 1).1);
+          }
         }
         let last = if self.q.is_none() {
           quotient_digit(np.split_at(dn).1, high, self.mode)
@@ -5242,21 +5338,41 @@ macro_rules! limb_layer {
         self.normalized(np.split_at(dn).0, dp, shift, last)
       }
 
+      #[cfg(test)]
+      const fn single(mut self) -> DivFlags {
+        let (exact, half, last) = self.single_raw();
+        self.finish(exact, half, last)
+      }
+
       #[inline(never)]
-      const fn local(self, need: usize, t: Thresholds) -> DivFlags {
+      const fn local_fast(&mut self, need: usize) -> (bool, Ordering, Limb) {
         let mut buf = [0; LOCAL_LIMBS];
-        self.long_in(buf.split_at_mut(need).0, t)
+        self.long_in_raw(buf.split_at_mut(need).0, THRESHOLDS)
+      }
+
+      #[inline(never)]
+      const fn local_plain(&mut self, need: usize) -> (bool, Ordering, Limb) {
+        let mut buf = [0; LOCAL_LIMBS];
+        self.long_in_raw(buf.split_at_mut(need).0, PLAIN)
+      }
+
+      #[cfg(test)]
+      #[inline(never)]
+      const fn local(mut self, need: usize, t: Thresholds) -> DivFlags {
+        let mut buf = [0; LOCAL_LIMBS];
+        let (exact, half, last) = self.long_in_raw(buf.split_at_mut(need).0, t);
+        self.finish(exact, half, last)
       }
 
       #[cfg(not(target_pointer_width = "16"))]
       #[inline(never)]
-      const fn arrays<const K: usize>(self) -> DivFlags {
+      const fn arrays<const K: usize>(&mut self) -> (bool, Ordering, Limb) {
         let mut buf = [[0; N]; K];
-        self.long_in(buf.as_flattened_mut(), THRESHOLDS)
+        self.long_in_raw(buf.as_flattened_mut(), THRESHOLDS)
       }
 
       #[inline]
-      const fn on_stack(self) -> DivFlags {
+      const fn on_stack(mut self) -> DivFlags {
         const {
           let pair = division_arrays(N, false).saturating_mul(N);
           let omitted = division_arrays(N, true).saturating_mul(N);
@@ -5264,16 +5380,25 @@ macro_rules! limb_layer {
           assert!(division_bound(N, true, THRESHOLDS) <= omitted);
         }
         let count = division_arrays(N, self.q.is_none());
-        if const {
+        let (exact, half, last) = if const {
           cfg!(target_pointer_width = "16")
             || division_arrays(N, false).saturating_mul(N) > LOCAL_LIMBS
         } || (self.q.is_none() && const { division_arrays(N, true).saturating_mul(N) > LOCAL_LIMBS })
         {
           let need = self.need(THRESHOLDS);
           if need <= LOCAL_LIMBS {
-            return self.local(need, THRESHOLDS);
+            let res = self.local_fast(need);
+            return self.finish(res.0, res.1, res.2);
           }
-        }
+          self.on_stack_wide(count)
+        } else {
+          self.on_stack_wide(count)
+        };
+        self.finish(exact, half, last)
+      }
+
+      #[inline]
+      const fn on_stack_wide(&mut self, count: usize) -> (bool, Ordering, Limb) {
         #[cfg(not(target_pointer_width = "16"))]
         {
           if const { div_rem_arrays(N) == 3 && arrays_fit_object(3, N) } {
@@ -5286,44 +5411,59 @@ macro_rules! limb_layer {
             return self.arrays::<5>();
           }
         }
+        #[cfg(target_pointer_width = "16")]
+        let _ = count;
         let plain = self.need(PLAIN);
         if plain <= LOCAL_LIMBS {
-          return self.local(plain, PLAIN);
+          return self.local_plain(plain);
         }
-        self.single()
+        self.single_raw()
       }
     }
 
     #[inline]
-    const fn division_request<'a, 'o, const N: usize, const SIGNED: bool>(
+    const fn division_request<'a, 'o, const N: usize, const SIGNED: bool, const ZEROED: bool>(
       q: Option<&'o mut [Limb; N]>, r: Option<&'o mut [Limb; N]>,
       lhs: &'a [Limb; N], rhs: &'a [Limb; N], plan: DivPlan, mode: DivMode,
-    ) -> Division<'a, 'o, N, SIGNED> {
+    ) -> Division<'a, 'o, N, SIGNED, ZEROED> {
       Division { a: div_view::<SIGNED>(lhs, plan.lhs), b: div_view::<SIGNED>(rhs, plan.rhs), q, r, mode }
     }
 
     #[inline(always)]
-    pub(crate) const fn division_into<const N: usize, const SIGNED: bool>(
+    pub(crate) const fn division_into<
+      const N: usize,
+      const SIGNED: bool,
+      const ZEROED: bool,
+    >(
       q: Option<&mut [Limb; N]>, r: Option<&mut [Limb; N]>,
       lhs: &[Limb; N], rhs: &[Limb; N], plan: DivPlan, mode: DivMode,
     ) -> DivFlags {
-      let request = division_request::<N, SIGNED>(q, r, lhs, rhs, plan, mode);
+      let request = division_request::<N, SIGNED, ZEROED>(q, r, lhs, rhs, plan, mode);
       request.dispatch(plan.kind)
     }
 
     #[inline(always)]
-    pub(crate) fn division_into_at<const N: usize, const SIGNED: bool>(
+    pub(crate) fn division_into_at<
+      const N: usize,
+      const SIGNED: bool,
+      const ZEROED: bool,
+    >(
       q: Option<&mut [Limb; N]>, r: Option<&mut [Limb; N]>,
       lhs: &[Limb; N], rhs: &[Limb; N], plan: DivPlan, mode: DivMode, place: Work,
     ) -> DivFlags {
-      let request = division_request::<N, SIGNED>(q, r, lhs, rhs, plan, mode);
+      let request = division_request::<N, SIGNED, ZEROED>(q, r, lhs, rhs, plan, mode);
       #[cfg(any(feature = "std", feature = "alloc"))]
-      if place.is_heap() && matches!(plan.kind, DivKind::Long)
-        && spills(division_arrays(N, request.q.is_none()), N)
+      if place.is_heap()
+        && matches!(plan.kind, DivKind::Long)
+        && (const { spills(div_rem_arrays(N), N) }
+          || (request.q.is_none() && const { spills(division_arrays(N, true), N) }))
       {
         let need = request.need(THRESHOLDS);
         if fits_allocation(need, isize::MAX as usize) {
-          return with_work(need, |work| request.long_in(work, THRESHOLDS));
+          let mut request = request;
+          let (exact, half, last) =
+            with_work(need, |work| request.long_in_raw(work, THRESHOLDS));
+          return request.finish(exact, half, last);
         }
       }
       #[cfg(not(any(feature = "std", feature = "alloc")))]
@@ -5398,9 +5538,7 @@ macro_rules! limb_layer {
       ln: usize,
       dn: usize,
     ) -> ([Limb; N], [Limb; N]) {
-      if dn == 0 {
-        panic!("attempt to divide by zero");
-      }
+      debug_assert!(dn >= 1);
       if dn == 1 {
         let (quotient, remainder) = div_rem_limb_below(lhs, ln, rhs[0]);
         let mut wide = [0; N];
@@ -5491,24 +5629,39 @@ macro_rules! limb_layer {
     }
 
     /// Unsigned quotient and remainder on magnitudes for widths up to 512 bits.
-    /// Requires `N >= 1` and `rhs != 0`.
+    /// Requires `N >= 2` and `dn >= 1`.
     #[inline]
     const fn small_div_rem<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
+      ln: usize,
+      dn: usize,
     ) -> ([Limb; N], [Limb; N]) {
-      if const { N == 1 } {
-        let mut q = [0; N];
-        let mut r = [0; N];
-        q[0] = lhs[0] / rhs[0];
-        r[0] = lhs[0] % rhs[0];
-        return (q, r);
-      }
-      let (ln, dn) = (significant_limbs(lhs), significant_limbs(rhs));
       if !small_div_rem_takes_work(lhs, rhs, ln, dn) {
         return small_div_rem_short(lhs, rhs, ln, dn);
       }
       small_div_rem_work(lhs, rhs, ln, dn)
+    }
+
+    #[inline]
+    const fn round_small_quotient<const N: usize>(
+      q: &mut [Limb; N],
+      r: &[Limb; N],
+      d: &[Limb; N],
+      negative: bool,
+      rm: RoundingMode,
+    ) -> bool {
+      let half = if needs_half(DivMode::Round(rm)) {
+        compare_half::<false, false>(MagSlice::plain(r), MagSlice::plain(d))
+      } else {
+        Ordering::Less
+      };
+      let away = round_increment(q.as_slice(), negative, rm, half);
+      if away {
+        let carry = increment(q, 1);
+        debug_assert!(!carry);
+      }
+      away
     }
 
     /// Signed or unsigned division on small arrays up to 512 bits, matching `division_into`.
@@ -5561,11 +5714,36 @@ macro_rules! limb_layer {
         r_arr[0] = r;
         return Ok((q_arr, r_arr, DivFlags { exact, away }));
       }
-      if is_zero(rhs) {
-        return Err(DivError::Zero);
+      if !SIGNED {
+        // When the top limb of `lhs` is below `rhs`, `rhs` is nonzero and `lhs < rhs`.
+        if let (Some(&a_top), Some(&b_top)) = (lhs.last(), rhs.last())
+          && a_top < b_top
+        {
+          let exact = is_zero(lhs);
+          let mut q = [0; N];
+          let away = if !exact && let DivMode::Round(rm) = mode {
+            round_small_quotient(&mut q, lhs, rhs, false, rm)
+          } else {
+            false
+          };
+          return Ok((q, *lhs, DivFlags { exact, away }));
+        }
+        let dn = significant_limbs(rhs);
+        if dn == 0 {
+          return Err(DivError::Zero);
+        }
+        let ln = significant_limbs(lhs);
+        let (mut q, r) = small_div_rem(lhs, rhs, ln, dn);
+        let exact = is_zero(&r);
+        let away = if !exact && let DivMode::Round(rm) = mode {
+          round_small_quotient(&mut q, &r, rhs, false, rm)
+        } else {
+          false
+        };
+        return Ok((q, r, DivFlags { exact, away }));
       }
-      let a_neg = SIGNED && limbs_fill(lhs, true) != 0;
-      let b_neg = SIGNED && limbs_fill(rhs, true) != 0;
+      let a_neg = limbs_fill(lhs, true) != 0;
+      let b_neg = limbs_fill(rhs, true) != 0;
       let a_mag = if a_neg {
         let mut m = *lhs;
         negate_in_place(&mut m);
@@ -5580,29 +5758,27 @@ macro_rules! limb_layer {
       } else {
         *rhs
       };
-      if a_neg && b_neg && is_one(&b_mag) {
-        let ln = significant_limbs(&a_mag);
-        if significant_bits(&a_mag, ln) == bits as u64 {
-          return Err(DivError::Overflow);
-        }
+      let dn = significant_limbs(&b_mag);
+      if dn == 0 {
+        return Err(DivError::Zero);
       }
-      let (mut q, mut r) = small_div_rem(&a_mag, &b_mag);
+      let ln = significant_limbs(&a_mag);
+      if a_neg && b_neg && dn == 1 && b_mag[0] == 1 && significant_bits(&a_mag, ln) == bits as u64 {
+        return Err(DivError::Overflow);
+      }
+      let (mut q, mut r) = small_div_rem(&a_mag, &b_mag, ln, dn);
       let exact = is_zero(&r);
-      let euclid = SIGNED && matches!(mode, DivMode::Euclid) && a_neg && !exact;
-      let negative = SIGNED && (a_neg != b_neg);
-      let mut away = euclid;
-      if let (false, DivMode::Round(rm)) = (exact, mode) {
-        let half = if needs_half(mode) {
-          compare_half::<false, false>(MagSlice::plain(&r), MagSlice::plain(&b_mag))
-        } else {
-          Ordering::Less
-        };
-        away = round_increment(q.as_slice(), negative, rm, half);
-      }
-      if away {
+      let euclid = matches!(mode, DivMode::Euclid) && a_neg && !exact;
+      let negative = a_neg != b_neg;
+      let away = if euclid {
         let carry = increment(&mut q, 1);
         debug_assert!(!carry);
-      }
+        true
+      } else if !exact && let DivMode::Round(rm) = mode {
+        round_small_quotient(&mut q, &r, &b_mag, negative, rm)
+      } else {
+        false
+      };
       if negative {
         negate_in_place(&mut q);
       }
@@ -5675,7 +5851,9 @@ macro_rules! limb_layer {
         Err(DivError::Overflow) => return Some((*lhs, false)),
       };
       let mut out = [0; N];
-      let flags = division_into::<N, SIGNED>(None, Some(&mut out), lhs, rhs, plan, DivMode::Multiple);
+      let flags = division_into::<N, SIGNED, true>(
+        None, Some(&mut out), lhs, rhs, plan, DivMode::Multiple,
+      );
       let overflow = finish_multiple::<N, SIGNED>(&mut out, lhs, rhs, bits, plan, flags.exact);
       Some((out, overflow))
     }
@@ -5693,7 +5871,7 @@ macro_rules! limb_layer {
       }
       let plan = division_plan::<N, SIGNED>(lhs, rhs, bits)?;
       let mut out = [0; N];
-      division_into_at::<N, SIGNED>(Some(&mut out), None, lhs, rhs, plan, mode, place);
+      division_into_at::<N, SIGNED, true>(Some(&mut out), None, lhs, rhs, plan, mode, place);
       Ok(out)
     }
 
@@ -5710,7 +5888,7 @@ macro_rules! limb_layer {
       }
       let plan = division_plan::<N, SIGNED>(lhs, rhs, bits)?;
       let mut out = [0; N];
-      division_into_at::<N, SIGNED>(None, Some(&mut out), lhs, rhs, plan, mode, place);
+      division_into_at::<N, SIGNED, true>(None, Some(&mut out), lhs, rhs, plan, mode, place);
       Ok(out)
     }
 
@@ -5727,9 +5905,17 @@ macro_rules! limb_layer {
         return small_division::<N, SIGNED>(lhs, rhs, bits, mode).map(|(q, r, _)| (q, r));
       }
       let plan = division_plan::<N, SIGNED>(lhs, rhs, bits)?;
-      let (mut q, mut r) = ([0; N], [0; N]);
-      division_into_at::<N, SIGNED>(Some(&mut q), Some(&mut r), lhs, rhs, plan, mode, place);
-      Ok((q, r))
+      let mut pair = ([0; N], [0; N]);
+      division_into_at::<N, SIGNED, true>(
+        Some(&mut pair.0),
+        Some(&mut pair.1),
+        lhs,
+        rhs,
+        plan,
+        mode,
+        place,
+      );
+      Ok(pair)
     }
 
     #[inline]
@@ -5745,7 +5931,7 @@ macro_rules! limb_layer {
       }
       let plan = division_plan::<N, SIGNED>(lhs, rhs, bits)?;
       let mut q = [0; N];
-      let flags = division_into_at::<N, SIGNED>(
+      let flags = division_into_at::<N, SIGNED, true>(
         Some(&mut q),
         None,
         lhs,
@@ -5778,7 +5964,7 @@ macro_rules! limb_layer {
         Err(DivError::Overflow) => return Some(*lhs),
       };
       let mut out = [0; N];
-      let flags = division_into_at::<N, SIGNED>(
+      let flags = division_into_at::<N, SIGNED, true>(
         None,
         Some(&mut out),
         lhs,
@@ -5809,9 +5995,9 @@ macro_rules! limb_layer {
       };
       let mut out = [0; N];
       let flags = if REM {
-        division_into::<N, SIGNED>(None, Some(&mut out), lhs, rhs, plan, mode)
+        division_into::<N, SIGNED, true>(None, Some(&mut out), lhs, rhs, plan, mode)
       } else {
-        division_into::<N, SIGNED>(Some(&mut out), None, lhs, rhs, plan, mode)
+        division_into::<N, SIGNED, true>(Some(&mut out), None, lhs, rhs, plan, mode)
       };
       Ok((out, flags))
     }
@@ -5829,9 +6015,11 @@ macro_rules! limb_layer {
         Ok(plan) => plan,
         Err(error) => return Err(error),
       };
-      let (mut q, mut r) = ([0; N], [0; N]);
-      let flags = division_into::<N, SIGNED>(Some(&mut q), Some(&mut r), lhs, rhs, plan, mode);
-      Ok((q, r, flags.away))
+      let mut pair = ([0; N], [0; N]);
+      let flags = division_into::<N, SIGNED, true>(
+        Some(&mut pair.0), Some(&mut pair.1), lhs, rhs, plan, mode,
+      );
+      Ok((pair.0, pair.1, flags.away))
     }
 
     /// The caller supplies a nonzero divisor and a representable result.
@@ -10783,7 +10971,9 @@ macro_rules! limb_layer {
         };
       }
       match division_plan::<N, false>(lhs, rhs, 0) {
-        Ok(plan) => division_into::<N, false>(None, None, lhs, rhs, plan, DivMode::Truncate).exact,
+        Ok(plan) => {
+          division_into::<N, false, true>(None, None, lhs, rhs, plan, DivMode::Truncate).exact
+        }
         Err(_) => is_zero(lhs),
       }
     }
@@ -10800,7 +10990,8 @@ macro_rules! limb_layer {
       }
       match division_plan::<N, false>(lhs, rhs, 0) {
         Ok(plan) => {
-          division_into_at::<N, false>(None, None, lhs, rhs, plan, DivMode::Truncate, place).exact
+          division_into_at::<N, false, true>(None, None, lhs, rhs, plan, DivMode::Truncate, place)
+            .exact
         }
         Err(_) => is_zero(lhs),
       }
@@ -14247,7 +14438,7 @@ macro_rules! limb_layer {
       divisor: Limb,
     ) -> Limb {
       debug_assert!(divisor != 0, "attempt to divide by zero");
-      divide_word::<SIGNED, false, false>(&mut [], value, divisor).0
+      divide_word::<SIGNED, false, false, false>(&mut [], value, divisor).0
     }
 
     /// The magnitude `value` modulo a nonzero single limb `divisor`, without a division where it is

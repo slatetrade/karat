@@ -155,7 +155,7 @@ macro_rules! limb_layer_tests {
       work: &mut [Limb], t: Thresholds,
     ) -> ([Limb; N], [Limb; N]) {
       let (mut q, mut r) = ([Limb::MAX; N], [Limb::MAX; N]);
-      Division::<N, false> {
+      Division::<N, false, false> {
         a: MagSlice::plain(&lhs[..ln]), b: MagSlice::plain(&rhs[..dn]),
         q: Some(&mut q), r: Some(&mut r), mode: DivMode::Truncate,
       }.long_in(work, t);
@@ -166,7 +166,7 @@ macro_rules! limb_layer_tests {
       lhs: &[Limb; N], rhs: &[Limb; N], ln: usize, dn: usize, need: usize, t: Thresholds,
     ) -> ([Limb; N], [Limb; N]) {
       let (mut q, mut r) = ([Limb::MAX; N], [Limb::MAX; N]);
-      Division::<N, false> {
+      Division::<N, false, false> {
         a: MagSlice::plain(&lhs[..ln]), b: MagSlice::plain(&rhs[..dn]),
         q: Some(&mut q), r: Some(&mut r), mode: DivMode::Truncate,
       }.local(need, t);
@@ -177,7 +177,7 @@ macro_rules! limb_layer_tests {
       lhs: &[Limb; N], rhs: &[Limb; N], ln: usize, dn: usize,
     ) -> ([Limb; N], [Limb; N]) {
       let (mut q, mut r) = ([Limb::MAX; N], [Limb::MAX; N]);
-      Division::<N, false> {
+      Division::<N, false, false> {
         a: MagSlice::plain(&lhs[..ln]), b: MagSlice::plain(&rhs[..dn]),
         q: Some(&mut q), r: Some(&mut r), mode: DivMode::Truncate,
       }.single();

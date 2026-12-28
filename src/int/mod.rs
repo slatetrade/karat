@@ -2831,7 +2831,7 @@ macro_rules! wide {
         Ok(plan) => plan,
         Err(_) => panic!("attempt to divide by zero"),
       };
-      super::unsigned::b64::division_into::<$limbs, $signed>(
+      super::unsigned::b64::division_into::<$limbs, $signed, true>(
         None,
         None,
         a,
