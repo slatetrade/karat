@@ -22,7 +22,7 @@ help: the following other types implement trait `Div<Rhs>`
 ...
   | / division_operator!(
   | |   Int: IntRepr, IntReprMut;
-  | |   Div div, DivAssign div_assign, strict_div; 0, div_by_zero, div
+  | |   Div div, DivAssign div_assign, strict_div; quotient_bits, div_by_zero, div
   | | );
   | |_- in this macro invocation
   = note: this error originates in the macro `division_operator` (in Nightly builds, run with -Z macro-backtrace for more info)
