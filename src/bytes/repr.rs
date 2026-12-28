@@ -4,7 +4,7 @@
 use core::{cmp::Ordering, hint::black_box};
 
 use super::{ParseBytesError, TryFromSliceError};
-use crate::{integer::byte_count, layout::Token};
+use crate::{int::input::hex_eight, integer::byte_count, layout::Token};
 
 pub(crate) use sealed::BytesCore;
 pub(super) use sealed::{BytesCoreMut, InlineBytesConsts};
@@ -279,6 +279,30 @@ const fn decode_hex_byte(hi: u8, lo: u8) -> u8 {
   (h << 4) | l
 }
 
+/// The value of up to 32 validated digits, most significant first.
+#[inline(always)]
+const fn decode_hex_group(digits: &[u8]) -> u128 {
+  let (groups, tail) = digits.as_chunks::<8>();
+  let mut value = 0u128;
+  let mut i = 0;
+  while i < groups.len() {
+    let Some(word) = hex_eight(u64::from_be_bytes(groups[i])) else {
+      return 0;
+    };
+    value = (value << 32) | word as u128;
+    i += 1;
+  }
+  let mut i = 0;
+  while i < tail.len() {
+    let Some(nibble) = decode_hex_nibble(tail[i]) else {
+      return 0;
+    };
+    value = (value << 4) | nibble as u128;
+    i += 1;
+  }
+  value
+}
+
 /// Returns the next hexadecimal nibble in `bytes` starting at `i` (skipping `_` separators) and
 /// the index immediately after it.
 #[inline]
@@ -304,6 +328,7 @@ pub(crate) const fn next_hex_byte(bytes: &[u8], i: usize) -> (u8, usize) {
 
 /// Validates a hexadecimal string with optional `0x` or `0X` prefix and exact `2 * ceil(bits / 8)`
 /// ASCII hex digits, checking rules in order: `Length`, `InvalidDigit`, `Overflow`.
+#[inline]
 pub(crate) const fn check_hex_str(src: &str, bits: u32) -> Result<&[u8], ParseBytesError> {
   let digits = match src.as_bytes() {
     [b'0', b'x' | b'X', rest @ ..] => rest,
@@ -313,9 +338,17 @@ pub(crate) const fn check_hex_str(src: &str, bits: u32) -> Result<&[u8], ParseBy
   if (digits.len() as u64) != expected {
     return Err(ParseBytesError::Length);
   }
+  let (groups, tail) = digits.as_chunks::<8>();
   let mut i = 0;
-  while i < digits.len() {
-    if decode_hex_nibble(digits[i]).is_none() {
+  while i < groups.len() {
+    if hex_eight(u64::from_be_bytes(groups[i])).is_none() {
+      return Err(ParseBytesError::InvalidDigit);
+    }
+    i += 1;
+  }
+  let mut i = 0;
+  while i < tail.len() {
+    if decode_hex_nibble(tail[i]).is_none() {
       return Err(ParseBytesError::InvalidDigit);
     }
     i += 1;
@@ -346,17 +379,7 @@ macro_rules! native_bytes_repr {
 
       #[inline]
       pub(crate) const fn from_hex_digits(digits: &[u8]) -> $native {
-        let mut out: $native = 0;
-        let mut i = 0;
-        while i < digits.len() {
-          let nibble = match decode_hex_nibble(digits[i]) {
-            Some(v) => v as $native,
-            None => 0,
-          };
-          out = (out << 4) | nibble;
-          i += 1;
-        }
-        out
+        decode_hex_group(digits) as $native
       }
 
       #[inline]
@@ -961,47 +984,41 @@ macro_rules! array_bytes_repr {
         out
       }
 
+      #[inline(always)]
+      const fn write_hex_group(out: &mut [$limb], digits: &[u8]) {
+        let value = decode_hex_group(digits);
+        let mut i = 0;
+        while i < out.len() {
+          out[out.len() - 1 - i] = (value >> (i * WORD_BITS as usize)) as $limb;
+          i += 1;
+        }
+      }
+
       #[inline]
       pub(in crate::bytes) const fn from_hex_digits_into<const N: usize>(
         out: &mut [$limb; N],
         digits: &[u8],
       ) {
-        let bytes = digits.len() / 2;
-        if bytes == 0 {
-          let mut i = 0;
-          while i < N {
-            out[i] = 0;
-            i += 1;
-          }
-          return;
+        // Group the smaller limbs so each full group has 8, 16 or 32 digits.
+        // Counting from the right leaves only the leading group short.
+        const WORDS: usize = 4usize.div_ceil(WORD_BYTES);
+        const DIGITS: usize = 2 * WORDS * WORD_BYTES;
+        let (head, groups) = digits.as_rchunks::<DIGITS>();
+        let (prefix, full) = out.split_at_mut(N - groups.len() * WORDS);
+        let spare = prefix.len() - head.len().div_ceil(2 * WORD_BYTES);
+        let mut i = 0;
+        while i < spare {
+          prefix[i] = 0;
+          i += 1;
         }
-        let skip = N * WORD_BYTES - bytes;
-        let (first_w, first_b) = word_and_byte(skip);
-        let mut w = 0;
-        while w < first_w {
-          out[w] = 0;
-          w += 1;
+        if !head.is_empty() {
+          write_hex_group(prefix.split_at_mut(spare).1, head);
         }
-        let mut pos = 0usize;
-        let mut first_buf = [0u8; WORD_BYTES];
-        let mut b = first_b;
-        while b < WORD_BYTES {
-          first_buf[b] = decode_hex_byte(digits[pos], digits[pos + 1]);
-          pos += 2;
-          b += 1;
-        }
-        out[first_w] = <$limb>::from_be_bytes(first_buf);
-        let mut w = first_w + 1;
-        while w < N {
-          let mut buf = [0u8; WORD_BYTES];
-          let mut j = 0;
-          while j < WORD_BYTES {
-            buf[j] = decode_hex_byte(digits[pos], digits[pos + 1]);
-            pos += 2;
-            j += 1;
-          }
-          out[w] = <$limb>::from_be_bytes(buf);
-          w += 1;
+        let (words, _) = full.as_chunks_mut::<WORDS>();
+        let mut i = 0;
+        while i < groups.len() {
+          write_hex_group(&mut words[i], &groups[i]);
+          i += 1;
         }
       }
 
@@ -1336,8 +1353,17 @@ macro_rules! array_bytes_repr {
         bits
       }
 
+      #[inline(always)]
+      const fn clear<const N: usize>(out: &mut [$limb; N]) {
+        let mut i = 0;
+        while i < N {
+          out[i] = 0;
+          i += 1;
+        }
+      }
+
       /// Writes `words << rhs`, cut to `bits` bits, overwriting every word of `out`.
-      #[inline]
+      #[inline(always)]
       pub(in crate::bytes) const fn shl_into<const N: usize>(
         out: &mut [$limb; N],
         words: &[$limb; N],
@@ -1345,14 +1371,25 @@ macro_rules! array_bytes_repr {
         bits: u32,
       ) {
         if rhs >= bits {
-          let mut i = 0;
-          while i < N {
-            out[i] = 0;
-            i += 1;
-          }
+          clear(out);
           return;
         }
         let (skip, shift) = ((rhs / WORD_BITS) as usize, rhs % WORD_BITS);
+        // A fixed-size clear leaves just the shift loop with an upper bound of N.
+        // For long arrays, write only the vacated words after the shift.
+        if const { N <= 32 } {
+          clear(out);
+          let mut i = 0;
+          while i + skip < N {
+            out[i] = words[i + skip] << shift;
+            if i + skip + 1 < N {
+              out[i] |= words[i + skip + 1] >> 1 >> (WORD_BITS - 1 - shift);
+            }
+            i += 1;
+          }
+          mask_top(out, bits);
+          return;
+        }
         let limit = N - skip;
         let mut i = 0;
         while i < limit {
@@ -1383,21 +1420,25 @@ macro_rules! array_bytes_repr {
         out
       }
 
-      /// Writes `words` shifted right by `skip` words and by `rhs` bits, fewer than a word has,
-      /// overwriting every word of `out`.
-      #[inline]
+      /// Writes `words` shifted right by `skip` words and `rhs` bits.
+      /// The caller has checked the shift, so `skip < N` and `rhs < WORD_BITS`.
+      #[inline(always)]
       const fn shr_words_into<const N: usize>(
         out: &mut [$limb; N],
         words: &[$limb; N],
         skip: usize,
         rhs: u32,
       ) {
-        let zero_end = if skip < N { skip } else { N };
-        let mut i = 0;
-        while i < zero_end {
-          out[i] = 0;
-          i += 1;
+        if const { N <= 8 } {
+          clear(out);
+        } else {
+          let mut i = 0;
+          while i < skip {
+            out[i] = 0;
+            i += 1;
+          }
         }
+        let mut i = skip;
         while i < N {
           let mut word = words[i - skip] >> rhs;
           if i > skip {
@@ -1409,7 +1450,7 @@ macro_rules! array_bytes_repr {
         }
       }
 
-      #[inline]
+      #[inline(always)]
       pub(in crate::bytes) const fn shr_into<const N: usize>(
         out: &mut [$limb; N],
         words: &[$limb; N],
@@ -1417,11 +1458,7 @@ macro_rules! array_bytes_repr {
         bits: u32,
       ) {
         if rhs >= bits {
-          let mut i = 0;
-          while i < N {
-            out[i] = 0;
-            i += 1;
-          }
+          clear(out);
           return;
         }
         shr_words_into(out, words, (rhs / WORD_BITS) as usize, rhs % WORD_BITS);
@@ -1436,6 +1473,21 @@ macro_rules! array_bytes_repr {
         let mut out = [0; N];
         shr_into(&mut out, words, rhs, bits);
         out
+      }
+
+      /// Shift a nonempty run, bringing the bits of `next` into its last word.
+      #[inline(always)]
+      const fn rotate_run(out: &mut [$limb], words: &[$limb], next: $limb, shift: u32) {
+        if shift == 0 {
+          out.copy_from_slice(words);
+          return;
+        }
+        let mut i = 0;
+        while i + 1 < words.len() {
+          out[i] = (words[i] << shift) | (words[i + 1] >> (WORD_BITS - shift));
+          i += 1;
+        }
+        out[i] = (words[i] << shift) | (next >> (WORD_BITS - shift));
       }
 
       #[inline]
@@ -1462,8 +1514,19 @@ macro_rules! array_bytes_repr {
           }
           return;
         }
-        let r = bits - n;
         let (l_skip, l_shift) = ((n / WORD_BITS) as usize, n % WORD_BITS);
+        // At full width the source runs to the end, then from the start.
+        // Split there to keep the wrap check out of both long loops.
+        if N > 32 && bits.is_multiple_of(WORD_BITS) && (bits / WORD_BITS) as u64 == N as u64 {
+          let (head, tail) = words.split_at(l_skip);
+          let (first, last) = out.split_at_mut(tail.len());
+          rotate_run(first, tail, words[0], l_shift);
+          if !head.is_empty() {
+            rotate_run(last, head, tail[0], l_shift);
+          }
+          return;
+        }
+        let r = bits - n;
         let (r_skip, r_shift) = ((r / WORD_BITS) as usize, r % WORD_BITS);
         let l_limit = N - l_skip;
         let (first, unused) = top_word::<N>(bits);
@@ -1717,24 +1780,44 @@ macro_rules! array_bytes_repr {
           from_le_words(word, bits)
         }
 
+        // For wide inline results, build in the return slot without first
+        // clearing a whole array. Small arrays can use the const kernels.
         #[inline]
         fn and(&self, rhs: &Self, _: Token) -> Self {
-          and(self, rhs)
+          if const { size_of::<Self>() > 512 } {
+            core::array::from_fn(|i| self[i] & rhs[i])
+          } else {
+            and(self, rhs)
+          }
         }
 
         #[inline]
         fn or(&self, rhs: &Self, _: Token) -> Self {
-          or(self, rhs)
+          if const { size_of::<Self>() > 512 } {
+            core::array::from_fn(|i| self[i] | rhs[i])
+          } else {
+            or(self, rhs)
+          }
         }
 
         #[inline]
         fn xor(&self, rhs: &Self, _: Token) -> Self {
-          xor(self, rhs)
+          if const { size_of::<Self>() > 512 } {
+            core::array::from_fn(|i| self[i] ^ rhs[i])
+          } else {
+            xor(self, rhs)
+          }
         }
 
         #[inline]
         fn not_bits(&self, bits: u32, _: Token) -> Self {
-          not_bits(self, bits)
+          if const { size_of::<Self>() > 512 } {
+            let mut out = core::array::from_fn(|i| !self[i]);
+            mask_top(&mut out, bits);
+            out
+          } else {
+            not_bits(self, bits)
+          }
         }
 
         #[inline]
@@ -1882,10 +1965,44 @@ macro_rules! array_bytes_repr {
       }
     }
 
-    /// Writes the words of the big-endian bytes `src` followed by `zeros` zero bytes into `out`,
-    /// overwriting every word.
-    #[inline]
+    /// Full words in wire order. The fixed trip count lets the byte swaps run in parallel.
+    #[inline(always)]
+    const fn read_words<const N: usize>(out: &mut [$limb; N], raw: &[[u8; WORD_BYTES]]) {
+      let mut i = 0;
+      while i < N {
+        out[i] = <$limb>::from_be_bytes(raw[i]);
+        i += 1;
+      }
+    }
+
+    /// Writes `src` followed by `zeros` zero bytes, overwriting every word of `out`.
+    #[inline(always)]
     pub(in crate::bytes) const fn from_be_slice_into<const N: usize>(
+      out: &mut [$limb; N],
+      src: &[u8],
+      zeros: usize,
+    ) {
+      if zeros == 0 && src.len() == N * WORD_BYTES {
+        read_words(out, src.as_chunks::<WORD_BYTES>().0);
+        return;
+      }
+      // Allow for the result array too when the box builder stages it on the stack.
+      const FLAT_BYTES: usize = if crate::WORK_STACK < 512 { crate::WORK_STACK / 2 } else { 256 };
+      if const { N <= FLAT_BYTES / WORD_BYTES } {
+        let mut raw = [[0u8; WORD_BYTES]; N];
+        let start = N * WORD_BYTES - zeros - src.len();
+        let (_, tail) = raw.as_flattened_mut().split_at_mut(start);
+        let (target, _) = tail.split_at_mut(src.len());
+        target.copy_from_slice(src);
+        read_words(out, &raw);
+        return;
+      }
+      read_padded_words(out, src, zeros);
+    }
+
+    /// With no room for a flat byte array, assemble the two boundary words separately.
+    #[inline]
+    const fn read_padded_words<const N: usize>(
       out: &mut [$limb; N],
       src: &[u8],
       zeros: usize,
@@ -2130,22 +2247,19 @@ mod tests {
 
   use super::*;
 
-  /// Verifies that every overwrite kernel of `array_bytes_repr!` overwrites every word of `out`,
-  /// including spare leading words and partial-width padding bits, starting from zeros, ones, and
-  /// alternating words.
-  #[test]
-  fn bytes_dirty_destinations() {
-    macro_rules! check_limb {
-      ($mod_name:ident, $limb:ty, $n:literal, $widths:expr) => {{
+  macro_rules! check_limb {
+    ($name:ident, $mod_name:ident, $limb:ty) => {
+      // Keep the arrays for each storage in their own frame in debug builds.
+      #[inline(never)]
+      fn $name<const N: usize>(widths: &[u32]) {
         const WORD_BITS: u32 = <$limb>::BITS;
         const WORD_BYTES: usize = size_of::<$limb>();
-        const TOTAL_BYTES: usize = $n * WORD_BYTES;
 
         let alt_lo = <$limb>::from_be_bytes([0x55; WORD_BYTES]);
         let alt_hi = <$limb>::from_be_bytes([0xaa; WORD_BYTES]);
-        let alternating: [$limb; $n] =
+        let alternating: [$limb; N] =
           core::array::from_fn(|i| if i.is_multiple_of(2) { alt_lo } else { alt_hi });
-        let dirty_patterns: [[$limb; $n]; 3] = [[0; $n], [<$limb>::MAX; $n], alternating];
+        let dirty_patterns = [[0; N], [<$limb>::MAX; N], alternating];
 
         let mut seed = 0x9e37_79b9_7f4a_7c15_u64 ^ u64::from(WORD_BITS);
         let mut next_byte = || -> u8 {
@@ -2155,32 +2269,36 @@ mod tests {
           seed as u8
         };
 
-        let mut raw_a = [0u8; TOTAL_BYTES];
-        let mut raw_b = [0u8; TOTAL_BYTES];
-        for slot in &mut raw_a {
+        let mut raw_a = [[0u8; WORD_BYTES]; N];
+        let mut raw_b = [[0u8; WORD_BYTES]; N];
+        for slot in raw_a.as_flattened_mut() {
           *slot = next_byte();
         }
-        for slot in &mut raw_b {
+        for slot in raw_b.as_flattened_mut() {
           *slot = next_byte();
         }
 
         let hex_table = b"0123456789abcdef";
-        let mut hex_buf = [0u8; 2 * TOTAL_BYTES];
+        let mut hex_buf = [[0u8; 2 * WORD_BYTES]; N];
+        let hex_buf = hex_buf.as_flattened_mut();
 
-        for &bits in $widths {
+        for &bits in widths {
           let bytes_len = byte_count(bits);
           let mut slice_a = raw_a;
           let mut slice_b = raw_b;
+          let start = N * WORD_BYTES - bytes_len;
+          let slice_a = &mut slice_a.as_flattened_mut()[start..];
+          let slice_b = &mut slice_b.as_flattened_mut()[start..];
           if !bits.is_multiple_of(8) {
             let mask = (1u8 << (bits % 8)) - 1;
-            slice_a[TOTAL_BYTES - bytes_len] &= mask;
-            slice_b[TOTAL_BYTES - bytes_len] &= mask;
+            slice_a[0] &= mask;
+            slice_b[0] &= mask;
           }
-          let a = $mod_name::from_be_slice::<$n>(&slice_a[TOTAL_BYTES - bytes_len..], 0);
-          let b = $mod_name::from_be_slice::<$n>(&slice_b[TOTAL_BYTES - bytes_len..], 0);
-          let zero_val: [$limb; $n] = [0; $n];
+          let a = $mod_name::from_be_slice::<N>(slice_a, 0);
+          let b = $mod_name::from_be_slice::<N>(slice_b, 0);
+          let zero_val: [$limb; N] = [0; N];
 
-          for (idx, &byte) in slice_a[TOTAL_BYTES - bytes_len..].iter().enumerate() {
+          for (idx, &byte) in slice_a.iter().enumerate() {
             hex_buf[2 * idx] = hex_table[usize::from(byte >> 4)];
             hex_buf[2 * idx + 1] = hex_table[usize::from(byte & 0x0f)];
           }
@@ -2192,6 +2310,7 @@ mod tests {
             WORD_BITS - 1,
             WORD_BITS,
             WORD_BITS + 1,
+            bits / 3,
             bits.saturating_sub(1),
             bits,
             bits.saturating_add(1),
@@ -2201,27 +2320,28 @@ mod tests {
           for &dirty in &dirty_patterns {
             let mut out = dirty;
             $mod_name::and_into(&mut out, &a, &b);
-            assert_eq!(out, $mod_name::and(&a, &b));
+            assert_eq!(out, BytesCore::and(&a, &b, Token::new()));
 
             out = dirty;
             $mod_name::or_into(&mut out, &a, &b);
-            assert_eq!(out, $mod_name::or(&a, &b));
+            assert_eq!(out, BytesCore::or(&a, &b, Token::new()));
 
             out = dirty;
             $mod_name::xor_into(&mut out, &a, &b);
-            assert_eq!(out, $mod_name::xor(&a, &b));
+            assert_eq!(out, BytesCore::xor(&a, &b, Token::new()));
 
             out = dirty;
             $mod_name::not_bits_into(&mut out, &a, bits);
-            assert_eq!(out, $mod_name::not_bits(&a, bits));
+            assert_eq!(out, BytesCore::not_bits(&a, bits, Token::new()));
 
             out = dirty;
             $mod_name::not_bits_into(&mut out, &zero_val, bits);
-            assert_eq!(out, $mod_name::not_bits(&zero_val, bits));
+            assert_eq!(out, BytesCore::not_bits(&zero_val, bits, Token::new()));
 
             out = dirty;
             $mod_name::from_hex_digits_into(&mut out, digits);
             assert_eq!(out, $mod_name::from_hex_digits(digits));
+            assert_eq!(out, a);
 
             if bits.is_multiple_of(8) {
               for byte in [0x00, 0x55, 0xaa, 0xff] {
@@ -2237,11 +2357,15 @@ mod tests {
 
             // Exercise `from_be_slice_into` with zero, partial, and maximum trailing zero padding.
             for &src_len in &[0, bytes_len.min(1), bytes_len / 2, bytes_len] {
-              let src = &slice_a[TOTAL_BYTES - src_len..];
+              let src = &slice_a[bytes_len - src_len..];
               for &zeros in &[0, (bytes_len - src_len) / 2, bytes_len - src_len] {
                 out = dirty;
                 $mod_name::from_be_slice_into(&mut out, src, zeros);
                 assert_eq!(out, $mod_name::from_be_slice(src, zeros));
+                let mut expected = [[0u8; WORD_BYTES]; N];
+                let end = N * WORD_BYTES - zeros;
+                expected.as_flattened_mut()[end - src_len..end].copy_from_slice(src);
+                assert_eq!(out.map(<$limb>::to_be_bytes), expected);
               }
             }
 
@@ -2282,6 +2406,12 @@ mod tests {
               out = dirty;
               $mod_name::rotate_left_into(&mut out, &a, n, bits);
               assert_eq!(out, $mod_name::rotate_left(&a, n, bits));
+              if bits != 0 {
+                let k = n % bits;
+                let hi = $mod_name::shl(&a, k, bits);
+                let lo = $mod_name::shr(&a, bits - k, bits);
+                assert_eq!(out, $mod_name::or(&hi, &lo));
+              }
 
               out = dirty;
               $mod_name::rotate_right_into(&mut out, &a, n, bits);
@@ -2295,30 +2425,50 @@ mod tests {
           );
           assert_eq!($mod_name::common_prefix_len(&a, &a, bits), bits);
         }
-      }};
+      }
+    };
+  }
+
+  /// Verifies that every overwrite kernel of `array_bytes_repr!` overwrites every word of `out`,
+  /// including spare leading words and partial-width padding bits, starting from zeros, ones, and
+  /// alternating words.
+  #[test]
+  fn bytes_dirty_destinations() {
+    check_limb!(check_u8, array_u8, u8);
+    check_limb!(check_u16, array_u16, u16);
+    check_limb!(check_u32, array_u32, u32);
+    check_limb!(check_u64, array_u64, u64);
+    check_limb!(check_u128, array_u128, u128);
+
+    check_u8::<0>(&[0]);
+    check_u16::<0>(&[0]);
+    check_u32::<0>(&[0]);
+    check_u64::<0>(&[0]);
+    check_u128::<0>(&[0]);
+    check_u8::<4>(&[0, 1, 7, 8, 9, 12, 16, 24, 31, 32]);
+    check_u8::<9>(&[33, 63, 64, 65, 72]);
+    check_u16::<3>(&[0, 1, 8, 12, 16, 17, 24, 32, 47, 48]);
+    check_u32::<3>(&[0, 1, 8, 31, 32, 33, 64, 65, 95, 96]);
+    check_u64::<1>(&[0, 1, 63, 64]);
+    check_u64::<3>(&[0, 1, 7, 8, 63, 64, 65, 127, 128, 160, 192]);
+    check_u128::<3>(&[0, 1, 7, 64, 65, 127, 128, 129, 160, 256, 384]);
+
+    check_u64::<4>(&[256]);
+    check_u64::<7>(&[448]);
+    check_u64::<8>(&[509, 512]);
+    check_u64::<9>(&[513, 576]);
+    check_u64::<15>(&[960]);
+    check_u64::<16>(&[1024]);
+    check_u64::<17>(&[1088]);
+    check_u64::<31>(&[1984]);
+    check_u64::<32>(&[2047, 2048]);
+    check_u64::<33>(&[2048, 2111, 2112]);
+    check_u64::<63>(&[4032]);
+    check_u64::<64>(&[4096]);
+    check_u64::<65>(&[0, 4093, 4160]);
+    if !cfg!(miri) {
+      check_u64::<1024>(&[65_536]);
     }
-
-    check_limb!(array_u8, u8, 0, &[0]);
-    check_limb!(array_u16, u16, 0, &[0]);
-    check_limb!(array_u32, u32, 0, &[0]);
-    check_limb!(array_u64, u64, 0, &[0]);
-    check_limb!(array_u128, u128, 0, &[0]);
-
-    check_limb!(array_u8, u8, 4, &[0, 1, 7, 8, 9, 12, 16, 24, 31, 32]);
-    check_limb!(array_u16, u16, 3, &[0, 1, 8, 12, 16, 17, 24, 32, 47, 48]);
-    check_limb!(array_u32, u32, 3, &[0, 1, 8, 31, 32, 33, 64, 65, 95, 96]);
-    check_limb!(
-      array_u64,
-      u64,
-      3,
-      &[0, 1, 7, 8, 63, 64, 65, 127, 128, 160, 192]
-    );
-    check_limb!(
-      array_u128,
-      u128,
-      3,
-      &[0, 1, 7, 64, 65, 127, 128, 129, 160, 256, 384]
-    );
   }
 
   #[cfg(any(feature = "std", feature = "alloc"))]
