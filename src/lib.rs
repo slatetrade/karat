@@ -526,14 +526,16 @@
 //!
 //! # Working space
 //!
-//! Wide-integer multiplication, division, remainder, exponentiation, greatest common divisor,
-//! least common multiple, extended greatest common divisor, `inv_ring`, the Montgomery products
-//! (`mul_redc`, `square_redc`, and their checked forms), and the arithmetic modulo a modulus of
-//! [`ModularOps`] allocate working space
+//! Wide-integer multiplication, division, remainder, exponentiation, roots, `ilog`, `ilog10`,
+//! decimal and exponent formatting, collected digit output, integer parsing and digit input,
+//! greatest common divisor, least common multiple, extended greatest common divisor, `inv_ring`,
+//! the Montgomery products (`mul_redc`, `square_redc`, and their checked forms), and the
+//! arithmetic modulo a modulus of [`ModularOps`] allocate working space
 //! ("scratch" and "working space" refer to the same temporary buffers) on the heap when a closed
 //! byte bound exceeds [`WORK_STACK`], `std` or `alloc` is enabled, and either the call is on a
 //! heap storage (`Box`, `Rc`, `Arc`, or `triomphe::Arc`) or the `small-stack` feature is enabled
 //! for an operator, trait, or non-`const` `widening_mul` call on an inline array storage `[L; N]`.
+//! The fixed arrays for one-limb logarithm bases in the table below stay on the stack.
 //! At most one temporary block is allocated per call and freed before returning (including on
 //! `None`, before `lcm`'s overflow panic, or on unwinding), while short operands whose need fits
 //! in a local stack buffer of at most 1024 bytes (capped at `WORK_STACK`, whose documentation
@@ -581,22 +583,37 @@
 //! Enabling `small-stack` obeys Cargo feature unification across the build graph: if any crate
 //! turns `small-stack` on with `std` or `alloc`, trait, operator, and non-`const` `widening_mul`
 //! calls on **every** crate's inline array integers above `WORK_STACK` place working space on the
-//! heap. Libraries should leave `small-stack` off and let the binary choose it; code that must
+//! heap, with the same exception for the fixed logarithm arrays.
+//! Libraries should leave `small-stack` off and let the binary choose it. Code that must
 //! never allocate can call the inherent `const fn` methods or set `karat_work_stack = "max"`. Under
 //! either target default, integers whose storage holds at most 256 bits and all decimals never
 //! allocate working space. A power computes at the width of its storage, so a power of an integer
 //! in a wider storage can take the working space of that width.
 //!
-//! Results are still returned by value and cross the stack, and [`Uint::isqrt`], roots,
-//! logarithms, and text formatting compute on the stack, so a heap storage does not bound total
-//! stack frame size by `WORK_STACK` alone. Maximum working-space array bounds (where `N` is the
-//! storage's limb count) and default spill widths for 64-bit limbs are:
+//! Results returned by value can cross the stack. Small digit buffers, recursive calls and
+//! the writer's own frames also contribute to the total stack size.
+//! Maximum working-space array bounds (where `N` is the storage's limb count) and default spill
+//! widths for 64-bit limbs are:
 //!
 //! | Operation | Working space (at most) | Results | Heap spill (64 KiB) | Heap spill (1 KiB) |
 //! |---|---|---|---|---|
 //! | `*`, `overflowing_mul` | 4 arrays (plain fallback: 0) | 1 | never (up to 65536 bits) | above 2048 bits |
 //! | `carrying_mul`, `carrying_mul_add`, non-`const` `widening_mul` | 3 arrays (plain fallback: 0) | 2 | never (up to 65536 bits) | above 2688 bits |
 //! | `pow`, `overflowing_pow`, `checked_pow` | 6 arrays (plain fallback: 3) | 1 | never (up to 65536 bits) | from 2048 bits |
+//! | `isqrt`, `nth_root(2)` and checked forms | 2 arrays (3 from 171 limbs) | 1 | never (up to 65536 bits) | above 4096 bits |
+//! | `nth_root`, `checked_nth_root` for higher degrees | 4 arrays (6 from 63 limbs) | 1 | never (up to 65536 bits) | above 2048 bits |
+//! | `ilog10`, `checked_ilog10` | 1 array (3 from 32 limbs, 5 from 63) | 0 | never (up to 65536 bits) | above 3968 bits |
+//! | `ilog`, `checked_ilog`, one-limb base other than ten, storage up to 1024 bits | 2 stack arrays (256 bytes total at most) | 0 | never | never |
+//! | `ilog`, `checked_ilog` otherwise (ten uses `ilog10`) | 2 arrays (3 from 17 limbs, 5 from 63) | 0 | never (up to 65536 bits) | above 3968 bits |
+//! | `Display`, `Debug`, `LowerExp`, `UpperExp` | 2 arrays (8 from 32 limbs) | 0 | never (up to 65536 bits) | above 2496 bits |
+//! | `to_str_radix` | 1 array (2 for signed fixed conversion, 8 from 32 limbs) | 1 string | never (up to 65536 bits) | above 2432 bits |
+//! | `to_radix_be`, `to_radix_le` | 1 array (8 from 32 limbs) | 1 vector | never (up to 65536 bits) | above 2368 bits |
+//! | `to_base_be` | fixed quotient up to 512 bits, 8 arrays from 32 limbs for bases through 256, otherwise none | 1 vector if nonempty | never (up to 65536 bits) | above 2368 bits |
+//! | `to_base_le` | none | 1 private copy if nonempty | never | never |
+//! | `FromStr`, `from_str_radix`, `checked_from_radix_be/le` | 1 array (8 from 750 limbs) | 1 | never (up to 65536 bits) | above 8192 bits |
+//! | `checked_from_base_be` | 1 array | 1 | never (up to 65536 bits) | above 8192 bits |
+//! | `checked_from_base_le` | 2 arrays (1 for powers of two) | 1 | never (up to 65536 bits) | above 4096 bits (8192 for powers of two) |
+//! | serde integer byte output and sequence input | one byte per 8 bits, rounded up | 0–1 | never | never (up to 8192 bits) |
 //! | `/`, `%`, checked/Euclidean/rounded divisions, `reduce_mod`, `is_multiple_of` | 3 arrays (4 from 128 limbs) | 1–2 | never (up to 65536 bits) | above 2688 bits |
 //! | `gcd`, `lcm`, `checked_lcm` | 4 arrays (5 from 128 limbs, 6 from 658; 0 up to 128 bits) | 1 | never (up to 65536 bits) | above 2048 bits |
 //! | `extended_gcd` | 5 arrays (6 from 32 limbs, 9 from 566; 0 up to 128 bits) | 3 | above 58240 bits | above 1600 bits |
@@ -609,10 +626,58 @@
 //! | `inv_mod`, `checked_inv_mod` | 6 arrays (7 from 32 limbs, 10 from 566; 0 up to 128 bits) | 1 | above 52416 bits | above 1344 bits |
 //! | `pow_mod`, `checked_pow_mod` | `K + 10` arrays (`K` in `1..=64` by budget; 0 at 0 limbs) | 1 | above 7040 up to 8192 bits, above 12480 up to 16384, above 20160 | above 256 bits |
 //!
-//! The lengths from which an operation takes more arrays are the same for limbs of 64 bits and
-//! fewer, and about half as long for limbs of 128 bits, but for the last ones of `gcd`, `lcm`,
-//! `checked_lcm`, `extended_gcd` and `inv_mod`, where the half-GCD steps start. Those go by the
-//! limb: 658 limbs of 64 bits for the first three and 566 for the other two, 1160 and 768 limbs of
+//! Roots of magnitudes that fit in 128 bits use no working space. A square root divides the
+//! input in halves, extending the high root with one division and at most one correction.
+//! Higher degrees refine the root of the high bits with one or two Newton steps per level
+//! and at most one final power comparison. A short root at a large degree is found by
+//! trying its bits from the top. When the faster kernels exceed the stack budget, the stack-only
+//! forms use two arrays for square roots and four for higher roots. A short operand can still
+//! fit the local buffer above a spill width.
+//!
+//! [`ilog2`](Uint::ilog2), logarithms with a power-of-two base and logarithms decided by their
+//! bounds take no working space. Base ten uses bounds from the highest set bit and switches to
+//! binary powering at 32 limbs (16 with 128-bit limbs). For other one-limb bases, storages of
+//! at most 1024 bits multiply by the largest power of the base that fits in a limb, then by the
+//! base itself. Their two fixed arrays stay on the stack even on heap storages and at limit zero.
+//!
+//! For bases other than ten the binary path requires more than 1024 significant bits. A base of
+//! more than one limb also requires the value to reach the same limb threshold as for ten.
+//! The leading 64 bits of each operand narrow the bounds, with the precision for a one-limb
+//! base chosen from the two bit lengths. At most one exact power comparison remains. Short
+//! operands of wider storages and the stack-only fallback use successive products over the
+//! significant limbs. The five-array form starts at 63 limbs (31 with 128-bit limbs) once the
+//! binary path applies. With 64-bit limbs the array bound passes 1 KiB above 2688 bits, but
+//! through 62 limbs the comparison still fits the local buffer.
+//!
+//! Integer output in power-of-two bases takes no working space. Decimal formatting and
+//! collected byte digits need no work allocation for magnitudes through 128 bits. From 32
+//! significant working words, conversion by divide and conquer can use eight arrays of the original
+//! storage. The words have 64 bits for limbs through 64 bits and 128 bits for larger limbs.
+//! Narrow storage must also hold 32 full working words. If the tree exceeds the stack budget,
+//! a stack-only call can use repeated division. Where a fixed quotient fits the stack policy,
+//! `to_radix_be` and `to_radix_le` use it through 1024 storage bits, `to_str_radix` and
+//! `to_base_be` through 512. Signed fixed conversion also takes the magnitude, at most
+//! 64 bytes. Other plain `to_base_be` calls divide in the returned buffer itself.
+//! `to_base_le` owns its quotient, with a private allocation for a nonzero heap integer
+//! even with `triomphe` alone. The table excludes fixed byte buffers
+//! of at most 309 bytes and any allocations by the destination, such as `to_string`.
+//!
+//! Integer text and byte slices are read at most twice. Leading zeros do not increase the
+//! working space. Power-of-two radixes pack into the result without a work block. For other
+//! radixes, a prefix fitting in 128 bits needs no work block either. A large input can use
+//! divide and conquer from 750 storage limbs (375 for 128-bit limbs) when its significant
+//! digits can reach that length. On the stack the plain reader uses the result itself.
+//! A failed read never allocates a result, but a comparison near the limit can still take
+//! temporary working space. An inherent `const fn` and an integer literal always use the stack.
+//!
+//! Base iterators are consumed once. A nonbinary stream can take a work block after its
+//! accumulator or weight exceeds 128 bits. Binary streams use four fixed 64-bit words before
+//! needing a wider region. A little-endian stream defers advancing the weight across zeros.
+//!
+//! Most other operations take more arrays at the same lengths for limbs of 64 bits and fewer,
+//! and at about half those lengths for limbs of 128 bits. The last thresholds of `gcd`, `lcm`,
+//! `checked_lcm`, `extended_gcd` and `inv_mod`, where the half-GCD steps start, go by the limb.
+//! These are 658 limbs of 64 bits for the first three and 566 for the other two, 1160 and 768 of
 //! 32 bits, and 329 and 283 of 128 bits. Limbs of 8 and 16 bits take none of these steps, and so at
 //! most 5, 6 and 7 arrays.
 //!
@@ -641,9 +706,10 @@
 //! classification (`is_nan` to `is_canonical`, `classify`, and `class` returning [`FloatClass`])
 //! as `const fn`s, and the single bound `(E, M, C): BinaryFormat` gives generic code every
 //! constant in the default storage but `NAN`, the mathematical constants, `INFINITY` and
-//! `NEG_INFINITY`, which also need `C: NanEncoding` or `C: InfinityEncoding`. Every storage also provides the sign and the order
-//! as `const fn`s, with `PartialEq` and `PartialOrd`, and the traits [`BinaryFloat`], [`FloatNan`]
-//! and [`FloatInfinity`] for generic code, implemented for `f32` and `f64` too. Each storage
+//! `NEG_INFINITY`, which also need `C: NanEncoding` or `C: InfinityEncoding`.
+//! Every storage also provides the sign and the order as `const fn`s, with `PartialEq` and
+//! `PartialOrd`, and the traits [`BinaryFloat`], [`FloatNan`] and [`FloatInfinity`] for generic
+//! code, implemented for `f32` and `f64` too. Each storage
 //! converts from `f32`, `f64` and [`aliases::f128`] in five forms, to the nearest value, rounded
 //! in a mode, saturating, checked and exact, and to them, rounds to an integral value in every
 //! mode, and steps to the next value up and down, as `const fn`s. A conversion rounds the exact
@@ -724,7 +790,10 @@
 //! let hits = AtomicU7::new(u7::new(127));
 //! assert_eq!(hits.fetch_add(u7::new(1), Ordering::Relaxed), u7::new(127));
 //! assert_eq!(hits.load(Ordering::Relaxed), u7::ZERO);
-//! assert_eq!(AtomicI12::new(i12::MAX).fetch_checked_add(i12::ONE, Ordering::AcqRel), Err(i12::MAX));
+//! assert_eq!(
+//!   AtomicI12::new(i12::MAX).fetch_checked_add(i12::ONE, Ordering::AcqRel),
+//!   Err(i12::MAX)
+//! );
 //! ```
 //!
 //! # `typenum`
@@ -752,10 +821,10 @@
 //! operations at each width, the deepest stack that one call takes, as a CI job measures it from
 //! the frame sizes that the compiler reports, on `thumbv6m-none-eabi`, `thumbv7em-none-eabihf` and
 //! `riscv32imc-unknown-none-elf` (the largest of the three) and on `x86_64-unknown-linux-gnu`. A
-//! cycle of calls counts for `ceil(log2(limbs)) + 1` levels of its frames, where `limbs` is the
-//! operand's number of limbs: the depth of a recursion that at least halves its operands, as every
-//! recursion in this crate does. The `Display` rows stop where `core::fmt` calls the sink through
-//! `&mut dyn Write`: a thread that formats needs the sink's own frames on top of them.
+//! cycle that halves its operands counts for `ceil(log2(limbs)) + 1` levels. For integer conversion
+//! the job follows the larger child down to 32 groups on input and 16 on output, separately counting
+//! the arithmetic inside each level. Formatting rows stop where `core::fmt` calls the sink
+//! through `&mut dyn Write`. A thread that formats needs the sink's own frames on top of them.
 //!
 #![doc = include_str!("stack.md")]
 //!
@@ -765,10 +834,9 @@
 //! [`RoundingMode`], the integers [`Uint`], [`Int`], [`NonZeroUint`] and [`NonZeroInt`], their
 //! [`Wrapping`] and [`Saturating`] wrappers, [`FixedBits`], [`FixedBytes`], [`FixedHash`],
 //! [`Atomic`], which is written and read as its value, and every [`Float`]. The impls are written
-//! against `serde_core`,
-//! whose traits `serde` re-exports. The feature enables `serde_core` without its default features
-//! and nothing else, so it turns on no feature in any other crate of a build, and it needs no
-//! allocation in karat.
+//! against `serde_core`, whose traits `serde` re-exports. The feature enables `serde_core`
+//! without its default features and works without an allocator. Integer text and byte helpers
+//! follow the [working-space limits](#working-space) when `std` or `alloc` is enabled.
 //!
 //! A decimal is written as a string, the text that `Display` writes, and read from a string in the
 //! syntax of [`parse`](Decimal::parse), in every format, human-readable or binary. Reading
@@ -789,11 +857,11 @@
 //! written and read as its integer, and zero does not read. [`FixedBits`], [`FixedBytes`], and
 //! [`FixedHash`] are written and read as fixed-width `0x` lowercase hexadecimal strings (`0x`
 //! followed by `2 * BYTES` digits) in every format, human-readable or binary, and are also
-//! accepted by `karat::serde::{fixed_hex, raw_bytes, hex_no_prefix}` (with `karat::serde::{be_bytes,
-//! le_bytes}` also accepting [`FixedBits`], `karat::serde::{eip55, eip55_strict}` accepting
-//! `FixedHash<U160, R>` under the `eip55` feature, and `karat::serde::base58` accepting
-//! [`FixedBytes`] and [`FixedHash`] under the `bs58` feature). The forms, the formats and the
-//! limits are in [`serde`](Uint#serde).
+//! accepted by `karat::serde::{fixed_hex, raw_bytes, hex_no_prefix}` (with
+//! `karat::serde::{be_bytes, le_bytes}` also accepting [`FixedBits`],
+//! `karat::serde::{eip55, eip55_strict}` accepting `FixedHash<U160, R>` under the `eip55` feature,
+//! and `karat::serde::base58` accepting [`FixedBytes`] and [`FixedHash`] under the `bs58` feature).
+//! The forms, the formats and the limits are in [`serde`](Uint#serde).
 //!
 //! A float is written in a form that depends only on its format: [`f80`] and [`aliases::f128`] as
 //! their shortest text, read from a string alone, since a number arrives as an `f64`, which holds
@@ -830,9 +898,9 @@
 //! [`OrderedBytes`](db::OrderedBytes), bytes of a fixed length that sort as the values do,
 //! [`CanonicalText`](db::CanonicalText), the one text of a value, which reads in no other spelling,
 //! and [`Coefficient`](db::Coefficient), the coefficient of a decimal as an integer. The form
-//! depends on the type and the value, and never on the storage. What is no form of the type reads as
-//! a [`DbError`](db::DbError). The module needs no feature and no allocator. `CanonicalText` holds
-//! a [`Float`] of every format too.
+//! depends on the type and the value, and never on the storage. What is no form of the type reads
+//! as a [`DbError`](db::DbError). The module needs no feature and no allocator. `CanonicalText`
+//! holds a [`Float`] of every format too.
 //!
 //! # `arbitrary`, `proptest` and `quickcheck`
 //!
@@ -891,8 +959,8 @@
 //! flags, `0x55..`/`0xaa..`, and leading/trailing zero-byte prefixes) with probability 1/8 and
 //! uniform canonical bytes with probability 7/8, shrinking by clearing trailing non-zero bytes and
 //! bits toward zero. The `proptest` feature enables the `std` feature of `proptest` and adds the
-//! module `karat::proptest`, with the strategies and value trees for decimals, floats, `FixedBytes`,
-//! and `FixedHash`.
+//! module `karat::proptest`, with the strategies and value trees for decimals, floats,
+//! `FixedBytes`, and `FixedHash`.
 //!
 //! They shrink a failing float toward zero, and a number toward few significant bits and toward
 //! one. They try `+0`; for a NaN the default NaN, and for an infinity `+∞` and the largest number
@@ -988,9 +1056,9 @@
 //! nor `alloc`. It adds `sqrt`, `powi`, `powu`, `powd`, `powf`, `exp`, `exp_m1`, `ln`, `log10`,
 //! `log2`, `sin`, `cos`, `tan`, `sin_cos`, and mathematical constants (`try_pi`, `try_tau`,
 //! `try_e`, `try_ln2`, `try_ln10`, `try_sqrt2`) across all 1–308 digits and every storage on
-//! [`Decimal`], [`Scaled`], [`Rounded`], and via the sealed `DecimalMaths` trait. Those of [`Float`]
-//! are described [there](Float#mathematical-functions), with the sealed trait `FloatMaths`, which
-//! has them for `f32` and `f64` too.
+//! [`Decimal`], [`Scaled`], [`Rounded`], and via the sealed `DecimalMaths` trait. Those of
+//! [`Float`] are described [there](Float#mathematical-functions), with the sealed trait
+//! `FloatMaths`, which has them for `f32` and `f64` too.
 //!
 //! Every function returns the exact result, rounded once under the mode. An evaluation has a proved
 //! bound of its error, and where the bound leaves more than one rounding, the function is evaluated
@@ -1060,8 +1128,8 @@
 //!   they are not on `f32`: an overflow gives an infinity or a NaN.
 //! - `WrappingShl` and `WrappingShr` are not on [`Wrapping`]. They require shifts by a `usize`, and
 //!   those of the wrapper take a `u32`.
-//! - `Zero` and `ConstZero` are not on [`FixedBits`], [`FixedBytes`] and [`FixedHash`]. They require
-//!   `Add`, which bits and bytes do not have.
+//! - `Zero` and `ConstZero` are not on [`FixedBits`], [`FixedBytes`] and [`FixedHash`]. They
+//!   require `Add`, which bits and bytes do not have.
 //!
 //! These conversions change the value, and the other ones give the exact value or `None`:
 //!
@@ -1128,6 +1196,234 @@
 //! One state of a generator gives the same value in every storage of a type, and the same [`Float`]
 //! on every target. The sequence can change in any release.
 //!
+//! # Optional `alloy-rlp` integration
+//!
+//! With `alloy-rlp` 0.3, [`Uint`], [`NonZeroUint`] and a [`Wrapping`] or [`Saturating`] of a
+//! [`Uint`] encode as Ethereum scalars, most significant byte first, with no leading zero.
+//! Zero is the empty string (`0x80`). [`FixedBytes`], [`FixedHash`] and [`FixedBits`] keep all
+//! `BYTES` in big-endian order. A single byte below `0x80` stands alone in either encoding.
+//! The dependency links `alloc` in `no_std`. The feature does nothing without atomic pointers.
+//! Give `encode` room for `length()` bytes. A fixed-capacity `BufMut` can panic if it fills up.
+//!
+//! `Decodable::decode` consumes exactly one string on success and leaves the input unchanged on
+//! **every** error, including a malformed header. It reports `LeadingZero` for a padded scalar,
+//! `Overflow` for excess bits, `UnexpectedLength` for the wrong fixed length, and
+//! `Custom("non-zero integer cannot be zero")` for an empty nonzero scalar.
+//!
+//! ```
+//! # #[cfg(all(feature = "alloy-rlp", target_has_atomic = "ptr"))]
+//! # {
+//! use alloy_rlp::{Decodable, encode};
+//! use karat::{FixedBits, u256};
+//! assert_eq!(encode(u256::ONE), [1]);
+//! assert_eq!(encode(FixedBits::from_uint(u256::ONE)).len(), 33);
+//! let mut input = &[0x80, 1][..];
+//! assert_eq!(u256::decode(&mut input).unwrap(), u256::ZERO);
+//! assert_eq!(input, &[1]);
+//! # }
+//! ```
+//!
+//! # Optional `subtle` integration
+//!
+//! Karat's arithmetic, parsing and text formatting are **not constant-time**. The traits of
+//! `subtle` 2 do not make them so. They work in `no_std` without an allocator. Builds with debug
+//! assertions can scan for a nonzero limb and are outside the timing claim.
+//!
+//! [`Uint`], [`Int`], [`NonZeroUint`], [`NonZeroInt`], [`FixedBits`], [`FixedBytes`] and
+//! [`FixedHash`] implement `ConstantTimeEq`. [`Uint`] also implements `ConstantTimeGreater` and
+//! `ConstantTimeLess`. Each operation visits the whole storage in an order fixed by its type.
+//! Check the optimized instructions for the compiler and target you use. Neither the compiler
+//! nor the processor guarantees constant time.
+//!
+//! [`Uint`], [`NonZeroUint`], [`FixedBits`], [`FixedBytes`] and [`FixedHash`] implement
+//! `ConditionallySelectable` when `Copy`. Signed integers omit it because `subtle` would also
+//! give them `ConditionallyNegatable`, whose variable-time negation panics at `MIN` with overflow
+//! checks even for a false choice. Use `cast_unsigned` to select between unsigned bit patterns.
+//!
+//! The inherent `ct_eq` of byte strings and hashes returns `bool`. Name the trait for a `Choice`.
+//! For generic storage, `a.ct_eq(b)` is ambiguous with both `FixedByteSeq` and `ConstantTimeEq`.
+//!
+//! ```
+//! # #[cfg(feature = "subtle")]
+//! # {
+//! use karat::{B256, H256};
+//! use subtle::{Choice, ConstantTimeEq};
+//! let bytes = B256::ZERO;
+//! let hash = H256::ZERO;
+//! let a: Choice = ConstantTimeEq::ct_eq(&bytes, &bytes);
+//! let b: Choice = ConstantTimeEq::ct_eq(&hash, &hash);
+//! assert!(bool::from(a & b));
+//! # }
+//! ```
+//!
+//! # Optional `num-bigint` integration
+//!
+//! `num-bigint` 0.5 links `alloc` in `no_std`. Owned and borrowed integers convert exactly.
+//! `BigInt` takes either sign by `From`. `BigUint` takes unsigned values by `From` and signed ones
+//! by `TryFrom`. Both accept the nonzero types too. [`Uint`] and [`Int`] take either big integer
+//! by `TryFrom`, checking its bit count before copying digits. Out-of-range values give the same
+//! [`TryFromIntError`](core::num::TryFromIntError) as a native integer conversion. For a
+//! [`Decimal`] convert its coefficient, and for a [`Float`] its bits.
+//!
+//! ```
+//! # #[cfg(feature = "num-bigint")]
+//! # {
+//! use karat::{i7, u7};
+//! use num_bigint::BigInt;
+//! let n = BigInt::from(i7::MIN);
+//! assert_eq!(i7::try_from(&n), Ok(i7::MIN));
+//! assert_eq!(u7::try_from(n), Err(u8::try_from(-1i8).unwrap_err()));
+//! # }
+//! ```
+//!
+//! # Optional `rkyv` integration
+//!
+//! **An archive that passes `rkyv::access` can still hold an invalid price. Call `checked()?`
+//! before using it.** Access checks the structure. `ArchivedValue::checked` checks the value
+//! without allocating. `ArchivedValue::try_to_native` and `rkyv` deserialization check it too.
+//!
+//! ```
+//! # #[cfg(feature = "rkyv")]
+//! # {
+//! use karat::{ArchiveError, Decimal, typenum::U2};
+//! use rkyv::{Archived, api::low::access, rancor::Failure};
+//!
+//! type Price = Decimal<U2, U2, i16>;
+//! // This passes access. The coefficient 10,000 is too large for a four-digit price.
+//! let bad = access::<Archived<Price>, Failure>(&[0x10, 0x27]).unwrap();
+//! assert_eq!(bad.checked().unwrap_err(), ArchiveError::Coefficient);
+//! assert_eq!(bad.try_to_native(), Err(ArchiveError::Coefficient));
+//!
+//! fn exceeds(raw: &Archived<Price>, limit: Price) -> Result<bool, ArchiveError> {
+//!   let price = raw.checked()?;
+//!   Ok(price > limit)
+//! }
+//! assert!(exceeds(bad, Price::ZERO).is_err());
+//! let good = access::<Archived<Price>, Failure>(&[0xd2, 0x04]).unwrap();
+//! assert_eq!(*good, Price::from_repr(1234).unwrap());
+//! assert!(exceeds(good, Price::ZERO).unwrap());
+//! # }
+//! ```
+//!
+//! Put the archive or checked view on the left when comparing with a native value. For
+//! `raw: &Archived<Price>`, write `*raw == expected` or `raw.checked()? > limit`. The `?`
+//! propagates a validation error. This direction lets a native `price` determine the type of
+//! `text.parse()` in `price == text.parse().unwrap()`.
+//!
+//! `rkyv` 0.8 with bytecheck works in `no_std` without an allocator via `rkyv::api::low`.
+//! `alloc` and `std` independently forward to the dependency and make its high-level API
+//! available. The feature uses zerocopy derives internally. It enables neither the native
+//! `zerocopy` integration nor a particular archive format setting.
+//!
+//! Every field has alignment one. Integers, fixed bytes, hashes, bits, decimals, scales and
+//! rounding modes have the same bytes as Borsh and SCALE. Integers and [`FixedBits`] use
+//! `ceil(BITS / 8)` little-endian bytes. High bits are zero or copies of the sign. The
+//! nonzero types also reject zero. [`FixedBytes`] and [`FixedHash`] use that many big-endian
+//! bytes. Zero bits take no bytes. [`Decimal`] uses its full inline coefficient width,
+//! little-endian, and checks the digit bound. [`Scaled<Decimal>`](Scaled) adds a little-endian
+//! `u16`. [`RoundingMode`] takes one byte, 0 through 7 in declaration order.
+//!
+//! [`Float`] preserves the exact encoding, including NaN payloads and all x87 encodings,
+//! in `ceil(BITS / 8)` little-endian bytes with zero high bits. Borsh rejects NaNs and normalizes
+//! x87 pseudo-denormals, while `rkyv` preserves both for the same bit-exact round trips as
+//! `f32` and `f64`.
+//!
+//! [`Rounded`], [`Wrapping`] and [`Saturating`] take exactly the bytes of an archivable karat
+//! value inside them.
+//! Limb size, excess capacity and heap ownership change no bytes. Changing a decimal's
+//! coefficient width changes its layout. A shared pointer is read back as a fresh value.
+//! Serializing a wide field can use stack space proportional to its archived width.
+//!
+//! Choose the schema and frame each record separately. `access` locates the root at the end
+//! of the buffer. Other fields can depend on the format settings of `rkyv`. A checked borrow
+//! offers native comparisons, formatting, and ordering and hashing where the native type
+//! supports them. Raw archives have only partial comparisons and debug formatting. They
+//! cannot serve directly as ordered or hashed keys and have no setter through `Seal`.
+//!
+//! # Optional `parity-scale-codec` integration
+//!
+//! SCALE (`parity-scale-codec` 3, `no_std` with `alloc`) uses the fixed Borsh layout below.
+//! Integers of 8, 16, 32, 64 and 128 bits match the native SCALE integers. [`FixedBits`] is
+//! little-endian, [`FixedBytes`] and [`FixedHash`] big-endian. A [`Scaled`] decimal appends its
+//! two-byte little-endian scale. [`Float`] is excluded because `Encode` cannot reject a NaN.
+//! There is no `Compact` implementation. Convert an unsigned value of at most 128 bits to a
+//! native unsigned integer first for compact encoding.
+//!
+//! Every storage supports `Encode`, `Decode`, `DecodeWithMemTracking` and `MaxEncodedLen`.
+//! Karat implements `EncodeLike<Self>` only, even when two storages give identical bytes.
+//! The reader checks padding, sign extension, nonzero values and decimal bounds before
+//! allocating the result. A boxed value counts toward the depth limit even if the box holds
+//! zero bytes. `using_encoded` can use a stack buffer the size of the inline storage.
+//! Use `encode_to` to stream wide integers. For untrusted collections, bound the element count
+//! separately, especially for zero-bit values that consume no input.
+//!
+//! ```
+//! # #[cfg(feature = "parity-scale-codec")]
+//! # {
+//! use karat::{Int, typenum::U9};
+//! use parity_scale_codec::{Decode, Encode};
+//! assert_eq!(Int::<U9>::MIN.encode(), [0, 0xff]);
+//! assert!(Int::<U9>::decode(&mut &[0, 1][..]).is_err());
+//! # }
+//! ```
+//!
+//! # Optional `ndarray` integration
+//!
+//! `ndarray` 0.17 links `alloc` in `no_std`. The feature does nothing without atomic pointers.
+//! Arrays can hold any `Clone` element. `ScalarOperand` lets [`Uint`], [`Int`], [`Decimal`],
+//! [`Scaled`], [`Rounded`], [`Wrapping`], [`Saturating`] and [`Float`] appear on the right of
+//! an elementwise operator. The element must support that operator. For decimal multiplication
+//! choose a rounding policy with [`Rounded`].
+//!
+//! ```
+//! # #[cfg(all(feature = "ndarray", target_has_atomic = "ptr"))]
+//! # {
+//! use karat::{Decimal, HalfEven, Rounded, dec, typenum::{U2, U8}};
+//! use ndarray::arr1;
+//! type Price = Rounded<Decimal<U8, U2>, HalfEven>;
+//! let prices = arr1(&[Price::new(dec!(1.25)), Price::new(dec!(1.75))]);
+//! let half = Price::new(dec!(0.50));
+//! assert_eq!((&prices * half)[0], Price::new(dec!(0.62)));
+//! # }
+//! ```
+//!
+//! Enable `num-traits` too for `sum` (which needs `Zero` and addition) and `dot` (which also
+//! needs `One`, `Copy`, subtraction, multiplication and division).
+//!
+//! ```
+//! # #[cfg(all(feature = "ndarray", feature = "num-traits", target_has_atomic = "ptr"))]
+//! # {
+//! use karat::{Uint, typenum::U16};
+//! let a = ndarray::arr1(&[Uint::<U16>::new(3), Uint::<U16>::new(4)]);
+//! assert_eq!(a.sum().value(), 7);
+//! assert_eq!(a.dot(&a).value(), 25);
+//! # }
+//! ```
+//!
+//! # Optional `defmt` integration
+//!
+//! On bare metal (`target_os = "none"`), the `defmt` feature implements `defmt::Format` from
+//! `defmt` 1. On every other target the feature turns nothing on. The final program supplies
+//! the logger and linker configuration. The feature needs no allocator.
+//!
+//! [`Uint`], [`Int`] and their nonzero forms use the smallest native integer of the same sign
+//! that holds the type, from 8 to 128 bits. The host can apply hints such as `{:#x}`.
+//! [`Wrapping`] and [`Saturating`] pass the formatter to the inner value.
+//!
+//! Wider integers, [`Decimal`], [`Scaled`], [`Rounded`], [`FixedBytes`], [`FixedHash`],
+//! [`FixedBits`], [`Float`], [`RoundingMode`] and the errors available without other features
+//! send their `Display` text through `Display2Format`. These values are formatted on the device,
+//! so host hints have no effect. Hashes retain the full `0x`-prefixed text.
+//!
+//! ```text
+//! use defmt::{Format, Formatter};
+//! use karat::u24;
+//!
+//! fn write_count(count: &u24, fmt: Formatter<'_>) {
+//!   count.format(fmt);
+//! }
+//! ```
+//!
 //! # Optional `borsh` and `schemars` integrations
 //!
 //! Both `borsh` (`1`) and `schemars` (`1`) are `no_std` + `alloc` optional features that turn on
@@ -1188,9 +1484,9 @@
 //! how to declare them.
 //!
 //! `postgres-types` links the standard library, and the feature turns on neither `std` nor `alloc`
-//! of this crate. Beside the storage of a value and the buffer of the driver, an integer of more
-//! than 4119 bits that is written as a `NUMERIC` takes one heap block for its digits, and an error
-//! is a `Box`, as the traits require; nothing else allocates.
+//! of this crate. An integer magnitude of more than 4119 bits written as a `NUMERIC` takes one
+//! heap block for its groups. Text conversions follow the [working-space limits](#working-space).
+//! The driver owns its buffer and boxes errors.
 //!
 //! # Optional `sqlx` integration
 //!
@@ -1249,10 +1545,12 @@
 //!   the type cannot promise to be.
 //! - A heap block that karat allocates for itself is zeroed before it is freed, on return and on
 //!   unwinding, without another allocation: the working space of wide arithmetic, where it is on
-//!   the heap (see [Working space](#working-space)), the digits that the iterator of `to_base_be`
-//!   holds, the groups of a long integer that is written as a `NUMERIC`, and the bytes of a value
-//!   that `diesel` copies into its buffer. On SQLite `diesel` takes that block, or that of a text,
-//!   as it is, and does not zero it. A buffer that an operation returns is the caller's.
+//!   the heap (see [Working space](#working-space)), temporary integer byte buffers in serde,
+//!   the digits held by `to_base_be`, the private heap copy held by `to_base_le`, the groups of a
+//!   long integer that is written as a `NUMERIC`, and the bytes of a value that `diesel` copies
+//!   into its buffer. This also covers karat's temporary buffers for Python conversions, excluding
+//!   Python's own objects. On SQLite `diesel` takes that block, or that of a text, as it is, and
+//!   does not zero it. A buffer that an operation returns is the caller's.
 //! - **Nothing on the stack is zeroed:** not the working space that stays there, which is all of it
 //!   up to [`WORK_STACK`], and at every width in a `const fn` and in an inline storage without
 //!   `small-stack`; not the copies of operands; and not a result, which is built on the stack and
@@ -1494,6 +1792,23 @@
 //! );
 //! # }
 //! ```
+//!
+//! # JavaScript through `wasm-bindgen`
+//!
+//! On `wasm32-unknown-unknown` the `wasm` feature adds `karat::traits::WasmValue`. Take
+//! `wasm_bindgen::JsValue` in a JavaScript export, read it with `T::from_js(&input)?` and
+//! write a value with `value.to_js()`. A `Result<JsValue, karat::wasm::WasmError>` throws
+//! a JavaScript `Error` on failure without exposing the value.
+//!
+//! Integers use bigints even for one bit. Decimals use strings, and [`Scaled`] treats its
+//! scale as a minimum. Reading a [`Rounded`] is exact too. Byte and bit arrays use `Uint8Array`,
+//! and hashes use prefixed hex of either case without checking EIP-55. With `eip55`, use
+//! `H160::from_js_eip55` or `H160::from_js_eip55_lenient` to check an address. Small floats
+//! use numbers that fit exactly, [`f80`] and [`aliases::f128`] their big-endian bytes.
+//! With `bs58`, [`FixedBytes`] and [`FixedHash`] read and write plain Base58 strings through
+//! `from_js_base58` and `to_js_base58`.
+//! The `karat::wasm` module describes the limits and raw float encodings. The bindings link
+//! `alloc` and are dependencies only on the JavaScript target.
 #![doc(
   html_logo_url = "https://raw.githubusercontent.com/slatetrade/karat/main/art/logo-slate.png"
 )]
@@ -1517,7 +1832,22 @@ extern crate alloc as std;
 #[cfg(any(feature = "std", test, feature = "async-graphql"))]
 extern crate std;
 
+// A test module excludes the other two parts, so a plain cargo test includes all three.
+#[cfg(all(
+  test,
+  any(
+    all(karat_test_integers, karat_test_floats),
+    all(karat_test_integers, karat_test_storage),
+    all(karat_test_floats, karat_test_storage)
+  )
+))]
+compile_error!("choose at most one karat test part");
+
 #[cfg(test)]
+#[cfg_attr(
+  any(karat_test_integers, karat_test_floats, karat_test_storage),
+  allow(dead_code, reason = "each part uses a subset of the shared oracles")
+)]
 mod bigint;
 
 /// The examples of the README, as doc tests.
@@ -1531,6 +1861,10 @@ pub use typenum;
 // must not shadow them.
 #[doc(no_inline)]
 pub use aliases::root::*;
+
+#[cfg(feature = "rkyv")]
+#[cfg_attr(docsrs, doc(cfg(feature = "rkyv")))]
+pub use archive::{ArchiveError, ArchivedValue, CheckedValue};
 
 #[cfg(any(
   target_has_atomic = "8",
@@ -1626,7 +1960,7 @@ const DEFAULT_WORK_STACK: usize = if cfg!(any(target_os = "none", target_os = "e
   cap_work_stack(65_536)
 };
 
-/// The most bytes of working space that a call able to take the heap keeps on the stack, set by
+/// The stack budget in bytes for working space that can move to the heap, set by
 /// `--cfg karat_work_stack="..."`.
 ///
 /// The default is `1024` (1 KiB) on `target_os = "none"` and `target_os = "espidf"`, and `65_536`
@@ -1637,9 +1971,11 @@ const DEFAULT_WORK_STACK: usize = if cfg!(any(target_os = "none", target_os = "e
 /// A call can take the heap with `std` or `alloc`: one on a heap storage, or, with the
 /// `small-stack` feature, an operator, a trait method or the non-`const` `widening_mul` on an
 /// inline array storage. Where the closed-form byte bound of its working space exceeds
-/// `WORK_STACK`, it allocates that space on the heap and frees it before returning. On a target
-/// with 16-bit pointers, the divisions, the powers, the gcd family and the arithmetic modulo a
-/// modulus do not keep to `"256"` and `"512"`: a call whose bound is within the limit takes its
+/// `WORK_STACK`, it allocates that space on the heap and frees it before returning. An exception
+/// is `ilog` or `checked_ilog` with a one-limb base other than ten in storage up to 1024 bits.
+/// Its two arrays always stay on the stack and together take at most 256 bytes. On a target
+/// with 16-bit pointers, the divisions, powers, roots, logarithms, the gcd family and arithmetic
+/// modulo a modulus do not keep to `"256"` and `"512"`: a call within the limit can take its
 /// working space from a local buffer of 1024 bytes. An inherent `const fn`, and every call without
 /// `std` or `alloc`, computes on the stack at any limit. The products, divisions, powers and gcd
 /// family of an [`Int`] also hold the magnitudes of their operands on the stack at every limit: two
@@ -1706,7 +2042,11 @@ pub(crate) const TABLE_BUDGET: usize =
 /// The short buffer, in bytes, of the operations that can take the heap: a kibibyte, or
 /// `WORK_STACK` where that is less, so that a low limit moves their short working space to the heap
 /// too.
-#[cfg(any(test, feature = "std", feature = "alloc"))]
+#[cfg(any(
+  all(test, not(any(karat_test_floats, karat_test_storage))),
+  feature = "std",
+  feature = "alloc"
+))]
 pub(crate) const LOCAL_WORK: usize = if WORK_STACK < 1024 { WORK_STACK } else { 1024 };
 
 pub mod aliases;
@@ -1719,6 +2059,9 @@ mod alloy;
 #[cfg(feature = "arbitrary")]
 #[cfg_attr(docsrs, doc(cfg(feature = "arbitrary")))]
 mod arbitrary;
+#[cfg(feature = "rkyv")]
+#[cfg_attr(docsrs, doc(cfg(feature = "rkyv")))]
+mod archive;
 #[cfg(any(
   target_has_atomic = "8",
   target_has_atomic = "16",
@@ -1748,6 +2091,9 @@ mod bytemuck;
 mod bytes;
 pub mod db;
 mod decimal;
+#[cfg(all(feature = "defmt", target_os = "none"))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "defmt", target_os = "none"))))]
+mod defmt;
 mod float;
 mod format;
 #[cfg(feature = "async-graphql")]
@@ -1759,28 +2105,55 @@ mod integer;
 mod layout;
 #[cfg(feature = "maths")]
 mod maths;
+#[cfg(all(feature = "ndarray", target_has_atomic = "ptr"))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "ndarray", target_has_atomic = "ptr"))))]
+mod ndarray;
+#[cfg(feature = "num-bigint")]
+#[cfg_attr(docsrs, doc(cfg(feature = "num-bigint")))]
+mod num_bigint;
 #[cfg(feature = "num-traits")]
 #[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
 mod num_traits;
 #[cfg(feature = "proptest")]
 #[cfg_attr(docsrs, doc(cfg(feature = "proptest")))]
 pub mod proptest;
+#[cfg(any(
+  feature = "pyo3",
+  all(test, not(any(karat_test_integers, karat_test_floats)))
+))]
+#[cfg_attr(docsrs, doc(cfg(feature = "pyo3")))]
+pub mod python;
 #[cfg(feature = "quickcheck")]
 mod quickcheck;
 #[cfg(feature = "rand")]
 #[cfg_attr(docsrs, doc(cfg(feature = "rand")))]
 pub mod rand;
+#[cfg(all(feature = "alloy-rlp", target_has_atomic = "ptr"))]
+#[cfg_attr(
+  docsrs,
+  doc(cfg(all(feature = "alloy-rlp", target_has_atomic = "ptr")))
+)]
+mod rlp;
 pub mod rounding;
 #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
 mod sample;
+#[cfg(feature = "parity-scale-codec")]
+#[cfg_attr(docsrs, doc(cfg(feature = "parity-scale-codec")))]
+mod scale;
 #[cfg(all(feature = "schemars", target_has_atomic = "ptr"))]
 #[cfg_attr(docsrs, doc(cfg(all(feature = "schemars", target_has_atomic = "ptr"))))]
 mod schemars;
 #[cfg(feature = "serde")]
 #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
 pub mod serde;
+#[cfg(feature = "subtle")]
+#[cfg_attr(docsrs, doc(cfg(feature = "subtle")))]
+mod subtle;
 pub mod traits;
 mod view;
+#[cfg(feature = "wasm")]
+#[cfg_attr(docsrs, doc(cfg(feature = "wasm")))]
+pub mod wasm;
 pub mod web3;
 mod width;
 #[cfg(feature = "zeroize")]

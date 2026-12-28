@@ -27,6 +27,9 @@
 //! reference, and does not compile. `(*x).max(0.0)` calls the inherent one. A glob import brings
 //! every such trait into scope; `use karat::*` brings none.
 
+#[cfg(feature = "rkyv")]
+#[cfg_attr(docsrs, doc(cfg(feature = "rkyv")))]
+pub use crate::archive::ArchiveValue;
 #[cfg(any(
   target_has_atomic = "8",
   target_has_atomic = "16",
@@ -78,6 +81,12 @@ pub use crate::layout::{
   Widen, WidenRepr,
 };
 pub use crate::rounding::RoundingPolicy;
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+#[cfg_attr(
+  docsrs,
+  doc(cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))
+)]
+pub use crate::wasm::js::WasmValue;
 pub use crate::width::{
   ArraySize, BitWidth, FillsRepr, FitsBits, InlineIntRepr, InlineUintRepr, IntRepr, IntReprMut,
   LimbArray, NonZeroIntRepr, NonZeroUintRepr, UintRepr, UintReprMut, WholeBytes,
