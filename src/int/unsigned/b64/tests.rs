@@ -671,9 +671,14 @@ fn small_division_matches_the_writer() {
             };
             for &mode in &modes {
               let small = if signed {
-                $mod::small_division::<$n, true>(a, b, bits, mode)
+                $mod::small_division::<$n, true, true>(a, b, bits, mode)
               } else {
-                $mod::small_division::<$n, false>(a, b, bits, mode)
+                $mod::small_division::<$n, false, true>(a, b, bits, mode)
+              };
+              let small_q = if signed {
+                $mod::small_division::<$n, true, false>(a, b, bits, mode)
+              } else {
+                $mod::small_division::<$n, false, false>(a, b, bits, mode)
               };
               let plan = if signed {
                 $mod::division_plan::<$n, true>(a, b, bits)
@@ -682,10 +687,14 @@ fn small_division_matches_the_writer() {
               };
               if let Some(err) = expected_err {
                 assert_eq!(small.err(), Some(err));
+                assert_eq!(small_q.err(), Some(err));
                 assert_eq!(plan.err(), Some(err));
                 continue;
               }
               let (sq, sr, sf) = small.unwrap();
+              let (sq2, _, sf2) = small_q.unwrap();
+              assert_eq!(sq, sq2);
+              assert_eq!((sf.exact, sf.away), (sf2.exact, sf2.away));
               let plan = plan.unwrap();
               let (mut wq, mut wr) = ([<$limb>::MAX; $n], [<$limb>::MAX; $n]);
               let wf = if signed {

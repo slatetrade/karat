@@ -4215,15 +4215,13 @@ macro_rules! limb_layer {
     }
 
     /// Subtracts `dp` from the `dp.len()` limbs of `np` from index `at`, which are at least `dp`.
-    #[inline]
     const fn subtract_at(np: &mut [Limb], at: usize, dp: &[Limb]) {
-      let dst = part_mut(np, at, dp.len());
       let mut borrow = false;
       let mut i = 0;
       while i < dp.len() {
-        let (difference, first) = dst[i].overflowing_sub(dp[i]);
+        let (difference, first) = np[at + i].overflowing_sub(dp[i]);
         let (difference, second) = difference.overflowing_sub(borrow as Limb);
-        dst[i] = difference;
+        np[at + i] = difference;
         borrow = first || second;
         i += 1;
       }
@@ -4232,18 +4230,14 @@ macro_rules! limb_layer {
 
     /// Subtracts `q * dp[..len]` from the `len` limbs of `np` from index `at`, and returns the limb
     /// that the subtraction borrows from the limbs above them.
-    #[inline]
     const fn submul_limb(np: &mut [Limb], at: usize, dp: &[Limb], len: usize, q: Limb) -> Limb {
-      let dst = part_mut(np, at, len);
-      let src = dp.split_at(len).0;
       let mut carry: Limb = 0;
       let mut i = 0;
       while i < len {
-        let (low, high) = $carrying_mul_add(q, src[i], carry, 0);
-        let (difference, borrow) = dst[i].overflowing_sub(low);
-        dst[i] = difference;
-        // `high` is `2^B - 1` only with `low` zero, which borrows nothing, so the sum is a limb.
-        carry = high + borrow as Limb;
+        // `n - q * d - carry` is the complement of `q * d + !n + carry`, whose carry is the borrow.
+        let (low, high) = $carrying_mul_add(q, dp[i], carry, !np[at + i]);
+        np[at + i] = !low;
+        carry = high;
         i += 1;
       }
       carry
@@ -4251,15 +4245,13 @@ macro_rules! limb_layer {
 
     /// Adds `dp` to the `dp.len()` limbs of `np` from index `at`, and returns the carry out of
     /// them.
-    #[inline]
     const fn add_back(np: &mut [Limb], at: usize, dp: &[Limb]) -> bool {
-      let dst = part_mut(np, at, dp.len());
       let mut carry = false;
       let mut i = 0;
       while i < dp.len() {
-        let (sum, first) = dst[i].overflowing_add(dp[i]);
+        let (sum, first) = np[at + i].overflowing_add(dp[i]);
         let (sum, second) = sum.overflowing_add(carry as Limb);
-        dst[i] = sum;
+        np[at + i] = sum;
         carry = first || second;
         i += 1;
       }
@@ -4561,21 +4553,17 @@ macro_rules! limb_layer {
     /// Writes the low `len` limbs of `value`, shifted left by `shift` bits, to the low `len` limbs
     /// of `out`, and returns the bits that the shift moves out of them. Requires `shift < B`,
     /// `len <= value.len()` and `len <= out.len()`.
-    #[inline]
     const fn shift_left_into(out: &mut [Limb], value: &[Limb], len: usize, shift: u32) -> Limb {
-      let dst = out.split_at_mut(len).0;
-      let src = value.split_at(len).0;
-      if shift == 0 {
-        copy_limbs(dst, src);
-        return 0;
-      }
-      let right = Limb::BITS - shift;
       let mut carry: Limb = 0;
       let mut i = 0;
       while i < len {
-        let word = src[i];
-        dst[i] = (word << shift) | carry;
-        carry = word >> right;
+        out[i] = value[i] << shift | carry;
+        // A shift of zero moves nothing out of a limb, and the shift by `B` bits would overflow.
+        carry = if shift == 0 {
+          0
+        } else {
+          value[i] >> (Limb::BITS - shift)
+        };
         i += 1;
       }
       carry
@@ -5757,7 +5745,7 @@ macro_rules! limb_layer {
     }
 
     #[inline]
-    const fn small_division_signed<const N: usize>(
+    const fn small_division_signed<const N: usize, const REM: bool>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
       bits: u32,
@@ -5807,17 +5795,19 @@ macro_rules! limb_layer {
       if negative {
         negate_in_place(&mut q);
       }
-      if euclid {
-        rsub_mag_assign(&mut r, MagSlice::<false>::plain(&b_mag));
-      } else if !exact && a_neg && !matches!(mode, DivMode::Multiple) {
-        negate_in_place(&mut r);
+      if REM {
+        if euclid {
+          rsub_mag_assign(&mut r, MagSlice::<false>::plain(&b_mag));
+        } else if !exact && a_neg && !matches!(mode, DivMode::Multiple) {
+          negate_in_place(&mut r);
+        }
       }
       Ok((q, r, DivFlags { exact, away }))
     }
 
     /// Signed or unsigned division on small arrays up to 512 bits, matching `division_into`.
     #[inline]
-    pub(super) const fn small_division<const N: usize, const SIGNED: bool>(
+    pub(super) const fn small_division<const N: usize, const SIGNED: bool, const REM: bool>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
       bits: u32,
@@ -5854,10 +5844,12 @@ macro_rules! limb_layer {
         if negative {
           q = q.wrapping_neg();
         }
-        if euclid {
-          r = b_mag - r;
-        } else if !exact && a_neg && !matches!(mode, DivMode::Multiple) {
-          r = r.wrapping_neg();
+        if REM {
+          if euclid {
+            r = b_mag - r;
+          } else if !exact && a_neg && !matches!(mode, DivMode::Multiple) {
+            r = r.wrapping_neg();
+          }
         }
         let mut q_arr = [0; N];
         let mut r_arr = [0; N];
@@ -5868,7 +5860,7 @@ macro_rules! limb_layer {
       if !SIGNED {
         small_division_unsigned(lhs, rhs, mode)
       } else {
-        small_division_signed(lhs, rhs, bits, mode)
+        small_division_signed::<N, REM>(lhs, rhs, bits, mode)
       }
     }
 
@@ -5878,12 +5870,13 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       bits: u32,
     ) -> Option<([Limb; N], bool)> {
-      let (mut out, exact) = match small_division::<N, SIGNED>(lhs, rhs, bits, DivMode::Multiple) {
-        Ok((_, r, flags)) => (r, flags.exact),
-        Err(DivError::Zero) => return None,
-        // Every value is a multiple of -1, even the signed minimum.
-        Err(DivError::Overflow) => return Some((*lhs, false)),
-      };
+      let (mut out, exact) =
+        match small_division::<N, SIGNED, true>(lhs, rhs, bits, DivMode::Multiple) {
+          Ok((_, r, flags)) => (r, flags.exact),
+          Err(DivError::Zero) => return None,
+          // Every value is a multiple of -1, even the signed minimum.
+          Err(DivError::Overflow) => return Some((*lhs, false)),
+        };
       if exact {
         return Some((*lhs, false));
       }
@@ -5949,7 +5942,7 @@ macro_rules! limb_layer {
       place: Work,
     ) -> Result<[Limb; N], DivError> {
       if uses_small_division::<N>(place) {
-        return small_division::<N, SIGNED>(lhs, rhs, bits, mode).map(|(q, _, _)| q);
+        return small_division::<N, SIGNED, false>(lhs, rhs, bits, mode).map(|(q, _, _)| q);
       }
       let plan = division_plan::<N, SIGNED>(lhs, rhs, bits)?;
       let mut out = [0; N];
@@ -5966,7 +5959,7 @@ macro_rules! limb_layer {
       place: Work,
     ) -> Result<[Limb; N], DivError> {
       if uses_small_division::<N>(place) {
-        return small_division::<N, SIGNED>(lhs, rhs, bits, mode).map(|(_, r, _)| r);
+        return small_division::<N, SIGNED, true>(lhs, rhs, bits, mode).map(|(_, r, _)| r);
       }
       let plan = division_plan::<N, SIGNED>(lhs, rhs, bits)?;
       let mut out = [0; N];
@@ -5984,7 +5977,7 @@ macro_rules! limb_layer {
       place: Work,
     ) -> Result<([Limb; N], [Limb; N]), DivError> {
       if uses_small_division::<N>(place) {
-        return small_division::<N, SIGNED>(lhs, rhs, bits, mode).map(|(q, r, _)| (q, r));
+        return small_division::<N, SIGNED, true>(lhs, rhs, bits, mode).map(|(q, r, _)| (q, r));
       }
       let plan = division_plan::<N, SIGNED>(lhs, rhs, bits)?;
       let mut pair = ([0; N], [0; N]);
@@ -6008,7 +6001,7 @@ macro_rules! limb_layer {
       place: Work,
     ) -> Result<Option<[Limb; N]>, DivError> {
       if uses_small_division::<N>(place) {
-        return small_division::<N, SIGNED>(lhs, rhs, bits, DivMode::Truncate)
+        return small_division::<N, SIGNED, false>(lhs, rhs, bits, DivMode::Truncate)
           .map(|(q, _, flags)| flags.exact.then_some(q));
       }
       let plan = division_plan::<N, SIGNED>(lhs, rhs, bits)?;
@@ -6066,7 +6059,7 @@ macro_rules! limb_layer {
       lhs: &[Limb; N], rhs: &[Limb; N], bits: u32, mode: DivMode,
     ) -> Result<([Limb; N], DivFlags), DivError> {
       if const { N * LIMB_BYTES <= 64 } {
-        return match small_division::<N, SIGNED>(lhs, rhs, bits, mode) {
+        return match small_division::<N, SIGNED, REM>(lhs, rhs, bits, mode) {
           Ok((q, r, flags)) => Ok((if REM { r } else { q }, flags)),
           Err(error) => Err(error),
         };
@@ -6088,7 +6081,7 @@ macro_rules! limb_layer {
       lhs: &[Limb; N], rhs: &[Limb; N], bits: u32, mode: DivMode,
     ) -> Result<([Limb; N], [Limb; N], bool), DivError> {
       if const { N * LIMB_BYTES <= 64 } {
-        return match small_division::<N, SIGNED>(lhs, rhs, bits, mode) {
+        return match small_division::<N, SIGNED, true>(lhs, rhs, bits, mode) {
           Ok((q, r, flags)) => Ok((q, r, flags.away)),
           Err(error) => Err(error),
         };
@@ -11047,7 +11040,7 @@ macro_rules! limb_layer {
     /// Every multiple of zero is zero. A nonzero divisor needs no result arrays.
     pub(crate) const fn is_multiple_of<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> bool {
       if const { N * LIMB_BYTES <= 64 } {
-        return match small_division::<N, false>(lhs, rhs, 0, DivMode::Truncate) {
+        return match small_division::<N, false, false>(lhs, rhs, 0, DivMode::Truncate) {
           Ok((_, _, flags)) => flags.exact,
           Err(_) => is_zero(lhs),
         };
@@ -11065,7 +11058,7 @@ macro_rules! limb_layer {
       lhs: &[Limb; N], rhs: &[Limb; N], place: Work,
     ) -> bool {
       if uses_small_division::<N>(place) {
-        return match small_division::<N, false>(lhs, rhs, 0, DivMode::Truncate) {
+        return match small_division::<N, false, false>(lhs, rhs, 0, DivMode::Truncate) {
           Ok((_, _, flags)) => flags.exact,
           Err(_) => is_zero(lhs),
         };
