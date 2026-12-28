@@ -248,6 +248,10 @@ FEATURES
   and powers, both halves of a carrying product, roots and the next power of two. A widening
   product builds its inline result from the operands' words. Signed products and powers
   include any temporary magnitudes in the working-space bound.
+- Integer division writes the requested quotient, remainder or pair. Heap results with
+  known success follow the box staging limit and the shared-storage placement rules.
+  Divisibility needs no result array. Signed division reads magnitudes without full-width
+  copies of the operands.
 
 PERFORMANCE
 

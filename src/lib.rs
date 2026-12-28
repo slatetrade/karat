@@ -619,7 +619,8 @@
 //! | `checked_from_base_be` | 1 array | 1 | never (up to 65536 bits) | above 8192 bits |
 //! | `checked_from_base_le` | 2 arrays (1 for powers of two) | 1 | never (up to 65536 bits) | above 4096 bits (8192 for powers of two) |
 //! | serde integer byte output and sequence input | one byte per 8 bits, rounded up | 0–1 | never | never (up to 8192 bits) |
-//! | `/`, `%`, checked/Euclidean/rounded divisions, `reduce_mod`, `is_multiple_of` | 3 arrays (4 from 128 limbs) | 1–2 | never (up to 65536 bits) | above 2688 bits |
+//! | Quotient, including rounded or exact, or both parts | 3 arrays (4 from 128 limbs) | 1–2 | never (up to 65536 bits) | above 2688 bits |
+//! | Remainder, `reduce_mod`, `next_multiple_of`, `is_multiple_of` | 3 arrays (5 from 128 limbs) | 0–1 | never (up to 65536 bits) | above 2688 bits |
 //! | `gcd`, `lcm`, `checked_lcm` | 4 arrays (5 from 128 limbs, 6 from 658; 0 up to 128 bits) | 1 | never (up to 65536 bits) | above 2048 bits |
 //! | `extended_gcd` | 5 arrays (6 from 32 limbs, 9 from 566; 0 up to 128 bits) | 3 | above 58240 bits | above 1600 bits |
 //! | `inv_ring` | 3 arrays (0 below 180 limbs; plain fallback: 0) | 1 | never (up to 65536 bits) | above 11456 bits |
@@ -695,8 +696,15 @@
 //! Signed products and powers borrow the magnitudes or include them in the same work block.
 //! [`widening_mul`](Uint::widening_mul) reads each operand in 64-bit words. Its array count uses
 //! the combined width, including padding, and either operand can select heap work.
-//! Product folds, signed division and the signed gcd family can still hold two operand
-//! magnitudes on the stack beside their working space.
+//! Product folds and the signed gcd family can still hold two operand magnitudes on the stack
+//! beside their working space.
+//!
+//! Division normalizes the borrowed magnitudes directly in working space. A one-limb divisor
+//! or a dividend below the divisor needs no scratch. Divisibility returns a boolean. When no
+//! quotient is requested, schoolbook division leaves its digits in the normalized dividend.
+//! Division by halves needs a separate slice for those digits, at most one array. Exact
+//! division and next multiples whose success depends on the remainder can also keep one
+//! pending inline result until the check succeeds. Paired division stages at most one box.
 //!
 //! # Floats
 //!
@@ -1980,8 +1988,9 @@ const DEFAULT_WORK_STACK: usize = if cfg!(any(target_os = "none", target_os = "e
 /// with 16-bit pointers, the divisions, powers, roots, logarithms, the gcd family and arithmetic
 /// modulo a modulus do not keep to `"256"` and `"512"`: a call within the limit can take its
 /// working space from a local buffer of 1024 bytes. An inherent `const fn`, and every call without
-/// `std` or `alloc`, computes on the stack at any limit. Signed division, product folds and the
-/// gcd family can also hold two operand magnitudes on the stack at every limit.
+/// `std` or `alloc`, computes on the stack at any limit. Product folds and the signed gcd
+/// family can also hold two operand magnitudes on the stack at every limit. A conditional
+/// exact quotient or next multiple can keep a pending result there until its final check.
 ///
 /// The boxed integer result builder may stage one array of up to 512 bytes, including padding.
 /// At `"256"` the cap is 256 bytes. At `"0"` it fills every nonempty result in its allocation.
