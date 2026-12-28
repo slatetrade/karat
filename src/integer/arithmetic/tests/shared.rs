@@ -409,16 +409,25 @@ macro_rules! common_rows {
     let storage_bits = <L as bigint::Limb>::BITS * N as u32;
     let storage_bytes = size_of::<[L; N]>();
     row!($core::zero());
+    let (built, filled_at) = <P as $core>::build(
+      |out| {
+        out.copy_from_slice(&samples.values[0]);
+        address(out)
+      },
+      Token::new(),
+    );
+    assert_eq!(address(built.array()), filled_at);
+    assert_eq!(built.array(), &samples.values[0]);
     for a in &samples.values {
       let x = P::new(*a);
       // The protocol lends the array in the pointer, puts a value in an allocation of its own, and
       // stores one: in place, or for a shared pointer in a new allocation.
       assert!(core::ptr::eq($core::inline(&x, Token::new()), address(x.array())));
-      assert_eq!(*<P as $core>::from_inline(*a, Token::new()).array(), *a);
+      assert_eq!(*<P as $core>::from_inline(a, Token::new()).array(), *a);
       let old = samples.values[0];
-      let mut target = <P as $core>::from_inline(old, Token::new());
+      let mut target = <P as $core>::from_inline(&old, Token::new());
       let (before, other) = (address(target.array()), witness(&target));
-      $core::set_inline(&mut target, *a, Token::new());
+      $core::set_inline(&mut target, a, Token::new());
       written(&target, a, before, other, &old, &format!("set_inline of {a:?}"));
       row!($core::compare_u128(&x => a; 0));
       row!($core::compare_u128(&x => a; 1));
