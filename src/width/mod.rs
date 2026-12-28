@@ -2322,6 +2322,20 @@ macro_rules! array_storage {
       }
 
       #[inline]
+      fn saturating_add_bits(&self, rhs: &Self, bits: u32, _: Token) -> Self {
+        let mut out = [0; N];
+        unsigned::$lower::saturating_into::<N, false, false>(&mut out, self, rhs, bits);
+        out
+      }
+
+      #[inline]
+      fn saturating_sub_bits(&self, rhs: &Self, bits: u32, _: Token) -> Self {
+        let mut out = [0; N];
+        unsigned::$lower::saturating_into::<N, true, false>(&mut out, self, rhs, bits);
+        out
+      }
+
+      #[inline]
       fn overflowing_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool) {
         unsigned::$lower::overflowing_mul_bits_at(self, rhs, bits, token.place())
       }
@@ -2976,6 +2990,20 @@ macro_rules! array_storage {
       #[inline]
       fn overflowing_sub_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, bool) {
         signed::$upper::overflowing_sub_bits(self, rhs, bits)
+      }
+
+      #[inline]
+      fn saturating_add_bits(&self, rhs: &Self, bits: u32, _: Token) -> Self {
+        let mut out = [0; N];
+        unsigned::$lower::saturating_into::<N, false, true>(&mut out, self, rhs, bits);
+        out
+      }
+
+      #[inline]
+      fn saturating_sub_bits(&self, rhs: &Self, bits: u32, _: Token) -> Self {
+        let mut out = [0; N];
+        unsigned::$lower::saturating_into::<N, true, true>(&mut out, self, rhs, bits);
+        out
       }
 
       #[inline]
