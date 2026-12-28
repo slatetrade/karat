@@ -598,12 +598,17 @@ macro_rules! common_rows {
         $core::checked_mul_bits(a, b, bits, Token::new()),
         "checked_mul_bits_in_fold of {a:?} and {b:?}"
       );
-      row!($core::div_rem_bits(&x => a, &y => b; bits));
-      row!($core::div_rem_euclid_bits(&x => a, &y => b; bits));
-      row!($core::div_floor_bits(&x => a, &y => b; bits));
-      row!($core::div_ceil_bits(&x => a, &y => b; bits));
-      row!($core::next_multiple_of_bits(&x => a, &y => b; bits));
-      row!($core::checked_div_exact_bits(&x => a, &y => b; bits));
+      for mode in [crate::int::DivMode::Truncate, crate::int::DivMode::Euclid] {
+        row!($core::quotient_remainder_bits(&x => a, &y => b; bits, mode));
+        row!($core::quotient_bits(&x => a, &y => b; bits, mode));
+        row!($core::remainder_bits(&x => a, &y => b; bits, mode));
+      }
+      for round in [crate::RoundingMode::Floor, crate::RoundingMode::Ceiling] {
+        let mode = crate::int::DivMode::Round(round);
+        row!($core::quotient_bits(&x => a, &y => b; bits, mode));
+      }
+      row!($core::multiple_bits(&x => a, &y => b; bits, true));
+      row!($core::exact_division_bits(&x => a, &y => b; bits));
       row!($core::checked_ilog(&x => a, &y => b));
       row!($core::midpoint(&x => a, &y => b));
       row!($core::and(&x => a, &y => b));

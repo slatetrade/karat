@@ -135,6 +135,55 @@ macro_rules! limb_layer_tests {
     use super::*;
     use crate::bigint;
 
+    // Owned adapters for the layer oracles. Both output slots start
+    // dirty so a missed write also changes the comparison.
+    fn div_rem_takes_work<const N: usize>(
+      lhs: &[Limb; N], rhs: &[Limb; N], ln: usize, dn: usize,
+    ) -> bool {
+      debug_assert_eq!((ln, dn), (significant_limbs(lhs), significant_limbs(rhs)));
+      matches!(division_plan::<N, false>(lhs, rhs, 0), Ok(DivPlan { kind: DivKind::Long, .. }))
+    }
+
+    fn div_rem_carries<const N: usize>(
+      lhs: &[Limb; N], rhs: &[Limb; N], ln: usize, dn: usize,
+    ) -> bool {
+      lhs[ln - 1].leading_zeros() < rhs[dn - 1].leading_zeros()
+    }
+
+    fn div_rem_in<const N: usize>(
+      lhs: &[Limb; N], rhs: &[Limb; N], ln: usize, dn: usize,
+      work: &mut [Limb], t: Thresholds,
+    ) -> ([Limb; N], [Limb; N]) {
+      let (mut q, mut r) = ([Limb::MAX; N], [Limb::MAX; N]);
+      Division {
+        a: MagSlice::plain(&lhs[..ln]), b: MagSlice::plain(&rhs[..dn]),
+        q: Some(&mut q), r: Some(&mut r), mode: DivMode::Truncate,
+      }.long_in(work, t);
+      (q, r)
+    }
+
+    fn div_rem_local<const N: usize>(
+      lhs: &[Limb; N], rhs: &[Limb; N], ln: usize, dn: usize, need: usize, t: Thresholds,
+    ) -> ([Limb; N], [Limb; N]) {
+      let (mut q, mut r) = ([Limb::MAX; N], [Limb::MAX; N]);
+      Division {
+        a: MagSlice::plain(&lhs[..ln]), b: MagSlice::plain(&rhs[..dn]),
+        q: Some(&mut q), r: Some(&mut r), mode: DivMode::Truncate,
+      }.local(need, t);
+      (q, r)
+    }
+
+    fn div_rem_single_arrays<const N: usize>(
+      lhs: &[Limb; N], rhs: &[Limb; N], ln: usize, dn: usize,
+    ) -> ([Limb; N], [Limb; N]) {
+      let (mut q, mut r) = ([Limb::MAX; N], [Limb::MAX; N]);
+      Division {
+        a: MagSlice::plain(&lhs[..ln]), b: MagSlice::plain(&rhs[..dn]),
+        q: Some(&mut q), r: Some(&mut r), mode: DivMode::Truncate,
+      }.single();
+      (q, r)
+    }
+
     /// The number of bits of a limb.
     const B: u32 = Limb::BITS;
 
@@ -5263,13 +5312,14 @@ macro_rules! limb_layer_tests {
             let big_d = bigint::from_limbs(&d, false) << shift;
             let lhs = to_limbs(&(&big_q * &big_d));
             let rhs = to_limbs(&big_d);
-            let qn = shifted_limbs(&lhs, shift) - shifted_limbs(&rhs, shift) + 1;
-            let dl = smaller(shifted_limbs(&rhs, shift), qn);
+            let (a, b) = (operand_view(&lhs, false), operand_view(&rhs, false));
+            let qn = shifted_limbs(a, shift) - shifted_limbs(b, shift) + 1;
+            let dl = smaller(shifted_limbs(b, shift), qn);
             let need = exact_quotient_need(qn, dl, !shift.is_multiple_of(B), t);
             let mut ones = vec![Limb::MAX; need];
             let mut zeros = vec![0; need];
             for work in [&mut ones, &mut zeros] {
-              let got = exact_quotient_in(&lhs, &rhs, shift, qn, dl, work, t);
+              let got = exact_quotient_in::<40>(a, b, shift, qn, dl, work, t);
               assert_eq!(got, q, "qn={qn}, dl={dl}, shift={shift}");
             }
             assert_eq!(ones, zeros, "qn={qn}, dl={dl}, shift={shift}");
@@ -5494,15 +5544,16 @@ macro_rules! limb_layer_tests {
       d[2] = 3;
       let prod = mul(&q, &d);
       let shift = lowest_one(&d).expect("nonzero");
-      let (nn, dn) = (shifted_limbs(&prod, shift), shifted_limbs(&d, shift));
+      let (a, b) = (operand_view(&prod, false), operand_view(&d, false));
+      let (nn, dn) = (shifted_limbs(a, shift), shifted_limbs(b, shift));
       let qn = nn - dn + 1;
       let dl = smaller(dn, qn);
       assert_eq!(
-        exact_quotient_in(&prod, &d, shift, qn, dl, &mut work, PLAIN),
+        exact_quotient_in::<8>(a, b, shift, qn, dl, &mut work, PLAIN),
         q
       );
       assert_eq!(
-        exact_quotient_local(&prod, &d, shift, qn, dl, dl, PLAIN),
+        exact_quotient_local::<8>(a, b, shift, qn, dl, dl, PLAIN),
         q
       );
     }

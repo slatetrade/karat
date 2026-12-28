@@ -3939,6 +3939,65 @@ mod working_space {
     allocates!(WORK, WORK; UnsignedMath::is_multiple_of(&div_a4096, &div_b4096));
   }
 
+  #[test]
+  fn division_result_selection() {
+    type U = Uint<U8192, Box<[u64; 128]>>;
+    type I = Int<U8192, Box<[u64; 128]>>;
+    let mut words = [0; 128];
+    words[0] = 3;
+    words[63] = 1;
+    let divisor = black_box(U::from_limbs(words));
+    let d = black_box(I::from_limbs(words));
+    let a = black_box(U::max_value());
+    let x = black_box(I::min_value());
+    // The normalized dividend and divisor alone exceed 1 KiB. A quotient
+    // uses four arrays at the halves threshold. Omitting it requires five.
+    let q = usize::from(karat::WORK_STACK < 4 * 1024);
+    let r = usize::from(karat::WORK_STACK < 5 * 1024);
+    allocates!(1 + q, q; &a / &divisor);
+    allocates!(1 + r, r; &a % &divisor);
+    allocates!(1 + q, q; x.div_floor(&d));
+    allocates!(1 + q, q; x.div_ceil(&d));
+    allocates!(1 + r, r; x.rem_euclid(&d));
+    allocates!(1 + r, r; x.checked_next_multiple_of(&d));
+    assert!(!allocates!(r, r; a.is_multiple_of(&divisor)));
+    assert!(allocates!(q, q; x.checked_div_exact(&d)).is_none());
+    let nz = NonZeroUint::<U8192, Box<[u64; 128]>>::new(divisor.clone()).unwrap();
+    allocates!(1 + q, q; &a / &nz);
+    allocates!(1 + r, r; &a % &nz);
+    #[cfg(feature = "num-traits")]
+    {
+      let (quotient, rem) = allocates!(2 + q, q; num_traits::Euclid::div_rem_euclid(&x, &d));
+      assert_eq!(quotient, x.div_euclid(&d));
+      assert_eq!(rem, x.rem_euclid(&d));
+      assert_ne!(quotient.as_limbs().as_ptr(), rem.as_limbs().as_ptr());
+    }
+    let (zero, one, minus) = (
+      black_box(I::zero()),
+      black_box(I::one()),
+      black_box(I::from(-1i8)),
+    );
+    assert!(allocates!(0, 0; x.checked_div(&minus)).is_none());
+    assert!(allocates!(0, 0; x.checked_rem_euclid(&minus)).is_none());
+    assert!(allocates!(0, 0; x.checked_next_multiple_of(&zero)).is_none());
+    assert!(allocates!(0, 0; one.checked_div_exact(&d)).is_none());
+    assert_eq!(allocates!(1, 0; x.next_multiple_of(&minus)), x);
+    assert_eq!(allocates!(1, 0; one.next_multiple_of(&d)), d);
+    let small = black_box(I::from(17i8));
+    let seven = black_box(I::from(7i8));
+    assert_eq!(
+      allocates!(1, 0; small.next_multiple_of(&seven)),
+      I::from(21i8)
+    );
+    assert_eq!(allocates!(1, 0; x.div_exact(&one)), Some(x.clone()));
+    assert_eq!(allocates!(1, 0; &one % &d), one);
+    assert_eq!(allocates!(1, 0; x.wrapping_rem(&minus)), zero);
+    assert_panics_without_allocating(|| x.div_exact(&minus));
+    assert_panics_without_allocating(|| x.div_floor(&minus));
+    assert_panics_without_allocating(|| &x % &zero);
+    assert_panics_without_allocating(|| x.next_multiple_of(&zero));
+  }
+
   /// Mixed-width and equal-width `widening_mul` on `Box` operands delegates working space to the
   /// heap regardless of whether the boxed storage is the left or right operand, and whether it is
   /// the wider or the narrower one, while returning an inline result. The boxed operands have 32
@@ -6258,6 +6317,15 @@ mod zeroize_allocations {
     frees_zeroed!(WORK; &a * &b);
     frees_zeroed!(WORK; &odd / &b);
     frees_zeroed!(WORK; &odd % &b);
+    // Halves write an omitted quotient into the same guarded allocation.
+    type Larger = Uint<karat::typenum::U8192, Box<[u64; 128]>>;
+    let mut limbs = [0; 128];
+    limbs[..64].fill(7);
+    let d = black_box(Larger::from_limbs(limbs));
+    let n = black_box(Larger::max_value());
+    let remainder_work = usize::from(karat::WORK_STACK < 5 * 1024);
+    frees_zeroed!(remainder_work; &n % &d);
+    frees_zeroed!(remainder_work; n.is_multiple_of(&d));
     frees_zeroed!(WORK; a.wrapping_pow(3));
     frees_zeroed!(usize::from(karat::WORK_STACK < 48 * 8); a.isqrt());
     frees_zeroed!(usize::from(karat::WORK_STACK < 98 * 8); a.nth_root(3));

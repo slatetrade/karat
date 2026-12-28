@@ -519,3 +519,67 @@ fn product_dirty_destinations() {
     }
   }
 }
+
+/// Every pattern has a permuted partner. A third physical limb exposes
+/// stale padding in either destination independently.
+#[test]
+fn division_dirty_destinations() {
+  fn words(n: i64) -> [u8; 3] {
+    let [a, b, c, ..] = n.to_le_bytes();
+    [a, b, c]
+  }
+
+  fn check<const SIGNED: bool>(x: i64, y: i64, bits: u32) {
+    let (a, b) = (words(x), words(y));
+    let plan = division_plan::<3, SIGNED>(&a, &b, bits);
+    if y == 0 {
+      assert!(matches!(plan, Err(DivError::Zero)));
+      return;
+    }
+    if SIGNED && y == -1 && x == -(1i64 << (bits - 1)) {
+      assert!(matches!(plan, Err(DivError::Overflow)));
+      return;
+    }
+    let plan = plan.unwrap();
+    let exact = x % y == 0;
+    for (rule, q, r) in [
+      (DivMode::Truncate, x / y, x % y),
+      (DivMode::Euclid, x.div_euclid(y), x.rem_euclid(y)),
+    ] {
+      let (mut quo, mut rem) = ([0xa5; 3], [0x5a; 3]);
+      let flags = division_into(Some(&mut quo), Some(&mut rem), &a, &b, plan, rule);
+      assert_eq!((quo, rem, flags.exact), (words(q), words(r), exact));
+      quo.fill(0xa5);
+      rem.fill(0x5a);
+      let q_only = division_into_at(Some(&mut quo), None, &a, &b, plan, rule, Work::Stack);
+      let r_only = division_into_at(None, Some(&mut rem), &a, &b, plan, rule, Work::Heap);
+      assert_eq!((quo, q_only.exact), (words(q), exact));
+      assert_eq!((rem, r_only.exact), (words(r), exact));
+    }
+    let test = division_into(None, None, &a, &b, plan, DivMode::Truncate);
+    assert_eq!(test.exact, exact);
+  }
+
+  let stride = if cfg!(miri) {
+    65536
+  } else if bigint::tier().is_full() {
+    1
+  } else {
+    107
+  };
+  for bits in 0..=16 {
+    let mask = (1i64 << bits) - 1;
+    let sign = (mask + 1) / 2;
+    let signed = |raw| (raw ^ sign) - sign;
+    for x in (0..=mask).step_by(stride).chain([0, sign, mask]) {
+      let y = (x * 173 + 19) & mask;
+      check::<false>(x, y, bits);
+      check::<true>(signed(x), signed(y), bits);
+    }
+    check::<true>(signed(sign), signed(mask), bits);
+  }
+  // The top-limb estimate is three but the exact quotient is two.
+  check::<false>(3 * 257 - 1, 257, 16);
+  check::<true>(1, -2, 2);
+  check::<true>(-1, -2, 2);
+}

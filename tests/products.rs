@@ -5,10 +5,11 @@
 use karat::{
   Int, NonZeroInt, Saturating, Uint, Wrapping,
   traits::{
-    ArrayInteger, FixedInteger, FixedNonZero, IntegerBytes, IntegerMath, OverflowingOps,
-    SaturatingOps, SignedFixedInteger, SignedMath, UnsignedFixedInteger, UnsignedMath,
+    ArrayInteger, CheckedOps, FixedInteger, FixedNonZero, IntegerBytes, IntegerMath,
+    OverflowingOps, SaturatingOps, SignedFixedInteger, SignedMath, UnsignedFixedInteger,
+    UnsignedMath,
   },
-  typenum::{U0, U1, U64, U65, U256, U257, U4096},
+  typenum::{U0, U1, U64, U65, U256, U257, U1024, U4096},
 };
 use num_bigint::{BigInt, Sign};
 
@@ -30,6 +31,7 @@ fn check<U, I>()
 where
   U: FixedInteger
     + ArrayInteger
+    + CheckedOps
     + IntegerBytes
     + IntegerMath<Magnitude = U>
     + UnsignedMath
@@ -38,6 +40,7 @@ where
     + UnsignedFixedInteger<Signed = I>,
   I: FixedInteger
     + ArrayInteger
+    + CheckedOps
     + IntegerBytes
     + SignedMath
     + IntegerMath<Magnitude = U>
@@ -114,6 +117,45 @@ where
     }
     for y in &values {
       let b = I::checked_from_le_slice(&y.to_signed_bytes_le()).unwrap();
+      if *y == BigInt::ZERO {
+        assert!(a.checked_div(&b).is_none());
+        assert!(a.checked_rem(&b).is_none());
+        assert!(a.checked_next_multiple_of(&b).is_none());
+      } else {
+        let q = x / y;
+        let rem = x % y;
+        let overflow = q > max;
+        let adjust = rem != BigInt::ZERO;
+        let negative = x.sign() != y.sign();
+        let floor = &q - u8::from(adjust && negative);
+        let ceil = &q + u8::from(adjust && !negative);
+        let next = &ceil * y;
+        let allowed = min <= next && next <= max;
+        assert_eq!(
+          a.checked_next_multiple_of(&b).map(signed),
+          allowed.then_some(next)
+        );
+        let (quotient, flag) = a.overflowing_div(&b);
+        assert_eq!((signed(quotient), flag), (wrap(&q), overflow));
+        let (remainder, flag) = a.overflowing_rem(&b);
+        assert_eq!((signed(remainder), flag), (rem.clone(), overflow));
+        assert_eq!(signed(a.saturating_div(&b)), q.clone().min(max.clone()));
+        if overflow {
+          assert!(a.checked_div_exact(&b).is_none());
+          assert!(a.checked_rem_euclid(&b).is_none());
+        } else {
+          let euclidean = if y.sign() == Sign::Minus {
+            &ceil
+          } else {
+            &floor
+          };
+          assert_eq!(signed(a.div_euclid(&b)), *euclidean);
+          assert_eq!(signed(a.rem_euclid(&b)), x - euclidean * y);
+          assert_eq!(signed(a.div_floor(&b)), floor);
+          assert_eq!(signed(a.div_ceil(&b)), ceil);
+          assert_eq!(a.div_exact(&b).map(signed), (!adjust).then_some(q));
+        }
+      }
       let z = x * y;
       let (v, flag) = a.overflowing_mul(&b);
       assert_eq!((signed(v), flag), (wrap(&z), z < min || z > max));
@@ -127,6 +169,26 @@ where
       assert_eq!(signed(high), full >> bits);
       let other = y & &mask;
       let b = U::checked_from_le_slice(&other.to_signed_bytes_le()).unwrap();
+      if other == BigInt::ZERO {
+        assert_eq!(u.is_multiple_of(&b), raw == BigInt::ZERO);
+        assert!(u.checked_div(&b).is_none());
+      } else {
+        let rem = &raw % &other;
+        let q = &raw / &other;
+        let ceil = &q + u8::from(rem != BigInt::ZERO);
+        let next = &ceil * &other;
+        assert_eq!(u.is_multiple_of(&b), rem == BigInt::ZERO);
+        assert_eq!(unsigned(u.div_ceil(&b)), ceil);
+        assert_eq!(
+          u.checked_next_multiple_of(&b).map(unsigned),
+          (next <= mask).then_some(next)
+        );
+        assert_eq!(
+          u.checked_div_exact(&b).map(unsigned),
+          (rem == BigInt::ZERO).then_some(q)
+        );
+        assert_eq!(unsigned(u.checked_rem(&b).unwrap()), rem);
+      }
       let z = &raw * &other;
       let (v, flag) = u.overflowing_mul(&b);
       assert_eq!((unsigned(v), flag), (&z & &mask, z > mask));
@@ -185,4 +247,50 @@ fn signed_const_products_and_powers() {
   assert_eq!(PAIR, (U::ONE, I::ONE.wrapping_neg()));
   assert_eq!(POWER, (I::MAX, true));
   assert_eq!(PRODUCT, (I::ZERO, true));
+}
+
+#[test]
+fn signed_const_division() {
+  type I = Int<U256, [u64; 4]>;
+  const TWO: I = I::ONE.wrapping_shl(1);
+  const THREE: I = TWO.wrapping_add(&I::ONE);
+  const ABOVE: I = I::MIN.wrapping_add(&I::ONE);
+  const FLOOR: I = ABOVE.div_floor(&TWO);
+  const CEIL: I = ABOVE.div_ceil(&TWO);
+  const REM: I = I::MIN.rem_euclid(&THREE);
+  const NEXT: Option<I> = I::MAX.checked_next_multiple_of(&TWO);
+  const EXACT: Option<I> = I::MIN.div_exact(&TWO);
+  assert_eq!(FLOOR, I::MIN.wrapping_shr(1));
+  assert_eq!(CEIL, FLOOR.wrapping_add(&I::ONE));
+  assert_eq!(REM, I::ONE);
+  assert_eq!(NEXT, None);
+  assert_eq!(EXACT, Some(FLOOR));
+}
+
+#[test]
+fn one_word_divisors_at_each_length() {
+  type U = Uint<U1024, Box<[u64; 16]>>;
+  type I = Int<U1024, Box<[u64; 16]>>;
+  for n in 1usize..=16 {
+    let mut bytes = [0u8; 128];
+    bytes[..8 * n].fill(0xff);
+    bytes[8 * n - 1] = 0x71;
+    if n > 2 {
+      bytes[8..16].fill(0);
+    }
+    let x = BigInt::from_bytes_le(Sign::Plus, &bytes);
+    let u = U::checked_from_le_slice(&bytes).unwrap();
+    let i = I::checked_from_le_slice(&(-&x).to_signed_bytes_le()).unwrap();
+    for d in [1u64, 2, 7, (1 << 32) + 1, 1 << 63, u64::MAX] {
+      let q = &x / d;
+      let r = &x % d;
+      let v = U::from(d);
+      let j = I::from(d);
+      assert_eq!(BigInt::from_bytes_le(Sign::Plus, &words(&(&u / &v))), q);
+      assert_eq!(BigInt::from_bytes_le(Sign::Plus, &words(&(&u % &v))), r);
+      assert_eq!(u.is_multiple_of(&v), r == BigInt::ZERO);
+      assert_eq!(BigInt::from_signed_bytes_le(&words(&(&i / &j))), -&q);
+      assert_eq!(BigInt::from_signed_bytes_le(&words(&(&i % &j))), -&r);
+    }
+  }
 }
