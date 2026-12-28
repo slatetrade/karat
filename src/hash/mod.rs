@@ -50,7 +50,7 @@ mod eip55;
 mod heap;
 mod ops;
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
 mod tests;
 
 /// A fixed-width cryptographic hash, digest, or identifier of `Bits` bits, stored in `Repr`.

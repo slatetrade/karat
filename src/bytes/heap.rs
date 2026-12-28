@@ -127,6 +127,9 @@ macro_rules! heap_bytes_storage {
     {
       type Inline = [L; N];
 
+      #[cfg(feature = "parity-scale-codec")]
+      const HEAP_BYTES: Option<usize> = crate::width::heap_bytes!($pointer, [L; N]);
+
       #[inline(always)]
       fn inline(&self, _: Token) -> &[L; N] {
         self.borrow()

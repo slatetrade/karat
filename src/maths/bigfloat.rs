@@ -1,8 +1,8 @@
 //! Binary floating point of a few limbs on the stack, and its arithmetic.
 //!
-//! A [`BigFloat`] holds its mantissa in place, in at most `M` limbs of 64 bits, and computes with the
-//! first `prec` of them, so that no value and no working space is on the heap. Everything here is a
-//! `const fn`: hence the loops with an index, and the comparisons by hand.
+//! A [`BigFloat`] holds its mantissa in place, in at most `M` limbs of 64 bits, and computes with
+//! the first `prec` of them, so that no value and no working space is on the heap. Everything here
+//! is a `const fn`: hence the loops with an index, and the comparisons by hand.
 //!
 //! The bounds count in `u = 2^(-64 * prec)`. A value of exponent `e` is at least `2^(e - 1)`, so
 //! half a unit in its last place is at most `u` relative to it. Relative to the exact result of its
@@ -43,8 +43,8 @@ const fn round_up_mant<const M: usize>(m: &mut [u64; M], prec: usize, exp2: &mut
 /// A normalized stack-allocated binary floating-point number with a capacity of `M` limbs and a
 /// precision of `prec <= M` limbs, which every operand of an operation shares.
 ///
-/// Where `FULL`, the precision is the capacity, and `prec` is `M`: every loop over the limbs then has
-/// a length that the compiler knows. Elsewhere the precision is chosen at run time.
+/// Where `FULL`, the precision is the capacity, and `prec` is `M`: every loop over the limbs then
+/// has a length that the compiler knows. Elsewhere the precision is chosen at run time.
 ///
 /// Represents `(-1)^neg * (sum_{i=0..prec} mant[i] * 2^(64*i)) * 2^(exp2 - 64*prec)`.
 /// When `!is_zero`, `(mant[prec - 1] >> 63) == 1` and `mant[prec..] == 0`, so the significand as a

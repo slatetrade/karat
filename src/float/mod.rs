@@ -468,11 +468,11 @@ mod word;
 ///
 /// Every function returns the exact mathematical value rounded once, as [Rounding](#rounding)
 /// describes, with the same bits on every target, at run time and in a constant. It is evaluated in
-/// 64 to 192 bits, by the format, with a proved bound of the error. If the bound does not decide the
-/// rounding, and the value is not exact, it is evaluated again with more precision, up to 640 bits.
-/// No operand is known that needs more than 447 of them. In the formats of 16 bits or fewer, 64 bits
-/// decide every operand of a function that has one, and an operand of [`f80`](crate::f80) or
-/// [`f128`](crate::aliases::f128) picked at random needs a second evaluation about once in
+/// 64 to 192 bits, by the format, with a proved bound of the error. If the bound does not decide
+/// the rounding, and the value is not exact, it is evaluated again with more precision, up to 640
+/// bits. No operand is known that needs more than 447 of them. In the formats of 16 bits or fewer,
+/// 64 bits decide every operand of a function that has one, and an operand of [`f80`](crate::f80)
+/// or [`f128`](crate::aliases::f128) picked at random needs a second evaluation about once in
 /// `2^40` calls. That one takes some hundred times as long and, optimized, up to 6 KiB of stack,
 /// but no heap.
 ///
@@ -575,8 +575,8 @@ mod word;
 ///
 /// # `serde`
 ///
-/// With the `serde` feature, the form of a float depends only on its format, never on its storage or
-/// on the data format:
+/// With the `serde` feature, the form of a float depends only on its format, never on its storage
+/// or on the data format:
 ///
 /// | Format | Written | Read from |
 /// |---|---|---|
@@ -584,36 +584,36 @@ mod word;
 /// | [`f80`](crate::f80), [`f128`](crate::aliases::f128) | the shortest text, as `{:?}` writes it: a string of at most 44 characters | a string |
 ///
 /// Every number and both zeros read back as they were. Any other number is rounded once, to the
-/// nearest value, ties to even. If the rounded value is beyond the finite range, it is an error, such
-/// as 1000 for [`f8e4m3`](crate::f8e4m3), which ends at 448. So is an infinity or a NaN for a format
-/// that does not have it. [`from_f64`](Self::from_f64) has a value for each of these.
+/// nearest value, ties to even. If the rounded value is beyond the finite range, it is an error,
+/// such as 1000 for [`f8e4m3`](crate::f8e4m3), which ends at 448. So is an infinity or a NaN for a
+/// format that does not have it. [`from_f64`](Self::from_f64) has a value for each of these.
 ///
 /// A JSON number has been rounded before that. serde_json makes an `f64` of its text, so a number
 /// whose text lies within the rounding error of that `f64` from the middle between two values can
-/// read as the neighbor of the nearest: the number `1.000488281250000001` reads into `f16` as 1, and
-/// the string `"1.000488281250000001"`, which is rounded once, as 1.0009765625. The end of the range
-/// is such a middle too: a number that close to it can be an error where its string is not, or the
-/// other way round. In a build whose serde_json has `arbitrary_precision`, a number read directly
-/// from JSON is read from its text as well, while one read out of a `serde_json::Value` may have
-/// been converted through `f64` when that `f64`'s shortest text matches the number (for example,
-/// `0.0009763240814208984` into `f16` is `0x13ff` directly and `0x1400` through a `Value`); its
-/// text, or a JSON string, is rounded once.
+/// read as the neighbor of the nearest: the number `1.000488281250000001` reads into `f16` as 1,
+/// and the string `"1.000488281250000001"`, which is rounded once, as 1.0009765625. The end of the
+/// range is such a middle too: a number that close to it can be an error where its string is not,
+/// or the other way round. In a build whose serde_json has `arbitrary_precision`, a number read
+/// directly from JSON is read from its text as well, while one read out of a `serde_json::Value`
+/// may have been converted through `f64` when that `f64`'s shortest text matches the number (for
+/// example, `0.0009763240814208984` into `f16` is `0x13ff` directly and `0x1400` through a
+/// `Value`); its text, or a JSON string, is rounded once.
 ///
 /// `f80` and `f128` read from a string alone, `"1"` and not `1`, because a number arrives as an
 /// `f64`, which holds fewer digits than they do: `0.1` would read as another value.
 ///
-/// JSON has neither infinity nor NaN. serde_json writes `null` for them, as for an `f32`, which does
-/// not read back; into an `Option` field it reads as `None`. In a data format that keeps the bits of
-/// an `f32`, such as postcard, a NaN reads back quiet, with its sign and payload. A text has only
-/// `NaN`, which reads as [`NAN`](Self::NAN), and an unsupported [`X87`] encoding writes it too.
-/// [`float_text`] writes every float as its text, so JSON keeps the infinities and NaN, and
+/// JSON has neither infinity nor NaN. serde_json writes `null` for them, as for an `f32`, which
+/// does not read back; into an `Option` field it reads as `None`. In a data format that keeps the
+/// bits of an `f32`, such as postcard, a NaN reads back quiet, with its sign and payload. A text
+/// has only `NaN`, which reads as [`NAN`](Self::NAN), and an unsupported [`X87`] encoding writes it
+/// too. [`float_text`] writes every float as its text, so JSON keeps the infinities and NaN, and
 /// [`float_bits`] as the integer of its bits, which keeps every encoding.
 ///
 /// A number that is refused gets the text of its [`FromFloatError`](crate::FromFloatError), and a
-/// string that is refused that of its [`ParseFloatError`](crate::ParseFloatError). An input of another
-/// kind gets the fixed message `expected a floating-point number`, or, where only a string is read,
-/// `expected a floating-point number as a string, such as "0.1": a number can lose digits on the way`.
-/// No error that karat builds names the input.
+/// string that is refused that of its [`ParseFloatError`](crate::ParseFloatError). An input of
+/// another kind gets the fixed message `expected a floating-point number`, or, where only a string
+/// is read, `expected a floating-point number as a string, such as "0.1": a number can lose digits
+/// on the way`. No error that karat builds names the input.
 ///
 /// In a human-readable data format, the formats of 16 bits or fewer need `deserialize_any`, which
 /// serde-json-core does not have; [`float_text`] reads there.
@@ -662,8 +662,8 @@ mod word;
 /// for `f32` and `f64`.
 /// [`FloatNan`] adds `NAN`, the mathematical constants, `is_signaling_nan` and the arithmetic for
 /// formats with [`NanEncoding`] (plus `f32` and `f64`), and [`FloatInfinity`] adds `INFINITY` and
-/// `NEG_INFINITY` for formats with [`InfinityEncoding`] (plus `f32` and `f64`). The single bound `(E, M, C): BinaryFormat` gives
-/// `Float<E, M, C>` [`BinaryFloat`] in its default storage:
+/// `NEG_INFINITY` for formats with [`InfinityEncoding`] (plus `f32` and `f64`). The single bound
+/// `(E, M, C): BinaryFormat` gives `Float<E, M, C>` [`BinaryFloat`] in its default storage:
 ///
 /// ```
 /// use karat::{
@@ -1125,5 +1125,5 @@ impl FloatClass {
   }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_integers, karat_test_storage))))]
 pub(crate) mod tests;

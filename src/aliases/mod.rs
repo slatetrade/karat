@@ -1230,5 +1230,5 @@ portable_atomic::cfg_has_atomic_cas! {
   pub use atomic::*;
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_floats, karat_test_storage))))]
 mod tests;

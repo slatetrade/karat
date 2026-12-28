@@ -55,7 +55,7 @@ pub(crate) mod repr;
 mod serde;
 mod width;
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
 mod tests;
 
 mod sealed {
