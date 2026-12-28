@@ -153,12 +153,17 @@ INT_DIVISIONS = DIVISION_OPS + [
     ("rem_euclid", "rem_euclid"),
     ("next_multiple", "checked_next_multiple_of"),
 ]
+GCD_OPS = [
+    ("gcd", "gcd"),
+    ("extended_gcd", "extended_gcd"),
+]
 
 UINT_OPS = [
     *UINT_LINEAR,
     ("add", "+"),
     ("mul", "*"),
     *UINT_DIVISIONS,
+    *GCD_OPS,
     *UINT_PRODUCTS,
     ("widening_mul", "widening_mul"),
     ("isqrt", "isqrt"),
@@ -201,6 +206,7 @@ INT_OPS = [
     ("text_16", "to_str_radix(16)"),
     ("mul", "*"),
     *INT_DIVISIONS,
+    *GCD_OPS,
     ("isqrt", "isqrt"),
     ("nth_root", "nth_root"),
     ("cube_root", "nth_root(3)"),
@@ -303,7 +309,7 @@ ADD_LIMBS = {"add_l16": 16, "add_l32": 32, "add_l128": 128}
 STORAGE_LIMBS = {**TEXT_LIMBS, **INPUT_LIMBS, **ADD_LIMBS}
 DIRECT_OPS = {
     op for op, _ in (
-        UINT_LINEAR + INT_LINEAR + UINT_PRODUCTS + INT_PRODUCTS + UINT_DIVISIONS + INT_DIVISIONS
+        UINT_LINEAR + INT_LINEAR + UINT_PRODUCTS + INT_PRODUCTS + UINT_DIVISIONS + INT_DIVISIONS + GCD_OPS
     )
 } | set(ADD_LIMBS) | {"isqrt", "nth_root", "cube_root", "large_degree"}
 

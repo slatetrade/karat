@@ -81,6 +81,19 @@ macro_rules! divisions {
   };
 }
 
+macro_rules! gcds {
+  ($path:literal, $bits:literal, $u:ty, $i:ty, $one:literal, $three:literal) => {
+    probe!("uint", $path, "gcd", $bits, l $one, p $one;
+      fn(a: &$u, b: &$u) <$u as IntegerMath>::gcd(a, b));
+    probe!("int", $path, "gcd", $bits, l $one, p $one;
+      fn(a: &$i, b: &$i) <$i as IntegerMath>::gcd(a, b));
+    probe!("uint", $path, "extended_gcd", $bits, l $three, p $three;
+      fn(a: &$u, b: &$u) <$u as karat::traits::ExtendedGcd>::extended_gcd(a, b));
+    probe!("int", $path, "extended_gcd", $bits, l $three, p $three;
+      fn(a: &$i, b: &$i) <$i as karat::traits::ExtendedGcd>::extended_gcd(a, b));
+  };
+}
+
 macro_rules! products {
   ($path:literal, $bits:literal, $u:ty, $i:ty, $one:literal, $two:literal) => {
     probe!("uint", $path, "wrapping_mul", $bits, l $one, p $one;
@@ -310,6 +323,7 @@ mod operators {
       linear!("operators", $bits, $u, $i, 1);
       products!("operators", $bits, $u, $i, 1, 2);
       divisions!("operators", $bits, $u, $i, 1, 2);
+      gcds!("operators", $bits, $u, $i, 1, 3);
       probe!("uint", "operators", "from_str_radix", $bits, l 1, p 1;
         fn(text: &str) <$u as FixedInteger>::from_str_radix(text, 10));
       probe!("uint", "operators", "from_radix_be", $bits, l 1, p 1;
@@ -402,6 +416,7 @@ mod heap {
       linear!("box", $bits, $u, $i, 0);
       products!("box", $bits, $u, $i, 0, 0);
       divisions!("box", $bits, $u, $i, 0, 0);
+      gcds!("box", $bits, $u, $i, 0, 0);
       probe!("uint", "box", "from_str_radix", $bits, l 1, p 0;
         fn(text: &str) <$u as FixedInteger>::from_str_radix(text, 10));
       probe!("uint", "box", "from_radix_be", $bits, l 1, p 0;

@@ -909,3 +909,136 @@ fn small_division_matches_the_writer() {
     check_layer!(b32, u32, 5, &[1u32, 97, 159, 160], seed);
   }
 }
+
+#[test]
+fn gcd_dirty_destinations() {
+  use std::boxed::Box;
+
+  use crate::int::signed::b64 as sb64;
+
+  fn alternating<const N: usize>(first: u64, second: u64) -> Box<[u64; N]> {
+    let mut v = vec![0u64; N];
+    for (i, word) in v.iter_mut().enumerate() {
+      *word = if i.is_multiple_of(2) { first } else { second };
+    }
+    v.into_boxed_slice().try_into().unwrap()
+  }
+
+  fn check_pair<const N: usize>(a: &[u64; N], b: &[u64; N]) {
+    let ug = gcd(a, b);
+    let uext = extended_gcd(a, b);
+    let sg = sb64::gcd(a, b);
+    let sext = sb64::extended_gcd(a, b);
+
+    for (first, second) in [
+      (u64::MAX, u64::MAX),
+      (0xa5a5_a5a5_a5a5_a5a5, 0x5a5a_5a5a_5a5a_5a5a),
+    ] {
+      for place in [Work::Stack, Work::Heap] {
+        let mut out = alternating::<N>(first, second);
+        gcd_into_at::<N, false, false>(&mut out, a, b, place);
+        assert_eq!(*out, ug);
+
+        let mut out = alternating::<N>(first, second);
+        gcd_into_at::<N, true, false>(&mut out, a, b, place);
+        assert_eq!(*out, sg);
+
+        let mut g = alternating::<N>(first, second);
+        let mut x = alternating::<N>(second, first);
+        let mut y = alternating::<N>(first, second);
+        extended_gcd_into_at::<N, false, false>((&mut g, &mut x, &mut y), a, b, place);
+        assert_eq!((*g, *x, *y), uext);
+
+        let mut g = alternating::<N>(first, second);
+        let mut x = alternating::<N>(second, first);
+        let mut y = alternating::<N>(first, second);
+        extended_gcd_into_at::<N, true, false>((&mut g, &mut x, &mut y), a, b, place);
+        assert_eq!((*g, *x, *y), sext);
+      }
+
+      let mut out = alternating::<N>(first, second);
+      gcd_into::<N, false, false>(&mut out, a, b);
+      assert_eq!(*out, ug);
+
+      let mut out = alternating::<N>(first, second);
+      gcd_into::<N, true, false>(&mut out, a, b);
+      assert_eq!(*out, sg);
+
+      let mut g = alternating::<N>(first, second);
+      let mut x = alternating::<N>(second, first);
+      let mut y = alternating::<N>(first, second);
+      extended_gcd_into::<N, false, false>((&mut g, &mut x, &mut y), a, b);
+      assert_eq!((*g, *x, *y), uext);
+
+      let mut g = alternating::<N>(first, second);
+      let mut x = alternating::<N>(second, first);
+      let mut y = alternating::<N>(first, second);
+      extended_gcd_into::<N, true, false>((&mut g, &mut x, &mut y), a, b);
+      assert_eq!((*g, *x, *y), sext);
+    }
+  }
+
+  fn check_small<const N: usize>() {
+    let zero = [0u64; N];
+    let mut one = [0u64; N];
+    one[0] = 1;
+    let neg_one = [u64::MAX; N];
+    let mut min = [0u64; N];
+    min[N - 1] = 1u64 << 63;
+    let mut low_zero = [0u64; N];
+    low_zero[N - 1] = 0x1234_5678_9abc_def0;
+    let mut dense = [0x9e37_79b9_7f4a_7c15u64; N];
+    dense[0] |= 1;
+    let mut neg_dense = [0xd1b5_4a32_d192_ed03u64; N];
+    neg_dense[N - 1] |= 1u64 << 63;
+    let samples = [zero, one, neg_one, min, low_zero, dense, neg_dense];
+    for a in &samples {
+      for b in &samples {
+        check_pair(a, b);
+      }
+    }
+  }
+
+  fn check_threshold<const N: usize>() {
+    let mut a_vec = vec![0u64; N];
+    let mut b_vec = vec![0u64; N];
+    let mut state = 0x736c_6174_6500_0001u64 ^ (N as u64);
+    for (aw, bw) in a_vec.iter_mut().zip(&mut b_vec) {
+      state = state
+        .wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(1);
+      *aw = state;
+      state = state
+        .wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(1);
+      *bw = state;
+    }
+    a_vec[0] |= 1;
+    b_vec[0] &= !1;
+    a_vec[N - 1] |= 1u64 << 63;
+    b_vec[N - 1] &= !(1u64 << 63);
+    let a: Box<[u64; N]> = a_vec.into_boxed_slice().try_into().unwrap();
+    let b: Box<[u64; N]> = b_vec.into_boxed_slice().try_into().unwrap();
+    check_pair(&a, &b);
+
+    // Pair with matching low zero limbs and an exact multiple.
+    let mut c_vec = vec![0u64; N];
+    c_vec[2..N - 1].copy_from_slice(&a[2..N - 1]);
+    let mut d_vec = vec![0u64; N];
+    d_vec[2..N / 2].copy_from_slice(&b[2..N / 2]);
+    let c: Box<[u64; N]> = c_vec.into_boxed_slice().try_into().unwrap();
+    let d: Box<[u64; N]> = d_vec.into_boxed_slice().try_into().unwrap();
+    check_pair(&c, &d);
+  }
+
+  check_small::<1>();
+  check_small::<2>();
+  check_small::<4>();
+  check_small::<8>();
+  if !cfg!(miri) {
+    check_threshold::<{ THRESHOLDS.gcdext_long - 1 }>();
+    check_threshold::<{ THRESHOLDS.gcdext_long + 1 }>();
+    check_threshold::<{ THRESHOLDS.gcd_long - 1 }>();
+    check_threshold::<{ THRESHOLDS.gcd_long + 1 }>();
+  }
+}

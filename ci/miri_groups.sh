@@ -144,6 +144,7 @@ miri_groups=(
   "4 common @bytemuck"
   "6 common @bytes_results"
   "5 common @bytes_serde"
+  "4 common @gcd"
   "6 common @glob_import"
   "9 common @linear"
   "10 common @monty"

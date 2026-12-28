@@ -958,7 +958,7 @@ jobs:
         logarithms_match_big_integers limb_logs_ limb_output_ limb_input_
         linear_dirty_destinations bytes_dirty_destinations sources_dirty_destinations
         product_dirty_destinations product_workspace_phases product_dirty_root_outputs
-        division_dirty_destinations small_division_matches_the_writer division_destination_workspace division_rounding_and_exact_signs
+        division_dirty_destinations small_division_matches_the_writer gcd_dirty_destinations division_destination_workspace division_rounding_and_exact_signs
         division_in_exactly_its_working_space division_working_space_within_its_bound
         exact_quotient_in_exactly_its_working_space
     # The decimal and integer tests install process-wide panic hooks and must run separately.

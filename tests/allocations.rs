@@ -4407,10 +4407,38 @@ mod working_space {
 
     let sa = black_box(-Boxed4096Int::from_limbs(limbs_at(32, 3)));
     let sb = black_box(Boxed4096Int::from_limbs(limbs_at(32, 5)));
+    let s_zero = black_box(<Boxed4096Int as FixedInteger>::zero());
+    let s_short_a = black_box(-Boxed4096Int::from_limbs(limbs_at(0, 97)));
+    let s_short_b = black_box(Boxed4096Int::from_limbs(limbs_at(0, 35)));
+    allocates!(1, 0; sa.gcd(&s_zero));
+    allocates!(1, 0; s_zero.gcd(&sa));
+    allocates!(3, 0; sa.extended_gcd(&s_zero));
+    allocates!(3, 0; s_zero.extended_gcd(&sa));
+    allocates!(1, 0; s_short_a.gcd(&s_short_b));
+    allocates!(3, 0; s_short_a.extended_gcd(&s_short_b));
     allocates!(1 + WORK, WORK; sa.gcd(&sb));
     allocates!(1 + WORK, WORK; sa.lcm(&sb));
     assert!(allocates!(1 + WORK, WORK; sa.checked_lcm(&sb)).is_some());
     allocates!(3 + WORK, WORK; sa.extended_gcd(&sb));
+
+    // Above the 512-byte box staging cap: one result allocation for gcd, three for extended_gcd,
+    // and at most one working-space block when spilling.
+    type Boxed8192 = Uint<U8192, Box<[u64; 128]>>;
+    type Boxed8192Int = Int<U8192, Box<[u64; 128]>>;
+    let mut u8k_a = [0u64; 128];
+    let mut u8k_b = [0u64; 128];
+    u8k_a[..64].fill(0x9e37_79b9_7f4a_7c15);
+    u8k_b[..64].fill(0xd1b5_4a32_d192_ed03);
+    let ua8k = black_box(Boxed8192::from_limbs(u8k_a));
+    let ub8k = black_box(Boxed8192::from_limbs(u8k_b));
+    let gcd8k_work = usize::from(karat::WORK_STACK < 5 * 1024);
+    let ext8k_work = usize::from(karat::WORK_STACK < 6 * 1024);
+    allocates!(1 + gcd8k_work, gcd8k_work; ua8k.gcd(&ub8k));
+    allocates!(3 + ext8k_work, ext8k_work; ua8k.extended_gcd(&ub8k));
+    let sa8k = black_box(-Boxed8192Int::from_limbs(u8k_a));
+    let sb8k = black_box(Boxed8192Int::from_limbs(u8k_b));
+    allocates!(1 + gcd8k_work, gcd8k_work; sa8k.gcd(&sb8k));
+    allocates!(3 + ext8k_work, ext8k_work; sa8k.extended_gcd(&sb8k));
   }
 
   /// `inv_ring`, `mul_redc`, `checked_mul_redc`, `square_redc` and `checked_square_redc` on `Box`:
