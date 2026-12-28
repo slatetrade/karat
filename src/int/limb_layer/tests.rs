@@ -8368,7 +8368,8 @@ macro_rules! limb_layer_tests {
             let cios = mul_redc_cios(x, y, m_limbs, lens.0.max(lens.2), reduction);
             #[cfg(not(target_pointer_width = "16"))]
             {
-              let arrays = mul_redc_bits::on::<N, 5>((x, y, m_limbs, lens, reduction));
+              let mut arrays = [0; N];
+              mul_redc_bits::on_into::<N, 5>(&mut arrays, (x, y, m_limbs, lens, reduction));
               assert_eq!(cios, arrays, "{a} * {b} mod {m} at {bits} bits");
             }
             let shell = mul_redc_bits(x, y, m_limbs, inv, bits).expect("valid inv");

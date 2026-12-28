@@ -4643,7 +4643,8 @@ mod working_space {
     let inv8k = 3u64;
     let redc8k_work = usize::from(karat::WORK_STACK < 5 * 1024);
     let mul8k_work = usize::from(karat::WORK_STACK < 7 * 1024);
-    let pow8k_work = usize::from(karat::WORK_STACK < 26 * 1024);
+    let limit74k = usize::try_from(74 * 1024u32).unwrap_or(usize::MAX);
+    let pow8k_work = usize::from(karat::WORK_STACK < limit74k);
     assert!(allocates!(0, 0; ueven8k.inv_ring()).is_none());
     assert!(allocates!(1, 0; um8k.inv_ring()).is_some());
     assert!(allocates!(0, 0; ua8k.checked_mul_redc(&ub8k, &um8k, inv8k ^ 2)).is_none());

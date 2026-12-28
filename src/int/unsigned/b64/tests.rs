@@ -1043,11 +1043,16 @@ fn gcd_dirty_destinations() {
   }
 }
 
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
 #[test]
 fn modular_dirty_destinations() {
-  use std::{boxed::Box, vec};
+  use std::boxed::Box;
 
-  use crate::{int::signed::b64 as sb64, layout::Work};
+  use crate::int::signed::b64 as sb64;
 
   fn dirty<const N: usize>(first: u64, second: u64) -> Box<[u64; N]> {
     let mut v = vec![0u64; N];

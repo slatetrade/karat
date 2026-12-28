@@ -281,13 +281,10 @@ macro_rules! work_shells {
     pub(crate) fn $at<const $n: usize>($($param: $param_ty,)* place: Work) -> Option<[Limb; $n]> {
       $(let $place = place;)?
       $($entry)*
-      let mut out = [0; $n];
-      $into::<$n>(&mut out, ($($arg,)*), place);
-      Some(out)
+      Some($shell::from_into::<$n>(($($arg,)*), place))
     }
 
     $(#[$into_meta])*
-    #[inline]
     pub(crate) fn $into<const $n: usize>(
       $out: &mut [Limb; $n],
       ($($arg,)*): ($($arg_ty,)*),
@@ -450,11 +447,30 @@ macro_rules! work_shells {
         on_stack_into::<$n>(&mut out, args);
         out
       }
+
+      /// The body with working space placed according to `place`, returning a fresh array.
+      #[inline(never)]
+      pub(super) fn from_into<const $n: usize>(
+        args: ($($arg_ty,)*),
+        place: Work,
+      ) -> [Limb; $n] {
+        let mut out = [0; $n];
+        $into::<$n>(&mut out, args, place);
+        out
+      }
+
+      #[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
+      pub(super) const fn bounded<const $n: usize>(args: ($($arg_ty,)*)) -> [Limb; $n] {
+        let mut out = [0; $n];
+        bounded_into::<$n>(&mut out, args);
+        out
+      }
     }
   };
   (
     in $layer:tt;
 
+    $(#[$mod_meta:meta])*
     mod $mod_name:ident;
 
     $(#[$into_meta:meta])*
@@ -471,8 +487,8 @@ macro_rules! work_shells {
     $(table: $table:ident,)?
     $(heap: { $($on_heap:tt)* },)?
   ) => {
+    $(#[$mod_meta])*
     $(#[$into_meta])*
-    #[inline]
     pub(crate) fn $into<const $n: usize>(
       $out: &mut [Limb; $n],
       ($($arg,)*): ($($arg_ty,)*),
@@ -500,6 +516,7 @@ macro_rules! work_shells {
       $mod_name::on_stack_into::<$n>($out, ($($arg,)*));
     }
 
+    $(#[$mod_meta])*
     mod $mod_name {
       use super::*;
 
@@ -14938,6 +14955,11 @@ macro_rules! limb_layer {
     }
 
     /// Whether `value` has an inverse modulo `2^bits`.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
     #[inline]
     pub(crate) const fn inv_ring_ready<const N: usize>(value: &[Limb; N], bits: u32) -> bool {
       if bits == 0 {
@@ -14996,6 +15018,11 @@ macro_rules! limb_layer {
 
     /// Writes the inverse of `value` modulo `2^bits` into `out` (already zeroed when `ZEROED`
     /// holds). Requires `inv_ring_ready(value, bits)`.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
     #[inline]
     pub(crate) fn inv_ring_row_into<const N: usize, const ZEROED: bool>(
       out: &mut [Limb; N],
@@ -15016,11 +15043,9 @@ macro_rules! limb_layer {
       inv_ring_bits_into(out, (value, bits), place);
     }
 
-    /// `lhs * rhs / 2^bits` modulo `modulus` by CIOS over the first `len` limbs of `lhs` and of
-    /// `modulus`, which hold both values, in the array that it returns. `rhs` adds steps, not
-    /// limbs: the sum stays below `lhs + modulus`, which these limbs and one bit hold. Requires
-    /// `inv` checked and lifted, and `bits >= 1`.
-    const fn mul_redc_cios<const N: usize>(
+    /// `lhs * rhs / 2^bits` modulo `modulus` by CIOS when the operands fill fewer than `N` limbs.
+    #[inline(never)]
+    const fn mul_redc_cios_short<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
       modulus: &[Limb; N],
@@ -15037,6 +15062,27 @@ macro_rules! limb_layer {
         bits,
       );
       product
+    }
+
+    /// `lhs * rhs / 2^bits` modulo `modulus` by CIOS over the first `len` limbs of `lhs` and of
+    /// `modulus`, which hold both values, in the array that it returns. `rhs` adds steps, not
+    /// limbs: the sum stays below `lhs + modulus`, which these limbs and one bit hold. Requires
+    /// `inv` checked and lifted, and `bits >= 1`.
+    #[inline]
+    const fn mul_redc_cios<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      len: usize,
+      reduction: (Limb, u32),
+    ) -> [Limb; N] {
+      if len == N {
+        let mut product = [0; N];
+        montgomery_cios(&mut product, lhs, rhs, modulus, reduction.0, reduction.1);
+        product
+      } else {
+        mul_redc_cios_short(lhs, rhs, modulus, len, reduction)
+      }
     }
 
     /// Writes `t / 2^bits` modulo `modulus` into the zeroed `out`, for the product `t` of an
@@ -15063,6 +15109,11 @@ macro_rules! limb_layer {
     }
 
     /// Whether `inv` matches `modulus` at width `bits` for Montgomery reduction.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
     #[inline]
     pub(crate) const fn montgomery_ready<const N: usize>(
       modulus: &[Limb; N],
@@ -15162,6 +15213,7 @@ macro_rules! limb_layer {
 
       /// `lhs * rhs / 2^bits` modulo `modulus`, placing working space according to `place`.
       /// Requires `bits <= B * N` and the three values below `2^bits`.
+      #[inline]
       fn mul_redc_bits_at;
 
       /// Writes `lhs * rhs / 2^bits` modulo `modulus` into the zeroed `out`.
@@ -15212,8 +15264,38 @@ macro_rules! limb_layer {
       budget: 0,
     }
 
+    /// Writes `lhs * rhs / 2^bits` modulo `modulus` by CIOS into `out` when `len < N`.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline(never)]
+    const fn montgomery_cios_short<const N: usize>(
+      out: &mut [Limb; N],
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      len: usize,
+      (inv, bits): (Limb, u32),
+    ) {
+      montgomery_cios(
+        out.split_at_mut(len).0,
+        lhs.split_at(len).0,
+        rhs,
+        modulus.split_at(len).0,
+        inv,
+        bits,
+      );
+    }
+
     /// Writes `lhs * rhs / 2^bits` modulo `modulus` into `out` (already zeroed when `ZEROED`
     /// holds). Requires `montgomery_ready(modulus, inv, bits)`.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
     #[inline]
     pub(crate) fn mul_redc_row_into<const N: usize, const ZEROED: bool>(
       out: &mut [Limb; N],
@@ -15237,14 +15319,11 @@ macro_rules! limb_layer {
       let reduction = (montgomery_limb_inverse(*m0, inv), bits);
       if const { N < THRESHOLDS.karatsuba } {
         let len = larger(lens.0, lens.2);
-        montgomery_cios(
-          out.split_at_mut(len).0,
-          lhs.split_at(len).0,
-          rhs,
-          modulus.split_at(len).0,
-          reduction.0,
-          reduction.1,
-        );
+        if len == N {
+          montgomery_cios(out, lhs, rhs, modulus, reduction.0, reduction.1);
+        } else {
+          montgomery_cios_short(out, lhs, rhs, modulus, len, reduction);
+        }
         return;
       }
       mul_redc_bits_into(out, (lhs, rhs, modulus, lens, reduction), place);
@@ -15403,6 +15482,11 @@ macro_rules! limb_layer {
 
     /// Writes `value * value / 2^bits` modulo `modulus` into `out` (already zeroed when `ZEROED`
     /// holds). Requires `montgomery_ready(modulus, inv, bits)`.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
     #[inline]
     pub(crate) fn square_redc_row_into<const N: usize, const ZEROED: bool>(
       out: &mut [Limb; N],
@@ -16625,6 +16709,11 @@ macro_rules! limb_layer {
 
     /// Writes `lhs * rhs` modulo the nonzero `modulus` into `out` (already zeroed when `ZEROED`
     /// holds).
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
     #[inline]
     pub(crate) fn mul_mod_row_into<const N: usize, const ZEROED: bool>(
       out: &mut [Limb; N],
@@ -16987,6 +17076,11 @@ macro_rules! limb_layer {
 
     /// Writes `lhs + rhs` modulo the nonzero `modulus` into `out` (already zeroed when `ZEROED`
     /// holds).
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
     #[inline]
     pub(crate) fn add_mod_row_into<const N: usize, const ZEROED: bool>(
       out: &mut [Limb; N],
@@ -17051,6 +17145,11 @@ macro_rules! limb_layer {
 
     /// Writes `lhs - rhs` modulo the nonzero `modulus` into `out` (already zeroed when `ZEROED`
     /// holds).
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
     #[inline]
     pub(crate) fn sub_mod_row_into<const N: usize, const ZEROED: bool>(
       out: &mut [Limb; N],
@@ -17177,6 +17276,11 @@ macro_rules! limb_layer {
 
     /// Writes `-value` modulo the nonzero `modulus` into `out` (already zeroed when `ZEROED`
     /// holds).
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
     #[inline]
     pub(crate) fn neg_mod_row_into<const N: usize, const ZEROED: bool>(
       out: &mut [Limb; N],
@@ -18611,6 +18715,11 @@ macro_rules! limb_layer {
 
     /// Writes `base^exp` modulo the nonzero `modulus` into `out` (already zeroed when `ZEROED`
     /// holds).
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
     #[inline]
     pub(crate) fn pow_mod_row_into<const N: usize, const ZEROED: bool>(
       out: &mut [Limb; N],
@@ -20501,6 +20610,11 @@ macro_rules! limb_layer {
 
     /// Writes `lhs + rhs` modulo nonzero `|modulus|` into `out` (already zeroed when `ZEROED`
     /// holds).
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
     #[inline]
     pub(crate) fn signed_add_mod_row_into<const N: usize, const ZEROED: bool>(
       out: &mut [Limb; N],
@@ -20570,6 +20684,11 @@ macro_rules! limb_layer {
 
     /// Writes `lhs - rhs` modulo nonzero `|modulus|` into `out` (already zeroed when `ZEROED`
     /// holds).
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
     #[inline]
     pub(crate) fn signed_sub_mod_row_into<const N: usize, const ZEROED: bool>(
       out: &mut [Limb; N],
@@ -20637,6 +20756,11 @@ macro_rules! limb_layer {
     }
 
     /// Writes `-value` modulo nonzero `|modulus|` into `out` (already zeroed when `ZEROED` holds).
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
     #[inline]
     pub(crate) fn signed_neg_mod_row_into<const N: usize, const ZEROED: bool>(
       out: &mut [Limb; N],
@@ -20712,6 +20836,11 @@ macro_rules! limb_layer {
 
     /// Writes `lhs * rhs` modulo nonzero `|modulus|` into `out` (already zeroed when `ZEROED`
     /// holds).
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
     #[inline]
     pub(crate) fn signed_mul_mod_row_into<const N: usize, const ZEROED: bool>(
       out: &mut [Limb; N],
@@ -21036,6 +21165,11 @@ macro_rules! limb_layer {
     $crate::int::limb_layer::work_shells! {
       in $unsigned;
 
+      #[cfg(any(
+        feature = "std",
+        feature = "alloc",
+        all(feature = "triomphe", target_has_atomic = "ptr")
+      ))]
       mod pow_mod_nonneg;
 
       /// Writes `base^exp` modulo `|modulus|` for a non-negative `exp` into the zeroed `out`.
@@ -21069,6 +21203,11 @@ macro_rules! limb_layer {
 
     /// Writes `base^exp` modulo nonzero `|modulus|` for a non-negative `exp` into `out` (already
     /// zeroed when `ZEROED` holds).
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
     #[inline]
     pub(crate) fn signed_pow_mod_nonneg_row_into<const N: usize, const ZEROED: bool>(
       out: &mut [Limb; N],

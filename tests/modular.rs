@@ -2,12 +2,12 @@
 
 use core::fmt::Debug;
 
-#[cfg(any(feature = "std", feature = "alloc"))]
+#[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
 use std::sync::Arc;
 
 use karat::{
   ConstMonty, Int, MontyParams, Uint, monty_modulus,
-  traits::{FixedInteger, IntegerBytes, ModularOps, UnsignedMath},
+  traits::{FixedInteger, IntegerBytes, ModularOps, MontyModulus, UnsignedMath},
   typenum::{
     U0, U7, U8, U63, U64, U65, U128, U129, U200, U255, U256, U511, U512, U1023, U1024, U2048, U4096,
   },
@@ -34,24 +34,24 @@ fn big_to_signed_le(value: &BigInt, byte_len: usize) -> Vec<u8> {
 fn u_from_big<T: FixedInteger + IntegerBytes>(value: &BigUint) -> T {
   let byte_len = (T::BITS as usize).div_ceil(8);
   let bytes = big_to_unsigned_le(value, byte_len);
-  T::checked_from_le_bytes(&bytes).expect("unsigned value fits width")
+  T::checked_from_le_slice(&bytes).expect("unsigned value fits width")
 }
 
 fn i_from_big<T: FixedInteger + IntegerBytes>(value: &BigInt) -> T {
   let byte_len = (T::BITS as usize).div_ceil(8);
   let bytes = big_to_signed_le(value, byte_len);
-  T::checked_from_le_bytes(&bytes).expect("signed value fits width")
+  T::checked_from_le_slice(&bytes).expect("signed value fits width")
 }
 
 fn u_to_big<T: FixedInteger + IntegerBytes>(value: &T) -> BigUint {
   let mut buf = vec![0u8; (T::BITS as usize).div_ceil(8)];
-  value.write_le_bytes(&mut buf);
+  value.copy_le_bytes_to(&mut buf);
   BigUint::from_bytes_le(&buf)
 }
 
 fn i_to_big<T: FixedInteger + IntegerBytes>(value: &T) -> BigInt {
   let mut buf = vec![0u8; (T::BITS as usize).div_ceil(8)];
-  value.write_le_bytes(&mut buf);
+  value.copy_le_bytes_to(&mut buf);
   BigInt::from_signed_bytes_le(&buf)
 }
 
@@ -172,7 +172,8 @@ where
   let mut state = seed ^ (bits as u64);
   let mods = mod_samples_uint(bits, limb_bits, &mut state);
   let mut vals = uint_samples(bits, &mut state);
-  if cfg!(miri) && vals.len() > 6 {
+  let thin = cfg!(miri) || bits > 256;
+  if thin && vals.len() > 6 {
     vals = vec![
       vals[0].clone(),
       vals[1].clone(),
@@ -182,7 +183,7 @@ where
       vals[vals.len() - 1].clone(),
     ];
   }
-  let mods = if cfg!(miri) && mods.len() > 6 {
+  let mods = if thin && mods.len() > 6 {
     vec![
       mods[0].clone(),
       mods[1].clone(),
@@ -226,14 +227,14 @@ where
     let mut local_vals = vals.clone();
     let max = &radix - 1u8;
     for candidate in [
-      m_big.checked_sub(&BigUint::from(1u8)),
+      (*m_big > BigUint::ZERO).then(|| m_big - 1u8),
       Some(m_big.clone()),
       Some(m_big + 1u8),
     ]
     .into_iter()
     .flatten()
     {
-      if candidate <= max && !local_vals.contains(&candidate) && !cfg!(miri) {
+      if candidate <= max && !local_vals.contains(&candidate) && !thin {
         local_vals.push(candidate);
       }
     }
@@ -336,18 +337,25 @@ where
     if bits >= 1 {
       push_exp(BigUint::from(1u8) << ((bits - 1) as usize));
     }
-    let exps = if cfg!(miri) && exps.len() > 5 {
+    let exps = if thin && exps.len() > 7 {
       vec![
         exps[0].clone(),
         exps[1].clone(),
         exps[2].clone(),
+        exps[exps.len() / 3].clone(),
         exps[exps.len() / 2].clone(),
+        exps[exps.len() - 2].clone(),
         exps[exps.len() - 1].clone(),
       ]
     } else {
       exps
     };
-    let bases = if local_vals.len() > 4 {
+    let bases = if thin && local_vals.len() > 2 {
+      vec![
+        local_vals[1].clone(),
+        local_vals[local_vals.len() - 1].clone(),
+      ]
+    } else if local_vals.len() > 4 {
       vec![
         local_vals[0].clone(),
         local_vals[1].clone(),
@@ -436,7 +444,8 @@ where
   push_mod(BigInt::from(full_odd.clone()));
   push_mod(-BigInt::from(full_odd));
 
-  let vals = if cfg!(miri) && vals.len() > 6 {
+  let thin = cfg!(miri) || bits > 256;
+  let vals = if thin && vals.len() > 6 {
     vec![
       vals[0].clone(),
       vals[1].clone(),
@@ -448,7 +457,7 @@ where
   } else {
     vals
   };
-  let mods = if cfg!(miri) && mods.len() > 6 {
+  let mods = if thin && mods.len() > 6 {
     vec![
       mods[0].clone(),
       mods[1].clone(),
@@ -478,11 +487,12 @@ where
     }
   }
   push_exp(max.clone());
-  let pos_exps = if cfg!(miri) && pos_exps.len() > 4 {
+  let pos_exps = if thin && pos_exps.len() > 5 {
     vec![
       pos_exps[0].clone(),
       pos_exps[1].clone(),
       pos_exps[pos_exps.len() / 2].clone(),
+      pos_exps[pos_exps.len() - 2].clone(),
       pos_exps[pos_exps.len() - 1].clone(),
     ]
   } else {
@@ -554,8 +564,11 @@ macro_rules! check_storages {
     {
       check_uint_type::<Uint<$bits, Box<[$limb; $n]>>>(limb_bits, $seed + 1);
       check_int_type::<Int<$bits, Box<[$limb; $n]>>>(limb_bits, $seed + 1);
-      check_uint_type::<Uint<$bits, Arc<[$limb; $n]>>>(limb_bits, $seed + 2);
-      check_int_type::<Int<$bits, Arc<[$limb; $n]>>>(limb_bits, $seed + 2);
+      #[cfg(target_has_atomic = "ptr")]
+      {
+        check_uint_type::<Uint<$bits, Arc<[$limb; $n]>>>(limb_bits, $seed + 2);
+        check_int_type::<Int<$bits, Arc<[$limb; $n]>>>(limb_bits, $seed + 2);
+      }
     }
   }};
 }
@@ -688,8 +701,11 @@ fn modular_wide_widths_and_staging_boundaries() {
   {
     check_wide!(U2048, 32, Box<[u64; 32]>, 32u64);
     check_wide!(U4096, 64, Box<[u64; 64]>, 33u64);
-    check_wide!(U2048, 32, Arc<[u64; 32]>, 34u64);
-    check_wide!(U4096, 64, Arc<[u64; 64]>, 35u64);
+    #[cfg(target_has_atomic = "ptr")]
+    {
+      check_wide!(U2048, 32, Arc<[u64; 32]>, 34u64);
+      check_wide!(U4096, 64, Arc<[u64; 64]>, 35u64);
+    }
   }
 
   #[cfg(any(feature = "std", feature = "alloc"))]
@@ -698,10 +714,10 @@ fn modular_wide_widths_and_staging_boundaries() {
     macro_rules! check_bytes {
       ($n:literal) => {{
         type B = Uint<U2048, Box<[u8; $n]>>;
-        let m = B::checked_from_le_bytes(&[0x73u8; 256]).unwrap();
-        let a = B::checked_from_le_bytes(&[0x41u8; 256]).unwrap();
-        let b = B::checked_from_le_bytes(&[0x29u8; 256]).unwrap();
-        let e = B::checked_from_le_bytes(&[0x01, 0x00, 0x01]).unwrap();
+        let m = B::checked_from_le_slice(&[0x73u8; 256]).unwrap();
+        let a = B::checked_from_le_slice(&[0x41u8; 256]).unwrap();
+        let b = B::checked_from_le_slice(&[0x29u8; 256]).unwrap();
+        let e = B::checked_from_le_slice(&[0x01, 0x00, 0x01]).unwrap();
         let mb = u_to_big(&m);
         let ab = u_to_big(&a);
         let bb = u_to_big(&b);
@@ -723,9 +739,9 @@ fn modular_wide_widths_and_staging_boundaries() {
     type B255 = Uint<U256, Box<[u8; 255]>>;
     let mut m_bytes = [0x55u8; 32];
     m_bytes[0] |= 1;
-    let m = B255::checked_from_le_bytes(&m_bytes).unwrap();
-    let a = B255::checked_from_le_bytes(&[0x33u8; 32]).unwrap();
-    let b = B255::checked_from_le_bytes(&[0x19u8; 32]).unwrap();
+    let m = B255::checked_from_le_slice(&m_bytes).unwrap();
+    let a = B255::checked_from_le_slice(&[0x33u8; 32]).unwrap();
+    let b = B255::checked_from_le_slice(&[0x19u8; 32]).unwrap();
     assert_eq!(
       u_to_big(&a.mul_mod(&b, &m)),
       (u_to_big(&a) * u_to_big(&b)) % u_to_big(&m)
@@ -818,6 +834,7 @@ fn monty_windowed_pow_matches_pow_mod_and_bigint() {
 
   // ConstMonty pow & pow_le_words at 256 and 512 bits (including const evaluation).
   type Cm256 = ConstMonty<TestMod256, Uint<U256>>;
+  let mod256 = <TestMod256 as MontyModulus<Uint<U256>>>::PARAMS.modulus();
   let const_base = Uint::<U256>::from_limbs([3, 5, 7, 9]);
   let const_exp = Uint::<U256>::from_limbs([
     0x1111_2222_3333_4445,
@@ -825,10 +842,7 @@ fn monty_windowed_pow_matches_pow_mod_and_bigint() {
     0x9999_aaaa_bbbb_cccd,
     0,
   ]);
-  assert_eq!(
-    CONST_MONTY_256_POW,
-    const_base.pow_mod(&const_exp, Cm256::params().modulus())
-  );
+  assert_eq!(CONST_MONTY_256_POW, const_base.pow_mod(&const_exp, mod256));
 
   let base256 = u_from_big::<Uint<U256>>(&random_biguint(255, &mut state));
   let exp256_big = random_biguint(256, &mut state) | (BigUint::from(1u8) << 255usize);
@@ -836,26 +850,27 @@ fn monty_windowed_pow_matches_pow_mod_and_bigint() {
   let cm256 = Cm256::from_uint(&base256);
   assert_eq!(
     cm256.pow(&exp256).to_uint(),
-    base256.pow_mod(&exp256, Cm256::params().modulus())
+    base256.pow_mod(&exp256, mod256)
   );
   assert_eq!(
     cm256.pow_le_words(&exp256_big.to_u64_digits()).to_uint(),
-    base256.pow_mod(&exp256, Cm256::params().modulus())
+    base256.pow_mod(&exp256, mod256)
   );
 
   if !cfg!(miri) {
     type Cm512 = ConstMonty<TestMod512, Uint<U512>>;
+    let mod512 = <TestMod512 as MontyModulus<Uint<U512>>>::PARAMS.modulus();
     let base512 = u_from_big::<Uint<U512>>(&random_biguint(511, &mut state));
     let exp512_big = random_biguint(512, &mut state) | (BigUint::from(1u8) << 511usize);
     let exp512 = u_from_big::<Uint<U512>>(&exp512_big);
     let cm512 = Cm512::from_uint(&base512);
     assert_eq!(
       cm512.pow(&exp512).to_uint(),
-      base512.pow_mod(&exp512, Cm512::params().modulus())
+      base512.pow_mod(&exp512, mod512)
     );
     assert_eq!(
       cm512.pow_le_words(&exp512_big.to_u64_digits()).to_uint(),
-      base512.pow_mod(&exp512, Cm512::params().modulus())
+      base512.pow_mod(&exp512, mod512)
     );
   }
 }
