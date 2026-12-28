@@ -253,8 +253,9 @@ FEATURES
   `ParseNumberError` gives the rule and byte index.
 - `FixedDecimal::checked_copy_coefficient_le` and `checked_from_coefficient_le` move the coefficient
   of a decimal over any storage to and from little-endian bytes of any length.
-- `FixedBytes` and `FixedHash` in a heap storage write the results of their operations and
-  conversions in place. Boxes can stage up to `min(512, WORK_STACK)` bytes inline.
+- `FixedBytes` and `FixedHash` build heap results in place for byte, hex, integer and bit-array
+  constructors, borrowed bitwise operators and shifts, rotations, bit reversals and byte swaps.
+  Boxes can stage up to `min(512, WORK_STACK)` bytes inline.
 
 PERFORMANCE
 

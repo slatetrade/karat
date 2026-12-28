@@ -283,8 +283,8 @@ The traits of the integers are in the module `karat::traits`; `Limbs` and `NonZe
 | Storage | Copy / `const fn` | Layout | Mutation (`+=`, `-=`, etc.) | Requires Feature |
 |---|---|---|---|---|
 | Native (`u8`–`u128`, `i8`–`i128`) | Yes | Native integer | In place | None |
-| Limb array (`[u8/u16/u32/u64/u128; N]`) | Yes | Little-endian limbs (`[u8; N]` align 1; `[u128; N]` 128-bit ABI) | In place | None |
-| `Box<[L; N]>` | No (trait layer) | Pointer-sized (`usize`) | Integer and decimal operators can reuse an owned box | `std` or `alloc` |
+| Limb array (`[u8/u16/u32/u64/u128; N]`) | Yes | Least significant limb first for integers and decimals, most significant first for `FixedBytes` and `FixedHash` (`[u8; N]` align 1, `[u128; N]` 128-bit ABI) | In place | None |
+| `Box<[L; N]>` | No (trait layer) | Pointer-sized (`usize`) | Integer, decimal, `FixedBytes` and `FixedHash` operators can reuse an owned box | `std` or `alloc` |
 | `Rc<[L; N]>` / `Arc<[L; N]>` | No (trait layer) | Pointer-sized (`Arc` is `Send + Sync`) | Read-only (allocates result) | `std` or `alloc` |
 | `triomphe::Arc<[L; N]>` | No (trait layer) | Pointer-sized, no weak count (`Send + Sync`) | Read-only (allocates result) | `triomphe` (+ atomic ptrs) |
 
@@ -292,8 +292,11 @@ Heap storages keep stored values off the stack. A `None` or `Err` return allocat
 The boxed result builder can stage one array of up to `min(512, WORK_STACK)` bytes inline,
 including padding. It fills larger boxes in their allocation. This applies to integer bounds,
 bit operations, shifts, rotations, byte swaps, midpoints, absolute differences and mixed,
-wrapping, overflowing or saturating addition and subtraction, and to `FixedBytes` and
-`FixedHash` operations and conversions. Other results can cross the stack by value.
+wrapping, overflowing or saturating addition and subtraction.
+For `FixedBytes` and `FixedHash`, the same limit applies to construction from bytes, hex,
+`Uint` or `FixedBits`, bitwise operators and shifts on references, rotations, bit reversals
+and byte swaps. Other results can cross the stack by value. In particular, owned operators
+and compound assignments can put the full array on the stack even when they reuse a box.
 `Monty` and `ConstMonty` compute on inline limbs and allocate a fresh boxed residue for a boxed
 result, even when an operator takes an owned operand.
 

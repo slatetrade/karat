@@ -68,7 +68,7 @@ fn fixed_bytes(c: &mut Criterion) {
       );
       measure!(group, "copy_to", {
         FixedByteSeq::copy_be_bytes_to(black_box(&a), black_box(out.as_mut_slice()));
-        black_box(out.as_slice());
+        out.as_slice()
       });
       group.finish();
     }};

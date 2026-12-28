@@ -68,7 +68,7 @@ fn model_hex(bytes: &[u8], prefix: &str, upper: bool) -> String {
 
 fn model_shl(bits_vec: &[bool], shift: u32) -> Vec<bool> {
   let w = bits_vec.len();
-  if shift as usize >= w {
+  if shift >= w as u32 {
     return vec![false; w];
   }
   let s = shift as usize;
@@ -77,7 +77,7 @@ fn model_shl(bits_vec: &[bool], shift: u32) -> Vec<bool> {
 
 fn model_shr(bits_vec: &[bool], shift: u32) -> Vec<bool> {
   let w = bits_vec.len();
-  if shift as usize >= w {
+  if shift >= w as u32 {
     return vec![false; w];
   }
   let s = shift as usize;
@@ -89,7 +89,7 @@ fn model_rotate_left(bits_vec: &[bool], n: u32) -> Vec<bool> {
   if w == 0 {
     return Vec::new();
   }
-  let k = (n as usize) % w;
+  let k = (n % w as u32) as usize;
   (0..w).map(|i| bits_vec[(i + w - k) % w]).collect()
 }
 
@@ -98,7 +98,7 @@ fn model_rotate_right(bits_vec: &[bool], n: u32) -> Vec<bool> {
   if w == 0 {
     return Vec::new();
   }
-  let k = (n as usize) % w;
+  let k = (n % w as u32) as usize;
   (0..w).map(|i| bits_vec[(i + k) % w]).collect()
 }
 

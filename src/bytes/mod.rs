@@ -163,12 +163,12 @@ fn word_shl(word: impl Fn(usize) -> u64, shift: u32, index: usize) -> u64 {
 /// # }
 /// ```
 ///
-/// A value is one allocation. A constructor, `clone` of a `Box`, an operator on two references, a
-/// rotation and a reversal allocate their result. An operator with an owned operand in a `Box`
-/// stores its result in the box of that operand, the left one of two, and a compound assignment,
-/// `set_bit` and `clone_from` write into the box of their target. An `Rc`, an `Arc` or a
-/// `triomphe::Arc` is shared and never written: `clone` allocates nothing, and every result is a
-/// new allocation, also that of an operator with an owned operand. Comparing, hashing, formatting,
+/// A value takes one allocation, except for a zero-sized array in a `Box`. Constructors,
+/// `clone` of a `Box`, operators on references, rotations, reversals and byte swaps allocate
+/// their result. An operator with an owned box reuses it, choosing the left box if it owns
+/// both. Compound assignments, `set_bit` and `clone_from` write into the box of their target.
+/// An `Rc`, an `Arc` or a `triomphe::Arc` is shared. Cloning it allocates nothing. Operators
+/// allocate a fresh result even with an owned operand. Comparing, hashing, formatting,
 /// `concat`, `split` and the conversions to an integer allocate nothing, nor does a constructor
 /// that fails. `to_vec` allocates the vector, and `Vec::from` takes over a `Box<[u8; N]>` that the
 /// bytes fill.
@@ -177,10 +177,10 @@ fn word_shl(word: impl Fn(usize) -> u64, shift: u32, index: usize) -> u64 {
 /// `left_padding_from`, `right_padding_from`, `try_from_hex_str`, `from_hex_str`, `FromStr`,
 /// `from_uint_be` and `from_fixed_bits_be`), operators on references (`&a & &b`, `&a | &b`,
 /// `&a ^ &b`, `!&a`, `&a << n` and `&a >> n`), rotations, reversals and byte swaps build their
-/// result in its heap allocation; a `Box` can stage up to `min(512, WORK_STACK)` bytes inline,
-/// including padding. Owned and compound-assignment operators, fallible one-shot readers (such
-/// as Base58 and serde sequence decoding), and the zero of a `triomphe::Arc` can still cross
-/// the stack as an array.
+/// result in its heap allocation. A `Box` can stage up to `min(512, WORK_STACK)` bytes inline,
+/// including padding. Owned operators, compound assignments and fallible one-shot readers
+/// (such as Base58 and serde sequence decoding) can still put the full array on the stack.
+/// In an unoptimized build the initial fill of a `triomphe::Arc` can do so too.
 ///
 /// # Examples
 ///

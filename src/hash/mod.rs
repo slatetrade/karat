@@ -32,7 +32,6 @@ use crate::{
   BitWidth, ByteWidth, ByteWidthOf, BytesRepr, BytesReprMut, ConstFixedByteSeq, FillsBytes,
   FitsBytes, FixedBits, FixedByteSeq, FixedBytes, InlineBytesRepr, ParseBytesError,
   TryFromSliceError, Uint,
-  bytes::repr::BytesCore,
   layout::Token,
   width::{LimbArray, WholeBytes},
 };
