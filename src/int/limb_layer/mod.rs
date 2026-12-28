@@ -3138,12 +3138,30 @@ macro_rules! limb_layer {
       la: usize,
       lb: usize,
     ) -> bool {
-      if la == 0 || lb == 0 {
-        return false;
-      }
       // The top limbs' product lands at `la + lb - 2`, past the top limb from `la + lb >= N + 2`.
       // A zero operand never gets there: neither length passes `N`.
       let mut overflow = la.saturating_add(lb) >= N.saturating_add(2);
+      if const { N <= 4 } {
+        let mut i = 0;
+        while i < la {
+          let mut carry: Limb = 0;
+          let mut j = 0;
+          while j < lb && i + j < N {
+            (product[i + j], carry) = $carrying_mul_add(lhs[i], rhs[j], carry, product[i + j]);
+            j += 1;
+          }
+          if i + lb < N {
+            product[i + lb] = carry;
+          } else {
+            overflow |= carry != 0;
+          }
+          i += 1;
+        }
+        return overflow;
+      }
+      if la == 0 || lb == 0 {
+        return false;
+      }
       let carry0 = mul_limb(product.split_at_mut(lb).0, rhs.split_at(lb).0, lhs[0]);
       if lb < N {
         product[lb] = carry0;
@@ -5186,24 +5204,53 @@ macro_rules! limb_layer {
       let shift = divisor.leading_zeros();
       let d = divisor << shift;
       let v = $reciprocal(d);
-      let mut rem = if shift == 0 { 0 } else { value.limb(len - 1) >> (Limb::BITS - shift) };
-      let mut i = len;
-      while i != 0 {
-        i -= 1;
-        let mut limb = value.limb(i) << shift;
-        if shift != 0 && i != 0 {
-          limb |= value.limb(i - 1) >> (Limb::BITS - shift);
+      if shift == 0 {
+        let mut rem = 0;
+        let mut i = len;
+        while i != 0 {
+          i -= 1;
+          let limb = value.limb(i);
+          let (digit, next) = if rem == 0 {
+            ((limb >= d) as Limb, if limb >= d { limb - d } else { limb })
+          } else {
+            div_2by1(rem, limb, d, v)
+          };
+          if STORE {
+            q[i] = digit;
+          }
+          if DIGIT {
+            last = push_quotient_digit(last, digit);
+          }
+          rem = next;
         }
-        let (digit, next) = if rem == 0 {
-          ((limb >= d) as Limb, if limb >= d { limb - d } else { limb })
-        } else {
-          div_2by1(rem, limb, d, v)
-        };
-        if STORE { q[i] = digit; }
-        if DIGIT { last = push_quotient_digit(last, digit); }
-        rem = next;
+        return (rem, last);
       }
-      (rem >> shift, last)
+      let right = Limb::BITS - shift;
+      let mut prev = value.limb(len - 1);
+      let mut rem = prev >> right;
+      let mut i = len - 1;
+      while i != 0 {
+        let next_word = value.limb(i - 1);
+        let limb = (prev << shift) | (next_word >> right);
+        let (digit, next) = div_2by1(rem, limb, d, v);
+        if STORE {
+          q[i] = digit;
+        }
+        if DIGIT {
+          last = push_quotient_digit(last, digit);
+        }
+        rem = next;
+        prev = next_word;
+        i -= 1;
+      }
+      let (digit, next) = div_2by1(rem, prev << shift, d, v);
+      if STORE {
+        q[0] = digit;
+      }
+      if DIGIT {
+        last = push_quotient_digit(last, digit);
+      }
+      (next >> shift, last)
     }
 
     const fn halves_for(ln: usize, dn: usize, t: Thresholds) -> bool {
@@ -5550,7 +5597,6 @@ macro_rules! limb_layer {
       lhs[ln - 1].leading_zeros() < rhs[dn - 1].leading_zeros()
     }
 
-    #[inline(always)]
     const fn small_div_rem_short<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
@@ -5649,13 +5695,13 @@ macro_rules! limb_layer {
 
     /// Unsigned quotient and remainder on magnitudes for widths up to 512 bits.
     /// Requires `N >= 2` and `dn >= 1`.
-    #[inline(always)]
+    #[inline]
     const fn small_div_rem<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
-      ln: usize,
       dn: usize,
     ) -> ([Limb; N], [Limb; N]) {
+      let ln = significant_limbs(lhs);
       if !small_div_rem_takes_work(lhs, rhs, ln, dn) {
         return small_div_rem_short(lhs, rhs, ln, dn);
       }
@@ -5683,7 +5729,7 @@ macro_rules! limb_layer {
       away
     }
 
-    #[inline(always)]
+    #[inline]
     const fn small_division_unsigned<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
@@ -5699,8 +5745,7 @@ macro_rules! limb_layer {
         if dn == 0 {
           return Err(DivError::Zero);
         }
-        let ln = significant_limbs(lhs);
-        small_div_rem(lhs, rhs, ln, dn)
+        small_div_rem(lhs, rhs, dn)
       };
       let exact = is_zero(&r);
       let away = if !exact && let DivMode::Round(rm) = mode {
@@ -5711,7 +5756,7 @@ macro_rules! limb_layer {
       Ok((q, r, DivFlags { exact, away }))
     }
 
-    #[inline(always)]
+    #[inline]
     const fn small_division_signed<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
@@ -5738,11 +5783,15 @@ macro_rules! limb_layer {
       if dn == 0 {
         return Err(DivError::Zero);
       }
-      let ln = significant_limbs(&a_mag);
-      if a_neg && b_neg && dn == 1 && b_mag[0] == 1 && significant_bits(&a_mag, ln) == bits as u64 {
+      if a_neg
+        && b_neg
+        && dn == 1
+        && b_mag[0] == 1
+        && significant_bits(&a_mag, significant_limbs(&a_mag)) == bits as u64
+      {
         return Err(DivError::Overflow);
       }
-      let (mut q, mut r) = small_div_rem(&a_mag, &b_mag, ln, dn);
+      let (mut q, mut r) = small_div_rem(&a_mag, &b_mag, dn);
       let exact = is_zero(&r);
       let euclid = matches!(mode, DivMode::Euclid) && a_neg && !exact;
       let negative = a_neg != b_neg;
@@ -5767,7 +5816,7 @@ macro_rules! limb_layer {
     }
 
     /// Signed or unsigned division on small arrays up to 512 bits, matching `division_into`.
-    #[inline(always)]
+    #[inline]
     pub(super) const fn small_division<const N: usize, const SIGNED: bool>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
