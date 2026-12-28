@@ -1,16 +1,19 @@
 #!/bin/bash
 
-# Prints karat's features, joined by commas, without the drivers of databases, which `databases.yml`
-# builds and tests, and without those that the arguments name, so that a new feature is in the list by
-# itself. `ci/features.sh --drivers` prints the drivers. A name that is no feature of karat is an
-# error, so that a renamed feature does not come back into a list that leaves it out.
+# Prints karat's features without those built separately or named on the command line.
+# --drivers lists the exclusions for cargo-hack. Only --databases goes to databases.yml.
+# Python needs an interpreter at build time and libpython to link a test executable.
 
 set -euo pipefail
 
-drivers=(postgres-types sqlx sqlx-postgres sqlx-mysql sqlx-sqlite sqlx-any diesel diesel-postgres diesel-mysql diesel-mariadb diesel-sqlite)
+databases=(postgres-types sqlx sqlx-postgres sqlx-mysql sqlx-sqlite sqlx-any diesel diesel-postgres diesel-mysql diesel-mariadb diesel-sqlite)
+drivers=("${databases[@]}" pyo3)
 
 features='. - $ARGS.positional'
-if [ "$#" -eq 1 ] && [ "$1" = --drivers ]; then
+if [ "$#" -eq 1 ] && [[ "$1" == --drivers || "$1" == --databases ]]; then
+  if [ "$1" = --databases ]; then
+    drivers=("${databases[@]}")
+  fi
   features='$ARGS.positional'
   shift
 fi

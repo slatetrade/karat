@@ -45,6 +45,13 @@ mod inline {
     )+};
   }
 
+  // Square root scales the coefficient to twice its width. A rational exponent can take the
+  // integer root of the unscaled numerator.
+  probe!("decimal", "inherent", "sqrt", 1024, l 1, p 1;
+    fn(a: &Decimal<U289, U18, i1024>, mode: RoundingMode) a.try_sqrt(mode));
+  probe!("decimal", "inherent", "powd", 1024, l 1, p 1;
+    fn(a: &Decimal<U289, U18, i1024>, e: &Decimal<U1, U1>, mode: RoundingMode) a.try_powd(e, mode));
+
   storages! {
     64: i64; U0, U0, U0, U0;
     128: i128; U20, U10, U10, U20;
@@ -81,6 +88,8 @@ mod heap {
     },
   };
 
+  type BoxedDecimal<I, F, W, const N: usize> = Decimal<I, F, Int<W, Box<[u64; N]>>>;
+
   /// The probes of one `Box` decimal storage from 192 to 1024 bits. `exact_mul` returns an inline
   /// decimal in the default storage `$s`, while every other operation returns a `Box` decimal.
   macro_rules! storages {
@@ -110,13 +119,13 @@ mod heap {
           b: &Decimal<U1, U1>,
           mode: RoundingMode
         ) {
-          let quotient: Result<Decimal<$iq, U18, Int<$w, Box<[u64; $limbs]>>>, DivideError> =
+          let quotient: Result<BoxedDecimal<$iq, U18, $w, $limbs>, DivideError> =
             a.div_round(b, mode);
           quotient
         });
       probe!("decimal", "box", "round_to", $bits, l 1, p 0;
         fn(a: Decimal<$i, U18, Int<$w, Box<[u64; $limbs]>>>, mode: RoundingMode) {
-          let rounded: Result<Decimal<$i, U2, Int<$w, Box<[u64; $limbs]>>>, ConvertError> =
+          let rounded: Result<BoxedDecimal<$i, U2, $w, $limbs>, ConvertError> =
             a.round_to(mode);
           rounded
         });
@@ -127,6 +136,12 @@ mod heap {
         ) fmt::Display::fmt(a, f));
     )+};
   }
+
+  type Wide = Decimal<U289, U18, Int<U1024, Box<[u64; 16]>>>;
+  probe!("decimal", "box", "sqrt", 1024, l 1, p 0;
+    fn(a: &Wide, mode: RoundingMode) a.try_sqrt(mode));
+  probe!("decimal", "box", "powd", 1024, l 1, p 0;
+    fn(a: &Wide, e: &Decimal<U1, U1>, mode: RoundingMode) a.try_powd(e, mode));
 
   storages! {
     192: i192, U192, 3; U39, U20, U19, U39;

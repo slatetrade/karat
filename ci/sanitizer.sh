@@ -2,6 +2,9 @@
 
 set -ex
 
+RUSTUP_TOOLCHAIN=$(<"$(dirname "${BASH_SOURCE[0]}")/nightly")
+export RUSTUP_TOOLCHAIN
+
 # The builds of karat's tests fill a standard runner when they keep incremental caches, debug info,
 # or more than one rustc job at once, so build without the caches, run one rustc job at a time, and
 # keep no debug info: a sanitizer's report then names the functions and no lines.
@@ -18,43 +21,39 @@ usage() {
 [ "$#" -eq 1 ] || usage
 
 # `async-graphql` (7.2.1) does not compile on the nightly of these jobs: "lifetime bound not
-# satisfied" in its own code (rust-lang/rust#100013). It compiles on stable, and karat's GraphQL code
-# has no `unsafe` for a sanitizer to check. So every other feature is on, until the dependency
+# satisfied" in its own code (rust-lang/rust#100013). It compiles on stable, and karat's GraphQL
+# code has no `unsafe` for a sanitizer to check. So every other feature is on, until the dependency
 # compiles there again.
 features=$(ci/features.sh async-graphql)
+cargo_args=()
 
 case "$1" in
   # Unoptimized builds of `--cfg all_tests` under the address and leak sanitizers exhaust the
   # runner's memory and swap; optimization level 1 keeps debug assertions, overflow checks, and
   # sanitizer checks within the runner's memory budget.
-  address)
+  address | leak)
     export ASAN_OPTIONS="detect_odr_violation=0 detect_leaks=0"
-    export CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_TEST_OPT_LEVEL=1
-
-    RUSTFLAGS="-Z sanitizer=address --cfg all_tests" \
-    cargo test --tests --target x86_64-unknown-linux-gnu --features "$features"
     ;;
 
-  leak)
-    export ASAN_OPTIONS="detect_odr_violation=0 detect_leaks=0"
-    export CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_TEST_OPT_LEVEL=1
-
-    RUSTFLAGS="-Z sanitizer=leak --cfg all_tests" \
-    cargo test --tests --target x86_64-unknown-linux-gnu --features "$features"
-    ;;
-
-  # The memory and thread sanitizers build the standard library too, and run on optimized code: built
-  # without optimization, the memory sanitizer's build of the long exhaustive arithmetic tests uses
-  # ever more stack as they run, and exhausts even a 64 MiB thread stack. Optimization level 1 keeps
-  # the debug assertions and the overflow checks of the test profile.
+  # The memory and thread sanitizers build the standard library too, and run on optimized code:
+  # built without optimization, the memory sanitizer's build of the long exhaustive arithmetic tests
+  # uses ever more stack as they run, and exhausts even a 64 MiB thread stack. Optimization level 1
+  # keeps the debug assertions and the overflow checks of the test profile.
   memory | thread)
-    export CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_TEST_OPT_LEVEL=1
-
-    RUSTFLAGS="-Z sanitizer=$1 --cfg all_tests" \
-    cargo -Zbuild-std test --tests --target x86_64-unknown-linux-gnu --features "$features"
+    cargo_args=(-Zbuild-std)
     ;;
 
   *)
     usage
     ;;
 esac
+
+export CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_TEST_OPT_LEVEL=1
+export RUSTFLAGS="-Z sanitizer=$1 --cfg all_tests"
+# --tests includes the library. Use it once so each integration binary runs once too.
+for part in storage integers floats; do
+  target=--lib
+  if [ "$part" = storage ]; then target=--tests; fi
+  ci/test-parts.sh "$part" cargo "${cargo_args[@]}" test "$target" \
+    --target x86_64-unknown-linux-gnu --features "$features"
+done
