@@ -16,20 +16,27 @@
 //! the types that `Atomic` holds and run in builds without the `portable-atomic` feature. The cases
 //! in `tests/ui/maths` need `--features maths`.
 //!
-//! A build with `alloy-primitives`, `postgres-types`, `schemars` or `zerocopy` takes no case at
-//! all. Impls of these features' dependencies, such as that of `From<PgLsn>` for `u64`, join the
-//! lists of implementors that cases in `tests/ui` print, and a trait of a dependency with a similar
-//! name, such as the private `Sealed` of `dyn_clone`, which `schemars` depends on, adds a note to
-//! an error.
+//! A build with `alloy-primitives`, `parity-scale-codec`, `postgres-types`, `rkyv`, `schemars` or
+//! `zerocopy` takes no case at all. The list of conversions into `u64` in `native_from_karat`
+//! grows with `Compact<u64>`, `PgLsn` and the endian types of `rend`. A similarly named trait
+//! such as the private `Sealed` of `dyn_clone`, which `schemars` depends on, can add a note.
 
 use std::process::Command;
 
 #[test]
 #[cfg_attr(miri, ignore)]
 fn ui() {
+  // The archive integration enables the zerocopy dependency without its karat feature.
+  #[allow(
+    unexpected_cfgs,
+    reason = "some manifests do not offer the rkyv feature"
+  )]
+  const RKYV: bool = cfg!(feature = "rkyv");
   if stable_compiler()
+    && !RKYV
     && !cfg!(any(
       feature = "alloy-primitives",
+      feature = "parity-scale-codec",
       feature = "postgres-types",
       feature = "schemars",
       feature = "zerocopy"

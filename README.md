@@ -317,7 +317,7 @@ The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, Decim
 | `bs58` | No | Base58 encoding and exact-width parsing of `FixedBytes` and `FixedHash`, without the version and checksum of Base58Check |
 | `borsh` | No | `BorshSerialize` and `BorshDeserialize` of `borsh` 1 in fixed-size encodings, in `no_std` with `alloc` |
 | `alloy-rlp` | No | Canonical Ethereum unsigned scalars and fixed byte strings, bits and hashes, in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere) |
-| `subtle` | No | Comparison and selection on fixed-width integers, bytes, bits and hashes without allocation. Arithmetic, parsing and formatting remain variable-time |
+| `subtle` | No | Equality for integers, bytes, bits and hashes without allocation. `Uint` also supports ordering. Selection requires `Copy` and excludes signed integers. Arithmetic, parsing and formatting remain variable-time |
 | `num-bigint` | No | Exact integer conversions with `BigUint` and `BigInt` 0.5, in `no_std` with `alloc` |
 | `parity-scale-codec` | No | Fixed-width SCALE with the same bytes as Borsh, excluding floats, in `no_std` with `alloc` |
 | `ndarray` | No | Scalar right operands for array operators, in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere). Enable `num-traits` too for `sum` and `dot` |

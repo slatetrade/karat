@@ -16,34 +16,35 @@ use crate::{
   NonZeroUint, NonZeroUintRepr, Uint, UintRepr, integer::Parts, layout::Token,
 };
 
-#[cfg_attr(docsrs, doc(cfg(feature = "subtle")))]
-impl<B, R: UintRepr> ConstantTimeEq for Uint<B, R> {
-  fn ct_eq(&self, other: &Self) -> Choice {
-    // Words beyond the last partial limb are zero. Each AND needs both inputs.
-    let mut equal = Choice::from(1);
-    for i in 0..size_of::<R::Inline>().div_ceil(8) {
-      let a = self.repr.word(i, Token::new());
-      let b = other.repr.word(i, Token::new());
-      equal &= a.ct_eq(&b);
+macro_rules! integer_eq {
+  ($int:ident, $repr:ident, $nz:ident, $nz_repr:ident) => {
+    #[cfg_attr(docsrs, doc(cfg(feature = "subtle")))]
+    impl<B, R: $repr> ConstantTimeEq for $int<B, R> {
+      fn ct_eq(&self, other: &Self) -> Choice {
+        // A partial word is extended by zeros or by an arithmetic shift of the sign.
+        // Each bitwise AND needs both inputs, even after a difference.
+        let mut equal = Choice::from(1);
+        for i in 0..size_of::<R::Inline>().div_ceil(8) {
+          let a = self.repr.word(i, Token::new());
+          let b = other.repr.word(i, Token::new());
+          equal &= a.ct_eq(&b);
+        }
+        equal
+      }
     }
-    equal
-  }
+
+    #[cfg_attr(docsrs, doc(cfg(feature = "subtle")))]
+    impl<B, R: $nz_repr> ConstantTimeEq for $nz<B, R> {
+      fn ct_eq(&self, other: &Self) -> Choice {
+        // The storage lends an array or copies a native NonZero's integer, as fixed by R alone.
+        ConstantTimeEq::ct_eq(&*self.integer(), &*other.integer())
+      }
+    }
+  };
 }
 
-#[cfg_attr(docsrs, doc(cfg(feature = "subtle")))]
-impl<B, R: IntRepr> ConstantTimeEq for Int<B, R> {
-  fn ct_eq(&self, other: &Self) -> Choice {
-    // Read the stored two's complement directly. No sign test is needed, even for a partial
-    // word, and the reduction cannot stop at a differing byte.
-    let mut equal = Choice::from(1);
-    for i in 0..size_of::<R::Inline>() {
-      let a = self.repr.byte_at(i, Token::new());
-      let b = other.repr.byte_at(i, Token::new());
-      equal &= a.ct_eq(&b);
-    }
-    equal
-  }
-}
+integer_eq!(Uint, UintRepr, NonZeroUint, NonZeroUintRepr);
+integer_eq!(Int, IntRepr, NonZeroInt, NonZeroIntRepr);
 
 #[cfg_attr(docsrs, doc(cfg(feature = "subtle")))]
 impl<B, R: UintRepr> ConstantTimeGreater for Uint<B, R> {
@@ -83,35 +84,20 @@ impl<B: FitsBytes<R>, R: BytesRepr> ConstantTimeEq for FixedBytes<B, R> {
   }
 }
 
-// The storage lends an array or copies a native NonZero's integer, as fixed by R alone.
-macro_rules! nonzero {
-  ($name:ident, $int:ident, $repr:ident) => {
-    #[cfg_attr(docsrs, doc(cfg(feature = "subtle")))]
-    impl<B, R: $repr> ConstantTimeEq for $name<B, R> {
-      fn ct_eq(&self, other: &Self) -> Choice {
-        ConstantTimeEq::ct_eq(&*self.integer(), &*other.integer())
-      }
-    }
-
-    #[cfg_attr(docsrs, doc(cfg(feature = "subtle")))]
-    impl<B, R: $repr + Copy> ConditionallySelectable for $name<B, R>
-    where
-      R::Integer: ConditionallySelectable,
-    {
-      fn conditional_select(a: &Self, b: &Self, choice: Choice) -> Self {
-        // One mask selects every limb from the same input. The result is nonzero, so the
-        // native constructor's zero check has the same outcome for either choice.
-        let value = $int::<B, R::Integer>::conditional_select(&a.integer(), &b.integer(), choice);
-        <Self as Parts>::known(value)
-      }
-    }
-  };
+#[cfg_attr(docsrs, doc(cfg(feature = "subtle")))]
+impl<B, R: NonZeroUintRepr + Copy> ConditionallySelectable for NonZeroUint<B, R>
+where
+  R::Integer: ConditionallySelectable,
+{
+  fn conditional_select(a: &Self, b: &Self, choice: Choice) -> Self {
+    // A valid Choice selects every limb from the same nonzero input, so the native
+    // constructor's zero check has the same outcome for either choice.
+    let value = Uint::<B, R::Integer>::conditional_select(&a.integer(), &b.integer(), choice);
+    <Self as Parts>::known(value)
+  }
 }
 
-nonzero!(NonZeroUint, Uint, NonZeroUintRepr);
-nonzero!(NonZeroInt, Int, NonZeroIntRepr);
-
-// A single mask selects the entire representation, padding and sign included. The array
+// A single mask selects the entire representation, padding included. The array
 // implementation in subtle applies the native mask to all N limbs in index order.
 macro_rules! select {
   ($name:ident, $repr:ident) => {
@@ -125,7 +111,6 @@ macro_rules! select {
 }
 
 select!(Uint, UintRepr);
-select!(Int, IntRepr);
 select!(FixedBytes, BytesRepr);
 
 // These wrappers only borrow or rewrap the same storage. Neither operation inspects its bits.

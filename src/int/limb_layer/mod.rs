@@ -16062,7 +16062,11 @@ macro_rules! limb_layer {
     /// the limbs.
     #[inline]
     pub(crate) const fn word<const N: usize>(value: &[Limb; N], index: usize) -> u64 {
-      let fill = if is_negative(value) { Limb::MAX } else { 0 };
+      // Arithmetic shift copies the sign without a value-dependent test in constant-time equality.
+      let fill = match value.last() {
+        Some(&top) => ((top as SignedLimb) >> (Limb::BITS - 1)) as Limb,
+        None => 0,
+      };
       $unsigned::extended_word(value, index, fill)
     }
 
