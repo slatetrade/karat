@@ -308,16 +308,25 @@ fn archive_float_encodings_survive() {
 
 #[test]
 fn archive_owned_results() {
+  const fn twice<T>(view: CheckedValue<'_, T>) -> [CheckedValue<'_, T>; 2] {
+    [view, view]
+  }
+
   let bytes = [3; 13];
   let inline = low::from_bytes::<Uint<U101>, Failure>(&bytes).unwrap();
   assert_eq!(&*write(&inline, &mut [0; 13]), &bytes);
+  for view in twice(read::<Uint<U101>>(&bytes).checked().unwrap()) {
+    assert!(core::ptr::eq(view.as_bytes(), &bytes[..]));
+  }
   #[cfg(any(feature = "std", feature = "alloc"))]
   {
     use karat::typenum::{U4, U192};
     type Shared = Uint<U101, std::rc::Rc<[u64; 2]>>;
     let value = low::from_bytes::<Shared, Failure>(&bytes).unwrap();
     assert_eq!(&*write(&value, &mut [0; 13]), &bytes);
-    assert_eq!(read::<Shared>(&bytes).checked().unwrap(), value);
+    for view in twice(read::<Shared>(&bytes).checked().unwrap()) {
+      assert_eq!(view, value);
+    }
     type Heap = Decimal<U4, U2, Int<U192, Box<[u64; 3]>>>;
     let mut field = [0xff; 24];
     field[0] = 0x85;

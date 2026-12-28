@@ -1250,8 +1250,12 @@
 //! `u16`. [`RoundingMode`] takes one byte, 0 through 7 in declaration order.
 //!
 //! [`Float`] preserves the exact encoding, including NaN payloads and all x87 encodings,
-//! in `ceil(BITS / 8)` little-endian bytes with zero high bits. [`Rounded`], [`Wrapping`]
-//! and [`Saturating`] take exactly the bytes of an archivable karat value inside them.
+//! in `ceil(BITS / 8)` little-endian bytes with zero high bits. Borsh rejects NaNs and normalizes
+//! x87 pseudo-denormals, while `rkyv` preserves both for the same bit-exact round trips as
+//! `f32` and `f64`.
+//!
+//! [`Rounded`], [`Wrapping`] and [`Saturating`] take exactly the bytes of an archivable karat
+//! value inside them.
 //! Limb size, excess capacity and heap ownership change no bytes. Changing a decimal's
 //! coefficient width changes its layout. A shared pointer is read back as a fresh value.
 //! Serializing a wide field can use stack space proportional to its archived width.
