@@ -5834,6 +5834,17 @@ mod with_postgres_types {
     round_trips!(1, Int<U8192>, Int::<U8192>::MIN);
   }
 
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  #[test]
+  fn numeric_live_prefix_uses_only_the_returned_allocation() {
+    type Wide = Uint<U8192, Box<[u64; 128]>>;
+    let mut out = BytesMut::with_capacity(2048);
+    let value = black_box(Wide::from_limbs([u64::MAX; 128]));
+    allocates!(1, 1; value.to_sql(&Type::NUMERIC, &mut out)).unwrap();
+    let back = allocates!(1, 0; Wide::from_sql(&Type::NUMERIC, &out)).unwrap();
+    assert_eq!(back, value);
+  }
+
   /// A value in a heap storage is read into the block that it returns.
   #[cfg(any(feature = "std", feature = "alloc"))]
   #[test]
