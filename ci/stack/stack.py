@@ -2331,7 +2331,8 @@ def generate_report(report_dir: Path) -> str:
                 full_lines.append(render_build_summary(bd).rstrip())
                 full_lines.append("")
 
-    # First-width table: for each (family, path, op), narrowest width reaching each stripped function.
+    # First-width table: for each (family, path, op),
+    # narrowest width reaching each stripped function.
     full_lines.extend(["## First-width table (algorithms ladder)", ""])
     first_width: dict[tuple[str, str, str, str], dict[str, int]] = defaultdict(dict)
     for cell in cells:

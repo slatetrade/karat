@@ -1361,8 +1361,8 @@ enum NumberOrText<T> {
 
 /// Through serde's buffer, as in untagged enums, flattened structs and internally tagged enums, the
 /// defaults read numbers and strings at 0 to 64 bits and above 128 bits, and fail at 65 to 128 bits
-/// as a field of `u128` or `i128` does. In an untagged enum of a number or a string, a karat integer
-/// takes the string `"5"`, which the native `u8` leaves to the string.
+/// as a field of `u128` or `i128` does. In an untagged enum of a number or a string, a karat
+/// integer takes the string `"5"`, which the native `u8` leaves to the string.
 #[test]
 fn serde_buffers_untagged_enums_and_flattened_structs() {
   reads_through_the_buffer::<u7>();

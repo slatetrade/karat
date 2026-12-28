@@ -121,7 +121,7 @@ fn wide_formats_from_f64_match_core() {
     Tier::Debug => 256,
     Tier::Miri => 2,
   };
-  let mut words = Words::new(0x64_80_128);
+  let mut words = Words::new(0x0648_0128);
   let mut bx = String::with_capacity(1200);
   let mut by = String::with_capacity(1200);
 

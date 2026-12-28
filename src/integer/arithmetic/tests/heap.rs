@@ -21,8 +21,8 @@ use crate::{
 };
 
 /// Every row of `UintCore` and `IntCore` on `Box<[L; N]>` gives what the row of the same name gives
-/// on `[L; N]`, so that a row that forwards to the wrong row, or passes the wrong operand, changes a
-/// result here, whatever calls it: `[u64; N]` at 0 bits in no limbs, at 1, 63 and 64 bits in one,
+/// on `[L; N]`, so that a row that forwards to the wrong row, or passes the wrong operand, changes
+/// a result here, whatever calls it: `[u64; N]` at 0 bits in no limbs, at 1, 63 and 64 bits in one,
 /// at 65 and 128 in two, at 200 and 256 in four and, in an optimized build, at 1024 in sixteen;
 /// three bytes at 20 bits, two 16-bit limbs at 24, three 32-bit limbs at 65, two 128-bit limbs at
 /// 129 and 256, and 25 bytes at 200. Under Miri, no limbs, two 64-bit limbs at 65 bits and three

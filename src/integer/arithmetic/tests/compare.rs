@@ -145,10 +145,10 @@ macro_rules! compare_pairs {
   }};
 }
 
-/// The comparisons of the twelve karat integers of the casts, of widths from zero bits to 200 and of
-/// every kind of storage, with every native integer, both ways, against the bit model: every value
-/// of [`samples`] of the karat integer with the ends of the native integer, and the ends of the karat
-/// integer with every value of [`samples`] of the native integer.
+/// The comparisons of the twelve karat integers of the casts, of widths from zero bits to 200 and
+/// of every kind of storage, with every native integer, both ways, against the bit model: every
+/// value of [`samples`] of the karat integer with the ends of the native integer, and the ends of
+/// the karat integer with every value of [`samples`] of the native integer.
 #[test]
 fn karat_integers_compare_with_native_integers() {
   compare_pairs!(

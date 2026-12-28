@@ -32,7 +32,7 @@ const F128_EDGES: &[u128] = &[
   0x0001u128 << 112,
   0x3fffu128 << 112,
   0x7ffe_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
-  0x7fff_8u128 << 108,
+  0x7fff_8000u128 << 96,
   0x7fffu128 << 112,
 ];
 const F80_EDGES: &[u128] = &[

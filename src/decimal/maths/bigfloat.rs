@@ -2,8 +2,8 @@
 //! conversions of its operands and of its results, the reduction of an angle, and the bounds of the
 //! series for the operands that it gives them.
 //!
-//! Every kernel returns an [`Approx`]: its value, and a proved bound of the error of that value. The
-//! bounds count in `u = 2^(-64 * prec)`, as those of the operations do. Relative to the exact
+//! Every kernel returns an [`Approx`]: its value, and a proved bound of the error of that value.
+//! The bounds count in `u = 2^(-64 * prec)`, as those of the operations do. Relative to the exact
 //! value, `from_decimal`, a quotient of two rounded integers, each within `u`, errs by at most
 //! `3.01 u`.
 
@@ -191,9 +191,9 @@ impl<const M: usize> Approx<M> {
 
 /// `e^x` for `|x| <= 712`.
 ///
-/// Bound: `2^12 u` relative, and twice the absolute error of `x`. The multiple of `ln(2)` errs by at
-/// most `3 u (|x| + 1)`, the rest by about `400 u` together, and an error `d <= 1` of the exponent
-/// multiplies the power by at most `e^d < 1 + 2 d`.
+/// Bound: `2^12 u` relative, and twice the absolute error of `x`. The multiple of `ln(2)` errs by
+/// at most `3 u (|x| + 1)`, the rest by about `400 u` together, and an error `d <= 1` of the
+/// exponent multiplies the power by at most `e^d < 1 + 2 d`.
 pub(super) fn exp<const M: usize>(x: &Approx<M>) -> Approx<M> {
   debug_assert!(x.err <= 0);
   let value = series::exp(&x.value);

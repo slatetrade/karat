@@ -4,29 +4,31 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use typenum::{U1, U2, U3, U4, U5, U7, U8, U10, U15, U64, U112};
 
-use super::{StoragePattern, small_encodings, wide_patterns};
+use super::{StoragePattern, TryFromBits, small_encodings, wide_patterns};
 use crate::{
-  BinaryFormat, FiniteOnly, Float, FloatLayout, Ieee, LimbArray, NanOnly, TryNewError, WholeBytes,
-  X87,
+  BinaryFormat, FiniteOnly, Float, FloatLayout, Ieee, LimbArray, NanOnly, WholeBytes, X87,
   aliases::{self, bf16, f6e2m3, f80},
 };
 
 const PANIC_MESSAGE: &str = "the bits do not fit in `BITS` bits";
 
+type CheckedFromBytes<F, const L: usize> = fn([u8; L]) -> Option<F>;
+type FromBytes<F, const L: usize> = fn([u8; L]) -> F;
+
 struct BitOps<E, M, C, R, const L: usize> {
   to_bits: fn(&Float<E, M, C, R>) -> R,
   from_bits: fn(R) -> Float<E, M, C, R>,
-  try_from_bits: fn(R) -> Result<Float<E, M, C, R>, TryNewError>,
+  try_from_bits: TryFromBits<R, Float<E, M, C, R>>,
   wrapping_from_bits: fn(R) -> Float<E, M, C, R>,
   to_le_bytes: fn(&Float<E, M, C, R>) -> [u8; L],
   to_be_bytes: fn(&Float<E, M, C, R>) -> [u8; L],
   to_ne_bytes: fn(&Float<E, M, C, R>) -> [u8; L],
-  checked_from_le_bytes: fn([u8; L]) -> Option<Float<E, M, C, R>>,
-  checked_from_be_bytes: fn([u8; L]) -> Option<Float<E, M, C, R>>,
-  checked_from_ne_bytes: fn([u8; L]) -> Option<Float<E, M, C, R>>,
-  from_le_bytes: Option<fn([u8; L]) -> Float<E, M, C, R>>,
-  from_be_bytes: Option<fn([u8; L]) -> Float<E, M, C, R>>,
-  from_ne_bytes: Option<fn([u8; L]) -> Float<E, M, C, R>>,
+  checked_from_le_bytes: CheckedFromBytes<Float<E, M, C, R>, L>,
+  checked_from_be_bytes: CheckedFromBytes<Float<E, M, C, R>, L>,
+  checked_from_ne_bytes: CheckedFromBytes<Float<E, M, C, R>, L>,
+  from_le_bytes: Option<FromBytes<Float<E, M, C, R>, L>>,
+  from_be_bytes: Option<FromBytes<Float<E, M, C, R>, L>>,
+  from_ne_bytes: Option<FromBytes<Float<E, M, C, R>, L>>,
 }
 
 #[inline(never)]
@@ -56,15 +58,13 @@ where
       let wrapped_junk = (ops.wrapping_from_bits)(junk);
       assert_eq!((ops.to_bits)(&wrapped_junk), raw);
 
-      let err = (ops.try_from_bits)(junk)
-        .err()
-        .expect("high junk must fail");
+      let err = (ops.try_from_bits)(junk).expect_err("high junk must fail");
       assert_eq!(err.bits(), bits);
 
       // Check `from_bits` panic on first and last encoding only (no panic hook installed).
       if idx == 0 || idx == last_idx {
         let res = catch_unwind(AssertUnwindSafe(|| (ops.from_bits)(junk)));
-        let payload = res.err().expect("from_bits with high junk must panic");
+        let payload = res.expect_err("from_bits with high junk must panic");
         assert_eq!(payload.downcast_ref::<&str>(), Some(&PANIC_MESSAGE));
       }
     }
@@ -318,7 +318,7 @@ fn byte_array_lengths_and_const_eval() {
 
   assert_eq!(FROM_BITS.to_bits(), aliases::f16::ONE.to_bits());
   assert_eq!(WRAPPED.to_bits(), 0x3f);
-  assert!(TRIED_ERR);
+  const { assert!(TRIED_ERR) };
   assert_eq!(BYTES, [0x3f, 0x80]);
   assert_eq!(CHECKED.unwrap().to_bits(), 0x1f);
   assert_eq!(FROM_LE.to_bits(), f80::ONE.to_bits());

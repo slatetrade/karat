@@ -964,11 +964,11 @@ mod wrappers;
 /// methods overflow, and `pow` to an exponentiation. With one profile for the build, karat's
 /// `overflow-checks` and yours agree and they behave as the native integers do. With a per-package
 /// override, which setting applies depends on where the code is generated: an unoptimized build
-/// follows karat's setting; an optimized build panics only when both karat's and your crate's checks
-/// are on. `pow` follows your crate's setting in an unoptimized build too, as the native `pow`
-/// does, since that is the operation it repeats, and in a constant an overflowing `pow` fails to
-/// compile in every build. At zero bits, which hold no one, `pow(0)` and the next power of two of
-/// zero overflow: `checked_pow(0)` returns `None` there.
+/// follows karat's setting; an optimized build panics only when both karat's and your crate's
+/// checks are on. `pow` follows your crate's setting in an unoptimized build too, as the native
+/// `pow` does, since that is the operation it repeats, and in a constant an overflowing `pow` fails
+/// to compile in every build. At zero bits, which hold no one, `pow(0)` and the next power of two
+/// of zero overflow: `checked_pow(0)` returns `None` there.
 ///
 /// The operators `<<` and `>>` overflow on an amount that is `Bits` or more, or negative, of any
 /// primitive integer type, and forward the overflow to a native shift, so that with overflow
@@ -1025,9 +1025,9 @@ mod wrappers;
 /// native integer of the class, so `u7` rejects 128. Every other input, a float included, gets the
 /// fixed message `expected an integer`; a number outside the range gets the text of std's
 /// [`TryFromIntError`](core::num::TryFromIntError), and a string that does not parse the text of
-/// std's [`ParseIntError`](core::num::ParseIntError). No error that karat builds names the input; an
-/// error that a format builds without karat's description of the expected input passes through as
-/// the format wrote it.
+/// std's [`ParseIntError`](core::num::ParseIntError). No error that karat builds names the input;
+/// an error that a format builds without karat's description of the expected input passes through
+/// as the format wrote it.
 ///
 /// The defaults have these limits:
 ///
@@ -1051,9 +1051,9 @@ mod wrappers;
 ///   does, since serde's buffer holds no 128-bit integer. [`decimal`] writes a string, which reads
 ///   there.
 /// - serde_test's bare deserializer panics when it is asked whether it is human-readable, so a test
-///   wraps a value of 0 to 64 or of more than 128 bits with `readable()` or `compact()`. And a karat
-///   integer takes a decimal string, so in an untagged enum of an integer and a string, the JSON
-///   string `"5"` selects the integer, where a native integer leaves it to the string.
+///   wraps a value of 0 to 64 or of more than 128 bits with `readable()` or `compact()`. And a
+///   karat integer takes a decimal string, so in an untagged enum of an integer and a string, the
+///   JSON string `"5"` selects the integer, where a native integer leaves it to the string.
 ///
 // The helper modules exist only with the feature; without it, their names link to the crate's
 // section on the feature.
@@ -1450,10 +1450,10 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// `From` converts a native signed integer, `i8` to `i128`, into an `Int` whose width holds every
 /// value of it, and a native unsigned integer, `u8` to `u128`, into one with a bit more for the
 /// sign, so that a literal without a suffix, an `i32`, converts: `i256::from(5)` compiles, where
-/// `u256::from(5)` does not. `TryFrom` converts a `usize` or an `isize` at every width, and an `Int`
-/// of any width into each native integer, as for [`Uint`], and `From<bool>` converts from two bits,
-/// as `ONE` exists. The comparisons with the native integers are those of [`Uint`], with the same
-/// cost to inference: a negative value is below every unsigned integer, as in
+/// `u256::from(5)` does not. `TryFrom` converts a `usize` or an `isize` at every width, and an
+/// `Int` of any width into each native integer, as for [`Uint`], and `From<bool>` converts from two
+/// bits, as `ONE` exists. The comparisons with the native integers are those of [`Uint`], with the
+/// same cost to inference: a negative value is below every unsigned integer, as in
 /// `Int::<U7>::new(-1) < 0u8`.
 ///
 /// ```
@@ -1508,9 +1508,10 @@ pub struct Uint<Bits, Repr = <Bits as BitWidth>::Unsigned> {
 /// [`Uint`]. With one profile for the build, karat's `overflow-checks` and yours agree and they
 /// behave as the native integers do. With a per-package override, which setting applies depends on
 /// where the code is generated: an unoptimized build follows karat's setting; an optimized build
-/// panics only when both karat's and your crate's checks are on; `pow` follows your crate's setting,
-/// and fails to compile in a constant, as for [`Uint`]. [`abs`](Self::abs) handles `MIN` in the
-/// same way, as the native `abs` does; in a constant, where `abs` is the only method other than
+/// panics only when both karat's and your crate's checks are on;
+/// `pow` follows your crate's setting, and fails to compile in a constant, as for [`Uint`].
+/// [`abs`](Self::abs) handles `MIN` in the same way, as the native `abs` does; in a constant,
+/// where `abs` is the only method other than
 /// `pow` that forwards an overflow, karat's setting applies and the error names the native value
 /// (`i8::MIN`). One bit holds -1 and 0 and no one, so `MIN.pow(0)`, which is one, overflows to -1:
 /// it panics with overflow checks and returns -1 without them, `saturating_pow(0)` returns `MAX`,
@@ -1589,8 +1590,9 @@ pub struct Int<Bits, Repr = <Bits as BitWidth>::Signed> {
 /// [`NonZeroOf`](crate::NonZeroOf) names the non-zero integer of an integer, such as
 /// `NonZeroOf<u7>` for `NonZeroUint<U7>`.
 ///
-/// The type has the size, alignment and ABI of `Repr`. In a native storage, `Option` of the type has
-/// the size, alignment and call ABI of the native integer, and `None` is the bit pattern of zero,
+/// The type has the size, alignment and ABI of `Repr`.
+/// In a native storage, `Option` of the type has the size, alignment and call ABI of the native
+/// integer, and `None` is the bit pattern of zero,
 /// as for the native `NonZero`: `Option<NonZeroUint<U7>>` takes one byte. An array has no value
 /// that it cannot hold, so `Option` of an array storage adds a tag. Each storage gives a distinct
 /// type, as for [`Uint`]. With the `std` or the `alloc` feature, `Repr` can also be an array of
@@ -1643,7 +1645,8 @@ pub struct Int<Bits, Repr = <Bits as BitWidth>::Signed> {
 /// assert_eq!(NonZeroUint::<U7>::MAX.get(), u7::MAX);
 /// assert!(NonZeroUint::<U7>::MIN < five);
 ///
-/// // The storage is the native `NonZero` of the storage of `u7`, a `u8`, and `None` takes its niche.
+/// // The storage is the native `NonZero` of the storage of `u7`,
+/// // a `u8`, and `None` takes its niche.
 /// let _: NonZeroUint<U7, NonZero<u8>> = five;
 /// assert_eq!(size_of::<Option<NonZeroUint<U7>>>(), 1);
 ///
@@ -2145,8 +2148,9 @@ macro_rules! array_integers {
         "-bit limbs, least significant first."
       )]
       ///
-      /// `Bits` fills the limbs, so every bit pattern is a value and this never fails. For a width that
-      /// leaves bits unused, [`checked_from_limbs`](Self::checked_from_limbs) checks the limbs instead.
+      /// `Bits` fills the limbs, so every bit pattern is a value and this never fails. For a width
+      /// that leaves bits unused, [`checked_from_limbs`](Self::checked_from_limbs)
+      /// checks the limbs instead.
       #[must_use]
       #[inline]
       pub const fn from_limbs(limbs: [$limb; N]) -> Self
@@ -2468,8 +2472,9 @@ macro_rules! array_integers {
         "-bit limbs, least significant first, in two's complement."
       )]
       ///
-      /// `Bits` fills the limbs, so every bit pattern is a value and this never fails. For a width that
-      /// leaves bits unused, [`checked_from_limbs`](Self::checked_from_limbs) checks the limbs instead.
+      /// `Bits` fills the limbs, so every bit pattern is a value and this never fails. For a width
+      /// that leaves bits unused, [`checked_from_limbs`](Self::checked_from_limbs)
+      /// checks the limbs instead.
       #[must_use]
       #[inline]
       pub const fn from_limbs(limbs: [$limb; N]) -> Self

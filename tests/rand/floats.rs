@@ -365,7 +365,7 @@ fn check_wide_ranges<T: SampleUniform>(p: u32, encoding: fn(i128) -> T, place: f
         if closed {
           let (twice, from, to) = (&number * 2, &below + &at, &at + &above);
           assert!(from <= twice && twice <= to, "{message}");
-          assert!(sample % 2 == 0 || (from < twice && twice < to), "{message}");
+          assert!(sample & 1 == 0 || (from < twice && twice < to), "{message}");
           assert!(low <= sample && sample <= high, "{message}");
         } else {
           assert!(at <= number && number < above, "{message}");
@@ -624,5 +624,5 @@ fn samplers_have_a_name() {
   assert!(open == copy && open != closed);
   let wide: UniformFloat<f80, f128> = UniformSampler::new(f80::ZERO, f80::ONE).unwrap();
   let sample = wide.sample(&mut SplitMix64::new(1));
-  assert!(f80::ZERO <= sample && sample < f80::ONE);
+  assert!((f80::ZERO..f80::ONE).contains(&sample));
 }

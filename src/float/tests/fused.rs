@@ -10,6 +10,7 @@ use typenum::{U2, U3, U4, U5, U7, U8, U10, U15, U64, U112};
 
 use super::{
   BF16, Class, F8E4M3, F8E5M2, F16, F32, F64, F80, F128, Kind, MINI, Mini, Model, StoragePattern,
+  Ternary,
   arithmetic::{Line, searched, two_sum},
   convert::APFLOAT_MODES,
   exact,
@@ -528,7 +529,7 @@ fn fast_mul_f64(a: u128, b: u128) -> u128 {
 
 #[test]
 fn wide_f32_mul_add() {
-  check_wide_mul_add::<ieee::Single>(F32, 42_32, Some(fast_mul_f32), |a, b, c, m| {
+  check_wide_mul_add::<ieee::Single>(F32, 42_32_u64, Some(fast_mul_f32), |a, b, c, m| {
     let (x, y, z) = (
       f32::from_bits(a as u32),
       f32::from_bits(b as u32),
@@ -540,7 +541,7 @@ fn wide_f32_mul_add() {
 
 #[test]
 fn wide_f64_mul_add() {
-  check_wide_mul_add::<ieee::Double>(F64, 42_64, Some(fast_mul_f64), |a, b, c, m| {
+  check_wide_mul_add::<ieee::Double>(F64, 42_64_u64, Some(fast_mul_f64), |a, b, c, m| {
     let (x, y, z) = (
       f64::from_bits(a as u64),
       f64::from_bits(b as u64),
@@ -580,7 +581,7 @@ fn native_f32_mul_add_hw() {
     Tier::Debug => 4_096,
     Tier::Miri => 64,
   };
-  let mut words = Words::new(43_32);
+  let mut words = Words::new(43_32_u64);
   for i in 0..hw_count {
     let (a, b, c) = wide_triple::<ieee::Single>(&mut words, F32, i, Some(fast_mul_f32));
     let (x, y, z) = (
@@ -607,7 +608,7 @@ fn native_f64_mul_add_hw() {
     Tier::Debug => 4_096,
     Tier::Miri => 64,
   };
-  let mut words = Words::new(43_64);
+  let mut words = Words::new(43_64_u64);
   for i in 0..hw_count {
     let (a, b, c) = wide_triple::<ieee::Double>(&mut words, F64, i, Some(fast_mul_f64));
     let (x, y, z) = (
@@ -722,7 +723,7 @@ fn check_lost_addend_bit(
 
 #[test]
 fn lost_addend_bit_f16() {
-  check_lost_addend_bit(F16, 8, 44_16, |a, b, c, m| {
+  check_lost_addend_bit(F16, 8, 44_16_u64, |a, b, c, m| {
     u128::from(
       aliases::f16::from_bits(a as u16)
         .mul_add_round(
@@ -737,7 +738,7 @@ fn lost_addend_bit_f16() {
 
 #[test]
 fn lost_addend_bit_f32() {
-  check_lost_addend_bit(F32, 14, 44_32, |a, b, c, m| {
+  check_lost_addend_bit(F32, 14, 44_32_u64, |a, b, c, m| {
     let (x, y, z) = (
       f32::from_bits(a as u32),
       f32::from_bits(b as u32),
@@ -749,7 +750,7 @@ fn lost_addend_bit_f32() {
 
 #[test]
 fn lost_addend_bit_f64() {
-  check_lost_addend_bit(F64, 20, 44_64, |a, b, c, m| {
+  check_lost_addend_bit(F64, 20, 44_64_u64, |a, b, c, m| {
     let (x, y, z) = (
       f64::from_bits(a as u64),
       f64::from_bits(b as u64),
@@ -1642,16 +1643,13 @@ fn const_evaluation() {
   );
 }
 
+type RoundedTernary<F> = fn(&F, &F, &F, RoundingMode) -> F;
+
 struct InherentFusedOps<E, M, C, R> {
   from_bits: fn(R) -> Float<E, M, C, R>,
   to_bits: fn(&Float<E, M, C, R>) -> R,
-  mul_add_round: fn(
-    &Float<E, M, C, R>,
-    &Float<E, M, C, R>,
-    &Float<E, M, C, R>,
-    RoundingMode,
-  ) -> Float<E, M, C, R>,
-  mul_add: fn(&Float<E, M, C, R>, &Float<E, M, C, R>, &Float<E, M, C, R>) -> Float<E, M, C, R>,
+  mul_add_round: RoundedTernary<Float<E, M, C, R>>,
+  mul_add: Ternary<Float<E, M, C, R>>,
 }
 
 macro_rules! inherent_fused_ops {

@@ -13,8 +13,8 @@ use crate::{
 };
 
 /// The product of the top `limbs` limbs of two fractions, in as many limbs, over zeros. It leaves
-/// out the partial products below the column under the result, so it is never above the product, and
-/// less than `limbs + 2^-60` units below it.
+/// out the partial products below the column under the result, so it is never above the product,
+/// and less than `limbs + 2^-60` units below it.
 const fn high_product<const N: usize>(a: &[u64; N], b: &[u64; N], limbs: usize) -> [u64; N] {
   let first = N - limbs;
   let (mut under, mut high) = (0, [0; N]);
@@ -80,8 +80,8 @@ const fn distance<const N: usize>(a: &[u64; N], b: &[u64; N]) -> ([u64; N], bool
 
 /// A power series in a fraction, whose coefficients are entries of a table, `step` apart.
 ///
-/// The terms of a high degree are small, so Horner's rule starts in one limb, and goes on in two and
-/// in three where the argument has them.
+/// The terms of a high degree are small, so Horner's rule starts in one limb, and goes on in two
+/// and in three where the argument has them.
 struct Series {
   step: usize,
   /// The last index, for an argument of one, two and three limbs.
@@ -91,8 +91,8 @@ struct Series {
 }
 
 impl Series {
-  /// `c_i + c_(i + step) x + c_(i + 2 step) x^2 + …` from the lowest index `i` up to the last, or with
-  /// alternating signs.
+  /// `c_i + c_(i + step) x + c_(i + 2 step) x^2 + …` from the lowest index `i` up to the last, or
+  /// with alternating signs.
   const fn at<const N: usize>(
     &self,
     x: &[u64; N],
@@ -419,8 +419,8 @@ impl<const N: usize> Approx<N> {
   /// difference `v` are `v (1 - a)` and `1 - b`, for a short series each.
   ///
   /// Bound: 6.6, 15.1 and 25.7 units of the last place for one, two and three limbs, or the error
-  /// of `self`. The sine of a number below 1/128 has 6.4, 1035 and 1560 units of its own last place.
-  /// In ten limbs, `2^10 u` relative to each, or the error of `self`.
+  /// of `self`. The sine of a number below 1/128 has 6.4, 1035 and 1560 units of its own last
+  /// place. In ten limbs, `2^10 u` relative to each, or the error of `self`.
   pub(in crate::float) const fn sin_cos(&self) -> (Self, Self) {
     let r = &self.value;
     debug_assert!(!r.is_zero && r.exp2 <= 0);

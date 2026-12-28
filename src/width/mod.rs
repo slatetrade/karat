@@ -92,9 +92,9 @@ mod sealed {
   impl<U, B, X> Canonical for UInt<UInt<U, B>, X> where UInt<U, B>: Canonical {}
 
   /// Seals [`ArraySize`](super::ArraySize), [`BitWidth`](super::BitWidth) and
-  /// [`DigitCount`](crate::DigitCount), the traits that only `typenum` numbers implement. Two impls,
-  /// for `UTerm` and for every `UInt`, cover every number, and the orphan rules keep other crates
-  /// from implementing a trait of this crate for a type of `typenum`, so no other crate can
+  /// [`DigitCount`](crate::DigitCount), the traits that only `typenum` numbers implement. Two
+  /// impls, for `UTerm` and for every `UInt`, cover every number, and the orphan rules keep other
+  /// crates from implementing a trait of this crate for a type of `typenum`, so no other crate can
   /// implement this trait and none can implement the traits it seals.
   pub trait TypenumNumber {}
 
@@ -247,9 +247,9 @@ mod sealed {
   /// the constants of an associated type, which each storage computes with its own `const fn`s.
   pub struct Width<B, R>(PhantomData<(B, R)>);
 
-  /// The default storages of `Self` bits, chosen by `Small`, the result of `Self <= 128`: `B1` reads
-  /// the native table and `B0` takes `Limbs<Self>`. The supertraits make the compiler check each
-  /// row of the table.
+  /// The default storages of `Self` bits, chosen by `Small`, the result of `Self <= 128`: `B1`
+  /// reads the native table and `B0` takes `Limbs<Self>`. The supertraits make the compiler check
+  /// each row of the table.
   // Only `BitWidth` asks for this trait, for a `UInt`. The table has every number from 1 to 128 and
   // one impl covers `B0`, so a width finds no impl only when it compares as at most 128 without
   // being in the table: when it has leading zero bits.
@@ -5044,8 +5044,8 @@ bit_table!(impl_bits);
 /// reads as `fill`. A limb of 128 bits holds two words, the low one first, and `N` such limbs hold
 /// every word of `bits <= 128 * N` bits, so they never read `fill`.
 ///
-/// Every storage of a value of `bits` bits writes the same words, so the hash does not depend on the
-/// limb type or the number of limbs.
+/// Every storage of a value of `bits` bits writes the same words, so the hash does not depend on
+/// the limb type or the number of limbs.
 fn hash_words<L: Copy + Into<u128>, H: Hasher>(limbs: &[L], bits: u32, fill: L, state: &mut H) {
   let limb_bits = 8 * size_of::<L>() as u32;
   for word in 0..bits.div_ceil(64) as usize {

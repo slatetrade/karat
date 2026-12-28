@@ -423,8 +423,8 @@ core_tests!(
 );
 
 /// Tests of the modules for the wide storages against `num-bigint`. Each storage is listed with its
-/// number of limbs, the most digits it holds, and whether twice the largest coefficient of that many
-/// digits still fits it.
+/// number of limbs, the most digits it holds, and whether twice the largest coefficient of that
+/// many digits still fits it.
 macro_rules! wide_tests {
   ($($sign:ident $int:ident: $limbs:literal, $digits:literal, $sums_fit:literal),+ $(,)?) => {$(
     mod $int {

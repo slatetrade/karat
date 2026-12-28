@@ -84,10 +84,10 @@ fn bytes_through_traits<T: IntegerBytes + Copy>(bytes: &[u8]) -> [Reads<T>; 2] {
 
 /// Checks the conversions of `$ty`, an array of `$n` limbs of type `$limb`, from the slices of
 /// `bigint::limb_slices` of `$p`, a pattern of the width of `$ty`, read in two's complement if
-/// `$signed`: through the inherent `const fn`s against the bit model, where the wrapping one returns
-/// the value of the checked one wherever that returns one and the saturating one the bound of the
-/// range that the integer passes; and through `ArrayInteger` and from the bytes of the slice, in
-/// both orders, against the inherent `const fn`s.
+/// `$signed`: through the inherent `const fn`s against the bit model, where the wrapping one
+/// returns the value of the checked one wherever that returns one and the saturating one the bound
+/// of the range that the integer passes; and through `ArrayInteger` and from the bytes of the
+/// slice, in both orders, against the inherent `const fn`s.
 macro_rules! check_limb_slices {
   ($ty:ty, $limb:ty, $n:expr, $p:expr, $signed:expr) => {{
     let (p, signed): (&[bool], bool) = ($p, $signed);

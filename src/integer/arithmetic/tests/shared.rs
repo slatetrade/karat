@@ -1336,8 +1336,8 @@ where
 }
 
 /// The results of the methods of `Uint` alone, of `UnsignedFixedInteger`, `UnsignedMath` and
-/// `UnsignedBits`, on `a` and `b`, as the limbs of the integers that they return, each where it does
-/// not panic.
+/// `UnsignedBits`, on `a` and `b`, as the limbs of the integers that they return,
+/// each where it does not panic.
 #[inline(never)]
 pub(super) fn unsigned_methods<T>(a: &T, b: &T) -> Vec<String>
 where
@@ -2880,9 +2880,9 @@ macro_rules! shared_tests {
     /// A clone shares the allocation of its source, and so do the non-zero `new` and `get`; every
     /// operation that returns an integer, the operators with owned operands, `set_bit`, the casts
     /// between the signs, the saturating ones also where they saturate, `carrying_add`,
-    /// `borrowing_sub`, the byte order of `from_be` and `from_le`, and `Sum` and `Product` of values
-    /// and of references among them, leaves every other owner of an operand its value and its
-    /// allocation, and gives its result an allocation of its own.
+    /// `borrowing_sub`, the byte order of `from_be` and `from_le`, and `Sum` and `Product` of
+    /// values and of references among them, leaves every other owner of an operand its value and
+    /// its allocation, and gives its result an allocation of its own.
     #[test]
     fn shared_values_are_never_written() {
       type U = Uint<U256, $pointer<[u64; 4]>>;
