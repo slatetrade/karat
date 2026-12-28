@@ -80,6 +80,7 @@ pub use crate::layout::{
   DigitCount, DivIntermediate, FitsDigits, InlineStorage, Layout, MutableStorage, Pick, Storage,
   Widen, WidenRepr,
 };
+pub use crate::number_text::{FixedHexText, QuantityText};
 pub use crate::rounding::RoundingPolicy;
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 #[cfg_attr(

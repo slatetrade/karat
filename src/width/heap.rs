@@ -1006,12 +1006,16 @@ macro_rules! heap_storage {
       type ProductWork = <[L; N] as UintCore>::ProductWork;
       type DigitState = DigitOwner<L, N>;
 
-      #[cfg(feature = "serde")]
       #[inline]
       fn read_ruint(
         digits: &[u8], radix: u32, bits: u32, token: Token,
       ) -> Result<Self, ParseIntError> {
         <[L; N] as UintCore>::read_ruint(digits, radix, bits, token).map(uint)
+      }
+
+      #[inline]
+      fn read_hex_digits(digits: &[u8], bits: u32, token: Token) -> Result<Self, ParseIntError> {
+        <[L; N] as UintCore>::read_hex_digits(digits, bits, token).map(uint)
       }
 
       fn digit_state(&self, _: Token) -> Self::DigitState {

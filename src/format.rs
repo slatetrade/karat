@@ -313,9 +313,8 @@ pub(crate) fn write_fixed_hex_digits(
   // The digits still to write, two for each byte of the width, counted in `u64`, which holds the
   // count of every width below `2^32` bits. Digit `k` holds bits `4k` to `4k + 3`, in word
   // `k / 16`.
-  let alphabet = DIGITS[usize::from(upper)];
   let mut digits = 2 * bits.div_ceil(8);
-  let mut buf = [0; 64];
+  let mut buf = [0u8; 64];
   let mut len = 0;
   while digits > 0 {
     let index = (digits - 1) / 16;
@@ -327,15 +326,20 @@ pub(crate) fn write_fixed_hex_digits(
       (1 << valid) - 1
     };
     let current = word(usize::try_from(index).map_err(|_| fmt::Error)?) & mask;
-    while digits > 16 * index {
-      digits -= 1;
-      buf[len] = alphabet[((current >> (4 * (digits % 16))) & 0xf) as usize];
-      len += 1;
-      if len == buf.len() {
-        f.write_str(ascii(&buf)?)?;
-        len = 0;
-      }
+    let in_word = (digits - 16 * index) as usize;
+    let mut chunk = [0u8; 16];
+    if in_word > 8 {
+      chunk[..8].copy_from_slice(&eight_digits((current >> 32) as u32, upper));
     }
+    chunk[8..].copy_from_slice(&eight_digits(current as u32, upper));
+    let slice = &chunk[16 - in_word..];
+    if len + slice.len() > buf.len() {
+      f.write_str(ascii(&buf[..len])?)?;
+      len = 0;
+    }
+    buf[len..len + slice.len()].copy_from_slice(slice);
+    len += slice.len();
+    digits = 16 * index;
   }
   if len > 0 {
     f.write_str(ascii(&buf[..len])?)?;
@@ -373,6 +377,20 @@ pub(crate) fn write_fixed_hex(
   })
 }
 
+/// Encodes the eight hexadecimal digits of `x`, most significant nibble first, in uppercase if
+/// `upper` and lowercase otherwise.
+#[inline]
+pub(crate) const fn eight_digits(x: u32, upper: bool) -> [u8; 8] {
+  let v = x as u64;
+  let v = (v << 16 | v) & 0x0000_ffff_0000_ffff;
+  let v = (v << 8 | v) & 0x00ff_00ff_00ff_00ff;
+  let v = (v << 4 | v) & 0x0f0f_0f0f_0f0f_0f0f;
+  // One in each byte whose digit is a letter.
+  let letters = ((v + 0x0606_0606_0606_0606) >> 4) & 0x0101_0101_0101_0101;
+  let step = if upper { 7 } else { 39 };
+  (v + 0x3030_3030_3030_3030 + letters * step).to_be_bytes()
+}
+
 /// The value of `byte` as a hexadecimal digit of either case, or `None` for any other byte, among
 /// them a sign, `_`, whitespace and every byte of a character outside ASCII.
 #[inline]
@@ -391,7 +409,15 @@ pub(crate) fn hex_digit(byte: u8) -> Option<u64> {
 pub(crate) fn hex_word(digits: &[u8], index: usize) -> u64 {
   // The digits of the words below `index` end the text.
   let end = digits.len().saturating_sub(index.saturating_mul(16));
-  digits[end.saturating_sub(16)..end]
+  let chunk = &digits[end.saturating_sub(16)..end];
+  if let Some((hi, rest)) = chunk.split_first_chunk::<8>()
+    && let Some((lo, [])) = rest.split_first_chunk::<8>()
+  {
+    let hi = crate::int::input::hex_eight(u64::from_be_bytes(*hi)).unwrap_or(0);
+    let lo = crate::int::input::hex_eight(u64::from_be_bytes(*lo)).unwrap_or(0);
+    return u64::from(hi) << 32 | u64::from(lo);
+  }
+  chunk
     .iter()
     .fold(0, |word, &digit| word << 4 | hex_digit(digit).unwrap_or(0))
 }

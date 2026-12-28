@@ -946,7 +946,6 @@ macro_rules! native {
 
       /// The magnitude in ruint's grammar, with no sign. Overflow
       /// stops arithmetic but every remaining byte must pass syntax.
-      #[cfg(feature = "serde")]
       pub(crate) const fn separated_digits(
         digits: &[u8],
         radix: u32,
@@ -973,6 +972,27 @@ macro_rules! native {
         match value {
           Some(n) if n <= max_of_bits(bits) => Ok(n),
           _ => Err(parse_errors::POS_OVERFLOW),
+        }
+      }
+
+      /// Strictly hexadecimal digits without sign or separators, at most `ceil(bits / 4)` bytes.
+      pub(crate) const fn hex_digits(digits: &[u8], bits: u32) -> Result<$uint, ParseIntError> {
+        if digits.len() as u64 > bits.div_ceil(4) as u64 {
+          return Err(parse_errors::POS_OVERFLOW);
+        }
+        let mut value: $uint = 0;
+        let mut i = 0;
+        while i < digits.len() {
+          let Some(d) = digit_value(digits[i], 16) else {
+            return Err(parse_errors::INVALID_DIGIT);
+          };
+          value = (value << 4) | (d as $uint);
+          i += 1;
+        }
+        if value <= max_of_bits(bits) {
+          Ok(value)
+        } else {
+          Err(parse_errors::POS_OVERFLOW)
         }
       }
 

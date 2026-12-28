@@ -1939,6 +1939,7 @@ pub use integer::{
   ConstMonty, FixedBits, FromFloatError, Int, Monty, MontyParams, NonZeroInt, NonZeroOf,
   NonZeroUint, ParseBitsError, Saturating, TryNewError, Uint, Wrapping,
 };
+pub use number_text::{ParseNumberError, ParseNumberErrorKind};
 pub use rounding::{Ceiling, Down, Floor, HalfDown, HalfEven, HalfUp, RoundingMode, Up, Up05};
 pub use width::Limbs;
 
@@ -2127,6 +2128,7 @@ mod num_bigint;
 #[cfg(feature = "num-traits")]
 #[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
 mod num_traits;
+mod number_text;
 #[cfg(feature = "proptest")]
 #[cfg_attr(docsrs, doc(cfg(feature = "proptest")))]
 pub mod proptest;

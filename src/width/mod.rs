@@ -349,13 +349,15 @@ mod sealed {
 
     /// Unsigned digits after ruint's optional prefix. Separators are
     /// allowed anywhere and syntax takes priority over overflow.
-    #[cfg(feature = "serde")]
     fn read_ruint(
       digits: &[u8],
       radix: u32,
       bits: u32,
       token: Token,
     ) -> Result<Self, ParseIntError>;
+
+    /// Strictly hexadecimal digits without sign or separators, at most `ceil(bits / 4)` bytes.
+    fn read_hex_digits(digits: &[u8], bits: u32, token: Token) -> Result<Self, ParseIntError>;
 
     /// Make a private copy for a nonempty iterator.
     fn digit_state(&self, token: Token) -> Self::DigitState;
@@ -2052,12 +2054,16 @@ macro_rules! array_storage {
     impl<const N: usize> UintCore for [$limb; N] {
       type DigitState = Self;
 
-      #[cfg(feature = "serde")]
       #[inline]
       fn read_ruint(
         digits: &[u8], radix: u32, bits: u32, token: Token,
       ) -> Result<Self, ParseIntError> {
         unsigned::$lower::read_ruint_at(digits, radix, bits, token.place())
+      }
+
+      #[inline]
+      fn read_hex_digits(digits: &[u8], bits: u32, _: Token) -> Result<Self, ParseIntError> {
+        unsigned::$lower::hex_input_digits(digits, bits)
       }
 
       #[inline]
@@ -3530,12 +3536,16 @@ macro_rules! native_storage {
     }
 
     impl UintCore for $uint {
-      #[cfg(feature = "serde")]
       #[inline]
       fn read_ruint(
         digits: &[u8], radix: u32, bits: u32, _: Token,
       ) -> Result<Self, ParseIntError> {
         int::$uint::separated_digits(digits, radix, bits)
+      }
+
+      #[inline]
+      fn read_hex_digits(digits: &[u8], bits: u32, _: Token) -> Result<Self, ParseIntError> {
+        int::$uint::hex_digits(digits, bits)
       }
 
       type DigitState = Self;

@@ -176,6 +176,16 @@ macro_rules! storage_decimal {
       }
 
       #[inline]
+      fn checked_copy_coefficient_le(&self, buf: &mut [u8]) -> Option<()> {
+        super::traits::checked_copy_coefficient_le(self, buf)
+      }
+
+      #[inline]
+      fn checked_from_coefficient_le(bytes: &[u8]) -> Option<Self> {
+        super::traits::checked_from_coefficient_le(bytes)
+      }
+
+      #[inline]
       fn zero() -> Self {
         Self::ZERO
       }

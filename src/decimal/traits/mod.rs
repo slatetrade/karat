@@ -52,6 +52,7 @@ use crate::{
   aliases::f128,
   layout::{DivIntermediate, Layout, MutableStorage, Pick, Storage, Widen, WidenRepr},
   rounding::RoundingMode,
+  traits::IntegerBytes,
 };
 
 mod sealed {
@@ -222,6 +223,18 @@ pub trait FixedDecimal:
   #[must_use]
   fn from_repr(repr: Self::Repr) -> Option<Self>;
 
+  /// Fills the whole of `buf` with the coefficient, least significant byte first, in two's
+  /// complement if [`SIGNED`](Self::SIGNED), extended by zeros or by the sign; or returns `None`,
+  /// and leaves `buf` unchanged, if the coefficient does not fit in `buf.len()` bytes.
+  #[must_use]
+  fn checked_copy_coefficient_le(&self, buf: &mut [u8]) -> Option<()>;
+
+  /// The value whose coefficient is the integer in `bytes`, least significant byte first, of any
+  /// length, in two's complement if [`SIGNED`](Self::SIGNED); or `None` if it has more than
+  /// [`DIGITS`](Self::DIGITS) digits.
+  #[must_use]
+  fn checked_from_coefficient_le(bytes: &[u8]) -> Option<Self>;
+
   /// Returns zero.
   #[must_use]
   fn zero() -> Self;
@@ -340,6 +353,58 @@ pub trait FixedDecimal:
     digits: core::num::NonZero<u32>,
     mode: RoundingMode,
   ) -> Result<Self, ConvertError>;
+}
+
+/// Writes the coefficient of `value` into the whole of `buf`, least significant byte first, in
+/// two's complement if `D::SIGNED`, extended by zeros or by the sign; returns `None` and leaves
+/// `buf` unchanged if the coefficient does not fit in `buf.len()` bytes.
+pub(super) fn checked_copy_coefficient_le<D>(value: &D, buf: &mut [u8]) -> Option<()>
+where
+  D: FixedDecimal,
+  D::Repr: IntegerBytes,
+{
+  let repr = value.as_repr();
+  let repr_words = <D::Repr as IntegerBytes>::BYTES.div_ceil(8);
+  let ext = IntegerBytes::word(repr, repr_words);
+  if buf.is_empty() {
+    return (ext == 0 && (0..repr_words).all(|k| IntegerBytes::word(repr, k) == 0)).then_some(());
+  }
+  let top_byte = buf.len() - 1;
+  let top_word = top_byte / 8;
+  let top_bits = 8 * (top_byte % 8 + 1) as u32;
+  let w = IntegerBytes::word(repr, top_word);
+  let top_fits = if D::SIGNED {
+    ((w as i64) >> (top_bits - 1)) as u64 == ext
+  } else {
+    w.unbounded_shr(top_bits) == 0
+  };
+  if !top_fits {
+    return None;
+  }
+  for k in top_word + 1..repr_words {
+    if IntegerBytes::word(repr, k) != ext {
+      return None;
+    }
+  }
+  let written = buf.len().min(repr_words.saturating_mul(8));
+  let (head, tail) = buf.split_at_mut(written);
+  for (i, chunk) in head.chunks_mut(8).enumerate() {
+    let bytes = IntegerBytes::word(repr, i).to_le_bytes();
+    chunk.copy_from_slice(&bytes[..chunk.len()]);
+  }
+  tail.fill(ext as u8);
+  Some(())
+}
+
+/// Builds `D` from the integer in `bytes`, least significant byte first, in two's complement if
+/// `D::SIGNED`, or returns `None` if it is outside the range of `D`.
+pub(super) fn checked_from_coefficient_le<D>(bytes: &[u8]) -> Option<D>
+where
+  D: FixedDecimal,
+  D::Repr: IntegerBytes,
+{
+  let repr = <D::Repr as IntegerBytes>::checked_from_le_slice(bytes)?;
+  D::from_repr(repr)
 }
 
 /// A decimal number whose storage holds the coefficient in place: [`Decimal`] over a

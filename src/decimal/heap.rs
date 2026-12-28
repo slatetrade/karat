@@ -205,6 +205,17 @@ macro_rules! heap_decimals {
       }
 
       #[inline]
+      fn checked_copy_coefficient_le(&self, buf: &mut [u8]) -> Option<()> {
+        super::traits::checked_copy_coefficient_le(self, buf)
+      }
+
+      #[inline]
+      fn checked_from_coefficient_le(bytes: &[u8]) -> Option<Self> {
+        <Decimal<I, F, $integer<B, [u64; N]>> as FixedDecimal>::checked_from_coefficient_le(bytes)
+          .map(Self::from_inline)
+      }
+
+      #[inline]
       fn zero() -> Self {
         Self::from_inline(<Decimal<I, F, $integer<B, [u64; N]>> as ConstFixedDecimal>::ZERO)
       }
