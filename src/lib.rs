@@ -252,6 +252,11 @@
 //! `bitand`, `bitor`, `bitxor` and `not` do the bitwise operations as `const fn`s for constant
 //! contexts.
 //!
+//! Use [`ModularOps`] for single operations. For a chain with one odd modulus, [`Monty`] borrows
+//! [`MontyParams`] and [`ConstMonty`] uses a modulus type named by [`monty_modulus!`]. With four
+//! 64-bit limbs an encoded product takes 36 limb multiplications, and entering the ring costs
+//! another 36 per factor. See [`MontyParams`] for the comparison and [`MontyOps`] for generic code.
+//!
 //! The integers convert between any widths and signs with the casts of the native integers, still
 //! unstable: `checked_cast`, `wrapping_cast`, `saturating_cast`, `strict_cast` and the `unsafe`
 //! `unchecked_cast` into a `Uint`, an `Int` or a native integer, the checked, strict and unchecked
@@ -684,6 +689,13 @@
 //! The arithmetic modulo a modulus takes the same working space on `Int` as on `Uint`. `K`, the
 //! entries of the window table of `pow_mod`, halves where the table alone would pass the budget, at
 //! 64 KiB above 8192 and above 16384 bits, so the widths just above these stay on the stack.
+//!
+//! [`MontyParams`] holds three inline integers plus the low inverse and length. Its constructor
+//! uses stack working space up to that of `mul_mod`. Products and decoding on [`Monty`] and
+//! [`ConstMonty`] use the result itself. Inversion uses the working space of `inv_mod`, and
+//! squaring and binary powers use at most that of `square_redc`. A power shares a single heap
+//! work block across all its squares when they spill. The non-`const` `pow` follows the same
+//! placement rule as trait calls. Each heap element stores just its own residue in the pointer.
 //!
 //! Beside the working space, and at every limit, the products, divisions, powers and functions of
 //! the gcd family of an [`Int`] hold the magnitudes of their operands on the stack: two arrays of
@@ -1517,6 +1529,7 @@
 //!   - [`Uint`] and [`FixedBits`] (`R:` [`UintReprMut`]), [`Int`] (`R:` [`IntReprMut`]),
 //!     [`FixedBytes`] and [`FixedHash`] (`R:` [`BytesReprMut`]), and [`Decimal`] (`R:`
 //!     [`MutableStorage`]).
+//!   - [`Monty`] and [`ConstMonty`], which retain their modulus and become zero in that ring.
 //!   - [`Scaled`] (zeroizing both its inner decimal and its `scale`), [`Rounded`], [`Wrapping`],
 //!     and [`Saturating`] (whenever their inner type implements `zeroize::Zeroize`).
 //!   - [`Float`] in every storage, which becomes `+0`, and a slice of floats: `weights.zeroize()`.
@@ -1897,8 +1910,8 @@ pub use hash::{Base58Display, ParseBase58Error};
 #[cfg_attr(docsrs, doc(cfg(feature = "eip55")))]
 pub use hash::{Eip55Address, ParseEip55Error};
 pub use integer::{
-  FixedBits, FromFloatError, Int, NonZeroInt, NonZeroOf, NonZeroUint, ParseBitsError, Saturating,
-  TryNewError, Uint, Wrapping,
+  ConstMonty, FixedBits, FromFloatError, Int, Monty, MontyParams, NonZeroInt, NonZeroOf,
+  NonZeroUint, ParseBitsError, Saturating, TryNewError, Uint, Wrapping,
 };
 pub use rounding::{Ceiling, Down, Floor, HalfDown, HalfEven, HalfUp, RoundingMode, Up, Up05};
 pub use width::Limbs;
