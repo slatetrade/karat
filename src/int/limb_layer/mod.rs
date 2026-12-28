@@ -4254,6 +4254,31 @@ macro_rules! limb_layer {
       carry
     }
 
+    /// `divide_schoolbook` for a two-limb normalized divisor: `quotient_limb` gives each quotient
+    /// limb and two-limb remainder directly, with no low limbs to subtract or add back.
+    const fn divide_schoolbook_2(np: &mut [Limb], d1: Limb, d0: Limb, v: Limb) -> Limb {
+      let nn = np.len();
+      let mut r1 = np[nn - 1];
+      let mut r0 = np[nn - 2];
+      let top = r1 > d1 || (r1 == d1 && r0 >= d0);
+      if top {
+        let (low, borrow) = r0.overflowing_sub(d0);
+        r0 = low;
+        r1 = r1 - d1 - borrow as Limb;
+      }
+      let mut j = nn - 2;
+      while j > 0 {
+        j -= 1;
+        let (quotient, next_r1, next_r0) = quotient_limb(r1, r0, np[j], d1, d0, v);
+        np[j + 2] = quotient;
+        r1 = next_r1;
+        r0 = next_r0;
+      }
+      np[0] = r0;
+      np[1] = r1;
+      top as Limb
+    }
+
     /// Divides the `np.len()` limbs of `np` by the `dp.len()` limbs of `dp`, whose top limb has its
     /// high bit set, with `v` the reciprocal of `dp`'s top two limbs. Leaves the remainder in the
     /// low `dp.len()` limbs of `np` and quotient limb `j` in `np[dp.len() + j]`, for each `j` below
@@ -4262,6 +4287,9 @@ macro_rules! limb_layer {
     /// `np.len() >= dp.len()`.
     const fn divide_schoolbook(np: &mut [Limb], dp: &[Limb], v: Limb) -> Limb {
       let (nn, dn) = (np.len(), dp.len());
+      if dn == 2 {
+        return divide_schoolbook_2(np, dp[1], dp[0], v);
+      }
       let (d1, d0) = (dp[dn - 1], dp[dn - 2]);
       // The top `dn` limbs, below `2 * dp`, lose `dp` once if they are not below it. Each window
       // below then has its top `dn` limbs below `dp`, so its quotient limb fits, and no limb above
@@ -5655,7 +5683,7 @@ macro_rules! limb_layer {
 
     #[cfg(not(target_pointer_width = "16"))]
     #[inline(never)]
-    const fn small_div_rem_work<const N: usize>(
+    const fn small_div_rem_shifted<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
       ln: usize,
@@ -5667,7 +5695,7 @@ macro_rules! limb_layer {
 
     #[cfg(target_pointer_width = "16")]
     #[inline(never)]
-    const fn small_div_rem_work<const N: usize>(
+    const fn small_div_rem_shifted<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
       ln: usize,
@@ -5675,6 +5703,33 @@ macro_rules! limb_layer {
     ) -> ([Limb; N], [Limb; N]) {
       let mut work: [Limb; 192 / LIMB_BYTES] = [0; 192 / LIMB_BYTES];
       small_div_rem_in(lhs, rhs, ln, dn, &mut work)
+    }
+
+    #[inline(never)]
+    const fn small_div_rem_work<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      ln: usize,
+      dn: usize,
+    ) -> ([Limb; N], [Limb; N]) {
+      if rhs[dn - 1].leading_zeros() == 0 {
+        // Already normalized: divide in place in a copy of `lhs`, using `rhs[..dn]` directly.
+        let mut rem = *lhs;
+        let dp = rhs.split_at(dn).0;
+        let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
+        let qn = ln - dn;
+        let high = divide_schoolbook(rem.split_at_mut(ln).0, dp, v);
+        let mut quotient = [0; N];
+        let mut j = 0;
+        while j < qn {
+          quotient[j] = rem[dn + j];
+          rem[dn + j] = 0;
+          j += 1;
+        }
+        quotient[qn] = high;
+        return (quotient, rem);
+      }
+      small_div_rem_shifted(lhs, rhs, ln, dn)
     }
 
     /// Unsigned quotient and remainder on magnitudes for widths up to 512 bits.
