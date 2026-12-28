@@ -239,6 +239,9 @@ FEATURES
 - With `rkyv`, integers, decimals, bits, bytes, hashes, floats, rounding modes and their wrappers
   have fixed-width archives. `access` checks the structure. Use `checked()` to validate the value
   in place, or `try_to_native()` or deserialization to check and copy it.
+- `Monty` and `ConstMonty` keep a `Uint` in Montgomery form across a chain of operations modulo
+  one odd integer. Borrow `MontyParams` or name the modulus with `monty_modulus!`. Both implement
+  `MontyOps`, including squaring, inversion and powers with a public exponent of any width.
 
 PERFORMANCE
 
