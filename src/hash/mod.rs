@@ -262,9 +262,7 @@ impl<B: FitsBytes<R>, R: BytesRepr> FixedHash<B, R> {
     self
       .bytes
       .repr
-      .inline(Token::new())
-      .xor(other.bytes.repr.inline(Token::new()), Token::new())
-      .leading_zeros_bits(Self::BITS, Token::new())
+      .common_prefix_len_bits(&other.bytes.repr, Self::BITS, Token::new())
   }
 
   /// Returns a zero-allocation abbreviated formatter showing the first 4 bytes and last 4 bytes

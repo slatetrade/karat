@@ -784,7 +784,7 @@ pub(crate) fn bytes_simplicity(bytes: &[u8]) -> (bool, usize, u32) {
 }
 
 fn draw_bytes<B: FitsBytes<R>, R: BytesRepr>(source: &mut impl Source) -> FixedBytes<B, R> {
-  FixedBytes::wrap(R::from_inline(bytes::<B, R>(source), Token::new()))
+  FixedBytes::wrap(R::from_inline(&bytes::<B, R>(source), Token::new()))
 }
 
 #[test]
@@ -891,7 +891,7 @@ fn bytes_shrink_candidates_are_strictly_simpler_and_match_reference() {
     let actual: Vec<Vec<u8>> = (0..)
       .map_while(|i| bytes_shrink_candidate(value.repr.inline(Token::new()), B::U32, i))
       .map(|inline| {
-        let fb = FixedBytes::<B, R>::wrap(R::from_inline(inline, Token::new()));
+        let fb = FixedBytes::<B, R>::wrap(R::from_inline(&inline, Token::new()));
         let mut buf = vec![0u8; FixedBytes::<B, R>::BYTES];
         fb.copy_be_bytes_to(&mut buf);
         buf

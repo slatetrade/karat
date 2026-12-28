@@ -221,7 +221,7 @@ pub(crate) use heap_bytes;
 /// memory, and the conversion of the boxed slice into the boxed array keeps the allocation, so no
 /// array of the limbs is on the stack.
 #[cfg(any(feature = "std", feature = "alloc"))]
-fn boxed_zero<L: ArrayLimb, const N: usize>() -> Box<[L; N]> {
+pub(crate) fn boxed_zero<L: ArrayLimb, const N: usize>() -> Box<[L; N]> {
   match vec![L::ZERO; N].into_boxed_slice().try_into() {
     Ok(zero) => zero,
     Err(_) => length(),
@@ -272,7 +272,7 @@ const BOX_INLINE_BYTES: usize = if crate::WORK_STACK < 512 {
 /// it all, while a constant needs only its exceptional limbs written.
 #[cfg(any(feature = "std", feature = "alloc"))]
 #[inline(always)]
-fn boxed_build<L: ArrayLimb, const N: usize, T>(
+pub(crate) fn boxed_build<L: ArrayLimb, const N: usize, T>(
   word: L,
   fill: impl FnOnce(&mut [L; N]) -> T,
 ) -> (Box<[L; N]>, T) {
@@ -297,12 +297,12 @@ fn boxed_build<L: ArrayLimb, const N: usize, T>(
 macro_rules! shared_build {
   ($build:ident, $zero:ident, $repeat:ident, $pointer:ident) => {
     #[inline]
-    fn $zero<L: ArrayLimb, const N: usize>() -> $pointer<[L; N]> {
+    pub(crate) fn $zero<L: ArrayLimb, const N: usize>() -> $pointer<[L; N]> {
       $repeat(L::ZERO)
     }
 
     #[inline]
-    fn $build<L: ArrayLimb, const N: usize, T>(
+    pub(crate) fn $build<L: ArrayLimb, const N: usize, T>(
       word: L,
       fill: impl FnOnce(&mut [L; N]) -> T,
     ) -> ($pointer<[L; N]>, T) {
