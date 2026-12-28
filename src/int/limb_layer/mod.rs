@@ -1522,10 +1522,8 @@ macro_rules! limb_layer {
     }
 
     /// `r = x * m` over their common length, equal; the carry limb.
-    #[inline]
     const fn mul_limb(r: &mut [Limb], x: &[Limb], m: Limb) -> Limb {
       debug_assert!(r.len() == x.len(), "operands differ in length");
-      let r = r.split_at_mut(x.len()).0;
       let mut carry: Limb = 0;
       let mut i = 0;
       while i < x.len() {
@@ -1536,10 +1534,8 @@ macro_rules! limb_layer {
     }
 
     /// `acc += x * m` over their common length, equal; the carry limb.
-    #[inline]
     const fn mul_limb_add(acc: &mut [Limb], x: &[Limb], m: Limb) -> Limb {
       debug_assert!(acc.len() == x.len(), "operands differ in length");
-      let acc = acc.split_at_mut(x.len()).0;
       let mut carry: Limb = 0;
       let mut i = 0;
       while i < x.len() {
@@ -5696,9 +5692,8 @@ macro_rules! limb_layer {
       small_div_rem_work(lhs, rhs, ln, dn)
     }
 
-    #[inline]
-    const fn round_small_quotient<const N: usize>(
-      q: &mut [Limb; N],
+    const fn round_small_tie<const N: usize>(
+      q: &[Limb; N],
       r: &[Limb; N],
       d: &[Limb; N],
       negative: bool,
@@ -5709,39 +5704,29 @@ macro_rules! limb_layer {
       } else {
         Ordering::Less
       };
-      let away = round_increment(q.as_slice(), negative, rm, half);
+      round_increment(q.as_slice(), negative, rm, half)
+    }
+
+    #[inline]
+    const fn round_small_quotient<const N: usize>(
+      q: &mut [Limb; N],
+      r: &[Limb; N],
+      d: &[Limb; N],
+      negative: bool,
+      rm: RoundingMode,
+    ) -> bool {
+      let away = match rm {
+        RoundingMode::Up => true,
+        RoundingMode::Down => false,
+        RoundingMode::Ceiling => !negative,
+        RoundingMode::Floor => negative,
+        _ => round_small_tie(q, r, d, negative, rm),
+      };
       if away {
         let carry = increment(q, 1);
         debug_assert!(!carry);
       }
       away
-    }
-
-    #[inline]
-    const fn small_division_unsigned<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      mode: DivMode,
-    ) -> Result<([Limb; N], [Limb; N], DivFlags), DivError> {
-      // When the top limb of `lhs` is below `rhs`, `rhs` is nonzero and `lhs < rhs`.
-      let (mut q, r) = if let (Some(&a_top), Some(&b_top)) = (lhs.last(), rhs.last())
-        && a_top < b_top
-      {
-        ([0; N], *lhs)
-      } else {
-        let dn = significant_limbs(rhs);
-        if dn == 0 {
-          return Err(DivError::Zero);
-        }
-        small_div_rem(lhs, rhs, dn)
-      };
-      let exact = is_zero(&r);
-      let away = if !exact && let DivMode::Round(rm) = mode {
-        round_small_quotient(&mut q, &r, rhs, false, rm)
-      } else {
-        false
-      };
-      Ok((q, r, DivFlags { exact, away }))
     }
 
     #[inline]
@@ -5858,10 +5843,27 @@ macro_rules! limb_layer {
         return Ok((q_arr, r_arr, DivFlags { exact, away }));
       }
       if !SIGNED {
-        small_division_unsigned(lhs, rhs, mode)
-      } else {
-        small_division_signed::<N, REM>(lhs, rhs, bits, mode)
+        // When the top limb of `lhs` is below `rhs`, `rhs` is nonzero and `lhs < rhs`.
+        let (mut q, r) = if let (Some(&a_top), Some(&b_top)) = (lhs.last(), rhs.last())
+          && a_top < b_top
+        {
+          ([0; N], *lhs)
+        } else {
+          let dn = significant_limbs(rhs);
+          if dn == 0 {
+            return Err(DivError::Zero);
+          }
+          small_div_rem(lhs, rhs, dn)
+        };
+        let exact = is_zero(&r);
+        let away = if !exact && let DivMode::Round(rm) = mode {
+          round_small_quotient(&mut q, &r, rhs, false, rm)
+        } else {
+          false
+        };
+        return Ok((q, r, DivFlags { exact, away }));
       }
+      small_division_signed::<N, REM>(lhs, rhs, bits, mode)
     }
 
     #[inline]
