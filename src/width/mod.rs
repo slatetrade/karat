@@ -1070,6 +1070,20 @@ mod sealed {
     fn saturating_read_limbs(limbs: &[<Self as ReprLimb>::Limb], bits: u32, token: Token) -> Self
     where
       Self: ReprLimb;
+
+    /// Like [`from_words`](Self::from_words), when every 64-bit word from `count` up is zero
+    /// (`!fill_ones`) or `u64::MAX` (`fill_ones`).
+    #[inline]
+    fn from_words_filled(
+      word: impl Fn(usize) -> u64,
+      count: usize,
+      fill_ones: bool,
+      bits: u32,
+      token: Token,
+    ) -> Self {
+      let fill = if fill_ones { u64::MAX } else { 0 };
+      Self::from_words(|i| if i < count { word(i) } else { fill }, bits, token)
+    }
   }
 
   /// Seals [`IntRepr`](super::IntRepr) and gives the trait implementations of [`Int`](crate::Int)
@@ -1737,6 +1751,20 @@ mod sealed {
     fn saturating_read_limbs(limbs: &[<Self as ReprLimb>::Limb], bits: u32, token: Token) -> Self
     where
       Self: ReprLimb;
+
+    /// Like [`from_words`](Self::from_words), when every 64-bit word from `count` up is zero
+    /// (`!fill_ones`) or `u64::MAX` (`fill_ones`).
+    #[inline]
+    fn from_words_filled(
+      word: impl Fn(usize) -> u64,
+      count: usize,
+      fill_ones: bool,
+      bits: u32,
+      token: Token,
+    ) -> Self {
+      let fill = if fill_ones { u64::MAX } else { 0 };
+      Self::from_words(|i| if i < count { word(i) } else { fill }, bits, token)
+    }
   }
 }
 
@@ -2753,6 +2781,9 @@ macro_rules! array_storage {
 
       #[inline]
       fn from_words(word: impl Fn(usize) -> u64, bits: u32, _: Token) -> Self {
+        if bits.is_multiple_of(<$limb>::BITS) && (bits / <$limb>::BITS) as u64 == N as u64 {
+          return limbs_of_words(word, |low| low as $limb);
+        }
         let mut out = limbs_of_words(word, |low| low as $limb);
         unsigned::$lower::extend_assign(&mut out, bits, false);
         out
@@ -2800,6 +2831,22 @@ macro_rules! array_storage {
       #[inline]
       fn saturating_read_limbs(limbs: &[<Self as ReprLimb>::Limb], bits: u32, _: Token) -> Self {
         unsigned::$lower::saturating_read_limbs(limbs, bits)
+      }
+
+      #[inline]
+      fn from_words_filled(
+        word: impl Fn(usize) -> u64,
+        count: usize,
+        fill_ones: bool,
+        bits: u32,
+        _: Token,
+      ) -> Self {
+        if bits.is_multiple_of(<$limb>::BITS) && (bits / <$limb>::BITS) as u64 == N as u64 {
+          return limbs_of_words_filled(word, count, fill_ones, |low| low as $limb);
+        }
+        let mut out = limbs_of_words_filled(word, count, fill_ones, |low| low as $limb);
+        unsigned::$lower::extend_assign(&mut out, bits, false);
+        out
       }
     }
 
@@ -3398,6 +3445,9 @@ macro_rules! array_storage {
 
       #[inline]
       fn from_words(word: impl Fn(usize) -> u64, bits: u32, _: Token) -> Self {
+        if bits.is_multiple_of(<$limb>::BITS) && (bits / <$limb>::BITS) as u64 == N as u64 {
+          return limbs_of_words(word, |low| low as $limb);
+        }
         let mut out = limbs_of_words(word, |low| low as $limb);
         unsigned::$lower::extend_assign(&mut out, bits, true);
         out
@@ -3445,6 +3495,22 @@ macro_rules! array_storage {
       #[inline]
       fn saturating_read_limbs(limbs: &[<Self as ReprLimb>::Limb], bits: u32, _: Token) -> Self {
         signed::$upper::saturating_read_limbs(limbs, bits)
+      }
+
+      #[inline]
+      fn from_words_filled(
+        word: impl Fn(usize) -> u64,
+        count: usize,
+        fill_ones: bool,
+        bits: u32,
+        _: Token,
+      ) -> Self {
+        if bits.is_multiple_of(<$limb>::BITS) && (bits / <$limb>::BITS) as u64 == N as u64 {
+          return limbs_of_words_filled(word, count, fill_ones, |low| low as $limb);
+        }
+        let mut out = limbs_of_words_filled(word, count, fill_ones, |low| low as $limb);
+        unsigned::$lower::extend_assign(&mut out, bits, true);
+        out
       }
     }
 
@@ -5435,6 +5501,113 @@ fn limbs_of_words_into<L, const N: usize>(
       }
       *slot = limb(u128::from(current >> (limb_bits * (i % per_word))));
     }
+  }
+}
+
+/// Like [`limbs_of_words`], when every 64-bit word from `count` up is zero (`!fill_ones`) or
+/// `u64::MAX` (`fill_ones`), so only words below `count` are read and the remaining limbs take the
+/// constant fill.
+#[inline]
+fn limbs_of_words_filled<L: Copy, const N: usize>(
+  word: impl Fn(usize) -> u64,
+  count: usize,
+  fill_ones: bool,
+  limb: impl Fn(u128) -> L,
+) -> [L; N] {
+  let fill_limb = limb(if fill_ones { u128::MAX } else { 0 });
+  if const { size_of::<L>() == 8 } {
+    let copy = count.min(N);
+    let mut out = [fill_limb; N];
+    let (head, _) = out.split_at_mut(copy);
+    for (i, slot) in head.iter_mut().enumerate() {
+      *slot = limb(u128::from(word(i)));
+    }
+    out
+  } else if const { size_of::<L>() == 16 } {
+    let full = (count / 2).min(N);
+    let mut out = [fill_limb; N];
+    let (head, _) = out.split_at_mut(full);
+    for (i, slot) in head.iter_mut().enumerate() {
+      let low = u128::from(word(2 * i));
+      let high = u128::from(word(2 * i + 1));
+      *slot = limb(low | high << 64);
+    }
+    if !count.is_multiple_of(2) && full < N {
+      let low = u128::from(word(2 * full));
+      let high = u128::from(if fill_ones { u64::MAX } else { 0 });
+      out[full] = limb(low | high << 64);
+    }
+    out
+  } else {
+    let limb_bits = 8 * size_of::<L>();
+    let per_word = 64 / limb_bits;
+    let copy = count.saturating_mul(per_word).min(N);
+    let mut out = [fill_limb; N];
+    let (head, _) = out.split_at_mut(copy);
+    let mut current = 0;
+    for (i, slot) in head.iter_mut().enumerate() {
+      if i.is_multiple_of(per_word) {
+        current = word(i / per_word);
+      }
+      *slot = limb(u128::from(current >> (limb_bits * (i % per_word))));
+    }
+    out
+  }
+}
+
+/// Writes the `N` limbs of type `L` of [`limbs_of_words_filled`] into `out`, overwriting every
+/// limb.
+#[cfg(any(
+  all(test, not(any(karat_test_floats, karat_test_storage))),
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+#[inline]
+fn limbs_of_words_filled_into<L: Copy, const N: usize>(
+  out: &mut [L; N],
+  word: impl Fn(usize) -> u64,
+  count: usize,
+  fill_ones: bool,
+  limb: impl Fn(u128) -> L,
+) {
+  let fill_limb = limb(if fill_ones { u128::MAX } else { 0 });
+  if const { size_of::<L>() == 8 } {
+    let copy = count.min(N);
+    let (head, tail) = out.split_at_mut(copy);
+    for (i, slot) in head.iter_mut().enumerate() {
+      *slot = limb(u128::from(word(i)));
+    }
+    tail.fill(fill_limb);
+  } else if const { size_of::<L>() == 16 } {
+    let full = (count / 2).min(N);
+    let (head, _) = out.split_at_mut(full);
+    for (i, slot) in head.iter_mut().enumerate() {
+      let low = u128::from(word(2 * i));
+      let high = u128::from(word(2 * i + 1));
+      *slot = limb(low | high << 64);
+    }
+    let mut written = full;
+    if !count.is_multiple_of(2) && written < N {
+      let low = u128::from(word(2 * written));
+      let high = u128::from(if fill_ones { u64::MAX } else { 0 });
+      out[written] = limb(low | high << 64);
+      written += 1;
+    }
+    out[written..].fill(fill_limb);
+  } else {
+    let limb_bits = 8 * size_of::<L>();
+    let per_word = 64 / limb_bits;
+    let copy = count.saturating_mul(per_word).min(N);
+    let (head, tail) = out.split_at_mut(copy);
+    let mut current = 0;
+    for (i, slot) in head.iter_mut().enumerate() {
+      if i.is_multiple_of(per_word) {
+        current = word(i / per_word);
+      }
+      *slot = limb(u128::from(current >> (limb_bits * (i % per_word))));
+    }
+    tail.fill(fill_limb);
   }
 }
 

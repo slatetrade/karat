@@ -641,6 +641,26 @@ macro_rules! common_rows {
       <[L; N] as $core>::from_words(scrambled, bits, Token::new()),
       "from_words of scrambled words"
     );
+    for count in [0, 1, 2, 3, 4] {
+      for fill_ones in [false, true] {
+        let fill = if fill_ones { u64::MAX } else { 0 };
+        let expected = <[L; N] as $core>::from_words(
+          |index| if index < count { scrambled(index) } else { fill },
+          bits,
+          Token::new(),
+        );
+        assert_eq!(
+          <[L; N] as $core>::from_words_filled(scrambled, count, fill_ones, bits, Token::new()),
+          expected,
+          "inline from_words_filled count={count} fill_ones={fill_ones}"
+        );
+        assert_eq!(
+          *<P as $core>::from_words_filled(scrambled, count, fill_ones, bits, Token::new()).array(),
+          expected,
+          "heap from_words_filled count={count} fill_ones={fill_ones}"
+        );
+      }
+    }
     let field_bits = bits.min(128);
     let max_start = 128 - field_bits;
     for source in [0, 1, 0xdead_beef_cafe_babe_0123_4567_89ab_cdef, u128::MAX] {

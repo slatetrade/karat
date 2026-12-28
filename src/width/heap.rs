@@ -55,6 +55,16 @@ pub trait ArrayLimb: Copy {
     bits: u32,
     signed: bool,
   );
+  /// Writes the low `bits` bits of `word` (whose words from `count` up are zero if `!fill_ones`
+  /// or `u64::MAX` if `fill_ones`) into `out`, zero- or sign-extended, overwriting every limb.
+  fn from_words_filled_into<const N: usize>(
+    out: &mut [Self; N],
+    word: impl Fn(usize) -> u64,
+    count: usize,
+    fill_ones: bool,
+    bits: u32,
+    signed: bool,
+  );
 }
 
 /// An array of limbs, `[u8; N]` to `[u128; N]`, the inline storage of a heap storage. The
@@ -179,7 +189,24 @@ macro_rules! array_limbs {
         signed: bool,
       ) {
         super::limbs_of_words_into(out, word, |low| low as $limb);
-        crate::int::unsigned::$layer::extend_assign(out, bits, signed);
+        if !(bits.is_multiple_of(<$limb>::BITS) && (bits / <$limb>::BITS) as u64 == N as u64) {
+          crate::int::unsigned::$layer::extend_assign(out, bits, signed);
+        }
+      }
+
+      #[inline]
+      fn from_words_filled_into<const N: usize>(
+        out: &mut [Self; N],
+        word: impl Fn(usize) -> u64,
+        count: usize,
+        fill_ones: bool,
+        bits: u32,
+        signed: bool,
+      ) {
+        super::limbs_of_words_filled_into(out, word, count, fill_ones, |low| low as $limb);
+        if !(bits.is_multiple_of(<$limb>::BITS) && (bits / <$limb>::BITS) as u64 == N as u64) {
+          crate::int::unsigned::$layer::extend_assign(out, bits, signed);
+        }
       }
     }
 
@@ -1021,24 +1048,41 @@ macro_rules! heap_rows {
       if !L::limbs_fit_bits(limbs, bits, $signed) {
         return None;
       }
+      if let Some(head) = limbs.first_chunk::<N>() {
+        return Some($build(L::ZERO, |out| out.copy_from_slice(head)).0);
+      }
       let fill = if L::limbs_is_negative(limbs, $signed) {
         L::ONES
       } else {
         L::ZERO
       };
-      Some($build(L::ZERO, |out| L::read_limbs_into(out, limbs, fill)).0)
+      Some($build(fill, |out| L::read_limbs_into(out, limbs, fill)).0)
     }
 
     #[inline]
     fn wrapping_read_limbs(limbs: &[<Self as ReprLimb>::Limb], bits: u32, _: Token) -> Self {
+      let limb_bits = size_of::<L>() as u32 * 8;
+      let full = bits.is_multiple_of(limb_bits) && (bits / limb_bits) as u64 == N as u64;
+      if let Some(head) = limbs.first_chunk::<N>() {
+        if full {
+          return $build(L::ZERO, |out| out.copy_from_slice(head)).0;
+        }
+        return $build(L::ZERO, |out| {
+          out.copy_from_slice(head);
+          <[L; N]>::extend_assign(out, bits, $signed);
+        })
+        .0;
+      }
       let fill = if L::limbs_is_negative(limbs, $signed) {
         L::ONES
       } else {
         L::ZERO
       };
-      $build(L::ZERO, |out| {
+      $build(fill, |out| {
         L::read_limbs_into(out, limbs, fill);
-        <[L; N]>::extend_assign(out, bits, $signed);
+        if !full {
+          <[L; N]>::extend_assign(out, bits, $signed);
+        }
       })
       .0
     }
@@ -1046,12 +1090,29 @@ macro_rules! heap_rows {
     #[inline]
     fn saturating_read_limbs(limbs: &[<Self as ReprLimb>::Limb], bits: u32, token: Token) -> Self {
       let neg = L::limbs_is_negative(limbs, $signed);
-      if L::limbs_fit_bits(limbs, bits, $signed) {
-        let fill = if neg { L::ONES } else { L::ZERO };
-        $build(L::ZERO, |out| L::read_limbs_into(out, limbs, fill)).0
-      } else {
-        <Self as $core>::bound_bits(bits, !neg, token)
+      if !L::limbs_fit_bits(limbs, bits, $signed) {
+        return <Self as $core>::bound_bits(bits, !neg, token);
       }
+      if let Some(head) = limbs.first_chunk::<N>() {
+        return $build(L::ZERO, |out| out.copy_from_slice(head)).0;
+      }
+      let fill = if neg { L::ONES } else { L::ZERO };
+      $build(fill, |out| L::read_limbs_into(out, limbs, fill)).0
+    }
+
+    #[inline]
+    fn from_words_filled(
+      word: impl Fn(usize) -> u64,
+      count: usize,
+      fill_ones: bool,
+      bits: u32,
+      _: Token,
+    ) -> Self {
+      let fill = if fill_ones { L::ONES } else { L::ZERO };
+      $build(fill, |out| {
+        L::from_words_filled_into(out, word, count, fill_ones, bits, $signed)
+      })
+      .0
     }
   };
 }
