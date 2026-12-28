@@ -2073,7 +2073,9 @@ macro_rules! heap_storage {
     if const { size_of::<[L; N]>() <= 64 } $body
   };
   (@short_div_pair in_place, $body:block) => {
-    if const { size_of::<[L; N]>() <= 64 && stages_box::<[L; N]>() } $body
+    if const {
+      size_of::<[L; N]>() <= 128 && size_of::<[L; N]>().saturating_mul(2) <= BOX_INLINE_BYTES
+    } $body
   };
   (@short_div_pair shared, $body:block) => {
     if const { size_of::<[L; N]>() <= 64 } $body
