@@ -2569,5 +2569,5 @@ impl<B: FitsBits<R>, R: IntRepr> IntegerNonZero for Int<B, R> {
   type NonZero = NonZeroInt<B, <R as IntRepr>::NonZero>;
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_floats, karat_test_storage))))]
 mod tests;

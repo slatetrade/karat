@@ -44,8 +44,17 @@ pub(crate) mod input;
 pub(crate) mod order;
 pub(crate) mod output;
 pub(crate) mod parse_errors;
+// Only the storage part exercises every entry point generated for every limb width.
+#[cfg_attr(
+  all(test, any(karat_test_integers, karat_test_floats)),
+  allow(dead_code)
+)]
 pub(crate) mod signed;
 pub(crate) mod slice;
+#[cfg_attr(
+  all(test, any(karat_test_integers, karat_test_floats)),
+  allow(dead_code)
+)]
 pub(crate) mod unsigned;
 #[cfg(any(
   feature = "std",
@@ -2699,5 +2708,5 @@ wide!(signed i896: 14);
 wide!(signed i960: 15);
 wide!(signed i1024: 16);
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
 mod tests;

@@ -239,5 +239,5 @@ macro_rules! import {
 import!(Uint, UintRepr, R, false);
 import!(Int, IntRepr, R::Unsigned, true);
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
 mod tests;

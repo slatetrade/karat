@@ -17427,5 +17427,5 @@ macro_rules! limb_layer {
 pub(crate) use limb_layer;
 pub(crate) use work_shells;
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
 pub(super) mod tests;

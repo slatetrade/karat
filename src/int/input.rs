@@ -610,5 +610,5 @@ impl<I: Iterator<Item = u64>> Stream<I> {
   }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
 mod tests;

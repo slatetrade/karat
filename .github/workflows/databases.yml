@@ -17,6 +17,8 @@ on:
       - 'ci/db/**'
       - 'ci/query-decimal/**'
       - 'ci/features.sh'
+      - 'ci/test-parts.sh'
+      - 'ci/test-rustc.py'
       - '.github/workflows/databases.yml'
   pull_request:
     paths:
@@ -28,6 +30,8 @@ on:
       - 'ci/db/**'
       - 'ci/query-decimal/**'
       - 'ci/features.sh'
+      - 'ci/test-parts.sh'
+      - 'ci/test-rustc.py'
       - '.github/workflows/databases.yml'
   workflow_dispatch:
   # The images move, and so do the drivers.
@@ -57,6 +61,8 @@ jobs:
     # Two rustc jobs, since four at once fill the memory of the runner with the unit tests.
     env:
       CARGO_BUILD_JOBS: 2
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
@@ -86,16 +92,19 @@ jobs:
           cargo check --bench callers --features serde,async-graphql,postgres-types
       - name: Run the tests of the drivers that need no server
         run: |
-          cargo test --lib --features postgres-types,diesel-postgres,diesel-mysql,diesel-mariadb -- db::
-          cargo test --lib --no-default-features --features postgres-types -- db::
+          ci/test-parts.sh storage cargo test --lib --features postgres-types,diesel-postgres,diesel-mysql,diesel-mariadb -- db::
+          ci/test-parts.sh storage cargo test --lib --no-default-features --features postgres-types -- db::
           cargo test --test postgres_types --features postgres-types,triomphe
           cargo test --test postgres_types --no-default-features --features postgres-types
           cargo test --test postgres_types --no-default-features --features alloc,postgres-types
           cargo test --test postgres_types --no-default-features --features postgres-types,triomphe
           cargo test --test allocations --features postgres-types,triomphe -- with_postgres_types
           cargo test --test allocations --features postgres-types,zeroize,triomphe -- zeroize_allocations
-          cargo test --lib --features sqlx-postgres -- db::
-          cargo test --lib --no-default-features --features sqlx-postgres -- db::
+          ci/test-parts.sh storage cargo test --lib --features sqlx-postgres -- db::
+          ci/test-parts.sh storage cargo test --lib --no-default-features --features sqlx-postgres -- db::
+      - name: Print library test compiler peaks
+        if: always()
+        run: ci/test-parts.sh peaks
 
   postgres:
     name: postgres ${{ matrix.version }}

@@ -3,7 +3,8 @@ set -eo pipefail
 
 # One row per test source: shard, feature set, module, and optional test names within it.
 # @ starts an integration binary. A file owns its inline and macro-generated modules, but no
-# other file below it. The names after a module are exact libtest filters.
+# other file below it. The names after a module are exact libtest filters. --parts shows the
+# library build that owns each row, including rows that run only in native CI.
 #
 # The common tests run on every target. The other feature sets run on x86-64 Linux under both
 # borrow models. Each shard has a six-hour budget. Moving a row changes no other row's filters.
@@ -45,6 +46,7 @@ miri_groups=(
 
   # limb_layer_tests! expands in these signed and unsigned instances.
   "3 common int::half_limbs::tests"
+  "5 common int::input::tests"
   "7 common int::signed::b8::tests"
   "9 common int::signed::b16::tests"
   "10 common int::signed::b32::tests"
@@ -133,6 +135,8 @@ miri_groups=(
   "7 common serde::tests"
   "8 common width::array_size::tests"
   "9 common width::tests"
+  # The host codec needs no Python interpreter. The full u16 and float sweeps run natively.
+  "6 common python::tests decimal_integer_bound decimal_spellings bounded_output hash_spelling"
 
   "2 common @allocations"
   "4 common @bytemuck"
@@ -166,6 +170,24 @@ miri_groups=(
   "3 extra @schemars::floats schemas_of_floats"
   "3 extra @web3_codecs eip55_codec::eip55_all_storages base58_codec::wide_widths_and_all_storages"
 
+  # The native suites enumerate encodings and long prefixes. Exercise borrowed and owned
+  # results, unaligned data, failed reads and buffer limits without those sweeps.
+  "4 codecs archive::tests"
+  "4 codecs archive::tests::patterns arbitrary_bytes decimal_limits"
+  "4 codecs archive::tests::storage"
+  "4 codecs @rkyv"
+  "4 codecs ndarray::tests"
+  "4 codecs num_bigint::tests mixed_limbs_and_long_runs nonzero_owned_and_borrowed"
+  "4 codecs rlp::tests header_errors_and_cursor storages_agree"
+  "4 codecs scale::tests memory_limits failed_heap_reads_obey_input_hooks borsh_layout"
+  "4 codecs scale::tests::bounds"
+  "4 codecs subtle::tests array_limbs heap_comparisons"
+  "4 codecs wasm::tests"
+  "4 codecs wasm::tests::base58 solana_vectors invalid_text_and_value"
+  "4 codecs wasm::tests::floats extended_bits"
+  "4 codecs wasm::tests::integers invalid_integer_digits wide_values"
+  "4 codecs wasm::tests::text"
+
   # Miri thins the fixed and variable precision kernels and the individual rows. The stream
   # checks return immediately there. Exercise retries up to 80 limbs and the two-result paths.
   "2 maths maths::tests a_fixed_precision_is_the_capacity"
@@ -197,12 +219,16 @@ miri_plan() {
   printf '%s\n' "${miri_groups[@]}" | python3 ci/miri_groups.py "$@"
 }
 
-if [ "$#" -eq 1 ] && [ "$1" = --check ]; then
-  miri_plan --check
+if [ "$#" -eq 1 ] && { [ "$1" = --check ] || [ "$1" = --parts ]; }; then
+  miri_plan "$1"
+  exit
+fi
+if [ "$#" -eq 2 ] && [ "$1" = --compare ]; then
+  miri_plan "$@"
   exit
 fi
 if [ "$#" -ne 4 ] || [ -z "$1" ] || [ "$3" != all_tests ]; then
-  echo "usage: $0 --check | <target> <tb|sb> all_tests <shard>" >&2
+  echo "usage: $0 --check | --parts | --compare <dir> | <target> <tb|sb> all_tests <shard>" >&2
   exit 2
 fi
 miri_plan --check "$4"

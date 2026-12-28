@@ -142,5 +142,5 @@ impl<B, R: BytesRepr + ConditionallySelectable> ConditionallySelectable for Fixe
   }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
 mod tests;

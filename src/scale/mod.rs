@@ -406,5 +406,5 @@ transparent!(Rounded<V, P>, as_inner, Self::new);
 transparent!(Wrapping<V>, as_ref, Self);
 transparent!(Saturating<V>, as_ref, Self);
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
 mod tests;

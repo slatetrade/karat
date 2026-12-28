@@ -400,7 +400,11 @@ fn all_of<const N: usize>(raw: &[u8]) -> Result<[u8; N], DbError> {
   raw.try_into().map_err(|_| DbError::Malformed)
 }
 
-#[cfg(all(test, any(feature = "postgres-types", feature = "sqlx-postgres")))]
+#[cfg(all(
+  test,
+  not(any(karat_test_integers, karat_test_floats)),
+  any(feature = "postgres-types", feature = "sqlx-postgres")
+))]
 mod tests {
   use super::{DbError, Number, binary_number};
 

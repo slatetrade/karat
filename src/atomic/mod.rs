@@ -53,7 +53,7 @@ mod serde;
 #[cfg(all(feature = "zeroize", not(all(test, loom))))]
 mod zeroize;
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
 mod tests;
 
 mod sealed {

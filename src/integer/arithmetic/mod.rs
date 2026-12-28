@@ -2585,5 +2585,5 @@ widening_mul! {
   /// ```
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_floats, karat_test_storage))))]
 mod tests;
