@@ -225,9 +225,9 @@ mod wrappers;
 /// divisor, extended greatest common divisor, modular sums, differences, negations, products and
 /// non-negative powers, ring inverses and Montgomery reductions, word constructors, byte and limb
 /// readers, conversions from floats and integer casts. It can stage one array of up to
-/// `min(512, WORK_STACK)` bytes inline, including padding. A carrying product or paired division stages at most one array, and
-/// `extended_gcd` allocates its three results directly without holding three wide arrays on the
-/// stack. Exact division and the next multiple can keep an inline result until success is known.
+/// `min(512, WORK_STACK)` bytes inline, including padding. A carrying product or paired division
+/// stages at most one array, and `extended_gcd` allocates its three results directly without
+/// holding three wide arrays on the stack. Exact division and the next multiple can keep an inline result until success is known.
 /// Larger results of the methods with known success are written in their allocation. This choice
 /// leaves the allocation count unchanged. See [`FixedBytes` and
 /// `FixedHash`](crate::FixedBytes#heap-storages) for the byte operations with the same limit.

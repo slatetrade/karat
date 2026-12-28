@@ -284,6 +284,51 @@ macro_rules! work_shells {
       Some($shell::from_into::<$n>(($($arg,)*), place))
     }
 
+    $crate::int::limb_layer::work_shells! {
+      in $layer;
+
+      mod $shell;
+
+      $(#[$into_meta])*
+      fn $into;
+
+      helpers: $into;
+
+      write<const $n: usize>($($arg: $arg_ty),*) {
+        |$out, $work, $body_t| $body
+      }
+      need: |$need_t| $need,
+      bound: $bound,
+      arrays: $arrays => $least $(, $more)*;
+      single: $single,
+      $(budget: $plain,)?
+      $(table: $table,)?
+      $(heap: { $($on_heap)* },)?
+    }
+  };
+  (
+    in $layer:tt;
+
+    $(#[$mod_meta:meta])*
+    mod $mod_name:ident;
+
+    $(#[$into_meta:meta])*
+    fn $into:ident;
+
+    $(helpers: $helper_into:ident;)?
+
+    write<const $n:ident: usize>($($arg:ident: $arg_ty:ty),* $(,)?) {
+      |$out:ident, $work:ident, $body_t:ident| $body:expr
+    }
+    need: |$need_t:ident| $need:expr,
+    bound: $bound:path,
+    arrays: $arrays:path => $least:tt $(, $more:tt)*;
+    single: $single:expr,
+    $(budget: $plain:tt,)?
+    $(table: $table:ident,)?
+    $(heap: { $($on_heap:tt)* },)?
+  ) => {
+    $(#[$mod_meta])*
     $(#[$into_meta])*
     pub(crate) fn $into<const $n: usize>(
       $out: &mut [Limb; $n],
@@ -309,12 +354,13 @@ macro_rules! work_shells {
       }
       #[cfg(not(any(feature = "std", feature = "alloc")))]
       let _ = heap;
-      $shell::on_stack_into::<$n>($out, ($($arg,)*));
+      $mod_name::on_stack_into::<$n>($out, ($($arg,)*));
     }
 
     /// The forms of the working space on the stack, which take the variables of the shells' body as
     /// one tuple and write into the caller's zeroed array.
-    mod $shell {
+    $(#[$mod_meta])*
+    mod $mod_name {
       use super::*;
 
       /// The body in the local buffer alone, kept in its own frame so that short operands do not
@@ -441,196 +487,34 @@ macro_rules! work_shells {
         }
       }
 
-      /// The body on the stack, returning a fresh array.
-      pub(super) const fn on_stack<const $n: usize>(args: ($($arg_ty,)*)) -> [Limb; $n] {
-        let mut out = [0; $n];
-        on_stack_into::<$n>(&mut out, args);
-        out
-      }
-
-      /// The body with working space placed according to `place`, returning a fresh array.
-      #[inline(never)]
-      pub(super) fn from_into<const $n: usize>(
-        args: ($($arg_ty,)*),
-        place: Work,
-      ) -> [Limb; $n] {
-        let mut out = [0; $n];
-        $into::<$n>(&mut out, args, place);
-        out
-      }
-
-      #[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
-      pub(super) const fn bounded<const $n: usize>(args: ($($arg_ty,)*)) -> [Limb; $n] {
-        let mut out = [0; $n];
-        bounded_into::<$n>(&mut out, args);
-        out
-      }
+      $crate::int::limb_layer::work_shells!(@helpers [$($helper_into)?] $n ($($arg_ty,)*));
     }
   };
-  (
-    in $layer:tt;
-
-    $(#[$mod_meta:meta])*
-    mod $mod_name:ident;
-
-    $(#[$into_meta:meta])*
-    fn $into:ident;
-
-    write<const $n:ident: usize>($($arg:ident: $arg_ty:ty),* $(,)?) {
-      |$out:ident, $work:ident, $body_t:ident| $body:expr
+  (@helpers [] $n:ident ($($arg_ty:ty,)*)) => {};
+  (@helpers [$helper_into:ident] $n:ident ($($arg_ty:ty,)*)) => {
+    /// The body on the stack, returning a fresh array.
+    pub(super) const fn on_stack<const $n: usize>(args: ($($arg_ty,)*)) -> [Limb; $n] {
+      let mut out = [0; $n];
+      on_stack_into::<$n>(&mut out, args);
+      out
     }
-    need: |$need_t:ident| $need:expr,
-    bound: $bound:path,
-    arrays: $arrays:path => $least:tt $(, $more:tt)*;
-    single: $single:expr,
-    $(budget: $plain:tt,)?
-    $(table: $table:ident,)?
-    $(heap: { $($on_heap:tt)* },)?
-  ) => {
-    $(#[$mod_meta])*
-    $(#[$into_meta])*
-    pub(crate) fn $into<const $n: usize>(
-      $out: &mut [Limb; $n],
-      ($($arg,)*): ($($arg_ty,)*),
+
+    /// The body with working space placed according to `place`, returning a fresh array.
+    #[inline(never)]
+    pub(super) fn from_into<const $n: usize>(
+      args: ($($arg_ty,)*),
       place: Work,
-    ) {
-      let heap = place.is_heap();
-      #[cfg(any(feature = "std", feature = "alloc"))]
-      if heap && const { $layer::spills($arrays($n), $n) } {
-        const {
-          assert!($bound($n, $layer::THRESHOLDS) <= $arrays($n).saturating_mul($n))
-        };
-        $($($on_heap)*)?
-        let $need_t = $layer::THRESHOLDS;
-        let need = $need;
-        if $layer::fits_allocation(need, isize::MAX as usize) {
-          $layer::with_work(need, |$work| {
-            let $body_t = $layer::THRESHOLDS;
-            $body
-          });
-          return;
-        }
-      }
-      #[cfg(not(any(feature = "std", feature = "alloc")))]
-      let _ = heap;
-      $mod_name::on_stack_into::<$n>($out, ($($arg,)*));
+    ) -> [Limb; $n] {
+      let mut out = [0; $n];
+      $helper_into::<$n>(&mut out, args, place);
+      out
     }
 
-    $(#[$mod_meta])*
-    mod $mod_name {
-      use super::*;
-
-      #[inline(never)]
-      const fn local_into<const $n: usize>(
-        $out: &mut [Limb; $n],
-        ($($arg,)*): ($($arg_ty,)*),
-        need: usize,
-        $body_t: $layer::Thresholds,
-      ) {
-        let mut buffer: [Limb; $layer::LOCAL_LIMBS] = [0; $layer::LOCAL_LIMBS];
-        let ($work, _) = buffer.split_at_mut(need);
-        $body
-      }
-
-      #[cfg(not(target_pointer_width = "16"))]
-      #[inline(never)]
-      const fn on_arrays_into<const $n: usize, const K: usize>(
-        $out: &mut [Limb; $n],
-        ($($arg,)*): ($($arg_ty,)*),
-        $body_t: $layer::Thresholds,
-      ) {
-        let mut arrays: [[Limb; $n]; K] = [[0; $n]; K];
-        let $work = arrays.as_flattened_mut();
-        $body
-      }
-
-      #[cfg(not(target_pointer_width = "16"))]
-      pub(super) const fn on_into<const $n: usize, const K: usize>(
-        $out: &mut [Limb; $n],
-        ($($arg,)*): ($($arg_ty,)*),
-      ) {
-        if const { K.saturating_mul($n) > $layer::LOCAL_LIMBS } {
-          let $need_t = $layer::THRESHOLDS;
-          let need = $need;
-          if need <= $layer::LOCAL_LIMBS {
-            local_into::<$n>($out, ($($arg,)*), need, $layer::THRESHOLDS);
-            return;
-          }
-        }
-        on_arrays_into::<$n, K>($out, ($($arg,)*), $layer::THRESHOLDS);
-      }
-
-      pub(super) const fn bounded_into<const $n: usize>(
-        $out: &mut [Limb; $n],
-        ($($arg,)*): ($($arg_ty,)*),
-      ) {
-        $(
-          if const { $layer::buffer_passes_budget($plain, $n) } {
-            *$out = $single;
-            return;
-          }
-        )?
-        $(let _ = $table;)?
-        let mut plain = false;
-        loop {
-          let $need_t = if plain { $layer::PLAIN } else { $layer::THRESHOLDS };
-          $(
-            let $table = {
-              let mut $table = 0;
-              if $need <= $layer::LOCAL_LIMBS {
-                $table = $layer::LOCAL_LIMBS;
-                while $need > $layer::LOCAL_LIMBS {
-                  $table /= 2;
-                }
-              }
-              $table
-            };
-          )?
-          let need = $need;
-          if need <= $layer::LOCAL_LIMBS {
-            local_into::<$n>($out, ($($arg,)*), need, $need_t);
-            return;
-          }
-          if plain {
-            *$out = $single;
-            return;
-          }
-          plain = true;
-        }
-      }
-
-      pub(super) const fn on_stack_into<const $n: usize>(
-        $out: &mut [Limb; $n],
-        args: ($($arg_ty,)*),
-      ) {
-        #[cfg(target_pointer_width = "16")]
-        {
-          bounded_into::<$n>($out, args);
-        }
-        #[cfg(not(target_pointer_width = "16"))]
-        {
-          const {
-            assert!($bound($n, $layer::THRESHOLDS) <= $arrays($n).saturating_mul($n))
-          };
-          if const { !$layer::arrays_fit_object($arrays($n), $n) } {
-            bounded_into::<$n>($out, args);
-            return;
-          }
-          $(
-            if const { $layer::over_budget($arrays($n), $plain, $n) } {
-              bounded_into::<$n>($out, args);
-              return;
-            }
-          )?
-          $(
-            if const { $arrays($n) == $more } {
-              on_into::<$n, $more>($out, args);
-              return;
-            }
-          )*
-          on_into::<$n, $least>($out, args);
-        }
-      }
+    #[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
+    pub(super) const fn bounded<const $n: usize>(args: ($($arg_ty,)*)) -> [Limb; $n] {
+      let mut out = [0; $n];
+      bounded_into::<$n>(&mut out, args);
+      out
     }
   };
 }
