@@ -589,9 +589,32 @@ macro_rules! limb_layer {
 
     #[inline]
     pub(crate) const fn is_zero<const N: usize>(value: &[Limb; N]) -> bool {
+      let limbs: &[Limb] = value;
+      let len = limbs.len();
+      if len == 0 {
+        return true;
+      }
+      if limbs[0] != 0 {
+        return false;
+      }
       let mut i = 0;
-      while i < N {
-        if value[i] != 0 {
+      while i + 8 <= len {
+        if (limbs[i]
+          | limbs[i + 1]
+          | limbs[i + 2]
+          | limbs[i + 3]
+          | limbs[i + 4]
+          | limbs[i + 5]
+          | limbs[i + 6]
+          | limbs[i + 7])
+          != 0
+        {
+          return false;
+        }
+        i += 8;
+      }
+      while i < len {
+        if limbs[i] != 0 {
           return false;
         }
         i += 1;
@@ -1365,11 +1388,36 @@ macro_rules! limb_layer {
     }
 
     /// The index of the most significant nonzero limb, or `None` for zero.
+    #[inline]
     const fn top_limb<const N: usize>(value: &[Limb; N]) -> Option<usize> {
-      let mut i = N;
+      let limbs: &[Limb] = value;
+      let mut i = limbs.len();
+      if i == 0 {
+        return None;
+      }
+      if limbs[i - 1] != 0 {
+        return Some(i - 1);
+      }
+      while i >= 8 {
+        let base = i - 8;
+        if (limbs[base]
+          | limbs[base + 1]
+          | limbs[base + 2]
+          | limbs[base + 3]
+          | limbs[base + 4]
+          | limbs[base + 5]
+          | limbs[base + 6]
+          | limbs[base + 7])
+          == 0
+        {
+          i = base;
+          continue;
+        }
+        break;
+      }
       while i > 0 {
         i -= 1;
-        if value[i] != 0 {
+        if limbs[i] != 0 {
           return Some(i);
         }
       }
@@ -2736,6 +2784,7 @@ macro_rules! limb_layer {
     }
 
     /// A trimmed operand with a virtual magnitude for negative inputs.
+    #[inline]
     #[inline]
     pub(crate) const fn operand_view<const N: usize>(
       value: &[Limb; N], signed: bool,
@@ -7611,7 +7660,9 @@ macro_rules! limb_layer {
     }
 
     /// Greatest common divisor of `a` and `b` in `u128`, by Stein's binary algorithm.
-    const fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
+    /// Greatest common divisor of `a` and `b` using Stein's binary algorithm in `u64`.
+    #[inline]
+    const fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
       if a == 0 {
         return b;
       }
@@ -7622,6 +7673,31 @@ macro_rules! limb_layer {
       let shift = if za < zb { za } else { zb };
       a >>= za;
       b >>= zb;
+      while a != b {
+        let (min, diff) = if a < b { (a, b - a) } else { (b, a - b) };
+        a = diff >> diff.trailing_zeros();
+        b = min;
+      }
+      a << shift
+    }
+
+    const fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
+      if (a | b) <= u64::MAX as u128 {
+        return gcd_u64(a as u64, b as u64) as u128;
+      }
+      if a == 0 {
+        return b;
+      }
+      if b == 0 {
+        return a;
+      }
+      let (za, zb) = (a.trailing_zeros(), b.trailing_zeros());
+      let shift = if za < zb { za } else { zb };
+      a >>= za;
+      b >>= zb;
+      if (a | b) <= u64::MAX as u128 {
+        return (gcd_u64(a as u64, b as u64) as u128) << shift;
+      }
       while a != b {
         if a < b {
           (a, b) = (b, a);
@@ -9840,58 +9916,61 @@ macro_rules! limb_layer {
 
     /// Greatest common divisor of `|lhs|` and `|rhs|` written directly into `out` (already zeroed
     /// when `ZEROED` holds), placing working space according to `place`.
+    #[inline]
     pub(crate) fn gcd_into_at<const N: usize, const SIGNED: bool, const ZEROED: bool>(
       out: &mut [Limb; N],
       lhs: &[Limb; N],
       rhs: &[Limb; N],
       place: Work,
     ) {
-      if const { N == 1 } {
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      {
+        let _ = place;
         gcd_into::<N, SIGNED, ZEROED>(out, lhs, rhs);
-        return;
       }
-      let (a, b) = (mag_view::<N, SIGNED>(lhs), mag_view::<N, SIGNED>(rhs));
-      if a.is_zero() {
-        if ZEROED {
-          b.copy_into(out.split_at_mut(b.len()).0);
-        } else {
-          b.write_into(out);
-        }
-        return;
-      }
-      if b.is_zero() {
-        if ZEROED {
-          a.copy_into(out.split_at_mut(a.len()).0);
-        } else {
-          a.write_into(out);
-        }
-        return;
-      }
-      if !ZEROED {
-        clear(out);
-      }
-      if a.fits_u128() && b.fits_u128() {
-        let g = gcd_u128(a.to_u128(), b.to_u128());
-        set_word(out, 0, g as u64);
-        set_word(out, 1, (g >> 64) as u64);
-        return;
-      }
-      let (za, zb) = own_zero_limbs(a.limbs, b.limbs);
-      let (a, b) = (a.drop_low_zeros(za), b.drop_low_zeros(zb));
-      let at = smaller(za, zb);
-      let heap = place.is_heap();
       #[cfg(any(feature = "std", feature = "alloc"))]
-      if heap && const { spills(gcd_arrays(N), N) } {
+      {
+        if !place.is_heap() || const { !spills(gcd_arrays(N), N) } {
+          gcd_into::<N, SIGNED, ZEROED>(out, lhs, rhs);
+          return;
+        }
+        let (a, b) = (mag_view::<N, SIGNED>(lhs), mag_view::<N, SIGNED>(rhs));
+        if a.is_zero() {
+          if ZEROED {
+            b.copy_into(out.split_at_mut(b.len()).0);
+          } else {
+            b.write_into(out);
+          }
+          return;
+        }
+        if b.is_zero() {
+          if ZEROED {
+            a.copy_into(out.split_at_mut(a.len()).0);
+          } else {
+            a.write_into(out);
+          }
+          return;
+        }
+        if !ZEROED {
+          clear(out);
+        }
+        if a.fits_u128() && b.fits_u128() {
+          let g = gcd_u128(a.to_u128(), b.to_u128());
+          set_word(out, 0, g as u64);
+          set_word(out, 1, (g >> 64) as u64);
+          return;
+        }
+        let (za, zb) = own_zero_limbs(a.limbs, b.limbs);
+        let (a, b) = (a.drop_low_zeros(za), b.drop_low_zeros(zb));
+        let at = smaller(za, zb);
         const { assert!(gcd_bound(N, THRESHOLDS) <= gcd_arrays(N).saturating_mul(N)) };
         let need = gcd_need(a.len(), b.len(), THRESHOLDS);
         if fits_allocation(need, isize::MAX as usize) {
           with_work(need, |work| gcd_in(out, a, b, at, work, THRESHOLDS));
           return;
         }
+        gcd_stack_into(out, a, b, at);
       }
-      #[cfg(not(any(feature = "std", feature = "alloc")))]
-      let _ = heap;
-      gcd_stack_into(out, a, b, at);
     }
 
     /// Least common multiple of nonzero `a` and `b` of at most 128 bits, checked against `bits`
@@ -11532,68 +11611,73 @@ macro_rules! limb_layer {
     /// Extended greatest common divisor of `lhs` and `rhs` written directly into disjoint
     /// destinations `(gcd, x, y)` (already zeroed when `ZEROED` holds), placing working space
     /// according to `place`.
+    #[inline]
     pub(crate) fn extended_gcd_into_at<const N: usize, const SIGNED: bool, const ZEROED: bool>(
       (gcd, x, y): (&mut [Limb; N], &mut [Limb; N], &mut [Limb; N]),
       lhs: &[Limb; N],
       rhs: &[Limb; N],
       place: Work,
     ) {
-      if const { N == 1 } {
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      {
+        let _ = place;
         extended_gcd_into::<N, SIGNED, ZEROED>((gcd, x, y), lhs, rhs);
-        return;
       }
-      let (a, b) = (mag_view::<N, SIGNED>(lhs), mag_view::<N, SIGNED>(rhs));
-      if a.is_zero() && b.is_zero() {
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      {
+        if !place.is_heap() || const { !spills(extended_gcd_arrays(N), N) } {
+          extended_gcd_into::<N, SIGNED, ZEROED>((gcd, x, y), lhs, rhs);
+          return;
+        }
+        let (a, b) = (mag_view::<N, SIGNED>(lhs), mag_view::<N, SIGNED>(rhs));
+        if a.is_zero() && b.is_zero() {
+          if !ZEROED {
+            clear(gcd);
+            clear(x);
+            clear(y);
+          }
+          return;
+        }
+        if b.is_zero() {
+          if ZEROED {
+            a.copy_into(gcd.split_at_mut(a.len()).0);
+          } else {
+            a.write_into(gcd);
+            clear(x);
+            clear(y);
+          }
+          if N > 0 {
+            x[0] = 1;
+          }
+          finish_signed_bezout::<N, SIGNED>(x, y, a.is_negative(), false);
+          return;
+        }
+        if a.is_zero() {
+          if ZEROED {
+            b.copy_into(gcd.split_at_mut(b.len()).0);
+          } else {
+            b.write_into(gcd);
+            clear(x);
+            clear(y);
+          }
+          if N > 0 {
+            y[0] = 1;
+          }
+          finish_signed_bezout::<N, SIGNED>(x, y, false, b.is_negative());
+          return;
+        }
+        if a.fits_u128() && b.fits_u128() {
+          extended_gcd_u128_into::<N, ZEROED>((gcd, x, y), a.to_u128(), b.to_u128());
+          finish_signed_bezout::<N, SIGNED>(x, y, a.is_negative(), b.is_negative());
+          return;
+        }
         if !ZEROED {
           clear(gcd);
           clear(x);
           clear(y);
         }
-        return;
-      }
-      if b.is_zero() {
-        if ZEROED {
-          a.copy_into(gcd.split_at_mut(a.len()).0);
-        } else {
-          a.write_into(gcd);
-          clear(x);
-          clear(y);
-        }
-        if N > 0 {
-          x[0] = 1;
-        }
-        finish_signed_bezout::<N, SIGNED>(x, y, a.is_negative(), false);
-        return;
-      }
-      if a.is_zero() {
-        if ZEROED {
-          b.copy_into(gcd.split_at_mut(b.len()).0);
-        } else {
-          b.write_into(gcd);
-          clear(x);
-          clear(y);
-        }
-        if N > 0 {
-          y[0] = 1;
-        }
-        finish_signed_bezout::<N, SIGNED>(x, y, false, b.is_negative());
-        return;
-      }
-      if a.fits_u128() && b.fits_u128() {
-        extended_gcd_u128_into::<N, ZEROED>((gcd, x, y), a.to_u128(), b.to_u128());
-        finish_signed_bezout::<N, SIGNED>(x, y, a.is_negative(), b.is_negative());
-        return;
-      }
-      if !ZEROED {
-        clear(gcd);
-        clear(x);
-        clear(y);
-      }
-      let at = common_zero_limbs(a.limbs, b.limbs);
-      let (a_trim, b_trim) = (a.drop_low_zeros(at), b.drop_low_zeros(at));
-      let heap = place.is_heap();
-      #[cfg(any(feature = "std", feature = "alloc"))]
-      if heap && const { spills(extended_gcd_arrays(N), N) } {
+        let at = common_zero_limbs(a.limbs, b.limbs);
+        let (a_trim, b_trim) = (a.drop_low_zeros(at), b.drop_low_zeros(at));
         const {
           assert!(extended_gcd_bound(N, THRESHOLDS) <= extended_gcd_arrays(N).saturating_mul(N))
         };
@@ -11604,10 +11688,8 @@ macro_rules! limb_layer {
           });
           return;
         }
+        extended_gcd_stack_into((gcd, x, y), a_trim, b_trim, at);
       }
-      #[cfg(not(any(feature = "std", feature = "alloc")))]
-      let _ = heap;
-      extended_gcd_stack_into((gcd, x, y), a_trim, b_trim, at);
     }
 
     $crate::int::limb_layer::division_rows!(self, false);
@@ -14922,20 +15004,41 @@ macro_rules! limb_layer {
       }
 
       /// Writes the magnitude to `out`, of as many limbs.
+      #[inline]
       pub(crate) const fn copy_into(&self, out: &mut [Limb]) {
-        copy_limbs(out, self.limbs);
-        if self.is_negative() {
-          negate_in_place(out);
+        if !self.is_negative() {
+          copy_limbs(out, self.limbs);
+          return;
+        }
+        let n = self.limbs.len();
+        let nz = self.first_nz;
+        clear(out.split_at_mut(nz).0);
+        out[nz] = self.limbs[nz].wrapping_neg();
+        let mut i = nz + 1;
+        while i < n {
+          out[i] = !self.limbs[i];
+          i += 1;
         }
       }
 
       /// Writes the low limbs of the magnitude to `out`, and zeros above it.
+      #[inline]
       pub(crate) const fn write_into(&self, out: &mut [Limb]) {
         let n = smaller(self.limbs.len(), out.len());
         let (low, high) = out.split_at_mut(n);
-        copy_limbs(low, self.limbs.split_at(n).0);
-        if self.is_negative() {
-          negate_in_place(low);
+        if !self.is_negative() {
+          copy_limbs(low, self.limbs.split_at(n).0);
+        } else if self.first_nz >= n {
+          clear(low);
+        } else {
+          let nz = self.first_nz;
+          clear(low.split_at_mut(nz).0);
+          low[nz] = self.limbs[nz].wrapping_neg();
+          let mut i = nz + 1;
+          while i < n {
+            low[i] = !self.limbs[i];
+            i += 1;
+          }
         }
         clear(high);
       }
