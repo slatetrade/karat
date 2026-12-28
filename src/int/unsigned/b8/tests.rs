@@ -128,8 +128,10 @@ fn linear_dirty_destinations() {
   }
 }
 
-/// Source overwrite kernels overwrite every limb, including the spare byte, regardless of prior
-/// dirty contents, and `place_magnitude_into` leaves dirty memory untouched on range error.
+/// Source overwrite kernels overwrite every limb, including spare limbs and partial-width padding,
+/// regardless of prior dirty contents, and every returning form matches its `*_into` counterpart
+/// across all five limb widths, short/full/overlong slices, LE/BE byte chunks, bounds, and
+/// short (`<= 1024`-bit) vs wide (`> 1024`-bit) floats.
 #[test]
 fn sources_dirty_destinations() {
   use crate::int::signed::b8 as signed;
@@ -229,13 +231,33 @@ fn sources_dirty_destinations() {
     },
   ];
   let widths: &[u32] = if cfg!(miri) {
-    &[0, 1, 7, 8, 12, 16]
+    &[0, 1, 7, 8, 12, 16, 24]
   } else {
-    &[0, 1, 2, 7, 8, 9, 12, 15, 16]
+    &[0, 1, 2, 7, 8, 9, 12, 15, 16, 23, 24]
   };
 
   for &bits in widths {
     for &dirty in &dirty_patterns {
+      for is_signed in [false, true] {
+        for max in [false, true] {
+          let mut out = dirty;
+          bound_into::<3>(&mut out, bits, is_signed, max);
+          assert_eq!(out, bound_of_bits::<3>(bits, is_signed, max));
+        }
+      }
+      assert_eq!(
+        max_of_bits::<3>(bits),
+        bound_of_bits::<3>(bits, false, true)
+      );
+      assert_eq!(
+        signed::max_of_bits::<3>(bits),
+        bound_of_bits::<3>(bits, true, true)
+      );
+      assert_eq!(
+        signed::min_of_bits::<3>(bits),
+        bound_of_bits::<3>(bits, true, false)
+      );
+
       for &bytes in slices {
         for be in [false, true] {
           for fill in [0u8, 0xff] {
@@ -254,11 +276,24 @@ fn sources_dirty_destinations() {
           assert_eq!(out, signed::wrapping_read_bytes::<3>(bytes, be, bits));
 
           let mut out = dirty;
-          saturating_read_bytes_into::<3>(&mut out, bytes, be, bits, false);
+          if slice::fits_bits(bytes, be, bits, false) {
+            read_bytes_into::<3>(&mut out, bytes, be, 0);
+            assert_eq!(checked_read_bytes::<3>(bytes, be, bits), Some(out));
+          } else {
+            assert_eq!(checked_read_bytes::<3>(bytes, be, bits), None);
+            bound_into::<3>(&mut out, bits, false, true);
+          }
           assert_eq!(out, saturating_read_bytes::<3>(bytes, be, bits));
 
           let mut out = dirty;
-          saturating_read_bytes_into::<3>(&mut out, bytes, be, bits, true);
+          let sfill = slice::fill(bytes, be, true);
+          if slice::fits_bits(bytes, be, bits, true) {
+            read_bytes_into::<3>(&mut out, bytes, be, sfill);
+            assert_eq!(signed::checked_read_bytes::<3>(bytes, be, bits), Some(out));
+          } else {
+            assert_eq!(signed::checked_read_bytes::<3>(bytes, be, bits), None);
+            bound_into::<3>(&mut out, bits, true, sfill == 0);
+          }
           assert_eq!(out, signed::saturating_read_bytes::<3>(bytes, be, bits));
         }
 
@@ -278,31 +313,42 @@ fn sources_dirty_destinations() {
         assert_eq!(out, signed::wrapping_read_limbs::<3>(bytes, bits));
 
         let mut out = dirty;
-        saturating_read_limbs_into::<3>(&mut out, bytes, bits, false);
+        if limbs_fit_bits(bytes, bits, false) {
+          read_limbs_into::<3>(&mut out, bytes, 0);
+          assert_eq!(checked_read_limbs::<3>(bytes, bits), Some(out));
+        } else {
+          assert_eq!(checked_read_limbs::<3>(bytes, bits), None);
+          bound_into::<3>(&mut out, bits, false, true);
+        }
         assert_eq!(out, saturating_read_limbs::<3>(bytes, bits));
 
         let mut out = dirty;
-        saturating_read_limbs_into::<3>(&mut out, bytes, bits, true);
+        let sfill = limbs_fill(bytes, true);
+        if limbs_fit_bits(bytes, bits, true) {
+          read_limbs_into::<3>(&mut out, bytes, sfill);
+          assert_eq!(signed::checked_read_limbs::<3>(bytes, bits), Some(out));
+        } else {
+          assert_eq!(signed::checked_read_limbs::<3>(bytes, bits), None);
+          bound_into::<3>(&mut out, bits, true, sfill == 0);
+        }
         assert_eq!(out, signed::saturating_read_limbs::<3>(bytes, bits));
       }
 
       for &rounded in rounded_cases {
         for is_signed in [false, true] {
-          let mut out = dirty;
-          let res = place_magnitude_into::<3>(&mut out, rounded, bits, is_signed);
           let expected = if is_signed {
             signed::place_magnitude::<3>(rounded, bits)
           } else {
             place_magnitude::<3>(rounded, bits)
           };
-          match expected {
-            Ok(want) => {
-              assert_eq!(res, Ok(()));
-              assert_eq!(out, want);
+          match crate::int::float::check_range(rounded, bits, is_signed) {
+            Ok(()) => {
+              let mut out = dirty;
+              place_u64_into::<3>(&mut out, rounded, is_signed);
+              assert_eq!(expected, Ok(out));
             }
             Err(err) => {
-              assert_eq!(res, Err(err));
-              assert_eq!(out, dirty);
+              assert_eq!(expected, Err(err));
             }
           }
         }
@@ -419,6 +465,741 @@ fn sources_dirty_destinations() {
       let mut out = dirty;
       place_wide_into::<3>(&mut out, wide, true);
       assert_eq!(out, signed::place_wide::<3>(wide));
+    }
+  }
+
+  // Exercise every limb width (b8..b128): whole-limb vs partial-limb LE/BE chunks, `< N` / `== N`
+  // / `> N` limb slices, zero-limb `N = 0` storage, bounds, and 64-bit / 128-bit float placement.
+  macro_rules! check_limb_width {
+    ($mod_name:ident, $limb:ident) => {{
+      const LIMB_BYTES: usize = size_of::<$limb>();
+      const LIMB_BITS: u32 = <$limb>::BITS;
+
+      let ref_read_bytes = |bytes: &[u8], be: bool, fill: u8| -> [$limb; 3] {
+        let mut expected = [0 as $limb; 3];
+        for (i, slot) in expected.iter_mut().enumerate() {
+          let mut word = 0 as $limb;
+          for j in 0..LIMB_BYTES {
+            let b = slice::byte(bytes, LIMB_BYTES * i + j, be, fill) as $limb;
+            word |= b << (8 * j) as u32;
+          }
+          *slot = word;
+        }
+        expected
+      };
+
+      // `N = 0` empty storage: every source kernel handles zero limbs safely.
+      for bytes in [&[][..], &[0], &[1], &[0xff]] {
+        for be in [false, true] {
+          for fill in [0u8, 0xff] {
+            let mut out = [0 as $limb; 0];
+            crate::int::unsigned::$mod_name::read_bytes_into::<0>(&mut out, bytes, be, fill);
+            assert_eq!(
+              out,
+              crate::int::unsigned::$mod_name::read_bytes::<0>(bytes, be, fill)
+            );
+          }
+          assert_eq!(
+            crate::int::unsigned::$mod_name::wrapping_read_bytes::<0>(bytes, be, 0),
+            []
+          );
+          assert_eq!(
+            crate::int::signed::$mod_name::wrapping_read_bytes::<0>(bytes, be, 0),
+            []
+          );
+          assert_eq!(
+            crate::int::unsigned::$mod_name::saturating_read_bytes::<0>(bytes, be, 0),
+            []
+          );
+          assert_eq!(
+            crate::int::signed::$mod_name::saturating_read_bytes::<0>(bytes, be, 0),
+            []
+          );
+        }
+      }
+      for limbs in [&[][..], &[0 as $limb], &[1], &[<$limb>::MAX]] {
+        let mut out = [0 as $limb; 0];
+        crate::int::unsigned::$mod_name::read_limbs_into::<0>(&mut out, limbs, 0);
+        assert_eq!(
+          out,
+          crate::int::unsigned::$mod_name::read_limbs::<0>(limbs, 0)
+        );
+        assert_eq!(
+          crate::int::unsigned::$mod_name::saturating_read_limbs::<0>(limbs, 0),
+          []
+        );
+        assert_eq!(
+          crate::int::signed::$mod_name::saturating_read_limbs::<0>(limbs, 0),
+          []
+        );
+      }
+      for is_signed in [false, true] {
+        for max in [false, true] {
+          let mut out = [0 as $limb; 0];
+          crate::int::unsigned::$mod_name::bound_into::<0>(&mut out, 0, is_signed, max);
+          assert_eq!(
+            out,
+            crate::int::unsigned::$mod_name::bound_of_bits::<0>(0, is_signed, max)
+          );
+        }
+        let z64 = Rounded {
+          negative: is_signed,
+          significand: 0,
+          shift: 17,
+        };
+        let mut out = [0 as $limb; 0];
+        crate::int::unsigned::$mod_name::place_u64_into::<0>(&mut out, z64, is_signed);
+        assert_eq!(
+          if is_signed {
+            crate::int::signed::$mod_name::place_magnitude::<0>(z64, 0)
+          } else {
+            crate::int::unsigned::$mod_name::place_magnitude::<0>(z64, 0)
+          },
+          Ok(out)
+        );
+        let z128 = Rounded {
+          negative: is_signed,
+          significand: 0u128,
+          shift: 17,
+        };
+        crate::int::unsigned::$mod_name::place_wide_into::<0>(&mut out, z128, is_signed);
+        assert_eq!(
+          if is_signed {
+            crate::int::signed::$mod_name::place_wide::<0>(z128)
+          } else {
+            crate::int::unsigned::$mod_name::place_wide::<0>(z128)
+          },
+          out
+        );
+      }
+
+      // `N = 3`: dirty patterns, byte slices covering empty, partial-limb, whole-limb `< N`,
+      // `== N`, and `> N`, plus limb slices covering `< N`, `== N`, and `> N`.
+      let alt = [
+        <$limb>::from_le_bytes([0x55; LIMB_BYTES]),
+        <$limb>::from_le_bytes([0xaa; LIMB_BYTES]),
+        <$limb>::from_le_bytes([0x55; LIMB_BYTES]),
+      ];
+      let dirties = [[0 as $limb; 3], [<$limb>::MAX; 3], alt];
+
+      let mut lengths = vec![0, 1, LIMB_BYTES, 3 * LIMB_BYTES, 3 * LIMB_BYTES + 1];
+      if LIMB_BYTES > 1 {
+        lengths.extend([LIMB_BYTES + 1, 3 * LIMB_BYTES - 1]);
+      }
+      if !cfg!(miri) {
+        lengths.extend([2 * LIMB_BYTES, 4 * LIMB_BYTES]);
+        if LIMB_BYTES > 1 {
+          lengths.extend([LIMB_BYTES - 1, 2 * LIMB_BYTES - 1]);
+        }
+      }
+      let check_widths: &[u32] = if cfg!(miri) {
+        &[0, 1, LIMB_BITS, 3 * LIMB_BITS - 1, 3 * LIMB_BITS]
+      } else {
+        &[
+          0,
+          1,
+          LIMB_BITS - 1,
+          LIMB_BITS,
+          LIMB_BITS + 3,
+          2 * LIMB_BITS,
+          3 * LIMB_BITS - 1,
+          3 * LIMB_BITS,
+        ]
+      };
+
+      for &len in &lengths {
+        for neg_top in [false, true] {
+          let mut buf: Vec<u8> = (0..len).map(|k| ((k * 37 + 13) & 0x7f) as u8).collect();
+          if let Some(first) = buf.first_mut()
+            && neg_top
+          {
+            *first |= 0x80;
+          }
+          if let Some(last) = buf.last_mut()
+            && neg_top
+          {
+            *last |= 0x80;
+          }
+          for &dirty in &dirties {
+            for be in [false, true] {
+              for fill in [0u8, 0xff] {
+                let mut out = dirty;
+                crate::int::unsigned::$mod_name::read_bytes_into::<3>(&mut out, &buf, be, fill);
+                let ret = crate::int::unsigned::$mod_name::read_bytes::<3>(&buf, be, fill);
+                let oracle = ref_read_bytes(&buf, be, fill);
+                assert_eq!(out, oracle);
+                assert_eq!(ret, oracle);
+              }
+              for &bits in check_widths {
+                let mut out = dirty;
+                crate::int::unsigned::$mod_name::read_bytes_into::<3>(&mut out, &buf, be, 0);
+                crate::int::unsigned::$mod_name::extend_assign(&mut out, bits, false);
+                assert_eq!(
+                  out,
+                  crate::int::unsigned::$mod_name::wrapping_read_bytes::<3>(&buf, be, bits)
+                );
+
+                let sfill = slice::fill(&buf, be, true);
+                let mut out = dirty;
+                crate::int::unsigned::$mod_name::read_bytes_into::<3>(&mut out, &buf, be, sfill);
+                crate::int::unsigned::$mod_name::extend_assign(&mut out, bits, true);
+                assert_eq!(
+                  out,
+                  crate::int::signed::$mod_name::wrapping_read_bytes::<3>(&buf, be, bits)
+                );
+
+                let mut out = dirty;
+                if slice::fits_bits(&buf, be, bits, false) {
+                  crate::int::unsigned::$mod_name::read_bytes_into::<3>(&mut out, &buf, be, 0);
+                  assert_eq!(
+                    crate::int::unsigned::$mod_name::checked_read_bytes::<3>(&buf, be, bits),
+                    Some(out)
+                  );
+                } else {
+                  assert_eq!(
+                    crate::int::unsigned::$mod_name::checked_read_bytes::<3>(&buf, be, bits),
+                    None
+                  );
+                  crate::int::unsigned::$mod_name::bound_into::<3>(&mut out, bits, false, true);
+                }
+                assert_eq!(
+                  out,
+                  crate::int::unsigned::$mod_name::saturating_read_bytes::<3>(&buf, be, bits)
+                );
+
+                let mut out = dirty;
+                if slice::fits_bits(&buf, be, bits, true) {
+                  crate::int::unsigned::$mod_name::read_bytes_into::<3>(&mut out, &buf, be, sfill);
+                  assert_eq!(
+                    crate::int::signed::$mod_name::checked_read_bytes::<3>(&buf, be, bits),
+                    Some(out)
+                  );
+                } else {
+                  assert_eq!(
+                    crate::int::signed::$mod_name::checked_read_bytes::<3>(&buf, be, bits),
+                    None
+                  );
+                  crate::int::unsigned::$mod_name::bound_into::<3>(
+                    &mut out,
+                    bits,
+                    true,
+                    sfill == 0,
+                  );
+                }
+                assert_eq!(
+                  out,
+                  crate::int::signed::$mod_name::saturating_read_bytes::<3>(&buf, be, bits)
+                );
+              }
+            }
+          }
+        }
+      }
+
+      for &len in &[0usize, 1, 2, 3, 4, 5] {
+        for neg_top in [false, true] {
+          let mut lbuf: Vec<$limb> = (0..len)
+            .map(|k| {
+              let byte = ((k * 29 + 7) & 0x7f) as u8;
+              <$limb>::from_le_bytes([byte; LIMB_BYTES])
+            })
+            .collect();
+          if let Some(last) = lbuf.last_mut()
+            && neg_top
+          {
+            *last |= (1 as $limb) << (LIMB_BITS - 1);
+          }
+          for &dirty in &dirties {
+            for fill in [0 as $limb, <$limb>::MAX] {
+              let mut out = dirty;
+              crate::int::unsigned::$mod_name::read_limbs_into::<3>(&mut out, &lbuf, fill);
+              assert_eq!(
+                out,
+                crate::int::unsigned::$mod_name::read_limbs::<3>(&lbuf, fill)
+              );
+            }
+            for &bits in check_widths {
+              let mut out = dirty;
+              crate::int::unsigned::$mod_name::read_limbs_into::<3>(&mut out, &lbuf, 0);
+              crate::int::unsigned::$mod_name::extend_assign(&mut out, bits, false);
+              assert_eq!(
+                out,
+                crate::int::unsigned::$mod_name::wrapping_read_limbs::<3>(&lbuf, bits)
+              );
+
+              let sfill = crate::int::unsigned::$mod_name::limbs_fill(&lbuf, true);
+              let mut out = dirty;
+              crate::int::unsigned::$mod_name::read_limbs_into::<3>(&mut out, &lbuf, sfill);
+              crate::int::unsigned::$mod_name::extend_assign(&mut out, bits, true);
+              assert_eq!(
+                out,
+                crate::int::signed::$mod_name::wrapping_read_limbs::<3>(&lbuf, bits)
+              );
+
+              let mut out = dirty;
+              if crate::int::unsigned::$mod_name::limbs_fit_bits(&lbuf, bits, false) {
+                crate::int::unsigned::$mod_name::read_limbs_into::<3>(&mut out, &lbuf, 0);
+                assert_eq!(
+                  crate::int::unsigned::$mod_name::checked_read_limbs::<3>(&lbuf, bits),
+                  Some(out)
+                );
+              } else {
+                assert_eq!(
+                  crate::int::unsigned::$mod_name::checked_read_limbs::<3>(&lbuf, bits),
+                  None
+                );
+                crate::int::unsigned::$mod_name::bound_into::<3>(&mut out, bits, false, true);
+              }
+              assert_eq!(
+                out,
+                crate::int::unsigned::$mod_name::saturating_read_limbs::<3>(&lbuf, bits)
+              );
+
+              let mut out = dirty;
+              if crate::int::unsigned::$mod_name::limbs_fit_bits(&lbuf, bits, true) {
+                crate::int::unsigned::$mod_name::read_limbs_into::<3>(&mut out, &lbuf, sfill);
+                assert_eq!(
+                  crate::int::signed::$mod_name::checked_read_limbs::<3>(&lbuf, bits),
+                  Some(out)
+                );
+              } else {
+                assert_eq!(
+                  crate::int::signed::$mod_name::checked_read_limbs::<3>(&lbuf, bits),
+                  None
+                );
+                crate::int::unsigned::$mod_name::bound_into::<3>(&mut out, bits, true, sfill == 0);
+              }
+              assert_eq!(
+                out,
+                crate::int::signed::$mod_name::saturating_read_limbs::<3>(&lbuf, bits)
+              );
+            }
+          }
+        }
+      }
+
+      // Bounds across all widths for `N = 3`.
+      for &bits in check_widths {
+        for &dirty in &dirties {
+          for is_signed in [false, true] {
+            for max in [false, true] {
+              let mut out = dirty;
+              crate::int::unsigned::$mod_name::bound_into::<3>(&mut out, bits, is_signed, max);
+              assert_eq!(
+                out,
+                crate::int::unsigned::$mod_name::bound_of_bits::<3>(bits, is_signed, max)
+              );
+            }
+          }
+        }
+      }
+
+      // Floats (`place_u64_into` vs `place_magnitude`, `place_wide_into` vs `place_wide`) on `N = 3`.
+      let full_bits = 3 * LIMB_BITS;
+      let float_cases = [
+        Rounded {
+          negative: false,
+          significand: 0,
+          shift: 0,
+        },
+        Rounded {
+          negative: true,
+          significand: 0,
+          shift: full_bits + 7,
+        },
+        Rounded {
+          negative: false,
+          significand: 1,
+          shift: 0,
+        },
+        Rounded {
+          negative: true,
+          significand: 1,
+          shift: 0,
+        },
+        Rounded {
+          negative: false,
+          significand: 0x55,
+          shift: LIMB_BITS.saturating_sub(3),
+        },
+        Rounded {
+          negative: true,
+          significand: 0x55,
+          shift: LIMB_BITS.saturating_sub(3),
+        },
+        Rounded {
+          negative: true,
+          significand: 1,
+          shift: full_bits - 1,
+        },
+        Rounded {
+          negative: false,
+          significand: 1,
+          shift: full_bits - 1,
+        },
+      ];
+      for &dirty in &dirties {
+        for &r in &float_cases {
+          for is_signed in [false, true] {
+            if crate::int::float::check_range(r, full_bits, is_signed).is_ok() {
+              let mut out = dirty;
+              crate::int::unsigned::$mod_name::place_u64_into::<3>(&mut out, r, is_signed);
+              let ret = if is_signed {
+                crate::int::signed::$mod_name::place_magnitude::<3>(r, full_bits)
+              } else {
+                crate::int::unsigned::$mod_name::place_magnitude::<3>(r, full_bits)
+              };
+              assert_eq!(ret, Ok(out));
+
+              let w = Rounded {
+                negative: r.negative,
+                significand: u128::from(r.significand),
+                shift: r.shift,
+              };
+              let mut wout = dirty;
+              crate::int::unsigned::$mod_name::place_wide_into::<3>(&mut wout, w, is_signed);
+              let wret = if is_signed {
+                crate::int::signed::$mod_name::place_wide::<3>(w)
+              } else {
+                crate::int::unsigned::$mod_name::place_wide::<3>(w)
+              };
+              assert_eq!(wret, wout);
+              assert_eq!(wout, out);
+            }
+          }
+        }
+      }
+    }};
+  }
+
+  check_limb_width!(b8, u8);
+  check_limb_width!(b16, u16);
+  check_limb_width!(b32, u32);
+  check_limb_width!(b64, u64);
+  check_limb_width!(b128, u128);
+
+  // Short (`<= 1024`-bit) vs wide (`> 1024`-bit) boundary coverage for `u64`, `u128`, and `u8`
+  // floats, plus `N = 32` (2048-bit) limb slices and `N = 17` (1088-bit) bounds/bytes.
+  macro_rules! check_u64_width {
+    ($n:literal) => {{
+      const BITS: u32 = ($n as u32) * 64;
+      let mut alt = [0u64; $n];
+      for (i, slot) in alt.iter_mut().enumerate() {
+        *slot = if i.is_multiple_of(2) {
+          0x5555_5555_5555_5555
+        } else {
+          0xaaaa_aaaa_aaaa_aaaa
+        };
+      }
+      let dirties = [[0u64; $n], [u64::MAX; $n], alt];
+      let cases = [
+        Rounded {
+          negative: false,
+          significand: 0,
+          shift: 0,
+        },
+        Rounded {
+          negative: true,
+          significand: 0,
+          shift: 900,
+        },
+        Rounded {
+          negative: false,
+          significand: 1,
+          shift: 0,
+        },
+        Rounded {
+          negative: true,
+          significand: 1,
+          shift: 0,
+        },
+        // `sig << offset == 0` in the low limb, with `high == 1` in the next limb.
+        Rounded {
+          negative: false,
+          significand: 1u64 << 52,
+          shift: 12,
+        },
+        Rounded {
+          negative: true,
+          significand: 1u64 << 52,
+          shift: 12,
+        },
+        // Unaligned 64-bit significand crossing two 64-bit limbs.
+        Rounded {
+          negative: false,
+          significand: 0x1234_5678_9abc_def1,
+          shift: 63,
+        },
+        Rounded {
+          negative: true,
+          significand: 0x1234_5678_9abc_def1,
+          shift: 63,
+        },
+        // Top-limb `INT_MIN = -2^(BITS - 1)` where `offset != 0` and `high == 0` at `start == N - 1`.
+        Rounded {
+          negative: true,
+          significand: 1u64 << 52,
+          shift: BITS - 53,
+        },
+        Rounded {
+          negative: false,
+          significand: 1u64 << 52,
+          shift: BITS - 53,
+        },
+        Rounded {
+          negative: false,
+          significand: u64::MAX,
+          shift: BITS - 64,
+        },
+      ];
+      for &dirty in &dirties {
+        for &r in &cases {
+          for is_signed in [false, true] {
+            let expected = if is_signed {
+              crate::int::signed::b64::place_magnitude::<$n>(r, BITS)
+            } else {
+              crate::int::unsigned::b64::place_magnitude::<$n>(r, BITS)
+            };
+            match crate::int::float::check_range(r, BITS, is_signed) {
+              Ok(()) => {
+                let mut out = dirty;
+                crate::int::unsigned::b64::place_u64_into::<$n>(&mut out, r, is_signed);
+                assert_eq!(expected, Ok(out));
+
+                let w = Rounded {
+                  negative: r.negative,
+                  significand: u128::from(r.significand),
+                  shift: r.shift,
+                };
+                let mut wout = dirty;
+                crate::int::unsigned::b64::place_wide_into::<$n>(&mut wout, w, is_signed);
+                let wret = if is_signed {
+                  crate::int::signed::b64::place_wide::<$n>(w)
+                } else {
+                  crate::int::unsigned::b64::place_wide::<$n>(w)
+                };
+                assert_eq!(wret, wout);
+                assert_eq!(wout, out);
+              }
+              Err(err) => assert_eq!(expected, Err(err)),
+            }
+          }
+        }
+        // Full 113-bit significand via `place_wide` / `place_wide_into`.
+        let wide113 = (1u128 << 112) | 0xdead_beef_cafe_babe;
+        for negative in [false, true] {
+          for shift in [0u32, 13, 64, BITS - 114] {
+            let w = Rounded {
+              negative,
+              significand: wide113,
+              shift,
+            };
+            for is_signed in [false, true] {
+              if negative && !is_signed {
+                continue;
+              }
+              let mut out = dirty;
+              crate::int::unsigned::b64::place_wide_into::<$n>(&mut out, w, is_signed);
+              let ret = if is_signed {
+                crate::int::signed::b64::place_wide::<$n>(w)
+              } else {
+                crate::int::unsigned::b64::place_wide::<$n>(w)
+              };
+              assert_eq!(ret, out);
+            }
+          }
+        }
+        // Bounds at full and partial widths.
+        for &bits in &[0u32, 1, BITS - 7, BITS] {
+          for is_signed in [false, true] {
+            for max in [false, true] {
+              let mut out = dirty;
+              crate::int::unsigned::b64::bound_into::<$n>(&mut out, bits, is_signed, max);
+              assert_eq!(
+                out,
+                crate::int::unsigned::b64::bound_of_bits::<$n>(bits, is_signed, max)
+              );
+            }
+          }
+        }
+      }
+    }};
+  }
+
+  check_u64_width!(4);
+  check_u64_width!(16);
+  check_u64_width!(17);
+
+  // `N = 32` (2048 bits): `< N`, `== N`, and `> N` limb slices on dirty destinations.
+  {
+    let mut alt = [0u64; 32];
+    for (i, slot) in alt.iter_mut().enumerate() {
+      *slot = if i.is_multiple_of(2) {
+        0x5555_5555_5555_5555
+      } else {
+        0xaaaa_aaaa_aaaa_aaaa
+      };
+    }
+    let dirties = [[0u64; 32], [u64::MAX; 32], alt];
+    for &len in &[0usize, 17, 32, 33] {
+      let src: Vec<u64> = (0..len)
+        .map(|k| 0x0102_0304_0506_0700u64.wrapping_add(k as u64))
+        .collect();
+      for &dirty in &dirties {
+        for fill in [0u64, u64::MAX] {
+          let mut out = dirty;
+          crate::int::unsigned::b64::read_limbs_into::<32>(&mut out, &src, fill);
+          assert_eq!(out, crate::int::unsigned::b64::read_limbs::<32>(&src, fill));
+        }
+        let mut out = dirty;
+        crate::int::unsigned::b64::read_limbs_into::<32>(&mut out, &src, 0);
+        crate::int::unsigned::b64::extend_assign(&mut out, 2048, false);
+        assert_eq!(
+          out,
+          crate::int::unsigned::b64::wrapping_read_limbs::<32>(&src, 2048)
+        );
+      }
+    }
+  }
+
+  // `u128` across `N = 8` (1024-bit small boundary) and `N = 9` (1152-bit wide path).
+  macro_rules! check_u128_width {
+    ($n:literal) => {{
+      const BITS: u32 = ($n as u32) * 128;
+      let dirties = [
+        [0u128; $n],
+        [u128::MAX; $n],
+        [0x5555_aaaa_5555_aaaa_u128; $n],
+      ];
+      let cases = [
+        Rounded {
+          negative: false,
+          significand: 0,
+          shift: 0,
+        },
+        Rounded {
+          negative: true,
+          significand: 0,
+          shift: 500,
+        },
+        Rounded {
+          negative: true,
+          significand: u64::MAX,
+          shift: 64,
+        },
+        Rounded {
+          negative: true,
+          significand: u64::MAX,
+          shift: 65,
+        },
+        Rounded {
+          negative: false,
+          significand: u64::MAX,
+          shift: 127,
+        },
+        Rounded {
+          negative: true,
+          significand: 1u64 << 63,
+          shift: BITS - 64,
+        },
+      ];
+      for &dirty in &dirties {
+        for &r in &cases {
+          for is_signed in [false, true] {
+            if crate::int::float::check_range(r, BITS, is_signed).is_ok() {
+              let mut out = dirty;
+              crate::int::unsigned::b128::place_u64_into::<$n>(&mut out, r, is_signed);
+              let ret = if is_signed {
+                crate::int::signed::b128::place_magnitude::<$n>(r, BITS)
+              } else {
+                crate::int::unsigned::b128::place_magnitude::<$n>(r, BITS)
+              };
+              assert_eq!(ret, Ok(out));
+
+              let w = Rounded {
+                negative: r.negative,
+                significand: u128::from(r.significand),
+                shift: r.shift,
+              };
+              let mut wout = dirty;
+              crate::int::unsigned::b128::place_wide_into::<$n>(&mut wout, w, is_signed);
+              let wret = if is_signed {
+                crate::int::signed::b128::place_wide::<$n>(w)
+              } else {
+                crate::int::unsigned::b128::place_wide::<$n>(w)
+              };
+              assert_eq!(wret, wout);
+              assert_eq!(wout, out);
+            }
+          }
+        }
+      }
+    }};
+  }
+  check_u128_width!(8);
+  check_u128_width!(9);
+
+  // `u8` at `N = 129` (1032 bits > 1024 bits) exercises the `Limb::BITS < 64` wide float path.
+  {
+    const BITS: u32 = 129 * 8;
+    let dirties = [[0u8; 129], [0xff; 129], [0x5a; 129]];
+    let cases = [
+      Rounded {
+        negative: false,
+        significand: 0,
+        shift: 0,
+      },
+      Rounded {
+        negative: true,
+        significand: 0,
+        shift: 400,
+      },
+      Rounded {
+        negative: false,
+        significand: 0x1234_5678_9abc_def1,
+        shift: 3,
+      },
+      Rounded {
+        negative: true,
+        significand: 0x1234_5678_9abc_def1,
+        shift: 3,
+      },
+      Rounded {
+        negative: true,
+        significand: 1u64 << 52,
+        shift: BITS - 53,
+      },
+    ];
+    for &dirty in &dirties {
+      for &r in &cases {
+        for is_signed in [false, true] {
+          if crate::int::float::check_range(r, BITS, is_signed).is_ok() {
+            let mut out = dirty;
+            place_u64_into::<129>(&mut out, r, is_signed);
+            let ret = if is_signed {
+              signed::place_magnitude::<129>(r, BITS)
+            } else {
+              place_magnitude::<129>(r, BITS)
+            };
+            assert_eq!(ret, Ok(out));
+
+            let w = Rounded {
+              negative: r.negative,
+              significand: u128::from(r.significand),
+              shift: r.shift,
+            };
+            let mut wout = dirty;
+            place_wide_into::<129>(&mut wout, w, is_signed);
+            let wret = if is_signed {
+              signed::place_wide::<129>(w)
+            } else {
+              place_wide::<129>(w)
+            };
+            assert_eq!(wret, wout);
+            assert_eq!(wout, out);
+          }
+        }
+      }
     }
   }
 }
