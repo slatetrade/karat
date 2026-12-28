@@ -19,8 +19,20 @@
 //! Everything else uses the methods of the limb type. The upper layer takes the signed integer of
 //! `B` bits and the module of the lower layer for the same limb type.
 //!
-//! In both layers, `work_shells!` writes the shells of the operations modulo a modulus and modulo a
-//! power of two, which choose where the working space of their computation is.
+//! `work_shells!` chooses the working space of the logarithms and the operations modulo a modulus
+//! or a power of two.
+
+mod conversion;
+pub(crate) use conversion::{chunk_tree, output_rows};
+mod readers;
+#[cfg(any(
+  test,
+  feature = "std",
+  feature = "alloc",
+  not(target_pointer_width = "16")
+))]
+pub(crate) use readers::input_tree;
+pub(crate) use readers::{input_rows, stream_rows};
 
 /// Writes the shells of one operation of a layer that takes working space, in the module that
 /// invokes it, so that every such operation has the same guards:
@@ -254,6 +266,9 @@ macro_rules! limb_layer {
     /// The type of a limb: an unsigned integer of `B` bits.
     type Limb = $limb;
 
+    $crate::int::limb_layer::output_rows!();
+    $crate::int::limb_layer::input_rows!();
+
     /// The exponent of `TEN_POW`: one limb operation scales by at most this many decimal digits.
     const MAX_STEP: u32 = Limb::MAX.ilog10();
 
@@ -294,6 +309,9 @@ macro_rules! limb_layer {
       pub(crate) square_toom3: usize,
       pub(crate) division_halves: usize,
       pub(crate) hensel_halves: usize,
+      /// Value length from which decimal and multi-limb bases use binary powering,
+      /// subject to the fixed-width cutoff for non-decimal bases.
+      pub(crate) log_power: usize,
       /// The modulus's length, in limbs, from which a Montgomery power reduces by the whole
       /// inverse of the modulus rather than by rows of one limb.
       pub(crate) whole_inverse: usize,
@@ -333,6 +351,7 @@ macro_rules! limb_layer {
         square_toom3: 70,
         division_halves: 32,
         hensel_halves: 90,
+        log_power: 16,
         whole_inverse: 47,
         gcd_long: 329,
         gcdext_long: 283,
@@ -350,6 +369,7 @@ macro_rules! limb_layer {
         square_toom3: 139,
         division_halves: 64,
         hensel_halves: 180,
+        log_power: 32,
         whole_inverse: 94,
         gcd_long: match Limb::BITS {
           64 => 658,
@@ -377,6 +397,7 @@ macro_rules! limb_layer {
       square_toom3: usize::MAX,
       division_halves: usize::MAX,
       hensel_halves: usize::MAX,
+      log_power: usize::MAX,
       whole_inverse: usize::MAX,
       gcd_long: usize::MAX,
       gcdext_long: usize::MAX,
@@ -2762,6 +2783,7 @@ macro_rules! limb_layer {
 
     /// Quotient and remainder of `value / divisor`, a divisor of up to 64 bits, which a limb
     /// narrower than 64 bits does not hold. A zero divisor panics, as native division does.
+    #[inline]
     pub(crate) const fn div_rem_chunk<const N: usize>(
       value: &[Limb; N],
       divisor: u64,
@@ -2769,65 +2791,25 @@ macro_rules! limb_layer {
       if divisor == 0 {
         panic!("attempt to divide by zero");
       }
-      // The value is divided as 64-bit words, two a limb of 128 bits, one a limb of 64, and one for
-      // each `64 / B` limbs of a narrower limb, the top one partial, by the two-by-one step of the
-      // `u64` layer with the reciprocal of the shifted divisor: no division of 128 bits by 64. The
-      // words above the top significant one are zero, and so are their quotients.
-      let len = significant_limbs(value);
-      let mut words = if Limb::BITS == 128 {
-        2 * len
-      } else if Limb::BITS == 64 {
-        len
-      } else {
-        len.div_ceil((u64::BITS / Limb::BITS) as usize)
-      };
-      // The top limb of 128 bits may hold nothing in its high word.
-      if words > 0 && word(value, words - 1) == 0 {
-        words -= 1;
-      }
-      // One word divides as a `u64`, one hardware division, as one limb does in `div_rem_limb`, and
-      // a value of no words as the word zero: neither takes a reciprocal.
-      if words <= 1 {
-        let low = word(value, 0);
-        let mut quotient = [0; N];
-        set_word(&mut quotient, 0, low / divisor);
-        return (quotient, low % divisor);
-      }
-      let shift = divisor.leading_zeros();
-      let d = divisor << shift;
-      let v = $crate::int::unsigned::b64::reciprocal(d);
-      let mut quotient = [0; N];
-      let mut high = word(value, words - 1);
-      // The bits that the shift moves out of the top word start the remainder.
-      let mut remainder = if shift == 0 {
-        0
-      } else {
-        high >> (u64::BITS - shift)
-      };
-      let mut k = words;
-      while k > 0 {
-        k -= 1;
-        let low = if k > 0 { word(value, k - 1) } else { 0 };
-        let digit = if shift == 0 {
-          high
-        } else {
-          high << shift | low >> (u64::BITS - shift)
-        };
-        if remainder == 0 {
-          // As in `div_rem_limb_by`: the word alone, which holds the shifted divisor once or not
-          // at all.
-          let once = digit >= d;
-          set_word(&mut quotient, k, once as u64);
-          remainder = if once { digit - d } else { digit };
-        } else {
-          let (digit_quotient, digit_remainder) =
-            $crate::int::unsigned::b64::div_2by1(remainder, digit, d, v);
-          set_word(&mut quotient, k, digit_quotient);
-          remainder = digit_remainder;
+      if const { Limb::BITS == 64 && N <= 16 } {
+        // The fixed quotient and the shifted input have the same word
+        // boundaries. No packing or half-word replacement is needed.
+        let len = significant_limbs(value);
+        if len <= 1 {
+          let low = word(value, 0);
+          let mut quotient = [0; N];
+          set_word(&mut quotient, 0, low / divisor);
+          return (quotient, low % divisor);
         }
-        high = low;
+        let shift = divisor.leading_zeros();
+        let d = (divisor << shift) as Limb;
+        let (q, r) = div_rem_limb_by(value, len, d, shift, $reciprocal(d));
+        return (q, r as u64);
       }
-      (quotient, remainder >> shift)
+      let mut quotient = *value;
+      let words = mag_slice(value).bit_length().div_ceil(64) as usize;
+      let (_, remainder) = div_rem_chunk_assign(&mut quotient, words, divisor);
+      (quotient, remainder)
     }
 
     /// Writes `digit` as the 64-bit word at `index` of `value`, which [`word`] reads, into a value
@@ -3862,35 +3844,28 @@ macro_rules! limb_layer {
       value: &[Limb; N],
       buf: &mut [u8],
     ) -> usize {
-      let mut value = *value;
+      write_digits_owned(*value, buf)
+    }
+
+    const fn write_digits_owned<const N: usize>(mut value: [Limb; N], buf: &mut [u8]) -> usize {
       let mut start = buf.len();
-      // `10^MAX_STEP` as the division takes it, with its reciprocal, a constant.
       let (d, shift, v) = POW10_RECIPROCALS[MAX_STEP as usize - 1];
-      // Divides off `MAX_STEP` digits at a time, least significant first.
-      loop {
-        let (quotient, mut chunk) =
-          div_rem_limb_by(&value, significant_limbs(&value), d, shift, v);
+      let mut len = significant_limbs(&value);
+      // Two significant limbs exceed TEN_POW, so every remainder here
+      // has a nonzero quotient above it and needs all MAX_STEP places.
+      while len > 1 {
+        let (quotient, chunk) = div_rem_limb_by(&value, len, d, shift, v);
         value = quotient;
-        if is_zero(&value) {
-          // The most significant chunk, without leading zeros.
-          loop {
-            start -= 1;
-            buf[start] = b'0' + (chunk % 10) as u8;
-            chunk /= 10;
-            if chunk == 0 {
-              return start;
-            }
-          }
-        }
-        // A less significant chunk has all `MAX_STEP` digits, including its leading zeros.
-        let mut written = 0;
-        while written < MAX_STEP {
-          start -= 1;
-          buf[start] = b'0' + (chunk % 10) as u8;
-          chunk /= 10;
-          written += 1;
+        len = significant_limbs(&value);
+        let mut first = $crate::int::$limb::write_digits(chunk, buf.split_at_mut(start).0);
+        start -= MAX_STEP as usize;
+        while first > start {
+          first -= 1;
+          buf[first] = b'0';
         }
       }
+      let top = if len == 0 { 0 } else { value[0] };
+      $crate::int::$limb::write_digits(top, buf.split_at_mut(start).0)
     }
 
     /// `value * scale + chunk`. Requires a representable result.
@@ -3917,35 +3892,30 @@ macro_rules! limb_layer {
       let mut scale: Limb = 1;
       let mut i = start;
       while i < end {
-        let byte = bytes[i];
-        if byte.is_ascii_digit() {
+        if const { Limb::BITS >= 64 }
+          && scale <= const { (TEN_POW as u128 / 100_000_000) as Limb }
+          && end - i >= 8
+          && let Some(group) = input::decimal_eight_at(bytes, i)
+        {
+          chunk = chunk * (100_000_000u32 as Limb) + group as Limb;
+          scale *= 100_000_000u32 as Limb;
+          i += 8;
+        } else {
+          let byte = bytes[i];
+          i += 1;
+          if !byte.is_ascii_digit() {
+            continue;
+          }
           chunk = chunk * 10 + (byte - b'0') as Limb;
           scale *= 10;
-          if scale == TEN_POW {
-            value = append(&value, scale, chunk);
-            chunk = 0;
-            scale = 1;
-          }
         }
-        i += 1;
+        if scale == TEN_POW {
+          value = append(&value, scale, chunk);
+          chunk = 0;
+          scale = 1;
+        }
       }
       append(&value, scale, chunk)
-    }
-
-    /// The number of digits of `radix` that a `u64` gathers before they are appended: the largest
-    /// `k` with `radix^k <= u64::MAX`, such as 63 for binary, 19 for decimal, 12 for radix 36 and 7
-    /// for radix 256. Requires `2 <= radix <= 256`.
-    #[inline]
-    const fn chunk_digits(radix: u32) -> u32 {
-      u64::MAX.ilog(radix as u64)
-    }
-
-    /// The value of the digit `byte` in `radix`, an ASCII digit or letter of either case below
-    /// `radix`, as `char::to_digit` reads it, or `None` for every other byte. Requires
-    /// `2 <= radix <= 36`.
-    #[inline]
-    const fn digit_value(byte: u8, radix: u32) -> Option<u32> {
-      (byte as char).to_digit(radix)
     }
 
     /// `value * scale + add` modulo `2^(B * N)`, and what carried out of the top limb, which is
@@ -3999,12 +3969,7 @@ macro_rules! limb_layer {
     /// `InvalidDigit`, unless the digits before it already exceed the limit, which is
     /// `PosOverflow`, or `NegOverflow` if `negative`. No digits are zero. Requires
     /// `2 <= radix <= 36` and `limit <= B * N`, and `limit < B * N` if `power`.
-    ///
-    /// The digits are gathered in a `u64` and appended `chunk_digits(radix)` at a time, each chunk
-    /// with one pass over the limbs. Leading zeros (and `_` separators when allowed) are skipped
-    /// first so padded inputs do not scan the limbs. The value only grows with each digit, so the
-    /// limit checked after each chunk and before a byte that is not a digit gives the error that a
-    /// check after each digit gives.
+    #[inline]
     pub(crate) const fn parse_magnitude<const N: usize, const UNDERSCORES: bool>(
       digits: &[u8],
       radix: u32,
@@ -4012,124 +3977,51 @@ macro_rules! limb_layer {
       power: bool,
       negative: bool,
     ) -> Result<[Limb; N], ParseIntError> {
-      let mut i = 0;
-      while i < digits.len() && (digits[i] == b'0' || (UNDERSCORES && digits[i] == b'_')) {
-        i += 1;
-      }
-      if i == digits.len() {
-        return Ok([0; N]);
-      }
-      let per_chunk = chunk_digits(radix);
-      let mut value = [0; N];
-      // The digits since the last append, `radix` to their number, and their number: the first
-      // two stay at most `radix^per_chunk <= u64::MAX`.
-      let (mut chunk, mut scale, mut count) = (0, 1, 0);
-      while i < digits.len() {
-        if UNDERSCORES && digits[i] == b'_' {
-          i += 1;
-          continue;
-        }
-        let digit = match digit_value(digits[i], radix) {
-          Some(digit) => digit,
-          // The digits before the byte decide whether an overflow came first.
-          None => {
-            return match append_chunk(&value, scale, chunk, limit, power) {
-              Some(_) => Err(parse_errors::INVALID_DIGIT),
-              None => Err(parse_errors::overflow(negative)),
-            };
-          }
-        };
-        chunk = chunk * radix as u64 + digit as u64;
-        scale *= radix as u64;
-        count += 1;
-        if count == per_chunk {
-          value = match append_chunk(&value, scale, chunk, limit, power) {
-            Some(value) => value,
-            None => return Err(parse_errors::overflow(negative)),
-          };
-          (chunk, scale, count) = (0, 1, 0);
-        }
-        i += 1;
-      }
-      match append_chunk(&value, scale, chunk, limit, power) {
-        Some(value) => Ok(value),
-        None => Err(parse_errors::overflow(negative)),
-      }
+      let src = input::Input::text(digits, radix, UNDERSCORES);
+      let bound = input::Limit {
+        exponent: limit,
+        inclusive: power,
+        negative,
+      };
+      read_inline(src, bound, None)
     }
 
     /// Parses `src`, an optional `+` and the digits of `radix`, as a value of `bits` bits, with the
     /// errors of the native `from_str_radix`: `Empty` for no bytes, `InvalidDigit` for a lone sign,
     /// and those of [`parse_magnitude`] for the digits. A `-` is a byte that is not a digit, as for
     /// the native unsigned integers. Requires `2 <= radix <= 36` and `bits <= B * N`.
+    #[inline]
     pub(crate) const fn from_str_radix_bits<const N: usize>(
       src: &[u8],
       radix: u32,
       bits: u32,
     ) -> Result<[Limb; N], ParseIntError> {
-      match src {
-        [] => Err(parse_errors::EMPTY),
-        [b'+' | b'-'] => Err(parse_errors::INVALID_DIGIT),
-        [b'+', digits @ ..] => parse_magnitude::<N, false>(digits, radix, bits, false, false),
-        digits => parse_magnitude::<N, false>(digits, radix, bits, false, false),
-      }
+      let (input, _) = match input::Input::string(src, radix, bits, false) {
+        Ok(parts) => parts,
+        Err(e) => return Err(e),
+      };
+      parse_magnitude::<N, false>(input.bytes, radix, bits, false, false)
     }
 
     /// The integer whose digits in `radix`, a byte each, are `digits`, most significant first if
     /// `big_endian` and least significant first otherwise, as a value of `bits` bits, or `None` if
     /// a digit is not below `radix` or the value is `2^bits` or more. No digits are zero. Requires
     /// `2 <= radix <= 256` and `bits <= B * N`.
-    ///
-    /// The digits are read from the most significant down, whatever the order of the slice,
-    /// skipping leading zeros first, and appended `chunk_digits(radix)` at a time, as
-    /// [`parse_magnitude`] appends them.
+    #[inline]
     pub(crate) const fn checked_read_digits<const N: usize>(
       digits: &[u8],
       big_endian: bool,
       radix: u32,
       bits: u32,
     ) -> Option<[Limb; N]> {
-      let mut i = 0;
-      while i < digits.len() {
-        let digit = if big_endian {
-          digits[i]
-        } else {
-          digits[digits.len() - 1 - i]
-        };
-        if digit != 0 {
-          break;
-        }
-        i += 1;
+      if const { N <= (1024 / Limb::BITS) as usize } && big_endian && radix == 10 {
+        return fixed_decimal_be(digits, bits);
       }
-      if i == digits.len() {
-        return Some([0; N]);
+      let src = input::Input::raw(digits, radix, big_endian);
+      match read_inline(src, input::Limit::new(bits, false, false), None) {
+        Ok(x) => Some(x),
+        Err(_) => None,
       }
-      let per_chunk = chunk_digits(radix);
-      let mut value = [0; N];
-      // The digits since the last append, `radix` to their number, and their number: the first
-      // two stay at most `radix^per_chunk <= u64::MAX`.
-      let (mut chunk, mut scale, mut count) = (0, 1, 0);
-      while i < digits.len() {
-        let digit = if big_endian {
-          digits[i]
-        } else {
-          digits[digits.len() - 1 - i]
-        };
-        if digit as u32 >= radix {
-          return None;
-        }
-        chunk = chunk * radix as u64 + digit as u64;
-        scale *= radix as u64;
-        count += 1;
-        if count == per_chunk {
-          value = match append_chunk(&value, scale, chunk, bits, false) {
-            Some(value) => value,
-            None => return None,
-          };
-          (chunk, scale, count) = (0, 1, 0);
-        }
-        i += 1;
-      }
-      append_chunk(&value, scale, chunk, bits, false)
     }
 
     /// Returns `true` if `value < 2^bits`: every bit at index `bits` or above is zero.
@@ -4959,6 +4851,7 @@ macro_rules! limb_layer {
     }
 
     /// `value` in limbs. Requires `value < 2^(B * N)`.
+    #[cfg(test)]
     const fn from_u32<const N: usize>(value: u32) -> [Limb; N] {
       let mut limbs = [0; N];
       let mut rest = value;
@@ -4988,75 +4881,430 @@ macro_rules! limb_layer {
     /// `floor(log10(2) * 2^64)`.
     const LOG10_2: u128 = 0x4d10_4d42_7de7_fbcc;
 
-    /// The base-10 logarithm of `value` rounded down, or `None` for zero.
-    pub(crate) const fn checked_ilog10<const N: usize>(value: &[Limb; N]) -> Option<u32> {
-      let log2 = match checked_ilog2(value) {
-        Some(log2) => log2,
-        None => return None,
-      };
-      // With `e = floor(log2 * log10(2))`, `10^e <= 2^log2 <= value < 2^(log2 + 1) < 10^(e + 2)`,
-      // so the logarithm is `e` or `e + 1`. The estimate is `e` or `e - 1`: the error of `LOG10_2`
-      // times `log2 < 2^32` is below `2^-32`. No more than two products by powers of ten correct
-      // it, and none divides.
-      let mut log = ((log2 as u128 * LOG10_2) >> 64) as u32;
-      while matches!(checked_mul_pow10(&one(), log + 1), Some(power) if le(&power, value)) {
-        log += 1;
-      }
-      Some(log)
+    /// If e is the top bit, the value lies in `[2^e, 2^(e+1))`. The upper bound
+    /// is strict, so subtract one before discarding the fractional bits. The
+    /// interval has length less than log10(2) + 2^-31, hence at most one boundary.
+    const fn decimal_interval(e: u32) -> (u32, u32) {
+      let e = e as u128;
+      let low = e * LOG10_2;
+      let high = (e + 1) * (LOG10_2 + 1);
+      ((low >> 64) as u32, ((high - 1) >> 64) as u32)
     }
 
-    /// The logarithm of `value` to the base `base`, rounded down, or `None` if `value` is zero or
-    /// `base` is below 2.
+    /// The least s with `2^s f² >= 64(e + 2f)`. With a one-limb base, f is
+    /// in 1..=127. The largest s is 38, at f = 1 and e = u32::MAX - 1.
+    const fn log_steps(e: u32, f: u32) -> u32 {
+      debug_assert!(f > 0 && f < Limb::BITS && f <= e && e < u32::MAX);
+      let f = f as u64;
+      let below = (64 * (e as u64 + 2 * f) - 1) / (f * f);
+      u64::BITS - below.leading_zeros()
+    }
+
+    /// A lower bound on 2^s log2(x), less than two units below it. The high
+    /// 64 bits of x, padded on the right, represent a mantissa in `[1, 2)`.
+    /// Truncating it loses less than 2^-62 in log2. Each squaring extracts
+    /// one bit and the rounding losses, discounted by 2^(-step), total less
+    /// than 2^-61 including the initial truncation. The tail is below 2^-s.
+    const fn log2_lower(mut h: u64, e: u32, s: u32) -> u128 {
+      debug_assert!(h.leading_zeros() == 0 && s <= 48);
+      let mut v = e as u128;
+      let mut i = 0;
+      while i < s {
+        let p = h as u128 * h as u128;
+        let bit = p >> 127;
+        v = (v << 1) | bit;
+        h = (p >> (63 + bit as u32)) as u64;
+        i += 1;
+      }
+      v
+    }
+
+    /// Scaled logarithm of a positive magnitude with top bit e.
+    const fn scaled_log(value: &[Limb], e: u32, s: u32) -> u128 {
+      let high = window(value, e.saturating_sub(63)) as u64;
+      log2_lower(high << 63u32.saturating_sub(e), e, s)
+    }
+
+    /// Bounds for the integer logarithm when `value >= base >= 2`. From the top
+    /// bits alone, `base^k <= value` implies `fk <= e`, and `base^k < 2^((f+1)k)`.
+    /// Both bit counts fit in u32, so their top indices are below u32::MAX.
+    const fn log_interval(
+      value: &[Limb],
+      base: &[Limb],
+      e: u32,
+      f: u32,
+      refine: bool,
+    ) -> (u32, u32) {
+      debug_assert!(f > 0 && f <= e && e < u32::MAX);
+      if e / 2 < f {
+        return (1, 1);
+      }
+      // When the base occupies half the bits, avoid both divisions.
+      // For f > 1, 2f <= e <= 2f+1 gives e/(f+1) = 1 and e/f = 2.
+      let (mut low, mut high) = if e / 2 == f && f > 1 {
+        (1, 2)
+      } else {
+        (e / (f + 1), e / f)
+      };
+      if refine && low != high {
+        let s = if base.len() == 1 { log_steps(e, f) } else { 48 };
+        let v = scaled_log(value, e, s);
+        let b = scaled_log(base, f, s);
+        // v/(b+2) <= log_base(value) < (v+2)/b. Since b >= f·2^s and
+        // v < (e+1)·2^s, the width 2(1 + v/(b+2))/b is less than
+        // 2(2 + e/f)/(f·2^s) <= 1/32. The upper endpoint is strict.
+        let lower = v / (b + 2);
+        let upper = (v + 1) / b;
+        if lower > low as u128 {
+          low = lower as u32;
+        }
+        if upper < high as u128 {
+          high = upper as u32;
+        }
+        debug_assert!(low <= high && high - low <= 1);
+      }
+      (low, high)
+    }
+
+    /// Decides between `exp - 1` and `exp` by growing 10^exp from its first
+    /// partial chunk. For a non-singleton decimal interval this power fits in
+    /// the input's whole limbs. At a byte boundary rounding up log10(2)
+    /// cannot cross an integer. The interval for 8 log10(2) contains no
+    /// rational with denominator at most 2^29 (the maximum byte count).
+    const fn decimal_log_plain(value: &[Limb], exp: u32, power: &mut [Limb]) -> u32 {
+      let first = 1 + (exp - 1) % MAX_STEP;
+      power[0] = Limb::pow(10, first);
+      let mut len = 1;
+      let mut done = first;
+      while done < exp {
+        let carry = scale_assign(power.split_at_mut(len).0, TEN_POW);
+        if carry != 0 {
+          debug_assert!(len < value.len());
+          power[len] = carry;
+          len += 1;
+        }
+        done += MAX_STEP;
+      }
+      exp - matches!(cmp_slices(power.split_at(len).0, value), Ordering::Greater) as u32
+    }
+
+    /// Tries `a * b` against `value`. Holding the final carry in a limb keeps
+    /// the trial within one array even when the product would need one more.
+    /// All three inputs are positive and trimmed.
+    const fn log_product(
+      out: &mut [Limb],
+      a: &[Limb],
+      b: &[Limb],
+      value: &[Limb],
+    ) -> Option<usize> {
+      let mut len = a.len() + b.len() - 1;
+      if len > value.len() {
+        return None;
+      }
+      let mut carry = mul_limb(out.split_at_mut(a.len()).0, a, b[0]);
+      let mut j = 1;
+      while j < b.len() {
+        out[a.len() + j - 1] = carry;
+        carry = mul_limb_add(part_mut(out, j, a.len()), a, b[j]);
+        j += 1;
+      }
+      if carry != 0 {
+        if len == value.len() {
+          return None;
+        }
+        out[len] = carry;
+        len += 1;
+      }
+      if len == value.len() && is_below(value, 0, out.split_at(len).0) {
+        None
+      } else {
+        Some(len)
+      }
+    }
+
+    const LOG_FIXED_LIMBS: usize = (1024 / Limb::BITS) as usize;
+
+    /// The largest power of `base >= 2` that fits in a limb, and its exponent.
+    #[inline]
+    const fn log_group(base: Limb) -> (Limb, u32) {
+      // The square fits exactly when the upper half of the base is zero.
+      if base >> (Limb::BITS / 2) != 0 {
+        return (base, 1);
+      }
+      let step = Limb::MAX.ilog(base);
+      (base.pow(step), step)
+    }
+
+    /// A one-limb base in at most 1024 bits of storage. Both arrays together
+    /// take at most 256 bytes. The value has at least two significant limbs,
+    /// so the first group always fits. Each success at least doubles the power.
+    #[inline(never)]
+    const fn log_fixed<const N: usize>(value: &[Limb; N], base: Limb) -> u32 {
+      debug_assert!(N <= LOG_FIXED_LIMBS && base >= 2);
+      let (mut factor, mut step) = log_group(base);
+      let mut power = [0; N];
+      power[0] = factor;
+      let mut log = step;
+      loop {
+        match mul_add_limb(&power, factor, 0) {
+          (product, 0) if le(&product, value) => {
+            power = product;
+            log += step;
+          }
+          _ if step > 1 => (factor, step) = (base, 1),
+          _ => return log,
+        }
+      }
+    }
+
+    /// A single-limb base advances by its largest power in a limb until that
+    /// step fails, then by individual factors. The first group always fits
+    /// since the value has at least two limbs. Every success at least doubles
+    /// the power, so the exponent never exceeds the index of the top bit.
+    const fn log_plain<'a>(
+      value: &[Limb],
+      base: &[Limb],
+      mut power: &'a mut [Limb],
+      mut trial: &'a mut [Limb],
+    ) -> u32 {
+      let mut len = base.len();
+      let mut step = 1;
+      if len == 1 {
+        (power[0], step) = log_group(base[0]);
+      } else {
+        copy_limbs(power.split_at_mut(len).0, base);
+      }
+      let group = [power[0]];
+      let mut log = step;
+      loop {
+        let factor: &[Limb] = if step > 1 { &group } else { base };
+        match log_product(trial, power.split_at(len).0, factor, value) {
+          Some(next) => {
+            (power, trial) = (trial, power);
+            len = next;
+            log += step;
+          }
+          None if step > 1 => step = 1,
+          None => return log,
+        }
+      }
+    }
+
+    /// A one-limb base can amortize the shorter estimate as soon as the
+    /// value exceeds 1024 bits. PLAIN must still use the two-array loop.
+    const fn log_binary<const DECIMAL: bool>(n: usize, base_len: usize, t: Thresholds) -> bool {
+      if DECIMAL {
+        return n >= t.log_power;
+      }
+      if base_len == 1 {
+        return n > LOG_FIXED_LIMBS && t.log_power != usize::MAX;
+      }
+      n > LOG_FIXED_LIMBS && n >= t.log_power
+    }
+
+    /// The power takes n limbs. Its product has input length sum at most n+1,
+    /// with at most 5/2 times that many scratch limbs. Below twice the first
+    /// multiplication or squaring threshold the product cannot recurse.
+    const fn log_need<const DECIMAL: bool>(n: usize, t: Thresholds) -> usize {
+      if n < 2 {
+        return 0;
+      }
+      // A one-limb base reaches the binary path first, bounding every base.
+      if !log_binary::<DECIMAL>(n, 1, t) {
+        return if DECIMAL { n } else { n.saturating_mul(2) };
+      }
+      let sum = n.saturating_add(1);
+      let mut need = n.saturating_add(sum);
+      if sum >= smaller(t.karatsuba, t.square_karatsuba).saturating_mul(2) {
+        need = need
+          .saturating_add(sum.saturating_mul(2))
+          .saturating_add(sum / 2);
+      }
+      need
+    }
+
+    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
+    const fn log_arrays<const DECIMAL: bool>(n: usize) -> usize {
+      if !log_binary::<DECIMAL>(n, 1, THRESHOLDS) {
+        if DECIMAL { 1 } else { 2 }
+      } else if log_need::<DECIMAL>(n, THRESHOLDS) <= n.saturating_mul(3) {
+        3
+      } else {
+        5
+      }
+    }
+
+    /// A plain comparison at the second power needs just the square.
+    const fn log_work<const DECIMAL: bool>(
+      n: usize,
+      base_len: usize,
+      high: u32,
+      t: Thresholds,
+    ) -> usize {
+      if !DECIMAL && !log_binary::<false>(n, base_len, t) {
+        let len = if high == 2 { base_len } else { n };
+        len.saturating_mul(2)
+      } else {
+        log_need::<DECIMAL>(n, t)
+      }
+    }
+
+    /// The interval has not decided the result. On the binary path `high` is
+    /// the only remaining boundary. Equality belongs to the higher exponent.
+    const fn log_in<const DECIMAL: bool>(
+      value: &[Limb],
+      base: &[Limb],
+      low: u32,
+      high: u32,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> u32 {
+      let n = value.len();
+      debug_assert!(work.len() >= log_work::<DECIMAL>(n, base.len(), high, t));
+      if log_binary::<DECIMAL>(n, base.len(), t) {
+        debug_assert!(low < high && high - low == 1);
+        let (power, scratch) = work.split_at_mut(n);
+        return high - pow_le_in(power, base, high, value, scratch, t).is_none() as u32;
+      }
+      if DECIMAL {
+        return decimal_log_plain(value, high, work);
+      }
+      if high == 2 {
+        // The value is at least the base. A single square decides 1 or 2.
+        let square = work.split_at_mut(2 * base.len()).0;
+        square_basecase(square, base);
+        let len = slice_significant(square);
+        return 2 - matches!(cmp_slices(square.split_at(len).0, value), Ordering::Greater) as u32;
+      }
+      let (power, trial) = work.split_at_mut(n);
+      log_plain(value, base, power, trial)
+    }
+
+    // Separate frames keep the full arrays off the short-operand buffer's path.
+    #[inline(never)]
+    const fn decimal_log_single<const N: usize>(value: &[Limb], high: u32) -> u32 {
+      decimal_log_plain(value, high, &mut [0; N])
+    }
+
+    #[inline(never)]
+    const fn log_single_arrays<const N: usize>(value: &[Limb], base: &[Limb]) -> u32 {
+      log_plain(value, base, &mut [0; N], &mut [0; N])
+    }
+
+    $crate::int::limb_layer::work_shells! {
+      in self;
+
+      /// The base-10 logarithm rounded down, or `None` for zero.
+      const fn checked_ilog10;
+
+      /// The decimal logarithm with working space placed according to `place`.
+      fn checked_ilog10_at;
+
+      entry<const N: usize>(value: &[Limb; N]) {
+        let value = trim(value);
+        match value {
+          [] => return None,
+          [word] => return Some(word.ilog10()),
+          _ => {}
+        }
+        let (low, high) = decimal_interval(slice_bits(value) - 1);
+        if low == high {
+          return Some(low);
+        }
+      }
+      body(value: &[Limb], low: u32, high: u32) -> u32 {
+        |work, t| log_in::<true>(value, &[10], low, high, work, t)
+      }
+      need: |t| log_need::<true>(value.len(), t),
+      bound: log_need::<true>,
+      arrays: log_arrays::<true> => 1, 3, 5;
+      single: decimal_log_single::<N>(value, high),
+      budget: 1,
+    }
+
+    /// A short value and a short base in a wide storage both have long runs
+    /// of high zero limbs. Test those four at a time before the final scan.
+    #[inline]
+    const fn log_trim<const N: usize>(value: &[Limb; N]) -> &[Limb] {
+      if const { N <= LOG_FIXED_LIMBS } {
+        return trim(value);
+      }
+      let mut n = N;
+      while n >= 4 && (value[n - 1] | value[n - 2] | value[n - 3] | value[n - 4]) == 0 {
+        n -= 4;
+      }
+      let head = value.split_at(n).0;
+      head.split_at(slice_significant(head)).0
+    }
+
+    $crate::int::limb_layer::work_shells! {
+      in self;
+
+      /// The logarithm in a trimmed base other than ten.
+      const fn checked_log_other;
+
+      /// The runtime form with working space placed according to `place`.
+      fn checked_log_other_at;
+
+      entry<const N: usize>(array: &[Limb; N], base: &[Limb]) {
+        let value = log_trim(array);
+        if base.is_empty() || slice_is_one(base) || value.is_empty() {
+          return None;
+        }
+        if matches!(cmp_slices(value, base), Ordering::Less) {
+          return Some(0);
+        }
+        if value.len() == 1 {
+          return Some(value[0].ilog(base[0]));
+        }
+        let f = MagSlice::<false>::plain(base).bit_length() - 1;
+        let power_of_two = slice_trailing_zeros(base) == f;
+        if const { N <= LOG_FIXED_LIMBS } && base.len() == 1 && !power_of_two {
+          return Some(log_fixed(array, base[0]));
+        }
+        let e = MagSlice::<false>::plain(value).bit_length() - 1;
+        if power_of_two {
+          return Some(e / f);
+        }
+        let refine = log_binary::<false>(value.len(), base.len(), THRESHOLDS);
+        let (low, high) = log_interval(value, base, e, f, refine);
+        if low == high {
+          return Some(low);
+        }
+      }
+      body(value: &[Limb], base: &[Limb], low: u32, high: u32) -> u32 {
+        |work, t| log_in::<false>(value, base, low, high, work, t)
+      }
+      need: |t| log_work::<false>(value.len(), base.len(), high, t),
+      bound: log_need::<false>,
+      arrays: log_arrays::<false> => 2, 3, 5;
+      single: log_single_arrays::<N>(value, base),
+      budget: 2,
+    }
+
+    /// The logarithm rounded down, or `None` for zero or a base below two.
     pub(crate) const fn checked_ilog<const N: usize>(
       value: &[Limb; N],
       base: &[Limb; N],
     ) -> Option<u32> {
-      let (log2, base_log2) = match (checked_ilog2(value), checked_ilog2(base)) {
-        (Some(log2), Some(base_log2)) if base_log2 >= 1 => (log2, base_log2),
-        _ => return None,
-      };
-      if matches!(cmp(value, base), Ordering::Less) {
-        return Some(0);
+      let base = log_trim(base);
+      if matches!(base, [10]) {
+        checked_ilog10(value)
+      } else {
+        checked_log_other(value, base)
       }
-      // A power of two, `2^k`: the logarithm `m` has `k * m <= log2 < k * (m + 1)`.
-      if eq(base, &pow2(base_log2)) {
-        return Some(log2 / base_log2);
-      }
-      let mut ten = [0; N];
-      ten[0] = 10;
-      if eq(base, &ten) {
-        return checked_ilog10(value);
-      }
-      // The power of the base reached, and its exponent, the logarithm once no further product
-      // stays at most `value`.
-      let mut power = one::<N>();
-      let mut log = 0;
-      if base_log2 < Limb::BITS {
-        // A base of one limb, `b`, which is neither 2 nor 10 here: products by `b^m`, the largest
-        // power of `b` in a limb, and then by `b`, each a product by one limb.
-        let b = base[0];
-        let m = Limb::MAX.ilog(b);
-        let (mut factor, mut exp) = (b.pow(m), m);
-        loop {
-          match mul_add_limb(&power, factor, 0) {
-            (product, 0) if le(&product, value) => {
-              power = product;
-              log += exp;
-            }
-            _ if exp > 1 => (factor, exp) = (b, 1),
-            _ => return Some(log),
-          }
-        }
-      }
-      // A wider base, of at least `B` bits: at most `N` products.
-      loop {
-        match overflowing_mul(&power, base) {
-          (product, false) if le(&product, value) => {
-            power = product;
-            log += 1;
-          }
-          _ => return Some(log),
-        }
+    }
+
+    pub(crate) fn checked_ilog_at<const N: usize>(
+      value: &[Limb; N],
+      base: &[Limb; N],
+      place: Work,
+    ) -> Option<u32> {
+      let base = log_trim(base);
+      if matches!(base, [10]) {
+        checked_ilog10_at(value, place)
+      } else {
+        checked_log_other_at(value, base, place)
       }
     }
 
@@ -5397,6 +5645,12 @@ macro_rules! limb_layer {
       let shift = divisor.leading_zeros();
       let d = divisor << shift;
       let v = $reciprocal(d);
+      div_rem_by_in_place(value, d, shift, v)
+    }
+
+    /// Divides a nonempty prefix by a precomputed normalized divisor.
+    const fn div_rem_by_in_place(value: &mut [Limb], d: Limb, shift: u32, v: Limb) -> Limb {
+      let len = value.len();
       let mut remainder = if shift == 0 {
         0
       } else {
@@ -8219,9 +8473,9 @@ macro_rules! limb_layer {
     /// The matrix `m` has no negative entry and determinant one, `(a; b) = m * (a'; b')`, so that
     /// `x * b + y * a` stays the other operand and `x` and `y` still have as many limbs as it has.
     /// Two equal values end in the order that Euclid's algorithm leaves them, which the matrix
-    /// tells: only its coefficients have the bounds of `bezout_coefficients`. Requires `an` limbs of
-    /// `a` and of `b`, zero above the second value, and `coseq_hgcd_step_need_upto` of `step_work`
-    /// for the larger of `an` and the limbs of `x`.
+    /// tells: only its coefficients have the bounds of `bezout_coefficients`. Requires `an` limbs
+    /// of `a` and of `b`, zero above the second value, and `coseq_hgcd_step_need_upto` of
+    /// `step_work` for the larger of `an` and the limbs of `x`.
     const fn extended_gcd_long_steps(
       a: &mut [Limb],
       b: &mut [Limb],
@@ -9924,67 +10178,526 @@ macro_rules! limb_layer {
       }
     }
 
-    /// The square root of `value`, rounded down.
-    pub(crate) const fn isqrt<const N: usize>(value: &[Limb; N]) -> [Limb; N] {
-      let log2 = match checked_ilog2(value) {
-        Some(log2) => log2,
-        None => return [0; N],
-      };
-      if log2 < Limb::BITS {
-        let mut root = [0; N];
-        root[0] = value[0].isqrt();
-        return root;
-      }
-      // Newton's method from above the root: `(2^(log2 / 2 + 1))^2 >= 2^(log2 + 1) > value`. Each
-      // step `x - ceil((x - q) / 2)`, which is `floor((x + q) / 2)` for `q = floor(value / x)`,
-      // leaves `x` at or above the root and decreases it while it is above, so the first `x` with
-      // `q >= x` is the root.
-      let mut x = pow2::<N>(log2 / 2 + 1);
-      loop {
-        let quotient = div_rem(value, &x).0;
-        if le(&x, &quotient) {
-          return x;
+    /// Divides `a` by a normalized `d`, returning the top quotient bit. The lower quotient
+    /// limbs go to `q` and the remainder to the low `d.len()` limbs of `a`.
+    const fn div_normalized(
+      q: &mut [Limb],
+      a: &mut [Limb],
+      d: &[Limb],
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> Limb {
+      let n = d.len();
+      debug_assert!(n != 0 && d[n - 1].leading_zeros() == 0 && a.len() == n + q.len());
+      if q.is_empty() {
+        if is_below(a, 0, d) {
+          return 0;
         }
-        let gap = overflowing_sub(&overflowing_sub(&x, &quotient).0, &one()).0;
-        x = overflowing_sub(&overflowing_sub(&x, &shr(&gap, 1)).0, &one()).0;
+        subtract_at(a, 0, d);
+        return 1;
       }
-    }
-
-    /// The square root of `value`, rounded down, which every unsigned value has.
-    #[inline]
-    pub(crate) const fn checked_isqrt<const N: usize>(value: &[Limb; N]) -> Option<[Limb; N]> {
-      Some(isqrt(value))
-    }
-
-    /// The `n`th root of `value`, rounded down. Requires `n >= 1`.
-    pub(crate) const fn nth_root<const N: usize>(value: &[Limb; N], n: u32) -> [Limb; N] {
-      let log2 = match checked_ilog2(value) {
-        Some(log2) => log2,
-        None => return [0; N],
-      };
       if n == 1 {
-        return *value;
+        let r = div_rem_limb_in_place(a, d[0]);
+        let top = a[q.len()];
+        copy_limbs(q, a.split_at(q.len()).0);
+        a[0] = r;
+        return top;
       }
-      // `value < 2^(log2 + 1) <= 2^n`.
-      if n > log2 {
-        return one();
+      let v = reciprocal_pair(d[n - 1], d[n - 2]);
+      if n >= t.division_halves && q.len() >= t.division_halves
+        && (t.division_halves >= THRESHOLDS.division_halves
+          || divide_by_halves_need(a.len(), n, t) <= work.len())
+      {
+        return divide_by_halves(q, a, d, v, work, t);
       }
-      // `n <= log2 < B * N`.
-      let degree = from_u32::<N>(n);
-      // Newton's method from above the root, as in `isqrt`: `x0^n >= 2^(log2 + 1) > value`, and
-      // each step is `floor(((n - 1) * x + q) / n)`, written as `x - (x - q - 1) / n - 1`.
-      let mut x = pow2::<N>(log2 / n + 1);
-      loop {
-        // `value / x^(n - 1)`, which is zero when the power has more bits than `value`. With
-        // `2 <= n <= log2`, `x <= 2^log2 < 2^(log2 + 1)`, the width that the power takes.
-        let (power, overflow) = overflowing_pow_bits(&x, n - 1, log2 + 1);
-        let quotient = if overflow {
-          [0; N]
+      let top = divide_schoolbook(a, d, v);
+      copy_limbs(q, a.split_at(n).1);
+      top
+    }
+
+    /// Zimmermann's square root of a normalized input of `2h` limbs. Writes the `h` root
+    /// limbs and leaves `a - s²` in the low `h + 1` input limbs, between zero and `2s`.
+    /// One of the top two input bits must be set.
+    pub(crate) const fn sqrtrem(
+      a: &mut [Limb],
+      s: &mut [Limb],
+      work: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let h = s.len();
+      debug_assert!(h > 0 && a.len() == 2 * h && a[2 * h - 1].leading_zeros() <= 1);
+      if h == 1 {
+        if Limb::BITS == 128 {
+          // The double limb has no native type. Four halves take one extension step.
+          let mut halves = [
+            a[0] as u64,
+            ((a[0] as u128) >> 64) as u64,
+            a[1] as u64,
+            ((a[1] as u128) >> 64) as u64,
+          ];
+          let mut root = [0; 2];
+          $crate::int::unsigned::b64::sqrtrem(
+            &mut halves,
+            &mut root,
+            &mut [0; 2],
+            $crate::int::unsigned::b64::PLAIN,
+          );
+          s[0] = (root[0] as u128 | (root[1] as u128) << 64) as Limb;
+          a[0] = (halves[0] as u128 | (halves[1] as u128) << 64) as Limb;
+          a[1] = halves[2] as Limb;
         } else {
-          div_rem(value, &power).0
+          let pair = (a[1] as u128).wrapping_shl(Limb::BITS) | a[0] as u128;
+          let root = if Limb::BITS <= 32 {
+            (pair as u64).isqrt() as u128
+          } else {
+            pair.isqrt()
+          };
+          let r = pair - root * root;
+          s[0] = root as Limb;
+          a[0] = r as Limb;
+          a[1] = r.wrapping_shr(Limb::BITS) as Limb;
+        }
+        return;
+      }
+
+      // With b = β^l, write the input as (t² + r)b² + a1 b + a0. Normalization
+      // gives 2t >= b. Halving D = rb + a1 first keeps the divisor t normalized.
+      let l = h / 2;
+      let p = h - l;
+      let (q, high) = s.split_at_mut(l);
+      sqrtrem(a.split_at_mut(2 * l).1, high, work, t);
+      let window = part_mut(a, l, h + 1);
+      let parity = shr_assign(window, 1);
+      let top = div_normalized(q, window.split_at_mut(h).0, high, work, t);
+      // D = 2tq + u. Restore u by doubling the remainder and putting back D's low bit.
+      let carry = shl_assign(window.split_at_mut(p).0, 1);
+      window[p] = carry;
+      window[0] |= parity;
+
+      // For S = tb + q the residual is ub + a0 - q². If negative, adding 2S - 1
+      // suffices since q² <= b² <= 2tb. Only the low h + 1 limbs of the sum survive.
+      let r = a.split_at_mut(h + 1).0;
+      if top != 0 {
+        // r = 2t in the high subproblem gives q = b, u = a1 and a negative
+        // residual. Install S - 1 directly, even when S itself needs another bit.
+        let mut i = 0;
+        while i < l {
+          q[i] = Limb::MAX;
+          i += 1;
+        }
+        decrement(r.split_at_mut(2 * l).1);
+      } else {
+        let (squared, scratch) = work.split_at_mut(2 * l);
+        square(squared, q, scratch, t);
+        if !sub_assign(r, squared) {
+          return;
+        }
+        decrement(s);
+      }
+      add_assign(r, s);
+      add_assign(r, s);
+      increment(r, 1);
+    }
+
+    /// The normalized input, then the maximum of the division and square regions of
+    /// every extension. Each subproblem uses the high limbs of the same input.
+    const fn sqrt_need(n: usize, t: Thresholds) -> usize {
+      if n <= (128 / Limb::BITS) as usize {
+        return 0;
+      }
+      let mut h = n.div_ceil(2);
+      let input = h.saturating_mul(2);
+      let mut scratch = 0;
+      while h > 1 {
+        let l = h / 2;
+        if l >= t.division_halves {
+          scratch = larger(scratch, divide_by_halves_need(h, h - l, t));
+        }
+        scratch = larger(scratch, (2 * l).saturating_add(square_need(l, t)));
+        h -= l;
+      }
+      input.saturating_add(scratch)
+    }
+
+    const fn sqrt_in(out: &mut [Limb], value: &[Limb], work: &mut [Limb], t: Thresholds) {
+      let n = value.len();
+      let h = n.div_ceil(2);
+      let (input, scratch) = work.split_at_mut(2 * h);
+      // Pad odd counts at the high end before rounding the normalizing shift down
+      // to an even number. The shift can include a whole limb.
+      let shift = (value[n - 1].leading_zeros() + (n % 2) as u32 * Limb::BITS) & !1;
+      let whole = (shift / Limb::BITS) as usize;
+      input[0] = 0;
+      let carry = shift_left_into(input.split_at_mut(whole).1, value, n, shift % Limb::BITS);
+      debug_assert!(whole + n == input.len() && carry == 0);
+      let (root, rest) = out.split_at_mut(h);
+      sqrtrem(input, root, scratch, t);
+      // floor(floor(sqrt(v * 4^c)) / 2^c) = floor(sqrt(v)).
+      if shift != 0 {
+        shr_assign(root, shift / 2);
+      }
+      clear(rest);
+    }
+
+    /// The length of `base^exp` in `power`, or `None` if it exceeds `cap`. Both operands
+    /// are positive and trimmed. `power` holds `cap.len()` limbs. The product occupies
+    /// at most one more, followed by multiplication scratch.
+    const fn pow_le_in(
+      power: &mut [Limb],
+      base: &[Limb],
+      exp: u32,
+      cap: &[Limb],
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> Option<usize> {
+      let m = slice_bits(cap);
+      let b = slice_bits(base);
+      debug_assert!(b > 0 && m > 0 && power.len() == cap.len());
+      if exp == 0 {
+        power[0] = 1;
+        return Some(1);
+      }
+      // The leading bit alone can prove excess, without computing a wrapped power.
+      let least = (b - 1) as u64 * exp as u64;
+      if least >= m as u64 {
+        return None;
+      }
+      if slice_trailing_zeros(base) == b - 1 {
+        let at = (least / Limb::BITS as u64) as usize;
+        clear(power.split_at_mut(at).0);
+        power[at] = 1 << (least as u32 % Limb::BITS);
+        return Some(at + 1);
+      }
+      if matches!(cmp_slices(base, cap), Ordering::Greater) {
+        return None;
+      }
+      let mut len = base.len();
+      copy_limbs(power.split_at_mut(len).0, base);
+      let mut bit = exp.ilog2();
+      while bit > 0 {
+        bit -= 1;
+        let mut squaring = true;
+        loop {
+          let a = power.split_at(len).0;
+          let rhs = if squaring { a } else { base };
+          // The product has at least the sum of the bit lengths less one. When it
+          // could fit, the sum of the limb counts is at most cap.len() + 1.
+          if slice_bits(a) as u64 + slice_bits(rhs) as u64 > m as u64 + 1 {
+            return None;
+          }
+          let (product, scratch) = work.split_at_mut(len + rhs.len());
+          // The linear scratch bound applies at the production thresholds. With
+          // lowered thresholds the fixed evaluation limbs of a Toom split can dominate.
+          let kernels = if t.karatsuba < THRESHOLDS.karatsuba {
+            let need = if squaring {
+              square_need(len, t)
+            } else {
+              multiply_need(len, base.len(), t)
+            };
+            fitting(need, scratch.len(), t)
+          } else {
+            t
+          };
+          if squaring {
+            square(product, a, scratch, kernels);
+          } else {
+            multiply(product, a, base, scratch, kernels);
+          }
+          len = slice_significant(product);
+          let result = product.split_at(len).0;
+          if matches!(cmp_slices(result, cap), Ordering::Greater) {
+            return None;
+          }
+          copy_limbs(power.split_at_mut(len).0, result);
+          if !squaring || exp >> bit & 1 == 0 {
+            break;
+          }
+          squaring = false;
+        }
+      }
+      Some(len)
+    }
+
+    /// Working space for a lift on n limbs. The shifted prefix and power use n+1
+    /// and n. Beside them a product needs at most n+1 limbs plus 5/2 times that
+    /// many scratch limbs. For division by d limbs the quotient and scratch use
+    /// n-d+1 plus at most 7d/2. The prefix and power are normalized in place.
+    const fn nth_root_need(n: usize, t: Thresholds) -> usize {
+      if n <= (128 / Limb::BITS) as usize {
+        return 0;
+      }
+      let plain = n.saturating_mul(3).saturating_add(2);
+      if n.saturating_add(1) < smaller(t.karatsuba, t.square_karatsuba).saturating_mul(2)
+        && n.saturating_add(1) < t.division_halves.saturating_mul(2)
+      {
+        plain
+      } else {
+        let sum = n.saturating_add(1);
+        plain
+          .saturating_add(sum.saturating_mul(2))
+          .saturating_add(sum / 2)
+      }
+    }
+
+    /// Divides the n significant limbs of `a` by `d`, with one spare high limb of
+    /// `a`. Both are positive, `a >= d`. Returns the number of quotient limbs.
+    const fn root_quotient(
+      a: &mut [Limb],
+      d: &mut [Limb],
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> usize {
+      let n = a.len() - 1;
+      let (q, scratch) = work.split_at_mut(n - d.len() + 1);
+      let shift = d[d.len() - 1].leading_zeros();
+      let mut nn = n;
+      if shift != 0 {
+        shl_assign(d, shift);
+        let carry = shl_assign(a.split_at_mut(n).0, shift);
+        if carry != 0 {
+          a[n] = carry;
+          nn += 1;
+        }
+      }
+      let low = nn - d.len();
+      let top = div_normalized(q.split_at_mut(low).0, a.split_at_mut(nn).0, d, scratch, t);
+      if nn == n {
+        q[low] = top;
+      } else {
+        debug_assert!(top == 0, "the normalization carry is below the divisor");
+      }
+      slice_significant(q)
+    }
+
+    /// Divides the Newton gap by the degree, which can exceed one limb.
+    const fn divide_gap(gap: &mut [Limb], degree: u32) {
+      if degree as Limb as u32 == degree {
+        div_rem_limb_in_place(gap, degree as Limb);
+      } else {
+        // Only 8- and 16-bit limbs reach here. The remainder has at most 32 bits.
+        let mut rest = 0u64;
+        let mut i = gap.len();
+        while i > 0 {
+          i -= 1;
+          let pair = rest.wrapping_shl(Limb::BITS) | gap[i] as u64;
+          gap[i] = (pair / degree as u64) as Limb;
+          rest = pair % degree as u64;
+        }
+      }
+    }
+
+    const fn scalar_root(value: u128, degree: u32) -> u128 {
+      if degree == 2 {
+        if value <= u64::MAX as u128 {
+          (value as u64).isqrt() as u128
+        } else {
+          value.isqrt()
+        }
+      } else if value <= u64::MAX as u128 {
+        $crate::int::u64::nth_root(value as u64, degree) as u128
+      } else {
+        $crate::int::u128::nth_root(value, degree)
+      }
+    }
+
+    /// Writes the low limbs of `value` and zeroes the rest.
+    const fn write_scalar_root(out: &mut [Limb], mut value: u128) {
+      let mut i = 0;
+      while i < out.len() && value != 0 {
+        out[i] = value as Limb;
+        value = match value.checked_shr(Limb::BITS) {
+          Some(next) => next,
+          None => 0,
         };
-        if le(&x, &quotient) {
-          return x;
+        i += 1;
+      }
+      clear(out.split_at_mut(i).1);
+    }
+
+    /// Shifts the upper bound by `e` bits. Its destination includes the extra
+    /// bit when the bound is a power of two.
+    const fn lift_seed(x: &mut [Limb], e: u32) {
+      let whole = (e / Limb::BITS) as usize;
+      if whole != 0 {
+        let mut i = x.len();
+        while i > whole {
+          i -= 1;
+          x[i] = x[i - whole];
+        }
+        clear(x.split_at_mut(whole).0);
+      }
+      let bits = e % Limb::BITS;
+      if bits != 0 {
+        shl_assign(x, bits);
+      }
+    }
+
+    /// Bits omitted from the root and whether to take a second Newton step.
+    /// Requires `m > 128`, `k >= 3` and `r = ceil(m/k)`.
+    /// For real root ρ and positive error δ, the next error before rounding is
+    /// at most (k-1)δ²/(2x) < δ²/2^p, by expanding (1-δ/x)^k to second order.
+    /// Here p = 1 + (m-1)/k - ceil(log2(k-1)), since ρ >= 2^((m-1)/k).
+    /// Starting within 2^e, the error is below one after one step for 2e <= p,
+    /// or after two for 4e <= 3p. Use two only to reach a scalar child directly.
+    const fn root_plan(m: u32, r: u32, k: u32) -> (u32, bool) {
+      let c = (k - 2).ilog2() + 1;
+      // Saving just one bit costs a power and quotient in place of one bit trial.
+      if r < c + 4 {
+        return (0, false);
+      }
+      let one = (r - c) / 2;
+      if m - k * one > 128 {
+        // Retaining the fraction of p can bring the child down to a scalar.
+        let two = (3 * (m - 1 - (c - 1) * k) as u64 / (4 * k as u64)) as u32;
+        if m - k * two <= 128 {
+          return (two, true);
+        }
+      }
+      (one, false)
+    }
+
+    /// One Newton step from `X = x << shift`, returning true if X is already the
+    /// floor. The dividend is `v >> (shift*(k-1))`, with one spare high limb. Thus
+    /// dividing by x^(k-1) gives exactly floor(v / X^(k-1)).
+    const fn root_step(
+      x: &mut [Limb],
+      shift: u32,
+      k: u32,
+      dividend: &mut [Limb],
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> bool {
+      let n = dividend.len() - 1;
+      let prefix = dividend.split_at(n).0;
+      let base = x.split_at(slice_significant(x)).0;
+      // The divisor fits. For X > ρ, (k-1)(X-ρ) <= (k-1)2^e <= ρ
+      // since the omitted count e is at most r-c-1. Thus
+      // (ρ/X)^(k-1) >= 1 - (k-1)(X-ρ)/X >= 1/k and ρ >= k.
+      if n <= (128 / Limb::BITS) as usize {
+        debug_assert!(shift > 0);
+        let y = slice_to_u128(base);
+        let upper = y << shift;
+        let q = slice_to_u128(prefix) / y.pow(k - 1);
+        debug_assert!(q < upper);
+        write_scalar_root(x, upper - 1 - (upper - 1 - q) / k as u128);
+        return false;
+      }
+      let (power, scratch) = work.split_at_mut(n);
+      let d = pow_le_in(power, base, k - 1, prefix, scratch, t)
+        .expect("the Newton divisor fits the shifted dividend");
+      let qn = root_quotient(dividend, power.split_at_mut(d).0, scratch, t);
+      let q = scratch.split_at(qn).0;
+      if shift == 0 && !matches!(cmp_slices(base, q), Ordering::Greater) {
+        return true;
+      }
+      if shift != 0 {
+        lift_seed(x, shift);
+        debug_assert!(matches!(
+          cmp_slices(x.split_at(slice_significant(x)).0, q), Ordering::Greater
+        ));
+      }
+      // floor(((k-1)X + q) / k) without a wide sum. AM-GM keeps the
+      // iterate at or above the floor of ρ.
+      let gap = power.split_at_mut(x.len()).0;
+      copy_limbs(gap, x);
+      sub_assign(gap, q);
+      decrement(gap);
+      let len = slice_significant(gap);
+      divide_gap(gap.split_at_mut(len).0, k);
+      sub_assign(x, gap);
+      decrement(x);
+      false
+    }
+
+    /// Root of the m-bit prefix `value >> offset`, with `degree >= 3`. Each child
+    /// gets the same workspace. On entry `out` is zero, with room for the upper
+    /// bound as well as the root.
+    const fn root_lift(
+      out: &mut [Limb],
+      value: MagSlice<'_, true>,
+      offset: u32,
+      m: u32,
+      degree: u32,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let n = m.div_ceil(Limb::BITS) as usize;
+      let r = m.div_ceil(degree);
+      let x = out.split_at_mut((r / Limb::BITS) as usize + 1).0;
+      if m <= 128 {
+        let prefix = work.split_at_mut(n).0;
+        shift_right_mag(prefix, value, offset);
+        write_scalar_root(x, scalar_root(slice_to_u128(prefix), degree));
+        return;
+      }
+
+      let (e, twice) = root_plan(m, r, degree);
+      // The leading bit is known. At most 34 bits remain to try.
+      if e == 0 {
+        let (prefix, tail) = work.split_at_mut(n);
+        shift_right_mag(prefix, value, offset);
+        let (power, scratch) = tail.split_at_mut(n);
+        let mut bit = r - 1;
+        x[(bit / Limb::BITS) as usize] = 1 << (bit % Limb::BITS);
+        while bit != 0 {
+          bit -= 1;
+          let i = (bit / Limb::BITS) as usize;
+          let mask = 1 << (bit % Limb::BITS);
+          x[i] |= mask;
+          let base = x.split_at(slice_significant(x)).0;
+          if pow_le_in(power, base, degree, prefix, scratch, t).is_none() {
+            x[i] ^= mask;
+          }
+        }
+        return;
+      }
+
+      // If the child gives a, then (a+1)^degree exceeds the truncated prefix
+      // by at least one. Thus ρ < (a+1) * 2^e <= ρ + 2^e, even at an exact power.
+      let skip = e * degree;
+      root_lift(x, value, offset + skip, m - skip, degree, work, t);
+      increment(x, 1);
+      // If one more factor of two makes the first division native, move it
+      // from the even multiplier to the shift. This leaves the seed unchanged.
+      let bits = m - skip + e;
+      let shift = if bits > 128 && bits - 128 < degree && x[0] & 1 == 0 {
+        shr_assign(x, 1);
+        e + 1
+      } else {
+        e
+      };
+      // The child has at least c+1 root bits, and at least eleven for
+      // cubes. Even with the extra shift, the dividend has room for r+1 bits.
+      debug_assert!(shift <= r - 2);
+      let drop = shift * (degree - 1);
+      let first = (m - drop).div_ceil(Limb::BITS) as usize;
+      let (short, tail) = work.split_at_mut(first + 1);
+      shift_right_mag(short.split_at_mut(first).0, value, offset + drop);
+      root_step(x, shift, degree, short, tail, t);
+
+      let (dividend, tail) = work.split_at_mut(n + 1);
+      if twice {
+        shift_right_mag(dividend.split_at_mut(n).0, value, offset);
+        if root_step(x, 0, degree, dividend, tail, t) {
+          return;
+        }
+      }
+      // Only the floor and its successor remain. The final power can use
+      // the extra product limb, but needs no quotient.
+      let cap: &[Limb] = if offset == 0 && !value.is_negative() {
+        value.limbs
+      } else {
+        let prefix = dividend.split_at_mut(n).0;
+        shift_right_mag(prefix, value, offset);
+        prefix
+      };
+      let (power, scratch) = tail.split_at_mut(n);
+      let base = x.split_at(slice_significant(x)).0;
+      if pow_le_in(power, base, degree, cap, scratch, t).is_none() {
+        decrement(x);
+      }
+    }
+
         }
         let gap = overflowing_sub(&overflowing_sub(&x, &quotient).0, &one()).0;
         x = overflowing_sub(&overflowing_sub(&x, &div_rem(&gap, &degree).0).0, &one()).0;
