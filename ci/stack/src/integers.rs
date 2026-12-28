@@ -3,6 +3,59 @@
 //! (`operators`); in the heap build on `Box` storages from 256 bits (`box`), and in the
 //! `small-stack` build through the inline operators and traits with `alloc`.
 
+// Only the pointer crosses either boundary for a box. Any inline array in
+// the builder stays in the measured chain. Ordinary + also measures overflow
+// forwarding and is tracked separately.
+macro_rules! linear_rows {
+  ($family:literal, $path:literal, $bits:literal, $ty:ty, $keep:literal) => {
+    probe!($family, $path, "wrapping_add", $bits, l $keep, p $keep;
+      fn(a: &$ty, b: &$ty) <$ty as WrappingOps>::wrapping_add(a, b));
+    probe!($family, $path, "saturating_sub", $bits, l $keep, p $keep;
+      fn(a: &$ty, b: &$ty) <$ty as karat::traits::SaturatingOps>::saturating_sub(a, b));
+    probe!($family, $path, "overflowing_neg", $bits, l $keep, p $keep;
+      fn(a: &$ty) <$ty as karat::traits::OverflowingOps>::overflowing_neg(a));
+    probe!($family, $path, "mask", $bits, l $keep, p $keep;
+      fn(a: &$ty) <$ty as IntegerBits>::isolate_highest_one(a));
+    probe!($family, $path, "not", $bits, l $keep, p $keep; fn(a: &$ty) !a);
+    probe!($family, $path, "xor", $bits, l $keep, p $keep; fn(a: &$ty, b: &$ty) a ^ b);
+    probe!($family, $path, "shr", $bits, l $keep, p $keep;
+      fn(a: &$ty, n: u32) <$ty as IntegerBits>::unbounded_shr(a, n));
+    probe!($family, $path, "rotate", $bits, l $keep, p $keep;
+      fn(a: &$ty, n: u32) <$ty as IntegerBits>::rotate_left(a, n));
+    probe!($family, $path, "reverse", $bits, l $keep, p $keep;
+      fn(a: &$ty) <$ty as IntegerBits>::reverse_bits(a));
+    probe!($family, $path, "swap_bytes", $bits, l $keep, p $keep;
+      fn(a: &$ty) <$ty as karat::traits::IntegerByteOrder>::swap_bytes(a));
+    probe!($family, $path, "midpoint", $bits, l $keep, p $keep;
+      fn(a: &$ty, b: &$ty) <$ty as IntegerMath>::midpoint(a, b));
+    probe!($family, $path, "abs_diff", $bits, l $keep, p $keep;
+      fn(a: &$ty, b: &$ty) <$ty as IntegerMath>::abs_diff(a, b));
+  };
+}
+
+macro_rules! linear {
+  ($path:literal, $bits:literal, $u:ty, $i:ty, $keep:literal) => {
+    linear_rows!("uint", $path, $bits, $u, $keep);
+    linear_rows!("int", $path, $bits, $i, $keep);
+    probe!("uint", $path, "carrying_add", $bits, l $keep, p $keep;
+      fn(a: &$u, b: &$u, c: bool)
+        <$u as karat::traits::UnsignedFixedInteger>::carrying_add(a, b, c));
+    probe!("int", $path, "borrowing_sub", $bits, l $keep, p $keep;
+      fn(a: &$i, b: &$i, c: bool)
+        <$i as karat::traits::SignedFixedInteger>::borrowing_sub(a, b, c));
+    probe!("uint", $path, "add_signed", $bits, l $keep, p $keep;
+      fn(a: &$u, b: &$i) <$u as karat::traits::UnsignedFixedInteger>::overflowing_add_signed(a, b));
+    probe!("int", $path, "sub_unsigned", $bits, l $keep, p $keep;
+      fn(a: &$i, b: &$u) <$i as karat::traits::SignedFixedInteger>::checked_sub_unsigned(a, b));
+    probe!("int", $path, "unsigned_abs", $bits, l $keep, p $keep;
+      fn(a: &$i) <$i as karat::traits::SignedFixedInteger>::unsigned_abs(a));
+    probe!("int", $path, "signum", $bits, l $keep, p $keep;
+      fn(a: &$i) <$i as karat::traits::SignedFixedInteger>::signum(a));
+    probe!("int", $path, "bound", $bits, l $keep, p $keep;
+      fn() <$i as FixedInteger>::min_value());
+  };
+}
+
 macro_rules! text_input {
   ($path:literal, $bits:literal, $u:ty, $i:ty, $keep:literal) => {
     probe!("uint", $path, "parse_radix", $bits, l 1, p $keep;
@@ -171,7 +224,7 @@ mod operators {
 
   use karat::{
     Int, Uint,
-    traits::{CheckedOps, FixedInteger, IntegerMath, UnsignedDigits, WrappingOps},
+    traits::{CheckedOps, FixedInteger, IntegerBits, IntegerMath, UnsignedDigits, WrappingOps},
     typenum::{U64, U128, U256, U512, U1024, U2048, U4096, U8192, U16384, U32768, U65536},
   };
 
@@ -204,6 +257,7 @@ mod operators {
       trait_logarithms!("int", "operators", $bits, $i);
       text_output!("operators", $bits, $u, $i, 1);
       text_input!("operators", $bits, $u, $i, 1);
+      linear!("operators", $bits, $u, $i, 1);
       probe!("uint", "operators", "from_str_radix", $bits, l 1, p 1;
         fn(text: &str) <$u as FixedInteger>::from_str_radix(text, 10));
       probe!("uint", "operators", "from_radix_be", $bits, l 1, p 1;
@@ -290,6 +344,7 @@ mod heap {
       trait_logarithms!("int", "box", $bits, $i);
       text_output!("box", $bits, $u, $i, 0);
       text_input!("box", $bits, $u, $i, 0);
+      linear!("box", $bits, $u, $i, 0);
       probe!("uint", "box", "from_str_radix", $bits, l 1, p 0;
         fn(text: &str) <$u as FixedInteger>::from_str_radix(text, 10));
       probe!("uint", "box", "from_radix_be", $bits, l 1, p 0;
@@ -330,6 +385,26 @@ mod heap {
     16384 => Uint<U16384, Box<[u64; 256]>>;
     32768 => Uint<U32768, Box<[u64; 512]>>;
   }
+}
+
+mod limb_add {
+  use karat::{Uint, traits::WrappingOps, typenum::U65536};
+
+  macro_rules! sample {
+    ($op:literal, $limb:ty, $n:literal) => {
+      #[cfg(any(not(feature = "alloc"), feature = "small-stack"))]
+      probe!("uint", "operators", $op, 65536, l 1, p 1;
+        fn(a: &Uint<U65536, [$limb; $n]>, b: &Uint<U65536, [$limb; $n]>)
+          WrappingOps::wrapping_add(a, b));
+      #[cfg(all(feature = "alloc", not(feature = "small-stack")))]
+      probe!("uint", "box", $op, 65536, l 0, p 0;
+        fn(a: &Uint<U65536, std::boxed::Box<[$limb; $n]>>,
+           b: &Uint<U65536, std::boxed::Box<[$limb; $n]>>) WrappingOps::wrapping_add(a, b));
+    };
+  }
+  sample!("add_l16", u16, 4096);
+  sample!("add_l32", u32, 2048);
+  sample!("add_l128", u128, 512);
 }
 
 // The two packed inputs and the wide-word kernel, at the first tree width

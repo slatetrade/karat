@@ -24,6 +24,10 @@ name = "integers"
 harness = false
 
 [[bench]]
+name = "linear"
+harness = false
+
+[[bench]]
 name = "callers"
 harness = false
 required-features = ["serde", "async-graphql", "postgres-types"]

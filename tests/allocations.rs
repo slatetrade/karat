@@ -382,6 +382,60 @@ fn address<T: ArrayInteger>(value: &T) -> *const T::Array {
   std::ptr::from_ref(value.as_limbs())
 }
 
+// The width ends two bits into the third limb. Compare the entire result, including the
+// spare fourth limb. An equal result must still be independent of the borrowed operands.
+macro_rules! linear_results {
+  ($pointer:ident) => {{
+    type U = Uint<U130, $pointer<[u64; 4]>>;
+    type I = Int<U130, $pointer<[u64; 4]>>;
+    let max = allocates!(1, 0; U::max_value());
+    let min = allocates!(1, 0; I::min_value());
+    let one = allocates!(1, 0; U::one());
+    let minus = allocates!(1, 0; min.signum());
+    assert_eq!(max.to_limbs(), [u64::MAX, u64::MAX, 3, 0]);
+    assert_eq!(min.to_limbs(), [0, 0, u64::MAX - 1, u64::MAX]);
+    assert_eq!(minus.to_limbs(), [u64::MAX; 4]);
+    let saturated = allocates!(1, 0; max.saturating_add(&one));
+    assert_eq!(saturated, max);
+    assert_ne!(address(&saturated), address(&max));
+    let empty = allocates!(1, 0; U::zero());
+    let (zero, carry) = allocates!(1, 0; max.carrying_add(&empty, true));
+    assert!(carry && zero.is_zero());
+    let (hi, overflow) = allocates!(1, 0; min.borrowing_sub(&minus, false));
+    assert!(!overflow);
+    assert_eq!(hi.to_limbs(), [1, 0, u64::MAX - 1, u64::MAX]);
+    let negated = allocates!(1, 0; min.saturating_neg());
+    assert_eq!(negated.to_limbs(), [u64::MAX, u64::MAX, 1, 0]);
+    assert_eq!(allocates!(1, 0; min.abs_diff(&negated)), max);
+    assert_eq!(allocates!(1, 0; min.midpoint(&negated)), I::zero());
+    assert_eq!(allocates!(1, 0; min.unsigned_abs()).to_limbs(), [0, 0, 2, 0]);
+    let sum = allocates!(1, 0; max.checked_add_signed(&min)).unwrap();
+    assert_eq!(sum.to_limbs(), negated.to_limbs());
+    assert_eq!(allocates!(1, 0; min.saturating_sub_unsigned(&one)), min);
+    assert_eq!(allocates!(1, 0; zero.saturating_add_signed(&minus)), zero);
+    assert!(allocates!(0, 0; min.checked_sub_unsigned(&one)).is_none());
+    assert!(allocates!(0, 0; max.checked_signed_diff(&one)).is_none());
+    assert!(allocates!(0, 0; min.checked_shr(130)).is_none());
+    assert!(allocates!(0, 0; one.checked_shl(u32::MAX)).is_none());
+    assert!(allocates!(0, 0; min.shl_exact(1)).is_none());
+    assert!(allocates!(0, 0; minus.shr_exact(1)).is_none());
+    assert_eq!(allocates!(1, 0; min.shr_exact(129)).unwrap(), minus);
+    assert_eq!(allocates!(1, 0; minus.shl_exact(129)).unwrap(), min);
+    assert_eq!(allocates!(1, 0; min.unbounded_shr(u32::MAX)), minus);
+    assert_eq!(allocates!(1, 0; one.reverse_bits()).to_limbs(), [0, 0, 2, 0]);
+    assert_eq!(allocates!(1, 0; min.rotate_left(1)).to_limbs(), [1, 0, 0, 0]);
+    assert_eq!(allocates!(1, 0; min.isolate_lowest_one()), min);
+    assert_eq!(allocates!(1, 0; &one ^ &max), allocates!(1, 0; !&one));
+    assert_eq!(allocates!(1, 0; &one | &max), max);
+    assert_eq!(allocates!(1, 0; &max & &one), one);
+    let wrapped = Wrapping(max);
+    let addend = Wrapping(one);
+    assert_eq!(allocates!(1, 0; &wrapped + &addend).0, zero);
+    let saturated = Saturating(min);
+    assert_eq!(allocates!(1, 0; -&saturated).0, negated);
+  }};
+}
+
 /// The digits of `2^256` in the radix 256, most significant first: one more than the largest value
 /// of 256 bits.
 const OVER_BE: [u8; 33] = {
@@ -583,6 +637,20 @@ mod boxed {
 
   /// The non-zero integer over `BoxedInt`.
   type BoxedNonZeroInt = NonZeroInt<U256, Box<[u64; 4]>>;
+
+  #[test]
+  fn linear_rows_fill_the_returned_box() {
+    linear_results!(Box);
+    let mut a = boxed_int(7);
+    let before = address(&a);
+    allocates!(0, 0; a.set_bit(255, true));
+    assert_eq!(before, address(&a));
+    assert!(a.is_negative());
+    assert_panics_without_allocating(|| a.set_bit(256, false));
+    assert_eq!(before, address(&a));
+    let swapped = allocates!(1, 0; a.swap_bytes());
+    assert_eq!(swapped.to_limbs(), [128, 0, 0, 7 << 56]);
+  }
 
   /// The boxed unsigned integer of `value`, observed.
   fn boxed(value: u64) -> Boxed {
@@ -1824,6 +1892,20 @@ macro_rules! shared_storage {
 
       /// The non-zero integer over `SharedInt`.
       type SharedNonZeroInt = NonZeroInt<U256, $pointer<[u64; 4]>>;
+
+      #[test]
+      fn linear_rows_fill_a_fresh_shared_result() {
+        linear_results!($pointer);
+        let mut a = shared_int(7);
+        let witness = a.clone();
+        allocates!(1, 0; a.set_bit(255, true));
+        assert_ne!(address(&a), address(&witness));
+        assert_eq!(witness.to_limbs(), [7, 0, 0, 0]);
+        assert!(a.is_negative());
+        assert_panics_without_allocating(|| a.set_bit(256, false));
+        let swapped = allocates!(1, 0; a.swap_bytes());
+        assert_eq!(swapped.to_limbs(), [128, 0, 0, 7 << 56]);
+      }
 
       /// The shared unsigned integer of `value`, with one owner, observed.
       fn shared(value: u64) -> Shared {
@@ -3243,6 +3325,40 @@ mod working_space {
   type Inline4096 = Uint<U4096, [u64; 64]>;
   type Inline8192 = Uint<U8192, [u64; 128]>;
   type Inline8192Int = Int<U8192, [u64; 128]>;
+
+  // A constant starts with its repeated word and patches just its boundary.
+  // Even beyond the inline limit there is no zeroed allocation request.
+  #[test]
+  fn boxed_constants_use_one_ordinary_allocation() {
+    let before = ZEROED.get();
+    let one = allocates!(1, 0; Boxed256Int::one());
+    let min = allocates!(1, 0; Boxed4096Int::min_value());
+    let max = allocates!(1, 0; Boxed4096Int::max_value());
+    let wide_one = allocates!(1, 0; Boxed65536::one());
+    let all = allocates!(1, 0; Boxed65536::max_value());
+    assert_eq!(ZEROED.get(), before);
+    assert_eq!(one.as_limbs(), &[1, 0, 0, 0]);
+    assert_eq!(min.as_limbs()[63], 1 << 63);
+    assert!(min.as_limbs()[..63].iter().all(|&x| x == 0));
+    assert_eq!(max.as_limbs()[63], u64::MAX >> 1);
+    assert!(max.as_limbs()[..63].iter().all(|&x| x == u64::MAX));
+    assert_eq!(wide_one.as_limbs()[0], 1);
+    assert!(wide_one.as_limbs()[1..].iter().all(|&x| x == 0));
+    assert!(all.as_limbs().iter().all(|&x| x == u64::MAX));
+  }
+
+  #[test]
+  fn linear_results_need_no_work_block() {
+    let all = allocates!(1, 0; Boxed65536::max_value());
+    let one = allocates!(1, 0; Boxed65536::one());
+    let (sum, flag) = allocates!(1, 0; all.overflowing_add(&one));
+    assert!(flag && sum.is_zero());
+    let top = allocates!(1, 0; one.rotate_right(1));
+    assert_eq!(top.highest_one(), Some(65535));
+    assert_eq!(allocates!(1, 0; all.midpoint(&one)), top);
+    assert_eq!(allocates!(1, 0; top.reverse_bits()), one);
+    assert!(allocates!(0, 0; top.shl_exact(1)).is_none());
+  }
 
   const INLINE_WORK: usize = if cfg!(feature = "small-stack") {
     WORK
@@ -5506,6 +5622,17 @@ mod with_num_traits {
 
         fn rounded(text: &str) -> Rounded<HeapDecimal, HalfEven> {
           Rounded::new(decimal(text))
+        }
+
+        #[test]
+        fn setting_integer_constants_keeps_or_replaces_the_owner() {
+          let mut x = smallest();
+          let original = address(&x);
+          allocates!(REPLACED, REPLACED; One::set_one(&mut x));
+          assert_eq!(x.to_limbs(), [1, 0, 0, 0]);
+          assert_eq!(address(&x) == original, REPLACED == 0);
+          allocates!(REPLACED, REPLACED; num_traits::Zero::set_zero(&mut x));
+          assert_eq!(x.to_limbs(), [0; 4]);
         }
 
         /// A Euclidean division builds its quotient and its remainder, and neither for `None` or

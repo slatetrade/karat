@@ -139,7 +139,7 @@ macro_rules! integers {
         Token::new(),
       )?;
       store(input, R::HEAP_BYTES, || {
-        $int::wrap(R::from_inline(inline, Token::new()))
+        $int::wrap(R::from_inline(&inline, Token::new()))
       })
     }
 

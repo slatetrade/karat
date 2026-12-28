@@ -241,6 +241,28 @@ pub(super) fn address<L, const N: usize>(array: &[L; N]) -> *const [L; N] {
   array
 }
 
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn boxed_build_placement() {
+  fn check<const N: usize>(staged: bool) {
+    let (owner, filled_at) = <Box<[u8; N]> as UintCore>::build(
+      |out| {
+        out.fill(0xb5);
+        address(out)
+      },
+      Token::new(),
+    );
+    assert_eq!(address(owner.as_ref()) != filled_at, staged);
+    assert_eq!(*owner, [0xb5; N]);
+  }
+  check::<255>(crate::WORK_STACK >= 255);
+  check::<256>(crate::WORK_STACK >= 256);
+  check::<257>(crate::WORK_STACK >= 257);
+  check::<511>(crate::WORK_STACK >= 511);
+  check::<512>(crate::WORK_STACK >= 512);
+  check::<513>(false);
+}
+
 /// A second owner of the value of `storage`, for a shared pointer, which then keeps that value when
 /// a write gives `storage` a new allocation.
 pub(super) fn witness<P: Heap<L, N>, L, const N: usize>(storage: &P) -> Option<P> {
@@ -410,16 +432,29 @@ macro_rules! common_rows {
     let storage_bits = <L as bigint::Limb>::BITS * N as u32;
     let storage_bytes = size_of::<[L; N]>();
     row!($core::zero());
+    let (built, filled_at) = <P as $core>::build(
+      |out| {
+        out.copy_from_slice(&samples.values[0]);
+        address(out)
+      },
+      Token::new(),
+    );
+    // A small box copies the writer's array. A zero-sized box has no payload address.
+    if !P::IN_PLACE || storage_bytes != 0 {
+      let staged = P::IN_PLACE && storage_bytes <= crate::WORK_STACK.min(512);
+      assert_eq!(address(built.array()) != filled_at, staged);
+    }
+    assert_eq!(built.array(), &samples.values[0]);
     for a in &samples.values {
       let x = P::new(*a);
       // The protocol lends the array in the pointer, puts a value in an allocation of its own, and
       // stores one: in place, or for a shared pointer in a new allocation.
       assert!(core::ptr::eq($core::inline(&x, Token::new()), address(x.array())));
-      assert_eq!(*<P as $core>::from_inline(*a, Token::new()).array(), *a);
+      assert_eq!(*<P as $core>::from_inline(a, Token::new()).array(), *a);
       let old = samples.values[0];
-      let mut target = <P as $core>::from_inline(old, Token::new());
+      let mut target = <P as $core>::from_inline(&old, Token::new());
       let (before, other) = (address(target.array()), witness(&target));
-      $core::set_inline(&mut target, *a, Token::new());
+      $core::set_inline(&mut target, a, Token::new());
       written(&target, a, before, other, &old, &format!("set_inline of {a:?}"));
       row!($core::compare_u128(&x => a; 0));
       row!($core::compare_u128(&x => a; 1));

@@ -100,7 +100,34 @@ SHORT_CUBE_PROBE = ("uint", "inherent", "cube_root", 65536)
 INT_WIDTHS = [64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536]
 DEC_WIDTHS = [64, 128, 192, 256, 320, 384, 448, 512, 576, 640, 704, 768, 832, 896, 960, 1024]
 
+LINEAR_OPS = [
+    ("wrapping_add", "wrapping_add"),
+    ("saturating_sub", "saturating_sub"),
+    ("overflowing_neg", "overflowing_neg"),
+    ("mask", "isolate_highest_one"),
+    ("not", "!"),
+    ("xor", "^"),
+    ("shr", "unbounded_shr"),
+    ("rotate", "rotate_left"),
+    ("reverse", "reverse_bits"),
+    ("swap_bytes", "swap_bytes"),
+    ("midpoint", "midpoint"),
+    ("abs_diff", "abs_diff"),
+]
+UINT_LINEAR = LINEAR_OPS + [
+    ("carrying_add", "carrying_add"),
+    ("add_signed", "overflowing_add_signed"),
+]
+INT_LINEAR = LINEAR_OPS + [
+    ("borrowing_sub", "borrowing_sub"),
+    ("sub_unsigned", "checked_sub_unsigned"),
+    ("unsigned_abs", "unsigned_abs"),
+    ("signum", "signum"),
+    ("bound", "min_value"),
+]
+
 UINT_OPS = [
+    *UINT_LINEAR,
     ("add", "+"),
     ("mul", "*"),
     ("div", "/"),
@@ -135,6 +162,7 @@ UINT_OPS = [
     ("from_radix_be", "checked_from_radix_be"),
 ]
 INT_OPS = [
+    *INT_LINEAR,
     ("from_str_radix", "from_str_radix"),
     ("from_str", "FromStr"),
     ("parse_nonzero", "nonzero FromStr"),
@@ -244,12 +272,16 @@ TEXT_OPS = TREE_OPS | {"lower_hex", "base_cursor", "to_base_le"}
 INPUT_LIMBS = {"parse_l16": 16, "parse_l32": 32, "parse_l128": 128}
 INPUT_TREE_OPS = {"from_str_radix", "from_str", "parse_radix", "parse_binary",
                   "parse_nonzero", "from_radix_be", "from_radix_le", *INPUT_LIMBS}
-STORAGE_LIMBS = {**TEXT_LIMBS, **INPUT_LIMBS}
+ADD_LIMBS = {"add_l16": 16, "add_l32": 32, "add_l128": 128}
+STORAGE_LIMBS = {**TEXT_LIMBS, **INPUT_LIMBS, **ADD_LIMBS}
+DIRECT_OPS = {op for op, _ in UINT_LINEAR + INT_LINEAR} | set(ADD_LIMBS)
 
 
 def short_integer_chain(op: str, bits: int, results: int, chain: int) -> bool:
-    # A sink or a heap cursor can legitimately keep no whole array.
-    return bits >= 256 and chain < bits // 8 and (op not in TEXT_OPS or results > 0)
+    # A sink, a heap cursor or a direct heap result can keep no whole array.
+    if results == 0 and (op in TEXT_OPS or op in DIRECT_OPS):
+        return False
+    return bits >= 256 and chain < bits // 8
 
 
 def chunk_depth(slots: int, leaf: int = 16) -> int:
@@ -2106,7 +2138,7 @@ def generate_report(report_dir: Path) -> str:
         if p["op"] in STORAGE_LIMBS
     ]
     if supplemental:
-        summary.extend(["", "## Integer conversion by storage limb width", "",
+        summary.extend(["", "## Integer operations by storage limb width", "",
                         "| Build | Operation | Bits | Limb bits | Maximum chain (KiB) |",
                         "|---|---|---:|---:|---:|"])
         for build, op, bits, limb in sorted({(b, p["op"], p["bits"], p["limb_bits"]) for b, p in supplemental}):
@@ -2827,6 +2859,14 @@ class StackSelfTests(unittest.TestCase):
         self.assertTrue(short_integer_chain("to_base_le", 65536, 1, 256))
         self.assertFalse(short_integer_chain("display", 65536, 0, 256))
         self.assertTrue(short_integer_chain("mul", 65536, 0, 256))
+
+    def test_direct_results(self) -> None:
+        for op in DIRECT_OPS:
+            self.assertFalse(short_integer_chain(op, 65536, 0, 256))
+            self.assertTrue(short_integer_chain(op, 65536, 2, 256))
+        self.assertTrue(short_integer_chain("add", 65536, 1, 256))
+        for op, width in ADD_LIMBS.items():
+            self.assertEqual(STORAGE_LIMBS[op], width)
 
     def test_short_cube_root(self) -> None:
         local = "b64::root_local::<false>"

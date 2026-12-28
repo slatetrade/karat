@@ -14,6 +14,120 @@ native_oracle!(unsigned four_limbs_match_u32, u32, 4);
 native_oracle!(unsigned eight_limbs_match_u64, u64, 8);
 native_oracle!(unsigned sixteen_limbs_match_u128, u128, 16);
 
+/// The spare byte exposes missed padding writes. The oracle computes in i32
+/// and takes its low three bytes, independently of the limb layer.
+#[test]
+fn linear_dirty_destinations() {
+  fn bytes(value: i32) -> [u8; 3] {
+    let [a, b, c, _] = value.to_le_bytes();
+    [a, b, c]
+  }
+
+  let stride = if cfg!(miri) {
+    65536
+  } else if bigint::tier().is_full() {
+    1
+  } else {
+    101
+  };
+  for bits in 0..=16u32 {
+    let mask = (1i32 << bits) - 1;
+    let sign = (mask + 1) / 2;
+    let signed = |v: i32| ((v & mask) ^ sign) - sign;
+    let fits = |v: i32| signed(v) == v;
+    for a in (0..=mask).step_by(stride).chain([0, sign, mask]) {
+      let b = (a * 173 + 19) & mask;
+      let (x, y) = (signed(a), signed(b));
+      let (ua, ub, sa, sb) = (bytes(a), bytes(b), bytes(x), bytes(y));
+      let n = a as u32 % (bits + 1);
+      let k = if n == bits { 0 } else { n };
+      for dirty in [[0; 3], [255; 3], [0x55, 0xaa, 0x55]] {
+        let mut out = dirty;
+        let flag = add_sub_bits_into::<3, false, true>(&mut out, Some(&sa), &sb, true, bits);
+        assert_eq!((out, flag), (bytes(signed(x + y + 1)), !fits(x + y + 1)));
+        out = dirty;
+        let flag = add_sub_bits_into::<3, true, false>(&mut out, Some(&ua), &ub, true, bits);
+        assert_eq!((out, flag), (bytes((a - b - 1) & mask), a <= b));
+        out = dirty;
+        let flag = add_sub_bits_into::<3, true, true>(&mut out, None, &sa, false, bits);
+        assert_eq!((out, flag), (bytes(signed(-x)), !fits(-x)));
+        out = dirty;
+        let flag = add_sub_bits_into::<3, true, false>(&mut out, None, &ua, false, bits);
+        assert_eq!((out, flag), (bytes((-a) & mask), a != 0));
+        out = dirty;
+        let order = mixed_into::<3, false, false>(Some(&mut out), &ua, &sb, bits);
+        assert_eq!(order, (a + y).cmp(&(a + y).clamp(0, mask)));
+        assert_eq!(out, bytes((a + y) & mask));
+        out = dirty;
+        let order = mixed_into::<3, true, true>(Some(&mut out), &sa, &ub, bits);
+        assert_eq!(order.is_eq(), fits(x - b));
+        assert_eq!(out, bytes(signed(x - b)));
+        out = dirty;
+        assert_eq!(
+          signed_diff_into(Some(&mut out), &ua, &ub, bits),
+          fits(a - b)
+        );
+        assert_eq!(out, bytes(signed(a - b)));
+
+        macro_rules! check {
+          ($expected:expr, $write:expr) => {{
+            out = dirty;
+            $write;
+            assert_eq!(out, bytes($expected), "{}", stringify!($write));
+          }};
+        }
+        check!(
+          (a + b).min(mask),
+          saturating_into::<3, false, false>(&mut out, &ua, &ub, bits)
+        );
+        check!(x & y, and_into(&mut out, &sa, &sb));
+        check!(x | y, or_into(&mut out, &sa, &sb));
+        check!(x ^ y, xor_into(&mut out, &sa, &sb));
+        check!(!a & mask, not_into(&mut out, &ua, bits, false));
+        check!(signed(!x), not_into(&mut out, &sa, bits, true));
+        check!((x + y) / 2, midpoint_into(&mut out, &sa, &sb, true));
+        check!((a + b) / 2, midpoint_into(&mut out, &ua, &ub, false));
+        check!((x - y).abs(), abs_diff_into(&mut out, &sa, &sb, true));
+        check!(x.signum(), signum_into(&mut out, &sa));
+        check!(x.abs(), magnitude_into(&mut out, &sa));
+        check!(-sign, bound_into(&mut out, bits, true, false));
+        check!(mask - sign, bound_into(&mut out, bits, true, true));
+        check!(mask, bound_into(&mut out, bits, false, true));
+        check!(x, extract_into(&mut out, (a as u128) << 7, 7, bits, true));
+        check!(
+          signed(a & -a),
+          isolate_into(&mut out, (a != 0).then_some(a.trailing_zeros()), bits, true)
+        );
+        check!(x >> n, shift_into::<3, false>(&mut out, &sa, n, bits, true));
+        check!(
+          signed(x << k),
+          wrapping_shift_into::<3, true>(&mut out, &sa, n, bits, true)
+        );
+        check!(
+          signed((a << k) | (a >> (bits - k))),
+          rotate_into::<3, true>(&mut out, &sa, n, bits, true)
+        );
+        check!(
+          signed((a >> k) | (a << (bits - k))),
+          rotate_into::<3, false>(&mut out, &sa, n, bits, true)
+        );
+        let reversed = (a as u32).reverse_bits().unbounded_shr(32 - bits) as i32;
+        check!(
+          signed(reversed),
+          reverse_into::<3, false>(&mut out, &sa, bits, true)
+        );
+        if bits.is_multiple_of(8) {
+          let swapped = (a as u32).swap_bytes().unbounded_shr(32 - bits) as i32;
+          check!(
+            signed(swapped),
+            reverse_into::<3, true>(&mut out, &sa, bits, true)
+          );
+        }
+      }
+    }
+  }
+}
+
 /// Steps whose window has the divisor's top limb on top, where the quotient of the window's top two
 /// limbs by that limb, `2^8` or `2^8 + 1`, does not fit a limb, and the three-by-two step divides
 /// the window as any other.

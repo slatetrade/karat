@@ -359,7 +359,7 @@ impl<B: FitsBits<R>, R: UintRepr> OrderedCore for Uint<B, R> {
   #[inline]
   fn read_ordered(bytes: &[u8], _: Token) -> Result<Self, DbError> {
     let value = read_unsigned::<R::Inline>(bytes, B::U32)?;
-    Ok(Self::wrap(R::from_inline(value, Token::new())))
+    Ok(Self::wrap(R::from_inline(&value, Token::new())))
   }
 }
 
@@ -378,7 +378,7 @@ impl<B: FitsBits<R>, R: IntRepr> OrderedCore for Int<B, R> {
   #[inline]
   fn read_ordered(bytes: &[u8], _: Token) -> Result<Self, DbError> {
     let value = read_signed::<R::Inline>(bytes, B::U32)?;
-    Ok(Self::wrap(R::from_inline(value, Token::new())))
+    Ok(Self::wrap(R::from_inline(&value, Token::new())))
   }
 }
 
@@ -431,7 +431,7 @@ impl<B: FitsBits<R::Integer>, R: NonZeroUintRepr> OrderedCore for NonZeroUint<B,
     if value.is_zero(Token::new()) {
       return Err(DbError::Zero);
     }
-    let value = <R::Integer as UintCore>::from_inline(value, Token::new());
+    let value = <R::Integer as UintCore>::from_inline(&value, Token::new());
     Ok(<Self as Parts>::known(Uint::wrap(value)))
   }
 }
@@ -451,7 +451,7 @@ impl<B: FitsBits<R::Integer>, R: NonZeroIntRepr> OrderedCore for NonZeroInt<B, R
     if value.is_zero(Token::new()) {
       return Err(DbError::Zero);
     }
-    let value = <R::Integer as IntCore>::from_inline(value, Token::new());
+    let value = <R::Integer as IntCore>::from_inline(&value, Token::new());
     Ok(<Self as Parts>::known(Int::wrap(value)))
   }
 }

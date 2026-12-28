@@ -93,8 +93,7 @@ use super::{
   Int, NonZeroInt, NonZeroUint, TryNewError, Uint,
   arithmetic::{signed_one, unsigned_one},
   bytes::strict_limbs_slice,
-  cast::limit,
-  nonzero::{Absolute, Parts, Saturated, parse_signed, parse_unsigned, zero, zero_value},
+  nonzero::{Absolute, Parts, Saturated, parse_signed, parse_unsigned, zero_value},
   text::check_radix,
 };
 use crate::{
@@ -1802,7 +1801,7 @@ pub type NonZeroOf<T> = <T as IntegerNonZero>::NonZero;
 
 // The constants and methods are the inherent ones, which `Self::` names first, and the functions
 // without an inherent counterpart compute zero and the limits with the sealed storage methods,
-// without a constant: the sealed `zero` and `cast::limit`. The storage trait and `Clone`, the
+// without a constant: the sealed `zero` and `bound_bits`. The storage trait and `Clone`, the
 // supertrait, are the whole bound.
 impl<B: FitsBits<R>, R: UintRepr + Clone> FixedInteger for Uint<B, R> {
   const BITS: u32 = Self::BITS;
@@ -1815,12 +1814,12 @@ impl<B: FitsBits<R>, R: UintRepr + Clone> FixedInteger for Uint<B, R> {
 
   #[inline]
   fn min_value() -> Self {
-    limit(false)
+    Self::bound(false)
   }
 
   #[inline]
   fn max_value() -> Self {
-    limit(true)
+    Self::bound(true)
   }
 
   // The radix is checked here, before the storage parses, so that the panic reports the caller.
@@ -1852,12 +1851,12 @@ impl<B: FitsBits<R>, R: IntRepr + Clone> FixedInteger for Int<B, R> {
 
   #[inline]
   fn min_value() -> Self {
-    limit(false)
+    Self::bound(false)
   }
 
   #[inline]
   fn max_value() -> Self {
-    limit(true)
+    Self::bound(true)
   }
 
   // The radix is checked here, before the storage parses, so that the panic reports the caller.
@@ -1916,7 +1915,7 @@ impl<B: FitsBits<R>, R: IntRepr + Clone> SignedFixedInteger for Int<B, R> {
   signed_unchecked_table!(generic_items![]);
 }
 
-// One is the inline zero with bit 0 set, stored once, without a constant.
+// The width bounds guarantee that the storage can represent one.
 impl<B: FitsBits<R> + NonZero, R: UintRepr + Clone> IntegerOne for Uint<B, R> {
   #[inline]
   fn one() -> Self {
@@ -2151,8 +2150,12 @@ pub(crate) trait Rows: Sized {
   where
     Self: Clone;
 
-  /// The integer of `repr`, the inline storage that a row computes, in a storage of its own.
-  fn of(repr: Self::Inline) -> Self;
+  /// Build a result once. A small box can stage its payload inline. The writer must
+  /// initialize every limb and cannot fail or rely on the address of the destination.
+  fn build<T>(fill: impl FnOnce(&mut Self::Inline) -> T) -> (Self, T);
+
+  /// Copies an inline result into its own storage.
+  fn of(repr: &Self::Inline) -> Self;
 
   /// The integer of `repr`, the storage of the other sign that a mixed-sign row computes.
   fn complement(repr: Self::ComplementRepr) -> Self::Complement;
@@ -2161,7 +2164,7 @@ pub(crate) trait Rows: Sized {
   fn magnitude(repr: Self::MagnitudeRepr) -> Self::Magnitude;
 
   /// Stores `repr`, the inline storage that a row computes, in the storage of `self`.
-  fn store(&mut self, repr: Self::Inline);
+  fn store(&mut self, repr: &Self::Inline);
 
   /// Returns `true` if `repr`, an inline storage that a row computes, holds zero.
   fn holds_zero(repr: &Self::Inline) -> bool;
@@ -2172,9 +2175,7 @@ pub(crate) trait Rows: Sized {
   fn field(source: u128, start: u32, source_bits: u32) -> Self;
 }
 
-// The limits come from their words, without a constant. Only `duplicate` clones, and it alone needs
-// `Clone`, which the storage traits do not require: no generic row clones a storage unless its
-// implementation bounds `Clone`.
+// The storage writes each limit directly. Only `duplicate` needs `Clone`.
 impl<B: FitsBits<R>, R: UintRepr> Rows for Uint<B, R> {
   type Inline = R::Inline;
   type ComplementRepr = <R as UintRepr>::Signed;
@@ -2186,7 +2187,7 @@ impl<B: FitsBits<R>, R: UintRepr> Rows for Uint<B, R> {
 
   #[inline]
   fn bound(max: bool) -> Self {
-    limit(max)
+    Self::wrap(R::bound_bits(B::U32, max, Token::new()))
   }
 
   #[inline]
@@ -2198,8 +2199,14 @@ impl<B: FitsBits<R>, R: UintRepr> Rows for Uint<B, R> {
   }
 
   #[inline]
-  fn of(repr: R::Inline) -> Self {
-    Self::wrap(R::from_inline(repr, Token::new()))
+  fn build<T>(fill: impl FnOnce(&mut R::Inline) -> T) -> (Self, T) {
+    let (repr, result) = R::build(fill, Token::new());
+    (Self::wrap(repr), result)
+  }
+
+  #[inline]
+  fn of(repr: &R::Inline) -> Self {
+    Self::build(|out| *out = *repr).0
   }
 
   #[inline]
@@ -2213,7 +2220,7 @@ impl<B: FitsBits<R>, R: UintRepr> Rows for Uint<B, R> {
   }
 
   #[inline]
-  fn store(&mut self, repr: R::Inline) {
+  fn store(&mut self, repr: &R::Inline) {
     self.repr.set_inline(repr, Token::new());
   }
 
@@ -2243,7 +2250,7 @@ impl<B: FitsBits<R>, R: IntRepr> Rows for Int<B, R> {
 
   #[inline]
   fn bound(max: bool) -> Self {
-    limit(max)
+    Self::wrap(R::bound_bits(B::U32, max, Token::new()))
   }
 
   #[inline]
@@ -2255,8 +2262,14 @@ impl<B: FitsBits<R>, R: IntRepr> Rows for Int<B, R> {
   }
 
   #[inline]
-  fn of(repr: R::Inline) -> Self {
-    Self::wrap(R::from_inline(repr, Token::new()))
+  fn build<T>(fill: impl FnOnce(&mut R::Inline) -> T) -> (Self, T) {
+    let (repr, result) = R::build(fill, Token::new());
+    (Self::wrap(repr), result)
+  }
+
+  #[inline]
+  fn of(repr: &R::Inline) -> Self {
+    Self::build(|out| *out = *repr).0
   }
 
   #[inline]
@@ -2270,7 +2283,7 @@ impl<B: FitsBits<R>, R: IntRepr> Rows for Int<B, R> {
   }
 
   #[inline]
-  fn store(&mut self, repr: R::Inline) {
+  fn store(&mut self, repr: &R::Inline) {
     self.repr.set_inline(repr, Token::new());
   }
 
@@ -2528,20 +2541,13 @@ impl<B: FitsBits<R::Integer>, R: NonZeroIntRepr> SignedNonZero for NonZeroInt<B,
   nonzero_int_table!(generic_items![]);
 }
 
-// The limits are computed with the sealed storage methods of the inline storage of the integer,
-// which need no constant, and stored once.
+// Nonzero bounds use the underlying integer's result storage.
 impl<B: FitsBits<R::Integer> + NonZero, R: NonZeroUintRepr> NonZeroLimits for NonZeroUint<B, R> {
   #[inline]
   fn min_value() -> Self {
-    // One, the lowest bit alone, which a width of one bit or more holds.
-    let inline = <<R::Integer as UintCore>::Inline as UintCore>::zero(Token::new());
-    match inline.with_bit(0, true, B::U32, Token::new()) {
-      Some(one) => Self::known(Uint::wrap(<R::Integer as UintCore>::from_inline(
-        one,
-        Token::new(),
-      ))),
-      None => zero(),
-    }
+    Self::known(Uint::wrap(
+      <R::Integer as UintCore>::one_value(Token::new()),
+    ))
   }
 
   #[inline]

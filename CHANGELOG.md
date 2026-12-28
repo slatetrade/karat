@@ -240,6 +240,10 @@ FEATURES
 - `Decimal::as_repr` lends the coefficient, `FixedNonZero::as_integer` the integer of a non-zero
   type, and `IntegerBytes::word` reads 64 bits at a time, none of them with a copy of a heap
   storage.
+- Heap integers avoid full-width stack copies of wide results for bounds, bit operations,
+  shifts, rotations, byte swaps, midpoints, absolute differences, mixed signs and the wrapping,
+  overflowing, carrying, borrowing and saturating forms of addition, subtraction and negation.
+  Boxes can stage up to `min(512, WORK_STACK)` bytes inline.
 
 PERFORMANCE
 

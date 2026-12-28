@@ -315,7 +315,7 @@ where
     if inline.is_zero(Token::new()) {
       return Err(invalid_zero());
     }
-    let repr = <R::Integer as UintCore>::from_inline(inline, Token::new());
+    let repr = <R::Integer as UintCore>::from_inline(&inline, Token::new());
     Ok(Self::known(Uint::wrap(repr)))
   }
 }

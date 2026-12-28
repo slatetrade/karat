@@ -16,6 +16,7 @@ help: the trait `UintRepr` is implemented for `Box<[L; N]>`
   | / heap_storage!(
   | |   Box,
   | |   boxed_zero,
+  | |   boxed_build,
   | |   in_place,
   | |   [any(feature = "std", feature = "alloc")]
   | | );

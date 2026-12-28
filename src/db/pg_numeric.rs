@@ -355,7 +355,7 @@ where
     return Err(DbError::Negative);
   }
   let inline = read_integer::<R::Inline>(&parsed, B::U32)?;
-  Ok(Uint::wrap(R::from_inline(inline, Token::new())))
+  Ok(Uint::wrap(R::from_inline(&inline, Token::new())))
 }
 
 /// Decodes a PostgreSQL binary `NUMERIC` payload into [`Int<B, R>`], rejecting non-zero fractional
@@ -387,5 +387,5 @@ where
     <R::Inline as IntCore>::from_words(|i| mag.word(i, Token::new()), bits, Token::new())
   };
 
-  Ok(Int::wrap(R::from_inline(inline, Token::new())))
+  Ok(Int::wrap(R::from_inline(&inline, Token::new())))
 }
