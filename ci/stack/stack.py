@@ -157,6 +157,19 @@ GCD_OPS = [
     ("gcd", "gcd"),
     ("extended_gcd", "extended_gcd"),
 ]
+INT_MODULAR = [
+    ("add_mod", "add_mod"),
+    ("sub_mod", "sub_mod"),
+    ("neg_mod", "neg_mod"),
+    ("mul_mod", "mul_mod"),
+    ("pow_mod", "pow_mod"),
+]
+UINT_MODULAR = [
+    ("inv_ring", "inv_ring"),
+    ("mul_redc", "mul_redc"),
+    ("square_redc", "square_redc"),
+    *INT_MODULAR,
+]
 
 UINT_OPS = [
     *UINT_LINEAR,
@@ -164,6 +177,7 @@ UINT_OPS = [
     ("mul", "*"),
     *UINT_DIVISIONS,
     *GCD_OPS,
+    *UINT_MODULAR,
     *UINT_PRODUCTS,
     ("widening_mul", "widening_mul"),
     ("isqrt", "isqrt"),
@@ -207,6 +221,7 @@ INT_OPS = [
     ("mul", "*"),
     *INT_DIVISIONS,
     *GCD_OPS,
+    *INT_MODULAR,
     ("isqrt", "isqrt"),
     ("nth_root", "nth_root"),
     ("cube_root", "nth_root(3)"),
@@ -309,7 +324,8 @@ ADD_LIMBS = {"add_l16": 16, "add_l32": 32, "add_l128": 128}
 STORAGE_LIMBS = {**TEXT_LIMBS, **INPUT_LIMBS, **ADD_LIMBS}
 DIRECT_OPS = {
     op for op, _ in (
-        UINT_LINEAR + INT_LINEAR + UINT_PRODUCTS + INT_PRODUCTS + UINT_DIVISIONS + INT_DIVISIONS + GCD_OPS
+        UINT_LINEAR + INT_LINEAR + UINT_PRODUCTS + INT_PRODUCTS + UINT_DIVISIONS + INT_DIVISIONS
+        + GCD_OPS + UINT_MODULAR
     )
 } | set(ADD_LIMBS) | {"isqrt", "nth_root", "cube_root", "large_degree"}
 

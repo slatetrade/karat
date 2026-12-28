@@ -94,6 +94,45 @@ macro_rules! gcds {
   };
 }
 
+macro_rules! modular {
+  ($path:literal, $bits:literal, $u:ty, $i:ty, $one:literal) => {
+    probe!("uint", $path, "inv_ring", $bits, l $one, p $one;
+      fn(a: &$u) <$u as karat::traits::UnsignedMath>::inv_ring(a));
+    probe!("uint", $path, "mul_redc", $bits, l $one, p $one;
+      fn(a: &$u, b: &$u, m: &$u, inv: u64)
+        <$u as karat::traits::UnsignedMath>::checked_mul_redc(a, b, m, inv));
+    probe!("uint", $path, "square_redc", $bits, l $one, p $one;
+      fn(a: &$u, m: &$u, inv: u64)
+        <$u as karat::traits::UnsignedMath>::checked_square_redc(a, m, inv));
+    probe!("uint", $path, "add_mod", $bits, l $one, p $one;
+      fn(a: &$u, b: &$u, m: &$u) <$u as karat::traits::ModularOps>::checked_add_mod(a, b, m));
+    probe!("uint", $path, "sub_mod", $bits, l $one, p $one;
+      fn(a: &$u, b: &$u, m: &$u) <$u as karat::traits::ModularOps>::checked_sub_mod(a, b, m));
+    probe!("uint", $path, "neg_mod", $bits, l $one, p $one;
+      fn(a: &$u, m: &$u) <$u as karat::traits::ModularOps>::checked_neg_mod(a, m));
+    probe!("uint", $path, "mul_mod", $bits, l $one, p $one;
+      fn(a: &$u, b: &$u, m: &$u) <$u as karat::traits::ModularOps>::checked_mul_mod(a, b, m));
+    probe!("uint", $path, "pow_mod", $bits, l $one, p $one;
+      fn(a: &$u, e: &$u, m: &$u) <$u as karat::traits::ModularOps>::checked_pow_mod(a, e, m));
+    probe!("int", $path, "add_mod", $bits, l $one, p $one;
+      fn(a: &$i, b: &$i, m: &$i) <$i as karat::traits::ModularOps>::checked_add_mod(a, b, m));
+    probe!("int", $path, "sub_mod", $bits, l $one, p $one;
+      fn(a: &$i, b: &$i, m: &$i) <$i as karat::traits::ModularOps>::checked_sub_mod(a, b, m));
+    probe!("int", $path, "neg_mod", $bits, l $one, p $one;
+      fn(a: &$i, m: &$i) <$i as karat::traits::ModularOps>::checked_neg_mod(a, m));
+    probe!("int", $path, "mul_mod", $bits, l $one, p $one;
+      fn(a: &$i, b: &$i, m: &$i) <$i as karat::traits::ModularOps>::checked_mul_mod(a, b, m));
+    probe!("int", $path, "pow_mod", $bits, l $one, p $one;
+      fn(a: &$i, e: &$i, m: &$i) {
+        if <$i as karat::traits::SignedFixedInteger>::is_negative(e) {
+          None
+        } else {
+          <$i as karat::traits::ModularOps>::checked_pow_mod(a, e, m)
+        }
+      });
+  };
+}
+
 macro_rules! products {
   ($path:literal, $bits:literal, $u:ty, $i:ty, $one:literal, $two:literal) => {
     probe!("uint", $path, "wrapping_mul", $bits, l $one, p $one;
@@ -324,6 +363,7 @@ mod operators {
       products!("operators", $bits, $u, $i, 1, 2);
       divisions!("operators", $bits, $u, $i, 1, 2);
       gcds!("operators", $bits, $u, $i, 1, 3);
+      modular!("operators", $bits, $u, $i, 1);
       probe!("uint", "operators", "from_str_radix", $bits, l 1, p 1;
         fn(text: &str) <$u as FixedInteger>::from_str_radix(text, 10));
       probe!("uint", "operators", "from_radix_be", $bits, l 1, p 1;
@@ -417,6 +457,7 @@ mod heap {
       products!("box", $bits, $u, $i, 0, 0);
       divisions!("box", $bits, $u, $i, 0, 0);
       gcds!("box", $bits, $u, $i, 0, 0);
+      modular!("box", $bits, $u, $i, 0);
       probe!("uint", "box", "from_str_radix", $bits, l 1, p 0;
         fn(text: &str) <$u as FixedInteger>::from_str_radix(text, 10));
       probe!("uint", "box", "from_radix_be", $bits, l 1, p 0;

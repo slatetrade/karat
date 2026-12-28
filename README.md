@@ -289,10 +289,10 @@ holding at least `Bits` bits:
 - **Chains modulo one odd integer** can share `MontyParams`. Use `ModularOps` for a single sum or
   product. For a chain, use `Monty` to borrow parameters, `ConstMonty` with `monty_modulus!` for
   a named modulus, or `traits::MontyOps` for generic arithmetic. Call `to_uint()` once at the end.
-  For long public exponents with the base already encoded, `Monty::pow` was twice as fast as
-  `pow_mod` at 256 bits and 1.5 times as fast at 512 bits. For one long power, prefer `pow_mod`
-  from 2048 bits, the first measured width where it was faster. The crossover depends on the
-  target and exponent.
+  For odd full-width moduli up to 1024 bits, `pow_mod` runs fixed-array Montgomery windows, and
+  `Monty::pow` and `ConstMonty::pow` also take sliding windows above 64-bit exponents. For one
+  long power with a wide modulus, prefer `pow_mod`. The crossover depends on the target and
+  exponent.
 - **Full native integer parity (`const fn` on inline storages):**
   - **Arithmetic:** `checked_*`, `wrapping_*`, `overflowing_*`, `saturating_*`, `strict_*`, and
     `unsafe unchecked_*` forms for add, sub, mul, neg, div, rem, pow; `carrying_add`,
@@ -385,8 +385,10 @@ The boxed result builder can stage one array of up to `min(512, WORK_STACK)` byt
 padding. It fills larger boxes in their allocation. The heap storage docs list the operations that
 use this builder for [integers][integer-heap] and for [`FixedBytes` and `FixedHash`][bytes-heap].
 Division fills just the requested quotient or remainder. A carrying product or paired division can
-stage at most one result. Heap `gcd` and `extended_gcd` write their results directly in place and
-read signed operands without full-width stack copies. Exact division and the next multiple can keep
+stage at most one result. Heap `gcd`, `extended_gcd`, modular (`add_mod`, `sub_mod`, `neg_mod`,
+`mul_mod`, non-negative `pow_mod`) and Montgomery (`inv_ring`, `mul_redc`, `square_redc`)
+operations write their results directly in place and read signed operands without full-width stack
+copies. Exact division and the next multiple can keep
 one pending inline result until success is known. A widening product returns the inline integer of
 the combined width. Other results can cross the stack by value. For example, owned byte operators
 and compound assignments can put the full array on the stack even when they reuse a box. `Monty`

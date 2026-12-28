@@ -267,6 +267,9 @@ FEATURES
   copies of the operands.
 - `gcd` and `extended_gcd` of heap integers write their results in place and read signed
   operands without copies on the stack.
+- Modular and Montgomery operations of heap integers write their results in place.
+- `pow_mod` with an odd modulus of up to 1024 bits runs on fixed arrays, and `Monty::pow`
+  takes windows for exponents of more than 64 bits.
 
 PERFORMANCE
 

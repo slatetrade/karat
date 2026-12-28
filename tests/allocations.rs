@@ -4604,6 +4604,78 @@ mod working_space {
     let limit24k = usize::try_from(24_576u32).unwrap_or(usize::MAX);
     let limit48k = usize::try_from(49_152u32).unwrap_or(usize::MAX);
     let limit64k = usize::try_from(65_536u32).unwrap_or(usize::MAX);
+
+    // Full-width odd 256-bit `pow_mod` takes the fixed-array path when its 18 arrays fit
+    // `WORK_STACK`, and one temporary heap work block otherwise.
+    let fixed_mod = boxed256([0xd1b5_4a32_d192_ed03, 1, 2, 0xc700_0000_0000_0001]);
+    let fixed_exp = boxed256([65_537, 0, 0, 0]);
+    let fixed256_work = usize::from(karat::WORK_STACK < 18 * 32);
+    allocates!(1 + fixed256_work, fixed256_work; div_a.pow_mod(&fixed_exp, &fixed_mod));
+    let sfixed_mod = black_box(Boxed256Int::from_limbs([
+      0xd1b5_4a32_d192_ed03,
+      1,
+      2,
+      0x4700_0000_0000_0001,
+    ]));
+    let sfixed_exp = black_box(Boxed256Int::from(65_537i64));
+    allocates!(1 + fixed256_work, fixed256_work; sdiv_a.pow_mod(&sfixed_exp, &sfixed_mod));
+
+    // Above the 512-byte box staging cap: one result allocation and at most one working block,
+    // zero allocations on refused moduli.
+    type Boxed8192 = Uint<U8192, Box<[u64; 128]>>;
+    type Boxed8192Int = Int<U8192, Box<[u64; 128]>>;
+    let mut u8k_a = [0u64; 128];
+    let mut u8k_b = [0u64; 128];
+    let mut u8k_m = [0u64; 128];
+    u8k_a[..64].fill(0x9e37_79b9_7f4a_7c15);
+    u8k_b[..64].fill(0xd1b5_4a32_d192_ed03);
+    u8k_m[..128].fill(0x5555_5555_5555_5555);
+    u8k_m[0] |= 1;
+    let ua8k = black_box(Boxed8192::from_limbs(u8k_a));
+    let ub8k = black_box(Boxed8192::from_limbs(u8k_b));
+    let um8k = black_box(Boxed8192::from_limbs(u8k_m));
+    let uzero8k = black_box(<Boxed8192 as FixedInteger>::zero());
+    let ueven8k = black_box(Boxed8192::from_limbs({
+      let mut w = u8k_m;
+      w[0] &= !1;
+      w
+    }));
+    let inv8k = 3u64;
+    let redc8k_work = usize::from(karat::WORK_STACK < 5 * 1024);
+    let mul8k_work = usize::from(karat::WORK_STACK < 7 * 1024);
+    let pow8k_work = usize::from(karat::WORK_STACK < 26 * 1024);
+    assert!(allocates!(0, 0; ueven8k.inv_ring()).is_none());
+    assert!(allocates!(1, 0; um8k.inv_ring()).is_some());
+    assert!(allocates!(0, 0; ua8k.checked_mul_redc(&ub8k, &um8k, inv8k ^ 2)).is_none());
+    assert!(allocates!(0, 0; ua8k.checked_square_redc(&um8k, inv8k ^ 2)).is_none());
+    allocates!(1 + redc8k_work, redc8k_work; ua8k.mul_redc(&ub8k, &um8k, inv8k));
+    allocates!(1 + redc8k_work, redc8k_work; ua8k.square_redc(&um8k, inv8k));
+    assert!(allocates!(0, 0; ua8k.checked_add_mod(&ub8k, &uzero8k)).is_none());
+    assert!(allocates!(0, 0; ua8k.checked_sub_mod(&ub8k, &uzero8k)).is_none());
+    assert!(allocates!(0, 0; ua8k.checked_neg_mod(&uzero8k)).is_none());
+    assert!(allocates!(0, 0; ua8k.checked_mul_mod(&ub8k, &uzero8k)).is_none());
+    assert!(allocates!(0, 0; ua8k.checked_pow_mod(&ub8k, &uzero8k)).is_none());
+    allocates!(1, 0; ua8k.add_mod(&ub8k, &um8k));
+    allocates!(1, 0; ua8k.sub_mod(&ub8k, &um8k));
+    allocates!(1, 0; ua8k.neg_mod(&um8k));
+    allocates!(1 + mul8k_work, mul8k_work; ua8k.mul_mod(&ub8k, &um8k));
+    let mut e8k_w = [0u64; 128];
+    e8k_w[0] = 7;
+    let e8k = black_box(Boxed8192::from_limbs(e8k_w));
+    allocates!(1 + pow8k_work, pow8k_work; ua8k.pow_mod(&e8k, &um8k));
+
+    let sa8k = black_box(-Boxed8192Int::from_limbs(u8k_a));
+    let sb8k = black_box(Boxed8192Int::from_limbs(u8k_b));
+    let sm8k = black_box(-Boxed8192Int::from_limbs(u8k_m));
+    let szero8k = black_box(<Boxed8192Int as FixedInteger>::zero());
+    let se8k = black_box(Boxed8192Int::from_limbs(e8k_w));
+    assert!(allocates!(0, 0; sa8k.checked_add_mod(&sb8k, &szero8k)).is_none());
+    assert!(allocates!(0, 0; sa8k.checked_pow_mod(&se8k, &szero8k)).is_none());
+    allocates!(1, 0; sa8k.add_mod(&sb8k, &sm8k));
+    allocates!(1, 0; sa8k.sub_mod(&sb8k, &sm8k));
+    allocates!(1, 0; sa8k.neg_mod(&sm8k));
+    allocates!(1 + mul8k_work, mul8k_work; sa8k.mul_mod(&sb8k, &sm8k));
+    allocates!(1 + pow8k_work, pow8k_work; sa8k.pow_mod(&se8k, &sm8k));
     if !cfg!(miri)
       && !cfg!(debug_assertions)
       && karat::WORK_STACK < usize::MAX

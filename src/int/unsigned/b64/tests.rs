@@ -1042,3 +1042,179 @@ fn gcd_dirty_destinations() {
     check_threshold::<{ THRESHOLDS.gcd_long + 1 }>();
   }
 }
+
+#[test]
+fn modular_dirty_destinations() {
+  use std::{boxed::Box, vec};
+
+  use crate::{int::signed::b64 as sb64, layout::Work};
+
+  fn dirty<const N: usize>(first: u64, second: u64) -> Box<[u64; N]> {
+    let mut v = vec![0u64; N];
+    for (i, word) in v.iter_mut().enumerate() {
+      *word = if i.is_multiple_of(2) { first } else { second };
+    }
+    v.into_boxed_slice().try_into().unwrap()
+  }
+
+  fn check_width<const N: usize>(bits: u32) {
+    let mut state = 0x4d4f_4455_4c41_5201u64 ^ (N as u64);
+    let mut next = || -> u64 {
+      state = state
+        .wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(1);
+      state
+    };
+    let make_vec = |fill_limbs: usize, odd: bool, high_bit: bool, next: &mut dyn FnMut() -> u64| {
+      let mut v = vec![0u64; N];
+      for word in v.iter_mut().take(fill_limbs) {
+        *word = next();
+      }
+      if fill_limbs > 0 {
+        if odd {
+          v[0] |= 1;
+        } else {
+          v[0] &= !1;
+        }
+        if high_bit {
+          v[fill_limbs - 1] |= 1u64 << 63;
+        } else {
+          v[fill_limbs - 1] &= !(1u64 << 63);
+        }
+      }
+      let out: Box<[u64; N]> = v.into_boxed_slice().try_into().unwrap();
+      out
+    };
+
+    let a = make_vec(N, true, false, &mut next);
+    let b = make_vec(N, false, false, &mut next);
+    let a_neg = make_vec(N, true, true, &mut next);
+    let b_neg = make_vec(N, false, true, &mut next);
+    let mut exp_v = vec![0u64; N];
+    exp_v[0] = 65_537;
+    if N >= 2 {
+      exp_v[1] = 0x0012_3456_789a_bcde;
+    }
+    let exp_pos: Box<[u64; N]> = exp_v.into_boxed_slice().try_into().unwrap();
+    let mut exp_one_v = vec![0u64; N];
+    exp_one_v[0] = 1;
+    let exp_one: Box<[u64; N]> = exp_one_v.into_boxed_slice().try_into().unwrap();
+    let exp_zero: Box<[u64; N]> = vec![0u64; N].into_boxed_slice().try_into().unwrap();
+
+    let mod_full_odd = make_vec(N, true, false, &mut next);
+    let mod_full_even = make_vec(N, false, false, &mut next);
+    let short_limbs = if N > 1 { N / 2 } else { 1 };
+    let mod_short_odd = make_vec(short_limbs, true, false, &mut next);
+    let mut mod_one_v = vec![0u64; N];
+    mod_one_v[0] = 1;
+    let mod_one: Box<[u64; N]> = mod_one_v.into_boxed_slice().try_into().unwrap();
+    let mod_neg_odd = make_vec(N, true, true, &mut next);
+
+    let patterns = [
+      (u64::MAX, u64::MAX),
+      (0xa5a5_a5a5_a5a5_a5a5, 0x5a5a_5a5a_5a5a_5a5a),
+    ];
+
+    for (first, second) in patterns {
+      for place in [Work::Stack, Work::Heap] {
+        // inv_ring
+        for m in [&mod_full_odd, &mod_short_odd, &mod_one] {
+          assert!(inv_ring_ready(m, bits));
+          let expected = inv_ring_bits(m, bits).unwrap();
+          let mut out = dirty::<N>(first, second);
+          inv_ring_row_into::<N, false>(&mut out, m, bits, place);
+          assert_eq!(*out, expected);
+        }
+
+        // mul_redc and square_redc (mask operands to `bits` bits)
+        let mut ma = *a;
+        let mut mb = *b;
+        let mut mm = *mod_full_odd;
+        if bits < (N as u32) * 64 {
+          let keep = (bits / 64) as usize;
+          let rem = bits % 64;
+          let mask = (1u64 << rem) - 1;
+          for arr in [&mut ma, &mut mb, &mut mm] {
+            if rem != 0 {
+              arr[keep] &= mask;
+            }
+            for w in &mut arr[keep + usize::from(rem != 0)..] {
+              *w = 0;
+            }
+          }
+          mm[0] |= 1;
+        }
+        let inv64 = inv_ring_bits(&[mm[0]], 64).unwrap()[0].wrapping_neg();
+        assert!(montgomery_ready(&mm, inv64, bits));
+        let mut out = dirty::<N>(first, second);
+        mul_redc_row_into::<N, false>(&mut out, &ma, &mb, &mm, (inv64, bits), place);
+        assert_eq!(*out, mul_redc_bits(&ma, &mb, &mm, inv64, bits).unwrap());
+
+        let mut out = dirty::<N>(first, second);
+        square_redc_row_into::<N, false>(&mut out, &ma, &mm, (inv64, bits), place);
+        assert_eq!(*out, square_redc_bits(&ma, &mm, inv64, bits).unwrap());
+
+        // Unsigned add_mod, sub_mod, neg_mod, mul_mod, pow_mod
+        for m in [&mod_full_odd, &mod_full_even, &mod_short_odd, &mod_one] {
+          let mut out = dirty::<N>(first, second);
+          add_mod_row_into::<N, false>(&mut out, &a, &b, m, place);
+          assert_eq!(*out, add_mod(&a, &b, m).unwrap());
+
+          let mut out = dirty::<N>(first, second);
+          sub_mod_row_into::<N, false>(&mut out, &a, &b, m, place);
+          assert_eq!(*out, sub_mod(&a, &b, m).unwrap());
+
+          let mut out = dirty::<N>(first, second);
+          neg_mod_row_into::<N, false>(&mut out, &a, m, place);
+          assert_eq!(*out, neg_mod(&a, m).unwrap());
+
+          let mut out = dirty::<N>(first, second);
+          mul_mod_row_into::<N, false>(&mut out, &a, &b, m, place);
+          assert_eq!(*out, mul_mod(&a, &b, m).unwrap());
+
+          for e in [&exp_zero, &exp_one, &exp_pos] {
+            let mut out = dirty::<N>(first, second);
+            pow_mod_row_into::<N, false>(&mut out, &a, e, m, place);
+            assert_eq!(*out, pow_mod(&a, e, m).unwrap());
+          }
+        }
+
+        // Signed add_mod, sub_mod, neg_mod, mul_mod, non-negative pow_mod
+        for m in [&mod_full_odd, &mod_neg_odd, &mod_short_odd, &mod_one] {
+          let mut out = dirty::<N>(first, second);
+          sb64::signed_add_mod_row_into::<N, false>(&mut out, &a_neg, &b_neg, m, place);
+          assert_eq!(*out, sb64::add_mod(&a_neg, &b_neg, m).unwrap());
+
+          let mut out = dirty::<N>(first, second);
+          sb64::signed_sub_mod_row_into::<N, false>(&mut out, &a_neg, &b_neg, m, place);
+          assert_eq!(*out, sb64::sub_mod(&a_neg, &b_neg, m).unwrap());
+
+          let mut out = dirty::<N>(first, second);
+          sb64::signed_neg_mod_row_into::<N, false>(&mut out, &a_neg, m, place);
+          assert_eq!(*out, sb64::neg_mod(&a_neg, m).unwrap());
+
+          let mut out = dirty::<N>(first, second);
+          sb64::signed_mul_mod_row_into::<N, false>(&mut out, &a_neg, &b_neg, m, place);
+          assert_eq!(*out, sb64::mul_mod(&a_neg, &b_neg, m).unwrap());
+
+          for e in [&exp_zero, &exp_one, &exp_pos] {
+            let mut out = dirty::<N>(first, second);
+            sb64::signed_pow_mod_nonneg_row_into::<N, false>(&mut out, &a_neg, e, m, place);
+            assert_eq!(*out, sb64::pow_mod(&a_neg, e, m).unwrap().unwrap());
+          }
+        }
+      }
+    }
+  }
+
+  check_width::<1>(64);
+  check_width::<1>(53);
+  check_width::<2>(128);
+  check_width::<4>(256);
+  check_width::<4>(200);
+  if !cfg!(miri) {
+    check_width::<8>(512);
+    check_width::<16>(1024);
+    check_width::<64>(4096);
+  }
+}

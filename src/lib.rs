@@ -635,7 +635,7 @@
 //! | `add_mod`, `sub_mod` (and checked forms) | 4 arrays (5 from 128 limbs; 0 below 2 limbs) | 1 | never (up to 65536 bits) | above 2048 bits |
 //! | `mul_mod`, `checked_mul_mod` | 4 arrays (5 from 32 limbs, 7 from 64; 0 at 1 limb) | 1 | never (up to 65536 bits) | above 1984 bits |
 //! | `inv_mod`, `checked_inv_mod` | 6 arrays (7 from 32 limbs, 10 from 566; 0 up to 128 bits) | 1 | above 52416 bits | above 1344 bits |
-//! | `pow_mod`, `checked_pow_mod` | `K + 10` arrays (`K` in `1..=64` by budget; 0 at 0 limbs) | 1 | above 7040 up to 8192 bits, above 12480 up to 16384, above 20160 | above 256 bits |
+//! | `pow_mod`, `checked_pow_mod` | `K + 10` arrays (`K` in `1..=64` by budget; 0 at 0 limbs; up to 18 fixed arrays up to 1024 bits for odd full-width moduli) | 1 | above 7040 up to 8192 bits, above 12480 up to 16384, above 20160 | above 256 bits |
 //!
 //! Roots of magnitudes that fit in 128 bits use no working space. A square root divides the
 //! input in halves, extending the high root with one division and at most one correction.
@@ -705,7 +705,9 @@
 //! A carrying product returns both halves. At most one small boxed half is staged. Above the
 //! row-product threshold a contiguous product may take two arrays of work before the split.
 //! Signed products, powers, `gcd` and `extended_gcd` read magnitudes without full-width stack
-//! copies, and heap `gcd` and `extended_gcd` write their results directly into their allocations.
+//! copies, and heap `gcd`, `extended_gcd`, modular (`add_mod`, `sub_mod`, `neg_mod`, `mul_mod`,
+//! non-negative `pow_mod`) and Montgomery (`inv_ring`, `mul_redc`, `square_redc`) operations
+//! write their results directly into their allocations.
 //! [`widening_mul`](Uint::widening_mul) reads each operand in 64-bit words. For two array
 //! operands of at most 1024 bits each, it can borrow u64 words directly. With matching limbs
 //! of another size it can pack both inputs in at most 256 stack bytes when `WORK_STACK` allows.
