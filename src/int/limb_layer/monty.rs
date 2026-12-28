@@ -18,49 +18,59 @@ macro_rules! monty_rows {
     #[inline(never)]
     const fn monty_shift<const N: usize, const K: usize>(
       one: &[Limb; N],
-      modulus: &[Limb; N],
+      modulus: MagSlice<'_, false>,
       bits: u32,
-      n: usize,
     ) -> [Limb; N] {
+      debug_assert!(modulus.len() == N);
       let mut arrays = [[0; N]; K];
       let work = arrays.as_flattened_mut();
       let shift = bits % Limb::BITS;
       let first = (bits / Limb::BITS) as usize;
-      copy_limbs(part_mut(work, first, n), one.split_at(n).0);
-      if shift != 0 {
-        let carry = shl_assign(part_mut(work, first, n), shift);
-        work[first + n] = carry;
+      let digits = part_mut(work, first, N);
+      if shift == 0 {
+        copy_limbs(digits, one);
+      } else {
+        let carry = shift_left_into(digits, one, N, shift);
+        work[first + N] = carry;
       }
-      // Plain division needs at most 3n + 1 limbs for a dividend of at most 2n limbs.
-      let t = fitting(rem_wide_2mn_upto(n, THRESHOLDS), work.len(), THRESHOLDS);
+      // Plain division needs at most 3N + 1 limbs for a dividend of at most 2N limbs.
+      let t = const {
+        fitting(
+          rem_wide_2mn_upto(N, THRESHOLDS),
+          K.saturating_mul(N),
+          THRESHOLDS,
+        )
+      };
       let mut out = [0; N];
-      rem_wide_in(out.split_at_mut(n).0, work, 2 * n, mag_slice(modulus), t);
+      rem_wide_in(&mut out, work, 2 * N, modulus, t);
       out
     }
 
     const fn monty_r2<const N: usize>(
       one: &[Limb; N],
-      modulus: &[Limb; N],
+      modulus: MagSlice<'_, false>,
       bits: u32,
-      n: usize,
     ) -> [Limb; N] {
       #[cfg(not(target_pointer_width = "16"))]
-      if n > 1 && n == N {
+      if N > 1 && modulus.len() == N {
         if const { N >= THRESHOLDS.division_halves && arrays_fit_object(7, N) } {
-          return monty_shift::<N, 7>(one, modulus, bits, n);
+          return monty_shift::<N, 7>(one, modulus, bits);
         }
         if const { arrays_fit_object(4, N) } {
-          return monty_shift::<N, 4>(one, modulus, bits, n);
+          return monty_shift::<N, 4>(one, modulus, bits);
         }
       }
       #[cfg(target_pointer_width = "16")]
-      let _ = (bits, n);
-      // For a short modulus the product has at most 2n limbs. The bounded product can also
-      // use its local buffer when the storage has many more than n limbs.
-      match mul_mod(one, one, modulus) {
-        Some(square) => square,
-        None => unreachable!(),
+      let _ = bits;
+      // The reduced radix is zero only modulo one. Both factors share its trimmed view.
+      let r = mag_slice(one);
+      if r.is_zero() {
+        return [0; N];
       }
+      if modulus.len() == 1 {
+        return mul_mod_one_limb(r, r, modulus.limb(0));
+      }
+      mul_mod::on_stack::<N>((r, r, modulus))
     }
 
     /// Requires the modulus to fit in `bits`. Zero bits have no odd modulus.
@@ -86,7 +96,7 @@ macro_rules! monty_rows {
         debug_assert!(!carry);
         r
       };
-      let r2 = monty_r2(&one, modulus, bits, m.len());
+      let r2 = monty_r2(&one, m, bits);
       Some(MontySetup {
         one,
         r2,
@@ -184,67 +194,11 @@ macro_rules! monty_rows {
         out
       }
 
-      #[inline]
+      /// A square uses the same interleaved rows as a product, avoiding a second pass
+      /// over a double-width buffer.
+      #[inline(always)]
       pub(crate) const fn square(self, value: &[Limb; N]) -> [Limb; N] {
-        // Below five limbs the separate square saves at most six products at the cost of
-        // a second pass through the double-width buffer.
-        if self.len <= 4 {
-          return self.mul(value, value);
-        }
-        // Keep the two fixed-length passes together when no recursion scratch is needed.
-        #[cfg(not(target_pointer_width = "16"))]
-        if const { N <= 16 && N < THRESHOLDS.square_karatsuba } && self.len == N {
-          let mut wide = [[0; N]; 2];
-          let t = wide.as_flattened_mut();
-          square_basecase(t, value);
-          return montgomery_reduce_slice(t, self.modulus, N, N, self.neg_inv, self.bits);
-        }
-        square_redc_bits::on_stack::<N>((
-          value,
-          self.modulus,
-          (self.len, self.len),
-          (self.neg_inv, self.bits),
-        ))
-      }
-
-      #[inline]
-      pub(crate) fn square_at(self, value: &[Limb; N], place: Work) -> [Limb; N] {
-        if self.len <= 4 {
-          return self.mul(value, value);
-        }
-        self.with_square_work(place, |work| self.square_in(value, work))
-      }
-
-      /// One loan for the entire power. A stack-only call can use the ordinary bounded
-      /// square for each step, including its CIOS fallback on a small target.
-      #[inline]
-      fn with_square_work<T>(self, place: Work, body: impl FnOnce(&mut [Limb]) -> T) -> T {
-        #[cfg(any(feature = "std", feature = "alloc"))]
-        if place.is_heap() && self.len > 4 && const { spills(square_redc_arrays(N), N) } {
-          let need = square_redc_need(self.len, self.len, self.bits, THRESHOLDS);
-          if fits_allocation(need, isize::MAX as usize) {
-            return with_work(need, body);
-          }
-        }
-        #[cfg(not(any(feature = "std", feature = "alloc")))]
-        let _ = place;
-        body(&mut [])
-      }
-
-      #[inline]
-      const fn square_in(self, value: &[Limb; N], work: &mut [Limb]) -> [Limb; N] {
-        if work.is_empty() {
-          self.square(value)
-        } else {
-          square_redc_in(
-            value,
-            self.modulus,
-            (self.len, self.len),
-            (self.neg_inv, self.bits),
-            work,
-            THRESHOLDS,
-          )
-        }
+        self.mul(value, value)
       }
 
       /// The leading one supplies the base directly. Each subsequent bit appends one
@@ -255,7 +209,6 @@ macro_rules! monty_rows {
         acc: &mut [Limb; N],
         mut word: u64,
         started: bool,
-        work: &mut [Limb],
       ) -> bool {
         let mut remaining = 64;
         if !started {
@@ -267,7 +220,7 @@ macro_rules! monty_rows {
           word = word.wrapping_shl(64 - remaining);
         }
         while remaining != 0 {
-          *acc = self.square_in(acc, work);
+          *acc = self.square(acc);
           if word >> 63 != 0 {
             *acc = self.mul(acc, base);
           }
@@ -288,7 +241,7 @@ macro_rules! monty_rows {
         let mut started = false;
         while i > 0 {
           i -= 1;
-          started = self.power_word(base, &mut acc, exp[i], started, &mut []);
+          started = self.power_word(base, &mut acc, exp[i], started);
         }
         acc
       }
@@ -299,26 +252,14 @@ macro_rules! monty_rows {
         one: &[Limb; N],
         mut words: usize,
         read: impl Fn(usize) -> u64,
-        place: Work,
       ) -> [Limb; N] {
-        while words > 0 && read(words - 1) == 0 {
+        let mut acc = *one;
+        let mut started = false;
+        while words > 0 {
           words -= 1;
+          started = self.power_word(base, &mut acc, read(words), started);
         }
-        if words == 0 {
-          return *one;
-        }
-        if words == 1 && read(0) == 1 {
-          return *base;
-        }
-        self.with_square_work(place, |work| {
-          let mut acc = *base;
-          let mut started = false;
-          while words > 0 {
-            words -= 1;
-            started = self.power_word(base, &mut acc, read(words), started, work);
-          }
-          acc
-        })
+        acc
       }
     }
   };

@@ -299,10 +299,7 @@ macro_rules! methods {
     #[inline]
     #[must_use]
     pub $($qual)* fn square(&self) -> Self {
-      const_or_stored!([$($qual)*]
-        self.with_value(self.params().ctx().square(self.limbs())),
-        MontyOps::square(self)
-      )
+      self.with_value(self.params().ctx().square(self.limbs()))
     }
 
     /// The multiplicative inverse, or `None` for a nonunit. Modulo one returns `Some` of zero.
@@ -329,7 +326,6 @@ macro_rules! methods {
         lend!($in, p.one),
         D::U32.div_ceil(64) as usize,
         |i| exp.repr.word(i, Token::new()),
-        place!($kind),
       ))
     }
 
@@ -337,10 +333,8 @@ macro_rules! methods {
     /// An empty slice gives one. Leading zero words do not affect the value.
     #[must_use]
     pub $($qual)* fn pow_le_words(&self, exp: &[u64]) -> Self {
-      const_or_stored!([$($qual)*] {
-        let p = self.params();
-        self.with_value(p.ctx().pow_words(self.limbs(), lend!($in, p.one), exp))
-      }, MontyOps::pow_le_words(self, exp))
+      let p = self.params();
+      self.with_value(p.ctx().pow_words(self.limbs(), lend!($in, p.one), exp))
     }
   };
 }
@@ -406,7 +400,7 @@ macro_rules! runtime {
 
       #[inline]
       fn square(&self) -> Self {
-        self.with_value(self.params().ctx().square_at(self.limbs(), place!($kind)))
+        Self::square(self)
       }
 
       #[inline]
@@ -425,10 +419,7 @@ macro_rules! runtime {
 
       #[inline]
       fn pow_le_words(&self, exp: &[u64]) -> Self {
-        let p = self.params();
-        self.with_value(p.ctx().pow_at(
-          self.limbs(), lend!($in, p.one), exp.len(), |i| exp[i], place!($kind),
-        ))
+        Self::pow_le_words(self, exp)
       }
     }
   };
