@@ -294,6 +294,9 @@ macro_rules! limb_layer {
       pub(crate) square_toom3: usize,
       pub(crate) division_halves: usize,
       pub(crate) hensel_halves: usize,
+      /// Value length from which decimal and multi-limb bases use binary powering,
+      /// subject to the fixed-width cutoff for non-decimal bases.
+      pub(crate) log_power: usize,
       /// The modulus's length, in limbs, from which a Montgomery power reduces by the whole
       /// inverse of the modulus rather than by rows of one limb.
       pub(crate) whole_inverse: usize,
@@ -333,6 +336,7 @@ macro_rules! limb_layer {
         square_toom3: 70,
         division_halves: 32,
         hensel_halves: 90,
+        log_power: 16,
         whole_inverse: 47,
         gcd_long: 329,
         gcdext_long: 283,
@@ -350,6 +354,7 @@ macro_rules! limb_layer {
         square_toom3: 139,
         division_halves: 64,
         hensel_halves: 180,
+        log_power: 32,
         whole_inverse: 94,
         gcd_long: match Limb::BITS {
           64 => 658,
@@ -377,6 +382,7 @@ macro_rules! limb_layer {
       square_toom3: usize::MAX,
       division_halves: usize::MAX,
       hensel_halves: usize::MAX,
+      log_power: usize::MAX,
       whole_inverse: usize::MAX,
       gcd_long: usize::MAX,
       gcdext_long: usize::MAX,
@@ -5202,17 +5208,17 @@ macro_rules! limb_layer {
     /// value exceeds 1024 bits. PLAIN must still use the two-array loop.
     const fn log_binary<const DECIMAL: bool>(n: usize, base_len: usize, t: Thresholds) -> bool {
       if DECIMAL {
-        return n >= t.karatsuba;
+        return n >= t.log_power;
       }
       if base_len == 1 {
-        return n > LOG_FIXED_LIMBS && t.karatsuba != usize::MAX;
+        return n > LOG_FIXED_LIMBS && t.log_power != usize::MAX;
       }
-      n > LOG_FIXED_LIMBS && n >= t.karatsuba
+      n > LOG_FIXED_LIMBS && n >= t.log_power
     }
 
     /// The power takes n limbs. Its product has input length sum at most n+1,
     /// with at most 5/2 times that many scratch limbs. Below twice the first
-    /// crossover both operands cannot be long enough to recurse.
+    /// multiplication or squaring threshold the product cannot recurse.
     const fn log_need<const DECIMAL: bool>(n: usize, t: Thresholds) -> usize {
       if n < 2 {
         return 0;
@@ -5262,6 +5268,7 @@ macro_rules! limb_layer {
     const fn log_in<const DECIMAL: bool>(
       value: &[Limb],
       base: &[Limb],
+      low: u32,
       high: u32,
       work: &mut [Limb],
       t: Thresholds,
@@ -5269,6 +5276,7 @@ macro_rules! limb_layer {
       let n = value.len();
       debug_assert!(work.len() >= log_work::<DECIMAL>(n, base.len(), high, t));
       if log_binary::<DECIMAL>(n, base.len(), t) {
+        debug_assert!(low < high && high - low == 1);
         let (power, scratch) = work.split_at_mut(n);
         return high - pow_le_in(power, base, high, value, scratch, t).is_none() as u32;
       }
@@ -5318,8 +5326,8 @@ macro_rules! limb_layer {
           return Some(low);
         }
       }
-      body(value: &[Limb], high: u32) -> u32 {
-        |work, t| log_in::<true>(value, &[10], high, work, t)
+      body(value: &[Limb], low: u32, high: u32) -> u32 {
+        |work, t| log_in::<true>(value, &[10], low, high, work, t)
       }
       need: |t| log_need::<true>(value.len(), t),
       bound: log_need::<true>,
@@ -5378,8 +5386,8 @@ macro_rules! limb_layer {
           return Some(low);
         }
       }
-      body(value: &[Limb], base: &[Limb], high: u32) -> u32 {
-        |work, t| log_in::<false>(value, base, high, work, t)
+      body(value: &[Limb], base: &[Limb], low: u32, high: u32) -> u32 {
+        |work, t| log_in::<false>(value, base, low, high, work, t)
       }
       need: |t| log_work::<false>(value.len(), base.len(), high, t),
       bound: log_need::<false>,
@@ -10818,6 +10826,7 @@ macro_rules! limb_layer {
 
     /// Restoring square root with one independent array when even the plain
     /// working space cannot be represented as one object.
+    #[inline(never)]
     const fn sqrt_single<const N: usize>(out: &mut [Limb; N], value: MagSlice<'_, true>) {
       let mut rem = [0; N];
       clear(out);
@@ -10844,6 +10853,7 @@ macro_rules! limb_layer {
     }
 
     /// Compares `base^degree` with the magnitude in separate single arrays.
+    #[inline(never)]
     const fn trial_fits<const N: usize>(
       base: &[Limb; N],
       degree: u32,
@@ -10873,6 +10883,7 @@ macro_rules! limb_layer {
       true
     }
 
+    #[inline(never)]
     const fn root_single<const N: usize, const SQRT: bool>(
       out: &mut [Limb; N],
       value: MagSlice<'_, true>,
@@ -10969,6 +10980,8 @@ macro_rules! limb_layer {
       }
     }
 
+    // A short operand in wide storage must not reserve the full arrays in its caller.
+    #[inline(never)]
     const fn root_local<const SQRT: bool>(
       out: &mut [Limb],
       value: MagSlice<'_, true>,
@@ -10979,6 +10992,7 @@ macro_rules! limb_layer {
     }
 
     #[cfg(not(target_pointer_width = "16"))]
+    #[inline(never)]
     const fn root_arrays_into<const N: usize, const SQRT: bool, const K: usize>(
       out: &mut [Limb; N],
       value: MagSlice<'_, true>,

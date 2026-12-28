@@ -1848,6 +1848,7 @@ macro_rules! limb_layer_tests {
         square_toom3: 5,
         division_halves: 4,
         hensel_halves: 2,
+        log_power: 2,
         whole_inverse: 2,
         gcd_long: usize::MAX,
         gcdext_long: usize::MAX,
@@ -1864,6 +1865,7 @@ macro_rules! limb_layer_tests {
         square_toom3: 5,
         division_halves: 4,
         hensel_halves: 3,
+        log_power: 3,
         whole_inverse: 3,
         gcd_long: usize::MAX,
         gcdext_long: usize::MAX,
@@ -1880,6 +1882,7 @@ macro_rules! limb_layer_tests {
         square_toom3: 6,
         division_halves: 5,
         hensel_halves: 4,
+        log_power: 4,
         whole_inverse: 4,
         gcd_long: usize::MAX,
         gcdext_long: usize::MAX,
@@ -4440,7 +4443,7 @@ macro_rules! limb_layer_tests {
         let need = log_work::<DECIMAL>(x.len(), b.len(), hi, t);
         assert!(need <= log_need::<DECIMAL>(x.len(), t));
         let mut work = vec![HIGH; need + 2];
-        let log = log_in::<DECIMAL>(x, b, hi, &mut work[1..=need], t);
+        let log = log_in::<DECIMAL>(x, b, lo, hi, &mut work[1..=need], t);
         assert_eq!(log, expected);
         assert_eq!((work[0], work[need + 1]), (HIGH, HIGH));
       }
@@ -4500,15 +4503,31 @@ macro_rules! limb_layer_tests {
       }
     }
 
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "high - low == 1")]
+    fn limb_logs_binary_rejects_three_candidates() {
+      let high = decimal_interval(B).1;
+      log_in::<true>(&[0, 1], &[10], high - 2, high, &mut [0; 5], LOWERED[0]);
+    }
+
     #[test]
     fn limb_logs_workspace_bounds() {
       let n = (1024 / B) as usize;
+      // Enable binary powering while leaving all products on their base cases.
+      let t = Thresholds { log_power: n + 2, ..PLAIN };
+      assert_eq!(log_need::<true>(n + 1, t), n + 1);
+      assert_eq!(log_need::<true>(n + 2, t), 2 * (n + 2) + 1);
+      assert_eq!(log_need::<true>(2 * t.log_power - 1, t), 4 * t.log_power - 1);
+      assert!(log_binary::<false>(n + 1, 1, t));
+      assert!(!log_binary::<false>(n + 1, 2, t));
+      assert!(log_binary::<false>(n + 2, 2, t));
       assert!(!log_binary::<false>(n, 1, THRESHOLDS));
       assert!(log_binary::<false>(n + 1, 1, THRESHOLDS));
       assert!(!log_binary::<false>(n + 1, 1, PLAIN));
       assert_eq!(log_work::<false>(n, 1, 3, THRESHOLDS), 2 * n);
       assert_eq!(log_work::<false>(n + 1, 1, 3, PLAIN), 2 * (n + 1));
-      if n + 1 < THRESHOLDS.karatsuba {
+      if n + 1 < THRESHOLDS.log_power {
         assert_eq!(log_work::<false>(n + 1, 1, 3, THRESHOLDS), 2 * (n + 1) + 1);
         assert_eq!(log_work::<false>(n + 1, 2, 3, THRESHOLDS), 2 * (n + 1));
         assert_eq!(log_work::<false>(n + 1, 2, 2, THRESHOLDS), 4);
@@ -5519,6 +5538,7 @@ macro_rules! limb_layer_tests {
       square_toom3: 32,
       division_halves: 4,
       hensel_halves: 4,
+      log_power: 4,
       whole_inverse: 4,
       gcd_long: usize::MAX,
       gcdext_long: usize::MAX,
@@ -7455,6 +7475,7 @@ macro_rules! limb_layer_tests {
         square_toom3: 32,
         division_halves: 4,
         hensel_halves: 4,
+        log_power: 4,
         whole_inverse: 4,
         gcd_long: 8,
         gcdext_long: 7,
@@ -7471,6 +7492,7 @@ macro_rules! limb_layer_tests {
         square_toom3: 32,
         division_halves: 4,
         hensel_halves: 4,
+        log_power: 4,
         whole_inverse: 4,
         gcd_long: 9,
         gcdext_long: 8,
@@ -7487,6 +7509,7 @@ macro_rules! limb_layer_tests {
         square_toom3: 32,
         division_halves: 5,
         hensel_halves: 4,
+        log_power: 4,
         whole_inverse: 4,
         gcd_long: 12,
         gcdext_long: 10,
@@ -11844,6 +11867,7 @@ macro_rules! limb_layer_tests {
       square_toom3: 5,
       division_halves: 4,
       hensel_halves: 2,
+      log_power: 2,
       whole_inverse: 2,
       gcd_long: usize::MAX,
       gcdext_long: usize::MAX,
@@ -12392,6 +12416,7 @@ macro_rules! limb_layer_tests {
       square_toom3: 32,
       division_halves: 4,
       hensel_halves: 4,
+      log_power: 4,
       whole_inverse: 4,
       gcd_long: 8,
       gcdext_long: 7,
