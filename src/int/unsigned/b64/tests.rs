@@ -225,6 +225,21 @@ fn product_workspace_phases() {
   const N: usize = 96;
   let modulus = BigInt::from(1u8) << (64 * N);
   let mask = &modulus - 1u8;
+  // A carry into free space belongs in the result. Only a carry past
+  // the physical end sets the flag, and every spare limb must be cleared.
+  let mut factor = [0; N];
+  factor[0] = 7;
+  for len in [0, 1, N - 2, N - 1, N] {
+    let mut x = [0; N];
+    x[..len].fill(u64::MAX);
+    let expected = bigint::from_limbs(&x, false) * 7u8;
+    for (a, b) in [(&x, &factor), (&factor, &x)] {
+      let mut out = [0xa5; N];
+      let flag = product_into_at::<N, false>(&mut out, a, b, 64 * N as u32, false, Work::Heap);
+      assert_eq!(bigint::from_limbs(&out, false), &expected & &mask);
+      assert_eq!(flag, expected >= modulus);
+    }
+  }
   let input = |len: usize, negative: bool| {
     let mut x = [0; N];
     x[..len].fill(0x5634_5953_d151_45df);

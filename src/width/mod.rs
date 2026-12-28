@@ -193,9 +193,9 @@ mod sealed {
     const ZERO: Self;
 
     /// Default result of a widening product. Readers return zero- or sign-extended words.
-    fn wide_words(
-      lhs: impl Fn(usize) -> u64,
-      rhs: impl Fn(usize) -> u64,
+    fn wide_words<A: UintCore, B: UintCore>(
+      lhs: &A,
+      rhs: &B,
       widths: (u32, u32),
       token: Token,
     ) -> Self;
@@ -214,9 +214,9 @@ mod sealed {
     const ZERO: Self;
 
     /// Default result of a widening product. Readers return zero- or sign-extended words.
-    fn wide_words(
-      lhs: impl Fn(usize) -> u64,
-      rhs: impl Fn(usize) -> u64,
+    fn wide_words<A: IntCore, B: IntCore>(
+      lhs: &A,
+      rhs: &B,
       widths: (u32, u32),
       token: Token,
     ) -> Self;
@@ -350,6 +350,20 @@ mod sealed {
   /// They rely on the width invariant of `Uint`: the representation, read as an unsigned integer,
   /// equals the value.
   pub trait UintCore: Sized {
+    /// Width of an array limb, or zero for a scalar.
+    const PRODUCT_LIMB_BITS: u32 = 0;
+
+    /// Lend the low `len` sign- or zero-extended words of a small operand.
+    /// The u64 array implementation lends its storage directly.
+    #[inline]
+    fn with_product_words<T>(&self, len: usize, _: Token, f: impl FnOnce(&[u64]) -> T) -> T {
+      let mut words = [0; 16];
+      for (i, word) in words[..len].iter_mut().enumerate() {
+        *word = self.word(i, Token::new());
+      }
+      f(&words[..len])
+    }
+
     /// The storage of the two's complement integer of the same size, which holds the bits of a
     /// value read with a sign: [`UintRepr::Signed`](super::UintRepr::Signed).
     type Complement;
@@ -1131,6 +1145,20 @@ mod sealed {
   /// As for [`UintCore`], each method takes a [`Token`]. They rely on the width invariant of
   /// `Int`: the representation, read as a two's complement integer, equals the value.
   pub trait IntCore: Sized {
+    /// Width of an array limb, or zero for a scalar.
+    const PRODUCT_LIMB_BITS: u32 = 0;
+
+    /// Lend the low `len` sign- or zero-extended words of a small operand.
+    /// The u64 array implementation lends its storage directly.
+    #[inline]
+    fn with_product_words<T>(&self, len: usize, _: Token, f: impl FnOnce(&[u64]) -> T) -> T {
+      let mut words = [0; 16];
+      for (i, word) in words[..len].iter_mut().enumerate() {
+        *word = self.word(i, Token::new());
+      }
+      f(&words[..len])
+    }
+
     /// The storage of the absolute value of a value as an unsigned integer, which also holds the
     /// absolute value of the smallest value and the two's complement bits of every value:
     /// [`IntRepr::Unsigned`](super::IntRepr::Unsigned).
@@ -2106,6 +2134,30 @@ pub trait InlineIntRepr: IntReprMut + Copy + InlineIntConsts {}
 // of failing with the diagnostic of the storage traits. The logarithm is written out, because rustc
 // does not match a where-clause that names it through the limb type against its normalized form.
 macro_rules! array_storage {
+  (@lend u64) => {
+    #[inline(always)]
+    fn with_product_words<T>(&self, len: usize, _: Token, f: impl FnOnce(&[u64]) -> T) -> T {
+      f(&self[..len])
+    }
+  };
+  (@lend $other:ident) => {};
+  // The default array result has u64 limbs. When the inputs have another
+  // common limb size, pack them once only if the two word buffers fit.
+  (@small u64, $n:ident, $a:ident, $b:ident, $lhs:ident, $rhs:ident, $w:ident, $sign:literal) => {
+    if const {
+      $n <= 32 && $a::PRODUCT_LIMB_BITS != 0
+        && $a::PRODUCT_LIMB_BITS == $b::PRODUCT_LIMB_BITS
+        && ($a::PRODUCT_LIMB_BITS == 64 || crate::WORK_STACK >= 256)
+    } && $w.0 <= 1024 && $w.1 <= 1024 {
+      return $lhs.with_product_words($w.0.div_ceil(64) as usize, Token::new(), |x| {
+        $rhs.with_product_words($w.1.div_ceil(64) as usize, Token::new(), |y| {
+          unsigned::b64::short_product::<$n>(x, y, $sign)
+        })
+      });
+    }
+  };
+  (@small $other:ident, $($args:tt)*) => {};
+
   ($($limb:ident: $bits_log2:ident, $lower:ident, $upper:ident);+ $(;)?) => {$(
     // The bound below 2^32 is a comparison of types, because `typenum`'s `U32` and `U64` wrap: for
     // `64 * 2^58` bits, both are zero.
@@ -2135,6 +2187,9 @@ macro_rules! array_storage {
     }
 
     impl<const N: usize> UintCore for [$limb; N] {
+      const PRODUCT_LIMB_BITS: u32 = $limb::BITS;
+      array_storage!(@lend $limb);
+
       type DigitState = Self;
 
       #[cfg(feature = "serde")]
@@ -2920,6 +2975,9 @@ macro_rules! array_storage {
     }
 
     impl<const N: usize> IntCore for [$limb; N] {
+      const PRODUCT_LIMB_BITS: u32 = $limb::BITS;
+      array_storage!(@lend $limb);
+
       #[cfg(feature = "async-graphql")]
       #[inline]
       fn negative_hex(digits: &[u8], bits: u32, token: Token) -> Result<Self, ParseIntError> {
@@ -3618,12 +3676,15 @@ macro_rules! array_storage {
     impl<const N: usize> InlineUintRepr for [$limb; N] {}
 
     impl<const N: usize> InlineUintConsts for [$limb; N] {
-      #[inline]
-      fn wide_words(
-        lhs: impl Fn(usize) -> u64, rhs: impl Fn(usize) -> u64,
-        widths: (u32, u32), token: Token,
+      #[inline(always)]
+      fn wide_words<A: UintCore, B: UintCore>(
+        lhs: &A, rhs: &B, widths: (u32, u32), token: Token,
       ) -> Self {
-        unsigned::$lower::wide_words_at(lhs, rhs, widths, false, token.place())
+        array_storage!(@small $limb, N, A, B, lhs, rhs, widths, false);
+        unsigned::$lower::wide_words_at(
+          |i| lhs.word(i, Token::new()), |i| rhs.word(i, Token::new()),
+          widths, false, token.place(),
+        )
       }
 
       const ZERO: Self = [0; N];
@@ -3641,12 +3702,15 @@ macro_rules! array_storage {
     impl<const N: usize> InlineIntRepr for [$limb; N] {}
 
     impl<const N: usize> InlineIntConsts for [$limb; N] {
-      #[inline]
-      fn wide_words(
-        lhs: impl Fn(usize) -> u64, rhs: impl Fn(usize) -> u64,
-        widths: (u32, u32), token: Token,
+      #[inline(always)]
+      fn wide_words<A: IntCore, B: IntCore>(
+        lhs: &A, rhs: &B, widths: (u32, u32), token: Token,
       ) -> Self {
-        unsigned::$lower::wide_words_at(lhs, rhs, widths, true, token.place())
+        array_storage!(@small $limb, N, A, B, lhs, rhs, widths, true);
+        unsigned::$lower::wide_words_at(
+          |i| lhs.word(i, Token::new()), |i| rhs.word(i, Token::new()),
+          widths, true, token.place(),
+        )
       }
 
       const ZERO: Self = [0; N];
@@ -5098,11 +5162,12 @@ macro_rules! native_storage {
 
     impl InlineUintConsts for $uint {
       #[inline]
-      fn wide_words(
-        lhs: impl Fn(usize) -> u64, rhs: impl Fn(usize) -> u64,
-        _: (u32, u32), _: Token,
+      fn wide_words<A: UintCore, B: UintCore>(
+        lhs: &A, rhs: &B, _: (u32, u32), _: Token,
       ) -> Self {
-        u128_of_words(lhs, $uint::BITS).wrapping_mul(u128_of_words(rhs, $uint::BITS)) as $uint
+        let x = u128_of_words(|i| lhs.word(i, Token::new()), $uint::BITS);
+        let y = u128_of_words(|i| rhs.word(i, Token::new()), $uint::BITS);
+        x.wrapping_mul(y) as $uint
       }
 
       const ZERO: Self = 0;
@@ -5122,11 +5187,12 @@ macro_rules! native_storage {
 
     impl InlineIntConsts for $int {
       #[inline]
-      fn wide_words(
-        lhs: impl Fn(usize) -> u64, rhs: impl Fn(usize) -> u64,
-        _: (u32, u32), _: Token,
+      fn wide_words<A: IntCore, B: IntCore>(
+        lhs: &A, rhs: &B, _: (u32, u32), _: Token,
       ) -> Self {
-        u128_of_words(lhs, $int::BITS).wrapping_mul(u128_of_words(rhs, $int::BITS)) as $int
+        let x = u128_of_words(|i| lhs.word(i, Token::new()), $int::BITS);
+        let y = u128_of_words(|i| rhs.word(i, Token::new()), $int::BITS);
+        x.wrapping_mul(y) as $int
       }
 
       const ZERO: Self = 0;

@@ -736,26 +736,15 @@ fn saturating_int_neg<R: IntRepr>(value: &R::Inline, bits: u32) -> R::Inline {
 }
 
 /// Implements a binary arithmetic operator in all four value/reference combinations and all four
-/// compound assignment forms (`W`, `&W`, `T`, `&T`). A borrowed pair can build its result
+/// compound assignment forms (`W`, `&W`, `T`, `&T`). A borrowed pair builds its result
 /// directly. Owned operands and mutable targets keep their storage.
 macro_rules! wrapper_binary_operator {
-  (@borrow $a:ident, $b:ident, $type:ident, $compute:ident, $ops:ident::$direct:ident) => {
-    $ops::$direct(&$a.0, &$b.0)
-  };
-  (@borrow $a:ident, $b:ident, $type:ident, $compute:ident) => {{
-    let value = $compute::<R>(
-      $a.0.repr.inline(Token::new()),
-      $b.0.repr.inline(Token::new()),
-      $type::<B, R>::BITS,
-    );
-    $type::wrap(R::from_inline(&value, Token::new()))
-  }};
   (
     $(#[$meta:meta])*
     $wrapper:ident<$type:ident: $repr:ident, $repr_mut:ident>;
     $op:ident $method:ident,
     $assign:ident $assign_method:ident,
-    $compute:ident $(=> $ops:ident::$direct:ident)?
+    $compute:ident => $ops:ident::$direct:ident
   ) => {
     impl<B: FitsBits<R>, R: $repr> $op for $wrapper<$type<B, R>> {
       type Output = Self;
@@ -811,7 +800,7 @@ macro_rules! wrapper_binary_operator {
       #[inline]
       $(#[$meta])*
       fn $method(self, rhs: &$wrapper<$type<B, R>>) -> $wrapper<$type<B, R>> {
-        $wrapper(wrapper_binary_operator!(@borrow self, rhs, $type, $compute $(, $ops::$direct)?))
+        $wrapper($ops::$direct(&self.0, &rhs.0))
       }
     }
 

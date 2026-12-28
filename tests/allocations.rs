@@ -3763,6 +3763,16 @@ mod working_space {
     let (a256, b256) = (boxed256([1_000_000, 0, 0, 0]), boxed256([7, 0, 0, 0]));
     allocates!(1, 0; &a256 * &b256);
 
+    let dense = boxed256([0xdad5_c1e7_af38_7491; 4]);
+    allocates!(1 + WORK, WORK; dense.wrapping_pow(3));
+    allocates!(1, 0; dense.wrapping_mul(&dense));
+    let packed = black_box(Int::<U256, Box<[u32; 8]>>::min_value());
+    allocates!(0, 0; packed.widening_mul(&packed));
+    let wide = black_box(Boxed65536::max_value());
+    let factor = black_box(Boxed65536::from(7u8));
+    allocates!(1, 0; wide.wrapping_mul(&factor));
+    allocates!(1, 0; factor.wrapping_mul(&wide));
+
     let a32 = boxed4096(32, 3);
     let b32 = boxed4096(32, 5);
     allocates!(1 + WORK, WORK; &a32 * &b32);

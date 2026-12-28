@@ -9,7 +9,7 @@ use karat::{
     OverflowingOps, SaturatingOps, SignedFixedInteger, SignedMath, UnsignedFixedInteger,
     UnsignedMath,
   },
-  typenum::{U0, U1, U64, U65, U256, U257, U1024, U4096},
+  typenum::{U0, U1, U64, U65, U256, U257, U512, U1024, U4096},
 };
 use num_bigint::{BigInt, Sign};
 
@@ -247,6 +247,123 @@ fn signed_const_products_and_powers() {
   assert_eq!(PAIR, (U::ONE, I::ONE.wrapping_neg()));
   assert_eq!(POWER, (I::MAX, true));
   assert_eq!(PRODUCT, (I::ZERO, true));
+}
+
+/// The sum of the rounded-up word counts is one greater than the
+/// result length. Correct both signs even when the upper carry is absent.
+#[test]
+fn widening_across_partial_words() {
+  macro_rules! pair {
+    ($lhs:ty, $rhs:ty) => {{
+      let x = (BigInt::from(1u8) << 64usize) - 5u8;
+      let y = (BigInt::from(1u8) << 256usize) - 7u8;
+      for a in [&x, &-&x] {
+        for b in [&y, &-&y] {
+          let left = <$lhs>::checked_from_le_slice(&a.to_signed_bytes_le()).unwrap();
+          let right = <$rhs>::checked_from_le_slice(&b.to_signed_bytes_le()).unwrap();
+          let product = a * b;
+          assert_eq!(
+            BigInt::from_signed_bytes_le(&words(&left.widening_mul(&right))),
+            product
+          );
+          assert_eq!(
+            BigInt::from_signed_bytes_le(&words(&right.widening_mul(&left))),
+            product
+          );
+        }
+      }
+    }};
+  }
+  pair!(Int<U65, Box<[u64; 3]>>, Int<U257, [u64; 6]>);
+  pair!(Int<U65, [u32; 3]>, Int<U257, Box<[u32; 9]>>);
+  pair!(Int<U65, [u128; 1]>, Int<U257, [u128; 3]>);
+  pair!(Int<U65, [u16; 5]>, Int<U257, [u64; 5]>);
+
+  type I = Int<U1024, Box<[u64; 16]>>;
+  let min = I::min_value();
+  let max = I::max_value();
+  let q = BigInt::from(1u8) << 1023usize;
+  assert_eq!(
+    BigInt::from_signed_bytes_le(&words(&min.widening_mul(&max))),
+    -&q * (&q - 1u8)
+  );
+  type U = Uint<U1024, Box<[u64; 16]>>;
+  let max = U::max_value();
+  assert_eq!(
+    BigInt::from_bytes_le(Sign::Plus, &words(&max.widening_mul(&max))),
+    ((&q << 1usize) - 1u8).pow(2)
+  );
+}
+
+#[test]
+fn small_cubes_and_square_roots() {
+  type U = Uint<U512, Box<[u64; 8]>>;
+  let modulus = BigInt::from(1u8) << 512usize;
+  for bit in [128usize, 384, 447, 448, 509, 510, 511] {
+    let power = BigInt::from(1u8) << bit;
+    for value in [&power - 1u8, power.clone(), &power + 3u8] {
+      let x = U::checked_from_le_slice(&value.to_signed_bytes_le()).unwrap();
+      let inline = Uint::<U512>::checked_from_le_slice(&value.to_signed_bytes_le()).unwrap();
+      let cube = value.pow(3);
+      let expected = (&cube % &modulus, cube >= modulus);
+      let (product, flag) = x.overflowing_pow(3);
+      assert_eq!(
+        (BigInt::from_bytes_le(Sign::Plus, &words(&product)), flag),
+        expected
+      );
+      let (product, flag) = OverflowingOps::overflowing_pow(&inline, 3);
+      assert_eq!(
+        (BigInt::from_bytes_le(Sign::Plus, &words(&product)), flag),
+        expected
+      );
+      assert_eq!(
+        BigInt::from_bytes_le(Sign::Plus, &words(&x.isqrt())),
+        value.sqrt()
+      );
+      assert_eq!(
+        BigInt::from_bytes_le(Sign::Plus, &words(&IntegerMath::isqrt(&inline))),
+        value.sqrt()
+      );
+    }
+  }
+}
+
+#[test]
+fn wide_word_product_in_either_order() {
+  type U = Uint<U4096, Box<[u64; 64]>>;
+  let modulus = BigInt::from(1u8) << 4096usize;
+  for length in [0usize, 1, 2, 61, 63, 64] {
+    let value = (BigInt::from(1u8) << (length * 64)) - 1u8;
+    let x = U::checked_from_le_slice(&value.to_signed_bytes_le()).unwrap();
+    let inline = Uint::<U4096>::checked_from_le_slice(&value.to_signed_bytes_le()).unwrap();
+    for factor in [1u64, 7, u64::MAX] {
+      let y = U::from(factor);
+      let full = &value * factor;
+      let (result, overflow) =
+        OverflowingOps::overflowing_mul(&inline, &Uint::<U4096>::from(factor));
+      assert_eq!(
+        BigInt::from_bytes_le(Sign::Plus, &words(&result)),
+        &full % &modulus
+      );
+      assert_eq!(overflow, full >= modulus);
+      for (product, flag) in [x.overflowing_mul(&y), y.overflowing_mul(&x)] {
+        assert_eq!(
+          BigInt::from_bytes_le(Sign::Plus, &words(&product)),
+          &full % &modulus
+        );
+        assert_eq!(flag, full >= modulus);
+      }
+    }
+  }
+  // A physical spare limb can accept the carry even though the
+  // logical result has overflowed.
+  type P = Uint<U1024, Box<[u64; 17]>>;
+  let (low, flag) = P::max_value().overflowing_mul(&P::from(2u8));
+  assert!(flag);
+  assert_eq!(
+    BigInt::from_bytes_le(Sign::Plus, &words(&low)),
+    (BigInt::from(1u8) << 1024usize) - 2u8
+  );
 }
 
 #[test]

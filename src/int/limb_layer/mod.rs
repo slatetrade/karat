@@ -2954,10 +2954,9 @@ macro_rules! limb_layer {
         } else {
           mul_on_stack::<N, 5>(low, high, raw, a, b)
         }
-      } else if SIGNED {
-        mul_on_stack::<N, 6>(low, high, raw, a, b)
       } else {
-        mul_on_stack::<N, 4>(low, high, raw, a, b)
+        debug_assert!(SIGNED);
+        mul_on_stack::<N, 6>(low, high, raw, a, b)
       }
     }
 
@@ -3001,11 +3000,10 @@ macro_rules! limb_layer {
           return true;
         }
       }
-      let carried = if !SIGNED && const { N < THRESHOLDS.karatsuba } {
-        clear(out);
-        overflowing_mul_rows_into(out, lhs, rhs, a.len(), b.len())
+      let carried = if SIGNED {
+        direct_mul::<N, false, true>(out, None, (lhs, rhs), a, b, place)
       } else {
-        direct_mul::<N, false, SIGNED>(out, None, (lhs, rhs), a, b, place)
+        overflowing_mul_sized_into_at::<N, false>(out, lhs, rhs, a.len(), b.len(), place)
       };
       finish_product::<N, SIGNED>(out, carried, negative, bits, saturate)
     }
@@ -3356,16 +3354,27 @@ macro_rules! limb_layer {
       overflowing_mul_rows_into(product, lhs, rhs, la, lb)
     }
 
-    /// `lhs * rhs` modulo `2^(B * N)` written into zeroed `product`, returning whether the
-    /// product is `2^(B * N)` or more, without materializing `([Limb; N], bool)`. Requires `la` and
-    /// `lb` to be the significant limbs of `lhs` and `rhs`.
-    const fn overflowing_mul_into<const N: usize>(
+    /// Low product and overflow, given the two significant lengths. Only a
+    /// caller supplying a zero accumulator can set `ZEROED`.
+    #[inline]
+    const fn overflowing_mul_into<const N: usize, const ZEROED: bool>(
       product: &mut [Limb; N],
       lhs: &[Limb; N],
       rhs: &[Limb; N],
       la: usize,
       lb: usize,
     ) -> bool {
+      if const { N > (1024 / Limb::BITS) as usize } {
+        if lb == 1 {
+          return product_by_limb(product, lhs.split_at(la).0, rhs[0]);
+        }
+        if la == 1 {
+          return product_by_limb(product, rhs.split_at(lb).0, lhs[0]);
+        }
+      }
+      if !ZEROED {
+        clear(product);
+      }
       #[cfg(target_pointer_width = "16")]
       {
         if smaller(la, lb) < THRESHOLDS.karatsuba {
@@ -3406,7 +3415,7 @@ macro_rules! limb_layer {
     ) -> ([Limb; N], bool) {
       let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
       let mut product = [0; N];
-      let overflow = overflowing_mul_into(&mut product, lhs, rhs, la, lb);
+      let overflow = overflowing_mul_into::<N, true>(&mut product, lhs, rhs, la, lb);
       (product, overflow)
     }
 
@@ -3423,6 +3432,7 @@ macro_rules! limb_layer {
 
     /// `overflowing_mul_at` for a caller that knows `la` and `lb`, the significant limbs of `lhs`
     /// and `rhs`.
+    #[inline]
     fn overflowing_mul_sized_at<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
@@ -3430,14 +3440,44 @@ macro_rules! limb_layer {
       lb: usize,
       place: Work,
     ) -> ([Limb; N], bool) {
-      if smaller(la, lb) < THRESHOLDS.karatsuba {
-        let mut product = [0; N];
-        let overflow = overflowing_mul_rows_into(&mut product, lhs, rhs, la, lb);
-        return (product, overflow);
+      let mut product = [0; N];
+      let overflow = overflowing_mul_sized_into_at::<N, true>(
+        &mut product, lhs, rhs, la, lb, place,
+      );
+      (product, overflow)
+    }
+
+    /// A single multiplier needs one carry chain and no accumulator.
+    /// The carry belongs in the next limb unless the input fills the storage.
+    #[inline]
+    const fn product_by_limb(out: &mut [Limb], value: &[Limb], factor: Limb) -> bool {
+      let (low, high) = out.split_at_mut(value.len());
+      let mut carry = 0;
+      let mut i = 0;
+      while i < value.len() {
+        (low[i], carry) = $carrying_mul_add(value[i], factor, carry, 0);
+        i += 1;
       }
+      if high.is_empty() {
+        return carry != 0;
+      }
+      high[0] = carry;
+      clear(high.split_at_mut(1).1);
+      false
+    }
+
+    /// Select heap scratch only for a recursive product. Shorter products
+    /// and the const entry share the same rows and scalar loop.
+    #[inline]
+    fn overflowing_mul_sized_into_at<const N: usize, const ZEROED: bool>(
+      product: &mut [Limb; N], lhs: &[Limb; N], rhs: &[Limb; N],
+      la: usize, lb: usize, place: Work,
+    ) -> bool {
       let heap = place.is_heap();
       #[cfg(any(feature = "std", feature = "alloc"))]
-      if heap && const { spills(overflowing_mul_fast_arrays(N), N) } {
+      if heap && const { spills(overflowing_mul_fast_arrays(N), N) }
+        && smaller(la, lb) >= THRESHOLDS.karatsuba
+      {
         const {
           assert!(
             overflowing_mul_bound(N, THRESHOLDS)
@@ -3446,16 +3486,17 @@ macro_rules! limb_layer {
         };
         let need = overflowing_mul_need(la, lb, N, THRESHOLDS);
         if fits_allocation(need, isize::MAX as usize) {
-          let mut product = [0; N];
-          let overflow = with_work(need, |work| {
-            overflowing_mul_in_into(&mut product, lhs, rhs, la, lb, work, THRESHOLDS)
+          if !ZEROED {
+            clear(product);
+          }
+          return with_work(need, |work| {
+            overflowing_mul_in_into(product, lhs, rhs, la, lb, work, THRESHOLDS)
           });
-          return (product, overflow);
         }
       }
       #[cfg(not(any(feature = "std", feature = "alloc")))]
       let _ = heap;
-      overflowing_mul(lhs, rhs)
+      overflowing_mul_into::<N, ZEROED>(product, lhs, rhs, la, lb)
     }
 
     /// The working space that the steps of a fold of products share: no block until a step's
@@ -3528,7 +3569,7 @@ macro_rules! limb_layer {
     pub(crate) const fn mul<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> [Limb; N] {
       let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
       let mut product = [0; N];
-      let overflow = overflowing_mul_into(&mut product, lhs, rhs, la, lb);
+      let overflow = overflowing_mul_into::<N, true>(&mut product, lhs, rhs, la, lb);
       debug_assert!(!overflow, "multiplication overflowed");
       product
     }
@@ -5547,8 +5588,10 @@ macro_rules! limb_layer {
       bits: u32,
       place: Work,
     ) -> ([Limb; N], bool) {
-      let (raw, overflow) = overflowing_mul_at(lhs, rhs, place);
-      (zero_extend(&raw, bits), overflow || !fits_bits(&raw, bits))
+      let (mut raw, overflow) = overflowing_mul_at(lhs, rhs, place);
+      let overflow = overflow || !fits_bits(&raw, bits);
+      extend_assign(&mut raw, bits, false);
+      (raw, overflow)
     }
 
     /// `lhs * rhs` modulo `2^bits`, and whether the product is `2^bits` or more, as a step of a
@@ -5598,7 +5641,7 @@ macro_rules! limb_layer {
         return None;
       }
       let mut product = [0; N];
-      let overflow = overflowing_mul_into(&mut product, lhs, rhs, la, lb);
+      let overflow = overflowing_mul_into::<N, true>(&mut product, lhs, rhs, la, lb);
       if overflow || !fits_bits(&product, bits) {
         None
       } else {
@@ -10939,6 +10982,17 @@ macro_rules! limb_layer {
         work.len() >= overflowing_pow_need(bits, exp, N, t),
         "the working space is short"
       );
+      // A full-length base is at least radix^(N-1). For N >= 2 its cube
+      // overflows N limbs, so the high product and the running copy of
+      // the square are unnecessary. The square fits the product region.
+      if const { N >= 2 && N <= (1024 / Limb::BITS) as usize && N < THRESHOLDS.karatsuba }
+        && exp == 3 && length == N
+      {
+        let square = work.split_at_mut(2 * N).0;
+        square_basecase(square, bp);
+        low_product_basecase(result, square.split_at(N).0, bp);
+        return true;
+      }
       let (power_len, prod_len, _) = pow_layout(bits, exp, N, t);
       let (power, rest) = work.split_at_mut(power_len);
       let (product, scratch) = rest.split_at_mut(prod_len);
@@ -11749,10 +11803,14 @@ macro_rules! limb_layer {
       // Pad odd counts at the high end before rounding the normalizing shift down
       // to an even number. The shift can include a whole limb.
       let shift = (value[n - 1].leading_zeros() + (n % 2) as u32 * Limb::BITS) & !1;
-      let whole = (shift / Limb::BITS) as usize;
-      input[0] = 0;
-      let carry = shift_left_into(input.split_at_mut(whole).1, value, n, shift % Limb::BITS);
-      debug_assert!(whole + n == input.len() && carry == 0);
+      if shift == 0 {
+        copy_limbs(input, value);
+      } else {
+        let whole = (shift / Limb::BITS) as usize;
+        input[0] = 0;
+        let carry = shift_left_into(input.split_at_mut(whole).1, value, n, shift % Limb::BITS);
+        debug_assert!(whole + n == input.len() && carry == 0);
+      }
       let (root, rest) = out.split_at_mut(h);
       sqrtrem(input, root, scratch, t);
       // floor(floor(sqrt(v * 4^c)) / 2^c) = floor(sqrt(v)).
@@ -12222,11 +12280,20 @@ macro_rules! limb_layer {
     }
 
     /// Cases that need no working space after the single-limb and identity cases.
-    const fn root_short(out: &mut [Limb], value: MagSlice<'_, true>, degree: u32) -> bool {
+    #[inline]
+    const fn root_short<const SQRT: bool>(
+      out: &mut [Limb], value: MagSlice<'_, true>, degree: u32,
+    ) -> bool {
       debug_assert!(value.len() >= 2 && degree >= 2);
+      debug_assert!(!SQRT || (degree == 2 && !value.is_negative()));
       if value.fits_u128() {
         write_scalar_root(out, scalar_root(value.to_u128(), degree));
         return true;
+      }
+      // Above 128 bits a square root has only two shortcuts left, a
+      // power of four and its predecessor. Their low words are 0 and MAX.
+      if SQRT && value.limbs[0] != 0 && value.limbs[0] != Limb::MAX {
+        return false;
       }
       let m = value.bit_length();
       if degree >= m {
@@ -12375,10 +12442,10 @@ macro_rules! limb_layer {
       value: MagSlice<'_, true>,
       degree: u32,
     ) {
-      if !root_short(out, value, degree) && const { N > (128 / Limb::BITS) as usize } {
+      if !root_short::<SQRT>(out, value, degree) && const { N > (128 / Limb::BITS) as usize } {
         root_on_stack::<N, SQRT>(out, value, degree);
       }
-      if value.is_negative() {
+      if !SQRT && value.is_negative() {
         negate_in_place(out);
       }
     }
@@ -12393,7 +12460,7 @@ macro_rules! limb_layer {
       let heap = place.is_heap();
       #[cfg(any(feature = "std", feature = "alloc"))]
       if heap && const { N > (128 / Limb::BITS) as usize && spills(root_arrays::<SQRT>(N), N) } {
-        if !root_short(out, value, degree) {
+        if !root_short::<SQRT>(out, value, degree) {
           let need = root_need::<SQRT>(value.len(), THRESHOLDS);
           if fits_allocation(need, isize::MAX as usize) {
             with_work(need, |work| root_in::<SQRT>(out, value, degree, work, THRESHOLDS));
@@ -12401,7 +12468,7 @@ macro_rules! limb_layer {
             root_on_stack::<N, SQRT>(out, value, degree);
           }
         }
-        if value.is_negative() {
+        if !SQRT && value.is_negative() {
           negate_in_place(out);
         }
         return;
@@ -16584,6 +16651,8 @@ macro_rules! limb_layer {
     use ::core::{cmp::Ordering, num::ParseIntError};
 
     use $crate::int::unsigned::$unsigned;
+    #[cfg(test)]
+    use $crate::rounding::RoundingMode;
     use $crate::{
       FromFloatError,
       int::{
@@ -16592,7 +16661,6 @@ macro_rules! limb_layer {
         order, slice,
       },
       layout::Work,
-      rounding::RoundingMode,
     };
 
     /// The type of a limb: an unsigned integer of `B` bits.

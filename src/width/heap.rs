@@ -293,6 +293,11 @@ const BOX_INLINE_BYTES: usize = if crate::WORK_STACK < 512 {
   512
 };
 
+#[cfg(any(feature = "std", feature = "alloc"))]
+const fn stages_box<T>() -> bool {
+  size_of::<T>() <= BOX_INLINE_BYTES
+}
+
 /// Initialize the payload to the requested word. A total writer can overwrite
 /// it all, while a constant needs only its exceptional limbs written.
 #[cfg(any(feature = "std", feature = "alloc"))]
@@ -301,7 +306,7 @@ fn boxed_build<L: ArrayLimb, const N: usize, T>(
   word: L,
   fill: impl FnOnce(&mut [L; N]) -> T,
 ) -> (Box<[L; N]>, T) {
-  if const { size_of::<[L; N]>() <= BOX_INLINE_BYTES } {
+  if const { stages_box::<[L; N]>() } {
     let mut value = [word; N];
     let result = fill(&mut value);
     return (Box::new(value), result);
@@ -619,6 +624,12 @@ macro_rules! heap_rows {
 
     #[inline]
     fn overflowing_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool) {
+      heap_storage!(@short $kind, !$signed, {
+        let (value, flag) = <[L; N] as $core>::overflowing_mul_bits(
+          self.borrow(), rhs.borrow(), bits, token,
+        );
+        return (Box::new(value), flag);
+      });
       $build(L::ZERO, |out| {
         <[L; N]>::product_into_at::<$signed>(
           out,
@@ -809,6 +820,12 @@ macro_rules! heap_rows {
 
     #[inline]
     fn overflowing_pow_bits(&self, exp: u32, bits: u32, token: Token) -> (Self, bool) {
+      heap_storage!(@short $kind, !$signed, {
+        let (value, flag) = <[L; N] as $core>::overflowing_pow_bits(
+          self.borrow(), exp, bits, token,
+        );
+        return (Box::new(value), flag);
+      });
       $build(L::ZERO, |out| {
         <[L; N]>::power_into_at::<$signed>(out, self.borrow(), exp, bits, false, token.place())
       })
@@ -829,11 +846,17 @@ macro_rules! heap_rows {
 
     #[inline]
     fn checked_isqrt(&self, token: Token) -> Option<Self> {
+      heap_storage!(@short $kind, true, {
+        return <[L; N] as $core>::checked_isqrt(self.borrow(), token).map(Box::new);
+      });
       <Self as $core>::checked_nth_root(self, 2, token)
     }
 
     #[inline]
     fn checked_nth_root(&self, n: u32, token: Token) -> Option<Self> {
+      heap_storage!(@short $kind, true, {
+        return <[L; N] as $core>::checked_nth_root(self.borrow(), n, token).map(Box::new);
+      });
       if n == 0
         || ($signed
           && n.is_multiple_of(2)
@@ -1833,6 +1856,13 @@ macro_rules! heap_storage {
 
     heap_storage!(@mutable $kind, $pointer, [$cfg]);
   };
+  // A fixed array kernel can provide the staged box itself. Its returned
+  // array replaces the builder's initialized local. Only the result moves,
+  // and the input storage still selects the working-space policy.
+  (@short in_place, $enabled:expr, $body:block) => {
+    if const { $enabled && size_of::<[L; N]>() <= 128 && stages_box::<[L; N]>() } $body
+  };
+  (@short shared, $enabled:expr, $body:block) => {};
   (@pair in_place, $build:ident, $($args:tt)*) => {
     heap_storage!(@both boxed_in_place, $build, $($args)*)
   };

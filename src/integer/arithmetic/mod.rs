@@ -2567,8 +2567,8 @@ macro_rules! folds {
 folds!(Uint: UintRepr, UintCore, unsigned_one, unsigned_inline_one, NonZero);
 folds!(Int: IntRepr, IntCore, signed_one, signed_inline_one, IsGreater<U1, Output = True>);
 
-/// The result uses the default storage for the sum of the widths. The two
-/// readers extend their inputs by the sign bit or zero.
+/// Lend each operand in its own layout. Either owner can select heap work
+/// even though the exact result has the default storage of the combined width.
 macro_rules! widening_mul {
   ($type:ident: $repr:ident, $core:ident, $default:ident; $(#[$meta:meta])*) => {
     impl<B: FitsBits<R>, R: $repr> $type<B, R> {
@@ -2583,8 +2583,8 @@ macro_rules! widening_mul {
       {
         let product = <<typenum::Sum<B, B2> as BitWidth>::$default as crate::width::$core>
           ::wide_words(
-            |i| self.repr.word(i, Token::new()),
-            |i| rhs.repr.word(i, Token::new()),
+            self.repr.inline(Token::new()),
+            rhs.repr.inline(Token::new()),
             (B::U32, B2::U32),
             Token::with_heap(R::HEAP || R2::HEAP),
           );

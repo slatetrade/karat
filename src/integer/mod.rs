@@ -8,8 +8,9 @@ use core::{
   num::ParseIntError,
 };
 
+pub(crate) use arithmetic::overflow;
 #[cfg(feature = "num-traits")]
-pub(crate) use arithmetic::{domain, overflow, signed_one, unsigned_one};
+pub(crate) use arithmetic::{domain, signed_one, unsigned_one};
 pub use bits::FieldOf;
 pub(crate) use bytes::byte_count;
 pub use bytes::{ByteArray, FromByteArray, IntegerByteOrder, IntegerBytes};

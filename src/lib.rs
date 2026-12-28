@@ -694,8 +694,11 @@
 //! A carrying product returns both halves. At most one small boxed half is staged. Above the
 //! row-product threshold a contiguous product may take two arrays of work before the split.
 //! Signed products and powers borrow the magnitudes or include them in the same work block.
-//! [`widening_mul`](Uint::widening_mul) reads each operand in 64-bit words. Its array count uses
-//! the combined width, including padding, and either operand can select heap work.
+//! [`widening_mul`](Uint::widening_mul) reads each operand in 64-bit words. For two array
+//! operands of at most 1024 bits each, it can borrow u64 words directly. With matching limbs
+//! of another size it can pack both inputs in at most 256 stack bytes when `WORK_STACK` allows.
+//! The array count for larger products uses the combined width, including padding, and either
+//! operand can select heap work.
 //! Product folds and the signed gcd family can still hold two operand magnitudes on the stack
 //! beside their working space.
 //!
