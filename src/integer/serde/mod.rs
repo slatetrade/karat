@@ -46,11 +46,12 @@ use serde_core::{
 };
 
 use super::{
-  FixedBits, Int, NonZeroInt, NonZeroUint, ParseBitsError, Parts, Saturating, Uint, Wrapping,
+  FixedBits, Int, NonZeroInt, NonZeroUint, Saturating, Uint, Wrapping,
   cast::{CastSource, CheckedTarget, try_cast},
 };
 use crate::{
-  format::{check_fixed_hex, hex_digit, hex_word, write_fixed_hex_digits},
+  ParseNumberErrorKind,
+  format::write_fixed_hex_digits,
   int::{input::byte_word, parse_errors},
   layout::Token,
   serde::{
@@ -59,9 +60,8 @@ use crate::{
     le_bytes::LeBytes, quantity::Quantity, read, read_number_token, reject_inputs,
     ruint::RuintForm, typed::Typed,
   },
-  width::{
-    self, FitsBits, IntRepr, LimbArray, NonZeroIntRepr, NonZeroUintRepr, UintCore, UintRepr,
-  },
+  traits::{FixedHexText, QuantityText},
+  width::{self, FitsBits, IntRepr, LimbArray, NonZeroIntRepr, NonZeroUintRepr, UintRepr},
 };
 
 /// What the defaults read, whose fixed message is `expected an integer`.
@@ -651,29 +651,16 @@ where
 /// `0X`, which the empty string lacks too; at least one digit; no leading zero, unless the digits
 /// are `0`; every byte a hexadecimal digit, of either case; the range of `T`; and, for a non-zero
 /// `T`, a value that is not zero.
-fn parse_quantity<T: CheckedTarget>(text: &[u8]) -> Result<T, Rejection> {
-  let digits = match text {
-    [b'0', b'x' | b'X', digits @ ..] => digits,
-    _ => return Err(Rejection::Text(QUANTITY_PREFIX)),
-  };
-  let first = match digits {
-    [] => return Err(Rejection::Text(QUANTITY_DIGITS)),
-    [b'0', _, ..] => return Err(Rejection::Text(QUANTITY_LEADING_ZEROS)),
-    [first, ..] => *first,
-  };
-  if !digits.iter().all(|&digit| hex_digit(digit).is_some()) {
-    return Err(Rejection::Parse(parse_errors::INVALID_DIGIT));
-  }
-  // The value has the bits of its first digit, none for the digit 0, and four for each other digit.
-  // The comparison forms no product of the number of digits and casts none to `u32`, so that no
-  // length of the text can overflow it.
-  let first_bits = u64::BITS - hex_digit(first).unwrap_or(0).leading_zeros();
-  let in_range =
-    first_bits <= T::BITS && (digits.len() - 1) as u64 <= u64::from((T::BITS - first_bits) / 4);
-  if !in_range {
-    return Err(Rejection::Parse(parse_errors::POS_OVERFLOW));
-  }
-  T::from_words(|index| hex_word(digits, index)).ok_or(Rejection::Parse(parse_errors::ZERO))
+fn parse_quantity<T: QuantityText>(text: &[u8]) -> Result<T, Rejection> {
+  T::from_quantity(text).map_err(|error| match error.kind() {
+    ParseNumberErrorKind::Empty | ParseNumberErrorKind::Prefix => Rejection::Text(QUANTITY_PREFIX),
+    ParseNumberErrorKind::NoDigits => Rejection::Text(QUANTITY_DIGITS),
+    ParseNumberErrorKind::LeadingZero => Rejection::Text(QUANTITY_LEADING_ZEROS),
+    ParseNumberErrorKind::InvalidDigit => Rejection::Parse(parse_errors::INVALID_DIGIT),
+    ParseNumberErrorKind::Overflow => Rejection::Parse(parse_errors::POS_OVERFLOW),
+    ParseNumberErrorKind::Zero => Rejection::Parse(parse_errors::ZERO),
+    ParseNumberErrorKind::Length => unreachable!(),
+  })
 }
 
 /// Reads a string with `read`, the grammar of a hexadecimal helper, which takes the bytes of the
@@ -748,7 +735,7 @@ fn drive_quantity<'de, T, D>(
   expected: Expected<'_>,
 ) -> Result<Result<T, Rejection>, D::Error>
 where
-  T: CheckedTarget,
+  T: QuantityText,
   D: Deserializer<'de>,
 {
   deserializer.deserialize_str(HexVisitor {
@@ -760,7 +747,7 @@ where
 helper! {
   QuantityCore, QUANTITY;
   write(fmt::LowerHex) with serialize_quantity, QuantitySome;
-  read(CheckedTarget) with drive_quantity, QuantityOption;
+  read(QuantityText) with drive_quantity, QuantityOption;
 }
 
 helper_impls!(Quantity for Uint: UintRepr);
@@ -773,9 +760,9 @@ helper_impls!(Quantity for natives u8, u16, u32, u64, u128);
 /// its bits, zero-padded, and zero bits write `0x`. It streams the digits through a 64-byte stack
 /// buffer without formatter padding, since `core::fmt` panics on a formatting width above
 /// `u16::MAX`, which the text of a width above 262128 bits exceeds.
-struct FixedHexText<'a, T>(&'a T);
+struct FixedHexDisplay<'a, T>(&'a T);
 
-impl<T: CastSource> fmt::Display for FixedHexText<'_, T> {
+impl<T: CastSource> fmt::Display for FixedHexDisplay<'_, T> {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     f.write_str("0x")?;
     write_fixed_hex_digits(T::BITS, false, |index| self.0.word(index), f)
@@ -783,13 +770,13 @@ impl<T: CastSource> fmt::Display for FixedHexText<'_, T> {
 }
 
 /// Writes `value` as `0x` and two lowercase hexadecimal digits for each byte of its width, the text
-/// of [`FixedHexText`], through `collect_str`.
+/// of [`FixedHexDisplay`], through `collect_str`.
 fn serialize_fixed_hex<T, S>(value: &T, serializer: S) -> Result<S::Ok, S::Error>
 where
   T: CastSource,
   S: Serializer,
 {
-  serializer.collect_str(&FixedHexText(value))
+  serializer.collect_str(&FixedHexDisplay(value))
 }
 
 /// The value in `T` of the bytes `text` of a hexadecimal string of fixed width, or the error of the
@@ -798,14 +785,15 @@ where
 /// bits of the first byte above the width zeros, for both signs; and, for a non-zero `T`, a value
 /// that is not zero. The digits are the pattern of the `Bits` bits of the value, which the casts
 /// read in two's complement for a signed `T`.
-fn parse_fixed_hex<T: CheckedTarget>(text: &[u8]) -> Result<T, Rejection> {
-  let digits = check_fixed_hex(text, T::BITS).map_err(|error| match error {
-    ParseBitsError::Prefix => Rejection::Text(FIXED_HEX_PREFIX),
-    ParseBitsError::Length => Rejection::Digits(2 * u64::from(T::BITS.div_ceil(8))),
-    ParseBitsError::InvalidDigit => Rejection::Parse(parse_errors::INVALID_DIGIT),
-    ParseBitsError::Overflow => Rejection::Parse(parse_errors::POS_OVERFLOW),
-  })?;
-  T::from_words(|index| hex_word(digits, index)).ok_or(Rejection::Parse(parse_errors::ZERO))
+fn parse_fixed_hex<T: CheckedTarget + FixedHexText>(text: &[u8]) -> Result<T, Rejection> {
+  T::from_fixed_hex(text).map_err(|error| match error.kind() {
+    ParseNumberErrorKind::Empty | ParseNumberErrorKind::Prefix => Rejection::Text(FIXED_HEX_PREFIX),
+    ParseNumberErrorKind::Length => Rejection::Digits(2 * u64::from(T::BITS.div_ceil(8))),
+    ParseNumberErrorKind::InvalidDigit => Rejection::Parse(parse_errors::INVALID_DIGIT),
+    ParseNumberErrorKind::Overflow => Rejection::Parse(parse_errors::POS_OVERFLOW),
+    ParseNumberErrorKind::Zero => Rejection::Parse(parse_errors::ZERO),
+    ParseNumberErrorKind::NoDigits | ParseNumberErrorKind::LeadingZero => unreachable!(),
+  })
 }
 
 /// Asks the format for a string, which `fixed_hex` reads with [`HexVisitor`] by the grammar of
@@ -815,7 +803,7 @@ fn drive_fixed_hex<'de, T, D>(
   expected: Expected<'_>,
 ) -> Result<Result<T, Rejection>, D::Error>
 where
-  T: CheckedTarget,
+  T: CheckedTarget + FixedHexText,
   D: Deserializer<'de>,
 {
   deserializer.deserialize_str(HexVisitor {
@@ -827,7 +815,7 @@ where
 helper! {
   FixedHexCore, FIXED_HEX;
   write(CastSource) with serialize_fixed_hex, FixedHexSome;
-  read(CheckedTarget) with drive_fixed_hex, FixedHexOption;
+  read(CheckedTarget + FixedHexText) with drive_fixed_hex, FixedHexOption;
 }
 
 impl<B: FitsBits<R>, R: UintRepr> FixedHexCore for FixedBits<B, R> {
@@ -1428,57 +1416,6 @@ helper_impls!(LeBytes for bytes Uint: UintRepr, Int: IntRepr, FixedBits: UintRep
 helper_impls!(LeBytes for bytes nonzero NonZeroUint: NonZeroUintRepr, NonZeroInt: NonZeroIntRepr);
 helper_impls!(LeBytes for natives u8, u16, u32, u64, u128, i8, i16, i32, i64, i128);
 
-/// The unsigned magnitude after an optional radix prefix. There is
-/// no sign and separators alone represent zero.
-trait RuintDigits: Sized {
-  fn read_ruint(digits: &[u8], radix: u32) -> Result<Self, ParseIntError>;
-}
-
-impl<B: FitsBits<R>, R: UintRepr> RuintDigits for Uint<B, R> {
-  #[inline]
-  fn read_ruint(digits: &[u8], radix: u32) -> Result<Self, ParseIntError> {
-    <R as UintCore>::read_ruint(digits, radix, B::U32, Token::with_heap(R::HEAP)).map(Self::wrap)
-  }
-}
-
-impl<B: FitsBits<R::Integer>, R: NonZeroUintRepr> RuintDigits for NonZeroUint<B, R> {
-  #[inline]
-  fn read_ruint(digits: &[u8], radix: u32) -> Result<Self, ParseIntError> {
-    let value = <<R::Integer as UintCore>::Inline as UintCore>::read_ruint(
-      digits,
-      radix,
-      B::U32,
-      Token::with_heap(<R::Integer as UintCore>::HEAP),
-    )?;
-    if value.is_zero(Token::new()) {
-      return Err(parse_errors::ZERO);
-    }
-    let repr = <R::Integer as UintCore>::from_inline(&value, Token::new());
-    Ok(<Self as Parts>::known(Uint::wrap(repr)))
-  }
-}
-
-macro_rules! native_ruint {
-  ($($native:ident),+) => {$(
-    impl RuintDigits for $native {
-      #[inline]
-      fn read_ruint(digits: &[u8], radix: u32) -> Result<Self, ParseIntError> {
-        <$native as UintCore>::read_ruint(digits, radix, $native::BITS, Token::new())
-      }
-    }
-
-    impl RuintDigits for NonZero<$native> {
-      #[inline]
-      fn read_ruint(digits: &[u8], radix: u32) -> Result<Self, ParseIntError> {
-        let n = <$native as RuintDigits>::read_ruint(digits, radix)?;
-        NonZero::new(n).ok_or(parse_errors::ZERO)
-      }
-    }
-  )+};
-}
-
-native_ruint!(u8, u16, u32, u64, u128);
-
 /// Writes `value` in ruint's form: in a human-readable format as a QUANTITY, the text that
 /// `quantity` writes, and in another as its bytes, most significant first, as `be_bytes` writes
 /// them.
@@ -1501,14 +1438,17 @@ where
 /// outside ASCII are invalid digits; the range of `T`; and, for a non-zero `T`, a value that is not
 /// zero. `_` counts for nothing, any number of leading zeros reads, and a text without digits is
 /// zero.
-fn parse_ruint<T: RuintDigits>(text: &[u8]) -> Result<T, Rejection> {
-  let (digits, radix) = match text {
-    [b'0', b'x' | b'X', digits @ ..] => (digits, 16),
-    [b'0', b'o' | b'O', digits @ ..] => (digits, 8),
-    [b'0', b'b' | b'B', digits @ ..] => (digits, 2),
-    digits => (digits, 10),
-  };
-  T::read_ruint(digits, radix).map_err(Rejection::Parse)
+fn parse_ruint<T: QuantityText>(text: &[u8]) -> Result<T, Rejection> {
+  T::from_prefixed(text).map_err(|error| match error.kind() {
+    ParseNumberErrorKind::InvalidDigit => Rejection::Parse(parse_errors::INVALID_DIGIT),
+    ParseNumberErrorKind::Overflow => Rejection::Parse(parse_errors::POS_OVERFLOW),
+    ParseNumberErrorKind::Zero => Rejection::Parse(parse_errors::ZERO),
+    ParseNumberErrorKind::Empty
+    | ParseNumberErrorKind::Prefix
+    | ParseNumberErrorKind::NoDigits
+    | ParseNumberErrorKind::LeadingZero
+    | ParseNumberErrorKind::Length => unreachable!(),
+  })
 }
 
 /// Reads an unsigned integer of type `T` in ruint's form, whatever the format says of itself: a
@@ -1522,7 +1462,7 @@ struct RuintVisitor<'a, T> {
 
 impl<'de, T> Visitor<'de> for RuintVisitor<'_, T>
 where
-  T: CheckedTarget + ByteBuffer + RuintDigits,
+  T: CheckedTarget + ByteBuffer + QuantityText,
 {
   type Value = Result<T, Rejection>;
 
@@ -1601,7 +1541,7 @@ fn drive_ruint<'de, T, D>(
   expected: Expected<'_>,
 ) -> Result<Result<T, Rejection>, D::Error>
 where
-  T: CheckedTarget + ByteBuffer + RuintDigits,
+  T: CheckedTarget + ByteBuffer + QuantityText,
   D: Deserializer<'de>,
 {
   let visitor = RuintVisitor {
@@ -1618,7 +1558,7 @@ where
 helper! {
   RuintFormCore, RUINT;
   write(CastSource + fmt::LowerHex + ByteBuffer) with serialize_ruint, RuintSome;
-  read(CheckedTarget + ByteBuffer + RuintDigits)
+  read(CheckedTarget + ByteBuffer + QuantityText)
     with drive_ruint, RuintOption;
 }
 
