@@ -216,10 +216,12 @@ mod wrappers;
 /// heap storage of any widths and signs, and the functions of the cast traits take a borrowed
 /// source, as in `u256::widen_from(&x)`, which copies the limbs and leaves `x` whole.
 ///
-/// Bit operations, shifts, rotations, byte swaps, midpoints, absolute differences and wrapping,
-/// overflowing and saturating addition and subtraction can fill a fresh heap result directly.
-/// Other results can cross the stack by value. Integer input and decimal output can move their
-/// working space to the heap.
+/// For bit operations, shifts, rotations, byte swaps, midpoints, absolute differences and
+/// wrapping, overflowing or saturating addition and subtraction, a fresh boxed result can
+/// use one inline array up to `min(256, WORK_STACK)` bytes before boxing. The size includes
+/// padding. Larger boxed results of these methods are written in their allocation. This choice
+/// leaves the allocation count unchanged. Other results can cross the stack by value. Integer
+/// input and decimal output can move their working space to the heap.
 /// The [stack table](crate#stack) gives measured examples at each width. Multiplication,
 /// division, remainder, exponentiation, [`isqrt`](Self::isqrt), [`nth_root`](Self::nth_root),
 /// [`ilog`](Self::ilog), [`ilog10`](Self::ilog10), greatest common divisor, least common multiple,
@@ -277,9 +279,8 @@ mod wrappers;
 /// other owners of the old one keep their value. An integer in an `Arc` or a `triomphe::Arc` is
 /// `Send` and `Sync`, and one in an `Rc` is neither. A large value that many owners read, such as a
 /// modulus, is read into a computation in another storage through a borrowed cast source, as in
-/// `u256::widen_from(&modulus)`, or through [`ArrayInteger::as_limbs`], without a clone. The zero
-/// of a `triomphe::Arc` is built as an array and moved into its allocation, so an unoptimized build
-/// has the array on the stack; the other heap storages build their zero in its allocation.
+/// `u256::widen_from(&modulus)`, or through [`ArrayInteger::as_limbs`], without a clone. The
+/// initial fill of a `triomphe::Arc` can put an array on the stack in an unoptimized build.
 ///
 /// ```
 /// # #[cfg(any(feature = "std", feature = "alloc"))]

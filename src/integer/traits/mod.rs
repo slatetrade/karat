@@ -2141,7 +2141,8 @@ pub(crate) trait Rows: Sized {
   where
     Self: Clone;
 
-  /// Build a result in its final storage. The writer must initialize every limb and cannot fail.
+  /// Build a result once. A small box can stage its payload inline. The writer must
+  /// initialize every limb and cannot fail or rely on the address of the destination.
   fn build<T>(fill: impl FnOnce(&mut Self::Inline) -> T) -> (Self, T);
 
   /// Copies an inline result into its own storage.

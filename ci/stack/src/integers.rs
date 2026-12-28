@@ -3,9 +3,9 @@
 //! (`operators`); in the heap build on `Box` storages from 256 bits (`box`), and in the
 //! `small-stack` build through the inline operators and traits with `alloc`.
 
-// The inline result crosses the layer and the probe keeps it. For a box, only
-// the pointer crosses either boundary. The ordinary + probe also measures
-// overflow forwarding and is tracked separately.
+// Only the pointer crosses either boundary for a box. Any inline array in
+// the builder stays in the measured chain. Ordinary + also measures overflow
+// forwarding and is tracked separately.
 macro_rules! linear_rows {
   ($family:literal, $path:literal, $bits:literal, $ty:ty, $keep:literal) => {
     probe!($family, $path, "wrapping_add", $bits, l $keep, p $keep;
