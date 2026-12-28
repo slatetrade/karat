@@ -51,6 +51,9 @@ macro_rules! decimal_storages {
       type IsUnsigned = <$integer<B, [u64; N]> as StorageCore>::IsUnsigned;
       type Twin = $integer<B, [u64; N]>;
 
+      #[cfg(feature = "parity-scale-codec")]
+      const HEAP_BYTES: Option<usize> = <$pointer<[u64; N]> as $core>::HEAP_BYTES;
+
       // A pointer implements the storage cores of both signs, so each call names that of the
       // integer. The pointer lends its array, which the twin copies.
       #[inline]
