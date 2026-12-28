@@ -291,8 +291,9 @@ The traits of the integers are in the module `karat::traits`; `Limbs` and `NonZe
 Heap storages keep stored values off the stack. A `None` or `Err` return allocates no result.
 The boxed integer builder can stage one array of up to `min(512, WORK_STACK)` bytes inline,
 including padding. It fills larger boxes in their allocation. This applies to bounds, bit
-operations, shifts, rotations, byte swaps, midpoints, absolute differences and mixed, wrapping,
-overflowing or saturating addition and subtraction. Other results can cross the stack by value.
+operations, shifts, rotations, byte swaps, midpoints, absolute differences, mixed, wrapping,
+overflowing or saturating addition and subtraction, byte and limb readers, float conversions,
+word constructors and integer casts. Other results can cross the stack by value.
 `Monty` and `ConstMonty` compute on inline limbs and allocate a fresh boxed residue for a boxed
 result, even when an operator takes an owned operand.
 

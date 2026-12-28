@@ -253,6 +253,7 @@ FEATURES
   `ParseNumberError` gives the rule and byte index.
 - `FixedDecimal::checked_copy_coefficient_le` and `checked_from_coefficient_le` move the coefficient
   of a decimal over any storage to and from little-endian bytes of any length.
+- Heap integers read bytes, limbs, floats and other integers straight into their storage.
 
 PERFORMANCE
 

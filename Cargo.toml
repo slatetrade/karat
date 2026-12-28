@@ -28,6 +28,10 @@ name = "linear"
 harness = false
 
 [[bench]]
+name = "sources"
+harness = false
+
+[[bench]]
 name = "monty"
 harness = false
 
