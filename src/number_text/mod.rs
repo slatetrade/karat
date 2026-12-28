@@ -779,15 +779,11 @@ impl<B: FitsBits<R::Integer>, R: NonZeroUintRepr> FixedHexText for NonZeroUint<B
   #[inline]
   fn from_fixed_hex(text: &[u8]) -> Result<Self, ParseNumberError> {
     let digits = check_fixed_hex_digits(text, B::U32)?;
-    let value = <<R::Integer as UintCore>::Inline as UintCore>::from_words(
-      |index| hex_word(digits, index),
-      B::U32,
-      Token::new(),
-    );
-    if value.is_zero(Token::new()) {
+    if digits.iter().all(|&b| b == b'0') {
       return Err(ParseNumberError::new(ParseNumberErrorKind::Zero, 2));
     }
-    let repr = <R::Integer as UintCore>::from_inline(&value, Token::new());
+    let repr =
+      <R::Integer as UintCore>::from_words(|index| hex_word(digits, index), B::U32, Token::new());
     Ok(<Self as Parts>::known(Uint::wrap(repr)))
   }
 
@@ -803,15 +799,11 @@ impl<B: FitsBits<R::Integer>, R: NonZeroIntRepr> FixedHexText for NonZeroInt<B, 
   #[inline]
   fn from_fixed_hex(text: &[u8]) -> Result<Self, ParseNumberError> {
     let digits = check_fixed_hex_digits(text, B::U32)?;
-    let value = <<R::Integer as IntCore>::Inline as IntCore>::from_words(
-      |index| hex_word(digits, index),
-      B::U32,
-      Token::new(),
-    );
-    if value.is_zero(Token::new()) {
+    if digits.iter().all(|&b| b == b'0') {
       return Err(ParseNumberError::new(ParseNumberErrorKind::Zero, 2));
     }
-    let repr = <R::Integer as IntCore>::from_inline(&value, Token::new());
+    let repr =
+      <R::Integer as IntCore>::from_words(|index| hex_word(digits, index), B::U32, Token::new());
     Ok(<Self as Parts>::known(Int::wrap(repr)))
   }
 

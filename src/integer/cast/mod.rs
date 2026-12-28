@@ -8,8 +8,8 @@
 //! value in two's complement, `CastSource`, and a target builds a value from such words,
 //! `CheckedTarget` and `BoundedTarget`: [`Uint`] and [`Int`] through the sealed `word` and
 //! `from_words` of their storage, the non-zero integers through those of the storage of their
-//! integer, which `with_nonzero` lends, and of its inline storage, which holds the words until
-//! they are known not to make zero, before a storage is built, and the native integers
+//! integer, which `with_nonzero` lends, testing the retained target bits for zero before building
+//! the storage in place, and the native integers
 //! and their `NonZero` through `u128` and `i128`. A non-zero integer is a checked target, which
 //! takes no value of zero, and not a bounded one, as a wrapped or saturated value may be zero. A
 //! value is in the range of a target when it is not negative or the target is signed, and its bits
@@ -89,6 +89,9 @@ mod sealed {
     /// The value whose 64-bit words in two's complement, least significant first, `word` gives,
     /// modulo `2^BITS`, read in two's complement for a signed type.
     fn wrap_words(word: impl Fn(usize) -> u64) -> Self;
+
+    /// The largest value of `Self` if `max`, and its smallest otherwise.
+    fn bound(max: bool) -> Self;
   }
 
   /// The most bits of a value of the type, `Bits`, and its sign, `B0` or `B1`, as `typenum` types:
@@ -412,6 +415,19 @@ const fn words(bits: u32) -> usize {
   bits.div_ceil(64) as usize
 }
 
+/// Returns `true` if every bit below `bits` in the 64-bit words given by `word` is zero.
+#[inline]
+fn words_are_zero(bits: u32, word: &impl Fn(usize) -> u64) -> bool {
+  let full = (bits / 64) as usize;
+  let tail = bits % 64;
+  for index in 0..full {
+    if word(index) != 0 {
+      return false;
+    }
+  }
+  tail == 0 || word(full) & ((1u64 << tail) - 1) == 0
+}
+
 /// The word of every bit of `value` beyond its own words: copies of its sign, which only a negative
 /// value sets.
 #[inline]
@@ -498,35 +514,10 @@ const fn strict_zero() -> ! {
   panic!("number would be zero for non-zero type")
 }
 
-/// The largest value of `T` if `max`, and its smallest otherwise, from the words of their bits,
-/// without a constant: `2^Bits - 1` and zero for an unsigned `T`, and for a signed one the bits
-/// below the sign bit and the bits from the sign bit up.
-pub(super) fn limit<T: BoundedTarget>(max: bool) -> T {
-  // The bits of the largest value, those below the sign bit or below the width.
-  let magnitude = if T::SIGNED {
-    T::BITS.saturating_sub(1)
-  } else {
-    T::BITS
-  };
-  T::wrap_words(|index| {
-    let ones = ones_below(magnitude, index);
-    match (max, T::SIGNED) {
-      (true, _) => ones,
-      (false, true) => !ones,
-      (false, false) => 0,
-    }
-  })
-}
-
-/// The word at `index` of `2^bits - 1`, whose bits below `bits` are set.
+/// The largest value of `T` if `max`, and its smallest otherwise, built directly in `T`'s storage.
 #[inline]
-pub(super) fn ones_below(bits: u32, index: usize) -> u64 {
-  // The index of the first bit of the word, which saturates far beyond every width.
-  let low = (index as u64).saturating_mul(64);
-  match u64::from(bits).saturating_sub(low) {
-    64.. => u64::MAX,
-    set => (1 << set) - 1,
-  }
+pub(super) fn limit<T: BoundedTarget>(max: bool) -> T {
+  T::bound(max)
 }
 
 impl<S: CastSource, T: CheckedTarget> CastPair<S> for T {}
@@ -740,6 +731,11 @@ macro_rules! integer_participants {
       fn wrap_words(word: impl Fn(usize) -> u64) -> Self {
         Self::wrap(R::from_words(word, B::U32, Token::new()))
       }
+
+      #[inline]
+      fn bound(max: bool) -> Self {
+        Self::wrap(R::bound_bits(B::U32, max, Token::new()))
+      }
     }
 
     // Facts of the type alone, which need no bound.
@@ -803,6 +799,11 @@ macro_rules! native_participants {
         // `as` keeps the low bits, which read in two's complement for a signed integer.
         width::u128_of_words(word, $native::BITS) as $native
       }
+
+      #[inline]
+      fn bound(max: bool) -> Self {
+        if max { $native::MAX } else { $native::MIN }
+      }
     }
   )+};
   (widths $($native:ident: $sign:ident, $bits:ident;)+) => {$(
@@ -864,8 +865,8 @@ impl MinWidth for isize {
 /// Implements the sealed traits of the casts for [`NonZeroUint`] and [`NonZeroInt`] over every
 /// storage of their storage traits, written `Name: Repr, Integer, Core, Sign, signed;`, through the
 /// sealed methods of the storage of their integer, `Core`: a source reads the words of the integer
-/// that `with_nonzero` lends, and a target computes the inline storage of the words with
-/// `from_words`, and builds its storage from it unless it is zero.
+/// that `with_nonzero` lends, and a target checks that the retained target bits are not all zero
+/// before building its storage directly with `from_words`.
 macro_rules! nonzero_participants {
   ($($name:ident: $repr:ident, $integer:ident, $core:ident, $sign:ident, $signed:literal;)+) => {$(
     impl<B: FitsBits<R::Integer>, R: $repr> CastSource for $name<B, R> {
@@ -888,12 +889,10 @@ macro_rules! nonzero_participants {
 
       #[inline]
       fn from_words(word: impl Fn(usize) -> u64) -> Option<Self> {
-        let integer =
-          <<R::Integer as $core>::Inline as $core>::from_words(word, B::U32, Token::new());
-        if integer.is_zero(Token::new()) {
+        if words_are_zero(B::U32, &word) {
           return None;
         }
-        let repr = <R::Integer as $core>::from_inline(&integer, Token::new());
+        let repr = <R::Integer as $core>::from_words(word, B::U32, Token::new());
         Some(Self {
           value: $integer::wrap(repr.known_nonzero(Token::new())),
         })

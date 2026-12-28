@@ -272,8 +272,7 @@ where
 {
   #[inline]
   fn sample<RngT: Rng + ?Sized>(&self, rng: &mut RngT) -> Uint<B, R> {
-    let inline = sample_inline_uint_bits::<R::Inline, RngT>(B::U32, rng);
-    Uint::wrap(R::from_inline(&inline, Token::new()))
+    Uint::wrap(sample_inline_uint_bits::<R, RngT>(B::U32, rng))
   }
 }
 
@@ -285,8 +284,7 @@ where
 {
   #[inline]
   fn sample<RngT: Rng + ?Sized>(&self, rng: &mut RngT) -> Int<B, R> {
-    let inline = sample_inline_int_bits::<R::Inline, RngT>(B::U32, rng);
-    Int::wrap(R::from_inline(&inline, Token::new()))
+    Int::wrap(sample_inline_int_bits::<R, RngT>(B::U32, rng))
   }
 }
 

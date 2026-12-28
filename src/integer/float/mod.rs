@@ -637,14 +637,14 @@ pub trait IntegerFloat: Sealed + Sized + FloatSource + IntFromFloat {
   }
 }
 
-/// Implements [`IntegerFloat`] for [`Uint`] and [`Int`], written `Integer: Repr, Core`, with the
+/// Implements [`IntegerFloat`] for [`Uint`] and [`Int`], written `Integer: Repr, signed`, with the
 /// sealed methods of the storage trait `Repr`, which neither need `Copy` nor read a constant of a
 /// value: a saturation takes zero from the storage and the bounds of the range from the casts,
-/// which build them from their bits, and the exact conversion rounds in the inline storage, through
-/// its sealed trait `Core`, so that a fraction builds no storage.
+/// which write them directly, and the exact conversion validates the range and integrality before
+/// writing directly into the storage.
 // Trait methods cannot be `const`.
 macro_rules! float_traits {
-  ($($integer:ident: $repr:ident, $core:ident);+ $(;)?) => {$(
+  ($($integer:ident: $repr:ident, $signed:literal);+ $(;)?) => {$(
     impl<B: FitsBits<R>, R: $repr> IntegerFloat for $integer<B, R> {
       #[inline]
       fn to_f64(&self) -> f64 {
@@ -708,12 +708,12 @@ macro_rules! float_traits {
 
       #[inline]
       fn exact_from_f64(value: f64) -> Result<Self, FromFloatError> {
-        float_traits!(@exact $core, int::float::float_parts_f64(value)?)
+        float_traits!(@exact $signed, int::float::float_parts_f64(value)?)
       }
 
       #[inline]
       fn exact_from_f32(value: f32) -> Result<Self, FromFloatError> {
-        float_traits!(@exact $core, int::float::float_parts_f32(value)?)
+        float_traits!(@exact $signed, int::float::float_parts_f32(value)?)
       }
     }
   )+};
@@ -728,20 +728,29 @@ macro_rules! float_traits {
     }
   };
   // The float of `$parts` if it is an integer in the range, as the inherent `exact_parts` gives it,
-  // rounded in the inline storage, whose sealed trait is `$core`, and stored once it is exact.
-  (@exact $core:ident, $parts:expr) => {{
+  // checking range and integrality before writing directly into the storage.
+  (@exact $signed:literal, $parts:expr) => {{
     let parts = $parts;
     // `Up` judges the range on the value itself, as the inherent `exact_parts` reads it.
-    let integer = <R::Inline as $core>::from_float(parts, RoundingMode::Up, B::U32, Token::new())?;
-    if parts.is_integer() {
-      Ok(Self::wrap(R::from_inline(&integer, Token::new())))
-    } else {
-      Err(FromFloatError::Inexact)
+    let rounded = int::float::round_magnitude(parts, RoundingMode::Up);
+    int::float::check_range(rounded, B::U32, $signed)?;
+    if !parts.is_integer() {
+      return Err(FromFloatError::Inexact);
     }
+    let wide = Rounded {
+      negative: rounded.negative,
+      significand: u128::from(rounded.significand),
+      shift: if rounded.significand == 0 {
+        0
+      } else {
+        rounded.shift
+      },
+    };
+    Ok(Self::wrap(R::place_wide(wide, Token::new())))
   }};
 }
 
-float_traits!(Uint: UintRepr, UintCore; Int: IntRepr, IntCore);
+float_traits!(Uint: UintRepr, false; Int: IntRepr, true);
 
 /// Implements the generic conversions from a float of any format as inherent methods on [`Uint`]
 /// and [`Int`] over every storage, so that a concrete type reaches them without importing
