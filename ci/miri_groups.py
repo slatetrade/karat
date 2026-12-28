@@ -5,7 +5,7 @@ import os
 import re
 import subprocess
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 HOST = "x86_64-unknown-linux-gnu"
@@ -15,7 +15,33 @@ FEATURES = {
     "db": COMMON + ",postgres-types,sqlx-postgres,diesel-postgres,diesel-mysql,diesel-mariadb",
     "extra": COMMON + ",arbitrary,proptest,quickcheck,rand,alloy-primitives,borsh,schemars,eip55,bs58",
     "maths": COMMON + ",maths,num-traits",
+    "codecs": COMMON + (
+        ",rkyv,ndarray,num-bigint,alloy-rlp,parity-scale-codec,subtle,borsh,wasm,bs58,eip55"
+    ),
 }
+
+# A source inherits its root's part. The decimal bridge needs the float oracle, which
+# in turn uses the generators in sample::tests. Integration binaries compile separately.
+PARTS = {
+    "integers": {"integer", "layout", "aliases", "width", "rounding"},
+    "floats": {
+        "float", "decimal", "maths", "arbitrary", "proptest", "quickcheck", "sample", "rand",
+    },
+    "storage": {
+        "int", "archive", "atomic", "bytes", "db", "hash", "ndarray", "num_bigint",
+        "python", "rlp", "scale", "serde", "subtle", "wasm",
+    },
+}
+
+
+def part_of(module):
+    if module.startswith("@"):
+        return "integration"
+    root = module.partition("::")[0]
+    parts = [part for part, roots in PARTS.items() if root in roots]
+    if len(parts) != 1:
+        sys.exit(f"Expected one library part for {module}, got {parts}")
+    return parts[0]
 
 
 def sources():
@@ -66,6 +92,8 @@ def read_groups():
     stale = sorted(groups.keys() - expected)
     if missing or stale:
         sys.exit(f"Missing Miri groups: {missing}\nUnknown Miri groups: {stale}")
+    for module in groups:
+        part_of(module)
     return groups
 
 
@@ -78,6 +106,31 @@ def owner(groups, binary, test):
             return module
         module = module.rpartition("::")[0]
     sys.exit(f"No Miri group for {path}")
+
+
+def compare(groups, directory):
+    """Check expanded libtest names, including ignored tests and multiplicities."""
+
+    def listing(part):
+        text = (directory / part).read_text(encoding="utf-8")
+        names = Counter(re.findall(r"^(.+): test$", text, re.M))
+        if not names or any(count != 1 for count in names.values()):
+            sys.exit(f"Empty or duplicate test listing for {part}")
+        return names
+
+    whole = listing("whole")
+    print(f"whole: {len(whole)} tests")
+    union = Counter()
+    for part in PARTS:
+        names = listing(part)
+        print(f"{part}: {len(names)} tests ({len(names) / len(whole):.1%})")
+        for name in names:
+            expected = part_of(owner(groups, "", name))
+            if part != expected:
+                sys.exit(f"{name} belongs to {expected}, listed in {part}")
+        union.update(names)
+    if union != whole:
+        sys.exit(f"Missing tests: {whole - union}\nExtra or repeated tests: {union - whole}")
 
 
 def processes(module, names):
@@ -180,6 +233,13 @@ def run_shard(groups, target, shard, count):
 
 def main():
     groups = read_groups()
+    if sys.argv[1] == "--compare":
+        compare(groups, Path(sys.argv[2]))
+        return
+    if sys.argv[1] == "--parts":
+        for module in sorted(groups):
+            print(part_of(module), module)
+        return
     shards = sorted(
         {int(n) for n, suite, _ in groups.values() if suite == "common" and n != "split"}
     )
