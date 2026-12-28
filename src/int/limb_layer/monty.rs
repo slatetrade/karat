@@ -230,14 +230,194 @@ macro_rules! monty_rows {
         true
       }
 
+      /// Next sliding-window step over a little-endian `u64` slice below bit index `top`.
+      #[cfg(not(target_pointer_width = "16"))]
+      const fn window_step_u64(
+        exp: &[u64],
+        mut top: u32,
+        window: u32,
+      ) -> (u32, Option<usize>, u32) {
+        let mut squarings = 0;
+        while top > 0 {
+          let word_idx = ((top - 1) / 64) as usize;
+          let rem = ((top - 1) % 64) + 1;
+          let masked = exp[word_idx] << (64 - rem);
+          if masked == 0 {
+            squarings += rem;
+            top -= rem;
+          } else {
+            let lz = masked.leading_zeros();
+            squarings += lz;
+            top -= lz;
+            break;
+          }
+        }
+        if top == 0 {
+          return (squarings, None, 0);
+        }
+        let width = if top < window { top } else { window };
+        let mut low = top - width;
+        let word_idx = (low / 64) as usize;
+        let bit_off = low % 64;
+        let mut raw = exp[word_idx] >> bit_off;
+        if bit_off + width > 64 {
+          raw |= exp[word_idx + 1] << (64 - bit_off);
+        }
+        let mut bits = (raw as u32) & ((1u32 << width) - 1);
+        let zeros = bits.trailing_zeros();
+        bits >>= zeros;
+        low += zeros;
+        (squarings + (top - low), Some((bits >> 1) as usize), low)
+      }
+
+      /// Next sliding-window step over a word reader below bit index `top`.
+      #[cfg(not(target_pointer_width = "16"))]
+      fn window_step_fn(
+        read: &impl Fn(usize) -> u64,
+        mut top: u32,
+        window: u32,
+      ) -> (u32, Option<usize>, u32) {
+        let mut squarings = 0;
+        while top > 0 {
+          let word_idx = ((top - 1) / 64) as usize;
+          let rem = ((top - 1) % 64) + 1;
+          let masked = read(word_idx) << (64 - rem);
+          if masked == 0 {
+            squarings += rem;
+            top -= rem;
+          } else {
+            let lz = masked.leading_zeros();
+            squarings += lz;
+            top -= lz;
+            break;
+          }
+        }
+        if top == 0 {
+          return (squarings, None, 0);
+        }
+        let width = if top < window { top } else { window };
+        let mut low = top - width;
+        let word_idx = (low / 64) as usize;
+        let bit_off = low % 64;
+        let mut raw = read(word_idx) >> bit_off;
+        if bit_off + width > 64 {
+          raw |= read(word_idx + 1) << (64 - bit_off);
+        }
+        let mut bits = (raw as u32) & ((1u32 << width) - 1);
+        let zeros = bits.trailing_zeros();
+        bits >>= zeros;
+        low += zeros;
+        (squarings + (top - low), Some((bits >> 1) as usize), low)
+      }
+
+      #[cfg(not(target_pointer_width = "16"))]
+      #[inline(never)]
+      const fn power_words_table<const W: u32, const T: usize>(
+        self,
+        base: &[Limb; N],
+        exp: &[u64],
+        exp_bits: u32,
+      ) -> [Limb; N] {
+        let mut table = [[0; N]; T];
+        table[0] = *base;
+        let base_sq = self.square(base);
+        let mut idx = 1;
+        while idx < T {
+          table[idx] = self.mul(&table[idx - 1], &base_sq);
+          idx += 1;
+        }
+        let (_, first, mut top) = Self::window_step_u64(exp, exp_bits, W);
+        let first_idx = match first {
+          Some(idx) => idx,
+          None => unreachable!(),
+        };
+        let mut acc = table[first_idx];
+        while top > 0 {
+          let (squarings, entry, next) = Self::window_step_u64(exp, top, W);
+          let mut s = 0;
+          while s < squarings {
+            acc = self.square(&acc);
+            s += 1;
+          }
+          if let Some(entry_idx) = entry {
+            acc = self.mul(&acc, &table[entry_idx]);
+          }
+          top = next;
+        }
+        acc
+      }
+
+      #[cfg(not(target_pointer_width = "16"))]
+      #[inline(never)]
+      fn power_at_table<const W: u32, const T: usize>(
+        self,
+        base: &[Limb; N],
+        read: &impl Fn(usize) -> u64,
+        exp_bits: u32,
+      ) -> [Limb; N] {
+        let mut table = [[0; N]; T];
+        table[0] = *base;
+        let base_sq = self.square(base);
+        let mut idx = 1;
+        while idx < T {
+          table[idx] = self.mul(&table[idx - 1], &base_sq);
+          idx += 1;
+        }
+        let (_, first, mut top) = Self::window_step_fn(read, exp_bits, W);
+        let first_idx = match first {
+          Some(idx) => idx,
+          None => unreachable!(),
+        };
+        let mut acc = table[first_idx];
+        while top > 0 {
+          let (squarings, entry, next) = Self::window_step_fn(read, top, W);
+          let mut s = 0;
+          while s < squarings {
+            acc = self.square(&acc);
+            s += 1;
+          }
+          if let Some(entry_idx) = entry {
+            acc = self.mul(&acc, &table[entry_idx]);
+          }
+          top = next;
+        }
+        acc
+      }
+
       pub(crate) const fn pow_words(
         self,
         base: &[Limb; N],
         one: &[Limb; N],
         exp: &[u64],
       ) -> [Limb; N] {
+        let mut top_words = exp.len();
+        while top_words > 0 && exp[top_words - 1] == 0 {
+          top_words -= 1;
+        }
+        if top_words == 0 {
+          return *one;
+        }
+        if top_words == 1 {
+          let mut acc = *one;
+          self.power_word(base, &mut acc, exp[0], false);
+          return acc;
+        }
+        #[cfg(not(target_pointer_width = "16"))]
+        if top_words <= (u32::MAX / 64) as usize {
+          let exp_bits = (top_words as u32 - 1) * 64 + (64 - exp[top_words - 1].leading_zeros());
+          let w = fixed_window(exp_bits);
+          if w >= 5 && const { monty_table_fits::<N>(16) } {
+            return self.power_words_table::<5, 16>(base, exp, exp_bits);
+          }
+          if w >= 4 && const { monty_table_fits::<N>(8) } {
+            return self.power_words_table::<4, 8>(base, exp, exp_bits);
+          }
+          if const { monty_table_fits::<N>(4) } {
+            return self.power_words_table::<3, 4>(base, exp, exp_bits);
+          }
+        }
         let mut acc = *one;
-        let mut i = exp.len();
+        let mut i = top_words;
         let mut started = false;
         while i > 0 {
           i -= 1;
@@ -253,8 +433,40 @@ macro_rules! monty_rows {
         mut words: usize,
         read: impl Fn(usize) -> u64,
       ) -> [Limb; N] {
+        let mut top_word = 0u64;
+        while words > 0 {
+          let w = read(words - 1);
+          if w != 0 {
+            top_word = w;
+            break;
+          }
+          words -= 1;
+        }
+        if words == 0 {
+          return *one;
+        }
+        if words == 1 {
+          let mut acc = *one;
+          self.power_word(base, &mut acc, top_word, false);
+          return acc;
+        }
+        #[cfg(not(target_pointer_width = "16"))]
+        if words <= (u32::MAX / 64) as usize {
+          let exp_bits = (words as u32 - 1) * 64 + (64 - top_word.leading_zeros());
+          let w = fixed_window(exp_bits);
+          if w >= 5 && const { monty_table_fits::<N>(16) } {
+            return self.power_at_table::<5, 16>(base, &read, exp_bits);
+          }
+          if w >= 4 && const { monty_table_fits::<N>(8) } {
+            return self.power_at_table::<4, 8>(base, &read, exp_bits);
+          }
+          if const { monty_table_fits::<N>(4) } {
+            return self.power_at_table::<3, 4>(base, &read, exp_bits);
+          }
+        }
         let mut acc = *one;
-        let mut started = false;
+        let mut started = self.power_word(base, &mut acc, top_word, false);
+        words -= 1;
         while words > 0 {
           words -= 1;
           started = self.power_word(base, &mut acc, read(words), started);

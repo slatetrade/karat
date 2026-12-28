@@ -79,6 +79,7 @@ macro_rules! work_shells {
     $(#[$at_meta:meta])*
     fn $at:ident;
 
+    $(place: $place:ident,)?
     entry<const $n:ident: usize>($($param:ident: $param_ty:ty),* $(,)?) { $($entry:tt)* }
     body($($arg:ident: $arg_ty:ty),* $(,)?) -> $ret:ty {
       |$work:ident, $body_t:ident| $body:expr
@@ -93,12 +94,14 @@ macro_rules! work_shells {
   ) => {
     $(#[$shell_meta])*
     pub(crate) const fn $shell<const $n: usize>($($param: $param_ty),*) -> Option<$ret> {
+      $(let $place = Work::Stack;)?
       $($entry)*
       Some($shell::on_stack::<$n>(($($arg,)*)))
     }
 
     $(#[$at_meta])*
     pub(crate) fn $at<const $n: usize>($($param: $param_ty,)* place: Work) -> Option<$ret> {
+      $(let $place = place;)?
       $($entry)*
       let heap = place.is_heap();
       #[cfg(any(feature = "std", feature = "alloc"))]
@@ -254,6 +257,7 @@ macro_rules! work_shells {
     $(#[$into_meta:meta])*
     fn $into:ident;
 
+    $(place: $place:ident,)?
     entry<const $n:ident: usize>($($param:ident: $param_ty:ty),* $(,)?) { $($entry:tt)* }
     write($($arg:ident: $arg_ty:ty),* $(,)?) {
       |$out:ident, $work:ident, $body_t:ident| $body:expr
@@ -268,12 +272,14 @@ macro_rules! work_shells {
   ) => {
     $(#[$shell_meta])*
     pub(crate) const fn $shell<const $n: usize>($($param: $param_ty),*) -> Option<[Limb; $n]> {
+      $(let $place = Work::Stack;)?
       $($entry)*
       Some($shell::on_stack::<$n>(($($arg,)*)))
     }
 
     $(#[$at_meta])*
     pub(crate) fn $at<const $n: usize>($($param: $param_ty,)* place: Work) -> Option<[Limb; $n]> {
+      $(let $place = place;)?
       $($entry)*
       let mut out = [0; $n];
       $into::<$n>(&mut out, ($($arg,)*), place);
@@ -18373,6 +18379,155 @@ macro_rules! limb_layer {
       power
     }
 
+    /// Minimum exponent bit length for fixed-array modular exponentiation.
+    #[cfg(not(target_pointer_width = "16"))]
+    pub(crate) const FIXED_POWER_MIN_BITS: u32 = 8;
+
+    /// Stack arrays (16-entry table, base square, accumulator) of fixed-array modular
+    /// exponentiation.
+    #[cfg(all(
+      not(target_pointer_width = "16"),
+      any(feature = "std", feature = "alloc")
+    ))]
+    const FIXED_POWER_ARRAYS: usize = 18;
+
+    /// Window width for fixed-array Montgomery exponentiation: binary through 24 bits (keeping
+    /// sparse 17-bit exponents such as 65537 free of table setup), 3 through 96 bits, 4 through
+    /// 384 bits, and 5 above.
+    #[cfg(not(target_pointer_width = "16"))]
+    const fn fixed_window(exp_bits: u32) -> u32 {
+      if exp_bits <= 24 {
+        1
+      } else if exp_bits <= 96 {
+        3
+      } else if exp_bits <= 384 {
+        4
+      } else {
+        5
+      }
+    }
+
+    /// Whether a fixed Montgomery window table of `entries` arrays fits in one object and within
+    /// `TABLE_BUDGET`.
+    #[cfg(not(target_pointer_width = "16"))]
+    const fn monty_table_fits<const N: usize>(entries: usize) -> bool {
+      arrays_fit_object(entries, N)
+        && entries.saturating_mul(N.saturating_mul(LIMB_BYTES)) <= $crate::TABLE_BUDGET
+    }
+
+    /// Whether a call at `N` limbs and `place` may run fixed-array modular exponentiation on the
+    /// stack.
+    #[cfg(not(target_pointer_width = "16"))]
+    #[inline]
+    pub(crate) const fn uses_fixed_power<const N: usize>(place: Work) -> bool {
+      if const { N == 0 || N * LIMB_BYTES > 128 } {
+        return false;
+      }
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if place.is_heap() && const { spills(FIXED_POWER_ARRAYS, N) } {
+        return false;
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = place;
+      true
+    }
+
+    /// Binary fixed-array Montgomery exponentiation for exponents up to 24 bits.
+    #[cfg(not(target_pointer_width = "16"))]
+    #[inline(never)]
+    const fn power_fixed_binary<const N: usize, const SIGNED: bool>(
+      ctx: MontyCtx<'_, N>,
+      base_m: &[Limb; N],
+      exp: MagSlice<'_, SIGNED>,
+      exp_bits: u32,
+    ) -> [Limb; N] {
+      let mut acc = *base_m;
+      let mut i = exp_bits - 1;
+      while i > 0 {
+        i -= 1;
+        acc = ctx.square(&acc);
+        if exp.bit(i) {
+          acc = ctx.mul(&acc, base_m);
+        }
+      }
+      acc
+    }
+
+    /// Windowed fixed-array Montgomery exponentiation with `T = 1 << (W - 1)` odd powers.
+    #[cfg(not(target_pointer_width = "16"))]
+    #[inline(never)]
+    const fn power_fixed_table<const N: usize, const W: u32, const T: usize, const SIGNED: bool>(
+      ctx: MontyCtx<'_, N>,
+      base_m: &[Limb; N],
+      exp: MagSlice<'_, SIGNED>,
+      exp_bits: u32,
+    ) -> [Limb; N] {
+      let mut table = [[0; N]; T];
+      table[0] = *base_m;
+      let base_sq = ctx.square(base_m);
+      let mut idx = 1;
+      while idx < T {
+        table[idx] = ctx.mul(&table[idx - 1], &base_sq);
+        idx += 1;
+      }
+      let (_, first, mut top) = window_step(exp, exp_bits, W);
+      let first_idx = match first {
+        Some(idx) => idx,
+        None => unreachable!(),
+      };
+      let mut acc = table[first_idx];
+      while top > 0 {
+        let (squarings, entry, next) = window_step(exp, top, W);
+        let mut s = 0;
+        while s < squarings {
+          acc = ctx.square(&acc);
+          s += 1;
+        }
+        if let Some(entry_idx) = entry {
+          acc = ctx.mul(&acc, &table[entry_idx]);
+        }
+        top = next;
+      }
+      acc
+    }
+
+    /// `base^exp` modulo an odd `modulus` that fills all `N` limbs (`N * LIMB_BYTES <= 128`),
+    /// using fixed-array Montgomery multiplication. Requires `modulus > 1`, `exp >= 1`, and
+    /// positive `base` magnitude below `2^(B * N)`.
+    #[cfg(not(target_pointer_width = "16"))]
+    pub(crate) const fn power_fixed<const N: usize, const SIGNED: bool>(
+      base: &[Limb; N],
+      exp: MagSlice<'_, SIGNED>,
+      modulus: &[Limb; N],
+    ) -> [Limb; N] {
+      if const { N == 0 } {
+        return [0; N];
+      }
+      let bits = (N as u32) * Limb::BITS;
+      let setup = match monty_setup(modulus, bits) {
+        Some(setup) => setup,
+        None => unreachable!(),
+      };
+      let ctx = MontyCtx {
+        modulus,
+        neg_inv: setup.neg_inv,
+        bits,
+        len: N,
+      };
+      let base_m = ctx.mul(&setup.r2, base);
+      if is_zero(&base_m) {
+        return [0; N];
+      }
+      let exp_bits = exp.bit_length();
+      let acc = match fixed_window(exp_bits) {
+        1 => power_fixed_binary(ctx, &base_m, exp, exp_bits),
+        3 => power_fixed_table::<N, 3, 4, SIGNED>(ctx, &base_m, exp, exp_bits),
+        4 => power_fixed_table::<N, 4, 8, SIGNED>(ctx, &base_m, exp, exp_bits),
+        _ => power_fixed_table::<N, 5, 16, SIGNED>(ctx, &base_m, exp, exp_bits),
+      };
+      ctx.decode(&acc)
+    }
+
     $crate::int::limb_layer::work_shells! {
       in self;
 
@@ -18387,7 +18542,9 @@ macro_rules! limb_layer {
       /// Writes `base^exp` modulo `modulus` into the zeroed `out`.
       fn pow_mod_into_at;
 
+      place: pow_place,
       entry<const N: usize>(base: &[Limb; N], exp: &[Limb; N], modulus: &[Limb; N]) {
+        let (base_raw, mod_raw) = (base, modulus);
         let modulus = mag_slice(modulus);
         if modulus.is_zero() {
           return None;
@@ -18412,6 +18569,17 @@ macro_rules! limb_layer {
           residue_into(out_mn, base, modulus, &mut [], THRESHOLDS);
           return Some(out);
         }
+        #[cfg(not(target_pointer_width = "16"))]
+        if const { N > 0 && N * LIMB_BYTES <= 128 }
+          && uses_fixed_power::<N>(pow_place)
+          && modulus.len() == N
+          && modulus.limb(0) & 1 == 1
+          && exp.bit_length() >= FIXED_POWER_MIN_BITS
+        {
+          return Some(power_fixed(base_raw, exp, mod_raw));
+        }
+        #[cfg(target_pointer_width = "16")]
+        let _ = (base_raw, mod_raw, pow_place);
         let t_bits = slice_trailing_zeros(modulus.limbs);
         // The capacity of the window table: that of the stack's arrays.
         let cap = const { table_arrays(N).saturating_mul(N) };
@@ -18454,6 +18622,7 @@ macro_rules! limb_layer {
       if !ZEROED {
         clear(out);
       }
+      let (base_raw, mod_raw) = (base, modulus);
       let modulus = mag_slice(modulus);
       if modulus.is_one() {
         return;
@@ -18485,6 +18654,18 @@ macro_rules! limb_layer {
         );
         return;
       }
+      #[cfg(not(target_pointer_width = "16"))]
+      if const { N > 0 && N * LIMB_BYTES <= 128 }
+        && uses_fixed_power::<N>(place)
+        && modulus.len() == N
+        && modulus.limb(0) & 1 == 1
+        && exp.bit_length() >= FIXED_POWER_MIN_BITS
+      {
+        *out = power_fixed(base_raw, exp, mod_raw);
+        return;
+      }
+      #[cfg(target_pointer_width = "16")]
+      let _ = (base_raw, mod_raw);
       let t_bits = slice_trailing_zeros(modulus.limbs);
       let cap = const { table_arrays(N).saturating_mul(N) };
       pow_mod_into_at(out, (base, exp, modulus, t_bits, cap), place);
@@ -20726,6 +20907,37 @@ macro_rules! limb_layer {
       Some(power)
     }
 
+    /// Fixed-array modular exponentiation for a signed base, non-negative exponent, and odd
+    /// full-width modulus (`|modulus|` filling all `N` limbs, `N * LIMB_BYTES <= 128`).
+    #[cfg(not(target_pointer_width = "16"))]
+    const fn signed_power_fixed<const N: usize>(
+      base_raw: &[Limb; N],
+      base: $unsigned::MagSlice<'_, true>,
+      exp: $unsigned::MagSlice<'_, true>,
+      mod_raw: &[Limb; N],
+      modulus: $unsigned::MagSlice<'_, true>,
+    ) -> [Limb; N] {
+      let mut base_buf = [0; N];
+      let base_mag = if base.is_negative() {
+        base.write_into(&mut base_buf);
+        &base_buf
+      } else {
+        base_raw
+      };
+      let mut mod_buf = [0; N];
+      let mod_mag = if modulus.is_negative() {
+        modulus.write_into(&mut mod_buf);
+        &mod_buf
+      } else {
+        mod_raw
+      };
+      let mut out = $unsigned::power_fixed(base_mag, exp, mod_mag);
+      if negates_power(base, exp) {
+        $unsigned::negate_residue(&mut out, modulus);
+      }
+      out
+    }
+
     $crate::int::limb_layer::work_shells! {
       in $unsigned;
 
@@ -20739,7 +20951,9 @@ macro_rules! limb_layer {
       /// window table capped at `16 * TABLE_BUDGET` bytes).
       fn pow_mod_at;
 
+      place: pow_place,
       entry<const N: usize>(base: &[Limb; N], exp: &[Limb; N], modulus: &[Limb; N]) {
+        let (base_raw, mod_raw) = (base, modulus);
         let t_bits = match lowest_one(modulus) {
           Some(t_bits) => t_bits,
           None => return None,
@@ -20783,6 +20997,18 @@ macro_rules! limb_layer {
             return Some($unsigned::inv_mod_u128(b, base.is_negative(), m));
           }
         }
+        #[cfg(not(target_pointer_width = "16"))]
+        if const { N > 0 && N * $unsigned::LIMB_BYTES <= 128 }
+          && !exp.is_negative()
+          && t_bits == 0
+          && modulus.len() == N
+          && $unsigned::uses_fixed_power::<N>(pow_place)
+          && exp.bit_length() >= $unsigned::FIXED_POWER_MIN_BITS
+        {
+          return Some(Some(signed_power_fixed(base_raw, base, exp, mod_raw, modulus)));
+        }
+        #[cfg(target_pointer_width = "16")]
+        let _ = (base_raw, mod_raw, pow_place);
         // The power of an inverse, which an even base has only for an odd modulus.
         if exp.is_negative() && base.is_even() && modulus.is_even() {
           return Some(None);
@@ -20854,6 +21080,7 @@ macro_rules! limb_layer {
       if !ZEROED {
         $unsigned::clear(out);
       }
+      let (base_raw, mod_raw) = (base, modulus);
       let t_bits = match lowest_one(modulus) {
         Some(t_bits) => t_bits,
         None => return,
@@ -20893,6 +21120,18 @@ macro_rules! limb_layer {
         }
         return;
       }
+      #[cfg(not(target_pointer_width = "16"))]
+      if const { N > 0 && N * $unsigned::LIMB_BYTES <= 128 }
+        && t_bits == 0
+        && modulus.len() == N
+        && $unsigned::uses_fixed_power::<N>(place)
+        && exp.bit_length() >= $unsigned::FIXED_POWER_MIN_BITS
+      {
+        *out = signed_power_fixed(base_raw, base, exp, mod_raw, modulus);
+        return;
+      }
+      #[cfg(target_pointer_width = "16")]
+      let _ = (base_raw, mod_raw);
       let cap = const { $unsigned::table_arrays(N).saturating_mul(N) };
       pow_mod_nonneg_into_at(out, (base, exp, modulus, t_bits, cap), place);
     }
