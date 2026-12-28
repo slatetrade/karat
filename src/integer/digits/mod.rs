@@ -137,37 +137,22 @@ pub(super) const fn fixed<I>(heap: bool, max_bytes: usize) -> bool {
 #[inline(always)]
 fn fixed_digits<I: UintCore>(value: &I, bits: u32, base: u64, mut emit: impl FnMut(u64)) {
   if const { size_of::<I>() <= 8 } || bits <= 64 {
-    let mut x = value.word(0, Token::new());
-    if const { size_of::<I>() == 8 } && base == 10 && x >= 10u64.pow(19) {
-      // A 20-digit word starts with one. Split it off before the
-      // fixed-length loop, retaining all 19 lower digits even at 10^19.
-      x -= 10u64.pow(19);
-      for _ in 0..19 {
-        emit(x % 10);
-        x /= 10;
-      }
-      emit(1);
-      return;
-    }
-    while x != 0 {
-      emit(x % base);
-      x /= base;
-    }
+    output::emit_word(value.word(0, Token::new()), base, 64, true, emit);
+    return;
+  }
+  if base == 10 && bits <= 128 {
+    let lo = value.word(0, Token::new());
+    let hi = value.word(1, Token::new());
+    output::emit_decimal(u128::from(hi) << 64 | u128::from(lo), 39, true, emit);
     return;
   }
   let (power, width) = output::chunk_of(base);
   let (mut quotient, mut chunk) = value.div_rem_u64(power, Token::new());
   while !quotient.is_zero(Token::new()) {
-    for _ in 0..width {
-      emit(chunk % base);
-      chunk /= base;
-    }
+    output::emit_word(chunk, base, width, false, &mut emit);
     (quotient, chunk) = quotient.div_rem_u64(power, Token::new());
   }
-  while chunk != 0 {
-    emit(chunk % base);
-    chunk /= base;
-  }
+  output::emit_word(chunk, base, width, true, emit);
 }
 
 /// For the larger fixed base collectors, keep one inline quotient
@@ -182,19 +167,18 @@ fn fixed_base<I: UintCore>(value: &I, bits: u32, base: u64, mut emit: impl FnMut
   while words > 1 {
     // The dividend exceeds every word-sized power, so the entire
     // remainder group is significant, including any high zeros.
-    let (next, mut chunk) = I::take_chunk(&mut quotient, words, power, Token::new());
-    for _ in 0..width {
-      emit(chunk % base);
-      chunk /= base;
-    }
+    let (next, chunk) = I::take_chunk(&mut quotient, words, power, Token::new());
+    output::emit_word(chunk, base, width, false, &mut emit);
     words = next;
   }
   debug_assert!(words == 1);
-  let mut last = I::digit_word(&quotient, 0, Token::new());
-  while last != 0 {
-    emit(last % base);
-    last /= base;
-  }
+  output::emit_word(
+    I::digit_word(&quotient, 0, Token::new()),
+    base,
+    64,
+    true,
+    emit,
+  );
 }
 
 /// Nonbinary byte digits or text. Each call fixes the alphabet and
@@ -263,17 +247,13 @@ fn fill_base<I: UintCore>(value: &I, bits: u32, base: u64, out: &mut [u64]) -> u
   let (power, width) = output::chunk_of(base);
   let mut start = out.len();
   while words != 0 {
-    let (len, mut chunk) = crate::int::unsigned::b64::div_rem_chunk_assign(out, words, power);
+    let (len, chunk) = crate::int::unsigned::b64::div_rem_chunk_assign(out, words, power);
     words = len;
-    for _ in 0..width {
+    output::emit_word(chunk, base, width, words == 0, |digit| {
       start -= 1;
       debug_assert!(start >= words);
-      out[start] = chunk % base;
-      chunk /= base;
-      if words == 0 && chunk == 0 {
-        break;
-      }
-    }
+      out[start] = digit;
+    });
   }
   start
 }

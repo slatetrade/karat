@@ -950,6 +950,53 @@ fn output_digits_at_word_edges() {
 
 #[cfg(any(feature = "std", feature = "alloc"))]
 #[test]
+fn output_u128_chunks_at_tree_cutoff() {
+  if tier().is_miri() {
+    return;
+  }
+  macro_rules! check {
+    ($width:ty, $n:literal) => {{
+      type U = Uint<$width, [u128; $n]>;
+      let max = bigint::max(U::BITS, false);
+      for radix in [3u32, 7, 10, 33, 36] {
+        let base = u64::from(radix);
+        let word = base.pow(u64::MAX.ilog(base));
+        let chunk = BigInt::from(radix).pow(u128::MAX.ilog(u128::from(radix)));
+        // The largest power of a full chunk still in range has exactly
+        // N significant limbs. Its predecessor fills every lower slot.
+        let mut power = chunk.pow($n);
+        while &power * &chunk <= max {
+          power *= &chunk;
+        }
+        for value in [
+          &power - 1u8,
+          power.clone(),
+          &power + 1u8,
+          &power + &chunk * word + word - 1u8,
+          max.clone(),
+        ] {
+          let limbs = bigint::to_limbs_of::<u128, $n>(&value, false).unwrap();
+          assert_ne!(limbs[$n - 1], 0);
+          let x = U::from_limbs(limbs);
+          let be = value.magnitude().to_radix_be(radix);
+          assert_eq!(x.to_str_radix(radix), value.to_str_radix(radix));
+          assert_eq!(x.to_radix_be(radix), be);
+          assert_eq!(x.to_radix_le(radix), value.magnitude().to_radix_le(radix));
+          assert!(x.to_base_be(base).eq(be.into_iter().map(u64::from)));
+          if radix == 10 {
+            assert_eq!(x.to_string(), value.to_string());
+          }
+        }
+      }
+    }};
+  }
+  check!(typenum::Diff<U4096, U128>, 31);
+  check!(U4096, 32);
+  check!(typenum::Sum<U4096, U128>, 33);
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
 fn output_at_the_widest_default_width() {
   if !tier().is_full() {
     return;
@@ -1213,6 +1260,24 @@ fn fixed_output_last_word_and_decimal_carry() {
     let expected = BigUint::from(word);
     assert_eq!(word.to_radix_be(10), expected.to_radix_be(10));
     assert_eq!(word.to_radix_le(10), expected.to_radix_le(10));
+  }
+
+  for value in [1u128 << 64, 10u128.pow(20), 10u128.pow(38) + 1, u128::MAX] {
+    let expected = BigUint::from(value);
+    let fixed = u256::from(value);
+    let wide = Uint::<U4096, [u128; 32]>::from(value);
+    for radix in [3, 7, 10, 33, 36] {
+      let digits = expected.to_radix_be(radix);
+      assert_eq!(fixed.to_radix_be(radix), digits);
+      assert_eq!(wide.to_radix_be(radix), digits);
+      assert_eq!(fixed.to_str_radix(radix), expected.to_str_radix(radix));
+      assert_eq!(wide.to_str_radix(radix), expected.to_str_radix(radix));
+      assert!(
+        fixed
+          .to_base_be(radix.into())
+          .eq(digits.into_iter().map(u64::from))
+      );
+    }
   }
 
   if tier().is_miri() {
