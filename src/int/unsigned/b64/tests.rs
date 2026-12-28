@@ -213,3 +213,145 @@ fn division_estimates_reach_two_pow_64() {
   );
   check_division(&a, &b);
 }
+
+/// Sums of lengths around N straddle the direct write,
+/// the extra word and the truncated product. A one-limb guard surrounds
+/// each exact request. Neither magnitude copy may overlap the scratch.
+#[test]
+fn product_workspace_phases() {
+  if cfg!(miri) {
+    return;
+  }
+  const N: usize = 96;
+  let modulus = BigInt::from(1u8) << (64 * N);
+  let mask = &modulus - 1u8;
+  let input = |len: usize, negative: bool| {
+    let mut x = [0; N];
+    x[..len].fill(0x5634_5953_d151_45df);
+    x[0] = 0;
+    if negative {
+      negate_in_place(&mut x);
+    }
+    x
+  };
+  for (la, lb) in [
+    (32, 32),
+    (63, 32),
+    (64, 32),
+    (65, 32),
+    (80, 32),
+    (72, 58),
+    (96, 96),
+  ] {
+    for (na, nb) in [(false, false), (false, true), (true, false), (true, true)] {
+      let (x, y) = (input(la, na), input(lb, nb));
+      let (a, b) = (operand_view(&x, true), operand_view(&y, true));
+      let z = bigint::from_limbs(&x, true) * bigint::from_limbs(&y, true);
+      let mag = if na != nb { -&z } else { z.clone() };
+      for wide in [false, true] {
+        let need = direct_mul_need(a, b, N, wide);
+        let bound = direct_mul_bound(N, wide, na || nb);
+        assert!(need <= bound && bound <= direct_mul_arrays(N, wide, na || nb) * N);
+        let mut buf = vec![0x5a; need + 2];
+        let (mut low, mut high) = ([0; N], [0; N]);
+        let flag = direct_mul_in(
+          &mut low,
+          if wide { Some(&mut high) } else { None },
+          (&x, &y),
+          a,
+          b,
+          &mut buf[1..=need],
+        );
+        assert_eq!((buf[0], buf[need + 1]), (0x5a, 0x5a));
+        assert_eq!(bigint::from_limbs(&low, false), &mag & &mask);
+        if wide {
+          assert_eq!(bigint::from_limbs(&high, false), &mag >> (64 * N));
+        } else {
+          assert_eq!(flag, mag >= modulus);
+        }
+      }
+      let (mut low, mut high) = ([1; N], [1; N]);
+      carry_into_at::<N, true>(
+        &mut low,
+        &mut high,
+        &x,
+        &y,
+        (&x, Some(&y)),
+        64 * N as u32,
+        Work::Heap,
+      );
+      let sum = z + bigint::from_limbs(&x, true) + bigint::from_limbs(&y, true);
+      assert_eq!(bigint::from_limbs(&low, false), &sum & &mask);
+      assert_eq!(bigint::from_limbs(&high, true), sum >> (64 * N));
+    }
+  }
+  for len in [2, 32, 43, 48, 49, 96] {
+    for negative in [false, true] {
+      let x = input(len, negative);
+      let a = operand_view(&x, true);
+      for exp in [2, 3, 5] {
+        let value = bigint::from_limbs(&x, true).pow(exp);
+        let mag = if negative && exp & 1 != 0 {
+          -value
+        } else {
+          value
+        };
+        let check = |out: &[u64; N], flag| {
+          assert_eq!(bigint::from_limbs(out, false), &mag & &mask);
+          assert_eq!(flag, mag >= modulus);
+        };
+        let mut out = [1; N];
+        let flag = direct_pow_rows(&mut out, a, exp);
+        check(&out, flag);
+        for t in [THRESHOLDS, PLAIN] {
+          let need = direct_pow_need(a, exp, N, t);
+          let bound = direct_pow_bound(N, negative, t);
+          assert!(need <= bound && bound <= direct_pow_arrays(N, negative) * N);
+          let mut buf = vec![0x5a; need + 2];
+          out.fill(1);
+          let flag = direct_pow_in(&mut out, a, exp, &mut buf[1..=need], t);
+          assert_eq!((buf[0], buf[need + 1]), (0x5a, 0x5a));
+          check(&out, flag);
+        }
+      }
+    }
+  }
+  let mut x = [u64::MAX; 32];
+  x[31] = 0x7fff_ffff;
+  let word = |i: usize| x[i];
+  let z = bigint::from_limbs(&x, false).pow(2);
+  let bits = 31 * 64 + 31;
+  let out = wide_words_at::<63>(word, word, (bits, bits), false, Work::Heap);
+  assert_eq!(bigint::from_limbs(&out, false), z);
+  assert!(wide_words_need(32, 32, 63) <= wide_words_bound(63));
+  assert_eq!(wide_words_bound(62), 0);
+  assert_eq!(wide_words_need(31, 64, 95), 0);
+  assert!(wide_words_need(32, 64, 96) <= wide_words_bound(96));
+}
+
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+#[test]
+fn product_dirty_root_outputs() {
+  let inputs = [
+    [0; 4],
+    [121, 0, 0, 0],
+    [u64::MAX - 26, u64::MAX, u64::MAX, u64::MAX],
+    [1, 2, 3, 4],
+    [1, 2, 3, u64::MAX - 7],
+  ];
+  for x in inputs {
+    let value = bigint::from_limbs(&x, true);
+    for degree in [1, 2, 3, 5, 259] {
+      if degree == 2 && value < BigInt::ZERO {
+        continue;
+      }
+      let mut out = [0xa5; 4];
+      root_result_at::<4, true>(&mut out, &x, degree, Work::Heap);
+      assert_eq!(bigint::from_limbs(&out, true), value.nth_root(degree));
+    }
+  }
+}

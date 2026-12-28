@@ -3791,6 +3791,35 @@ mod working_space {
     allocates!(2 + WORK, WORK; sa.carrying_mul_add(&sb, &szero, &sb));
   }
 
+  #[test]
+  fn product_results_share_only_the_scratch() {
+    let a = black_box(Boxed4096Int::from_limbs([0x8765_4321_a123_9877; 64]));
+    let b = black_box(Boxed4096Int::from_limbs([0x9321_0fed_abcd_4321; 64]));
+    // Both negative input magnitudes are live alongside the low product,
+    // or the full product and its scratch. Each exact need exceeds 1 KiB.
+    let low = usize::from(karat::WORK_STACK < 6 * 512);
+    let full = usize::from(karat::WORK_STACK < 7 * 512);
+    allocates!(1 + low, low; a.overflowing_mul(&b));
+    allocates!(2 + full, full; a.carrying_mul_add(&b, &a, &b));
+    allocates!(1 + full, full; a.wrapping_pow(5));
+    allocates!(1, 0; a.saturating_mul(&b));
+    allocates!(1, 0; a.saturating_pow(5));
+    let (x, y) = (Wrapping(a), Wrapping(b));
+    allocates!(1 + low, low; &x * &y);
+    let (x, y) = (Saturating(x.0), Saturating(y.0));
+    allocates!(1, 0; &x * &y);
+    let short = black_box(Boxed4096Int::from(-3i8));
+    allocates!(1, 0; short.wrapping_pow(2));
+    let max = black_box(Boxed4096::max_value());
+    assert!(allocates!(0, 0; max.checked_next_power_of_two()).is_none());
+    allocates!(1, 0; max.wrapping_next_power_of_two());
+    let top = max.isolate_highest_one();
+    assert!(allocates!(1, 0; top.checked_next_power_of_two()).is_some());
+    let a = black_box(Boxed4096::from_limbs([3; 64]));
+    let work = usize::from(karat::WORK_STACK < 5 * 512);
+    allocates!(2 + work, work; a.carrying_mul(&a, &a));
+  }
+
   /// A `Product` of boxed values takes at most one block of working space for the whole fold,
   /// under `karat_work_stack = "0"` at its first step that spills: of three values `2^5376`, of 85
   /// limbs, whose products of 85 limbs by 85 and of 169 by 85 both spill; and of `3`, `2^5376`
@@ -3924,19 +3953,20 @@ mod working_space {
     allocates!(WORK, WORK; a4096.widening_mul(&inline2048));
     allocates!(WORK, WORK; inline2048.widening_mul(&a4096));
 
-    // The boxed operand is the narrower: the product is computed in the inline storage of 128
-    // limbs, and the box still places its working space on the heap.
+    // The narrower box still selects heap work. Even the input words
+    // alone (32 + 128) exceed the 128-word local buffer.
     let inline8192 = black_box(Inline8192::from_limbs([3u64; 128]));
-    allocates!(WORK, WORK; a4096.widening_mul(&inline8192));
-    allocates!(WORK, WORK; inline8192.widening_mul(&a4096));
+    let work = usize::from(karat::WORK_STACK < 6 * 192 * 8);
+    allocates!(work, work; a4096.widening_mul(&inline8192));
+    allocates!(work, work; inline8192.widening_mul(&a4096));
 
     let sa4096 = black_box(-Boxed4096Int::from_limbs(limbs_at(32, 3)));
     let sb4096 = black_box(Boxed4096Int::from_limbs(limbs_at(32, 5)));
     allocates!(WORK, WORK; sa4096.widening_mul(&sb4096));
 
     let signed8192 = black_box(Inline8192Int::from_limbs([3u64; 128]));
-    allocates!(WORK, WORK; sa4096.widening_mul(&signed8192));
-    allocates!(WORK, WORK; signed8192.widening_mul(&sa4096));
+    allocates!(work, work; sa4096.widening_mul(&signed8192));
+    allocates!(work, work; signed8192.widening_mul(&sa4096));
   }
 
   /// `gcd`, `lcm`, `checked_lcm` and `extended_gcd` on `Box`: zero operands and operands of at
@@ -6220,6 +6250,11 @@ mod zeroize_allocations {
     let one = black_box(<Boxed as IntegerOne>::one());
     let odd = black_box(<Boxed as FixedInteger>::max_value());
 
+    let negative = black_box(Int::<U4096, Box<[u64; 64]>>::from_limbs([u64::MAX - 3; 64]));
+    let carry = usize::from(karat::WORK_STACK < 7 * 512);
+    frees_zeroed!(carry; negative.carrying_mul(&negative, &negative));
+    frees_zeroed!(carry; negative.wrapping_pow(3));
+    frees_zeroed!(usize::from(karat::WORK_STACK < 6 * 1024); negative.widening_mul(&negative));
     frees_zeroed!(WORK; &a * &b);
     frees_zeroed!(WORK; &odd / &b);
     frees_zeroed!(WORK; &odd % &b);

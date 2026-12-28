@@ -459,3 +459,63 @@ fn one_limb_multiply_matches_u16() {
     }
   }
 }
+
+/// A spare byte tracks stale padding. Every operation starts dirty, including
+/// both outputs of the same carry and the zero or saturated alternatives.
+#[test]
+fn product_dirty_destinations() {
+  fn bytes(x: i64) -> [u8; 3] {
+    let b = x.to_le_bytes();
+    [b[0], b[1], b[2]]
+  }
+
+  fn check<const SIGNED: bool>(bits: u32, a: i64, b: i64) {
+    let mask = (1i64 << bits) - 1;
+    let sign = if SIGNED { (mask + 1) / 2 } else { 0 };
+    let wrap = |v: i64| ((v & mask) ^ sign) - sign;
+    let (x, y) = (wrap(a), wrap(b));
+    let (u, v) = (bytes(x), bytes(y));
+    let mut out = [0xa5; 3];
+    for sat in [false, true] {
+      let expected = |z: i64| {
+        bytes(if sat {
+          z.clamp(-sign, mask - sign)
+        } else {
+          wrap(z)
+        })
+      };
+      out.fill(0xa5);
+      let flag = product_into_at::<3, SIGNED>(&mut out, &u, &v, bits, sat, Work::Stack);
+      assert_eq!((out, flag), (expected(x * y), wrap(x * y) != x * y));
+      for exp in [0, 1, 2, 3] {
+        let z = x.pow(exp);
+        out.fill(0xa5);
+        let flag = power_into_at::<3, SIGNED>(&mut out, &u, exp, bits, sat, Work::Stack);
+        assert_eq!((out, flag), (expected(z), wrap(z) != z));
+      }
+    }
+    for add in [None, Some(&v)] {
+      let mut high = [0x5a; 3];
+      out.fill(0xa5);
+      carry_into_at::<3, SIGNED>(&mut out, &mut high, &u, &v, (&u, add), bits, Work::Stack);
+      let z = x * y + x + if add.is_some() { y } else { 0 };
+      assert_eq!((out, high), (bytes(z & mask), bytes(z >> bits)));
+    }
+  }
+
+  let stride = if cfg!(miri) {
+    65536
+  } else if bigint::tier().is_full() {
+    1
+  } else {
+    101
+  };
+  for bits in 0..=16 {
+    let mask = (1i64 << bits) - 1;
+    for a in (0..=mask).step_by(stride).chain([mask, (mask + 1) / 2]) {
+      let b = (a * 173 + 19) & mask;
+      check::<false>(bits, a, b);
+      check::<true>(bits, a, b);
+    }
+  }
+}
