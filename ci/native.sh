@@ -8,8 +8,9 @@ check_abi() {
 
 # A stale filter in a list must fail even when its neighbours match.
 lib_tests() {
-  local filter
-  cargo test --lib "$@" --color never --format pretty | tee "$log"
+  local part=$1 filter
+  shift
+  bash ci/test-parts.sh "$part" cargo test --lib "$@" --color never --format pretty | tee "$log"
   while [ "$1" != -- ]; do shift; done
   shift
   for filter in "$@"; do
@@ -62,12 +63,13 @@ case "${1:-}" in
     # Linux runs all 2^32 slice inputs and the exhaustive pairs. These filters exercise native
     # FMA, alignment, x87 padding, vector tails and atomic cells in optimized code.
     features=serde,triomphe,portable-atomic
-    lib_tests --release --features "$features" -- integer::arithmetic
-    lib_tests --release --features "$features" -- \
+    lib_tests integers --release --features "$features" -- integer::arithmetic
+    lib_tests storage --release --features "$features" -- atomic::tests::
+    lib_tests floats --release --features "$features" -- \
       decimal::tests::operators decimal::tests::floats decimal::tests::heap decimal::tests::rounded \
       float::tests::formats:: float::tests::bits:: float::tests::views:: \
       float::tests::slice::golden_rows float::tests::slice::every_length_and_offset \
-      float::tests::fused::native_ atomic::tests::
+      float::tests::fused::native_
     ;;
 
   windows)
@@ -79,11 +81,12 @@ case "${1:-}" in
     cargo build --target "$arm" --lib --features "$features"
     cargo check --target "$arm" --manifest-path ci/atomics/Cargo.toml --tests
     cargo test --target "$x86" --manifest-path ci/atomics/Cargo.toml --test cells
-    lib_tests --target "$x86" --features "$features" -- \
-      atomic::tests:: float::tests::formats:: float::tests::bits:: float::tests::views:: \
-      float::tests::slice:: float::tests::fused::native_ float::tests::maths::native:: \
-      rand::float::tests:: integer::arithmetic::tests::views:: int::work::tests:: \
-      integer::tests::trait_surface_and_layout \
+    lib_tests storage --target "$x86" --features "$features" -- atomic::tests:: int::work::tests::
+    lib_tests floats --target "$x86" --features "$features" -- \
+      float::tests::formats:: float::tests::bits:: float::tests::views:: \
+      float::tests::slice:: float::tests::fused::native_ float::tests::maths::native:: rand::float::tests::
+    lib_tests integers --target "$x86" --features "$features" -- \
+      integer::arithmetic::tests::views:: integer::tests::trait_surface_and_layout \
       integer::arithmetic::tests::heap::boxed_integers_have_the_layout_of_a_pointer
     cargo test --target "$x86" --features "$features" \
       --test bytemuck --test zerocopy --test zeroize --test allocations
