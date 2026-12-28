@@ -427,6 +427,12 @@ where
     self.value.repr()
   }
 
+  /// Returns the coefficient of the decimal by reference, which does not depend on the scale.
+  #[inline]
+  fn as_repr(&self) -> &D::Repr {
+    self.value().as_repr()
+  }
+
   /// Creates a value from its coefficient with scale 0, or returns `None` if the coefficient is
   /// outside the range of `D`.
   #[inline]

@@ -664,6 +664,14 @@ impl<I, F, R> Decimal<I, F, R> {
       _digits: PhantomData,
     }
   }
+
+  /// Returns the coefficient by reference: the stored integer `c` such that the value is
+  /// `c / 10^Fraction`, without moving or cloning the storage.
+  #[must_use]
+  #[inline]
+  pub const fn as_repr(&self) -> &R {
+    &self.repr
+  }
 }
 
 impl<I, F, R> Decimal<I, F, R>

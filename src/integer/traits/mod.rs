@@ -1547,6 +1547,15 @@ pub trait FixedNonZero:
   #[must_use]
   fn get(self) -> Self::Integer;
 
+  /// Returns the value, as the integer that may be zero, without moving or cloning a heap
+  /// storage.
+  ///
+  /// An array and a heap storage lend their integer directly. A native storage holds a
+  /// [`core::num::NonZero`], which cannot lend the underlying integer in safe code, so there the
+  /// returned value holds a copy of that integer.
+  #[must_use]
+  fn as_integer(&self) -> impl core::ops::Deref<Target = Self::Integer>;
+
   /// Creates a non-zero integer of the value `value`, which must not be zero.
   ///
   /// # Safety
@@ -2418,6 +2427,11 @@ impl<B: FitsBits<R::Integer>, R: NonZeroUintRepr> FixedNonZero for NonZeroUint<B
     ))
   }
 
+  #[inline]
+  fn as_integer(&self) -> impl core::ops::Deref<Target = Uint<B, R::Integer>> {
+    Parts::integer(self)
+  }
+
   // The body has no unsafe code: it checks the value and panics on zero, in every build.
   #[inline]
   #[track_caller]
@@ -2465,6 +2479,11 @@ impl<B: FitsBits<R::Integer>, R: NonZeroIntRepr> FixedNonZero for NonZeroInt<B, 
       self.value.repr,
       Token::new(),
     ))
+  }
+
+  #[inline]
+  fn as_integer(&self) -> impl core::ops::Deref<Target = Int<B, R::Integer>> {
+    Parts::integer(self)
   }
 
   // The body has no unsafe code: it checks the value and panics on zero, in every build.
