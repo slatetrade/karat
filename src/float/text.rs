@@ -459,13 +459,8 @@ fn write<F: Spec>(bits: u128, notation: Notation, f: &mut Formatter<'_>) -> fmt:
     };
   }
   let Shortest { digits, exponent } = shortest_of::<F>(bits);
-  // Zeros, for those at the start of the lower half.
-  let mut buffer = [b'0'; MAX_DIGITS];
-  let (high, low) = split(digits);
-  let mut start = int::u64::write_digits(low, &mut buffer);
-  if high != 0 {
-    start = int::u64::write_digits(high, &mut buffer[..MAX_DIGITS - CHUNK as usize]);
-  }
+  let mut buffer = [0; MAX_DIGITS];
+  let start = int::u128::write_digits(digits, &mut buffer);
   let digits = ascii(&buffer[start..])?;
   // The exponent of the first digit.
   let first = digits.len() as i32 - 1 + exponent;

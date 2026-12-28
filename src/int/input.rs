@@ -272,19 +272,7 @@ impl<'a> Input<'a> {
     let mut count = 0;
     if DECIMAL {
       while width - count >= 8 && end - *pos >= 8 {
-        let i = *pos;
-        let b = self.bytes;
-        let word = u64::from_le_bytes([
-          b[i],
-          b[i + 1],
-          b[i + 2],
-          b[i + 3],
-          b[i + 4],
-          b[i + 5],
-          b[i + 6],
-          b[i + 7],
-        ]);
-        let Some(group) = decimal_eight(word) else {
+        let Some(group) = decimal_eight_at(self.bytes, *pos) else {
           break;
         };
         chunk = chunk * 100_000_000 + group;
@@ -315,6 +303,22 @@ impl<'a> Input<'a> {
     }
     (chunk, count)
   }
+}
+
+/// Reads eight consecutive ASCII digits, or `None` if a separator or
+/// another non-digit occurs. Requires eight bytes starting at `i`.
+#[inline]
+pub(crate) const fn decimal_eight_at(b: &[u8], i: usize) -> Option<u64> {
+  decimal_eight(u64::from_le_bytes([
+    b[i],
+    b[i + 1],
+    b[i + 2],
+    b[i + 3],
+    b[i + 4],
+    b[i + 5],
+    b[i + 6],
+    b[i + 7],
+  ]))
 }
 
 /// All eight lanes are ASCII digits exactly when neither biased

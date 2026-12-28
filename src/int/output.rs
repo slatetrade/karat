@@ -19,6 +19,54 @@ pub(crate) const DECIMAL_PAIRS: [[u8; 2]; 100] = {
   pairs
 };
 
+#[inline]
+const fn pair(x: u32, buf: &mut [u8], at: usize) {
+  let [a, b] = DECIMAL_PAIRS[x as usize];
+  buf[at] = a;
+  buf[at + 1] = b;
+}
+
+#[inline]
+const fn four(x: u32, buf: &mut [u8], at: usize) {
+  pair(x / 100, buf, at);
+  pair(x % 100, buf, at + 2);
+}
+
+/// Writes a word at the end of `buf`, which must hold its digits. Only the
+/// leading pair may lose a zero, and zero itself occupies one byte.
+#[inline]
+pub(crate) const fn decimal_word(mut x: u64, buf: &mut [u8]) -> usize {
+  let mut start = buf.len();
+  // At most two divisions in u64, even where each is a library call.
+  while x > u32::MAX as u64 {
+    let q = x / 100_000_000;
+    let low = (x - q * 100_000_000) as u32;
+    start -= 8;
+    four(low / 10_000, buf, start);
+    four(low % 10_000, buf, start + 4);
+    x = q;
+  }
+  let mut x = x as u32;
+  while x >= 10_000 {
+    start -= 4;
+    four(x % 10_000, buf, start);
+    x /= 10_000;
+  }
+  if x >= 100 {
+    start -= 2;
+    pair(x % 100, buf, start);
+    x /= 100;
+  }
+  if x < 10 {
+    start -= 1;
+    buf[start] = b'0' + x as u8;
+  } else {
+    start -= 2;
+    pair(x, buf, start);
+  }
+  start
+}
+
 /// The largest power of two at most floor(2k/3), for k >= 2. Thus each
 /// child has at least a third of the slots and neither has more than 2k/3.
 pub(crate) const fn low_span(k: usize) -> usize {
@@ -49,7 +97,7 @@ impl Decimal<'_, '_> {
 
   pub(crate) fn scalar(&mut self, x: u128) -> fmt::Result {
     let mut bytes = [0; 39];
-    let start = decimal_bytes(x, &mut bytes);
+    let start = super::u128::write_digits(x, &mut bytes);
     self.bytes(&bytes[start..])
   }
 
@@ -101,14 +149,6 @@ impl ChunkSink for Decimal<'_, '_> {
   }
 }
 
-const fn decimal_bytes(value: u128, buf: &mut [u8]) -> usize {
-  if value <= u64::MAX as u128 {
-    super::u64::write_digits(value as u64, buf)
-  } else {
-    super::u128::write_digits(value, buf)
-  }
-}
-
 struct Chunks<'a, L> {
   low: &'a [L],
   high: &'a [L],
@@ -130,7 +170,7 @@ impl<L: Copy + Into<u128>> Chunks<'_, L> {
       self.high[i - self.low.len()]
     };
     let n = (end - start) as usize;
-    let first = decimal_bytes(value.into(), &mut buf[..n]);
+    let first = super::u128::write_digits(value.into(), &mut buf[..n]);
     buf[..first].fill(b'0');
     (start, n)
   }
@@ -248,16 +288,8 @@ mod collected {
       }
     }
 
-    pub(crate) fn chunk(&mut self, mut x: u64, width: u32, last: bool) {
-      let base = u64::from(self.radix);
-      for _ in 0..width {
-        let digit = x % base;
-        x /= base;
-        self.push(digit as u8);
-        if last && x == 0 {
-          break;
-        }
-      }
+    pub(crate) fn chunk(&mut self, x: u64, width: u32, last: bool) {
+      emit_word(x, self.radix.into(), width, last, |d| self.push(d as u8));
     }
 
     pub(crate) fn finish(mut self) -> Vec<u8> {
@@ -275,46 +307,94 @@ mod collected {
   }
 
   /// Small magnitudes need no working space, even in a wide storage.
-  pub(crate) fn scalar_bytes(mut x: u128, negative: bool, radix: u32, kind: OutputKind) -> Vec<u8> {
+  pub(crate) fn scalar_bytes(x: u128, negative: bool, radix: u32, kind: OutputKind) -> Vec<u8> {
     let bits = u128::BITS - x.leading_zeros();
     let mut out = Bytes::new(bits, radix, kind, negative);
     if radix.is_power_of_two() {
       out.bits(bits, |i| x.unbounded_shr((i as u32) * 64) as u64);
-    } else {
-      if x > u64::MAX as u128 {
-        let (power, width) = super::chunk_of(radix.into());
-        let p = u128::from(power);
-        while x >= p {
-          out.chunk((x % p) as u64, width, false);
-          x /= p;
-        }
-      }
+    } else if x <= u64::MAX as u128 {
       out.chunk(x as u64, 64, true);
+    } else {
+      out.write(&[x], 128);
     }
     out.finish()
   }
 
-  /// Splits a chunk into exactly its allotted digits, except for the
-  /// globally most significant one. Only 128-bit limbs need a wide divide.
+  /// Emits the digits least significant first. An inner group requires
+  /// `x < 10^width` and `width <= 38`. The top group ignores `width`.
+  #[inline]
+  pub(crate) fn emit_decimal(x: u128, width: u32, last: bool, mut emit: impl FnMut(u64)) {
+    let mut buf = [b'0'; 39];
+    let first = crate::int::u128::write_digits(x, &mut buf);
+    let start = if last {
+      first
+    } else {
+      buf.len() - width as usize
+    };
+    for &digit in buf[start..].iter().rev() {
+      emit(u64::from(digit - b'0'));
+    }
+  }
+
+  /// Requires `radix >= 2`, `width > 0` and `x < radix^width`. Inner decimal
+  /// groups have at most 19 digits. A zero at the very top contributes
+  /// no digits, so a base iterator for zero stays empty.
+  #[inline]
+  pub(crate) fn emit_word(
+    mut x: u64,
+    radix: u64,
+    width: u32,
+    last: bool,
+    mut emit: impl FnMut(u64),
+  ) {
+    if last && x == 0 {
+      return;
+    }
+    if radix == 10 {
+      return emit_decimal(x.into(), width, last, emit);
+    }
+    let mut left = width;
+    while x >= radix {
+      let q = x / radix;
+      emit(x - q * radix);
+      x = q;
+      left -= 1;
+    }
+    emit(x);
+    if !last {
+      for _ in 1..left {
+        emit(0);
+      }
+    }
+  }
+
+  /// Only the globally most significant chunk can omit high zeros.
   fn expand<L: Copy + Into<u128>>(chunks: &[L], width: u32, radix: u64, mut emit: impl FnMut(u64)) {
+    let (power, step) = if size_of::<L>() > 8 {
+      super::chunk_of(radix)
+    } else {
+      (0, 0)
+    };
     for (i, &chunk) in chunks.iter().enumerate() {
       let last = i + 1 == chunks.len();
       let mut x: u128 = chunk.into();
-      for _ in 0..width {
-        let digit = if size_of::<L>() <= 8 {
-          let r = x as u64 % radix;
-          x = (x as u64 / radix) as u128;
-          r
-        } else {
-          let r = x % u128::from(radix);
-          x /= u128::from(radix);
-          r as u64
-        };
-        emit(digit);
-        if last && x == 0 {
-          break;
+      let mut left = width;
+      if size_of::<L>() > 8 {
+        if radix == 10 {
+          emit_decimal(x, width, last, &mut emit);
+          continue;
+        }
+        // Each split leaves a nonzero quotient. A wide group can
+        // have 2 * step + 1 digits, so a second split may be needed.
+        let p = u128::from(power);
+        while x > u64::MAX as u128 {
+          let q = x / p;
+          emit_word((x - q * p) as u64, radix, step, false, &mut emit);
+          x = q;
+          left -= step;
         }
       }
+      emit_word(x as u64, radix, left, last, &mut emit);
     }
   }
 
@@ -346,7 +426,7 @@ mod collected {
 }
 
 #[cfg(any(feature = "std", feature = "alloc"))]
-pub(crate) use collected::{Base, Bytes, OutputKind, scalar_bytes};
+pub(crate) use collected::{Base, Bytes, OutputKind, emit_decimal, emit_word, scalar_bytes};
 
 /// Digits per word for byte radixes. Computing an integer logarithm at
 /// run time can cost more than reading or writing the entire group.

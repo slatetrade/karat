@@ -3849,40 +3849,23 @@ macro_rules! limb_layer {
 
     const fn write_digits_owned<const N: usize>(mut value: [Limb; N], buf: &mut [u8]) -> usize {
       let mut start = buf.len();
-      // `10^MAX_STEP` as the division takes it, with its reciprocal, a constant.
       let (d, shift, v) = POW10_RECIPROCALS[MAX_STEP as usize - 1];
-      // Divides off `MAX_STEP` digits at a time, least significant first.
-      loop {
-        let (quotient, mut chunk) =
-          div_rem_limb_by(&value, significant_limbs(&value), d, shift, v);
+      let mut len = significant_limbs(&value);
+      // Two significant limbs exceed TEN_POW, so every remainder here
+      // has a nonzero quotient above it and needs all MAX_STEP places.
+      while len > 1 {
+        let (quotient, chunk) = div_rem_limb_by(&value, len, d, shift, v);
         value = quotient;
-        if is_zero(&value) {
-          // The most significant chunk, without leading zeros.
-          loop {
-            start -= 1;
-            buf[start] = b'0' + (chunk % 10) as u8;
-            chunk /= 10;
-            if chunk == 0 {
-              return start;
-            }
-          }
-        }
-        // Every lower group has MAX_STEP digits. Taking pairs halves
-        // the chain of dependent divisions and preserves internal zeros.
-        let mut pairs = MAX_STEP / 2;
-        while pairs != 0 {
-          start -= 2;
-          let pair = output::DECIMAL_PAIRS[(chunk % 100) as usize];
-          buf[start] = pair[0];
-          buf[start + 1] = pair[1];
-          chunk /= 100;
-          pairs -= 1;
-        }
-        if !MAX_STEP.is_multiple_of(2) {
-          start -= 1;
-          buf[start] = b'0' + chunk as u8;
+        len = significant_limbs(&value);
+        let mut first = $crate::int::$limb::write_digits(chunk, buf.split_at_mut(start).0);
+        start -= MAX_STEP as usize;
+        while first > start {
+          first -= 1;
+          buf[first] = b'0';
         }
       }
+      let top = if len == 0 { 0 } else { value[0] };
+      $crate::int::$limb::write_digits(top, buf.split_at_mut(start).0)
     }
 
     /// `value * scale + chunk`. Requires a representable result.
@@ -3909,17 +3892,28 @@ macro_rules! limb_layer {
       let mut scale: Limb = 1;
       let mut i = start;
       while i < end {
-        let byte = bytes[i];
-        if byte.is_ascii_digit() {
+        if const { Limb::BITS >= 64 }
+          && scale <= const { (TEN_POW as u128 / 100_000_000) as Limb }
+          && end - i >= 8
+          && let Some(group) = input::decimal_eight_at(bytes, i)
+        {
+          chunk = chunk * (100_000_000u32 as Limb) + group as Limb;
+          scale *= 100_000_000u32 as Limb;
+          i += 8;
+        } else {
+          let byte = bytes[i];
+          i += 1;
+          if !byte.is_ascii_digit() {
+            continue;
+          }
           chunk = chunk * 10 + (byte - b'0') as Limb;
           scale *= 10;
-          if scale == TEN_POW {
-            value = append(&value, scale, chunk);
-            chunk = 0;
-            scale = 1;
-          }
         }
-        i += 1;
+        if scale == TEN_POW {
+          value = append(&value, scale, chunk);
+          chunk = 0;
+          scale = 1;
+        }
       }
       append(&value, scale, chunk)
     }
