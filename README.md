@@ -232,6 +232,13 @@ Generic code reaches decimals through the traits of the module `karat::traits`.
 - **Default storage (`BitWidth`, 0–65536 bits):** `[u64; 0]` for 0 bits (zero-sized), smallest native integer for 1–128 bits (`Uint<U7>` = `Uint<U7, u8>`), and `[u64; ceil(Bits / 64)]` for 129–65536 bits (`Uint<U200>` = `Uint<U200, [u64; 4]>`). Wider widths name an explicit array storage.
 - **Aliases (`karat::aliases`, re-exported at root):** `u0`–`u1024`, `i0`–`i1024` (excluding native widths 8, 16, 32, 64, 128), plus `u2048`, `u4096`, `i2048`, and `i4096`. Non-zero aliases follow `NonZeroU1`–`NonZeroU1024`, `NonZeroI1`–`NonZeroI1024`, `NonZeroU2048`, `NonZeroU4096`, `NonZeroI2048`, `NonZeroI4096`.
 - **Modular arithmetic (`const fn` on inline storages):** `ModularOps` for `Uint` and `Int` (`reduce_mod`, `add_mod`, `sub_mod`, `neg_mod`, `mul_mod`, `pow_mod`, `inv_mod`, each with a `checked_*` form) takes any modulus but zero, a negative one by its magnitude. Montgomery's product and square for `Uint` (`mul_redc`, `square_redc`) take the `inv` that `inv_ring` gives. The time of both depends on the values, so neither is for secrets.
+- **Chains modulo one odd integer** can share `MontyParams`. Use `ModularOps` for a single sum or
+  product. For a chain, use `Monty` to borrow parameters, `ConstMonty` with `monty_modulus!` for
+  a named modulus, or `traits::MontyOps` for generic arithmetic. Call `to_uint()` once at the end.
+  For long public exponents with the base already encoded, `Monty::pow` was twice as fast as
+  `pow_mod` at 256 bits and 1.5 times as fast at 512 bits. For one long power, prefer `pow_mod`
+  from 2048 bits, the first measured width where it was faster. The crossover depends on the
+  target and exponent.
 - **Full native integer parity (`const fn` on inline storages):**
   - **Arithmetic:** `checked_*`, `wrapping_*`, `overflowing_*`, `saturating_*`, `strict_*`, and `unsafe unchecked_*` forms for add, sub, mul, neg, div, rem, pow; `carrying_add`, `borrowing_sub`, `carrying_mul`, `carrying_mul_add`, `widening_mul` (up to 65536-bit product); Euclidean/floor/ceil/exact division (`div_euclid`, `rem_euclid`, `div_floor`, `div_ceil`, `div_exact`); `isqrt`, `nth_root`, `ilog`, `ilog2`, `ilog10`, `midpoint`, `abs_diff`, `next_multiple_of`, `next_power_of_two`. Limb division uses Möller–Granlund invariant reciprocals and Hensel exact division. Wide square roots use Zimmermann's divide-and-conquer algorithm. Higher roots use Newton refinement from the high bits or a short bit search.
   - **Mixed signs:** `*_add_signed`, `*_sub_signed` & `checked_signed_diff` on `Uint`, `*_add_unsigned` & `*_sub_unsigned` on `Int`.

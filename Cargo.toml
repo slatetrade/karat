@@ -28,6 +28,10 @@ name = "linear"
 harness = false
 
 [[bench]]
+name = "monty"
+harness = false
+
+[[bench]]
 name = "callers"
 harness = false
 required-features = ["serde", "async-graphql", "postgres-types"]

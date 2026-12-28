@@ -22,6 +22,7 @@ pub use fixed_bits::FixedBits;
 pub use float::IntegerFloat;
 pub(crate) use float::strict_float;
 pub use literal::IntegerLiteral;
+pub use monty::{ConstMonty, Monty, MontyModulus, MontyOps, MontyParams};
 pub(crate) use nonzero::Parts;
 #[cfg(feature = "num-traits")]
 pub(crate) use text::check_radix;
@@ -77,6 +78,7 @@ mod fixed_bits;
 ))]
 mod heap;
 mod literal;
+mod monty;
 mod natives;
 #[cfg(feature = "serde")]
 mod serde;

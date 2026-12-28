@@ -24,6 +24,8 @@
 
 mod conversion;
 pub(crate) use conversion::{chunk_tree, output_rows};
+mod monty;
+pub(crate) use monty::monty_rows;
 mod readers;
 #[cfg(any(
   test,
@@ -268,6 +270,7 @@ macro_rules! limb_layer {
 
     $crate::int::limb_layer::output_rows!();
     $crate::int::limb_layer::input_rows!();
+    $crate::int::limb_layer::monty_rows!();
 
     /// The exponent of `TEN_POW`: one limb operation scales by at most this many decimal digits.
     const MAX_STEP: u32 = Limb::MAX.ilog10();
@@ -1621,6 +1624,7 @@ macro_rules! limb_layer {
 
     /// `rp = ap * ap` by schoolbook squaring over slices (GMP's `mpn_sqr_basecase`), writing
     /// every limb of `rp`. Requires `ap.len() >= 1` and `rp.len() == 2 * ap.len()`.
+    #[inline]
     const fn square_basecase(rp: &mut [Limb], ap: &[Limb]) {
       let n = ap.len();
       debug_assert!(n >= 1 && rp.len() == 2 * n, "invalid square basecase length");
@@ -11692,6 +11696,8 @@ macro_rules! limb_layer {
     /// and `rhs` holds `ceil(bits / B)` limbs and is below `2^bits`. Requires `inv` to be
     /// `-modulus^-1` modulo `2^B`, and `bits >= 1`. The result is below `modulus` when `lhs` is,
     /// and below `lhs` otherwise.
+    // The caller can supply constant slice lengths and a constant number of whole steps.
+    #[inline(always)]
     const fn montgomery_cios(
       out: &mut [Limb],
       lhs: &[Limb],
@@ -11771,6 +11777,7 @@ macro_rules! limb_layer {
     /// whether a carry left the top limb of `t`, which happens at most once. Requires `inv` to be
     /// `-modulus^-1` modulo `2^B`, and the rows within `t`: `ceil(bits / B) + modulus.len()` at
     /// most `t.len()`.
+    #[inline]
     const fn montgomery_rows(t: &mut [Limb], modulus: &[Limb], inv: Limb, bits: u32) -> bool {
       let full = (bits / Limb::BITS) as usize;
       let rest = bits % Limb::BITS;
@@ -11946,6 +11953,7 @@ macro_rules! limb_layer {
     /// `t / 2^bits` modulo `modulus`, for the product `t` of an operand of `a` significant limbs
     /// with another value below `2^bits`, in `buffer`: the rows over the `m` significant limbs of
     /// `modulus`, then the end of the reduction into `max(a, m)` limbs.
+    #[inline]
     const fn montgomery_reduce_slice<const N: usize>(
       buffer: &mut [Limb],
       modulus: &[Limb; N],
