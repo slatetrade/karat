@@ -127,6 +127,7 @@ jobs:
       run: |
         cargo clippy --lib --no-default-features --features pyo3
         RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --features pyo3
+        cargo test --doc --features pyo3 -- python
     - name: Run the extension with the version-specific API
       run: ci/python/run.sh native
     - name: Run the extension with the Python 3.9 stable ABI

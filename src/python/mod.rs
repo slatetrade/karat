@@ -24,13 +24,17 @@
 //!
 //! Reading never rounds, wraps or saturates. Karat integers and decimals reject `bool`, `float` and
 //! `str`. To read text, call `decimal.Decimal` in Python or parse it in Rust. For integer inputs
-//! other than `int`, Python's index protocol runs once. A decimal must be finite. An unsigned
-//! decimal rejects even a negative zero. A signed decimal reads it as zero. Context precision
-//! and traps have no effect on either conversion.
+//! other than `int`, Python's index protocol runs once. If `__index__` returns a `bool`, CPython
+//! 3.9 leaves it for karat to reject with `TypeError`, while 3.10 and later can convert it to
+//! `0` or `1` with a `DeprecationWarning`.
 //!
-//! A positive exponent gives a scale of zero. A `Scaled` can keep up to 65535 places, including
-//! trailing zeros. Writing fails if its scale is smaller than the number of places the value
-//! needs. With `_pydecimal`, writing a long coefficient can raise `ValueError` at Python's
+//! A decimal must be finite. An unsigned decimal rejects even a negative zero. A signed decimal
+//! reads it as zero. Context precision and traps have no effect on either conversion.
+//!
+//! The scale of a `Scaled` is a minimum. Writing keeps all the digits the value needs and pads
+//! with zeros up to the scale. Reading back gives the number of fractional places Python shows,
+//! so `1.25` at scale 1 reads back at scale 2. A positive exponent gives a scale of zero.
+//! With `_pydecimal`, writing a long coefficient can raise `ValueError` at Python's
 //! integer digit limit, just as `decimal.Decimal(text)` does.
 //! Reading calls `Decimal.__str__` on the base class, but in `_pydecimal` a subclass can still
 //! intercept access to the private attributes that hold its value.
@@ -40,8 +44,8 @@
 //! Bytes must fill exactly the width rounded up to whole bytes, with any spare high bits zero.
 //!
 //! A wrong type gives `TypeError`, including a missing `__index__` or a non-integer result.
-//! A number outside the range gives `OverflowError`. Other invalid values, including inexact
-//! ones, give `ValueError`.
+//! A number outside the range or a scale above 65535 for `Scaled` gives `OverflowError`, even
+//! for zero with 65536 places. Other invalid values, including inexact ones, give `ValueError`.
 //!
 //! Exceptions raised in Python by `__index__` keep their tracebacks, even for `TypeError`.
 //! Warnings turned into errors also propagate. A native index method that raises a plain
@@ -53,7 +57,7 @@
 //! all Python objects, including temporary integers, bytes and strings.
 //!
 //! The extension needs CPython 3.9 or later at build time. PyO3 0.30 supports a single
-//! interpreter per extension. Its threads share one lookup of `decimal.Decimal`.
+//! interpreter per extension. Its threads share the cached `decimal.Decimal` and `_operator.index`.
 //!
 //! An extension can register a function on a module without enabling macros.
 //!
