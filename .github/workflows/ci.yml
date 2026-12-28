@@ -1,7 +1,7 @@
 # The checks on Linux: rustfmt, clippy, the oldest supported Rust, build, test, ui, the atomic tests
-# on AArch64, the atomics under loom, the atomics on 32-bit PowerPC, cross, sanitizer, valgrind and
-# coverage. The checks on macOS are in `macos.yml`, the checks on Windows in `windows.yml`, and Miri
-# in `miri.yml`.
+# on AArch64, the atomics under loom, the atomics on 32-bit PowerPC, cross, JavaScript in Node,
+# sanitizer, valgrind and coverage. The checks on macOS are in `macos.yml`, those on Windows
+# in `windows.yml`, and Miri in `miri.yml`.
 name: CI
 
 on:
@@ -29,8 +29,7 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -Dwarnings
   RUST_BACKTRACE: 1
-  nightly: nightly
-  stable: stable
+  INTEROP: alloy-rlp,subtle,num-bigint,parity-scale-codec,ndarray,rkyv
 
 jobs:
   # Check formatting
@@ -49,12 +48,20 @@ jobs:
       run: cargo fmt --all -- --check
     - name: Check the formatting of the stack probes
       run: cargo fmt --manifest-path ci/stack/Cargo.toml -- --check
+    - name: Check the formatting of the defmt probes
+      run: cargo fmt --manifest-path ci/defmt/Cargo.toml -- --check
     - name: Check the formatting of the package of atomics
       run: cargo fmt --manifest-path ci/atomics/Cargo.toml -- --check
+    - name: Check the formatting of the Python extension
+      run: cargo fmt --manifest-path ci/python/Cargo.toml -- --check
     - name: Check the formatting of the database tests
       run: cargo fmt --manifest-path ci/db/Cargo.toml -- --check
     - name: Check the formatting of the slice conversions of ci/vector
       run: cargo fmt --manifest-path ci/vector/Cargo.toml -- --check
+    - name: Check the formatting of the WebAssembly client
+      run: cargo fmt --manifest-path ci/wasm/Cargo.toml -- --check
+    - name: Check the formatting of the rkyv consumer
+      run: cargo fmt --manifest-path ci/rkyv/Cargo.toml -- --check
 
 
   # Apply clippy lints
@@ -83,6 +90,7 @@ jobs:
         cargo clippy --lib --test num_traits --test allocations --features num-traits,maths,triomphe
         cargo clippy --lib --test rand --test allocations --features rand,triomphe
         cargo clippy --lib --test borsh --test allocations --features borsh,triomphe
+        cargo clippy --lib --tests --features "$INTEROP,borsh,num-traits,triomphe"
         cargo clippy --lib --test schemars --features schemars,serde,triomphe
         cargo clippy --lib --test schemars --features schemars,triomphe
         cargo clippy --lib --features zeroize
@@ -105,6 +113,31 @@ jobs:
         cargo clippy --lib --test async_graphql --features async-graphql,async-graphql/boxed-trait
         cargo clippy --lib --test async_graphql --no-default-features --features async-graphql,async-graphql/boxed-trait
 
+  python:
+    name: Python
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install Rust
+      run: rustup update stable --no-self-update && rustup default stable
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.14'
+    - name: Check the library without PyO3 macros or a stable ABI
+      run: |
+        cargo clippy --lib --no-default-features --features pyo3
+        RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --features pyo3
+        cargo test --doc --features pyo3 -- python
+    - name: Run the extension with the version-specific API
+      run: ci/python/run.sh native
+    - name: Run the extension with the Python 3.9 stable ABI
+      run: ci/python/run.sh abi3
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.15t'
+    - name: Run the extension on free-threaded Python
+      run: ci/python/run.sh free
+
   # The oldest Rust that `rust-version` in Cargo.toml promises. Cargo chooses versions of the
   # dependencies that build with it.
   msrv:
@@ -122,6 +155,66 @@ jobs:
         cargo check --no-default-features
         cargo check
         cargo check --all-features
+        rustup target add wasm32-unknown-unknown
+        cargo check --lib --target wasm32-unknown-unknown --no-default-features --features wasm
+        cargo check --lib --target wasm32-unknown-unknown --features wasm,eip55,bs58
+
+  wasm:
+    name: JavaScript in Node
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-node@v6
+      with:
+        node-version: '24.x'
+    - name: Install Rust and the WebAssembly target
+      run: |
+        rustup update stable --no-self-update
+        rustup default stable
+        rustup component add clippy
+        rustup target add wasm32-unknown-unknown
+        rustc -Vv
+        node --version
+        jq --version
+        bash --version
+        gzip --version
+    - name: Check each tier of the library and its documentation
+      shell: bash
+      run: |
+        for features in wasm wasm,bs58 alloc,wasm std,wasm alloc,wasm,eip55,bs58,zeroize,triomphe; do
+          cargo clippy --lib --target wasm32-unknown-unknown --no-default-features \
+            --features "$features" -- -D warnings
+        done
+        export RUSTDOCFLAGS=-Dwarnings
+        cargo doc --no-deps --features wasm
+        cargo doc --no-deps --target wasm32-unknown-unknown --no-default-features \
+          --features wasm,alloc,eip55,bs58
+    # The CLI reads the schema of the library linked into the client. The root lock file
+    # can resolve a different version, even in the same checkout.
+    - name: Resolve the client's wasm-bindgen version
+      id: bindings
+      shell: bash
+      run: |
+        manifest=ci/wasm/Cargo.toml
+        cargo generate-lockfile --manifest-path "$manifest"
+        metadata=$(cargo metadata --manifest-path "$manifest" --locked --all-features \
+          --filter-platform wasm32-unknown-unknown --format-version 1)
+        version=$(jq -er '
+          [.packages[] | select(.name == "wasm-bindgen") | .version] | unique |
+          if length == 1 then .[0] else error("expected one wasm-bindgen version") end
+        ' <<<"$metadata")
+        jq -r '.packages[] | select(.name == "js-sys" or .name == "wasm-bindgen")
+          | [.name, .version] | @tsv' <<<"$metadata"
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/karat-bindgen/bin/wasm-bindgen
+        key: ${{ runner.os }}-${{ runner.arch }}-karat-bindgen-${{ steps.bindings.outputs.version }}
+    - name: Build the client and exercise the JavaScript exports
+      env:
+        WB_VERSION: ${{ steps.bindings.outputs.version }}
+      run: bash ci/wasm/run.sh
 
   # Run tests on some extra platforms
   cross:
@@ -212,6 +305,8 @@ jobs:
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,zerocopy
               cargo build --target ${{ matrix.target }} --no-default-features --features alloy-primitives
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,alloy-primitives
+              cargo build --target ${{ matrix.target }} --no-default-features --features wasm
+              cargo build --target ${{ matrix.target }} --no-default-features --features alloc,wasm
               cargo build --target ${{ matrix.target }} --no-default-features --features portable-atomic
               cargo build --target ${{ matrix.target }} --no-default-features --features alloc,portable-atomic
               cargo build --manifest-path ci/atomics/Cargo.toml --target ${{ matrix.target }}
@@ -233,8 +328,30 @@ jobs:
             *)
               cargo build --target ${{ matrix.target }}
               cargo build --target ${{ matrix.target }} --features portable-atomic
+              case "${{ matrix.target }}" in
+                i686-unknown-linux-gnu|powerpc64-unknown-linux-gnu|wasm32-*)
+                  cargo build --target ${{ matrix.target }} --features wasm
+                  ;;
+              esac
               ;;
           esac
+          case "${{ matrix.target }}" in
+            *-none-*|wasm32-unknown-unknown|i686-*|powerpc64-*)
+              cargo build --target ${{ matrix.target }} --no-default-features --features "$INTEROP"
+              cargo build --target ${{ matrix.target }} --no-default-features --features "alloc,$INTEROP"
+              ;;
+          esac
+      - name: Build the defmt probes
+        if: matrix.target == 'thumbv6m-none-eabi' || matrix.target == 'thumbv7em-none-eabihf'
+        shell: bash
+        run: |
+          targets=(--target "${{ matrix.target }}")
+          if [[ "${{ matrix.target }}" == thumbv6m-none-eabi ]]; then
+            rustup target add riscv32imc-unknown-none-elf
+            targets+=(--target riscv32imc-unknown-none-elf)
+            cargo build --manifest-path ci/defmt/Cargo.toml --target-dir target --features alloc "${targets[@]}"
+          fi
+          cargo build --manifest-path ci/defmt/Cargo.toml --target-dir target "${targets[@]}"
 
   build:
     name: build
@@ -275,8 +392,10 @@ jobs:
       shell: bash
       run: |
         packages() {
+          local features=$1
+          shift
           cargo tree -e no-dev,no-build,no-proc-macro --prefix none -f '{p} [{f}]' \
-            --no-default-features --features "$1"
+            --no-default-features --features "$features" "$@"
         }
         listing() {
           grep -E "\[([^]]*,)?($1)(,[^]]*)?\]"
@@ -288,27 +407,121 @@ jobs:
             exit 1
           fi
         done
-        for feature in small-stack serde arbitrary proptest quickcheck triomphe portable-atomic eip55 bs58 maths num-traits rand borsh schemars postgres-types sqlx sqlx-postgres sqlx-mysql sqlx-sqlite sqlx-any diesel diesel-postgres diesel-mysql diesel-mariadb diesel-sqlite zeroize bytemuck zerocopy alloy-primitives async-graphql; do
+        for feature in small-stack serde arbitrary proptest quickcheck triomphe portable-atomic eip55 bs58 maths num-traits rand borsh alloy-rlp subtle num-bigint parity-scale-codec ndarray rkyv schemars postgres-types sqlx sqlx-postgres sqlx-mysql sqlx-sqlite sqlx-any diesel diesel-postgres diesel-mysql diesel-mariadb diesel-sqlite zeroize bytemuck zerocopy alloy-primitives async-graphql wasm; do
           lines=$(packages "$feature")
           if listing 'std|alloc' <<<"${lines%%$'\n'*}"; then
             echo "::error::the feature $feature turns on a tier of this crate"
             exit 1
           fi
         done
-        for feature in eip55 bs58 maths num-traits rand borsh zeroize bytemuck zerocopy portable-atomic; do
+        for feature in eip55 bs58 maths num-traits rand borsh alloy-rlp subtle num-bigint parity-scale-codec ndarray rkyv zeroize bytemuck zerocopy portable-atomic; do
           lines=$(packages "$feature")
           if listing 'std|alloc|extern_crate_std|extern_crate_alloc' <<<"$lines"; then
             echo "::error::the feature $feature turns on std or alloc in a dependency"
             exit 1
           fi
         done
-        for features in '' small-stack alloc alloc,small-stack serde alloc,serde triomphe alloc,serde,triomphe eip55 bs58 eip55,bs58 serde,eip55,bs58 alloc,eip55 alloc,bs58 alloc,serde,eip55,bs58 maths alloc,maths serde,maths alloc,serde,maths num-traits alloc,num-traits maths,num-traits rand alloc,rand num-traits,rand alloc,num-traits,rand borsh alloc,borsh schemars alloc,schemars borsh,schemars alloc,borsh,schemars zeroize alloc,zeroize alloc,small-stack,zeroize bytemuck alloc,bytemuck zerocopy alloc,zerocopy alloy-primitives alloc,alloy-primitives portable-atomic alloc,portable-atomic; do
+        for features in '' small-stack alloc alloc,small-stack serde alloc,serde triomphe alloc,serde,triomphe eip55 bs58 eip55,bs58 serde,eip55,bs58 alloc,eip55 alloc,bs58 alloc,serde,eip55,bs58 maths alloc,maths serde,maths alloc,serde,maths num-traits alloc,num-traits maths,num-traits rand alloc,rand num-traits,rand alloc,num-traits,rand borsh alloc,borsh alloy-rlp alloc,alloy-rlp subtle alloc,subtle num-bigint alloc,num-bigint parity-scale-codec alloc,parity-scale-codec ndarray alloc,ndarray rkyv alloc,rkyv schemars alloc,schemars borsh,schemars alloc,borsh,schemars zeroize alloc,zeroize alloc,small-stack,zeroize bytemuck alloc,bytemuck zerocopy alloc,zerocopy alloy-primitives alloc,alloy-primitives portable-atomic alloc,portable-atomic; do
           lines=$(packages "$features")
           if listing 'std|extern_crate_std' <<<"$lines"; then
             echo "::error::a build with the features '$features' has a std feature on"
             exit 1
           fi
         done
+        for target in x86_64-unknown-linux-gnu thumbv6m-none-eabi; do
+          lines=$(packages wasm --target "$target")
+          if grep -E '^(js-sys|wasm-bindgen) v' <<<"$lines"; then
+            echo "::error::wasm pulls JavaScript bindings on $target"
+            exit 1
+          fi
+        done
+        for features in std alloc wasm alloc,wasm std,wasm; do
+          lines=$(packages "$features" --target wasm32-unknown-unknown)
+          root=${lines%%$'\n'*}
+          for tier in std alloc; do
+            if [[ ",$features," == *",$tier,"* ]]; then
+              listing "$tier" <<<"$root"
+            elif listing "$tier" <<<"$root"; then
+              echo "::error::$features turns on $tier of karat on WebAssembly"
+              exit 1
+            fi
+          done
+          for name in wasm-bindgen js-sys; do
+            if [[ "$features" != *wasm* ]]; then
+              if grep -E "^$name v" <<<"$lines"; then
+                echo "::error::$features pulls $name"
+                exit 1
+              fi
+              continue
+            fi
+            binding=$(grep -E "^$name v" <<<"$lines")
+            if [[ "$features" == std,wasm ]]; then
+              listing std <<<"$binding"
+            elif listing std <<<"$binding"; then
+              echo "::error::$features turns on std of $name"
+              exit 1
+            fi
+          done
+        done
+        # Hosted linkers can require defmt logger symbols even when the program never logs.
+        for target in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc wasm32-unknown-unknown; do
+          lines=$(packages defmt --target "$target")
+          if grep -E '^defmt v' <<<"$lines"; then
+            echo "::error::--features defmt pulls defmt on $target"
+            exit 1
+          fi
+        done
+        lines=$(packages defmt --target thumbv6m-none-eabi)
+        if ! grep -E '^defmt v' <<<"$lines" || listing 'std|alloc' <<<"$lines"; then
+          echo "::error::--features defmt must enable defmt without std or alloc on thumbv6m"
+          exit 1
+        fi
+        for target in thumbv6m-none-eabi riscv32imc-unknown-none-elf; do
+          lines=$(packages alloc,defmt --target "$target")
+          if ! grep -E '^defmt v' <<<"$lines" || grep -E '^defmt v' <<<"$lines" | listing alloc; then
+            echo "::error::--features alloc,defmt must enable defmt without its alloc feature on $target"
+            exit 1
+          fi
+        done
+        for feature in ${INTEROP//,/ }; do
+          lines=$(packages "std,$feature")
+          if ! grep -E "^$feature v" <<<"$lines" | listing std; then
+            echo "::error::--features std,$feature does not forward std to $feature"
+            exit 1
+          fi
+          lines=$(packages "$feature")
+          if ! grep -E "^$feature v" <<<"$lines"; then
+            echo "::error::--features $feature does not enable $feature"
+            exit 1
+          fi
+          # Both num-bigint and ndarray depend on num-traits. The rkyv fields use zerocopy.
+          for dep in ${INTEROP//,/ } num-traits portable-atomic triomphe sha3 bs58 bytemuck zerocopy rand borsh schemars postgres-types diesel sqlx zeroize alloy-primitives async-graphql serde_core arbitrary proptest quickcheck; do
+            case "$feature,$dep" in
+              num-bigint,num-traits|ndarray,num-traits|rkyv,zerocopy) continue ;;
+            esac
+            if [[ "$dep" != "$feature" ]] && grep -E "^$dep v" <<<"$lines"; then
+              echo "::error::--features $feature pulls an unrelated dependency $dep"
+              exit 1
+            fi
+          done
+        done
+        for tier in std alloc; do
+          lines=$(packages "$tier")
+          if grep -E "^(${INTEROP//,/|}) v" <<<"$lines"; then
+            echo "::error::--features $tier pulls an optional dependency"
+            exit 1
+          fi
+        done
+        lines=$(packages rkyv)
+        if ! grep -E '^rkyv v' <<<"$lines" | listing bytecheck || listing zerocopy <<<"${lines%%$'\n'*}"; then
+          echo "::error::rkyv needs bytecheck and must not enable karat's zerocopy feature"
+          exit 1
+        fi
+        lines=$(packages alloc,rkyv)
+        if ! grep -E '^rkyv v' <<<"$lines" | listing alloc; then
+          echo "::error::alloc,rkyv does not enable rkyv/alloc"
+          exit 1
+        fi
         lines=$(packages std,triomphe)
         if ! grep -E '^triomphe v' <<<"$lines" | listing std; then
           echo "::error::--features std,triomphe does not turn on std of triomphe"
@@ -500,6 +713,20 @@ jobs:
         fi
         lines=$(
           cargo tree -e no-dev,no-build,no-proc-macro --prefix none -f '{p} [{f}]' \
+            --no-default-features --features "$INTEROP" --target thumbv6m-none-eabi
+        )
+        if grep -E '^(alloy-rlp|ndarray) v' <<<"$lines"; then
+          echo "::error::a dependency requiring atomic pointers is enabled on thumbv6m"
+          exit 1
+        fi
+        for feature in subtle num-bigint parity-scale-codec rkyv; do
+          if ! grep -E "^$feature v" <<<"$lines"; then
+            echo "::error::missing $feature on thumbv6m"
+            exit 1
+          fi
+        done
+        lines=$(
+          cargo tree -e no-dev,no-build,no-proc-macro --prefix none -f '{p} [{f}]' \
             --no-default-features --features portable-atomic --target thumbv6m-none-eabi
         )
         if ! grep -E '^portable-atomic v' <<<"$lines"; then
@@ -519,8 +746,20 @@ jobs:
         drivers=$(ci/features.sh --drivers)
         features=$(ci/features.sh)
         cargo hack build --each-feature --exclude-features "$drivers"
-        cargo hack build --feature-powerset --depth 2 --group-features alloy-primitives,async-graphql --group-features bytemuck,zerocopy --exclude-features "$drivers"
+        cargo hack build --feature-powerset --depth 2 --group-features alloy-primitives,async-graphql,wasm --group-features bytemuck,zerocopy --group-features alloy-rlp,subtle,num-bigint,parity-scale-codec,ndarray,defmt,rkyv --exclude-features "$drivers"
         cargo build --features "$features"
+    - name: Check the twelve rkyv formats and test big-endian unaligned 64-bit archives
+      shell: bash
+      run: |
+        for endian in little_endian big_endian; do
+          for alignment in aligned unaligned; do
+            for width in 16 32 64; do
+              cargo check --tests --manifest-path ci/rkyv/Cargo.toml \
+                --features "$endian,$alignment,pointer_width_$width"
+            done
+          done
+        done
+        cargo test --lib --manifest-path ci/rkyv/Cargo.toml --features big_endian,unaligned,pointer_width_64
     # Whether a loop runs on a vector unit shows in its instructions alone. The step lists them, and
     # never judges a count.
     - name: List the packed instructions of the slice conversions
@@ -533,8 +772,8 @@ jobs:
           python3 ci/vector/report.py "$cpu" "$assembly"
         done
   
-  # The feature sets take hours one after the other, so three jobs share them. The first one also
-  # runs the steps after them.
+  # cargo-hack partitions the feature sets across jobs. Within a job each compiler sees only
+  # one part of the library tests, even for a feature set with very few tests of its own.
   test:
     name: test-${{ matrix.part }}
     strategy:
@@ -544,12 +783,11 @@ jobs:
           - ubuntu-latest
         part: [1, 2, 3]
     runs-on: ${{ matrix.os }}
-    # Keeps the builds of the tests within the memory of the runner: no incremental caches, line
-    # tables as the only debug info, and two rustc jobs, since four at once fill it.
+    # Removing debug info leaves debug assertions and overflow checks on.
     env:
       CARGO_INCREMENTAL: 0
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
       CARGO_BUILD_JOBS: 2
     steps:
     - uses: actions/checkout@v7
@@ -572,8 +810,7 @@ jobs:
       with:
         path: ~/.cargo
         key: ${{ runner.os }}-coverage-dotcargo
-    # A build that exhausts the memory of the runner stops the runner without a message, so the
-    # runner gets more swap space, and the next step keeps a record of the memory in use.
+    # The inventory still needs one whole library test executable.
     - name: Add swap space
       run: |
         free -h
@@ -583,17 +820,28 @@ jobs:
         sudo mkswap /mnt/karat-swap
         sudo swapon /mnt/karat-swap
         free -h
-    - name: Run test
+    - name: Compare the complete library test list with the three parts
+      if: matrix.part == 2
+      env:
+        CARGO_BUILD_JOBS: 1
+      run: ci/test-parts.sh compare --no-default-features --features rkyv
+    - name: Run tests for each feature
       run: |
         drivers=$(ci/features.sh --drivers)
-        (while sleep 30; do free -m | awk '/^Mem:/ { used = $3 } /^Swap:/ { print "memory in use: " used " MiB, swap in use: " $3 " MiB" }'; done) &
-        cargo hack test --each-feature --exclude-features "$drivers" --partition ${{ matrix.part }}/3
+        ci/test-parts.sh all cargo hack test --each-feature --exclude-features "$drivers" --partition ${{ matrix.part }}/3
     # `cargo hack` runs no set of all features where it leaves one out.
     - name: Run test with every feature but the drivers
       if: matrix.part == 3
       run: |
         features=$(ci/features.sh)
-        cargo test --features "$features"
+        ci/test-parts.sh all cargo test --features "$features"
+    - name: Check JavaScript representations without a host runtime
+      if: matrix.part == 3
+      run: |
+        ci/test-parts.sh storage cargo test --lib --no-default-features --features wasm -- wasm::
+        ci/test-parts.sh storage cargo test --lib --no-default-features --features wasm,bs58 -- wasm::tests::base58
+        ci/test-parts.sh storage cargo test --lib --no-default-features --features alloc,wasm,eip55,bs58,zeroize -- wasm::
+        ci/test-parts.sh storage cargo test --release --lib --features wasm,eip55,bs58,zeroize,triomphe -- wasm::
     - name: Run Web3 codec and serde integration tests
       # Once: the parts share the feature sets above, not this step.
       if: matrix.part == 1
@@ -601,7 +849,7 @@ jobs:
         cargo test --test web3_codecs --features serde,eip55,bs58
         cargo test --test web3_codecs --no-default-features --features serde,eip55,bs58
         cargo test --test web3_codecs --no-default-features --features alloc,serde,eip55,bs58
-        cargo test --test allocations --features serde,eip55,bs58,triomphe -- fixed_bytes fixed_hash
+        cargo test --test allocations --features serde,eip55,bs58,triomphe -- fixed_bytes fixed_hash integer_serde_buffers
         cargo test --doc --features serde,eip55,bs58 -- serde::eip55 serde::base58
     - name: Run maths and Rounded integration tests
       if: matrix.part == 2
@@ -610,13 +858,18 @@ jobs:
         cargo test --test rounded --features serde,maths,arbitrary,proptest,quickcheck,triomphe
         cargo test --test allocations --features maths,triomphe -- decimal_maths rounded_decimal
     # The other steps in release have no `maths`, and in debug these tests take a sample.
-    - name: Run the Full tier of the mathematical functions of the floats
+    - name: Run the Full tier of float maths and rkyv widths through 16 bits, scales, float encodings and wide random patterns
       if: matrix.part == 2
       shell: bash
       run: |
-        cargo test --release --lib --features maths,triomphe -- float::tests::maths | tee maths.log
+        ci/test-parts.sh floats cargo test --release --lib --features maths,triomphe,rkyv -- float::tests::maths | tee maths.log
+        ci/test-parts.sh storage cargo test --release --lib --features maths,triomphe,rkyv -- archive::tests::patterns | tee -a maths.log
         # A filter that matches no test passes too.
         grep -E '^test result: ok\. [1-9][0-9]* passed' maths.log
+        grep -Fq 'test float::tests::maths' maths.log
+        grep -F 'test archive::tests::patterns::all_small_widths ... ok' maths.log
+        grep -F 'test archive::tests::patterns::tags_float_bits_and_scales ... ok' maths.log
+        grep -F 'test archive::tests::patterns::arbitrary_bytes ... ok' maths.log
     - name: Run num-traits and rand integration tests
       if: matrix.part == 3
       run: |
@@ -630,6 +883,16 @@ jobs:
         cargo test --test rand --no-default-features --features rand
         cargo test --test rand --no-default-features --features alloc,rand
         cargo test --test allocations --features rand,triomphe -- with_rand
+    - name: Check RLP, SCALE, subtle, num-bigint, ndarray and rkyv including Borsh byte parity
+      if: matrix.part == 2
+      shell: bash
+      run: |
+        tests=(rlp::tests scale::tests subtle::tests num_bigint::tests ndarray::tests archive::tests archive_)
+        ci/test-parts.sh storage cargo test --lib --test rkyv --no-default-features --features "$INTEROP" -- "${tests[@]}"
+        ci/test-parts.sh storage cargo test --lib --test rkyv --no-default-features --features "alloc,$INTEROP" -- "${tests[@]}"
+        ci/test-parts.sh storage cargo test --lib --test rkyv --features "$INTEROP,borsh,num-traits,triomphe" -- "${tests[@]}"
+        cargo test --test allocations --features "$INTEROP,triomphe" -- with_scale rlp_uses oversized_integer archive_allocates
+        cargo test --doc --features "$INTEROP,num-traits"
     - name: Run borsh and schemars integration tests
       if: matrix.part == 2
       run: |
@@ -650,8 +913,8 @@ jobs:
         cargo test --test zeroize --no-default-features --features zeroize
         cargo test --test zeroize --no-default-features --features alloc,zeroize
         cargo test --test zeroize --no-default-features --features zeroize,triomphe
-        cargo test --lib --features zeroize int::work
-        cargo test --lib --no-default-features --features alloc,zeroize int::work
+        ci/test-parts.sh storage cargo test --lib --features zeroize int::work
+        ci/test-parts.sh storage cargo test --lib --no-default-features --features alloc,zeroize int::work
         cargo test --test allocations --features zeroize,triomphe -- zeroize_allocations
         cargo test --doc --features zeroize
     - name: Run bytemuck integration tests
@@ -674,31 +937,46 @@ jobs:
         cargo test --test alloy_primitives --no-default-features --features alloc,alloy-primitives
         cargo test --test alloy_primitives --no-default-features --features alloy-primitives,triomphe
         cargo test --test async_graphql --features async-graphql,triomphe
+        cargo test --test allocations --features async-graphql,triomphe -- graphql_signed_text
         cargo test --test async_graphql --no-default-features --features async-graphql
         cargo test --test async_graphql --no-default-features --features alloc,async-graphql
         cargo test --test async_graphql --no-default-features --features async-graphql,triomphe
         cargo test --doc --features alloy-primitives
         cargo test --doc --features async-graphql
-    - name: Run the arithmetic tests without overflow checks and the Full tier of the integer serde and triomphe tests
+    - name: Run the Full tier of integer arithmetic, serde and triomphe
       if: matrix.part == 1
-      run: cargo test --release --lib --features serde,triomphe,portable-atomic integer::arithmetic
-    # A process of its own, with the features of the step before, so that nothing is built again:
-    # the tests of the integers and those of the decimals each capture panics with a hook that they
-    # install, and a panic that fell while the other hook was being installed would not be captured.
-    - name: Run the decimal operators without overflow checks and the Full tier of the decimal float conversions, of the heap decimals, of the products and quotients of `Rounded`, of the floats and of the atomics
+      run: ci/test-parts.sh integers cargo test --release --lib --features serde,triomphe,portable-atomic -- integer::arithmetic
+    - name: Run the Full tier of limb roots, logarithms, text and atomics
       if: matrix.part == 1
-      run: cargo test --release --lib --features serde,triomphe,portable-atomic -- decimal::tests::operators decimal::tests::floats decimal::tests::heap decimal::tests::rounded float::tests atomic::tests
+      run: >-
+        ci/test-parts.sh storage cargo test --release --lib --features serde,triomphe,portable-atomic --
+        atomic::tests
+        roots_match_big_integers square_root_correction_and_full_quotient_digit
+        normalized_root_division_preserves_the_quotient_bit square_root_normalization
+        root_lifts_and_search_in_their_working_space root_workspace_bounds
+        capped_powers_and_a_wide_gap_divisor root_on_each_side_of_a_perfect_power
+        logarithms_match_big_integers limb_logs_ limb_output_ limb_input_
+    # The decimal and integer tests install process-wide panic hooks and must run separately.
+    - name: Run the Full tier of decimal operators, conversions, heap, Rounded and floats
+      if: matrix.part == 1
+      run: ci/test-parts.sh floats cargo test --release --lib --features serde,triomphe,portable-atomic -- decimal::tests::operators decimal::tests::floats decimal::tests::heap decimal::tests::rounded float::tests
     - name: Run the working-space tests under small stack limits
       if: matrix.part == 1
       run: |
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --test allocations --features num-traits
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --features zeroize --test allocations
-        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --features small-stack --lib integer::arithmetic
+        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' ci/test-parts.sh integers cargo test --features small-stack --lib integer::arithmetic
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --features small-stack --test allocations
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --features small-stack,zeroize --test allocations
-        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="1k"' cargo test --lib -- integer::arithmetic products_within_their_bound
-        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --lib -- products_of_a_fold_share_their_working_space stack_only_buffers_and_their_limits
-        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="256"' cargo test --lib -- integer::arithmetic stack_only_buffers_and_their_limits short_exact_divisors_and_single_array_fallbacks
+        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --features serde,small-stack,zeroize --test allocations -- integer_serde_buffers stored_forms_build_only_what_they_return
+        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="1k"' ci/test-parts.sh integers cargo test --lib -- integer::arithmetic
+        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="1k"' ci/test-parts.sh storage cargo test --lib -- products_within_their_bound
+        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' ci/test-parts.sh storage cargo test --lib -- products_of_a_fold_share_their_working_space stack_only_buffers_and_their_limits
+        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="256"' ci/test-parts.sh integers cargo test --lib -- integer::arithmetic
+        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="256"' ci/test-parts.sh storage cargo test --lib -- stack_only_buffers_and_their_limits short_exact_divisors_and_single_array_fallbacks
+    - name: Print library test compiler peaks
+      if: always()
+      run: ci/test-parts.sh peaks
 
   # The compile-fail suite, which `cargo test` leaves out: a new Rust release changes the messages
   # that it compares. No other job has this one in its `needs`, so that a changed message holds up
@@ -745,8 +1023,8 @@ jobs:
     # link it, and LLD places the jumps that it needs.
     env:
       CARGO_INCREMENTAL: 0
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
       RUSTFLAGS: -Dwarnings -C link-arg=-fuse-ld=lld
     steps:
     - uses: actions/checkout@v7
@@ -779,10 +1057,13 @@ jobs:
         free -h
     - name: Run the atomic tests
       run: |
-        cargo test --lib --features alloc,portable-atomic atomic::tests
-        cargo test --release --lib --features alloc,portable-atomic atomic::tests
-        RUSTFLAGS="$RUSTFLAGS -C target-feature=+lse" cargo test --lib --features alloc,portable-atomic atomic::tests
-        RUSTFLAGS="$RUSTFLAGS -C target-feature=+lse" cargo test --release --lib --features alloc,portable-atomic atomic::tests
+        ci/test-parts.sh storage cargo test --lib --features alloc,portable-atomic atomic::tests
+        ci/test-parts.sh storage cargo test --release --lib --features alloc,portable-atomic atomic::tests
+        RUSTFLAGS="$RUSTFLAGS -C target-feature=+lse" ci/test-parts.sh storage cargo test --lib --features alloc,portable-atomic atomic::tests
+        RUSTFLAGS="$RUSTFLAGS -C target-feature=+lse" ci/test-parts.sh storage cargo test --release --lib --features alloc,portable-atomic atomic::tests
+    - name: Print library test compiler peaks
+      if: always()
+      run: ci/test-parts.sh peaks
 
   # The atomics under loom, which runs each case in every order of its threads' steps, and lets a
   # load read the older values that its ordering allows. The build is not optimized: an optimized
@@ -795,8 +1076,8 @@ jobs:
     # stacks of 32 KiB, so a panic in one prints no backtrace.
     env:
       CARGO_INCREMENTAL: 0
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
       RUST_BACKTRACE: 0
     steps:
     - uses: actions/checkout@v7
@@ -826,9 +1107,12 @@ jobs:
     - name: Run the atomics under loom
       shell: bash
       run: |
-        RUSTFLAGS="$RUSTFLAGS --cfg loom" cargo test --lib atomic::tests::interleavings | tee loom.log
+        RUSTFLAGS="$RUSTFLAGS --cfg loom" ci/test-parts.sh storage cargo test --lib atomic::tests::interleavings | tee loom.log
         # A filter that matches no test passes too.
         grep -E '^test result: ok\. [1-9][0-9]* passed' loom.log
+    - name: Print library test compiler peaks
+      if: always()
+      run: ci/test-parts.sh peaks
 
   # The atomics in `portable-atomic`'s cells of 64 bits: core's atomics stop at 32 bits on 32-bit
   # PowerPC, which is a big-endian target too. The first run is on the runner's own processor, where
@@ -867,9 +1151,6 @@ jobs:
           - memory
           - thread
     runs-on: ubuntu-latest
-    # Nightly compilers after this one exhaust the runner's memory on these builds.
-    env:
-      nightly: nightly-2026-12-18
     steps:
       - uses: actions/checkout@v7
       - name: Cache cargo registry
@@ -882,12 +1163,14 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-sanitizer-registry-
       - name: Install Rust
-        run: rustup update $nightly && rustup default $nightly
+        run: |
+          nightly=$(<ci/nightly)
+          rustup toolchain install "$nightly" --profile minimal --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$nightly" >> "$GITHUB_ENV"
       - name: Install rust-src
         if: matrix.sanitizer == 'memory' || matrix.sanitizer == 'thread'
         run: rustup component add rust-src
-      # A build that exhausts the memory of the runner stops the runner without a message, so the
-      # runner gets more swap space, and the next step keeps a record of the memory in use.
+      # Instrumenting the standard library also needs room on the runner.
       - name: Add swap space
         run: |
           free -h
@@ -898,48 +1181,36 @@ jobs:
           sudo swapon /mnt/karat-swap
           free -h
       - name: ${{ matrix.sanitizer }} sanitizer (Linux)
-        run: |
-          (while sleep 30; do free -m | awk '/^Mem:/ { used = $3 } /^Swap:/ { print "memory in use: " used " MiB, swap in use: " $3 " MiB" }'; done) &
-          ci/sanitizer.sh ${{ matrix.sanitizer }}
+        run: ci/sanitizer.sh ${{ matrix.sanitizer }}
+      - name: Print library test compiler peaks
+        if: always()
+        run: ci/test-parts.sh peaks
 
-  # valgrind
+  # Miri cannot call SQLite. Cargo supplies the name of each test binary to Memcheck, so
+  # neither Cargo nor the compiler runs under Valgrind.
   valgrind:
-    name: valgrind
+    name: valgrind (SQLite)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_BUILD_JOBS: 2
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v7
-      - name: Cache cargo build and registry
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ubuntu-latest-valgrind-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ubuntu-latest-valgrind-
-
-      - name: Install Rust ${{ env.stable }}
-        uses: actions-rs/toolchain@v1
-        with:
-            toolchain: ${{ env.stable }}
-            override: true
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
       - name: Install Valgrind
         run: |
-          sudo apt-get update -y
-          sudo apt-get install -y valgrind
-      # Compile tests
-      # - name: cargo build foo
-      #   run: cargo build --bin foo
-      #   working-directory: integration
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends valgrind
+      - name: Run Diesel, SQLx and Any against SQLite in memory
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: >-
+            valgrind --error-exitcode=1 --leak-check=full --errors-for-leak-kinds=definite,indirect
+        run: bash ci/sqlite.sh --target x86_64-unknown-linux-gnu
 
-      # Run with valgrind
-      # - name: Run valgrind foo
-      #   run: valgrind --error-exitcode=1 --leak-check=full --show-leak-kinds=all ./target/debug/foo
-      #   working-directory: integration
-
-  # Guards the casts, which are in `src/view.rs` and in `src/view/`, under Miri with Tree Borrows and
-  # Stacked Borrows on 64-bit and 32-bit Linux while the full Miri workflow in `miri.yml` is paused.
+  # Check the casts and keep the full workflow's inventory current even when it is disabled.
   miri-views:
     name: miri-views-${{ matrix.target }}-${{ matrix.model }}
     strategy:
@@ -954,6 +1225,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Check the Miri groups against the test sources
+        if: matrix.model == 'tb' && matrix.target == 'x86_64-unknown-linux-gnu'
+        run: bash ci/miri_groups.sh --check
       - name: Cache cargo build and registry
         uses: actions/cache@v6
         with:
@@ -961,7 +1235,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-miri-views-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-miri-views-${{ matrix.target }}-${{ hashFiles('ci/nightly', 'Cargo.toml') }}
           restore-keys: |
             ${{ runner.os }}-miri-views-${{ matrix.target }}-
       # The build script of `alloca`, a dependency of `criterion`, compiles C for the target, and
@@ -999,7 +1273,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-miri-bytes-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-miri-bytes-${{ matrix.target }}-${{ hashFiles('ci/nightly', 'Cargo.toml') }}
           restore-keys: |
             ${{ runner.os }}-miri-bytes-${{ matrix.target }}-
       # The build script of `alloca`, a dependency of `criterion`, compiles C for the target, and
@@ -1029,11 +1303,9 @@ jobs:
       - cross
       - test
       - sanitizer
-    # Nightly compilers after this one exhaust the runner's memory on these builds. Coverage regions
-    # do not come from the debug info, so the builds have none, and one job at a time keeps the
+    # Coverage regions do not come from the debug info, so the builds have none. One job keeps the
     # library, its test build and the test binaries from being compiled at once.
     env:
-      nightly: nightly-2026-12-18
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -1041,7 +1313,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install nightly Rust with LLVM tools
-        run: rustup toolchain install $nightly --profile minimal --component llvm-tools-preview --no-self-update
+        run: rustup toolchain install "$(<ci/nightly)" --profile minimal --component llvm-tools-preview --no-self-update
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
       - name: Cache cargo registry and git
@@ -1053,8 +1325,7 @@ jobs:
           key: ${{ runner.os }}-coverage-cargo-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-coverage-cargo-
-      # A build that exhausts the memory of the runner stops the runner without a message, so the
-      # runner gets more swap space, and the next step keeps a record of the memory in use.
+      # Coverage instrumentation increases compiler memory usage.
       - name: Add swap space
         run: |
           free -h
@@ -1069,8 +1340,17 @@ jobs:
       - name: Run LLVM coverage
         run: |
           features=$(ci/features.sh async-graphql)
-          (while sleep 30; do free -m | awk '/^Mem:/ { used = $3 } /^Swap:/ { print "memory in use: " used " MiB, swap in use: " $3 " MiB" }'; done) &
-          cargo +$nightly llvm-cov --workspace --features "$features" --doctests --lcov --output-path lcov.info
+          nightly=$(<ci/nightly)
+          cargo +"$nightly" llvm-cov clean --workspace
+          # Accumulate the instrumented binaries and their profiles before one merged report.
+          ci/test-parts.sh storage cargo +"$nightly" llvm-cov --workspace --features "$features" --doctests --no-report
+          for part in integers floats; do
+            ci/test-parts.sh "$part" cargo +"$nightly" llvm-cov --workspace --features "$features" --lib --no-report
+          done
+          cargo +"$nightly" llvm-cov report --doctests --lcov --output-path lcov.info
+      - name: Print library test compiler peaks
+        if: always()
+        run: ci/test-parts.sh peaks
       - name: Upload to codecov.io
         uses: codecov/codecov-action@v7
         with:

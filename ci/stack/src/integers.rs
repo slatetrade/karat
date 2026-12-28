@@ -1,6 +1,105 @@
 //! The probes of `Uint` and `Int` in their default storages from 64 to 65536 bits: in the inline
 //! build through the inherent `const fn`s (`inherent`) and through the operators and the traits
-//! (`operators`); in the heap build on `Box` storages from 256 bits (`box`).
+//! (`operators`); in the heap build on `Box` storages from 256 bits (`box`), and in the
+//! `small-stack` build through the inline operators and traits with `alloc`.
+
+macro_rules! text_input {
+  ($path:literal, $bits:literal, $u:ty, $i:ty, $keep:literal) => {
+    probe!("uint", $path, "parse_radix", $bits, l 1, p $keep;
+      fn(text: &str, radix: u32) <$u as FixedInteger>::from_str_radix(text, radix));
+    probe!("uint", $path, "parse_binary", $bits, l 1, p $keep;
+      fn(text: &str) <$u as FixedInteger>::from_str_radix(text, 2));
+    probe!("uint", $path, "from_str", $bits, l 1, p $keep;
+      fn(text: &str) text.parse::<$u>());
+    probe!("int", $path, "from_str_radix", $bits, l 1, p $keep;
+      fn(text: &str, radix: u32) <$i as FixedInteger>::from_str_radix(text, radix));
+    probe!("int", $path, "from_str", $bits, l 1, p $keep;
+      fn(text: &str) text.parse::<$i>());
+    probe!("uint", $path, "parse_nonzero", $bits, l 1, p $keep;
+      fn(text: &str) text.parse::<karat::NonZeroOf<$u>>());
+    probe!("int", $path, "parse_nonzero", $bits, l 1, p $keep;
+      fn(text: &str) text.parse::<karat::NonZeroOf<$i>>());
+    probe!("uint", $path, "from_radix_le", $bits, l 1, p $keep;
+      fn(digits: &[u8], radix: u32) <$u as UnsignedDigits>::checked_from_radix_le(digits, radix));
+    probe!("uint", $path, "from_base_be", $bits, l 1, p $keep;
+      fn(digits: &[u64], base: u64) <$u as UnsignedDigits>::checked_from_base_be(digits.iter().copied(), base));
+    probe!("uint", $path, "from_base_le", $bits, l 1, p $keep;
+      fn(digits: &[u64], base: u64) <$u as UnsignedDigits>::checked_from_base_le(digits.iter().copied(), base));
+  };
+}
+
+macro_rules! text_output {
+  ($path:literal, $bits:literal, $u:ty, $i:ty, $cursor:literal) => {
+    probe!("uint", $path, "display", $bits, l 0, p 0;
+      fn(a: &$u, f: &mut fmt::Formatter<'_>) fmt::Display::fmt(a, f));
+    probe!("uint", $path, "lower_exp", $bits, l 0, p 0;
+      fn(a: &$u, f: &mut fmt::Formatter<'_>) fmt::LowerExp::fmt(a, f));
+    probe!("int", $path, "display", $bits, l 0, p 0;
+      fn(a: &$i, f: &mut fmt::Formatter<'_>) fmt::Display::fmt(a, f));
+    probe!("int", $path, "lower_exp", $bits, l 0, p 0;
+      fn(a: &$i, f: &mut fmt::Formatter<'_>) fmt::LowerExp::fmt(a, f));
+    probe!("int", $path, "lower_hex", $bits, l 0, p 0;
+      fn(a: &$i, f: &mut fmt::Formatter<'_>) fmt::LowerHex::fmt(a, f));
+    probe!("uint", $path, "base_cursor", $bits, l 0, p $cursor;
+      fn(a: &$u, base: u64) a.to_base_le(base));
+    probe!("uint", $path, "to_base_le", $bits, l 0, p $cursor;
+      fn(a: &$u, base: u64) {
+        for digit in a.to_base_le(base) {
+          black_box(digit);
+        }
+      });
+    #[cfg(feature = "alloc")]
+    probe!("uint", $path, "to_base_be", $bits, l 0, p 0;
+      fn(a: &$u, base: u64) a.to_base_be(base));
+    #[cfg(feature = "alloc")]
+    probe!("uint", $path, "to_radix_be", $bits, l 0, p 0;
+      fn(a: &$u, radix: u32) a.to_radix_be(radix));
+    #[cfg(feature = "alloc")]
+    probe!("uint", $path, "to_radix_le", $bits, l 0, p 0;
+      fn(a: &$u, radix: u32) a.to_radix_le(radix));
+    #[cfg(feature = "alloc")]
+    probe!("uint", $path, "text_3", $bits, l 0, p 0; fn(a: &$u) a.to_str_radix(3));
+    #[cfg(feature = "alloc")]
+    probe!("uint", $path, "text_16", $bits, l 0, p 0; fn(a: &$u) a.to_str_radix(16));
+    #[cfg(feature = "alloc")]
+    probe!("int", $path, "text_3", $bits, l 0, p 0; fn(a: &$i) a.to_str_radix(3));
+    #[cfg(feature = "alloc")]
+    probe!("int", $path, "text_16", $bits, l 0, p 0; fn(a: &$i) a.to_str_radix(16));
+  };
+}
+
+// An odd half-width base rules out the power-of-two shortcut.
+#[cfg(not(feature = "alloc"))]
+macro_rules! logarithms {
+  ($family:literal, $path:literal, $bits:literal, $ty:ty) => {
+    probe!($family, $path, "ilog10", $bits, l 0, p 0;
+      fn(a: &$ty) a.ilog10());
+    probe!($family, $path, "ilog", $bits, l 0, p 0;
+      fn(a: &$ty, base: &$ty) a.ilog(base));
+    probe!($family, $path, "ilog_wide", $bits, l 0, p 0;
+      fn(a: &$ty) {
+        const BASE: $ty = <$ty>::ONE.wrapping_shl($bits / 2 - 1).wrapping_add(&<$ty>::ONE);
+        a.ilog(&BASE)
+      });
+  };
+}
+
+// Borrow both operands to exclude construction of a box from the measured chain.
+macro_rules! trait_logarithms {
+  ($family:literal, $path:literal, $bits:literal, $ty:ty) => {
+    probe!($family, $path, "ilog10", $bits, l 0, p 0;
+      fn(a: &$ty) <$ty as IntegerMath>::ilog10(a));
+    probe!($family, $path, "ilog", $bits, l 0, p 0;
+      fn(a: &$ty, base: &$ty) <$ty as IntegerMath>::ilog(a, base));
+    probe!($family, $path, "ilog_wide", $bits, l 0, p 0;
+      fn(a: &$ty, base: &$ty) {
+        if base.leading_zeros() != $bits / 2 || !base.bit(0) {
+          return;
+        }
+        <$ty as IntegerMath>::ilog(a, base)
+      });
+  };
+}
 
 #[cfg(not(feature = "alloc"))]
 mod inherent {
@@ -21,10 +120,30 @@ mod inherent {
       probe!("uint", "inherent", "div_exact", $bits, l 1, p 1;
         fn(a: &$u, b: &$u) a.checked_div_exact(b));
       probe!("uint", "inherent", "isqrt", $bits, l 1, p 1; fn(a: &$u) a.isqrt());
+      probe!("uint", "inherent", "nth_root", $bits, l 1, p 1;
+        fn(a: &$u, degree: u32) a.nth_root(degree));
+      probe!("uint", "inherent", "cube_root", $bits, l 1, p 1;
+        fn(a: &$u) a.nth_root(3));
+      probe!("uint", "inherent", "large_degree", $bits, l 1, p 1;
+        fn(a: &$u) a.nth_root($bits / 2));
+      probe!("int", "inherent", "isqrt", $bits, l 1, p 1;
+        fn(a: &$i) a.isqrt());
+      probe!("int", "inherent", "nth_root", $bits, l 1, p 1;
+        fn(a: &$i, degree: u32) a.nth_root(degree));
+      probe!("int", "inherent", "cube_root", $bits, l 1, p 1;
+        fn(a: &$i) a.nth_root(3));
+      logarithms!("uint", "inherent", $bits, $u);
+      logarithms!("int", "inherent", $bits, $i);
       probe!("uint", "inherent", "from_str_radix", $bits, l 1, p 1;
         fn(text: &str) <$u>::from_str_radix(text, 10));
       probe!("uint", "inherent", "from_radix_be", $bits, l 1, p 1;
         fn(digits: &[u8]) <$u>::checked_from_radix_be(digits, 10));
+      probe!("uint", "inherent", "from_radix_le", $bits, l 1, p 1;
+        fn(digits: &[u8], radix: u32) <$u>::checked_from_radix_le(digits, radix));
+      probe!("uint", "inherent", "parse_binary", $bits, l 1, p 1;
+        fn(text: &str) <$u>::from_str_radix(text, 2));
+      probe!("int", "inherent", "from_str_radix", $bits, l 1, p 1;
+        fn(text: &str, radix: u32) <$i>::from_str_radix(text, radix));
       probe!("int", "inherent", "mul", $bits, l 1, p 1; fn(a: &$i, b: &$i) a.wrapping_mul(b));
       probe!("int", "inherent", "div", $bits, l 2, p 1; fn(a: &$i, b: &$i) a.checked_div(b));
       probe!("int", "inherent", "rem", $bits, l 2, p 1; fn(a: &$i, b: &$i) a.checked_rem(b));
@@ -46,7 +165,7 @@ mod inherent {
   }
 }
 
-#[cfg(not(feature = "alloc"))]
+#[cfg(any(not(feature = "alloc"), feature = "small-stack"))]
 mod operators {
   use core::{fmt, hint::black_box};
 
@@ -69,16 +188,24 @@ mod operators {
         fn(a: &$u, b: &$u) <$u as CheckedOps>::checked_div_exact(a, b));
       probe!("uint", "operators", "isqrt", $bits, l 1, p 1;
         fn(a: &$u) <$u as IntegerMath>::isqrt(a));
-      probe!("uint", "operators", "display", $bits, l 0, p 0;
-        fn(a: &$u, f: &mut fmt::Formatter<'_>) fmt::Display::fmt(a, f));
+      probe!("uint", "operators", "nth_root", $bits, l 1, p 1;
+        fn(a: &$u, degree: u32) <$u as IntegerMath>::nth_root(a, degree));
+      probe!("uint", "operators", "cube_root", $bits, l 1, p 1;
+        fn(a: &$u) <$u as IntegerMath>::nth_root(a, 3));
+      probe!("uint", "operators", "large_degree", $bits, l 1, p 1;
+        fn(a: &$u) <$u as IntegerMath>::nth_root(a, $bits / 2));
+      probe!("int", "operators", "isqrt", $bits, l 1, p 1;
+        fn(a: &$i) <$i as IntegerMath>::isqrt(a));
+      probe!("int", "operators", "nth_root", $bits, l 1, p 1;
+        fn(a: &$i, degree: u32) <$i as IntegerMath>::nth_root(a, degree));
+      probe!("int", "operators", "cube_root", $bits, l 1, p 1;
+        fn(a: &$i) <$i as IntegerMath>::nth_root(a, 3));
+      trait_logarithms!("uint", "operators", $bits, $u);
+      trait_logarithms!("int", "operators", $bits, $i);
+      text_output!("operators", $bits, $u, $i, 1);
+      text_input!("operators", $bits, $u, $i, 1);
       probe!("uint", "operators", "from_str_radix", $bits, l 1, p 1;
         fn(text: &str) <$u as FixedInteger>::from_str_radix(text, 10));
-      probe!("uint", "operators", "to_base_le", $bits, l 1, p 1;
-        fn(a: &$u) {
-          for digit in a.to_base_le(10) {
-            black_box(digit);
-          }
-        });
       probe!("uint", "operators", "from_radix_be", $bits, l 1, p 1;
         fn(digits: &[u8]) <$u as UnsignedDigits>::checked_from_radix_be(digits, 10));
       probe!("int", "operators", "mul", $bits, l 1, p 1; fn(a: &$i, b: &$i) a * b);
@@ -123,14 +250,14 @@ mod operators {
   }
 }
 
-#[cfg(feature = "alloc")]
+#[cfg(all(feature = "alloc", not(feature = "small-stack")))]
 mod heap {
   use core::{fmt, hint::black_box};
   use std::boxed::Box;
 
   use karat::{
     Int, Uint,
-    traits::{CheckedOps, FixedInteger, IntegerMath, UnsignedDigits, WrappingOps},
+    traits::{CheckedOps, FixedInteger, IntegerBits, IntegerMath, UnsignedDigits, WrappingOps},
     typenum::{U256, U512, U1024, U2048, U4096, U8192, U16384, U32768, U65536},
   };
 
@@ -147,16 +274,24 @@ mod heap {
         fn(a: &$u, b: &$u) <$u as CheckedOps>::checked_div_exact(a, b));
       probe!("uint", "box", "isqrt", $bits, l 1, p 0;
         fn(a: &$u) <$u as IntegerMath>::isqrt(a));
-      probe!("uint", "box", "display", $bits, l 0, p 0;
-        fn(a: &$u, f: &mut fmt::Formatter<'_>) fmt::Display::fmt(a, f));
+      probe!("uint", "box", "nth_root", $bits, l 1, p 0;
+        fn(a: &$u, degree: u32) <$u as IntegerMath>::nth_root(a, degree));
+      probe!("uint", "box", "cube_root", $bits, l 1, p 0;
+        fn(a: &$u) <$u as IntegerMath>::nth_root(a, 3));
+      probe!("uint", "box", "large_degree", $bits, l 1, p 0;
+        fn(a: &$u) <$u as IntegerMath>::nth_root(a, $bits / 2));
+      probe!("int", "box", "isqrt", $bits, l 1, p 0;
+        fn(a: &$i) <$i as IntegerMath>::isqrt(a));
+      probe!("int", "box", "nth_root", $bits, l 1, p 0;
+        fn(a: &$i, degree: u32) <$i as IntegerMath>::nth_root(a, degree));
+      probe!("int", "box", "cube_root", $bits, l 1, p 0;
+        fn(a: &$i) <$i as IntegerMath>::nth_root(a, 3));
+      trait_logarithms!("uint", "box", $bits, $u);
+      trait_logarithms!("int", "box", $bits, $i);
+      text_output!("box", $bits, $u, $i, 0);
+      text_input!("box", $bits, $u, $i, 0);
       probe!("uint", "box", "from_str_radix", $bits, l 1, p 0;
         fn(text: &str) <$u as FixedInteger>::from_str_radix(text, 10));
-      probe!("uint", "box", "to_base_le", $bits, l 1, p 1;
-        fn(a: &$u) {
-          for digit in a.to_base_le(10) {
-            black_box(digit);
-          }
-        });
       probe!("uint", "box", "from_radix_be", $bits, l 1, p 0;
         fn(digits: &[u8]) <$u as UnsignedDigits>::checked_from_radix_be(digits, 10));
       probe!("int", "box", "mul", $bits, l 1, p 0; fn(a: &$i, b: &$i) a * b);
@@ -195,4 +330,59 @@ mod heap {
     16384 => Uint<U16384, Box<[u64; 256]>>;
     32768 => Uint<U32768, Box<[u64; 512]>>;
   }
+}
+
+// The two packed inputs and the wide-word kernel, at the first tree width
+// and at the largest standard width.
+mod limb_output {
+  use core::fmt;
+  use karat::{
+    Uint,
+    typenum::{U2048, U4096, U65536},
+  };
+
+  macro_rules! sample {
+    ($op:literal, $bits:literal, $width:ty, $limb:ty, $n:literal) => {
+      #[cfg(any(not(feature = "alloc"), feature = "small-stack"))]
+      probe!("uint", "operators", $op, $bits, l 0, p 0;
+        fn(a: &Uint<$width, [$limb; $n]>, f: &mut fmt::Formatter<'_>) fmt::Display::fmt(a, f));
+      #[cfg(all(feature = "alloc", not(feature = "small-stack")))]
+      probe!("uint", "box", $op, $bits, l 0, p 0;
+        fn(a: &Uint<$width, std::boxed::Box<[$limb; $n]>>, f: &mut fmt::Formatter<'_>) fmt::Display::fmt(a, f));
+    };
+  }
+  sample!("display_l16", 2048, U2048, u16, 128);
+  sample!("display_l32", 2048, U2048, u32, 64);
+  sample!("display_l128", 4096, U4096, u128, 32);
+  sample!("display_l16", 65536, U65536, u16, 4096);
+  sample!("display_l32", 65536, U65536, u32, 2048);
+  sample!("display_l128", 65536, U65536, u128, 512);
+}
+
+mod limb_input {
+  use karat::{
+    Uint,
+    traits::FixedInteger,
+    typenum::{U8192, U16384, U32768, U65536},
+  };
+
+  macro_rules! sample {
+    ($op:literal, $bits:literal, $width:ty, $limb:ty, $n:literal) => {
+      #[cfg(any(not(feature = "alloc"), feature = "small-stack"))]
+      probe!("uint", "operators", $op, $bits, l 1, p 1;
+        fn(s: &str, r: u32) <Uint<$width, [$limb; $n]> as FixedInteger>::from_str_radix(s, r));
+      #[cfg(all(feature = "alloc", not(feature = "small-stack")))]
+      probe!("uint", "box", $op, $bits, l 1, p 0;
+        fn(s: &str, r: u32) <Uint<$width, std::boxed::Box<[$limb; $n]>> as FixedInteger>::from_str_radix(s, r));
+    };
+  }
+
+  sample!("parse_l16", 8192, U8192, u16, 512);
+  sample!("parse_l16", 16384, U16384, u16, 1024);
+  sample!("parse_l16", 65536, U65536, u16, 4096);
+  sample!("parse_l32", 16384, U16384, u32, 512);
+  sample!("parse_l32", 32768, U32768, u32, 1024);
+  sample!("parse_l32", 65536, U65536, u32, 2048);
+  sample!("parse_l128", 32768, U32768, u128, 256);
+  sample!("parse_l128", 65536, U65536, u128, 512);
 }

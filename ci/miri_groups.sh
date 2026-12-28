@@ -1,106 +1,238 @@
-# shellcheck shell=bash
-#
-# The groups of lib tests that the Miri scripts run, shared by `miri_tb.sh` and `miri_sb.sh`.
-#
-# Every target runs its lib tests as a series of groups, each group in a process of its own:
-#
-# - Libtest runs each test on a thread of its own, and Miri rarely lets a thread reuse the addresses
-#   that another thread freed. On a 32-bit target, the lib tests then use up the address space of
-#   one process, and a fresh process starts with a fresh address space.
-# - Miri runs the lib tests of one target for far longer than the six hours that a GitHub job may
-#   take. The groups are spread over shards, one job for each shard and target, and a job runs only
-#   the groups of its shard.
-#
-# The order of `miri_groups` is global, whichever shard a group belongs to. Each group skips every
-# group before it, so a later group may be a prefix of an earlier one: `integer::tests::` runs the
-# tests that `integer::tests::int_` and `integer::tests::uint_` did not, and `integer::` those that
-# the groups before it did not. A last process, which runs in the shard `miri_rest_shard`, runs
-# every test outside the groups, with every group skipped.
-#
-# The shard of a group balances the shards by the time that Miri takes for the groups. Rebalance the
-# map when a shard approaches the six hours of a job: moving a group to another shard changes
-# neither the order nor the skips of any group.
+#!/bin/bash
+set -eo pipefail
 
-# The number of shards, numbered from 1.
-miri_shards=10
-
-# The shard that also runs the tests outside the groups.
-miri_rest_shard=3
-
-# One group in each element, as `<shard> <filter>`, in the global order.
+# One row per test source: shard, feature set, module, and optional test names within it.
+# @ starts an integration binary. A file owns its inline and macro-generated modules, but no
+# other file below it. The names after a module are exact libtest filters. --parts shows the
+# library build that owns each row, including rows that run only in native CI.
+#
+# The common tests run on every target. The other feature sets run on x86-64 Linux under both
+# borrow models. Each shard has a six-hour budget. Moving a row changes no other row's filters.
 miri_groups=(
-  "1 integer::arithmetic::tests::division::"
-  "1 integer::arithmetic::tests::powers::"
-  "6 integer::arithmetic::tests::bits::"
-  "6 integer::arithmetic::tests::shifts::"
-  "10 integer::arithmetic::tests::nonzero::"
-  "5 integer::arithmetic::tests::text::"
-  "3 integer::arithmetic::tests::bytes::"
-  "3 integer::arithmetic::tests::casts::"
-  "10 integer::arithmetic::tests::compare::"
-  "5 integer::arithmetic::tests::limbs::"
-  "9 integer::arithmetic::tests::nonzero_casts::"
-  "7 integer::arithmetic::tests::floats::"
-  "6 integer::arithmetic::tests::heap::"
-  "9 integer::arithmetic::tests::shared::"
-  "8 integer::arithmetic::tests::digits::"
-  "1 integer::arithmetic::"
-  "2 integer::tests::int_"
-  "2 integer::tests::uint_"
-  "2 integer::tests::"
-  "3 integer::"
-  "3 decimal::"
-  # On a 32-bit target, `int::tests::` runs out of addresses when its process also runs these two
-  # modules, so each runs in a process of its own.
-  "4 int::tests::float::"
-  "4 int::tests::limbs::"
-  "4 int::tests::"
-  "3 int::half_limbs::"
-  "5 int::unsigned::b64::"
-  "6 int::unsigned::b8::"
-  "6 int::unsigned::b16::"
-  "7 int::unsigned::b32::"
-  "8 int::unsigned::b128::"
-  "9 int::signed::b64::"
-  "7 int::signed::b8::"
-  "9 int::signed::b16::"
-  "10 int::signed::b32::"
-  "10 int::signed::b128::"
-  # The tests of `tests/oracle.rs` have no module path of the crate, so these groups match parts of
-  # their names. They come last, so they take only the tests that no group before them matched.
-  "4 ::arithmetic"
-  "5 ::parse"
-  "7 convert_"
-  "8 ::exp"
-  "8 ::text"
-  "9 round_"
+  "1 common integer::arithmetic::tests"
+  "6 common integer::arithmetic::tests::bits"
+  "3 common integer::arithmetic::tests::bytes"
+  "3 common integer::arithmetic::tests::casts"
+  "10 common integer::arithmetic::tests::compare"
+  "8 common integer::arithmetic::tests::digits"
+  "1 common integer::arithmetic::tests::division"
+  "2 common integer::arithmetic::tests::fields"
+  "4 common integer::arithmetic::tests::fixed_bits"
+  "7 common integer::arithmetic::tests::floats"
+  "4 common integer::arithmetic::tests::gcd"
+  "6 common integer::arithmetic::tests::heap"
+  "3 common integer::arithmetic::tests::kernels"
+  "5 common integer::arithmetic::tests::limbs"
+  "2 common integer::arithmetic::tests::literal"
+  "5 common integer::arithmetic::tests::mixed"
+  "7 common integer::arithmetic::tests::modular"
+  "8 common integer::arithmetic::tests::modular_int"
+  "10 common integer::arithmetic::tests::montgomery"
+  "4 common integer::arithmetic::tests::native_nonzero"
+  "6 common integer::arithmetic::tests::natives"
+  "10 common integer::arithmetic::tests::nonzero"
+  "9 common integer::arithmetic::tests::nonzero_casts"
+  "1 common integer::arithmetic::tests::powers"
+  "7 common integer::arithmetic::tests::serde"
+  "3 common integer::arithmetic::tests::serde_helpers"
+  "9 common integer::arithmetic::tests::shared"
+  "6 common integer::arithmetic::tests::shifts"
+  "5 common integer::arithmetic::tests::text"
+  "9 common integer::arithmetic::tests::views"
+  "2 common integer::arithmetic::tests::wide"
+  "8 common integer::arithmetic::tests::wrappers"
+  "2 common integer::tests"
+  "3 common integer::traits::tests"
+
+  # limb_layer_tests! expands in these signed and unsigned instances.
+  "3 common int::half_limbs::tests"
+  "5 common int::input::tests"
+  "7 common int::signed::b8::tests"
+  "9 common int::signed::b16::tests"
+  "10 common int::signed::b32::tests"
+  "9 common int::signed::b64::tests"
+  "10 common int::signed::b128::tests"
+  "6 common int::unsigned::b8::tests"
+  "6 common int::unsigned::b16::tests"
+  "7 common int::unsigned::b32::tests"
+  "5 common int::unsigned::b64::tests"
+  "8 common int::unsigned::b128::tests"
+  "4 common int::tests"
+  "4 common int::work::tests"
+
+  "3 common decimal::tests"
+  "1 common decimal::tests::digits"
+  "2 common decimal::tests::floats"
+  "6 common decimal::tests::floats_bridge"
+  "7 common decimal::tests::heap"
+  "4 common decimal::tests::literal"
+  "5 common decimal::tests::operators"
+  "8 common decimal::tests::read"
+  "9 common decimal::tests::rounded"
+  "10 common decimal::scaled::tests"
+  "4 common decimal::traits::tests"
+
+  "1 common float::tests::arithmetic"
+  "2 common float::tests::bits"
+  "2 common float::tests::bridge"
+  "3 common float::tests::classes"
+  "4 common float::tests::constants"
+  "3 common float::tests::convert"
+  "5 common float::tests::digits"
+  "4 common float::tests::division"
+  "6 common float::tests::exact"
+  "5 common float::tests::exceptions"
+  "7 common float::tests::formats"
+  "6 common float::tests::fused"
+  "8 common float::tests::generic"
+  "7 common float::tests::integers"
+  "8 common float::tests::integral"
+  "9 common float::tests::order"
+  "9 common float::tests::parse"
+  "10 common float::tests::power"
+  "1 common float::tests::precision"
+  "2 common float::tests::rounding"
+  "10 common float::tests::serde"
+  "8 common float::tests::shortest"
+  "3 common float::tests::sign"
+  "5 common float::tests::slice"
+  "4 common float::tests::text"
+  "6 common float::tests::traits"
+  "7 common float::tests::views"
+  "9 common float::tests::widen"
+
+  "1 common atomic::tests::basics"
+  "2 common atomic::tests::bits"
+  "3 common atomic::tests::casts"
+  "4 common atomic::tests::decimals"
+  "5 common atomic::tests::floats"
+  "6 common atomic::tests::integers"
+  "7 common atomic::tests::serde"
+  "8 common atomic::tests::threads"
+  "9 common atomic::tests::wide"
+  # --cfg loom replaces the atomic cells and requires loom's own scheduler in ci.yml.
+  "- native atomic::tests::interleavings"
+  "- native atomic::tests::interleavings::flags"
+  "- native atomic::tests::interleavings::floats"
+
+  "1 common db::tests"
+  "5 common db::tests::coefficient"
+  "8 common db::tests::ordered"
+  "10 common db::tests::text"
+  # Only driver codecs here. The connection tests call C or need servers in databases.yml.
+  "1 db db::pg_wire::tests"
+  "1 db db::sqlx::postgres::tests"
+  "1 db db::tests::diesel_mysql"
+  "1 db db::tests::diesel_postgres"
+  "1 db db::tests::number"
+  "1 db @postgres_types decimal_exact_wire_vectors heap_storages_postgres_types triomphe_storages_postgres_types"
+
+  "2 common aliases::tests"
+  "3 common bytes::tests"
+  "4 common hash::tests"
+  "5 common layout::tests"
+  "6 common rounding::tests"
+  "7 common serde::tests"
+  "8 common width::array_size::tests"
+  "9 common width::tests"
+  # The host codec needs no Python interpreter. The full u16 and float sweeps run natively.
+  "6 common python::tests decimal_integer_bound decimal_spellings bounded_output hash_spelling"
+
+  "2 common @allocations"
+  "4 common @bytemuck"
+  "5 common @bytes_serde"
+  "6 common @glob_import"
+  # A single proptest binary with a suite per decimal layout. Spread its expanded tests
+  # over the shards so the 64-bit jobs do not spend a whole job on the oracle alone.
+  "split common @oracle"
+  "2 common @rounded"
+  "7 common @zerocopy"
+  "8 common @zeroize"
+  # The stable compiler supplies trybuild's stderr snapshots. GraphQL 7.2.1 fails to compile
+  # on this nightly (rust-lang/rust#100013), and pest's stack probe needs exposed provenance.
+  "- native @ui"
+  "- native @async_graphql"
+
+  # These generators and codecs sweep thousands of draws or every encoding even under Miri.
+  # Exercise their storage, shrink trees and wire formats here. Stable runs the sweeps.
+  "3 extra arbitrary::tests fixed_bytes_and_hash_heap_arbitrary"
+  "3 extra float::tests::sample alternate_storages_draw_identical_bits arbitrary_tests::arbitrary_f128_short_data_prefixes"
+  "3 extra proptest::tests fixed_bytes_and_hash_heap_proptest"
+  "3 extra quickcheck::tests fixed_bytes_and_hash_heap_quickcheck"
+  "3 extra sample::tests chain_examples bytes_scripted_edge_paths"
+  "3 extra rand::float::tests"
+  "3 extra @alloy_primitives"
+  "3 extra @borsh heap_storages_borsh triomphe_storages_borsh sequential_stream_decoding"
+  "3 extra @borsh::floats bytes_and_errors"
+  "3 extra @rand heap_storages_rand"
+  "3 extra @rand::floats one_seed_gives_these_samples"
+  "3 extra @schemars heap_storages_schemars triomphe_storages_schemars"
+  "3 extra @schemars::floats schemas_of_floats"
+  "3 extra @web3_codecs eip55_codec::eip55_all_storages base58_codec::wide_widths_and_all_storages"
+
+  # The native suites enumerate encodings and long prefixes. Exercise borrowed and owned
+  # results, unaligned data, failed reads and buffer limits without those sweeps.
+  "4 codecs archive::tests"
+  "4 codecs archive::tests::patterns arbitrary_bytes decimal_limits"
+  "4 codecs archive::tests::storage"
+  "4 codecs @rkyv"
+  "4 codecs ndarray::tests"
+  "4 codecs num_bigint::tests mixed_limbs_and_long_runs nonzero_owned_and_borrowed"
+  "4 codecs rlp::tests header_errors_and_cursor storages_agree"
+  "4 codecs scale::tests memory_limits failed_heap_reads_obey_input_hooks borsh_layout"
+  "4 codecs scale::tests::bounds"
+  "4 codecs subtle::tests array_limbs heap_comparisons"
+  "4 codecs wasm::tests"
+  "4 codecs wasm::tests::base58 solana_vectors invalid_text_and_value"
+  "4 codecs wasm::tests::floats extended_bits"
+  "4 codecs wasm::tests::integers invalid_integer_digits wide_values"
+  "4 codecs wasm::tests::text"
+
+  # Miri thins the fixed and variable precision kernels and the individual rows. The stream
+  # checks return immediately there. Exercise retries up to 80 limbs and the two-result paths.
+  "2 maths maths::tests a_fixed_precision_is_the_capacity"
+  "2 maths decimal::maths::tests evaluations_repeat_until_one_decides an_interval_decides_a_rounding"
+  "2 maths float::tests::maths::algebraic hard_operands_reach_the_longer_evaluations"
+  "2 maths float::tests::maths::circular rows pairs_are_their_halves"
+  "2 maths float::tests::maths::exponential rows"
+  "2 maths float::tests::maths::hyperbolic rows"
+  "2 maths float::tests::maths::inverse rows"
+  "2 maths float::tests::maths::logarithm rows"
+  "2 maths float::tests::maths::numbers quotients_and_roots_of_few_limbs"
+  "2 maths float::tests::maths::power rows"
+  "2 maths float::tests::maths::status cubes_at_the_ends"
+  "2 maths @decimal_maths scaled_unsigned_and_trait_dispatch heap_storages_maths triomphe_storage_maths"
+  "2 maths @num_traits rounded_powers heap_storages_num_traits"
+  "2 maths @num_traits::floats wide_formats_into_the_natives"
+  "2 maths @num_traits::functions powers_are_those_of_the_format"
+  # The method matrix repeats every operation in every mode on 64 pairs per storage without a
+  # Miri tier. The native reference needs platform libm. The TSV sweep alone makes 3,872 calls.
+  "- native float::tests::maths::methods"
+  "- native float::tests::maths::native"
+  "- native @decimal_maths::golden"
 )
 
-# Exit with an error unless the argument is a shard number, from 1 to `miri_shards`.
-miri_check_shard() {
-  local shard=$1 number
-  for ((number = 1; number <= miri_shards; number++)); do
-    if [ "$shard" = "$number" ]; then
-      return 0
-    fi
-  done
-  echo "Error: SHARD must be a number from 1 to $miri_shards, got '$shard'"
-  exit 1
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+cd "$here/.."
+
+miri_plan() {
+  printf '%s\n' "${miri_groups[@]}" | python3 ci/miri_groups.py "$@"
 }
 
-# Run the groups of one shard on one target. The Miri flags and the rustflags come from the caller.
-# Each run has the default features and `triomphe`, so that the tests of its `Arc` run too.
-miri_run_shard() {
-  local target=$1 shard=$2 group group_shard filter
-  local skips=()
-  for group in "${miri_groups[@]}"; do
-    read -r group_shard filter <<<"$group"
-    if [ "$group_shard" = "$shard" ]; then
-      cargo miri test --tests --target "$target" --lib --features triomphe -- "$filter" "${skips[@]}"
-    fi
-    skips+=(--skip "$filter")
-  done
-  if [ "$shard" = "$miri_rest_shard" ]; then
-    cargo miri test --tests --target "$target" --lib --features triomphe -- "${skips[@]}"
-  fi
-}
+if [ "$#" -eq 1 ] && { [ "$1" = --check ] || [ "$1" = --parts ]; }; then
+  miri_plan "$1"
+  exit
+fi
+if [ "$#" -eq 2 ] && [ "$1" = --compare ]; then
+  miri_plan "$@"
+  exit
+fi
+if [ "$#" -ne 4 ] || [ -z "$1" ] || [ "$3" != all_tests ]; then
+  echo "usage: $0 --check | --parts | --compare <dir> | <target> <tb|sb> all_tests <shard>" >&2
+  exit 2
+fi
+miri_plan --check "$4"
+source "$here/miri_env.sh"
+miri_setup "$1" "$2"
+export RUSTFLAGS='--cfg all_tests'
+miri_plan "$1" "$4"

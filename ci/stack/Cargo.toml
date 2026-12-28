@@ -19,6 +19,7 @@ bench = false
 [features]
 # The heap storages, and with them the probes of the heap build.
 alloc = ["karat/alloc"]
+small-stack = ["alloc", "karat/small-stack"]
 
 [dependencies]
 karat = { path = "../..", default-features = false, features = ["maths"] }

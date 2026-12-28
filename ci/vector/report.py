@@ -14,8 +14,8 @@ NAMES = [
     "f8e4m3_to_f32",
 ]
 
-# Additions, multiplications, comparisons and shifts on whole vectors, and the moves between lanes of
-# different widths. The scalar forms end in `ss` or work on other registers.
+# Additions, multiplications, comparisons and shifts on whole vectors, and the moves between lanes
+# of different widths. The scalar forms end in `ss` or work on other registers.
 PACKED = re.compile(
     r"v?(addps|subps|mulps|cmp\w*ps|ps[lr]ld|p(add|sub)d|pcmp(eq|gt)d|p(max|min)[su]d"
     r"|punpck\w+|pack\w+|pmov[sz]x\w+)"
