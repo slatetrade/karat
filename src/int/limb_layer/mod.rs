@@ -2785,7 +2785,6 @@ macro_rules! limb_layer {
 
     /// A trimmed operand with a virtual magnitude for negative inputs.
     #[inline]
-    #[inline]
     pub(crate) const fn operand_view<const N: usize>(
       value: &[Limb; N], signed: bool,
     ) -> MagSlice<'_, true> {
@@ -7659,7 +7658,6 @@ macro_rules! limb_layer {
       }
     }
 
-    /// Greatest common divisor of `a` and `b` in `u128`, by Stein's binary algorithm.
     /// Greatest common divisor of `a` and `b` using Stein's binary algorithm in `u64`.
     #[inline]
     const fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
@@ -7681,6 +7679,7 @@ macro_rules! limb_layer {
       a << shift
     }
 
+    /// Greatest common divisor of `a` and `b` in `u128`, by Stein's binary algorithm.
     const fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
       if (a | b) <= u64::MAX as u128 {
         return gcd_u64(a as u64, b as u64) as u128;
