@@ -189,6 +189,14 @@ mod sealed {
     /// Zero.
     const ZERO: Self;
 
+    /// Default result of a widening product. Readers return zero- or sign-extended words.
+    fn wide_words(
+      lhs: impl Fn(usize) -> u64,
+      rhs: impl Fn(usize) -> u64,
+      widths: (u32, u32),
+      token: Token,
+    ) -> Self;
+
     /// One. `Uint` reads it only for a width of at least one bit, which an array of no limbs does
     /// not hold, and whose `ONE` fails to evaluate.
     const ONE: Self;
@@ -201,6 +209,14 @@ mod sealed {
   pub trait InlineIntConsts: IntRepr + Copy {
     /// Zero.
     const ZERO: Self;
+
+    /// Default result of a widening product. Readers return zero- or sign-extended words.
+    fn wide_words(
+      lhs: impl Fn(usize) -> u64,
+      rhs: impl Fn(usize) -> u64,
+      widths: (u32, u32),
+      token: Token,
+    ) -> Self;
 
     /// One. `Int` reads it only for a width of at least two bits, which an array of no limbs does
     /// not hold, and whose `ONE` fails to evaluate.
@@ -614,6 +630,15 @@ mod sealed {
     /// to be at most the bits of the storage and both values to have `bits` bits.
     fn overflowing_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool);
 
+    /// The saturated product. Heap storages write either outcome into their result.
+    #[inline]
+    fn saturating_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Self {
+      match self.checked_mul_bits(rhs, bits, token) {
+        Some(value) => value,
+        None => Self::bound_bits(bits, true, Token::new()),
+      }
+    }
+
     /// `self * rhs` modulo `2^bits`, and whether the product is `2^bits` or more, as
     /// [`overflowing_mul_bits`](Self::overflowing_mul_bits) gives them, as a step of a fold of
     /// products whose steps share `work`, so that the fold allocates at most one block of working
@@ -782,6 +807,15 @@ mod sealed {
     /// most the bits of the storage and the value to have `bits` bits.
     fn overflowing_pow_bits(&self, exp: u32, bits: u32, token: Token) -> (Self, bool);
 
+    /// The saturated power. Heap storages write either outcome into their result.
+    #[inline]
+    fn saturating_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Self {
+      match self.checked_pow_bits(exp, bits, token) {
+        Some(value) => value,
+        None => Self::bound_bits(bits, true, Token::new()),
+      }
+    }
+
     /// `self^exp` if it is below `2^bits`, or `None` otherwise: a row of its own, as
     /// [`checked_mul_bits`](Self::checked_mul_bits) is. Requires what
     /// [`overflowing_pow_bits`](Self::overflowing_pow_bits) requires.
@@ -836,6 +870,13 @@ mod sealed {
     /// or more. Requires `bits` to be at most the bits of the storage and the value to have `bits`
     /// bits.
     fn next_power_of_two_bits(&self, bits: u32, token: Token) -> (Self, bool);
+
+    /// The next power only when it fits the width.
+    #[inline]
+    fn checked_next_power_bits(&self, bits: u32, token: Token) -> Option<Self> {
+      let (power, overflow) = self.next_power_of_two_bits(bits, token);
+      if overflow { None } else { Some(power) }
+    }
 
     /// The inverse of the value modulo `2^bits`, the value whose product with it modulo `2^bits` is
     /// one, or `None` for an even value; at zero bits, where one is zero, zero. Requires `bits` to
@@ -1298,6 +1339,19 @@ mod sealed {
     /// bits.
     fn overflowing_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool);
 
+    /// The saturated product. Heap storages write either outcome into their result.
+    #[inline]
+    fn saturating_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Self {
+      match self.checked_mul_bits(rhs, bits, token) {
+        Some(value) => value,
+        None => Self::bound_bits(
+          bits,
+          self.is_negative(Token::new()) == rhs.is_negative(Token::new()),
+          Token::new(),
+        ),
+      }
+    }
+
     /// `self * rhs` wrapped to `bits` bits, and whether the product is outside the range of `bits`
     /// bits, as [`overflowing_mul_bits`](Self::overflowing_mul_bits) gives them, as a step of a
     /// fold of products whose steps share `work`, as for
@@ -1401,16 +1455,15 @@ mod sealed {
 
     /// `self * rhs + carry` as two values of `bits` bits, the low one first: the unsigned value of
     /// its low `bits` bits, the sum modulo `2^bits`, in the storage of the magnitude, and the sum
-    /// divided by `2^bits`, rounded down, in the inline storage, which the integer of the row
-    /// wraps. A row of its own, as [`UintCore::carrying_mul_bits`] is. Requires `bits` to be at
-    /// most the bits of the storage and the three values to have `bits` bits.
+    /// divided by `2^bits`, rounded down, in the signed storage. Requires `bits` to be at most
+    /// the bits of the storage and the three values to have `bits` bits.
     fn carrying_mul_bits(
       &self,
       rhs: &Self,
       carry: &Self,
       bits: u32,
       token: Token,
-    ) -> (Self::Magnitude, Self::Inline);
+    ) -> (Self::Magnitude, Self);
 
     /// `self * rhs + carry + add` as two values of `bits` bits, as
     /// [`carrying_mul_bits`](Self::carrying_mul_bits) gives `self * rhs + carry`. Requires `bits`
@@ -1422,7 +1475,7 @@ mod sealed {
       add: &Self,
       bits: u32,
       token: Token,
-    ) -> (Self::Magnitude, Self::Inline);
+    ) -> (Self::Magnitude, Self);
 
     /// Returns `true` if the value is one.
     fn is_one(&self, token: Token) -> bool;
@@ -1472,6 +1525,19 @@ mod sealed {
     /// `self^exp` wrapped to `bits` bits, and whether it is outside the range of `bits` bits.
     /// Requires `bits` to be at most the bits of the storage and the value to have `bits` bits.
     fn overflowing_pow_bits(&self, exp: u32, bits: u32, token: Token) -> (Self, bool);
+
+    /// The saturated power. Heap storages write either outcome into their result.
+    #[inline]
+    fn saturating_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Self {
+      match self.checked_pow_bits(exp, bits, token) {
+        Some(value) => value,
+        None => Self::bound_bits(
+          bits,
+          !self.is_negative(Token::new()) || exp.is_multiple_of(2),
+          Token::new(),
+        ),
+      }
+    }
 
     /// `self^exp` if it is within the range of `bits` bits, or `None` otherwise: a row of its own,
     /// as [`UintCore::checked_mul_bits`] is. Requires what
@@ -3070,7 +3136,7 @@ macro_rules! array_storage {
         carry: &Self,
         bits: u32,
         token: Token,
-      ) -> (Self::Magnitude, Self::Inline) {
+      ) -> (Self::Magnitude, Self) {
         signed::$upper::carrying_mul_bits_at(self, rhs, carry, bits, token.place())
       }
 
@@ -3082,7 +3148,7 @@ macro_rules! array_storage {
         add: &Self,
         bits: u32,
         token: Token,
-      ) -> (Self::Magnitude, Self::Inline) {
+      ) -> (Self::Magnitude, Self) {
         signed::$upper::carrying_mul_add_bits_at(self, rhs, carry, add, bits, token.place())
       }
 
@@ -3469,6 +3535,14 @@ macro_rules! array_storage {
     impl<const N: usize> InlineUintRepr for [$limb; N] {}
 
     impl<const N: usize> InlineUintConsts for [$limb; N] {
+      #[inline]
+      fn wide_words(
+        lhs: impl Fn(usize) -> u64, rhs: impl Fn(usize) -> u64,
+        widths: (u32, u32), token: Token,
+      ) -> Self {
+        unsigned::$lower::wide_words_at(lhs, rhs, widths, false, token.place())
+      }
+
       const ZERO: Self = [0; N];
       const ONE: Self = unsigned::$lower::one();
 
@@ -3484,6 +3558,14 @@ macro_rules! array_storage {
     impl<const N: usize> InlineIntRepr for [$limb; N] {}
 
     impl<const N: usize> InlineIntConsts for [$limb; N] {
+      #[inline]
+      fn wide_words(
+        lhs: impl Fn(usize) -> u64, rhs: impl Fn(usize) -> u64,
+        widths: (u32, u32), token: Token,
+      ) -> Self {
+        unsigned::$lower::wide_words_at(lhs, rhs, widths, true, token.place())
+      }
+
       const ZERO: Self = [0; N];
       const ONE: Self = unsigned::$lower::one();
 
@@ -4504,7 +4586,7 @@ macro_rules! native_storage {
         carry: &Self,
         bits: u32,
         _: Token,
-      ) -> (Self::Magnitude, Self::Inline) {
+      ) -> (Self::Magnitude, Self) {
         int::$int::carrying_mul_bits(*self, *rhs, *carry, bits)
       }
 
@@ -4516,7 +4598,7 @@ macro_rules! native_storage {
         add: &Self,
         bits: u32,
         _: Token,
-      ) -> (Self::Magnitude, Self::Inline) {
+      ) -> (Self::Magnitude, Self) {
         int::$int::carrying_mul_add_bits(*self, *rhs, *carry, *add, bits)
       }
 
@@ -4922,6 +5004,14 @@ macro_rules! native_storage {
     impl InlineUintRepr for $uint {}
 
     impl InlineUintConsts for $uint {
+      #[inline]
+      fn wide_words(
+        lhs: impl Fn(usize) -> u64, rhs: impl Fn(usize) -> u64,
+        _: (u32, u32), _: Token,
+      ) -> Self {
+        u128_of_words(lhs, $uint::BITS).wrapping_mul(u128_of_words(rhs, $uint::BITS)) as $uint
+      }
+
       const ZERO: Self = 0;
       const ONE: Self = 1;
 
@@ -4938,6 +5028,14 @@ macro_rules! native_storage {
     impl InlineIntRepr for $int {}
 
     impl InlineIntConsts for $int {
+      #[inline]
+      fn wide_words(
+        lhs: impl Fn(usize) -> u64, rhs: impl Fn(usize) -> u64,
+        _: (u32, u32), _: Token,
+      ) -> Self {
+        u128_of_words(lhs, $int::BITS).wrapping_mul(u128_of_words(rhs, $int::BITS)) as $int
+      }
+
       const ZERO: Self = 0;
       const ONE: Self = 1;
 

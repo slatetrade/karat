@@ -466,7 +466,13 @@ macro_rules! saturating_table {
 
       /// Saturating multiplication: `self * rhs`, or the bound of the range of the type that the
       /// product passes.
-      fn saturating_mul(&self, rhs: &Self) -> Self {
+      fn saturating_mul(&self, rhs: &Self) -> Self
+        => storage {
+          Self::wrap(self.repr.saturating_mul_bits(
+            &rhs.repr, Self::BITS, Token::with_heap(Self::HEAP),
+          ))
+        }
+      {
         match self.checked_mul(rhs) {
           Some(product) => product,
           None => Self::bound(true),
@@ -492,7 +498,11 @@ macro_rules! saturating_table {
 
       /// Saturating exponentiation: `self^exp`, or the bound of the range of the type that the
       /// power passes.
-      fn saturating_pow(&self, exp: u32) -> Self {
+      fn saturating_pow(&self, exp: u32) -> Self
+        => storage {
+          Self::wrap(self.repr.saturating_pow_bits(exp, Self::BITS, Token::with_heap(Self::HEAP)))
+        }
+      {
         match self.checked_pow(exp) {
           Some(power) => power,
           None => Self::bound(true),
@@ -544,7 +554,13 @@ macro_rules! saturating_table {
 
       /// Saturating multiplication: `self * rhs`, or the bound of the range of the type that the
       /// product passes.
-      fn saturating_mul(&self, rhs: &Self) -> Self {
+      fn saturating_mul(&self, rhs: &Self) -> Self
+        => storage {
+          Self::wrap(self.repr.saturating_mul_bits(
+            &rhs.repr, Self::BITS, Token::with_heap(Self::HEAP),
+          ))
+        }
+      {
         match self.checked_mul(rhs) {
           Some(product) => product,
           // An overflowing product passes `MIN` exactly when the operands differ in sign.
@@ -578,7 +594,11 @@ macro_rules! saturating_table {
 
       /// Saturating exponentiation: `self^exp`, or the bound of the range of the type that the
       /// power passes.
-      fn saturating_pow(&self, exp: u32) -> Self {
+      fn saturating_pow(&self, exp: u32) -> Self
+        => storage {
+          Self::wrap(self.repr.saturating_pow_bits(exp, Self::BITS, Token::with_heap(Self::HEAP)))
+        }
+      {
         match self.checked_pow(exp) {
           Some(power) => power,
           // The power passes `MIN` exactly when it is negative: an odd power of a negative value.
@@ -897,6 +917,12 @@ macro_rules! uint_wide_table {
       /// digits of `Bits` bits by one digit is such a low half, and its high half is the carry into
       /// the next digit.
       fn carrying_mul(&self, rhs: &Self, carry: &Self) -> (Self, Self)
+        => storage {
+          let (low, high) = self.repr.carrying_mul_bits(
+            &rhs.repr, &carry.repr, Self::BITS, Token::with_heap(Self::HEAP),
+          );
+          (Self::wrap(low), Self::wrap(high))
+        }
         = prim carrying_mul_bits(self, rhs, carry; Self::BITS) as halves {
           let (low, high) = halves;
           (Self::of(&low), Self::of(&high))
@@ -909,6 +935,12 @@ macro_rules! uint_wide_table {
       /// The addend is a digit of the product so far, as in a product of two numbers of several
       /// digits.
       fn carrying_mul_add(&self, rhs: &Self, carry: &Self, add: &Self) -> (Self, Self)
+        => storage {
+          let (low, high) = self.repr.carrying_mul_add_bits(
+            &rhs.repr, &carry.repr, &add.repr, Self::BITS, Token::with_heap(Self::HEAP),
+          );
+          (Self::wrap(low), Self::wrap(high))
+        }
         = prim carrying_mul_add_bits(self, rhs, carry, add; Self::BITS) as halves {
           let (low, high) = halves;
           (Self::of(&low), Self::of(&high))
@@ -947,6 +979,12 @@ macro_rules! int_wide_table {
       /// `MIN * MAX + MIN` to `MIN * MIN + MAX`, within the range of `2 * Bits` bits, which the two
       /// halves hold.
       fn carrying_mul(&self, rhs: &Self, carry: &Self) -> (cast_other!($args, Unsigned), Self)
+        => storage {
+          let (low, high) = self.repr.carrying_mul_bits(
+            &rhs.repr, &carry.repr, Self::BITS, Token::with_heap(Self::HEAP),
+          );
+          (Self::complement(low), Self::wrap(high))
+        }
         = prim storage carrying_mul_bits(self, rhs, carry; Self::BITS) as halves {
           let (low, high) = halves;
           (Self::complement(low), Self::of(&high))
@@ -963,6 +1001,12 @@ macro_rules! int_wide_table {
         carry: &Self,
         add: &Self
       ) -> (cast_other!($args, Unsigned), Self)
+        => storage {
+          let (low, high) = self.repr.carrying_mul_add_bits(
+            &rhs.repr, &carry.repr, &add.repr, Self::BITS, Token::with_heap(Self::HEAP),
+          );
+          (Self::complement(low), Self::wrap(high))
+        }
         = prim storage carrying_mul_add_bits(self, rhs, carry, add; Self::BITS) as halves {
           let (low, high) = halves;
           (Self::complement(low), Self::of(&high))
@@ -1373,6 +1417,12 @@ macro_rules! integer_math_table {
       /// Panics if `self` is negative, which only `Int` can be.
       #[track_caller]
       fn isqrt(&self) -> Self
+        => storage {
+          match self.repr.checked_isqrt(Token::with_heap(Self::HEAP)) {
+            Some(root) => Self::wrap(root),
+            None => $crate::integer::arithmetic::domain::sqrt_of_negative(),
+          }
+        }
         = prim checked_isqrt(self) as root {
           match root {
             Some(root) => Self::of(&root),
@@ -1384,6 +1434,9 @@ macro_rules! integer_math_table {
       /// Checked root: the `n`th root of `self`, rounded toward zero, or `None` if `n` is zero or
       /// `self` is negative and `n` even.
       fn checked_nth_root(&self, n: u32) -> Option<Self>
+        => storage {
+          self.repr.checked_nth_root(n, Token::with_heap(Self::HEAP)).map(Self::wrap)
+        }
         = prim checked_nth_root(self; n) as root {
           match root {
             Some(root) => Some(Self::of(&root)),
@@ -1606,6 +1659,15 @@ macro_rules! uint_math_table {
       /// [Overflow](crate::Uint#overflow)).
       #[track_caller]
       fn next_power_of_two(&self) -> Self
+        => storage {
+          match self.checked_next_power_of_two() {
+            Some(power) => power,
+            None => {
+              $crate::integer::arithmetic::overflow::forward_add();
+              Self::bound(false)
+            }
+          }
+        }
         = prim next_power_of_two_bits(self; Self::BITS) as power {
           match power {
             (power, false) => Self::of(&power),
@@ -1619,6 +1681,9 @@ macro_rules! uint_math_table {
       /// Checked next power of two: the smallest power of two at least `self`, or `None` if it is
       /// outside the range of the type, as one is at zero bits.
       fn checked_next_power_of_two(&self) -> Option<Self>
+        => storage {
+          self.repr.checked_next_power_bits(Self::BITS, Token::new()).map(Self::wrap)
+        }
         = prim next_power_of_two_bits(self; Self::BITS) as power {
           match power {
             (power, false) => Some(Self::of(&power)),
@@ -1629,6 +1694,9 @@ macro_rules! uint_math_table {
       /// Wrapping next power of two: the smallest power of two at least `self`, or zero if it is
       /// outside the range of the type.
       fn wrapping_next_power_of_two(&self) -> Self
+        => storage {
+          Self::wrap(self.repr.next_power_of_two_bits(Self::BITS, Token::new()).0)
+        }
         = prim next_power_of_two_bits(self; Self::BITS) as power {
           Self::of(&power.0)
         }
@@ -1722,6 +1790,9 @@ macro_rules! int_math_table {
       /// Checked square root: `self` to the power one half, rounded down, or `None` if `self` is
       /// negative.
       fn checked_isqrt(&self) -> Option<Self>
+        => storage {
+          self.repr.checked_isqrt(Token::with_heap(Self::HEAP)).map(Self::wrap)
+        }
         = prim checked_isqrt(self) as root {
           match root {
             Some(root) => Some(Self::of(&root)),
@@ -2479,29 +2550,8 @@ macro_rules! folds {
 folds!(Uint: UintRepr, UintCore, unsigned_one, unsigned_inline_one, NonZero);
 folds!(Int: IntRepr, IntCore, signed_one, signed_inline_one, IsGreater<U1, Output = True>);
 
-/// The 64-bit word at `index` of `low + high * 2^shift`, for a `low` below `2^shift`: `low` and
-/// `high` give their words, extended beyond their storages by zeros or by copies of the sign.
-fn joined_word(
-  low: impl Fn(usize) -> u64,
-  high: impl Fn(usize) -> u64,
-  shift: u32,
-  index: usize,
-) -> u64 {
-  let (whole, part) = ((shift / u64::BITS) as usize, shift % u64::BITS);
-  let mut word = low(index);
-  if index >= whole {
-    word |= high(index - whole) << part;
-    // The top bits of the word below, which a shift by whole words does not take.
-    if part > 0 && index > whole {
-      word |= high(index - whole - 1) >> (u64::BITS - part);
-    }
-  }
-  word
-}
-
-/// Implements `widening_mul` for `$type` over every storage, `$repr`, whose sealed trait is
-/// `$core`, with the documentation `$meta`: the product of two operands of any widths and storages
-/// in the default storage `$default` of [`BitWidth`] for the sum of the widths.
+/// The result uses the default storage for the sum of the widths. The two
+/// readers extend their inputs by the sign bit or zero.
 macro_rules! widening_mul {
   ($type:ident: $repr:ident, $core:ident, $default:ident; $(#[$meta:meta])*) => {
     impl<B: FitsBits<R>, R: $repr> $type<B, R> {
@@ -2514,65 +2564,21 @@ macro_rules! widening_mul {
         R2: $repr,
         typenum::Sum<B, B2>: BitWidth,
       {
-        let bits = <typenum::Sum<B, B2> as typenum::Unsigned>::U32;
-        // A heap storage places the working space on the heap whichever operand it holds, the
-        // wider or the narrower.
-        let heap = R::HEAP || R2::HEAP;
-        // The product is computed at the width of the wider operand, in its inline storage, which
-        // holds the other operand too, and the halves are joined at that width.
-        if B::U32 >= B2::U32 {
-          let wide = self.repr.inline(Token::new());
-          let narrow = <R::Inline as $core>::from_words(
-            |index| rhs.repr.word(index, Token::new()),
-            B::U32,
-            Token::new(),
+        let product = <<typenum::Sum<B, B2> as BitWidth>::$default as crate::width::$core>
+          ::wide_words(
+            |i| self.repr.word(i, Token::new()),
+            |i| rhs.repr.word(i, Token::new()),
+            (B::U32, B2::U32),
+            Token::with_heap(R::HEAP || R2::HEAP),
           );
-          let zero = <R::Inline as $core>::zero(Token::new());
-          let (low, high) = wide.carrying_mul_bits(&narrow, &zero, B::U32, Token::with_heap(heap));
-          $type::wrap(<<typenum::Sum<B, B2> as BitWidth>::$default as $core>::from_words(
-            |index| {
-              joined_word(
-                |word| low.word(word, Token::new()),
-                |word| high.word(word, Token::new()),
-                B::U32,
-                index,
-              )
-            },
-            bits,
-            Token::new(),
-          ))
-        } else {
-          // The same with the operands exchanged: `rhs` lends its inline storage, `self` is read
-          // into it at `B2::U32` bits, and the halves are joined at `B2::U32`.
-          let wide = rhs.repr.inline(Token::new());
-          let narrow = <R2::Inline as $core>::from_words(
-            |index| self.repr.word(index, Token::new()),
-            B2::U32,
-            Token::new(),
-          );
-          let zero = <R2::Inline as $core>::zero(Token::new());
-          let (low, high) =
-            wide.carrying_mul_bits(&narrow, &zero, B2::U32, Token::with_heap(heap));
-          $type::wrap(<<typenum::Sum<B, B2> as BitWidth>::$default as $core>::from_words(
-            |index| {
-              joined_word(
-                |word| low.word(word, Token::new()),
-                |word| high.word(word, Token::new()),
-                B2::U32,
-                index,
-              )
-            },
-            bits,
-            Token::new(),
-          ))
-        }
+        $type::wrap(product)
       }
     }
   };
 }
 
 widening_mul! {
-  Uint: UintRepr, UintCore, Unsigned;
+  Uint: UintRepr, InlineUintConsts, Unsigned;
   /// Widening multiplication: the exact product `self * rhs` as the `Uint` of `Bits + Bits2` bits
   /// in its default storage, where `Bits2` is the width of `rhs`: `u256` by `u256` is a `u512`.
   /// The type of the result is computed from the widths, so `let product = a.widening_mul(&b);`
@@ -2619,7 +2625,7 @@ widening_mul! {
 }
 
 widening_mul! {
-  Int: IntRepr, IntCore, Signed;
+  Int: IntRepr, InlineIntConsts, Signed;
   /// Widening multiplication: the exact product `self * rhs` as the `Int` of `Bits + Bits2` bits
   /// in its default storage, where `Bits2` is the width of `rhs`: `i256` by `i256` is an `i512`.
   /// The type of the result is computed from the widths, so `let product = a.widening_mul(&b);`

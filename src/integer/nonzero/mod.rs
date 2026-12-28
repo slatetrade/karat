@@ -101,7 +101,11 @@ macro_rules! nonzero_table {
     nonzero_table!(@rows $callback! $args
       /// Saturating multiplication: `self * rhs`, or the bound of the range of the type that the
       /// product passes.
-      fn saturating_mul(&self, rhs: &Self) -> Self {
+      fn saturating_mul(&self, rhs: &Self) -> Self
+        => storage {
+          Self::known(self.integer().saturating_mul(&rhs.integer()))
+        }
+      {
         match self.checked_mul(rhs) {
           Some(product) => product,
           None => Self::saturated(true),
@@ -110,7 +114,11 @@ macro_rules! nonzero_table {
 
       /// Saturating exponentiation: `self^exp`, or the bound of the range of the type that the
       /// power passes.
-      fn saturating_pow(&self, exp: u32) -> Self {
+      fn saturating_pow(&self, exp: u32) -> Self
+        => storage {
+          Self::known(self.integer().saturating_pow(exp))
+        }
+      {
         match self.checked_pow(exp) {
           Some(power) => power,
           None => Self::saturated(true),
@@ -122,7 +130,15 @@ macro_rules! nonzero_table {
     nonzero_table!(@rows $callback! $args
       /// Saturating multiplication: `self * rhs`, or the bound of the range of the type that the
       /// product passes.
-      fn saturating_mul(&self, rhs: &Self) -> Self {
+      fn saturating_mul(&self, rhs: &Self) -> Self
+        => storage {
+          // The only nonzero value of one signed bit is -1.
+          if Self::BITS == 1 {
+            return Self::saturated(true);
+          }
+          Self::known(self.integer().saturating_mul(&rhs.integer()))
+        }
+      {
         match self.checked_mul(rhs) {
           Some(product) => product,
           // An overflowing product passes `MIN` exactly when the operands differ in sign.
@@ -132,7 +148,15 @@ macro_rules! nonzero_table {
 
       /// Saturating exponentiation: `self^exp`, or the bound of the range of the type that the
       /// power passes.
-      fn saturating_pow(&self, exp: u32) -> Self {
+      fn saturating_pow(&self, exp: u32) -> Self
+        => storage {
+          // The only nonzero value of one signed bit is -1.
+          if Self::BITS == 1 {
+            return Self::saturated(true);
+          }
+          Self::known(self.integer().saturating_pow(exp))
+        }
+      {
         match self.checked_pow(exp) {
           Some(power) => power,
           // The power passes `MIN` exactly when it is negative: an odd power of a negative value.

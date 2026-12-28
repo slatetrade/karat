@@ -1138,7 +1138,7 @@ wrapper_binary_operator!(
 );
 wrapper_binary_operator!(
   Wrapping<Uint: UintRepr, UintReprMut>;
-  Mul mul, MulAssign mul_assign, wrapping_uint_mul
+  Mul mul, MulAssign mul_assign, wrapping_uint_mul => WrappingOps::wrapping_mul
 );
 wrapper_binary_operator!(
   #[track_caller]
@@ -1178,7 +1178,7 @@ wrapper_binary_operator!(
 );
 wrapper_binary_operator!(
   Wrapping<Int: IntRepr, IntReprMut>;
-  Mul mul, MulAssign mul_assign, wrapping_int_mul
+  Mul mul, MulAssign mul_assign, wrapping_int_mul => WrappingOps::wrapping_mul
 );
 wrapper_binary_operator!(
   #[track_caller]
@@ -1218,7 +1218,7 @@ wrapper_binary_operator!(
 );
 wrapper_binary_operator!(
   Saturating<Uint: UintRepr, UintReprMut>;
-  Mul mul, MulAssign mul_assign, saturating_uint_mul
+  Mul mul, MulAssign mul_assign, saturating_uint_mul => SaturatingOps::saturating_mul
 );
 wrapper_binary_operator!(
   #[track_caller]
@@ -1249,7 +1249,7 @@ wrapper_binary_operator!(
 );
 wrapper_binary_operator!(
   Saturating<Int: IntRepr, IntReprMut>;
-  Mul mul, MulAssign mul_assign, saturating_int_mul
+  Mul mul, MulAssign mul_assign, saturating_int_mul => SaturatingOps::saturating_mul
 );
 wrapper_binary_operator!(
   #[track_caller]
