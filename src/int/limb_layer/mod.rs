@@ -10698,22 +10698,395 @@ macro_rules! limb_layer {
       }
     }
 
-        }
-        let gap = overflowing_sub(&overflowing_sub(&x, &quotient).0, &one()).0;
-        x = overflowing_sub(&overflowing_sub(&x, &div_rem(&gap, &degree).0).0, &one()).0;
+    /// Computes the root of a magnitude of more than 128 bits. Only odd degrees
+    /// can have a negative input. The sign is applied by the caller.
+    const fn root_in<const SQRT: bool>(
+      out: &mut [Limb],
+      value: MagSlice<'_, true>,
+      degree: u32,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) {
+      debug_assert!(work.len() >= root_need::<SQRT>(value.len(), t));
+      if SQRT {
+        sqrt_in(out, value.limbs, work, t);
+      } else {
+        clear(out);
+        root_lift(out, value, 0, value.bit_length(), degree, work, t);
       }
     }
 
-    /// The `n`th root of `value`, rounded down, or `None` if `n` is zero.
+    /// Restoring square root with one independent array when even the plain
+    /// working space cannot be represented as one object.
+    #[inline(never)]
+    const fn sqrt_single<const N: usize>(out: &mut [Limb; N], value: MagSlice<'_, true>) {
+      let mut rem = [0; N];
+      clear(out);
+      let bits = value.bit_length();
+      let mut pairs = bits.div_ceil(2);
+      while pairs != 0 {
+        pairs -= 1;
+        let low = pairs * 2;
+        shl_assign(&mut rem, 2);
+        rem[0] |= value.bit(low) as Limb;
+        if low + 1 < bits {
+          rem[0] |= (value.bit(low + 1) as Limb) << 1;
+        }
+        // The next bit fits exactly when the new remainder covers (2s+1)² - (2s)².
+        shl_assign(out, 2);
+        out[0] |= 1;
+        let take = !is_below(&rem, 0, out);
+        if take {
+          subtract_at(&mut rem, 0, out);
+        }
+        shr_assign(out, 1);
+        out[0] |= take as Limb;
+      }
+    }
+
+    /// Compares `base^degree` with the magnitude in separate single arrays.
+    #[inline(never)]
+    const fn trial_fits<const N: usize>(
+      base: &[Limb; N],
+      degree: u32,
+      value: MagSlice<'_, true>,
+    ) -> bool {
+      let mut power = *base;
+      let mut temp = [0; N];
+      let mut bit = degree.ilog2();
+      while bit != 0 {
+        bit -= 1;
+        let mut squaring = true;
+        loop {
+          let factor = if squaring { &power } else { base };
+          clear(&mut temp);
+          if overflowing_mul_rows_into(
+            &mut temp, &power, factor, significant_limbs(&power), significant_limbs(factor),
+          ) || matches!(cmp_mag(MagSlice::plain(trim(&temp)), value), Ordering::Greater) {
+            return false;
+          }
+          copy_limbs(&mut power, &temp);
+          if !squaring || degree >> bit & 1 == 0 {
+            break;
+          }
+          squaring = false;
+        }
+      }
+      true
+    }
+
+    #[inline(never)]
+    const fn root_single<const N: usize, const SQRT: bool>(
+      out: &mut [Limb; N],
+      value: MagSlice<'_, true>,
+      degree: u32,
+    ) {
+      if SQRT {
+        sqrt_single(out, value);
+        return;
+      }
+      clear(out);
+      let mut bit = value.bit_length().div_ceil(degree);
+      while bit != 0 {
+        bit -= 1;
+        let i = (bit / Limb::BITS) as usize;
+        let mask = 1 << (bit % Limb::BITS);
+        out[i] |= mask;
+        if !trial_fits(out, degree, value) {
+          out[i] ^= mask;
+        }
+      }
+    }
+
+    /// Cases that need no working space after the single-limb and identity cases.
+    const fn root_short(out: &mut [Limb], value: MagSlice<'_, true>, degree: u32) -> bool {
+      debug_assert!(value.len() >= 2 && degree >= 2);
+      if value.fits_u128() {
+        write_scalar_root(out, scalar_root(value.to_u128(), degree));
+        return true;
+      }
+      let m = value.bit_length();
+      if degree >= m {
+        write_scalar_root(out, 1);
+        return true;
+      }
+      if (m - 1).is_multiple_of(degree) && value.exponent_of_two().is_some() {
+        let index = (m - 1) / degree;
+        clear(out);
+        out[(index / Limb::BITS) as usize] = 1 << (index % Limb::BITS);
+        return true;
+      }
+      // The predecessor of (2^k)^degree has root 2^k - 1.
+      if m.is_multiple_of(degree) && value.limb(0) == Limb::MAX {
+        let mut i = 1;
+        while i + 1 < value.len() && value.limb(i) == Limb::MAX {
+          i += 1;
+        }
+        let high = value.limb(i);
+        if i + 1 == value.len() && high & high.wrapping_add(1) == 0 {
+          let bits = m / degree;
+          let top = ((bits - 1) / Limb::BITS) as usize;
+          let mut j = 0;
+          while j < top {
+            out[j] = Limb::MAX;
+            j += 1;
+          }
+          out[top] = Limb::MAX >> (Limb::BITS - 1 - (bits - 1) % Limb::BITS);
+          clear(out.split_at_mut(top + 1).1);
+          return true;
+        }
+      }
+      false
+    }
+
+    const fn root_need<const SQRT: bool>(n: usize, t: Thresholds) -> usize {
+      if SQRT { sqrt_need(n, t) } else { nth_root_need(n, t) }
+    }
+
+    /// For h root limbs, l = floor(h/2), each extension uses at most 6l scratch
+    /// limbs: 2l for the square and at most 4l for its scratch. Division takes
+    /// at most 7(h-l)/2, and is schoolbook at l = 1. The plain form uses 2l.
+    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
+    const fn root_bound<const SQRT: bool>(n: usize, t: Thresholds) -> usize {
+      if !SQRT {
+        return nth_root_need(n, t);
+      }
+      if n <= (128 / Limb::BITS) as usize {
+        return 0;
+      }
+      let h = n.div_ceil(2);
+      let l = h / 2;
+      let factor = if l < smaller(t.square_karatsuba, t.division_halves) { 2 } else { 6 };
+      h.saturating_mul(2).saturating_add(l.saturating_mul(factor))
+    }
+
+    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
+    const fn root_arrays<const SQRT: bool>(n: usize) -> usize {
+      let plain: usize = if SQRT { 2 } else { 4 };
+      if root_bound::<SQRT>(n, THRESHOLDS) <= plain.saturating_mul(n) {
+        plain
+      } else if SQRT {
+        3
+      } else {
+        6
+      }
+    }
+
+    // A short operand in wide storage must not reserve the full arrays in its caller.
+    #[inline(never)]
+    const fn root_local<const SQRT: bool>(
+      out: &mut [Limb],
+      value: MagSlice<'_, true>,
+      degree: u32,
+      t: Thresholds,
+    ) {
+      root_in::<SQRT>(out, value, degree, &mut [0; LOCAL_LIMBS], t);
+    }
+
+    #[cfg(not(target_pointer_width = "16"))]
+    #[inline(never)]
+    const fn root_arrays_into<const N: usize, const SQRT: bool, const K: usize>(
+      out: &mut [Limb; N],
+      value: MagSlice<'_, true>,
+      degree: u32,
+      t: Thresholds,
+    ) {
+      let mut work = [[0; N]; K];
+      root_in::<SQRT>(out, value, degree, work.as_flattened_mut(), t);
+    }
+
+    const fn root_on_stack<const N: usize, const SQRT: bool>(
+      out: &mut [Limb; N],
+      value: MagSlice<'_, true>,
+      degree: u32,
+    ) {
+      #[cfg(not(target_pointer_width = "16"))]
+      {
+        const {
+          assert!(root_bound::<SQRT>(N, THRESHOLDS) <= root_arrays::<SQRT>(N).saturating_mul(N));
+          assert!(root_bound::<SQRT>(N, PLAIN) <= N.saturating_mul(if SQRT { 2 } else { 4 }));
+        }
+        if const {
+          arrays_fit_object(root_arrays::<SQRT>(N), N)
+            && !over_budget(root_arrays::<SQRT>(N), if SQRT { 2 } else { 4 }, N)
+        } {
+          if const { root_arrays::<SQRT>(N).saturating_mul(N) > LOCAL_LIMBS }
+            && root_need::<SQRT>(value.len(), THRESHOLDS) <= LOCAL_LIMBS
+          {
+            return root_local::<SQRT>(out, value, degree, THRESHOLDS);
+          }
+          if const { root_arrays::<SQRT>(N) == 2 } {
+            return root_arrays_into::<N, SQRT, 2>(out, value, degree, THRESHOLDS);
+          }
+          if const { root_arrays::<SQRT>(N) == 3 } {
+            return root_arrays_into::<N, SQRT, 3>(out, value, degree, THRESHOLDS);
+          }
+          if const { root_arrays::<SQRT>(N) == 4 } {
+            return root_arrays_into::<N, SQRT, 4>(out, value, degree, THRESHOLDS);
+          }
+          return root_arrays_into::<N, SQRT, 6>(out, value, degree, THRESHOLDS);
+        }
+      }
+      if const { !buffer_passes_budget(if SQRT { 2 } else { 4 }, N) } {
+        if root_need::<SQRT>(value.len(), THRESHOLDS) <= LOCAL_LIMBS {
+          return root_local::<SQRT>(out, value, degree, THRESHOLDS);
+        }
+        if root_need::<SQRT>(value.len(), PLAIN) <= LOCAL_LIMBS {
+          return root_local::<SQRT>(out, value, degree, PLAIN);
+        }
+      }
+      #[cfg(not(target_pointer_width = "16"))]
+      if const { arrays_fit_object(if SQRT { 2 } else { 4 }, N) } {
+        if SQRT {
+          return root_arrays_into::<N, SQRT, 2>(out, value, degree, PLAIN);
+        }
+        return root_arrays_into::<N, SQRT, 4>(out, value, degree, PLAIN);
+      }
+      root_single::<N, SQRT>(out, value, degree);
+    }
+
+    /// Writes a root of degree at least two of a magnitude of at least two limbs.
+    /// A negative input requires an odd degree. `SQRT` is true exactly for degree two.
+    pub(crate) const fn root_into<const N: usize, const SQRT: bool>(
+      out: &mut [Limb; N],
+      value: MagSlice<'_, true>,
+      degree: u32,
+    ) {
+      if !root_short(out, value, degree) && const { N > (128 / Limb::BITS) as usize } {
+        root_on_stack::<N, SQRT>(out, value, degree);
+      }
+      if value.is_negative() {
+        negate_in_place(out);
+      }
+    }
+
+    /// The runtime form of `root_into`, with one block across all lifts.
+    pub(crate) fn root_into_at<const N: usize, const SQRT: bool>(
+      out: &mut [Limb; N],
+      value: MagSlice<'_, true>,
+      degree: u32,
+      place: Work,
+    ) {
+      let heap = place.is_heap();
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if heap && const { N > (128 / Limb::BITS) as usize && spills(root_arrays::<SQRT>(N), N) } {
+        if !root_short(out, value, degree) {
+          let need = root_need::<SQRT>(value.len(), THRESHOLDS);
+          if fits_allocation(need, isize::MAX as usize) {
+            with_work(need, |work| root_in::<SQRT>(out, value, degree, work, THRESHOLDS));
+          } else {
+            root_on_stack::<N, SQRT>(out, value, degree);
+          }
+        }
+        if value.is_negative() {
+          negate_in_place(out);
+        }
+        return;
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = heap;
+      root_into::<N, SQRT>(out, value, degree);
+    }
+
+    #[inline]
+    const fn root_from_word<const N: usize>(root: Limb) -> [Limb; N] {
+      let mut out = [0; N];
+      out[0] = root;
+      out
+    }
+
+    // Keep the magnitude view, result buffer and workspace dispatch out of
+    // the frame that returns a single-limb root.
+    #[inline(never)]
+    const fn root_many<const N: usize, const SQRT: bool>(value: &[Limb], degree: u32) -> [Limb; N] {
+      let mut out = [0; N];
+      root_into::<N, SQRT>(&mut out, MagSlice::plain(value), degree);
+      out
+    }
+
+    #[inline(never)]
+    fn root_many_at<const N: usize, const SQRT: bool>(
+      value: &[Limb],
+      degree: u32,
+      place: Work,
+    ) -> [Limb; N] {
+      let mut out = [0; N];
+      root_into_at::<N, SQRT>(&mut out, MagSlice::plain(value), degree, place);
+      out
+    }
+
+    /// The square root of `value`, rounded down.
+    #[inline]
+    pub(crate) const fn isqrt<const N: usize>(value: &[Limb; N]) -> [Limb; N] {
+      match top_limb(value) {
+        None => [0; N],
+        Some(0) => root_from_word(value[0].isqrt()),
+        Some(i) => root_many::<N, true>(value.split_at(i + 1).0, 2),
+      }
+    }
+
+    #[inline]
+    pub(crate) const fn checked_isqrt<const N: usize>(value: &[Limb; N]) -> Option<[Limb; N]> {
+      Some(isqrt(value))
+    }
+
+    #[inline]
+    pub(crate) fn checked_isqrt_at<const N: usize>(
+      value: &[Limb; N],
+      place: Work,
+    ) -> Option<[Limb; N]> {
+      Some(match top_limb(value) {
+        None => [0; N],
+        Some(0) => root_from_word(value[0].isqrt()),
+        Some(i) => root_many_at::<N, true>(value.split_at(i + 1).0, 2, place),
+      })
+    }
+
+    /// The `n`th root of `value`, rounded down. Requires `n >= 1`.
+    #[inline]
+    pub(crate) const fn nth_root<const N: usize>(value: &[Limb; N], n: u32) -> [Limb; N] {
+      if n == 1 {
+        return *value;
+      }
+      if n == 2 {
+        return isqrt(value);
+      }
+      match top_limb(value) {
+        None => [0; N],
+        Some(0) => root_from_word($crate::int::$limb::nth_root(value[0], n)),
+        Some(i) => root_many::<N, false>(value.split_at(i + 1).0, n),
+      }
+    }
+
+    /// The `n`th root of `value`, rounded down, or `None` for degree zero.
+    #[inline]
     pub(crate) const fn checked_nth_root<const N: usize>(
       value: &[Limb; N],
       n: u32,
     ) -> Option<[Limb; N]> {
+      if n == 0 { None } else { Some(nth_root(value, n)) }
+    }
+
+    #[inline]
+    pub(crate) fn checked_nth_root_at<const N: usize>(
+      value: &[Limb; N],
+      n: u32,
+      place: Work,
+    ) -> Option<[Limb; N]> {
       if n == 0 {
-        None
-      } else {
-        Some(nth_root(value, n))
+        return None;
       }
+      if n == 1 {
+        return Some(*value);
+      }
+      if n == 2 {
+        return checked_isqrt_at(value, place);
+      }
+      Some(match top_limb(value) {
+        None => [0; N],
+        Some(0) => root_from_word($crate::int::$limb::nth_root(value[0], n)),
+        Some(i) => root_many_at::<N, false>(value.split_at(i + 1).0, n, place),
+      })
     }
 
     /// The smallest power of two at least `value`, wrapped to `bits` bits, and whether it is
@@ -10958,8 +11331,8 @@ macro_rules! limb_layer {
       if n < THRESHOLDS.hensel_halves { 0 } else { 3 }
     }
 
-    /// The inverse of the odd `value` modulo `2^bits`, by `invert_odd` in the array that it returns,
-    /// with the scratch in `work`. Requires `1 <= bits <= B * N` and `value < 2^bits`.
+    /// The inverse of the odd `value` modulo `2^bits`, by `invert_odd` in the array that it
+    /// returns, with the scratch in `work`. Requires `1 <= bits <= B * N` and `value < 2^bits`.
     const fn inv_ring_in<const N: usize>(
       value: &[Limb; N],
       bits: u32,
@@ -12212,8 +12585,8 @@ macro_rules! limb_layer {
       more.saturating_mul(other) >= 16 && more.saturating_mul(8) >= mn
     }
 
-    /// At least the limbs of working space that `mul_mod_into` takes for nonzero operands of `la` and
-    /// `lb` significant limbs and a modulus of `mn`. It saturates.
+    /// At least the limbs of working space that `mul_mod_into` takes for nonzero operands of `la`
+    /// and `lb` significant limbs and a modulus of `mn`. It saturates.
     ///
     /// For operands that multiply as they are, the product and its scratch, or the reduction of any
     /// product of these lengths. Where `reduces_first` holds, the division that reduces the longer
@@ -12306,9 +12679,9 @@ macro_rules! limb_layer {
     /// computed in `work` of at least `mul_mod_need(lhs.len(), rhs.len(), modulus.len(), t)` limbs.
     ///
     /// The operands multiply into the low limbs of `work`, where the wide product is reduced in
-    /// place. Where `reduces_first` holds, those longer than the modulus are reduced before, so that
-    /// the product costs what the modulus's length makes it and not what theirs do: the residue of
-    /// the longer one is in `out`, and that of the other at the end of `work`.
+    /// place. Where `reduces_first` holds, those longer than the modulus are reduced before, so
+    /// that the product costs what the modulus's length makes it and not what theirs do: the
+    /// residue of the longer one is in `out`, and that of the other at the end of `work`.
     const fn mul_mod_into<const SIGNED: bool>(
       out: &mut [Limb],
       lhs: MagSlice<'_, SIGNED>,
@@ -12680,8 +13053,8 @@ macro_rules! limb_layer {
       out
     }
 
-    /// `lhs + rhs`, or `lhs - rhs` where `SUB`, modulo `modulus`, into `out`, of as many limbs, when
-    /// `add_mod_need` is positive, computed in `work` of at least that many limbs.
+    /// `lhs + rhs`, or `lhs - rhs` where `SUB`, modulo `modulus`, into `out`, of as many limbs,
+    /// when `add_mod_need` is positive, computed in `work` of at least that many limbs.
     const fn add_sub_into<const SIGNED: bool, const SUB: bool>(
       out: &mut [Limb],
       lhs: MagSlice<'_, SIGNED>,
@@ -12958,8 +13331,8 @@ macro_rules! limb_layer {
 
     /// The limbs of working space that `inv_mod_in` takes for a value of `lv` significant limbs and
     /// a modulus of `lm` (`lm >= 1`): those of the division that reduces the value into the result,
-    /// or one magnitude of the cosequence, of `lm` limbs, and those of the steps, `5 * lm + 2` below
-    /// the thresholds of the products and of the halves and `7 * lm` from them. The other
+    /// or one magnitude of the cosequence, of `lm` limbs, and those of the steps, `5 * lm + 2`
+    /// below the thresholds of the products and of the halves and `7 * lm` from them. The other
     /// magnitude is in the result. It saturates.
     pub(crate) const fn inv_mod_need(lv: usize, lm: usize, t: Thresholds) -> usize {
       larger(
@@ -13003,8 +13376,9 @@ macro_rules! limb_layer {
     /// Inverts the value of `b`, not zero, modulo that of `a`, above it and as long as `x`, both
     /// with zeros above them: by the half-GCD steps of `extended_gcd_long_steps`, where `LONG`, and
     /// those of `extended_gcd_steps`, which track the coefficient of `b` from the magnitudes 0 in
-    /// `x` and 1 in `y`. Leaves the magnitude of the inverse in `x` and returns whether the count of
-    /// all the steps is odd, and the inverse positive, or `None` if the two have a common factor.
+    /// `x` and 1 in `y`. Leaves the magnitude of the inverse in `x` and returns whether the count
+    /// of all the steps is odd, and the inverse positive,
+    /// or `None` if the two have a common factor.
     const fn euclid_invert<const LONG: bool>(
       x: &mut [Limb],
       y: &mut [Limb],
@@ -13029,8 +13403,8 @@ macro_rules! limb_layer {
 
     /// The inverse of the magnitude of `value` modulo `2^bits` (`bits >= 1`), into the low limbs of
     /// `out`, zero at the start, as `invert_into` returns it, or `None` for an even value, as zero
-    /// is: by `invert_odd` on the limbs of the magnitude that count, which a negative value takes as
-    /// a copy in `work`.
+    /// is: by `invert_odd` on the limbs of the magnitude that count, which a negative value takes
+    /// as a copy in `work`.
     const fn invert_modulo_power_of_two<const SIGNED: bool>(
       out: &mut [Limb],
       value: MagSlice<'_, SIGNED>,
@@ -14629,7 +15003,7 @@ macro_rules! limb_layer {
       FromFloatError,
       int::{
         float::{self, FloatFormat, Leading, Rounded},
-        order, parse_errors, slice,
+        order, slice,
       },
       layout::Work,
       rounding::RoundingMode,
@@ -14956,28 +15330,22 @@ macro_rules! limb_layer {
     /// `InvalidDigit` for a lone sign, and those of `parse_magnitude` for the magnitude, which is
     /// at most `2^(bits - 1) - 1`, or `2^(bits - 1)` after `-`, and zero at zero bits. Requires
     /// `2 <= radix <= 36` and `bits <= B * N`.
+    #[inline]
     pub(crate) const fn from_str_radix_bits<const N: usize>(
       src: &[u8],
       radix: u32,
       bits: u32,
     ) -> Result<[Limb; N], ParseIntError> {
-      let (negative, digits) = match src {
-        [] => return Err(parse_errors::EMPTY),
-        [b'+' | b'-'] => return Err(parse_errors::INVALID_DIGIT),
-        [b'+', digits @ ..] => (false, digits),
-        [b'-', digits @ ..] => (true, digits),
-        digits => (false, digits),
+      let (input, limit) = match $crate::int::input::Input::string(src, radix, bits, true) {
+        Ok(parts) => parts,
+        Err(e) => return Err(e),
       };
-      // Zero bits hold only zero, the one magnitude below `2^0`.
-      let (limit, power) = if bits == 0 {
-        (0, false)
-      } else {
-        (bits - 1, negative)
-      };
-      match $unsigned::parse_magnitude::<N, false>(digits, radix, limit, power, negative) {
+      match $unsigned::parse_magnitude::<N, false>(
+        input.bytes, radix, limit.exponent, limit.inclusive, limit.negative,
+      ) {
         // A magnitude of at most `2^(bits - 1)` negates in `N` limbs to a value whose bits above
         // the width copy its sign.
-        Ok(magnitude) if negative => Ok(wrapping_neg(&magnitude)),
+        Ok(magnitude) if limit.negative => Ok(wrapping_neg(&magnitude)),
         result => result,
       }
     }
@@ -15890,7 +16258,7 @@ macro_rules! limb_layer {
     }
 
     /// The magnitude of `value`, read without a copy.
-    const fn mag_slice<const N: usize>(value: &[Limb; N]) -> $unsigned::MagSlice<'_, true> {
+    pub(crate) const fn mag_slice<const N: usize>(value: &[Limb; N]) -> $unsigned::MagSlice<'_, true> {
       if !is_negative(value) {
         return $unsigned::MagSlice::plain($unsigned::trim(value));
       }
@@ -16111,8 +16479,8 @@ macro_rules! limb_layer {
     }
 
     /// At least the limbs of working space that `pow_mod_in` touches for `exp`, not zero, and
-    /// `|modulus| >= 2` with `t_bits` trailing zeros: the larger of what the inverse that a negative
-    /// `exp` raises takes and what `power_into` does. It saturates.
+    /// `|modulus| >= 2` with `t_bits` trailing zeros: the larger of what the inverse that a
+    /// negative `exp` raises takes and what `power_into` does. It saturates.
     const fn pow_mod_need(
       base: $unsigned::MagSlice<'_, true>,
       exp: $unsigned::MagSlice<'_, true>,
@@ -16381,6 +16749,7 @@ macro_rules! limb_layer {
     }
 
     /// The square root of `value`, rounded down, or `None` if `value` is negative.
+    #[inline]
     pub(crate) const fn checked_isqrt<const N: usize>(value: &[Limb; N]) -> Option<[Limb; N]> {
       if is_negative(value) {
         None
@@ -16389,20 +16758,89 @@ macro_rules! limb_layer {
       }
     }
 
+    #[inline]
+    pub(crate) fn checked_isqrt_at<const N: usize>(
+      value: &[Limb; N],
+      place: Work,
+    ) -> Option<[Limb; N]> {
+      if is_negative(value) {
+        None
+      } else {
+        $unsigned::checked_isqrt_at(value, place)
+      }
+    }
+
+    #[inline]
+    const fn negative_word_root<const N: usize>(word: Limb, n: u32) -> [Limb; N] {
+      let mut out = [Limb::MAX; N];
+      out[0] = $crate::int::$limb::nth_root(word, n).wrapping_neg();
+      out
+    }
+
+    #[inline(never)]
+    const fn negative_root_many<const N: usize>(
+      mag: $unsigned::MagSlice<'_, true>,
+      n: u32,
+    ) -> [Limb; N] {
+      let mut out = [0; N];
+      $unsigned::root_into::<N, false>(&mut out, mag, n);
+      out
+    }
+
+    #[inline(never)]
+    fn negative_root_many_at<const N: usize>(
+      mag: $unsigned::MagSlice<'_, true>,
+      n: u32,
+      place: Work,
+    ) -> [Limb; N] {
+      let mut out = [0; N];
+      $unsigned::root_into_at::<N, false>(&mut out, mag, n, place);
+      out
+    }
+
     /// The `n`th root of `value`, rounded toward zero, or `None` if `n` is zero or `value` is
     /// negative and `n` even.
+    #[inline]
     pub(crate) const fn checked_nth_root<const N: usize>(
       value: &[Limb; N],
       n: u32,
     ) -> Option<[Limb; N]> {
-      let negative = is_negative(value);
-      if n == 0 || (negative && n % 2 == 0) {
+      if !is_negative(value) {
+        return $unsigned::checked_nth_root(value, n);
+      }
+      if n.is_multiple_of(2) {
         return None;
       }
-      // The root of the magnitude, which also holds that of `MIN`, is at most the magnitude, so its
-      // negation is in range.
-      let root = $unsigned::nth_root(&unsigned_abs(value), n);
-      Some(if negative { wrapping_neg(&root) } else { root })
+      if n == 1 {
+        return Some(*value);
+      }
+      let mag = mag_slice(value);
+      if mag.len() == 1 {
+        return Some(negative_word_root(mag.limb(0), n));
+      }
+      Some(negative_root_many(mag, n))
+    }
+
+    #[inline]
+    pub(crate) fn checked_nth_root_at<const N: usize>(
+      value: &[Limb; N],
+      n: u32,
+      place: Work,
+    ) -> Option<[Limb; N]> {
+      if !is_negative(value) {
+        return $unsigned::checked_nth_root_at(value, n, place);
+      }
+      if n.is_multiple_of(2) {
+        return None;
+      }
+      if n == 1 {
+        return Some(*value);
+      }
+      let mag = mag_slice(value);
+      if mag.len() == 1 {
+        return Some(negative_word_root(mag.limb(0), n));
+      }
+      Some(negative_root_many_at(mag, n, place))
     }
 
     /// The logarithm of `value` to the base `base`, rounded down, or `None` if `value` is not
@@ -16415,6 +16853,18 @@ macro_rules! limb_layer {
         None
       } else {
         $unsigned::checked_ilog(value, base)
+      }
+    }
+
+    pub(crate) fn checked_ilog_at<const N: usize>(
+      value: &[Limb; N],
+      base: &[Limb; N],
+      place: Work,
+    ) -> Option<u32> {
+      if is_negative(value) || is_negative(base) {
+        None
+      } else {
+        $unsigned::checked_ilog_at(value, base, place)
       }
     }
 
@@ -16433,6 +16883,14 @@ macro_rules! limb_layer {
         None
       } else {
         $unsigned::checked_ilog10(value)
+      }
+    }
+
+    pub(crate) fn checked_ilog10_at<const N: usize>(value: &[Limb; N], place: Work) -> Option<u32> {
+      if is_negative(value) {
+        None
+      } else {
+        $unsigned::checked_ilog10_at(value, place)
       }
     }
 
@@ -16775,7 +17233,11 @@ macro_rules! limb_layer {
     /// the limbs.
     #[inline]
     pub(crate) const fn word<const N: usize>(value: &[Limb; N], index: usize) -> u64 {
-      let fill = if is_negative(value) { Limb::MAX } else { 0 };
+      // Arithmetic shift copies the sign without a value-dependent test in constant-time equality.
+      let fill = match value.last() {
+        Some(&top) => ((top as SignedLimb) >> (Limb::BITS - 1)) as Limb,
+        None => 0,
+      };
       $unsigned::extended_word(value, index, fill)
     }
 
@@ -16840,7 +17302,8 @@ macro_rules! limb_layer {
       }
     }
 
-    /// The integer of `rounded` in two's complement. Requires it to be in the range of `B * N` bits.
+    /// The integer of `rounded` in two's complement.
+    /// Requires it to be in the range of `B * N` bits.
     pub(crate) const fn place_wide<const N: usize>(rounded: Rounded<u128>) -> [Limb; N] {
       // The magnitude is at most `2^(B * N - 1)`, whose limbs negate to themselves.
       let magnitude = $unsigned::place_wide(rounded);
@@ -16960,5 +17423,5 @@ macro_rules! limb_layer {
 pub(crate) use limb_layer;
 pub(crate) use work_shells;
 
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
 pub(super) mod tests;
