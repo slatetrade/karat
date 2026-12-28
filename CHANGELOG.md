@@ -187,6 +187,9 @@ FEATURES
   in every `RoundingMode`. The `_status` form, as `exp_status`, gives the exceptions of IEEE 754
   beside the result. They are `const fn`s of every storage that round the exact value once.
   `FloatMaths` has them for generic code, and for `f32` and `f64`.
+- `Decimal::as_repr` lends the coefficient, `FixedNonZero::as_integer` the integer of a non-zero
+  type, and `IntegerBytes::word` reads 64 bits at a time, none of them with a copy of a heap
+  storage.
 
 PERFORMANCE
 
