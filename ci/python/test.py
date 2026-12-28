@@ -21,6 +21,7 @@ import struct
 import sysconfig
 from threading import Barrier
 from timeit import timeit
+from types import FunctionType
 import warnings
 
 
@@ -58,10 +59,9 @@ SCALE = OverflowError, "the decimal scale exceeds 65535"
 INEXACT = ValueError, "the type cannot hold the value exactly"
 NONFINITE = ValueError, "a decimal cannot hold infinity or NaN"
 ZERO = ValueError, "a nonzero integer is required"
-HIDDEN = ValueError, "too few scale digits to preserve the value"
 LENGTH = ValueError, "the length does not match the type"
 HIGH = ValueError, "bits above the width must be zero"
-HEX = ValueError, "invalid hexadecimal prefix, digits or case"
+HEX = ValueError, "invalid hexadecimal prefix or digits"
 NAN = ValueError, "NaN requires the raw float bits"
 INFINITY = ValueError, "this float format has no infinity"
 
@@ -102,7 +102,7 @@ def directions(name, value, raw):
 
 
 def threads():
-    # Race the first lookup of Decimal. Each worker has a different decimal context.
+    # Race the first lookups. Each worker has a different decimal context.
     start = Barrier(8)
 
     def worker(i):
@@ -112,6 +112,7 @@ def threads():
             ctx.traps[decimal.Inexact] = True
             ctx.traps[decimal.Rounded] = True
             start.wait()
+            same(k.read_u64(Index(i)), i.to_bytes(8, "big"))
             for j in range(200):
                 directions("quote", D("1234567890.00000100"), (123456789000000100, 8))
                 x = -(1 << (128 + i)) + j
@@ -121,6 +122,14 @@ def threads():
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         list(pool.map(worker, range(8)))
+
+    # Subsequent callers need no import permission.
+    def call(read, obj):
+        return read(obj)
+
+    restricted = FunctionType(call.__code__, {"__builtins__": {}})
+    same(restricted(k.read_u64, Index(5)), (5).to_bytes(8, "big"))
+    same(restricted(k.read_price, D("1.5")), 150000000)
 
     # If a resize races a read, only the exact-length snapshot is admissible.
     array = bytearray(b"ab")
@@ -362,8 +371,10 @@ def decimals():
         same(read(1), (100000000, 0))
         fails(SCALE, read, D("0E-65536"))
         fails(SCALE, read, D("0E-999999"))
-        fails(HIDDEN, write, (125000000, 1))
-        fails(HIDDEN, write, (1, 7))
+        writes(write, D("1.25"), (125000000, 1))
+        writes(write, D("0.00000001"), (1, 7))
+        writes(write, D("-9999999999.99999999"), (1 - 10**18, 0))
+        same(read(write((125000000, 1))), (125000000, 2))
     for name in ("price", "unsigned", "quote", "rounded", "tick"):
         read, _ = pair(name)
         for x in ("NaN", "-sNaN", "sNaN123", "Infinity", "-Infinity"):
@@ -396,7 +407,7 @@ def decimals():
         raw = (-123000000).to_bytes(32, "big", signed=True)
         directions("boxed_quote", D("-1.2300"), (raw, 4))
         fails(INEXACT, k.read_boxed_quote, D("1E-9"))
-        fails(HIDDEN, k.write_boxed_quote, (raw, 1))
+        writes(k.write_boxed_quote, D("-1.23"), (raw, 1))
 
 
 def contexts():

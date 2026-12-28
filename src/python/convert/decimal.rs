@@ -8,14 +8,14 @@ use pyo3::{
   types::{PyBool, PyInt, PyString, PyType},
 };
 
-use super::{Value, codec, conversion, expected, integer, invalid, text::render};
+use super::{Value, cached_import, codec, conversion, expected, integer, text::render};
 use crate::{Decimal, FixedDecimal, Layout, ParseError, Scaled, Storage};
 
 // A PyO3 extension can be loaded in just one interpreter. Its threads share the class.
 static DECIMAL: PyOnceLock<Py<PyType>> = PyOnceLock::new();
 
 fn class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
-  DECIMAL.import(py, "decimal", "Decimal")
+  cached_import(py, &DECIMAL, "decimal", "Decimal")
 }
 
 fn read<T: FromStr<Err = ParseError>>(obj: &Bound<'_, PyAny>, integral: u32) -> PyResult<T> {
@@ -76,10 +76,7 @@ where
   }
 
   fn write<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-    let scale = u32::from(self.scale());
-    if self.value().fraction_digits() > scale {
-      return Err(invalid("too few scale digits to preserve the value"));
-    }
+    let scale = u32::from(self.scale()).max(self.value().fraction_digits());
     let cap = Decimal::<I, F, R>::INTEGRAL.max(1) + scale + 2;
     class(py)?.call1((render(py, cap as usize, self)?,))
   }

@@ -1,8 +1,10 @@
 //! PyO3 entry points for karat values and transparent arithmetic wrappers.
 
 use pyo3::{
+  PyTypeCheck,
   exceptions::{PyOverflowError, PyTypeError, PyValueError},
   prelude::*,
+  sync::PyOnceLock,
   types::{PyBytes, PyInt, PyString},
 };
 
@@ -18,6 +20,21 @@ mod decimal;
 mod float;
 mod integer;
 mod text;
+
+// Import hooks can re-enter a conversion. Run them before entering the once-cell,
+// so even concurrent or nested first lookups only publish a finished object.
+fn cached_import<'py, T: PyTypeCheck>(
+  py: Python<'py>,
+  cache: &'py PyOnceLock<Py<T>>,
+  module: &str,
+  name: &str,
+) -> PyResult<&'py Bound<'py, T>> {
+  if let Some(value) = cache.get(py) {
+    return Ok(value.bind(py));
+  }
+  let value = py.import(module)?.getattr(name)?.cast_into::<T>()?.unbind();
+  Ok(cache.get_or_init(py, || value).bind(py))
+}
 
 fn expected(message: &'static str) -> PyErr {
   PyTypeError::new_err(message)
@@ -49,7 +66,7 @@ impl From<Error> for PyErr {
       Error::Scale => PyOverflowError::new_err("the decimal scale exceeds 65535"),
       Error::Nan => invalid("NaN requires the raw float bits"),
       Error::Infinity => invalid("this float format has no infinity"),
-      Error::Hex => invalid("invalid hexadecimal prefix, digits or case"),
+      Error::Hex => invalid("invalid hexadecimal prefix or digits"),
       Error::HighBits => invalid("bits above the width must be zero"),
       Error::Invalid => conversion(),
     }

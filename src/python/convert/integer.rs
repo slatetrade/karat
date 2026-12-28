@@ -4,14 +4,17 @@ use pyo3::{
   PyTypeInfo,
   exceptions::{PyOverflowError, PyTypeError},
   prelude::*,
+  sync::PyOnceLock,
   types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyString},
 };
 
-use super::{Value, codec, conversion, expected, invalid, range};
+use super::{Value, cached_import, codec, conversion, expected, invalid, range};
 use crate::{
   FitsBits, FixedNonZero, Int, IntRepr, IntegerBytes, NonZeroInt, NonZeroIntRepr, NonZeroUint,
   NonZeroUintRepr, Uint, UintRepr, integer::Parts,
 };
+
+static INDEX: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
 
 fn wrong_type() -> PyErr {
   expected("expected an int or an object with __index__")
@@ -45,9 +48,8 @@ fn integer<'py>(obj: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyInt>> {
   // The index protocol looks up the special method on the type, bypassing instance
   // attributes. Never retry it after an exception or a bad result.
   let py = obj.py();
-  let result = py
-    .import("_operator")?
-    .call_method1("index", (obj,))
+  let result = cached_import(py, &INDEX, "_operator", "index")?
+    .call1((obj,))
     .map_err(translate::<PyTypeError>(py, wrong_type))?;
   if result.is_instance_of::<PyBool>() {
     return Err(wrong_type());
