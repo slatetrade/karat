@@ -598,20 +598,22 @@ macro_rules! limb_layer {
         return false;
       }
       let mut i = 0;
-      while i + 8 <= len {
-        if (limbs[i]
-          | limbs[i + 1]
-          | limbs[i + 2]
-          | limbs[i + 3]
-          | limbs[i + 4]
-          | limbs[i + 5]
-          | limbs[i + 6]
-          | limbs[i + 7])
-          != 0
-        {
-          return false;
+      if const { N >= 16 } {
+        while i + 8 <= len {
+          if (limbs[i]
+            | limbs[i + 1]
+            | limbs[i + 2]
+            | limbs[i + 3]
+            | limbs[i + 4]
+            | limbs[i + 5]
+            | limbs[i + 6]
+            | limbs[i + 7])
+            != 0
+          {
+            return false;
+          }
+          i += 8;
         }
-        i += 8;
       }
       while i < len {
         if limbs[i] != 0 {
@@ -1398,22 +1400,24 @@ macro_rules! limb_layer {
       if limbs[i - 1] != 0 {
         return Some(i - 1);
       }
-      while i >= 8 {
-        let base = i - 8;
-        if (limbs[base]
-          | limbs[base + 1]
-          | limbs[base + 2]
-          | limbs[base + 3]
-          | limbs[base + 4]
-          | limbs[base + 5]
-          | limbs[base + 6]
-          | limbs[base + 7])
-          == 0
-        {
-          i = base;
-          continue;
+      if const { N >= 16 } {
+        while i >= 8 {
+          let base = i - 8;
+          if (limbs[base]
+            | limbs[base + 1]
+            | limbs[base + 2]
+            | limbs[base + 3]
+            | limbs[base + 4]
+            | limbs[base + 5]
+            | limbs[base + 6]
+            | limbs[base + 7])
+            == 0
+          {
+            i = base;
+            continue;
+          }
+          break;
         }
-        break;
       }
       while i > 0 {
         i -= 1;
@@ -9821,24 +9825,32 @@ macro_rules! limb_layer {
     }
 
     /// Greatest common divisor of `lhs` and `rhs`, placing working space according to `place`.
+    #[inline]
     pub(crate) fn gcd_at<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
       place: Work,
     ) -> [Limb; N] {
-      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
-      if la == 0 {
-        return *rhs;
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      {
+        let _ = place;
+        gcd(lhs, rhs)
       }
-      if lb == 0 {
-        return *lhs;
-      }
-      if let ((a, true), (b, true)) = (low_u128(lhs, 0), low_u128(rhs, 0)) {
-        return from_u128(gcd_u128(a, b));
-      }
-      let heap = place.is_heap();
       #[cfg(any(feature = "std", feature = "alloc"))]
-      if heap && const { spills(gcd_arrays(N), N) } {
+      {
+        if !place.is_heap() || const { !spills(gcd_arrays(N), N) } {
+          return gcd(lhs, rhs);
+        }
+        let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+        if la == 0 {
+          return *rhs;
+        }
+        if lb == 0 {
+          return *lhs;
+        }
+        if let ((a, true), (b, true)) = (low_u128(lhs, 0), low_u128(rhs, 0)) {
+          return from_u128(gcd_u128(a, b));
+        }
         const { assert!(gcd_bound(N, THRESHOLDS) <= gcd_arrays(N).saturating_mul(N)) };
         let (za, zb) = own_zero_limbs(lhs, rhs);
         let (a, b) = (
@@ -9852,10 +9864,8 @@ macro_rules! limb_layer {
           with_work(need, |work| gcd_in(&mut out, a, b, at, work, THRESHOLDS));
           return out;
         }
+        gcd(lhs, rhs)
       }
-      #[cfg(not(any(feature = "std", feature = "alloc")))]
-      let _ = heap;
-      gcd(lhs, rhs)
     }
 
     /// Greatest common divisor of `|lhs|` and `|rhs|` written directly into `out` (already zeroed
@@ -11480,27 +11490,35 @@ macro_rules! limb_layer {
 
     /// Extended greatest common divisor `(gcd, x, y)` of `lhs` and `rhs`, placing working space
     /// according to `place`.
+    #[inline]
     pub(crate) fn extended_gcd_at<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
       place: Work,
     ) -> ([Limb; N], [Limb; N], [Limb; N]) {
-      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
-      if la == 0 && lb == 0 {
-        return ([0; N], [0; N], [0; N]);
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      {
+        let _ = place;
+        extended_gcd(lhs, rhs)
       }
-      if lb == 0 {
-        return (*lhs, one(), [0; N]);
-      }
-      if la == 0 {
-        return (*rhs, [0; N], one());
-      }
-      if let ((a, true), (b, true)) = (low_u128(lhs, 0), low_u128(rhs, 0)) {
-        return extended_gcd_u128(a, b);
-      }
-      let heap = place.is_heap();
       #[cfg(any(feature = "std", feature = "alloc"))]
-      if heap && const { spills(extended_gcd_arrays(N), N) } {
+      {
+        if !place.is_heap() || const { !spills(extended_gcd_arrays(N), N) } {
+          return extended_gcd(lhs, rhs);
+        }
+        let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+        if la == 0 && lb == 0 {
+          return ([0; N], [0; N], [0; N]);
+        }
+        if lb == 0 {
+          return (*lhs, one(), [0; N]);
+        }
+        if la == 0 {
+          return (*rhs, [0; N], one());
+        }
+        if let ((a, true), (b, true)) = (low_u128(lhs, 0), low_u128(rhs, 0)) {
+          return extended_gcd_u128(a, b);
+        }
         const {
           assert!(extended_gcd_bound(N, THRESHOLDS) <= extended_gcd_arrays(N).saturating_mul(N))
         };
@@ -11517,10 +11535,8 @@ macro_rules! limb_layer {
           });
           return (gcd, x, y);
         }
+        extended_gcd(lhs, rhs)
       }
-      #[cfg(not(any(feature = "std", feature = "alloc")))]
-      let _ = heap;
-      extended_gcd(lhs, rhs)
     }
 
     /// Extended greatest common divisor of `lhs` and `rhs` written directly into disjoint

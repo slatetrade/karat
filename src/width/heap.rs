@@ -1691,15 +1691,15 @@ macro_rules! heap_storage {
 
       #[inline]
       fn gcd(&self, rhs: &Self, token: Token) -> Self {
-        heap_storage!(@short_gcd $kind, {
-          return Box::new(<[L; N] as UintCore>::gcd(self.borrow(), rhs.borrow(), token));
-        });
         if <[L; N] as UintCore>::is_zero(rhs.borrow(), Token::new()) {
           return heap_storage!(@copy $kind, self.borrow());
         }
         if <[L; N] as UintCore>::is_zero(self.borrow(), Token::new()) {
           return heap_storage!(@copy $kind, rhs.borrow());
         }
+        heap_storage!(@short_gcd $kind, {
+          return Box::new(<[L; N] as UintCore>::gcd(self.borrow(), rhs.borrow(), token));
+        });
         $build(L::ZERO, |out| {
           <[L; N]>::gcd_into_at::<false, true>(out, self.borrow(), rhs.borrow(), token.place());
         })
