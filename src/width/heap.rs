@@ -108,6 +108,72 @@ pub trait ArrayLimb: Copy {
     place: Work,
     publish: impl FnOnce(&[Self]) -> R,
   ) -> Option<R>;
+  /// Computes an exact quotient for `DivKind::{Word, Estimate, Long}` inside working space.
+  fn exact_division_at_with<const N: usize, const SIGNED: bool, R>(
+    lhs: &[Self; N],
+    rhs: &[Self; N],
+    plan: DivPlan,
+    place: Work,
+    publish: impl FnOnce(&[Self], bool) -> R,
+  ) -> Option<R>;
+  /// Computes a pending same-sign next multiple inside working space.
+  #[track_caller]
+  fn multiple_at_with<const N: usize, const SIGNED: bool, R>(
+    lhs: &[Self; N],
+    rhs: &[Self; N],
+    plan: DivPlan,
+    bits: u32,
+    checked: bool,
+    place: Work,
+    copy_lhs: impl FnOnce() -> R,
+    add_limb: impl FnOnce(Self) -> R,
+    publish: impl FnOnce(&[Self], bool, bool) -> R,
+  ) -> Option<R>;
+  /// Writes `|lhs| + delta` with `lhs`'s sign into zeroed `out`, extended to `bits`.
+  fn write_mag_add_limb<const N: usize, const SIGNED: bool>(
+    out: &mut [Self; N],
+    lhs: &[Self; N],
+    plan: DivPlan,
+    delta: Self,
+    bits: u32,
+  );
+  /// Least common multiple of `|lhs|` and `|rhs|` checked against `bits` bits inside working space.
+  fn checked_lcm_at_with<const N: usize, const SIGNED: bool, R>(
+    lhs: &[Self; N],
+    rhs: &[Self; N],
+    bits: u32,
+    place: Work,
+    zero: impl FnOnce() -> R,
+    from_words: impl FnOnce([u64; 4]) -> R,
+    publish: impl FnOnce(&[Self], usize) -> R,
+  ) -> Option<R>;
+  /// Multiplicative inverse of `value` modulo `|modulus|` inside working space.
+  fn inv_mod_at_with<const N: usize, const SIGNED: bool, R>(
+    value: &[Self; N],
+    modulus: &[Self; N],
+    place: Work,
+    zero: impl FnOnce() -> R,
+    from_u128_cb: impl FnOnce(u128) -> R,
+    publish: impl FnOnce(&[Self]) -> R,
+  ) -> Option<Option<R>>;
+  /// Writes `|modulus| - 1` for a signed modulus into zeroed `out`.
+  fn signed_mag_minus_one_into<const N: usize>(out: &mut [Self; N], modulus: &[Self; N]);
+  /// Signed modular power for a negative exponent inside working space.
+  fn signed_pow_mod_neg_at_with<const N: usize, R>(
+    base: &[Self; N],
+    exp: &[Self; N],
+    modulus: &[Self; N],
+    place: Work,
+    zero: impl FnOnce() -> R,
+    one: impl FnOnce() -> R,
+    minus_one: impl FnOnce() -> R,
+    from_u128_cb: impl FnOnce(u128) -> R,
+    publish: impl FnOnce(&[Self]) -> R,
+  ) -> Option<Option<R>>;
+  /// Writes a `u128` into zeroed `out`.
+  fn write_u128_into<const N: usize>(out: &mut [Self; N], value: u128);
+  /// Writes four 64-bit words into zeroed `out`.
+  fn write_words4_into<const N: usize>(out: &mut [Self; N], words: [u64; 4]);
 }
 
 /// An array of limbs, `[u8; N]` to `[u128; N]`, the inline storage of a heap storage. The
@@ -403,6 +469,113 @@ macro_rules! array_limbs {
           base, exp, bits, checked, place, publish,
         )
       }
+
+      #[inline]
+      fn exact_division_at_with<const N: usize, const SIGNED: bool, R>(
+        lhs: &[Self; N],
+        rhs: &[Self; N],
+        plan: DivPlan,
+        place: Work,
+        publish: impl FnOnce(&[Self], bool) -> R,
+      ) -> Option<R> {
+        crate::int::unsigned::$layer::exact_division_at_with::<N, SIGNED, R>(
+          lhs, rhs, plan, place, publish,
+        )
+      }
+
+      #[inline]
+      #[track_caller]
+      fn multiple_at_with<const N: usize, const SIGNED: bool, R>(
+        lhs: &[Self; N],
+        rhs: &[Self; N],
+        plan: DivPlan,
+        bits: u32,
+        checked: bool,
+        place: Work,
+        copy_lhs: impl FnOnce() -> R,
+        add_limb: impl FnOnce(Self) -> R,
+        publish: impl FnOnce(&[Self], bool, bool) -> R,
+      ) -> Option<R> {
+        crate::int::unsigned::$layer::multiple_at_with::<N, SIGNED, R>(
+          lhs, rhs, plan, bits, checked, place, copy_lhs, add_limb, publish,
+        )
+      }
+
+      #[inline]
+      fn write_mag_add_limb<const N: usize, const SIGNED: bool>(
+        out: &mut [Self; N],
+        lhs: &[Self; N],
+        plan: DivPlan,
+        delta: Self,
+        bits: u32,
+      ) {
+        crate::int::unsigned::$layer::write_mag_add_limb::<N, SIGNED>(out, lhs, plan, delta, bits);
+      }
+
+      #[inline]
+      fn checked_lcm_at_with<const N: usize, const SIGNED: bool, R>(
+        lhs: &[Self; N],
+        rhs: &[Self; N],
+        bits: u32,
+        place: Work,
+        zero: impl FnOnce() -> R,
+        from_words: impl FnOnce([u64; 4]) -> R,
+        publish: impl FnOnce(&[Self], usize) -> R,
+      ) -> Option<R> {
+        crate::int::unsigned::$layer::checked_lcm_at_with::<N, SIGNED, R>(
+          lhs, rhs, bits, place, zero, from_words, publish,
+        )
+      }
+
+      #[inline]
+      fn inv_mod_at_with<const N: usize, const SIGNED: bool, R>(
+        value: &[Self; N],
+        modulus: &[Self; N],
+        place: Work,
+        zero: impl FnOnce() -> R,
+        from_u128_cb: impl FnOnce(u128) -> R,
+        publish: impl FnOnce(&[Self]) -> R,
+      ) -> Option<Option<R>> {
+        crate::int::unsigned::$layer::inv_mod_at_with::<N, SIGNED, R>(
+          value, modulus, place, zero, from_u128_cb, publish,
+        )
+      }
+
+      #[inline]
+      fn signed_mag_minus_one_into<const N: usize>(out: &mut [Self; N], modulus: &[Self; N]) {
+        crate::int::signed::$layer::mag_minus_one_into::<N>(out, modulus);
+      }
+
+      #[inline]
+      fn signed_pow_mod_neg_at_with<const N: usize, R>(
+        base: &[Self; N],
+        exp: &[Self; N],
+        modulus: &[Self; N],
+        place: Work,
+        zero: impl FnOnce() -> R,
+        one: impl FnOnce() -> R,
+        minus_one: impl FnOnce() -> R,
+        from_u128_cb: impl FnOnce(u128) -> R,
+        publish: impl FnOnce(&[Self]) -> R,
+      ) -> Option<Option<R>> {
+        crate::int::signed::$layer::pow_mod_neg_at_with::<N, R>(
+          base, exp, modulus, place, zero, one, minus_one, from_u128_cb, publish,
+        )
+      }
+
+      #[inline]
+      fn write_u128_into<const N: usize>(out: &mut [Self; N], value: u128) {
+        crate::int::unsigned::$layer::place_group(out, 0, value as u64);
+        crate::int::unsigned::$layer::place_group(out, 64, (value >> 64) as u64);
+      }
+
+      #[inline]
+      fn write_words4_into<const N: usize>(out: &mut [Self; N], words: [u64; 4]) {
+        crate::int::unsigned::$layer::place_group(out, 0, words[0]);
+        crate::int::unsigned::$layer::place_group(out, 64, words[1]);
+        crate::int::unsigned::$layer::place_group(out, 128, words[2]);
+        crate::int::unsigned::$layer::place_group(out, 192, words[3]);
+      }
     }
 
     impl<const N: usize> ArrayRepr for [$limb; N] {}
@@ -651,60 +824,6 @@ fn uint<P: UintCore>(value: P::Inline) -> P {
 #[inline(always)]
 fn int<P: IntCore>(value: P::Inline) -> P {
   P::from_inline(&value, Token::new())
-}
-
-// The quotient and next multiple can still fail after division. Keep the
-// pending inline array out of all paths whose result is decided up front.
-#[inline(never)]
-fn pending_exact<L: ArrayLimb, const N: usize, const SIGNED: bool, T>(
-  lhs: &[L; N],
-  rhs: &[L; N],
-  plan: DivPlan,
-  work: Work,
-  publish: impl FnOnce(&[L; N]) -> T,
-) -> Option<T>
-where
-  [L; N]: ArrayRepr,
-{
-  let mut q = [L::ZERO; N];
-  let flags = <[L; N]>::division_into_at::<SIGNED, true>(
-    Some(&mut q),
-    None,
-    lhs,
-    rhs,
-    plan,
-    DivMode::Truncate,
-    work,
-  );
-  if flags.exact { Some(publish(&q)) } else { None }
-}
-
-#[inline(never)]
-#[track_caller]
-fn pending_multiple<L: ArrayLimb, const N: usize, const SIGNED: bool, T>(
-  lhs: &[L; N],
-  rhs: &[L; N],
-  plan: DivPlan,
-  bits: u32,
-  checked: bool,
-  work: Work,
-  publish: impl FnOnce(&[L; N]) -> T,
-) -> Option<T>
-where
-  [L; N]: ArrayRepr,
-{
-  let mut out = [L::ZERO; N];
-  let flags = <[L; N]>::division_into_at::<SIGNED, true>(
-    None,
-    Some(&mut out),
-    lhs,
-    rhs,
-    plan,
-    DivMode::Multiple,
-    work,
-  );
-  let overflow = <[L; N]>::finish_multiple::<SIGNED>(&mut out, lhs, rhs, bits, plan, flags.exact);
-  crate::int::accept_multiple(Some((&out, overflow)), checked).map(publish)
 }
 
 /// Shared rows of the two cores. `$build` initializes the destination with a repeated
@@ -1265,9 +1384,9 @@ macro_rules! heap_rows {
     fn exact_division_bits(
       &self, rhs: &Self, bits: u32, token: Token,
     ) -> Result<Option<Self>, DivError> {
-      heap_storage!(@short_div $kind, {
+      heap_storage!(@short_late {
         return <[L; N] as $core>::exact_division_bits(self.borrow(), rhs.borrow(), bits, token)
-          .map(|q| q.map(|value| heap_storage!(@div_wrap $kind, $new, value)));
+          .map(|q| q.map(Self::new));
       });
       let (a, b): (&[L; N], &[L; N]) = (self.borrow(), rhs.borrow());
       let plan = <[L; N]>::division_plan::<$signed>(a, b, bits)?;
@@ -1278,18 +1397,30 @@ macro_rules! heap_rows {
             Some(out), None, a, b, plan, DivMode::Truncate, token.place(),
           );
         }).0)),
-        _ => Ok(pending_exact::<L, N, $signed, _>(a, b, plan, token.place(), |out| {
-          <Self as $core>::from_inline(out, Token::new())
-        })),
+        _ => Ok(L::exact_division_at_with::<N, $signed, _>(
+          a,
+          b,
+          plan,
+          token.place(),
+          |limbs, negative| {
+            $build(L::ZERO, |out| {
+              out[..limbs.len()].copy_from_slice(limbs);
+              if negative {
+                L::negate_in_place(out);
+              }
+            })
+            .0
+          },
+        )),
       }
     }
 
     #[inline]
     #[track_caller]
     fn multiple_bits(&self, rhs: &Self, bits: u32, checked: bool, token: Token) -> Option<Self> {
-      heap_storage!(@short_div $kind, {
+      heap_storage!(@short_late {
         return <[L; N] as $core>::multiple_bits(self.borrow(), rhs.borrow(), bits, checked, token)
-          .map(|value| heap_storage!(@div_wrap $kind, $new, value));
+          .map(Self::new);
       });
       let (a, b): (&[L; N], &[L; N]) = (self.borrow(), rhs.borrow());
       let plan = match <[L; N]>::division_plan::<$signed>(a, b, bits) {
@@ -1318,8 +1449,31 @@ macro_rules! heap_rows {
           let overflow = <[L; N]>::finish_multiple::<$signed>(out, a, b, bits, plan, flags.exact);
           debug_assert!(!overflow);
         }).0),
-        _ => pending_multiple::<L, N, $signed, _>(a, b, plan, bits, checked, token.place(),
-          |out| <Self as $core>::from_inline(out, Token::new())),
+        _ => L::multiple_at_with::<N, $signed, _>(
+          a,
+          b,
+          plan,
+          bits,
+          checked,
+          token.place(),
+          || <Self as $core>::from_inline(a, Token::new()),
+          |delta| {
+            $build(L::ZERO, |out| {
+              L::write_mag_add_limb::<N, $signed>(out, a, plan, delta, bits);
+            })
+            .0
+          },
+          |limbs, needs_finish, negative| {
+            $build(L::ZERO, |out| {
+              if needs_finish {
+                L::finish_region_into::<N, $signed>(out, limbs, negative, bits);
+              } else {
+                out[..limbs.len()].copy_from_slice(limbs);
+              }
+            })
+            .0
+          },
+        ),
       }
     }
 
@@ -2255,8 +2409,18 @@ macro_rules! heap_storage {
 
       #[inline]
       fn inv_mod(&self, modulus: &Self, token: Token) -> Option<Option<Self>> {
-        <[L; N] as UintCore>::inv_mod(self.borrow(), modulus.borrow(), token)
-          .map(|inverse| inverse.map(uint))
+        heap_storage!(@short_late {
+          return <[L; N] as UintCore>::inv_mod(self.borrow(), modulus.borrow(), token)
+            .map(|inverse| inverse.map(Self::new));
+        });
+        L::inv_mod_at_with::<N, false, _>(
+          self.borrow(),
+          modulus.borrow(),
+          token.place(),
+          || $zero(),
+          |value| $build(L::ZERO, |out| L::write_u128_into(out, value)).0,
+          |limbs| $build(L::ZERO, |out| out[..limbs.len()].copy_from_slice(limbs)).0,
+        )
       }
 
       #[inline]
@@ -2283,10 +2447,26 @@ macro_rules! heap_storage {
 
       #[inline]
       fn checked_lcm_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
-        match <[L; N] as UintCore>::checked_lcm_bits(self.borrow(), rhs.borrow(), bits, token) {
-          Some(lcm) => Some(uint(lcm)),
-          None => None,
-        }
+        heap_storage!(@short_late {
+          return <[L; N] as UintCore>::checked_lcm_bits(
+            self.borrow(), rhs.borrow(), bits, token,
+          )
+          .map(Self::new);
+        });
+        L::checked_lcm_at_with::<N, false, _>(
+          self.borrow(),
+          rhs.borrow(),
+          bits,
+          token.place(),
+          || $zero(),
+          |words| $build(L::ZERO, |out| L::write_words4_into(out, words)).0,
+          |limbs, at| {
+            $build(L::ZERO, |out| {
+              out[at..at + limbs.len()].copy_from_slice(limbs);
+            })
+            .0
+          },
+        )
       }
 
       #[inline]
@@ -2628,10 +2808,26 @@ macro_rules! heap_storage {
 
       #[inline]
       fn checked_lcm_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
-        match <[L; N] as IntCore>::checked_lcm_bits(self.borrow(), rhs.borrow(), bits, token) {
-          Some(lcm) => Some(uint(lcm)),
-          None => None,
-        }
+        heap_storage!(@short_late {
+          return <[L; N] as IntCore>::checked_lcm_bits(
+            self.borrow(), rhs.borrow(), bits, token,
+          )
+          .map(Self::new);
+        });
+        L::checked_lcm_at_with::<N, true, _>(
+          self.borrow(),
+          rhs.borrow(),
+          bits,
+          token.place(),
+          || $zero(),
+          |words| $build(L::ZERO, |out| L::write_words4_into(out, words)).0,
+          |limbs, at| {
+            $build(L::ZERO, |out| {
+              out[at..at + limbs.len()].copy_from_slice(limbs);
+            })
+            .0
+          },
+        )
       }
 
       #[inline]
@@ -2754,13 +2950,26 @@ macro_rules! heap_storage {
           return None;
         }
         if <[L; N] as IntCore>::is_negative(exp.borrow(), Token::new()) {
-          return <[L; N] as IntCore>::pow_mod(
+          heap_storage!(@short_late {
+            return <[L; N] as IntCore>::pow_mod(
+              self.borrow(),
+              exp.borrow(),
+              modulus.borrow(),
+              token,
+            )
+            .map(|power| power.map(Self::new));
+          });
+          return L::signed_pow_mod_neg_at_with::<N, _>(
             self.borrow(),
             exp.borrow(),
             modulus.borrow(),
-            token,
-          )
-          .map(|power| power.map(int));
+            token.place(),
+            || $zero(),
+            || <Self as IntCore>::one_value(Token::new()),
+            || $build(L::ZERO, |out| L::signed_mag_minus_one_into(out, modulus.borrow())).0,
+            |value| $build(L::ZERO, |out| L::write_u128_into(out, value)).0,
+            |limbs| $build(L::ZERO, |out| out[..limbs.len()].copy_from_slice(limbs)).0,
+          );
         }
         heap_storage!(@short_mod $kind, {
           return <[L; N] as IntCore>::pow_mod(
@@ -2785,8 +2994,18 @@ macro_rules! heap_storage {
 
       #[inline]
       fn inv_mod(&self, modulus: &Self, token: Token) -> Option<Option<Self>> {
-        <[L; N] as IntCore>::inv_mod(self.borrow(), modulus.borrow(), token)
-          .map(|inverse| inverse.map(int))
+        heap_storage!(@short_late {
+          return <[L; N] as IntCore>::inv_mod(self.borrow(), modulus.borrow(), token)
+            .map(|inverse| inverse.map(Self::new));
+        });
+        L::inv_mod_at_with::<N, true, _>(
+          self.borrow(),
+          modulus.borrow(),
+          token.place(),
+          || $zero(),
+          |value| $build(L::ZERO, |out| L::write_u128_into(out, value)).0,
+          |limbs| $build(L::ZERO, |out| out[..limbs.len()].copy_from_slice(limbs)).0,
+        )
       }
 
       #[inline]
