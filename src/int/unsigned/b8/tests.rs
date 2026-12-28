@@ -499,26 +499,28 @@ fn sources_dirty_destinations() {
               crate::int::unsigned::$mod_name::read_bytes::<0>(bytes, be, fill)
             );
           }
+          let empty = [0 as $limb; 0];
           assert_eq!(
             crate::int::unsigned::$mod_name::wrapping_read_bytes::<0>(bytes, be, 0),
-            []
+            empty
           );
           assert_eq!(
             crate::int::signed::$mod_name::wrapping_read_bytes::<0>(bytes, be, 0),
-            []
+            empty
           );
           assert_eq!(
             crate::int::unsigned::$mod_name::saturating_read_bytes::<0>(bytes, be, 0),
-            []
+            empty
           );
           assert_eq!(
             crate::int::signed::$mod_name::saturating_read_bytes::<0>(bytes, be, 0),
-            []
+            empty
           );
         }
       }
       for limbs in [&[][..], &[0 as $limb], &[1], &[<$limb>::MAX]] {
-        let mut out = [0 as $limb; 0];
+        let empty = [0 as $limb; 0];
+        let mut out = empty;
         crate::int::unsigned::$mod_name::read_limbs_into::<0>(&mut out, limbs, 0);
         assert_eq!(
           out,
@@ -526,11 +528,11 @@ fn sources_dirty_destinations() {
         );
         assert_eq!(
           crate::int::unsigned::$mod_name::saturating_read_limbs::<0>(limbs, 0),
-          []
+          empty
         );
         assert_eq!(
           crate::int::signed::$mod_name::saturating_read_limbs::<0>(limbs, 0),
-          []
+          empty
         );
       }
       for is_signed in [false, true] {
