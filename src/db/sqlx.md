@@ -48,8 +48,8 @@ The macros `query!` and `query_as!` know no type of another crate, so a statemen
 
 - `SELECT balance AS "balance: _"` takes the type of the field of the struct that `query_as!` fills.
   `sqlx` still checks the type of the column.
-- `SELECT balance AS "balance: Balance"` names the type, for `query!` too. `sqlx` then leaves out its
-  own check, and this crate looks at the type of each value: another one is
+- `SELECT balance AS "balance: Balance"` names the type, for `query!` too. `sqlx` then leaves out
+  its own check, and this crate looks at the type of each value: another one is
   [`UnexpectedType`](DbError::UnexpectedType).
 - One line in `sqlx.toml` names the type of a column for every statement, without `sqlx`'s own check
   too. The file needs the feature `sqlx-toml` of `sqlx`:

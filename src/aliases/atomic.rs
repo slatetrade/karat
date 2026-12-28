@@ -17,8 +17,8 @@ macro_rules! atomic_aliases {
   )+};
 }
 
-/// Writes the aliases of the widths that a cell holds. A row is the cell's native integer, the gate,
-/// and the crate and the name of the cell.
+/// Writes the aliases of the widths that a cell holds. A row is the cell's native integer, the
+/// gate, and the crate and the name of the cell.
 macro_rules! cell_aliases {
   (@portable $uint:ident $ucell:ident, $int:ident $icell:ident) => {
     cell_aliases!($uint (feature = "portable-atomic") "`portable-atomic`" $ucell);

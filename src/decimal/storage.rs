@@ -573,7 +573,9 @@ macro_rules! storage_decimal {
       ///
       #[doc = concat!("type D = Decimal<U1, U1, ", stringify!($repr), ">;")]
       ///
-      /// for text in ["2.5", "+2.5", "02.50", "25e-1", "0.25E+1", ".25e1", "2_5e-1", "250_000e-5"] {
+      /// for text in [
+      ///   "2.5", "+2.5", "02.50", "25e-1", "0.25E+1", ".25e1", "2_5e-1", "250_000e-5"
+      /// ] {
       #[doc = concat!("  assert_eq!(D::parse(text)?", storage_decimal!(@coeff $kind "25"), ");")]
       /// }
       #[doc = concat!("assert_eq!(D::parse(\"-5.\")?", storage_decimal!(@coeff $kind "-50"), ");")]
@@ -971,7 +973,9 @@ macro_rules! storage_decimal {
       ///
       #[doc = concat!("type D = Decimal<U1, U1, ", stringify!($repr), ">;")]
       ///
-      /// for text in ["2.5", "+2.5", "02.50", "25e-1", "0.25E+1", ".25e1", "2_5e-1", "250_000e-5"] {
+      /// for text in [
+      ///   "2.5", "+2.5", "02.50", "25e-1", "0.25E+1", ".25e1", "2_5e-1", "250_000e-5"
+      /// ] {
       #[doc = concat!("  assert_eq!(D::parse(text)?", storage_decimal!(@coeff $kind "25"), ");")]
       /// }
       /// assert_eq!(D::parse("+0e5")?, D::ZERO);
@@ -1464,8 +1468,8 @@ macro_rules! storage_decimal {
         Self::round_apart(convert::of_f128(value), mode)
       }
 
-      /// Converts the exact binary value of `value`, a float of any format, rounded once with `mode`
-      /// to the fraction digits of the type. It is generic, so it is not `const`:
+      /// Converts the exact binary value of `value`, a float of any format, rounded once with
+      /// `mode` to the fraction digits of the type. It is generic, so it is not `const`:
       /// [`round_from_f128`](Self::round_from_f128) converts any [`Float`](crate::Float) in a
       /// constant, through its `to_f128`, which is exact.
       ///

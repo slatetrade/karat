@@ -77,16 +77,14 @@ where
 fn assert_wrong_type_to_sql<T: ToSql>(value: &T, ty: &Type) {
   assert!(!<T as ToSql>::accepts(ty));
   let mut out = BytesMut::new();
-  let err_checked = value
-    .to_sql_checked(ty, &mut out)
-    .err()
-    .expect("expected WrongType from to_sql_checked");
+  let Err(err_checked) = value.to_sql_checked(ty, &mut out) else {
+    panic!("expected WrongType from to_sql_checked");
+  };
   assert!(err_checked.is::<WrongType>());
   out.clear();
-  let err_direct = value
-    .to_sql(ty, &mut out)
-    .err()
-    .expect("expected WrongType from to_sql");
+  let Err(err_direct) = value.to_sql(ty, &mut out) else {
+    panic!("expected WrongType from to_sql");
+  };
   assert!(err_direct.is::<WrongType>());
 }
 
@@ -513,10 +511,9 @@ fn an_integer_beyond_the_range_of_numeric_does_not_encode() {
   // `2^524288 - 1` has 157827 digits, and a `NUMERIC` holds 131072 before its point.
   let huge = <Uint<U524288, Box<[u64; 8192]>> as FixedInteger>::max_value();
   let mut out = BytesMut::new();
-  let error = huge
-    .to_sql_checked(&Type::NUMERIC, &mut out)
-    .err()
-    .expect("expected Overflow");
+  let Err(error) = huge.to_sql_checked(&Type::NUMERIC, &mut out) else {
+    panic!("expected Overflow");
+  };
   assert_eq!(error.downcast_ref::<DbError>(), Some(&DbError::OutOfRange));
   assert!(out.is_empty());
 }
@@ -557,10 +554,9 @@ fn scaled_decimal_postgres_types() {
   // Scale above PostgreSQL's 16383 wire limit fails with `DbError::ScaleTooLarge`.
   let too_wide_scale = Scaled::new(dec!(1.25 as D10x4), 0x4000);
   let mut out = BytesMut::new();
-  let err = too_wide_scale
-    .to_sql_checked(&Type::NUMERIC, &mut out)
-    .err()
-    .expect("expected ScaleTooLarge");
+  let Err(err) = too_wide_scale.to_sql_checked(&Type::NUMERIC, &mut out) else {
+    panic!("expected ScaleTooLarge");
+  };
   assert_eq!(err.downcast_ref::<DbError>(), Some(&DbError::ScaleTooLarge));
 
   // Strict decode rejects precision loss and wrong types.
@@ -839,7 +835,9 @@ fn texts_of_floats_on_the_wire() {
 
   let mut out = BytesMut::new();
   let nan = CanonicalText(f128::NAN).to_sql_checked(&Type::TEXT, &mut out);
-  let error = nan.err().expect("a NaN has no text");
+  let Err(error) = nan else {
+    panic!("a NaN has no text");
+  };
   assert_eq!(DbError::find(&*error), Some(DbError::NotANumber));
   assert!(out.is_empty());
 }

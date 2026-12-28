@@ -186,7 +186,7 @@ pub(super) const F128_VALUES: ValuePatterns = ValuePatterns {
   min_positive_subnormal: 1,
   max_subnormal: 0x0000_ffff_ffff_ffff_ffff_ffff_ffff_ffff,
   epsilon: 0x3f8f << 112,
-  nan: Some(0x7fff_8 << 108),
+  nan: Some(0x7fff_8000 << 96),
   infinity: Some(0x7fff << 112),
   neg_infinity: Some(0xffff << 112),
 };
@@ -304,6 +304,10 @@ where
   let default = Float::<E, M, C, R>::default();
   assert_eq!(bits(&default), bits(&Float::<E, M, C, R>::ZERO));
   let copied = Float::<E, M, C, R>::MAX;
+  #[expect(
+    clippy::clone_on_copy,
+    reason = "an implicit copy would skip the float's Clone implementation"
+  )]
   let cloned = copied.clone();
   assert_eq!(bits(&cloned), bits(&copied));
   let mut target = Float::<E, M, C, R>::ZERO;

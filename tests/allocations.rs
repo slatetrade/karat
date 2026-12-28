@@ -3200,8 +3200,8 @@ macro_rules! heap_decimal {
       assert!(allocates!(0, 0; Heap::round_from_f64(1e300, mode)).is_err());
       assert!(allocates!(0, 0; Heap::from_f64_shortest(1e300, mode)).is_err());
       assert!(allocates!(0, 0; <Heap as DecimalFloat>::from_f64_shortest(1e300, mode)).is_err());
-      // Every finite `f32` is below `10^39`, which 58 integral digits hold: only a value that is not
-      // finite fails here, and a finite one above the ten integral digits of `HeapNarrow`.
+      // Every finite `f32` is below `10^39`, which 58 integral digits hold: only a value that is
+      // not finite fails here, and a finite one above the ten integral digits of `HeapNarrow`.
       assert!(allocates!(0, 0; Heap::from_f32_shortest(f32::NEG_INFINITY, mode)).is_err());
       assert!(allocates!(0, 0; HeapNarrow::round_from_f32(1e38, mode)).is_err());
       assert!(allocates!(0, 0; HeapNarrow::from_f32_shortest(1e38, mode)).is_err());
@@ -4583,8 +4583,8 @@ mod working_space {
 
   /// `Wrapping` and `Saturating` pass `Token::with_heap(R::HEAP)` on every `*`, `/`, `%` and
   /// `Product`: `Box` storages spill working space above `WORK_STACK` even without `small-stack`
-  /// (including under `--cfg karat_work_stack = "0"` and at 65536 bits), while inline storages spill
-  /// only under `small-stack`.
+  /// (including under `--cfg karat_work_stack = "0"` and at 65536 bits), while inline storages
+  /// spill only under `small-stack`.
   #[test]
   fn wrapper_working_space() {
     // 4096-bit `*`, `*=`, `Product` and `pow` on `Box`. A product of 32 limbs by 32, and of the 63

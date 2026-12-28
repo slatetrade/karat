@@ -36,7 +36,8 @@ mod sealed {
   };
 
   /// Seals the float traits: only `Float`, `f32` and `f64` implement them. It gives the conversions
-  /// of slices the format and the bits of an element, and the decimals the shortest text of a value.
+  /// of slices the format and the bits of an element,
+  /// and the decimals the shortest text of a value.
   pub trait Sealed: Sized {
     /// The format.
     type Format: Spec;

@@ -246,8 +246,8 @@ pub(crate) const fn hex_str_panic(err: ParseBytesError) -> ! {
   }
 }
 
-/// Returns `true` if the canonical big-endian wire bytes `bytes` of a value of `bits` bits set a bit
-/// at or above `bits`, which only the first byte of a partial width can.
+/// Returns `true` if the canonical big-endian wire bytes `bytes` of a value of `bits` bits set a
+/// bit at or above `bits`, which only the first byte of a partial width can.
 #[inline]
 pub(crate) const fn sets_unused_bits(bytes: &[u8], bits: u32) -> bool {
   let rem = bits % 8;

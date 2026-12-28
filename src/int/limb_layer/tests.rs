@@ -6370,9 +6370,9 @@ macro_rules! limb_layer_tests {
       }
     }
 
-    /// `extended_gcd` of a multiple and its divisor, in both orders, and of a value with itself, for
-    /// `2^65536 - 1` and its divisors `2^32768 - 1`, `(2^65536 - 1) / 3` and 1, and for the even
-    /// `(2^30000 - 1) * 2^50` and its divisor `(2^10000 - 1) * 2^3`: in each form against
+    /// `extended_gcd` of a multiple and its divisor, in both orders, and of a value with itself,
+    /// for `2^65536 - 1` and its divisors `2^32768 - 1`, `(2^65536 - 1) / 3` and 1, and for the
+    /// even `(2^30000 - 1) * 2^50` and its divisor `(2^10000 - 1) * 2^3`: in each form against
     /// `num-integer`, and the limb products of the reconstruction, which `bezout_cost` counts.
     /// With the multiple as `lhs`, the steps track its coefficient, which is zero, so that the
     /// second coefficient is 1 and the reconstruction is skipped: it would run Hensel's division of
@@ -6668,9 +6668,9 @@ macro_rules! limb_layer_tests {
       }
     }
 
-    /// What `euclid_invert` returns for `value` modulo `modulus`, the larger one, and the two values
-    /// and the two magnitudes that it leaves, called as `invert_into` calls it but for the limbs of
-    /// the magnitudes from `from` up, which start as `above` and not as zeros.
+    /// What `euclid_invert` returns for `value` modulo `modulus`, the larger one, and the two
+    /// values and the two magnitudes that it leaves, called as `invert_into` calls it but for the
+    /// limbs of the magnitudes from `from` up, which start as `above` and not as zeros.
     fn euclid_invert_under(
       above: [Limb; 2],
       from: usize,
@@ -6694,9 +6694,9 @@ macro_rules! limb_layer_tests {
       (odd, [a, b], [x, y])
     }
 
-    /// The steps of `inv_mod` run over the limbs that the magnitudes of the cosequence have reached,
-    /// and over none above: Lehmer's at `THRESHOLDS`, and the half-GCD ones, which `extended_gcd`
-    /// takes too, at lowered thresholds. The noise and the values are those of
+    /// The steps of `inv_mod` run over the limbs that the magnitudes of the cosequence have
+    /// reached, and over none above: Lehmer's at `THRESHOLDS`, and the half-GCD ones, which
+    /// `extended_gcd` takes too, at lowered thresholds. The noise and the values are those of
     /// `the_cosequence_runs_over_the_limbs_of_its_magnitudes`. A half-GCD step runs over one limb
     /// more than the longer magnitude and the longest entry of its matrix have together, which for
     /// these values is at most two more than the next magnitude has.

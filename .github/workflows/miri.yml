@@ -1,22 +1,7 @@
 name: Miri
 
+# The whole library takes many hours, so it runs by hand and once a month.
 on:
-  push:
-    branches:
-      - main
-    paths-ignore:
-      - 'README'
-      - 'COPYRIGHT'
-      - 'LICENSE-*'
-      - '**.md'
-      - '**.txt'
-  pull_request:
-    paths-ignore:
-      - 'README'
-      - 'COPYRIGHT'
-      - 'LICENSE-*'
-      - '**.md'
-      - '**.txt'
   workflow_dispatch:
   schedule:
     - cron: "0 1 1 * *"

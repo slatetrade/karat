@@ -328,7 +328,7 @@ fn invalid_orderings_panic() {
       catch_unwind(AssertUnwindSafe(|| atom.try_update(
         Ordering::SeqCst,
         order,
-        |v| Some(v)
+        Some
       )))
       .is_err()
     );

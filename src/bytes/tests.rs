@@ -1953,7 +1953,8 @@ fn heap_storages_semantics() {
 
 #[test]
 fn each_parse_bytes_error_answers_its_own_predicate_alone() {
-  let cases: [(ParseBytesError, fn(&ParseBytesError) -> bool); 4] = [
+  type Case = (ParseBytesError, fn(&ParseBytesError) -> bool);
+  let cases: [Case; 4] = [
     (ParseBytesError::Prefix, ParseBytesError::is_prefix),
     (ParseBytesError::Length, ParseBytesError::is_length),
     (
@@ -1971,7 +1972,8 @@ fn each_parse_bytes_error_answers_its_own_predicate_alone() {
 
 #[test]
 fn each_try_from_slice_error_answers_its_own_predicate_alone() {
-  let cases: [(TryFromSliceError, fn(&TryFromSliceError) -> bool); 2] = [
+  type Case = (TryFromSliceError, fn(&TryFromSliceError) -> bool);
+  let cases: [Case; 2] = [
     (TryFromSliceError::Length, TryFromSliceError::is_length),
     (TryFromSliceError::Overflow, TryFromSliceError::is_overflow),
   ];

@@ -21,8 +21,8 @@ usage() {
 [ "$#" -eq 1 ] || usage
 
 # `async-graphql` (7.2.1) does not compile on the nightly of these jobs: "lifetime bound not
-# satisfied" in its own code (rust-lang/rust#100013). It compiles on stable, and karat's GraphQL code
-# has no `unsafe` for a sanitizer to check. So every other feature is on, until the dependency
+# satisfied" in its own code (rust-lang/rust#100013). It compiles on stable, and karat's GraphQL
+# code has no `unsafe` for a sanitizer to check. So every other feature is on, until the dependency
 # compiles there again.
 features=$(ci/features.sh async-graphql)
 cargo_args=()
@@ -35,10 +35,10 @@ case "$1" in
     export ASAN_OPTIONS="detect_odr_violation=0 detect_leaks=0"
     ;;
 
-  # The memory and thread sanitizers build the standard library too, and run on optimized code: built
-  # without optimization, the memory sanitizer's build of the long exhaustive arithmetic tests uses
-  # ever more stack as they run, and exhausts even a 64 MiB thread stack. Optimization level 1 keeps
-  # the debug assertions and the overflow checks of the test profile.
+  # The memory and thread sanitizers build the standard library too, and run on optimized code:
+  # built without optimization, the memory sanitizer's build of the long exhaustive arithmetic tests
+  # uses ever more stack as they run, and exhausts even a 64 MiB thread stack. Optimization level 1
+  # keeps the debug assertions and the overflow checks of the test profile.
   memory | thread)
     cargo_args=(-Zbuild-std)
     ;;

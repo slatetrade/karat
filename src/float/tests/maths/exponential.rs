@@ -201,8 +201,8 @@ fn check_first<const N: usize>(mant: [u64; N], exp2: i64) {
   }
 }
 
-/// Arguments next to the steps of the tables and to multiples of `ln(2)`, where a step or a multiple
-/// changes, at the threshold of the series near zero, and anywhere.
+/// Arguments next to the steps of the tables and to multiples of `ln(2)`, where a step or a
+/// multiple changes, at the threshold of the series near zero, and anywhere.
 fn check_first_evaluations<const N: usize>(seed: u64) {
   let count = match tier() {
     Tier::Full => 1usize << 12,

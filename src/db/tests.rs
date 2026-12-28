@@ -334,7 +334,8 @@ fn each_error_has_one_sentence() {
 
 #[test]
 fn each_error_variant_answers_its_own_predicate_alone() {
-  let cases: [(DbError, fn(&DbError) -> bool); 12] = [
+  type Case = (DbError, fn(&DbError) -> bool);
+  let cases: [Case; 12] = [
     (DbError::UnexpectedType, DbError::is_unexpected_type),
     (DbError::Malformed, DbError::is_malformed),
     (DbError::NotCanonical, DbError::is_not_canonical),

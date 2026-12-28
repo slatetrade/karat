@@ -26,7 +26,8 @@ pub(super) const MAX_DIGITS: usize = 36;
 /// The bytes of the longest exponent, `e-4966`.
 pub(super) const EXPONENT_LEN: usize = 6;
 
-/// The shortest decimal of a number, `digits * 10^exponent`, without zeros at the end of its digits.
+/// The shortest decimal of a number, `digits * 10^exponent`,
+/// without zeros at the end of its digits.
 #[derive(Clone, Copy)]
 pub struct Shortest {
   pub(crate) digits: u128,
@@ -258,8 +259,8 @@ impl<'a, 'b> Rounded<'a, 'b> {
     (chunk, read)
   }
 
-  /// Returns `true` if what follows the digits read, all that are wanted or all that the number has,
-  /// rounds them up. `odd` is the parity of the last one.
+  /// Returns `true` if what follows the digits read, all that are wanted or all that the number
+  /// has, rounds them up. `odd` is the parity of the last one.
   fn rounds_up(&mut self, odd: bool) -> bool {
     match self.digits.compare_half() {
       Ordering::Less => false,
@@ -387,8 +388,8 @@ fn write_at(
   }
 }
 
-/// [`write_at`] in the buffer for every number, which takes 2 KiB of the stack: in a function of its
-/// own, so that no other text takes them.
+/// [`write_at`] in the buffer for every number, which takes 2 KiB of the stack: in a function of
+/// its own, so that no other text takes them.
 #[inline(never)]
 fn write_long(
   f: &mut Formatter<'_>,
@@ -459,13 +460,8 @@ fn write<F: Spec>(bits: u128, notation: Notation, f: &mut Formatter<'_>) -> fmt:
     };
   }
   let Shortest { digits, exponent } = shortest_of::<F>(bits);
-  // Zeros, for those at the start of the lower half.
-  let mut buffer = [b'0'; MAX_DIGITS];
-  let (high, low) = split(digits);
-  let mut start = int::u64::write_digits(low, &mut buffer);
-  if high != 0 {
-    start = int::u64::write_digits(high, &mut buffer[..MAX_DIGITS - CHUNK as usize]);
-  }
+  let mut buffer = [0; MAX_DIGITS];
+  let start = int::u128::write_digits(digits, &mut buffer);
   let digits = ascii(&buffer[start..])?;
   // The exponent of the first digit.
   let first = digits.len() as i32 - 1 + exponent;

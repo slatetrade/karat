@@ -1,6 +1,6 @@
-//! karat's atomics of 48, 64 and 100 bits against native arithmetic. On a target whose core stops at
-//! 32 bits, such as 32-bit PowerPC, all of them are in `portable-atomic`'s cells; elsewhere those of
-//! 48 and 64 bits are in core's, and the same tests check themselves.
+//! karat's atomics of 48, 64 and 100 bits against native arithmetic. On a target whose core stops
+//! at 32 bits, such as 32-bit PowerPC, all of them are in `portable-atomic`'s cells; elsewhere
+//! those of 48 and 64 bits are in core's, and the same tests check themselves.
 
 use std::{
   collections::HashSet,
@@ -225,7 +225,8 @@ fn left<T>(x: T, v: T) -> [T; 6]
 where
   T: AtomicValue + BinaryFloat + Add<Output = T> + Sub<Output = T>,
 {
-  let steps: [fn(&Atomic<T>, T) -> T; 6] = [
+  type FloatStep<T> = fn(&Atomic<T>, T) -> T;
+  let steps: [FloatStep<T>; 6] = [
     |atomic, v| atomic.fetch_add(v, AcqRel),
     |atomic, v| atomic.fetch_sub(v, AcqRel),
     |atomic, v| atomic.fetch_max(v, AcqRel),

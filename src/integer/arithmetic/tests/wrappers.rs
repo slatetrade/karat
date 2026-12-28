@@ -472,7 +472,8 @@ fn zero_one_and_two_bit_edges() {
   let shifts0 = [0u32, 1, 64, u32::MAX];
   type U0Native = Uint<U0, u8>;
   type I0Native = Int<U0, i8>;
-  for (uz, iz) in [(u0::ZERO, i0::ZERO)] {
+  {
+    let (uz, iz) = (u0::ZERO, i0::ZERO);
     check_unsigned_pair(&uz, &uz, &shifts0);
     check_signed_pair(&iz, &iz, &shifts0);
     check_unsigned_inherents(&uz, &shifts0);

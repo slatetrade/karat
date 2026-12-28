@@ -4507,40 +4507,23 @@ macro_rules! limb_layer {
 
     const fn write_digits_owned<const N: usize>(mut value: [Limb; N], buf: &mut [u8]) -> usize {
       let mut start = buf.len();
-      // `10^MAX_STEP` as the division takes it, with its reciprocal, a constant.
       let (d, shift, v) = POW10_RECIPROCALS[MAX_STEP as usize - 1];
-      // Divides off `MAX_STEP` digits at a time, least significant first.
-      loop {
-        let (quotient, mut chunk) =
-          div_rem_limb_by(&value, significant_limbs(&value), d, shift, v);
+      let mut len = significant_limbs(&value);
+      // Two significant limbs exceed TEN_POW, so every remainder here
+      // has a nonzero quotient above it and needs all MAX_STEP places.
+      while len > 1 {
+        let (quotient, chunk) = div_rem_limb_by(&value, len, d, shift, v);
         value = quotient;
-        if is_zero(&value) {
-          // The most significant chunk, without leading zeros.
-          loop {
-            start -= 1;
-            buf[start] = b'0' + (chunk % 10) as u8;
-            chunk /= 10;
-            if chunk == 0 {
-              return start;
-            }
-          }
-        }
-        // Every lower group has MAX_STEP digits. Taking pairs halves
-        // the chain of dependent divisions and preserves internal zeros.
-        let mut pairs = MAX_STEP / 2;
-        while pairs != 0 {
-          start -= 2;
-          let pair = output::DECIMAL_PAIRS[(chunk % 100) as usize];
-          buf[start] = pair[0];
-          buf[start + 1] = pair[1];
-          chunk /= 100;
-          pairs -= 1;
-        }
-        if !MAX_STEP.is_multiple_of(2) {
-          start -= 1;
-          buf[start] = b'0' + chunk as u8;
+        len = significant_limbs(&value);
+        let mut first = $crate::int::$limb::write_digits(chunk, buf.split_at_mut(start).0);
+        start -= MAX_STEP as usize;
+        while first > start {
+          first -= 1;
+          buf[first] = b'0';
         }
       }
+      let top = if len == 0 { 0 } else { value[0] };
+      $crate::int::$limb::write_digits(top, buf.split_at_mut(start).0)
     }
 
     /// `value * scale + chunk`. Requires a representable result.
@@ -4567,17 +4550,28 @@ macro_rules! limb_layer {
       let mut scale: Limb = 1;
       let mut i = start;
       while i < end {
-        let byte = bytes[i];
-        if byte.is_ascii_digit() {
+        if const { Limb::BITS >= 64 }
+          && scale <= const { (TEN_POW as u128 / 100_000_000) as Limb }
+          && end - i >= 8
+          && let Some(group) = input::decimal_eight_at(bytes, i)
+        {
+          chunk = chunk * (100_000_000u32 as Limb) + group as Limb;
+          scale *= 100_000_000u32 as Limb;
+          i += 8;
+        } else {
+          let byte = bytes[i];
+          i += 1;
+          if !byte.is_ascii_digit() {
+            continue;
+          }
           chunk = chunk * 10 + (byte - b'0') as Limb;
           scale *= 10;
-          if scale == TEN_POW {
-            value = append(&value, scale, chunk);
-            chunk = 0;
-            scale = 1;
-          }
         }
-        i += 1;
+        if scale == TEN_POW {
+          value = append(&value, scale, chunk);
+          chunk = 0;
+          scale = 1;
+        }
       }
       append(&value, scale, chunk)
     }
@@ -9027,9 +9021,9 @@ macro_rules! limb_layer {
     /// The matrix `m` has no negative entry and determinant one, `(a; b) = m * (a'; b')`, so that
     /// `x * b + y * a` stays the other operand and `x` and `y` still have as many limbs as it has.
     /// Two equal values end in the order that Euclid's algorithm leaves them, which the matrix
-    /// tells: only its coefficients have the bounds of `bezout_coefficients`. Requires `an` limbs of
-    /// `a` and of `b`, zero above the second value, and `coseq_hgcd_step_need_upto` of `step_work`
-    /// for the larger of `an` and the limbs of `x`.
+    /// tells: only its coefficients have the bounds of `bezout_coefficients`. Requires `an` limbs
+    /// of `a` and of `b`, zero above the second value, and `coseq_hgcd_step_need_upto` of
+    /// `step_work` for the larger of `an` and the limbs of `x`.
     const fn extended_gcd_long_steps(
       a: &mut [Limb],
       b: &mut [Limb],
@@ -11888,8 +11882,8 @@ macro_rules! limb_layer {
       if n < THRESHOLDS.hensel_halves { 0 } else { 3 }
     }
 
-    /// The inverse of the odd `value` modulo `2^bits`, by `invert_odd` in the array that it returns,
-    /// with the scratch in `work`. Requires `1 <= bits <= B * N` and `value < 2^bits`.
+    /// The inverse of the odd `value` modulo `2^bits`, by `invert_odd` in the array that it
+    /// returns, with the scratch in `work`. Requires `1 <= bits <= B * N` and `value < 2^bits`.
     const fn inv_ring_in<const N: usize>(
       value: &[Limb; N],
       bits: u32,
@@ -13143,8 +13137,8 @@ macro_rules! limb_layer {
       more.saturating_mul(other) >= 16 && more.saturating_mul(8) >= mn
     }
 
-    /// At least the limbs of working space that `mul_mod_into` takes for nonzero operands of `la` and
-    /// `lb` significant limbs and a modulus of `mn`. It saturates.
+    /// At least the limbs of working space that `mul_mod_into` takes for nonzero operands of `la`
+    /// and `lb` significant limbs and a modulus of `mn`. It saturates.
     ///
     /// For operands that multiply as they are, the product and its scratch, or the reduction of any
     /// product of these lengths. Where `reduces_first` holds, the division that reduces the longer
@@ -13237,9 +13231,9 @@ macro_rules! limb_layer {
     /// computed in `work` of at least `mul_mod_need(lhs.len(), rhs.len(), modulus.len(), t)` limbs.
     ///
     /// The operands multiply into the low limbs of `work`, where the wide product is reduced in
-    /// place. Where `reduces_first` holds, those longer than the modulus are reduced before, so that
-    /// the product costs what the modulus's length makes it and not what theirs do: the residue of
-    /// the longer one is in `out`, and that of the other at the end of `work`.
+    /// place. Where `reduces_first` holds, those longer than the modulus are reduced before, so
+    /// that the product costs what the modulus's length makes it and not what theirs do: the
+    /// residue of the longer one is in `out`, and that of the other at the end of `work`.
     const fn mul_mod_into<const SIGNED: bool>(
       out: &mut [Limb],
       lhs: MagSlice<'_, SIGNED>,
@@ -13611,8 +13605,8 @@ macro_rules! limb_layer {
       out
     }
 
-    /// `lhs + rhs`, or `lhs - rhs` where `SUB`, modulo `modulus`, into `out`, of as many limbs, when
-    /// `add_mod_need` is positive, computed in `work` of at least that many limbs.
+    /// `lhs + rhs`, or `lhs - rhs` where `SUB`, modulo `modulus`, into `out`, of as many limbs,
+    /// when `add_mod_need` is positive, computed in `work` of at least that many limbs.
     const fn add_sub_into<const SIGNED: bool, const SUB: bool>(
       out: &mut [Limb],
       lhs: MagSlice<'_, SIGNED>,
@@ -13889,8 +13883,8 @@ macro_rules! limb_layer {
 
     /// The limbs of working space that `inv_mod_in` takes for a value of `lv` significant limbs and
     /// a modulus of `lm` (`lm >= 1`): those of the division that reduces the value into the result,
-    /// or one magnitude of the cosequence, of `lm` limbs, and those of the steps, `5 * lm + 2` below
-    /// the thresholds of the products and of the halves and `7 * lm` from them. The other
+    /// or one magnitude of the cosequence, of `lm` limbs, and those of the steps, `5 * lm + 2`
+    /// below the thresholds of the products and of the halves and `7 * lm` from them. The other
     /// magnitude is in the result. It saturates.
     pub(crate) const fn inv_mod_need(lv: usize, lm: usize, t: Thresholds) -> usize {
       larger(
@@ -13934,8 +13928,9 @@ macro_rules! limb_layer {
     /// Inverts the value of `b`, not zero, modulo that of `a`, above it and as long as `x`, both
     /// with zeros above them: by the half-GCD steps of `extended_gcd_long_steps`, where `LONG`, and
     /// those of `extended_gcd_steps`, which track the coefficient of `b` from the magnitudes 0 in
-    /// `x` and 1 in `y`. Leaves the magnitude of the inverse in `x` and returns whether the count of
-    /// all the steps is odd, and the inverse positive, or `None` if the two have a common factor.
+    /// `x` and 1 in `y`. Leaves the magnitude of the inverse in `x` and returns whether the count
+    /// of all the steps is odd, and the inverse positive,
+    /// or `None` if the two have a common factor.
     const fn euclid_invert<const LONG: bool>(
       x: &mut [Limb],
       y: &mut [Limb],
@@ -13960,8 +13955,8 @@ macro_rules! limb_layer {
 
     /// The inverse of the magnitude of `value` modulo `2^bits` (`bits >= 1`), into the low limbs of
     /// `out`, zero at the start, as `invert_into` returns it, or `None` for an even value, as zero
-    /// is: by `invert_odd` on the limbs of the magnitude that count, which a negative value takes as
-    /// a copy in `work`.
+    /// is: by `invert_odd` on the limbs of the magnitude that count, which a negative value takes
+    /// as a copy in `work`.
     const fn invert_modulo_power_of_two<const SIGNED: bool>(
       out: &mut [Limb],
       value: MagSlice<'_, SIGNED>,
@@ -17451,8 +17446,8 @@ macro_rules! limb_layer {
     }
 
     /// At least the limbs of working space that `pow_mod_in` touches for `exp`, not zero, and
-    /// `|modulus| >= 2` with `t_bits` trailing zeros: the larger of what the inverse that a negative
-    /// `exp` raises takes and what `power_into` does. It saturates.
+    /// `|modulus| >= 2` with `t_bits` trailing zeros: the larger of what the inverse that a
+    /// negative `exp` raises takes and what `power_into` does. It saturates.
     const fn pow_mod_need(
       base: $unsigned::MagSlice<'_, true>,
       exp: $unsigned::MagSlice<'_, true>,
@@ -18242,7 +18237,8 @@ macro_rules! limb_layer {
       $unsigned::place_magnitude_signed(rounded, bits)
     }
 
-    /// The integer of `rounded` in two's complement. Requires it to be in the range of `B * N` bits.
+    /// The integer of `rounded` in two's complement.
+    /// Requires it to be in the range of `B * N` bits.
     #[inline]
     pub(crate) const fn place_wide<const N: usize>(rounded: Rounded<u128>) -> [Limb; N] {
       if !rounded.negative || const { N <= (1024 / Limb::BITS) as usize } {

@@ -161,9 +161,9 @@ pub(super) mod wide {
     bits
   }
 
-  /// `factor * power / 2^shift`, for a `power` of [`power`], rounded to odd: the integer below, with
-  /// its lowest bit set unless the product with the exact power is that integer. Requires a factor
-  /// below `2^115` and `252 <= shift <= 255`.
+  /// `factor * power / 2^shift`, for a `power` of [`power`], rounded to odd: the integer below,
+  /// with its lowest bit set unless the product with the exact power is that integer. Requires a
+  /// factor below `2^115` and `252 <= shift <= 255`.
   #[inline]
   pub(in crate::float) const fn scale(factor: u128, power: &[u64; 4], shift: u32) -> u128 {
     let product = multiply(factor, power);

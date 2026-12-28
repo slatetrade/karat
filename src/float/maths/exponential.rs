@@ -18,7 +18,8 @@ const fn ln_10<const N: usize>() -> Approx<N> {
   Approx::from_const(&consts::LN_10_MANT, consts::LN_10_EXP2, N)
 }
 
-/// A power whose exponent is a NaN, a zero or an infinity: that NaN, one, and an infinity or a zero.
+/// A power whose exponent is a NaN, a zero or an infinity: that NaN,
+/// one, and an infinity or a zero.
 const fn power_special(x: &Unpacked) -> Option<Value> {
   Some(Value::Number(match x.category {
     FpCategory::Zero => number(false, 1, 0, false),
@@ -104,8 +105,8 @@ pub(in crate::float) const fn exp2_at<const N: usize>(x: Unpacked) -> Approx<N> 
   if value.is_zero {
     return one().shl_exp(below);
   }
-  // Next below an integer, the difference can have more bits than `N` limbs hold: its lowest is that
-  // of `x`.
+  // Next below an integer, the difference can have more bits than `N` limbs hold:
+  // its lowest is that of `x`.
   let lowest = x.exponent + x.significand.trailing_zeros() as i32;
   let fraction = if value.exp2 - lowest as i64 <= 64 * N as i64 {
     Approx::exact(value)
@@ -195,8 +196,8 @@ unary!(
   never
 );
 
-/// `2^x - 1`: above -1 by `2^x`, which `-(PRECISION + 1)` itself makes a breakpoint, and for a large
-/// integer right below `2^x`.
+/// `2^x - 1`: above -1 by `2^x`, which `-(PRECISION + 1)` itself makes a breakpoint, and for a
+/// large integer right below `2^x`.
 pub(in crate::float) const fn exp2_m1_cutoff<F: Spec>(x: Unpacked) -> Option<Unpacked> {
   let low = F::PRECISION + 1 + is_integral(&x) as u32;
   if let Some(value) = less_one_cutoff(&x, low, 15) {

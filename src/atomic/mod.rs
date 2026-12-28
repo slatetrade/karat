@@ -540,8 +540,9 @@ impl<T: AtomicValue> Atomic<T> {
 
   /// Stores a value into the atomic if the current value equals `current`.
   ///
-  /// The comparison is of the bits in the cell. Unlike [`compare_exchange`](Self::compare_exchange),
-  /// this method is allowed to spuriously fail even when the comparison succeeds.
+  /// The comparison is of the bits in the cell. Unlike
+  /// [`compare_exchange`](Self::compare_exchange), this method is allowed to spuriously fail even
+  /// when the comparison succeeds.
   ///
   /// # Panics
   ///
