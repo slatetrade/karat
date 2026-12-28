@@ -445,7 +445,14 @@ macro_rules! limb_layer {
 
     #[inline]
     pub(crate) const fn is_zero<const N: usize>(value: &[Limb; N]) -> bool {
-      eq(value, &[0; N])
+      let mut i = 0;
+      while i < N {
+        if value[i] != 0 {
+          return false;
+        }
+        i += 1;
+      }
+      true
     }
 
     #[inline]
@@ -456,8 +463,7 @@ macro_rules! limb_layer {
     /// Returns `true` if `value` is one, which no limbs hold.
     #[inline]
     pub(crate) const fn is_one<const N: usize>(value: &[Limb; N]) -> bool {
-      // `one` needs a limb to set.
-      N > 0 && eq(value, &one())
+      N > 0 && value[0] == 1 && slice_significant(value) == 1
     }
 
     /// Compares the unsigned integers formed by the limbs below index `top`. Requires `top <= N`.
@@ -491,22 +497,493 @@ macro_rules! limb_layer {
       !matches!(cmp(lhs, rhs), Ordering::Greater)
     }
 
+    /// The bits above the width are copies of the sign bit or zero. The width can be zero
+    /// even in a nonempty storage.
+    #[inline]
+    pub(crate) const fn extend_assign<const N: usize>(
+      out: &mut [Limb; N], bits: u32, signed: bool,
+    ) {
+      let mut i = (bits / Limb::BITS) as usize;
+      if i < N {
+        let fill = if signed && bit(out, bits.wrapping_sub(1), bits) { Limb::MAX } else { 0 };
+        if !bits.is_multiple_of(Limb::BITS) {
+          let mask: Limb = (1 << (bits % Limb::BITS)) - 1;
+          out[i] = (out[i] & mask) | (fill & !mask);
+          i += 1;
+        }
+        while i < N {
+          out[i] = fill;
+          i += 1;
+        }
+      }
+    }
+
+    /// The maximum has ones below the sign bit (or below the width). The signed minimum
+    /// has exactly the complementary bits, except at width zero.
+    #[inline]
+    pub(crate) const fn bound_into<const N: usize>(
+      out: &mut [Limb; N], bits: u32, signed: bool, max: bool,
+    ) {
+      let low = if signed { bits.saturating_sub(1) } else { bits };
+      let pivot = (low / Limb::BITS) as usize;
+      let fill = if max { Limb::MAX } else { 0 };
+      let high = if signed && !max && bits != 0 { Limb::MAX } else { 0 };
+      let mut i = 0;
+      while i < pivot {
+        out[i] = fill;
+        i += 1;
+      }
+      if i < N {
+        let mask: Limb = (1 << (low % Limb::BITS)) - 1;
+        out[i] = (fill & mask) | (high & !mask);
+        i += 1;
+        while i < N {
+          out[i] = high;
+          i += 1;
+        }
+      }
+    }
+
+    #[inline]
+    const fn add_sub_word<const SUB: bool>(a: Limb, b: Limb, carry: bool) -> (Limb, bool) {
+      let (part, first) = if SUB { a.overflowing_sub(b) } else { a.overflowing_add(b) };
+      let (word, second) = if SUB {
+        part.overflowing_sub(carry as Limb)
+      } else {
+        part.overflowing_add(carry as Limb)
+      };
+      (word, first || second)
+    }
+
+    /// A missing left operand denotes zero for negation. Every word is overwritten,
+    /// including the padding of a result whose operands have opposite signs.
+    #[inline]
+    pub(crate) const fn add_sub_limbs_into<const N: usize, const SUB: bool>(
+      out: &mut [Limb; N], lhs: Option<&[Limb; N]>, rhs: &[Limb; N], mut carry: bool,
+    ) -> bool {
+      let mut i = 0;
+      while i < N {
+        let a = match lhs { Some(x) => x[i], None => 0 };
+        (out[i], carry) = add_sub_word::<SUB>(a, rhs[i], carry);
+        i += 1;
+      }
+      carry
+    }
+
+    /// Overflow at full storage width, or failure to extend from the logical width.
+    /// For signed operands an incoming carry cannot overflow a sum of unlike signs,
+    /// nor can an incoming borrow overflow a difference of like signs.
+    #[inline]
+    pub(crate) const fn add_sub_bits_into<const N: usize, const SUB: bool, const SIGNED: bool>(
+      out: &mut [Limb; N], lhs: Option<&[Limb; N]>, rhs: &[Limb; N], carry: bool, bits: u32,
+    ) -> bool {
+      let flag = add_sub_limbs_into::<N, SUB>(out, lhs, rhs, carry);
+      let overflow = if SIGNED {
+        if bits == 0 {
+          carry
+        } else {
+          let a = match lhs { Some(x) => limbs_fill(x, true), None => 0 };
+          ((a != limbs_fill(rhs, true)) == SUB && a != limbs_fill(out, true))
+            || !limbs_fit_bits(out, bits, true)
+        }
+      } else {
+        flag || !fits_bits(out, bits)
+      };
+      extend_assign(out, bits, SIGNED);
+      overflow
+    }
+
+    /// A mixed sum or difference, optionally just its range check. The low limbs and
+    /// the carry into the top limb suffice for both. With a signed left operand,
+    /// flipping its sign bit biases the signed range to the unsigned one. With a
+    /// signed right operand its unsigned pattern is one modulus too large if negative,
+    /// so a carry (borrow for subtraction) then means the result fits.
+    #[inline]
+    pub(crate) const fn mixed_into<const N: usize, const SUB: bool, const SIGNED: bool>(
+      mut out: Option<&mut [Limb; N]>, lhs: &[Limb; N], rhs: &[Limb; N], bits: u32,
+    ) -> Ordering {
+      if bits == 0 {
+        if let Some(out) = out {
+          clear(out);
+        }
+        return Ordering::Equal;
+      }
+      let top = ((bits - 1) / Limb::BITS) as usize;
+      let sign: Limb = 1 << ((bits - 1) % Limb::BITS);
+      let mask = sign | (sign - 1);
+      let bias = if SIGNED { sign } else { 0 };
+      let mut carry = false;
+      let mut i = 0;
+      while i < top {
+        let (word, next) = add_sub_word::<SUB>(lhs[i], rhs[i], carry);
+        if let Some(ref mut dst) = out {
+          dst[i] = word;
+        }
+        carry = next;
+        i += 1;
+      }
+      let (word, flag) = add_sub_word::<SUB>((lhs[top] & mask) ^ bias, rhs[top] & mask, carry);
+      let crossed = flag || word > mask;
+      if let Some(dst) = out {
+        dst[top] = word ^ bias;
+        extend_assign(dst, bits, SIGNED);
+      }
+      let negative = !SIGNED && rhs[top] & sign != 0;
+      if crossed == negative {
+        Ordering::Equal
+      } else if SUB != negative {
+        Ordering::Less
+      } else {
+        Ordering::Greater
+      }
+    }
+
+    /// A difference of unsigned operands fits the signed range exactly when
+    /// the borrow agrees with the sign bit of the wrapped difference.
+    #[inline]
+    pub(crate) const fn signed_diff_into<const N: usize>(
+      mut out: Option<&mut [Limb; N]>, lhs: &[Limb; N], rhs: &[Limb; N], bits: u32,
+    ) -> bool {
+      let len = bits.div_ceil(Limb::BITS) as usize;
+      let mut borrow = false;
+      let mut word = 0;
+      let mut i = 0;
+      while i < len {
+        (word, borrow) = add_sub_word::<true>(lhs[i], rhs[i], borrow);
+        if let Some(ref mut dst) = out {
+          dst[i] = word;
+        }
+        i += 1;
+      }
+      if let Some(dst) = out {
+        extend_assign(dst, bits, true);
+      }
+      let negative = bits != 0 && word >> ((bits - 1) % Limb::BITS) & 1 != 0;
+      borrow == negative
+    }
+
+    /// Only a sign change needs to propagate into padding. The index is below the width.
+    #[inline]
+    pub(crate) const fn set_bit_assign<const N: usize>(
+      out: &mut [Limb; N], index: u32, set: bool, bits: u32, signed: bool,
+    ) {
+      debug_assert!(index < bits);
+      let word = (index / Limb::BITS) as usize;
+      let mask = 1 << (index % Limb::BITS);
+      if set {
+        out[word] |= mask;
+      } else {
+        out[word] &= !mask;
+      }
+      if signed && index == bits - 1 {
+        extend_assign(out, bits, true);
+      }
+    }
+
+    #[inline]
+    pub(crate) const fn isolate_into<const N: usize>(
+      out: &mut [Limb; N], index: Option<u32>, bits: u32, signed: bool,
+    ) {
+      clear(out);
+      if let Some(index) = index {
+        set_bit_assign(out, index, true, bits, signed);
+      }
+    }
+
+    #[inline]
+    pub(crate) const fn extract_into<const N: usize>(
+      out: &mut [Limb; N], source: u128, start: u32, bits: u32, signed: bool,
+    ) {
+      let mut field = source.unbounded_shr(start);
+      let mut i = 0;
+      while i < N {
+        out[i] = field as Limb;
+        field = field.unbounded_shr(Limb::BITS);
+        i += 1;
+      }
+      extend_assign(out, bits, signed);
+    }
+
+    /// Writes the low width of the complement. Padding is already correct for a signed
+    /// nonempty value because the sign bit flips too.
+    #[inline]
+    pub(crate) const fn not_into<const N: usize>(
+      out: &mut [Limb; N], value: &[Limb; N], bits: u32, signed: bool,
+    ) {
+      let mut i = 0;
+      while i < N {
+        out[i] = !value[i];
+        i += 1;
+      }
+      if !signed || bits == 0 {
+        extend_assign(out, bits, false);
+      }
+    }
+
+    /// Both reversals discard the padding of the last live word by shifting the
+    /// reversed sequence right by the gap. Byte reversal requires a whole byte width.
+    #[inline]
+    pub(crate) const fn reverse_into<const N: usize, const BYTES: bool>(
+      out: &mut [Limb; N], value: &[Limb; N], bits: u32, signed: bool,
+    ) {
+      let len = bits.div_ceil(Limb::BITS) as usize;
+      let gap = bits.wrapping_neg() % Limb::BITS;
+      let mut carry = 0;
+      let mut i = len;
+      while i != 0 {
+        i -= 1;
+        let word = value[len - 1 - i];
+        let reversed = if BYTES { word.swap_bytes() } else { word.reverse_bits() };
+        out[i] = (reversed >> gap) | carry;
+        if gap != 0 {
+          carry = reversed << (Limb::BITS - gap);
+        }
+      }
+      extend_assign(out, bits, signed);
+    }
+
+    /// Logical shifts read at most two neighbouring words. For an arithmetic
+    /// right shift the source already includes sign padding up to its last limb.
+    #[inline]
+    pub(crate) const fn shift_into<const N: usize, const LEFT: bool>(
+      out: &mut [Limb; N], value: &[Limb; N], amount: u32, bits: u32, signed: bool,
+    ) {
+      let fill = limbs_fill(value, signed && !LEFT);
+      let shift = amount % Limb::BITS;
+      let words = amount / Limb::BITS;
+      let whole = if words as u64 >= N as u64 { N } else { words as usize };
+      if LEFT {
+        let mut i = 0;
+        while i < whole {
+          out[i] = 0;
+          i += 1;
+        }
+        shift_left_into(out.split_at_mut(whole).1, value, N - whole, shift);
+        extend_assign(out, bits, signed);
+      } else {
+        let mut i = 0;
+        while i < N - whole {
+          let src = i + whole;
+          out[i] = value[src] >> shift;
+          if shift != 0 {
+            let next = if src + 1 < N { value[src + 1] } else { fill };
+            out[i] |= next << (Limb::BITS - shift);
+          }
+          i += 1;
+        }
+        while i < N {
+          out[i] = fill;
+          i += 1;
+        }
+      }
+    }
+
+    /// A signed left shift must leave one copy of the original sign. A right
+    /// shift, even an arithmetic one, may discard only zeros.
+    #[inline]
+    pub(crate) const fn shift_is_exact<const N: usize, const LEFT: bool>(
+      value: &[Limb; N], rhs: u32, bits: u32, signed: bool,
+    ) -> bool {
+      if rhs >= bits {
+        return false;
+      }
+      if !LEFT {
+        return rhs <= trailing_zeros_bits(value, bits);
+      }
+      if signed && limbs_fill(value, true) != 0 {
+        return rhs < high_ones(value, bits);
+      }
+      let zeros = leading_zeros_bits(value, bits);
+      if signed { rhs < zeros } else { rhs <= zeros }
+    }
+
+    #[inline]
+    pub(crate) const fn wrapping_shift_into<const N: usize, const LEFT: bool>(
+      out: &mut [Limb; N], value: &[Limb; N], rhs: u32, bits: u32, signed: bool,
+    ) -> bool {
+      if bits == 0 {
+        clear(out);
+        return true;
+      }
+      let amount = if rhs < bits { rhs } else { rhs % bits };
+      shift_into::<N, LEFT>(out, value, amount, bits, signed);
+      rhs >= bits
+    }
+
+    /// Combine the two disjoint spans of a rotation. Only the right-shifted
+    /// span can bring high padding down into the result.
+    #[inline]
+    pub(crate) const fn rotate_into<const N: usize, const LEFT: bool>(
+      out: &mut [Limb; N], value: &[Limb; N], n: u32, bits: u32, signed: bool,
+    ) {
+      let amount = if bits == 0 { 0 } else { n % bits };
+      if amount == 0 {
+        copy_limbs(out, value);
+        return;
+      }
+      let left = if LEFT { amount } else { bits - amount };
+      let right = bits - left;
+      let whole = (right / Limb::BITS) as usize;
+      let shift = right % Limb::BITS;
+      let len = left.div_ceil(Limb::BITS) as usize;
+      shift_into::<N, true>(out, value, left, bits, signed);
+      let mut i = 0;
+      while i < len {
+        let src = i + whole;
+        let mut word = value[src] >> shift;
+        if shift != 0 && src + 1 < N {
+          word |= value[src + 1] << (Limb::BITS - shift);
+        }
+        if i == len - 1 && !left.is_multiple_of(Limb::BITS) {
+          word &= (1 << (left % Limb::BITS)) - 1;
+        }
+        out[i] |= word;
+        i += 1;
+      }
+    }
+
+    /// `(a & b) + ((a ^ b) >> 1)` gives the floor. Pass each low bit down to the
+    /// preceding word. A negative odd sum rounds up by one for truncation toward zero.
+    #[inline]
+    pub(crate) const fn midpoint_into<const N: usize>(
+      out: &mut [Limb; N], lhs: &[Limb; N], rhs: &[Limb; N], signed: bool,
+    ) {
+      let mut i = 0;
+      let mut carry = false;
+      while i < N {
+        let xor = lhs[i] ^ rhs[i];
+        let next = if i + 1 < N {
+          lhs[i + 1] ^ rhs[i + 1]
+        } else if signed {
+          xor >> (Limb::BITS - 1)
+        } else {
+          0
+        };
+        let half = (xor >> 1) | (next << (Limb::BITS - 1));
+        (out[i], carry) = add_sub_word::<false>(lhs[i] & rhs[i], half, carry);
+        i += 1;
+      }
+      if signed && limbs_fill(out, true) != 0 && (lhs[0] ^ rhs[0]) & 1 != 0 {
+        increment(out, 1);
+      }
+    }
+
+    #[inline]
+    pub(crate) const fn abs_diff_into<const N: usize>(
+      out: &mut [Limb; N], lhs: &[Limb; N], rhs: &[Limb; N], signed: bool,
+    ) {
+      let less = if signed && limbs_fill(lhs, true) != limbs_fill(rhs, true) {
+        limbs_fill(lhs, true) != 0
+      } else {
+        matches!(cmp(lhs, rhs), Ordering::Less)
+      };
+      let (high, low) = if less { (rhs, lhs) } else { (lhs, rhs) };
+      add_sub_limbs_into::<N, true>(out, Some(high), low, false);
+    }
+
+    /// Count ones from the high edge of a possibly partial limb. Padding, including
+    /// signed padding, contributes no bits.
+    #[inline]
+    pub(crate) const fn high_ones<const N: usize>(value: &[Limb; N], bits: u32) -> u32 {
+      let mut i = bits.div_ceil(Limb::BITS) as usize;
+      let mut gap = bits.wrapping_neg() % Limb::BITS;
+      let mut count = 0;
+      while i > 0 {
+        i -= 1;
+        let ones = (value[i] << gap).leading_ones();
+        count += ones;
+        if ones < Limb::BITS - gap {
+          break;
+        }
+        gap = 0;
+      }
+      count
+    }
+
+    #[inline]
+    pub(crate) const fn low_ones<const N: usize>(value: &[Limb; N], bits: u32) -> u32 {
+      let mut i = 0;
+      let mut count = 0;
+      while count < bits {
+        let ones = value[i].trailing_ones();
+        if ones >= bits - count {
+          return bits;
+        }
+        count += ones;
+        if ones != Limb::BITS {
+          break;
+        }
+        i += 1;
+      }
+      count
+    }
+
+    #[inline]
+    pub(crate) const fn signum_into<const N: usize>(out: &mut [Limb; N], value: &[Limb; N]) {
+      if limbs_fill(value, true) != 0 {
+        let mut i = 0;
+        while i < N {
+          out[i] = Limb::MAX;
+          i += 1;
+        }
+      } else {
+        clear(out);
+        if N > 0 {
+          out[0] = !is_zero(value) as Limb;
+        }
+      }
+    }
+
+    #[inline]
+    pub(crate) const fn magnitude_into<const N: usize>(out: &mut [Limb; N], value: &[Limb; N]) {
+      if limbs_fill(value, true) != 0 {
+        add_sub_limbs_into::<N, true>(out, None, value, false);
+      } else {
+        copy_limbs(out, value);
+      }
+    }
+
+    #[inline]
+    pub(crate) const fn and_into<const N: usize>(
+      out: &mut [Limb; N], lhs: &[Limb; N], rhs: &[Limb; N],
+    ) {
+      let mut i = 0;
+      while i < N {
+        out[i] = lhs[i] & rhs[i];
+        i += 1;
+      }
+    }
+
+    #[inline]
+    pub(crate) const fn or_into<const N: usize>(
+      out: &mut [Limb; N], lhs: &[Limb; N], rhs: &[Limb; N],
+    ) {
+      let mut i = 0;
+      while i < N {
+        out[i] = lhs[i] | rhs[i];
+        i += 1;
+      }
+    }
+
+    #[inline]
+    pub(crate) const fn xor_into<const N: usize>(
+      out: &mut [Limb; N], lhs: &[Limb; N], rhs: &[Limb; N],
+    ) {
+      let mut i = 0;
+      while i < N {
+        out[i] = lhs[i] ^ rhs[i];
+        i += 1;
+      }
+    }
+
     /// `lhs + rhs` modulo `2^(B * N)`, and whether the sum carried out of the top limb.
     pub(crate) const fn overflowing_add<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
     ) -> ([Limb; N], bool) {
-      let mut sum = [0; N];
-      let mut carry = false;
-      let mut i = 0;
-      while i < N {
-        let (partial, first) = lhs[i].overflowing_add(rhs[i]);
-        let (limb, second) = partial.overflowing_add(carry as Limb);
-        sum[i] = limb;
-        carry = first || second;
-        i += 1;
-      }
-      (sum, carry)
+      let mut out = [0; N];
+      let flag = add_sub_limbs_into::<N, false>(&mut out, Some(lhs), rhs, false);
+      (out, flag)
     }
 
     /// `lhs + rhs`, or `None` if the sum carries out of the top limb.
@@ -526,17 +1003,9 @@ macro_rules! limb_layer {
       lhs: &[Limb; N],
       rhs: &[Limb; N],
     ) -> ([Limb; N], bool) {
-      let mut difference = [0; N];
-      let mut borrow = false;
-      let mut i = 0;
-      while i < N {
-        let (partial, first) = lhs[i].overflowing_sub(rhs[i]);
-        let (limb, second) = partial.overflowing_sub(borrow as Limb);
-        difference[i] = limb;
-        borrow = first || second;
-        i += 1;
-      }
-      (difference, borrow)
+      let mut out = [0; N];
+      let flag = add_sub_limbs_into::<N, true>(&mut out, Some(lhs), rhs, false);
+      (out, flag)
     }
 
     /// `lhs - rhs`, or `None` if `rhs > lhs`.
@@ -3306,6 +3775,7 @@ macro_rules! limb_layer {
     }
 
     /// `value >> shift`. Requires `shift < B`.
+    #[cfg(any(feature = "maths", test))]
     pub(crate) const fn shr<const N: usize>(value: &[Limb; N], shift: u32) -> [Limb; N] {
       // The bits taken from the next limb below would be shifted by `B` bits, which overflows.
       if shift == 0 {
@@ -4053,36 +4523,17 @@ macro_rules! limb_layer {
 
     /// `2^bits - 1`, the largest value of `bits` bits. Requires `bits <= B * N`.
     pub(crate) const fn max_of_bits<const N: usize>(bits: u32) -> [Limb; N] {
-      let mut max = [0; N];
-      let full = (bits / Limb::BITS) as usize;
-      let mut i = 0;
-      while i < full {
-        max[i] = Limb::MAX;
-        i += 1;
-      }
-      if full < N {
-        // The shift is below `B`, so it does not overflow, and a shift of zero leaves the
-        // limb zero.
-        max[full] = (1 << (bits % Limb::BITS)) - 1;
-      }
-      max
+      let mut out = [0; N];
+      bound_into(&mut out, bits, false, true);
+      out
     }
 
     /// `value` modulo `2^bits`: every bit at index `bits` or above cleared. Requires
     /// `bits <= B * N`.
     pub(crate) const fn zero_extend<const N: usize>(value: &[Limb; N], bits: u32) -> [Limb; N] {
-      let mut extended = *value;
-      let mut i = (bits / Limb::BITS) as usize;
-      if i < N {
-        // The shift is below `B`, so it does not overflow, and a shift of zero clears the limb.
-        extended[i] &= (1 << (bits % Limb::BITS)) - 1;
-        i += 1;
-        while i < N {
-          extended[i] = 0;
-          i += 1;
-        }
-      }
-      extended
+      let mut out = *value;
+      extend_assign(&mut out, bits, false);
+      out
     }
 
     /// `lhs + rhs` modulo `2^bits`, and whether the sum is `2^bits` or more. Requires
@@ -4092,8 +4543,9 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       bits: u32,
     ) -> ([Limb; N], bool) {
-      let (raw, carry) = overflowing_add(lhs, rhs);
-      (zero_extend(&raw, bits), carry || !fits_bits(&raw, bits))
+      let mut out = [0; N];
+      let flag = add_sub_bits_into::<N, false, false>(&mut out, Some(lhs), rhs, false, bits);
+      (out, flag)
     }
 
     /// `lhs - rhs` modulo `2^bits`, and whether `rhs > lhs`. Requires `bits <= B * N` and both
@@ -4103,8 +4555,9 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       bits: u32,
     ) -> ([Limb; N], bool) {
-      let (raw, borrow) = overflowing_sub(lhs, rhs);
-      (zero_extend(&raw, bits), borrow || !fits_bits(&raw, bits))
+      let mut out = [0; N];
+      let flag = add_sub_bits_into::<N, true, false>(&mut out, Some(lhs), rhs, false, bits);
+      (out, flag)
     }
 
     /// `lhs * rhs` modulo `2^bits`, and whether the product is `2^bits` or more. Requires
@@ -4235,8 +4688,9 @@ macro_rules! limb_layer {
       value: &[Limb; N],
       bits: u32,
     ) -> ([Limb; N], bool) {
-      let (raw, borrow) = overflowing_sub(&[0; N], value);
-      (zero_extend(&raw, bits), borrow || !fits_bits(&raw, bits))
+      let mut out = [0; N];
+      let flag = add_sub_bits_into::<N, true, false>(&mut out, None, value, false, bits);
+      (out, flag)
     }
 
     /// `lhs + rhs + carry` modulo `2^bits`, and whether the sum is `2^bits` or more. Requires
@@ -4247,16 +4701,9 @@ macro_rules! limb_layer {
       carry: bool,
       bits: u32,
     ) -> ([Limb; N], bool) {
-      let (sum, overflow) = overflowing_add_bits(lhs, rhs, bits);
-      if carry {
-        // Adding one subtracts `2^bits - 1`, which is `-1` modulo `2^bits`, and overflows exactly
-        // when the sum is `2^bits - 1`, which is when the subtraction does not borrow. At zero
-        // bits, which hold no one, a carry always overflows.
-        let (sum, borrow) = overflowing_sub_bits(&sum, &max_of_bits(bits), bits);
-        (sum, overflow || !borrow)
-      } else {
-        (sum, overflow)
-      }
+      let mut out = [0; N];
+      let flag = add_sub_bits_into::<N, false, false>(&mut out, Some(lhs), rhs, carry, bits);
+      (out, flag)
     }
 
     /// `lhs - rhs - borrow` modulo `2^bits`, and whether the difference is negative. Requires
@@ -4267,16 +4714,9 @@ macro_rules! limb_layer {
       borrow: bool,
       bits: u32,
     ) -> ([Limb; N], bool) {
-      let (difference, overflow) = overflowing_sub_bits(lhs, rhs, bits);
-      if borrow {
-        // Subtracting one adds `2^bits - 1`, which is `-1` modulo `2^bits`, and overflows exactly
-        // when the difference is zero, which is when the addition does not carry. At zero bits,
-        // which hold no one, a borrow always overflows.
-        let (difference, carry) = overflowing_add_bits(&difference, &max_of_bits(bits), bits);
-        (difference, overflow || !carry)
-      } else {
-        (difference, overflow)
-      }
+      let mut out = [0; N];
+      let flag = add_sub_bits_into::<N, true, false>(&mut out, Some(lhs), rhs, borrow, bits);
+      (out, flag)
     }
 
     /// `lhs + rhs` modulo `2^bits`, with `rhs` read in two's complement, and where the exact sum
@@ -4288,17 +4728,9 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       bits: u32,
     ) -> ([Limb; N], Ordering) {
-      let (raw, carry) = overflowing_add(lhs, rhs);
-      // The limbs of a negative `rhs` read as `2^(B * N)` more than it, and a carry leaves as much
-      // out of `raw`: with one of the two alone the exact sum is not `raw`, but `2^(B * N)` less or
-      // more.
-      let order = match (limbs_fill(rhs, true) != 0, carry) {
-        (true, false) => Ordering::Less,
-        (false, true) => Ordering::Greater,
-        _ if fits_bits(&raw, bits) => Ordering::Equal,
-        _ => Ordering::Greater,
-      };
-      (zero_extend(&raw, bits), order)
+      let mut out = [0; N];
+      let order = mixed_into::<N, false, false>(Some(&mut out), lhs, rhs, bits);
+      (out, order)
     }
 
     /// `lhs - rhs` modulo `2^bits`, with `rhs` read in two's complement, and where the exact
@@ -4309,16 +4741,9 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       bits: u32,
     ) -> ([Limb; N], Ordering) {
-      let (raw, borrow) = overflowing_sub(lhs, rhs);
-      // As in `add_signed_bits`, the other way around: `raw` is `2^(B * N)` more than the exact
-      // difference where the subtraction borrows, and as much less where `rhs` is negative.
-      let order = match (limbs_fill(rhs, true) != 0, borrow) {
-        (false, true) => Ordering::Less,
-        (true, false) => Ordering::Greater,
-        _ if fits_bits(&raw, bits) => Ordering::Equal,
-        _ => Ordering::Greater,
-      };
-      (zero_extend(&raw, bits), order)
+      let mut out = [0; N];
+      let order = mixed_into::<N, true, false>(Some(&mut out), lhs, rhs, bits);
+      (out, order)
     }
 
     /// `lhs - rhs` as a two's complement integer of `bits` bits, sign-extended to `N` limbs, or
@@ -4329,15 +4754,8 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       bits: u32,
     ) -> Option<[Limb; N]> {
-      let (difference, borrow) = overflowing_sub(lhs, rhs);
-      // The exact difference is above `-2^bits`, below `2^bits`, and negative if it borrows. It is
-      // within the signed range exactly when bit `bits - 1` is its sign, and the limbs then hold it
-      // sign-extended.
-      if bit(&difference, bits.wrapping_sub(1), bits) == borrow {
-        Some(difference)
-      } else {
-        None
-      }
+      let mut out = [0; N];
+      if signed_diff_into(Some(&mut out), lhs, rhs, bits) { Some(out) } else { None }
     }
 
     /// The limb at `index` of the `2 * N` limbs `low` and `high`, the low ones first, or zero
@@ -4471,42 +4889,32 @@ macro_rules! limb_layer {
 
     /// `lhs & rhs`.
     pub(crate) const fn and<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> [Limb; N] {
-      let mut result = [0; N];
-      let mut i = 0;
-      while i < N {
-        result[i] = lhs[i] & rhs[i];
-        i += 1;
-      }
-      result
+      let mut out = [0; N];
+      and_into(&mut out, lhs, rhs);
+      out
     }
 
     /// `lhs ^ rhs`.
     pub(crate) const fn xor<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> [Limb; N] {
-      let mut result = [0; N];
-      let mut i = 0;
-      while i < N {
-        result[i] = lhs[i] ^ rhs[i];
-        i += 1;
-      }
-      result
+      let mut out = [0; N];
+      xor_into(&mut out, lhs, rhs);
+      out
     }
 
     /// `lhs | rhs`.
     pub(crate) const fn or<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> [Limb; N] {
-      let mut result = [0; N];
-      let mut i = 0;
-      while i < N {
-        result[i] = lhs[i] | rhs[i];
-        i += 1;
-      }
-      result
+      let mut out = [0; N];
+      or_into(&mut out, lhs, rhs);
+      out
     }
 
     /// `!value` modulo `2^bits`: every bit below index `bits` flipped. Requires `bits <= B * N` and
     /// `value < 2^bits`.
     #[inline]
     pub(crate) const fn not_bits<const N: usize>(value: &[Limb; N], bits: u32) -> [Limb; N] {
-      xor(value, &max_of_bits(bits))
+      let mut out = [0; N];
+      not_into(&mut out, value, bits, false);
+      out
     }
 
     /// `value << shift` modulo `2^(B * N)`, zero for `shift >= B * N`.
@@ -4536,26 +4944,9 @@ macro_rules! limb_layer {
 
     /// `value >> shift`, zero for `shift >= B * N`.
     pub(crate) const fn shift_right<const N: usize>(value: &[Limb; N], shift: u32) -> [Limb; N] {
-      let whole = shift / Limb::BITS;
-      // The offset is compared before it is narrowed to `usize`, which can have fewer bits than
-      // `u32`.
-      if whole as u64 >= N as u64 {
-        return [0; N];
-      }
-      let limbs = whole as usize;
-      let bits = shift % Limb::BITS;
-      let mut shifted = [0; N];
-      let mut i = 0;
-      while i + limbs < N {
-        let source = i + limbs;
-        shifted[i] = value[source] >> bits;
-        // The low bits of the limb above, as in `shift_left`.
-        if bits > 0 && source + 1 < N {
-          shifted[i] |= value[source + 1] << (Limb::BITS - bits);
-        }
-        i += 1;
-      }
-      shifted
+      let mut out = [0; N];
+      shift_into::<N, false>(&mut out, value, shift, 0, false);
+      out
     }
 
     /// The number of ones in `value`. Requires it to be below `2^32`, as it is in every value of a
@@ -4621,36 +5012,34 @@ macro_rules! limb_layer {
     /// in `bits` bits. Requires `bits <= B * N` and `value < 2^bits`.
     #[inline]
     pub(crate) const fn leading_ones_bits<const N: usize>(value: &[Limb; N], bits: u32) -> u32 {
-      leading_zeros_bits(&not_bits(value, bits), bits)
+      high_ones(value, bits)
     }
 
     /// The number of ones of `value` from bit 0 up, the trailing zeros of its complement in `bits`
     /// bits. Requires `bits <= B * N` and `value < 2^bits`.
     #[inline]
     pub(crate) const fn trailing_ones_bits<const N: usize>(value: &[Limb; N], bits: u32) -> u32 {
-      trailing_zeros_bits(&not_bits(value, bits), bits)
+      low_ones(value, bits)
     }
 
     /// `value` with only its highest one, or zero for zero.
     pub(crate) const fn isolate_highest_one_bits<const N: usize>(
       value: &[Limb; N],
-      _bits: u32,
+      bits: u32,
     ) -> [Limb; N] {
-      match checked_ilog2(value) {
-        Some(log) => pow2(log),
-        None => [0; N],
-      }
+      let mut out = [0; N];
+      isolate_into(&mut out, highest_one_bits(value, bits), bits, false);
+      out
     }
 
     /// `value` with only its lowest one, or zero for zero.
     pub(crate) const fn isolate_lowest_one_bits<const N: usize>(
       value: &[Limb; N],
-      _bits: u32,
+      bits: u32,
     ) -> [Limb; N] {
-      match lowest_one(value) {
-        Some(index) => pow2(index),
-        None => [0; N],
-      }
+      let mut out = [0; N];
+      isolate_into(&mut out, lowest_one(value), bits, false);
+      out
     }
 
     /// The bits of `value` below index `bits` in reverse order: bit `i` moves to bit
@@ -4659,17 +5048,9 @@ macro_rules! limb_layer {
       value: &[Limb; N],
       bits: u32,
     ) -> [Limb; N] {
-      // The limbs that hold the width, reversed limb by limb and bit by bit, hold the pattern
-      // reversed above `gap` zero bits, those that the top limb holds above the width.
-      let limbs = bits.div_ceil(Limb::BITS) as usize;
-      let mut reversed = [0; N];
-      let mut i = 0;
-      while i < limbs {
-        reversed[i] = value[limbs - 1 - i].reverse_bits();
-        i += 1;
-      }
-      let gap = (Limb::BITS - bits % Limb::BITS) % Limb::BITS;
-      shr(&reversed, gap)
+      let mut out = [0; N];
+      reverse_into::<N, false>(&mut out, value, bits, false);
+      out
     }
 
     /// `value` rotated left by `n` places within `bits` bits: the bits shifted out past bit
@@ -4679,16 +5060,9 @@ macro_rules! limb_layer {
       n: u32,
       bits: u32,
     ) -> [Limb; N] {
-      // Zero bits hold only zero, which no rotation changes, and take no remainder by zero.
-      if bits == 0 {
-        return *value;
-      }
-      let amount = n % bits;
-      if amount == 0 {
-        return *value;
-      }
-      let rotated = or(&shift_left(value, amount), &shift_right(value, bits - amount));
-      zero_extend(&rotated, bits)
+      let mut out = [0; N];
+      rotate_into::<N, true>(&mut out, value, n, bits, false);
+      out
     }
 
     /// `value` rotated right by `n` places within `bits` bits, the left rotation by the rest of the
@@ -4698,13 +5072,9 @@ macro_rules! limb_layer {
       n: u32,
       bits: u32,
     ) -> [Limb; N] {
-      if bits == 0 {
-        return *value;
-      }
-      match n % bits {
-        0 => *value,
-        amount => rotate_left_bits(value, bits - amount, bits),
-      }
+      let mut out = [0; N];
+      rotate_into::<N, false>(&mut out, value, n, bits, false);
+      out
     }
 
     /// `value << (rhs % bits)` modulo `2^bits`, and whether `rhs >= bits`, as the native
@@ -4715,12 +5085,9 @@ macro_rules! limb_layer {
       rhs: u32,
       bits: u32,
     ) -> ([Limb; N], bool) {
-      // Zero bits hold only zero, and take no remainder by zero.
-      if bits == 0 {
-        return ([0; N], true);
-      }
-      let amount = if rhs < bits { rhs } else { rhs % bits };
-      (zero_extend(&shift_left(value, amount), bits), rhs >= bits)
+      let mut out = [0; N];
+      let flag = wrapping_shift_into::<N, true>(&mut out, value, rhs, bits, false);
+      (out, flag)
     }
 
     /// `value >> (rhs % bits)`, and whether `rhs >= bits`, as [`overflowing_shl_bits`] gives them.
@@ -4730,11 +5097,9 @@ macro_rules! limb_layer {
       rhs: u32,
       bits: u32,
     ) -> ([Limb; N], bool) {
-      if bits == 0 {
-        return ([0; N], true);
-      }
-      let amount = if rhs < bits { rhs } else { rhs % bits };
-      (shift_right(value, amount), rhs >= bits)
+      let mut out = [0; N];
+      let flag = wrapping_shift_into::<N, false>(&mut out, value, rhs, bits, false);
+      (out, flag)
     }
 
     /// `value << rhs` modulo `2^bits`, which is zero for `rhs >= bits`. Requires `bits <= B * N`.
@@ -4744,7 +5109,9 @@ macro_rules! limb_layer {
       rhs: u32,
       bits: u32,
     ) -> [Limb; N] {
-      zero_extend(&shift_left(value, rhs), bits)
+      let mut out = [0; N];
+      shift_into::<N, true>(&mut out, value, rhs, bits, false);
+      out
     }
 
     /// `value >> rhs`, which is zero for `rhs >= bits`: a value of `bits` bits has no one above
@@ -4766,8 +5133,8 @@ macro_rules! limb_layer {
       rhs: u32,
       bits: u32,
     ) -> Option<[Limb; N]> {
-      if rhs < bits && rhs <= leading_zeros_bits(value, bits) {
-        Some(shift_left(value, rhs))
+      if shift_is_exact::<N, true>(value, rhs, bits, false) {
+        Some(unbounded_shl_bits(value, rhs, bits))
       } else {
         None
       }
@@ -4780,8 +5147,8 @@ macro_rules! limb_layer {
       rhs: u32,
       bits: u32,
     ) -> Option<[Limb; N]> {
-      if rhs < bits && rhs <= trailing_zeros_bits(value, bits) {
-        Some(shift_right(value, rhs))
+      if shift_is_exact::<N, false>(value, rhs, bits, false) {
+        Some(unbounded_shr_bits(value, rhs, bits))
       } else {
         None
       }
@@ -4838,15 +5205,9 @@ macro_rules! limb_layer {
       if index >= bits {
         return None;
       }
-      let mut changed = *value;
-      let limb = (index / Limb::BITS) as usize;
-      let mask: Limb = 1 << (index % Limb::BITS);
-      if set {
-        changed[limb] |= mask;
-      } else {
-        changed[limb] &= !mask;
-      }
-      Some(changed)
+      let mut out = *value;
+      set_bit_assign(&mut out, index, set, bits, false);
+      Some(out)
     }
 
     /// `2^exp`. Requires `exp < B * N`.
@@ -5316,17 +5677,16 @@ macro_rules! limb_layer {
 
     /// `(lhs + rhs) / 2` rounded down, which cannot overflow.
     pub(crate) const fn midpoint<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> [Limb; N] {
-      // `lhs + rhs = 2 * (lhs & rhs) + (lhs ^ rhs)`.
-      overflowing_add(&and(lhs, rhs), &shr(&xor(lhs, rhs), 1)).0
+      let mut out = [0; N];
+      midpoint_into(&mut out, lhs, rhs, false);
+      out
     }
 
     /// `|lhs - rhs|`.
     pub(crate) const fn abs_diff<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> [Limb; N] {
-      if matches!(cmp(lhs, rhs), Ordering::Less) {
-        overflowing_sub(rhs, lhs).0
-      } else {
-        overflowing_sub(lhs, rhs).0
-      }
+      let mut out = [0; N];
+      abs_diff_into(&mut out, lhs, rhs, false);
+      out
     }
 
     /// A 2-by-2 cofactor matrix of `simulate`, with positive entries up to `u64::MAX`, and the
@@ -14885,7 +15245,9 @@ macro_rules! limb_layer {
       start: u32,
       bits: u32,
     ) -> [Limb; N] {
-      wrapping_read_bytes(&source.unbounded_shr(start).to_le_bytes(), false, bits)
+      let mut out = [0; N];
+      extract_into(&mut out, source, start, bits, false);
+      out
     }
 
     /// The low `bits / 8` bytes of `value` in reverse order: the limbs that hold the width,
@@ -14893,15 +15255,9 @@ macro_rules! limb_layer {
     /// above the width, which a shift removes. Requires `bits` to be a multiple of 8,
     /// `bits <= B * N` and `value < 2^bits`.
     pub(crate) const fn swap_bytes_bits<const N: usize>(value: &[Limb; N], bits: u32) -> [Limb; N] {
-      let limbs = bits.div_ceil(Limb::BITS) as usize;
-      let mut swapped = [0; N];
-      let mut i = 0;
-      while i < limbs {
-        swapped[i] = value[limbs - 1 - i].swap_bytes();
-        i += 1;
-      }
-      let gap = (Limb::BITS - bits % Limb::BITS) % Limb::BITS;
-      shr(&swapped, gap)
+      let mut out = [0; N];
+      reverse_into::<N, true>(&mut out, value, bits, false);
+      out
     }
 
     /// The limb that extends the integer in `limbs`, least significant limb first, read in two's
@@ -15044,14 +15400,9 @@ macro_rules! limb_layer {
 
     /// `-1`, `0` or `1` as the sign of `value`.
     pub(crate) const fn signum<const N: usize>(value: &[Limb; N]) -> [Limb; N] {
-      if is_negative(value) {
-        [Limb::MAX; N]
-      } else if $unsigned::is_zero(value) {
-        [0; N]
-      } else {
-        // A positive value has a limb, which `one` sets.
-        $unsigned::one()
-      }
+      let mut out = [0; N];
+      $unsigned::signum_into(&mut out, value);
+      out
     }
 
     /// Compares `lhs` and `rhs`: the top limbs as `SignedLimb`, then the others as `Limb`, most
@@ -15145,11 +15496,9 @@ macro_rules! limb_layer {
     /// `|value|` as an unsigned integer, which also holds `|MIN| = 2^(B * N - 1)`.
     #[inline]
     pub(crate) const fn unsigned_abs<const N: usize>(value: &[Limb; N]) -> [Limb; N] {
-      if is_negative(value) {
-        wrapping_neg(value)
-      } else {
-        *value
-      }
+      let mut out = [0; N];
+      $unsigned::magnitude_into(&mut out, value);
+      out
     }
 
     /// The value with the magnitude `magnitude`, negated if `negative`, or `None` if it is not
@@ -15385,63 +15734,33 @@ macro_rules! limb_layer {
     /// complement integer of `bits` bits in the low bits of `value`, sign-extended to `N` limbs, or
     /// zero for zero bits. Requires `bits <= B * N`.
     pub(crate) const fn sign_extend<const N: usize>(value: &[Limb; N], bits: u32) -> [Limb; N] {
-      // Zero bits hold only zero, and have no sign bit to copy.
-      if bits == 0 {
-        return [0; N];
-      }
-      let top = ((bits - 1) / Limb::BITS) as usize;
-      // Shifting bit `bits - 1` to the top of its limb and back with an arithmetic shift copies it
-      // into the bits above.
-      let shift = Limb::BITS - 1 - (bits - 1) % Limb::BITS;
-      let mut extended = *value;
-      extended[top] = (((value[top] << shift) as SignedLimb) >> shift) as Limb;
-      let fill = if (extended[top] as SignedLimb) < 0 {
-        Limb::MAX
-      } else {
-        0
-      };
-      let mut i = top + 1;
-      while i < N {
-        extended[i] = fill;
-        i += 1;
-      }
-      extended
+      let mut out = *value;
+      $unsigned::extend_assign(&mut out, bits, true);
+      out
     }
 
     /// Returns `true` if `value` is within the range of `bits` bits, from `-2^(bits - 1)` to
     /// `2^(bits - 1) - 1`, or is zero for zero bits. Requires `bits <= B * N`.
     #[inline]
     pub(crate) const fn fits_bits<const N: usize>(value: &[Limb; N], bits: u32) -> bool {
-      // Sign-extending from bit `bits - 1` changes only a value outside the range.
-      $unsigned::eq(&sign_extend(value, bits), value)
+      $unsigned::limbs_fit_bits(value, bits, true)
     }
 
     /// `2^(bits - 1) - 1`, the largest value of `bits` bits, or zero for zero bits. Requires
     /// `bits <= B * N`.
     #[inline]
     pub(crate) const fn max_of_bits<const N: usize>(bits: u32) -> [Limb; N] {
-      if bits == 0 {
-        [0; N]
-      } else {
-        $unsigned::max_of_bits(bits - 1)
-      }
+      let mut out = [0; N];
+      $unsigned::bound_into(&mut out, bits, true, true);
+      out
     }
 
     /// `-2^(bits - 1)`, the smallest value of `bits` bits, or zero for zero bits. Requires
     /// `bits <= B * N`.
     pub(crate) const fn min_of_bits<const N: usize>(bits: u32) -> [Limb; N] {
-      // Complementing the largest value, which is zero at zero bits, would give -1.
-      if bits == 0 {
-        return [0; N];
-      }
-      // Every bit from index `bits - 1` up is set, and every bit below it is clear.
-      let mut min = max_of_bits::<N>(bits);
-      let mut i = 0;
-      while i < N {
-        min[i] = !min[i];
-        i += 1;
-      }
-      min
+      let mut out = [0; N];
+      $unsigned::bound_into(&mut out, bits, true, false);
+      out
     }
 
     /// `lhs + rhs` wrapped to `bits` bits, and whether the sum is outside the range of `bits`
@@ -15451,12 +15770,10 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       bits: u32,
     ) -> ([Limb; N], bool) {
-      let (raw, _) = $unsigned::overflowing_add(lhs, rhs);
-      // The sum overflows `B * N` bits when the operands have the same sign and the wrapped sum
-      // the other.
-      let overflow = is_negative(lhs) == is_negative(rhs) && is_negative(&raw) != is_negative(lhs);
-      let wrapped = sign_extend(&raw, bits);
-      (wrapped, overflow || !$unsigned::eq(&wrapped, &raw))
+      let mut out = [0; N];
+      let flag =
+        $unsigned::add_sub_bits_into::<N, false, true>(&mut out, Some(lhs), rhs, false, bits);
+      (out, flag)
     }
 
     /// `lhs - rhs` wrapped to `bits` bits, and whether the difference is outside the range of
@@ -15466,12 +15783,10 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       bits: u32,
     ) -> ([Limb; N], bool) {
-      let (raw, _) = $unsigned::overflowing_sub(lhs, rhs);
-      // The difference overflows `B * N` bits when the operands have different signs and the
-      // wrapped difference has the sign of `rhs`.
-      let overflow = is_negative(lhs) != is_negative(rhs) && is_negative(&raw) != is_negative(lhs);
-      let wrapped = sign_extend(&raw, bits);
-      (wrapped, overflow || !$unsigned::eq(&wrapped, &raw))
+      let mut out = [0; N];
+      let flag =
+        $unsigned::add_sub_bits_into::<N, true, true>(&mut out, Some(lhs), rhs, false, bits);
+      (out, flag)
     }
 
     /// Sign-extends the `magnitude` (negated if `negative`) to `B * N` limbs, wraps it to `bits`
@@ -15634,12 +15949,9 @@ macro_rules! limb_layer {
       value: &[Limb; N],
       bits: u32,
     ) -> ([Limb; N], bool) {
-      let raw = wrapping_neg(value);
-      // Only `MIN` of `B * N` bits, whose sign the negation keeps, negates out of range. Zero
-      // keeps its sign as well, and does not overflow.
-      let overflow = !$unsigned::is_zero(value) && is_negative(&raw) == is_negative(value);
-      let wrapped = sign_extend(&raw, bits);
-      (wrapped, overflow || !$unsigned::eq(&wrapped, &raw))
+      let mut out = [0; N];
+      let flag = $unsigned::add_sub_bits_into::<N, true, true>(&mut out, None, value, false, bits);
+      (out, flag)
     }
 
     /// `lhs + rhs + carry` wrapped to `bits` bits, and whether the exact sum is outside the range
@@ -15650,20 +15962,10 @@ macro_rules! limb_layer {
       carry: bool,
       bits: u32,
     ) -> ([Limb; N], bool) {
-      let (sum, overflow) = overflowing_add_bits(lhs, rhs, bits);
-      if !carry {
-        return (sum, overflow);
-      }
-      // Zero bits hold neither one nor minus one, so a carry is outside their range, as in the
-      // lower layer.
-      if bits == 0 {
-        return (sum, true);
-      }
-      // One more is minus one less, and minus one is within the range from one bit.
-      let (sum, stepped) = overflowing_sub_bits(&sum, &[Limb::MAX; N], bits);
-      // The exact sum is outside the range exactly when one of the two steps is: both are only for
-      // a sum of `MIN - 1`, which wraps to `MAX`, and one more is `MIN`.
-      (sum, overflow != stepped)
+      let mut out = [0; N];
+      let flag =
+        $unsigned::add_sub_bits_into::<N, false, true>(&mut out, Some(lhs), rhs, carry, bits);
+      (out, flag)
     }
 
     /// `lhs - rhs - borrow` wrapped to `bits` bits, and whether the exact difference is outside
@@ -15674,20 +15976,10 @@ macro_rules! limb_layer {
       borrow: bool,
       bits: u32,
     ) -> ([Limb; N], bool) {
-      let (difference, overflow) = overflowing_sub_bits(lhs, rhs, bits);
-      if !borrow {
-        return (difference, overflow);
-      }
-      // Zero bits hold neither one nor minus one, so a borrow is outside their range, as in the
-      // lower layer.
-      if bits == 0 {
-        return (difference, true);
-      }
-      // One less is minus one more, and minus one is within the range from one bit.
-      let (difference, stepped) = overflowing_add_bits(&difference, &[Limb::MAX; N], bits);
-      // The exact difference is outside the range exactly when one of the two steps is: both are
-      // only for a difference of `MAX + 1`, which wraps to `MIN`, and one less is `MAX`.
-      (difference, overflow != stepped)
+      let mut out = [0; N];
+      let flag =
+        $unsigned::add_sub_bits_into::<N, true, true>(&mut out, Some(lhs), rhs, borrow, bits);
+      (out, flag)
     }
 
     /// `lhs + rhs` wrapped to `bits` bits, with `rhs` unsigned, and whether the exact sum is
@@ -15698,17 +15990,9 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       bits: u32,
     ) -> ([Limb; N], bool) {
-      let (raw, carry) = $unsigned::overflowing_add(lhs, rhs);
-      let overflow = match (is_negative(lhs), carry) {
-        // The limbs of a negative `lhs` read as `2^(B * N)` more than it: without a carry the
-        // sum is negative, and no less than `lhs`.
-        (true, false) => false,
-        // The sum is `2^(B * N)` or more.
-        (false, true) => true,
-        // The sum is `raw`, read as an unsigned integer.
-        _ => is_negative(&raw) || !$unsigned::limbs_fit_bits(&raw, bits, true),
-      };
-      (sign_extend(&raw, bits), overflow)
+      let mut out = [0; N];
+      let order = $unsigned::mixed_into::<N, false, true>(Some(&mut out), lhs, rhs, bits);
+      (out, !order.is_eq())
     }
 
     /// `lhs - rhs` wrapped to `bits` bits, with `rhs` unsigned, and whether the exact difference
@@ -15719,18 +16003,9 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       bits: u32,
     ) -> ([Limb; N], bool) {
-      let (raw, borrow) = $unsigned::overflowing_sub(lhs, rhs);
-      let overflow = match (is_negative(lhs), borrow) {
-        // The difference is not negative, and no more than `lhs`.
-        (false, false) => false,
-        // The limbs of a negative `lhs` read as `2^(B * N)` more than it: with a borrow the
-        // difference is below `-2^(B * N)`.
-        (true, true) => true,
-        // The difference is `2^(B * N)` less than `raw` read as an unsigned integer: `raw` in two's
-        // complement where that is negative, and below `-2^(B * N - 1)` otherwise.
-        _ => !is_negative(&raw) || !$unsigned::limbs_fit_bits(&raw, bits, true),
-      };
-      (sign_extend(&raw, bits), overflow)
+      let mut out = [0; N];
+      let order = $unsigned::mixed_into::<N, true, true>(Some(&mut out), lhs, rhs, bits);
+      (out, !order.is_eq())
     }
 
     /// `-(high * 2^(B * N) + low)` modulo `2^(2 * B * N)`, the two's complement of the pair, the
@@ -16155,37 +16430,19 @@ macro_rules! limb_layer {
       sign_extend(&quotient, bits)
     }
 
-    /// `value >> 1`, an arithmetic shift: the sign bit stays.
-    const fn sar1<const N: usize>(value: &[Limb; N]) -> [Limb; N] {
-      let mut shifted = $unsigned::shr(value, 1);
-      if N > 0 {
-        shifted[N - 1] |= value[N - 1] & (1 << (Limb::BITS - 1));
-      }
-      shifted
-    }
-
     /// `(lhs + rhs) / 2` rounded toward zero, which cannot overflow.
     pub(crate) const fn midpoint<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> [Limb; N] {
-      // `lhs + rhs = 2 * (lhs & rhs) + (lhs ^ rhs)`, so this is the floor of the half sum. On
-      // values sign-extended from a width, every step stays sign-extended.
-      let odd = $unsigned::xor(lhs, rhs);
-      let floor = $unsigned::overflowing_add(&$unsigned::and(lhs, rhs), &sar1(&odd)).0;
-      // The floor of an odd negative sum is one below the quotient rounded toward zero.
-      if is_negative(&floor) && odd[0] & 1 == 1 {
-        $unsigned::overflowing_add(&floor, &$unsigned::one()).0
-      } else {
-        floor
-      }
+      let mut out = [0; N];
+      $unsigned::midpoint_into(&mut out, lhs, rhs, true);
+      out
     }
 
     /// `|lhs - rhs|` as an unsigned integer, which holds it: the difference of two values within
     /// the range of `bits` bits is below `2^bits`.
     pub(crate) const fn abs_diff<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> [Limb; N] {
-      if matches!(cmp(lhs, rhs), Ordering::Less) {
-        $unsigned::overflowing_sub(rhs, lhs).0
-      } else {
-        $unsigned::overflowing_sub(lhs, rhs).0
-      }
+      let mut out = [0; N];
+      $unsigned::abs_diff_into(&mut out, lhs, rhs, true);
+      out
     }
 
     /// Greatest common divisor of `|lhs|` and `|rhs|` as an unsigned integer, which also holds
@@ -16943,47 +17200,34 @@ macro_rules! limb_layer {
     /// `!value`: every bit flipped, which keeps the copies of the sign, or zero for zero bits.
     /// Requires `bits <= B * N` and `value` within the range of `bits` bits.
     pub(crate) const fn not_bits<const N: usize>(value: &[Limb; N], bits: u32) -> [Limb; N] {
-      // Zero bits hold only zero, whose flipped limbs would read as -1.
-      if bits == 0 {
-        return [0; N];
-      }
-      $unsigned::xor(value, &[Limb::MAX; N])
+      let mut out = [0; N];
+      $unsigned::not_into(&mut out, value, bits, true);
+      out
     }
 
     /// `value >> shift`, an arithmetic shift: the bits shifted in copy the sign, and a shift of
     /// `B * N` bits or more leaves the sign alone, 0 or -1.
     pub(crate) const fn sar<const N: usize>(value: &[Limb; N], shift: u32) -> [Limb; N] {
-      let fill = if is_negative(value) { Limb::MAX } else { 0 };
-      let whole = shift / Limb::BITS;
-      // The offset is compared before it is narrowed to `usize`, which can have fewer bits than
-      // `u32`.
-      if whole as u64 >= N as u64 {
-        return [fill; N];
-      }
-      let limbs = whole as usize;
-      let bits = shift % Limb::BITS;
-      let mut shifted = [fill; N];
-      let mut i = 0;
-      while i + limbs < N {
-        let source = i + limbs;
-        // The limb above the top one reads as a copy of the sign.
-        let next = if source + 1 < N { value[source + 1] } else { fill };
-        // The shift by `B - bits` would overflow at zero bits, which take nothing from `next`.
-        shifted[i] = if bits == 0 {
-          value[source]
-        } else {
-          (value[source] >> bits) | (next << (Limb::BITS - bits))
-        };
-        i += 1;
-      }
-      shifted
+      let mut out = [0; N];
+      $unsigned::shift_into::<N, false>(&mut out, value, shift, 0, true);
+      out
     }
 
     /// The number of ones of `value` in `bits` bits, without the copies of the sign above them.
     /// Requires `bits <= B * N`.
     #[inline]
     pub(crate) const fn count_ones_bits<const N: usize>(value: &[Limb; N], bits: u32) -> u32 {
-      $unsigned::count_ones(&$unsigned::zero_extend(value, bits))
+      let len = (bits / Limb::BITS) as usize;
+      let mut count = 0;
+      let mut i = 0;
+      while i < len {
+        count += value[i].count_ones();
+        i += 1;
+      }
+      if len < N {
+        count += (value[len] & ((1 << (bits % Limb::BITS)) - 1)).count_ones();
+      }
+      count
     }
 
     /// The number of zeros of `value` from bit `bits - 1` down to its highest one: none for a
@@ -17008,18 +17252,14 @@ macro_rules! limb_layer {
     /// for a negative value, and none for a value at least zero. Requires `bits <= B * N` and
     /// `value` within the range of `bits` bits.
     pub(crate) const fn leading_ones_bits<const N: usize>(value: &[Limb; N], bits: u32) -> u32 {
-      if is_negative(value) {
-        $unsigned::leading_zeros_bits(&not_bits(value, bits), bits)
-      } else {
-        0
-      }
+      $unsigned::high_ones(value, bits)
     }
 
     /// The number of ones of `value` from bit 0 up, the trailing zeros of its complement: `bits`
     /// for -1. Requires `bits <= B * N` and `value` within the range of `bits` bits.
     #[inline]
     pub(crate) const fn trailing_ones_bits<const N: usize>(value: &[Limb; N], bits: u32) -> u32 {
-      $unsigned::trailing_zeros_bits(&not_bits(value, bits), bits)
+      $unsigned::low_ones(value, bits)
     }
 
     /// The index of the highest one of `value` in `bits` bits: the sign bit, `bits - 1`, for a
@@ -17049,11 +17289,9 @@ macro_rules! limb_layer {
       value: &[Limb; N],
       bits: u32,
     ) -> [Limb; N] {
-      if is_negative(value) {
-        min_of_bits(bits)
-      } else {
-        $unsigned::isolate_highest_one_bits(value, bits)
-      }
+      let mut out = [0; N];
+      $unsigned::isolate_into(&mut out, highest_one_bits(value, bits), bits, true);
+      out
     }
 
     /// `value` with only its lowest one, sign-extended from `bits` bits: `MIN` for `MIN`, whose
@@ -17063,10 +17301,9 @@ macro_rules! limb_layer {
       value: &[Limb; N],
       bits: u32,
     ) -> [Limb; N] {
-      match $unsigned::lowest_one(value) {
-        Some(index) => sign_extend(&$unsigned::pow2(index), bits),
-        None => [0; N],
-      }
+      let mut out = [0; N];
+      $unsigned::isolate_into(&mut out, lowest_one(value), bits, true);
+      out
     }
 
     /// The `bits` bits of `value` in reverse order, read in two's complement: old bit 0 is the new
@@ -17075,8 +17312,9 @@ macro_rules! limb_layer {
       value: &[Limb; N],
       bits: u32,
     ) -> [Limb; N] {
-      let pattern = $unsigned::zero_extend(value, bits);
-      sign_extend(&$unsigned::reverse_bits_bits(&pattern, bits), bits)
+      let mut out = [0; N];
+      $unsigned::reverse_into::<N, false>(&mut out, value, bits, true);
+      out
     }
 
     /// The `bits` bits of `value` rotated left by `n` places, read in two's complement, so that
@@ -17087,8 +17325,9 @@ macro_rules! limb_layer {
       n: u32,
       bits: u32,
     ) -> [Limb; N] {
-      let pattern = $unsigned::zero_extend(value, bits);
-      sign_extend(&$unsigned::rotate_left_bits(&pattern, n, bits), bits)
+      let mut out = [0; N];
+      $unsigned::rotate_into::<N, true>(&mut out, value, n, bits, true);
+      out
     }
 
     /// The `bits` bits of `value` rotated right by `n` places, read in two's complement, as
@@ -17098,8 +17337,9 @@ macro_rules! limb_layer {
       n: u32,
       bits: u32,
     ) -> [Limb; N] {
-      let pattern = $unsigned::zero_extend(value, bits);
-      sign_extend(&$unsigned::rotate_right_bits(&pattern, n, bits), bits)
+      let mut out = [0; N];
+      $unsigned::rotate_into::<N, false>(&mut out, value, n, bits, true);
+      out
     }
 
     /// `value << (rhs % bits)` wrapped to `bits` bits, whose bit `bits - 1` is the new sign, and
@@ -17110,12 +17350,9 @@ macro_rules! limb_layer {
       rhs: u32,
       bits: u32,
     ) -> ([Limb; N], bool) {
-      // Zero bits hold only zero, and take no remainder by zero.
-      if bits == 0 {
-        return ([0; N], true);
-      }
-      let amount = if rhs < bits { rhs } else { rhs % bits };
-      (sign_extend(&$unsigned::shift_left(value, amount), bits), rhs >= bits)
+      let mut out = [0; N];
+      let flag = $unsigned::wrapping_shift_into::<N, true>(&mut out, value, rhs, bits, true);
+      (out, flag)
     }
 
     /// `value >> (rhs % bits)`, an arithmetic shift, and whether `rhs >= bits`, as
@@ -17125,11 +17362,9 @@ macro_rules! limb_layer {
       rhs: u32,
       bits: u32,
     ) -> ([Limb; N], bool) {
-      if bits == 0 {
-        return ([0; N], true);
-      }
-      let amount = if rhs < bits { rhs } else { rhs % bits };
-      (sar(value, amount), rhs >= bits)
+      let mut out = [0; N];
+      let flag = $unsigned::wrapping_shift_into::<N, false>(&mut out, value, rhs, bits, true);
+      (out, flag)
     }
 
     /// `value << rhs` wrapped to `bits` bits, which is zero for `rhs >= bits`. Requires
@@ -17140,7 +17375,9 @@ macro_rules! limb_layer {
       rhs: u32,
       bits: u32,
     ) -> [Limb; N] {
-      sign_extend(&$unsigned::shift_left(value, rhs), bits)
+      let mut out = [0; N];
+      $unsigned::shift_into::<N, true>(&mut out, value, rhs, bits, true);
+      out
     }
 
     /// `value >> rhs`, an arithmetic shift, which is 0 or -1 for `rhs >= bits`: the bits of
@@ -17162,10 +17399,8 @@ macro_rules! limb_layer {
       rhs: u32,
       bits: u32,
     ) -> Option<[Limb; N]> {
-      // `rhs` below the leading zeros or ones keeps the sign and every bit above it, so the shifted
-      // limbs hold the copies of the sign above the width; and `rhs < bits`.
-      if rhs < leading_zeros_bits(value, bits) || rhs < leading_ones_bits(value, bits) {
-        Some($unsigned::shift_left(value, rhs))
+      if $unsigned::shift_is_exact::<N, true>(value, rhs, bits, true) {
+        Some(unbounded_shl_bits(value, rhs, bits))
       } else {
         None
       }
@@ -17179,8 +17414,8 @@ macro_rules! limb_layer {
       rhs: u32,
       bits: u32,
     ) -> Option<[Limb; N]> {
-      if rhs < bits && rhs <= trailing_zeros_bits(value, bits) {
-        Some(sar(value, rhs))
+      if $unsigned::shift_is_exact::<N, false>(value, rhs, bits, true) {
+        Some(unbounded_shr_bits(value, rhs, bits))
       } else {
         None
       }
@@ -17227,10 +17462,12 @@ macro_rules! limb_layer {
       set: bool,
       bits: u32,
     ) -> Option<[Limb; N]> {
-      match $unsigned::with_bit(value, index, set, bits) {
-        Some(changed) => Some(sign_extend(&changed, bits)),
-        None => None,
+      if index >= bits {
+        return None;
       }
+      let mut out = *value;
+      $unsigned::set_bit_assign(&mut out, index, set, bits, true);
+      Some(out)
     }
 
     /// The 64-bit word at `index` of `value` in two's complement, its bits from `64 * index` to
@@ -17371,7 +17608,9 @@ macro_rules! limb_layer {
       start: u32,
       bits: u32,
     ) -> [Limb; N] {
-      wrapping_read_bytes(&source.unbounded_shr(start).to_le_bytes(), false, bits)
+      let mut out = [0; N];
+      $unsigned::extract_into(&mut out, source, start, bits, true);
+      out
     }
 
     /// The low `bits / 8` bytes of `value` in reverse order, read in two's complement: the old
@@ -17379,8 +17618,9 @@ macro_rules! limb_layer {
     /// `value` within the range of `bits` bits.
     #[inline]
     pub(crate) const fn swap_bytes_bits<const N: usize>(value: &[Limb; N], bits: u32) -> [Limb; N] {
-      let pattern = $unsigned::zero_extend(value, bits);
-      sign_extend(&$unsigned::swap_bytes_bits(&pattern, bits), bits)
+      let mut out = [0; N];
+      $unsigned::reverse_into::<N, true>(&mut out, value, bits, true);
+      out
     }
 
     /// The integer in `limbs`, least significant limb first, in two's complement of the bits of
