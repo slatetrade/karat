@@ -313,9 +313,8 @@ pub(crate) fn write_fixed_hex_digits(
   // The digits still to write, two for each byte of the width, counted in `u64`, which holds the
   // count of every width below `2^32` bits. Digit `k` holds bits `4k` to `4k + 3`, in word
   // `k / 16`.
-  let alphabet = DIGITS[usize::from(upper)];
   let mut digits = 2 * bits.div_ceil(8);
-  let mut buf = [0; 64];
+  let mut buf = [0u8; 64];
   let mut len = 0;
   while digits > 0 {
     let index = (digits - 1) / 16;
@@ -327,15 +326,20 @@ pub(crate) fn write_fixed_hex_digits(
       (1 << valid) - 1
     };
     let current = word(usize::try_from(index).map_err(|_| fmt::Error)?) & mask;
-    while digits > 16 * index {
-      digits -= 1;
-      buf[len] = alphabet[((current >> (4 * (digits % 16))) & 0xf) as usize];
-      len += 1;
-      if len == buf.len() {
-        f.write_str(ascii(&buf)?)?;
-        len = 0;
-      }
+    let in_word = (digits - 16 * index) as usize;
+    let mut chunk = [0u8; 16];
+    if in_word > 8 {
+      chunk[..8].copy_from_slice(&eight_digits((current >> 32) as u32, upper));
     }
+    chunk[8..].copy_from_slice(&eight_digits(current as u32, upper));
+    let slice = &chunk[16 - in_word..];
+    if len + slice.len() > buf.len() {
+      f.write_str(ascii(&buf[..len])?)?;
+      len = 0;
+    }
+    buf[len..len + slice.len()].copy_from_slice(slice);
+    len += slice.len();
+    digits = 16 * index;
   }
   if len > 0 {
     f.write_str(ascii(&buf[..len])?)?;
