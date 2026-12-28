@@ -88,16 +88,13 @@ macro_rules! native {
       /// Writes the decimal digits of `value` to the end of `buf`, without leading zeros (zero is
       /// a single `0`), and returns the index of the first digit. Requires `buf` to hold the digits
       /// of `value`.
-      pub(crate) const fn write_digits(mut value: $uint, buf: &mut [u8]) -> usize {
-        let mut start = buf.len();
-        loop {
-          start -= 1;
-          buf[start] = b'0' + (value % 10) as u8;
-          value /= 10;
-          if value == 0 {
-            return start;
-          }
+      #[inline]
+      pub(crate) const fn write_digits(value: $uint, buf: &mut [u8]) -> usize {
+        if const { $uint::BITS == 128 } && value as u128 > u64::MAX as u128 {
+          // At most two splits by the reciprocal of 10^19 leave a single word.
+          return super::unsigned::b64::write_digits_into(&to_limbs(value), buf);
         }
+        super::output::decimal_word(value as u64, buf)
       }
 
       /// `value * 10^exp`, or `None` if the product is not representable. Requires `10^exp` to be
@@ -2346,7 +2343,7 @@ macro_rules! native {
 
     /// Appends the ASCII digits in `bytes[start..end]` to `value`, computing `value * 10 + d` for
     /// each digit `d` and skipping every other byte, such as the separators `_` and `.`. Requires
-    /// a representable result.
+    /// `value` not to be negative and a representable result.
     pub(crate) const fn push_digits(
       mut value: $int,
       bytes: &[u8],
@@ -2355,6 +2352,14 @@ macro_rules! native {
     ) -> $int {
       let mut i = start;
       while i < end {
+        if const { $int::BITS >= 64 }
+          && end - i >= 8
+          && let Some(group) = super::input::decimal_eight_at(bytes, i)
+        {
+          value = value * (100_000_000u32 as $int) + group as $int;
+          i += 8;
+          continue;
+        }
         let byte = bytes[i];
         if byte.is_ascii_digit() {
           value = value * 10 + (byte - b'0') as $int;

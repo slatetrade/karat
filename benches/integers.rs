@@ -1,15 +1,19 @@
 //! Public integer operations. Input construction and boundary powers are untimed.
 //! Select a family with the filter `roots/`, `logarithms/`, `text/` or `parse/`.
 
-use std::{hint::black_box, time::Duration};
+use std::{
+  fmt::{Display, Write},
+  hint::black_box,
+  time::Duration,
+};
 
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+use criterion::{Bencher, BenchmarkId, Criterion, criterion_group, criterion_main};
 #[cfg(any(feature = "std", feature = "alloc"))]
 use karat::traits::FixedInteger;
 use karat::{
-  Uint,
+  Decimal, Uint,
   traits::{CheckedOps, IntegerMath, UnsignedDigits},
-  typenum::U65536,
+  typenum::{U2, U16, U36, U65536},
   u256, u512, u1024, u4096,
 };
 
@@ -113,6 +117,15 @@ fn logarithms(c: &mut Criterion) {
 }
 
 fn text(c: &mut Criterion) {
+  fn display<T: Display>(b: &mut Bencher<'_>, value: &T) {
+    let mut buf = value.to_string();
+    b.iter(|| {
+      buf.clear();
+      write!(buf, "{}", black_box(value)).unwrap();
+      black_box(buf.as_str());
+    });
+  }
+
   macro_rules! width {
     ($ty:ty, $bits:literal) => {
       width!($ty, $bits, <$ty>::from_le_bytes([0xb7; $bits / 8]))
@@ -126,7 +139,12 @@ fn text(c: &mut Criterion) {
       let short = <$ty>::from(0x1234_5679u32);
       let exp = $bits * 30103u32 / 100000;
       let power = <$ty>::from(10u8).checked_pow(exp).unwrap();
-      for (case, value) in [("dense", dense), ("short", short), ("power", power)] {
+      let cases = [("dense", dense), ("short", short), ("power", power)];
+      let magnitudes = [("digits_21", 10u128.pow(20)), ("digits_39", u128::MAX)]
+        .into_iter()
+        .filter_map(|(case, x)| <$ty>::try_from(x).ok().map(|v| (case, v)));
+      for (case, value) in cases.into_iter().chain(magnitudes) {
+        group.bench_with_input(BenchmarkId::new("display", case), &value, display);
         group.bench_with_input(BenchmarkId::new("to_string", case), &value, |b, x| {
           b.iter(|| black_box(x).to_string());
         });
@@ -162,6 +180,47 @@ fn text(c: &mut Criterion) {
   width!(u1024, 1024);
   width!(u4096, 4096);
   width!(Wide, 65536, Wide::from_limbs([0xb7b7_b7b7_b7b7_b7b7; 1024]));
+
+  fn decimals<T: Display>(c: &mut Criterion, name: &str, cases: [(&str, T); 3]) {
+    let mut group = c.benchmark_group(name);
+    group.warm_up_time(Duration::from_millis(80));
+    group.measurement_time(Duration::from_millis(400));
+    group.sampling_mode(criterion::SamplingMode::Flat);
+    for (case, value) in cases {
+      group.bench_with_input(BenchmarkId::new("display", case), &value, display);
+    }
+    group.finish();
+  }
+
+  type Price = Decimal<U16, U2, i64>;
+  type Quantity = Decimal<U36, U2, i128>;
+  decimals(
+    c,
+    "text/Decimal_i64",
+    [
+      ("digits_6", Price::from_repr(123_456).unwrap()),
+      ("digits_12", Price::from_repr(123_456_789_123).unwrap()),
+      (
+        "digits_18",
+        Price::from_repr(123_456_789_123_456_789).unwrap(),
+      ),
+    ],
+  );
+  decimals(
+    c,
+    "text/Decimal_i128",
+    [
+      ("digits_6", Quantity::from_repr(123_456).unwrap()),
+      (
+        "digits_21",
+        Quantity::from_repr(123_456_789_012_345_678_901).unwrap(),
+      ),
+      (
+        "digits_38",
+        Quantity::from_repr(12_345_678_901_234_567_890_123_456_789_012_345_678).unwrap(),
+      ),
+    ],
+  );
 }
 
 fn parse(c: &mut Criterion) {

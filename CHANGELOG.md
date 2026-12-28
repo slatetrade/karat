@@ -242,6 +242,9 @@ PERFORMANCE
 
 - Integer text and digit-slice parsing (`from_str_radix`, `FromStr`, `n!`, `checked_from_radix_be`
   and `checked_from_radix_le`) avoids limb passes for leading zeros.
+- Integers, `Decimal` and `Float` write decimal digits in pairs and split wide magnitudes into
+  groups of 19 digits. Radix output over 128-bit limbs splits each chunk into 64-bit pieces.
+  `Decimal` over 64-bit and wider storages and `Float` read runs of eight digits at a time.
 
 FIXES
 

@@ -227,18 +227,9 @@ pub(crate) const fn exp_body_len(fraction_len: usize, exponent_len: usize) -> us
 fn exponent_text(
   buf: &mut [u8; EXPONENT_LEN],
   marker: u8,
-  mut exponent: u32,
+  exponent: u32,
 ) -> Result<&str, fmt::Error> {
-  let mut start = EXPONENT_LEN;
-  loop {
-    start -= 1;
-    buf[start] = b'0' + (exponent % 10) as u8;
-    exponent /= 10;
-    if exponent == 0 {
-      break;
-    }
-  }
-  start -= 1;
+  let start = crate::int::u32::write_digits(exponent, buf) - 1;
   buf[start] = marker;
   ascii(&buf[start..])
 }
@@ -528,16 +519,7 @@ pub(crate) fn signed_exponent_text(
   marker: u8,
   exponent: i32,
 ) -> Result<&str, fmt::Error> {
-  let mut start = buf.len();
-  let mut magnitude = exponent.unsigned_abs();
-  loop {
-    start -= 1;
-    buf[start] = b'0' + (magnitude % 10) as u8;
-    magnitude /= 10;
-    if magnitude == 0 {
-      break;
-    }
-  }
+  let mut start = crate::int::i32::write_digits(exponent, buf);
   if exponent < 0 {
     start -= 1;
     buf[start] = b'-';
