@@ -2123,3 +2123,223 @@ array_bytes_repr!(
   u64 => array_u64, word_be, u64;
   u128 => array_u128, word_be, u128;
 );
+
+#[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
+mod tests {
+  use core::cell::Cell;
+
+  use super::*;
+
+  /// Verifies that every overwrite kernel of `array_bytes_repr!` overwrites every word of `out`,
+  /// including spare leading words and partial-width padding bits, starting from zeros, ones, and
+  /// alternating words.
+  #[test]
+  fn bytes_dirty_destinations() {
+    macro_rules! check_limb {
+      ($mod_name:ident, $limb:ty, $n:literal, $widths:expr) => {{
+        const WORD_BITS: u32 = <$limb>::BITS;
+        const WORD_BYTES: usize = size_of::<$limb>();
+        const TOTAL_BYTES: usize = $n * WORD_BYTES;
+
+        let alt_lo = <$limb>::from_be_bytes([0x55; WORD_BYTES]);
+        let alt_hi = <$limb>::from_be_bytes([0xaa; WORD_BYTES]);
+        let alternating: [$limb; $n] =
+          core::array::from_fn(|i| if i.is_multiple_of(2) { alt_lo } else { alt_hi });
+        let dirty_patterns: [[$limb; $n]; 3] = [[0; $n], [<$limb>::MAX; $n], alternating];
+
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64 ^ u64::from(WORD_BITS);
+        let mut next_byte = || -> u8 {
+          seed ^= seed << 13;
+          seed ^= seed >> 7;
+          seed ^= seed << 17;
+          seed as u8
+        };
+
+        let mut raw_a = [0u8; TOTAL_BYTES];
+        let mut raw_b = [0u8; TOTAL_BYTES];
+        for slot in &mut raw_a {
+          *slot = next_byte();
+        }
+        for slot in &mut raw_b {
+          *slot = next_byte();
+        }
+
+        let hex_table = b"0123456789abcdef";
+        let mut hex_buf = [0u8; 2 * TOTAL_BYTES];
+
+        for &bits in $widths {
+          let bytes_len = byte_count(bits);
+          let mut slice_a = raw_a;
+          let mut slice_b = raw_b;
+          if !bits.is_multiple_of(8) {
+            let mask = (1u8 << (bits % 8)) - 1;
+            slice_a[TOTAL_BYTES - bytes_len] &= mask;
+            slice_b[TOTAL_BYTES - bytes_len] &= mask;
+          }
+          let a = $mod_name::from_be_slice::<$n>(&slice_a[TOTAL_BYTES - bytes_len..], 0);
+          let b = $mod_name::from_be_slice::<$n>(&slice_b[TOTAL_BYTES - bytes_len..], 0);
+          let zero_val: [$limb; $n] = [0; $n];
+
+          for (idx, &byte) in slice_a[TOTAL_BYTES - bytes_len..].iter().enumerate() {
+            hex_buf[2 * idx] = hex_table[usize::from(byte >> 4)];
+            hex_buf[2 * idx + 1] = hex_table[usize::from(byte & 0x0f)];
+          }
+          let digits = &hex_buf[..2 * bytes_len];
+
+          let shifts = [
+            0,
+            1,
+            WORD_BITS - 1,
+            WORD_BITS,
+            WORD_BITS + 1,
+            bits.saturating_sub(1),
+            bits,
+            bits.saturating_add(1),
+            u32::MAX,
+          ];
+
+          for &dirty in &dirty_patterns {
+            let mut out = dirty;
+            $mod_name::and_into(&mut out, &a, &b);
+            assert_eq!(out, $mod_name::and(&a, &b));
+
+            out = dirty;
+            $mod_name::or_into(&mut out, &a, &b);
+            assert_eq!(out, $mod_name::or(&a, &b));
+
+            out = dirty;
+            $mod_name::xor_into(&mut out, &a, &b);
+            assert_eq!(out, $mod_name::xor(&a, &b));
+
+            out = dirty;
+            $mod_name::not_bits_into(&mut out, &a, bits);
+            assert_eq!(out, $mod_name::not_bits(&a, bits));
+
+            out = dirty;
+            $mod_name::not_bits_into(&mut out, &zero_val, bits);
+            assert_eq!(out, $mod_name::not_bits(&zero_val, bits));
+
+            out = dirty;
+            $mod_name::from_hex_digits_into(&mut out, digits);
+            assert_eq!(out, $mod_name::from_hex_digits(digits));
+
+            if bits.is_multiple_of(8) {
+              for byte in [0x00, 0x55, 0xaa, 0xff] {
+                out = dirty;
+                $mod_name::repeat_byte_into(&mut out, byte, bytes_len);
+                assert_eq!(out, $mod_name::repeat_byte(byte, bytes_len));
+              }
+
+              out = dirty;
+              $mod_name::swap_bytes_into(&mut out, &a, bits);
+              assert_eq!(out, $mod_name::swap_bytes(&a, bits));
+            }
+
+            // Exercise `from_be_slice_into` with zero, partial, and maximum trailing zero padding.
+            for &src_len in &[0, bytes_len.min(1), bytes_len / 2, bytes_len] {
+              let src = &slice_a[TOTAL_BYTES - src_len..];
+              for &zeros in &[0, (bytes_len - src_len) / 2, bytes_len - src_len] {
+                out = dirty;
+                $mod_name::from_be_slice_into(&mut out, src, zeros);
+                assert_eq!(out, $mod_name::from_be_slice(src, zeros));
+              }
+            }
+
+            // `from_le_words_into` reads each 64-bit word once in ascending order.
+            let expected_words = bits.div_ceil(64) as usize;
+            let next_index = Cell::new(0usize);
+            let word = |index: usize| {
+              assert_eq!(
+                index,
+                next_index.get(),
+                "words must be read in ascending order"
+              );
+              next_index.set(index + 1);
+              0x0123_4567_89ab_cdef_u64.wrapping_mul(index as u64 + 1)
+            };
+            out = dirty;
+            $mod_name::from_le_words_into(&mut out, word, bits);
+            assert_eq!(next_index.get(), expected_words);
+            let want = $mod_name::from_le_words(
+              |index| 0x0123_4567_89ab_cdef_u64.wrapping_mul(index as u64 + 1),
+              bits,
+            );
+            assert_eq!(out, want);
+
+            out = dirty;
+            $mod_name::reverse_bits_into(&mut out, &a, bits);
+            assert_eq!(out, $mod_name::reverse_bits(&a, bits));
+
+            for &n in &shifts {
+              out = dirty;
+              $mod_name::shl_into(&mut out, &a, n, bits);
+              assert_eq!(out, $mod_name::shl(&a, n, bits));
+
+              out = dirty;
+              $mod_name::shr_into(&mut out, &a, n, bits);
+              assert_eq!(out, $mod_name::shr(&a, n, bits));
+
+              out = dirty;
+              $mod_name::rotate_left_into(&mut out, &a, n, bits);
+              assert_eq!(out, $mod_name::rotate_left(&a, n, bits));
+
+              out = dirty;
+              $mod_name::rotate_right_into(&mut out, &a, n, bits);
+              assert_eq!(out, $mod_name::rotate_right(&a, n, bits));
+            }
+          }
+
+          assert_eq!(
+            $mod_name::common_prefix_len(&a, &b, bits),
+            $mod_name::leading_zeros(&$mod_name::xor(&a, &b), bits),
+          );
+          assert_eq!($mod_name::common_prefix_len(&a, &a, bits), bits);
+        }
+      }};
+    }
+
+    check_limb!(array_u8, u8, 0, &[0]);
+    check_limb!(array_u16, u16, 0, &[0]);
+    check_limb!(array_u32, u32, 0, &[0]);
+    check_limb!(array_u64, u64, 0, &[0]);
+    check_limb!(array_u128, u128, 0, &[0]);
+
+    check_limb!(array_u8, u8, 4, &[0, 1, 7, 8, 9, 12, 16, 24, 31, 32]);
+    check_limb!(array_u16, u16, 3, &[0, 1, 8, 12, 16, 17, 24, 32, 47, 48]);
+    check_limb!(array_u32, u32, 3, &[0, 1, 8, 31, 32, 33, 64, 65, 95, 96]);
+    check_limb!(
+      array_u64,
+      u64,
+      3,
+      &[0, 1, 7, 8, 63, 64, 65, 127, 128, 160, 192]
+    );
+    check_limb!(
+      array_u128,
+      u128,
+      3,
+      &[0, 1, 7, 64, 65, 127, 128, 129, 160, 256, 384]
+    );
+  }
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  #[test]
+  fn boxed_bytes_build_placement() {
+    fn check<const N: usize>(staged: bool) {
+      let (owner, filled_at) = <std::boxed::Box<[u8; N]> as BytesCore>::build(
+        |out| {
+          out.fill(0xb5);
+          core::ptr::from_ref(out)
+        },
+        Token::new(),
+      );
+      assert_eq!(core::ptr::from_ref(owner.as_ref()) != filled_at, staged);
+      assert_eq!(*owner, [0xb5; N]);
+    }
+    check::<255>(crate::WORK_STACK >= 255);
+    check::<256>(crate::WORK_STACK >= 256);
+    check::<257>(crate::WORK_STACK >= 257);
+    check::<511>(crate::WORK_STACK >= 511);
+    check::<512>(crate::WORK_STACK >= 512);
+    check::<513>(false);
+  }
+}
