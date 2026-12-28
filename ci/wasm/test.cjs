@@ -30,7 +30,6 @@ const errors = {
   inexact: 'the type cannot hold the value exactly',
   zero: 'a nonzero integer is required',
   scale: 'the decimal scale exceeds 65535',
-  hidden: 'too few scale digits to preserve the value',
   length: 'the length does not match the type',
   high: 'bits above the width must be zero',
   hex: 'invalid hexadecimal prefix, digits or case',
@@ -198,7 +197,9 @@ function amounts() {
   equal(w.quote('0e-65535'), '0.' + '0'.repeat(65535));
   fails(() => w.quote('0e-65536'), 'scale');
   equal(w.price('0e-65536'), '0');
-  fails(() => w.hidden_scale(), 'hidden');
+  const quote = w.hidden_scale();
+  equal(quote, '1.25');
+  equal(w.quote_parts(quote), '125000000@2');
   const largest = '9'.repeat(308) + '.' + '0'.repeat(65535);
   equal(w.large_quote(largest), largest);
   equal(w.large_quote('0'.repeat(65852)), '0');

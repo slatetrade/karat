@@ -88,11 +88,6 @@ fn messages_and_predicates() {
       "the decimal scale exceeds 65535",
     ),
     (
-      E::ScaleTooSmall,
-      E::is_scale_too_small,
-      "too few scale digits to preserve the value",
-    ),
-    (
       E::Length,
       E::is_length,
       "the length does not match the type",

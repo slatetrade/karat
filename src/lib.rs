@@ -1796,8 +1796,8 @@
 //! write a value with `value.to_js()`. A `Result<JsValue, karat::wasm::WasmError>` throws
 //! a JavaScript `Error` on failure without exposing the value.
 //!
-//! Integers use bigints even for one bit. Decimals use strings, and [`Scaled`] preserves the
-//! scale of a price. Reading a [`Rounded`] is exact too. Byte and bit arrays use `Uint8Array`,
+//! Integers use bigints even for one bit. Decimals use strings, and [`Scaled`] treats its
+//! scale as a minimum. Reading a [`Rounded`] is exact too. Byte and bit arrays use `Uint8Array`,
 //! and hashes use prefixed hex of either case without checking EIP-55. With `eip55`, use
 //! `H160::from_js_eip55` or `H160::from_js_eip55_lenient` to check an address. Small floats
 //! use numbers that fit exactly, [`f80`] and [`aliases::f128`] their big-endian bytes.

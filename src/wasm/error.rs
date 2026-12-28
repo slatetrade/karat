@@ -44,8 +44,6 @@ pub enum WasmError {
   Zero,
   /// The decimal scale exceeds 65535.
   ScaleTooLarge,
-  /// Too few scale digits to preserve the value.
-  ScaleTooSmall,
   /// The length does not match the type.
   Length,
   /// Bits above the width must be zero.
@@ -90,7 +88,6 @@ impl WasmError {
       Self::Inexact => "the type cannot hold the value exactly",
       Self::Zero => "a nonzero integer is required",
       Self::ScaleTooLarge => "the decimal scale exceeds 65535",
-      Self::ScaleTooSmall => "too few scale digits to preserve the value",
       Self::Length => "the length does not match the type",
       Self::HighBits => "bits above the width must be zero",
       Self::InvalidHex => "invalid hexadecimal prefix, digits or case",
@@ -209,13 +206,6 @@ impl WasmError {
   #[inline]
   pub const fn is_scale_too_large(&self) -> bool {
     matches!(self, Self::ScaleTooLarge)
-  }
-
-  /// Returns `true` for [`ScaleTooSmall`](Self::ScaleTooSmall).
-  #[must_use]
-  #[inline]
-  pub const fn is_scale_too_small(&self) -> bool {
-    matches!(self, Self::ScaleTooSmall)
   }
 
   /// Returns `true` for [`Length`](Self::Length).

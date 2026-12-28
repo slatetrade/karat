@@ -42,9 +42,8 @@
 //! - [`Decimal`](crate::Decimal) uses a primitive string in the syntax of
 //!   [`Decimal::parse`](crate::Decimal::parse) and writes its shortest exact fixed-point text.
 //!   [`Scaled`](crate::Scaled) keeps the scale of the text, including trailing zeros, up to
-//!   65535 places. Writing a scale below the fraction digits the value needs would change
-//!   the scale when read back. This fails with [`ScaleTooSmall`](WasmError::ScaleTooSmall).
-//!   To send the amount alone, call `price.value().to_js()`.
+//!   65535 places. The scale is a minimum. Writing always includes all the fraction digits
+//!   the value needs, so `1.25` at scale 0 writes `"1.25"` and reads back at scale 2.
 //! - [`Rounded`](crate::Rounded), [`Wrapping`](crate::Wrapping) and
 //!   [`Saturating`](crate::Saturating) delegate to their inner type. Reading never rounds,
 //!   wraps or saturates.
