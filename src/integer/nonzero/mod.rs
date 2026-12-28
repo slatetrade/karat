@@ -1284,49 +1284,44 @@ nonzero_formats!(
   exp UpperExp: true;
 );
 
-/// The quotient and the remainder of the integer in `dividend` by the non-zero integer in
-/// `divisor`, at `bits` bits, computed on the inline storages that they lend: the divisor is not
-/// zero, and no unsigned quotient overflows.
+/// The divisor is nonzero and unsigned division cannot overflow. Owned
+/// forms keep the selected inline result for their existing destination.
 #[inline]
-fn div_rem_nonzero<R: UintRepr>(
+fn nonzero_part<R: UintRepr, const REM: bool>(
   dividend: &R,
   divisor: &R::NonZero,
   bits: u32,
-) -> (R::Inline, R::Inline) {
-  let division = R::with_nonzero(
+) -> R::Inline {
+  R::with_nonzero(
     divisor,
-    |divisor| {
-      dividend.inline(Token::new()).div_rem_bits(
-        divisor.inline(Token::new()),
-        bits,
-        Token::with_heap(R::HEAP),
-      )
+    |rhs| {
+      let a = dividend.inline(Token::new());
+      let b = rhs.inline(Token::new());
+      let mode = crate::int::DivMode::Truncate;
+      let token = Token::with_heap(R::HEAP);
+      match if REM {
+        a.remainder_bits(b, bits, mode, token)
+      } else {
+        a.quotient_bits(b, bits, mode, token)
+      } {
+        Ok(value) => value,
+        Err(_) => zero(),
+      }
     },
     Token::new(),
-  );
-  match division {
-    Some((quotient, remainder, _)) => (quotient, remainder),
-    None => zero(),
-  }
+  )
 }
 
-/// Implements the division `$op` of [`Uint`], `/` or `%`, by the [`NonZeroUint`] of the same width
-/// over the non-zero storage of its storage, in the four forms of values and references, and its
-/// compound assignment `$assign` for a value and a reference, with the element `$part` of the
-/// quotient and the remainder. The divisor is not zero and an unsigned quotient cannot overflow,
-/// so nothing panics, and as for the native integers the methods are not `#[track_caller]`. Every
-/// form divides the inline storage that the dividend lends by that of the divisor, for every
-/// storage: the form on two references makes a storage of the result, the forms with an owned
-/// operand store it in that operand, the dividend when both are owned, and the compound
-/// assignments, for a storage that holds the value in place, store it in their target.
+/// Borrow both operands for a fresh result. The other forms keep the
+/// dividend's allocation when possible and otherwise take the divisor's.
 macro_rules! nonzero_division {
-  ($op:ident $method:ident, $assign:ident $assign_method:ident, $part:tt) => {
+  ($op:ident $method:ident, $assign:ident $assign_method:ident, $part:ident, $rem:literal) => {
     impl<B: FitsBits<R>, R: UintRepr> $op<NonZeroUint<B, <R as UintRepr>::NonZero>> for Uint<B, R> {
       type Output = Self;
 
       #[inline]
       fn $method(mut self, rhs: NonZeroUint<B, <R as UintRepr>::NonZero>) -> Self {
-        let part = div_rem_nonzero(&self.repr, &rhs.value.repr, B::U32).$part;
+        let part = nonzero_part::<R, $rem>(&self.repr, &rhs.value.repr, B::U32);
         self.repr.set_inline(&part, Token::new());
         self
       }
@@ -1339,7 +1334,7 @@ macro_rules! nonzero_division {
 
       #[inline]
       fn $method(mut self, rhs: &NonZeroUint<B, <R as UintRepr>::NonZero>) -> Self {
-        let part = div_rem_nonzero(&self.repr, &rhs.value.repr, B::U32).$part;
+        let part = nonzero_part::<R, $rem>(&self.repr, &rhs.value.repr, B::U32);
         self.repr.set_inline(&part, Token::new());
         self
       }
@@ -1353,7 +1348,7 @@ macro_rules! nonzero_division {
 
       #[inline]
       fn $method(self, rhs: NonZeroUint<B, <R as UintRepr>::NonZero>) -> Uint<B, R> {
-        let part = div_rem_nonzero(&self.repr, &rhs.value.repr, B::U32).$part;
+        let part = nonzero_part::<R, $rem>(&self.repr, &rhs.value.repr, B::U32);
         let mut repr = R::from_nonzero(rhs.value.repr, Token::new());
         repr.set_inline(&part, Token::new());
         Uint::wrap(repr)
@@ -1367,8 +1362,19 @@ macro_rules! nonzero_division {
 
       #[inline]
       fn $method(self, rhs: &NonZeroUint<B, <R as UintRepr>::NonZero>) -> Uint<B, R> {
-        let part = div_rem_nonzero(&self.repr, &rhs.value.repr, B::U32).$part;
-        Uint::wrap(R::from_inline(&part, Token::new()))
+        R::with_nonzero(
+          &rhs.value.repr,
+          |divisor| match self.repr.$part(
+            divisor,
+            B::U32,
+            crate::int::DivMode::Truncate,
+            Token::with_heap(R::HEAP),
+          ) {
+            Ok(value) => Uint::wrap(value),
+            Err(_) => zero(),
+          },
+          Token::new(),
+        )
       }
     }
 
@@ -1386,15 +1392,15 @@ macro_rules! nonzero_division {
     {
       #[inline]
       fn $assign_method(&mut self, rhs: &NonZeroUint<B, <R as UintRepr>::NonZero>) {
-        let part = div_rem_nonzero(&self.repr, &rhs.value.repr, B::U32).$part;
+        let part = nonzero_part::<R, $rem>(&self.repr, &rhs.value.repr, B::U32);
         self.repr.set_inline(&part, Token::new());
       }
     }
   };
 }
 
-nonzero_division!(Div div, DivAssign div_assign, 0);
-nonzero_division!(Rem rem, RemAssign rem_assign, 1);
+nonzero_division!(Div div, DivAssign div_assign, quotient_bits, false);
+nonzero_division!(Rem rem, RemAssign rem_assign, remainder_bits, true);
 
 /// Implements `|` of the non-zero integer `$name` with itself, with its integer `$integer` and of
 /// the integer with it, in the four forms of values and references each, with the non-zero

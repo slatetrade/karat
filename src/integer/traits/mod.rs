@@ -2166,8 +2166,8 @@ pub(crate) trait Rows: Sized {
   /// Stores `repr`, the inline storage that a row computes, in the storage of `self`.
   fn store(&mut self, repr: &Self::Inline);
 
-  /// Returns `true` if `repr`, an inline storage that a row computes, holds zero.
-  fn holds_zero(repr: &Self::Inline) -> bool;
+  /// A fresh zero result for an overflowing remainder.
+  fn zero_result() -> Self;
 
   /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if `start + Self::BITS`
   /// exceeds `source_bits`.
@@ -2225,8 +2225,8 @@ impl<B: FitsBits<R>, R: UintRepr> Rows for Uint<B, R> {
   }
 
   #[inline]
-  fn holds_zero(repr: &R::Inline) -> bool {
-    <R::Inline as UintCore>::is_zero(repr, Token::new())
+  fn zero_result() -> Self {
+    Self::wrap(R::zero(Token::new()))
   }
 
   #[inline]
@@ -2288,8 +2288,8 @@ impl<B: FitsBits<R>, R: IntRepr> Rows for Int<B, R> {
   }
 
   #[inline]
-  fn holds_zero(repr: &R::Inline) -> bool {
-    <R::Inline as IntCore>::is_zero(repr, Token::new())
+  fn zero_result() -> Self {
+    Self::wrap(R::zero(Token::new()))
   }
 
   #[inline]

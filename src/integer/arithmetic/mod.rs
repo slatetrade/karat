@@ -44,6 +44,20 @@ use crate::{
   width::{BitWidth, FitsBits, IntCore, IntRepr, IntReprMut, UintCore, UintRepr, UintReprMut},
 };
 
+// The native callback already returns the integer. All other callbacks
+// move its representation into the wrapper, including a finished owner.
+macro_rules! division_value {
+  ([UintCore], $v:ident) => {
+    $v
+  };
+  ([IntCore], $v:ident) => {
+    $v
+  };
+  ($args:tt, $v:ident) => {
+    Self::wrap($v)
+  };
+}
+
 /// Passes the overflowing methods of `Uint` and `Int` to `$callback`, after the tokens of `$args`.
 // The rows of `checked_table!`, but for the product and the power, and the inherent `unchecked_*`
 // methods make the calls of these rows, so that `unchecked_*` returns the value of `wrapping_*`;
@@ -81,10 +95,12 @@ macro_rules! overflowing_table {
       /// Panics if `rhs` is zero.
       #[track_caller]
       fn overflowing_div(&self, rhs: &Self) -> (Self, bool)
-        = prim div_rem_bits(self, rhs; Self::BITS) as division {
-          match division {
-            Some((quotient, _, overflow)) => (Self::of(&quotient), overflow),
-            None => $crate::integer::arithmetic::domain::div_by_zero(),
+        = prim storage quotient_bits(self, rhs; Self::BITS,
+            $crate::int::DivMode::Truncate) as result {
+          match result {
+            Ok(value) => (division_value!($args, value), false),
+            Err($crate::int::DivError::Overflow) => (Self::bound(false), true),
+            Err($crate::int::DivError::Zero) => $crate::integer::arithmetic::domain::div_by_zero(),
           }
         }
 
@@ -97,10 +113,12 @@ macro_rules! overflowing_table {
       /// Panics if `rhs` is zero.
       #[track_caller]
       fn overflowing_rem(&self, rhs: &Self) -> (Self, bool)
-        = prim div_rem_bits(self, rhs; Self::BITS) as division {
-          match division {
-            Some((_, remainder, overflow)) => (Self::of(&remainder), overflow),
-            None => $crate::integer::arithmetic::domain::rem_by_zero(),
+        = prim storage remainder_bits(self, rhs; Self::BITS,
+            $crate::int::DivMode::Truncate) as result {
+          match result {
+            Ok(value) => (division_value!($args, value), false),
+            Err($crate::int::DivError::Overflow) => (Self::zero_result(), true),
+            Err($crate::int::DivError::Zero) => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
         }
 
@@ -114,10 +132,12 @@ macro_rules! overflowing_table {
       /// Panics if `rhs` is zero.
       #[track_caller]
       fn overflowing_div_euclid(&self, rhs: &Self) -> (Self, bool)
-        = prim div_rem_euclid_bits(self, rhs; Self::BITS) as division {
-          match division {
-            Some((quotient, _, overflow)) => (Self::of(&quotient), overflow),
-            None => $crate::integer::arithmetic::domain::div_by_zero(),
+        = prim storage quotient_bits(self, rhs; Self::BITS,
+            $crate::int::DivMode::Euclid) as result {
+          match result {
+            Ok(value) => (division_value!($args, value), false),
+            Err($crate::int::DivError::Overflow) => (Self::bound(false), true),
+            Err($crate::int::DivError::Zero) => $crate::integer::arithmetic::domain::div_by_zero(),
           }
         }
 
@@ -130,10 +150,12 @@ macro_rules! overflowing_table {
       /// Panics if `rhs` is zero.
       #[track_caller]
       fn overflowing_rem_euclid(&self, rhs: &Self) -> (Self, bool)
-        = prim div_rem_euclid_bits(self, rhs; Self::BITS) as division {
-          match division {
-            Some((_, remainder, overflow)) => (Self::of(&remainder), overflow),
-            None => $crate::integer::arithmetic::domain::rem_by_zero(),
+        = prim storage remainder_bits(self, rhs; Self::BITS,
+            $crate::int::DivMode::Euclid) as result {
+          match result {
+            Ok(value) => (division_value!($args, value), false),
+            Err($crate::int::DivError::Overflow) => (Self::zero_result(), true),
+            Err($crate::int::DivError::Zero) => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
         }
 
@@ -226,10 +248,11 @@ macro_rules! checked_table {
       /// quotient is outside the range of the type, as it is only for `Int` when `self` is `MIN`
       /// and `rhs` is -1.
       fn checked_div(&self, rhs: &Self) -> Option<Self>
-        = prim div_rem_bits(self, rhs; Self::BITS) as division {
-          match division {
-            Some((quotient, _, false)) => Some(Self::of(&quotient)),
-            _ => None,
+        = prim storage quotient_bits(self, rhs; Self::BITS,
+            $crate::int::DivMode::Truncate) as result {
+          match result {
+            Ok(value) => Some(division_value!($args, value)),
+            Err(_) => None,
           }
         }
 
@@ -237,10 +260,11 @@ macro_rules! checked_table {
       /// or the quotient is outside the range of the type, as it is only for `Int` when `self` is
       /// `MIN` and `rhs` is -1.
       fn checked_rem(&self, rhs: &Self) -> Option<Self>
-        = prim div_rem_bits(self, rhs; Self::BITS) as division {
-          match division {
-            Some((_, remainder, false)) => Some(Self::of(&remainder)),
-            _ => None,
+        = prim storage remainder_bits(self, rhs; Self::BITS,
+            $crate::int::DivMode::Truncate) as result {
+          match result {
+            Ok(value) => Some(division_value!($args, value)),
+            Err(_) => None,
           }
         }
 
@@ -248,10 +272,11 @@ macro_rules! checked_table {
       /// `0 <= r < |rhs|`, or `None` if `rhs` is zero or the quotient is outside the range of the
       /// type, as it is only for `Int` when `self` is `MIN` and `rhs` is -1.
       fn checked_div_euclid(&self, rhs: &Self) -> Option<Self>
-        = prim div_rem_euclid_bits(self, rhs; Self::BITS) as division {
-          match division {
-            Some((quotient, _, false)) => Some(Self::of(&quotient)),
-            _ => None,
+        = prim storage quotient_bits(self, rhs; Self::BITS,
+            $crate::int::DivMode::Euclid) as result {
+          match result {
+            Ok(value) => Some(division_value!($args, value)),
+            Err(_) => None,
           }
         }
 
@@ -259,10 +284,11 @@ macro_rules! checked_table {
       /// `0 <= r < |rhs|`, or `None` if `rhs` is zero or the quotient is outside the range of the
       /// type, as it is only for `Int` when `self` is `MIN` and `rhs` is -1.
       fn checked_rem_euclid(&self, rhs: &Self) -> Option<Self>
-        = prim div_rem_euclid_bits(self, rhs; Self::BITS) as division {
-          match division {
-            Some((_, remainder, false)) => Some(Self::of(&remainder)),
-            _ => None,
+        = prim storage remainder_bits(self, rhs; Self::BITS,
+            $crate::int::DivMode::Euclid) as result {
+          match result {
+            Ok(value) => Some(division_value!($args, value)),
+            Err(_) => None,
           }
         }
 
@@ -315,10 +341,10 @@ macro_rules! checked_table {
       /// `self`, and for a negative `rhs`, which only `Int` has, the largest multiple of `rhs` at
       /// most `self`; or `None` if `rhs` is zero or that multiple is outside the range of the type.
       fn checked_next_multiple_of(&self, rhs: &Self) -> Option<Self>
-        = prim next_multiple_of_bits(self, rhs; Self::BITS) as multiple {
-          match multiple {
-            Some((multiple, false)) => Some(Self::of(&multiple)),
-            _ => None,
+        = prim storage multiple_bits(self, rhs; Self::BITS, true) as result {
+          match result {
+            Some(value) => Some(division_value!($args, value)),
+            None => None,
           }
         }
 
@@ -326,10 +352,10 @@ macro_rules! checked_table {
       /// zero, the division leaves a remainder, or the quotient is outside the range of the type,
       /// as it is only for `Int` when `self` is `MIN` and `rhs` is -1.
       fn checked_div_exact(&self, rhs: &Self) -> Option<Self>
-        = prim checked_div_exact_bits(self, rhs; Self::BITS) as quotient {
-          match quotient {
-            Some(quotient) => Some(Self::of(&quotient)),
-            None => None,
+        = prim storage exact_division_bits(self, rhs; Self::BITS) as result {
+          match result {
+            Ok(Some(value)) => Some(division_value!($args, value)),
+            _ => None,
           }
         }
     }
@@ -488,11 +514,12 @@ macro_rules! saturating_table {
       /// Panics if `rhs` is zero.
       #[track_caller]
       fn saturating_div(&self, rhs: &Self) -> Self
-        = prim div_rem_bits(self, rhs; Self::BITS) as division {
-          match division {
-            Some((quotient, _, false)) => Self::of(&quotient),
-            Some((_, _, true)) => Self::bound(true),
-            None => $crate::integer::arithmetic::domain::div_by_zero(),
+        = prim storage quotient_bits(self, rhs; Self::BITS,
+            $crate::int::DivMode::Truncate) as result {
+          match result {
+            Ok(value) => division_value!($args, value),
+            Err($crate::int::DivError::Overflow) => Self::bound(true),
+            Err($crate::int::DivError::Zero) => $crate::integer::arithmetic::domain::div_by_zero(),
           }
         }
 
@@ -584,11 +611,12 @@ macro_rules! saturating_table {
       /// Panics if `rhs` is zero.
       #[track_caller]
       fn saturating_div(&self, rhs: &Self) -> Self
-        = prim div_rem_bits(self, rhs; Self::BITS) as division {
-          match division {
-            Some((quotient, _, false)) => Self::of(&quotient),
-            Some((_, _, true)) => Self::bound(true),
-            None => $crate::integer::arithmetic::domain::div_by_zero(),
+        = prim storage quotient_bits(self, rhs; Self::BITS,
+            $crate::int::DivMode::Truncate) as result {
+          match result {
+            Ok(value) => division_value!($args, value),
+            Err($crate::int::DivError::Overflow) => Self::bound(true),
+            Err($crate::int::DivError::Zero) => $crate::integer::arithmetic::domain::div_by_zero(),
           }
         }
 
@@ -686,11 +714,12 @@ macro_rules! strict_table {
       /// only for `Int` when `self` is `MIN` and `rhs` is -1.
       #[track_caller]
       fn strict_div(&self, rhs: &Self) -> Self
-        = prim div_rem_bits(self, rhs; Self::BITS) as division {
-          match division {
-            Some((quotient, _, false)) => Self::of(&quotient),
-            Some((_, _, true)) => $crate::integer::arithmetic::overflow::div(),
-            None => $crate::integer::arithmetic::domain::div_by_zero(),
+        = prim storage quotient_bits(self, rhs; Self::BITS,
+            $crate::int::DivMode::Truncate) as result {
+          match result {
+            Ok(value) => division_value!($args, value),
+            Err($crate::int::DivError::Overflow) => $crate::integer::arithmetic::overflow::div(),
+            Err($crate::int::DivError::Zero) => $crate::integer::arithmetic::domain::div_by_zero(),
           }
         }
 
@@ -703,11 +732,12 @@ macro_rules! strict_table {
       /// only for `Int` when `self` is `MIN` and `rhs` is -1.
       #[track_caller]
       fn strict_rem(&self, rhs: &Self) -> Self
-        = prim div_rem_bits(self, rhs; Self::BITS) as division {
-          match division {
-            Some((_, remainder, false)) => Self::of(&remainder),
-            Some((_, _, true)) => $crate::integer::arithmetic::overflow::rem(),
-            None => $crate::integer::arithmetic::domain::rem_by_zero(),
+        = prim storage remainder_bits(self, rhs; Self::BITS,
+            $crate::int::DivMode::Truncate) as result {
+          match result {
+            Ok(value) => division_value!($args, value),
+            Err($crate::int::DivError::Overflow) => $crate::integer::arithmetic::overflow::rem(),
+            Err($crate::int::DivError::Zero) => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
         }
 
@@ -720,11 +750,12 @@ macro_rules! strict_table {
       /// only for `Int` when `self` is `MIN` and `rhs` is -1.
       #[track_caller]
       fn strict_div_euclid(&self, rhs: &Self) -> Self
-        = prim div_rem_euclid_bits(self, rhs; Self::BITS) as division {
-          match division {
-            Some((quotient, _, false)) => Self::of(&quotient),
-            Some((_, _, true)) => $crate::integer::arithmetic::overflow::div(),
-            None => $crate::integer::arithmetic::domain::div_by_zero(),
+        = prim storage quotient_bits(self, rhs; Self::BITS,
+            $crate::int::DivMode::Euclid) as result {
+          match result {
+            Ok(value) => division_value!($args, value),
+            Err($crate::int::DivError::Overflow) => $crate::integer::arithmetic::overflow::div(),
+            Err($crate::int::DivError::Zero) => $crate::integer::arithmetic::domain::div_by_zero(),
           }
         }
 
@@ -737,11 +768,12 @@ macro_rules! strict_table {
       /// only for `Int` when `self` is `MIN` and `rhs` is -1.
       #[track_caller]
       fn strict_rem_euclid(&self, rhs: &Self) -> Self
-        = prim div_rem_euclid_bits(self, rhs; Self::BITS) as division {
-          match division {
-            Some((_, remainder, false)) => Self::of(&remainder),
-            Some((_, _, true)) => $crate::integer::arithmetic::overflow::rem(),
-            None => $crate::integer::arithmetic::domain::rem_by_zero(),
+        = prim storage remainder_bits(self, rhs; Self::BITS,
+            $crate::int::DivMode::Euclid) as result {
+          match result {
+            Ok(value) => division_value!($args, value),
+            Err($crate::int::DivError::Overflow) => $crate::integer::arithmetic::overflow::rem(),
+            Err($crate::int::DivError::Zero) => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
         }
 
@@ -1337,11 +1369,12 @@ macro_rules! integer_math_table {
       /// only for `Int` when `self` is `MIN` and `rhs` is -1, in every build.
       #[track_caller]
       fn div_floor(&self, rhs: &Self) -> Self
-        = prim div_floor_bits(self, rhs; Self::BITS) as division {
-          match division {
-            Some((quotient, false)) => Self::of(&quotient),
-            Some((_, true)) => $crate::integer::arithmetic::overflow::div(),
-            None => $crate::integer::arithmetic::domain::div_by_zero(),
+        = prim storage quotient_bits(self, rhs; Self::BITS,
+            $crate::int::DivMode::Round($crate::RoundingMode::Floor)) as result {
+          match result {
+            Ok(value) => division_value!($args, value),
+            Err($crate::int::DivError::Overflow) => $crate::integer::arithmetic::overflow::div(),
+            Err($crate::int::DivError::Zero) => $crate::integer::arithmetic::domain::div_by_zero(),
           }
         }
 
@@ -1353,11 +1386,12 @@ macro_rules! integer_math_table {
       /// only for `Int` when `self` is `MIN` and `rhs` is -1, in every build.
       #[track_caller]
       fn div_ceil(&self, rhs: &Self) -> Self
-        = prim div_ceil_bits(self, rhs; Self::BITS) as division {
-          match division {
-            Some((quotient, false)) => Self::of(&quotient),
-            Some((_, true)) => $crate::integer::arithmetic::overflow::div(),
-            None => $crate::integer::arithmetic::domain::div_by_zero(),
+        = prim storage quotient_bits(self, rhs; Self::BITS,
+            $crate::int::DivMode::Round($crate::RoundingMode::Ceiling)) as result {
+          match result {
+            Ok(value) => division_value!($args, value),
+            Err($crate::int::DivError::Overflow) => $crate::integer::arithmetic::overflow::div(),
+            Err($crate::int::DivError::Zero) => $crate::integer::arithmetic::domain::div_by_zero(),
           }
         }
 
@@ -1373,13 +1407,9 @@ macro_rules! integer_math_table {
       /// method computes first, in every build.
       #[track_caller]
       fn next_multiple_of(&self, rhs: &Self) -> Self
-        = prim next_multiple_of_bits(self, rhs; Self::BITS) as multiple {
-          match multiple {
-            Some((multiple, false)) => Self::of(&multiple),
-            Some((multiple, true)) => {
-              $crate::integer::arithmetic::overflow::forward_add();
-              Self::of(&multiple)
-            }
+        = prim storage multiple_bits(self, rhs; Self::BITS, false) as result {
+          match result {
+            Some(value) => division_value!($args, value),
             None => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
         }
@@ -1395,18 +1425,12 @@ macro_rules! integer_math_table {
       /// does, which computes `self % rhs` first, rather than its documentation.
       #[track_caller]
       fn div_exact(&self, rhs: &Self) -> Option<Self>
-        = prim div_rem_bits(self, rhs; Self::BITS) as division {
-          match division {
-            Some((quotient, remainder, false)) => {
-              if Self::holds_zero(&remainder) {
-                Some(Self::of(&quotient))
-              } else {
-                None
-              }
-            }
-            // The remainder of `MIN / -1` and of a zero divisor panics, in every build.
-            Some((_, _, true)) => $crate::integer::arithmetic::overflow::rem(),
-            None => $crate::integer::arithmetic::domain::rem_by_zero(),
+        = prim storage exact_division_bits(self, rhs; Self::BITS) as result {
+          match result {
+            Ok(Some(value)) => Some(division_value!($args, value)),
+            Ok(None) => None,
+            Err($crate::int::DivError::Overflow) => $crate::integer::arithmetic::overflow::rem(),
+            Err($crate::int::DivError::Zero) => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
         }
 
@@ -2260,31 +2284,24 @@ binary_operator!(
 /// and its compound assignment `$assign` for a value and a reference: as for the native integers, a
 /// zero divisor and an overflow panic whatever the `overflow-checks` setting, and nothing wraps.
 /// The form on two references is the strict method `$strict` of the same operation, for every
-/// storage, `$repr`. The forms with an owned operand, for every storage too, compute the quotient
-/// and the remainder on the inline storages that the operands lend, with the panics of `$strict`,
-/// `$by_zero` and `$overflow`, and store the element `$part` of them in the owned operand, the left
-/// one when both are owned; the compound assignments, for a storage that holds the value in place,
-/// `$repr_mut`, store it in their target. Each stores after the division, so that a panic leaves
-/// the target of an assignment unchanged.
+/// storage, `$repr`. The other forms compute the requested part on the inline operands and
+/// only overwrite the owned operand or assignment target after all domain checks.
 macro_rules! division_operator {
-  // The element `$part` of the quotient and the remainder of the inline storages that `$lhs` and
-  // `$rhs` lend, at `$bits` bits and with placement from `$heap`: `$by_zero` panics on a zero
-  // divisor and `$overflow` on overflow, in that order, as the strict methods panic.
-  (@part $lhs:expr, $rhs:expr, $bits:expr, $heap:expr, $part:tt, $by_zero:ident, $overflow:ident) => {
-    match $lhs
-      .inline(Token::new())
-      .div_rem_bits($rhs.inline(Token::new()), $bits, Token::with_heap($heap))
-    {
-      Some((quotient, remainder, false)) => (quotient, remainder).$part,
-      Some((_, _, true)) => overflow::$overflow(),
-      None => domain::$by_zero(),
+  (@part $lhs:expr, $rhs:expr, $bits:expr, $heap:expr,
+    $part:ident, $by_zero:ident, $overflow:ident) => {
+    match $lhs.inline(Token::new()).$part(
+      $rhs.inline(Token::new()), $bits, $crate::int::DivMode::Truncate, Token::with_heap($heap),
+    ) {
+      Ok(value) => value,
+      Err($crate::int::DivError::Overflow) => overflow::$overflow(),
+      Err($crate::int::DivError::Zero) => domain::$by_zero(),
     }
   };
   (
     $type:ident: $repr:ident, $repr_mut:ident;
     $op:ident $method:ident,
     $assign:ident $assign_method:ident,
-    $strict:ident; $part:tt, $by_zero:ident, $overflow:ident
+    $strict:ident; $part:ident, $by_zero:ident, $overflow:ident
   ) => {
     impl<B: FitsBits<R>, R: $repr> $op for $type<B, R> {
       type Output = Self;
@@ -2362,19 +2379,19 @@ macro_rules! division_operator {
 
 division_operator!(
   Uint: UintRepr, UintReprMut;
-  Div div, DivAssign div_assign, strict_div; 0, div_by_zero, div
+  Div div, DivAssign div_assign, strict_div; quotient_bits, div_by_zero, div
 );
 division_operator!(
   Uint: UintRepr, UintReprMut;
-  Rem rem, RemAssign rem_assign, strict_rem; 1, rem_by_zero, rem
+  Rem rem, RemAssign rem_assign, strict_rem; remainder_bits, rem_by_zero, rem
 );
 division_operator!(
   Int: IntRepr, IntReprMut;
-  Div div, DivAssign div_assign, strict_div; 0, div_by_zero, div
+  Div div, DivAssign div_assign, strict_div; quotient_bits, div_by_zero, div
 );
 division_operator!(
   Int: IntRepr, IntReprMut;
-  Rem rem, RemAssign rem_assign, strict_rem; 1, rem_by_zero, rem
+  Rem rem, RemAssign rem_assign, strict_rem; remainder_bits, rem_by_zero, rem
 );
 
 // As for the binary operators, the negation computes on the inline storage that its operand lends

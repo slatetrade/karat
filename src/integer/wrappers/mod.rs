@@ -490,18 +490,30 @@ pub(crate) fn wrapping_uint_pow<R: UintRepr>(base: &R::Inline, exp: u32, bits: u
 #[inline]
 #[track_caller]
 fn wrapping_uint_div<R: UintRepr>(lhs: &R::Inline, rhs: &R::Inline, bits: u32) -> R::Inline {
-  match lhs.div_rem_bits(rhs, bits, Token::with_heap(R::HEAP)) {
-    Some((quotient, _, _)) => quotient,
-    None => domain::div_by_zero(),
+  match lhs.quotient_bits(
+    rhs,
+    bits,
+    crate::int::DivMode::Truncate,
+    Token::with_heap(R::HEAP),
+  ) {
+    Ok(value) => value,
+    Err(crate::int::DivError::Overflow) => *lhs,
+    Err(crate::int::DivError::Zero) => domain::div_by_zero(),
   }
 }
 
 #[inline]
 #[track_caller]
 fn wrapping_uint_rem<R: UintRepr>(lhs: &R::Inline, rhs: &R::Inline, bits: u32) -> R::Inline {
-  match lhs.div_rem_bits(rhs, bits, Token::with_heap(R::HEAP)) {
-    Some((_, remainder, _)) => remainder,
-    None => domain::rem_by_zero(),
+  match lhs.remainder_bits(
+    rhs,
+    bits,
+    crate::int::DivMode::Truncate,
+    Token::with_heap(R::HEAP),
+  ) {
+    Ok(value) => value,
+    Err(crate::int::DivError::Overflow) => <R::Inline as UintCore>::zero(Token::new()),
+    Err(crate::int::DivError::Zero) => domain::rem_by_zero(),
   }
 }
 
@@ -547,18 +559,30 @@ pub(crate) fn wrapping_int_pow<R: IntRepr>(base: &R::Inline, exp: u32, bits: u32
 #[inline]
 #[track_caller]
 fn wrapping_int_div<R: IntRepr>(lhs: &R::Inline, rhs: &R::Inline, bits: u32) -> R::Inline {
-  match lhs.div_rem_bits(rhs, bits, Token::with_heap(R::HEAP)) {
-    Some((quotient, _, _)) => quotient,
-    None => domain::div_by_zero(),
+  match lhs.quotient_bits(
+    rhs,
+    bits,
+    crate::int::DivMode::Truncate,
+    Token::with_heap(R::HEAP),
+  ) {
+    Ok(value) => value,
+    Err(crate::int::DivError::Overflow) => *lhs,
+    Err(crate::int::DivError::Zero) => domain::div_by_zero(),
   }
 }
 
 #[inline]
 #[track_caller]
 fn wrapping_int_rem<R: IntRepr>(lhs: &R::Inline, rhs: &R::Inline, bits: u32) -> R::Inline {
-  match lhs.div_rem_bits(rhs, bits, Token::with_heap(R::HEAP)) {
-    Some((_, remainder, _)) => remainder,
-    None => domain::rem_by_zero(),
+  match lhs.remainder_bits(
+    rhs,
+    bits,
+    crate::int::DivMode::Truncate,
+    Token::with_heap(R::HEAP),
+  ) {
+    Ok(value) => value,
+    Err(crate::int::DivError::Overflow) => <R::Inline as IntCore>::zero(Token::new()),
+    Err(crate::int::DivError::Zero) => domain::rem_by_zero(),
   }
 }
 
@@ -617,10 +641,15 @@ pub(crate) fn saturating_uint_pow<R: UintRepr>(base: &R::Inline, exp: u32, bits:
 #[inline]
 #[track_caller]
 fn saturating_uint_div<R: UintRepr>(lhs: &R::Inline, rhs: &R::Inline, bits: u32) -> R::Inline {
-  match lhs.div_rem_bits(rhs, bits, Token::with_heap(R::HEAP)) {
-    Some((quotient, _, false)) => quotient,
-    Some((_, _, true)) => unsigned_inline_limit::<R>(bits, true),
-    None => domain::div_by_zero(),
+  match lhs.quotient_bits(
+    rhs,
+    bits,
+    crate::int::DivMode::Truncate,
+    Token::with_heap(R::HEAP),
+  ) {
+    Ok(value) => value,
+    Err(crate::int::DivError::Overflow) => unsigned_inline_limit::<R>(bits, true),
+    Err(crate::int::DivError::Zero) => domain::div_by_zero(),
   }
 }
 
@@ -684,10 +713,15 @@ pub(crate) fn saturating_int_pow<R: IntRepr>(base: &R::Inline, exp: u32, bits: u
 #[inline]
 #[track_caller]
 fn saturating_int_div<R: IntRepr>(lhs: &R::Inline, rhs: &R::Inline, bits: u32) -> R::Inline {
-  match lhs.div_rem_bits(rhs, bits, Token::with_heap(R::HEAP)) {
-    Some((quotient, _, false)) => quotient,
-    Some((_, _, true)) => signed_inline_limit::<R>(bits, true),
-    None => domain::div_by_zero(),
+  match lhs.quotient_bits(
+    rhs,
+    bits,
+    crate::int::DivMode::Truncate,
+    Token::with_heap(R::HEAP),
+  ) {
+    Ok(value) => value,
+    Err(crate::int::DivError::Overflow) => signed_inline_limit::<R>(bits, true),
+    Err(crate::int::DivError::Zero) => domain::div_by_zero(),
   }
 }
 
@@ -1143,12 +1177,12 @@ wrapper_binary_operator!(
 wrapper_binary_operator!(
   #[track_caller]
   Wrapping<Uint: UintRepr, UintReprMut>;
-  Div div, DivAssign div_assign, wrapping_uint_div
+  Div div, DivAssign div_assign, wrapping_uint_div => WrappingOps::wrapping_div
 );
 wrapper_binary_operator!(
   #[track_caller]
   Wrapping<Uint: UintRepr, UintReprMut>;
-  Rem rem, RemAssign rem_assign, wrapping_uint_rem
+  Rem rem, RemAssign rem_assign, wrapping_uint_rem => WrappingOps::wrapping_rem
 );
 wrapping_neg_operator!(Uint: UintRepr);
 wrapper_bitwise_operators!(Wrapping<Uint: UintRepr, UintReprMut>);
@@ -1183,12 +1217,12 @@ wrapper_binary_operator!(
 wrapper_binary_operator!(
   #[track_caller]
   Wrapping<Int: IntRepr, IntReprMut>;
-  Div div, DivAssign div_assign, wrapping_int_div
+  Div div, DivAssign div_assign, wrapping_int_div => WrappingOps::wrapping_div
 );
 wrapper_binary_operator!(
   #[track_caller]
   Wrapping<Int: IntRepr, IntReprMut>;
-  Rem rem, RemAssign rem_assign, wrapping_int_rem
+  Rem rem, RemAssign rem_assign, wrapping_int_rem => WrappingOps::wrapping_rem
 );
 wrapping_neg_operator!(Int: IntRepr);
 wrapper_bitwise_operators!(Wrapping<Int: IntRepr, IntReprMut>);
@@ -1223,7 +1257,7 @@ wrapper_binary_operator!(
 wrapper_binary_operator!(
   #[track_caller]
   Saturating<Uint: UintRepr, UintReprMut>;
-  Div div, DivAssign div_assign, saturating_uint_div
+  Div div, DivAssign div_assign, saturating_uint_div => SaturatingOps::saturating_div
 );
 wrapper_delegate_operator!(
   #[track_caller]
@@ -1254,7 +1288,7 @@ wrapper_binary_operator!(
 wrapper_binary_operator!(
   #[track_caller]
   Saturating<Int: IntRepr, IntReprMut>;
-  Div div, DivAssign div_assign, saturating_int_div
+  Div div, DivAssign div_assign, saturating_int_div => SaturatingOps::saturating_div
 );
 wrapper_delegate_operator!(
   #[track_caller]

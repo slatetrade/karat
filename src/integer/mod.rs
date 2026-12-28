@@ -219,8 +219,10 @@ mod wrappers;
 /// For bit operations, shifts, rotations, byte swaps, midpoints, absolute differences, roots,
 /// the next power of two and wrapping, overflowing or saturating sums, differences, products
 /// and powers, a fresh boxed result can use one inline array up to `min(512, WORK_STACK)` bytes
-/// before boxing. A carrying product stages at most one half. The size includes
-/// padding. Larger boxed results of these methods are written in their allocation. This choice
+/// before boxing. The same applies to quotients and remainders. A carrying product or paired
+/// division stages at most one array. Exact division and the next multiple can keep an inline
+/// result until success is known. The size includes padding. Larger boxes of the methods with
+/// known success are written in their allocation. This choice
 /// leaves the allocation count unchanged. Other results can cross the stack by value. Integer
 /// input and decimal output can move their working space to the heap.
 /// The [stack table](crate#stack) gives measured examples at each width. Multiplication,
@@ -2241,10 +2243,10 @@ macro_rules! array_integers {
         self.repr = *repr;
       }
 
-      /// Returns `true` if `repr`, a storage that a row computes, holds zero.
+      /// The zero remainder of an overflowing division.
       #[inline]
-      const fn holds_zero(repr: &[$limb; N]) -> bool {
-        int::unsigned::$lower::is_zero(repr)
+      const fn zero_result() -> Self {
+        Self::ZERO
       }
 
       /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if
@@ -2575,10 +2577,10 @@ macro_rules! array_integers {
         self.repr = *repr;
       }
 
-      /// Returns `true` if `repr`, a storage that a row computes, holds zero.
+      /// The zero remainder of an overflowing division.
       #[inline]
-      const fn holds_zero(repr: &[$limb; N]) -> bool {
-        int::signed::$upper::is_zero(repr)
+      const fn zero_result() -> Self {
+        Self::ZERO
       }
 
       /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if
@@ -3058,10 +3060,10 @@ macro_rules! native_integers {
         self.repr = *repr;
       }
 
-      /// Returns `true` if `repr`, a storage that a row computes, holds zero.
+      /// The zero remainder of an overflowing division.
       #[inline]
-      const fn holds_zero(repr: &$uint) -> bool {
-        int::$uint::is_zero(*repr)
+      const fn zero_result() -> Self {
+        Self::ZERO
       }
 
       /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if
@@ -3403,10 +3405,10 @@ macro_rules! native_integers {
         self.repr = *repr;
       }
 
-      /// Returns `true` if `repr`, a storage that a row computes, holds zero.
+      /// The zero remainder of an overflowing division.
       #[inline]
-      const fn holds_zero(repr: &$int) -> bool {
-        int::$int::is_zero(*repr)
+      const fn zero_result() -> Self {
+        Self::ZERO
       }
 
       /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if
