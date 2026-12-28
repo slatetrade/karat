@@ -237,6 +237,9 @@ FEATURES
 - With `rkyv`, integers, decimals, bits, bytes, hashes, floats, rounding modes and their wrappers
   have fixed-width archives. `access` checks the structure. Use `checked()` to validate the value
   in place, or `try_to_native()` or deserialization to check and copy it.
+- `Decimal::as_repr` lends the coefficient, `FixedNonZero::as_integer` the integer of a non-zero
+  type, and `IntegerBytes::word` reads 64 bits at a time, none of them with a copy of a heap
+  storage.
 
 PERFORMANCE
 

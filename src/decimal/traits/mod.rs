@@ -212,6 +212,11 @@ pub trait FixedDecimal:
   #[must_use]
   fn repr(self) -> Self::Repr;
 
+  /// Returns the coefficient by reference: the stored integer `c` such that the value is
+  /// `c / 10^Fraction`, without moving or cloning the storage.
+  #[must_use]
+  fn as_repr(&self) -> &Self::Repr;
+
   /// Creates a value from its coefficient `repr`, meaning `repr / 10^Fraction`, or returns `None`
   /// if `repr` is outside the range of the type.
   #[must_use]

@@ -568,6 +568,8 @@ fn the_inline_twin_allocates_what_a_writer_returns() {
 /// The checks of the storage that holds its value in place, `Box<[u64; 4]>` at 256 bits.
 #[cfg(any(feature = "std", feature = "alloc"))]
 mod boxed {
+  use karat::traits::IntegerBytes;
+
   use super::*;
 
   /// An unsigned integer of 256 bits in a box of four limbs.
@@ -832,6 +834,7 @@ mod boxed {
     allocates!(0, 0; a.count_ones());
     allocates!(0, 0; a.leading_zeros());
     allocates!(0, 0; a.bit(3));
+    allocates!(0, 0; IntegerBytes::word(&a, 0));
   }
 
   /// The text of a boxed integer allocates what the text of its inline twin does: the `String`.
@@ -854,6 +857,7 @@ mod boxed {
   fn nonzero_integers_move_and_lend_their_pointer() {
     let (a, b) = pair();
     let nonzero = allocates!(0, 0; BoxedNonZero::new(a)).expect("not zero");
+    allocates!(0, 0; FixedNonZero::as_integer(&nonzero));
     let integer = allocates!(0, 0; nonzero.get());
     let nonzero = allocates!(0, 0; BoxedNonZero::try_from(integer)).expect("not zero");
     let signed = allocates!(0, 0; nonzero.cast_signed());
@@ -2684,6 +2688,7 @@ macro_rules! heap_decimal {
     #[test]
     fn decimal_reads_allocate_nothing() {
       let (a, b) = pair();
+      allocates!(0, 0; a.as_repr());
       allocates!(0, 0; a.to_inline());
       allocates!(0, 0; a.is_zero());
       allocates!(0, 0; a.is_positive());

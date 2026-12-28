@@ -183,6 +183,11 @@ macro_rules! heap_decimals {
         self.repr
       }
 
+      #[inline]
+      fn as_repr(&self) -> &Self::Repr {
+        Self::as_repr(self)
+      }
+
       // The `Repr` of the twin decimal, and so its `from_repr`, is not known here, so the twin of
       // the storage is compared with the coefficients of the twin's constants `MIN` and `MAX`, as
       // the twin's `from_repr` compares its coefficient with its limits. The storage that the

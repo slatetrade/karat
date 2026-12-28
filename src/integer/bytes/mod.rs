@@ -503,6 +503,15 @@ macro_rules! byte_methods {
       byte_methods!(@lower $args byte_at(self, index))
     }
 
+    /// The 64-bit word of the value at `index`, its bits from `64 * index` to `64 * index + 63`.
+    /// Bits at `Bits` and above are zero for an unsigned integer and copies of the sign for a
+    /// signed one, beyond the last word too, so `index` has no limit.
+    #[must_use]
+    #[inline]
+    pub const fn word(&self, index: usize) -> u64 {
+      byte_methods!(@own $args word(self, index))
+    }
+
     /// The value with its [`BYTES`](Self::BYTES) bytes in reverse order, at a width of whole
     /// bytes, read again in two's complement for `Int`, as the native `swap_bytes` reverses the
     /// bytes of its width. Reversing them twice gives the value back.
@@ -619,6 +628,12 @@ pub trait IntegerBytes: Sealed + Sized {
   #[must_use]
   #[track_caller]
   fn byte(&self, index: usize) -> u8;
+
+  /// The 64-bit word of the value at `index`, its bits from `64 * index` to `64 * index + 63`.
+  /// Bits at `Bits` and above are zero for an unsigned integer and copies of the sign for a signed
+  /// one, beyond the last word too, so `index` has no limit.
+  #[must_use]
+  fn word(&self, index: usize) -> u64;
 
   /// Writes the bytes of the value, least significant first, to the start of `buf`, and returns
   /// their number, `BYTES`; the rest of `buf` is unchanged.
@@ -910,6 +925,11 @@ macro_rules! byte_traits {
           byte_index();
         }
         self.repr.byte_at(index, Token::new())
+      }
+
+      #[inline]
+      fn word(&self, index: usize) -> u64 {
+        self.repr.word(index, Token::new())
       }
 
       #[inline]

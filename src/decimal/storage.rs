@@ -166,6 +166,11 @@ macro_rules! storage_decimal {
       }
 
       #[inline]
+      fn as_repr(&self) -> &$repr {
+        Self::as_repr(self)
+      }
+
+      #[inline]
       fn from_repr(repr: $repr) -> Option<Self> {
         Self::from_repr(repr)
       }

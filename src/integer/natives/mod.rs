@@ -25,7 +25,7 @@ use super::{
   UncheckedOps, UnsignedBits, UnsignedDigits, UnsignedFixedInteger, UnsignedMath, UnsignedNonZero,
   WrappingOps, nonzero::zero_value, traits::Rows,
 };
-use crate::{RoundingMode, layout::Token};
+use crate::{RoundingMode, layout::Token, width::View};
 
 /// Implements `Rows` and every integer trait for the unsigned and signed native integer pair of one
 /// width (`$uint`, `$int`, typenum `$bits`, and `$bytes` bytes).
@@ -610,6 +610,11 @@ macro_rules! native_trait_pair {
       }
 
       #[inline]
+      fn word(&self, index: usize) -> u64 {
+        $integer::<$bits, Self>::wrap(*self).word(index)
+      }
+
+      #[inline]
       #[track_caller]
       fn copy_le_bytes_to(&self, buf: &mut [u8]) -> usize {
         $integer::<$bits, Self>::wrap(*self).copy_le_bytes_to(buf)
@@ -874,6 +879,11 @@ macro_rules! native_trait_pair {
         }
         .get()
         .value()
+      }
+
+      #[inline]
+      fn as_integer(&self) -> impl core::ops::Deref<Target = $ty> {
+        View::<'static, $ty>::Owned(NonZero::get(*self))
       }
 
       // The body has no unsafe code: it checks the value and panics on zero, in every build.
