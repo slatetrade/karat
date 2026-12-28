@@ -39,7 +39,7 @@ macro_rules! store {
   };
   (heap, $r:ty, $x:expr) => {
     Uint::wrap(<$r as crate::width::UintCore>::from_inline(
-      $x,
+      &$x,
       Token::new(),
     ))
   };

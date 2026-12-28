@@ -94,8 +94,8 @@ mod sealed {
 /// [`min_value`](Self::min_value) return the inherent constants `ZERO`, `MAX` and `MIN`, and have
 /// no inherent counterparts; the other constants and methods are the inherent items of the same
 /// names, which a concrete type reaches without this trait, also in constant contexts. A decimal
-/// over a heap storage has no constants, and reaches these items through this trait, each computed
-/// in its inline twin. This trait requires `Clone` rather than `Copy`, so generic code bounded by
+/// over a heap storage computes arithmetic in its inline twin. [`as_repr`](Self::as_repr) borrows
+/// the coefficient in its original storage. This trait requires `Clone`, so generic code bounded by
 /// it alone clones a value that it uses again, or computes with it in
 /// [`to_inline`](Self::to_inline), which is `Copy`, and stores the result once with
 /// [`from_inline`](Self::from_inline); [`ConstFixedDecimal`] adds `Copy` and the constants `ZERO`,

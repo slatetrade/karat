@@ -1450,7 +1450,8 @@ pub trait SignedBits: Sealed + Sized + IntegerMath {
 ///
 /// [`Integer`](Self::Integer) is the integer of the same width and storage that may be zero, which
 /// [`new`](Self::new) takes and [`get`](Self::get) returns (`u8` to `u128` and `i8` to `i128` for
-/// [`core::num::NonZero`]). `BITS`, `new`, `get` and the methods of the bits and the arithmetic are
+/// [`core::num::NonZero`]). [`as_integer`](Self::as_integer) reads it without consuming the
+/// non-zero value. `BITS`, `new`, `get` and the bit and arithmetic methods are
 /// the inherent items of the same names on [`NonZeroUint`] and [`NonZeroInt`], which a concrete
 /// inline type reaches without this trait, also in constant contexts, and so is
 /// [`new_unchecked`](Self::new_unchecked), which this trait checks in every build (including on

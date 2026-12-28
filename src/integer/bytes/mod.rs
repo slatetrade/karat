@@ -586,12 +586,13 @@ macro_rules! byte_methods {
 /// and `u8` to `u128` and `i8` to `i128`.
 ///
 /// [`BYTES`](Self::BYTES) and the methods are the inherent items of the same names on [`Uint`] and
-/// [`Int`], which a concrete type reaches without this trait, also in constant contexts: the byte
-/// at an index, the copies of the bytes to a buffer, and the conversions from a slice of any
-/// length, checked, wrapping, overflowing, saturating and strict, which read it unsigned for `Uint`
-/// and in two's complement for `Int`. The trait needs neither `Copy` nor a constant of a value, and
-/// every storage implements it, so the bound `B: BitWidth` provides it on `Uint<B>` and `Int<B>`;
-/// generic code calls the methods with the trait in scope.
+/// [`Int`], which a concrete inline type reaches without this trait, also in constant contexts.
+/// [`byte`](Self::byte) requires an index below `BYTES`. [`word`](Self::word) accepts any
+/// index and extends the value with zeros for `Uint` or copies of the sign bit for `Int`.
+/// Other methods copy bytes to a buffer or convert from a slice of any length. The checked,
+/// wrapping, overflowing, saturating and strict conversions read the slice unsigned for `Uint`
+/// and in two's complement for `Int`. Every storage implements the trait, so `B: BitWidth`
+/// provides it on `Uint<B>` and `Int<B>`. Generic code calls the methods with the trait in scope.
 ///
 /// ```
 /// use karat::{Int, Uint, i7, traits::IntegerBytes, typenum::U200};

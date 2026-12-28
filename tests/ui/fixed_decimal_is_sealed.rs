@@ -73,6 +73,10 @@ impl FixedDecimal for Local {
     0
   }
 
+  fn as_repr(&self) -> &u8 {
+    &0
+  }
+
   fn from_repr(_: u8) -> Option<Self> {
     Some(Self)
   }

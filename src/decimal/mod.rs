@@ -585,9 +585,9 @@ mod tests;
 /// [`Limbs<U320>`](crate::Limbs) spells the array `[u64; 5]`. The decimal has the size of a
 /// pointer, and so has its `Option`. It has the general layer of the traits, [`FixedDecimal`] and
 /// the traits beside it, whose methods need their trait in scope; the conversions; the formats;
-/// the order and the hash, by value; serde; and the generators. It is not `Copy`, and has none of
-/// the constants, `parse` and the other `const fn`s of the inline storages, no const layer and no
-/// literal.
+/// the order and the hash, by value; serde; and the generators. The digit counts and the
+/// `const fn` [`as_repr`](Self::as_repr) are inherent on heap decimals too. Heap decimals
+/// lack the const trait layer, `Copy`, inherent `parse` and literals.
 ///
 /// The decimal computes in its inline storage, [`Storage::Inline`], the integer of the same width
 /// and sign over the array, and a method allocates only a value that it returns: none for `None`

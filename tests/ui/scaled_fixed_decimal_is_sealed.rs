@@ -31,6 +31,10 @@ impl FixedDecimal for Scaled<Local> {
     0
   }
 
+  fn as_repr(&self) -> &u8 {
+    &0
+  }
+
   fn from_repr(_: u8) -> Option<Self> {
     None
   }

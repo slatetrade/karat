@@ -9,7 +9,7 @@ use crate::{
 
 mod arithmetic;
 mod operators;
-#[cfg(test)]
+#[cfg(all(test, not(any(karat_test_floats, karat_test_storage))))]
 mod tests;
 
 /// Parameters shared by a chain of operations on [`Monty`] values with one odd modulus.

@@ -11,8 +11,8 @@
 //! right takes the type of the left operand, as in `price + dec!(0.5)`; with these, a heap decimal
 //! has two forms of `+` with an owned left operand.
 //!
-//! Every item computes in the twin, the decimal over the inline storage of the same width and sign,
-//! through the trait of the twin, which each call names. In an impl of a trait, `Self::` names an
+//! Arithmetic uses the twin, the decimal over the inline storage of the same width and sign.
+//! `as_repr` borrows the stored coefficient directly. In an impl of a trait, `Self::` names an
 //! inherent item first, which a heap decimal has only where the item is generic over the storage,
 //! as `to_inline` and `from_inline` are, and otherwise the item of that trait itself. A value is
 //! stored once, by `from_inline`, after the twin returned it: nothing is built for `None` or an
