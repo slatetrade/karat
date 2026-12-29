@@ -1946,7 +1946,8 @@ pub use bytes::{
 #[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
 pub use decimal::MathsError;
 pub use decimal::{
-  ConvertError, Decimal, DivideError, ParseError, ParseErrorKind, QuantizeError, Rounded, Scaled,
+  ConvertError, Decimal, DivideError, DynamicDecimal, DynamicDecimalError, ParseError,
+  ParseErrorKind, QuantizeError, Rounded, Scaled,
 };
 pub use float::{
   FiniteOnly, Float, FloatClass, FloatExceptions, Ieee, NanOnly, ParseFloatError,

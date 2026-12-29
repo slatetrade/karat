@@ -57,8 +57,9 @@ pub use crate::bytes::{
 #[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
 pub use crate::decimal::DecimalMaths;
 pub use crate::decimal::{
-  ConstDecimalOne, ConstFixedDecimal, ConvertTo, DecimalAssign, DecimalFloat, DecimalOne, DivRound,
-  ExactMul, FixedDecimal, SignedFixedDecimal, UnsignedFixedDecimal, WidenTo,
+  ConstDecimalOne, ConstFixedDecimal, ConstVariableScale, ConvertTo, DecimalAssign, DecimalFloat,
+  DecimalOne, DivRound, ExactMul, FixedDecimal, SignedFixedDecimal, UnsignedFixedDecimal,
+  VariableScale, WidenTo,
 };
 #[cfg(feature = "maths")]
 #[cfg_attr(docsrs, doc(cfg(feature = "maths")))]

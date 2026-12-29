@@ -10,6 +10,7 @@ use core::{
 
 use typenum::{And, Diff, Max, Maximum, Sum};
 
+pub use dynamic::{ConstVariableScale, DynamicDecimal, DynamicDecimalError, VariableScale};
 #[cfg(feature = "maths")]
 #[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
 pub use error::MathsError;
@@ -46,6 +47,7 @@ use crate::{
   rounding::{self, RoundingMode},
 };
 
+mod dynamic;
 mod error;
 mod float;
 mod format;

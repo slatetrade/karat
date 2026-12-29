@@ -270,6 +270,9 @@ FEATURES
 - Modular and Montgomery operations of heap integers write their results in place.
 - `pow_mod` with an odd modulus of up to 1024 bits runs on fixed arrays, and `Monty::pow`
   takes windows for exponents of more than 64 bits.
+- `DynamicDecimal<Digits, Repr>`, `DynamicDecimalError`, `traits::VariableScale` and
+  `traits::ConstVariableScale` pair a compile-time digit capacity with a run-time signed `i32`
+  scale over native integer coefficients (`i8` to `i128` and `u8` to `u128`).
 
 PERFORMANCE
 
