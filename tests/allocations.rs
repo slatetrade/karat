@@ -202,14 +202,16 @@ const WORK: usize =
 /// The inline twin of `Boxed` and of each `Shared`.
 type Inline = Uint<U256, [u64; 4]>;
 
-/// Asserts that `operation` panics without allocating or freeing any block before entering the
-/// panic machinery.
-fn assert_panics_without_allocating<T>(operation: impl FnOnce() -> T) {
-  static HOOK: std::sync::Once = std::sync::Once::new();
-  thread_local! {
-    static AT_PANIC: Cell<Option<[usize; 2]>> = const { Cell::new(None) };
-  }
-  HOOK.call_once(|| {
+static PANIC_HOOK: std::sync::Once = std::sync::Once::new();
+
+thread_local! {
+  static AT_PANIC: Cell<Option<[usize; 2]>> = const { Cell::new(None) };
+  #[cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc")))]
+  static SILENT_PANIC: Cell<bool> = const { Cell::new(false) };
+}
+
+fn install_panic_hook() {
+  PANIC_HOOK.call_once(|| {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
       let silent = AT_PANIC.with(|slot| match slot.get() {
@@ -219,11 +221,28 @@ fn assert_panics_without_allocating<T>(operation: impl FnOnce() -> T) {
         }
         None => false,
       });
+      #[cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc")))]
+      let silent = silent || SILENT_PANIC.with(Cell::get);
       if !silent {
         previous(info);
       }
     }));
   });
+}
+
+#[cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc")))]
+fn catch_silent_panic<T>(operation: impl FnOnce() -> T) -> std::thread::Result<T> {
+  install_panic_hook();
+  SILENT_PANIC.with(|flag| flag.set(true));
+  let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation));
+  SILENT_PANIC.with(|flag| flag.set(false));
+  res
+}
+
+/// Asserts that `operation` panics without allocating or freeing any block before entering the
+/// panic machinery.
+fn assert_panics_without_allocating<T>(operation: impl FnOnce() -> T) {
+  install_panic_hook();
   AT_PANIC.with(|slot| slot.set(Some([0, 0])));
   let _ = std::panic::catch_unwind(|| black_box(Inline::MAX).strict_add(&black_box(Inline::ONE)));
   AT_PANIC.with(|slot| slot.set(None));
@@ -7108,6 +7127,8 @@ mod zeroize_allocations {
     // Panicking iterator during wide borrowed `Sum` (PendingLimbs) and borrowed `Product`
     // (WorkBuf when spilled) wipes every freed temporary block.
     {
+      let _ = catch_silent_panic(|| panic!("warm unwind"));
+
       let a = black_box(U::from_limbs([0x5a5a_5a5a_5a5a_5a5a; 65]));
       let mut wide_w = [0u64; 65];
       wide_w[..32].fill(0xa5a5_a5a5_a5a5_a5a5);
@@ -7117,17 +7138,20 @@ mod zeroize_allocations {
       let sum_items = [&a, &a];
       let [n, dirty] = freed_at_least(520, || {
         let mut idx = 0usize;
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-          core::iter::from_fn(|| {
-            if idx == 2 {
-              panic!("sum iterator panic");
-            }
-            let item = sum_items[idx];
-            idx += 1;
-            Some(item)
+        assert!(
+          catch_silent_panic(|| {
+            core::iter::from_fn(|| {
+              if idx == 2 {
+                panic!("sum iterator panic");
+              }
+              let item = sum_items[idx];
+              idx += 1;
+              Some(item)
+            })
+            .sum::<U>()
           })
-          .sum::<U>()
-        }));
+          .is_err()
+        );
       });
       assert_eq!(n, 1, "wide borrowed Sum pending block freed on panic");
       assert_eq!(dirty, 0, "wide borrowed Sum pending block wiped on panic");
@@ -7135,17 +7159,20 @@ mod zeroize_allocations {
       let prod_items = [&wide, &wide];
       let [n, dirty] = freed_at_least(520, || {
         let mut idx = 0usize;
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-          core::iter::from_fn(|| {
-            if idx == 2 {
-              panic!("product iterator panic");
-            }
-            let item = prod_items[idx];
-            idx += 1;
-            Some(item)
+        assert!(
+          catch_silent_panic(|| {
+            core::iter::from_fn(|| {
+              if idx == 2 {
+                panic!("product iterator panic");
+              }
+              let item = prod_items[idx];
+              idx += 1;
+              Some(item)
+            })
+            .product::<U>()
           })
-          .product::<U>()
-        }));
+          .is_err()
+        );
       });
       let prod_spills = usize::from(6 * 520 > karat::WORK_STACK);
       assert_eq!(n, prod_spills, "wide borrowed Product block freed on panic");

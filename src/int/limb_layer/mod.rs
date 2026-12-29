@@ -4071,6 +4071,11 @@ macro_rules! limb_layer {
     }
 
     /// Decides a checked or forwarded product by operand bit lengths before any result allocation.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
     #[inline]
     pub(crate) const fn decide_product<const N: usize, const SIGNED: bool>(
       lhs: &[Limb; N],
@@ -4844,74 +4849,224 @@ macro_rules! limb_layer {
       }
     }
 
-    /// Computes `lhs * rhs` at `bits` bits under `mode` into disjoint (possibly dirty) `dst`,
-    /// using `rest` for any signed copies and recursive product scratch when `FAST` is set.
+    /// Computes `lhs * rhs` at `bits` bits under `mode` into disjoint `dst` (whose limbs at index
+    /// `*dst_dirty` and above are zero), using `lhs_dirty` as an upper bound on nonzero limbs of
+    /// unsigned `lhs` and `rest` for any signed copies and recursive product scratch when `FAST`
+    /// is set.
     #[track_caller]
     fn product_fold_step_in<const N: usize, const SIGNED: bool, const FAST: bool>(
       dst: &mut [Limb; N],
+      dst_dirty: &mut usize,
       lhs: &[Limb; N],
+      lhs_dirty: usize,
       rhs: &[Limb; N],
       bits: u32,
       mode: $crate::int::AssignMode,
       rest: &mut [Limb],
     ) {
-      use $crate::int::{AssignMode, ProductDecision};
-      match mode {
-        AssignMode::Forward => match decide_product::<N, SIGNED>(lhs, rhs, bits) {
-          ProductDecision::Zero => {
-            clear(dst);
-            return;
+      use $crate::int::AssignMode;
+      if const { !SIGNED } {
+        let la = slice_significant(lhs.split_at(lhs_dirty).0);
+        let lb = significant_limbs(rhs);
+        if la == 0 || lb == 0 {
+          clear(dst.split_at_mut(*dst_dirty).0);
+          *dst_dirty = 0;
+          return;
+        }
+        if lb == 1 && rhs[0] == 1 {
+          copy_limbs(dst.split_at_mut(la).0, lhs.split_at(la).0);
+          if la < *dst_dirty {
+            clear(&mut dst[la..*dst_dirty]);
           }
-          ProductDecision::Min => {
-            bound_into(dst, bits, SIGNED, false);
-            return;
+          *dst_dirty = la;
+          return;
+        }
+        if la == 1 && lhs[0] == 1 {
+          copy_limbs(dst.split_at_mut(lb).0, rhs.split_at(lb).0);
+          if lb < *dst_dirty {
+            clear(&mut dst[lb..*dst_dirty]);
           }
-          ProductDecision::Overflows => {
-            $crate::integer::arithmetic::overflow::forward_mul();
+          *dst_dirty = lb;
+          return;
+        }
+        let sum = la + lb;
+        let max_bits = (sum as u64).saturating_mul(Limb::BITS as u64);
+        if sum <= N && max_bits <= bits as u64 {
+          if lb == 1 {
+            let carried = product_by_limb(dst.split_at_mut(sum).0, lhs.split_at(la).0, rhs[0]);
+            debug_assert!(!carried);
+          } else if la == 1 {
+            let carried = product_by_limb(dst.split_at_mut(sum).0, rhs.split_at(lb).0, lhs[0]);
+            debug_assert!(!carried);
+          } else if !FAST || smaller(la, lb) < THRESHOLDS.karatsuba {
+            let (ap, bp) = if la >= lb {
+              (lhs.split_at(la).0, rhs.split_at(lb).0)
+            } else {
+              (rhs.split_at(lb).0, lhs.split_at(la).0)
+            };
+            multiply_basecase(dst.split_at_mut(sum).0, ap, bp);
+          } else {
+            multiply(
+              dst.split_at_mut(sum).0,
+              lhs.split_at(la).0,
+              rhs.split_at(lb).0,
+              rest,
+              THRESHOLDS,
+            );
           }
-          ProductDecision::Fits | ProductDecision::Open => {}
-        },
-        AssignMode::Saturating => match decide_product::<N, SIGNED>(lhs, rhs, bits) {
-          ProductDecision::Zero => {
-            clear(dst);
-            return;
+          if sum < *dst_dirty {
+            clear(&mut dst[sum..*dst_dirty]);
           }
-          ProductDecision::Min => {
-            bound_into(dst, bits, SIGNED, false);
-            return;
-          }
-          ProductDecision::Overflows => {
-            let negative = SIGNED && (limbs_fill(lhs, true) != limbs_fill(rhs, true));
-            bound_into(dst, bits, SIGNED, !negative);
-            return;
-          }
-          ProductDecision::Fits | ProductDecision::Open => {}
-        },
-        AssignMode::Wrapping => {
-          if is_zero(lhs) || is_zero(rhs) {
-            clear(dst);
-            return;
+          *dst_dirty = sum;
+          return;
+        }
+        if !matches!(mode, AssignMode::Wrapping) {
+          let a_bits = slice_bits(lhs.split_at(la).0) as u64;
+          let b_bits = slice_bits(rhs.split_at(lb).0) as u64;
+          if a_bits + b_bits >= bits as u64 + 2 {
+            match mode {
+              AssignMode::Forward => $crate::integer::arithmetic::overflow::forward_mul(),
+              AssignMode::Saturating => {
+                bound_into(dst, bits, false, true);
+                *dst_dirty = N;
+                return;
+              }
+              AssignMode::Wrapping => unreachable!(),
+            }
           }
         }
+        let carried = if lb == 1 {
+          let out_len = smaller(N, la + 1);
+          let c = product_by_limb(dst.split_at_mut(out_len).0, lhs.split_at(la).0, rhs[0]);
+          if out_len < *dst_dirty {
+            clear(&mut dst[out_len..*dst_dirty]);
+          }
+          c
+        } else if la == 1 {
+          let out_len = smaller(N, lb + 1);
+          let c = product_by_limb(dst.split_at_mut(out_len).0, rhs.split_at(lb).0, lhs[0]);
+          if out_len < *dst_dirty {
+            clear(&mut dst[out_len..*dst_dirty]);
+          }
+          c
+        } else if sum <= N {
+          if !FAST || smaller(la, lb) < THRESHOLDS.karatsuba {
+            let (ap, bp) = if la >= lb {
+              (lhs.split_at(la).0, rhs.split_at(lb).0)
+            } else {
+              (rhs.split_at(lb).0, lhs.split_at(la).0)
+            };
+            multiply_basecase(dst.split_at_mut(sum).0, ap, bp);
+          } else {
+            multiply(
+              dst.split_at_mut(sum).0,
+              lhs.split_at(la).0,
+              rhs.split_at(lb).0,
+              rest,
+              THRESHOLDS,
+            );
+          }
+          if sum < *dst_dirty {
+            clear(&mut dst[sum..*dst_dirty]);
+          }
+          false
+        } else {
+          clear(dst.split_at_mut(*dst_dirty).0);
+          if !FAST || smaller(la, lb) < THRESHOLDS.karatsuba {
+            let (s_arr, s_len, l_arr, l_len) = if la <= lb {
+              (lhs, la, rhs, lb)
+            } else {
+              (rhs, lb, lhs, la)
+            };
+            overflowing_mul_rows_into(dst, s_arr, l_arr, s_len, l_len)
+          } else {
+            overflowing_mul_in_into(dst, lhs, rhs, la, lb, rest, THRESHOLDS)
+          }
+        };
+        let overflow = finish_product::<N, false>(
+          dst,
+          carried,
+          false,
+          bits,
+          matches!(mode, AssignMode::Saturating),
+        );
+        *dst_dirty = N;
+        if overflow && matches!(mode, AssignMode::Forward) {
+          $crate::integer::arithmetic::overflow::forward_mul();
+        }
+        return;
       }
-      let a = operand_view(lhs, SIGNED);
-      let b = operand_view(rhs, SIGNED);
+
+      let a = operand_view(lhs, true);
+      let b = operand_view(rhs, true);
+      if a.is_zero() || b.is_zero() {
+        clear(dst.split_at_mut(*dst_dirty).0);
+        *dst_dirty = 0;
+        return;
+      }
       if !b.neg && b.is_one() {
         copy_limbs(dst, lhs);
+        *dst_dirty = N;
         return;
       }
       if !a.neg && a.is_one() {
         copy_limbs(dst, rhs);
+        *dst_dirty = N;
         return;
       }
-      let (la, lb) = (a.len(), b.len());
       let negative = a.neg != b.neg;
+      if !matches!(mode, AssignMode::Wrapping) {
+        let s = a.bit_length() as u64 + b.bit_length() as u64;
+        if s >= bits as u64 + 2 {
+          match mode {
+            AssignMode::Forward => $crate::integer::arithmetic::overflow::forward_mul(),
+            AssignMode::Saturating => {
+              bound_into(dst, bits, true, !negative);
+              *dst_dirty = N;
+              return;
+            }
+            AssignMode::Wrapping => unreachable!(),
+          }
+        } else if s == bits as u64 + 1 {
+          if negative && a.exponent_of_two().is_some() && b.exponent_of_two().is_some() {
+            bound_into(dst, bits, true, false);
+            *dst_dirty = N;
+            return;
+          }
+          match mode {
+            AssignMode::Forward => $crate::integer::arithmetic::overflow::forward_mul(),
+            AssignMode::Saturating => {
+              bound_into(dst, bits, true, !negative);
+              *dst_dirty = N;
+              return;
+            }
+            AssignMode::Wrapping => unreachable!(),
+          }
+        }
+      }
+      let (la, lb) = (a.len(), b.len());
       let rn = smaller(N, la + lb);
       let carried = if !FAST || smaller(la, lb) < THRESHOLDS.karatsuba {
-        clear(dst);
-        magnitude_rows_slice(dst.split_at_mut(rn).0, a, b)
+        if !a.neg && !b.neg && la + lb <= N {
+          let (ap, bp) = if la >= lb {
+            (lhs.split_at(la).0, rhs.split_at(lb).0)
+          } else {
+            (rhs.split_at(lb).0, lhs.split_at(la).0)
+          };
+          multiply_basecase(dst.split_at_mut(rn).0, ap, bp);
+          if rn < *dst_dirty {
+            clear(&mut dst[rn..*dst_dirty]);
+          }
+          false
+        } else {
+          clear(dst.split_at_mut(*dst_dirty).0);
+          let (x, y) = if la <= lb { (a, b) } else { (b, a) };
+          magnitude_rows_slice(dst.split_at_mut(rn).0, x, y)
+        }
       } else if la + lb <= N {
-        clear(dst.split_at_mut(rn).1);
+        if rn < *dst_dirty {
+          clear(&mut dst[rn..*dst_dirty]);
+        }
         let (ac, r1) = rest.split_at_mut(product_copy_len(a, false, N));
         let (bc, scratch) = r1.split_at_mut(product_copy_len(b, false, N));
         let ap = product_operand(lhs, a, ac);
@@ -4925,16 +5080,17 @@ macro_rules! limb_layer {
         );
         false
       } else {
-        clear(dst);
+        clear(dst.split_at_mut(*dst_dirty).0);
         direct_mul_in(dst, None, (lhs, rhs), a, b, rest)
       };
-      let overflow = finish_product::<N, SIGNED>(
+      let overflow = finish_product::<N, true>(
         dst,
         carried,
         negative,
         bits,
         matches!(mode, AssignMode::Saturating),
       );
+      *dst_dirty = N;
       if overflow && matches!(mode, AssignMode::Forward) {
         $crate::integer::arithmetic::overflow::forward_mul();
       }
@@ -4957,14 +5113,43 @@ macro_rules! limb_layer {
       bits: u32,
       mode: $crate::int::AssignMode,
     ) {
-      product_fold_step_in::<N, SIGNED, FAST>(slot1, acc, first_rhs.borrow(), bits, mode, rest);
+      let mut dirty_acc = N;
+      let mut dirty_slot1 = 0usize;
+      product_fold_step_in::<N, SIGNED, FAST>(
+        slot1,
+        &mut dirty_slot1,
+        acc,
+        dirty_acc,
+        first_rhs.borrow(),
+        bits,
+        mode,
+        rest,
+      );
       drop(first_rhs);
       let mut active = true;
       for item in iter {
         if active {
-          product_fold_step_in::<N, SIGNED, FAST>(acc, slot1, item.borrow(), bits, mode, rest);
+          product_fold_step_in::<N, SIGNED, FAST>(
+            acc,
+            &mut dirty_acc,
+            slot1,
+            dirty_slot1,
+            item.borrow(),
+            bits,
+            mode,
+            rest,
+          );
         } else {
-          product_fold_step_in::<N, SIGNED, FAST>(slot1, acc, item.borrow(), bits, mode, rest);
+          product_fold_step_in::<N, SIGNED, FAST>(
+            slot1,
+            &mut dirty_slot1,
+            acc,
+            dirty_acc,
+            item.borrow(),
+            bits,
+            mode,
+            rest,
+          );
         }
         drop(item);
         active = !active;
@@ -5179,17 +5364,36 @@ macro_rules! limb_layer {
       alloc_zero: fn() -> P,
       payload_mut: fn(&mut P) -> &mut [Limb; N],
     ) -> P {
+      let mut dirty0 = 0usize;
+      let mut dirty1 = 0usize;
       let mut active = match seed {
         FoldSeed::Short { short, rhs } => {
           short.write_into_array::<N, SIGNED>(slot0, bits);
-          product_fold_step_in::<N, SIGNED, FAST>(slot1, slot0, rhs.borrow(), bits, mode, rest);
+          dirty0 = match short {
+            ShortProductAcc::Mag {
+              len, neg: false, ..
+            } if !SIGNED => len,
+            _ => N,
+          };
+          product_fold_step_in::<N, SIGNED, FAST>(
+            slot1,
+            &mut dirty1,
+            slot0,
+            dirty0,
+            rhs.borrow(),
+            bits,
+            mode,
+            rest,
+          );
           drop(rhs);
           true
         }
         FoldSeed::Pair { first, second } => {
           product_fold_step_in::<N, SIGNED, FAST>(
             slot1,
+            &mut dirty1,
             first.borrow(),
+            N,
             second.borrow(),
             bits,
             mode,
@@ -5201,15 +5405,34 @@ macro_rules! limb_layer {
         }
         FoldSeed::OwnedFirst(first) => {
           copy_limbs(slot0, first.borrow());
+          dirty0 = N;
           drop(first);
           false
         }
       };
       for item in iter {
         if active {
-          product_fold_step_in::<N, SIGNED, FAST>(slot0, slot1, item.borrow(), bits, mode, rest);
+          product_fold_step_in::<N, SIGNED, FAST>(
+            slot0,
+            &mut dirty0,
+            slot1,
+            dirty1,
+            item.borrow(),
+            bits,
+            mode,
+            rest,
+          );
         } else {
-          product_fold_step_in::<N, SIGNED, FAST>(slot1, slot0, item.borrow(), bits, mode, rest);
+          product_fold_step_in::<N, SIGNED, FAST>(
+            slot1,
+            &mut dirty1,
+            slot0,
+            dirty0,
+            item.borrow(),
+            bits,
+            mode,
+            rest,
+          );
         }
         drop(item);
         active = !active;
