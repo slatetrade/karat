@@ -141,6 +141,7 @@ miri_groups=(
   "6 common python::tests decimal_integer_bound decimal_spellings bounded_output hash_spelling"
 
   "2 common @allocations"
+  "7 common @assign"
   "4 common @bytemuck"
   "6 common @bytes_results"
   "5 common @bytes_serde"

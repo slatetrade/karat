@@ -56,6 +56,28 @@ macro_rules! linear {
   };
 }
 
+macro_rules! assign_ops {
+  ($path:literal, $bits:literal, $u:ty, $i:ty, $keep:literal) => {
+    probe!("uint", $path, "add_assign", $bits, l 0, p 0; fn(a: &mut $u, b: &$u) *a += b);
+    probe!("uint", $path, "sub_assign", $bits, l 0, p 0; fn(a: &mut $u, b: &$u) *a -= b);
+    probe!("uint", $path, "rsub_owned", $bits, l $keep, p $keep; fn(a: &$u, b: $u) a - b);
+    probe!("uint", $path, "xor_assign", $bits, l 0, p 0; fn(a: &mut $u, b: &$u) *a ^= b);
+    probe!("uint", $path, "shl_assign", $bits, l 0, p 0; fn(a: &mut $u, n: u32) *a <<= n);
+    probe!("uint", $path, "mul_assign", $bits, l 0, p 0; fn(a: &mut $u, b: &$u) *a *= b);
+    probe!("uint", $path, "div_assign", $bits, l 0, p 0; fn(a: &mut $u, b: &$u) *a /= b);
+    probe!("uint", $path, "rem_assign", $bits, l 0, p 0; fn(a: &mut $u, b: &$u) *a %= b);
+    probe!("int", $path, "add_assign", $bits, l 0, p 0; fn(a: &mut $i, b: &$i) *a += b);
+    probe!("int", $path, "sub_assign", $bits, l 0, p 0; fn(a: &mut $i, b: &$i) *a -= b);
+    probe!("int", $path, "rsub_owned", $bits, l $keep, p $keep; fn(a: &$i, b: $i) a - b);
+    probe!("int", $path, "neg_owned", $bits, l $keep, p $keep; fn(a: $i) -a);
+    probe!("int", $path, "xor_assign", $bits, l 0, p 0; fn(a: &mut $i, b: &$i) *a ^= b);
+    probe!("int", $path, "shl_assign", $bits, l 0, p 0; fn(a: &mut $i, n: u32) *a <<= n);
+    probe!("int", $path, "mul_assign", $bits, l 0, p 0; fn(a: &mut $i, b: &$i) *a *= b);
+    probe!("int", $path, "div_assign", $bits, l 0, p 0; fn(a: &mut $i, b: &$i) *a /= b);
+    probe!("int", $path, "rem_assign", $bits, l 0, p 0; fn(a: &mut $i, b: &$i) *a %= b);
+  };
+}
+
 // Count only returned integer arrays.
 macro_rules! divisions {
   ($path:literal, $bits:literal, $u:ty, $i:ty, $one:literal, $both:literal) => {
@@ -359,6 +381,7 @@ mod operators {
       text_output!("operators", $bits, $u, $i, 1);
       text_input!("operators", $bits, $u, $i, 1, 1);
       linear!("operators", $bits, $u, $i, 1);
+      assign_ops!("operators", $bits, $u, $i, 1);
       products!("operators", $bits, $u, $i, 1, 2);
       divisions!("operators", $bits, $u, $i, 1, 2);
       gcds!("operators", $bits, $u, $i, 1, 3);
@@ -453,6 +476,7 @@ mod heap {
       text_output!("box", $bits, $u, $i, 0);
       text_input!("box", $bits, $u, $i, 0, 0);
       linear!("box", $bits, $u, $i, 0);
+      assign_ops!("box", $bits, $u, $i, 0);
       products!("box", $bits, $u, $i, 0, 0);
       divisions!("box", $bits, $u, $i, 0, 0);
       gcds!("box", $bits, $u, $i, 0, 0);

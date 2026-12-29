@@ -710,7 +710,10 @@
 //! write their results directly into their allocations. Above `min(512, WORK_STACK)` bytes,
 //! checked, strict and borrowed `+`, `-`, `*`, `-x` and `pow`, `checked_lcm`, `inv_mod`,
 //! negative-exponent `pow_mod` and integer parsers decide before allocating or compute inside the
-//! working space, without an extra result array on the stack.
+//! working space, without an extra result array on the stack. Operators that keep an owned box,
+//! and compound assignments, change the box in place; when input and output overlap (products,
+//! divisions, remainders and consuming powers), they compute into working space and copy the
+//! result back, leaving the operand unchanged on a panic.
 //! [`widening_mul`](Uint::widening_mul) reads each operand in 64-bit words. For two array
 //! operands of at most 1024 bits each, it can borrow u64 words directly. With matching limbs
 //! of another size it can pack both inputs in at most 256 stack bytes when `WORK_STACK` allows.
@@ -2019,7 +2022,8 @@ const DEFAULT_WORK_STACK: usize = if cfg!(any(target_os = "none", target_os = "e
 /// borrowed-operator, exact-division, next-multiple, `checked_lcm`, `inv_mod`, negative-exponent
 /// `pow_mod` and parsed results of heap storages above `min(512, WORK_STACK)` bytes decide before
 /// allocating or compute inside the working space rather than holding an extra result array on the
-/// stack.
+/// stack. Operators that keep an owned box, and compound assignments, change it in place and leave
+/// the target unchanged on a panic.
 ///
 /// The boxed result builder for integers, [`FixedBytes`] and [`FixedHash`] may stage one array
 /// of up to 512 bytes, including padding.

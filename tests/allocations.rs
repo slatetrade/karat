@@ -1534,7 +1534,7 @@ mod boxed {
   }
 
   /// The rows of the non-zero integers build what they return: nothing for `None`, and the bound
-  /// alone where they saturate. `|=` builds its result and frees the value that it replaces.
+  /// alone where they saturate. `|=` changes its target in place without allocating.
   #[test]
   fn nonzero_methods_build_only_what_they_return() {
     let least = black_box(<BoxedNonZeroInt as NonZeroLimits>::min_value());
@@ -1555,7 +1555,9 @@ mod boxed {
 
     let mut target = divisor();
     let other = divisor();
-    allocates!(1, 1; target |= &other);
+    let limbs = address(target.as_integer());
+    allocates!(0, 0; target |= &other);
+    assert_eq!(address(target.as_integer()), limbs);
 
     // The absolute value of a value that is not negative is a copy of it.
     let positive = black_box(BoxedNonZeroInt::new(boxed_int(5)).expect("not zero"));
@@ -7783,4 +7785,313 @@ fn late_results_above_staging_limit() {
   check_pointer!(Rc);
   #[cfg(target_has_atomic = "ptr")]
   check_pointer!(Arc);
+}
+
+/// Above the 512-byte staging limit (`U4160` = 520 bytes, `U8192` = 1024 bytes, and `U65536` =
+/// 8192 bytes), linear compound assignments and owned-box operators allocate nothing and keep the
+/// operand's box address; nonlinear ones take at most one temporary work block freed before return;
+/// panicking assignments allocate nothing and leave the target's limbs and address unchanged; and
+/// shared pointers (`Rc`/`Arc`) allocate a fresh result without modifying other clones.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn assign_in_place_above_staging_limit() {
+  use karat::{
+    FixedHash,
+    typenum::{Sum, U64, U4096, U8192, U65536},
+  };
+
+  type U4160 = Sum<U4096, U64>;
+
+  fn assert_in_place_work<T>(op: impl FnOnce() -> T) -> T {
+    let (res, [allocs, frees]) = counted(op);
+    assert_eq!(
+      allocs, frees,
+      "in-place op leaked or allocated a result: [{allocs}, {frees}]"
+    );
+    assert!(allocs <= 1, "in-place op used {allocs} temp blocks (max 1)");
+    res
+  }
+
+  fn assert_owned_pair_work<T>(op: impl FnOnce() -> T) -> T {
+    let (res, [allocs, frees]) = counted(op);
+    assert_eq!(
+      allocs + 1,
+      frees,
+      "owned pair must free one operand plus temp work: [{allocs}, {frees}]"
+    );
+    assert!(allocs <= 1, "owned pair used {allocs} temp blocks (max 1)");
+    res
+  }
+
+  let overflow_checks = std::panic::catch_unwind(|| black_box(u8::MAX) + black_box(1u8)).is_err();
+
+  macro_rules! check_box_width {
+    ($bits:ty, $n:literal) => {{
+      type U = Uint<$bits, Box<[u64; $n]>>;
+      type I = Int<$bits, Box<[u64; $n]>>;
+      type NzU = NonZeroUint<$bits, Box<[u64; $n]>>;
+      type NzI = NonZeroInt<$bits, Box<[u64; $n]>>;
+      type FB = FixedBits<$bits, Box<[u64; $n]>>;
+      type Bytes = FixedBytes<$bits, Box<[u64; $n]>>;
+      type Hash = FixedHash<$bits, Box<[u64; $n]>>;
+
+      let addr_u = |v: &U| core::ptr::from_ref(v.as_limbs()) as usize;
+      let addr_i = |v: &I| core::ptr::from_ref(v.as_limbs()) as usize;
+
+      let half = $n / 2;
+      let mut low_a_w = [0u64; $n];
+      low_a_w[..half].fill(0x2500_0000_0000_0001);
+      let mut low_b_w = [0u64; $n];
+      low_b_w[..half].fill(0x1300_0000_0000_0001);
+      let mut hi_w = [0u64; $n];
+      hi_w.fill(0x5555_5555_5555_5555);
+      hi_w[$n - 1] = 0x3500_0000_0000_0000;
+
+      let a = black_box(U::from_limbs(hi_w));
+      let b = black_box(U::from_limbs(low_a_w));
+      let c = black_box(U::from_limbs(low_b_w));
+      let zero = black_box(U::zero());
+
+      // Linear Box compound assignments and owned forms: 0 allocations, address preserved.
+      let mut t = a.clone();
+      let p = addr_u(&t);
+      allocates!(0, 0; t += &b);
+      assert_eq!(addr_u(&t), p);
+      allocates!(0, 0; t -= &b);
+      assert_eq!(addr_u(&t), p);
+      allocates!(0, 0; t &= &b);
+      assert_eq!(addr_u(&t), p);
+      allocates!(0, 0; t |= &b);
+      assert_eq!(addr_u(&t), p);
+      allocates!(0, 0; t ^= &b);
+      assert_eq!(addr_u(&t), p);
+      allocates!(0, 0; t <<= 65u32);
+      assert_eq!(addr_u(&t), p);
+      allocates!(0, 0; t >>= 65u32);
+      assert_eq!(addr_u(&t), p);
+
+      let t1 = a.clone();
+      let b1 = b.clone();
+      let p = addr_u(&t1);
+      let t1 = allocates!(0, 1; t1 + b1);
+      assert_eq!(addr_u(&t1), p);
+      let t2 = b.clone();
+      let p = addr_u(&t2);
+      let t2 = allocates!(0, 0; &a - t2);
+      assert_eq!(addr_u(&t2), p);
+      let t3 = a.clone();
+      let p = addr_u(&t3);
+      let t3 = allocates!(0, 0; !t3);
+      assert_eq!(addr_u(&t3), p);
+      let t4 = a.clone();
+      let p = addr_u(&t4);
+      let t4 = allocates!(0, 0; <U as IntegerByteOrder>::from_be(t4));
+      assert_eq!(addr_u(&t4), p);
+      let t4 = allocates!(0, 0; <U as IntegerByteOrder>::from_le(t4));
+      assert_eq!(addr_u(&t4), p);
+
+      // Signed unary neg and Wrapping/Saturating linear ops: 0 allocations, address preserved.
+      let ia = black_box(I::from_limbs(low_a_w));
+      let p = addr_i(&ia);
+      let ineg = allocates!(0, 0; -ia);
+      assert_eq!(addr_i(&ineg), p);
+
+      let mut wu = Wrapping(a.clone());
+      let wb = Wrapping(b.clone());
+      let p = addr_u(&wu.0);
+      allocates!(0, 0; wu += &wb);
+      assert_eq!(addr_u(&wu.0), p);
+      allocates!(0, 0; wu -= &wb);
+      assert_eq!(addr_u(&wu.0), p);
+      allocates!(0, 0; wu <<= 65u32);
+      assert_eq!(addr_u(&wu.0), p);
+      allocates!(0, 0; wu >>= 65u32);
+      assert_eq!(addr_u(&wu.0), p);
+
+      let mut su = Saturating(U::max_value());
+      let sb = Saturating(b.clone());
+      let p = addr_u(&su.0);
+      allocates!(0, 0; su += &sb);
+      assert_eq!(addr_u(&su.0), p);
+      allocates!(0, 0; su -= &sb);
+      assert_eq!(addr_u(&su.0), p);
+
+      let smin = Saturating(I::min_value());
+      let p = addr_i(&smin.0);
+      let sneg = allocates!(0, 0; -smin);
+      assert_eq!(addr_i(&sneg.0), p);
+
+      // NonZeroUint and NonZeroInt |= in place: 0 allocations, address preserved.
+      let mut nzu = NzU::new(a.clone()).unwrap();
+      let nzb = NzU::new(b.clone()).unwrap();
+      let p = addr_u(nzu.as_integer());
+      allocates!(0, 0; nzu |= &nzb);
+      assert_eq!(addr_u(nzu.as_integer()), p);
+
+      let mut nzi = NzI::new(I::from_limbs(low_a_w)).unwrap();
+      let nzib = NzI::new(I::from_limbs(low_b_w)).unwrap();
+      let p = addr_i(nzi.as_integer());
+      allocates!(0, 0; nzi |= &nzib);
+      assert_eq!(addr_i(nzi.as_integer()), p);
+
+      // FixedBits, FixedBytes, FixedHash in place: 0 allocations, address preserved.
+      let mut fb = FB::from_uint(a.clone());
+      let fb2 = FB::from_uint(b.clone());
+      let p = addr_u(fb.as_uint());
+      allocates!(0, 0; fb ^= &fb2);
+      assert_eq!(addr_u(fb.as_uint()), p);
+      allocates!(0, 0; fb <<= 65u32);
+      assert_eq!(addr_u(fb.as_uint()), p);
+      allocates!(0, 0; fb >>= 65u32);
+      assert_eq!(addr_u(fb.as_uint()), p);
+
+      let mut by = Bytes::repeat_byte(0x5a);
+      let by2 = Bytes::repeat_byte(0x3c);
+      let p = core::ptr::from_ref(by.as_words()) as usize;
+      allocates!(0, 0; by ^= &by2);
+      assert_eq!(core::ptr::from_ref(by.as_words()) as usize, p);
+      allocates!(0, 0; by <<= 65u32);
+      assert_eq!(core::ptr::from_ref(by.as_words()) as usize, p);
+      allocates!(0, 0; by >>= 65u32);
+      assert_eq!(core::ptr::from_ref(by.as_words()) as usize, p);
+
+      let mut hh = Hash::repeat_byte(0x5a);
+      let hh2 = Hash::repeat_byte(0x3c);
+      let p = core::ptr::from_ref(hh.as_fixed_bytes().as_words()) as usize;
+      allocates!(0, 0; hh |= &hh2);
+      assert_eq!(core::ptr::from_ref(hh.as_fixed_bytes().as_words()) as usize, p);
+
+      // Nonlinear Box ops (*=, /=, %=, &a / b, &a % b, Wrapping/Saturating, Pow):
+      // 0 result allocs and at most 1 temporary work block freed before return.
+      let mut tm = b.clone();
+      let p = addr_u(&tm);
+      assert_in_place_work(|| tm *= &c);
+      assert_eq!(addr_u(&tm), p);
+
+      let tm2 = b.clone();
+      let c2 = c.clone();
+      let p = addr_u(&tm2);
+      let tm2 = assert_owned_pair_work(|| tm2 * c2);
+      assert_eq!(addr_u(&tm2), p);
+
+      let mut td = a.clone();
+      let p = addr_u(&td);
+      assert_in_place_work(|| td /= &c);
+      assert_eq!(addr_u(&td), p);
+
+      let mut tr = a.clone();
+      let p = addr_u(&tr);
+      assert_in_place_work(|| tr %= &c);
+      assert_eq!(addr_u(&tr), p);
+
+      let rc_div = c.clone();
+      let p = addr_u(&rc_div);
+      let rc_div = assert_in_place_work(|| &a / rc_div);
+      assert_eq!(addr_u(&rc_div), p);
+
+      let rc_rem = c.clone();
+      let p = addr_u(&rc_rem);
+      let rc_rem = assert_in_place_work(|| &a % rc_rem);
+      assert_eq!(addr_u(&rc_rem), p);
+
+      let mut wm = Wrapping(a.clone());
+      let wc = Wrapping(c.clone());
+      let p = addr_u(&wm.0);
+      assert_in_place_work(|| wm *= &wc);
+      assert_eq!(addr_u(&wm.0), p);
+      assert_in_place_work(|| wm /= &wc);
+      assert_eq!(addr_u(&wm.0), p);
+
+      let mut sm = Saturating(a.clone());
+      let sc = Saturating(c.clone());
+      let p = addr_u(&sm.0);
+      assert_in_place_work(|| sm *= &sc);
+      assert_eq!(addr_u(&sm.0), p);
+      assert_in_place_work(|| sm /= &sc);
+      assert_eq!(addr_u(&sm.0), p);
+
+      #[cfg(feature = "num-traits")]
+      {
+        use num_traits::Pow;
+        let mut base_w = [0u64; $n];
+        base_w[0] = 7;
+        let base = U::from_limbs(base_w);
+        let p = addr_u(&base);
+        let res = assert_in_place_work(|| Pow::pow(base, 3u32));
+        assert_eq!(addr_u(&res), p);
+      }
+
+      // Panicking assignments allocate nothing and leave target limbs and address unchanged.
+      let mut tp = a.clone();
+      let p = addr_u(&tp);
+      assert_panics_without_allocating(|| tp /= &zero);
+      assert_eq!(tp, a);
+      assert_eq!(addr_u(&tp), p);
+      assert_panics_without_allocating(|| tp %= &zero);
+      assert_eq!(tp, a);
+      assert_eq!(addr_u(&tp), p);
+
+      let mut imin = I::min_value();
+      let p = addr_i(&imin);
+      let im1 = I::from(-1i8);
+      assert_panics_without_allocating(|| imin /= &im1);
+      assert_eq!(imin, I::min_value());
+      assert_eq!(addr_i(&imin), p);
+      assert_panics_without_allocating(|| imin %= &im1);
+      assert_eq!(imin, I::min_value());
+      assert_eq!(addr_i(&imin), p);
+
+      if overflow_checks {
+        let mut umax = U::max_value();
+        let p = addr_u(&umax);
+        let one = U::one();
+        assert_panics_without_allocating(|| umax += &one);
+        assert_eq!(umax, U::max_value());
+        assert_eq!(addr_u(&umax), p);
+
+        let mut uz = U::zero();
+        let p = addr_u(&uz);
+        assert_panics_without_allocating(|| uz -= &one);
+        assert_eq!(uz, U::zero());
+        assert_eq!(addr_u(&uz), p);
+
+        let mut um = U::max_value();
+        let p = addr_u(&um);
+        let two = U::from(2u8);
+        assert_panics_without_allocating(|| um *= &two);
+        assert_eq!(um, U::max_value());
+        assert_eq!(addr_u(&um), p);
+
+        let mut us = a.clone();
+        let p = addr_u(&us);
+        assert_panics_without_allocating(|| us <<= U::BITS);
+        assert_eq!(us, a);
+        assert_eq!(addr_u(&us), p);
+      }
+    }};
+  }
+
+  macro_rules! check_shared_width {
+    ($pointer:ident, $bits:ty, $n:literal) => {{
+      type U = Uint<$bits, $pointer<[u64; $n]>>;
+      let a = black_box(U::from(1_000_000u64));
+      let b = black_box(U::from(7u64));
+      let keep = a.clone();
+      let res = allocates!(1, 0; a + &b);
+      assert_ne!(
+        core::ptr::from_ref(res.as_limbs()) as usize,
+        core::ptr::from_ref(keep.as_limbs()) as usize
+      );
+      assert_eq!(keep, U::from(1_000_000u64));
+    }};
+  }
+
+  check_box_width!(U4160, 65);
+  check_box_width!(U8192, 128);
+  if !cfg!(miri) {
+    check_box_width!(U65536, 1024);
+  }
+  check_shared_width!(Rc, U4160, 65);
+  #[cfg(target_has_atomic = "ptr")]
+  check_shared_width!(Arc, U4160, 65);
 }

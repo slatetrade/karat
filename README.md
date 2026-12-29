@@ -376,7 +376,7 @@ them, are type aliases at the root.
 |---|---|---|---|---|
 | Native (`u8`–`u128`, `i8`–`i128`) | Yes | Native integer | In place | None |
 | Limb array (`[u8/u16/u32/u64/u128; N]`) | Yes | Least significant limb first for integers and decimals, most significant first for `FixedBytes` and `FixedHash` (`[u8; N]` align 1, `[u128; N]` 128-bit ABI) | In place | None |
-| `Box<[L; N]>` | No (trait layer) | Pointer-sized (`usize`) | Integer, decimal, `FixedBytes` and `FixedHash` operators can reuse an owned box | `std` or `alloc` |
+| `Box<[L; N]>` | No (trait layer) | Pointer-sized (`usize`) | In place for integer, `FixedBytes` and `FixedHash` compound assignments and owned boxes; decimal operators reuse an owned box | `std` or `alloc` |
 | `Rc<[L; N]>` / `Arc<[L; N]>` | No (trait layer) | Pointer-sized (`Arc` is `Send + Sync`) | Read-only (allocates result) | `std` or `alloc` |
 | `triomphe::Arc<[L; N]>` | No (trait layer) | Pointer-sized, no weak count (`Send + Sync`) | Read-only (allocates result) | `triomphe` (+ atomic ptrs) |
 
@@ -391,8 +391,10 @@ directly in place and read signed operands without full-width stack copies. Abov
 `min(512, WORK_STACK)` bytes, checked, strict and borrowed `+`, `-`, `*`, `-x` and `pow`, exact
 division, the next multiple, `checked_lcm`, `inv_mod`, negative-exponent `pow_mod` and integer
 parsers decide before allocating or compute inside working space, and fallible byte fills guard an
-unpublished owner or buffer. A widening product returns the inline integer of the combined width. Other results can cross the stack by value. For example, owned byte operators
-and compound assignments can put the full array on the stack even when they reuse a box. `Monty`
+unpublished owner or buffer. Integer, `FixedBytes` and `FixedHash` operators that keep an owned
+box, and compound assignments, change the box in place, and a panic leaves the target unchanged. A
+widening product returns the inline integer of the combined width. Other results can cross the
+stack by value, such as fallible byte readers and decimal operators. `Monty`
 and `ConstMonty` compute on inline limbs and allocate a fresh boxed residue for a boxed result, even
 when an operator takes an owned operand.
 

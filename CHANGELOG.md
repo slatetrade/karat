@@ -272,6 +272,8 @@ FEATURES
   takes windows for exponents of more than 64 bits.
 - Checked, strict and parsed results of heap integers are computed within the working space, not
   in an extra array on the stack.
+- Operators that keep the box of an operand, and compound assignments, change it in place. A panic
+  leaves the operand unchanged.
 
 PERFORMANCE
 
