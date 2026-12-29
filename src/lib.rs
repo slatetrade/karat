@@ -1826,6 +1826,17 @@
 //! # }
 //! ```
 //!
+//! # Optional `rust_decimal` adapter
+//!
+//! The `rust-decimal` (`1`, `default-features = false`) feature is pure `no_std` and turns on
+//! neither `std` nor `alloc` of this crate (`std` weakly forwards `rust_decimal?/std`). It
+//! provides borrowed bidirectional `TryFrom` conversions between `rust_decimal::Decimal` and every
+//! [`VariableScale`] [`DynamicDecimal`] storage, preserving the exact signed coefficient and scale
+//! without rounding, normalizing, or allocating temporary storage. Because `rust_decimal::Decimal`
+//! reaches `2^96 - 1` (29 digits), use [`aliases::D38`] to cover all inputs and [`aliases::D76`]
+//! to multiply two arbitrary inputs exactly. See the `TryFrom` implementations on
+//! [`DynamicDecimal`] for a step-by-step migration example and explicit rescaling before export.
+//!
 //! # JavaScript through `wasm-bindgen`
 //!
 //! On `wasm32-unknown-unknown` the `wasm` feature adds `karat::traits::WasmValue`. Take

@@ -319,6 +319,9 @@ FEATURES
   from primitive integers and `Int`/`Uint` values of any width and storage.
 - `DynamicDecimal` adds exact integer exports (`to_integer`) to primitive integers and `Int`/`Uint`
   values of any width and storage, expanding negative scales in target width without rounding.
+- With the `rust-decimal` feature, `DynamicDecimal` exchanges exact borrowed coefficient-and-scale
+  pairs with `rust_decimal::Decimal` through `TryFrom` across all `VariableScale` storages
+  without rounding, normalizing, or allocating temporary storage.
 
 PERFORMANCE
 

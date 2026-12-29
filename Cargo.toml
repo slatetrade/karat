@@ -88,6 +88,7 @@ std = [
   "ndarray?/std",
   "num-bigint?/std",
   "parity-scale-codec?/std",
+  "rust_decimal?/std",
   "subtle?/std",
 ]
 # Moves working space above `WORK_STACK` for inline integers' operators and trait methods onto the
@@ -207,6 +208,9 @@ alloy-primitives = ["dep:alloy-primitives"]
 async-graphql = ["dep:async-graphql"]
 # Both bindings link alloc on the JavaScript target. Neither turns on a tier of karat.
 wasm = ["dep:wasm-bindgen", "dep:js-sys"]
+# `rust_decimal` (`1`) without its default features: exact borrowed `TryFrom` conversions with
+# `DynamicDecimal`. `std` forwards `rust_decimal?/std`.
+rust-decimal = ["dep:rust_decimal"]
 
 [dependencies]
 thiserror = { version = "2", default-features = false }
@@ -230,6 +234,7 @@ pyo3 = { version = "0.30", default-features = false, optional = true }
 quickcheck = { version = "1", default-features = false, optional = true }
 rand = { version = "0.10", default-features = false, optional = true }
 rkyv = { version = "0.8", default-features = false, features = ["bytecheck"], optional = true }
+rust_decimal = { version = "1", default-features = false, optional = true }
 serde_core = { version = "1", default-features = false, optional = true }
 sha3 = { version = "0.10", default-features = false, optional = true }
 sqlx = { version = "0.9", default-features = false, optional = true }

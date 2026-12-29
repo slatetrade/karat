@@ -540,6 +540,129 @@ fn dynamic_d28(c: &mut Criterion) {
   }
 }
 
+/// Benchmarks borrowed exact conversions and matched-semantics arithmetic against external decimal
+/// crates when their adapter features are enabled. Filter by `decimal_adapters/`.
+fn decimal_adapters(c: &mut Criterion) {
+  let _ = c;
+
+  #[cfg(feature = "rust-decimal")]
+  {
+    use ::rust_decimal::Decimal as Rd;
+    use karat::{
+      RoundingMode,
+      aliases::{D28, D38},
+    };
+
+    // 28-digit operands with identical scale whose sum stays within 28 digits.
+    let rd_a = Rd::from_i128_with_scale(1_234_567_890_123_456_789_012_345_678, 8);
+    let rd_b = Rd::from_i128_with_scale(2_345_678_901_234_567_890_123_456_789, 8);
+    let dd38_a = D38::try_from(&rd_a).unwrap();
+    let dd28_a = D28::try_from(&rd_a).unwrap();
+    let dd28_b = D28::try_from(&rd_b).unwrap();
+
+    let rt38 = Rd::try_from(&dd38_a).unwrap();
+    assert_eq!(
+      (rt38.mantissa(), rt38.scale()),
+      (rd_a.mantissa(), rd_a.scale())
+    );
+    let rt28 = Rd::try_from(&dd28_a).unwrap();
+    assert_eq!(
+      (rt28.mantissa(), rt28.scale()),
+      (rd_a.mantissa(), rd_a.scale())
+    );
+
+    let mut conv = c.benchmark_group("decimal_adapters/rust_decimal/convert");
+    measure!(conv, "import_d38", D38::try_from(black_box(&rd_a)).unwrap());
+    measure!(conv, "import_d28", D28::try_from(black_box(&rd_a)).unwrap());
+    measure!(
+      conv,
+      "export_d38",
+      Rd::try_from(black_box(&dd38_a)).unwrap()
+    );
+    measure!(
+      conv,
+      "export_d28",
+      Rd::try_from(black_box(&dd28_a)).unwrap()
+    );
+    conv.finish();
+
+    let rd_sum = rd_a.checked_add(rd_b).unwrap();
+    let dd_sum = dd28_a.try_add(&dd28_b).unwrap();
+    assert_eq!(
+      (rd_sum.mantissa(), rd_sum.scale()),
+      (dd_sum.into_parts().0, dd_sum.into_parts().1 as u32)
+    );
+
+    let mut add = c.benchmark_group("decimal_adapters/rust_decimal/add_28");
+    measure!(
+      add,
+      "rust_decimal",
+      black_box(rd_a).checked_add(black_box(rd_b)).unwrap()
+    );
+    measure!(
+      add,
+      "karat_d28",
+      black_box(&dd28_a).try_add(black_box(&dd28_b)).unwrap()
+    );
+    add.finish();
+
+    // Two 14-digit factors whose exact 27-digit product fits both 96-bit and D28 at scale 8.
+    let rd_m1 = Rd::from_i128_with_scale(12_345_678_901_234, 4);
+    let rd_m2 = Rd::from_i128_with_scale(23_456_789_012_345, 4);
+    let dd_m1 = D28::try_from(&rd_m1).unwrap();
+    let dd_m2 = D28::try_from(&rd_m2).unwrap();
+    let rd_prod = rd_m1.checked_mul(rd_m2).unwrap();
+    let dd_prod = dd_m1.try_mul(&dd_m2).unwrap();
+    assert_eq!(
+      (rd_prod.mantissa(), rd_prod.scale()),
+      (dd_prod.into_parts().0, dd_prod.into_parts().1 as u32)
+    );
+
+    let mut mul = c.benchmark_group("decimal_adapters/rust_decimal/mul_28");
+    measure!(
+      mul,
+      "rust_decimal",
+      black_box(rd_m1).checked_mul(black_box(rd_m2)).unwrap()
+    );
+    measure!(
+      mul,
+      "karat_d28",
+      black_box(&dd_m1).try_mul(black_box(&dd_m2)).unwrap()
+    );
+    mul.finish();
+
+    if Rd::MAX_SCALE == 28 {
+      let rd_one = Rd::new(1, 0);
+      let rd_three = Rd::new(3, 0);
+      let dd_one = D28::from_parts(1, 0).unwrap();
+      let dd_three = D28::from_parts(3, 0).unwrap();
+      let rd_q = rd_one.checked_div(rd_three).unwrap();
+      let dd_q = dd_one
+        .div_round(&dd_three, 28, RoundingMode::HalfEven)
+        .unwrap();
+      assert_eq!(
+        (rd_q.mantissa(), rd_q.scale()),
+        (dd_q.into_parts().0, dd_q.into_parts().1 as u32)
+      );
+
+      let mut div = c.benchmark_group("decimal_adapters/rust_decimal/div_1_over_3_at_28");
+      measure!(
+        div,
+        "rust_decimal",
+        black_box(rd_one).checked_div(black_box(rd_three)).unwrap()
+      );
+      measure!(
+        div,
+        "karat_d28",
+        black_box(&dd_one)
+          .div_round(black_box(&dd_three), 28, RoundingMode::HalfEven)
+          .unwrap()
+      );
+      div.finish();
+    }
+  }
+}
+
 criterion_group! {
   name = benches;
   config = Criterion::default()
@@ -548,6 +671,6 @@ criterion_group! {
     .warm_up_time(Duration::from_millis(50))
     .measurement_time(Duration::from_millis(200))
     .nresamples(2_000);
-  targets = linear, dynamic_d28
+  targets = linear, dynamic_d28, decimal_adapters
 }
 criterion_main!(benches);

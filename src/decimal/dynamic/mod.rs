@@ -33,6 +33,8 @@ mod pow;
 mod rem;
 mod round;
 mod rows;
+#[cfg(feature = "rust-decimal")]
+mod rust_decimal;
 mod significant;
 mod storage;
 mod sum;

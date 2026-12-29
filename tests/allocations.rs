@@ -7522,3 +7522,87 @@ fn dynamic_decimal_triomphe_operator_allocations() {
   let z = black_box(TriWide::parse("0").unwrap());
   assert_panics_without_allocating(|| &a % &z);
 }
+
+#[cfg(all(feature = "rust-decimal", any(feature = "std", feature = "alloc")))]
+#[test]
+fn dynamic_rust_decimal_adapter_allocations() {
+  use ::rust_decimal::Decimal as Rd;
+  use karat::{
+    DynamicDecimal, DynamicDecimalError,
+    aliases::{D28, D38},
+    typenum::{U28, U76, U96, U256},
+  };
+
+  type BoxWide = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
+  type BoxU28 = DynamicDecimal<U28, Uint<U96, Box<[u32; 3]>>>;
+  type RcWide = DynamicDecimal<U76, Int<U256, Rc<[u64; 4]>>>;
+
+  let max_pos = black_box(Rd::from_parts(u32::MAX, u32::MAX, u32::MAX, false, 28));
+  let max_neg = black_box(Rd::from_parts(u32::MAX, u32::MAX, u32::MAX, true, 0));
+
+  // Inline import/export allocates nothing on success or failure.
+  let d38 = allocates!(0, 0; D38::try_from(&max_pos)).unwrap();
+  assert_eq!(
+    allocates!(0, 0; D28::try_from(&max_pos)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  let rt = allocates!(0, 0; Rd::try_from(&d38)).unwrap();
+  assert_eq!(rt.unpack(), max_pos.unpack());
+
+  let too_big = black_box(D38::from_parts(1_i128 << 96, 0).unwrap());
+  let bad_scale = black_box(D38::from_parts(0, -1).unwrap());
+  assert_eq!(
+    allocates!(0, 0; Rd::try_from(&too_big)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(
+    allocates!(0, 0; Rd::try_from(&bad_scale)),
+    Err(DynamicDecimalError::ScaleOutOfRange)
+  );
+
+  // Heap import allocates only the returned storage on success and zero on failure.
+  let boxed = allocates!(1, 0; BoxWide::try_from(&max_pos)).unwrap();
+  let shared = allocates!(1, 0; RcWide::try_from(&max_neg)).unwrap();
+  assert_eq!(
+    allocates!(0, 0; BoxU28::try_from(&max_pos)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(
+    allocates!(0, 0; BoxU28::try_from(&max_neg)),
+    Err(DynamicDecimalError::Negative)
+  );
+
+  // Heap export allocates nothing on success or failure.
+  let _ = allocates!(0, 0; Rd::try_from(&boxed)).unwrap();
+  let _ = allocates!(0, 0; Rd::try_from(&shared)).unwrap();
+  let third_word = black_box(BoxWide::from_words_le(false, &[0, 0, 1], 0).unwrap());
+  assert_eq!(
+    allocates!(0, 0; Rd::try_from(&third_word)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+}
+
+#[cfg(all(
+  feature = "rust-decimal",
+  feature = "triomphe",
+  target_has_atomic = "ptr"
+))]
+#[test]
+fn dynamic_rust_decimal_triomphe_allocations() {
+  use ::rust_decimal::Decimal as Rd;
+  use karat::{
+    DynamicDecimal, DynamicDecimalError,
+    typenum::{U28, U76, U96, U256},
+  };
+
+  type TriWide = DynamicDecimal<U76, Int<U256, TriompheArc<[u64; 4]>>>;
+  type TriU28 = DynamicDecimal<U28, Uint<U96, TriompheArc<[u32; 3]>>>;
+
+  let max_pos = black_box(Rd::from_parts(u32::MAX, u32::MAX, u32::MAX, false, 28));
+  let val = allocates!(1, 0; TriWide::try_from(&max_pos)).unwrap();
+  let _ = allocates!(0, 0; Rd::try_from(&val)).unwrap();
+  assert_eq!(
+    allocates!(0, 0; TriU28::try_from(&max_pos)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+}
