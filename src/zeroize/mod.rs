@@ -23,12 +23,19 @@
 //! it is freed. Nothing on the stack is zeroed: neither the working space that stays there, nor the
 //! copies of operands, nor the results on their way to the caller.
 
+#[cfg(any(feature = "std", feature = "alloc"))]
+use std::boxed::Box;
+
 use ::zeroize::{DefaultIsZeroes, Zeroize};
+use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
 
 use crate::{
-  BytesReprMut, Decimal, FixedBits, FixedBytes, FixedHash, Float, FloatLayout, FloatRepr, Int,
-  IntReprMut, MutableStorage, Rounded, Saturating, Scaled, Uint, UintReprMut, Wrapping,
-  layout::Token,
+  BytesReprMut, Decimal, DynamicDecimal, FixedBits, FixedBytes, FixedHash, Float, FloatLayout,
+  FloatRepr, Int, IntReprMut, MutableStorage, Rounded, Saturating, Scaled, Uint, UintReprMut,
+  Wrapping,
+  decimal::dynamic_rows,
+  layout::{Layout, Token},
+  width::{Canonical, FillsRepr},
 };
 
 #[cfg_attr(docsrs, doc(cfg(feature = "zeroize")))]
@@ -159,3 +166,105 @@ where
   R: FloatRepr,
 {
 }
+
+macro_rules! zeroize_dynamic_natives {
+  ($($sign:ident, $repr:ident, $bits:literal, $cap:ident;)+) => {$(
+    #[cfg_attr(docsrs, doc(cfg(feature = "zeroize")))]
+    impl<D> Zeroize for DynamicDecimal<D, $repr>
+    where
+      (D, U0): Layout<$repr>,
+    {
+      /// Zeroes the coefficient and scale in place.
+      #[inline]
+      fn zeroize(&mut self) {
+        self.zeroize_parts();
+      }
+    }
+  )+};
+}
+
+macro_rules! zeroize_dynamic_arrays {
+  ($(
+    $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
+    $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
+  )+) => {$(
+    zeroize_dynamic_arrays!(@row $bound, $int, $limb, $n, $cap);
+  )+};
+  (@row layout, $int:ident, $limb:ident, $n:literal, $cap:ident) => {
+    #[cfg_attr(docsrs, doc(cfg(feature = "zeroize")))]
+    impl<D, B> Zeroize for DynamicDecimal<D, $int<B, [$limb; $n]>>
+    where
+      B: FillsRepr<[$limb; $n]>,
+      (D, U0): Layout<$int<B, [$limb; $n]>>,
+    {
+      /// Zeroes the coefficient and scale in place.
+      #[inline]
+      fn zeroize(&mut self) {
+        self.zeroize_parts();
+      }
+    }
+  };
+  (@row cap, $int:ident, $limb:ident, $n:literal, $cap:ident) => {
+    #[cfg_attr(docsrs, doc(cfg(feature = "zeroize")))]
+    impl<D, B> Zeroize for DynamicDecimal<D, $int<B, [$limb; $n]>>
+    where
+      B: FillsRepr<[$limb; $n]>,
+      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
+    {
+      /// Zeroes the coefficient and scale in place.
+      #[inline]
+      fn zeroize(&mut self) {
+        self.zeroize_parts();
+      }
+    }
+  };
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+macro_rules! zeroize_dynamic_boxes {
+  ($(
+    $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
+    $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
+  )+) => {$(
+    zeroize_dynamic_boxes!(@row $bound, $int, $limb, $n, $cap);
+  )+};
+  (@row layout, $int:ident, $limb:ident, $n:literal, $cap:ident) => {
+    #[cfg_attr(
+      docsrs,
+      doc(cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc"))))
+    )]
+    impl<D, B> Zeroize for DynamicDecimal<D, $int<B, Box<[$limb; $n]>>>
+    where
+      B: FillsRepr<[$limb; $n]>,
+      (D, U0): Layout<$int<B, Box<[$limb; $n]>>>,
+    {
+      /// Zeroes the boxed coefficient and scale in place without reallocating.
+      #[inline]
+      fn zeroize(&mut self) {
+        self.zeroize_parts();
+      }
+    }
+  };
+  (@row cap, $int:ident, $limb:ident, $n:literal, $cap:ident) => {
+    #[cfg_attr(
+      docsrs,
+      doc(cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc"))))
+    )]
+    impl<D, B> Zeroize for DynamicDecimal<D, $int<B, Box<[$limb; $n]>>>
+    where
+      B: FillsRepr<[$limb; $n]>,
+      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
+    {
+      /// Zeroes the boxed coefficient and scale in place without reallocating.
+      #[inline]
+      fn zeroize(&mut self) {
+        self.zeroize_parts();
+      }
+    }
+  };
+}
+
+dynamic_rows!(@natives zeroize_dynamic_natives);
+dynamic_rows!(@arrays zeroize_dynamic_arrays);
+#[cfg(any(feature = "std", feature = "alloc"))]
+dynamic_rows!(@arrays zeroize_dynamic_boxes);

@@ -10,6 +10,8 @@ use core::{
 
 use typenum::{And, Diff, Max, Maximum, Sum};
 
+#[cfg(feature = "zeroize")]
+pub(crate) use dynamic::dynamic_rows;
 pub use dynamic::{ConstVariableScale, DynamicDecimal, DynamicDecimalError, VariableScale};
 #[cfg(feature = "maths")]
 #[cfg_attr(docsrs, doc(cfg(feature = "maths")))]

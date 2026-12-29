@@ -1,0 +1,399 @@
+//! Heap-backed [`DynamicDecimal`] storages (`Box`, `Rc`, `Arc`, and `triomphe::Arc`) over full
+//! `u32` and `u64` limb arrays through 1024 bits.
+//!
+//! Validation runs on borrowed limbs via [`ArrayInteger::as_limbs`] before any allocation is
+//! constructed, and [`VariableScale::from_parts`] retains the caller's allocation on success.
+
+#[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
+use std::sync::Arc;
+#[cfg(any(feature = "std", feature = "alloc"))]
+use std::{boxed::Box, rc::Rc};
+
+#[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+use triomphe::Arc as TriompheArc;
+use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
+
+use super::{
+  DynamicDecimal, DynamicDecimalError, VariableScale,
+  rows::dynamic_rows,
+  storage::{
+    finish_u128, load_signed_u32_small, load_signed_u64_small, load_unsigned_u32_small,
+    load_unsigned_u64_small, pack_b32, pack_b64, pack_u32_small, pack_u64_small, unit_u32,
+    unit_u64, validate_signed_b32, validate_signed_b64, validate_unsigned_b32,
+    validate_unsigned_b64,
+  },
+  traits::sealed,
+};
+use crate::{
+  Int, Uint, int,
+  integer::{ArrayInteger, FromLimbs},
+  layout::{Layout, LayoutDigits},
+  width::{Canonical, FillsRepr},
+};
+
+macro_rules! impl_heap_dynamic {
+  (
+    $pointer:ident, [$cfg:meta];
+    $(
+      $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
+      $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
+    )+
+  ) => {$(
+    impl_heap_dynamic!(
+      @row $pointer, [$cfg], $bound, $sign, $int, $bits, $limb, $mod, $tier, $n, $cap
+    );
+  )+};
+  (
+    @row $pointer:ident, [$cfg:meta], layout, $sign:ident, $int:ident, $bits:literal,
+    $limb:ident, $mod:ident, $tier:ident, $n:literal, $cap:ident
+  ) => {
+    #[cfg_attr(docsrs, doc(cfg($cfg)))]
+    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
+    where
+      B: FillsRepr<[$limb; $n]>,
+      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
+    {
+      /// Maximum number of decimal coefficient digits, including trailing zeros.
+      pub const DIGITS: u32 =
+        <(D, U0) as LayoutDigits<$int<B, $pointer<[$limb; $n]>>>>::DIGITS;
+
+      impl_heap_dynamic!(@body $pointer, $sign, $int, $bits, $limb, $mod, $tier, $n);
+    }
+
+    #[cfg_attr(docsrs, doc(cfg($cfg)))]
+    impl<D, B> Default for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
+    where
+      B: FillsRepr<[$limb; $n]>,
+      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
+    {
+      /// Returns `0` at scale `0`.
+      #[inline]
+      fn default() -> Self {
+        Self::zero()
+      }
+    }
+
+    impl<D, B> sealed::Sealed for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
+    where
+      B: FillsRepr<[$limb; $n]>,
+      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
+    {
+    }
+
+    #[cfg_attr(docsrs, doc(cfg($cfg)))]
+    impl<D, B> VariableScale for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
+    where
+      B: FillsRepr<[$limb; $n]>,
+      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
+    {
+      impl_heap_dynamic!(@variable_scale_body $int<B, $pointer<[$limb; $n]>>);
+    }
+  };
+  (
+    @row $pointer:ident, [$cfg:meta], cap, $sign:ident, $int:ident, $bits:literal,
+    $limb:ident, $mod:ident, $tier:ident, $n:literal, $cap:ident
+  ) => {
+    #[cfg_attr(docsrs, doc(cfg($cfg)))]
+    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
+    where
+      B: FillsRepr<[$limb; $n]>,
+      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
+    {
+      /// Maximum number of decimal coefficient digits, including trailing zeros.
+      pub const DIGITS: u32 = D::U32;
+
+      impl_heap_dynamic!(@body $pointer, $sign, $int, $bits, $limb, $mod, $tier, $n);
+    }
+
+    #[cfg_attr(docsrs, doc(cfg($cfg)))]
+    impl<D, B> Default for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
+    where
+      B: FillsRepr<[$limb; $n]>,
+      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
+    {
+      /// Returns `0` at scale `0`.
+      #[inline]
+      fn default() -> Self {
+        Self::zero()
+      }
+    }
+
+    impl<D, B> sealed::Sealed for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
+    where
+      B: FillsRepr<[$limb; $n]>,
+      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
+    {
+    }
+
+    #[cfg_attr(docsrs, doc(cfg($cfg)))]
+    impl<D, B> VariableScale for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
+    where
+      B: FillsRepr<[$limb; $n]>,
+      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
+    {
+      impl_heap_dynamic!(@variable_scale_body $int<B, $pointer<[$limb; $n]>>);
+    }
+  };
+  (
+    @body $pointer:ident, $sign:ident, $int:ident, $bits:literal,
+    $limb:ident, $mod:ident, $tier:ident, $n:literal
+  ) => {
+    /// Whether negative numbers are representable in this storage.
+    pub const SIGNED: bool = impl_heap_dynamic!(@is_signed $sign);
+
+    impl_heap_dynamic!(@max_mag $tier, $limb, $mod, $n);
+
+    /// Returns `0` at scale `0`, allocating the heap coefficient once.
+    #[must_use]
+    #[inline]
+    pub fn zero() -> Self {
+      Self::from_valid_parts(
+        <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(
+          impl_heap_dynamic!(@zero_limbs $tier, $limb, $n),
+        ),
+        0,
+      )
+    }
+
+    /// Returns `1` at scale `0`, allocating the heap coefficient once.
+    #[must_use]
+    #[inline]
+    pub fn one() -> Self {
+      Self::from_valid_parts(
+        <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(
+          impl_heap_dynamic!(@one_limbs $tier, $limb, $n),
+        ),
+        0,
+      )
+    }
+
+    /// Checks that `|coefficient| <= 10^DIGITS - 1` and retains `coefficient` (including its heap
+    /// allocation) paired with `scale`.
+    ///
+    /// Zero retains `scale` and has no sign.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DynamicDecimalError::OutOfRange`] if `|coefficient|` exceeds `10^DIGITS - 1`,
+    /// without allocating.
+    #[inline]
+    pub fn from_parts(
+      coefficient: $int<B, $pointer<[$limb; $n]>>,
+      scale: i32,
+    ) -> Result<Self, DynamicDecimalError> {
+      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&coefficient);
+      let checked_scale = impl_heap_dynamic!(@validate $tier, $sign, $limb, $bits, limbs, scale)?;
+      Ok(Self::from_valid_parts(coefficient, checked_scale))
+    }
+
+    /// Consumes `self` and moves `(coefficient, scale)` out without cloning or reallocating.
+    #[must_use]
+    #[inline]
+    pub fn into_parts(self) -> ($int<B, $pointer<[$limb; $n]>>, i32) {
+      (self.coefficient, self.scale)
+    }
+
+    /// Returns `true` if the value is zero at any scale.
+    #[must_use]
+    #[inline]
+    pub fn is_zero(&self) -> bool {
+      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
+      int::unsigned::$mod::is_zero(limbs)
+    }
+
+    /// Returns `true` if the value is strictly less than zero.
+    #[must_use]
+    #[inline]
+    pub fn is_negative(&self) -> bool {
+      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
+      impl_heap_dynamic!(@is_negative $sign, $mod, limbs)
+    }
+
+    /// Returns `true` if the value is strictly greater than zero.
+    #[must_use]
+    #[inline]
+    pub fn is_positive(&self) -> bool {
+      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
+      impl_heap_dynamic!(@is_positive $sign, $mod, limbs)
+    }
+  };
+  (@variable_scale_body $repr:ty) => {
+    const DIGITS: u32 = Self::DIGITS;
+    const SIGNED: bool = Self::SIGNED;
+
+    type Repr = $repr;
+
+    #[inline]
+    fn zero() -> Self {
+      Self::zero()
+    }
+
+    #[inline]
+    fn one() -> Self {
+      Self::one()
+    }
+
+    #[inline]
+    fn from_parts(coefficient: $repr, scale: i32) -> Result<Self, DynamicDecimalError> {
+      Self::from_parts(coefficient, scale)
+    }
+
+    #[inline]
+    fn as_repr(&self) -> &$repr {
+      Self::as_repr(self)
+    }
+
+    #[inline]
+    fn as_parts(&self) -> (&$repr, i32) {
+      Self::as_parts(self)
+    }
+
+    #[inline]
+    fn into_parts(self) -> ($repr, i32) {
+      Self::into_parts(self)
+    }
+
+    #[inline]
+    fn scale(&self) -> i32 {
+      Self::scale(self)
+    }
+
+    #[inline]
+    fn is_zero(&self) -> bool {
+      Self::is_zero(self)
+    }
+
+    #[inline]
+    fn is_negative(&self) -> bool {
+      Self::is_negative(self)
+    }
+
+    #[inline]
+    fn is_positive(&self) -> bool {
+      Self::is_positive(self)
+    }
+  };
+  (@is_signed signed) => {
+    true
+  };
+  (@is_signed unsigned) => {
+    false
+  };
+  (@max_mag small, $limb:ident, $mod:ident, $n:literal) => {
+    /// Largest representable coefficient magnitude, `10^DIGITS - 1`.
+    const MAX_MAG: u128 = int::u128::max_magnitude(Self::DIGITS);
+  };
+  (@max_mag wide, $limb:ident, $mod:ident, $n:literal) => {
+    /// Largest representable coefficient magnitude, `10^DIGITS - 1`.
+    const MAX_MAG: [$limb; $n] = int::unsigned::$mod::max_magnitude(Self::DIGITS);
+  };
+  (@zero_limbs small, u32, $n:literal) => {
+    pack_u32_small::<$n>(false, 0)
+  };
+  (@zero_limbs small, u64, $n:literal) => {
+    pack_u64_small::<$n>(false, 0)
+  };
+  (@zero_limbs wide, u32, $n:literal) => {
+    pack_b32::<$n>(false, &[0; $n])
+  };
+  (@zero_limbs wide, u64, $n:literal) => {
+    pack_b64::<$n>(false, &[0; $n])
+  };
+  (@one_limbs small, u32, $n:literal) => {
+    pack_u32_small::<$n>(false, 1)
+  };
+  (@one_limbs small, u64, $n:literal) => {
+    pack_u64_small::<$n>(false, 1)
+  };
+  (@one_limbs wide, u32, $n:literal) => {
+    pack_b32::<$n>(false, &unit_u32::<$n>())
+  };
+  (@one_limbs wide, u64, $n:literal) => {
+    pack_b64::<$n>(false, &unit_u64::<$n>())
+  };
+  (@validate small, signed, u32, $bits:literal, $limbs:ident, $scale:ident) => {{
+    let (negative, magnitude) = load_signed_u32_small($limbs, $bits);
+    finish_u128(negative, magnitude, $scale as i64, true, Self::MAX_MAG)
+      .map(|(_, _, checked_scale)| checked_scale)
+  }};
+  (@validate small, unsigned, u32, $_bits:literal, $limbs:ident, $scale:ident) => {{
+    let (negative, magnitude) = load_unsigned_u32_small($limbs);
+    finish_u128(negative, magnitude, $scale as i64, false, Self::MAX_MAG)
+      .map(|(_, _, checked_scale)| checked_scale)
+  }};
+  (@validate small, signed, u64, $bits:literal, $limbs:ident, $scale:ident) => {{
+    let (negative, magnitude) = load_signed_u64_small($limbs, $bits);
+    finish_u128(negative, magnitude, $scale as i64, true, Self::MAX_MAG)
+      .map(|(_, _, checked_scale)| checked_scale)
+  }};
+  (@validate small, unsigned, u64, $_bits:literal, $limbs:ident, $scale:ident) => {{
+    let (negative, magnitude) = load_unsigned_u64_small($limbs);
+    finish_u128(negative, magnitude, $scale as i64, false, Self::MAX_MAG)
+      .map(|(_, _, checked_scale)| checked_scale)
+  }};
+  (@validate wide, signed, u32, $_bits:literal, $limbs:ident, $scale:ident) => {
+    validate_signed_b32($limbs, $scale, &Self::MAX_MAG)
+  };
+  (@validate wide, unsigned, u32, $_bits:literal, $limbs:ident, $scale:ident) => {
+    validate_unsigned_b32($limbs, $scale, &Self::MAX_MAG)
+  };
+  (@validate wide, signed, u64, $_bits:literal, $limbs:ident, $scale:ident) => {
+    validate_signed_b64($limbs, $scale, &Self::MAX_MAG)
+  };
+  (@validate wide, unsigned, u64, $_bits:literal, $limbs:ident, $scale:ident) => {
+    validate_unsigned_b64($limbs, $scale, &Self::MAX_MAG)
+  };
+  (@is_negative signed, $mod:ident, $limbs:expr) => {
+    int::signed::$mod::is_negative($limbs)
+  };
+  (@is_negative unsigned, $_mod:ident, $_limbs:expr) => {
+    false
+  };
+  (@is_positive signed, $mod:ident, $limbs:expr) => {
+    int::signed::$mod::is_positive($limbs)
+  };
+  (@is_positive unsigned, $mod:ident, $limbs:expr) => {
+    !int::unsigned::$mod::is_zero($limbs)
+  };
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+dynamic_rows!(@arrays_with impl_heap_dynamic, Box, [any(feature = "std", feature = "alloc")];);
+#[cfg(any(feature = "std", feature = "alloc"))]
+dynamic_rows!(@arrays_with impl_heap_dynamic, Rc, [any(feature = "std", feature = "alloc")];);
+#[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
+dynamic_rows!(
+  @arrays_with impl_heap_dynamic,
+  Arc, [all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr")];
+);
+#[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+dynamic_rows!(
+  @arrays_with impl_heap_dynamic,
+  TriompheArc, [all(feature = "triomphe", target_has_atomic = "ptr")];
+);
+
+/// Boxed dynamic decimals own heap storage and therefore do not implement `Copy`.
+///
+/// ```
+/// use karat::{
+///   DynamicDecimal, Int,
+///   typenum::{U76, U256},
+/// };
+///
+/// let value = DynamicDecimal::<U76, Int<U256, Box<[u64; 4]>>>::zero();
+/// assert!(value.is_zero());
+/// ```
+///
+/// ```compile_fail,E0277
+/// use karat::{
+///   DynamicDecimal, Int,
+///   typenum::{U76, U256},
+/// };
+///
+/// fn assert_copy<T: Copy>(_: T) {}
+///
+/// let value = DynamicDecimal::<U76, Int<U256, Box<[u64; 4]>>>::zero();
+/// assert_copy(value);
+/// ```
+#[cfg(all(doctest, any(feature = "std", feature = "alloc")))]
+mod boxed_not_copy {}

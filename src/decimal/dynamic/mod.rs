@@ -3,11 +3,19 @@
 use core::marker::PhantomData;
 
 pub use error::DynamicDecimalError;
+#[cfg(feature = "zeroize")]
+pub(crate) use rows::dynamic_rows;
 pub use traits::{ConstVariableScale, VariableScale};
 
 use crate::layout::DigitCount;
 
 mod error;
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+mod heap;
 mod rows;
 mod storage;
 mod traits;
@@ -24,7 +32,9 @@ mod traits;
 /// `Digits` digits (up to `U307`). Valid inline storages are native integers (`i8` through `i128`
 /// and `u8` through `u128`) and full-width [`Int`](crate::Int) / [`Uint`](crate::Uint) limb arrays
 /// of `[u32; N]` (32 to 1024 bits) and `[u64; N]` (64 to 1024 bits), including explicit
-/// `DynamicDecimal<U308, u1024>` and `DynamicDecimal<U308, Uint<U1024, [u32; 32]>>`.
+/// `DynamicDecimal<U308, u1024>` and `DynamicDecimal<U308, Uint<U1024, [u32; 32]>>`. With `std` or
+/// `alloc`, those same limb arrays may live behind `Box`, `Rc`, or (with atomic pointers) `Arc`,
+/// and with `triomphe` (and atomic pointers) behind `triomphe::Arc`.
 ///
 /// ```
 /// use karat::{
@@ -169,3 +179,16 @@ where
 }
 
 impl<D, R> Copy for DynamicDecimal<D, R> where R: Copy {}
+
+#[cfg(feature = "zeroize")]
+impl<D, R> DynamicDecimal<D, R>
+where
+  R: ::zeroize::Zeroize,
+{
+  /// Zeroes the coefficient and scale in place.
+  #[inline]
+  pub(crate) fn zeroize_parts(&mut self) {
+    self.coefficient.zeroize();
+    self.scale.zeroize();
+  }
+}

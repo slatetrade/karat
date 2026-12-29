@@ -276,6 +276,10 @@ FEATURES
 - `DynamicDecimal` supports full-width `Int` and `Uint` limb arrays over `[u32; N]` (32 to 1024
   bits) and `[u64; N]` (64 to 1024 bits), up to 307 signed or 308 unsigned digits, with short
   aliases `D18`, `D38`, `D76`, `D100` and `D307` in `karat::aliases`.
+- With `std` or `alloc`, `DynamicDecimal` supports heap-allocated limb arrays in `Box`, `Rc`, and
+  `Arc` (with `triomphe::Arc` under `triomphe`), retaining caller allocations across `from_parts`
+  and `into_parts`; with `zeroize`, valid mutable inline and `Box` `DynamicDecimal` rows wipe
+  their coefficient and scale in place.
 
 PERFORMANCE
 

@@ -134,4 +134,4 @@ macro_rules! dynamic_rows {
   };
 }
 
-pub(super) use dynamic_rows;
+pub(crate) use dynamic_rows;
