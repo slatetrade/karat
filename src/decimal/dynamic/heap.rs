@@ -205,8 +205,7 @@ macro_rules! impl_heap_dynamic {
     #[must_use]
     #[inline]
     pub fn is_negative(&self) -> bool {
-      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      impl_heap_dynamic!(@is_negative $sign, $mod, limbs)
+      impl_heap_dynamic!(@is_negative $sign, $int, $pointer, $limb, $mod, $n, &self.coefficient)
     }
 
     /// Returns `true` if the value is strictly greater than zero.
@@ -343,10 +342,12 @@ macro_rules! impl_heap_dynamic {
   (@validate wide, unsigned, u64, $_bits:literal, $limbs:ident, $scale:ident) => {
     validate_unsigned_b64($limbs, $scale, &Self::MAX_MAG)
   };
-  (@is_negative signed, $mod:ident, $limbs:expr) => {
-    int::signed::$mod::is_negative($limbs)
+  (@is_negative signed, $int:ident, $pointer:ident, $limb:ident, $mod:ident, $n:literal, $coeff:expr) => {
+    int::signed::$mod::is_negative(
+      <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs($coeff),
+    )
   };
-  (@is_negative unsigned, $_mod:ident, $_limbs:expr) => {
+  (@is_negative unsigned, $_int:ident, $_pointer:ident, $_limb:ident, $_mod:ident, $_n:literal, $_coeff:expr) => {
     false
   };
   (@is_positive signed, $mod:ident, $limbs:expr) => {

@@ -253,30 +253,30 @@ mod heap_storages {
       );
 
       check_variable_scale_heap::<S96>(
-        Int::from_limbs([7, 0, 0]),
-        Some(Int::from_limbs([u32::MAX, u32::MAX, u32::MAX])),
-        Int::from_limbs([0, 0, 0]),
-        Int::from_limbs([1, 0, 0]),
+        FromLimbs::from_limbs([7, 0, 0]),
+        Some(FromLimbs::from_limbs([u32::MAX, u32::MAX, u32::MAX])),
+        FromLimbs::from_limbs([0, 0, 0]),
+        FromLimbs::from_limbs([1, 0, 0]),
         28,
         true,
       );
       check_variable_scale_heap::<S256>(
-        Int::from_limbs([7, 0, 0, 0]),
-        Some(Int::from_limbs([u64::MAX; 4])),
-        Int::from_limbs([0; 4]),
-        Int::from_limbs([1, 0, 0, 0]),
+        FromLimbs::from_limbs([7, 0, 0, 0]),
+        Some(FromLimbs::from_limbs([u64::MAX; 4])),
+        FromLimbs::from_limbs([0; 4]),
+        FromLimbs::from_limbs([1, 0, 0, 0]),
         76,
         true,
       );
       check_variable_scale_heap::<U308T>(
-        Uint::from_limbs({
+        FromLimbs::from_limbs({
           let mut l = [0_u64; 16];
           l[0] = 7;
           l
         }),
         None,
-        Uint::from_limbs([0; 16]),
-        Uint::from_limbs({
+        FromLimbs::from_limbs([0; 16]),
+        FromLimbs::from_limbs({
           let mut l = [0_u64; 16];
           l[0] = 1;
           l
@@ -467,11 +467,16 @@ mod zeroize_support {
     assert_eq!(native.into_parts(), (0, 0));
     assert!(native.is_zero());
 
-    let mut compact =
-      DynamicDecimal::<U28, Int<U96, [u32; 3]>>::from_parts(Int::from_limbs([9, 8, 7]), -5)
-        .unwrap();
+    let mut compact = DynamicDecimal::<U28, Int<U96, [u32; 3]>>::from_parts(
+      Int::<U96, [u32; 3]>::from_limbs([9, 8, 7]),
+      -5,
+    )
+    .unwrap();
     compact.zeroize();
-    assert_eq!(compact.into_parts(), (Int::from_limbs([0, 0, 0]), 0));
+    assert_eq!(
+      compact.into_parts(),
+      (Int::<U96, [u32; 3]>::from_limbs([0, 0, 0]), 0)
+    );
     assert!(compact.is_zero());
 
     let mut wide307 = DynamicDecimal::<U307, i1024>::from_parts(i1024::ONE, i32::MAX).unwrap();
@@ -506,7 +511,7 @@ mod zeroize_support {
     type Box256 = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
     type Box308 = DynamicDecimal<U308, Uint<U1024, Box<[u64; 16]>>>;
 
-    let mut b96 = Box96::from_parts(Int::from_limbs([123, 456, 7]), 9).unwrap();
+    let mut b96 = Box96::from_parts(FromLimbs::from_limbs([123, 456, 7]), 9).unwrap();
     let ptr96 = b96.as_repr().as_limbs().as_ptr();
     b96.zeroize();
     assert!(core::ptr::eq(b96.as_repr().as_limbs().as_ptr(), ptr96));
@@ -514,7 +519,7 @@ mod zeroize_support {
     assert_eq!(b96.scale(), 0);
     assert!(b96.is_zero());
 
-    let mut b256 = Box256::from_parts(Int::from_limbs([1, 2, 3, 0]), -12).unwrap();
+    let mut b256 = Box256::from_parts(FromLimbs::from_limbs([1, 2, 3, 0]), -12).unwrap();
     let ptr256 = b256.as_repr().as_limbs().as_ptr();
     b256.zeroize();
     assert!(core::ptr::eq(b256.as_repr().as_limbs().as_ptr(), ptr256));
@@ -524,7 +529,7 @@ mod zeroize_support {
 
     let mut limbs308 = [0_u64; 16];
     limbs308[0] = 99;
-    let mut b308 = Box308::from_parts(Uint::from_limbs(limbs308), i32::MAX).unwrap();
+    let mut b308 = Box308::from_parts(FromLimbs::from_limbs(limbs308), i32::MAX).unwrap();
     let ptr308 = b308.as_repr().as_limbs().as_ptr();
     b308.zeroize();
     assert!(core::ptr::eq(b308.as_repr().as_limbs().as_ptr(), ptr308));

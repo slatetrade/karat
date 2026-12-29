@@ -60,7 +60,7 @@ mod traits;
 ///
 /// // Compact 96-bit 3x32-bit array storage holds up to 28 digits.
 /// type Compact28 = DynamicDecimal<U28, Int<U96, [u32; 3]>>;
-/// let compact = Compact28::from_parts(Int::from_limbs([123, 0, 0]), 2)?;
+/// let compact = Compact28::from_parts(Int::<U96, [u32; 3]>::from_limbs([123, 0, 0]), 2)?;
 /// assert_eq!(compact.scale(), 2);
 /// assert_eq!(DynamicDecimal::<U308, u1024>::DIGITS, 308);
 /// # Ok::<(), DynamicDecimalError>(())
@@ -188,7 +188,7 @@ where
   /// Zeroes the coefficient and scale in place.
   #[inline]
   pub(crate) fn zeroize_parts(&mut self) {
-    self.coefficient.zeroize();
-    self.scale.zeroize();
+    ::zeroize::Zeroize::zeroize(&mut self.coefficient);
+    ::zeroize::Zeroize::zeroize(&mut self.scale);
   }
 }

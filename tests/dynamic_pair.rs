@@ -160,8 +160,8 @@ fn error_predicates_display_and_traits() {
 
 #[test]
 fn native_const_construction_and_defaults() {
-  const DEFAULT_ZERO: DynamicDecimal = DynamicDecimal::ZERO;
-  const DEFAULT_ONE: DynamicDecimal = DynamicDecimal::ONE;
+  const DEFAULT_ZERO: DynamicDecimal = <DynamicDecimal>::ZERO;
+  const DEFAULT_ONE: DynamicDecimal = <DynamicDecimal>::ONE;
   const PAIR: DynamicDecimal<U18, i64> = match DynamicDecimal::<U18, i64>::from_parts(-42, 3) {
     Ok(value) => value,
     Err(_) => panic!("valid"),
@@ -830,8 +830,8 @@ fn array_u32_and_u64_widths_and_307_308_limits() {
   );
 
   // Const construction on wide signed 307 and unsigned 308.
-  const CONST_307: DynamicDecimal<U307, i1024> = DynamicDecimal::ONE;
-  const CONST_308: DynamicDecimal<U308, u1024> = DynamicDecimal::ONE;
+  const CONST_307: DynamicDecimal<U307, i1024> = DynamicDecimal::<U307, i1024>::ONE;
+  const CONST_308: DynamicDecimal<U308, u1024> = DynamicDecimal::<U308, u1024>::ONE;
   assert_eq!(CONST_307.into_parts(), (i1024::ONE, 0));
   assert_eq!(CONST_308.into_parts(), (u1024::ONE, 0));
   assert_eq!(DynamicDecimal::<U57, i192>::DIGITS, 57);

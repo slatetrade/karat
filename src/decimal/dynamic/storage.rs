@@ -622,13 +622,13 @@ macro_rules! impl_array_dynamic {
 
     /// Inline zero at scale zero.
     pub const ZERO: Self = Self::from_valid_parts(
-      $int::from_limbs(impl_array_dynamic!(@zero_limbs $tier, $limb, $n)),
+      $int::<B, [$limb; $n]>::from_limbs(impl_array_dynamic!(@zero_limbs $tier, $limb, $n)),
       0,
     );
 
     /// Inline one at scale zero.
     pub const ONE: Self = Self::from_valid_parts(
-      $int::from_limbs(impl_array_dynamic!(@one_limbs $tier, $limb, $n)),
+      $int::<B, [$limb; $n]>::from_limbs(impl_array_dynamic!(@one_limbs $tier, $limb, $n)),
       0,
     );
 
