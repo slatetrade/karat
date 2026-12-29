@@ -3742,92 +3742,23 @@ macro_rules! limb_layer {
       Some(publish(prod, needs_finish, negative))
     }
 
-    #[cfg(any(feature = "std", feature = "alloc"))]
-    #[inline(never)]
-    #[track_caller]
-    fn open_product_spill_local<const N: usize, const SIGNED: bool, R>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      a: MagSlice<'_, true>,
-      b: MagSlice<'_, true>,
-      bits: u32,
-      checked: bool,
-      need: usize,
-      publish: impl FnOnce(&[Limb], bool, bool) -> R,
-    ) -> Option<R> {
-      let mut local = [0; SPILL_LIMBS];
-      open_product_in::<N, SIGNED, R>(
-        lhs,
-        rhs,
-        a,
-        b,
-        bits,
-        checked,
-        local.split_at_mut(need).0,
-        publish,
-      )
-    }
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    struct OpenProductRegion<const SIGNED: bool>;
 
     #[cfg(any(
       feature = "std",
       feature = "alloc",
       all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
-    #[inline(never)]
-    #[track_caller]
-    fn open_product_local<const N: usize, const SIGNED: bool, R>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      a: MagSlice<'_, true>,
-      b: MagSlice<'_, true>,
-      bits: u32,
-      checked: bool,
-      need: usize,
-      publish: impl FnOnce(&[Limb], bool, bool) -> R,
-    ) -> Option<R> {
-      let mut local = [0; LOCAL_LIMBS];
-      open_product_in::<N, SIGNED, R>(
-        lhs,
-        rhs,
-        a,
-        b,
-        bits,
-        checked,
-        local.split_at_mut(need).0,
-        publish,
-      )
-    }
-
-    #[cfg(all(
-      not(target_pointer_width = "16"),
-      any(
-        feature = "std",
-        feature = "alloc",
-        all(feature = "triomphe", target_has_atomic = "ptr")
-      )
-    ))]
-    #[inline(never)]
-    #[track_caller]
-    fn open_product_arrays_frame<const N: usize, const SIGNED: bool, const K: usize, R>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      a: MagSlice<'_, true>,
-      b: MagSlice<'_, true>,
-      bits: u32,
-      checked: bool,
-      publish: impl FnOnce(&[Limb], bool, bool) -> R,
-    ) -> Option<R> {
-      let mut buf = [[0; N]; K];
-      open_product_in::<N, SIGNED, R>(
-        lhs,
-        rhs,
-        a,
-        b,
-        bits,
-        checked,
-        buf.as_flattened_mut(),
-        publish,
-      )
+    impl<const N: usize, const SIGNED: bool> Region<N> for OpenProductRegion<SIGNED> {
+      const ARRAYS: usize = open_product_arrays(N, SIGNED);
+      const BOUND: usize = open_product_bound(N, SIGNED);
+      const BUDGETED: bool = Self::ARRAYS > 1;
+      const BUDGET_LIMBS: usize = Self::ARRAYS.saturating_mul(N);
     }
 
     #[cfg(any(
@@ -3874,68 +3805,19 @@ macro_rules! limb_layer {
       place: Work,
       publish: impl FnOnce(&[Limb], bool, bool) -> R,
     ) -> Option<R> {
-      const {
-        assert!(
-          open_product_bound(N, SIGNED) <= open_product_arrays(N, SIGNED).saturating_mul(N)
-        );
-      }
       let a = operand_view(lhs, SIGNED);
       let b = operand_view(rhs, SIGNED);
-      #[cfg(any(feature = "std", feature = "alloc"))]
-      if place.is_heap() && const { spills(open_product_arrays(N, SIGNED), N) } {
-        let need = open_product_need(a, b, N);
-        if fits_allocation(need, isize::MAX as usize) {
-          if need <= SPILL_LIMBS {
-            return open_product_spill_local::<N, SIGNED, R>(
-              lhs, rhs, a, b, bits, checked, need, publish,
-            );
-          }
-          let mut work = $crate::int::work::WorkBuf::new($crate::std::vec![0; need]);
-          return open_product_in::<N, SIGNED, R>(
-            lhs, rhs, a, b, bits, checked, &mut work, publish,
-          );
-        }
+      match with_region::<N, OpenProductRegion<SIGNED>, _, _, _>(
+        place,
+        publish,
+        |_, _| open_product_need(a, b, N),
+        |work, _, _, publish| {
+          open_product_in::<N, SIGNED, R>(lhs, rhs, a, b, bits, checked, work, publish)
+        },
+      ) {
+        Ok(out) => out,
+        Err(publish) => open_product_single::<N, SIGNED, R>(a, b, bits, checked, publish),
       }
-      #[cfg(not(any(feature = "std", feature = "alloc")))]
-      let _ = place;
-      if const {
-        cfg!(target_pointer_width = "16")
-          || open_product_arrays(N, SIGNED).saturating_mul(N) > LOCAL_LIMBS
-      } {
-        let need = open_product_need(a, b, N);
-        if need <= LOCAL_LIMBS {
-          return open_product_local::<N, SIGNED, R>(
-            lhs, rhs, a, b, bits, checked, need, publish,
-          );
-        }
-      }
-      #[cfg(not(target_pointer_width = "16"))]
-      {
-        if const { open_product_arrays(N, SIGNED) == 1 && arrays_fit_object(1, N) } {
-          return open_product_arrays_frame::<N, SIGNED, 1, R>(
-            lhs, rhs, a, b, bits, checked, publish,
-          );
-        }
-        if const {
-          open_product_arrays(N, SIGNED) == 5
-            && arrays_fit_object(5, N)
-            && 5usize.saturating_mul(N).saturating_mul(LIMB_BYTES) <= $crate::TABLE_BUDGET
-        } {
-          return open_product_arrays_frame::<N, SIGNED, 5, R>(
-            lhs, rhs, a, b, bits, checked, publish,
-          );
-        }
-        if const {
-          open_product_arrays(N, SIGNED) == 7
-            && arrays_fit_object(7, N)
-            && 7usize.saturating_mul(N).saturating_mul(LIMB_BYTES) <= $crate::TABLE_BUDGET
-        } {
-          return open_product_arrays_frame::<N, SIGNED, 7, R>(
-            lhs, rhs, a, b, bits, checked, publish,
-          );
-        }
-      }
-      open_product_single::<N, SIGNED, R>(a, b, bits, checked, publish)
     }
 
     /// A signed addend extends into the high half with all ones. Its
@@ -5586,6 +5468,309 @@ macro_rules! limb_layer {
       }
     }
 
+    /// Compile-time shape of a working-space region for a non-`const` kernel family.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    pub(crate) trait Region<const N: usize> {
+      /// Number of storage arrays for the primary stack frame and spill check.
+      const ARRAYS: usize;
+      /// Closed-form limb bound checked against `ARRAYS * N`.
+      const BOUND: usize;
+      /// Primary stack-array count (zero when the fast form is skipped in favor of `PLAIN_ARRAYS`).
+      const FAST_ARRAYS: usize = Self::ARRAYS;
+      /// Optional stack-array count for a `PLAIN` fallback when the primary frame is not taken.
+      const PLAIN_ARRAYS: usize = 0;
+      /// Whether the primary stack-array frame is gated by `TABLE_BUDGET`.
+      const BUDGETED: bool = false;
+      /// Limb count compared against `TABLE_BUDGET` when `BUDGETED` holds.
+      const BUDGET_LIMBS: usize = Self::BOUND;
+      /// Whether the family can fall back to `PLAIN` thresholds in `LOCAL_LIMBS`.
+      const HAS_PLAIN: bool = false;
+      /// Whether the family scales a sliding-window table capacity (`pow_mod_neg`).
+      const TABLE: bool = false;
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    struct SingleArrayRegion;
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    impl<const N: usize> Region<N> for SingleArrayRegion {
+      const ARRAYS: usize = 1;
+      const BOUND: usize = N;
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline(never)]
+    #[track_caller]
+    fn region_spill_local<Out>(need: usize, body: impl FnOnce(&mut [Limb]) -> Out) -> Out {
+      let mut local = [0; SPILL_LIMBS];
+      body(local.split_at_mut(need).0)
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline(never)]
+    #[track_caller]
+    fn region_heap<Out>(need: usize, body: impl FnOnce(&mut [Limb]) -> Out) -> Out {
+      let mut work = $crate::int::work::WorkBuf::new($crate::std::vec![0; need]);
+      body(&mut work)
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline(never)]
+    #[track_caller]
+    fn region_local<Out>(need: usize, body: impl FnOnce(&mut [Limb]) -> Out) -> Out {
+      let mut local = [0; LOCAL_LIMBS];
+      body(local.split_at_mut(need).0)
+    }
+
+    #[cfg(all(
+      not(target_pointer_width = "16"),
+      any(
+        feature = "std",
+        feature = "alloc",
+        all(feature = "triomphe", target_has_atomic = "ptr")
+      )
+    ))]
+    #[inline(never)]
+    #[track_caller]
+    fn region_arrays<const N: usize, const K: usize, Out>(
+      body: impl FnOnce(&mut [Limb]) -> Out,
+    ) -> Out {
+      let mut buf = [[0; N]; K];
+      body(buf.as_flattened_mut())
+    }
+
+    #[cfg(all(
+      not(target_pointer_width = "16"),
+      any(
+        feature = "std",
+        feature = "alloc",
+        all(feature = "triomphe", target_has_atomic = "ptr")
+      )
+    ))]
+    #[inline]
+    #[track_caller]
+    fn try_region_arrays<const N: usize, F: Region<N>, const PLAIN_FALLBACK: bool, S, Out, B>(
+      state: S,
+      t: Thresholds,
+      cap: usize,
+      body: B,
+    ) -> Result<Out, (S, B)>
+    where
+      B: FnOnce(&mut [Limb], Thresholds, usize, S) -> Out,
+    {
+      if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 1
+          && arrays_fit_object(1, N)
+      } {
+        Ok(region_arrays::<N, 1, _>(|work| body(work, t, cap, state)))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 3
+          && arrays_fit_object(3, N)
+      } {
+        Ok(region_arrays::<N, 3, _>(|work| body(work, t, cap, state)))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 4
+          && arrays_fit_object(4, N)
+      } {
+        Ok(region_arrays::<N, 4, _>(|work| body(work, t, cap, state)))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 5
+          && arrays_fit_object(5, N)
+      } {
+        Ok(region_arrays::<N, 5, _>(|work| body(work, t, cap, state)))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 6
+          && arrays_fit_object(6, N)
+      } {
+        Ok(region_arrays::<N, 6, _>(|work| body(work, t, cap, state)))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 7
+          && arrays_fit_object(7, N)
+      } {
+        Ok(region_arrays::<N, 7, _>(|work| body(work, t, cap, state)))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 8
+          && arrays_fit_object(8, N)
+      } {
+        Ok(region_arrays::<N, 8, _>(|work| body(work, t, cap, state)))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 11
+          && arrays_fit_object(11, N)
+      } {
+        Ok(region_arrays::<N, 11, _>(|work| body(work, t, cap, state)))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 12
+          && arrays_fit_object(12, N)
+      } {
+        Ok(region_arrays::<N, 12, _>(|work| body(work, t, cap, state)))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 13
+          && arrays_fit_object(13, N)
+      } {
+        Ok(region_arrays::<N, 13, _>(|work| body(work, t, cap, state)))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 15
+          && arrays_fit_object(15, N)
+      } {
+        Ok(region_arrays::<N, 15, _>(|work| body(work, t, cap, state)))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 19
+          && arrays_fit_object(19, N)
+      } {
+        Ok(region_arrays::<N, 19, _>(|work| body(work, t, cap, state)))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 27
+          && arrays_fit_object(27, N)
+      } {
+        Ok(region_arrays::<N, 27, _>(|work| body(work, t, cap, state)))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 43
+          && arrays_fit_object(43, N)
+      } {
+        Ok(region_arrays::<N, 43, _>(|work| body(work, t, cap, state)))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 75
+          && arrays_fit_object(75, N)
+      } {
+        Ok(region_arrays::<N, 75, _>(|work| body(work, t, cap, state)))
+      } else {
+        Err((state, body))
+      }
+    }
+
+    /// Lends a zeroed working-space region for family `F` from `SPILL_LIMBS`, `WorkBuf`,
+    /// `LOCAL_LIMBS`, or `K` arrays in separate `#[inline(never)]` frames, or returns `Err(state)`
+    /// when no region can be taken so the caller runs its single-array fallback.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    #[track_caller]
+    pub(crate) fn with_region<const N: usize, F: Region<N>, S, Out, B>(
+      place: Work,
+      state: S,
+      need: impl Fn(Thresholds, usize) -> usize,
+      body: B,
+    ) -> Result<Out, S>
+    where
+      B: FnOnce(&mut [Limb], Thresholds, usize, S) -> Out,
+    {
+      const {
+        assert!(F::BOUND <= F::ARRAYS.saturating_mul(N));
+        assert!(F::FAST_ARRAYS <= F::ARRAYS);
+      }
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if place.is_heap() && const { spills(F::ARRAYS, N) } {
+        let cap = if const { F::TABLE } {
+          const { heap_table_limbs($crate::TABLE_BUDGET) }
+        } else {
+          0
+        };
+        let n = need(THRESHOLDS, cap);
+        if fits_allocation(n, isize::MAX as usize) {
+          if n <= SPILL_LIMBS {
+            return Ok(region_spill_local(n, |work| body(work, THRESHOLDS, cap, state)));
+          }
+          return Ok(region_heap(n, |work| body(work, THRESHOLDS, cap, state)));
+        }
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = place;
+      if const { F::TABLE } {
+        #[cfg(not(target_pointer_width = "16"))]
+        let (state, body) = if const { arrays_fit_object(F::ARRAYS, N) } {
+          let stack_cap = const { table_arrays(N).saturating_mul(N) };
+          if const { F::ARRAYS.saturating_mul(N) > LOCAL_LIMBS } {
+            let n = need(THRESHOLDS, stack_cap);
+            if n <= LOCAL_LIMBS {
+              return Ok(region_local(n, |work| body(work, THRESHOLDS, stack_cap, state)));
+            }
+          }
+          match try_region_arrays::<N, F, false, _, _, _>(state, THRESHOLDS, stack_cap, body) {
+            Ok(out) => return Ok(out),
+            Err(back) => back,
+          }
+        } else {
+          (state, body)
+        };
+        let mut plain = false;
+        loop {
+          let t = if plain { PLAIN } else { THRESHOLDS };
+          let mut cap = 0;
+          if need(t, 0) <= LOCAL_LIMBS {
+            cap = LOCAL_LIMBS;
+            while need(t, cap) > LOCAL_LIMBS {
+              cap /= 2;
+            }
+          }
+          let n = need(t, cap);
+          if n <= LOCAL_LIMBS {
+            return Ok(region_local(n, |work| body(work, t, cap, state)));
+          }
+          if plain {
+            return Err(state);
+          }
+          plain = true;
+        }
+      }
+      if const { cfg!(target_pointer_width = "16") || F::ARRAYS.saturating_mul(N) > LOCAL_LIMBS } {
+        let n = need(THRESHOLDS, 0);
+        if n <= LOCAL_LIMBS {
+          return Ok(region_local(n, |work| body(work, THRESHOLDS, 0, state)));
+        }
+      }
+      #[cfg(not(target_pointer_width = "16"))]
+      let (state, body) = if const {
+        !F::BUDGETED || F::BUDGET_LIMBS.saturating_mul(LIMB_BYTES) <= $crate::TABLE_BUDGET
+      } {
+        match try_region_arrays::<N, F, false, _, _, _>(state, THRESHOLDS, 0, body) {
+          Ok(out) => return Ok(out),
+          Err(back) => back,
+        }
+      } else {
+        (state, body)
+      };
+      if const {
+        F::HAS_PLAIN
+          && (F::PLAIN_ARRAYS == 0
+            || cfg!(target_pointer_width = "16")
+            || (F::ARRAYS.saturating_mul(N) > LOCAL_LIMBS
+              && (!F::BUDGETED
+                || F::BUDGET_LIMBS.saturating_mul(LIMB_BYTES) > $crate::TABLE_BUDGET)))
+      } {
+        let plain = need(PLAIN, 0);
+        if plain <= LOCAL_LIMBS {
+          return Ok(region_local(plain, |work| body(work, PLAIN, 0, state)));
+        }
+      }
+      #[cfg(not(target_pointer_width = "16"))]
+      if const { F::PLAIN_ARRAYS > 0 } {
+        match try_region_arrays::<N, F, true, _, _, _>(state, PLAIN, 0, body) {
+          Ok(out) => return Ok(out),
+          Err((s, _)) => return Err(s),
+        }
+      }
+      Err(state)
+    }
+
     /// A dividend of ln limbs and one spare limb, the divisor and any recursive
     /// scratch. A normalization carry includes the spare limb in the division.
     const fn div_rem_need(ln: usize, dn: usize, carry: bool, t: Thresholds) -> usize {
@@ -6544,13 +6729,14 @@ macro_rules! limb_layer {
       feature = "alloc",
       all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
-    fn exact_word_local<const SIGNED: bool, R>(
+    #[inline(never)]
+    fn exact_word_single<const N: usize, const SIGNED: bool, R>(
       a: MagSlice<'_, SIGNED>,
       d: Limb,
       negative: bool,
       publish: impl FnOnce(&[Limb], Limb, bool) -> R,
     ) -> Option<R> {
-      let mut buf = [0; LOCAL_LIMBS];
+      let mut buf = [0; N];
       let q = buf.split_at_mut(a.len()).0;
       let (rem, _) = divide_word::<SIGNED, true, false, true>(q, a, d);
       if rem == 0 {
@@ -6565,21 +6751,17 @@ macro_rules! limb_layer {
       feature = "alloc",
       all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
-    #[inline(never)]
-    fn exact_word_array<const N: usize, const SIGNED: bool, R>(
-      a: MagSlice<'_, SIGNED>,
-      d: Limb,
-      negative: bool,
-      publish: impl FnOnce(&[Limb], Limb, bool) -> R,
-    ) -> Option<R> {
-      let mut buf = [0; N];
-      let q = buf.split_at_mut(a.len()).0;
-      let (rem, _) = divide_word::<SIGNED, true, false, true>(q, a, d);
-      if rem == 0 {
-        Some(publish(q, 0, negative))
-      } else {
-        None
-      }
+    struct ExactLongRegion;
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    impl<const N: usize> Region<N> for ExactLongRegion {
+      const ARRAYS: usize = exact_long_arrays(N);
+      const BOUND: usize = exact_long_bound(N, THRESHOLDS);
+      const HAS_PLAIN: bool = true;
     }
 
     #[cfg(any(
@@ -6637,41 +6819,6 @@ macro_rules! limb_layer {
           a.is_negative() != b.is_negative(),
         ))
       }
-    }
-
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
-    #[inline(never)]
-    fn exact_long_local<const N: usize, const SIGNED: bool, R>(
-      a: MagSlice<'_, SIGNED>,
-      b: MagSlice<'_, SIGNED>,
-      need: usize,
-      t: Thresholds,
-      publish: impl FnOnce(&[Limb], Limb, bool) -> R,
-    ) -> Option<R> {
-      let mut buf = [0; LOCAL_LIMBS];
-      exact_long_in::<N, SIGNED, R>(a, b, buf.split_at_mut(need).0, t, publish)
-    }
-
-    #[cfg(all(
-      not(target_pointer_width = "16"),
-      any(
-        feature = "std",
-        feature = "alloc",
-        all(feature = "triomphe", target_has_atomic = "ptr")
-      )
-    ))]
-    #[inline(never)]
-    fn exact_long_arrays_frame<const N: usize, const SIGNED: bool, const K: usize, R>(
-      a: MagSlice<'_, SIGNED>,
-      b: MagSlice<'_, SIGNED>,
-      publish: impl FnOnce(&[Limb], Limb, bool) -> R,
-    ) -> Option<R> {
-      let mut buf = [[0; N]; K];
-      exact_long_in::<N, SIGNED, R>(a, b, buf.as_flattened_mut(), THRESHOLDS, publish)
     }
 
     #[cfg(any(
@@ -6743,23 +6890,22 @@ macro_rules! limb_layer {
             return Some(publish(&[q0], 0, negative));
           }
           let qn = a.len();
-          #[cfg(any(feature = "std", feature = "alloc"))]
-          if place.is_heap() && const { spills(1, N) } && fits_allocation(qn, isize::MAX as usize) {
-            return with_work(qn, |q| {
+          match with_region::<N, SingleArrayRegion, _, _, _>(
+            place,
+            publish,
+            |_, _| qn,
+            |work, _, _, publish| {
+              let q = work.split_at_mut(qn).0;
               let (rem, _) = divide_word::<SIGNED, true, false, true>(q, a, d);
               if rem == 0 {
                 Some(publish(q, 0, negative))
               } else {
                 None
               }
-            });
-          }
-          #[cfg(not(any(feature = "std", feature = "alloc")))]
-          let _ = place;
-          if const { cfg!(target_pointer_width = "16") || N > LOCAL_LIMBS } && qn <= LOCAL_LIMBS {
-            exact_word_local::<SIGNED, R>(a, d, negative, publish)
-          } else {
-            exact_word_array::<N, SIGNED, R>(a, d, negative, publish)
+            },
+          ) {
+            Ok(out) => out,
+            Err(publish) => exact_word_single::<N, SIGNED, R>(a, d, negative, publish),
           }
         }
         DivKind::Estimate => {
@@ -6767,46 +6913,18 @@ macro_rules! limb_layer {
           Some(publish(&[digit], 0, negative))
         }
         DivKind::Long => {
-          const {
-            assert!(exact_long_bound(N, THRESHOLDS) <= exact_long_arrays(N).saturating_mul(N));
-          }
           let (ln, dn) = (a.len(), b.len());
           let shift = b.limb(dn - 1).leading_zeros();
           let carry = shift != 0 && (a.limb(ln - 1) >> (Limb::BITS - shift)) != 0;
-          #[cfg(any(feature = "std", feature = "alloc"))]
-          if place.is_heap() && const { spills(exact_long_arrays(N), N) } {
-            let need = exact_long_need(ln, dn, carry, THRESHOLDS);
-            if fits_allocation(need, isize::MAX as usize) {
-              return with_work(need, |work| {
-                exact_long_in::<N, SIGNED, R>(a, b, work, THRESHOLDS, publish)
-              });
-            }
+          match with_region::<N, ExactLongRegion, _, _, _>(
+            place,
+            publish,
+            |t, _| exact_long_need(ln, dn, carry, t),
+            |work, t, _, publish| exact_long_in::<N, SIGNED, R>(a, b, work, t, publish),
+          ) {
+            Ok(out) => out,
+            Err(publish) => exact_long_single::<N, SIGNED, R>(a, b, publish),
           }
-          #[cfg(not(any(feature = "std", feature = "alloc")))]
-          let _ = place;
-          if const {
-            cfg!(target_pointer_width = "16")
-              || exact_long_arrays(N).saturating_mul(N) > LOCAL_LIMBS
-          } {
-            let need = exact_long_need(ln, dn, carry, THRESHOLDS);
-            if need <= LOCAL_LIMBS {
-              return exact_long_local::<N, SIGNED, R>(a, b, need, THRESHOLDS, publish);
-            }
-          }
-          #[cfg(not(target_pointer_width = "16"))]
-          {
-            if const { exact_long_arrays(N) == 4 && arrays_fit_object(4, N) } {
-              return exact_long_arrays_frame::<N, SIGNED, 4, R>(a, b, publish);
-            }
-            if const { exact_long_arrays(N) == 5 && arrays_fit_object(5, N) } {
-              return exact_long_arrays_frame::<N, SIGNED, 5, R>(a, b, publish);
-            }
-          }
-          let plain = exact_long_need(ln, dn, carry, PLAIN);
-          if plain <= LOCAL_LIMBS {
-            return exact_long_local::<N, SIGNED, R>(a, b, plain, PLAIN, publish);
-          }
-          exact_long_single::<N, SIGNED, R>(a, b, publish)
         }
         _ => unreachable!(),
       }
@@ -6989,30 +7107,6 @@ macro_rules! limb_layer {
       finish_multiple_region::<N, SIGNED, R>(out, a, b, bits, checked, publish)
     }
 
-    #[cfg(any(feature = "std", feature = "alloc"))]
-    #[inline(never)]
-    #[track_caller]
-    fn multiple_estimate_spill_local<const N: usize, const SIGNED: bool, R>(
-      a: MagSlice<'_, SIGNED>,
-      b: MagSlice<'_, SIGNED>,
-      bits: u32,
-      checked: bool,
-      rn: usize,
-      copy_lhs: impl FnOnce() -> R,
-      publish: impl FnOnce(&[Limb], bool, bool) -> R,
-    ) -> Option<R> {
-      let mut local = [0; SPILL_LIMBS];
-      multiple_estimate_in::<N, SIGNED, R>(
-        a,
-        b,
-        bits,
-        checked,
-        local.split_at_mut(rn).0,
-        copy_lhs,
-        publish,
-      )
-    }
-
     #[cfg(any(
       feature = "std",
       feature = "alloc",
@@ -7020,35 +7114,7 @@ macro_rules! limb_layer {
     ))]
     #[inline(never)]
     #[track_caller]
-    fn multiple_estimate_local<const N: usize, const SIGNED: bool, R>(
-      a: MagSlice<'_, SIGNED>,
-      b: MagSlice<'_, SIGNED>,
-      bits: u32,
-      checked: bool,
-      rn: usize,
-      copy_lhs: impl FnOnce() -> R,
-      publish: impl FnOnce(&[Limb], bool, bool) -> R,
-    ) -> Option<R> {
-      let mut local = [0; LOCAL_LIMBS];
-      multiple_estimate_in::<N, SIGNED, R>(
-        a,
-        b,
-        bits,
-        checked,
-        local.split_at_mut(rn).0,
-        copy_lhs,
-        publish,
-      )
-    }
-
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
-    #[inline(never)]
-    #[track_caller]
-    fn multiple_estimate_array<const N: usize, const SIGNED: bool, R>(
+    fn multiple_estimate_single<const N: usize, const SIGNED: bool, R>(
       a: MagSlice<'_, SIGNED>,
       b: MagSlice<'_, SIGNED>,
       bits: u32,
@@ -7067,6 +7133,24 @@ macro_rules! limb_layer {
         copy_lhs,
         publish,
       )
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    struct MultipleLongRegion;
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    impl<const N: usize> Region<N> for MultipleLongRegion {
+      const ARRAYS: usize = division_arrays(N, true);
+      const BOUND: usize = division_bound(N, true, THRESHOLDS);
+      const HAS_PLAIN: bool = true;
     }
 
     #[cfg(any(
@@ -7129,92 +7213,6 @@ macro_rules! limb_layer {
         b,
         bits,
         checked,
-        publish,
-      )
-    }
-
-    #[cfg(any(feature = "std", feature = "alloc"))]
-    #[inline(never)]
-    #[track_caller]
-    fn multiple_long_spill_local<const N: usize, const SIGNED: bool, R>(
-      a: MagSlice<'_, SIGNED>,
-      b: MagSlice<'_, SIGNED>,
-      bits: u32,
-      checked: bool,
-      need: usize,
-      copy_lhs: impl FnOnce() -> R,
-      publish: impl FnOnce(&[Limb], bool, bool) -> R,
-    ) -> Option<R> {
-      let mut local = [0; SPILL_LIMBS];
-      multiple_long_in::<N, SIGNED, R>(
-        a,
-        b,
-        bits,
-        checked,
-        local.split_at_mut(need).0,
-        THRESHOLDS,
-        copy_lhs,
-        publish,
-      )
-    }
-
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
-    #[inline(never)]
-    #[track_caller]
-    fn multiple_long_local<const N: usize, const SIGNED: bool, R>(
-      a: MagSlice<'_, SIGNED>,
-      b: MagSlice<'_, SIGNED>,
-      bits: u32,
-      checked: bool,
-      need: usize,
-      t: Thresholds,
-      copy_lhs: impl FnOnce() -> R,
-      publish: impl FnOnce(&[Limb], bool, bool) -> R,
-    ) -> Option<R> {
-      let mut local = [0; LOCAL_LIMBS];
-      multiple_long_in::<N, SIGNED, R>(
-        a,
-        b,
-        bits,
-        checked,
-        local.split_at_mut(need).0,
-        t,
-        copy_lhs,
-        publish,
-      )
-    }
-
-    #[cfg(all(
-      not(target_pointer_width = "16"),
-      any(
-        feature = "std",
-        feature = "alloc",
-        all(feature = "triomphe", target_has_atomic = "ptr")
-      )
-    ))]
-    #[inline(never)]
-    #[track_caller]
-    fn multiple_long_arrays_frame<const N: usize, const SIGNED: bool, const K: usize, R>(
-      a: MagSlice<'_, SIGNED>,
-      b: MagSlice<'_, SIGNED>,
-      bits: u32,
-      checked: bool,
-      copy_lhs: impl FnOnce() -> R,
-      publish: impl FnOnce(&[Limb], bool, bool) -> R,
-    ) -> Option<R> {
-      let mut buf = [[0; N]; K];
-      multiple_long_in::<N, SIGNED, R>(
-        a,
-        b,
-        bits,
-        checked,
-        buf.as_flattened_mut(),
-        THRESHOLDS,
-        copy_lhs,
         publish,
       )
     }
@@ -7294,83 +7292,45 @@ macro_rules! limb_layer {
         }
         DivKind::Estimate => {
           let rn = smaller(N, a.len() + 1);
-          #[cfg(any(feature = "std", feature = "alloc"))]
-          if place.is_heap() && const { spills(1, N) } && fits_allocation(rn, isize::MAX as usize) {
-            if rn <= SPILL_LIMBS {
-              return multiple_estimate_spill_local::<N, SIGNED, R>(
-                a, b, bits, checked, rn, copy_lhs, publish,
-              );
+          match with_region::<N, SingleArrayRegion, _, _, _>(
+            place,
+            (copy_lhs, publish),
+            |_, _| rn,
+            |work, _, _, (copy_lhs, publish)| {
+              multiple_estimate_in::<N, SIGNED, R>(
+                a,
+                b,
+                bits,
+                checked,
+                work.split_at_mut(rn).0,
+                copy_lhs,
+                publish,
+              )
+            },
+          ) {
+            Ok(out) => out,
+            Err((copy_lhs, publish)) => {
+              multiple_estimate_single::<N, SIGNED, R>(a, b, bits, checked, rn, copy_lhs, publish)
             }
-            let mut work = $crate::int::work::WorkBuf::new($crate::std::vec![0; rn]);
-            return multiple_estimate_in::<N, SIGNED, R>(
-              a, b, bits, checked, &mut work, copy_lhs, publish,
-            );
-          }
-          #[cfg(not(any(feature = "std", feature = "alloc")))]
-          let _ = place;
-          if const { cfg!(target_pointer_width = "16") || N > LOCAL_LIMBS } && rn <= LOCAL_LIMBS {
-            multiple_estimate_local::<N, SIGNED, R>(a, b, bits, checked, rn, copy_lhs, publish)
-          } else {
-            multiple_estimate_array::<N, SIGNED, R>(a, b, bits, checked, rn, copy_lhs, publish)
           }
         }
         DivKind::Long => {
-          const {
-            assert!(
-              division_bound(N, true, THRESHOLDS) <= division_arrays(N, true).saturating_mul(N)
-            );
-          }
           let (ln, dn) = (a.len(), b.len());
           let shift = b.limb(dn - 1).leading_zeros();
           let carry = shift != 0 && (a.limb(ln - 1) >> (Limb::BITS - shift)) != 0;
-          #[cfg(any(feature = "std", feature = "alloc"))]
-          if place.is_heap() && const { spills(division_arrays(N, true), N) } {
-            let need = division_need(ln, dn, carry, true, THRESHOLDS);
-            if fits_allocation(need, isize::MAX as usize) {
-              if need <= SPILL_LIMBS {
-                return multiple_long_spill_local::<N, SIGNED, R>(
-                  a, b, bits, checked, need, copy_lhs, publish,
-                );
-              }
-              let mut work = $crate::int::work::WorkBuf::new($crate::std::vec![0; need]);
-              return multiple_long_in::<N, SIGNED, R>(
-                a, b, bits, checked, &mut work, THRESHOLDS, copy_lhs, publish,
-              );
+          match with_region::<N, MultipleLongRegion, _, _, _>(
+            place,
+            (copy_lhs, publish),
+            |t, _| division_need(ln, dn, carry, true, t),
+            |work, t, _, (copy_lhs, publish)| {
+              multiple_long_in::<N, SIGNED, R>(a, b, bits, checked, work, t, copy_lhs, publish)
+            },
+          ) {
+            Ok(out) => out,
+            Err((_, publish)) => {
+              multiple_long_single::<N, SIGNED, R>(lhs, rhs, plan, bits, checked, publish)
             }
           }
-          #[cfg(not(any(feature = "std", feature = "alloc")))]
-          let _ = place;
-          if const {
-            cfg!(target_pointer_width = "16")
-              || division_arrays(N, true).saturating_mul(N) > LOCAL_LIMBS
-          } {
-            let need = division_need(ln, dn, carry, true, THRESHOLDS);
-            if need <= LOCAL_LIMBS {
-              return multiple_long_local::<N, SIGNED, R>(
-                a, b, bits, checked, need, THRESHOLDS, copy_lhs, publish,
-              );
-            }
-          }
-          #[cfg(not(target_pointer_width = "16"))]
-          {
-            if const { division_arrays(N, true) == 3 && arrays_fit_object(3, N) } {
-              return multiple_long_arrays_frame::<N, SIGNED, 3, R>(
-                a, b, bits, checked, copy_lhs, publish,
-              );
-            }
-            if const { division_arrays(N, true) == 5 && arrays_fit_object(5, N) } {
-              return multiple_long_arrays_frame::<N, SIGNED, 5, R>(
-                a, b, bits, checked, copy_lhs, publish,
-              );
-            }
-          }
-          let plain = division_need(ln, dn, carry, true, PLAIN);
-          if plain <= LOCAL_LIMBS {
-            return multiple_long_local::<N, SIGNED, R>(
-              a, b, bits, checked, plain, PLAIN, copy_lhs, publish,
-            );
-          }
-          multiple_long_single::<N, SIGNED, R>(lhs, rhs, plan, bits, checked, publish)
         }
         _ => unreachable!(),
       }
@@ -11281,7 +11241,13 @@ macro_rules! limb_layer {
     /// The arrays of the storage that `gcd` declares: none up to 128 bits, four below the storages
     /// where the division by halves runs (`n >= 2` holds there, so `3 * n + 1 <= 4 * n`), five
     /// below `THRESHOLDS.gcd_long`, and six from there.
-    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
+    #[cfg(any(
+      test,
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr"),
+      not(target_pointer_width = "16")
+    ))]
     const fn gcd_arrays(n: usize) -> usize {
       if (Limb::BITS as usize).saturating_mul(n) <= 128 {
         0
@@ -11845,7 +11811,13 @@ macro_rules! limb_layer {
     /// Closed-form limb bound for `checked_lcm_bits` in a storage of `n` limbs: zero up to 128
     /// bits, `3 * n + 1` below the Karatsuba threshold, `4 * n` below the storages where the
     /// division by halves runs, `5 * n` below `t.gcd_long`, and `6 * n` from there.
-    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
+    #[cfg(any(
+      test,
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr"),
+      not(target_pointer_width = "16")
+    ))]
     const fn checked_lcm_bound(n: usize, t: Thresholds) -> usize {
       if (Limb::BITS as usize).saturating_mul(n) <= 128 {
         0
@@ -11863,7 +11835,13 @@ macro_rules! limb_layer {
     /// The arrays of the storage that `checked_lcm_bits` declares: none up to 128 bits, four below
     /// the storages where the division by halves runs, five below `THRESHOLDS.gcd_long`, and six
     /// from there.
-    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
+    #[cfg(any(
+      test,
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr"),
+      not(target_pointer_width = "16")
+    ))]
     const fn checked_lcm_arrays(n: usize) -> usize {
       gcd_arrays(n)
     }
@@ -12259,13 +12237,10 @@ macro_rules! limb_layer {
       rn.saturating_add(larger(g_need, p_need.saturating_add(signed_copy)))
     }
 
-    #[cfg(all(
-      any(feature = "std", feature = "alloc", not(target_pointer_width = "16")),
-      any(
-        feature = "std",
-        feature = "alloc",
-        all(feature = "triomphe", target_has_atomic = "ptr")
-      )
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
     const fn checked_lcm_region_bound(n: usize, signed: bool, t: Thresholds) -> usize {
       if (Limb::BITS as usize).saturating_mul(n) <= 128 {
@@ -12277,13 +12252,10 @@ macro_rules! limb_layer {
       }
     }
 
-    #[cfg(all(
-      any(feature = "std", feature = "alloc", not(target_pointer_width = "16")),
-      any(
-        feature = "std",
-        feature = "alloc",
-        all(feature = "triomphe", target_has_atomic = "ptr")
-      )
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
     const fn checked_lcm_region_arrays(n: usize, signed: bool) -> usize {
       if (Limb::BITS as usize).saturating_mul(n) <= 128 {
@@ -12291,6 +12263,24 @@ macro_rules! limb_layer {
       } else {
         checked_lcm_arrays(n) + 1 + signed as usize
       }
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    struct CheckedLcmRegion<const SIGNED: bool>;
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    impl<const N: usize, const SIGNED: bool> Region<N> for CheckedLcmRegion<SIGNED> {
+      const ARRAYS: usize = checked_lcm_region_arrays(N, SIGNED);
+      const BOUND: usize = checked_lcm_region_bound(N, SIGNED, THRESHOLDS);
+      const HAS_PLAIN: bool = true;
     }
 
     #[cfg(any(
@@ -12401,58 +12391,6 @@ macro_rules! limb_layer {
       all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
     #[inline(never)]
-    fn checked_lcm_region_local<const N: usize, const SIGNED: bool, R>(
-      a: MagSlice<'_, SIGNED>,
-      b: MagSlice<'_, SIGNED>,
-      at: usize,
-      bits: u32,
-      need: usize,
-      t: Thresholds,
-      publish: impl FnOnce(&[Limb], usize) -> R,
-    ) -> Option<R> {
-      let mut local = [0; LOCAL_LIMBS];
-      checked_lcm_region_in::<N, SIGNED, R>(a, b, at, bits, local.split_at_mut(need).0, t, publish)
-    }
-
-    #[cfg(all(
-      not(target_pointer_width = "16"),
-      any(
-        feature = "std",
-        feature = "alloc",
-        all(feature = "triomphe", target_has_atomic = "ptr")
-      )
-    ))]
-    #[inline(never)]
-    fn checked_lcm_region_arrays_frame<
-      const N: usize,
-      const SIGNED: bool,
-      const K: usize,
-      R,
-    >(
-      a: MagSlice<'_, SIGNED>,
-      b: MagSlice<'_, SIGNED>,
-      at: usize,
-      bits: u32,
-      publish: impl FnOnce(&[Limb], usize) -> R,
-    ) -> Option<R> {
-      let mut work = [[0; N]; K];
-      checked_lcm_region_in::<N, SIGNED, R>(
-        a,
-        b,
-        at,
-        bits,
-        work.as_flattened_mut(),
-        THRESHOLDS,
-        publish,
-      )
-    }
-
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
-    #[inline(never)]
     fn checked_lcm_region_single<const N: usize, const SIGNED: bool, R>(
       a: MagSlice<'_, SIGNED>,
       b: MagSlice<'_, SIGNED>,
@@ -12503,61 +12441,15 @@ macro_rules! limb_layer {
       let at = larger(za, zb);
       let a = a_full.drop_low_zeros(za);
       let b = b_full.drop_low_zeros(zb);
-      #[cfg(any(feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
-      const {
-        assert!(
-          checked_lcm_region_bound(N, SIGNED, THRESHOLDS)
-            <= checked_lcm_region_arrays(N, SIGNED).saturating_mul(N)
-        );
+      match with_region::<N, CheckedLcmRegion<SIGNED>, _, _, _>(
+        place,
+        publish,
+        |t, _| checked_lcm_region_need(a, b, N - at, t),
+        |work, t, _, publish| checked_lcm_region_in::<N, SIGNED, R>(a, b, at, bits, work, t, publish),
+      ) {
+        Ok(out) => out,
+        Err(publish) => checked_lcm_region_single::<N, SIGNED, R>(a, b, at, bits, publish),
       }
-      #[cfg(any(feature = "std", feature = "alloc"))]
-      if place.is_heap() && const { spills(checked_lcm_region_arrays(N, SIGNED), N) } {
-        let need = checked_lcm_region_need(a, b, N - at, THRESHOLDS);
-        if fits_allocation(need, isize::MAX as usize) {
-          return with_work(need, |work| {
-            checked_lcm_region_in::<N, SIGNED, R>(a, b, at, bits, work, THRESHOLDS, publish)
-          });
-        }
-      }
-      #[cfg(not(any(feature = "std", feature = "alloc")))]
-      let _ = place;
-      #[cfg(target_pointer_width = "16")]
-      {
-        let need = checked_lcm_region_need(a, b, N - at, THRESHOLDS);
-        if need <= LOCAL_LIMBS {
-          return checked_lcm_region_local::<N, SIGNED, R>(
-            a, b, at, bits, need, THRESHOLDS, publish,
-          );
-        }
-      }
-      #[cfg(not(target_pointer_width = "16"))]
-      {
-        if const { checked_lcm_region_arrays(N, SIGNED).saturating_mul(N) > LOCAL_LIMBS } {
-          let need = checked_lcm_region_need(a, b, N - at, THRESHOLDS);
-          if need <= LOCAL_LIMBS {
-            return checked_lcm_region_local::<N, SIGNED, R>(
-              a, b, at, bits, need, THRESHOLDS, publish,
-            );
-          }
-        }
-        if const { checked_lcm_region_arrays(N, SIGNED) == 5 && arrays_fit_object(5, N) } {
-          return checked_lcm_region_arrays_frame::<N, SIGNED, 5, R>(a, b, at, bits, publish);
-        }
-        if const { checked_lcm_region_arrays(N, SIGNED) == 6 && arrays_fit_object(6, N) } {
-          return checked_lcm_region_arrays_frame::<N, SIGNED, 6, R>(a, b, at, bits, publish);
-        }
-        if const { checked_lcm_region_arrays(N, SIGNED) == 7 && arrays_fit_object(7, N) } {
-          return checked_lcm_region_arrays_frame::<N, SIGNED, 7, R>(a, b, at, bits, publish);
-        }
-        if const { checked_lcm_region_arrays(N, SIGNED) == 8 && arrays_fit_object(8, N) } {
-          return checked_lcm_region_arrays_frame::<N, SIGNED, 8, R>(a, b, at, bits, publish);
-        }
-      }
-      let plain = checked_lcm_region_need(a, b, N - at, PLAIN);
-      if plain <= LOCAL_LIMBS {
-        return checked_lcm_region_local::<N, SIGNED, R>(a, b, at, bits, plain, PLAIN, publish);
-      }
-      checked_lcm_region_single::<N, SIGNED, R>(a, b, at, bits, publish)
     }
 
     /// The most limbs that a batch adds to the magnitudes of a cosequence: each new one is the sum
@@ -15132,66 +15024,29 @@ macro_rules! limb_layer {
       Some(publish(out_arr))
     }
 
-    #[cfg(any(feature = "std", feature = "alloc"))]
-    #[inline(never)]
-    fn open_pow_spill_local<const N: usize, const SIGNED: bool, R>(
-      a: MagSlice<'_, true>,
-      exp: u32,
-      bits: u32,
-      checked: bool,
-      need: usize,
-      publish: impl FnOnce(&[Limb]) -> R,
-    ) -> Option<R> {
-      let mut local = [0; SPILL_LIMBS];
-      open_pow_in::<N, SIGNED, R>(
-        a,
-        exp,
-        bits,
-        checked,
-        local.split_at_mut(need).0,
-        THRESHOLDS,
-        publish,
-      )
-    }
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    struct OpenPowRegion<const SIGNED: bool>;
 
     #[cfg(any(
       feature = "std",
       feature = "alloc",
       all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
-    #[inline(never)]
-    fn open_pow_local<const N: usize, const SIGNED: bool, const FAST: bool, R>(
-      a: MagSlice<'_, true>,
-      exp: u32,
-      bits: u32,
-      checked: bool,
-      need: usize,
-      publish: impl FnOnce(&[Limb]) -> R,
-    ) -> Option<R> {
-      let mut local = [0; LOCAL_LIMBS];
-      let t = if FAST { THRESHOLDS } else { PLAIN };
-      open_pow_in::<N, SIGNED, R>(a, exp, bits, checked, local.split_at_mut(need).0, t, publish)
-    }
-
-    #[cfg(all(
-      not(target_pointer_width = "16"),
-      any(
-        feature = "std",
-        feature = "alloc",
-        all(feature = "triomphe", target_has_atomic = "ptr")
-      )
-    ))]
-    #[inline(never)]
-    fn open_pow_arrays_frame<const N: usize, const SIGNED: bool, const K: usize, R>(
-      a: MagSlice<'_, true>,
-      exp: u32,
-      bits: u32,
-      checked: bool,
-      publish: impl FnOnce(&[Limb]) -> R,
-    ) -> Option<R> {
-      let mut buf = [[0; N]; K];
-      let t = if K <= 5 { PLAIN } else { THRESHOLDS };
-      open_pow_in::<N, SIGNED, R>(a, exp, bits, checked, buf.as_flattened_mut(), t, publish)
+    impl<const N: usize, const SIGNED: bool> Region<N> for OpenPowRegion<SIGNED> {
+      const ARRAYS: usize = open_pow_arrays(N, SIGNED);
+      const BOUND: usize = open_pow_bound(N, SIGNED, THRESHOLDS);
+      const FAST_ARRAYS: usize = if overflowing_pow_fast_arrays(N) == 6 {
+        Self::ARRAYS
+      } else {
+        0
+      };
+      const PLAIN_ARRAYS: usize = if SIGNED { 5 } else { 4 };
+      const BUDGETED: bool = true;
+      const HAS_PLAIN: bool = true;
     }
 
     #[cfg(any(
@@ -15236,65 +15091,16 @@ macro_rules! limb_layer {
       place: Work,
       publish: impl FnOnce(&[Limb]) -> R,
     ) -> Option<R> {
-      const {
-        assert!(
-          open_pow_bound(N, SIGNED, THRESHOLDS) <= open_pow_arrays(N, SIGNED).saturating_mul(N)
-        );
-      }
       let a = operand_view(base, SIGNED);
-      #[cfg(any(feature = "std", feature = "alloc"))]
-      if place.is_heap() && const { spills(open_pow_arrays(N, SIGNED), N) } {
-        let need = open_pow_need(a, exp, N, THRESHOLDS);
-        if fits_allocation(need, isize::MAX as usize) {
-          if need <= SPILL_LIMBS {
-            return open_pow_spill_local::<N, SIGNED, R>(a, exp, bits, checked, need, publish);
-          }
-          let mut work = $crate::int::work::WorkBuf::new($crate::std::vec![0; need]);
-          return open_pow_in::<N, SIGNED, R>(a, exp, bits, checked, &mut work, THRESHOLDS, publish);
-        }
+      match with_region::<N, OpenPowRegion<SIGNED>, _, _, _>(
+        place,
+        publish,
+        |t, _| open_pow_need(a, exp, N, t),
+        |work, t, _, publish| open_pow_in::<N, SIGNED, R>(a, exp, bits, checked, work, t, publish),
+      ) {
+        Ok(out) => out,
+        Err(publish) => open_pow_single::<N, SIGNED, R>(a, exp, bits, checked, publish),
       }
-      #[cfg(not(any(feature = "std", feature = "alloc")))]
-      let _ = place;
-      if const {
-        cfg!(target_pointer_width = "16")
-          || open_pow_arrays(N, SIGNED).saturating_mul(N) > LOCAL_LIMBS
-      } {
-        let need = open_pow_need(a, exp, N, THRESHOLDS);
-        if need <= LOCAL_LIMBS {
-          return open_pow_local::<N, SIGNED, true, R>(a, exp, bits, checked, need, publish);
-        }
-        if const {
-          cfg!(target_pointer_width = "16")
-            || open_pow_bound(N, SIGNED, THRESHOLDS).saturating_mul(LIMB_BYTES)
-              > $crate::TABLE_BUDGET
-        } {
-          let plain = open_pow_need(a, exp, N, PLAIN);
-          if plain <= LOCAL_LIMBS {
-            return open_pow_local::<N, SIGNED, false, R>(a, exp, bits, checked, plain, publish);
-          }
-        }
-      }
-      #[cfg(not(target_pointer_width = "16"))]
-      {
-        if const {
-          overflowing_pow_fast_arrays(N) == 6
-            && arrays_fit_object(open_pow_arrays(N, SIGNED), N)
-            && open_pow_bound(N, SIGNED, THRESHOLDS).saturating_mul(LIMB_BYTES)
-              <= $crate::TABLE_BUDGET
-        } {
-          if SIGNED {
-            return open_pow_arrays_frame::<N, SIGNED, 8, R>(a, exp, bits, checked, publish);
-          }
-          return open_pow_arrays_frame::<N, SIGNED, 7, R>(a, exp, bits, checked, publish);
-        }
-        if const { SIGNED && arrays_fit_object(5, N) } {
-          return open_pow_arrays_frame::<N, SIGNED, 5, R>(a, exp, bits, checked, publish);
-        }
-        if const { !SIGNED && arrays_fit_object(4, N) } {
-          return open_pow_arrays_frame::<N, SIGNED, 4, R>(a, exp, bits, checked, publish);
-        }
-      }
-      open_pow_single::<N, SIGNED, R>(a, exp, bits, checked, publish)
     }
 
     /// `base^exp` modulo `2^(B * N)`, and whether it is `2^(B * N)` or more, using only single
@@ -19447,7 +19253,13 @@ macro_rules! limb_layer {
     /// Closed-form bound on `inv_mod_need` for any operands of a storage of `n` limbs: zero up to
     /// 128 bits, `5 * n + 2` below the product and halves thresholds, `7 * n` below
     /// `t.gcdext_long`, and `10 * n` from there.
-    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
+    #[cfg(any(
+      test,
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr"),
+      not(target_pointer_width = "16")
+    ))]
     pub(crate) const fn inv_mod_bound(n: usize, t: Thresholds) -> usize {
       if (Limb::BITS as usize).saturating_mul(n) <= 128 {
         0
@@ -19463,7 +19275,13 @@ macro_rules! limb_layer {
     /// The arrays of the storage that hold the working space of `inv_mod` for a storage of `n`
     /// limbs: none up to 128 bits, six below the product and halves thresholds (`n >= 2` holds
     /// there, so `5 * n + 2 <= 6 * n`), seven below `THRESHOLDS.gcdext_long`, and ten from there.
-    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
+    #[cfg(any(
+      test,
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr"),
+      not(target_pointer_width = "16")
+    ))]
     pub(crate) const fn inv_mod_arrays(n: usize) -> usize {
       if (Limb::BITS as usize).saturating_mul(n) <= 128 {
         0
@@ -19702,13 +19520,10 @@ macro_rules! limb_layer {
       lm.saturating_add(inv_mod_need(lv, lm, t))
     }
 
-    #[cfg(all(
-      any(feature = "std", feature = "alloc", not(target_pointer_width = "16")),
-      any(
-        feature = "std",
-        feature = "alloc",
-        all(feature = "triomphe", target_has_atomic = "ptr")
-      )
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
     const fn inv_mod_region_bound(n: usize, t: Thresholds) -> usize {
       if (Limb::BITS as usize).saturating_mul(n) <= 128 {
@@ -19718,13 +19533,10 @@ macro_rules! limb_layer {
       }
     }
 
-    #[cfg(all(
-      any(feature = "std", feature = "alloc", not(target_pointer_width = "16")),
-      any(
-        feature = "std",
-        feature = "alloc",
-        all(feature = "triomphe", target_has_atomic = "ptr")
-      )
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
     const fn inv_mod_region_arrays(n: usize) -> usize {
       if (Limb::BITS as usize).saturating_mul(n) <= 128 {
@@ -19732,6 +19544,24 @@ macro_rules! limb_layer {
       } else {
         1 + inv_mod_arrays(n)
       }
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    struct InvModRegion;
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    impl<const N: usize> Region<N> for InvModRegion {
+      const ARRAYS: usize = inv_mod_region_arrays(N);
+      const BOUND: usize = inv_mod_region_bound(N, THRESHOLDS);
+      const HAS_PLAIN: bool = true;
     }
 
     #[cfg(any(
@@ -19757,47 +19587,6 @@ macro_rules! limb_layer {
         rsub_mag_assign(out_mn, modulus);
       }
       Some(publish(out_mn))
-    }
-
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
-    #[inline(never)]
-    fn inv_mod_region_local<const N: usize, const SIGNED: bool, R>(
-      value: MagSlice<'_, SIGNED>,
-      modulus: MagSlice<'_, SIGNED>,
-      need: usize,
-      t: Thresholds,
-      publish: impl FnOnce(&[Limb]) -> R,
-    ) -> Option<R> {
-      let mut local = [0; LOCAL_LIMBS];
-      inv_mod_region_in::<N, SIGNED, R>(value, modulus, local.split_at_mut(need).0, t, publish)
-    }
-
-    #[cfg(all(
-      not(target_pointer_width = "16"),
-      any(
-        feature = "std",
-        feature = "alloc",
-        all(feature = "triomphe", target_has_atomic = "ptr")
-      )
-    ))]
-    #[inline(never)]
-    fn inv_mod_region_arrays_frame<const N: usize, const SIGNED: bool, const K: usize, R>(
-      value: MagSlice<'_, SIGNED>,
-      modulus: MagSlice<'_, SIGNED>,
-      publish: impl FnOnce(&[Limb]) -> R,
-    ) -> Option<R> {
-      let mut work = [[0; N]; K];
-      inv_mod_region_in::<N, SIGNED, R>(
-        value,
-        modulus,
-        work.as_flattened_mut(),
-        THRESHOLDS,
-        publish,
-      )
     }
 
     #[cfg(any(
@@ -19851,65 +19640,17 @@ macro_rules! limb_layer {
       if value.is_even() && modulus.is_even() {
         return Some(None);
       }
-      #[cfg(any(feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
-      const {
-        assert!(inv_mod_region_bound(N, THRESHOLDS) <= inv_mod_region_arrays(N).saturating_mul(N));
-      }
-      #[cfg(any(feature = "std", feature = "alloc"))]
-      if place.is_heap() && const { spills(inv_mod_region_arrays(N), N) } {
-        let need = inv_mod_region_need(value.len(), modulus.len(), THRESHOLDS);
-        if fits_allocation(need, isize::MAX as usize) {
-          return Some(with_work(need, |work| {
-            inv_mod_region_in::<N, SIGNED, R>(value, modulus, work, THRESHOLDS, publish)
-          }));
-        }
-      }
-      #[cfg(not(any(feature = "std", feature = "alloc")))]
-      let _ = place;
-      #[cfg(target_pointer_width = "16")]
-      {
-        let need = inv_mod_region_need(value.len(), modulus.len(), THRESHOLDS);
-        if need <= LOCAL_LIMBS {
-          return Some(inv_mod_region_local::<N, SIGNED, R>(
-            value, modulus, need, THRESHOLDS, publish,
-          ));
-        }
-      }
-      #[cfg(not(target_pointer_width = "16"))]
-      {
-        if const { inv_mod_region_arrays(N).saturating_mul(N) > LOCAL_LIMBS } {
-          let need = inv_mod_region_need(value.len(), modulus.len(), THRESHOLDS);
-          if need <= LOCAL_LIMBS {
-            return Some(inv_mod_region_local::<N, SIGNED, R>(
-              value, modulus, need, THRESHOLDS, publish,
-            ));
-          }
-        }
-        if const { inv_mod_region_arrays(N) == 7 && arrays_fit_object(7, N) } {
-          return Some(inv_mod_region_arrays_frame::<N, SIGNED, 7, R>(
-            value, modulus, publish,
-          ));
-        }
-        if const { inv_mod_region_arrays(N) == 8 && arrays_fit_object(8, N) } {
-          return Some(inv_mod_region_arrays_frame::<N, SIGNED, 8, R>(
-            value, modulus, publish,
-          ));
-        }
-        if const { inv_mod_region_arrays(N) == 11 && arrays_fit_object(11, N) } {
-          return Some(inv_mod_region_arrays_frame::<N, SIGNED, 11, R>(
-            value, modulus, publish,
-          ));
-        }
-      }
-      let plain = inv_mod_region_need(value.len(), modulus.len(), PLAIN);
-      if plain <= LOCAL_LIMBS {
-        return Some(inv_mod_region_local::<N, SIGNED, R>(
-          value, modulus, plain, PLAIN, publish,
-        ));
-      }
-      Some(inv_mod_region_single::<N, SIGNED, R>(
-        value, modulus, publish,
-      ))
+      Some(
+        match with_region::<N, InvModRegion, _, _, _>(
+          place,
+          publish,
+          |t, _| inv_mod_region_need(value.len(), modulus.len(), t),
+          |work, t, _, publish| inv_mod_region_in::<N, SIGNED, R>(value, modulus, work, t, publish),
+        ) {
+          Ok(out) => out,
+          Err(publish) => inv_mod_region_single::<N, SIGNED, R>(value, modulus, publish),
+        },
+      )
     }
 
     /// Copies `src` into `dst` of equal length.
@@ -20485,7 +20226,13 @@ macro_rules! limb_layer {
     /// `table_arrays(n)` table arrays: zero at no limbs, `(K + 5) * n` below `t.karatsuba` and
     /// `t.division_halves`, `(K + 6) * n` below `t.division_halves`, `(K + 8) * n` below
     /// `t.whole_inverse`, and `(K + 10) * n` from there. Saturates on overflow.
-    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
+    #[cfg(any(
+      test,
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr"),
+      not(target_pointer_width = "16")
+    ))]
     pub(crate) const fn pow_mod_bound(n: usize, t: Thresholds) -> usize {
       if n == 0 {
         return 0;
@@ -20504,7 +20251,13 @@ macro_rules! limb_layer {
 
     /// The arrays of the storage that hold the working space of `pow_mod` for a storage of `n`
     /// limbs: none at no limbs, and `table_arrays(n) + 10` otherwise.
-    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
+    #[cfg(any(
+      test,
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr"),
+      not(target_pointer_width = "16")
+    ))]
     pub(crate) const fn pow_mod_arrays(n: usize) -> usize {
       if n == 0 {
         0
@@ -23543,13 +23296,10 @@ macro_rules! limb_layer {
       $unsigned::rsub_mag_assign(out_mn, modulus);
     }
 
-    #[cfg(all(
-      any(feature = "std", feature = "alloc", not(target_pointer_width = "16")),
-      any(
-        feature = "std",
-        feature = "alloc",
-        all(feature = "triomphe", target_has_atomic = "ptr")
-      )
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
     const fn pow_mod_neg_bound(n: usize, t: $unsigned::Thresholds) -> usize {
       if n == 0 {
@@ -23559,13 +23309,10 @@ macro_rules! limb_layer {
       }
     }
 
-    #[cfg(all(
-      any(feature = "std", feature = "alloc", not(target_pointer_width = "16")),
-      any(
-        feature = "std",
-        feature = "alloc",
-        all(feature = "triomphe", target_has_atomic = "ptr")
-      )
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
     const fn pow_mod_neg_arrays(n: usize) -> usize {
       if n == 0 {
@@ -23573,6 +23320,25 @@ macro_rules! limb_layer {
       } else {
         1 + $unsigned::pow_mod_arrays(n)
       }
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    struct PowModNegRegion;
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    impl<const N: usize> $unsigned::Region<N> for PowModNegRegion {
+      const ARRAYS: usize = pow_mod_neg_arrays(N);
+      const BOUND: usize = pow_mod_neg_bound(N, $unsigned::THRESHOLDS);
+      const HAS_PLAIN: bool = true;
+      const TABLE: bool = true;
     }
 
     #[cfg(any(
@@ -23612,61 +23378,6 @@ macro_rules! limb_layer {
       }
       $unsigned::power_into(out_mn, base, exp, modulus, table, rest, t);
       Some(publish(out_mn))
-    }
-
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
-    #[inline(never)]
-    fn pow_mod_neg_local<const N: usize, R>(
-      base: $unsigned::MagSlice<'_, true>,
-      exp: $unsigned::MagSlice<'_, true>,
-      modulus: $unsigned::MagSlice<'_, true>,
-      table: (u32, usize),
-      need: usize,
-      t: $unsigned::Thresholds,
-      publish: impl FnOnce(&[Limb]) -> R,
-    ) -> Option<R> {
-      let mut local = [0; $unsigned::LOCAL_LIMBS];
-      pow_mod_neg_region_in::<N, R>(
-        base,
-        exp,
-        modulus,
-        table,
-        local.split_at_mut(need).0,
-        t,
-        publish,
-      )
-    }
-
-    #[cfg(all(
-      not(target_pointer_width = "16"),
-      any(
-        feature = "std",
-        feature = "alloc",
-        all(feature = "triomphe", target_has_atomic = "ptr")
-      )
-    ))]
-    #[inline(never)]
-    fn pow_mod_neg_arrays_frame<const N: usize, const K: usize, R>(
-      base: $unsigned::MagSlice<'_, true>,
-      exp: $unsigned::MagSlice<'_, true>,
-      modulus: $unsigned::MagSlice<'_, true>,
-      table: (u32, usize),
-      publish: impl FnOnce(&[Limb]) -> R,
-    ) -> Option<R> {
-      let mut work = [[0; N]; K];
-      pow_mod_neg_region_in::<N, R>(
-        base,
-        exp,
-        modulus,
-        table,
-        work.as_flattened_mut(),
-        $unsigned::THRESHOLDS,
-        publish,
-      )
     }
 
     #[cfg(any(
@@ -23731,161 +23442,20 @@ macro_rules! limb_layer {
       if base.is_even() && modulus.is_even() {
         return Some(None);
       }
-      #[cfg(any(feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
-      const {
-        assert!(
-          pow_mod_neg_bound(N, $unsigned::THRESHOLDS) <= pow_mod_neg_arrays(N).saturating_mul(N)
-        );
-      }
       let lm = modulus.len();
-      #[cfg(any(feature = "std", feature = "alloc"))]
-      if place.is_heap() && const { $unsigned::spills(pow_mod_neg_arrays(N), N) } {
-        let cap = const { $unsigned::heap_table_limbs($crate::TABLE_BUDGET) };
-        let need = lm.saturating_add(pow_mod_need(
-          base,
-          exp,
-          modulus,
-          (t_bits, cap),
-          $unsigned::THRESHOLDS,
-        ));
-        if $unsigned::fits_allocation(need, isize::MAX as usize) {
-          return Some($unsigned::with_work(need, |work| {
-            pow_mod_neg_region_in::<N, R>(
-              base,
-              exp,
-              modulus,
-              (t_bits, cap),
-              work,
-              $unsigned::THRESHOLDS,
-              publish,
-            )
-          }));
-        }
-      }
-      #[cfg(not(any(feature = "std", feature = "alloc")))]
-      let _ = place;
-      #[cfg(not(target_pointer_width = "16"))]
-      if const { $unsigned::arrays_fit_object(pow_mod_neg_arrays(N), N) } {
-        let stack_cap = const { $unsigned::table_arrays(N).saturating_mul(N) };
-        if const { pow_mod_neg_arrays(N).saturating_mul(N) > $unsigned::LOCAL_LIMBS } {
-          let need = lm.saturating_add(pow_mod_need(
-            base,
-            exp,
-            modulus,
-            (t_bits, stack_cap),
-            $unsigned::THRESHOLDS,
-          ));
-          if need <= $unsigned::LOCAL_LIMBS {
-            return Some(pow_mod_neg_local::<N, R>(
-              base,
-              exp,
-              modulus,
-              (t_bits, stack_cap),
-              need,
-              $unsigned::THRESHOLDS,
-              publish,
-            ));
-          }
-        }
-        if const { pow_mod_neg_arrays(N) == 12 } {
-          return Some(pow_mod_neg_arrays_frame::<N, 12, R>(
-            base,
-            exp,
-            modulus,
-            (t_bits, stack_cap),
-            publish,
-          ));
-        }
-        if const { pow_mod_neg_arrays(N) == 13 } {
-          return Some(pow_mod_neg_arrays_frame::<N, 13, R>(
-            base,
-            exp,
-            modulus,
-            (t_bits, stack_cap),
-            publish,
-          ));
-        }
-        if const { pow_mod_neg_arrays(N) == 15 } {
-          return Some(pow_mod_neg_arrays_frame::<N, 15, R>(
-            base,
-            exp,
-            modulus,
-            (t_bits, stack_cap),
-            publish,
-          ));
-        }
-        if const { pow_mod_neg_arrays(N) == 19 } {
-          return Some(pow_mod_neg_arrays_frame::<N, 19, R>(
-            base,
-            exp,
-            modulus,
-            (t_bits, stack_cap),
-            publish,
-          ));
-        }
-        if const { pow_mod_neg_arrays(N) == 27 } {
-          return Some(pow_mod_neg_arrays_frame::<N, 27, R>(
-            base,
-            exp,
-            modulus,
-            (t_bits, stack_cap),
-            publish,
-          ));
-        }
-        if const { pow_mod_neg_arrays(N) == 43 } {
-          return Some(pow_mod_neg_arrays_frame::<N, 43, R>(
-            base,
-            exp,
-            modulus,
-            (t_bits, stack_cap),
-            publish,
-          ));
-        }
-        if const { pow_mod_neg_arrays(N) == 75 } {
-          return Some(pow_mod_neg_arrays_frame::<N, 75, R>(
-            base,
-            exp,
-            modulus,
-            (t_bits, stack_cap),
-            publish,
-          ));
-        }
-      }
-      let mut plain = false;
-      loop {
-        let t = if plain {
-          $unsigned::PLAIN
-        } else {
-          $unsigned::THRESHOLDS
-        };
-        let mut cap = 0;
-        if lm.saturating_add(pow_mod_need(base, exp, modulus, (t_bits, 0), t))
-          <= $unsigned::LOCAL_LIMBS
-        {
-          cap = $unsigned::LOCAL_LIMBS;
-          while lm.saturating_add(pow_mod_need(base, exp, modulus, (t_bits, cap), t))
-            > $unsigned::LOCAL_LIMBS
-          {
-            cap /= 2;
-          }
-        }
-        let need = lm.saturating_add(pow_mod_need(base, exp, modulus, (t_bits, cap), t));
-        if need <= $unsigned::LOCAL_LIMBS {
-          return Some(pow_mod_neg_local::<N, R>(
-            base,
-            exp,
-            modulus,
-            (t_bits, cap),
-            need,
-            t,
-            publish,
-          ));
-        }
-        if plain {
-          return Some(pow_mod_neg_single::<N, R>(base, exp, modulus, publish));
-        }
-        plain = true;
-      }
+      Some(
+        match $unsigned::with_region::<N, PowModNegRegion, _, _, _>(
+          place,
+          publish,
+          |t, cap| lm.saturating_add(pow_mod_need(base, exp, modulus, (t_bits, cap), t)),
+          |work, t, cap, publish| {
+            pow_mod_neg_region_in::<N, R>(base, exp, modulus, (t_bits, cap), work, t, publish)
+          },
+        ) {
+          Ok(out) => out,
+          Err(publish) => pow_mod_neg_single::<N, R>(base, exp, modulus, publish),
+        },
+      )
     }
 
     /// Writes `base^exp` modulo nonzero `|modulus|` for a non-negative `exp` into `out` (already
