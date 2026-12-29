@@ -7847,7 +7847,7 @@ fn dynamic_decimal_box_reuse_borrowed_return_and_error_paths() {
   let _ = allocates!(1, 0; lhs.rescale(2, RoundingMode::HalfEven)).unwrap();
   let _ = allocates!(1, 0; one.rescale_exact(1)).unwrap();
   let _ = allocates!(1, 0; lhs.quantize(&step, RoundingMode::HalfEven)).unwrap();
-  let _ = allocates!(1, 0; one.normalize()).unwrap();
+  let _ = allocates!(1, 0; one.normalize());
   let _ = allocates!(1, 0; BoxWide::try_sum([&lhs, &rhs])).unwrap();
   let _ = allocates!(1, 0; BoxWide::parse(black_box("12.3400"))).unwrap();
 
