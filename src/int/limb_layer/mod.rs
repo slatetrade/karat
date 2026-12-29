@@ -1233,6 +1233,139 @@ macro_rules! limb_layer {
       }
     }
 
+    /// Writes `lhs + rhs` (or `lhs - rhs` when `SUB`) over all `N` limbs without checking overflow
+    /// or extending padding bits; requires the caller to have verified that the result fits in
+    /// `bits` bits.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) const fn add_sub_fit_into<const N: usize, const SUB: bool>(
+      out: &mut [Limb; N],
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+    ) {
+      let _ = add_sub_low::<N, SUB>(out, lhs, rhs, N, false);
+    }
+
+    /// Writes `-value` over all `N` limbs without checking overflow or extending padding bits;
+    /// requires the caller to have verified that `-value` fits in `bits` bits.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) const fn neg_fit_into<const N: usize>(out: &mut [Limb; N], value: &[Limb; N]) {
+      let _ = negate_into(out, value);
+    }
+
+    /// Allocates `lhs + rhs` (or `lhs - rhs` when `SUB`) directly into a `Box<[Limb; N]>` without
+    /// pre-zeroing the buffer; requires the caller to have verified that the result fits in `bits`
+    /// bits.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline]
+    pub(crate) fn boxed_add_sub_fit<const N: usize, const SUB: bool>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+    ) -> $crate::std::boxed::Box<[Limb; N]> {
+      if const { usize::BITS == 64 && Limb::BITS == 64 && N >= 16 } {
+        let mut limbs = $crate::std::vec::Vec::with_capacity(N);
+        let mut carry = false;
+        let mut i = 0;
+        while i + 4 <= N {
+          let a0 = lhs[i] as u128 | ((lhs[i + 1] as u128) << 64);
+          let b0 = rhs[i] as u128 | ((rhs[i + 1] as u128) << 64);
+          let (p0, f0) = if SUB {
+            a0.overflowing_sub(b0)
+          } else {
+            a0.overflowing_add(b0)
+          };
+          let (p0, s0) = if SUB {
+            p0.overflowing_sub(carry as u128)
+          } else {
+            p0.overflowing_add(carry as u128)
+          };
+          carry = f0 | s0;
+          let a1 = lhs[i + 2] as u128 | ((lhs[i + 3] as u128) << 64);
+          let b1 = rhs[i + 2] as u128 | ((rhs[i + 3] as u128) << 64);
+          let (p1, f1) = if SUB {
+            a1.overflowing_sub(b1)
+          } else {
+            a1.overflowing_add(b1)
+          };
+          let (p1, s1) = if SUB {
+            p1.overflowing_sub(carry as u128)
+          } else {
+            p1.overflowing_add(carry as u128)
+          };
+          carry = f1 | s1;
+          limbs.extend_from_slice(&[
+            p0 as Limb,
+            (p0 >> 64) as Limb,
+            p1 as Limb,
+            (p1 >> 64) as Limb,
+          ]);
+          i += 4;
+        }
+        while i < N {
+          let (word, next) = add_sub_word::<SUB>(lhs[i], rhs[i], carry);
+          limbs.push(word);
+          carry = next;
+          i += 1;
+        }
+        match limbs.into_boxed_slice().try_into() {
+          Ok(value) => value,
+          Err(_) => panic!("a slice of limbs does not have the length of its array"),
+        }
+      } else {
+        let mut carry = false;
+        match lhs
+          .iter()
+          .zip(rhs.iter())
+          .map(move |(&x, &y)| {
+            let (word, next) = add_sub_word::<SUB>(x, y, carry);
+            carry = next;
+            word
+          })
+          .collect::<$crate::std::boxed::Box<[Limb]>>()
+          .try_into()
+        {
+          Ok(value) => value,
+          Err(_) => panic!("a slice of limbs does not have the length of its array"),
+        }
+      }
+    }
+
+    /// Allocates `-value` directly into a `Box<[Limb; N]>` without pre-zeroing the nonzero tail;
+    /// requires the caller to have verified that `-value` fits in `bits` bits.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline]
+    pub(crate) fn boxed_neg_fit<const N: usize>(
+      value: &[Limb; N],
+    ) -> $crate::std::boxed::Box<[Limb; N]> {
+      let mut i = 0;
+      while i < N && value[i] == 0 {
+        i += 1;
+      }
+      if i == N {
+        return match $crate::std::vec![0; N].into_boxed_slice().try_into() {
+          Ok(value) => value,
+          Err(_) => panic!("a slice of limbs does not have the length of its array"),
+        };
+      }
+      let mut limbs = $crate::std::vec::Vec::with_capacity(N);
+      limbs.resize(i, 0);
+      limbs.push(value[i].wrapping_neg());
+      limbs.extend(value[i + 1..].iter().map(|&x| !x));
+      match limbs.into_boxed_slice().try_into() {
+        Ok(value) => value,
+        Err(_) => panic!("a slice of limbs does not have the length of its array"),
+      }
+    }
+
     /// For long carry chains check the range from the high end before writing.
     /// A fitting sum or difference already has the correct extension in all N limbs.
     #[inline]
@@ -6469,20 +6602,20 @@ macro_rules! limb_layer {
       } else {
         halves_for(ln, dn, t)
       };
+      let qn = ln - dn + 1;
+      let (q_buf, div_work) = work.split_at_mut(if halves { qn } else { 0 });
+      let (np, rest) = div_work.split_at_mut(ln + 1);
+      let (dp, scratch) = rest.split_at_mut(dn);
+      let shift = b.limb(dn - 1).leading_zeros();
+      let lost = b.shift_left_into(dp, shift);
+      debug_assert!(lost == 0);
+      let top = a.shift_left_into(np.split_at_mut(ln).0, shift);
+      np[ln] = top;
+      let nn = ln + (top != 0) as usize;
+      let np = np.split_at_mut(nn).0;
+      let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
       if halves {
-        let qn = ln - dn + 1;
-        let (q_buf, div_work) = work.split_at_mut(qn);
-        let (np, rest) = div_work.split_at_mut(ln + 1);
-        let (dp, scratch) = rest.split_at_mut(dn);
-        let shift = b.limb(dn - 1).leading_zeros();
-        let lost = b.shift_left_into(dp, shift);
-        debug_assert!(lost == 0);
-        let top = a.shift_left_into(np.split_at_mut(ln).0, shift);
-        np[ln] = top;
-        let nn = ln + (top != 0) as usize;
-        let np = np.split_at_mut(nn).0;
         let q_low_len = nn - dn;
-        let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
         let high = divide_by_halves(q_buf.split_at_mut(q_low_len).0, np, dp, v, scratch, t);
         if zero_limbs(np.split_at(dn).0) != dn {
           return None;
@@ -6492,27 +6625,18 @@ macro_rules! limb_layer {
         } else {
           debug_assert!(high == 0);
         }
-        return Some(publish(q_buf, 0, a.is_negative() != b.is_negative()));
+        Some(publish(q_buf, 0, a.is_negative() != b.is_negative()))
+      } else {
+        let high = divide_schoolbook(np, dp, v);
+        if zero_limbs(np.split_at(dn).0) != dn {
+          return None;
+        }
+        Some(publish(
+          np.split_at(dn).1,
+          high,
+          a.is_negative() != b.is_negative(),
+        ))
       }
-      let (np, rest) = work.split_at_mut(ln + 1);
-      let dp = rest.split_at_mut(dn).0;
-      let shift = b.limb(dn - 1).leading_zeros();
-      let lost = b.shift_left_into(dp, shift);
-      debug_assert!(lost == 0);
-      let top = a.shift_left_into(np.split_at_mut(ln).0, shift);
-      np[ln] = top;
-      let nn = ln + (top != 0) as usize;
-      let np = np.split_at_mut(nn).0;
-      let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
-      let high = divide_schoolbook(np, dp, v);
-      if zero_limbs(np.split_at(dn).0) != dn {
-        return None;
-      }
-      Some(publish(
-        np.split_at(dn).1,
-        high,
-        a.is_negative() != b.is_negative(),
-      ))
     }
 
     #[cfg(any(
