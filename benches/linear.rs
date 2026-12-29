@@ -2042,15 +2042,15 @@ mod dynamic_bench {
     {
       use karat::GrowingDecimal;
 
-      let small_a = GrowingDecimal::parse("12345678901234.5678").unwrap();
-      let small_b = GrowingDecimal::parse("23456789012345.6789").unwrap();
-      let small_step = GrowingDecimal::parse("0.05").unwrap();
-      let mid_a = GrowingDecimal::parse(&format!("{}.1234", "1234567890".repeat(30))).unwrap();
-      let mid_b = GrowingDecimal::parse(&format!("{}.5678", "2345678901".repeat(30))).unwrap();
+      let small_a = <GrowingDecimal>::parse("12345678901234.5678").unwrap();
+      let small_b = <GrowingDecimal>::parse("23456789012345.6789").unwrap();
+      let small_step = <GrowingDecimal>::parse("0.05").unwrap();
+      let mid_a = <GrowingDecimal>::parse(&format!("{}.1234", "1234567890".repeat(30))).unwrap();
+      let mid_b = <GrowingDecimal>::parse(&format!("{}.5678", "2345678901".repeat(30))).unwrap();
       let wide_a_text = format!("{}.1234", "1234567890".repeat(200));
       let wide_b_text = format!("{}.5678", "2345678901".repeat(200));
-      let wide_a = GrowingDecimal::parse(&wide_a_text).unwrap();
-      let wide_b = GrowingDecimal::parse(&wide_b_text).unwrap();
+      let wide_a = <GrowingDecimal>::parse(&wide_a_text).unwrap();
+      let wide_b = <GrowingDecimal>::parse(&wide_b_text).unwrap();
 
       let mut group = c.benchmark_group("dynamic_linear/growing");
       group.bench_function("small_add_borrowed", |b| {
@@ -2083,7 +2083,7 @@ mod dynamic_bench {
         b.iter(|| black_box(black_box(&mid_a).try_mul(black_box(&mid_b)).unwrap()));
       });
       group.bench_function("d2004_parse", |b| {
-        b.iter(|| black_box(GrowingDecimal::parse(black_box(&wide_a_text)).unwrap()));
+        b.iter(|| black_box(<GrowingDecimal>::parse(black_box(&wide_a_text)).unwrap()));
       });
       group.bench_function("d2004_add", |b| {
         b.iter(|| black_box(black_box(&wide_a).try_add(black_box(&wide_b)).unwrap()));

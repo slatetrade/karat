@@ -45,8 +45,8 @@ use self::words::{fits_decimal, format_mag_digits, space, trim_slice};
 /// ```compile_fail,E0277
 /// use karat::GrowingDecimal;
 ///
-/// let a = GrowingDecimal::one();
-/// let b = GrowingDecimal::one();
+/// let a = <GrowingDecimal>::one();
+/// let b = <GrowingDecimal>::one();
 /// let _ = a / b;
 /// ```
 ///

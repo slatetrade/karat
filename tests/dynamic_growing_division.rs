@@ -30,13 +30,7 @@ fn biguint_from_words(words: &[u64]) -> BigUint {
   BigUint::from_bytes_le(&bytes)
 }
 
-fn words_of<D>(v: &DynamicDecimal<D, Growing>) -> Vec<u64>
-where
-  D: karat::typenum::Unsigned
-    + karat::width::Canonical
-    + karat::typenum::NonZero
-    + karat::typenum::IsLessOrEqual<karat::typenum::U1048576, Output = karat::typenum::B1>,
-{
+fn words_of<T: karat::traits::VariableScale>(v: &T) -> Vec<u64> {
   let mut buf = vec![0_u64; v.magnitude_len()];
   let n = v.copy_magnitude_to(&mut buf).unwrap();
   assert_eq!(n, buf.len());
