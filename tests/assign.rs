@@ -1272,7 +1272,7 @@ macro_rules! check_wrappers_and_pow {
       let p1 = base.clone();
       let addr = limb_addr(&p1);
       let res = Pow::pow(p1, 3u32);
-      assert_eq!(u_to_big(&res), base_b.pow(3));
+      assert_eq!(u_to_big(&res), base_b.pow(3u32));
       if $is_box {
         assert_eq!(limb_addr(&res), addr);
       }
@@ -1280,7 +1280,7 @@ macro_rules! check_wrappers_and_pow {
       let wbase = Wrapping(ua.clone());
       let addr = limb_addr(&wbase.0);
       let wres = Pow::pow(wbase, 3u32);
-      assert_eq!(u_to_big(&wres.0), ua_b.pow(3) % &modulus);
+      assert_eq!(u_to_big(&wres.0), ua_b.pow(3u32) % &modulus);
       if $is_box {
         assert_eq!(limb_addr(&wres.0), addr);
       }
@@ -1288,7 +1288,7 @@ macro_rules! check_wrappers_and_pow {
       let sbase = Saturating(ua.clone());
       let addr = limb_addr(&sbase.0);
       let sres = Pow::pow(sbase, 3u32);
-      let exact_pow = ua_b.pow(3);
+      let exact_pow = ua_b.pow(3u32);
       let sat_exp = if exact_pow > max_u {
         &max_u
       } else {

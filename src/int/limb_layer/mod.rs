@@ -1515,13 +1515,13 @@ macro_rules! limb_layer {
       if !neg_fits::<N, SIGNED>(acc, bits) {
         $crate::integer::arithmetic::overflow::forward_neg();
         if !SIGNED {
-          negate_in_place(acc);
+          negate_array_in_place(acc);
           extend_assign(acc, bits, false);
         }
         return;
       }
       if SIGNED {
-        negate_in_place(acc);
+        negate_array_in_place(acc);
       }
     }
 
@@ -1531,7 +1531,7 @@ macro_rules! limb_layer {
       acc: &mut [Limb; N],
       bits: u32,
     ) {
-      negate_in_place(acc);
+      negate_array_in_place(acc);
       extend_assign(acc, bits, SIGNED);
     }
 
@@ -1541,7 +1541,7 @@ macro_rules! limb_layer {
       if !neg_fits::<N, true>(acc, bits) {
         bound_into(acc, bits, true, true);
       } else {
-        negate_in_place(acc);
+        negate_array_in_place(acc);
       }
     }
 
@@ -1695,7 +1695,7 @@ macro_rules! limb_layer {
       let words = amount / Limb::BITS;
       // In a short logical right shift the initial zeros already cover the
       // vacated high limbs. Keep the loop bound constant for unrolling.
-      if !LEFT && !signed && N <= 4 {
+      if const { !LEFT && N <= 4 } && !signed {
         clear(out);
         if words as u64 >= N as u64 {
           return;
@@ -1710,6 +1710,24 @@ macro_rules! limb_layer {
           }
           i += 1;
         }
+        return;
+      }
+      if const { LEFT && N <= 4 } {
+        clear(out);
+        if words as u64 >= N as u64 {
+          return;
+        }
+        let offset = words as usize;
+        let mut i = offset;
+        while i < N {
+          let source = i - offset;
+          out[i] = value[source] << shift;
+          if shift != 0 && source > 0 {
+            out[i] |= value[source - 1] >> (Limb::BITS - shift);
+          }
+          i += 1;
+        }
+        extend_assign(out, bits, signed);
         return;
       }
       let whole = if words as u64 >= N as u64 { N } else { words as usize };
@@ -2012,8 +2030,26 @@ macro_rules! limb_layer {
       }
     }
 
+    /// A nonempty run of consecutive limbs preceded by `prev`, shifted left into disjoint `out`.
+    #[inline]
+    const fn left_shift_run(out: &mut [Limb], src: &[Limb], prev: Limb, shift: u32) {
+      debug_assert!(out.len() == src.len() && !src.is_empty());
+      if shift == 0 {
+        copy_limbs(out, src);
+        return;
+      }
+      let inv = Limb::BITS - shift;
+      out[0] = (src[0] << shift) | (prev >> inv);
+      let mut i = 1;
+      while i < src.len() {
+        out[i] = (src[i] << shift) | (src[i - 1] >> inv);
+        i += 1;
+      }
+    }
+
     /// Shifts `acc` in place: top-down for left shifts and bottom-up for right shifts so each
-    /// source limb is read before it is overwritten.
+    /// source limb is read before it is overwritten. Whole-limb shifts of at least four limbs walk
+    /// in disjoint `split_at_mut` blocks so the inner loops see non-aliasing slices.
     #[inline]
     pub(crate) const fn shift_assign<const N: usize, const LEFT: bool>(
       acc: &mut [Limb; N],
@@ -2021,13 +2057,13 @@ macro_rules! limb_layer {
       bits: u32,
       signed: bool,
     ) {
-      if amount == 0 {
-        return;
-      }
       if const { N.saturating_mul(LIMB_BYTES) <= LINEAR_INLINE_BYTES } {
         let mut out = [0; N];
         shift_into::<N, LEFT>(&mut out, acc, amount, bits, signed);
         *acc = out;
+        return;
+      }
+      if amount == 0 {
         return;
       }
       let words = amount / Limb::BITS;
@@ -2038,15 +2074,37 @@ macro_rules! limb_layer {
           clear(acc);
           return;
         }
-        let mut i = N;
-        while i > whole {
-          i -= 1;
-          let src = i - whole;
-          let mut word = acc[src] << shift;
-          if shift != 0 && src > 0 {
-            word |= acc[src - 1] >> (Limb::BITS - shift);
+        if whole >= 4 {
+          let mut end = N;
+          while end >= 2 * whole {
+            let (prefix, dst) = acc.split_at_mut(end).0.split_at_mut(end - whole);
+            let src_start = end - 2 * whole;
+            let prev = if src_start > 0 { prefix[src_start - 1] } else { 0 };
+            left_shift_run(dst, prefix.split_at(src_start).1, prev, shift);
+            end -= whole;
           }
-          acc[i] = word;
+          let rem = end - whole;
+          if rem > 0 {
+            let (prefix, dst) = acc.split_at_mut(end).0.split_at_mut(whole);
+            left_shift_run(dst, prefix.split_at(rem).0, 0, shift);
+          }
+        } else if shift == 0 {
+          if whole != 0 {
+            let mut i = N;
+            while i > whole {
+              i -= 1;
+              acc[i] = acc[i - whole];
+            }
+          }
+        } else {
+          let inv = Limb::BITS - shift;
+          let mut i = N;
+          while i > whole + 1 {
+            i -= 1;
+            let src = i - whole;
+            acc[i] = (acc[src] << shift) | (acc[src - 1] >> inv);
+          }
+          acc[whole] = acc[0] << shift;
         }
         let mut j = 0;
         while j < whole {
@@ -2065,17 +2123,36 @@ macro_rules! limb_layer {
           return;
         }
         let count = N - whole;
-        let mut i = 0;
-        while i < count {
-          let src = i + whole;
-          let mut word = acc[src] >> shift;
-          if shift != 0 {
-            let hi = if src + 1 < N { acc[src + 1] } else { fill };
-            word |= hi << (Limb::BITS - shift);
+        if whole >= 4 {
+          let mut off = 0;
+          while off + whole < count {
+            let (_, tail) = acc.split_at_mut(off);
+            let (dst, src) = tail.split_at_mut(whole);
+            right_shift_run(dst, src.split_at(whole).0, src[whole], shift);
+            off += whole;
           }
-          acc[i] = word;
-          i += 1;
+          let rem = count - off;
+          let (_, tail) = acc.split_at_mut(off);
+          let (dst, src) = tail.split_at_mut(whole);
+          right_shift_run(dst.split_at_mut(rem).0, src.split_at(rem).0, fill, shift);
+        } else if shift == 0 {
+          if whole != 0 {
+            let mut i = 0;
+            while i < count {
+              acc[i] = acc[i + whole];
+              i += 1;
+            }
+          }
+        } else {
+          let inv = Limb::BITS - shift;
+          let mut i = 0;
+          while i + 1 < count {
+            acc[i] = (acc[i + whole] >> shift) | (acc[i + whole + 1] << inv);
+            i += 1;
+          }
+          acc[count - 1] = (acc[N - 1] >> shift) | (fill << inv);
         }
+        let mut i = count;
         while i < N {
           acc[i] = fill;
           i += 1;
@@ -4423,11 +4500,68 @@ macro_rules! limb_layer {
             }
           }
         }
-        let need = {
+        let (a_len, a_neg, a0, b_len, b_neg, b0, need) = {
           let a = operand_view(&*acc, SIGNED);
           let b = operand_view(rhs, SIGNED);
-          open_product_need(a, b, N)
+          (
+            a.len(),
+            a.neg,
+            if a.len() > 0 { a.limb(0) } else { 0 },
+            b.len(),
+            b.neg,
+            if b.len() > 0 { b.limb(0) } else { 0 },
+            open_product_need(a, b, N),
+          )
         };
+        if a_len == 1 && b_len == 1 {
+          let (lo, hi) = $carrying_mul_add(a0, b0, 0, 0);
+          let negative = a_neg != b_neg;
+          let mag_bits = if hi != 0 {
+            Limb::BITS + (Limb::BITS - hi.leading_zeros())
+          } else {
+            Limb::BITS - lo.leading_zeros()
+          };
+          let fits = if !SIGNED {
+            mag_bits <= bits
+          } else if bits == 0 {
+            false
+          } else if !negative {
+            mag_bits <= bits - 1
+          } else if mag_bits < bits {
+            true
+          } else if mag_bits > bits {
+            false
+          } else {
+            let bit = bits - 1;
+            if bit < Limb::BITS {
+              hi == 0 && lo == (1 as Limb) << bit
+            } else {
+              lo == 0 && hi == (1 as Limb) << (bit - Limb::BITS)
+            }
+          };
+          if !fits {
+            match mode {
+              AssignMode::Forward => $crate::integer::arithmetic::overflow::forward_mul(),
+              AssignMode::Saturating => {
+                bound_into(acc, bits, SIGNED, !negative);
+                return;
+              }
+              AssignMode::Wrapping => {}
+            }
+          }
+          clear(acc);
+          if N > 0 {
+            acc[0] = lo;
+          }
+          if N > 1 {
+            acc[1] = hi;
+          }
+          if negative {
+            negate_array_in_place(acc);
+          }
+          extend_assign(acc, bits, SIGNED);
+          return;
+        }
         if let Err(acc) = with_region::<N, OpenProductRegion<SIGNED>, _, _, _>(
           place,
           acc,
@@ -5982,6 +6116,7 @@ macro_rules! limb_layer {
     /// Writes the low `len` limbs of `value`, shifted left by `shift` bits, to the low `len` limbs
     /// of `out`, and returns the bits that the shift moves out of them. Requires `shift < B`,
     /// `len <= value.len()` and `len <= out.len()`.
+    #[inline]
     const fn shift_left_into(out: &mut [Limb], value: &[Limb], len: usize, shift: u32) -> Limb {
       let mut carry: Limb = 0;
       let mut i = 0;
@@ -13970,6 +14105,34 @@ macro_rules! limb_layer {
     }
 
     /// Replaces `limbs` with its two's complement, `!limbs + 1`, over its length.
+    #[inline]
+    #[inline]
+    pub(crate) const fn negate_array_in_place<const N: usize>(limbs: &mut [Limb; N]) {
+      let mut i = 0;
+      if const { N <= (1024 / Limb::BITS) as usize } {
+        let mut carry = true;
+        while i < N {
+          let (limb, next) = (!limbs[i]).overflowing_add(carry as Limb);
+          limbs[i] = limb;
+          carry = next;
+          i += 1;
+        }
+        return;
+      }
+      while i < N && limbs[i] == 0 {
+        i += 1;
+      }
+      if i == N {
+        return;
+      }
+      limbs[i] = limbs[i].wrapping_neg();
+      i += 1;
+      while i < N {
+        limbs[i] = !limbs[i];
+        i += 1;
+      }
+    }
+
     #[inline]
     pub(crate) const fn negate_in_place(limbs: &mut [Limb]) {
       let len = limbs.len();
