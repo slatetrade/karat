@@ -7766,4 +7766,29 @@ fn dynamic_decimal_float_input_allocations() {
     allocates!(0, 0; BoxU28::round_from_f64(black_box(-0.25), 0, RoundingMode::Floor)),
     Err(DynamicDecimalError::Negative)
   );
+
+  // Float exports (exact, shortest, rounded) allocate nothing on inline or fixed heap storages.
+  let heap_exact = black_box(BoxWide::from_f64_exact(0.1).unwrap());
+  let heap_short = black_box(BoxWide::from_f64_shortest(0.1).unwrap());
+  let heap_over = black_box(BoxWide::parse("1e500").unwrap());
+  assert_eq!(
+    allocates!(0, 0; heap_exact.to_f64_exact())
+      .unwrap()
+      .to_bits(),
+    0.1_f64.to_bits()
+  );
+  assert_eq!(
+    allocates!(0, 0; heap_exact.to_f64_shortest()),
+    Err(DynamicDecimalError::Inexact)
+  );
+  assert_eq!(
+    allocates!(0, 0; heap_short.to_f64_shortest())
+      .unwrap()
+      .to_bits(),
+    0.1_f64.to_bits()
+  );
+  assert_eq!(
+    allocates!(0, 0; heap_over.round_to_f64(RoundingMode::HalfEven)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
 }

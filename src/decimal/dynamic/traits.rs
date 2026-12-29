@@ -540,6 +540,50 @@ pub trait VariableScale:
   /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
   /// [`DynamicDecimalError::OutOfRange`].
   fn round_from_f64(x: f64, scale: i32, mode: RoundingMode) -> Result<Self, DynamicDecimalError>;
+
+  /// Converts `self` directly into any [`BinaryFloat`] only when `B` represents the exact numeric
+  /// value without rounding.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
+  fn to_float_exact<B: BinaryFloat>(&self) -> Result<B, DynamicDecimalError>;
+
+  /// Converts `self` directly into any [`BinaryFloat`] when `self` equals the shortest decimal of
+  /// the nearest `HalfEven` candidate in `B`, ignoring trailing zeros.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
+  fn to_float_shortest<B: BinaryFloat>(&self) -> Result<B, DynamicDecimalError>;
+
+  /// Rounds `self` once directly into any [`BinaryFloat`] under `mode`, rejecting overflow.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::OutOfRange`] on overflow.
+  fn round_to_float<B: BinaryFloat>(&self, mode: RoundingMode) -> Result<B, DynamicDecimalError>;
+
+  /// Converts `self` directly into `f64` only when `f64` represents the exact numeric value.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
+  fn to_f64_exact(&self) -> Result<f64, DynamicDecimalError>;
+
+  /// Converts `self` directly into `f64` on shortest-decimal agreement, ignoring trailing zeros.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
+  fn to_f64_shortest(&self) -> Result<f64, DynamicDecimalError>;
+
+  /// Rounds `self` once directly into `f64` under `mode`, rejecting overflow.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::OutOfRange`] on overflow.
+  fn round_to_f64(&self, mode: RoundingMode) -> Result<f64, DynamicDecimalError>;
 }
 
 /// An inline [`VariableScale`] decimal whose zero and one values are compile-time constants.

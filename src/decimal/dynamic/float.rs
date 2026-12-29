@@ -1,4 +1,6 @@
-//! Exact, shortest, and single-rounded binary floating-point inputs for [`DynamicDecimal`].
+//! Exact, shortest, and single-rounded binary floating-point conversions for [`DynamicDecimal`].
+
+mod out;
 
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
 use std::sync::Arc;

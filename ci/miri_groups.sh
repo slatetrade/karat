@@ -159,6 +159,7 @@ miri_groups=(
   "3 common @dynamic_fixed"
   "4 common @dynamic_integer"
   "5 common @dynamic_float_in"
+  "6 common @dynamic_float_out"
   "4 common @gcd"
   "4 common @modular"
   "6 common @glob_import"

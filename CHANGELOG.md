@@ -328,6 +328,9 @@ FEATURES
 - `DynamicDecimal` adds exact, shortest, and single-rounded binary floating-point inputs
   (`from_float_exact`, `from_float_shortest`, `round_from_float`, and `const fn` `f64` forms)
   across `f32`, `f64`, and all `karat::Float` formats and storages.
+- `DynamicDecimal` adds direct exact, shortest-agreement, and single-rounded binary floating-point
+  outputs (`to_float_exact`, `to_float_shortest`, `round_to_float`, and `const fn` `f64` forms)
+  across `f32`, `f64`, and all `karat::Float` formats and storages.
 
 PERFORMANCE
 

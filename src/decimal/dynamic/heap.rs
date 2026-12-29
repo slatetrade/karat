@@ -597,6 +597,39 @@ macro_rules! impl_heap_dynamic {
     ) -> Result<Self, DynamicDecimalError> {
       Self::round_from_f64(x, scale, mode)
     }
+
+    #[inline]
+    fn to_float_exact<F: BinaryFloat>(&self) -> Result<F, DynamicDecimalError> {
+      Self::to_float_exact(self)
+    }
+
+    #[inline]
+    fn to_float_shortest<F: BinaryFloat>(&self) -> Result<F, DynamicDecimalError> {
+      Self::to_float_shortest(self)
+    }
+
+    #[inline]
+    fn round_to_float<F: BinaryFloat>(
+      &self,
+      mode: RoundingMode,
+    ) -> Result<F, DynamicDecimalError> {
+      Self::round_to_float(self, mode)
+    }
+
+    #[inline]
+    fn to_f64_exact(&self) -> Result<f64, DynamicDecimalError> {
+      Self::to_f64_exact(self)
+    }
+
+    #[inline]
+    fn to_f64_shortest(&self) -> Result<f64, DynamicDecimalError> {
+      Self::to_f64_shortest(self)
+    }
+
+    #[inline]
+    fn round_to_f64(&self, mode: RoundingMode) -> Result<f64, DynamicDecimalError> {
+      Self::round_to_f64(self, mode)
+    }
   };
   (@is_signed signed) => {
     true

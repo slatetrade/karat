@@ -7,11 +7,11 @@
 use core::cmp::Ordering;
 
 use super::{
-  BinaryFloat, convert,
+  BinaryFloat, ParseFloatError, ParseFloatErrorKind, convert,
   digits::{CHUNK, Digits, LONG_LIMBS, SHORT_EXPONENT, SHORT_LIMBS},
-  format, round, text,
+  format, parse, round, text,
 };
-use crate::{DynamicDecimalError, int::float::FloatParts, layout::Token};
+use crate::{DynamicDecimalError, RoundingMode, int::float::FloatParts, layout::Token};
 
 /// Upper bound on 19-digit chunks after the guard digit across all supported binary formats
 /// (`binary128` emits at most 4,933 integer + 16,494 fractional = 21,427 decimal digits).
@@ -246,4 +246,54 @@ pub(crate) const fn read_binary_digits(
   } else {
     read_in_long_limbs(parts, scale, max_digits, signed, out)
   }
+}
+
+/// Maps a [`ParseFloatError`] from compact ASCII decimal text onto a [`DynamicDecimalError`]
+/// without panicking on any variant.
+#[inline]
+pub(crate) const fn map_parse_error(err: ParseFloatError) -> DynamicDecimalError {
+  match err.kind() {
+    ParseFloatErrorKind::Overflow => DynamicDecimalError::OutOfRange,
+    ParseFloatErrorKind::Inexact => DynamicDecimalError::Inexact,
+    ParseFloatErrorKind::Unrepresentable => DynamicDecimalError::NotFinite,
+    ParseFloatErrorKind::Empty => DynamicDecimalError::Empty,
+    _ => DynamicDecimalError::InvalidSyntax,
+  }
+}
+
+/// Parses exact compact decimal ASCII text directly into `f64` in `const` contexts.
+#[inline]
+pub(crate) const fn parse_f64_exact(text: &str) -> Result<f64, DynamicDecimalError> {
+  match parse::exact::<format::Binary64>(text) {
+    Ok(bits) => Ok(f64::from_bits(bits as u64)),
+    Err(err) => Err(map_parse_error(err)),
+  }
+}
+
+/// Parses compact decimal ASCII text directly into `f64`, rounding once under `mode` and
+/// rejecting overflow, in `const` contexts.
+#[inline]
+pub(crate) const fn parse_f64_checked(
+  text: &str,
+  mode: RoundingMode,
+) -> Result<f64, DynamicDecimalError> {
+  match parse::checked::<format::Binary64>(text, mode) {
+    Ok(bits) => Ok(f64::from_bits(bits as u64)),
+    Err(err) => Err(map_parse_error(err)),
+  }
+}
+
+/// Sends compact decimal ASCII text once to [`BinaryFloat::exact_from_str`].
+#[inline]
+pub(crate) fn read_target_exact<B: BinaryFloat>(text: &str) -> Result<B, DynamicDecimalError> {
+  B::exact_from_str(text).map_err(map_parse_error)
+}
+
+/// Sends compact decimal ASCII text once to [`BinaryFloat::checked_from_str`].
+#[inline]
+pub(crate) fn read_target_checked<B: BinaryFloat>(
+  text: &str,
+  mode: RoundingMode,
+) -> Result<B, DynamicDecimalError> {
+  B::checked_from_str(text, mode).map_err(map_parse_error)
 }
