@@ -325,6 +325,9 @@ FEATURES
 - With the `bigdecimal` feature, `DynamicDecimal` exchanges exact borrowed coefficient-and-scale
   pairs with `bigdecimal::BigDecimal` through `TryFrom` across all `VariableScale` storages
   using `bigdecimal::num_bigint` without rounding, normalizing, or heap scratch on fixed storages.
+- `DynamicDecimal` adds exact, shortest, and single-rounded binary floating-point inputs
+  (`from_float_exact`, `from_float_shortest`, `round_from_float`, and `const fn` `f64` forms)
+  across `f32`, `f64`, and all `karat::Float` formats and storages.
 
 PERFORMANCE
 

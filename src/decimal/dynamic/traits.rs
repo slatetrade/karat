@@ -2,7 +2,7 @@ use core::{borrow::Borrow, cmp::Ordering, fmt, hash::Hash, num::NonZeroU32, str:
 
 use super::{DecimalLimits, DynamicDecimalError};
 use crate::{
-  Decimal, RoundingMode, Scaled,
+  BinaryFloat, Decimal, RoundingMode, Scaled,
   integer::DecimalInteger,
   layout::{Layout, Storage},
 };
@@ -486,6 +486,60 @@ pub trait VariableScale:
   /// Returns [`DynamicDecimalError::Negative`], [`DynamicDecimalError::OutOfRange`], or
   /// [`DynamicDecimalError::Inexact`].
   fn to_integer<U: DecimalInteger>(&self) -> Result<U, DynamicDecimalError>;
+
+  /// Converts a finite [`BinaryFloat`] to its exact decimal value at the smallest nonnegative
+  /// scale that represents its binary bits without rounding.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
+  /// [`DynamicDecimalError::OutOfRange`].
+  fn from_float_exact<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError>;
+
+  /// Converts a finite [`BinaryFloat`] to the shortest decimal that uniquely identifies it in its
+  /// own format, without rounding or padding.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
+  /// [`DynamicDecimalError::OutOfRange`].
+  fn from_float_shortest<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError>;
+
+  /// Rounds the exact binary value of a finite [`BinaryFloat`] once to `scale` under `mode`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
+  /// [`DynamicDecimalError::OutOfRange`].
+  fn round_from_float<B: BinaryFloat>(
+    x: B,
+    scale: i32,
+    mode: RoundingMode,
+  ) -> Result<Self, DynamicDecimalError>;
+
+  /// Converts a finite `f64` to its exact decimal value without rounding.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
+  /// [`DynamicDecimalError::OutOfRange`].
+  fn from_f64_exact(x: f64) -> Result<Self, DynamicDecimalError>;
+
+  /// Converts a finite `f64` to the shortest decimal that uniquely identifies it in `f64`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
+  /// [`DynamicDecimalError::OutOfRange`].
+  fn from_f64_shortest(x: f64) -> Result<Self, DynamicDecimalError>;
+
+  /// Rounds the exact binary value of a finite `f64` once to `scale` under `mode`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
+  /// [`DynamicDecimalError::OutOfRange`].
+  fn round_from_f64(x: f64, scale: i32, mode: RoundingMode) -> Result<Self, DynamicDecimalError>;
 }
 
 /// An inline [`VariableScale`] decimal whose zero and one values are compile-time constants.

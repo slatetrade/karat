@@ -22,6 +22,7 @@ mod constants;
 pub(crate) mod convert;
 mod digits;
 mod division;
+pub(crate) mod dynamic;
 mod error;
 mod exceptions;
 mod format;

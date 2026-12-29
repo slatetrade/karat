@@ -10,7 +10,7 @@ use super::{
   rows::dynamic_rows, traits::sealed,
 };
 use crate::{
-  Decimal, Int, RoundingMode, Scaled, Uint, int,
+  BinaryFloat, Decimal, Int, RoundingMode, Scaled, Uint, int,
   integer::DecimalInteger,
   layout::{Layout, LayoutDigits, Storage},
   width::{Canonical, FillsRepr},
@@ -751,6 +751,44 @@ macro_rules! impl_native_dynamic {
       fn to_integer<U: DecimalInteger>(&self) -> Result<U, DynamicDecimalError> {
         Self::to_integer(self)
       }
+
+      #[inline]
+      fn from_float_exact<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError> {
+        Self::from_float_exact(x)
+      }
+
+      #[inline]
+      fn from_float_shortest<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError> {
+        Self::from_float_shortest(x)
+      }
+
+      #[inline]
+      fn round_from_float<B: BinaryFloat>(
+        x: B,
+        scale: i32,
+        mode: RoundingMode,
+      ) -> Result<Self, DynamicDecimalError> {
+        Self::round_from_float(x, scale, mode)
+      }
+
+      #[inline]
+      fn from_f64_exact(x: f64) -> Result<Self, DynamicDecimalError> {
+        Self::from_f64_exact(x)
+      }
+
+      #[inline]
+      fn from_f64_shortest(x: f64) -> Result<Self, DynamicDecimalError> {
+        Self::from_f64_shortest(x)
+      }
+
+      #[inline]
+      fn round_from_f64(
+        x: f64,
+        scale: i32,
+        mode: RoundingMode,
+      ) -> Result<Self, DynamicDecimalError> {
+        Self::round_from_f64(x, scale, mode)
+      }
     }
 
     impl<D> ConstVariableScale for DynamicDecimal<D, $repr>
@@ -1321,6 +1359,44 @@ macro_rules! impl_array_dynamic {
     #[inline]
     fn to_integer<U: DecimalInteger>(&self) -> Result<U, DynamicDecimalError> {
       Self::to_integer(self)
+    }
+
+    #[inline]
+    fn from_float_exact<F: BinaryFloat>(x: F) -> Result<Self, DynamicDecimalError> {
+      Self::from_float_exact(x)
+    }
+
+    #[inline]
+    fn from_float_shortest<F: BinaryFloat>(x: F) -> Result<Self, DynamicDecimalError> {
+      Self::from_float_shortest(x)
+    }
+
+    #[inline]
+    fn round_from_float<F: BinaryFloat>(
+      x: F,
+      scale: i32,
+      mode: RoundingMode,
+    ) -> Result<Self, DynamicDecimalError> {
+      Self::round_from_float(x, scale, mode)
+    }
+
+    #[inline]
+    fn from_f64_exact(x: f64) -> Result<Self, DynamicDecimalError> {
+      Self::from_f64_exact(x)
+    }
+
+    #[inline]
+    fn from_f64_shortest(x: f64) -> Result<Self, DynamicDecimalError> {
+      Self::from_f64_shortest(x)
+    }
+
+    #[inline]
+    fn round_from_f64(
+      x: f64,
+      scale: i32,
+      mode: RoundingMode,
+    ) -> Result<Self, DynamicDecimalError> {
+      Self::round_from_f64(x, scale, mode)
     }
   };
   (@is_signed signed) => {

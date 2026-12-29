@@ -19,6 +19,7 @@ mod div;
 mod error;
 mod exact;
 mod fixed;
+mod float;
 mod format;
 #[cfg(any(
   feature = "std",

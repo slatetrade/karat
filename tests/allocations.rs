@@ -7729,3 +7729,41 @@ fn dynamic_bigdecimal_triomphe_allocations() {
     small_bd.as_bigint_and_scale()
   );
 }
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn dynamic_decimal_float_input_allocations() {
+  use karat::{
+    DynamicDecimal, DynamicDecimalError, RoundingMode,
+    aliases::D76,
+    typenum::{U28, U76, U96, U256},
+  };
+
+  type BoxWide = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
+  type BoxU28 = DynamicDecimal<U28, Uint<U96, Box<[u32; 3]>>>;
+
+  // Inline never allocates.
+  let _ = allocates!(0, 0; D76::from_f64_exact(black_box(0.1))).unwrap();
+  assert_eq!(
+    allocates!(0, 0; D76::from_f64_exact(black_box(f64::NAN))),
+    Err(DynamicDecimalError::NotFinite)
+  );
+
+  // Fixed heap allocates only the returned storage on success and zero on failure.
+  let _ = allocates!(1, 0; BoxWide::from_f64_exact(black_box(0.1))).unwrap();
+  let _ = allocates!(1, 0; BoxWide::from_f64_shortest(black_box(1000.0))).unwrap();
+  let _ =
+    allocates!(1, 0; BoxWide::round_from_f64(black_box(1.005), 2, RoundingMode::HalfUp)).unwrap();
+  assert_eq!(
+    allocates!(0, 0; BoxWide::from_f64_exact(black_box(f64::INFINITY))),
+    Err(DynamicDecimalError::NotFinite)
+  );
+  assert_eq!(
+    allocates!(0, 0; BoxU28::from_f64_exact(black_box(0.1))),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(
+    allocates!(0, 0; BoxU28::round_from_f64(black_box(-0.25), 0, RoundingMode::Floor)),
+    Err(DynamicDecimalError::Negative)
+  );
+}
