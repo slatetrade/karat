@@ -168,7 +168,7 @@ fn wide_sparse_dense_above_16_words_against_bigint_and_fixed_parity() {
   sparse_v[19] = 1_u64 << 31;
 
   let dense_u: Vec<u64> = (0_u64..42)
-    .map(|i| u64::MAX ^ (i * 0x9e37_79b9_7f4a_7c15))
+    .map(|i| u64::MAX ^ i.wrapping_mul(0x9e37_79b9_7f4a_7c15))
     .collect();
   let dense_v: Vec<u64> = (0_u64..21).map(|i| (u64::MAX - i * 17) | 1).collect();
 
