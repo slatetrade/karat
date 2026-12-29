@@ -25,6 +25,8 @@ use super::{
   },
   traits::sealed,
 };
+#[cfg(any(feature = "std", feature = "alloc"))]
+use crate::width::{ArrayLimb, ArrayRepr};
 use crate::{
   Int, RoundingMode, Uint, int,
   integer::{ArrayInteger, FromLimbs},
@@ -612,6 +614,52 @@ dynamic_rows!(
   @arrays_with impl_heap_dynamic,
   TriompheArc, [all(feature = "triomphe", target_has_atomic = "ptr")];
 );
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+impl<D, B, L, const N: usize> DynamicDecimal<D, Int<B, Box<[L; N]>>>
+where
+  B: FillsRepr<[L; N]>,
+  L: ArrayLimb,
+  [L; N]: ArrayRepr,
+{
+  /// Overwrites this boxed decimal's limbs and scale in place with already validated parts.
+  #[inline]
+  pub(super) fn store_valid_parts(&mut self, limbs: &[L; N], scale: i32) {
+    self.coefficient.store_checked(limbs);
+    self.scale = scale;
+  }
+
+  /// Reuses `self`'s boxed allocation to publish already validated limbs and scale.
+  #[inline]
+  pub(super) fn reuse_valid_parts(self, limbs: [L; N], scale: i32) -> Self {
+    let mut boxed: Box<[L; N]> = self.coefficient.into();
+    *boxed = limbs;
+    Self::from_valid_parts(Int::from(boxed), scale)
+  }
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+impl<D, B, L, const N: usize> DynamicDecimal<D, Uint<B, Box<[L; N]>>>
+where
+  B: FillsRepr<[L; N]>,
+  L: ArrayLimb,
+  [L; N]: ArrayRepr,
+{
+  /// Overwrites this boxed decimal's limbs and scale in place with already validated parts.
+  #[inline]
+  pub(super) fn store_valid_parts(&mut self, limbs: &[L; N], scale: i32) {
+    self.coefficient.store_checked(limbs);
+    self.scale = scale;
+  }
+
+  /// Reuses `self`'s boxed allocation to publish already validated limbs and scale.
+  #[inline]
+  pub(super) fn reuse_valid_parts(self, limbs: [L; N], scale: i32) -> Self {
+    let mut boxed: Box<[L; N]> = self.coefficient.into();
+    *boxed = limbs;
+    Self::from_valid_parts(Uint::from(boxed), scale)
+  }
+}
 
 /// Boxed dynamic decimals own heap storage and therefore do not implement `Copy`.
 ///

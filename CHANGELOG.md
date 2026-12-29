@@ -310,6 +310,9 @@ FEATURES
 - `DynamicDecimal` exposes exact unsigned little-endian `u64` magnitude word access
   (`from_words_le`, `magnitude_len`, `copy_magnitude_to`) and exact capacity/storage conversions
   (`to_precision`).
+- `DynamicDecimal` implements exact `+`, `-`, `*`, `%`, signed unary `-`, and `Sum` across owned
+  and borrowed operands (plus `+=`, `-=`, `*=`, and `%=` on inline and `Box` storages), reusing
+  owned `Box` allocations on success and panicking without mutation on failure.
 
 PERFORMANCE
 

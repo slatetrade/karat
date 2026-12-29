@@ -155,6 +155,7 @@ miri_groups=(
   "9 common @dynamic_division"
   "10 common @dynamic_ticks"
   "1 common @dynamic_words"
+  "2 common @dynamic_ops"
   "4 common @gcd"
   "4 common @modular"
   "6 common @glob_import"

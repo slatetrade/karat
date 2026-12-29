@@ -24,6 +24,7 @@ mod format;
 ))]
 mod heap;
 mod mul;
+mod ops;
 mod order;
 mod parse;
 mod pow;

@@ -7360,3 +7360,165 @@ fn number_texts_and_decimal_coefficients_allocate_only_results() {
   assert!(allocates!(0, 0; BoxDec::checked_from_coefficient_le(&over_digits)).is_none());
   assert!(allocates!(0, 0; BoxScaled::checked_from_coefficient_le(&over_digits)).is_none());
 }
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn dynamic_decimal_box_and_shared_operator_allocations() {
+  use std::panic::{AssertUnwindSafe, catch_unwind};
+
+  use karat::{
+    DynamicDecimal,
+    typenum::{U28, U76, U96, U256},
+  };
+
+  type BoxWide = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
+  type BoxSmall = DynamicDecimal<U28, Int<U96, Box<[u32; 3]>>>;
+  type RcWide = DynamicDecimal<U76, Int<U256, Rc<[u64; 4]>>>;
+
+  // Owned Box left/right reuse and in-place assignments.
+  let a = black_box(BoxWide::parse("12.50").unwrap());
+  let b = black_box(BoxWide::parse("3.2").unwrap());
+  let a_ptr = a.as_repr().as_limbs().as_ptr();
+
+  let r_owned_both = allocates!(0, 1; a + b);
+  assert!(core::ptr::eq(
+    r_owned_both.as_repr().as_limbs().as_ptr(),
+    a_ptr
+  ));
+  assert_eq!(r_owned_both.to_string(), "15.70");
+
+  let c = black_box(BoxWide::parse("4.25").unwrap());
+  let d = black_box(BoxWide::parse("1.5").unwrap());
+  let c_ptr = c.as_repr().as_limbs().as_ptr();
+  let r_left = allocates!(0, 0; c - &d);
+  assert!(core::ptr::eq(r_left.as_repr().as_limbs().as_ptr(), c_ptr));
+  assert_eq!(r_left.to_string(), "2.75");
+
+  let d_ptr = d.as_repr().as_limbs().as_ptr();
+  let r_right = allocates!(0, 0; &r_left - d);
+  assert!(core::ptr::eq(r_right.as_repr().as_limbs().as_ptr(), d_ptr));
+  assert_eq!(r_right.to_string(), "1.25");
+
+  let e = black_box(BoxWide::parse("0.5").unwrap());
+  let e_ptr = e.as_repr().as_limbs().as_ptr();
+  let r_rem = allocates!(0, 0; &r_right % e);
+  assert!(core::ptr::eq(r_rem.as_repr().as_limbs().as_ptr(), e_ptr));
+  assert_eq!(r_rem.to_string(), "0.25");
+
+  let r_rem_ptr = r_rem.as_repr().as_limbs().as_ptr();
+  let r_neg = allocates!(0, 0; -r_rem);
+  assert!(core::ptr::eq(
+    r_neg.as_repr().as_limbs().as_ptr(),
+    r_rem_ptr
+  ));
+  assert_eq!(r_neg.to_string(), "-0.25");
+
+  // Borrowed Box ops allocate once on success, zero on panic.
+  let r_borrow = allocates!(1, 0; &r_left * &r_neg);
+  assert_eq!(r_borrow.to_string(), "-0.6875");
+  let r_neg_ref = allocates!(1, 0; -&r_neg);
+  assert_eq!(r_neg_ref.to_string(), "0.25");
+
+  // Box assignments reuse allocation in place.
+  let mut target = black_box(BoxWide::parse("10.0").unwrap());
+  let target_ptr = target.as_repr().as_limbs().as_ptr();
+  let step = black_box(BoxWide::parse("2.50").unwrap());
+  allocates!(0, 0; target += &step);
+  allocates!(0, 0; target -= &step);
+  allocates!(0, 0; target *= &step);
+  allocates!(0, 0; target %= &step);
+  assert!(core::ptr::eq(
+    target.as_repr().as_limbs().as_ptr(),
+    target_ptr
+  ));
+  assert_eq!(target.to_string(), "0.0000");
+
+  // Owned Box Sum reuses first item's Box; borrowed Sum allocates once; empty allocates once.
+  let s1 = black_box(BoxWide::parse("1.1").unwrap());
+  let s2 = black_box(BoxWide::parse("2.20").unwrap());
+  let s3 = black_box(BoxWide::parse("3.300").unwrap());
+  let s1_ptr = s1.as_repr().as_limbs().as_ptr();
+  let owned_sum: BoxWide = allocates!(0, 2; [s1, s2, s3].into_iter().sum());
+  assert!(core::ptr::eq(
+    owned_sum.as_repr().as_limbs().as_ptr(),
+    s1_ptr
+  ));
+  assert_eq!(owned_sum.to_string(), "6.600");
+
+  let empty_sum: BoxWide = allocates!(1, 0; core::iter::empty::<BoxWide>().sum());
+  assert_eq!(empty_sum.into_parts().1, 0);
+
+  let refs = [
+    black_box(BoxWide::parse("1.5").unwrap()),
+    black_box(BoxWide::parse("2.50").unwrap()),
+  ];
+  let ref_sum: BoxWide = allocates!(1, 0; refs.iter().sum());
+  assert_eq!(ref_sum.to_string(), "4.00");
+
+  // Failed Box ops panic without allocating, and failed assignments leave target intact.
+  let mut max28 = black_box(BoxSmall::parse(&"9".repeat(28)).unwrap());
+  let max28_ptr = max28.as_repr().as_limbs().as_ptr();
+  let one28 = black_box(BoxSmall::parse("1").unwrap());
+  let zero28 = black_box(BoxSmall::parse("0").unwrap());
+  assert_panics_without_allocating(|| &max28 + &one28);
+  assert_panics_without_allocating(|| &max28 * &max28);
+  assert_panics_without_allocating(|| &max28 % &zero28);
+  assert_panics_without_allocating(|| [&max28, &one28].into_iter().sum::<BoxSmall>());
+  assert!(catch_unwind(AssertUnwindSafe(|| max28 += &one28)).is_err());
+  assert!(core::ptr::eq(
+    max28.as_repr().as_limbs().as_ptr(),
+    max28_ptr
+  ));
+  assert_eq!(max28.to_string(), "9".repeat(28));
+
+  // Shared Rc ops always allocate a fresh result and never allocate on panic.
+  let ra = black_box(RcWide::parse("7.50").unwrap());
+  let rb = black_box(RcWide::parse("2").unwrap());
+  let r_add = allocates!(1, 0; &ra + &rb);
+  let r_add_rc: Rc<[u64; 4]> = r_add.into_parts().0.into();
+  assert!(Rc::try_unwrap(r_add_rc).is_ok());
+
+  let ra_keep = ra.clone();
+  let r_own = allocates!(1, 0; ra + &rb);
+  let r_own_rc: Rc<[u64; 4]> = r_own.into_parts().0.into();
+  assert!(Rc::try_unwrap(r_own_rc).is_ok());
+
+  let r_zero = black_box(RcWide::parse("0").unwrap());
+  assert_panics_without_allocating(|| &ra_keep % &r_zero);
+}
+
+#[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
+#[test]
+fn dynamic_decimal_arc_operator_allocations() {
+  use karat::{
+    DynamicDecimal,
+    typenum::{U76, U256},
+  };
+
+  type ArcWide = DynamicDecimal<U76, Int<U256, Arc<[u64; 4]>>>;
+  let a = black_box(ArcWide::parse("7.50").unwrap());
+  let b = black_box(ArcWide::parse("2").unwrap());
+  let r = allocates!(1, 0; &a - &b);
+  let r_arc: Arc<[u64; 4]> = r.into_parts().0.into();
+  assert!(Arc::try_unwrap(r_arc).is_ok());
+  let z = black_box(ArcWide::parse("0").unwrap());
+  assert_panics_without_allocating(|| &a % &z);
+}
+
+#[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+#[test]
+fn dynamic_decimal_triomphe_operator_allocations() {
+  use karat::{
+    DynamicDecimal,
+    typenum::{U76, U256},
+  };
+
+  type TriWide = DynamicDecimal<U76, Int<U256, TriompheArc<[u64; 4]>>>;
+  let a = black_box(TriWide::parse("7.50").unwrap());
+  let b = black_box(TriWide::parse("2").unwrap());
+  let r = allocates!(1, 0; &a * &b);
+  let r_arc: TriompheArc<[u64; 4]> = r.into_parts().0.into();
+  assert!(TriompheArc::try_unwrap(r_arc).is_ok());
+  let z = black_box(TriWide::parse("0").unwrap());
+  assert_panics_without_allocating(|| &a % &z);
+}
