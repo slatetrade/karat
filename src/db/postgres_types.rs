@@ -3,9 +3,9 @@
 //! Covers both `postgres` and `tokio-postgres` across all inline and heap storages (`Box`, `Rc`,
 //! `Arc`, and `triomphe::Arc`):
 //!
-//! - [`Decimal`], [`Scaled`], and [`Rounded`]: binary PostgreSQL `NUMERIC` (and `NUMERIC[]` via
-//!   `postgres-types`'s blanket `Vec` / slice support). [`Rounded`] also reads `REAL` and
-//!   `DOUBLE PRECISION`, by the shortest text of the float.
+//! - [`Decimal`], [`Scaled`], [`Rounded`], and fixed-width [`DynamicDecimal`]: binary PostgreSQL
+//!   `NUMERIC` (and `NUMERIC[]` via `postgres-types`'s blanket `Vec` / slice support). [`Rounded`]
+//!   also reads `REAL` and `DOUBLE PRECISION`, by the shortest text of the float.
 //! - [`FixedBytes`], [`FixedHash`], and [`FixedBits`]: binary PostgreSQL `BYTEA` (and `BYTEA[]`),
 //!   encoded as exact `BYTES` big-endian wire bytes with strict length and unused high-bit
 //!   validation on decode.
@@ -30,15 +30,18 @@ use super::{
   bytes::{read_bits, read_seq},
   float::FitsReal,
   number::FromNumber,
+  pg_numeric::dynamic::{decode_dynamic, with_dynamic_wire},
   pg_wire::{
     PgNumeric, binary_number, encode_decimal, encode_integer, encode_scaled, encode_signed,
   },
   sealed::FitsCoefficient,
 };
 use crate::{
-  BinaryFloat, BytesRepr, Decimal, FitsBits, FitsBytes, FixedBits, FixedBytes, FixedHash, Float,
-  FloatLayout, FloatRepr, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint,
-  NonZeroUintRepr, Rounded, RoundingPolicy, Saturating, Scaled, Storage, Uint, UintRepr, Wrapping,
+  BinaryFloat, BytesRepr, Decimal, DynamicDecimal, FitsBits, FitsBytes, FixedBits, FixedBytes,
+  FixedHash, Float, FloatLayout, FloatRepr, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr,
+  NonZeroUint, NonZeroUintRepr, Rounded, RoundingPolicy, Saturating, Scaled, Storage, Uint,
+  UintRepr, VariableScale, Wrapping,
+  decimal::FixedRow,
   integer::{Parts, byte_count},
   layout::Token,
 };
@@ -253,6 +256,61 @@ where
       return Err(Box::new(WrongType::new::<Self>(ty.clone())));
     }
     self.as_inner().to_sql(ty, out)
+  }
+
+  #[inline]
+  fn accepts(ty: &Type) -> bool {
+    *ty == Type::NUMERIC
+  }
+
+  impl_to_sql_checked!();
+}
+
+// ============================================================================
+// Fixed-width `DynamicDecimal<D, R>` (`Type::NUMERIC`)
+// ============================================================================
+
+#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
+impl<'a, D, R> FromSql<'a> for DynamicDecimal<D, R>
+where
+  Self: VariableScale + FixedRow,
+{
+  /// Decodes a PostgreSQL binary `NUMERIC` payload into a fixed-width dynamic decimal, preserving
+  /// both the exact coefficient and display scale without rounding.
+  ///
+  /// Rejects any column type other than `NUMERIC` with [`WrongType`] before inspecting the
+  /// payload, and reports framing, sign, special-value, or capacity failures as [`DbError`].
+  #[inline]
+  fn from_sql(ty: &Type, raw: &'a [u8]) -> SqlResult<Self> {
+    if *ty != Type::NUMERIC {
+      return Err(Box::new(WrongType::new::<Self>(ty.clone())));
+    }
+    decode_dynamic(raw).map_err(box_err)
+  }
+
+  #[inline]
+  fn accepts(ty: &Type) -> bool {
+    *ty == Type::NUMERIC
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
+impl<D, R> ToSql for DynamicDecimal<D, R>
+where
+  Self: VariableScale + FixedRow,
+{
+  /// Encodes this dynamic decimal as a canonical PostgreSQL binary `NUMERIC` value, preserving its
+  /// exact coefficient and scale (`0..=16383`) without rounding.
+  ///
+  /// Rejects any column type other than `NUMERIC` with [`WrongType`], negative scales with
+  /// [`DbError::Scale`], and scales above `16383` with [`DbError::ScaleTooLarge`] before reserving
+  /// or writing to `out`.
+  #[inline]
+  fn to_sql(&self, ty: &Type, out: &mut BytesMut) -> SqlResult<IsNull> {
+    if *ty != Type::NUMERIC {
+      return Err(Box::new(WrongType::new::<Self>(ty.clone())));
+    }
+    with_dynamic_wire(self, |numeric| write_numeric(numeric, out)).map_err(box_err)
   }
 
   #[inline]

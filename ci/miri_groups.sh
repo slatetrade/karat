@@ -126,6 +126,7 @@ miri_groups=(
   "1 db db::tests::diesel_mysql"
   "1 db db::tests::diesel_postgres"
   "1 db db::tests::number"
+  "1 db @dynamic_pg"
   "1 db @postgres_types decimal_exact_wire_vectors heap_storages_postgres_types triomphe_storages_postgres_types"
 
   "2 common aliases::tests"

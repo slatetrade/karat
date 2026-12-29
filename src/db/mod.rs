@@ -59,6 +59,7 @@
 //! | Type | Writes | Reads |
 //! |---|---|---|
 //! | [`Decimal`](crate::Decimal), [`Scaled`](crate::Scaled) | `NUMERIC` | `NUMERIC` |
+//! | [`DynamicDecimal`](crate::DynamicDecimal) (`postgres-types`) | `NUMERIC` (scale `0..=16383`) | `NUMERIC` |
 //! | [`Rounded`](crate::Rounded) | `NUMERIC` | `NUMERIC`, `REAL` and `DOUBLE PRECISION`, rounded once |
 //! | [`Uint`](crate::Uint) to 63 bits, [`Int`](crate::Int) to 64 | `NUMERIC`, `BIGINT`, `INTEGER` to 31 bits (signed 32), `SMALLINT` to 15 (signed 16) | the same four, a `NUMERIC` without a fraction |
 //! | wider integers | `NUMERIC` | the same four |
@@ -105,6 +106,13 @@
 //!   writes every fraction digit of its type, and a `Scaled` keeps its scale, to 16383, in a column
 //!   without one. A scale below the number of the value's own fraction digits is written as that
 //!   number, so 1.25 at the scale 0 reads back at the scale 2.
+//! - Through `postgres-types`, a fixed-width [`DynamicDecimal`](crate::DynamicDecimal) writes and
+//!   reads its exact `(coefficient, scale)` pair in `NUMERIC` (and `NUMERIC[]` / `Option`), with
+//!   scales in `0..=16383` (negative scales fail with [`DbError::Scale`] and scales above `16383`
+//!   with [`DbError::ScaleTooLarge`]). The client codec preserves trailing zeros verbatim, so an
+//!   unscaled `NUMERIC` column round-trips `12.3400` and `0.00` with identical parts; a column
+//!   declared with a scale, such as `NUMERIC(10, 2)`, still imposes that scale on the server when
+//!   written, rounding finer values without error and padding coarser ones on read.
 //! - PostgreSQL rounds a value to the scale of the column when it is written, without an error:
 //!   1.005 becomes 1.01 in `NUMERIC(10, 2)`. Give the column the scale of the type.
 //! - A quotient, `avg` included, is rounded by the server and reads without an error where the type

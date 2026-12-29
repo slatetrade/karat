@@ -6,11 +6,11 @@
 use core::fmt::Debug;
 
 use karat::{
-  Decimal, HalfEven, Rounded, Scaled, Uint,
-  aliases::{f16, f128},
+  Decimal, DynamicDecimal, HalfEven, Rounded, Scaled, Uint,
+  aliases::{D18, f16, f128},
   db::{CanonicalText, Coefficient, DbError, OrderedBytes},
   f80,
-  typenum::{U8, U11, U64},
+  typenum::{U2, U8, U11, U18, U64},
   u63,
 };
 use karat_db_tests::{Form, Price, Small, numbered, postgres_column, tables};
@@ -163,6 +163,125 @@ fn a_coefficient_beside_a_sum_needs_a_cast() {
   let hundred = Coefficient::<Small>::of("100");
   let above = "SELECT sum(a) > ? FROM t";
   assert_wrong_type(one::<Option<bool>>(client, above, &[&hundred]));
+}
+
+#[test]
+fn dynamic_decimal_round_trip_and_errors() {
+  type D2 = DynamicDecimal<U2, i8>;
+  type U18Dec = DynamicDecimal<U18, u64>;
+
+  let client = &mut connect();
+  client
+    .batch_execute(
+      "CREATE TEMPORARY TABLE dyn_num \
+       (id integer, v numeric, arr numeric[], fixed_col numeric(10, 2), \
+        i integer, r real, d double precision, t text, y bytea)",
+    )
+    .unwrap();
+
+  let p1234 = D18::from_parts(123_400, 4).unwrap();
+  let z00 = D18::from_parts(0, 2).unwrap();
+  let neg = D18::from_parts(-500, 4).unwrap();
+  let k10000 = D18::from_parts(1_000_000, 2).unwrap();
+  let list = vec![Some(p1234), None, Some(z00), Some(neg)];
+
+  client
+    .execute(
+      "INSERT INTO dyn_num (id, v, arr, fixed_col) VALUES ($1, $2, $3, $4)",
+      &[&1_i32, &p1234, &list, &p1234],
+    )
+    .unwrap();
+  client
+    .execute(
+      "INSERT INTO dyn_num (id, v, arr, fixed_col) VALUES ($1, $2, $3, $4)",
+      &[&2_i32, &z00, &Option::<Vec<Option<D18>>>::None, &z00],
+    )
+    .unwrap();
+  client
+    .execute(
+      "INSERT INTO dyn_num (id, v, arr, fixed_col) VALUES ($1, $2, $3, $4)",
+      &[&3_i32, &k10000, &vec![Some(k10000)], &k10000],
+    )
+    .unwrap();
+
+  // Unscaled NUMERIC preserves exact coefficient and display scale (including trailing zeros).
+  let v1: D18 = one(client, "SELECT v FROM dyn_num WHERE id = 1", &[]).unwrap();
+  let v2: D18 = one(client, "SELECT v FROM dyn_num WHERE id = 2", &[]).unwrap();
+  let v3: D18 = one(client, "SELECT v FROM dyn_num WHERE id = 3", &[]).unwrap();
+  assert_eq!(v1.into_parts(), (123_400, 4));
+  assert_eq!(v2.into_parts(), (0, 2));
+  assert_eq!(v3.into_parts(), (1_000_000, 2));
+
+  // Nullable NUMERIC[] preserves each element's exact pair and NULL entries.
+  let arr1: Vec<Option<D18>> = one(client, "SELECT arr FROM dyn_num WHERE id = 1", &[]).unwrap();
+  assert_eq!(arr1.len(), 4);
+  assert_eq!(arr1[0].unwrap().into_parts(), (123_400, 4));
+  assert_eq!(arr1[1], None);
+  assert_eq!(arr1[2].unwrap().into_parts(), (0, 2));
+  assert_eq!(arr1[3].unwrap().into_parts(), (-500, 4));
+
+  // A column declared NUMERIC(10, 2) imposes scale 2 on the server.
+  let f1: D18 = one(client, "SELECT fixed_col FROM dyn_num WHERE id = 1", &[]).unwrap();
+  assert_eq!(f1.into_parts(), (1234, 2));
+
+  // NULL into bare D18 yields driver WasNull; Option reads None.
+  assert_unexpected_null(one::<D18>(client, "SELECT NULL::numeric", &[]));
+  assert_eq!(
+    one::<Option<D18>>(client, "SELECT NULL::numeric", &[]).unwrap(),
+    None
+  );
+
+  // Type mismatches on read and write are refused with WrongType.
+  for sql in [
+    "SELECT 1::integer",
+    "SELECT 1::bigint",
+    "SELECT 1.5::real",
+    "SELECT 1.5::double precision",
+    "SELECT '12.3400'::text",
+    "SELECT '\\x00'::bytea",
+  ] {
+    assert_type_refused::<D18>(client, sql);
+  }
+  for col in ["i", "r", "d", "t", "y"] {
+    let sql = format!("INSERT INTO dyn_num ({col}) VALUES ($1)");
+    assert_wrong_type(client.execute(&sql, &[&p1234]));
+  }
+
+  // Server values that fail codec checks surface DbError through DbError::find.
+  assert_eq!(
+    unread(one::<D18>(client, "SELECT 'NaN'::numeric", &[])),
+    DbError::NotANumber
+  );
+  assert_eq!(
+    unread(one::<D18>(client, "SELECT 'Infinity'::numeric", &[])),
+    DbError::Infinity
+  );
+  assert_eq!(
+    unread(one::<D18>(client, "SELECT '-Infinity'::numeric", &[])),
+    DbError::Infinity
+  );
+  assert_eq!(
+    unread(one::<D2>(client, "SELECT 100::numeric", &[])),
+    DbError::OutOfRange
+  );
+  assert_eq!(
+    unread(one::<U18Dec>(client, "SELECT -1.25::numeric", &[])),
+    DbError::Negative
+  );
+  assert_eq!(
+    unread(client.execute(
+      "INSERT INTO dyn_num (v) VALUES ($1)",
+      &[&D18::from_parts(1, -1).unwrap()],
+    )),
+    DbError::Scale
+  );
+  assert_eq!(
+    unread(client.execute(
+      "INSERT INTO dyn_num (v) VALUES ($1)",
+      &[&D18::from_parts(1, 16_384).unwrap()],
+    )),
+    DbError::ScaleTooLarge
+  );
 }
 
 // 19 digits are read, as a sum can have them, and never written.

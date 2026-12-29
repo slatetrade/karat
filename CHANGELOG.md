@@ -335,6 +335,9 @@ FEATURES
   deserializes only from strings across all formats with redacted errors; with `num-traits`,
   `DynamicDecimal` implements `One`, `ConstOne` (inline rows), `CheckedAdd`, `CheckedSub`,
   `CheckedMul`, `CheckedRem`, and `CheckedNeg` (signed rows).
+- With the `postgres-types` feature, fixed-width `DynamicDecimal` implements `FromSql` and `ToSql`
+  for PostgreSQL binary `NUMERIC` (and `NUMERIC[]` / `Option`), preserving exact coefficients and
+  scales in `0..=16383` without rounding.
 
 PERFORMANCE
 
