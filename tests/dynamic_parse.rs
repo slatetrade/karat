@@ -1,5 +1,3 @@
-use core::str::FromStr;
-
 use karat::{
   DecimalLimits, DynamicDecimal, DynamicDecimalError, Int, Uint,
   aliases::{D18, D38, D76, D307},

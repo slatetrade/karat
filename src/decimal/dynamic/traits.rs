@@ -3,9 +3,17 @@ use core::{cmp::Ordering, fmt, hash::Hash, str::FromStr};
 use super::{DecimalLimits, DynamicDecimalError};
 
 pub(super) mod sealed {
+  use core::fmt::{self, Formatter};
+
+  /// Internal exponent-formatting hook implemented for every validated dynamic decimal row.
+  pub trait DynamicExp {
+    /// Formats `self` in scientific or engineering notation with `marker` (`b'e'` or `b'E'`).
+    fn fmt_exp(&self, f: &mut Formatter<'_>, marker: u8) -> fmt::Result;
+  }
+
   /// Seals [`VariableScale`](super::VariableScale) and
   /// [`ConstVariableScale`](super::ConstVariableScale) to validated dynamic decimal rows.
-  pub trait Sealed {}
+  pub trait Sealed: DynamicExp {}
 }
 
 /// A finite decimal number whose scale is carried at run time alongside a bounded integer

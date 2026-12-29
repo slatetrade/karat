@@ -15,11 +15,12 @@ use triomphe::Arc as TriompheArc;
 use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
 
 use super::{
-  DynamicDecimal,
+  DynamicDecimal, VariableScale,
   rows::dynamic_rows,
   storage::{
     load_signed_u32_small, load_signed_u64_small, load_unsigned_u32_small, load_unsigned_u64_small,
   },
+  traits::sealed,
 };
 #[cfg(any(
   feature = "std",
@@ -240,6 +241,30 @@ where
   }
 }
 
+impl<D, R> fmt::LowerExp for DynamicDecimal<D, R>
+where
+  Self: VariableScale,
+{
+  /// Writes scientific notation with `e`, or engineering notation with `{:#e}`, keeping all
+  /// coefficient digits including trailing zeros.
+  #[inline]
+  fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    sealed::DynamicExp::fmt_exp(self, f, b'e')
+  }
+}
+
+impl<D, R> fmt::UpperExp for DynamicDecimal<D, R>
+where
+  Self: VariableScale,
+{
+  /// Writes scientific notation with `E`, or engineering notation with `{:#E}`, keeping all
+  /// coefficient digits including trailing zeros.
+  #[inline]
+  fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    sealed::DynamicExp::fmt_exp(self, f, b'E')
+  }
+}
+
 macro_rules! impl_native_format {
   ($($sign:ident, $repr:ident, $bits:literal, $cap:ident;)+) => {$(
     impl<D> fmt::Display for DynamicDecimal<D, $repr>
@@ -252,23 +277,13 @@ macro_rules! impl_native_format {
       }
     }
 
-    impl<D> fmt::LowerExp for DynamicDecimal<D, $repr>
+    impl<D> sealed::DynamicExp for DynamicDecimal<D, $repr>
     where
       (D, U0): Layout<$repr>,
     {
-      fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+      fn fmt_exp(&self, f: &mut Formatter<'_>, marker: u8) -> fmt::Result {
         let (negative, magnitude) = impl_native_format!(@load $sign self.coefficient);
-        write_u128(f, negative, magnitude, self.scale, Some(b'e'))
-      }
-    }
-
-    impl<D> fmt::UpperExp for DynamicDecimal<D, $repr>
-    where
-      (D, U0): Layout<$repr>,
-    {
-      fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let (negative, magnitude) = impl_native_format!(@load $sign self.coefficient);
-        write_u128(f, negative, magnitude, self.scale, Some(b'E'))
+        write_u128(f, negative, magnitude, self.scale, Some(marker))
       }
     }
   )+};
@@ -304,28 +319,15 @@ macro_rules! impl_array_format {
       }
     }
 
-    impl<D, B> fmt::LowerExp for DynamicDecimal<D, $int<B, [$limb; $n]>>
+    impl<D, B> sealed::DynamicExp for DynamicDecimal<D, $int<B, [$limb; $n]>>
     where
       B: FillsRepr<[$limb; $n]>,
       (D, U0): Layout<$int<B, [$limb; $n]>>,
     {
-      fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+      fn fmt_exp(&self, f: &mut Formatter<'_>, marker: u8) -> fmt::Result {
         impl_array_format!(
           @write $tier, $sign, $limb, $bits, $n, $cap,
-          f, self.coefficient.as_limbs(), self.scale, Some(b'e')
-        )
-      }
-    }
-
-    impl<D, B> fmt::UpperExp for DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, [$limb; $n]>>,
-    {
-      fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        impl_array_format!(
-          @write $tier, $sign, $limb, $bits, $n, $cap,
-          f, self.coefficient.as_limbs(), self.scale, Some(b'E')
+          f, self.coefficient.as_limbs(), self.scale, Some(marker)
         )
       }
     }
@@ -347,28 +349,15 @@ macro_rules! impl_array_format {
       }
     }
 
-    impl<D, B> fmt::LowerExp for DynamicDecimal<D, $int<B, [$limb; $n]>>
+    impl<D, B> sealed::DynamicExp for DynamicDecimal<D, $int<B, [$limb; $n]>>
     where
       B: FillsRepr<[$limb; $n]>,
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
     {
-      fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+      fn fmt_exp(&self, f: &mut Formatter<'_>, marker: u8) -> fmt::Result {
         impl_array_format!(
           @write $tier, $sign, $limb, $bits, $n, $cap,
-          f, self.coefficient.as_limbs(), self.scale, Some(b'e')
-        )
-      }
-    }
-
-    impl<D, B> fmt::UpperExp for DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        impl_array_format!(
-          @write $tier, $sign, $limb, $bits, $n, $cap,
-          f, self.coefficient.as_limbs(), self.scale, Some(b'E')
+          f, self.coefficient.as_limbs(), self.scale, Some(marker)
         )
       }
     }
@@ -464,30 +453,15 @@ macro_rules! impl_heap_format {
       }
     }
 
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> fmt::LowerExp for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
+    impl<D, B> sealed::DynamicExp for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
     where
       B: FillsRepr<[$limb; $n]>,
       (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
     {
-      fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+      fn fmt_exp(&self, f: &mut Formatter<'_>, marker: u8) -> fmt::Result {
         let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
         impl_array_format!(
-          @write $tier, $sign, $limb, $bits, $n, $cap, f, limbs, self.scale, Some(b'e')
-        )
-      }
-    }
-
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> fmt::UpperExp for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
-    {
-      fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-        impl_array_format!(
-          @write $tier, $sign, $limb, $bits, $n, $cap, f, limbs, self.scale, Some(b'E')
+          @write $tier, $sign, $limb, $bits, $n, $cap, f, limbs, self.scale, Some(marker)
         )
       }
     }
@@ -508,30 +482,15 @@ macro_rules! impl_heap_format {
       }
     }
 
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> fmt::LowerExp for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
+    impl<D, B> sealed::DynamicExp for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
     where
       B: FillsRepr<[$limb; $n]>,
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
     {
-      fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+      fn fmt_exp(&self, f: &mut Formatter<'_>, marker: u8) -> fmt::Result {
         let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
         impl_array_format!(
-          @write $tier, $sign, $limb, $bits, $n, $cap, f, limbs, self.scale, Some(b'e')
-        )
-      }
-    }
-
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> fmt::UpperExp for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-        impl_array_format!(
-          @write $tier, $sign, $limb, $bits, $n, $cap, f, limbs, self.scale, Some(b'E')
+          @write $tier, $sign, $limb, $bits, $n, $cap, f, limbs, self.scale, Some(marker)
         )
       }
     }
