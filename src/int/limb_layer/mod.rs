@@ -16614,21 +16614,24 @@ macro_rules! limb_layer {
               extend_assign(acc, bits, SIGNED);
               return;
             }
-            let a = operand_view(acc, SIGNED);
-            if a.is_one() {
+            let (a_is_one, a_neg, a_pow2) = {
+              let a = operand_view(&*acc, SIGNED);
+              (a.is_one(), a.neg, a.exponent_of_two())
+            };
+            if a_is_one {
               clear(acc);
               if N > 0 {
                 acc[0] = 1;
               }
-              if a.neg && (exp & 1 != 0) {
+              if a_neg && (exp & 1 != 0) {
                 negate_in_place(acc);
               }
               extend_assign(acc, bits, SIGNED);
               return;
             }
-            if let Some(k) = a.exponent_of_two() {
+            if let Some(k) = a_pow2 {
               let bit = (k as u64).saturating_mul(exp as u64);
-              let negative = a.neg && (exp & 1 != 0);
+              let negative = a_neg && (exp & 1 != 0);
               clear(acc);
               if bit < bits as u64 {
                 set_bit_assign(acc, bit as u32, true, bits, SIGNED);
