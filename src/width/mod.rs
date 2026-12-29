@@ -547,16 +547,16 @@ mod sealed {
       mut iter: I,
       bits: u32,
       mode: AssignMode,
-      token: Token,
+      _: Token,
     ) -> Self {
       let Some(mut acc) = iter.next() else {
-        return Self::zero(token);
+        return Self::zero(Token::new());
       };
       for value in iter {
         match mode {
-          AssignMode::Forward => acc.forward_add_assign_bits(&value, bits, token),
-          AssignMode::Wrapping => acc.wrapping_add_assign_bits(&value, bits, token),
-          AssignMode::Saturating => acc.saturating_add_assign_bits(&value, bits, token),
+          AssignMode::Forward => acc.forward_add_assign(&value, bits, Token::new()),
+          AssignMode::Wrapping => acc.wrapping_add_assign_bits(&value, bits, Token::new()),
+          AssignMode::Saturating => acc.saturating_add_assign_bits(&value, bits, Token::new()),
         }
       }
       acc
@@ -569,20 +569,20 @@ mod sealed {
       mut iter: I,
       bits: u32,
       mode: AssignMode,
-      token: Token,
+      _: Token,
     ) -> Self
     where
       Self: 'a,
     {
       let Some(first) = iter.next() else {
-        return Self::zero(token);
+        return Self::zero(Token::new());
       };
-      let mut acc = Self::from_inline(first.inline(Token::new()), token);
+      let mut acc = Self::from_inline(first.inline(Token::new()), Token::new());
       for value in iter {
         match mode {
-          AssignMode::Forward => acc.forward_add_assign_bits(value, bits, token),
-          AssignMode::Wrapping => acc.wrapping_add_assign_bits(value, bits, token),
-          AssignMode::Saturating => acc.saturating_add_assign_bits(value, bits, token),
+          AssignMode::Forward => acc.forward_add_assign(value, bits, Token::new()),
+          AssignMode::Wrapping => acc.wrapping_add_assign_bits(value, bits, Token::new()),
+          AssignMode::Saturating => acc.saturating_add_assign_bits(value, bits, Token::new()),
         }
       }
       acc
@@ -598,10 +598,11 @@ mod sealed {
       token: Token,
     ) -> Self {
       let Some(mut acc) = iter.next() else {
-        return Self::one_value(token);
+        return Self::one_value(Token::new());
       };
+      let heap = token.place().is_heap();
       for value in iter {
-        acc.mul_assign_bits(&value, bits, mode, token);
+        acc.mul_assign_bits(&value, bits, mode, Token::with_heap(heap));
       }
       acc
     }
@@ -619,11 +620,12 @@ mod sealed {
       Self: 'a,
     {
       let Some(first) = iter.next() else {
-        return Self::one_value(token);
+        return Self::one_value(Token::new());
       };
-      let mut acc = Self::from_inline(first.inline(Token::new()), token);
+      let mut acc = Self::from_inline(first.inline(Token::new()), Token::new());
+      let heap = token.place().is_heap();
       for value in iter {
-        acc.mul_assign_bits(value, bits, mode, token);
+        acc.mul_assign_bits(value, bits, mode, Token::with_heap(heap));
       }
       acc
     }
@@ -1755,16 +1757,16 @@ mod sealed {
       mut iter: I,
       bits: u32,
       mode: AssignMode,
-      token: Token,
+      _: Token,
     ) -> Self {
       let Some(mut acc) = iter.next() else {
-        return Self::zero(token);
+        return Self::zero(Token::new());
       };
       for value in iter {
         match mode {
-          AssignMode::Forward => acc.forward_add_assign_bits(&value, bits, token),
-          AssignMode::Wrapping => acc.wrapping_add_assign_bits(&value, bits, token),
-          AssignMode::Saturating => acc.saturating_add_assign_bits(&value, bits, token),
+          AssignMode::Forward => acc.forward_add_assign(&value, bits, Token::new()),
+          AssignMode::Wrapping => acc.wrapping_add_assign_bits(&value, bits, Token::new()),
+          AssignMode::Saturating => acc.saturating_add_assign_bits(&value, bits, Token::new()),
         }
       }
       acc
@@ -1777,20 +1779,20 @@ mod sealed {
       mut iter: I,
       bits: u32,
       mode: AssignMode,
-      token: Token,
+      _: Token,
     ) -> Self
     where
       Self: 'a,
     {
       let Some(first) = iter.next() else {
-        return Self::zero(token);
+        return Self::zero(Token::new());
       };
-      let mut acc = Self::from_inline(first.inline(Token::new()), token);
+      let mut acc = Self::from_inline(first.inline(Token::new()), Token::new());
       for value in iter {
         match mode {
-          AssignMode::Forward => acc.forward_add_assign_bits(value, bits, token),
-          AssignMode::Wrapping => acc.wrapping_add_assign_bits(value, bits, token),
-          AssignMode::Saturating => acc.saturating_add_assign_bits(value, bits, token),
+          AssignMode::Forward => acc.forward_add_assign(value, bits, Token::new()),
+          AssignMode::Wrapping => acc.wrapping_add_assign_bits(value, bits, Token::new()),
+          AssignMode::Saturating => acc.saturating_add_assign_bits(value, bits, Token::new()),
         }
       }
       acc
@@ -1806,10 +1808,11 @@ mod sealed {
       token: Token,
     ) -> Self {
       let Some(mut acc) = iter.next() else {
-        return Self::one_value(token);
+        return Self::one_value(Token::new());
       };
+      let heap = token.place().is_heap();
       for value in iter {
-        acc.mul_assign_bits(&value, bits, mode, token);
+        acc.mul_assign_bits(&value, bits, mode, Token::with_heap(heap));
       }
       acc
     }
@@ -1827,11 +1830,12 @@ mod sealed {
       Self: 'a,
     {
       let Some(first) = iter.next() else {
-        return Self::one_value(token);
+        return Self::one_value(Token::new());
       };
-      let mut acc = Self::from_inline(first.inline(Token::new()), token);
+      let mut acc = Self::from_inline(first.inline(Token::new()), Token::new());
+      let heap = token.place().is_heap();
       for value in iter {
-        acc.mul_assign_bits(value, bits, mode, token);
+        acc.mul_assign_bits(value, bits, mode, Token::with_heap(heap));
       }
       acc
     }

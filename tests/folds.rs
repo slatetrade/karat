@@ -810,7 +810,7 @@ fn partial_and_narrow_widths_match_bigint() {
   assert_eq!(
     [
       Saturating(I2Arr::max_value()),
-      Saturating(I2Arr::from(-2i8))
+      Saturating(I2Arr::checked_from_limbs([(-2i8).cast_unsigned()]).unwrap())
     ]
     .iter()
     .product::<Saturating<I2Arr>>()
@@ -822,16 +822,18 @@ fn partial_and_narrow_widths_match_bigint() {
   {
     type U7Arr = Uint<U7, [u8; 1]>;
     type I7Arr = Int<U7, [u8; 1]>;
+    let u7 = |v: u8| U7Arr::checked_from_limbs([v]).unwrap();
+    let i7 = |v: i8| I7Arr::checked_from_limbs([v.cast_unsigned()]).unwrap();
     let checks = overflow_checks_enabled();
     assert_eq!(
-      [Wrapping(U7Arr::from(20u8)), Wrapping(U7Arr::from(9u8))]
+      [Wrapping(u7(20)), Wrapping(u7(9))]
         .iter()
         .product::<Wrapping<U7Arr>>()
         .0,
-      U7Arr::from(52u8)
+      u7(52)
     );
     assert_eq!(
-      [Saturating(I7Arr::from(16i8)), Saturating(I7Arr::from(-4i8))]
+      [Saturating(i7(16)), Saturating(i7(-4))]
         .iter()
         .product::<Saturating<I7Arr>>()
         .0,
@@ -840,54 +842,46 @@ fn partial_and_narrow_widths_match_bigint() {
     assert_eq!(
       [
         Saturating(I7Arr::max_value()),
-        Saturating(I7Arr::from(2i8)),
-        Saturating(I7Arr::from(-1i8))
+        Saturating(i7(2)),
+        Saturating(i7(-1))
       ]
       .iter()
       .product::<Saturating<I7Arr>>()
       .0,
-      I7Arr::from(-63i8)
+      i7(-63)
     );
     assert_eq!(
-      [
-        Wrapping(I7Arr::from(-16i8)),
-        Wrapping(I7Arr::from(5i8)),
-        Wrapping(I7Arr::from(-3i8))
-      ]
-      .iter()
-      .product::<Wrapping<I7Arr>>()
-      .0,
-      I7Arr::from(-16i8)
+      [Wrapping(i7(-16)), Wrapping(i7(5)), Wrapping(i7(-3))]
+        .iter()
+        .product::<Wrapping<I7Arr>>()
+        .0,
+      i7(-16)
     );
     assert_forward_result(
       checks,
-      || {
-        [I7Arr::min_value(), I7Arr::from(-1i8)]
-          .iter()
-          .product::<I7Arr>()
-      },
+      || [I7Arr::min_value(), i7(-1)].iter().product::<I7Arr>(),
       I7Arr::min_value(),
       true,
     );
 
     type U12Arr = Uint<U12, [u16; 1]>;
     type I12Arr = Int<U12, [u16; 1]>;
+    let u12 = |v: u16| U12Arr::checked_from_limbs([v]).unwrap();
+    let i12 = |v: i16| I12Arr::checked_from_limbs([v.cast_unsigned()]).unwrap();
     assert_eq!(
-      [U12Arr::from(3u16), U12Arr::from(5u16), U12Arr::from(7u16)]
-        .iter()
-        .product::<U12Arr>(),
-      U12Arr::from(105u16)
+      [u12(3), u12(5), u12(7)].iter().product::<U12Arr>(),
+      u12(105)
     );
     assert_eq!(
       [
         Saturating(I12Arr::max_value()),
-        Saturating(I12Arr::from(10i16)),
-        Saturating(I12Arr::from(-5i16))
+        Saturating(i12(10)),
+        Saturating(i12(-5))
       ]
       .iter()
       .sum::<Saturating<I12Arr>>()
       .0,
-      I12Arr::from(2042i16)
+      i12(2042)
     );
   }
 

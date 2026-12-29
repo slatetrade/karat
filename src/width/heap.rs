@@ -3837,18 +3837,19 @@ macro_rules! heap_storage {
     where
       Self: 'a,
     {
-      if const { size_of::<[L; N]>() <= LINEAR_INLINE_BYTES && stages_box::<[L; N]>() } {
+      if const { size_of::<[L; N]>() <= LINEAR_INLINE_BYTES } {
         let Some(first) = iter.next() else {
-          return <Self as $core>::one_value(token);
+          return <Self as $core>::one_value(Token::new());
         };
         let mut acc: [L; N] = *<Self as Borrow<[L; N]>>::borrow(first);
+        let heap = token.place().is_heap();
         for value in iter {
           <[L; N] as $core>::mul_assign_bits(
             &mut acc,
             <Self as Borrow<[L; N]>>::borrow(value),
             bits,
             mode,
-            token,
+            Token::with_heap(heap),
           );
         }
         return Box::new(acc);
@@ -3858,7 +3859,7 @@ macro_rules! heap_storage {
         bits,
         mode,
         token.place(),
-        || <Self as $core>::one_value(token),
+        || <Self as $core>::one_value(Token::new()),
         $zero,
         heap_storage!(@payload_mut in_place),
       )
@@ -3963,7 +3964,7 @@ macro_rules! heap_storage {
         bits,
         mode,
         token.place(),
-        || <Self as $core>::one_value(token),
+        || <Self as $core>::one_value(Token::new()),
         $zero,
         heap_storage!(@payload_mut shared),
       )
@@ -3985,7 +3986,7 @@ macro_rules! heap_storage {
         bits,
         mode,
         token.place(),
-        || <Self as $core>::one_value(token),
+        || <Self as $core>::one_value(Token::new()),
         $zero,
         heap_storage!(@payload_mut shared),
       )
