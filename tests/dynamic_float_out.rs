@@ -540,10 +540,11 @@ fn canonical_f64_f32_f80_and_f128_outputs() {
     Ok(v) => v,
     Err(_) => panic!("valid"),
   };
-  const C_POINT_ONE: Compact28 = match Compact28::from_parts(Int::from_limbs([10, 0, 0]), 2) {
-    Ok(v) => v,
-    Err(_) => panic!("valid"),
-  };
+  const C_POINT_ONE: Compact28 =
+    match Compact28::from_parts(Int::<U96, [u32; 3]>::from_limbs([10, 0, 0]), 2) {
+      Ok(v) => v,
+      Err(_) => panic!("valid"),
+    };
   const C_EXACT_OUT: Result<f64, DynamicDecimalError> = C_HALF.to_f64_exact();
   const C_SHORT_OUT: Result<f64, DynamicDecimalError> = C_POINT_ONE.to_f64_shortest();
   const C_EXACT_FAIL: Result<f64, DynamicDecimalError> = C_POINT_ONE.to_f64_exact();

@@ -189,7 +189,10 @@ fn decimal_to_parts<T: VariableScale>(value: &T) -> (bool, BigUint, i32) {
   (value.is_negative(), mag, value.scale())
 }
 
-fn check_exact_and_round<B: BinaryFloat>(x: B, decoded: Decoded, scales: &[i32]) {
+fn check_exact_and_round<B: BinaryFloat>(x: B, decoded: Decoded, scales: &[i32])
+where
+  B::Repr: core::fmt::Debug + PartialEq,
+{
   type U18Dec = DynamicDecimal<U18, u64>;
 
   match decoded {
