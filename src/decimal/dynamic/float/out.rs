@@ -39,7 +39,7 @@ use crate::{
 /// `'+'`) into `out`, returning the byte length written.
 ///
 /// Requires `out.len() >= (digits.len() - start) + 13`.
-const fn write_compact(
+pub(in super::super) const fn write_compact(
   negative: bool,
   digits: &[u8],
   start: usize,

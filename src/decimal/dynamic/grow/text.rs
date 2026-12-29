@@ -32,7 +32,7 @@ pub(crate) fn take19(words: &mut [u64], used: usize, k: u32) -> (usize, u64) {
 
 /// Parses nonzero mantissa digits from `bytes[start..end]` into guarded `u64` words in chunks of
 /// up to 19 decimal digits using `b64::append_chunk_assign`.
-fn append19(
+pub(crate) fn append19(
   bytes: &[u8],
   start: usize,
   end: usize,

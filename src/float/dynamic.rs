@@ -11,11 +11,17 @@ use super::{
   digits::{CHUNK, Digits, LONG_LIMBS, SHORT_EXPONENT, SHORT_LIMBS},
   format, parse, round, text,
 };
+#[cfg(any(feature = "std", feature = "alloc"))]
+use crate::int::work::WorkBuf;
 use crate::{DynamicDecimalError, RoundingMode, int::float::FloatParts, layout::Token};
 
 /// Upper bound on 19-digit chunks after the guard digit across all supported binary formats
 /// (`binary128` emits at most 4,933 integer + 16,494 fractional = 21,427 decimal digits).
 const MAX_TAIL_CHUNKS: u32 = 1_500;
+
+/// Upper bound on decimal digits emitted before [`Digits::take`] ends across all binary formats.
+#[cfg(any(feature = "std", feature = "alloc"))]
+const MAX_EMITTED_DIGITS: usize = (MAX_TAIL_CHUNKS as usize) * (CHUNK as usize);
 
 /// Exact streaming summary of `significand * 2^exponent` aligned to a target decimal scale.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +104,80 @@ const fn write_fixed_chunk(mut chunk: u64, count: u32, out: &mut [u8], offset: u
   }
 }
 
+/// Streams up to `total_digits` ASCII decimal digits plus guard and sticky state from `stream`
+/// into `out`.
+const fn stream_into(
+  stream: &mut Digits<'_>,
+  negative: bool,
+  total_digits: usize,
+  out: &mut [u8],
+) -> Result<BinaryDigits, DynamicDecimalError> {
+  let mut remaining = total_digits;
+  let mut written = 0_usize;
+  while remaining > 0 {
+    let want = if remaining > CHUNK as usize {
+      CHUNK
+    } else {
+      remaining as u32
+    };
+    let (chunk, count) = stream.take(want);
+    if count == 0 {
+      return Ok(BinaryDigits {
+        negative,
+        written,
+        total_digits,
+        lost: false,
+        half: Ordering::Less,
+      });
+    }
+    if written + count as usize > out.len() {
+      return Err(DynamicDecimalError::BufferTooSmall);
+    }
+    write_fixed_chunk(chunk, count, out, written);
+    written += count as usize;
+    remaining -= count as usize;
+  }
+
+  let (guard, guard_count) = stream.take(1);
+  if guard_count == 0 {
+    return Ok(BinaryDigits {
+      negative,
+      written,
+      total_digits,
+      lost: false,
+      half: Ordering::Less,
+    });
+  }
+  let mut sticky = false;
+  let mut steps = 0_u32;
+  while steps < MAX_TAIL_CHUNKS {
+    let (tail, count) = stream.take(CHUNK);
+    if count == 0 {
+      break;
+    }
+    if tail != 0 {
+      sticky = true;
+      break;
+    }
+    steps += 1;
+  }
+  let lost = guard != 0 || sticky;
+  let half = if guard < 5 {
+    Ordering::Less
+  } else if guard > 5 || sticky {
+    Ordering::Greater
+  } else {
+    Ordering::Equal
+  };
+  Ok(BinaryDigits {
+    negative,
+    written,
+    total_digits,
+    lost,
+    half,
+  })
+}
+
 /// Streams the retained digits, guard digit, and sticky bit of nonzero `parts` at decimal `scale`
 /// using the caller-owned scratch `limbs`.
 const fn read_in_limbs(
@@ -136,72 +216,87 @@ const fn read_in_limbs(
       half,
     });
   }
+  stream_into(&mut stream, parts.negative, n as usize, out)
+}
 
-  let total_digits = n as usize;
-  let mut remaining = total_digits;
-  let mut written = 0_usize;
-  while remaining > 0 {
-    let want = if remaining > CHUNK as usize {
-      CHUNK
+/// Streams the retained digits of nonzero `parts` at `scale` into a guarded [`WorkBuf<u8>`],
+/// rejecting `first + 1 + scale > max_digits` before allocating digit storage.
+#[cfg(any(feature = "std", feature = "alloc"))]
+fn read_in_limbs_alloc(
+  limbs: &mut [u64],
+  parts: FloatParts<u128>,
+  scale: i32,
+  max_digits: u32,
+  signed: bool,
+) -> Result<(BinaryDigits, WorkBuf<u8>), DynamicDecimalError> {
+  let mut stream = Digits::new(limbs, parts.significand, parts.exponent);
+  let n = i64::from(stream.first()) + 1 + i64::from(scale);
+  if n > i64::from(max_digits) {
+    return Err(if parts.negative && !signed {
+      DynamicDecimalError::Negative
     } else {
-      remaining as u32
-    };
-    let (chunk, count) = stream.take(want);
-    if count == 0 {
-      return Ok(BinaryDigits {
-        negative: parts.negative,
-        written,
-        total_digits,
-        lost: false,
-        half: Ordering::Less,
-      });
-    }
-    if written + count as usize > out.len() {
-      return Err(DynamicDecimalError::BufferTooSmall);
-    }
-    write_fixed_chunk(chunk, count, out, written);
-    written += count as usize;
-    remaining -= count as usize;
-  }
-
-  let (guard, guard_count) = stream.take(1);
-  if guard_count == 0 {
-    return Ok(BinaryDigits {
-      negative: parts.negative,
-      written,
-      total_digits,
-      lost: false,
-      half: Ordering::Less,
+      DynamicDecimalError::OutOfRange
     });
   }
-  let mut sticky = false;
-  let mut steps = 0_u32;
-  while steps < MAX_TAIL_CHUNKS {
-    let (tail, count) = stream.take(CHUNK);
-    if count == 0 {
-      break;
-    }
-    if tail != 0 {
-      sticky = true;
-      break;
-    }
-    steps += 1;
+  if n < 0 {
+    return Ok((
+      BinaryDigits {
+        negative: parts.negative,
+        written: 0,
+        total_digits: 0,
+        lost: true,
+        half: Ordering::Less,
+      },
+      WorkBuf::default(),
+    ));
   }
-  let lost = guard != 0 || sticky;
-  let half = if guard < 5 {
-    Ordering::Less
-  } else if guard > 5 || sticky {
-    Ordering::Greater
+  if n == 0 {
+    let half = stream.compare_half();
+    return Ok((
+      BinaryDigits {
+        negative: parts.negative,
+        written: 0,
+        total_digits: 0,
+        lost: true,
+        half,
+      },
+      WorkBuf::default(),
+    ));
+  }
+  let total_digits = usize::try_from(n).map_err(|_| DynamicDecimalError::OutOfRange)?;
+  let cap = total_digits.min(MAX_EMITTED_DIGITS);
+  let mut out = WorkBuf::new(std::vec![0_u8; cap]);
+  let bd = stream_into(&mut stream, parts.negative, total_digits, &mut out)?;
+  Ok((bd, out))
+}
+
+/// Separate stack frame holding the 2 KiB [`LONG_LIMBS`] buffer for growing binary float import.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[inline(never)]
+fn read_in_long_limbs_alloc(
+  parts: FloatParts<u128>,
+  scale: i32,
+  max_digits: u32,
+  signed: bool,
+) -> Result<(BinaryDigits, WorkBuf<u8>), DynamicDecimalError> {
+  read_in_limbs_alloc(&mut [0_u64; LONG_LIMBS], parts, scale, max_digits, signed)
+}
+
+/// Streams the exact decimal digits of nonzero finite `parts` scaled by `10^scale` into guarded
+/// bytes, checking `first + 1 + scale <= max_digits` before allocating digit storage.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[inline]
+pub(crate) fn read_binary_digits_alloc(
+  parts: FloatParts<u128>,
+  scale: i32,
+  max_digits: u32,
+  signed: bool,
+) -> Result<(BinaryDigits, WorkBuf<u8>), DynamicDecimalError> {
+  if parts.exponent.unsigned_abs() <= SHORT_EXPONENT {
+    read_in_limbs_alloc(&mut [0_u64; SHORT_LIMBS], parts, scale, max_digits, signed)
   } else {
-    Ordering::Equal
-  };
-  Ok(BinaryDigits {
-    negative: parts.negative,
-    written,
-    total_digits,
-    lost,
-    half,
-  })
+    read_in_long_limbs_alloc(parts, scale, max_digits, signed)
+  }
 }
 
 /// Separate stack frame holding the 2 KiB [`LONG_LIMBS`] buffer for extreme binary exponents.

@@ -119,11 +119,11 @@ pub(crate) fn shift_growing_diff(
 
   match mode {
     None => {
-      if lost {
-        return Err(DynamicDecimalError::Inexact);
-      }
       if !fits_decimal(&scratch[..cur_len], max_digits)? {
         return Err(DynamicDecimalError::OutOfRange);
+      }
+      if lost {
+        return Err(DynamicDecimalError::Inexact);
       }
       Ok(Growing::from_parts_raw(negative, cur_len, scratch))
     }

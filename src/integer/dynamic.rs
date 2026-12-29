@@ -229,6 +229,12 @@ fn expand_into_heap<T: CheckedTarget>(
     return Err(DynamicDecimalError::OutOfRange);
   }
   let nwords = limit_bits.div_ceil(64) as usize;
+  let bytes = nwords
+    .checked_mul(size_of::<u64>())
+    .ok_or(DynamicDecimalError::OutOfRange)?;
+  if bytes > isize::MAX as usize {
+    return Err(DynamicDecimalError::OutOfRange);
+  }
   let mut acc = WorkBuf::new(std::vec![0_u64; nwords]);
   acc[..used].copy_from_slice(&mag[..used]);
   let tail = limit_bits % 64;
@@ -299,7 +305,90 @@ fn read_magnitude_words<S: CastSource>(
   Ok((if used == 0 { false } else { negative }, out, used))
 }
 
+/// Reads `(negative, guarded_words, used_len)` from any [`CastSource`] for growing decimal import,
+/// rejecting sign mismatches and lengths above `max_words` before allocating.
+#[cfg(any(feature = "std", feature = "alloc"))]
+fn read_magnitude_words_growing<S: CastSource>(
+  x: &S,
+  dst_signed: bool,
+  max_words: usize,
+) -> Result<(bool, WorkBuf<u64>, usize), DynamicDecimalError> {
+  let bits = <S as CastSource>::BITS;
+  if bits == 0 {
+    return Ok((false, WorkBuf::default(), 0));
+  }
+  let nwords = bits.div_ceil(64) as usize;
+  let signed = <S as CastSource>::SIGNED;
+  let negative = signed && <S as CastSource>::word(x, nwords) != 0;
+  if negative && !dst_signed {
+    return Err(DynamicDecimalError::Negative);
+  }
+
+  let (first, used) = if !negative {
+    let mut top = 0_usize;
+    for i in (0..nwords).rev() {
+      if <S as CastSource>::word(x, i) != 0 {
+        top = i + 1;
+        break;
+      }
+    }
+    (0_usize, top)
+  } else {
+    let mut first = nwords;
+    for i in 0..nwords {
+      if <S as CastSource>::word(x, i) != 0 {
+        first = i;
+        break;
+      }
+    }
+    let mut top = 0_usize;
+    for i in (first..nwords).rev() {
+      let w = <S as CastSource>::word(x, i);
+      let mag_w = if i == first { w.wrapping_neg() } else { !w };
+      if mag_w != 0 {
+        top = i + 1;
+        break;
+      }
+    }
+    (first, top)
+  };
+
+  if used == 0 {
+    return Ok((false, WorkBuf::default(), 0));
+  }
+  if used > max_words {
+    return Err(DynamicDecimalError::OutOfRange);
+  }
+  let bytes = used
+    .checked_mul(size_of::<u64>())
+    .ok_or(DynamicDecimalError::OutOfRange)?;
+  if bytes > isize::MAX as usize {
+    return Err(DynamicDecimalError::OutOfRange);
+  }
+
+  let mut out = WorkBuf::new(std::vec![0_u64; used]);
+  if !negative {
+    for (i, slot) in out.iter_mut().enumerate() {
+      *slot = <S as CastSource>::word(x, i);
+    }
+  } else {
+    for (i, slot) in out.iter_mut().enumerate() {
+      let w = <S as CastSource>::word(x, i);
+      *slot = if i < first {
+        0
+      } else if i == first {
+        w.wrapping_neg()
+      } else {
+        !w
+      };
+    }
+  }
+  Ok((negative, out, used))
+}
+
 mod sealed {
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  use crate::int::work::WorkBuf;
   use crate::{DynamicDecimalError, layout::Token};
 
   /// Seals [`DecimalInteger`](super::DecimalInteger) and exposes crate-internal exact word
@@ -311,6 +400,15 @@ mod sealed {
       dst_signed: bool,
       token: Token,
     ) -> Result<(bool, [u64; 16], usize), DynamicDecimalError>;
+
+    /// Extracts `(negative, guarded_words, used_len)` for a growing decimal import.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    fn magnitude_words_growing(
+      &self,
+      dst_signed: bool,
+      max_words: usize,
+      token: Token,
+    ) -> Result<(bool, WorkBuf<u64>, usize), DynamicDecimalError>;
 
     /// Builds `Self` from a truncated magnitude `mag` and exact sign, rejecting overflow before
     /// a nonzero discarded tail `lost`.
@@ -326,6 +424,16 @@ mod sealed {
       negative: bool,
       mag16: &[u64; 16],
       used: usize,
+      k: u64,
+      token: Token,
+    ) -> Result<Self, DynamicDecimalError>;
+
+    /// Builds `Self` from an arbitrary-length nonzero magnitude multiplied by `10^k` (`k >= 1`)
+    /// in guarded word scratch, supporting widths above 1024 bits.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    fn from_decimal_expanded_growing(
+      negative: bool,
+      mag: &[u64],
       k: u64,
       token: Token,
     ) -> Result<Self, DynamicDecimalError>;
@@ -352,6 +460,17 @@ macro_rules! impl_native_decimal_integer {
         read_magnitude_words(self, dst_signed)
       }
 
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      #[inline]
+      fn magnitude_words_growing(
+        &self,
+        dst_signed: bool,
+        max_words: usize,
+        _: Token,
+      ) -> Result<(bool, WorkBuf<u64>, usize), DynamicDecimalError> {
+        read_magnitude_words_growing(self, dst_signed, max_words)
+      }
+
       #[inline]
       fn from_decimal_direct(
         negative: bool,
@@ -371,6 +490,17 @@ macro_rules! impl_native_decimal_integer {
         _: Token,
       ) -> Result<Self, DynamicDecimalError> {
         expand_into_inline::<Self, u128>(negative, mag16, used, k)
+      }
+
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      #[inline]
+      fn from_decimal_expanded_growing(
+        negative: bool,
+        mag: &[u64],
+        k: u64,
+        _: Token,
+      ) -> Result<Self, DynamicDecimalError> {
+        expand_into_heap(negative, mag, k)
       }
     }
 
@@ -394,6 +524,17 @@ where
     _: Token,
   ) -> Result<(bool, [u64; 16], usize), DynamicDecimalError> {
     read_magnitude_words(self, dst_signed)
+  }
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  #[inline]
+  fn magnitude_words_growing(
+    &self,
+    dst_signed: bool,
+    max_words: usize,
+    _: Token,
+  ) -> Result<(bool, WorkBuf<u64>, usize), DynamicDecimalError> {
+    read_magnitude_words_growing(self, dst_signed, max_words)
   }
 
   #[inline]
@@ -420,6 +561,17 @@ where
     }
     expand_into_inline::<Self, <R as UintCore>::Inline>(negative, mag16, used, k)
   }
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  #[inline]
+  fn from_decimal_expanded_growing(
+    negative: bool,
+    mag: &[u64],
+    k: u64,
+    _: Token,
+  ) -> Result<Self, DynamicDecimalError> {
+    expand_into_heap(negative, mag, k)
+  }
 }
 
 impl<B, R> DecimalInteger for Uint<B, R>
@@ -441,6 +593,17 @@ where
     _: Token,
   ) -> Result<(bool, [u64; 16], usize), DynamicDecimalError> {
     read_magnitude_words(self, dst_signed)
+  }
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  #[inline]
+  fn magnitude_words_growing(
+    &self,
+    dst_signed: bool,
+    max_words: usize,
+    _: Token,
+  ) -> Result<(bool, WorkBuf<u64>, usize), DynamicDecimalError> {
+    read_magnitude_words_growing(self, dst_signed, max_words)
   }
 
   #[inline]
@@ -469,6 +632,17 @@ where
       negative, mag16, used, k,
     )
   }
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  #[inline]
+  fn from_decimal_expanded_growing(
+    negative: bool,
+    mag: &[u64],
+    k: u64,
+    _: Token,
+  ) -> Result<Self, DynamicDecimalError> {
+    expand_into_heap(negative, mag, k)
+  }
 }
 
 impl<B, R> DecimalInteger for Int<B, R>
@@ -485,6 +659,17 @@ pub(crate) fn magnitude_words<U: DecimalInteger>(
   dst_signed: bool,
 ) -> Result<(bool, [u64; 16], usize), DynamicDecimalError> {
   x.magnitude_words_fixed(dst_signed, Token::new())
+}
+
+/// Reads `(negative, guarded_words, used_len)` from a [`DecimalInteger`] for growing import.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[inline]
+pub(crate) fn magnitude_words_growing<U: DecimalInteger>(
+  x: &U,
+  dst_signed: bool,
+  max_words: usize,
+) -> Result<(bool, WorkBuf<u64>, usize), DynamicDecimalError> {
+  x.magnitude_words_growing(dst_signed, max_words, Token::new())
 }
 
 /// Builds a [`DecimalInteger`] from a truncated magnitude `mag`, exact sign, and discarded-tail
@@ -507,4 +692,16 @@ pub(crate) fn build_expanded_integer<U: DecimalInteger>(
   k: u64,
 ) -> Result<U, DynamicDecimalError> {
   U::from_decimal_expanded(negative, mag16, used, k, Token::new())
+}
+
+/// Builds a [`DecimalInteger`] from an arbitrary-length nonzero magnitude multiplied by `10^k`
+/// (`k >= 1`) in guarded scratch.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[inline]
+pub(crate) fn build_expanded_growing_integer<U: DecimalInteger>(
+  negative: bool,
+  mag: &[u64],
+  k: u64,
+) -> Result<U, DynamicDecimalError> {
+  U::from_decimal_expanded_growing(negative, mag, k, Token::new())
 }

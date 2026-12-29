@@ -15,6 +15,7 @@ use crate::{
 };
 
 pub(crate) mod add;
+pub(crate) mod convert;
 pub(crate) mod div;
 pub(crate) mod exact;
 pub(crate) mod mul;

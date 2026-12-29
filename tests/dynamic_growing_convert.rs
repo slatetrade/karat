@@ -1,0 +1,292 @@
+//! Integration tests for precision, fixed-decimal, integer, and binary floating-point bridges
+//! on [`DynamicDecimal<D, Growing>`].
+#![cfg(any(feature = "std", feature = "alloc"))]
+
+use karat::{
+  Decimal, DynamicDecimal, DynamicDecimalError, Growing, Int, RoundingMode, Scaled, Uint,
+  aliases::{D18, D76, f128},
+  traits::FixedInteger,
+  typenum::{U1, U2, U4, U6, U18, U309, U750, U751, U4096},
+};
+use num_bigint::BigUint;
+
+#[test]
+fn to_precision_fixed_decimal_and_scaled_refusal_order() {
+  type G4 = DynamicDecimal<U4, Growing>;
+  type G4096 = DynamicDecimal<U4096, Growing>;
+  type U18Dec = DynamicDecimal<U18, u64>;
+
+  // to_precision preserves scale and rejects unsigned negative / overflow cleanly.
+  let neg = G4096::parse("-12.3400").unwrap();
+  assert_eq!(
+    neg.to_precision::<U18Dec>(),
+    Err(DynamicDecimalError::Negative)
+  );
+  let as_d18 = neg.to_precision::<D18>().unwrap();
+  assert_eq!(as_d18.into_parts(), (-123_400, 4));
+  let wide = G4096::parse(&"9".repeat(500)).unwrap();
+  assert_eq!(
+    wide.to_precision::<D76>(),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+
+  // Fixed Decimal import/export including >16-word value with trailing fractional zeros.
+  let fixed = Decimal::<U6, U2>::parse("-1234.50").unwrap();
+  let imported = G4096::from_decimal(&fixed).unwrap();
+  assert_eq!(imported.scale(), 2);
+  assert_eq!(imported.to_string(), "-1234.50");
+  assert_eq!(imported.to_decimal::<U6, U2, _>().unwrap(), fixed);
+
+  // 1000-digit value equal to 12.34 with 996 trailing fractional zeros exports cleanly to
+  // Decimal<U4, U2> without premature 16-word narrowing.
+  let padded = G4096::parse(&format!("12.34{}", "0".repeat(996))).unwrap();
+  assert!(padded.magnitude_len() > 16);
+  assert_eq!(
+    padded.to_decimal::<U4, U2, i32>().unwrap(),
+    Decimal::<U4, U2, i32>::parse("12.34").unwrap()
+  );
+
+  // Refusal order on to_scaled: ScaleOutOfRange -> Negative -> OutOfRange -> Inexact.
+  let bad_scale = G4096::from_words_le(true, &[999_999], -1).unwrap();
+  assert_eq!(
+    bad_scale.to_scaled::<U4, U2, u32>(),
+    Err(DynamicDecimalError::ScaleOutOfRange)
+  );
+  let neg_over_inexact = G4096::parse("-99999.123").unwrap();
+  assert_eq!(
+    neg_over_inexact.to_scaled::<U4, U2, u32>(),
+    Err(DynamicDecimalError::Negative)
+  );
+  assert_eq!(
+    neg_over_inexact.to_scaled::<U4, U2, i32>(),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  let inexact_fit = G4096::parse("-12.345").unwrap();
+  assert_eq!(
+    inexact_fit.to_scaled::<U4, U2, i32>(),
+    Err(DynamicDecimalError::Inexact)
+  );
+
+  // from_scaled refusal order: OutOfRange before Inexact.
+  let big_fixed = Decimal::<U4, U4, i64>::parse("1234.5678").unwrap();
+  let scaled_narrow = Scaled::new(big_fixed, 2);
+  assert_eq!(
+    G4::from_scaled(&scaled_narrow),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  let small_fixed = Decimal::<U4, U4, i64>::parse("12.3456").unwrap();
+  let scaled_inexact = Scaled::new(small_fixed, 2);
+  assert_eq!(
+    G4::from_scaled(&scaled_inexact),
+    Err(DynamicDecimalError::Inexact)
+  );
+  let exact_fixed = Decimal::<U4, U4, i64>::parse("12.3400").unwrap();
+  let scaled_exact = Scaled::new(exact_fixed, 2);
+  let g4 = G4::from_scaled(&scaled_exact).unwrap();
+  assert_eq!(g4.scale(), 2);
+  assert_eq!(g4.to_string(), "12.34");
+}
+
+#[test]
+fn wide_and_native_integer_bridges_without_truncation() {
+  type G18 = DynamicDecimal<U18, Growing>;
+  type G309 = DynamicDecimal<U309, Growing>;
+  type G4096 = DynamicDecimal<U4096, Growing>;
+  type WideU4096 = Uint<U4096, Box<[u64; 64]>>;
+  type WideI4096 = Int<U4096, Box<[u64; 64]>>;
+
+  // Native MIN / MAX round-trip.
+  let i128_min = G4096::from_integer(&i128::MIN).unwrap();
+  assert_eq!(i128_min.scale(), 0);
+  assert_eq!(i128_min.to_integer::<i128>().unwrap(), i128::MIN);
+  assert_eq!(
+    i128_min.to_integer::<u128>(),
+    Err(DynamicDecimalError::Negative)
+  );
+
+  // Wide >1024-bit integer import and export (both unsigned MAX and signed MIN).
+  let max_u4096 = WideU4096::max_value();
+  let g_max_u4096 = G4096::from_integer(&max_u4096).unwrap();
+  assert_eq!(g_max_u4096.magnitude_len(), 64);
+  assert_eq!(g_max_u4096.to_integer::<WideU4096>().unwrap(), max_u4096);
+  assert_eq!(
+    G309::from_integer(&max_u4096),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+
+  let min_i4096 = WideI4096::min_value();
+  let g_min_i4096 = G4096::from_integer(&min_i4096).unwrap();
+  assert!(g_min_i4096.is_negative());
+  assert_eq!(g_min_i4096.to_integer::<WideI4096>().unwrap(), min_i4096);
+  assert_eq!(
+    g_min_i4096.to_integer::<WideU4096>(),
+    Err(DynamicDecimalError::Negative)
+  );
+
+  // Small negative value in a 4096-bit signed integer imports into 1 growing word.
+  let neg_small: WideI4096 = "-42".parse().unwrap();
+  let g_neg_small = G4096::from_integer(&neg_small).unwrap();
+  assert_eq!(g_neg_small.magnitude_len(), 1);
+  assert_eq!(g_neg_small.to_string(), "-42");
+
+  // Negative scale expands into wide 4096-bit integer without truncation: 1e1200 fits u4096.
+  let big_exp = G4096::parse("1e1200").unwrap();
+  let u4096_exp = big_exp.to_integer::<WideU4096>().unwrap();
+  let back = G4096::from_integer(&u4096_exp).unwrap();
+  assert_eq!(back, big_exp);
+  assert_eq!(back.scale(), 0);
+  assert_eq!(back.coefficient_digits(), 1201);
+
+  // Positive scale with 500 trailing zeros exports cleanly; nonzero tail fails Inexact AFTER
+  // checking Negative and OutOfRange.
+  let exact_int = G4096::parse(&format!("-42.{}", "0".repeat(500))).unwrap();
+  assert_eq!(exact_int.to_integer::<i64>().unwrap(), -42);
+
+  let neg_half = G18::parse("-0.5").unwrap();
+  assert_eq!(
+    neg_half.to_integer::<u64>(),
+    Err(DynamicDecimalError::Negative)
+  );
+  assert_eq!(
+    neg_half.to_integer::<i64>(),
+    Err(DynamicDecimalError::Inexact)
+  );
+  let over_inexact = G18::parse("300.5").unwrap();
+  assert_eq!(
+    over_inexact.to_integer::<u8>(),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+}
+
+#[test]
+fn binary_float_and_f64_exact_shortest_and_rounded_bridges() {
+  type G1 = DynamicDecimal<U1, Growing>;
+  type G18 = DynamicDecimal<U18, Growing>;
+  type G750 = DynamicDecimal<U750, Growing>;
+  type G751 = DynamicDecimal<U751, Growing>;
+  type G4096 = DynamicDecimal<U4096, Growing>;
+
+  // Smallest positive f64 (2^-1074) imports exactly as 5^1074 @ 1074 (751 digits).
+  let min_sub = f64::from_bits(1);
+  let exact_sub = G4096::from_f64_exact(min_sub).unwrap();
+  assert_eq!(exact_sub.scale(), 1074);
+  let five_1074 = BigUint::from(5_u32).pow(1074);
+  assert_eq!(exact_sub.to_string(), format!("{five_1074}e-1074"));
+  assert_eq!(
+    exact_sub.to_f64_exact().unwrap().to_bits(),
+    min_sub.to_bits()
+  );
+  assert_eq!(
+    exact_sub.to_f64_shortest(),
+    Err(DynamicDecimalError::Inexact)
+  );
+
+  // Tight capacity boundary: U751 succeeds, U750 rejects before allocating digits.
+  assert!(G751::from_f64_exact(min_sub).is_ok());
+  assert_eq!(
+    G750::from_f64_exact(min_sub),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+
+  // Shortest f64 round-trip including trailing zeros ignored on to_f64_shortest.
+  let short_01 = G4096::from_f64_shortest(0.1_f64).unwrap();
+  assert_eq!(short_01.to_string(), "0.1");
+  assert_eq!(
+    short_01.to_f64_shortest().unwrap().to_bits(),
+    0.1_f64.to_bits()
+  );
+  assert_eq!(short_01.to_f64_exact(), Err(DynamicDecimalError::Inexact));
+  let padded_01 = G4096::parse(&format!("0.1{}", "0".repeat(500))).unwrap();
+  assert_eq!(
+    padded_01.to_f64_shortest().unwrap().to_bits(),
+    0.1_f64.to_bits()
+  );
+
+  // Non-finite rejected; -0.0 becomes unsigned zero preserving requested scale on round_from.
+  for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+    assert_eq!(
+      G4096::from_f64_exact(bad),
+      Err(DynamicDecimalError::NotFinite)
+    );
+    assert_eq!(
+      G4096::from_f64_shortest(bad),
+      Err(DynamicDecimalError::NotFinite)
+    );
+    assert_eq!(
+      G4096::round_from_f64(bad, 2, RoundingMode::HalfEven),
+      Err(DynamicDecimalError::NotFinite)
+    );
+  }
+  let nz_exact = G4096::from_f64_exact(-0.0_f64).unwrap();
+  assert!(nz_exact.is_zero() && !nz_exact.is_negative() && nz_exact.scale() == 0);
+  let nz_round = G4096::round_from_f64(-0.0_f64, 6, RoundingMode::HalfEven).unwrap();
+  assert!(nz_round.is_zero() && nz_round.scale() == 6);
+  assert_eq!(
+    nz_exact.to_f64_exact().unwrap().to_bits(),
+    0.0_f64.to_bits()
+  );
+
+  // BinaryFloat generic bridge with f128 (exact, shortest, and rounded).
+  let q_val: f128 = "0.125".parse().unwrap();
+  let g_q = G4096::from_float_exact(q_val).unwrap();
+  assert_eq!(g_q.to_string(), "0.125");
+  assert_eq!(g_q.to_float_exact::<f128>().unwrap(), q_val);
+  assert_eq!(g_q.to_float_shortest::<f128>().unwrap(), q_val);
+  assert_eq!(
+    g_q.round_to_float::<f128>(RoundingMode::HalfEven).unwrap(),
+    q_val
+  );
+  let q_tenth: f128 = "0.1".parse().unwrap();
+  let q_short = G4096::from_float_shortest(q_tenth).unwrap();
+  assert_eq!(q_short.to_float_shortest::<f128>().unwrap(), q_tenth);
+  let q_neg_half: f128 = "-0.5".parse().unwrap();
+  assert_eq!(
+    G4096::round_from_float(q_neg_half, 0, RoundingMode::HalfUp)
+      .unwrap()
+      .to_string(),
+    "-1"
+  );
+  // f128::MIN_POSITIVE_SUBNORMAL (2^-16494) needs 11,530 digits -> OutOfRange in G4096,
+  // Ok in DynamicDecimal<U16384, Growing> and round-trips exactly.
+  assert_eq!(
+    G4096::from_float_exact(f128::MIN_POSITIVE_SUBNORMAL),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  type G16384 = DynamicDecimal<karat::typenum::U16384, Growing>;
+  let sub128 = G16384::from_float_exact(f128::MIN_POSITIVE_SUBNORMAL).unwrap();
+  assert_eq!(sub128.scale(), 16_494);
+  assert_eq!(
+    sub128.to_float_exact::<f128>().unwrap().to_bits(),
+    f128::MIN_POSITIVE_SUBNORMAL.to_bits()
+  );
+
+  // Differential parity against fixed D18 on round_from_f64 and round_to_f64.
+  for &(x, scale) in &[(0.1_f64, 4), (-2.5, 0), (1e-20, 2), (12345.6789, 2)] {
+    for mode in [
+      RoundingMode::Up,
+      RoundingMode::Down,
+      RoundingMode::HalfEven,
+      RoundingMode::HalfUp,
+    ] {
+      assert_eq!(
+        G18::round_from_f64(x, scale, mode).map(|v| (v.to_string(), v.scale())),
+        D18::round_from_f64(x, scale, mode).map(|v| (v.to_string(), v.scale())),
+      );
+    }
+  }
+  // Overflow on export to f64.
+  let huge = G4096::parse("1e500").unwrap();
+  assert_eq!(
+    huge.round_to_f64(RoundingMode::HalfEven),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(huge.to_f64_exact(), Err(DynamicDecimalError::OutOfRange));
+  assert_eq!(huge.to_f64_shortest(), Err(DynamicDecimalError::OutOfRange));
+
+  // D = 1 float overflow boundary.
+  assert_eq!(
+    G1::from_f64_exact(10.0),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(G1::from_f64_exact(9.0).unwrap().to_string(), "9");
+}
