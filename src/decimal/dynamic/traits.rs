@@ -262,6 +262,47 @@ pub trait VariableScale:
   fn checked_sum<I: IntoIterator>(iter: I) -> Option<Self>
   where
     I::Item: Borrow<Self>;
+
+  /// Computes the exact product `self * rhs` at `self.scale() + rhs.scale()`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::ScaleOutOfRange`] if `self.scale() + rhs.scale()` lies outside
+  /// `i32` (including for zero), or [`DynamicDecimalError::OutOfRange`] if the exact product
+  /// exceeds `DIGITS` coefficient digits.
+  fn try_mul(&self, rhs: &Self) -> Result<Self, DynamicDecimalError>;
+
+  /// Returns `Some(self * rhs)` or `None` if exact multiplication fails.
+  #[must_use]
+  fn checked_mul(&self, rhs: &Self) -> Option<Self>;
+
+  /// Multiplies `self` and `rhs` at full precision and rounds the exact product once to `scale`
+  /// under `mode`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::OutOfRange`] if the rounded product exceeds `DIGITS`
+  /// coefficient digits.
+  fn mul_round(
+    &self,
+    rhs: &Self,
+    scale: i32,
+    mode: RoundingMode,
+  ) -> Result<Self, DynamicDecimalError>;
+
+  /// Raises `self` to a nonnegative integer `exponent`, returning `1` at scale `0` for
+  /// `exponent == 0` (including `0^0`).
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::ScaleOutOfRange`] if `exponent * self.scale()` lies outside
+  /// `i32` (including for zero), or [`DynamicDecimalError::OutOfRange`] if the exact power exceeds
+  /// `DIGITS` coefficient digits.
+  fn try_pow(&self, exponent: u32) -> Result<Self, DynamicDecimalError>;
+
+  /// Returns `Some(self^exponent)` or `None` if exact exponentiation fails.
+  #[must_use]
+  fn checked_pow(&self, exponent: u32) -> Option<Self>;
 }
 
 /// An inline [`VariableScale`] decimal whose zero and one values are compile-time constants.

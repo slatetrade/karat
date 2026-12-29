@@ -2,14 +2,14 @@
 
 use std::{hint::black_box, time::Duration};
 
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use karat::{
-  Int, Uint,
+  DynamicDecimal, Int, Uint,
   traits::{
     CheckedOps, FixedInteger, FromLimbs, IntegerBits, IntegerByteOrder, IntegerMath, IntegerOne,
     OverflowingOps, SaturatingOps, SignedFixedInteger, UnsignedFixedInteger, WrappingOps,
   },
-  typenum::{U64, U256, U1024, U4096, U65536},
+  typenum::{U28, U64, U96, U256, U1024, U4096, U65536},
 };
 
 // Observe the result in place, including flags and the storage behind a pointer.
@@ -275,6 +275,271 @@ fn linear(c: &mut Criterion) {
   fields.finish();
 }
 
+/// Compares the explicit compact 96-bit `[u32; 3]` 28-digit dynamic decimal (16-byte stride)
+/// against the default `i128`-backed 28-digit dynamic decimal (32-byte stride), independent of the
+/// `D28` alias. Filter by `dynamic_d28/`.
+fn dynamic_d28(c: &mut Criterion) {
+  type Compact28 = DynamicDecimal<U28, Int<U96, [u32; 3]>>;
+  type Default28 = DynamicDecimal<U28, i128>;
+
+  const CYCLE_LEN: usize = 1024;
+  const WRITE_LEN: usize = 1_000_000;
+
+  let compact_from_i128 = |coeff: i128, scale: i32| -> Compact28 {
+    let bits = coeff as u128;
+    let limbs = [bits as u32, (bits >> 32) as u32, (bits >> 64) as u32];
+    Compact28::from_parts(<Int<U96, [u32; 3]> as FromLimbs>::from_limbs(limbs), scale).unwrap()
+  };
+
+  // Prebuild identical high-word signed values (magnitudes above 2^64, exercising all 3 u32 words)
+  // outside timing, and verify compact <-> default parity before measuring.
+  let same_scale_raw: Vec<i128> = (0..CYCLE_LEN)
+    .map(|i| {
+      let step = ((i as i128).wrapping_mul(1_000_000_007) & 0x0fff_ffff) * 1_000_000_000_000_000;
+      let mag = 100_000_000_000_000_000_000_000_000_i128 + step;
+      if i % 2 == 0 { mag } else { -mag }
+    })
+    .collect();
+
+  // Verify load/store round-trip across high-word positive and negative values.
+  for &raw in &same_scale_raw[..8] {
+    let c_val = compact_from_i128(raw, 8);
+    let d_val = Default28::from_parts(raw, 8).unwrap();
+    assert_eq!(c_val.to_string(), d_val.to_string());
+  }
+
+  let compact_cycle: Vec<Compact28> = same_scale_raw
+    .iter()
+    .map(|&v| compact_from_i128(v, 8))
+    .collect();
+  let default_cycle: Vec<Default28> = same_scale_raw
+    .iter()
+    .map(|&v| Default28::from_parts(v, 8).unwrap())
+    .collect();
+
+  // Dependent same-scale add/sub cycle: telescoping pairs of identical sign prevent prefix
+  // overflow and return to the initial accumulator after every full pass.
+  {
+    let seed_raw = 50_000_000_000_000_000_000_000_000_i128;
+    let c_seed = compact_from_i128(seed_raw, 8);
+    let d_seed = Default28::from_parts(seed_raw, 8).unwrap();
+
+    let mut c_check = c_seed;
+    let mut d_check = d_seed;
+    for i in 0..CYCLE_LEN {
+      let next = (i + 2) % CYCLE_LEN;
+      c_check = c_check.try_add(&compact_cycle[i]).unwrap();
+      c_check = c_check.try_sub(&compact_cycle[next]).unwrap();
+      d_check = d_check.try_add(&default_cycle[i]).unwrap();
+      d_check = d_check.try_sub(&default_cycle[next]).unwrap();
+    }
+    assert_eq!(c_check, c_seed);
+    assert_eq!(d_check, d_seed);
+
+    let mut group = c.benchmark_group("dynamic_d28/same_scale_add_sub");
+    group.throughput(Throughput::Elements((2 * CYCLE_LEN) as u64));
+    group.bench_function(format!("compact_stride_{}", size_of::<Compact28>()), |b| {
+      b.iter(|| {
+        let vals = black_box(compact_cycle.as_slice());
+        let mut acc = black_box(c_seed);
+        for i in 0..CYCLE_LEN {
+          let next = (i + 2) & (CYCLE_LEN - 1);
+          acc = acc.try_add(&vals[i]).unwrap();
+          acc = acc.try_sub(&vals[next]).unwrap();
+        }
+        black_box(&acc);
+      });
+    });
+    group.bench_function(format!("default_stride_{}", size_of::<Default28>()), |b| {
+      b.iter(|| {
+        let vals = black_box(default_cycle.as_slice());
+        let mut acc = black_box(d_seed);
+        for i in 0..CYCLE_LEN {
+          let next = (i + 2) & (CYCLE_LEN - 1);
+          acc = acc.try_add(&vals[i]).unwrap();
+          acc = acc.try_sub(&vals[next]).unwrap();
+        }
+        black_box(&acc);
+      });
+    });
+    group.finish();
+  }
+
+  // Gap-3 cancellation with opposite-sign high-word inputs (scale 5 vs scale 8).
+  {
+    let gap_raw: Vec<(i128, i128)> = (0..CYCLE_LEN)
+      .map(|i| {
+        let coarse_mag = 3_000_000_000_000_000_000_000_000_i128 + (i as i128) * 97_000_000_000_000;
+        let fine_mag = coarse_mag * 1_000 - (123_456_789_012_345_i128 + i as i128);
+        if i % 2 == 0 {
+          (coarse_mag, -fine_mag)
+        } else {
+          (-coarse_mag, fine_mag)
+        }
+      })
+      .collect();
+    let compact_pairs: Vec<(Compact28, Compact28)> = gap_raw
+      .iter()
+      .map(|&(a, b)| (compact_from_i128(a, 5), compact_from_i128(b, 8)))
+      .collect();
+    let default_pairs: Vec<(Default28, Default28)> = gap_raw
+      .iter()
+      .map(|&(a, b)| {
+        (
+          Default28::from_parts(a, 5).unwrap(),
+          Default28::from_parts(b, 8).unwrap(),
+        )
+      })
+      .collect();
+    for ((ca, cb), (da, db)) in compact_pairs.iter().zip(default_pairs.iter()) {
+      assert_eq!(
+        ca.try_add(cb).unwrap().to_string(),
+        da.try_add(db).unwrap().to_string()
+      );
+    }
+
+    let mut group = c.benchmark_group("dynamic_d28/gap3_cancel");
+    group.throughput(Throughput::Elements(CYCLE_LEN as u64));
+    group.bench_function(format!("compact_stride_{}", size_of::<Compact28>()), |b| {
+      b.iter(|| {
+        for (lhs, rhs) in black_box(compact_pairs.as_slice()) {
+          let result = lhs.try_add(rhs).unwrap();
+          black_box(&result);
+        }
+      });
+    });
+    group.bench_function(format!("default_stride_{}", size_of::<Default28>()), |b| {
+      b.iter(|| {
+        for (lhs, rhs) in black_box(default_pairs.as_slice()) {
+          let result = lhs.try_add(rhs).unwrap();
+          black_box(&result);
+        }
+      });
+    });
+    group.finish();
+  }
+
+  // Fitting products whose 28-digit signed results populate all three u32 words.
+  {
+    let mul_raw: Vec<(i128, i32, i128, i32)> = (0..CYCLE_LEN)
+      .map(|i| {
+        let a = 20_000_000_000_000_i128 + (i as i128) * 1_000_003;
+        let b = 30_000_000_000_000_i128 + (i as i128) * 1_000_033;
+        let sa = 2 + (i % 5) as i32;
+        let sb = 3 + ((i / 2) % 4) as i32;
+        let signed_a = if i % 2 == 0 { a } else { -a };
+        let signed_b = if (i / 2) % 2 == 0 { b } else { -b };
+        (signed_a, sa, signed_b, sb)
+      })
+      .collect();
+    let compact_pairs: Vec<(Compact28, Compact28)> = mul_raw
+      .iter()
+      .map(|&(a, sa, b, sb)| (compact_from_i128(a, sa), compact_from_i128(b, sb)))
+      .collect();
+    let default_pairs: Vec<(Default28, Default28)> = mul_raw
+      .iter()
+      .map(|&(a, sa, b, sb)| {
+        (
+          Default28::from_parts(a, sa).unwrap(),
+          Default28::from_parts(b, sb).unwrap(),
+        )
+      })
+      .collect();
+    for ((ca, cb), (da, db)) in compact_pairs.iter().zip(default_pairs.iter()) {
+      assert_eq!(
+        ca.try_mul(cb).unwrap().to_string(),
+        da.try_mul(db).unwrap().to_string()
+      );
+    }
+
+    let mut group = c.benchmark_group("dynamic_d28/fitting_mul");
+    group.throughput(Throughput::Elements(CYCLE_LEN as u64));
+    group.bench_function(format!("compact_stride_{}", size_of::<Compact28>()), |b| {
+      b.iter(|| {
+        for (lhs, rhs) in black_box(compact_pairs.as_slice()) {
+          let result = lhs.try_mul(rhs).unwrap();
+          black_box(&result);
+        }
+      });
+    });
+    group.bench_function(format!("default_stride_{}", size_of::<Default28>()), |b| {
+      b.iter(|| {
+        for (lhs, rhs) in black_box(default_pairs.as_slice()) {
+          let result = lhs.try_mul(rhs).unwrap();
+          black_box(&result);
+        }
+      });
+    });
+    group.finish();
+  }
+
+  // One million independent equal-scale writes into preallocated output buffers, isolating stride.
+  {
+    let mut group = c.benchmark_group("dynamic_d28/million_writes");
+    group.throughput(Throughput::Elements(WRITE_LEN as u64));
+
+    {
+      let lhs: Vec<Compact28> = (0..WRITE_LEN)
+        .map(|i| compact_cycle[i & (CYCLE_LEN - 1)])
+        .collect();
+      let rhs: Vec<Compact28> = (0..WRITE_LEN)
+        .map(|i| compact_cycle[(i + 1) & (CYCLE_LEN - 1)])
+        .collect();
+      let mut out = vec![Compact28::ZERO; WRITE_LEN];
+      for ((a, b), dst) in lhs
+        .iter()
+        .zip(rhs.iter())
+        .zip(out.iter_mut())
+        .take(CYCLE_LEN)
+      {
+        *dst = a.try_add(b).unwrap();
+      }
+      group.bench_function(format!("compact_stride_{}", size_of::<Compact28>()), |b| {
+        b.iter(|| {
+          let lhs = black_box(lhs.as_slice());
+          let rhs = black_box(rhs.as_slice());
+          let out = black_box(out.as_mut_slice());
+          for ((a, b), dst) in lhs.iter().zip(rhs.iter()).zip(out.iter_mut()) {
+            *dst = a.try_add(b).unwrap();
+          }
+          black_box(out);
+        });
+      });
+    }
+
+    {
+      let lhs: Vec<Default28> = (0..WRITE_LEN)
+        .map(|i| default_cycle[i & (CYCLE_LEN - 1)])
+        .collect();
+      let rhs: Vec<Default28> = (0..WRITE_LEN)
+        .map(|i| default_cycle[(i + 1) & (CYCLE_LEN - 1)])
+        .collect();
+      let mut out = vec![Default28::ZERO; WRITE_LEN];
+      for ((a, b), dst) in lhs
+        .iter()
+        .zip(rhs.iter())
+        .zip(out.iter_mut())
+        .take(CYCLE_LEN)
+      {
+        *dst = a.try_add(b).unwrap();
+      }
+      group.bench_function(format!("default_stride_{}", size_of::<Default28>()), |b| {
+        b.iter(|| {
+          let lhs = black_box(lhs.as_slice());
+          let rhs = black_box(rhs.as_slice());
+          let out = black_box(out.as_mut_slice());
+          for ((a, b), dst) in lhs.iter().zip(rhs.iter()).zip(out.iter_mut()) {
+            *dst = a.try_add(b).unwrap();
+          }
+          black_box(out);
+        });
+      });
+    }
+
+    group.finish();
+  }
+}
+
 criterion_group! {
   name = benches;
   config = Criterion::default()
@@ -283,6 +548,6 @@ criterion_group! {
     .warm_up_time(Duration::from_millis(50))
     .measurement_time(Duration::from_millis(200))
     .nresamples(2_000);
-  targets = linear
+  targets = linear, dynamic_d28
 }
 criterion_main!(benches);

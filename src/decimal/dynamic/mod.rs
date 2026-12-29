@@ -20,8 +20,10 @@ mod format;
   all(feature = "triomphe", target_has_atomic = "ptr")
 ))]
 mod heap;
+mod mul;
 mod order;
 mod parse;
+mod pow;
 mod round;
 mod rows;
 mod storage;

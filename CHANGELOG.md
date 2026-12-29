@@ -296,6 +296,9 @@ FEATURES
   summation (`try_add`, `checked_add`, `try_sub`, `checked_sub`, `try_neg`, `checked_neg`, `abs`,
   `try_sum`, and `checked_sum`) aligned to the operands' finest scale without implicit
   normalization.
+- `DynamicDecimal` adds exact and single-rounded multiplication (`try_mul`, `checked_mul`,
+  `mul_round`) and exact nonnegative integer powers (`try_pow`, `checked_pow`), and exposes the
+  compact 28-digit alias `karat::aliases::D28`.
 
 PERFORMANCE
 

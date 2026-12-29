@@ -66,7 +66,7 @@
 //! `AtomicF64`.
 //!
 //! The crate root re-exports every alias but [`f16`](tyalias@f16), [`f128`](tyalias@f128), and the
-//! [`DynamicDecimal`] aliases [`D18`], [`D38`], [`D76`], [`D100`] and [`D307`], so `karat::u7` and
+//! [`DynamicDecimal`] aliases [`D18`], [`D28`], [`D38`], [`D76`], [`D100`] and [`D307`], so `karat::u7` and
 //! `karat::aliases::u7` are the same type, and so are `karat::NonZeroU7` and
 //! `karat::aliases::NonZeroU7`, `karat::b256` and `karat::aliases::b256`, `karat::B256` and
 //! `karat::aliases::B256`, `karat::H256` and `karat::aliases::H256`, and `karat::bf16` and
@@ -75,9 +75,9 @@
 // The aliases follow the names of the primitive integers and floats.
 #![allow(non_camel_case_types)]
 
-use typenum::{U5, U10, U15, U18, U38, U76, U100, U112, U307};
+use typenum::{U5, U10, U15, U18, U28, U38, U76, U96, U100, U112, U307};
 
-use crate::{DynamicDecimal, Float};
+use crate::{DynamicDecimal, Float, Int};
 
 /// Passes the aliases of the native storages to `$callback`. Each row is a sign, a native integer
 /// and the aliases that it stores, written `name nonzero_name = bits`: the integer alias and the
@@ -1203,6 +1203,12 @@ pub type f128 = Float<U15, U112>;
 ///
 /// This alias lives in `karat::aliases` alone, not at the crate root.
 pub type D18 = DynamicDecimal<U18>;
+
+/// A run-time-scaled signed decimal with up to 28 coefficient digits, stored in a compact 96-bit
+/// signed `[u32; 3]` integer (16 bytes, 4-byte aligned alongside the `i32` scale).
+///
+/// This alias lives in `karat::aliases` alone, not at the crate root.
+pub type D28 = DynamicDecimal<U28, Int<U96, [u32; 3]>>;
 
 /// A run-time-scaled signed decimal with up to 38 coefficient digits, stored in an `i128`.
 ///

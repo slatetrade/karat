@@ -397,6 +397,36 @@ macro_rules! impl_heap_dynamic {
     {
       Self::checked_sum(iter)
     }
+
+    #[inline]
+    fn try_mul(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
+      Self::try_mul(self, rhs)
+    }
+
+    #[inline]
+    fn checked_mul(&self, rhs: &Self) -> Option<Self> {
+      Self::checked_mul(self, rhs)
+    }
+
+    #[inline]
+    fn mul_round(
+      &self,
+      rhs: &Self,
+      scale: i32,
+      mode: RoundingMode,
+    ) -> Result<Self, DynamicDecimalError> {
+      Self::mul_round(self, rhs, scale, mode)
+    }
+
+    #[inline]
+    fn try_pow(&self, exponent: u32) -> Result<Self, DynamicDecimalError> {
+      Self::try_pow(self, exponent)
+    }
+
+    #[inline]
+    fn checked_pow(&self, exponent: u32) -> Option<Self> {
+      Self::checked_pow(self, exponent)
+    }
   };
   (@is_signed signed) => {
     true

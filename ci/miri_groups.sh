@@ -151,6 +151,7 @@ miri_groups=(
   "5 common @dynamic_order"
   "6 common @dynamic_round"
   "7 common @dynamic_add"
+  "8 common @dynamic_product"
   "4 common @gcd"
   "4 common @modular"
   "6 common @glob_import"
