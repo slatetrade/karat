@@ -7792,3 +7792,206 @@ fn dynamic_decimal_float_input_allocations() {
     Err(DynamicDecimalError::OutOfRange)
   );
 }
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn dynamic_decimal_box_reuse_borrowed_return_and_error_paths() {
+  use core::{fmt::Write as _, num::NonZeroU32};
+  use std::{
+    collections::hash_map::DefaultHasher,
+    hash::{Hash, Hasher},
+  };
+
+  use karat::{
+    DecimalLimits, DynamicDecimal, DynamicDecimalError, RoundingMode,
+    typenum::{U28, U76, U96},
+  };
+
+  type BoxWide = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
+  type BoxU28 = DynamicDecimal<U28, Uint<U96, Box<[u32; 3]>>>;
+
+  // Deterministic Box reuse via clone_from + compound assignment across repeated writes.
+  let canary = black_box(BoxWide::parse("77777.77").unwrap());
+  let lhs = black_box(BoxWide::parse("400001.1234").unwrap());
+  let rhs = black_box(BoxWide::parse("500002.4321").unwrap());
+  let mut dst = canary.clone();
+  let dst_ptr = dst.as_repr().as_limbs().as_ptr();
+  for _ in 0..8 {
+    allocates!(0, 0; {
+      dst.clone_from(&lhs);
+      dst += &rhs;
+    });
+    assert!(core::ptr::eq(dst.as_repr().as_limbs().as_ptr(), dst_ptr));
+    assert_eq!(dst.scale(), 4);
+    assert!(dst.as_parts() != canary.as_parts());
+  }
+  assert_eq!(dst.to_string(), "900003.5555");
+
+  // Borrowed checked methods allocate only the single returned Box (0 frees).
+  let one = black_box(BoxWide::parse("1.00").unwrap());
+  let two = black_box(BoxWide::parse("2").unwrap());
+  let three = black_box(BoxWide::parse("3").unwrap());
+  let step = black_box(BoxWide::parse("0.05").unwrap());
+  let half = allocates!(1, 0; one.div_exact(&two)).unwrap();
+  assert_eq!(half.scale(), 2);
+  assert_eq!(half.to_string(), "0.50");
+  let _ = allocates!(1, 0; one.div_round(&three, 10, RoundingMode::HalfEven)).unwrap();
+  let _ =
+    allocates!(1, 0; one.div_significant(&three, NonZeroU32::new(6).unwrap(), RoundingMode::HalfEven))
+      .unwrap();
+  let _ = allocates!(1, 0; lhs.try_add(&rhs)).unwrap();
+  let _ = allocates!(1, 0; rhs.try_sub(&lhs)).unwrap();
+  let _ = allocates!(1, 0; lhs.try_mul(&two)).unwrap();
+  let _ = allocates!(1, 0; lhs.try_rem(&step)).unwrap();
+  let _ = allocates!(1, 0; two.try_pow(12)).unwrap();
+  let _ = allocates!(1, 0; lhs.rescale(2, RoundingMode::HalfEven)).unwrap();
+  let _ = allocates!(1, 0; one.rescale_exact(1)).unwrap();
+  let _ = allocates!(1, 0; lhs.quantize(&step, RoundingMode::HalfEven)).unwrap();
+  let _ = allocates!(1, 0; one.normalize()).unwrap();
+  let _ = allocates!(1, 0; BoxWide::try_sum([&lhs, &rhs])).unwrap();
+  let _ = allocates!(1, 0; BoxWide::parse(black_box("12.3400"))).unwrap();
+
+  // Error paths allocate nothing on Box storages.
+  let max76 = black_box(BoxWide::parse(&"9".repeat(76)).unwrap());
+  let zero = black_box(BoxWide::parse("0").unwrap());
+  let neg = black_box(BoxWide::parse("-1.50").unwrap());
+  let tiny_limits = DecimalLimits {
+    max_bytes: 8,
+    max_digits: 4,
+    max_abs_scale: 2,
+  };
+  assert_eq!(
+    allocates!(0, 0; max76.try_add(&one)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(
+    allocates!(0, 0; one.div_exact(&three)),
+    Err(DynamicDecimalError::NonTerminating)
+  );
+  assert_eq!(
+    allocates!(0, 0; one.div_exact(&zero)),
+    Err(DynamicDecimalError::DivisionByZero)
+  );
+  assert_eq!(
+    allocates!(0, 0; lhs.rescale_exact(1)),
+    Err(DynamicDecimalError::Inexact)
+  );
+  assert_eq!(
+    allocates!(0, 0; lhs.quantize(&zero, RoundingMode::HalfEven)),
+    Err(DynamicDecimalError::InvalidStep)
+  );
+  assert_eq!(
+    allocates!(0, 0; neg.to_precision::<BoxU28>()),
+    Err(DynamicDecimalError::Negative)
+  );
+  assert_eq!(
+    allocates!(0, 0; BoxWide::parse(black_box("NaN"))),
+    Err(DynamicDecimalError::NotFinite)
+  );
+  assert_eq!(
+    allocates!(0, 0; BoxWide::parse_with_limits(black_box("0.000"), tiny_limits)),
+    Err(DynamicDecimalError::LimitExceeded)
+  );
+
+  // Formatting into a preallocated String, equality, ordering, and hashing allocate nothing.
+  let mut fmt_buf = String::with_capacity(96);
+  allocates!(0, 0; write!(&mut fmt_buf, "{lhs}").unwrap());
+  assert_eq!(fmt_buf, "400001.1234");
+
+  let a15 = black_box(BoxWide::parse("1.5").unwrap());
+  let a150 = black_box(BoxWide::parse("1.50").unwrap());
+  assert!(allocates!(0, 0; a15 == a150));
+  assert!(allocates!(0, 0; a15.as_parts() != a150.as_parts()));
+  let h1 = allocates!(0, 0; {
+    let mut h = DefaultHasher::new();
+    a15.hash(&mut h);
+    h.finish()
+  });
+  let h2 = allocates!(0, 0; {
+    let mut h = DefaultHasher::new();
+    a150.hash(&mut h);
+    h.finish()
+  });
+  assert_eq!(h1, h2);
+}
+
+#[cfg(all(feature = "serde", any(feature = "std", feature = "alloc")))]
+#[test]
+fn dynamic_decimal_serde_allocations() {
+  use core::fmt;
+
+  use karat::{DynamicDecimal, aliases::D18, typenum::U76};
+  use serde_core::{Deserialize, de::value::StrDeserializer};
+
+  #[derive(Debug)]
+  struct NoAllocError;
+
+  impl fmt::Display for NoAllocError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+      f.write_str("error")
+    }
+  }
+
+  impl core::error::Error for NoAllocError {}
+
+  impl serde_core::de::Error for NoAllocError {
+    fn custom<T: fmt::Display>(_: T) -> Self {
+      Self
+    }
+  }
+
+  type BoxWide = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
+
+  let inline_val =
+    allocates!(0, 0; D18::deserialize(StrDeserializer::<NoAllocError>::new(black_box("12.3400"))))
+      .unwrap();
+  assert_eq!(inline_val.into_parts(), (123_400, 4));
+  assert!(
+    allocates!(0, 0; D18::deserialize(StrDeserializer::<NoAllocError>::new(black_box("bad"))))
+      .is_err()
+  );
+
+  let box_val = allocates!(
+    1,
+    0;
+    BoxWide::deserialize(StrDeserializer::<NoAllocError>::new(black_box("12.3400")))
+  )
+  .unwrap();
+  assert_eq!(box_val.scale(), 4);
+  assert_eq!(box_val.to_string(), "12.3400");
+  assert!(
+    allocates!(0, 0; BoxWide::deserialize(StrDeserializer::<NoAllocError>::new(black_box("NaN"))))
+      .is_err()
+  );
+}
+
+#[cfg(all(feature = "postgres-types", any(feature = "std", feature = "alloc")))]
+#[test]
+fn dynamic_decimal_postgres_types_allocations() {
+  use ::postgres_types::{FromSql, ToSql, Type, private::BytesMut};
+  use karat::{DynamicDecimal, aliases::D18, typenum::U76};
+
+  type BoxWide = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
+
+  let wire = [
+    0x00_u8, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x0c, 0x0d, 0x48,
+  ];
+  let inline_val = allocates!(0, 0; D18::from_sql(&Type::NUMERIC, black_box(&wire))).unwrap();
+  assert_eq!(inline_val.into_parts(), (123_400, 4));
+
+  let box_val = allocates!(1, 0; BoxWide::from_sql(&Type::NUMERIC, black_box(&wire))).unwrap();
+  assert_eq!(box_val.scale(), 4);
+  assert_eq!(box_val.to_string(), "12.3400");
+
+  let mut out = BytesMut::with_capacity(64);
+  allocates!(0, 0; box_val.to_sql(&Type::NUMERIC, &mut out).unwrap());
+  assert_eq!(out.as_ref(), &wire);
+
+  // Refused wire decode (NaN) and invalid write scale allocate only the driver's boxed error.
+  let nan_wire = [0x00_u8, 0x00, 0x00, 0x00, 0xc0, 0x00, 0x00, 0x00];
+  assert!(allocates!(1, 0; BoxWide::from_sql(&Type::NUMERIC, black_box(&nan_wire))).is_err());
+  let neg_scale = black_box(BoxWide::parse("1e3").unwrap());
+  let len_before = out.len();
+  assert!(allocates!(1, 0; neg_scale.to_sql(&Type::NUMERIC, &mut out)).is_err());
+  assert_eq!(out.len(), len_before);
+}

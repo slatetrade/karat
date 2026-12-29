@@ -1,4 +1,17 @@
-//! Exact fixed-point decimal numbers whose digit counts are part of the type.
+//! Exact decimal, fixed-width integer, binary floating-point, and fixed-width byte primitives for
+//! Rust.
+//!
+//! Three decimal types cover different scale models:
+//!
+//! - [`Decimal<Integral, Fraction, Repr>`](Decimal) is a fixed-point decimal whose unit
+//!   `10^-Fraction` is fixed in the type; text depends only on value.
+//! - [`Scaled<D>`](Scaled) pairs a fixed [`Decimal`] with a minimum displayed scale for text that
+//!   must preserve trailing fraction zeros.
+//! - [`DynamicDecimal<Digits, Repr>`](DynamicDecimal) fixes coefficient digit capacity `Digits` at
+//!   compile time and carries a signed `i32` scale with each value at run time (with aliases in
+//!   [`aliases`] and generic trait [`traits::VariableScale`]).
+//!
+//! # Fixed-point decimals
 //!
 //! [`Decimal<Integral, Fraction, Repr>`](Decimal) stores the value `c / 10^Fraction` as an integer
 //! coefficient `c` of type `Repr`, with `|c| <= 10^(Integral + Fraction) - 1`. The digit counts are
@@ -52,18 +65,21 @@
 //! source as a literal, which `parse` reads when the crate is compiled, so a literal that the type
 //! does not hold fails to compile. See [`Decimal`] for the details.
 //!
-//! Every decimal type has the constants `INTEGRAL`, `FRACTION` and `DIGITS`, its digit counts, and
-//! every type over an inline storage `SIGNED`, whether its storage is signed. Generic code reaches
-//! the constants and methods through traits of [`traits`] in two layers, the general one for every
-//! storage and the const one for every inline storage. The general layer, [`FixedDecimal`], with
-//! the digit counts, the queries, the arithmetic, the operators `+` and `-` on values, `Sum` and
-//! the functions `zero`, `max_value` and `min_value`, [`SignedFixedDecimal`] and
+//! Every fixed decimal type ([`Decimal`] and [`Scaled`]) has the constants `INTEGRAL`, `FRACTION`
+//! and `DIGITS`, its digit counts, and every fixed decimal over an inline storage has `SIGNED`,
+//! whether its storage is signed. (A [`DynamicDecimal`] carries its scale at run time instead, so
+//! it exposes `DIGITS` and `SIGNED` through [`traits::VariableScale`] and
+//! [`traits::ConstVariableScale`], not `INTEGRAL` or `FRACTION`.) Generic code reaches the fixed
+//! decimal constants and methods through traits of [`traits`] in two layers, the general one for
+//! every storage and the const one for every inline storage. The general layer, [`FixedDecimal`],
+//! with the digit counts, the queries, the arithmetic, the operators `+` and `-` on values, `Sum`
+//! and the functions `zero`, `max_value` and `min_value`, [`SignedFixedDecimal`] and
 //! [`UnsignedFixedDecimal`], for each sign, and [`DecimalOne`], with `one`, requires `Clone` but
 //! not `Copy`; over an inline storage, its functions return the inherent constants `ZERO`, `MAX`,
 //! `MIN` and `ONE`. The const layer, [`ConstFixedDecimal`] and [`ConstDecimalOne`], adds `Copy`,
 //! the assignments `+=` and `-=` of [`DecimalAssign`] and these constants, which a generic
 //! `const fn` can read.
-//! [`ExactMul`], [`WidenTo`], [`ConvertTo`] and [`DivRound`] have the methods between decimal
+//! [`ExactMul`], [`WidenTo`], [`ConvertTo`] and [`DivRound`] have the methods between fixed decimal
 //! types, and [`DecimalFloat`] the conversions with `f64`, `f32` and every [`Float`] — the exact
 //! binary value rounded in any [`RoundingMode`], the shortest text that identifies the float in
 //! its own format, and [`FloatSource`] into any float. Code generic over the storage adds
@@ -72,15 +88,23 @@
 //!
 //! # The scale of a text
 //!
-//! A decimal's text depends only on its value, so `0.00100000` reads as `0.001` and writes back
-//! as `0.001`. [`Scaled<D>`](Scaled) keeps the scale of the text beside the decimal, the number of
-//! fraction digits that the text showed, for code that must write a text back as it came. It reads
-//! the grammar of [`parse`](Decimal::parse), writes at least as many fraction digits as its scale,
-//! and compares, orders and hashes by value only. Every decimal trait is implemented for it over
-//! any decimal, so generic code takes a `Scaled` and a bare decimal alike: a sum takes the larger
-//! scale, an exact product the sum of the scales, and a value rounded into another type or a
-//! quotient the fraction digits of its target type. Code generic over the decimal `D` adds the
-//! bound `Scaled<D>: FixedDecimal`.
+//! Choosing between the three decimal types depends on where the unit lives:
+//!
+//! - `Decimal<U8, U2>`: the coefficient's unit is always `0.01`, fixed in the type; `0.00100000`
+//!   reads into a matching fixed decimal as `0.001` and writes back as `0.001`.
+//! - [`Scaled<D>`](Scaled): keeps a fixed [`Decimal`] unit alongside a minimum displayed scale, the
+//!   number of fraction digits that the text showed, for code that must write trailing zeros back
+//!   while still computing at `D`'s fixed unit.
+//! - [`DynamicDecimal<U18>`](DynamicDecimal): the coefficient's unit `10^(-scale)` travels with
+//!   each value as a signed `i32` scale. Arithmetic keeps the promised scale or fails rather than
+//!   silently stripping trailing zeros or rounding.
+//!
+//! [`Scaled<D>`](Scaled) reads the grammar of [`parse`](Decimal::parse), writes at least as many
+//! fraction digits as its scale, and compares, orders and hashes by value only. Every fixed
+//! decimal trait is implemented for it over any decimal, so generic code takes a `Scaled` and a
+//! bare decimal alike: a sum takes the larger scale, an exact product the sum of the scales, and a
+//! value rounded into another type or a quotient the fraction digits of its target type. Code
+//! generic over the decimal `D` adds the bound `Scaled<D>: FixedDecimal`.
 //!
 //! ```
 //! use karat::{
@@ -101,6 +125,123 @@
 //! assert_eq!(price.checked_add(&tick).unwrap().to_string(), "64250.60000");
 //! # Ok::<(), karat::ParseError>(())
 //! ```
+//!
+//! # Run-time-scaled decimals
+//!
+//! [`DynamicDecimal<Digits, Repr>`](DynamicDecimal) represents `coefficient * 10^(-scale)` with a
+//! compile-time coefficient digit limit `Digits` (`1..=307` signed, or `308` with explicit
+//! unsigned 1024-bit storage) and a run-time `i32` scale. Common signed capacities have aliases in
+//! [`aliases`] (`D18`, `D28`, `D38`, `D76`, `D100`, `D307`), kept out of the crate root; generic
+//! code operates over every validated inline and heap storage via [`traits::VariableScale`] and
+//! [`traits::ConstVariableScale`]. Operators `+`, `-`, `*`, `%`, unary `-`, `Sum`, and their
+//! compound assignments are exact and panic in every build on failure before mutating any operand;
+//! division (`/` and `/=`) is omitted so callers request exact division (`div_exact`,
+//! `div_exact_at`) or explicit rounding (`div_round`, `div_significant`, `quantize`, `rescale`).
+//! See [`DynamicDecimal`] for the full scale, parsing, formatting, float, and error contracts.
+//!
+//! Prices in the same currency with mixed decimal places, summed at the finest input scale and
+//! quantized explicitly onto a tick:
+//!
+//! ```
+//! use karat::{DynamicDecimalError, RoundingMode::HalfEven, aliases::D28};
+//!
+//! fn basket(
+//!   quotes: &[&str; 3],
+//!   tick: &str,
+//! ) -> Result<(Option<D28>, D28, D28), DynamicDecimalError> {
+//!   let step = D28::parse(tick)?;
+//!   let prices = [
+//!     D28::parse(quotes[0])?,
+//!     D28::parse(quotes[1])?,
+//!     D28::parse(quotes[2])?,
+//!   ];
+//!   let best = prices.iter().copied().min();
+//!   let total = D28::try_sum(&prices)?;
+//!   let rounded = total.quantize(&step, HalfEven)?;
+//!   Ok((best, total, rounded))
+//! }
+//!
+//! let (best, total, rounded) = basket(&["101.2", "101.25", "101.2050"], "0.05")?;
+//! assert_eq!(best, Some(D28::parse("101.20")?));
+//! assert_eq!(total.scale(), 4);
+//! assert_eq!(total.to_string(), "303.6550");
+//! assert_eq!(rounded.scale(), 2);
+//! assert_eq!(rounded.to_string(), "303.65");
+//! # Ok::<(), DynamicDecimalError>(())
+//! ```
+//!
+//! Unsigned token amounts whose decimal places arrive with account metadata (use
+//! `DynamicDecimal<U78, u320>` to cover every `uint256` balance):
+//!
+//! ```
+//! use karat::{DynamicDecimal, DynamicDecimalError, typenum::U38};
+//!
+//! type Amount = DynamicDecimal<U38, u128>;
+//!
+//! fn balance(raw: u64, decimals: u8) -> Result<Amount, DynamicDecimalError> {
+//!   Amount::from_parts(u128::from(raw), i32::from(decimals))
+//! }
+//!
+//! for (raw, decimals, expected) in [
+//!   (1_250_000_u64, 6_u8, "1.250000"),
+//!   (12_u64, 8_u8, "0.00000012"),
+//!   (1_u64, 18_u8, "0.000000000000000001"),
+//! ] {
+//!   let amount = balance(raw, decimals)?;
+//!   assert_eq!(amount.to_string(), expected);
+//!   assert_eq!(amount.into_parts(), (u128::from(raw), i32::from(decimals)));
+//! }
+//! # Ok::<(), DynamicDecimalError>(())
+//! ```
+//!
+//! When an entire column shares one scale, store the scale once, widen `i64` coefficients before
+//! summing (even `10^6 * 2^63 < 10^25`, well inside `i128` and [`aliases::D38`]), and construct
+//! the validated decimal once at the boundary:
+//!
+//! ```
+//! use karat::{DynamicDecimalError, aliases::D38};
+//!
+//! fn total(
+//!   column: impl IntoIterator<Item = i64>,
+//!   scale: i32,
+//! ) -> Result<D38, DynamicDecimalError> {
+//!   let coefficient: i128 = column.into_iter().map(i128::from).sum();
+//!   D38::from_parts(coefficient, scale)
+//! }
+//!
+//! let sum = total(core::iter::repeat_n(125_i64, 1_000_000), 3)?;
+//! assert_eq!(sum.to_string(), "125000.000");
+//! assert_eq!(sum.into_parts(), (125_000_000, 3));
+//! # Ok::<(), DynamicDecimalError>(())
+//! ```
+//!
+//! Equality ignores scale while `into_parts` preserves it; negative values are refused on
+//! conversion to unsigned types; and exact division retains at least `s - t` places:
+//!
+//! ```
+//! use karat::{DynamicDecimal, DynamicDecimalError, aliases::D18, typenum::U18};
+//!
+//! let short = D18::parse("1.5")?;
+//! let padded = D18::parse("1.50")?;
+//! assert_eq!(short, padded);
+//! assert_ne!(short.into_parts(), padded.into_parts());
+//!
+//! let negative = D18::parse("-1.50")?;
+//! assert_eq!(
+//!   negative.to_precision::<DynamicDecimal<U18, u64>>(),
+//!   Err(DynamicDecimalError::Negative)
+//! );
+//!
+//! let half = D18::parse("1.00")?.div_exact(&D18::parse("2")?)?;
+//! assert_eq!(half.to_string(), "0.50");
+//! assert_eq!(half.into_parts(), (50, 2));
+//! # Ok::<(), DynamicDecimalError>(())
+//! ```
+//!
+//! For PostgreSQL `NUMERIC` storage preserving `(coefficient, scale)`, see
+//! [`postgres-types`](#optional-postgres-types-integration); for migrating existing code from
+//! `rust_decimal` or `bigdecimal`, see
+//! [the optional adapters](#optional-rust_decimal-and-bigdecimal-adapters).
 //!
 //! # Wide storage
 //!
@@ -555,7 +696,8 @@
 //! 8 limbs.
 //!
 //! Without `std` or `alloc` (including with `triomphe` alone), and for inherent `const fn`s, native
-//! integers, and decimals, working space stays on the stack. The stack budget is `WORK_STACK`, or
+//! integers, fixed [`Decimal`] / [`Scaled`] types, and fixed-capacity [`DynamicDecimal`] types,
+//! working space stays on the stack. The stack budget is `WORK_STACK`, or
 //! the target default under `"0"` and `"max"`. Stack-only products compute short operands of a wide
 //! storage in a local buffer of at most 1024 bytes and at most the budget, and the others in their
 //! arrays where these fit the budget, and by rows where they do not. The other stack-only
@@ -748,7 +890,9 @@
 //! value once, and so does one between any two formats through [`aliases::f128`], which holds
 //! every value of every format. [`FloatSource`] converts any float, any native integer or its
 //! [`core::num::NonZero`], any [`Uint`], [`Int`] and non-zero integer, and any [`Decimal`] and
-//! [`Scaled`] into any float with one rounding, [`FloatWidenFrom`] widens a float into the formats
+//! [`Scaled`] into any float with one rounding; [`DynamicDecimal`] converts with `f32`, `f64`, and
+//! every [`Float`] through its explicit exact, shortest, and rounded methods (see
+//! [Floats](DynamicDecimal#floats)). [`FloatWidenFrom`] widens a float into the formats
 //! that hold every value of its own,
 //! checked by the compiler, and [`IntFromFloat`] takes a float into a native integer, or a
 //! [`Uint`] or an [`Int`], truncated. The formats that have NaNs add, subtract, multiply, divide
@@ -863,22 +1007,24 @@
 //! # `serde`
 //!
 //! The `serde` feature implements `Serialize` and `Deserialize` for [`Decimal`], [`Scaled`],
-//! [`RoundingMode`], the integers [`Uint`], [`Int`], [`NonZeroUint`] and [`NonZeroInt`], their
-//! [`Wrapping`] and [`Saturating`] wrappers, [`FixedBits`], [`FixedBytes`], [`FixedHash`],
-//! [`Atomic`], which is written and read as its value, and every [`Float`]. The impls are written
-//! against `serde_core`, whose traits `serde` re-exports. The feature enables `serde_core`
-//! without its default features and works without an allocator. Integer text and byte helpers
-//! follow the [working-space limits](#working-space) when `std` or `alloc` is enabled.
+//! [`DynamicDecimal`], [`RoundingMode`], the integers [`Uint`], [`Int`], [`NonZeroUint`] and
+//! [`NonZeroInt`], their [`Wrapping`] and [`Saturating`] wrappers, [`FixedBits`], [`FixedBytes`],
+//! [`FixedHash`], [`Atomic`], which is written and read as its value, and every [`Float`]. The
+//! impls are written against `serde_core`, whose traits `serde` re-exports. The feature enables
+//! `serde_core` without its default features and works without an allocator. Integer text and byte
+//! helpers follow the [working-space limits](#working-space) when `std` or `alloc` is enabled.
 //!
-//! A decimal is written as a string, the text that `Display` writes, and read from a string in the
-//! syntax of [`parse`](Decimal::parse), in every format, human-readable or binary. Reading
-//! rejects a number, so a decimal never passes through a binary floating-point value, which would
-//! change `16.7` to the nearest `f64`. Nor is the coefficient written alone: it depends on the
-//! number of fraction digits, and read back into a type with another number it would be off by a
-//! power of ten. A `Scaled` is written as its text with its scale and read with the scale of the
-//! text, in the same way. A rounding mode is written as its lowercase name, such as `"halfeven"`,
-//! and read from a name of any case, with the words of a half mode, and `up` and `05` of `up05`,
-//! optionally separated.
+//! A fixed [`Decimal`] is written as a string, the text that `Display` writes, and read from a
+//! string in the syntax of [`parse`](Decimal::parse), in every format, human-readable or binary.
+//! Reading rejects a number, so a decimal never passes through a binary floating-point value, which
+//! would change `16.7` to the nearest `f64`. Nor is the coefficient written alone: it depends on
+//! the number of fraction digits, and read back into a type with another number it would be off by
+//! a power of ten. A [`Scaled`] is written as its text with its scale and read with the scale of
+//! the text, in the same way, and a [`DynamicDecimal`] is written via `collect_str` as its exact
+//! `Display` string and read only from a string under its default parser limits, preserving both
+//! coefficient and scale in human-readable and binary formats alike. A rounding mode is written as
+//! its lowercase name, such as `"halfeven"`, and read from a name of any case, with the words of a
+//! half mode, and `up` and `05` of `up05`, optionally separated.
 //!
 //! An integer is written in a form that depends only on its width, its sign and its value, in every
 //! format and every storage: up to 128 bits as a number, through the method of the smallest native
@@ -903,8 +1049,8 @@
 //! `karat::serde::float_text` writes their names. The forms and the limits are in
 //! [`serde`](Float#serde).
 //!
-//! No error that karat builds names the rejected input. When it reads a decimal or a `Scaled`,
-//! every input but a string, such as a number, gets the fixed message
+//! No error that karat builds names the rejected input. When it reads a [`Decimal`], a [`Scaled`],
+//! or a [`DynamicDecimal`], every input but a string, such as a number, gets the fixed message
 //! `expected a decimal value as a string`, when it reads an integer, every input but an integer or
 //! a decimal string gets `expected an integer`, when it reads a [`FixedBits`], a [`FixedBytes`]
 //! or a [`FixedHash`], every input but a string gets `expected a hexadecimal string`, and a float
@@ -913,8 +1059,9 @@
 //! message also replaces an error that the format builds from karat's description of the expected
 //! input. An error that a format builds without that description, such as ciborium's type errors,
 //! passes through as the format wrote it, and so does every other error of the format, such as the
-//! end of the input, an I/O error or a missing field. A string that does not parse as a decimal
-//! reports its [`ParseError`], an integer that does not fit reports std's error, a number that a
+//! end of the input, an I/O error or a missing field. A string that does not parse as a fixed
+//! decimal reports its [`ParseError`], one that does not parse as a [`DynamicDecimal`] reports its
+//! [`DynamicDecimalError`], an integer that does not fit reports std's error, a number that a
 //! float does not take gets the text of its [`FromFloatError`], and a string that of its
 //! [`ParseFloatError`], and a
 //! [`FixedBits`] string that fails the fixed-width hexadecimal grammar reports the prefix, length,
@@ -926,13 +1073,15 @@
 //!
 //! # Stored values
 //!
-//! The module [`db`] gives a decimal or an integer one form for a column, a key or a file:
-//! [`OrderedBytes`](db::OrderedBytes), bytes of a fixed length that sort as the values do,
+//! The module [`db`] gives a fixed [`Decimal`] or an integer one form for a column, a key or a
+//! file: [`OrderedBytes`](db::OrderedBytes), bytes of a fixed length that sort as the values do,
 //! [`CanonicalText`](db::CanonicalText), the one text of a value, which reads in no other spelling,
-//! and [`Coefficient`](db::Coefficient), the coefficient of a decimal as an integer. The form
-//! depends on the type and the value, and never on the storage. What is no form of the type reads
-//! as a [`DbError`](db::DbError). The module needs no feature and no allocator. `CanonicalText`
-//! holds a [`Float`] of every format too.
+//! and [`Coefficient`](db::Coefficient), the coefficient of a fixed decimal as an integer. The
+//! form depends on the type and the value, and never on the storage. What is no form of the type
+//! reads as a [`DbError`](db::DbError). The module needs no feature and no allocator.
+//! `CanonicalText` holds a [`Float`] of every format too. A [`DynamicDecimal`] carries a run-time
+//! scale and uses PostgreSQL `NUMERIC` directly under
+//! [`postgres-types`](#optional-postgres-types-integration) rather than these fixed-width wrappers.
 //!
 //! # `arbitrary`, `proptest` and `quickcheck`
 //!
@@ -1123,6 +1272,12 @@
 //!   `CheckedRem`, and `SaturatingMul`, and with the `maths` feature `Pow<u32>`, which rounds the
 //!   exact power once under the policy. The free functions `num_traits::pow` and
 //!   `num_traits::checked_pow` multiply [`Rounded`] values, and so round at each step.
+//! - [`DynamicDecimal`] implements `One` (and `ConstOne` on inline storages), `CheckedAdd`,
+//!   `CheckedSub`, `CheckedMul`, `CheckedRem`, and `CheckedNeg` on signed rows. `Zero` and
+//!   `ConstZero` are intentionally omitted because `0 @ 0` is not an additive identity across
+//!   scales (`1e2 + 0` requires three digits and fails at `D = 2`); `CheckedDiv`, `Num`, `Signed`,
+//!   `Saturating*`, `ToPrimitive`, and `FromPrimitive` are likewise omitted so rounding and
+//!   division remain explicit.
 //! - [`Float`] has `Bounded`, `TotalOrder`, `ToPrimitive`, `FromPrimitive`, `NumCast`, and
 //!   `AsPrimitive` in both directions, also between two formats. The formats whose encoding has a
 //!   NaN add `Zero`, `ConstZero`, `One`, `ConstOne`, `Num`, `Signed`, `Inv`, `MulAdd`,
@@ -1509,11 +1664,46 @@
 //! # Optional `postgres-types` integration
 //!
 //! With the `postgres-types` (`0.2`) feature, the crates `postgres` and `tokio-postgres` write and
-//! read the types of this crate in every storage: decimals as `NUMERIC`, integers as `SMALLINT`,
-//! `INTEGER`, `BIGINT` or `NUMERIC`, floats of at most 16 bits as `REAL` or `DOUBLE PRECISION`,
-//! bytes, hashes and bits as `BYTEA`, arrays of each, and the forms of the module [`db`]. Its docs
-//! say [what each type writes and reads](db#postgresql), what the server does with the columns, and
+//! read the types of this crate in every storage: fixed [`Decimal`], [`Scaled`], [`Rounded`], and
+//! fixed-width [`DynamicDecimal`] values as `NUMERIC`, integers as `SMALLINT`, `INTEGER`, `BIGINT`
+//! or `NUMERIC`, floats of at most 16 bits as `REAL` or `DOUBLE PRECISION`, bytes, hashes and bits
+//! as `BYTEA`, arrays of each, and the forms of the module [`db`]. Its docs say
+//! [what each type writes and reads](db#postgresql), what the server does with the columns, and
 //! how to declare them.
+//!
+//! For [`DynamicDecimal`], an unconstrained `NUMERIC` column preserves `(coefficient, scale)`
+//! verbatim for scales `0..=16383` (while a column declared with a scale, such as `NUMERIC(10, 2)`,
+//! still rounds inside the server). The binary wire codec can be exercised directly without a
+//! client driver; the live `postgres::Client` round-trip test lives in
+//! `ci/db/tests/postgres_types.rs`:
+//!
+//! ```
+//! # #[cfg(feature = "postgres-types")]
+//! # {
+//! use bytes::BytesMut;
+//! use karat::aliases::{D18, D76};
+//! use postgres_types::{FromSql, IsNull, ToSql, Type};
+//!
+//! let price = D76::parse("12.3400")?;
+//! assert!(<D76 as ToSql>::accepts(&Type::NUMERIC));
+//! assert!(!<D76 as ToSql>::accepts(&Type::FLOAT8));
+//!
+//! let mut wire = BytesMut::new();
+//! assert!(matches!(
+//!   price.to_sql_checked(&Type::NUMERIC, &mut wire)?,
+//!   IsNull::No
+//! ));
+//!
+//! let back = D76::from_sql(&Type::NUMERIC, &wire)?;
+//! assert_eq!(back.into_parts(), price.into_parts());
+//! assert_eq!(back.scale(), 4);
+//! assert_eq!(back.to_string(), "12.3400");
+//!
+//! let narrow = D18::from_sql(&Type::NUMERIC, &wire)?;
+//! assert_eq!(narrow.into_parts(), (123_400, 4));
+//! # }
+//! # Ok::<(), Box<dyn std::error::Error + Sync + Send>>(())
+//! ```
 //!
 //! `postgres-types` links the standard library, and the feature turns on neither `std` nor `alloc`
 //! of this crate. An integer magnitude of more than 4119 bits written as a `NUMERIC` takes one
@@ -1565,8 +1755,10 @@
 //!     [`FixedBytes`] and [`FixedHash`] (`R:` [`BytesReprMut`]), and [`Decimal`] (`R:`
 //!     [`MutableStorage`]).
 //!   - [`Monty`] and [`ConstMonty`], which retain their modulus and become zero in that ring.
-//!   - [`Scaled`] (zeroizing both its inner decimal and its `scale`), [`Rounded`], [`Wrapping`],
-//!     and [`Saturating`] (whenever their inner type implements `zeroize::Zeroize`).
+//!   - [`Scaled`] (zeroizing both its inner decimal and its `scale`), [`DynamicDecimal`] (over
+//!     mutable inline and `Box` storages, zeroizing both coefficient and `scale` in place to
+//!     `0 @ 0`), [`Rounded`], [`Wrapping`], and [`Saturating`] (whenever their inner type
+//!     implements `zeroize::Zeroize`).
 //!   - [`Float`] in every storage, which becomes `+0`, and a slice of floats: `weights.zeroize()`.
 //!   - [`Atomic`], through an exclusive reference. The write is not atomic, and need not be: the
 //!     reference proves that no other thread has the atomic.
@@ -1830,20 +2022,93 @@
 //!
 //! Neither feature turns on `std`, `alloc`, `serde`, or `num-bigint` of this crate (`std` weakly
 //! forwards `rust_decimal?/std` and `bigdecimal?/std`). Both provide borrowed bidirectional
-//! `TryFrom` conversions on every [`VariableScale`] [`DynamicDecimal`] storage, preserving the
-//! exact signed coefficient and decimal scale without rounding or normalizing. See the `TryFrom`
-//! implementations on [`DynamicDecimal`] for migration examples and explicit rescaling before
-//! export.
+//! `TryFrom` conversions on every [`traits::VariableScale`] [`DynamicDecimal`] storage, preserving
+//! the exact signed coefficient and decimal scale without rounding or normalizing. See the
+//! `TryFrom` implementations on [`DynamicDecimal`] for full error conditions and explicit
+//! rescaling before export.
 //!
 //! - `rust-decimal` (`1`, `default-features = false`, pure `no_std`): exchanges 96-bit
 //!   coefficients and scales `0..=28` with `rust_decimal::Decimal` without allocating temporary
 //!   storage. Because `rust_decimal::Decimal` reaches `2^96 - 1` (29 digits), use
 //!   [`aliases::D38`] to cover all inputs and [`aliases::D76`] to multiply two arbitrary inputs
-//!   exactly.
+//!   exactly. Port `set_scale` by rebuilding with
+//!   [`from_parts`](traits::VariableScale::from_parts) and use
+//!   [`rescale`](traits::VariableScale::rescale) to preserve numeric value up to explicit
+//!   rounding.
+//!
+//! ```
+//! # #[cfg(feature = "rust-decimal")]
+//! # {
+//! use karat::{DynamicDecimalError, RoundingMode, aliases::D38};
+//! use rust_decimal::Decimal as Old;
+//!
+//! fn invoice(
+//!   net: Old,
+//!   tax_percent: Old,
+//!   installments: u32,
+//! ) -> Result<(Old, Old), DynamicDecimalError> {
+//!   let net = D38::try_from(&net)?;
+//!   let percent = D38::try_from(&tax_percent)?;
+//!   let count = D38::from_integer(&installments)?;
+//!   let hundred = D38::from_parts(100, 0)?;
+//!   let rule = RoundingMode::HalfEven;
+//!
+//!   let tax = net.try_mul(&percent)?.div_round(&hundred, 2, rule)?;
+//!   let due = net.try_add(&tax)?.rescale(2, rule)?;
+//!   let part = due.div_round(&count, 2, RoundingMode::Down)?;
+//!   let paid = part.try_mul(&count)?;
+//!   let last = part.try_add(&due.try_sub(&paid)?)?;
+//!
+//!   Ok((Old::try_from(&part)?, Old::try_from(&last)?))
+//! }
+//!
+//! let (part, last) = invoice(Old::new(1000, 2), Old::new(5, 0), 4)?;
+//! assert_eq!(part.to_string(), "2.62");
+//! assert_eq!(last.to_string(), "2.64");
+//! # }
+//! # Ok::<(), karat::DynamicDecimalError>(())
+//! ```
+//!
 //! - `bigdecimal` (`0.4`, `default-features = false`): exchanges exact integer coefficients and
 //!   signed `i32` scales with `bigdecimal::BigDecimal` using `bigdecimal::num_bigint` without
 //!   touching text or karat's `num-bigint` 0.5 feature, keeping scratch on the stack for every
-//!   fixed storage.
+//!   fixed storage. Use `rescale(t, RoundingMode::Down)` for `with_scale(t)`, `rescale(t, mode)`
+//!   for `with_scale_round`, `normalize()` for `normalized()`, and `div_exact` to reject repeating
+//!   quotients; specify precision explicitly at each dividing call.
+//!
+//! ```
+//! # #[cfg(feature = "bigdecimal")]
+//! # {
+//! use bigdecimal::BigDecimal as Old;
+//! use core::num::NonZeroU32;
+//! use karat::{DynamicDecimalError, RoundingMode::HalfEven, aliases::D100};
+//!
+//! fn ratio(
+//!   revenue: &Old,
+//!   units: &Old,
+//!   digits: NonZeroU32,
+//! ) -> Result<Old, DynamicDecimalError> {
+//!   let revenue = D100::try_from(revenue)?;
+//!   let units = D100::try_from(units)?;
+//!   let price = revenue.div_significant(&units, digits, HalfEven)?;
+//!   Old::try_from(&price)
+//! }
+//!
+//! let revenue: Old = "12.3400".parse().unwrap();
+//! let units: Old = "3".parse().unwrap();
+//! let p = NonZeroU32::new(6).unwrap();
+//! let average = ratio(&revenue, &units, p)?;
+//! assert_eq!(average.fractional_digit_count(), 5);
+//! assert_eq!(average, "4.11333".parse::<Old>().unwrap());
+//!
+//! let original = D100::try_from(&revenue)?;
+//! let cents = original.rescale_exact(2)?;
+//! assert_eq!(cents, original);
+//! assert_eq!(original.scale(), 4);
+//! assert_eq!(cents.scale(), 2);
+//! # }
+//! # Ok::<(), karat::DynamicDecimalError>(())
+//! ```
 //!
 //! # JavaScript through `wasm-bindgen`
 //!
