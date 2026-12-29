@@ -107,12 +107,12 @@ const fn compact_text_u128(
 
 /// Formats a nonzero wide `u32` limb magnitude and scale as compact ASCII `[-]<digits>e<exp>`.
 #[inline]
-const fn compact_text_b32<const N: usize, const DBUF: usize, const OBUF: usize>(
+const fn compact_text_b32<'a, const N: usize, const DBUF: usize, const OBUF: usize>(
   negative: bool,
   mag: &[u32; N],
   scale: i32,
-  out: &mut [u8; OBUF],
-) -> Result<&str, DynamicDecimalError> {
+  out: &'a mut [u8; OBUF],
+) -> Result<&'a str, DynamicDecimalError> {
   let mut digit_buf = [0_u8; DBUF];
   let start = int::unsigned::b32::write_digits_into(mag, &mut digit_buf);
   let len = write_compact(negative, &digit_buf, start, scale, out);
@@ -124,12 +124,12 @@ const fn compact_text_b32<const N: usize, const DBUF: usize, const OBUF: usize>(
 
 /// Formats a nonzero wide `u64` limb magnitude and scale as compact ASCII `[-]<digits>e<exp>`.
 #[inline]
-const fn compact_text_b64<const N: usize, const DBUF: usize, const OBUF: usize>(
+const fn compact_text_b64<'a, const N: usize, const DBUF: usize, const OBUF: usize>(
   negative: bool,
   mag: &[u64; N],
   scale: i32,
-  out: &mut [u8; OBUF],
-) -> Result<&str, DynamicDecimalError> {
+  out: &'a mut [u8; OBUF],
+) -> Result<&'a str, DynamicDecimalError> {
   let mut digit_buf = [0_u8; DBUF];
   let start = int::unsigned::b64::write_digits_into(mag, &mut digit_buf);
   let len = write_compact(negative, &digit_buf, start, scale, out);
