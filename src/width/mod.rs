@@ -540,6 +540,94 @@ mod sealed {
       }
     }
 
+    /// Sums owned items from `iter` at `bits` bits under `mode`.
+    #[inline]
+    #[track_caller]
+    fn sum_owned_bits<I: Iterator<Item = Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      token: Token,
+    ) -> Self {
+      let Some(mut acc) = iter.next() else {
+        return Self::zero(token);
+      };
+      for value in iter {
+        match mode {
+          AssignMode::Forward => acc.forward_add_assign_bits(&value, bits, token),
+          AssignMode::Wrapping => acc.wrapping_add_assign_bits(&value, bits, token),
+          AssignMode::Saturating => acc.saturating_add_assign_bits(&value, bits, token),
+        }
+      }
+      acc
+    }
+
+    /// Sums borrowed items from `iter` at `bits` bits under `mode`.
+    #[inline]
+    #[track_caller]
+    fn sum_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      token: Token,
+    ) -> Self
+    where
+      Self: 'a,
+    {
+      let Some(first) = iter.next() else {
+        return Self::zero(token);
+      };
+      let mut acc = Self::from_inline(first.inline(Token::new()), token);
+      for value in iter {
+        match mode {
+          AssignMode::Forward => acc.forward_add_assign_bits(value, bits, token),
+          AssignMode::Wrapping => acc.wrapping_add_assign_bits(value, bits, token),
+          AssignMode::Saturating => acc.saturating_add_assign_bits(value, bits, token),
+        }
+      }
+      acc
+    }
+
+    /// Multiplies owned items from `iter` at `bits` bits under `mode`.
+    #[inline]
+    #[track_caller]
+    fn product_owned_bits<I: Iterator<Item = Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      token: Token,
+    ) -> Self {
+      let Some(mut acc) = iter.next() else {
+        return Self::one_value(token);
+      };
+      for value in iter {
+        acc.mul_assign_bits(&value, bits, mode, token);
+      }
+      acc
+    }
+
+    /// Multiplies borrowed items from `iter` at `bits` bits under `mode`.
+    #[inline]
+    #[track_caller]
+    fn product_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      token: Token,
+    ) -> Self
+    where
+      Self: 'a,
+    {
+      let Some(first) = iter.next() else {
+        return Self::one_value(token);
+      };
+      let mut acc = Self::from_inline(first.inline(Token::new()), token);
+      for value in iter {
+        acc.mul_assign_bits(value, bits, mode, token);
+      }
+      acc
+    }
+
     /// Divides `self` by `rhs` in place under `mode`.
     #[inline]
     #[track_caller]
@@ -1658,6 +1746,94 @@ mod sealed {
         AssignMode::Wrapping => *self = self.overflowing_mul_bits(rhs, bits, token).0,
         AssignMode::Saturating => *self = self.saturating_mul_bits(rhs, bits, token),
       }
+    }
+
+    /// Sums owned items from `iter` at `bits` bits under `mode`.
+    #[inline]
+    #[track_caller]
+    fn sum_owned_bits<I: Iterator<Item = Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      token: Token,
+    ) -> Self {
+      let Some(mut acc) = iter.next() else {
+        return Self::zero(token);
+      };
+      for value in iter {
+        match mode {
+          AssignMode::Forward => acc.forward_add_assign_bits(&value, bits, token),
+          AssignMode::Wrapping => acc.wrapping_add_assign_bits(&value, bits, token),
+          AssignMode::Saturating => acc.saturating_add_assign_bits(&value, bits, token),
+        }
+      }
+      acc
+    }
+
+    /// Sums borrowed items from `iter` at `bits` bits under `mode`.
+    #[inline]
+    #[track_caller]
+    fn sum_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      token: Token,
+    ) -> Self
+    where
+      Self: 'a,
+    {
+      let Some(first) = iter.next() else {
+        return Self::zero(token);
+      };
+      let mut acc = Self::from_inline(first.inline(Token::new()), token);
+      for value in iter {
+        match mode {
+          AssignMode::Forward => acc.forward_add_assign_bits(value, bits, token),
+          AssignMode::Wrapping => acc.wrapping_add_assign_bits(value, bits, token),
+          AssignMode::Saturating => acc.saturating_add_assign_bits(value, bits, token),
+        }
+      }
+      acc
+    }
+
+    /// Multiplies owned items from `iter` at `bits` bits under `mode`.
+    #[inline]
+    #[track_caller]
+    fn product_owned_bits<I: Iterator<Item = Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      token: Token,
+    ) -> Self {
+      let Some(mut acc) = iter.next() else {
+        return Self::one_value(token);
+      };
+      for value in iter {
+        acc.mul_assign_bits(&value, bits, mode, token);
+      }
+      acc
+    }
+
+    /// Multiplies borrowed items from `iter` at `bits` bits under `mode`.
+    #[inline]
+    #[track_caller]
+    fn product_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      token: Token,
+    ) -> Self
+    where
+      Self: 'a,
+    {
+      let Some(first) = iter.next() else {
+        return Self::one_value(token);
+      };
+      let mut acc = Self::from_inline(first.inline(Token::new()), token);
+      for value in iter {
+        acc.mul_assign_bits(value, bits, mode, token);
+      }
+      acc
     }
 
     /// Divides `self` by `rhs` in place under `mode`.
@@ -3004,6 +3180,69 @@ macro_rules! array_storage {
 
       #[inline]
       #[track_caller]
+      fn sum_owned_bits<I: Iterator<Item = Self>>(
+        mut iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        _: Token,
+      ) -> Self {
+        let Some(mut acc) = iter.next() else {
+          return [0; N];
+        };
+        for value in iter {
+          unsigned::$lower::sum_assign_step::<N, false>(&mut acc, &value, bits, mode);
+        }
+        acc
+      }
+
+      #[inline]
+      #[track_caller]
+      fn sum_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+        mut iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        _: Token,
+      ) -> Self
+      where
+        Self: 'a,
+      {
+        let Some(first) = iter.next() else {
+          return [0; N];
+        };
+        let mut acc = *first;
+        for value in iter {
+          unsigned::$lower::sum_assign_step::<N, false>(&mut acc, value, bits, mode);
+        }
+        acc
+      }
+
+      #[inline]
+      #[track_caller]
+      fn product_owned_bits<I: Iterator<Item = Self>>(
+        iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        token: Token,
+      ) -> Self {
+        unsigned::$lower::product_fold_into_at::<N, false, _, _>(iter, bits, mode, token.place())
+      }
+
+      #[inline]
+      #[track_caller]
+      fn product_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+        iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        token: Token,
+      ) -> Self
+      where
+        Self: 'a,
+      {
+        unsigned::$lower::product_fold_into_at::<N, false, _, _>(iter, bits, mode, token.place())
+      }
+
+      #[inline]
+      #[track_caller]
       fn div_assign_bits(&mut self, rhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
         unsigned::$lower::div_rem_assign_at::<N, false, false, false>(
           self,
@@ -3947,6 +4186,69 @@ macro_rules! array_storage {
       #[track_caller]
       fn mul_assign_bits(&mut self, rhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
         unsigned::$lower::mul_assign_at::<N, true>(self, rhs, bits, mode, token.place());
+      }
+
+      #[inline]
+      #[track_caller]
+      fn sum_owned_bits<I: Iterator<Item = Self>>(
+        mut iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        _: Token,
+      ) -> Self {
+        let Some(mut acc) = iter.next() else {
+          return [0; N];
+        };
+        for value in iter {
+          unsigned::$lower::sum_assign_step::<N, true>(&mut acc, &value, bits, mode);
+        }
+        acc
+      }
+
+      #[inline]
+      #[track_caller]
+      fn sum_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+        mut iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        _: Token,
+      ) -> Self
+      where
+        Self: 'a,
+      {
+        let Some(first) = iter.next() else {
+          return [0; N];
+        };
+        let mut acc = *first;
+        for value in iter {
+          unsigned::$lower::sum_assign_step::<N, true>(&mut acc, value, bits, mode);
+        }
+        acc
+      }
+
+      #[inline]
+      #[track_caller]
+      fn product_owned_bits<I: Iterator<Item = Self>>(
+        iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        token: Token,
+      ) -> Self {
+        unsigned::$lower::product_fold_into_at::<N, true, _, _>(iter, bits, mode, token.place())
+      }
+
+      #[inline]
+      #[track_caller]
+      fn product_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+        iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        token: Token,
+      ) -> Self
+      where
+        Self: 'a,
+      {
+        unsigned::$lower::product_fold_into_at::<N, true, _, _>(iter, bits, mode, token.place())
       }
 
       #[inline]

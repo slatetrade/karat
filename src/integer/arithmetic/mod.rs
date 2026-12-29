@@ -38,7 +38,7 @@ use core::{
 
 use typenum::{IsGreater, NonZero, True, U1};
 
-use super::{Int, StrictOps, Uint, nonzero};
+use super::{Int, StrictOps, Uint};
 use crate::{
   layout::Token,
   width::{BitWidth, FitsBits, IntCore, IntRepr, IntReprMut, UintCore, UintRepr, UintReprMut},
@@ -2567,26 +2567,6 @@ impl<B: FitsBits<R>, R: IntRepr> Neg for &Int<B, R> {
   }
 }
 
-/// One in the inline storage of `R`: bit 0 alone, set in the inline zero, which `Product` starts
-/// from. The width holds one, so that bit exists.
-#[inline]
-pub(crate) fn unsigned_inline_one<B: FitsBits<R>, R: UintRepr>() -> R::Inline {
-  match <R::Inline as UintCore>::zero(Token::new()).with_bit(0, true, B::U32, Token::new()) {
-    Some(one) => one,
-    None => nonzero::zero(),
-  }
-}
-
-/// One in the inline storage of `R`, as [`unsigned_inline_one`] gives it: the width has two bits
-/// or more, so that bit 0 alone is one, not -1.
-#[inline]
-pub(crate) fn signed_inline_one<B: FitsBits<R>, R: IntRepr>() -> R::Inline {
-  match <R::Inline as IntCore>::zero(Token::new()).with_bit(0, true, B::U32, Token::new()) {
-    Some(one) => one,
-    None => nonzero::zero(),
-  }
-}
-
 /// One in the storage of the integer, also the identity of an empty product.
 #[inline]
 pub(crate) fn unsigned_one<B: FitsBits<R>, R: UintRepr>() -> Uint<B, R> {
@@ -2601,106 +2581,59 @@ pub(crate) fn signed_one<B: FitsBits<R>, R: IntRepr>() -> Int<B, R> {
 
 /// Implements `Sum`, which adds from zero, and `Product`, which multiplies from one for a width
 /// bounded by `$width`, for values and references, for every storage, `$repr`, whose sealed trait
-/// is `$core`. Each computes on the inline storages that the items lend, with the sealed storage
-/// method of the operator, and repeats the overflow of a step as the operator does. A fold of
-/// values stores the result in the first item, and gives the sealed `zero`, or `$one()`, for no
-/// item; a fold of references builds the result once, from the inline zero or `$inline_one()`.
-/// The steps of a `Product` share one working space, which takes at most one block for the fold,
-/// at its first step that spills, and frees it before it stores the result.
+/// is `$core`. Each fold keeps one accumulator (reusing the first owned box in place, or building
+/// the result once at the end for references and shared pointers), and `Product` keeps at most one
+/// block of working space across all items.
 macro_rules! folds {
-  // The running value `$total`, an inline storage, combined with the value that `$repr` lends by
-  // the sealed storage method `$primitive`, at `$bits` bits, with placement from `$heap` and, where
-  // one is given, in the working space `$work` that the steps share, after the overflow, which
-  // `$forward` repeats.
-  (
-    @step $total:expr, $repr:expr, $bits:expr, $heap:expr, $primitive:ident, $forward:ident
-    $(, $work:expr)?
-  ) => {{
-    let (total, overflow) =
-      $total.$primitive($repr.inline(Token::new()), $bits, $($work,)? Token::with_heap($heap));
-    if overflow {
-      overflow::$forward();
-    }
-    total
-  }};
-  ($type:ident: $repr:ident, $core:ident, $one:ident, $inline_one:ident, $($width:tt)+) => {
+  ($type:ident: $repr:ident, $core:ident, $($width:tt)+) => {
     impl<B: FitsBits<R>, R: $repr> Sum for $type<B, R> {
-      fn sum<I: Iterator<Item = Self>>(mut iter: I) -> Self {
-        let Some(mut first) = iter.next() else {
-          return Self::wrap(R::zero(Token::new()));
-        };
-        // Zero takes the value of the first item in a step that cannot overflow: the inline
-        // storage is not known to be `Copy`.
-        let zero = <R::Inline as $core>::zero(Token::new());
-        let mut total = folds!(
-          @step zero, first.repr, Self::BITS, R::HEAP, overflowing_add_bits, forward_add
-        );
-        for value in iter {
-          total = folds!(
-            @step total, value.repr, Self::BITS, R::HEAP, overflowing_add_bits, forward_add
-          );
-        }
-        first.repr.set_inline(&total, Token::new());
-        first
+      fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
+        Self::wrap(<R as $core>::sum_owned_bits(
+          iter.map(|v| v.repr),
+          Self::BITS,
+          $crate::int::AssignMode::Forward,
+          Token::with_heap(R::HEAP),
+        ))
       }
     }
 
     impl<'a, B: FitsBits<R>, R: $repr> Sum<&'a $type<B, R>> for $type<B, R> {
       fn sum<I: Iterator<Item = &'a Self>>(iter: I) -> Self {
-        let mut total = <R::Inline as $core>::zero(Token::new());
-        for value in iter {
-          total = folds!(
-            @step total, value.repr, Self::BITS, R::HEAP, overflowing_add_bits, forward_add
-          );
-        }
-        Self::wrap(R::from_inline(&total, Token::new()))
+        Self::wrap(<R as $core>::sum_ref_bits(
+          iter.map(|v| &v.repr),
+          Self::BITS,
+          $crate::int::AssignMode::Forward,
+          Token::with_heap(R::HEAP),
+        ))
       }
     }
 
     impl<B: FitsBits<R> + $($width)+, R: $repr> Product for $type<B, R> {
-      fn product<I: Iterator<Item = Self>>(mut iter: I) -> Self {
-        let Some(mut first) = iter.next() else {
-          return $one();
-        };
-        let mut work: <R::Inline as $core>::ProductWork = Default::default();
-        // One takes the value of the first item, as zero does in the sum.
-        let one = $inline_one::<B, R>();
-        let mut total = folds!(
-          @step one, first.repr, Self::BITS, R::HEAP,
-          overflowing_mul_bits_in_fold, forward_mul, &mut work
-        );
-        for value in iter {
-          total = folds!(
-            @step total, value.repr, Self::BITS, R::HEAP,
-            overflowing_mul_bits_in_fold, forward_mul, &mut work
-          );
-        }
-        // A store can allocate, so the block goes first.
-        drop(work);
-        first.repr.set_inline(&total, Token::new());
-        first
+      fn product<I: Iterator<Item = Self>>(iter: I) -> Self {
+        Self::wrap(<R as $core>::product_owned_bits(
+          iter.map(|v| v.repr),
+          Self::BITS,
+          $crate::int::AssignMode::Forward,
+          Token::with_heap(R::HEAP),
+        ))
       }
     }
 
     impl<'a, B: FitsBits<R> + $($width)+, R: $repr> Product<&'a $type<B, R>> for $type<B, R> {
       fn product<I: Iterator<Item = &'a Self>>(iter: I) -> Self {
-        let mut work: <R::Inline as $core>::ProductWork = Default::default();
-        let mut total = $inline_one::<B, R>();
-        for value in iter {
-          total = folds!(
-            @step total, value.repr, Self::BITS, R::HEAP,
-            overflowing_mul_bits_in_fold, forward_mul, &mut work
-          );
-        }
-        drop(work);
-        Self::wrap(R::from_inline(&total, Token::new()))
+        Self::wrap(<R as $core>::product_ref_bits(
+          iter.map(|v| &v.repr),
+          Self::BITS,
+          $crate::int::AssignMode::Forward,
+          Token::with_heap(R::HEAP),
+        ))
       }
     }
   };
 }
 
-folds!(Uint: UintRepr, UintCore, unsigned_one, unsigned_inline_one, NonZero);
-folds!(Int: IntRepr, IntCore, signed_one, signed_inline_one, IsGreater<U1, Output = True>);
+folds!(Uint: UintRepr, UintCore, NonZero);
+folds!(Int: IntRepr, IntCore, IsGreater<U1, Output = True>);
 
 /// Lend each operand in its own layout. Either owner can select heap work
 /// even though the exact result has the default storage of the combined width.

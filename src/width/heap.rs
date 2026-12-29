@@ -25,7 +25,7 @@ use super::{IntReprMut, MutableRepr, UintReprMut};
 use crate::{
   FromFloatError, Int, RoundingMode, Uint,
   int::{
-    DivError, DivFlags, DivKind, DivMode, DivPlan, PowerDecision, ProductDecision,
+    AssignMode, DivError, DivFlags, DivKind, DivMode, DivPlan, PowerDecision, ProductDecision,
     float::{FloatFormat, FloatParts, Leading, Rounded},
   },
   layout::{Token, Work},
@@ -45,6 +45,44 @@ pub trait ArrayLimb: Copy {
   const ZERO: Self;
   /// The limb with every bit set.
   const ONES: Self;
+  /// Zeroes `slice` with writes that the compiler keeps even when nothing reads them.
+  #[cfg(feature = "zeroize")]
+  fn zeroize_slice(slice: &mut [Self]);
+  /// Adds `rhs` into `acc` in place at `bits` bits under `mode`.
+  #[track_caller]
+  fn sum_assign_step<const N: usize, const SIGNED: bool>(
+    acc: &mut [Self; N],
+    rhs: &[Self; N],
+    bits: u32,
+    mode: AssignMode,
+  );
+  /// Multiplies owned items into `acc` in place under `mode`, keeping at most one work block.
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  #[track_caller]
+  fn product_fold_owned_at<const N: usize, const SIGNED: bool, Item, I>(
+    acc: &mut [Self; N],
+    iter: I,
+    bits: u32,
+    mode: AssignMode,
+    place: Work,
+  ) where
+    Item: Borrow<[Self; N]>,
+    I: Iterator<Item = Item>;
+  /// Multiplies items from `iter` under `mode`, sharing one accumulator and at most one work block
+  /// and building the result once at the end.
+  #[track_caller]
+  fn product_fold_at_with<const N: usize, const SIGNED: bool, Item, I, P>(
+    iter: I,
+    bits: u32,
+    mode: AssignMode,
+    place: Work,
+    one: impl FnOnce() -> P,
+    alloc_zero: fn() -> P,
+    payload_mut: fn(&mut P) -> &mut [Self; N],
+  ) -> P
+  where
+    Item: Borrow<[Self; N]>,
+    I: Iterator<Item = Item>;
   /// Allocates a fitting `lhs + rhs` (or `lhs - rhs` when `SUB`) directly into a `Box`.
   #[cfg(any(feature = "std", feature = "alloc"))]
   fn boxed_add_sub_fit<const N: usize, const SUB: bool>(
@@ -432,6 +470,67 @@ macro_rules! array_limbs {
     impl ArrayLimb for $limb {
       const ZERO: Self = 0;
       const ONES: Self = <$limb>::MAX;
+
+      #[cfg(feature = "zeroize")]
+      #[inline]
+      fn zeroize_slice(slice: &mut [Self]) {
+        ::zeroize::Zeroize::zeroize(slice);
+      }
+
+      #[inline]
+      #[track_caller]
+      fn sum_assign_step<const N: usize, const SIGNED: bool>(
+        acc: &mut [Self; N],
+        rhs: &[Self; N],
+        bits: u32,
+        mode: AssignMode,
+      ) {
+        crate::int::unsigned::$layer::sum_assign_step::<N, SIGNED>(acc, rhs, bits, mode);
+      }
+
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      #[inline]
+      #[track_caller]
+      fn product_fold_owned_at<const N: usize, const SIGNED: bool, Item, I>(
+        acc: &mut [Self; N],
+        iter: I,
+        bits: u32,
+        mode: AssignMode,
+        place: Work,
+      ) where
+        Item: Borrow<[Self; N]>,
+        I: Iterator<Item = Item>,
+      {
+        crate::int::unsigned::$layer::product_fold_owned_at::<N, SIGNED, Item, I>(
+          acc, iter, bits, mode, place,
+        );
+      }
+
+      #[inline]
+      #[track_caller]
+      fn product_fold_at_with<const N: usize, const SIGNED: bool, Item, I, P>(
+        iter: I,
+        bits: u32,
+        mode: AssignMode,
+        place: Work,
+        one: impl FnOnce() -> P,
+        alloc_zero: fn() -> P,
+        payload_mut: fn(&mut P) -> &mut [Self; N],
+      ) -> P
+      where
+        Item: Borrow<[Self; N]>,
+        I: Iterator<Item = Item>,
+      {
+        crate::int::unsigned::$layer::product_fold_at_with::<N, SIGNED, Item, I, P>(
+          iter,
+          bits,
+          mode,
+          place,
+          one,
+          alloc_zero,
+          payload_mut,
+        )
+      }
 
       #[cfg(any(feature = "std", feature = "alloc"))]
       #[inline]
@@ -905,6 +1004,52 @@ const BOX_INLINE_BYTES: usize = if crate::WORK_STACK < 512 {
   512
 };
 
+#[cfg(any(feature = "std", feature = "alloc"))]
+const LINEAR_INLINE_BYTES: usize = if crate::WORK_STACK < 64 {
+  crate::WORK_STACK
+} else {
+  64
+};
+
+/// Holds an unpublished unique owner whose limb payload is accumulated in place.
+/// `commit` hands out the pointer on success; dropping without committing frees it after wiping
+/// the whole payload when `zeroize` is enabled, including on panic or unwind.
+struct PendingLimbs<P, L: ArrayLimb, const N: usize> {
+  ptr: Option<P>,
+  payload: fn(&mut P) -> &mut [L; N],
+}
+
+impl<P, L: ArrayLimb, const N: usize> PendingLimbs<P, L, N> {
+  #[inline]
+  fn new(ptr: P, payload: fn(&mut P) -> &mut [L; N]) -> Self {
+    Self {
+      ptr: Some(ptr),
+      payload,
+    }
+  }
+
+  #[inline]
+  fn limbs_mut(&mut self) -> &mut [L; N] {
+    let ptr = self.ptr.as_mut().expect("pending owner is live");
+    (self.payload)(ptr)
+  }
+
+  #[inline]
+  fn commit(mut self) -> P {
+    self.ptr.take().expect("pending owner is live")
+  }
+}
+
+#[cfg(feature = "zeroize")]
+impl<P, L: ArrayLimb, const N: usize> Drop for PendingLimbs<P, L, N> {
+  #[inline]
+  fn drop(&mut self) {
+    if let Some(ref mut ptr) = self.ptr {
+      L::zeroize_slice((self.payload)(ptr).as_mut_slice());
+    }
+  }
+}
+
 pub(crate) const fn stages_box<T>() -> bool {
   size_of::<T>() <= BOX_INLINE_BYTES
 }
@@ -1058,6 +1203,8 @@ macro_rules! heap_rows {
       })
       .0
     }
+
+    heap_storage!(@folds $kind, $core, $zero, $build, $signed);
 
     #[inline]
     fn bound_bits(bits: u32, max: bool, _: Token) -> Self {
@@ -3592,6 +3739,258 @@ macro_rules! heap_storage {
     impl<L: ArrayLimb, const N: usize> IntReprMut for $pointer<[L; N]> where [L; N]: ArrayRepr {}
   };
   (@mutable shared, $pointer:ident, [$cfg:meta]) => {};
+  (@folds in_place, $core:ident, $zero:ident, $build:ident, $signed:literal) => {
+    #[inline]
+    #[track_caller]
+    fn sum_owned_bits<I: Iterator<Item = Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      _: Token,
+    ) -> Self {
+      let Some(mut first) = iter.next() else {
+        return $zero();
+      };
+      let acc: &mut [L; N] = BorrowMut::<[L; N]>::borrow_mut(&mut first);
+      for value in iter {
+        L::sum_assign_step::<N, $signed>(
+          acc,
+          <Self as Borrow<[L; N]>>::borrow(&value),
+          bits,
+          mode,
+        );
+        drop(value);
+      }
+      first
+    }
+
+    #[inline]
+    #[track_caller]
+    fn sum_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      _: Token,
+    ) -> Self
+    where
+      Self: 'a,
+    {
+      let Some(first) = iter.next() else {
+        return $zero();
+      };
+      if const { stages_box::<[L; N]>() } {
+        let mut acc: [L; N] = *<Self as Borrow<[L; N]>>::borrow(first);
+        for value in iter {
+          L::sum_assign_step::<N, $signed>(
+            &mut acc,
+            <Self as Borrow<[L; N]>>::borrow(value),
+            bits,
+            mode,
+          );
+        }
+        return Box::new(acc);
+      }
+      let mut pending = PendingLimbs::new(
+        boxed_copy(<Self as Borrow<[L; N]>>::borrow(first)),
+        heap_storage!(@payload_mut in_place),
+      );
+      for value in iter {
+        L::sum_assign_step::<N, $signed>(
+          pending.limbs_mut(),
+          <Self as Borrow<[L; N]>>::borrow(value),
+          bits,
+          mode,
+        );
+      }
+      pending.commit()
+    }
+
+    #[inline]
+    #[track_caller]
+    fn product_owned_bits<I: Iterator<Item = Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      token: Token,
+    ) -> Self {
+      let Some(mut first) = iter.next() else {
+        return <Self as $core>::one_value(token);
+      };
+      L::product_fold_owned_at::<N, $signed, _, _>(
+        BorrowMut::<[L; N]>::borrow_mut(&mut first),
+        iter,
+        bits,
+        mode,
+        token.place(),
+      );
+      first
+    }
+
+    #[inline]
+    #[track_caller]
+    fn product_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      token: Token,
+    ) -> Self
+    where
+      Self: 'a,
+    {
+      if const { size_of::<[L; N]>() <= LINEAR_INLINE_BYTES && stages_box::<[L; N]>() } {
+        let Some(first) = iter.next() else {
+          return <Self as $core>::one_value(token);
+        };
+        let mut acc: [L; N] = *<Self as Borrow<[L; N]>>::borrow(first);
+        for value in iter {
+          <[L; N] as $core>::mul_assign_bits(
+            &mut acc,
+            <Self as Borrow<[L; N]>>::borrow(value),
+            bits,
+            mode,
+            token,
+          );
+        }
+        return Box::new(acc);
+      }
+      L::product_fold_at_with::<N, $signed, _, _, Self>(
+        iter.map(|v: &'a Self| <Self as Borrow<[L; N]>>::borrow(v)),
+        bits,
+        mode,
+        token.place(),
+        || <Self as $core>::one_value(token),
+        $zero,
+        heap_storage!(@payload_mut in_place),
+      )
+    }
+  };
+  (@folds shared, $core:ident, $zero:ident, $build:ident, $signed:literal) => {
+    #[inline]
+    #[track_caller]
+    fn sum_owned_bits<I: Iterator<Item = Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      _: Token,
+    ) -> Self {
+      let Some(first) = iter.next() else {
+        return $zero();
+      };
+      if const { stages_box::<[L; N]>() } {
+        let mut acc: [L; N] = *<Self as Borrow<[L; N]>>::borrow(&first);
+        drop(first);
+        for value in iter {
+          L::sum_assign_step::<N, $signed>(
+            &mut acc,
+            <Self as Borrow<[L; N]>>::borrow(&value),
+            bits,
+            mode,
+          );
+          drop(value);
+        }
+        return $build(L::ZERO, |out| out.copy_from_slice(&acc)).0;
+      }
+      let first_limbs: &[L; N] = <Self as Borrow<[L; N]>>::borrow(&first);
+      let mut pending = PendingLimbs::new(
+        $build(L::ZERO, |out| out.copy_from_slice(first_limbs)).0,
+        heap_storage!(@payload_mut shared),
+      );
+      drop(first);
+      for value in iter {
+        L::sum_assign_step::<N, $signed>(
+          pending.limbs_mut(),
+          <Self as Borrow<[L; N]>>::borrow(&value),
+          bits,
+          mode,
+        );
+        drop(value);
+      }
+      pending.commit()
+    }
+
+    #[inline]
+    #[track_caller]
+    fn sum_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      _: Token,
+    ) -> Self
+    where
+      Self: 'a,
+    {
+      let Some(first) = iter.next() else {
+        return $zero();
+      };
+      if const { stages_box::<[L; N]>() } {
+        let mut acc: [L; N] = *<Self as Borrow<[L; N]>>::borrow(first);
+        for value in iter {
+          L::sum_assign_step::<N, $signed>(
+            &mut acc,
+            <Self as Borrow<[L; N]>>::borrow(value),
+            bits,
+            mode,
+          );
+        }
+        return $build(L::ZERO, |out| out.copy_from_slice(&acc)).0;
+      }
+      let first_limbs: &[L; N] = <Self as Borrow<[L; N]>>::borrow(first);
+      let mut pending = PendingLimbs::new(
+        $build(L::ZERO, |out| out.copy_from_slice(first_limbs)).0,
+        heap_storage!(@payload_mut shared),
+      );
+      for value in iter {
+        L::sum_assign_step::<N, $signed>(
+          pending.limbs_mut(),
+          <Self as Borrow<[L; N]>>::borrow(value),
+          bits,
+          mode,
+        );
+      }
+      pending.commit()
+    }
+
+    #[inline]
+    #[track_caller]
+    fn product_owned_bits<I: Iterator<Item = Self>>(
+      iter: I,
+      bits: u32,
+      mode: AssignMode,
+      token: Token,
+    ) -> Self {
+      L::product_fold_at_with::<N, $signed, _, _, Self>(
+        iter,
+        bits,
+        mode,
+        token.place(),
+        || <Self as $core>::one_value(token),
+        $zero,
+        heap_storage!(@payload_mut shared),
+      )
+    }
+
+    #[inline]
+    #[track_caller]
+    fn product_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+      iter: I,
+      bits: u32,
+      mode: AssignMode,
+      token: Token,
+    ) -> Self
+    where
+      Self: 'a,
+    {
+      L::product_fold_at_with::<N, $signed, _, _, Self>(
+        iter.map(|v: &'a Self| <Self as Borrow<[L; N]>>::borrow(v)),
+        bits,
+        mode,
+        token.place(),
+        || <Self as $core>::one_value(token),
+        $zero,
+        heap_storage!(@payload_mut shared),
+      )
+    }
+  };
 }
 
 #[cfg(any(feature = "std", feature = "alloc"))]

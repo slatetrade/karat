@@ -24,7 +24,6 @@ use typenum::{IsGreater, NonZero, True, U1};
 use super::{
   ConstFixedInteger, FixedInteger, Int, IntegerBits, IntegerByteOrder, SaturatingOps,
   SignedFixedInteger, Uint, UnsignedMath, WrappingOps,
-  arithmetic::{signed_inline_one, signed_one, unsigned_inline_one, unsigned_one},
 };
 use crate::{
   layout::Token,
@@ -410,110 +409,6 @@ crate::view::transparent_views!(
     wrap_a = "Saturating(u7::new(5))",
     wrap_b = "Saturating(u7::new(9))"
 );
-
-/// The largest (`max == true`) or smallest (`max == false`) unsigned value of `bits` bits in the
-/// inline storage of `R`, built without reading an inherent constant so every storage `R` has the
-/// saturating operators.
-#[inline]
-fn unsigned_inline_limit<R: UintRepr>(bits: u32, max: bool) -> R::Inline {
-  <R::Inline as UintCore>::bound_bits(bits, max, Token::new())
-}
-
-/// The largest (`max == true`) or smallest (`max == false`) signed value of `bits` bits in the
-/// inline storage of `R`.
-#[inline]
-fn signed_inline_limit<R: IntRepr>(bits: u32, max: bool) -> R::Inline {
-  <R::Inline as IntCore>::bound_bits(bits, max, Token::new())
-}
-
-/// The limit that the product of `lhs` and `rhs`, outside the range of `bits` bits, passes: the
-/// largest value if they have the same sign, and the smallest otherwise.
-#[inline]
-fn signed_product_limit<R: IntRepr>(lhs: &R::Inline, rhs: &R::Inline, bits: u32) -> R::Inline {
-  let sign = bits.wrapping_sub(1);
-  let same_sign = lhs.bit(sign, bits, Token::new()) == rhs.bit(sign, bits, Token::new());
-  signed_inline_limit::<R>(bits, same_sign)
-}
-
-#[inline]
-fn wrapping_uint_add<R: UintRepr>(lhs: &R::Inline, rhs: &R::Inline, bits: u32) -> R::Inline {
-  lhs.overflowing_add_bits(rhs, bits, Token::new()).0
-}
-
-#[inline]
-fn wrapping_uint_mul_in_fold<R: UintRepr>(
-  lhs: &R::Inline,
-  rhs: &R::Inline,
-  bits: u32,
-  work: &mut <R::Inline as UintCore>::ProductWork,
-) -> R::Inline {
-  lhs
-    .overflowing_mul_bits_in_fold(rhs, bits, work, Token::with_heap(R::HEAP))
-    .0
-}
-
-#[inline]
-fn wrapping_int_add<R: IntRepr>(lhs: &R::Inline, rhs: &R::Inline, bits: u32) -> R::Inline {
-  lhs.overflowing_add_bits(rhs, bits, Token::new()).0
-}
-
-#[inline]
-fn wrapping_int_mul_in_fold<R: IntRepr>(
-  lhs: &R::Inline,
-  rhs: &R::Inline,
-  bits: u32,
-  work: &mut <R::Inline as IntCore>::ProductWork,
-) -> R::Inline {
-  lhs
-    .overflowing_mul_bits_in_fold(rhs, bits, work, Token::with_heap(R::HEAP))
-    .0
-}
-
-#[inline]
-fn saturating_uint_add<R: UintRepr>(lhs: &R::Inline, rhs: &R::Inline, bits: u32) -> R::Inline {
-  let (sum, overflow) = lhs.overflowing_add_bits(rhs, bits, Token::new());
-  if overflow {
-    unsigned_inline_limit::<R>(bits, true)
-  } else {
-    sum
-  }
-}
-
-#[inline]
-fn saturating_uint_mul_in_fold<R: UintRepr>(
-  lhs: &R::Inline,
-  rhs: &R::Inline,
-  bits: u32,
-  work: &mut <R::Inline as UintCore>::ProductWork,
-) -> R::Inline {
-  match lhs.checked_mul_bits_in_fold(rhs, bits, work, Token::with_heap(R::HEAP)) {
-    Some(product) => product,
-    None => unsigned_inline_limit::<R>(bits, true),
-  }
-}
-
-#[inline]
-fn saturating_int_add<R: IntRepr>(lhs: &R::Inline, rhs: &R::Inline, bits: u32) -> R::Inline {
-  let (sum, overflow) = lhs.overflowing_add_bits(rhs, bits, Token::new());
-  if overflow {
-    signed_inline_limit::<R>(bits, !rhs.bit(bits.wrapping_sub(1), bits, Token::new()))
-  } else {
-    sum
-  }
-}
-
-#[inline]
-fn saturating_int_mul_in_fold<R: IntRepr>(
-  lhs: &R::Inline,
-  rhs: &R::Inline,
-  bits: u32,
-  work: &mut <R::Inline as IntCore>::ProductWork,
-) -> R::Inline {
-  match lhs.checked_mul_bits_in_fold(rhs, bits, work, Token::with_heap(R::HEAP)) {
-    Some(product) => product,
-    None => signed_product_limit::<R>(lhs, rhs, bits),
-  }
-}
 
 /// Implements a binary arithmetic operator in all four value/reference combinations and all four
 /// compound assignment forms (`W`, `&W`, `T`, `&T`). A borrowed pair builds its result
@@ -920,30 +815,23 @@ macro_rules! wrapping_neg_operator {
   };
 }
 
-/// Implements `Sum` and `Product` for values and references of `$wrapper<$type>`, computing step by
-/// step on the inline storages and storing once. The steps of a `Product`, `$mul_step`, share one
-/// working space, as those of the integers do: at most one block for the fold, taken at its first
-/// step that spills and freed before the result is stored.
+/// Implements `Sum` and `Product` for values and references of `$wrapper<$type>`, keeping one
+/// accumulator across all items (reusing the first owned box in place, or building once at the
+/// end for references and shared pointers) and at most one working-space block for products.
 macro_rules! wrapper_folds {
   (
     $wrapper:ident<$type:ident: $repr:ident, $core:ident>;
-    $add_step:ident, $mul_step:ident,
-    $one:ident, $inline_one:ident,
+    $mode:ident,
     $($width:tt)+
   ) => {
     impl<B: FitsBits<R>, R: $repr> Sum for $wrapper<$type<B, R>> {
-      fn sum<I: Iterator<Item = Self>>(mut iter: I) -> Self {
-        let Some(mut first) = iter.next() else {
-          return Self($type::wrap(R::zero(Token::new())));
-        };
-        let bits = $type::<B, R>::BITS;
-        let zero = <R::Inline as $core>::zero(Token::new());
-        let mut total = $add_step::<R>(&zero, first.0.repr.inline(Token::new()), bits);
-        for value in iter {
-          total = $add_step::<R>(&total, value.0.repr.inline(Token::new()), bits);
-        }
-        first.0.repr.set_inline(&total, Token::new());
-        first
+      fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
+        Self($type::wrap(<R as $core>::sum_owned_bits(
+          iter.map(|v| v.0.repr),
+          $type::<B, R>::BITS,
+          $crate::int::AssignMode::$mode,
+          Token::with_heap(R::HEAP),
+        )))
       }
     }
 
@@ -951,31 +839,23 @@ macro_rules! wrapper_folds {
       for $wrapper<$type<B, R>>
     {
       fn sum<I: Iterator<Item = &'a Self>>(iter: I) -> Self {
-        let bits = $type::<B, R>::BITS;
-        let mut total = <R::Inline as $core>::zero(Token::new());
-        for value in iter {
-          total = $add_step::<R>(&total, value.0.repr.inline(Token::new()), bits);
-        }
-        Self($type::wrap(R::from_inline(&total, Token::new())))
+        Self($type::wrap(<R as $core>::sum_ref_bits(
+          iter.map(|v| &v.0.repr),
+          $type::<B, R>::BITS,
+          $crate::int::AssignMode::$mode,
+          Token::with_heap(R::HEAP),
+        )))
       }
     }
 
     impl<B: FitsBits<R> + $($width)+, R: $repr> Product for $wrapper<$type<B, R>> {
-      fn product<I: Iterator<Item = Self>>(mut iter: I) -> Self {
-        let Some(mut first) = iter.next() else {
-          return Self($one());
-        };
-        let bits = $type::<B, R>::BITS;
-        let mut work: <R::Inline as $core>::ProductWork = Default::default();
-        let one = $inline_one::<B, R>();
-        let mut total = $mul_step::<R>(&one, first.0.repr.inline(Token::new()), bits, &mut work);
-        for value in iter {
-          total = $mul_step::<R>(&total, value.0.repr.inline(Token::new()), bits, &mut work);
-        }
-        // A store can allocate, so the block goes first.
-        drop(work);
-        first.0.repr.set_inline(&total, Token::new());
-        first
+      fn product<I: Iterator<Item = Self>>(iter: I) -> Self {
+        Self($type::wrap(<R as $core>::product_owned_bits(
+          iter.map(|v| v.0.repr),
+          $type::<B, R>::BITS,
+          $crate::int::AssignMode::$mode,
+          Token::with_heap(R::HEAP),
+        )))
       }
     }
 
@@ -983,14 +863,12 @@ macro_rules! wrapper_folds {
       for $wrapper<$type<B, R>>
     {
       fn product<I: Iterator<Item = &'a Self>>(iter: I) -> Self {
-        let bits = $type::<B, R>::BITS;
-        let mut work: <R::Inline as $core>::ProductWork = Default::default();
-        let mut total = $inline_one::<B, R>();
-        for value in iter {
-          total = $mul_step::<R>(&total, value.0.repr.inline(Token::new()), bits, &mut work);
-        }
-        drop(work);
-        Self($type::wrap(R::from_inline(&total, Token::new())))
+        Self($type::wrap(<R as $core>::product_ref_bits(
+          iter.map(|v| &v.0.repr),
+          $type::<B, R>::BITS,
+          $crate::int::AssignMode::$mode,
+          Token::with_heap(R::HEAP),
+        )))
       }
     }
   };
@@ -1031,8 +909,7 @@ wrapping_shift_operator!(
 );
 wrapper_folds!(
   Wrapping<Uint: UintRepr, UintCore>;
-  wrapping_uint_add, wrapping_uint_mul_in_fold,
-  unsigned_one, unsigned_inline_one,
+  Wrapping,
   NonZero
 );
 
@@ -1071,8 +948,7 @@ wrapping_shift_operator!(
 );
 wrapper_folds!(
   Wrapping<Int: IntRepr, IntCore>;
-  wrapping_int_add, wrapping_int_mul_in_fold,
-  signed_one, signed_inline_one,
+  Wrapping,
   IsGreater<U1, Output = True>
 );
 
@@ -1102,8 +978,7 @@ wrapper_delegate_operator!(
 wrapper_bitwise_operators!(Saturating<Uint: UintRepr, UintReprMut>);
 wrapper_folds!(
   Saturating<Uint: UintRepr, UintCore>;
-  saturating_uint_add, saturating_uint_mul_in_fold,
-  unsigned_one, unsigned_inline_one,
+  Saturating,
   NonZero
 );
 
@@ -1133,8 +1008,7 @@ wrapper_delegate_operator!(
 wrapper_bitwise_operators!(Saturating<Int: IntRepr, IntReprMut>);
 wrapper_folds!(
   Saturating<Int: IntRepr, IntCore>;
-  saturating_int_add, saturating_int_mul_in_fold,
-  signed_one, signed_inline_one,
+  Saturating,
   IsGreater<U1, Output = True>
 );
 
