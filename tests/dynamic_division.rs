@@ -1,4 +1,4 @@
-use core::cmp::Ordering;
+use core::{cmp::Ordering, num::NonZeroU32};
 
 use karat::{
   DynamicDecimal, DynamicDecimalError, Int, RoundingMode, Uint,
@@ -546,5 +546,328 @@ fn triomphe_arc_division_at_scale() {
   assert_eq!(
     a.div_round(&b, 0, RoundingMode::Floor).unwrap().to_string(),
     "-1"
+  );
+}
+
+/// Independent long-division termination oracle on small unsigned pairs: multiply numerator by ten
+/// until divisible or a remainder repeats.
+fn reference_div_exact_small(
+  a: i64,
+  a_scale: i32,
+  b: i64,
+  b_scale: i32,
+  digits: u32,
+) -> Result<(i128, i32), DynamicDecimalError> {
+  if b == 0 {
+    return Err(DynamicDecimalError::DivisionByZero);
+  }
+  if a == 0 {
+    let s = i64::from(a_scale) - i64::from(b_scale);
+    return i32::try_from(s)
+      .map(|sc| (0, sc))
+      .map_err(|_| DynamicDecimalError::ScaleOutOfRange);
+  }
+  let neg = (a < 0) ^ (b < 0);
+  let am = a.unsigned_abs() as u128;
+  let bm = b.unsigned_abs() as u128;
+  let mut q = am / bm;
+  let mut r = am % bm;
+  let mut extra = 0_i64;
+  let mut seen = std::collections::HashSet::new();
+  while r != 0 {
+    if !seen.insert(r) {
+      return Err(DynamicDecimalError::NonTerminating);
+    }
+    let next = r * 10;
+    q = q
+      .checked_mul(10)
+      .and_then(|v| v.checked_add(next / bm))
+      .unwrap_or(u128::MAX);
+    r = next % bm;
+    extra += 1;
+  }
+  let final_scale = i64::from(a_scale) - i64::from(b_scale) + extra;
+  let out_scale = i32::try_from(final_scale).map_err(|_| DynamicDecimalError::ScaleOutOfRange)?;
+  let max_mag = 10_u128.pow(digits) - 1;
+  if q > max_mag {
+    return Err(DynamicDecimalError::OutOfRange);
+  }
+  let signed_q = if neg { -(q as i128) } else { q as i128 };
+  Ok((signed_q, out_scale))
+}
+
+#[test]
+fn const_and_canonical_exact_and_significant_division() {
+  const P2: NonZeroU32 = match NonZeroU32::new(2) {
+    Some(n) => n,
+    None => panic!("nonzero"),
+  };
+  const P4: NonZeroU32 = match NonZeroU32::new(4) {
+    Some(n) => n,
+    None => panic!("nonzero"),
+  };
+  const EXACT_HALF: D18 = match D18::parse("1.00") {
+    Ok(a) => match D18::parse("2") {
+      Ok(b) => match a.div_exact(&b) {
+        Ok(v) => v,
+        Err(_) => panic!("exact"),
+      },
+      Err(_) => panic!("valid"),
+    },
+    Err(_) => panic!("valid"),
+  };
+  const SIG_HALF: D18 = match D18::ONE.div_significant(
+    &match D18::from_parts(2, 0) {
+      Ok(v) => v,
+      Err(_) => panic!("valid"),
+    },
+    P4,
+    RoundingMode::HalfEven,
+  ) {
+    Ok(v) => v,
+    Err(_) => panic!("valid"),
+  };
+  assert_eq!(EXACT_HALF.into_parts(), (50, 2));
+  assert_eq!(SIG_HALF.into_parts(), (5000, 4));
+
+  type D2 = DynamicDecimal<U2, i8>;
+  let p3 = NonZeroU32::new(3).unwrap();
+
+  // Failure priority: 0/0 with p > D fails DivisionByZero; 0/1 with p > D fails OutOfRange.
+  assert_eq!(
+    D2::ZERO
+      .div_significant(&D2::ZERO, p3, RoundingMode::HalfEven)
+      .err(),
+    Some(DynamicDecimalError::DivisionByZero)
+  );
+  assert_eq!(
+    D2::ZERO
+      .div_significant(&D2::ONE, p3, RoundingMode::HalfEven)
+      .err(),
+    Some(DynamicDecimalError::OutOfRange)
+  );
+  // 0/1 with valid p gives 0 @ 0 regardless of operand scales.
+  assert_eq!(
+    D18::from_parts(0, i32::MIN)
+      .unwrap()
+      .div_significant(&D18::from_parts(7, i32::MAX).unwrap(), P4, RoundingMode::Up)
+      .unwrap()
+      .into_parts(),
+    (0, 0)
+  );
+
+  // Exact division canonical vectors: 1/3 -> NonTerminating, 1.00/2 -> 50 @ 2, 6/12 -> 5 @ 1,
+  // 1/8 -> 125 @ 3 (and fails OutOfRange at D=2).
+  assert_eq!(
+    D18::ONE.div_exact(&D18::from_parts(3, 0).unwrap()).err(),
+    Some(DynamicDecimalError::NonTerminating)
+  );
+  assert_eq!(
+    D18::ONE.checked_div_exact(&D18::from_parts(3, 0).unwrap()),
+    None
+  );
+  // NonTerminating beats scale overflow.
+  assert_eq!(
+    D18::from_parts(1, i32::MAX)
+      .unwrap()
+      .div_exact(&D18::from_parts(3, i32::MIN).unwrap())
+      .err(),
+    Some(DynamicDecimalError::NonTerminating)
+  );
+  assert_eq!(
+    D18::parse("1.00")
+      .unwrap()
+      .div_exact(&D18::parse("2").unwrap())
+      .unwrap()
+      .into_parts(),
+    (50, 2)
+  );
+  assert_eq!(
+    D18::from_parts(6, 0)
+      .unwrap()
+      .div_exact(&D18::from_parts(12, 0).unwrap())
+      .unwrap()
+      .into_parts(),
+    (5, 1)
+  );
+  assert_eq!(
+    D18::ONE
+      .div_exact(&D18::from_parts(8, 0).unwrap())
+      .unwrap()
+      .into_parts(),
+    (125, 3)
+  );
+  assert_eq!(
+    D2::ONE.div_exact(&D2::from_parts(8, 0).unwrap()).err(),
+    Some(DynamicDecimalError::OutOfRange)
+  );
+  // Exact zero at s = MIN, t = 1 fails ScaleOutOfRange.
+  assert_eq!(
+    D18::from_parts(0, i32::MIN)
+      .unwrap()
+      .div_exact(&D18::from_parts(1, 1).unwrap())
+      .err(),
+    Some(DynamicDecimalError::ScaleOutOfRange)
+  );
+
+  // Significant division carry across scale boundary:
+  // 999 @ MAX divided by 1 @ -2 at p = 2 HalfEven -> 10 @ MAX after carry.
+  assert_eq!(
+    D18::from_parts(999, i32::MAX)
+      .unwrap()
+      .div_significant(&D18::from_parts(1, -2).unwrap(), P2, RoundingMode::HalfEven)
+      .unwrap()
+      .into_parts(),
+    (10, i32::MAX)
+  );
+  // Non-carrying 994 @ MAX / 1 @ -2 at p = 2 needs scale MAX + 1 -> ScaleOutOfRange.
+  assert_eq!(
+    D18::from_parts(994, i32::MAX)
+      .unwrap()
+      .div_significant(&D18::from_parts(1, -2).unwrap(), P2, RoundingMode::HalfEven)
+      .err(),
+    Some(DynamicDecimalError::ScaleOutOfRange)
+  );
+  // Carry pushing below i32::MIN fails ScaleOutOfRange.
+  assert_eq!(
+    D18::from_parts(999, i32::MIN + 1)
+      .unwrap()
+      .div_significant(&D18::ONE, P2, RoundingMode::HalfEven)
+      .err(),
+    Some(DynamicDecimalError::ScaleOutOfRange)
+  );
+}
+
+#[test]
+fn div_exact_small_oracle_and_wide_exact_significant() {
+  type D2 = DynamicDecimal<U2, i8>;
+
+  // Sweep small signed pairs against independent long-division remainder-cycle oracle.
+  for a in [-25_i8, -12, -6, -1, 0, 1, 5, 6, 10, 12, 25, 99] {
+    for b in [-12_i8, -8, -5, -3, -2, 0, 1, 2, 3, 4, 5, 6, 8, 12, 25] {
+      for (sa, sb) in [(0, 0), (2, 0), (0, 2), (-1, 1)] {
+        let da = D2::from_parts(a, sa).unwrap();
+        let db = D2::from_parts(b, sb).unwrap();
+        let got = da.div_exact(&db);
+        let exp = reference_div_exact_small(i64::from(a), sa, i64::from(b), sb, 2);
+        match (got, exp) {
+          (Ok(v), Ok((ec, es))) => assert_eq!((i128::from(v.into_parts().0), v.scale()), (ec, es)),
+          (Err(ge), Err(ee)) => assert_eq!(ge, ee),
+          (g, e) => panic!("div_exact ({a},{sa})/({b},{sb}): got={g:?} exp={e:?}"),
+        }
+      }
+    }
+  }
+
+  // Wide exact and significant division across [u32; 5], D76, D307, u1024, Uint<U1024, [u32; 32]>.
+  type Wide32 = DynamicDecimal<U38, Int<U160, [u32; 5]>>;
+  type Max64 = DynamicDecimal<U308, u1024>;
+  type Max32 = DynamicDecimal<U308, Uint<U1024, [u32; 32]>>;
+
+  // 1 / 2^16 = 1 / 65536 = 0.0000152587890625 (16 decimal places, 5^16 = 152587890625).
+  let w32_one = Wide32::ONE;
+  let w32_65536 = Wide32::parse("65536").unwrap();
+  assert_eq!(
+    w32_one.div_exact(&w32_65536).unwrap().to_string(),
+    "0.0000152587890625"
+  );
+  assert_eq!(
+    w32_one.div_exact(&Wide32::parse("7").unwrap()).err(),
+    Some(DynamicDecimalError::NonTerminating)
+  );
+
+  // 1 / 5^30 in D76 -> 2^30 = 1073741824 at scale 30.
+  let five30 = BigInt::from(5_u32).pow(30).to_string();
+  let d76_res = D76::ONE.div_exact(&D76::parse(&five30).unwrap()).unwrap();
+  assert_eq!(d76_res.as_repr().to_string(), (1_u64 << 30).to_string());
+  assert_eq!(d76_res.scale(), 30);
+
+  // Significant division at full p = D = 308 on u1024 and Uint<U1024, [u32; 32]>.
+  let p308 = NonZeroU32::new(308).unwrap();
+  let max308 = "9".repeat(308);
+  let m64 = Max64::parse(&max308).unwrap();
+  let m32 = Max32::parse(&max308).unwrap();
+  let m64_sig = m64
+    .div_significant(&Max64::ONE, p308, RoundingMode::HalfEven)
+    .unwrap();
+  assert_eq!(m64_sig.coefficient_digits(), 308);
+  assert_eq!(m64_sig.as_repr().to_string(), max308);
+  let m32_sig = m32
+    .div_significant(&Max32::ONE, p308, RoundingMode::HalfEven)
+    .unwrap();
+  assert_eq!(m32_sig.coefficient_digits(), 308);
+
+  // Carry to 10^p at p = 75 on D76: (10^76 - 1) / 1 -> 10^74 @ -2.
+  let d76_max = D76::parse(&"9".repeat(76)).unwrap();
+  let p75 = NonZeroU32::new(75).unwrap();
+  let d76_carried = d76_max
+    .div_significant(&D76::ONE, p75, RoundingMode::HalfEven)
+    .unwrap();
+  assert_eq!(d76_carried.coefficient_digits(), 75);
+  assert_eq!(d76_carried.scale(), -2);
+  assert_eq!(
+    d76_carried.as_repr().to_string(),
+    format!("1{}", "0".repeat(74))
+  );
+  assert_eq!(
+    D307::ONE
+      .div_exact(&D307::parse("8").unwrap())
+      .unwrap()
+      .to_string(),
+    "0.125"
+  );
+
+  // Generic VariableScale + D28 exact & significant.
+  fn exact_and_sig_generic<T: VariableScale>(a: &str, b: &str) -> (T, T) {
+    let x = T::parse(a).unwrap();
+    let y = T::parse(b).unwrap();
+    let ex = x.div_exact(&y).unwrap();
+    assert_eq!(x.checked_div_exact(&y), Some(ex.clone()));
+    let sg = x
+      .div_significant(&y, NonZeroU32::new(4).unwrap(), RoundingMode::HalfEven)
+      .unwrap();
+    (ex, sg)
+  }
+
+  let (d28_ex, d28_sg) = exact_and_sig_generic::<D28>("1", "2");
+  assert_eq!(d28_ex.to_string(), "0.5");
+  assert_eq!(d28_sg.to_string(), "0.5000");
+
+  let (u_ex, u_sg) = exact_and_sig_generic::<DynamicDecimal<U18, u64>>("6", "12");
+  assert_eq!(u_ex.to_string(), "0.5");
+  assert_eq!(u_sg.to_string(), "0.5000");
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn heap_exact_and_significant_division() {
+  use std::rc::Rc;
+
+  use karat::typenum::{U28, U76, U96, U256};
+
+  type BoxedSmall = DynamicDecimal<U28, Int<U96, Box<[u32; 3]>>>;
+  type RcWide = DynamicDecimal<U76, Int<U256, Rc<[u64; 4]>>>;
+
+  let b1 = BoxedSmall::one();
+  let b8 = BoxedSmall::parse("8").unwrap();
+  assert_eq!(b1.div_exact(&b8).unwrap().to_string(), "0.125");
+  assert_eq!(
+    b1.div_significant(&b8, NonZeroU32::new(5).unwrap(), RoundingMode::HalfEven)
+      .unwrap()
+      .to_string(),
+    "0.12500"
+  );
+
+  let r1 = RcWide::one();
+  let r3 = RcWide::parse("3").unwrap();
+  assert_eq!(
+    r1.div_exact(&r3).err(),
+    Some(DynamicDecimalError::NonTerminating)
+  );
+  assert_eq!(
+    r1.div_significant(&r3, NonZeroU32::new(6).unwrap(), RoundingMode::HalfEven)
+      .unwrap()
+      .to_string(),
+    "0.333333"
   );
 }

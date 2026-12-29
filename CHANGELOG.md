@@ -301,6 +301,9 @@ FEATURES
   28-digit alias `karat::aliases::D28` over `i128`.
 - `DynamicDecimal` adds single-rounded and exact division at an explicit scale (`div_round`,
   `checked_div`, and `div_exact_at`) across all storages and `RoundingMode` policies.
+- `DynamicDecimal` adds terminating exact division (`div_exact`, `checked_div_exact`) and
+  significant-digit division (`div_significant`), detecting non-terminating ratios before scale or
+  capacity overflow and adjusting carries to `10^p` before range checks.
 
 PERFORMANCE
 

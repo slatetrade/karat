@@ -329,6 +329,33 @@ pub trait VariableScale:
   /// Returns [`DynamicDecimalError::DivisionByZero`], [`DynamicDecimalError::OutOfRange`], or
   /// [`DynamicDecimalError::Inexact`].
   fn div_exact_at(&self, rhs: &Self, scale: i32) -> Result<Self, DynamicDecimalError>;
+
+  /// Computes the exact terminating decimal quotient `self / rhs`, adding only the minimal
+  /// fractional places beyond `self.scale() - rhs.scale()` required for termination.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::DivisionByZero`], [`DynamicDecimalError::NonTerminating`],
+  /// [`DynamicDecimalError::ScaleOutOfRange`], or [`DynamicDecimalError::OutOfRange`].
+  fn div_exact(&self, rhs: &Self) -> Result<Self, DynamicDecimalError>;
+
+  /// Returns `Some(self / rhs)` when the exact terminating quotient fits, or `None` otherwise.
+  #[must_use]
+  fn checked_div_exact(&self, rhs: &Self) -> Option<Self>;
+
+  /// Divides `self` by `rhs` and rounds once to precisely `digits` coefficient digits under `mode`
+  /// (returning `0` at scale `0` when `self` is zero).
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::DivisionByZero`], [`DynamicDecimalError::OutOfRange`], or
+  /// [`DynamicDecimalError::ScaleOutOfRange`].
+  fn div_significant(
+    &self,
+    rhs: &Self,
+    digits: NonZeroU32,
+    mode: RoundingMode,
+  ) -> Result<Self, DynamicDecimalError>;
 }
 
 /// An inline [`VariableScale`] decimal whose zero and one values are compile-time constants.

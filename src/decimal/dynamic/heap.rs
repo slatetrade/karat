@@ -447,6 +447,26 @@ macro_rules! impl_heap_dynamic {
     fn div_exact_at(&self, rhs: &Self, scale: i32) -> Result<Self, DynamicDecimalError> {
       Self::div_exact_at(self, rhs, scale)
     }
+
+    #[inline]
+    fn div_exact(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
+      Self::div_exact(self, rhs)
+    }
+
+    #[inline]
+    fn checked_div_exact(&self, rhs: &Self) -> Option<Self> {
+      Self::checked_div_exact(self, rhs)
+    }
+
+    #[inline]
+    fn div_significant(
+      &self,
+      rhs: &Self,
+      digits: NonZeroU32,
+      mode: RoundingMode,
+    ) -> Result<Self, DynamicDecimalError> {
+      Self::div_significant(self, rhs, digits, mode)
+    }
   };
   (@is_signed signed) => {
     true

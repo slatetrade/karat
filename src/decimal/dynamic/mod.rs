@@ -14,6 +14,7 @@ mod add;
 mod digits;
 mod div;
 mod error;
+mod exact;
 mod format;
 #[cfg(any(
   feature = "std",
@@ -27,6 +28,7 @@ mod parse;
 mod pow;
 mod round;
 mod rows;
+mod significant;
 mod storage;
 mod sum;
 mod traits;
