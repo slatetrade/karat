@@ -14,6 +14,8 @@ use crate::{
   width::Canonical,
 };
 
+pub(crate) mod order;
+pub(crate) mod text;
 pub(crate) mod words;
 
 use self::words::{ensure_words, fits_decimal, format_mag_digits, space, trim_slice};

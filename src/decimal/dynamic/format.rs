@@ -15,7 +15,7 @@ use triomphe::Arc as TriompheArc;
 use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
 
 use super::{
-  DynamicDecimal, VariableScale,
+  DynamicDecimal,
   rows::dynamic_rows,
   storage::{
     load_signed_u32_small, load_signed_u64_small, load_unsigned_u32_small, load_unsigned_u64_small,
@@ -243,7 +243,7 @@ where
 
 impl<D, R> fmt::LowerExp for DynamicDecimal<D, R>
 where
-  Self: VariableScale,
+  Self: sealed::DynamicExp,
 {
   /// Writes scientific notation with `e`, or engineering notation with `{:#e}`, keeping all
   /// coefficient digits including trailing zeros.
@@ -255,7 +255,7 @@ where
 
 impl<D, R> fmt::UpperExp for DynamicDecimal<D, R>
 where
-  Self: VariableScale,
+  Self: sealed::DynamicExp,
 {
   /// Writes scientific notation with `E`, or engineering notation with `{:#E}`, keeping all
   /// coefficient digits including trailing zeros.
