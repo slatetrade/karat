@@ -1985,7 +1985,9 @@ fn dynamic_decimal_postgres_types_matrix() {
     ),
   ] {
     let mut buf = BytesMut::from(&b"head"[..]);
-    let err = val.to_sql_checked(&Type::NUMERIC, &mut buf).unwrap_err();
+    let Err(err) = val.to_sql_checked(&Type::NUMERIC, &mut buf) else {
+      panic!("expected {expected:?}");
+    };
     assert_eq!(err.downcast_ref::<DbError>(), Some(&expected));
     assert_eq!(buf.as_ref(), b"head");
   }
