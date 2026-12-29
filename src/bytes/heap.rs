@@ -312,6 +312,7 @@ macro_rules! heap_bytes_storage {
       }
 
       heap_bytes_storage!(@set_inline $kind);
+      heap_bytes_storage!(@update $kind);
 
       heap_bytes_storage!(@into_vec $kind);
 
@@ -737,6 +738,18 @@ macro_rules! heap_bytes_storage {
     #[inline]
     fn set_inline(&mut self, value: &[L; N], token: Token) {
       *self = <Self as BytesCore>::from_inline(value, token);
+    }
+  };
+  (@update in_place) => {
+    #[inline(always)]
+    fn update<T>(&mut self, body: impl FnOnce(&mut [L; N]) -> T, _: Token) -> Option<T> {
+      Some(body(BorrowMut::<[L; N]>::borrow_mut(self)))
+    }
+  };
+  (@update shared) => {
+    #[inline(always)]
+    fn update<T>(&mut self, _: impl FnOnce(&mut [L; N]) -> T, _: Token) -> Option<T> {
+      None
     }
   };
   (@into_vec in_place) => {

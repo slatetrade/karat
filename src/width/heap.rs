@@ -2313,7 +2313,8 @@ macro_rules! heap_storage {
       const HEAP_BYTES: Option<usize> = heap_bytes!($pointer, [L; N]);
 
       heap_rows!(UintCore, uint, $zero, $build, $kind, false);
-      heap_storage!(@writes $kind, UintCore, false, cast_signed_bits, saturating_cast_signed_bits);
+      heap_storage!(@writes $kind, UintCore, false);
+      heap_storage!(@casts $kind, $zero, $build, unsigned);
 
       #[inline]
       fn fmt_pow2(
@@ -2936,9 +2937,8 @@ macro_rules! heap_storage {
         )
       }
 
-      heap_storage!(
-        @writes $kind, IntCore, true, cast_unsigned_bits, saturating_cast_unsigned_bits
-      );
+      heap_storage!(@writes $kind, IntCore, true);
+      heap_storage!(@casts $kind, $zero, $build, signed);
 
       #[inline]
       fn fmt_pow2(
@@ -3439,10 +3439,9 @@ macro_rules! heap_storage {
     (a, b, c)
   }};
 
-  // A pointer that holds its value in place stores a value in its allocation, and the casts between
-  // the signs, the saturating ones among them, whose storage is the pointer again, store their
-  // result in the allocation that they consume.
-  (@writes in_place, $core:ident, $signed:literal, $($cast:ident),+) => {
+  // A pointer that holds its value in place stores a value in its allocation, lends it for
+  // in-place updates, and mutates it directly on casts between the signs.
+  (@writes in_place, $core:ident, $signed:literal) => {
     #[inline]
     fn put_bit(&mut self, index: u32, set: bool, bits: u32, _: Token) {
       <[L; N]>::set_bit_assign(self.borrow_mut(), index, set, bits, $signed);
@@ -3463,30 +3462,113 @@ macro_rules! heap_storage {
       BorrowMut::<[L; N]>::borrow_mut(self).copy_from_slice(value);
     }
 
-    $(
-      #[inline]
-      fn $cast(mut self, bits: u32, token: Token) -> Self {
-        let array: &mut [L; N] = self.borrow_mut();
-        *array = <[L; N] as $core>::$cast(*array, bits, token);
-        self
-      }
-    )+
+    #[inline(always)]
+    fn update<T>(&mut self, body: impl FnOnce(&mut [L; N]) -> T, _: Token) -> Option<T> {
+      Some(body(BorrowMut::<[L; N]>::borrow_mut(self)))
+    }
+
+    #[inline(always)]
+    fn update_nonzero<T>(
+      nonzero: &mut Self,
+      body: impl FnOnce(&mut [L; N]) -> T,
+      _: Token,
+    ) -> Option<T> {
+      Some(body(BorrowMut::<[L; N]>::borrow_mut(nonzero)))
+    }
   };
   // A shared pointer never writes the array that it holds, which other owners may read: a value
-  // replaces the pointer with a new allocation, and so does the result of each cast.
-  (@writes shared, $core:ident, $signed:literal, $($cast:ident),+) => {
+  // replaces the pointer with a new allocation, and `update` refuses in-place mutation.
+  (@writes shared, $core:ident, $signed:literal) => {
     #[inline]
     fn set_inline(&mut self, value: &[L; N], token: Token) {
       *self = <Self as $core>::from_inline(value, token);
     }
 
-    $(
-      #[inline]
-      fn $cast(self, bits: u32, token: Token) -> Self {
-        let array: &[L; N] = self.borrow();
-        Self::new(<[L; N] as $core>::$cast(*array, bits, token))
+    #[inline(always)]
+    fn update<T>(&mut self, _: impl FnOnce(&mut [L; N]) -> T, _: Token) -> Option<T> {
+      None
+    }
+
+    #[inline(always)]
+    fn update_nonzero<T>(
+      _: &mut Self,
+      _: impl FnOnce(&mut [L; N]) -> T,
+      _: Token,
+    ) -> Option<T> {
+      None
+    }
+  };
+  (@casts in_place, $_zero:ident, $_build:ident, unsigned) => {
+    #[inline]
+    fn cast_signed_bits(mut self, bits: u32, _: Token) -> Self {
+      <[L; N]>::extend_assign(self.borrow_mut(), bits, true);
+      self
+    }
+
+    #[inline]
+    fn saturating_cast_signed_bits(mut self, bits: u32, token: Token) -> Self {
+      if bits > 0 && <[L; N] as UintCore>::bit(self.borrow(), bits - 1, bits, token) {
+        <[L; N]>::bound_into(self.borrow_mut(), bits, true, true);
       }
-    )+
+      self
+    }
+  };
+  (@casts shared, $_zero:ident, $build:ident, unsigned) => {
+    #[inline]
+    fn cast_signed_bits(self, bits: u32, _: Token) -> Self {
+      let array: &[L; N] = self.borrow();
+      $build(L::ZERO, |out| {
+        out.copy_from_slice(array);
+        <[L; N]>::extend_assign(out, bits, true);
+      })
+      .0
+    }
+
+    #[inline]
+    fn saturating_cast_signed_bits(self, bits: u32, token: Token) -> Self {
+      let array: &[L; N] = self.borrow();
+      if bits > 0 && <[L; N] as UintCore>::bit(array, bits - 1, bits, token) {
+        $build(L::ZERO, |out| <[L; N]>::bound_into(out, bits, true, true)).0
+      } else {
+        $build(L::ZERO, |out| out.copy_from_slice(array)).0
+      }
+    }
+  };
+  (@casts in_place, $_zero:ident, $_build:ident, signed) => {
+    #[inline]
+    fn cast_unsigned_bits(mut self, bits: u32, _: Token) -> Self {
+      <[L; N]>::extend_assign(self.borrow_mut(), bits, false);
+      self
+    }
+
+    #[inline]
+    fn saturating_cast_unsigned_bits(mut self, _: u32, token: Token) -> Self {
+      if <[L; N] as IntCore>::is_negative(self.borrow(), token) {
+        self.borrow_mut().fill(L::ZERO);
+      }
+      self
+    }
+  };
+  (@casts shared, $zero:ident, $build:ident, signed) => {
+    #[inline]
+    fn cast_unsigned_bits(self, bits: u32, _: Token) -> Self {
+      let array: &[L; N] = self.borrow();
+      $build(L::ZERO, |out| {
+        out.copy_from_slice(array);
+        <[L; N]>::extend_assign(out, bits, false);
+      })
+      .0
+    }
+
+    #[inline]
+    fn saturating_cast_unsigned_bits(self, _: u32, token: Token) -> Self {
+      let array: &[L; N] = self.borrow();
+      if <[L; N] as IntCore>::is_negative(array, token) {
+        $zero()
+      } else {
+        $build(L::ZERO, |out| out.copy_from_slice(array)).0
+      }
+    }
   };
   (@mutable in_place, $pointer:ident, [$cfg:meta]) => {
     impl<L: ArrayLimb, const N: usize> MutableRepr for $pointer<[L; N]>
