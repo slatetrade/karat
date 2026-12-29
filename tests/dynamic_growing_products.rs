@@ -194,14 +194,15 @@ fn powers_shortcuts_extremes_and_bigint_oracle() {
   assert_eq!(two.try_pow(u32::MAX), Err(DynamicDecimalError::OutOfRange));
   assert_eq!(two.checked_pow(u32::MAX), None);
 
-  // Exact power crossing 309+ digits verified against BigInt: (-7)^500 has 423 digits.
+  // Exact power crossing 309+ digits verified against BigInt: (-7)^500 has 423 digits at scale
+  // 1000 (> max(38, 423 + 6)), so Display formats it in compact exponent notation.
   let base = G4096::parse("-0.07").unwrap();
   let p500 = base.try_pow(500).unwrap();
   assert_eq!(p500.scale(), 1000);
   assert!(!p500.is_negative());
   let expected = BigInt::from(-7_i32).pow(500);
   let exp_str = expected.to_string();
-  let expected_dec = format!("0.{}{exp_str}", "0".repeat(1000 - exp_str.len()));
+  let expected_dec = format!("{exp_str}e-1000");
   assert_eq!(p500.to_string(), expected_dec);
 
   // Exact parity against fixed D76.

@@ -27,7 +27,7 @@ use self::words::{fits_decimal, format_mag_digits, space, trim_slice};
 /// Signed owned coefficient storage that grows on demand in guarded `u64` words.
 ///
 /// Small values occupy only the words they need, and zero may hold no heap allocation at all.
-/// Every nonzero magnitude lives in a single [`WorkBuf`] block so that under the `zeroize` feature
+/// Every nonzero magnitude lives in a single guarded heap block so that under the `zeroize` feature
 /// all initialized words — including unused reserve capacity — are wiped before being freed, on
 /// return and on unwinding.
 ///
