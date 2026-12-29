@@ -1,4 +1,4 @@
-use core::{fmt, str::FromStr};
+use core::{cmp::Ordering, fmt, hash::Hash, str::FromStr};
 
 use super::{DecimalLimits, DynamicDecimalError};
 
@@ -41,6 +41,8 @@ pub trait VariableScale:
   + Sized
   + Clone
   + Default
+  + Ord
+  + Hash
   + fmt::Display
   + fmt::Debug
   + FromStr<Err = DynamicDecimalError>
@@ -116,6 +118,40 @@ pub trait VariableScale:
   /// Returns `true` if the value is strictly greater than zero.
   #[must_use]
   fn is_positive(&self) -> bool;
+
+  /// Returns `true` if the value has no nonzero fractional digits.
+  #[must_use]
+  fn is_integer(&self) -> bool;
+
+  /// Returns the number of decimal digits in `|coefficient|`, including trailing zeros.
+  ///
+  /// Zero has length `1`.
+  #[must_use]
+  fn coefficient_digits(&self) -> u32;
+
+  /// Returns the number of significant decimal digits in `|coefficient|`, excluding trailing zeros.
+  ///
+  /// Zero has `1` significant digit.
+  #[must_use]
+  fn significant_digits(&self) -> u32;
+
+  /// Removes trailing factors of ten from the coefficient, decreasing the scale down to `i32::MIN`.
+  ///
+  /// Any zero normalizes to `0` at scale `0`.
+  #[must_use]
+  fn normalize(&self) -> Self;
+
+  /// Compares two dynamic decimals by exact numeric value.
+  #[must_use]
+  fn compare(&self, rhs: &Self) -> Ordering;
+
+  /// Returns a reference to the smaller value, choosing `self` when equal.
+  #[must_use]
+  fn min_ref<'a>(&'a self, rhs: &'a Self) -> &'a Self;
+
+  /// Returns a reference to the larger value, choosing `rhs` when equal.
+  #[must_use]
+  fn max_ref<'a>(&'a self, rhs: &'a Self) -> &'a Self;
 }
 
 /// An inline [`VariableScale`] decimal whose zero and one values are compile-time constants.

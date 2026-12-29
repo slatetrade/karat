@@ -1,6 +1,8 @@
 //! Inline storage rows (`i8..=i128`, `u8..=u128`, full `u32` and `u64` limb arrays) and shared
 //! borrowed-input `load`, `finish`, and `pack` kernels for [`DynamicDecimal`].
 
+use core::cmp::Ordering;
+
 use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
 
 use super::{
@@ -473,6 +475,41 @@ macro_rules! impl_native_dynamic {
       fn is_positive(&self) -> bool {
         Self::is_positive(self)
       }
+
+      #[inline]
+      fn is_integer(&self) -> bool {
+        Self::is_integer(self)
+      }
+
+      #[inline]
+      fn coefficient_digits(&self) -> u32 {
+        Self::coefficient_digits(self)
+      }
+
+      #[inline]
+      fn significant_digits(&self) -> u32 {
+        Self::significant_digits(self)
+      }
+
+      #[inline]
+      fn normalize(&self) -> Self {
+        Self::normalize(self)
+      }
+
+      #[inline]
+      fn compare(&self, rhs: &Self) -> Ordering {
+        Self::compare(self, rhs)
+      }
+
+      #[inline]
+      fn min_ref<'a>(&'a self, rhs: &'a Self) -> &'a Self {
+        Self::min_ref(self, rhs)
+      }
+
+      #[inline]
+      fn max_ref<'a>(&'a self, rhs: &'a Self) -> &'a Self {
+        Self::max_ref(self, rhs)
+      }
     }
 
     impl<D> ConstVariableScale for DynamicDecimal<D, $repr>
@@ -768,6 +805,41 @@ macro_rules! impl_array_dynamic {
     #[inline]
     fn is_positive(&self) -> bool {
       Self::is_positive(self)
+    }
+
+    #[inline]
+    fn is_integer(&self) -> bool {
+      Self::is_integer(self)
+    }
+
+    #[inline]
+    fn coefficient_digits(&self) -> u32 {
+      Self::coefficient_digits(self)
+    }
+
+    #[inline]
+    fn significant_digits(&self) -> u32 {
+      Self::significant_digits(self)
+    }
+
+    #[inline]
+    fn normalize(&self) -> Self {
+      Self::normalize(self)
+    }
+
+    #[inline]
+    fn compare(&self, rhs: &Self) -> Ordering {
+      Self::compare(self, rhs)
+    }
+
+    #[inline]
+    fn min_ref<'a>(&'a self, rhs: &'a Self) -> &'a Self {
+      Self::min_ref(self, rhs)
+    }
+
+    #[inline]
+    fn max_ref<'a>(&'a self, rhs: &'a Self) -> &'a Self {
+      Self::max_ref(self, rhs)
     }
   };
   (@is_signed signed) => {

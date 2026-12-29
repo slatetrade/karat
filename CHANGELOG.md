@@ -286,6 +286,9 @@ FEATURES
 - `DynamicDecimal` implements `Display`, `Debug`, `LowerExp`, and `UpperExp` (including
   engineering `{:#e}`/`{:#E}`), preserving trailing zeros and scale on default display round trips
   without expanding extreme exponents or rounding on precision.
+- `DynamicDecimal` implements numeric `PartialEq`, `Eq`, `PartialOrd`, `Ord`, and `Hash`, plus
+  `coefficient_digits`, `significant_digits`, `is_integer`, `normalize`, `compare`, `min_ref`, and
+  `max_ref`, completing the `VariableScale` supertraits.
 
 PERFORMANCE
 

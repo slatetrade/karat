@@ -10,6 +10,7 @@ pub use traits::{ConstVariableScale, VariableScale};
 
 use crate::layout::DigitCount;
 
+mod digits;
 mod error;
 mod format;
 #[cfg(any(
@@ -18,6 +19,7 @@ mod format;
   all(feature = "triomphe", target_has_atomic = "ptr")
 ))]
 mod heap;
+mod order;
 mod parse;
 mod rows;
 mod storage;

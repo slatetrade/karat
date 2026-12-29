@@ -4,6 +4,7 @@
 //! Validation runs on borrowed limbs via [`ArrayInteger::as_limbs`] before any allocation is
 //! constructed, and [`VariableScale::from_parts`] retains the caller's allocation on success.
 
+use core::cmp::Ordering;
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
 use std::sync::Arc;
 #[cfg(any(feature = "std", feature = "alloc"))]
@@ -280,6 +281,41 @@ macro_rules! impl_heap_dynamic {
     #[inline]
     fn is_positive(&self) -> bool {
       Self::is_positive(self)
+    }
+
+    #[inline]
+    fn is_integer(&self) -> bool {
+      Self::is_integer(self)
+    }
+
+    #[inline]
+    fn coefficient_digits(&self) -> u32 {
+      Self::coefficient_digits(self)
+    }
+
+    #[inline]
+    fn significant_digits(&self) -> u32 {
+      Self::significant_digits(self)
+    }
+
+    #[inline]
+    fn normalize(&self) -> Self {
+      Self::normalize(self)
+    }
+
+    #[inline]
+    fn compare(&self, rhs: &Self) -> Ordering {
+      Self::compare(self, rhs)
+    }
+
+    #[inline]
+    fn min_ref<'a>(&'a self, rhs: &'a Self) -> &'a Self {
+      Self::min_ref(self, rhs)
+    }
+
+    #[inline]
+    fn max_ref<'a>(&'a self, rhs: &'a Self) -> &'a Self {
+      Self::max_ref(self, rhs)
     }
   };
   (@is_signed signed) => {
