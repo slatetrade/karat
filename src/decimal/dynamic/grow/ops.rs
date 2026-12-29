@@ -36,7 +36,7 @@ use crate::{
 
 /// Maximum words staged on the stack to validate and commit owned operations without allocating
 /// a fresh heap block when an existing [`Growing`] buffer already has sufficient capacity.
-const FAST_WORDS: usize = 32;
+const FAST_WORDS: usize = 16;
 
 /// Validated binary operator result ready to commit into an owned [`Growing`] target.
 enum StagedResult {

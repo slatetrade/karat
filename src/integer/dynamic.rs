@@ -307,15 +307,15 @@ fn read_magnitude_words<S: CastSource>(
 
 /// Reads `(negative, guarded_words, used_len)` from any [`CastSource`] for growing decimal import,
 /// rejecting sign mismatches and lengths above `max_words` before allocating.
+/// Computes `(negative, used_words)` for any [`CastSource`] without allocating.
 #[cfg(any(feature = "std", feature = "alloc"))]
-fn read_magnitude_words_growing<S: CastSource>(
+fn magnitude_len_from_source<S: CastSource>(
   x: &S,
   dst_signed: bool,
-  max_words: usize,
-) -> Result<(bool, WorkBuf<u64>, usize), DynamicDecimalError> {
+) -> Result<(bool, usize), DynamicDecimalError> {
   let bits = <S as CastSource>::BITS;
   if bits == 0 {
-    return Ok((false, WorkBuf::default(), 0));
+    return Ok((false, 0));
   }
   let nwords = bits.div_ceil(64) as usize;
   let signed = <S as CastSource>::SIGNED;
@@ -324,7 +324,7 @@ fn read_magnitude_words_growing<S: CastSource>(
     return Err(DynamicDecimalError::Negative);
   }
 
-  let (first, used) = if !negative {
+  let used = if !negative {
     let mut top = 0_usize;
     for i in (0..nwords).rev() {
       if <S as CastSource>::word(x, i) != 0 {
@@ -332,7 +332,7 @@ fn read_magnitude_words_growing<S: CastSource>(
         break;
       }
     }
-    (0_usize, top)
+    top
   } else {
     let mut first = nwords;
     for i in 0..nwords {
@@ -350,28 +350,34 @@ fn read_magnitude_words_growing<S: CastSource>(
         break;
       }
     }
-    (first, top)
+    top
   };
 
-  if used == 0 {
-    return Ok((false, WorkBuf::default(), 0));
-  }
-  if used > max_words {
-    return Err(DynamicDecimalError::OutOfRange);
-  }
-  let bytes = used
-    .checked_mul(size_of::<u64>())
-    .ok_or(DynamicDecimalError::OutOfRange)?;
-  if bytes > isize::MAX as usize {
-    return Err(DynamicDecimalError::OutOfRange);
-  }
+  Ok((used != 0 && negative, used))
+}
 
-  let mut out = WorkBuf::new(std::vec![0_u64; used]);
+/// Copies the low `out.len()` little-endian unsigned magnitude words of `x` into `out`.
+#[cfg(any(feature = "std", feature = "alloc"))]
+fn copy_magnitude_from_source<S: CastSource>(x: &S, out: &mut [u64]) {
+  let bits = <S as CastSource>::BITS;
+  if bits == 0 || out.is_empty() {
+    return;
+  }
+  let nwords = bits.div_ceil(64) as usize;
+  let signed = <S as CastSource>::SIGNED;
+  let negative = signed && <S as CastSource>::word(x, nwords) != 0;
   if !negative {
     for (i, slot) in out.iter_mut().enumerate() {
       *slot = <S as CastSource>::word(x, i);
     }
   } else {
+    let mut first = nwords;
+    for i in 0..nwords {
+      if <S as CastSource>::word(x, i) != 0 {
+        first = i;
+        break;
+      }
+    }
     for (i, slot) in out.iter_mut().enumerate() {
       let w = <S as CastSource>::word(x, i);
       *slot = if i < first {
@@ -383,12 +389,9 @@ fn read_magnitude_words_growing<S: CastSource>(
       };
     }
   }
-  Ok((negative, out, used))
 }
 
 mod sealed {
-  #[cfg(any(feature = "std", feature = "alloc"))]
-  use crate::int::work::WorkBuf;
   use crate::{DynamicDecimalError, layout::Token};
 
   /// Seals [`DecimalInteger`](super::DecimalInteger) and exposes crate-internal exact word
@@ -401,14 +404,17 @@ mod sealed {
       token: Token,
     ) -> Result<(bool, [u64; 16], usize), DynamicDecimalError>;
 
-    /// Extracts `(negative, guarded_words, used_len)` for a growing decimal import.
+    /// Returns `(negative, minimal_word_len)` for a growing decimal import without allocating.
     #[cfg(any(feature = "std", feature = "alloc"))]
-    fn magnitude_words_growing(
+    fn magnitude_len_growing(
       &self,
       dst_signed: bool,
-      max_words: usize,
       token: Token,
-    ) -> Result<(bool, WorkBuf<u64>, usize), DynamicDecimalError>;
+    ) -> Result<(bool, usize), DynamicDecimalError>;
+
+    /// Copies the minimal little-endian unsigned magnitude words into `out`.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    fn copy_magnitude_growing(&self, out: &mut [u64], token: Token);
 
     /// Builds `Self` from a truncated magnitude `mag` and exact sign, rejecting overflow before
     /// a nonzero discarded tail `lost`.
@@ -462,13 +468,18 @@ macro_rules! impl_native_decimal_integer {
 
       #[cfg(any(feature = "std", feature = "alloc"))]
       #[inline]
-      fn magnitude_words_growing(
+      fn magnitude_len_growing(
         &self,
         dst_signed: bool,
-        max_words: usize,
         _: Token,
-      ) -> Result<(bool, WorkBuf<u64>, usize), DynamicDecimalError> {
-        read_magnitude_words_growing(self, dst_signed, max_words)
+      ) -> Result<(bool, usize), DynamicDecimalError> {
+        magnitude_len_from_source(self, dst_signed)
+      }
+
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      #[inline]
+      fn copy_magnitude_growing(&self, out: &mut [u64], _: Token) {
+        copy_magnitude_from_source(self, out);
       }
 
       #[inline]
@@ -528,13 +539,18 @@ where
 
   #[cfg(any(feature = "std", feature = "alloc"))]
   #[inline]
-  fn magnitude_words_growing(
+  fn magnitude_len_growing(
     &self,
     dst_signed: bool,
-    max_words: usize,
     _: Token,
-  ) -> Result<(bool, WorkBuf<u64>, usize), DynamicDecimalError> {
-    read_magnitude_words_growing(self, dst_signed, max_words)
+  ) -> Result<(bool, usize), DynamicDecimalError> {
+    magnitude_len_from_source(self, dst_signed)
+  }
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  #[inline]
+  fn copy_magnitude_growing(&self, out: &mut [u64], _: Token) {
+    copy_magnitude_from_source(self, out);
   }
 
   #[inline]
@@ -597,13 +613,18 @@ where
 
   #[cfg(any(feature = "std", feature = "alloc"))]
   #[inline]
-  fn magnitude_words_growing(
+  fn magnitude_len_growing(
     &self,
     dst_signed: bool,
-    max_words: usize,
     _: Token,
-  ) -> Result<(bool, WorkBuf<u64>, usize), DynamicDecimalError> {
-    read_magnitude_words_growing(self, dst_signed, max_words)
+  ) -> Result<(bool, usize), DynamicDecimalError> {
+    magnitude_len_from_source(self, dst_signed)
+  }
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  #[inline]
+  fn copy_magnitude_growing(&self, out: &mut [u64], _: Token) {
+    copy_magnitude_from_source(self, out);
   }
 
   #[inline]
@@ -663,13 +684,27 @@ pub(crate) fn magnitude_words<U: DecimalInteger>(
 
 /// Reads `(negative, guarded_words, used_len)` from a [`DecimalInteger`] for growing import.
 #[cfg(any(feature = "std", feature = "alloc"))]
-#[inline]
 pub(crate) fn magnitude_words_growing<U: DecimalInteger>(
   x: &U,
   dst_signed: bool,
   max_words: usize,
 ) -> Result<(bool, WorkBuf<u64>, usize), DynamicDecimalError> {
-  x.magnitude_words_growing(dst_signed, max_words, Token::new())
+  let (negative, used) = x.magnitude_len_growing(dst_signed, Token::new())?;
+  if used == 0 {
+    return Ok((false, WorkBuf::default(), 0));
+  }
+  if used > max_words {
+    return Err(DynamicDecimalError::OutOfRange);
+  }
+  let bytes = used
+    .checked_mul(size_of::<u64>())
+    .ok_or(DynamicDecimalError::OutOfRange)?;
+  if bytes > isize::MAX as usize {
+    return Err(DynamicDecimalError::OutOfRange);
+  }
+  let mut out = WorkBuf::new(std::vec![0_u64; used]);
+  x.copy_magnitude_growing(&mut out, Token::new());
+  Ok((negative, out, used))
 }
 
 /// Builds a [`DecimalInteger`] from a truncated magnitude `mag`, exact sign, and discarded-tail
