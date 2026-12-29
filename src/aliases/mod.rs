@@ -65,8 +65,9 @@
 //! formats, `AtomicF16` to `AtomicF4E2M1`, and those of `f32` and `f64` are `AtomicF32` and
 //! `AtomicF64`.
 //!
-//! The crate root re-exports every alias but [`f16`](tyalias@f16) and [`f128`](tyalias@f128), so
-//! `karat::u7` and `karat::aliases::u7` are the same type, and so are `karat::NonZeroU7` and
+//! The crate root re-exports every alias but [`f16`](tyalias@f16), [`f128`](tyalias@f128), and the
+//! [`DynamicDecimal`] aliases [`D18`], [`D38`], [`D76`], [`D100`] and [`D307`], so `karat::u7` and
+//! `karat::aliases::u7` are the same type, and so are `karat::NonZeroU7` and
 //! `karat::aliases::NonZeroU7`, `karat::b256` and `karat::aliases::b256`, `karat::B256` and
 //! `karat::aliases::B256`, `karat::H256` and `karat::aliases::H256`, and `karat::bf16` and
 //! `karat::aliases::bf16`.
@@ -74,9 +75,9 @@
 // The aliases follow the names of the primitive integers and floats.
 #![allow(non_camel_case_types)]
 
-use typenum::{U5, U10, U15, U112};
+use typenum::{U5, U10, U15, U18, U38, U76, U100, U112, U307};
 
-use crate::Float;
+use crate::{DynamicDecimal, Float};
 
 /// Passes the aliases of the native storages to `$callback`. Each row is a sign, a native integer
 /// and the aliases that it stores, written `name nonzero_name = bits`: the integer alias and the
@@ -1197,6 +1198,31 @@ pub type f16 = Float<U5, U10>;
 /// `core::primitive` does not re-export, so import it under another name, as in
 /// `use karat::aliases::f128 as kf128`, or write the path `karat::aliases::f128`.
 pub type f128 = Float<U15, U112>;
+
+/// A run-time-scaled signed decimal with up to 18 coefficient digits, stored in an `i64`.
+///
+/// This alias lives in `karat::aliases` alone, not at the crate root.
+pub type D18 = DynamicDecimal<U18>;
+
+/// A run-time-scaled signed decimal with up to 38 coefficient digits, stored in an `i128`.
+///
+/// This alias lives in `karat::aliases` alone, not at the crate root.
+pub type D38 = DynamicDecimal<U38>;
+
+/// A run-time-scaled signed decimal with up to 76 coefficient digits, stored in an [`i256`].
+///
+/// This alias lives in `karat::aliases` alone, not at the crate root.
+pub type D76 = DynamicDecimal<U76>;
+
+/// A run-time-scaled signed decimal with up to 100 coefficient digits, stored in an [`i384`].
+///
+/// This alias lives in `karat::aliases` alone, not at the crate root.
+pub type D100 = DynamicDecimal<U100>;
+
+/// A run-time-scaled signed decimal with up to 307 coefficient digits, stored in an [`i1024`].
+///
+/// This alias lives in `karat::aliases` alone, not at the crate root.
+pub type D307 = DynamicDecimal<U307>;
 
 pub(crate) mod root;
 

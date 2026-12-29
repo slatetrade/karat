@@ -7,11 +7,18 @@ use core::{
 use std::collections::hash_map::DefaultHasher;
 
 use karat::{
-  DynamicDecimal, DynamicDecimalError,
+  DynamicDecimal, DynamicDecimalError, Int, Uint,
+  aliases::{D18, D38, D76, D100, D307},
+  i192, i256, i384, i1024,
   traits::{ConstVariableScale, VariableScale},
-  typenum::{U1, U2, U3, U4, U5, U9, U10, U18, U19, U20, U38},
+  typenum::{
+    U1, U2, U3, U4, U5, U9, U10, U18, U19, U20, U28, U32, U38, U47, U48, U57, U64, U76, U77, U96,
+    U100, U124, U125, U128, U153, U154, U160, U182, U183, U192, U201, U202, U230, U231, U256, U259,
+    U260, U307, U308, U320, U384, U416, U512, U608, U672, U768, U864, U1024,
+  },
+  u192, u256, u1024,
 };
-use num_bigint::BigInt;
+use num_bigint::{BigInt, Sign};
 
 const TEST_SCALES: [i32; 5] = [i32::MIN, -1, 0, 1, i32::MAX];
 
@@ -194,7 +201,7 @@ fn native_const_construction_and_defaults() {
   assert_eq!(BORROWED_SCALE, 3);
   assert_eq!(BORROWED_COEFF, -42);
   assert_eq!(FLAGS, [false, true, false, true, false, false]);
-  assert_eq!(REJECTED, Err(DynamicDecimalError::OutOfRange));
+  assert_eq!(REJECTED.err(), Some(DynamicDecimalError::OutOfRange));
   assert_eq!(ZERO_MIN_SCALE.scale(), i32::MIN);
   assert_eq!(DynamicDecimal::<U18, i64>::default().into_parts(), (0, 0));
 }
@@ -418,16 +425,16 @@ fn native_32_64_128_boundaries() {
 
   // Wider storage never relaxes D.
   assert_eq!(
-    DynamicDecimal::<U2, i128>::from_parts(100, 0),
-    Err(DynamicDecimalError::OutOfRange)
+    DynamicDecimal::<U2, i128>::from_parts(100, 0).err(),
+    Some(DynamicDecimalError::OutOfRange)
   );
   assert_eq!(
-    DynamicDecimal::<U2, i128>::from_parts(-100, 0),
-    Err(DynamicDecimalError::OutOfRange)
+    DynamicDecimal::<U2, i128>::from_parts(-100, 0).err(),
+    Some(DynamicDecimalError::OutOfRange)
   );
   assert_eq!(
-    DynamicDecimal::<U2, u128>::from_parts(100, 0),
-    Err(DynamicDecimalError::OutOfRange)
+    DynamicDecimal::<U2, u128>::from_parts(100, 0).err(),
+    Some(DynamicDecimalError::OutOfRange)
   );
   assert!(DynamicDecimal::<U2, i128>::from_parts(-99, i32::MAX).is_ok());
 }
@@ -455,4 +462,422 @@ fn native_traits_and_abi_layout() {
   assert_abi_layout::<U19, u64>();
   assert_abi_layout::<U38, i128>();
   assert_abi_layout::<U38, u128>();
+}
+
+fn bigint_to_u32_signed<const N: usize>(value: &BigInt) -> [u32; N] {
+  let fill = if value.sign() == Sign::Minus {
+    0xff_u8
+  } else {
+    0x00_u8
+  };
+  let mut bytes = vec![fill; 4 * N];
+  let raw = value.to_signed_bytes_le();
+  assert!(
+    raw.len() <= bytes.len(),
+    "value does not fit in {} bits",
+    32 * N
+  );
+  bytes[..raw.len()].copy_from_slice(&raw);
+  let mut limbs = [0_u32; N];
+  for (i, chunk) in bytes.chunks_exact(4).enumerate() {
+    limbs[i] = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+  }
+  limbs
+}
+
+fn bigint_to_u32_unsigned<const N: usize>(value: &BigInt) -> [u32; N] {
+  assert_ne!(value.sign(), Sign::Minus);
+  let mut bytes = vec![0_u8; 4 * N];
+  let (_, raw) = value.to_bytes_le();
+  assert!(
+    raw.len() <= bytes.len(),
+    "value does not fit in {} bits",
+    32 * N
+  );
+  bytes[..raw.len()].copy_from_slice(&raw);
+  let mut limbs = [0_u32; N];
+  for (i, chunk) in bytes.chunks_exact(4).enumerate() {
+    limbs[i] = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+  }
+  limbs
+}
+
+fn bigint_to_u64_signed<const N: usize>(value: &BigInt) -> [u64; N] {
+  let fill = if value.sign() == Sign::Minus {
+    0xff_u8
+  } else {
+    0x00_u8
+  };
+  let mut bytes = vec![fill; 8 * N];
+  let raw = value.to_signed_bytes_le();
+  assert!(
+    raw.len() <= bytes.len(),
+    "value does not fit in {} bits",
+    64 * N
+  );
+  bytes[..raw.len()].copy_from_slice(&raw);
+  let mut limbs = [0_u64; N];
+  for (i, chunk) in bytes.chunks_exact(8).enumerate() {
+    limbs[i] = u64::from_le_bytes([
+      chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+    ]);
+  }
+  limbs
+}
+
+fn bigint_to_u64_unsigned<const N: usize>(value: &BigInt) -> [u64; N] {
+  assert_ne!(value.sign(), Sign::Minus);
+  let mut bytes = vec![0_u8; 8 * N];
+  let (_, raw) = value.to_bytes_le();
+  assert!(
+    raw.len() <= bytes.len(),
+    "value does not fit in {} bits",
+    64 * N
+  );
+  bytes[..raw.len()].copy_from_slice(&raw);
+  let mut limbs = [0_u64; N];
+  for (i, chunk) in bytes.chunks_exact(8).enumerate() {
+    limbs[i] = u64::from_le_bytes([
+      chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+    ]);
+  }
+  limbs
+}
+
+macro_rules! check_signed_array_row {
+  ($d:ty, $bits:ty, $limb:ty, $n:literal, $conv:ident) => {{
+    type Coeff = Int<$bits, [$limb; $n]>;
+    type T = DynamicDecimal<$d, Coeff>;
+    let limit = max_magnitude(T::DIGITS);
+    let bit_width = (size_of::<$limb>() * 8 * $n) as u32;
+    let min_int = -(BigInt::from(1_u32) << (bit_width - 1));
+    let max_int = (BigInt::from(1_u32) << (bit_width - 1)) - BigInt::from(1_u32);
+    let sparse_pos = (BigInt::from(1_u32) << (bit_width - 2)) + BigInt::from(1_u32);
+    let sparse_neg = -&sparse_pos;
+    let mut samples = vec![
+      min_int,
+      max_int,
+      -&limit,
+      limit.clone(),
+      -&limit - BigInt::from(1_u32),
+      &limit + BigInt::from(1_u32),
+      sparse_pos,
+      sparse_neg,
+      BigInt::from(-1_i32),
+      BigInt::from(0_i32),
+      BigInt::from(1_i32),
+    ];
+    if $n > 1 {
+      let low_high = (BigInt::from(1_u32) << (size_of::<$limb>() * 8)) + BigInt::from(7_u32);
+      samples.push(low_high.clone());
+      samples.push(-low_high);
+    }
+    for big in samples {
+      let in_range = big >= -&limit && big <= limit;
+      let limbs = $conv::<$n>(&big);
+      let coeff = Coeff::from_limbs(limbs);
+      for &scale in &TEST_SCALES {
+        match T::from_parts(coeff, scale) {
+          Ok(val) => {
+            assert!(
+              in_range,
+              "unexpected Ok for D={} bits={bit_width}",
+              T::DIGITS
+            );
+            assert_eq!(val.into_parts(), (coeff, scale));
+            assert_eq!(val.is_zero(), big.sign() == Sign::NoSign);
+            assert_eq!(val.is_negative(), big.sign() == Sign::Minus);
+            assert_eq!(val.is_positive(), big.sign() == Sign::Plus);
+          }
+          Err(err) => {
+            assert!(
+              !in_range,
+              "unexpected Err({err:?}) for D={} bits={bit_width}",
+              T::DIGITS
+            );
+            assert!(err.is_out_of_range());
+          }
+        }
+      }
+    }
+    let mut one_limbs: [$limb; $n] = [0; $n];
+    one_limbs[0] = 1;
+    let neg_one = Coeff::from_limbs($conv::<$n>(&BigInt::from(-1_i32)));
+    let pos_seven = Coeff::from_limbs($conv::<$n>(&BigInt::from(7_i32)));
+    check_generic_const::<T>(
+      pos_seven,
+      Some(neg_one),
+      Coeff::from_limbs([0; $n]),
+      Coeff::from_limbs(one_limbs),
+      T::DIGITS,
+      true,
+    );
+    assert_abi_layout::<$d, Coeff>();
+  }};
+}
+
+macro_rules! check_unsigned_array_row {
+  ($d:ty, $bits:ty, $limb:ty, $n:literal, $conv:ident) => {{
+    type Coeff = Uint<$bits, [$limb; $n]>;
+    type T = DynamicDecimal<$d, Coeff>;
+    let limit = max_magnitude(T::DIGITS);
+    let bit_width = (size_of::<$limb>() * 8 * $n) as u32;
+    let max_int = (BigInt::from(1_u32) << bit_width) - BigInt::from(1_u32);
+    let sparse_high = (BigInt::from(1_u32) << (bit_width - 1)) + BigInt::from(1_u32);
+    let mut samples = vec![
+      BigInt::from(0_u32),
+      BigInt::from(1_u32),
+      limit.clone(),
+      &limit + BigInt::from(1_u32),
+      sparse_high,
+      max_int,
+    ];
+    if $n > 1 {
+      samples.push((BigInt::from(1_u32) << (size_of::<$limb>() * 8)) + BigInt::from(7_u32));
+    }
+    for big in samples {
+      let in_range = big <= limit;
+      let limbs = $conv::<$n>(&big);
+      let coeff = Coeff::from_limbs(limbs);
+      for &scale in &TEST_SCALES {
+        match T::from_parts(coeff, scale) {
+          Ok(val) => {
+            assert!(
+              in_range,
+              "unexpected Ok for D={} bits={bit_width}",
+              T::DIGITS
+            );
+            assert_eq!(val.into_parts(), (coeff, scale));
+            assert_eq!(val.is_zero(), big.sign() == Sign::NoSign);
+            assert!(!val.is_negative());
+            assert_eq!(val.is_positive(), big.sign() == Sign::Plus);
+          }
+          Err(err) => {
+            assert!(
+              !in_range,
+              "unexpected Err({err:?}) for D={} bits={bit_width}",
+              T::DIGITS
+            );
+            assert!(err.is_out_of_range());
+          }
+        }
+      }
+    }
+    let mut one_limbs: [$limb; $n] = [0; $n];
+    one_limbs[0] = 1;
+    let pos_seven = Coeff::from_limbs($conv::<$n>(&BigInt::from(7_u32)));
+    check_generic_const::<T>(
+      pos_seven,
+      None,
+      Coeff::from_limbs([0; $n]),
+      Coeff::from_limbs(one_limbs),
+      T::DIGITS,
+      false,
+    );
+    assert_abi_layout::<$d, Coeff>();
+  }};
+}
+
+#[test]
+fn array_96bit_compact_and_min_refusal() {
+  type CompactSigned = DynamicDecimal<U28, Int<U96, [u32; 3]>>;
+  type CompactUnsigned = DynamicDecimal<U28, Uint<U96, [u32; 3]>>;
+
+  // `[0, 0, 0x8000_0000]` is signed 96-bit MIN (-2^95), which exceeds 10^28 - 1.
+  let signed_min = Int::<U96, [u32; 3]>::from_limbs([0, 0, 0x8000_0000]);
+  assert_eq!(
+    CompactSigned::from_parts(signed_min, 0).err(),
+    Some(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(
+    CompactSigned::from_parts(signed_min, i32::MIN).err(),
+    Some(DynamicDecimalError::OutOfRange)
+  );
+
+  // Accept exact +/-(10^28 - 1) and refuse +/-10^28.
+  let limit = max_magnitude(28);
+  let pos_max = Int::<U96, [u32; 3]>::from_limbs(bigint_to_u32_signed(&limit));
+  let neg_max = Int::<U96, [u32; 3]>::from_limbs(bigint_to_u32_signed(&-&limit));
+  let pos_over = Int::<U96, [u32; 3]>::from_limbs(bigint_to_u32_signed(&(&limit + 1_u32)));
+  let neg_over = Int::<U96, [u32; 3]>::from_limbs(bigint_to_u32_signed(&(-&limit - 1_u32)));
+
+  let ok_pos = CompactSigned::from_parts(pos_max, 6).unwrap();
+  let ok_neg = CompactSigned::from_parts(neg_max, -6).unwrap();
+  assert_eq!(ok_pos.into_parts(), (pos_max, 6));
+  assert_eq!(ok_neg.into_parts(), (neg_max, -6));
+  assert!(ok_pos.is_positive() && !ok_pos.is_negative() && !ok_pos.is_zero());
+  assert!(ok_neg.is_negative() && !ok_neg.is_positive() && !ok_neg.is_zero());
+  assert_eq!(
+    CompactSigned::from_parts(pos_over, 0).err(),
+    Some(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(
+    CompactSigned::from_parts(neg_over, 0).err(),
+    Some(DynamicDecimalError::OutOfRange)
+  );
+
+  // Const construction on 96-bit 3x32-bit arrays.
+  const CONST_COMPACT: CompactSigned = match CompactSigned::from_parts(
+    Int::<U96, [u32; 3]>::from_limbs([u32::MAX, u32::MAX, u32::MAX]),
+    -3,
+  ) {
+    Ok(v) => v,
+    Err(_) => panic!("valid -1"),
+  };
+  assert!(CONST_COMPACT.is_negative());
+  assert_eq!(CONST_COMPACT.scale(), -3);
+
+  let u_max = Uint::<U96, [u32; 3]>::from_limbs(bigint_to_u32_unsigned(&limit));
+  let u_over = Uint::<U96, [u32; 3]>::from_limbs(bigint_to_u32_unsigned(&(&limit + 1_u32)));
+  assert!(CompactUnsigned::from_parts(u_max, 0).is_ok());
+  assert_eq!(
+    CompactUnsigned::from_parts(u_over, 0).err(),
+    Some(DynamicDecimalError::OutOfRange)
+  );
+
+  assert_abi_layout::<U28, Int<U96, [u32; 3]>>();
+  assert_abi_layout::<U28, Uint<U96, [u32; 3]>>();
+  if align_of::<u32>() == 4 && align_of::<i32>() == 4 {
+    assert_eq!(size_of::<CompactSigned>(), 16);
+    assert_eq!(align_of::<CompactSigned>(), 4);
+    assert_eq!(size_of::<CompactUnsigned>(), 16);
+    assert_eq!(align_of::<CompactUnsigned>(), 4);
+  }
+}
+
+#[test]
+fn array_u32_and_u64_widths_and_307_308_limits() {
+  // Small widths (<= 128 bits, u128 fast path including 128-bit mask special case).
+  check_signed_array_row!(U9, U32, u32, 1, bigint_to_u32_signed);
+  check_unsigned_array_row!(U9, U32, u32, 1, bigint_to_u32_unsigned);
+  check_signed_array_row!(U18, U64, u32, 2, bigint_to_u32_signed);
+  check_unsigned_array_row!(U19, U64, u32, 2, bigint_to_u32_unsigned);
+  check_signed_array_row!(U28, U96, u32, 3, bigint_to_u32_signed);
+  check_unsigned_array_row!(U28, U96, u32, 3, bigint_to_u32_unsigned);
+  check_signed_array_row!(U38, U128, u32, 4, bigint_to_u32_signed);
+  check_unsigned_array_row!(U38, U128, u32, 4, bigint_to_u32_unsigned);
+
+  check_signed_array_row!(U18, U64, u64, 1, bigint_to_u64_signed);
+  check_unsigned_array_row!(U19, U64, u64, 1, bigint_to_u64_unsigned);
+  check_signed_array_row!(U38, U128, u64, 2, bigint_to_u64_signed);
+  check_unsigned_array_row!(U38, U128, u64, 2, bigint_to_u64_unsigned);
+
+  // Every width where unsigned adds one digit over signed (160, 256, 416, 512, 608, 672, 768, 864, 1024).
+  check_signed_array_row!(U47, U160, u32, 5, bigint_to_u32_signed);
+  check_unsigned_array_row!(U48, U160, u32, 5, bigint_to_u32_unsigned);
+  check_signed_array_row!(U76, U256, u32, 8, bigint_to_u32_signed);
+  check_unsigned_array_row!(U77, U256, u32, 8, bigint_to_u32_unsigned);
+  check_signed_array_row!(U124, U416, u32, 13, bigint_to_u32_signed);
+  check_unsigned_array_row!(U125, U416, u32, 13, bigint_to_u32_unsigned);
+  check_signed_array_row!(U153, U512, u32, 16, bigint_to_u32_signed);
+  check_unsigned_array_row!(U154, U512, u32, 16, bigint_to_u32_unsigned);
+  check_signed_array_row!(U182, U608, u32, 19, bigint_to_u32_signed);
+  check_unsigned_array_row!(U183, U608, u32, 19, bigint_to_u32_unsigned);
+  check_signed_array_row!(U201, U672, u32, 21, bigint_to_u32_signed);
+  check_unsigned_array_row!(U202, U672, u32, 21, bigint_to_u32_unsigned);
+  check_signed_array_row!(U230, U768, u32, 24, bigint_to_u32_signed);
+  check_unsigned_array_row!(U231, U768, u32, 24, bigint_to_u32_unsigned);
+  check_signed_array_row!(U259, U864, u32, 27, bigint_to_u32_signed);
+  check_unsigned_array_row!(U260, U864, u32, 27, bigint_to_u32_unsigned);
+  check_signed_array_row!(U307, U1024, u32, 32, bigint_to_u32_signed);
+  check_unsigned_array_row!(U308, U1024, u32, 32, bigint_to_u32_unsigned);
+
+  // Layout-backed wide u64 arrays, including signed 307 and unsigned 308.
+  check_signed_array_row!(U57, U192, u64, 3, bigint_to_u64_signed);
+  check_unsigned_array_row!(U57, U192, u64, 3, bigint_to_u64_unsigned);
+  check_signed_array_row!(U76, U256, u64, 4, bigint_to_u64_signed);
+  check_unsigned_array_row!(U77, U256, u64, 4, bigint_to_u64_unsigned);
+  check_signed_array_row!(U96, U320, u64, 5, bigint_to_u64_signed);
+  check_signed_array_row!(U100, U384, u64, 6, bigint_to_u64_signed);
+  check_signed_array_row!(U153, U512, u64, 8, bigint_to_u64_signed);
+  check_unsigned_array_row!(U154, U512, u64, 8, bigint_to_u64_unsigned);
+  check_signed_array_row!(U230, U768, u64, 12, bigint_to_u64_signed);
+  check_unsigned_array_row!(U231, U768, u64, 12, bigint_to_u64_unsigned);
+  check_signed_array_row!(U307, U1024, u64, 16, bigint_to_u64_signed);
+  check_unsigned_array_row!(U308, U1024, u64, 16, bigint_to_u64_unsigned);
+
+  // Wider storage never relaxes D on array rows either.
+  type SmallInWide = DynamicDecimal<U2, Int<U1024, [u64; 16]>>;
+  assert!(
+    SmallInWide::from_parts(
+      i1024::from_limbs(bigint_to_u64_signed(&BigInt::from(99))),
+      0
+    )
+    .is_ok()
+  );
+  assert!(
+    SmallInWide::from_parts(
+      i1024::from_limbs(bigint_to_u64_signed(&BigInt::from(-99))),
+      0
+    )
+    .is_ok()
+  );
+  assert_eq!(
+    SmallInWide::from_parts(
+      i1024::from_limbs(bigint_to_u64_signed(&BigInt::from(100))),
+      0
+    )
+    .err(),
+    Some(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(
+    SmallInWide::from_parts(
+      i1024::from_limbs(bigint_to_u64_signed(&BigInt::from(-100))),
+      0
+    )
+    .err(),
+    Some(DynamicDecimalError::OutOfRange)
+  );
+
+  // Const construction on wide signed 307 and unsigned 308.
+  const CONST_307: DynamicDecimal<U307, i1024> = DynamicDecimal::ONE;
+  const CONST_308: DynamicDecimal<U308, u1024> = DynamicDecimal::ONE;
+  assert_eq!(CONST_307.into_parts(), (i1024::ONE, 0));
+  assert_eq!(CONST_308.into_parts(), (u1024::ONE, 0));
+  assert_eq!(DynamicDecimal::<U57, i192>::DIGITS, 57);
+  assert_eq!(DynamicDecimal::<U57, u192>::DIGITS, 57);
+  assert_eq!(DynamicDecimal::<U77, u256>::DIGITS, 77);
+}
+
+#[test]
+fn aliases_match_expected_types_and_layouts() {
+  assert_eq!(
+    TypeId::of::<D18>(),
+    TypeId::of::<DynamicDecimal<U18, i64>>()
+  );
+  assert_eq!(
+    TypeId::of::<D38>(),
+    TypeId::of::<DynamicDecimal<U38, i128>>()
+  );
+  assert_eq!(
+    TypeId::of::<D76>(),
+    TypeId::of::<DynamicDecimal<U76, i256>>()
+  );
+  assert_eq!(
+    TypeId::of::<D100>(),
+    TypeId::of::<DynamicDecimal<U100, i384>>()
+  );
+  assert_eq!(
+    TypeId::of::<D307>(),
+    TypeId::of::<DynamicDecimal<U307, i1024>>()
+  );
+
+  assert_eq!(D18::DIGITS, 18);
+  assert_eq!(D38::DIGITS, 38);
+  assert_eq!(D76::DIGITS, 76);
+  assert_eq!(D100::DIGITS, 100);
+  assert_eq!(D307::DIGITS, 307);
+
+  assert!(D18::SIGNED && D38::SIGNED && D76::SIGNED && D100::SIGNED && D307::SIGNED);
+  assert_eq!(D18::ZERO.into_parts(), (0_i64, 0));
+  assert_eq!(D38::ONE.into_parts(), (1_i128, 0));
+  assert_eq!(D76::ONE.into_parts(), (i256::ONE, 0));
+  assert_eq!(D100::ONE.into_parts(), (i384::ONE, 0));
+  assert_eq!(D307::ONE.into_parts(), (i1024::ONE, 0));
+
+  assert_abi_layout::<U18, i64>();
+  assert_abi_layout::<U38, i128>();
+  assert_abi_layout::<U76, i256>();
+  assert_abi_layout::<U100, i384>();
+  assert_abi_layout::<U307, i1024>();
 }

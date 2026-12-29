@@ -273,6 +273,9 @@ FEATURES
 - `DynamicDecimal<Digits, Repr>`, `DynamicDecimalError`, `traits::VariableScale` and
   `traits::ConstVariableScale` pair a compile-time digit capacity with a run-time signed `i32`
   scale over native integer coefficients (`i8` to `i128` and `u8` to `u128`).
+- `DynamicDecimal` supports full-width `Int` and `Uint` limb arrays over `[u32; N]` (32 to 1024
+  bits) and `[u64; N]` (64 to 1024 bits), up to 307 signed or 308 unsigned digits, with short
+  aliases `D18`, `D38`, `D76`, `D100` and `D307` in `karat::aliases`.
 
 PERFORMANCE
 
