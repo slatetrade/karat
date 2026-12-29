@@ -19,6 +19,12 @@ BREAKING CHANGES
 
 FEATURES
 
+- `Growing` coefficient storage for `DynamicDecimal<D, Growing>` (under `std` or `alloc`, up to
+  1,048,576 digits): guarded on-demand `u64` word storage (zero uses no allocation, wiped on
+  replacement/error/unwind under `zeroize`) with word import/export, bounded parsing and all four
+  formats, digit counts, normalization, ordering, hashing, rescaling/rounding, exact addition,
+  subtraction, negation, summation, exact and single-rounded multiplication, and nonnegative
+  integer powers.
 - `Float`: the arithmetic of the formats that have NaNs: `add_round`, `sub_round` and `mul_round`,
   `const fn`s of every storage that round the exact result once in any `RoundingMode`; `+`, `-`,
   `*` and their assignments, to nearest, ties to even; `midpoint`, the exact mean rounded once;

@@ -15,7 +15,9 @@ use crate::{
 };
 
 pub(crate) mod add;
+pub(crate) mod mul;
 pub(crate) mod order;
+pub(crate) mod pow;
 pub(crate) mod round;
 pub(crate) mod text;
 pub(crate) mod words;

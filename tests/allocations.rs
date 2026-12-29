@@ -8111,4 +8111,20 @@ fn growing_decimal_storage_allocations_and_reuse() {
   let (coeff, scale) = val.into_parts();
   let moved = allocates!(0, 0; G4096::from_parts(coeff, scale)).unwrap();
   assert_eq!(moved.magnitude_len(), 4);
+
+  // Unchecked huge exponent on |c| >= 2 and parse rejections allocate nothing.
+  let two_val = black_box(G4096::parse("2").unwrap());
+  assert_eq!(
+    allocates!(0, 0; two_val.try_pow(u32::MAX)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(
+    allocates!(0, 0; G4096::parse(black_box("NaN"))),
+    Err(DynamicDecimalError::NotFinite)
+  );
+  let over_len = "9".repeat(4097);
+  assert_eq!(
+    allocates!(0, 0; G4096::parse(black_box(&over_len))),
+    Err(DynamicDecimalError::OutOfRange)
+  );
 }

@@ -70,6 +70,7 @@ pub(crate) struct ScannedPair {
   /// Byte index immediately after the mantissa (before `'e'`/`'E'` or at end of input).
   pub(crate) end: usize,
   /// Exact number of coefficient digits after leading zeros (`1` when `is_zero` is `true`).
+  #[cfg(any(feature = "std", feature = "alloc"))]
   pub(crate) digits: u32,
   /// Exact signed scale `fraction_digits - exponent`.
   pub(crate) scale: i32,
@@ -203,6 +204,7 @@ pub(crate) const fn scan_pair(
     is_zero: !has_nonzero,
     start: first_nonzero,
     end: mantissa_end,
+    #[cfg(any(feature = "std", feature = "alloc"))]
     digits: coeff_digits as u32,
     scale,
   })
