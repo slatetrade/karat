@@ -75,7 +75,7 @@
 // The aliases follow the names of the primitive integers and floats.
 #![allow(non_camel_case_types)]
 
-use typenum::{U5, U10, U15, U18, U28, U38, U76, U96, U100, U112, U307};
+use typenum::{U5, U10, U15, U18, U28, U38, U76, U100, U112, U307};
 
 use crate::{DynamicDecimal, Float};
 
@@ -1204,11 +1204,13 @@ pub type f128 = Float<U15, U112>;
 /// This alias lives in `karat::aliases` alone, not at the crate root.
 pub type D18 = DynamicDecimal<U18>;
 
-/// A run-time-scaled signed decimal with up to 28 coefficient digits, stored in a compact 96-bit
-/// signed `[u32; 3]` integer (16 bytes, 4-byte aligned alongside the `i32` scale).
+/// A run-time-scaled signed decimal with up to 28 coefficient digits, stored in an `i128`
+/// (32 bytes).
+///
+/// For large tables in memory, `DynamicDecimal<U28, Int<U96, [u32; 3]>>` takes 16 bytes instead.
 ///
 /// This alias lives in `karat::aliases` alone, not at the crate root.
-pub type D28 = DynamicDecimal<U28, crate::Int<U96, [u32; 3]>>;
+pub type D28 = DynamicDecimal<U28>;
 
 /// A run-time-scaled signed decimal with up to 38 coefficient digits, stored in an `i128`.
 ///

@@ -298,7 +298,7 @@ FEATURES
   normalization.
 - `DynamicDecimal` adds exact and single-rounded multiplication (`try_mul`, `checked_mul`,
   `mul_round`) and exact nonnegative integer powers (`try_pow`, `checked_pow`), and exposes the
-  compact 28-digit alias `karat::aliases::D28`.
+  28-digit alias `karat::aliases::D28` over `i128`.
 
 PERFORMANCE
 

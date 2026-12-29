@@ -484,6 +484,40 @@ fn heap_add_sub_neg_abs_and_sum() {
       .scale(),
     2
   );
+
+  // Shared Rc results always own their own allocation, even when unchanged.
+  type RcUnsigned = DynamicDecimal<U76, Uint<U256, Rc<[u64; 4]>>>;
+  let rc_pos = RcWide::parse("12.34").unwrap();
+  let rc_pos_abs = rc_pos.abs();
+  assert_eq!(rc_pos_abs.scale(), 2);
+  let rc_pos_ptr: Rc<[u64; 4]> = rc_pos_abs.into_parts().0.into();
+  assert!(Rc::try_unwrap(rc_pos_ptr).is_ok());
+  assert_eq!(rc_pos.to_string(), "12.34");
+
+  let rc_zero = RcWide::parse("0.00").unwrap();
+  let rc_zero_abs = rc_zero.abs();
+  assert_eq!(rc_zero_abs.scale(), 2);
+  let rc_zero_abs_ptr: Rc<[u64; 4]> = rc_zero_abs.into_parts().0.into();
+  assert!(Rc::try_unwrap(rc_zero_abs_ptr).is_ok());
+  let rc_zero_neg = rc_zero.try_neg().unwrap();
+  assert_eq!(rc_zero_neg.scale(), 2);
+  let rc_zero_neg_ptr: Rc<[u64; 4]> = rc_zero_neg.into_parts().0.into();
+  assert!(Rc::try_unwrap(rc_zero_neg_ptr).is_ok());
+  assert_eq!(rc_zero.to_string(), "0.00");
+
+  let rc_u = RcUnsigned::parse("9.50").unwrap();
+  let rc_u_abs = rc_u.abs();
+  assert_eq!(rc_u_abs.scale(), 2);
+  let rc_u_abs_ptr: Rc<[u64; 4]> = rc_u_abs.into_parts().0.into();
+  assert!(Rc::try_unwrap(rc_u_abs_ptr).is_ok());
+  assert_eq!(rc_u.to_string(), "9.50");
+
+  let rc_u_zero = RcUnsigned::parse("0.000").unwrap();
+  let rc_u_neg = rc_u_zero.try_neg().unwrap();
+  assert_eq!(rc_u_neg.scale(), 3);
+  let rc_u_neg_ptr: Rc<[u64; 4]> = rc_u_neg.into_parts().0.into();
+  assert!(Rc::try_unwrap(rc_u_neg_ptr).is_ok());
+  assert_eq!(rc_u_zero.to_string(), "0.000");
 }
 
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
@@ -494,11 +528,40 @@ fn arc_add_and_sum() {
   use karat::typenum::{U76, U256};
 
   type ArcWide = DynamicDecimal<U76, Int<U256, Arc<[u64; 4]>>>;
+  type ArcUnsigned = DynamicDecimal<U76, Uint<U256, Arc<[u64; 4]>>>;
   let items = [
     ArcWide::parse("10.5").unwrap(),
     ArcWide::parse("-0.50").unwrap(),
   ];
   assert_eq!(ArcWide::try_sum(&items).unwrap().to_string(), "10.00");
+
+  let pos = ArcWide::parse("12.34").unwrap();
+  let pos_abs = pos.abs();
+  assert_eq!(pos_abs.scale(), 2);
+  let pos_ptr: Arc<[u64; 4]> = pos_abs.into_parts().0.into();
+  assert!(Arc::try_unwrap(pos_ptr).is_ok());
+  assert_eq!(pos.to_string(), "12.34");
+
+  let s_zero = ArcWide::parse("0.00").unwrap();
+  let s_zero_neg = s_zero.try_neg().unwrap();
+  assert_eq!(s_zero_neg.scale(), 2);
+  let s_zero_ptr: Arc<[u64; 4]> = s_zero_neg.into_parts().0.into();
+  assert!(Arc::try_unwrap(s_zero_ptr).is_ok());
+  assert_eq!(s_zero.to_string(), "0.00");
+
+  let u_val = ArcUnsigned::parse("9.50").unwrap();
+  let u_abs = u_val.abs();
+  assert_eq!(u_abs.scale(), 2);
+  let u_abs_ptr: Arc<[u64; 4]> = u_abs.into_parts().0.into();
+  assert!(Arc::try_unwrap(u_abs_ptr).is_ok());
+  assert_eq!(u_val.to_string(), "9.50");
+
+  let u_zero = ArcUnsigned::parse("0.000").unwrap();
+  let u_neg = u_zero.try_neg().unwrap();
+  assert_eq!(u_neg.scale(), 3);
+  let u_neg_ptr: Arc<[u64; 4]> = u_neg.into_parts().0.into();
+  assert!(Arc::try_unwrap(u_neg_ptr).is_ok());
+  assert_eq!(u_zero.to_string(), "0.000");
 }
 
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
@@ -507,9 +570,38 @@ fn triomphe_arc_add_and_sum() {
   use karat::typenum::{U76, U256};
 
   type TriWide = DynamicDecimal<U76, Int<U256, triomphe::Arc<[u64; 4]>>>;
+  type TriUnsigned = DynamicDecimal<U76, Uint<U256, triomphe::Arc<[u64; 4]>>>;
   let items = [
     TriWide::parse("3.25").unwrap(),
     TriWide::parse("0.750").unwrap(),
   ];
   assert_eq!(TriWide::try_sum(&items).unwrap().to_string(), "4.000");
+
+  let pos = TriWide::parse("12.34").unwrap();
+  let pos_abs = pos.abs();
+  assert_eq!(pos_abs.scale(), 2);
+  let pos_ptr: triomphe::Arc<[u64; 4]> = pos_abs.into_parts().0.into();
+  assert!(triomphe::Arc::try_unwrap(pos_ptr).is_ok());
+  assert_eq!(pos.to_string(), "12.34");
+
+  let s_zero = TriWide::parse("0.00").unwrap();
+  let s_zero_neg = s_zero.try_neg().unwrap();
+  assert_eq!(s_zero_neg.scale(), 2);
+  let s_zero_ptr: triomphe::Arc<[u64; 4]> = s_zero_neg.into_parts().0.into();
+  assert!(triomphe::Arc::try_unwrap(s_zero_ptr).is_ok());
+  assert_eq!(s_zero.to_string(), "0.00");
+
+  let u_val = TriUnsigned::parse("9.50").unwrap();
+  let u_abs = u_val.abs();
+  assert_eq!(u_abs.scale(), 2);
+  let u_abs_ptr: triomphe::Arc<[u64; 4]> = u_abs.into_parts().0.into();
+  assert!(triomphe::Arc::try_unwrap(u_abs_ptr).is_ok());
+  assert_eq!(u_val.to_string(), "9.50");
+
+  let u_zero = TriUnsigned::parse("0.000").unwrap();
+  let u_neg = u_zero.try_neg().unwrap();
+  assert_eq!(u_neg.scale(), 3);
+  let u_neg_ptr: triomphe::Arc<[u64; 4]> = u_neg.into_parts().0.into();
+  assert!(triomphe::Arc::try_unwrap(u_neg_ptr).is_ok());
+  assert_eq!(u_zero.to_string(), "0.000");
 }

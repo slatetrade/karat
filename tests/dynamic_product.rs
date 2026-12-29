@@ -478,19 +478,25 @@ fn power_edge_cases_and_wide_powers() {
 
 #[test]
 fn d28_alias_layout_and_generic_product() {
-  // Generic DynamicDecimal<U28> always defaults to i128; D28 alias is the provisional compact
-  // 96-bit [u32; 3] candidate (16 bytes, align 4).
+  // D28 is DynamicDecimal<U28> over i128 (32 bytes where i128 has 16-byte alignment);
+  // DynamicDecimal<U28, Int<U96, [u32; 3]>> is the 16-byte compact alternative.
   assert_eq!(
     TypeId::of::<DynamicDecimal<U28>>(),
     TypeId::of::<DynamicDecimal<U28, i128>>()
   );
-  assert_eq!(
-    TypeId::of::<D28>(),
-    TypeId::of::<DynamicDecimal<U28, Int<U96, [u32; 3]>>>()
-  );
-  assert_eq!(size_of::<D28>(), 16);
-  assert_eq!(align_of::<D28>(), 4);
+  assert_eq!(TypeId::of::<D28>(), TypeId::of::<DynamicDecimal<U28>>());
+  assert_eq!(size_of::<D28>(), size_of::<DynamicDecimal<U28, i128>>());
+  if align_of::<i128>() == 16 {
+    assert_eq!(size_of::<D28>(), 32);
+    assert_eq!(align_of::<D28>(), 16);
+  }
   assert_eq!(D28::DIGITS, 28);
+
+  type Compact28 = DynamicDecimal<U28, Int<U96, [u32; 3]>>;
+  if align_of::<u32>() == 4 && align_of::<i32>() == 4 {
+    assert_eq!(size_of::<Compact28>(), 16);
+    assert_eq!(align_of::<Compact28>(), 4);
+  }
 
   fn mul_and_pow_generic<T: VariableScale>(a: &str, b: &str) -> (T, T, T) {
     let x = T::parse(a).unwrap();

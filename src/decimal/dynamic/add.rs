@@ -952,7 +952,7 @@ macro_rules! impl_heap_add {
       self.try_sub(rhs).ok()
     }
 
-    /// Reverses the sign while preserving `self.scale()`, allocating only when needed on success.
+    /// Reverses the sign while preserving `self.scale()`, allocating the result only on success.
     ///
     /// # Errors
     ///
@@ -978,39 +978,41 @@ macro_rules! impl_heap_add {
   };
   (@try_neg signed, $pointer:ident, $int:ident, $limb:ident, $mod:ident, $n:literal, $self:ident) => {{
     let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&$self.coefficient);
-    if int::unsigned::$mod::is_zero(limbs) {
-      Ok($self.clone())
-    } else {
-      Ok(Self::from_valid_parts(
-        <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(int::signed::$mod::neg(limbs)),
-        $self.scale,
-      ))
-    }
+    Ok(Self::from_valid_parts(
+      <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(int::signed::$mod::neg(limbs)),
+      $self.scale,
+    ))
   }};
   (@try_neg unsigned, $pointer:ident, $int:ident, $limb:ident, $mod:ident, $n:literal, $self:ident) => {{
     let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&$self.coefficient);
     if int::unsigned::$mod::is_zero(limbs) {
-      Ok($self.clone())
+      Ok(Self::from_valid_parts(
+        <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(*limbs),
+        $self.scale,
+      ))
     } else {
       Err(DynamicDecimalError::Negative)
     }
   }};
   (@abs signed, $pointer:ident, $int:ident, $limb:ident, $mod:ident, $n:literal, $self:ident) => {{
     let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&$self.coefficient);
-    if int::signed::$mod::is_negative(limbs) {
-      Self::from_valid_parts(
-        <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(
-          int::signed::$mod::unsigned_abs(limbs),
-        ),
-        $self.scale,
-      )
+    let out = if int::signed::$mod::is_negative(limbs) {
+      int::signed::$mod::unsigned_abs(limbs)
     } else {
-      $self.clone()
-    }
+      *limbs
+    };
+    Self::from_valid_parts(
+      <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(out),
+      $self.scale,
+    )
   }};
-  (@abs unsigned, $_pointer:ident, $_int:ident, $_limb:ident, $_mod:ident, $_n:literal, $self:ident) => {
-    $self.clone()
-  };
+  (@abs unsigned, $pointer:ident, $int:ident, $limb:ident, $_mod:ident, $n:literal, $self:ident) => {{
+    let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&$self.coefficient);
+    Self::from_valid_parts(
+      <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(*limbs),
+      $self.scale,
+    )
+  }};
 }
 
 dynamic_rows!(@natives impl_native_add);
