@@ -280,6 +280,9 @@ FEATURES
   `Arc` (with `triomphe::Arc` under `triomphe`), retaining caller allocations across `from_parts`
   and `into_parts`; with `zeroize`, valid mutable inline and `Box` `DynamicDecimal` rows wipe
   their coefficient and scale in place.
+- `DynamicDecimal` parses finite decimal text with `parse`, `parse_with_limits` (using root
+  `DecimalLimits`), and `FromStr`, preserving exact coefficients and scales under bounded input
+  length, digit count, and absolute scale limits.
 
 PERFORMANCE
 

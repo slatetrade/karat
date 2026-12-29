@@ -1,4 +1,6 @@
-use super::DynamicDecimalError;
+use core::str::FromStr;
+
+use super::{DecimalLimits, DynamicDecimalError};
 
 pub(super) mod sealed {
   /// Seals [`VariableScale`](super::VariableScale) and
@@ -34,7 +36,9 @@ pub(super) mod sealed {
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
-pub trait VariableScale: sealed::Sealed + Sized + Clone + Default {
+pub trait VariableScale:
+  sealed::Sealed + Sized + Clone + Default + FromStr<Err = DynamicDecimalError>
+{
   /// The maximum number of decimal coefficient digits, including trailing zeros.
   const DIGITS: u32;
 
@@ -59,6 +63,25 @@ pub trait VariableScale: sealed::Sealed + Sized + Clone + Default {
   /// Returns [`DynamicDecimalError::OutOfRange`] if the coefficient magnitude exceeds
   /// `10^DIGITS - 1`.
   fn from_parts(coefficient: Self::Repr, scale: i32) -> Result<Self, DynamicDecimalError>;
+
+  /// Parses a finite decimal string under the type's default byte ceiling, preserving the exact
+  /// coefficient and scale without normalizing or rounding.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError`] if the input exceeds the byte ceiling, is empty, has invalid
+  /// syntax, is non-finite, has a leading `-` for an unsigned type, has a scale outside `i32`, or
+  /// has more than `DIGITS` coefficient digits.
+  fn parse(text: &str) -> Result<Self, DynamicDecimalError>;
+
+  /// Parses a finite decimal string with explicit [`DecimalLimits`], preserving the exact
+  /// coefficient and scale without normalizing or rounding.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError`] on byte-limit, syntax, sign, scale, custom-limit, or
+  /// type-capacity failure.
+  fn parse_with_limits(text: &str, limits: DecimalLimits) -> Result<Self, DynamicDecimalError>;
 
   /// Borrows the unscaled integer coefficient.
   #[must_use]

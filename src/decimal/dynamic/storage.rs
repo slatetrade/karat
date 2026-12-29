@@ -4,8 +4,8 @@
 use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
 
 use super::{
-  ConstVariableScale, DynamicDecimal, DynamicDecimalError, VariableScale, rows::dynamic_rows,
-  traits::sealed,
+  ConstVariableScale, DecimalLimits, DynamicDecimal, DynamicDecimalError, VariableScale,
+  rows::dynamic_rows, traits::sealed,
 };
 use crate::{
   Int, Uint, int,
@@ -324,7 +324,7 @@ macro_rules! impl_native_dynamic {
       pub const SIGNED: bool = impl_native_dynamic!(@is_signed $sign);
 
       /// Largest representable coefficient magnitude, `10^DIGITS - 1`.
-      const MAX_MAG: u128 = int::u128::max_magnitude(Self::DIGITS);
+      pub(super) const MAX_MAG: u128 = int::u128::max_magnitude(Self::DIGITS);
 
       /// Inline zero at scale zero.
       pub const ZERO: Self = Self::from_valid_parts(impl_native_dynamic!(@pack $sign $repr, false, 0), 0);
@@ -427,6 +427,16 @@ macro_rules! impl_native_dynamic {
       #[inline]
       fn from_parts(coefficient: $repr, scale: i32) -> Result<Self, DynamicDecimalError> {
         Self::from_parts(coefficient, scale)
+      }
+
+      #[inline]
+      fn parse(text: &str) -> Result<Self, DynamicDecimalError> {
+        Self::parse(text)
+      }
+
+      #[inline]
+      fn parse_with_limits(text: &str, limits: DecimalLimits) -> Result<Self, DynamicDecimalError> {
+        Self::parse_with_limits(text, limits)
       }
 
       #[inline]
@@ -716,6 +726,16 @@ macro_rules! impl_array_dynamic {
     }
 
     #[inline]
+    fn parse(text: &str) -> Result<Self, DynamicDecimalError> {
+      Self::parse(text)
+    }
+
+    #[inline]
+    fn parse_with_limits(text: &str, limits: DecimalLimits) -> Result<Self, DynamicDecimalError> {
+      Self::parse_with_limits(text, limits)
+    }
+
+    #[inline]
     fn as_repr(&self) -> &$repr {
       Self::as_repr(self)
     }
@@ -758,11 +778,11 @@ macro_rules! impl_array_dynamic {
   };
   (@max_mag small, $limb:ident, $mod:ident, $n:literal) => {
     /// Largest representable coefficient magnitude, `10^DIGITS - 1`.
-    const MAX_MAG: u128 = int::u128::max_magnitude(Self::DIGITS);
+    pub(super) const MAX_MAG: u128 = int::u128::max_magnitude(Self::DIGITS);
   };
   (@max_mag wide, $limb:ident, $mod:ident, $n:literal) => {
     /// Largest representable coefficient magnitude, `10^DIGITS - 1`.
-    const MAX_MAG: [$limb; $n] = int::unsigned::$mod::max_magnitude(Self::DIGITS);
+    pub(super) const MAX_MAG: [$limb; $n] = int::unsigned::$mod::max_magnitude(Self::DIGITS);
   };
   (@zero_limbs small, u32, $n:literal) => {
     pack_u32_small::<$n>(false, 0)

@@ -146,6 +146,7 @@ miri_groups=(
   "5 common @bytes_serde"
   "1 common @dynamic_pair"
   "2 common @dynamic_heap"
+  "3 common @dynamic_parse"
   "4 common @gcd"
   "4 common @modular"
   "6 common @glob_import"

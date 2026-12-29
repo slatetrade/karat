@@ -12,7 +12,9 @@ use typenum::{And, Diff, Max, Maximum, Sum};
 
 #[cfg(feature = "zeroize")]
 pub(crate) use dynamic::dynamic_rows;
-pub use dynamic::{ConstVariableScale, DynamicDecimal, DynamicDecimalError, VariableScale};
+pub use dynamic::{
+  ConstVariableScale, DecimalLimits, DynamicDecimal, DynamicDecimalError, VariableScale,
+};
 #[cfg(feature = "maths")]
 #[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
 pub use error::MathsError;

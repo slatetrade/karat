@@ -14,7 +14,7 @@ use triomphe::Arc as TriompheArc;
 use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
 
 use super::{
-  DynamicDecimal, DynamicDecimalError, VariableScale,
+  DecimalLimits, DynamicDecimal, DynamicDecimalError, VariableScale,
   rows::dynamic_rows,
   storage::{
     finish_u128, load_signed_u32_small, load_signed_u64_small, load_unsigned_u32_small,
@@ -238,6 +238,16 @@ macro_rules! impl_heap_dynamic {
     }
 
     #[inline]
+    fn parse(text: &str) -> Result<Self, DynamicDecimalError> {
+      Self::parse(text)
+    }
+
+    #[inline]
+    fn parse_with_limits(text: &str, limits: DecimalLimits) -> Result<Self, DynamicDecimalError> {
+      Self::parse_with_limits(text, limits)
+    }
+
+    #[inline]
     fn as_repr(&self) -> &$repr {
       Self::as_repr(self)
     }
@@ -280,11 +290,11 @@ macro_rules! impl_heap_dynamic {
   };
   (@max_mag small, $limb:ident, $mod:ident, $n:literal) => {
     /// Largest representable coefficient magnitude, `10^DIGITS - 1`.
-    const MAX_MAG: u128 = int::u128::max_magnitude(Self::DIGITS);
+    pub(super) const MAX_MAG: u128 = int::u128::max_magnitude(Self::DIGITS);
   };
   (@max_mag wide, $limb:ident, $mod:ident, $n:literal) => {
     /// Largest representable coefficient magnitude, `10^DIGITS - 1`.
-    const MAX_MAG: [$limb; $n] = int::unsigned::$mod::max_magnitude(Self::DIGITS);
+    pub(super) const MAX_MAG: [$limb; $n] = int::unsigned::$mod::max_magnitude(Self::DIGITS);
   };
   (@zero_limbs small, u32, $n:literal) => {
     pack_u32_small::<$n>(false, 0)

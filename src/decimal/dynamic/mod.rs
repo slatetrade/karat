@@ -3,6 +3,7 @@
 use core::marker::PhantomData;
 
 pub use error::DynamicDecimalError;
+pub use parse::DecimalLimits;
 #[cfg(feature = "zeroize")]
 pub(crate) use rows::dynamic_rows;
 pub use traits::{ConstVariableScale, VariableScale};
@@ -16,6 +17,7 @@ mod error;
   all(feature = "triomphe", target_has_atomic = "ptr")
 ))]
 mod heap;
+mod parse;
 mod rows;
 mod storage;
 mod traits;
