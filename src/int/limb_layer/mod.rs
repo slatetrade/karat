@@ -20669,6 +20669,22 @@ macro_rules! limb_layer {
         && entries.saturating_mul(N.saturating_mul(LIMB_BYTES)) <= $crate::TABLE_BUDGET
     }
 
+    /// Number of odd-power table entries chosen by `power_fixed` for `N` limbs and `exp_bits`
+    /// exponent bits (`0` for the binary loop), capped by `TABLE_BUDGET`.
+    #[cfg(not(target_pointer_width = "16"))]
+    const fn fixed_power_entries<const N: usize>(exp_bits: u32) -> usize {
+      let w = fixed_window(exp_bits);
+      if w >= 5 && const { monty_table_fits::<N>(16) } {
+        16
+      } else if w >= 4 && const { monty_table_fits::<N>(8) } {
+        8
+      } else if w >= 3 && const { monty_table_fits::<N>(4) } {
+        4
+      } else {
+        0
+      }
+    }
+
     /// Whether a call at `N` limbs and `place` may run fixed-array modular exponentiation on the
     /// stack.
     #[cfg(not(target_pointer_width = "16"))]
@@ -20773,11 +20789,15 @@ macro_rules! limb_layer {
         return [0; N];
       }
       let exp_bits = exp.bit_length();
-      let acc = match fixed_window(exp_bits) {
-        1 => power_fixed_binary(ctx, &base_m, exp, exp_bits),
-        3 => power_fixed_table::<N, 3, 4, SIGNED>(ctx, &base_m, exp, exp_bits),
-        4 => power_fixed_table::<N, 4, 8, SIGNED>(ctx, &base_m, exp, exp_bits),
-        _ => power_fixed_table::<N, 5, 16, SIGNED>(ctx, &base_m, exp, exp_bits),
+      let entries = fixed_power_entries::<N>(exp_bits);
+      let acc = if entries == 16 && const { monty_table_fits::<N>(16) } {
+        power_fixed_table::<N, 5, 16, SIGNED>(ctx, &base_m, exp, exp_bits)
+      } else if entries == 8 && const { monty_table_fits::<N>(8) } {
+        power_fixed_table::<N, 4, 8, SIGNED>(ctx, &base_m, exp, exp_bits)
+      } else if entries == 4 && const { monty_table_fits::<N>(4) } {
+        power_fixed_table::<N, 3, 4, SIGNED>(ctx, &base_m, exp, exp_bits)
+      } else {
+        power_fixed_binary(ctx, &base_m, exp, exp_bits)
       };
       ctx.decode(&acc)
     }
