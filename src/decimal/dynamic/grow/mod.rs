@@ -1,0 +1,395 @@
+//! Guarded variable-length decimal coefficient storage and [`DynamicDecimal`] rows over
+//! [`Growing`].
+
+use core::{
+  fmt::{self, Formatter},
+  hash::{Hash, Hasher},
+};
+
+use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
+
+use super::{DynamicDecimal, DynamicDecimalError};
+use crate::{
+  int::{self, work::WorkBuf},
+  width::Canonical,
+};
+
+pub(crate) mod words;
+
+use self::words::{ensure_words, fits_decimal, format_mag_digits, space, trim_slice};
+
+/// Signed owned coefficient storage that grows on demand in guarded `u64` words.
+///
+/// Small values occupy only the words they need, and zero may hold no heap allocation at all.
+/// Every nonzero magnitude lives in a single [`WorkBuf`] block so that under the `zeroize` feature
+/// all initialized words — including unused reserve capacity — are wiped before being freed, on
+/// return and on unwinding.
+///
+/// `Growing` has no public constructor; construct values through
+/// [`DynamicDecimal<D, Growing>`](DynamicDecimal) methods such as `from_words_le`, `zero`, `one`,
+/// or `parse`.
+///
+/// Invalid budgets, `Copy`, and direct construction are rejected at compile time:
+///
+/// ```compile_fail,E0277
+/// use karat::{DynamicDecimal, Growing, typenum::U0};
+///
+/// let _ = DynamicDecimal::<U0, Growing>::zero();
+/// ```
+///
+/// ```compile_fail,E0277
+/// use karat::{
+///   DynamicDecimal, Growing,
+///   typenum::{Add1, U1048576},
+/// };
+///
+/// let _ = DynamicDecimal::<Add1<U1048576>, Growing>::zero();
+/// ```
+///
+/// ```compile_fail,E0277
+/// use karat::{
+///   DynamicDecimal, Growing,
+///   typenum::{B0, B1, UInt, UTerm},
+/// };
+///
+/// type NonCanonicalOne = UInt<UInt<UTerm, B0>, B1>;
+/// let _ = DynamicDecimal::<NonCanonicalOne, Growing>::zero();
+/// ```
+///
+/// ```compile_fail,E0277
+/// use karat::Growing;
+///
+/// fn need_copy<T: Copy>() {}
+/// need_copy::<Growing>();
+/// ```
+pub struct Growing {
+  negative: bool,
+  used: usize,
+  words: WorkBuf<u64>,
+}
+
+impl Growing {
+  /// Returns zero with no heap allocation.
+  #[inline]
+  pub(crate) fn zero() -> Self {
+    Self {
+      negative: false,
+      used: 0,
+      words: WorkBuf::default(),
+    }
+  }
+
+  /// Returns `1` in a single guarded word.
+  #[inline]
+  pub(crate) fn one() -> Result<Self, DynamicDecimalError> {
+    let mut words = space(1)?;
+    words[0] = 1;
+    Ok(Self {
+      negative: false,
+      used: 1,
+      words,
+    })
+  }
+
+  /// Wraps `(negative, used, words)`, trimming high zero words and clearing sign on zero.
+  #[inline]
+  pub(crate) fn from_parts_raw(negative: bool, used: usize, words: WorkBuf<u64>) -> Self {
+    let mut out = Self {
+      negative,
+      used,
+      words,
+    };
+    out.trim();
+    out
+  }
+
+  /// Borrows the live little-endian magnitude words (`words[..used]`).
+  #[inline]
+  pub(crate) fn live(&self) -> &[u64] {
+    &self.words[..self.used]
+  }
+
+  /// Removes logical high zero words without shrinking physical capacity, and clears `negative`
+  /// when the magnitude becomes zero.
+  #[inline]
+  pub(crate) fn trim(&mut self) {
+    while self.used > 0 && self.words[self.used - 1] == 0 {
+      self.used -= 1;
+    }
+    if self.used == 0 {
+      self.negative = false;
+    }
+  }
+
+  /// Clears obsolete words in `from..to`, wiping them when `zeroize` is enabled.
+  #[inline]
+  fn clear_range(&mut self, from: usize, to: usize) {
+    if from >= to {
+      return;
+    }
+    #[cfg(feature = "zeroize")]
+    ::zeroize::Zeroize::zeroize(&mut self.words[from..to]);
+    #[cfg(not(feature = "zeroize"))]
+    self.words[from..to].fill(0);
+  }
+
+  /// Ensures physical capacity for at least `need` words via guarded replacement.
+  #[allow(dead_code, reason = "used by subsequent growing arithmetic units")]
+  #[inline]
+  pub(crate) fn ensure(&mut self, need: usize) -> Result<(), DynamicDecimalError> {
+    ensure_words(&mut self.words, self.used, need)
+  }
+
+  /// Returns `true` if this coefficient is zero.
+  #[inline]
+  pub(crate) fn is_zero(&self) -> bool {
+    self.used == 0
+  }
+
+  /// Returns `true` if this coefficient is strictly negative.
+  #[inline]
+  pub(crate) fn is_negative(&self) -> bool {
+    self.negative && self.used != 0
+  }
+
+  /// Returns `true` if this coefficient is strictly positive.
+  #[inline]
+  pub(crate) fn is_positive(&self) -> bool {
+    !self.negative && self.used != 0
+  }
+
+  /// Wipes the entire initialized word extent and metadata in place.
+  #[cfg(feature = "zeroize")]
+  #[inline]
+  pub(crate) fn zeroize_all(&mut self) {
+    ::zeroize::Zeroize::zeroize(&mut self.words[..]);
+    ::zeroize::Zeroize::zeroize(&mut self.used);
+    ::zeroize::Zeroize::zeroize(&mut self.negative);
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
+impl Clone for Growing {
+  /// Copies the live word prefix into independent guarded storage without retaining dead reserve.
+  fn clone(&self) -> Self {
+    if self.used == 0 {
+      return Self::zero();
+    }
+    let mut words = space(self.used).expect("existing growing coefficient fits allocation limits");
+    words.copy_from_slice(self.live());
+    Self {
+      negative: self.negative,
+      used: self.used,
+      words,
+    }
+  }
+
+  /// Copies `source` into `self`, reusing existing capacity when sufficient and clearing obsolete
+  /// digits, or swapping in a guarded replacement block when growing.
+  fn clone_from(&mut self, source: &Self) {
+    let old_used = self.used;
+    if source.used == 0 {
+      self.clear_range(0, old_used);
+      self.used = 0;
+      self.negative = false;
+      return;
+    }
+    if self.words.len() >= source.used {
+      self.words[..source.used].copy_from_slice(source.live());
+      self.clear_range(source.used, old_used);
+      self.used = source.used;
+      self.negative = source.negative;
+      return;
+    }
+    let mut replacement =
+      space(source.used).expect("existing growing coefficient fits allocation limits");
+    replacement.copy_from_slice(source.live());
+    core::mem::swap(&mut self.words, &mut replacement);
+    self.used = source.used;
+    self.negative = source.negative;
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
+impl PartialEq for Growing {
+  #[inline]
+  fn eq(&self, other: &Self) -> bool {
+    self.negative == other.negative && self.live() == other.live()
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
+impl Eq for Growing {}
+
+#[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
+impl Hash for Growing {
+  #[inline]
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    self.negative.hash(state);
+    let live = self.live();
+    live.len().hash(state);
+    for &word in live {
+      word.hash(state);
+    }
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
+impl fmt::Debug for Growing {
+  fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    let live = self.live();
+    if live.is_empty() {
+      return f.write_str("0");
+    }
+    if self.negative {
+      f.write_str("-")?;
+    }
+    if live.len() == 1 {
+      let mut buf = [0_u8; 20];
+      let start = int::u64::write_digits(live[0], &mut buf);
+      let text = core::str::from_utf8(&buf[start..]).map_err(|_| fmt::Error)?;
+      return f.write_str(text);
+    }
+    let (digits, start) = format_mag_digits(live).map_err(|_| fmt::Error)?;
+    let text = core::str::from_utf8(&digits[start..]).map_err(|_| fmt::Error)?;
+    f.write_str(text)
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
+impl<D> DynamicDecimal<D, Growing>
+where
+  D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
+{
+  /// Maximum number of decimal coefficient digits, including trailing zeros.
+  pub const DIGITS: u32 = D::U32;
+
+  /// `Growing` is always signed.
+  pub const SIGNED: bool = true;
+
+  /// Returns `0` at scale `0` without allocating.
+  #[must_use]
+  #[inline]
+  pub fn zero() -> Self {
+    Self::from_valid_parts(Growing::zero(), 0)
+  }
+
+  /// Returns `1` at scale `0`.
+  #[must_use]
+  #[inline]
+  pub fn one() -> Self {
+    Self::from_valid_parts(
+      Growing::one().expect("single word fits allocation limits"),
+      0,
+    )
+  }
+
+  /// Validates that `|coefficient| <= 10^DIGITS - 1` and pairs it with `scale`, reusing the
+  /// supplied [`Growing`] allocation on success.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::OutOfRange`] if `|coefficient|` exceeds `10^DIGITS - 1`.
+  pub fn from_parts(mut coefficient: Growing, scale: i32) -> Result<Self, DynamicDecimalError> {
+    coefficient.trim();
+    if !fits_decimal(coefficient.live(), Self::DIGITS)? {
+      return Err(DynamicDecimalError::OutOfRange);
+    }
+    Ok(Self::from_valid_parts(coefficient, scale))
+  }
+
+  /// Moves both the growing coefficient and the scale out of `self`.
+  #[must_use]
+  #[inline]
+  pub fn into_parts(self) -> (Growing, i32) {
+    (self.coefficient, self.scale)
+  }
+
+  /// Returns `true` if the value is zero at any scale.
+  #[must_use]
+  #[inline]
+  pub fn is_zero(&self) -> bool {
+    self.coefficient.is_zero()
+  }
+
+  /// Returns `true` if the value is strictly less than zero.
+  #[must_use]
+  #[inline]
+  pub fn is_negative(&self) -> bool {
+    self.coefficient.is_negative()
+  }
+
+  /// Returns `true` if the value is strictly greater than zero.
+  #[must_use]
+  #[inline]
+  pub fn is_positive(&self) -> bool {
+    self.coefficient.is_positive()
+  }
+
+  /// Builds a value from a sign flag, unsigned little-endian `u64` magnitude words, and `scale`.
+  ///
+  /// Trailing zero words are ignored, an empty or all-zero slice clears `negative` and yields
+  /// zero at `scale` without allocating, and out-of-range magnitudes are rejected before
+  /// allocating result storage.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::OutOfRange`] if the trimmed magnitude exceeds `10^DIGITS - 1`.
+  pub fn from_words_le(
+    negative: bool,
+    magnitude: &[u64],
+    scale: i32,
+  ) -> Result<Self, DynamicDecimalError> {
+    let trimmed = trim_slice(magnitude);
+    if trimmed.is_empty() {
+      return Ok(Self::from_valid_parts(Growing::zero(), scale));
+    }
+    if !fits_decimal(trimmed, Self::DIGITS)? {
+      return Err(DynamicDecimalError::OutOfRange);
+    }
+    let mut words = space(trimmed.len())?;
+    words.copy_from_slice(trimmed);
+    Ok(Self::from_valid_parts(
+      Growing::from_parts_raw(negative, trimmed.len(), words),
+      scale,
+    ))
+  }
+
+  /// Returns the minimal number of little-endian `u64` words required to hold `|coefficient|`.
+  ///
+  /// Zero requires `0` words.
+  #[must_use]
+  #[inline]
+  pub fn magnitude_len(&self) -> usize {
+    self.coefficient.live().len()
+  }
+
+  /// Copies the minimal little-endian `u64` words of `|coefficient|` into `words` and returns
+  /// the number of words written without touching any trailing elements.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::BufferTooSmall`] without modifying `words` if
+  /// `words.len() < self.magnitude_len()`.
+  #[inline]
+  pub fn copy_magnitude_to(&self, words: &mut [u64]) -> Result<usize, DynamicDecimalError> {
+    let live = self.coefficient.live();
+    if words.len() < live.len() {
+      return Err(DynamicDecimalError::BufferTooSmall);
+    }
+    words[..live.len()].copy_from_slice(live);
+    Ok(live.len())
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
+impl<D> Default for DynamicDecimal<D, Growing>
+where
+  D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
+{
+  /// Returns `0` at scale `0`.
+  #[inline]
+  fn default() -> Self {
+    Self::zero()
+  }
+}

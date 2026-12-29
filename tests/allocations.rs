@@ -7021,6 +7021,75 @@ mod zeroize_allocations {
       [WORK, 0]
     );
   }
+
+  #[test]
+  fn growing_decimal_wipes_on_replacement_error_and_unwind() {
+    use core::any::Any;
+    use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+
+    use karat::{
+      DynamicDecimal, DynamicDecimalError, Growing,
+      typenum::{U20, U4096},
+    };
+
+    type G20 = DynamicDecimal<U20, Growing>;
+    type G4096 = DynamicDecimal<U4096, Growing>;
+
+    // Replacement during clone_from growth wipes the superseded 1-word guarded block.
+    let wider =
+      black_box(G4096::from_words_le(true, &[0x1111, 0x2222, 0x3333, 0x4444], 2).unwrap());
+    assert_eq!(
+      freed(|| {
+        let mut small = G4096::from_words_le(false, &[0xdead_beef_cafe_babe], 1).unwrap();
+        small.clone_from(&wider);
+        small
+      }),
+      [1, 0]
+    );
+
+    // Error path: moving an out-of-range Growing into a narrower budget drops and wipes it.
+    assert_eq!(
+      freed(|| {
+        let big = G4096::from_words_le(true, &[0x1111, 0x2222, 0x3333], 0).unwrap();
+        let (coeff, _) = big.into_parts();
+        let err = G20::from_parts(coeff, 0).err();
+        assert_eq!(err, Some(DynamicDecimalError::OutOfRange));
+      }),
+      [1, 0]
+    );
+
+    // Unwind path: measure baseline of an empty prebuilt resume_unwind, prove an unguarded Vec
+    // adds a dirty free, and prove Growing adds one freed block with zero additional dirty bytes.
+    let base_payload: Box<dyn Any + Send> = Box::new(0x5a5a_u64);
+    let base = freed(|| catch_unwind(AssertUnwindSafe(|| resume_unwind(base_payload))));
+
+    let dirty_payload: Box<dyn Any + Send> = Box::new(0x5a5a_u64);
+    let with_raw = freed(|| {
+      let caught = catch_unwind(AssertUnwindSafe(|| {
+        let raw = vec![0xdead_beef_u64, 0xcafe_babe, 0x1357_9bdf];
+        black_box(&raw);
+        resume_unwind(dirty_payload);
+      }));
+      assert!(caught.is_err());
+      caught
+    });
+    assert_eq!(with_raw[0] - base[0], 1);
+    assert_eq!(with_raw[1] - base[1], 1);
+
+    let payload: Box<dyn Any + Send> = Box::new(0x5a5a_u64);
+    let with_secret = freed(|| {
+      let caught = catch_unwind(AssertUnwindSafe(|| {
+        let secret =
+          G4096::from_words_le(true, &[0xdead_beef, 0xcafe_babe, 0x1357_9bdf], 4).unwrap();
+        black_box(&secret);
+        resume_unwind(payload);
+      }));
+      assert!(caught.is_err());
+      caught
+    });
+    assert_eq!(with_secret[0] - base[0], 1);
+    assert_eq!(with_secret[1], base[1]);
+  }
 }
 
 /// Writing and reading floats with postcard allocates nothing, for valid values and for errors.
@@ -7994,4 +8063,52 @@ fn dynamic_decimal_postgres_types_allocations() {
   let len_before = out.len();
   assert!(allocates!(1, 0; neg_scale.to_sql(&Type::NUMERIC, &mut out)).is_err());
   assert_eq!(out.len(), len_before);
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn growing_decimal_storage_allocations_and_reuse() {
+  use karat::{
+    DynamicDecimal, DynamicDecimalError, Growing,
+    typenum::{U20, U4096, U1048576},
+  };
+
+  type G20 = DynamicDecimal<U20, Growing>;
+  type G4096 = DynamicDecimal<U4096, Growing>;
+  type GMax = DynamicDecimal<U1048576, Growing>;
+
+  // Zero allocates nothing, even at the maximum 1,048,576-digit budget.
+  let z = allocates!(0, 0; GMax::zero());
+  let z_neg = allocates!(0, 0; GMax::from_words_le(true, &[0, 0, 0], -5)).unwrap();
+  assert!(z.is_zero() && z_neg.is_zero());
+
+  // Nonzero value allocates exactly one guarded block.
+  let mut val = allocates!(1, 0; GMax::from_words_le(false, &[42], 2)).unwrap();
+  let small_clone = allocates!(1, 0; val.clone());
+  let zero_clone = allocates!(0, 0; z.clone());
+  assert_eq!(small_clone.magnitude_len(), 1);
+  assert!(zero_clone.is_zero());
+
+  // Huge out-of-range slice is rejected before any allocation.
+  let huge = [u64::MAX; 64];
+  assert_eq!(
+    allocates!(0, 0; G20::from_words_le(false, &huge, 0)).err(),
+    Some(DynamicDecimalError::OutOfRange)
+  );
+
+  // Growing via clone_from replaces the block (1 alloc, 1 free); shrinking and zeroing retain
+  // reserve (0 allocs, 0 frees); re-growing within reserve reuses it (0 allocs, 0 frees).
+  let four = black_box(GMax::from_words_le(true, &[1, 2, 3, 4], 7).unwrap());
+  let two = black_box(GMax::from_words_le(false, &[5, 6], 3).unwrap());
+  allocates!(1, 1; val.clone_from(&four));
+  allocates!(0, 0; val.clone_from(&two));
+  allocates!(0, 0; val.clone_from(&z));
+  assert!(val.is_zero());
+  allocates!(0, 0; val.clone_from(&four));
+  assert_eq!(val.magnitude_len(), 4);
+
+  // from_parts reuses the supplied Growing allocation on success.
+  let (coeff, scale) = val.into_parts();
+  let moved = allocates!(0, 0; G4096::from_parts(coeff, scale)).unwrap();
+  assert_eq!(moved.magnitude_len(), 4);
 }

@@ -12,6 +12,8 @@ use typenum::{And, Diff, Max, Maximum, Sum};
 
 #[cfg(feature = "postgres-types")]
 pub(crate) use dynamic::FixedRow;
+#[cfg(any(feature = "std", feature = "alloc"))]
+pub use dynamic::Growing;
 #[cfg(feature = "zeroize")]
 pub(crate) use dynamic::dynamic_rows;
 pub use dynamic::{

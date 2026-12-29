@@ -3,6 +3,8 @@
 use core::marker::PhantomData;
 
 pub use error::DynamicDecimalError;
+#[cfg(any(feature = "std", feature = "alloc"))]
+pub use grow::Growing;
 pub use parse::DecimalLimits;
 #[cfg(feature = "zeroize")]
 pub(crate) use rows::dynamic_rows;
@@ -23,6 +25,8 @@ mod exact;
 mod fixed;
 mod float;
 mod format;
+#[cfg(any(feature = "std", feature = "alloc"))]
+mod grow;
 #[cfg(any(
   feature = "std",
   feature = "alloc",

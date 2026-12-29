@@ -27,8 +27,12 @@
 use std::boxed::Box;
 
 use ::zeroize::{DefaultIsZeroes, Zeroize};
+#[cfg(any(feature = "std", feature = "alloc"))]
+use typenum::U1048576;
 use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
 
+#[cfg(any(feature = "std", feature = "alloc"))]
+use crate::Growing;
 use crate::{
   BytesReprMut, Decimal, DynamicDecimal, FixedBits, FixedBytes, FixedHash, Float, FloatLayout,
   FloatRepr, Int, IntReprMut, MutableStorage, Rounded, Saturating, Scaled, Uint, UintReprMut,
@@ -268,3 +272,32 @@ dynamic_rows!(@natives zeroize_dynamic_natives);
 dynamic_rows!(@arrays zeroize_dynamic_arrays);
 #[cfg(any(feature = "std", feature = "alloc"))]
 dynamic_rows!(@arrays zeroize_dynamic_boxes);
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[cfg_attr(
+  docsrs,
+  doc(cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc"))))
+)]
+impl Zeroize for Growing {
+  /// Wipes all initialized coefficient words (including reserve capacity) and metadata in place.
+  #[inline]
+  fn zeroize(&mut self) {
+    self.zeroize_all();
+  }
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[cfg_attr(
+  docsrs,
+  doc(cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc"))))
+)]
+impl<D> Zeroize for DynamicDecimal<D, Growing>
+where
+  D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
+{
+  /// Wipes the growing coefficient words, metadata, and scale in place.
+  #[inline]
+  fn zeroize(&mut self) {
+    self.zeroize_parts();
+  }
+}
