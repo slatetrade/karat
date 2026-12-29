@@ -2,7 +2,7 @@
 //! and adversarial multi-word unsigned division paths on [`DynamicDecimal<D, Growing>`].
 #![cfg(any(feature = "std", feature = "alloc"))]
 
-use core::cmp::Ordering;
+use core::{cmp::Ordering, num::NonZeroU32};
 
 use karat::{
   DynamicDecimal, DynamicDecimalError, Growing, RoundingMode,
@@ -356,5 +356,179 @@ fn wide_sparse_dense_above_16_words_against_bigint_and_fixed_parity() {
   assert_eq!(
     big_scale_b.div_round(&big_scale_a, 0, RoundingMode::HalfEven),
     Err(DynamicDecimalError::OutOfRange)
+  );
+}
+
+#[test]
+fn exact_terminating_and_significant_division_across_widths() {
+  type G1 = DynamicDecimal<U1, Growing>;
+  type G18 = DynamicDecimal<U18, Growing>;
+  type G76 = DynamicDecimal<U76, Growing>;
+  type G4096 = DynamicDecimal<U4096, Growing>;
+
+  let one = G4096::one();
+  let three = G4096::parse("3").unwrap();
+  let zero = G4096::zero();
+
+  // 1 / 3 exact refusal and 4096 significant digits.
+  assert_eq!(
+    one.div_exact(&three),
+    Err(DynamicDecimalError::NonTerminating)
+  );
+  assert_eq!(one.checked_div_exact(&three), None);
+  assert_eq!(
+    one.div_exact(&zero),
+    Err(DynamicDecimalError::DivisionByZero)
+  );
+  let p4096 = NonZeroU32::new(4096).unwrap();
+  let q_sig = one
+    .div_significant(&three, p4096, RoundingMode::HalfEven)
+    .unwrap();
+  assert_eq!(q_sig.scale(), 4096);
+  assert_eq!(q_sig.coefficient_digits(), 4096);
+  assert_eq!(q_sig.to_string(), format!("0.{}", "3".repeat(4096)));
+  assert_eq!(
+    one.div_significant(
+      &three,
+      NonZeroU32::new(4097).unwrap(),
+      RoundingMode::HalfEven
+    ),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  // DivisionByZero precedes p > D in div_significant.
+  assert_eq!(
+    one.div_significant(
+      &zero,
+      NonZeroU32::new(4097).unwrap(),
+      RoundingMode::HalfEven
+    ),
+    Err(DynamicDecimalError::DivisionByZero)
+  );
+  // Zero dividend returns 0 @ 0 in div_significant (after checking p <= D).
+  let z_s5 = G4096::parse("0.00000").unwrap();
+  let z_sig = z_s5
+    .div_significant(&three, NonZeroU32::new(10).unwrap(), RoundingMode::HalfEven)
+    .unwrap();
+  assert!(z_sig.is_zero());
+  assert_eq!(z_sig.scale(), 0);
+
+  // NonTerminating precedes ScaleOutOfRange in div_exact.
+  let one_max = G4096::from_words_le(false, &[1], i32::MAX).unwrap();
+  let three_min = G4096::from_words_le(false, &[3], i32::MIN).unwrap();
+  assert_eq!(
+    one_max.div_exact(&three_min),
+    Err(DynamicDecimalError::NonTerminating)
+  );
+  // Zero dividend checks s - t in i32.
+  let z_max = G4096::from_words_le(false, &[], i32::MAX).unwrap();
+  assert_eq!(
+    z_max.div_exact(&three_min),
+    Err(DynamicDecimalError::ScaleOutOfRange)
+  );
+
+  // Wide GCD cancellation (>16 words): (common * 100) / (common * 8) == 12.5 exactly,
+  // and 1 / 2^1074 == 5^1074 @ 1074 (751 digits, >16 words!).
+  let common = G4096::parse("7").unwrap().try_pow(500).unwrap(); // 423 digits (> 22 words)
+  let num = common.try_mul(&G4096::parse("100").unwrap()).unwrap();
+  let den = common.try_mul(&G4096::parse("8").unwrap()).unwrap();
+  let exact_q = num.div_exact(&den).unwrap();
+  assert_eq!(exact_q.to_string(), "12.5");
+  assert_eq!(exact_q.scale(), 1);
+
+  let two_1074 = G4096::parse("2").unwrap().try_pow(1074).unwrap();
+  let inv_2_1074 = one.div_exact(&two_1074).unwrap();
+  assert_eq!(inv_2_1074.scale(), 1074);
+  let five_1074 = BigUint::from(5_u32).pow(1074);
+  assert_eq!(inv_2_1074.to_string(), format!("{five_1074}e-1074"));
+
+  let five_500 = G4096::parse("5").unwrap().try_pow(500).unwrap();
+  let inv_5_500 = one.div_exact(&five_500).unwrap();
+  assert_eq!(inv_5_500.scale(), 500);
+  let two_500 = BigUint::from(2_u32).pow(500);
+  assert_eq!(inv_5_500.to_string(), format!("{two_500}e-500"));
+
+  // No trailing-zero trimming in div_exact: 1.00 / 2 == 0.50 @ 2.
+  let one_s2 = G4096::parse("1.00").unwrap();
+  let two = G4096::parse("2").unwrap();
+  let half_s2 = one_s2.div_exact(&two).unwrap();
+  assert_eq!(half_s2.to_string(), "0.50");
+  assert_eq!(half_s2.scale(), 2);
+
+  // div_significant carry at p = 3: 9999 @ (MIN + 1) / 1 @ 0 -> Down succeeds at MIN, HalfEven
+  // carries 999 -> 1000 -> 100 @ (MIN - 1) -> ScaleOutOfRange.
+  let c9999 = G4096::from_words_le(false, &[9999], i32::MIN + 1).unwrap();
+  let p3 = NonZeroU32::new(3).unwrap();
+  assert_eq!(
+    c9999
+      .div_significant(&one, p3, RoundingMode::Down)
+      .unwrap()
+      .scale(),
+    i32::MIN
+  );
+  assert_eq!(
+    c9999.div_significant(&one, p3, RoundingMode::HalfEven),
+    Err(DynamicDecimalError::ScaleOutOfRange)
+  );
+  // Carry in range drops one zero and lowers scale by 1: 999.9 / 1 at p = 3 -> 100e1 (scale -1).
+  let carry_ok = G4096::parse("999.9")
+    .unwrap()
+    .div_significant(&one, p3, RoundingMode::HalfEven)
+    .unwrap();
+  assert_eq!(carry_ok.scale(), -1);
+  assert_eq!(carry_ok.to_string(), "100e1");
+
+  // D = 1 scale boundary in div_significant.
+  let g1_min = G1::from_words_le(false, &[9], i32::MIN).unwrap();
+  let g1_8 = G1::parse("8").unwrap();
+  assert_eq!(
+    g1_min.div_significant(&g1_8, NonZeroU32::new(1).unwrap(), RoundingMode::Up),
+    Ok(G1::from_words_le(false, &[2], i32::MIN).unwrap())
+  );
+  assert_eq!(
+    g1_min.div_significant(
+      &G1::parse("0.9").unwrap(),
+      NonZeroU32::new(1).unwrap(),
+      RoundingMode::HalfEven
+    ),
+    Err(DynamicDecimalError::ScaleOutOfRange)
+  );
+
+  // Differential parity against fixed D18 and D76 for div_exact and div_significant.
+  for &(a, b) in &[
+    ("1.00", "2"),
+    ("-7.5", "0.125"),
+    ("1", "3"),
+    ("999.9", "1"),
+    ("0.00123", "45.6"),
+  ] {
+    let fa = D18::parse(a).unwrap();
+    let fb = D18::parse(b).unwrap();
+    let ga = G18::parse(a).unwrap();
+    let gb = G18::parse(b).unwrap();
+    assert_eq!(
+      ga.div_exact(&gb).map(|v| (v.to_string(), v.scale())),
+      fa.div_exact(&fb).map(|v| (v.to_string(), v.scale())),
+      "div_exact {a}/{b}"
+    );
+    for p in [1_u32, 3, 6, 18] {
+      let nz = NonZeroU32::new(p).unwrap();
+      for mode in ALL_MODES {
+        assert_eq!(
+          ga.div_significant(&gb, nz, mode)
+            .map(|v| (v.to_string(), v.scale())),
+          fa.div_significant(&fb, nz, mode)
+            .map(|v| (v.to_string(), v.scale())),
+          "div_sig {a}/{b} p={p} {mode}"
+        );
+      }
+    }
+  }
+  let fa76 = D76::parse("1234567890123456789012345678901234567890").unwrap();
+  let fb76 = D76::parse("32").unwrap();
+  let ga76 = G76::parse("1234567890123456789012345678901234567890").unwrap();
+  let gb76 = G76::parse("32").unwrap();
+  assert_eq!(
+    ga76.div_exact(&gb76).map(|v| (v.to_string(), v.scale())),
+    fa76.div_exact(&fb76).map(|v| (v.to_string(), v.scale())),
   );
 }
