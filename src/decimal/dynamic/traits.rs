@@ -3,6 +3,7 @@ use core::{borrow::Borrow, cmp::Ordering, fmt, hash::Hash, num::NonZeroU32, str:
 use super::{DecimalLimits, DynamicDecimalError};
 use crate::{
   Decimal, RoundingMode, Scaled,
+  integer::DecimalInteger,
   layout::{Layout, Storage},
 };
 
@@ -469,6 +470,14 @@ pub trait VariableScale:
   where
     S: Storage,
     (I, F): Layout<S>;
+
+  /// Converts an exact integer `x` into `Self` at scale `0` without rounding.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::Negative`] if `x < 0` and `Self` is unsigned, or
+  /// [`DynamicDecimalError::OutOfRange`] if `|x|` exceeds `10^DIGITS - 1`.
+  fn from_integer<U: DecimalInteger>(x: &U) -> Result<Self, DynamicDecimalError>;
 }
 
 /// An inline [`VariableScale`] decimal whose zero and one values are compile-time constants.

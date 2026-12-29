@@ -11,6 +11,7 @@ use super::{
 };
 use crate::{
   Decimal, Int, RoundingMode, Scaled, Uint, int,
+  integer::DecimalInteger,
   layout::{Layout, LayoutDigits, Storage},
   width::{Canonical, FillsRepr},
 };
@@ -740,6 +741,11 @@ macro_rules! impl_native_dynamic {
       {
         Self::to_scaled(self)
       }
+
+      #[inline]
+      fn from_integer<U: DecimalInteger>(x: &U) -> Result<Self, DynamicDecimalError> {
+        Self::from_integer(x)
+      }
     }
 
     impl<D> ConstVariableScale for DynamicDecimal<D, $repr>
@@ -1300,6 +1306,11 @@ macro_rules! impl_array_dynamic {
       (I, F): Layout<S>,
     {
       Self::to_scaled(self)
+    }
+
+    #[inline]
+    fn from_integer<U: DecimalInteger>(x: &U) -> Result<Self, DynamicDecimalError> {
+      Self::from_integer(x)
     }
   };
   (@is_signed signed) => {

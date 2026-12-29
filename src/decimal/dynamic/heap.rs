@@ -29,7 +29,7 @@ use super::{
 use crate::width::{ArrayLimb, ArrayRepr};
 use crate::{
   Decimal, Int, RoundingMode, Scaled, Uint, int,
-  integer::{ArrayInteger, FromLimbs},
+  integer::{ArrayInteger, DecimalInteger, FromLimbs},
   layout::{Layout, LayoutDigits, Storage},
   width::{Canonical, FillsRepr},
 };
@@ -548,6 +548,11 @@ macro_rules! impl_heap_dynamic {
       (I, F): Layout<S>,
     {
       Self::to_scaled(self)
+    }
+
+    #[inline]
+    fn from_integer<U: DecimalInteger>(x: &U) -> Result<Self, DynamicDecimalError> {
+      Self::from_integer(x)
     }
   };
   (@is_signed signed) => {

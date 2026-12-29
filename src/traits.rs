@@ -70,12 +70,13 @@ pub use crate::float::{
 };
 pub use crate::integer::{
   ArrayInteger, BoundedCastFrom, ByteArray, CheckedCastFrom, CheckedOps, ConstFixedInteger,
-  ConstIntegerOne, ConstNonZeroLimits, ExtendedGcd, FieldOf, FixedInteger, FixedNonZero,
-  FromByteArray, FromLimbs, IntegerAssign, IntegerBits, IntegerByteOrder, IntegerBytes,
-  IntegerFloat, IntegerMath, IntegerNonZero, IntegerOne, ModularOps, MontyModulus, MontyOps,
-  NativeInteger, NonZeroLimits, OverflowingOps, SaturatingOps, SignedBits, SignedFixedInteger,
-  SignedMath, SignedNonZero, StrictOps, TruncateFrom, UncheckedOps, UnsignedBits, UnsignedDigits,
-  UnsignedFixedInteger, UnsignedMath, UnsignedNonZero, WidenFrom, WrappingOps,
+  ConstIntegerOne, ConstNonZeroLimits, DecimalInteger, ExtendedGcd, FieldOf, FixedInteger,
+  FixedNonZero, FromByteArray, FromLimbs, IntegerAssign, IntegerBits, IntegerByteOrder,
+  IntegerBytes, IntegerFloat, IntegerMath, IntegerNonZero, IntegerOne, ModularOps, MontyModulus,
+  MontyOps, NativeInteger, NonZeroLimits, OverflowingOps, SaturatingOps, SignedBits,
+  SignedFixedInteger, SignedMath, SignedNonZero, StrictOps, TruncateFrom, UncheckedOps,
+  UnsignedBits, UnsignedDigits, UnsignedFixedInteger, UnsignedMath, UnsignedNonZero, WidenFrom,
+  WrappingOps,
 };
 pub use crate::layout::{
   DigitCount, DivIntermediate, FitsDigits, InlineStorage, Layout, MutableStorage, Pick, Storage,

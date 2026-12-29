@@ -18,6 +18,8 @@ pub use cast::{BoundedCastFrom, CheckedCastFrom, TruncateFrom, WidenFrom};
 #[cfg(feature = "num-bigint")]
 pub(crate) use convert::{neg_overflow, pos_overflow};
 pub use digits::UnsignedDigits;
+pub use dynamic::DecimalInteger;
+pub(crate) use dynamic::magnitude_words;
 pub use error::{FromFloatError, ParseBitsError, TryNewError};
 pub use fixed_bits::FixedBits;
 pub use float::IntegerFloat;

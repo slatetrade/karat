@@ -24,6 +24,7 @@ mod format;
   all(feature = "triomphe", target_has_atomic = "ptr")
 ))]
 mod heap;
+mod integer;
 mod mul;
 mod ops;
 mod order;

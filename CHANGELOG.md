@@ -315,6 +315,8 @@ FEATURES
   owned `Box` allocations on success and panicking without mutation on failure.
 - `DynamicDecimal` adds exact conversions with fixed-scale `Decimal` and `Scaled` decimals
   (`from_decimal`, `to_decimal`, `from_scaled`, and `to_scaled`) without rounding.
+- `DynamicDecimal` adds sealed `traits::DecimalInteger` and exact integer imports (`from_integer`)
+  from primitive integers and `Int`/`Uint` values of any width and storage.
 
 PERFORMANCE
 
