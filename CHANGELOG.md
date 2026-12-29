@@ -331,6 +331,10 @@ FEATURES
 - `DynamicDecimal` adds direct exact, shortest-agreement, and single-rounded binary floating-point
   outputs (`to_float_exact`, `to_float_shortest`, `round_to_float`, and `const fn` `f64` forms)
   across `f32`, `f64`, and all `karat::Float` formats and storages.
+- With the `serde` feature, `DynamicDecimal` serializes as its exact `Display` string and
+  deserializes only from strings across all formats with redacted errors; with `num-traits`,
+  `DynamicDecimal` implements `One`, `ConstOne` (inline rows), `CheckedAdd`, `CheckedSub`,
+  `CheckedMul`, `CheckedRem`, and `CheckedNeg` (signed rows).
 
 PERFORMANCE
 

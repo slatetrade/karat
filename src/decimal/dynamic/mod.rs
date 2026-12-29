@@ -38,6 +38,8 @@ mod round;
 mod rows;
 #[cfg(feature = "rust-decimal")]
 mod rust_decimal;
+#[cfg(feature = "serde")]
+mod serde;
 mod significant;
 mod storage;
 mod sum;

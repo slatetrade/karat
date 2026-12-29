@@ -16,10 +16,13 @@
 //! a number, so a decimal never passes through a binary floating-point value, and the coefficient
 //! is never written alone, as read back into a type with another number of fraction digits it
 //! would be off by a power of ten. A [`Scaled`] is written as its text with its scale and read with
-//! the scale of the text, in the same way, and a [`RoundingMode`] as its lowercase name, read from
-//! a name of any case. A decimal, and a `Scaled` whose scale is at most the fraction digits of its
-//! decimal, is written through a buffer on the stack of the length of its storage, and a `Scaled`
-//! with a larger scale through `collect_str`.
+//! the scale of the text, in the same way, and a [`DynamicDecimal`](crate::DynamicDecimal) is
+//! likewise written through `collect_str` as its exact `Display` string and read from a string in
+//! every format, preserving both coefficient and scale under its default parser limits. A
+//! [`RoundingMode`] is written as its lowercase name, read from a name of any case. A decimal, and
+//! a `Scaled` whose scale is at most the fraction digits of its decimal, is written through a
+//! buffer on the stack of the length of its storage, and a `Scaled` with a larger scale through
+//! `collect_str`.
 //!
 //! An integer, a [`Uint`](crate::Uint) or an [`Int`](crate::Int), is written in a form that depends
 //! only on its width, its sign and its value, in every format and every storage: up to 128 bits as
@@ -63,7 +66,8 @@
 //! right kind that karat rejects gets the text of std's error of its path: the text of
 //! [`TryFromIntError`](core::num::TryFromIntError) for a number outside the range of an integer,
 //! that of [`ParseIntError`](core::num::ParseIntError) for a string that does not parse as one,
-//! the [`ParseError`] of a decimal, and for a float the text of
+//! the [`ParseError`] of a decimal, the [`DynamicDecimalError`](crate::DynamicDecimalError) of a
+//! [`DynamicDecimal`](crate::DynamicDecimal), and for a float the text of
 //! [`FromFloatError`](crate::FromFloatError) for a number and that of
 //! [`ParseFloatError`](crate::ParseFloatError) for a string. A string that does not read as a
 //! [`FixedBytes`](crate::FixedBytes) or a [`FixedHash`](crate::FixedHash), and in [`hex_no_prefix`]
