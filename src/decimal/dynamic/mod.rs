@@ -11,6 +11,7 @@ pub use traits::{ConstVariableScale, VariableScale};
 use crate::layout::DigitCount;
 
 mod error;
+mod format;
 #[cfg(any(
   feature = "std",
   feature = "alloc",

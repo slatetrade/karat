@@ -283,6 +283,9 @@ FEATURES
 - `DynamicDecimal` parses finite decimal text with `parse`, `parse_with_limits` (using root
   `DecimalLimits`), and `FromStr`, preserving exact coefficients and scales under bounded input
   length, digit count, and absolute scale limits.
+- `DynamicDecimal` implements `Display`, `Debug`, `LowerExp`, and `UpperExp` (including
+  engineering `{:#e}`/`{:#E}`), preserving trailing zeros and scale on default display round trips
+  without expanding extreme exponents or rounding on precision.
 
 PERFORMANCE
 

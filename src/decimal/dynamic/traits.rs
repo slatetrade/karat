@@ -1,4 +1,4 @@
-use core::str::FromStr;
+use core::{fmt, str::FromStr};
 
 use super::{DecimalLimits, DynamicDecimalError};
 
@@ -37,7 +37,13 @@ pub(super) mod sealed {
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
 pub trait VariableScale:
-  sealed::Sealed + Sized + Clone + Default + FromStr<Err = DynamicDecimalError>
+  sealed::Sealed
+  + Sized
+  + Clone
+  + Default
+  + fmt::Display
+  + fmt::Debug
+  + FromStr<Err = DynamicDecimalError>
 {
   /// The maximum number of decimal coefficient digits, including trailing zeros.
   const DIGITS: u32;
