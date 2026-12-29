@@ -289,6 +289,9 @@ FEATURES
 - `DynamicDecimal` implements numeric `PartialEq`, `Eq`, `PartialOrd`, `Ord`, and `Hash`, plus
   `coefficient_digits`, `significant_digits`, `is_integer`, `normalize`, `compare`, `min_ref`, and
   `max_ref`, completing the `VariableScale` supertraits.
+- `DynamicDecimal` adds explicit single-pass rounding and scale adjustment via `rescale_exact`,
+  `rescale`, `round_integer`, `round_dp`, and `round_significant` across all eight `RoundingMode`
+  policies.
 
 PERFORMANCE
 

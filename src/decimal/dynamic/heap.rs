@@ -4,7 +4,7 @@
 //! Validation runs on borrowed limbs via [`ArrayInteger::as_limbs`] before any allocation is
 //! constructed, and [`VariableScale::from_parts`] retains the caller's allocation on success.
 
-use core::cmp::Ordering;
+use core::{cmp::Ordering, num::NonZeroU32};
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
 use std::sync::Arc;
 #[cfg(any(feature = "std", feature = "alloc"))]
@@ -26,7 +26,7 @@ use super::{
   traits::sealed,
 };
 use crate::{
-  Int, Uint, int,
+  Int, RoundingMode, Uint, int,
   integer::{ArrayInteger, FromLimbs},
   layout::{Layout, LayoutDigits},
   width::{Canonical, FillsRepr},
@@ -316,6 +316,35 @@ macro_rules! impl_heap_dynamic {
     #[inline]
     fn max_ref<'a>(&'a self, rhs: &'a Self) -> &'a Self {
       Self::max_ref(self, rhs)
+    }
+
+    #[inline]
+    fn rescale_exact(&self, scale: i32) -> Result<Self, DynamicDecimalError> {
+      Self::rescale_exact(self, scale)
+    }
+
+    #[inline]
+    fn rescale(&self, scale: i32, mode: RoundingMode) -> Result<Self, DynamicDecimalError> {
+      Self::rescale(self, scale, mode)
+    }
+
+    #[inline]
+    fn round_integer(&self, mode: RoundingMode) -> Result<Self, DynamicDecimalError> {
+      Self::round_integer(self, mode)
+    }
+
+    #[inline]
+    fn round_dp(&self, places: u32, mode: RoundingMode) -> Result<Self, DynamicDecimalError> {
+      Self::round_dp(self, places, mode)
+    }
+
+    #[inline]
+    fn round_significant(
+      &self,
+      digits: NonZeroU32,
+      mode: RoundingMode,
+    ) -> Result<Self, DynamicDecimalError> {
+      Self::round_significant(self, digits, mode)
     }
   };
   (@is_signed signed) => {

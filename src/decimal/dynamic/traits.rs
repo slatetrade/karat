@@ -1,6 +1,7 @@
-use core::{cmp::Ordering, fmt, hash::Hash, str::FromStr};
+use core::{cmp::Ordering, fmt, hash::Hash, num::NonZeroU32, str::FromStr};
 
 use super::{DecimalLimits, DynamicDecimalError};
+use crate::RoundingMode;
 
 pub(super) mod sealed {
   use core::fmt::{self, Formatter};
@@ -160,6 +161,50 @@ pub trait VariableScale:
   /// Returns a reference to the larger value, choosing `rhs` when equal.
   #[must_use]
   fn max_ref<'a>(&'a self, rhs: &'a Self) -> &'a Self;
+
+  /// Changes the scale to `scale` without rounding, padding or dropping only trailing zeros.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::Inexact`] if lowering the scale would discard nonzero digits,
+  /// or [`DynamicDecimalError::OutOfRange`] if raising the scale would exceed `DIGITS` digits.
+  fn rescale_exact(&self, scale: i32) -> Result<Self, DynamicDecimalError>;
+
+  /// Changes the scale to `scale`, rounding once under `mode` when reducing scale.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::OutOfRange`] if raising the scale would exceed `DIGITS`
+  /// coefficient digits.
+  fn rescale(&self, scale: i32, mode: RoundingMode) -> Result<Self, DynamicDecimalError>;
+
+  /// Rounds to an integer at scale `0` under `mode`, expanding if `self.scale() < 0`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::OutOfRange`] if expanding from a negative scale exceeds
+  /// `DIGITS` coefficient digits.
+  fn round_integer(&self, mode: RoundingMode) -> Result<Self, DynamicDecimalError>;
+
+  /// Rounds to at most `places` decimal places under `mode` without padding shorter scales.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError`] only on an internal scale check failure.
+  fn round_dp(&self, places: u32, mode: RoundingMode) -> Result<Self, DynamicDecimalError>;
+
+  /// Rounds a nonzero coefficient to at most `digits` total coefficient digits under `mode`,
+  /// leaving zero and shorter coefficients unchanged.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::ScaleOutOfRange`] if reducing the scale (including a carry to
+  /// `10^digits`) would fall below `i32::MIN`.
+  fn round_significant(
+    &self,
+    digits: NonZeroU32,
+    mode: RoundingMode,
+  ) -> Result<Self, DynamicDecimalError>;
 }
 
 /// An inline [`VariableScale`] decimal whose zero and one values are compile-time constants.

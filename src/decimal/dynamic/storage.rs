@@ -1,7 +1,7 @@
 //! Inline storage rows (`i8..=i128`, `u8..=u128`, full `u32` and `u64` limb arrays) and shared
 //! borrowed-input `load`, `finish`, and `pack` kernels for [`DynamicDecimal`].
 
-use core::cmp::Ordering;
+use core::{cmp::Ordering, num::NonZeroU32};
 
 use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
 
@@ -10,7 +10,7 @@ use super::{
   rows::dynamic_rows, traits::sealed,
 };
 use crate::{
-  Int, Uint, int,
+  Int, RoundingMode, Uint, int,
   layout::{Layout, LayoutDigits},
   width::{Canonical, FillsRepr},
 };
@@ -510,6 +510,35 @@ macro_rules! impl_native_dynamic {
       fn max_ref<'a>(&'a self, rhs: &'a Self) -> &'a Self {
         Self::max_ref(self, rhs)
       }
+
+      #[inline]
+      fn rescale_exact(&self, scale: i32) -> Result<Self, DynamicDecimalError> {
+        Self::rescale_exact(self, scale)
+      }
+
+      #[inline]
+      fn rescale(&self, scale: i32, mode: RoundingMode) -> Result<Self, DynamicDecimalError> {
+        Self::rescale(self, scale, mode)
+      }
+
+      #[inline]
+      fn round_integer(&self, mode: RoundingMode) -> Result<Self, DynamicDecimalError> {
+        Self::round_integer(self, mode)
+      }
+
+      #[inline]
+      fn round_dp(&self, places: u32, mode: RoundingMode) -> Result<Self, DynamicDecimalError> {
+        Self::round_dp(self, places, mode)
+      }
+
+      #[inline]
+      fn round_significant(
+        &self,
+        digits: NonZeroU32,
+        mode: RoundingMode,
+      ) -> Result<Self, DynamicDecimalError> {
+        Self::round_significant(self, digits, mode)
+      }
     }
 
     impl<D> ConstVariableScale for DynamicDecimal<D, $repr>
@@ -840,6 +869,35 @@ macro_rules! impl_array_dynamic {
     #[inline]
     fn max_ref<'a>(&'a self, rhs: &'a Self) -> &'a Self {
       Self::max_ref(self, rhs)
+    }
+
+    #[inline]
+    fn rescale_exact(&self, scale: i32) -> Result<Self, DynamicDecimalError> {
+      Self::rescale_exact(self, scale)
+    }
+
+    #[inline]
+    fn rescale(&self, scale: i32, mode: RoundingMode) -> Result<Self, DynamicDecimalError> {
+      Self::rescale(self, scale, mode)
+    }
+
+    #[inline]
+    fn round_integer(&self, mode: RoundingMode) -> Result<Self, DynamicDecimalError> {
+      Self::round_integer(self, mode)
+    }
+
+    #[inline]
+    fn round_dp(&self, places: u32, mode: RoundingMode) -> Result<Self, DynamicDecimalError> {
+      Self::round_dp(self, places, mode)
+    }
+
+    #[inline]
+    fn round_significant(
+      &self,
+      digits: NonZeroU32,
+      mode: RoundingMode,
+    ) -> Result<Self, DynamicDecimalError> {
+      Self::round_significant(self, digits, mode)
     }
   };
   (@is_signed signed) => {

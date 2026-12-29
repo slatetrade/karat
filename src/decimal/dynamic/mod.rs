@@ -21,6 +21,7 @@ mod format;
 mod heap;
 mod order;
 mod parse;
+mod round;
 mod rows;
 mod storage;
 mod traits;

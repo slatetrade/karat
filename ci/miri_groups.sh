@@ -149,6 +149,7 @@ miri_groups=(
   "3 common @dynamic_parse"
   "4 common @dynamic_format"
   "5 common @dynamic_order"
+  "6 common @dynamic_round"
   "4 common @gcd"
   "4 common @modular"
   "6 common @glob_import"
