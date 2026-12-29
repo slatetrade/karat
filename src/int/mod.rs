@@ -143,6 +143,17 @@ pub enum PowerDecision {
   Open,
 }
 
+/// Overflow handling for an in-place assignment kernel.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum AssignMode {
+  /// Forward overflow to the native panic or wrap rule.
+  Forward,
+  /// Wrap modulo `2^bits`, or wrap signed `MIN / -1` to `MIN` and `MIN % -1` to `0`.
+  Wrapping,
+  /// Clamp to the nearest representable bound on overflow.
+  Saturating,
+}
+
 pub(crate) mod float;
 pub(crate) mod input;
 pub(crate) mod order;

@@ -1192,11 +1192,6 @@ macro_rules! limb_layer {
 
     /// Returns `true` if `lhs + rhs` (or `lhs - rhs` when `SUB`) fits in `bits` bits, with the
     /// same predicate as the overflow flag of `add_sub_bits_into` for zero carry/borrow.
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
     #[inline]
     pub(crate) const fn add_sub_fits<const N: usize, const SUB: bool, const SIGNED: bool>(
       lhs: &[Limb; N],
@@ -1208,11 +1203,6 @@ macro_rules! limb_layer {
 
     /// Returns `true` if `-value` fits in `bits` bits, with the same predicate as the overflow
     /// flag of `add_sub_bits_into` for negation.
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
     #[inline]
     pub(crate) const fn neg_fits<const N: usize, const SIGNED: bool>(
       value: &[Limb; N],
@@ -1363,6 +1353,195 @@ macro_rules! limb_layer {
       match limbs.into_boxed_slice().try_into() {
         Ok(value) => value,
         Err(_) => panic!("a slice of limbs does not have the length of its array"),
+      }
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    const BOX_INLINE_BYTES: usize = if $crate::WORK_STACK < 512 {
+      $crate::WORK_STACK
+    } else {
+      512
+    };
+
+    const LINEAR_INLINE_BYTES: usize = if $crate::WORK_STACK < 64 {
+      $crate::WORK_STACK
+    } else {
+      64
+    };
+
+    /// Adds or subtracts `other` into `acc` in place over all `N` limbs, pairing 64-bit limbs into
+    /// `u128` on 64-bit targets. When `RSUB` is true (`SUB` must also be true), computes
+    /// `other - acc` into `acc`.
+    #[inline]
+    const fn add_sub_low_assign<const N: usize, const SUB: bool, const RSUB: bool>(
+      acc: &mut [Limb; N],
+      other: &[Limb; N],
+    ) -> bool {
+      debug_assert!(!RSUB || SUB);
+      let mut carry = false;
+      let mut i = 0;
+      if const { usize::BITS == 64 && Limb::BITS == 64 && N >= 16 } {
+        while i + 1 < N {
+          let x = acc[i] as u128 | ((acc[i + 1] as u128) << 64);
+          let y = other[i] as u128 | ((other[i + 1] as u128) << 64);
+          let (a, b) = if RSUB { (y, x) } else { (x, y) };
+          let (pair, first) = if SUB {
+            a.overflowing_sub(b)
+          } else {
+            a.overflowing_add(b)
+          };
+          let (pair, second) = if SUB {
+            pair.overflowing_sub(carry as u128)
+          } else {
+            pair.overflowing_add(carry as u128)
+          };
+          acc[i] = pair as Limb;
+          acc[i + 1] = (pair >> 64) as Limb;
+          carry = first | second;
+          i += 2;
+        }
+      }
+      while i < N {
+        let (a, b) = if RSUB { (other[i], acc[i]) } else { (acc[i], other[i]) };
+        let (word, next) = add_sub_word::<SUB>(a, b, carry);
+        acc[i] = word;
+        carry = next;
+        i += 1;
+      }
+      carry
+    }
+
+    /// Computes `acc + other`, `acc - other` (`SUB && !RSUB`), or `other - acc` (`SUB && RSUB`) in
+    /// place, forwarding overflow before any destructive write so a panic leaves `acc` unchanged.
+    #[inline]
+    #[track_caller]
+    pub(crate) fn forward_add_sub_assign<
+      const N: usize,
+      const SUB: bool,
+      const RSUB: bool,
+      const SIGNED: bool,
+    >(
+      acc: &mut [Limb; N],
+      other: &[Limb; N],
+      bits: u32,
+    ) {
+      if const { N.saturating_mul(LIMB_BYTES) <= LINEAR_INLINE_BYTES } {
+        let mut out = [0; N];
+        let (lhs, rhs) = if RSUB { (other, &*acc) } else { (&*acc, other) };
+        let overflow = add_sub_bits_into::<N, SUB, SIGNED>(&mut out, Some(lhs), rhs, false, bits);
+        if overflow {
+          if SUB {
+            $crate::integer::arithmetic::overflow::forward_sub();
+          } else {
+            $crate::integer::arithmetic::overflow::forward_add();
+          }
+        }
+        *acc = out;
+        return;
+      }
+      let fits = if RSUB {
+        add_sub_fits::<N, SUB, SIGNED>(other, acc, bits)
+      } else {
+        add_sub_fits::<N, SUB, SIGNED>(acc, other, bits)
+      };
+      if !fits {
+        if SUB {
+          $crate::integer::arithmetic::overflow::forward_sub();
+        } else {
+          $crate::integer::arithmetic::overflow::forward_add();
+        }
+      }
+      let _ = add_sub_low_assign::<N, SUB, RSUB>(acc, other);
+      if !fits {
+        extend_assign(acc, bits, SIGNED);
+      }
+    }
+
+    /// Wrapping `acc + other`, `acc - other`, or `other - acc` in place.
+    #[inline]
+    pub(crate) const fn wrapping_add_sub_assign<
+      const N: usize,
+      const SUB: bool,
+      const RSUB: bool,
+      const SIGNED: bool,
+    >(
+      acc: &mut [Limb; N],
+      other: &[Limb; N],
+      bits: u32,
+    ) {
+      let _ = add_sub_low_assign::<N, SUB, RSUB>(acc, other);
+      extend_assign(acc, bits, SIGNED);
+    }
+
+    /// Saturating `acc + other`, `acc - other`, or `other - acc` in place.
+    #[inline]
+    pub(crate) const fn saturating_add_sub_assign<
+      const N: usize,
+      const SUB: bool,
+      const RSUB: bool,
+      const SIGNED: bool,
+    >(
+      acc: &mut [Limb; N],
+      other: &[Limb; N],
+      bits: u32,
+    ) {
+      if const { N.saturating_mul(LIMB_BYTES) <= LINEAR_INLINE_BYTES } {
+        let mut out = [0; N];
+        let (lhs, rhs) = if RSUB { (other, &*acc) } else { (&*acc, other) };
+        saturating_into::<N, SUB, SIGNED>(&mut out, lhs, rhs, bits);
+        *acc = out;
+        return;
+      }
+      let order = if RSUB {
+        add_sub_order::<N, SUB, SIGNED>(None, other, acc, bits, SIGNED)
+      } else {
+        add_sub_order::<N, SUB, SIGNED>(None, acc, other, bits, SIGNED)
+      };
+      if order.is_eq() {
+        let _ = add_sub_low_assign::<N, SUB, RSUB>(acc, other);
+      } else {
+        bound_into(acc, bits, SIGNED, order.is_gt());
+      }
+    }
+
+    /// Negates `acc` in place, forwarding overflow before any write so a panic leaves `acc`
+    /// unchanged.
+    #[inline]
+    #[track_caller]
+    pub(crate) fn forward_neg_assign<const N: usize, const SIGNED: bool>(
+      acc: &mut [Limb; N],
+      bits: u32,
+    ) {
+      if !neg_fits::<N, SIGNED>(acc, bits) {
+        $crate::integer::arithmetic::overflow::forward_neg();
+        if !SIGNED {
+          negate_in_place(acc);
+          extend_assign(acc, bits, false);
+        }
+        return;
+      }
+      if SIGNED {
+        negate_in_place(acc);
+      }
+    }
+
+    /// Wrapping negation of `acc` in place.
+    #[inline]
+    pub(crate) const fn wrapping_neg_assign<const N: usize, const SIGNED: bool>(
+      acc: &mut [Limb; N],
+      bits: u32,
+    ) {
+      negate_in_place(acc);
+      extend_assign(acc, bits, SIGNED);
+    }
+
+    /// Saturating signed negation of `acc` in place (`-MIN` becomes `MAX`).
+    #[inline]
+    pub(crate) const fn saturating_neg_assign<const N: usize>(acc: &mut [Limb; N], bits: u32) {
+      if !neg_fits::<N, true>(acc, bits) {
+        bound_into(acc, bits, true, true);
+      } else {
+        negate_in_place(acc);
       }
     }
 
@@ -1792,6 +1971,202 @@ macro_rules! limb_layer {
         out[i] = lhs[i] ^ rhs[i];
         i += 1;
       }
+    }
+
+    #[inline]
+    pub(crate) const fn bitand_assign<const N: usize>(acc: &mut [Limb; N], rhs: &[Limb; N]) {
+      let mut i = 0;
+      while i < N {
+        acc[i] &= rhs[i];
+        i += 1;
+      }
+    }
+
+    #[inline]
+    pub(crate) const fn bitor_assign<const N: usize>(acc: &mut [Limb; N], rhs: &[Limb; N]) {
+      let mut i = 0;
+      while i < N {
+        acc[i] |= rhs[i];
+        i += 1;
+      }
+    }
+
+    #[inline]
+    pub(crate) const fn bitxor_assign<const N: usize>(acc: &mut [Limb; N], rhs: &[Limb; N]) {
+      let mut i = 0;
+      while i < N {
+        acc[i] ^= rhs[i];
+        i += 1;
+      }
+    }
+
+    #[inline]
+    pub(crate) const fn not_assign<const N: usize>(acc: &mut [Limb; N], bits: u32, signed: bool) {
+      let mut i = 0;
+      while i < N {
+        acc[i] = !acc[i];
+        i += 1;
+      }
+      if !signed || bits == 0 {
+        extend_assign(acc, bits, false);
+      }
+    }
+
+    /// Shifts `acc` in place: top-down for left shifts and bottom-up for right shifts so each
+    /// source limb is read before it is overwritten.
+    #[inline]
+    pub(crate) const fn shift_assign<const N: usize, const LEFT: bool>(
+      acc: &mut [Limb; N],
+      amount: u32,
+      bits: u32,
+      signed: bool,
+    ) {
+      if amount == 0 {
+        return;
+      }
+      if const { N.saturating_mul(LIMB_BYTES) <= LINEAR_INLINE_BYTES } {
+        let mut out = [0; N];
+        shift_into::<N, LEFT>(&mut out, acc, amount, bits, signed);
+        *acc = out;
+        return;
+      }
+      let words = amount / Limb::BITS;
+      let shift = amount % Limb::BITS;
+      let whole = if words as u64 >= N as u64 { N } else { words as usize };
+      if LEFT {
+        if whole == N {
+          clear(acc);
+          return;
+        }
+        let mut i = N;
+        while i > whole {
+          i -= 1;
+          let src = i - whole;
+          let mut word = acc[src] << shift;
+          if shift != 0 && src > 0 {
+            word |= acc[src - 1] >> (Limb::BITS - shift);
+          }
+          acc[i] = word;
+        }
+        let mut j = 0;
+        while j < whole {
+          acc[j] = 0;
+          j += 1;
+        }
+        extend_assign(acc, bits, signed);
+      } else {
+        let fill = limbs_fill(acc, signed);
+        if whole == N {
+          let mut i = 0;
+          while i < N {
+            acc[i] = fill;
+            i += 1;
+          }
+          return;
+        }
+        let count = N - whole;
+        let mut i = 0;
+        while i < count {
+          let src = i + whole;
+          let mut word = acc[src] >> shift;
+          if shift != 0 {
+            let hi = if src + 1 < N { acc[src + 1] } else { fill };
+            word |= hi << (Limb::BITS - shift);
+          }
+          acc[i] = word;
+          i += 1;
+        }
+        while i < N {
+          acc[i] = fill;
+          i += 1;
+        }
+      }
+    }
+
+    /// Wrapping shift in place: shifts by `rhs % bits` (or clears at zero bits).
+    #[inline]
+    pub(crate) const fn wrapping_shift_assign<const N: usize, const LEFT: bool>(
+      acc: &mut [Limb; N],
+      rhs: u32,
+      bits: u32,
+      signed: bool,
+    ) {
+      if bits == 0 {
+        clear(acc);
+        return;
+      }
+      let amount = if rhs < bits { rhs } else { rhs % bits };
+      shift_assign::<N, LEFT>(acc, amount, bits, signed);
+    }
+
+    /// Unbounded shift in place: shifts of `bits` or more fill with zero (or the sign for right
+    /// shifts).
+    #[inline]
+    pub(crate) const fn unbounded_shift_assign<const N: usize, const LEFT: bool>(
+      acc: &mut [Limb; N],
+      rhs: u32,
+      bits: u32,
+      signed: bool,
+    ) {
+      if rhs >= bits {
+        let fill = if LEFT { 0 } else { limbs_fill(acc, signed) };
+        let mut i = 0;
+        while i < N {
+          acc[i] = fill;
+          i += 1;
+        }
+        return;
+      }
+      shift_assign::<N, LEFT>(acc, rhs, bits, signed);
+    }
+
+    /// Reverses bytes (`BYTES == true`) or bits (`BYTES == false`) of `acc` within `bits` bits in
+    /// place.
+    #[inline]
+    pub(crate) const fn reverse_assign<const N: usize, const BYTES: bool>(
+      acc: &mut [Limb; N],
+      bits: u32,
+      signed: bool,
+    ) {
+      let len = bits.div_ceil(Limb::BITS) as usize;
+      if len == 0 {
+        return;
+      }
+      let mut lo = 0;
+      let mut hi = len - 1;
+      while lo < hi {
+        let a = if BYTES {
+          acc[lo].swap_bytes()
+        } else {
+          acc[lo].reverse_bits()
+        };
+        let b = if BYTES {
+          acc[hi].swap_bytes()
+        } else {
+          acc[hi].reverse_bits()
+        };
+        acc[lo] = b;
+        acc[hi] = a;
+        lo += 1;
+        hi -= 1;
+      }
+      if lo == hi {
+        acc[lo] = if BYTES {
+          acc[lo].swap_bytes()
+        } else {
+          acc[lo].reverse_bits()
+        };
+      }
+      let gap = bits.wrapping_neg() % Limb::BITS;
+      if gap != 0 {
+        let mut i = 0;
+        while i + 1 < len {
+          acc[i] = (acc[i] >> gap) | (acc[i + 1] << (Limb::BITS - gap));
+          i += 1;
+        }
+        acc[len - 1] >>= gap;
+      }
+      extend_assign(acc, bits, signed);
     }
 
     /// `lhs + rhs` modulo `2^(B * N)`, and whether the sum carried out of the top limb.
@@ -3818,6 +4193,203 @@ macro_rules! limb_layer {
         Ok(out) => out,
         Err(publish) => open_product_single::<N, SIGNED, R>(a, b, bits, checked, publish),
       }
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[track_caller]
+    fn mul_assign_in_work<const N: usize, const SIGNED: bool>(
+      acc: &mut [Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      mode: $crate::int::AssignMode,
+      work: &mut [Limb],
+    ) {
+      let (overflow, rn, needs_finish, negative) = {
+        let a = operand_view(&*acc, SIGNED);
+        let b = operand_view(rhs, SIGNED);
+        let (la, lb) = (a.len(), b.len());
+        let rn = smaller(N, la + lb);
+        let negative = a.neg != b.neg;
+        let (prod, rest) = work.split_at_mut(rn);
+        let carried = if smaller(la, lb) < THRESHOLDS.karatsuba {
+          magnitude_rows_slice(prod, a, b)
+        } else if la + lb <= N {
+          let (ac, rest) = rest.split_at_mut(product_copy_len(a, false, N));
+          let (bc, scratch) = rest.split_at_mut(product_copy_len(b, false, N));
+          let ap = product_operand(&*acc, a, ac);
+          let bp = product_operand(rhs, b, bc);
+          multiply(
+            prod,
+            ap.split_at(la).0,
+            bp.split_at(lb).0,
+            scratch,
+            THRESHOLDS,
+          );
+          false
+        } else {
+          let Some(prod_arr) = prod.first_chunk_mut::<N>() else {
+            unreachable!();
+          };
+          direct_mul_in(prod_arr, None, (&*acc, rhs), a, b, rest)
+        };
+        let (overflow, needs_finish) = if let Some(prod_arr) = prod.first_chunk_mut::<N>() {
+          (
+            finish_product::<N, SIGNED>(prod_arr, carried, negative, bits, false),
+            false,
+          )
+        } else {
+          debug_assert!(!carried);
+          let over = if SIGNED {
+            let len = slice_significant(prod);
+            let trimmed = prod.split_at(len).0;
+            let p_bits = slice_bits(trimmed);
+            if negative {
+              p_bits > bits
+                || (p_bits == bits
+                  && MagSlice::<false>::plain(trimmed).exponent_of_two().is_none())
+            } else {
+              p_bits >= bits
+            }
+          } else {
+            slice_bits(prod) > bits
+          };
+          (over, negative || over)
+        };
+        (overflow, rn, needs_finish, negative)
+      };
+      if overflow {
+        match mode {
+          $crate::int::AssignMode::Forward => {
+            $crate::integer::arithmetic::overflow::forward_mul();
+          }
+          $crate::int::AssignMode::Saturating => {
+            bound_into(acc, bits, SIGNED, !negative);
+            return;
+          }
+          $crate::int::AssignMode::Wrapping => {}
+        }
+      }
+      let prod = work.split_at(rn).0;
+      copy_limbs(acc.split_at_mut(rn).0, prod);
+      clear(acc.split_at_mut(rn).1);
+      if needs_finish {
+        if negative {
+          negate_in_place(acc);
+        }
+        extend_assign(acc, bits, SIGNED);
+      }
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline(never)]
+    #[track_caller]
+    fn mul_assign_single<const N: usize, const SIGNED: bool>(
+      acc: &mut [Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      mode: $crate::int::AssignMode,
+    ) {
+      let mut out = [0; N];
+      let overflow = {
+        let a = operand_view(&*acc, SIGNED);
+        let b = operand_view(rhs, SIGNED);
+        let carried = magnitude_rows(&mut out, None, a, b);
+        let negative = a.neg != b.neg;
+        finish_product::<N, SIGNED>(
+          &mut out,
+          carried,
+          negative,
+          bits,
+          matches!(mode, $crate::int::AssignMode::Saturating),
+        )
+      };
+      if overflow && matches!(mode, $crate::int::AssignMode::Forward) {
+        $crate::integer::arithmetic::overflow::forward_mul();
+      }
+      *acc = out;
+    }
+
+    /// Multiplies `acc` by `rhs` in place under `mode`, computing in a working-space region for
+    /// wide heap operands so a panicking overflow leaves `acc` unchanged and no width array is
+    /// placed on the stack.
+    #[inline]
+    #[track_caller]
+    pub(crate) fn mul_assign_at<const N: usize, const SIGNED: bool>(
+      acc: &mut [Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      mode: $crate::int::AssignMode,
+      place: Work,
+    ) {
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if place.is_heap() && const { N.saturating_mul(LIMB_BYTES) > BOX_INLINE_BYTES } {
+        use $crate::int::{AssignMode, ProductDecision};
+        match mode {
+          AssignMode::Forward => match decide_product::<N, SIGNED>(acc, rhs, bits) {
+            ProductDecision::Zero => {
+              clear(acc);
+              return;
+            }
+            ProductDecision::Min => {
+              bound_into(acc, bits, SIGNED, false);
+              return;
+            }
+            ProductDecision::Overflows => {
+              $crate::integer::arithmetic::overflow::forward_mul();
+            }
+            ProductDecision::Fits | ProductDecision::Open => {}
+          },
+          AssignMode::Saturating => match decide_product::<N, SIGNED>(acc, rhs, bits) {
+            ProductDecision::Zero => {
+              clear(acc);
+              return;
+            }
+            ProductDecision::Min => {
+              bound_into(acc, bits, SIGNED, false);
+              return;
+            }
+            ProductDecision::Overflows => {
+              let negative = SIGNED && (limbs_fill(acc, true) != limbs_fill(rhs, true));
+              bound_into(acc, bits, SIGNED, !negative);
+              return;
+            }
+            ProductDecision::Fits | ProductDecision::Open => {}
+          },
+          AssignMode::Wrapping => {
+            if is_zero(acc) || is_zero(rhs) {
+              clear(acc);
+              return;
+            }
+          }
+        }
+        let need = {
+          let a = operand_view(&*acc, SIGNED);
+          let b = operand_view(rhs, SIGNED);
+          open_product_need(a, b, N)
+        };
+        if let Err(acc) = with_region::<N, OpenProductRegion<SIGNED>, _, _, _>(
+          place,
+          acc,
+          |_, _| need,
+          |work, _, _, acc| mul_assign_in_work::<N, SIGNED>(acc, rhs, bits, mode, work),
+        ) {
+          mul_assign_single::<N, SIGNED>(acc, rhs, bits, mode);
+        }
+        return;
+      }
+      let mut out = [0; N];
+      let overflow = product_into_at::<N, SIGNED>(
+        &mut out,
+        acc,
+        rhs,
+        bits,
+        matches!(mode, $crate::int::AssignMode::Saturating),
+        place,
+      );
+      if overflow && matches!(mode, $crate::int::AssignMode::Forward) {
+        $crate::integer::arithmetic::overflow::forward_mul();
+      }
+      *acc = out;
     }
 
     /// A signed addend extends into the high half with all ones. Its
@@ -6928,6 +7500,521 @@ macro_rules! limb_layer {
         }
         _ => unreachable!(),
       }
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline(always)]
+    const fn mag_at<const SIGNED: bool>(
+      word: Limb,
+      index: usize,
+      negative: bool,
+      first_nz: usize,
+    ) -> Limb {
+      if !SIGNED || !negative {
+        word
+      } else if index < first_nz {
+        0
+      } else if index == first_nz {
+        word.wrapping_neg()
+      } else {
+        !word
+      }
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    const fn divide_word_in_place<const N: usize, const SIGNED: bool>(
+      acc: &mut [Limb; N],
+      op: $crate::int::DivOperand,
+      divisor: Limb,
+    ) {
+      let (len, neg, first_nz) = (op.len, op.negative, op.first);
+      clear(acc.split_at_mut(len).1);
+      if len < RECIPROCAL_LIMBS {
+        let mut rem = 0;
+        let mut i = len;
+        if i != 0 {
+          i -= 1;
+          let top = mag_at::<SIGNED>(acc[i], i, neg, first_nz);
+          acc[i] = top / divisor;
+          rem = top % divisor;
+        }
+        while i != 0 {
+          i -= 1;
+          let word = mag_at::<SIGNED>(acc[i], i, neg, first_nz);
+          let (digit, next) = $div_rem_wide(rem, word, divisor);
+          acc[i] = digit;
+          rem = next;
+        }
+        return;
+      }
+      let shift = divisor.leading_zeros();
+      let d = divisor << shift;
+      let v = $reciprocal(d);
+      if shift == 0 {
+        let mut rem = 0;
+        let mut i = len;
+        while i != 0 {
+          i -= 1;
+          let limb = mag_at::<SIGNED>(acc[i], i, neg, first_nz);
+          let (digit, next) = if rem == 0 {
+            ((limb >= d) as Limb, if limb >= d { limb - d } else { limb })
+          } else {
+            div_2by1(rem, limb, d, v)
+          };
+          acc[i] = digit;
+          rem = next;
+        }
+        return;
+      }
+      let right = Limb::BITS - shift;
+      let mut prev = mag_at::<SIGNED>(acc[len - 1], len - 1, neg, first_nz);
+      let mut rem = prev >> right;
+      let mut i = len - 1;
+      while i != 0 {
+        let next_word = mag_at::<SIGNED>(acc[i - 1], i - 1, neg, first_nz);
+        let limb = (prev << shift) | (next_word >> right);
+        let (digit, next) = div_2by1(rem, limb, d, v);
+        acc[i] = digit;
+        rem = next;
+        prev = next_word;
+        i -= 1;
+      }
+      let (digit, _) = div_2by1(rem, prev << shift, d, v);
+      acc[0] = digit;
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    fn div_rem_long_assign_in<
+      const N: usize,
+      const SIGNED: bool,
+      const REM: bool,
+      const REVERSED: bool,
+    >(
+      acc: &mut [Limb; N],
+      other: &[Limb; N],
+      plan: DivPlan,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let (ln, dn) = (plan.lhs.len, plan.rhs.len);
+      let halves = if const { N < 2 * THRESHOLDS.division_halves }
+        && t.division_halves >= THRESHOLDS.division_halves
+      {
+        false
+      } else {
+        halves_for(ln, dn, t)
+      };
+      let qn = ln - dn + 1;
+      let (q_low, high, shift) = {
+        let (lhs, rhs) = if REVERSED { (other, &*acc) } else { (&*acc, other) };
+        let a = div_view::<SIGNED>(lhs, plan.lhs);
+        let b = div_view::<SIGNED>(rhs, plan.rhs);
+        let (q_buf, div_work) = work.split_at_mut(if !REM && halves { qn } else { 0 });
+        let (np, rest) = div_work.split_at_mut(ln + 1);
+        let (dp, scratch) = rest.split_at_mut(dn);
+        let shift = b.limb(dn - 1).leading_zeros();
+        let lost = b.shift_left_into(dp, shift);
+        debug_assert!(lost == 0);
+        let top = a.shift_left_into(np.split_at_mut(ln).0, shift);
+        np[ln] = top;
+        let nn = ln + (top != 0) as usize;
+        let np = np.split_at_mut(nn).0;
+        let q_low = nn - dn;
+        let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
+        let high = if halves {
+          if REM {
+            let (digits, rest) = scratch.split_at_mut(q_low);
+            divide_by_halves(digits, np, dp, v, rest, t)
+          } else {
+            divide_by_halves(q_buf.split_at_mut(q_low).0, np, dp, v, scratch, t)
+          }
+        } else {
+          divide_schoolbook(np, dp, v)
+        };
+        (q_low, high, shift)
+      };
+      let (q_buf, div_work) = work.split_at(if !REM && halves { qn } else { 0 });
+      if REM {
+        right_shift_run(acc.split_at_mut(dn).0, div_work.split_at(dn).0, 0, shift);
+        clear(acc.split_at_mut(dn).1);
+        if SIGNED && plan.lhs.negative {
+          negate_in_place(acc);
+        }
+      } else {
+        let q_src = if halves {
+          q_buf.split_at(q_low).0
+        } else {
+          part(div_work, dn, q_low)
+        };
+        copy_limbs(acc.split_at_mut(q_low).0, q_src);
+        if q_low < N {
+          acc[q_low] = high;
+          clear(acc.split_at_mut(q_low + 1).1);
+        } else {
+          debug_assert!(high == 0);
+        }
+        if SIGNED && (plan.lhs.negative != plan.rhs.negative) {
+          negate_in_place(acc);
+        }
+      }
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline(never)]
+    fn div_rem_long_assign_single<
+      const N: usize,
+      const SIGNED: bool,
+      const REM: bool,
+      const REVERSED: bool,
+    >(
+      acc: &mut [Limb; N],
+      other: &[Limb; N],
+      plan: DivPlan,
+    ) {
+      let (ln, dn) = (plan.lhs.len, plan.rhs.len);
+      let mut numerator = [0; N];
+      let mut divisor = [0; N];
+      let (high, shift) = {
+        let (lhs, rhs) = if REVERSED { (other, &*acc) } else { (&*acc, other) };
+        let a = div_view::<SIGNED>(lhs, plan.lhs);
+        let b = div_view::<SIGNED>(rhs, plan.rhs);
+        let np = numerator.split_at_mut(ln).0;
+        let dp = divisor.split_at_mut(dn).0;
+        let shift = b.limb(dn - 1).leading_zeros();
+        let lost = b.shift_left_into(dp, shift);
+        debug_assert!(lost == 0);
+        let top = a.shift_left_into(np, shift);
+        let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
+        let high = if top != 0 {
+          let digit = divide_top_window(np, top, dp, v);
+          let carry = divide_schoolbook(np, dp, v);
+          debug_assert!(carry == 0);
+          digit
+        } else {
+          divide_schoolbook(np, dp, v)
+        };
+        (high, shift)
+      };
+      if REM {
+        right_shift_run(acc.split_at_mut(dn).0, numerator.split_at(dn).0, 0, shift);
+        clear(acc.split_at_mut(dn).1);
+        if SIGNED && plan.lhs.negative {
+          negate_in_place(acc);
+        }
+      } else {
+        let qn = ln - dn;
+        copy_limbs(acc.split_at_mut(qn).0, part(&numerator, dn, qn));
+        acc[qn] = high;
+        clear(acc.split_at_mut(qn + 1).1);
+        if SIGNED && (plan.lhs.negative != plan.rhs.negative) {
+          negate_in_place(acc);
+        }
+      }
+    }
+
+    /// Computes truncating quotient (`!REM`) or remainder (`REM`) into `acc` in place, where
+    /// `REVERSED` selects `other op acc` instead of `acc op other`. All domain checks run before
+    /// any write or allocation.
+    #[inline]
+    #[track_caller]
+    pub(crate) fn div_rem_assign_at<
+      const N: usize,
+      const SIGNED: bool,
+      const REM: bool,
+      const REVERSED: bool,
+    >(
+      acc: &mut [Limb; N],
+      other: &[Limb; N],
+      bits: u32,
+      mode: $crate::int::AssignMode,
+      place: Work,
+    ) {
+      if uses_small_division::<N>(place) {
+        let mut out = [0; N];
+        let mut unused = [0; N];
+        let res = {
+          let (lhs, rhs) = if REVERSED { (other, &*acc) } else { (&*acc, other) };
+          if REM {
+            small_into::<N, SIGNED, false, true>(
+              &mut unused,
+              &mut out,
+              lhs,
+              rhs,
+              bits,
+              DivMode::Truncate,
+            )
+          } else {
+            small_into::<N, SIGNED, true, false>(
+              &mut out,
+              &mut unused,
+              lhs,
+              rhs,
+              bits,
+              DivMode::Truncate,
+            )
+          }
+        };
+        match res {
+          Ok(_) => *acc = out,
+          Err(DivError::Zero) => {
+            if REM {
+              $crate::integer::arithmetic::domain::rem_by_zero();
+            } else {
+              $crate::integer::arithmetic::domain::div_by_zero();
+            }
+          }
+          Err(DivError::Overflow) => match mode {
+            $crate::int::AssignMode::Forward => {
+              if REM {
+                $crate::integer::arithmetic::overflow::rem();
+              } else {
+                $crate::integer::arithmetic::overflow::div();
+              }
+            }
+            $crate::int::AssignMode::Wrapping => {
+              if REM {
+                clear(acc);
+              } else if REVERSED {
+                copy_limbs(acc, other);
+              }
+            }
+            $crate::int::AssignMode::Saturating => {
+              bound_into(acc, bits, SIGNED, true);
+            }
+          },
+        }
+        return;
+      }
+      let plan = {
+        let (lhs, rhs) = if REVERSED { (other, &*acc) } else { (&*acc, other) };
+        match division_plan::<N, SIGNED>(lhs, rhs, bits) {
+          Ok(plan) => plan,
+          Err(DivError::Zero) => {
+            if REM {
+              $crate::integer::arithmetic::domain::rem_by_zero();
+            } else {
+              $crate::integer::arithmetic::domain::div_by_zero();
+            }
+          }
+          Err(DivError::Overflow) => match mode {
+            $crate::int::AssignMode::Forward => {
+              if REM {
+                $crate::integer::arithmetic::overflow::rem();
+              } else {
+                $crate::integer::arithmetic::overflow::div();
+              }
+            }
+            $crate::int::AssignMode::Wrapping => {
+              if REM {
+                clear(acc);
+              } else if REVERSED {
+                copy_limbs(acc, other);
+              }
+              return;
+            }
+            $crate::int::AssignMode::Saturating => {
+              bound_into(acc, bits, SIGNED, true);
+              return;
+            }
+          },
+        }
+      };
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if place.is_heap()
+        && const {
+          N.saturating_mul(LIMB_BYTES) > 64 || N.saturating_mul(LIMB_BYTES) > BOX_INLINE_BYTES
+        }
+      {
+        match plan.kind {
+          DivKind::Below => {
+            if !REM {
+              clear(acc);
+            } else if REVERSED {
+              copy_limbs(acc, other);
+            }
+          }
+          DivKind::Equal => {
+            clear(acc);
+            if !REM && N > 0 {
+              acc[0] = 1;
+              if SIGNED && (plan.lhs.negative != plan.rhs.negative) {
+                negate_in_place(acc);
+              }
+            }
+          }
+          DivKind::Unit => {
+            if REM {
+              clear(acc);
+            } else {
+              if REVERSED {
+                copy_limbs(acc, other);
+              }
+              if SIGNED && plan.rhs.negative {
+                negate_in_place(acc);
+              }
+            }
+          }
+          DivKind::Word => {
+            if REM {
+              let rem = {
+                let (lhs, rhs) = if REVERSED { (other, &*acc) } else { (&*acc, other) };
+                let a = div_view::<SIGNED>(lhs, plan.lhs);
+                let d = div_view::<SIGNED>(rhs, plan.rhs).limb(0);
+                remainder_by_limb::<SIGNED>(a, d)
+              };
+              clear(acc);
+              if N > 0 {
+                acc[0] = rem;
+                if SIGNED && plan.lhs.negative && rem != 0 {
+                  negate_in_place(acc);
+                }
+              }
+            } else if REVERSED {
+              let d = div_view::<SIGNED>(acc, plan.rhs).limb(0);
+              let a = div_view::<SIGNED>(other, plan.lhs);
+              let _ = divide_word::<SIGNED, true, false, false>(acc, a, d);
+              if SIGNED && (plan.lhs.negative != plan.rhs.negative) {
+                negate_in_place(acc);
+              }
+            } else {
+              let d = div_view::<SIGNED>(other, plan.rhs).limb(0);
+              divide_word_in_place::<N, SIGNED>(acc, plan.lhs, d);
+              if SIGNED && (plan.lhs.negative != plan.rhs.negative) {
+                negate_in_place(acc);
+              }
+            }
+          }
+          DivKind::Estimate => {
+            let digit = {
+              let (lhs, rhs) = if REVERSED { (other, &*acc) } else { (&*acc, other) };
+              let a = div_view::<SIGNED>(lhs, plan.lhs);
+              let b = div_view::<SIGNED>(rhs, plan.rhs);
+              let n = a.len();
+              let top = a.limb(n - 1);
+              let shift = top.leading_zeros();
+              let btop = b.limb(n - 1);
+              let mut digit = if shift == btop.leading_zeros() {
+                1
+              } else {
+                top_bits(top, a.limb(n - 2), shift) / top_bits(btop, b.limb(n - 2), shift)
+              };
+              if (!REM || REVERSED) && digit != 1 {
+                let mut borrow: Limb = 0;
+                let mut i = 0;
+                while i < n {
+                  let (low, high) = $carrying_mul_add(digit, b.limb(i), borrow, 0);
+                  let (_, under) = a.limb(i).overflowing_sub(low);
+                  borrow = high + under as Limb;
+                  i += 1;
+                }
+                if borrow != 0 {
+                  digit -= 1;
+                }
+              }
+              digit
+            };
+            if !REM {
+              clear(acc);
+              acc[0] = digit;
+              if SIGNED && (plan.lhs.negative != plan.rhs.negative) {
+                negate_in_place(acc);
+              }
+            } else {
+              let n = plan.lhs.len;
+              let mut i = 0;
+              if digit == 1 {
+                let mut bflag = false;
+                while i < n {
+                  let aw = if REVERSED { other[i] } else { acc[i] };
+                  let bw = if REVERSED { acc[i] } else { other[i] };
+                  let al = mag_at::<SIGNED>(aw, i, plan.lhs.negative, plan.lhs.first);
+                  let bl = mag_at::<SIGNED>(bw, i, plan.rhs.negative, plan.rhs.first);
+                  let (d, next) = add_sub_word::<true>(al, bl, bflag);
+                  acc[i] = d;
+                  bflag = next;
+                  i += 1;
+                }
+                debug_assert!(!bflag);
+              } else {
+                let mut borrow: Limb = 0;
+                while i < n {
+                  let aw = if REVERSED { other[i] } else { acc[i] };
+                  let bw = if REVERSED { acc[i] } else { other[i] };
+                  let al = mag_at::<SIGNED>(aw, i, plan.lhs.negative, plan.lhs.first);
+                  let bl = mag_at::<SIGNED>(bw, i, plan.rhs.negative, plan.rhs.first);
+                  let (low, high) = $carrying_mul_add(digit, bl, borrow, 0);
+                  let (diff, under) = al.overflowing_sub(low);
+                  acc[i] = diff;
+                  borrow = high + under as Limb;
+                  i += 1;
+                }
+                if borrow != 0 {
+                  debug_assert!(!REVERSED);
+                  let b = div_view::<SIGNED>(other, plan.rhs);
+                  let carry = add_mag_n(acc.split_at_mut(n).0, b);
+                  debug_assert!(carry, "the add-back cancels the borrow");
+                }
+              }
+              clear(acc.split_at_mut(n).1);
+              if SIGNED && plan.lhs.negative {
+                negate_in_place(acc);
+              }
+            }
+          }
+          DivKind::Long => {
+            let (ln, dn) = (plan.lhs.len, plan.rhs.len);
+            let carry = {
+              let (lhs, rhs) = if REVERSED { (other, &*acc) } else { (&*acc, other) };
+              let a = div_view::<SIGNED>(lhs, plan.lhs);
+              let b = div_view::<SIGNED>(rhs, plan.rhs);
+              a.limb(ln - 1).leading_zeros() < b.limb(dn - 1).leading_zeros()
+            };
+            if let Err(acc) = with_region::<N, MultipleLongRegion, _, _, _>(
+              place,
+              acc,
+              |t, _| {
+                if REM {
+                  division_need(ln, dn, carry, true, t)
+                } else {
+                  exact_long_need(ln, dn, carry, t)
+                }
+              },
+              |work, t, _, acc| {
+                div_rem_long_assign_in::<N, SIGNED, REM, REVERSED>(acc, other, plan, work, t);
+              },
+            ) {
+              div_rem_long_assign_single::<N, SIGNED, REM, REVERSED>(acc, other, plan);
+            }
+          }
+        }
+        return;
+      }
+      let mut out = [0; N];
+      {
+        let (lhs, rhs) = if REVERSED { (other, &*acc) } else { (&*acc, other) };
+        if REM {
+          division_into_at::<N, SIGNED, true>(
+            None,
+            Some(&mut out),
+            lhs,
+            rhs,
+            plan,
+            DivMode::Truncate,
+            place,
+          );
+        } else {
+          division_into_at::<N, SIGNED, true>(
+            Some(&mut out),
+            None,
+            lhs,
+            rhs,
+            plan,
+            DivMode::Truncate,
+            place,
+          );
+        }
+      }
+      *acc = out;
     }
 
     #[cfg(any(
@@ -12655,13 +13742,30 @@ macro_rules! limb_layer {
     }
 
     /// Replaces `limbs` with its two's complement, `!limbs + 1`, over its length.
+    #[inline]
     pub(crate) const fn negate_in_place(limbs: &mut [Limb]) {
-      let mut carry = true;
+      let len = limbs.len();
       let mut i = 0;
-      while i < limbs.len() {
-        let (limb, next) = (!limbs[i]).overflowing_add(carry as Limb);
-        limbs[i] = limb;
-        carry = next;
+      if len <= (1024 / Limb::BITS) as usize {
+        let mut carry = true;
+        while i < len {
+          let (limb, next) = (!limbs[i]).overflowing_add(carry as Limb);
+          limbs[i] = limb;
+          carry = next;
+          i += 1;
+        }
+        return;
+      }
+      while i < len && limbs[i] == 0 {
+        i += 1;
+      }
+      if i == len {
+        return;
+      }
+      limbs[i] = limbs[i].wrapping_neg();
+      i += 1;
+      while i < len {
+        limbs[i] = !limbs[i];
         i += 1;
       }
     }
@@ -15101,6 +16205,196 @@ macro_rules! limb_layer {
         Ok(out) => out,
         Err(publish) => open_pow_single::<N, SIGNED, R>(a, exp, bits, checked, publish),
       }
+    }
+
+    #[cfg(all(feature = "num-traits", any(feature = "std", feature = "alloc")))]
+    #[track_caller]
+    fn pow_assign_in_work<const N: usize, const SIGNED: bool>(
+      acc: &mut [Limb; N],
+      exp: u32,
+      bits: u32,
+      mode: $crate::int::AssignMode,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let (overflow, negative) = {
+        let a = operand_view(&*acc, SIGNED);
+        let negative = a.neg && (exp & 1 != 0);
+        let (out_slice, rest) = work.split_at_mut(N);
+        let Some(out_arr) = out_slice.first_chunk_mut::<N>() else {
+          unreachable!();
+        };
+        let carried = direct_pow_in(out_arr, a, exp, rest, t);
+        let overflow = finish_product::<N, SIGNED>(out_arr, carried, negative, bits, false);
+        (overflow, negative)
+      };
+      if overflow {
+        match mode {
+          $crate::int::AssignMode::Forward => {
+            $crate::integer::arithmetic::overflow::forward_pow();
+          }
+          $crate::int::AssignMode::Saturating => {
+            bound_into(acc, bits, SIGNED, !negative);
+            return;
+          }
+          $crate::int::AssignMode::Wrapping => {}
+        }
+      }
+      copy_limbs(acc, work.split_at(N).0);
+    }
+
+    #[cfg(all(feature = "num-traits", any(feature = "std", feature = "alloc")))]
+    #[inline(never)]
+    #[track_caller]
+    fn pow_assign_single<const N: usize, const SIGNED: bool>(
+      acc: &mut [Limb; N],
+      exp: u32,
+      bits: u32,
+      mode: $crate::int::AssignMode,
+    ) {
+      let mut out = [0; N];
+      let overflow = {
+        let a = operand_view(&*acc, SIGNED);
+        let carried = direct_pow_rows(&mut out, a, exp);
+        let negative = a.neg && (exp & 1 != 0);
+        finish_product::<N, SIGNED>(
+          &mut out,
+          carried,
+          negative,
+          bits,
+          matches!(mode, $crate::int::AssignMode::Saturating),
+        )
+      };
+      if overflow && matches!(mode, $crate::int::AssignMode::Forward) {
+        $crate::integer::arithmetic::overflow::forward_pow();
+      }
+      *acc = out;
+    }
+
+    /// Raises `acc` to `exp` in place under `mode`, computing in working space for wide heap
+    /// operands so a panicking overflow leaves `acc` unchanged and no width array is placed on the
+    /// stack.
+    #[cfg(feature = "num-traits")]
+    #[inline]
+    #[track_caller]
+    pub(crate) fn pow_assign_at<const N: usize, const SIGNED: bool>(
+      acc: &mut [Limb; N],
+      exp: u32,
+      bits: u32,
+      mode: $crate::int::AssignMode,
+      place: Work,
+    ) {
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if place.is_heap() && const { N.saturating_mul(LIMB_BYTES) > BOX_INLINE_BYTES } {
+        use $crate::int::{AssignMode, PowerDecision};
+        match decide_power::<N, SIGNED>(acc, exp, bits) {
+          PowerDecision::CopyBase => return,
+          PowerDecision::Zero => {
+            clear(acc);
+            return;
+          }
+          PowerDecision::One => {
+            clear(acc);
+            if N > 0 {
+              acc[0] = 1;
+            }
+            return;
+          }
+          PowerDecision::Min => {
+            bound_into(acc, bits, SIGNED, false);
+            return;
+          }
+          PowerDecision::PowerOfTwo(k) => {
+            clear(acc);
+            set_bit_assign(acc, k, true, bits, SIGNED);
+            return;
+          }
+          PowerDecision::NegPowerOfTwo(k) => {
+            clear(acc);
+            set_bit_assign(acc, k, true, bits, SIGNED);
+            negate_in_place(acc);
+            return;
+          }
+          PowerDecision::Overflows => {
+            match mode {
+              AssignMode::Forward => $crate::integer::arithmetic::overflow::forward_pow(),
+              AssignMode::Saturating => {
+                let negative = SIGNED && limbs_fill(acc, true) != 0 && (exp & 1 != 0);
+                bound_into(acc, bits, SIGNED, !negative);
+                return;
+              }
+              AssignMode::Wrapping => {}
+            }
+            if exp == 0 {
+              clear(acc);
+              if N > 0 {
+                acc[0] = 1;
+              }
+              extend_assign(acc, bits, SIGNED);
+              return;
+            }
+            let a = operand_view(acc, SIGNED);
+            if a.is_one() {
+              clear(acc);
+              if N > 0 {
+                acc[0] = 1;
+              }
+              if a.neg && (exp & 1 != 0) {
+                negate_in_place(acc);
+              }
+              extend_assign(acc, bits, SIGNED);
+              return;
+            }
+            if let Some(k) = a.exponent_of_two() {
+              let bit = (k as u64).saturating_mul(exp as u64);
+              let negative = a.neg && (exp & 1 != 0);
+              clear(acc);
+              if bit < bits as u64 {
+                set_bit_assign(acc, bit as u32, true, bits, SIGNED);
+                if negative {
+                  negate_in_place(acc);
+                }
+                extend_assign(acc, bits, SIGNED);
+              }
+              return;
+            }
+          }
+          PowerDecision::Fits | PowerDecision::Open => {}
+        }
+        let (a_bits, a_len, a_neg) = {
+          let a = operand_view(&*acc, SIGNED);
+          (a.bit_length() as u64, a.len(), a.neg)
+        };
+        if let Err(acc) = with_region::<N, OpenPowRegion<SIGNED>, _, _, _>(
+          place,
+          acc,
+          |t, _| {
+            let base = overflowing_pow_need(a_bits, exp, N, t);
+            N.saturating_add(if !a_neg || (exp == 2 && a_len <= N / 2) {
+              base
+            } else {
+              base.saturating_add(a_len)
+            })
+          },
+          |work, t, _, acc| pow_assign_in_work::<N, SIGNED>(acc, exp, bits, mode, work, t),
+        ) {
+          pow_assign_single::<N, SIGNED>(acc, exp, bits, mode);
+        }
+        return;
+      }
+      let mut out = [0; N];
+      let overflow = power_into_at::<N, SIGNED>(
+        &mut out,
+        acc,
+        exp,
+        bits,
+        matches!(mode, $crate::int::AssignMode::Saturating),
+        place,
+      );
+      if overflow && matches!(mode, $crate::int::AssignMode::Forward) {
+        $crate::integer::arithmetic::overflow::forward_pow();
+      }
+      *acc = out;
     }
 
     /// `base^exp` modulo `2^(B * N)`, and whether it is `2^(B * N)` or more, using only single
