@@ -552,7 +552,7 @@ fn wide_array_and_308_digit_parsing() {
   let w76: D76 = "-0.0001234567890123456789012345678900"
     .parse()
     .expect("D76");
-  assert_eq!(w76.scale(), 35);
+  assert_eq!(w76.scale(), 34);
   assert_eq!(
     w76.as_repr().to_string(),
     "-1234567890123456789012345678900"
