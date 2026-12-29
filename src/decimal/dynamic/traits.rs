@@ -303,6 +303,32 @@ pub trait VariableScale:
   /// Returns `Some(self^exponent)` or `None` if exact exponentiation fails.
   #[must_use]
   fn checked_pow(&self, exponent: u32) -> Option<Self>;
+
+  /// Divides `self` by `rhs` and rounds the exact quotient once to `scale` under `mode`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::DivisionByZero`] if `rhs` is zero, or
+  /// [`DynamicDecimalError::OutOfRange`] if the rounded quotient at `scale` exceeds `DIGITS`
+  /// coefficient digits.
+  fn div_round(
+    &self,
+    rhs: &Self,
+    scale: i32,
+    mode: RoundingMode,
+  ) -> Result<Self, DynamicDecimalError>;
+
+  /// Returns `Some(self / rhs)` rounded once to `scale` under `mode`, or `None` on failure.
+  #[must_use]
+  fn checked_div(&self, rhs: &Self, scale: i32, mode: RoundingMode) -> Option<Self>;
+
+  /// Computes the exact quotient `self / rhs` at `scale` without rounding.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::DivisionByZero`], [`DynamicDecimalError::OutOfRange`], or
+  /// [`DynamicDecimalError::Inexact`].
+  fn div_exact_at(&self, rhs: &Self, scale: i32) -> Result<Self, DynamicDecimalError>;
 }
 
 /// An inline [`VariableScale`] decimal whose zero and one values are compile-time constants.

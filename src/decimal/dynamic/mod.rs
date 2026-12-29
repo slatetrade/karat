@@ -12,6 +12,7 @@ use crate::layout::DigitCount;
 
 mod add;
 mod digits;
+mod div;
 mod error;
 mod format;
 #[cfg(any(

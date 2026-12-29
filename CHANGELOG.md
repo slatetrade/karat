@@ -299,6 +299,8 @@ FEATURES
 - `DynamicDecimal` adds exact and single-rounded multiplication (`try_mul`, `checked_mul`,
   `mul_round`) and exact nonnegative integer powers (`try_pow`, `checked_pow`), and exposes the
   28-digit alias `karat::aliases::D28` over `i128`.
+- `DynamicDecimal` adds single-rounded and exact division at an explicit scale (`div_round`,
+  `checked_div`, and `div_exact_at`) across all storages and `RoundingMode` policies.
 
 PERFORMANCE
 

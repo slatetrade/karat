@@ -620,6 +620,26 @@ macro_rules! impl_native_dynamic {
       fn checked_pow(&self, exponent: u32) -> Option<Self> {
         Self::checked_pow(self, exponent)
       }
+
+      #[inline]
+      fn div_round(
+        &self,
+        rhs: &Self,
+        scale: i32,
+        mode: RoundingMode,
+      ) -> Result<Self, DynamicDecimalError> {
+        Self::div_round(self, rhs, scale, mode)
+      }
+
+      #[inline]
+      fn checked_div(&self, rhs: &Self, scale: i32, mode: RoundingMode) -> Option<Self> {
+        Self::checked_div(self, rhs, scale, mode)
+      }
+
+      #[inline]
+      fn div_exact_at(&self, rhs: &Self, scale: i32) -> Result<Self, DynamicDecimalError> {
+        Self::div_exact_at(self, rhs, scale)
+      }
     }
 
     impl<D> ConstVariableScale for DynamicDecimal<D, $repr>
@@ -1060,6 +1080,26 @@ macro_rules! impl_array_dynamic {
     #[inline]
     fn checked_pow(&self, exponent: u32) -> Option<Self> {
       Self::checked_pow(self, exponent)
+    }
+
+    #[inline]
+    fn div_round(
+      &self,
+      rhs: &Self,
+      scale: i32,
+      mode: RoundingMode,
+    ) -> Result<Self, DynamicDecimalError> {
+      Self::div_round(self, rhs, scale, mode)
+    }
+
+    #[inline]
+    fn checked_div(&self, rhs: &Self, scale: i32, mode: RoundingMode) -> Option<Self> {
+      Self::checked_div(self, rhs, scale, mode)
+    }
+
+    #[inline]
+    fn div_exact_at(&self, rhs: &Self, scale: i32) -> Result<Self, DynamicDecimalError> {
+      Self::div_exact_at(self, rhs, scale)
     }
   };
   (@is_signed signed) => {
