@@ -11,9 +11,8 @@ use typenum::{IsGreater, True, U1};
 
 use crate::{
   Int, Saturating, SignedFixedInteger, Uint, Wrapping,
-  integer::{saturating_int_pow, saturating_uint_pow, wrapping_int_pow, wrapping_uint_pow},
   layout::Token,
-  width::{FitsBits, IntRepr, UintRepr},
+  width::{FitsBits, IntCore, IntRepr, UintCore, UintRepr},
 };
 
 /// Implements the traits shared by [`Wrapping`] and [`Saturating`] via delegation to `T`.
@@ -423,18 +422,22 @@ where
 }
 
 /// Implements the four `Pow<u32>` value/reference combinations for a wrapper over [`Uint`] or
-/// [`Int`], as its operators are: a wrapper taken by value stores the power in its allocation.
+/// [`Int`], as its operators are: a wrapper taken by value mutates its payload in place when
+/// uniquely owned.
 macro_rules! impl_wrapper_pow {
-  ($wrapper:ident<$type:ident: $repr:ident>, $compute:ident) => {
+  ($wrapper:ident<$type:ident: $repr:ident>, $mode:expr) => {
     #[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
     impl<B: FitsBits<R>, R: $repr> Pow<u32> for $wrapper<$type<B, R>> {
       type Output = Self;
 
       #[inline]
       fn pow(mut self, rhs: u32) -> Self {
-        let power = $compute::<R>(self.0.repr.inline(Token::new()), rhs, B::U32);
-        self.0.repr.set_inline(&power, Token::new());
-        self
+        if let Some(acc) = self.0.repr.inline_mut(Token::new()) {
+          acc.pow_assign_bits(rhs, B::U32, $mode, Token::with_heap(R::HEAP));
+          self
+        } else {
+          $wrapper::<$type<B, R>>::pow(&self, rhs)
+        }
       }
     }
 
@@ -470,7 +473,7 @@ macro_rules! impl_wrapper_pow {
   };
 }
 
-impl_wrapper_pow!(Wrapping<Uint: UintRepr>, wrapping_uint_pow);
-impl_wrapper_pow!(Wrapping<Int: IntRepr>, wrapping_int_pow);
-impl_wrapper_pow!(Saturating<Uint: UintRepr>, saturating_uint_pow);
-impl_wrapper_pow!(Saturating<Int: IntRepr>, saturating_int_pow);
+impl_wrapper_pow!(Wrapping<Uint: UintRepr>, crate::int::AssignMode::Wrapping);
+impl_wrapper_pow!(Wrapping<Int: IntRepr>, crate::int::AssignMode::Wrapping);
+impl_wrapper_pow!(Saturating<Uint: UintRepr>, crate::int::AssignMode::Saturating);
+impl_wrapper_pow!(Saturating<Int: IntRepr>, crate::int::AssignMode::Saturating);

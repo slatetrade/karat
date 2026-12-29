@@ -4163,6 +4163,44 @@ macro_rules! limb_layer {
       Some(publish(&out, false, negative))
     }
 
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    struct OpenProductBody<'a, const N: usize, const SIGNED: bool> {
+      lhs: &'a [Limb; N],
+      rhs: &'a [Limb; N],
+      a: MagSlice<'a, true>,
+      b: MagSlice<'a, true>,
+      bits: u32,
+      checked: bool,
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    impl<const N: usize, const SIGNED: bool, R, P: FnOnce(&[Limb], bool, bool) -> R>
+      RegionBody<P, Option<R>> for OpenProductBody<'_, N, SIGNED>
+    {
+      #[inline]
+      #[track_caller]
+      fn run(self, work: &mut [Limb], _: Thresholds, _: usize, publish: P) -> Option<R> {
+        open_product_in::<N, SIGNED, R>(
+          self.lhs,
+          self.rhs,
+          self.a,
+          self.b,
+          self.bits,
+          self.checked,
+          work,
+          publish,
+        )
+      }
+    }
+
     /// Computes an open product (where bit lengths did not decide overflow) inside working space,
     /// lending the region to `publish` only when accepted or after overflow forwarding returns.
     #[cfg(any(
@@ -4186,8 +4224,13 @@ macro_rules! limb_layer {
         place,
         publish,
         |_, _| open_product_need(a, b, N),
-        |work, _, _, publish| {
-          open_product_in::<N, SIGNED, R>(lhs, rhs, a, b, bits, checked, work, publish)
+        OpenProductBody {
+          lhs,
+          rhs,
+          a,
+          b,
+          bits,
+          checked,
         },
       ) {
         Ok(out) => out,
@@ -4309,6 +4352,24 @@ macro_rules! limb_layer {
       *acc = out;
     }
 
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    struct MulAssignBody<'a, const N: usize, const SIGNED: bool> {
+      rhs: &'a [Limb; N],
+      bits: u32,
+      mode: $crate::int::AssignMode,
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    impl<const N: usize, const SIGNED: bool> RegionBody<&mut [Limb; N], ()>
+      for MulAssignBody<'_, N, SIGNED>
+    {
+      #[inline]
+      #[track_caller]
+      fn run(self, work: &mut [Limb], _: Thresholds, _: usize, acc: &mut [Limb; N]) {
+        mul_assign_in_work::<N, SIGNED>(acc, self.rhs, self.bits, self.mode, work);
+      }
+    }
+
     /// Multiplies `acc` by `rhs` in place under `mode`, computing in a working-space region for
     /// wide heap operands so a panicking overflow leaves `acc` unchanged and no width array is
     /// placed on the stack.
@@ -4371,7 +4432,7 @@ macro_rules! limb_layer {
           place,
           acc,
           |_, _| need,
-          |work, _, _, acc| mul_assign_in_work::<N, SIGNED>(acc, rhs, bits, mode, work),
+          MulAssignBody { rhs, bits, mode },
         ) {
           mul_assign_single::<N, SIGNED>(acc, rhs, bits, mode);
         }
@@ -6082,20 +6143,64 @@ macro_rules! limb_layer {
       const BOUND: usize = N;
     }
 
-    #[cfg(any(feature = "std", feature = "alloc"))]
-    #[inline(never)]
-    #[track_caller]
-    fn region_spill_local<Out>(need: usize, body: impl FnOnce(&mut [Limb]) -> Out) -> Out {
-      let mut local = [0; SPILL_LIMBS];
-      body(local.split_at_mut(need).0)
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    pub(crate) trait RegionBody<S, Out> {
+      #[track_caller]
+      fn run(self, work: &mut [Limb], t: Thresholds, cap: usize, state: S) -> Out;
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    pub(crate) struct PlainBody<F>(pub(crate) F);
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    impl<S, Out, F: FnOnce(&mut [Limb], Thresholds, usize, S) -> Out> RegionBody<S, Out>
+      for PlainBody<F>
+    {
+      #[inline]
+      #[track_caller]
+      fn run(self, work: &mut [Limb], t: Thresholds, cap: usize, state: S) -> Out {
+        (self.0)(work, t, cap, state)
+      }
     }
 
     #[cfg(any(feature = "std", feature = "alloc"))]
     #[inline(never)]
     #[track_caller]
-    fn region_heap<Out>(need: usize, body: impl FnOnce(&mut [Limb]) -> Out) -> Out {
+    fn region_spill_local<S, Out, B: RegionBody<S, Out>>(
+      need: usize,
+      t: Thresholds,
+      cap: usize,
+      state: S,
+      body: B,
+    ) -> Out {
+      let mut local = [0; SPILL_LIMBS];
+      body.run(local.split_at_mut(need).0, t, cap, state)
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline(never)]
+    #[track_caller]
+    fn region_heap<S, Out, B: RegionBody<S, Out>>(
+      need: usize,
+      t: Thresholds,
+      cap: usize,
+      state: S,
+      body: B,
+    ) -> Out {
       let mut work = $crate::int::work::WorkBuf::new($crate::std::vec![0; need]);
-      body(&mut work)
+      body.run(&mut work, t, cap, state)
     }
 
     #[cfg(any(
@@ -6105,9 +6210,15 @@ macro_rules! limb_layer {
     ))]
     #[inline(never)]
     #[track_caller]
-    fn region_local<Out>(need: usize, body: impl FnOnce(&mut [Limb]) -> Out) -> Out {
+    fn region_local<S, Out, B: RegionBody<S, Out>>(
+      need: usize,
+      t: Thresholds,
+      cap: usize,
+      state: S,
+      body: B,
+    ) -> Out {
       let mut local = [0; LOCAL_LIMBS];
-      body(local.split_at_mut(need).0)
+      body.run(local.split_at_mut(need).0, t, cap, state)
     }
 
     #[cfg(all(
@@ -6120,11 +6231,14 @@ macro_rules! limb_layer {
     ))]
     #[inline(never)]
     #[track_caller]
-    fn region_arrays<const N: usize, const K: usize, Out>(
-      body: impl FnOnce(&mut [Limb]) -> Out,
+    fn region_arrays<const N: usize, const K: usize, S, Out, B: RegionBody<S, Out>>(
+      t: Thresholds,
+      cap: usize,
+      state: S,
+      body: B,
     ) -> Out {
       let mut buf = [[0; N]; K];
-      body(buf.as_flattened_mut())
+      body.run(buf.as_flattened_mut(), t, cap, state)
     }
 
     #[cfg(all(
@@ -6144,83 +6258,83 @@ macro_rules! limb_layer {
       body: B,
     ) -> Result<Out, (S, B)>
     where
-      B: FnOnce(&mut [Limb], Thresholds, usize, S) -> Out,
+      B: RegionBody<S, Out>,
     {
       if const {
         (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 1
           && arrays_fit_object(1, N)
       } {
-        Ok(region_arrays::<N, 1, _>(|work| body(work, t, cap, state)))
+        Ok(region_arrays::<N, 1, _, _, _>(t, cap, state, body))
       } else if const {
         (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 3
           && arrays_fit_object(3, N)
       } {
-        Ok(region_arrays::<N, 3, _>(|work| body(work, t, cap, state)))
+        Ok(region_arrays::<N, 3, _, _, _>(t, cap, state, body))
       } else if const {
         (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 4
           && arrays_fit_object(4, N)
       } {
-        Ok(region_arrays::<N, 4, _>(|work| body(work, t, cap, state)))
+        Ok(region_arrays::<N, 4, _, _, _>(t, cap, state, body))
       } else if const {
         (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 5
           && arrays_fit_object(5, N)
       } {
-        Ok(region_arrays::<N, 5, _>(|work| body(work, t, cap, state)))
+        Ok(region_arrays::<N, 5, _, _, _>(t, cap, state, body))
       } else if const {
         (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 6
           && arrays_fit_object(6, N)
       } {
-        Ok(region_arrays::<N, 6, _>(|work| body(work, t, cap, state)))
+        Ok(region_arrays::<N, 6, _, _, _>(t, cap, state, body))
       } else if const {
         (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 7
           && arrays_fit_object(7, N)
       } {
-        Ok(region_arrays::<N, 7, _>(|work| body(work, t, cap, state)))
+        Ok(region_arrays::<N, 7, _, _, _>(t, cap, state, body))
       } else if const {
         (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 8
           && arrays_fit_object(8, N)
       } {
-        Ok(region_arrays::<N, 8, _>(|work| body(work, t, cap, state)))
+        Ok(region_arrays::<N, 8, _, _, _>(t, cap, state, body))
       } else if const {
         (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 11
           && arrays_fit_object(11, N)
       } {
-        Ok(region_arrays::<N, 11, _>(|work| body(work, t, cap, state)))
+        Ok(region_arrays::<N, 11, _, _, _>(t, cap, state, body))
       } else if const {
         (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 12
           && arrays_fit_object(12, N)
       } {
-        Ok(region_arrays::<N, 12, _>(|work| body(work, t, cap, state)))
+        Ok(region_arrays::<N, 12, _, _, _>(t, cap, state, body))
       } else if const {
         (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 13
           && arrays_fit_object(13, N)
       } {
-        Ok(region_arrays::<N, 13, _>(|work| body(work, t, cap, state)))
+        Ok(region_arrays::<N, 13, _, _, _>(t, cap, state, body))
       } else if const {
         (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 15
           && arrays_fit_object(15, N)
       } {
-        Ok(region_arrays::<N, 15, _>(|work| body(work, t, cap, state)))
+        Ok(region_arrays::<N, 15, _, _, _>(t, cap, state, body))
       } else if const {
         (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 19
           && arrays_fit_object(19, N)
       } {
-        Ok(region_arrays::<N, 19, _>(|work| body(work, t, cap, state)))
+        Ok(region_arrays::<N, 19, _, _, _>(t, cap, state, body))
       } else if const {
         (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 27
           && arrays_fit_object(27, N)
       } {
-        Ok(region_arrays::<N, 27, _>(|work| body(work, t, cap, state)))
+        Ok(region_arrays::<N, 27, _, _, _>(t, cap, state, body))
       } else if const {
         (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 43
           && arrays_fit_object(43, N)
       } {
-        Ok(region_arrays::<N, 43, _>(|work| body(work, t, cap, state)))
+        Ok(region_arrays::<N, 43, _, _, _>(t, cap, state, body))
       } else if const {
         (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 75
           && arrays_fit_object(75, N)
       } {
-        Ok(region_arrays::<N, 75, _>(|work| body(work, t, cap, state)))
+        Ok(region_arrays::<N, 75, _, _, _>(t, cap, state, body))
       } else {
         Err((state, body))
       }
@@ -6243,7 +6357,7 @@ macro_rules! limb_layer {
       body: B,
     ) -> Result<Out, S>
     where
-      B: FnOnce(&mut [Limb], Thresholds, usize, S) -> Out,
+      B: RegionBody<S, Out>,
     {
       const {
         assert!(F::BOUND <= F::ARRAYS.saturating_mul(N));
@@ -6259,9 +6373,9 @@ macro_rules! limb_layer {
         let n = need(THRESHOLDS, cap);
         if fits_allocation(n, isize::MAX as usize) {
           if n <= SPILL_LIMBS {
-            return Ok(region_spill_local(n, |work| body(work, THRESHOLDS, cap, state)));
+            return Ok(region_spill_local(n, THRESHOLDS, cap, state, body));
           }
-          return Ok(region_heap(n, |work| body(work, THRESHOLDS, cap, state)));
+          return Ok(region_heap(n, THRESHOLDS, cap, state, body));
         }
       }
       #[cfg(not(any(feature = "std", feature = "alloc")))]
@@ -6273,7 +6387,7 @@ macro_rules! limb_layer {
           if const { F::ARRAYS.saturating_mul(N) > LOCAL_LIMBS } {
             let n = need(THRESHOLDS, stack_cap);
             if n <= LOCAL_LIMBS {
-              return Ok(region_local(n, |work| body(work, THRESHOLDS, stack_cap, state)));
+              return Ok(region_local(n, THRESHOLDS, stack_cap, state, body));
             }
           }
           match try_region_arrays::<N, F, false, _, _, _>(state, THRESHOLDS, stack_cap, body) {
@@ -6295,7 +6409,7 @@ macro_rules! limb_layer {
           }
           let n = need(t, cap);
           if n <= LOCAL_LIMBS {
-            return Ok(region_local(n, |work| body(work, t, cap, state)));
+            return Ok(region_local(n, t, cap, state, body));
           }
           if plain {
             return Err(state);
@@ -6306,7 +6420,7 @@ macro_rules! limb_layer {
       if const { cfg!(target_pointer_width = "16") || F::ARRAYS.saturating_mul(N) > LOCAL_LIMBS } {
         let n = need(THRESHOLDS, 0);
         if n <= LOCAL_LIMBS {
-          return Ok(region_local(n, |work| body(work, THRESHOLDS, 0, state)));
+          return Ok(region_local(n, THRESHOLDS, 0, state, body));
         }
       }
       #[cfg(not(target_pointer_width = "16"))]
@@ -6330,7 +6444,7 @@ macro_rules! limb_layer {
       } {
         let plain = need(PLAIN, 0);
         if plain <= LOCAL_LIMBS {
-          return Ok(region_local(plain, |work| body(work, PLAIN, 0, state)));
+          return Ok(region_local(plain, PLAIN, 0, state, body));
         }
       }
       #[cfg(not(target_pointer_width = "16"))]
@@ -7466,7 +7580,7 @@ macro_rules! limb_layer {
             place,
             publish,
             |_, _| qn,
-            |work, _, _, publish| {
+            PlainBody(|work: &mut [Limb], _, _, publish| {
               let q = work.split_at_mut(qn).0;
               let (rem, _) = divide_word::<SIGNED, true, false, true>(q, a, d);
               if rem == 0 {
@@ -7474,7 +7588,7 @@ macro_rules! limb_layer {
               } else {
                 None
               }
-            },
+            }),
           ) {
             Ok(out) => out,
             Err(publish) => exact_word_single::<N, SIGNED, R>(a, d, negative, publish),
@@ -7492,7 +7606,9 @@ macro_rules! limb_layer {
             place,
             publish,
             |t, _| exact_long_need(ln, dn, carry, t),
-            |work, t, _, publish| exact_long_in::<N, SIGNED, R>(a, b, work, t, publish),
+            PlainBody(|work: &mut [Limb], t, _, publish| {
+              exact_long_in::<N, SIGNED, R>(a, b, work, t, publish)
+            }),
           ) {
             Ok(out) => out,
             Err(publish) => exact_long_single::<N, SIGNED, R>(a, b, publish),
@@ -7979,9 +8095,9 @@ macro_rules! limb_layer {
                   exact_long_need(ln, dn, carry, t)
                 }
               },
-              |work, t, _, acc| {
+              PlainBody(|work: &mut [Limb], t, _, acc| {
                 div_rem_long_assign_in::<N, SIGNED, REM, REVERSED>(acc, other, plan, work, t);
-              },
+              }),
             ) {
               div_rem_long_assign_single::<N, SIGNED, REM, REVERSED>(acc, other, plan);
             }
@@ -8338,6 +8454,100 @@ macro_rules! limb_layer {
       Some(publish(&out, false, plan.lhs.negative))
     }
 
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    struct MultipleEstimateBody<'a, const N: usize, const SIGNED: bool> {
+      a: MagSlice<'a, SIGNED>,
+      b: MagSlice<'a, SIGNED>,
+      bits: u32,
+      checked: bool,
+      rn: usize,
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    impl<
+      const N: usize,
+      const SIGNED: bool,
+      R,
+      C: FnOnce() -> R,
+      P: FnOnce(&[Limb], bool, bool) -> R,
+    > RegionBody<(C, P), Option<R>> for MultipleEstimateBody<'_, N, SIGNED>
+    {
+      #[inline]
+      #[track_caller]
+      fn run(
+        self,
+        work: &mut [Limb],
+        _: Thresholds,
+        _: usize,
+        (copy_lhs, publish): (C, P),
+      ) -> Option<R> {
+        multiple_estimate_in::<N, SIGNED, R>(
+          self.a,
+          self.b,
+          self.bits,
+          self.checked,
+          work.split_at_mut(self.rn).0,
+          copy_lhs,
+          publish,
+        )
+      }
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    struct MultipleLongBody<'a, const N: usize, const SIGNED: bool> {
+      a: MagSlice<'a, SIGNED>,
+      b: MagSlice<'a, SIGNED>,
+      bits: u32,
+      checked: bool,
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    impl<
+      const N: usize,
+      const SIGNED: bool,
+      R,
+      C: FnOnce() -> R,
+      P: FnOnce(&[Limb], bool, bool) -> R,
+    > RegionBody<(C, P), Option<R>> for MultipleLongBody<'_, N, SIGNED>
+    {
+      #[inline]
+      #[track_caller]
+      fn run(
+        self,
+        work: &mut [Limb],
+        t: Thresholds,
+        _: usize,
+        (copy_lhs, publish): (C, P),
+      ) -> Option<R> {
+        multiple_long_in::<N, SIGNED, R>(
+          self.a,
+          self.b,
+          self.bits,
+          self.checked,
+          work,
+          t,
+          copy_lhs,
+          publish,
+        )
+      }
+    }
+
     /// Computes a pending same-sign next multiple for `DivKind::{Word, Estimate, Long}` inside
     /// working space, preserving `#[track_caller]` on overflow forwarding and avoiding any result
     /// allocation before acceptance or wrap.
@@ -8383,16 +8593,12 @@ macro_rules! limb_layer {
             place,
             (copy_lhs, publish),
             |_, _| rn,
-            |work, _, _, (copy_lhs, publish)| {
-              multiple_estimate_in::<N, SIGNED, R>(
-                a,
-                b,
-                bits,
-                checked,
-                work.split_at_mut(rn).0,
-                copy_lhs,
-                publish,
-              )
+            MultipleEstimateBody {
+              a,
+              b,
+              bits,
+              checked,
+              rn,
             },
           ) {
             Ok(out) => out,
@@ -8409,8 +8615,11 @@ macro_rules! limb_layer {
             place,
             (copy_lhs, publish),
             |t, _| division_need(ln, dn, carry, true, t),
-            |work, t, _, (copy_lhs, publish)| {
-              multiple_long_in::<N, SIGNED, R>(a, b, bits, checked, work, t, copy_lhs, publish)
+            MultipleLongBody {
+              a,
+              b,
+              bits,
+              checked,
             },
           ) {
             Ok(out) => out,
@@ -13532,7 +13741,9 @@ macro_rules! limb_layer {
         place,
         publish,
         |t, _| checked_lcm_region_need(a, b, N - at, t),
-        |work, t, _, publish| checked_lcm_region_in::<N, SIGNED, R>(a, b, at, bits, work, t, publish),
+        PlainBody(|work: &mut [Limb], t, _, publish| {
+          checked_lcm_region_in::<N, SIGNED, R>(a, b, at, bits, work, t, publish)
+        }),
       ) {
         Ok(out) => out,
         Err(publish) => checked_lcm_region_single::<N, SIGNED, R>(a, b, at, bits, publish),
@@ -16103,6 +16314,7 @@ macro_rules! limb_layer {
       feature = "alloc",
       all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
+    #[track_caller]
     fn open_pow_in<const N: usize, const SIGNED: bool, R>(
       a: MagSlice<'_, true>,
       exp: u32,
@@ -16159,6 +16371,7 @@ macro_rules! limb_layer {
       all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
     #[inline(never)]
+    #[track_caller]
     fn open_pow_single<const N: usize, const SIGNED: bool, R>(
       a: MagSlice<'_, true>,
       exp: u32,
@@ -16179,6 +16392,33 @@ macro_rules! limb_layer {
       Some(publish(&out))
     }
 
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    struct OpenPowBody<'a, const N: usize, const SIGNED: bool> {
+      a: MagSlice<'a, true>,
+      exp: u32,
+      bits: u32,
+      checked: bool,
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    impl<const N: usize, const SIGNED: bool, R, P: FnOnce(&[Limb]) -> R> RegionBody<P, Option<R>>
+      for OpenPowBody<'_, N, SIGNED>
+    {
+      #[inline]
+      #[track_caller]
+      fn run(self, work: &mut [Limb], t: Thresholds, _: usize, publish: P) -> Option<R> {
+        open_pow_in::<N, SIGNED, R>(self.a, self.exp, self.bits, self.checked, work, t, publish)
+      }
+    }
+
     /// Computes an open power (where bit lengths did not decide overflow) inside working space,
     /// lending the finalized limbs to `publish` only when accepted or after overflow forwarding.
     #[cfg(any(
@@ -16187,6 +16427,7 @@ macro_rules! limb_layer {
       all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
     #[inline]
+    #[track_caller]
     pub(crate) fn open_power_at_with<const N: usize, const SIGNED: bool, R>(
       base: &[Limb; N],
       exp: u32,
@@ -16200,7 +16441,12 @@ macro_rules! limb_layer {
         place,
         publish,
         |t, _| open_pow_need(a, exp, N, t),
-        |work, t, _, publish| open_pow_in::<N, SIGNED, R>(a, exp, bits, checked, work, t, publish),
+        OpenPowBody {
+          a,
+          exp,
+          bits,
+          checked,
+        },
       ) {
         Ok(out) => out,
         Err(publish) => open_pow_single::<N, SIGNED, R>(a, exp, bits, checked, publish),
@@ -16269,6 +16515,24 @@ macro_rules! limb_layer {
         $crate::integer::arithmetic::overflow::forward_pow();
       }
       *acc = out;
+    }
+
+    #[cfg(all(feature = "num-traits", any(feature = "std", feature = "alloc")))]
+    struct PowAssignBody<const N: usize, const SIGNED: bool> {
+      exp: u32,
+      bits: u32,
+      mode: $crate::int::AssignMode,
+    }
+
+    #[cfg(all(feature = "num-traits", any(feature = "std", feature = "alloc")))]
+    impl<const N: usize, const SIGNED: bool> RegionBody<&mut [Limb; N], ()>
+      for PowAssignBody<N, SIGNED>
+    {
+      #[inline]
+      #[track_caller]
+      fn run(self, work: &mut [Limb], t: Thresholds, _: usize, acc: &mut [Limb; N]) {
+        pow_assign_in_work::<N, SIGNED>(acc, self.exp, self.bits, self.mode, work, t);
+      }
     }
 
     /// Raises `acc` to `exp` in place under `mode`, computing in working space for wide heap
@@ -16376,7 +16640,7 @@ macro_rules! limb_layer {
               base.saturating_add(a_len)
             })
           },
-          |work, t, _, acc| pow_assign_in_work::<N, SIGNED>(acc, exp, bits, mode, work, t),
+          PowAssignBody { exp, bits, mode },
         ) {
           pow_assign_single::<N, SIGNED>(acc, exp, bits, mode);
         }
@@ -20939,7 +21203,9 @@ macro_rules! limb_layer {
           place,
           publish,
           |t, _| inv_mod_region_need(value.len(), modulus.len(), t),
-          |work, t, _, publish| inv_mod_region_in::<N, SIGNED, R>(value, modulus, work, t, publish),
+          PlainBody(|work: &mut [Limb], t, _, publish| {
+            inv_mod_region_in::<N, SIGNED, R>(value, modulus, work, t, publish)
+          }),
         ) {
           Ok(out) => out,
           Err(publish) => inv_mod_region_single::<N, SIGNED, R>(value, modulus, publish),
@@ -24742,9 +25008,9 @@ macro_rules! limb_layer {
           place,
           publish,
           |t, cap| lm.saturating_add(pow_mod_need(base, exp, modulus, (t_bits, cap), t)),
-          |work, t, cap, publish| {
+          $unsigned::PlainBody(|work: &mut [Limb], t, cap, publish| {
             pow_mod_neg_region_in::<N, R>(base, exp, modulus, (t_bits, cap), work, t, publish)
-          },
+          }),
         ) {
           Ok(out) => out,
           Err(publish) => pow_mod_neg_single::<N, R>(base, exp, modulus, publish),

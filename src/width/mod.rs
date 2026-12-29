@@ -436,9 +436,9 @@ mod sealed {
     /// otherwise in a new allocation, which replaces the storage.
     fn set_inline(&mut self, value: &Self::Inline, token: Token);
 
-    /// Mutates the value's inline payload in place when this storage owns it uniquely (native
+    /// Mutably borrows the value's inline payload when this storage owns it uniquely (native
     /// integers, arrays of limbs, and `Box`), returning `None` for shared heap pointers.
-    fn update<T>(&mut self, body: impl FnOnce(&mut Self::Inline) -> T, token: Token) -> Option<T>;
+    fn inline_mut(&mut self, token: Token) -> Option<&mut Self::Inline>;
 
     /// Mutates a non-zero value's inline payload in place when this storage owns it uniquely,
     /// returning `None` for shared heap pointers. The caller preserves the non-zero invariant.
@@ -1156,6 +1156,7 @@ mod sealed {
 
     /// `self^exp`, forwarding overflow via `overflow::forward_pow` before allocating a result.
     #[inline]
+    #[track_caller]
     fn forward_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Self {
       let (value, overflow) = self.overflowing_pow_bits(exp, bits, token);
       if overflow {
@@ -1538,9 +1539,9 @@ mod sealed {
     /// Stores the value `value`, as for [`UintCore::set_inline`].
     fn set_inline(&mut self, value: &Self::Inline, token: Token);
 
-    /// Mutates the value's inline payload in place when this storage owns it uniquely, returning
+    /// Mutably borrows the value's inline payload when this storage owns it uniquely, returning
     /// `None` for shared heap pointers.
-    fn update<T>(&mut self, body: impl FnOnce(&mut Self::Inline) -> T, token: Token) -> Option<T>;
+    fn inline_mut(&mut self, token: Token) -> Option<&mut Self::Inline>;
 
     /// Mutates a non-zero value's inline payload in place when this storage owns it uniquely,
     /// returning `None` for shared heap pointers. The caller preserves the non-zero invariant.
@@ -2249,6 +2250,7 @@ mod sealed {
 
     /// `self^exp`, forwarding overflow via `overflow::forward_pow` before allocating a result.
     #[inline]
+    #[track_caller]
     fn forward_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Self {
       let (value, overflow) = self.overflowing_pow_bits(exp, bits, token);
       if overflow {
@@ -2928,8 +2930,8 @@ macro_rules! array_storage {
       }
 
       #[inline(always)]
-      fn update<T>(&mut self, body: impl FnOnce(&mut Self) -> T, _: Token) -> Option<T> {
-        Some(body(self))
+      fn inline_mut(&mut self, _: Token) -> Option<&mut Self> {
+        Some(self)
       }
 
       #[inline(always)]
@@ -3864,8 +3866,8 @@ macro_rules! array_storage {
       }
 
       #[inline(always)]
-      fn update<T>(&mut self, body: impl FnOnce(&mut Self) -> T, _: Token) -> Option<T> {
-        Some(body(self))
+      fn inline_mut(&mut self, _: Token) -> Option<&mut Self> {
+        Some(self)
       }
 
       #[inline(always)]
@@ -4863,8 +4865,8 @@ macro_rules! native_storage {
       }
 
       #[inline(always)]
-      fn update<T>(&mut self, body: impl FnOnce(&mut Self) -> T, _: Token) -> Option<T> {
-        Some(body(self))
+      fn inline_mut(&mut self, _: Token) -> Option<&mut Self> {
+        Some(self)
       }
 
       #[inline]
@@ -5588,8 +5590,8 @@ macro_rules! native_storage {
       }
 
       #[inline(always)]
-      fn update<T>(&mut self, body: impl FnOnce(&mut Self) -> T, _: Token) -> Option<T> {
-        Some(body(self))
+      fn inline_mut(&mut self, _: Token) -> Option<&mut Self> {
+        Some(self)
       }
 
       #[inline]

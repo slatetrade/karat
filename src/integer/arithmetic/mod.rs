@@ -2230,18 +2230,23 @@ pub(crate) mod domain {
 /// stores the result after `$forward`, so that a panic builds nothing and leaves the target of an
 /// assignment unchanged, as for the native integers.
 macro_rules! binary_operator {
-  // The value of `$primitive` on the inline storages that `$lhs` and `$rhs` lend, at `$bits` bits,
-  // with working-space placement from `$heap`, after the overflow, which `$forward` repeats.
-  (@compute $lhs:expr, $rhs:expr, $bits:expr, $heap:expr, $primitive:ident, $forward:ident) => {{
-    let (value, overflow) =
-      $lhs
-        .inline(Token::new())
-        .$primitive($rhs.inline(Token::new()), $bits, Token::with_heap($heap));
-    if overflow {
-      overflow::$forward();
-    }
-    value
-  }};
+  (@step $acc:ident, $other:expr, $bits:expr, $heap:expr, add) => {
+    $acc.forward_add_assign($other, $bits, Token::new());
+  };
+  (@step $acc:ident, $other:expr, $bits:expr, $heap:expr, sub) => {
+    $acc.forward_sub_assign($other, $bits, Token::new());
+  };
+  (@step $acc:ident, $other:expr, $bits:expr, $heap:expr, rsub) => {
+    $acc.forward_rsub_assign($other, $bits, Token::new());
+  };
+  (@step $acc:ident, $other:expr, $bits:expr, $heap:expr, mul) => {
+    $acc.mul_assign_bits(
+      $other,
+      $bits,
+      $crate::int::AssignMode::Forward,
+      Token::with_heap($heap),
+    );
+  };
   (@ref_op $type:ident, $r:ty, $lhs:expr, $rhs:expr, $bits:expr, $primitive:ident, $forward:ident,
     checked: $checked:ident) => {{
     if const { <$r>::HEAP } {
@@ -2251,8 +2256,14 @@ macro_rules! binary_operator {
       overflow::$forward();
       return $type::wrap($lhs.repr.$primitive(&$rhs.repr, $bits, Token::with_heap(true)).0);
     }
-    let value =
-      binary_operator!(@compute $lhs.repr, $rhs.repr, $bits, <$r>::HEAP, $primitive, $forward);
+    let (value, overflow) = $lhs.repr.inline(Token::new()).$primitive(
+      $rhs.repr.inline(Token::new()),
+      $bits,
+      Token::with_heap(<$r>::HEAP),
+    );
+    if overflow {
+      overflow::$forward();
+    }
     $type::wrap(<$r>::from_inline(&value, Token::new()))
   }};
   (@ref_op $type:ident, $r:ty, $lhs:expr, $rhs:expr, $bits:expr, $primitive:ident, $forward:ident,
@@ -2260,14 +2271,21 @@ macro_rules! binary_operator {
     if const { <$r>::HEAP } {
       return $type::wrap($lhs.repr.$forward_op(&$rhs.repr, $bits, Token::with_heap(true)));
     }
-    let value =
-      binary_operator!(@compute $lhs.repr, $rhs.repr, $bits, <$r>::HEAP, $primitive, $forward);
+    let (value, overflow) = $lhs.repr.inline(Token::new()).$primitive(
+      $rhs.repr.inline(Token::new()),
+      $bits,
+      Token::with_heap(<$r>::HEAP),
+    );
+    if overflow {
+      overflow::$forward();
+    }
     $type::wrap(<$r>::from_inline(&value, Token::new()))
   }};
   (
     $type:ident: $repr:ident, $repr_mut:ident;
     $op:ident $method:ident,
     $assign:ident $assign_method:ident,
+    $step:ident, $rstep:ident,
     $primitive:ident, $forward:ident, $ref_kind:ident: $ref_fn:ident
   ) => {
     impl<B: FitsBits<R>, R: $repr> $op for $type<B, R> {
@@ -2276,11 +2294,12 @@ macro_rules! binary_operator {
       #[inline]
       #[track_caller]
       fn $method(mut self, rhs: Self) -> Self {
-        let value = binary_operator!(
-          @compute self.repr, rhs.repr, Self::BITS, R::HEAP, $primitive, $forward
-        );
-        self.repr.set_inline(&value, Token::new());
-        self
+        if let Some(acc) = self.repr.inline_mut(Token::new()) {
+          binary_operator!(@step acc, rhs.repr.inline(Token::new()), Self::BITS, R::HEAP, $step);
+          self
+        } else {
+          $op::$method(&self, &rhs)
+        }
       }
     }
 
@@ -2290,11 +2309,12 @@ macro_rules! binary_operator {
       #[inline]
       #[track_caller]
       fn $method(mut self, rhs: &Self) -> Self {
-        let value = binary_operator!(
-          @compute self.repr, rhs.repr, Self::BITS, R::HEAP, $primitive, $forward
-        );
-        self.repr.set_inline(&value, Token::new());
-        self
+        if let Some(acc) = self.repr.inline_mut(Token::new()) {
+          binary_operator!(@step acc, rhs.repr.inline(Token::new()), Self::BITS, R::HEAP, $step);
+          self
+        } else {
+          $op::$method(&self, rhs)
+        }
       }
     }
 
@@ -2305,10 +2325,12 @@ macro_rules! binary_operator {
       #[track_caller]
       fn $method(self, mut rhs: $type<B, R>) -> $type<B, R> {
         let bits = $type::<B, R>::BITS;
-        let value =
-          binary_operator!(@compute self.repr, rhs.repr, bits, R::HEAP, $primitive, $forward);
-        rhs.repr.set_inline(&value, Token::new());
-        rhs
+        if let Some(acc) = rhs.repr.inline_mut(Token::new()) {
+          binary_operator!(@step acc, self.repr.inline(Token::new()), bits, R::HEAP, $rstep);
+          rhs
+        } else {
+          $op::$method(self, &rhs)
+        }
       }
     }
 
@@ -2337,10 +2359,9 @@ macro_rules! binary_operator {
       #[inline]
       #[track_caller]
       fn $assign_method(&mut self, rhs: &Self) {
-        let value = binary_operator!(
-          @compute self.repr, rhs.repr, Self::BITS, R::HEAP, $primitive, $forward
-        );
-        self.repr.set_inline(&value, Token::new());
+        if let Some(acc) = self.repr.inline_mut(Token::new()) {
+          binary_operator!(@step acc, rhs.repr.inline(Token::new()), Self::BITS, R::HEAP, $step);
+        }
       }
     }
   };
@@ -2348,51 +2369,41 @@ macro_rules! binary_operator {
 
 binary_operator!(
   Uint: UintRepr, UintReprMut;
-  Add add, AddAssign add_assign, overflowing_add_bits, forward_add, checked: checked_add_bits
+  Add add, AddAssign add_assign, add, add, overflowing_add_bits, forward_add, checked: checked_add_bits
 );
 binary_operator!(
   Uint: UintRepr, UintReprMut;
-  Sub sub, SubAssign sub_assign, overflowing_sub_bits, forward_sub, checked: checked_sub_bits
+  Sub sub, SubAssign sub_assign, sub, rsub, overflowing_sub_bits, forward_sub, checked: checked_sub_bits
 );
 binary_operator!(
   Uint: UintRepr, UintReprMut;
-  Mul mul, MulAssign mul_assign, overflowing_mul_bits, forward_mul, forward_op: forward_mul_bits
+  Mul mul, MulAssign mul_assign, mul, mul, overflowing_mul_bits, forward_mul, forward_op: forward_mul_bits
 );
 binary_operator!(
   Int: IntRepr, IntReprMut;
-  Add add, AddAssign add_assign, overflowing_add_bits, forward_add, checked: checked_add_bits
+  Add add, AddAssign add_assign, add, add, overflowing_add_bits, forward_add, checked: checked_add_bits
 );
 binary_operator!(
   Int: IntRepr, IntReprMut;
-  Sub sub, SubAssign sub_assign, overflowing_sub_bits, forward_sub, checked: checked_sub_bits
+  Sub sub, SubAssign sub_assign, sub, rsub, overflowing_sub_bits, forward_sub, checked: checked_sub_bits
 );
 binary_operator!(
   Int: IntRepr, IntReprMut;
-  Mul mul, MulAssign mul_assign, overflowing_mul_bits, forward_mul, forward_op: forward_mul_bits
+  Mul mul, MulAssign mul_assign, mul, mul, overflowing_mul_bits, forward_mul, forward_op: forward_mul_bits
 );
 
 /// Implements the division operator `$op`, `/` or `%`, in its four forms of values and references,
 /// and its compound assignment `$assign` for a value and a reference: as for the native integers, a
 /// zero divisor and an overflow panic whatever the `overflow-checks` setting, and nothing wraps.
 /// The form on two references is the strict method `$strict` of the same operation, for every
-/// storage, `$repr`. The other forms compute the requested part on the inline operands and
-/// only overwrite the owned operand or assignment target after all domain checks.
+/// storage, `$repr`. The other forms mutate a uniquely owned operand or assignment target in place
+/// after all domain checks, and delegate shared pointers to the borrowed form.
 macro_rules! division_operator {
-  (@part $lhs:expr, $rhs:expr, $bits:expr, $heap:expr,
-    $part:ident, $by_zero:ident, $overflow:ident) => {
-    match $lhs.inline(Token::new()).$part(
-      $rhs.inline(Token::new()), $bits, $crate::int::DivMode::Truncate, Token::with_heap($heap),
-    ) {
-      Ok(value) => value,
-      Err($crate::int::DivError::Overflow) => overflow::$overflow(),
-      Err($crate::int::DivError::Zero) => domain::$by_zero(),
-    }
-  };
   (
     $type:ident: $repr:ident, $repr_mut:ident;
     $op:ident $method:ident,
     $assign:ident $assign_method:ident,
-    $strict:ident; $part:ident, $by_zero:ident, $overflow:ident
+    $strict:ident; $assign_fn:ident, $rassign_fn:ident
   ) => {
     impl<B: FitsBits<R>, R: $repr> $op for $type<B, R> {
       type Output = Self;
@@ -2400,11 +2411,17 @@ macro_rules! division_operator {
       #[inline]
       #[track_caller]
       fn $method(mut self, rhs: Self) -> Self {
-        let value = division_operator!(
-          @part self.repr, rhs.repr, Self::BITS, R::HEAP, $part, $by_zero, $overflow
-        );
-        self.repr.set_inline(&value, Token::new());
-        self
+        if let Some(acc) = self.repr.inline_mut(Token::new()) {
+          acc.$assign_fn(
+            rhs.repr.inline(Token::new()),
+            Self::BITS,
+            $crate::int::AssignMode::Forward,
+            Token::with_heap(R::HEAP),
+          );
+          self
+        } else {
+          $op::$method(&self, &rhs)
+        }
       }
     }
 
@@ -2414,11 +2431,17 @@ macro_rules! division_operator {
       #[inline]
       #[track_caller]
       fn $method(mut self, rhs: &Self) -> Self {
-        let value = division_operator!(
-          @part self.repr, rhs.repr, Self::BITS, R::HEAP, $part, $by_zero, $overflow
-        );
-        self.repr.set_inline(&value, Token::new());
-        self
+        if let Some(acc) = self.repr.inline_mut(Token::new()) {
+          acc.$assign_fn(
+            rhs.repr.inline(Token::new()),
+            Self::BITS,
+            $crate::int::AssignMode::Forward,
+            Token::with_heap(R::HEAP),
+          );
+          self
+        } else {
+          $op::$method(&self, rhs)
+        }
       }
     }
 
@@ -2429,11 +2452,17 @@ macro_rules! division_operator {
       #[track_caller]
       fn $method(self, mut rhs: $type<B, R>) -> $type<B, R> {
         let bits = $type::<B, R>::BITS;
-        let value = division_operator!(
-          @part self.repr, rhs.repr, bits, R::HEAP, $part, $by_zero, $overflow
-        );
-        rhs.repr.set_inline(&value, Token::new());
-        rhs
+        if let Some(acc) = rhs.repr.inline_mut(Token::new()) {
+          acc.$rassign_fn(
+            self.repr.inline(Token::new()),
+            bits,
+            $crate::int::AssignMode::Forward,
+            Token::with_heap(R::HEAP),
+          );
+          rhs
+        } else {
+          $op::$method(self, &rhs)
+        }
       }
     }
 
@@ -2459,10 +2488,14 @@ macro_rules! division_operator {
       #[inline]
       #[track_caller]
       fn $assign_method(&mut self, rhs: &Self) {
-        let value = division_operator!(
-          @part self.repr, rhs.repr, Self::BITS, R::HEAP, $part, $by_zero, $overflow
-        );
-        self.repr.set_inline(&value, Token::new());
+        if let Some(acc) = self.repr.inline_mut(Token::new()) {
+          acc.$assign_fn(
+            rhs.repr.inline(Token::new()),
+            Self::BITS,
+            $crate::int::AssignMode::Forward,
+            Token::with_heap(R::HEAP),
+          );
+        }
       }
     }
   };
@@ -2470,39 +2503,35 @@ macro_rules! division_operator {
 
 division_operator!(
   Uint: UintRepr, UintReprMut;
-  Div div, DivAssign div_assign, strict_div; quotient_bits, div_by_zero, div
+  Div div, DivAssign div_assign, strict_div; div_assign_bits, rdiv_assign_bits
 );
 division_operator!(
   Uint: UintRepr, UintReprMut;
-  Rem rem, RemAssign rem_assign, strict_rem; remainder_bits, rem_by_zero, rem
+  Rem rem, RemAssign rem_assign, strict_rem; rem_assign_bits, rrem_assign_bits
 );
 division_operator!(
   Int: IntRepr, IntReprMut;
-  Div div, DivAssign div_assign, strict_div; quotient_bits, div_by_zero, div
+  Div div, DivAssign div_assign, strict_div; div_assign_bits, rdiv_assign_bits
 );
 division_operator!(
   Int: IntRepr, IntReprMut;
-  Rem rem, RemAssign rem_assign, strict_rem; remainder_bits, rem_by_zero, rem
+  Rem rem, RemAssign rem_assign, strict_rem; rem_assign_bits, rrem_assign_bits
 );
 
-// As for the binary operators, the negation computes on the inline storage that its operand lends
-// and repeats an overflow; the negation of a reference then allocates the result, and the negation
-// of a value stores it in that value.
+// As for the binary operators, negation mutates a uniquely owned operand in place after checking
+// overflow and delegates shared pointers to the borrowed form.
 impl<B: FitsBits<R>, R: IntRepr> Neg for Int<B, R> {
   type Output = Self;
 
   #[inline]
   #[track_caller]
   fn neg(mut self) -> Self {
-    let (value, overflow) = self
-      .repr
-      .inline(Token::new())
-      .overflowing_neg_bits(Self::BITS, Token::new());
-    if overflow {
-      overflow::forward_neg();
+    if let Some(acc) = self.repr.inline_mut(Token::new()) {
+      acc.forward_neg_assign(Self::BITS, Token::new());
+      self
+    } else {
+      -&self
     }
-    self.repr.set_inline(&value, Token::new());
-    self
   }
 }
 

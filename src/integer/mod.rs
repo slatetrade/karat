@@ -35,10 +35,6 @@ pub use traits::{
   UnsignedFixedInteger, UnsignedMath, UnsignedNonZero, WrappingOps,
 };
 pub use wrappers::{Saturating, Wrapping};
-#[cfg(feature = "num-traits")]
-pub(crate) use wrappers::{
-  saturating_int_pow, saturating_uint_pow, wrapping_int_pow, wrapping_uint_pow,
-};
 
 use typenum::{IsGreater, IsNotEqual, NonZero, True, U1};
 

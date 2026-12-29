@@ -634,22 +634,21 @@ macro_rules! bitwise_table {
 /// combine them in the same way and store the result in their target. Nothing overflows, so
 /// nothing panics, and as for the native integers the methods are not `#[track_caller]`.
 macro_rules! bit_operator {
-  // `$primitive` of the inline storages that `$lhs` and `$rhs` lend.
-  (@combine $lhs:expr, $rhs:expr, $primitive:ident) => {
-    $lhs.inline(Token::new()).$primitive($rhs.inline(Token::new()), Token::new())
-  };
   (
     $type:ident: $repr:ident, $repr_mut:ident;
-    $op:ident $method:ident, $assign:ident $assign_method:ident, $primitive:ident
+    $op:ident $method:ident, $assign:ident $assign_method:ident, $primitive:ident, $assign_prim:ident
   ) => {
     impl<B: FitsBits<R>, R: $repr> $op for $type<B, R> {
       type Output = Self;
 
       #[inline]
       fn $method(mut self, rhs: Self) -> Self {
-        let value = bit_operator!(@combine self.repr, rhs.repr, $primitive);
-        self.repr.set_inline(&value, Token::new());
-        self
+        if let Some(acc) = self.repr.inline_mut(Token::new()) {
+          acc.$assign_prim(rhs.repr.inline(Token::new()), Token::new());
+          self
+        } else {
+          $op::$method(&self, &rhs)
+        }
       }
     }
 
@@ -658,9 +657,12 @@ macro_rules! bit_operator {
 
       #[inline]
       fn $method(mut self, rhs: &Self) -> Self {
-        let value = bit_operator!(@combine self.repr, rhs.repr, $primitive);
-        self.repr.set_inline(&value, Token::new());
-        self
+        if let Some(acc) = self.repr.inline_mut(Token::new()) {
+          acc.$assign_prim(rhs.repr.inline(Token::new()), Token::new());
+          self
+        } else {
+          $op::$method(&self, rhs)
+        }
       }
     }
 
@@ -669,9 +671,12 @@ macro_rules! bit_operator {
 
       #[inline]
       fn $method(self, mut rhs: $type<B, R>) -> $type<B, R> {
-        let value = bit_operator!(@combine self.repr, rhs.repr, $primitive);
-        rhs.repr.set_inline(&value, Token::new());
-        rhs
+        if let Some(acc) = rhs.repr.inline_mut(Token::new()) {
+          acc.$assign_prim(self.repr.inline(Token::new()), Token::new());
+          rhs
+        } else {
+          $op::$method(self, &rhs)
+        }
       }
     }
 
@@ -694,8 +699,9 @@ macro_rules! bit_operator {
     impl<B: FitsBits<R>, R: $repr_mut> $assign<&$type<B, R>> for $type<B, R> {
       #[inline]
       fn $assign_method(&mut self, rhs: &Self) {
-        let value = bit_operator!(@combine self.repr, rhs.repr, $primitive);
-        self.repr.set_inline(&value, Token::new());
+        if let Some(acc) = self.repr.inline_mut(Token::new()) {
+          acc.$assign_prim(rhs.repr.inline(Token::new()), Token::new());
+        }
       }
     }
   };
@@ -703,31 +709,31 @@ macro_rules! bit_operator {
 
 bit_operator!(
   Uint: UintRepr, UintReprMut;
-  BitAnd bitand, BitAndAssign bitand_assign, and
+  BitAnd bitand, BitAndAssign bitand_assign, and, and_assign
 );
 bit_operator!(
   Uint: UintRepr, UintReprMut;
-  BitOr bitor, BitOrAssign bitor_assign, or
+  BitOr bitor, BitOrAssign bitor_assign, or, or_assign
 );
 bit_operator!(
   Uint: UintRepr, UintReprMut;
-  BitXor bitxor, BitXorAssign bitxor_assign, xor
+  BitXor bitxor, BitXorAssign bitxor_assign, xor, xor_assign
 );
 bit_operator!(
   Int: IntRepr, IntReprMut;
-  BitAnd bitand, BitAndAssign bitand_assign, and
+  BitAnd bitand, BitAndAssign bitand_assign, and, and_assign
 );
 bit_operator!(
   Int: IntRepr, IntReprMut;
-  BitOr bitor, BitOrAssign bitor_assign, or
+  BitOr bitor, BitOrAssign bitor_assign, or, or_assign
 );
 bit_operator!(
   Int: IntRepr, IntReprMut;
-  BitXor bitxor, BitXorAssign bitxor_assign, xor
+  BitXor bitxor, BitXorAssign bitxor_assign, xor, xor_assign
 );
 
-/// Implements `!` for a reference, with the sealed storage method `not_bits`, and for a value, on
-/// the inline storage that it lends, which then stores the result, for every storage, `$repr`.
+/// Implements `!` for a reference, with the sealed storage method `not_bits`, and for a value in
+/// place on uniquely owned storages, for every storage, `$repr`.
 macro_rules! not_operator {
   ($type:ident: $repr:ident) => {
     impl<B: FitsBits<R>, R: $repr> Not for $type<B, R> {
@@ -735,12 +741,12 @@ macro_rules! not_operator {
 
       #[inline]
       fn not(mut self) -> Self {
-        let value = self
-          .repr
-          .inline(Token::new())
-          .not_bits(Self::BITS, Token::new());
-        self.repr.set_inline(&value, Token::new());
-        self
+        if let Some(acc) = self.repr.inline_mut(Token::new()) {
+          acc.not_assign_bits(Self::BITS, Token::new());
+          self
+        } else {
+          !&self
+        }
       }
     }
 
@@ -798,22 +804,9 @@ const fn signed_amount(rhs: i128, bits: u32) -> (u32, bool) {
 /// result. The store comes after the shift, so that a panic leaves the target of an assignment
 /// unchanged. Each form reports its caller, as the native operators do.
 macro_rules! shift_operator {
-  // The inline storage that `$repr` lends shifted by `$rhs`, converted to `$wide` and taken modulo
-  // `$bits` by `$reduce`, with the sealed storage method `$row`: an amount that is negative or
-  // `$bits` or more first repeats the overflow of a native shift with `$forward`.
-  (
-    @shifted $repr:expr, $rhs:expr, $reduce:ident as $wide:ty, $bits:expr, $row:ident,
-    $forward:ident
-  ) => {{
-    let (amount, overflow) = $reduce($rhs as $wide, $bits);
-    if overflow {
-      overflow::$forward();
-    }
-    $repr.inline(Token::new()).$row(amount, $bits, Token::new()).0
-  }};
   (
     $type:ident: $repr:ident, $repr_mut:ident;
-    $op:ident $method:ident, $assign:ident $assign_method:ident, $wrapping:ident, $row:ident,
+    $op:ident $method:ident, $assign:ident $assign_method:ident, $wrapping:ident, $assign_row:ident,
     $forward:ident;
     $reduce:ident as $wide:ty: $($amount:ty),+ $(,)?
   ) => {$(
@@ -847,10 +840,16 @@ macro_rules! shift_operator {
       #[inline]
       #[track_caller]
       fn $method(mut self, rhs: $amount) -> Self {
-        let value =
-          shift_operator!(@shifted self.repr, rhs, $reduce as $wide, Self::BITS, $row, $forward);
-        self.repr.set_inline(&value, Token::new());
-        self
+        let (amount, overflow) = $reduce(rhs as $wide, Self::BITS);
+        if overflow {
+          overflow::$forward();
+        }
+        if let Some(acc) = self.repr.inline_mut(Token::new()) {
+          acc.$assign_row(amount, Self::BITS, Token::new());
+          self
+        } else {
+          WrappingOps::$wrapping(&self, amount)
+        }
       }
     }
 
@@ -868,9 +867,13 @@ macro_rules! shift_operator {
       #[inline]
       #[track_caller]
       fn $assign_method(&mut self, rhs: $amount) {
-        let value =
-          shift_operator!(@shifted self.repr, rhs, $reduce as $wide, Self::BITS, $row, $forward);
-        self.repr.set_inline(&value, Token::new());
+        let (amount, overflow) = $reduce(rhs as $wide, Self::BITS);
+        if overflow {
+          overflow::$forward();
+        }
+        if let Some(acc) = self.repr.inline_mut(Token::new()) {
+          acc.$assign_row(amount, Self::BITS, Token::new());
+        }
       }
     }
 
@@ -890,22 +893,22 @@ macro_rules! shift_operators {
   ($type:ident: $repr:ident, $repr_mut:ident) => {
     shift_operator!(
       $type: $repr, $repr_mut;
-      Shl shl, ShlAssign shl_assign, wrapping_shl, overflowing_shl_bits, forward_shl;
+      Shl shl, ShlAssign shl_assign, wrapping_shl, shift_left_assign_bits, forward_shl;
       unsigned_amount as u128: u8, u16, u32, u64, u128, usize
     );
     shift_operator!(
       $type: $repr, $repr_mut;
-      Shl shl, ShlAssign shl_assign, wrapping_shl, overflowing_shl_bits, forward_shl;
+      Shl shl, ShlAssign shl_assign, wrapping_shl, shift_left_assign_bits, forward_shl;
       signed_amount as i128: i8, i16, i32, i64, i128, isize
     );
     shift_operator!(
       $type: $repr, $repr_mut;
-      Shr shr, ShrAssign shr_assign, wrapping_shr, overflowing_shr_bits, forward_shr;
+      Shr shr, ShrAssign shr_assign, wrapping_shr, shift_right_assign_bits, forward_shr;
       unsigned_amount as u128: u8, u16, u32, u64, u128, usize
     );
     shift_operator!(
       $type: $repr, $repr_mut;
-      Shr shr, ShrAssign shr_assign, wrapping_shr, overflowing_shr_bits, forward_shr;
+      Shr shr, ShrAssign shr_assign, wrapping_shr, shift_right_assign_bits, forward_shr;
       signed_amount as i128: i8, i16, i32, i64, i128, isize
     );
   };

@@ -109,6 +109,7 @@ pub trait ArrayLimb: Copy {
     bits: u32,
   ) -> PowerDecision;
   /// Computes an open power inside working space and lends the finalized limbs to `publish`.
+  #[track_caller]
   fn open_power_at_with<const N: usize, const SIGNED: bool, R>(
     base: &[Self; N],
     exp: u32,
@@ -539,6 +540,7 @@ macro_rules! array_limbs {
       }
 
       #[inline]
+      #[track_caller]
       fn open_power_at_with<const N: usize, const SIGNED: bool, R>(
         base: &[Self; N],
         exp: u32,
@@ -1768,6 +1770,7 @@ macro_rules! heap_rows {
     }
 
     #[inline]
+    #[track_caller]
     fn forward_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Self {
       heap_storage!(@short_late {
         let (value, overflow) =
@@ -3463,8 +3466,8 @@ macro_rules! heap_storage {
     }
 
     #[inline(always)]
-    fn update<T>(&mut self, body: impl FnOnce(&mut [L; N]) -> T, _: Token) -> Option<T> {
-      Some(body(BorrowMut::<[L; N]>::borrow_mut(self)))
+    fn inline_mut(&mut self, _: Token) -> Option<&mut [L; N]> {
+      Some(BorrowMut::<[L; N]>::borrow_mut(self))
     }
 
     #[inline(always)]
@@ -3485,7 +3488,7 @@ macro_rules! heap_storage {
     }
 
     #[inline(always)]
-    fn update<T>(&mut self, _: impl FnOnce(&mut [L; N]) -> T, _: Token) -> Option<T> {
+    fn inline_mut(&mut self, _: Token) -> Option<&mut [L; N]> {
       None
     }
 

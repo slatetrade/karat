@@ -320,17 +320,19 @@ macro_rules! impl_integer_common {
       /// Panics if the power is outside the range of the type and `overflow-checks` is on, and
       /// wraps otherwise, as [`IntegerMath::pow`] does.
       #[inline]
+      #[track_caller]
       fn pow(mut self, rhs: u32) -> Self {
-        let (power, overflows) = self.repr.inline(Token::new()).overflowing_pow_bits(
-          rhs,
-          B::U32,
-          Token::with_heap(R::HEAP),
-        );
-        if overflows {
-          overflow::forward_pow();
+        if let Some(acc) = self.repr.inline_mut(Token::new()) {
+          acc.pow_assign_bits(
+            rhs,
+            B::U32,
+            crate::int::AssignMode::Forward,
+            Token::with_heap(R::HEAP),
+          );
+          self
+        } else {
+          <Self as IntegerMath>::pow(&self, rhs)
         }
-        self.repr.set_inline(&power, Token::new());
-        self
       }
     }
 
@@ -345,6 +347,7 @@ macro_rules! impl_integer_common {
       /// Panics if the power is outside the range of the type and `overflow-checks` is on, and
       /// wraps otherwise, as [`IntegerMath::pow`] does.
       #[inline]
+      #[track_caller]
       fn pow(self, rhs: &u32) -> Self {
         <Self as Pow<u32>>::pow(self, *rhs)
       }
@@ -361,6 +364,7 @@ macro_rules! impl_integer_common {
       /// Panics if the power is outside the range of the type and `overflow-checks` is on, and
       /// wraps otherwise, as [`IntegerMath::pow`] does.
       #[inline]
+      #[track_caller]
       fn pow(self, rhs: u32) -> $type<B, R> {
         <$type<B, R> as IntegerMath>::pow(self, rhs)
       }
@@ -377,6 +381,7 @@ macro_rules! impl_integer_common {
       /// Panics if the power is outside the range of the type and `overflow-checks` is on, and
       /// wraps otherwise, as [`IntegerMath::pow`] does.
       #[inline]
+      #[track_caller]
       fn pow(self, rhs: &u32) -> $type<B, R> {
         <$type<B, R> as IntegerMath>::pow(self, *rhs)
       }

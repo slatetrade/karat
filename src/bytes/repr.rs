@@ -43,9 +43,9 @@ mod sealed {
     /// pointer with a new allocation for shared pointers).
     fn set_inline(&mut self, value: &Self::Inline, token: Token);
 
-    /// Mutates the value's inline payload in place when this storage owns it uniquely (native
+    /// Mutably borrows the value's inline payload when this storage owns it uniquely (native
     /// integers, arrays of words/bytes, and `Box`), returning `None` for shared heap pointers.
-    fn update<T>(&mut self, body: impl FnOnce(&mut Self::Inline) -> T, token: Token) -> Option<T>;
+    fn inline_mut(&mut self, token: Token) -> Option<&mut Self::Inline>;
 
     /// Bitwise AND in place (`*self &= *rhs`).
     #[inline]
@@ -680,8 +680,8 @@ macro_rules! native_bytes_repr {
         }
 
         #[inline(always)]
-        fn update<T>(&mut self, body: impl FnOnce(&mut Self) -> T, _: Token) -> Option<T> {
-          Some(body(self))
+        fn inline_mut(&mut self, _: Token) -> Option<&mut Self> {
+          Some(self)
         }
 
         #[inline(always)]
@@ -1885,8 +1885,8 @@ macro_rules! array_bytes_repr {
         }
 
         #[inline(always)]
-        fn update<T>(&mut self, body: impl FnOnce(&mut Self) -> T, _: Token) -> Option<T> {
-          Some(body(self))
+        fn inline_mut(&mut self, _: Token) -> Option<&mut Self> {
+          Some(self)
         }
 
         #[inline]

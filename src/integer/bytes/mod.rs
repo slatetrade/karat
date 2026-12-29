@@ -1214,19 +1214,23 @@ macro_rules! byte_traits {
       fn from_be(mut x: Self) -> Self {
         if cfg!(target_endian = "big") {
           x
-        } else {
-          let swapped = x.repr.inline(Token::new()).swap_bytes_bits(B::U32, Token::new());
-          x.repr.set_inline(&swapped, Token::new());
+        } else if let Some(acc) = x.repr.inline_mut(Token::new()) {
+          acc.swap_bytes_assign_bits(B::U32, Token::new());
           x
+        } else {
+          IntegerByteOrder::swap_bytes(&x)
         }
       }
 
       #[inline]
       fn from_le(mut x: Self) -> Self {
         if cfg!(target_endian = "big") {
-          let swapped = x.repr.inline(Token::new()).swap_bytes_bits(B::U32, Token::new());
-          x.repr.set_inline(&swapped, Token::new());
-          x
+          if let Some(acc) = x.repr.inline_mut(Token::new()) {
+            acc.swap_bytes_assign_bits(B::U32, Token::new());
+            x
+          } else {
+            IntegerByteOrder::swap_bytes(&x)
+          }
         } else {
           x
         }
