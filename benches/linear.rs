@@ -661,6 +661,97 @@ fn decimal_adapters(c: &mut Criterion) {
       div.finish();
     }
   }
+
+  #[cfg(feature = "bigdecimal")]
+  {
+    use ::bigdecimal::{BigDecimal as Bd, Context as BdContext, num_bigint::BigInt as BdInt};
+    use karat::{RoundingMode, aliases::D100};
+
+    // 100-digit operands at scale 20 whose sum stays within 100 digits with no carry out.
+    let a_int: BdInt = "1234567890".repeat(10).parse().unwrap();
+    let b_int: BdInt = "2345678901".repeat(10).parse().unwrap();
+    let bd_a = Bd::new(a_int, 20);
+    let bd_b = Bd::new(b_int, 20);
+    let dd_a = D100::try_from(&bd_a).unwrap();
+    let dd_b = D100::try_from(&bd_b).unwrap();
+
+    let rt_a = Bd::try_from(&dd_a).unwrap();
+    assert_eq!(rt_a.as_bigint_and_scale(), bd_a.as_bigint_and_scale());
+
+    let mut conv = c.benchmark_group("decimal_adapters/bigdecimal/convert");
+    measure!(
+      conv,
+      "import_d100",
+      D100::try_from(black_box(&bd_a)).unwrap()
+    );
+    measure!(conv, "export_d100", Bd::try_from(black_box(&dd_a)).unwrap());
+    conv.finish();
+
+    let bd_sum = &bd_a + &bd_b;
+    let dd_sum = dd_a.try_add(&dd_b).unwrap();
+    assert_eq!(
+      bd_sum.as_bigint_and_scale(),
+      Bd::try_from(&dd_sum).unwrap().as_bigint_and_scale()
+    );
+
+    let mut add = c.benchmark_group("decimal_adapters/bigdecimal/add_100");
+    measure!(add, "bigdecimal", black_box(&bd_a) + black_box(&bd_b));
+    measure!(
+      add,
+      "karat_d100",
+      black_box(&dd_a).try_add(black_box(&dd_b)).unwrap()
+    );
+    add.finish();
+
+    // Two 50-digit factors whose exact 99-digit product fits D100 at scale 20.
+    let m1_int: BdInt = "1234567890".repeat(5).parse().unwrap();
+    let m2_int: BdInt = "2345678901".repeat(5).parse().unwrap();
+    let bd_m1 = Bd::new(m1_int, 10);
+    let bd_m2 = Bd::new(m2_int, 10);
+    let dd_m1 = D100::try_from(&bd_m1).unwrap();
+    let dd_m2 = D100::try_from(&bd_m2).unwrap();
+    let bd_prod = &bd_m1 * &bd_m2;
+    let dd_prod = dd_m1.try_mul(&dd_m2).unwrap();
+    assert_eq!(
+      bd_prod.as_bigint_and_scale(),
+      Bd::try_from(&dd_prod).unwrap().as_bigint_and_scale()
+    );
+
+    let mut mul = c.benchmark_group("decimal_adapters/bigdecimal/mul_100");
+    measure!(mul, "bigdecimal", black_box(&bd_m1) * black_box(&bd_m2));
+    measure!(
+      mul,
+      "karat_d100",
+      black_box(&dd_m1).try_mul(black_box(&dd_m2)).unwrap()
+    );
+    mul.finish();
+
+    if BdContext::default().precision().get() == 100 {
+      let bd_one = Bd::new(BdInt::from(1_i64), 0);
+      let bd_three = Bd::new(BdInt::from(3_i64), 0);
+      let dd_one = D100::ONE;
+      let dd_three = D100::from_integer(&3_u8).unwrap();
+      let bd_q = &bd_one / &bd_three;
+      let dd_q = dd_one
+        .div_round(&dd_three, 100, RoundingMode::HalfEven)
+        .unwrap();
+      assert_eq!(
+        bd_q.as_bigint_and_scale(),
+        Bd::try_from(&dd_q).unwrap().as_bigint_and_scale()
+      );
+
+      let mut div = c.benchmark_group("decimal_adapters/bigdecimal/div_1_over_3_at_100");
+      measure!(div, "bigdecimal", black_box(&bd_one) / black_box(&bd_three));
+      measure!(
+        div,
+        "karat_d100",
+        black_box(&dd_one)
+          .div_round(black_box(&dd_three), 100, RoundingMode::HalfEven)
+          .unwrap()
+      );
+      div.finish();
+    }
+  }
 }
 
 criterion_group! {

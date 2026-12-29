@@ -7606,3 +7606,126 @@ fn dynamic_rust_decimal_triomphe_allocations() {
     Err(DynamicDecimalError::OutOfRange)
   );
 }
+
+#[cfg(all(feature = "bigdecimal", any(feature = "std", feature = "alloc")))]
+#[test]
+fn dynamic_bigdecimal_adapter_allocations() {
+  use ::bigdecimal::{
+    BigDecimal as Bd,
+    num_bigint::{BigInt as BdInt, BigUint as BdUint, Sign as BdSign},
+  };
+  use karat::{
+    DynamicDecimal, DynamicDecimalError,
+    aliases::{D38, D307},
+    typenum::{U76, U256, U308, U1024},
+    u1024,
+  };
+
+  type BoxWide = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
+  type BoxU308 = DynamicDecimal<U308, Uint<U1024, Box<[u64; 16]>>>;
+  type MaxU308 = DynamicDecimal<U308, u1024>;
+
+  let ten308 = BdUint::from(10_u32).pow(308);
+  let max308_bd = black_box(Bd::new(
+    BdInt::from_biguint(BdSign::Plus, &ten308 - 1_u32),
+    5,
+  ));
+  let over308_bd = black_box(Bd::new(BdInt::from_biguint(BdSign::Plus, ten308), 5));
+  let small_bd = black_box(Bd::new(BdInt::from(-123_400_i64), 4));
+  let hostile_bd = black_box(Bd::new(
+    BdInt::from_biguint(BdSign::Plus, BdUint::from(1_u32) << 4096_u32),
+    0,
+  ));
+  let bad_scale_bd = black_box(Bd::new(BdInt::from(0_i64), i64::from(i32::MAX) + 1));
+
+  // Inline imports allocate nothing on success or failure (including 16-word max and 4097-bit).
+  let inline_max = allocates!(0, 0; MaxU308::try_from(&max308_bd)).unwrap();
+  assert_eq!(
+    allocates!(0, 0; MaxU308::try_from(&over308_bd)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(
+    allocates!(0, 0; D307::try_from(&hostile_bd)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(
+    allocates!(0, 0; D38::try_from(&bad_scale_bd)),
+    Err(DynamicDecimalError::ScaleOutOfRange)
+  );
+
+  // Heap imports allocate only the returned storage on success (no heap scratch) and 0 on error.
+  let boxed_wide = allocates!(1, 0; BoxWide::try_from(&small_bd)).unwrap();
+  let boxed_max = allocates!(1, 0; BoxU308::try_from(&max308_bd)).unwrap();
+  assert_eq!(
+    allocates!(0, 0; BoxU308::try_from(&hostile_bd)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(
+    allocates!(0, 0; BoxU308::try_from(&small_bd)),
+    Err(DynamicDecimalError::Negative)
+  );
+  assert_eq!(
+    allocates!(0, 0; BoxWide::try_from(&bad_scale_bd)),
+    Err(DynamicDecimalError::ScaleOutOfRange)
+  );
+
+  // Zero export allocates nothing; nonzero fixed export uses stack scratch only (0 frees).
+  let zero = black_box(D38::from_parts(0, i32::MIN).unwrap());
+  let exported_zero = allocates!(0, 0; Bd::try_from(&zero)).unwrap();
+  assert_eq!(exported_zero.fractional_digit_count(), i64::from(i32::MIN));
+
+  let frees_before = FREES.get();
+  let exported_max = Bd::try_from(black_box(&inline_max)).unwrap();
+  let exported_boxed = Bd::try_from(black_box(&boxed_max)).unwrap();
+  let exported_small = Bd::try_from(black_box(&boxed_wide)).unwrap();
+  assert_eq!(FREES.get().wrapping_sub(frees_before), 0);
+  assert_eq!(
+    exported_max.as_bigint_and_scale(),
+    max308_bd.as_bigint_and_scale()
+  );
+  assert_eq!(
+    exported_boxed.as_bigint_and_scale(),
+    max308_bd.as_bigint_and_scale()
+  );
+  assert_eq!(
+    exported_small.as_bigint_and_scale(),
+    small_bd.as_bigint_and_scale()
+  );
+}
+
+#[cfg(all(
+  feature = "bigdecimal",
+  feature = "triomphe",
+  target_has_atomic = "ptr"
+))]
+#[test]
+fn dynamic_bigdecimal_triomphe_allocations() {
+  use ::bigdecimal::{
+    BigDecimal as Bd,
+    num_bigint::{BigInt as BdInt, BigUint as BdUint, Sign as BdSign},
+  };
+  use karat::{
+    DynamicDecimal, DynamicDecimalError,
+    typenum::{U76, U256},
+  };
+
+  type TriWide = DynamicDecimal<U76, Int<U256, TriompheArc<[u64; 4]>>>;
+
+  let small_bd = black_box(Bd::new(BdInt::from(123_400_i64), 4));
+  let hostile_bd = black_box(Bd::new(
+    BdInt::from_biguint(BdSign::Plus, BdUint::from(1_u32) << 4096_u32),
+    0,
+  ));
+  let val = allocates!(1, 0; TriWide::try_from(&small_bd)).unwrap();
+  assert_eq!(
+    allocates!(0, 0; TriWide::try_from(&hostile_bd)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  let frees_before = FREES.get();
+  let exported = Bd::try_from(black_box(&val)).unwrap();
+  assert_eq!(FREES.get().wrapping_sub(frees_before), 0);
+  assert_eq!(
+    exported.as_bigint_and_scale(),
+    small_bd.as_bigint_and_scale()
+  );
+}

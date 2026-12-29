@@ -203,6 +203,7 @@ miri_groups=(
   "4 codecs archive::tests::storage"
   "4 codecs @rkyv"
   "4 codecs @dynamic_rust_decimal"
+  "4 codecs @dynamic_bigdecimal"
   "4 codecs ndarray::tests"
   "4 codecs num_bigint::tests mixed_limbs_and_long_runs nonzero_owned_and_borrowed"
   "4 codecs rlp::tests header_errors_and_cursor storages_agree"

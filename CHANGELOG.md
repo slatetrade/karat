@@ -322,6 +322,9 @@ FEATURES
 - With the `rust-decimal` feature, `DynamicDecimal` exchanges exact borrowed coefficient-and-scale
   pairs with `rust_decimal::Decimal` through `TryFrom` across all `VariableScale` storages
   without rounding, normalizing, or allocating temporary storage.
+- With the `bigdecimal` feature, `DynamicDecimal` exchanges exact borrowed coefficient-and-scale
+  pairs with `bigdecimal::BigDecimal` through `TryFrom` across all `VariableScale` storages
+  using `bigdecimal::num_bigint` without rounding, normalizing, or heap scratch on fixed storages.
 
 PERFORMANCE
 

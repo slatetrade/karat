@@ -11,6 +11,8 @@ pub use traits::{ConstVariableScale, VariableScale};
 use crate::layout::DigitCount;
 
 mod add;
+#[cfg(feature = "bigdecimal")]
+mod bigdecimal;
 mod convert;
 mod digits;
 mod div;

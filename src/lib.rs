@@ -1826,16 +1826,24 @@
 //! # }
 //! ```
 //!
-//! # Optional `rust_decimal` adapter
+//! # Optional `rust_decimal` and `bigdecimal` adapters
 //!
-//! The `rust-decimal` (`1`, `default-features = false`) feature is pure `no_std` and turns on
-//! neither `std` nor `alloc` of this crate (`std` weakly forwards `rust_decimal?/std`). It
-//! provides borrowed bidirectional `TryFrom` conversions between `rust_decimal::Decimal` and every
-//! [`VariableScale`] [`DynamicDecimal`] storage, preserving the exact signed coefficient and scale
-//! without rounding, normalizing, or allocating temporary storage. Because `rust_decimal::Decimal`
-//! reaches `2^96 - 1` (29 digits), use [`aliases::D38`] to cover all inputs and [`aliases::D76`]
-//! to multiply two arbitrary inputs exactly. See the `TryFrom` implementations on
-//! [`DynamicDecimal`] for a step-by-step migration example and explicit rescaling before export.
+//! Neither feature turns on `std`, `alloc`, `serde`, or `num-bigint` of this crate (`std` weakly
+//! forwards `rust_decimal?/std` and `bigdecimal?/std`). Both provide borrowed bidirectional
+//! `TryFrom` conversions on every [`VariableScale`] [`DynamicDecimal`] storage, preserving the
+//! exact signed coefficient and decimal scale without rounding or normalizing. See the `TryFrom`
+//! implementations on [`DynamicDecimal`] for migration examples and explicit rescaling before
+//! export.
+//!
+//! - `rust-decimal` (`1`, `default-features = false`, pure `no_std`): exchanges 96-bit
+//!   coefficients and scales `0..=28` with `rust_decimal::Decimal` without allocating temporary
+//!   storage. Because `rust_decimal::Decimal` reaches `2^96 - 1` (29 digits), use
+//!   [`aliases::D38`] to cover all inputs and [`aliases::D76`] to multiply two arbitrary inputs
+//!   exactly.
+//! - `bigdecimal` (`0.4`, `default-features = false`): exchanges exact integer coefficients and
+//!   signed `i32` scales with `bigdecimal::BigDecimal` using `bigdecimal::num_bigint` without
+//!   touching text or karat's `num-bigint` 0.5 feature, keeping scratch on the stack for every
+//!   fixed storage.
 //!
 //! # JavaScript through `wasm-bindgen`
 //!
