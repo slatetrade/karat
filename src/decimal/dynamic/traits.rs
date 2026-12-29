@@ -478,6 +478,14 @@ pub trait VariableScale:
   /// Returns [`DynamicDecimalError::Negative`] if `x < 0` and `Self` is unsigned, or
   /// [`DynamicDecimalError::OutOfRange`] if `|x|` exceeds `10^DIGITS - 1`.
   fn from_integer<U: DecimalInteger>(x: &U) -> Result<Self, DynamicDecimalError>;
+
+  /// Converts an exact integral value into any [`DecimalInteger`] without rounding.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::Negative`], [`DynamicDecimalError::OutOfRange`], or
+  /// [`DynamicDecimalError::Inexact`].
+  fn to_integer<U: DecimalInteger>(&self) -> Result<U, DynamicDecimalError>;
 }
 
 /// An inline [`VariableScale`] decimal whose zero and one values are compile-time constants.

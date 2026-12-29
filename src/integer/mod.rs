@@ -19,7 +19,7 @@ pub use cast::{BoundedCastFrom, CheckedCastFrom, TruncateFrom, WidenFrom};
 pub(crate) use convert::{neg_overflow, pos_overflow};
 pub use digits::UnsignedDigits;
 pub use dynamic::DecimalInteger;
-pub(crate) use dynamic::magnitude_words;
+pub(crate) use dynamic::{build_expanded_integer, build_integer, magnitude_words};
 pub use error::{FromFloatError, ParseBitsError, TryNewError};
 pub use fixed_bits::FixedBits;
 pub use float::IntegerFloat;

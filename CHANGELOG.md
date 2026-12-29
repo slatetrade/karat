@@ -317,6 +317,8 @@ FEATURES
   (`from_decimal`, `to_decimal`, `from_scaled`, and `to_scaled`) without rounding.
 - `DynamicDecimal` adds sealed `traits::DecimalInteger` and exact integer imports (`from_integer`)
   from primitive integers and `Int`/`Uint` values of any width and storage.
+- `DynamicDecimal` adds exact integer exports (`to_integer`) to primitive integers and `Int`/`Uint`
+  values of any width and storage, expanding negative scales in target width without rounding.
 
 PERFORMANCE
 

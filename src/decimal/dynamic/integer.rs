@@ -1,5 +1,7 @@
 //! Exact integer imports into [`DynamicDecimal`].
 
+mod out;
+
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
 use std::sync::Arc;
 #[cfg(any(feature = "std", feature = "alloc"))]

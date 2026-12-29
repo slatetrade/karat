@@ -4,13 +4,19 @@
 #[cfg(any(feature = "std", feature = "alloc"))]
 use std::boxed::Box;
 
-use super::{Int, Uint, cast::CastSource};
-#[cfg(any(feature = "std", feature = "alloc"))]
-use crate::width::{ArrayLimb, ArrayRepr, FillsRepr, IntCore, UintCore};
+use super::{
+  Int, Uint,
+  cast::{CastSource, CheckedTarget},
+};
 use crate::{
-  DynamicDecimalError,
+  DynamicDecimalError, int,
   layout::Token,
-  width::{FitsBits, IntRepr, UintRepr},
+  width::{FitsBits, IntCore, IntRepr, UintCore, UintRepr},
+};
+#[cfg(any(feature = "std", feature = "alloc"))]
+use crate::{
+  int::work::WorkBuf,
+  width::{ArrayLimb, ArrayRepr, FillsRepr},
 };
 
 #[cfg(any(feature = "std", feature = "alloc"))]
@@ -39,6 +45,203 @@ where
   pub(crate) fn store_checked(&mut self, limbs: &[L; N]) {
     self.repr.set_inline(limbs, Token::new());
   }
+}
+
+/// Returns the minimal used word count of `mag` with high zero words trimmed.
+#[inline]
+const fn trimmed_len(mag: &[u64]) -> usize {
+  let mut used = mag.len();
+  while used > 0 && mag[used - 1] == 0 {
+    used -= 1;
+  }
+  used
+}
+
+/// Checks whether `(-1)^negative * mag` fits in an integer of `bits` bits with sign `signed`.
+///
+/// Uses bit-length and single-bit equality without unchecked shifts:
+/// - `bits == 0` admits zero only;
+/// - unsigned (`bits > 0`) requires `mag < 2^bits`;
+/// - signed positive (`bits > 0`) requires `mag < 2^(bits - 1)`;
+/// - signed negative (`bits > 0`) requires `mag <= 2^(bits - 1)`.
+fn fits_bits_mag(negative: bool, mag: &[u64], bits: u32, signed: bool) -> bool {
+  let used = trimmed_len(mag);
+  if used == 0 {
+    return true;
+  }
+  if bits == 0 {
+    return false;
+  }
+  let top = mag[used - 1];
+  let bit_len = ((used - 1) as u64) * 64 + u64::from(64 - top.leading_zeros());
+  if !signed {
+    return bit_len <= u64::from(bits);
+  }
+  let lim = u64::from(bits - 1);
+  if !negative {
+    return bit_len <= lim;
+  }
+  if bit_len <= lim {
+    return true;
+  }
+  if bit_len > lim + 1 {
+    return false;
+  }
+  let top_word = (lim / 64) as usize;
+  let top_bit = (lim % 64) as u32;
+  if mag[top_word] != (1_u64 << top_bit) {
+    return false;
+  }
+  mag[..top_word].iter().all(|&w| w == 0)
+}
+
+/// Builds a [`CheckedTarget`] from validated unsigned magnitude words and sign by supplying
+/// two's-complement words to [`CheckedTarget::from_words_filled`].
+fn build_from_validated_words<T: CheckedTarget>(
+  negative: bool,
+  mag: &[u64],
+) -> Result<T, DynamicDecimalError> {
+  let used = trimmed_len(mag);
+  if used == 0 {
+    return <T as CheckedTarget>::from_words_filled(|_| 0, 0, false)
+      .ok_or(DynamicDecimalError::OutOfRange);
+  }
+  if !negative {
+    return <T as CheckedTarget>::from_words_filled(|i| mag[i], used, false)
+      .ok_or(DynamicDecimalError::OutOfRange);
+  }
+  let first = mag[..used].iter().position(|&w| w != 0).unwrap_or(used);
+  <T as CheckedTarget>::from_words_filled(
+    |i| {
+      if i < first {
+        0
+      } else if i == first {
+        mag[i].wrapping_neg()
+      } else {
+        !mag[i]
+      }
+    },
+    used,
+    true,
+  )
+  .ok_or(DynamicDecimalError::OutOfRange)
+}
+
+/// Checks exact sign, truncated magnitude against target bit width, and discarded tail before
+/// building `T`.
+fn build_integer_direct<T: CheckedTarget>(
+  negative: bool,
+  mag: &[u64],
+  lost: bool,
+) -> Result<T, DynamicDecimalError> {
+  let signed = <T as CheckedTarget>::SIGNED;
+  if negative && !signed {
+    return Err(DynamicDecimalError::Negative);
+  }
+  let bits = <T as CheckedTarget>::BITS;
+  if !fits_bits_mag(negative, mag, bits, signed) {
+    return Err(DynamicDecimalError::OutOfRange);
+  }
+  if lost {
+    return Err(DynamicDecimalError::Inexact);
+  }
+  build_from_validated_words(negative, mag)
+}
+
+/// Expands a nonzero fixed magnitude `mag16 * 10^k` (`k >= 1`) in the target's unsigned inline
+/// magnitude `M` via [`UintCore::read_base`].
+fn expand_into_inline<T: CheckedTarget, M: UintCore>(
+  negative: bool,
+  mag16: &[u64; 16],
+  used: usize,
+  k: u64,
+) -> Result<T, DynamicDecimalError> {
+  let signed = <T as CheckedTarget>::SIGNED;
+  if negative && !signed {
+    return Err(DynamicDecimalError::Negative);
+  }
+  let bits = <T as CheckedTarget>::BITS;
+  // Since `k >= 1`, `mag * 10^k` is divisible by 5 and can never equal `2^(bits - 1)`.
+  let limit_bits = if signed { bits.saturating_sub(1) } else { bits };
+  if limit_bits == 0 || k.saturating_mul(3) >= u64::from(limit_bits) {
+    return Err(DynamicDecimalError::OutOfRange);
+  }
+  if !fits_bits_mag(false, &mag16[..used], limit_bits, false) {
+    return Err(DynamicDecimalError::OutOfRange);
+  }
+  let mut dec_buf = [0_u8; 310];
+  let start = int::unsigned::b64::write_digits_into(mag16, &mut dec_buf);
+  let digits = dec_buf[start..]
+    .iter()
+    .map(|&b| u64::from(b - b'0'))
+    .chain((0..k).map(|_| 0_u64));
+  let expanded = M::read_base(digits, 10, true, limit_bits, Token::new())
+    .ok_or(DynamicDecimalError::OutOfRange)?;
+  let nwords = limit_bits.div_ceil(64) as usize;
+  if !negative {
+    return <T as CheckedTarget>::from_words_filled(
+      |i| M::word(&expanded, i, Token::new()),
+      nwords,
+      false,
+    )
+    .ok_or(DynamicDecimalError::OutOfRange);
+  }
+  let mut first = 0;
+  while first < nwords && M::word(&expanded, first, Token::new()) == 0 {
+    first += 1;
+  }
+  <T as CheckedTarget>::from_words_filled(
+    |i| {
+      if i < first {
+        0
+      } else if i == first {
+        M::word(&expanded, i, Token::new()).wrapping_neg()
+      } else {
+        !M::word(&expanded, i, Token::new())
+      }
+    },
+    nwords,
+    true,
+  )
+  .ok_or(DynamicDecimalError::OutOfRange)
+}
+
+/// Expands a nonzero fixed magnitude `mag * 10^k` (`k >= 1`) into a guarded [`WorkBuf`] word
+/// accumulator for heap integer targets, avoiding width-sized stack copies.
+#[cfg(any(feature = "std", feature = "alloc"))]
+fn expand_into_heap<T: CheckedTarget>(
+  negative: bool,
+  mag: &[u64],
+  k: u64,
+) -> Result<T, DynamicDecimalError> {
+  let signed = <T as CheckedTarget>::SIGNED;
+  if negative && !signed {
+    return Err(DynamicDecimalError::Negative);
+  }
+  let bits = <T as CheckedTarget>::BITS;
+  // Since `k >= 1`, `mag * 10^k` is divisible by 5 and can never equal `2^(bits - 1)`.
+  let limit_bits = if signed { bits.saturating_sub(1) } else { bits };
+  if limit_bits == 0 || k.saturating_mul(3) >= u64::from(limit_bits) {
+    return Err(DynamicDecimalError::OutOfRange);
+  }
+  let used = trimmed_len(mag);
+  if !fits_bits_mag(false, &mag[..used], limit_bits, false) {
+    return Err(DynamicDecimalError::OutOfRange);
+  }
+  let nwords = limit_bits.div_ceil(64) as usize;
+  let mut acc = WorkBuf::new(std::vec![0_u64; nwords]);
+  acc[..used].copy_from_slice(&mag[..used]);
+  let tail = limit_bits % 64;
+  let mut rem_k = k;
+  while rem_k > 0 {
+    let chunk = if rem_k > 19 { 19 } else { rem_k as u32 };
+    let carry = int::unsigned::b64::scale_assign(&mut acc, int::u64::pow10(chunk));
+    if carry != 0 || (tail != 0 && (acc[nwords - 1] >> tail) != 0) {
+      return Err(DynamicDecimalError::OutOfRange);
+    }
+    rem_k -= u64::from(chunk);
+  }
+  build_from_validated_words(negative, &acc)
 }
 
 /// Reads `(negative, magnitude_words_16, used_len)` from any [`CastSource`], rejecting negative
@@ -108,6 +311,24 @@ mod sealed {
       dst_signed: bool,
       token: Token,
     ) -> Result<(bool, [u64; 16], usize), DynamicDecimalError>;
+
+    /// Builds `Self` from a truncated magnitude `mag` and exact sign, rejecting overflow before
+    /// a nonzero discarded tail `lost`.
+    fn from_decimal_direct(
+      negative: bool,
+      mag: &[u64],
+      lost: bool,
+      token: Token,
+    ) -> Result<Self, DynamicDecimalError>;
+
+    /// Builds `Self` from a nonzero fixed magnitude multiplied by `10^k` (`k >= 1`).
+    fn from_decimal_expanded(
+      negative: bool,
+      mag16: &[u64; 16],
+      used: usize,
+      k: u64,
+      token: Token,
+    ) -> Result<Self, DynamicDecimalError>;
   }
 }
 
@@ -129,6 +350,27 @@ macro_rules! impl_native_decimal_integer {
         _: Token,
       ) -> Result<(bool, [u64; 16], usize), DynamicDecimalError> {
         read_magnitude_words(self, dst_signed)
+      }
+
+      #[inline]
+      fn from_decimal_direct(
+        negative: bool,
+        mag: &[u64],
+        lost: bool,
+        _: Token,
+      ) -> Result<Self, DynamicDecimalError> {
+        build_integer_direct(negative, mag, lost)
+      }
+
+      #[inline]
+      fn from_decimal_expanded(
+        negative: bool,
+        mag16: &[u64; 16],
+        used: usize,
+        k: u64,
+        _: Token,
+      ) -> Result<Self, DynamicDecimalError> {
+        expand_into_inline::<Self, u128>(negative, mag16, used, k)
       }
     }
 
@@ -153,6 +395,31 @@ where
   ) -> Result<(bool, [u64; 16], usize), DynamicDecimalError> {
     read_magnitude_words(self, dst_signed)
   }
+
+  #[inline]
+  fn from_decimal_direct(
+    negative: bool,
+    mag: &[u64],
+    lost: bool,
+    _: Token,
+  ) -> Result<Self, DynamicDecimalError> {
+    build_integer_direct(negative, mag, lost)
+  }
+
+  #[inline]
+  fn from_decimal_expanded(
+    negative: bool,
+    mag16: &[u64; 16],
+    used: usize,
+    k: u64,
+    _: Token,
+  ) -> Result<Self, DynamicDecimalError> {
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    if <R as UintCore>::HEAP {
+      return expand_into_heap(negative, &mag16[..used], k);
+    }
+    expand_into_inline::<Self, <R as UintCore>::Inline>(negative, mag16, used, k)
+  }
 }
 
 impl<B, R> DecimalInteger for Uint<B, R>
@@ -175,6 +442,33 @@ where
   ) -> Result<(bool, [u64; 16], usize), DynamicDecimalError> {
     read_magnitude_words(self, dst_signed)
   }
+
+  #[inline]
+  fn from_decimal_direct(
+    negative: bool,
+    mag: &[u64],
+    lost: bool,
+    _: Token,
+  ) -> Result<Self, DynamicDecimalError> {
+    build_integer_direct(negative, mag, lost)
+  }
+
+  #[inline]
+  fn from_decimal_expanded(
+    negative: bool,
+    mag16: &[u64; 16],
+    used: usize,
+    k: u64,
+    _: Token,
+  ) -> Result<Self, DynamicDecimalError> {
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    if <R as IntCore>::HEAP {
+      return expand_into_heap(negative, &mag16[..used], k);
+    }
+    expand_into_inline::<Self, <<R as IntCore>::Inline as IntCore>::Magnitude>(
+      negative, mag16, used, k,
+    )
+  }
 }
 
 impl<B, R> DecimalInteger for Int<B, R>
@@ -191,4 +485,26 @@ pub(crate) fn magnitude_words<U: DecimalInteger>(
   dst_signed: bool,
 ) -> Result<(bool, [u64; 16], usize), DynamicDecimalError> {
   x.magnitude_words_fixed(dst_signed, Token::new())
+}
+
+/// Builds a [`DecimalInteger`] from a truncated magnitude `mag`, exact sign, and discarded-tail
+/// indicator `lost`.
+#[inline]
+pub(crate) fn build_integer<U: DecimalInteger>(
+  negative: bool,
+  mag: &[u64],
+  lost: bool,
+) -> Result<U, DynamicDecimalError> {
+  U::from_decimal_direct(negative, mag, lost, Token::new())
+}
+
+/// Builds a [`DecimalInteger`] from a nonzero fixed magnitude multiplied by `10^k` (`k >= 1`).
+#[inline]
+pub(crate) fn build_expanded_integer<U: DecimalInteger>(
+  negative: bool,
+  mag16: &[u64; 16],
+  used: usize,
+  k: u64,
+) -> Result<U, DynamicDecimalError> {
+  U::from_decimal_expanded(negative, mag16, used, k, Token::new())
 }

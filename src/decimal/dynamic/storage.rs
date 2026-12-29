@@ -746,6 +746,11 @@ macro_rules! impl_native_dynamic {
       fn from_integer<U: DecimalInteger>(x: &U) -> Result<Self, DynamicDecimalError> {
         Self::from_integer(x)
       }
+
+      #[inline]
+      fn to_integer<U: DecimalInteger>(&self) -> Result<U, DynamicDecimalError> {
+        Self::to_integer(self)
+      }
     }
 
     impl<D> ConstVariableScale for DynamicDecimal<D, $repr>
@@ -1311,6 +1316,11 @@ macro_rules! impl_array_dynamic {
     #[inline]
     fn from_integer<U: DecimalInteger>(x: &U) -> Result<Self, DynamicDecimalError> {
       Self::from_integer(x)
+    }
+
+    #[inline]
+    fn to_integer<U: DecimalInteger>(&self) -> Result<U, DynamicDecimalError> {
+      Self::to_integer(self)
     }
   };
   (@is_signed signed) => {
