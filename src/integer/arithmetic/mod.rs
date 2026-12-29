@@ -209,7 +209,7 @@ macro_rules! checked_table {
     $callback! { $args
       /// Checked addition: `self + rhs`, or `None` if the sum is outside the range of the type.
       fn checked_add(&self, rhs: &Self) -> Option<Self>
-        => storage {
+        => heap {
           self.repr.checked_add_bits(&rhs.repr, Self::BITS, Token::new()).map(Self::wrap)
         }
         = prim overflowing_add_bits(self, rhs; Self::BITS) as sum {
@@ -222,7 +222,7 @@ macro_rules! checked_table {
       /// Checked subtraction: `self - rhs`, or `None` if the difference is outside the range of
       /// the type.
       fn checked_sub(&self, rhs: &Self) -> Option<Self>
-        => storage {
+        => heap {
           self.repr.checked_sub_bits(&rhs.repr, Self::BITS, Token::new()).map(Self::wrap)
         }
         = prim overflowing_sub_bits(self, rhs; Self::BITS) as difference {
@@ -235,8 +235,8 @@ macro_rules! checked_table {
       /// Checked multiplication: `self * rhs`, or `None` if the product is outside the range of
       /// the type.
       fn checked_mul(&self, rhs: &Self) -> Option<Self>
-        => storage {
-          self.repr.checked_mul_bits(&rhs.repr, Self::BITS, Token::with_heap(Self::HEAP))
+        => heap {
+          self.repr.checked_mul_bits(&rhs.repr, Self::BITS, Token::with_heap(true))
             .map(Self::wrap)
         }
         = prim checked_mul_bits(self, rhs; Self::BITS) as product {
@@ -250,7 +250,7 @@ macro_rules! checked_table {
       /// unless `self` is zero, and for `Int` if `self` is `MIN`, except at zero bits, where `MIN`
       /// is zero.
       fn checked_neg(&self) -> Option<Self>
-        => storage {
+        => heap {
           self.repr.checked_neg_bits(Self::BITS, Token::new()).map(Self::wrap)
         }
         = prim overflowing_neg_bits(self; Self::BITS) as negated {
@@ -311,8 +311,8 @@ macro_rules! checked_table {
       /// Checked exponentiation: `self^exp`, or `None` if the power is outside the range of the
       /// type, as `self^0`, one, is at zero bits and for `Int` of one bit.
       fn checked_pow(&self, exp: u32) -> Option<Self>
-        => storage {
-          self.repr.checked_pow_bits(exp, Self::BITS, Token::with_heap(Self::HEAP)).map(Self::wrap)
+        => heap {
+          self.repr.checked_pow_bits(exp, Self::BITS, Token::with_heap(true)).map(Self::wrap)
         }
         = prim checked_pow_bits(self; exp, Self::BITS) as power {
           match power {
@@ -1344,8 +1344,8 @@ macro_rules! integer_math_table {
       /// integers (see [Overflow](crate::Uint#overflow)), and in a constant it fails to compile in
       /// every build.
       fn pow(&self, exp: u32) -> Self
-        => storage {
-          Self::wrap(self.repr.forward_pow_bits(exp, Self::BITS, Token::with_heap(Self::HEAP)))
+        => heap {
+          Self::wrap(self.repr.forward_pow_bits(exp, Self::BITS, Token::with_heap(true)))
         }
         = prim overflowing_pow_bits(self; exp, Self::BITS) as power {
           match power {

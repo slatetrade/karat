@@ -1149,16 +1149,30 @@ macro_rules! limb_layer {
       let sign: Limb = 1 << ((bits - 1) % Limb::BITS);
       let mask = sign | (sign - 1);
       let bias = if SIGNED { sign } else { 0 };
-      let carry = match out {
-        Some(ref mut dst) => add_sub_low::<N, SUB>(dst, lhs, rhs, top, false),
-        None => carry_into::<N, SUB>(lhs, rhs, top),
+      let crossed = match out {
+        Some(ref mut dst) => {
+          let carry = add_sub_low::<N, SUB>(dst, lhs, rhs, top, false);
+          let (word, flag) = add_sub_word::<SUB>((lhs[top] & mask) ^ bias, rhs[top] & mask, carry);
+          dst[top] = word ^ bias;
+          extend_assign(dst, bits, SIGNED);
+          flag || word > mask
+        }
+        None => {
+          let a = (lhs[top] & mask) ^ bias;
+          let b = rhs[top] & mask;
+          let (word0, flag0) = add_sub_word::<SUB>(a, b, false);
+          let crossed0 = flag0 || word0 > mask;
+          let (word1, flag1) = add_sub_word::<SUB>(a, b, true);
+          let crossed1 = flag1 || word1 > mask;
+          if crossed0 == crossed1 {
+            crossed0
+          } else if carry_into::<N, SUB>(lhs, rhs, top) {
+            crossed1
+          } else {
+            crossed0
+          }
+        }
       };
-      let (word, flag) = add_sub_word::<SUB>((lhs[top] & mask) ^ bias, rhs[top] & mask, carry);
-      let crossed = flag || word > mask;
-      if let Some(dst) = out {
-        dst[top] = word ^ bias;
-        extend_assign(dst, bits, SIGNED);
-      }
       let negative = rhs_signed && rhs[top] & sign != 0;
       if crossed == negative {
         Ordering::Equal
@@ -4863,6 +4877,7 @@ macro_rules! limb_layer {
     /// Writes `digit` as the 64-bit word at `index` of `value`, which [`word`] reads, into a value
     /// that is zero there: the half of a limb of 128 bits, or the limbs of the word that `value`
     /// has.
+    #[inline]
     const fn set_word<const N: usize>(value: &mut [Limb; N], index: usize, digit: u64) {
       if Limb::BITS == 128 {
         if index / 2 < N {
@@ -6320,7 +6335,12 @@ macro_rules! limb_layer {
       all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
     const fn exact_long_need(ln: usize, dn: usize, carry: bool, t: Thresholds) -> usize {
-      (ln - dn + 1).saturating_add(div_rem_need(ln, dn, carry, t))
+      let base = div_rem_need(ln, dn, carry, t);
+      if halves_for(ln, dn, t) {
+        (ln - dn + 1).saturating_add(base)
+      } else {
+        base
+      }
     }
 
     #[cfg(any(
@@ -6395,13 +6415,13 @@ macro_rules! limb_layer {
       a: MagSlice<'_, SIGNED>,
       d: Limb,
       negative: bool,
-      publish: impl FnOnce(&[Limb], bool) -> R,
+      publish: impl FnOnce(&[Limb], Limb, bool) -> R,
     ) -> Option<R> {
       let mut buf = [0; LOCAL_LIMBS];
       let q = buf.split_at_mut(a.len()).0;
       let (rem, _) = divide_word::<SIGNED, true, false, true>(q, a, d);
       if rem == 0 {
-        Some(publish(q, negative))
+        Some(publish(q, 0, negative))
       } else {
         None
       }
@@ -6417,13 +6437,13 @@ macro_rules! limb_layer {
       a: MagSlice<'_, SIGNED>,
       d: Limb,
       negative: bool,
-      publish: impl FnOnce(&[Limb], bool) -> R,
+      publish: impl FnOnce(&[Limb], Limb, bool) -> R,
     ) -> Option<R> {
       let mut buf = [0; N];
       let q = buf.split_at_mut(a.len()).0;
       let (rem, _) = divide_word::<SIGNED, true, false, true>(q, a, d);
       if rem == 0 {
-        Some(publish(q, negative))
+        Some(publish(q, 0, negative))
       } else {
         None
       }
@@ -6439,22 +6459,9 @@ macro_rules! limb_layer {
       b: MagSlice<'_, SIGNED>,
       work: &mut [Limb],
       t: Thresholds,
-      publish: impl FnOnce(&[Limb], bool) -> R,
+      publish: impl FnOnce(&[Limb], Limb, bool) -> R,
     ) -> Option<R> {
       let (ln, dn) = (a.len(), b.len());
-      let qn = ln - dn + 1;
-      let (q_buf, div_work) = work.split_at_mut(qn);
-      let (np, rest) = div_work.split_at_mut(ln + 1);
-      let (dp, scratch) = rest.split_at_mut(dn);
-      let shift = b.limb(dn - 1).leading_zeros();
-      let lost = b.shift_left_into(dp, shift);
-      debug_assert!(lost == 0);
-      let top = a.shift_left_into(np.split_at_mut(ln).0, shift);
-      np[ln] = top;
-      let nn = ln + (top != 0) as usize;
-      let np = np.split_at_mut(nn).0;
-      let q_low_len = nn - dn;
-      let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
       let halves = if const { N < 2 * THRESHOLDS.division_halves }
         && t.division_halves >= THRESHOLDS.division_halves
       {
@@ -6462,23 +6469,50 @@ macro_rules! limb_layer {
       } else {
         halves_for(ln, dn, t)
       };
-      let high = if halves {
-        divide_by_halves(q_buf.split_at_mut(q_low_len).0, np, dp, v, scratch, t)
-      } else {
-        divide_schoolbook(np, dp, v)
-      };
+      if halves {
+        let qn = ln - dn + 1;
+        let (q_buf, div_work) = work.split_at_mut(qn);
+        let (np, rest) = div_work.split_at_mut(ln + 1);
+        let (dp, scratch) = rest.split_at_mut(dn);
+        let shift = b.limb(dn - 1).leading_zeros();
+        let lost = b.shift_left_into(dp, shift);
+        debug_assert!(lost == 0);
+        let top = a.shift_left_into(np.split_at_mut(ln).0, shift);
+        np[ln] = top;
+        let nn = ln + (top != 0) as usize;
+        let np = np.split_at_mut(nn).0;
+        let q_low_len = nn - dn;
+        let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
+        let high = divide_by_halves(q_buf.split_at_mut(q_low_len).0, np, dp, v, scratch, t);
+        if zero_limbs(np.split_at(dn).0) != dn {
+          return None;
+        }
+        if q_low_len < qn {
+          q_buf[q_low_len] = high;
+        } else {
+          debug_assert!(high == 0);
+        }
+        return Some(publish(q_buf, 0, a.is_negative() != b.is_negative()));
+      }
+      let (np, rest) = work.split_at_mut(ln + 1);
+      let dp = rest.split_at_mut(dn).0;
+      let shift = b.limb(dn - 1).leading_zeros();
+      let lost = b.shift_left_into(dp, shift);
+      debug_assert!(lost == 0);
+      let top = a.shift_left_into(np.split_at_mut(ln).0, shift);
+      np[ln] = top;
+      let nn = ln + (top != 0) as usize;
+      let np = np.split_at_mut(nn).0;
+      let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
+      let high = divide_schoolbook(np, dp, v);
       if zero_limbs(np.split_at(dn).0) != dn {
         return None;
       }
-      if !halves {
-        copy_limbs(q_buf.split_at_mut(q_low_len).0, np.split_at(dn).1);
-      }
-      if q_low_len < qn {
-        q_buf[q_low_len] = high;
-      } else {
-        debug_assert!(high == 0);
-      }
-      Some(publish(q_buf, a.is_negative() != b.is_negative()))
+      Some(publish(
+        np.split_at(dn).1,
+        high,
+        a.is_negative() != b.is_negative(),
+      ))
     }
 
     #[cfg(any(
@@ -6492,7 +6526,7 @@ macro_rules! limb_layer {
       b: MagSlice<'_, SIGNED>,
       need: usize,
       t: Thresholds,
-      publish: impl FnOnce(&[Limb], bool) -> R,
+      publish: impl FnOnce(&[Limb], Limb, bool) -> R,
     ) -> Option<R> {
       let mut buf = [0; LOCAL_LIMBS];
       exact_long_in::<N, SIGNED, R>(a, b, buf.split_at_mut(need).0, t, publish)
@@ -6510,7 +6544,7 @@ macro_rules! limb_layer {
     fn exact_long_arrays_frame<const N: usize, const SIGNED: bool, const K: usize, R>(
       a: MagSlice<'_, SIGNED>,
       b: MagSlice<'_, SIGNED>,
-      publish: impl FnOnce(&[Limb], bool) -> R,
+      publish: impl FnOnce(&[Limb], Limb, bool) -> R,
     ) -> Option<R> {
       let mut buf = [[0; N]; K];
       exact_long_in::<N, SIGNED, R>(a, b, buf.as_flattened_mut(), THRESHOLDS, publish)
@@ -6525,7 +6559,7 @@ macro_rules! limb_layer {
     fn exact_long_single<const N: usize, const SIGNED: bool, R>(
       a: MagSlice<'_, SIGNED>,
       b: MagSlice<'_, SIGNED>,
-      publish: impl FnOnce(&[Limb], bool) -> R,
+      publish: impl FnOnce(&[Limb], Limb, bool) -> R,
     ) -> Option<R> {
       let (ln, dn) = (a.len(), b.len());
       let mut numerator = [0; N];
@@ -6548,12 +6582,9 @@ macro_rules! limb_layer {
       if zero_limbs(np.split_at(dn).0) != dn {
         return None;
       }
-      let qn = ln - dn;
-      let mut q = [0; N];
-      copy_limbs(q.split_at_mut(qn).0, np.split_at(dn).1);
-      q[qn] = high;
       Some(publish(
-        q.split_at(qn + 1).0,
+        np.split_at(dn).1,
+        high,
         a.is_negative() != b.is_negative(),
       ))
     }
@@ -6571,7 +6602,7 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       plan: DivPlan,
       place: Work,
-      publish: impl FnOnce(&[Limb], bool) -> R,
+      publish: impl FnOnce(&[Limb], Limb, bool) -> R,
     ) -> Option<R> {
       let a = div_view::<SIGNED>(lhs, plan.lhs);
       let b = div_view::<SIGNED>(rhs, plan.rhs);
@@ -6585,7 +6616,7 @@ macro_rules! limb_layer {
               return None;
             }
             let q0 = x / d;
-            return Some(publish(&[q0], negative));
+            return Some(publish(&[q0], 0, negative));
           }
           let qn = a.len();
           #[cfg(any(feature = "std", feature = "alloc"))]
@@ -6593,7 +6624,7 @@ macro_rules! limb_layer {
             return with_work(qn, |q| {
               let (rem, _) = divide_word::<SIGNED, true, false, true>(q, a, d);
               if rem == 0 {
-                Some(publish(q, negative))
+                Some(publish(q, 0, negative))
               } else {
                 None
               }
@@ -6609,7 +6640,7 @@ macro_rules! limb_layer {
         }
         DivKind::Estimate => {
           let digit = estimate_exact_digit::<SIGNED>(a, b)?;
-          Some(publish(&[digit], negative))
+          Some(publish(&[digit], 0, negative))
         }
         DivKind::Long => {
           const {

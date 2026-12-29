@@ -89,23 +89,33 @@ macro_rules! input_tree {
       let c = group.power as Limb;
       fill_ladder(ladder, c, scratch, THRESHOLDS);
       let mut left = 1 + ((scan.count - 1) % group.width as u64) as u32;
-      let mut chunk: Limb = 0;
       let mut at = k;
       let mut i = scan.start;
-      while i < scan.end {
-        let digit = src.digit(i);
-        i += 1;
-        if digit == input::SKIP {
-          continue;
-        }
-        // The scan excluded invalid bytes. A full group is below C.
-        chunk = chunk * src.radix as Limb + digit as Limb;
-        left -= 1;
-        if left == 0 {
+      if const { Limb::BITS == 64 } && src.decimal_text() {
+        while i < scan.end {
+          let (word, got) = src.group::<true>(&mut i, scan.end, left);
+          debug_assert!(got == left);
           at -= 1;
-          x[at] = chunk;
-          chunk = 0;
+          x[at] = word as Limb;
           left = group.width;
+        }
+      } else {
+        let mut chunk: Limb = 0;
+        while i < scan.end {
+          let digit = src.digit(i);
+          i += 1;
+          if digit == input::SKIP {
+            continue;
+          }
+          // The scan excluded invalid bytes. A full group is below C.
+          chunk = chunk * src.radix as Limb + digit as Limb;
+          left -= 1;
+          if left == 0 {
+            at -= 1;
+            x[at] = chunk;
+            chunk = 0;
+            left = group.width;
+          }
         }
       }
       debug_assert!(at == 0 && left == group.width);
@@ -223,6 +233,7 @@ macro_rules! input_rows {
         }
       }
 
+      #[inline]
       const fn write_into<const N: usize>(self, out: &mut [Limb; N]) {
         match self {
           #[cfg(any(
@@ -264,6 +275,7 @@ macro_rules! input_rows {
         }
       }
 
+      #[inline]
       const fn into_array<const N: usize>(self) -> [Limb; N] {
         let mut out = [0; N];
         self.write_into(&mut out);

@@ -45,6 +45,15 @@ pub trait ArrayLimb: Copy {
   const ZERO: Self;
   /// The limb with every bit set.
   const ONES: Self;
+  /// Adds `self + rhs + carry`, returning `(sum, next_carry)`.
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  fn add_limb(self, rhs: Self, carry: bool) -> (Self, bool);
+  /// Subtracts `self - rhs - borrow`, returning `(diff, next_borrow)`.
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  fn sub_limb(self, rhs: Self, borrow: bool) -> (Self, bool);
+  /// Negates `self` with carry-in (`(!self) + carry`), returning `(neg, next_carry)`.
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  fn neg_limb(self, carry: bool) -> (Self, bool);
   /// Returns `true` if `limbs` fits in `bits` bits, in two's complement if `signed`.
   fn limbs_fit_bits(limbs: &[Self], bits: u32, signed: bool) -> bool;
   /// Returns `true` if `limbs` is negative in two's complement when `signed`.
@@ -114,7 +123,7 @@ pub trait ArrayLimb: Copy {
     rhs: &[Self; N],
     plan: DivPlan,
     place: Work,
-    publish: impl FnOnce(&[Self], bool) -> R,
+    publish: impl FnOnce(&[Self], Self, bool) -> R,
   ) -> Option<R>;
   /// Computes a pending same-sign next multiple inside working space.
   #[track_caller]
@@ -421,6 +430,28 @@ macro_rules! array_limbs {
       const ZERO: Self = 0;
       const ONES: Self = <$limb>::MAX;
 
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      #[inline(always)]
+      fn add_limb(self, rhs: Self, carry: bool) -> (Self, bool) {
+        let (part, first) = self.overflowing_add(rhs);
+        let (word, second) = part.overflowing_add(carry as Self);
+        (word, first | second)
+      }
+
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      #[inline(always)]
+      fn sub_limb(self, rhs: Self, borrow: bool) -> (Self, bool) {
+        let (part, first) = self.overflowing_sub(rhs);
+        let (word, second) = part.overflowing_sub(borrow as Self);
+        (word, first | second)
+      }
+
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      #[inline(always)]
+      fn neg_limb(self, carry: bool) -> (Self, bool) {
+        (!self).overflowing_add(carry as Self)
+      }
+
       #[inline]
       fn limbs_fit_bits(limbs: &[Self], bits: u32, signed: bool) -> bool {
         crate::int::unsigned::$layer::limbs_fit_bits(limbs, bits, signed)
@@ -532,7 +563,7 @@ macro_rules! array_limbs {
         rhs: &[Self; N],
         plan: DivPlan,
         place: Work,
-        publish: impl FnOnce(&[Self], bool) -> R,
+        publish: impl FnOnce(&[Self], Self, bool) -> R,
       ) -> Option<R> {
         crate::int::unsigned::$layer::exact_division_at_with::<N, SIGNED, R>(
           lhs, rhs, plan, place, publish,
@@ -1002,7 +1033,7 @@ fn int<P: IntCore>(value: P::Inline) -> P {
 /// Shared rows of the two cores. `$build` initializes the destination with a repeated
 /// limb and lends it to the writer. `$new` adapts rows that return an inline value.
 macro_rules! heap_rows {
-  ($core:ident, $new:ident, $zero:ident, $build:ident, $kind:ident, $signed:literal) => {
+  ($pointer:ident, $core:ident, $new:ident, $zero:ident, $build:ident, $kind:ident, $signed:literal) => {
     #[inline(always)]
     fn inline(&self, _: Token) -> &[L; N] {
       self.borrow()
@@ -1228,22 +1259,27 @@ macro_rules! heap_rows {
           (_, true) => None,
         };
       });
-      if !<[L; N]>::add_sub_fits::<false, $signed>(self.borrow(), rhs.borrow(), bits) {
+      let (a, b): (&[L; N], &[L; N]) = (self.borrow(), rhs.borrow());
+      if !<[L; N]>::add_sub_fits::<false, $signed>(a, b, bits) {
         return None;
       }
-      Some(
+      Some(heap_storage!(
+        @collect_from_iter $pointer,
+        {
+          let mut carry = false;
+          a.iter().zip(b.iter()).map(move |(&x, &y)| {
+            let (sum, next) = x.add_limb(y, carry);
+            carry = next;
+            sum
+          })
+        },
         $build(L::ZERO, |out| {
-          let overflow = <[L; N]>::add_sub_bits_into::<false, $signed>(
-            out,
-            Some(self.borrow()),
-            rhs.borrow(),
-            false,
-            bits,
-          );
+          let overflow =
+            <[L; N]>::add_sub_bits_into::<false, $signed>(out, Some(a), b, false, bits);
           debug_assert!(!overflow);
         })
-        .0,
-      )
+        .0
+      ))
     }
 
     #[inline]
@@ -1277,22 +1313,27 @@ macro_rules! heap_rows {
           (_, true) => None,
         };
       });
-      if !<[L; N]>::add_sub_fits::<true, $signed>(self.borrow(), rhs.borrow(), bits) {
+      let (a, b): (&[L; N], &[L; N]) = (self.borrow(), rhs.borrow());
+      if !<[L; N]>::add_sub_fits::<true, $signed>(a, b, bits) {
         return None;
       }
-      Some(
+      Some(heap_storage!(
+        @collect_from_iter $pointer,
+        {
+          let mut borrow = false;
+          a.iter().zip(b.iter()).map(move |(&x, &y)| {
+            let (diff, next) = x.sub_limb(y, borrow);
+            borrow = next;
+            diff
+          })
+        },
         $build(L::ZERO, |out| {
-          let overflow = <[L; N]>::add_sub_bits_into::<true, $signed>(
-            out,
-            Some(self.borrow()),
-            rhs.borrow(),
-            false,
-            bits,
-          );
+          let overflow =
+            <[L; N]>::add_sub_bits_into::<true, $signed>(out, Some(a), b, false, bits);
           debug_assert!(!overflow);
         })
-        .0,
-      )
+        .0
+      ))
     }
 
     #[inline]
@@ -1490,17 +1531,29 @@ macro_rules! heap_rows {
           (_, true) => None,
         };
       });
-      if !<[L; N]>::neg_fits::<$signed>(self.borrow(), bits) {
+      let a: &[L; N] = self.borrow();
+      if !<[L; N]>::neg_fits::<$signed>(a, bits) {
         return None;
       }
-      Some(
+      if !$signed {
+        return Some($zero());
+      }
+      Some(heap_storage!(
+        @collect_from_iter $pointer,
+        {
+          let mut carry = true;
+          a.iter().map(move |&x| {
+            let (neg, next) = x.neg_limb(carry);
+            carry = next;
+            neg
+          })
+        },
         $build(L::ZERO, |out| {
-          let overflow =
-            <[L; N]>::add_sub_bits_into::<true, $signed>(out, None, self.borrow(), false, bits);
+          let overflow = <[L; N]>::add_sub_bits_into::<true, $signed>(out, None, a, false, bits);
           debug_assert!(!overflow);
         })
-        .0,
-      )
+        .0
+      ))
     }
 
     #[inline]
@@ -1595,9 +1648,14 @@ macro_rules! heap_rows {
     fn exact_division_bits(
       &self, rhs: &Self, bits: u32, token: Token,
     ) -> Result<Option<Self>, DivError> {
-      heap_storage!(@short_late {
-        return <[L; N] as $core>::exact_division_bits(self.borrow(), rhs.borrow(), bits, token)
-          .map(|q| q.map(Self::new));
+      heap_storage!(@short_div_small {
+        return match <[L; N] as $core>::exact_division_bits(
+          self.borrow(), rhs.borrow(), bits, token,
+        ) {
+          Ok(Some(value)) => Ok(Some(Self::new(value))),
+          Ok(None) => Ok(None),
+          Err(err) => Err(err),
+        };
       });
       let (a, b): (&[L; N], &[L; N]) = (self.borrow(), rhs.borrow());
       let plan = <[L; N]>::division_plan::<$signed>(a, b, bits)?;
@@ -1613,9 +1671,12 @@ macro_rules! heap_rows {
           b,
           plan,
           token.place(),
-          |limbs, negative| {
+          |limbs, high, negative| {
             $build(L::ZERO, |out| {
               out[..limbs.len()].copy_from_slice(limbs);
+              if high != L::ZERO {
+                out[limbs.len()] = high;
+              }
               if negative {
                 L::negate_in_place(out);
               }
@@ -2303,7 +2364,7 @@ macro_rules! heap_storage {
       #[cfg(feature = "parity-scale-codec")]
       const HEAP_BYTES: Option<usize> = heap_bytes!($pointer, [L; N]);
 
-      heap_rows!(UintCore, uint, $zero, $build, $kind, false);
+      heap_rows!($pointer, UintCore, uint, $zero, $build, $kind, false);
       heap_storage!(@writes $kind, UintCore, false, cast_signed_bits, saturating_cast_signed_bits);
 
       #[inline]
@@ -2887,7 +2948,7 @@ macro_rules! heap_storage {
       #[cfg(feature = "parity-scale-codec")]
       const HEAP_BYTES: Option<usize> = <Self as UintCore>::HEAP_BYTES;
 
-      heap_rows!(IntCore, int, $zero, $build, $kind, true);
+      heap_rows!($pointer, IntCore, int, $zero, $build, $kind, true);
 
       #[cfg(feature = "async-graphql")]
       #[inline]
@@ -3343,6 +3404,30 @@ macro_rules! heap_storage {
   (@short shared, $enabled:expr, $body:block) => {};
   (@short_late $body:block) => {
     if const { stages_box::<[L; N]>() } $body
+  };
+  (@short_div_small $body:block) => {
+    if const { size_of::<[L; N]>() <= 64 && stages_box::<[L; N]>() } $body
+  };
+  (@collect_from_iter Box, $iter:expr, $fallback:expr) => {
+    match ($iter).collect::<Box<[L]>>().try_into() {
+      Ok(value) => value,
+      Err(_) => length(),
+    }
+  };
+  (@collect_from_iter Rc, $iter:expr, $fallback:expr) => {
+    match ($iter).collect::<Rc<[L]>>().try_into() {
+      Ok(value) => value,
+      Err(_) => length(),
+    }
+  };
+  (@collect_from_iter Arc, $iter:expr, $fallback:expr) => {
+    match ($iter).collect::<Arc<[L]>>().try_into() {
+      Ok(value) => value,
+      Err(_) => length(),
+    }
+  };
+  (@collect_from_iter TriompheArc, $iter:expr, $fallback:expr) => {
+    $fallback
   };
   (@payload_mut in_place) => {
     |ptr: &mut Self| &mut **ptr
