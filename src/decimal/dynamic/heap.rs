@@ -83,6 +83,14 @@ macro_rules! impl_heap_dynamic {
     {
     }
 
+    #[cfg(feature = "postgres-types")]
+    impl<D, B> sealed::FixedRow for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
+    where
+      B: FillsRepr<[$limb; $n]>,
+      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
+    {
+    }
+
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
     impl<D, B> VariableScale for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
     where
@@ -122,6 +130,14 @@ macro_rules! impl_heap_dynamic {
     }
 
     impl<D, B> sealed::Sealed for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
+    where
+      B: FillsRepr<[$limb; $n]>,
+      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
+    {
+    }
+
+    #[cfg(feature = "postgres-types")]
+    impl<D, B> sealed::FixedRow for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
     where
       B: FillsRepr<[$limb; $n]>,
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,

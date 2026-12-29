@@ -12,6 +12,9 @@
 
 use core::cmp::Ordering;
 
+#[cfg(feature = "postgres-types")]
+pub(super) mod dynamic;
+
 use super::DbError;
 use crate::{
   Decimal, Int, IntRepr, Layout, RoundingMode, Storage, Uint, UintRepr,

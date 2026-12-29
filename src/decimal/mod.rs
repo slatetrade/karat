@@ -10,6 +10,8 @@ use core::{
 
 use typenum::{And, Diff, Max, Maximum, Sum};
 
+#[cfg(feature = "postgres-types")]
+pub(crate) use dynamic::FixedRow;
 #[cfg(feature = "zeroize")]
 pub(crate) use dynamic::dynamic_rows;
 pub use dynamic::{

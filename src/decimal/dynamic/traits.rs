@@ -19,6 +19,11 @@ pub(super) mod sealed {
   /// Seals [`VariableScale`](super::VariableScale) and
   /// [`ConstVariableScale`](super::ConstVariableScale) to validated dynamic decimal rows.
   pub trait Sealed: DynamicExp {}
+
+  /// Marks validated fixed-width [`DynamicDecimal`](crate::DynamicDecimal) rows (inline and heap,
+  /// up to 308 digits), keeping dynamically growing storages out of fixed-buffer codecs.
+  #[cfg(feature = "postgres-types")]
+  pub trait FixedRow: Sealed {}
 }
 
 /// A finite decimal number whose scale is carried at run time alongside a bounded integer

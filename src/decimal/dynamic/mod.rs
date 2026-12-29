@@ -6,6 +6,8 @@ pub use error::DynamicDecimalError;
 pub use parse::DecimalLimits;
 #[cfg(feature = "zeroize")]
 pub(crate) use rows::dynamic_rows;
+#[cfg(feature = "postgres-types")]
+pub(crate) use traits::sealed::FixedRow;
 pub use traits::{ConstVariableScale, VariableScale};
 
 use crate::layout::DigitCount;

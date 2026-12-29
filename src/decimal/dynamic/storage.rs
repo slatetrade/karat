@@ -408,6 +408,9 @@ macro_rules! impl_native_dynamic {
 
     impl<D> sealed::Sealed for DynamicDecimal<D, $repr> where (D, U0): Layout<$repr> {}
 
+    #[cfg(feature = "postgres-types")]
+    impl<D> sealed::FixedRow for DynamicDecimal<D, $repr> where (D, U0): Layout<$repr> {}
+
     impl<D> VariableScale for DynamicDecimal<D, $repr>
     where
       (D, U0): Layout<$repr>,
@@ -908,6 +911,14 @@ macro_rules! impl_array_dynamic {
     {
     }
 
+    #[cfg(feature = "postgres-types")]
+    impl<D, B> sealed::FixedRow for DynamicDecimal<D, $int<B, [$limb; $n]>>
+    where
+      B: FillsRepr<[$limb; $n]>,
+      (D, U0): Layout<$int<B, [$limb; $n]>>,
+    {
+    }
+
     impl<D, B> VariableScale for DynamicDecimal<D, $int<B, [$limb; $n]>>
     where
       B: FillsRepr<[$limb; $n]>,
@@ -950,6 +961,14 @@ macro_rules! impl_array_dynamic {
     }
 
     impl<D, B> sealed::Sealed for DynamicDecimal<D, $int<B, [$limb; $n]>>
+    where
+      B: FillsRepr<[$limb; $n]>,
+      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
+    {
+    }
+
+    #[cfg(feature = "postgres-types")]
+    impl<D, B> sealed::FixedRow for DynamicDecimal<D, $int<B, [$limb; $n]>>
     where
       B: FillsRepr<[$limb; $n]>,
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
