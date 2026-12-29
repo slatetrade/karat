@@ -96,11 +96,6 @@ pub struct DivFlags {
 }
 
 /// Outcome of deciding a product before any result allocation.
-#[cfg(any(
-  feature = "std",
-  feature = "alloc",
-  all(feature = "triomphe", target_has_atomic = "ptr")
-))]
 #[derive(Clone, Copy)]
 pub enum ProductDecision {
   /// At least one factor is zero.

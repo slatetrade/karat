@@ -1504,6 +1504,28 @@ macro_rules! limb_layer {
       }
     }
 
+    /// Adds `rhs` into `acc` in place at `bits` bits under `mode`.
+    #[inline]
+    #[track_caller]
+    pub(crate) fn sum_assign_step<const N: usize, const SIGNED: bool>(
+      acc: &mut [Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      mode: $crate::int::AssignMode,
+    ) {
+      match mode {
+        $crate::int::AssignMode::Forward => {
+          forward_add_sub_assign::<N, false, false, SIGNED>(acc, rhs, bits);
+        }
+        $crate::int::AssignMode::Wrapping => {
+          wrapping_add_sub_assign::<N, false, false, SIGNED>(acc, rhs, bits);
+        }
+        $crate::int::AssignMode::Saturating => {
+          saturating_add_sub_assign::<N, false, false, SIGNED>(acc, rhs, bits);
+        }
+      }
+    }
+
     /// Negates `acc` in place, forwarding overflow before any write so a panic leaves `acc`
     /// unchanged.
     #[inline]
@@ -4049,11 +4071,6 @@ macro_rules! limb_layer {
     }
 
     /// Decides a checked or forwarded product by operand bit lengths before any result allocation.
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
     #[inline]
     pub(crate) const fn decide_product<const N: usize, const SIGNED: bool>(
       lhs: &[Limb; N],
@@ -4090,11 +4107,6 @@ macro_rules! limb_layer {
       }
     }
 
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
     const fn magnitude_rows_slice(
       out: &mut [Limb],
       a: MagSlice<'_, true>,
@@ -4622,6 +4634,900 @@ macro_rules! limb_layer {
         $crate::integer::arithmetic::overflow::forward_mul();
       }
       *acc = out;
+    }
+
+    /// Fixed short buffer capacity for product folds (64 bytes, independent of `N`).
+    const FOLD_SHORT_LIMBS: usize = 64 / LIMB_BYTES;
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    const fn owned_product_fold_bound(n: usize, signed: bool) -> usize {
+      open_product_bound(n, signed)
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    const fn owned_product_fold_arrays(n: usize, signed: bool) -> usize {
+      open_product_arrays(n, signed)
+    }
+
+    const fn borrowed_product_fold_bound(n: usize, signed: bool) -> usize {
+      n.saturating_mul(2)
+        .saturating_add(direct_mul_bound(n, false, signed))
+    }
+
+    const fn borrowed_product_fold_arrays(n: usize, signed: bool) -> usize {
+      2 + direct_mul_arrays(n, false, signed)
+    }
+
+    /// Fixed-size running accumulator used by product folds until a step outgrows
+    /// `FOLD_SHORT_LIMBS` limbs.
+    enum ShortProductAcc {
+      Mag {
+        limbs: [Limb; FOLD_SHORT_LIMBS],
+        len: usize,
+        neg: bool,
+      },
+      Bound {
+        max: bool,
+      },
+    }
+
+    impl ShortProductAcc {
+      #[inline]
+      const fn zero() -> Self {
+        Self::Mag {
+          limbs: [0; FOLD_SHORT_LIMBS],
+          len: 0,
+          neg: false,
+        }
+      }
+
+      #[inline]
+      const fn from_array<const N: usize, const SIGNED: bool>(value: &[Limb; N]) -> Option<Self> {
+        let v = operand_view(value, SIGNED);
+        let len = v.len();
+        if len > FOLD_SHORT_LIMBS {
+          return None;
+        }
+        let mut limbs = [0 as Limb; FOLD_SHORT_LIMBS];
+        v.copy_into(limbs.split_at_mut(len).0);
+        Some(Self::Mag {
+          limbs,
+          len,
+          neg: len != 0 && v.neg,
+        })
+      }
+
+      #[inline]
+      const fn write_into_array<const N: usize, const SIGNED: bool>(
+        &self,
+        out: &mut [Limb; N],
+        bits: u32,
+      ) {
+        match *self {
+          Self::Bound { max } => bound_into(out, bits, SIGNED, max),
+          Self::Mag { limbs, len, neg } => {
+            debug_assert!(len <= N);
+            clear(out);
+            copy_limbs(out.split_at_mut(len).0, limbs.split_at(len).0);
+            if neg {
+              negate_array_in_place(out);
+            }
+            extend_assign(out, bits, SIGNED);
+          }
+        }
+      }
+
+      /// Attempts to multiply `self` by `rhs` inside the fixed short buffer. Returns `true` if
+      /// the step completed in place and `false` when the fold must migrate to a full-width
+      /// block.
+      #[inline]
+      #[track_caller]
+      fn try_mul_step<const N: usize, const SIGNED: bool>(
+        &mut self,
+        rhs: &[Limb; N],
+        bits: u32,
+        mode: $crate::int::AssignMode,
+      ) -> bool {
+        let b = operand_view(rhs, SIGNED);
+        let lb = b.len();
+        if lb == 0 {
+          *self = Self::zero();
+          return true;
+        }
+        if !b.neg && b.is_one() {
+          return true;
+        }
+        match self {
+          Self::Bound { max } => {
+            if SIGNED && *max && b.neg && b.is_one() {
+              return false;
+            }
+            let acc_neg = SIGNED && !*max;
+            *max = !(acc_neg != b.neg);
+            true
+          }
+          Self::Mag { limbs, len, neg } => {
+            let la = *len;
+            if la == 0 {
+              return true;
+            }
+            let negative = *neg != b.neg;
+            let a_slice = limbs.split_at(la).0;
+            let a_bits = slice_bits(a_slice) as u64;
+            let b_bits = b.bit_length() as u64;
+            let sum = la + lb;
+            let length_overflows = if !SIGNED {
+              a_bits + b_bits >= bits as u64 + 2
+            } else if !negative {
+              a_bits + b_bits >= bits as u64 + 1
+            } else {
+              a_bits + b_bits >= bits as u64 + 2
+                || (a_bits + b_bits == bits as u64 + 1
+                  && (MagSlice::<false>::plain(a_slice).exponent_of_two().is_none()
+                    || b.exponent_of_two().is_none()))
+            };
+            if length_overflows && matches!(mode, $crate::int::AssignMode::Saturating) {
+              *self = Self::Bound { max: !negative };
+              return true;
+            }
+            if sum > FOLD_SHORT_LIMBS {
+              if length_overflows && matches!(mode, $crate::int::AssignMode::Forward) {
+                $crate::integer::arithmetic::overflow::forward_mul();
+              }
+              return false;
+            }
+            let mut tmp = [0 as Limb; FOLD_SHORT_LIMBS];
+            let a_view = MagSlice::<true>::plain(a_slice);
+            let carried = magnitude_rows_slice(tmp.split_at_mut(sum).0, a_view, b);
+            debug_assert!(!carried);
+            let prod_len = slice_significant(tmp.split_at(sum).0);
+            let prod_slice = tmp.split_at(prod_len).0;
+            let p_bits = slice_bits(prod_slice) as u64;
+            let overflow = if !SIGNED {
+              p_bits > bits as u64
+            } else if negative {
+              p_bits > bits as u64
+                || (p_bits == bits as u64
+                  && MagSlice::<false>::plain(prod_slice)
+                    .exponent_of_two()
+                    .is_none())
+            } else {
+              p_bits >= bits as u64
+            };
+            if overflow {
+              match mode {
+                $crate::int::AssignMode::Saturating => {
+                  *self = Self::Bound { max: !negative };
+                  return true;
+                }
+                $crate::int::AssignMode::Forward => {
+                  $crate::integer::arithmetic::overflow::forward_mul();
+                }
+                $crate::int::AssignMode::Wrapping => {}
+              }
+              let top_limbs = (bits as usize).div_ceil(Limb::BITS as usize);
+              let low = tmp.split_at_mut(top_limbs).0;
+              if negative {
+                negate_in_place(low);
+              }
+              let rem = bits % Limb::BITS;
+              if rem != 0 {
+                let mask = ((1 as Limb) << rem) - 1;
+                low[top_limbs - 1] &= mask;
+              }
+              let wrapped_neg = if SIGNED && bits > 0 {
+                let sign_bit = (bits - 1) % Limb::BITS;
+                (low[top_limbs - 1] >> sign_bit) & 1 != 0
+              } else {
+                false
+              };
+              if wrapped_neg {
+                if rem != 0 {
+                  let mask = ((1 as Limb) << rem) - 1;
+                  low[top_limbs - 1] |= !mask;
+                }
+                negate_in_place(low);
+              }
+              clear(tmp.split_at_mut(top_limbs).1);
+              let new_len = slice_significant(tmp.split_at(top_limbs).0);
+              *limbs = tmp;
+              *len = new_len;
+              *neg = new_len != 0 && wrapped_neg;
+              return true;
+            }
+            *limbs = tmp;
+            *len = prod_len;
+            *neg = prod_len != 0 && negative;
+            true
+          }
+        }
+      }
+    }
+
+    /// Computes `lhs * rhs` at `bits` bits under `mode` into disjoint (possibly dirty) `dst`,
+    /// using `rest` for any signed copies and recursive product scratch when `FAST` is set.
+    #[track_caller]
+    fn product_fold_step_in<const N: usize, const SIGNED: bool, const FAST: bool>(
+      dst: &mut [Limb; N],
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      mode: $crate::int::AssignMode,
+      rest: &mut [Limb],
+    ) {
+      use $crate::int::{AssignMode, ProductDecision};
+      match mode {
+        AssignMode::Forward => match decide_product::<N, SIGNED>(lhs, rhs, bits) {
+          ProductDecision::Zero => {
+            clear(dst);
+            return;
+          }
+          ProductDecision::Min => {
+            bound_into(dst, bits, SIGNED, false);
+            return;
+          }
+          ProductDecision::Overflows => {
+            $crate::integer::arithmetic::overflow::forward_mul();
+          }
+          ProductDecision::Fits | ProductDecision::Open => {}
+        },
+        AssignMode::Saturating => match decide_product::<N, SIGNED>(lhs, rhs, bits) {
+          ProductDecision::Zero => {
+            clear(dst);
+            return;
+          }
+          ProductDecision::Min => {
+            bound_into(dst, bits, SIGNED, false);
+            return;
+          }
+          ProductDecision::Overflows => {
+            let negative = SIGNED && (limbs_fill(lhs, true) != limbs_fill(rhs, true));
+            bound_into(dst, bits, SIGNED, !negative);
+            return;
+          }
+          ProductDecision::Fits | ProductDecision::Open => {}
+        },
+        AssignMode::Wrapping => {
+          if is_zero(lhs) || is_zero(rhs) {
+            clear(dst);
+            return;
+          }
+        }
+      }
+      let a = operand_view(lhs, SIGNED);
+      let b = operand_view(rhs, SIGNED);
+      if !b.neg && b.is_one() {
+        copy_limbs(dst, lhs);
+        return;
+      }
+      if !a.neg && a.is_one() {
+        copy_limbs(dst, rhs);
+        return;
+      }
+      let (la, lb) = (a.len(), b.len());
+      let negative = a.neg != b.neg;
+      let rn = smaller(N, la + lb);
+      let carried = if !FAST || smaller(la, lb) < THRESHOLDS.karatsuba {
+        clear(dst);
+        magnitude_rows_slice(dst.split_at_mut(rn).0, a, b)
+      } else if la + lb <= N {
+        clear(dst.split_at_mut(rn).1);
+        let (ac, r1) = rest.split_at_mut(product_copy_len(a, false, N));
+        let (bc, scratch) = r1.split_at_mut(product_copy_len(b, false, N));
+        let ap = product_operand(lhs, a, ac);
+        let bp = product_operand(rhs, b, bc);
+        multiply(
+          dst.split_at_mut(rn).0,
+          ap.split_at(la).0,
+          bp.split_at(lb).0,
+          scratch,
+          THRESHOLDS,
+        );
+        false
+      } else {
+        clear(dst);
+        direct_mul_in(dst, None, (lhs, rhs), a, b, rest)
+      };
+      let overflow = finish_product::<N, SIGNED>(
+        dst,
+        carried,
+        negative,
+        bits,
+        matches!(mode, AssignMode::Saturating),
+      );
+      if overflow && matches!(mode, AssignMode::Forward) {
+        $crate::integer::arithmetic::overflow::forward_mul();
+      }
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[track_caller]
+    fn owned_product_fold_slots<
+      const N: usize,
+      const SIGNED: bool,
+      const FAST: bool,
+      Item: core::borrow::Borrow<[Limb; N]>,
+      I: Iterator<Item = Item>,
+    >(
+      acc: &mut [Limb; N],
+      slot1: &mut [Limb; N],
+      rest: &mut [Limb],
+      first_rhs: Item,
+      iter: I,
+      bits: u32,
+      mode: $crate::int::AssignMode,
+    ) {
+      product_fold_step_in::<N, SIGNED, FAST>(slot1, acc, first_rhs.borrow(), bits, mode, rest);
+      drop(first_rhs);
+      let mut active = true;
+      for item in iter {
+        if active {
+          product_fold_step_in::<N, SIGNED, FAST>(acc, slot1, item.borrow(), bits, mode, rest);
+        } else {
+          product_fold_step_in::<N, SIGNED, FAST>(slot1, acc, item.borrow(), bits, mode, rest);
+        }
+        drop(item);
+        active = !active;
+      }
+      if active {
+        copy_limbs(acc, slot1);
+      }
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline(never)]
+    #[track_caller]
+    fn owned_product_fold_heap<
+      const N: usize,
+      const SIGNED: bool,
+      Item: core::borrow::Borrow<[Limb; N]>,
+      I: Iterator<Item = Item>,
+    >(
+      acc: &mut [Limb; N],
+      first_rhs: Item,
+      iter: I,
+      bits: u32,
+      mode: $crate::int::AssignMode,
+    ) {
+      let mut block = $crate::int::work::WorkBuf::new(
+        $crate::std::vec![0; owned_product_fold_bound(N, SIGNED)],
+      );
+      let (slot1_slice, rest) = block.split_at_mut(N);
+      let Some(slot1) = slot1_slice.first_chunk_mut::<N>() else {
+        unreachable!();
+      };
+      owned_product_fold_slots::<N, SIGNED, true, _, _>(
+        acc, slot1, rest, first_rhs, iter, bits, mode,
+      );
+    }
+
+    #[cfg(all(any(feature = "std", feature = "alloc"), not(target_pointer_width = "16")))]
+    #[inline(never)]
+    #[track_caller]
+    fn owned_product_fold_stack<
+      const N: usize,
+      const SIGNED: bool,
+      const K: usize,
+      Item: core::borrow::Borrow<[Limb; N]>,
+      I: Iterator<Item = Item>,
+    >(
+      acc: &mut [Limb; N],
+      first_rhs: Item,
+      iter: I,
+      bits: u32,
+      mode: $crate::int::AssignMode,
+    ) {
+      let mut buf: [[Limb; N]; K] = [[0; N]; K];
+      let (slot1_slice, rest) = buf.as_flattened_mut().split_at_mut(N);
+      let Some(slot1) = slot1_slice.first_chunk_mut::<N>() else {
+        unreachable!();
+      };
+      owned_product_fold_slots::<N, SIGNED, true, _, _>(
+        acc, slot1, rest, first_rhs, iter, bits, mode,
+      );
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline(never)]
+    #[track_caller]
+    fn owned_product_fold_plain<
+      const N: usize,
+      const SIGNED: bool,
+      Item: core::borrow::Borrow<[Limb; N]>,
+      I: Iterator<Item = Item>,
+    >(
+      acc: &mut [Limb; N],
+      first_rhs: Item,
+      iter: I,
+      bits: u32,
+      mode: $crate::int::AssignMode,
+    ) {
+      let mut slot1 = [0 as Limb; N];
+      owned_product_fold_slots::<N, SIGNED, false, _, _>(
+        acc,
+        &mut slot1,
+        &mut [],
+        first_rhs,
+        iter,
+        bits,
+        mode,
+      );
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[track_caller]
+    fn owned_product_fold_long<
+      const N: usize,
+      const SIGNED: bool,
+      Item: core::borrow::Borrow<[Limb; N]>,
+      I: Iterator<Item = Item>,
+    >(
+      acc: &mut [Limb; N],
+      first_rhs: Item,
+      iter: I,
+      bits: u32,
+      mode: $crate::int::AssignMode,
+      place: Work,
+    ) {
+      const {
+        assert!(
+          owned_product_fold_bound(N, SIGNED)
+            <= owned_product_fold_arrays(N, SIGNED).saturating_mul(N)
+        );
+      }
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if place.is_heap() && const { spills(owned_product_fold_arrays(N, SIGNED), N) } {
+        if const { fits_allocation(owned_product_fold_bound(N, SIGNED), isize::MAX as usize) } {
+          owned_product_fold_heap::<N, SIGNED, _, _>(acc, first_rhs, iter, bits, mode);
+          return;
+        }
+        owned_product_fold_plain::<N, SIGNED, _, _>(acc, first_rhs, iter, bits, mode);
+        return;
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = place;
+      #[cfg(not(target_pointer_width = "16"))]
+      if const {
+        let k = owned_product_fold_arrays(N, SIGNED);
+        arrays_fit_object(k, N)
+          && k.saturating_mul(N).saturating_mul(LIMB_BYTES) <= $crate::TABLE_BUDGET
+      } {
+        if const { owned_product_fold_arrays(N, SIGNED) == 7 } {
+          owned_product_fold_stack::<N, SIGNED, 7, _, _>(acc, first_rhs, iter, bits, mode);
+        } else if const { owned_product_fold_arrays(N, SIGNED) == 5 } {
+          owned_product_fold_stack::<N, SIGNED, 5, _, _>(acc, first_rhs, iter, bits, mode);
+        } else {
+          owned_product_fold_stack::<N, SIGNED, 1, _, _>(acc, first_rhs, iter, bits, mode);
+        }
+        return;
+      }
+      owned_product_fold_plain::<N, SIGNED, _, _>(acc, first_rhs, iter, bits, mode);
+    }
+
+    /// Multiplies `acc` (the first owned item) by every remaining item of `iter` at `bits` bits
+    /// under `mode`, keeping at most one working-space block across all items.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline]
+    #[track_caller]
+    pub(crate) fn product_fold_owned_at<
+      const N: usize,
+      const SIGNED: bool,
+      Item: core::borrow::Borrow<[Limb; N]>,
+      I: Iterator<Item = Item>,
+    >(
+      acc: &mut [Limb; N],
+      mut iter: I,
+      bits: u32,
+      mode: $crate::int::AssignMode,
+      place: Work,
+    ) {
+      let Some(second) = iter.next() else {
+        return;
+      };
+      if const { N.saturating_mul(LIMB_BYTES) <= LINEAR_INLINE_BYTES } {
+        mul_assign_at::<N, SIGNED>(acc, second.borrow(), bits, mode, place);
+        drop(second);
+        for item in iter {
+          mul_assign_at::<N, SIGNED>(acc, item.borrow(), bits, mode, place);
+          drop(item);
+        }
+        return;
+      }
+      if let Some(mut short) = ShortProductAcc::from_array::<N, SIGNED>(acc) {
+        if !short.try_mul_step::<N, SIGNED>(second.borrow(), bits, mode) {
+          short.write_into_array::<N, SIGNED>(acc, bits);
+          owned_product_fold_long::<N, SIGNED, _, _>(acc, second, iter, bits, mode, place);
+          return;
+        }
+        drop(second);
+        while let Some(item) = iter.next() {
+          if !short.try_mul_step::<N, SIGNED>(item.borrow(), bits, mode) {
+            short.write_into_array::<N, SIGNED>(acc, bits);
+            owned_product_fold_long::<N, SIGNED, _, _>(acc, item, iter, bits, mode, place);
+            return;
+          }
+          drop(item);
+        }
+        short.write_into_array::<N, SIGNED>(acc, bits);
+        return;
+      }
+      owned_product_fold_long::<N, SIGNED, _, _>(acc, second, iter, bits, mode, place);
+    }
+
+    enum FoldSeed<Item> {
+      Short { short: ShortProductAcc, rhs: Item },
+      Pair { first: Item, second: Item },
+      OwnedFirst(Item),
+    }
+
+    #[track_caller]
+    fn borrowed_product_fold_slots<
+      const N: usize,
+      const SIGNED: bool,
+      const FAST: bool,
+      Item: core::borrow::Borrow<[Limb; N]>,
+      I: Iterator<Item = Item>,
+      P,
+    >(
+      slot0: &mut [Limb; N],
+      slot1: &mut [Limb; N],
+      rest: &mut [Limb],
+      seed: FoldSeed<Item>,
+      iter: I,
+      bits: u32,
+      mode: $crate::int::AssignMode,
+      alloc_zero: fn() -> P,
+      payload_mut: fn(&mut P) -> &mut [Limb; N],
+    ) -> P {
+      let mut active = match seed {
+        FoldSeed::Short { short, rhs } => {
+          short.write_into_array::<N, SIGNED>(slot0, bits);
+          product_fold_step_in::<N, SIGNED, FAST>(slot1, slot0, rhs.borrow(), bits, mode, rest);
+          drop(rhs);
+          true
+        }
+        FoldSeed::Pair { first, second } => {
+          product_fold_step_in::<N, SIGNED, FAST>(
+            slot1,
+            first.borrow(),
+            second.borrow(),
+            bits,
+            mode,
+            rest,
+          );
+          drop(first);
+          drop(second);
+          true
+        }
+        FoldSeed::OwnedFirst(first) => {
+          copy_limbs(slot0, first.borrow());
+          drop(first);
+          false
+        }
+      };
+      for item in iter {
+        if active {
+          product_fold_step_in::<N, SIGNED, FAST>(slot0, slot1, item.borrow(), bits, mode, rest);
+        } else {
+          product_fold_step_in::<N, SIGNED, FAST>(slot1, slot0, item.borrow(), bits, mode, rest);
+        }
+        drop(item);
+        active = !active;
+      }
+      let mut ptr = alloc_zero();
+      copy_limbs(payload_mut(&mut ptr), if active { slot1 } else { slot0 });
+      ptr
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline(never)]
+    #[track_caller]
+    fn borrowed_product_fold_heap<
+      const N: usize,
+      const SIGNED: bool,
+      Item: core::borrow::Borrow<[Limb; N]>,
+      I: Iterator<Item = Item>,
+      P,
+    >(
+      seed: FoldSeed<Item>,
+      iter: I,
+      bits: u32,
+      mode: $crate::int::AssignMode,
+      alloc_zero: fn() -> P,
+      payload_mut: fn(&mut P) -> &mut [Limb; N],
+    ) -> P {
+      let mut block = $crate::int::work::WorkBuf::new(
+        $crate::std::vec![0; borrowed_product_fold_bound(N, SIGNED)],
+      );
+      let (slot0_slice, tail) = block.split_at_mut(N);
+      let (slot1_slice, rest) = tail.split_at_mut(N);
+      let (Some(slot0), Some(slot1)) = (
+        slot0_slice.first_chunk_mut::<N>(),
+        slot1_slice.first_chunk_mut::<N>(),
+      ) else {
+        unreachable!();
+      };
+      borrowed_product_fold_slots::<N, SIGNED, true, _, _, _>(
+        slot0,
+        slot1,
+        rest,
+        seed,
+        iter,
+        bits,
+        mode,
+        alloc_zero,
+        payload_mut,
+      )
+    }
+
+    #[cfg(not(target_pointer_width = "16"))]
+    #[inline(never)]
+    #[track_caller]
+    fn borrowed_product_fold_stack<
+      const N: usize,
+      const SIGNED: bool,
+      const K: usize,
+      Item: core::borrow::Borrow<[Limb; N]>,
+      I: Iterator<Item = Item>,
+      P,
+    >(
+      seed: FoldSeed<Item>,
+      iter: I,
+      bits: u32,
+      mode: $crate::int::AssignMode,
+      alloc_zero: fn() -> P,
+      payload_mut: fn(&mut P) -> &mut [Limb; N],
+    ) -> P {
+      let mut buf: [[Limb; N]; K] = [[0; N]; K];
+      let (slot0_slice, tail) = buf.as_flattened_mut().split_at_mut(N);
+      let (slot1_slice, rest) = tail.split_at_mut(N);
+      let (Some(slot0), Some(slot1)) = (
+        slot0_slice.first_chunk_mut::<N>(),
+        slot1_slice.first_chunk_mut::<N>(),
+      ) else {
+        unreachable!();
+      };
+      borrowed_product_fold_slots::<N, SIGNED, true, _, _, _>(
+        slot0,
+        slot1,
+        rest,
+        seed,
+        iter,
+        bits,
+        mode,
+        alloc_zero,
+        payload_mut,
+      )
+    }
+
+    #[inline(never)]
+    #[track_caller]
+    fn borrowed_product_fold_plain<
+      const N: usize,
+      const SIGNED: bool,
+      Item: core::borrow::Borrow<[Limb; N]>,
+      I: Iterator<Item = Item>,
+      P,
+    >(
+      seed: FoldSeed<Item>,
+      iter: I,
+      bits: u32,
+      mode: $crate::int::AssignMode,
+      alloc_zero: fn() -> P,
+      payload_mut: fn(&mut P) -> &mut [Limb; N],
+    ) -> P {
+      let mut slot0 = [0 as Limb; N];
+      let mut slot1 = [0 as Limb; N];
+      borrowed_product_fold_slots::<N, SIGNED, false, _, _, _>(
+        &mut slot0,
+        &mut slot1,
+        &mut [],
+        seed,
+        iter,
+        bits,
+        mode,
+        alloc_zero,
+        payload_mut,
+      )
+    }
+
+    #[track_caller]
+    fn borrowed_product_fold_long<
+      const N: usize,
+      const SIGNED: bool,
+      Item: core::borrow::Borrow<[Limb; N]>,
+      I: Iterator<Item = Item>,
+      P,
+    >(
+      seed: FoldSeed<Item>,
+      iter: I,
+      bits: u32,
+      mode: $crate::int::AssignMode,
+      place: Work,
+      alloc_zero: fn() -> P,
+      payload_mut: fn(&mut P) -> &mut [Limb; N],
+    ) -> P {
+      const {
+        assert!(
+          borrowed_product_fold_bound(N, SIGNED)
+            <= borrowed_product_fold_arrays(N, SIGNED).saturating_mul(N)
+        );
+      }
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if place.is_heap() && const { spills(borrowed_product_fold_arrays(N, SIGNED), N) } {
+        if const { fits_allocation(borrowed_product_fold_bound(N, SIGNED), isize::MAX as usize) } {
+          return borrowed_product_fold_heap::<N, SIGNED, _, _, _>(
+            seed,
+            iter,
+            bits,
+            mode,
+            alloc_zero,
+            payload_mut,
+          );
+        }
+        return borrowed_product_fold_plain::<N, SIGNED, _, _, _>(
+          seed,
+          iter,
+          bits,
+          mode,
+          alloc_zero,
+          payload_mut,
+        );
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = place;
+      #[cfg(not(target_pointer_width = "16"))]
+      if const {
+        let k = borrowed_product_fold_arrays(N, SIGNED);
+        arrays_fit_object(k, N)
+          && k.saturating_mul(N).saturating_mul(LIMB_BYTES) <= $crate::TABLE_BUDGET
+      } {
+        return if const { borrowed_product_fold_arrays(N, SIGNED) == 8 } {
+          borrowed_product_fold_stack::<N, SIGNED, 8, _, _, _>(
+            seed,
+            iter,
+            bits,
+            mode,
+            alloc_zero,
+            payload_mut,
+          )
+        } else if const { borrowed_product_fold_arrays(N, SIGNED) == 6 } {
+          borrowed_product_fold_stack::<N, SIGNED, 6, _, _, _>(
+            seed,
+            iter,
+            bits,
+            mode,
+            alloc_zero,
+            payload_mut,
+          )
+        } else {
+          borrowed_product_fold_stack::<N, SIGNED, 2, _, _, _>(
+            seed,
+            iter,
+            bits,
+            mode,
+            alloc_zero,
+            payload_mut,
+          )
+        };
+      }
+      borrowed_product_fold_plain::<N, SIGNED, _, _, _>(
+        seed,
+        iter,
+        bits,
+        mode,
+        alloc_zero,
+        payload_mut,
+      )
+    }
+
+    /// Multiplies items from `iter` at `bits` bits under `mode`, starting in a fixed short buffer,
+    /// migrating at most once into one block of working space, and building the result once at
+    /// the end.
+    #[inline]
+    #[track_caller]
+    pub(crate) fn product_fold_at_with<
+      const N: usize,
+      const SIGNED: bool,
+      Item: core::borrow::Borrow<[Limb; N]>,
+      I: Iterator<Item = Item>,
+      P,
+    >(
+      mut iter: I,
+      bits: u32,
+      mode: $crate::int::AssignMode,
+      place: Work,
+      one_result: impl FnOnce() -> P,
+      alloc_zero: fn() -> P,
+      payload_mut: fn(&mut P) -> &mut [Limb; N],
+    ) -> P {
+      let Some(first) = iter.next() else {
+        return one_result();
+      };
+      if let Some(mut short) = ShortProductAcc::from_array::<N, SIGNED>(first.borrow()) {
+        drop(first);
+        while let Some(item) = iter.next() {
+          if !short.try_mul_step::<N, SIGNED>(item.borrow(), bits, mode) {
+            return borrowed_product_fold_long::<N, SIGNED, _, _, _>(
+              FoldSeed::Short { short, rhs: item },
+              iter,
+              bits,
+              mode,
+              place,
+              alloc_zero,
+              payload_mut,
+            );
+          }
+          drop(item);
+        }
+        let mut ptr = alloc_zero();
+        short.write_into_array::<N, SIGNED>(payload_mut(&mut ptr), bits);
+        return ptr;
+      }
+      if const { !core::mem::needs_drop::<Item>() } {
+        let Some(second) = iter.next() else {
+          let mut ptr = alloc_zero();
+          copy_limbs(payload_mut(&mut ptr), first.borrow());
+          return ptr;
+        };
+        borrowed_product_fold_long::<N, SIGNED, _, _, _>(
+          FoldSeed::Pair { first, second },
+          iter,
+          bits,
+          mode,
+          place,
+          alloc_zero,
+          payload_mut,
+        )
+      } else {
+        borrowed_product_fold_long::<N, SIGNED, _, _, _>(
+          FoldSeed::OwnedFirst(first),
+          iter,
+          bits,
+          mode,
+          place,
+          alloc_zero,
+          payload_mut,
+        )
+      }
+    }
+
+    /// Inline array product fold returning `[Limb; N]`, using a direct loop up to
+    /// `LINEAR_INLINE_BYTES` and `product_fold_at_with` above it.
+    #[inline]
+    #[track_caller]
+    pub(crate) fn product_fold_into_at<
+      const N: usize,
+      const SIGNED: bool,
+      Item: core::borrow::Borrow<[Limb; N]>,
+      I: Iterator<Item = Item>,
+    >(
+      mut iter: I,
+      bits: u32,
+      mode: $crate::int::AssignMode,
+      place: Work,
+    ) -> [Limb; N] {
+      if const { N.saturating_mul(LIMB_BYTES) <= LINEAR_INLINE_BYTES } {
+        let Some(first) = iter.next() else {
+          return one();
+        };
+        let mut acc = *first.borrow();
+        drop(first);
+        for item in iter {
+          mul_assign_at::<N, SIGNED>(&mut acc, item.borrow(), bits, mode, place);
+          drop(item);
+        }
+        return acc;
+      }
+      product_fold_at_with::<N, SIGNED, _, _, [Limb; N]>(
+        iter,
+        bits,
+        mode,
+        place,
+        one::<N>,
+        || [0 as Limb; N],
+        |p| p,
+      )
     }
 
     /// A signed addend extends into the high half with all ones. Its
