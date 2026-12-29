@@ -1736,7 +1736,7 @@ impl<B: FitsBits<R::Integer>, R: NonZeroIntRepr> Neg for NonZeroInt<B, R> {
   #[track_caller]
   fn neg(self) -> Self {
     let mut repr = <R::Integer as IntCore>::from_nonzero(self.value.repr, Token::new());
-    if const { <R::Integer as IntRepr>::HEAP } {
+    if const { <R::Integer as IntCore>::HEAP } {
       if let Some(acc) = repr.inline_mut(Token::new()) {
         acc.forward_neg_assign(B::U32, Token::new());
         return Self {
