@@ -92,12 +92,17 @@ macro_rules! input_tree {
       let mut at = k;
       let mut i = scan.start;
       if const { Limb::BITS == 64 } && src.decimal_text() {
+        debug_assert!(group.width == 19);
+        let (word, got) = src.group::<true>(&mut i, scan.end, left);
+        debug_assert!(got == left);
+        at -= 1;
+        x[at] = word as Limb;
+        left = group.width;
         while i < scan.end {
-          let (word, got) = src.group::<true>(&mut i, scan.end, left);
-          debug_assert!(got == left);
+          let word = input::decimal_nineteen_at(src.bytes, i);
+          i += 19;
           at -= 1;
           x[at] = word as Limb;
-          left = group.width;
         }
       } else {
         let mut chunk: Limb = 0;
