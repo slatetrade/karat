@@ -3547,7 +3547,7 @@ macro_rules! heap_storage {
     #[inline]
     fn saturating_cast_unsigned_bits(mut self, _: u32, token: Token) -> Self {
       if <[L; N] as IntCore>::is_negative(self.borrow(), token) {
-        self.borrow_mut().fill(L::ZERO);
+        BorrowMut::<[L; N]>::borrow_mut(self).fill(L::ZERO);
       }
       self
     }

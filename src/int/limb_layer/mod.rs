@@ -4132,8 +4132,8 @@ macro_rules! limb_layer {
     impl<const N: usize, const SIGNED: bool> Region<N> for OpenProductRegion<SIGNED> {
       const ARRAYS: usize = open_product_arrays(N, SIGNED);
       const BOUND: usize = open_product_bound(N, SIGNED);
-      const BUDGETED: bool = Self::ARRAYS > 1;
-      const BUDGET_LIMBS: usize = Self::ARRAYS.saturating_mul(N);
+      const BUDGETED: bool = <Self as Region<N>>::ARRAYS > 1;
+      const BUDGET_LIMBS: usize = <Self as Region<N>>::ARRAYS.saturating_mul(N);
     }
 
     #[cfg(any(
@@ -4224,7 +4224,7 @@ macro_rules! limb_layer {
         place,
         publish,
         |_, _| open_product_need(a, b, N),
-        OpenProductBody {
+        OpenProductBody::<N, SIGNED> {
           lhs,
           rhs,
           a,
@@ -4432,7 +4432,7 @@ macro_rules! limb_layer {
           place,
           acc,
           |_, _| need,
-          MulAssignBody { rhs, bits, mode },
+          MulAssignBody::<N, SIGNED> { rhs, bits, mode },
         ) {
           mul_assign_single::<N, SIGNED>(acc, rhs, bits, mode);
         }
@@ -7554,6 +7554,29 @@ macro_rules! limb_layer {
       all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
     #[inline]
+    fn exact_word_in<const SIGNED: bool, R>(
+      a: MagSlice<'_, SIGNED>,
+      d: Limb,
+      negative: bool,
+      qn: usize,
+      work: &mut [Limb],
+      publish: impl FnOnce(&[Limb], Limb, bool) -> R,
+    ) -> Option<R> {
+      let q = work.split_at_mut(qn).0;
+      let (rem, _) = divide_word::<SIGNED, true, false, true>(q, a, d);
+      if rem == 0 {
+        Some(publish(q, 0, negative))
+      } else {
+        None
+      }
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
     pub(crate) fn exact_division_at_with<const N: usize, const SIGNED: bool, R>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
@@ -7581,13 +7604,7 @@ macro_rules! limb_layer {
             publish,
             |_, _| qn,
             PlainBody(|work: &mut [Limb], _, _, publish| {
-              let q = work.split_at_mut(qn).0;
-              let (rem, _) = divide_word::<SIGNED, true, false, true>(q, a, d);
-              if rem == 0 {
-                Some(publish(q, 0, negative))
-              } else {
-                None
-              }
+              exact_word_in::<SIGNED, R>(a, d, negative, qn, work, publish)
             }),
           ) {
             Ok(out) => out,
@@ -8593,7 +8610,7 @@ macro_rules! limb_layer {
             place,
             (copy_lhs, publish),
             |_, _| rn,
-            MultipleEstimateBody {
+            MultipleEstimateBody::<N, SIGNED> {
               a,
               b,
               bits,
@@ -8615,7 +8632,7 @@ macro_rules! limb_layer {
             place,
             (copy_lhs, publish),
             |t, _| division_need(ln, dn, carry, true, t),
-            MultipleLongBody {
+            MultipleLongBody::<N, SIGNED> {
               a,
               b,
               bits,
@@ -16356,7 +16373,7 @@ macro_rules! limb_layer {
       const ARRAYS: usize = open_pow_arrays(N, SIGNED);
       const BOUND: usize = open_pow_bound(N, SIGNED, THRESHOLDS);
       const FAST_ARRAYS: usize = if overflowing_pow_fast_arrays(N) == 6 {
-        Self::ARRAYS
+        <Self as Region<N>>::ARRAYS
       } else {
         0
       };
@@ -16441,7 +16458,7 @@ macro_rules! limb_layer {
         place,
         publish,
         |t, _| open_pow_need(a, exp, N, t),
-        OpenPowBody {
+        OpenPowBody::<N, SIGNED> {
           a,
           exp,
           bits,
@@ -16640,7 +16657,7 @@ macro_rules! limb_layer {
               base.saturating_add(a_len)
             })
           },
-          PowAssignBody { exp, bits, mode },
+          PowAssignBody::<N, SIGNED> { exp, bits, mode },
         ) {
           pow_assign_single::<N, SIGNED>(acc, exp, bits, mode);
         }

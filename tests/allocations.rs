@@ -1555,9 +1555,9 @@ mod boxed {
 
     let mut target = divisor();
     let other = divisor();
-    let limbs = address(target.as_integer());
+    let limbs = address(&*target.as_integer());
     allocates!(0, 0; target |= &other);
-    assert_eq!(address(target.as_integer()), limbs);
+    assert_eq!(address(&*target.as_integer()), limbs);
 
     // The absolute value of a value that is not negative is a copy of it.
     let positive = black_box(BoxedNonZeroInt::new(boxed_int(5)).expect("not zero"));
@@ -7924,15 +7924,15 @@ fn assign_in_place_above_staging_limit() {
       // NonZeroUint and NonZeroInt |= in place: 0 allocations, address preserved.
       let mut nzu = NzU::new(a.clone()).unwrap();
       let nzb = NzU::new(b.clone()).unwrap();
-      let p = addr_u(nzu.as_integer());
+      let p = addr_u(&*nzu.as_integer());
       allocates!(0, 0; nzu |= &nzb);
-      assert_eq!(addr_u(nzu.as_integer()), p);
+      assert_eq!(addr_u(&*nzu.as_integer()), p);
 
       let mut nzi = NzI::new(I::from_limbs(low_a_w)).unwrap();
       let nzib = NzI::new(I::from_limbs(low_b_w)).unwrap();
-      let p = addr_i(nzi.as_integer());
+      let p = addr_i(&*nzi.as_integer());
       allocates!(0, 0; nzi |= &nzib);
-      assert_eq!(addr_i(nzi.as_integer()), p);
+      assert_eq!(addr_i(&*nzi.as_integer()), p);
 
       // FixedBits, FixedBytes, FixedHash in place: 0 allocations, address preserved.
       let mut fb = FB::from_uint(a.clone());

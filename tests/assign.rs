@@ -547,27 +547,27 @@ where
 
       let or_exp = a_b | b_b;
       let mut nz_t = nz_b.clone();
-      let addr = limb_addr(nz_t.as_integer());
+      let addr = limb_addr(&*nz_t.as_integer());
       nz_t |= &a;
-      assert_eq!(u_to_big(nz_t.as_integer()), or_exp);
+      assert_eq!(u_to_big(&*nz_t.as_integer()), or_exp);
       if IS_BOX {
-        assert_eq!(limb_addr(nz_t.as_integer()), addr);
+        assert_eq!(limb_addr(&*nz_t.as_integer()), addr);
       }
       if *a_b != BigUint::ZERO {
         let nz_a = NzU::new(a.clone()).expect("nonzero");
         let mut nz_t = nz_a.clone();
-        let addr = limb_addr(nz_t.as_integer());
+        let addr = limb_addr(&*nz_t.as_integer());
         nz_t |= &nz_b;
-        assert_eq!(u_to_big(nz_t.as_integer()), or_exp);
+        assert_eq!(u_to_big(&*nz_t.as_integer()), or_exp);
         if IS_BOX {
-          assert_eq!(limb_addr(nz_t.as_integer()), addr);
+          assert_eq!(limb_addr(&*nz_t.as_integer()), addr);
         }
         let nz_a2 = nz_a.clone();
-        let addr = limb_addr(nz_a2.as_integer());
+        let addr = limb_addr(&*nz_a2.as_integer());
         let nz_or = nz_a2 | &nz_b;
-        assert_eq!(u_to_big(nz_or.as_integer()), or_exp);
+        assert_eq!(u_to_big(&*nz_or.as_integer()), or_exp);
         if IS_BOX {
-          assert_eq!(limb_addr(nz_or.as_integer()), addr);
+          assert_eq!(limb_addr(&*nz_or.as_integer()), addr);
         }
       }
     }
@@ -1065,18 +1065,18 @@ where
   let nz_pos = NzI::new(i_from_big::<I>(&pos)).expect("nonzero");
   let nz_neg = NzI::new(i_from_big::<I>(&neg)).expect("nonzero");
   let nz1 = nz_pos.clone();
-  let addr = limb_addr(nz1.as_integer());
+  let addr = limb_addr(&*nz1.as_integer());
   let nz_negated = -nz1;
-  assert_eq!(i_to_big(nz_negated.as_integer()), -&pos);
+  assert_eq!(i_to_big(&*nz_negated.as_integer()), -&pos);
   if IS_BOX {
-    assert_eq!(limb_addr(nz_negated.as_integer()), addr);
+    assert_eq!(limb_addr(&*nz_negated.as_integer()), addr);
   }
   let mut nz_t = nz_pos.clone();
-  let addr = limb_addr(nz_t.as_integer());
+  let addr = limb_addr(&*nz_t.as_integer());
   nz_t |= &nz_neg;
-  assert_eq!(i_to_big(nz_t.as_integer()), &pos | &neg);
+  assert_eq!(i_to_big(&*nz_t.as_integer()), &pos | &neg);
   if IS_BOX {
-    assert_eq!(limb_addr(nz_t.as_integer()), addr);
+    assert_eq!(limb_addr(&*nz_t.as_integer()), addr);
   }
 
   // Clamp check sanity
@@ -1302,6 +1302,7 @@ macro_rules! check_wrappers_and_pow {
   }};
 }
 
+#[cfg(any(feature = "std", feature = "alloc"))]
 macro_rules! check_shared_storages {
   ($bits:ty, $n:literal, $pointer:ident) => {{
     type U = Uint<$bits, $pointer<[u64; $n]>>;
