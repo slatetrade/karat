@@ -163,6 +163,7 @@ miri_groups=(
   "6 common @dynamic_float_out"
   "7 common @dynamic_growing_pair"
   "8 common @dynamic_growing_text"
+  "9 common @dynamic_growing_linear"
   "4 common @gcd"
   "4 common @modular"
   "6 common @glob_import"

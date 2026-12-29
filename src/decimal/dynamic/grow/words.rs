@@ -99,7 +99,7 @@ pub(crate) fn byte_space(n: usize) -> Result<WorkBuf<u8>, DynamicDecimalError> {
 
 /// Ensures `buf` holds at least `need` words by allocating a guarded replacement, copying
 /// `buf[..used]`, and swapping so the previous guarded block is wiped on drop.
-pub(crate) fn ensure_words(
+pub(crate) fn ensure(
   buf: &mut WorkBuf<u64>,
   used: usize,
   need: usize,
@@ -157,7 +157,7 @@ pub(crate) fn mul_pow10_assign(
     let carry = int::unsigned::b64::scale_assign(&mut buf[..*used], POW10_U64[step as usize]);
     if carry != 0 {
       let next_used = used.checked_add(1).ok_or(DynamicDecimalError::OutOfRange)?;
-      ensure_words(buf, *used, next_used)?;
+      ensure(buf, *used, next_used)?;
       buf[*used] = carry;
       *used = next_used;
     }

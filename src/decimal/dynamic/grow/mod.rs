@@ -14,11 +14,13 @@ use crate::{
   width::Canonical,
 };
 
+pub(crate) mod add;
 pub(crate) mod order;
+pub(crate) mod round;
 pub(crate) mod text;
 pub(crate) mod words;
 
-use self::words::{ensure_words, fits_decimal, format_mag_digits, space, trim_slice};
+use self::words::{fits_decimal, format_mag_digits, space, trim_slice};
 
 /// Signed owned coefficient storage that grows on demand in guarded `u64` words.
 ///
@@ -133,13 +135,6 @@ impl Growing {
     ::zeroize::Zeroize::zeroize(&mut self.words[from..to]);
     #[cfg(not(feature = "zeroize"))]
     self.words[from..to].fill(0);
-  }
-
-  /// Ensures physical capacity for at least `need` words via guarded replacement.
-  #[allow(dead_code, reason = "used by subsequent growing arithmetic units")]
-  #[inline]
-  pub(crate) fn ensure(&mut self, need: usize) -> Result<(), DynamicDecimalError> {
-    ensure_words(&mut self.words, self.used, need)
   }
 
   /// Returns `true` if this coefficient is zero.
