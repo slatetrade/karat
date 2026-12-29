@@ -1674,7 +1674,7 @@ macro_rules! heap_rows {
           |limbs, high, negative| {
             $build(L::ZERO, |out| {
               out[..limbs.len()].copy_from_slice(limbs);
-              if high != L::ZERO {
+              if limbs.len() < N {
                 out[limbs.len()] = high;
               }
               if negative {
