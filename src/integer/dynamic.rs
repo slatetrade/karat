@@ -29,7 +29,7 @@ where
   /// Copies already validated limbs into this boxed integer's existing allocation in place.
   #[inline]
   pub(crate) fn store_checked(&mut self, limbs: &[L; N]) {
-    self.repr.set_inline(limbs, Token::new());
+    IntCore::set_inline(&mut self.repr, limbs, Token::new());
   }
 }
 
@@ -43,7 +43,7 @@ where
   /// Copies already validated limbs into this boxed integer's existing allocation in place.
   #[inline]
   pub(crate) fn store_checked(&mut self, limbs: &[L; N]) {
-    self.repr.set_inline(limbs, Token::new());
+    UintCore::set_inline(&mut self.repr, limbs, Token::new());
   }
 }
 

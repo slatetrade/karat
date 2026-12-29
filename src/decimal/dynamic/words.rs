@@ -337,8 +337,8 @@ macro_rules! impl_native_words {
         scale: i32,
       ) -> Result<Self, DynamicDecimalError> {
         match unpack_words_u128(negative, magnitude, scale, Self::SIGNED, Self::MAX_MAG) {
-          Ok((neg, mag, checked_scale)) => Ok(Self::from_valid_parts(
-            impl_native_words!(@pack $sign $repr, neg, mag),
+          Ok((_neg, mag, checked_scale)) => Ok(Self::from_valid_parts(
+            impl_native_words!(@pack $sign $repr, _neg, mag),
             checked_scale,
           )),
           Err(err) => Err(err),
