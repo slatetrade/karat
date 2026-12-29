@@ -307,6 +307,9 @@ FEATURES
 - `DynamicDecimal` adds exact truncating remainders (`try_rem`, `checked_rem`) with bounded
   modular exponentiation across extreme scale gaps, plus single-round tick quantization
   (`quantize`) and exact divisibility checks (`is_multiple_of`).
+- `DynamicDecimal` exposes exact unsigned little-endian `u64` magnitude word access
+  (`from_words_le`, `magnitude_len`, `copy_magnitude_to`) and exact capacity/storage conversions
+  (`to_precision`).
 
 PERFORMANCE
 

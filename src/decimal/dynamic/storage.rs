@@ -680,6 +680,30 @@ macro_rules! impl_native_dynamic {
       fn is_multiple_of(&self, step: &Self) -> bool {
         Self::is_multiple_of(self, step)
       }
+
+      #[inline]
+      fn from_words_le(
+        negative: bool,
+        magnitude: &[u64],
+        scale: i32,
+      ) -> Result<Self, DynamicDecimalError> {
+        Self::from_words_le(negative, magnitude, scale)
+      }
+
+      #[inline]
+      fn magnitude_len(&self) -> usize {
+        Self::magnitude_len(self)
+      }
+
+      #[inline]
+      fn copy_magnitude_to(&self, words: &mut [u64]) -> Result<usize, DynamicDecimalError> {
+        Self::copy_magnitude_to(self, words)
+      }
+
+      #[inline]
+      fn to_precision<U: VariableScale>(&self) -> Result<U, DynamicDecimalError> {
+        Self::to_precision(self)
+      }
     }
 
     impl<D> ConstVariableScale for DynamicDecimal<D, $repr>
@@ -1180,6 +1204,30 @@ macro_rules! impl_array_dynamic {
     #[inline]
     fn is_multiple_of(&self, step: &Self) -> bool {
       Self::is_multiple_of(self, step)
+    }
+
+    #[inline]
+    fn from_words_le(
+      negative: bool,
+      magnitude: &[u64],
+      scale: i32,
+    ) -> Result<Self, DynamicDecimalError> {
+      Self::from_words_le(negative, magnitude, scale)
+    }
+
+    #[inline]
+    fn magnitude_len(&self) -> usize {
+      Self::magnitude_len(self)
+    }
+
+    #[inline]
+    fn copy_magnitude_to(&self, words: &mut [u64]) -> Result<usize, DynamicDecimalError> {
+      Self::copy_magnitude_to(self, words)
+    }
+
+    #[inline]
+    fn to_precision<U: VariableScale>(&self) -> Result<U, DynamicDecimalError> {
+      Self::to_precision(self)
     }
   };
   (@is_signed signed) => {

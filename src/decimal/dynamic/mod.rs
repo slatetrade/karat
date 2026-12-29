@@ -11,6 +11,7 @@ pub use traits::{ConstVariableScale, VariableScale};
 use crate::layout::DigitCount;
 
 mod add;
+mod convert;
 mod digits;
 mod div;
 mod error;
@@ -34,6 +35,7 @@ mod storage;
 mod sum;
 mod tick;
 mod traits;
+mod words;
 
 /// An exact finite decimal number `coefficient * 10^(-scale)` with a compile-time digit capacity
 /// `Digits` and a run-time signed `i32` scale.

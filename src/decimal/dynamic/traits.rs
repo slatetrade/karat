@@ -381,6 +381,45 @@ pub trait VariableScale:
   /// Returns `true` if `step > 0` and `self` is an exact integer multiple of `step`.
   #[must_use]
   fn is_multiple_of(&self, step: &Self) -> bool;
+
+  /// Builds a value from a sign flag, unsigned little-endian `u64` magnitude words, and `scale`.
+  ///
+  /// Trailing zero words are ignored, an empty or all-zero slice clears `negative` and yields zero
+  /// at `scale`, and unsigned storages reject negative nonzero values before checking capacity.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::Negative`] for a negative nonzero magnitude on an unsigned
+  /// storage, or [`DynamicDecimalError::OutOfRange`] if the magnitude exceeds `10^DIGITS - 1`.
+  fn from_words_le(
+    negative: bool,
+    magnitude: &[u64],
+    scale: i32,
+  ) -> Result<Self, DynamicDecimalError>;
+
+  /// Returns the minimal number of little-endian `u64` words required to hold `|coefficient|`.
+  ///
+  /// Zero requires `0` words.
+  #[must_use]
+  fn magnitude_len(&self) -> usize;
+
+  /// Copies the minimal little-endian `u64` words of `|coefficient|` into `words` and returns
+  /// the number of words written without touching any trailing elements.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::BufferTooSmall`] without modifying `words` if
+  /// `words.len() < self.magnitude_len()`.
+  fn copy_magnitude_to(&self, words: &mut [u64]) -> Result<usize, DynamicDecimalError>;
+
+  /// Converts `self` to another [`VariableScale`] precision or storage, preserving both the exact
+  /// coefficient and the scale without normalizing or rounding.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::Negative`] if `self` is negative and `U` is unsigned, or
+  /// [`DynamicDecimalError::OutOfRange`] if `|coefficient|` exceeds `U`'s capacity.
+  fn to_precision<U: VariableScale>(&self) -> Result<U, DynamicDecimalError>;
 }
 
 /// An inline [`VariableScale`] decimal whose zero and one values are compile-time constants.
