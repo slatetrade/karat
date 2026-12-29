@@ -304,6 +304,9 @@ FEATURES
 - `DynamicDecimal` adds terminating exact division (`div_exact`, `checked_div_exact`) and
   significant-digit division (`div_significant`), detecting non-terminating ratios before scale or
   capacity overflow and adjusting carries to `10^p` before range checks.
+- `DynamicDecimal` adds exact truncating remainders (`try_rem`, `checked_rem`) with bounded
+  modular exponentiation across extreme scale gaps, plus single-round tick quantization
+  (`quantize`) and exact divisibility checks (`is_multiple_of`).
 
 PERFORMANCE
 

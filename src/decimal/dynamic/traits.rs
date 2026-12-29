@@ -356,6 +356,31 @@ pub trait VariableScale:
     digits: NonZeroU32,
     mode: RoundingMode,
   ) -> Result<Self, DynamicDecimalError>;
+
+  /// Computes the exact truncating remainder `self % rhs` at `max(self.scale(), rhs.scale())`,
+  /// carrying the sign of `self` when nonzero.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::DivisionByZero`] if `rhs` is zero.
+  fn try_rem(&self, rhs: &Self) -> Result<Self, DynamicDecimalError>;
+
+  /// Returns `Some(self % rhs)` or `None` if `rhs` is zero.
+  #[must_use]
+  fn checked_rem(&self, rhs: &Self) -> Option<Self>;
+
+  /// Rounds `self` once to a multiple of a strictly positive `step` under `mode`, returning the
+  /// result at `step.scale()`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::InvalidStep`] if `step <= 0`, or
+  /// [`DynamicDecimalError::OutOfRange`] if the quantized multiple exceeds `DIGITS` digits.
+  fn quantize(&self, step: &Self, mode: RoundingMode) -> Result<Self, DynamicDecimalError>;
+
+  /// Returns `true` if `step > 0` and `self` is an exact integer multiple of `step`.
+  #[must_use]
+  fn is_multiple_of(&self, step: &Self) -> bool;
 }
 
 /// An inline [`VariableScale`] decimal whose zero and one values are compile-time constants.

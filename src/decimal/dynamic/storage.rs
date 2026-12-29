@@ -660,6 +660,26 @@ macro_rules! impl_native_dynamic {
       ) -> Result<Self, DynamicDecimalError> {
         Self::div_significant(self, rhs, digits, mode)
       }
+
+      #[inline]
+      fn try_rem(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
+        Self::try_rem(self, rhs)
+      }
+
+      #[inline]
+      fn checked_rem(&self, rhs: &Self) -> Option<Self> {
+        Self::checked_rem(self, rhs)
+      }
+
+      #[inline]
+      fn quantize(&self, step: &Self, mode: RoundingMode) -> Result<Self, DynamicDecimalError> {
+        Self::quantize(self, step, mode)
+      }
+
+      #[inline]
+      fn is_multiple_of(&self, step: &Self) -> bool {
+        Self::is_multiple_of(self, step)
+      }
     }
 
     impl<D> ConstVariableScale for DynamicDecimal<D, $repr>
@@ -1140,6 +1160,26 @@ macro_rules! impl_array_dynamic {
       mode: RoundingMode,
     ) -> Result<Self, DynamicDecimalError> {
       Self::div_significant(self, rhs, digits, mode)
+    }
+
+    #[inline]
+    fn try_rem(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
+      Self::try_rem(self, rhs)
+    }
+
+    #[inline]
+    fn checked_rem(&self, rhs: &Self) -> Option<Self> {
+      Self::checked_rem(self, rhs)
+    }
+
+    #[inline]
+    fn quantize(&self, step: &Self, mode: RoundingMode) -> Result<Self, DynamicDecimalError> {
+      Self::quantize(self, step, mode)
+    }
+
+    #[inline]
+    fn is_multiple_of(&self, step: &Self) -> bool {
+      Self::is_multiple_of(self, step)
     }
   };
   (@is_signed signed) => {

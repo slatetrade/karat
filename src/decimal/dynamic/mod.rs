@@ -26,11 +26,13 @@ mod mul;
 mod order;
 mod parse;
 mod pow;
+mod rem;
 mod round;
 mod rows;
 mod significant;
 mod storage;
 mod sum;
+mod tick;
 mod traits;
 
 /// An exact finite decimal number `coefficient * 10^(-scale)` with a compile-time digit capacity
