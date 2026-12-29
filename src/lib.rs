@@ -2226,9 +2226,6 @@ portable_atomic::cfg_has_atomic_cas! {
 pub use bytes::{
   ByteWidthOf, FixedBytes, FixedBytesArray, FixedBytesN, ParseBytesError, TryFromSliceError,
 };
-#[cfg(any(feature = "std", feature = "alloc"))]
-#[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-pub use decimal::Growing;
 #[cfg(feature = "maths")]
 #[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
 pub use decimal::MathsError;
@@ -2236,6 +2233,9 @@ pub use decimal::{
   ConvertError, Decimal, DecimalLimits, DivideError, DynamicDecimal, DynamicDecimalError,
   ParseError, ParseErrorKind, QuantizeError, Rounded, Scaled,
 };
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
+pub use decimal::{Growing, GrowingDecimal};
 pub use float::{
   FiniteOnly, Float, FloatClass, FloatExceptions, Ieee, NanOnly, ParseFloatError,
   ParseFloatErrorKind, X87,

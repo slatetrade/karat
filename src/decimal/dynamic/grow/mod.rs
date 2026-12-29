@@ -19,6 +19,7 @@ pub(crate) mod convert;
 pub(crate) mod div;
 pub(crate) mod exact;
 pub(crate) mod mul;
+pub(crate) mod ops;
 pub(crate) mod order;
 pub(crate) mod pow;
 pub(crate) mod rem;
@@ -27,6 +28,36 @@ pub(crate) mod text;
 pub(crate) mod words;
 
 use self::words::{fits_decimal, format_mag_digits, space, trim_slice};
+
+/// A signed [`DynamicDecimal`] whose coefficient grows on demand in guarded `u64` words up to `D`
+/// decimal digits (defaulting to [`U4096`](typenum::U4096), maximum
+/// [`U1048576`](typenum::U1048576)).
+///
+/// Small values occupy only the words they need and zero requires no heap allocation.
+/// Multiplication and multi-word division use schoolbook algorithms whose cost grows quadratically
+/// with the live word count, so choose a digit budget `D` sized to the workload.
+///
+/// `GrowingDecimal` implements [`VariableScale`](crate::traits::VariableScale) and exact standard
+/// operators (`+`, `-`, `*`, `%`, unary `-`, compound assignments, and `Sum`), while intentionally
+/// omitting `Copy`, [`ConstVariableScale`](crate::traits::ConstVariableScale), `/`, and fixed-row
+/// PostgreSQL `NUMERIC` codecs.
+///
+/// ```compile_fail,E0277
+/// use karat::GrowingDecimal;
+///
+/// let a = GrowingDecimal::one();
+/// let b = GrowingDecimal::one();
+/// let _ = a / b;
+/// ```
+///
+/// ```compile_fail,E0277
+/// use karat::{GrowingDecimal, traits::ConstVariableScale};
+///
+/// fn need_const<T: ConstVariableScale>() {}
+/// need_const::<GrowingDecimal>();
+/// ```
+#[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
+pub type GrowingDecimal<D = typenum::U4096> = DynamicDecimal<D, Growing>;
 
 /// Signed owned coefficient storage that grows on demand in guarded `u64` words.
 ///
@@ -117,6 +148,70 @@ impl Growing {
   #[inline]
   pub(crate) fn live(&self) -> &[u64] {
     &self.words[..self.used]
+  }
+
+  /// Returns the current guarded word capacity of this coefficient.
+  #[inline]
+  pub(crate) fn capacity(&self) -> usize {
+    self.words.len()
+  }
+
+  /// Negates a nonzero coefficient in place without reallocating.
+  #[inline]
+  pub(crate) fn negate_in_place(&mut self) {
+    if self.used != 0 {
+      self.negative = !self.negative;
+    }
+  }
+
+  /// Overwrites `self` with `(negative, live)`, reusing existing guarded capacity when sufficient
+  /// and clearing obsolete digits, or swapping in a guarded replacement block when growing.
+  pub(crate) fn store_live(
+    &mut self,
+    negative: bool,
+    live: &[u64],
+  ) -> Result<(), DynamicDecimalError> {
+    let live = trim_slice(live);
+    let old_used = self.used;
+    if live.is_empty() {
+      self.clear_range(0, old_used);
+      self.used = 0;
+      self.negative = false;
+      return Ok(());
+    }
+    if self.words.len() >= live.len() {
+      self.words[..live.len()].copy_from_slice(live);
+      self.clear_range(live.len(), old_used);
+      self.used = live.len();
+      self.negative = negative;
+      return Ok(());
+    }
+    let mut replacement = space(live.len())?;
+    replacement.copy_from_slice(live);
+    core::mem::swap(&mut self.words, &mut replacement);
+    self.used = live.len();
+    self.negative = negative;
+    Ok(())
+  }
+
+  /// Replaces `self` with a validated owned `next`, retaining `self`'s larger guarded reserve when
+  /// shrinking and moving `next`'s block directly when growing.
+  pub(crate) fn assign_from_owned(&mut self, next: Self) {
+    let old_used = self.used;
+    if next.used == 0 {
+      self.clear_range(0, old_used);
+      self.used = 0;
+      self.negative = false;
+      return;
+    }
+    if self.words.len() >= next.used {
+      self.words[..next.used].copy_from_slice(next.live());
+      self.clear_range(next.used, old_used);
+      self.used = next.used;
+      self.negative = next.negative;
+      return;
+    }
+    *self = next;
   }
 
   /// Removes logical high zero words without shrinking physical capacity, and clears `negative`

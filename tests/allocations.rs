@@ -7035,13 +7035,22 @@ mod zeroize_allocations {
     type G20 = DynamicDecimal<U20, Growing>;
     type G4096 = DynamicDecimal<U4096, Growing>;
 
-    // Replacement during clone_from growth wipes the superseded 1-word guarded block.
+    // Replacement during clone_from and += growth wipes the superseded 1-word guarded block.
     let wider =
       black_box(G4096::from_words_le(true, &[0x1111, 0x2222, 0x3333, 0x4444], 2).unwrap());
     assert_eq!(
       freed(|| {
         let mut small = G4096::from_words_le(false, &[0xdead_beef_cafe_babe], 1).unwrap();
         small.clone_from(&wider);
+        small
+      }),
+      [1, 0]
+    );
+    let big_add = black_box(G4096::from_words_le(false, &[1, 2, 3, 4], 1).unwrap());
+    assert_eq!(
+      freed(|| {
+        let mut small = G4096::from_words_le(false, &[0xdead_beef_cafe_babe], 1).unwrap();
+        small += &big_add;
         small
       }),
       [1, 0]
@@ -8112,10 +8121,15 @@ fn growing_decimal_storage_allocations_and_reuse() {
   let moved = allocates!(0, 0; G4096::from_parts(coeff, scale)).unwrap();
   assert_eq!(moved.magnitude_len(), 4);
 
-  // Unchecked huge exponent on |c| >= 2 and parse rejections allocate nothing.
+  // Unchecked huge exponent on |c| >= 2, huge division shift, and parse rejections allocate
+  // nothing.
   let two_val = black_box(G4096::parse("2").unwrap());
   assert_eq!(
     allocates!(0, 0; two_val.try_pow(u32::MAX)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(
+    allocates!(0, 0; two_val.div_round(&two_val, 5000, karat::RoundingMode::HalfEven)),
     Err(DynamicDecimalError::OutOfRange)
   );
   assert_eq!(
@@ -8127,4 +8141,26 @@ fn growing_decimal_storage_allocations_and_reuse() {
     allocates!(0, 0; G4096::parse(black_box(&over_len))),
     Err(DynamicDecimalError::OutOfRange)
   );
+
+  // Owned operators and compound assignments reuse sufficient Growing reserve with zero heap
+  // allocations across repeated writes, shrinks, and cross-scale adds.
+  let lhs = black_box(G4096::parse("400001.1234").unwrap());
+  let rhs = black_box(G4096::parse("500002.43").unwrap());
+  let factor = black_box(G4096::parse("3").unwrap());
+  let mut dst = black_box(G4096::from_words_le(false, &[1, 2, 3, 4], 4).unwrap());
+  for _ in 0..8 {
+    allocates!(0, 0; {
+      dst.clone_from(&lhs);
+      dst += &rhs;
+      dst -= &rhs;
+      dst *= &factor;
+    });
+  }
+  assert_eq!(dst.to_string(), "1200003.3702");
+  let owned_neg = allocates!(0, 0; -dst);
+  assert_eq!(owned_neg.to_string(), "-1200003.3702");
+  let owned_sum = allocates!(0, 0; owned_neg + &lhs);
+  assert_eq!(owned_sum.to_string(), "-800002.2468");
+  let owned_sub = allocates!(0, 0; &lhs - owned_sum);
+  assert_eq!(owned_sub.to_string(), "1200003.3702");
 }

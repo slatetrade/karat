@@ -53,7 +53,7 @@ use crate::{
 
 /// Identifies which binary operator panicked.
 #[derive(Clone, Copy)]
-enum BinaryOp {
+pub(super) enum BinaryOp {
   Add,
   Sub,
   Mul,
@@ -63,7 +63,7 @@ enum BinaryOp {
 /// Panics in every build profile when an exact operator fails.
 #[cold]
 #[track_caller]
-const fn panic_op(op: BinaryOp, _err: DynamicDecimalError) -> ! {
+pub(super) const fn panic_op(op: BinaryOp, _err: DynamicDecimalError) -> ! {
   match op {
     BinaryOp::Add => overflow::add(),
     BinaryOp::Sub => overflow::sub(),

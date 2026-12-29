@@ -4,7 +4,7 @@ use core::marker::PhantomData;
 
 pub use error::DynamicDecimalError;
 #[cfg(any(feature = "std", feature = "alloc"))]
-pub use grow::Growing;
+pub use grow::{Growing, GrowingDecimal};
 pub use parse::DecimalLimits;
 #[cfg(feature = "zeroize")]
 pub(crate) use rows::dynamic_rows;

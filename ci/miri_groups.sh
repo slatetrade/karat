@@ -168,6 +168,7 @@ miri_groups=(
   "1 common @dynamic_growing_division"
   "2 common @dynamic_growing_ticks"
   "3 common @dynamic_growing_convert"
+  "4 common @dynamic_growing_api"
   "4 common @gcd"
   "4 common @modular"
   "6 common @glob_import"

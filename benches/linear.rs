@@ -2035,6 +2035,73 @@ mod dynamic_bench {
         div.finish();
       }
     }
+
+    // GrowingDecimal benchmarks beside fixed storage: small 1-word values, 309-digit values, and
+    // 4096-digit values (including owned-buffer += reuse).
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    {
+      use karat::GrowingDecimal;
+
+      let small_a = GrowingDecimal::parse("12345678901234.5678").unwrap();
+      let small_b = GrowingDecimal::parse("23456789012345.6789").unwrap();
+      let small_step = GrowingDecimal::parse("0.05").unwrap();
+      let mid_a = GrowingDecimal::parse(&format!("{}.1234", "1234567890".repeat(30))).unwrap();
+      let mid_b = GrowingDecimal::parse(&format!("{}.5678", "2345678901".repeat(30))).unwrap();
+      let wide_a_text = format!("{}.1234", "1234567890".repeat(200));
+      let wide_b_text = format!("{}.5678", "2345678901".repeat(200));
+      let wide_a = GrowingDecimal::parse(&wide_a_text).unwrap();
+      let wide_b = GrowingDecimal::parse(&wide_b_text).unwrap();
+
+      let mut group = c.benchmark_group("dynamic_linear/growing");
+      group.bench_function("small_add_borrowed", |b| {
+        b.iter(|| black_box(black_box(&small_a).try_add(black_box(&small_b)).unwrap()));
+      });
+      group.bench_function("small_add_assign_reuse", |b| {
+        let mut dst = small_a.clone();
+        b.iter(|| {
+          dst.clone_from(black_box(&small_a));
+          dst += black_box(&small_b);
+          black_box(&dst);
+        });
+      });
+      group.bench_function("small_mul_borrowed", |b| {
+        b.iter(|| black_box(black_box(&small_a).try_mul(black_box(&small_b)).unwrap()));
+      });
+      group.bench_function("small_div_round_6", |b| {
+        b.iter(|| {
+          black_box(
+            black_box(&small_a)
+              .div_round(black_box(&small_step), 6, RoundingMode::HalfEven)
+              .unwrap(),
+          )
+        });
+      });
+      group.bench_function("d304_add", |b| {
+        b.iter(|| black_box(black_box(&mid_a).try_add(black_box(&mid_b)).unwrap()));
+      });
+      group.bench_function("d304_mul", |b| {
+        b.iter(|| black_box(black_box(&mid_a).try_mul(black_box(&mid_b)).unwrap()));
+      });
+      group.bench_function("d2004_parse", |b| {
+        b.iter(|| black_box(GrowingDecimal::parse(black_box(&wide_a_text)).unwrap()));
+      });
+      group.bench_function("d2004_add", |b| {
+        b.iter(|| black_box(black_box(&wide_a).try_add(black_box(&wide_b)).unwrap()));
+      });
+      group.bench_function("d2004_mul_4008", |b| {
+        b.iter(|| black_box(black_box(&wide_a).try_mul(black_box(&wide_b)).unwrap()));
+      });
+      group.bench_function("d2004_div_round_100", |b| {
+        b.iter(|| {
+          black_box(
+            black_box(&wide_a)
+              .div_round(black_box(&wide_b), 100, RoundingMode::HalfEven)
+              .unwrap(),
+          )
+        });
+      });
+      group.finish();
+    }
   }
 }
 

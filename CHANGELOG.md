@@ -19,12 +19,16 @@ BREAKING CHANGES
 
 FEATURES
 
-- `Growing` coefficient storage for `DynamicDecimal<D, Growing>` (under `std` or `alloc`, up to
-  1,048,576 digits): guarded on-demand `u64` word storage (zero uses no allocation, wiped on
-  replacement/error/unwind under `zeroize`) with word import/export, bounded parsing and all four
-  formats, digit counts, normalization, ordering, hashing, rescaling/rounding, exact addition,
-  subtraction, negation, summation, exact and single-rounded multiplication, and nonnegative
-  integer powers.
+- `Growing` coefficient storage and `GrowingDecimal<D = U4096>` (`DynamicDecimal<D, Growing>`,
+  under `std` or `alloc`, up to 1,048,576 digits): guarded on-demand `u64` word storage (zero uses
+  no allocation, wiped on replacement/error/unwind under `zeroize`) implementing `VariableScale`
+  with word import/export, bounded parsing and all four formats, digit counts, normalization,
+  ordering, hashing, rescaling/rounding, exact linear and product arithmetic, nonnegative integer
+  powers, multi-word division (`div_round`, `checked_div`, `div_exact_at`, `div_exact`,
+  `checked_div_exact`, `div_significant`), remainders and ticks (`try_rem`, `checked_rem`,
+  `quantize`, `is_multiple_of`), precision/fixed/integer/binary-float conversions, exact standard
+  operators (`+`, `-`, `*`, `%`, unary `-`, compound assignments with owned buffer reuse, `Sum`),
+  and generic `serde`, `num-traits`, `rust-decimal`, and `bigdecimal` integrations.
 - `Float`: the arithmetic of the formats that have NaNs: `add_round`, `sub_round` and `mul_round`,
   `const fn`s of every storage that round the exact result once in any `RoundingMode`; `+`, `-`,
   `*` and their assignments, to nearest, ties to even; `midpoint`, the exact mean rounded once;
