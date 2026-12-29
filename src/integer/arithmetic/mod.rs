@@ -2294,12 +2294,13 @@ macro_rules! binary_operator {
       #[inline]
       #[track_caller]
       fn $method(mut self, rhs: Self) -> Self {
-        if let Some(acc) = self.repr.inline_mut(Token::new()) {
-          binary_operator!(@step acc, rhs.repr.inline(Token::new()), Self::BITS, R::HEAP, $step);
-          self
-        } else {
-          $op::$method(&self, &rhs)
+        if const { R::HEAP } {
+          if let Some(acc) = self.repr.inline_mut(Token::new()) {
+            binary_operator!(@step acc, rhs.repr.inline(Token::new()), Self::BITS, R::HEAP, $step);
+            return self;
+          }
         }
+        $op::$method(&self, &rhs)
       }
     }
 
@@ -2309,12 +2310,13 @@ macro_rules! binary_operator {
       #[inline]
       #[track_caller]
       fn $method(mut self, rhs: &Self) -> Self {
-        if let Some(acc) = self.repr.inline_mut(Token::new()) {
-          binary_operator!(@step acc, rhs.repr.inline(Token::new()), Self::BITS, R::HEAP, $step);
-          self
-        } else {
-          $op::$method(&self, rhs)
+        if const { R::HEAP } {
+          if let Some(acc) = self.repr.inline_mut(Token::new()) {
+            binary_operator!(@step acc, rhs.repr.inline(Token::new()), Self::BITS, R::HEAP, $step);
+            return self;
+          }
         }
+        $op::$method(&self, rhs)
       }
     }
 
@@ -2325,12 +2327,13 @@ macro_rules! binary_operator {
       #[track_caller]
       fn $method(self, mut rhs: $type<B, R>) -> $type<B, R> {
         let bits = $type::<B, R>::BITS;
-        if let Some(acc) = rhs.repr.inline_mut(Token::new()) {
-          binary_operator!(@step acc, self.repr.inline(Token::new()), bits, R::HEAP, $rstep);
-          rhs
-        } else {
-          $op::$method(self, &rhs)
+        if const { R::HEAP } {
+          if let Some(acc) = rhs.repr.inline_mut(Token::new()) {
+            binary_operator!(@step acc, self.repr.inline(Token::new()), bits, R::HEAP, $rstep);
+            return rhs;
+          }
         }
+        $op::$method(self, &rhs)
       }
     }
 
@@ -2411,17 +2414,18 @@ macro_rules! division_operator {
       #[inline]
       #[track_caller]
       fn $method(mut self, rhs: Self) -> Self {
-        if let Some(acc) = self.repr.inline_mut(Token::new()) {
-          acc.$assign_fn(
-            rhs.repr.inline(Token::new()),
-            Self::BITS,
-            $crate::int::AssignMode::Forward,
-            Token::with_heap(R::HEAP),
-          );
-          self
-        } else {
-          $op::$method(&self, &rhs)
+        if const { R::HEAP } {
+          if let Some(acc) = self.repr.inline_mut(Token::new()) {
+            acc.$assign_fn(
+              rhs.repr.inline(Token::new()),
+              Self::BITS,
+              $crate::int::AssignMode::Forward,
+              Token::with_heap(R::HEAP),
+            );
+            return self;
+          }
         }
+        $op::$method(&self, &rhs)
       }
     }
 
@@ -2431,17 +2435,18 @@ macro_rules! division_operator {
       #[inline]
       #[track_caller]
       fn $method(mut self, rhs: &Self) -> Self {
-        if let Some(acc) = self.repr.inline_mut(Token::new()) {
-          acc.$assign_fn(
-            rhs.repr.inline(Token::new()),
-            Self::BITS,
-            $crate::int::AssignMode::Forward,
-            Token::with_heap(R::HEAP),
-          );
-          self
-        } else {
-          $op::$method(&self, rhs)
+        if const { R::HEAP } {
+          if let Some(acc) = self.repr.inline_mut(Token::new()) {
+            acc.$assign_fn(
+              rhs.repr.inline(Token::new()),
+              Self::BITS,
+              $crate::int::AssignMode::Forward,
+              Token::with_heap(R::HEAP),
+            );
+            return self;
+          }
         }
+        $op::$method(&self, rhs)
       }
     }
 
@@ -2452,17 +2457,18 @@ macro_rules! division_operator {
       #[track_caller]
       fn $method(self, mut rhs: $type<B, R>) -> $type<B, R> {
         let bits = $type::<B, R>::BITS;
-        if let Some(acc) = rhs.repr.inline_mut(Token::new()) {
-          acc.$rassign_fn(
-            self.repr.inline(Token::new()),
-            bits,
-            $crate::int::AssignMode::Forward,
-            Token::with_heap(R::HEAP),
-          );
-          rhs
-        } else {
-          $op::$method(self, &rhs)
+        if const { R::HEAP } {
+          if let Some(acc) = rhs.repr.inline_mut(Token::new()) {
+            acc.$rassign_fn(
+              self.repr.inline(Token::new()),
+              bits,
+              $crate::int::AssignMode::Forward,
+              Token::with_heap(R::HEAP),
+            );
+            return rhs;
+          }
         }
+        $op::$method(self, &rhs)
       }
     }
 

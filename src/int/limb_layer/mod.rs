@@ -2137,52 +2137,57 @@ macro_rules! limb_layer {
         let count = N - whole;
         if shift == 0 {
           if whole != 0 {
-            let mut i = 0;
-            while i + BLOCK <= count {
-              let mut buf = [0 as Limb; BLOCK];
-              let src = i + whole;
+            let mut src = whole;
+            if const { N >= BLOCK } {
+              let limit = const { N.saturating_sub(BLOCK) };
+              while src >= whole && src <= limit {
+                let dst = src - whole;
+                let mut buf = [0 as Limb; BLOCK];
+                let mut k = 0;
+                while k < BLOCK {
+                  buf[k] = acc[src + k];
+                  k += 1;
+                }
+                let mut k = 0;
+                while k < BLOCK {
+                  acc[dst + k] = buf[k];
+                  k += 1;
+                }
+                src += BLOCK;
+              }
+            }
+            while src >= whole && src < N {
+              acc[src - whole] = acc[src];
+              src += 1;
+            }
+          }
+        } else {
+          let inv = Limb::BITS - shift;
+          let mut src = whole;
+          if const { N > BLOCK } {
+            let limit = const { N.saturating_sub(BLOCK) };
+            while src >= whole && src < limit {
+              let dst = src - whole;
+              let mut buf = [0 as Limb; BLOCK_PLUS_1];
               let mut k = 0;
-              while k < BLOCK {
+              while k <= BLOCK {
                 buf[k] = acc[src + k];
                 k += 1;
               }
               let mut k = 0;
               while k < BLOCK {
-                acc[i + k] = buf[k];
+                acc[dst + k] = (buf[k] >> shift) | (buf[k + 1] << inv);
                 k += 1;
               }
-              i += BLOCK;
-            }
-            while i < count {
-              acc[i] = acc[i + whole];
-              i += 1;
+              src += BLOCK;
             }
           }
-        } else {
-          let inv = Limb::BITS - shift;
-          let last = count - 1;
-          let mut i = 0;
-          while i + BLOCK <= last {
-            let mut buf = [0 as Limb; BLOCK_PLUS_1];
-            let src = i + whole;
-            let mut k = 0;
-            while k <= BLOCK {
-              buf[k] = acc[src + k];
-              k += 1;
-            }
-            let mut k = 0;
-            while k < BLOCK {
-              acc[i + k] = (buf[k] >> shift) | (buf[k + 1] << inv);
-              k += 1;
-            }
-            i += BLOCK;
+          let last_src = const { N.saturating_sub(1) };
+          while src >= whole && src < last_src {
+            acc[src - whole] = (acc[src] >> shift) | (acc[src + 1] << inv);
+            src += 1;
           }
-          while i < last {
-            let src = i + whole;
-            acc[i] = (acc[src] >> shift) | (acc[src + 1] << inv);
-            i += 1;
-          }
-          acc[last] = (acc[N - 1] >> shift) | (fill << inv);
+          acc[count - 1] = (acc[N - 1] >> shift) | (fill << inv);
         }
         let mut i = count;
         while i < N {

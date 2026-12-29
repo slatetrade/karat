@@ -599,14 +599,15 @@ macro_rules! wrapper_binary_operator {
       #[inline]
       $(#[$meta])*
       fn $method(mut self, rhs: Self) -> Self {
-        if let Some(acc) = self.0.repr.inline_mut(Token::new()) {
-          wrapper_binary_operator!(
-            @step acc, rhs.0.repr.inline(Token::new()), $type::<B, R>::BITS, R::HEAP, $step
-          );
-          self
-        } else {
-          $op::$method(&self, &rhs)
+        if const { R::HEAP } {
+          if let Some(acc) = self.0.repr.inline_mut(Token::new()) {
+            wrapper_binary_operator!(
+              @step acc, rhs.0.repr.inline(Token::new()), $type::<B, R>::BITS, R::HEAP, $step
+            );
+            return self;
+          }
         }
+        $op::$method(&self, &rhs)
       }
     }
 
@@ -616,14 +617,15 @@ macro_rules! wrapper_binary_operator {
       #[inline]
       $(#[$meta])*
       fn $method(mut self, rhs: &Self) -> Self {
-        if let Some(acc) = self.0.repr.inline_mut(Token::new()) {
-          wrapper_binary_operator!(
-            @step acc, rhs.0.repr.inline(Token::new()), $type::<B, R>::BITS, R::HEAP, $step
-          );
-          self
-        } else {
-          $op::$method(&self, rhs)
+        if const { R::HEAP } {
+          if let Some(acc) = self.0.repr.inline_mut(Token::new()) {
+            wrapper_binary_operator!(
+              @step acc, rhs.0.repr.inline(Token::new()), $type::<B, R>::BITS, R::HEAP, $step
+            );
+            return self;
+          }
         }
+        $op::$method(&self, rhs)
       }
     }
 
@@ -633,14 +635,15 @@ macro_rules! wrapper_binary_operator {
       #[inline]
       $(#[$meta])*
       fn $method(self, mut rhs: $wrapper<$type<B, R>>) -> $wrapper<$type<B, R>> {
-        if let Some(acc) = rhs.0.repr.inline_mut(Token::new()) {
-          wrapper_binary_operator!(
-            @step acc, self.0.repr.inline(Token::new()), $type::<B, R>::BITS, R::HEAP, $rstep
-          );
-          rhs
-        } else {
-          $op::$method(self, &rhs)
+        if const { R::HEAP } {
+          if let Some(acc) = rhs.0.repr.inline_mut(Token::new()) {
+            wrapper_binary_operator!(
+              @step acc, self.0.repr.inline(Token::new()), $type::<B, R>::BITS, R::HEAP, $rstep
+            );
+            return rhs;
+          }
         }
+        $op::$method(self, &rhs)
       }
     }
 
