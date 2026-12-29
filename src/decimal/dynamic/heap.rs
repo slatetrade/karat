@@ -4,7 +4,7 @@
 //! Validation runs on borrowed limbs via [`ArrayInteger::as_limbs`] before any allocation is
 //! constructed, and [`VariableScale::from_parts`] retains the caller's allocation on success.
 
-use core::{cmp::Ordering, num::NonZeroU32};
+use core::{borrow::Borrow, cmp::Ordering, num::NonZeroU32};
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
 use std::sync::Arc;
 #[cfg(any(feature = "std", feature = "alloc"))]
@@ -345,6 +345,57 @@ macro_rules! impl_heap_dynamic {
       mode: RoundingMode,
     ) -> Result<Self, DynamicDecimalError> {
       Self::round_significant(self, digits, mode)
+    }
+
+    #[inline]
+    fn try_add(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
+      Self::try_add(self, rhs)
+    }
+
+    #[inline]
+    fn checked_add(&self, rhs: &Self) -> Option<Self> {
+      Self::checked_add(self, rhs)
+    }
+
+    #[inline]
+    fn try_sub(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
+      Self::try_sub(self, rhs)
+    }
+
+    #[inline]
+    fn checked_sub(&self, rhs: &Self) -> Option<Self> {
+      Self::checked_sub(self, rhs)
+    }
+
+    #[inline]
+    fn try_neg(&self) -> Result<Self, DynamicDecimalError> {
+      Self::try_neg(self)
+    }
+
+    #[inline]
+    fn checked_neg(&self) -> Option<Self> {
+      Self::checked_neg(self)
+    }
+
+    #[inline]
+    fn abs(&self) -> Self {
+      Self::abs(self)
+    }
+
+    #[inline]
+    fn try_sum<I: IntoIterator>(iter: I) -> Result<Self, DynamicDecimalError>
+    where
+      I::Item: Borrow<Self>,
+    {
+      Self::try_sum(iter)
+    }
+
+    #[inline]
+    fn checked_sum<I: IntoIterator>(iter: I) -> Option<Self>
+    where
+      I::Item: Borrow<Self>,
+    {
+      Self::checked_sum(iter)
     }
   };
   (@is_signed signed) => {

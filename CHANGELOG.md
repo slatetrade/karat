@@ -292,6 +292,10 @@ FEATURES
 - `DynamicDecimal` adds explicit single-pass rounding and scale adjustment via `rescale_exact`,
   `rescale`, `round_integer`, `round_dp`, and `round_significant` across all eight `RoundingMode`
   policies.
+- `DynamicDecimal` adds exact addition, subtraction, negation, absolute value, and left-to-right
+  summation (`try_add`, `checked_add`, `try_sub`, `checked_sub`, `try_neg`, `checked_neg`, `abs`,
+  `try_sum`, and `checked_sum`) aligned to the operands' finest scale without implicit
+  normalization.
 
 PERFORMANCE
 

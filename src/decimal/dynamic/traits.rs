@@ -1,4 +1,4 @@
-use core::{cmp::Ordering, fmt, hash::Hash, num::NonZeroU32, str::FromStr};
+use core::{borrow::Borrow, cmp::Ordering, fmt, hash::Hash, num::NonZeroU32, str::FromStr};
 
 use super::{DecimalLimits, DynamicDecimalError};
 use crate::RoundingMode;
@@ -205,6 +205,63 @@ pub trait VariableScale:
     digits: NonZeroU32,
     mode: RoundingMode,
   ) -> Result<Self, DynamicDecimalError>;
+
+  /// Computes the exact sum `self + rhs` at `max(self.scale(), rhs.scale())`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::OutOfRange`] if the exact aligned sum exceeds `DIGITS`
+  /// coefficient digits.
+  fn try_add(&self, rhs: &Self) -> Result<Self, DynamicDecimalError>;
+
+  /// Returns `Some(self + rhs)` or `None` if exact addition fails.
+  #[must_use]
+  fn checked_add(&self, rhs: &Self) -> Option<Self>;
+
+  /// Computes the exact difference `self - rhs` at `max(self.scale(), rhs.scale())`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::Negative`] if an unsigned difference is negative, or
+  /// [`DynamicDecimalError::OutOfRange`] if the aligned difference exceeds `DIGITS` coefficient
+  /// digits.
+  fn try_sub(&self, rhs: &Self) -> Result<Self, DynamicDecimalError>;
+
+  /// Returns `Some(self - rhs)` or `None` if exact subtraction fails.
+  #[must_use]
+  fn checked_sub(&self, rhs: &Self) -> Option<Self>;
+
+  /// Reverses the sign while preserving `self.scale()`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::Negative`] for a nonzero unsigned value.
+  fn try_neg(&self) -> Result<Self, DynamicDecimalError>;
+
+  /// Returns `Some(-self)` or `None` for a nonzero unsigned value.
+  #[must_use]
+  fn checked_neg(&self) -> Option<Self>;
+
+  /// Returns the nonnegative magnitude while preserving `self.scale()`.
+  #[must_use]
+  fn abs(&self) -> Self;
+
+  /// Sums an iterator left to right at each prefix's finest scale, returning `0` at scale `0` for
+  /// an empty iterator and stopping at the first failing prefix.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::OutOfRange`] on the first prefix whose exact aligned sum
+  /// exceeds `DIGITS` coefficient digits.
+  fn try_sum<I: IntoIterator>(iter: I) -> Result<Self, DynamicDecimalError>
+  where
+    I::Item: Borrow<Self>;
+
+  /// Returns `Some(sum)` or `None` if any prefix sum fails.
+  #[must_use]
+  fn checked_sum<I: IntoIterator>(iter: I) -> Option<Self>
+  where
+    I::Item: Borrow<Self>;
 }
 
 /// An inline [`VariableScale`] decimal whose zero and one values are compile-time constants.

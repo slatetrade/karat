@@ -10,6 +10,7 @@ pub use traits::{ConstVariableScale, VariableScale};
 
 use crate::layout::DigitCount;
 
+mod add;
 mod digits;
 mod error;
 mod format;
@@ -24,6 +25,7 @@ mod parse;
 mod round;
 mod rows;
 mod storage;
+mod sum;
 mod traits;
 
 /// An exact finite decimal number `coefficient * 10^(-scale)` with a compile-time digit capacity
