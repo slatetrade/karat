@@ -120,7 +120,16 @@ where
         raw
       };
       assert_eq!(d.to_float_exact::<B>().unwrap().to_bits(), expected_bits);
-      assert_eq!(d.to_float_shortest::<B>().unwrap().to_bits(), expected_bits);
+      let orig = B::from_bits(expected_bits);
+      let shortest = D38::from_float_shortest(orig).unwrap();
+      if d == shortest.to_precision::<D76>().unwrap() {
+        assert_eq!(d.to_float_shortest::<B>().unwrap().to_bits(), expected_bits);
+      } else {
+        assert_eq!(
+          d.to_float_shortest::<B>(),
+          Err(DynamicDecimalError::Inexact)
+        );
+      }
       for mode in ALL_MODES {
         assert_eq!(
           d.round_to_float::<B>(mode).unwrap().to_bits(),
@@ -130,8 +139,6 @@ where
 
       // Shortest round-trip ignores trailing zeros on the decimal.
       if scaled != 0 {
-        let orig = B::from_bits(expected_bits);
-        let shortest = D38::from_float_shortest(orig).unwrap();
         assert_eq!(
           shortest.to_float_shortest::<B>().unwrap().to_bits(),
           expected_bits
