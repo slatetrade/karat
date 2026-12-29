@@ -222,17 +222,8 @@ pub(super) const fn mul_round_u128(
           max_mag,
         )
       } else {
-        let (q, lost, half) = cut_u128(prod, (-shift) as u64, 2 * max_digits);
-        increment_u128(
-          neg,
-          q,
-          lost,
-          half,
-          mode,
-          signed,
-          max_mag,
-          target_scale as i64,
-        )
+        let cut = cut_u128(prod, (-shift) as u64, 2 * max_digits);
+        increment_u128(neg, cut, mode, signed, max_mag, target_scale as i64)
       }
     }
     None => {
@@ -251,9 +242,7 @@ pub(super) const fn mul_round_u128(
       let q = (q4[0] as u128) | ((q4[1] as u128) << 64);
       increment_u128(
         neg,
-        q,
-        lost,
-        half,
+        (q, lost, half),
         mode,
         signed,
         max_mag,
@@ -318,9 +307,7 @@ pub(super) const fn mul_round_b32<const N: usize, const N2: usize>(
     let q = low_half_u32::<N, N2>(&q2n);
     increment_b32(
       neg,
-      q,
-      lost,
-      half,
+      (q, lost, half),
       mode,
       signed,
       max_mag,
@@ -384,9 +371,7 @@ pub(super) const fn mul_round_b64<const N: usize, const N2: usize>(
     let q = low_half_u64::<N, N2>(&q2n);
     increment_b64(
       neg,
-      q,
-      lost,
-      half,
+      (q, lost, half),
       mode,
       signed,
       max_mag,

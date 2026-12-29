@@ -77,7 +77,7 @@
 
 use typenum::{U5, U10, U15, U18, U28, U38, U76, U96, U100, U112, U307};
 
-use crate::{DynamicDecimal, Float, Int};
+use crate::{DynamicDecimal, Float};
 
 /// Passes the aliases of the native storages to `$callback`. Each row is a sign, a native integer
 /// and the aliases that it stores, written `name nonzero_name = bits`: the integer alias and the
@@ -1208,7 +1208,7 @@ pub type D18 = DynamicDecimal<U18>;
 /// signed `[u32; 3]` integer (16 bytes, 4-byte aligned alongside the `i32` scale).
 ///
 /// This alias lives in `karat::aliases` alone, not at the crate root.
-pub type D28 = DynamicDecimal<U28, Int<U96, [u32; 3]>>;
+pub type D28 = DynamicDecimal<U28, crate::Int<U96, [u32; 3]>>;
 
 /// A run-time-scaled signed decimal with up to 38 coefficient digits, stored in an `i128`.
 ///
