@@ -313,6 +313,8 @@ FEATURES
 - `DynamicDecimal` implements exact `+`, `-`, `*`, `%`, signed unary `-`, and `Sum` across owned
   and borrowed operands (plus `+=`, `-=`, `*=`, and `%=` on inline and `Box` storages), reusing
   owned `Box` allocations on success and panicking without mutation on failure.
+- `DynamicDecimal` adds exact conversions with fixed-scale `Decimal` and `Scaled` decimals
+  (`from_decimal`, `to_decimal`, `from_scaled`, and `to_scaled`) without rounding.
 
 PERFORMANCE
 

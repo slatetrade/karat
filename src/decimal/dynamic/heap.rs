@@ -28,9 +28,9 @@ use super::{
 #[cfg(any(feature = "std", feature = "alloc"))]
 use crate::width::{ArrayLimb, ArrayRepr};
 use crate::{
-  Int, RoundingMode, Uint, int,
+  Decimal, Int, RoundingMode, Scaled, Uint, int,
   integer::{ArrayInteger, FromLimbs},
-  layout::{Layout, LayoutDigits},
+  layout::{Layout, LayoutDigits, Storage},
   width::{Canonical, FillsRepr},
 };
 
@@ -512,6 +512,42 @@ macro_rules! impl_heap_dynamic {
     #[inline]
     fn to_precision<U: VariableScale>(&self) -> Result<U, DynamicDecimalError> {
       Self::to_precision(self)
+    }
+
+    #[inline]
+    fn from_decimal<I, F, S>(x: &Decimal<I, F, S>) -> Result<Self, DynamicDecimalError>
+    where
+      S: Storage,
+      (I, F): Layout<S>,
+    {
+      Self::from_decimal(x)
+    }
+
+    #[inline]
+    fn to_decimal<I, F, S>(&self) -> Result<Decimal<I, F, S>, DynamicDecimalError>
+    where
+      S: Storage,
+      (I, F): Layout<S>,
+    {
+      Self::to_decimal(self)
+    }
+
+    #[inline]
+    fn from_scaled<I, F, S>(x: &Scaled<Decimal<I, F, S>>) -> Result<Self, DynamicDecimalError>
+    where
+      S: Storage,
+      (I, F): Layout<S>,
+    {
+      Self::from_scaled(x)
+    }
+
+    #[inline]
+    fn to_scaled<I, F, S>(&self) -> Result<Scaled<Decimal<I, F, S>>, DynamicDecimalError>
+    where
+      S: Storage,
+      (I, F): Layout<S>,
+    {
+      Self::to_scaled(self)
     }
   };
   (@is_signed signed) => {

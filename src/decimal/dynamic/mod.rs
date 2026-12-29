@@ -16,6 +16,7 @@ mod digits;
 mod div;
 mod error;
 mod exact;
+mod fixed;
 mod format;
 #[cfg(any(
   feature = "std",

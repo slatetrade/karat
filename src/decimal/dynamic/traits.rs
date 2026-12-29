@@ -1,7 +1,10 @@
 use core::{borrow::Borrow, cmp::Ordering, fmt, hash::Hash, num::NonZeroU32, str::FromStr};
 
 use super::{DecimalLimits, DynamicDecimalError};
-use crate::RoundingMode;
+use crate::{
+  Decimal, RoundingMode, Scaled,
+  layout::{Layout, Storage},
+};
 
 pub(super) mod sealed {
   use core::fmt::{self, Formatter};
@@ -420,6 +423,52 @@ pub trait VariableScale:
   /// Returns [`DynamicDecimalError::Negative`] if `self` is negative and `U` is unsigned, or
   /// [`DynamicDecimalError::OutOfRange`] if `|coefficient|` exceeds `U`'s capacity.
   fn to_precision<U: VariableScale>(&self) -> Result<U, DynamicDecimalError>;
+
+  /// Converts a fixed [`Decimal`] into `Self` without rounding, preserving scale `F` (including
+  /// for zeros).
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::Negative`] if `x` is negative and `Self` is unsigned, or
+  /// [`DynamicDecimalError::OutOfRange`] if `|coefficient|` exceeds `DIGITS` digits.
+  fn from_decimal<I, F, S>(x: &Decimal<I, F, S>) -> Result<Self, DynamicDecimalError>
+  where
+    S: Storage,
+    (I, F): Layout<S>;
+
+  /// Converts `self` into a fixed [`Decimal`] at scale `F` without rounding.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::Negative`], [`DynamicDecimalError::OutOfRange`], or
+  /// [`DynamicDecimalError::Inexact`].
+  fn to_decimal<I, F, S>(&self) -> Result<Decimal<I, F, S>, DynamicDecimalError>
+  where
+    S: Storage,
+    (I, F): Layout<S>;
+
+  /// Converts a [`Scaled`] fixed decimal into `Self` at `x.scale()` without rounding.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::Negative`], [`DynamicDecimalError::OutOfRange`], or
+  /// [`DynamicDecimalError::Inexact`].
+  fn from_scaled<I, F, S>(x: &Scaled<Decimal<I, F, S>>) -> Result<Self, DynamicDecimalError>
+  where
+    S: Storage,
+    (I, F): Layout<S>;
+
+  /// Converts `self` into a [`Scaled`] fixed decimal, preserving `self.scale()` as the
+  /// presentation scale and requiring exact representation at `F`.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`DynamicDecimalError::ScaleOutOfRange`], [`DynamicDecimalError::Negative`],
+  /// [`DynamicDecimalError::OutOfRange`], or [`DynamicDecimalError::Inexact`].
+  fn to_scaled<I, F, S>(&self) -> Result<Scaled<Decimal<I, F, S>>, DynamicDecimalError>
+  where
+    S: Storage,
+    (I, F): Layout<S>;
 }
 
 /// An inline [`VariableScale`] decimal whose zero and one values are compile-time constants.
