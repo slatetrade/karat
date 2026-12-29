@@ -18,6 +18,15 @@ where
   assert_eq!(err.downcast_ref::<DbError>(), Some(&expected));
 }
 
+fn expect_to_sql_err(
+  result: Result<IsNull, Box<dyn std::error::Error + Sync + Send>>,
+) -> Box<dyn std::error::Error + Sync + Send> {
+  match result {
+    Ok(_) => panic!("expected ToSql error"),
+    Err(err) => err,
+  }
+}
+
 #[test]
 fn literal_wire_round_trip_and_hidden_digit_rejection() {
   type U18Dec = DynamicDecimal<U18, u64>;
@@ -73,11 +82,11 @@ fn write_scale_errors_wrong_type_and_unchanged_prefix() {
     D18::from_parts(-5, i32::MIN).unwrap(),
   ] {
     let mut out = BytesMut::from(&b"prefix"[..]);
-    let err = val.to_sql_checked(&Type::NUMERIC, &mut out).unwrap_err();
+    let err = expect_to_sql_err(val.to_sql_checked(&Type::NUMERIC, &mut out));
     assert_eq!(err.downcast_ref::<DbError>(), Some(&DbError::Scale));
     assert_eq!(out.as_ref(), b"prefix");
 
-    let err_direct = val.to_sql(&Type::NUMERIC, &mut out).unwrap_err();
+    let err_direct = expect_to_sql_err(val.to_sql(&Type::NUMERIC, &mut out));
     assert_eq!(err_direct.downcast_ref::<DbError>(), Some(&DbError::Scale));
     assert_eq!(out.as_ref(), b"prefix");
   }
@@ -89,7 +98,7 @@ fn write_scale_errors_wrong_type_and_unchanged_prefix() {
     D18::from_parts(7, i32::MAX).unwrap(),
   ] {
     let mut out = BytesMut::from(&b"prefix"[..]);
-    let err = val.to_sql_checked(&Type::NUMERIC, &mut out).unwrap_err();
+    let err = expect_to_sql_err(val.to_sql_checked(&Type::NUMERIC, &mut out));
     assert_eq!(err.downcast_ref::<DbError>(), Some(&DbError::ScaleTooLarge));
     assert_eq!(out.as_ref(), b"prefix");
   }
@@ -109,11 +118,11 @@ fn write_scale_errors_wrong_type_and_unchanged_prefix() {
     assert!(!<D18 as FromSql<'_>>::accepts(&bad_ty));
 
     let mut out = BytesMut::from(&b"keep"[..]);
-    let err_checked = bad_scale.to_sql_checked(&bad_ty, &mut out).unwrap_err();
+    let err_checked = expect_to_sql_err(bad_scale.to_sql_checked(&bad_ty, &mut out));
     assert!(err_checked.is::<WrongType>());
     assert_eq!(out.as_ref(), b"keep");
 
-    let err_direct = bad_scale.to_sql(&bad_ty, &mut out).unwrap_err();
+    let err_direct = expect_to_sql_err(bad_scale.to_sql(&bad_ty, &mut out));
     assert!(err_direct.is::<WrongType>());
     assert_eq!(out.as_ref(), b"keep");
 

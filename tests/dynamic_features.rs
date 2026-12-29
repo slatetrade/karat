@@ -12,7 +12,7 @@ mod serde_tests {
     u1024,
   };
   use serde_core::{
-    Deserialize, Serialize,
+    Serialize,
     de::{self, DeserializeOwned, IntoDeserializer},
   };
   use serde_json::error::Category;
