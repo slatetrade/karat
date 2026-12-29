@@ -55,7 +55,7 @@ mod error;
 #[macro_use]
 mod tables;
 #[macro_use]
-mod arithmetic;
+pub(crate) mod arithmetic;
 #[macro_use]
 mod bits;
 #[macro_use]

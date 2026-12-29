@@ -2245,12 +2245,11 @@ macro_rules! binary_operator {
   (@ref_op $type:ident, $r:ty, $lhs:expr, $rhs:expr, $bits:expr, $primitive:ident, $forward:ident,
     checked: $checked:ident) => {{
     if const { <$r>::HEAP } {
-      let token = Token::with_heap(true);
-      if let Some(value) = $lhs.repr.$checked(&$rhs.repr, $bits, token) {
+      if let Some(value) = $lhs.repr.$checked(&$rhs.repr, $bits, Token::with_heap(true)) {
         return $type::wrap(value);
       }
       overflow::$forward();
-      return $type::wrap($lhs.repr.$primitive(&$rhs.repr, $bits, token).0);
+      return $type::wrap($lhs.repr.$primitive(&$rhs.repr, $bits, Token::with_heap(true)).0);
     }
     let value =
       binary_operator!(@compute $lhs.repr, $rhs.repr, $bits, <$r>::HEAP, $primitive, $forward);

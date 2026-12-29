@@ -36,12 +36,7 @@ use crate::{
   BytesRepr, CheckedCastFrom, Decimal, FitsBits, FitsBytes, FixedBits, FixedByteSeq, FixedBytes,
   FixedHash, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint, NonZeroUintRepr,
   ParseBytesError, ParseError, Rounded, Saturating, Scaled, Storage, TryFromSliceError, Uint,
-  UintRepr, Wrapping,
-  bytes::repr::check_hex_str,
-  int::parse_errors,
-  integer::Parts,
-  layout::Token,
-  width::{IntCore, UintCore},
+  UintRepr, Wrapping, bytes::repr::check_hex_str, int::parse_errors, integer::Parts, layout::Token,
 };
 
 // With `async-graphql/boxed-trait`, the expansion of `#[Scalar]` writes a bare `Box`, which a build

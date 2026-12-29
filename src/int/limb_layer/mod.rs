@@ -3582,7 +3582,7 @@ macro_rules! limb_layer {
             p_bits >= bits
           }
         } else {
-          !fits_bits(prod, bits)
+          slice_bits(prod) > bits
         };
         (over, negative || over)
       };
@@ -3691,8 +3691,6 @@ macro_rules! limb_layer {
     #[inline(never)]
     #[track_caller]
     fn open_product_single<const N: usize, const SIGNED: bool, R>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
       a: MagSlice<'_, true>,
       b: MagSlice<'_, true>,
       bits: u32,
@@ -3790,7 +3788,7 @@ macro_rules! limb_layer {
           );
         }
       }
-      open_product_single::<N, SIGNED, R>(lhs, rhs, a, b, bits, checked, publish)
+      open_product_single::<N, SIGNED, R>(a, b, bits, checked, publish)
     }
 
     /// A signed addend extends into the high half with all ones. Its
@@ -6348,7 +6346,7 @@ macro_rules! limb_layer {
       feature = "alloc",
       all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
-    const fn estimate_exact_digit<const SIGNED: bool>(
+    fn estimate_exact_digit<const SIGNED: bool>(
       a: MagSlice<'_, SIGNED>,
       b: MagSlice<'_, SIGNED>,
     ) -> Option<Limb> {
@@ -6781,7 +6779,7 @@ macro_rules! limb_layer {
             p_bits >= bits
           }
         } else {
-          !fits_bits(out, bits)
+          slice_bits(out) > bits
         };
         (over, negative || over)
       };
@@ -9385,7 +9383,7 @@ macro_rules! limb_layer {
 
     /// The number of significant limbs of `limbs`: the index above its highest nonzero limb.
     #[inline]
-    const fn slice_significant(limbs: &[Limb]) -> usize {
+    pub(crate) const fn slice_significant(limbs: &[Limb]) -> usize {
       let mut n = limbs.len();
       while n > 0 && limbs[n - 1] == 0 {
         n -= 1;
@@ -12214,7 +12212,7 @@ macro_rules! limb_layer {
         }
         copy_limbs(out_reg, wide.split_at(room).0);
       }
-      if fits.is_some() || fits_bits(out_reg, bits_below) {
+      if fits.is_some() || slice_bits(out_reg) <= bits_below {
         Some(publish(out_reg, at))
       } else {
         None
@@ -12610,7 +12608,7 @@ macro_rules! limb_layer {
     }
 
     /// Replaces `limbs` with its two's complement, `!limbs + 1`, over its length.
-    const fn negate_in_place(limbs: &mut [Limb]) {
+    pub(crate) const fn negate_in_place(limbs: &mut [Limb]) {
       let mut carry = true;
       let mut i = 0;
       while i < limbs.len() {
