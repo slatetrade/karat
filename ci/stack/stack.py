@@ -139,6 +139,14 @@ ASSIGN_OPS = [
 UINT_ASSIGN = ASSIGN_OPS
 INT_ASSIGN = ASSIGN_OPS + [("neg_owned", "-a")]
 
+FOLD_OPS = [
+    ("sum_owned", "sum(T)"),
+    ("sum_borrowed", "sum(&T)"),
+    ("product_owned", "product(T)"),
+    ("product_borrowed", "product(&T)"),
+    ("wrapping_sum", "Wrapping sum"),
+]
+
 PRODUCT_OPS = [
     ("wrapping_mul", "wrapping_mul"),
     ("saturating_mul", "saturating_mul"),
@@ -187,6 +195,7 @@ UINT_MODULAR = [
 UINT_OPS = [
     *UINT_LINEAR,
     *UINT_ASSIGN,
+    *FOLD_OPS,
     ("add", "+"),
     ("mul", "*"),
     *UINT_DIVISIONS,
@@ -223,6 +232,7 @@ UINT_OPS = [
 INT_OPS = [
     *INT_LINEAR,
     *INT_ASSIGN,
+    *FOLD_OPS,
     *INT_PRODUCTS,
     ("widening_mul", "widening_mul"),
     ("from_str_radix", "from_str_radix"),
@@ -339,7 +349,7 @@ ADD_LIMBS = {"add_l16": 16, "add_l32": 32, "add_l128": 128}
 STORAGE_LIMBS = {**TEXT_LIMBS, **INPUT_LIMBS, **ADD_LIMBS}
 DIRECT_OPS = {
     op for op, _ in (
-        UINT_LINEAR + INT_LINEAR + UINT_ASSIGN + INT_ASSIGN + UINT_PRODUCTS + INT_PRODUCTS
+        UINT_LINEAR + INT_LINEAR + UINT_ASSIGN + INT_ASSIGN + FOLD_OPS + UINT_PRODUCTS + INT_PRODUCTS
         + UINT_DIVISIONS + INT_DIVISIONS + GCD_OPS + UINT_MODULAR
     )
 } | set(ADD_LIMBS) | INPUT_TREE_OPS | {

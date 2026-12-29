@@ -719,8 +719,10 @@
 //! of another size it can pack both inputs in at most 256 stack bytes when `WORK_STACK` allows.
 //! The array count for larger products uses the combined width, including padding, and either
 //! operand can select heap work.
-//! Product folds and the signed gcd family can still hold two operand magnitudes on the stack
-//! beside their working space.
+//! The signed gcd family can still hold two operand magnitudes on the stack
+//! beside their working space. `Sum` and `Product` folds of heap integers keep one accumulator
+//! across all items (reusing the first owned box in place) and products at most one working-space
+//! block.
 //!
 //! Division normalizes the borrowed magnitudes directly in working space. A one-limb divisor
 //! or a dividend below the divisor needs no scratch. Divisibility returns a boolean. When no
@@ -2017,13 +2019,14 @@ const DEFAULT_WORK_STACK: usize = if cfg!(any(target_os = "none", target_os = "e
 /// with 16-bit pointers, the divisions, powers, roots, logarithms, the gcd family and arithmetic
 /// modulo a modulus do not keep to `"256"` and `"512"`: a call within the limit can take its
 /// working space from a local buffer of 1024 bytes. An inherent `const fn`, and every call without
-/// `std` or `alloc`, computes on the stack at any limit. Product folds and the signed gcd
+/// `std` or `alloc`, computes on the stack at any limit. The signed gcd
 /// family can also hold two operand magnitudes on the stack at every limit. Checked, strict,
 /// borrowed-operator, exact-division, next-multiple, `checked_lcm`, `inv_mod`, negative-exponent
 /// `pow_mod` and parsed results of heap storages above `min(512, WORK_STACK)` bytes decide before
 /// allocating or compute inside the working space rather than holding an extra result array on the
 /// stack. Operators that keep an owned box, and compound assignments, change it in place and leave
-/// the target unchanged on a panic.
+/// the target unchanged on a panic. `Sum` and `Product` folds keep one accumulator across all
+/// items (reusing the first owned box in place), and products at most one working-space block.
 ///
 /// The boxed result builder for integers, [`FixedBytes`] and [`FixedHash`] may stage one array
 /// of up to 512 bytes, including padding.

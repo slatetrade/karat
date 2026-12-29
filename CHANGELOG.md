@@ -274,6 +274,8 @@ FEATURES
   in an extra array on the stack.
 - Operators that keep the box of an operand, and compound assignments, change it in place. A panic
   leaves the operand unchanged.
+- `Sum` and `Product` of heap integers keep one accumulator, and products one block of working
+  space, over all items.
 
 PERFORMANCE
 

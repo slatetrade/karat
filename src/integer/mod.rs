@@ -208,10 +208,11 @@ mod wrappers;
 /// [`WORK_STACK`](crate::WORK_STACK) with `std` or `alloc`); [`ModularOps::pow_mod`] of three
 /// integers in a `Box` builds one allocation, its result, and — when `std` or `alloc` is enabled —
 /// at most one temporary block of working space where the storage's bound exceeds
-/// [`WORK_STACK`](crate::WORK_STACK). `Sum` and `Product` of values store their result
-/// in the allocation of the first item, and of no item a new allocation, and those of references
-/// allocate it; [`Wrapping`] and [`Saturating`] keep the same allocation counts for every operator
-/// and fold, and take no more working space. A compound assignment, as in `total += &a`, changes
+/// [`WORK_STACK`](crate::WORK_STACK). `Sum` and `Product` keep one accumulator over all items:
+/// for owned boxes they accumulate in the allocation of the first item (and allocate once for no
+/// item), and for references they build the result once, with products sharing at most one block
+/// of working space across all items; [`Wrapping`] and [`Saturating`] keep the same allocation
+/// counts for every operator and fold, and take no more working space. A compound assignment, as in `total += &a`, changes
 /// its target in place without staging an extra full-width array on the stack (and leaves the
 /// target unchanged on a panic); [`set_bit`](crate::IntegerBits::set_bit) and `clone_from` store
 /// in the allocation of their target, `clone` allocates, and the casts between the signs keep the
@@ -235,7 +236,8 @@ mod wrappers;
 /// compute within working space rather than holding an extra array on the stack. Operators that
 /// keep an owned box, and compound assignments, update the box in place (computing overlapping
 /// products, divisions, remainders and consuming powers inside working space before copying back),
-/// leaving the target unchanged on a panic. Larger results of
+/// leaving the target unchanged on a panic. `Sum` and `Product` keep one accumulator over all
+/// items, and products at most one working-space block across all steps. Larger results of
 /// the methods with known success are written in their allocation. This choice leaves the
 /// allocation count unchanged. See [`FixedBytes` and
 /// `FixedHash`](crate::FixedBytes#heap-storages) for the byte operations with the same limit.

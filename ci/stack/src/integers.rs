@@ -78,6 +78,53 @@ macro_rules! assign_ops {
   };
 }
 
+macro_rules! fold_ops {
+  (copied, $path:literal, $bits:literal, $u:ty, $i:ty, $keep:literal) => {
+    probe!("uint", $path, "sum_owned", $bits, l $keep, p $keep;
+      fn(xs: &[$u]) xs.iter().copied().sum::<$u>());
+    probe!("uint", $path, "sum_borrowed", $bits, l $keep, p $keep;
+      fn(xs: &[$u]) xs.iter().sum::<$u>());
+    probe!("uint", $path, "product_owned", $bits, l $keep, p $keep;
+      fn(xs: &[$u]) xs.iter().copied().product::<$u>());
+    probe!("uint", $path, "product_borrowed", $bits, l $keep, p $keep;
+      fn(xs: &[$u]) xs.iter().product::<$u>());
+    probe!("uint", $path, "wrapping_sum", $bits, l $keep, p $keep;
+      fn(xs: &[karat::Wrapping<$u>]) xs.iter().sum::<karat::Wrapping<$u>>());
+    probe!("int", $path, "sum_owned", $bits, l $keep, p $keep;
+      fn(xs: &[$i]) xs.iter().copied().sum::<$i>());
+    probe!("int", $path, "sum_borrowed", $bits, l $keep, p $keep;
+      fn(xs: &[$i]) xs.iter().sum::<$i>());
+    probe!("int", $path, "product_owned", $bits, l $keep, p $keep;
+      fn(xs: &[$i]) xs.iter().copied().product::<$i>());
+    probe!("int", $path, "product_borrowed", $bits, l $keep, p $keep;
+      fn(xs: &[$i]) xs.iter().product::<$i>());
+    probe!("int", $path, "wrapping_sum", $bits, l $keep, p $keep;
+      fn(xs: &[karat::Wrapping<$i>]) xs.iter().sum::<karat::Wrapping<$i>>());
+  };
+  (vec, $path:literal, $bits:literal, $u:ty, $i:ty, $keep:literal) => {
+    probe!("uint", $path, "sum_owned", $bits, l $keep, p $keep;
+      fn(xs: std::vec::Vec<$u>) xs.into_iter().sum::<$u>());
+    probe!("uint", $path, "sum_borrowed", $bits, l $keep, p $keep;
+      fn(xs: &[$u]) xs.iter().sum::<$u>());
+    probe!("uint", $path, "product_owned", $bits, l $keep, p $keep;
+      fn(xs: std::vec::Vec<$u>) xs.into_iter().product::<$u>());
+    probe!("uint", $path, "product_borrowed", $bits, l $keep, p $keep;
+      fn(xs: &[$u]) xs.iter().product::<$u>());
+    probe!("uint", $path, "wrapping_sum", $bits, l $keep, p $keep;
+      fn(xs: &[karat::Wrapping<$u>]) xs.iter().sum::<karat::Wrapping<$u>>());
+    probe!("int", $path, "sum_owned", $bits, l $keep, p $keep;
+      fn(xs: std::vec::Vec<$i>) xs.into_iter().sum::<$i>());
+    probe!("int", $path, "sum_borrowed", $bits, l $keep, p $keep;
+      fn(xs: &[$i]) xs.iter().sum::<$i>());
+    probe!("int", $path, "product_owned", $bits, l $keep, p $keep;
+      fn(xs: std::vec::Vec<$i>) xs.into_iter().product::<$i>());
+    probe!("int", $path, "product_borrowed", $bits, l $keep, p $keep;
+      fn(xs: &[$i]) xs.iter().product::<$i>());
+    probe!("int", $path, "wrapping_sum", $bits, l $keep, p $keep;
+      fn(xs: &[karat::Wrapping<$i>]) xs.iter().sum::<karat::Wrapping<$i>>());
+  };
+}
+
 // Count only returned integer arrays.
 macro_rules! divisions {
   ($path:literal, $bits:literal, $u:ty, $i:ty, $one:literal, $both:literal) => {
@@ -382,6 +429,7 @@ mod operators {
       text_input!("operators", $bits, $u, $i, 1, 1);
       linear!("operators", $bits, $u, $i, 1);
       assign_ops!("operators", $bits, $u, $i, 1);
+      fold_ops!(copied, "operators", $bits, $u, $i, 1);
       products!("operators", $bits, $u, $i, 1, 2);
       divisions!("operators", $bits, $u, $i, 1, 2);
       gcds!("operators", $bits, $u, $i, 1, 3);
@@ -477,6 +525,7 @@ mod heap {
       text_input!("box", $bits, $u, $i, 0, 0);
       linear!("box", $bits, $u, $i, 0);
       assign_ops!("box", $bits, $u, $i, 0);
+      fold_ops!(vec, "box", $bits, $u, $i, 0);
       products!("box", $bits, $u, $i, 0, 0);
       divisions!("box", $bits, $u, $i, 0, 0);
       gcds!("box", $bits, $u, $i, 0, 0);

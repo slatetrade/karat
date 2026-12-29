@@ -7105,6 +7105,53 @@ mod zeroize_allocations {
       [1, 1]
     );
 
+    // Panicking iterator during wide borrowed `Sum` (PendingLimbs) and borrowed `Product`
+    // (WorkBuf when spilled) wipes every freed temporary block.
+    {
+      let a = black_box(U::from_limbs([0x5a5a_5a5a_5a5a_5a5a; 65]));
+      let mut wide_w = [0u64; 65];
+      wide_w[..32].fill(0xa5a5_a5a5_a5a5_a5a5);
+      wide_w[0] |= 1;
+      let wide = black_box(U::from_limbs(wide_w));
+
+      let sum_items = [&a, &a];
+      let [n, dirty] = freed_at_least(520, || {
+        let mut idx = 0usize;
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+          core::iter::from_fn(|| {
+            if idx == 2 {
+              panic!("sum iterator panic");
+            }
+            let item = sum_items[idx];
+            idx += 1;
+            Some(item)
+          })
+          .sum::<U>()
+        }));
+      });
+      assert_eq!(n, 1, "wide borrowed Sum pending block freed on panic");
+      assert_eq!(dirty, 0, "wide borrowed Sum pending block wiped on panic");
+
+      let prod_items = [&wide, &wide];
+      let [n, dirty] = freed_at_least(520, || {
+        let mut idx = 0usize;
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+          core::iter::from_fn(|| {
+            if idx == 2 {
+              panic!("product iterator panic");
+            }
+            let item = prod_items[idx];
+            idx += 1;
+            Some(item)
+          })
+          .product::<U>()
+        }));
+      });
+      let prod_spills = usize::from(6 * 520 > karat::WORK_STACK);
+      assert_eq!(n, prod_spills, "wide borrowed Product block freed on panic");
+      assert_eq!(dirty, 0, "wide borrowed Product block wiped on panic");
+    }
+
     #[cfg(feature = "serde")]
     {
       use karat::serde::raw_bytes;
@@ -8094,4 +8141,134 @@ fn assign_in_place_above_staging_limit() {
   check_shared_width!(Rc, U4160, 65);
   #[cfg(target_has_atomic = "ptr")]
   check_shared_width!(Arc, U4160, 65);
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn wide_folds_keep_one_accumulator_and_at_most_one_work_block() {
+  use karat::typenum::{Sum, U64, U4096, U8192, U65536};
+
+  type U4160 = Sum<U4096, U64>;
+
+  macro_rules! check_box_fold {
+    ($bits:ty, $n:literal, $items:expr) => {{
+      type U = Uint<$bits, Box<[u64; $n]>>;
+      type I = Int<$bits, Box<[u64; $n]>>;
+
+      let addr_u = |x: &U| core::ptr::from_ref(x.as_limbs()) as usize;
+      let addr_i = |x: &I| core::ptr::from_ref(x.as_limbs()) as usize;
+
+      // Sum: owned allocates nothing and keeps first box; borrowed allocates only the result.
+      let mut sum_w = [0u64; $n];
+      sum_w[0] = 7;
+      sum_w[$n - 1] = 1;
+      let sum_item = U::from_limbs(sum_w);
+      let sum_list: [U; $items] = core::array::from_fn(|_| sum_item.clone());
+      let _ = allocates!(1, 0; sum_list.iter().sum::<U>());
+      let first_addr = addr_u(&sum_list[0]);
+      let owned_sum = allocates!(0, $items - 1; sum_list.into_iter().sum::<U>());
+      assert_eq!(addr_u(&owned_sum), first_addr);
+
+      let w_list: [Wrapping<U>; $items] = core::array::from_fn(|_| Wrapping(sum_item.clone()));
+      let _ = allocates!(1, 0; w_list.iter().sum::<Wrapping<U>>());
+      let first_w = addr_u(&w_list[0].0);
+      let owned_w = allocates!(0, $items - 1; w_list.into_iter().sum::<Wrapping<U>>());
+      assert_eq!(addr_u(&owned_w.0), first_w);
+
+      let s_item = I::from_limbs(sum_w);
+      let s_list: [Saturating<I>; $items] = core::array::from_fn(|_| Saturating(s_item.clone()));
+      let _ = allocates!(1, 0; s_list.iter().sum::<Saturating<I>>());
+      let first_s = addr_i(&s_list[0].0);
+      let owned_s = allocates!(0, $items - 1; s_list.into_iter().sum::<Saturating<I>>());
+      assert_eq!(addr_i(&owned_s.0), first_s);
+
+      // Short product of many items allocates zero work blocks even at WORK_STACK == 0.
+      let short_list: [U; $items] = core::array::from_fn(|k| U::from((k as u64 % 5) + 1));
+      let _ = allocates!(1, 0; short_list.iter().product::<U>());
+      let first_p = addr_u(&short_list[0]);
+      let owned_p = allocates!(0, $items - 1; short_list.into_iter().product::<U>());
+      assert_eq!(addr_u(&owned_p), first_p);
+
+      // Small -> large -> small product takes at most one block across all items.
+      let mut wide_w = [0u64; $n];
+      wide_w[0] = 3;
+      wide_w[$n / 4] = 1;
+      let wide = U::from_limbs(wide_w);
+      let mixed: [Wrapping<U>; $items] = core::array::from_fn(|k| {
+        if k == 0 {
+          Wrapping(U::from(3u64))
+        } else if k == 1 || k % 4 == 0 {
+          Wrapping(wide.clone())
+        } else {
+          Wrapping(U::from(((k as u64) % 7) * 2 + 1))
+        }
+      });
+      let own_spills = usize::from(5 * ($n * 8) > karat::WORK_STACK);
+      let ref_spills = usize::from(6 * ($n * 8) > karat::WORK_STACK);
+      let _ = allocates!(1 + ref_spills, ref_spills; mixed.iter().product::<Wrapping<U>>());
+      let first_m = addr_u(&mixed[0].0);
+      let owned_m = allocates!(
+        own_spills,
+        $items - 1 + own_spills;
+        mixed.into_iter().product::<Wrapping<U>>()
+      );
+      assert_eq!(addr_u(&owned_m.0), first_m);
+
+      // Signed saturating product with large negative factors: at most one block.
+      let mut neg_w = [0u64; $n];
+      neg_w[0] = 5;
+      neg_w[$n / 4] = 1;
+      let neg_item = -I::from_limbs(neg_w);
+      let s_prod: [Saturating<I>; 4] = [
+        Saturating(I::from(3i8)),
+        Saturating(neg_item.clone()),
+        Saturating(neg_item),
+        Saturating(I::from(-1i8)),
+      ];
+      let s_own_spills = usize::from(7 * ($n * 8) > karat::WORK_STACK);
+      let s_ref_spills = usize::from(8 * ($n * 8) > karat::WORK_STACK);
+      let _ = allocates!(
+        1 + s_ref_spills,
+        s_ref_spills;
+        s_prod.iter().product::<Saturating<I>>()
+      );
+      let first_sp = addr_i(&s_prod[0].0);
+      let owned_sp = allocates!(
+        s_own_spills,
+        3 + s_own_spills;
+        s_prod.into_iter().product::<Saturating<I>>()
+      );
+      assert_eq!(addr_i(&owned_sp.0), first_sp);
+    }};
+  }
+
+  macro_rules! check_shared_fold {
+    ($pointer:ident, $bits:ty, $n:literal) => {{
+      type U = Uint<$bits, $pointer<[u64; $n]>>;
+      let mut wide_w = [0u64; $n];
+      wide_w[0] = 3;
+      wide_w[$n / 4] = 1;
+      let wide = U::from_limbs(wide_w);
+      let items = [Wrapping(U::from(5u64)), Wrapping(wide.clone()), Wrapping(wide)];
+      let keep = items.clone();
+      let ref_spills = usize::from(6 * ($n * 8) > karat::WORK_STACK);
+      let _ = allocates!(1, 0; items.iter().sum::<Wrapping<U>>());
+      let _ = allocates!(1, 0; items.clone().into_iter().sum::<Wrapping<U>>());
+      let _ = allocates!(1 + ref_spills, ref_spills; items.iter().product::<Wrapping<U>>());
+      let _ = allocates!(1 + ref_spills, ref_spills; items.into_iter().product::<Wrapping<U>>());
+      // Sole owners drop all 3 inputs on owned fold.
+      let sole = [Wrapping(U::from(5u64)), Wrapping(U::from(7u64)), Wrapping(U::from(9u64))];
+      let _ = allocates!(1, 3; sole.into_iter().sum::<Wrapping<U>>());
+      drop(keep);
+    }};
+  }
+
+  check_box_fold!(U4160, 65, 16);
+  check_box_fold!(U8192, 128, 16);
+  if !cfg!(miri) {
+    check_box_fold!(U65536, 1024, 16);
+  }
+  check_shared_fold!(Rc, U4160, 65);
+  #[cfg(target_has_atomic = "ptr")]
+  check_shared_fold!(Arc, U4160, 65);
 }

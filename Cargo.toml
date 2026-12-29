@@ -61,6 +61,10 @@ name = "assign"
 harness = false
 
 [[bench]]
+name = "folds"
+harness = false
+
+[[bench]]
 name = "callers"
 harness = false
 required-features = ["serde", "async-graphql", "postgres-types"]
