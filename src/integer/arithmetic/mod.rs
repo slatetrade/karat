@@ -2526,12 +2526,13 @@ impl<B: FitsBits<R>, R: IntRepr> Neg for Int<B, R> {
   #[inline]
   #[track_caller]
   fn neg(mut self) -> Self {
-    if let Some(acc) = self.repr.inline_mut(Token::new()) {
-      acc.forward_neg_assign(Self::BITS, Token::new());
-      self
-    } else {
-      -&self
+    if const { R::HEAP } {
+      if let Some(acc) = self.repr.inline_mut(Token::new()) {
+        acc.forward_neg_assign(Self::BITS, Token::new());
+        return self;
+      }
     }
+    -&self
   }
 }
 

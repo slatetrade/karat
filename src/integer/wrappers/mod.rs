@@ -890,12 +890,13 @@ macro_rules! wrapping_neg_operator {
 
       #[inline]
       fn neg(mut self) -> Self {
-        if let Some(acc) = self.0.repr.inline_mut(Token::new()) {
-          acc.wrapping_neg_assign_bits($type::<B, R>::BITS, Token::new());
-          self
-        } else {
-          -&self
+        if const { R::HEAP } {
+          if let Some(acc) = self.0.repr.inline_mut(Token::new()) {
+            acc.wrapping_neg_assign_bits($type::<B, R>::BITS, Token::new());
+            return self;
+          }
         }
+        -&self
       }
     }
 
@@ -1139,12 +1140,13 @@ impl<B: FitsBits<R>, R: IntRepr> Neg for Saturating<Int<B, R>> {
 
   #[inline]
   fn neg(mut self) -> Self {
-    if let Some(acc) = self.0.repr.inline_mut(Token::new()) {
-      acc.saturating_neg_assign_bits(Int::<B, R>::BITS, Token::new());
-      self
-    } else {
-      -&self
+    if const { R::HEAP } {
+      if let Some(acc) = self.0.repr.inline_mut(Token::new()) {
+        acc.saturating_neg_assign_bits(Int::<B, R>::BITS, Token::new());
+        return self;
+      }
     }
+    -&self
   }
 }
 

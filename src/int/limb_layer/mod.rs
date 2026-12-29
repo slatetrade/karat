@@ -2030,26 +2030,10 @@ macro_rules! limb_layer {
       }
     }
 
-    /// A nonempty run of consecutive limbs preceded by `prev`, shifted left into disjoint `out`.
-    #[inline]
-    const fn left_shift_run(out: &mut [Limb], src: &[Limb], prev: Limb, shift: u32) {
-      debug_assert!(out.len() == src.len() && !src.is_empty());
-      if shift == 0 {
-        copy_limbs(out, src);
-        return;
-      }
-      let inv = Limb::BITS - shift;
-      out[0] = (src[0] << shift) | (prev >> inv);
-      let mut i = 1;
-      while i < src.len() {
-        out[i] = (src[i] << shift) | (src[i - 1] >> inv);
-        i += 1;
-      }
-    }
-
-    /// Shifts `acc` in place: top-down for left shifts and bottom-up for right shifts so each
-    /// source limb is read before it is overwritten. Whole-limb shifts of at least four limbs walk
-    /// in disjoint `split_at_mut` blocks so the inner loops see non-aliasing slices.
+    /// Shifts `acc` in place: top-down for left shifts and bottom-up for right shifts in blocks of
+    /// `64 / LIMB_BYTES` limbs read into a small local array before writing, so all reads precede
+    /// writes regardless of shift distance. Up to `LINEAR_INLINE_BYTES`, delegates to the base
+    /// shift functions directly.
     #[inline]
     pub(crate) const fn shift_assign<const N: usize, const LEFT: bool>(
       acc: &mut [Limb; N],
@@ -2058,14 +2042,24 @@ macro_rules! limb_layer {
       signed: bool,
     ) {
       if const { N.saturating_mul(LIMB_BYTES) <= LINEAR_INLINE_BYTES } {
-        let mut out = [0; N];
-        shift_into::<N, LEFT>(&mut out, acc, amount, bits, signed);
-        *acc = out;
+        if !signed {
+          *acc = if LEFT {
+            overflowing_shl_bits(acc, amount, bits).0
+          } else {
+            overflowing_shr_bits(acc, amount, bits).0
+          };
+        } else {
+          let mut out = [0; N];
+          wrapping_shift_into::<N, LEFT>(&mut out, acc, amount, bits, true);
+          *acc = out;
+        }
         return;
       }
       if amount == 0 {
         return;
       }
+      const BLOCK: usize = 64 / LIMB_BYTES;
+      const BLOCK_PLUS_1: usize = BLOCK + 1;
       let words = amount / Limb::BITS;
       let shift = amount % Limb::BITS;
       let whole = if words as u64 >= N as u64 { N } else { words as usize };
@@ -2074,35 +2068,53 @@ macro_rules! limb_layer {
           clear(acc);
           return;
         }
-        if whole >= 4 {
-          let mut end = N;
-          while end >= 2 * whole {
-            let (prefix, dst) = acc.split_at_mut(end).0.split_at_mut(end - whole);
-            let src_start = end - 2 * whole;
-            let prev = if src_start > 0 { prefix[src_start - 1] } else { 0 };
-            left_shift_run(dst, prefix.split_at(src_start).1, prev, shift);
-            end -= whole;
-          }
-          let rem = end - whole;
-          if rem > 0 {
-            let (prefix, dst) = acc.split_at_mut(end).0.split_at_mut(whole);
-            left_shift_run(dst, prefix.split_at(rem).0, 0, shift);
-          }
-        } else if shift == 0 {
+        if shift == 0 {
           if whole != 0 {
-            let mut i = N;
-            while i > whole {
-              i -= 1;
-              acc[i] = acc[i - whole];
+            let mut end = N;
+            while end >= whole + BLOCK {
+              let dst = end - BLOCK;
+              let src = dst - whole;
+              let mut buf = [0 as Limb; BLOCK];
+              let mut k = 0;
+              while k < BLOCK {
+                buf[k] = acc[src + k];
+                k += 1;
+              }
+              let mut k = 0;
+              while k < BLOCK {
+                acc[dst + k] = buf[k];
+                k += 1;
+              }
+              end = dst;
+            }
+            while end > whole {
+              end -= 1;
+              acc[end] = acc[end - whole];
             }
           }
         } else {
           let inv = Limb::BITS - shift;
-          let mut i = N;
-          while i > whole + 1 {
-            i -= 1;
-            let src = i - whole;
-            acc[i] = (acc[src] << shift) | (acc[src - 1] >> inv);
+          let mut end = N;
+          while end > whole + BLOCK {
+            let dst = end - BLOCK;
+            let src = dst - whole;
+            let mut buf = [0 as Limb; BLOCK_PLUS_1];
+            let mut k = 0;
+            while k <= BLOCK {
+              buf[k] = acc[src - 1 + k];
+              k += 1;
+            }
+            let mut k = 0;
+            while k < BLOCK {
+              acc[dst + k] = (buf[k + 1] << shift) | (buf[k] >> inv);
+              k += 1;
+            }
+            end = dst;
+          }
+          while end > whole + 1 {
+            end -= 1;
+            let src = end - whole;
+            acc[end] = (acc[src] << shift) | (acc[src - 1] >> inv);
           }
           acc[whole] = acc[0] << shift;
         }
@@ -2123,21 +2135,24 @@ macro_rules! limb_layer {
           return;
         }
         let count = N - whole;
-        if whole >= 4 {
-          let mut off = 0;
-          while off + whole < count {
-            let (_, tail) = acc.split_at_mut(off);
-            let (dst, src) = tail.split_at_mut(whole);
-            right_shift_run(dst, src.split_at(whole).0, src[whole], shift);
-            off += whole;
-          }
-          let rem = count - off;
-          let (_, tail) = acc.split_at_mut(off);
-          let (dst, src) = tail.split_at_mut(whole);
-          right_shift_run(dst.split_at_mut(rem).0, src.split_at(rem).0, fill, shift);
-        } else if shift == 0 {
+        if shift == 0 {
           if whole != 0 {
             let mut i = 0;
+            while i + BLOCK <= count {
+              let mut buf = [0 as Limb; BLOCK];
+              let src = i + whole;
+              let mut k = 0;
+              while k < BLOCK {
+                buf[k] = acc[src + k];
+                k += 1;
+              }
+              let mut k = 0;
+              while k < BLOCK {
+                acc[i + k] = buf[k];
+                k += 1;
+              }
+              i += BLOCK;
+            }
             while i < count {
               acc[i] = acc[i + whole];
               i += 1;
@@ -2145,12 +2160,29 @@ macro_rules! limb_layer {
           }
         } else {
           let inv = Limb::BITS - shift;
+          let last = count - 1;
           let mut i = 0;
-          while i + 1 < count {
-            acc[i] = (acc[i + whole] >> shift) | (acc[i + whole + 1] << inv);
+          while i + BLOCK <= last {
+            let mut buf = [0 as Limb; BLOCK_PLUS_1];
+            let src = i + whole;
+            let mut k = 0;
+            while k <= BLOCK {
+              buf[k] = acc[src + k];
+              k += 1;
+            }
+            let mut k = 0;
+            while k < BLOCK {
+              acc[i + k] = (buf[k] >> shift) | (buf[k + 1] << inv);
+              k += 1;
+            }
+            i += BLOCK;
+          }
+          while i < last {
+            let src = i + whole;
+            acc[i] = (acc[src] >> shift) | (acc[src + 1] << inv);
             i += 1;
           }
-          acc[count - 1] = (acc[N - 1] >> shift) | (fill << inv);
+          acc[last] = (acc[N - 1] >> shift) | (fill << inv);
         }
         let mut i = count;
         while i < N {
@@ -6116,7 +6148,6 @@ macro_rules! limb_layer {
     /// Writes the low `len` limbs of `value`, shifted left by `shift` bits, to the low `len` limbs
     /// of `out`, and returns the bits that the shift moves out of them. Requires `shift < B`,
     /// `len <= value.len()` and `len <= out.len()`.
-    #[inline]
     const fn shift_left_into(out: &mut [Limb], value: &[Limb], len: usize, shift: u32) -> Limb {
       let mut carry: Limb = 0;
       let mut i = 0;
@@ -14105,7 +14136,6 @@ macro_rules! limb_layer {
     }
 
     /// Replaces `limbs` with its two's complement, `!limbs + 1`, over its length.
-    #[inline]
     #[inline]
     pub(crate) const fn negate_array_in_place<const N: usize>(limbs: &mut [Limb; N]) {
       let mut i = 0;
