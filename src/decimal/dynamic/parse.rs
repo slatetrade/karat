@@ -349,9 +349,10 @@ macro_rules! impl_native_parse {
       $mag as $repr
     }
   };
-  (@pack unsigned $repr:ident, $_neg:expr, $mag:expr) => {
+  (@pack unsigned $repr:ident, $neg:expr, $mag:expr) => {{
+    let _ = $neg;
     $mag as $repr
-  };
+  }};
 }
 
 macro_rules! impl_array_parse {
