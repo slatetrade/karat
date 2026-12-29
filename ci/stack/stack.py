@@ -327,7 +327,10 @@ DIRECT_OPS = {
         UINT_LINEAR + INT_LINEAR + UINT_PRODUCTS + INT_PRODUCTS + UINT_DIVISIONS + INT_DIVISIONS
         + GCD_OPS + UINT_MODULAR
     )
-} | set(ADD_LIMBS) | {"isqrt", "nth_root", "cube_root", "large_degree"}
+} | set(ADD_LIMBS) | INPUT_TREE_OPS | {
+    "add", "mul", "from_base_be", "from_base_le",
+    "isqrt", "nth_root", "cube_root", "large_degree",
+}
 
 
 def short_integer_chain(op: str, bits: int, results: int, chain: int) -> bool:
@@ -2887,7 +2890,7 @@ class StackSelfTests(unittest.TestCase):
                 count = math.ceil(bits / (max(64, limb) - 8))
                 self.assertEqual(cycle_depth(["b64::read_chunks_in"], d), exact[count])
                 self.assertEqual(cycle_depth(["read_chunks_in", "multiply"], d), max(d.chunks, d.kernels))
-            self.assertIsNotNone(parse_probe_name(f"karat_probe__uint__box__{op}__65536__l1__p0"))
+            self.assertIsNotNone(parse_probe_name(f"karat_probe__uint__box__{op}__65536__l0__p0"))
         for op in ("from_base_be", "from_base_le"):
             self.assertEqual(probe_depths(65536, op), 1)
 
@@ -2912,7 +2915,8 @@ class StackSelfTests(unittest.TestCase):
         self.assertFalse(short_integer_chain("to_base_le", 65536, 0, 256))
         self.assertTrue(short_integer_chain("to_base_le", 65536, 1, 256))
         self.assertFalse(short_integer_chain("display", 65536, 0, 256))
-        self.assertTrue(short_integer_chain("mul", 65536, 0, 256))
+        self.assertFalse(short_integer_chain("mul", 65536, 0, 256))
+        self.assertTrue(short_integer_chain("mul", 65536, 1, 256))
 
     def test_direct_results(self) -> None:
         for op in DIRECT_OPS:

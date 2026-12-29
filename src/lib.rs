@@ -706,8 +706,11 @@
 //! row-product threshold a contiguous product may take two arrays of work before the split.
 //! Signed products, powers, `gcd` and `extended_gcd` read magnitudes without full-width stack
 //! copies, and heap `gcd`, `extended_gcd`, modular (`add_mod`, `sub_mod`, `neg_mod`, `mul_mod`,
-//! non-negative `pow_mod`) and Montgomery (`inv_ring`, `mul_redc`, `square_redc`) operations
-//! write their results directly into their allocations.
+//! `pow_mod`, `inv_mod`) and Montgomery (`inv_ring`, `mul_redc`, `square_redc`) operations
+//! write their results directly into their allocations. Above `min(512, WORK_STACK)` bytes,
+//! checked, strict and borrowed `+`, `-`, `*`, `-x` and `pow`, `checked_lcm`, `inv_mod`,
+//! negative-exponent `pow_mod` and integer parsers decide before allocating or compute inside the
+//! working space, without an extra result array on the stack.
 //! [`widening_mul`](Uint::widening_mul) reads each operand in 64-bit words. For two array
 //! operands of at most 1024 bits each, it can borrow u64 words directly. With matching limbs
 //! of another size it can pack both inputs in at most 256 stack bytes when `WORK_STACK` allows.
@@ -719,9 +722,9 @@
 //! Division normalizes the borrowed magnitudes directly in working space. A one-limb divisor
 //! or a dividend below the divisor needs no scratch. Divisibility returns a boolean. When no
 //! quotient is requested, schoolbook division leaves its digits in the normalized dividend.
-//! Division by halves needs a separate slice for those digits, at most one array. Exact
-//! division and next multiples whose success depends on the remainder can also keep one
-//! pending inline result until the check succeeds. Paired division stages at most one box.
+//! Division by halves needs a separate slice for those digits, at most one array. Above
+//! `min(512, WORK_STACK)` bytes, exact division and the next multiple hold an unvalidated result
+//! in working space until the check succeeds. Paired division stages at most one box.
 //!
 //! # Floats
 //!
@@ -2013,8 +2016,11 @@ const DEFAULT_WORK_STACK: usize = if cfg!(any(target_os = "none", target_os = "e
 /// modulo a modulus do not keep to `"256"` and `"512"`: a call within the limit can take its
 /// working space from a local buffer of 1024 bytes. An inherent `const fn`, and every call without
 /// `std` or `alloc`, computes on the stack at any limit. Product folds and the signed gcd
-/// family can also hold two operand magnitudes on the stack at every limit. A conditional
-/// exact quotient or next multiple can keep a pending result there until its final check.
+/// family can also hold two operand magnitudes on the stack at every limit. Checked, strict,
+/// borrowed-operator, exact-division, next-multiple, `checked_lcm`, `inv_mod`, negative-exponent
+/// `pow_mod` and parsed results of heap storages above `min(512, WORK_STACK)` bytes decide before
+/// allocating or compute inside the working space rather than holding an extra result array on the
+/// stack.
 ///
 /// The boxed result builder for integers, [`FixedBytes`] and [`FixedHash`] may stage one array
 /// of up to 512 bytes, including padding.

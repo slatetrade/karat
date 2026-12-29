@@ -41,6 +41,8 @@
 //! A row may put `=> storage { ... }` before its usual body or primitive. Only the generic
 //! implementation takes this arm. It calls the sealed storage directly and moves each finished
 //! storage into `Self::wrap`. The inherent and native implementations keep the inline computation.
+//! A row may instead put `=> heap { ... }`, which only the generic implementation takes when
+//! `Self::HEAP` holds, leaving inline types on the exact `= prim` body.
 //!
 //! A derived body calls the inherent `const fn`s of the storage in an inherent block, and the trait
 //! methods, which must be in scope, in a generic implementation; a derived row may also state a
@@ -110,6 +112,14 @@ macro_rules! inherent_items {
     $args:tt
     $(#[$meta:meta])*
     fn $name:ident($($param:tt)*) $(-> $ret:ty)? => storage $direct:block
+    $($rest:tt)*
+  ) => {
+    inherent_items!($args $(#[$meta])* fn $name($($param)*) $(-> $ret)? $($rest)*);
+  };
+  (
+    $args:tt
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) $(-> $ret:ty)? => heap $direct:block
     $($rest:tt)*
   ) => {
     inherent_items!($args $(#[$meta])* fn $name($($param)*) $(-> $ret)? $($rest)*);
@@ -429,6 +439,14 @@ macro_rules! trait_items {
   ) => {
     trait_items!($args $(#[$meta])* fn $name($($param)*) $(-> $ret)? $($rest)*);
   };
+  (
+    $args:tt
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) $(-> $ret:ty)? => heap $direct:block
+    $($rest:tt)*
+  ) => {
+    trait_items!($args $(#[$meta])* fn $name($($param)*) $(-> $ret)? $($rest)*);
+  };
   ([]) => {};
   (
     []
@@ -563,6 +581,31 @@ macro_rules! generic_items {
     $(#[$meta])*
     #[inline]
     fn $name($($param)*) $(-> $ret)? $direct
+
+    generic_items!([] $($rest)*);
+  };
+  (
+    []
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty => heap $direct:block
+      = prim $prim:ident($receiver:ident $(, $operand:ident)* $(; $($arg:expr),+)?)
+      as $result:ident $inline:block
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    fn $name($($param)*) -> $ret {
+      if const { Self::HEAP } {
+        $direct
+      } else {
+        let $result = $receiver.repr.inline(Token::new()).$prim(
+          $($operand.repr.inline(Token::new()),)*
+          $($($arg,)+)?
+          Token::with_heap(Self::HEAP)
+        );
+        $inline
+      }
+    }
 
     generic_items!([] $($rest)*);
   };
@@ -888,6 +931,14 @@ macro_rules! native_items {
     $args:tt
     $(#[$meta:meta])*
     fn $name:ident($($param:tt)*) $(-> $ret:ty)? => storage $direct:block
+    $($rest:tt)*
+  ) => {
+    native_items!($args $(#[$meta])* fn $name($($param)*) $(-> $ret)? $($rest)*);
+  };
+  (
+    $args:tt
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) $(-> $ret:ty)? => heap $direct:block
     $($rest:tt)*
   ) => {
     native_items!($args $(#[$meta])* fn $name($($param)*) $(-> $ret)? $($rest)*);

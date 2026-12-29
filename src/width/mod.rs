@@ -536,6 +536,22 @@ mod sealed {
       token: Token,
     ) -> Result<Self, ParseIntError>;
 
+    /// Like [`from_str_radix_bits`](Self::from_str_radix_bits), rejecting zero after syntax and
+    /// range checks without building a heap result for zero.
+    #[inline]
+    fn from_str_radix_nonzero_bits(
+      src: &[u8],
+      radix: u32,
+      bits: u32,
+      token: Token,
+    ) -> Result<Self, ParseIntError> {
+      let value = Self::from_str_radix_bits(src, radix, bits, token)?;
+      if value.is_zero(Token::new()) {
+        return Err(crate::int::parse_errors::ZERO);
+      }
+      Ok(value)
+    }
+
     /// Writes the low `out.len()` bytes of the storage to `out`, least significant first, or most
     /// significant first if `big_endian`. Requires `out.len()` to be at most the bytes of the
     /// storage.
@@ -641,9 +657,29 @@ mod sealed {
     /// be at most the bits of the storage and both values to have `bits` bits.
     fn overflowing_add_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool);
 
+    /// `self + rhs` if it fits in `bits` bits, or `None` otherwise. A heap storage above the
+    /// inline limit checks range before allocating.
+    #[inline]
+    fn checked_add_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
+      match self.overflowing_add_bits(rhs, bits, token) {
+        (value, false) => Some(value),
+        (_, true) => None,
+      }
+    }
+
     /// `self - rhs` modulo `2^bits`, and whether `rhs` is greater than `self`. Requires `bits` to
     /// be at most the bits of the storage and both values to have `bits` bits.
     fn overflowing_sub_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool);
+
+    /// `self - rhs` if it fits in `bits` bits, or `None` otherwise. A heap storage above the
+    /// inline limit checks range before allocating.
+    #[inline]
+    fn checked_sub_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
+      match self.overflowing_sub_bits(rhs, bits, token) {
+        (value, false) => Some(value),
+        (_, true) => None,
+      }
+    }
 
     /// `self * rhs` modulo `2^bits`, and whether the product is `2^bits` or more. Requires `bits`
     /// to be at most the bits of the storage and both values to have `bits` bits.
@@ -676,6 +712,17 @@ mod sealed {
     /// requires.
     fn checked_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self>;
 
+    /// `self * rhs`, forwarding overflow via `overflow::forward_mul` before allocating a result.
+    #[inline]
+    #[track_caller]
+    fn forward_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Self {
+      let (value, overflow) = self.overflowing_mul_bits(rhs, bits, token);
+      if overflow {
+        crate::integer::arithmetic::overflow::forward_mul();
+      }
+      value
+    }
+
     /// `self * rhs` if it is below `2^bits`, or `None` otherwise, as
     /// [`checked_mul_bits`](Self::checked_mul_bits) gives it, as a step of a fold of products whose
     /// steps share `work`, as those of
@@ -691,6 +738,16 @@ mod sealed {
     /// `-self` modulo `2^bits`, and whether `self` is not zero. Requires `bits` to be at most the
     /// bits of the storage and the value to have `bits` bits.
     fn overflowing_neg_bits(&self, bits: u32, token: Token) -> (Self, bool);
+
+    /// `-self` if it fits in `bits` bits, or `None` otherwise. A heap storage above the inline
+    /// limit checks range before allocating.
+    #[inline]
+    fn checked_neg_bits(&self, bits: u32, token: Token) -> Option<Self> {
+      match self.overflowing_neg_bits(bits, token) {
+        (value, false) => Some(value),
+        (_, true) => None,
+      }
+    }
 
     /// `self + rhs + carry` modulo `2^bits`, and whether the sum is `2^bits` or more: a row of its
     /// own, so that a storage builds only the sum that it returns. Requires `bits` to be at most
@@ -850,6 +907,16 @@ mod sealed {
     /// [`checked_mul_bits`](Self::checked_mul_bits) is. Requires what
     /// [`overflowing_pow_bits`](Self::overflowing_pow_bits) requires.
     fn checked_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Option<Self>;
+
+    /// `self^exp`, forwarding overflow via `overflow::forward_pow` before allocating a result.
+    #[inline]
+    fn forward_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Self {
+      let (value, overflow) = self.overflowing_pow_bits(exp, bits, token);
+      if overflow {
+        crate::integer::arithmetic::overflow::forward_pow();
+      }
+      value
+    }
 
     /// The square root of the value, rounded down, which every unsigned value has.
     fn checked_isqrt(&self, token: Token) -> Option<Self>;
@@ -1190,6 +1257,17 @@ mod sealed {
     #[cfg(feature = "async-graphql")]
     fn negative_hex(digits: &[u8], bits: u32, token: Token) -> Result<Self, ParseIntError>;
 
+    /// Like [`negative_hex`](Self::negative_hex), rejecting zero without building a heap result.
+    #[cfg(feature = "async-graphql")]
+    #[inline]
+    fn negative_hex_nonzero(digits: &[u8], bits: u32, token: Token) -> Result<Self, ParseIntError> {
+      let value = Self::negative_hex(digits, bits, token)?;
+      if value.is_zero(Token::new()) {
+        return Err(crate::int::parse_errors::ZERO);
+      }
+      Ok(value)
+    }
+
     /// The working space that the steps of a fold of products share, as for
     /// [`UintCore::ProductWork`].
     type ProductWork: Default;
@@ -1328,6 +1406,22 @@ mod sealed {
       token: Token,
     ) -> Result<Self, ParseIntError>;
 
+    /// Like [`from_str_radix_bits`](Self::from_str_radix_bits), rejecting zero after syntax and
+    /// range checks without building a heap result for zero.
+    #[inline]
+    fn from_str_radix_nonzero_bits(
+      src: &[u8],
+      radix: u32,
+      bits: u32,
+      token: Token,
+    ) -> Result<Self, ParseIntError> {
+      let value = Self::from_str_radix_bits(src, radix, bits, token)?;
+      if value.is_zero(Token::new()) {
+        return Err(crate::int::parse_errors::ZERO);
+      }
+      Ok(value)
+    }
+
     /// Writes the low `out.len()` bytes of the storage to `out`, least significant first, or most
     /// significant first if `big_endian`: the two's complement of the value, extended by copies of
     /// its sign. Requires `out.len()` to be at most the bytes of the storage.
@@ -1383,10 +1477,30 @@ mod sealed {
     /// bits.
     fn overflowing_add_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool);
 
+    /// `self + rhs` if it fits in `bits` bits, or `None` otherwise. A heap storage above the
+    /// inline limit checks range before allocating.
+    #[inline]
+    fn checked_add_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
+      match self.overflowing_add_bits(rhs, bits, token) {
+        (value, false) => Some(value),
+        (_, true) => None,
+      }
+    }
+
     /// `self - rhs` wrapped to `bits` bits, and whether the difference is outside the range of
     /// `bits` bits. Requires `bits` to be at most the bits of the storage and both values to have
     /// `bits` bits.
     fn overflowing_sub_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool);
+
+    /// `self - rhs` if it fits in `bits` bits, or `None` otherwise. A heap storage above the
+    /// inline limit checks range before allocating.
+    #[inline]
+    fn checked_sub_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
+      match self.overflowing_sub_bits(rhs, bits, token) {
+        (value, false) => Some(value),
+        (_, true) => None,
+      }
+    }
 
     /// `self * rhs` wrapped to `bits` bits, and whether the product is outside the range of `bits`
     /// bits. Requires `bits` to be at most the bits of the storage and both values to have `bits`
@@ -1423,6 +1537,17 @@ mod sealed {
     /// [`overflowing_mul_bits`](Self::overflowing_mul_bits) requires.
     fn checked_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self>;
 
+    /// `self * rhs`, forwarding overflow via `overflow::forward_mul` before allocating a result.
+    #[inline]
+    #[track_caller]
+    fn forward_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Self {
+      let (value, overflow) = self.overflowing_mul_bits(rhs, bits, token);
+      if overflow {
+        crate::integer::arithmetic::overflow::forward_mul();
+      }
+      value
+    }
+
     /// `self * rhs` if it is within the range of `bits` bits, or `None` otherwise, as
     /// [`checked_mul_bits`](Self::checked_mul_bits) gives it, as a step of a fold of products whose
     /// steps share `work`, as those of
@@ -1439,6 +1564,16 @@ mod sealed {
     /// bits, as it is only for the smallest value. Requires `bits` to be at most the bits of the
     /// storage and the value to have `bits` bits.
     fn overflowing_neg_bits(&self, bits: u32, token: Token) -> (Self, bool);
+
+    /// `-self` if it fits in `bits` bits, or `None` otherwise. A heap storage above the inline
+    /// limit checks range before allocating.
+    #[inline]
+    fn checked_neg_bits(&self, bits: u32, token: Token) -> Option<Self> {
+      match self.overflowing_neg_bits(bits, token) {
+        (value, false) => Some(value),
+        (_, true) => None,
+      }
+    }
 
     /// `self + rhs + carry` wrapped to `bits` bits, and whether the exact sum is outside the range
     /// of `bits` bits: a row of its own, as [`UintCore::carrying_add_bits`] is. Requires `bits` to
@@ -1602,6 +1737,16 @@ mod sealed {
     /// as [`UintCore::checked_mul_bits`] is. Requires what
     /// [`overflowing_pow_bits`](Self::overflowing_pow_bits) requires.
     fn checked_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Option<Self>;
+
+    /// `self^exp`, forwarding overflow via `overflow::forward_pow` before allocating a result.
+    #[inline]
+    fn forward_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Self {
+      let (value, overflow) = self.overflowing_pow_bits(exp, bits, token);
+      if overflow {
+        crate::integer::arithmetic::overflow::forward_pow();
+      }
+      value
+    }
 
     /// The square root of the value, rounded down, or `None` if the value is negative.
     fn checked_isqrt(&self, token: Token) -> Option<Self>;

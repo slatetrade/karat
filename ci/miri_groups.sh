@@ -149,6 +149,7 @@ miri_groups=(
   "4 common @gcd"
   "4 common @modular"
   "6 common @glob_import"
+  "9 common @late_results"
   "9 common @linear"
   "10 common @monty"
   # Leave the exhaustive byte substitutions and megabyte inputs to the native suite.

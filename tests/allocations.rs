@@ -74,6 +74,14 @@ thread_local! {
   /// The blocks of this thread that held a byte that is not zero when they were freed, while it
   /// was watched.
   static DIRTY: Cell<usize> = const { Cell::new(0) };
+
+  /// Minimum block size inspected while `WATCHED` is set (0 watches every block).
+  #[cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc")))]
+  static WATCH_MIN: Cell<usize> = const { Cell::new(0) };
+
+  /// Count of blocks with size at least `WATCH_MIN` freed while `WATCHED` is set.
+  #[cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc")))]
+  static WATCHED_FREES: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Adds one to `counter` on this thread.
@@ -129,13 +137,21 @@ unsafe impl GlobalAlloc for Counting {
   unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
     count(&FREES);
     if WATCHED.try_with(Cell::get).unwrap_or(false) {
-      // SAFETY: the caller guarantees that `ptr` is a block of `layout.size()` bytes that nothing
-      // else uses, and it is freed only below. A watched thread frees only blocks that it allocated
-      // while it was watched, which were zeroed then, and the operations that are watched write
-      // integers alone, which have no padding. So every byte of them has a value.
-      let block = unsafe { std::slice::from_raw_parts(ptr, layout.size()) };
-      if block.iter().any(|byte| *byte != 0) {
-        count(&DIRTY);
+      #[cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc")))]
+      let check = layout.size() >= WATCH_MIN.try_with(Cell::get).unwrap_or(0);
+      #[cfg(not(all(feature = "zeroize", any(feature = "std", feature = "alloc"))))]
+      let check = true;
+      if check {
+        #[cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc")))]
+        count(&WATCHED_FREES);
+        // SAFETY: the caller guarantees that `ptr` is a block of `layout.size()` bytes that nothing
+        // else uses, and it is freed only below. A watched thread frees only blocks that it
+        // allocated while it was watched, which were zeroed then, and the operations that are
+        // watched write integers alone, which have no padding. So every byte of them has a value.
+        let block = unsafe { std::slice::from_raw_parts(ptr, layout.size()) };
+        if block.iter().any(|byte| *byte != 0) {
+          count(&DIRTY);
+        }
       }
     }
     // SAFETY: the caller guarantees that `ptr` is a block that this allocator, and so `System`,
@@ -4304,7 +4320,8 @@ mod working_space {
     let a = black_box(U::max_value());
     let x = black_box(I::min_value());
     // The normalized dividend and divisor alone exceed 1 KiB. A quotient
-    // uses four arrays at the halves threshold. Omitting it requires five.
+    // uses four arrays at the halves threshold. Omitting it, or holding an
+    // unvalidated quotient inside working space, requires five.
     let q = usize::from(karat::WORK_STACK < 4 * 1024);
     let r = usize::from(karat::WORK_STACK < 5 * 1024);
     allocates!(1 + q, q; &a / &divisor);
@@ -4314,7 +4331,7 @@ mod working_space {
     allocates!(1 + r, r; x.rem_euclid(&d));
     allocates!(1 + r, r; x.checked_next_multiple_of(&d));
     assert!(!allocates!(r, r; a.is_multiple_of(&divisor)));
-    assert!(allocates!(q, q; x.checked_div_exact(&d)).is_none());
+    assert!(allocates!(r, r; x.checked_div_exact(&d)).is_none());
     let nz = NonZeroUint::<U8192, Box<[u64; 128]>>::new(divisor.clone()).unwrap();
     allocates!(1 + q, q; &a / &nz);
     allocates!(1 + r, r; &a % &nz);
@@ -7000,6 +7017,241 @@ mod zeroize_allocations {
     assert_eq!(blocks, [1, 0]);
   }
 
+  /// The blocks of size at least `min_size` that `operation` freed, and those among them that held
+  /// a byte that is not zero.
+  fn freed_at_least<T>(min_size: usize, operation: impl FnOnce() -> T) -> [usize; 2] {
+    DIRTY.set(0);
+    WATCHED_FREES.set(0);
+    WATCH_MIN.set(min_size);
+    WATCHED.set(true);
+    let result = black_box(operation());
+    WATCHED.set(false);
+    WATCH_MIN.set(0);
+    drop(result);
+    [WATCHED_FREES.get(), DIRTY.get()]
+  }
+
+  /// Late-failing heap operations above the 512-byte staging limit wipe every working block before
+  /// freeing it, and `Pending` / `WorkBuf` in fallible byte reads wipe their payload on both error
+  /// and panic.
+  #[test]
+  fn late_result_failures_and_pending_panics_are_wiped() {
+    type U4160 = karat::typenum::Sum<karat::typenum::U4096, karat::typenum::U64>;
+    type U = Uint<U4160, Box<[u64; 65]>>;
+    type I = Int<U4160, Box<[u64; 65]>>;
+    type NzU = NonZeroUint<U4160, Box<[u64; 65]>>;
+
+    let mut open_a_w = [0u64; 65];
+    open_a_w[..31].fill(0x9e37_79b9_7f4a_7c15);
+    open_a_w[31] = 0xf000_0000_0000_0000;
+    open_a_w[32] = 1;
+    let mut open_b_w = [0u64; 65];
+    open_b_w[..32].fill(0xd1b5_4a32_d192_ed03);
+    open_b_w[32] = 0x9000_0000_0000_0000;
+    let open_a = black_box(U::from_limbs(open_a_w));
+    let open_b = black_box(U::from_limbs(open_b_w));
+
+    // Open product overflow (s == 4161) frees at most one block, always zeroed.
+    let [n, dirty] = freed(|| assert!(open_a.checked_mul(&open_b).is_none()));
+    assert!(n <= 1 && dirty == 0, "open mul: [{n}, {dirty}]");
+
+    // Open power overflow: bit_len == 1387, exp == 3 -> 3 * 1386 = 4158 < 4160 < 3 * 1387.
+    let mut cube_w = [0u64; 65];
+    cube_w[21] = 0x0000_07ff_ffff_ffff;
+    cube_w[0] = 3;
+    let cube_base = black_box(U::from_limbs(cube_w));
+    let [n, dirty] = freed(|| assert!(cube_base.checked_pow(3).is_none()));
+    assert!(n <= 1 && dirty == 0, "open pow: [{n}, {dirty}]");
+
+    // Non-exact division, next multiple overflow, lcm overflow, no inverse, neg pow_mod no inverse.
+    let max_u = black_box(U::max_value());
+    let mut d_w = [0u64; 65];
+    d_w[0] = 7;
+    d_w[31] = 1;
+    let d_u = black_box(U::from_limbs(d_w));
+    let [n, dirty] = freed(|| assert!(max_u.checked_div_exact(&d_u).is_none()));
+    assert!(n <= 1 && dirty == 0, "div_exact: [{n}, {dirty}]");
+    let [n, dirty] = freed(|| assert!(max_u.checked_next_multiple_of(&d_u).is_none()));
+    assert!(n <= 1 && dirty == 0, "next_multiple: [{n}, {dirty}]");
+    let [n, dirty] = freed(|| assert!(max_u.checked_lcm(&d_u).is_none()));
+    assert!(n <= 1 && dirty == 0, "checked_lcm: [{n}, {dirty}]");
+
+    let three = U::from(3u8);
+    let m3 = black_box(d_u.wrapping_mul(&three));
+    let a3 = black_box(open_a.wrapping_mul(&three));
+    let [n, dirty] = freed(|| assert!(a3.inv_mod(&m3).is_none()));
+    assert!(n <= 1 && dirty == 0, "inv_mod: [{n}, {dirty}]");
+
+    let sm3 = black_box(I::from_limbs(*m3.as_limbs()));
+    let sa3 = black_box(I::from_limbs(*a3.as_limbs()));
+    let neg_exp = black_box(I::from(-5i8));
+    let [n, dirty] = freed(|| assert!(sa3.checked_pow_mod(&neg_exp, &sm3).is_none()));
+    assert!(n <= 1 && dirty == 0, "neg pow_mod: [{n}, {dirty}]");
+
+    // Failing decimal parse (overflow and bad last digit) and failing base stream.
+    let bad_dec = format!("{}g", "9".repeat(1250));
+    let [n, dirty] = freed(|| assert!(bad_dec.parse::<U>().is_err()));
+    assert!(n <= 1 && dirty == 0, "bad_dec: [{n}, {dirty}]");
+    let [n, dirty] = freed(|| assert!(bad_dec.parse::<NzU>().is_err()));
+    assert!(n <= 1 && dirty == 0, "bad_dec nz: [{n}, {dirty}]");
+    let [n, dirty] = freed(|| assert!(U::checked_from_base_be([9u64; 1300], 10).is_none()));
+    assert!(n <= 1 && dirty == 0, "base_be: [{n}, {dirty}]");
+
+    // Positive control for `freed_at_least`.
+    assert_eq!(
+      freed_at_least(520, || drop(black_box(vec![0xa5u8; 520]))),
+      [1, 1]
+    );
+
+    #[cfg(feature = "serde")]
+    {
+      use karat::serde::raw_bytes;
+      use serde_core::de::{self, Deserializer, IntoDeserializer, SeqAccess, Visitor};
+
+      struct FailingSeq {
+        sent: usize,
+        limit: usize,
+        do_panic: bool,
+      }
+
+      impl<'de> SeqAccess<'de> for FailingSeq {
+        type Error = de::value::Error;
+
+        fn next_element_seed<T: de::DeserializeSeed<'de>>(
+          &mut self,
+          seed: T,
+        ) -> Result<Option<T::Value>, Self::Error> {
+          if self.sent == self.limit {
+            if self.do_panic {
+              panic!("serde fill panic");
+            }
+            return Err(de::Error::custom("stopped"));
+          }
+          self.sent += 1;
+          seed
+            .deserialize(IntoDeserializer::<de::value::Error>::into_deserializer(
+              0xa5u8,
+            ))
+            .map(Some)
+        }
+      }
+
+      struct SeqDe(usize, bool);
+
+      impl<'de> Deserializer<'de> for SeqDe {
+        type Error = de::value::Error;
+
+        fn deserialize_any<V: Visitor<'de>>(self, _: V) -> Result<V::Value, Self::Error> {
+          unreachable!()
+        }
+
+        fn deserialize_bytes<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+          visitor.visit_seq(FailingSeq {
+            sent: 0,
+            limit: self.0,
+            do_panic: self.1,
+          })
+        }
+
+        serde_core::forward_to_deserialize_any! {
+          bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+          byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct
+          map struct enum identifier ignored_any
+        }
+      }
+
+      macro_rules! check_serde_wipe {
+        ($repr:ty) => {{
+          type B = FixedBytes<U4160, $repr>;
+          assert_eq!(
+            freed_at_least(520, || {
+              assert!(raw_bytes::required::deserialize::<B, _>(SeqDe(200, false)).is_err());
+            }),
+            [1, 0]
+          );
+          assert_eq!(
+            freed_at_least(520, || {
+              std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = raw_bytes::required::deserialize::<B, _>(SeqDe(200, true));
+              }))
+              .unwrap_err()
+            }),
+            [1, 0]
+          );
+        }};
+      }
+
+      check_serde_wipe!(Box<[u8; 520]>);
+      check_serde_wipe!(Rc<[u8; 520]>);
+      #[cfg(target_has_atomic = "ptr")]
+      check_serde_wipe!(Arc<[u8; 520]>);
+      check_serde_wipe!(Box<[u64; 65]>);
+    }
+
+    #[cfg(feature = "borsh")]
+    {
+      use ::borsh::{BorshDeserialize, io};
+
+      struct FailRead {
+        pos: usize,
+        limit: usize,
+        do_panic: bool,
+      }
+
+      impl io::Read for FailRead {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+          if self.pos >= self.limit {
+            if self.do_panic {
+              panic!("borsh fill panic");
+            }
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "short"));
+          }
+          let take = buf.len().min(self.limit - self.pos);
+          buf[..take].fill(0xa5);
+          self.pos += take;
+          Ok(take)
+        }
+      }
+
+      macro_rules! check_borsh_wipe {
+        ($repr:ty) => {{
+          type B = FixedBytes<U4160, $repr>;
+          assert_eq!(
+            freed_at_least(520, || {
+              let mut r = FailRead {
+                pos: 0,
+                limit: 200,
+                do_panic: false,
+              };
+              assert!(B::deserialize_reader(&mut r).is_err());
+            }),
+            [1, 0]
+          );
+          assert_eq!(
+            freed_at_least(520, || {
+              let mut r = FailRead {
+                pos: 0,
+                limit: 200,
+                do_panic: true,
+              };
+              std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = B::deserialize_reader(&mut r);
+              }))
+              .unwrap_err()
+            }),
+            [1, 0]
+          );
+        }};
+      }
+
+      check_borsh_wipe!(Box<[u8; 520]>);
+      check_borsh_wipe!(Rc<[u8; 520]>);
+      #[cfg(target_has_atomic = "ptr")]
+      check_borsh_wipe!(Arc<[u8; 520]>);
+      check_borsh_wipe!(Box<[u64; 65]>);
+    }
+  }
+
   #[cfg(feature = "serde")]
   #[test]
   fn integer_serde_buffers_are_wiped_on_failure() {
@@ -7359,4 +7611,176 @@ fn number_texts_and_decimal_coefficients_allocate_only_results() {
   let over_digits = ten_pow_76.to_le_bytes();
   assert!(allocates!(0, 0; BoxDec::checked_from_coefficient_le(&over_digits)).is_none());
   assert!(allocates!(0, 0; BoxScaled::checked_from_coefficient_le(&over_digits)).is_none());
+}
+
+/// Above the 512-byte staging limit (`U4160` = 520 bytes and `U8192` = 1024 bytes), every
+/// late-failing operation across `Box`, `Rc`, and `Arc` allocates at most one temporary block on
+/// failure (and no result), and at most one temporary block plus the result on success, at every
+/// `karat_work_stack` setting.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn late_results_above_staging_limit() {
+  use karat::traits::StrictOps;
+
+  type U4160 = karat::typenum::Sum<karat::typenum::U4096, karat::typenum::U64>;
+
+  fn assert_fail<T>(op: impl FnOnce() -> T) -> T {
+    let (res, [allocs, frees]) = counted(op);
+    assert_eq!(allocs, frees, "failure leaked a block: [{allocs}, {frees}]");
+    assert!(allocs <= 1, "failure allocated {allocs} blocks (max 1)");
+    res
+  }
+
+  fn assert_ok<T>(op: impl FnOnce() -> T) -> T {
+    let (res, [allocs, frees]) = counted(op);
+    assert_eq!(
+      allocs,
+      frees + 1,
+      "success must allocate exactly one result plus temp work: [{allocs}, {frees}]"
+    );
+    assert!(frees <= 1, "success used {frees} temp blocks (max 1)");
+    res
+  }
+
+  macro_rules! check_pointer {
+    ($pointer:ident) => {{
+      type U = Uint<U4160, $pointer<[u64; 65]>>;
+      type I = Int<U4160, $pointer<[u64; 65]>>;
+      type NzU = NonZeroUint<U4160, $pointer<[u64; 65]>>;
+      type NzI = NonZeroInt<U4160, $pointer<[u64; 65]>>;
+
+      let zero_u = black_box(U::zero());
+      let one_u = black_box(U::one());
+      let max_u = black_box(U::max_value());
+      let small_u = black_box(U::from(123_456u64));
+      let min_i = black_box(I::min_value());
+      let max_i = black_box(I::max_value());
+      let neg_one = black_box(I::from(-1i8));
+      let one_i = black_box(I::one());
+      let zero_i = black_box(I::zero());
+
+      // Checked add/sub/neg & borrowed operators: zero allocs on failure, one on success.
+      assert!(allocates!(0, 0; max_u.checked_add(&one_u)).is_none());
+      assert!(allocates!(1, 0; small_u.checked_add(&one_u)).is_some());
+      assert!(allocates!(0, 0; zero_u.checked_sub(&one_u)).is_none());
+      assert!(allocates!(1, 0; max_u.checked_sub(&one_u)).is_some());
+      assert!(allocates!(0, 0; one_u.checked_neg()).is_none());
+      assert!(allocates!(1, 0; zero_u.checked_neg()).is_some());
+      assert!(allocates!(0, 0; min_i.checked_neg()).is_none());
+      assert!(allocates!(1, 0; max_i.checked_neg()).is_some());
+      allocates!(1, 0; &small_u + &one_u);
+      allocates!(1, 0; &max_u - &one_u);
+      allocates!(1, 0; -&max_i);
+      assert_panics_without_allocating(|| max_u.strict_add(&one_u));
+      assert_panics_without_allocating(|| zero_u.strict_sub(&one_u));
+      assert_panics_without_allocating(|| min_i.strict_neg());
+
+      // Products: length-decided fits, length-decided overflow (0 alloc), open fits, open overflow.
+      let mut half_a_w = [0u64; 65];
+      half_a_w[..32].fill(0x3500_0000_0000_0001);
+      let mut half_b_w = [0u64; 65];
+      half_b_w[..32].fill(0x2300_0000_0000_0001);
+      let half_a = black_box(U::from_limbs(half_a_w));
+      let half_b = black_box(U::from_limbs(half_b_w));
+      assert!(assert_ok(|| half_a.checked_mul(&half_b)).is_some());
+      assert_ok(|| &half_a * &half_b);
+      assert!(allocates!(0, 0; max_u.checked_mul(&half_b)).is_none());
+      assert_panics_without_allocating(|| max_u.strict_mul(&half_b));
+
+      let mut open_a_w = [0u64; 65];
+      open_a_w[32] = 1;
+      open_a_w[0] = 3;
+      let mut open_fit_b_w = [0u64; 65];
+      open_fit_b_w[32] = 0x9000_0000_0000_0000;
+      let mut open_over_a_w = [0u64; 65];
+      open_over_a_w[32] = 1;
+      open_over_a_w[31] = 0xf000_0000_0000_0000;
+      let open_a = black_box(U::from_limbs(open_a_w));
+      let open_fit_b = black_box(U::from_limbs(open_fit_b_w));
+      let open_over_a = black_box(U::from_limbs(open_over_a_w));
+      assert!(assert_ok(|| open_a.checked_mul(&open_fit_b)).is_some());
+      assert!(assert_fail(|| open_over_a.checked_mul(&open_fit_b)).is_none());
+
+      // Powers: fits, length-decided overflow (0 alloc), open overflow.
+      let mut p_fit_w = [0u64; 65];
+      p_fit_w[15] = 0x1000_0000_0000_0001;
+      let p_fit = black_box(U::from_limbs(p_fit_w));
+      let mut p_open_over_w = [0u64; 65];
+      p_open_over_w[21] = 0x0000_07ff_ffff_ffff;
+      p_open_over_w[0] = 3;
+      let p_open_over = black_box(U::from_limbs(p_open_over_w));
+      assert!(assert_ok(|| p_fit.checked_pow(3)).is_some());
+      assert_ok(|| p_fit.pow(3));
+      assert!(allocates!(0, 0; max_u.checked_pow(2)).is_none());
+      assert_panics_without_allocating(|| max_u.strict_pow(2));
+      assert!(assert_fail(|| p_open_over.checked_pow(3)).is_none());
+
+      // Exact division, next multiple, lcm, inv_mod, signed negative pow_mod.
+      let exact_num = black_box(half_a.wrapping_mul(&half_b));
+      let non_exact = black_box(exact_num.wrapping_add(&one_u));
+      let below_exact = black_box(exact_num.wrapping_sub(&one_u));
+      assert!(assert_ok(|| exact_num.checked_div_exact(&half_b)).is_some());
+      assert!(assert_fail(|| non_exact.checked_div_exact(&half_b)).is_none());
+      assert!(assert_ok(|| below_exact.checked_next_multiple_of(&half_b)).is_some());
+      assert!(assert_fail(|| max_u.checked_next_multiple_of(&half_b)).is_none());
+      assert!(assert_ok(|| half_a.checked_lcm(&half_b)).is_some());
+      assert!(assert_fail(|| max_u.checked_lcm(&half_b)).is_none());
+
+      let mut m_w = [0u64; 65];
+      m_w[64] = 0xc700_0000_0000_0001;
+      m_w[0] = 9;
+      let m_u = black_box(U::from_limbs(m_w));
+      let three_u = U::from(3u8);
+      let m3_u = black_box(half_a.wrapping_mul(&three_u));
+      let a3_u = black_box(half_b.wrapping_mul(&three_u));
+      assert!(allocates!(0, 0; one_u.checked_inv_mod(&zero_u)).is_none());
+      assert!(assert_fail(|| a3_u.inv_mod(&m3_u)).is_none());
+      let mut cop_w = *half_a.as_limbs();
+      let cop_u = black_box(loop {
+        let cand = U::from_limbs(cop_w);
+        if cand.checked_inv_mod(&m_u).is_some() {
+          break cand;
+        }
+        cop_w[0] = cop_w[0].wrapping_add(2);
+      });
+      assert!(assert_ok(|| cop_u.inv_mod(&m_u)).is_some());
+
+      let sm3 = black_box(I::from_limbs(*m3_u.as_limbs()));
+      let sa3 = black_box(I::from_limbs(*a3_u.as_limbs()));
+      let sm_cop = black_box(I::from_limbs(*half_b.as_limbs()));
+      let sa_cop = black_box(I::from(1i8));
+      assert!(allocates!(0, 0; one_i.checked_pow_mod(&neg_one, &zero_i)).is_none());
+      assert!(assert_fail(|| sa3.checked_pow_mod(&neg_one, &sm3)).is_none());
+      assert!(assert_ok(|| sa_cop.checked_pow_mod(&neg_one, &sm_cop)).is_some());
+
+      // Parsers: binary/hex (0 temp), decimal, NonZero, radix slices, base streams.
+      let hex_ok = format!("{:x}", max_u);
+      let hex_bad = format!("{hex_ok}g");
+      assert!(allocates!(1, 0; U::from_str_radix(&hex_ok, 16)).is_ok());
+      assert!(allocates!(0, 0; U::from_str_radix(&hex_bad, 16)).is_err());
+      assert!(allocates!(0, 0; NzU::from_str_radix("0", 16)).is_err());
+      assert!(allocates!(0, 0; NzI::from_str_radix("-0", 16)).is_err());
+      let dec_ok = exact_num.to_string();
+      let dec_bad = format!("{dec_ok}g");
+      assert!(assert_ok(|| dec_ok.parse::<U>()).is_ok());
+      assert!(assert_fail(|| dec_bad.parse::<U>()).is_err());
+      assert!(assert_ok(|| dec_ok.parse::<NzU>()).is_ok());
+      assert!(allocates!(0, 0; "0".parse::<NzU>()).is_err());
+      assert!(assert_fail(|| dec_bad.parse::<NzU>()).is_err());
+      let raw_ok = vec![9u8; 100];
+      let mut raw_bad = raw_ok.clone();
+      raw_bad[99] = 10;
+      assert!(assert_ok(|| U::checked_from_radix_be(&raw_ok, 10)).is_some());
+      assert!(assert_fail(|| U::checked_from_radix_be(&raw_bad, 10)).is_none());
+      assert!(assert_ok(|| U::checked_from_base_be([9u64; 100], 10)).is_some());
+      assert!(assert_fail(|| U::checked_from_base_be([9u64; 1300], 10)).is_none());
+      assert!(assert_ok(|| U::checked_from_base_le([9u64; 100], 10)).is_some());
+      assert!(assert_fail(|| U::checked_from_base_le([9u64; 1300], 10)).is_none());
+    }};
+  }
+
+  check_pointer!(Box);
+  check_pointer!(Rc);
+  #[cfg(target_has_atomic = "ptr")]
+  check_pointer!(Arc);
 }

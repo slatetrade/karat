@@ -198,14 +198,20 @@ macro_rules! overflowing_table {
 // `zero_extend`, `fits_bits`, `sign_extend`, `is_negative`, `is_zero` and `eq`, the
 // `overflowing_add_bits`, `overflowing_sub_bits` and `overflowing_neg_bits` over them, and
 // `overflowing_shl_bits` and `overflowing_shr_bits`; for the native storages from the native
-// layers' `overflowing_*_bits`, `checked_mul_bits` and `checked_div_exact_bits`. A change to one of
-// those functions, or to the call or the flag of one of these rows, requires revisiting those
-// unsafe blocks.
+// layers' `overflowing_*_bits`, `checked_mul_bits` and `checked_div_exact_bits`. Heap storages
+// above `min(512, WORK_STACK)` bytes check the same range predicate before allocating via
+// `add_sub_fits` and `neg_fits` (`checked_add_bits`, `checked_sub_bits`, `checked_neg_bits`),
+// matching the flag of `overflowing_*_bits` while `unchecked_*` stays on inline primitives. A
+// change to one of those functions, or to the call or the flag of one of these rows, requires
+// revisiting those unsafe blocks.
 macro_rules! checked_table {
   ($callback:ident! $args:tt) => {
     $callback! { $args
       /// Checked addition: `self + rhs`, or `None` if the sum is outside the range of the type.
       fn checked_add(&self, rhs: &Self) -> Option<Self>
+        => heap {
+          self.repr.checked_add_bits(&rhs.repr, Self::BITS, Token::new()).map(Self::wrap)
+        }
         = prim overflowing_add_bits(self, rhs; Self::BITS) as sum {
           match sum {
             (sum, false) => Some(Self::of(&sum)),
@@ -216,6 +222,9 @@ macro_rules! checked_table {
       /// Checked subtraction: `self - rhs`, or `None` if the difference is outside the range of
       /// the type.
       fn checked_sub(&self, rhs: &Self) -> Option<Self>
+        => heap {
+          self.repr.checked_sub_bits(&rhs.repr, Self::BITS, Token::new()).map(Self::wrap)
+        }
         = prim overflowing_sub_bits(self, rhs; Self::BITS) as difference {
           match difference {
             (difference, false) => Some(Self::of(&difference)),
@@ -226,6 +235,10 @@ macro_rules! checked_table {
       /// Checked multiplication: `self * rhs`, or `None` if the product is outside the range of
       /// the type.
       fn checked_mul(&self, rhs: &Self) -> Option<Self>
+        => heap {
+          self.repr.checked_mul_bits(&rhs.repr, Self::BITS, Token::with_heap(true))
+            .map(Self::wrap)
+        }
         = prim checked_mul_bits(self, rhs; Self::BITS) as product {
           match product {
             Some(product) => Some(Self::of(&product)),
@@ -237,6 +250,9 @@ macro_rules! checked_table {
       /// unless `self` is zero, and for `Int` if `self` is `MIN`, except at zero bits, where `MIN`
       /// is zero.
       fn checked_neg(&self) -> Option<Self>
+        => heap {
+          self.repr.checked_neg_bits(Self::BITS, Token::new()).map(Self::wrap)
+        }
         = prim overflowing_neg_bits(self; Self::BITS) as negated {
           match negated {
             (negated, false) => Some(Self::of(&negated)),
@@ -295,6 +311,9 @@ macro_rules! checked_table {
       /// Checked exponentiation: `self^exp`, or `None` if the power is outside the range of the
       /// type, as `self^0`, one, is at zero bits and for `Int` of one bit.
       fn checked_pow(&self, exp: u32) -> Option<Self>
+        => heap {
+          self.repr.checked_pow_bits(exp, Self::BITS, Token::with_heap(true)).map(Self::wrap)
+        }
         = prim checked_pow_bits(self; exp, Self::BITS) as power {
           match power {
             Some(power) => Some(Self::of(&power)),
@@ -1325,6 +1344,9 @@ macro_rules! integer_math_table {
       /// integers (see [Overflow](crate::Uint#overflow)), and in a constant it fails to compile in
       /// every build.
       fn pow(&self, exp: u32) -> Self
+        => heap {
+          Self::wrap(self.repr.forward_pow_bits(exp, Self::BITS, Token::with_heap(true)))
+        }
         = prim overflowing_pow_bits(self; exp, Self::BITS) as power {
           match power {
             (power, false) => Self::of(&power),
@@ -2220,11 +2242,33 @@ macro_rules! binary_operator {
     }
     value
   }};
+  (@ref_op $type:ident, $r:ty, $lhs:expr, $rhs:expr, $bits:expr, $primitive:ident, $forward:ident,
+    checked: $checked:ident) => {{
+    if const { <$r>::HEAP } {
+      if let Some(value) = $lhs.repr.$checked(&$rhs.repr, $bits, Token::with_heap(true)) {
+        return $type::wrap(value);
+      }
+      overflow::$forward();
+      return $type::wrap($lhs.repr.$primitive(&$rhs.repr, $bits, Token::with_heap(true)).0);
+    }
+    let value =
+      binary_operator!(@compute $lhs.repr, $rhs.repr, $bits, <$r>::HEAP, $primitive, $forward);
+    $type::wrap(<$r>::from_inline(&value, Token::new()))
+  }};
+  (@ref_op $type:ident, $r:ty, $lhs:expr, $rhs:expr, $bits:expr, $primitive:ident, $forward:ident,
+    forward_op: $forward_op:ident) => {{
+    if const { <$r>::HEAP } {
+      return $type::wrap($lhs.repr.$forward_op(&$rhs.repr, $bits, Token::with_heap(true)));
+    }
+    let value =
+      binary_operator!(@compute $lhs.repr, $rhs.repr, $bits, <$r>::HEAP, $primitive, $forward);
+    $type::wrap(<$r>::from_inline(&value, Token::new()))
+  }};
   (
     $type:ident: $repr:ident, $repr_mut:ident;
     $op:ident $method:ident,
     $assign:ident $assign_method:ident,
-    $primitive:ident, $forward:ident
+    $primitive:ident, $forward:ident, $ref_kind:ident: $ref_fn:ident
   ) => {
     impl<B: FitsBits<R>, R: $repr> $op for $type<B, R> {
       type Output = Self;
@@ -2275,9 +2319,9 @@ macro_rules! binary_operator {
       #[track_caller]
       fn $method(self, rhs: &$type<B, R>) -> $type<B, R> {
         let bits = $type::<B, R>::BITS;
-        let value =
-          binary_operator!(@compute self.repr, rhs.repr, bits, R::HEAP, $primitive, $forward);
-        $type::wrap(R::from_inline(&value, Token::new()))
+        binary_operator!(
+          @ref_op $type, R, self, rhs, bits, $primitive, $forward, $ref_kind: $ref_fn
+        )
       }
     }
 
@@ -2304,27 +2348,27 @@ macro_rules! binary_operator {
 
 binary_operator!(
   Uint: UintRepr, UintReprMut;
-  Add add, AddAssign add_assign, overflowing_add_bits, forward_add
+  Add add, AddAssign add_assign, overflowing_add_bits, forward_add, checked: checked_add_bits
 );
 binary_operator!(
   Uint: UintRepr, UintReprMut;
-  Sub sub, SubAssign sub_assign, overflowing_sub_bits, forward_sub
+  Sub sub, SubAssign sub_assign, overflowing_sub_bits, forward_sub, checked: checked_sub_bits
 );
 binary_operator!(
   Uint: UintRepr, UintReprMut;
-  Mul mul, MulAssign mul_assign, overflowing_mul_bits, forward_mul
+  Mul mul, MulAssign mul_assign, overflowing_mul_bits, forward_mul, forward_op: forward_mul_bits
 );
 binary_operator!(
   Int: IntRepr, IntReprMut;
-  Add add, AddAssign add_assign, overflowing_add_bits, forward_add
+  Add add, AddAssign add_assign, overflowing_add_bits, forward_add, checked: checked_add_bits
 );
 binary_operator!(
   Int: IntRepr, IntReprMut;
-  Sub sub, SubAssign sub_assign, overflowing_sub_bits, forward_sub
+  Sub sub, SubAssign sub_assign, overflowing_sub_bits, forward_sub, checked: checked_sub_bits
 );
 binary_operator!(
   Int: IntRepr, IntReprMut;
-  Mul mul, MulAssign mul_assign, overflowing_mul_bits, forward_mul
+  Mul mul, MulAssign mul_assign, overflowing_mul_bits, forward_mul, forward_op: forward_mul_bits
 );
 
 /// Implements the division operator `$op`, `/` or `%`, in its four forms of values and references,
@@ -2468,10 +2512,18 @@ impl<B: FitsBits<R>, R: IntRepr> Neg for &Int<B, R> {
   #[inline]
   #[track_caller]
   fn neg(self) -> Int<B, R> {
+    let bits = Int::<B, R>::BITS;
+    if const { R::HEAP } {
+      if let Some(value) = self.repr.checked_neg_bits(bits, Token::new()) {
+        return Int::wrap(value);
+      }
+      overflow::forward_neg();
+      return Int::wrap(self.repr.overflowing_neg_bits(bits, Token::new()).0);
+    }
     let (value, overflow) = self
       .repr
       .inline(Token::new())
-      .overflowing_neg_bits(Int::<B, R>::BITS, Token::new());
+      .overflowing_neg_bits(bits, Token::new());
     if overflow {
       overflow::forward_neg();
     }

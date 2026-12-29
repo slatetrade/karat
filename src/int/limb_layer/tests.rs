@@ -2839,12 +2839,13 @@ macro_rules! limb_layer_tests {
     }
 
     /// Under every `karat_work_stack`, the local buffer of the stack-only shells beside the
-    /// products is a kibibyte, and neither the buffer of the products nor the arrays that they
-    /// declare pass `TABLE_BUDGET`. For operands and moduli of four limbs in a storage of 128, each
-    /// buffer holds the working space of its shells, but for those of the Montgomery products and
-    /// of the inverse modulo a power of two, whose working space grows with the width. Where the
-    /// arrays of these three pass the budget, they take the buffer only if the arrays are larger: a
-    /// lower limit takes no more stack than the default.
+    /// products is a kibibyte, and neither the buffer of the products, the arrays that they
+    /// declare, nor the window table of `power_fixed` pass `TABLE_BUDGET`. For operands and moduli
+    /// of four limbs in a storage of 128, each buffer holds the working space of its shells, but
+    /// for those of the Montgomery products and of the inverse modulo a power of two, whose
+    /// working space grows with the width. Where the arrays of these three pass the budget, they
+    /// take the buffer only if the arrays are larger: a lower limit takes no more stack than the
+    /// default.
     #[test]
     fn stack_only_buffers_and_their_limits() {
       assert_eq!(LOCAL_LIMBS * LIMB_BYTES, 1024);
@@ -2859,6 +2860,94 @@ macro_rules! limb_layer_tests {
           arrays * storage * LIMB_BYTES <= crate::TABLE_BUDGET,
           "{storage} limbs"
         );
+      }
+      #[cfg(not(target_pointer_width = "16"))]
+      {
+        fn check_fixed_power_budget<const M: usize>() {
+          if const { M * LIMB_BYTES <= 128 } {
+            for exp_bits in [8u32, 24, 25, 96, 97, 384, 385, 1024] {
+              let entries = fixed_power_entries::<M>(exp_bits);
+              assert!(
+                entries.saturating_mul(M * LIMB_BYTES) <= crate::TABLE_BUDGET,
+                "{M} limbs, {exp_bits} bits: {entries} entries"
+              );
+              let expected = if exp_bits <= 24 {
+                0
+              } else if exp_bits > 384 && monty_table_fits::<M>(16) {
+                16
+              } else if exp_bits > 96 && monty_table_fits::<M>(8) {
+                8
+              } else if monty_table_fits::<M>(4) {
+                4
+              } else {
+                0
+              };
+              assert_eq!(entries, expected, "{M} limbs, {exp_bits} bits");
+            }
+          }
+        }
+        check_fixed_power_budget::<1>();
+        check_fixed_power_budget::<2>();
+        check_fixed_power_budget::<4>();
+        check_fixed_power_budget::<8>();
+        check_fixed_power_budget::<16>();
+        check_fixed_power_budget::<32>();
+        check_fixed_power_budget::<64>();
+        check_fixed_power_budget::<128>();
+        if cfg!(karat_work_stack = "256") && LIMB_BYTES == 8 {
+          assert_eq!(fixed_power_entries::<16>(1024), 0);
+          assert_eq!(fixed_power_entries::<8>(512), 4);
+          assert_eq!(fixed_power_entries::<4>(512), 8);
+          assert_eq!(fixed_power_entries::<2>(512), 16);
+        }
+        if !cfg!(miri) {
+          fn check_fixed_power_value<const M: usize>() {
+            if const { M * LIMB_BYTES <= 128 } {
+              let mut rng = Rng(0x7e57_900d ^ (M as u64));
+              let mut modulus = [0; M];
+              let mut base = [0; M];
+              for (m, b) in modulus.iter_mut().zip(base.iter_mut()) {
+                *m = rng.limb();
+                *b = rng.limb();
+              }
+              modulus[0] |= 1;
+              modulus[M - 1] |= HIGH;
+              let big_m = bigint::from_limbs(&modulus, false);
+              let big_b = bigint::from_limbs(&base, false);
+              let one: Limb = 1;
+              for exp_bits in [8u32, 16, 64, 256, 512, 1024] {
+                if exp_bits > (M as u32) * B {
+                  continue;
+                }
+                let mut exp = [0; M];
+                let full = (exp_bits / B) as usize;
+                for limb in &mut exp[..full] {
+                  *limb = rng.limb();
+                }
+                let rem = exp_bits % B;
+                if rem != 0 {
+                  exp[full] = (rng.limb() & ((one << rem) - 1)) | (one << (rem - 1));
+                } else {
+                  exp[full - 1] |= HIGH;
+                }
+                let got = power_fixed::<M, false>(&base, mag_slice(&exp), &modulus);
+                assert_eq!(pow_mod(&base, &exp, &modulus), Some(got));
+                let big_e = bigint::from_limbs(&exp, false);
+                let want = big_b.modpow(&big_e, &big_m);
+                assert_eq!(
+                  bigint::from_limbs(&got, false),
+                  want,
+                  "power_fixed {M} limbs, {exp_bits} bits"
+                );
+              }
+            }
+          }
+          check_fixed_power_value::<1>();
+          check_fixed_power_value::<2>();
+          check_fixed_power_value::<4>();
+          check_fixed_power_value::<8>();
+          check_fixed_power_value::<16>();
+        }
       }
       const N: usize = 128;
       let (t, n) = (THRESHOLDS, 4);

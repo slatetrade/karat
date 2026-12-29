@@ -37,7 +37,7 @@ use typenum::NonZero;
 
 use super::{Int, NonZeroInt, NonZeroUint, Uint, arithmetic::overflow};
 use crate::{
-  int::{self, parse_errors},
+  int,
   layout::Token,
   width::{
     FitsBits, InlineIntConsts, InlineIntRepr, InlineUintConsts, InlineUintRepr, IntCore, IntRepr,
@@ -1149,23 +1149,18 @@ nonzero_traits!(NonZeroInt, Int, NonZeroIntRepr, IntCore);
 
 /// The non-zero integer of the digits of `radix` in `src`, as the integer of the same width and
 /// storage parses them, or the error of the kind `Zero` for zero, as the native
-/// `NonZero::from_str_radix` gives it after the errors of its integer. The inline storage of the
-/// integer parses the digits and is tested for zero, so that an error builds no storage. Requires
-/// `2 <= radix <= 36`.
+/// `NonZero::from_str_radix` gives it after the errors of its integer. Checks zero before building
+/// a heap storage. Requires `2 <= radix <= 36`.
 pub(crate) fn parse_unsigned<B: FitsBits<R::Integer>, R: NonZeroUintRepr>(
   src: &str,
   radix: u32,
 ) -> Result<NonZeroUint<B, R>, ParseIntError> {
-  let integer = <<R::Integer as UintCore>::Inline as UintCore>::from_str_radix_bits(
+  let repr = <R::Integer as UintCore>::from_str_radix_nonzero_bits(
     src.as_bytes(),
     radix,
     B::U32,
     Token::with_heap(<R::Integer as UintCore>::HEAP),
   )?;
-  if integer.is_zero(Token::new()) {
-    return Err(parse_errors::ZERO);
-  }
-  let repr = <R::Integer as UintCore>::from_inline(&integer, Token::new());
   Ok(NonZeroUint {
     value: Uint::wrap(repr.known_nonzero(Token::new())),
   })
@@ -1177,16 +1172,12 @@ pub(crate) fn parse_signed<B: FitsBits<R::Integer>, R: NonZeroIntRepr>(
   src: &str,
   radix: u32,
 ) -> Result<NonZeroInt<B, R>, ParseIntError> {
-  let integer = <<R::Integer as IntCore>::Inline as IntCore>::from_str_radix_bits(
+  let repr = <R::Integer as IntCore>::from_str_radix_nonzero_bits(
     src.as_bytes(),
     radix,
     B::U32,
     Token::with_heap(<R::Integer as IntCore>::HEAP),
   )?;
-  if integer.is_zero(Token::new()) {
-    return Err(parse_errors::ZERO);
-  }
-  let repr = <R::Integer as IntCore>::from_inline(&integer, Token::new());
   Ok(NonZeroInt {
     value: Int::wrap(repr.known_nonzero(Token::new())),
   })
@@ -1720,22 +1711,8 @@ impl<B: FitsBits<R::Integer>, R: NonZeroIntRepr> Neg for &NonZeroInt<B, R> {
   #[inline]
   #[track_caller]
   fn neg(self) -> NonZeroInt<B, R> {
-    let (negated, overflow) = <R::Integer as IntCore>::with_nonzero(
-      &self.value.repr,
-      |integer| {
-        integer
-          .inline(Token::new())
-          .overflowing_neg_bits(B::U32, Token::new())
-      },
-      Token::new(),
-    );
-    if overflow {
-      overflow::forward_neg();
-    }
-    let repr = <R::Integer as IntCore>::from_inline(&negated, Token::new());
-    NonZeroInt {
-      value: Int::wrap(repr.known_nonzero(Token::new())),
-    }
+    let integer = self.integer();
+    <NonZeroInt<B, R> as Parts>::known(-&*integer)
   }
 }
 

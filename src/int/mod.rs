@@ -95,6 +95,54 @@ pub struct DivFlags {
   pub(crate) away: bool,
 }
 
+/// Outcome of deciding a product before any result allocation.
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+#[derive(Clone, Copy)]
+pub enum ProductDecision {
+  /// At least one factor is zero.
+  Zero,
+  /// Exact signed minimum (`-2^(bits - 1)`), known without multiplying.
+  Min,
+  /// Product fits in `bits` bits.
+  Fits,
+  /// Product overflows `bits` bits.
+  Overflows,
+  /// Bit-length bounds do not settle overflow.
+  Open,
+}
+
+/// Outcome of deciding a power before any result allocation.
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+#[derive(Clone, Copy)]
+pub enum PowerDecision {
+  /// Power is zero (`0^exp` for `exp > 0`).
+  Zero,
+  /// Power is one (`base^0`, `1^exp`, or `(-1)^even`).
+  One,
+  /// Power equals `base` (`exp == 1`).
+  CopyBase,
+  /// Exact signed minimum (`-2^(bits - 1)`), known without multiplying.
+  Min,
+  /// Positive power of two `1 << shift`.
+  PowerOfTwo(u32),
+  /// Negative power of two `-(1 << shift)`.
+  NegPowerOfTwo(u32),
+  /// Power fits in `bits` bits.
+  Fits,
+  /// Power overflows `bits` bits.
+  Overflows,
+  /// Bit-length bounds do not settle overflow.
+  Open,
+}
+
 pub(crate) mod float;
 pub(crate) mod input;
 pub(crate) mod order;

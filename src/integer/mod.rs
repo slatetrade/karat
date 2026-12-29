@@ -55,7 +55,7 @@ mod error;
 #[macro_use]
 mod tables;
 #[macro_use]
-mod arithmetic;
+pub(crate) mod arithmetic;
 #[macro_use]
 mod bits;
 #[macro_use]
@@ -191,7 +191,11 @@ mod wrappers;
 /// none when it returns `None` or an error and none before an overflow or domain panic, and — when
 /// `std` or `alloc` is enabled — at most one temporary block of working space when its bound
 /// exceeds [`WORK_STACK`](crate::WORK_STACK), which it frees before returning (see
-/// [Working space](crate#working-space)); one that takes its integer by value, as the casts between
+/// [Working space](crate#working-space)); above `min(512, WORK_STACK)` bytes, checked, strict and
+/// borrowed `+`, `-`, `*`, `-x` and `pow`, exact division, the next multiple, `checked_lcm`,
+/// `inv_mod`, negative-exponent `pow_mod` and integer parsers decide range before allocating or
+/// compute in working space rather than staging an extra array on the stack. One that takes its
+/// integer by value, as the casts between
 /// the signs and [`from_be`](crate::IntegerByteOrder::from_be) do, stores its result in that
 /// allocation. The casts, such as `checked_cast` and `widen`, are the exception: they build their
 /// target from the words of the source, so a cast into a heap storage allocates its target, also
@@ -222,14 +226,17 @@ mod wrappers;
 /// The boxed result builder handles bounds, bit operations, shifts, rotations, byte swaps,
 /// midpoints, absolute differences, roots, the next power of two, mixed sums, wrapping, overflowing
 /// or saturating sums, differences, products and powers, quotients and remainders, greatest common
-/// divisor, extended greatest common divisor, modular sums, differences, negations, products and
-/// non-negative powers, ring inverses and Montgomery reductions, word constructors, byte and limb
+/// divisor, extended greatest common divisor, modular sums, differences, negations, products,
+/// powers and inverses, ring inverses and Montgomery reductions, word constructors, byte and limb
 /// readers, conversions from floats and integer casts. It can stage one array of up to
-/// `min(512, WORK_STACK)` bytes inline, including padding. A carrying product or paired division stages at most one array, and
-/// `extended_gcd` allocates its three results directly without holding three wide arrays on the
-/// stack. Exact division and the next multiple can keep an inline result until success is known.
-/// Larger results of the methods with known success are written in their allocation. This choice
-/// leaves the allocation count unchanged. See [`FixedBytes` and
+/// `min(512, WORK_STACK)` bytes inline, including padding. A carrying product or paired division
+/// stages at most one array, and `extended_gcd` allocates its three results directly without
+/// holding three wide arrays on the stack. Above `min(512, WORK_STACK)` bytes, checked, strict and
+/// borrowed `+`, `-`, `*`, `-x` and `pow`, exact division, the next multiple, `checked_lcm`,
+/// `inv_mod`, negative-exponent `pow_mod` and integer parsers decide range before allocating or
+/// compute within working space rather than holding an extra array on the stack. Larger results of
+/// the methods with known success are written in their allocation. This choice leaves the
+/// allocation count unchanged. See [`FixedBytes` and
 /// `FixedHash`](crate::FixedBytes#heap-storages) for the byte operations with the same limit.
 /// Other results can cross the stack by value. Integer input and decimal output can move their
 /// working space to the heap.
