@@ -72,9 +72,9 @@ fn wipe_stack(words: &mut [u64; FAST_WORDS]) {
 
 /// Commits a validated [`StagedResult`] into `dst`, reusing `dst`'s guarded allocation whenever
 /// its capacity holds the result.
-pub(super) fn commit_staged<D>(dst: &mut DynamicDecimal<D, Growing>, staged: StagedResult) {
+pub(super) fn commit_staged<D>(dst: &mut DynamicDecimal<D, Growing>, staged: &mut StagedResult) {
   match staged {
-    StagedResult::Stack(mut stack) => {
+    StagedResult::Stack(stack) => {
       dst
         .coefficient
         .store_live(stack.negative, &stack.words[..stack.used])
@@ -83,7 +83,8 @@ pub(super) fn commit_staged<D>(dst: &mut DynamicDecimal<D, Growing>, staged: Sta
       wipe_stack(&mut stack.words);
     }
     StagedResult::Owned(owned) => {
-      dst.coefficient.assign_from_owned(owned.coeff);
+      let coeff = core::mem::replace(&mut owned.coeff, Growing::zero());
+      dst.coefficient.assign_from_owned(coeff);
       dst.scale = owned.scale;
     }
   }
@@ -401,15 +402,15 @@ macro_rules! impl_growing_binary {
       #[inline]
       #[track_caller]
       fn $method(mut self, mut rhs: Self) -> Self {
-        let staged = match $stage(&self, &rhs $(, $flag)?) {
+        let mut staged = match $stage(&self, &rhs $(, $flag)?) {
           Ok(staged) => staged,
           Err(err) => panic_op($op, err),
         };
         if self.coefficient.capacity() >= rhs.coefficient.capacity() {
-          commit_staged(&mut self, staged);
+          commit_staged(&mut self, &mut staged);
           self
         } else {
-          commit_staged(&mut rhs, staged);
+          commit_staged(&mut rhs, &mut staged);
           rhs
         }
       }
@@ -426,11 +427,11 @@ macro_rules! impl_growing_binary {
       #[inline]
       #[track_caller]
       fn $method(mut self, rhs: &Self) -> Self {
-        let staged = match $stage(&self, rhs $(, $flag)?) {
+        let mut staged = match $stage(&self, rhs $(, $flag)?) {
           Ok(staged) => staged,
           Err(err) => panic_op($op, err),
         };
-        commit_staged(&mut self, staged);
+        commit_staged(&mut self, &mut staged);
         self
       }
     }
@@ -447,11 +448,11 @@ macro_rules! impl_growing_binary {
       #[track_caller]
       fn $method(self, mut rhs: DynamicDecimal<D, Growing>) -> Self::Output {
         // Compute in exact (self, rhs) operand order before reusing rhs's storage.
-        let staged = match $stage(self, &rhs $(, $flag)?) {
+        let mut staged = match $stage(self, &rhs $(, $flag)?) {
           Ok(staged) => staged,
           Err(err) => panic_op($op, err),
         };
-        commit_staged(&mut rhs, staged);
+        commit_staged(&mut rhs, &mut staged);
         rhs
       }
     }
@@ -483,11 +484,11 @@ macro_rules! impl_growing_binary {
       #[inline]
       #[track_caller]
       fn $assign_method(&mut self, rhs: Self) {
-        let staged = match $stage(self, &rhs $(, $flag)?) {
+        let mut staged = match $stage(self, &rhs $(, $flag)?) {
           Ok(staged) => staged,
           Err(err) => panic_op($op, err),
         };
-        commit_staged(self, staged);
+        commit_staged(self, &mut staged);
       }
     }
 
@@ -500,11 +501,11 @@ macro_rules! impl_growing_binary {
       #[inline]
       #[track_caller]
       fn $assign_method(&mut self, rhs: &Self) {
-        let staged = match $stage(self, rhs $(, $flag)?) {
+        let mut staged = match $stage(self, rhs $(, $flag)?) {
           Ok(staged) => staged,
           Err(err) => panic_op($op, err),
         };
-        commit_staged(self, staged);
+        commit_staged(self, &mut staged);
       }
     }
   };

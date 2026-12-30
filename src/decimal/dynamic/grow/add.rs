@@ -284,8 +284,8 @@ where
     };
     let mut acc = first.borrow().clone();
     for item in iter {
-      let staged = stage_add_sub(&acc, item.borrow(), false)?;
-      commit_staged(&mut acc, staged);
+      let mut staged = stage_add_sub(&acc, item.borrow(), false)?;
+      commit_staged(&mut acc, &mut staged);
     }
     Ok(acc)
   }
