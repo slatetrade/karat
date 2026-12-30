@@ -287,7 +287,7 @@ macro_rules! work_shells {
     fn $into:ident;
 
     $(#[$row_meta:meta])*
-    fn $row:ident;
+    fn $row:ident $(($row_inline:ident))?;
 
     $(place: $place:ident,)?
     entry<const $n:ident: usize>($($param:ident: $param_ty:ty),* $(,)?) { $($entry:tt)* }
@@ -303,7 +303,7 @@ macro_rules! work_shells {
     $(heap: { $($on_heap:tt)* },)?
   ) => {
     $(#[$row_meta])*
-    #[inline]
+    #[inline$(($row_inline))?]
     pub(crate) fn $row<const $n: usize, const ZEROED: bool>(
       $out: &mut [Limb; $n],
       $($param: $param_ty,)*
@@ -19940,7 +19940,7 @@ macro_rules! limb_layer {
 
       /// Writes `lhs * rhs / 2^bits` modulo `modulus` into `out` (already zeroed when `ZEROED`
       /// holds), returning `false` if `inv` does not match `modulus`.
-      fn mul_redc_row_into;
+      fn mul_redc_row_into(always);
 
       entry<const N: usize>(
         lhs: &[Limb; N],
@@ -19969,9 +19969,7 @@ macro_rules! limb_layer {
         if const { N < THRESHOLDS.karatsuba } {
           let len = larger(lens.0, lens.2);
           if len == N {
-            let mut product = [0; N];
-            montgomery_cios(&mut product, lhs, rhs, modulus, reduction.0, reduction.1);
-            *out = product;
+            montgomery_cios(out, lhs, rhs, modulus, reduction.0, reduction.1);
           } else {
             montgomery_cios_short(out, lhs, rhs, modulus, len, reduction);
           }
