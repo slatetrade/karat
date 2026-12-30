@@ -36,17 +36,19 @@ use crate::{
 
 /// Maximum words staged on the stack to validate and commit owned operations without allocating
 /// a fresh heap block when an existing [`Growing`] buffer already has sufficient capacity.
-const FAST_WORDS: usize = 16;
+pub(super) const FAST_WORDS: usize = 16;
 
-/// Stack-staged validated words fitting in [`FAST_WORDS`].
-pub(super) struct StagedStack {
+/// Words that a caller lends to a stage for a result that fits in them.
+pub(super) type StagedWords = [u64; FAST_WORDS];
+
+/// A validated result in the first words that the caller has lent.
+pub(super) struct StagedHead {
   negative: bool,
-  words: [u64; FAST_WORDS],
   used: usize,
   scale: i32,
 }
 
-/// Heap-staged validated growing coefficient for wide results above [`FAST_WORDS`] words.
+/// A validated owned growing coefficient for wide results above [`FAST_WORDS`] words.
 pub(super) struct StagedOwned {
   coeff: Growing,
   scale: i32,
@@ -54,9 +56,8 @@ pub(super) struct StagedOwned {
 
 /// Validated binary operator result ready to commit into an owned [`Growing`] target.
 pub(super) enum StagedResult {
-  /// Validated words fitting in [`FAST_WORDS`], allowing zero-allocation commit into existing
-  /// capacity.
-  Stack(StagedStack),
+  /// A result in the lent words, allowing zero-allocation commit into existing capacity.
+  Words(StagedHead),
   /// Validated owned growing coefficient for wide results above [`FAST_WORDS`] words.
   Owned(StagedOwned),
 }
@@ -72,19 +73,22 @@ fn wipe_stack(words: &mut [u64; FAST_WORDS]) {
 
 /// Commits a validated [`StagedResult`] into `dst`, reusing `dst`'s guarded allocation whenever
 /// its capacity holds the result.
-pub(super) fn commit_staged<D>(dst: &mut DynamicDecimal<D, Growing>, staged: &mut StagedResult) {
+pub(super) fn commit_staged<D>(
+  dst: &mut DynamicDecimal<D, Growing>,
+  words: &mut StagedWords,
+  staged: StagedResult,
+) {
   match staged {
-    StagedResult::Stack(stack) => {
+    StagedResult::Words(head) => {
       dst
         .coefficient
-        .store_live(stack.negative, &stack.words[..stack.used])
+        .store_live(head.negative, &words[..head.used])
         .expect("validated growing coefficient fits allocation limits");
-      dst.scale = stack.scale;
-      wipe_stack(&mut stack.words);
+      dst.scale = head.scale;
+      wipe_stack(words);
     }
     StagedResult::Owned(owned) => {
-      let coeff = core::mem::replace(&mut owned.coeff, Growing::zero());
-      dst.coefficient.assign_from_owned(coeff);
+      dst.coefficient.assign_from_owned(owned.coeff);
       dst.scale = owned.scale;
     }
   }
@@ -151,6 +155,7 @@ pub(super) fn stage_add_sub<D>(
   lhs: &DynamicDecimal<D, Growing>,
   rhs: &DynamicDecimal<D, Growing>,
   subtract: bool,
+  words: &mut StagedWords,
 ) -> Result<StagedResult, DynamicDecimalError>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
@@ -166,9 +171,8 @@ where
   let target = lhs.scale.max(rhs.scale);
 
   if a.is_empty() && b.is_empty() {
-    return Ok(StagedResult::Stack(StagedStack {
+    return Ok(StagedResult::Words(StagedHead {
       negative: false,
-      words: [0; FAST_WORDS],
       used: 0,
       scale: target,
     }));
@@ -177,21 +181,17 @@ where
   // Zero + nonzero (or nonzero + zero) at equal scale needs no scaling and fits the stack fast
   // path whenever the live slice is at most FAST_WORDS words.
   if a.is_empty() && rhs.scale == target && b.len() <= FAST_WORDS {
-    let mut words = [0_u64; FAST_WORDS];
     words[..b.len()].copy_from_slice(b);
-    return Ok(StagedResult::Stack(StagedStack {
+    return Ok(StagedResult::Words(StagedHead {
       negative: b_neg,
-      words,
       used: b.len(),
       scale: target,
     }));
   }
   if b.is_empty() && lhs.scale == target && a.len() <= FAST_WORDS {
-    let mut words = [0_u64; FAST_WORDS];
     words[..a.len()].copy_from_slice(a);
-    return Ok(StagedResult::Stack(StagedStack {
+    return Ok(StagedResult::Words(StagedHead {
       negative: a_neg,
-      words,
       used: a.len(),
       scale: target,
     }));
@@ -208,7 +208,7 @@ where
 
     if gap == 0 {
       if coarse.len().max(fine.len()) < FAST_WORDS {
-        return finish_aligned_stack(coarse_neg, coarse, fine_neg, fine, target, D::U32);
+        return finish_aligned_stack(coarse_neg, coarse, fine_neg, fine, target, D::U32, words);
       }
     } else {
       let coarse_len = count_digits(coarse)?;
@@ -235,6 +235,7 @@ where
             fine,
             target,
             D::U32,
+            words,
           );
           wipe_stack(&mut scaled);
           return res;
@@ -261,7 +262,7 @@ where
   Ok(StagedResult::Owned(StagedOwned { coeff, scale }))
 }
 
-/// Combines two already-aligned nonzero magnitudes into a [`StagedResult::Stack`] after checking
+/// Combines two already-aligned nonzero magnitudes into a [`StagedResult::Words`] after checking
 /// `fits_decimal`.
 fn finish_aligned_stack(
   a_neg: bool,
@@ -270,24 +271,23 @@ fn finish_aligned_stack(
   b: &[u64],
   scale: i32,
   max_digits: u32,
+  out: &mut StagedWords,
 ) -> Result<StagedResult, DynamicDecimalError> {
-  let mut out = [0_u64; FAST_WORDS];
   let (res_neg, used) = if a_neg == b_neg {
-    (a_neg, add_mag_into(a, b, &mut out))
+    (a_neg, add_mag_into(a, b, out))
   } else {
     match cmp_mag(a, b) {
       Ordering::Equal => (false, 0),
-      Ordering::Greater => (a_neg, sub_mag_into(a, b, &mut out)),
-      Ordering::Less => (b_neg, sub_mag_into(b, a, &mut out)),
+      Ordering::Greater => (a_neg, sub_mag_into(a, b, out)),
+      Ordering::Less => (b_neg, sub_mag_into(b, a, out)),
     }
   };
   if !fits_decimal(&out[..used], max_digits)? {
-    wipe_stack(&mut out);
+    wipe_stack(out);
     return Err(DynamicDecimalError::OutOfRange);
   }
-  Ok(StagedResult::Stack(StagedStack {
+  Ok(StagedResult::Words(StagedHead {
     negative: res_neg,
-    words: out,
     used,
     scale,
   }))
@@ -297,6 +297,7 @@ fn finish_aligned_stack(
 fn stage_mul<D>(
   lhs: &DynamicDecimal<D, Growing>,
   rhs: &DynamicDecimal<D, Growing>,
+  words: &mut StagedWords,
 ) -> Result<StagedResult, DynamicDecimalError>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
@@ -306,9 +307,8 @@ where
   let a = lhs.coefficient.live();
   let b = rhs.coefficient.live();
   if a.is_empty() || b.is_empty() {
-    return Ok(StagedResult::Stack(StagedStack {
+    return Ok(StagedResult::Words(StagedHead {
       negative: false,
-      words: [0; FAST_WORDS],
       used: 0,
       scale,
     }));
@@ -316,17 +316,15 @@ where
   let prod_len = a.len() + b.len();
   if prod_len <= FAST_WORDS {
     let (ap, bp) = if a.len() >= b.len() { (a, b) } else { (b, a) };
-    let mut words = [0_u64; FAST_WORDS];
     int::unsigned::b64::multiply_basecase(&mut words[..prod_len], ap, bp);
     let used = trimmed_len(&words[..prod_len]);
     if !fits_decimal(&words[..used], D::U32)? {
-      wipe_stack(&mut words);
+      wipe_stack(words);
       return Err(DynamicDecimalError::OutOfRange);
     }
     let neg = lhs.coefficient.is_negative() ^ rhs.coefficient.is_negative();
-    return Ok(StagedResult::Stack(StagedStack {
+    return Ok(StagedResult::Words(StagedHead {
       negative: neg,
-      words,
       used,
       scale,
     }));
@@ -342,6 +340,7 @@ where
 fn stage_rem<D>(
   lhs: &DynamicDecimal<D, Growing>,
   rhs: &DynamicDecimal<D, Growing>,
+  words: &mut StagedWords,
 ) -> Result<StagedResult, DynamicDecimalError>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
@@ -353,9 +352,8 @@ where
   let b = rhs.coefficient.live();
   let target = lhs.scale.max(rhs.scale);
   if a.is_empty() {
-    return Ok(StagedResult::Stack(StagedStack {
+    return Ok(StagedResult::Words(StagedHead {
       negative: false,
-      words: [0; FAST_WORDS],
       used: 0,
       scale: target,
     }));
@@ -365,16 +363,14 @@ where
     scratch[..a.len()].copy_from_slice(a);
     let (_, rem) = int::unsigned::b64::div_rem_chunk_assign(&mut scratch, a.len(), b[0]);
     wipe_stack(&mut scratch);
-    let mut words = [0_u64; FAST_WORDS];
     let (neg, used) = if rem == 0 {
       (false, 0)
     } else {
       words[0] = rem;
       (lhs.coefficient.is_negative(), 1)
     };
-    return Ok(StagedResult::Stack(StagedStack {
+    return Ok(StagedResult::Words(StagedHead {
       negative: neg,
-      words,
       used,
       scale: target,
     }));
@@ -402,15 +398,16 @@ macro_rules! impl_growing_binary {
       #[inline]
       #[track_caller]
       fn $method(mut self, mut rhs: Self) -> Self {
-        let mut staged = match $stage(&self, &rhs $(, $flag)?) {
+        let mut words = [0; FAST_WORDS];
+        let staged = match $stage(&self, &rhs $(, $flag)?, &mut words) {
           Ok(staged) => staged,
           Err(err) => panic_op($op, err),
         };
         if self.coefficient.capacity() >= rhs.coefficient.capacity() {
-          commit_staged(&mut self, &mut staged);
+          commit_staged(&mut self, &mut words, staged);
           self
         } else {
-          commit_staged(&mut rhs, &mut staged);
+          commit_staged(&mut rhs, &mut words, staged);
           rhs
         }
       }
@@ -427,11 +424,12 @@ macro_rules! impl_growing_binary {
       #[inline]
       #[track_caller]
       fn $method(mut self, rhs: &Self) -> Self {
-        let mut staged = match $stage(&self, rhs $(, $flag)?) {
+        let mut words = [0; FAST_WORDS];
+        let staged = match $stage(&self, rhs $(, $flag)?, &mut words) {
           Ok(staged) => staged,
           Err(err) => panic_op($op, err),
         };
-        commit_staged(&mut self, &mut staged);
+        commit_staged(&mut self, &mut words, staged);
         self
       }
     }
@@ -448,11 +446,12 @@ macro_rules! impl_growing_binary {
       #[track_caller]
       fn $method(self, mut rhs: DynamicDecimal<D, Growing>) -> Self::Output {
         // Compute in exact (self, rhs) operand order before reusing rhs's storage.
-        let mut staged = match $stage(self, &rhs $(, $flag)?) {
+        let mut words = [0; FAST_WORDS];
+        let staged = match $stage(self, &rhs $(, $flag)?, &mut words) {
           Ok(staged) => staged,
           Err(err) => panic_op($op, err),
         };
-        commit_staged(&mut rhs, &mut staged);
+        commit_staged(&mut rhs, &mut words, staged);
         rhs
       }
     }
@@ -484,11 +483,12 @@ macro_rules! impl_growing_binary {
       #[inline]
       #[track_caller]
       fn $assign_method(&mut self, rhs: Self) {
-        let mut staged = match $stage(self, &rhs $(, $flag)?) {
+        let mut words = [0; FAST_WORDS];
+        let staged = match $stage(self, &rhs $(, $flag)?, &mut words) {
           Ok(staged) => staged,
           Err(err) => panic_op($op, err),
         };
-        commit_staged(self, &mut staged);
+        commit_staged(self, &mut words, staged);
       }
     }
 
@@ -501,11 +501,12 @@ macro_rules! impl_growing_binary {
       #[inline]
       #[track_caller]
       fn $assign_method(&mut self, rhs: &Self) {
-        let mut staged = match $stage(self, rhs $(, $flag)?) {
+        let mut words = [0; FAST_WORDS];
+        let staged = match $stage(self, rhs $(, $flag)?, &mut words) {
           Ok(staged) => staged,
           Err(err) => panic_op($op, err),
         };
-        commit_staged(self, &mut staged);
+        commit_staged(self, &mut words, staged);
       }
     }
   };
