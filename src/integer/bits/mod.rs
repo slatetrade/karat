@@ -625,6 +625,19 @@ macro_rules! bitwise_table {
   };
 }
 
+/// Mutates a uniquely owned operand in place when possible, falling back to `$fallback`.
+/// A macro, not a function with a closure, so `#[track_caller]` reports the caller's line.
+macro_rules! in_place {
+  ($target:ident, |$acc:ident| { $($update:tt)+ }, $fallback:expr) => {{
+    if let Some($acc) = $target.repr.inline_mut(Token::new()) {
+      $($update)+
+      $target
+    } else {
+      $fallback
+    }
+  }};
+}
+
 /// Implements the bitwise operator `$op`, `&`, `|` or `^`, in its four forms of values and
 /// references, and its compound assignment `$assign` for a value and a reference, with the sealed
 /// storage method `$primitive`, for every storage, `$repr`, and the assignments for a storage that
@@ -643,12 +656,13 @@ macro_rules! bit_operator {
 
       #[inline]
       fn $method(mut self, rhs: Self) -> Self {
-        if let Some(acc) = self.repr.inline_mut(Token::new()) {
-          acc.$assign_prim(rhs.repr.inline(Token::new()), Token::new());
-          self
-        } else {
+        in_place!(
+          self,
+          |acc| {
+            acc.$assign_prim(rhs.repr.inline(Token::new()), Token::new());
+          },
           $op::$method(&self, &rhs)
-        }
+        )
       }
     }
 
@@ -657,12 +671,13 @@ macro_rules! bit_operator {
 
       #[inline]
       fn $method(mut self, rhs: &Self) -> Self {
-        if let Some(acc) = self.repr.inline_mut(Token::new()) {
-          acc.$assign_prim(rhs.repr.inline(Token::new()), Token::new());
-          self
-        } else {
+        in_place!(
+          self,
+          |acc| {
+            acc.$assign_prim(rhs.repr.inline(Token::new()), Token::new());
+          },
           $op::$method(&self, rhs)
-        }
+        )
       }
     }
 
@@ -671,12 +686,13 @@ macro_rules! bit_operator {
 
       #[inline]
       fn $method(self, mut rhs: $type<B, R>) -> $type<B, R> {
-        if let Some(acc) = rhs.repr.inline_mut(Token::new()) {
-          acc.$assign_prim(self.repr.inline(Token::new()), Token::new());
-          rhs
-        } else {
+        in_place!(
+          rhs,
+          |acc| {
+            acc.$assign_prim(self.repr.inline(Token::new()), Token::new());
+          },
           $op::$method(self, &rhs)
-        }
+        )
       }
     }
 
@@ -699,9 +715,10 @@ macro_rules! bit_operator {
     impl<B: FitsBits<R>, R: $repr_mut> $assign<&$type<B, R>> for $type<B, R> {
       #[inline]
       fn $assign_method(&mut self, rhs: &Self) {
-        if let Some(acc) = self.repr.inline_mut(Token::new()) {
-          acc.$assign_prim(rhs.repr.inline(Token::new()), Token::new());
-        }
+        self
+          .repr
+          .array_mut(Token::new())
+          .$assign_prim(rhs.repr.inline(Token::new()), Token::new());
       }
     }
   };
@@ -741,12 +758,13 @@ macro_rules! not_operator {
 
       #[inline]
       fn not(mut self) -> Self {
-        if let Some(acc) = self.repr.inline_mut(Token::new()) {
-          acc.not_assign_bits(Self::BITS, Token::new());
-          self
-        } else {
+        in_place!(
+          self,
+          |acc| {
+            acc.not_assign_bits(Self::BITS, Token::new());
+          },
           !&self
-        }
+        )
       }
     }
 
@@ -844,12 +862,13 @@ macro_rules! shift_operator {
         if overflow {
           overflow::$forward();
         }
-        if let Some(acc) = self.repr.inline_mut(Token::new()) {
-          acc.$assign_row(amount, Self::BITS, Token::new());
-          self
-        } else {
+        in_place!(
+          self,
+          |acc| {
+            acc.$assign_row(amount, Self::BITS, Token::new());
+          },
           WrappingOps::$wrapping(&self, amount)
-        }
+        )
       }
     }
 
@@ -871,9 +890,7 @@ macro_rules! shift_operator {
         if overflow {
           overflow::$forward();
         }
-        if let Some(acc) = self.repr.inline_mut(Token::new()) {
-          acc.$assign_row(amount, Self::BITS, Token::new());
-        }
+        self.repr.array_mut(Token::new()).$assign_row(amount, Self::BITS, Token::new());
       }
     }
 

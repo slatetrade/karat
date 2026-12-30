@@ -414,6 +414,22 @@ crate::view::transparent_views!(
     wrap_b = "Saturating(u7::new(9))"
 );
 
+/// Mutates a uniquely owned wrapped heap operand in place when possible, falling back to
+/// `$fallback`. A macro, not a function with a closure, so `#[track_caller]` reports the caller's
+/// line.
+macro_rules! in_place_heap {
+  ($repr:ty, $target:ident, |$acc:ident| { $($update:tt)+ }, $fallback:expr) => {{
+    if const { <$repr>::HEAP }
+      && let Some($acc) = $target.0.repr.inline_mut(Token::new())
+    {
+      $($update)+
+      $target
+    } else {
+      $fallback
+    }
+  }};
+}
+
 /// Implements a binary arithmetic operator in all four value/reference combinations and all four
 /// compound assignment forms (`W`, `&W`, `T`, `&T`). A borrowed pair builds its result
 /// directly. Owned operands and mutable targets mutate in place when uniquely owned.
@@ -498,15 +514,16 @@ macro_rules! wrapper_binary_operator {
       #[inline]
       $(#[$meta])*
       fn $method(mut self, rhs: Self) -> Self {
-        if const { R::HEAP } {
-          if let Some(acc) = self.0.repr.inline_mut(Token::new()) {
+        in_place_heap!(
+          R,
+          self,
+          |acc| {
             wrapper_binary_operator!(
               @step acc, rhs.0.repr.inline(Token::new()), $type::<B, R>::BITS, R::HEAP, $step
             );
-            return self;
-          }
-        }
-        $op::$method(&self, &rhs)
+          },
+          $op::$method(&self, &rhs)
+        )
       }
     }
 
@@ -516,15 +533,16 @@ macro_rules! wrapper_binary_operator {
       #[inline]
       $(#[$meta])*
       fn $method(mut self, rhs: &Self) -> Self {
-        if const { R::HEAP } {
-          if let Some(acc) = self.0.repr.inline_mut(Token::new()) {
+        in_place_heap!(
+          R,
+          self,
+          |acc| {
             wrapper_binary_operator!(
               @step acc, rhs.0.repr.inline(Token::new()), $type::<B, R>::BITS, R::HEAP, $step
             );
-            return self;
-          }
-        }
-        $op::$method(&self, rhs)
+          },
+          $op::$method(&self, rhs)
+        )
       }
     }
 
@@ -534,15 +552,16 @@ macro_rules! wrapper_binary_operator {
       #[inline]
       $(#[$meta])*
       fn $method(self, mut rhs: $wrapper<$type<B, R>>) -> $wrapper<$type<B, R>> {
-        if const { R::HEAP } {
-          if let Some(acc) = rhs.0.repr.inline_mut(Token::new()) {
+        in_place_heap!(
+          R,
+          rhs,
+          |acc| {
             wrapper_binary_operator!(
               @step acc, self.0.repr.inline(Token::new()), $type::<B, R>::BITS, R::HEAP, $rstep
             );
-            return rhs;
-          }
-        }
-        $op::$method(self, &rhs)
+          },
+          $op::$method(self, &rhs)
+        )
       }
     }
 
@@ -560,11 +579,10 @@ macro_rules! wrapper_binary_operator {
       #[inline]
       $(#[$meta])*
       fn $assign_method(&mut self, rhs: &$type<B, R>) {
-        if let Some(acc) = self.0.repr.inline_mut(Token::new()) {
-          wrapper_binary_operator!(
-            @step acc, rhs.repr.inline(Token::new()), $type::<B, R>::BITS, R::HEAP, $step
-          );
-        }
+        let acc = self.0.repr.array_mut(Token::new());
+        wrapper_binary_operator!(
+          @step acc, rhs.repr.inline(Token::new()), $type::<B, R>::BITS, R::HEAP, $step
+        );
       }
     }
 
@@ -769,9 +787,11 @@ macro_rules! wrapping_shift_operator {
     impl<B: FitsBits<R>, R: $repr_mut> $assign<u32> for Wrapping<$type<B, R>> {
       #[inline]
       fn $assign_method(&mut self, rhs: u32) {
-        if let Some(acc) = self.0.repr.inline_mut(Token::new()) {
-          acc.$assign_row(rhs, $type::<B, R>::BITS, Token::new());
-        }
+        self
+          .0
+          .repr
+          .array_mut(Token::new())
+          .$assign_row(rhs, $type::<B, R>::BITS, Token::new());
       }
     }
 
@@ -792,13 +812,14 @@ macro_rules! wrapping_neg_operator {
 
       #[inline]
       fn neg(mut self) -> Self {
-        if const { R::HEAP } {
-          if let Some(acc) = self.0.repr.inline_mut(Token::new()) {
+        in_place_heap!(
+          R,
+          self,
+          |acc| {
             acc.wrapping_neg_assign_bits($type::<B, R>::BITS, Token::new());
-            return self;
-          }
-        }
-        -&self
+          },
+          -&self
+        )
       }
     }
 
@@ -1021,13 +1042,14 @@ impl<B: FitsBits<R>, R: IntRepr> Neg for Saturating<Int<B, R>> {
 
   #[inline]
   fn neg(mut self) -> Self {
-    if const { R::HEAP }
-      && let Some(acc) = self.0.repr.inline_mut(Token::new())
-    {
-      acc.saturating_neg_assign_bits(Int::<B, R>::BITS, Token::new());
-      return self;
-    }
-    -&self
+    in_place_heap!(
+      R,
+      self,
+      |acc| {
+        acc.saturating_neg_assign_bits(Int::<B, R>::BITS, Token::new());
+      },
+      -&self
+    )
   }
 }
 

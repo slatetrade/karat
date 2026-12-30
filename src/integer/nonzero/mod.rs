@@ -41,8 +41,8 @@ use crate::{
   layout::Token,
   width::{
     FitsBits, InlineIntConsts, InlineIntRepr, InlineUintConsts, InlineUintRepr, IntCore, IntRepr,
-    IntReprMut, IntWidth, NonZeroIntRepr, NonZeroUintRepr, UintCore, UintRepr, UintReprMut,
-    UintWidth, View, WholeBytes,
+    IntReprMut, IntWidth, MutableRepr, NonZeroIntRepr, NonZeroUintRepr, UintCore, UintRepr,
+    UintReprMut, UintWidth, View, WholeBytes,
   },
 };
 
@@ -1390,20 +1390,19 @@ macro_rules! nonzero_division {
     {
       #[inline]
       fn $assign_method(&mut self, rhs: &NonZeroUint<B, <R as UintRepr>::NonZero>) {
-        if let Some(acc) = self.repr.inline_mut(Token::new()) {
-          R::with_nonzero(
-            &rhs.value.repr,
-            |divisor| {
-              acc.$assign_fn(
-                divisor.inline(Token::new()),
-                B::U32,
-                crate::int::AssignMode::Forward,
-                Token::with_heap(R::HEAP),
-              );
-            },
-            Token::new(),
-          );
-        }
+        let acc = self.repr.array_mut(Token::new());
+        R::with_nonzero(
+          &rhs.value.repr,
+          |divisor| {
+            acc.$assign_fn(
+              divisor.inline(Token::new()),
+              B::U32,
+              crate::int::AssignMode::Forward,
+              Token::with_heap(R::HEAP),
+            );
+          },
+          Token::new(),
+        );
       }
     }
   };
@@ -1411,6 +1410,26 @@ macro_rules! nonzero_division {
 
 nonzero_division!(Div div, DivAssign div_assign, quotient_bits, div_assign_bits, rdiv_assign_bits);
 nonzero_division!(Rem rem, RemAssign rem_assign, remainder_bits, rem_assign_bits, rrem_assign_bits);
+
+/// Updates a uniquely owned storage `repr` in place when possible, or computes `$fallback` as the
+/// replacement storage, then wraps the non-zero result in `$name`.
+macro_rules! bitor_in_place_nonzero {
+  (
+    $name:ident, $integer:ident, $repr:ident,
+    |$acc:ident| { $($update:tt)+ },
+    $fallback:expr
+  ) => {{
+    let repr = if let Some($acc) = $repr.inline_mut(Token::new()) {
+      $($update)+
+      $repr
+    } else {
+      $fallback
+    };
+    $name {
+      value: $integer::wrap(repr.known_nonzero(Token::new())),
+    }
+  }};
+}
 
 /// Implements `|` of the non-zero integer `$name` with itself, with its integer `$integer` and of
 /// the integer with it, in the four forms of values and references each, with the non-zero
@@ -1467,25 +1486,23 @@ macro_rules! nonzero_bitor {
       #[inline]
       fn bitor(self, rhs: &Self) -> Self {
         let mut repr = <R::Integer as $core>::from_nonzero(self.value.repr, Token::new());
-        if let Some(acc) = repr.inline_mut(Token::new()) {
+        bitor_in_place_nonzero!(
+          $name,
+          $integer,
+          repr,
+          |acc| {
+            <R::Integer as $core>::with_nonzero(
+              &rhs.value.repr,
+              |rhs| acc.or_assign(rhs.inline(Token::new()), Token::new()),
+              Token::new(),
+            );
+          },
           <R::Integer as $core>::with_nonzero(
-            &rhs.value.repr,
-            |rhs| acc.or_assign(rhs.inline(Token::new()), Token::new()),
-            Token::new(),
-          );
-          $name {
-            value: $integer::wrap(repr.known_nonzero(Token::new())),
-          }
-        } else {
-          let or = <R::Integer as $core>::with_nonzero(
             &rhs.value.repr,
             |rhs| repr.or(rhs, Token::new()),
             Token::new(),
-          );
-          $name {
-            value: $integer::wrap(or.known_nonzero(Token::new())),
-          }
-        }
+          )
+        )
       }
     }
 
@@ -1495,25 +1512,23 @@ macro_rules! nonzero_bitor {
       #[inline]
       fn bitor(self, rhs: $name<B, R>) -> $name<B, R> {
         let mut repr = <R::Integer as $core>::from_nonzero(rhs.value.repr, Token::new());
-        if let Some(acc) = repr.inline_mut(Token::new()) {
+        bitor_in_place_nonzero!(
+          $name,
+          $integer,
+          repr,
+          |acc| {
+            <R::Integer as $core>::with_nonzero(
+              &self.value.repr,
+              |lhs| acc.or_assign(lhs.inline(Token::new()), Token::new()),
+              Token::new(),
+            );
+          },
           <R::Integer as $core>::with_nonzero(
-            &self.value.repr,
-            |lhs| acc.or_assign(lhs.inline(Token::new()), Token::new()),
-            Token::new(),
-          );
-          $name {
-            value: $integer::wrap(repr.known_nonzero(Token::new())),
-          }
-        } else {
-          let or = <R::Integer as $core>::with_nonzero(
             &self.value.repr,
             |lhs| lhs.or(&repr, Token::new()),
             Token::new(),
-          );
-          $name {
-            value: $integer::wrap(or.known_nonzero(Token::new())),
-          }
-        }
+          )
+        )
       }
     }
 
@@ -1548,17 +1563,15 @@ macro_rules! nonzero_bitor {
       #[inline]
       fn bitor(self, rhs: &$integer<B, R::Integer>) -> Self {
         let mut repr = <R::Integer as $core>::from_nonzero(self.value.repr, Token::new());
-        if let Some(acc) = repr.inline_mut(Token::new()) {
-          acc.or_assign(rhs.repr.inline(Token::new()), Token::new());
-          $name {
-            value: $integer::wrap(repr.known_nonzero(Token::new())),
-          }
-        } else {
-          let or = repr.or(&rhs.repr, Token::new());
-          $name {
-            value: $integer::wrap(or.known_nonzero(Token::new())),
-          }
-        }
+        bitor_in_place_nonzero!(
+          $name,
+          $integer,
+          repr,
+          |acc| {
+            acc.or_assign(rhs.repr.inline(Token::new()), Token::new());
+          },
+          repr.or(&rhs.repr, Token::new())
+        )
       }
     }
 
@@ -1653,17 +1666,15 @@ macro_rules! nonzero_bitor {
         rhs: $name<B, <R as $integer_repr>::NonZero>,
       ) -> $name<B, <R as $integer_repr>::NonZero> {
         let mut repr = R::from_nonzero(rhs.value.repr, Token::new());
-        if let Some(acc) = repr.inline_mut(Token::new()) {
-          acc.or_assign(self.repr.inline(Token::new()), Token::new());
-          $name {
-            value: $integer::wrap(repr.known_nonzero(Token::new())),
-          }
-        } else {
-          let or = self.repr.or(&repr, Token::new());
-          $name {
-            value: $integer::wrap(or.known_nonzero(Token::new())),
-          }
-        }
+        bitor_in_place_nonzero!(
+          $name,
+          $integer,
+          repr,
+          |acc| {
+            acc.or_assign(self.repr.inline(Token::new()), Token::new());
+          },
+          self.repr.or(&repr, Token::new())
+        )
       }
     }
 
@@ -1683,7 +1694,7 @@ macro_rules! nonzero_bitor {
     {
       #[inline]
       fn bitor_assign(&mut self, rhs: &Self) {
-        let _ = <R::Integer as $core>::update_nonzero(
+        <R::Integer as MutableRepr>::update_nonzero(
           &mut self.value.repr,
           |acc| {
             <R::Integer as $core>::with_nonzero(
@@ -1713,7 +1724,7 @@ macro_rules! nonzero_bitor {
     {
       #[inline]
       fn bitor_assign(&mut self, rhs: &$integer<B, R::Integer>) {
-        let _ = <R::Integer as $core>::update_nonzero(
+        <R::Integer as MutableRepr>::update_nonzero(
           &mut self.value.repr,
           |acc| acc.or_assign(rhs.repr.inline(Token::new()), Token::new()),
           Token::new(),

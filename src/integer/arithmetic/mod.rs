@@ -2219,6 +2219,21 @@ pub(crate) mod domain {
   }
 }
 
+/// Mutates a uniquely owned heap operand in place when possible, falling back to `$fallback`.
+/// A macro, not a function with a closure, so `#[track_caller]` reports the caller's line.
+macro_rules! in_place_heap {
+  ($repr:ty, $target:ident, |$acc:ident| { $($update:tt)+ }, $fallback:expr) => {{
+    if const { <$repr>::HEAP }
+      && let Some($acc) = $target.repr.inline_mut(Token::new())
+    {
+      $($update)+
+      $target
+    } else {
+      $fallback
+    }
+  }};
+}
+
 /// Implements the binary operator `$op` in its four forms of values and references, and its
 /// compound assignment `$assign` for a value and a reference, for every storage, `$repr`, and the
 /// assignments for a storage that holds the value in place, `$repr_mut`. Every form computes with
@@ -2294,13 +2309,14 @@ macro_rules! binary_operator {
       #[inline]
       #[track_caller]
       fn $method(mut self, rhs: Self) -> Self {
-        if const { R::HEAP } {
-          if let Some(acc) = self.repr.inline_mut(Token::new()) {
+        in_place_heap!(
+          R,
+          self,
+          |acc| {
             binary_operator!(@step acc, rhs.repr.inline(Token::new()), Self::BITS, R::HEAP, $step);
-            return self;
-          }
-        }
-        $op::$method(&self, &rhs)
+          },
+          $op::$method(&self, &rhs)
+        )
       }
     }
 
@@ -2310,13 +2326,14 @@ macro_rules! binary_operator {
       #[inline]
       #[track_caller]
       fn $method(mut self, rhs: &Self) -> Self {
-        if const { R::HEAP } {
-          if let Some(acc) = self.repr.inline_mut(Token::new()) {
+        in_place_heap!(
+          R,
+          self,
+          |acc| {
             binary_operator!(@step acc, rhs.repr.inline(Token::new()), Self::BITS, R::HEAP, $step);
-            return self;
-          }
-        }
-        $op::$method(&self, rhs)
+          },
+          $op::$method(&self, rhs)
+        )
       }
     }
 
@@ -2327,13 +2344,14 @@ macro_rules! binary_operator {
       #[track_caller]
       fn $method(self, mut rhs: $type<B, R>) -> $type<B, R> {
         let bits = $type::<B, R>::BITS;
-        if const { R::HEAP } {
-          if let Some(acc) = rhs.repr.inline_mut(Token::new()) {
+        in_place_heap!(
+          R,
+          rhs,
+          |acc| {
             binary_operator!(@step acc, self.repr.inline(Token::new()), bits, R::HEAP, $rstep);
-            return rhs;
-          }
-        }
-        $op::$method(self, &rhs)
+          },
+          $op::$method(self, &rhs)
+        )
       }
     }
 
@@ -2362,9 +2380,8 @@ macro_rules! binary_operator {
       #[inline]
       #[track_caller]
       fn $assign_method(&mut self, rhs: &Self) {
-        if let Some(acc) = self.repr.inline_mut(Token::new()) {
-          binary_operator!(@step acc, rhs.repr.inline(Token::new()), Self::BITS, R::HEAP, $step);
-        }
+        let acc = self.repr.array_mut(Token::new());
+        binary_operator!(@step acc, rhs.repr.inline(Token::new()), Self::BITS, R::HEAP, $step);
       }
     }
   };
@@ -2414,18 +2431,19 @@ macro_rules! division_operator {
       #[inline]
       #[track_caller]
       fn $method(mut self, rhs: Self) -> Self {
-        if const { R::HEAP } {
-          if let Some(acc) = self.repr.inline_mut(Token::new()) {
+        in_place_heap!(
+          R,
+          self,
+          |acc| {
             acc.$assign_fn(
               rhs.repr.inline(Token::new()),
               Self::BITS,
               $crate::int::AssignMode::Forward,
               Token::with_heap(R::HEAP),
             );
-            return self;
-          }
-        }
-        $op::$method(&self, &rhs)
+          },
+          $op::$method(&self, &rhs)
+        )
       }
     }
 
@@ -2435,18 +2453,19 @@ macro_rules! division_operator {
       #[inline]
       #[track_caller]
       fn $method(mut self, rhs: &Self) -> Self {
-        if const { R::HEAP } {
-          if let Some(acc) = self.repr.inline_mut(Token::new()) {
+        in_place_heap!(
+          R,
+          self,
+          |acc| {
             acc.$assign_fn(
               rhs.repr.inline(Token::new()),
               Self::BITS,
               $crate::int::AssignMode::Forward,
               Token::with_heap(R::HEAP),
             );
-            return self;
-          }
-        }
-        $op::$method(&self, rhs)
+          },
+          $op::$method(&self, rhs)
+        )
       }
     }
 
@@ -2457,18 +2476,19 @@ macro_rules! division_operator {
       #[track_caller]
       fn $method(self, mut rhs: $type<B, R>) -> $type<B, R> {
         let bits = $type::<B, R>::BITS;
-        if const { R::HEAP } {
-          if let Some(acc) = rhs.repr.inline_mut(Token::new()) {
+        in_place_heap!(
+          R,
+          rhs,
+          |acc| {
             acc.$rassign_fn(
               self.repr.inline(Token::new()),
               bits,
               $crate::int::AssignMode::Forward,
               Token::with_heap(R::HEAP),
             );
-            return rhs;
-          }
-        }
-        $op::$method(self, &rhs)
+          },
+          $op::$method(self, &rhs)
+        )
       }
     }
 
@@ -2494,14 +2514,12 @@ macro_rules! division_operator {
       #[inline]
       #[track_caller]
       fn $assign_method(&mut self, rhs: &Self) {
-        if let Some(acc) = self.repr.inline_mut(Token::new()) {
-          acc.$assign_fn(
-            rhs.repr.inline(Token::new()),
-            Self::BITS,
-            $crate::int::AssignMode::Forward,
-            Token::with_heap(R::HEAP),
-          );
-        }
+        self.repr.array_mut(Token::new()).$assign_fn(
+          rhs.repr.inline(Token::new()),
+          Self::BITS,
+          $crate::int::AssignMode::Forward,
+          Token::with_heap(R::HEAP),
+        );
       }
     }
   };
@@ -2532,13 +2550,14 @@ impl<B: FitsBits<R>, R: IntRepr> Neg for Int<B, R> {
   #[inline]
   #[track_caller]
   fn neg(mut self) -> Self {
-    if const { R::HEAP }
-      && let Some(acc) = self.repr.inline_mut(Token::new())
-    {
-      acc.forward_neg_assign(Self::BITS, Token::new());
-      return self;
-    }
-    -&self
+    in_place_heap!(
+      R,
+      self,
+      |acc| {
+        acc.forward_neg_assign(Self::BITS, Token::new());
+      },
+      -&self
+    )
   }
 }
 

@@ -503,9 +503,11 @@ macro_rules! fixed_bits_shift_operator {
     impl<B: FitsBits<R>, R: UintReprMut> $assign<u32> for FixedBits<B, R> {
       #[inline]
       fn $assign_method(&mut self, rhs: u32) {
-        if let Some(acc) = self.uint.repr.inline_mut(Token::new()) {
-          acc.$assign_row(rhs, B::U32, Token::new());
-        }
+        self
+          .uint
+          .repr
+          .array_mut(Token::new())
+          .$assign_row(rhs, B::U32, Token::new());
       }
     }
 
