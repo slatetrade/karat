@@ -71,7 +71,7 @@ macro_rules! to_integers {
   ($($to:ident $int:ident)+) => {$(
     #[inline]
     fn $to(&self) -> Option<$int> {
-      BinaryFloat::to_int_checked(self)
+      BinaryFloat::checked_to_int(self)
     }
   )+};
 }
@@ -187,7 +187,7 @@ macro_rules! as_natives {
   )+};
 }
 
-as_natives!(to_int_saturating: u8 u16 u32 u64 u128 usize i8 i16 i32 i64 i128 isize);
+as_natives!(saturating_to_int: u8 u16 u32 u64 u128 usize i8 i16 i32 i64 i128 isize);
 as_natives!(to_f32: f32);
 as_natives!(to_f64: f64);
 

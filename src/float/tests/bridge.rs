@@ -1423,9 +1423,9 @@ fn check_out_of_float<T, F>(
       "trait checked_from_float {model:?} {bits:#x}"
     );
     assert_eq!(
-      BinaryFloat::to_int_checked::<T>(&x).map(|v| to_big(&v)),
+      BinaryFloat::checked_to_int::<T>(&x).map(|v| to_big(&v)),
       exp_chk,
-      "to_int_checked {model:?} {bits:#x}"
+      "checked_to_int {model:?} {bits:#x}"
     );
     assert_eq!(
       to_big(&(inherent.saturating)(x)),
@@ -1438,14 +1438,14 @@ fn check_out_of_float<T, F>(
       "trait saturating_from_float {model:?} {bits:#x}"
     );
     assert_eq!(
-      to_big(&BinaryFloat::to_int_saturating::<T>(&x)),
+      to_big(&BinaryFloat::saturating_to_int::<T>(&x)),
       exp_sat,
-      "to_int_saturating {model:?} {bits:#x}"
+      "saturating_to_int {model:?} {bits:#x}"
     );
     if let Some(ref exp_val) = exp_chk {
       assert_eq!(to_big(&(inherent.strict)(x)), *exp_val);
       assert_eq!(to_big(&T::strict_from_float(x)), *exp_val);
-      assert_eq!(to_big(&BinaryFloat::to_int_strict::<T>(&x)), *exp_val);
+      assert_eq!(to_big(&BinaryFloat::strict_to_int::<T>(&x)), *exp_val);
     }
 
     if let Some(ref c) = const_f128 {
@@ -1595,9 +1595,9 @@ fn check_table_row<T, F>(
   );
   let exp_chk = expected_modes[1].clone().ok();
   assert_eq!(
-    BinaryFloat::to_int_checked::<T>(&x).map(|v| to_big(&v)),
+    BinaryFloat::checked_to_int::<T>(&x).map(|v| to_big(&v)),
     exp_chk,
-    "{label} to_int_checked"
+    "{label} checked_to_int"
   );
 }
 
@@ -1613,9 +1613,9 @@ fn check_f80_into_i65536() {
     assert_eq!(Int::<U65536>::round_from_float(x, mode), Ok(expected));
   }
   assert_eq!(Int::<U65536>::exact_from_float(x), Ok(expected));
-  assert_eq!(x.to_int_checked::<Int<U65536>>(), Some(expected));
-  assert_eq!(x.to_int_saturating::<Int<U65536>>(), expected);
-  assert_eq!(x.to_int_strict::<Int<U65536>>(), expected);
+  assert_eq!(x.checked_to_int::<Int<U65536>>(), Some(expected));
+  assert_eq!(x.saturating_to_int::<Int<U65536>>(), expected);
+  assert_eq!(x.strict_to_int::<Int<U65536>>(), expected);
 }
 
 #[test]
@@ -1628,11 +1628,11 @@ fn out_of_floats_tables() {
   // Also exercise inherent `Float::to_int_*` directly on a `Float` value.
   let f16_5_5 = aliases::f16::from_bits(0x4580);
   assert_eq!(
-    f16_5_5.to_int_checked::<Uint<U3>>(),
+    f16_5_5.checked_to_int::<Uint<U3>>(),
     Some(Uint::<U3>::new(5))
   );
-  assert_eq!(f16_5_5.to_int_saturating::<Uint<U3>>(), Uint::<U3>::new(5));
-  assert_eq!(f16_5_5.to_int_strict::<Uint<U3>>(), Uint::<U3>::new(5));
+  assert_eq!(f16_5_5.saturating_to_int::<Uint<U3>>(), Uint::<U3>::new(5));
+  assert_eq!(f16_5_5.strict_to_int::<Uint<U3>>(), Uint::<U3>::new(5));
 
   // Narrow-format table rows across all eight rounding modes and `exact_from_float`.
   check_table_row::<Uint<U3>, _>(

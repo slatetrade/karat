@@ -1,5 +1,5 @@
 //! Tests for converting [`Float`](crate::Float), `f32` and `f64` into the twelve native integers
-//! (`to_int_checked`, `to_int_saturating` and `to_int_strict`).
+//! (`checked_to_int`, `saturating_to_int` and `strict_to_int`).
 
 use core::fmt::Debug;
 
@@ -156,27 +156,27 @@ where
     };
 
     assert_eq!(
-      x.to_int_saturating::<I>(),
+      x.saturating_to_int::<I>(),
       exp_sat,
-      "to_int_saturating {model:?} bits={bits:#x}"
+      "saturating_to_int {model:?} bits={bits:#x}"
     );
     assert_eq!(
-      x.to_int_checked::<I>(),
+      x.checked_to_int::<I>(),
       exp_chk,
-      "to_int_checked {model:?} bits={bits:#x}"
+      "checked_to_int {model:?} bits={bits:#x}"
     );
     assert_eq!(
-      <Float<E, M, C, R> as BinaryFloat>::to_int_saturating::<I>(&x),
+      <Float<E, M, C, R> as BinaryFloat>::saturating_to_int::<I>(&x),
       exp_sat
     );
     assert_eq!(
-      <Float<E, M, C, R> as BinaryFloat>::to_int_checked::<I>(&x),
+      <Float<E, M, C, R> as BinaryFloat>::checked_to_int::<I>(&x),
       exp_chk
     );
     if let Some(expected) = exp_chk {
-      assert_eq!(x.to_int_strict::<I>(), expected);
+      assert_eq!(x.strict_to_int::<I>(), expected);
       assert_eq!(
-        <Float<E, M, C, R> as BinaryFloat>::to_int_strict::<I>(&x),
+        <Float<E, M, C, R> as BinaryFloat>::strict_to_int::<I>(&x),
         expected
       );
     }
@@ -317,10 +317,10 @@ fn check_f32_into<I: NativeTarget>(patterns: &[u128]) {
       None
     };
 
-    assert_eq!(BinaryFloat::to_int_saturating::<I>(&x), exp_sat);
-    assert_eq!(BinaryFloat::to_int_checked::<I>(&x), exp_chk);
+    assert_eq!(BinaryFloat::saturating_to_int::<I>(&x), exp_sat);
+    assert_eq!(BinaryFloat::checked_to_int::<I>(&x), exp_chk);
     if let Some(expected) = exp_chk {
-      assert_eq!(BinaryFloat::to_int_strict::<I>(&x), expected);
+      assert_eq!(BinaryFloat::strict_to_int::<I>(&x), expected);
     }
   }
 }
@@ -336,10 +336,10 @@ fn check_f64_into<I: NativeTarget>(patterns: &[u128]) {
       None
     };
 
-    assert_eq!(BinaryFloat::to_int_saturating::<I>(&x), exp_sat);
-    assert_eq!(BinaryFloat::to_int_checked::<I>(&x), exp_chk);
+    assert_eq!(BinaryFloat::saturating_to_int::<I>(&x), exp_sat);
+    assert_eq!(BinaryFloat::checked_to_int::<I>(&x), exp_chk);
     if let Some(expected) = exp_chk {
-      assert_eq!(BinaryFloat::to_int_strict::<I>(&x), expected);
+      assert_eq!(BinaryFloat::strict_to_int::<I>(&x), expected);
     }
   }
 }
@@ -435,18 +435,18 @@ where
     let x = Float::<E, M, C, R>::from_bits(R::from_u128(bits));
     let (exp_chk, exp_sat) = model_truncate_into::<I>(model, bits);
 
-    let got_chk = x.to_int_checked::<I>();
-    let got_sat = x.to_int_saturating::<I>();
+    let got_chk = x.checked_to_int::<I>();
+    let got_sat = x.saturating_to_int::<I>();
     assert_eq!(
       got_chk, exp_chk,
-      "wide to_int_checked {model:?} bits={bits:#x}"
+      "wide checked_to_int {model:?} bits={bits:#x}"
     );
     assert_eq!(
       got_sat, exp_sat,
-      "wide to_int_saturating {model:?} bits={bits:#x}"
+      "wide saturating_to_int {model:?} bits={bits:#x}"
     );
     if let Some(expected) = exp_chk {
-      assert_eq!(x.to_int_strict::<I>(), expected);
+      assert_eq!(x.strict_to_int::<I>(), expected);
     }
 
     let (class, _) = model.decode(bits);
@@ -558,13 +558,13 @@ fn integer_conversion_table_rows() {
       let xa = <$arr>::from_bits(<$arr_repr as StoragePattern>::from_u128($bits));
       let exp_chk: Option<$int> = $chk;
       let exp_sat: $int = $sat;
-      assert_eq!(x.to_int_checked::<$int>(), exp_chk);
-      assert_eq!(xa.to_int_checked::<$int>(), exp_chk);
-      assert_eq!(x.to_int_saturating::<$int>(), exp_sat);
-      assert_eq!(xa.to_int_saturating::<$int>(), exp_sat);
+      assert_eq!(x.checked_to_int::<$int>(), exp_chk);
+      assert_eq!(xa.checked_to_int::<$int>(), exp_chk);
+      assert_eq!(x.saturating_to_int::<$int>(), exp_sat);
+      assert_eq!(xa.saturating_to_int::<$int>(), exp_sat);
       if let Some(v) = exp_chk {
-        assert_eq!(x.to_int_strict::<$int>(), v);
-        assert_eq!(xa.to_int_strict::<$int>(), v);
+        assert_eq!(x.strict_to_int::<$int>(), v);
+        assert_eq!(xa.strict_to_int::<$int>(), v);
       }
     }};
   }
@@ -717,53 +717,53 @@ fn integer_conversion_table_rows() {
 
 fn assert_strict_panic<F: FnOnce()>(f: F) {
   let result = panic::catch_unwind(panic::AssertUnwindSafe(f));
-  let err = result.expect_err("to_int_strict on unrepresentable float must panic");
+  let err = result.expect_err("strict_to_int on unrepresentable float must panic");
   let msg = err
     .downcast_ref::<&'static str>()
     .copied()
-    .expect("to_int_strict panic payload must be &'static str");
+    .expect("strict_to_int panic payload must be &'static str");
   assert_eq!(msg, PANIC_MESSAGE);
 }
 
 #[test]
-fn to_int_strict_panics_with_expected_message() {
+fn strict_to_int_panics_with_expected_message() {
   // Inherent on `Float`: NaN, +inf, -inf, x87 unnormal, above range, below range.
   assert_strict_panic(|| {
-    let _ = aliases::f16::NAN.to_int_strict::<i32>();
+    let _ = aliases::f16::NAN.strict_to_int::<i32>();
   });
   assert_strict_panic(|| {
-    let _ = aliases::f16::INFINITY.to_int_strict::<u16>();
+    let _ = aliases::f16::INFINITY.strict_to_int::<u16>();
   });
   assert_strict_panic(|| {
-    let _ = aliases::f16::NEG_INFINITY.to_int_strict::<i16>();
+    let _ = aliases::f16::NEG_INFINITY.strict_to_int::<i16>();
   });
   assert_strict_panic(|| {
-    let _ = f80::from_bits(0xbfff_0000_0000_0000_0000).to_int_strict::<i8>();
+    let _ = f80::from_bits(0xbfff_0000_0000_0000_0000).strict_to_int::<i8>();
   });
   assert_strict_panic(|| {
-    let _ = aliases::f16::from_bits(0x5c00).to_int_strict::<u8>(); // 256 -> u8
+    let _ = aliases::f16::from_bits(0x5c00).strict_to_int::<u8>(); // 256 -> u8
   });
   assert_strict_panic(|| {
-    let _ = aliases::f16::from_bits(0xd808).to_int_strict::<i8>(); // -129 -> i8
+    let _ = aliases::f16::from_bits(0xd808).strict_to_int::<i8>(); // -129 -> i8
   });
   assert_strict_panic(|| {
-    let _ = aliases::f16::NEG_ONE.to_int_strict::<u8>(); // -1 -> u8
+    let _ = aliases::f16::NEG_ONE.strict_to_int::<u8>(); // -1 -> u8
   });
 
   // Through `BinaryFloat` on `f32`: NaN, +inf, -inf, above range, below range.
   assert_strict_panic(|| {
-    let _ = BinaryFloat::to_int_strict::<i32>(&f32::NAN);
+    let _ = BinaryFloat::strict_to_int::<i32>(&f32::NAN);
   });
   assert_strict_panic(|| {
-    let _ = BinaryFloat::to_int_strict::<u32>(&f32::INFINITY);
+    let _ = BinaryFloat::strict_to_int::<u32>(&f32::INFINITY);
   });
   assert_strict_panic(|| {
-    let _ = BinaryFloat::to_int_strict::<i32>(&f32::NEG_INFINITY);
+    let _ = BinaryFloat::strict_to_int::<i32>(&f32::NEG_INFINITY);
   });
   assert_strict_panic(|| {
-    let _ = BinaryFloat::to_int_strict::<u8>(&256.0_f32);
+    let _ = BinaryFloat::strict_to_int::<u8>(&256.0_f32);
   });
   assert_strict_panic(|| {
-    let _ = BinaryFloat::to_int_strict::<i8>(&(-129.0_f32));
+    let _ = BinaryFloat::strict_to_int::<i8>(&(-129.0_f32));
   });
 }

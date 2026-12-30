@@ -579,7 +579,7 @@ pub trait IntegerFloat: Sealed + Sized + FloatSource + IntFromFloat {
   #[must_use]
   #[inline]
   fn checked_from_float<S: BinaryFloat>(value: S) -> Option<Self> {
-    value.to_int_checked()
+    value.checked_to_int()
   }
 
   /// Converts `value`, a float of any format, truncated toward zero, or the bound of the range of
@@ -588,7 +588,7 @@ pub trait IntegerFloat: Sealed + Sized + FloatSource + IntFromFloat {
   #[must_use]
   #[inline]
   fn saturating_from_float<S: BinaryFloat>(value: S) -> Self {
-    value.to_int_saturating()
+    value.saturating_to_int()
   }
 
   /// Converts `value`, a float of any format, truncated toward zero.
@@ -601,7 +601,7 @@ pub trait IntegerFloat: Sealed + Sized + FloatSource + IntFromFloat {
   #[inline]
   #[track_caller]
   fn strict_from_float<S: BinaryFloat>(value: S) -> Self {
-    value.to_int_strict()
+    value.strict_to_int()
   }
 
   /// Converts `value`, a float of any format, rounded to an integer with `mode`; a negative value
@@ -760,7 +760,7 @@ macro_rules! float_inherent_generic {
     impl<B: FitsBits<R>, R: $repr> $integer<B, R> {
       /// Converts `value`, a float of any format, truncated toward zero, or returns `None` if it
       /// is NaN or an infinity, or if the truncated value is outside the range of `Bits` bits. It
-      /// is [`to_int_checked`](crate::BinaryFloat::to_int_checked), called on the integer. It is
+      /// is [`checked_to_int`](crate::BinaryFloat::checked_to_int), called on the integer. It is
       /// generic, so it is not `const`: [`checked_from_f128`](Self::checked_from_f128) is.
       #[must_use]
       #[inline]
@@ -771,7 +771,7 @@ macro_rules! float_inherent_generic {
       /// Converts `value`, a float of any format, truncated toward zero, or the bound of the range
       /// of `Bits` bits that it passes: `MAX` above the range and for positive infinity, `MIN`
       /// below it and for negative infinity, and zero for NaN. It is
-      /// [`to_int_saturating`](crate::BinaryFloat::to_int_saturating), called on the integer. It
+      /// [`saturating_to_int`](crate::BinaryFloat::saturating_to_int), called on the integer. It
       /// is generic, so it is not `const`:
       /// [`saturating_from_f128`](Self::saturating_from_f128) is.
       #[must_use]
@@ -782,7 +782,7 @@ macro_rules! float_inherent_generic {
 
       /// Converts `value`, a float of any format, truncated toward zero, as
       /// [`checked_from_float`](Self::checked_from_float) does. It is
-      /// [`to_int_strict`](crate::BinaryFloat::to_int_strict), called on the integer. It is
+      /// [`strict_to_int`](crate::BinaryFloat::strict_to_int), called on the integer. It is
       /// generic, so it is not `const`: [`strict_from_f128`](Self::strict_from_f128) is.
       ///
       /// # Panics
