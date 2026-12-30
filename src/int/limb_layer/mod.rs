@@ -6277,72 +6277,6 @@ macro_rules! limb_layer {
       overflowing_mul_into::<N, ZEROED>(product, lhs, rhs, la, lb)
     }
 
-    /// The working space that the steps of a fold of products share: no block until a step's
-    /// working space spills to the heap, and from then on one block of
-    /// `overflowing_mul_bound(N, THRESHOLDS)` limbs for a storage of `N` limbs, in which every
-    /// later step computes. Dropping it frees the block, which the `zeroize` feature zeroes first.
-    #[derive(Default)]
-    pub struct ProductWork {
-      /// The block, empty until a step takes it.
-      #[cfg(any(feature = "std", feature = "alloc"))]
-      block: $crate::int::work::WorkBuf<Limb>,
-    }
-
-    /// `lhs * rhs` modulo `2^(B * N)`, and whether the product is `2^(B * N)` or more, as
-    /// `overflowing_mul_at` gives them, as a step of a fold of products whose steps share `work`.
-    /// The first step that would take a heap block of its own takes the block of `work` instead,
-    /// of `overflowing_mul_bound(N, THRESHOLDS)` limbs, which holds the need of any two values of
-    /// the width, and every later step computes in that block: a fold allocates at most one. Where
-    /// no allocation holds that block, a step that would spill computes as the const shell does.
-    pub(crate) fn overflowing_mul_in_fold<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      place: Work,
-      work: &mut ProductWork,
-    ) -> ([Limb; N], bool) {
-      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
-      overflowing_mul_sized_in_fold(lhs, rhs, la, lb, place, work)
-    }
-
-    /// `overflowing_mul_in_fold` for a caller that knows `la` and `lb`, the significant limbs of
-    /// `lhs` and `rhs`.
-    fn overflowing_mul_sized_in_fold<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      la: usize,
-      lb: usize,
-      place: Work,
-      work: &mut ProductWork,
-    ) -> ([Limb; N], bool) {
-      #[cfg(any(feature = "std", feature = "alloc"))]
-      if place.is_heap() && const { spills(overflowing_mul_fast_arrays(N), N) } {
-        if work.block.is_empty() {
-          // A step that multiplies by rows or in the local buffer takes no block.
-          if smaller(la, lb) < THRESHOLDS.karatsuba
-            || overflowing_mul_need(la, lb, N, THRESHOLDS) <= SPILL_LIMBS
-          {
-            return overflowing_mul_sized_at(lhs, rhs, la, lb, place);
-          }
-          let bound = overflowing_mul_bound(N, THRESHOLDS);
-          if !fits_allocation(bound, isize::MAX as usize) {
-            return overflowing_mul(lhs, rhs);
-          }
-          work.block = $crate::int::work::WorkBuf::new($crate::std::vec![0; bound]);
-        }
-        // The body takes operands of one limb or more, and a zero operand gives zero.
-        if la == 0 || lb == 0 {
-          return ([0; N], false);
-        }
-        let mut product = [0; N];
-        let overflow =
-          overflowing_mul_in_into(&mut product, lhs, rhs, la, lb, &mut work.block, THRESHOLDS);
-        return (product, overflow);
-      }
-      #[cfg(not(any(feature = "std", feature = "alloc")))]
-      let _ = work;
-      overflowing_mul_sized_at(lhs, rhs, la, lb, place)
-    }
-
     /// `lhs * rhs` modulo `2^(B * N)`. Requires the product to be representable.
     pub(crate) const fn mul<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> [Limb; N] {
       let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
@@ -10879,20 +10813,6 @@ macro_rules! limb_layer {
       (raw, overflow)
     }
 
-    /// `lhs * rhs` modulo `2^bits`, and whether the product is `2^bits` or more, as a step of a
-    /// fold of products whose steps share `work`, as `overflowing_mul_in_fold` computes it.
-    /// Requires `bits <= B * N` and both values below `2^bits`.
-    pub(crate) fn overflowing_mul_bits_in_fold<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-      place: Work,
-      work: &mut ProductWork,
-    ) -> ([Limb; N], bool) {
-      let (raw, overflow) = overflowing_mul_in_fold(lhs, rhs, place, work);
-      (zero_extend(&raw, bits), overflow || !fits_bits(&raw, bits))
-    }
-
     /// The limbs of a storage from which the checked products and powers of both layers ask the bit
     /// lengths of their operands before they multiply: in a shorter storage the product costs less
     /// than the question.
@@ -10948,29 +10868,6 @@ macro_rules! limb_layer {
         return None;
       }
       let (product, overflow) = overflowing_mul_sized_at(lhs, rhs, la, lb, place);
-      if overflow || !fits_bits(&product, bits) {
-        None
-      } else {
-        Some(product)
-      }
-    }
-
-    /// `lhs * rhs` if it is below `2^bits`, or `None` otherwise, as a step of a fold of products
-    /// whose steps share `work`, as `overflowing_mul_in_fold` computes it: a step takes no block
-    /// where the bit lengths of the operands prove its overflow. Requires `bits <= B * N` and both
-    /// values below `2^bits`.
-    pub(crate) fn checked_mul_bits_in_fold<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-      place: Work,
-      work: &mut ProductWork,
-    ) -> Option<[Limb; N]> {
-      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
-      if mul_overflows_by_length(lhs, rhs, la, lb, bits) {
-        return None;
-      }
-      let (product, overflow) = overflowing_mul_sized_in_fold(lhs, rhs, la, lb, place, work);
       if overflow || !fits_bits(&product, bits) {
         None
       } else {
@@ -25188,23 +25085,6 @@ macro_rules! limb_layer {
       (out, flag)
     }
 
-    /// `lhs * rhs` wrapped to `bits` bits, and whether the product is outside the range of `bits`
-    /// bits, as a step of a fold of products whose steps share `work`: the product of the
-    /// magnitudes is the lower layer's `overflowing_mul_in_fold`. Requires `bits <= B * N` and both
-    /// values within that range.
-    pub(crate) fn overflowing_mul_bits_in_fold<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-      place: Work,
-      work: &mut $unsigned::ProductWork,
-    ) -> ([Limb; N], bool) {
-      let negative = is_negative(lhs) != is_negative(rhs);
-      let (magnitude, carried) =
-        $unsigned::overflowing_mul_in_fold(&unsigned_abs(lhs), &unsigned_abs(rhs), place, work);
-      finish_bits(magnitude, carried, negative, bits)
-    }
-
     /// The bits of `value` below the copies of its sign: `m` for a value from `2^(m - 1)` to
     /// `2^m - 1` and for one from `-2^m` to `-2^(m - 1) - 1`, and none for 0 and -1. Requires them
     /// to be fewer than `2^32`, as they are in every value of a width.
@@ -25267,26 +25147,6 @@ macro_rules! limb_layer {
         return None;
       }
       match overflowing_mul_bits_at(lhs, rhs, bits, place) {
-        (product, false) => Some(product),
-        (_, true) => None,
-      }
-    }
-
-    /// `lhs * rhs` if it is within the range of `bits` bits, or `None` otherwise, as a step of a
-    /// fold of products whose steps share `work`, as [`overflowing_mul_bits_in_fold`] computes it:
-    /// a step takes no block where the bit lengths of the operands prove its overflow. Requires
-    /// `bits <= B * N` and both values within that range.
-    pub(crate) fn checked_mul_bits_in_fold<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-      place: Work,
-      work: &mut $unsigned::ProductWork,
-    ) -> Option<[Limb; N]> {
-      if mul_overflows_by_length(lhs, rhs, bits) {
-        return None;
-      }
-      match overflowing_mul_bits_in_fold(lhs, rhs, bits, place, work) {
         (product, false) => Some(product),
         (_, true) => None,
       }
