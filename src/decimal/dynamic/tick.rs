@@ -95,7 +95,7 @@ const fn is_multiple_u128(
 
 /// Single-round tick quantization for wide `u32` limb storages.
 #[inline]
-const fn quantize_b32<const N: usize, const N2: usize>(
+const fn quantize_b32<const N: usize>(
   signed: bool,
   value: (&[u32; N], i32),
   step: (&[u32; N], i32),
@@ -118,7 +118,7 @@ const fn quantize_b32<const N: usize, const N2: usize>(
     *a_limbs
   };
   let shift = s_scale as i64 - a_scale as i64;
-  let q_mag = match quotient_raw_b32::<N, N2>(
+  let q_mag = match quotient_raw_b32::<N>(
     a_neg,
     (&a_mag, s_limbs),
     shift,
@@ -147,7 +147,7 @@ const fn quantize_b32<const N: usize, const N2: usize>(
 
 /// Exact positive-step divisibility test for wide `u32` limb storages (no heap allocation).
 #[inline]
-const fn is_multiple_b32<const N: usize, const N2: usize>(
+const fn is_multiple_b32<const N: usize>(
   signed: bool,
   value: (&[u32; N], i32),
   step: (&[u32; N], i32),
@@ -167,13 +167,13 @@ const fn is_multiple_b32<const N: usize, const N2: usize>(
   } else {
     *a_limbs
   };
-  let (rem, _) = rem_magnitude_b32::<N, N2>(&a_mag, a_scale, s_limbs, s_scale, max_digits);
+  let (rem, _) = rem_magnitude_b32::<N>(&a_mag, a_scale, s_limbs, s_scale, max_digits);
   int::unsigned::b32::is_zero(&rem)
 }
 
 /// Single-round tick quantization for wide `u64` limb storages.
 #[inline]
-const fn quantize_b64<const N: usize, const N2: usize>(
+const fn quantize_b64<const N: usize>(
   signed: bool,
   value: (&[u64; N], i32),
   step: (&[u64; N], i32),
@@ -196,7 +196,7 @@ const fn quantize_b64<const N: usize, const N2: usize>(
     *a_limbs
   };
   let shift = s_scale as i64 - a_scale as i64;
-  let q_mag = match quotient_raw_b64::<N, N2>(
+  let q_mag = match quotient_raw_b64::<N>(
     a_neg,
     (&a_mag, s_limbs),
     shift,
@@ -225,7 +225,7 @@ const fn quantize_b64<const N: usize, const N2: usize>(
 
 /// Exact positive-step divisibility test for wide `u64` limb storages (no heap allocation).
 #[inline]
-const fn is_multiple_b64<const N: usize, const N2: usize>(
+const fn is_multiple_b64<const N: usize>(
   signed: bool,
   value: (&[u64; N], i32),
   step: (&[u64; N], i32),
@@ -245,7 +245,7 @@ const fn is_multiple_b64<const N: usize, const N2: usize>(
   } else {
     *a_limbs
   };
-  let (rem, _) = rem_magnitude_b64::<N, N2>(&a_mag, a_scale, s_limbs, s_scale, max_digits);
+  let (rem, _) = rem_magnitude_b64::<N>(&a_mag, a_scale, s_limbs, s_scale, max_digits);
   int::unsigned::b64::is_zero(&rem)
 }
 
@@ -324,35 +324,35 @@ macro_rules! impl_array_tick {
     $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
     $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
   )+) => {$(
-    impl_array_tick!(@row $bound, $sign, $int, $bits, $limb, $tier, $n, $n2, $cap);
+    impl_array_tick!(@row $bound, $sign, $int, $bits, $limb, $tier, $n, $cap);
   )+};
   (
     @row layout, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $n2:literal, $cap:ident
+    $n:literal, $cap:ident
   ) => {
     impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
     where
       B: FillsRepr<[$limb; $n]>,
       (D, U0): Layout<$int<B, [$limb; $n]>>,
     {
-      impl_array_tick!(@body $sign, $int, $bits, $limb, $tier, $n, $n2);
+      impl_array_tick!(@body $sign, $int, $bits, $limb, $tier, $n);
     }
   };
   (
     @row cap, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $n2:literal, $cap:ident
+    $n:literal, $cap:ident
   ) => {
     impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
     where
       B: FillsRepr<[$limb; $n]>,
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
     {
-      impl_array_tick!(@body $sign, $int, $bits, $limb, $tier, $n, $n2);
+      impl_array_tick!(@body $sign, $int, $bits, $limb, $tier, $n);
     }
   };
   (
     @body $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $n2:literal
+    $n:literal
   ) => {
     /// Rounds `self` once to a multiple of a strictly positive `step` under `mode`, returning
     /// the result at `step.scale()`.
@@ -367,7 +367,7 @@ macro_rules! impl_array_tick {
       mode: RoundingMode,
     ) -> Result<Self, DynamicDecimalError> {
       match impl_array_tick!(
-        @quantize $tier, $sign, $limb, $bits, $n, $n2,
+        @quantize $tier, $sign, $limb, $bits, $n,
         self.coefficient.as_limbs(), self.scale, step.coefficient.as_limbs(), step.scale,
         mode, Self::DIGITS, Self::MAX_MAG
       ) {
@@ -384,14 +384,14 @@ macro_rules! impl_array_tick {
     #[inline]
     pub const fn is_multiple_of(&self, step: &Self) -> bool {
       impl_array_tick!(
-        @is_multiple $tier, $sign, $limb, $bits, $n, $n2,
+        @is_multiple $tier, $sign, $limb, $bits, $n,
         self.coefficient.as_limbs(), self.scale, step.coefficient.as_limbs(), step.scale,
         Self::DIGITS
       )
     }
   };
   (
-    @quantize small, signed, u32, $bits:literal, $n:literal, $_n2:literal,
+    @quantize small, signed, u32, $bits:literal, $n:literal,
     $a:expr, $as:expr, $s:expr, $ss:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {{
     let (a_neg, a_mag) = load_signed_u32_small($a, $bits);
@@ -404,7 +404,7 @@ macro_rules! impl_array_tick {
     }
   }};
   (
-    @quantize small, unsigned, u32, $_bits:literal, $n:literal, $_n2:literal,
+    @quantize small, unsigned, u32, $_bits:literal, $n:literal,
     $a:expr, $as:expr, $s:expr, $ss:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {{
     let (a_neg, a_mag) = load_unsigned_u32_small($a);
@@ -417,7 +417,7 @@ macro_rules! impl_array_tick {
     }
   }};
   (
-    @quantize small, signed, u64, $bits:literal, $n:literal, $_n2:literal,
+    @quantize small, signed, u64, $bits:literal, $n:literal,
     $a:expr, $as:expr, $s:expr, $ss:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {{
     let (a_neg, a_mag) = load_signed_u64_small($a, $bits);
@@ -430,7 +430,7 @@ macro_rules! impl_array_tick {
     }
   }};
   (
-    @quantize small, unsigned, u64, $_bits:literal, $n:literal, $_n2:literal,
+    @quantize small, unsigned, u64, $_bits:literal, $n:literal,
     $a:expr, $as:expr, $s:expr, $ss:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {{
     let (a_neg, a_mag) = load_unsigned_u64_small($a);
@@ -443,10 +443,10 @@ macro_rules! impl_array_tick {
     }
   }};
   (
-    @quantize wide, $sign:ident, u32, $_bits:literal, $n:literal, $n2:literal,
+    @quantize wide, $sign:ident, u32, $_bits:literal, $n:literal,
     $a:expr, $as:expr, $s:expr, $ss:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {
-    quantize_b32::<$n, $n2>(
+    quantize_b32::<$n>(
       impl_array_tick!(@is_signed $sign),
       ($a, $as),
       ($s, $ss),
@@ -456,10 +456,10 @@ macro_rules! impl_array_tick {
     )
   };
   (
-    @quantize wide, $sign:ident, u64, $_bits:literal, $n:literal, $n2:literal,
+    @quantize wide, $sign:ident, u64, $_bits:literal, $n:literal,
     $a:expr, $as:expr, $s:expr, $ss:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {
-    quantize_b64::<$n, $n2>(
+    quantize_b64::<$n>(
       impl_array_tick!(@is_signed $sign),
       ($a, $as),
       ($s, $ss),
@@ -469,7 +469,7 @@ macro_rules! impl_array_tick {
     )
   };
   (
-    @is_multiple small, signed, u32, $bits:literal, $_n:literal, $_n2:literal,
+    @is_multiple small, signed, u32, $bits:literal, $_n:literal,
     $a:expr, $as:expr, $s:expr, $ss:expr, $digits:expr
   ) => {{
     let (a_neg, a_mag) = load_signed_u32_small($a, $bits);
@@ -477,7 +477,7 @@ macro_rules! impl_array_tick {
     is_multiple_u128((a_neg, a_mag, $as), (s_neg, s_mag, $ss), $digits)
   }};
   (
-    @is_multiple small, unsigned, u32, $_bits:literal, $_n:literal, $_n2:literal,
+    @is_multiple small, unsigned, u32, $_bits:literal, $_n:literal,
     $a:expr, $as:expr, $s:expr, $ss:expr, $digits:expr
   ) => {{
     let (a_neg, a_mag) = load_unsigned_u32_small($a);
@@ -485,7 +485,7 @@ macro_rules! impl_array_tick {
     is_multiple_u128((a_neg, a_mag, $as), (s_neg, s_mag, $ss), $digits)
   }};
   (
-    @is_multiple small, signed, u64, $bits:literal, $_n:literal, $_n2:literal,
+    @is_multiple small, signed, u64, $bits:literal, $_n:literal,
     $a:expr, $as:expr, $s:expr, $ss:expr, $digits:expr
   ) => {{
     let (a_neg, a_mag) = load_signed_u64_small($a, $bits);
@@ -493,7 +493,7 @@ macro_rules! impl_array_tick {
     is_multiple_u128((a_neg, a_mag, $as), (s_neg, s_mag, $ss), $digits)
   }};
   (
-    @is_multiple small, unsigned, u64, $_bits:literal, $_n:literal, $_n2:literal,
+    @is_multiple small, unsigned, u64, $_bits:literal, $_n:literal,
     $a:expr, $as:expr, $s:expr, $ss:expr, $digits:expr
   ) => {{
     let (a_neg, a_mag) = load_unsigned_u64_small($a);
@@ -501,10 +501,10 @@ macro_rules! impl_array_tick {
     is_multiple_u128((a_neg, a_mag, $as), (s_neg, s_mag, $ss), $digits)
   }};
   (
-    @is_multiple wide, $sign:ident, u32, $_bits:literal, $n:literal, $n2:literal,
+    @is_multiple wide, $sign:ident, u32, $_bits:literal, $n:literal,
     $a:expr, $as:expr, $s:expr, $ss:expr, $digits:expr
   ) => {
-    is_multiple_b32::<$n, $n2>(
+    is_multiple_b32::<$n>(
       impl_array_tick!(@is_signed $sign),
       ($a, $as),
       ($s, $ss),
@@ -512,10 +512,10 @@ macro_rules! impl_array_tick {
     )
   };
   (
-    @is_multiple wide, $sign:ident, u64, $_bits:literal, $n:literal, $n2:literal,
+    @is_multiple wide, $sign:ident, u64, $_bits:literal, $n:literal,
     $a:expr, $as:expr, $s:expr, $ss:expr, $digits:expr
   ) => {
-    is_multiple_b64::<$n, $n2>(
+    is_multiple_b64::<$n>(
       impl_array_tick!(@is_signed $sign),
       ($a, $as),
       ($s, $ss),
@@ -543,11 +543,11 @@ macro_rules! impl_heap_tick {
       $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
     )+
   ) => {$(
-    impl_heap_tick!(@row $pointer, [$cfg], $bound, $sign, $int, $bits, $limb, $tier, $n, $n2, $cap);
+    impl_heap_tick!(@row $pointer, [$cfg], $bound, $sign, $int, $bits, $limb, $tier, $n, $cap);
   )+};
   (
     @row $pointer:ident, [$cfg:meta], layout, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $n2:literal, $_cap:ident
+    $limb:ident, $tier:ident, $n:literal, $_cap:ident
   ) => {
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
     impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
@@ -555,12 +555,12 @@ macro_rules! impl_heap_tick {
       B: FillsRepr<[$limb; $n]>,
       (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
     {
-      impl_heap_tick!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n, $n2);
+      impl_heap_tick!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
     }
   };
   (
     @row $pointer:ident, [$cfg:meta], cap, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $n2:literal, $cap:ident
+    $limb:ident, $tier:ident, $n:literal, $cap:ident
   ) => {
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
     impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
@@ -568,12 +568,12 @@ macro_rules! impl_heap_tick {
       B: FillsRepr<[$limb; $n]>,
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
     {
-      impl_heap_tick!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n, $n2);
+      impl_heap_tick!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
     }
   };
   (
     @body $pointer:ident, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $n2:literal
+    $n:literal
   ) => {
     /// Rounds `self` once to a multiple of a strictly positive `step` under `mode`, allocating
     /// only on success.
@@ -591,7 +591,7 @@ macro_rules! impl_heap_tick {
       let a = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
       let s = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&step.coefficient);
       let (out, out_scale) = impl_array_tick!(
-        @quantize $tier, $sign, $limb, $bits, $n, $n2,
+        @quantize $tier, $sign, $limb, $bits, $n,
         a, self.scale, s, step.scale, mode, Self::DIGITS, Self::MAX_MAG
       )?;
       Ok(Self::from_valid_parts(
@@ -608,7 +608,7 @@ macro_rules! impl_heap_tick {
       let a = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
       let s = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&step.coefficient);
       impl_array_tick!(
-        @is_multiple $tier, $sign, $limb, $bits, $n, $n2,
+        @is_multiple $tier, $sign, $limb, $bits, $n,
         a, self.scale, s, step.scale, Self::DIGITS
       )
     }

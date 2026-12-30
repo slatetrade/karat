@@ -125,7 +125,7 @@ const fn div_sig_u128(
 
 /// Significant-digit division for wide `u32` limb storages.
 #[inline]
-const fn div_sig_b32<const N: usize, const N2: usize>(
+const fn div_sig_b32<const N: usize>(
   signed: bool,
   lhs: (&[u32; N], i32),
   rhs: (&[u32; N], i32),
@@ -162,11 +162,11 @@ const fn div_sig_b32<const N: usize, const N2: usize>(
   let order = order_ratio_b32::<N>(&a_mag, &b_mag);
   let k = p as i64 - 1 - order;
   let mut target_scale = a_scale as i64 - b_scale as i64 + k;
-  let mut q =
-    match quotient_raw_b32::<N, N2>(neg, (&a_mag, &b_mag), k, Some(mode), max_digits, max_mag) {
-      Ok(v) => v,
-      Err(err) => return Err(err),
-    };
+  let mut q = match quotient_raw_b32::<N>(neg, (&a_mag, &b_mag), k, Some(mode), max_digits, max_mag)
+  {
+    Ok(v) => v,
+    Err(err) => return Err(err),
+  };
   let ten_p = int::unsigned::b32::pow10::<N>(p);
   if matches!(int::unsigned::b32::cmp(&q, &ten_p), Ordering::Equal) {
     q = int::unsigned::b32::pow10::<N>(p - 1);
@@ -180,7 +180,7 @@ const fn div_sig_b32<const N: usize, const N2: usize>(
 
 /// Significant-digit division for wide `u64` limb storages.
 #[inline]
-const fn div_sig_b64<const N: usize, const N2: usize>(
+const fn div_sig_b64<const N: usize>(
   signed: bool,
   lhs: (&[u64; N], i32),
   rhs: (&[u64; N], i32),
@@ -217,11 +217,11 @@ const fn div_sig_b64<const N: usize, const N2: usize>(
   let order = order_ratio_b64::<N>(&a_mag, &b_mag);
   let k = p as i64 - 1 - order;
   let mut target_scale = a_scale as i64 - b_scale as i64 + k;
-  let mut q =
-    match quotient_raw_b64::<N, N2>(neg, (&a_mag, &b_mag), k, Some(mode), max_digits, max_mag) {
-      Ok(v) => v,
-      Err(err) => return Err(err),
-    };
+  let mut q = match quotient_raw_b64::<N>(neg, (&a_mag, &b_mag), k, Some(mode), max_digits, max_mag)
+  {
+    Ok(v) => v,
+    Err(err) => return Err(err),
+  };
   let ten_p = int::unsigned::b64::pow10::<N>(p);
   if matches!(int::unsigned::b64::cmp(&q, &ten_p), Ordering::Equal) {
     q = int::unsigned::b64::pow10::<N>(p - 1);
@@ -298,35 +298,35 @@ macro_rules! impl_array_sig {
     $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
     $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
   )+) => {$(
-    impl_array_sig!(@row $bound, $sign, $int, $bits, $limb, $tier, $n, $n2, $cap);
+    impl_array_sig!(@row $bound, $sign, $int, $bits, $limb, $tier, $n, $cap);
   )+};
   (
     @row layout, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $n2:literal, $_cap:ident
+    $n:literal, $_cap:ident
   ) => {
     impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
     where
       B: FillsRepr<[$limb; $n]>,
       (D, U0): Layout<$int<B, [$limb; $n]>>,
     {
-      impl_array_sig!(@body $sign, $int, $bits, $limb, $tier, $n, $n2);
+      impl_array_sig!(@body $sign, $int, $bits, $limb, $tier, $n);
     }
   };
   (
     @row cap, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $n2:literal, $cap:ident
+    $n:literal, $cap:ident
   ) => {
     impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
     where
       B: FillsRepr<[$limb; $n]>,
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
     {
-      impl_array_sig!(@body $sign, $int, $bits, $limb, $tier, $n, $n2);
+      impl_array_sig!(@body $sign, $int, $bits, $limb, $tier, $n);
     }
   };
   (
     @body $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $n2:literal
+    $n:literal
   ) => {
     /// Divides `self` by `rhs` and rounds once to precisely `digits` coefficient digits under
     /// `mode` (returning `0` at scale `0` when `self` is zero).
@@ -343,7 +343,7 @@ macro_rules! impl_array_sig {
       mode: RoundingMode,
     ) -> Result<Self, DynamicDecimalError> {
       match impl_array_sig!(
-        @div_sig $tier, $sign, $limb, $bits, $n, $n2,
+        @div_sig $tier, $sign, $limb, $bits, $n,
         self.coefficient.as_limbs(), self.scale, rhs.coefficient.as_limbs(), rhs.scale,
         digits, mode, Self::DIGITS, Self::MAX_MAG
       ) {
@@ -356,7 +356,7 @@ macro_rules! impl_array_sig {
     }
   };
   (
-    @div_sig small, signed, u32, $bits:literal, $n:literal, $_n2:literal,
+    @div_sig small, signed, u32, $bits:literal, $n:literal,
     $a:expr, $as:expr, $b:expr, $bs:expr, $p:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {{
     let (a_neg, a_mag) = load_signed_u32_small($a, $bits);
@@ -369,7 +369,7 @@ macro_rules! impl_array_sig {
     }
   }};
   (
-    @div_sig small, unsigned, u32, $_bits:literal, $n:literal, $_n2:literal,
+    @div_sig small, unsigned, u32, $_bits:literal, $n:literal,
     $a:expr, $as:expr, $b:expr, $bs:expr, $p:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {{
     let (a_neg, a_mag) = load_unsigned_u32_small($a);
@@ -382,7 +382,7 @@ macro_rules! impl_array_sig {
     }
   }};
   (
-    @div_sig small, signed, u64, $bits:literal, $n:literal, $_n2:literal,
+    @div_sig small, signed, u64, $bits:literal, $n:literal,
     $a:expr, $as:expr, $b:expr, $bs:expr, $p:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {{
     let (a_neg, a_mag) = load_signed_u64_small($a, $bits);
@@ -395,7 +395,7 @@ macro_rules! impl_array_sig {
     }
   }};
   (
-    @div_sig small, unsigned, u64, $_bits:literal, $n:literal, $_n2:literal,
+    @div_sig small, unsigned, u64, $_bits:literal, $n:literal,
     $a:expr, $as:expr, $b:expr, $bs:expr, $p:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {{
     let (a_neg, a_mag) = load_unsigned_u64_small($a);
@@ -408,10 +408,10 @@ macro_rules! impl_array_sig {
     }
   }};
   (
-    @div_sig wide, $sign:ident, u32, $_bits:literal, $n:literal, $n2:literal,
+    @div_sig wide, $sign:ident, u32, $_bits:literal, $n:literal,
     $a:expr, $as:expr, $b:expr, $bs:expr, $p:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {
-    div_sig_b32::<$n, $n2>(
+    div_sig_b32::<$n>(
       impl_array_sig!(@is_signed $sign),
       ($a, $as),
       ($b, $bs),
@@ -422,10 +422,10 @@ macro_rules! impl_array_sig {
     )
   };
   (
-    @div_sig wide, $sign:ident, u64, $_bits:literal, $n:literal, $n2:literal,
+    @div_sig wide, $sign:ident, u64, $_bits:literal, $n:literal,
     $a:expr, $as:expr, $b:expr, $bs:expr, $p:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {
-    div_sig_b64::<$n, $n2>(
+    div_sig_b64::<$n>(
       impl_array_sig!(@is_signed $sign),
       ($a, $as),
       ($b, $bs),
@@ -456,11 +456,11 @@ macro_rules! impl_heap_sig {
       $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
     )+
   ) => {$(
-    impl_heap_sig!(@row $pointer, [$cfg], $bound, $sign, $int, $bits, $limb, $tier, $n, $n2, $cap);
+    impl_heap_sig!(@row $pointer, [$cfg], $bound, $sign, $int, $bits, $limb, $tier, $n, $cap);
   )+};
   (
     @row $pointer:ident, [$cfg:meta], layout, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $n2:literal, $_cap:ident
+    $limb:ident, $tier:ident, $n:literal, $_cap:ident
   ) => {
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
     impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
@@ -468,12 +468,12 @@ macro_rules! impl_heap_sig {
       B: FillsRepr<[$limb; $n]>,
       (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
     {
-      impl_heap_sig!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n, $n2);
+      impl_heap_sig!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
     }
   };
   (
     @row $pointer:ident, [$cfg:meta], cap, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $n2:literal, $cap:ident
+    $limb:ident, $tier:ident, $n:literal, $cap:ident
   ) => {
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
     impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
@@ -481,12 +481,12 @@ macro_rules! impl_heap_sig {
       B: FillsRepr<[$limb; $n]>,
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
     {
-      impl_heap_sig!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n, $n2);
+      impl_heap_sig!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
     }
   };
   (
     @body $pointer:ident, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $n2:literal
+    $n:literal
   ) => {
     /// Divides `self` by `rhs` and rounds once to precisely `digits` coefficient digits under
     /// `mode`, allocating only on success.
@@ -505,7 +505,7 @@ macro_rules! impl_heap_sig {
       let a = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
       let b = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
       let (out, out_scale) = impl_array_sig!(
-        @div_sig $tier, $sign, $limb, $bits, $n, $n2,
+        @div_sig $tier, $sign, $limb, $bits, $n,
         a, self.scale, b, rhs.scale, digits, mode, Self::DIGITS, Self::MAX_MAG
       )?;
       Ok(Self::from_valid_parts(

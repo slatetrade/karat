@@ -113,34 +113,34 @@ macro_rules! impl_array_sum {
     $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
     $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
   )+) => {$(
-    impl_array_sum!(@row $bound, $sign, $int, $bits, $limb, $tier, $n, $n1, $cap);
+    impl_array_sum!(@row $bound, $sign, $int, $bits, $limb, $tier, $n, $cap);
   )+};
   (
     @row layout, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $n1:literal, $cap:ident
+    $n:literal, $cap:ident
   ) => {
     impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
     where
       B: FillsRepr<[$limb; $n]>,
       (D, U0): Layout<$int<B, [$limb; $n]>>,
     {
-      impl_array_sum!(@body $sign, $int, $bits, $limb, $tier, $n, $n1);
+      impl_array_sum!(@body $sign, $int, $bits, $limb, $tier, $n);
     }
   };
   (
     @row cap, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $n1:literal, $cap:ident
+    $n:literal, $cap:ident
   ) => {
     impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
     where
       B: FillsRepr<[$limb; $n]>,
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
     {
-      impl_array_sum!(@body $sign, $int, $bits, $limb, $tier, $n, $n1);
+      impl_array_sum!(@body $sign, $int, $bits, $limb, $tier, $n);
     }
   };
   (
-    @body $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident, $n:literal, $n1:literal
+    @body $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident, $n:literal
   ) => {
     /// Sums an iterator left to right at each prefix's finest scale, returning `0` at scale `0`
     /// for an empty iterator and stopping at the first failing prefix.
@@ -160,7 +160,7 @@ macro_rules! impl_array_sum {
       };
       let first = first.borrow();
       let (limbs, scale) = impl_array_sum!(
-        @fold_inline $tier, $sign, $limb, $bits, $n, $n1,
+        @fold_inline $tier, $sign, $limb, $bits, $n,
         first, iter, Self::DIGITS, Self::MAX_MAG
       )?;
       Ok(Self::from_valid_parts(
@@ -181,7 +181,7 @@ macro_rules! impl_array_sum {
     }
   };
   (
-    @fold_inline small, signed, u32, $bits:literal, $n:literal, $_n1:literal,
+    @fold_inline small, signed, u32, $bits:literal, $n:literal,
     $first:ident, $iter:ident, $digits:expr, $max_mag:expr
   ) => {{
     let (mut acc_neg, mut acc_mag) = load_signed_u32_small($first.coefficient.as_limbs(), $bits);
@@ -215,7 +215,7 @@ macro_rules! impl_array_sum {
     }
   }};
   (
-    @fold_inline small, unsigned, u32, $_bits:literal, $n:literal, $_n1:literal,
+    @fold_inline small, unsigned, u32, $_bits:literal, $n:literal,
     $first:ident, $iter:ident, $digits:expr, $max_mag:expr
   ) => {{
     let (mut acc_neg, mut acc_mag) = load_unsigned_u32_small($first.coefficient.as_limbs());
@@ -249,7 +249,7 @@ macro_rules! impl_array_sum {
     }
   }};
   (
-    @fold_inline small, signed, u64, $bits:literal, $n:literal, $_n1:literal,
+    @fold_inline small, signed, u64, $bits:literal, $n:literal,
     $first:ident, $iter:ident, $digits:expr, $max_mag:expr
   ) => {{
     let (mut acc_neg, mut acc_mag) = load_signed_u64_small($first.coefficient.as_limbs(), $bits);
@@ -283,7 +283,7 @@ macro_rules! impl_array_sum {
     }
   }};
   (
-    @fold_inline small, unsigned, u64, $_bits:literal, $n:literal, $_n1:literal,
+    @fold_inline small, unsigned, u64, $_bits:literal, $n:literal,
     $first:ident, $iter:ident, $digits:expr, $max_mag:expr
   ) => {{
     let (mut acc_neg, mut acc_mag) = load_unsigned_u64_small($first.coefficient.as_limbs());
@@ -317,7 +317,7 @@ macro_rules! impl_array_sum {
     }
   }};
   (
-    @fold_inline wide, $sign:ident, u32, $_bits:literal, $n:literal, $n1:literal,
+    @fold_inline wide, $sign:ident, u32, $_bits:literal, $n:literal,
     $first:ident, $iter:ident, $digits:expr, $max_mag:expr
   ) => {{
     let mut acc_limbs = *$first.coefficient.as_limbs();
@@ -325,7 +325,7 @@ macro_rules! impl_array_sum {
     let mut err = None;
     for item in $iter {
       let rhs = item.borrow();
-      match combine_b32::<$n, $n1>(
+      match combine_b32::<$n>(
         impl_array_sum!(@is_signed $sign),
         (&acc_limbs, acc_scale),
         (rhs.coefficient.as_limbs(), rhs.scale),
@@ -349,7 +349,7 @@ macro_rules! impl_array_sum {
     }
   }};
   (
-    @fold_inline wide, $sign:ident, u64, $_bits:literal, $n:literal, $n1:literal,
+    @fold_inline wide, $sign:ident, u64, $_bits:literal, $n:literal,
     $first:ident, $iter:ident, $digits:expr, $max_mag:expr
   ) => {{
     let mut acc_limbs = *$first.coefficient.as_limbs();
@@ -357,7 +357,7 @@ macro_rules! impl_array_sum {
     let mut err = None;
     for item in $iter {
       let rhs = item.borrow();
-      match combine_b64::<$n, $n1>(
+      match combine_b64::<$n>(
         impl_array_sum!(@is_signed $sign),
         (&acc_limbs, acc_scale),
         (rhs.coefficient.as_limbs(), rhs.scale),
@@ -401,11 +401,11 @@ macro_rules! impl_heap_sum {
       $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
     )+
   ) => {$(
-    impl_heap_sum!(@row $pointer, [$cfg], $bound, $sign, $int, $bits, $limb, $tier, $n, $n1, $cap);
+    impl_heap_sum!(@row $pointer, [$cfg], $bound, $sign, $int, $bits, $limb, $tier, $n, $cap);
   )+};
   (
     @row $pointer:ident, [$cfg:meta], layout, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $n1:literal, $cap:ident
+    $limb:ident, $tier:ident, $n:literal, $cap:ident
   ) => {
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
     impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
@@ -413,12 +413,12 @@ macro_rules! impl_heap_sum {
       B: FillsRepr<[$limb; $n]>,
       (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
     {
-      impl_heap_sum!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n, $n1);
+      impl_heap_sum!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
     }
   };
   (
     @row $pointer:ident, [$cfg:meta], cap, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $n1:literal, $cap:ident
+    $limb:ident, $tier:ident, $n:literal, $cap:ident
   ) => {
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
     impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
@@ -426,12 +426,12 @@ macro_rules! impl_heap_sum {
       B: FillsRepr<[$limb; $n]>,
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
     {
-      impl_heap_sum!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n, $n1);
+      impl_heap_sum!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
     }
   };
   (
     @body $pointer:ident, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $n1:literal
+    $n:literal
   ) => {
     /// Sums an iterator left to right with a single inline accumulator, allocating only the
     /// returned heap storage on success.
@@ -450,7 +450,7 @@ macro_rules! impl_heap_sum {
       };
       let first = first.borrow();
       let (limbs, scale) = impl_heap_sum!(
-        @fold_heap $pointer, $int, $tier, $sign, $limb, $bits, $n, $n1,
+        @fold_heap $pointer, $int, $tier, $sign, $limb, $bits, $n,
         first, iter, Self::DIGITS, Self::MAX_MAG
       )?;
       Ok(Self::from_valid_parts(
@@ -472,7 +472,7 @@ macro_rules! impl_heap_sum {
   };
   (
     @fold_heap $pointer:ident, $int:ident, small, signed, u32, $bits:literal, $n:literal,
-    $_n1:literal, $first:ident, $iter:ident, $digits:expr, $max_mag:expr
+    $first:ident, $iter:ident, $digits:expr, $max_mag:expr
   ) => {{
     let first_limbs =
       <$int<B, $pointer<[u32; $n]>> as ArrayInteger>::as_limbs(&$first.coefficient);
@@ -509,7 +509,7 @@ macro_rules! impl_heap_sum {
   }};
   (
     @fold_heap $pointer:ident, $int:ident, small, unsigned, u32, $_bits:literal, $n:literal,
-    $_n1:literal, $first:ident, $iter:ident, $digits:expr, $max_mag:expr
+    $first:ident, $iter:ident, $digits:expr, $max_mag:expr
   ) => {{
     let first_limbs =
       <$int<B, $pointer<[u32; $n]>> as ArrayInteger>::as_limbs(&$first.coefficient);
@@ -546,7 +546,7 @@ macro_rules! impl_heap_sum {
   }};
   (
     @fold_heap $pointer:ident, $int:ident, small, signed, u64, $bits:literal, $n:literal,
-    $_n1:literal, $first:ident, $iter:ident, $digits:expr, $max_mag:expr
+    $first:ident, $iter:ident, $digits:expr, $max_mag:expr
   ) => {{
     let first_limbs =
       <$int<B, $pointer<[u64; $n]>> as ArrayInteger>::as_limbs(&$first.coefficient);
@@ -583,7 +583,7 @@ macro_rules! impl_heap_sum {
   }};
   (
     @fold_heap $pointer:ident, $int:ident, small, unsigned, u64, $_bits:literal, $n:literal,
-    $_n1:literal, $first:ident, $iter:ident, $digits:expr, $max_mag:expr
+    $first:ident, $iter:ident, $digits:expr, $max_mag:expr
   ) => {{
     let first_limbs =
       <$int<B, $pointer<[u64; $n]>> as ArrayInteger>::as_limbs(&$first.coefficient);
@@ -620,7 +620,7 @@ macro_rules! impl_heap_sum {
   }};
   (
     @fold_heap $pointer:ident, $int:ident, wide, $sign:ident, u32, $_bits:literal, $n:literal,
-    $n1:literal, $first:ident, $iter:ident, $digits:expr, $max_mag:expr
+    $first:ident, $iter:ident, $digits:expr, $max_mag:expr
   ) => {{
     let mut acc_limbs =
       *<$int<B, $pointer<[u32; $n]>> as ArrayInteger>::as_limbs(&$first.coefficient);
@@ -629,7 +629,7 @@ macro_rules! impl_heap_sum {
     for item in $iter {
       let rhs = item.borrow();
       let rhs_limbs = <$int<B, $pointer<[u32; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
-      match combine_b32::<$n, $n1>(
+      match combine_b32::<$n>(
         impl_array_sum!(@is_signed $sign),
         (&acc_limbs, acc_scale),
         (rhs_limbs, rhs.scale),
@@ -654,7 +654,7 @@ macro_rules! impl_heap_sum {
   }};
   (
     @fold_heap $pointer:ident, $int:ident, wide, $sign:ident, u64, $_bits:literal, $n:literal,
-    $n1:literal, $first:ident, $iter:ident, $digits:expr, $max_mag:expr
+    $first:ident, $iter:ident, $digits:expr, $max_mag:expr
   ) => {{
     let mut acc_limbs =
       *<$int<B, $pointer<[u64; $n]>> as ArrayInteger>::as_limbs(&$first.coefficient);
@@ -663,7 +663,7 @@ macro_rules! impl_heap_sum {
     for item in $iter {
       let rhs = item.borrow();
       let rhs_limbs = <$int<B, $pointer<[u64; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
-      match combine_b64::<$n, $n1>(
+      match combine_b64::<$n>(
         impl_array_sum!(@is_signed $sign),
         (&acc_limbs, acc_scale),
         (rhs_limbs, rhs.scale),

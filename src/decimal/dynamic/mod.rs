@@ -34,6 +34,7 @@ mod grow;
 ))]
 mod heap;
 mod integer;
+mod lens;
 mod mul;
 mod ops;
 mod order;

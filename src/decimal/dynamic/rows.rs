@@ -1,8 +1,24 @@
-//! Row table for all validated fixed-width [`DynamicDecimal`](super::DynamicDecimal) storages.
+//! Row table and capacity proofs for validated fixed-width [`DynamicDecimal`](super::DynamicDecimal)
+//! storages.
 //!
 //! One macro lists every native storage and every full-width `u32` and `u64` limb array storage
 //! through 1024 bits, carrying concrete sign, integer wrapper, bit width, limb type, limb module,
 //! literal counts (`N`, `N + 1`, `2 * N`), capacity bound kind (`layout` vs `cap`), and digit cap.
+
+use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
+
+use crate::{
+  Int, Uint,
+  layout::{Layout, LayoutDigits},
+  width::Canonical,
+};
+
+/// Proves that `Self` is a valid decimal digit capacity for the fixed-width array or pointer
+/// storage `R` whose inline integer type is `A`, carrying its `u32` digit count.
+pub trait RowDigits<R, A> {
+  /// Maximum number of decimal digits in `|coefficient|`.
+  const DIGITS: u32;
+}
 
 macro_rules! dynamic_rows {
   (@natives $callback:ident) => {
@@ -133,5 +149,32 @@ macro_rules! dynamic_rows {
     }
   };
 }
+
+macro_rules! impl_row_digits {
+  ($(
+    $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
+    $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
+  )+) => {$(
+    impl_row_digits!(@row $bound, $int, $limb, $n, $cap);
+  )+};
+  (@row layout, $int:ident, $limb:ident, $n:literal, $_cap:ident) => {
+    impl<D, B, R> RowDigits<R, $int<B, [$limb; $n]>> for D
+    where
+      (D, U0): Layout<R>,
+    {
+      const DIGITS: u32 = <(D, U0) as LayoutDigits<R>>::DIGITS;
+    }
+  };
+  (@row cap, $int:ident, $limb:ident, $n:literal, $cap:ident) => {
+    impl<D, B, R> RowDigits<R, $int<B, [$limb; $n]>> for D
+    where
+      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
+    {
+      const DIGITS: u32 = D::U32;
+    }
+  };
+}
+
+dynamic_rows!(@arrays impl_row_digits);
 
 pub(crate) use dynamic_rows;

@@ -13,6 +13,7 @@ use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
 use super::{
   DynamicDecimal, DynamicDecimalError,
   div::{low_half_u32, low_half_u64, widen2_u32, widen2_u64},
+  lens::with_lens,
   rows::dynamic_rows,
   storage::{
     load_signed_u32_small, load_signed_u64_small, load_unsigned_u32_small, load_unsigned_u64_small,
@@ -192,7 +193,7 @@ const fn mod_product_b32<const N: usize, const N2: usize>(
 /// Computes `(remainder_magnitude, max(a_scale, b_scale))` for wide `u32` limb magnitudes with
 /// `b_mag != 0`.
 #[inline]
-pub(super) const fn rem_magnitude_b32<const N: usize, const N2: usize>(
+const fn rem_magnitude_b32_in<const N: usize, const N2: usize>(
   a_mag: &[u32; N],
   a_scale: i32,
   b_mag: &[u32; N],
@@ -245,6 +246,21 @@ pub(super) const fn rem_magnitude_b32<const N: usize, const N2: usize>(
     base = mod_product_b32::<N, N2>(&base, &base, b_mag);
   }
   (ans, u)
+}
+
+/// Computes `(remainder_magnitude, max(a_scale, b_scale))` for wide `u32` limb magnitudes with
+/// `b_mag != 0`.
+#[inline]
+pub(super) const fn rem_magnitude_b32<const N: usize>(
+  a_mag: &[u32; N],
+  a_scale: i32,
+  b_mag: &[u32; N],
+  b_scale: i32,
+  max_digits: u32,
+) -> ([u32; N], i32) {
+  with_lens!(u32, N, |K| rem_magnitude_b32_in::<N, { 2 * K }>(
+    a_mag, a_scale, b_mag, b_scale, max_digits,
+  ))
 }
 
 /// Remainder of `num % den` for `N`-limb `u64` arrays with nonzero `den`.
@@ -302,7 +318,7 @@ const fn mod_product_b64<const N: usize, const N2: usize>(
 /// Computes `(remainder_magnitude, max(a_scale, b_scale))` for wide `u64` limb magnitudes with
 /// `b_mag != 0`.
 #[inline]
-pub(super) const fn rem_magnitude_b64<const N: usize, const N2: usize>(
+const fn rem_magnitude_b64_in<const N: usize, const N2: usize>(
   a_mag: &[u64; N],
   a_scale: i32,
   b_mag: &[u64; N],
@@ -357,6 +373,21 @@ pub(super) const fn rem_magnitude_b64<const N: usize, const N2: usize>(
   (ans, u)
 }
 
+/// Computes `(remainder_magnitude, max(a_scale, b_scale))` for wide `u64` limb magnitudes with
+/// `b_mag != 0`.
+#[inline]
+pub(super) const fn rem_magnitude_b64<const N: usize>(
+  a_mag: &[u64; N],
+  a_scale: i32,
+  b_mag: &[u64; N],
+  b_scale: i32,
+  max_digits: u32,
+) -> ([u64; N], i32) {
+  with_lens!(u64, N, |K| rem_magnitude_b64_in::<N, { 2 * K }>(
+    a_mag, a_scale, b_mag, b_scale, max_digits,
+  ))
+}
+
 /// Full truncating remainder for `u128`-backed storages.
 #[inline]
 pub(super) const fn try_rem_u128(
@@ -376,7 +407,7 @@ pub(super) const fn try_rem_u128(
 
 /// Full truncating remainder for wide `u32` limb storages.
 #[inline]
-pub(super) const fn try_rem_b32<const N: usize, const N2: usize>(
+pub(super) const fn try_rem_b32<const N: usize>(
   signed: bool,
   lhs: (&[u32; N], i32),
   rhs: (&[u32; N], i32),
@@ -399,7 +430,7 @@ pub(super) const fn try_rem_b32<const N: usize, const N2: usize>(
   } else {
     *b_limbs
   };
-  let (rem, u) = rem_magnitude_b32::<N, N2>(&a_mag, a_scale, &b_mag, b_scale, max_digits);
+  let (rem, u) = rem_magnitude_b32::<N>(&a_mag, a_scale, &b_mag, b_scale, max_digits);
   let out_neg = if int::unsigned::b32::is_zero(&rem) {
     false
   } else {
@@ -410,7 +441,7 @@ pub(super) const fn try_rem_b32<const N: usize, const N2: usize>(
 
 /// Full truncating remainder for wide `u64` limb storages.
 #[inline]
-pub(super) const fn try_rem_b64<const N: usize, const N2: usize>(
+pub(super) const fn try_rem_b64<const N: usize>(
   signed: bool,
   lhs: (&[u64; N], i32),
   rhs: (&[u64; N], i32),
@@ -433,7 +464,7 @@ pub(super) const fn try_rem_b64<const N: usize, const N2: usize>(
   } else {
     *b_limbs
   };
-  let (rem, u) = rem_magnitude_b64::<N, N2>(&a_mag, a_scale, &b_mag, b_scale, max_digits);
+  let (rem, u) = rem_magnitude_b64::<N>(&a_mag, a_scale, &b_mag, b_scale, max_digits);
   let out_neg = if int::unsigned::b64::is_zero(&rem) {
     false
   } else {
@@ -506,34 +537,34 @@ macro_rules! impl_array_rem {
     $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
     $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
   )+) => {$(
-    impl_array_rem!(@row $bound, $sign, $int, $bits, $limb, $tier, $n, $n2, $cap);
+    impl_array_rem!(@row $bound, $sign, $int, $bits, $limb, $tier, $n, $cap);
   )+};
   (
     @row layout, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $n2:literal, $cap:ident
+    $n:literal, $cap:ident
   ) => {
     impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
     where
       B: FillsRepr<[$limb; $n]>,
       (D, U0): Layout<$int<B, [$limb; $n]>>,
     {
-      impl_array_rem!(@body $sign, $int, $bits, $limb, $tier, $n, $n2);
+      impl_array_rem!(@body $sign, $int, $bits, $limb, $tier, $n);
     }
   };
   (
     @row cap, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $n2:literal, $cap:ident
+    $n:literal, $cap:ident
   ) => {
     impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
     where
       B: FillsRepr<[$limb; $n]>,
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
     {
-      impl_array_rem!(@body $sign, $int, $bits, $limb, $tier, $n, $n2);
+      impl_array_rem!(@body $sign, $int, $bits, $limb, $tier, $n);
     }
   };
   (
-    @body $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident, $n:literal, $n2:literal
+    @body $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident, $n:literal
   ) => {
     /// Computes the exact truncating remainder `self % rhs` at `max(self.scale(), rhs.scale())`,
     /// carrying the sign of `self` when nonzero.
@@ -544,7 +575,7 @@ macro_rules! impl_array_rem {
     #[inline]
     pub const fn try_rem(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
       match impl_array_rem!(
-        @rem $tier, $sign, $limb, $bits, $n, $n2,
+        @rem $tier, $sign, $limb, $bits, $n,
         self.coefficient.as_limbs(), self.scale, rhs.coefficient.as_limbs(), rhs.scale,
         Self::DIGITS
       ) {
@@ -567,7 +598,7 @@ macro_rules! impl_array_rem {
     }
   };
   (
-    @rem small, signed, u32, $bits:literal, $n:literal, $_n2:literal,
+    @rem small, signed, u32, $bits:literal, $n:literal,
     $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
   ) => {{
     let (a_neg, a_mag) = load_signed_u32_small($a, $bits);
@@ -578,7 +609,7 @@ macro_rules! impl_array_rem {
     }
   }};
   (
-    @rem small, unsigned, u32, $_bits:literal, $n:literal, $_n2:literal,
+    @rem small, unsigned, u32, $_bits:literal, $n:literal,
     $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
   ) => {{
     let (a_neg, a_mag) = load_unsigned_u32_small($a);
@@ -589,7 +620,7 @@ macro_rules! impl_array_rem {
     }
   }};
   (
-    @rem small, signed, u64, $bits:literal, $n:literal, $_n2:literal,
+    @rem small, signed, u64, $bits:literal, $n:literal,
     $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
   ) => {{
     let (a_neg, a_mag) = load_signed_u64_small($a, $bits);
@@ -600,7 +631,7 @@ macro_rules! impl_array_rem {
     }
   }};
   (
-    @rem small, unsigned, u64, $_bits:literal, $n:literal, $_n2:literal,
+    @rem small, unsigned, u64, $_bits:literal, $n:literal,
     $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
   ) => {{
     let (a_neg, a_mag) = load_unsigned_u64_small($a);
@@ -611,10 +642,10 @@ macro_rules! impl_array_rem {
     }
   }};
   (
-    @rem wide, $sign:ident, u32, $_bits:literal, $n:literal, $n2:literal,
+    @rem wide, $sign:ident, u32, $_bits:literal, $n:literal,
     $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
   ) => {
-    try_rem_b32::<$n, $n2>(
+    try_rem_b32::<$n>(
       impl_array_rem!(@is_signed $sign),
       ($a, $as),
       ($b, $bs),
@@ -622,10 +653,10 @@ macro_rules! impl_array_rem {
     )
   };
   (
-    @rem wide, $sign:ident, u64, $_bits:literal, $n:literal, $n2:literal,
+    @rem wide, $sign:ident, u64, $_bits:literal, $n:literal,
     $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
   ) => {
-    try_rem_b64::<$n, $n2>(
+    try_rem_b64::<$n>(
       impl_array_rem!(@is_signed $sign),
       ($a, $as),
       ($b, $bs),
@@ -653,11 +684,11 @@ macro_rules! impl_heap_rem {
       $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
     )+
   ) => {$(
-    impl_heap_rem!(@row $pointer, [$cfg], $bound, $sign, $int, $bits, $limb, $tier, $n, $n2, $cap);
+    impl_heap_rem!(@row $pointer, [$cfg], $bound, $sign, $int, $bits, $limb, $tier, $n, $cap);
   )+};
   (
     @row $pointer:ident, [$cfg:meta], layout, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $n2:literal, $cap:ident
+    $limb:ident, $tier:ident, $n:literal, $cap:ident
   ) => {
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
     impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
@@ -665,12 +696,12 @@ macro_rules! impl_heap_rem {
       B: FillsRepr<[$limb; $n]>,
       (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
     {
-      impl_heap_rem!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n, $n2);
+      impl_heap_rem!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
     }
   };
   (
     @row $pointer:ident, [$cfg:meta], cap, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $n2:literal, $cap:ident
+    $limb:ident, $tier:ident, $n:literal, $cap:ident
   ) => {
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
     impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
@@ -678,12 +709,12 @@ macro_rules! impl_heap_rem {
       B: FillsRepr<[$limb; $n]>,
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
     {
-      impl_heap_rem!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n, $n2);
+      impl_heap_rem!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
     }
   };
   (
     @body $pointer:ident, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $n2:literal
+    $n:literal
   ) => {
     /// Computes the exact truncating remainder `self % rhs` at `max(self.scale(), rhs.scale())`,
     /// allocating only on success.
@@ -696,7 +727,7 @@ macro_rules! impl_heap_rem {
       let a = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
       let b = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
       let (out, out_scale) = impl_array_rem!(
-        @rem $tier, $sign, $limb, $bits, $n, $n2,
+        @rem $tier, $sign, $limb, $bits, $n,
         a, self.scale, b, rhs.scale, Self::DIGITS
       )?;
       Ok(Self::from_valid_parts(
