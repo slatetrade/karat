@@ -344,7 +344,7 @@ fn scaled_rounded_arithmetic() {
 
 #[test]
 fn wide_308_digit_and_unsigned_rounded() {
-  // Unsigned 308-digit closed multiplication & division (exceeds exact_mul's 308-digit cap).
+  // Unsigned 308-digit closed multiplication & division (exceeds widening_mul's 308-digit cap).
   type BigU = Decimal<U100, U208, u1024>;
   type RBigU = Rounded<BigU, HalfEven>;
 

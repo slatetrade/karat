@@ -1,11 +1,11 @@
 use karat::{
   Decimal,
-  traits::ExactMul,
+  traits::WideningMul,
   typenum::{U0, U154},
 };
 
-fn product<A: ExactMul<B>, B>(lhs: &A, rhs: &B) -> A::Output {
-  lhs.exact_mul(rhs)
+fn product<A: WideningMul<B>, B>(lhs: &A, rhs: &B) -> A::Output {
+  lhs.widening_mul(rhs)
 }
 
 fn main() {

@@ -3174,7 +3174,7 @@ macro_rules! heap_decimal {
       allocates!(0, 0; f16::round_from(&a, RoundingMode::HalfEven));
       allocates!(0, 0; f128::round_from(&a, RoundingMode::HalfEven));
       allocates!(0, 0; f64::round_from(&a, RoundingMode::HalfEven));
-      allocates!(0, 0; a.exact_mul(&b));
+      allocates!(0, 0; a.widening_mul(&b));
     }
 
     /// `into_repr` and `from_repr` in range move the storage, and `from_repr` out of range drops the

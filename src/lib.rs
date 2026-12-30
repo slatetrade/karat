@@ -35,7 +35,7 @@
 //! let quantity: Quantity = "0.0015".parse()?;
 //!
 //! // The product type, `Decimal<U22, U16>`, is computed by the compiler; nothing is rounded.
-//! let notional = price.exact_mul(&quantity);
+//! let notional = price.widening_mul(&quantity);
 //! assert_eq!(notional.to_string(), "96.37575");
 //!
 //! // Sums are checked against the decimal range, not only the storage range.
@@ -80,7 +80,7 @@
 //! `MIN` and `ONE`. The const layer, [`ConstFixedDecimal`] and [`ConstDecimalOne`], adds `Copy`,
 //! the assignments `+=` and `-=` of [`DecimalAssign`] and these constants, which a generic
 //! `const fn` can read.
-//! [`ExactMul`], [`WidenTo`], [`ConvertTo`] and [`DivRound`] have the methods between fixed decimal
+//! [`WideningMul`], [`WidenTo`], [`ConvertTo`] and [`DivRound`] have the methods between fixed decimal
 //! types, and [`DecimalFloat`] the conversions with `f64`, `f32` and every [`Float`] — the exact
 //! binary value rounded in any [`RoundingMode`], the shortest text that identifies the float in
 //! its own format, and [`FloatSource`] into any float. Code generic over the storage adds
@@ -259,7 +259,7 @@
 //! 250, 269, 288 and 308. So any uint256 amount, which has at most 78 digits, fits a `u320`. The
 //! 308th digit is available only with an explicit `u1024`, as in `Decimal<U308, U0, u1024>`; the
 //! default storage stops at 307 digits, and so does the product of
-//! [`exact_mul`](Decimal::exact_mul) but for two unsigned operands, which have a product of up to
+//! [`widening_mul`](Decimal::widening_mul) but for two unsigned operands, which have a product of up to
 //! 308 digits: the product of any two decimals of at most 512 bits has a type, and a product with
 //! more digits fails to compile.
 //!

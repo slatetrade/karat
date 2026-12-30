@@ -40,7 +40,7 @@ and runtime width mismatches are unacceptable.
   and sign compatibility are checked at compile time — invalid layouts cannot be constructed.
 - **Exact by default:** Decimal operations never round silently. Addition and subtraction check
   against the decimal digit bound (not merely storage bits); multiplication widens the result type
-  automatically via `exact_mul`; rounding always names an explicit `RoundingMode` (or
+  automatically via `widening_mul`; rounding always names an explicit `RoundingMode` (or
   `trunc`/`floor`/`ceil`).
 - **Selectable storage:** Store values inline in native integers (`i8`–`i128`, `u8`–`u128`), fixed
   limb arrays (`[u8; N]`, `[u16; N]`, `[u32; N]`, `[u64; N]`, `[u128; N]`), or off-stack in `Box`,
@@ -114,7 +114,7 @@ fn main() -> Result<(), ParseError> {
   let quantity: Quantity = "0.0015".parse()?;
 
   // Product type `Decimal<U22, U16>` is computed at compile time — nothing is rounded.
-  let notional = price.exact_mul(&quantity);
+  let notional = price.widening_mul(&quantity);
   assert_eq!(notional.to_string(), "96.37575");
 
   // Checked against the decimal range, not only the backing integer range.
@@ -265,11 +265,11 @@ digits (up to 307). Wider or unsigned storages can be specified explicitly:
 ### Arithmetic, Rounding & Conversions
 
 - **Exact operations:** `checked_add`, `checked_sub`, `checked_rem`, `saturating_add`,
-  `saturating_sub`, `exact_mul` (widens output type; products of two unsigned operands reach up to
+  `saturating_sub`, `widening_mul` (widens output type; products of two unsigned operands reach up to
   308 digits, others up to 307), `widen`, and `try_convert` (reports `OutOfRange` or `Inexact`).
 - **Operators:** `+`, `-`, `+=`, `-=`, and `Sum` are exact and panic on range overflow in every
   build regardless of `overflow-checks`. `*`, `/`, and `%` are intentionally omitted in favor of
-  `exact_mul`, `div_round`, and `checked_rem`.
+  `widening_mul`, `div_round`, and `checked_rem`.
 - **Explicit rounding (`RoundingMode`):** `Up`, `Down`, `Ceiling`, `Floor`, `HalfUp`, `HalfDown`,
   `HalfEven`, and `Up05` (`ROUND_05UP`), used by `round_to`, `quantize`, `div_round`,
   `round_significant`, `round_from_f64`/`f32`, and `shortest_from_f64`/`f32`.
@@ -294,7 +294,7 @@ digits (up to 307). Wider or unsigned storages can be specified explicitly:
 `Scaled<D>` pairs a decimal with a `u16` presentation scale (fraction digits shown in the parsed
 text or `dec!` literal). It writes at least `scale` fraction digits while comparing, ordering, and
 hashing strictly by numeric value. It implements the full decimal trait hierarchy (`FixedDecimal`,
-`ConstFixedDecimal`, `ExactMul`, `WidenTo`, `ConvertTo`, `DivRound`, `DecimalFloat`): sums take
+`ConstFixedDecimal`, `WideningMul`, `WidenTo`, `ConvertTo`, `DivRound`, `DecimalFloat`): sums take
 `max(lhs.scale, rhs.scale)`, exact products sum scales (saturating at `65535`), and rounded targets
 take the target's `FRACTION`.
 
@@ -320,7 +320,7 @@ Generic code reaches decimals through the traits of the module `karat::traits`.
 |---|---|---|
 | General (`Clone`, no `Copy`) | `FixedDecimal`, `SignedFixedDecimal`, `UnsignedFixedDecimal`, `DecimalOne`, `DecimalAssign` | All storages (inline and heap); provides `zero()`, `min_value()`, `max_value()`, `one()`, arithmetic, and `to_inline`/`from_inline` |
 | Const (`Copy` + constants) | `ConstFixedDecimal`, `ConstDecimalOne` | Inline storages only; exposes `ZERO`, `MIN`, `MAX`, `ONE` for generic `const fn` code |
-| Cross-type & float | `ExactMul`, `WidenTo`, `ConvertTo`, `DivRound`, `DecimalFloat` | One impl per valid pair; avoids repeating type-level layout bounds |
+| Cross-type & float | `WideningMul`, `WidenTo`, `ConvertTo`, `DivRound`, `DecimalFloat` | One impl per valid pair; avoids repeating type-level layout bounds |
 | Run-time scale | `VariableScale`, `ConstVariableScale`, `DecimalInteger` | All `DynamicDecimal` storages (inline, fixed heap, and `Growing`) |
 
 ---

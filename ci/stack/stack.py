@@ -258,7 +258,7 @@ DEC_OPS = [
     ("add", "checked_add"),
     ("parse", "parse"),
     ("to_f64", "to_f64"),
-    ("exact_mul", "exact_mul"),
+    ("widening_mul", "widening_mul"),
     ("div_round", "div_round"),
     ("round_to", "round_to"),
     ("sqrt", "try_sqrt"),

@@ -41,7 +41,7 @@ pub(crate) use rounded::{decimal_fraction_scale, mul_round_coeff};
 pub use scaled::Scaled;
 pub use traits::{
   ConstDecimalOne, ConstFixedDecimal, ConvertTo, DecimalAssign, DecimalFloat, DecimalOne, DivRound,
-  ExactMul, FixedDecimal, SignedFixedDecimal, UnsignedFixedDecimal, WidenTo,
+  FixedDecimal, SignedFixedDecimal, UnsignedFixedDecimal, WidenTo, WideningMul,
 };
 
 use crate::{
@@ -154,7 +154,7 @@ mod tests;
 /// [`MIN`](Self::MIN) and [`ONE`](Self::ONE), or over a heap storage those of its inline storage.
 /// The const layer, [`ConstFixedDecimal`] and [`ConstDecimalOne`], of every inline storage, adds
 /// `Copy`, the assignments `+=` and `-=` of [`DecimalAssign`] and these constants, which a generic
-/// `const fn` can read. [`ExactMul`], [`WidenTo`], [`ConvertTo`] and [`DivRound`] carry the bounds
+/// `const fn` can read. [`WideningMul`], [`WidenTo`], [`ConvertTo`] and [`DivRound`] carry the bounds
 /// of the methods between decimal types. [`DecimalFloat`] has the conversions with the floats.
 /// Because the implementations are per storage, code generic over the storage adds the bound
 /// `Decimal<I, F, R>: FixedDecimal`, which `R: Storage` and `(I, F): Layout<R>` do not imply. Every
@@ -206,7 +206,7 @@ mod tests;
 /// are exact too, and where the checked methods return `None` they panic, in every build, whatever
 /// `overflow-checks` is, with the message of the native operators. Over an inline storage, a value
 /// and a reference do not mix: `a + &b` does not compile, and `a + *b` adds them. There is no `*`,
-/// `/` or `%` operator: [`exact_mul`](Self::exact_mul) returns the product in the type that holds
+/// `/` or `%` operator: [`widening_mul`](Self::widening_mul) returns the product in the type that holds
 /// it, [`div_round`](Self::div_round) rounds the quotient with a mode, and `checked_rem` gives the
 /// remainder. The right operand of a decimal over an inline storage can be a literal of
 /// [`dec!`](crate::dec), as in `price + dec!(0.5)`, which takes the type of the left one. A heap
@@ -306,7 +306,7 @@ mod tests;
 /// # Ok::<(), Box<dyn core::error::Error>>(())
 /// ```
 ///
-/// Conversions keep track of the sign. [`exact_mul`](Self::exact_mul) stores the product of two
+/// Conversions keep track of the sign. [`widening_mul`](Self::widening_mul) stores the product of two
 /// unsigned storages in an unsigned storage and any other product in a signed one;
 /// [`widen`](Self::widen) converts an unsigned storage to any storage but a signed storage only to
 /// a signed one; and [`try_convert`](Self::try_convert) reports a negative value converted to an
@@ -609,7 +609,7 @@ mod tests;
 /// [`to_inline`](Self::to_inline) reads a value into its inline storage without an allocation or a
 /// clone, [`from_inline`](Self::from_inline) stores one, [`widen`](Self::widen) converts each way,
 /// and [`into_repr`](FixedDecimal::into_repr) and [`from_repr`](FixedDecimal::from_repr) move the storage
-/// itself. [`exact_mul`](Self::exact_mul) returns the product in an inline storage, and `widen`
+/// itself. [`widening_mul`](Self::widening_mul) returns the product in an inline storage, and `widen`
 /// stores it in a heap storage.
 ///
 /// A literal of [`dec!`](crate::dec) is a constant of an inline type, and reaches a heap decimal
@@ -721,18 +721,18 @@ where
   ///
   /// let price: Decimal<U10, U8> = "64250.5".parse()?;
   /// let quantity: Decimal<U12, U8> = "-0.0015".parse()?;
-  /// let notional: Decimal<U22, U16> = price.exact_mul(&quantity);
+  /// let notional: Decimal<U22, U16> = price.widening_mul(&quantity);
   /// assert_eq!(notional.to_string(), "-96.37575");
   ///
   /// // The product of two unsigned storages is unsigned.
   /// let price: Decimal<U10, U9, u64> = "64250.5".parse()?;
   /// let quantity: Decimal<U11, U8, u64> = "0.0015".parse()?;
-  /// let notional: Decimal<U21, U17, u128> = price.exact_mul(&quantity);
+  /// let notional: Decimal<U21, U17, u128> = price.widening_mul(&quantity);
   /// assert_eq!(notional.to_string(), "96.37575");
   ///
   /// // Two 38-digit operands give a 76-digit product in a wide storage.
   /// let large: Decimal<U19, U19> = "-1e18".parse()?;
-  /// let square: Decimal<U38, U38, i256> = large.exact_mul(&large);
+  /// let square: Decimal<U38, U38, i256> = large.widening_mul(&large);
   /// assert_eq!(square.to_string(), "1000000000000000000000000000000000000");
   /// # Ok::<(), karat::ParseError>(())
   /// ```
@@ -741,7 +741,7 @@ where
     clippy::type_complexity,
     reason = "the product storage is computed from the operand storages and the digit count"
   )]
-  pub fn exact_mul<I2, F2, R2>(
+  pub fn widening_mul<I2, F2, R2>(
     &self,
     rhs: &Decimal<I2, F2, R2>,
   ) -> Decimal<

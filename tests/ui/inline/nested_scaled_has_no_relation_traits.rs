@@ -1,6 +1,6 @@
 use karat::{
   Decimal, Scaled,
-  traits::{ConvertTo, DivRound, ExactMul, WidenTo},
+  traits::{ConvertTo, DivRound, WideningMul, WidenTo},
   typenum::{U2, U4, U8, U10},
 };
 
@@ -12,7 +12,7 @@ fn converts<A: ConvertTo<B>, B>() {}
 
 fn divides<A: DivRound<B, C>, B, C>() {}
 
-fn multiplies<A: ExactMul<B>, B>() {}
+fn multiplies<A: WideningMul<B>, B>() {}
 
 type Narrow = Decimal<U2, U4>;
 type Wide = Decimal<U10, U8>;

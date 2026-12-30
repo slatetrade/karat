@@ -1021,14 +1021,14 @@ fn hand_computed_examples() {
   }
 }
 
-macro_rules! exact_mul {
+macro_rules! widening_mul {
   ($name:ident: $lhs:ident * $rhs:ident = $product:ty) => {
     proptest! {
       #![proptest_config(config())]
 
       #[test]
       fn $name(a in $lhs::value(), b in $rhs::value()) {
-        let product: $product = a.exact_mul(&b);
+        let product: $product = a.widening_mul(&b);
         let expected = $lhs::big(a) * $rhs::big(b);
         prop_assert_eq!(product.into_repr().to_big(), expected.clone());
         prop_assert_eq!(
@@ -1040,65 +1040,65 @@ macro_rules! exact_mul {
   };
 }
 
-exact_mul!(mul_i8_limit: d1x1 * d1x1 = Decimal<U2, U2>);
-exact_mul!(mul_fraction_by_integral: d0x2 * d2x0 = Decimal<U2, U2>);
-exact_mul!(mul_i16_by_i32: d3x1 * d4x5 = Decimal<U7, U6>);
-exact_mul!(mul_price_by_quantity: d10x8 * d12x8 = Decimal<U22, U16>);
-exact_mul!(mul_i128_limit: d19x0 * d19x0 = Decimal<U38, U0>);
-exact_mul!(mul_fraction_limit: d0x2 * d0x36 = Decimal<U0, U38>);
-exact_mul!(mul_explicit_storage: wide * d2x2_in_i64 = Decimal<U12, U10>);
+widening_mul!(mul_i8_limit: d1x1 * d1x1 = Decimal<U2, U2>);
+widening_mul!(mul_fraction_by_integral: d0x2 * d2x0 = Decimal<U2, U2>);
+widening_mul!(mul_i16_by_i32: d3x1 * d4x5 = Decimal<U7, U6>);
+widening_mul!(mul_price_by_quantity: d10x8 * d12x8 = Decimal<U22, U16>);
+widening_mul!(mul_i128_limit: d19x0 * d19x0 = Decimal<U38, U0>);
+widening_mul!(mul_fraction_limit: d0x2 * d0x36 = Decimal<U0, U38>);
+widening_mul!(mul_explicit_storage: wide * d2x2_in_i64 = Decimal<U12, U10>);
 
 // Two unsigned storages give the smallest unsigned storage for the product's digits.
-exact_mul!(mul_u8_limit: u1x1 * u1x1 = Decimal<U2, U2, u16>);
-exact_mul!(mul_u16_by_u32: u3x1 * u4x5 = Decimal<U7, U6, u64>);
-exact_mul!(mul_u64_limit: u4x5 * u10x0 = Decimal<U14, U5, u64>);
-exact_mul!(mul_u128_limit: u19x0 * u19x0 = Decimal<U38, U0, u128>);
-exact_mul!(mul_unsigned_fraction: u10x9 * u0x2 = Decimal<U10, U11, u128>);
+widening_mul!(mul_u8_limit: u1x1 * u1x1 = Decimal<U2, U2, u16>);
+widening_mul!(mul_u16_by_u32: u3x1 * u4x5 = Decimal<U7, U6, u64>);
+widening_mul!(mul_u64_limit: u4x5 * u10x0 = Decimal<U14, U5, u64>);
+widening_mul!(mul_u128_limit: u19x0 * u19x0 = Decimal<U38, U0, u128>);
+widening_mul!(mul_unsigned_fraction: u10x9 * u0x2 = Decimal<U10, U11, u128>);
 // A signed storage on either side gives the smallest signed storage.
-exact_mul!(mul_signed_by_unsigned: d1x1 * u1x1 = Decimal<U2, U2, i16>);
-exact_mul!(mul_unsigned_by_signed: u10x9 * d10x8 = Decimal<U20, U17, i128>);
+widening_mul!(mul_signed_by_unsigned: d1x1 * u1x1 = Decimal<U2, U2, i16>);
+widening_mul!(mul_unsigned_by_signed: u10x9 * d10x8 = Decimal<U20, U17, i128>);
 
 // Two 38-digit native coefficients give a 76-digit product in a wide storage.
-exact_mul!(mul_i128_squares_into_i256: d19x19 * d19x19 = Decimal<U38, U38>);
-exact_mul!(mul_u128_squares_into_u256: u38x0 * u38x0 = Decimal<U76, U0, u256>);
-exact_mul!(mul_u128_fractions_into_u256: u19x19 * u19x19 = Decimal<U38, U38, u256>);
+widening_mul!(mul_i128_squares_into_i256: d19x19 * d19x19 = Decimal<U38, U38>);
+widening_mul!(mul_u128_squares_into_u256: u38x0 * u38x0 = Decimal<U76, U0, u256>);
+widening_mul!(mul_u128_fractions_into_u256: u19x19 * u19x19 = Decimal<U38, U38, u256>);
 // A native by a wide operand, in either order.
-exact_mul!(mul_i64_by_i192: d10x8 * w39x18 = Decimal<U49, U26>);
-exact_mul!(mul_i256_by_i8: w58x18 * d1x1 = Decimal<U59, U19>);
+widening_mul!(mul_i64_by_i192: d10x8 * w39x18 = Decimal<U49, U26>);
+widening_mul!(mul_i256_by_i8: w58x18 * d1x1 = Decimal<U59, U19>);
 // Two wide operands, up to 96 digits.
-exact_mul!(mul_i192_by_i192: w39x18 * w20x19 = Decimal<U59, U37>);
-exact_mul!(mul_u192_by_u192: uw39x18 * uw20x19 = Decimal<U59, U37, u320>);
+widening_mul!(mul_i192_by_i192: w39x18 * w20x19 = Decimal<U59, U37>);
+widening_mul!(mul_u192_by_u192: uw39x18 * uw20x19 = Decimal<U59, U37, u320>);
 // A wide operand whose product type has a native storage.
-exact_mul!(mul_explicit_wide_storage: d2x2_in_i320 * d1x1 = Decimal<U3, U3>);
+widening_mul!(mul_explicit_wide_storage: d2x2_in_i320 * d1x1 = Decimal<U3, U3>);
 // An unsigned and a signed operand give a signed product; two unsigned ones an unsigned product.
-exact_mul!(mul_u256_by_i8: uw59x18 * d1x1 = Decimal<U60, U19>);
-exact_mul!(mul_i64_by_u256: d10x8 * uw59x18 = Decimal<U69, U26>);
-exact_mul!(mul_uint256_by_u8: uint256 * u1x1 = Decimal<U61, U19, u320>);
+widening_mul!(mul_u256_by_i8: uw59x18 * d1x1 = Decimal<U60, U19>);
+widening_mul!(mul_i64_by_u256: d10x8 * uw59x18 = Decimal<U69, U26>);
+widening_mul!(mul_uint256_by_u8: uint256 * u1x1 = Decimal<U61, U19, u320>);
 
 // Products of 97 to 153 digits, in the storages from 384 to 512 bits. A uint256 amount by a
 // 20-digit price has 98 digits.
-exact_mul!(mul_uint256_by_signed_price: uint256 * d10x10 = Decimal<U70, U28>);
-exact_mul!(mul_uint256_by_unsigned_price: uint256 * u10x10 = Decimal<U70, U28, u384>);
-exact_mul!(mul_into_i384_limit: w58x18 * w20x19 = Decimal<U78, U37>);
-exact_mul!(mul_into_u384_limit: uw58x18 * uw20x19 = Decimal<U78, U37, u384>);
-exact_mul!(mul_into_i448_start: w78x18 * d12x8 = Decimal<U90, U26>);
-exact_mul!(mul_into_i448_limit: w58x18 * w39x18 = Decimal<U97, U36>);
-exact_mul!(mul_into_u448_start: uw59x18 * uw20x19 = Decimal<U79, U37, u448>);
-exact_mul!(mul_into_u448_limit: uw59x18 * uw39x18 = Decimal<U98, U36, u448>);
-exact_mul!(mul_into_i512_start: w96x0 * w20x19 = Decimal<U116, U19>);
-exact_mul!(mul_into_u512_start: uw96x0 * uw20x19 = Decimal<U116, U19, u512>);
+widening_mul!(mul_uint256_by_signed_price: uint256 * d10x10 = Decimal<U70, U28>);
+widening_mul!(mul_uint256_by_unsigned_price: uint256 * u10x10 = Decimal<U70, U28, u384>);
+widening_mul!(mul_into_i384_limit: w58x18 * w20x19 = Decimal<U78, U37>);
+widening_mul!(mul_into_u384_limit: uw58x18 * uw20x19 = Decimal<U78, U37, u384>);
+widening_mul!(mul_into_i448_start: w78x18 * d12x8 = Decimal<U90, U26>);
+widening_mul!(mul_into_i448_limit: w58x18 * w39x18 = Decimal<U97, U36>);
+widening_mul!(mul_into_u448_start: uw59x18 * uw20x19 = Decimal<U79, U37, u448>);
+widening_mul!(mul_into_u448_limit: uw59x18 * uw39x18 = Decimal<U98, U36, u448>);
+widening_mul!(mul_into_i512_start: w96x0 * w20x19 = Decimal<U116, U19>);
+widening_mul!(mul_into_u512_start: uw96x0 * uw20x19 = Decimal<U116, U19, u512>);
 // 77 digits by 76 digits, the widest product of 512 bits.
-exact_mul!(mul_u256_by_i256_into_i512: uw59x18 * w58x18 = Decimal<U117, U36>);
-exact_mul!(mul_u256_by_u256_into_u512: uw59x18 * uw58x18 = Decimal<U117, U36, u512>);
+widening_mul!(mul_u256_by_i256_into_i512: uw59x18 * w58x18 = Decimal<U117, U36>);
+widening_mul!(mul_u256_by_u256_into_u512: uw59x18 * uw58x18 = Decimal<U117, U36, u512>);
 // A wide operand whose product is in a wider storage, and one whose product is native.
-exact_mul!(mul_i384_by_i8: w97x18 * d1x1 = Decimal<U98, U19>);
-exact_mul!(mul_u384_by_u8: uw97x18 * u1x1 = Decimal<U98, U19, u448>);
-exact_mul!(mul_i512_by_i8: d2x2_in_i512 * d1x1 = Decimal<U3, U3>);
+widening_mul!(mul_i384_by_i8: w97x18 * d1x1 = Decimal<U98, U19>);
+widening_mul!(mul_u384_by_u8: uw97x18 * u1x1 = Decimal<U98, U19, u448>);
+widening_mul!(mul_i512_by_i8: d2x2_in_i512 * d1x1 = Decimal<U3, U3>);
 
 // Products of 307 and 308 digits, the widest, in the storages of 1024 bits: 153 or 154 digits by
 // 154, into an `i1024`, or a `u1024` for two unsigned operands.
-exact_mul!(mul_i512_by_u512_into_i1024: w153x0 * uw154x0 = Decimal<U307, U0>);
-exact_mul!(mul_u512_by_u512_into_u1024: uw154x0 * uw154x0 = Decimal<U308, U0, u1024>);
+widening_mul!(mul_i512_by_u512_into_i1024: w153x0 * uw154x0 = Decimal<U307, U0>);
+widening_mul!(mul_u512_by_u512_into_u1024: uw154x0 * uw154x0 = Decimal<U308, U0, u1024>);
 
 macro_rules! convert {
   ($name:ident: $source:ident -> $target:ident) => {

@@ -19,9 +19,9 @@ use typenum::{
 use super::Scaled;
 use crate::{
   ConstDecimalOne, ConstFixedDecimal, ConvertError, ConvertTo, Decimal, DecimalAssign,
-  DecimalFloat, DecimalOne, DivRound, DivideError, ExactMul, FixedDecimal, FromFloatError,
-  ParseError, ParseErrorKind, QuantizeError, RoundingMode, SignedFixedDecimal,
-  UnsignedFixedDecimal, WidenTo, bigint::MODES, dec, i256, i512, i1024, u256, u512, u1024,
+  DecimalFloat, DecimalOne, DivRound, DivideError, FixedDecimal, FromFloatError, ParseError,
+  ParseErrorKind, QuantizeError, RoundingMode, SignedFixedDecimal, UnsignedFixedDecimal, WidenTo,
+  WideningMul, bigint::MODES, dec, i256, i512, i1024, u256, u512, u1024,
 };
 
 /// 20 integral and 18 fraction digits in an `i128`.
@@ -710,13 +710,13 @@ fn scale_rules_of_derived_values() {
   // rounded.
   let price: Price = value("64250.5");
   let quantity: Quantity = value("0.0015000");
-  let notional: Notional = price.exact_mul(&quantity);
+  let notional: Notional = price.widening_mul(&quantity);
   assert_text(&notional, "96.37575000", 8);
   let long =
-    Scaled::new(price.into_value(), 200).exact_mul(&Scaled::new(quantity.into_value(), 100));
+    Scaled::new(price.into_value(), 200).widening_mul(&Scaled::new(quantity.into_value(), 100));
   assert_eq!(long.scale(), 300);
-  let saturated =
-    Scaled::new(price.into_value(), 40_000).exact_mul(&Scaled::new(quantity.into_value(), 30_000));
+  let saturated = Scaled::new(price.into_value(), 40_000)
+    .widening_mul(&Scaled::new(quantity.into_value(), 30_000));
   assert_eq!(saturated.scale(), 65535);
   assert_eq!(*saturated.value(), *notional.value());
   assert_eq!(saturated.to_string().len(), "96".len() + 1 + 65535);
@@ -841,11 +841,11 @@ macro_rules! assert_agrees {
     assert_eq!(<S as FixedDecimal>::SIGNED, D::SIGNED);
     assert!(a.is_positive() && !a.is_zero());
     assert!(S::zero().is_zero() && !S::zero().is_positive());
-    let product = a.exact_mul(&b);
+    let product = a.widening_mul(&b);
     assert_eq!(product.scale(), 6);
     assert_eq!(
       product.value().to_string(),
-      a.value().exact_mul(b.value()).to_string()
+      a.value().widening_mul(b.value()).to_string()
     );
   })+};
 }
@@ -1249,11 +1249,11 @@ fn generic_code_takes_scaled_and_bare_decimals_alike() {
       .iter()
       .try_fold(T::zero(), |sum, value| sum.checked_add(value))
   }
-  fn notional<P: ExactMul<Q>, Q>(fills: &[(P, Q)]) -> Option<P::Output> {
+  fn notional<P: WideningMul<Q>, Q>(fills: &[(P, Q)]) -> Option<P::Output> {
     fills
       .iter()
       .try_fold(P::Output::zero(), |sum, (price, quantity)| {
-        sum.checked_add(&price.exact_mul(quantity))
+        sum.checked_add(&price.widening_mul(quantity))
       })
   }
   fn cents<T: ConvertTo<C>, C>(amount: T) -> Result<C, ConvertError> {
@@ -1349,13 +1349,13 @@ fn generic_constants_in_const_context() {
 
 #[test]
 fn products_at_the_extremes_and_rounding_in_every_mode() {
-  let square = WideS::MAX.exact_mul(&WideS::MAX);
+  let square = WideS::MAX.widening_mul(&WideS::MAX);
   assert_eq!(square.scale(), 0);
   assert_eq!(
     square.to_string(),
     "9999999999999999999999999999999999999800.000000000000000000000000000000000001"
   );
-  let narrow_square = NarrowS::MAX.exact_mul(&NarrowS::MAX);
+  let narrow_square = NarrowS::MAX.widening_mul(&NarrowS::MAX);
   assert_eq!(
     narrow_square.to_string(),
     "9999999999999999998000.0000000000000001"
@@ -1369,9 +1369,9 @@ fn products_at_the_extremes_and_rounding_in_every_mode() {
     Err(ConvertError::OutOfRange)
   );
 
-  let tiny: WideNotional = value::<WideS>("1e-9").exact_mul(&value::<WideS>("1e-10"));
+  let tiny: WideNotional = value::<WideS>("1e-9").widening_mul(&value::<WideS>("1e-10"));
   assert_text(&tiny, "0.0000000000000000001", 19);
-  let tie: WideNotional = value::<WideS>("5e-10").exact_mul(&value::<WideS>("1e-9"));
+  let tie: WideNotional = value::<WideS>("5e-10").widening_mul(&value::<WideS>("1e-9"));
   for mode in MODES {
     let rounded: WideS = tiny.round_to(mode).unwrap();
     let expected = match mode {
@@ -1391,7 +1391,7 @@ fn products_at_the_extremes_and_rounding_in_every_mode() {
   // The exact product keeps every digit of a wide operand, and converts back exactly.
   let wide: WideS = value("92233720368.54775807");
   let unit: WideS = value("0.00000001");
-  let product: WideNotional = wide.exact_mul(&unit);
+  let product: WideNotional = wide.widening_mul(&unit);
   assert_text(&product, "922.3372036854775807", 16);
   let back: WideS = product.try_convert().unwrap();
   assert_text(&back, "922.3372036854775807", 16);

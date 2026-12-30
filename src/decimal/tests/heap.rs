@@ -1006,7 +1006,7 @@ macro_rules! conversions_agree {
   }};
 }
 
-/// Checks `exact_mul` of values of `Decimal<Integral, Fraction, Storage>`, written so, over a
+/// Checks `widening_mul` of values of `Decimal<Integral, Fraction, Storage>`, written so, over a
 /// heap storage, against the product of their twins: with each other at every pair of the samples,
 /// or with each of zero and the limits of the decimal of one digit `Rhs`, written after a `;`. The
 /// product is that of the twins, of the type of that product, in an inline storage. Each type
@@ -1020,8 +1020,8 @@ macro_rules! products_agree {
       type Rhs = $rhs;
       for (twin, heap) in pairs::<Twin, Heap>(Heap::from_inline) {
         for rhs in [Rhs::ZERO, Rhs::MIN, Rhs::MAX] {
-          let product = heap.exact_mul(&rhs);
-          let expected = twin.exact_mul(&rhs);
+          let product = heap.widening_mul(&rhs);
+          let expected = twin.widening_mul(&rhs);
           assert_eq!(type_of(&product), type_of(&expected), "{twin} * {rhs}");
           assert_eq!(product, expected, "{twin} * {rhs}");
         }
@@ -1037,8 +1037,8 @@ macro_rules! products_agree {
       let values = pairs::<Twin, Heap>(Heap::from_inline);
       for (a, heap_a) in &values {
         for (b, heap_b) in &values {
-          let product = heap_a.exact_mul(heap_b);
-          let expected = a.exact_mul(b);
+          let product = heap_a.widening_mul(heap_b);
+          let expected = a.widening_mul(b);
           assert_eq!(type_of(&product), type_of(&expected), "{a} * {b}");
           assert_eq!(product, expected, "{a} * {b}");
         }
@@ -1134,7 +1134,7 @@ macro_rules! heap_tests {
       for_each_type!(conversions_agree, $pointer);
     }
 
-    /// `exact_mul` of two values over the pointer gives the product of their twins, in an inline
+    /// `widening_mul` of two values over the pointer gives the product of their twins, in an inline
     /// storage: for each type whose square has a storage, and for the type of 576 bits by a decimal
     /// of one digit in an `i8`.
     #[test]
@@ -1332,8 +1332,8 @@ mod boxed {
     let rcs = pairs(Shared::from_inline);
     for (a, boxed) in pairs(Boxed::from_inline) {
       for (b, shared) in &rcs {
-        let product = boxed.exact_mul(shared);
-        let expected = a.exact_mul(b);
+        let product = boxed.widening_mul(shared);
+        let expected = a.widening_mul(b);
         assert_eq!(type_of(&product), type_of(&expected), "{a} * {b}");
         assert_eq!(product, expected, "{a} * {b}");
       }

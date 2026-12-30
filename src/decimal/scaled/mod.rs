@@ -11,8 +11,8 @@ use core::{
 
 use super::{
   ConstDecimalOne, ConstFixedDecimal, ConvertError, ConvertTo, DecimalAssign, DecimalFloat,
-  DecimalOne, DivRound, DivideError, ExactMul, FixedDecimal, ParseError, QuantizeError,
-  SignedFixedDecimal, UnsignedFixedDecimal, WidenTo, float, format, ops::overflow,
+  DecimalOne, DivRound, DivideError, FixedDecimal, ParseError, QuantizeError, SignedFixedDecimal,
+  UnsignedFixedDecimal, WidenTo, WideningMul, float, format, ops::overflow,
 };
 use crate::{
   BinaryFloat, FloatSource, FromFloatError,
@@ -102,7 +102,7 @@ mod tests;
 /// Every decimal trait of this crate is implemented for `Scaled<D>` once, for every decimal `D`
 /// that implements it: [`FixedDecimal`], [`DecimalAssign`], [`ConstFixedDecimal`],
 /// [`SignedFixedDecimal`], [`UnsignedFixedDecimal`], [`DecimalOne`], [`ConstDecimalOne`] and
-/// [`DecimalFloat`], and between `Scaled` types [`ExactMul`], [`WidenTo`], [`ConvertTo`] and
+/// [`DecimalFloat`], and between `Scaled` types [`WideningMul`], [`WidenTo`], [`ConvertTo`] and
 /// [`DivRound`]. Generic code bounded by them takes a `Scaled` and a bare decimal alike. The
 /// operators `+`, `-`, `+=` and `-=` and [`Sum`](core::iter::Sum) are implemented as for a decimal,
 /// and panic where `checked_add` and `checked_sub` return `None`; the methods of a `Scaled` are
@@ -150,7 +150,7 @@ mod tests;
 /// ```
 /// use karat::{
 ///   Decimal, Scaled,
-///   traits::{ExactMul, FixedDecimal},
+///   traits::{WideningMul, FixedDecimal},
 ///   typenum::{U8, U10, U12},
 /// };
 ///
@@ -169,7 +169,7 @@ mod tests;
 ///
 /// // A product takes the sum of the scales.
 /// let quantity: Quantity = "0.0015".parse()?;
-/// assert_eq!(prices[0].exact_mul(&quantity).to_string(), "96.37575");
+/// assert_eq!(prices[0].widening_mul(&quantity).to_string(), "96.37575");
 ///
 /// // Code generic over the decimal names the bound of the `Scaled`.
 /// fn doubled<D>(value: D, scale: u16) -> Option<Scaled<D>>
@@ -985,21 +985,21 @@ where
 // anything but a decimal of this crate, such as a `Scaled<Scaled<D>>`, has none of the traits
 // between decimal types. Bounds on the inner decimals alone would hold one level further out too,
 // because each `Scaled<D>` relates as its `D` does.
-impl<D, D2> ExactMul<Scaled<D2>> for Scaled<D>
+impl<D, D2> WideningMul<Scaled<D2>> for Scaled<D>
 where
-  D: ExactMul<D2>,
+  D: WideningMul<D2>,
   Self: FixedDecimal,
   Scaled<D2>: FixedDecimal,
-  Scaled<<D as ExactMul<D2>>::Output>: FixedDecimal,
+  Scaled<<D as WideningMul<D2>>::Output>: FixedDecimal,
 {
-  type Output = Scaled<<D as ExactMul<D2>>::Output>;
+  type Output = Scaled<<D as WideningMul<D2>>::Output>;
 
   /// Multiplies exactly. The product takes the sum of the two scales, saturating at 65535; its
   /// value is never rounded.
   #[inline]
-  fn exact_mul(&self, rhs: &Scaled<D2>) -> Self::Output {
+  fn widening_mul(&self, rhs: &Scaled<D2>) -> Self::Output {
     Scaled::new(
-      self.value.exact_mul(&rhs.value),
+      self.value.widening_mul(&rhs.value),
       self.scale.saturating_add(rhs.scale),
     )
   }

@@ -15,7 +15,7 @@ use typenum::{
 
 use super::{
   ConstDecimalOne, ConstFixedDecimal, ConvertTo, DecimalAssign, DecimalFloat, DecimalOne, DivRound,
-  ExactMul, FixedDecimal, SignedFixedDecimal, UnsignedFixedDecimal, WidenTo,
+  FixedDecimal, SignedFixedDecimal, UnsignedFixedDecimal, WidenTo, WideningMul,
 };
 use crate::{
   ConvertError, Decimal, DivideError, FromFloatError, InlineStorage, ParseErrorKind, QuantizeError,
@@ -997,17 +997,17 @@ fn negation_through_the_bound_of_the_scaled() {
 }
 
 /// Compiles only if the product of `P` and `Q` is `O`.
-fn product<P: ExactMul<Q, Output = O>, Q, O>() {}
+fn product<P: WideningMul<Q, Output = O>, Q, O>() {}
 
 /// The total of the products of the pairs, through the bound `FixedDecimal` of `Output`.
-fn total<P: ExactMul<Q>, Q>(pairs: &[(P, Q)]) -> Option<P::Output> {
+fn total<P: WideningMul<Q>, Q>(pairs: &[(P, Q)]) -> Option<P::Output> {
   pairs.iter().try_fold(P::Output::zero(), |sum, (lhs, rhs)| {
-    sum.checked_add(&lhs.exact_mul(rhs))
+    sum.checked_add(&lhs.widening_mul(rhs))
   })
 }
 
 #[test]
-fn exact_mul_is_the_inherent_one() {
+fn widening_mul_is_the_inherent_one() {
   type Price = Decimal<U10, U8>;
   type Quantity = Decimal<U12, U8>;
   type Volume = Decimal<U10, U9, u64>;
@@ -1031,8 +1031,8 @@ fn exact_mul_is_the_inherent_one() {
   ] {
     for rhs in [Quantity::MIN, Quantity::MAX, "-0.0015".parse().unwrap()] {
       assert_eq!(
-        ExactMul::exact_mul(&lhs, &rhs),
-        lhs.exact_mul(&rhs),
+        WideningMul::widening_mul(&lhs, &rhs),
+        lhs.widening_mul(&rhs),
         "{lhs} * {rhs}"
       );
     }
@@ -1040,15 +1040,15 @@ fn exact_mul_is_the_inherent_one() {
   for lhs in [Volume::ZERO, Volume::MAX, "64250.5".parse().unwrap()] {
     for rhs in [Lots::ZERO, Lots::MAX, "0.0015".parse().unwrap()] {
       assert_eq!(
-        ExactMul::exact_mul(&lhs, &rhs),
-        lhs.exact_mul(&rhs),
+        WideningMul::widening_mul(&lhs, &rhs),
+        lhs.widening_mul(&rhs),
         "{lhs} * {rhs}"
       );
     }
     for rhs in [Quantity::MIN, Quantity::MAX] {
       assert_eq!(
-        ExactMul::exact_mul(&lhs, &rhs),
-        lhs.exact_mul(&rhs),
+        WideningMul::widening_mul(&lhs, &rhs),
+        lhs.widening_mul(&rhs),
         "{lhs} * {rhs}"
       );
     }
@@ -1056,16 +1056,16 @@ fn exact_mul_is_the_inherent_one() {
   for lhs in [Large::MIN, Large::MAX, "-1e18".parse().unwrap()] {
     for rhs in [Large::MIN, Large::MAX, "1e-19".parse().unwrap()] {
       assert_eq!(
-        ExactMul::exact_mul(&lhs, &rhs),
-        lhs.exact_mul(&rhs),
+        WideningMul::widening_mul(&lhs, &rhs),
+        lhs.widening_mul(&rhs),
         "{lhs} * {rhs}"
       );
     }
   }
   for lhs in [Supply::MAX, "1.5".parse().unwrap()] {
     assert_eq!(
-      ExactMul::exact_mul(&lhs, &Volume::MAX),
-      lhs.exact_mul(&Volume::MAX),
+      WideningMul::widening_mul(&lhs, &Volume::MAX),
+      lhs.widening_mul(&Volume::MAX),
       "{lhs}"
     );
   }
@@ -1253,10 +1253,10 @@ mod collisions {
   )]
   use crate::{
     ArrayInteger, CheckedOps, ConstDecimalOne, ConstFixedDecimal, ConstFixedInteger,
-    ConstIntegerOne, ConvertTo, Decimal, DecimalFloat, DecimalOne, DivRound, ExactMul,
-    FixedDecimal, FixedInteger, FromLimbs, IntegerFloat, IntegerOne, NativeInteger, OverflowingOps,
+    ConstIntegerOne, ConvertTo, Decimal, DecimalFloat, DecimalOne, DivRound, FixedDecimal,
+    FixedInteger, FromLimbs, IntegerFloat, IntegerOne, NativeInteger, OverflowingOps,
     SaturatingOps, Scaled, SignedFixedDecimal, SignedFixedInteger, StrictOps, UncheckedOps,
-    UnsignedFixedDecimal, UnsignedFixedInteger, WidenTo, WrappingOps, i256, u256,
+    UnsignedFixedDecimal, UnsignedFixedInteger, WidenTo, WideningMul, WrappingOps, i256, u256,
   };
 
   type Price = Decimal<U10, U8>;

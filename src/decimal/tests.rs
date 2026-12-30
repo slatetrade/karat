@@ -1720,36 +1720,36 @@ fn exp_needs_the_bounds_of_display() {
 }
 
 #[test]
-fn exact_mul() {
+fn widening_mul() {
   let price: Price = "64250.5".parse().unwrap();
   let quantity: Quantity = "-0.0015".parse().unwrap();
-  let notional: Decimal<U22, U16> = price.exact_mul(&quantity);
+  let notional: Decimal<U22, U16> = price.widening_mul(&quantity);
   assert_eq!(notional.into_repr(), -963_757_500_000_000_000);
   assert_eq!(notional.to_string(), "-96.37575");
 
   // `MAX * MAX` at the 38-digit limit.
-  let square: D38x0 = D19x0::MAX.exact_mul(&D19x0::MAX);
+  let square: D38x0 = D19x0::MAX.widening_mul(&D19x0::MAX);
   assert_eq!(square.into_repr(), (TEN_POW_19 - 1) * (TEN_POW_19 - 1));
-  let negative: D38x0 = D19x0::MIN.exact_mul(&D19x0::MAX);
+  let negative: D38x0 = D19x0::MIN.widening_mul(&D19x0::MAX);
   assert_eq!(negative, square.neg());
-  let price_square: Decimal<U20, U16> = Price::MAX.exact_mul(&Price::MAX);
+  let price_square: Decimal<U20, U16> = Price::MAX.widening_mul(&Price::MAX);
   assert_eq!(price_square.into_repr(), 999_999_999_999_999_999i128.pow(2));
 
   // `i8` operands produce an `i16` result.
-  let small: Decimal<U2, U2> = D1x1::MAX.exact_mul(&D1x1::MIN);
+  let small: Decimal<U2, U2> = D1x1::MAX.widening_mul(&D1x1::MIN);
   assert_eq!(small.to_string(), "-98.01");
-  let fraction_only: Decimal<U0, U4> = D0x2::MAX.exact_mul(&D0x2::MAX);
+  let fraction_only: Decimal<U0, U4> = D0x2::MAX.widening_mul(&D0x2::MAX);
   assert_eq!(fraction_only.to_string(), "0.9801");
-  let integral_only: Decimal<U2, U2> = D0x2::MAX.exact_mul(&D2x0::MAX);
+  let integral_only: Decimal<U2, U2> = D0x2::MAX.widening_mul(&D2x0::MAX);
   assert_eq!(integral_only.to_string(), "98.01");
 
   // Mixed storages.
-  let mixed: Decimal<U15, U12> = D5x4::MAX.exact_mul(&WidePrice::MIN);
+  let mixed: Decimal<U15, U12> = D5x4::MAX.widening_mul(&WidePrice::MIN);
   assert_eq!(
     mixed.into_repr(),
     -999_999_999i128 * 999_999_999_999_999_999i128
   );
-  assert_eq!(D5x4::ZERO.exact_mul(&WidePrice::MIN).into_repr(), 0);
+  assert_eq!(D5x4::ZERO.widening_mul(&WidePrice::MIN).into_repr(), 0);
 }
 
 #[test]
@@ -2290,36 +2290,36 @@ fn unsigned_exp() {
 }
 
 #[test]
-fn exact_mul_storage_follows_the_operand_signs() {
+fn widening_mul_storage_follows_the_operand_signs() {
   // Two unsigned operands give the smallest unsigned storage.
-  let both: Decimal<U2, U2, u16> = D1x1u8::MAX.exact_mul(&D1x1u8::MAX);
+  let both: Decimal<U2, U2, u16> = D1x1u8::MAX.widening_mul(&D1x1u8::MAX);
   assert_eq!(both.into_repr(), 9_801);
   assert_eq!(both.to_string(), "98.01");
-  let square: Decimal<U38, U0, u128> = D19x0u64::MAX.exact_mul(&D19x0u64::MAX);
+  let square: Decimal<U38, U0, u128> = D19x0u64::MAX.widening_mul(&D19x0u64::MAX);
   assert_eq!(
     square.into_repr(),
     u128::from(MAX_19_U64) * u128::from(MAX_19_U64)
   );
   // 19 digits need an `i128` when signed but fit in a `u64`.
   let nineteen: Decimal<U19, U0, u64> =
-    Decimal::<U18, U0, u64>::MAX.exact_mul(&Decimal::<U1, U0, u8>::MAX);
+    Decimal::<U18, U0, u64>::MAX.widening_mul(&Decimal::<U1, U0, u8>::MAX);
   assert_eq!(nineteen.into_repr(), 999_999_999_999_999_999 * 9);
   let mixed_widths: Decimal<U21, U17, u128> =
-    D10x9u64::MAX.exact_mul(&Decimal::<U11, U8, u64>::ONE);
+    D10x9u64::MAX.widening_mul(&Decimal::<U11, U8, u64>::ONE);
   assert_eq!(mixed_widths.to_string(), D10x9u64::MAX.to_string());
 
   // A signed operand on either side gives the smallest signed storage.
-  let signed_first: Decimal<U2, U2, i16> = D1x1::MIN.exact_mul(&D1x1u8::MAX);
+  let signed_first: Decimal<U2, U2, i16> = D1x1::MIN.widening_mul(&D1x1u8::MAX);
   assert_eq!(signed_first.to_string(), "-98.01");
-  let unsigned_first: Decimal<U2, U2, i16> = D1x1u8::MAX.exact_mul(&D1x1::MIN);
+  let unsigned_first: Decimal<U2, U2, i16> = D1x1u8::MAX.widening_mul(&D1x1::MIN);
   assert_eq!(unsigned_first.to_string(), "-98.01");
-  let wide: Decimal<U20, U17, i128> = D10x9u64::MAX.exact_mul(&Price::MIN);
+  let wide: Decimal<U20, U17, i128> = D10x9u64::MAX.widening_mul(&Price::MIN);
   assert_eq!(
     wide.into_repr(),
     -(i128::from(MAX_19_U64) * 999_999_999_999_999_999)
   );
   // The product of two signed operands keeps the smallest signed storage.
-  let signed: Decimal<U2, U2> = D1x1::MAX.exact_mul(&D1x1::MAX);
+  let signed: Decimal<U2, U2> = D1x1::MAX.widening_mul(&D1x1::MAX);
   let _: i16 = signed.into_repr();
 }
 
@@ -3212,42 +3212,42 @@ fn the_longest_texts_of_1024_bits() {
 }
 
 #[test]
-fn wide_exact_mul() {
+fn wide_widening_mul() {
   // Two 38-digit native coefficients give a 76-digit product in `i256` or `u256`.
-  let square: Decimal<U38, U38> = D19x19::MAX.exact_mul(&D19x19::MAX);
+  let square: Decimal<U38, U38> = D19x19::MAX.widening_mul(&D19x19::MAX);
   let _: i256 = square.into_repr();
   let square_text = "9999999999999999999999999999999999999800000000000000000000000000000000000001";
   assert_eq!(square.into_repr().to_string(), square_text);
-  let negative: Decimal<U38, U38> = D19x19::MIN.exact_mul(&D19x19::MAX);
+  let negative: Decimal<U38, U38> = D19x19::MIN.widening_mul(&D19x19::MAX);
   assert_eq!(negative, square.neg());
-  let unsigned: Decimal<U76, U0, u256> = D38x0u128::MAX.exact_mul(&D38x0u128::MAX);
+  let unsigned: Decimal<U76, U0, u256> = D38x0u128::MAX.widening_mul(&D38x0u128::MAX);
   assert_eq!(unsigned.to_string(), square_text);
 
   // A native by a wide operand.
   let price: Price = "-64250.5".parse().unwrap();
   let amount: D39x18 = "1.000000000000000001".parse().unwrap();
-  let product: Decimal<U49, U26> = price.exact_mul(&amount);
+  let product: Decimal<U49, U26> = price.widening_mul(&amount);
   let _: i256 = product.into_repr();
   assert_eq!(product.to_string(), "-64250.5000000000000642505");
 
   // Two wide operands, up to 96 digits.
   let max_57 = bigint::pow10(57) - 1u8;
   let max_39 = bigint::pow10(39) - 1u8;
-  let wide: Decimal<U59, U37> = D39x18::MAX.exact_mul(&Decimal::<U20, U19>::MIN);
+  let wide: Decimal<U59, U37> = D39x18::MAX.widening_mul(&Decimal::<U20, U19>::MIN);
   let _: i320 = wide.into_repr();
   assert_eq!(
     wide.into_repr().to_string(),
     (-(&max_57 * &max_39)).to_string()
   );
   let unsigned: Decimal<U59, U37, u320> =
-    D39x18u192::MAX.exact_mul(&Decimal::<U20, U19, u192>::MAX);
+    D39x18u192::MAX.widening_mul(&Decimal::<U20, U19, u192>::MAX);
   assert_eq!(
     unsigned.into_repr().to_string(),
     (&max_57 * &max_39).to_string()
   );
 
   // An unsigned and a signed operand give a signed product.
-  let mixed: Decimal<U78, U1> = D77x0u256::MAX.exact_mul(&D1x1::MIN);
+  let mixed: Decimal<U78, U1> = D77x0u256::MAX.widening_mul(&D1x1::MIN);
   let _: i320 = mixed.into_repr();
   assert_eq!(
     mixed.into_repr().to_string(),
@@ -3256,21 +3256,21 @@ fn wide_exact_mul() {
 
   // Operands in wide storages whose product type has a native storage.
   let small: Decimal<U2, U0> =
-    Decimal::<U1, U0, i192>::MIN.exact_mul(&Decimal::<U1, U0, u320>::MAX);
+    Decimal::<U1, U0, i192>::MIN.widening_mul(&Decimal::<U1, U0, u320>::MAX);
   assert_eq!(small.into_repr(), -81);
 
   // A uint256 amount by a 20-digit price has 98 digits: `i384` for a signed price, `u384` for an
   // unsigned one.
   let amount: TokenAmount = "1.5".parse().unwrap();
   let price: Decimal<U10, U10> = "-1234.5678".parse().unwrap();
-  let notional: Decimal<U70, U28> = amount.exact_mul(&price);
+  let notional: Decimal<U70, U28> = amount.widening_mul(&price);
   let _: i384 = notional.into_repr();
   assert_eq!(notional.to_string(), "-1851.8517");
   let price: Decimal<U10, U10, u128> = "1234.5678".parse().unwrap();
-  let notional: Decimal<U70, U28, u384> = amount.exact_mul(&price);
+  let notional: Decimal<U70, U28, u384> = amount.widening_mul(&price);
   assert_eq!(notional.to_string(), "1851.8517");
   let largest: Decimal<U70, U28, u384> =
-    TokenAmount::MAX.exact_mul(&Decimal::<U10, U10, u128>::MAX);
+    TokenAmount::MAX.widening_mul(&Decimal::<U10, U10, u128>::MAX);
   let max_78 = bigint::pow10(78) - 1u8;
   let max_20 = bigint::pow10(20) - 1u8;
   assert_eq!(
@@ -3279,7 +3279,7 @@ fn wide_exact_mul() {
   );
 
   // 120 digits in `i448` or `u448`, and 153 digits in `i512` or `u512`.
-  let square: Decimal<U120, U0> = Decimal::<U60, U0>::MIN.exact_mul(&Decimal::<U60, U0>::MAX);
+  let square: Decimal<U120, U0> = Decimal::<U60, U0>::MIN.widening_mul(&Decimal::<U60, U0>::MAX);
   let _: i448 = square.into_repr();
   let max_60 = bigint::pow10(60) - 1u8;
   assert_eq!(
@@ -3287,20 +3287,20 @@ fn wide_exact_mul() {
     (-(&max_60 * &max_60)).to_string()
   );
   let square: Decimal<U120, U0, u448> =
-    Decimal::<U60, U0, u256>::MAX.exact_mul(&Decimal::<U60, U0, u256>::MAX);
+    Decimal::<U60, U0, u256>::MAX.widening_mul(&Decimal::<U60, U0, u256>::MAX);
   assert_eq!(
     square.into_repr().to_string(),
     (&max_60 * &max_60).to_string()
   );
   let max_77 = bigint::pow10(77) - 1u8;
   let max_76 = bigint::pow10(76) - 1u8;
-  let widest: Decimal<U153, U0> = Decimal::<U77, U0>::MAX.exact_mul(&Decimal::<U76, U0>::MIN);
+  let widest: Decimal<U153, U0> = Decimal::<U77, U0>::MAX.widening_mul(&Decimal::<U76, U0>::MIN);
   let _: i512 = widest.into_repr();
   assert_eq!(
     widest.into_repr().to_string(),
     (-(&max_77 * &max_76)).to_string()
   );
-  let widest: Decimal<U153, U0, u512> = D77x0u256::MAX.exact_mul(&Decimal::<U76, U0, u256>::MAX);
+  let widest: Decimal<U153, U0, u512> = D77x0u256::MAX.widening_mul(&Decimal::<U76, U0, u256>::MAX);
   assert_eq!(
     widest.into_repr().to_string(),
     (&max_77 * &max_76).to_string()
@@ -3310,19 +3310,19 @@ fn wide_exact_mul() {
   // `i1024`, and 308 in `u1024` for two unsigned operands.
   let max_153 = bigint::pow10(153) - 1u8;
   let max_154 = bigint::pow10(154) - 1u8;
-  let square = D153x0::MAX.exact_mul(&D153x0::MIN);
+  let square = D153x0::MAX.widening_mul(&D153x0::MIN);
   assert_eq!(storage_of(&square), TypeId::of::<i1024>());
   assert_eq!(
     bigint::from_limbs(&square.into_repr().to_limbs(), true),
     -(&max_153 * &max_153)
   );
-  let mixed = D153x0::MAX.exact_mul(&D154x0u512::MAX);
+  let mixed = D153x0::MAX.widening_mul(&D154x0u512::MAX);
   assert_eq!(storage_of(&mixed), TypeId::of::<i1024>());
   assert_eq!(
     bigint::from_limbs(&mixed.into_repr().to_limbs(), true),
     &max_153 * &max_154
   );
-  let widest = D154x0u512::MAX.exact_mul(&D154x0u512::MAX);
+  let widest = D154x0u512::MAX.widening_mul(&D154x0u512::MAX);
   assert_eq!(storage_of(&widest), TypeId::of::<u1024>());
   assert_eq!(
     bigint::from_limbs(&widest.into_repr().to_limbs(), false),

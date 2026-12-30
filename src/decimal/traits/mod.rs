@@ -12,7 +12,7 @@
 //! storage too, and mirrors the inherent functions of the same names. A heap storage has the
 //! general layer and the conversions with the floats, in the implementations of each pointer and
 //! sign, whose items compute in the inline twin through its trait and store a result once, and no
-//! const layer and no inherent item but those generic over the storage. [`ExactMul`], [`WidenTo`],
+//! const layer and no inherent item but those generic over the storage. [`WideningMul`], [`WidenTo`],
 //! [`ConvertTo`] and [`DivRound`], which relate two or three decimal types, mirror inherent methods
 //! of the same names, and each has a single implementation for every combination of them, with the
 //! bounds of the inherent method it calls.
@@ -815,9 +815,9 @@ pub trait DecimalFloat: FixedDecimal + FloatSource {
   ) -> Result<Self, FromFloatError>;
 }
 
-/// The exact product of two decimal numbers: [`Decimal::exact_mul`].
+/// The exact product of two decimal numbers: [`Decimal::widening_mul`].
 ///
-/// `exact_mul` is the inherent method of the same name, which a concrete type reaches without this
+/// `widening_mul` is the inherent method of the same name, which a concrete type reaches without this
 /// trait. [`Decimal`] implements this trait for every pair of decimal types whose product has at
 /// most 307 digits, or 308 when both operand storages are unsigned, with the bounds of the inherent
 /// method, which generic code then does not repeat. `Output` has the integral and fraction digits
@@ -830,14 +830,14 @@ pub trait DecimalFloat: FixedDecimal + FloatSource {
 /// ```
 /// use karat::{
 ///   Decimal,
-///   traits::{ExactMul, FixedDecimal},
+///   traits::{WideningMul, FixedDecimal},
 ///   typenum::{U8, U10, U12, U16, U22},
 /// };
 ///
 /// // The total of the products of the pairs, or `None` if it is outside the range of the product.
-/// fn notional<P: ExactMul<Q>, Q>(fills: &[(P, Q)]) -> Option<P::Output> {
+/// fn notional<P: WideningMul<Q>, Q>(fills: &[(P, Q)]) -> Option<P::Output> {
 ///   fills.iter().try_fold(P::Output::zero(), |sum, (price, quantity)| {
-///     sum.checked_add(&price.exact_mul(quantity))
+///     sum.checked_add(&price.widening_mul(quantity))
 ///   })
 /// }
 ///
@@ -854,14 +854,14 @@ pub trait DecimalFloat: FixedDecimal + FloatSource {
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
-pub trait ExactMul<Rhs = Self>: SealedPair<Rhs> {
+pub trait WideningMul<Rhs = Self>: SealedPair<Rhs> {
   /// The type of the product.
   type Output: FixedDecimal;
 
   /// Multiplies two decimal numbers exactly. The product always fits `Output` and is never
   /// rounded.
   #[must_use]
-  fn exact_mul(&self, rhs: &Rhs) -> Self::Output;
+  fn widening_mul(&self, rhs: &Rhs) -> Self::Output;
 }
 
 /// A conversion that never fails, to a decimal type with at least as many integral and fraction
@@ -1005,7 +1005,7 @@ pub trait DivRound<Rhs, Out>: SealedTriple<Rhs, Out> {
 
 // Each implementation has the bounds of the inherent method that it calls, those of its impl block
 // first, and calls it through `Self::`, which names the inherent method before the trait's.
-impl<I, F, R, I2, F2, R2> ExactMul<Decimal<I2, F2, R2>> for Decimal<I, F, R>
+impl<I, F, R, I2, F2, R2> WideningMul<Decimal<I2, F2, R2>> for Decimal<I, F, R>
 where
   R: Storage,
   R2: Storage,
@@ -1027,8 +1027,8 @@ where
   >;
 
   #[inline]
-  fn exact_mul(&self, rhs: &Decimal<I2, F2, R2>) -> Self::Output {
-    Self::exact_mul(self, rhs)
+  fn widening_mul(&self, rhs: &Decimal<I2, F2, R2>) -> Self::Output {
+    Self::widening_mul(self, rhs)
   }
 }
 
