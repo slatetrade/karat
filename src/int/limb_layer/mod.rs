@@ -19645,6 +19645,7 @@ macro_rules! limb_layer {
 
     /// Writes the inverse of the odd `value` modulo `2^bits` into the zeroed `out`, with the
     /// scratch in `work`. Requires `1 <= bits <= B * N` and `value < 2^bits`.
+    #[inline]
     const fn inv_ring_into<const N: usize>(
       out: &mut [Limb; N],
       value: &[Limb; N],
@@ -19968,7 +19969,9 @@ macro_rules! limb_layer {
         if const { N < THRESHOLDS.karatsuba } {
           let len = larger(lens.0, lens.2);
           if len == N {
-            montgomery_cios(out, lhs, rhs, modulus, reduction.0, reduction.1);
+            let mut product = [0; N];
+            montgomery_cios(&mut product, lhs, rhs, modulus, reduction.0, reduction.1);
+            *out = product;
           } else {
             montgomery_cios_short(out, lhs, rhs, modulus, len, reduction);
           }
