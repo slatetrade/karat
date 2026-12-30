@@ -4063,7 +4063,7 @@ macro_rules! limb_layer {
       Overflows,
     }
 
-    #[inline]
+    #[inline(always)]
     const fn decide_lengths(sum: u64, bits: u32, signed: bool, negative: bool) -> Lengths {
       let bits = bits as u64;
       if !signed {
@@ -4250,7 +4250,7 @@ macro_rules! limb_layer {
       feature = "alloc",
       all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
-    #[inline]
+    #[inline(always)]
     fn product_in_work<const N: usize, const SIGNED: bool>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
@@ -8663,7 +8663,7 @@ macro_rules! limb_layer {
     }
 
     /// Whether long division at width `N` takes `divide_by_halves` for `(ln, dn)`.
-    #[inline]
+    #[inline(always)]
     const fn takes_halves<const N: usize>(ln: usize, dn: usize, t: Thresholds) -> bool {
       if const { N < 2 * THRESHOLDS.division_halves }
         && t.division_halves >= THRESHOLDS.division_halves
@@ -8690,7 +8690,7 @@ macro_rules! limb_layer {
     /// - `work[ln + 1..ln + 1 + dn]`: normalized divisor;
     /// - `work[ln + 1 + dn..]`: scratch, starting with the low quotient digits when `halves` and
     ///   `digits` is `None`.
-    #[inline]
+    #[inline(always)]
     const fn divide_long_in<const SIGNED: bool>(
       a: MagSlice<'_, SIGNED>,
       b: MagSlice<'_, SIGNED>,
@@ -8727,7 +8727,7 @@ macro_rules! limb_layer {
 
     /// Normalizes `a` and `b` into separate buffers `np` and `dp` and divides by rows, returning
     /// `(high, shift)`.
-    #[inline]
+    #[inline(always)]
     const fn divide_long_single<const SIGNED: bool>(
       np: &mut [Limb],
       dp: &mut [Limb],
@@ -14124,7 +14124,7 @@ macro_rules! limb_layer {
     /// Handles zero and 128-bit operands of [`gcd_into`] and [`gcd_into_at`], writing the result
     /// into `out` and returning `None`, or clearing `out` (when `!ZEROED`) and returning the
     /// trimmed operands and common zero limbs for the wide path.
-    #[inline]
+    #[inline(always)]
     const fn gcd_enter<'a, const N: usize, const SIGNED: bool, const ZEROED: bool>(
       out: &mut [Limb; N],
       lhs: &'a [Limb; N],
@@ -14552,7 +14552,7 @@ macro_rules! limb_layer {
       Trimmed(&'a [Limb], &'a [Limb], usize),
     }
 
-    #[inline]
+    #[inline(always)]
     const fn checked_lcm_enter<'a, const N: usize>(
       lhs: &'a [Limb; N],
       rhs: &'a [Limb; N],
@@ -16116,7 +16116,7 @@ macro_rules! limb_layer {
     /// Handles zero and 128-bit operands of [`extended_gcd_into`] and [`extended_gcd_into_at`],
     /// writing the result and returning `None`, or clearing destinations (when `!ZEROED`) and
     /// returning the trimmed operands and common zero limbs for the wide path.
-    #[inline]
+    #[inline(always)]
     const fn extended_gcd_enter<'a, const N: usize, const SIGNED: bool, const ZEROED: bool>(
       (gcd, x, y): (&mut [Limb; N], &mut [Limb; N], &mut [Limb; N]),
       lhs: &'a [Limb; N],
