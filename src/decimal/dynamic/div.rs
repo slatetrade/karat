@@ -374,7 +374,7 @@ const fn quotient_raw_b32_wide<const N: usize, const N2: usize>(
 /// Computes the raw unsigned quotient magnitude of `(a_mag / b_mag) * 10^shift` for nonzero
 /// `a_mag, b_mag` in wide `u32` limb storages.
 #[inline]
-pub(super) const fn quotient_raw_b32<const N: usize, const N2: usize, const BUF: usize>(
+pub(super) const fn quotient_raw_b32<const N: usize, const N2: usize>(
   neg: bool,
   mags: (&[u32; N], &[u32; N]),
   shift: i64,
@@ -383,8 +383,8 @@ pub(super) const fn quotient_raw_b32<const N: usize, const N2: usize, const BUF:
   max_mag: &[u32; N],
 ) -> Result<[u32; N], DynamicDecimalError> {
   let (a_mag, b_mag) = mags;
-  let len_a = count_digits_b32::<N, BUF>(a_mag) as i64;
-  let len_b = count_digits_b32::<N, BUF>(b_mag) as i64;
+  let len_a = count_digits_b32::<N>(a_mag) as i64;
+  let len_b = count_digits_b32::<N>(b_mag) as i64;
   let h = len_a + shift - len_b;
   if h > max_digits as i64 {
     return Err(DynamicDecimalError::OutOfRange);
@@ -487,7 +487,7 @@ const fn quotient_raw_b64_wide<const N: usize, const N2: usize>(
 /// Computes the raw unsigned quotient magnitude of `(a_mag / b_mag) * 10^shift` for nonzero
 /// `a_mag, b_mag` in wide `u64` limb storages.
 #[inline]
-pub(super) const fn quotient_raw_b64<const N: usize, const N2: usize, const BUF: usize>(
+pub(super) const fn quotient_raw_b64<const N: usize, const N2: usize>(
   neg: bool,
   mags: (&[u64; N], &[u64; N]),
   shift: i64,
@@ -496,8 +496,8 @@ pub(super) const fn quotient_raw_b64<const N: usize, const N2: usize, const BUF:
   max_mag: &[u64; N],
 ) -> Result<[u64; N], DynamicDecimalError> {
   let (a_mag, b_mag) = mags;
-  let len_a = count_digits_b64::<N, BUF>(a_mag) as i64;
-  let len_b = count_digits_b64::<N, BUF>(b_mag) as i64;
+  let len_a = count_digits_b64::<N>(a_mag) as i64;
+  let len_b = count_digits_b64::<N>(b_mag) as i64;
   let h = len_a + shift - len_b;
   if h > max_digits as i64 {
     return Err(DynamicDecimalError::OutOfRange);
@@ -553,7 +553,7 @@ const fn div_at_u128(
 
 /// Full wide `u32` limb division at an explicit `target_scale`, exact when `mode == None`.
 #[inline]
-const fn div_at_b32<const N: usize, const N2: usize, const BUF: usize>(
+const fn div_at_b32<const N: usize, const N2: usize>(
   signed: bool,
   lhs: (&[u32; N], i32),
   rhs: (&[u32; N], i32),
@@ -584,7 +584,7 @@ const fn div_at_b32<const N: usize, const N2: usize, const BUF: usize>(
   };
   let neg = a_neg ^ b_neg;
   let shift = target_scale as i64 + b_scale as i64 - a_scale as i64;
-  match quotient_raw_b32::<N, N2, BUF>(neg, (&a_mag, &b_mag), shift, mode, max_digits, max_mag) {
+  match quotient_raw_b32::<N, N2>(neg, (&a_mag, &b_mag), shift, mode, max_digits, max_mag) {
     Ok(q) => match finish_b32(neg, &q, target_scale as i64, signed, max_mag) {
       Ok((out_neg, out_scale)) => Ok((pack_b32(out_neg, &q), out_scale)),
       Err(err) => Err(err),
@@ -595,7 +595,7 @@ const fn div_at_b32<const N: usize, const N2: usize, const BUF: usize>(
 
 /// Full wide `u64` limb division at an explicit `target_scale`, exact when `mode == None`.
 #[inline]
-const fn div_at_b64<const N: usize, const N2: usize, const BUF: usize>(
+const fn div_at_b64<const N: usize, const N2: usize>(
   signed: bool,
   lhs: (&[u64; N], i32),
   rhs: (&[u64; N], i32),
@@ -626,7 +626,7 @@ const fn div_at_b64<const N: usize, const N2: usize, const BUF: usize>(
   };
   let neg = a_neg ^ b_neg;
   let shift = target_scale as i64 + b_scale as i64 - a_scale as i64;
-  match quotient_raw_b64::<N, N2, BUF>(neg, (&a_mag, &b_mag), shift, mode, max_digits, max_mag) {
+  match quotient_raw_b64::<N, N2>(neg, (&a_mag, &b_mag), shift, mode, max_digits, max_mag) {
     Ok(q) => match finish_b64(neg, &q, target_scale as i64, signed, max_mag) {
       Ok((out_neg, out_scale)) => Ok((pack_b64(out_neg, &q), out_scale)),
       Err(err) => Err(err),
@@ -741,14 +741,14 @@ macro_rules! impl_array_div {
   )+};
   (
     @row layout, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $n2:literal, $cap:ident
+    $n:literal, $n2:literal, $_cap:ident
   ) => {
     impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
     where
       B: FillsRepr<[$limb; $n]>,
       (D, U0): Layout<$int<B, [$limb; $n]>>,
     {
-      impl_array_div!(@body $sign, $int, $bits, $limb, $tier, $n, $n2, $cap);
+      impl_array_div!(@body $sign, $int, $bits, $limb, $tier, $n, $n2);
     }
   };
   (
@@ -760,12 +760,12 @@ macro_rules! impl_array_div {
       B: FillsRepr<[$limb; $n]>,
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
     {
-      impl_array_div!(@body $sign, $int, $bits, $limb, $tier, $n, $n2, $cap);
+      impl_array_div!(@body $sign, $int, $bits, $limb, $tier, $n, $n2);
     }
   };
   (
     @body $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $n2:literal, $cap:ident
+    $n:literal, $n2:literal
   ) => {
     /// Divides `self` by `rhs` and rounds the exact quotient once to `scale` under `mode`.
     ///
@@ -780,7 +780,7 @@ macro_rules! impl_array_div {
       mode: RoundingMode,
     ) -> Result<Self, DynamicDecimalError> {
       match impl_array_div!(
-        @div_at $tier, $sign, $limb, $bits, $n, $n2, $cap,
+        @div_at $tier, $sign, $limb, $bits, $n, $n2,
         self.coefficient.as_limbs(), self.scale, rhs.coefficient.as_limbs(), rhs.scale,
         scale, Some(mode), Self::DIGITS, Self::MAX_MAG
       ) {
@@ -811,7 +811,7 @@ macro_rules! impl_array_div {
     #[inline]
     pub const fn div_exact_at(&self, rhs: &Self, scale: i32) -> Result<Self, DynamicDecimalError> {
       match impl_array_div!(
-        @div_at $tier, $sign, $limb, $bits, $n, $n2, $cap,
+        @div_at $tier, $sign, $limb, $bits, $n, $n2,
         self.coefficient.as_limbs(), self.scale, rhs.coefficient.as_limbs(), rhs.scale,
         scale, None, Self::DIGITS, Self::MAX_MAG
       ) {
@@ -824,7 +824,7 @@ macro_rules! impl_array_div {
     }
   };
   (
-    @div_at small, signed, u32, $bits:literal, $n:literal, $_n2:literal, $_cap:ident,
+    @div_at small, signed, u32, $bits:literal, $n:literal, $_n2:literal,
     $a:expr, $as:expr, $b:expr, $bs:expr, $scale:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {{
     let (a_neg, a_mag) = load_signed_u32_small($a, $bits);
@@ -837,7 +837,7 @@ macro_rules! impl_array_div {
     }
   }};
   (
-    @div_at small, unsigned, u32, $_bits:literal, $n:literal, $_n2:literal, $_cap:ident,
+    @div_at small, unsigned, u32, $_bits:literal, $n:literal, $_n2:literal,
     $a:expr, $as:expr, $b:expr, $bs:expr, $scale:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {{
     let (a_neg, a_mag) = load_unsigned_u32_small($a);
@@ -850,7 +850,7 @@ macro_rules! impl_array_div {
     }
   }};
   (
-    @div_at small, signed, u64, $bits:literal, $n:literal, $_n2:literal, $_cap:ident,
+    @div_at small, signed, u64, $bits:literal, $n:literal, $_n2:literal,
     $a:expr, $as:expr, $b:expr, $bs:expr, $scale:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {{
     let (a_neg, a_mag) = load_signed_u64_small($a, $bits);
@@ -863,7 +863,7 @@ macro_rules! impl_array_div {
     }
   }};
   (
-    @div_at small, unsigned, u64, $_bits:literal, $n:literal, $_n2:literal, $_cap:ident,
+    @div_at small, unsigned, u64, $_bits:literal, $n:literal, $_n2:literal,
     $a:expr, $as:expr, $b:expr, $bs:expr, $scale:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {{
     let (a_neg, a_mag) = load_unsigned_u64_small($a);
@@ -876,10 +876,10 @@ macro_rules! impl_array_div {
     }
   }};
   (
-    @div_at wide, $sign:ident, u32, $_bits:literal, $n:literal, $n2:literal, $cap:ident,
+    @div_at wide, $sign:ident, u32, $_bits:literal, $n:literal, $n2:literal,
     $a:expr, $as:expr, $b:expr, $bs:expr, $scale:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {
-    div_at_b32::<$n, $n2, { <typenum::consts::$cap as Unsigned>::USIZE + 2 }>(
+    div_at_b32::<$n, $n2>(
       impl_array_div!(@is_signed $sign),
       ($a, $as),
       ($b, $bs),
@@ -890,10 +890,10 @@ macro_rules! impl_array_div {
     )
   };
   (
-    @div_at wide, $sign:ident, u64, $_bits:literal, $n:literal, $n2:literal, $cap:ident,
+    @div_at wide, $sign:ident, u64, $_bits:literal, $n:literal, $n2:literal,
     $a:expr, $as:expr, $b:expr, $bs:expr, $scale:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {
-    div_at_b64::<$n, $n2, { <typenum::consts::$cap as Unsigned>::USIZE + 2 }>(
+    div_at_b64::<$n, $n2>(
       impl_array_div!(@is_signed $sign),
       ($a, $as),
       ($b, $bs),
@@ -928,7 +928,7 @@ macro_rules! impl_heap_div {
   )+};
   (
     @row $pointer:ident, [$cfg:meta], layout, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $n2:literal, $cap:ident
+    $limb:ident, $tier:ident, $n:literal, $n2:literal, $_cap:ident
   ) => {
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
     impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
@@ -936,7 +936,7 @@ macro_rules! impl_heap_div {
       B: FillsRepr<[$limb; $n]>,
       (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
     {
-      impl_heap_div!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n, $n2, $cap);
+      impl_heap_div!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n, $n2);
     }
   };
   (
@@ -949,12 +949,12 @@ macro_rules! impl_heap_div {
       B: FillsRepr<[$limb; $n]>,
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
     {
-      impl_heap_div!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n, $n2, $cap);
+      impl_heap_div!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n, $n2);
     }
   };
   (
     @body $pointer:ident, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $n2:literal, $cap:ident
+    $n:literal, $n2:literal
   ) => {
     /// Divides `self` by `rhs` and rounds the exact quotient once to `scale` under `mode`,
     /// allocating only on success.
@@ -973,7 +973,7 @@ macro_rules! impl_heap_div {
       let a = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
       let b = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
       let (out, out_scale) = impl_array_div!(
-        @div_at $tier, $sign, $limb, $bits, $n, $n2, $cap,
+        @div_at $tier, $sign, $limb, $bits, $n, $n2,
         a, self.scale, b, rhs.scale, scale, Some(mode), Self::DIGITS, Self::MAX_MAG
       )?;
       Ok(Self::from_valid_parts(
@@ -1001,7 +1001,7 @@ macro_rules! impl_heap_div {
       let a = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
       let b = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
       let (out, out_scale) = impl_array_div!(
-        @div_at $tier, $sign, $limb, $bits, $n, $n2, $cap,
+        @div_at $tier, $sign, $limb, $bits, $n, $n2,
         a, self.scale, b, rhs.scale, scale, None, Self::DIGITS, Self::MAX_MAG
       )?;
       Ok(Self::from_valid_parts(

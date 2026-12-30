@@ -518,7 +518,7 @@ const fn round_significant_u128(
 
 /// Rounds a wide `u32` limb decimal to at most `digits` coefficient digits.
 #[inline]
-const fn round_significant_b32<const N: usize, const BUF: usize>(
+const fn round_significant_b32<const N: usize>(
   signed: bool,
   limbs: &[u32; N],
   scale: i32,
@@ -536,7 +536,7 @@ const fn round_significant_b32<const N: usize, const BUF: usize>(
   } else {
     *limbs
   };
-  let len = count_digits_b32::<N, BUF>(&mag);
+  let len = count_digits_b32::<N>(&mag);
   let p = digits.get();
   if p >= len {
     return Ok((*limbs, scale));
@@ -564,7 +564,7 @@ const fn round_significant_b32<const N: usize, const BUF: usize>(
 
 /// Rounds a wide `u64` limb decimal to at most `digits` coefficient digits.
 #[inline]
-const fn round_significant_b64<const N: usize, const BUF: usize>(
+const fn round_significant_b64<const N: usize>(
   signed: bool,
   limbs: &[u64; N],
   scale: i32,
@@ -582,7 +582,7 @@ const fn round_significant_b64<const N: usize, const BUF: usize>(
   } else {
     *limbs
   };
-  let len = count_digits_b64::<N, BUF>(&mag);
+  let len = count_digits_b64::<N>(&mag);
   let p = digits.get();
   if p >= len {
     return Ok((*limbs, scale));
@@ -754,14 +754,14 @@ macro_rules! impl_array_round {
   )+};
   (
     @row layout, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident, $n:literal,
-    $cap:ident
+    $_cap:ident
   ) => {
     impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
     where
       B: FillsRepr<[$limb; $n]>,
       (D, U0): Layout<$int<B, [$limb; $n]>>,
     {
-      impl_array_round!(@body $sign, $int, $bits, $limb, $tier, $n, $cap);
+      impl_array_round!(@body $sign, $int, $bits, $limb, $tier, $n);
     }
   };
   (
@@ -773,12 +773,10 @@ macro_rules! impl_array_round {
       B: FillsRepr<[$limb; $n]>,
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
     {
-      impl_array_round!(@body $sign, $int, $bits, $limb, $tier, $n, $cap);
+      impl_array_round!(@body $sign, $int, $bits, $limb, $tier, $n);
     }
   };
-  (
-    @body $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident, $n:literal, $cap:ident
-  ) => {
+  (@body $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident, $n:literal) => {
     /// Changes the scale to `scale` without rounding, padding or dropping only trailing zeros.
     ///
     /// # Errors
@@ -864,7 +862,7 @@ macro_rules! impl_array_round {
       mode: RoundingMode,
     ) -> Result<Self, DynamicDecimalError> {
       match impl_array_round!(
-        @round_sig $tier, $sign, $limb, $bits, $n, $cap,
+        @round_sig $tier, $sign, $limb, $bits, $n,
         self.coefficient.as_limbs(), self.scale, digits, mode, Self::DIGITS, Self::MAX_MAG
       ) {
         Ok((limbs, out_scale)) => Ok(Self::from_valid_parts(
@@ -944,7 +942,7 @@ macro_rules! impl_array_round {
     )
   };
   (
-    @round_sig small, signed, u32, $bits:literal, $n:literal, $_cap:ident,
+    @round_sig small, signed, u32, $bits:literal, $n:literal,
     $limbs:expr, $src:expr, $p:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {{
     let (neg, mag) = load_signed_u32_small($limbs, $bits);
@@ -954,7 +952,7 @@ macro_rules! impl_array_round {
     }
   }};
   (
-    @round_sig small, unsigned, u32, $_bits:literal, $n:literal, $_cap:ident,
+    @round_sig small, unsigned, u32, $_bits:literal, $n:literal,
     $limbs:expr, $src:expr, $p:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {{
     let (neg, mag) = load_unsigned_u32_small($limbs);
@@ -964,7 +962,7 @@ macro_rules! impl_array_round {
     }
   }};
   (
-    @round_sig small, signed, u64, $bits:literal, $n:literal, $_cap:ident,
+    @round_sig small, signed, u64, $bits:literal, $n:literal,
     $limbs:expr, $src:expr, $p:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {{
     let (neg, mag) = load_signed_u64_small($limbs, $bits);
@@ -974,7 +972,7 @@ macro_rules! impl_array_round {
     }
   }};
   (
-    @round_sig small, unsigned, u64, $_bits:literal, $n:literal, $_cap:ident,
+    @round_sig small, unsigned, u64, $_bits:literal, $n:literal,
     $limbs:expr, $src:expr, $p:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {{
     let (neg, mag) = load_unsigned_u64_small($limbs);
@@ -984,10 +982,10 @@ macro_rules! impl_array_round {
     }
   }};
   (
-    @round_sig wide, $sign:ident, u32, $_bits:literal, $n:literal, $cap:ident,
+    @round_sig wide, $sign:ident, u32, $_bits:literal, $n:literal,
     $limbs:expr, $src:expr, $p:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {
-    round_significant_b32::<$n, { <typenum::consts::$cap as Unsigned>::USIZE + 2 }>(
+    round_significant_b32::<$n>(
       impl_array_round!(@is_signed $sign),
       $limbs,
       $src,
@@ -998,10 +996,10 @@ macro_rules! impl_array_round {
     )
   };
   (
-    @round_sig wide, $sign:ident, u64, $_bits:literal, $n:literal, $cap:ident,
+    @round_sig wide, $sign:ident, u64, $_bits:literal, $n:literal,
     $limbs:expr, $src:expr, $p:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {
-    round_significant_b64::<$n, { <typenum::consts::$cap as Unsigned>::USIZE + 2 }>(
+    round_significant_b64::<$n>(
       impl_array_round!(@is_signed $sign),
       $limbs,
       $src,
@@ -1036,7 +1034,7 @@ macro_rules! impl_heap_round {
   )+};
   (
     @row $pointer:ident, [$cfg:meta], layout, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $cap:ident
+    $limb:ident, $tier:ident, $n:literal, $_cap:ident
   ) => {
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
     impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
@@ -1044,7 +1042,7 @@ macro_rules! impl_heap_round {
       B: FillsRepr<[$limb; $n]>,
       (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
     {
-      impl_heap_round!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n, $cap);
+      impl_heap_round!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
     }
   };
   (
@@ -1057,12 +1055,12 @@ macro_rules! impl_heap_round {
       B: FillsRepr<[$limb; $n]>,
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
     {
-      impl_heap_round!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n, $cap);
+      impl_heap_round!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
     }
   };
   (
     @body $pointer:ident, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $cap:ident
+    $n:literal
   ) => {
     /// Changes the scale to `scale` without rounding, allocating only on success.
     ///
@@ -1139,7 +1137,7 @@ macro_rules! impl_heap_round {
     ) -> Result<Self, DynamicDecimalError> {
       let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
       let (out, out_scale) = impl_array_round!(
-        @round_sig $tier, $sign, $limb, $bits, $n, $cap,
+        @round_sig $tier, $sign, $limb, $bits, $n,
         limbs, self.scale, digits, mode, Self::DIGITS, Self::MAX_MAG
       )?;
       Ok(Self::from_valid_parts(

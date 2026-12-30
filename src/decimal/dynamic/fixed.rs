@@ -101,7 +101,7 @@ pub(super) const fn exact_shift(
     return Ok((src_neg, q));
   }
   let gap = diff as u64;
-  let src_len = count_digits_b64::<16, 310>(src_mag) as u64;
+  let src_len = count_digits_b64::<16>(src_mag) as u64;
   if gap >= dst_digits as u64 || src_len + gap > dst_digits as u64 {
     return Err(DynamicDecimalError::OutOfRange);
   }

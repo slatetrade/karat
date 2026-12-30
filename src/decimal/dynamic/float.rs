@@ -181,8 +181,11 @@ const fn read_float_u128(
   finish_binary_u128(bd, &buf, scale, mode, signed, max_mag)
 }
 
+/// Wide digit scratch buffer capacity covering up to 308 decimal digits.
+const CAP: usize = 308;
+
 /// Converts finite `parts` into a validated wide `u32` limb-array pair, either exact or rounded.
-const fn read_float_b32<const N: usize, const CAP: usize>(
+const fn read_float_b32<const N: usize>(
   parts: FloatParts<u128>,
   scale: i32,
   mode: Option<RoundingMode>,
@@ -202,7 +205,7 @@ const fn read_float_b32<const N: usize, const CAP: usize>(
 }
 
 /// Converts finite `parts` into a validated wide `u64` limb-array pair, either exact or rounded.
-const fn read_float_b64<const N: usize, const CAP: usize>(
+const fn read_float_b64<const N: usize>(
   parts: FloatParts<u128>,
   scale: i32,
   mode: Option<RoundingMode>,
@@ -435,14 +438,14 @@ macro_rules! impl_array_float {
     impl_array_float!(@row $bound, $sign, $int, $limb, $tier, $n, $cap);
   )+};
   (
-    @row layout, $sign:ident, $int:ident, $limb:ident, $tier:ident, $n:literal, $cap:ident
+    @row layout, $sign:ident, $int:ident, $limb:ident, $tier:ident, $n:literal, $_cap:ident
   ) => {
     impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
     where
       B: FillsRepr<[$limb; $n]>,
       (D, U0): Layout<$int<B, [$limb; $n]>>,
     {
-      impl_array_float!(@body $sign, $int, $limb, $tier, $n, $cap);
+      impl_array_float!(@body $sign, $int, $limb, $tier, $n);
     }
   };
   (
@@ -453,10 +456,10 @@ macro_rules! impl_array_float {
       B: FillsRepr<[$limb; $n]>,
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
     {
-      impl_array_float!(@body $sign, $int, $limb, $tier, $n, $cap);
+      impl_array_float!(@body $sign, $int, $limb, $tier, $n);
     }
   };
-  (@body $sign:ident, $int:ident, $limb:ident, $tier:ident, $n:literal, $cap:ident) => {
+  (@body $sign:ident, $int:ident, $limb:ident, $tier:ident, $n:literal) => {
     /// Converts a finite [`BinaryFloat`] to its exact decimal value at the smallest nonnegative
     /// scale that represents its binary bits without rounding.
     ///
@@ -473,7 +476,7 @@ macro_rules! impl_array_float {
         exact_scale(parts)
       };
       let (limbs, checked_scale) = impl_array_float!(
-        @read $tier, $sign, $limb, $n, $cap, parts, scale, None, Self::DIGITS, Self::MAX_MAG
+        @read $tier, $sign, $limb, $n, parts, scale, None, Self::DIGITS, Self::MAX_MAG
       )?;
       Ok(Self::from_valid_parts(
         $int::<B, [$limb; $n]>::from_limbs(limbs),
@@ -514,7 +517,7 @@ macro_rules! impl_array_float {
     ) -> Result<Self, DynamicDecimalError> {
       let parts = finite_parts(x)?;
       let (limbs, checked_scale) = impl_array_float!(
-        @read $tier, $sign, $limb, $n, $cap, parts, scale, Some(mode), Self::DIGITS, Self::MAX_MAG
+        @read $tier, $sign, $limb, $n, parts, scale, Some(mode), Self::DIGITS, Self::MAX_MAG
       )?;
       Ok(Self::from_valid_parts(
         $int::<B, [$limb; $n]>::from_limbs(limbs),
@@ -540,7 +543,7 @@ macro_rules! impl_array_float {
         exact_scale(parts)
       };
       match impl_array_float!(
-        @read $tier, $sign, $limb, $n, $cap, parts, scale, None, Self::DIGITS, Self::MAX_MAG
+        @read $tier, $sign, $limb, $n, parts, scale, None, Self::DIGITS, Self::MAX_MAG
       ) {
         Ok((limbs, checked_scale)) => Ok(Self::from_valid_parts(
           $int::<B, [$limb; $n]>::from_limbs(limbs),
@@ -590,7 +593,7 @@ macro_rules! impl_array_float {
         Err(err) => return Err(err),
       };
       match impl_array_float!(
-        @read $tier, $sign, $limb, $n, $cap, parts, scale, Some(mode), Self::DIGITS, Self::MAX_MAG
+        @read $tier, $sign, $limb, $n, parts, scale, Some(mode), Self::DIGITS, Self::MAX_MAG
       ) {
         Ok((limbs, checked_scale)) => Ok(Self::from_valid_parts(
           $int::<B, [$limb; $n]>::from_limbs(limbs),
@@ -601,7 +604,7 @@ macro_rules! impl_array_float {
     }
   };
   (
-    @read small, $sign:ident, u32, $n:literal, $_cap:ident,
+    @read small, $sign:ident, u32, $n:literal,
     $parts:expr, $scale:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {
     match read_float_u128($parts, $scale, $mode, $digits, impl_array_float!(@is_signed $sign), $max_mag) {
@@ -610,7 +613,7 @@ macro_rules! impl_array_float {
     }
   };
   (
-    @read small, $sign:ident, u64, $n:literal, $_cap:ident,
+    @read small, $sign:ident, u64, $n:literal,
     $parts:expr, $scale:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {
     match read_float_u128($parts, $scale, $mode, $digits, impl_array_float!(@is_signed $sign), $max_mag) {
@@ -619,10 +622,10 @@ macro_rules! impl_array_float {
     }
   };
   (
-    @read wide, $sign:ident, u32, $n:literal, $cap:ident,
+    @read wide, $sign:ident, u32, $n:literal,
     $parts:expr, $scale:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {
-    read_float_b32::<$n, { <typenum::consts::$cap as Unsigned>::USIZE }>(
+    read_float_b32::<$n>(
       $parts,
       $scale,
       $mode,
@@ -632,10 +635,10 @@ macro_rules! impl_array_float {
     )
   };
   (
-    @read wide, $sign:ident, u64, $n:literal, $cap:ident,
+    @read wide, $sign:ident, u64, $n:literal,
     $parts:expr, $scale:expr, $mode:expr, $digits:expr, $max_mag:expr
   ) => {
-    read_float_b64::<$n, { <typenum::consts::$cap as Unsigned>::USIZE }>(
+    read_float_b64::<$n>(
       $parts,
       $scale,
       $mode,
@@ -695,7 +698,7 @@ macro_rules! impl_heap_float {
   )+};
   (
     @row $pointer:ident, [$cfg:meta], layout, $sign:ident, $int:ident, $limb:ident, $tier:ident,
-    $n:literal, $cap:ident
+    $n:literal, $_cap:ident
   ) => {
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
     impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
@@ -703,7 +706,7 @@ macro_rules! impl_heap_float {
       B: FillsRepr<[$limb; $n]>,
       (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
     {
-      impl_heap_float!(@body $pointer, $sign, $int, $limb, $tier, $n, $cap);
+      impl_heap_float!(@body $pointer, $sign, $int, $limb, $tier, $n);
     }
   };
   (
@@ -716,12 +719,10 @@ macro_rules! impl_heap_float {
       B: FillsRepr<[$limb; $n]>,
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
     {
-      impl_heap_float!(@body $pointer, $sign, $int, $limb, $tier, $n, $cap);
+      impl_heap_float!(@body $pointer, $sign, $int, $limb, $tier, $n);
     }
   };
-  (
-    @body $pointer:ident, $sign:ident, $int:ident, $limb:ident, $tier:ident, $n:literal, $cap:ident
-  ) => {
+  (@body $pointer:ident, $sign:ident, $int:ident, $limb:ident, $tier:ident, $n:literal) => {
     /// Converts a finite [`BinaryFloat`] to its exact decimal value, allocating only on success.
     ///
     /// # Errors
@@ -737,7 +738,7 @@ macro_rules! impl_heap_float {
         exact_scale(parts)
       };
       let (limbs, checked_scale) = impl_array_float!(
-        @read $tier, $sign, $limb, $n, $cap, parts, scale, None, Self::DIGITS, Self::MAX_MAG
+        @read $tier, $sign, $limb, $n, parts, scale, None, Self::DIGITS, Self::MAX_MAG
       )?;
       Ok(Self::from_valid_parts(
         <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(limbs),
@@ -779,7 +780,7 @@ macro_rules! impl_heap_float {
     ) -> Result<Self, DynamicDecimalError> {
       let parts = finite_parts(x)?;
       let (limbs, checked_scale) = impl_array_float!(
-        @read $tier, $sign, $limb, $n, $cap, parts, scale, Some(mode), Self::DIGITS, Self::MAX_MAG
+        @read $tier, $sign, $limb, $n, parts, scale, Some(mode), Self::DIGITS, Self::MAX_MAG
       )?;
       Ok(Self::from_valid_parts(
         <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(limbs),

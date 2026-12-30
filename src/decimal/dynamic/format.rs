@@ -177,16 +177,19 @@ fn write_u128(
   }
 }
 
+/// Wide decimal digit buffer size covering up to 308 digits plus margin.
+const MAX_TEXT: usize = 310;
+
 /// Formats a wide `u32` limb array with `Display` (`marker == None`) or exponent notation.
 #[inline]
-fn write_b32<const N: usize, const BUF: usize>(
+fn write_b32<const N: usize>(
   f: &mut Formatter<'_>,
   signed: bool,
   limbs: &[u32; N],
   scale: i32,
   marker: Option<u8>,
 ) -> fmt::Result {
-  let mut buf = [0u8; BUF];
+  let mut buf = [0u8; MAX_TEXT];
   let (negative, start) = if signed && int::signed::b32::is_negative(limbs) {
     let mag = int::signed::b32::unsigned_abs(limbs);
     (true, int::unsigned::b32::write_digits_into(&mag, &mut buf))
@@ -205,14 +208,14 @@ fn write_b32<const N: usize, const BUF: usize>(
 
 /// Formats a wide `u64` limb array with `Display` (`marker == None`) or exponent notation.
 #[inline]
-fn write_b64<const N: usize, const BUF: usize>(
+fn write_b64<const N: usize>(
   f: &mut Formatter<'_>,
   signed: bool,
   limbs: &[u64; N],
   scale: i32,
   marker: Option<u8>,
 ) -> fmt::Result {
-  let mut buf = [0u8; BUF];
+  let mut buf = [0u8; MAX_TEXT];
   let (negative, start) = if signed && int::signed::b64::is_negative(limbs) {
     let mag = int::signed::b64::unsigned_abs(limbs);
     (true, int::unsigned::b64::write_digits_into(&mag, &mut buf))
@@ -304,7 +307,7 @@ macro_rules! impl_array_format {
   )+};
   (
     @row layout, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident, $n:literal,
-    $cap:ident
+    $_cap:ident
   ) => {
     impl<D, B> fmt::Display for DynamicDecimal<D, $int<B, [$limb; $n]>>
     where
@@ -313,7 +316,7 @@ macro_rules! impl_array_format {
     {
       fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         impl_array_format!(
-          @write $tier, $sign, $limb, $bits, $n, $cap,
+          @write $tier, $sign, $limb, $bits, $n,
           f, self.coefficient.as_limbs(), self.scale, None
         )
       }
@@ -326,7 +329,7 @@ macro_rules! impl_array_format {
     {
       fn fmt_exp(&self, f: &mut Formatter<'_>, marker: u8) -> fmt::Result {
         impl_array_format!(
-          @write $tier, $sign, $limb, $bits, $n, $cap,
+          @write $tier, $sign, $limb, $bits, $n,
           f, self.coefficient.as_limbs(), self.scale, Some(marker)
         )
       }
@@ -343,7 +346,7 @@ macro_rules! impl_array_format {
     {
       fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         impl_array_format!(
-          @write $tier, $sign, $limb, $bits, $n, $cap,
+          @write $tier, $sign, $limb, $bits, $n,
           f, self.coefficient.as_limbs(), self.scale, None
         )
       }
@@ -356,45 +359,45 @@ macro_rules! impl_array_format {
     {
       fn fmt_exp(&self, f: &mut Formatter<'_>, marker: u8) -> fmt::Result {
         impl_array_format!(
-          @write $tier, $sign, $limb, $bits, $n, $cap,
+          @write $tier, $sign, $limb, $bits, $n,
           f, self.coefficient.as_limbs(), self.scale, Some(marker)
         )
       }
     }
   };
   (
-    @write small, signed, u32, $bits:literal, $_n:literal, $_cap:ident,
+    @write small, signed, u32, $bits:literal, $_n:literal,
     $f:expr, $limbs:expr, $scale:expr, $marker:expr
   ) => {{
     let (negative, magnitude) = load_signed_u32_small($limbs, $bits);
     write_u128($f, negative, magnitude, $scale, $marker)
   }};
   (
-    @write small, unsigned, u32, $_bits:literal, $_n:literal, $_cap:ident,
+    @write small, unsigned, u32, $_bits:literal, $_n:literal,
     $f:expr, $limbs:expr, $scale:expr, $marker:expr
   ) => {{
     let (negative, magnitude) = load_unsigned_u32_small($limbs);
     write_u128($f, negative, magnitude, $scale, $marker)
   }};
   (
-    @write small, signed, u64, $bits:literal, $_n:literal, $_cap:ident,
+    @write small, signed, u64, $bits:literal, $_n:literal,
     $f:expr, $limbs:expr, $scale:expr, $marker:expr
   ) => {{
     let (negative, magnitude) = load_signed_u64_small($limbs, $bits);
     write_u128($f, negative, magnitude, $scale, $marker)
   }};
   (
-    @write small, unsigned, u64, $_bits:literal, $_n:literal, $_cap:ident,
+    @write small, unsigned, u64, $_bits:literal, $_n:literal,
     $f:expr, $limbs:expr, $scale:expr, $marker:expr
   ) => {{
     let (negative, magnitude) = load_unsigned_u64_small($limbs);
     write_u128($f, negative, magnitude, $scale, $marker)
   }};
   (
-    @write wide, $sign:ident, u32, $_bits:literal, $n:literal, $cap:ident,
+    @write wide, $sign:ident, u32, $_bits:literal, $n:literal,
     $f:expr, $limbs:expr, $scale:expr, $marker:expr
   ) => {
-    write_b32::<$n, { <typenum::consts::$cap as Unsigned>::USIZE + 2 }>(
+    write_b32::<$n>(
       $f,
       impl_array_format!(@is_signed $sign),
       $limbs,
@@ -403,10 +406,10 @@ macro_rules! impl_array_format {
     )
   };
   (
-    @write wide, $sign:ident, u64, $_bits:literal, $n:literal, $cap:ident,
+    @write wide, $sign:ident, u64, $_bits:literal, $n:literal,
     $f:expr, $limbs:expr, $scale:expr, $marker:expr
   ) => {
-    write_b64::<$n, { <typenum::consts::$cap as Unsigned>::USIZE + 2 }>(
+    write_b64::<$n>(
       $f,
       impl_array_format!(@is_signed $sign),
       $limbs,
@@ -439,7 +442,7 @@ macro_rules! impl_heap_format {
   )+};
   (
     @row $pointer:ident, [$cfg:meta], layout, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $cap:ident
+    $limb:ident, $tier:ident, $n:literal, $_cap:ident
   ) => {
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
     impl<D, B> fmt::Display for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
@@ -449,7 +452,7 @@ macro_rules! impl_heap_format {
     {
       fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-        impl_array_format!(@write $tier, $sign, $limb, $bits, $n, $cap, f, limbs, self.scale, None)
+        impl_array_format!(@write $tier, $sign, $limb, $bits, $n, f, limbs, self.scale, None)
       }
     }
 
@@ -461,7 +464,7 @@ macro_rules! impl_heap_format {
       fn fmt_exp(&self, f: &mut Formatter<'_>, marker: u8) -> fmt::Result {
         let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
         impl_array_format!(
-          @write $tier, $sign, $limb, $bits, $n, $cap, f, limbs, self.scale, Some(marker)
+          @write $tier, $sign, $limb, $bits, $n, f, limbs, self.scale, Some(marker)
         )
       }
     }
@@ -478,7 +481,7 @@ macro_rules! impl_heap_format {
     {
       fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-        impl_array_format!(@write $tier, $sign, $limb, $bits, $n, $cap, f, limbs, self.scale, None)
+        impl_array_format!(@write $tier, $sign, $limb, $bits, $n, f, limbs, self.scale, None)
       }
     }
 
@@ -490,7 +493,7 @@ macro_rules! impl_heap_format {
       fn fmt_exp(&self, f: &mut Formatter<'_>, marker: u8) -> fmt::Result {
         let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
         impl_array_format!(
-          @write $tier, $sign, $limb, $bits, $n, $cap, f, limbs, self.scale, Some(marker)
+          @write $tier, $sign, $limb, $bits, $n, f, limbs, self.scale, Some(marker)
         )
       }
     }

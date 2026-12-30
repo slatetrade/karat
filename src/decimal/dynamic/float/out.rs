@@ -105,9 +105,14 @@ const fn compact_text_u128(
   }
 }
 
+/// Wide digit scratch buffer capacity covering up to 308 digits plus margin.
+const DBUF: usize = 310;
+/// Compact scientific text buffer capacity: 308 digits plus 13 for signs, marker, and exponent.
+const OBUF: usize = 321;
+
 /// Formats a nonzero wide `u32` limb magnitude and scale as compact ASCII `[-]<digits>e<exp>`.
 #[inline]
-const fn compact_text_b32<'a, const N: usize, const DBUF: usize, const OBUF: usize>(
+const fn compact_text_b32<'a, const N: usize>(
   negative: bool,
   mag: &[u32; N],
   scale: i32,
@@ -124,7 +129,7 @@ const fn compact_text_b32<'a, const N: usize, const DBUF: usize, const OBUF: usi
 
 /// Formats a nonzero wide `u64` limb magnitude and scale as compact ASCII `[-]<digits>e<exp>`.
 #[inline]
-const fn compact_text_b64<'a, const N: usize, const DBUF: usize, const OBUF: usize>(
+const fn compact_text_b64<'a, const N: usize>(
   negative: bool,
   mag: &[u64; N],
   scale: i32,
@@ -353,7 +358,7 @@ const fn round_to_f64_u128(
 
 /// Exports a wide `u32` limb-array decimal into any [`BinaryFloat`] exactly.
 #[inline]
-fn to_float_exact_b32<B: BinaryFloat, const N: usize, const DBUF: usize, const OBUF: usize>(
+fn to_float_exact_b32<B: BinaryFloat, const N: usize>(
   signed: bool,
   limbs: &[u32; N],
   scale: i32,
@@ -363,13 +368,13 @@ fn to_float_exact_b32<B: BinaryFloat, const N: usize, const DBUF: usize, const O
   }
   let (negative, mag) = unsigned_mag_b32(signed, limbs);
   let mut buf = [0_u8; OBUF];
-  let text = compact_text_b32::<N, DBUF, OBUF>(negative, &mag, scale, &mut buf)?;
+  let text = compact_text_b32::<N>(negative, &mag, scale, &mut buf)?;
   read_target_exact(text)
 }
 
 /// Exports a wide `u32` limb-array decimal into any [`BinaryFloat`] on shortest-decimal agreement.
 #[inline]
-fn to_float_shortest_b32<B: BinaryFloat, const N: usize, const DBUF: usize, const OBUF: usize>(
+fn to_float_shortest_b32<B: BinaryFloat, const N: usize>(
   signed: bool,
   limbs: &[u32; N],
   scale: i32,
@@ -380,7 +385,7 @@ fn to_float_shortest_b32<B: BinaryFloat, const N: usize, const DBUF: usize, cons
   }
   let (negative, mag) = unsigned_mag_b32(signed, limbs);
   let mut buf = [0_u8; OBUF];
-  let text = compact_text_b32::<N, DBUF, OBUF>(negative, &mag, scale, &mut buf)?;
+  let text = compact_text_b32::<N>(negative, &mag, scale, &mut buf)?;
   let candidate: B = read_target_checked(text, RoundingMode::HalfEven)?;
   let cand_parts = shortest_parts(candidate)?;
   if shortest_agrees_b32(negative, &mag, scale, max_digits, cand_parts) {
@@ -392,7 +397,7 @@ fn to_float_shortest_b32<B: BinaryFloat, const N: usize, const DBUF: usize, cons
 
 /// Rounds a wide `u32` limb-array decimal directly into any [`BinaryFloat`] under `mode`.
 #[inline]
-fn round_to_float_b32<B: BinaryFloat, const N: usize, const DBUF: usize, const OBUF: usize>(
+fn round_to_float_b32<B: BinaryFloat, const N: usize>(
   signed: bool,
   limbs: &[u32; N],
   scale: i32,
@@ -403,13 +408,13 @@ fn round_to_float_b32<B: BinaryFloat, const N: usize, const DBUF: usize, const O
   }
   let (negative, mag) = unsigned_mag_b32(signed, limbs);
   let mut buf = [0_u8; OBUF];
-  let text = compact_text_b32::<N, DBUF, OBUF>(negative, &mag, scale, &mut buf)?;
+  let text = compact_text_b32::<N>(negative, &mag, scale, &mut buf)?;
   read_target_checked(text, mode)
 }
 
 /// `const` exact `f64` export for wide `u32` limb-array decimals.
 #[inline]
-const fn to_f64_exact_b32<const N: usize, const DBUF: usize, const OBUF: usize>(
+const fn to_f64_exact_b32<const N: usize>(
   signed: bool,
   limbs: &[u32; N],
   scale: i32,
@@ -419,7 +424,7 @@ const fn to_f64_exact_b32<const N: usize, const DBUF: usize, const OBUF: usize>(
   }
   let (negative, mag) = unsigned_mag_b32(signed, limbs);
   let mut buf = [0_u8; OBUF];
-  let text = match compact_text_b32::<N, DBUF, OBUF>(negative, &mag, scale, &mut buf) {
+  let text = match compact_text_b32::<N>(negative, &mag, scale, &mut buf) {
     Ok(text) => text,
     Err(err) => return Err(err),
   };
@@ -428,7 +433,7 @@ const fn to_f64_exact_b32<const N: usize, const DBUF: usize, const OBUF: usize>(
 
 /// `const` shortest `f64` export for wide `u32` limb-array decimals.
 #[inline]
-const fn to_f64_shortest_b32<const N: usize, const DBUF: usize, const OBUF: usize>(
+const fn to_f64_shortest_b32<const N: usize>(
   signed: bool,
   limbs: &[u32; N],
   scale: i32,
@@ -439,7 +444,7 @@ const fn to_f64_shortest_b32<const N: usize, const DBUF: usize, const OBUF: usiz
   }
   let (negative, mag) = unsigned_mag_b32(signed, limbs);
   let mut buf = [0_u8; OBUF];
-  let text = match compact_text_b32::<N, DBUF, OBUF>(negative, &mag, scale, &mut buf) {
+  let text = match compact_text_b32::<N>(negative, &mag, scale, &mut buf) {
     Ok(text) => text,
     Err(err) => return Err(err),
   };
@@ -460,7 +465,7 @@ const fn to_f64_shortest_b32<const N: usize, const DBUF: usize, const OBUF: usiz
 
 /// `const` checked rounded `f64` export for wide `u32` limb-array decimals.
 #[inline]
-const fn round_to_f64_b32<const N: usize, const DBUF: usize, const OBUF: usize>(
+const fn round_to_f64_b32<const N: usize>(
   signed: bool,
   limbs: &[u32; N],
   scale: i32,
@@ -471,7 +476,7 @@ const fn round_to_f64_b32<const N: usize, const DBUF: usize, const OBUF: usize>(
   }
   let (negative, mag) = unsigned_mag_b32(signed, limbs);
   let mut buf = [0_u8; OBUF];
-  let text = match compact_text_b32::<N, DBUF, OBUF>(negative, &mag, scale, &mut buf) {
+  let text = match compact_text_b32::<N>(negative, &mag, scale, &mut buf) {
     Ok(text) => text,
     Err(err) => return Err(err),
   };
@@ -480,7 +485,7 @@ const fn round_to_f64_b32<const N: usize, const DBUF: usize, const OBUF: usize>(
 
 /// Exports a wide `u64` limb-array decimal into any [`BinaryFloat`] exactly.
 #[inline]
-fn to_float_exact_b64<B: BinaryFloat, const N: usize, const DBUF: usize, const OBUF: usize>(
+fn to_float_exact_b64<B: BinaryFloat, const N: usize>(
   signed: bool,
   limbs: &[u64; N],
   scale: i32,
@@ -490,13 +495,13 @@ fn to_float_exact_b64<B: BinaryFloat, const N: usize, const DBUF: usize, const O
   }
   let (negative, mag) = unsigned_mag_b64(signed, limbs);
   let mut buf = [0_u8; OBUF];
-  let text = compact_text_b64::<N, DBUF, OBUF>(negative, &mag, scale, &mut buf)?;
+  let text = compact_text_b64::<N>(negative, &mag, scale, &mut buf)?;
   read_target_exact(text)
 }
 
 /// Exports a wide `u64` limb-array decimal into any [`BinaryFloat`] on shortest-decimal agreement.
 #[inline]
-fn to_float_shortest_b64<B: BinaryFloat, const N: usize, const DBUF: usize, const OBUF: usize>(
+fn to_float_shortest_b64<B: BinaryFloat, const N: usize>(
   signed: bool,
   limbs: &[u64; N],
   scale: i32,
@@ -507,7 +512,7 @@ fn to_float_shortest_b64<B: BinaryFloat, const N: usize, const DBUF: usize, cons
   }
   let (negative, mag) = unsigned_mag_b64(signed, limbs);
   let mut buf = [0_u8; OBUF];
-  let text = compact_text_b64::<N, DBUF, OBUF>(negative, &mag, scale, &mut buf)?;
+  let text = compact_text_b64::<N>(negative, &mag, scale, &mut buf)?;
   let candidate: B = read_target_checked(text, RoundingMode::HalfEven)?;
   let cand_parts = shortest_parts(candidate)?;
   if shortest_agrees_b64(negative, &mag, scale, max_digits, cand_parts) {
@@ -519,7 +524,7 @@ fn to_float_shortest_b64<B: BinaryFloat, const N: usize, const DBUF: usize, cons
 
 /// Rounds a wide `u64` limb-array decimal directly into any [`BinaryFloat`] under `mode`.
 #[inline]
-fn round_to_float_b64<B: BinaryFloat, const N: usize, const DBUF: usize, const OBUF: usize>(
+fn round_to_float_b64<B: BinaryFloat, const N: usize>(
   signed: bool,
   limbs: &[u64; N],
   scale: i32,
@@ -530,13 +535,13 @@ fn round_to_float_b64<B: BinaryFloat, const N: usize, const DBUF: usize, const O
   }
   let (negative, mag) = unsigned_mag_b64(signed, limbs);
   let mut buf = [0_u8; OBUF];
-  let text = compact_text_b64::<N, DBUF, OBUF>(negative, &mag, scale, &mut buf)?;
+  let text = compact_text_b64::<N>(negative, &mag, scale, &mut buf)?;
   read_target_checked(text, mode)
 }
 
 /// `const` exact `f64` export for wide `u64` limb-array decimals.
 #[inline]
-const fn to_f64_exact_b64<const N: usize, const DBUF: usize, const OBUF: usize>(
+const fn to_f64_exact_b64<const N: usize>(
   signed: bool,
   limbs: &[u64; N],
   scale: i32,
@@ -546,7 +551,7 @@ const fn to_f64_exact_b64<const N: usize, const DBUF: usize, const OBUF: usize>(
   }
   let (negative, mag) = unsigned_mag_b64(signed, limbs);
   let mut buf = [0_u8; OBUF];
-  let text = match compact_text_b64::<N, DBUF, OBUF>(negative, &mag, scale, &mut buf) {
+  let text = match compact_text_b64::<N>(negative, &mag, scale, &mut buf) {
     Ok(text) => text,
     Err(err) => return Err(err),
   };
@@ -555,7 +560,7 @@ const fn to_f64_exact_b64<const N: usize, const DBUF: usize, const OBUF: usize>(
 
 /// `const` shortest `f64` export for wide `u64` limb-array decimals.
 #[inline]
-const fn to_f64_shortest_b64<const N: usize, const DBUF: usize, const OBUF: usize>(
+const fn to_f64_shortest_b64<const N: usize>(
   signed: bool,
   limbs: &[u64; N],
   scale: i32,
@@ -566,7 +571,7 @@ const fn to_f64_shortest_b64<const N: usize, const DBUF: usize, const OBUF: usiz
   }
   let (negative, mag) = unsigned_mag_b64(signed, limbs);
   let mut buf = [0_u8; OBUF];
-  let text = match compact_text_b64::<N, DBUF, OBUF>(negative, &mag, scale, &mut buf) {
+  let text = match compact_text_b64::<N>(negative, &mag, scale, &mut buf) {
     Ok(text) => text,
     Err(err) => return Err(err),
   };
@@ -587,7 +592,7 @@ const fn to_f64_shortest_b64<const N: usize, const DBUF: usize, const OBUF: usiz
 
 /// `const` checked rounded `f64` export for wide `u64` limb-array decimals.
 #[inline]
-const fn round_to_f64_b64<const N: usize, const DBUF: usize, const OBUF: usize>(
+const fn round_to_f64_b64<const N: usize>(
   signed: bool,
   limbs: &[u64; N],
   scale: i32,
@@ -598,7 +603,7 @@ const fn round_to_f64_b64<const N: usize, const DBUF: usize, const OBUF: usize>(
   }
   let (negative, mag) = unsigned_mag_b64(signed, limbs);
   let mut buf = [0_u8; OBUF];
-  let text = match compact_text_b64::<N, DBUF, OBUF>(negative, &mag, scale, &mut buf) {
+  let text = match compact_text_b64::<N>(negative, &mag, scale, &mut buf) {
     Ok(text) => text,
     Err(err) => return Err(err),
   };
@@ -711,14 +716,14 @@ macro_rules! impl_array_float_out {
   )+};
   (
     @row layout, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident, $n:literal,
-    $cap:ident
+    $_cap:ident
   ) => {
     impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
     where
       B: FillsRepr<[$limb; $n]>,
       (D, U0): Layout<$int<B, [$limb; $n]>>,
     {
-      impl_array_float_out!(@body $sign, $bits, $limb, $tier, $n, $cap);
+      impl_array_float_out!(@body $sign, $bits, $limb, $tier, $n);
     }
   };
   (
@@ -730,10 +735,10 @@ macro_rules! impl_array_float_out {
       B: FillsRepr<[$limb; $n]>,
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
     {
-      impl_array_float_out!(@body $sign, $bits, $limb, $tier, $n, $cap);
+      impl_array_float_out!(@body $sign, $bits, $limb, $tier, $n);
     }
   };
-  (@body $sign:ident, $bits:literal, $limb:ident, $tier:ident, $n:literal, $cap:ident) => {
+  (@body $sign:ident, $bits:literal, $limb:ident, $tier:ident, $n:literal) => {
     /// Converts `self` directly into any [`BinaryFloat`] only when `F` represents the exact
     /// numeric value without rounding.
     ///
@@ -743,7 +748,7 @@ macro_rules! impl_array_float_out {
     #[inline]
     pub fn to_float_exact<F: BinaryFloat>(&self) -> Result<F, DynamicDecimalError> {
       impl_array_float_out!(
-        @exact $tier, $sign, $limb, $bits, $n, $cap, self.coefficient.as_limbs(), self.scale
+        @exact $tier, $sign, $limb, $bits, $n, self.coefficient.as_limbs(), self.scale
       )
     }
 
@@ -756,7 +761,7 @@ macro_rules! impl_array_float_out {
     #[inline]
     pub fn to_float_shortest<F: BinaryFloat>(&self) -> Result<F, DynamicDecimalError> {
       impl_array_float_out!(
-        @shortest $tier, $sign, $limb, $bits, $n, $cap,
+        @shortest $tier, $sign, $limb, $bits, $n,
         self.coefficient.as_limbs(), self.scale, Self::DIGITS
       )
     }
@@ -772,7 +777,7 @@ macro_rules! impl_array_float_out {
       mode: RoundingMode,
     ) -> Result<F, DynamicDecimalError> {
       impl_array_float_out!(
-        @round $tier, $sign, $limb, $bits, $n, $cap, self.coefficient.as_limbs(), self.scale, mode
+        @round $tier, $sign, $limb, $bits, $n, self.coefficient.as_limbs(), self.scale, mode
       )
     }
 
@@ -784,7 +789,7 @@ macro_rules! impl_array_float_out {
     #[inline]
     pub const fn to_f64_exact(&self) -> Result<f64, DynamicDecimalError> {
       impl_array_float_out!(
-        @f64_exact $tier, $sign, $limb, $bits, $n, $cap, self.coefficient.as_limbs(), self.scale
+        @f64_exact $tier, $sign, $limb, $bits, $n, self.coefficient.as_limbs(), self.scale
       )
     }
 
@@ -796,7 +801,7 @@ macro_rules! impl_array_float_out {
     #[inline]
     pub const fn to_f64_shortest(&self) -> Result<f64, DynamicDecimalError> {
       impl_array_float_out!(
-        @f64_shortest $tier, $sign, $limb, $bits, $n, $cap,
+        @f64_shortest $tier, $sign, $limb, $bits, $n,
         self.coefficient.as_limbs(), self.scale, Self::DIGITS
       )
     }
@@ -809,7 +814,7 @@ macro_rules! impl_array_float_out {
     #[inline]
     pub const fn round_to_f64(&self, mode: RoundingMode) -> Result<f64, DynamicDecimalError> {
       impl_array_float_out!(
-        @f64_round $tier, $sign, $limb, $bits, $n, $cap,
+        @f64_round $tier, $sign, $limb, $bits, $n,
         self.coefficient.as_limbs(), self.scale, mode
       )
     }
@@ -826,119 +831,85 @@ macro_rules! impl_array_float_out {
   (@load_small unsigned, u64, $_bits:literal, $limbs:expr) => {
     load_unsigned_u64_small($limbs)
   };
-  (@exact small, $sign:ident, $limb:ident, $bits:literal, $_n:literal, $_cap:ident, $limbs:expr, $scale:expr) => {{
+  (@exact small, $sign:ident, $limb:ident, $bits:literal, $_n:literal, $limbs:expr, $scale:expr) => {{
     let (neg, mag) = impl_array_float_out!(@load_small $sign, $limb, $bits, $limbs);
     to_float_exact_u128(neg, mag, $scale)
   }};
-  (@exact wide, $sign:ident, u32, $_bits:literal, $n:literal, $cap:ident, $limbs:expr, $scale:expr) => {
-    to_float_exact_b32::<
-      _,
-      $n,
-      { <typenum::consts::$cap as Unsigned>::USIZE + 2 },
-      { <typenum::consts::$cap as Unsigned>::USIZE + 13 },
-    >(impl_array_float_out!(@is_signed $sign), $limbs, $scale)
+  (@exact wide, $sign:ident, u32, $_bits:literal, $n:literal, $limbs:expr, $scale:expr) => {
+    to_float_exact_b32::<_, $n>(impl_array_float_out!(@is_signed $sign), $limbs, $scale)
   };
-  (@exact wide, $sign:ident, u64, $_bits:literal, $n:literal, $cap:ident, $limbs:expr, $scale:expr) => {
-    to_float_exact_b64::<
-      _,
-      $n,
-      { <typenum::consts::$cap as Unsigned>::USIZE + 2 },
-      { <typenum::consts::$cap as Unsigned>::USIZE + 13 },
-    >(impl_array_float_out!(@is_signed $sign), $limbs, $scale)
+  (@exact wide, $sign:ident, u64, $_bits:literal, $n:literal, $limbs:expr, $scale:expr) => {
+    to_float_exact_b64::<_, $n>(impl_array_float_out!(@is_signed $sign), $limbs, $scale)
   };
-  (@shortest small, $sign:ident, $limb:ident, $bits:literal, $_n:literal, $_cap:ident, $limbs:expr, $scale:expr, $digits:expr) => {{
+  (@shortest small, $sign:ident, $limb:ident, $bits:literal, $_n:literal, $limbs:expr, $scale:expr, $digits:expr) => {{
     let (neg, mag) = impl_array_float_out!(@load_small $sign, $limb, $bits, $limbs);
     to_float_shortest_u128(neg, mag, $scale, $digits)
   }};
-  (@shortest wide, $sign:ident, u32, $_bits:literal, $n:literal, $cap:ident, $limbs:expr, $scale:expr, $digits:expr) => {
-    to_float_shortest_b32::<
-      _,
-      $n,
-      { <typenum::consts::$cap as Unsigned>::USIZE + 2 },
-      { <typenum::consts::$cap as Unsigned>::USIZE + 13 },
-    >(impl_array_float_out!(@is_signed $sign), $limbs, $scale, $digits)
+  (@shortest wide, $sign:ident, u32, $_bits:literal, $n:literal, $limbs:expr, $scale:expr, $digits:expr) => {
+    to_float_shortest_b32::<_, $n>(
+      impl_array_float_out!(@is_signed $sign),
+      $limbs,
+      $scale,
+      $digits,
+    )
   };
-  (@shortest wide, $sign:ident, u64, $_bits:literal, $n:literal, $cap:ident, $limbs:expr, $scale:expr, $digits:expr) => {
-    to_float_shortest_b64::<
-      _,
-      $n,
-      { <typenum::consts::$cap as Unsigned>::USIZE + 2 },
-      { <typenum::consts::$cap as Unsigned>::USIZE + 13 },
-    >(impl_array_float_out!(@is_signed $sign), $limbs, $scale, $digits)
+  (@shortest wide, $sign:ident, u64, $_bits:literal, $n:literal, $limbs:expr, $scale:expr, $digits:expr) => {
+    to_float_shortest_b64::<_, $n>(
+      impl_array_float_out!(@is_signed $sign),
+      $limbs,
+      $scale,
+      $digits,
+    )
   };
-  (@round small, $sign:ident, $limb:ident, $bits:literal, $_n:literal, $_cap:ident, $limbs:expr, $scale:expr, $mode:expr) => {{
+  (@round small, $sign:ident, $limb:ident, $bits:literal, $_n:literal, $limbs:expr, $scale:expr, $mode:expr) => {{
     let (neg, mag) = impl_array_float_out!(@load_small $sign, $limb, $bits, $limbs);
     round_to_float_u128(neg, mag, $scale, $mode)
   }};
-  (@round wide, $sign:ident, u32, $_bits:literal, $n:literal, $cap:ident, $limbs:expr, $scale:expr, $mode:expr) => {
-    round_to_float_b32::<
-      _,
-      $n,
-      { <typenum::consts::$cap as Unsigned>::USIZE + 2 },
-      { <typenum::consts::$cap as Unsigned>::USIZE + 13 },
-    >(impl_array_float_out!(@is_signed $sign), $limbs, $scale, $mode)
+  (@round wide, $sign:ident, u32, $_bits:literal, $n:literal, $limbs:expr, $scale:expr, $mode:expr) => {
+    round_to_float_b32::<_, $n>(impl_array_float_out!(@is_signed $sign), $limbs, $scale, $mode)
   };
-  (@round wide, $sign:ident, u64, $_bits:literal, $n:literal, $cap:ident, $limbs:expr, $scale:expr, $mode:expr) => {
-    round_to_float_b64::<
-      _,
-      $n,
-      { <typenum::consts::$cap as Unsigned>::USIZE + 2 },
-      { <typenum::consts::$cap as Unsigned>::USIZE + 13 },
-    >(impl_array_float_out!(@is_signed $sign), $limbs, $scale, $mode)
+  (@round wide, $sign:ident, u64, $_bits:literal, $n:literal, $limbs:expr, $scale:expr, $mode:expr) => {
+    round_to_float_b64::<_, $n>(impl_array_float_out!(@is_signed $sign), $limbs, $scale, $mode)
   };
-  (@f64_exact small, $sign:ident, $limb:ident, $bits:literal, $_n:literal, $_cap:ident, $limbs:expr, $scale:expr) => {{
+  (@f64_exact small, $sign:ident, $limb:ident, $bits:literal, $_n:literal, $limbs:expr, $scale:expr) => {{
     let (neg, mag) = impl_array_float_out!(@load_small $sign, $limb, $bits, $limbs);
     to_f64_exact_u128(neg, mag, $scale)
   }};
-  (@f64_exact wide, $sign:ident, u32, $_bits:literal, $n:literal, $cap:ident, $limbs:expr, $scale:expr) => {
-    to_f64_exact_b32::<
-      $n,
-      { <typenum::consts::$cap as Unsigned>::USIZE + 2 },
-      { <typenum::consts::$cap as Unsigned>::USIZE + 13 },
-    >(impl_array_float_out!(@is_signed $sign), $limbs, $scale)
+  (@f64_exact wide, $sign:ident, u32, $_bits:literal, $n:literal, $limbs:expr, $scale:expr) => {
+    to_f64_exact_b32::<$n>(impl_array_float_out!(@is_signed $sign), $limbs, $scale)
   };
-  (@f64_exact wide, $sign:ident, u64, $_bits:literal, $n:literal, $cap:ident, $limbs:expr, $scale:expr) => {
-    to_f64_exact_b64::<
-      $n,
-      { <typenum::consts::$cap as Unsigned>::USIZE + 2 },
-      { <typenum::consts::$cap as Unsigned>::USIZE + 13 },
-    >(impl_array_float_out!(@is_signed $sign), $limbs, $scale)
+  (@f64_exact wide, $sign:ident, u64, $_bits:literal, $n:literal, $limbs:expr, $scale:expr) => {
+    to_f64_exact_b64::<$n>(impl_array_float_out!(@is_signed $sign), $limbs, $scale)
   };
-  (@f64_shortest small, $sign:ident, $limb:ident, $bits:literal, $_n:literal, $_cap:ident, $limbs:expr, $scale:expr, $digits:expr) => {{
+  (@f64_shortest small, $sign:ident, $limb:ident, $bits:literal, $_n:literal, $limbs:expr, $scale:expr, $digits:expr) => {{
     let (neg, mag) = impl_array_float_out!(@load_small $sign, $limb, $bits, $limbs);
     to_f64_shortest_u128(neg, mag, $scale, $digits)
   }};
-  (@f64_shortest wide, $sign:ident, u32, $_bits:literal, $n:literal, $cap:ident, $limbs:expr, $scale:expr, $digits:expr) => {
-    to_f64_shortest_b32::<
-      $n,
-      { <typenum::consts::$cap as Unsigned>::USIZE + 2 },
-      { <typenum::consts::$cap as Unsigned>::USIZE + 13 },
-    >(impl_array_float_out!(@is_signed $sign), $limbs, $scale, $digits)
+  (@f64_shortest wide, $sign:ident, u32, $_bits:literal, $n:literal, $limbs:expr, $scale:expr, $digits:expr) => {
+    to_f64_shortest_b32::<$n>(
+      impl_array_float_out!(@is_signed $sign),
+      $limbs,
+      $scale,
+      $digits,
+    )
   };
-  (@f64_shortest wide, $sign:ident, u64, $_bits:literal, $n:literal, $cap:ident, $limbs:expr, $scale:expr, $digits:expr) => {
-    to_f64_shortest_b64::<
-      $n,
-      { <typenum::consts::$cap as Unsigned>::USIZE + 2 },
-      { <typenum::consts::$cap as Unsigned>::USIZE + 13 },
-    >(impl_array_float_out!(@is_signed $sign), $limbs, $scale, $digits)
+  (@f64_shortest wide, $sign:ident, u64, $_bits:literal, $n:literal, $limbs:expr, $scale:expr, $digits:expr) => {
+    to_f64_shortest_b64::<$n>(
+      impl_array_float_out!(@is_signed $sign),
+      $limbs,
+      $scale,
+      $digits,
+    )
   };
-  (@f64_round small, $sign:ident, $limb:ident, $bits:literal, $_n:literal, $_cap:ident, $limbs:expr, $scale:expr, $mode:expr) => {{
+  (@f64_round small, $sign:ident, $limb:ident, $bits:literal, $_n:literal, $limbs:expr, $scale:expr, $mode:expr) => {{
     let (neg, mag) = impl_array_float_out!(@load_small $sign, $limb, $bits, $limbs);
     round_to_f64_u128(neg, mag, $scale, $mode)
   }};
-  (@f64_round wide, $sign:ident, u32, $_bits:literal, $n:literal, $cap:ident, $limbs:expr, $scale:expr, $mode:expr) => {
-    round_to_f64_b32::<
-      $n,
-      { <typenum::consts::$cap as Unsigned>::USIZE + 2 },
-      { <typenum::consts::$cap as Unsigned>::USIZE + 13 },
-    >(impl_array_float_out!(@is_signed $sign), $limbs, $scale, $mode)
+  (@f64_round wide, $sign:ident, u32, $_bits:literal, $n:literal, $limbs:expr, $scale:expr, $mode:expr) => {
+    round_to_f64_b32::<$n>(impl_array_float_out!(@is_signed $sign), $limbs, $scale, $mode)
   };
-  (@f64_round wide, $sign:ident, u64, $_bits:literal, $n:literal, $cap:ident, $limbs:expr, $scale:expr, $mode:expr) => {
-    round_to_f64_b64::<
-      $n,
-      { <typenum::consts::$cap as Unsigned>::USIZE + 2 },
-      { <typenum::consts::$cap as Unsigned>::USIZE + 13 },
-    >(impl_array_float_out!(@is_signed $sign), $limbs, $scale, $mode)
+  (@f64_round wide, $sign:ident, u64, $_bits:literal, $n:literal, $limbs:expr, $scale:expr, $mode:expr) => {
+    round_to_f64_b64::<$n>(impl_array_float_out!(@is_signed $sign), $limbs, $scale, $mode)
   };
   (@is_signed signed) => {
     true
@@ -965,7 +936,7 @@ macro_rules! impl_heap_float_out {
   )+};
   (
     @row $pointer:ident, [$cfg:meta], layout, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $cap:ident
+    $limb:ident, $tier:ident, $n:literal, $_cap:ident
   ) => {
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
     impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
@@ -973,7 +944,7 @@ macro_rules! impl_heap_float_out {
       B: FillsRepr<[$limb; $n]>,
       (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
     {
-      impl_heap_float_out!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n, $cap);
+      impl_heap_float_out!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
     }
   };
   (
@@ -986,12 +957,12 @@ macro_rules! impl_heap_float_out {
       B: FillsRepr<[$limb; $n]>,
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
     {
-      impl_heap_float_out!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n, $cap);
+      impl_heap_float_out!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
     }
   };
   (
     @body $pointer:ident, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $cap:ident
+    $limb:ident, $tier:ident, $n:literal
   ) => {
     /// Converts `self` directly into any [`BinaryFloat`] only when `F` represents the exact
     /// numeric value without rounding, without allocating.
@@ -1002,7 +973,7 @@ macro_rules! impl_heap_float_out {
     #[inline]
     pub fn to_float_exact<F: BinaryFloat>(&self) -> Result<F, DynamicDecimalError> {
       let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      impl_array_float_out!(@exact $tier, $sign, $limb, $bits, $n, $cap, limbs, self.scale)
+      impl_array_float_out!(@exact $tier, $sign, $limb, $bits, $n, limbs, self.scale)
     }
 
     /// Converts `self` directly into any [`BinaryFloat`] when `self` equals the shortest decimal
@@ -1015,7 +986,7 @@ macro_rules! impl_heap_float_out {
     pub fn to_float_shortest<F: BinaryFloat>(&self) -> Result<F, DynamicDecimalError> {
       let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
       impl_array_float_out!(
-        @shortest $tier, $sign, $limb, $bits, $n, $cap, limbs, self.scale, Self::DIGITS
+        @shortest $tier, $sign, $limb, $bits, $n, limbs, self.scale, Self::DIGITS
       )
     }
 
@@ -1030,7 +1001,7 @@ macro_rules! impl_heap_float_out {
       mode: RoundingMode,
     ) -> Result<F, DynamicDecimalError> {
       let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      impl_array_float_out!(@round $tier, $sign, $limb, $bits, $n, $cap, limbs, self.scale, mode)
+      impl_array_float_out!(@round $tier, $sign, $limb, $bits, $n, limbs, self.scale, mode)
     }
 
     /// Converts `self` directly into `f64` only when `f64` represents the exact numeric value.
@@ -1041,7 +1012,7 @@ macro_rules! impl_heap_float_out {
     #[inline]
     pub fn to_f64_exact(&self) -> Result<f64, DynamicDecimalError> {
       let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      impl_array_float_out!(@f64_exact $tier, $sign, $limb, $bits, $n, $cap, limbs, self.scale)
+      impl_array_float_out!(@f64_exact $tier, $sign, $limb, $bits, $n, limbs, self.scale)
     }
 
     /// Converts `self` directly into `f64` on shortest-decimal agreement, without allocating.
@@ -1053,7 +1024,7 @@ macro_rules! impl_heap_float_out {
     pub fn to_f64_shortest(&self) -> Result<f64, DynamicDecimalError> {
       let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
       impl_array_float_out!(
-        @f64_shortest $tier, $sign, $limb, $bits, $n, $cap, limbs, self.scale, Self::DIGITS
+        @f64_shortest $tier, $sign, $limb, $bits, $n, limbs, self.scale, Self::DIGITS
       )
     }
 
@@ -1066,7 +1037,7 @@ macro_rules! impl_heap_float_out {
     pub fn round_to_f64(&self, mode: RoundingMode) -> Result<f64, DynamicDecimalError> {
       let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
       impl_array_float_out!(
-        @f64_round $tier, $sign, $limb, $bits, $n, $cap, limbs, self.scale, mode
+        @f64_round $tier, $sign, $limb, $bits, $n, limbs, self.scale, mode
       )
     }
   };
