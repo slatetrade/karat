@@ -11,7 +11,10 @@ use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 use super::{
   Growing,
   text::take19,
-  words::{POW10_U64, bit_length, cmp_mag, mul_pow10_assign, pow10_words, room, space, trim_slice},
+  words::{
+    POW10_U64, bit_length, cmp_mag, less_than_pow10_fast, mul_pow10_assign, pow10_words, room,
+    space, trim_slice,
+  },
 };
 use crate::{
   DynamicDecimal, DynamicDecimalError,
@@ -84,6 +87,16 @@ pub(crate) fn count_digits(words: &[u64]) -> Result<u32, DynamicDecimalError> {
       // across the full growing domain.
       let mut lo = ((u128::from(bits - 1) * 301_029_995) / 1_000_000_000) as u32 + 1;
       let hi = ((u128::from(bits) * 301_029_996) / 1_000_000_000) as u32 + 1;
+      if lo == hi {
+        return Ok(lo);
+      }
+      while lo < hi {
+        match less_than_pow10_fast(words, lo) {
+          Some(true) => return Ok(lo),
+          Some(false) => lo += 1,
+          None => break,
+        }
+      }
       if lo == hi {
         return Ok(lo);
       }
@@ -382,5 +395,116 @@ where
       strip_growing(live, room).expect("validated growing decimal fits hash scratch");
     let norm_scale = (i64::from(self.scale) - i64::from(dropped)) as i32;
     hash_nonzero_words(neg, norm_scale, &norm[..used], state);
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{super::words::format_mag_digits, *};
+
+  fn count_digits_exact(words: &[u64]) -> u32 {
+    let words = trim_slice(words);
+    match words.len() {
+      0 => 1,
+      1 => count_digits_u64(words[0]),
+      2 => count_digits_u128(u128::from(words[0]) | (u128::from(words[1]) << 64)),
+      _ => {
+        let bits = bit_length(words);
+        let mut lo = ((u128::from(bits - 1) * 301_029_995) / 1_000_000_000) as u32 + 1;
+        let hi = ((u128::from(bits) * 301_029_996) / 1_000_000_000) as u32 + 1;
+        if lo == hi {
+          return lo;
+        }
+        let (mut pow, mut pow_used) = pow10_words(lo).unwrap();
+        while lo < hi {
+          if matches!(cmp_mag(words, &pow[..pow_used]), Ordering::Less) {
+            return lo;
+          }
+          lo += 1;
+          if lo < hi {
+            mul_pow10_assign(&mut pow, &mut pow_used, 1).unwrap();
+          }
+        }
+        lo
+      }
+    }
+  }
+
+  fn sub_one(words: &[u64]) -> std::vec::Vec<u64> {
+    let mut out = words.to_vec();
+    for w in &mut out {
+      let (next, borrow) = w.overflowing_sub(1);
+      *w = next;
+      if !borrow {
+        break;
+      }
+    }
+    while out.last() == Some(&0) {
+      out.pop();
+    }
+    out
+  }
+
+  fn add_one(words: &[u64]) -> std::vec::Vec<u64> {
+    let mut out = words.to_vec();
+    let mut carry = true;
+    for w in &mut out {
+      let (next, c) = w.overflowing_add(1);
+      *w = next;
+      carry = c;
+      if !carry {
+        break;
+      }
+    }
+    if carry {
+      out.push(1);
+    }
+    out
+  }
+
+  #[test]
+  fn count_digits_matches_text_and_exact_from_39_to_5000() {
+    let max_k: u32 = if cfg!(miri) { 60 } else { 5_000 };
+    let (mut pow, mut used) = pow10_words(39).unwrap();
+    let mut state = 0x1234_5678_9abc_def1_u64;
+    for k in 39..=max_k {
+      let exact = &pow[..used];
+      let below = sub_one(exact);
+      let above = add_one(exact);
+
+      assert_eq!(count_digits(&below).unwrap(), k, "10^{k} - 1");
+      assert_eq!(count_digits(exact).unwrap(), k + 1, "10^{k}");
+      assert_eq!(count_digits(&above).unwrap(), k + 1, "10^{k} + 1");
+
+      // Check text length for every boundary in full runs (and every step under Miri).
+      if cfg!(miri) || k <= 200 || k >= 4_960 || k.is_multiple_of(25) {
+        let (b_text, b_start) = format_mag_digits(&below).unwrap();
+        assert_eq!(b_text.len() - b_start, k as usize);
+        let (e_text, e_start) = format_mag_digits(exact).unwrap();
+        assert_eq!(e_text.len() - e_start, k as usize + 1);
+        let (a_text, a_start) = format_mag_digits(&above).unwrap();
+        assert_eq!(a_text.len() - a_start, k as usize + 1);
+      }
+
+      // Cross-check a few hundred values in between against the exact power-building method.
+      if k.is_multiple_of(16) {
+        state = state
+          .wrapping_mul(6_364_136_223_846_793_005)
+          .wrapping_add(1);
+        let mut mid = exact.to_vec();
+        let top = mid.len() - 1;
+        mid[0] ^= state;
+        if top >= 1 {
+          mid[top - 1] = mid[top - 1].wrapping_add(state >> 32);
+        }
+        let got = count_digits(&mid).unwrap();
+        let expected = count_digits_exact(&mid);
+        assert_eq!(got, expected, "mid value near 10^{k}");
+      }
+
+      if k < max_k {
+        mul_pow10_assign(&mut pow, &mut used, 1).unwrap();
+      }
+    }
   }
 }

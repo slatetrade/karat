@@ -18,7 +18,7 @@ pub(super) const fn floor_log10_three_quarters_pow2(exponent: i32) -> i32 {
 
 /// `floor(log2(5^exponent))`, for exponents from -5100 to 5000.
 #[inline]
-pub(super) const fn floor_log2_pow5(exponent: i32) -> i32 {
+pub(crate) const fn floor_log2_pow5(exponent: i32) -> i32 {
   ((exponent as i64 * 38_955_489) >> 24) as i32
 }
 
@@ -39,7 +39,7 @@ pub(super) struct Approximation {
 }
 
 /// The powers of the formats wider than 32 bits, in 256 bits.
-pub(super) mod wide {
+pub(crate) mod wide {
   use super::{Approximation, FIVE_27, b64};
 
   /// The bits of a power.
@@ -127,7 +127,7 @@ pub(super) mod wide {
   /// `5^exponent / 2^(floor(log2(5^exponent)) - 255)`, the power with its top bit at the top of 256
   /// bits: exact for exponents from 0 to 110, and otherwise above the exact value by less than 3
   /// units of the lowest bit. Requires an exponent from -5022 to 4967.
-  pub(in crate::float) const fn power(exponent: i32) -> [u64; 4] {
+  pub(crate) const fn power(exponent: i32) -> [u64; 4] {
     let base = &POWERS[(exponent.div_euclid(STEP) - FIRST) as usize];
     let rest = exponent.rem_euclid(STEP) as usize;
     if rest == 0 {

@@ -29,7 +29,7 @@ mod format;
 #[cfg(feature = "maths")]
 mod maths;
 mod parse;
-mod power;
+pub(crate) mod power;
 mod round;
 #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
 pub(crate) mod sample;
