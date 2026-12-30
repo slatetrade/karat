@@ -4063,7 +4063,7 @@ macro_rules! limb_layer {
       Overflows,
     }
 
-    #[inline(always)]
+    #[inline]
     const fn decide_lengths(sum: u64, bits: u32, signed: bool, negative: bool) -> Lengths {
       let bits = bits as u64;
       if !signed {
@@ -4250,7 +4250,7 @@ macro_rules! limb_layer {
       feature = "alloc",
       all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
-    #[inline(always)]
+    #[inline]
     fn product_in_work<const N: usize, const SIGNED: bool>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
