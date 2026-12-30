@@ -168,12 +168,12 @@ fn binary_float_and_f64_exact_shortest_and_rounded_bridges() {
 
   // Smallest positive f64 (2^-1074) imports exactly as 5^1074 @ 1074 (751 digits).
   let min_sub = f64::from_bits(1);
-  let exact_sub = G4096::from_f64_exact(min_sub).unwrap();
+  let exact_sub = G4096::exact_from_f64(min_sub).unwrap();
   assert_eq!(exact_sub.scale(), 1074);
   let five_1074 = BigUint::from(5_u32).pow(1074);
   assert_eq!(exact_sub.to_string(), format!("{five_1074}e-1074"));
   assert_eq!(
-    exact_sub.to_f64_exact().unwrap().to_bits(),
+    exact_sub.exact_to_f64().unwrap().to_bits(),
     min_sub.to_bits()
   );
   assert_eq!(
@@ -182,9 +182,9 @@ fn binary_float_and_f64_exact_shortest_and_rounded_bridges() {
   );
 
   // Tight capacity boundary: U751 succeeds, U750 rejects before allocating digits.
-  assert!(G751::from_f64_exact(min_sub).is_ok());
+  assert!(G751::exact_from_f64(min_sub).is_ok());
   assert_eq!(
-    G750::from_f64_exact(min_sub),
+    G750::exact_from_f64(min_sub),
     Err(DynamicDecimalError::OutOfRange)
   );
 
@@ -195,7 +195,7 @@ fn binary_float_and_f64_exact_shortest_and_rounded_bridges() {
     short_01.to_f64_shortest().unwrap().to_bits(),
     0.1_f64.to_bits()
   );
-  assert_eq!(short_01.to_f64_exact(), Err(DynamicDecimalError::Inexact));
+  assert_eq!(short_01.exact_to_f64(), Err(DynamicDecimalError::Inexact));
   let padded_01 = G4096::parse(&format!("0.1{}", "0".repeat(500))).unwrap();
   assert_eq!(
     padded_01.to_f64_shortest().unwrap().to_bits(),
@@ -205,7 +205,7 @@ fn binary_float_and_f64_exact_shortest_and_rounded_bridges() {
   // Non-finite rejected; -0.0 becomes unsigned zero preserving requested scale on round_from.
   for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
     assert_eq!(
-      G4096::from_f64_exact(bad),
+      G4096::exact_from_f64(bad),
       Err(DynamicDecimalError::NotFinite)
     );
     assert_eq!(
@@ -217,20 +217,20 @@ fn binary_float_and_f64_exact_shortest_and_rounded_bridges() {
       Err(DynamicDecimalError::NotFinite)
     );
   }
-  let nz_exact = G4096::from_f64_exact(-0.0_f64).unwrap();
+  let nz_exact = G4096::exact_from_f64(-0.0_f64).unwrap();
   assert!(nz_exact.is_zero() && !nz_exact.is_negative() && nz_exact.scale() == 0);
   let nz_round = G4096::round_from_f64(-0.0_f64, 6, RoundingMode::HalfEven).unwrap();
   assert!(nz_round.is_zero() && nz_round.scale() == 6);
   assert_eq!(
-    nz_exact.to_f64_exact().unwrap().to_bits(),
+    nz_exact.exact_to_f64().unwrap().to_bits(),
     0.0_f64.to_bits()
   );
 
   // BinaryFloat generic bridge with f128 (exact, shortest, and rounded).
   let q_val: f128 = "0.125".parse().unwrap();
-  let g_q = G4096::from_float_exact(q_val).unwrap();
+  let g_q = G4096::exact_from_float(q_val).unwrap();
   assert_eq!(g_q.to_string(), "0.125");
-  assert_eq!(g_q.to_float_exact::<f128>().unwrap(), q_val);
+  assert_eq!(g_q.exact_to_float::<f128>().unwrap(), q_val);
   assert_eq!(g_q.to_float_shortest::<f128>().unwrap(), q_val);
   assert_eq!(
     g_q.round_to_float::<f128>(RoundingMode::HalfEven).unwrap(),
@@ -249,14 +249,14 @@ fn binary_float_and_f64_exact_shortest_and_rounded_bridges() {
   // f128::MIN_POSITIVE_SUBNORMAL (2^-16494) needs 11,530 digits -> OutOfRange in G4096,
   // Ok in DynamicDecimal<U16384, Growing> and round-trips exactly.
   assert_eq!(
-    G4096::from_float_exact(f128::MIN_POSITIVE_SUBNORMAL),
+    G4096::exact_from_float(f128::MIN_POSITIVE_SUBNORMAL),
     Err(DynamicDecimalError::OutOfRange)
   );
   type G16384 = DynamicDecimal<karat::typenum::U16384, Growing>;
-  let sub128 = G16384::from_float_exact(f128::MIN_POSITIVE_SUBNORMAL).unwrap();
+  let sub128 = G16384::exact_from_float(f128::MIN_POSITIVE_SUBNORMAL).unwrap();
   assert_eq!(sub128.scale(), 16_494);
   assert_eq!(
-    sub128.to_float_exact::<f128>().unwrap().to_bits(),
+    sub128.exact_to_float::<f128>().unwrap().to_bits(),
     f128::MIN_POSITIVE_SUBNORMAL.to_bits()
   );
 
@@ -280,13 +280,13 @@ fn binary_float_and_f64_exact_shortest_and_rounded_bridges() {
     huge.round_to_f64(RoundingMode::HalfEven),
     Err(DynamicDecimalError::OutOfRange)
   );
-  assert_eq!(huge.to_f64_exact(), Err(DynamicDecimalError::OutOfRange));
+  assert_eq!(huge.exact_to_f64(), Err(DynamicDecimalError::OutOfRange));
   assert_eq!(huge.to_f64_shortest(), Err(DynamicDecimalError::OutOfRange));
 
   // D = 1 float overflow boundary.
   assert_eq!(
-    G1::from_f64_exact(10.0),
+    G1::exact_from_f64(10.0),
     Err(DynamicDecimalError::OutOfRange)
   );
-  assert_eq!(G1::from_f64_exact(9.0).unwrap().to_string(), "9");
+  assert_eq!(G1::exact_from_f64(9.0).unwrap().to_string(), "9");
 }

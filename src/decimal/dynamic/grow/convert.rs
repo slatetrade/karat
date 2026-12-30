@@ -340,7 +340,7 @@ where
   /// # Errors
   ///
   /// Returns [`DynamicDecimalError::NotFinite`] or [`DynamicDecimalError::OutOfRange`].
-  pub fn from_float_exact<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError> {
+  pub fn exact_from_float<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError> {
     let parts = finite_parts(x)?;
     if parts.significand == 0 {
       return Ok(Self::zero());
@@ -386,7 +386,7 @@ where
   /// # Errors
   ///
   /// Returns [`DynamicDecimalError::NotFinite`] or [`DynamicDecimalError::OutOfRange`].
-  pub fn from_f64_exact(x: f64) -> Result<Self, DynamicDecimalError> {
+  pub fn exact_from_f64(x: f64) -> Result<Self, DynamicDecimalError> {
     let parts = finite_parts_f64(x)?;
     if parts.significand == 0 {
       return Ok(Self::zero());
@@ -432,7 +432,7 @@ where
   /// # Errors
   ///
   /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
-  pub fn to_float_exact<B: BinaryFloat>(&self) -> Result<B, DynamicDecimalError> {
+  pub fn exact_to_float<B: BinaryFloat>(&self) -> Result<B, DynamicDecimalError> {
     let live = self.coefficient.live();
     if live.is_empty() {
       return Ok(B::ZERO);
@@ -488,7 +488,7 @@ where
   /// # Errors
   ///
   /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
-  pub fn to_f64_exact(&self) -> Result<f64, DynamicDecimalError> {
+  pub fn exact_to_f64(&self) -> Result<f64, DynamicDecimalError> {
     let live = self.coefficient.live();
     if live.is_empty() {
       return Ok(0.0_f64);

@@ -672,8 +672,8 @@ macro_rules! variable_scale_body {
     }
 
     #[inline]
-    fn from_float_exact<F: $crate::BinaryFloat>(x: F) -> Result<Self, $crate::DynamicDecimalError> {
-      Self::from_float_exact(x)
+    fn exact_from_float<F: $crate::BinaryFloat>(x: F) -> Result<Self, $crate::DynamicDecimalError> {
+      Self::exact_from_float(x)
     }
 
     #[inline]
@@ -693,8 +693,8 @@ macro_rules! variable_scale_body {
     }
 
     #[inline]
-    fn from_f64_exact(x: f64) -> Result<Self, $crate::DynamicDecimalError> {
-      Self::from_f64_exact(x)
+    fn exact_from_f64(x: f64) -> Result<Self, $crate::DynamicDecimalError> {
+      Self::exact_from_f64(x)
     }
 
     #[inline]
@@ -712,8 +712,8 @@ macro_rules! variable_scale_body {
     }
 
     #[inline]
-    fn to_float_exact<F: $crate::BinaryFloat>(&self) -> Result<F, $crate::DynamicDecimalError> {
-      Self::to_float_exact(self)
+    fn exact_to_float<F: $crate::BinaryFloat>(&self) -> Result<F, $crate::DynamicDecimalError> {
+      Self::exact_to_float(self)
     }
 
     #[inline]
@@ -730,8 +730,8 @@ macro_rules! variable_scale_body {
     }
 
     #[inline]
-    fn to_f64_exact(&self) -> Result<f64, $crate::DynamicDecimalError> {
-      Self::to_f64_exact(self)
+    fn exact_to_f64(&self) -> Result<f64, $crate::DynamicDecimalError> {
+      Self::exact_to_f64(self)
     }
 
     #[inline]

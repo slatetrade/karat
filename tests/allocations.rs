@@ -8149,23 +8149,23 @@ fn dynamic_decimal_float_input_allocations() {
   type BoxU28 = DynamicDecimal<U28, Uint<U96, Box<[u32; 3]>>>;
 
   // Inline never allocates.
-  let _ = allocates!(0, 0; D76::from_f64_exact(black_box(0.1))).unwrap();
+  let _ = allocates!(0, 0; D76::exact_from_f64(black_box(0.1))).unwrap();
   assert_eq!(
-    allocates!(0, 0; D76::from_f64_exact(black_box(f64::NAN))),
+    allocates!(0, 0; D76::exact_from_f64(black_box(f64::NAN))),
     Err(DynamicDecimalError::NotFinite)
   );
 
   // Fixed heap allocates only the returned storage on success and zero on failure.
-  let _ = allocates!(1, 0; BoxWide::from_f64_exact(black_box(0.1))).unwrap();
+  let _ = allocates!(1, 0; BoxWide::exact_from_f64(black_box(0.1))).unwrap();
   let _ = allocates!(1, 0; BoxWide::from_f64_shortest(black_box(1000.0))).unwrap();
   let _ =
     allocates!(1, 0; BoxWide::round_from_f64(black_box(1.005), 2, RoundingMode::HalfUp)).unwrap();
   assert_eq!(
-    allocates!(0, 0; BoxWide::from_f64_exact(black_box(f64::INFINITY))),
+    allocates!(0, 0; BoxWide::exact_from_f64(black_box(f64::INFINITY))),
     Err(DynamicDecimalError::NotFinite)
   );
   assert_eq!(
-    allocates!(0, 0; BoxU28::from_f64_exact(black_box(0.1))),
+    allocates!(0, 0; BoxU28::exact_from_f64(black_box(0.1))),
     Err(DynamicDecimalError::OutOfRange)
   );
   assert_eq!(
@@ -8174,11 +8174,11 @@ fn dynamic_decimal_float_input_allocations() {
   );
 
   // Float exports (exact, shortest, rounded) allocate nothing on inline or fixed heap storages.
-  let heap_exact = black_box(BoxWide::from_f64_exact(0.1).unwrap());
+  let heap_exact = black_box(BoxWide::exact_from_f64(0.1).unwrap());
   let heap_short = black_box(BoxWide::from_f64_shortest(0.1).unwrap());
   let heap_over = black_box(BoxWide::parse("1e500").unwrap());
   assert_eq!(
-    allocates!(0, 0; heap_exact.to_f64_exact())
+    allocates!(0, 0; heap_exact.exact_to_f64())
       .unwrap()
       .to_bits(),
     0.1_f64.to_bits()

@@ -975,8 +975,8 @@ where
   }
 
   #[inline]
-  fn from_float_exact<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError> {
-    Self::from_float_exact(x)
+  fn exact_from_float<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError> {
+    Self::exact_from_float(x)
   }
 
   #[inline]
@@ -994,8 +994,8 @@ where
   }
 
   #[inline]
-  fn from_f64_exact(x: f64) -> Result<Self, DynamicDecimalError> {
-    Self::from_f64_exact(x)
+  fn exact_from_f64(x: f64) -> Result<Self, DynamicDecimalError> {
+    Self::exact_from_f64(x)
   }
 
   #[inline]
@@ -1009,8 +1009,8 @@ where
   }
 
   #[inline]
-  fn to_float_exact<B: BinaryFloat>(&self) -> Result<B, DynamicDecimalError> {
-    self.to_float_exact()
+  fn exact_to_float<B: BinaryFloat>(&self) -> Result<B, DynamicDecimalError> {
+    self.exact_to_float()
   }
 
   #[inline]
@@ -1024,8 +1024,8 @@ where
   }
 
   #[inline]
-  fn to_f64_exact(&self) -> Result<f64, DynamicDecimalError> {
-    self.to_f64_exact()
+  fn exact_to_f64(&self) -> Result<f64, DynamicDecimalError> {
+    self.exact_to_f64()
   }
 
   #[inline]

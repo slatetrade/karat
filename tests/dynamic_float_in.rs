@@ -198,7 +198,7 @@ where
   match decoded {
     Decoded::NotFinite => {
       assert_eq!(
-        D38::from_float_exact(x),
+        D38::exact_from_float(x),
         Err(DynamicDecimalError::NotFinite)
       );
       assert_eq!(
@@ -206,7 +206,7 @@ where
         Err(DynamicDecimalError::NotFinite)
       );
       assert_eq!(
-        U18Dec::from_float_exact(x),
+        U18Dec::exact_from_float(x),
         Err(DynamicDecimalError::NotFinite)
       );
       for &s in scales {
@@ -217,9 +217,9 @@ where
       }
     }
     Decoded::Zero => {
-      assert_eq!(D38::from_float_exact(x).unwrap().into_parts(), (0, 0));
+      assert_eq!(D38::exact_from_float(x).unwrap().into_parts(), (0, 0));
       assert_eq!(D38::from_float_shortest(x).unwrap().into_parts(), (0, 0));
-      assert_eq!(U18Dec::from_float_exact(x).unwrap().into_parts(), (0, 0));
+      assert_eq!(U18Dec::exact_from_float(x).unwrap().into_parts(), (0, 0));
       assert_eq!(U18Dec::from_float_shortest(x).unwrap().into_parts(), (0, 0));
       for &s in scales {
         for mode in ALL_MODES {
@@ -238,14 +238,14 @@ where
       let (exact_mag, exact_scale) = exact_decimal_pair(sig, exp);
       let limit307 = BigUint::from(10_u32).pow(307);
       if exact_mag < limit307 {
-        let got = D307::from_float_exact(x).unwrap();
+        let got = D307::exact_from_float(x).unwrap();
         assert_eq!(
           decimal_to_parts(&got),
           (negative, exact_mag.clone(), exact_scale)
         );
       } else {
         assert_eq!(
-          D307::from_float_exact(x),
+          D307::exact_from_float(x),
           Err(DynamicDecimalError::OutOfRange)
         );
       }
@@ -312,7 +312,7 @@ fn exhaustive_16_bit_formats() {
     match dec {
       Decoded::NotFinite => {
         assert_eq!(
-          D38::from_float_exact(x),
+          D38::exact_from_float(x),
           Err(DynamicDecimalError::NotFinite)
         );
         assert_eq!(
@@ -321,12 +321,12 @@ fn exhaustive_16_bit_formats() {
         );
       }
       Decoded::Zero => {
-        assert_eq!(D38::from_float_exact(x).unwrap().into_parts(), (0, 0));
+        assert_eq!(D38::exact_from_float(x).unwrap().into_parts(), (0, 0));
         assert_eq!(D38::from_float_shortest(x).unwrap().into_parts(), (0, 0));
       }
       Decoded::Finite { negative, sig, exp } => {
         let (mag, scale) = exact_decimal_pair(sig, exp);
-        let got = D38::from_float_exact(x).unwrap();
+        let got = D38::exact_from_float(x).unwrap();
         assert_eq!(decimal_to_parts(&got), (negative, mag, scale));
         let sh = D38::from_float_shortest(x).unwrap();
         assert_eq!(f16::parse(&sh.to_string()).unwrap().to_bits(), raw);
@@ -340,7 +340,7 @@ fn exhaustive_16_bit_formats() {
     match bdec {
       Decoded::NotFinite => {
         assert_eq!(
-          D38::from_float_exact(b),
+          D38::exact_from_float(b),
           Err(DynamicDecimalError::NotFinite)
         );
         assert_eq!(
@@ -349,12 +349,12 @@ fn exhaustive_16_bit_formats() {
         );
       }
       Decoded::Zero => {
-        assert_eq!(D38::from_float_exact(b).unwrap().into_parts(), (0, 0));
+        assert_eq!(D38::exact_from_float(b).unwrap().into_parts(), (0, 0));
         assert_eq!(D38::from_float_shortest(b).unwrap().into_parts(), (0, 0));
       }
       Decoded::Finite { negative, sig, exp } => {
         let (mag, scale) = exact_decimal_pair(sig, exp);
-        let got = D307::from_float_exact(b).unwrap();
+        let got = D307::exact_from_float(b).unwrap();
         assert_eq!(decimal_to_parts(&got), (negative, mag, scale));
         let sh = D38::from_float_shortest(b).unwrap();
         assert_eq!(bf16::parse(&sh.to_string()).unwrap().to_bits(), raw);
@@ -381,15 +381,15 @@ fn canonical_f64_vectors_exact_shortest_and_rounded() {
 
   // 0.1_f64 = 3602879701896397 / 2^55: refuses D38, succeeds D76 with 3602879701896397 * 5^55 @ 55.
   assert_eq!(
-    D38::from_f64_exact(0.1),
+    D38::exact_from_f64(0.1),
     Err(DynamicDecimalError::OutOfRange)
   );
   assert_eq!(
-    Wide32::from_f64_exact(0.1),
+    Wide32::exact_from_f64(0.1),
     Err(DynamicDecimalError::OutOfRange)
   );
-  let exact_point_one = D76::from_f64_exact(0.1).unwrap();
-  let exact_wide76 = Wide76::from_f64_exact(0.1).unwrap();
+  let exact_point_one = D76::exact_from_f64(0.1).unwrap();
+  let exact_wide76 = Wide76::exact_from_f64(0.1).unwrap();
   let expected_coeff = BigUint::from(3_602_879_701_896_397_u64) * BigUint::from(5_u32).pow(55);
   assert_eq!(
     decimal_to_parts(&exact_point_one),
@@ -402,7 +402,7 @@ fn canonical_f64_vectors_exact_shortest_and_rounded() {
     CompactU28::from_f64_shortest(-0.1),
     Err(DynamicDecimalError::Negative)
   );
-  assert_eq!(D18::from_f64_exact(0.5).unwrap().into_parts(), (5, 1));
+  assert_eq!(D18::exact_from_f64(0.5).unwrap().into_parts(), (5, 1));
   assert_eq!(D18::from_f64_shortest(0.5).unwrap().into_parts(), (5, 1));
 
   // 1.005_f64 binary value is slightly below 1.005: direct HalfUp gives 1.00, shortest+rescale 1.01.
@@ -476,11 +476,11 @@ fn canonical_f64_vectors_exact_shortest_and_rounded() {
   // Smallest positive f64 (2^-1074) needs 751 digits at scale 1074.
   let min_sub = f64::from_bits(1);
   assert_eq!(
-    D307::from_f64_exact(min_sub),
+    D307::exact_from_f64(min_sub),
     Err(DynamicDecimalError::OutOfRange)
   );
   assert_eq!(
-    MaxU308::from_f64_exact(min_sub),
+    MaxU308::exact_from_f64(min_sub),
     Err(DynamicDecimalError::OutOfRange)
   );
   assert_eq!(
@@ -507,7 +507,7 @@ fn canonical_f64_vectors_exact_shortest_and_rounded() {
   );
 
   // Exact 1000.0 gives (1000, 0), shortest gives (1, -3), and exact-at-negative-scale stays exact.
-  assert_eq!(D18::from_f64_exact(1000.0).unwrap().into_parts(), (1000, 0));
+  assert_eq!(D18::exact_from_f64(1000.0).unwrap().into_parts(), (1000, 0));
   assert_eq!(
     D18::from_f64_shortest(1000.0).unwrap().into_parts(),
     (1, -3)
@@ -558,7 +558,7 @@ fn canonical_f64_vectors_exact_shortest_and_rounded() {
   );
 
   // Const evaluation agrees with runtime generic calls across native and array storages.
-  const C_EXACT: D18 = match D18::from_f64_exact(0.5) {
+  const C_EXACT: D18 = match D18::exact_from_f64(0.5) {
     Ok(v) => v,
     Err(_) => panic!("exact"),
   };
@@ -570,10 +570,10 @@ fn canonical_f64_vectors_exact_shortest_and_rounded() {
     Ok(v) => v,
     Err(_) => panic!("round"),
   };
-  const C_NAN: Result<D18, DynamicDecimalError> = D18::from_f64_exact(f64::NAN);
+  const C_NAN: Result<D18, DynamicDecimalError> = D18::exact_from_f64(f64::NAN);
   assert_eq!(
     C_EXACT,
-    <D18 as VariableScale>::from_float_exact(0.5_f64).unwrap()
+    <D18 as VariableScale>::exact_from_float(0.5_f64).unwrap()
   );
   assert_eq!(
     C_SHORT,
@@ -585,7 +585,7 @@ fn canonical_f64_vectors_exact_shortest_and_rounded() {
   );
   assert_eq!(C_NAN, Err(DynamicDecimalError::NotFinite));
   assert_eq!(
-    D28::from_f64_exact(f64::INFINITY),
+    D28::exact_from_f64(f64::INFINITY),
     Err(DynamicDecimalError::NotFinite)
   );
   assert_eq!(
@@ -630,7 +630,7 @@ fn f32_f80_and_f128_long_scratch_and_x87_encodings() {
     f80::NEG_INFINITY,
   ] {
     assert_eq!(
-      D38::from_float_exact(bad),
+      D38::exact_from_float(bad),
       Err(DynamicDecimalError::NotFinite)
     );
     assert_eq!(
@@ -660,15 +660,15 @@ fn f32_f80_and_f128_long_scratch_and_x87_encodings() {
   let one_plus_eps = f128::from_bits(f128::ONE.to_bits() + 1); // 1 + 2^-112
   let expected_113 = ((BigUint::from(1_u32) << 112_usize) + 1_u32) * BigUint::from(5_u32).pow(112);
   assert_eq!(
-    D76::from_float_exact(one_plus_eps),
+    D76::exact_from_float(one_plus_eps),
     Err(DynamicDecimalError::OutOfRange)
   );
-  let got_113 = D307::from_float_exact(one_plus_eps).unwrap();
+  let got_113 = D307::exact_from_float(one_plus_eps).unwrap();
   assert_eq!(decimal_to_parts(&got_113), (false, expected_113, 112));
 
   // f128 extreme exponents exercise LONG_LIMBS = 264.
   assert_eq!(
-    D307::from_float_exact(f128::MIN_POSITIVE_SUBNORMAL),
+    D307::exact_from_float(f128::MIN_POSITIVE_SUBNORMAL),
     Err(DynamicDecimalError::OutOfRange)
   );
   assert_eq!(
@@ -690,7 +690,7 @@ fn f32_f80_and_f128_long_scratch_and_x87_encodings() {
   );
 
   assert_eq!(
-    D307::from_float_exact(f128::MAX),
+    D307::exact_from_float(f128::MAX),
     Err(DynamicDecimalError::OutOfRange)
   );
   let max_f128_short = D38::from_float_shortest(f128::MAX).unwrap();
@@ -711,8 +711,8 @@ fn heap_box_and_rc_float_inputs() {
   type BoxWide = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
   type RcWide = DynamicDecimal<U76, Int<U256, Rc<[u64; 4]>>>;
 
-  let b = <BoxWide as VariableScale>::from_float_exact(0.1_f64).unwrap();
-  let r = <RcWide as VariableScale>::from_f64_exact(0.1_f64).unwrap();
+  let b = <BoxWide as VariableScale>::exact_from_float(0.1_f64).unwrap();
+  let r = <RcWide as VariableScale>::exact_from_f64(0.1_f64).unwrap();
   assert_eq!(decimal_to_parts(&b), decimal_to_parts(&r));
   assert_eq!(b.scale(), 55);
   assert_eq!(
@@ -730,7 +730,7 @@ fn heap_arc_float_inputs() {
   use std::sync::Arc;
 
   type ArcWide = DynamicDecimal<U76, Int<U256, Arc<[u64; 4]>>>;
-  let a = <ArcWide as VariableScale>::from_float_exact(0.1_f64).unwrap();
+  let a = <ArcWide as VariableScale>::exact_from_float(0.1_f64).unwrap();
   assert_eq!(a.scale(), 55);
 }
 
@@ -740,6 +740,6 @@ fn heap_triomphe_arc_float_inputs() {
   use triomphe::Arc as TriompheArc;
 
   type TriWide = DynamicDecimal<U76, Int<U256, TriompheArc<[u64; 4]>>>;
-  let t = <TriWide as VariableScale>::from_float_exact(0.1_f64).unwrap();
+  let t = <TriWide as VariableScale>::exact_from_float(0.1_f64).unwrap();
   assert_eq!(t.scale(), 55);
 }

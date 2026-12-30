@@ -499,7 +499,7 @@ pub trait VariableScale:
   ///
   /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
   /// [`DynamicDecimalError::OutOfRange`].
-  fn from_float_exact<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError>;
+  fn exact_from_float<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError>;
 
   /// Converts a finite [`BinaryFloat`] to the shortest decimal that uniquely identifies it in its
   /// own format, without rounding or padding.
@@ -528,7 +528,7 @@ pub trait VariableScale:
   ///
   /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
   /// [`DynamicDecimalError::OutOfRange`].
-  fn from_f64_exact(x: f64) -> Result<Self, DynamicDecimalError>;
+  fn exact_from_f64(x: f64) -> Result<Self, DynamicDecimalError>;
 
   /// Converts a finite `f64` to the shortest decimal that uniquely identifies it in `f64`.
   ///
@@ -552,7 +552,7 @@ pub trait VariableScale:
   /// # Errors
   ///
   /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
-  fn to_float_exact<B: BinaryFloat>(&self) -> Result<B, DynamicDecimalError>;
+  fn exact_to_float<B: BinaryFloat>(&self) -> Result<B, DynamicDecimalError>;
 
   /// Converts `self` directly into any [`BinaryFloat`] when `self` equals the shortest decimal of
   /// the nearest `HalfEven` candidate in `B`, ignoring trailing zeros.
@@ -574,7 +574,7 @@ pub trait VariableScale:
   /// # Errors
   ///
   /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
-  fn to_f64_exact(&self) -> Result<f64, DynamicDecimalError>;
+  fn exact_to_f64(&self) -> Result<f64, DynamicDecimalError>;
 
   /// Converts `self` directly into `f64` on shortest-decimal agreement, ignoring trailing zeros.
   ///

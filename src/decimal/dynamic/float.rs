@@ -217,7 +217,7 @@ macro_rules! impl_native_float {
       /// - [`DynamicDecimalError::Negative`] if `x` is strictly negative and `Self` is unsigned.
       /// - [`DynamicDecimalError::OutOfRange`] if the exact coefficient exceeds `10^DIGITS - 1`.
       #[inline]
-      pub fn from_float_exact<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError> {
+      pub fn exact_from_float<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError> {
         let parts = finite_parts(x)?;
         let scale = if parts.significand == 0 {
           0
@@ -287,14 +287,14 @@ macro_rules! impl_native_float {
         ))
       }
 
-      /// `const` counterpart of [`from_float_exact`](Self::from_float_exact) for `f64`.
+      /// `const` counterpart of [`exact_from_float`](Self::exact_from_float) for `f64`.
       ///
       /// # Errors
       ///
       /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
       /// [`DynamicDecimalError::OutOfRange`].
       #[inline]
-      pub const fn from_f64_exact(x: f64) -> Result<Self, DynamicDecimalError> {
+      pub const fn exact_from_f64(x: f64) -> Result<Self, DynamicDecimalError> {
         let parts = match finite_parts_f64(x) {
           Ok(parts) => parts,
           Err(err) => return Err(err),
@@ -398,7 +398,7 @@ macro_rules! impl_fixed_float {
       /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
       /// [`DynamicDecimalError::OutOfRange`].
       #[inline]
-      pub fn from_float_exact<F: BinaryFloat>(x: F) -> Result<Self, DynamicDecimalError> {
+      pub fn exact_from_float<F: BinaryFloat>(x: F) -> Result<Self, DynamicDecimalError> {
         let parts = finite_parts(x)?;
         let scale = if parts.significand == 0 {
           0
@@ -476,14 +476,14 @@ macro_rules! impl_fixed_float {
         Ok(Self::from_valid_parts(row_op!(@from_limbs $kind, $repr, limbs), checked_scale))
       }
 
-      /// `const` counterpart of [`from_float_exact`](Self::from_float_exact) for `f64`.
+      /// `const` counterpart of [`exact_from_float`](Self::exact_from_float) for `f64`.
       ///
       /// # Errors
       ///
       /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
       /// [`DynamicDecimalError::OutOfRange`].
       #[inline]
-      pub $($c)* fn from_f64_exact(x: f64) -> Result<Self, DynamicDecimalError> {
+      pub $($c)* fn exact_from_f64(x: f64) -> Result<Self, DynamicDecimalError> {
         let parts = row_op!(@try [$($c)*], finite_parts_f64(x));
         let scale = if parts.significand == 0 {
           0

@@ -289,7 +289,7 @@ mod words;
 ///
 /// Binary floating-point values are dyadic rationals (`m * 2^e`), so `0.1_f64` is not equal to
 /// `1 / 10`: its shortest decimal that rounds back to `0.1_f64` is `"0.1"` (`(1, 1)` via
-/// `from_f64_shortest`), whereas its exact dyadic value (`from_f64_exact`) has 55 fractional
+/// `from_f64_shortest`), whereas its exact dyadic value (`exact_from_f64`) has 55 fractional
 /// digits (`0.1000000000000000055511151231257827021181583404541015625`), which overflows `D18`
 /// and requires at least 55 digits (such as [`D76`](crate::aliases::D76)). Call
 /// `round_from_f64` / `round_from_float` when rounding a binary float once to an explicit target
@@ -306,16 +306,16 @@ mod words;
 /// assert_eq!(short.to_string(), "0.1");
 ///
 /// assert_eq!(
-///   D18::from_f64_exact(0.1),
+///   D18::exact_from_f64(0.1),
 ///   Err(DynamicDecimalError::OutOfRange)
 /// );
-/// let exact = D76::from_f64_exact(0.1)?;
+/// let exact = D76::exact_from_f64(0.1)?;
 /// assert_eq!(exact.scale(), 55);
 /// assert_eq!(
 ///   exact.to_string(),
 ///   "0.1000000000000000055511151231257827021181583404541015625"
 /// );
-/// assert_eq!(exact.to_f64_exact()?.to_bits(), 0.1_f64.to_bits());
+/// assert_eq!(exact.exact_to_f64()?.to_bits(), 0.1_f64.to_bits());
 /// # Ok::<(), DynamicDecimalError>(())
 /// ```
 ///
