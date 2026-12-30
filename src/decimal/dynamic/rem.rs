@@ -238,6 +238,9 @@ macro_rules! impl_wide_rem_kernels {
       }
       let gap = (b_scale as i64 - a_scale as i64) as u64;
       if gap <= max_digits as u64 {
+        if let Some(scaled) = int::unsigned::$mod::checked_mul_pow10::<N>(a_mag, gap as u32) {
+          return ($rem_limbs(&scaled, b_mag), u);
+        }
         return ($rem_scaled_wide::<N, N2>(a_mag, b_mag, gap as u32), u);
       }
       let mut ans = $rem_limbs(a_mag, b_mag);

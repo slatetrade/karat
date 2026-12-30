@@ -31,9 +31,6 @@ fn with_words<T>(
   }
   #[cfg(any(feature = "std", feature = "alloc"))]
   {
-    let _ = count
-      .checked_mul(2)
-      .ok_or(DynamicDecimalError::OutOfRange)?;
     let mut work = WorkBuf::new(std::vec![0_u64; count]);
     fill(&mut work)
   }
@@ -80,9 +77,6 @@ fn with_digits<T>(
   }
   #[cfg(any(feature = "std", feature = "alloc"))]
   {
-    let _ = digit_len
-      .checked_mul(2)
-      .ok_or(DynamicDecimalError::OutOfRange)?;
     let mut work = WorkBuf::new(std::vec![0_u32; digit_len]);
     write_u32_limbs(words, &mut work);
     Ok(build(&work))

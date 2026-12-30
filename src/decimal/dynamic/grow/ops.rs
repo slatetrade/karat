@@ -38,18 +38,27 @@ use crate::{
 /// a fresh heap block when an existing [`Growing`] buffer already has sufficient capacity.
 const FAST_WORDS: usize = 16;
 
+/// Stack-staged validated words fitting in [`FAST_WORDS`].
+pub(super) struct StagedStack {
+  negative: bool,
+  words: [u64; FAST_WORDS],
+  used: usize,
+  scale: i32,
+}
+
+/// Heap-staged validated growing coefficient for wide results above [`FAST_WORDS`] words.
+pub(super) struct StagedOwned {
+  coeff: Growing,
+  scale: i32,
+}
+
 /// Validated binary operator result ready to commit into an owned [`Growing`] target.
 pub(super) enum StagedResult {
   /// Validated words fitting in [`FAST_WORDS`], allowing zero-allocation commit into existing
   /// capacity.
-  Stack {
-    negative: bool,
-    words: [u64; FAST_WORDS],
-    used: usize,
-    scale: i32,
-  },
+  Stack(StagedStack),
   /// Validated owned growing coefficient for wide results above [`FAST_WORDS`] words.
-  Owned(Growing, i32),
+  Owned(StagedOwned),
 }
 
 /// Wipes a temporary stack word array when `zeroize` is enabled.
@@ -65,22 +74,17 @@ fn wipe_stack(words: &mut [u64; FAST_WORDS]) {
 /// its capacity holds the result.
 pub(super) fn commit_staged<D>(dst: &mut DynamicDecimal<D, Growing>, staged: StagedResult) {
   match staged {
-    StagedResult::Stack {
-      negative,
-      mut words,
-      used,
-      scale,
-    } => {
+    StagedResult::Stack(mut stack) => {
       dst
         .coefficient
-        .store_live(negative, &words[..used])
+        .store_live(stack.negative, &stack.words[..stack.used])
         .expect("validated growing coefficient fits allocation limits");
-      dst.scale = scale;
-      wipe_stack(&mut words);
+      dst.scale = stack.scale;
+      wipe_stack(&mut stack.words);
     }
-    StagedResult::Owned(coeff, scale) => {
-      dst.coefficient.assign_from_owned(coeff);
-      dst.scale = scale;
+    StagedResult::Owned(owned) => {
+      dst.coefficient.assign_from_owned(owned.coeff);
+      dst.scale = owned.scale;
     }
   }
 }
@@ -161,12 +165,12 @@ where
   let target = lhs.scale.max(rhs.scale);
 
   if a.is_empty() && b.is_empty() {
-    return Ok(StagedResult::Stack {
+    return Ok(StagedResult::Stack(StagedStack {
       negative: false,
       words: [0; FAST_WORDS],
       used: 0,
       scale: target,
-    });
+    }));
   }
 
   // Zero + nonzero (or nonzero + zero) at equal scale needs no scaling and fits the stack fast
@@ -174,22 +178,22 @@ where
   if a.is_empty() && rhs.scale == target && b.len() <= FAST_WORDS {
     let mut words = [0_u64; FAST_WORDS];
     words[..b.len()].copy_from_slice(b);
-    return Ok(StagedResult::Stack {
+    return Ok(StagedResult::Stack(StagedStack {
       negative: b_neg,
       words,
       used: b.len(),
       scale: target,
-    });
+    }));
   }
   if b.is_empty() && lhs.scale == target && a.len() <= FAST_WORDS {
     let mut words = [0_u64; FAST_WORDS];
     words[..a.len()].copy_from_slice(a);
-    return Ok(StagedResult::Stack {
+    return Ok(StagedResult::Stack(StagedStack {
       negative: a_neg,
       words,
       used: a.len(),
       scale: target,
-    });
+    }));
   }
 
   if !a.is_empty() && !b.is_empty() {
@@ -253,7 +257,7 @@ where
     subtract,
     D::U32,
   )?;
-  Ok(StagedResult::Owned(coeff, scale))
+  Ok(StagedResult::Owned(StagedOwned { coeff, scale }))
 }
 
 /// Combines two already-aligned nonzero magnitudes into a [`StagedResult::Stack`] after checking
@@ -280,12 +284,12 @@ fn finish_aligned_stack(
     wipe_stack(&mut out);
     return Err(DynamicDecimalError::OutOfRange);
   }
-  Ok(StagedResult::Stack {
+  Ok(StagedResult::Stack(StagedStack {
     negative: res_neg,
     words: out,
     used,
     scale,
-  })
+  }))
 }
 
 /// Validates and stages exact `lhs * rhs` without mutating any operand.
@@ -301,12 +305,12 @@ where
   let a = lhs.coefficient.live();
   let b = rhs.coefficient.live();
   if a.is_empty() || b.is_empty() {
-    return Ok(StagedResult::Stack {
+    return Ok(StagedResult::Stack(StagedStack {
       negative: false,
       words: [0; FAST_WORDS],
       used: 0,
       scale,
-    });
+    }));
   }
   let prod_len = a.len() + b.len();
   if prod_len <= FAST_WORDS {
@@ -319,15 +323,18 @@ where
       return Err(DynamicDecimalError::OutOfRange);
     }
     let neg = lhs.coefficient.is_negative() ^ rhs.coefficient.is_negative();
-    return Ok(StagedResult::Stack {
+    return Ok(StagedResult::Stack(StagedStack {
       negative: neg,
       words,
       used,
       scale,
-    });
+    }));
   }
   let res = lhs.try_mul(rhs)?;
-  Ok(StagedResult::Owned(res.coefficient, res.scale))
+  Ok(StagedResult::Owned(StagedOwned {
+    coeff: res.coefficient,
+    scale: res.scale,
+  }))
 }
 
 /// Validates and stages exact `lhs % rhs` without mutating any operand.
@@ -345,12 +352,12 @@ where
   let b = rhs.coefficient.live();
   let target = lhs.scale.max(rhs.scale);
   if a.is_empty() {
-    return Ok(StagedResult::Stack {
+    return Ok(StagedResult::Stack(StagedStack {
       negative: false,
       words: [0; FAST_WORDS],
       used: 0,
       scale: target,
-    });
+    }));
   }
   if lhs.scale == rhs.scale && a.len() <= FAST_WORDS && b.len() == 1 {
     let mut scratch = [0_u64; FAST_WORDS];
@@ -364,15 +371,18 @@ where
       words[0] = rem;
       (lhs.coefficient.is_negative(), 1)
     };
-    return Ok(StagedResult::Stack {
+    return Ok(StagedResult::Stack(StagedStack {
       negative: neg,
       words,
       used,
       scale: target,
-    });
+    }));
   }
   let res = lhs.try_rem(rhs)?;
-  Ok(StagedResult::Owned(res.coefficient, res.scale))
+  Ok(StagedResult::Owned(StagedOwned {
+    coeff: res.coefficient,
+    scale: res.scale,
+  }))
 }
 
 macro_rules! impl_growing_binary {

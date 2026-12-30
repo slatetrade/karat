@@ -303,7 +303,7 @@ macro_rules! impl_wide_round_kernels {
     ) -> Result<([$limb; N], i32), DynamicDecimalError> {
       let (mut q, lost, half) = cut;
       let odd = (q[0] & 1) != 0;
-      let ends05 = $divisible_by_5(&q);
+      let ends05 = matches!(mode, RoundingMode::Up05) && $divisible_by_5(&q);
       if rounding::increments(mode, negative, !lost, half, odd, ends05) {
         let (next, carry) = int::unsigned::$mod::overflowing_add(&q, &$unit::<N>());
         if carry {
@@ -430,16 +430,16 @@ macro_rules! impl_wide_round_kernels {
       let mut target_scale = scale as i64 - drop as i64;
       let (mut q, lost, half) = $cut(mag, drop, max_digits);
       let odd = (q[0] & 1) != 0;
-      let ends05 = $divisible_by_5(&q);
+      let ends05 = matches!(mode, RoundingMode::Up05) && $divisible_by_5(&q);
       if rounding::increments(mode, negative, !lost, half, odd, ends05) {
         q = int::unsigned::$mod::overflowing_add(&q, &$unit::<N>()).0;
-      }
-      if matches!(
-        int::unsigned::$mod::cmp(&q, &int::unsigned::$mod::pow10::<N>(p)),
-        Ordering::Equal
-      ) {
-        q = int::unsigned::$mod::pow10::<N>(p - 1);
-        target_scale -= 1;
+        if matches!(
+          int::unsigned::$mod::cmp(&q, &int::unsigned::$mod::pow10::<N>(p)),
+          Ordering::Equal
+        ) {
+          q = int::unsigned::$mod::pow10::<N>(p - 1);
+          target_scale -= 1;
+        }
       }
       match $finish(negative, &q, target_scale, signed, max_mag) {
         Ok((neg, checked_scale)) => Ok(($pack(neg, &q), checked_scale)),
