@@ -7247,9 +7247,9 @@ mod zeroize_allocations {
           );
           assert_eq!(
             freed_at_least(520, || {
-              std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+              catch_silent_panic(|| {
                 let _ = raw_bytes::required::deserialize::<B, _>(SeqDe(200, true));
-              }))
+              })
               .unwrap_err()
             }),
             [1, 0]
@@ -7310,9 +7310,9 @@ mod zeroize_allocations {
                 limit: 200,
                 do_panic: true,
               };
-              std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+              catch_silent_panic(|| {
                 let _ = B::deserialize_reader(&mut r);
-              }))
+              })
               .unwrap_err()
             }),
             [1, 0]
