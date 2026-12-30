@@ -911,7 +911,7 @@ fn triomphe_folds_match_bigint() {
   type U = Uint<U4160, TriompheArc<[u64; 65]>>;
   let big_b = pattern_biguint(1500, 911) | BigUint::from(1u8);
   let mid_b = pattern_biguint(1100, 919) | BigUint::from(1u8);
-  let items_b = vec![BigUint::from(3u64), big_b, mid_b, BigUint::from(7u64)];
+  let items_b = [BigUint::from(3u64), big_b, mid_b, BigUint::from(7u64)];
   let items: Vec<U> = items_b.iter().map(u_from_big::<U>).collect();
   let keep = items.clone();
   let exp_sum: BigUint = items_b.iter().sum();
@@ -1038,7 +1038,7 @@ fn shared_folds_leave_other_owners_unchanged_and_drop_in_order() {
   // For both Sum and Product of owned `Rc`, before `next()` produces item `i` (`i >= 1`),
   // item `i - 1`'s temporary handle handed to the fold must already have been dropped.
   for is_product in [false, true] {
-    let mut queued = vec![Some(r0.clone()), Some(r1.clone()), Some(r2.clone())];
+    let mut queued = [Some(r0.clone()), Some(r1.clone()), Some(r2.clone())];
     let step = Cell::new(0usize);
     let iter = core::iter::from_fn(|| {
       let i = step.get();

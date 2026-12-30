@@ -914,7 +914,7 @@ where
       NzI::from_str_radix("-0", radix).unwrap_err().kind(),
       &core::num::IntErrorKind::Zero
     );
-    let bad_first = format!("-!{}", &s_max);
+    let bad_first = format!("-!{s_max}");
     let bad_last = format!("{s_min}!");
     assert_eq!(
       I::from_str_radix(&bad_first, radix).unwrap_err().kind(),
