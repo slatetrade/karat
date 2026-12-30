@@ -39,7 +39,7 @@ use crate::{
 const FAST_WORDS: usize = 16;
 
 /// Validated binary operator result ready to commit into an owned [`Growing`] target.
-enum StagedResult {
+pub(super) enum StagedResult {
   /// Validated words fitting in [`FAST_WORDS`], allowing zero-allocation commit into existing
   /// capacity.
   Stack {
@@ -63,7 +63,7 @@ fn wipe_stack(words: &mut [u64; FAST_WORDS]) {
 
 /// Commits a validated [`StagedResult`] into `dst`, reusing `dst`'s guarded allocation whenever
 /// its capacity holds the result.
-fn commit_staged<D>(dst: &mut DynamicDecimal<D, Growing>, staged: StagedResult) {
+pub(super) fn commit_staged<D>(dst: &mut DynamicDecimal<D, Growing>, staged: StagedResult) {
   match staged {
     StagedResult::Stack {
       negative,
@@ -142,7 +142,7 @@ fn mul_pow10_stack(buf: &mut [u64; FAST_WORDS], used: &mut usize, mut exp: u32) 
 
 /// Validates and stages exact `lhs + rhs` (or `lhs - rhs` when `subtract` is `true`) without
 /// mutating any operand.
-fn stage_add_sub<D>(
+pub(super) fn stage_add_sub<D>(
   lhs: &DynamicDecimal<D, Growing>,
   rhs: &DynamicDecimal<D, Growing>,
   subtract: bool,

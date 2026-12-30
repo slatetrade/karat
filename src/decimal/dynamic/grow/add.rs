@@ -7,6 +7,7 @@ use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
   Growing,
+  ops::{commit_staged, stage_add_sub},
   order::count_digits,
   round::shift_growing,
   words::{cmp_mag, fits_decimal, mul_pow10_assign, room_u64, space, trim_slice, trimmed_len},
@@ -283,7 +284,8 @@ where
     };
     let mut acc = first.borrow().clone();
     for item in iter {
-      acc = acc.try_add(item.borrow())?;
+      let staged = stage_add_sub(&acc, item.borrow(), false)?;
+      commit_staged(&mut acc, staged);
     }
     Ok(acc)
   }

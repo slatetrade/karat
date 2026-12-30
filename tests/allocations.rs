@@ -8569,6 +8569,20 @@ fn growing_decimal_storage_allocations_and_reuse() {
   assert_eq!(owned_sum.to_string(), "-800002.2468");
   let owned_sub = allocates!(0, 0; &lhs - owned_sum);
   assert_eq!(owned_sub.to_string(), "1200003.3702");
+
+  // Checked sum of 1,000 growing decimals keeps a single accumulator with at most 4 allocations.
+  let items: Vec<G4096> = (1..=1000)
+    .map(|i| G4096::parse(&format!("{i}.25")).unwrap())
+    .collect();
+  let (sum, [allocs, _frees]) = counted(|| G4096::try_sum(items.iter()).unwrap());
+  assert_eq!(sum.to_string(), "500750.00");
+  assert!(allocs <= 4, "try_sum allocated {allocs} blocks (max 4)");
+  let (checked, [allocs_checked, _]) = counted(|| G4096::checked_sum(items.iter()).unwrap());
+  assert_eq!(checked.to_string(), "500750.00");
+  assert!(
+    allocs_checked <= 4,
+    "checked_sum allocated {allocs_checked} blocks (max 4)"
+  );
 }
 
 /// Above the 512-byte staging limit (`U4160` = 520 bytes and `U8192` = 1024 bytes), every
