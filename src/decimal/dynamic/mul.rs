@@ -216,7 +216,16 @@ macro_rules! impl_wide_mul_kernels {
       let neg = a_neg ^ b_neg;
       let shift = target_scale as i64 - a_scale as i64 - b_scale as i64;
       let mut prod: [$limb; N2] = [0; N2];
-      int::unsigned::$mod::multiply_basecase(&mut prod, &a_mag, &b_mag);
+      let la = int::unsigned::$mod::significant_limbs(&a_mag);
+      let lb = int::unsigned::$mod::significant_limbs(&b_mag);
+      let (out, _) = prod.split_at_mut(la + lb);
+      let (a_used, _) = a_mag.split_at(la);
+      let (b_used, _) = b_mag.split_at(lb);
+      if la >= lb {
+        int::unsigned::$mod::multiply_basecase(out, a_used, b_used);
+      } else {
+        int::unsigned::$mod::multiply_basecase(out, b_used, a_used);
+      }
       if shift >= 0 {
         if $high_nonzero::<N, N2>(&prod) {
           return Err(DynamicDecimalError::OutOfRange);
