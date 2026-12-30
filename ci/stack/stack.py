@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from typing import Any, NamedTuple
 
 # Canonical probe and canary symbol formats.
@@ -38,6 +39,9 @@ SECTION_HEADER_RE = re.compile(r"^Disassembly of section (?P<section>\S+):\s*$")
 LABEL_RE = re.compile(r"^(?P<address>[0-9a-f]+) <(?P<symbol>[^>]+)>:\s*$")
 RELOC_RE = re.compile(r"^\t+(?P<offset>[0-9a-f]+):\s+(?P<type>R_\S+)\t(?P<symbol>\S+)\s*$")
 SKIPPED_ZEROS_RE = re.compile(r"^\t+\.\.\.\s*$")
+# llvm-objdump writes a second comment of an instruction on a line of its own: with an immediate
+# and a PC-relative address, `# imm = ...` follows the operands and the address is below.
+SECOND_COMMENT_RE = re.compile(r"^\s+# 0x[0-9a-f]+ <[^>]+>\s*$")
 INSN_LINE_RE = re.compile(
     r"^\s*(?P<offset>[0-9a-f]+):(?P<raw>[^\t]*)\t(?P<mnemonic>[^\t]+)(?:\t(?P<operands>.*))?$"
 )
@@ -888,6 +892,12 @@ def parse_disassembly(
                         else:
                             current_label_lines.append(line)
                 continue
+
+            if SECOND_COMMENT_RE.match(line) and current_items:
+                # Below a call or a jump it could name a target that the analysis has to follow.
+                if not current_items[-1].mnemonic.startswith(("call", "j")):
+                    current_items[-1].raw_lines.append(line)
+                    continue
 
             m_ins = INSN_LINE_RE.match(line)
             if m_ins:
@@ -3010,6 +3020,34 @@ class StackSelfTests(unittest.TestCase):
         table.dem_members[0]["Symbols"] *= 2
         with self.assertRaises(MethodBrokenError):
             work_stack_location(table)
+
+    def test_second_comment_line(self) -> None:
+        key = ("G", "f")
+        loc = ("p.o", ".text.f", 0)
+        table = SymbolTable()
+        table.addr_to_canon[loc] = key
+        table.addr_names[loc] = {"f"}
+        table.nodes[key] = {"aliases": ["f"], "raw_name": "f", "demangled": "f"}
+        head = (
+            "p.o:\tfile format elf64-x86-64\nDisassembly of section .text.f:\n"
+            "0000000000000000 <f>:\n"
+        )
+        compare = "       0:      \tcmpq\t$0x0, (%rip)            # imm = 0x0"
+        call = "       0:      \tcallq\t0x5 <f+0x5>"
+        comment = "                                                # 0x742 <f+0x742>"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "disassembly.txt"
+            path.write_text(f"{head}{compare}\n{comment}\n       b:      \tretq\n")
+            module = sys.modules[__name__]
+            with unittest.mock.patch.object(module, "classify_block", wraps=classify_block) as spy:
+                parse_disassembly(path, "x86_64", table)
+            items = spy.call_args.kwargs["items"]
+            self.assertEqual([item.mnemonic for item in items], ["cmpq", "retq"])
+            self.assertEqual(items[0].raw_lines, [compare, comment])
+            for above in (call, call.replace("callq", "jmp"), ""):
+                path.write_text(f"{head}{above}\n{comment}\n")
+                with self.assertRaisesRegex(MethodBrokenError, "unrecognized disassembly line"):
+                    parse_disassembly(path, "x86_64", table)
 
     def test_small_stack_cell(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
