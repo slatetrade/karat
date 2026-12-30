@@ -232,7 +232,7 @@ fn decimal_parse_never_reports_scale_too_large() {
     Ok(Wide::ONE)
   );
   assert_eq!(
-    Narrow::parse(&format!("1{}e-65536", "0".repeat(65537))).map(Narrow::repr),
+    Narrow::parse(&format!("1{}e-65536", "0".repeat(65537))).map(Narrow::into_repr),
     Ok(1_000_000_000)
   );
 }
@@ -829,12 +829,12 @@ macro_rules! assert_agrees {
     assert_eq!(<S as ConstDecimalOne>::ONE.into_parts(), (D::ONE, 0));
     assert_eq!(S::default().into_parts(), (D::default(), 0));
     assert_eq!(
-      S::from_repr(a.into_value().repr()).map(Scaled::into_parts),
+      S::from_repr(a.into_value().into_repr()).map(Scaled::into_parts),
       Some((a.into_value(), 0))
     );
     // Equality ignores the scale, so a value equals the one made from its coefficient.
-    assert_eq!(S::from_repr(a.repr()), Some(a));
-    assert_eq!(FixedDecimal::repr(a), a.into_value().repr());
+    assert_eq!(S::from_repr(a.into_repr()), Some(a));
+    assert_eq!(FixedDecimal::into_repr(a), a.into_value().into_repr());
     assert_eq!(<S as FixedDecimal>::INTEGRAL, D::INTEGRAL);
     assert_eq!(<S as FixedDecimal>::FRACTION, D::FRACTION);
     assert_eq!(<S as FixedDecimal>::DIGITS, D::DIGITS);

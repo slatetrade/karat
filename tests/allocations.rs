@@ -3177,18 +3177,18 @@ macro_rules! heap_decimal {
       allocates!(0, 0; a.exact_mul(&b));
     }
 
-    /// `repr` and `from_repr` in range move the storage, and `from_repr` out of range drops the
+    /// `into_repr` and `from_repr` in range move the storage, and `from_repr` out of range drops the
     /// storage that it was given: the largest value of the storage, and `10^DIGITS` and
     /// `-10^DIGITS`, the first coefficients beyond the limits of the type.
     #[test]
     fn decimal_storages_move() {
       let (a, _) = pair();
-      let repr = allocates!(0, 0; a.repr());
+      let repr = allocates!(0, 0; a.into_repr());
       allocates!(0, 0; Heap::from_repr(repr)).expect("in range");
       let beyond = black_box(<Int<U256, $pointer<[u64; 4]>> as FixedInteger>::max_value());
       assert!(allocates!(0, 1; Heap::from_repr(beyond)).is_none());
       let one = Int::<U256, [u64; 4]>::ONE;
-      for coefficient in [Twin::MAX.repr() + one, Twin::MIN.repr() - one] {
+      for coefficient in [Twin::MAX.into_repr() + one, Twin::MIN.into_repr() - one] {
         let limbs = coefficient.into_limbs();
         let storage = black_box(<Int<U256, $pointer<[u64; 4]>> as FromLimbs>::from_limbs(limbs));
         assert!(allocates!(0, 1; Heap::from_repr(storage)).is_none());
@@ -6855,7 +6855,7 @@ mod zeroize_allocations {
     let mut dec = black_box(BoxDec::from_repr(BoxI256::from(raw_dec)).unwrap());
     allocates!(0, 0; dec.zeroize());
     assert!(dec.is_zero());
-    assert_eq!(address(&dec.repr()), addr);
+    assert_eq!(address(&dec.into_repr()), addr);
 
     let raw_scaled = black_box(Box::new([222_333u64, 444, 0, 0]));
     let addr = std::ptr::from_ref(&*raw_scaled);
@@ -6866,7 +6866,7 @@ mod zeroize_allocations {
     allocates!(0, 0; scaled.zeroize());
     assert!(scaled.value().is_zero());
     assert_eq!(scaled.scale(), 0);
-    assert_eq!(address(&scaled.into_value().repr()), addr);
+    assert_eq!(address(&scaled.into_value().into_repr()), addr);
 
     let raw_rounded = black_box(Box::new([555_666u64, 777, 0, 0]));
     let addr = std::ptr::from_ref(&*raw_rounded);
@@ -6875,7 +6875,7 @@ mod zeroize_allocations {
     ));
     allocates!(0, 0; rounded.zeroize());
     assert!(rounded.as_inner().is_zero());
-    assert_eq!(address(&rounded.into_inner().repr()), addr);
+    assert_eq!(address(&rounded.into_inner().into_repr()), addr);
 
     let mut wrap = black_box(Wrapping(BoxU256::from_limbs([9, 8, 7, 6])));
     let addr = address(&wrap.0);

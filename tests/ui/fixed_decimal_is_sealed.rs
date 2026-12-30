@@ -69,7 +69,7 @@ impl FixedDecimal for Local {
     Self
   }
 
-  fn repr(self) -> u8 {
+  fn into_repr(self) -> u8 {
     0
   }
 

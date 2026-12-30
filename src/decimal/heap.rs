@@ -179,7 +179,7 @@ macro_rules! heap_decimals {
       }
 
       #[inline]
-      fn repr(self) -> Self::Repr {
+      fn into_repr(self) -> Self::Repr {
         self.repr
       }
 

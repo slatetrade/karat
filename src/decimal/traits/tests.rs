@@ -73,8 +73,8 @@ macro_rules! assert_fixed {
     for value in &values {
       assert_eq!(FixedDecimal::is_zero(value), value.is_zero(), "{value}");
       assert_eq!(FixedDecimal::is_positive(value), value.is_positive(), "{value}");
-      assert_eq!(FixedDecimal::repr(*value), value.repr(), "{value}");
-      assert_eq!(<T as FixedDecimal>::from_repr(value.repr()), Some(*value), "{value}");
+      assert_eq!(FixedDecimal::into_repr(*value), value.into_repr(), "{value}");
+      assert_eq!(<T as FixedDecimal>::from_repr(value.into_repr()), Some(*value), "{value}");
       for rhs in &values {
         assert_eq!(
           FixedDecimal::checked_add(value, rhs),
@@ -118,7 +118,7 @@ macro_rules! assert_fixed {
     );
     assert!(FixedDecimal::is_multiple_of(&T::ZERO, &T::ZERO));
     assert!(!FixedDecimal::is_multiple_of(&unit, &T::ZERO));
-    let beyond = InlineCore::checked_mul_pow10(&unit.repr(), T::DIGITS, Token::new()).unwrap();
+    let beyond = InlineCore::checked_mul_pow10(&unit.into_repr(), T::DIGITS, Token::new()).unwrap();
     assert_eq!(<T as FixedDecimal>::from_repr(beyond), None);
     assert_eq!(T::from_repr(beyond), None);
   })+};
@@ -146,7 +146,7 @@ macro_rules! assert_signed {
         FixedDecimal::quantize(&unit, &unit.neg(), RoundingMode::Up),
         Err(QuantizeError::InvalidStep)
       );
-      let beyond = InlineCore::checked_mul_pow10(&unit.repr(), T::DIGITS, Token::new()).unwrap();
+      let beyond = InlineCore::checked_mul_pow10(&unit.into_repr(), T::DIGITS, Token::new()).unwrap();
       let below = InlineCore::checked_neg(&beyond, Token::new()).unwrap();
       assert_eq!(<T as FixedDecimal>::from_repr(below), None);
     }
@@ -682,7 +682,7 @@ fn without_copy<T: FixedDecimal>(values: &[T]) -> (Option<T>, T, T, Option<T>) {
   let largest = values
     .iter()
     .fold(T::min_value(), |largest, value| largest.max(value.clone()));
-  let rebuilt = T::from_repr(largest.clone().repr());
+  let rebuilt = T::from_repr(largest.clone().into_repr());
   (sum, smallest, largest, rebuilt)
 }
 

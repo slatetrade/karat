@@ -1566,7 +1566,7 @@ where
   #[inline]
   fn try_powd<E: FixedDecimal>(&self, exp: &E, mode: RoundingMode) -> Result<Self, MathsError> {
     let (neg_x, mag_x) = rounded::extract_mag_sign(self);
-    let repr = FixedDecimal::repr(exp.to_inline());
+    let repr = FixedDecimal::into_repr(exp.to_inline());
     let (neg_y, mag_y) = rounded::extract_coeff_mag_sign(StorageCore::twin(&repr, Token::new()));
     powd_parts_inline::<I, F, R>(neg_x, &mag_x, neg_y, &mag_y, E::FRACTION, E::DIGITS, mode)
       .map(Self::from_inline)

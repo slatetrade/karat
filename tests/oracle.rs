@@ -562,7 +562,7 @@ macro_rules! suite {
   pub(super) const SIGNED: bool = suite!(@signed $sign);
 
       pub(super) fn big(value: T) -> BigInt {
-        value.repr().to_big()
+        value.into_repr().to_big()
       }
 
       pub(super) fn from_big(coeff: &BigInt) -> Option<T> {
@@ -662,7 +662,7 @@ macro_rules! suite {
           let expected = in_range(&bits.to_big(), DIGITS);
           prop_assert_eq!(T::from_repr(bits).is_some(), expected);
           if let Some(value) = T::from_repr(bits) {
-            prop_assert_eq!(value.repr(), bits);
+            prop_assert_eq!(value.into_repr(), bits);
           }
         }
 
@@ -1006,13 +1006,13 @@ fn hand_computed_examples() {
       unsigned,
       "input {input:?}"
     );
-    let signed_result = Signed::parse(input).map(|value| BigInt::from(value.repr()));
+    let signed_result = Signed::parse(input).map(|value| BigInt::from(value.into_repr()));
     assert_eq!(
       signed_result.map_err(|err| err.kind()),
       expected,
       "input {input:?}"
     );
-    let unsigned_result = Unsigned::parse(input).map(|value| BigInt::from(value.repr()));
+    let unsigned_result = Unsigned::parse(input).map(|value| BigInt::from(value.into_repr()));
     assert_eq!(
       unsigned_result.map_err(|err| err.kind()),
       unsigned,
@@ -1030,7 +1030,7 @@ macro_rules! exact_mul {
       fn $name(a in $lhs::value(), b in $rhs::value()) {
         let product: $product = a.exact_mul(&b);
         let expected = $lhs::big(a) * $rhs::big(b);
-        prop_assert_eq!(product.repr().to_big(), expected.clone());
+        prop_assert_eq!(product.into_repr().to_big(), expected.clone());
         prop_assert_eq!(
           product.to_string(),
           oracle_text(&expected, $lhs::FRACTION + $rhs::FRACTION, 0)
@@ -1481,8 +1481,8 @@ proptest! {
       );
     } else {
       prop_assert_eq!(
-        unsigned_result.map(|value| i128::from(value.repr())),
-        signed_result.map(|value| i128::from(value.repr())),
+        unsigned_result.map(|value| i128::from(value.into_repr())),
+        signed_result.map(|value| i128::from(value.into_repr())),
         "input {:?}",
         input
       );

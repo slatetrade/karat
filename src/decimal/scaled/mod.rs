@@ -357,7 +357,7 @@ where
   /// rounded or truncated.
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     // The coefficient of the inline twin, which is a copy: the decimal is not cloned.
-    let coeff = self.value.to_inline().repr().twin(Token::new());
+    let coeff = self.value.to_inline().into_repr().twin(Token::new());
     let mut buf = DigitBuf::<<<D::Inline as FixedDecimal>::Repr as Storage>::Inline>::default();
     let start = coeff.write_digits(&mut buf, Token::new());
     let scale = usize::from(self.scale);
@@ -423,8 +423,8 @@ where
 
   /// Returns the coefficient of the decimal, which does not depend on the scale.
   #[inline]
-  fn repr(self) -> D::Repr {
-    self.value.repr()
+  fn into_repr(self) -> D::Repr {
+    self.value.into_repr()
   }
 
   /// Returns the coefficient of the decimal by reference, which does not depend on the scale.

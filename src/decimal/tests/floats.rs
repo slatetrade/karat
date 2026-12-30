@@ -789,7 +789,7 @@ fn integers_agree<T: FixedDecimal>(
 ) {
   let mut words = Words::new(seed::<T>(0x5eed_1a7e));
   for value in storage_values::<T>(&mut words) {
-    let (wide, narrow) = integer(value.clone().repr());
+    let (wide, narrow) = integer(value.clone().into_repr());
     assert_eq!(
       (
         (conversions.to_f64)(&value).to_bits(),

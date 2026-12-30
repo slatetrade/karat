@@ -461,7 +461,7 @@ mod tests;
 ///
 /// # Bytes
 ///
-/// The bytes of a decimal are those of its coefficient. [`repr`](Self::repr) returns the integer,
+/// The bytes of a decimal are those of its coefficient. [`into_repr`](Self::into_repr) returns the integer,
 /// and the integer has the byte methods: those of the standard library for a native storage, and
 /// those of this crate's integers for a wide one, which the [bytes of `Uint`](crate::Uint#bytes)
 /// describe. There are as many bytes as the storage has, and a signed storage writes its integer
@@ -485,11 +485,11 @@ mod tests;
 /// type TokenAmount = Decimal<U60, U18, u320>;
 ///
 /// let price: Price = "64250.5".parse()?;
-/// let bytes: [u8; 8] = price.repr().to_le_bytes();
+/// let bytes: [u8; 8] = price.into_repr().to_le_bytes();
 /// assert_eq!(Price::from_repr(i64::from_le_bytes(bytes)), Some(price));
 ///
 /// let amount: TokenAmount = "1.5".parse()?;
-/// let bytes: [u8; 40] = amount.repr().to_be_bytes();
+/// let bytes: [u8; 40] = amount.into_repr().to_be_bytes();
 /// assert_eq!(TokenAmount::from_repr(u320::from_be_bytes(bytes)), Some(amount));
 ///
 /// // `u320::MAX` has 97 digits, more than `TokenAmount` holds.
@@ -608,7 +608,7 @@ mod tests;
 /// as `abs` of a value that is not negative, and there is no `+=` and no `-=`.
 /// [`to_inline`](Self::to_inline) reads a value into its inline storage without an allocation or a
 /// clone, [`from_inline`](Self::from_inline) stores one, [`widen`](Self::widen) converts each way,
-/// and [`repr`](FixedDecimal::repr) and [`from_repr`](FixedDecimal::from_repr) move the storage
+/// and [`into_repr`](FixedDecimal::into_repr) and [`from_repr`](FixedDecimal::from_repr) move the storage
 /// itself. [`exact_mul`](Self::exact_mul) returns the product in an inline storage, and `widen`
 /// stores it in a heap storage.
 ///
@@ -658,7 +658,7 @@ mod tests;
 #[repr(transparent)]
 pub struct Decimal<Integral, Fraction, Repr = <Sum<Integral, Fraction> as DigitCount>::Signed> {
   // Read by the storage-generic code of the crate outside this module, such as the shrinking of
-  // `quickcheck`, which takes the twin of the coefficient: `repr` is defined for each storage.
+  // `quickcheck`, which takes the twin of the coefficient: `into_repr` is defined for each storage.
   // With the `bytemuck` feature other crates write the bytes of the coefficient: zero bytes, and
   // others only after `within_layout` has found them in the range of the type.
   pub(crate) repr: Repr,
@@ -805,11 +805,11 @@ where
   ///
   /// let small: Decimal<U2, U4> = "-12.5".parse()?;
   /// let wide: Decimal<U10, U8, i128> = small.widen();
-  /// assert_eq!(wide.repr(), -1_250_000_000);
+  /// assert_eq!(wide.into_repr(), -1_250_000_000);
   ///
   /// let unsigned: Decimal<U2, U4, u32> = "12.5".parse()?;
   /// let signed: Decimal<U10, U8> = unsigned.widen();
-  /// assert_eq!(signed.repr(), 1_250_000_000);
+  /// assert_eq!(signed.into_repr(), 1_250_000_000);
   /// # Ok::<(), karat::ParseError>(())
   /// ```
   #[must_use]

@@ -161,8 +161,8 @@ macro_rules! storage_decimal {
       }
 
       #[inline]
-      fn repr(self) -> $repr {
-        Self::repr(self)
+      fn into_repr(self) -> $repr {
+        Self::into_repr(self)
       }
 
       #[inline]
@@ -500,7 +500,7 @@ macro_rules! storage_decimal {
       /// `c / 10^Fraction`.
       #[must_use]
       #[inline]
-      pub const fn repr(self) -> $repr {
+      pub const fn into_repr(self) -> $repr {
         self.repr
       }
 
@@ -893,7 +893,7 @@ macro_rules! storage_decimal {
       /// `c / 10^Fraction`.
       #[must_use]
       #[inline]
-      pub const fn repr(self) -> $repr {
+      pub const fn into_repr(self) -> $repr {
         self.repr
       }
 
@@ -1579,10 +1579,10 @@ macro_rules! storage_decimal {
 
   // A native coefficient compares with an integer literal, a wide one through its text.
   (@coeff native $coeff:literal) => {
-    concat!(".repr(), ", $coeff)
+    concat!(".into_repr(), ", $coeff)
   };
   (@coeff wide $coeff:literal) => {
-    concat!(".repr().to_string(), \"", $coeff, "\"")
+    concat!(".into_repr().to_string(), \"", $coeff, "\"")
   };
 
   // The limbs of a coefficient, which the float module reads: a native coefficient converts to

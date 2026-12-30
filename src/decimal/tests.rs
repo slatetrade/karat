@@ -117,20 +117,20 @@ fn zeros(count: usize) -> String {
 
 #[test]
 fn storage_layout() {
-  let _: i8 = D1x1::ZERO.repr();
-  let _: i8 = D0x2::ZERO.repr();
-  let _: i8 = D2x0::ZERO.repr();
-  let _: i16 = D2x2::ZERO.repr();
-  let _: i32 = D5x4::ZERO.repr();
-  let _: i64 = Price::ZERO.repr();
-  let _: i128 = Quantity::ZERO.repr();
-  let _: i128 = D19x19::ZERO.repr();
-  let _: i128 = WidePrice::ZERO.repr();
-  let _: u8 = D1x1u8::ZERO.repr();
-  let _: u16 = D2x2u16::ZERO.repr();
-  let _: u32 = D5x4u32::ZERO.repr();
-  let _: u64 = D10x9u64::ZERO.repr();
-  let _: u128 = D19x19u128::ZERO.repr();
+  let _: i8 = D1x1::ZERO.into_repr();
+  let _: i8 = D0x2::ZERO.into_repr();
+  let _: i8 = D2x0::ZERO.into_repr();
+  let _: i16 = D2x2::ZERO.into_repr();
+  let _: i32 = D5x4::ZERO.into_repr();
+  let _: i64 = Price::ZERO.into_repr();
+  let _: i128 = Quantity::ZERO.into_repr();
+  let _: i128 = D19x19::ZERO.into_repr();
+  let _: i128 = WidePrice::ZERO.into_repr();
+  let _: u8 = D1x1u8::ZERO.into_repr();
+  let _: u16 = D2x2u16::ZERO.into_repr();
+  let _: u32 = D5x4u32::ZERO.into_repr();
+  let _: u64 = D10x9u64::ZERO.into_repr();
+  let _: u128 = D19x19u128::ZERO.into_repr();
 
   assert_eq!(size_of::<D1x1>(), size_of::<i8>());
   assert_eq!(size_of::<D2x2>(), size_of::<i16>());
@@ -230,26 +230,26 @@ fn generic_bounds() {
 
 #[test]
 fn constants() {
-  assert_eq!(D1x1::ZERO.repr(), 0);
-  assert_eq!(D1x1::MAX.repr(), 99);
-  assert_eq!(D1x1::MIN.repr(), -99);
-  assert_eq!(D1x1::ONE.repr(), 10);
-  assert_eq!(D0x2::MAX.repr(), 99);
-  assert_eq!(D0x2::MIN.repr(), -99);
-  assert_eq!(D2x0::MAX.repr(), 99);
-  assert_eq!(D2x0::ONE.repr(), 1);
-  assert_eq!(D2x2::MAX.repr(), 9_999);
-  assert_eq!(D2x2::ONE.repr(), 100);
-  assert_eq!(D5x4::MAX.repr(), 999_999_999);
-  assert_eq!(Price::MAX.repr(), 999_999_999_999_999_999);
-  assert_eq!(Price::ONE.repr(), 100_000_000);
-  assert_eq!(WidePrice::MAX.repr(), 999_999_999_999_999_999);
-  assert_eq!(D19x19::MAX.repr(), MAX_38);
-  assert_eq!(D19x19::MIN.repr(), -MAX_38);
-  assert_eq!(D19x19::ONE.repr(), TEN_POW_19);
-  assert_eq!(D38x0::MAX.repr(), MAX_38);
-  assert_eq!(D38x0::ONE.repr(), 1);
-  assert_eq!(D0x38::MAX.repr(), MAX_38);
+  assert_eq!(D1x1::ZERO.into_repr(), 0);
+  assert_eq!(D1x1::MAX.into_repr(), 99);
+  assert_eq!(D1x1::MIN.into_repr(), -99);
+  assert_eq!(D1x1::ONE.into_repr(), 10);
+  assert_eq!(D0x2::MAX.into_repr(), 99);
+  assert_eq!(D0x2::MIN.into_repr(), -99);
+  assert_eq!(D2x0::MAX.into_repr(), 99);
+  assert_eq!(D2x0::ONE.into_repr(), 1);
+  assert_eq!(D2x2::MAX.into_repr(), 9_999);
+  assert_eq!(D2x2::ONE.into_repr(), 100);
+  assert_eq!(D5x4::MAX.into_repr(), 999_999_999);
+  assert_eq!(Price::MAX.into_repr(), 999_999_999_999_999_999);
+  assert_eq!(Price::ONE.into_repr(), 100_000_000);
+  assert_eq!(WidePrice::MAX.into_repr(), 999_999_999_999_999_999);
+  assert_eq!(D19x19::MAX.into_repr(), MAX_38);
+  assert_eq!(D19x19::MIN.into_repr(), -MAX_38);
+  assert_eq!(D19x19::ONE.into_repr(), TEN_POW_19);
+  assert_eq!(D38x0::MAX.into_repr(), MAX_38);
+  assert_eq!(D38x0::ONE.into_repr(), 1);
+  assert_eq!(D0x38::MAX.into_repr(), MAX_38);
 
   assert_eq!(D1x1::MIN, D1x1::MAX.neg());
   assert_eq!(D19x19::MIN, -D19x19::MAX);
@@ -431,11 +431,11 @@ fn parse_valid_inputs() {
   ];
   for &(input, coeff) in cases {
     assert_eq!(
-      D2x2::parse(input).map(D2x2::repr),
+      D2x2::parse(input).map(D2x2::into_repr),
       Ok(coeff),
       "input {input:?}"
     );
-    assert_eq!(input.parse::<D2x2>().map(D2x2::repr), Ok(coeff));
+    assert_eq!(input.parse::<D2x2>().map(D2x2::into_repr), Ok(coeff));
   }
   assert!(!D2x2::parse("-0").unwrap().is_negative());
 }
@@ -550,7 +550,7 @@ fn parse_signs_and_points() {
   ];
   for &(input, coeff) in cases {
     assert_eq!(
-      D2x2::parse(input).map(D2x2::repr),
+      D2x2::parse(input).map(D2x2::into_repr),
       Ok(coeff),
       "input {input:?}"
     );
@@ -593,13 +593,13 @@ fn parse_exponents() {
   ];
   for &(input, coeff) in cases {
     assert_eq!(
-      D2x2::parse(input).map(D2x2::repr),
+      D2x2::parse(input).map(D2x2::into_repr),
       Ok(coeff),
       "input {input:?}"
     );
   }
   assert!(!D2x2::parse("-0e5").unwrap().is_negative());
-  assert_eq!(D5x4::parse(".5e3").map(D5x4::repr), Ok(5_000_000));
+  assert_eq!(D5x4::parse(".5e3").map(D5x4::into_repr), Ok(5_000_000));
 
   for (input, kind) in [
     (".5e3", ParseErrorKind::OutOfRange),
@@ -619,19 +619,22 @@ fn parse_exponents() {
   }
 
   // Without integral or fraction digits.
-  assert_eq!(D0x2::parse("5e-1").map(D0x2::repr), Ok(50));
-  assert_eq!(D0x2::parse("1e-2").map(D0x2::repr), Ok(1));
-  assert_eq!(D0x2::parse("10e-3").map(D0x2::repr), Ok(1));
+  assert_eq!(D0x2::parse("5e-1").map(D0x2::into_repr), Ok(50));
+  assert_eq!(D0x2::parse("1e-2").map(D0x2::into_repr), Ok(1));
+  assert_eq!(D0x2::parse("10e-3").map(D0x2::into_repr), Ok(1));
   assert_eq!(parse_kind::<D0x2>("1e0"), Some(ParseErrorKind::OutOfRange));
   assert_eq!(parse_kind::<D0x2>("1e-3"), Some(ParseErrorKind::Inexact));
-  assert_eq!(D2x0::parse("1e1").map(D2x0::repr), Ok(10));
-  assert_eq!(D2x0::parse("990e-1").map(D2x0::repr), Ok(99));
-  assert_eq!(D2x0::parse("0.5e1").map(D2x0::repr), Ok(5));
+  assert_eq!(D2x0::parse("1e1").map(D2x0::into_repr), Ok(10));
+  assert_eq!(D2x0::parse("990e-1").map(D2x0::into_repr), Ok(99));
+  assert_eq!(D2x0::parse("0.5e1").map(D2x0::into_repr), Ok(5));
   assert_eq!(parse_kind::<D2x0>("1e2"), Some(ParseErrorKind::OutOfRange));
   assert_eq!(parse_kind::<D2x0>("5e-1"), Some(ParseErrorKind::Inexact));
 
   // At the 38-digit limit.
-  assert_eq!(D38x0::parse("1e37").map(D38x0::repr), Ok(10i128.pow(37)));
+  assert_eq!(
+    D38x0::parse("1e37").map(D38x0::into_repr),
+    Ok(10i128.pow(37))
+  );
   assert_eq!(D38x0::parse(&format!("{}0e-1", nines(38))), Ok(D38x0::MAX));
   assert_eq!(D38x0::parse(&format!("0.{}e38", nines(38))), Ok(D38x0::MAX));
   assert_eq!(
@@ -642,7 +645,7 @@ fn parse_exponents() {
     parse_kind::<D38x0>(&format!("{}e-1", nines(39))),
     Some(ParseErrorKind::Inexact)
   );
-  assert_eq!(D0x38::parse("1e-38").map(D0x38::repr), Ok(1));
+  assert_eq!(D0x38::parse("1e-38").map(D0x38::into_repr), Ok(1));
   assert_eq!(D0x38::parse(&format!("{}e-38", nines(38))), Ok(D0x38::MAX));
   assert_eq!(parse_kind::<D0x38>("1e-39"), Some(ParseErrorKind::Inexact));
   assert_eq!(
@@ -684,13 +687,13 @@ fn parse_underscores() {
   ];
   for &(input, coeff) in cases {
     assert_eq!(
-      D5x4::parse(input).map(D5x4::repr),
+      D5x4::parse(input).map(D5x4::into_repr),
       Ok(coeff),
       "input {input:?}"
     );
   }
   assert_eq!(
-    D19x19::parse("1e_1_0").map(D19x19::repr),
+    D19x19::parse("1e_1_0").map(D19x19::into_repr),
     Ok(10i128.pow(29))
   );
 
@@ -711,7 +714,7 @@ fn parse_underscores() {
     Price::parse(&format!(
       "1{underscores}.5{underscores}e{underscores}1{underscores}"
     ))
-    .map(Price::repr),
+    .map(Price::into_repr),
     Ok(1_500_000_000)
   );
 }
@@ -874,11 +877,11 @@ fn parse_huge_exponents() {
   let long_zeros = zeros(10_000);
   assert_eq!(D2x2::parse(&format!("1e{long_zeros}")), Ok(D2x2::ONE));
   assert_eq!(
-    D2x2::parse(&format!("1e{long_zeros}1")).map(D2x2::repr),
+    D2x2::parse(&format!("1e{long_zeros}1")).map(D2x2::into_repr),
     Ok(1_000)
   );
   assert_eq!(
-    D2x2::parse(&format!("1e-{long_zeros}2")).map(D2x2::repr),
+    D2x2::parse(&format!("1e-{long_zeros}2")).map(D2x2::into_repr),
     Ok(1)
   );
 }
@@ -900,7 +903,7 @@ fn parse_long_mantissas_with_exponents() {
       Ok(D2x2::ONE.neg())
     );
     assert_eq!(
-      D2x2::parse(&format!("1{zeros}e-{}", count + 2)).map(D2x2::repr),
+      D2x2::parse(&format!("1{zeros}e-{}", count + 2)).map(D2x2::into_repr),
       Ok(1)
     );
     assert_eq!(
@@ -1017,13 +1020,13 @@ fn parse_error_priority() {
 fn parse_at_the_i8_limit() {
   assert_eq!(D1x1::parse("9.9"), Ok(D1x1::MAX));
   assert_eq!(D1x1::parse("-9.9"), Ok(D1x1::MIN));
-  assert_eq!(D1x1::parse("09.90").map(D1x1::repr), Ok(99));
+  assert_eq!(D1x1::parse("09.90").map(D1x1::into_repr), Ok(99));
   assert_eq!(parse_kind::<D1x1>("10"), Some(ParseErrorKind::OutOfRange));
   assert_eq!(parse_kind::<D1x1>("9.99"), Some(ParseErrorKind::Inexact));
 
   assert_eq!(D0x2::parse("0.99"), Ok(D0x2::MAX));
-  assert_eq!(D0x2::parse("-0.5").map(D0x2::repr), Ok(-50));
-  assert_eq!(D0x2::parse("00.010").map(D0x2::repr), Ok(1));
+  assert_eq!(D0x2::parse("-0.5").map(D0x2::into_repr), Ok(-50));
+  assert_eq!(D0x2::parse("00.010").map(D0x2::into_repr), Ok(1));
   assert_eq!(D0x2::parse("0"), Ok(D0x2::ZERO));
   assert_eq!(parse_kind::<D0x2>("1"), Some(ParseErrorKind::OutOfRange));
   assert_eq!(
@@ -1035,7 +1038,7 @@ fn parse_at_the_i8_limit() {
   assert_eq!(D0x2::parse("-.99"), Ok(D0x2::MIN));
 
   assert_eq!(D2x0::parse("99"), Ok(D2x0::MAX));
-  assert_eq!(D2x0::parse("-99.000").map(D2x0::repr), Ok(-99));
+  assert_eq!(D2x0::parse("-99.000").map(D2x0::into_repr), Ok(-99));
   assert_eq!(parse_kind::<D2x0>("12.5"), Some(ParseErrorKind::Inexact));
   assert_eq!(parse_kind::<D2x0>("100"), Some(ParseErrorKind::OutOfRange));
 }
@@ -1068,7 +1071,7 @@ fn parse_at_the_i128_limit() {
 
   assert_eq!(D0x38::parse(&format!("0.{}", nines(38))), Ok(D0x38::MAX));
   assert_eq!(
-    D0x38::parse(&format!("0.{}1", zeros(37))).map(D0x38::repr),
+    D0x38::parse(&format!("0.{}1", zeros(37))).map(D0x38::into_repr),
     Ok(1)
   );
   assert_eq!(
@@ -1081,11 +1084,11 @@ fn parse_at_the_i128_limit() {
 fn parse_long_inputs() {
   let long_zeros = zeros(10_000);
   assert_eq!(
-    Price::parse(&format!("{long_zeros}1")).map(Price::repr),
+    Price::parse(&format!("{long_zeros}1")).map(Price::into_repr),
     Ok(100_000_000)
   );
   assert_eq!(
-    Price::parse(&format!("1.{long_zeros}")).map(Price::repr),
+    Price::parse(&format!("1.{long_zeros}")).map(Price::into_repr),
     Ok(100_000_000)
   );
   assert_eq!(
@@ -1116,12 +1119,12 @@ fn parse_in_const_context() {
   const NOT_FINITE: Result<Price, ParseError> = Price::parse("-Infinity");
   const SATURATED: Result<Price, ParseError> = Price::parse("1e-99999999999999999999999");
 
-  assert_eq!(TICK.repr(), 1_000_000);
+  assert_eq!(TICK.into_repr(), 1_000_000);
   assert_eq!(
     ERROR.map_err(|err| err.kind()),
     Err(ParseErrorKind::Inexact)
   );
-  assert_eq!(EXPONENT.repr(), 100_050_000);
+  assert_eq!(EXPONENT.into_repr(), 100_050_000);
   assert_eq!(
     NOT_FINITE.map_err(|err| err.kind()),
     Err(ParseErrorKind::NotFinite)
@@ -1148,10 +1151,10 @@ fn methods_in_const_context() {
     NEGATED.is_negative(),
     NEGATED.is_positive(),
   ];
-  const COEFF: i64 = NEGATED.repr();
+  const COEFF: i64 = NEGATED.into_repr();
 
-  assert_eq!(SUM.map(Price::repr), Some(2_000_000));
-  assert_eq!(DIFFERENCE.map(Price::repr), Some(-99_000_000));
+  assert_eq!(SUM.map(Price::into_repr), Some(2_000_000));
+  assert_eq!(DIFFERENCE.map(Price::into_repr), Some(-99_000_000));
   assert_eq!(OVERFLOW, None);
   assert_eq!(ABSOLUTE, TICK);
   assert_eq!(SIGNS, [false, true, false]);
@@ -1721,16 +1724,16 @@ fn exact_mul() {
   let price: Price = "64250.5".parse().unwrap();
   let quantity: Quantity = "-0.0015".parse().unwrap();
   let notional: Decimal<U22, U16> = price.exact_mul(&quantity);
-  assert_eq!(notional.repr(), -963_757_500_000_000_000);
+  assert_eq!(notional.into_repr(), -963_757_500_000_000_000);
   assert_eq!(notional.to_string(), "-96.37575");
 
   // `MAX * MAX` at the 38-digit limit.
   let square: D38x0 = D19x0::MAX.exact_mul(&D19x0::MAX);
-  assert_eq!(square.repr(), (TEN_POW_19 - 1) * (TEN_POW_19 - 1));
+  assert_eq!(square.into_repr(), (TEN_POW_19 - 1) * (TEN_POW_19 - 1));
   let negative: D38x0 = D19x0::MIN.exact_mul(&D19x0::MAX);
   assert_eq!(negative, square.neg());
   let price_square: Decimal<U20, U16> = Price::MAX.exact_mul(&Price::MAX);
-  assert_eq!(price_square.repr(), 999_999_999_999_999_999i128.pow(2));
+  assert_eq!(price_square.into_repr(), 999_999_999_999_999_999i128.pow(2));
 
   // `i8` operands produce an `i16` result.
   let small: Decimal<U2, U2> = D1x1::MAX.exact_mul(&D1x1::MIN);
@@ -1742,17 +1745,20 @@ fn exact_mul() {
 
   // Mixed storages.
   let mixed: Decimal<U15, U12> = D5x4::MAX.exact_mul(&WidePrice::MIN);
-  assert_eq!(mixed.repr(), -999_999_999i128 * 999_999_999_999_999_999i128);
-  assert_eq!(D5x4::ZERO.exact_mul(&WidePrice::MIN).repr(), 0);
+  assert_eq!(
+    mixed.into_repr(),
+    -999_999_999i128 * 999_999_999_999_999_999i128
+  );
+  assert_eq!(D5x4::ZERO.exact_mul(&WidePrice::MIN).into_repr(), 0);
 }
 
 #[test]
 fn widen() {
   let small: D2x2 = "-12.5".parse().unwrap();
   let price: Price = small.widen();
-  assert_eq!(price.repr(), -1_250_000_000);
+  assert_eq!(price.into_repr(), -1_250_000_000);
   let wide: WidePrice = small.widen();
-  assert_eq!(wide.repr(), -1_250_000_000);
+  assert_eq!(wide.into_repr(), -1_250_000_000);
 
   // Same digits in a smaller storage.
   let stored: Decimal<U2, U2, i64> = small.widen();
@@ -1760,11 +1766,11 @@ fn widen() {
   assert_eq!(back, small);
 
   let max: D19x19 = D1x1::MAX.widen();
-  assert_eq!(max.repr(), 99 * TEN_POW_19 / 10);
+  assert_eq!(max.into_repr(), 99 * TEN_POW_19 / 10);
   let min: Decimal<U19, U19> = D1x1::MIN.widen();
   assert_eq!(min, max.neg());
   let integral: D38x0 = D2x0::MIN.widen();
-  assert_eq!(integral.repr(), -99);
+  assert_eq!(integral.into_repr(), -99);
   let fraction: D0x38 = D0x2::MAX.widen();
   assert_eq!(fraction.to_string(), "0.99");
   let same: D19x19 = D19x19::MIN.widen();
@@ -1776,7 +1782,7 @@ fn try_convert() {
   let value: D2x2 = "-1.20".parse().unwrap();
   assert_eq!(value.try_convert::<U2, U2, i16>(), Ok(value));
   assert_eq!(
-    value.try_convert::<U2, U1, i16>().map(|v| v.repr()),
+    value.try_convert::<U2, U1, i16>().map(|v| v.into_repr()),
     Ok(-12)
   );
   assert_eq!(
@@ -1798,7 +1804,7 @@ fn try_convert() {
   // Range, at the boundary.
   let below: D2x2 = "9.99".parse().unwrap();
   assert_eq!(
-    below.try_convert::<U1, U2, i16>().map(|v| v.repr()),
+    below.try_convert::<U1, U2, i16>().map(|v| v.into_repr()),
     Ok(999)
   );
   let limit: D2x2 = "10".parse().unwrap();
@@ -1823,7 +1829,10 @@ fn try_convert() {
 
   // `Integral = 0` targets.
   let half: D2x2 = "-0.5".parse().unwrap();
-  assert_eq!(half.try_convert::<U0, U2, i8>().map(|v| v.repr()), Ok(-50));
+  assert_eq!(
+    half.try_convert::<U0, U2, i8>().map(|v| v.into_repr()),
+    Ok(-50)
+  );
   assert_eq!(
     D2x2::ONE.try_convert::<U0, U2, i8>(),
     Err(ConvertError::OutOfRange)
@@ -1846,12 +1855,15 @@ fn try_convert() {
     Err(ConvertError::Inexact)
   );
   let tenth: D0x38 = "-0.1".parse().unwrap();
-  assert_eq!(tenth.try_convert::<U1, U1, i8>().map(|v| v.repr()), Ok(-1));
+  assert_eq!(
+    tenth.try_convert::<U1, U1, i8>().map(|v| v.into_repr()),
+    Ok(-1)
+  );
 
   // Narrower storage and fewer digits, when the value fits.
   let price: Price = "-12.5".parse().unwrap();
   assert_eq!(
-    price.try_convert::<U2, U2, i16>().map(|v| v.repr()),
+    price.try_convert::<U2, U2, i16>().map(|v| v.into_repr()),
     Ok(-1_250)
   );
   assert_eq!(
@@ -1859,14 +1871,19 @@ fn try_convert() {
     Err(ConvertError::Inexact)
   );
   let whole: Price = "12.00000000".parse().unwrap();
-  assert_eq!(whole.try_convert::<U2, U0, i8>().map(|v| v.repr()), Ok(12));
+  assert_eq!(
+    whole.try_convert::<U2, U0, i8>().map(|v| v.into_repr()),
+    Ok(12)
+  );
   assert_eq!(
     Quantity::MAX.try_convert::<U10, U8, i64>(),
     Err(ConvertError::OutOfRange)
   );
   let quantity: Quantity = "1234567890.12345678".parse().unwrap();
   assert_eq!(
-    quantity.try_convert::<U10, U8, i64>().map(|v| v.repr()),
+    quantity
+      .try_convert::<U10, U8, i64>()
+      .map(|v| v.into_repr()),
     Ok(123_456_789_012_345_678)
   );
 }
@@ -1929,22 +1946,22 @@ fn errors() {
 
 #[test]
 fn unsigned_constants() {
-  assert_eq!(D1x1u8::ZERO.repr(), 0);
-  assert_eq!(D1x1u8::MAX.repr(), 99);
+  assert_eq!(D1x1u8::ZERO.into_repr(), 0);
+  assert_eq!(D1x1u8::MAX.into_repr(), 99);
   assert_eq!(D1x1u8::MIN, D1x1u8::ZERO);
-  assert_eq!(D1x1u8::ONE.repr(), 10);
-  assert_eq!(D0x2u8::MAX.repr(), 99);
-  assert_eq!(D2x0u8::ONE.repr(), 1);
-  assert_eq!(D2x2u16::MAX.repr(), 9_999);
-  assert_eq!(D5x4u32::MAX.repr(), 999_999_999);
-  assert_eq!(D10x9u64::MAX.repr(), MAX_19_U64);
-  assert_eq!(D10x9u64::ONE.repr(), 1_000_000_000);
-  assert_eq!(D19x0u64::MAX.repr(), MAX_19_U64);
+  assert_eq!(D1x1u8::ONE.into_repr(), 10);
+  assert_eq!(D0x2u8::MAX.into_repr(), 99);
+  assert_eq!(D2x0u8::ONE.into_repr(), 1);
+  assert_eq!(D2x2u16::MAX.into_repr(), 9_999);
+  assert_eq!(D5x4u32::MAX.into_repr(), 999_999_999);
+  assert_eq!(D10x9u64::MAX.into_repr(), MAX_19_U64);
+  assert_eq!(D10x9u64::ONE.into_repr(), 1_000_000_000);
+  assert_eq!(D19x0u64::MAX.into_repr(), MAX_19_U64);
   assert_eq!(D19x0u64::MIN, D19x0u64::ZERO);
-  assert_eq!(D19x19u128::MAX.repr(), MAX_38_U128);
-  assert_eq!(D19x19u128::ONE.repr(), TEN_POW_19 as u128);
-  assert_eq!(D38x0u128::MAX.repr(), MAX_38_U128);
-  assert_eq!(D38x0u128::ONE.repr(), 1);
+  assert_eq!(D19x19u128::MAX.into_repr(), MAX_38_U128);
+  assert_eq!(D19x19u128::ONE.into_repr(), TEN_POW_19 as u128);
+  assert_eq!(D38x0u128::MAX.into_repr(), MAX_38_U128);
+  assert_eq!(D38x0u128::ONE.into_repr(), 1);
   assert_eq!(D10x9u64::default(), D10x9u64::ZERO);
   assert_eq!(D0x2u8::default(), D0x2u8::ZERO);
 
@@ -2012,17 +2029,20 @@ fn unsigned_parse() {
   ];
   for &(input, coeff) in cases {
     assert_eq!(
-      D2x2u16::parse(input).map(D2x2u16::repr),
+      D2x2u16::parse(input).map(D2x2u16::into_repr),
       Ok(coeff),
       "input {input:?}"
     );
-    assert_eq!(input.parse::<D2x2u16>().map(D2x2u16::repr), Ok(coeff));
+    assert_eq!(input.parse::<D2x2u16>().map(D2x2u16::into_repr), Ok(coeff));
   }
-  assert_eq!(D10x9u64::parse("1e-5").map(D10x9u64::repr), Ok(10_000));
-  assert_eq!(D10x9u64::parse("1E-05").map(D10x9u64::repr), Ok(10_000));
+  assert_eq!(D10x9u64::parse("1e-5").map(D10x9u64::into_repr), Ok(10_000));
+  assert_eq!(
+    D10x9u64::parse("1E-05").map(D10x9u64::into_repr),
+    Ok(10_000)
+  );
   assert_eq!(D10x9u64::parse("0e-5"), Ok(D10x9u64::ZERO));
   assert_eq!(
-    D38x0u128::parse("1e37").map(D38x0u128::repr),
+    D38x0u128::parse("1e37").map(D38x0u128::into_repr),
     Ok(10u128.pow(37))
   );
 
@@ -2174,10 +2194,10 @@ fn unsigned_methods_in_const_context() {
   const SUM: Option<D10x9u64> = TICK.checked_add(&D10x9u64::ONE);
   const BELOW_ZERO: Option<D10x9u64> = TICK.checked_sub(&D10x9u64::ONE);
   const SIGNS: [bool; 2] = [TICK.is_zero(), TICK.is_positive()];
-  const COEFF: u64 = TICK.repr();
+  const COEFF: u64 = TICK.into_repr();
   const REJECTED: Result<D10x9u64, ParseError> = D10x9u64::parse("-0");
 
-  assert_eq!(SUM.map(D10x9u64::repr), Some(1_000_000_001));
+  assert_eq!(SUM.map(D10x9u64::into_repr), Some(1_000_000_001));
   assert_eq!(BELOW_ZERO, None);
   assert_eq!(SIGNS, [false, true]);
   assert_eq!(COEFF, 1);
@@ -2273,17 +2293,17 @@ fn unsigned_exp() {
 fn exact_mul_storage_follows_the_operand_signs() {
   // Two unsigned operands give the smallest unsigned storage.
   let both: Decimal<U2, U2, u16> = D1x1u8::MAX.exact_mul(&D1x1u8::MAX);
-  assert_eq!(both.repr(), 9_801);
+  assert_eq!(both.into_repr(), 9_801);
   assert_eq!(both.to_string(), "98.01");
   let square: Decimal<U38, U0, u128> = D19x0u64::MAX.exact_mul(&D19x0u64::MAX);
   assert_eq!(
-    square.repr(),
+    square.into_repr(),
     u128::from(MAX_19_U64) * u128::from(MAX_19_U64)
   );
   // 19 digits need an `i128` when signed but fit in a `u64`.
   let nineteen: Decimal<U19, U0, u64> =
     Decimal::<U18, U0, u64>::MAX.exact_mul(&Decimal::<U1, U0, u8>::MAX);
-  assert_eq!(nineteen.repr(), 999_999_999_999_999_999 * 9);
+  assert_eq!(nineteen.into_repr(), 999_999_999_999_999_999 * 9);
   let mixed_widths: Decimal<U21, U17, u128> =
     D10x9u64::MAX.exact_mul(&Decimal::<U11, U8, u64>::ONE);
   assert_eq!(mixed_widths.to_string(), D10x9u64::MAX.to_string());
@@ -2295,27 +2315,27 @@ fn exact_mul_storage_follows_the_operand_signs() {
   assert_eq!(unsigned_first.to_string(), "-98.01");
   let wide: Decimal<U20, U17, i128> = D10x9u64::MAX.exact_mul(&Price::MIN);
   assert_eq!(
-    wide.repr(),
+    wide.into_repr(),
     -(i128::from(MAX_19_U64) * 999_999_999_999_999_999)
   );
   // The product of two signed operands keeps the smallest signed storage.
   let signed: Decimal<U2, U2> = D1x1::MAX.exact_mul(&D1x1::MAX);
-  let _: i16 = signed.repr();
+  let _: i16 = signed.into_repr();
 }
 
 #[test]
 fn widen_from_unsigned() {
   let small: D2x2u16 = "12.5".parse().unwrap();
   let price: Price = small.widen();
-  assert_eq!(price.repr(), 1_250_000_000);
+  assert_eq!(price.into_repr(), 1_250_000_000);
   let unsigned: D10x9u64 = small.widen();
-  assert_eq!(unsigned.repr(), 12_500_000_000);
+  assert_eq!(unsigned.into_repr(), 12_500_000_000);
   let back: D2x2u16 = Decimal::<U2, U2, u128>::MAX.widen();
   assert_eq!(back, D2x2u16::MAX);
 
   // A 19-digit `u64` widens to the 19-digit default storage, `i128`.
   let max: Decimal<U19, U0> = D19x0u64::MAX.widen();
-  assert_eq!(max.repr(), i128::from(MAX_19_U64));
+  assert_eq!(max.into_repr(), i128::from(MAX_19_U64));
   let fraction: D19x19 = D10x9u64::MAX.widen();
   assert_eq!(fraction.to_string(), D10x9u64::MAX.to_string());
   let unsigned_limit: D19x19u128 = D1x1u8::MAX.widen();
@@ -2353,7 +2373,7 @@ fn try_convert_with_unsigned_storage() {
   );
   let positive: D2x2 = "1.20".parse().unwrap();
   assert_eq!(
-    positive.try_convert::<U1, U1, u8>().map(|v| v.repr()),
+    positive.try_convert::<U1, U1, u8>().map(|v| v.into_repr()),
     Ok(12)
   );
   assert_eq!(
@@ -2369,7 +2389,7 @@ fn try_convert_with_unsigned_storage() {
   assert_eq!(
     D19x0u64::MAX
       .try_convert::<U19, U0, i128>()
-      .map(|v| v.repr()),
+      .map(|v| v.into_repr()),
     Ok(i128::from(MAX_19_U64))
   );
   assert_eq!(
@@ -2378,7 +2398,7 @@ fn try_convert_with_unsigned_storage() {
   );
   let value: D10x9u64 = "1234567890.12345678".parse().unwrap();
   assert_eq!(
-    value.try_convert::<U10, U8, i64>().map(|v| v.repr()),
+    value.try_convert::<U10, U8, i64>().map(|v| v.into_repr()),
     Ok(123_456_789_012_345_678)
   );
   assert_eq!(
@@ -2427,39 +2447,39 @@ type D308x0u1024 = Decimal<U308, U0, u1024>;
 
 #[test]
 fn wide_storage_layout() {
-  let _: i192 = D39x18::ZERO.repr();
-  let _: i192 = Decimal::<U38, U1>::ZERO.repr();
-  let _: u192 = D39x18u192::ZERO.repr();
-  let _: i256 = D58x18::ZERO.repr();
-  let _: i256 = Decimal::<U38, U38>::ZERO.repr();
-  let _: u256 = D77x0u256::ZERO.repr();
-  let _: i320 = Decimal::<U77, U0>::ZERO.repr();
-  let _: i320 = D96x0::ZERO.repr();
-  let _: u320 = D96x0u320::ZERO.repr();
-  let _: u320 = TokenAmount::ZERO.repr();
-  let _: i384 = D97x18::ZERO.repr();
-  let _: u384 = D97x18u384::ZERO.repr();
-  let _: i448 = D116x18::ZERO.repr();
-  let _: i512 = D135x18::ZERO.repr();
-  let _: i512 = D153x0::ZERO.repr();
-  let _: u512 = D154x0u512::ZERO.repr();
-  let _: i576 = Decimal::<U155, U18>::ZERO.repr();
-  let _: u576 = Decimal::<U173, U0, u576>::ZERO.repr();
-  let _: i640 = Decimal::<U174, U18>::ZERO.repr();
-  let _: u640 = Decimal::<U192, U0, u640>::ZERO.repr();
-  let _: i704 = Decimal::<U193, U18>::ZERO.repr();
-  let _: u704 = Decimal::<U211, U0, u704>::ZERO.repr();
-  let _: i768 = Decimal::<U212, U18>::ZERO.repr();
-  let _: u768 = Decimal::<U231, U0, u768>::ZERO.repr();
-  let _: i832 = Decimal::<U232, U18>::ZERO.repr();
-  let _: u832 = Decimal::<U250, U0, u832>::ZERO.repr();
-  let _: i896 = Decimal::<U251, U18>::ZERO.repr();
-  let _: u896 = Decimal::<U269, U0, u896>::ZERO.repr();
-  let _: i960 = Decimal::<U270, U18>::ZERO.repr();
-  let _: u960 = Decimal::<U288, U0, u960>::ZERO.repr();
-  let _: i1024 = D289x18::ZERO.repr();
-  let _: i1024 = D307x0::ZERO.repr();
-  let _: u1024 = D308x0u1024::ZERO.repr();
+  let _: i192 = D39x18::ZERO.into_repr();
+  let _: i192 = Decimal::<U38, U1>::ZERO.into_repr();
+  let _: u192 = D39x18u192::ZERO.into_repr();
+  let _: i256 = D58x18::ZERO.into_repr();
+  let _: i256 = Decimal::<U38, U38>::ZERO.into_repr();
+  let _: u256 = D77x0u256::ZERO.into_repr();
+  let _: i320 = Decimal::<U77, U0>::ZERO.into_repr();
+  let _: i320 = D96x0::ZERO.into_repr();
+  let _: u320 = D96x0u320::ZERO.into_repr();
+  let _: u320 = TokenAmount::ZERO.into_repr();
+  let _: i384 = D97x18::ZERO.into_repr();
+  let _: u384 = D97x18u384::ZERO.into_repr();
+  let _: i448 = D116x18::ZERO.into_repr();
+  let _: i512 = D135x18::ZERO.into_repr();
+  let _: i512 = D153x0::ZERO.into_repr();
+  let _: u512 = D154x0u512::ZERO.into_repr();
+  let _: i576 = Decimal::<U155, U18>::ZERO.into_repr();
+  let _: u576 = Decimal::<U173, U0, u576>::ZERO.into_repr();
+  let _: i640 = Decimal::<U174, U18>::ZERO.into_repr();
+  let _: u640 = Decimal::<U192, U0, u640>::ZERO.into_repr();
+  let _: i704 = Decimal::<U193, U18>::ZERO.into_repr();
+  let _: u704 = Decimal::<U211, U0, u704>::ZERO.into_repr();
+  let _: i768 = Decimal::<U212, U18>::ZERO.into_repr();
+  let _: u768 = Decimal::<U231, U0, u768>::ZERO.into_repr();
+  let _: i832 = Decimal::<U232, U18>::ZERO.into_repr();
+  let _: u832 = Decimal::<U250, U0, u832>::ZERO.into_repr();
+  let _: i896 = Decimal::<U251, U18>::ZERO.into_repr();
+  let _: u896 = Decimal::<U269, U0, u896>::ZERO.into_repr();
+  let _: i960 = Decimal::<U270, U18>::ZERO.into_repr();
+  let _: u960 = Decimal::<U288, U0, u960>::ZERO.into_repr();
+  let _: i1024 = D289x18::ZERO.into_repr();
+  let _: i1024 = D307x0::ZERO.into_repr();
+  let _: u1024 = D308x0u1024::ZERO.into_repr();
 
   assert_eq!(size_of::<D39x18>(), 24);
   assert_eq!(size_of::<D58x18>(), 32);
@@ -2528,22 +2548,25 @@ fn wide_constants() {
   assert_eq!(D96x0::MAX.to_string(), nines(96));
   assert_eq!(D96x0::MIN.to_string(), format!("-{}", nines(96)));
   assert_eq!(D96x0::MIN, -D96x0::MAX);
-  assert_eq!(D96x0::ONE.repr().to_string(), "1");
+  assert_eq!(D96x0::ONE.into_repr().to_string(), "1");
   assert_eq!(D0x96::MAX.to_string(), format!("0.{}", nines(96)));
-  assert_eq!(D58x18::ONE.repr().to_string(), format!("1{}", zeros(18)));
+  assert_eq!(
+    D58x18::ONE.into_repr().to_string(),
+    format!("1{}", zeros(18))
+  );
   assert_eq!(
     D58x18::MAX.to_string(),
     format!("{}.{}", nines(58), nines(18))
   );
   assert_eq!(D77x0u256::MAX.to_string(), nines(77));
   assert_eq!(D77x0u256::MIN, D77x0u256::ZERO);
-  assert_eq!(D39x18u192::MAX.repr().to_string(), nines(57));
+  assert_eq!(D39x18u192::MAX.into_repr().to_string(), nines(57));
   assert_eq!(
     TokenAmount::MAX.to_string(),
     format!("{}.{}", nines(60), nines(18))
   );
   assert_eq!(
-    TokenAmount::ONE.repr().to_string(),
+    TokenAmount::ONE.into_repr().to_string(),
     format!("1{}", zeros(18))
   );
   assert_eq!(TokenAmount::default(), TokenAmount::ZERO);
@@ -2685,7 +2708,7 @@ macro_rules! limits_hold {
     fn storage() {
       type T = $ty;
       type R = <T as crate::FixedDecimal>::Repr;
-      let big = |value: T| bigint::from_limbs(&value.repr().to_limbs(), T::SIGNED);
+      let big = |value: T| bigint::from_limbs(&value.into_repr().to_limbs(), T::SIGNED);
       let repr = |value: &BigInt| {
         R::from_limbs(bigint::to_limbs::<$limbs>(value, T::SIGNED).expect("the storage holds it"))
       };
@@ -2737,11 +2760,11 @@ fn the_example_of_the_bytes_in_the_docs() {
   type TokenAmount = Decimal<U60, U18, u320>;
 
   let price: Price = "64250.5".parse().expect("valid");
-  let bytes: [u8; 8] = price.repr().to_le_bytes();
+  let bytes: [u8; 8] = price.into_repr().to_le_bytes();
   assert_eq!(Price::from_repr(i64::from_le_bytes(bytes)), Some(price));
 
   let amount: TokenAmount = "1.5".parse().expect("valid");
-  let bytes: [u8; 40] = amount.repr().to_be_bytes();
+  let bytes: [u8; 40] = amount.into_repr().to_be_bytes();
   assert_eq!(
     TokenAmount::from_repr(u320::from_be_bytes(bytes)),
     Some(amount)
@@ -2773,7 +2796,7 @@ macro_rules! bytes_round_trip {
         values.push(format!("-1e-{}", T::FRACTION).parse().expect("in range"));
       }
       for value in values {
-        let le = value.repr().to_le_bytes();
+        let le = value.into_repr().to_le_bytes();
         assert_eq!(le.len(), core::mem::size_of::<R>(), "{value}");
         let read = if T::SIGNED {
           BigInt::from_signed_bytes_le(&le)
@@ -2782,13 +2805,13 @@ macro_rules! bytes_round_trip {
         };
         assert_eq!(read, bytes_coefficient(&value), "{value}");
         assert_eq!(T::from_repr(R::from_le_bytes(le)), Some(value), "{value}");
-        let be = value.repr().to_be_bytes();
+        let be = value.into_repr().to_be_bytes();
         assert_eq!(T::from_repr(R::from_be_bytes(be)), Some(value), "{value}");
       }
       assert_eq!(T::from_repr(R::from_le_bytes(R::MAX.to_le_bytes())), None);
       if T::SIGNED {
         assert_eq!(T::from_repr(R::from_le_bytes(R::MIN.to_le_bytes())), None);
-        let mut ones = T::ZERO.repr().to_le_bytes();
+        let mut ones = T::ZERO.into_repr().to_le_bytes();
         ones.fill(0xff);
         let minus_unit = format!("-1e-{}", T::FRACTION).parse().ok();
         assert_eq!(T::from_repr(R::from_le_bytes(ones)), minus_unit);
@@ -2966,7 +2989,7 @@ fn wide_parse_and_display_at_the_limits() {
     Some(ParseErrorKind::OutOfRange)
   );
   assert_eq!(
-    D96x0::parse("1e95").map(|value| value.repr().to_string()),
+    D96x0::parse("1e95").map(|value| value.into_repr().to_string()),
     Ok(format!("1{}", zeros(95)))
   );
   assert_eq!(
@@ -2975,7 +2998,7 @@ fn wide_parse_and_display_at_the_limits() {
   );
   assert_eq!(D0x96::parse(&format!("0.{}", nines(96))), Ok(D0x96::MAX));
   assert_eq!(
-    D0x96::parse("1e-96").map(|value| value.repr().to_string()),
+    D0x96::parse("1e-96").map(|value| value.into_repr().to_string()),
     Ok("1".to_string())
   );
   assert_eq!(parse_kind::<D0x96>("1e-97"), Some(ParseErrorKind::Inexact));
@@ -3192,9 +3215,9 @@ fn the_longest_texts_of_1024_bits() {
 fn wide_exact_mul() {
   // Two 38-digit native coefficients give a 76-digit product in `i256` or `u256`.
   let square: Decimal<U38, U38> = D19x19::MAX.exact_mul(&D19x19::MAX);
-  let _: i256 = square.repr();
+  let _: i256 = square.into_repr();
   let square_text = "9999999999999999999999999999999999999800000000000000000000000000000000000001";
-  assert_eq!(square.repr().to_string(), square_text);
+  assert_eq!(square.into_repr().to_string(), square_text);
   let negative: Decimal<U38, U38> = D19x19::MIN.exact_mul(&D19x19::MAX);
   assert_eq!(negative, square.neg());
   let unsigned: Decimal<U76, U0, u256> = D38x0u128::MAX.exact_mul(&D38x0u128::MAX);
@@ -3204,38 +3227,44 @@ fn wide_exact_mul() {
   let price: Price = "-64250.5".parse().unwrap();
   let amount: D39x18 = "1.000000000000000001".parse().unwrap();
   let product: Decimal<U49, U26> = price.exact_mul(&amount);
-  let _: i256 = product.repr();
+  let _: i256 = product.into_repr();
   assert_eq!(product.to_string(), "-64250.5000000000000642505");
 
   // Two wide operands, up to 96 digits.
   let max_57 = bigint::pow10(57) - 1u8;
   let max_39 = bigint::pow10(39) - 1u8;
   let wide: Decimal<U59, U37> = D39x18::MAX.exact_mul(&Decimal::<U20, U19>::MIN);
-  let _: i320 = wide.repr();
-  assert_eq!(wide.repr().to_string(), (-(&max_57 * &max_39)).to_string());
+  let _: i320 = wide.into_repr();
+  assert_eq!(
+    wide.into_repr().to_string(),
+    (-(&max_57 * &max_39)).to_string()
+  );
   let unsigned: Decimal<U59, U37, u320> =
     D39x18u192::MAX.exact_mul(&Decimal::<U20, U19, u192>::MAX);
-  assert_eq!(unsigned.repr().to_string(), (&max_57 * &max_39).to_string());
+  assert_eq!(
+    unsigned.into_repr().to_string(),
+    (&max_57 * &max_39).to_string()
+  );
 
   // An unsigned and a signed operand give a signed product.
   let mixed: Decimal<U78, U1> = D77x0u256::MAX.exact_mul(&D1x1::MIN);
-  let _: i320 = mixed.repr();
+  let _: i320 = mixed.into_repr();
   assert_eq!(
-    mixed.repr().to_string(),
+    mixed.into_repr().to_string(),
     "-9899999999999999999999999999999999999999999999999999999999999999999999999999901"
   );
 
   // Operands in wide storages whose product type has a native storage.
   let small: Decimal<U2, U0> =
     Decimal::<U1, U0, i192>::MIN.exact_mul(&Decimal::<U1, U0, u320>::MAX);
-  assert_eq!(small.repr(), -81);
+  assert_eq!(small.into_repr(), -81);
 
   // A uint256 amount by a 20-digit price has 98 digits: `i384` for a signed price, `u384` for an
   // unsigned one.
   let amount: TokenAmount = "1.5".parse().unwrap();
   let price: Decimal<U10, U10> = "-1234.5678".parse().unwrap();
   let notional: Decimal<U70, U28> = amount.exact_mul(&price);
-  let _: i384 = notional.repr();
+  let _: i384 = notional.into_repr();
   assert_eq!(notional.to_string(), "-1851.8517");
   let price: Decimal<U10, U10, u128> = "1234.5678".parse().unwrap();
   let notional: Decimal<U70, U28, u384> = amount.exact_mul(&price);
@@ -3244,29 +3273,38 @@ fn wide_exact_mul() {
     TokenAmount::MAX.exact_mul(&Decimal::<U10, U10, u128>::MAX);
   let max_78 = bigint::pow10(78) - 1u8;
   let max_20 = bigint::pow10(20) - 1u8;
-  assert_eq!(largest.repr().to_string(), (&max_78 * &max_20).to_string());
+  assert_eq!(
+    largest.into_repr().to_string(),
+    (&max_78 * &max_20).to_string()
+  );
 
   // 120 digits in `i448` or `u448`, and 153 digits in `i512` or `u512`.
   let square: Decimal<U120, U0> = Decimal::<U60, U0>::MIN.exact_mul(&Decimal::<U60, U0>::MAX);
-  let _: i448 = square.repr();
+  let _: i448 = square.into_repr();
   let max_60 = bigint::pow10(60) - 1u8;
   assert_eq!(
-    square.repr().to_string(),
+    square.into_repr().to_string(),
     (-(&max_60 * &max_60)).to_string()
   );
   let square: Decimal<U120, U0, u448> =
     Decimal::<U60, U0, u256>::MAX.exact_mul(&Decimal::<U60, U0, u256>::MAX);
-  assert_eq!(square.repr().to_string(), (&max_60 * &max_60).to_string());
+  assert_eq!(
+    square.into_repr().to_string(),
+    (&max_60 * &max_60).to_string()
+  );
   let max_77 = bigint::pow10(77) - 1u8;
   let max_76 = bigint::pow10(76) - 1u8;
   let widest: Decimal<U153, U0> = Decimal::<U77, U0>::MAX.exact_mul(&Decimal::<U76, U0>::MIN);
-  let _: i512 = widest.repr();
+  let _: i512 = widest.into_repr();
   assert_eq!(
-    widest.repr().to_string(),
+    widest.into_repr().to_string(),
     (-(&max_77 * &max_76)).to_string()
   );
   let widest: Decimal<U153, U0, u512> = D77x0u256::MAX.exact_mul(&Decimal::<U76, U0, u256>::MAX);
-  assert_eq!(widest.repr().to_string(), (&max_77 * &max_76).to_string());
+  assert_eq!(
+    widest.into_repr().to_string(),
+    (&max_77 * &max_76).to_string()
+  );
 
   // The product of any two decimals of at most 512 bits has a storage: 306 and 307 digits in
   // `i1024`, and 308 in `u1024` for two unsigned operands.
@@ -3275,19 +3313,19 @@ fn wide_exact_mul() {
   let square = D153x0::MAX.exact_mul(&D153x0::MIN);
   assert_eq!(storage_of(&square), TypeId::of::<i1024>());
   assert_eq!(
-    bigint::from_limbs(&square.repr().to_limbs(), true),
+    bigint::from_limbs(&square.into_repr().to_limbs(), true),
     -(&max_153 * &max_153)
   );
   let mixed = D153x0::MAX.exact_mul(&D154x0u512::MAX);
   assert_eq!(storage_of(&mixed), TypeId::of::<i1024>());
   assert_eq!(
-    bigint::from_limbs(&mixed.repr().to_limbs(), true),
+    bigint::from_limbs(&mixed.into_repr().to_limbs(), true),
     &max_153 * &max_154
   );
   let widest = D154x0u512::MAX.exact_mul(&D154x0u512::MAX);
   assert_eq!(storage_of(&widest), TypeId::of::<u1024>());
   assert_eq!(
-    bigint::from_limbs(&widest.repr().to_limbs(), false),
+    bigint::from_limbs(&widest.into_repr().to_limbs(), false),
     &max_154 * &max_154
   );
 }
@@ -3296,7 +3334,7 @@ fn wide_exact_mul() {
 fn wide_widen() {
   let price: Price = "-12.5".parse().unwrap();
   let wide: D39x18 = price.widen();
-  assert_eq!(wide.repr().to_string(), "-12500000000000000000");
+  assert_eq!(wide.into_repr().to_string(), "-12500000000000000000");
   let wider: D58x18 = wide.widen();
   assert_eq!(wider.to_string(), "-12.5");
   let widest: Decimal<U78, U18> = wider.widen();
@@ -3312,7 +3350,7 @@ fn wide_widen() {
   let token: TokenAmount = D38x0u128::MAX.widen();
   assert_eq!(token.to_string(), nines(38));
   let narrow: Decimal<U2, U0, i8> = Decimal::<U1, U0, u192>::MAX.widen();
-  assert_eq!(narrow.repr(), 9);
+  assert_eq!(narrow.into_repr(), 9);
 
   // Into the widest storages, signed and unsigned.
   let widest: D135x18 = D96x0::MIN.widen();
@@ -3347,7 +3385,7 @@ fn wide_try_convert() {
   assert_eq!(
     whole
       .try_convert::<U34, U6, i192>()
-      .map(|value| value.repr().to_string()),
+      .map(|value| value.into_repr().to_string()),
     Ok("999900000".to_string())
   );
 
@@ -3372,7 +3410,9 @@ fn wide_try_convert() {
   );
   let half: D0x96 = "-0.5".parse().unwrap();
   assert_eq!(
-    half.try_convert::<U1, U1, i8>().map(|value| value.repr()),
+    half
+      .try_convert::<U1, U1, i8>()
+      .map(|value| value.into_repr()),
     Ok(-5)
   );
   assert_eq!(half.try_convert::<U1, U0, i8>(), Err(ConvertError::Inexact));
@@ -3509,7 +3549,7 @@ fn wide_methods_in_const_context() {
     NEGATED.is_negative(),
     NEGATED.is_positive(),
   ];
-  const LIMBS: [u64; 5] = ONE_TOKEN.repr().to_limbs();
+  const LIMBS: [u64; 5] = ONE_TOKEN.into_repr().to_limbs();
   const ERROR: Result<D96x0, ParseError> = D96x0::parse("1e96");
   const WIDEST: Result<D154x0u512, ParseError> = D154x0u512::parse("1e153");
   const WIDEST_OVERFLOW: Option<D154x0u512> = D154x0u512::MAX.checked_add(&D154x0u512::ONE);
@@ -3530,12 +3570,12 @@ fn wide_methods_in_const_context() {
     Err(ParseErrorKind::OutOfRange)
   );
   assert_eq!(
-    WIDEST.map(|value| value.repr().to_string()),
+    WIDEST.map(|value| value.into_repr().to_string()),
     Ok(format!("1{}", zeros(153)))
   );
   assert_eq!(WIDEST_OVERFLOW, None);
   assert_eq!(
-    WIDEST_1024.map(|value| value.repr().to_string()),
+    WIDEST_1024.map(|value| value.into_repr().to_string()),
     Ok(format!("1{}", zeros(307)))
   );
   assert_eq!(WIDEST_1024_OVERFLOW, None);
@@ -3585,7 +3625,7 @@ fn uint256_amounts_reach_the_decimal_exactly() {
     let [l0, l1, l2, l3] = limbs;
     let amount = TokenAmount::from_repr(u320::from_limbs([l0, l1, l2, l3, 0]))
       .expect("every uint256 amount fits");
-    assert_eq!(amount.repr().to_string(), raw.to_string());
+    assert_eq!(amount.into_repr().to_string(), raw.to_string());
     assert_eq!(TokenAmount::parse(&format!("{raw}e-18")), Ok(amount));
   }
   let max = TokenAmount::from_repr(u320::from_limbs([
@@ -3663,17 +3703,17 @@ fn rounding_mode_table() {
     let wide: Decimal<U1, U1, i512> = value.widen();
     for (mode, expected) in per_mode(row) {
       assert_eq!(
-        value.round_to::<U1, U0, i8>(mode).map(|v| v.repr()),
+        value.round_to::<U1, U0, i8>(mode).map(|v| v.into_repr()),
         Ok(expected),
         "{value} {mode:?}"
       );
       assert_eq!(
-        wide.round_to::<U1, U0, i8>(mode).map(|v| v.repr()),
+        wide.round_to::<U1, U0, i8>(mode).map(|v| v.into_repr()),
         Ok(expected),
         "{value} {mode:?}"
       );
       assert_eq!(
-        value.quantize(&D1x1::ONE, mode).map(|v| v.repr()),
+        value.quantize(&D1x1::ONE, mode).map(|v| v.into_repr()),
         Ok(expected * 10),
         "{value} {mode:?}"
       );
@@ -3704,14 +3744,14 @@ fn up05_rounds_as_documented() {
     assert_eq!(
       value
         .round_to::<U1, U0, i8>(RoundingMode::Up05)
-        .map(|v| v.repr()),
+        .map(|v| v.into_repr()),
       Ok(expected),
       "{value}"
     );
     assert_eq!(
       wide
         .round_to::<U1, U0, i8>(RoundingMode::Up05)
-        .map(|v| v.repr()),
+        .map(|v| v.into_repr()),
       Ok(expected),
       "{value}"
     );
@@ -3795,13 +3835,13 @@ fn rounding_takes_the_sign_of_the_value() {
   ] {
     let value: D1x1 = text.parse().unwrap();
     assert_eq!(
-      value.round_to::<U1, U0, i8>(mode).map(|v| v.repr()),
+      value.round_to::<U1, U0, i8>(mode).map(|v| v.into_repr()),
       Ok(expected),
       "{text} {mode:?}"
     );
     let wide: D1x38 = value.widen();
     assert_eq!(
-      wide.round_to::<U1, U0, i8>(mode).map(|v| v.repr()),
+      wide.round_to::<U1, U0, i8>(mode).map(|v| v.into_repr()),
       Ok(expected),
       "{text} {mode:?}"
     );
@@ -3863,13 +3903,13 @@ fn round_to_checks_the_rounded_value_for_an_unsigned_target() {
   ] {
     let value: D1x1 = text.parse().unwrap();
     assert_eq!(
-      value.round_to::<U1, U0, u8>(mode).map(|v| v.repr()),
+      value.round_to::<U1, U0, u8>(mode).map(|v| v.into_repr()),
       expected,
       "{text} {mode:?}"
     );
     let wide: D1x38 = value.widen();
     assert_eq!(
-      wide.round_to::<U1, U0, u8>(mode).map(|v| v.repr()),
+      wide.round_to::<U1, U0, u8>(mode).map(|v| v.into_repr()),
       expected,
       "{text} {mode:?}"
     );
@@ -3906,7 +3946,7 @@ fn round_to_checks_the_range_after_rounding() {
   ] {
     let value: D1x2 = text.parse().unwrap();
     assert_eq!(
-      value.round_to::<U1, U1, i8>(HalfUp).map(|v| v.repr()),
+      value.round_to::<U1, U1, i8>(HalfUp).map(|v| v.into_repr()),
       expected,
       "{text}"
     );
@@ -3921,7 +3961,7 @@ fn round_to_checks_the_range_after_rounding() {
     Err(ConvertError::OutOfRange)
   );
   assert_eq!(
-    value.round_to::<U2, U1, i16>(Down).map(|v| v.repr()),
+    value.round_to::<U2, U1, i16>(Down).map(|v| v.into_repr()),
     Ok(999)
   );
   assert_eq!(
@@ -3929,12 +3969,16 @@ fn round_to_checks_the_range_after_rounding() {
     Err(ConvertError::OutOfRange)
   );
   assert_eq!(
-    Price::MAX.round_to::<U10, U0, i64>(Down).map(|v| v.repr()),
+    Price::MAX
+      .round_to::<U10, U0, i64>(Down)
+      .map(|v| v.into_repr()),
     Ok(9_999_999_999)
   );
   // A target with one more integral digit holds the carry.
   assert_eq!(
-    Price::MAX.round_to::<U11, U0, i64>(Up).map(|v| v.repr()),
+    Price::MAX
+      .round_to::<U11, U0, i64>(Up)
+      .map(|v| v.into_repr()),
     Ok(10_000_000_000)
   );
 }
@@ -3959,12 +4003,12 @@ fn round_to_across_limb_steps() {
   ];
   for (mode, at_half, below_half) in rows {
     assert_eq!(
-      half.round_to::<U1, U0, u8>(mode).map(|v| v.repr()),
+      half.round_to::<U1, U0, u8>(mode).map(|v| v.into_repr()),
       Ok(at_half),
       "{mode:?}"
     );
     assert_eq!(
-      below.round_to::<U1, U0, u8>(mode).map(|v| v.repr()),
+      below.round_to::<U1, U0, u8>(mode).map(|v| v.into_repr()),
       Ok(below_half),
       "{mode:?}"
     );
@@ -3979,7 +4023,7 @@ fn round_to_across_limb_steps() {
     (Ceiling, 0),
   ] {
     assert_eq!(
-      below.round_to::<U1, U0, i8>(mode).map(|v| v.repr()),
+      below.round_to::<U1, U0, i8>(mode).map(|v| v.into_repr()),
       Ok(expected),
       "{mode:?}"
     );
@@ -3987,7 +4031,7 @@ fn round_to_across_limb_steps() {
   let half: D0x153 = "-0.5".parse().unwrap();
   for (mode, expected) in [(HalfUp, -1), (HalfDown, 0), (HalfEven, 0)] {
     assert_eq!(
-      half.round_to::<U1, U0, i8>(mode).map(|v| v.repr()),
+      half.round_to::<U1, U0, i8>(mode).map(|v| v.into_repr()),
       Ok(expected),
       "{mode:?}"
     );
@@ -3997,12 +4041,12 @@ fn round_to_across_limb_steps() {
   let below: D0x308u1024 = format!("0.4{}", nines(307)).parse().unwrap();
   for (mode, at_half, below_half) in rows {
     assert_eq!(
-      half.round_to::<U1, U0, u8>(mode).map(|v| v.repr()),
+      half.round_to::<U1, U0, u8>(mode).map(|v| v.into_repr()),
       Ok(at_half),
       "{mode:?}"
     );
     assert_eq!(
-      below.round_to::<U1, U0, u8>(mode).map(|v| v.repr()),
+      below.round_to::<U1, U0, u8>(mode).map(|v| v.into_repr()),
       Ok(below_half),
       "{mode:?}"
     );
@@ -4016,7 +4060,7 @@ fn round_to_across_limb_steps() {
     (Ceiling, 0),
   ] {
     assert_eq!(
-      below.round_to::<U1, U0, i8>(mode).map(|v| v.repr()),
+      below.round_to::<U1, U0, i8>(mode).map(|v| v.into_repr()),
       Ok(expected),
       "{mode:?}"
     );
@@ -4024,7 +4068,7 @@ fn round_to_across_limb_steps() {
   let half: D0x307 = "-0.5".parse().unwrap();
   for (mode, expected) in [(HalfUp, -1), (HalfDown, 0), (HalfEven, 0)] {
     assert_eq!(
-      half.round_to::<U1, U0, i8>(mode).map(|v| v.repr()),
+      half.round_to::<U1, U0, i8>(mode).map(|v| v.into_repr()),
       Ok(expected),
       "{mode:?}"
     );
@@ -4045,17 +4089,17 @@ fn round_to_across_limb_steps() {
   ];
   for (mode, tie_20, tie_38_expected, above_38_expected) in rows {
     assert_eq!(
-      tie.round_to::<U1, U0, i8>(mode).map(|v| v.repr()),
+      tie.round_to::<U1, U0, i8>(mode).map(|v| v.into_repr()),
       Ok(tie_20),
       "{mode:?}"
     );
     assert_eq!(
-      tie_38.round_to::<U1, U0, i8>(mode).map(|v| v.repr()),
+      tie_38.round_to::<U1, U0, i8>(mode).map(|v| v.into_repr()),
       Ok(tie_38_expected),
       "{mode:?}"
     );
     assert_eq!(
-      above_38.round_to::<U1, U0, i8>(mode).map(|v| v.repr()),
+      above_38.round_to::<U1, U0, i8>(mode).map(|v| v.into_repr()),
       Ok(above_38_expected),
       "{mode:?}"
     );
@@ -4222,8 +4266,8 @@ fn quantize_reports_both_kinds_of_overflow() {
     value.neg().quantize(&step, Up),
     Err(QuantizeError::OutOfRange)
   );
-  assert_eq!(value.quantize(&step, Down).map(|v| v.repr()), Ok(98));
-  assert_eq!(value.quantize(&step, HalfUp).map(|v| v.repr()), Ok(98));
+  assert_eq!(value.quantize(&step, Down).map(|v| v.into_repr()), Ok(98));
+  assert_eq!(value.quantize(&step, HalfUp).map(|v| v.into_repr()), Ok(98));
   // 90 + 10 = 100 fits an `i8` but not two digits.
   let (value, step) = (D2x0::from_repr(95).unwrap(), D2x0::from_repr(10).unwrap());
   for mode in [Up, HalfUp, HalfEven] {
@@ -4233,7 +4277,10 @@ fn quantize_reports_both_kinds_of_overflow() {
     value.neg().quantize(&step, Floor),
     Err(QuantizeError::OutOfRange)
   );
-  assert_eq!(value.quantize(&step, HalfDown).map(|v| v.repr()), Ok(90));
+  assert_eq!(
+    value.quantize(&step, HalfDown).map(|v| v.into_repr()),
+    Ok(90)
+  );
   // 99 + 98 = 196 fits a `u8` but not two digits.
   let (value, step) = (
     D2x0u8::from_repr(99).unwrap(),
@@ -4247,7 +4294,7 @@ fn quantize_reports_both_kinds_of_overflow() {
     Err(QuantizeError::OutOfRange)
   );
   assert_eq!(
-    D19x0u64::MAX.quantize(&step, HalfUp).map(|v| v.repr()),
+    D19x0u64::MAX.quantize(&step, HalfUp).map(|v| v.into_repr()),
     Ok(MAX_19_U64 - 1)
   );
 
@@ -4287,7 +4334,7 @@ fn quantize_reports_both_kinds_of_overflow() {
 #[test]
 fn quantize_with_multi_limb_steps() {
   fn check(value: D153x0, step: D153x0) {
-    let big = |value: D153x0| bigint::from_limbs(&value.repr().to_limbs(), true);
+    let big = |value: D153x0| bigint::from_limbs(&value.into_repr().to_limbs(), true);
     let (big_value, big_step) = (big(value), big(step));
     for mode in bigint::MODES {
       let multiple = bigint::round(&big_value, &big_step, mode) * &big_step;
@@ -4623,14 +4670,14 @@ fn div_round_quarters() {
     for (mode, expected) in per_mode(row) {
       assert_eq!(
         a.div_round::<U2, U0, i8, _, _, _>(&b, mode)
-          .map(|q| q.repr()),
+          .map(|q| q.into_repr()),
         Ok(expected),
         "{a} / {b} {mode:?}"
       );
       assert_eq!(
         wide
           .div_round::<U2, U0, i8, _, _, _>(&b, mode)
-          .map(|q| q.repr()),
+          .map(|q| q.into_repr()),
         Ok(expected),
         "{a} / {b} {mode:?}"
       );
@@ -4647,7 +4694,7 @@ fn div_round_quarters() {
     for (mode, expected) in per_mode(row) {
       assert_eq!(
         a.div_round::<U1, U1, i8, _, _, _>(&b, mode)
-          .map(|q| q.repr()),
+          .map(|q| q.into_repr()),
         Ok(expected),
         "{a} / {b} {mode:?}"
       );
@@ -4659,7 +4706,7 @@ fn div_round_quarters() {
     for mode in bigint::MODES {
       assert_eq!(
         a.div_round::<U2, U2, i16, _, _, _>(&b, mode)
-          .map(|q| q.repr()),
+          .map(|q| q.into_repr()),
         Ok(expected),
         "{a} / {b} {mode:?}"
       );
@@ -4689,7 +4736,7 @@ fn div_round_half_even_ties() {
     let (a, b) = (D2x0::from_repr(a).unwrap(), D1x0::from_repr(b).unwrap());
     assert_eq!(
       a.div_round::<U2, U0, i8, _, _, _>(&b, RoundingMode::HalfEven)
-        .map(|q| q.repr()),
+        .map(|q| q.into_repr()),
       Ok(expected),
       "{a} / {b}"
     );
@@ -4697,7 +4744,7 @@ fn div_round_half_even_ties() {
     assert_eq!(
       wide
         .div_round::<U2, U0, i8, _, _, _>(&b, RoundingMode::HalfEven)
-        .map(|q| q.repr()),
+        .map(|q| q.into_repr()),
       Ok(expected),
       "{a} / {b}"
     );
@@ -4746,13 +4793,13 @@ fn div_round_negative_quotient_into_an_unsigned_target() {
     let (a, b): (D2x2, D1x0) = (a.parse().unwrap(), b.parse().unwrap());
     assert_eq!(
       a.div_round::<U1, U1, u8, _, _, _>(&b, mode)
-        .map(|q| q.repr()),
+        .map(|q| q.into_repr()),
       expected,
       "{a} / {b} {mode:?}"
     );
     assert_eq!(
       a.div_round::<U1, U1, u256, _, _, _>(&b, mode)
-        .map(|q| q.repr().to_string()),
+        .map(|q| q.into_repr().to_string()),
       expected.map(|coeff| coeff.to_string()),
       "{a} / {b} {mode:?}"
     );
@@ -4763,7 +4810,7 @@ fn div_round_negative_quotient_into_an_unsigned_target() {
   assert_eq!(
     tenth
       .div_round::<U1, U1, u8, _, _, _>(&minus_four, Ceiling)
-      .map(|q| q.repr()),
+      .map(|q| q.into_repr()),
     Ok(0)
   );
   assert_eq!(
@@ -4852,7 +4899,7 @@ fn div_round_checks_the_range_after_rounding() {
     assert_eq!(
       beyond
         .div_round::<U20, U0, i128, _, _, _>(&one, mode)
-        .map(|q| q.repr()),
+        .map(|q| q.into_repr()),
       Ok(18_446_744_073_709_551_621)
     );
   }
@@ -4924,7 +4971,7 @@ fn div_round_at_the_limits() {
     assert_eq!(
       D1x1::MIN
         .div_round::<U2, U0, i8, _, _, _>(&tenth, mode)
-        .map(|q| q.repr()),
+        .map(|q| q.into_repr()),
       Ok(99)
     );
   }
@@ -4973,14 +5020,14 @@ fn div_round_storage_families() {
     assert_eq!(
       D1x1::MAX
         .div_round::<U2, U0, i8, _, _, _>(&D20x19::MAX, mode)
-        .map(|q| q.repr()),
+        .map(|q| q.into_repr()),
       Ok(positive),
       "{mode:?}"
     );
     assert_eq!(
       D1x1::MAX
         .div_round::<U2, U0, i8, _, _, _>(&D20x19::MIN, mode)
-        .map(|q| q.repr()),
+        .map(|q| q.into_repr()),
       Ok(negative),
       "{mode:?}"
     );
@@ -5053,14 +5100,14 @@ fn div_round_storage_families() {
     assert_eq!(
       five
         .div_round::<U1, U0, i8, _, _, _>(&two, mode)
-        .map(|q| q.repr()),
+        .map(|q| q.into_repr()),
       Ok(tie),
       "{mode:?}"
     );
     assert_eq!(
       almost_ten
         .div_round::<U1, U0, i8, _, _, _>(&large, mode)
-        .map(|q| q.repr()),
+        .map(|q| q.into_repr()),
       Ok(tiny),
       "{mode:?}"
     );
@@ -5127,14 +5174,14 @@ fn div_round_with_the_widest_intermediates() {
     assert_eq!(
       D0x153::MAX
         .div_round::<U1, U1, i8, _, _, _>(&three, mode)
-        .map(|q| q.repr()),
+        .map(|q| q.into_repr()),
       Ok(third),
       "{mode:?}"
     );
     assert_eq!(
       quarter
         .div_round::<U1, U1, i8, _, _, _>(&unit, mode)
-        .map(|q| q.repr()),
+        .map(|q| q.into_repr()),
       Ok(tie),
       "{mode:?}"
     );
@@ -5161,18 +5208,18 @@ fn div_round_with_the_intermediates_of_1024_bits() {
   for mode in bigint::MODES {
     for dividend in [D289x18::MAX, D289x18::MIN] {
       let quotient: Decimal<U289, U10> = dividend.div_round(&three, mode).unwrap();
-      let coefficient = bigint::from_limbs(&dividend.repr().to_limbs(), true);
+      let coefficient = bigint::from_limbs(&dividend.into_repr().to_limbs(), true);
       assert_eq!(
-        bigint::from_limbs(&quotient.repr().to_limbs(), true),
+        bigint::from_limbs(&quotient.into_repr().to_limbs(), true),
         bigint::round(&coefficient, &divisor, mode),
         "{dividend}, {mode:?}"
       );
     }
     let dividend = Decimal::<U290, U18, u1024>::MAX;
     let quotient: Decimal<U290, U10, u1024> = dividend.div_round(&three_unsigned, mode).unwrap();
-    let coefficient = bigint::from_limbs(&dividend.repr().to_limbs(), false);
+    let coefficient = bigint::from_limbs(&dividend.into_repr().to_limbs(), false);
     assert_eq!(
-      bigint::from_limbs(&quotient.repr().to_limbs(), false),
+      bigint::from_limbs(&quotient.into_repr().to_limbs(), false),
       bigint::round(&coefficient, &divisor, mode),
       "{mode:?}"
     );
@@ -5314,7 +5361,7 @@ mod with_serde {
   fn json_reads_text_exactly_and_rejects_numbers() {
     type D2x1 = Decimal<U2, U1>;
     let value: D2x1 = serde_json::from_str("\"16.7\"").unwrap();
-    assert_eq!(value.repr(), 167);
+    assert_eq!(value.into_repr(), 167);
     for number in ["16.7", "16"] {
       let err = serde_json::from_str::<D2x1>(number).unwrap_err();
       assert!(err.is_data(), "{err}");

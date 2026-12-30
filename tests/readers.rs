@@ -21,7 +21,7 @@ fn check_as_repr<D: FixedDecimal>(value: &D)
 where
   D::Repr: PartialEq + Debug,
 {
-  assert_eq!(value.as_repr(), &value.clone().repr());
+  assert_eq!(value.as_repr(), &value.clone().into_repr());
 }
 
 /// Generic helper with the single bound `N: FixedNonZero`.
@@ -85,28 +85,28 @@ fn as_repr_inline_and_scaled() {
   type Price = Decimal<U10, U8>;
   let pos: Price = "64250.5".parse().unwrap();
   let neg: Price = "-64250.5".parse().unwrap();
-  assert_eq!(*pos.as_repr(), pos.repr());
-  assert_eq!(*neg.as_repr(), neg.repr());
+  assert_eq!(*pos.as_repr(), pos.into_repr());
+  assert_eq!(*neg.as_repr(), neg.into_repr());
   check_as_repr(&pos);
   check_as_repr(&neg);
   assert_eq!(CONST_DECIMAL_REPR, 100_000_000);
 
   type Volume = Decimal<U10, U9, u64>;
   let vol: Volume = "12.345".parse().unwrap();
-  assert_eq!(*vol.as_repr(), vol.repr());
+  assert_eq!(*vol.as_repr(), vol.into_repr());
   check_as_repr(&vol);
 
   type Wide = Decimal<U58, U18, i256>;
   let wide_pos: Wide = "1234567890.12345".parse().unwrap();
   let wide_neg: Wide = "-1234567890.12345".parse().unwrap();
-  assert_eq!(*wide_pos.as_repr(), wide_pos.repr());
-  assert_eq!(*wide_neg.as_repr(), wide_neg.repr());
+  assert_eq!(*wide_pos.as_repr(), wide_pos.into_repr());
+  assert_eq!(*wide_neg.as_repr(), wide_neg.into_repr());
   check_as_repr(&wide_pos);
   check_as_repr(&wide_neg);
 
   type Token = Decimal<U60, U18, u320>;
   let token: Token = "1.5".parse().unwrap();
-  assert_eq!(*token.as_repr(), token.repr());
+  assert_eq!(*token.as_repr(), token.into_repr());
   check_as_repr(&token);
 
   let scaled_neg: Scaled<Price> = "-12.3400".parse().unwrap();
@@ -226,8 +226,8 @@ mod heap {
     type BoxedDec = Decimal<U58, U18, Int<U256, Box<[u64; 4]>>>;
     let pos: BoxedDec = "12345.6789".parse().unwrap();
     let neg: BoxedDec = "-98765.4321".parse().unwrap();
-    assert_eq!(pos.as_repr(), &pos.clone().repr());
-    assert_eq!(neg.as_repr(), &neg.clone().repr());
+    assert_eq!(pos.as_repr(), &pos.clone().into_repr());
+    assert_eq!(neg.as_repr(), &neg.clone().into_repr());
     check_as_repr(&pos);
     check_as_repr(&neg);
     assert!(core::ptr::eq(pos.as_repr(), pos.as_repr()));

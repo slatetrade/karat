@@ -561,7 +561,7 @@ macro_rules! decimals {
         }
 
         fn number(self) -> i128 {
-          i128::from(self.repr())
+          i128::from(self.into_repr())
         }
       }
 

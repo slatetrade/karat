@@ -212,7 +212,7 @@ pub trait FixedDecimal:
 
   /// Returns the coefficient: the stored integer `c` such that the value is `c / 10^Fraction`.
   #[must_use]
-  fn repr(self) -> Self::Repr;
+  fn into_repr(self) -> Self::Repr;
 
   /// Returns the coefficient by reference: the stored integer `c` such that the value is
   /// `c / 10^Fraction`, without moving or cloning the storage.
@@ -480,9 +480,9 @@ where
 ///   [T::MIN, T::ZERO, T::MAX]
 /// }
 ///
-/// // The coefficient and the value, which `Copy` keeps after `repr` takes it.
+/// // The coefficient and the value, which `Copy` keeps after `into_repr` takes it.
 /// fn with_repr<T: ConstFixedDecimal>(value: T) -> (T::Repr, T) {
-///   (value.repr(), value)
+///   (value.into_repr(), value)
 /// }
 ///
 /// type Price = Decimal<U10, U8>;
