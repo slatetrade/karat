@@ -4183,15 +4183,18 @@ macro_rules! limb_layer {
     ))]
     #[track_caller]
     fn open_product_in<const N: usize, const SIGNED: bool, R>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      a: MagSlice<'_, true>,
-      b: MagSlice<'_, true>,
-      bits: u32,
-      checked: bool,
+      body: OpenProductBody<'_, N, SIGNED>,
       work: &mut [Limb],
       publish: impl FnOnce(&[Limb], bool, bool) -> R,
     ) -> Option<R> {
+      let OpenProductBody {
+        lhs,
+        rhs,
+        a,
+        b,
+        bits,
+        checked,
+      } = body;
       let (la, lb) = (a.len(), b.len());
       let rn = smaller(N, la + lb);
       let negative = a.neg != b.neg;
@@ -4319,16 +4322,7 @@ macro_rules! limb_layer {
       #[inline]
       #[track_caller]
       fn run(self, work: &mut [Limb], _: Thresholds, _: usize, publish: P) -> Option<R> {
-        open_product_in::<N, SIGNED, R>(
-          self.lhs,
-          self.rhs,
-          self.a,
-          self.b,
-          self.bits,
-          self.checked,
-          work,
-          publish,
-        )
+        open_product_in::<N, SIGNED, R>(self, work, publish)
       }
     }
 
@@ -4580,7 +4574,7 @@ macro_rules! limb_layer {
           } else if bits == 0 {
             false
           } else if !negative {
-            mag_bits <= bits - 1
+            mag_bits < bits
           } else if mag_bits < bits {
             true
           } else if mag_bits > bits {
@@ -4764,7 +4758,7 @@ macro_rules! limb_layer {
             let length_overflows = if !SIGNED {
               a_bits + b_bits >= bits as u64 + 2
             } else if !negative {
-              a_bits + b_bits >= bits as u64 + 1
+              a_bits + b_bits > bits as u64
             } else {
               a_bits + b_bits >= bits as u64 + 2
                 || (a_bits + b_bits == bits as u64 + 1
@@ -4855,15 +4849,15 @@ macro_rules! limb_layer {
     /// is set.
     #[track_caller]
     fn product_fold_step_in<const N: usize, const SIGNED: bool, const FAST: bool>(
-      dst: &mut [Limb; N],
-      dst_dirty: &mut usize,
-      lhs: &[Limb; N],
-      lhs_dirty: usize,
+      dst: (&mut [Limb; N], &mut usize),
+      lhs: (&[Limb; N], usize),
       rhs: &[Limb; N],
       bits: u32,
       mode: $crate::int::AssignMode,
       rest: &mut [Limb],
     ) {
+      let (dst, dst_dirty) = dst;
+      let (lhs, lhs_dirty) = lhs;
       use $crate::int::AssignMode;
       if const { !SIGNED } {
         let la = slice_significant(lhs.split_at(lhs_dirty).0);
@@ -5116,10 +5110,8 @@ macro_rules! limb_layer {
       let mut dirty_acc = N;
       let mut dirty_slot1 = 0usize;
       product_fold_step_in::<N, SIGNED, FAST>(
-        slot1,
-        &mut dirty_slot1,
-        acc,
-        dirty_acc,
+        (slot1, &mut dirty_slot1),
+        (acc, dirty_acc),
         first_rhs.borrow(),
         bits,
         mode,
@@ -5130,10 +5122,8 @@ macro_rules! limb_layer {
       for item in iter {
         if active {
           product_fold_step_in::<N, SIGNED, FAST>(
-            acc,
-            &mut dirty_acc,
-            slot1,
-            dirty_slot1,
+            (acc, &mut dirty_acc),
+            (slot1, dirty_slot1),
             item.borrow(),
             bits,
             mode,
@@ -5141,10 +5131,8 @@ macro_rules! limb_layer {
           );
         } else {
           product_fold_step_in::<N, SIGNED, FAST>(
-            slot1,
-            &mut dirty_slot1,
-            acc,
-            dirty_acc,
+            (slot1, &mut dirty_slot1),
+            (acc, dirty_acc),
             item.borrow(),
             bits,
             mode,
@@ -5345,6 +5333,12 @@ macro_rules! limb_layer {
       OwnedFirst(Item),
     }
 
+    struct FoldSlots<'a, const N: usize> {
+      slot0: &'a mut [Limb; N],
+      slot1: &'a mut [Limb; N],
+      rest: &'a mut [Limb],
+    }
+
     #[track_caller]
     fn borrowed_product_fold_slots<
       const N: usize,
@@ -5354,9 +5348,7 @@ macro_rules! limb_layer {
       I: Iterator<Item = Item>,
       P,
     >(
-      slot0: &mut [Limb; N],
-      slot1: &mut [Limb; N],
-      rest: &mut [Limb],
+      slots: FoldSlots<'_, N>,
       seed: FoldSeed<Item>,
       iter: I,
       bits: u32,
@@ -5364,6 +5356,7 @@ macro_rules! limb_layer {
       alloc_zero: fn() -> P,
       payload_mut: fn(&mut P) -> &mut [Limb; N],
     ) -> P {
+      let FoldSlots { slot0, slot1, rest } = slots;
       let mut dirty0 = 0usize;
       let mut dirty1 = 0usize;
       let mut active = match seed {
@@ -5376,10 +5369,8 @@ macro_rules! limb_layer {
             _ => N,
           };
           product_fold_step_in::<N, SIGNED, FAST>(
-            slot1,
-            &mut dirty1,
-            slot0,
-            dirty0,
+            (slot1, &mut dirty1),
+            (slot0, dirty0),
             rhs.borrow(),
             bits,
             mode,
@@ -5390,10 +5381,8 @@ macro_rules! limb_layer {
         }
         FoldSeed::Pair { first, second } => {
           product_fold_step_in::<N, SIGNED, FAST>(
-            slot1,
-            &mut dirty1,
-            first.borrow(),
-            N,
+            (slot1, &mut dirty1),
+            (first.borrow(), N),
             second.borrow(),
             bits,
             mode,
@@ -5413,10 +5402,8 @@ macro_rules! limb_layer {
       for item in iter {
         if active {
           product_fold_step_in::<N, SIGNED, FAST>(
-            slot0,
-            &mut dirty0,
-            slot1,
-            dirty1,
+            (slot0, &mut dirty0),
+            (slot1, dirty1),
             item.borrow(),
             bits,
             mode,
@@ -5424,10 +5411,8 @@ macro_rules! limb_layer {
           );
         } else {
           product_fold_step_in::<N, SIGNED, FAST>(
-            slot1,
-            &mut dirty1,
-            slot0,
-            dirty0,
+            (slot1, &mut dirty1),
+            (slot0, dirty0),
             item.borrow(),
             bits,
             mode,
@@ -5471,9 +5456,7 @@ macro_rules! limb_layer {
         unreachable!();
       };
       borrowed_product_fold_slots::<N, SIGNED, true, _, _, _>(
-        slot0,
-        slot1,
-        rest,
+        FoldSlots { slot0, slot1, rest },
         seed,
         iter,
         bits,
@@ -5511,9 +5494,7 @@ macro_rules! limb_layer {
         unreachable!();
       };
       borrowed_product_fold_slots::<N, SIGNED, true, _, _, _>(
-        slot0,
-        slot1,
-        rest,
+        FoldSlots { slot0, slot1, rest },
         seed,
         iter,
         bits,
@@ -5542,9 +5523,11 @@ macro_rules! limb_layer {
       let mut slot0 = [0 as Limb; N];
       let mut slot1 = [0 as Limb; N];
       borrowed_product_fold_slots::<N, SIGNED, false, _, _, _>(
-        &mut slot0,
-        &mut slot1,
-        &mut [],
+        FoldSlots {
+          slot0: &mut slot0,
+          slot1: &mut slot1,
+          rest: &mut [],
+        },
         seed,
         iter,
         bits,
@@ -9680,15 +9663,18 @@ macro_rules! limb_layer {
     ))]
     #[track_caller]
     fn multiple_long_in<const N: usize, const SIGNED: bool, R>(
-      a: MagSlice<'_, SIGNED>,
-      b: MagSlice<'_, SIGNED>,
-      bits: u32,
-      checked: bool,
+      body: MultipleLongBody<'_, N, SIGNED>,
       work: &mut [Limb],
       t: Thresholds,
       copy_lhs: impl FnOnce() -> R,
       publish: impl FnOnce(&[Limb], bool, bool) -> R,
     ) -> Option<R> {
+      let MultipleLongBody {
+        a,
+        b,
+        bits,
+        checked,
+      } = body;
       let (ln, dn) = (a.len(), b.len());
       let shift = b.limb(dn - 1).leading_zeros();
       let exact = {
@@ -9852,16 +9838,7 @@ macro_rules! limb_layer {
         _: usize,
         (copy_lhs, publish): (C, P),
       ) -> Option<R> {
-        multiple_long_in::<N, SIGNED, R>(
-          self.a,
-          self.b,
-          self.bits,
-          self.checked,
-          work,
-          t,
-          copy_lhs,
-          publish,
-        )
+        multiple_long_in::<N, SIGNED, R>(self, work, t, copy_lhs, publish)
       }
     }
 
@@ -9873,6 +9850,10 @@ macro_rules! limb_layer {
       feature = "alloc",
       all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
+    #[allow(
+      clippy::too_many_arguments,
+      reason = "unboxed result-builder callbacks avoid allocating on failure"
+    )]
     #[inline]
     #[track_caller]
     pub(crate) fn multiple_at_with<const N: usize, const SIGNED: bool, R>(
@@ -26310,6 +26291,10 @@ macro_rules! limb_layer {
       feature = "alloc",
       all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
+    #[allow(
+      clippy::too_many_arguments,
+      reason = "unboxed result-builder callbacks avoid allocating on failure"
+    )]
     #[inline]
     pub(crate) fn pow_mod_neg_at_with<const N: usize, R>(
       base: &[Limb; N],

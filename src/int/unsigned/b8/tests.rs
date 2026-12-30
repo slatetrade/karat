@@ -95,7 +95,7 @@ fn linear_dirty_destinations() {
         check!(mask, bound_into(&mut out, bits, false, true));
         check!(x, extract_into(&mut out, (a as u128) << 7, 7, bits, true));
         check!(
-          signed(a & -a),
+          signed(a.isolate_lowest_one()),
           isolate_into(&mut out, (a != 0).then_some(a.trailing_zeros()), bits, true)
         );
         check!(x >> n, shift_into::<3, false>(&mut out, &sa, n, bits, true));

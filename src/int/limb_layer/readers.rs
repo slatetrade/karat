@@ -1251,17 +1251,16 @@ macro_rules! input_rows {
       all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
     #[inline]
-    pub(crate) fn from_str_radix_at_with<const N: usize, P>(
+    pub(crate) fn from_str_radix_at_with<const N: usize, const SIGNED: bool, P>(
       bytes: &[u8],
       radix: u32,
       bits: u32,
-      signed: bool,
       nonzero: bool,
       place: Work,
       alloc_zero: fn() -> P,
       payload_mut: fn(&mut P) -> &mut [Limb; N],
     ) -> Result<P, ParseIntError> {
-      let (src, limit) = input::Input::string(bytes, radix, bits, signed)?;
+      let (src, limit) = input::Input::string(bytes, radix, bits, SIGNED)?;
       read_at_with::<N, P>(src, limit, nonzero, place, None, alloc_zero, payload_mut)
     }
 

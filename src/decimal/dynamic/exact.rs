@@ -48,11 +48,11 @@ const fn factor_denominator_u128(b: u128) -> Result<(u32, u32), DynamicDecimalEr
   let i = b.trailing_zeros();
   let mut cur = b >> i;
   let mut j = 0_u32;
-  while cur % (FIVE_CHUNK_U64 as u128) == 0 {
+  while cur.is_multiple_of(FIVE_CHUNK_U64 as u128) {
     cur /= FIVE_CHUNK_U64 as u128;
     j += 27;
   }
-  while cur % 5 == 0 {
+  while cur.is_multiple_of(5) {
     cur /= 5;
     j += 1;
   }

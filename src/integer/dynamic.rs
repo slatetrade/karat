@@ -269,19 +269,21 @@ fn read_magnitude_words<S: CastSource>(
   let mut out = [0_u64; 16];
   let mut used = 0_usize;
   if !negative {
-    for i in 0..nwords {
+    for (i, slot) in out.iter_mut().enumerate().take(nwords) {
       let w = <S as CastSource>::word(x, i);
       if w != 0 {
-        if i >= 16 {
-          return Err(DynamicDecimalError::OutOfRange);
-        }
-        out[i] = w;
+        *slot = w;
         used = i + 1;
+      }
+    }
+    for i in 16..nwords {
+      if <S as CastSource>::word(x, i) != 0 {
+        return Err(DynamicDecimalError::OutOfRange);
       }
     }
   } else {
     let mut seen_nonzero = false;
-    for i in 0..nwords {
+    for (i, slot) in out.iter_mut().enumerate().take(nwords) {
       let w = <S as CastSource>::word(x, i);
       let mag_w = if !seen_nonzero {
         if w == 0 {
@@ -294,11 +296,14 @@ fn read_magnitude_words<S: CastSource>(
         !w
       };
       if mag_w != 0 {
-        if i >= 16 {
-          return Err(DynamicDecimalError::OutOfRange);
-        }
-        out[i] = mag_w;
+        *slot = mag_w;
         used = i + 1;
+      }
+    }
+    let expected_tail = if seen_nonzero { u64::MAX } else { 0 };
+    for i in 16..nwords {
+      if <S as CastSource>::word(x, i) != expected_tail {
+        return Err(DynamicDecimalError::OutOfRange);
       }
     }
   }

@@ -165,6 +165,10 @@ pub trait ArrayLimb: Copy {
     publish: impl FnOnce(&[Self], Self, bool) -> R,
   ) -> Option<R>;
   /// Computes a pending same-sign next multiple inside working space.
+  #[allow(
+    clippy::too_many_arguments,
+    reason = "unboxed result-builder callbacks avoid allocating on failure"
+  )]
   #[track_caller]
   fn multiple_at_with<const N: usize, const SIGNED: bool, R>(
     lhs: &[Self; N],
@@ -207,6 +211,10 @@ pub trait ArrayLimb: Copy {
   /// Writes `|modulus| - 1` for a signed modulus into zeroed `out`.
   fn signed_mag_minus_one_into<const N: usize>(out: &mut [Self; N], modulus: &[Self; N]);
   /// Signed modular power for a negative exponent inside working space.
+  #[allow(
+    clippy::too_many_arguments,
+    reason = "unboxed result-builder callbacks avoid allocating on failure"
+  )]
   fn signed_pow_mod_neg_at_with<const N: usize, R>(
     base: &[Self; N],
     exp: &[Self; N],
@@ -223,11 +231,10 @@ pub trait ArrayLimb: Copy {
   /// Writes four 64-bit words into zeroed `out`.
   fn write_words4_into<const N: usize>(out: &mut [Self; N], words: [u64; 4]);
   /// Parses text in `radix` directly into a freshly allocated owner on success.
-  fn from_str_radix_at_with<const N: usize, P>(
+  fn from_str_radix_at_with<const N: usize, const SIGNED: bool, P>(
     bytes: &[u8],
     radix: u32,
     bits: u32,
-    signed: bool,
     nonzero: bool,
     place: Work,
     alloc_zero: fn() -> P,
@@ -761,21 +768,19 @@ macro_rules! array_limbs {
       }
 
       #[inline]
-      fn from_str_radix_at_with<const N: usize, P>(
+      fn from_str_radix_at_with<const N: usize, const SIGNED: bool, P>(
         bytes: &[u8],
         radix: u32,
         bits: u32,
-        signed: bool,
         nonzero: bool,
         place: Work,
         alloc_zero: fn() -> P,
         payload_mut: fn(&mut P) -> &mut [Self; N],
       ) -> Result<P, ParseIntError> {
-        crate::int::unsigned::$layer::from_str_radix_at_with::<N, P>(
+        crate::int::unsigned::$layer::from_str_radix_at_with::<N, SIGNED, P>(
           bytes,
           radix,
           bits,
-          signed,
           nonzero,
           place,
           alloc_zero,
@@ -1104,13 +1109,16 @@ fn boxed_copy<L: ArrayLimb, const N: usize>(value: &[L; N]) -> Box<[L; N]> {
   }
 }
 
+#[cfg(any(feature = "std", feature = "alloc"))]
+type BoxedTriple<L, const N: usize> = (Box<[L; N]>, Box<[L; N]>, Box<[L; N]>);
+
 /// Allocates three zeroed boxes up front and lends them together, avoiding three
 /// staged stack arrays at once.
 #[cfg(any(feature = "std", feature = "alloc"))]
 #[inline]
 fn boxed_triple<L: ArrayLimb, const N: usize>(
   fill: impl FnOnce(&mut [L; N], &mut [L; N], &mut [L; N]),
-) -> (Box<[L; N]>, Box<[L; N]>, Box<[L; N]>) {
+) -> BoxedTriple<L, N> {
   let (mut a, mut b, mut c) = if const { stages_box::<[L; N]>() } {
     (
       Box::new([L::ZERO; N]),
@@ -1269,11 +1277,10 @@ macro_rules! heap_rows {
       heap_storage!(@short_late {
         return <[L; N] as $core>::from_str_radix_bits(src, radix, bits, token).map(Self::new);
       });
-      L::from_str_radix_at_with::<N, Self>(
+      L::from_str_radix_at_with::<N, $signed, Self>(
         src,
         radix,
         bits,
-        $signed,
         false,
         token.place(),
         $zero,
@@ -1295,11 +1302,10 @@ macro_rules! heap_rows {
         }
         return Ok(Self::new(value));
       });
-      L::from_str_radix_at_with::<N, Self>(
+      L::from_str_radix_at_with::<N, $signed, Self>(
         src,
         radix,
         bits,
-        $signed,
         true,
         token.place(),
         $zero,
