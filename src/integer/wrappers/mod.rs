@@ -70,10 +70,12 @@ use crate::{
 /// # Heap storages
 ///
 /// Over a `Box` storage, an operator on two references allocates once; an operator with an owned
-/// operand reuses that operand's allocation (the left one when both are owned) and frees any other
-/// owned operand; compound assignments write in place without allocating; `Sum` and `Product` of
-/// values reuse the first item's allocation; nothing is allocated before a zero-divisor panic; and
-/// `*`, `/`, `%`, `Product` and [`pow`](Self::pow) obey [`WORK_STACK`](crate::WORK_STACK).
+/// operand reuses that operand's allocation in place (the left one when both are owned) and frees
+/// any other owned operand; compound assignments write in place without allocating a result (and
+/// leave the target unchanged on a panic); `Sum` and `Product` keep one accumulator across all
+/// items (reusing the first owned box in place), and `Product` uses at most one working-space
+/// block across all items; nothing is allocated before a zero-divisor panic; and `*`, `/`, `%`,
+/// `Product` and [`pow`](Self::pow) obey [`WORK_STACK`](crate::WORK_STACK).
 ///
 /// # Traits beyond `core::num::Wrapping`
 ///
@@ -210,10 +212,12 @@ pub struct Wrapping<T>(
 ///
 /// Over a `Box` storage, an operator on two references allocates once (including when clamping to a
 /// bound); an operator with an owned operand stores its result or clamped bound in that operand's
-/// allocation (the left one when both are owned); compound assignments write in place without
-/// allocating; `Sum` and `Product` of values reuse the first item's allocation; nothing is
-/// allocated before a division or remainder panic; and `*`, `/`, `%`, `Product` and
-/// [`pow`](Self::pow) obey [`WORK_STACK`](crate::WORK_STACK).
+/// allocation in place (the left one when both are owned); compound assignments write in place
+/// without allocating a result (and leave the target unchanged on a panic); `Sum` and `Product`
+/// keep one accumulator across all items (reusing the first owned box in place), and `Product`
+/// uses at most one working-space block across all items; nothing is allocated before a division
+/// or remainder panic; and `*`, `/`, `%`, `Product` and [`pow`](Self::pow) obey
+/// [`WORK_STACK`](crate::WORK_STACK).
 ///
 /// # Traits beyond `core::num::Saturating`
 ///

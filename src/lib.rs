@@ -9,7 +9,8 @@
 //!   must preserve trailing fraction zeros.
 //! - [`DynamicDecimal<Digits, Repr>`](DynamicDecimal) fixes coefficient digit capacity `Digits` at
 //!   compile time and carries a signed `i32` scale with each value at run time (with aliases in
-//!   [`aliases`] and generic trait [`traits::VariableScale`]).
+//!   [`aliases`], generic trait [`traits::VariableScale`], and heap-backed `Growing` /
+//!   `GrowingDecimal` storage up to 1,048,576 digits under `std` or `alloc`).
 //!
 //! # Fixed-point decimals
 //!
@@ -130,14 +131,17 @@
 //!
 //! [`DynamicDecimal<Digits, Repr>`](DynamicDecimal) represents `coefficient * 10^(-scale)` with a
 //! compile-time coefficient digit limit `Digits` (`1..=307` signed, or `308` with explicit
-//! unsigned 1024-bit storage) and a run-time `i32` scale. Common signed capacities have aliases in
-//! [`aliases`] (`D18`, `D28`, `D38`, `D76`, `D100`, `D307`), kept out of the crate root; generic
-//! code operates over every validated inline and heap storage via [`traits::VariableScale`] and
-//! [`traits::ConstVariableScale`]. Operators `+`, `-`, `*`, `%`, unary `-`, `Sum`, and their
-//! compound assignments are exact and panic in every build on failure before mutating any operand;
-//! division (`/` and `/=`) is omitted so callers request exact division (`div_exact`,
-//! `div_exact_at`) or explicit rounding (`div_round`, `div_significant`, `quantize`, `rescale`).
-//! See [`DynamicDecimal`] for the full scale, parsing, formatting, float, and error contracts.
+//! unsigned 1024-bit storage on fixed storages; up to `1,048,576` digits with the guarded
+//! heap-backed `Growing` storage and `GrowingDecimal<D = U4096>` alias under `std` or `alloc`,
+//! where zero allocates nothing) and a run-time `i32` scale. Common signed fixed capacities have
+//! aliases in [`aliases`] (`D18`, `D28`, `D38`, `D76`, `D100`, `D307`), kept out of the crate
+//! root; generic code operates over every validated inline, fixed heap, and growing storage via
+//! [`traits::VariableScale`] and [`traits::ConstVariableScale`]. Operators `+`, `-`, `*`, `%`,
+//! unary `-`, `Sum`, and their compound assignments are exact and panic in every build on failure
+//! before mutating any operand; division (`/` and `/=`) is omitted so callers request exact
+//! division (`div_exact`, `div_exact_at`) or explicit rounding (`div_round`, `div_significant`,
+//! `quantize`, `rescale`). See [`DynamicDecimal`] for the full scale, parsing, formatting, float,
+//! and error contracts.
 //!
 //! Prices in the same currency with mixed decimal places, summed at the finest input scale and
 //! quantized explicitly onto a tick:
@@ -651,9 +655,9 @@
 //!
 //! [`FixedBytes<Bits, Repr>`](FixedBytes) models big-endian wire-ordered binary data of arbitrary
 //! bit width `Bits` (`0..=65536` with the optimal default storage from [`ByteWidth`], plus
-//! byte-count aliases [`FixedBytesN<N>`](FixedBytesN) and [`FixedBytesArray<N>`](FixedBytesArray)
-//! via [`ByteCount`] and uppercase aliases [`B8`] through [`B2048`], omitting `B0` and `B1` so
-//! `typenum::B0` and `typenum::B1` never collide), and [`FixedHash<Bits, Repr>`](FixedHash) wraps
+//! byte-count aliases [`ByteWidthOf<N>`](ByteWidthOf), [`FixedBytesN<N>`](FixedBytesN), and
+//! [`FixedBytesArray<N>`](FixedBytesArray) via [`ByteCount`] and uppercase aliases [`B8`] through
+//! [`B2048`], omitting `B0` and `B1` so `typenum::B0` and `typenum::B1` never collide), and [`FixedHash<Bits, Repr>`](FixedHash) wraps
 //! it with `#[repr(transparent)]` for strongly typed digests, addresses, keys, signatures, and
 //! Kademlia DHT identifiers (with aliases [`H1`] through [`H2048`], [`HashBytes<N>`](HashBytes),
 //! [`HashBytesArray<N>`](HashBytesArray), and curated domain aliases in [`web3`]). Native
@@ -954,10 +958,11 @@
 //! targets the final binary has to choose how that crate provides them, as [`Atomic`] describes.
 //! [`AtomicDecimal`] provides atomic [`Decimal`] cells over native storages with `fetch_max`,
 //! `fetch_min`, `fetch_checked_*` and `fetch_saturating_*` bounded by the decimal type's range.
-//! [`AtomicFloat`], with an alias for each format, such as `AtomicF16`, holds a [`Float`], and
-//! [`AtomicF32`] and [`AtomicF64`] hold the native floats, with `fetch_add`, `fetch_sub`,
-//! `fetch_max`, `fetch_min`, `fetch_neg` and `fetch_abs`. `AtomicF80` and `AtomicF128` need the
-//! `portable-atomic` feature. [`AtomicBits`] provides atomic [`FixedBits`], sets of flags, with
+//! [`AtomicFloat`], with an alias for each format (`AtomicF16`, `AtomicBf16`, `AtomicF80`,
+//! `AtomicF128`, `AtomicF8E4M3`, `AtomicF8E5M2`, `AtomicF6E2M3`, `AtomicF6E3M2`, and
+//! `AtomicF4E2M1`), holds a [`Float`], and [`AtomicF32`] and [`AtomicF64`] hold the native floats,
+//! with `fetch_add`, `fetch_sub`, `fetch_max`, `fetch_min`, `fetch_neg` and `fetch_abs`.
+//! `AtomicF80` and `AtomicF128` need the `portable-atomic` feature. [`AtomicBits`] provides atomic [`FixedBits`], sets of flags, with
 //! `fetch_and`, `fetch_or`, `fetch_xor` and `fetch_nand`, and with `bit_set`, `bit_clear` and
 //! `bit_toggle`, which change one bit and return its previous value. [`Atomic::get_mut`] and
 //! [`Atomic::get_mut_slice`] lend the values in atomics, [`Atomic::from_mut`] and
@@ -999,11 +1004,17 @@
 //!
 //! # Stack
 //!
-//! An operation on a wide integer keeps its result and copies of its operands on the stack, and its
-//! working space too wherever the build does not move it to the heap, so the stack that a thread or
-//! a task needs grows with the widths that it computes. The tables below give, for the main
-//! operations at each width, the deepest stack that one call takes, as a CI job measures it from
-//! the frame sizes that the compiler reports, on `thumbv6m-none-eabi`, `thumbv7em-none-eabihf` and
+//! An operation on an inline wide integer keeps its result and copies of its operands on the
+//! stack, and its working space too wherever the build does not move it to the heap, so the stack
+//! that a thread or a task needs grows with the widths that it computes. In a heap storage (`Box`,
+//! `Rc`, `Arc`, `triomphe::Arc`), a refused operation allocates nothing, results above
+//! `min(512, WORK_STACK)` bytes are built directly in their allocation or inside working space
+//! without staging an extra result array on the stack, owned operands and compound assignments
+//! update a `Box` in place (leaving the target unchanged on a panic), and `Sum` and `Product`
+//! keep one accumulator (and products at most one working-space block) across all items. The
+//! tables below give, for the main operations at each width, the deepest stack that one call took
+//! as measured by CI on `2026-12-22` from the frame sizes that the compiler reports, on
+//! `thumbv6m-none-eabi`, `thumbv7em-none-eabihf` and
 //! `riscv32imc-unknown-none-elf` (the largest of the three) and on `x86_64-unknown-linux-gnu`. A
 //! cycle that halves its operands counts for `ceil(log2(limbs)) + 1` levels. For integer conversion
 //! the job follows the larger child down to 32 groups on input and 16 on output, separately counting
@@ -1764,8 +1775,9 @@
 //!     [`MutableStorage`]).
 //!   - [`Monty`] and [`ConstMonty`], which retain their modulus and become zero in that ring.
 //!   - [`Scaled`] (zeroizing both its inner decimal and its `scale`), [`DynamicDecimal`] (over
-//!     mutable inline and `Box` storages, zeroizing both coefficient and `scale` in place to
-//!     `0 @ 0`), [`Rounded`], [`Wrapping`], and [`Saturating`] (whenever their inner type
+//!     mutable inline, `Box`, and `Growing` storages, zeroizing both coefficient and `scale` in
+//!     place to `0 @ 0`, with `Growing` wiping its guarded buffer on replacement, error, unwind,
+//!     and drop), [`Rounded`], [`Wrapping`], and [`Saturating`] (whenever their inner type
 //!     implements `zeroize::Zeroize`).
 //!   - [`Float`] in every storage, which becomes `+0`, and a slice of floats: `weights.zeroize()`.
 //!   - [`Atomic`], through an exclusive reference. The write is not atomic, and need not be: the
@@ -2182,8 +2194,8 @@ struct Readme;
 
 pub use typenum;
 
-// The aliases but `f16` and `f128`, whose names are those of primitive types: `use karat::*`
-// must not shadow them.
+// The aliases except `f16`, `f128`, and `D18`..`D307`, so `use karat::*` does not shadow
+// primitive floats or short single-letter-plus-digits names.
 #[doc(no_inline)]
 pub use aliases::root::*;
 
