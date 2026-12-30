@@ -936,7 +936,7 @@ where
   [L; N]: ArrayRepr,
 {
   fn drop(&mut self) {
-    <[L; N] as super::MutableRepr>::zeroize_repr(self.array_mut(), Token::new());
+    <[L; N] as super::MutableRepr<[L; N], [L; N]>>::zeroize_repr(self.array_mut(), Token::new());
   }
 }
 
@@ -3688,13 +3688,10 @@ macro_rules! heap_storage {
     }
   };
   (@mutable in_place, $pointer:ident, [$cfg:meta]) => {
-    impl<L: ArrayLimb, const N: usize> MutableRepr for $pointer<[L; N]>
+    impl<L: ArrayLimb, const N: usize> MutableRepr<[L; N], Self> for $pointer<[L; N]>
     where
       [L; N]: ArrayRepr,
     {
-      type Payload = [L; N];
-      type NonZeroTarget = Self;
-
       #[inline(always)]
       fn array_mut(&mut self, _: Token) -> &mut [L; N] {
         BorrowMut::<[L; N]>::borrow_mut(self)
@@ -3712,7 +3709,10 @@ macro_rules! heap_storage {
       #[cfg(feature = "zeroize")]
       #[inline]
       fn zeroize_repr(&mut self, token: Token) {
-        <[L; N] as MutableRepr>::zeroize_repr(BorrowMut::<[L; N]>::borrow_mut(self), token);
+        <[L; N] as MutableRepr<[L; N], [L; N]>>::zeroize_repr(
+          BorrowMut::<[L; N]>::borrow_mut(self),
+          token,
+        );
       }
     }
 

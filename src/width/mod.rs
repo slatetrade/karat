@@ -171,23 +171,15 @@ mod sealed {
   /// Seals [`UintReprMut`](super::UintReprMut) and [`IntReprMut`](super::IntReprMut): the
   /// storages that hold the value in place, which every native integer, every array of limbs and
   /// every `Box` of one does.
-  pub trait MutableRepr {
-    /// The inline payload held in place: the storage itself for a native integer or an array of
-    /// limbs, and the array of a `Box`.
-    type Payload;
-
-    /// The non-zero storage of this mutable storage: the native `NonZero` for a native integer,
-    /// and the storage itself for an array of limbs or a `Box`.
-    type NonZeroTarget;
-
+  pub trait MutableRepr<Inline, NonZero> {
     /// Mutably borrows the value's inline payload in place.
-    fn array_mut(&mut self, token: Token) -> &mut Self::Payload;
+    fn array_mut(&mut self, token: Token) -> &mut Inline;
 
     /// Mutates a non-zero value's inline payload in place. The caller preserves the non-zero
     /// invariant.
     fn update_nonzero<T>(
-      nonzero: &mut Self::NonZeroTarget,
-      body: impl FnOnce(&mut Self::Payload) -> T,
+      nonzero: &mut NonZero,
+      body: impl FnOnce(&mut Inline) -> T,
       token: Token,
     ) -> T;
 
@@ -2049,8 +2041,7 @@ pub trait NonZeroIntRepr: Eq + Clone + NonZeroRepr {
 /// of this crate is, `Uint` implements [`IntegerAssign`](crate::IntegerAssign). This trait is
 /// sealed and cannot be implemented outside this crate.
 pub trait UintReprMut:
-  UintRepr
-  + MutableRepr<Payload = <Self as UintCore>::Inline, NonZeroTarget = <Self as UintRepr>::NonZero>
+  UintRepr + MutableRepr<<Self as UintCore>::Inline, <Self as UintRepr>::NonZero>
 {
 }
 
@@ -2064,8 +2055,7 @@ pub trait UintReprMut:
 /// [`IntegerAssign`](crate::IntegerAssign). This trait is sealed and cannot be implemented outside
 /// this crate.
 pub trait IntReprMut:
-  IntRepr
-  + MutableRepr<Payload = <Self as IntCore>::Inline, NonZeroTarget = <Self as IntRepr>::NonZero>
+  IntRepr + MutableRepr<<Self as IntCore>::Inline, <Self as IntRepr>::NonZero>
 {
 }
 
@@ -3305,10 +3295,7 @@ macro_rules! array_storage {
       type Unsigned = Self;
     }
 
-    impl<const N: usize> MutableRepr for [$limb; N] {
-      type Payload = Self;
-      type NonZeroTarget = Self;
-
+    impl<const N: usize> MutableRepr<Self, Self> for [$limb; N] {
       #[inline(always)]
       fn array_mut(&mut self, _: Token) -> &mut Self {
         self
@@ -4346,10 +4333,7 @@ macro_rules! native_storage {
       type Unsigned = core::num::NonZero<$uint>;
     }
 
-    impl MutableRepr for $uint {
-      type Payload = Self;
-      type NonZeroTarget = core::num::NonZero<$uint>;
-
+    impl MutableRepr<Self, core::num::NonZero<$uint>> for $uint {
       #[inline(always)]
       fn array_mut(&mut self, _: Token) -> &mut Self {
         self
@@ -4374,10 +4358,7 @@ macro_rules! native_storage {
       }
     }
 
-    impl MutableRepr for $int {
-      type Payload = Self;
-      type NonZeroTarget = core::num::NonZero<$int>;
-
+    impl MutableRepr<Self, core::num::NonZero<$int>> for $int {
       #[inline(always)]
       fn array_mut(&mut self, _: Token) -> &mut Self {
         self

@@ -1694,7 +1694,7 @@ macro_rules! nonzero_bitor {
     {
       #[inline]
       fn bitor_assign(&mut self, rhs: &Self) {
-        <R::Integer as MutableRepr>::update_nonzero(
+        <R::Integer as MutableRepr<<R::Integer as $core>::Inline, R>>::update_nonzero(
           &mut self.value.repr,
           |acc| {
             <R::Integer as $core>::with_nonzero(
@@ -1724,7 +1724,7 @@ macro_rules! nonzero_bitor {
     {
       #[inline]
       fn bitor_assign(&mut self, rhs: &$integer<B, R::Integer>) {
-        <R::Integer as MutableRepr>::update_nonzero(
+        <R::Integer as MutableRepr<<R::Integer as $core>::Inline, R>>::update_nonzero(
           &mut self.value.repr,
           |acc| acc.or_assign(rhs.repr.inline(Token::new()), Token::new()),
           Token::new(),
