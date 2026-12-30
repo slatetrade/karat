@@ -1598,6 +1598,16 @@ fn product_dirty_destinations() {
   }
 }
 
+/// A wide product with a high half never overflows, even when operand lengths sum to `N + 2`.
+#[test]
+fn magnitude_rows_with_high_half_does_not_overflow() {
+  let a = operand_view(&[1, 1, 1], false);
+  let b = operand_view(&[1, 1, 0], false);
+  let (mut low, mut high) = ([0; 3], [0; 3]);
+  let overflow = magnitude_rows(&mut low, Some(&mut high), a, b);
+  assert_eq!((low, high, overflow), ([1, 2, 2], [1, 0, 0], false));
+}
+
 /// Every pattern has a permuted partner. A third physical limb exposes
 /// stale padding in either destination independently.
 #[test]

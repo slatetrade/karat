@@ -36,6 +36,35 @@ mod readers;
 pub(crate) use readers::input_tree;
 pub(crate) use readers::{input_rows, stream_rows};
 
+/// Stack-array counts handled by `try_region_arrays` and asserted by `with_region`.
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+pub(crate) const REGION_ARRAY_COUNTS: [usize; 15] =
+  [1, 3, 4, 5, 6, 7, 8, 11, 12, 13, 15, 19, 27, 43, 75];
+
+/// Returns whether `count` is zero or one of [`REGION_ARRAY_COUNTS`].
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+pub(crate) const fn is_region_array_count(count: usize) -> bool {
+  if count == 0 {
+    return true;
+  }
+  let mut i = 0;
+  while i < REGION_ARRAY_COUNTS.len() {
+    if REGION_ARRAY_COUNTS[i] == count {
+      return true;
+    }
+    i += 1;
+  }
+  false
+}
+
 /// Writes the shells of one operation of a layer that takes working space, in the module that
 /// invokes it, so that every such operation has the same guards:
 ///
@@ -2055,7 +2084,7 @@ macro_rules! limb_layer {
     /// Shifts `acc` in place: top-down for left shifts and bottom-up for right shifts in blocks of
     /// `64 / LIMB_BYTES` limbs read into a small local array before writing, so all reads precede
     /// writes regardless of shift distance. Up to `LINEAR_INLINE_BYTES`, delegates to the base
-    /// shift functions directly.
+    /// shift functions directly. Requires `amount < bits`.
     #[inline]
     pub(crate) const fn shift_assign<const N: usize, const LEFT: bool>(
       acc: &mut [Limb; N],
@@ -2063,6 +2092,7 @@ macro_rules! limb_layer {
       bits: u32,
       signed: bool,
     ) {
+      debug_assert!(amount < bits, "shift amount must be below bit width");
       if const { N.saturating_mul(LIMB_BYTES) <= LINEAR_INLINE_BYTES } {
         if !signed {
           *acc = if LEFT {
@@ -3823,7 +3853,7 @@ macro_rules! limb_layer {
       low: &mut [Limb; N], mut high: Option<&mut [Limb; N]>,
       a: MagSlice<'_, true>, b: MagSlice<'_, true>,
     ) -> bool {
-      let mut overflow = a.len().saturating_add(b.len()) >= N.saturating_add(2);
+      let mut overflow = high.is_none() && a.len().saturating_add(b.len()) >= N.saturating_add(2);
       let mut i = 0;
       while i < a.len() {
         let x = a.limb(i);
@@ -4176,6 +4206,7 @@ macro_rules! limb_layer {
       rn.saturating_add(kernel)
     }
 
+    /// Computes an open product in `work` and passes it to `publish`. Requires nonzero operands.
     #[cfg(any(
       feature = "std",
       feature = "alloc",
@@ -4195,6 +4226,10 @@ macro_rules! limb_layer {
         bits,
         checked,
       } = body;
+      debug_assert!(
+        !a.is_zero() && !b.is_zero(),
+        "open_product_in requires nonzero operands"
+      );
       let (la, lb) = (a.len(), b.len());
       let rn = smaller(N, la + lb);
       let negative = a.neg != b.neg;
@@ -4363,6 +4398,7 @@ macro_rules! limb_layer {
       }
     }
 
+    /// Multiplies `acc` by `rhs` in place using `work`. Requires nonzero operands.
     #[cfg(any(feature = "std", feature = "alloc"))]
     #[track_caller]
     fn mul_assign_in_work<const N: usize, const SIGNED: bool>(
@@ -4375,6 +4411,10 @@ macro_rules! limb_layer {
       let (overflow, rn, needs_finish, negative) = {
         let a = operand_view(&*acc, SIGNED);
         let b = operand_view(rhs, SIGNED);
+        debug_assert!(
+          !a.is_zero() && !b.is_zero(),
+          "mul_assign_in_work requires nonzero operands"
+        );
         let (la, lb) = (a.len(), b.len());
         let rn = smaller(N, la + lb);
         let negative = a.neg != b.neg;
@@ -7477,81 +7517,82 @@ macro_rules! limb_layer {
     where
       B: RegionBody<S, Out>,
     {
+      const COUNTS: [usize; 15] = $crate::int::limb_layer::REGION_ARRAY_COUNTS;
       if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 1
-          && arrays_fit_object(1, N)
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[0]
+          && arrays_fit_object(COUNTS[0], N)
       } {
-        Ok(region_arrays::<N, 1, _, _, _>(t, cap, state, body))
+        Ok(region_arrays::<N, { COUNTS[0] }, _, _, _>(t, cap, state, body))
       } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 3
-          && arrays_fit_object(3, N)
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[1]
+          && arrays_fit_object(COUNTS[1], N)
       } {
-        Ok(region_arrays::<N, 3, _, _, _>(t, cap, state, body))
+        Ok(region_arrays::<N, { COUNTS[1] }, _, _, _>(t, cap, state, body))
       } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 4
-          && arrays_fit_object(4, N)
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[2]
+          && arrays_fit_object(COUNTS[2], N)
       } {
-        Ok(region_arrays::<N, 4, _, _, _>(t, cap, state, body))
+        Ok(region_arrays::<N, { COUNTS[2] }, _, _, _>(t, cap, state, body))
       } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 5
-          && arrays_fit_object(5, N)
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[3]
+          && arrays_fit_object(COUNTS[3], N)
       } {
-        Ok(region_arrays::<N, 5, _, _, _>(t, cap, state, body))
+        Ok(region_arrays::<N, { COUNTS[3] }, _, _, _>(t, cap, state, body))
       } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 6
-          && arrays_fit_object(6, N)
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[4]
+          && arrays_fit_object(COUNTS[4], N)
       } {
-        Ok(region_arrays::<N, 6, _, _, _>(t, cap, state, body))
+        Ok(region_arrays::<N, { COUNTS[4] }, _, _, _>(t, cap, state, body))
       } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 7
-          && arrays_fit_object(7, N)
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[5]
+          && arrays_fit_object(COUNTS[5], N)
       } {
-        Ok(region_arrays::<N, 7, _, _, _>(t, cap, state, body))
+        Ok(region_arrays::<N, { COUNTS[5] }, _, _, _>(t, cap, state, body))
       } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 8
-          && arrays_fit_object(8, N)
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[6]
+          && arrays_fit_object(COUNTS[6], N)
       } {
-        Ok(region_arrays::<N, 8, _, _, _>(t, cap, state, body))
+        Ok(region_arrays::<N, { COUNTS[6] }, _, _, _>(t, cap, state, body))
       } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 11
-          && arrays_fit_object(11, N)
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[7]
+          && arrays_fit_object(COUNTS[7], N)
       } {
-        Ok(region_arrays::<N, 11, _, _, _>(t, cap, state, body))
+        Ok(region_arrays::<N, { COUNTS[7] }, _, _, _>(t, cap, state, body))
       } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 12
-          && arrays_fit_object(12, N)
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[8]
+          && arrays_fit_object(COUNTS[8], N)
       } {
-        Ok(region_arrays::<N, 12, _, _, _>(t, cap, state, body))
+        Ok(region_arrays::<N, { COUNTS[8] }, _, _, _>(t, cap, state, body))
       } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 13
-          && arrays_fit_object(13, N)
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[9]
+          && arrays_fit_object(COUNTS[9], N)
       } {
-        Ok(region_arrays::<N, 13, _, _, _>(t, cap, state, body))
+        Ok(region_arrays::<N, { COUNTS[9] }, _, _, _>(t, cap, state, body))
       } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 15
-          && arrays_fit_object(15, N)
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[10]
+          && arrays_fit_object(COUNTS[10], N)
       } {
-        Ok(region_arrays::<N, 15, _, _, _>(t, cap, state, body))
+        Ok(region_arrays::<N, { COUNTS[10] }, _, _, _>(t, cap, state, body))
       } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 19
-          && arrays_fit_object(19, N)
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[11]
+          && arrays_fit_object(COUNTS[11], N)
       } {
-        Ok(region_arrays::<N, 19, _, _, _>(t, cap, state, body))
+        Ok(region_arrays::<N, { COUNTS[11] }, _, _, _>(t, cap, state, body))
       } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 27
-          && arrays_fit_object(27, N)
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[12]
+          && arrays_fit_object(COUNTS[12], N)
       } {
-        Ok(region_arrays::<N, 27, _, _, _>(t, cap, state, body))
+        Ok(region_arrays::<N, { COUNTS[12] }, _, _, _>(t, cap, state, body))
       } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 43
-          && arrays_fit_object(43, N)
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[13]
+          && arrays_fit_object(COUNTS[13], N)
       } {
-        Ok(region_arrays::<N, 43, _, _, _>(t, cap, state, body))
+        Ok(region_arrays::<N, { COUNTS[13] }, _, _, _>(t, cap, state, body))
       } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == 75
-          && arrays_fit_object(75, N)
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[14]
+          && arrays_fit_object(COUNTS[14], N)
       } {
-        Ok(region_arrays::<N, 75, _, _, _>(t, cap, state, body))
+        Ok(region_arrays::<N, { COUNTS[14] }, _, _, _>(t, cap, state, body))
       } else {
         Err((state, body))
       }
@@ -7579,6 +7620,8 @@ macro_rules! limb_layer {
       const {
         assert!(F::BOUND <= F::ARRAYS.saturating_mul(N));
         assert!(F::FAST_ARRAYS <= F::ARRAYS);
+        assert!($crate::int::limb_layer::is_region_array_count(F::FAST_ARRAYS));
+        assert!($crate::int::limb_layer::is_region_array_count(F::PLAIN_ARRAYS));
       }
       #[cfg(any(feature = "std", feature = "alloc"))]
       if place.is_heap() && const { spills(F::ARRAYS, N) } {
@@ -7721,21 +7764,6 @@ macro_rules! limb_layer {
       }
     }
 
-    #[inline]
-    const fn signed_operand_view<const N: usize, const SIGNED: bool>(
-      value: &[Limb; N],
-    ) -> MagSlice<'_, SIGNED> {
-      if !SIGNED {
-        return MagSlice::plain(trim(value));
-      }
-      let view = operand_view(value, true);
-      MagSlice {
-        limbs: view.limbs,
-        neg: view.neg,
-        first_nz: view.first_nz,
-      }
-    }
-
     // Lengths, signs and the end of each complement carry chain survive
     // allocation without either a second scan or a storage-sized copy.
     #[inline]
@@ -7762,11 +7790,11 @@ macro_rules! limb_layer {
     pub(crate) const fn division_plan<const N: usize, const SIGNED: bool>(
       lhs: &[Limb; N], rhs: &[Limb; N], bits: u32,
     ) -> Result<DivPlan, DivError> {
-      let b = signed_operand_view::<N, SIGNED>(rhs);
+      let b = mag_view::<N, SIGNED>(rhs);
       if b.is_zero() {
         return Err(DivError::Zero);
       }
-      let a = signed_operand_view::<N, SIGNED>(lhs);
+      let a = mag_view::<N, SIGNED>(lhs);
       let kind = if b.is_one() {
         if a.is_negative() && b.is_negative() && a.bit_length() == bits {
           return Err(DivError::Overflow);
@@ -8996,13 +9024,10 @@ macro_rules! limb_layer {
         } else {
           part(div_work, dn, q_low)
         };
+        debug_assert!(q_low < N, "long division divisor has at least two limbs");
         copy_limbs(acc.split_at_mut(q_low).0, q_src);
-        if q_low < N {
-          acc[q_low] = high;
-          clear(acc.split_at_mut(q_low + 1).1);
-        } else {
-          debug_assert!(high == 0);
-        }
+        acc[q_low] = high;
+        clear(acc.split_at_mut(q_low + 1).1);
         if SIGNED && (plan.lhs.negative != plan.rhs.negative) {
           negate_in_place(acc);
         }
@@ -9129,7 +9154,11 @@ macro_rules! limb_layer {
               }
             }
             $crate::int::AssignMode::Saturating => {
-              bound_into(acc, bits, SIGNED, true);
+              if REM {
+                clear(acc);
+              } else {
+                bound_into(acc, bits, SIGNED, true);
+              }
             }
           },
         }
@@ -9163,7 +9192,11 @@ macro_rules! limb_layer {
               return;
             }
             $crate::int::AssignMode::Saturating => {
-              bound_into(acc, bits, SIGNED, true);
+              if REM {
+                clear(acc);
+              } else {
+                bound_into(acc, bits, SIGNED, true);
+              }
               return;
             }
           },
@@ -17077,11 +17110,16 @@ macro_rules! limb_layer {
 
     /// The caller zeroes the result. Early wrap to zero needs no write,
     /// and a short last product only overwrites the low prefix.
+    /// Requires `exp >= 2` and `bp` to be the trimmed significant limbs of a magnitude above one.
     #[inline]
     const fn overflowing_pow_in_into<const N: usize>(
       result: &mut [Limb; N], bp: &[Limb], exp: u32, work: &mut [Limb], t: Thresholds,
     ) -> bool {
       let length = bp.len();
+      debug_assert!(
+        exp >= 2 && (length > 1 || (length == 1 && bp[0] > 1)),
+        "overflowing_pow_in_into requires exp >= 2 and magnitude > 1"
+      );
       let bits = (length as u64) * Limb::BITS as u64 - bp[length - 1].leading_zeros() as u64;
       debug_assert!(
         work.len() >= overflowing_pow_need(bits, exp, N, t),
@@ -17220,10 +17258,15 @@ macro_rules! limb_layer {
       }
     }
 
+    /// Computes `a^exp` into `out` using `work`. Requires `exp >= 2` and a magnitude above one.
     #[inline]
     const fn direct_pow_in<const N: usize>(
       out: &mut [Limb; N], a: MagSlice<'_, true>, exp: u32, work: &mut [Limb], t: Thresholds,
     ) -> bool {
+      debug_assert!(
+        exp >= 2 && !a.is_zero() && !a.is_one(),
+        "direct_pow_in requires exp >= 2 and magnitude > 1"
+      );
       debug_assert!(work.len() >= direct_pow_need(a, exp, N, t));
       if a.neg && exp == 2 && a.len() <= N / 2 {
         // With R = radix^len the borrowed words are x = R - |base|.
@@ -19245,7 +19288,8 @@ macro_rules! limb_layer {
       lhs: impl Fn(usize) -> u64, rhs: impl Fn(usize) -> u64,
       widths: (u32, u32), signed: bool, place: Work,
     ) -> [Limb; N] {
-      debug_assert!(Limb::BITS == 64 && widths.0 as u64 + widths.1 as u64 <= 65536);
+      const { assert!(Limb::BITS == 64) };
+      debug_assert!(widths.0 as u64 + widths.1 as u64 <= 65536);
       let (la, na, a) = wide_operand(lhs, widths.0, signed);
       let (lb, nb, b) = wide_operand(rhs, widths.1, signed);
       let mut out = [0; N];

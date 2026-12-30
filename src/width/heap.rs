@@ -1194,7 +1194,7 @@ macro_rules! heap_rows {
 
     #[inline]
     fn from_inline(value: &[L; N], _: Token) -> Self {
-      $build(L::ZERO, |out| out.copy_from_slice(value)).0
+      heap_storage!(@from_inline $kind, $build, value)
     }
 
     #[inline]
@@ -3522,6 +3522,12 @@ macro_rules! heap_storage {
   };
   (@div_wrap shared, $new:ident, $value:expr) => {
     $new($value)
+  };
+  (@from_inline in_place, $build:ident, $value:expr) => {
+    boxed_copy($value)
+  };
+  (@from_inline shared, $build:ident, $value:expr) => {
+    $build(L::ZERO, |out| out.copy_from_slice($value)).0
   };
   (@copy in_place, $value:expr) => {
     boxed_copy($value)
