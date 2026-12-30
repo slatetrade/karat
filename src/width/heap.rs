@@ -265,6 +265,7 @@ pub trait ArrayLimb: Copy {
     digits: &[u8],
     radix: u32,
     bits: u32,
+    nonzero: bool,
     place: Work,
     alloc_zero: fn() -> P,
     payload_mut: fn(&mut P) -> &mut [Self; N],
@@ -835,6 +836,7 @@ macro_rules! array_limbs {
         digits: &[u8],
         radix: u32,
         bits: u32,
+        nonzero: bool,
         place: Work,
         alloc_zero: fn() -> P,
         payload_mut: fn(&mut P) -> &mut [Self; N],
@@ -843,6 +845,7 @@ macro_rules! array_limbs {
           digits,
           radix,
           bits,
+          nonzero,
           place,
           alloc_zero,
           payload_mut,
@@ -1191,7 +1194,7 @@ macro_rules! heap_rows {
 
     #[inline]
     fn from_inline(value: &[L; N], _: Token) -> Self {
-      $build(L::ZERO, |out| out.copy_from_slice(value)).0
+      heap_storage!(@from_inline $kind, $build, value)
     }
 
     #[inline]
@@ -1498,24 +1501,6 @@ macro_rules! heap_rows {
     }
 
     #[inline]
-    fn overflowing_mul_bits_in_fold(
-      &self,
-      rhs: &Self,
-      bits: u32,
-      work: &mut Self::ProductWork,
-      token: Token,
-    ) -> (Self, bool) {
-      let (value, overflow) = <[L; N] as $core>::overflowing_mul_bits_in_fold(
-        self.borrow(),
-        rhs.borrow(),
-        bits,
-        work,
-        token,
-      );
-      ($new(value), overflow)
-    }
-
-    #[inline]
     fn checked_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
       heap_storage!(@short_late {
         return <[L; N] as $core>::checked_mul_bits(self.borrow(), rhs.borrow(), bits, token)
@@ -1620,18 +1605,6 @@ macro_rules! heap_rows {
         )
         .expect("forwarded product always produces a value"),
       }
-    }
-
-    #[inline]
-    fn checked_mul_bits_in_fold(
-      &self,
-      rhs: &Self,
-      bits: u32,
-      work: &mut Self::ProductWork,
-      token: Token,
-    ) -> Option<Self> {
-      <[L; N] as $core>::checked_mul_bits_in_fold(self.borrow(), rhs.borrow(), bits, work, token)
-        .map($new)
     }
 
     #[inline]
@@ -2409,20 +2382,21 @@ macro_rules! heap_storage {
       type Complement = Self;
       type NonZeroStorage = Self;
       type Inline = [L; N];
-      type ProductWork = <[L; N] as UintCore>::ProductWork;
       type DigitState = DigitOwner<L, N>;
 
       #[inline]
       fn read_ruint(
-        digits: &[u8], radix: u32, bits: u32, token: Token,
+        digits: &[u8], radix: u32, bits: u32, nonzero: bool, token: Token,
       ) -> Result<Self, ParseIntError> {
         heap_storage!(@short_late {
-          return <[L; N] as UintCore>::read_ruint(digits, radix, bits, token).map(Self::new);
+          return <[L; N] as UintCore>::read_ruint(digits, radix, bits, nonzero, token)
+            .map(Self::new);
         });
         L::read_ruint_at_with::<N, Self>(
           digits,
           radix,
           bits,
+          nonzero,
           token.place(),
           $zero,
           heap_storage!(@payload_mut $kind),
@@ -3046,7 +3020,6 @@ macro_rules! heap_storage {
       type Magnitude = Self;
       type NonZeroStorage = Self;
       type Inline = [L; N];
-      type ProductWork = <[L; N] as IntCore>::ProductWork;
 
       const HEAP: bool = true;
 
@@ -3549,6 +3522,12 @@ macro_rules! heap_storage {
   };
   (@div_wrap shared, $new:ident, $value:expr) => {
     $new($value)
+  };
+  (@from_inline in_place, $build:ident, $value:expr) => {
+    boxed_copy($value)
+  };
+  (@from_inline shared, $build:ident, $value:expr) => {
+    $build(L::ZERO, |out| out.copy_from_slice($value)).0
   };
   (@copy in_place, $value:expr) => {
     boxed_copy($value)

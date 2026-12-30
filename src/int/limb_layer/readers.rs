@@ -1301,6 +1301,7 @@ macro_rules! input_rows {
       digits: &[u8],
       radix: u32,
       bits: u32,
+      nonzero: bool,
       place: Work,
       alloc_zero: fn() -> P,
       payload_mut: fn(&mut P) -> &mut [Limb; N],
@@ -1318,7 +1319,7 @@ macro_rules! input_rows {
         return read_at_with::<N, P>(
           input::Input::text(digits, radix, separated),
           limit,
-          false,
+          nonzero,
           place,
           None,
           alloc_zero,
@@ -1330,7 +1331,7 @@ macro_rules! input_rows {
       if scan.end != digits.len() {
         return Err(parse_errors::INVALID_DIGIT);
       }
-      binary_at_with::<N, P>(src, limit, false, Some(scan), alloc_zero, payload_mut)
+      binary_at_with::<N, P>(src, limit, nonzero, Some(scan), alloc_zero, payload_mut)
     }
 
     #[cfg(any(

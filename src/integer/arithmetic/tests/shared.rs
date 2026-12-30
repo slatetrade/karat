@@ -586,18 +586,6 @@ macro_rules! common_rows {
       row!($core::overflowing_sub_bits(&x => a, &y => b; bits));
       row!($core::overflowing_mul_bits(&x => a, &y => b; bits));
       row!($core::checked_mul_bits(&x => a, &y => b; bits));
-      // The steps of a fold share a working space, and give what the rows above give.
-      let mut work: <P as $core>::ProductWork = Default::default();
-      assert_eq!(
-        $core::overflowing_mul_bits_in_fold(&x, &y, bits, &mut work, Token::new()).unbox(),
-        $core::overflowing_mul_bits(a, b, bits, Token::new()),
-        "overflowing_mul_bits_in_fold of {a:?} and {b:?}"
-      );
-      assert_eq!(
-        $core::checked_mul_bits_in_fold(&x, &y, bits, &mut work, Token::new()).unbox(),
-        $core::checked_mul_bits(a, b, bits, Token::new()),
-        "checked_mul_bits_in_fold of {a:?} and {b:?}"
-      );
       for mode in [crate::int::DivMode::Truncate, crate::int::DivMode::Euclid] {
         row!($core::quotient_remainder_bits(&x => a, &y => b; bits, mode));
         row!($core::quotient_bits(&x => a, &y => b; bits, mode));

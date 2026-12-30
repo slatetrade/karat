@@ -2635,7 +2635,10 @@ macro_rules! native {
         super::DivMode::Round(RoundingMode::Floor) => div_floor_bits(lhs, rhs, bits),
         super::DivMode::Round(RoundingMode::Ceiling) => div_ceil_bits(lhs, rhs, bits),
         _ => {
-          debug_assert!(matches!(mode, super::DivMode::Truncate | super::DivMode::Euclid));
+          assert!(
+            matches!(mode, super::DivMode::Truncate | super::DivMode::Euclid),
+            "unsupported division rounding mode"
+          );
           return match division_pair_bits(lhs, rhs, bits, mode) {
             Ok((q, _)) => Ok(q),
             Err(e) => Err(e),
@@ -2888,7 +2891,8 @@ macro_rules! wide {
       let (a, b) = (lhs.as_limbs(), rhs.as_limbs());
       let plan = match super::unsigned::b64::division_plan::<$limbs, $signed>(a, b, $ty::BITS) {
         Ok(plan) => plan,
-        Err(_) => panic!("attempt to divide by zero"),
+        Err(super::DivError::Zero) => panic!("attempt to divide by zero"),
+        Err(super::DivError::Overflow) => panic!("attempt to divide with overflow"),
       };
       super::unsigned::b64::division_into::<$limbs, $signed, true>(
         None,

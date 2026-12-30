@@ -382,14 +382,17 @@ mod sealed {
 
     /// Unsigned digits after ruint's optional prefix. Separators are
     /// allowed anywhere and syntax takes priority over overflow.
+    /// When `nonzero` is set, zero is refused with `parse_errors::ZERO` after syntax and overflow.
     fn read_ruint(
       digits: &[u8],
       radix: u32,
       bits: u32,
+      nonzero: bool,
       token: Token,
     ) -> Result<Self, ParseIntError>;
 
-    /// Strictly hexadecimal digits without sign or separators, at most `ceil(bits / 4)` bytes.
+    /// Strictly hexadecimal digits without sign or separators. Requires the caller to supply at
+    /// most `ceil(bits / 4)` digits.
     fn read_hex_digits(digits: &[u8], bits: u32, token: Token) -> Result<Self, ParseIntError>;
 
     /// Make a private copy for a nonempty iterator.
@@ -408,12 +411,6 @@ mod sealed {
     /// or `None` when the caller should divide in the digit buffer instead.
     #[cfg(any(feature = "std", feature = "alloc"))]
     fn base_tree(&self, base: u32, digits: &mut [u64], token: Token) -> Option<usize>;
-
-    /// The working space that the steps of a fold of products share, which
-    /// [`overflowing_mul_bits_in_fold`](Self::overflowing_mul_bits_in_fold) takes: nothing for a
-    /// native integer, and for an array of limbs at most one heap block, which the first step whose
-    /// working space spills takes and every later step computes in.
-    type ProductWork: Default;
 
     /// Whether arithmetic over this storage may place working space on the heap.
     const HEAP: bool = false;
@@ -1030,18 +1027,6 @@ mod sealed {
       }
     }
 
-    /// `self * rhs` modulo `2^bits`, and whether the product is `2^bits` or more, as
-    /// [`overflowing_mul_bits`](Self::overflowing_mul_bits) gives them, as a step of a fold of
-    /// products whose steps share `work`, so that the fold allocates at most one block of working
-    /// space. Requires what `overflowing_mul_bits` requires.
-    fn overflowing_mul_bits_in_fold(
-      &self,
-      rhs: &Self,
-      bits: u32,
-      work: &mut Self::ProductWork,
-      token: Token,
-    ) -> (Self, bool);
-
     /// `self * rhs` if it is below `2^bits`, or `None` otherwise: a row of its own, so that a wide
     /// array multiplies nothing, and takes no working space, where the bit lengths of the values
     /// prove the overflow. Requires what [`overflowing_mul_bits`](Self::overflowing_mul_bits)
@@ -1058,18 +1043,6 @@ mod sealed {
       }
       value
     }
-
-    /// `self * rhs` if it is below `2^bits`, or `None` otherwise, as
-    /// [`checked_mul_bits`](Self::checked_mul_bits) gives it, as a step of a fold of products whose
-    /// steps share `work`, as those of
-    /// [`overflowing_mul_bits_in_fold`](Self::overflowing_mul_bits_in_fold) do.
-    fn checked_mul_bits_in_fold(
-      &self,
-      rhs: &Self,
-      bits: u32,
-      work: &mut Self::ProductWork,
-      token: Token,
-    ) -> Option<Self>;
 
     /// `-self` modulo `2^bits`, and whether `self` is not zero. Requires `bits` to be at most the
     /// bits of the storage and the value to have `bits` bits.
@@ -1604,10 +1577,6 @@ mod sealed {
       }
       Ok(value)
     }
-
-    /// The working space that the steps of a fold of products share, as for
-    /// [`UintCore::ProductWork`].
-    type ProductWork: Default;
 
     /// Whether arithmetic over this storage may place working space on the heap.
     const HEAP: bool = false;
@@ -2210,18 +2179,6 @@ mod sealed {
       }
     }
 
-    /// `self * rhs` wrapped to `bits` bits, and whether the product is outside the range of `bits`
-    /// bits, as [`overflowing_mul_bits`](Self::overflowing_mul_bits) gives them, as a step of a
-    /// fold of products whose steps share `work`, as for
-    /// [`UintCore::overflowing_mul_bits_in_fold`]. Requires what `overflowing_mul_bits` requires.
-    fn overflowing_mul_bits_in_fold(
-      &self,
-      rhs: &Self,
-      bits: u32,
-      work: &mut Self::ProductWork,
-      token: Token,
-    ) -> (Self, bool);
-
     /// `self * rhs` if it is within the range of `bits` bits, or `None` otherwise: a row of its
     /// own, as [`UintCore::checked_mul_bits`] is. Requires what
     /// [`overflowing_mul_bits`](Self::overflowing_mul_bits) requires.
@@ -2237,18 +2194,6 @@ mod sealed {
       }
       value
     }
-
-    /// `self * rhs` if it is within the range of `bits` bits, or `None` otherwise, as
-    /// [`checked_mul_bits`](Self::checked_mul_bits) gives it, as a step of a fold of products whose
-    /// steps share `work`, as those of
-    /// [`overflowing_mul_bits_in_fold`](Self::overflowing_mul_bits_in_fold) do.
-    fn checked_mul_bits_in_fold(
-      &self,
-      rhs: &Self,
-      bits: u32,
-      work: &mut Self::ProductWork,
-      token: Token,
-    ) -> Option<Self>;
 
     /// `-self` wrapped to `bits` bits, and whether the negation is outside the range of `bits`
     /// bits, as it is only for the smallest value. Requires `bits` to be at most the bits of the
@@ -3052,9 +2997,13 @@ macro_rules! array_storage {
 
       #[inline]
       fn read_ruint(
-        digits: &[u8], radix: u32, bits: u32, token: Token,
+        digits: &[u8], radix: u32, bits: u32, nonzero: bool, token: Token,
       ) -> Result<Self, ParseIntError> {
-        unsigned::$lower::read_ruint_at(digits, radix, bits, token.place())
+        let value = unsigned::$lower::read_ruint_at(digits, radix, bits, token.place())?;
+        if nonzero && unsigned::$lower::is_zero(&value) {
+          return Err(crate::int::parse_errors::ZERO);
+        }
+        Ok(value)
       }
 
       #[inline]
@@ -3085,7 +3034,6 @@ macro_rules! array_storage {
       type Complement = Self;
       type NonZeroStorage = Self;
       type Inline = Self;
-      type ProductWork = unsigned::$lower::ProductWork;
 
       #[inline(always)]
       fn inline(&self, _: Token) -> &Self {
@@ -3587,30 +3535,8 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn overflowing_mul_bits_in_fold(
-        &self,
-        rhs: &Self,
-        bits: u32,
-        work: &mut Self::ProductWork,
-        token: Token,
-      ) -> (Self, bool) {
-        unsigned::$lower::overflowing_mul_bits_in_fold(self, rhs, bits, token.place(), work)
-      }
-
-      #[inline]
       fn checked_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
         unsigned::$lower::checked_mul_bits_at(self, rhs, bits, token.place())
-      }
-
-      #[inline]
-      fn checked_mul_bits_in_fold(
-        &self,
-        rhs: &Self,
-        bits: u32,
-        work: &mut Self::ProductWork,
-        token: Token,
-      ) -> Option<Self> {
-        unsigned::$lower::checked_mul_bits_in_fold(self, rhs, bits, token.place(), work)
       }
 
       #[inline]
@@ -4084,7 +4010,6 @@ macro_rules! array_storage {
       type Magnitude = Self;
       type NonZeroStorage = Self;
       type Inline = Self;
-      type ProductWork = unsigned::$lower::ProductWork;
 
       #[inline(always)]
       fn inline(&self, _: Token) -> &Self {
@@ -4539,30 +4464,8 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn overflowing_mul_bits_in_fold(
-        &self,
-        rhs: &Self,
-        bits: u32,
-        work: &mut Self::ProductWork,
-        token: Token,
-      ) -> (Self, bool) {
-        signed::$upper::overflowing_mul_bits_in_fold(self, rhs, bits, token.place(), work)
-      }
-
-      #[inline]
       fn checked_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
         signed::$upper::checked_mul_bits_at(self, rhs, bits, token.place())
-      }
-
-      #[inline]
-      fn checked_mul_bits_in_fold(
-        &self,
-        rhs: &Self,
-        bits: u32,
-        work: &mut Self::ProductWork,
-        token: Token,
-      ) -> Option<Self> {
-        signed::$upper::checked_mul_bits_in_fold(self, rhs, bits, token.place(), work)
       }
 
       #[inline]
@@ -5104,9 +5007,13 @@ macro_rules! native_storage {
     impl UintCore for $uint {
       #[inline]
       fn read_ruint(
-        digits: &[u8], radix: u32, bits: u32, _: Token,
+        digits: &[u8], radix: u32, bits: u32, nonzero: bool, _: Token,
       ) -> Result<Self, ParseIntError> {
-        int::$uint::separated_digits(digits, radix, bits)
+        let value = int::$uint::separated_digits(digits, radix, bits)?;
+        if nonzero && value == 0 {
+          return Err(crate::int::parse_errors::ZERO);
+        }
+        Ok(value)
       }
 
       #[inline]
@@ -5146,7 +5053,6 @@ macro_rules! native_storage {
       type Complement = $int;
       type NonZeroStorage = core::num::NonZero<$uint>;
       type Inline = Self;
-      type ProductWork = ();
 
       #[inline(always)]
       fn inline(&self, _: Token) -> &Self {
@@ -5395,29 +5301,7 @@ macro_rules! native_storage {
       }
 
       #[inline]
-      fn overflowing_mul_bits_in_fold(
-        &self,
-        rhs: &Self,
-        bits: u32,
-        _: &mut Self::ProductWork,
-        _: Token,
-      ) -> (Self, bool) {
-        int::$uint::overflowing_mul_bits(*self, *rhs, bits)
-      }
-
-      #[inline]
       fn checked_mul_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<Self> {
-        int::$uint::checked_mul_bits(*self, *rhs, bits)
-      }
-
-      #[inline]
-      fn checked_mul_bits_in_fold(
-        &self,
-        rhs: &Self,
-        bits: u32,
-        _: &mut Self::ProductWork,
-        _: Token,
-      ) -> Option<Self> {
         int::$uint::checked_mul_bits(*self, *rhs, bits)
       }
 
@@ -5871,7 +5755,6 @@ macro_rules! native_storage {
       type Magnitude = $uint;
       type NonZeroStorage = core::num::NonZero<$int>;
       type Inline = Self;
-      type ProductWork = ();
 
       #[inline(always)]
       fn inline(&self, _: Token) -> &Self {
@@ -6061,29 +5944,7 @@ macro_rules! native_storage {
       }
 
       #[inline]
-      fn overflowing_mul_bits_in_fold(
-        &self,
-        rhs: &Self,
-        bits: u32,
-        _: &mut Self::ProductWork,
-        _: Token,
-      ) -> (Self, bool) {
-        int::$int::overflowing_mul_bits(*self, *rhs, bits)
-      }
-
-      #[inline]
       fn checked_mul_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<Self> {
-        int::$int::checked_mul_bits(*self, *rhs, bits)
-      }
-
-      #[inline]
-      fn checked_mul_bits_in_fold(
-        &self,
-        rhs: &Self,
-        bits: u32,
-        _: &mut Self::ProductWork,
-        _: Token,
-      ) -> Option<Self> {
         int::$int::checked_mul_bits(*self, *rhs, bits)
       }
 

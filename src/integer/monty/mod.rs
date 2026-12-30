@@ -18,11 +18,12 @@ mod tests;
 /// intermediate values stay in the same ring. In the 256-bit benchmark, a chain of products
 /// took 0.41 times as long as repeated `mul_mod` calls. For squares the ratio was 0.26.
 ///
-/// For a long public exponent with the base already in Montgomery form, `Monty::pow` scans
-/// the exponent one bit at a time. It was twice as fast as
-/// [`pow_mod`](crate::traits::ModularOps::pow_mod) at 256 bits and 1.5 times as fast at
-/// 512 bits. For a single long power, prefer the windowed `pow_mod` from 2048 bits, the
-/// first measured width where it was faster. The crossover depends on the target and exponent.
+/// For a public exponent with the base already in Montgomery form, `Monty::pow` and
+/// `Monty::pow_le_words` scan exponents of at most 64 bits bit by bit, and longer exponents with a
+/// sliding window whose table of up to 16 residues lies on the stack within the table budget (64 KiB
+/// by default, 1 KiB on bare metal), also for elements in a heap storage. For a single power from a
+/// plain integer, [`pow_mod`](crate::traits::ModularOps::pow_mod) avoids separate encoding and
+/// decoding and scales its window across wider moduli.
 ///
 /// Construct parameters once with `MontyParams::<U>::checked_new(m)` or, for a known odd
 /// modulus, `MontyParams::<U>::new(m)`. `U` is an inline [`Uint`]. The parameters hold the

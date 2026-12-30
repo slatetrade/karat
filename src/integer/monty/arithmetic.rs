@@ -315,8 +315,10 @@ macro_rules! methods {
       }, MontyOps::inv(self))
     }
 
-    /// Raise this value to a public unsigned exponent of any width by binary exponentiation.
-    /// A zero exponent, including a zero-bit value, gives one.
+    /// Raise this value to a public unsigned exponent of any width: bit by bit up to 64 bits, and
+    /// by a sliding window whose table of up to 16 residues lies on the stack within the table
+    /// budget (64 KiB by default, 1 KiB on bare metal) for longer exponents, also for elements in a
+    /// heap storage. A zero exponent, including a zero-bit value, gives one.
     #[inline]
     #[must_use]
     pub fn pow<D: FitsBits<T>, T: UintRepr>(&self, exp: &Uint<D, T>) -> Self {
