@@ -14121,6 +14121,45 @@ macro_rules! limb_layer {
       }
     }
 
+    /// Handles zero and 128-bit operands of [`gcd_into`] and [`gcd_into_at`], writing the result
+    /// into `out` and returning `None`, or clearing `out` (when `!ZEROED`) and returning the
+    /// trimmed operands and common zero limbs for the wide path.
+    #[inline]
+    const fn gcd_enter<'a, const N: usize, const SIGNED: bool, const ZEROED: bool>(
+      out: &mut [Limb; N],
+      lhs: &'a [Limb; N],
+      rhs: &'a [Limb; N],
+    ) -> Option<(MagSlice<'a, SIGNED>, MagSlice<'a, SIGNED>, usize)> {
+      let (a, b) = (mag_view::<N, SIGNED>(lhs), mag_view::<N, SIGNED>(rhs));
+      if a.is_zero() {
+        if ZEROED {
+          b.copy_into(out.split_at_mut(b.len()).0);
+        } else {
+          b.write_into(out);
+        }
+        return None;
+      }
+      if b.is_zero() {
+        if ZEROED {
+          a.copy_into(out.split_at_mut(a.len()).0);
+        } else {
+          a.write_into(out);
+        }
+        return None;
+      }
+      if !ZEROED {
+        clear(out);
+      }
+      if a.fits_u128() && b.fits_u128() {
+        let g = gcd_u128(a.to_u128(), b.to_u128());
+        set_word(out, 0, g as u64);
+        set_word(out, 1, (g >> 64) as u64);
+        return None;
+      }
+      let (za, zb) = own_zero_limbs(a.limbs, b.limbs);
+      Some((a.drop_low_zeros(za), b.drop_low_zeros(zb), smaller(za, zb)))
+    }
+
     /// Greatest common divisor of `|lhs|` and `|rhs|` written directly into `out` (already zeroed
     /// when `ZEROED` holds), reading negative operands without stack copies when `SIGNED`.
     #[inline]
@@ -14145,35 +14184,10 @@ macro_rules! limb_layer {
         out[0] = gcd_u128(a as u128, b as u128) as Limb;
         return;
       }
-      let (a, b) = (mag_view::<N, SIGNED>(lhs), mag_view::<N, SIGNED>(rhs));
-      if a.is_zero() {
-        if ZEROED {
-          b.copy_into(out.split_at_mut(b.len()).0);
-        } else {
-          b.write_into(out);
-        }
+      let Some((a, b, at)) = gcd_enter::<N, SIGNED, ZEROED>(out, lhs, rhs) else {
         return;
-      }
-      if b.is_zero() {
-        if ZEROED {
-          a.copy_into(out.split_at_mut(a.len()).0);
-        } else {
-          a.write_into(out);
-        }
-        return;
-      }
-      if !ZEROED {
-        clear(out);
-      }
-      if a.fits_u128() && b.fits_u128() {
-        let g = gcd_u128(a.to_u128(), b.to_u128());
-        set_word(out, 0, g as u64);
-        set_word(out, 1, (g >> 64) as u64);
-        return;
-      }
-      let (za, zb) = own_zero_limbs(a.limbs, b.limbs);
-      let (a, b) = (a.drop_low_zeros(za), b.drop_low_zeros(zb));
-      gcd_stack_into(out, a, b, smaller(za, zb));
+      };
+      gcd_stack_into(out, a, b, at);
     }
 
     /// Greatest common divisor of `|lhs|` and `|rhs|` written directly into `out` (already zeroed
@@ -14196,35 +14210,9 @@ macro_rules! limb_layer {
           gcd_into::<N, SIGNED, ZEROED>(out, lhs, rhs);
           return;
         }
-        let (a, b) = (mag_view::<N, SIGNED>(lhs), mag_view::<N, SIGNED>(rhs));
-        if a.is_zero() {
-          if ZEROED {
-            b.copy_into(out.split_at_mut(b.len()).0);
-          } else {
-            b.write_into(out);
-          }
+        let Some((a, b, at)) = gcd_enter::<N, SIGNED, ZEROED>(out, lhs, rhs) else {
           return;
-        }
-        if b.is_zero() {
-          if ZEROED {
-            a.copy_into(out.split_at_mut(a.len()).0);
-          } else {
-            a.write_into(out);
-          }
-          return;
-        }
-        if !ZEROED {
-          clear(out);
-        }
-        if a.fits_u128() && b.fits_u128() {
-          let g = gcd_u128(a.to_u128(), b.to_u128());
-          set_word(out, 0, g as u64);
-          set_word(out, 1, (g >> 64) as u64);
-          return;
-        }
-        let (za, zb) = own_zero_limbs(a.limbs, b.limbs);
-        let (a, b) = (a.drop_low_zeros(za), b.drop_low_zeros(zb));
-        let at = smaller(za, zb);
+        };
         const { assert!(gcd_bound(N, THRESHOLDS) <= gcd_arrays(N).saturating_mul(N)) };
         let need = gcd_need(a.len(), b.len(), THRESHOLDS);
         if fits_allocation(need, isize::MAX as usize) {
@@ -14238,32 +14226,15 @@ macro_rules! limb_layer {
     /// Least common multiple of nonzero `a` and `b` of at most 128 bits, checked against `bits`
     /// bits in `N` limbs without working space.
     const fn checked_lcm_u128<const N: usize>(a: u128, b: u128, bits: u32) -> Option<[Limb; N]> {
-      let q = a / gcd_u128(a, b);
-      let (q0, q1) = (q as u64 as u128, q >> 64);
-      let (b0, b1) = (b as u64 as u128, b >> 64);
-      let p00 = q0 * b0;
-      let w0 = p00 as u64;
-      let p01 = q0 * b1 + (p00 >> 64);
-      let p10 = q1 * b0 + (p01 as u64 as u128);
-      let w1 = p10 as u64;
-      let p11 = q1 * b1 + (p01 >> 64) + (p10 >> 64);
-      let w2 = p11 as u64;
-      let w3 = (p11 >> 64) as u64;
+      let Some(words) = checked_lcm_u128_words(a, b, bits) else {
+        return None;
+      };
       let mut out = [0; N];
-      set_word(&mut out, 0, w0);
-      set_word(&mut out, 1, w1);
-      set_word(&mut out, 2, w2);
-      set_word(&mut out, 3, w3);
-      if word(&out, 0) == w0
-        && word(&out, 1) == w1
-        && word(&out, 2) == w2
-        && word(&out, 3) == w3
-        && fits_bits(&out, bits)
-      {
-        Some(out)
-      } else {
-        None
-      }
+      set_word(&mut out, 0, words[0]);
+      set_word(&mut out, 1, words[1]);
+      set_word(&mut out, 2, words[2]);
+      set_word(&mut out, 3, words[3]);
+      Some(out)
     }
 
     /// The limbs of working space that `checked_lcm_bits_in` takes for nonzero operands of `la`
@@ -14576,6 +14547,32 @@ macro_rules! limb_layer {
       checked_lcm_bits_single_arrays(lhs, rhs, at, bits)
     }
 
+    enum LcmEntry<'a, const N: usize> {
+      Done(Option<[Limb; N]>),
+      Trimmed(&'a [Limb], &'a [Limb], usize),
+    }
+
+    #[inline]
+    const fn checked_lcm_enter<'a, const N: usize>(
+      lhs: &'a [Limb; N],
+      rhs: &'a [Limb; N],
+      bits: u32,
+    ) -> LcmEntry<'a, N> {
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+      if la == 0 || lb == 0 {
+        return LcmEntry::Done(Some([0; N]));
+      }
+      if let ((a, true), (b, true)) = (low_u128(lhs, 0), low_u128(rhs, 0)) {
+        return LcmEntry::Done(checked_lcm_u128(a, b, bits));
+      }
+      let (za, zb) = own_zero_limbs(lhs, rhs);
+      LcmEntry::Trimmed(
+        part(lhs, za, la - za),
+        part(rhs, zb, lb - zb),
+        larger(za, zb),
+      )
+    }
+
     /// Least common multiple of `lhs` and `rhs` if it is below `2^bits`, or `None` if it is
     /// `2^bits` or more: `Some(0)` when either operand is zero. Requires `bits <= B * N` and both
     /// values below `2^bits`. Operands of more than 128 bits take working space that this function
@@ -14587,16 +14584,10 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       bits: u32,
     ) -> Option<[Limb; N]> {
-      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
-      if la == 0 || lb == 0 {
-        return Some([0; N]);
-      }
-      if let ((a, true), (b, true)) = (low_u128(lhs, 0), low_u128(rhs, 0)) {
-        return checked_lcm_u128(a, b, bits);
-      }
-      let (za, zb) = own_zero_limbs(lhs, rhs);
-      let (lhs, rhs) = (part(lhs, za, la - za), part(rhs, zb, lb - zb));
-      let at = larger(za, zb);
+      let (lhs, rhs, at) = match checked_lcm_enter(lhs, rhs, bits) {
+        LcmEntry::Done(out) => return out,
+        LcmEntry::Trimmed(a, b, at) => (a, b, at),
+      };
       #[cfg(target_pointer_width = "16")]
       {
         checked_lcm_bits_bounded(lhs, rhs, at, bits)
@@ -14629,37 +14620,25 @@ macro_rules! limb_layer {
       bits: u32,
       place: Work,
     ) -> Option<[Limb; N]> {
-      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
-      if la == 0 || lb == 0 {
-        return Some([0; N]);
-      }
-      if let ((a, true), (b, true)) = (low_u128(lhs, 0), low_u128(rhs, 0)) {
-        return checked_lcm_u128(a, b, bits);
-      }
-      let heap = place.is_heap();
       #[cfg(any(feature = "std", feature = "alloc"))]
-      if heap && const { spills(checked_lcm_arrays(N), N) } {
+      if place.is_heap() && const { spills(checked_lcm_arrays(N), N) } {
+        let (a, b, at) = match checked_lcm_enter(lhs, rhs, bits) {
+          LcmEntry::Done(out) => return out,
+          LcmEntry::Trimmed(a, b, at) => (a, b, at),
+        };
         const {
           assert!(checked_lcm_bound(N, THRESHOLDS) <= checked_lcm_arrays(N).saturating_mul(N))
         };
-        let (za, zb) = own_zero_limbs(lhs, rhs);
-        let (a, b) = (part(lhs, za, la - za), part(rhs, zb, lb - zb));
-        let at = larger(za, zb);
         let need = checked_lcm_need(a.len(), b.len(), N - at, THRESHOLDS);
         if fits_allocation(need, isize::MAX as usize) {
           return with_work(need, |work| checked_lcm_bits_in(a, b, at, bits, work, THRESHOLDS));
         }
       }
       #[cfg(not(any(feature = "std", feature = "alloc")))]
-      let _ = heap;
+      let _ = place;
       checked_lcm_bits(lhs, rhs, bits)
     }
 
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
     const fn checked_lcm_u128_words(a: u128, b: u128, bits: u32) -> Option<[u64; 4]> {
       let q = a / gcd_u128(a, b);
       let (q0, q1) = (q as u64 as u128, q >> 64);
@@ -16134,6 +16113,66 @@ macro_rules! limb_layer {
       }
     }
 
+    /// Handles zero and 128-bit operands of [`extended_gcd_into`] and [`extended_gcd_into_at`],
+    /// writing the result and returning `None`, or clearing destinations (when `!ZEROED`) and
+    /// returning the trimmed operands and common zero limbs for the wide path.
+    #[inline]
+    const fn extended_gcd_enter<'a, const N: usize, const SIGNED: bool, const ZEROED: bool>(
+      (gcd, x, y): (&mut [Limb; N], &mut [Limb; N], &mut [Limb; N]),
+      lhs: &'a [Limb; N],
+      rhs: &'a [Limb; N],
+    ) -> Option<(MagSlice<'a, SIGNED>, MagSlice<'a, SIGNED>, usize)> {
+      let (a, b) = (mag_view::<N, SIGNED>(lhs), mag_view::<N, SIGNED>(rhs));
+      if a.is_zero() && b.is_zero() {
+        if !ZEROED {
+          clear(gcd);
+          clear(x);
+          clear(y);
+        }
+        return None;
+      }
+      if b.is_zero() {
+        if ZEROED {
+          a.copy_into(gcd.split_at_mut(a.len()).0);
+        } else {
+          a.write_into(gcd);
+          clear(x);
+          clear(y);
+        }
+        if N > 0 {
+          x[0] = 1;
+        }
+        finish_signed_bezout::<N, SIGNED>(x, y, a.is_negative(), false);
+        return None;
+      }
+      if a.is_zero() {
+        if ZEROED {
+          b.copy_into(gcd.split_at_mut(b.len()).0);
+        } else {
+          b.write_into(gcd);
+          clear(x);
+          clear(y);
+        }
+        if N > 0 {
+          y[0] = 1;
+        }
+        finish_signed_bezout::<N, SIGNED>(x, y, false, b.is_negative());
+        return None;
+      }
+      if a.fits_u128() && b.fits_u128() {
+        extended_gcd_u128_into::<N, ZEROED>((gcd, x, y), a.to_u128(), b.to_u128());
+        finish_signed_bezout::<N, SIGNED>(x, y, a.is_negative(), b.is_negative());
+        return None;
+      }
+      if !ZEROED {
+        clear(gcd);
+        clear(x);
+        clear(y);
+      }
+      let at = common_zero_limbs(a.limbs, b.limbs);
+      Some((a.drop_low_zeros(at), b.drop_low_zeros(at), at))
+    }
+
     /// Extended greatest common divisor of `lhs` and `rhs` written directly into disjoint
     /// destinations `(gcd, x, y)` (already zeroed when `ZEROED` holds), reading signed magnitudes
     /// without stack copies when `SIGNED`.
@@ -16166,55 +16205,11 @@ macro_rules! limb_layer {
         };
         return;
       }
-      let (a, b) = (mag_view::<N, SIGNED>(lhs), mag_view::<N, SIGNED>(rhs));
-      if a.is_zero() && b.is_zero() {
-        if !ZEROED {
-          clear(gcd);
-          clear(x);
-          clear(y);
-        }
+      let Some((a_trim, b_trim, at)) =
+        extended_gcd_enter::<N, SIGNED, ZEROED>((gcd, x, y), lhs, rhs)
+      else {
         return;
-      }
-      if b.is_zero() {
-        if ZEROED {
-          a.copy_into(gcd.split_at_mut(a.len()).0);
-        } else {
-          a.write_into(gcd);
-          clear(x);
-          clear(y);
-        }
-        if N > 0 {
-          x[0] = 1;
-        }
-        finish_signed_bezout::<N, SIGNED>(x, y, a.is_negative(), false);
-        return;
-      }
-      if a.is_zero() {
-        if ZEROED {
-          b.copy_into(gcd.split_at_mut(b.len()).0);
-        } else {
-          b.write_into(gcd);
-          clear(x);
-          clear(y);
-        }
-        if N > 0 {
-          y[0] = 1;
-        }
-        finish_signed_bezout::<N, SIGNED>(x, y, false, b.is_negative());
-        return;
-      }
-      if a.fits_u128() && b.fits_u128() {
-        extended_gcd_u128_into::<N, ZEROED>((gcd, x, y), a.to_u128(), b.to_u128());
-        finish_signed_bezout::<N, SIGNED>(x, y, a.is_negative(), b.is_negative());
-        return;
-      }
-      if !ZEROED {
-        clear(gcd);
-        clear(x);
-        clear(y);
-      }
-      let at = common_zero_limbs(a.limbs, b.limbs);
-      let (a_trim, b_trim) = (a.drop_low_zeros(at), b.drop_low_zeros(at));
+      };
       extended_gcd_stack_into((gcd, x, y), a_trim, b_trim, at);
     }
 
@@ -16239,55 +16234,11 @@ macro_rules! limb_layer {
           extended_gcd_into::<N, SIGNED, ZEROED>((gcd, x, y), lhs, rhs);
           return;
         }
-        let (a, b) = (mag_view::<N, SIGNED>(lhs), mag_view::<N, SIGNED>(rhs));
-        if a.is_zero() && b.is_zero() {
-          if !ZEROED {
-            clear(gcd);
-            clear(x);
-            clear(y);
-          }
+        let Some((a_trim, b_trim, at)) =
+          extended_gcd_enter::<N, SIGNED, ZEROED>((gcd, x, y), lhs, rhs)
+        else {
           return;
-        }
-        if b.is_zero() {
-          if ZEROED {
-            a.copy_into(gcd.split_at_mut(a.len()).0);
-          } else {
-            a.write_into(gcd);
-            clear(x);
-            clear(y);
-          }
-          if N > 0 {
-            x[0] = 1;
-          }
-          finish_signed_bezout::<N, SIGNED>(x, y, a.is_negative(), false);
-          return;
-        }
-        if a.is_zero() {
-          if ZEROED {
-            b.copy_into(gcd.split_at_mut(b.len()).0);
-          } else {
-            b.write_into(gcd);
-            clear(x);
-            clear(y);
-          }
-          if N > 0 {
-            y[0] = 1;
-          }
-          finish_signed_bezout::<N, SIGNED>(x, y, false, b.is_negative());
-          return;
-        }
-        if a.fits_u128() && b.fits_u128() {
-          extended_gcd_u128_into::<N, ZEROED>((gcd, x, y), a.to_u128(), b.to_u128());
-          finish_signed_bezout::<N, SIGNED>(x, y, a.is_negative(), b.is_negative());
-          return;
-        }
-        if !ZEROED {
-          clear(gcd);
-          clear(x);
-          clear(y);
-        }
-        let at = common_zero_limbs(a.limbs, b.limbs);
-        let (a_trim, b_trim) = (a.drop_low_zeros(at), b.drop_low_zeros(at));
+        };
         const {
           assert!(extended_gcd_bound(N, THRESHOLDS) <= extended_gcd_arrays(N).saturating_mul(N))
         };
