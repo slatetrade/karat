@@ -677,10 +677,10 @@ macro_rules! variable_scale_body {
     }
 
     #[inline]
-    fn from_float_shortest<F: $crate::BinaryFloat>(
+    fn shortest_from_float<F: $crate::BinaryFloat>(
       x: F,
     ) -> Result<Self, $crate::DynamicDecimalError> {
-      Self::from_float_shortest(x)
+      Self::shortest_from_float(x)
     }
 
     #[inline]
@@ -698,8 +698,8 @@ macro_rules! variable_scale_body {
     }
 
     #[inline]
-    fn from_f64_shortest(x: f64) -> Result<Self, $crate::DynamicDecimalError> {
-      Self::from_f64_shortest(x)
+    fn shortest_from_f64(x: f64) -> Result<Self, $crate::DynamicDecimalError> {
+      Self::shortest_from_f64(x)
     }
 
     #[inline]
@@ -717,8 +717,8 @@ macro_rules! variable_scale_body {
     }
 
     #[inline]
-    fn to_float_shortest<F: $crate::BinaryFloat>(&self) -> Result<F, $crate::DynamicDecimalError> {
-      Self::to_float_shortest(self)
+    fn shortest_to_float<F: $crate::BinaryFloat>(&self) -> Result<F, $crate::DynamicDecimalError> {
+      Self::shortest_to_float(self)
     }
 
     #[inline]
@@ -735,8 +735,8 @@ macro_rules! variable_scale_body {
     }
 
     #[inline]
-    fn to_f64_shortest(&self) -> Result<f64, $crate::DynamicDecimalError> {
-      Self::to_f64_shortest(self)
+    fn shortest_to_f64(&self) -> Result<f64, $crate::DynamicDecimalError> {
+      Self::shortest_to_f64(self)
     }
 
     #[inline]

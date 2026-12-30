@@ -508,7 +508,7 @@ pub trait VariableScale:
   ///
   /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
   /// [`DynamicDecimalError::OutOfRange`].
-  fn from_float_shortest<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError>;
+  fn shortest_from_float<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError>;
 
   /// Rounds the exact binary value of a finite [`BinaryFloat`] once to `scale` under `mode`.
   ///
@@ -536,7 +536,7 @@ pub trait VariableScale:
   ///
   /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
   /// [`DynamicDecimalError::OutOfRange`].
-  fn from_f64_shortest(x: f64) -> Result<Self, DynamicDecimalError>;
+  fn shortest_from_f64(x: f64) -> Result<Self, DynamicDecimalError>;
 
   /// Rounds the exact binary value of a finite `f64` once to `scale` under `mode`.
   ///
@@ -560,7 +560,7 @@ pub trait VariableScale:
   /// # Errors
   ///
   /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
-  fn to_float_shortest<B: BinaryFloat>(&self) -> Result<B, DynamicDecimalError>;
+  fn shortest_to_float<B: BinaryFloat>(&self) -> Result<B, DynamicDecimalError>;
 
   /// Rounds `self` once directly into any [`BinaryFloat`] under `mode`, rejecting overflow.
   ///
@@ -581,7 +581,7 @@ pub trait VariableScale:
   /// # Errors
   ///
   /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
-  fn to_f64_shortest(&self) -> Result<f64, DynamicDecimalError>;
+  fn shortest_to_f64(&self) -> Result<f64, DynamicDecimalError>;
 
   /// Rounds `self` once directly into `f64` under `mode`, rejecting overflow.
   ///

@@ -166,7 +166,7 @@ impl Float for f64 {
     value: Self,
     mode: RoundingMode,
   ) -> Result<T, FromFloatError> {
-    (conversions.from_f64_shortest)(value, mode)
+    (conversions.shortest_from_f64)(value, mode)
   }
 }
 
@@ -188,7 +188,7 @@ impl Float for f32 {
     value: Self,
     mode: RoundingMode,
   ) -> Result<T, FromFloatError> {
-    (conversions.from_f32_shortest)(value, mode)
+    (conversions.shortest_from_f32)(value, mode)
   }
 }
 
@@ -199,8 +199,8 @@ struct Conversions<T> {
   to_f32: fn(&T) -> f32,
   round_from_f64: fn(f64, RoundingMode) -> Result<T, FromFloatError>,
   round_from_f32: fn(f32, RoundingMode) -> Result<T, FromFloatError>,
-  from_f64_shortest: fn(f64, RoundingMode) -> Result<T, FromFloatError>,
-  from_f32_shortest: fn(f32, RoundingMode) -> Result<T, FromFloatError>,
+  shortest_from_f64: fn(f64, RoundingMode) -> Result<T, FromFloatError>,
+  shortest_from_f32: fn(f32, RoundingMode) -> Result<T, FromFloatError>,
 }
 
 /// The [`Conversions`] of the decimal type `$ty`: its inherent functions.
@@ -211,8 +211,8 @@ macro_rules! conversions {
       to_f32: <$ty>::to_f32,
       round_from_f64: <$ty>::round_from_f64,
       round_from_f32: <$ty>::round_from_f32,
-      from_f64_shortest: <$ty>::from_f64_shortest,
-      from_f32_shortest: <$ty>::from_f32_shortest,
+      shortest_from_f64: <$ty>::shortest_from_f64,
+      shortest_from_f32: <$ty>::shortest_from_f32,
     }
   };
 }
@@ -1832,10 +1832,10 @@ fn nan_and_the_infinities_are_errors_and_negative_zero_is_zero() {
   special_values::<f32, Di64>(Di64::round_from_f32);
   special_values::<f64, Unsigned>(Unsigned::round_from_f64);
   special_values::<f32, Unsigned>(Unsigned::round_from_f32);
-  special_values::<f64, Di64>(Di64::from_f64_shortest);
-  special_values::<f32, Di64>(Di64::from_f32_shortest);
-  special_values::<f64, Unsigned>(Unsigned::from_f64_shortest);
-  special_values::<f32, Unsigned>(Unsigned::from_f32_shortest);
+  special_values::<f64, Di64>(Di64::shortest_from_f64);
+  special_values::<f32, Di64>(Di64::shortest_from_f32);
+  special_values::<f64, Unsigned>(Unsigned::shortest_from_f64);
+  special_values::<f32, Unsigned>(Unsigned::shortest_from_f32);
   assert_eq!(
     (Di64::ZERO.to_f64().to_bits(), Di64::ZERO.to_f32().to_bits()),
     (0, 0)
@@ -1981,7 +1981,7 @@ fn text_readings<F: Float, T: FixedDecimal>(conversions: &Conversions<T>, words:
   }
 }
 
-/// Checks `from_f64_shortest` and `from_f32_shortest` into `T` at the floats of
+/// Checks `shortest_from_f64` and `shortest_from_f32` into `T` at the floats of
 /// [`storage_floats`] of each format, and at the largest `f64` of either sign, beyond every range.
 #[inline(never)]
 fn text_readings_round<T: FixedDecimal>(conversions: &Conversions<T>) {
@@ -1994,7 +1994,7 @@ fn text_readings_round<T: FixedDecimal>(conversions: &Conversions<T>) {
       (-f64::MAX, FromFloatError::NegOverflow),
     ] {
       assert_eq!(
-        (conversions.from_f64_shortest)(x, mode),
+        (conversions.shortest_from_f64)(x, mode),
         Err(error),
         "{x:e}, {mode} into {}",
         type_name::<T>()
@@ -2019,7 +2019,7 @@ fn texts_of<F: Float>(floats: &[F], conversions: &Conversions<Wide>) {
   }
 }
 
-/// `from_f64_shortest` and `from_f32_shortest` of one type of each storage read the shortest text
+/// `shortest_from_f64` and `shortest_from_f32` of one type of each storage read the shortest text
 /// of a float, which `Display` writes too, and round it once with each mode, as the rational of
 /// that text in `num-bigint` does, and report a value outside the range on the side of its sign;
 /// under Miri, of a signed native, an unsigned native and a wide storage, at four floats in two
@@ -2058,7 +2058,7 @@ fn shortest_texts_match_the_display_text() {
   for (index, x) in random_f64s().into_iter().enumerate() {
     let mode = MODES[index % MODES.len()];
     assert_eq!(
-      Wide::from_f64_shortest(x, mode),
+      Wide::shortest_from_f64(x, mode),
       rounded_text::<Wide, f64>(x, mode),
       "{:#x}, {mode}",
       x.to_bits()
@@ -2069,55 +2069,55 @@ fn shortest_texts_match_the_display_text() {
   type Cents = Decimal<U10, U2>;
   type Unsigned = Decimal<U10, U2, u64>;
   let even = RoundingMode::HalfEven;
-  assert_eq!(Fine::from_f64_shortest(0.1, even), Ok(value("0.1")));
+  assert_eq!(Fine::shortest_from_f64(0.1, even), Ok(value("0.1")));
   assert_eq!(
-    Fine::from_f64_shortest(0.1 + 0.2, even),
+    Fine::shortest_from_f64(0.1 + 0.2, even),
     Ok(value("0.30000000000000004"))
   );
   assert_eq!(
-    Cents::from_f64_shortest(2.675, RoundingMode::HalfUp),
+    Cents::shortest_from_f64(2.675, RoundingMode::HalfUp),
     Ok(value("2.68"))
   );
   assert_eq!(
-    Di64::from_f64_shortest(64250.5, RoundingMode::Down),
+    Di64::shortest_from_f64(64250.5, RoundingMode::Down),
     Ok(value("64250.5"))
   );
   assert_eq!(
-    Cents::from_f64_shortest(f64::INFINITY, RoundingMode::Down),
+    Cents::shortest_from_f64(f64::INFINITY, RoundingMode::Down),
     Err(FromFloatError::Infinite)
   );
-  assert_eq!(Fine::from_f32_shortest(0.1, even), Ok(value("0.1")));
+  assert_eq!(Fine::shortest_from_f32(0.1, even), Ok(value("0.1")));
   assert_eq!(
-    Fine::from_f64_shortest(f64::from(0.1_f32), even),
+    Fine::shortest_from_f64(f64::from(0.1_f32), even),
     Ok(value("0.10000000149011612"))
   );
   assert_eq!(
-    Decimal::<U22, U0>::from_f64_shortest(1e21, RoundingMode::Down),
+    Decimal::<U22, U0>::shortest_from_f64(1e21, RoundingMode::Down),
     Ok(value("1000000000000000000000"))
   );
   assert_eq!(
-    Decimal::<U22, U0>::from_f64_shortest(1e22, RoundingMode::Down),
+    Decimal::<U22, U0>::shortest_from_f64(1e22, RoundingMode::Down),
     Err(FromFloatError::PosOverflow)
   );
   assert_eq!(
-    Top::from_f32_shortest(f32::MAX, RoundingMode::Down),
+    Top::shortest_from_f32(f32::MAX, RoundingMode::Down),
     Ok(value("340282350000000000000000000000000000000"))
   );
   assert_eq!(
-    Unsigned::from_f64_shortest(-0.001, even),
+    Unsigned::shortest_from_f64(-0.001, even),
     Ok(Unsigned::ZERO)
   );
   assert_eq!(
-    Unsigned::from_f64_shortest(-0.5, even),
+    Unsigned::shortest_from_f64(-0.5, even),
     Err(FromFloatError::NegOverflow)
   );
   assert_eq!(
-    Decimal::<U1, U1>::from_f64_shortest(10.0, RoundingMode::Down),
+    Decimal::<U1, U1>::shortest_from_f64(10.0, RoundingMode::Down),
     Err(FromFloatError::PosOverflow)
   );
   rounding_mode_table(
-    Decimal::<U1, U0>::from_f64_shortest,
-    Decimal::<U2, U0>::from_f64_shortest,
+    Decimal::<U1, U0>::shortest_from_f64,
+    Decimal::<U2, U0>::shortest_from_f64,
   );
 
   for_each_type!(text_readings_round: Di8, Du64, Di256);
@@ -2210,23 +2210,23 @@ fn the_parser_of_the_shortest_text_reads_one_form() {
   }
 }
 
-/// The example of `from_f64_shortest` in its docs, which no local build compiles: the same
+/// The example of `shortest_from_f64` in its docs, which no local build compiles: the same
 /// statements, with `crate::` for `karat::`.
 #[test]
-fn the_example_of_from_f64_shortest_in_the_docs() -> Result<(), Box<dyn core::error::Error>> {
+fn the_example_of_shortest_from_f64_in_the_docs() -> Result<(), Box<dyn core::error::Error>> {
   type Fine = Decimal<U10, U28>;
   type Cents = Decimal<U10, U2>;
 
   assert_eq!(
-    Fine::from_f64_shortest(0.1, RoundingMode::HalfEven)?.to_string(),
+    Fine::shortest_from_f64(0.1, RoundingMode::HalfEven)?.to_string(),
     "0.1"
   );
-  let sum = Fine::from_f64_shortest(0.1 + 0.2, RoundingMode::HalfEven)?;
+  let sum = Fine::shortest_from_f64(0.1 + 0.2, RoundingMode::HalfEven)?;
   assert_eq!(sum.to_string(), "0.30000000000000004");
 
   // The text of `2.675_f64` is `2.675`, while its binary value is below 2.675.
   assert_eq!(
-    Cents::from_f64_shortest(2.675, RoundingMode::HalfUp)?.to_string(),
+    Cents::shortest_from_f64(2.675, RoundingMode::HalfUp)?.to_string(),
     "2.68"
   );
   assert_eq!(
@@ -2235,25 +2235,25 @@ fn the_example_of_from_f64_shortest_in_the_docs() -> Result<(), Box<dyn core::er
   );
 
   // A text with at most `Fraction` fraction digits converts exactly, whatever the mode.
-  let price = Decimal::<U10, U8>::from_f64_shortest(64250.5, RoundingMode::Down)?;
+  let price = Decimal::<U10, U8>::shortest_from_f64(64250.5, RoundingMode::Down)?;
   assert_eq!(price.to_string(), "64250.5");
 
-  let infinite = Cents::from_f64_shortest(f64::INFINITY, RoundingMode::Down);
+  let infinite = Cents::shortest_from_f64(f64::INFINITY, RoundingMode::Down);
   assert_eq!(infinite, Err(FromFloatError::Infinite));
   Ok(())
 }
 
-/// The example of `from_f32_shortest` in its docs, which no local build compiles: the same
+/// The example of `shortest_from_f32` in its docs, which no local build compiles: the same
 /// statements, with `crate::` for `karat::`.
 #[test]
-fn the_example_of_from_f32_shortest_in_the_docs() -> Result<(), Box<dyn core::error::Error>> {
+fn the_example_of_shortest_from_f32_in_the_docs() -> Result<(), Box<dyn core::error::Error>> {
   type Fine = Decimal<U10, U28>;
 
   assert_eq!(
-    Fine::from_f32_shortest(0.1, RoundingMode::HalfEven)?.to_string(),
+    Fine::shortest_from_f32(0.1, RoundingMode::HalfEven)?.to_string(),
     "0.1"
   );
-  let widened = Fine::from_f64_shortest(f64::from(0.1_f32), RoundingMode::HalfEven)?;
+  let widened = Fine::shortest_from_f64(f64::from(0.1_f32), RoundingMode::HalfEven)?;
   assert_eq!(widened.to_string(), "0.10000000149011612");
   Ok(())
 }
@@ -2272,7 +2272,7 @@ fn the_example_of_the_floats_in_the_docs() -> Result<(), Box<dyn core::error::Er
   // The exact binary value of `0.1_f64`, and its shortest text.
   let exact = Fine::round_from_f64(0.1, RoundingMode::HalfEven)?;
   assert_eq!(exact.to_string(), "0.1000000000000000055511151231");
-  let text = Fine::from_f64_shortest(0.1 + 0.2, RoundingMode::HalfEven)?;
+  let text = Fine::shortest_from_f64(0.1 + 0.2, RoundingMode::HalfEven)?;
   assert_eq!(text.to_string(), "0.30000000000000004");
 
   // `2.675_f64` is below 2.675, so the two readings round apart.
@@ -2281,16 +2281,16 @@ fn the_example_of_the_floats_in_the_docs() -> Result<(), Box<dyn core::error::Er
     "2.67"
   );
   assert_eq!(
-    Price::from_f64_shortest(2.675, RoundingMode::HalfUp)?.to_string(),
+    Price::shortest_from_f64(2.675, RoundingMode::HalfUp)?.to_string(),
     "2.68"
   );
 
   // The shortest text of an `f32` is its own.
   assert_eq!(
-    Fine::from_f32_shortest(0.1, RoundingMode::HalfEven)?.to_string(),
+    Fine::shortest_from_f32(0.1, RoundingMode::HalfEven)?.to_string(),
     "0.1"
   );
-  let widened = Fine::from_f64_shortest(f64::from(0.1_f32), RoundingMode::HalfEven)?;
+  let widened = Fine::shortest_from_f64(f64::from(0.1_f32), RoundingMode::HalfEven)?;
   assert_eq!(widened.to_string(), "0.10000000149011612");
 
   // `to_f32` rounds once: this value is just above the tie of two `f32`s.

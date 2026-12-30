@@ -381,8 +381,8 @@ where
         "{value} {mode:?}"
       );
       assert_eq!(
-        T::from_f64_shortest(value, mode).map(|v| v.to_inline()),
-        <T::Inline as DecimalFloat>::from_f64_shortest(value, mode),
+        T::shortest_from_f64(value, mode).map(|v| v.to_inline()),
+        <T::Inline as DecimalFloat>::shortest_from_f64(value, mode),
         "{value} {mode:?}"
       );
       assert_eq!(
@@ -391,8 +391,8 @@ where
         "{narrow} {mode:?}"
       );
       assert_eq!(
-        T::from_f32_shortest(narrow, mode).map(|v| v.to_inline()),
-        <T::Inline as DecimalFloat>::from_f32_shortest(narrow, mode),
+        T::shortest_from_f32(narrow, mode).map(|v| v.to_inline()),
+        <T::Inline as DecimalFloat>::shortest_from_f32(narrow, mode),
         "{narrow} {mode:?}"
       );
     }

@@ -177,7 +177,7 @@ fn binary_float_and_f64_exact_shortest_and_rounded_bridges() {
     min_sub.to_bits()
   );
   assert_eq!(
-    exact_sub.to_f64_shortest(),
+    exact_sub.shortest_to_f64(),
     Err(DynamicDecimalError::Inexact)
   );
 
@@ -188,17 +188,17 @@ fn binary_float_and_f64_exact_shortest_and_rounded_bridges() {
     Err(DynamicDecimalError::OutOfRange)
   );
 
-  // Shortest f64 round-trip including trailing zeros ignored on to_f64_shortest.
-  let short_01 = G4096::from_f64_shortest(0.1_f64).unwrap();
+  // Shortest f64 round-trip including trailing zeros ignored on shortest_to_f64.
+  let short_01 = G4096::shortest_from_f64(0.1_f64).unwrap();
   assert_eq!(short_01.to_string(), "0.1");
   assert_eq!(
-    short_01.to_f64_shortest().unwrap().to_bits(),
+    short_01.shortest_to_f64().unwrap().to_bits(),
     0.1_f64.to_bits()
   );
   assert_eq!(short_01.exact_to_f64(), Err(DynamicDecimalError::Inexact));
   let padded_01 = G4096::parse(&format!("0.1{}", "0".repeat(500))).unwrap();
   assert_eq!(
-    padded_01.to_f64_shortest().unwrap().to_bits(),
+    padded_01.shortest_to_f64().unwrap().to_bits(),
     0.1_f64.to_bits()
   );
 
@@ -209,7 +209,7 @@ fn binary_float_and_f64_exact_shortest_and_rounded_bridges() {
       Err(DynamicDecimalError::NotFinite)
     );
     assert_eq!(
-      G4096::from_f64_shortest(bad),
+      G4096::shortest_from_f64(bad),
       Err(DynamicDecimalError::NotFinite)
     );
     assert_eq!(
@@ -231,14 +231,14 @@ fn binary_float_and_f64_exact_shortest_and_rounded_bridges() {
   let g_q = G4096::exact_from_float(q_val).unwrap();
   assert_eq!(g_q.to_string(), "0.125");
   assert_eq!(g_q.exact_to_float::<f128>().unwrap(), q_val);
-  assert_eq!(g_q.to_float_shortest::<f128>().unwrap(), q_val);
+  assert_eq!(g_q.shortest_to_float::<f128>().unwrap(), q_val);
   assert_eq!(
     g_q.round_to_float::<f128>(RoundingMode::HalfEven).unwrap(),
     q_val
   );
   let q_tenth: f128 = "0.1".parse().unwrap();
-  let q_short = G4096::from_float_shortest(q_tenth).unwrap();
-  assert_eq!(q_short.to_float_shortest::<f128>().unwrap(), q_tenth);
+  let q_short = G4096::shortest_from_float(q_tenth).unwrap();
+  assert_eq!(q_short.shortest_to_float::<f128>().unwrap(), q_tenth);
   let q_neg_half: f128 = "-0.5".parse().unwrap();
   assert_eq!(
     G4096::round_from_float(q_neg_half, 0, RoundingMode::HalfUp)
@@ -281,7 +281,7 @@ fn binary_float_and_f64_exact_shortest_and_rounded_bridges() {
     Err(DynamicDecimalError::OutOfRange)
   );
   assert_eq!(huge.exact_to_f64(), Err(DynamicDecimalError::OutOfRange));
-  assert_eq!(huge.to_f64_shortest(), Err(DynamicDecimalError::OutOfRange));
+  assert_eq!(huge.shortest_to_f64(), Err(DynamicDecimalError::OutOfRange));
 
   // D = 1 float overflow boundary.
   assert_eq!(

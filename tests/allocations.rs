@@ -3211,14 +3211,14 @@ macro_rules! heap_decimal {
       allocates!(1, 0; Heap::round_from_f32(1.5, mode)).expect("in range");
       allocates!(1, 0; Heap::round_from_float(f16::from_f64(0.5), mode)).expect("in range");
       allocates!(1, 0; Heap::round_from_float(f128::from_f64(0.5), mode)).expect("in range");
-      allocates!(1, 0; Heap::from_f64_shortest(1.5, mode)).expect("in range");
-      allocates!(1, 0; Heap::from_f32_shortest(1.5, mode)).expect("in range");
-      allocates!(1, 0; Heap::from_float_shortest(f16::from_f64(0.5), mode)).expect("in range");
-      allocates!(1, 0; Heap::from_float_shortest(f128::from_f64(0.5), mode)).expect("in range");
+      allocates!(1, 0; Heap::shortest_from_f64(1.5, mode)).expect("in range");
+      allocates!(1, 0; Heap::shortest_from_f32(1.5, mode)).expect("in range");
+      allocates!(1, 0; Heap::shortest_from_float(f16::from_f64(0.5), mode)).expect("in range");
+      allocates!(1, 0; Heap::shortest_from_float(f128::from_f64(0.5), mode)).expect("in range");
       // The trait's readings of the shortest text, beside the inherent ones of every storage.
-      allocates!(1, 0; <Heap as DecimalFloat>::from_f64_shortest(1.5, mode)).expect("in range");
-      allocates!(1, 0; <Heap as DecimalFloat>::from_f32_shortest(1.5, mode)).expect("in range");
-      allocates!(1, 0; <Heap as DecimalFloat>::from_float_shortest(f16::from_f64(0.5), mode))
+      allocates!(1, 0; <Heap as DecimalFloat>::shortest_from_f64(1.5, mode)).expect("in range");
+      allocates!(1, 0; <Heap as DecimalFloat>::shortest_from_f32(1.5, mode)).expect("in range");
+      allocates!(1, 0; <Heap as DecimalFloat>::shortest_from_float(f16::from_f64(0.5), mode))
         .expect("in range");
       assert!(allocates!(0, 0; Heap::round_from_f64(f64::NAN, mode)).is_err());
       assert!(allocates!(0, 0; Heap::round_from_f32(f32::INFINITY, mode)).is_err());
@@ -3226,24 +3226,24 @@ macro_rules! heap_decimal {
       assert!(allocates!(0, 0; Heap::round_from_float(f128::INFINITY, mode)).is_err());
       assert!(allocates!(0, 0; Heap::round_from_float(f128::MAX, mode)).is_err());
       assert!(allocates!(0, 0; Heap::round_from_float(f128::MIN, mode)).is_err());
-      assert!(allocates!(0, 0; Heap::from_float_shortest(f16::NAN, mode)).is_err());
-      assert!(allocates!(0, 0; Heap::from_float_shortest(f128::INFINITY, mode)).is_err());
-      assert!(allocates!(0, 0; Heap::from_float_shortest(f128::MAX, mode)).is_err());
-      assert!(allocates!(0, 0; Heap::from_float_shortest(f128::MIN, mode)).is_err());
+      assert!(allocates!(0, 0; Heap::shortest_from_float(f16::NAN, mode)).is_err());
+      assert!(allocates!(0, 0; Heap::shortest_from_float(f128::INFINITY, mode)).is_err());
+      assert!(allocates!(0, 0; Heap::shortest_from_float(f128::MAX, mode)).is_err());
+      assert!(allocates!(0, 0; Heap::shortest_from_float(f128::MIN, mode)).is_err());
       assert!(
-        allocates!(0, 0; <Heap as DecimalFloat>::from_float_shortest(f128::MAX, mode)).is_err()
+        allocates!(0, 0; <Heap as DecimalFloat>::shortest_from_float(f128::MAX, mode)).is_err()
       );
       // A finite value above the range: the twin reads it, and refuses it.
       assert!(allocates!(0, 0; Heap::round_from_f64(1e300, mode)).is_err());
-      assert!(allocates!(0, 0; Heap::from_f64_shortest(1e300, mode)).is_err());
-      assert!(allocates!(0, 0; <Heap as DecimalFloat>::from_f64_shortest(1e300, mode)).is_err());
+      assert!(allocates!(0, 0; Heap::shortest_from_f64(1e300, mode)).is_err());
+      assert!(allocates!(0, 0; <Heap as DecimalFloat>::shortest_from_f64(1e300, mode)).is_err());
       // Every finite `f32` is below `10^39`, which 58 integral digits hold: only a value that is
       // not finite fails here, and a finite one above the ten integral digits of `HeapNarrow`.
-      assert!(allocates!(0, 0; Heap::from_f32_shortest(f32::NEG_INFINITY, mode)).is_err());
+      assert!(allocates!(0, 0; Heap::shortest_from_f32(f32::NEG_INFINITY, mode)).is_err());
       assert!(allocates!(0, 0; HeapNarrow::round_from_f32(1e38, mode)).is_err());
-      assert!(allocates!(0, 0; HeapNarrow::from_f32_shortest(1e38, mode)).is_err());
+      assert!(allocates!(0, 0; HeapNarrow::shortest_from_f32(1e38, mode)).is_err());
       assert!(
-        allocates!(0, 0; <HeapNarrow as DecimalFloat>::from_f32_shortest(1e38, mode)).is_err()
+        allocates!(0, 0; <HeapNarrow as DecimalFloat>::shortest_from_f32(1e38, mode)).is_err()
       );
     }
 
@@ -8157,7 +8157,7 @@ fn dynamic_decimal_float_input_allocations() {
 
   // Fixed heap allocates only the returned storage on success and zero on failure.
   let _ = allocates!(1, 0; BoxWide::exact_from_f64(black_box(0.1))).unwrap();
-  let _ = allocates!(1, 0; BoxWide::from_f64_shortest(black_box(1000.0))).unwrap();
+  let _ = allocates!(1, 0; BoxWide::shortest_from_f64(black_box(1000.0))).unwrap();
   let _ =
     allocates!(1, 0; BoxWide::round_from_f64(black_box(1.005), 2, RoundingMode::HalfUp)).unwrap();
   assert_eq!(
@@ -8175,7 +8175,7 @@ fn dynamic_decimal_float_input_allocations() {
 
   // Float exports (exact, shortest, rounded) allocate nothing on inline or fixed heap storages.
   let heap_exact = black_box(BoxWide::exact_from_f64(0.1).unwrap());
-  let heap_short = black_box(BoxWide::from_f64_shortest(0.1).unwrap());
+  let heap_short = black_box(BoxWide::shortest_from_f64(0.1).unwrap());
   let heap_over = black_box(BoxWide::parse("1e500").unwrap());
   assert_eq!(
     allocates!(0, 0; heap_exact.exact_to_f64())
@@ -8184,11 +8184,11 @@ fn dynamic_decimal_float_input_allocations() {
     0.1_f64.to_bits()
   );
   assert_eq!(
-    allocates!(0, 0; heap_exact.to_f64_shortest()),
+    allocates!(0, 0; heap_exact.shortest_to_f64()),
     Err(DynamicDecimalError::Inexact)
   );
   assert_eq!(
-    allocates!(0, 0; heap_short.to_f64_shortest())
+    allocates!(0, 0; heap_short.shortest_to_f64())
       .unwrap()
       .to_bits(),
     0.1_f64.to_bits()

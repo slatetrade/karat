@@ -1109,13 +1109,13 @@ where
         "{narrow:e}, {mode}"
       );
       assert_eq!(
-        Scaled::<D>::from_f64_shortest(x, mode).map(Scaled::into_parts),
-        D::from_f64_shortest(x, mode).map(|value| (value, text_scale(x.to_string()))),
+        Scaled::<D>::shortest_from_f64(x, mode).map(Scaled::into_parts),
+        D::shortest_from_f64(x, mode).map(|value| (value, text_scale(x.to_string()))),
         "{x:e}, {mode}"
       );
       assert_eq!(
-        Scaled::<D>::from_f32_shortest(narrow, mode).map(Scaled::into_parts),
-        D::from_f32_shortest(narrow, mode).map(|value| (value, text_scale(narrow.to_string()))),
+        Scaled::<D>::shortest_from_f32(narrow, mode).map(Scaled::into_parts),
+        D::shortest_from_f32(narrow, mode).map(|value| (value, text_scale(narrow.to_string()))),
         "{narrow:e}, {mode}"
       );
     }
@@ -1146,22 +1146,22 @@ fn floats_read_with_the_scale_of_their_reading() {
     RoundingMode::HalfUp,
   );
   assert_text(&Price::round_from_f64(0.5, even).unwrap(), "0.50000000", 8);
-  assert_text(&Price::from_f64_shortest(0.5, even).unwrap(), "0.5", 1);
-  let large = Scaled::<Decimal<U22, U16>>::from_f64_shortest(1e21, down).unwrap();
+  assert_text(&Price::shortest_from_f64(0.5, even).unwrap(), "0.5", 1);
+  let large = Scaled::<Decimal<U22, U16>>::shortest_from_f64(1e21, down).unwrap();
   assert_text(&large, "1000000000000000000000", 0);
-  assert_text(&Cents::from_f64_shortest(1.9999, even).unwrap(), "2.00", 2);
+  assert_text(&Cents::shortest_from_f64(1.9999, even).unwrap(), "2.00", 2);
   assert_text(
-    &Cents::from_f64_shortest(2.675, half_up).unwrap(),
+    &Cents::shortest_from_f64(2.675, half_up).unwrap(),
     "2.68",
     2,
   );
   assert_text(&Cents::round_from_f64(2.675, half_up).unwrap(), "2.67", 2);
-  assert_text(&Price::from_f32_shortest(0.1, even).unwrap(), "0.1", 1);
-  let widened = Price::from_f64_shortest(f64::from(0.1_f32), even).unwrap();
+  assert_text(&Price::shortest_from_f32(0.1, even).unwrap(), "0.1", 1);
+  let widened = Price::shortest_from_f64(f64::from(0.1_f32), even).unwrap();
   assert_text(&widened, "0.10000000", 8);
   for zero in [
-    Price::from_f64_shortest(-0.0, down),
-    Price::from_f32_shortest(-0.0, down),
+    Price::shortest_from_f64(-0.0, down),
+    Price::shortest_from_f32(-0.0, down),
   ] {
     assert_text(&zero.unwrap(), "0", 0);
   }
@@ -1185,9 +1185,9 @@ fn floats_read_with_the_scale_of_their_reading() {
         Err(error),
         "{x}, {mode}"
       );
-      assert_eq!(Price::from_f64_shortest(x, mode), Err(error), "{x}, {mode}");
+      assert_eq!(Price::shortest_from_f64(x, mode), Err(error), "{x}, {mode}");
       assert_eq!(
-        Price::from_f32_shortest(narrow, mode),
+        Price::shortest_from_f32(narrow, mode),
         Err(error),
         "{x}, {mode}"
       );

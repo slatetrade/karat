@@ -202,7 +202,7 @@ where
         Err(DynamicDecimalError::NotFinite)
       );
       assert_eq!(
-        D38::from_float_shortest(x),
+        D38::shortest_from_float(x),
         Err(DynamicDecimalError::NotFinite)
       );
       assert_eq!(
@@ -218,9 +218,9 @@ where
     }
     Decoded::Zero => {
       assert_eq!(D38::exact_from_float(x).unwrap().into_parts(), (0, 0));
-      assert_eq!(D38::from_float_shortest(x).unwrap().into_parts(), (0, 0));
+      assert_eq!(D38::shortest_from_float(x).unwrap().into_parts(), (0, 0));
       assert_eq!(U18Dec::exact_from_float(x).unwrap().into_parts(), (0, 0));
-      assert_eq!(U18Dec::from_float_shortest(x).unwrap().into_parts(), (0, 0));
+      assert_eq!(U18Dec::shortest_from_float(x).unwrap().into_parts(), (0, 0));
       for &s in scales {
         for mode in ALL_MODES {
           assert_eq!(
@@ -251,7 +251,7 @@ where
       }
 
       // Shortest decimal parses back to the exact same bit pattern in format B.
-      let shortest = D38::from_float_shortest(x).unwrap();
+      let shortest = D38::shortest_from_float(x).unwrap();
       let reparsed = B::parse(&shortest.to_string()).unwrap();
       assert_eq!(reparsed.to_bits(), x.to_bits());
       assert_eq!(shortest.is_negative(), negative);
@@ -316,19 +316,19 @@ fn exhaustive_16_bit_formats() {
           Err(DynamicDecimalError::NotFinite)
         );
         assert_eq!(
-          D38::from_float_shortest(x),
+          D38::shortest_from_float(x),
           Err(DynamicDecimalError::NotFinite)
         );
       }
       Decoded::Zero => {
         assert_eq!(D38::exact_from_float(x).unwrap().into_parts(), (0, 0));
-        assert_eq!(D38::from_float_shortest(x).unwrap().into_parts(), (0, 0));
+        assert_eq!(D38::shortest_from_float(x).unwrap().into_parts(), (0, 0));
       }
       Decoded::Finite { negative, sig, exp } => {
         let (mag, scale) = exact_decimal_pair(sig, exp);
         let got = D38::exact_from_float(x).unwrap();
         assert_eq!(decimal_to_parts(&got), (negative, mag, scale));
-        let sh = D38::from_float_shortest(x).unwrap();
+        let sh = D38::shortest_from_float(x).unwrap();
         assert_eq!(f16::parse(&sh.to_string()).unwrap().to_bits(), raw);
         let r0 = D18::round_from_float(x, 0, RoundingMode::HalfEven).map(|v| decimal_to_parts(&v));
         assert_eq!(r0, oracle_round(dec, 0, RoundingMode::HalfEven, 18, true));
@@ -344,19 +344,19 @@ fn exhaustive_16_bit_formats() {
           Err(DynamicDecimalError::NotFinite)
         );
         assert_eq!(
-          D38::from_float_shortest(b),
+          D38::shortest_from_float(b),
           Err(DynamicDecimalError::NotFinite)
         );
       }
       Decoded::Zero => {
         assert_eq!(D38::exact_from_float(b).unwrap().into_parts(), (0, 0));
-        assert_eq!(D38::from_float_shortest(b).unwrap().into_parts(), (0, 0));
+        assert_eq!(D38::shortest_from_float(b).unwrap().into_parts(), (0, 0));
       }
       Decoded::Finite { negative, sig, exp } => {
         let (mag, scale) = exact_decimal_pair(sig, exp);
         let got = D307::exact_from_float(b).unwrap();
         assert_eq!(decimal_to_parts(&got), (negative, mag, scale));
-        let sh = D38::from_float_shortest(b).unwrap();
+        let sh = D38::shortest_from_float(b).unwrap();
         assert_eq!(bf16::parse(&sh.to_string()).unwrap().to_bits(), raw);
         if raw <= 4 || raw >= 0x7f7c {
           let r0 = D18::round_from_float(b, 0, RoundingMode::Up).map(|v| decimal_to_parts(&v));
@@ -396,19 +396,19 @@ fn canonical_f64_vectors_exact_shortest_and_rounded() {
     (false, expected_coeff.clone(), 55)
   );
   assert_eq!(decimal_to_parts(&exact_wide76), (false, expected_coeff, 55));
-  assert_eq!(D38::from_f64_shortest(0.1).unwrap().into_parts(), (1, 1));
-  assert_eq!(CompactU28::from_f64_shortest(0.1).unwrap().scale(), 1);
+  assert_eq!(D38::shortest_from_f64(0.1).unwrap().into_parts(), (1, 1));
+  assert_eq!(CompactU28::shortest_from_f64(0.1).unwrap().scale(), 1);
   assert_eq!(
-    CompactU28::from_f64_shortest(-0.1),
+    CompactU28::shortest_from_f64(-0.1),
     Err(DynamicDecimalError::Negative)
   );
   assert_eq!(D18::exact_from_f64(0.5).unwrap().into_parts(), (5, 1));
-  assert_eq!(D18::from_f64_shortest(0.5).unwrap().into_parts(), (5, 1));
+  assert_eq!(D18::shortest_from_f64(0.5).unwrap().into_parts(), (5, 1));
 
   // 1.005_f64 binary value is slightly below 1.005: direct HalfUp gives 1.00, shortest+rescale 1.01.
   let direct = D18::round_from_f64(1.005, 2, RoundingMode::HalfUp).unwrap();
   assert_eq!(direct.into_parts(), (100, 2));
-  let via_shortest = D18::from_f64_shortest(1.005)
+  let via_shortest = D18::shortest_from_f64(1.005)
     .unwrap()
     .rescale(2, RoundingMode::HalfUp)
     .unwrap();
@@ -502,14 +502,14 @@ fn canonical_f64_vectors_exact_shortest_and_rounded() {
     (5, 324)
   );
   assert_eq!(
-    D18::from_f64_shortest(min_sub).unwrap().into_parts(),
+    D18::shortest_from_f64(min_sub).unwrap().into_parts(),
     (5, 324)
   );
 
   // Exact 1000.0 gives (1000, 0), shortest gives (1, -3), and exact-at-negative-scale stays exact.
   assert_eq!(D18::exact_from_f64(1000.0).unwrap().into_parts(), (1000, 0));
   assert_eq!(
-    D18::from_f64_shortest(1000.0).unwrap().into_parts(),
+    D18::shortest_from_f64(1000.0).unwrap().into_parts(),
     (1, -3)
   );
   for mode in ALL_MODES {
@@ -562,7 +562,7 @@ fn canonical_f64_vectors_exact_shortest_and_rounded() {
     Ok(v) => v,
     Err(_) => panic!("exact"),
   };
-  const C_SHORT: D18 = match D18::from_f64_shortest(1000.0) {
+  const C_SHORT: D18 = match D18::shortest_from_f64(1000.0) {
     Ok(v) => v,
     Err(_) => panic!("short"),
   };
@@ -577,7 +577,7 @@ fn canonical_f64_vectors_exact_shortest_and_rounded() {
   );
   assert_eq!(
     C_SHORT,
-    <D18 as VariableScale>::from_float_shortest(1000.0_f64).unwrap()
+    <D18 as VariableScale>::shortest_from_float(1000.0_f64).unwrap()
   );
   assert_eq!(
     C_ROUND,
@@ -589,7 +589,7 @@ fn canonical_f64_vectors_exact_shortest_and_rounded() {
     Err(DynamicDecimalError::NotFinite)
   );
   assert_eq!(
-    D28::from_f64_shortest(f64::NEG_INFINITY),
+    D28::shortest_from_f64(f64::NEG_INFINITY),
     Err(DynamicDecimalError::NotFinite)
   );
 }
@@ -634,7 +634,7 @@ fn f32_f80_and_f128_long_scratch_and_x87_encodings() {
       Err(DynamicDecimalError::NotFinite)
     );
     assert_eq!(
-      D38::from_float_shortest(bad),
+      D38::shortest_from_float(bad),
       Err(DynamicDecimalError::NotFinite)
     );
     assert_eq!(
@@ -683,7 +683,7 @@ fn f32_f80_and_f128_long_scratch_and_x87_encodings() {
       .into_parts(),
     (0, 0)
   );
-  let min_f128_short = D38::from_float_shortest(f128::MIN_POSITIVE_SUBNORMAL).unwrap();
+  let min_f128_short = D38::shortest_from_float(f128::MIN_POSITIVE_SUBNORMAL).unwrap();
   assert_eq!(
     f128::parse(&min_f128_short.to_string()).unwrap().to_bits(),
     f128::MIN_POSITIVE_SUBNORMAL.to_bits()
@@ -693,7 +693,7 @@ fn f32_f80_and_f128_long_scratch_and_x87_encodings() {
     D307::exact_from_float(f128::MAX),
     Err(DynamicDecimalError::OutOfRange)
   );
-  let max_f128_short = D38::from_float_shortest(f128::MAX).unwrap();
+  let max_f128_short = D38::shortest_from_float(f128::MAX).unwrap();
   assert_eq!(
     f128::parse(&max_f128_short.to_string()).unwrap().to_bits(),
     f128::MAX.to_bits()
@@ -721,7 +721,7 @@ fn heap_box_and_rc_float_inputs() {
       .to_string(),
     "1.00"
   );
-  assert_eq!(RcWide::from_f64_shortest(1000.0).unwrap().scale(), -3);
+  assert_eq!(RcWide::shortest_from_f64(1000.0).unwrap().scale(), -3);
 }
 
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]

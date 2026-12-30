@@ -121,8 +121,8 @@ where
   P: RoundingPolicy,
 {
   let read = match number {
-    Number::Real(float) => Decimal::<I, F, R>::from_f32_shortest(float, P::MODE),
-    Number::Double(float) => Decimal::<I, F, R>::from_f64_shortest(float, P::MODE),
+    Number::Real(float) => Decimal::<I, F, R>::shortest_from_f32(float, P::MODE),
+    Number::Double(float) => Decimal::<I, F, R>::shortest_from_f64(float, P::MODE),
     _ => return read_decimal(number, Some(P::MODE)),
   };
   match read {

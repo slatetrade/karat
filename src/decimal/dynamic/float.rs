@@ -245,7 +245,7 @@ macro_rules! impl_native_float {
       /// - [`DynamicDecimalError::Negative`] if `x` is strictly negative and `Self` is unsigned.
       /// - [`DynamicDecimalError::OutOfRange`] if the shortest decimal digits exceed `DIGITS`.
       #[inline]
-      pub fn from_float_shortest<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError> {
+      pub fn shortest_from_float<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError> {
         let (neg, digits, scale) = shortest_parts(x)?;
         let (_neg, mag, checked_scale) =
           finish_u128(neg, digits, scale as i64, Self::SIGNED, Self::MAX_MAG)?;
@@ -313,14 +313,14 @@ macro_rules! impl_native_float {
         }
       }
 
-      /// `const` counterpart of [`from_float_shortest`](Self::from_float_shortest) for `f64`.
+      /// `const` counterpart of [`shortest_from_float`](Self::shortest_from_float) for `f64`.
       ///
       /// # Errors
       ///
       /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
       /// [`DynamicDecimalError::OutOfRange`].
       #[inline]
-      pub const fn from_f64_shortest(x: f64) -> Result<Self, DynamicDecimalError> {
+      pub const fn shortest_from_f64(x: f64) -> Result<Self, DynamicDecimalError> {
         let (neg, digits, scale) = match shortest_parts_f64(x) {
           Ok(parts) => parts,
           Err(err) => return Err(err),
@@ -431,7 +431,7 @@ macro_rules! impl_fixed_float {
       /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
       /// [`DynamicDecimalError::OutOfRange`].
       #[inline]
-      pub fn from_float_shortest<F: BinaryFloat>(x: F) -> Result<Self, DynamicDecimalError> {
+      pub fn shortest_from_float<F: BinaryFloat>(x: F) -> Result<Self, DynamicDecimalError> {
         let (neg, digits, scale) = shortest_parts(x)?;
         let (limbs, checked_scale) = if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
           let (neg, mag, checked_scale) =
@@ -507,14 +507,14 @@ macro_rules! impl_fixed_float {
         Ok(Self::from_valid_parts(row_op!(@from_limbs $kind, $repr, limbs), checked_scale))
       }
 
-      /// `const` counterpart of [`from_float_shortest`](Self::from_float_shortest) for `f64`.
+      /// `const` counterpart of [`shortest_from_float`](Self::shortest_from_float) for `f64`.
       ///
       /// # Errors
       ///
       /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
       /// [`DynamicDecimalError::OutOfRange`].
       #[inline]
-      pub $($c)* fn from_f64_shortest(x: f64) -> Result<Self, DynamicDecimalError> {
+      pub $($c)* fn shortest_from_f64(x: f64) -> Result<Self, DynamicDecimalError> {
         let (neg, digits, scale) = row_op!(@try [$($c)*], shortest_parts_f64(x));
         let (limbs, checked_scale) = if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
           let (neg, mag, checked_scale) = row_op!(

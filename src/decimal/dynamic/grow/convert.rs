@@ -355,7 +355,7 @@ where
   /// # Errors
   ///
   /// Returns [`DynamicDecimalError::NotFinite`] or [`DynamicDecimalError::OutOfRange`].
-  pub fn from_float_shortest<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError> {
+  pub fn shortest_from_float<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError> {
     let (neg, digits, scale) = shortest_parts(x)?;
     if digits == 0 {
       return Ok(Self::zero());
@@ -400,7 +400,7 @@ where
   /// # Errors
   ///
   /// Returns [`DynamicDecimalError::NotFinite`] or [`DynamicDecimalError::OutOfRange`].
-  pub fn from_f64_shortest(x: f64) -> Result<Self, DynamicDecimalError> {
+  pub fn shortest_from_f64(x: f64) -> Result<Self, DynamicDecimalError> {
     let (neg, digits, scale) = shortest_parts_f64(x)?;
     if digits == 0 {
       return Ok(Self::zero());
@@ -448,7 +448,7 @@ where
   /// # Errors
   ///
   /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
-  pub fn to_float_shortest<B: BinaryFloat>(&self) -> Result<B, DynamicDecimalError> {
+  pub fn shortest_to_float<B: BinaryFloat>(&self) -> Result<B, DynamicDecimalError> {
     let live = self.coefficient.live();
     if live.is_empty() {
       return Ok(B::ZERO);
@@ -503,7 +503,7 @@ where
   /// # Errors
   ///
   /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
-  pub fn to_f64_shortest(&self) -> Result<f64, DynamicDecimalError> {
+  pub fn shortest_to_f64(&self) -> Result<f64, DynamicDecimalError> {
     let live = self.coefficient.live();
     if live.is_empty() {
       return Ok(0.0_f64);

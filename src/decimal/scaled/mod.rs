@@ -135,8 +135,8 @@ mod tests;
 /// - negation and [`abs`](SignedFixedDecimal::abs) keep the scale;
 /// - [`round_from_f64`](DecimalFloat::round_from_f64), its `f32` form and
 ///   [`round_from_float`](DecimalFloat::round_from_float) take the fraction digits of the type, and
-///   [`from_f64_shortest`](DecimalFloat::from_f64_shortest), its `f32` form and
-///   [`from_float_shortest`](DecimalFloat::from_float_shortest) the fraction digits of the shortest
+///   [`shortest_from_f64`](DecimalFloat::shortest_from_f64), its `f32` form and
+///   [`shortest_from_float`](DecimalFloat::shortest_from_float) the fraction digits of the shortest
 ///   text, at most those of the type, so that `0.5` has scale 1;
 /// - zero, the limits, one and a value made by [`from_repr`](FixedDecimal::from_repr) have scale
 ///   0, and `Scaled::new` gives a coefficient another scale.
@@ -941,10 +941,10 @@ where
   /// the fraction digits of the text as its scale, at most those of `D`: `0.5` has scale 1 and
   /// `1e21` scale 0, `1.9999` into two fraction digits is `2.00` with scale 2, and `-0.0` is zero
   /// with scale 0.
-  fn from_f64_shortest(value: f64, mode: RoundingMode) -> Result<Self, FromFloatError> {
+  fn shortest_from_f64(value: f64, mode: RoundingMode) -> Result<Self, FromFloatError> {
     // `D` reports NaN and the infinities first: only a finite float has a text to take the scale
     // from.
-    let decimal = D::from_f64_shortest(value, mode)?;
+    let decimal = D::shortest_from_f64(value, mode)?;
     Ok(Self::new(
       decimal,
       text_scale::<Self>(float::shortest(value).1),
@@ -953,10 +953,10 @@ where
 
   /// Converts the decimal that the shortest text of `value` names as `D` does. The result takes
   /// the fraction digits of the text of the `f32` as its scale, at most those of `D`.
-  fn from_f32_shortest(value: f32, mode: RoundingMode) -> Result<Self, FromFloatError> {
+  fn shortest_from_f32(value: f32, mode: RoundingMode) -> Result<Self, FromFloatError> {
     // `D` reports NaN and the infinities first: only a finite float has a text to take the scale
     // from.
-    let decimal = D::from_f32_shortest(value, mode)?;
+    let decimal = D::shortest_from_f32(value, mode)?;
     Ok(Self::new(
       decimal,
       text_scale::<Self>(float::shortest(value).1),
@@ -967,13 +967,13 @@ where
   /// the fraction digits of the text of `value`'s own format as its scale, at most those of `D`:
   /// `f16` `0x2e66` gives `0.1` with scale 1, `65504` gives `65500` with scale 0, and `-0` is zero
   /// with scale 0.
-  fn from_float_shortest<S: BinaryFloat>(
+  fn shortest_from_float<S: BinaryFloat>(
     value: S,
     mode: RoundingMode,
   ) -> Result<Self, FromFloatError> {
     // `D` reports NaN and the infinities first: only a finite float has a text to take the scale
     // from.
-    let decimal = D::from_float_shortest(value, mode)?;
+    let decimal = D::shortest_from_float(value, mode)?;
     Ok(Self::new(
       decimal,
       text_scale::<Self>(value.shortest(Token::new()).exponent),

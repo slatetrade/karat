@@ -289,7 +289,7 @@ mod words;
 ///
 /// Binary floating-point values are dyadic rationals (`m * 2^e`), so `0.1_f64` is not equal to
 /// `1 / 10`: its shortest decimal that rounds back to `0.1_f64` is `"0.1"` (`(1, 1)` via
-/// `from_f64_shortest`), whereas its exact dyadic value (`exact_from_f64`) has 55 fractional
+/// `shortest_from_f64`), whereas its exact dyadic value (`exact_from_f64`) has 55 fractional
 /// digits (`0.1000000000000000055511151231257827021181583404541015625`), which overflows `D18`
 /// and requires at least 55 digits (such as [`D76`](crate::aliases::D76)). Call
 /// `round_from_f64` / `round_from_float` when rounding a binary float once to an explicit target
@@ -301,7 +301,7 @@ mod words;
 ///   aliases::{D18, D76},
 /// };
 ///
-/// let short = D18::from_f64_shortest(0.1)?;
+/// let short = D18::shortest_from_f64(0.1)?;
 /// assert_eq!(short.into_parts(), (1, 1));
 /// assert_eq!(short.to_string(), "0.1");
 ///

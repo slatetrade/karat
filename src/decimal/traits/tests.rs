@@ -550,13 +550,13 @@ macro_rules! assert_floats {
             "{x}, {mode}"
           );
           assert_eq!(
-            <T as DecimalFloat>::from_f64_shortest(x, mode),
-            T::from_f64_shortest(x, mode),
+            <T as DecimalFloat>::shortest_from_f64(x, mode),
+            T::shortest_from_f64(x, mode),
             "{x}, {mode}"
           );
           assert_eq!(
-            <T as DecimalFloat>::from_f32_shortest(narrow, mode),
-            T::from_f32_shortest(narrow, mode),
+            <T as DecimalFloat>::shortest_from_f32(narrow, mode),
+            T::shortest_from_f32(narrow, mode),
             "{x}, {mode}"
           );
         }
@@ -625,7 +625,7 @@ fn the_example_of_decimal_float_in_the_docs() -> Result<(), Box<dyn core::error:
 
   // A measurement read by its shortest text into any decimal type.
   fn reading<T: DecimalFloat>(value: f64) -> Result<T, FromFloatError> {
-    T::from_f64_shortest(value, RoundingMode::HalfEven)
+    T::shortest_from_f64(value, RoundingMode::HalfEven)
   }
 
   type Price = Decimal<U10, U8>;

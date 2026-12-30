@@ -272,7 +272,7 @@ digits (up to 307). Wider or unsigned storages can be specified explicitly:
   `exact_mul`, `div_round`, and `checked_rem`.
 - **Explicit rounding (`RoundingMode`):** `Up`, `Down`, `Ceiling`, `Floor`, `HalfUp`, `HalfDown`,
   `HalfEven`, and `Up05` (`ROUND_05UP`), used by `round_to`, `quantize`, `div_round`,
-  `round_significant`, `round_from_f64`/`f32`, and `from_f64_shortest`/`f32`.
+  `round_significant`, `round_from_f64`/`f32`, and `shortest_from_f64`/`f32`.
 - **Parts & queries:** `as_repr` (borrows the coefficient without copying), `trunc`, `fract`,
   `floor`, `ceil`, `is_integer`, `is_multiple_of`, `order_of_magnitude`, `significant_digits`, and
   `fraction_digits`.
@@ -285,8 +285,8 @@ digits (up to 307). Wider or unsigned storages can be specified explicitly:
   `{:e}`/`{:E}` emit scientific notation; `{:#e}`/`{:#E}` emit engineering notation. Format
   precision zero-pads without rounding.
 - **Float interchange:** `to_f64` and `to_f32` round once to nearest-even. `round_from_f64` reads
-  exact IEEE 754 binary value; `from_f64_shortest` reads shortest decimal representation (so
-  `0.1_f64` reads as `0.1`). The same for every `Float`: `round_from_float`, `from_float_shortest`,
+  exact IEEE 754 binary value; `shortest_from_f64` reads shortest decimal representation (so
+  `0.1_f64` reads as `0.1`). The same for every `Float`: `round_from_float`, `shortest_from_float`,
   `to_f128`, and `T::round_from(&decimal, mode)` in any rounding mode.
 
 ### `Scaled<D>`

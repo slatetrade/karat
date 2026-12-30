@@ -370,21 +370,21 @@ macro_rules! storage_decimal {
       }
 
       #[inline]
-      fn from_f64_shortest(value: f64, mode: RoundingMode) -> Result<Self, FromFloatError> {
-        Self::from_f64_shortest(value, mode)
+      fn shortest_from_f64(value: f64, mode: RoundingMode) -> Result<Self, FromFloatError> {
+        Self::shortest_from_f64(value, mode)
       }
 
       #[inline]
-      fn from_f32_shortest(value: f32, mode: RoundingMode) -> Result<Self, FromFloatError> {
-        Self::from_f32_shortest(value, mode)
+      fn shortest_from_f32(value: f32, mode: RoundingMode) -> Result<Self, FromFloatError> {
+        Self::shortest_from_f32(value, mode)
       }
 
       #[inline]
-      fn from_float_shortest<S: BinaryFloat>(
+      fn shortest_from_float<S: BinaryFloat>(
         value: S,
         mode: RoundingMode,
       ) -> Result<Self, FromFloatError> {
-        Self::from_float_shortest(value, mode)
+        Self::shortest_from_float(value, mode)
       }
     }
 
@@ -1520,7 +1520,7 @@ macro_rules! storage_decimal {
 
       /// Converts the exact binary value of `value`, rounded once with `mode` to the fraction
       /// digits of the type. `-0.0` converts to zero, and a negative value that rounds to zero
-      /// converts to zero. [`from_f64_shortest`](Self::from_f64_shortest) reads the shortest text
+      /// converts to zero. [`shortest_from_f64`](Self::shortest_from_f64) reads the shortest text
       /// of the float instead.
       ///
       /// For interchange and display, not for arithmetic that must be exact.

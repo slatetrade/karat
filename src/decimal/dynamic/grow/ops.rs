@@ -980,8 +980,8 @@ where
   }
 
   #[inline]
-  fn from_float_shortest<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError> {
-    Self::from_float_shortest(x)
+  fn shortest_from_float<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError> {
+    Self::shortest_from_float(x)
   }
 
   #[inline]
@@ -999,8 +999,8 @@ where
   }
 
   #[inline]
-  fn from_f64_shortest(x: f64) -> Result<Self, DynamicDecimalError> {
-    Self::from_f64_shortest(x)
+  fn shortest_from_f64(x: f64) -> Result<Self, DynamicDecimalError> {
+    Self::shortest_from_f64(x)
   }
 
   #[inline]
@@ -1014,8 +1014,8 @@ where
   }
 
   #[inline]
-  fn to_float_shortest<B: BinaryFloat>(&self) -> Result<B, DynamicDecimalError> {
-    self.to_float_shortest()
+  fn shortest_to_float<B: BinaryFloat>(&self) -> Result<B, DynamicDecimalError> {
+    self.shortest_to_float()
   }
 
   #[inline]
@@ -1029,8 +1029,8 @@ where
   }
 
   #[inline]
-  fn to_f64_shortest(&self) -> Result<f64, DynamicDecimalError> {
-    self.to_f64_shortest()
+  fn shortest_to_f64(&self) -> Result<f64, DynamicDecimalError> {
+    self.shortest_to_f64()
   }
 
   #[inline]

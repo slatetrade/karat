@@ -403,23 +403,23 @@ macro_rules! heap_decimals {
       }
 
       #[inline]
-      fn from_f64_shortest(value: f64, mode: RoundingMode) -> Result<Self, FromFloatError> {
-        <Decimal<I, F, $integer<B, [u64; N]>> as DecimalFloat>::from_f64_shortest(value, mode)
+      fn shortest_from_f64(value: f64, mode: RoundingMode) -> Result<Self, FromFloatError> {
+        <Decimal<I, F, $integer<B, [u64; N]>> as DecimalFloat>::shortest_from_f64(value, mode)
           .map(Self::from_inline)
       }
 
       #[inline]
-      fn from_f32_shortest(value: f32, mode: RoundingMode) -> Result<Self, FromFloatError> {
-        <Decimal<I, F, $integer<B, [u64; N]>> as DecimalFloat>::from_f32_shortest(value, mode)
+      fn shortest_from_f32(value: f32, mode: RoundingMode) -> Result<Self, FromFloatError> {
+        <Decimal<I, F, $integer<B, [u64; N]>> as DecimalFloat>::shortest_from_f32(value, mode)
           .map(Self::from_inline)
       }
 
       #[inline]
-      fn from_float_shortest<S: BinaryFloat>(
+      fn shortest_from_float<S: BinaryFloat>(
         value: S,
         mode: RoundingMode,
       ) -> Result<Self, FromFloatError> {
-        Self::from_float_shortest(value, mode)
+        Self::shortest_from_float(value, mode)
       }
     }
 
