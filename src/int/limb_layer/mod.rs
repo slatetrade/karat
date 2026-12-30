@@ -583,9 +583,9 @@ macro_rules! region_array_arms {
     const {
       let indexes: &[usize] = &[$($i),+];
       assert!(indexes.len() == $crate::int::limb_layer::REGION_ARRAY_COUNTS.len());
-    }
+    };
     $(
-      if const { $count == $counts[$i] && arrays_fit_object($counts[$i], $n) } {
+      if const { ($count) == $counts[$i] && arrays_fit_object($counts[$i], $n) } {
         return Ok(region_arrays::<$n, { $counts[$i] }, _, _, _>($t, $cap, $state, $body));
       }
     )+
