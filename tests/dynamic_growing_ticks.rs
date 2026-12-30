@@ -6,7 +6,7 @@
 use karat::{
   DynamicDecimal, DynamicDecimalError, Growing, RoundingMode,
   aliases::{D18, D76},
-  typenum::{U1, U18, U76, U309, U4096},
+  typenum::{U1, U18, U76, U309, U4096, U1048576},
 };
 use num_bigint::BigUint;
 
@@ -91,6 +91,36 @@ fn extreme_scale_remainder_and_wide_modular_reduction() {
   let one_max = G309::from_words_le(false, &[1], i32::MAX).unwrap();
   assert!(p2_min.is_multiple_of(&one_max));
   assert!(p2_min.try_rem(&one_max).unwrap().is_zero());
+
+  // Large negative-scale remainder reduces modulo the divisor alone across budgets:
+  // 1 @ -100000 by 2 @ 0 -> 0 @ 0 and is_multiple_of == true; by 3 @ 0 -> same nonzero remainder.
+  type GMax = DynamicDecimal<U1048576, Growing>;
+
+  let a_4096 = G4096::from_words_le(false, &[1], -100_000).unwrap();
+  let two_4096 = G4096::from_words_le(false, &[2], 0).unwrap();
+  let three_4096 = G4096::from_words_le(false, &[3], 0).unwrap();
+  let r2_4096 = a_4096.try_rem(&two_4096).unwrap();
+  assert!(r2_4096.is_zero());
+  assert_eq!(r2_4096.scale(), 0);
+  assert!(a_4096.is_multiple_of(&two_4096));
+  let r3_4096 = a_4096.try_rem(&three_4096).unwrap();
+  assert!(!r3_4096.is_zero());
+  assert_eq!(r3_4096.scale(), 0);
+  assert_eq!(r3_4096.to_string(), "1");
+  assert!(!a_4096.is_multiple_of(&three_4096));
+
+  let a_max = GMax::from_words_le(false, &[1], -100_000).unwrap();
+  let two_max = GMax::from_words_le(false, &[2], 0).unwrap();
+  let three_max = GMax::from_words_le(false, &[3], 0).unwrap();
+  let r2_max = a_max.try_rem(&two_max).unwrap();
+  assert!(r2_max.is_zero());
+  assert_eq!(r2_max.scale(), 0);
+  assert!(a_max.is_multiple_of(&two_max));
+  let r3_max = a_max.try_rem(&three_max).unwrap();
+  assert!(!r3_max.is_zero());
+  assert_eq!(r3_max.scale(), 0);
+  assert_eq!(r3_max.to_string(), r3_4096.to_string());
+  assert!(!a_max.is_multiple_of(&three_max));
 }
 
 #[test]

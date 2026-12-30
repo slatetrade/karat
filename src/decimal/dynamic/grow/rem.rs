@@ -32,7 +32,6 @@ pub(crate) fn rem_scaled(
   a_scale: i32,
   b: &[u64],
   b_scale: i32,
-  max_digits: u32,
 ) -> Result<(WorkBuf<u64>, usize, i32), DynamicDecimalError> {
   let a = trim_slice(a);
   let b = trim_slice(b);
@@ -66,21 +65,12 @@ pub(crate) fn rem_scaled(
     return Ok((r, r_used, target_scale));
   }
 
-  // `a_scale < b_scale`: compute `(a * 10^(b_scale - a_scale)) % b`.
+  // `a_scale < b_scale`: compute `(a * 10^(b_scale - a_scale)) % b` modulo `b` alone so memory
+  // depends on the divisor rather than the digit budget.
   if b.len() == 1 && b[0] == 1 {
     return Ok((WorkBuf::default(), 0, target_scale));
   }
   let gap = (i64::from(b_scale) - i64::from(a_scale)) as u64;
-  if gap <= u64::from(max_digits) {
-    let la = count_digits(a)?;
-    let cap = room_u64(u64::from(la) + gap)?.max(a.len());
-    let mut num = space(cap)?;
-    num[..a.len()].copy_from_slice(a);
-    let mut num_used = a.len();
-    mul_pow10_assign(&mut num, &mut num_used, gap as u32)?;
-    let (_, _, r, r_used) = divide(&num[..num_used], b)?;
-    return Ok((r, r_used, target_scale));
-  }
 
   let (_, _, mut ans, mut ans_used) = divide(a, b)?;
   if ans_used == 0 {
@@ -88,6 +78,9 @@ pub(crate) fn rem_scaled(
   }
   let ten = [10_u64];
   let (_, _, mut base, mut base_used) = divide(&ten, b)?;
+  if base_used == 0 {
+    return Ok((WorkBuf::default(), 0, target_scale));
+  }
   let mut exp = gap as u32;
   loop {
     if (exp & 1) != 0 {
@@ -101,6 +94,9 @@ pub(crate) fn rem_scaled(
       break;
     }
     (base, base_used) = mod_mul(&base[..base_used], &base[..base_used], b)?;
+    if base_used == 0 {
+      return Ok((WorkBuf::default(), 0, target_scale));
+    }
   }
   Ok((ans, ans_used, target_scale))
 }
@@ -125,7 +121,6 @@ where
       self.scale,
       rhs.coefficient.live(),
       rhs.scale,
-      Self::DIGITS,
     )?;
     Ok(Self::from_valid_parts(
       Growing::from_parts_raw(self.coefficient.is_negative(), r_used, r),
@@ -192,7 +187,6 @@ where
       self.scale,
       step.coefficient.live(),
       step.scale,
-      Self::DIGITS,
     ) {
       Ok((_, r_used, _)) => r_used == 0,
       Err(_) => false,
