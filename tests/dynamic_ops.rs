@@ -318,3 +318,135 @@ fn triomphe_arc_operators_fresh_storage() {
   assert_eq!(a.to_string(), "-5.50");
   assert_eq!(b.to_string(), "2");
 }
+
+#[test]
+fn small_signed_arrays_arithmetic_rounding_bounds_and_hash() {
+  use core::{
+    cmp::Ordering,
+    hash::{Hash, Hasher},
+  };
+  use std::collections::hash_map::DefaultHasher;
+
+  use karat::{
+    DynamicDecimalError, RoundingMode,
+    typenum::{U9, U18, U32, U64, U128},
+  };
+
+  fn hash_value<T: Hash>(value: &T) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+  }
+
+  macro_rules! check_small_signed_array {
+    ($ty:ty, $max:literal, $min:literal, $over:literal, $under:literal) => {{
+      let neg5 = <$ty>::parse("-5").unwrap();
+      let neg5_0 = <$ty>::parse("-5.0").unwrap();
+      let two = <$ty>::parse("2").unwrap();
+      let one = <$ty>::parse("1").unwrap();
+      let zero = <$ty>::parse("0").unwrap();
+      let neg_quarter = <$ty>::parse("-0.25").unwrap();
+      let neg50 = <$ty>::parse("-50").unwrap();
+
+      assert_eq!((neg5 + two).to_string(), "-3");
+      assert_eq!((two - neg5).to_string(), "7");
+      assert_eq!((neg5 - two).to_string(), "-7");
+      assert_eq!((neg5 * two).to_string(), "-10");
+      assert_eq!((-neg5).to_string(), "5");
+      assert_eq!(neg5.abs().to_string(), "5");
+
+      let mut acc = neg5;
+      acc += &two;
+      assert_eq!(acc.to_string(), "-3");
+      acc -= &two;
+      assert_eq!(acc.to_string(), "-5");
+      acc *= &two;
+      assert_eq!(acc.to_string(), "-10");
+
+      let norm = neg50.normalize();
+      assert_eq!(norm.scale(), -1);
+      assert_eq!(norm.to_string(), "-5e1");
+
+      let rescaled = neg5.rescale(1, RoundingMode::HalfEven).unwrap();
+      assert_eq!(rescaled.scale(), 1);
+      assert_eq!(rescaled.to_string(), "-5.0");
+
+      assert_eq!(
+        neg_quarter
+          .rescale(1, RoundingMode::HalfEven)
+          .unwrap()
+          .to_string(),
+        "-0.2"
+      );
+      assert_eq!(
+        neg_quarter
+          .rescale(1, RoundingMode::Floor)
+          .unwrap()
+          .to_string(),
+        "-0.3"
+      );
+
+      assert_eq!(neg5.cmp(&neg5_0), Ordering::Equal);
+      assert_eq!(neg5.cmp(&neg_quarter), Ordering::Less);
+      assert_eq!(neg_quarter.cmp(&zero), Ordering::Less);
+      assert_eq!(zero.cmp(&two), Ordering::Less);
+      assert_eq!(two.cmp(&(-neg5)), Ordering::Less);
+      assert_eq!(hash_value(&neg5), hash_value(&neg5_0));
+
+      let max = <$ty>::parse($max).unwrap();
+      let min = <$ty>::parse($min).unwrap();
+      assert_eq!(max.to_string(), $max);
+      assert_eq!(min.to_string(), $min);
+      assert_eq!((-max).to_string(), $min);
+      assert_eq!((-min).to_string(), $max);
+      assert_eq!((max + min).to_string(), "0");
+      assert_eq!(max.try_add(&one), Err(DynamicDecimalError::OutOfRange));
+      assert_eq!(min.try_sub(&one), Err(DynamicDecimalError::OutOfRange));
+      assert_eq!(<$ty>::parse($over), Err(DynamicDecimalError::OutOfRange));
+      assert_eq!(<$ty>::parse($under), Err(DynamicDecimalError::OutOfRange));
+    }};
+  }
+
+  check_small_signed_array!(
+    DynamicDecimal<U9, Int<U32, [u32; 1]>>,
+    "999999999",
+    "-999999999",
+    "1000000000",
+    "-1000000000"
+  );
+  check_small_signed_array!(
+    DynamicDecimal<U18, Int<U64, [u32; 2]>>,
+    "999999999999999999",
+    "-999999999999999999",
+    "1000000000000000000",
+    "-1000000000000000000"
+  );
+  check_small_signed_array!(
+    DynamicDecimal<U18, Int<U64, [u64; 1]>>,
+    "999999999999999999",
+    "-999999999999999999",
+    "1000000000000000000",
+    "-1000000000000000000"
+  );
+  check_small_signed_array!(
+    DynamicDecimal<U28, Int<U96, [u32; 3]>>,
+    "9999999999999999999999999999",
+    "-9999999999999999999999999999",
+    "10000000000000000000000000000",
+    "-10000000000000000000000000000"
+  );
+  check_small_signed_array!(
+    DynamicDecimal<U38, Int<U128, [u64; 2]>>,
+    "99999999999999999999999999999999999999",
+    "-99999999999999999999999999999999999999",
+    "100000000000000000000000000000000000000",
+    "-100000000000000000000000000000000000000"
+  );
+  check_small_signed_array!(
+    DynamicDecimal<U38, Int<U128, [u32; 4]>>,
+    "99999999999999999999999999999999999999",
+    "-99999999999999999999999999999999999999",
+    "100000000000000000000000000000000000000",
+    "-100000000000000000000000000000000000000"
+  );
+}
