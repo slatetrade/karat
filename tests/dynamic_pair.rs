@@ -868,7 +868,7 @@ fn aliases_match_expected_types_and_layouts() {
   assert_eq!(D100::DIGITS, 100);
   assert_eq!(D307::DIGITS, 307);
 
-  assert!(D18::SIGNED && D38::SIGNED && D76::SIGNED && D100::SIGNED && D307::SIGNED);
+  const { assert!(D18::SIGNED && D38::SIGNED && D76::SIGNED && D100::SIGNED && D307::SIGNED) };
   assert_eq!(D18::ZERO.into_parts(), (0_i64, 0));
   assert_eq!(D38::ONE.into_parts(), (1_i128, 0));
   assert_eq!(D76::ONE.into_parts(), (i256::ONE, 0));

@@ -45,7 +45,7 @@ fn growing_decimal_default_alias_and_generic_parity_without_copy() {
 
   // Default budget is U4096.
   assert_eq!(<GrowingDecimal>::DIGITS, 4096);
-  assert!(<GrowingDecimal>::SIGNED);
+  const { assert!(<GrowingDecimal>::SIGNED) };
   let z: GrowingDecimal = <GrowingDecimal>::zero();
   let o: GrowingDecimal = <GrowingDecimal>::one();
   assert_eq!(z.scale(), 0);

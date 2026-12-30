@@ -31,7 +31,7 @@ fn budgets_defaults_parts_and_sign_predicates() {
   type GMax = DynamicDecimal<U1048576, Growing>;
 
   assert_eq!(G1::DIGITS, 1);
-  assert!(G1::SIGNED);
+  const { assert!(G1::SIGNED) };
   assert_eq!(G309::DIGITS, 309);
   assert_eq!(G4096::DIGITS, 4096);
   assert_eq!(GMax::DIGITS, 1_048_576);
