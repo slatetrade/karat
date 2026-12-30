@@ -631,10 +631,9 @@ macro_rules! in_place {
   ($target:ident, |$acc:ident| { $($update:tt)+ }, $fallback:expr) => {{
     if let Some($acc) = $target.repr.inline_mut(Token::new()) {
       $($update)+
-      $target
-    } else {
-      $fallback
+      return $target;
     }
+    $fallback
   }};
 }
 

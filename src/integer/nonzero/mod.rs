@@ -1419,14 +1419,15 @@ macro_rules! bitor_in_place_nonzero {
     |$acc:ident| { $($update:tt)+ },
     $fallback:expr
   ) => {{
-    let repr = if let Some($acc) = $repr.inline_mut(Token::new()) {
+    if let Some($acc) = $repr.inline_mut(Token::new()) {
       $($update)+
-      $repr
-    } else {
-      $fallback
-    };
+      return $name {
+        value: $integer::wrap($repr.known_nonzero(Token::new())),
+      };
+    }
+    let or = $fallback;
     $name {
-      value: $integer::wrap(repr.known_nonzero(Token::new())),
+      value: $integer::wrap(or.known_nonzero(Token::new())),
     }
   }};
 }

@@ -423,10 +423,9 @@ macro_rules! in_place_heap {
       && let Some($acc) = $target.0.repr.inline_mut(Token::new())
     {
       $($update)+
-      $target
-    } else {
-      $fallback
+      return $target;
     }
+    $fallback
   }};
 }
 
@@ -748,10 +747,9 @@ macro_rules! wrapping_shift_operator {
       fn $method(mut self, rhs: u32) -> Self {
         if let Some(acc) = self.0.repr.inline_mut(Token::new()) {
           acc.$assign_row(rhs, $type::<B, R>::BITS, Token::new());
-          self
-        } else {
-          $op::$method(&self, rhs)
+          return self;
         }
+        $op::$method(&self, rhs)
       }
     }
 

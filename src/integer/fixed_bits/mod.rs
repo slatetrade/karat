@@ -466,10 +466,9 @@ macro_rules! fixed_bits_shift_operator {
       fn $method(mut self, rhs: u32) -> Self {
         if let Some(acc) = self.uint.repr.inline_mut(Token::new()) {
           acc.$assign_row(rhs, B::U32, Token::new());
-          self
-        } else {
-          $op::$method(&self, rhs)
+          return self;
         }
+        $op::$method(&self, rhs)
       }
     }
 
