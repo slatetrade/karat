@@ -391,7 +391,8 @@ mod sealed {
       token: Token,
     ) -> Result<Self, ParseIntError>;
 
-    /// Strictly hexadecimal digits without sign or separators, at most `ceil(bits / 4)` bytes.
+    /// Strictly hexadecimal digits without sign or separators. Requires the caller to supply at
+    /// most `ceil(bits / 4)` digits.
     fn read_hex_digits(digits: &[u8], bits: u32, token: Token) -> Result<Self, ParseIntError>;
 
     /// Make a private copy for a nonempty iterator.

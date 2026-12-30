@@ -844,9 +844,11 @@
 //!
 //! [`MontyParams`] holds three inline integers plus the low inverse and length. Its constructor
 //! uses stack working space up to that of `mul_mod`. Products, squares and decoding on [`Monty`]
-//! and [`ConstMonty`] use the result itself. Binary powers keep an inline accumulator and take
-//! no heap working space. Inversion uses the working space of `inv_mod`. Each heap element
-//! stores just its own residue in the pointer.
+//! and [`ConstMonty`] use the result itself. Powers scan exponents of at most 64 bits bit by bit
+//! and longer exponents with a sliding window whose table of up to 16 residues lies on the stack
+//! within the table budget (64 KiB by default, 1 KiB on bare metal), also for elements in a heap
+//! storage, taking no heap working space. Inversion uses the working space of `inv_mod`. Each heap
+//! element stores just its own residue in the pointer.
 //!
 //! A carrying product returns both halves. At most one small boxed half is staged. Above the
 //! row-product threshold a contiguous product may take two arrays of work before the split.

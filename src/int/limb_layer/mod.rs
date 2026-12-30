@@ -5958,9 +5958,9 @@ macro_rules! limb_layer {
       }
     }
 
-    /// At least the limbs that `overflowing_mul_in` uses for any operands of a storage of `n`
-    /// limbs: none below the Karatsuba threshold, and four times `n` from it. A closed form; it
-    /// saturates.
+    /// At least the limbs that `overflowing_mul_in` uses for operands of a storage of `n` limbs
+    /// whose shorter one has at least as many limbs as the Karatsuba threshold: none below the
+    /// threshold, and four times `n` from it. A closed form; it saturates.
     const fn overflowing_mul_bound(n: usize, t: Thresholds) -> usize {
       if n < t.karatsuba {
         0

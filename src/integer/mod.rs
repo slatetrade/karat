@@ -233,9 +233,11 @@ mod wrappers;
 /// divisor, extended greatest common divisor, modular sums, differences, negations, products,
 /// powers and inverses, ring inverses and Montgomery reductions, word constructors, byte and limb
 /// readers, conversions from floats and integer casts. It can stage one array of up to
-/// `min(512, WORK_STACK)` bytes inline, including padding. A carrying product or paired division
-/// stages at most one array, and `extended_gcd` allocates its three results directly without
-/// holding three wide arrays on the stack. Above `min(512, WORK_STACK)` bytes, checked, strict and
+/// `min(512, WORK_STACK)` bytes inline, including padding. A carrying product stages at most one
+/// array; a paired division or an extended greatest common divisor of a small width can stage two
+/// or three arrays, together within the same bytes, and wider `extended_gcd` allocates its three
+/// results directly without holding three wide arrays on the stack. Above `min(512, WORK_STACK)`
+/// bytes, checked, strict and
 /// borrowed `+`, `-`, `*`, `-x` and `pow`, exact division, the next multiple, `checked_lcm`,
 /// `inv_mod`, negative-exponent `pow_mod` and integer parsers decide range before allocating or
 /// compute within working space rather than holding an extra array on the stack. Operators that
