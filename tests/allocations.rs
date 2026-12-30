@@ -9028,7 +9028,7 @@ fn wide_folds_keep_one_accumulator_and_at_most_one_work_block() {
       let mixed: [Wrapping<U>; $items] = core::array::from_fn(|k| {
         if k == 0 {
           Wrapping(U::from(3u64))
-        } else if k == 1 || k % 4 == 0 {
+        } else if k == 1 || k.is_multiple_of(4) {
           Wrapping(wide.clone())
         } else {
           Wrapping(U::from(((k as u64) % 7) * 2 + 1))

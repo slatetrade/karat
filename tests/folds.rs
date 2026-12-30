@@ -483,7 +483,7 @@ macro_rules! check_width {
     // 1000-item wrapping product (small and wide factors mixed).
     let many_prod_b: Vec<BigUint> = (0..count)
       .map(|k| {
-        if k % 31 == 0 {
+        if k.is_multiple_of(31) {
           pattern_biguint(bits / 2, 307 + k as u64) | BigUint::from(1u8)
         } else {
           BigUint::from(((k as u64) % 97) * 2 + 1)

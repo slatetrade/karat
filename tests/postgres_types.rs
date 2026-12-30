@@ -1605,7 +1605,7 @@ fn numeric_matches_plain_word_division_in_both_directions() {
     check(words);
     if bits < 8192 {
       for (j, w) in words[..i].iter_mut().enumerate() {
-        *w = if j % 3 == 0 {
+        *w = if j.is_multiple_of(3) {
           u64::MAX
         } else {
           0x871c_2ade_b6a4_3f91
@@ -1656,7 +1656,7 @@ fn numeric_at_fixed_and_live_word_boundaries() {
   macro_rules! compare {
     ($width:ty, $n:literal) => {{
       let words = core::array::from_fn::<_, $n, _>(|i| {
-        if i % 3 == 0 {
+        if i.is_multiple_of(3) {
           0
         } else {
           0x1234_5678_9abc_def0u64

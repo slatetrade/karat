@@ -8,6 +8,7 @@ use karat::{
 };
 
 #[test]
+#[allow(clippy::op_ref, reason = "the operators on references are under test")]
 fn native_and_array_all_ownership_shapes_and_order() {
   type D2 = DynamicDecimal<U2, i8>;
   type U2Dec = DynamicDecimal<U2, u8>;
