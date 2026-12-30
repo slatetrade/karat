@@ -7769,6 +7769,84 @@ fn number_texts_and_decimal_coefficients_allocate_only_results() {
 
 #[cfg(any(feature = "std", feature = "alloc"))]
 #[test]
+fn boxed_nonzero_number_texts_allocate_directly() {
+  use karat::{ParseNumberErrorKind, traits::QuantityText, typenum::U65536};
+
+  macro_rules! check_width {
+    ($bits_ty:ty, $limbs:expr, $bits:expr) => {{
+      type BoxU = Uint<$bits_ty, Box<[u64; $limbs]>>;
+      type BoxNz = NonZeroUint<$bits_ty, Box<[u64; $limbs]>>;
+
+      let hex_len = $bits / 4;
+      let max_hex = format!("0x{}", "f".repeat(hex_len));
+      let over_hex = format!("0x1{}", "0".repeat(hex_len));
+      let over_bad_hex = format!("0x{}g", "f".repeat(hex_len));
+
+      // Quantity: 1 allocation for values, 0 for refusals.
+      let q_zero = allocates!(0, 0; BoxNz::from_quantity(b"0x0")).unwrap_err();
+      assert_eq!((q_zero.kind(), q_zero.index()), (ParseNumberErrorKind::Zero, 2));
+
+      for good in [b"0x1".as_slice(), max_hex.as_bytes()] {
+        let expected = BoxU::from_quantity(good).unwrap();
+        let actual = allocates!(1, 0; BoxNz::from_quantity(good)).unwrap();
+        assert_eq!(FixedNonZero::get(actual), expected);
+      }
+
+      for bad in [over_hex.as_bytes(), b"0x1g".as_slice(), b"".as_slice()] {
+        let expected = BoxU::from_quantity(bad).unwrap_err();
+        let actual = allocates!(0, 0; BoxNz::from_quantity(bad)).unwrap_err();
+        assert_eq!(actual, expected);
+      }
+
+      // Prefixed: 1 allocation for values, 0 for refusals.
+      for (zero_text, index) in [
+        (b"0x0".as_slice(), 2usize),
+        (b"0o0".as_slice(), 2),
+        (b"0b0".as_slice(), 2),
+        (b"0".as_slice(), 0),
+        (b"00_00".as_slice(), 0),
+        (b"_".as_slice(), 0),
+        (b"".as_slice(), 0),
+      ] {
+        assert!(FixedInteger::is_zero(
+          &BoxU::from_prefixed(zero_text).unwrap()
+        ));
+        let err = allocates!(0, 0; BoxNz::from_prefixed(zero_text)).unwrap_err();
+        assert_eq!((err.kind(), err.index()), (ParseNumberErrorKind::Zero, index));
+      }
+
+      for good in [
+        b"0x1".as_slice(),
+        b"0x00_01".as_slice(),
+        b"1".as_slice(),
+        b"0o1".as_slice(),
+        b"0b1".as_slice(),
+        max_hex.as_bytes(),
+      ] {
+        let expected = BoxU::from_prefixed(good).unwrap();
+        let actual = allocates!(1, 0; BoxNz::from_prefixed(good)).unwrap();
+        assert_eq!(FixedNonZero::get(actual), expected);
+      }
+
+      for bad in [
+        over_hex.as_bytes(),
+        b"0x1g".as_slice(),
+        b"123z".as_slice(),
+        over_bad_hex.as_bytes(),
+      ] {
+        let expected = BoxU::from_prefixed(bad).unwrap_err();
+        let actual = allocates!(0, 0; BoxNz::from_prefixed(bad)).unwrap_err();
+        assert_eq!(actual, expected);
+      }
+    }};
+  }
+
+  check_width!(U256, 4, 256);
+  check_width!(U65536, 1024, 65536);
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
 fn dynamic_decimal_box_and_shared_operator_allocations() {
   use std::panic::{AssertUnwindSafe, catch_unwind};
 

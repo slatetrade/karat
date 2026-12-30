@@ -506,23 +506,21 @@ trait RuintDigits: Sized {
 impl<B: FitsBits<R>, R: UintRepr> RuintDigits for Uint<B, R> {
   #[inline]
   fn read_ruint(digits: &[u8], radix: u32) -> Result<Self, ParseIntError> {
-    <R as UintCore>::read_ruint(digits, radix, B::U32, Token::with_heap(R::HEAP)).map(Self::wrap)
+    <R as UintCore>::read_ruint(digits, radix, B::U32, false, Token::with_heap(R::HEAP))
+      .map(Self::wrap)
   }
 }
 
 impl<B: FitsBits<R::Integer>, R: NonZeroUintRepr> RuintDigits for NonZeroUint<B, R> {
   #[inline]
   fn read_ruint(digits: &[u8], radix: u32) -> Result<Self, ParseIntError> {
-    let value = <<R::Integer as UintCore>::Inline as UintCore>::read_ruint(
+    let repr = <R::Integer as UintCore>::read_ruint(
       digits,
       radix,
       B::U32,
+      true,
       Token::with_heap(<R::Integer as UintCore>::HEAP),
     )?;
-    if value.is_zero(Token::new()) {
-      return Err(parse_errors::ZERO);
-    }
-    let repr = <R::Integer as UintCore>::from_inline(&value, Token::new());
     Ok(<Self as Parts>::known(Uint::wrap(repr)))
   }
 }
@@ -532,7 +530,7 @@ macro_rules! native_ruint {
     impl RuintDigits for $native {
       #[inline]
       fn read_ruint(digits: &[u8], radix: u32) -> Result<Self, ParseIntError> {
-        <$native as UintCore>::read_ruint(digits, radix, $native::BITS, Token::new())
+        <$native as UintCore>::read_ruint(digits, radix, $native::BITS, false, Token::new())
       }
     }
 
@@ -621,18 +619,12 @@ impl<B: FitsBits<R::Integer>, R: NonZeroUintRepr> QuantityText for NonZeroUint<B
     if digits.len() as u64 > u64::from(B::U32.div_ceil(4)) {
       return Err(reject_quantity(text, B::U32));
     }
-    match <<R::Integer as UintCore>::Inline as UintCore>::read_hex_digits(
-      digits,
-      B::U32,
-      Token::new(),
-    ) {
-      Ok(value) => {
-        if value.is_zero(Token::new()) {
-          Err(ParseNumberError::new(ParseNumberErrorKind::Zero, 2))
-        } else {
-          let repr = <R::Integer as UintCore>::from_inline(&value, Token::new());
-          Ok(<Self as Parts>::known(Uint::wrap(repr)))
-        }
+    match <R::Integer as UintCore>::read_hex_digits(digits, B::U32, Token::new()) {
+      Ok(repr) => {
+        // The checks above rejected empty digits and any leading `0`, so the first digit is not
+        // `0` and every valid hex sequence parses to a nonzero value.
+        debug_assert!(!repr.is_zero(Token::new()));
+        Ok(<Self as Parts>::known(Uint::wrap(repr)))
       }
       Err(_) => Err(reject_quantity(text, B::U32)),
     }

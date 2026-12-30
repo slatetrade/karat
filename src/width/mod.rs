@@ -382,10 +382,12 @@ mod sealed {
 
     /// Unsigned digits after ruint's optional prefix. Separators are
     /// allowed anywhere and syntax takes priority over overflow.
+    /// When `nonzero` is set, zero is refused with `parse_errors::ZERO` after syntax and overflow.
     fn read_ruint(
       digits: &[u8],
       radix: u32,
       bits: u32,
+      nonzero: bool,
       token: Token,
     ) -> Result<Self, ParseIntError>;
 
@@ -2994,9 +2996,13 @@ macro_rules! array_storage {
 
       #[inline]
       fn read_ruint(
-        digits: &[u8], radix: u32, bits: u32, token: Token,
+        digits: &[u8], radix: u32, bits: u32, nonzero: bool, token: Token,
       ) -> Result<Self, ParseIntError> {
-        unsigned::$lower::read_ruint_at(digits, radix, bits, token.place())
+        let value = unsigned::$lower::read_ruint_at(digits, radix, bits, token.place())?;
+        if nonzero && unsigned::$lower::is_zero(&value) {
+          return Err(crate::int::parse_errors::ZERO);
+        }
+        Ok(value)
       }
 
       #[inline]
@@ -5000,9 +5006,13 @@ macro_rules! native_storage {
     impl UintCore for $uint {
       #[inline]
       fn read_ruint(
-        digits: &[u8], radix: u32, bits: u32, _: Token,
+        digits: &[u8], radix: u32, bits: u32, nonzero: bool, _: Token,
       ) -> Result<Self, ParseIntError> {
-        int::$uint::separated_digits(digits, radix, bits)
+        let value = int::$uint::separated_digits(digits, radix, bits)?;
+        if nonzero && value == 0 {
+          return Err(crate::int::parse_errors::ZERO);
+        }
+        Ok(value)
       }
 
       #[inline]

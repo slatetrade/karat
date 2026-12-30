@@ -265,6 +265,7 @@ pub trait ArrayLimb: Copy {
     digits: &[u8],
     radix: u32,
     bits: u32,
+    nonzero: bool,
     place: Work,
     alloc_zero: fn() -> P,
     payload_mut: fn(&mut P) -> &mut [Self; N],
@@ -835,6 +836,7 @@ macro_rules! array_limbs {
         digits: &[u8],
         radix: u32,
         bits: u32,
+        nonzero: bool,
         place: Work,
         alloc_zero: fn() -> P,
         payload_mut: fn(&mut P) -> &mut [Self; N],
@@ -843,6 +845,7 @@ macro_rules! array_limbs {
           digits,
           radix,
           bits,
+          nonzero,
           place,
           alloc_zero,
           payload_mut,
@@ -2383,15 +2386,17 @@ macro_rules! heap_storage {
 
       #[inline]
       fn read_ruint(
-        digits: &[u8], radix: u32, bits: u32, token: Token,
+        digits: &[u8], radix: u32, bits: u32, nonzero: bool, token: Token,
       ) -> Result<Self, ParseIntError> {
         heap_storage!(@short_late {
-          return <[L; N] as UintCore>::read_ruint(digits, radix, bits, token).map(Self::new);
+          return <[L; N] as UintCore>::read_ruint(digits, radix, bits, nonzero, token)
+            .map(Self::new);
         });
         L::read_ruint_at_with::<N, Self>(
           digits,
           radix,
           bits,
+          nonzero,
           token.place(),
           $zero,
           heap_storage!(@payload_mut $kind),
