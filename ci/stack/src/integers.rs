@@ -56,8 +56,76 @@ macro_rules! linear {
   };
 }
 
-// Count only returned integer arrays. Exact quotients and next multiples
-// can also keep a pending array inside the measured call until validation.
+macro_rules! assign_ops {
+  ($path:literal, $bits:literal, $u:ty, $i:ty, $keep:literal) => {
+    probe!("uint", $path, "add_assign", $bits, l 0, p 0; fn(a: &mut $u, b: &$u) *a += b);
+    probe!("uint", $path, "sub_assign", $bits, l 0, p 0; fn(a: &mut $u, b: &$u) *a -= b);
+    probe!("uint", $path, "rsub_owned", $bits, l $keep, p $keep; fn(a: &$u, b: $u) a - b);
+    probe!("uint", $path, "xor_assign", $bits, l 0, p 0; fn(a: &mut $u, b: &$u) *a ^= b);
+    probe!("uint", $path, "shl_assign", $bits, l 0, p 0; fn(a: &mut $u, n: u32) *a <<= n);
+    probe!("uint", $path, "mul_assign", $bits, l 0, p 0; fn(a: &mut $u, b: &$u) *a *= b);
+    probe!("uint", $path, "div_assign", $bits, l 0, p 0; fn(a: &mut $u, b: &$u) *a /= b);
+    probe!("uint", $path, "rem_assign", $bits, l 0, p 0; fn(a: &mut $u, b: &$u) *a %= b);
+    probe!("int", $path, "add_assign", $bits, l 0, p 0; fn(a: &mut $i, b: &$i) *a += b);
+    probe!("int", $path, "sub_assign", $bits, l 0, p 0; fn(a: &mut $i, b: &$i) *a -= b);
+    probe!("int", $path, "rsub_owned", $bits, l $keep, p $keep; fn(a: &$i, b: $i) a - b);
+    probe!("int", $path, "neg_owned", $bits, l $keep, p $keep; fn(a: $i) -a);
+    probe!("int", $path, "xor_assign", $bits, l 0, p 0; fn(a: &mut $i, b: &$i) *a ^= b);
+    probe!("int", $path, "shl_assign", $bits, l 0, p 0; fn(a: &mut $i, n: u32) *a <<= n);
+    probe!("int", $path, "mul_assign", $bits, l 0, p 0; fn(a: &mut $i, b: &$i) *a *= b);
+    probe!("int", $path, "div_assign", $bits, l 0, p 0; fn(a: &mut $i, b: &$i) *a /= b);
+    probe!("int", $path, "rem_assign", $bits, l 0, p 0; fn(a: &mut $i, b: &$i) *a %= b);
+  };
+}
+
+macro_rules! fold_ops {
+  (copied, $path:literal, $bits:literal, $u:ty, $i:ty, $keep:literal) => {
+    probe!("uint", $path, "sum_owned", $bits, l $keep, p $keep;
+      fn(xs: &[$u]) xs.iter().copied().sum::<$u>());
+    probe!("uint", $path, "sum_borrowed", $bits, l $keep, p $keep;
+      fn(xs: &[$u]) xs.iter().sum::<$u>());
+    probe!("uint", $path, "product_owned", $bits, l $keep, p $keep;
+      fn(xs: &[$u]) xs.iter().copied().product::<$u>());
+    probe!("uint", $path, "product_borrowed", $bits, l $keep, p $keep;
+      fn(xs: &[$u]) xs.iter().product::<$u>());
+    probe!("uint", $path, "wrapping_sum", $bits, l $keep, p $keep;
+      fn(xs: &[karat::Wrapping<$u>]) xs.iter().sum::<karat::Wrapping<$u>>());
+    probe!("int", $path, "sum_owned", $bits, l $keep, p $keep;
+      fn(xs: &[$i]) xs.iter().copied().sum::<$i>());
+    probe!("int", $path, "sum_borrowed", $bits, l $keep, p $keep;
+      fn(xs: &[$i]) xs.iter().sum::<$i>());
+    probe!("int", $path, "product_owned", $bits, l $keep, p $keep;
+      fn(xs: &[$i]) xs.iter().copied().product::<$i>());
+    probe!("int", $path, "product_borrowed", $bits, l $keep, p $keep;
+      fn(xs: &[$i]) xs.iter().product::<$i>());
+    probe!("int", $path, "wrapping_sum", $bits, l $keep, p $keep;
+      fn(xs: &[karat::Wrapping<$i>]) xs.iter().sum::<karat::Wrapping<$i>>());
+  };
+  (vec, $path:literal, $bits:literal, $u:ty, $i:ty, $keep:literal) => {
+    probe!("uint", $path, "sum_owned", $bits, l $keep, p $keep;
+      fn(xs: std::vec::Vec<$u>) xs.into_iter().sum::<$u>());
+    probe!("uint", $path, "sum_borrowed", $bits, l $keep, p $keep;
+      fn(xs: &[$u]) xs.iter().sum::<$u>());
+    probe!("uint", $path, "product_owned", $bits, l $keep, p $keep;
+      fn(xs: std::vec::Vec<$u>) xs.into_iter().product::<$u>());
+    probe!("uint", $path, "product_borrowed", $bits, l $keep, p $keep;
+      fn(xs: &[$u]) xs.iter().product::<$u>());
+    probe!("uint", $path, "wrapping_sum", $bits, l $keep, p $keep;
+      fn(xs: &[karat::Wrapping<$u>]) xs.iter().sum::<karat::Wrapping<$u>>());
+    probe!("int", $path, "sum_owned", $bits, l $keep, p $keep;
+      fn(xs: std::vec::Vec<$i>) xs.into_iter().sum::<$i>());
+    probe!("int", $path, "sum_borrowed", $bits, l $keep, p $keep;
+      fn(xs: &[$i]) xs.iter().sum::<$i>());
+    probe!("int", $path, "product_owned", $bits, l $keep, p $keep;
+      fn(xs: std::vec::Vec<$i>) xs.into_iter().product::<$i>());
+    probe!("int", $path, "product_borrowed", $bits, l $keep, p $keep;
+      fn(xs: &[$i]) xs.iter().product::<$i>());
+    probe!("int", $path, "wrapping_sum", $bits, l $keep, p $keep;
+      fn(xs: &[karat::Wrapping<$i>]) xs.iter().sum::<karat::Wrapping<$i>>());
+  };
+}
+
+// Count only returned integer arrays.
 macro_rules! divisions {
   ($path:literal, $bits:literal, $u:ty, $i:ty, $one:literal, $both:literal) => {
     probe!("uint", $path, "multiple", $bits, l 0, p 0;
@@ -159,26 +227,26 @@ macro_rules! products {
 }
 
 macro_rules! text_input {
-  ($path:literal, $bits:literal, $u:ty, $i:ty, $keep:literal) => {
-    probe!("uint", $path, "parse_radix", $bits, l 1, p $keep;
+  ($path:literal, $bits:literal, $u:ty, $i:ty, $local:literal, $keep:literal) => {
+    probe!("uint", $path, "parse_radix", $bits, l $local, p $keep;
       fn(text: &str, radix: u32) <$u as FixedInteger>::from_str_radix(text, radix));
-    probe!("uint", $path, "parse_binary", $bits, l 1, p $keep;
+    probe!("uint", $path, "parse_binary", $bits, l $local, p $keep;
       fn(text: &str) <$u as FixedInteger>::from_str_radix(text, 2));
-    probe!("uint", $path, "from_str", $bits, l 1, p $keep;
+    probe!("uint", $path, "from_str", $bits, l $local, p $keep;
       fn(text: &str) text.parse::<$u>());
-    probe!("int", $path, "from_str_radix", $bits, l 1, p $keep;
+    probe!("int", $path, "from_str_radix", $bits, l $local, p $keep;
       fn(text: &str, radix: u32) <$i as FixedInteger>::from_str_radix(text, radix));
-    probe!("int", $path, "from_str", $bits, l 1, p $keep;
+    probe!("int", $path, "from_str", $bits, l $local, p $keep;
       fn(text: &str) text.parse::<$i>());
-    probe!("uint", $path, "parse_nonzero", $bits, l 1, p $keep;
+    probe!("uint", $path, "parse_nonzero", $bits, l $local, p $keep;
       fn(text: &str) text.parse::<karat::NonZeroOf<$u>>());
-    probe!("int", $path, "parse_nonzero", $bits, l 1, p $keep;
+    probe!("int", $path, "parse_nonzero", $bits, l $local, p $keep;
       fn(text: &str) text.parse::<karat::NonZeroOf<$i>>());
-    probe!("uint", $path, "from_radix_le", $bits, l 1, p $keep;
+    probe!("uint", $path, "from_radix_le", $bits, l $local, p $keep;
       fn(digits: &[u8], radix: u32) <$u as UnsignedDigits>::checked_from_radix_le(digits, radix));
-    probe!("uint", $path, "from_base_be", $bits, l 1, p $keep;
+    probe!("uint", $path, "from_base_be", $bits, l $local, p $keep;
       fn(digits: &[u64], base: u64) <$u as UnsignedDigits>::checked_from_base_be(digits.iter().copied(), base));
-    probe!("uint", $path, "from_base_le", $bits, l 1, p $keep;
+    probe!("uint", $path, "from_base_le", $bits, l $local, p $keep;
       fn(digits: &[u64], base: u64) <$u as UnsignedDigits>::checked_from_base_le(digits.iter().copied(), base));
   };
 }
@@ -358,8 +426,10 @@ mod operators {
       trait_logarithms!("uint", "operators", $bits, $u);
       trait_logarithms!("int", "operators", $bits, $i);
       text_output!("operators", $bits, $u, $i, 1);
-      text_input!("operators", $bits, $u, $i, 1);
+      text_input!("operators", $bits, $u, $i, 1, 1);
       linear!("operators", $bits, $u, $i, 1);
+      assign_ops!("operators", $bits, $u, $i, 1);
+      fold_ops!(copied, "operators", $bits, $u, $i, 1);
       products!("operators", $bits, $u, $i, 1, 2);
       divisions!("operators", $bits, $u, $i, 1, 2);
       gcds!("operators", $bits, $u, $i, 1, 3);
@@ -427,8 +497,8 @@ mod heap {
   /// The probes of `Box` storages from 256 to 65536 bits.
   macro_rules! widths {
     ($($bits:literal => $u:ty, $i:ty;)+) => {$(
-      probe!("uint", "box", "add", $bits, l 1, p 0; fn(a: &$u, b: &$u) a + b);
-      probe!("uint", "box", "mul", $bits, l 1, p 0; fn(a: &$u, b: &$u) a * b);
+      probe!("uint", "box", "add", $bits, l 0, p 0; fn(a: &$u, b: &$u) a + b);
+      probe!("uint", "box", "mul", $bits, l 0, p 0; fn(a: &$u, b: &$u) a * b);
       probe!("uint", "box", "div", $bits, l 0, p 0; fn(a: &$u, b: &$u) a / b);
       probe!("uint", "box", "rem", $bits, l 0, p 0; fn(a: &$u, b: &$u) a % b);
       probe!("uint", "box", "pow", $bits, l 0, p 0;
@@ -452,17 +522,19 @@ mod heap {
       trait_logarithms!("uint", "box", $bits, $u);
       trait_logarithms!("int", "box", $bits, $i);
       text_output!("box", $bits, $u, $i, 0);
-      text_input!("box", $bits, $u, $i, 0);
+      text_input!("box", $bits, $u, $i, 0, 0);
       linear!("box", $bits, $u, $i, 0);
+      assign_ops!("box", $bits, $u, $i, 0);
+      fold_ops!(vec, "box", $bits, $u, $i, 0);
       products!("box", $bits, $u, $i, 0, 0);
       divisions!("box", $bits, $u, $i, 0, 0);
       gcds!("box", $bits, $u, $i, 0, 0);
       modular!("box", $bits, $u, $i, 0);
-      probe!("uint", "box", "from_str_radix", $bits, l 1, p 0;
+      probe!("uint", "box", "from_str_radix", $bits, l 0, p 0;
         fn(text: &str) <$u as FixedInteger>::from_str_radix(text, 10));
-      probe!("uint", "box", "from_radix_be", $bits, l 1, p 0;
+      probe!("uint", "box", "from_radix_be", $bits, l 0, p 0;
         fn(digits: &[u8]) <$u as UnsignedDigits>::checked_from_radix_be(digits, 10));
-      probe!("int", "box", "mul", $bits, l 1, p 0; fn(a: &$i, b: &$i) a * b);
+      probe!("int", "box", "mul", $bits, l 0, p 0; fn(a: &$i, b: &$i) a * b);
       probe!("int", "box", "div", $bits, l 0, p 0; fn(a: &$i, b: &$i) a / b);
       probe!("int", "box", "rem", $bits, l 0, p 0; fn(a: &$i, b: &$i) a % b);
     )+};
@@ -563,7 +635,7 @@ mod limb_input {
       probe!("uint", "operators", $op, $bits, l 1, p 1;
         fn(s: &str, r: u32) <Uint<$width, [$limb; $n]> as FixedInteger>::from_str_radix(s, r));
       #[cfg(all(feature = "alloc", not(feature = "small-stack")))]
-      probe!("uint", "box", $op, $bits, l 1, p 0;
+      probe!("uint", "box", $op, $bits, l 0, p 0;
         fn(s: &str, r: u32) <Uint<$width, std::boxed::Box<[$limb; $n]>> as FixedInteger>::from_str_radix(s, r));
     };
   }

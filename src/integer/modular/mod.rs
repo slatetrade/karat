@@ -280,6 +280,13 @@ macro_rules! modular_table {
       /// on a zero divisor.
       #[track_caller]
       fn inv_mod(&self, modulus: &Self) -> Option<Self>
+        => storage {
+          match self.repr.inv_mod(&modulus.repr, Token::with_heap(Self::HEAP)) {
+            Some(Some(inverse)) => Some(Self::wrap(inverse)),
+            Some(None) => None,
+            None => $crate::integer::arithmetic::domain::rem_by_zero(),
+          }
+        }
         = prim inv_mod(self, modulus) as inverse {
           match inverse {
             Some(Some(inverse)) => Some(Self::of(&inverse)),
@@ -291,6 +298,12 @@ macro_rules! modular_table {
       /// Checked modular inverse: the inverse of [`inv_mod`](Self::inv_mod), or `None` if
       /// `modulus` is zero or `self` has no inverse modulo `|modulus|`.
       fn checked_inv_mod(&self, modulus: &Self) -> Option<Self>
+        => storage {
+          match self.repr.inv_mod(&modulus.repr, Token::with_heap(Self::HEAP)) {
+            Some(Some(inverse)) => Some(Self::wrap(inverse)),
+            _ => None,
+          }
+        }
         = prim inv_mod(self, modulus) as inverse {
           match inverse {
             Some(Some(inverse)) => Some(Self::of(&inverse)),

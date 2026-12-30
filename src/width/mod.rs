@@ -72,7 +72,7 @@ mod sealed {
   use crate::{
     FromFloatError, Int, RoundingMode, Uint,
     int::{
-      DivError, DivMode,
+      AssignMode, DivError, DivMode,
       float::{FloatFormat, FloatParts, Leading, Rounded},
     },
     layout::Token,
@@ -436,6 +436,342 @@ mod sealed {
     /// otherwise in a new allocation, which replaces the storage.
     fn set_inline(&mut self, value: &Self::Inline, token: Token);
 
+    /// Mutably borrows the value's inline payload when this storage owns it uniquely (native
+    /// integers, arrays of limbs, and `Box`), returning `None` for shared heap pointers.
+    fn inline_mut(&mut self, token: Token) -> Option<&mut Self::Inline>;
+
+    /// Mutates a non-zero value's inline payload in place when this storage owns it uniquely,
+    /// returning `None` for shared heap pointers. The caller preserves the non-zero invariant.
+    fn update_nonzero<T>(
+      nonzero: &mut Self::NonZeroStorage,
+      body: impl FnOnce(&mut Self::Inline) -> T,
+      token: Token,
+    ) -> Option<T>;
+
+    /// Adds `rhs` into `self` in place, forwarding overflow before mutating `self`.
+    #[inline]
+    #[track_caller]
+    fn forward_add_assign(&mut self, rhs: &Self, bits: u32, token: Token) {
+      let (value, overflow) = self.overflowing_add_bits(rhs, bits, token);
+      if overflow {
+        crate::integer::arithmetic::overflow::forward_add();
+      }
+      *self = value;
+    }
+
+    /// Subtracts `rhs` from `self` in place, forwarding overflow before mutating `self`.
+    #[inline]
+    #[track_caller]
+    fn forward_sub_assign(&mut self, rhs: &Self, bits: u32, token: Token) {
+      let (value, overflow) = self.overflowing_sub_bits(rhs, bits, token);
+      if overflow {
+        crate::integer::arithmetic::overflow::forward_sub();
+      }
+      *self = value;
+    }
+
+    /// Stores `lhs - self` into `self` in place, forwarding overflow before mutating `self`.
+    #[inline]
+    #[track_caller]
+    fn forward_rsub_assign(&mut self, lhs: &Self, bits: u32, token: Token) {
+      let (value, overflow) = lhs.overflowing_sub_bits(self, bits, token);
+      if overflow {
+        crate::integer::arithmetic::overflow::forward_sub();
+      }
+      *self = value;
+    }
+
+    /// Wrapping `self += rhs` in place.
+    #[inline]
+    fn wrapping_add_assign_bits(&mut self, rhs: &Self, bits: u32, token: Token) {
+      *self = self.overflowing_add_bits(rhs, bits, token).0;
+    }
+
+    /// Wrapping `self -= rhs` in place.
+    #[inline]
+    fn wrapping_sub_assign_bits(&mut self, rhs: &Self, bits: u32, token: Token) {
+      *self = self.overflowing_sub_bits(rhs, bits, token).0;
+    }
+
+    /// Wrapping `self = lhs - self` in place.
+    #[inline]
+    fn wrapping_rsub_assign_bits(&mut self, lhs: &Self, bits: u32, token: Token) {
+      *self = lhs.overflowing_sub_bits(self, bits, token).0;
+    }
+
+    /// Wrapping `self = -self` in place.
+    #[inline]
+    fn wrapping_neg_assign_bits(&mut self, bits: u32, token: Token) {
+      *self = self.overflowing_neg_bits(bits, token).0;
+    }
+
+    /// Saturating `self += rhs` in place.
+    #[inline]
+    fn saturating_add_assign_bits(&mut self, rhs: &Self, bits: u32, token: Token) {
+      *self = self.saturating_add_bits(rhs, bits, token);
+    }
+
+    /// Saturating `self -= rhs` in place.
+    #[inline]
+    fn saturating_sub_assign_bits(&mut self, rhs: &Self, bits: u32, token: Token) {
+      *self = self.saturating_sub_bits(rhs, bits, token);
+    }
+
+    /// Saturating `self = lhs - self` in place.
+    #[inline]
+    fn saturating_rsub_assign_bits(&mut self, lhs: &Self, bits: u32, token: Token) {
+      *self = lhs.saturating_sub_bits(self, bits, token);
+    }
+
+    /// Multiplies `self` by `rhs` in place under `mode`, forwarding overflow before writing.
+    #[inline]
+    #[track_caller]
+    fn mul_assign_bits(&mut self, rhs: &Self, bits: u32, mode: AssignMode, token: Token) {
+      match mode {
+        AssignMode::Forward => {
+          let (value, overflow) = self.overflowing_mul_bits(rhs, bits, token);
+          if overflow {
+            crate::integer::arithmetic::overflow::forward_mul();
+          }
+          *self = value;
+        }
+        AssignMode::Wrapping => *self = self.overflowing_mul_bits(rhs, bits, token).0,
+        AssignMode::Saturating => *self = self.saturating_mul_bits(rhs, bits, token),
+      }
+    }
+
+    /// Sums owned items from `iter` at `bits` bits under `mode`.
+    #[inline]
+    #[track_caller]
+    fn sum_owned_bits<I: Iterator<Item = Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      _: Token,
+    ) -> Self {
+      let Some(mut acc) = iter.next() else {
+        return Self::zero(Token::new());
+      };
+      for value in iter {
+        match mode {
+          AssignMode::Forward => acc.forward_add_assign(&value, bits, Token::new()),
+          AssignMode::Wrapping => acc.wrapping_add_assign_bits(&value, bits, Token::new()),
+          AssignMode::Saturating => acc.saturating_add_assign_bits(&value, bits, Token::new()),
+        }
+      }
+      acc
+    }
+
+    /// Sums borrowed items from `iter` at `bits` bits under `mode`.
+    #[inline]
+    #[track_caller]
+    fn sum_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      _: Token,
+    ) -> Self
+    where
+      Self: 'a,
+    {
+      let Some(first) = iter.next() else {
+        return Self::zero(Token::new());
+      };
+      let mut acc = Self::from_inline(first.inline(Token::new()), Token::new());
+      for value in iter {
+        match mode {
+          AssignMode::Forward => acc.forward_add_assign(value, bits, Token::new()),
+          AssignMode::Wrapping => acc.wrapping_add_assign_bits(value, bits, Token::new()),
+          AssignMode::Saturating => acc.saturating_add_assign_bits(value, bits, Token::new()),
+        }
+      }
+      acc
+    }
+
+    /// Multiplies owned items from `iter` at `bits` bits under `mode`.
+    #[inline]
+    #[track_caller]
+    fn product_owned_bits<I: Iterator<Item = Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      token: Token,
+    ) -> Self {
+      let Some(mut acc) = iter.next() else {
+        return Self::one_value(Token::new());
+      };
+      let heap = token.place().is_heap();
+      for value in iter {
+        acc.mul_assign_bits(&value, bits, mode, Token::with_heap(heap));
+      }
+      acc
+    }
+
+    /// Multiplies borrowed items from `iter` at `bits` bits under `mode`.
+    #[inline]
+    #[track_caller]
+    fn product_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      token: Token,
+    ) -> Self
+    where
+      Self: 'a,
+    {
+      let Some(first) = iter.next() else {
+        return Self::one_value(Token::new());
+      };
+      let mut acc = Self::from_inline(first.inline(Token::new()), Token::new());
+      let heap = token.place().is_heap();
+      for value in iter {
+        acc.mul_assign_bits(value, bits, mode, Token::with_heap(heap));
+      }
+      acc
+    }
+
+    /// Divides `self` by `rhs` in place under `mode`.
+    #[inline]
+    #[track_caller]
+    fn div_assign_bits(&mut self, rhs: &Self, bits: u32, mode: AssignMode, token: Token) {
+      match self.quotient_bits(rhs, bits, DivMode::Truncate, token) {
+        Ok(value) => *self = value,
+        Err(DivError::Zero) => crate::integer::arithmetic::domain::div_by_zero(),
+        Err(DivError::Overflow) => match mode {
+          AssignMode::Forward => crate::integer::arithmetic::overflow::div(),
+          AssignMode::Wrapping => {}
+          AssignMode::Saturating => *self = Self::bound_bits(bits, true, Token::new()),
+        },
+      }
+    }
+
+    /// Stores `lhs / self` into `self` in place under `mode`.
+    #[inline]
+    #[track_caller]
+    fn rdiv_assign_bits(&mut self, lhs: &Self, bits: u32, mode: AssignMode, token: Token) {
+      match lhs.quotient_bits(self, bits, DivMode::Truncate, token) {
+        Ok(value) => *self = value,
+        Err(DivError::Zero) => crate::integer::arithmetic::domain::div_by_zero(),
+        Err(DivError::Overflow) => match mode {
+          AssignMode::Forward => crate::integer::arithmetic::overflow::div(),
+          AssignMode::Wrapping => *self = Self::bound_bits(bits, false, Token::new()),
+          AssignMode::Saturating => *self = Self::bound_bits(bits, true, Token::new()),
+        },
+      }
+    }
+
+    /// Stores `self % rhs` into `self` in place under `mode`.
+    #[inline]
+    #[track_caller]
+    fn rem_assign_bits(&mut self, rhs: &Self, bits: u32, mode: AssignMode, token: Token) {
+      match self.remainder_bits(rhs, bits, DivMode::Truncate, token) {
+        Ok(value) => *self = value,
+        Err(DivError::Zero) => crate::integer::arithmetic::domain::rem_by_zero(),
+        Err(DivError::Overflow) => match mode {
+          AssignMode::Forward => crate::integer::arithmetic::overflow::rem(),
+          AssignMode::Wrapping | AssignMode::Saturating => *self = Self::zero(Token::new()),
+        },
+      }
+    }
+
+    /// Stores `lhs % self` into `self` in place under `mode`.
+    #[inline]
+    #[track_caller]
+    fn rrem_assign_bits(&mut self, lhs: &Self, bits: u32, mode: AssignMode, token: Token) {
+      match lhs.remainder_bits(self, bits, DivMode::Truncate, token) {
+        Ok(value) => *self = value,
+        Err(DivError::Zero) => crate::integer::arithmetic::domain::rem_by_zero(),
+        Err(DivError::Overflow) => match mode {
+          AssignMode::Forward => crate::integer::arithmetic::overflow::rem(),
+          AssignMode::Wrapping | AssignMode::Saturating => *self = Self::zero(Token::new()),
+        },
+      }
+    }
+
+    /// Raises `self` to `exp` in place under `mode`, forwarding overflow before writing.
+    #[cfg(feature = "num-traits")]
+    #[inline]
+    #[track_caller]
+    fn pow_assign_bits(&mut self, exp: u32, bits: u32, mode: AssignMode, token: Token) {
+      match mode {
+        AssignMode::Forward => {
+          let (value, overflow) = self.overflowing_pow_bits(exp, bits, token);
+          if overflow {
+            crate::integer::arithmetic::overflow::forward_pow();
+          }
+          *self = value;
+        }
+        AssignMode::Wrapping => *self = self.overflowing_pow_bits(exp, bits, token).0,
+        AssignMode::Saturating => *self = self.saturating_pow_bits(exp, bits, token),
+      }
+    }
+
+    /// Bitwise AND in place (`*self &= *rhs`).
+    #[inline]
+    fn and_assign(&mut self, rhs: &Self, token: Token) {
+      *self = self.and(rhs, token);
+    }
+
+    /// Bitwise OR in place (`*self |= *rhs`).
+    #[inline]
+    fn or_assign(&mut self, rhs: &Self, token: Token) {
+      *self = self.or(rhs, token);
+    }
+
+    /// Bitwise XOR in place (`*self ^= *rhs`).
+    #[inline]
+    fn xor_assign(&mut self, rhs: &Self, token: Token) {
+      *self = self.xor(rhs, token);
+    }
+
+    /// Bitwise NOT in place (`*self = !*self`) within `bits` bits.
+    #[inline]
+    fn not_assign_bits(&mut self, bits: u32, token: Token) {
+      *self = self.not_bits(bits, token);
+    }
+
+    /// Left shift in place by a pre-reduced `amount` (`amount < bits`, or `0` when `bits == 0`).
+    #[inline]
+    fn shift_left_assign_bits(&mut self, amount: u32, bits: u32, token: Token) {
+      *self = self.overflowing_shl_bits(amount, bits, token).0;
+    }
+
+    /// Right shift in place by a pre-reduced `amount` (`amount < bits`, or `0` when `bits == 0`).
+    #[inline]
+    fn shift_right_assign_bits(&mut self, amount: u32, bits: u32, token: Token) {
+      *self = self.overflowing_shr_bits(amount, bits, token).0;
+    }
+
+    /// Wrapping left shift in place (`rhs % bits`).
+    #[inline]
+    fn wrapping_shl_assign_bits(&mut self, rhs: u32, bits: u32, token: Token) {
+      *self = self.overflowing_shl_bits(rhs, bits, token).0;
+    }
+
+    /// Wrapping right shift in place (`rhs % bits`).
+    #[inline]
+    fn wrapping_shr_assign_bits(&mut self, rhs: u32, bits: u32, token: Token) {
+      *self = self.overflowing_shr_bits(rhs, bits, token).0;
+    }
+
+    /// Unbounded left shift in place (`rhs >= bits` zeroes).
+    #[inline]
+    fn unbounded_shl_assign_bits(&mut self, rhs: u32, bits: u32, token: Token) {
+      *self = self.unbounded_shl_bits(rhs, bits, token);
+    }
+
+    /// Unbounded right shift in place (`rhs >= bits` zeroes).
+    #[inline]
+    fn unbounded_shr_assign_bits(&mut self, rhs: u32, bits: u32, token: Token) {
+      *self = self.unbounded_shr_bits(rhs, bits, token);
+    }
+
+    /// Reverses the low `bits / 8` bytes of `self` in place.
+    #[inline]
+    fn swap_bytes_assign_bits(&mut self, bits: u32, token: Token) {
+      *self = self.swap_bytes_bits(bits, token);
+    }
+
     /// Zero.
     fn zero(token: Token) -> Self;
 
@@ -535,6 +871,22 @@ mod sealed {
       bits: u32,
       token: Token,
     ) -> Result<Self, ParseIntError>;
+
+    /// Like [`from_str_radix_bits`](Self::from_str_radix_bits), rejecting zero after syntax and
+    /// range checks without building a heap result for zero.
+    #[inline]
+    fn from_str_radix_nonzero_bits(
+      src: &[u8],
+      radix: u32,
+      bits: u32,
+      token: Token,
+    ) -> Result<Self, ParseIntError> {
+      let value = Self::from_str_radix_bits(src, radix, bits, token)?;
+      if value.is_zero(Token::new()) {
+        return Err(crate::int::parse_errors::ZERO);
+      }
+      Ok(value)
+    }
 
     /// Writes the low `out.len()` bytes of the storage to `out`, least significant first, or most
     /// significant first if `big_endian`. Requires `out.len()` to be at most the bytes of the
@@ -641,9 +993,29 @@ mod sealed {
     /// be at most the bits of the storage and both values to have `bits` bits.
     fn overflowing_add_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool);
 
+    /// `self + rhs` if it fits in `bits` bits, or `None` otherwise. A heap storage above the
+    /// inline limit checks range before allocating.
+    #[inline]
+    fn checked_add_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
+      match self.overflowing_add_bits(rhs, bits, token) {
+        (value, false) => Some(value),
+        (_, true) => None,
+      }
+    }
+
     /// `self - rhs` modulo `2^bits`, and whether `rhs` is greater than `self`. Requires `bits` to
     /// be at most the bits of the storage and both values to have `bits` bits.
     fn overflowing_sub_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool);
+
+    /// `self - rhs` if it fits in `bits` bits, or `None` otherwise. A heap storage above the
+    /// inline limit checks range before allocating.
+    #[inline]
+    fn checked_sub_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
+      match self.overflowing_sub_bits(rhs, bits, token) {
+        (value, false) => Some(value),
+        (_, true) => None,
+      }
+    }
 
     /// `self * rhs` modulo `2^bits`, and whether the product is `2^bits` or more. Requires `bits`
     /// to be at most the bits of the storage and both values to have `bits` bits.
@@ -676,6 +1048,17 @@ mod sealed {
     /// requires.
     fn checked_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self>;
 
+    /// `self * rhs`, forwarding overflow via `overflow::forward_mul` before allocating a result.
+    #[inline]
+    #[track_caller]
+    fn forward_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Self {
+      let (value, overflow) = self.overflowing_mul_bits(rhs, bits, token);
+      if overflow {
+        crate::integer::arithmetic::overflow::forward_mul();
+      }
+      value
+    }
+
     /// `self * rhs` if it is below `2^bits`, or `None` otherwise, as
     /// [`checked_mul_bits`](Self::checked_mul_bits) gives it, as a step of a fold of products whose
     /// steps share `work`, as those of
@@ -691,6 +1074,16 @@ mod sealed {
     /// `-self` modulo `2^bits`, and whether `self` is not zero. Requires `bits` to be at most the
     /// bits of the storage and the value to have `bits` bits.
     fn overflowing_neg_bits(&self, bits: u32, token: Token) -> (Self, bool);
+
+    /// `-self` if it fits in `bits` bits, or `None` otherwise. A heap storage above the inline
+    /// limit checks range before allocating.
+    #[inline]
+    fn checked_neg_bits(&self, bits: u32, token: Token) -> Option<Self> {
+      match self.overflowing_neg_bits(bits, token) {
+        (value, false) => Some(value),
+        (_, true) => None,
+      }
+    }
 
     /// `self + rhs + carry` modulo `2^bits`, and whether the sum is `2^bits` or more: a row of its
     /// own, so that a storage builds only the sum that it returns. Requires `bits` to be at most
@@ -850,6 +1243,17 @@ mod sealed {
     /// [`checked_mul_bits`](Self::checked_mul_bits) is. Requires what
     /// [`overflowing_pow_bits`](Self::overflowing_pow_bits) requires.
     fn checked_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Option<Self>;
+
+    /// `self^exp`, forwarding overflow via `overflow::forward_pow` before allocating a result.
+    #[inline]
+    #[track_caller]
+    fn forward_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Self {
+      let (value, overflow) = self.overflowing_pow_bits(exp, bits, token);
+      if overflow {
+        crate::integer::arithmetic::overflow::forward_pow();
+      }
+      value
+    }
 
     /// The square root of the value, rounded down, which every unsigned value has.
     fn checked_isqrt(&self, token: Token) -> Option<Self>;
@@ -1190,6 +1594,17 @@ mod sealed {
     #[cfg(feature = "async-graphql")]
     fn negative_hex(digits: &[u8], bits: u32, token: Token) -> Result<Self, ParseIntError>;
 
+    /// Like [`negative_hex`](Self::negative_hex), rejecting zero without building a heap result.
+    #[cfg(feature = "async-graphql")]
+    #[inline]
+    fn negative_hex_nonzero(digits: &[u8], bits: u32, token: Token) -> Result<Self, ParseIntError> {
+      let value = Self::negative_hex(digits, bits, token)?;
+      if value.is_zero(Token::new()) {
+        return Err(crate::int::parse_errors::ZERO);
+      }
+      Ok(value)
+    }
+
     /// The working space that the steps of a fold of products share, as for
     /// [`UintCore::ProductWork`].
     type ProductWork: Default;
@@ -1213,6 +1628,359 @@ mod sealed {
 
     /// Stores the value `value`, as for [`UintCore::set_inline`].
     fn set_inline(&mut self, value: &Self::Inline, token: Token);
+
+    /// Mutably borrows the value's inline payload when this storage owns it uniquely, returning
+    /// `None` for shared heap pointers.
+    fn inline_mut(&mut self, token: Token) -> Option<&mut Self::Inline>;
+
+    /// Mutates a non-zero value's inline payload in place when this storage owns it uniquely,
+    /// returning `None` for shared heap pointers. The caller preserves the non-zero invariant.
+    fn update_nonzero<T>(
+      nonzero: &mut Self::NonZeroStorage,
+      body: impl FnOnce(&mut Self::Inline) -> T,
+      token: Token,
+    ) -> Option<T>;
+
+    /// Adds `rhs` into `self` in place, forwarding overflow before mutating `self`.
+    #[inline]
+    #[track_caller]
+    fn forward_add_assign(&mut self, rhs: &Self, bits: u32, token: Token) {
+      let (value, overflow) = self.overflowing_add_bits(rhs, bits, token);
+      if overflow {
+        crate::integer::arithmetic::overflow::forward_add();
+      }
+      *self = value;
+    }
+
+    /// Subtracts `rhs` from `self` in place, forwarding overflow before mutating `self`.
+    #[inline]
+    #[track_caller]
+    fn forward_sub_assign(&mut self, rhs: &Self, bits: u32, token: Token) {
+      let (value, overflow) = self.overflowing_sub_bits(rhs, bits, token);
+      if overflow {
+        crate::integer::arithmetic::overflow::forward_sub();
+      }
+      *self = value;
+    }
+
+    /// Stores `lhs - self` into `self` in place, forwarding overflow before mutating `self`.
+    #[inline]
+    #[track_caller]
+    fn forward_rsub_assign(&mut self, lhs: &Self, bits: u32, token: Token) {
+      let (value, overflow) = lhs.overflowing_sub_bits(self, bits, token);
+      if overflow {
+        crate::integer::arithmetic::overflow::forward_sub();
+      }
+      *self = value;
+    }
+
+    /// Negates `self` in place, forwarding overflow before mutating `self`.
+    #[inline]
+    #[track_caller]
+    fn forward_neg_assign(&mut self, bits: u32, token: Token) {
+      let (value, overflow) = self.overflowing_neg_bits(bits, token);
+      if overflow {
+        crate::integer::arithmetic::overflow::forward_neg();
+      }
+      *self = value;
+    }
+
+    /// Wrapping `self += rhs` in place.
+    #[inline]
+    fn wrapping_add_assign_bits(&mut self, rhs: &Self, bits: u32, token: Token) {
+      *self = self.overflowing_add_bits(rhs, bits, token).0;
+    }
+
+    /// Wrapping `self -= rhs` in place.
+    #[inline]
+    fn wrapping_sub_assign_bits(&mut self, rhs: &Self, bits: u32, token: Token) {
+      *self = self.overflowing_sub_bits(rhs, bits, token).0;
+    }
+
+    /// Wrapping `self = lhs - self` in place.
+    #[inline]
+    fn wrapping_rsub_assign_bits(&mut self, lhs: &Self, bits: u32, token: Token) {
+      *self = lhs.overflowing_sub_bits(self, bits, token).0;
+    }
+
+    /// Wrapping `self = -self` in place.
+    #[inline]
+    fn wrapping_neg_assign_bits(&mut self, bits: u32, token: Token) {
+      *self = self.overflowing_neg_bits(bits, token).0;
+    }
+
+    /// Saturating `self += rhs` in place.
+    #[inline]
+    fn saturating_add_assign_bits(&mut self, rhs: &Self, bits: u32, token: Token) {
+      *self = self.saturating_add_bits(rhs, bits, token);
+    }
+
+    /// Saturating `self -= rhs` in place.
+    #[inline]
+    fn saturating_sub_assign_bits(&mut self, rhs: &Self, bits: u32, token: Token) {
+      *self = self.saturating_sub_bits(rhs, bits, token);
+    }
+
+    /// Saturating `self = lhs - self` in place.
+    #[inline]
+    fn saturating_rsub_assign_bits(&mut self, lhs: &Self, bits: u32, token: Token) {
+      *self = lhs.saturating_sub_bits(self, bits, token);
+    }
+
+    /// Saturating `self = -self` in place (`-MIN` saturates to `MAX`).
+    #[inline]
+    fn saturating_neg_assign_bits(&mut self, bits: u32, token: Token) {
+      *self = self.saturating_neg_bits(bits, token);
+    }
+
+    /// Multiplies `self` by `rhs` in place under `mode`, forwarding overflow before writing.
+    #[inline]
+    #[track_caller]
+    fn mul_assign_bits(&mut self, rhs: &Self, bits: u32, mode: AssignMode, token: Token) {
+      match mode {
+        AssignMode::Forward => {
+          let (value, overflow) = self.overflowing_mul_bits(rhs, bits, token);
+          if overflow {
+            crate::integer::arithmetic::overflow::forward_mul();
+          }
+          *self = value;
+        }
+        AssignMode::Wrapping => *self = self.overflowing_mul_bits(rhs, bits, token).0,
+        AssignMode::Saturating => *self = self.saturating_mul_bits(rhs, bits, token),
+      }
+    }
+
+    /// Sums owned items from `iter` at `bits` bits under `mode`.
+    #[inline]
+    #[track_caller]
+    fn sum_owned_bits<I: Iterator<Item = Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      _: Token,
+    ) -> Self {
+      let Some(mut acc) = iter.next() else {
+        return Self::zero(Token::new());
+      };
+      for value in iter {
+        match mode {
+          AssignMode::Forward => acc.forward_add_assign(&value, bits, Token::new()),
+          AssignMode::Wrapping => acc.wrapping_add_assign_bits(&value, bits, Token::new()),
+          AssignMode::Saturating => acc.saturating_add_assign_bits(&value, bits, Token::new()),
+        }
+      }
+      acc
+    }
+
+    /// Sums borrowed items from `iter` at `bits` bits under `mode`.
+    #[inline]
+    #[track_caller]
+    fn sum_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      _: Token,
+    ) -> Self
+    where
+      Self: 'a,
+    {
+      let Some(first) = iter.next() else {
+        return Self::zero(Token::new());
+      };
+      let mut acc = Self::from_inline(first.inline(Token::new()), Token::new());
+      for value in iter {
+        match mode {
+          AssignMode::Forward => acc.forward_add_assign(value, bits, Token::new()),
+          AssignMode::Wrapping => acc.wrapping_add_assign_bits(value, bits, Token::new()),
+          AssignMode::Saturating => acc.saturating_add_assign_bits(value, bits, Token::new()),
+        }
+      }
+      acc
+    }
+
+    /// Multiplies owned items from `iter` at `bits` bits under `mode`.
+    #[inline]
+    #[track_caller]
+    fn product_owned_bits<I: Iterator<Item = Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      token: Token,
+    ) -> Self {
+      let Some(mut acc) = iter.next() else {
+        return Self::one_value(Token::new());
+      };
+      let heap = token.place().is_heap();
+      for value in iter {
+        acc.mul_assign_bits(&value, bits, mode, Token::with_heap(heap));
+      }
+      acc
+    }
+
+    /// Multiplies borrowed items from `iter` at `bits` bits under `mode`.
+    #[inline]
+    #[track_caller]
+    fn product_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      token: Token,
+    ) -> Self
+    where
+      Self: 'a,
+    {
+      let Some(first) = iter.next() else {
+        return Self::one_value(Token::new());
+      };
+      let mut acc = Self::from_inline(first.inline(Token::new()), Token::new());
+      let heap = token.place().is_heap();
+      for value in iter {
+        acc.mul_assign_bits(value, bits, mode, Token::with_heap(heap));
+      }
+      acc
+    }
+
+    /// Divides `self` by `rhs` in place under `mode`.
+    #[inline]
+    #[track_caller]
+    fn div_assign_bits(&mut self, rhs: &Self, bits: u32, mode: AssignMode, token: Token) {
+      match self.quotient_bits(rhs, bits, DivMode::Truncate, token) {
+        Ok(value) => *self = value,
+        Err(DivError::Zero) => crate::integer::arithmetic::domain::div_by_zero(),
+        Err(DivError::Overflow) => match mode {
+          AssignMode::Forward => crate::integer::arithmetic::overflow::div(),
+          AssignMode::Wrapping => {}
+          AssignMode::Saturating => *self = Self::bound_bits(bits, true, Token::new()),
+        },
+      }
+    }
+
+    /// Stores `lhs / self` into `self` in place under `mode`.
+    #[inline]
+    #[track_caller]
+    fn rdiv_assign_bits(&mut self, lhs: &Self, bits: u32, mode: AssignMode, token: Token) {
+      match lhs.quotient_bits(self, bits, DivMode::Truncate, token) {
+        Ok(value) => *self = value,
+        Err(DivError::Zero) => crate::integer::arithmetic::domain::div_by_zero(),
+        Err(DivError::Overflow) => match mode {
+          AssignMode::Forward => crate::integer::arithmetic::overflow::div(),
+          AssignMode::Wrapping => *self = Self::bound_bits(bits, false, Token::new()),
+          AssignMode::Saturating => *self = Self::bound_bits(bits, true, Token::new()),
+        },
+      }
+    }
+
+    /// Stores `self % rhs` into `self` in place under `mode`.
+    #[inline]
+    #[track_caller]
+    fn rem_assign_bits(&mut self, rhs: &Self, bits: u32, mode: AssignMode, token: Token) {
+      match self.remainder_bits(rhs, bits, DivMode::Truncate, token) {
+        Ok(value) => *self = value,
+        Err(DivError::Zero) => crate::integer::arithmetic::domain::rem_by_zero(),
+        Err(DivError::Overflow) => match mode {
+          AssignMode::Forward => crate::integer::arithmetic::overflow::rem(),
+          AssignMode::Wrapping | AssignMode::Saturating => *self = Self::zero(Token::new()),
+        },
+      }
+    }
+
+    /// Stores `lhs % self` into `self` in place under `mode`.
+    #[inline]
+    #[track_caller]
+    fn rrem_assign_bits(&mut self, lhs: &Self, bits: u32, mode: AssignMode, token: Token) {
+      match lhs.remainder_bits(self, bits, DivMode::Truncate, token) {
+        Ok(value) => *self = value,
+        Err(DivError::Zero) => crate::integer::arithmetic::domain::rem_by_zero(),
+        Err(DivError::Overflow) => match mode {
+          AssignMode::Forward => crate::integer::arithmetic::overflow::rem(),
+          AssignMode::Wrapping | AssignMode::Saturating => *self = Self::zero(Token::new()),
+        },
+      }
+    }
+
+    /// Raises `self` to `exp` in place under `mode`, forwarding overflow before writing.
+    #[cfg(feature = "num-traits")]
+    #[inline]
+    #[track_caller]
+    fn pow_assign_bits(&mut self, exp: u32, bits: u32, mode: AssignMode, token: Token) {
+      match mode {
+        AssignMode::Forward => {
+          let (value, overflow) = self.overflowing_pow_bits(exp, bits, token);
+          if overflow {
+            crate::integer::arithmetic::overflow::forward_pow();
+          }
+          *self = value;
+        }
+        AssignMode::Wrapping => *self = self.overflowing_pow_bits(exp, bits, token).0,
+        AssignMode::Saturating => *self = self.saturating_pow_bits(exp, bits, token),
+      }
+    }
+
+    /// Bitwise AND in place (`*self &= *rhs`).
+    #[inline]
+    fn and_assign(&mut self, rhs: &Self, token: Token) {
+      *self = self.and(rhs, token);
+    }
+
+    /// Bitwise OR in place (`*self |= *rhs`).
+    #[inline]
+    fn or_assign(&mut self, rhs: &Self, token: Token) {
+      *self = self.or(rhs, token);
+    }
+
+    /// Bitwise XOR in place (`*self ^= *rhs`).
+    #[inline]
+    fn xor_assign(&mut self, rhs: &Self, token: Token) {
+      *self = self.xor(rhs, token);
+    }
+
+    /// Bitwise NOT in place (`*self = !*self`) within `bits` bits.
+    #[inline]
+    fn not_assign_bits(&mut self, bits: u32, token: Token) {
+      *self = self.not_bits(bits, token);
+    }
+
+    /// Left shift in place by a pre-reduced `amount` (`amount < bits`, or `0` when `bits == 0`).
+    #[inline]
+    fn shift_left_assign_bits(&mut self, amount: u32, bits: u32, token: Token) {
+      *self = self.overflowing_shl_bits(amount, bits, token).0;
+    }
+
+    /// Arithmetic right shift in place by a pre-reduced `amount`.
+    #[inline]
+    fn shift_right_assign_bits(&mut self, amount: u32, bits: u32, token: Token) {
+      *self = self.overflowing_shr_bits(amount, bits, token).0;
+    }
+
+    /// Wrapping left shift in place (`rhs % bits`).
+    #[inline]
+    fn wrapping_shl_assign_bits(&mut self, rhs: u32, bits: u32, token: Token) {
+      *self = self.overflowing_shl_bits(rhs, bits, token).0;
+    }
+
+    /// Wrapping arithmetic right shift in place (`rhs % bits`).
+    #[inline]
+    fn wrapping_shr_assign_bits(&mut self, rhs: u32, bits: u32, token: Token) {
+      *self = self.overflowing_shr_bits(rhs, bits, token).0;
+    }
+
+    /// Unbounded left shift in place (`rhs >= bits` zeroes).
+    #[inline]
+    fn unbounded_shl_assign_bits(&mut self, rhs: u32, bits: u32, token: Token) {
+      *self = self.unbounded_shl_bits(rhs, bits, token);
+    }
+
+    /// Unbounded arithmetic right shift in place (`rhs >= bits` fills with the sign).
+    #[inline]
+    fn unbounded_shr_assign_bits(&mut self, rhs: u32, bits: u32, token: Token) {
+      *self = self.unbounded_shr_bits(rhs, bits, token);
+    }
+
+    /// Reverses the low `bits / 8` bytes of `self` in place.
+    #[inline]
+    fn swap_bytes_assign_bits(&mut self, bits: u32, token: Token) {
+      *self = self.swap_bytes_bits(bits, token);
+    }
 
     /// Zero.
     fn zero(token: Token) -> Self;
@@ -1328,6 +2096,22 @@ mod sealed {
       token: Token,
     ) -> Result<Self, ParseIntError>;
 
+    /// Like [`from_str_radix_bits`](Self::from_str_radix_bits), rejecting zero after syntax and
+    /// range checks without building a heap result for zero.
+    #[inline]
+    fn from_str_radix_nonzero_bits(
+      src: &[u8],
+      radix: u32,
+      bits: u32,
+      token: Token,
+    ) -> Result<Self, ParseIntError> {
+      let value = Self::from_str_radix_bits(src, radix, bits, token)?;
+      if value.is_zero(Token::new()) {
+        return Err(crate::int::parse_errors::ZERO);
+      }
+      Ok(value)
+    }
+
     /// Writes the low `out.len()` bytes of the storage to `out`, least significant first, or most
     /// significant first if `big_endian`: the two's complement of the value, extended by copies of
     /// its sign. Requires `out.len()` to be at most the bytes of the storage.
@@ -1383,10 +2167,30 @@ mod sealed {
     /// bits.
     fn overflowing_add_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool);
 
+    /// `self + rhs` if it fits in `bits` bits, or `None` otherwise. A heap storage above the
+    /// inline limit checks range before allocating.
+    #[inline]
+    fn checked_add_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
+      match self.overflowing_add_bits(rhs, bits, token) {
+        (value, false) => Some(value),
+        (_, true) => None,
+      }
+    }
+
     /// `self - rhs` wrapped to `bits` bits, and whether the difference is outside the range of
     /// `bits` bits. Requires `bits` to be at most the bits of the storage and both values to have
     /// `bits` bits.
     fn overflowing_sub_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool);
+
+    /// `self - rhs` if it fits in `bits` bits, or `None` otherwise. A heap storage above the
+    /// inline limit checks range before allocating.
+    #[inline]
+    fn checked_sub_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
+      match self.overflowing_sub_bits(rhs, bits, token) {
+        (value, false) => Some(value),
+        (_, true) => None,
+      }
+    }
 
     /// `self * rhs` wrapped to `bits` bits, and whether the product is outside the range of `bits`
     /// bits. Requires `bits` to be at most the bits of the storage and both values to have `bits`
@@ -1423,6 +2227,17 @@ mod sealed {
     /// [`overflowing_mul_bits`](Self::overflowing_mul_bits) requires.
     fn checked_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self>;
 
+    /// `self * rhs`, forwarding overflow via `overflow::forward_mul` before allocating a result.
+    #[inline]
+    #[track_caller]
+    fn forward_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Self {
+      let (value, overflow) = self.overflowing_mul_bits(rhs, bits, token);
+      if overflow {
+        crate::integer::arithmetic::overflow::forward_mul();
+      }
+      value
+    }
+
     /// `self * rhs` if it is within the range of `bits` bits, or `None` otherwise, as
     /// [`checked_mul_bits`](Self::checked_mul_bits) gives it, as a step of a fold of products whose
     /// steps share `work`, as those of
@@ -1439,6 +2254,16 @@ mod sealed {
     /// bits, as it is only for the smallest value. Requires `bits` to be at most the bits of the
     /// storage and the value to have `bits` bits.
     fn overflowing_neg_bits(&self, bits: u32, token: Token) -> (Self, bool);
+
+    /// `-self` if it fits in `bits` bits, or `None` otherwise. A heap storage above the inline
+    /// limit checks range before allocating.
+    #[inline]
+    fn checked_neg_bits(&self, bits: u32, token: Token) -> Option<Self> {
+      match self.overflowing_neg_bits(bits, token) {
+        (value, false) => Some(value),
+        (_, true) => None,
+      }
+    }
 
     /// `self + rhs + carry` wrapped to `bits` bits, and whether the exact sum is outside the range
     /// of `bits` bits: a row of its own, as [`UintCore::carrying_add_bits`] is. Requires `bits` to
@@ -1602,6 +2427,17 @@ mod sealed {
     /// as [`UintCore::checked_mul_bits`] is. Requires what
     /// [`overflowing_pow_bits`](Self::overflowing_pow_bits) requires.
     fn checked_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Option<Self>;
+
+    /// `self^exp`, forwarding overflow via `overflow::forward_pow` before allocating a result.
+    #[inline]
+    #[track_caller]
+    fn forward_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Self {
+      let (value, overflow) = self.overflowing_pow_bits(exp, bits, token);
+      if overflow {
+        crate::integer::arithmetic::overflow::forward_pow();
+      }
+      value
+    }
 
     /// The square root of the value, rounded down, or `None` if the value is negative.
     fn checked_isqrt(&self, token: Token) -> Option<Self>;
@@ -2271,6 +3107,252 @@ macro_rules! array_storage {
       #[inline(always)]
       fn set_inline(&mut self, value: &Self, _: Token) {
         *self = *value;
+      }
+
+      #[inline(always)]
+      fn inline_mut(&mut self, _: Token) -> Option<&mut Self> {
+        Some(self)
+      }
+
+      #[inline(always)]
+      fn update_nonzero<T>(
+        nonzero: &mut Self,
+        body: impl FnOnce(&mut Self) -> T,
+        _: Token,
+      ) -> Option<T> {
+        Some(body(nonzero))
+      }
+
+      #[inline]
+      #[track_caller]
+      fn forward_add_assign(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::forward_add_sub_assign::<N, false, false, false>(self, rhs, bits);
+      }
+
+      #[inline]
+      #[track_caller]
+      fn forward_sub_assign(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::forward_add_sub_assign::<N, true, false, false>(self, rhs, bits);
+      }
+
+      #[inline]
+      #[track_caller]
+      fn forward_rsub_assign(&mut self, lhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::forward_add_sub_assign::<N, true, true, false>(self, lhs, bits);
+      }
+
+      #[inline]
+      fn wrapping_add_assign_bits(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_add_sub_assign::<N, false, false, false>(self, rhs, bits);
+      }
+
+      #[inline]
+      fn wrapping_sub_assign_bits(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_add_sub_assign::<N, true, false, false>(self, rhs, bits);
+      }
+
+      #[inline]
+      fn wrapping_rsub_assign_bits(&mut self, lhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_add_sub_assign::<N, true, true, false>(self, lhs, bits);
+      }
+
+      #[inline]
+      fn wrapping_neg_assign_bits(&mut self, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_neg_assign::<N, false>(self, bits);
+      }
+
+      #[inline]
+      fn saturating_add_assign_bits(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::saturating_add_sub_assign::<N, false, false, false>(self, rhs, bits);
+      }
+
+      #[inline]
+      fn saturating_sub_assign_bits(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::saturating_add_sub_assign::<N, true, false, false>(self, rhs, bits);
+      }
+
+      #[inline]
+      fn saturating_rsub_assign_bits(&mut self, lhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::saturating_add_sub_assign::<N, true, true, false>(self, lhs, bits);
+      }
+
+      #[inline]
+      #[track_caller]
+      fn mul_assign_bits(&mut self, rhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::mul_assign_at::<N, false>(self, rhs, bits, mode, token.place());
+      }
+
+      #[inline]
+      #[track_caller]
+      fn sum_owned_bits<I: Iterator<Item = Self>>(
+        mut iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        _: Token,
+      ) -> Self {
+        let Some(mut acc) = iter.next() else {
+          return [0; N];
+        };
+        for value in iter {
+          unsigned::$lower::sum_assign_step::<N, false>(&mut acc, &value, bits, mode);
+        }
+        acc
+      }
+
+      #[inline]
+      #[track_caller]
+      fn sum_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+        mut iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        _: Token,
+      ) -> Self
+      where
+        Self: 'a,
+      {
+        let Some(first) = iter.next() else {
+          return [0; N];
+        };
+        let mut acc = *first;
+        for value in iter {
+          unsigned::$lower::sum_assign_step::<N, false>(&mut acc, value, bits, mode);
+        }
+        acc
+      }
+
+      #[inline]
+      #[track_caller]
+      fn product_owned_bits<I: Iterator<Item = Self>>(
+        iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        token: Token,
+      ) -> Self {
+        unsigned::$lower::product_fold_into_at::<N, false, _, _>(iter, bits, mode, token.place())
+      }
+
+      #[inline]
+      #[track_caller]
+      fn product_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+        iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        token: Token,
+      ) -> Self
+      where
+        Self: 'a,
+      {
+        unsigned::$lower::product_fold_into_at::<N, false, _, _>(iter, bits, mode, token.place())
+      }
+
+      #[inline]
+      #[track_caller]
+      fn div_assign_bits(&mut self, rhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::div_rem_assign_at::<N, false, false, false>(
+          self,
+          rhs,
+          bits,
+          mode,
+          token.place(),
+        );
+      }
+
+      #[inline]
+      #[track_caller]
+      fn rdiv_assign_bits(&mut self, lhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::div_rem_assign_at::<N, false, false, true>(
+          self,
+          lhs,
+          bits,
+          mode,
+          token.place(),
+        );
+      }
+
+      #[inline]
+      #[track_caller]
+      fn rem_assign_bits(&mut self, rhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::div_rem_assign_at::<N, false, true, false>(
+          self,
+          rhs,
+          bits,
+          mode,
+          token.place(),
+        );
+      }
+
+      #[inline]
+      #[track_caller]
+      fn rrem_assign_bits(&mut self, lhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::div_rem_assign_at::<N, false, true, true>(
+          self,
+          lhs,
+          bits,
+          mode,
+          token.place(),
+        );
+      }
+
+      #[cfg(feature = "num-traits")]
+      #[inline]
+      #[track_caller]
+      fn pow_assign_bits(&mut self, exp: u32, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::pow_assign_at::<N, false>(self, exp, bits, mode, token.place());
+      }
+
+      #[inline]
+      fn and_assign(&mut self, rhs: &Self, _: Token) {
+        unsigned::$lower::bitand_assign(self, rhs);
+      }
+
+      #[inline]
+      fn or_assign(&mut self, rhs: &Self, _: Token) {
+        unsigned::$lower::bitor_assign(self, rhs);
+      }
+
+      #[inline]
+      fn xor_assign(&mut self, rhs: &Self, _: Token) {
+        unsigned::$lower::bitxor_assign(self, rhs);
+      }
+
+      #[inline]
+      fn not_assign_bits(&mut self, bits: u32, _: Token) {
+        unsigned::$lower::not_assign(self, bits, false);
+      }
+
+      #[inline]
+      fn shift_left_assign_bits(&mut self, amount: u32, bits: u32, _: Token) {
+        unsigned::$lower::shift_assign::<N, true>(self, amount, bits, false);
+      }
+
+      #[inline]
+      fn shift_right_assign_bits(&mut self, amount: u32, bits: u32, _: Token) {
+        unsigned::$lower::shift_assign::<N, false>(self, amount, bits, false);
+      }
+
+      #[inline]
+      fn wrapping_shl_assign_bits(&mut self, rhs: u32, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_shift_assign::<N, true>(self, rhs, bits, false);
+      }
+
+      #[inline]
+      fn wrapping_shr_assign_bits(&mut self, rhs: u32, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_shift_assign::<N, false>(self, rhs, bits, false);
+      }
+
+      #[inline]
+      fn unbounded_shl_assign_bits(&mut self, rhs: u32, bits: u32, _: Token) {
+        unsigned::$lower::unbounded_shift_assign::<N, true>(self, rhs, bits, false);
+      }
+
+      #[inline]
+      fn unbounded_shr_assign_bits(&mut self, rhs: u32, bits: u32, _: Token) {
+        unsigned::$lower::unbounded_shift_assign::<N, false>(self, rhs, bits, false);
+      }
+
+      #[inline]
+      fn swap_bytes_assign_bits(&mut self, bits: u32, _: Token) {
+        unsigned::$lower::reverse_assign::<N, true>(self, bits, false);
       }
 
       #[inline]
@@ -3024,6 +4106,263 @@ macro_rules! array_storage {
       #[inline(always)]
       fn set_inline(&mut self, value: &Self, _: Token) {
         *self = *value;
+      }
+
+      #[inline(always)]
+      fn inline_mut(&mut self, _: Token) -> Option<&mut Self> {
+        Some(self)
+      }
+
+      #[inline(always)]
+      fn update_nonzero<T>(
+        nonzero: &mut Self,
+        body: impl FnOnce(&mut Self) -> T,
+        _: Token,
+      ) -> Option<T> {
+        Some(body(nonzero))
+      }
+
+      #[inline]
+      #[track_caller]
+      fn forward_add_assign(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::forward_add_sub_assign::<N, false, false, true>(self, rhs, bits);
+      }
+
+      #[inline]
+      #[track_caller]
+      fn forward_sub_assign(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::forward_add_sub_assign::<N, true, false, true>(self, rhs, bits);
+      }
+
+      #[inline]
+      #[track_caller]
+      fn forward_rsub_assign(&mut self, lhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::forward_add_sub_assign::<N, true, true, true>(self, lhs, bits);
+      }
+
+      #[inline]
+      #[track_caller]
+      fn forward_neg_assign(&mut self, bits: u32, _: Token) {
+        unsigned::$lower::forward_neg_assign::<N, true>(self, bits);
+      }
+
+      #[inline]
+      fn wrapping_add_assign_bits(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_add_sub_assign::<N, false, false, true>(self, rhs, bits);
+      }
+
+      #[inline]
+      fn wrapping_sub_assign_bits(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_add_sub_assign::<N, true, false, true>(self, rhs, bits);
+      }
+
+      #[inline]
+      fn wrapping_rsub_assign_bits(&mut self, lhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_add_sub_assign::<N, true, true, true>(self, lhs, bits);
+      }
+
+      #[inline]
+      fn wrapping_neg_assign_bits(&mut self, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_neg_assign::<N, true>(self, bits);
+      }
+
+      #[inline]
+      fn saturating_add_assign_bits(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::saturating_add_sub_assign::<N, false, false, true>(self, rhs, bits);
+      }
+
+      #[inline]
+      fn saturating_sub_assign_bits(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::saturating_add_sub_assign::<N, true, false, true>(self, rhs, bits);
+      }
+
+      #[inline]
+      fn saturating_rsub_assign_bits(&mut self, lhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::saturating_add_sub_assign::<N, true, true, true>(self, lhs, bits);
+      }
+
+      #[inline]
+      fn saturating_neg_assign_bits(&mut self, bits: u32, _: Token) {
+        unsigned::$lower::saturating_neg_assign(self, bits);
+      }
+
+      #[inline]
+      #[track_caller]
+      fn mul_assign_bits(&mut self, rhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::mul_assign_at::<N, true>(self, rhs, bits, mode, token.place());
+      }
+
+      #[inline]
+      #[track_caller]
+      fn sum_owned_bits<I: Iterator<Item = Self>>(
+        mut iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        _: Token,
+      ) -> Self {
+        let Some(mut acc) = iter.next() else {
+          return [0; N];
+        };
+        for value in iter {
+          unsigned::$lower::sum_assign_step::<N, true>(&mut acc, &value, bits, mode);
+        }
+        acc
+      }
+
+      #[inline]
+      #[track_caller]
+      fn sum_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+        mut iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        _: Token,
+      ) -> Self
+      where
+        Self: 'a,
+      {
+        let Some(first) = iter.next() else {
+          return [0; N];
+        };
+        let mut acc = *first;
+        for value in iter {
+          unsigned::$lower::sum_assign_step::<N, true>(&mut acc, value, bits, mode);
+        }
+        acc
+      }
+
+      #[inline]
+      #[track_caller]
+      fn product_owned_bits<I: Iterator<Item = Self>>(
+        iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        token: Token,
+      ) -> Self {
+        unsigned::$lower::product_fold_into_at::<N, true, _, _>(iter, bits, mode, token.place())
+      }
+
+      #[inline]
+      #[track_caller]
+      fn product_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+        iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        token: Token,
+      ) -> Self
+      where
+        Self: 'a,
+      {
+        unsigned::$lower::product_fold_into_at::<N, true, _, _>(iter, bits, mode, token.place())
+      }
+
+      #[inline]
+      #[track_caller]
+      fn div_assign_bits(&mut self, rhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::div_rem_assign_at::<N, true, false, false>(
+          self,
+          rhs,
+          bits,
+          mode,
+          token.place(),
+        );
+      }
+
+      #[inline]
+      #[track_caller]
+      fn rdiv_assign_bits(&mut self, lhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::div_rem_assign_at::<N, true, false, true>(
+          self,
+          lhs,
+          bits,
+          mode,
+          token.place(),
+        );
+      }
+
+      #[inline]
+      #[track_caller]
+      fn rem_assign_bits(&mut self, rhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::div_rem_assign_at::<N, true, true, false>(
+          self,
+          rhs,
+          bits,
+          mode,
+          token.place(),
+        );
+      }
+
+      #[inline]
+      #[track_caller]
+      fn rrem_assign_bits(&mut self, lhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::div_rem_assign_at::<N, true, true, true>(
+          self,
+          lhs,
+          bits,
+          mode,
+          token.place(),
+        );
+      }
+
+      #[cfg(feature = "num-traits")]
+      #[inline]
+      #[track_caller]
+      fn pow_assign_bits(&mut self, exp: u32, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::pow_assign_at::<N, true>(self, exp, bits, mode, token.place());
+      }
+
+      #[inline]
+      fn and_assign(&mut self, rhs: &Self, _: Token) {
+        unsigned::$lower::bitand_assign(self, rhs);
+      }
+
+      #[inline]
+      fn or_assign(&mut self, rhs: &Self, _: Token) {
+        unsigned::$lower::bitor_assign(self, rhs);
+      }
+
+      #[inline]
+      fn xor_assign(&mut self, rhs: &Self, _: Token) {
+        unsigned::$lower::bitxor_assign(self, rhs);
+      }
+
+      #[inline]
+      fn not_assign_bits(&mut self, bits: u32, _: Token) {
+        unsigned::$lower::not_assign(self, bits, true);
+      }
+
+      #[inline]
+      fn shift_left_assign_bits(&mut self, amount: u32, bits: u32, _: Token) {
+        unsigned::$lower::shift_assign::<N, true>(self, amount, bits, true);
+      }
+
+      #[inline]
+      fn shift_right_assign_bits(&mut self, amount: u32, bits: u32, _: Token) {
+        unsigned::$lower::shift_assign::<N, false>(self, amount, bits, true);
+      }
+
+      #[inline]
+      fn wrapping_shl_assign_bits(&mut self, rhs: u32, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_shift_assign::<N, true>(self, rhs, bits, true);
+      }
+
+      #[inline]
+      fn wrapping_shr_assign_bits(&mut self, rhs: u32, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_shift_assign::<N, false>(self, rhs, bits, true);
+      }
+
+      #[inline]
+      fn unbounded_shl_assign_bits(&mut self, rhs: u32, bits: u32, _: Token) {
+        unsigned::$lower::unbounded_shift_assign::<N, true>(self, rhs, bits, true);
+      }
+
+      #[inline]
+      fn unbounded_shr_assign_bits(&mut self, rhs: u32, bits: u32, _: Token) {
+        unsigned::$lower::unbounded_shift_assign::<N, false>(self, rhs, bits, true);
+      }
+
+      #[inline]
+      fn swap_bytes_assign_bits(&mut self, bits: u32, _: Token) {
+        unsigned::$lower::reverse_assign::<N, true>(self, bits, true);
       }
 
       #[inline]
@@ -3831,6 +5170,23 @@ macro_rules! native_storage {
         *self = *value;
       }
 
+      #[inline(always)]
+      fn inline_mut(&mut self, _: Token) -> Option<&mut Self> {
+        Some(self)
+      }
+
+      #[inline]
+      fn update_nonzero<T>(
+        nonzero: &mut core::num::NonZero<$uint>,
+        body: impl FnOnce(&mut Self) -> T,
+        _: Token,
+      ) -> Option<T> {
+        let mut value = nonzero.get();
+        let out = body(&mut value);
+        *nonzero = int::$uint::known_nonzero(value);
+        Some(out)
+      }
+
       #[inline]
       fn zero(_: Token) -> Self {
         0
@@ -4537,6 +5893,23 @@ macro_rules! native_storage {
       #[inline(always)]
       fn set_inline(&mut self, value: &Self, _: Token) {
         *self = *value;
+      }
+
+      #[inline(always)]
+      fn inline_mut(&mut self, _: Token) -> Option<&mut Self> {
+        Some(self)
+      }
+
+      #[inline]
+      fn update_nonzero<T>(
+        nonzero: &mut core::num::NonZero<$int>,
+        body: impl FnOnce(&mut Self) -> T,
+        _: Token,
+      ) -> Option<T> {
+        let mut value = nonzero.get();
+        let out = body(&mut value);
+        *nonzero = int::$int::known_nonzero(value);
+        Some(out)
       }
 
       #[inline]

@@ -142,6 +142,7 @@ miri_groups=(
   "6 common python::tests decimal_integer_bound decimal_spellings bounded_output hash_spelling"
 
   "2 common @allocations"
+  "7 common @assign"
   "4 common @bytemuck"
   "6 common @bytes_results"
   "5 common @bytes_serde"
@@ -169,9 +170,11 @@ miri_groups=(
   "2 common @dynamic_growing_ticks"
   "3 common @dynamic_growing_convert"
   "4 common @dynamic_growing_api"
+  "9 common @folds"
   "4 common @gcd"
   "4 common @modular"
   "6 common @glob_import"
+  "9 common @late_results"
   "9 common @linear"
   "10 common @monty"
   # Leave the exhaustive byte substitutions and megabyte inputs to the native suite.

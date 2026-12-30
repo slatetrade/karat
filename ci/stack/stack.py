@@ -126,6 +126,27 @@ INT_LINEAR = LINEAR_OPS + [
     ("bound", "min_value"),
 ]
 
+ASSIGN_OPS = [
+    ("add_assign", "+="),
+    ("sub_assign", "-="),
+    ("rsub_owned", "&a - b"),
+    ("xor_assign", "^="),
+    ("shl_assign", "<<="),
+    ("mul_assign", "*="),
+    ("div_assign", "/="),
+    ("rem_assign", "%="),
+]
+UINT_ASSIGN = ASSIGN_OPS
+INT_ASSIGN = ASSIGN_OPS + [("neg_owned", "-a")]
+
+FOLD_OPS = [
+    ("sum_owned", "sum(T)"),
+    ("sum_borrowed", "sum(&T)"),
+    ("product_owned", "product(T)"),
+    ("product_borrowed", "product(&T)"),
+    ("wrapping_sum", "Wrapping sum"),
+]
+
 PRODUCT_OPS = [
     ("wrapping_mul", "wrapping_mul"),
     ("saturating_mul", "saturating_mul"),
@@ -173,6 +194,8 @@ UINT_MODULAR = [
 
 UINT_OPS = [
     *UINT_LINEAR,
+    *UINT_ASSIGN,
+    *FOLD_OPS,
     ("add", "+"),
     ("mul", "*"),
     *UINT_DIVISIONS,
@@ -208,6 +231,8 @@ UINT_OPS = [
 ]
 INT_OPS = [
     *INT_LINEAR,
+    *INT_ASSIGN,
+    *FOLD_OPS,
     *INT_PRODUCTS,
     ("widening_mul", "widening_mul"),
     ("from_str_radix", "from_str_radix"),
@@ -324,10 +349,13 @@ ADD_LIMBS = {"add_l16": 16, "add_l32": 32, "add_l128": 128}
 STORAGE_LIMBS = {**TEXT_LIMBS, **INPUT_LIMBS, **ADD_LIMBS}
 DIRECT_OPS = {
     op for op, _ in (
-        UINT_LINEAR + INT_LINEAR + UINT_PRODUCTS + INT_PRODUCTS + UINT_DIVISIONS + INT_DIVISIONS
-        + GCD_OPS + UINT_MODULAR
+        UINT_LINEAR + INT_LINEAR + UINT_ASSIGN + INT_ASSIGN + FOLD_OPS + UINT_PRODUCTS + INT_PRODUCTS
+        + UINT_DIVISIONS + INT_DIVISIONS + GCD_OPS + UINT_MODULAR
     )
-} | set(ADD_LIMBS) | {"isqrt", "nth_root", "cube_root", "large_degree"}
+} | set(ADD_LIMBS) | INPUT_TREE_OPS | {
+    "add", "mul", "from_base_be", "from_base_le",
+    "isqrt", "nth_root", "cube_root", "large_degree",
+}
 
 
 def short_integer_chain(op: str, bits: int, results: int, chain: int) -> bool:
@@ -2887,7 +2915,7 @@ class StackSelfTests(unittest.TestCase):
                 count = math.ceil(bits / (max(64, limb) - 8))
                 self.assertEqual(cycle_depth(["b64::read_chunks_in"], d), exact[count])
                 self.assertEqual(cycle_depth(["read_chunks_in", "multiply"], d), max(d.chunks, d.kernels))
-            self.assertIsNotNone(parse_probe_name(f"karat_probe__uint__box__{op}__65536__l1__p0"))
+            self.assertIsNotNone(parse_probe_name(f"karat_probe__uint__box__{op}__65536__l0__p0"))
         for op in ("from_base_be", "from_base_le"):
             self.assertEqual(probe_depths(65536, op), 1)
 
@@ -2912,7 +2940,8 @@ class StackSelfTests(unittest.TestCase):
         self.assertFalse(short_integer_chain("to_base_le", 65536, 0, 256))
         self.assertTrue(short_integer_chain("to_base_le", 65536, 1, 256))
         self.assertFalse(short_integer_chain("display", 65536, 0, 256))
-        self.assertTrue(short_integer_chain("mul", 65536, 0, 256))
+        self.assertFalse(short_integer_chain("mul", 65536, 0, 256))
+        self.assertTrue(short_integer_chain("mul", 65536, 1, 256))
 
     def test_direct_results(self) -> None:
         for op in DIRECT_OPS:

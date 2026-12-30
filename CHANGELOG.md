@@ -348,6 +348,12 @@ FEATURES
 - With the `postgres-types` feature, fixed-width `DynamicDecimal` implements `FromSql` and `ToSql`
   for PostgreSQL binary `NUMERIC` (and `NUMERIC[]` / `Option`), preserving exact coefficients and
   scales in `0..=16383` without rounding.
+- Checked, strict and parsed results of heap integers are computed within the working space, not
+  in an extra array on the stack.
+- Operators that keep the box of an operand, and compound assignments, change it in place. A panic
+  leaves the operand unchanged.
+- `Sum` and `Product` of heap integers keep one accumulator, and products one block of working
+  space, over all items.
 
 PERFORMANCE
 

@@ -43,6 +43,46 @@ mod sealed {
     /// pointer with a new allocation for shared pointers).
     fn set_inline(&mut self, value: &Self::Inline, token: Token);
 
+    /// Mutably borrows the value's inline payload when this storage owns it uniquely (native
+    /// integers, arrays of words/bytes, and `Box`), returning `None` for shared heap pointers.
+    fn inline_mut(&mut self, token: Token) -> Option<&mut Self::Inline>;
+
+    /// Bitwise AND in place (`*self &= *rhs`).
+    #[inline]
+    fn and_assign(&mut self, rhs: &Self, token: Token) {
+      *self = self.and(rhs, token);
+    }
+
+    /// Bitwise OR in place (`*self |= *rhs`).
+    #[inline]
+    fn or_assign(&mut self, rhs: &Self, token: Token) {
+      *self = self.or(rhs, token);
+    }
+
+    /// Bitwise XOR in place (`*self ^= *rhs`).
+    #[inline]
+    fn xor_assign(&mut self, rhs: &Self, token: Token) {
+      *self = self.xor(rhs, token);
+    }
+
+    /// Bitwise NOT in place (`*self = !*self`) masked to `bits` active bits.
+    #[inline]
+    fn not_bits_assign(&mut self, bits: u32, token: Token) {
+      *self = self.not_bits(bits, token);
+    }
+
+    /// Logical left shift in place toward MSB by `rhs` bits, masked to `bits` active bits.
+    #[inline]
+    fn shl_bits_assign(&mut self, rhs: u32, bits: u32, token: Token) {
+      *self = self.shl_bits(rhs, bits, token);
+    }
+
+    /// Logical right shift in place toward LSB by `rhs` bits, filling high bits with zero.
+    #[inline]
+    fn shr_bits_assign(&mut self, rhs: u32, bits: u32, token: Token) {
+      *self = self.shr_bits(rhs, bits, token);
+    }
+
     /// All zero bits.
     fn zero(token: Token) -> Self;
 
@@ -637,6 +677,11 @@ macro_rules! native_bytes_repr {
         #[inline(always)]
         fn set_inline(&mut self, value: &Self, _: Token) {
           *self = *value;
+        }
+
+        #[inline(always)]
+        fn inline_mut(&mut self, _: Token) -> Option<&mut Self> {
+          Some(self)
         }
 
         #[inline(always)]
@@ -1420,6 +1465,124 @@ macro_rules! array_bytes_repr {
         out
       }
 
+      /// Bitwise AND in place.
+      #[inline]
+      pub(in crate::bytes) const fn and_assign<const N: usize>(
+        acc: &mut [$limb; N],
+        rhs: &[$limb; N],
+      ) {
+        let mut i = 0;
+        while i < N {
+          acc[i] &= rhs[i];
+          i += 1;
+        }
+      }
+
+      /// Bitwise OR in place.
+      #[inline]
+      pub(in crate::bytes) const fn or_assign<const N: usize>(
+        acc: &mut [$limb; N],
+        rhs: &[$limb; N],
+      ) {
+        let mut i = 0;
+        while i < N {
+          acc[i] |= rhs[i];
+          i += 1;
+        }
+      }
+
+      /// Bitwise XOR in place.
+      #[inline]
+      pub(in crate::bytes) const fn xor_assign<const N: usize>(
+        acc: &mut [$limb; N],
+        rhs: &[$limb; N],
+      ) {
+        let mut i = 0;
+        while i < N {
+          acc[i] ^= rhs[i];
+          i += 1;
+        }
+      }
+
+      /// Bitwise NOT in place, masked to `bits` active bits.
+      #[inline]
+      pub(in crate::bytes) const fn not_bits_assign<const N: usize>(
+        acc: &mut [$limb; N],
+        bits: u32,
+      ) {
+        let mut i = 0;
+        while i < N {
+          acc[i] = !acc[i];
+          i += 1;
+        }
+        mask_top(acc, bits);
+      }
+
+      /// Logical left shift in place toward MSB (index 0): reads higher indices before writing
+      /// lower indices so no source word is overwritten before it is read.
+      #[inline]
+      pub(in crate::bytes) const fn shl_assign<const N: usize>(
+        acc: &mut [$limb; N],
+        rhs: u32,
+        bits: u32,
+      ) {
+        if rhs >= bits {
+          clear(acc);
+          return;
+        }
+        if rhs == 0 {
+          return;
+        }
+        let (skip, shift) = ((rhs / WORD_BITS) as usize, rhs % WORD_BITS);
+        let limit = N - skip;
+        let mut i = 0;
+        while i < limit {
+          let mut word = acc[i + skip] << shift;
+          if i + 1 < limit {
+            word |= acc[i + skip + 1] >> 1 >> (WORD_BITS - 1 - shift);
+          }
+          acc[i] = word;
+          i += 1;
+        }
+        while i < N {
+          acc[i] = 0;
+          i += 1;
+        }
+        mask_top(acc, bits);
+      }
+
+      /// Logical right shift in place toward LSB (index `N - 1`): writes from the last word down
+      /// so no source word is overwritten before it is read.
+      #[inline]
+      pub(in crate::bytes) const fn shr_assign<const N: usize>(
+        acc: &mut [$limb; N],
+        rhs: u32,
+        bits: u32,
+      ) {
+        if rhs >= bits {
+          clear(acc);
+          return;
+        }
+        if rhs == 0 {
+          return;
+        }
+        let (skip, shift) = ((rhs / WORD_BITS) as usize, rhs % WORD_BITS);
+        let mut i = N;
+        while i > skip {
+          i -= 1;
+          let mut word = acc[i - skip] >> shift;
+          if i > skip {
+            word |= acc[i - skip - 1] << 1 << (WORD_BITS - 1 - shift);
+          }
+          acc[i] = word;
+        }
+        let mut j = 0;
+        while j < skip {
+          acc[j] = 0;
+          j += 1;
+        }
+      }
+
       /// Writes `words` shifted right by `skip` words and `rhs` bits.
       /// The caller has checked the shift, so `skip < N` and `rhs < WORD_BITS`.
       #[inline(always)]
@@ -1719,6 +1882,41 @@ macro_rules! array_bytes_repr {
         #[inline(always)]
         fn set_inline(&mut self, value: &Self, _: Token) {
           *self = *value;
+        }
+
+        #[inline(always)]
+        fn inline_mut(&mut self, _: Token) -> Option<&mut Self> {
+          Some(self)
+        }
+
+        #[inline]
+        fn and_assign(&mut self, rhs: &Self, _: Token) {
+          and_assign(self, rhs);
+        }
+
+        #[inline]
+        fn or_assign(&mut self, rhs: &Self, _: Token) {
+          or_assign(self, rhs);
+        }
+
+        #[inline]
+        fn xor_assign(&mut self, rhs: &Self, _: Token) {
+          xor_assign(self, rhs);
+        }
+
+        #[inline]
+        fn not_bits_assign(&mut self, bits: u32, _: Token) {
+          not_bits_assign(self, bits);
+        }
+
+        #[inline]
+        fn shl_bits_assign(&mut self, rhs: u32, bits: u32, _: Token) {
+          shl_assign(self, rhs, bits);
+        }
+
+        #[inline]
+        fn shr_bits_assign(&mut self, rhs: u32, bits: u32, _: Token) {
+          shr_assign(self, rhs, bits);
         }
 
         #[inline]

@@ -89,23 +89,38 @@ macro_rules! input_tree {
       let c = group.power as Limb;
       fill_ladder(ladder, c, scratch, THRESHOLDS);
       let mut left = 1 + ((scan.count - 1) % group.width as u64) as u32;
-      let mut chunk: Limb = 0;
       let mut at = k;
       let mut i = scan.start;
-      while i < scan.end {
-        let digit = src.digit(i);
-        i += 1;
-        if digit == input::SKIP {
-          continue;
-        }
-        // The scan excluded invalid bytes. A full group is below C.
-        chunk = chunk * src.radix as Limb + digit as Limb;
-        left -= 1;
-        if left == 0 {
+      if const { Limb::BITS == 64 } && src.decimal_text() {
+        debug_assert!(group.width == 19);
+        let (word, got) = src.group::<true>(&mut i, scan.end, left);
+        debug_assert!(got == left);
+        at -= 1;
+        x[at] = word as Limb;
+        left = group.width;
+        while i < scan.end {
+          let word = input::decimal_nineteen_at(src.bytes, i);
+          i += 19;
           at -= 1;
-          x[at] = chunk;
-          chunk = 0;
-          left = group.width;
+          x[at] = word as Limb;
+        }
+      } else {
+        let mut chunk: Limb = 0;
+        while i < scan.end {
+          let digit = src.digit(i);
+          i += 1;
+          if digit == input::SKIP {
+            continue;
+          }
+          // The scan excluded invalid bytes. A full group is below C.
+          chunk = chunk * src.radix as Limb + digit as Limb;
+          left -= 1;
+          if left == 0 {
+            at -= 1;
+            x[at] = chunk;
+            chunk = 0;
+            left = group.width;
+          }
         }
       }
       debug_assert!(at == 0 && left == group.width);
@@ -144,35 +159,116 @@ macro_rules! input_rows {
 
     /// A checked magnitude in a borrowed conversion region. The element
     /// type of a tree may differ from the destination limb.
-    #[cfg(any(feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr"),
+      not(target_pointer_width = "16")
+    ))]
     enum Parsed<'a> {
-      #[cfg(any(feature = "std", feature = "alloc"))]
+      #[cfg(any(
+        feature = "std",
+        feature = "alloc",
+        all(feature = "triomphe", target_has_atomic = "ptr")
+      ))]
       Scalar(u128),
       #[cfg(any(feature = "std", feature = "alloc"))]
       Native(&'a [Limb]),
+      #[cfg(any(
+        feature = "std",
+        feature = "alloc",
+        not(target_pointer_width = "16")
+      ))]
       Words(&'a [u64]),
+      #[cfg(any(
+        feature = "std",
+        feature = "alloc",
+        not(target_pointer_width = "16")
+      ))]
       Wide(&'a [u128]),
     }
 
-    #[cfg(any(feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr"),
+      not(target_pointer_width = "16")
+    ))]
     impl Parsed<'_> {
-      const fn into_array<const N: usize>(self) -> [Limb; N] {
-        let mut out = [0; N];
-        match self {
+      #[cfg(any(
+        feature = "std",
+        feature = "alloc",
+        all(feature = "triomphe", target_has_atomic = "ptr")
+      ))]
+      const fn is_zero(&self) -> bool {
+        match *self {
+          Self::Scalar(value) => value == 0,
           #[cfg(any(feature = "std", feature = "alloc"))]
-          Self::Scalar(value) => {
-            set_word(&mut out, 0, value as u64);
-            set_word(&mut out, 1, (value >> 64) as u64);
-          }
-          #[cfg(any(feature = "std", feature = "alloc"))]
-          Self::Native(x) => copy_limbs(out.split_at_mut(x.len()).0, x),
+          Self::Native(x) => slice_significant(x) == 0,
+          #[cfg(any(
+            feature = "std",
+            feature = "alloc",
+            not(target_pointer_width = "16")
+          ))]
           Self::Words(x) => {
             let mut i = 0;
             while i < x.len() {
-              set_word(&mut out, i, x[i]);
+              if x[i] != 0 {
+                return false;
+              }
+              i += 1;
+            }
+            true
+          }
+          #[cfg(any(
+            feature = "std",
+            feature = "alloc",
+            not(target_pointer_width = "16")
+          ))]
+          Self::Wide(x) => {
+            let mut i = 0;
+            while i < x.len() {
+              if x[i] != 0 {
+                return false;
+              }
+              i += 1;
+            }
+            true
+          }
+        }
+      }
+
+      #[inline]
+      const fn write_into<const N: usize>(self, out: &mut [Limb; N]) {
+        match self {
+          #[cfg(any(
+            feature = "std",
+            feature = "alloc",
+            all(feature = "triomphe", target_has_atomic = "ptr")
+          ))]
+          Self::Scalar(value) => {
+            set_word(out, 0, value as u64);
+            set_word(out, 1, (value >> 64) as u64);
+          }
+          #[cfg(any(feature = "std", feature = "alloc"))]
+          Self::Native(x) => copy_limbs(out.split_at_mut(x.len()).0, x),
+          #[cfg(any(
+            feature = "std",
+            feature = "alloc",
+            not(target_pointer_width = "16")
+          ))]
+          Self::Words(x) => {
+            let mut i = 0;
+            while i < x.len() {
+              set_word(out, i, x[i]);
               i += 1;
             }
           }
+          #[cfg(any(
+            feature = "std",
+            feature = "alloc",
+            not(target_pointer_width = "16")
+          ))]
           Self::Wide(x) => {
             debug_assert!(Limb::BITS == 128);
             let mut i = 0;
@@ -182,6 +278,12 @@ macro_rules! input_rows {
             }
           }
         }
+      }
+
+      #[inline]
+      const fn into_array<const N: usize>(self) -> [Limb; N] {
+        let mut out = [0; N];
+        self.write_into(&mut out);
         out
       }
     }
@@ -877,6 +979,408 @@ macro_rules! input_rows {
       )
       .ok()
     }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    fn pack_validated_hex<const N: usize>(out: &mut [Limb; N], digits: &[u8]) {
+      let (head, groups) = digits.as_rchunks::<8>();
+      let mut i = groups.len();
+      while i != 0 {
+        i -= 1;
+        let Some(word) = input::hex_eight(u64::from_be_bytes(groups[i])) else {
+          unreachable!();
+        };
+        let pos = (groups.len() - 1 - i) as u32 * 32;
+        place_group(out, pos, word as u64);
+      }
+      if !head.is_empty() {
+        let mut word = 0;
+        let mut j = 0;
+        while j < head.len() {
+          let Some(digit) = (head[j] as char).to_digit(16) else {
+            unreachable!();
+          };
+          word = (word << 4) | digit as u64;
+          j += 1;
+        }
+        place_group(out, groups.len() as u32 * 32, word);
+      }
+    }
+
+    /// Validates a power-of-two input read-only and packs directly into the freshly allocated
+    /// owner, avoiding any stack array of the width.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    fn binary_at_with<const N: usize, P>(
+      src: input::Input<'_>,
+      limit: input::Limit,
+      nonzero: bool,
+      known: Option<input::Scan>,
+      alloc_zero: fn() -> P,
+      payload_mut: fn(&mut P) -> &mut [Limb; N],
+    ) -> Result<P, ParseIntError> {
+      let shift = src.radix.ilog2();
+      let scan = match known {
+        Some(s) => s,
+        None => src.scan::<false>(limit.capacity().div_ceil(shift) as u64),
+      };
+      if !scan.fits_binary(shift, limit) {
+        return Err(limit.overflow());
+      }
+      if scan.end != src.bytes.len() {
+        return Err(parse_errors::INVALID_DIGIT);
+      }
+      if scan.count == 0 {
+        return if nonzero {
+          Err(parse_errors::ZERO)
+        } else {
+          Ok(alloc_zero())
+        };
+      }
+      let mut value = alloc_zero();
+      let out = payload_mut(&mut value);
+      if src.radix == 16 && matches!(src.kind, input::Kind::Text) {
+        pack_validated_hex(out, src.bytes.split_at(scan.start).1);
+      } else {
+        let ok = pack_into(out, src, scan.start, shift);
+        debug_assert!(ok);
+      }
+      if limit.negative {
+        negate_in_place(out);
+      }
+      Ok(value)
+    }
+
+    #[cfg(all(
+      not(target_pointer_width = "16"),
+      any(
+        feature = "std",
+        feature = "alloc",
+        all(feature = "triomphe", target_has_atomic = "ptr")
+      )
+    ))]
+    #[inline(never)]
+    fn stack_input_tree_with<const N: usize, P>(
+      src: input::Input<'_>,
+      plan: input::Plan,
+      limit: input::Limit,
+      nonzero: bool,
+      alloc_zero: fn() -> P,
+      payload_mut: fn(&mut P) -> &mut [Limb; N],
+    ) -> Result<P, ParseIntError> {
+      if const { Limb::BITS == 128 } {
+        let mut arrays = [[0u128; N]; 8];
+        let work = arrays.as_flattened_mut();
+        let n = $crate::int::unsigned::b128::input_tree_in(src, plan, limit, work)?;
+        let parsed = Parsed::Wide(work.split_at(n).0);
+        if nonzero && parsed.is_zero() {
+          return Err(parse_errors::ZERO);
+        }
+        let mut value = alloc_zero();
+        let out = payload_mut(&mut value);
+        parsed.write_into(out);
+        if limit.negative {
+          negate_in_place(out);
+        }
+        Ok(value)
+      } else {
+        let mut arrays = [[0u64; N]; LIMB_BYTES];
+        let work = arrays.as_flattened_mut();
+        let n = $crate::int::unsigned::b64::input_tree_in(src, plan, limit, work)?;
+        let parsed = Parsed::Words(work.split_at(n).0);
+        if nonzero && parsed.is_zero() {
+          return Err(parse_errors::ZERO);
+        }
+        let mut value = alloc_zero();
+        let out = payload_mut(&mut value);
+        parsed.write_into(out);
+        if limit.negative {
+          negate_in_place(out);
+        }
+        Ok(value)
+      }
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline(never)]
+    fn plain_region_local<const N: usize, P>(
+      src: input::Input<'_>,
+      start: usize,
+      end: usize,
+      limit: input::Limit,
+      nonzero: bool,
+      alloc_zero: fn() -> P,
+      payload_mut: fn(&mut P) -> &mut [Limb; N],
+    ) -> Result<P, ParseIntError> {
+      let mut buf = [0; LOCAL_LIMBS];
+      let n = smaller(N, LOCAL_LIMBS);
+      let used = if src.decimal_text() {
+        plain_into::<true>(buf.split_at_mut(n).0, src, start, end, limit)?
+      } else {
+        plain_into::<false>(buf.split_at_mut(n).0, src, start, end, limit)?
+      };
+      if nonzero && used == 0 {
+        return Err(parse_errors::ZERO);
+      }
+      let mut value = alloc_zero();
+      let out = payload_mut(&mut value);
+      copy_limbs(out.split_at_mut(used).0, buf.split_at(used).0);
+      if limit.negative {
+        negate_in_place(out);
+      }
+      Ok(value)
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline(never)]
+    fn plain_region_array<const N: usize, P>(
+      src: input::Input<'_>,
+      start: usize,
+      end: usize,
+      limit: input::Limit,
+      nonzero: bool,
+      alloc_zero: fn() -> P,
+      payload_mut: fn(&mut P) -> &mut [Limb; N],
+    ) -> Result<P, ParseIntError> {
+      let mut buf = [0; N];
+      let used = if src.decimal_text() {
+        plain_into::<true>(&mut buf, src, start, end, limit)?
+      } else {
+        plain_into::<false>(&mut buf, src, start, end, limit)?
+      };
+      if nonzero && used == 0 {
+        return Err(parse_errors::ZERO);
+      }
+      let mut value = alloc_zero();
+      let out = payload_mut(&mut value);
+      copy_limbs(out.split_at_mut(used).0, buf.split_at(used).0);
+      if limit.negative {
+        negate_in_place(out);
+      }
+      Ok(value)
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    fn read_at_with<const N: usize, P>(
+      src: input::Input<'_>,
+      limit: input::Limit,
+      nonzero: bool,
+      place: Work,
+      known: Option<input::Scan>,
+      alloc_zero: fn() -> P,
+      payload_mut: fn(&mut P) -> &mut [Limb; N],
+    ) -> Result<P, ParseIntError> {
+      if src.radix.is_power_of_two() {
+        return binary_at_with::<N, P>(src, limit, nonzero, known, alloc_zero, payload_mut);
+      }
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if place.is_heap() && const { spills(if N >= INPUT_LIMBS { 8 } else { 1 }, N) } {
+        return with_input_work::<N, Result<P, ParseIntError>>(src, limit, |parsed| {
+          if nonzero && parsed.is_zero() {
+            return Err(parse_errors::ZERO);
+          }
+          let mut value = alloc_zero();
+          let out = payload_mut(&mut value);
+          parsed.write_into(out);
+          if limit.negative {
+            negate_in_place(out);
+          }
+          Ok(value)
+        })?;
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = place;
+      #[cfg(target_pointer_width = "16")]
+      let (start, end) = (src.plain_start(known), src.bytes.len());
+      #[cfg(not(target_pointer_width = "16"))]
+      let (start, end) = if const {
+        N >= INPUT_LIMBS && arrays_fit_object(8, N) && !over_budget(8, 1, N)
+      }
+        && limit.capacity() > INPUT_BITS
+        && src.bytes.len() as u64 > (INPUT_BITS / (src.radix.ilog2() + 1)) as u64
+      {
+        let plan = input_plan::<N, false>(src, limit, known)?;
+        if plan.bits > INPUT_BITS {
+          return stack_input_tree_with::<N, P>(
+            src,
+            plan,
+            limit,
+            nonzero,
+            alloc_zero,
+            payload_mut,
+          );
+        }
+        (plan.scan.start, plan.scan.end)
+      } else {
+        (src.plain_start(known), src.bytes.len())
+      };
+      let rem_digits = (end - start) as u64;
+      let upper_limbs = rem_digits
+        .saturating_mul((src.radix.ilog2() + 1) as u64)
+        .div_ceil(Limb::BITS as u64);
+      if const { cfg!(target_pointer_width = "16") || N > LOCAL_LIMBS }
+        && upper_limbs <= LOCAL_LIMBS as u64
+      {
+        plain_region_local::<N, P>(src, start, end, limit, nonzero, alloc_zero, payload_mut)
+      } else {
+        plain_region_array::<N, P>(src, start, end, limit, nonzero, alloc_zero, payload_mut)
+      }
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) fn from_str_radix_at_with<const N: usize, P>(
+      bytes: &[u8],
+      radix: u32,
+      bits: u32,
+      signed: bool,
+      nonzero: bool,
+      place: Work,
+      alloc_zero: fn() -> P,
+      payload_mut: fn(&mut P) -> &mut [Limb; N],
+    ) -> Result<P, ParseIntError> {
+      let (src, limit) = input::Input::string(bytes, radix, bits, signed)?;
+      read_at_with::<N, P>(src, limit, nonzero, place, None, alloc_zero, payload_mut)
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) fn checked_read_digits_at_with<const N: usize, P>(
+      digits: &[u8],
+      be: bool,
+      radix: u32,
+      bits: u32,
+      place: Work,
+      alloc_zero: fn() -> P,
+      payload_mut: fn(&mut P) -> &mut [Limb; N],
+    ) -> Option<P> {
+      read_at_with::<N, P>(
+        input::Input::raw(digits, radix, be),
+        input::Limit::new(bits, false, false),
+        false,
+        place,
+        None,
+        alloc_zero,
+        payload_mut,
+      )
+      .ok()
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) fn read_ruint_at_with<const N: usize, P>(
+      digits: &[u8],
+      radix: u32,
+      bits: u32,
+      place: Work,
+      alloc_zero: fn() -> P,
+      payload_mut: fn(&mut P) -> &mut [Limb; N],
+    ) -> Result<P, ParseIntError> {
+      let limit = input::Limit::new(bits, false, false);
+      if radix == 10 {
+        let mut separated = false;
+        for &d in digits {
+          if d == b'_' {
+            separated = true;
+          } else if !d.is_ascii_digit() {
+            return Err(parse_errors::INVALID_DIGIT);
+          }
+        }
+        return read_at_with::<N, P>(
+          input::Input::text(digits, radix, separated),
+          limit,
+          false,
+          place,
+          None,
+          alloc_zero,
+          payload_mut,
+        );
+      }
+      let src = input::Input::text(digits, radix, true);
+      let scan = src.scan::<false>(u64::MAX);
+      if scan.end != digits.len() {
+        return Err(parse_errors::INVALID_DIGIT);
+      }
+      binary_at_with::<N, P>(src, limit, false, Some(scan), alloc_zero, payload_mut)
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) fn read_hex_digits_at_with<const N: usize, P>(
+      digits: &[u8],
+      bits: u32,
+      alloc_zero: fn() -> P,
+      payload_mut: fn(&mut P) -> &mut [Limb; N],
+    ) -> Result<P, ParseIntError> {
+      binary_at_with::<N, P>(
+        input::Input::text(digits, 16, false),
+        input::Limit::new(bits, false, false),
+        false,
+        None,
+        alloc_zero,
+        payload_mut,
+      )
+    }
+
+    #[cfg(all(
+      feature = "async-graphql",
+      any(
+        feature = "std",
+        feature = "alloc",
+        all(feature = "triomphe", target_has_atomic = "ptr")
+      )
+    ))]
+    #[inline]
+    pub(crate) fn negative_hex_at_with<const N: usize, P>(
+      digits: &[u8],
+      bits: u32,
+      nonzero: bool,
+      alloc_zero: fn() -> P,
+      payload_mut: fn(&mut P) -> &mut [Limb; N],
+    ) -> Result<P, ParseIntError> {
+      binary_at_with::<N, P>(
+        input::Input::text(digits, 16, false),
+        input::Limit::new(bits, true, true),
+        nonzero,
+        None,
+        alloc_zero,
+        payload_mut,
+      )
+    }
   };
 }
 
@@ -1104,6 +1608,152 @@ macro_rules! stream_rows {
         }
       }
       stream_array(&mut stream, seed, next)
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline(never)]
+    fn binary_stream_array_with<const N: usize, I: Iterator<Item = u64>, P>(
+      stream: &mut input::Stream<I>,
+      prefix: &[u64; 4],
+      pos: u32,
+      pending: (u32, u64),
+      alloc_zero: fn() -> P,
+      payload_mut: fn(&mut P) -> &mut [Limb; N],
+    ) -> Option<P> {
+      let mut buf = [0; N];
+      finish_binary(stream, &mut buf, prefix, pos, pending)?;
+      let mut value = alloc_zero();
+      copy_limbs(payload_mut(&mut value), &buf);
+      Some(value)
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    fn binary_stream_with<const N: usize, I: Iterator<Item = u64>, P>(
+      stream: &mut input::Stream<I>,
+      place: Work,
+      alloc_zero: fn() -> P,
+      payload_mut: fn(&mut P) -> &mut [Limb; N],
+    ) -> Option<P> {
+      use $crate::int::unsigned::b64;
+      let mut prefix = [0u64; 4];
+      let mut pos = 0;
+      while let Some((start, word)) = stream.next_bits(&mut pos).ok()? {
+        let end = if stream.be {
+          pos
+        } else {
+          start + (64 - word.leading_zeros())
+        };
+        if end > 256 {
+          #[cfg(any(feature = "std", feature = "alloc"))]
+          if place.is_heap() && const { spills(1, N) } {
+            let need = stream.bits.div_ceil(Limb::BITS) as usize;
+            return with_work(need, |x| {
+              finish_binary(stream, x, &prefix, pos, (start, word))?;
+              let mut value = alloc_zero();
+              Parsed::Native(x).write_into(payload_mut(&mut value));
+              Some(value)
+            });
+          }
+          #[cfg(not(any(feature = "std", feature = "alloc")))]
+          let _ = place;
+          return binary_stream_array_with::<N, I, P>(
+            stream,
+            &prefix,
+            pos,
+            (start, word),
+            alloc_zero,
+            payload_mut,
+          );
+        }
+        b64::place_group(&mut prefix, start, word);
+      }
+      if stream.be {
+        b64::reverse_groups(&mut prefix, pos);
+      }
+      let mut value = alloc_zero();
+      let out = payload_mut(&mut value);
+      for (i, word) in prefix.into_iter().enumerate() {
+        set_word(out, i, word);
+      }
+      Some(value)
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline(never)]
+    fn stream_array_with<const N: usize, I: Iterator<Item = u64>, P>(
+      stream: &mut input::Stream<I>,
+      seed: input::Seed,
+      next: input::Chunk,
+      alloc_zero: fn() -> P,
+      payload_mut: fn(&mut P) -> &mut [Limb; N],
+    ) -> Option<P> {
+      let mut buf = [0; N];
+      let used = if stream.be {
+        finish_stream(stream, seed, next, &mut buf, &mut [])?
+      } else {
+        stream_with_weight(stream, seed, next, &mut buf)?
+      };
+      let mut value = alloc_zero();
+      copy_limbs(
+        payload_mut(&mut value).split_at_mut(used).0,
+        buf.split_at(used).0,
+      );
+      Some(value)
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    pub(crate) fn read_base_at_with<const N: usize, I: Iterator<Item = u64>, P>(
+      digits: I,
+      base: u64,
+      be: bool,
+      bits: u32,
+      place: Work,
+      alloc_zero: fn() -> P,
+      payload_mut: fn(&mut P) -> &mut [Limb; N],
+    ) -> Option<P> {
+      let mut stream = input::Stream::new(digits, base, be, bits);
+      if base.is_power_of_two() {
+        return binary_stream_with::<N, I, P>(&mut stream, place, alloc_zero, payload_mut);
+      }
+      let seed = stream.scalar()?;
+      let Some(next) = seed.pending else {
+        let mut value = alloc_zero();
+        Parsed::Scalar(seed.value).write_into(payload_mut(&mut value));
+        return Some(value);
+      };
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if place.is_heap() && spills(if be { 1 } else { 2 }, N) {
+        let n = bits.div_ceil(Limb::BITS) as usize;
+        let need = if be { n } else { n.saturating_mul(2) };
+        if fits_allocation(need, isize::MAX as usize) {
+          return with_work(need, |work| {
+            let (buf, weight) = work.split_at_mut(n);
+            let used = finish_stream(&mut stream, seed, next, buf, weight)?;
+            let mut value = alloc_zero();
+            Parsed::Native(&buf[..used]).write_into(payload_mut(&mut value));
+            Some(value)
+          });
+        }
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = place;
+      stream_array_with::<N, I, P>(&mut stream, seed, next, alloc_zero, payload_mut)
     }
   };
 }

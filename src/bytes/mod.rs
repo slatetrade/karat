@@ -180,8 +180,9 @@ fn word_shl(word: impl Fn(usize) -> u64, shift: u32, index: usize) -> u64 {
 /// result in its heap allocation. A `Box` can stage up to `min(512, WORK_STACK)` bytes inline,
 /// including padding. A padded slice can use a temporary byte array of at most 256 bytes.
 /// Together with any staged result it fits the same limit. A slice that fills the storage
-/// needs no such array. Owned operators, compound assignments and fallible one-shot readers
-/// (such as Base58 and serde sequence decoding) can still put the full array on the stack.
+/// needs no such array. Owned operators and compound assignments change a `Box` in place without
+/// staging the full array on the stack. Fallible one-shot readers (such as Base58 and serde
+/// sequence decoding) can still put the full array on the stack.
 /// In an unoptimized build the initial fill of a `triomphe::Arc` can do so too.
 ///
 /// # Examples

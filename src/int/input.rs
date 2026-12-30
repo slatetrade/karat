@@ -249,7 +249,52 @@ impl<'a> Input<'a> {
       single: false,
       scalar: if SCALAR { Some(0) } else { None },
     };
+    let mut swar = self.decimal_text();
+    if swar {
+      while s.end + 8 <= self.bytes.len()
+        && u64::from_le_bytes([
+          self.bytes[s.end],
+          self.bytes[s.end + 1],
+          self.bytes[s.end + 2],
+          self.bytes[s.end + 3],
+          self.bytes[s.end + 4],
+          self.bytes[s.end + 5],
+          self.bytes[s.end + 6],
+          self.bytes[s.end + 7],
+        ]) == 0x3030_3030_3030_3030
+      {
+        s.any = true;
+        s.end += 8;
+      }
+    }
     while s.end < self.bytes.len() {
+      if swar && s.count != 0 && (!SCALAR || s.scalar.is_none()) {
+        while s.end + 8 <= self.bytes.len() && cap - s.count >= 8 {
+          let word = u64::from_le_bytes([
+            self.bytes[s.end],
+            self.bytes[s.end + 1],
+            self.bytes[s.end + 2],
+            self.bytes[s.end + 3],
+            self.bytes[s.end + 4],
+            self.bytes[s.end + 5],
+            self.bytes[s.end + 6],
+            self.bytes[s.end + 7],
+          ]);
+          let digits = word.wrapping_sub(0x3030_3030_3030_3030);
+          if (digits | word.wrapping_add(0x4646_4646_4646_4646)) & 0x8080_8080_8080_8080 != 0 {
+            swar = false;
+            break;
+          }
+          if digits != 0 {
+            s.single = false;
+          }
+          s.end += 8;
+          s.count += 8;
+        }
+        if s.end == self.bytes.len() {
+          break;
+        }
+      }
       let d = self.digit(s.end);
       if d == INVALID {
         break;
@@ -346,6 +391,42 @@ pub(crate) const fn decimal_eight_at(b: &[u8], i: usize) -> Option<u64> {
     b[i + 6],
     b[i + 7],
   ]))
+}
+
+/// Reads nineteen already-validated ASCII decimal digits starting at `i`.
+#[cfg(any(
+  test,
+  feature = "std",
+  feature = "alloc",
+  not(target_pointer_width = "16")
+))]
+#[inline]
+pub(crate) const fn decimal_nineteen_at(b: &[u8], i: usize) -> u64 {
+  let hi = u64::from_le_bytes([
+    b[i],
+    b[i + 1],
+    b[i + 2],
+    b[i + 3],
+    b[i + 4],
+    b[i + 5],
+    b[i + 6],
+    b[i + 7],
+  ])
+  .wrapping_sub(0x3030_3030_3030_3030);
+  let lo = u64::from_le_bytes([
+    b[i + 8],
+    b[i + 9],
+    b[i + 10],
+    b[i + 11],
+    b[i + 12],
+    b[i + 13],
+    b[i + 14],
+    b[i + 15],
+  ])
+  .wrapping_sub(0x3030_3030_3030_3030);
+  let last =
+    (b[i + 16] - b'0') as u64 * 100 + (b[i + 17] - b'0') as u64 * 10 + (b[i + 18] - b'0') as u64;
+  join_eight(hi) * 100_000_000_000 + join_eight(lo) * 1000 + last
 }
 
 /// All eight lanes are ASCII digits exactly when neither biased
