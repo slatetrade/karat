@@ -109,10 +109,10 @@ fn d2_boundary_cancellation_and_strict_rejections() {
     D2::from_parts(-1, 0).unwrap(),
   ];
   assert_eq!(
-    D2::try_sum(&seq).err(),
+    D2::try_sum(seq).err(),
     Some(DynamicDecimalError::OutOfRange)
   );
-  assert_eq!(D2::checked_sum(&seq), None);
+  assert_eq!(D2::checked_sum(seq), None);
 
   // Reordered [99, -1, 1] succeeds cleanly.
   let ok_seq = [
@@ -120,7 +120,7 @@ fn d2_boundary_cancellation_and_strict_rejections() {
     D2::from_parts(-1, 0).unwrap(),
     D2::from_parts(1, 0).unwrap(),
   ];
-  assert_eq!(D2::try_sum(&ok_seq).unwrap().into_parts(), (99, 0));
+  assert_eq!(D2::try_sum(ok_seq).unwrap().into_parts(), (99, 0));
 
   // gap > D cannot cancel into range.
   let one_e3 = D2::from_parts(1, -3).unwrap();
@@ -219,7 +219,10 @@ fn extreme_scales_zeros_and_sum_conventions() {
 
   let neg_scale = [D18::from_parts(7, -5).unwrap()];
   assert_eq!(D18::try_sum(neg_scale).unwrap().into_parts(), (7, -5));
-  assert_eq!(D18::try_sum(&neg_scale).unwrap().into_parts(), (7, -5));
+  assert_eq!(
+    D18::try_sum(neg_scale.iter()).unwrap().into_parts(),
+    (7, -5)
+  );
 
   // Signed negation and abs preserve extreme scales.
   let min_scale = D18::from_parts(-999_999_999_999_999_999, i32::MIN).unwrap();
