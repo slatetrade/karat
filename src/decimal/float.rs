@@ -227,7 +227,7 @@ pub(super) const fn round_wide_coefficient<const N: usize>(
   mode: RoundingMode,
 ) -> Option<[u64; N]> {
   let mut significand = [0; N];
-  b64::place_wide_into(
+  b64::place_wide_into::<N, true>(
     &mut significand,
     Rounded {
       negative: false,

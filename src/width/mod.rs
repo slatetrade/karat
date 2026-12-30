@@ -2832,7 +2832,7 @@ macro_rules! array_rows {
     #[inline]
     fn place_wide(rounded: Rounded<u128>, _: Token) -> Self {
       let mut out = [0; N];
-      unsigned::$lower::place_wide_into(&mut out, rounded, $signed);
+      unsigned::$lower::place_wide_into::<N, true>(&mut out, rounded, $signed);
       out
     }
 

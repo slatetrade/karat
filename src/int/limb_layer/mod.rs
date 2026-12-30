@@ -23719,31 +23719,39 @@ macro_rules! limb_layer {
       }
     }
 
-    /// Writes the integer of `rounded` (a 64-bit significand) into `out`, in two's complement if
-    /// `signed`, overwriting every limb. Requires the value to be in the range of `B * N` bits.
+    /// Writes the integer of `rounded` (a 64-bit significand) into `out` (already zeroed when
+    /// `ZEROED` holds), in two's complement if `signed`. Requires the value to be in the range of
+    /// `B * N` bits.
     #[inline]
-    pub(crate) const fn place_u64_into<const N: usize>(
+    pub(crate) const fn place_u64_into<const N: usize, const ZEROED: bool>(
       out: &mut [Limb; N],
       rounded: Rounded,
       signed: bool,
     ) {
       if rounded.significand == 0 {
-        clear(out);
+        if !ZEROED {
+          clear(out);
+        }
         return;
       }
       let whole = rounded.shift / Limb::BITS;
       if whole as u64 >= N as u64 {
-        clear(out);
+        if !ZEROED {
+          clear(out);
+        }
         debug_assert!(false, "the integer passes the limbs");
         return;
       }
-      // For arrays up to 1024 bits, zero-fill, place the 64-bit significand directly (at most two
-      // limbs when `Limb` is 64 or 128 bits), then negate in place if signed and negative.
+      // For arrays up to 1024 bits, zero-fill when needed, place the 64-bit significand directly
+      // (at most two limbs when `Limb` is 64 or 128 bits), then negate in place if signed and
+      // negative.
       if const { N <= (1024 / Limb::BITS) as usize } {
         let start = whole as usize;
         let offset = rounded.shift % Limb::BITS;
         let neg = signed && rounded.negative;
-        clear(out);
+        if !ZEROED {
+          clear(out);
+        }
         if const { Limb::BITS >= 64 } {
           let sig = rounded.significand as Limb;
           out[start] = sig << offset;
@@ -23772,7 +23780,7 @@ macro_rules! limb_layer {
         }
         return;
       }
-      place_wide_into(
+      place_wide_into::<N, ZEROED>(
         out,
         Rounded {
           negative: rounded.negative,
@@ -23783,30 +23791,37 @@ macro_rules! limb_layer {
       );
     }
 
-    /// Writes the integer of `rounded` into `out`, in two's complement if `signed`, overwriting
-    /// every limb. Requires the value to be in the range of `B * N` bits.
+    /// Writes the integer of `rounded` into `out` (already zeroed when `ZEROED` holds), in two's
+    /// complement if `signed`. Requires the value to be in the range of `B * N` bits.
     #[inline]
-    pub(crate) const fn place_wide_into<const N: usize>(
+    pub(crate) const fn place_wide_into<const N: usize, const ZEROED: bool>(
       out: &mut [Limb; N],
       rounded: Rounded<u128>,
       signed: bool,
     ) {
       if rounded.significand == 0 {
-        clear(out);
+        if !ZEROED {
+          clear(out);
+        }
         return;
       }
       let whole = rounded.shift / Limb::BITS;
       if whole as u64 >= N as u64 {
-        clear(out);
+        if !ZEROED {
+          clear(out);
+        }
         debug_assert!(false, "the integer passes the limbs");
         return;
       }
       let start = whole as usize;
-      let mut i = 0;
-      while i < start {
-        out[i] = 0;
-        i += 1;
+      if !ZEROED {
+        let mut i = 0;
+        while i < start {
+          out[i] = 0;
+          i += 1;
+        }
       }
+      let mut i = start;
       let neg = signed && rounded.negative;
       let mut carry = true;
       let mut rest = rounded.significand;
@@ -23829,10 +23844,16 @@ macro_rules! limb_layer {
         i += 1;
       }
       debug_assert!(rest == 0, "the integer passes the limbs");
-      let tail = if neg && !carry { Limb::MAX } else { 0 };
-      while i < N {
-        out[i] = tail;
-        i += 1;
+      if neg && !carry {
+        while i < N {
+          out[i] = Limb::MAX;
+          i += 1;
+        }
+      } else if !ZEROED {
+        while i < N {
+          out[i] = 0;
+          i += 1;
+        }
       }
     }
 
@@ -23847,7 +23868,7 @@ macro_rules! limb_layer {
       match float::check_range(rounded, bits, false) {
         Ok(()) => {
           let mut out = [0; N];
-          place_u64_into(&mut out, rounded, false);
+          place_u64_into::<N, true>(&mut out, rounded, false);
           Ok(out)
         }
         Err(error) => Err(error),
@@ -23864,7 +23885,7 @@ macro_rules! limb_layer {
       match float::check_range(rounded, bits, true) {
         Ok(()) => {
           let mut out = [0; N];
-          place_u64_into(&mut out, rounded, true);
+          place_u64_into::<N, true>(&mut out, rounded, true);
           Ok(out)
         }
         Err(error) => Err(error),
@@ -26411,7 +26432,7 @@ macro_rules! limb_layer {
     #[inline]
     pub(crate) const fn place_wide<const N: usize>(rounded: Rounded<u128>) -> [Limb; N] {
       let mut out = [0; N];
-      $unsigned::place_wide_into(&mut out, rounded, true);
+      $unsigned::place_wide_into::<N, true>(&mut out, rounded, true);
       out
     }
 

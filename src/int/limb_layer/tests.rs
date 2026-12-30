@@ -13840,7 +13840,7 @@ macro_rules! limb_layer_tests {
   };
   (@place_wide false, $n:ident, $rounded:expr) => {{
     let mut out = [0; $n];
-    place_wide_into::<$n>(&mut out, $rounded, false);
+    place_wide_into::<$n, true>(&mut out, $rounded, false);
     out
   }};
   (@place_wide true, $n:ident, $rounded:expr) => {

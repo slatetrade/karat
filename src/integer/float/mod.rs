@@ -106,7 +106,7 @@ macro_rules! float_methods {
   // Places a wide rounded integer into the storage of the sign.
   (@place_wide [unsigned, $layer:ident, &, $n:ident] $rounded:expr) => {{
     let mut out = [0; $n];
-    int::unsigned::$layer::place_wide_into(&mut out, $rounded, false);
+    int::unsigned::$layer::place_wide_into::<$n, true>(&mut out, $rounded, false);
     out
   }};
   (@place_wide [signed, $layer:ident, &] $rounded:expr) => {
