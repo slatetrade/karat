@@ -266,10 +266,6 @@ where
   impl_to_sql_checked!();
 }
 
-// ============================================================================
-// Fixed-width `DynamicDecimal<D, R>` (`Type::NUMERIC`)
-// ============================================================================
-
 #[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
 impl<'a, D, R> FromSql<'a> for DynamicDecimal<D, R>
 where

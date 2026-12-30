@@ -310,8 +310,6 @@ fn read_magnitude_words<S: CastSource>(
   Ok((if used == 0 { false } else { negative }, out, used))
 }
 
-/// Reads `(negative, guarded_words, used_len)` from any [`CastSource`] for growing decimal import,
-/// rejecting sign mismatches and lengths above `max_words` before allocating.
 /// Computes `(negative, used_words)` for any [`CastSource`] without allocating.
 #[cfg(any(feature = "std", feature = "alloc"))]
 fn magnitude_len_from_source<S: CastSource>(

@@ -1122,7 +1122,6 @@ fn modular_dirty_destinations() {
 
     for (first, second) in patterns {
       for place in [Work::Stack, Work::Heap] {
-        // inv_ring
         for m in [&mod_full_odd, &mod_short_odd, &mod_one] {
           assert!(inv_ring_ready(m, bits));
           let expected = inv_ring_bits(m, bits).unwrap();
@@ -1131,7 +1130,7 @@ fn modular_dirty_destinations() {
           assert_eq!(*out, expected);
         }
 
-        // mul_redc and square_redc (mask operands to `bits` bits)
+        // Mask operands to `bits` bits for Montgomery reduction.
         let mut ma = *a;
         let mut mb = *b;
         let mut mm = *mod_full_odd;
@@ -1159,7 +1158,6 @@ fn modular_dirty_destinations() {
         square_redc_row_into::<N, false>(&mut out, &ma, &mm, (inv64, bits), place);
         assert_eq!(*out, square_redc_bits(&ma, &mm, inv64, bits).unwrap());
 
-        // Unsigned add_mod, sub_mod, neg_mod, mul_mod, pow_mod
         for m in [&mod_full_odd, &mod_full_even, &mod_short_odd, &mod_one] {
           let mut out = dirty::<N>(first, second);
           add_mod_row_into::<N, false>(&mut out, &a, &b, m, place);
@@ -1184,7 +1182,6 @@ fn modular_dirty_destinations() {
           }
         }
 
-        // Signed add_mod, sub_mod, neg_mod, mul_mod, non-negative pow_mod
         for m in [&mod_full_odd, &mod_neg_odd, &mod_short_odd, &mod_one] {
           let mut out = dirty::<N>(first, second);
           sb64::signed_add_mod_row_into::<N, false>(&mut out, &a_neg, &b_neg, m, place);

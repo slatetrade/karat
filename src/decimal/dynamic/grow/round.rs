@@ -82,7 +82,6 @@ pub(crate) fn shift_growing_diff(
     return Ok(Growing::from_parts_raw(negative, used, out));
   }
 
-  // Reduction: drop = -diff > 0 decimal places.
   let drop = diff.unsigned_abs();
   if drop > u64::from(len) {
     let Some(m) = mode else {

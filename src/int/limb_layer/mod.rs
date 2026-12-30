@@ -4843,9 +4843,9 @@ macro_rules! limb_layer {
       }
     }
 
-    /// Computes `lhs * rhs` at `bits` bits under `mode` into disjoint `dst` (whose limbs at index
-    /// `*dst_dirty` and above are zero), using `lhs_dirty` as an upper bound on nonzero limbs of
-    /// unsigned `lhs` and `rest` for any signed copies and recursive product scratch when `FAST`
+    /// Computes `lhs * rhs` at `bits` bits under `mode` into disjoint `dst.0` (whose limbs at
+    /// index `*dst.1` and above are zero), using `lhs.1` as an upper bound on nonzero limbs of
+    /// unsigned `lhs.0` and `rest` for any signed copies and recursive product scratch when `FAST`
     /// is set.
     #[track_caller]
     fn product_fold_step_in<const N: usize, const SIGNED: bool, const FAST: bool>(
@@ -7405,7 +7405,7 @@ macro_rules! limb_layer {
       const BUDGET_LIMBS: usize = Self::BOUND;
       /// Whether the family can fall back to `PLAIN` thresholds in `LOCAL_LIMBS`.
       const HAS_PLAIN: bool = false;
-      /// Whether the family scales a sliding-window table capacity (`pow_mod_neg`).
+      /// Whether the family scales a sliding-window table capacity (`pow_mod_neg_at_with`).
       const TABLE: bool = false;
     }
 

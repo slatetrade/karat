@@ -166,7 +166,7 @@ pub(crate) fn gcd(a: &[u64], b: &[u64]) -> Result<(WorkBuf<u64>, usize), Dynamic
   Ok((u, u_used))
 }
 
-/// Factors a positive reduced denominator `b_red` into `2^i * 5^j`, returning
+/// Factors a positive reduced denominator `b[..used]` into `2^i * 5^j`, returning
 /// [`DynamicDecimalError::NonTerminating`] if any prime factor other than 2 or 5 remains.
 fn factor_denominator(
   mut b: WorkBuf<u64>,
