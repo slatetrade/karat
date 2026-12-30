@@ -229,8 +229,8 @@ where
 ///
 /// On `f32` and `f64`, call the trait's methods fully qualified, as in `BinaryFloat::max(&a, &b)`:
 /// a method call reaches the inherent method of the same name where std has one, and
-/// `a.maximum(&b)` and `a.minimum(&b)` raise the `unstable_name_collisions` lint while std's own
-/// are unstable.
+/// `a.maximum(&b)`, `a.minimum(&b)`, `a.to_int_checked()`, `a.to_int_saturating()` and
+/// `a.to_int_strict()` raise the `unstable_name_collisions` lint while std's own are unstable.
 ///
 /// ```
 /// use karat::{bf16, traits::BinaryFloat};
@@ -532,7 +532,7 @@ pub trait BinaryFloat:
   /// ([#159913](https://github.com/rust-lang/rust/issues/159913)).
   #[must_use]
   #[inline]
-  fn checked_to_int<I: IntFromFloat>(&self) -> Option<I> {
+  fn to_int_checked<I: IntFromFloat>(&self) -> Option<I> {
     convert::rounded(self.unpacked(Token::new()), RoundingMode::Down).ok()
   }
 
@@ -541,7 +541,7 @@ pub trait BinaryFloat:
   /// positive infinity, `MIN` below it and for negative infinity, and zero for a NaN.
   #[must_use]
   #[inline]
-  fn saturating_to_int<I: IntFromFloat>(&self) -> I {
+  fn to_int_saturating<I: IntFromFloat>(&self) -> I {
     convert::saturated(self.unpacked(Token::new()))
   }
 
@@ -551,12 +551,12 @@ pub trait BinaryFloat:
   ///
   /// Panics in every build, reporting the caller, if the value is a NaN or an infinity, or if the
   /// truncated value is outside the range of `I`, with the message of the native `to_int_strict`;
-  /// [`checked_to_int`](Self::checked_to_int) returns `None` instead.
+  /// [`to_int_checked`](Self::to_int_checked) returns `None` instead.
   #[must_use]
   #[inline]
   #[track_caller]
-  fn strict_to_int<I: IntFromFloat>(&self) -> I {
-    match self.checked_to_int() {
+  fn to_int_strict<I: IntFromFloat>(&self) -> I {
+    match self.to_int_checked() {
       Some(integer) => integer,
       None => strict_float(),
     }

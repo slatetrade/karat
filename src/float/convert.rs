@@ -331,8 +331,8 @@ where
   /// ([#159913](https://github.com/rust-lang/rust/issues/159913)).
   #[must_use]
   #[inline]
-  pub fn checked_to_int<I: IntFromFloat>(&self) -> Option<I> {
-    BinaryFloat::checked_to_int(self)
+  pub fn to_int_checked<I: IntFromFloat>(&self) -> Option<I> {
+    BinaryFloat::to_int_checked(self)
   }
 
   /// Converts the value, truncated toward zero, to the integer `I`, or to the bound of its range
@@ -340,8 +340,8 @@ where
   /// positive infinity, `MIN` below it and for negative infinity, and zero for a NaN.
   #[must_use]
   #[inline]
-  pub fn saturating_to_int<I: IntFromFloat>(&self) -> I {
-    BinaryFloat::saturating_to_int(self)
+  pub fn to_int_saturating<I: IntFromFloat>(&self) -> I {
+    BinaryFloat::to_int_saturating(self)
   }
 
   /// Converts the value, truncated toward zero, to the integer `I`.
@@ -350,12 +350,12 @@ where
   ///
   /// Panics in every build, reporting the caller, if the value is a NaN or an infinity, or if the
   /// truncated value is outside the range of `I`, with the message of the native `to_int_strict`;
-  /// [`checked_to_int`](Self::checked_to_int) returns `None` instead.
+  /// [`to_int_checked`](Self::to_int_checked) returns `None` instead.
   #[must_use]
   #[inline]
   #[track_caller]
-  pub fn strict_to_int<I: IntFromFloat>(&self) -> I {
-    BinaryFloat::strict_to_int(self)
+  pub fn to_int_strict<I: IntFromFloat>(&self) -> I {
+    BinaryFloat::to_int_strict(self)
   }
 }
 

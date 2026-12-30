@@ -311,9 +311,9 @@ mod word;
 /// as [`f80`](crate::f80) and its packed layout, it copies the bits, those of a signaling NaN and
 /// of an unsupported [`X87`] encoding included.
 ///
-/// `x.checked_to_int::<I>()`, `saturating_to_int` and `strict_to_int` truncate toward zero into a
-/// native integer, a [`Uint`](crate::Uint) or an [`Int`](crate::Int), as std's `to_int_*` methods
-/// do for `f32` and `f64`, still unstable
+/// `x.to_int_checked::<I>()`, `to_int_saturating` and `to_int_strict` truncate toward zero into a
+/// native integer, a [`Uint`](crate::Uint) or an [`Int`](crate::Int), as the native methods of
+/// these names do for `f32` and `f64`, still unstable
 /// ([#159913](https://github.com/rust-lang/rust/issues/159913)).
 ///
 /// `From` exists where every value converts exactly, in every storage of the `Float`:
@@ -781,9 +781,9 @@ mod word;
 /// assert_eq!(f32::from(x), 1003.0);
 ///
 /// // Into an integer, truncated toward zero.
-/// assert_eq!(x.checked_to_int::<i16>(), Some(1003));
-/// assert_eq!(x.checked_to_int::<u8>(), None);
-/// assert_eq!(x.saturating_to_int::<u8>(), 255);
+/// assert_eq!(x.to_int_checked::<i16>(), Some(1003));
+/// assert_eq!(x.to_int_checked::<u8>(), None);
+/// assert_eq!(x.to_int_saturating::<u8>(), 255);
 ///
 /// // The shortest digits that identify the value in its own format.
 /// assert_eq!(f16::from_f64(0.1).to_string(), "0.1");

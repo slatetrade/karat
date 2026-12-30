@@ -1676,25 +1676,25 @@ where
   for &bits in patterns {
     let val = F::<E, M, C, R>::from_bits(R::from_u128(bits));
     assert_eq!(
-      val.checked_to_int::<i32>(),
-      <F<E, M, C, R> as BinaryFloat>::checked_to_int::<i32>(&val)
+      val.to_int_checked::<i32>(),
+      <F<E, M, C, R> as BinaryFloat>::to_int_checked::<i32>(&val)
     );
     assert_eq!(
-      val.saturating_to_int::<i32>(),
-      <F<E, M, C, R> as BinaryFloat>::saturating_to_int::<i32>(&val)
+      val.to_int_saturating::<i32>(),
+      <F<E, M, C, R> as BinaryFloat>::to_int_saturating::<i32>(&val)
     );
     assert_eq!(
-      val.checked_to_int::<u128>(),
-      <F<E, M, C, R> as BinaryFloat>::checked_to_int::<u128>(&val)
+      val.to_int_checked::<u128>(),
+      <F<E, M, C, R> as BinaryFloat>::to_int_checked::<u128>(&val)
     );
     assert_eq!(
-      val.saturating_to_int::<u128>(),
-      <F<E, M, C, R> as BinaryFloat>::saturating_to_int::<u128>(&val)
+      val.to_int_saturating::<u128>(),
+      <F<E, M, C, R> as BinaryFloat>::to_int_saturating::<u128>(&val)
     );
-    if val.checked_to_int::<i32>().is_some() {
+    if val.to_int_checked::<i32>().is_some() {
       assert_eq!(
-        val.strict_to_int::<i32>(),
-        <F<E, M, C, R> as BinaryFloat>::strict_to_int::<i32>(&val)
+        val.to_int_strict::<i32>(),
+        <F<E, M, C, R> as BinaryFloat>::to_int_strict::<i32>(&val)
       );
     }
   }
