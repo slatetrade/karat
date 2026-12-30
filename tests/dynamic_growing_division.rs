@@ -1,4 +1,4 @@
-//! Integration tests for explicit-scale division (`div_round`, `checked_div`, `div_exact_at`)
+//! Integration tests for explicit-scale division (`div_round`, `checked_div_round`, `div_exact_at`)
 //! and adversarial multi-word unsigned division paths on [`DynamicDecimal<D, Growing>`].
 #![cfg(any(feature = "std", feature = "alloc"))]
 
@@ -279,7 +279,7 @@ fn wide_sparse_dense_above_16_words_against_bigint_and_fixed_parity() {
     z.div_round(&z, 0, RoundingMode::HalfEven),
     Err(DynamicDecimalError::DivisionByZero)
   );
-  assert_eq!(z.checked_div(&z, 0, RoundingMode::HalfEven), None);
+  assert_eq!(z.checked_div_round(&z, 0, RoundingMode::HalfEven), None);
   assert_eq!(
     z.div_exact_at(&z, 0),
     Err(DynamicDecimalError::DivisionByZero)

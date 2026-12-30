@@ -538,8 +538,13 @@ macro_rules! variable_scale_body {
     }
 
     #[inline]
-    fn checked_div(&self, rhs: &Self, scale: i32, mode: $crate::RoundingMode) -> Option<Self> {
-      Self::checked_div(self, rhs, scale, mode)
+    fn checked_div_round(
+      &self,
+      rhs: &Self,
+      scale: i32,
+      mode: $crate::RoundingMode,
+    ) -> Option<Self> {
+      Self::checked_div_round(self, rhs, scale, mode)
     }
 
     #[inline]

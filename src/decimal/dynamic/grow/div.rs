@@ -1,5 +1,5 @@
-//! Multi-word unsigned division and explicit-scale decimal division (`div_round`, `checked_div`,
-//! and `div_exact_at`) for [`DynamicDecimal<D, Growing>`].
+//! Multi-word unsigned division and explicit-scale decimal division (`div_round`,
+//! `checked_div_round`, and `div_exact_at`) for [`DynamicDecimal<D, Growing>`].
 
 use core::cmp::Ordering;
 
@@ -339,7 +339,7 @@ where
   /// Returns `Some(self / rhs)` rounded once to `scale` under `mode`, or `None` on failure.
   #[must_use]
   #[inline]
-  pub fn checked_div(&self, rhs: &Self, scale: i32, mode: RoundingMode) -> Option<Self> {
+  pub fn checked_div_round(&self, rhs: &Self, scale: i32, mode: RoundingMode) -> Option<Self> {
     self.div_round(rhs, scale, mode).ok()
   }
 

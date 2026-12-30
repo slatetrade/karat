@@ -1,4 +1,4 @@
-//! Division at an explicit scale (`div_round`, `checked_div`, and `div_exact_at`) and shared
+//! Division at an explicit scale (`div_round`, `checked_div_round`, and `div_exact_at`) and shared
 //! full-precision unsigned quotient kernels for [`DynamicDecimal`].
 
 use core::cmp::Ordering;
@@ -528,7 +528,7 @@ macro_rules! impl_native_div {
       /// Returns `Some(self / rhs)` rounded once to `scale` under `mode`, or `None` on failure.
       #[must_use]
       #[inline]
-      pub const fn checked_div(&self, rhs: &Self, scale: i32, mode: RoundingMode) -> Option<Self> {
+      pub const fn checked_div_round(&self, rhs: &Self, scale: i32, mode: RoundingMode) -> Option<Self> {
         match self.div_round(rhs, scale, mode) {
           Ok(value) => Some(value),
           Err(_) => None,
@@ -639,7 +639,7 @@ macro_rules! impl_fixed_div {
       /// Returns `Some(self / rhs)` rounded once to `scale` under `mode`, or `None` on failure.
       #[must_use]
       #[inline]
-      pub $($c)* fn checked_div(&self, rhs: &Self, scale: i32, mode: RoundingMode) -> Option<Self> {
+      pub $($c)* fn checked_div_round(&self, rhs: &Self, scale: i32, mode: RoundingMode) -> Option<Self> {
         row_op!(@ok [$($c)*], self.div_round(rhs, scale, mode))
       }
 

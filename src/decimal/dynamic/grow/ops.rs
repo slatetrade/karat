@@ -855,8 +855,8 @@ where
   }
 
   #[inline]
-  fn checked_div(&self, rhs: &Self, scale: i32, mode: RoundingMode) -> Option<Self> {
-    self.checked_div(rhs, scale, mode)
+  fn checked_div_round(&self, rhs: &Self, scale: i32, mode: RoundingMode) -> Option<Self> {
+    self.checked_div_round(rhs, scale, mode)
   }
 
   #[inline]

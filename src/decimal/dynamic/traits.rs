@@ -329,7 +329,7 @@ pub trait VariableScale:
 
   /// Returns `Some(self / rhs)` rounded once to `scale` under `mode`, or `None` on failure.
   #[must_use]
-  fn checked_div(&self, rhs: &Self, scale: i32, mode: RoundingMode) -> Option<Self>;
+  fn checked_div_round(&self, rhs: &Self, scale: i32, mode: RoundingMode) -> Option<Self>;
 
   /// Computes the exact quotient `self / rhs` at `scale` without rounding.
   ///
