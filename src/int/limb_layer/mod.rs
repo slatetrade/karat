@@ -2084,7 +2084,7 @@ macro_rules! limb_layer {
     /// Shifts `acc` in place: top-down for left shifts and bottom-up for right shifts in blocks of
     /// `64 / LIMB_BYTES` limbs read into a small local array before writing, so all reads precede
     /// writes regardless of shift distance. Up to `LINEAR_INLINE_BYTES`, delegates to the base
-    /// shift functions directly. Requires `amount < bits`.
+    /// shift functions directly. Requires `amount < bits`, or zero for both.
     #[inline]
     pub(crate) const fn shift_assign<const N: usize, const LEFT: bool>(
       acc: &mut [Limb; N],
@@ -2092,7 +2092,10 @@ macro_rules! limb_layer {
       bits: u32,
       signed: bool,
     ) {
-      debug_assert!(amount < bits, "shift amount must be below bit width");
+      debug_assert!(
+        amount < bits || (amount == 0 && bits == 0),
+        "shift amount must be below bit width"
+      );
       if const { N.saturating_mul(LIMB_BYTES) <= LINEAR_INLINE_BYTES } {
         if !signed {
           *acc = if LEFT {

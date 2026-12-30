@@ -5670,6 +5670,26 @@ macro_rules! limb_layer_tests {
       check::<3>();
     }
 
+    /// A zero-bit value shifts in place by zero in either direction and for either sign, staying
+    /// zero across both the inline and blocked paths.
+    #[test]
+    fn shift_assign_zero_bits_by_zero_stays_zero() {
+      fn check<const N: usize>() {
+        for signed in [false, true] {
+          let mut left = [0 as Limb; N];
+          shift_assign::<N, true>(&mut left, 0, 0, signed);
+          assert_eq!(left, [0 as Limb; N], "N={N} left signed={signed}");
+          let mut right = [0 as Limb; N];
+          shift_assign::<N, false>(&mut right, 0, 0, signed);
+          assert_eq!(right, [0 as Limb; N], "N={N} right signed={signed}");
+        }
+      }
+      check::<0>();
+      check::<1>();
+      check::<4>();
+      check::<64>();
+    }
+
     /// Checks the count of ones and the shifts of whole limbs on `p`, a pattern of `B * N` bits,
     /// against the bit model, at each amount of `shifts`.
     fn check_whole_limbs<const N: usize>(p: &[bool], shifts: &[u32]) {
