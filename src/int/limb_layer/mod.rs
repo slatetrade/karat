@@ -23910,9 +23910,64 @@ macro_rules! limb_layer {
       }
     }
 
+    /// Builds `N` full limbs from `chunks` in little-endian or big-endian byte order.
+    #[inline(always)]
+    const fn from_full_chunks<const N: usize>(
+      chunks: &[[u8; LIMB_BYTES]; N],
+      big_endian: bool,
+    ) -> [Limb; N] {
+      let mut out = [0; N];
+      read_full_chunks(&mut out, chunks, big_endian);
+      out
+    }
+
+    /// Builds `N` limbs from `chunks.len() < N` full chunks, an optional final partial limb `rem`,
+    /// and trailing copies of `fill`.
+    #[inline(always)]
+    const fn read_partial_bytes<const N: usize>(
+      chunks: &[[u8; LIMB_BYTES]],
+      rem: &[u8],
+      big_endian: bool,
+      fill: u8,
+    ) -> [Limb; N] {
+      let mut out = [Limb::from_le_bytes([fill; LIMB_BYTES]); N];
+      let count = chunks.len();
+      let mut i = 0;
+      if !big_endian {
+        while i < count {
+          out[i] = Limb::from_le_bytes(chunks[i]);
+          i += 1;
+        }
+        if !rem.is_empty() {
+          let mut buf = [fill; LIMB_BYTES];
+          let (head, _) = buf.split_at_mut(rem.len());
+          head.copy_from_slice(rem);
+          out[i] = Limb::from_le_bytes(buf);
+        }
+      } else {
+        while i < count {
+          out[i] = Limb::from_be_bytes(chunks[count - 1 - i]);
+          i += 1;
+        }
+        if !rem.is_empty() {
+          let mut buf = [fill; LIMB_BYTES];
+          let (_, tail) = buf.split_at_mut(LIMB_BYTES - rem.len());
+          tail.copy_from_slice(rem);
+          out[i] = Limb::from_be_bytes(buf);
+        }
+      }
+      out
+    }
+
     /// Writes the low `B * N` bits of the integer in `bytes`, least significant byte first, or
     /// most significant first if `big_endian`, extended beyond its bytes by copies of `fill`, into
     /// `out`, overwriting every limb.
+    #[cfg(any(
+      all(test, not(any(karat_test_integers, karat_test_floats))),
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
     #[inline]
     pub(crate) const fn read_bytes_into<const N: usize>(
       out: &mut [Limb; N],
@@ -23988,9 +24043,30 @@ macro_rules! limb_layer {
       big_endian: bool,
       fill: u8,
     ) -> [Limb; N] {
-      let mut out = [0; N];
-      read_bytes_into(&mut out, bytes, big_endian, fill);
-      out
+      let cap = N * LIMB_BYTES;
+      if !big_endian {
+        let src = match bytes.split_at_checked(cap) {
+          Some((head, _)) => head,
+          None => bytes,
+        };
+        let (chunks, rem) = src.as_chunks::<LIMB_BYTES>();
+        if let Some(full) = chunks.first_chunk::<N>() {
+          from_full_chunks(full, false)
+        } else {
+          read_partial_bytes(chunks, rem, false, fill)
+        }
+      } else {
+        let src = match bytes.len().checked_sub(cap) {
+          Some(start) => bytes.split_at(start).1,
+          None => bytes,
+        };
+        let (rem, chunks) = src.as_rchunks::<LIMB_BYTES>();
+        if let Some(full) = chunks.first_chunk::<N>() {
+          from_full_chunks(full, true)
+        } else {
+          read_partial_bytes(chunks, rem, true, fill)
+        }
+      }
     }
 
     /// The integer in `bytes`, least significant byte first, or most significant first if
@@ -24110,6 +24186,12 @@ macro_rules! limb_layer {
 
     /// Writes the low `B * N` bits of the integer in `limbs`, least significant limb first,
     /// extended beyond its limbs by copies of `fill`, into `out`, overwriting every limb.
+    #[cfg(any(
+      all(test, not(any(karat_test_integers, karat_test_floats))),
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
     #[inline]
     pub(crate) const fn read_limbs_into<const N: usize>(
       out: &mut [Limb; N],
@@ -24134,9 +24216,14 @@ macro_rules! limb_layer {
     /// for one in two's complement.
     #[inline]
     pub(crate) const fn read_limbs<const N: usize>(limbs: &[Limb], fill: Limb) -> [Limb; N] {
-      let mut out = [0; N];
-      read_limbs_into(&mut out, limbs, fill);
-      out
+      if let Some(head) = limbs.first_chunk::<N>() {
+        *head
+      } else {
+        let mut value = [fill; N];
+        let (head, _) = value.split_at_mut(limbs.len());
+        head.copy_from_slice(limbs);
+        value
+      }
     }
 
     /// The integer in `limbs`, least significant limb first, unsigned, as a value of `bits` bits,
