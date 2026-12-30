@@ -96,51 +96,45 @@ const fn binary_parts_u128(
   }
 }
 
-/// Computes exact wide `u32`-limb binary parts without allocating.
 #[cfg(any(
   feature = "std",
   feature = "alloc",
   all(feature = "triomphe", target_has_atomic = "ptr")
 ))]
-#[inline]
-const fn binary_parts_b32<const N: usize>(
-  op: BinaryOp,
-  signed: bool,
-  lhs: (&[u32; N], i32),
-  rhs: (&[u32; N], i32),
-  max_digits: u32,
-  max_mag: &[u32; N],
-) -> Result<([u32; N], i32), DynamicDecimalError> {
-  match op {
-    BinaryOp::Add => combine_b32::<N>(signed, lhs, rhs, false, max_digits, max_mag),
-    BinaryOp::Sub => combine_b32::<N>(signed, lhs, rhs, true, max_digits, max_mag),
-    BinaryOp::Mul => product_b32::<N>(signed, lhs, rhs, max_mag),
-    BinaryOp::Rem => try_rem_b32::<N>(signed, lhs, rhs, max_digits),
-  }
+macro_rules! impl_wide_ops_kernels {
+  ($limb:ident, $combine:ident, $product:ident, $try_rem:ident, $binary_parts:ident) => {
+    /// Computes exact wide-limb binary parts without allocating.
+    #[inline]
+    const fn $binary_parts<const N: usize>(
+      op: BinaryOp,
+      signed: bool,
+      lhs: (&[$limb; N], i32),
+      rhs: (&[$limb; N], i32),
+      max_digits: u32,
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      match op {
+        BinaryOp::Add => $combine::<N>(signed, lhs, rhs, false, max_digits, max_mag),
+        BinaryOp::Sub => $combine::<N>(signed, lhs, rhs, true, max_digits, max_mag),
+        BinaryOp::Mul => $product::<N>(signed, lhs, rhs, max_mag),
+        BinaryOp::Rem => $try_rem::<N>(signed, lhs, rhs, max_digits),
+      }
+    }
+  };
 }
 
-/// Computes exact wide `u64`-limb binary parts without allocating.
 #[cfg(any(
   feature = "std",
   feature = "alloc",
   all(feature = "triomphe", target_has_atomic = "ptr")
 ))]
-#[inline]
-const fn binary_parts_b64<const N: usize>(
-  op: BinaryOp,
-  signed: bool,
-  lhs: (&[u64; N], i32),
-  rhs: (&[u64; N], i32),
-  max_digits: u32,
-  max_mag: &[u64; N],
-) -> Result<([u64; N], i32), DynamicDecimalError> {
-  match op {
-    BinaryOp::Add => combine_b64::<N>(signed, lhs, rhs, false, max_digits, max_mag),
-    BinaryOp::Sub => combine_b64::<N>(signed, lhs, rhs, true, max_digits, max_mag),
-    BinaryOp::Mul => product_b64::<N>(signed, lhs, rhs, max_mag),
-    BinaryOp::Rem => try_rem_b64::<N>(signed, lhs, rhs, max_digits),
-  }
-}
+impl_wide_ops_kernels!(u32, combine_b32, product_b32, try_rem_b32, binary_parts_b32);
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+impl_wide_ops_kernels!(u64, combine_b64, product_b64, try_rem_b64, binary_parts_b64);
 
 /// Emits `Add`, `Sub`, `Mul`, `Rem`, their `*Assign` counterparts, signed `Neg`, and `Sum` for an
 /// inline (`Copy`) dynamic decimal row.

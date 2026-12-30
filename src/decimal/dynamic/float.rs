@@ -70,90 +70,6 @@ const fn finish_binary_u128(
   }
 }
 
-/// Finishes a wide `u32` limb-array binary float import from streamed decimal digits.
-const fn finish_binary_b32<const N: usize>(
-  bd: BinaryDigits,
-  buf: &[u8],
-  scale: i32,
-  mode: Option<RoundingMode>,
-  signed: bool,
-  max_mag: &[u32; N],
-) -> Result<([u32; N], i32), DynamicDecimalError> {
-  let mut mag = if bd.written == 0 {
-    [0_u32; N]
-  } else {
-    int::unsigned::b32::push_digits(&[0_u32; N], buf, 0, bd.written)
-  };
-  let trailing = bd.total_digits - bd.written;
-  if trailing > 0 && !int::unsigned::b32::is_zero(&mag) {
-    mag = match int::unsigned::b32::checked_mul_pow10(&mag, trailing as u32) {
-      Some(scaled) => scaled,
-      None => return Err(DynamicDecimalError::OutOfRange),
-    };
-  }
-  match mode {
-    None => {
-      if bd.lost {
-        return Err(DynamicDecimalError::Inexact);
-      }
-      match finish_b32(bd.negative, &mag, scale as i64, signed, max_mag) {
-        Ok((neg, checked_scale)) => Ok((pack_b32(neg, &mag), checked_scale)),
-        Err(err) => Err(err),
-      }
-    }
-    Some(rounding_mode) => increment_b32(
-      bd.negative,
-      (mag, bd.lost, bd.half),
-      rounding_mode,
-      signed,
-      max_mag,
-      scale as i64,
-    ),
-  }
-}
-
-/// Finishes a wide `u64` limb-array binary float import from streamed decimal digits.
-const fn finish_binary_b64<const N: usize>(
-  bd: BinaryDigits,
-  buf: &[u8],
-  scale: i32,
-  mode: Option<RoundingMode>,
-  signed: bool,
-  max_mag: &[u64; N],
-) -> Result<([u64; N], i32), DynamicDecimalError> {
-  let mut mag = if bd.written == 0 {
-    [0_u64; N]
-  } else {
-    int::unsigned::b64::push_digits(&[0_u64; N], buf, 0, bd.written)
-  };
-  let trailing = bd.total_digits - bd.written;
-  if trailing > 0 && !int::unsigned::b64::is_zero(&mag) {
-    mag = match int::unsigned::b64::checked_mul_pow10(&mag, trailing as u32) {
-      Some(scaled) => scaled,
-      None => return Err(DynamicDecimalError::OutOfRange),
-    };
-  }
-  match mode {
-    None => {
-      if bd.lost {
-        return Err(DynamicDecimalError::Inexact);
-      }
-      match finish_b64(bd.negative, &mag, scale as i64, signed, max_mag) {
-        Ok((neg, checked_scale)) => Ok((pack_b64(neg, &mag), checked_scale)),
-        Err(err) => Err(err),
-      }
-    }
-    Some(rounding_mode) => increment_b64(
-      bd.negative,
-      (mag, bd.lost, bd.half),
-      rounding_mode,
-      signed,
-      max_mag,
-      scale as i64,
-    ),
-  }
-}
-
 /// Converts finite `parts` into a validated `u128`-backed pair, either exact (`mode == None`) or
 /// rounded once to `scale` (`mode == Some(m)`).
 const fn read_float_u128(
@@ -178,71 +94,110 @@ const fn read_float_u128(
 /// Wide digit scratch buffer capacity covering up to 308 decimal digits.
 const CAP: usize = 308;
 
-/// Converts finite `parts` into a validated wide `u32` limb-array pair, either exact or rounded.
-const fn read_float_b32<const N: usize>(
-  parts: FloatParts<u128>,
-  scale: i32,
-  mode: Option<RoundingMode>,
-  max_digits: u32,
-  signed: bool,
-  max_mag: &[u32; N],
-) -> Result<([u32; N], i32), DynamicDecimalError> {
-  if parts.significand == 0 {
-    return Ok(([0_u32; N], scale));
-  }
-  let mut buf = [0_u8; CAP];
-  let bd = match read_binary_digits(parts, scale, max_digits, signed, &mut buf) {
-    Ok(bd) => bd,
-    Err(err) => return Err(err),
+macro_rules! impl_wide_float_kernels {
+  (
+    $limb:ident, $mod:ident, $finish:ident, $pack:ident, $increment:ident, $unpack_words:ident,
+    $finish_binary:ident, $read_float:ident, $shortest:ident
+  ) => {
+    /// Finishes a wide limb-array binary float import from streamed decimal digits.
+    const fn $finish_binary<const N: usize>(
+      bd: BinaryDigits,
+      buf: &[u8],
+      scale: i32,
+      mode: Option<RoundingMode>,
+      signed: bool,
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      let mut mag: [$limb; N] = if bd.written == 0 {
+        [0; N]
+      } else {
+        int::unsigned::$mod::push_digits(&[0; N], buf, 0, bd.written)
+      };
+      let trailing = bd.total_digits - bd.written;
+      if trailing > 0 && !int::unsigned::$mod::is_zero(&mag) {
+        mag = match int::unsigned::$mod::checked_mul_pow10(&mag, trailing as u32) {
+          Some(scaled) => scaled,
+          None => return Err(DynamicDecimalError::OutOfRange),
+        };
+      }
+      match mode {
+        None => {
+          if bd.lost {
+            return Err(DynamicDecimalError::Inexact);
+          }
+          match $finish(bd.negative, &mag, scale as i64, signed, max_mag) {
+            Ok((neg, checked_scale)) => Ok(($pack(neg, &mag), checked_scale)),
+            Err(err) => Err(err),
+          }
+        }
+        Some(rounding_mode) => $increment(
+          bd.negative,
+          (mag, bd.lost, bd.half),
+          rounding_mode,
+          signed,
+          max_mag,
+          scale as i64,
+        ),
+      }
+    }
+
+    /// Converts finite `parts` into a validated wide limb-array pair, either exact or rounded.
+    const fn $read_float<const N: usize>(
+      parts: FloatParts<u128>,
+      scale: i32,
+      mode: Option<RoundingMode>,
+      max_digits: u32,
+      signed: bool,
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      if parts.significand == 0 {
+        return Ok(([0; N], scale));
+      }
+      let mut buf = [0_u8; CAP];
+      let bd = match read_binary_digits(parts, scale, max_digits, signed, &mut buf) {
+        Ok(bd) => bd,
+        Err(err) => return Err(err),
+      };
+      $finish_binary(bd, &buf, scale, mode, signed, max_mag)
+    }
+
+    /// Imports a shortest `(negative, digits, scale)` tuple into a validated wide limb array.
+    #[inline]
+    const fn $shortest<const N: usize>(
+      negative: bool,
+      digits: u128,
+      scale: i32,
+      signed: bool,
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      let words = [digits as u64, (digits >> 64) as u64];
+      $unpack_words(negative, &words, scale, signed, max_mag)
+    }
   };
-  finish_binary_b32(bd, &buf, scale, mode, signed, max_mag)
 }
 
-/// Converts finite `parts` into a validated wide `u64` limb-array pair, either exact or rounded.
-const fn read_float_b64<const N: usize>(
-  parts: FloatParts<u128>,
-  scale: i32,
-  mode: Option<RoundingMode>,
-  max_digits: u32,
-  signed: bool,
-  max_mag: &[u64; N],
-) -> Result<([u64; N], i32), DynamicDecimalError> {
-  if parts.significand == 0 {
-    return Ok(([0_u64; N], scale));
-  }
-  let mut buf = [0_u8; CAP];
-  let bd = match read_binary_digits(parts, scale, max_digits, signed, &mut buf) {
-    Ok(bd) => bd,
-    Err(err) => return Err(err),
-  };
-  finish_binary_b64(bd, &buf, scale, mode, signed, max_mag)
-}
-
-/// Imports a shortest `(negative, digits, scale)` tuple into a validated wide `u32` limb array.
-#[inline]
-const fn shortest_b32<const N: usize>(
-  negative: bool,
-  digits: u128,
-  scale: i32,
-  signed: bool,
-  max_mag: &[u32; N],
-) -> Result<([u32; N], i32), DynamicDecimalError> {
-  let words = [digits as u64, (digits >> 64) as u64];
-  unpack_words_b32(negative, &words, scale, signed, max_mag)
-}
-
-/// Imports a shortest `(negative, digits, scale)` tuple into a validated wide `u64` limb array.
-#[inline]
-const fn shortest_b64<const N: usize>(
-  negative: bool,
-  digits: u128,
-  scale: i32,
-  signed: bool,
-  max_mag: &[u64; N],
-) -> Result<([u64; N], i32), DynamicDecimalError> {
-  let words = [digits as u64, (digits >> 64) as u64];
-  unpack_words_b64(negative, &words, scale, signed, max_mag)
-}
+impl_wide_float_kernels!(
+  u32,
+  b32,
+  finish_b32,
+  pack_b32,
+  increment_b32,
+  unpack_words_b32,
+  finish_binary_b32,
+  read_float_b32,
+  shortest_b32
+);
+impl_wide_float_kernels!(
+  u64,
+  b64,
+  finish_b64,
+  pack_b64,
+  increment_b64,
+  unpack_words_b64,
+  finish_binary_b64,
+  read_float_b64,
+  shortest_b64
+);
 
 macro_rules! impl_native_float {
   ($($sign:ident, $repr:ident, $bits:literal, $cap:ident;)+) => {$(

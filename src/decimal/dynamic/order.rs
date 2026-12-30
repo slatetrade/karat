@@ -126,185 +126,102 @@ const fn cmp_u128(
   }
 }
 
-/// Compares two nonzero `u32` limb magnitudes at distinct scales (`a_scale != b_scale`) in `N`
-/// limbs without widening.
-#[inline]
-const fn cmp_mag_b32<const N: usize>(
-  a_mag: &[u32; N],
-  a_scale: i32,
-  b_mag: &[u32; N],
-  b_scale: i32,
-  max_digits: u32,
-) -> Ordering {
-  if a_scale < b_scale {
-    let gap = (b_scale as i64 - a_scale as i64) as u64;
-    if gap >= max_digits as u64 {
-      return Ordering::Greater;
+macro_rules! impl_wide_order_kernels {
+  ($limb:ident, $mod:ident, $cmp_mag:ident, $cmp:ident) => {
+    /// Compares two nonzero limb magnitudes at distinct scales (`a_scale != b_scale`) in `N`
+    /// limbs without widening.
+    #[inline]
+    const fn $cmp_mag<const N: usize>(
+      a_mag: &[$limb; N],
+      a_scale: i32,
+      b_mag: &[$limb; N],
+      b_scale: i32,
+      max_digits: u32,
+    ) -> Ordering {
+      if a_scale < b_scale {
+        let gap = (b_scale as i64 - a_scale as i64) as u64;
+        if gap >= max_digits as u64 {
+          return Ordering::Greater;
+        }
+        match int::unsigned::$mod::checked_mul_pow10(a_mag, gap as u32) {
+          Some(scaled_a) => int::unsigned::$mod::cmp(&scaled_a, b_mag),
+          None => Ordering::Greater,
+        }
+      } else {
+        let gap = (a_scale as i64 - b_scale as i64) as u64;
+        if gap >= max_digits as u64 {
+          return Ordering::Less;
+        }
+        match int::unsigned::$mod::checked_mul_pow10(b_mag, gap as u32) {
+          Some(scaled_b) => int::unsigned::$mod::cmp(a_mag, &scaled_b),
+          None => Ordering::Less,
+        }
+      }
     }
-    match int::unsigned::b32::checked_mul_pow10(a_mag, gap as u32) {
-      Some(scaled_a) => int::unsigned::b32::cmp(&scaled_a, b_mag),
-      None => Ordering::Greater,
-    }
-  } else {
-    let gap = (a_scale as i64 - b_scale as i64) as u64;
-    if gap >= max_digits as u64 {
-      return Ordering::Less;
-    }
-    match int::unsigned::b32::checked_mul_pow10(b_mag, gap as u32) {
-      Some(scaled_b) => int::unsigned::b32::cmp(a_mag, &scaled_b),
-      None => Ordering::Less,
-    }
-  }
-}
 
-/// Compares two wide `u32` limb dynamic decimals by numeric value.
-#[inline]
-const fn cmp_b32<const N: usize>(
-  signed: bool,
-  a: &[u32; N],
-  a_scale: i32,
-  b: &[u32; N],
-  b_scale: i32,
-  max_digits: u32,
-) -> Ordering {
-  if a_scale == b_scale {
-    return if signed {
-      int::signed::b32::cmp(a, b)
-    } else {
-      int::unsigned::b32::cmp(a, b)
-    };
-  }
-  let a_zero = int::unsigned::b32::is_zero(a);
-  let b_zero = int::unsigned::b32::is_zero(b);
-  let a_neg = signed && !a_zero && int::signed::b32::is_negative(a);
-  let b_neg = signed && !b_zero && int::signed::b32::is_negative(b);
-  if a_zero && b_zero {
-    return Ordering::Equal;
-  }
-  if a_zero {
-    return if b_neg {
-      Ordering::Greater
-    } else {
-      Ordering::Less
-    };
-  }
-  if b_zero {
-    return if a_neg {
-      Ordering::Less
-    } else {
-      Ordering::Greater
-    };
-  }
-  if a_neg != b_neg {
-    return if a_neg {
-      Ordering::Less
-    } else {
-      Ordering::Greater
-    };
-  }
-  let mag_ord = if a_neg {
-    let a_mag = int::signed::b32::unsigned_abs(a);
-    let b_mag = int::signed::b32::unsigned_abs(b);
-    cmp_mag_b32(&a_mag, a_scale, &b_mag, b_scale, max_digits)
-  } else {
-    cmp_mag_b32(a, a_scale, b, b_scale, max_digits)
+    /// Compares two wide limb dynamic decimals by numeric value.
+    #[inline]
+    const fn $cmp<const N: usize>(
+      signed: bool,
+      a: &[$limb; N],
+      a_scale: i32,
+      b: &[$limb; N],
+      b_scale: i32,
+      max_digits: u32,
+    ) -> Ordering {
+      if a_scale == b_scale {
+        return if signed {
+          int::signed::$mod::cmp(a, b)
+        } else {
+          int::unsigned::$mod::cmp(a, b)
+        };
+      }
+      let a_zero = int::unsigned::$mod::is_zero(a);
+      let b_zero = int::unsigned::$mod::is_zero(b);
+      let a_neg = signed && !a_zero && int::signed::$mod::is_negative(a);
+      let b_neg = signed && !b_zero && int::signed::$mod::is_negative(b);
+      if a_zero && b_zero {
+        return Ordering::Equal;
+      }
+      if a_zero {
+        return if b_neg {
+          Ordering::Greater
+        } else {
+          Ordering::Less
+        };
+      }
+      if b_zero {
+        return if a_neg {
+          Ordering::Less
+        } else {
+          Ordering::Greater
+        };
+      }
+      if a_neg != b_neg {
+        return if a_neg {
+          Ordering::Less
+        } else {
+          Ordering::Greater
+        };
+      }
+      let mag_ord = if a_neg {
+        let a_mag = int::signed::$mod::unsigned_abs(a);
+        let b_mag = int::signed::$mod::unsigned_abs(b);
+        $cmp_mag(&a_mag, a_scale, &b_mag, b_scale, max_digits)
+      } else {
+        $cmp_mag(a, a_scale, b, b_scale, max_digits)
+      };
+      if a_neg {
+        reverse_ordering(mag_ord)
+      } else {
+        mag_ord
+      }
+    }
   };
-  if a_neg {
-    reverse_ordering(mag_ord)
-  } else {
-    mag_ord
-  }
 }
 
-/// Compares two nonzero `u64` limb magnitudes at distinct scales (`a_scale != b_scale`) in `N`
-/// limbs without widening.
-#[inline]
-const fn cmp_mag_b64<const N: usize>(
-  a_mag: &[u64; N],
-  a_scale: i32,
-  b_mag: &[u64; N],
-  b_scale: i32,
-  max_digits: u32,
-) -> Ordering {
-  if a_scale < b_scale {
-    let gap = (b_scale as i64 - a_scale as i64) as u64;
-    if gap >= max_digits as u64 {
-      return Ordering::Greater;
-    }
-    match int::unsigned::b64::checked_mul_pow10(a_mag, gap as u32) {
-      Some(scaled_a) => int::unsigned::b64::cmp(&scaled_a, b_mag),
-      None => Ordering::Greater,
-    }
-  } else {
-    let gap = (a_scale as i64 - b_scale as i64) as u64;
-    if gap >= max_digits as u64 {
-      return Ordering::Less;
-    }
-    match int::unsigned::b64::checked_mul_pow10(b_mag, gap as u32) {
-      Some(scaled_b) => int::unsigned::b64::cmp(a_mag, &scaled_b),
-      None => Ordering::Less,
-    }
-  }
-}
-
-/// Compares two wide `u64` limb dynamic decimals by numeric value.
-#[inline]
-const fn cmp_b64<const N: usize>(
-  signed: bool,
-  a: &[u64; N],
-  a_scale: i32,
-  b: &[u64; N],
-  b_scale: i32,
-  max_digits: u32,
-) -> Ordering {
-  if a_scale == b_scale {
-    return if signed {
-      int::signed::b64::cmp(a, b)
-    } else {
-      int::unsigned::b64::cmp(a, b)
-    };
-  }
-  let a_zero = int::unsigned::b64::is_zero(a);
-  let b_zero = int::unsigned::b64::is_zero(b);
-  let a_neg = signed && !a_zero && int::signed::b64::is_negative(a);
-  let b_neg = signed && !b_zero && int::signed::b64::is_negative(b);
-  if a_zero && b_zero {
-    return Ordering::Equal;
-  }
-  if a_zero {
-    return if b_neg {
-      Ordering::Greater
-    } else {
-      Ordering::Less
-    };
-  }
-  if b_zero {
-    return if a_neg {
-      Ordering::Less
-    } else {
-      Ordering::Greater
-    };
-  }
-  if a_neg != b_neg {
-    return if a_neg {
-      Ordering::Less
-    } else {
-      Ordering::Greater
-    };
-  }
-  let mag_ord = if a_neg {
-    let a_mag = int::signed::b64::unsigned_abs(a);
-    let b_mag = int::signed::b64::unsigned_abs(b);
-    cmp_mag_b64(&a_mag, a_scale, &b_mag, b_scale, max_digits)
-  } else {
-    cmp_mag_b64(a, a_scale, b, b_scale, max_digits)
-  };
-  if a_neg {
-    reverse_ordering(mag_ord)
-  } else {
-    mag_ord
-  }
-}
+impl_wide_order_kernels!(u32, b32, cmp_mag_b32, cmp_b32);
+impl_wide_order_kernels!(u64, b64, cmp_mag_b64, cmp_b64);
 
 /// Feeds the canonical zero tag to `state`.
 #[inline]

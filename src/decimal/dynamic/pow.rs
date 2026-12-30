@@ -69,149 +69,100 @@ const fn power_u128(
   finish_u128(result_neg, acc, target_scale, signed, max_mag)
 }
 
-/// Checked bounded magnitude product in `N` `u32` limbs.
-#[inline]
-const fn mul_bounded_b32<const N: usize>(
-  a: &[u32; N],
-  b: &[u32; N],
-  max_mag: &[u32; N],
-) -> Result<[u32; N], DynamicDecimalError> {
-  let (low, high) = int::unsigned::b32::widening_mul(a, b);
-  if !int::unsigned::b32::is_zero(&high) || !int::unsigned::b32::le(&low, max_mag) {
-    return Err(DynamicDecimalError::OutOfRange);
-  }
-  Ok(low)
-}
+macro_rules! impl_wide_pow_kernels {
+  ($limb:ident, $mod:ident, $finish:ident, $pack:ident, $unit:ident, $mul_bounded:ident, $power:ident) => {
+    /// Checked bounded magnitude product in `N` limbs.
+    #[inline]
+    const fn $mul_bounded<const N: usize>(
+      a: &[$limb; N],
+      b: &[$limb; N],
+      max_mag: &[$limb; N],
+    ) -> Result<[$limb; N], DynamicDecimalError> {
+      let (low, high) = int::unsigned::$mod::widening_mul(a, b);
+      if !int::unsigned::$mod::is_zero(&high) || !int::unsigned::$mod::le(&low, max_mag) {
+        return Err(DynamicDecimalError::OutOfRange);
+      }
+      Ok(low)
+    }
 
-/// Exact nonnegative integer power for wide `u32` limb storages.
-#[inline]
-const fn power_b32<const N: usize>(
-  signed: bool,
-  limbs: &[u32; N],
-  scale: i32,
-  exponent: u32,
-  max_mag: &[u32; N],
-) -> Result<([u32; N], i32), DynamicDecimalError> {
-  if exponent == 0 {
-    return Ok((unit_u32::<N>(), 0));
-  }
-  let target_scale = (scale as i64) * (exponent as i64);
-  if target_scale < i32::MIN as i64 || target_scale > i32::MAX as i64 {
-    return Err(DynamicDecimalError::ScaleOutOfRange);
-  }
-  if int::unsigned::b32::is_zero(limbs) {
-    return Ok(([0; N], target_scale as i32));
-  }
-  let neg = signed && int::signed::b32::is_negative(limbs);
-  let mag = if neg {
-    int::signed::b32::unsigned_abs(limbs)
-  } else {
-    *limbs
-  };
-  let result_neg = neg && (exponent & 1) != 0;
-  if exponent == 1 {
-    return Ok((*limbs, scale));
-  }
-  let one = unit_u32::<N>();
-  if matches!(int::unsigned::b32::cmp(&mag, &one), Ordering::Equal) {
-    return Ok((pack_b32(result_neg, &one), target_scale as i32));
-  }
-  let mut acc = one;
-  let mut base = mag;
-  let mut exp = exponent;
-  loop {
-    if (exp & 1) != 0 {
-      match mul_bounded_b32(&acc, &base, max_mag) {
-        Ok(next) => acc = next,
-        Err(err) => return Err(err),
+    /// Exact nonnegative integer power for wide limb storages.
+    #[inline]
+    const fn $power<const N: usize>(
+      signed: bool,
+      limbs: &[$limb; N],
+      scale: i32,
+      exponent: u32,
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      if exponent == 0 {
+        return Ok(($unit::<N>(), 0));
+      }
+      let target_scale = (scale as i64) * (exponent as i64);
+      if target_scale < i32::MIN as i64 || target_scale > i32::MAX as i64 {
+        return Err(DynamicDecimalError::ScaleOutOfRange);
+      }
+      if int::unsigned::$mod::is_zero(limbs) {
+        return Ok(([0; N], target_scale as i32));
+      }
+      let neg = signed && int::signed::$mod::is_negative(limbs);
+      let mag = if neg {
+        int::signed::$mod::unsigned_abs(limbs)
+      } else {
+        *limbs
+      };
+      let result_neg = neg && (exponent & 1) != 0;
+      if exponent == 1 {
+        return Ok((*limbs, scale));
+      }
+      let one = $unit::<N>();
+      if matches!(int::unsigned::$mod::cmp(&mag, &one), Ordering::Equal) {
+        return Ok(($pack(result_neg, &one), target_scale as i32));
+      }
+      let mut acc = one;
+      let mut base = mag;
+      let mut exp = exponent;
+      loop {
+        if (exp & 1) != 0 {
+          match $mul_bounded(&acc, &base, max_mag) {
+            Ok(next) => acc = next,
+            Err(err) => return Err(err),
+          }
+        }
+        exp >>= 1;
+        if exp == 0 {
+          break;
+        }
+        match $mul_bounded(&base, &base, max_mag) {
+          Ok(next) => base = next,
+          Err(err) => return Err(err),
+        }
+      }
+      match $finish(result_neg, &acc, target_scale, signed, max_mag) {
+        Ok((n, out_scale)) => Ok(($pack(n, &acc), out_scale)),
+        Err(err) => Err(err),
       }
     }
-    exp >>= 1;
-    if exp == 0 {
-      break;
-    }
-    match mul_bounded_b32(&base, &base, max_mag) {
-      Ok(next) => base = next,
-      Err(err) => return Err(err),
-    }
-  }
-  match finish_b32(result_neg, &acc, target_scale, signed, max_mag) {
-    Ok((n, out_scale)) => Ok((pack_b32(n, &acc), out_scale)),
-    Err(err) => Err(err),
-  }
-}
-
-/// Checked bounded magnitude product in `N` `u64` limbs.
-#[inline]
-const fn mul_bounded_b64<const N: usize>(
-  a: &[u64; N],
-  b: &[u64; N],
-  max_mag: &[u64; N],
-) -> Result<[u64; N], DynamicDecimalError> {
-  let (low, high) = int::unsigned::b64::widening_mul(a, b);
-  if !int::unsigned::b64::is_zero(&high) || !int::unsigned::b64::le(&low, max_mag) {
-    return Err(DynamicDecimalError::OutOfRange);
-  }
-  Ok(low)
-}
-
-/// Exact nonnegative integer power for wide `u64` limb storages.
-#[inline]
-const fn power_b64<const N: usize>(
-  signed: bool,
-  limbs: &[u64; N],
-  scale: i32,
-  exponent: u32,
-  max_mag: &[u64; N],
-) -> Result<([u64; N], i32), DynamicDecimalError> {
-  if exponent == 0 {
-    return Ok((unit_u64::<N>(), 0));
-  }
-  let target_scale = (scale as i64) * (exponent as i64);
-  if target_scale < i32::MIN as i64 || target_scale > i32::MAX as i64 {
-    return Err(DynamicDecimalError::ScaleOutOfRange);
-  }
-  if int::unsigned::b64::is_zero(limbs) {
-    return Ok(([0; N], target_scale as i32));
-  }
-  let neg = signed && int::signed::b64::is_negative(limbs);
-  let mag = if neg {
-    int::signed::b64::unsigned_abs(limbs)
-  } else {
-    *limbs
   };
-  let result_neg = neg && (exponent & 1) != 0;
-  if exponent == 1 {
-    return Ok((*limbs, scale));
-  }
-  let one = unit_u64::<N>();
-  if matches!(int::unsigned::b64::cmp(&mag, &one), Ordering::Equal) {
-    return Ok((pack_b64(result_neg, &one), target_scale as i32));
-  }
-  let mut acc = one;
-  let mut base = mag;
-  let mut exp = exponent;
-  loop {
-    if (exp & 1) != 0 {
-      match mul_bounded_b64(&acc, &base, max_mag) {
-        Ok(next) => acc = next,
-        Err(err) => return Err(err),
-      }
-    }
-    exp >>= 1;
-    if exp == 0 {
-      break;
-    }
-    match mul_bounded_b64(&base, &base, max_mag) {
-      Ok(next) => base = next,
-      Err(err) => return Err(err),
-    }
-  }
-  match finish_b64(result_neg, &acc, target_scale, signed, max_mag) {
-    Ok((n, out_scale)) => Ok((pack_b64(n, &acc), out_scale)),
-    Err(err) => Err(err),
-  }
 }
+
+impl_wide_pow_kernels!(
+  u32,
+  b32,
+  finish_b32,
+  pack_b32,
+  unit_u32,
+  mul_bounded_b32,
+  power_b32
+);
+impl_wide_pow_kernels!(
+  u64,
+  b64,
+  finish_b64,
+  pack_b64,
+  unit_u64,
+  mul_bounded_b64,
+  power_b64
+);
 
 macro_rules! impl_native_pow {
   ($($sign:ident, $repr:ident, $bits:literal, $cap:ident;)+) => {$(

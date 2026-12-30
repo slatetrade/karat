@@ -41,38 +41,6 @@ const fn order_ratio_u128(a: u128, b: u128) -> i64 {
   if smaller { f - 1 } else { f }
 }
 
-/// Returns `floor(log10(a / b))` for nonzero wide `u32` limb magnitudes `< 10^DIGITS`.
-#[inline]
-const fn order_ratio_b32<const N: usize>(a: &[u32; N], b: &[u32; N]) -> i64 {
-  let len_a = count_digits_b32::<N>(a) as i64;
-  let len_b = count_digits_b32::<N>(b) as i64;
-  let f = len_a - len_b;
-  let smaller = if f >= 0 {
-    let scaled = int::unsigned::b32::mul_pow10(b, f as u32);
-    matches!(int::unsigned::b32::cmp(a, &scaled), Ordering::Less)
-  } else {
-    let scaled = int::unsigned::b32::mul_pow10(a, (-f) as u32);
-    matches!(int::unsigned::b32::cmp(&scaled, b), Ordering::Less)
-  };
-  if smaller { f - 1 } else { f }
-}
-
-/// Returns `floor(log10(a / b))` for nonzero wide `u64` limb magnitudes `< 10^DIGITS`.
-#[inline]
-const fn order_ratio_b64<const N: usize>(a: &[u64; N], b: &[u64; N]) -> i64 {
-  let len_a = count_digits_b64::<N>(a) as i64;
-  let len_b = count_digits_b64::<N>(b) as i64;
-  let f = len_a - len_b;
-  let smaller = if f >= 0 {
-    let scaled = int::unsigned::b64::mul_pow10(b, f as u32);
-    matches!(int::unsigned::b64::cmp(a, &scaled), Ordering::Less)
-  } else {
-    let scaled = int::unsigned::b64::mul_pow10(a, (-f) as u32);
-    matches!(int::unsigned::b64::cmp(&scaled, b), Ordering::Less)
-  };
-  if smaller { f - 1 } else { f }
-}
-
 /// Significant-digit division for `u128`-backed storages.
 #[inline]
 const fn div_sig_u128(
@@ -112,115 +80,104 @@ const fn div_sig_u128(
   finish_u128(neg, q, target_scale, signed, max_mag)
 }
 
-/// Significant-digit division for wide `u32` limb storages.
-#[inline]
-const fn div_sig_b32<const N: usize>(
-  signed: bool,
-  lhs: (&[u32; N], i32),
-  rhs: (&[u32; N], i32),
-  digits: NonZeroU32,
-  mode: RoundingMode,
-  max_digits: u32,
-  max_mag: &[u32; N],
-) -> Result<([u32; N], i32), DynamicDecimalError> {
-  let (a_limbs, a_scale) = lhs;
-  let (b_limbs, b_scale) = rhs;
-  if int::unsigned::b32::is_zero(b_limbs) {
-    return Err(DynamicDecimalError::DivisionByZero);
-  }
-  let p = digits.get();
-  if p > max_digits {
-    return Err(DynamicDecimalError::OutOfRange);
-  }
-  if int::unsigned::b32::is_zero(a_limbs) {
-    return Ok(([0; N], 0));
-  }
-  let a_neg = signed && int::signed::b32::is_negative(a_limbs);
-  let a_mag = if a_neg {
-    int::signed::b32::unsigned_abs(a_limbs)
-  } else {
-    *a_limbs
+macro_rules! impl_wide_sig_kernels {
+  (
+    $limb:ident, $mod:ident, $count_digits:ident, $quotient_raw:ident,
+    $finish:ident, $pack:ident, $order_ratio:ident, $div_sig:ident
+  ) => {
+    /// Returns `floor(log10(a / b))` for nonzero wide limb magnitudes `< 10^DIGITS`.
+    #[inline]
+    const fn $order_ratio<const N: usize>(a: &[$limb; N], b: &[$limb; N]) -> i64 {
+      let len_a = $count_digits::<N>(a) as i64;
+      let len_b = $count_digits::<N>(b) as i64;
+      let f = len_a - len_b;
+      let smaller = if f >= 0 {
+        let scaled = int::unsigned::$mod::mul_pow10(b, f as u32);
+        matches!(int::unsigned::$mod::cmp(a, &scaled), Ordering::Less)
+      } else {
+        let scaled = int::unsigned::$mod::mul_pow10(a, (-f) as u32);
+        matches!(int::unsigned::$mod::cmp(&scaled, b), Ordering::Less)
+      };
+      if smaller { f - 1 } else { f }
+    }
+
+    /// Significant-digit division for wide limb storages.
+    #[inline]
+    const fn $div_sig<const N: usize>(
+      signed: bool,
+      lhs: (&[$limb; N], i32),
+      rhs: (&[$limb; N], i32),
+      digits: NonZeroU32,
+      mode: RoundingMode,
+      max_digits: u32,
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      let (a_limbs, a_scale) = lhs;
+      let (b_limbs, b_scale) = rhs;
+      if int::unsigned::$mod::is_zero(b_limbs) {
+        return Err(DynamicDecimalError::DivisionByZero);
+      }
+      let p = digits.get();
+      if p > max_digits {
+        return Err(DynamicDecimalError::OutOfRange);
+      }
+      if int::unsigned::$mod::is_zero(a_limbs) {
+        return Ok(([0; N], 0));
+      }
+      let a_neg = signed && int::signed::$mod::is_negative(a_limbs);
+      let a_mag = if a_neg {
+        int::signed::$mod::unsigned_abs(a_limbs)
+      } else {
+        *a_limbs
+      };
+      let b_neg = signed && int::signed::$mod::is_negative(b_limbs);
+      let b_mag = if b_neg {
+        int::signed::$mod::unsigned_abs(b_limbs)
+      } else {
+        *b_limbs
+      };
+      let neg = a_neg ^ b_neg;
+      let order = $order_ratio::<N>(&a_mag, &b_mag);
+      let k = p as i64 - 1 - order;
+      let mut target_scale = a_scale as i64 - b_scale as i64 + k;
+      let mut q =
+        match $quotient_raw::<N>(neg, (&a_mag, &b_mag), k, Some(mode), max_digits, max_mag) {
+          Ok(v) => v,
+          Err(err) => return Err(err),
+        };
+      let ten_p = int::unsigned::$mod::pow10::<N>(p);
+      if matches!(int::unsigned::$mod::cmp(&q, &ten_p), Ordering::Equal) {
+        q = int::unsigned::$mod::pow10::<N>(p - 1);
+        target_scale -= 1;
+      }
+      match $finish(neg, &q, target_scale, signed, max_mag) {
+        Ok((out_neg, out_scale)) => Ok(($pack(out_neg, &q), out_scale)),
+        Err(err) => Err(err),
+      }
+    }
   };
-  let b_neg = signed && int::signed::b32::is_negative(b_limbs);
-  let b_mag = if b_neg {
-    int::signed::b32::unsigned_abs(b_limbs)
-  } else {
-    *b_limbs
-  };
-  let neg = a_neg ^ b_neg;
-  let order = order_ratio_b32::<N>(&a_mag, &b_mag);
-  let k = p as i64 - 1 - order;
-  let mut target_scale = a_scale as i64 - b_scale as i64 + k;
-  let mut q = match quotient_raw_b32::<N>(neg, (&a_mag, &b_mag), k, Some(mode), max_digits, max_mag)
-  {
-    Ok(v) => v,
-    Err(err) => return Err(err),
-  };
-  let ten_p = int::unsigned::b32::pow10::<N>(p);
-  if matches!(int::unsigned::b32::cmp(&q, &ten_p), Ordering::Equal) {
-    q = int::unsigned::b32::pow10::<N>(p - 1);
-    target_scale -= 1;
-  }
-  match finish_b32(neg, &q, target_scale, signed, max_mag) {
-    Ok((out_neg, out_scale)) => Ok((pack_b32(out_neg, &q), out_scale)),
-    Err(err) => Err(err),
-  }
 }
 
-/// Significant-digit division for wide `u64` limb storages.
-#[inline]
-const fn div_sig_b64<const N: usize>(
-  signed: bool,
-  lhs: (&[u64; N], i32),
-  rhs: (&[u64; N], i32),
-  digits: NonZeroU32,
-  mode: RoundingMode,
-  max_digits: u32,
-  max_mag: &[u64; N],
-) -> Result<([u64; N], i32), DynamicDecimalError> {
-  let (a_limbs, a_scale) = lhs;
-  let (b_limbs, b_scale) = rhs;
-  if int::unsigned::b64::is_zero(b_limbs) {
-    return Err(DynamicDecimalError::DivisionByZero);
-  }
-  let p = digits.get();
-  if p > max_digits {
-    return Err(DynamicDecimalError::OutOfRange);
-  }
-  if int::unsigned::b64::is_zero(a_limbs) {
-    return Ok(([0; N], 0));
-  }
-  let a_neg = signed && int::signed::b64::is_negative(a_limbs);
-  let a_mag = if a_neg {
-    int::signed::b64::unsigned_abs(a_limbs)
-  } else {
-    *a_limbs
-  };
-  let b_neg = signed && int::signed::b64::is_negative(b_limbs);
-  let b_mag = if b_neg {
-    int::signed::b64::unsigned_abs(b_limbs)
-  } else {
-    *b_limbs
-  };
-  let neg = a_neg ^ b_neg;
-  let order = order_ratio_b64::<N>(&a_mag, &b_mag);
-  let k = p as i64 - 1 - order;
-  let mut target_scale = a_scale as i64 - b_scale as i64 + k;
-  let mut q = match quotient_raw_b64::<N>(neg, (&a_mag, &b_mag), k, Some(mode), max_digits, max_mag)
-  {
-    Ok(v) => v,
-    Err(err) => return Err(err),
-  };
-  let ten_p = int::unsigned::b64::pow10::<N>(p);
-  if matches!(int::unsigned::b64::cmp(&q, &ten_p), Ordering::Equal) {
-    q = int::unsigned::b64::pow10::<N>(p - 1);
-    target_scale -= 1;
-  }
-  match finish_b64(neg, &q, target_scale, signed, max_mag) {
-    Ok((out_neg, out_scale)) => Ok((pack_b64(out_neg, &q), out_scale)),
-    Err(err) => Err(err),
-  }
-}
+impl_wide_sig_kernels!(
+  u32,
+  b32,
+  count_digits_b32,
+  quotient_raw_b32,
+  finish_b32,
+  pack_b32,
+  order_ratio_b32,
+  div_sig_b32
+);
+impl_wide_sig_kernels!(
+  u64,
+  b64,
+  count_digits_b64,
+  quotient_raw_b64,
+  finish_b64,
+  pack_b64,
+  order_ratio_b64,
+  div_sig_b64
+);
 
 macro_rules! impl_native_sig {
   ($($sign:ident, $repr:ident, $bits:literal, $cap:ident;)+) => {$(

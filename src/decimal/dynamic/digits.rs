@@ -286,34 +286,6 @@ const fn significant_digits_u128(mag: u128, max_digits: u32) -> u32 {
   total - dropped
 }
 
-/// Counts significant digits (excluding trailing zeros; zero has 1) for a `u32` limb magnitude.
-#[inline]
-const fn significant_digits_b32<const N: usize>(mag: &[u32; N], max_digits: u32) -> u32 {
-  if int::unsigned::b32::is_zero(mag) {
-    return 1;
-  }
-  let total = count_digits_b32::<N>(mag);
-  if (mag[0] & 1) != 0 || !divisible_by_5_b32(mag) {
-    return total;
-  }
-  let (_, dropped) = strip_b32(*mag, max_digits);
-  total - dropped
-}
-
-/// Counts significant digits (excluding trailing zeros; zero has 1) for a `u64` limb magnitude.
-#[inline]
-const fn significant_digits_b64<const N: usize>(mag: &[u64; N], max_digits: u32) -> u32 {
-  if int::unsigned::b64::is_zero(mag) {
-    return 1;
-  }
-  let total = count_digits_b64::<N>(mag);
-  if (mag[0] & 1) != 0 || !divisible_by_5_b64(mag) {
-    return total;
-  }
-  let (_, dropped) = strip_b64(*mag, max_digits);
-  total - dropped
-}
-
 /// Returns `true` iff `mag * 10^(-scale)` has no nonzero fractional digits.
 #[inline]
 const fn is_integer_u128(mag: u128, scale: i32, max_digits: u32) -> bool {
@@ -325,38 +297,6 @@ const fn is_integer_u128(mag: u128, scale: i32, max_digits: u32) -> bool {
     return false;
   }
   strip_u128(mag, need).1 == need
-}
-
-/// Returns `true` iff `mag * 10^(-scale)` has no nonzero fractional digits (`u32` limbs).
-#[inline]
-const fn is_integer_b32<const N: usize>(mag: &[u32; N], scale: i32, max_digits: u32) -> bool {
-  if scale <= 0 || int::unsigned::b32::is_zero(mag) {
-    return true;
-  }
-  let need = scale as u32;
-  if need >= max_digits {
-    return false;
-  }
-  if (mag[0] & 1) != 0 || !divisible_by_5_b32(mag) {
-    return false;
-  }
-  strip_b32(*mag, need).1 == need
-}
-
-/// Returns `true` iff `mag * 10^(-scale)` has no nonzero fractional digits (`u64` limbs).
-#[inline]
-const fn is_integer_b64<const N: usize>(mag: &[u64; N], scale: i32, max_digits: u32) -> bool {
-  if scale <= 0 || int::unsigned::b64::is_zero(mag) {
-    return true;
-  }
-  let need = scale as u32;
-  if need >= max_digits {
-    return false;
-  }
-  if (mag[0] & 1) != 0 || !divisible_by_5_b64(mag) {
-    return false;
-  }
-  strip_b64(*mag, need).1 == need
 }
 
 /// Normalizes `(negative, mag, scale)` by stripping trailing zeros down to `i32::MIN`, mapping
@@ -371,49 +311,88 @@ const fn normalize_u128(negative: bool, mag: u128, scale: i32) -> (bool, u128, i
   (negative, stripped, new_scale)
 }
 
-/// Normalizes a wide `u32` limb array by stripping trailing zeros down to `i32::MIN`, mapping
-/// every zero to `([0; N], 0)`.
-#[inline]
-const fn normalize_b32<const N: usize>(
-  signed: bool,
-  limbs: &[u32; N],
-  scale: i32,
-) -> ([u32; N], i32) {
-  if int::unsigned::b32::is_zero(limbs) {
-    return ([0; N], 0);
-  }
-  let negative = signed && int::signed::b32::is_negative(limbs);
-  let mag = if negative {
-    int::signed::b32::unsigned_abs(limbs)
-  } else {
-    *limbs
+macro_rules! impl_wide_digits_kernels {
+  (
+    $limb:ident, $mod:ident,
+    $count_digits:ident, $divisible_by_5:ident, $strip:ident, $pack:ident,
+    $significant_digits:ident, $is_integer:ident, $normalize:ident
+  ) => {
+    /// Counts significant digits (excluding trailing zeros; zero has 1) for a limb magnitude.
+    #[inline]
+    const fn $significant_digits<const N: usize>(mag: &[$limb; N], max_digits: u32) -> u32 {
+      if int::unsigned::$mod::is_zero(mag) {
+        return 1;
+      }
+      let total = $count_digits::<N>(mag);
+      if (mag[0] & 1) != 0 || !$divisible_by_5(mag) {
+        return total;
+      }
+      let (_, dropped) = $strip(*mag, max_digits);
+      total - dropped
+    }
+
+    /// Returns `true` iff `mag * 10^(-scale)` has no nonzero fractional digits.
+    #[inline]
+    const fn $is_integer<const N: usize>(mag: &[$limb; N], scale: i32, max_digits: u32) -> bool {
+      if scale <= 0 || int::unsigned::$mod::is_zero(mag) {
+        return true;
+      }
+      let need = scale as u32;
+      if need >= max_digits {
+        return false;
+      }
+      if (mag[0] & 1) != 0 || !$divisible_by_5(mag) {
+        return false;
+      }
+      $strip(*mag, need).1 == need
+    }
+
+    /// Normalizes a wide limb array by stripping trailing zeros down to `i32::MIN`, mapping
+    /// every zero to `([0; N], 0)`.
+    #[inline]
+    const fn $normalize<const N: usize>(
+      signed: bool,
+      limbs: &[$limb; N],
+      scale: i32,
+    ) -> ([$limb; N], i32) {
+      if int::unsigned::$mod::is_zero(limbs) {
+        return ([0; N], 0);
+      }
+      let negative = signed && int::signed::$mod::is_negative(limbs);
+      let mag = if negative {
+        int::signed::$mod::unsigned_abs(limbs)
+      } else {
+        *limbs
+      };
+      let (stripped, dropped) = $strip(mag, room_to_min(scale));
+      let new_scale = (scale as i64 - dropped as i64) as i32;
+      ($pack(negative, &stripped), new_scale)
+    }
   };
-  let (stripped, dropped) = strip_b32(mag, room_to_min(scale));
-  let new_scale = (scale as i64 - dropped as i64) as i32;
-  (pack_b32(negative, &stripped), new_scale)
 }
 
-/// Normalizes a wide `u64` limb array by stripping trailing zeros down to `i32::MIN`, mapping
-/// every zero to `([0; N], 0)`.
-#[inline]
-const fn normalize_b64<const N: usize>(
-  signed: bool,
-  limbs: &[u64; N],
-  scale: i32,
-) -> ([u64; N], i32) {
-  if int::unsigned::b64::is_zero(limbs) {
-    return ([0; N], 0);
-  }
-  let negative = signed && int::signed::b64::is_negative(limbs);
-  let mag = if negative {
-    int::signed::b64::unsigned_abs(limbs)
-  } else {
-    *limbs
-  };
-  let (stripped, dropped) = strip_b64(mag, room_to_min(scale));
-  let new_scale = (scale as i64 - dropped as i64) as i32;
-  (pack_b64(negative, &stripped), new_scale)
-}
+impl_wide_digits_kernels!(
+  u32,
+  b32,
+  count_digits_b32,
+  divisible_by_5_b32,
+  strip_b32,
+  pack_b32,
+  significant_digits_b32,
+  is_integer_b32,
+  normalize_b32
+);
+impl_wide_digits_kernels!(
+  u64,
+  b64,
+  count_digits_b64,
+  divisible_by_5_b64,
+  strip_b64,
+  pack_b64,
+  significant_digits_b64,
+  is_integer_b64,
+  normalize_b64
+);
 
 macro_rules! impl_native_digits {
   ($($sign:ident, $repr:ident, $bits:literal, $cap:ident;)+) => {$(

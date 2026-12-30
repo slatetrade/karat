@@ -128,256 +128,6 @@ pub(super) const fn rem_magnitude_u128(
   (ans, u)
 }
 
-/// Remainder of `num % den` for `N`-limb `u32` arrays with nonzero `den`.
-#[inline]
-const fn rem_limbs_b32<const N: usize>(num: &[u32; N], den: &[u32; N]) -> [u32; N] {
-  if int::unsigned::b32::significant_limbs(den) == 1 {
-    let mut out = [0_u32; N];
-    out[0] = int::unsigned::b32::div_rem_limb(num, den[0]).1;
-    out
-  } else {
-    int::unsigned::b32::div_rem(num, den).1
-  }
-}
-
-/// Isolated `2N`-limb remainder `(a * 10^gap) % b` for `u32` arrays (`gap <= max_digits`).
-#[inline(never)]
-const fn rem_scaled_b32_wide<const N: usize, const N2: usize>(
-  a: &[u32; N],
-  b: &[u32; N],
-  gap: u32,
-) -> [u32; N] {
-  let a2 = widen2_u32::<N, N2>(a);
-  let num = int::unsigned::b32::mul_pow10(&a2, gap);
-  if int::unsigned::b32::significant_limbs(b) == 1 {
-    let mut out = [0_u32; N];
-    out[0] = int::unsigned::b32::div_rem_limb(&num, b[0]).1;
-    out
-  } else {
-    let b2 = widen2_u32::<N, N2>(b);
-    let r2 = int::unsigned::b32::div_rem(&num, &b2).1;
-    low_half_u32::<N, N2>(&r2)
-  }
-}
-
-/// Isolated `2N`-limb exact modular product `(x * y) % m` for `u32` arrays.
-#[inline(never)]
-const fn mod_product_b32<const N: usize, const N2: usize>(
-  x: &[u32; N],
-  y: &[u32; N],
-  m: &[u32; N],
-) -> [u32; N] {
-  let mut prod = [0_u32; N2];
-  int::unsigned::b32::multiply_basecase(&mut prod, x, y);
-  if int::unsigned::b32::significant_limbs(m) == 1 {
-    let mut out = [0_u32; N];
-    out[0] = int::unsigned::b32::div_rem_limb(&prod, m[0]).1;
-    out
-  } else {
-    let m2 = widen2_u32::<N, N2>(m);
-    let r2 = int::unsigned::b32::div_rem(&prod, &m2).1;
-    low_half_u32::<N, N2>(&r2)
-  }
-}
-
-/// Computes `(remainder_magnitude, max(a_scale, b_scale))` for wide `u32` limb magnitudes with
-/// `b_mag != 0`.
-#[inline]
-const fn rem_magnitude_b32_in<const N: usize, const N2: usize>(
-  a_mag: &[u32; N],
-  a_scale: i32,
-  b_mag: &[u32; N],
-  b_scale: i32,
-  max_digits: u32,
-) -> ([u32; N], i32) {
-  let u = if a_scale >= b_scale { a_scale } else { b_scale };
-  if int::unsigned::b32::is_zero(a_mag) {
-    return ([0; N], u);
-  }
-  if a_scale >= b_scale {
-    let gap = (a_scale as i64 - b_scale as i64) as u64;
-    if gap == 0 {
-      return (rem_limbs_b32(a_mag, b_mag), u);
-    }
-    if gap >= max_digits as u64 {
-      return (*a_mag, u);
-    }
-    return match int::unsigned::b32::checked_mul_pow10::<N>(b_mag, gap as u32) {
-      Some(d) => (rem_limbs_b32(a_mag, &d), u),
-      None => (*a_mag, u),
-    };
-  }
-  if matches!(
-    int::unsigned::b32::cmp(b_mag, &unit_u32::<N>()),
-    core::cmp::Ordering::Equal
-  ) {
-    return ([0; N], u);
-  }
-  let gap = (b_scale as i64 - a_scale as i64) as u64;
-  if gap <= max_digits as u64 {
-    return (rem_scaled_b32_wide::<N, N2>(a_mag, b_mag, gap as u32), u);
-  }
-  let mut ans = rem_limbs_b32(a_mag, b_mag);
-  if int::unsigned::b32::is_zero(&ans) {
-    return ([0; N], u);
-  }
-  let mut ten = [0_u32; N];
-  ten[0] = 10;
-  let mut base = rem_limbs_b32(&ten, b_mag);
-  let mut exp = gap as u32;
-  loop {
-    if (exp & 1) != 0 {
-      ans = mod_product_b32::<N, N2>(&ans, &base, b_mag);
-    }
-    exp >>= 1;
-    if exp == 0 {
-      break;
-    }
-    base = mod_product_b32::<N, N2>(&base, &base, b_mag);
-  }
-  (ans, u)
-}
-
-/// Computes `(remainder_magnitude, max(a_scale, b_scale))` for wide `u32` limb magnitudes with
-/// `b_mag != 0`.
-#[inline]
-pub(super) const fn rem_magnitude_b32<const N: usize>(
-  a_mag: &[u32; N],
-  a_scale: i32,
-  b_mag: &[u32; N],
-  b_scale: i32,
-  max_digits: u32,
-) -> ([u32; N], i32) {
-  with_lens!(u32, N, |K| rem_magnitude_b32_in::<N, { 2 * K }>(
-    a_mag, a_scale, b_mag, b_scale, max_digits,
-  ))
-}
-
-/// Remainder of `num % den` for `N`-limb `u64` arrays with nonzero `den`.
-#[inline]
-const fn rem_limbs_b64<const N: usize>(num: &[u64; N], den: &[u64; N]) -> [u64; N] {
-  if int::unsigned::b64::significant_limbs(den) == 1 {
-    let mut out = [0_u64; N];
-    out[0] = int::unsigned::b64::div_rem_limb(num, den[0]).1;
-    out
-  } else {
-    int::unsigned::b64::div_rem(num, den).1
-  }
-}
-
-/// Isolated `2N`-limb remainder `(a * 10^gap) % b` for `u64` arrays (`gap <= max_digits`).
-#[inline(never)]
-const fn rem_scaled_b64_wide<const N: usize, const N2: usize>(
-  a: &[u64; N],
-  b: &[u64; N],
-  gap: u32,
-) -> [u64; N] {
-  let a2 = widen2_u64::<N, N2>(a);
-  let num = int::unsigned::b64::mul_pow10(&a2, gap);
-  if int::unsigned::b64::significant_limbs(b) == 1 {
-    let mut out = [0_u64; N];
-    out[0] = int::unsigned::b64::div_rem_limb(&num, b[0]).1;
-    out
-  } else {
-    let b2 = widen2_u64::<N, N2>(b);
-    let r2 = int::unsigned::b64::div_rem(&num, &b2).1;
-    low_half_u64::<N, N2>(&r2)
-  }
-}
-
-/// Isolated `2N`-limb exact modular product `(x * y) % m` for `u64` arrays.
-#[inline(never)]
-const fn mod_product_b64<const N: usize, const N2: usize>(
-  x: &[u64; N],
-  y: &[u64; N],
-  m: &[u64; N],
-) -> [u64; N] {
-  let mut prod = [0_u64; N2];
-  int::unsigned::b64::multiply_basecase(&mut prod, x, y);
-  if int::unsigned::b64::significant_limbs(m) == 1 {
-    let mut out = [0_u64; N];
-    out[0] = int::unsigned::b64::div_rem_limb(&prod, m[0]).1;
-    out
-  } else {
-    let m2 = widen2_u64::<N, N2>(m);
-    let r2 = int::unsigned::b64::div_rem(&prod, &m2).1;
-    low_half_u64::<N, N2>(&r2)
-  }
-}
-
-/// Computes `(remainder_magnitude, max(a_scale, b_scale))` for wide `u64` limb magnitudes with
-/// `b_mag != 0`.
-#[inline]
-const fn rem_magnitude_b64_in<const N: usize, const N2: usize>(
-  a_mag: &[u64; N],
-  a_scale: i32,
-  b_mag: &[u64; N],
-  b_scale: i32,
-  max_digits: u32,
-) -> ([u64; N], i32) {
-  let u = if a_scale >= b_scale { a_scale } else { b_scale };
-  if int::unsigned::b64::is_zero(a_mag) {
-    return ([0; N], u);
-  }
-  if a_scale >= b_scale {
-    let gap = (a_scale as i64 - b_scale as i64) as u64;
-    if gap == 0 {
-      return (rem_limbs_b64(a_mag, b_mag), u);
-    }
-    if gap >= max_digits as u64 {
-      return (*a_mag, u);
-    }
-    return match int::unsigned::b64::checked_mul_pow10::<N>(b_mag, gap as u32) {
-      Some(d) => (rem_limbs_b64(a_mag, &d), u),
-      None => (*a_mag, u),
-    };
-  }
-  if matches!(
-    int::unsigned::b64::cmp(b_mag, &unit_u64::<N>()),
-    core::cmp::Ordering::Equal
-  ) {
-    return ([0; N], u);
-  }
-  let gap = (b_scale as i64 - a_scale as i64) as u64;
-  if gap <= max_digits as u64 {
-    return (rem_scaled_b64_wide::<N, N2>(a_mag, b_mag, gap as u32), u);
-  }
-  let mut ans = rem_limbs_b64(a_mag, b_mag);
-  if int::unsigned::b64::is_zero(&ans) {
-    return ([0; N], u);
-  }
-  let mut ten = [0_u64; N];
-  ten[0] = 10;
-  let mut base = rem_limbs_b64(&ten, b_mag);
-  let mut exp = gap as u32;
-  loop {
-    if (exp & 1) != 0 {
-      ans = mod_product_b64::<N, N2>(&ans, &base, b_mag);
-    }
-    exp >>= 1;
-    if exp == 0 {
-      break;
-    }
-    base = mod_product_b64::<N, N2>(&base, &base, b_mag);
-  }
-  (ans, u)
-}
-
-/// Computes `(remainder_magnitude, max(a_scale, b_scale))` for wide `u64` limb magnitudes with
-/// `b_mag != 0`.
-#[inline]
-pub(super) const fn rem_magnitude_b64<const N: usize>(
-  a_mag: &[u64; N],
-  a_scale: i32,
-  b_mag: &[u64; N],
-  b_scale: i32,
-  max_digits: u32,
-) -> ([u64; N], i32) {
-  with_lens!(u64, N, |K| rem_magnitude_b64_in::<N, { 2 * K }>(
-    a_mag, a_scale, b_mag, b_scale, max_digits,
-  ))
-}
-
 /// Full truncating remainder for `u128`-backed storages.
 #[inline]
 pub(super) const fn try_rem_u128(
@@ -395,73 +145,201 @@ pub(super) const fn try_rem_u128(
   Ok((out_neg, rem, u))
 }
 
-/// Full truncating remainder for wide `u32` limb storages.
-#[inline]
-pub(super) const fn try_rem_b32<const N: usize>(
-  signed: bool,
-  lhs: (&[u32; N], i32),
-  rhs: (&[u32; N], i32),
-  max_digits: u32,
-) -> Result<([u32; N], i32), DynamicDecimalError> {
-  let (a_limbs, a_scale) = lhs;
-  let (b_limbs, b_scale) = rhs;
-  if int::unsigned::b32::is_zero(b_limbs) {
-    return Err(DynamicDecimalError::DivisionByZero);
-  }
-  let a_neg = signed && int::signed::b32::is_negative(a_limbs);
-  let a_mag = if a_neg {
-    int::signed::b32::unsigned_abs(a_limbs)
-  } else {
-    *a_limbs
+macro_rules! impl_wide_rem_kernels {
+  (
+    $limb:ident, $mod:ident, $widen2:ident, $low_half:ident, $pack:ident, $unit:ident,
+    $rem_limbs:ident, $rem_scaled_wide:ident, $mod_product:ident,
+    $rem_magnitude_in:ident, $rem_magnitude:ident, $try_rem:ident
+  ) => {
+    /// Remainder of `num % den` for `N`-limb arrays with nonzero `den`.
+    #[inline]
+    const fn $rem_limbs<const N: usize>(num: &[$limb; N], den: &[$limb; N]) -> [$limb; N] {
+      if int::unsigned::$mod::significant_limbs(den) == 1 {
+        let mut out: [$limb; N] = [0; N];
+        out[0] = int::unsigned::$mod::div_rem_limb(num, den[0]).1;
+        out
+      } else {
+        int::unsigned::$mod::div_rem(num, den).1
+      }
+    }
+
+    /// Isolated `2N`-limb remainder `(a * 10^gap) % b` (`gap <= max_digits`).
+    #[inline(never)]
+    const fn $rem_scaled_wide<const N: usize, const N2: usize>(
+      a: &[$limb; N],
+      b: &[$limb; N],
+      gap: u32,
+    ) -> [$limb; N] {
+      let a2 = $widen2::<N, N2>(a);
+      let num = int::unsigned::$mod::mul_pow10(&a2, gap);
+      if int::unsigned::$mod::significant_limbs(b) == 1 {
+        let mut out: [$limb; N] = [0; N];
+        out[0] = int::unsigned::$mod::div_rem_limb(&num, b[0]).1;
+        out
+      } else {
+        let b2 = $widen2::<N, N2>(b);
+        let r2 = int::unsigned::$mod::div_rem(&num, &b2).1;
+        $low_half::<N, N2>(&r2)
+      }
+    }
+
+    /// Isolated `2N`-limb exact modular product `(x * y) % m`.
+    #[inline(never)]
+    const fn $mod_product<const N: usize, const N2: usize>(
+      x: &[$limb; N],
+      y: &[$limb; N],
+      m: &[$limb; N],
+    ) -> [$limb; N] {
+      let mut prod: [$limb; N2] = [0; N2];
+      int::unsigned::$mod::multiply_basecase(&mut prod, x, y);
+      if int::unsigned::$mod::significant_limbs(m) == 1 {
+        let mut out: [$limb; N] = [0; N];
+        out[0] = int::unsigned::$mod::div_rem_limb(&prod, m[0]).1;
+        out
+      } else {
+        let m2 = $widen2::<N, N2>(m);
+        let r2 = int::unsigned::$mod::div_rem(&prod, &m2).1;
+        $low_half::<N, N2>(&r2)
+      }
+    }
+
+    /// Computes `(remainder_magnitude, max(a_scale, b_scale))` for wide limb magnitudes with
+    /// `b_mag != 0`.
+    #[inline]
+    const fn $rem_magnitude_in<const N: usize, const N2: usize>(
+      a_mag: &[$limb; N],
+      a_scale: i32,
+      b_mag: &[$limb; N],
+      b_scale: i32,
+      max_digits: u32,
+    ) -> ([$limb; N], i32) {
+      let u = if a_scale >= b_scale { a_scale } else { b_scale };
+      if int::unsigned::$mod::is_zero(a_mag) {
+        return ([0; N], u);
+      }
+      if a_scale >= b_scale {
+        let gap = (a_scale as i64 - b_scale as i64) as u64;
+        if gap == 0 {
+          return ($rem_limbs(a_mag, b_mag), u);
+        }
+        if gap >= max_digits as u64 {
+          return (*a_mag, u);
+        }
+        return match int::unsigned::$mod::checked_mul_pow10::<N>(b_mag, gap as u32) {
+          Some(d) => ($rem_limbs(a_mag, &d), u),
+          None => (*a_mag, u),
+        };
+      }
+      if matches!(
+        int::unsigned::$mod::cmp(b_mag, &$unit::<N>()),
+        core::cmp::Ordering::Equal
+      ) {
+        return ([0; N], u);
+      }
+      let gap = (b_scale as i64 - a_scale as i64) as u64;
+      if gap <= max_digits as u64 {
+        return ($rem_scaled_wide::<N, N2>(a_mag, b_mag, gap as u32), u);
+      }
+      let mut ans = $rem_limbs(a_mag, b_mag);
+      if int::unsigned::$mod::is_zero(&ans) {
+        return ([0; N], u);
+      }
+      let mut ten: [$limb; N] = [0; N];
+      ten[0] = 10;
+      let mut base = $rem_limbs(&ten, b_mag);
+      let mut exp = gap as u32;
+      loop {
+        if (exp & 1) != 0 {
+          ans = $mod_product::<N, N2>(&ans, &base, b_mag);
+        }
+        exp >>= 1;
+        if exp == 0 {
+          break;
+        }
+        base = $mod_product::<N, N2>(&base, &base, b_mag);
+      }
+      (ans, u)
+    }
+
+    /// Computes `(remainder_magnitude, max(a_scale, b_scale))` for wide limb magnitudes with
+    /// `b_mag != 0`.
+    #[inline]
+    pub(super) const fn $rem_magnitude<const N: usize>(
+      a_mag: &[$limb; N],
+      a_scale: i32,
+      b_mag: &[$limb; N],
+      b_scale: i32,
+      max_digits: u32,
+    ) -> ([$limb; N], i32) {
+      with_lens!($limb, N, |K| $rem_magnitude_in::<N, { 2 * K }>(
+        a_mag, a_scale, b_mag, b_scale, max_digits,
+      ))
+    }
+
+    /// Full truncating remainder for wide limb storages.
+    #[inline]
+    pub(super) const fn $try_rem<const N: usize>(
+      signed: bool,
+      lhs: (&[$limb; N], i32),
+      rhs: (&[$limb; N], i32),
+      max_digits: u32,
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      let (a_limbs, a_scale) = lhs;
+      let (b_limbs, b_scale) = rhs;
+      if int::unsigned::$mod::is_zero(b_limbs) {
+        return Err(DynamicDecimalError::DivisionByZero);
+      }
+      let a_neg = signed && int::signed::$mod::is_negative(a_limbs);
+      let a_mag = if a_neg {
+        int::signed::$mod::unsigned_abs(a_limbs)
+      } else {
+        *a_limbs
+      };
+      let b_neg = signed && int::signed::$mod::is_negative(b_limbs);
+      let b_mag = if b_neg {
+        int::signed::$mod::unsigned_abs(b_limbs)
+      } else {
+        *b_limbs
+      };
+      let (rem, u) = $rem_magnitude::<N>(&a_mag, a_scale, &b_mag, b_scale, max_digits);
+      let out_neg = if int::unsigned::$mod::is_zero(&rem) {
+        false
+      } else {
+        a_neg
+      };
+      Ok(($pack(out_neg, &rem), u))
+    }
   };
-  let b_neg = signed && int::signed::b32::is_negative(b_limbs);
-  let b_mag = if b_neg {
-    int::signed::b32::unsigned_abs(b_limbs)
-  } else {
-    *b_limbs
-  };
-  let (rem, u) = rem_magnitude_b32::<N>(&a_mag, a_scale, &b_mag, b_scale, max_digits);
-  let out_neg = if int::unsigned::b32::is_zero(&rem) {
-    false
-  } else {
-    a_neg
-  };
-  Ok((pack_b32(out_neg, &rem), u))
 }
 
-/// Full truncating remainder for wide `u64` limb storages.
-#[inline]
-pub(super) const fn try_rem_b64<const N: usize>(
-  signed: bool,
-  lhs: (&[u64; N], i32),
-  rhs: (&[u64; N], i32),
-  max_digits: u32,
-) -> Result<([u64; N], i32), DynamicDecimalError> {
-  let (a_limbs, a_scale) = lhs;
-  let (b_limbs, b_scale) = rhs;
-  if int::unsigned::b64::is_zero(b_limbs) {
-    return Err(DynamicDecimalError::DivisionByZero);
-  }
-  let a_neg = signed && int::signed::b64::is_negative(a_limbs);
-  let a_mag = if a_neg {
-    int::signed::b64::unsigned_abs(a_limbs)
-  } else {
-    *a_limbs
-  };
-  let b_neg = signed && int::signed::b64::is_negative(b_limbs);
-  let b_mag = if b_neg {
-    int::signed::b64::unsigned_abs(b_limbs)
-  } else {
-    *b_limbs
-  };
-  let (rem, u) = rem_magnitude_b64::<N>(&a_mag, a_scale, &b_mag, b_scale, max_digits);
-  let out_neg = if int::unsigned::b64::is_zero(&rem) {
-    false
-  } else {
-    a_neg
-  };
-  Ok((pack_b64(out_neg, &rem), u))
-}
+impl_wide_rem_kernels!(
+  u32,
+  b32,
+  widen2_u32,
+  low_half_u32,
+  pack_b32,
+  unit_u32,
+  rem_limbs_b32,
+  rem_scaled_b32_wide,
+  mod_product_b32,
+  rem_magnitude_b32_in,
+  rem_magnitude_b32,
+  try_rem_b32
+);
+impl_wide_rem_kernels!(
+  u64,
+  b64,
+  widen2_u64,
+  low_half_u64,
+  pack_b64,
+  unit_u64,
+  rem_limbs_b64,
+  rem_scaled_b64_wide,
+  mod_product_b64,
+  rem_magnitude_b64_in,
+  rem_magnitude_b64,
+  try_rem_b64
+);
 
 macro_rules! impl_native_rem {
   ($($sign:ident, $repr:ident, $bits:literal, $cap:ident;)+) => {$(

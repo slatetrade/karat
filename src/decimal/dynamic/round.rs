@@ -171,58 +171,6 @@ pub(super) const fn increment_u128(
   finish_u128(negative, q, target_scale, signed, max_mag)
 }
 
-/// Applies one rounding decision to a truncated `u32` limb quotient using the pre-round sign.
-#[inline]
-pub(super) const fn increment_b32<const N: usize>(
-  negative: bool,
-  cut: ([u32; N], bool, Ordering),
-  mode: RoundingMode,
-  signed: bool,
-  max_mag: &[u32; N],
-  target_scale: i64,
-) -> Result<([u32; N], i32), DynamicDecimalError> {
-  let (mut q, lost, half) = cut;
-  let odd = (q[0] & 1) != 0;
-  let ends05 = divisible_by_5_b32(&q);
-  if rounding::increments(mode, negative, !lost, half, odd, ends05) {
-    let (next, carry) = int::unsigned::b32::overflowing_add(&q, &unit_u32::<N>());
-    if carry {
-      return Err(DynamicDecimalError::OutOfRange);
-    }
-    q = next;
-  }
-  match finish_b32(negative, &q, target_scale, signed, max_mag) {
-    Ok((neg, scale)) => Ok((pack_b32(neg, &q), scale)),
-    Err(err) => Err(err),
-  }
-}
-
-/// Applies one rounding decision to a truncated `u64` limb quotient using the pre-round sign.
-#[inline]
-pub(super) const fn increment_b64<const N: usize>(
-  negative: bool,
-  cut: ([u64; N], bool, Ordering),
-  mode: RoundingMode,
-  signed: bool,
-  max_mag: &[u64; N],
-  target_scale: i64,
-) -> Result<([u64; N], i32), DynamicDecimalError> {
-  let (mut q, lost, half) = cut;
-  let odd = (q[0] & 1) != 0;
-  let ends05 = divisible_by_5_b64(&q);
-  if rounding::increments(mode, negative, !lost, half, odd, ends05) {
-    let (next, carry) = int::unsigned::b64::overflowing_add(&q, &unit_u64::<N>());
-    if carry {
-      return Err(DynamicDecimalError::OutOfRange);
-    }
-    q = next;
-  }
-  match finish_b64(negative, &q, target_scale, signed, max_mag) {
-    Ok((neg, scale)) => Ok((pack_b64(neg, &q), scale)),
-    Err(err) => Err(err),
-  }
-}
-
 /// Expands a nonzero `u128` magnitude by `10^gap` and validates against `max_mag` and `target_scale`.
 #[inline]
 pub(super) const fn expand_u128(
@@ -245,70 +193,6 @@ pub(super) const fn expand_u128(
   }
   match mag.checked_mul(int::u128::pow10(gap as u32)) {
     Some(scaled) => finish_u128(negative, scaled, target_scale, signed, max_mag),
-    None => Err(DynamicDecimalError::OutOfRange),
-  }
-}
-
-/// Expands a nonzero `u32` limb magnitude by `10^gap` and validates against `max_mag`.
-#[inline]
-pub(super) const fn expand_b32<const N: usize>(
-  negative: bool,
-  mag: &[u32; N],
-  gap: u64,
-  target_scale: i64,
-  signed: bool,
-  max_digits: u32,
-  max_mag: &[u32; N],
-) -> Result<([u32; N], i32), DynamicDecimalError> {
-  if target_scale < i32::MIN as i64 || target_scale > i32::MAX as i64 {
-    return Err(DynamicDecimalError::ScaleOutOfRange);
-  }
-  if gap == 0 {
-    return match finish_b32(negative, mag, target_scale, signed, max_mag) {
-      Ok((neg, scale)) => Ok((pack_b32(neg, mag), scale)),
-      Err(err) => Err(err),
-    };
-  }
-  if gap >= max_digits as u64 {
-    return Err(DynamicDecimalError::OutOfRange);
-  }
-  match int::unsigned::b32::checked_mul_pow10(mag, gap as u32) {
-    Some(scaled) => match finish_b32(negative, &scaled, target_scale, signed, max_mag) {
-      Ok((neg, scale)) => Ok((pack_b32(neg, &scaled), scale)),
-      Err(err) => Err(err),
-    },
-    None => Err(DynamicDecimalError::OutOfRange),
-  }
-}
-
-/// Expands a nonzero `u64` limb magnitude by `10^gap` and validates against `max_mag`.
-#[inline]
-pub(super) const fn expand_b64<const N: usize>(
-  negative: bool,
-  mag: &[u64; N],
-  gap: u64,
-  target_scale: i64,
-  signed: bool,
-  max_digits: u32,
-  max_mag: &[u64; N],
-) -> Result<([u64; N], i32), DynamicDecimalError> {
-  if target_scale < i32::MIN as i64 || target_scale > i32::MAX as i64 {
-    return Err(DynamicDecimalError::ScaleOutOfRange);
-  }
-  if gap == 0 {
-    return match finish_b64(negative, mag, target_scale, signed, max_mag) {
-      Ok((neg, scale)) => Ok((pack_b64(neg, mag), scale)),
-      Err(err) => Err(err),
-    };
-  }
-  if gap >= max_digits as u64 {
-    return Err(DynamicDecimalError::OutOfRange);
-  }
-  match int::unsigned::b64::checked_mul_pow10(mag, gap as u32) {
-    Some(scaled) => match finish_b64(negative, &scaled, target_scale, signed, max_mag) {
-      Ok((neg, scale)) => Ok((pack_b64(neg, &scaled), scale)),
-      Err(err) => Err(err),
-    },
     None => Err(DynamicDecimalError::OutOfRange),
   }
 }
@@ -357,110 +241,6 @@ const fn shift_u128(
   }
 }
 
-/// Shifts a wide `u32` limb decimal from `src_scale` to `target_scale`.
-#[inline]
-const fn shift_b32<const N: usize>(
-  signed: bool,
-  limbs: &[u32; N],
-  src_scale: i32,
-  target_scale: i64,
-  mode: Option<RoundingMode>,
-  max_digits: u32,
-  max_mag: &[u32; N],
-) -> Result<([u32; N], i32), DynamicDecimalError> {
-  if target_scale < i32::MIN as i64 || target_scale > i32::MAX as i64 {
-    return Err(DynamicDecimalError::ScaleOutOfRange);
-  }
-  if int::unsigned::b32::is_zero(limbs) {
-    return Ok(([0; N], target_scale as i32));
-  }
-  let negative = signed && int::signed::b32::is_negative(limbs);
-  let mag = if negative {
-    int::signed::b32::unsigned_abs(limbs)
-  } else {
-    *limbs
-  };
-  let delta = target_scale - src_scale as i64;
-  if delta >= 0 {
-    return expand_b32(
-      negative,
-      &mag,
-      delta as u64,
-      target_scale,
-      signed,
-      max_digits,
-      max_mag,
-    );
-  }
-  let drop = (-delta) as u64;
-  let (q, lost, half) = cut_b32(mag, drop, max_digits);
-  match mode {
-    None => {
-      if lost {
-        Err(DynamicDecimalError::Inexact)
-      } else {
-        match finish_b32(negative, &q, target_scale, signed, max_mag) {
-          Ok((neg, scale)) => Ok((pack_b32(neg, &q), scale)),
-          Err(err) => Err(err),
-        }
-      }
-    }
-    Some(m) => increment_b32(negative, (q, lost, half), m, signed, max_mag, target_scale),
-  }
-}
-
-/// Shifts a wide `u64` limb decimal from `src_scale` to `target_scale`.
-#[inline]
-const fn shift_b64<const N: usize>(
-  signed: bool,
-  limbs: &[u64; N],
-  src_scale: i32,
-  target_scale: i64,
-  mode: Option<RoundingMode>,
-  max_digits: u32,
-  max_mag: &[u64; N],
-) -> Result<([u64; N], i32), DynamicDecimalError> {
-  if target_scale < i32::MIN as i64 || target_scale > i32::MAX as i64 {
-    return Err(DynamicDecimalError::ScaleOutOfRange);
-  }
-  if int::unsigned::b64::is_zero(limbs) {
-    return Ok(([0; N], target_scale as i32));
-  }
-  let negative = signed && int::signed::b64::is_negative(limbs);
-  let mag = if negative {
-    int::signed::b64::unsigned_abs(limbs)
-  } else {
-    *limbs
-  };
-  let delta = target_scale - src_scale as i64;
-  if delta >= 0 {
-    return expand_b64(
-      negative,
-      &mag,
-      delta as u64,
-      target_scale,
-      signed,
-      max_digits,
-      max_mag,
-    );
-  }
-  let drop = (-delta) as u64;
-  let (q, lost, half) = cut_b64(mag, drop, max_digits);
-  match mode {
-    None => {
-      if lost {
-        Err(DynamicDecimalError::Inexact)
-      } else {
-        match finish_b64(negative, &q, target_scale, signed, max_mag) {
-          Ok((neg, scale)) => Ok((pack_b64(neg, &q), scale)),
-          Err(err) => Err(err),
-        }
-      }
-    }
-    Some(m) => increment_b64(negative, (q, lost, half), m, signed, max_mag, target_scale),
-  }
-}
-
 /// Computes `min(scale, places)` in `i64` before narrowing back to `i32`.
 #[inline]
 const fn dp_target(scale: i32, places: u32) -> i32 {
@@ -504,97 +284,199 @@ const fn round_significant_u128(
   finish_u128(negative, q, target_scale, signed, max_mag)
 }
 
-/// Rounds a wide `u32` limb decimal to at most `digits` coefficient digits.
-#[inline]
-const fn round_significant_b32<const N: usize>(
-  signed: bool,
-  limbs: &[u32; N],
-  scale: i32,
-  digits: NonZeroU32,
-  mode: RoundingMode,
-  max_digits: u32,
-  max_mag: &[u32; N],
-) -> Result<([u32; N], i32), DynamicDecimalError> {
-  if int::unsigned::b32::is_zero(limbs) {
-    return Ok(([0; N], scale));
-  }
-  let negative = signed && int::signed::b32::is_negative(limbs);
-  let mag = if negative {
-    int::signed::b32::unsigned_abs(limbs)
-  } else {
-    *limbs
+macro_rules! impl_wide_round_kernels {
+  (
+    $limb:ident, $mod:ident,
+    $count_digits:ident, $divisible_by_5:ident, $cut:ident,
+    $finish:ident, $pack:ident, $unit:ident,
+    $increment:ident, $expand:ident, $shift:ident, $round_significant:ident
+  ) => {
+    /// Applies one rounding decision to a truncated limb quotient using the pre-round sign.
+    #[inline]
+    pub(super) const fn $increment<const N: usize>(
+      negative: bool,
+      cut: ([$limb; N], bool, Ordering),
+      mode: RoundingMode,
+      signed: bool,
+      max_mag: &[$limb; N],
+      target_scale: i64,
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      let (mut q, lost, half) = cut;
+      let odd = (q[0] & 1) != 0;
+      let ends05 = $divisible_by_5(&q);
+      if rounding::increments(mode, negative, !lost, half, odd, ends05) {
+        let (next, carry) = int::unsigned::$mod::overflowing_add(&q, &$unit::<N>());
+        if carry {
+          return Err(DynamicDecimalError::OutOfRange);
+        }
+        q = next;
+      }
+      match $finish(negative, &q, target_scale, signed, max_mag) {
+        Ok((neg, scale)) => Ok(($pack(neg, &q), scale)),
+        Err(err) => Err(err),
+      }
+    }
+
+    /// Expands a nonzero limb magnitude by `10^gap` and validates against `max_mag`.
+    #[inline]
+    pub(super) const fn $expand<const N: usize>(
+      negative: bool,
+      mag: &[$limb; N],
+      gap: u64,
+      target_scale: i64,
+      signed: bool,
+      max_digits: u32,
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      if target_scale < i32::MIN as i64 || target_scale > i32::MAX as i64 {
+        return Err(DynamicDecimalError::ScaleOutOfRange);
+      }
+      if gap == 0 {
+        return match $finish(negative, mag, target_scale, signed, max_mag) {
+          Ok((neg, scale)) => Ok(($pack(neg, mag), scale)),
+          Err(err) => Err(err),
+        };
+      }
+      if gap >= max_digits as u64 {
+        return Err(DynamicDecimalError::OutOfRange);
+      }
+      match int::unsigned::$mod::checked_mul_pow10(mag, gap as u32) {
+        Some(scaled) => match $finish(negative, &scaled, target_scale, signed, max_mag) {
+          Ok((neg, scale)) => Ok(($pack(neg, &scaled), scale)),
+          Err(err) => Err(err),
+        },
+        None => Err(DynamicDecimalError::OutOfRange),
+      }
+    }
+
+    /// Shifts a wide limb decimal from `src_scale` to `target_scale`.
+    #[inline]
+    const fn $shift<const N: usize>(
+      signed: bool,
+      limbs: &[$limb; N],
+      src_scale: i32,
+      target_scale: i64,
+      mode: Option<RoundingMode>,
+      max_digits: u32,
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      if target_scale < i32::MIN as i64 || target_scale > i32::MAX as i64 {
+        return Err(DynamicDecimalError::ScaleOutOfRange);
+      }
+      if int::unsigned::$mod::is_zero(limbs) {
+        return Ok(([0; N], target_scale as i32));
+      }
+      let negative = signed && int::signed::$mod::is_negative(limbs);
+      let mag = if negative {
+        int::signed::$mod::unsigned_abs(limbs)
+      } else {
+        *limbs
+      };
+      let delta = target_scale - src_scale as i64;
+      if delta >= 0 {
+        return $expand(
+          negative,
+          &mag,
+          delta as u64,
+          target_scale,
+          signed,
+          max_digits,
+          max_mag,
+        );
+      }
+      let drop = (-delta) as u64;
+      let (q, lost, half) = $cut(mag, drop, max_digits);
+      match mode {
+        None => {
+          if lost {
+            Err(DynamicDecimalError::Inexact)
+          } else {
+            match $finish(negative, &q, target_scale, signed, max_mag) {
+              Ok((neg, scale)) => Ok(($pack(neg, &q), scale)),
+              Err(err) => Err(err),
+            }
+          }
+        }
+        Some(m) => $increment(negative, (q, lost, half), m, signed, max_mag, target_scale),
+      }
+    }
+
+    /// Rounds a wide limb decimal to at most `digits` coefficient digits.
+    #[inline]
+    const fn $round_significant<const N: usize>(
+      signed: bool,
+      limbs: &[$limb; N],
+      scale: i32,
+      digits: NonZeroU32,
+      mode: RoundingMode,
+      max_digits: u32,
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      if int::unsigned::$mod::is_zero(limbs) {
+        return Ok(([0; N], scale));
+      }
+      let negative = signed && int::signed::$mod::is_negative(limbs);
+      let mag = if negative {
+        int::signed::$mod::unsigned_abs(limbs)
+      } else {
+        *limbs
+      };
+      let len = $count_digits::<N>(&mag);
+      let p = digits.get();
+      if p >= len {
+        return Ok((*limbs, scale));
+      }
+      let drop = (len - p) as u64;
+      let mut target_scale = scale as i64 - drop as i64;
+      let (mut q, lost, half) = $cut(mag, drop, max_digits);
+      let odd = (q[0] & 1) != 0;
+      let ends05 = $divisible_by_5(&q);
+      if rounding::increments(mode, negative, !lost, half, odd, ends05) {
+        q = int::unsigned::$mod::overflowing_add(&q, &$unit::<N>()).0;
+      }
+      if matches!(
+        int::unsigned::$mod::cmp(&q, &int::unsigned::$mod::pow10::<N>(p)),
+        Ordering::Equal
+      ) {
+        q = int::unsigned::$mod::pow10::<N>(p - 1);
+        target_scale -= 1;
+      }
+      match $finish(negative, &q, target_scale, signed, max_mag) {
+        Ok((neg, checked_scale)) => Ok(($pack(neg, &q), checked_scale)),
+        Err(err) => Err(err),
+      }
+    }
   };
-  let len = count_digits_b32::<N>(&mag);
-  let p = digits.get();
-  if p >= len {
-    return Ok((*limbs, scale));
-  }
-  let drop = (len - p) as u64;
-  let mut target_scale = scale as i64 - drop as i64;
-  let (mut q, lost, half) = cut_b32(mag, drop, max_digits);
-  let odd = (q[0] & 1) != 0;
-  let ends05 = divisible_by_5_b32(&q);
-  if rounding::increments(mode, negative, !lost, half, odd, ends05) {
-    q = int::unsigned::b32::overflowing_add(&q, &unit_u32::<N>()).0;
-  }
-  if matches!(
-    int::unsigned::b32::cmp(&q, &int::unsigned::b32::pow10::<N>(p)),
-    Ordering::Equal
-  ) {
-    q = int::unsigned::b32::pow10::<N>(p - 1);
-    target_scale -= 1;
-  }
-  match finish_b32(negative, &q, target_scale, signed, max_mag) {
-    Ok((neg, checked_scale)) => Ok((pack_b32(neg, &q), checked_scale)),
-    Err(err) => Err(err),
-  }
 }
 
-/// Rounds a wide `u64` limb decimal to at most `digits` coefficient digits.
-#[inline]
-const fn round_significant_b64<const N: usize>(
-  signed: bool,
-  limbs: &[u64; N],
-  scale: i32,
-  digits: NonZeroU32,
-  mode: RoundingMode,
-  max_digits: u32,
-  max_mag: &[u64; N],
-) -> Result<([u64; N], i32), DynamicDecimalError> {
-  if int::unsigned::b64::is_zero(limbs) {
-    return Ok(([0; N], scale));
-  }
-  let negative = signed && int::signed::b64::is_negative(limbs);
-  let mag = if negative {
-    int::signed::b64::unsigned_abs(limbs)
-  } else {
-    *limbs
-  };
-  let len = count_digits_b64::<N>(&mag);
-  let p = digits.get();
-  if p >= len {
-    return Ok((*limbs, scale));
-  }
-  let drop = (len - p) as u64;
-  let mut target_scale = scale as i64 - drop as i64;
-  let (mut q, lost, half) = cut_b64(mag, drop, max_digits);
-  let odd = (q[0] & 1) != 0;
-  let ends05 = divisible_by_5_b64(&q);
-  if rounding::increments(mode, negative, !lost, half, odd, ends05) {
-    q = int::unsigned::b64::overflowing_add(&q, &unit_u64::<N>()).0;
-  }
-  if matches!(
-    int::unsigned::b64::cmp(&q, &int::unsigned::b64::pow10::<N>(p)),
-    Ordering::Equal
-  ) {
-    q = int::unsigned::b64::pow10::<N>(p - 1);
-    target_scale -= 1;
-  }
-  match finish_b64(negative, &q, target_scale, signed, max_mag) {
-    Ok((neg, checked_scale)) => Ok((pack_b64(neg, &q), checked_scale)),
-    Err(err) => Err(err),
-  }
-}
+impl_wide_round_kernels!(
+  u32,
+  b32,
+  count_digits_b32,
+  divisible_by_5_b32,
+  cut_b32,
+  finish_b32,
+  pack_b32,
+  unit_u32,
+  increment_b32,
+  expand_b32,
+  shift_b32,
+  round_significant_b32
+);
+impl_wide_round_kernels!(
+  u64,
+  b64,
+  count_digits_b64,
+  divisible_by_5_b64,
+  cut_b64,
+  finish_b64,
+  pack_b64,
+  unit_u64,
+  increment_b64,
+  expand_b64,
+  shift_b64,
+  round_significant_b64
+);
 
 macro_rules! impl_native_round {
   ($($sign:ident, $repr:ident, $bits:literal, $cap:ident;)+) => {$(

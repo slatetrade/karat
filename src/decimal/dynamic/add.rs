@@ -36,54 +36,6 @@ const fn dominance_err(signed: bool, negative: bool) -> DynamicDecimalError {
   }
 }
 
-/// Zero-extends `N` little-endian `u32` limbs into `N1 = N + 1` limbs.
-#[inline]
-const fn widen_u32<const N: usize, const N1: usize>(limbs: &[u32; N]) -> [u32; N1] {
-  let mut out = [0_u32; N1];
-  let mut i = 0;
-  while i < N {
-    out[i] = limbs[i];
-    i += 1;
-  }
-  out
-}
-
-/// Copies the low `N` little-endian `u32` limbs from an `N1 = N + 1` limb array.
-#[inline]
-const fn narrow_u32<const N1: usize, const N: usize>(limbs: &[u32; N1]) -> [u32; N] {
-  let mut out = [0_u32; N];
-  let mut i = 0;
-  while i < N {
-    out[i] = limbs[i];
-    i += 1;
-  }
-  out
-}
-
-/// Zero-extends `N` little-endian `u64` limbs into `N1 = N + 1` limbs.
-#[inline]
-const fn widen_u64<const N: usize, const N1: usize>(limbs: &[u64; N]) -> [u64; N1] {
-  let mut out = [0_u64; N1];
-  let mut i = 0;
-  while i < N {
-    out[i] = limbs[i];
-    i += 1;
-  }
-  out
-}
-
-/// Copies the low `N` little-endian `u64` limbs from an `N1 = N + 1` limb array.
-#[inline]
-const fn narrow_u64<const N1: usize, const N: usize>(limbs: &[u64; N1]) -> [u64; N] {
-  let mut out = [0_u64; N];
-  let mut i = 0;
-  while i < N {
-    out[i] = limbs[i];
-    i += 1;
-  }
-  out
-}
-
 /// Combines two `u128`-backed dynamic decimals (adding when `subtract == false`, subtracting when
 /// `subtract == true`) at `max(lhs.2, rhs.2)`.
 #[inline]
@@ -185,321 +137,215 @@ pub(super) const fn combine_u128(
   }
 }
 
-/// Combines two wide `u32` limb decimals at `max(lhs.1, rhs.1)`, using `N1 = N + 1` guard limbs
-/// when scaling the coarser operand.
-#[inline]
-const fn combine_b32_in<const N: usize, const N1: usize>(
-  signed: bool,
-  lhs: (&[u32; N], i32),
-  rhs: (&[u32; N], i32),
-  subtract: bool,
-  max_digits: u32,
-  max_mag: &[u32; N],
-) -> Result<([u32; N], i32), DynamicDecimalError> {
-  let (a_limbs, a_scale) = lhs;
-  let (b_limbs, b_scale) = rhs;
-  let a_zero = int::unsigned::b32::is_zero(a_limbs);
-  let a_neg = !a_zero && signed && int::signed::b32::is_negative(a_limbs);
-  let a_mag = if a_neg {
-    int::signed::b32::unsigned_abs(a_limbs)
-  } else {
-    *a_limbs
-  };
-
-  let b_zero = int::unsigned::b32::is_zero(b_limbs);
-  let b_raw_neg = !b_zero && signed && int::signed::b32::is_negative(b_limbs);
-  let b_neg = if b_zero {
-    false
-  } else if subtract {
-    !b_raw_neg
-  } else {
-    b_raw_neg
-  };
-  let b_mag = if b_raw_neg {
-    int::signed::b32::unsigned_abs(b_limbs)
-  } else {
-    *b_limbs
-  };
-
-  if a_scale == b_scale {
-    if a_neg == b_neg {
-      let (sum, carry) = int::unsigned::b32::overflowing_add(&a_mag, &b_mag);
-      if carry {
-        return Err(dominance_err(signed, a_neg));
+macro_rules! impl_wide_add_kernels {
+  (
+    $limb:ident, $mod:ident, $finish:ident, $pack:ident,
+    $widen:ident, $narrow:ident, $combine_in:ident, $combine:ident
+  ) => {
+    /// Zero-extends `N` little-endian limbs into `N1 = N + 1` limbs.
+    #[inline]
+    const fn $widen<const N: usize, const N1: usize>(limbs: &[$limb; N]) -> [$limb; N1] {
+      let mut out = [0; N1];
+      let mut i = 0;
+      while i < N {
+        out[i] = limbs[i];
+        i += 1;
       }
-      return match finish_b32(a_neg, &sum, a_scale as i64, signed, max_mag) {
-        Ok((neg, scale)) => Ok((pack_b32(neg, &sum), scale)),
-        Err(err) => Err(err),
+      out
+    }
+
+    /// Copies the low `N` little-endian limbs from an `N1 = N + 1` limb array.
+    #[inline]
+    const fn $narrow<const N1: usize, const N: usize>(limbs: &[$limb; N1]) -> [$limb; N] {
+      let mut out = [0; N];
+      let mut i = 0;
+      while i < N {
+        out[i] = limbs[i];
+        i += 1;
+      }
+      out
+    }
+
+    /// Combines two wide limb decimals at `max(lhs.1, rhs.1)`, using `N1 = N + 1` guard limbs
+    /// when scaling the coarser operand.
+    #[inline]
+    const fn $combine_in<const N: usize, const N1: usize>(
+      signed: bool,
+      lhs: (&[$limb; N], i32),
+      rhs: (&[$limb; N], i32),
+      subtract: bool,
+      max_digits: u32,
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      let (a_limbs, a_scale) = lhs;
+      let (b_limbs, b_scale) = rhs;
+      let a_zero = int::unsigned::$mod::is_zero(a_limbs);
+      let a_neg = !a_zero && signed && int::signed::$mod::is_negative(a_limbs);
+      let a_mag = if a_neg {
+        int::signed::$mod::unsigned_abs(a_limbs)
+      } else {
+        *a_limbs
       };
-    }
-    return match int::unsigned::b32::cmp(&a_mag, &b_mag) {
-      Ordering::Greater => {
-        let diff = int::unsigned::b32::overflowing_sub(&a_mag, &b_mag).0;
-        match finish_b32(a_neg, &diff, a_scale as i64, signed, max_mag) {
-          Ok((neg, scale)) => Ok((pack_b32(neg, &diff), scale)),
-          Err(err) => Err(err),
-        }
-      }
-      Ordering::Less => {
-        let diff = int::unsigned::b32::overflowing_sub(&b_mag, &a_mag).0;
-        match finish_b32(b_neg, &diff, a_scale as i64, signed, max_mag) {
-          Ok((neg, scale)) => Ok((pack_b32(neg, &diff), scale)),
-          Err(err) => Err(err),
-        }
-      }
-      Ordering::Equal => Ok(([0; N], a_scale)),
-    };
-  }
 
-  let (target_scale, gap, fine_neg, fine_mag, coarse_zero, coarse_neg, coarse_mag) =
-    if a_scale > b_scale {
-      (
-        a_scale,
-        (a_scale as i64 - b_scale as i64) as u64,
-        a_neg,
-        a_mag,
-        b_zero,
-        b_neg,
-        b_mag,
-      )
-    } else {
-      (
-        b_scale,
-        (b_scale as i64 - a_scale as i64) as u64,
-        b_neg,
-        b_mag,
-        a_zero,
-        a_neg,
-        a_mag,
-      )
-    };
+      let b_zero = int::unsigned::$mod::is_zero(b_limbs);
+      let b_raw_neg = !b_zero && signed && int::signed::$mod::is_negative(b_limbs);
+      let b_neg = if b_zero {
+        false
+      } else if subtract {
+        !b_raw_neg
+      } else {
+        b_raw_neg
+      };
+      let b_mag = if b_raw_neg {
+        int::signed::$mod::unsigned_abs(b_limbs)
+      } else {
+        *b_limbs
+      };
 
-  if coarse_zero {
-    return match finish_b32(fine_neg, &fine_mag, target_scale as i64, signed, max_mag) {
-      Ok((neg, scale)) => Ok((pack_b32(neg, &fine_mag), scale)),
-      Err(err) => Err(err),
-    };
-  }
-  if gap > max_digits as u64 {
-    return Err(dominance_err(signed, coarse_neg));
-  }
-  let coarse_w = widen_u32::<N, N1>(&coarse_mag);
-  let scaled = match int::unsigned::b32::checked_mul_pow10::<N1>(&coarse_w, gap as u32) {
-    Some(v) => v,
-    None => return Err(dominance_err(signed, coarse_neg)),
-  };
-  let fine_w = widen_u32::<N, N1>(&fine_mag);
-  if coarse_neg == fine_neg {
-    if scaled[N] != 0 {
-      return Err(dominance_err(signed, coarse_neg));
-    }
-    let (sum_w, carry) = int::unsigned::b32::overflowing_add::<N1>(&scaled, &fine_w);
-    if carry || sum_w[N] != 0 {
-      return Err(dominance_err(signed, coarse_neg));
-    }
-    let out = narrow_u32::<N1, N>(&sum_w);
-    match finish_b32(coarse_neg, &out, target_scale as i64, signed, max_mag) {
-      Ok((neg, scale)) => Ok((pack_b32(neg, &out), scale)),
-      Err(err) => Err(err),
-    }
-  } else {
-    match int::unsigned::b32::cmp::<N1>(&scaled, &fine_w) {
-      Ordering::Greater => {
-        let diff_w = int::unsigned::b32::overflowing_sub::<N1>(&scaled, &fine_w).0;
-        if diff_w[N] != 0 {
+      if a_scale == b_scale {
+        if a_neg == b_neg {
+          let (sum, carry) = int::unsigned::$mod::overflowing_add(&a_mag, &b_mag);
+          if carry {
+            return Err(dominance_err(signed, a_neg));
+          }
+          return match $finish(a_neg, &sum, a_scale as i64, signed, max_mag) {
+            Ok((neg, scale)) => Ok(($pack(neg, &sum), scale)),
+            Err(err) => Err(err),
+          };
+        }
+        return match int::unsigned::$mod::cmp(&a_mag, &b_mag) {
+          Ordering::Greater => {
+            let diff = int::unsigned::$mod::overflowing_sub(&a_mag, &b_mag).0;
+            match $finish(a_neg, &diff, a_scale as i64, signed, max_mag) {
+              Ok((neg, scale)) => Ok(($pack(neg, &diff), scale)),
+              Err(err) => Err(err),
+            }
+          }
+          Ordering::Less => {
+            let diff = int::unsigned::$mod::overflowing_sub(&b_mag, &a_mag).0;
+            match $finish(b_neg, &diff, a_scale as i64, signed, max_mag) {
+              Ok((neg, scale)) => Ok(($pack(neg, &diff), scale)),
+              Err(err) => Err(err),
+            }
+          }
+          Ordering::Equal => Ok(([0; N], a_scale)),
+        };
+      }
+
+      let (target_scale, gap, fine_neg, fine_mag, coarse_zero, coarse_neg, coarse_mag) =
+        if a_scale > b_scale {
+          (
+            a_scale,
+            (a_scale as i64 - b_scale as i64) as u64,
+            a_neg,
+            a_mag,
+            b_zero,
+            b_neg,
+            b_mag,
+          )
+        } else {
+          (
+            b_scale,
+            (b_scale as i64 - a_scale as i64) as u64,
+            b_neg,
+            b_mag,
+            a_zero,
+            a_neg,
+            a_mag,
+          )
+        };
+
+      if coarse_zero {
+        return match $finish(fine_neg, &fine_mag, target_scale as i64, signed, max_mag) {
+          Ok((neg, scale)) => Ok(($pack(neg, &fine_mag), scale)),
+          Err(err) => Err(err),
+        };
+      }
+      if gap > max_digits as u64 {
+        return Err(dominance_err(signed, coarse_neg));
+      }
+      let coarse_w = $widen::<N, N1>(&coarse_mag);
+      let scaled = match int::unsigned::$mod::checked_mul_pow10::<N1>(&coarse_w, gap as u32) {
+        Some(v) => v,
+        None => return Err(dominance_err(signed, coarse_neg)),
+      };
+      let fine_w = $widen::<N, N1>(&fine_mag);
+      if coarse_neg == fine_neg {
+        if scaled[N] != 0 {
           return Err(dominance_err(signed, coarse_neg));
         }
-        let out = narrow_u32::<N1, N>(&diff_w);
-        match finish_b32(coarse_neg, &out, target_scale as i64, signed, max_mag) {
-          Ok((neg, scale)) => Ok((pack_b32(neg, &out), scale)),
-          Err(err) => Err(err),
-        }
-      }
-      Ordering::Less => {
-        let diff_w = int::unsigned::b32::overflowing_sub::<N1>(&fine_w, &scaled).0;
-        let out = narrow_u32::<N1, N>(&diff_w);
-        match finish_b32(fine_neg, &out, target_scale as i64, signed, max_mag) {
-          Ok((neg, scale)) => Ok((pack_b32(neg, &out), scale)),
-          Err(err) => Err(err),
-        }
-      }
-      Ordering::Equal => Ok(([0; N], target_scale)),
-    }
-  }
-}
-
-/// Combines two wide `u32` limb decimals at `max(lhs.1, rhs.1)`.
-#[inline]
-pub(super) const fn combine_b32<const N: usize>(
-  signed: bool,
-  lhs: (&[u32; N], i32),
-  rhs: (&[u32; N], i32),
-  subtract: bool,
-  max_digits: u32,
-  max_mag: &[u32; N],
-) -> Result<([u32; N], i32), DynamicDecimalError> {
-  with_lens!(u32, N, |K| combine_b32_in::<N, { K + 1 }>(
-    signed, lhs, rhs, subtract, max_digits, max_mag,
-  ))
-}
-
-/// Combines two wide `u64` limb decimals at `max(lhs.1, rhs.1)`, using `N1 = N + 1` guard limbs
-/// when scaling the coarser operand.
-#[inline]
-const fn combine_b64_in<const N: usize, const N1: usize>(
-  signed: bool,
-  lhs: (&[u64; N], i32),
-  rhs: (&[u64; N], i32),
-  subtract: bool,
-  max_digits: u32,
-  max_mag: &[u64; N],
-) -> Result<([u64; N], i32), DynamicDecimalError> {
-  let (a_limbs, a_scale) = lhs;
-  let (b_limbs, b_scale) = rhs;
-  let a_zero = int::unsigned::b64::is_zero(a_limbs);
-  let a_neg = !a_zero && signed && int::signed::b64::is_negative(a_limbs);
-  let a_mag = if a_neg {
-    int::signed::b64::unsigned_abs(a_limbs)
-  } else {
-    *a_limbs
-  };
-
-  let b_zero = int::unsigned::b64::is_zero(b_limbs);
-  let b_raw_neg = !b_zero && signed && int::signed::b64::is_negative(b_limbs);
-  let b_neg = if b_zero {
-    false
-  } else if subtract {
-    !b_raw_neg
-  } else {
-    b_raw_neg
-  };
-  let b_mag = if b_raw_neg {
-    int::signed::b64::unsigned_abs(b_limbs)
-  } else {
-    *b_limbs
-  };
-
-  if a_scale == b_scale {
-    if a_neg == b_neg {
-      let (sum, carry) = int::unsigned::b64::overflowing_add(&a_mag, &b_mag);
-      if carry {
-        return Err(dominance_err(signed, a_neg));
-      }
-      return match finish_b64(a_neg, &sum, a_scale as i64, signed, max_mag) {
-        Ok((neg, scale)) => Ok((pack_b64(neg, &sum), scale)),
-        Err(err) => Err(err),
-      };
-    }
-    return match int::unsigned::b64::cmp(&a_mag, &b_mag) {
-      Ordering::Greater => {
-        let diff = int::unsigned::b64::overflowing_sub(&a_mag, &b_mag).0;
-        match finish_b64(a_neg, &diff, a_scale as i64, signed, max_mag) {
-          Ok((neg, scale)) => Ok((pack_b64(neg, &diff), scale)),
-          Err(err) => Err(err),
-        }
-      }
-      Ordering::Less => {
-        let diff = int::unsigned::b64::overflowing_sub(&b_mag, &a_mag).0;
-        match finish_b64(b_neg, &diff, a_scale as i64, signed, max_mag) {
-          Ok((neg, scale)) => Ok((pack_b64(neg, &diff), scale)),
-          Err(err) => Err(err),
-        }
-      }
-      Ordering::Equal => Ok(([0; N], a_scale)),
-    };
-  }
-
-  let (target_scale, gap, fine_neg, fine_mag, coarse_zero, coarse_neg, coarse_mag) =
-    if a_scale > b_scale {
-      (
-        a_scale,
-        (a_scale as i64 - b_scale as i64) as u64,
-        a_neg,
-        a_mag,
-        b_zero,
-        b_neg,
-        b_mag,
-      )
-    } else {
-      (
-        b_scale,
-        (b_scale as i64 - a_scale as i64) as u64,
-        b_neg,
-        b_mag,
-        a_zero,
-        a_neg,
-        a_mag,
-      )
-    };
-
-  if coarse_zero {
-    return match finish_b64(fine_neg, &fine_mag, target_scale as i64, signed, max_mag) {
-      Ok((neg, scale)) => Ok((pack_b64(neg, &fine_mag), scale)),
-      Err(err) => Err(err),
-    };
-  }
-  if gap > max_digits as u64 {
-    return Err(dominance_err(signed, coarse_neg));
-  }
-  let coarse_w = widen_u64::<N, N1>(&coarse_mag);
-  let scaled = match int::unsigned::b64::checked_mul_pow10::<N1>(&coarse_w, gap as u32) {
-    Some(v) => v,
-    None => return Err(dominance_err(signed, coarse_neg)),
-  };
-  let fine_w = widen_u64::<N, N1>(&fine_mag);
-  if coarse_neg == fine_neg {
-    if scaled[N] != 0 {
-      return Err(dominance_err(signed, coarse_neg));
-    }
-    let (sum_w, carry) = int::unsigned::b64::overflowing_add::<N1>(&scaled, &fine_w);
-    if carry || sum_w[N] != 0 {
-      return Err(dominance_err(signed, coarse_neg));
-    }
-    let out = narrow_u64::<N1, N>(&sum_w);
-    match finish_b64(coarse_neg, &out, target_scale as i64, signed, max_mag) {
-      Ok((neg, scale)) => Ok((pack_b64(neg, &out), scale)),
-      Err(err) => Err(err),
-    }
-  } else {
-    match int::unsigned::b64::cmp::<N1>(&scaled, &fine_w) {
-      Ordering::Greater => {
-        let diff_w = int::unsigned::b64::overflowing_sub::<N1>(&scaled, &fine_w).0;
-        if diff_w[N] != 0 {
+        let (sum_w, carry) = int::unsigned::$mod::overflowing_add::<N1>(&scaled, &fine_w);
+        if carry || sum_w[N] != 0 {
           return Err(dominance_err(signed, coarse_neg));
         }
-        let out = narrow_u64::<N1, N>(&diff_w);
-        match finish_b64(coarse_neg, &out, target_scale as i64, signed, max_mag) {
-          Ok((neg, scale)) => Ok((pack_b64(neg, &out), scale)),
+        let out = $narrow::<N1, N>(&sum_w);
+        match $finish(coarse_neg, &out, target_scale as i64, signed, max_mag) {
+          Ok((neg, scale)) => Ok(($pack(neg, &out), scale)),
           Err(err) => Err(err),
         }
-      }
-      Ordering::Less => {
-        let diff_w = int::unsigned::b64::overflowing_sub::<N1>(&fine_w, &scaled).0;
-        let out = narrow_u64::<N1, N>(&diff_w);
-        match finish_b64(fine_neg, &out, target_scale as i64, signed, max_mag) {
-          Ok((neg, scale)) => Ok((pack_b64(neg, &out), scale)),
-          Err(err) => Err(err),
+      } else {
+        match int::unsigned::$mod::cmp::<N1>(&scaled, &fine_w) {
+          Ordering::Greater => {
+            let diff_w = int::unsigned::$mod::overflowing_sub::<N1>(&scaled, &fine_w).0;
+            if diff_w[N] != 0 {
+              return Err(dominance_err(signed, coarse_neg));
+            }
+            let out = $narrow::<N1, N>(&diff_w);
+            match $finish(coarse_neg, &out, target_scale as i64, signed, max_mag) {
+              Ok((neg, scale)) => Ok(($pack(neg, &out), scale)),
+              Err(err) => Err(err),
+            }
+          }
+          Ordering::Less => {
+            let diff_w = int::unsigned::$mod::overflowing_sub::<N1>(&fine_w, &scaled).0;
+            let out = $narrow::<N1, N>(&diff_w);
+            match $finish(fine_neg, &out, target_scale as i64, signed, max_mag) {
+              Ok((neg, scale)) => Ok(($pack(neg, &out), scale)),
+              Err(err) => Err(err),
+            }
+          }
+          Ordering::Equal => Ok(([0; N], target_scale)),
         }
       }
-      Ordering::Equal => Ok(([0; N], target_scale)),
     }
-  }
+
+    /// Combines two wide limb decimals at `max(lhs.1, rhs.1)`.
+    #[inline]
+    pub(super) const fn $combine<const N: usize>(
+      signed: bool,
+      lhs: (&[$limb; N], i32),
+      rhs: (&[$limb; N], i32),
+      subtract: bool,
+      max_digits: u32,
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      with_lens!($limb, N, |K| $combine_in::<N, { K + 1 }>(
+        signed, lhs, rhs, subtract, max_digits, max_mag,
+      ))
+    }
+  };
 }
 
-/// Combines two wide `u64` limb decimals at `max(lhs.1, rhs.1)`.
-#[inline]
-pub(super) const fn combine_b64<const N: usize>(
-  signed: bool,
-  lhs: (&[u64; N], i32),
-  rhs: (&[u64; N], i32),
-  subtract: bool,
-  max_digits: u32,
-  max_mag: &[u64; N],
-) -> Result<([u64; N], i32), DynamicDecimalError> {
-  with_lens!(u64, N, |K| combine_b64_in::<N, { K + 1 }>(
-    signed, lhs, rhs, subtract, max_digits, max_mag,
-  ))
-}
+impl_wide_add_kernels!(
+  u32,
+  b32,
+  finish_b32,
+  pack_b32,
+  widen_u32,
+  narrow_u32,
+  combine_b32_in,
+  combine_b32
+);
+impl_wide_add_kernels!(
+  u64,
+  b64,
+  finish_b64,
+  pack_b64,
+  widen_u64,
+  narrow_u64,
+  combine_b64_in,
+  combine_b64
+);
 
 macro_rules! impl_native_add {
   ($($sign:ident, $repr:ident, $bits:literal, $cap:ident;)+) => {$(

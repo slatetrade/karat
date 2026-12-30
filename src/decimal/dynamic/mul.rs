@@ -28,56 +28,6 @@ use super::{
 };
 use crate::{Int, RoundingMode, Uint, int, layout::Layout, width::FillsRepr};
 
-/// Returns `true` if any limb in `limbs[N..N2]` is nonzero.
-#[inline]
-const fn high_nonzero_u32<const N: usize, const N2: usize>(limbs: &[u32; N2]) -> bool {
-  let mut i = N;
-  while i < N2 {
-    if limbs[i] != 0 {
-      return true;
-    }
-    i += 1;
-  }
-  false
-}
-
-/// Returns the low `N` limbs of an `N2 = 2 * N` `u32` array.
-#[inline]
-const fn low_half_u32<const N: usize, const N2: usize>(limbs: &[u32; N2]) -> [u32; N] {
-  let mut out = [0_u32; N];
-  let mut i = 0;
-  while i < N {
-    out[i] = limbs[i];
-    i += 1;
-  }
-  out
-}
-
-/// Returns `true` if any limb in `limbs[N..N2]` is nonzero.
-#[inline]
-const fn high_nonzero_u64<const N: usize, const N2: usize>(limbs: &[u64; N2]) -> bool {
-  let mut i = N;
-  while i < N2 {
-    if limbs[i] != 0 {
-      return true;
-    }
-    i += 1;
-  }
-  false
-}
-
-/// Returns the low `N` limbs of an `N2 = 2 * N` `u64` array.
-#[inline]
-const fn low_half_u64<const N: usize, const N2: usize>(limbs: &[u64; N2]) -> [u64; N] {
-  let mut out = [0_u64; N];
-  let mut i = 0;
-  while i < N {
-    out[i] = limbs[i];
-    i += 1;
-  }
-  out
-}
-
 /// Exact `u128`-backed product at `lhs.2 + rhs.2`.
 #[inline]
 pub(super) const fn product_u128(
@@ -99,84 +49,6 @@ pub(super) const fn product_u128(
   match a_mag.checked_mul(b_mag) {
     Some(prod) => finish_u128(neg, prod, scale, signed, max_mag),
     None => Err(DynamicDecimalError::OutOfRange),
-  }
-}
-
-/// Exact wide `u32` limb product at `lhs.1 + rhs.1`.
-#[inline]
-pub(super) const fn product_b32<const N: usize>(
-  signed: bool,
-  lhs: (&[u32; N], i32),
-  rhs: (&[u32; N], i32),
-  max_mag: &[u32; N],
-) -> Result<([u32; N], i32), DynamicDecimalError> {
-  let (a_limbs, a_scale) = lhs;
-  let (b_limbs, b_scale) = rhs;
-  let scale = a_scale as i64 + b_scale as i64;
-  if scale < i32::MIN as i64 || scale > i32::MAX as i64 {
-    return Err(DynamicDecimalError::ScaleOutOfRange);
-  }
-  if int::unsigned::b32::is_zero(a_limbs) || int::unsigned::b32::is_zero(b_limbs) {
-    return Ok(([0; N], scale as i32));
-  }
-  let a_neg = signed && int::signed::b32::is_negative(a_limbs);
-  let a_mag = if a_neg {
-    int::signed::b32::unsigned_abs(a_limbs)
-  } else {
-    *a_limbs
-  };
-  let b_neg = signed && int::signed::b32::is_negative(b_limbs);
-  let b_mag = if b_neg {
-    int::signed::b32::unsigned_abs(b_limbs)
-  } else {
-    *b_limbs
-  };
-  let (low, high) = int::unsigned::b32::widening_mul(&a_mag, &b_mag);
-  if !int::unsigned::b32::is_zero(&high) {
-    return Err(DynamicDecimalError::OutOfRange);
-  }
-  match finish_b32(a_neg ^ b_neg, &low, scale, signed, max_mag) {
-    Ok((neg, out_scale)) => Ok((pack_b32(neg, &low), out_scale)),
-    Err(err) => Err(err),
-  }
-}
-
-/// Exact wide `u64` limb product at `lhs.1 + rhs.1`.
-#[inline]
-pub(super) const fn product_b64<const N: usize>(
-  signed: bool,
-  lhs: (&[u64; N], i32),
-  rhs: (&[u64; N], i32),
-  max_mag: &[u64; N],
-) -> Result<([u64; N], i32), DynamicDecimalError> {
-  let (a_limbs, a_scale) = lhs;
-  let (b_limbs, b_scale) = rhs;
-  let scale = a_scale as i64 + b_scale as i64;
-  if scale < i32::MIN as i64 || scale > i32::MAX as i64 {
-    return Err(DynamicDecimalError::ScaleOutOfRange);
-  }
-  if int::unsigned::b64::is_zero(a_limbs) || int::unsigned::b64::is_zero(b_limbs) {
-    return Ok(([0; N], scale as i32));
-  }
-  let a_neg = signed && int::signed::b64::is_negative(a_limbs);
-  let a_mag = if a_neg {
-    int::signed::b64::unsigned_abs(a_limbs)
-  } else {
-    *a_limbs
-  };
-  let b_neg = signed && int::signed::b64::is_negative(b_limbs);
-  let b_mag = if b_neg {
-    int::signed::b64::unsigned_abs(b_limbs)
-  } else {
-    *b_limbs
-  };
-  let (low, high) = int::unsigned::b64::widening_mul(&a_mag, &b_mag);
-  if !int::unsigned::b64::is_zero(&high) {
-    return Err(DynamicDecimalError::OutOfRange);
-  }
-  match finish_b64(a_neg ^ b_neg, &low, scale, signed, max_mag) {
-    Ok((neg, out_scale)) => Ok((pack_b64(neg, &low), out_scale)),
-    Err(err) => Err(err),
   }
 }
 
@@ -242,177 +114,192 @@ pub(super) const fn mul_round_u128(
   }
 }
 
-/// Single-rounded wide `u32` limb product at `target_scale`, retaining the exact `N2 = 2 * N`
-/// product before cutting and narrowing.
-#[inline]
-const fn mul_round_b32_in<const N: usize, const N2: usize>(
-  signed: bool,
-  lhs: (&[u32; N], i32),
-  rhs: (&[u32; N], i32),
-  target_scale: i32,
-  mode: RoundingMode,
-  max_digits: u32,
-  max_mag: &[u32; N],
-) -> Result<([u32; N], i32), DynamicDecimalError> {
-  let (a_limbs, a_scale) = lhs;
-  let (b_limbs, b_scale) = rhs;
-  if int::unsigned::b32::is_zero(a_limbs) || int::unsigned::b32::is_zero(b_limbs) {
-    return Ok(([0; N], target_scale));
-  }
-  let a_neg = signed && int::signed::b32::is_negative(a_limbs);
-  let a_mag = if a_neg {
-    int::signed::b32::unsigned_abs(a_limbs)
-  } else {
-    *a_limbs
-  };
-  let b_neg = signed && int::signed::b32::is_negative(b_limbs);
-  let b_mag = if b_neg {
-    int::signed::b32::unsigned_abs(b_limbs)
-  } else {
-    *b_limbs
-  };
-  let neg = a_neg ^ b_neg;
-  let shift = target_scale as i64 - a_scale as i64 - b_scale as i64;
-  let mut prod = [0_u32; N2];
-  int::unsigned::b32::multiply_basecase(&mut prod, &a_mag, &b_mag);
-  if shift >= 0 {
-    if high_nonzero_u32::<N, N2>(&prod) {
-      return Err(DynamicDecimalError::OutOfRange);
+macro_rules! impl_wide_mul_kernels {
+  (
+    $limb:ident, $mod:ident, $cut:ident, $expand:ident, $increment:ident,
+    $finish:ident, $pack:ident,
+    $high_nonzero:ident, $low_half:ident, $product:ident, $mul_round_in:ident, $mul_round:ident
+  ) => {
+    /// Returns `true` if any limb in `limbs[N..N2]` is nonzero.
+    #[inline]
+    const fn $high_nonzero<const N: usize, const N2: usize>(limbs: &[$limb; N2]) -> bool {
+      let mut i = N;
+      while i < N2 {
+        if limbs[i] != 0 {
+          return true;
+        }
+        i += 1;
+      }
+      false
     }
-    let low = low_half_u32::<N, N2>(&prod);
-    expand_b32(
-      neg,
-      &low,
-      shift as u64,
-      target_scale as i64,
-      signed,
-      max_digits,
-      max_mag,
-    )
-  } else {
-    let (q2n, lost, half) = cut_b32::<N2>(prod, (-shift) as u64, 2 * max_digits);
-    if high_nonzero_u32::<N, N2>(&q2n) {
-      return Err(DynamicDecimalError::OutOfRange);
+
+    /// Returns the low `N` limbs of an `N2 = 2 * N` limb array.
+    #[inline]
+    const fn $low_half<const N: usize, const N2: usize>(limbs: &[$limb; N2]) -> [$limb; N] {
+      let mut out = [0; N];
+      let mut i = 0;
+      while i < N {
+        out[i] = limbs[i];
+        i += 1;
+      }
+      out
     }
-    let q = low_half_u32::<N, N2>(&q2n);
-    increment_b32(
-      neg,
-      (q, lost, half),
-      mode,
-      signed,
-      max_mag,
-      target_scale as i64,
-    )
-  }
+
+    /// Exact wide limb product at `lhs.1 + rhs.1`.
+    #[inline]
+    pub(super) const fn $product<const N: usize>(
+      signed: bool,
+      lhs: (&[$limb; N], i32),
+      rhs: (&[$limb; N], i32),
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      let (a_limbs, a_scale) = lhs;
+      let (b_limbs, b_scale) = rhs;
+      let scale = a_scale as i64 + b_scale as i64;
+      if scale < i32::MIN as i64 || scale > i32::MAX as i64 {
+        return Err(DynamicDecimalError::ScaleOutOfRange);
+      }
+      if int::unsigned::$mod::is_zero(a_limbs) || int::unsigned::$mod::is_zero(b_limbs) {
+        return Ok(([0; N], scale as i32));
+      }
+      let a_neg = signed && int::signed::$mod::is_negative(a_limbs);
+      let a_mag = if a_neg {
+        int::signed::$mod::unsigned_abs(a_limbs)
+      } else {
+        *a_limbs
+      };
+      let b_neg = signed && int::signed::$mod::is_negative(b_limbs);
+      let b_mag = if b_neg {
+        int::signed::$mod::unsigned_abs(b_limbs)
+      } else {
+        *b_limbs
+      };
+      let (low, high) = int::unsigned::$mod::widening_mul(&a_mag, &b_mag);
+      if !int::unsigned::$mod::is_zero(&high) {
+        return Err(DynamicDecimalError::OutOfRange);
+      }
+      match $finish(a_neg ^ b_neg, &low, scale, signed, max_mag) {
+        Ok((neg, out_scale)) => Ok(($pack(neg, &low), out_scale)),
+        Err(err) => Err(err),
+      }
+    }
+
+    /// Single-rounded wide limb product at `target_scale`, retaining the exact `N2 = 2 * N`
+    /// product before cutting and narrowing.
+    #[inline]
+    const fn $mul_round_in<const N: usize, const N2: usize>(
+      signed: bool,
+      lhs: (&[$limb; N], i32),
+      rhs: (&[$limb; N], i32),
+      target_scale: i32,
+      mode: RoundingMode,
+      max_digits: u32,
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      let (a_limbs, a_scale) = lhs;
+      let (b_limbs, b_scale) = rhs;
+      if int::unsigned::$mod::is_zero(a_limbs) || int::unsigned::$mod::is_zero(b_limbs) {
+        return Ok(([0; N], target_scale));
+      }
+      let a_neg = signed && int::signed::$mod::is_negative(a_limbs);
+      let a_mag = if a_neg {
+        int::signed::$mod::unsigned_abs(a_limbs)
+      } else {
+        *a_limbs
+      };
+      let b_neg = signed && int::signed::$mod::is_negative(b_limbs);
+      let b_mag = if b_neg {
+        int::signed::$mod::unsigned_abs(b_limbs)
+      } else {
+        *b_limbs
+      };
+      let neg = a_neg ^ b_neg;
+      let shift = target_scale as i64 - a_scale as i64 - b_scale as i64;
+      let mut prod: [$limb; N2] = [0; N2];
+      int::unsigned::$mod::multiply_basecase(&mut prod, &a_mag, &b_mag);
+      if shift >= 0 {
+        if $high_nonzero::<N, N2>(&prod) {
+          return Err(DynamicDecimalError::OutOfRange);
+        }
+        let low = $low_half::<N, N2>(&prod);
+        $expand(
+          neg,
+          &low,
+          shift as u64,
+          target_scale as i64,
+          signed,
+          max_digits,
+          max_mag,
+        )
+      } else {
+        let (q2n, lost, half) = $cut::<N2>(prod, (-shift) as u64, 2 * max_digits);
+        if $high_nonzero::<N, N2>(&q2n) {
+          return Err(DynamicDecimalError::OutOfRange);
+        }
+        let q = $low_half::<N, N2>(&q2n);
+        $increment(
+          neg,
+          (q, lost, half),
+          mode,
+          signed,
+          max_mag,
+          target_scale as i64,
+        )
+      }
+    }
+
+    /// Single-rounded wide limb product at `target_scale`.
+    #[inline]
+    pub(super) const fn $mul_round<const N: usize>(
+      signed: bool,
+      lhs: (&[$limb; N], i32),
+      rhs: (&[$limb; N], i32),
+      target_scale: i32,
+      mode: RoundingMode,
+      max_digits: u32,
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      with_lens!($limb, N, |K| $mul_round_in::<N, { 2 * K }>(
+        signed,
+        lhs,
+        rhs,
+        target_scale,
+        mode,
+        max_digits,
+        max_mag,
+      ))
+    }
+  };
 }
 
-/// Single-rounded wide `u32` limb product at `target_scale`.
-#[inline]
-pub(super) const fn mul_round_b32<const N: usize>(
-  signed: bool,
-  lhs: (&[u32; N], i32),
-  rhs: (&[u32; N], i32),
-  target_scale: i32,
-  mode: RoundingMode,
-  max_digits: u32,
-  max_mag: &[u32; N],
-) -> Result<([u32; N], i32), DynamicDecimalError> {
-  with_lens!(u32, N, |K| mul_round_b32_in::<N, { 2 * K }>(
-    signed,
-    lhs,
-    rhs,
-    target_scale,
-    mode,
-    max_digits,
-    max_mag,
-  ))
-}
-
-/// Single-rounded wide `u64` limb product at `target_scale`, retaining the exact `N2 = 2 * N`
-/// product before cutting and narrowing.
-#[inline]
-const fn mul_round_b64_in<const N: usize, const N2: usize>(
-  signed: bool,
-  lhs: (&[u64; N], i32),
-  rhs: (&[u64; N], i32),
-  target_scale: i32,
-  mode: RoundingMode,
-  max_digits: u32,
-  max_mag: &[u64; N],
-) -> Result<([u64; N], i32), DynamicDecimalError> {
-  let (a_limbs, a_scale) = lhs;
-  let (b_limbs, b_scale) = rhs;
-  if int::unsigned::b64::is_zero(a_limbs) || int::unsigned::b64::is_zero(b_limbs) {
-    return Ok(([0; N], target_scale));
-  }
-  let a_neg = signed && int::signed::b64::is_negative(a_limbs);
-  let a_mag = if a_neg {
-    int::signed::b64::unsigned_abs(a_limbs)
-  } else {
-    *a_limbs
-  };
-  let b_neg = signed && int::signed::b64::is_negative(b_limbs);
-  let b_mag = if b_neg {
-    int::signed::b64::unsigned_abs(b_limbs)
-  } else {
-    *b_limbs
-  };
-  let neg = a_neg ^ b_neg;
-  let shift = target_scale as i64 - a_scale as i64 - b_scale as i64;
-  let mut prod = [0_u64; N2];
-  int::unsigned::b64::multiply_basecase(&mut prod, &a_mag, &b_mag);
-  if shift >= 0 {
-    if high_nonzero_u64::<N, N2>(&prod) {
-      return Err(DynamicDecimalError::OutOfRange);
-    }
-    let low = low_half_u64::<N, N2>(&prod);
-    expand_b64(
-      neg,
-      &low,
-      shift as u64,
-      target_scale as i64,
-      signed,
-      max_digits,
-      max_mag,
-    )
-  } else {
-    let (q2n, lost, half) = cut_b64::<N2>(prod, (-shift) as u64, 2 * max_digits);
-    if high_nonzero_u64::<N, N2>(&q2n) {
-      return Err(DynamicDecimalError::OutOfRange);
-    }
-    let q = low_half_u64::<N, N2>(&q2n);
-    increment_b64(
-      neg,
-      (q, lost, half),
-      mode,
-      signed,
-      max_mag,
-      target_scale as i64,
-    )
-  }
-}
-
-/// Single-rounded wide `u64` limb product at `target_scale`.
-#[inline]
-pub(super) const fn mul_round_b64<const N: usize>(
-  signed: bool,
-  lhs: (&[u64; N], i32),
-  rhs: (&[u64; N], i32),
-  target_scale: i32,
-  mode: RoundingMode,
-  max_digits: u32,
-  max_mag: &[u64; N],
-) -> Result<([u64; N], i32), DynamicDecimalError> {
-  with_lens!(u64, N, |K| mul_round_b64_in::<N, { 2 * K }>(
-    signed,
-    lhs,
-    rhs,
-    target_scale,
-    mode,
-    max_digits,
-    max_mag,
-  ))
-}
+impl_wide_mul_kernels!(
+  u32,
+  b32,
+  cut_b32,
+  expand_b32,
+  increment_b32,
+  finish_b32,
+  pack_b32,
+  high_nonzero_u32,
+  low_half_u32,
+  product_b32,
+  mul_round_b32_in,
+  mul_round_b32
+);
+impl_wide_mul_kernels!(
+  u64,
+  b64,
+  cut_b64,
+  expand_b64,
+  increment_b64,
+  finish_b64,
+  pack_b64,
+  high_nonzero_u64,
+  low_half_u64,
+  product_b64,
+  mul_round_b64_in,
+  mul_round_b64
+);
 
 macro_rules! impl_native_mul {
   ($($sign:ident, $repr:ident, $bits:literal, $cap:ident;)+) => {$(

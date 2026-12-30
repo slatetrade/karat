@@ -156,31 +156,25 @@ pub(super) const fn copy_mag_u128(
   Ok(len)
 }
 
-/// Extracts `(negative, unsigned_magnitude)` from a `u32` limb array.
-#[inline]
-pub(super) const fn unsigned_mag_b32<const N: usize>(
-  signed: bool,
-  limbs: &[u32; N],
-) -> (bool, [u32; N]) {
-  if signed && int::signed::b32::is_negative(limbs) {
-    (true, int::signed::b32::unsigned_abs(limbs))
-  } else {
-    (false, *limbs)
-  }
+macro_rules! impl_wide_words_kernels {
+  ($limb:ident, $mod:ident, $unsigned_mag:ident) => {
+    /// Extracts `(negative, unsigned_magnitude)` from a limb array.
+    #[inline]
+    pub(super) const fn $unsigned_mag<const N: usize>(
+      signed: bool,
+      limbs: &[$limb; N],
+    ) -> (bool, [$limb; N]) {
+      if signed && int::signed::$mod::is_negative(limbs) {
+        (true, int::signed::$mod::unsigned_abs(limbs))
+      } else {
+        (false, *limbs)
+      }
+    }
+  };
 }
 
-/// Extracts `(negative, unsigned_magnitude)` from a `u64` limb array.
-#[inline]
-pub(super) const fn unsigned_mag_b64<const N: usize>(
-  signed: bool,
-  limbs: &[u64; N],
-) -> (bool, [u64; N]) {
-  if signed && int::signed::b64::is_negative(limbs) {
-    (true, int::signed::b64::unsigned_abs(limbs))
-  } else {
-    (false, *limbs)
-  }
-}
+impl_wide_words_kernels!(u32, b32, unsigned_mag_b32);
+impl_wide_words_kernels!(u64, b64, unsigned_mag_b64);
 
 /// Returns the minimal number of `u64` words required to hold the magnitude of `limbs`.
 #[inline]

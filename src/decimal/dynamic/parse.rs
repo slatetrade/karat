@@ -230,63 +230,41 @@ const fn read_pair_u128(
   )
 }
 
-/// Scans and parses a wide `u32` limb-array dynamic decimal pair.
-#[inline]
-const fn read_pair_b32<const N: usize>(
-  bytes: &[u8],
-  max_digits: u32,
-  signed: bool,
-  limits: DecimalLimits,
-  max_mag: &[u32; N],
-) -> Result<([u32; N], i32), DynamicDecimalError> {
-  let scanned = match scan_pair(bytes, max_digits, signed, limits) {
-    Ok(scanned) => scanned,
-    Err(err) => return Err(err),
+macro_rules! impl_wide_parse_kernels {
+  ($limb:ident, $mod:ident, $finish:ident, $pack:ident, $read_pair:ident) => {
+    /// Scans and parses a wide limb-array dynamic decimal pair.
+    #[inline]
+    const fn $read_pair<const N: usize>(
+      bytes: &[u8],
+      max_digits: u32,
+      signed: bool,
+      limits: DecimalLimits,
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      let scanned = match scan_pair(bytes, max_digits, signed, limits) {
+        Ok(scanned) => scanned,
+        Err(err) => return Err(err),
+      };
+      if scanned.is_zero {
+        return Ok(([0; N], scanned.scale));
+      }
+      let magnitude = int::unsigned::$mod::push_digits(&[0; N], bytes, scanned.start, scanned.end);
+      match $finish(
+        scanned.negative,
+        &magnitude,
+        scanned.scale as i64,
+        signed,
+        max_mag,
+      ) {
+        Ok((neg, scale)) => Ok(($pack(neg, &magnitude), scale)),
+        Err(err) => Err(err),
+      }
+    }
   };
-  if scanned.is_zero {
-    return Ok(([0; N], scanned.scale));
-  }
-  let magnitude = int::unsigned::b32::push_digits(&[0; N], bytes, scanned.start, scanned.end);
-  match finish_b32(
-    scanned.negative,
-    &magnitude,
-    scanned.scale as i64,
-    signed,
-    max_mag,
-  ) {
-    Ok((neg, scale)) => Ok((pack_b32(neg, &magnitude), scale)),
-    Err(err) => Err(err),
-  }
 }
 
-/// Scans and parses a wide `u64` limb-array dynamic decimal pair.
-#[inline]
-const fn read_pair_b64<const N: usize>(
-  bytes: &[u8],
-  max_digits: u32,
-  signed: bool,
-  limits: DecimalLimits,
-  max_mag: &[u64; N],
-) -> Result<([u64; N], i32), DynamicDecimalError> {
-  let scanned = match scan_pair(bytes, max_digits, signed, limits) {
-    Ok(scanned) => scanned,
-    Err(err) => return Err(err),
-  };
-  if scanned.is_zero {
-    return Ok(([0; N], scanned.scale));
-  }
-  let magnitude = int::unsigned::b64::push_digits(&[0; N], bytes, scanned.start, scanned.end);
-  match finish_b64(
-    scanned.negative,
-    &magnitude,
-    scanned.scale as i64,
-    signed,
-    max_mag,
-  ) {
-    Ok((neg, scale)) => Ok((pack_b64(neg, &magnitude), scale)),
-    Err(err) => Err(err),
-  }
-}
+impl_wide_parse_kernels!(u32, b32, finish_b32, pack_b32, read_pair_b32);
+impl_wide_parse_kernels!(u64, b64, finish_b64, pack_b64, read_pair_b64);
 
 macro_rules! impl_native_parse {
   ($($sign:ident, $repr:ident, $bits:literal, $cap:ident;)+) => {$(

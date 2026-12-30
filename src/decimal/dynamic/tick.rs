@@ -82,161 +82,115 @@ const fn is_multiple_u128(
   rem_magnitude_u128(a_mag, a_scale, s_mag, s_scale, max_digits).0 == 0
 }
 
-/// Single-round tick quantization for wide `u32` limb storages.
-#[inline]
-const fn quantize_b32<const N: usize>(
-  signed: bool,
-  value: (&[u32; N], i32),
-  step: (&[u32; N], i32),
-  mode: RoundingMode,
-  max_digits: u32,
-  max_mag: &[u32; N],
-) -> Result<([u32; N], i32), DynamicDecimalError> {
-  let (a_limbs, a_scale) = value;
-  let (s_limbs, s_scale) = step;
-  if int::unsigned::b32::is_zero(s_limbs) || (signed && int::signed::b32::is_negative(s_limbs)) {
-    return Err(DynamicDecimalError::InvalidStep);
-  }
-  if int::unsigned::b32::is_zero(a_limbs) {
-    return Ok(([0; N], s_scale));
-  }
-  let a_neg = signed && int::signed::b32::is_negative(a_limbs);
-  let a_mag = if a_neg {
-    int::signed::b32::unsigned_abs(a_limbs)
-  } else {
-    *a_limbs
+macro_rules! impl_wide_tick_kernels {
+  (
+    $limb:ident, $mod:ident, $quotient_raw:ident, $rem_magnitude:ident,
+    $finish:ident, $pack:ident, $quantize:ident, $is_multiple:ident
+  ) => {
+    /// Single-round tick quantization for wide limb storages.
+    #[inline]
+    const fn $quantize<const N: usize>(
+      signed: bool,
+      value: (&[$limb; N], i32),
+      step: (&[$limb; N], i32),
+      mode: RoundingMode,
+      max_digits: u32,
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      let (a_limbs, a_scale) = value;
+      let (s_limbs, s_scale) = step;
+      if int::unsigned::$mod::is_zero(s_limbs)
+        || (signed && int::signed::$mod::is_negative(s_limbs))
+      {
+        return Err(DynamicDecimalError::InvalidStep);
+      }
+      if int::unsigned::$mod::is_zero(a_limbs) {
+        return Ok(([0; N], s_scale));
+      }
+      let a_neg = signed && int::signed::$mod::is_negative(a_limbs);
+      let a_mag = if a_neg {
+        int::signed::$mod::unsigned_abs(a_limbs)
+      } else {
+        *a_limbs
+      };
+      let shift = s_scale as i64 - a_scale as i64;
+      let q_mag = match $quotient_raw::<N>(
+        a_neg,
+        (&a_mag, s_limbs),
+        shift,
+        Some(mode),
+        max_digits,
+        max_mag,
+      ) {
+        Ok(v) => v,
+        Err(err) => return Err(err),
+      };
+      if int::unsigned::$mod::is_zero(&q_mag) {
+        return Ok(([0; N], s_scale));
+      }
+      if !int::unsigned::$mod::le(&q_mag, max_mag) {
+        return Err(DynamicDecimalError::OutOfRange);
+      }
+      let (low, high) = int::unsigned::$mod::widening_mul(&q_mag, s_limbs);
+      if !int::unsigned::$mod::is_zero(&high) {
+        return Err(DynamicDecimalError::OutOfRange);
+      }
+      match $finish(a_neg, &low, s_scale as i64, signed, max_mag) {
+        Ok((neg, out_scale)) => Ok(($pack(neg, &low), out_scale)),
+        Err(err) => Err(err),
+      }
+    }
+
+    /// Exact positive-step divisibility test for wide limb storages (no heap allocation).
+    #[inline]
+    const fn $is_multiple<const N: usize>(
+      signed: bool,
+      value: (&[$limb; N], i32),
+      step: (&[$limb; N], i32),
+      max_digits: u32,
+    ) -> bool {
+      let (a_limbs, a_scale) = value;
+      let (s_limbs, s_scale) = step;
+      if int::unsigned::$mod::is_zero(s_limbs)
+        || (signed && int::signed::$mod::is_negative(s_limbs))
+      {
+        return false;
+      }
+      if int::unsigned::$mod::is_zero(a_limbs) {
+        return true;
+      }
+      let a_neg = signed && int::signed::$mod::is_negative(a_limbs);
+      let a_mag = if a_neg {
+        int::signed::$mod::unsigned_abs(a_limbs)
+      } else {
+        *a_limbs
+      };
+      let (rem, _) = $rem_magnitude::<N>(&a_mag, a_scale, s_limbs, s_scale, max_digits);
+      int::unsigned::$mod::is_zero(&rem)
+    }
   };
-  let shift = s_scale as i64 - a_scale as i64;
-  let q_mag = match quotient_raw_b32::<N>(
-    a_neg,
-    (&a_mag, s_limbs),
-    shift,
-    Some(mode),
-    max_digits,
-    max_mag,
-  ) {
-    Ok(v) => v,
-    Err(err) => return Err(err),
-  };
-  if int::unsigned::b32::is_zero(&q_mag) {
-    return Ok(([0; N], s_scale));
-  }
-  if !int::unsigned::b32::le(&q_mag, max_mag) {
-    return Err(DynamicDecimalError::OutOfRange);
-  }
-  let (low, high) = int::unsigned::b32::widening_mul(&q_mag, s_limbs);
-  if !int::unsigned::b32::is_zero(&high) {
-    return Err(DynamicDecimalError::OutOfRange);
-  }
-  match finish_b32(a_neg, &low, s_scale as i64, signed, max_mag) {
-    Ok((neg, out_scale)) => Ok((pack_b32(neg, &low), out_scale)),
-    Err(err) => Err(err),
-  }
 }
 
-/// Exact positive-step divisibility test for wide `u32` limb storages (no heap allocation).
-#[inline]
-const fn is_multiple_b32<const N: usize>(
-  signed: bool,
-  value: (&[u32; N], i32),
-  step: (&[u32; N], i32),
-  max_digits: u32,
-) -> bool {
-  let (a_limbs, a_scale) = value;
-  let (s_limbs, s_scale) = step;
-  if int::unsigned::b32::is_zero(s_limbs) || (signed && int::signed::b32::is_negative(s_limbs)) {
-    return false;
-  }
-  if int::unsigned::b32::is_zero(a_limbs) {
-    return true;
-  }
-  let a_neg = signed && int::signed::b32::is_negative(a_limbs);
-  let a_mag = if a_neg {
-    int::signed::b32::unsigned_abs(a_limbs)
-  } else {
-    *a_limbs
-  };
-  let (rem, _) = rem_magnitude_b32::<N>(&a_mag, a_scale, s_limbs, s_scale, max_digits);
-  int::unsigned::b32::is_zero(&rem)
-}
-
-/// Single-round tick quantization for wide `u64` limb storages.
-#[inline]
-const fn quantize_b64<const N: usize>(
-  signed: bool,
-  value: (&[u64; N], i32),
-  step: (&[u64; N], i32),
-  mode: RoundingMode,
-  max_digits: u32,
-  max_mag: &[u64; N],
-) -> Result<([u64; N], i32), DynamicDecimalError> {
-  let (a_limbs, a_scale) = value;
-  let (s_limbs, s_scale) = step;
-  if int::unsigned::b64::is_zero(s_limbs) || (signed && int::signed::b64::is_negative(s_limbs)) {
-    return Err(DynamicDecimalError::InvalidStep);
-  }
-  if int::unsigned::b64::is_zero(a_limbs) {
-    return Ok(([0; N], s_scale));
-  }
-  let a_neg = signed && int::signed::b64::is_negative(a_limbs);
-  let a_mag = if a_neg {
-    int::signed::b64::unsigned_abs(a_limbs)
-  } else {
-    *a_limbs
-  };
-  let shift = s_scale as i64 - a_scale as i64;
-  let q_mag = match quotient_raw_b64::<N>(
-    a_neg,
-    (&a_mag, s_limbs),
-    shift,
-    Some(mode),
-    max_digits,
-    max_mag,
-  ) {
-    Ok(v) => v,
-    Err(err) => return Err(err),
-  };
-  if int::unsigned::b64::is_zero(&q_mag) {
-    return Ok(([0; N], s_scale));
-  }
-  if !int::unsigned::b64::le(&q_mag, max_mag) {
-    return Err(DynamicDecimalError::OutOfRange);
-  }
-  let (low, high) = int::unsigned::b64::widening_mul(&q_mag, s_limbs);
-  if !int::unsigned::b64::is_zero(&high) {
-    return Err(DynamicDecimalError::OutOfRange);
-  }
-  match finish_b64(a_neg, &low, s_scale as i64, signed, max_mag) {
-    Ok((neg, out_scale)) => Ok((pack_b64(neg, &low), out_scale)),
-    Err(err) => Err(err),
-  }
-}
-
-/// Exact positive-step divisibility test for wide `u64` limb storages (no heap allocation).
-#[inline]
-const fn is_multiple_b64<const N: usize>(
-  signed: bool,
-  value: (&[u64; N], i32),
-  step: (&[u64; N], i32),
-  max_digits: u32,
-) -> bool {
-  let (a_limbs, a_scale) = value;
-  let (s_limbs, s_scale) = step;
-  if int::unsigned::b64::is_zero(s_limbs) || (signed && int::signed::b64::is_negative(s_limbs)) {
-    return false;
-  }
-  if int::unsigned::b64::is_zero(a_limbs) {
-    return true;
-  }
-  let a_neg = signed && int::signed::b64::is_negative(a_limbs);
-  let a_mag = if a_neg {
-    int::signed::b64::unsigned_abs(a_limbs)
-  } else {
-    *a_limbs
-  };
-  let (rem, _) = rem_magnitude_b64::<N>(&a_mag, a_scale, s_limbs, s_scale, max_digits);
-  int::unsigned::b64::is_zero(&rem)
-}
+impl_wide_tick_kernels!(
+  u32,
+  b32,
+  quotient_raw_b32,
+  rem_magnitude_b32,
+  finish_b32,
+  pack_b32,
+  quantize_b32,
+  is_multiple_b32
+);
+impl_wide_tick_kernels!(
+  u64,
+  b64,
+  quotient_raw_b64,
+  rem_magnitude_b64,
+  finish_b64,
+  pack_b64,
+  quantize_b64,
+  is_multiple_b64
+);
 
 macro_rules! impl_native_tick {
   ($($sign:ident, $repr:ident, $bits:literal, $cap:ident;)+) => {$(

@@ -172,57 +172,38 @@ fn write_u128(
 /// Wide decimal digit buffer size covering up to 308 digits plus margin.
 const MAX_TEXT: usize = 310;
 
-/// Formats a wide `u32` limb array with `Display` (`marker == None`) or exponent notation.
-#[inline]
-fn write_b32<const N: usize>(
-  f: &mut Formatter<'_>,
-  signed: bool,
-  limbs: &[u32; N],
-  scale: i32,
-  marker: Option<u8>,
-) -> fmt::Result {
-  let mut buf = [0u8; MAX_TEXT];
-  let (negative, start) = if signed && int::signed::b32::is_negative(limbs) {
-    let mag = int::signed::b32::unsigned_abs(limbs);
-    (true, int::unsigned::b32::write_digits_into(&mag, &mut buf))
-  } else {
-    (
-      false,
-      int::unsigned::b32::write_digits_into(limbs, &mut buf),
-    )
+macro_rules! impl_wide_format_kernels {
+  ($limb:ident, $mod:ident, $write:ident) => {
+    /// Formats a wide limb array with `Display` (`marker == None`) or exponent notation.
+    #[inline]
+    fn $write<const N: usize>(
+      f: &mut Formatter<'_>,
+      signed: bool,
+      limbs: &[$limb; N],
+      scale: i32,
+      marker: Option<u8>,
+    ) -> fmt::Result {
+      let mut buf = [0u8; MAX_TEXT];
+      let (negative, start) = if signed && int::signed::$mod::is_negative(limbs) {
+        let mag = int::signed::$mod::unsigned_abs(limbs);
+        (true, int::unsigned::$mod::write_digits_into(&mag, &mut buf))
+      } else {
+        (
+          false,
+          int::unsigned::$mod::write_digits_into(limbs, &mut buf),
+        )
+      };
+      let digits = &buf[start..];
+      match marker {
+        Some(m) => format_exp(f, negative, digits, scale, m),
+        None => format_pair(f, negative, digits, scale),
+      }
+    }
   };
-  let digits = &buf[start..];
-  match marker {
-    Some(m) => format_exp(f, negative, digits, scale, m),
-    None => format_pair(f, negative, digits, scale),
-  }
 }
 
-/// Formats a wide `u64` limb array with `Display` (`marker == None`) or exponent notation.
-#[inline]
-fn write_b64<const N: usize>(
-  f: &mut Formatter<'_>,
-  signed: bool,
-  limbs: &[u64; N],
-  scale: i32,
-  marker: Option<u8>,
-) -> fmt::Result {
-  let mut buf = [0u8; MAX_TEXT];
-  let (negative, start) = if signed && int::signed::b64::is_negative(limbs) {
-    let mag = int::signed::b64::unsigned_abs(limbs);
-    (true, int::unsigned::b64::write_digits_into(&mag, &mut buf))
-  } else {
-    (
-      false,
-      int::unsigned::b64::write_digits_into(limbs, &mut buf),
-    )
-  };
-  let digits = &buf[start..];
-  match marker {
-    Some(m) => format_exp(f, negative, digits, scale, m),
-    None => format_pair(f, negative, digits, scale),
-  }
-}
+impl_wide_format_kernels!(u32, b32, write_b32);
+impl_wide_format_kernels!(u64, b64, write_b64);
 
 impl<D, R> fmt::Debug for DynamicDecimal<D, R>
 where

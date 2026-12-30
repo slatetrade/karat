@@ -201,19 +201,6 @@ const fn checked_mul_limb_b32<const N: usize>(limbs: &[u32; N], factor: u32) -> 
   if carry != 0 { None } else { Some(out) }
 }
 
-/// Divides `num` by nonzero `den` (exact quotient), taking `div_rem_limb` for 1-word divisors.
-#[inline]
-const fn div_exact_limbs_b32<const N: usize>(num: &[u32; N], den: &[u32; N]) -> [u32; N] {
-  if int::unsigned::b32::significant_limbs(den) == 1 {
-    if den[0] == 1 {
-      return *num;
-    }
-    int::unsigned::b32::div_rem_limb(num, den[0]).0
-  } else {
-    int::unsigned::b32::div_rem(num, den).0
-  }
-}
-
 /// Factors a nonzero reduced `u32` limb denominator into `2^i * 5^j`, or returns `NonTerminating`.
 #[inline]
 const fn factor_denominator_b32<const N: usize>(
@@ -273,60 +260,6 @@ const fn scale_2_5_b32<const N: usize>(
     rem -= step;
   }
   Ok(mag)
-}
-
-/// Exact terminating division for wide `u32` limb storages.
-#[inline]
-const fn div_exact_b32<const N: usize>(
-  signed: bool,
-  lhs: (&[u32; N], i32),
-  rhs: (&[u32; N], i32),
-  max_mag: &[u32; N],
-) -> Result<([u32; N], i32), DynamicDecimalError> {
-  let (a_limbs, a_scale) = lhs;
-  let (b_limbs, b_scale) = rhs;
-  if int::unsigned::b32::is_zero(b_limbs) {
-    return Err(DynamicDecimalError::DivisionByZero);
-  }
-  if int::unsigned::b32::is_zero(a_limbs) {
-    let scale = a_scale as i64 - b_scale as i64;
-    if scale < i32::MIN as i64 || scale > i32::MAX as i64 {
-      return Err(DynamicDecimalError::ScaleOutOfRange);
-    }
-    return Ok(([0; N], scale as i32));
-  }
-  let a_neg = signed && int::signed::b32::is_negative(a_limbs);
-  let a_mag = if a_neg {
-    int::signed::b32::unsigned_abs(a_limbs)
-  } else {
-    *a_limbs
-  };
-  let b_neg = signed && int::signed::b32::is_negative(b_limbs);
-  let b_mag = if b_neg {
-    int::signed::b32::unsigned_abs(b_limbs)
-  } else {
-    *b_limbs
-  };
-  let g = int::unsigned::b32::gcd(&a_mag, &b_mag);
-  let a_red = div_exact_limbs_b32(&a_mag, &g);
-  let b_red = div_exact_limbs_b32(&b_mag, &g);
-  let (i, j) = match factor_denominator_b32(&b_red) {
-    Ok(pair) => pair,
-    Err(err) => return Err(err),
-  };
-  let l = if i >= j { i } else { j };
-  let final_scale = a_scale as i64 - b_scale as i64 + l as i64;
-  if final_scale < i32::MIN as i64 || final_scale > i32::MAX as i64 {
-    return Err(DynamicDecimalError::ScaleOutOfRange);
-  }
-  let coeff = match scale_2_5_b32(a_red, l - i, l - j, max_mag) {
-    Ok(v) => v,
-    Err(err) => return Err(err),
-  };
-  match finish_b32(a_neg ^ b_neg, &coeff, final_scale, signed, max_mag) {
-    Ok((neg, out_scale)) => Ok((pack_b32(neg, &coeff), out_scale)),
-    Err(err) => Err(err),
-  }
 }
 
 /// Counts trailing zero bits in a nonzero `u64` limb array.
@@ -409,19 +342,6 @@ const fn checked_mul_limb_b64<const N: usize>(limbs: &[u64; N], factor: u64) -> 
   if carry != 0 { None } else { Some(out) }
 }
 
-/// Divides `num` by nonzero `den` (exact quotient), taking `div_rem_limb` for 1-word divisors.
-#[inline]
-const fn div_exact_limbs_b64<const N: usize>(num: &[u64; N], den: &[u64; N]) -> [u64; N] {
-  if int::unsigned::b64::significant_limbs(den) == 1 {
-    if den[0] == 1 {
-      return *num;
-    }
-    int::unsigned::b64::div_rem_limb(num, den[0]).0
-  } else {
-    int::unsigned::b64::div_rem(num, den).0
-  }
-}
-
 /// Factors a nonzero reduced `u64` limb denominator into `2^i * 5^j`, or returns `NonTerminating`.
 #[inline]
 const fn factor_denominator_b64<const N: usize>(
@@ -483,59 +403,100 @@ const fn scale_2_5_b64<const N: usize>(
   Ok(mag)
 }
 
-/// Exact terminating division for wide `u64` limb storages.
-#[inline]
-const fn div_exact_b64<const N: usize>(
-  signed: bool,
-  lhs: (&[u64; N], i32),
-  rhs: (&[u64; N], i32),
-  max_mag: &[u64; N],
-) -> Result<([u64; N], i32), DynamicDecimalError> {
-  let (a_limbs, a_scale) = lhs;
-  let (b_limbs, b_scale) = rhs;
-  if int::unsigned::b64::is_zero(b_limbs) {
-    return Err(DynamicDecimalError::DivisionByZero);
-  }
-  if int::unsigned::b64::is_zero(a_limbs) {
-    let scale = a_scale as i64 - b_scale as i64;
-    if scale < i32::MIN as i64 || scale > i32::MAX as i64 {
-      return Err(DynamicDecimalError::ScaleOutOfRange);
+macro_rules! impl_wide_exact_kernels {
+  (
+    $limb:ident, $mod:ident, $factor_denominator:ident, $scale_2_5:ident,
+    $finish:ident, $pack:ident, $div_exact_limbs:ident, $div_exact:ident
+  ) => {
+    /// Divides `num` by nonzero `den` (exact quotient), taking `div_rem_limb` for 1-word divisors.
+    #[inline]
+    const fn $div_exact_limbs<const N: usize>(num: &[$limb; N], den: &[$limb; N]) -> [$limb; N] {
+      if int::unsigned::$mod::significant_limbs(den) == 1 {
+        if den[0] == 1 {
+          return *num;
+        }
+        int::unsigned::$mod::div_rem_limb(num, den[0]).0
+      } else {
+        int::unsigned::$mod::div_rem(num, den).0
+      }
     }
-    return Ok(([0; N], scale as i32));
-  }
-  let a_neg = signed && int::signed::b64::is_negative(a_limbs);
-  let a_mag = if a_neg {
-    int::signed::b64::unsigned_abs(a_limbs)
-  } else {
-    *a_limbs
+
+    /// Exact terminating division for wide limb storages.
+    #[inline]
+    const fn $div_exact<const N: usize>(
+      signed: bool,
+      lhs: (&[$limb; N], i32),
+      rhs: (&[$limb; N], i32),
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      let (a_limbs, a_scale) = lhs;
+      let (b_limbs, b_scale) = rhs;
+      if int::unsigned::$mod::is_zero(b_limbs) {
+        return Err(DynamicDecimalError::DivisionByZero);
+      }
+      if int::unsigned::$mod::is_zero(a_limbs) {
+        let scale = a_scale as i64 - b_scale as i64;
+        if scale < i32::MIN as i64 || scale > i32::MAX as i64 {
+          return Err(DynamicDecimalError::ScaleOutOfRange);
+        }
+        return Ok(([0; N], scale as i32));
+      }
+      let a_neg = signed && int::signed::$mod::is_negative(a_limbs);
+      let a_mag = if a_neg {
+        int::signed::$mod::unsigned_abs(a_limbs)
+      } else {
+        *a_limbs
+      };
+      let b_neg = signed && int::signed::$mod::is_negative(b_limbs);
+      let b_mag = if b_neg {
+        int::signed::$mod::unsigned_abs(b_limbs)
+      } else {
+        *b_limbs
+      };
+      let g = int::unsigned::$mod::gcd(&a_mag, &b_mag);
+      let a_red = $div_exact_limbs(&a_mag, &g);
+      let b_red = $div_exact_limbs(&b_mag, &g);
+      let (i, j) = match $factor_denominator(&b_red) {
+        Ok(pair) => pair,
+        Err(err) => return Err(err),
+      };
+      let l = if i >= j { i } else { j };
+      let final_scale = a_scale as i64 - b_scale as i64 + l as i64;
+      if final_scale < i32::MIN as i64 || final_scale > i32::MAX as i64 {
+        return Err(DynamicDecimalError::ScaleOutOfRange);
+      }
+      let coeff = match $scale_2_5(a_red, l - i, l - j, max_mag) {
+        Ok(v) => v,
+        Err(err) => return Err(err),
+      };
+      match $finish(a_neg ^ b_neg, &coeff, final_scale, signed, max_mag) {
+        Ok((neg, out_scale)) => Ok(($pack(neg, &coeff), out_scale)),
+        Err(err) => Err(err),
+      }
+    }
   };
-  let b_neg = signed && int::signed::b64::is_negative(b_limbs);
-  let b_mag = if b_neg {
-    int::signed::b64::unsigned_abs(b_limbs)
-  } else {
-    *b_limbs
-  };
-  let g = int::unsigned::b64::gcd(&a_mag, &b_mag);
-  let a_red = div_exact_limbs_b64(&a_mag, &g);
-  let b_red = div_exact_limbs_b64(&b_mag, &g);
-  let (i, j) = match factor_denominator_b64(&b_red) {
-    Ok(pair) => pair,
-    Err(err) => return Err(err),
-  };
-  let l = if i >= j { i } else { j };
-  let final_scale = a_scale as i64 - b_scale as i64 + l as i64;
-  if final_scale < i32::MIN as i64 || final_scale > i32::MAX as i64 {
-    return Err(DynamicDecimalError::ScaleOutOfRange);
-  }
-  let coeff = match scale_2_5_b64(a_red, l - i, l - j, max_mag) {
-    Ok(v) => v,
-    Err(err) => return Err(err),
-  };
-  match finish_b64(a_neg ^ b_neg, &coeff, final_scale, signed, max_mag) {
-    Ok((neg, out_scale)) => Ok((pack_b64(neg, &coeff), out_scale)),
-    Err(err) => Err(err),
-  }
 }
+
+impl_wide_exact_kernels!(
+  u32,
+  b32,
+  factor_denominator_b32,
+  scale_2_5_b32,
+  finish_b32,
+  pack_b32,
+  div_exact_limbs_b32,
+  div_exact_b32
+);
+impl_wide_exact_kernels!(
+  u64,
+  b64,
+  factor_denominator_b64,
+  scale_2_5_b64,
+  finish_b64,
+  pack_b64,
+  div_exact_limbs_b64,
+  div_exact_b64
+);
 
 macro_rules! impl_native_exact {
   ($($sign:ident, $repr:ident, $bits:literal, $cap:ident;)+) => {$(

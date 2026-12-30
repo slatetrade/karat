@@ -102,40 +102,6 @@ const DBUF: usize = 310;
 /// Compact scientific text buffer capacity: 308 digits plus 13 for signs, marker, and exponent.
 const OBUF: usize = 321;
 
-/// Formats a nonzero wide `u32` limb magnitude and scale as compact ASCII `[-]<digits>e<exp>`.
-#[inline]
-const fn compact_text_b32<'a, const N: usize>(
-  negative: bool,
-  mag: &[u32; N],
-  scale: i32,
-  out: &'a mut [u8; OBUF],
-) -> Result<&'a str, DynamicDecimalError> {
-  let mut digit_buf = [0_u8; DBUF];
-  let start = int::unsigned::b32::write_digits_into(mag, &mut digit_buf);
-  let len = write_compact(negative, &digit_buf, start, scale, out);
-  match core::str::from_utf8(out.split_at(len).0) {
-    Ok(text) => Ok(text),
-    Err(_) => Err(DynamicDecimalError::InvalidSyntax),
-  }
-}
-
-/// Formats a nonzero wide `u64` limb magnitude and scale as compact ASCII `[-]<digits>e<exp>`.
-#[inline]
-const fn compact_text_b64<'a, const N: usize>(
-  negative: bool,
-  mag: &[u64; N],
-  scale: i32,
-  out: &'a mut [u8; OBUF],
-) -> Result<&'a str, DynamicDecimalError> {
-  let mut digit_buf = [0_u8; DBUF];
-  let start = int::unsigned::b64::write_digits_into(mag, &mut digit_buf);
-  let len = write_compact(negative, &digit_buf, start, scale, out);
-  match core::str::from_utf8(out.split_at(len).0) {
-    Ok(text) => Ok(text),
-    Err(_) => Err(DynamicDecimalError::InvalidSyntax),
-  }
-}
-
 /// Returns `true` iff nonzero `(self_neg, self_mag, self_scale)` equals the candidate float's
 /// shortest decimal pair `(cand_neg, cand_digits, cand_scale)` numerically, ignoring trailing
 /// zeros including across scale zero.
@@ -348,259 +314,184 @@ const fn round_to_f64_u128(
   parse_f64_checked(text, mode)
 }
 
-/// Exports a wide `u32` limb-array decimal into any [`BinaryFloat`] exactly.
-#[inline]
-fn to_float_exact_b32<B: BinaryFloat, const N: usize>(
-  signed: bool,
-  limbs: &[u32; N],
-  scale: i32,
-) -> Result<B, DynamicDecimalError> {
-  if int::unsigned::b32::is_zero(limbs) {
-    return Ok(B::ZERO);
-  }
-  let (negative, mag) = unsigned_mag_b32(signed, limbs);
-  let mut buf = [0_u8; OBUF];
-  let text = compact_text_b32::<N>(negative, &mag, scale, &mut buf)?;
-  read_target_exact(text)
-}
+macro_rules! impl_wide_float_out_kernels {
+  (
+    $limb:ident, $mod:ident, $unsigned_mag:ident, $shortest_agrees:ident,
+    $compact_text:ident, $to_float_exact:ident, $to_float_shortest:ident, $round_to_float:ident,
+    $to_f64_exact:ident, $to_f64_shortest:ident, $round_to_f64:ident
+  ) => {
+    /// Formats a nonzero wide limb magnitude and scale as compact ASCII `[-]<digits>e<exp>`.
+    #[inline]
+    const fn $compact_text<'a, const N: usize>(
+      negative: bool,
+      mag: &[$limb; N],
+      scale: i32,
+      out: &'a mut [u8; OBUF],
+    ) -> Result<&'a str, DynamicDecimalError> {
+      let mut digit_buf = [0_u8; DBUF];
+      let start = int::unsigned::$mod::write_digits_into(mag, &mut digit_buf);
+      let len = write_compact(negative, &digit_buf, start, scale, out);
+      match core::str::from_utf8(out.split_at(len).0) {
+        Ok(text) => Ok(text),
+        Err(_) => Err(DynamicDecimalError::InvalidSyntax),
+      }
+    }
 
-/// Exports a wide `u32` limb-array decimal into any [`BinaryFloat`] on shortest-decimal agreement.
-#[inline]
-fn to_float_shortest_b32<B: BinaryFloat, const N: usize>(
-  signed: bool,
-  limbs: &[u32; N],
-  scale: i32,
-  max_digits: u32,
-) -> Result<B, DynamicDecimalError> {
-  if int::unsigned::b32::is_zero(limbs) {
-    return Ok(B::ZERO);
-  }
-  let (negative, mag) = unsigned_mag_b32(signed, limbs);
-  let mut buf = [0_u8; OBUF];
-  let text = compact_text_b32::<N>(negative, &mag, scale, &mut buf)?;
-  let candidate: B = read_target_checked(text, RoundingMode::HalfEven)?;
-  let cand_parts = shortest_parts(candidate)?;
-  if shortest_agrees_b32(negative, &mag, scale, max_digits, cand_parts) {
-    Ok(candidate)
-  } else {
-    Err(DynamicDecimalError::Inexact)
-  }
-}
+    /// Exports a wide limb-array decimal into any [`BinaryFloat`] exactly.
+    #[inline]
+    fn $to_float_exact<B: BinaryFloat, const N: usize>(
+      signed: bool,
+      limbs: &[$limb; N],
+      scale: i32,
+    ) -> Result<B, DynamicDecimalError> {
+      if int::unsigned::$mod::is_zero(limbs) {
+        return Ok(B::ZERO);
+      }
+      let (negative, mag) = $unsigned_mag(signed, limbs);
+      let mut buf = [0_u8; OBUF];
+      let text = $compact_text::<N>(negative, &mag, scale, &mut buf)?;
+      read_target_exact(text)
+    }
 
-/// Rounds a wide `u32` limb-array decimal directly into any [`BinaryFloat`] under `mode`.
-#[inline]
-fn round_to_float_b32<B: BinaryFloat, const N: usize>(
-  signed: bool,
-  limbs: &[u32; N],
-  scale: i32,
-  mode: RoundingMode,
-) -> Result<B, DynamicDecimalError> {
-  if int::unsigned::b32::is_zero(limbs) {
-    return Ok(B::ZERO);
-  }
-  let (negative, mag) = unsigned_mag_b32(signed, limbs);
-  let mut buf = [0_u8; OBUF];
-  let text = compact_text_b32::<N>(negative, &mag, scale, &mut buf)?;
-  read_target_checked(text, mode)
-}
+    /// Exports a wide limb-array decimal into any [`BinaryFloat`] on shortest-decimal agreement.
+    #[inline]
+    fn $to_float_shortest<B: BinaryFloat, const N: usize>(
+      signed: bool,
+      limbs: &[$limb; N],
+      scale: i32,
+      max_digits: u32,
+    ) -> Result<B, DynamicDecimalError> {
+      if int::unsigned::$mod::is_zero(limbs) {
+        return Ok(B::ZERO);
+      }
+      let (negative, mag) = $unsigned_mag(signed, limbs);
+      let mut buf = [0_u8; OBUF];
+      let text = $compact_text::<N>(negative, &mag, scale, &mut buf)?;
+      let candidate: B = read_target_checked(text, RoundingMode::HalfEven)?;
+      let cand_parts = shortest_parts(candidate)?;
+      if $shortest_agrees(negative, &mag, scale, max_digits, cand_parts) {
+        Ok(candidate)
+      } else {
+        Err(DynamicDecimalError::Inexact)
+      }
+    }
 
-/// `const` exact `f64` export for wide `u32` limb-array decimals.
-#[inline]
-const fn to_f64_exact_b32<const N: usize>(
-  signed: bool,
-  limbs: &[u32; N],
-  scale: i32,
-) -> Result<f64, DynamicDecimalError> {
-  if int::unsigned::b32::is_zero(limbs) {
-    return Ok(0.0_f64);
-  }
-  let (negative, mag) = unsigned_mag_b32(signed, limbs);
-  let mut buf = [0_u8; OBUF];
-  let text = match compact_text_b32::<N>(negative, &mag, scale, &mut buf) {
-    Ok(text) => text,
-    Err(err) => return Err(err),
+    /// Rounds a wide limb-array decimal directly into any [`BinaryFloat`] under `mode`.
+    #[inline]
+    fn $round_to_float<B: BinaryFloat, const N: usize>(
+      signed: bool,
+      limbs: &[$limb; N],
+      scale: i32,
+      mode: RoundingMode,
+    ) -> Result<B, DynamicDecimalError> {
+      if int::unsigned::$mod::is_zero(limbs) {
+        return Ok(B::ZERO);
+      }
+      let (negative, mag) = $unsigned_mag(signed, limbs);
+      let mut buf = [0_u8; OBUF];
+      let text = $compact_text::<N>(negative, &mag, scale, &mut buf)?;
+      read_target_checked(text, mode)
+    }
+
+    /// `const` exact `f64` export for wide limb-array decimals.
+    #[inline]
+    const fn $to_f64_exact<const N: usize>(
+      signed: bool,
+      limbs: &[$limb; N],
+      scale: i32,
+    ) -> Result<f64, DynamicDecimalError> {
+      if int::unsigned::$mod::is_zero(limbs) {
+        return Ok(0.0_f64);
+      }
+      let (negative, mag) = $unsigned_mag(signed, limbs);
+      let mut buf = [0_u8; OBUF];
+      let text = match $compact_text::<N>(negative, &mag, scale, &mut buf) {
+        Ok(text) => text,
+        Err(err) => return Err(err),
+      };
+      parse_f64_exact(text)
+    }
+
+    /// `const` shortest `f64` export for wide limb-array decimals.
+    #[inline]
+    const fn $to_f64_shortest<const N: usize>(
+      signed: bool,
+      limbs: &[$limb; N],
+      scale: i32,
+      max_digits: u32,
+    ) -> Result<f64, DynamicDecimalError> {
+      if int::unsigned::$mod::is_zero(limbs) {
+        return Ok(0.0_f64);
+      }
+      let (negative, mag) = $unsigned_mag(signed, limbs);
+      let mut buf = [0_u8; OBUF];
+      let text = match $compact_text::<N>(negative, &mag, scale, &mut buf) {
+        Ok(text) => text,
+        Err(err) => return Err(err),
+      };
+      let candidate = match parse_f64_checked(text, RoundingMode::HalfEven) {
+        Ok(v) => v,
+        Err(err) => return Err(err),
+      };
+      let cand_parts = match shortest_parts_f64(candidate) {
+        Ok(parts) => parts,
+        Err(err) => return Err(err),
+      };
+      if $shortest_agrees(negative, &mag, scale, max_digits, cand_parts) {
+        Ok(candidate)
+      } else {
+        Err(DynamicDecimalError::Inexact)
+      }
+    }
+
+    /// `const` checked rounded `f64` export for wide limb-array decimals.
+    #[inline]
+    const fn $round_to_f64<const N: usize>(
+      signed: bool,
+      limbs: &[$limb; N],
+      scale: i32,
+      mode: RoundingMode,
+    ) -> Result<f64, DynamicDecimalError> {
+      if int::unsigned::$mod::is_zero(limbs) {
+        return Ok(0.0_f64);
+      }
+      let (negative, mag) = $unsigned_mag(signed, limbs);
+      let mut buf = [0_u8; OBUF];
+      let text = match $compact_text::<N>(negative, &mag, scale, &mut buf) {
+        Ok(text) => text,
+        Err(err) => return Err(err),
+      };
+      parse_f64_checked(text, mode)
+    }
   };
-  parse_f64_exact(text)
 }
 
-/// `const` shortest `f64` export for wide `u32` limb-array decimals.
-#[inline]
-const fn to_f64_shortest_b32<const N: usize>(
-  signed: bool,
-  limbs: &[u32; N],
-  scale: i32,
-  max_digits: u32,
-) -> Result<f64, DynamicDecimalError> {
-  if int::unsigned::b32::is_zero(limbs) {
-    return Ok(0.0_f64);
-  }
-  let (negative, mag) = unsigned_mag_b32(signed, limbs);
-  let mut buf = [0_u8; OBUF];
-  let text = match compact_text_b32::<N>(negative, &mag, scale, &mut buf) {
-    Ok(text) => text,
-    Err(err) => return Err(err),
-  };
-  let candidate = match parse_f64_checked(text, RoundingMode::HalfEven) {
-    Ok(v) => v,
-    Err(err) => return Err(err),
-  };
-  let cand_parts = match shortest_parts_f64(candidate) {
-    Ok(parts) => parts,
-    Err(err) => return Err(err),
-  };
-  if shortest_agrees_b32(negative, &mag, scale, max_digits, cand_parts) {
-    Ok(candidate)
-  } else {
-    Err(DynamicDecimalError::Inexact)
-  }
-}
-
-/// `const` checked rounded `f64` export for wide `u32` limb-array decimals.
-#[inline]
-const fn round_to_f64_b32<const N: usize>(
-  signed: bool,
-  limbs: &[u32; N],
-  scale: i32,
-  mode: RoundingMode,
-) -> Result<f64, DynamicDecimalError> {
-  if int::unsigned::b32::is_zero(limbs) {
-    return Ok(0.0_f64);
-  }
-  let (negative, mag) = unsigned_mag_b32(signed, limbs);
-  let mut buf = [0_u8; OBUF];
-  let text = match compact_text_b32::<N>(negative, &mag, scale, &mut buf) {
-    Ok(text) => text,
-    Err(err) => return Err(err),
-  };
-  parse_f64_checked(text, mode)
-}
-
-/// Exports a wide `u64` limb-array decimal into any [`BinaryFloat`] exactly.
-#[inline]
-fn to_float_exact_b64<B: BinaryFloat, const N: usize>(
-  signed: bool,
-  limbs: &[u64; N],
-  scale: i32,
-) -> Result<B, DynamicDecimalError> {
-  if int::unsigned::b64::is_zero(limbs) {
-    return Ok(B::ZERO);
-  }
-  let (negative, mag) = unsigned_mag_b64(signed, limbs);
-  let mut buf = [0_u8; OBUF];
-  let text = compact_text_b64::<N>(negative, &mag, scale, &mut buf)?;
-  read_target_exact(text)
-}
-
-/// Exports a wide `u64` limb-array decimal into any [`BinaryFloat`] on shortest-decimal agreement.
-#[inline]
-fn to_float_shortest_b64<B: BinaryFloat, const N: usize>(
-  signed: bool,
-  limbs: &[u64; N],
-  scale: i32,
-  max_digits: u32,
-) -> Result<B, DynamicDecimalError> {
-  if int::unsigned::b64::is_zero(limbs) {
-    return Ok(B::ZERO);
-  }
-  let (negative, mag) = unsigned_mag_b64(signed, limbs);
-  let mut buf = [0_u8; OBUF];
-  let text = compact_text_b64::<N>(negative, &mag, scale, &mut buf)?;
-  let candidate: B = read_target_checked(text, RoundingMode::HalfEven)?;
-  let cand_parts = shortest_parts(candidate)?;
-  if shortest_agrees_b64(negative, &mag, scale, max_digits, cand_parts) {
-    Ok(candidate)
-  } else {
-    Err(DynamicDecimalError::Inexact)
-  }
-}
-
-/// Rounds a wide `u64` limb-array decimal directly into any [`BinaryFloat`] under `mode`.
-#[inline]
-fn round_to_float_b64<B: BinaryFloat, const N: usize>(
-  signed: bool,
-  limbs: &[u64; N],
-  scale: i32,
-  mode: RoundingMode,
-) -> Result<B, DynamicDecimalError> {
-  if int::unsigned::b64::is_zero(limbs) {
-    return Ok(B::ZERO);
-  }
-  let (negative, mag) = unsigned_mag_b64(signed, limbs);
-  let mut buf = [0_u8; OBUF];
-  let text = compact_text_b64::<N>(negative, &mag, scale, &mut buf)?;
-  read_target_checked(text, mode)
-}
-
-/// `const` exact `f64` export for wide `u64` limb-array decimals.
-#[inline]
-const fn to_f64_exact_b64<const N: usize>(
-  signed: bool,
-  limbs: &[u64; N],
-  scale: i32,
-) -> Result<f64, DynamicDecimalError> {
-  if int::unsigned::b64::is_zero(limbs) {
-    return Ok(0.0_f64);
-  }
-  let (negative, mag) = unsigned_mag_b64(signed, limbs);
-  let mut buf = [0_u8; OBUF];
-  let text = match compact_text_b64::<N>(negative, &mag, scale, &mut buf) {
-    Ok(text) => text,
-    Err(err) => return Err(err),
-  };
-  parse_f64_exact(text)
-}
-
-/// `const` shortest `f64` export for wide `u64` limb-array decimals.
-#[inline]
-const fn to_f64_shortest_b64<const N: usize>(
-  signed: bool,
-  limbs: &[u64; N],
-  scale: i32,
-  max_digits: u32,
-) -> Result<f64, DynamicDecimalError> {
-  if int::unsigned::b64::is_zero(limbs) {
-    return Ok(0.0_f64);
-  }
-  let (negative, mag) = unsigned_mag_b64(signed, limbs);
-  let mut buf = [0_u8; OBUF];
-  let text = match compact_text_b64::<N>(negative, &mag, scale, &mut buf) {
-    Ok(text) => text,
-    Err(err) => return Err(err),
-  };
-  let candidate = match parse_f64_checked(text, RoundingMode::HalfEven) {
-    Ok(v) => v,
-    Err(err) => return Err(err),
-  };
-  let cand_parts = match shortest_parts_f64(candidate) {
-    Ok(parts) => parts,
-    Err(err) => return Err(err),
-  };
-  if shortest_agrees_b64(negative, &mag, scale, max_digits, cand_parts) {
-    Ok(candidate)
-  } else {
-    Err(DynamicDecimalError::Inexact)
-  }
-}
-
-/// `const` checked rounded `f64` export for wide `u64` limb-array decimals.
-#[inline]
-const fn round_to_f64_b64<const N: usize>(
-  signed: bool,
-  limbs: &[u64; N],
-  scale: i32,
-  mode: RoundingMode,
-) -> Result<f64, DynamicDecimalError> {
-  if int::unsigned::b64::is_zero(limbs) {
-    return Ok(0.0_f64);
-  }
-  let (negative, mag) = unsigned_mag_b64(signed, limbs);
-  let mut buf = [0_u8; OBUF];
-  let text = match compact_text_b64::<N>(negative, &mag, scale, &mut buf) {
-    Ok(text) => text,
-    Err(err) => return Err(err),
-  };
-  parse_f64_checked(text, mode)
-}
+impl_wide_float_out_kernels!(
+  u32,
+  b32,
+  unsigned_mag_b32,
+  shortest_agrees_b32,
+  compact_text_b32,
+  to_float_exact_b32,
+  to_float_shortest_b32,
+  round_to_float_b32,
+  to_f64_exact_b32,
+  to_f64_shortest_b32,
+  round_to_f64_b32
+);
+impl_wide_float_out_kernels!(
+  u64,
+  b64,
+  unsigned_mag_b64,
+  shortest_agrees_b64,
+  compact_text_b64,
+  to_float_exact_b64,
+  to_float_shortest_b64,
+  round_to_float_b64,
+  to_f64_exact_b64,
+  to_f64_shortest_b64,
+  round_to_f64_b64
+);
 
 macro_rules! impl_native_float_out {
   ($($sign:ident, $repr:ident, $bits:literal, $cap:ident;)+) => {$(
