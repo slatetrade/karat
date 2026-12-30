@@ -459,7 +459,9 @@ fn sources_dirty_destinations() {
     for &wide in wide_unsigned {
       let mut out = dirty;
       place_wide_into::<3>(&mut out, wide, false);
-      assert_eq!(out, place_wide::<3>(wide));
+      let mut zeroed = [0; 3];
+      place_wide_into::<3>(&mut zeroed, wide, false);
+      assert_eq!(out, zeroed);
     }
     for &wide in wide_signed {
       let mut out = dirty;
@@ -565,14 +567,10 @@ fn sources_dirty_destinations() {
           shift: 17,
         };
         crate::int::unsigned::$mod_name::place_wide_into::<0>(&mut out, z128, is_signed);
-        assert_eq!(
-          if is_signed {
-            crate::int::signed::$mod_name::place_wide::<0>(z128)
-          } else {
-            crate::int::unsigned::$mod_name::place_wide::<0>(z128)
-          },
-          out
-        );
+        assert_eq!(out, [0 as $limb; 0]);
+        if is_signed {
+          assert_eq!(crate::int::signed::$mod_name::place_wide::<0>(z128), out);
+        }
       }
 
       // `N = 3`: dirty patterns, byte slices covering empty, partial-limb, whole-limb `< N`,
@@ -860,12 +858,9 @@ fn sources_dirty_destinations() {
               };
               let mut wout = dirty;
               crate::int::unsigned::$mod_name::place_wide_into::<3>(&mut wout, w, is_signed);
-              let wret = if is_signed {
-                crate::int::signed::$mod_name::place_wide::<3>(w)
-              } else {
-                crate::int::unsigned::$mod_name::place_wide::<3>(w)
-              };
-              assert_eq!(wret, wout);
+              if is_signed {
+                assert_eq!(crate::int::signed::$mod_name::place_wide::<3>(w), wout);
+              }
               assert_eq!(wout, out);
             }
           }
@@ -975,12 +970,9 @@ fn sources_dirty_destinations() {
                 };
                 let mut wout = dirty;
                 crate::int::unsigned::b64::place_wide_into::<$n>(&mut wout, w, is_signed);
-                let wret = if is_signed {
-                  crate::int::signed::b64::place_wide::<$n>(w)
-                } else {
-                  crate::int::unsigned::b64::place_wide::<$n>(w)
-                };
-                assert_eq!(wret, wout);
+                if is_signed {
+                  assert_eq!(crate::int::signed::b64::place_wide::<$n>(w), wout);
+                }
                 assert_eq!(wout, out);
               }
               Err(err) => assert_eq!(expected, Err(err)),
@@ -1005,7 +997,9 @@ fn sources_dirty_destinations() {
               let ret = if is_signed {
                 crate::int::signed::b64::place_wide::<$n>(w)
               } else {
-                crate::int::unsigned::b64::place_wide::<$n>(w)
+                let mut zeroed = [0u64; $n];
+                crate::int::unsigned::b64::place_wide_into::<$n>(&mut zeroed, w, false);
+                zeroed
               };
               assert_eq!(ret, out);
             }
@@ -1125,12 +1119,9 @@ fn sources_dirty_destinations() {
               };
               let mut wout = dirty;
               crate::int::unsigned::b128::place_wide_into::<$n>(&mut wout, w, is_signed);
-              let wret = if is_signed {
-                crate::int::signed::b128::place_wide::<$n>(w)
-              } else {
-                crate::int::unsigned::b128::place_wide::<$n>(w)
-              };
-              assert_eq!(wret, wout);
+              if is_signed {
+                assert_eq!(crate::int::signed::b128::place_wide::<$n>(w), wout);
+              }
               assert_eq!(wout, out);
             }
           }
@@ -1192,12 +1183,9 @@ fn sources_dirty_destinations() {
             };
             let mut wout = dirty;
             place_wide_into::<129>(&mut wout, w, is_signed);
-            let wret = if is_signed {
-              signed::place_wide::<129>(w)
-            } else {
-              place_wide::<129>(w)
-            };
-            assert_eq!(wret, wout);
+            if is_signed {
+              assert_eq!(signed::place_wide::<129>(w), wout);
+            }
             assert_eq!(wout, out);
           }
         }

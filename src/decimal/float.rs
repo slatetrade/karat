@@ -226,11 +226,16 @@ pub(super) const fn round_wide_coefficient<const N: usize>(
   five: &PowerOfFive<[u64; N]>,
   mode: RoundingMode,
 ) -> Option<[u64; N]> {
-  let significand = b64::place_wide(Rounded {
-    negative: false,
-    significand: parts.significand,
-    shift: 0,
-  });
+  let mut significand = [0; N];
+  b64::place_wide_into(
+    &mut significand,
+    Rounded {
+      negative: false,
+      significand: parts.significand,
+      shift: 0,
+    },
+    false,
+  );
   let product = b64::mul(&significand, &five.power);
   debug_assert!(
     bit_length(&product) <= WIDE_PRECISION + five.bits,
