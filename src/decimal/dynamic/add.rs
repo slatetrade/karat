@@ -18,11 +18,11 @@ use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
 use super::{
   DynamicDecimal, DynamicDecimalError,
   lens::with_lens,
-  rows::dynamic_rows,
+  rows::{RowDigits, dynamic_array_shapes, dynamic_rows, row_op},
   storage::{
     finish_b32, finish_b64, finish_u128, load_signed_u32_small, load_signed_u64_small,
-    load_unsigned_u32_small, load_unsigned_u64_small, pack_b32, pack_b64, pack_u32_small,
-    pack_u64_small,
+    load_small_u32, load_small_u64, load_unsigned_u32_small, load_unsigned_u64_small, pack_b32,
+    pack_b64, pack_u32_small, pack_u64_small,
   },
 };
 #[cfg(any(
@@ -654,232 +654,188 @@ macro_rules! impl_native_add {
   };
 }
 
-macro_rules! impl_array_add {
-  ($(
-    $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
-    $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
-  )+) => {$(
-    impl_array_add!(@row $bound, $sign, $int, $bits, $limb, $mod, $tier, $n, $cap);
-  )+};
+macro_rules! impl_fixed_add {
   (
-    @row layout, $sign:ident, $int:ident, $bits:literal, $limb:ident, $mod:ident, $tier:ident,
-    $n:literal, $cap:ident
+    $(#[$doc_cfg:meta])* [$($c:tt)*], $kind:ident, $repr:ty, $inline:ty,
+    $sign:ident, $limb:ident, $mod:ident
   ) => {
-    impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
+    $(#[$doc_cfg])*
+    impl<D, B, const N: usize> DynamicDecimal<D, $repr>
     where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, [$limb; $n]>>,
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$repr, $inline>,
     {
-      impl_array_add!(@body $sign, $int, $bits, $limb, $mod, $tier, $n);
-    }
-  };
-  (
-    @row cap, $sign:ident, $int:ident, $bits:literal, $limb:ident, $mod:ident, $tier:ident,
-    $n:literal, $cap:ident
-  ) => {
-    impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      impl_array_add!(@body $sign, $int, $bits, $limb, $mod, $tier, $n);
-    }
-  };
-  (
-    @body $sign:ident, $int:ident, $bits:literal, $limb:ident, $mod:ident, $tier:ident,
-    $n:literal
-  ) => {
-    /// Computes the exact sum `self + rhs` at `max(self.scale(), rhs.scale())`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::OutOfRange`] if the exact aligned sum exceeds `DIGITS`
-    /// coefficient digits.
-    #[inline]
-    pub const fn try_add(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
-      match impl_array_add!(
-        @combine $tier, $sign, $limb, $bits, $n,
-        self.coefficient.as_limbs(), self.scale, rhs.coefficient.as_limbs(), rhs.scale,
-        false, Self::DIGITS, Self::MAX_MAG
-      ) {
-        Ok((limbs, scale)) => Ok(Self::from_valid_parts(
-          $int::<B, [$limb; $n]>::from_limbs(limbs),
-          scale,
-        )),
-        Err(err) => Err(err),
+      /// Computes the exact sum `self + rhs` at `max(self.scale(), rhs.scale())`.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError::OutOfRange`] if the exact aligned sum exceeds `DIGITS`
+      /// coefficient digits.
+      #[inline]
+      pub $($c)* fn try_add(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
+        let a = row_op!(@as_limbs $kind, $repr, &self.coefficient);
+        let b = row_op!(@as_limbs $kind, $repr, &rhs.coefficient);
+        let (limbs, scale) = if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (a_neg, a_mag) = impl_fixed_add!(@load_small $limb, Self::SIGNED, a, B::U32);
+          let (b_neg, b_mag) = impl_fixed_add!(@load_small $limb, Self::SIGNED, b, B::U32);
+          let (neg, mag, scale) = row_op!(
+            @try [$($c)*],
+            combine_u128(
+              (a_neg, a_mag, self.scale),
+              (b_neg, b_mag, rhs.scale),
+              false,
+              Self::SIGNED,
+              Self::DIGITS,
+              Self::MAX_SMALL,
+            )
+          );
+          (impl_fixed_add!(@pack_small $limb, neg, mag), scale)
+        } else {
+          row_op!(
+            @try [$($c)*],
+            impl_fixed_add!(
+              @combine_wide $mod, Self::SIGNED, (a, self.scale), (b, rhs.scale),
+              false, Self::DIGITS, &Self::MAX_WIDE
+            )
+          )
+        };
+        Ok(Self::from_valid_parts(row_op!(@from_limbs $kind, $repr, limbs), scale))
+      }
+
+      /// Returns `Some(self + rhs)` or `None` if exact addition fails.
+      #[must_use]
+      #[inline]
+      pub $($c)* fn checked_add(&self, rhs: &Self) -> Option<Self> {
+        row_op!(@ok [$($c)*], self.try_add(rhs))
+      }
+
+      /// Computes the exact difference `self - rhs` at `max(self.scale(), rhs.scale())`.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError::Negative`] if an unsigned difference is negative, or
+      /// [`DynamicDecimalError::OutOfRange`] if the aligned difference exceeds `DIGITS` coefficient
+      /// digits.
+      #[inline]
+      pub $($c)* fn try_sub(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
+        let a = row_op!(@as_limbs $kind, $repr, &self.coefficient);
+        let b = row_op!(@as_limbs $kind, $repr, &rhs.coefficient);
+        let (limbs, scale) = if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (a_neg, a_mag) = impl_fixed_add!(@load_small $limb, Self::SIGNED, a, B::U32);
+          let (b_neg, b_mag) = impl_fixed_add!(@load_small $limb, Self::SIGNED, b, B::U32);
+          let (neg, mag, scale) = row_op!(
+            @try [$($c)*],
+            combine_u128(
+              (a_neg, a_mag, self.scale),
+              (b_neg, b_mag, rhs.scale),
+              true,
+              Self::SIGNED,
+              Self::DIGITS,
+              Self::MAX_SMALL,
+            )
+          );
+          (impl_fixed_add!(@pack_small $limb, neg, mag), scale)
+        } else {
+          row_op!(
+            @try [$($c)*],
+            impl_fixed_add!(
+              @combine_wide $mod, Self::SIGNED, (a, self.scale), (b, rhs.scale),
+              true, Self::DIGITS, &Self::MAX_WIDE
+            )
+          )
+        };
+        Ok(Self::from_valid_parts(row_op!(@from_limbs $kind, $repr, limbs), scale))
+      }
+
+      /// Returns `Some(self - rhs)` or `None` if exact subtraction fails.
+      #[must_use]
+      #[inline]
+      pub $($c)* fn checked_sub(&self, rhs: &Self) -> Option<Self> {
+        row_op!(@ok [$($c)*], self.try_sub(rhs))
+      }
+
+      /// Reverses the sign while preserving `self.scale()`.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError::Negative`] for a nonzero unsigned value.
+      #[inline]
+      pub $($c)* fn try_neg(&self) -> Result<Self, DynamicDecimalError> {
+        impl_fixed_add!(@try_neg $sign, $kind, $repr, $mod, self)
+      }
+
+      /// Returns `Some(-self)` or `None` for a nonzero unsigned value.
+      #[must_use]
+      #[inline]
+      pub $($c)* fn checked_neg(&self) -> Option<Self> {
+        row_op!(@ok [$($c)*], self.try_neg())
+      }
+
+      /// Returns the nonnegative magnitude while preserving `self.scale()`.
+      #[must_use]
+      #[inline]
+      pub $($c)* fn abs(&self) -> Self {
+        impl_fixed_add!(@abs $sign, $kind, $repr, $mod, self)
       }
     }
-
-    /// Returns `Some(self + rhs)` or `None` if exact addition fails.
-    #[must_use]
-    #[inline]
-    pub const fn checked_add(&self, rhs: &Self) -> Option<Self> {
-      match self.try_add(rhs) {
-        Ok(value) => Some(value),
-        Err(_) => None,
-      }
-    }
-
-    /// Computes the exact difference `self - rhs` at `max(self.scale(), rhs.scale())`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::Negative`] if an unsigned difference is negative, or
-    /// [`DynamicDecimalError::OutOfRange`] if the aligned difference exceeds `DIGITS` coefficient
-    /// digits.
-    #[inline]
-    pub const fn try_sub(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
-      match impl_array_add!(
-        @combine $tier, $sign, $limb, $bits, $n,
-        self.coefficient.as_limbs(), self.scale, rhs.coefficient.as_limbs(), rhs.scale,
-        true, Self::DIGITS, Self::MAX_MAG
-      ) {
-        Ok((limbs, scale)) => Ok(Self::from_valid_parts(
-          $int::<B, [$limb; $n]>::from_limbs(limbs),
-          scale,
-        )),
-        Err(err) => Err(err),
-      }
-    }
-
-    /// Returns `Some(self - rhs)` or `None` if exact subtraction fails.
-    #[must_use]
-    #[inline]
-    pub const fn checked_sub(&self, rhs: &Self) -> Option<Self> {
-      match self.try_sub(rhs) {
-        Ok(value) => Some(value),
-        Err(_) => None,
-      }
-    }
-
-    /// Reverses the sign while preserving `self.scale()`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::Negative`] for a nonzero unsigned value.
-    #[inline]
-    pub const fn try_neg(&self) -> Result<Self, DynamicDecimalError> {
-      impl_array_add!(@try_neg $sign, $int, $limb, $mod, $n, self)
-    }
-
-    /// Returns `Some(-self)` or `None` for a nonzero unsigned value.
-    #[must_use]
-    #[inline]
-    pub const fn checked_neg(&self) -> Option<Self> {
-      match self.try_neg() {
-        Ok(value) => Some(value),
-        Err(_) => None,
-      }
-    }
-
-    /// Returns the nonnegative magnitude while preserving `self.scale()`.
-    #[must_use]
-    #[inline]
-    pub const fn abs(&self) -> Self {
-      impl_array_add!(@abs $sign, $int, $limb, $mod, $n, self)
-    }
   };
-  (
-    @combine small, signed, u32, $bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $sub:expr, $digits:expr, $max_mag:expr
-  ) => {{
-    let (a_neg, a_mag) = load_signed_u32_small($a, $bits);
-    let (b_neg, b_mag) = load_signed_u32_small($b, $bits);
-    match combine_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), $sub, true, $digits, $max_mag) {
-      Ok((neg, mag, scale)) => Ok((pack_u32_small::<$n>(neg, mag), scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @combine small, unsigned, u32, $_bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $sub:expr, $digits:expr, $max_mag:expr
-  ) => {{
-    let (a_neg, a_mag) = load_unsigned_u32_small($a);
-    let (b_neg, b_mag) = load_unsigned_u32_small($b);
-    match combine_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), $sub, false, $digits, $max_mag) {
-      Ok((neg, mag, scale)) => Ok((pack_u32_small::<$n>(neg, mag), scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @combine small, signed, u64, $bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $sub:expr, $digits:expr, $max_mag:expr
-  ) => {{
-    let (a_neg, a_mag) = load_signed_u64_small($a, $bits);
-    let (b_neg, b_mag) = load_signed_u64_small($b, $bits);
-    match combine_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), $sub, true, $digits, $max_mag) {
-      Ok((neg, mag, scale)) => Ok((pack_u64_small::<$n>(neg, mag), scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @combine small, unsigned, u64, $_bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $sub:expr, $digits:expr, $max_mag:expr
-  ) => {{
-    let (a_neg, a_mag) = load_unsigned_u64_small($a);
-    let (b_neg, b_mag) = load_unsigned_u64_small($b);
-    match combine_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), $sub, false, $digits, $max_mag) {
-      Ok((neg, mag, scale)) => Ok((pack_u64_small::<$n>(neg, mag), scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @combine wide, $sign:ident, u32, $_bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $sub:expr, $digits:expr, $max_mag:expr
-  ) => {
-    combine_b32::<$n>(
-      impl_array_add!(@is_signed $sign),
-      ($a, $as),
-      ($b, $bs),
-      $sub,
-      $digits,
-      &$max_mag,
-    )
+  (@load_small u32, $signed:expr, $limbs:expr, $bits:expr) => {
+    load_small_u32($signed, $limbs, $bits)
   };
-  (
-    @combine wide, $sign:ident, u64, $_bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $sub:expr, $digits:expr, $max_mag:expr
-  ) => {
-    combine_b64::<$n>(
-      impl_array_add!(@is_signed $sign),
-      ($a, $as),
-      ($b, $bs),
-      $sub,
-      $digits,
-      &$max_mag,
-    )
+  (@load_small u64, $signed:expr, $limbs:expr, $bits:expr) => {
+    load_small_u64($signed, $limbs, $bits)
   };
-  (@try_neg signed, $int:ident, $limb:ident, $mod:ident, $n:literal, $self:ident) => {
+  (@pack_small u32, $neg:expr, $mag:expr) => {
+    pack_u32_small::<N>($neg, $mag)
+  };
+  (@pack_small u64, $neg:expr, $mag:expr) => {
+    pack_u64_small::<N>($neg, $mag)
+  };
+  (@combine_wide b32, $signed:expr, $lhs:expr, $rhs:expr, $sub:expr, $digits:expr, $max:expr) => {
+    combine_b32::<N>($signed, $lhs, $rhs, $sub, $digits, $max)
+  };
+  (@combine_wide b64, $signed:expr, $lhs:expr, $rhs:expr, $sub:expr, $digits:expr, $max:expr) => {
+    combine_b64::<N>($signed, $lhs, $rhs, $sub, $digits, $max)
+  };
+  (@try_neg signed, $kind:ident, $repr:ty, $mod:ident, $self:ident) => {{
+    let limbs = row_op!(@as_limbs $kind, $repr, &$self.coefficient);
     Ok(Self::from_valid_parts(
-      $int::<B, [$limb; $n]>::from_limbs(int::signed::$mod::neg($self.coefficient.as_limbs())),
+      row_op!(@from_limbs $kind, $repr, int::signed::$mod::neg(limbs)),
       $self.scale,
     ))
-  };
-  (@try_neg unsigned, $_int:ident, $_limb:ident, $mod:ident, $_n:literal, $self:ident) => {
-    if int::unsigned::$mod::is_zero($self.coefficient.as_limbs()) {
-      Ok(*$self)
+  }};
+  (@try_neg unsigned, $kind:ident, $repr:ty, $mod:ident, $self:ident) => {{
+    let limbs = row_op!(@as_limbs $kind, $repr, &$self.coefficient);
+    if int::unsigned::$mod::is_zero(limbs) {
+      Ok(Self::from_valid_parts(
+        row_op!(@from_limbs $kind, $repr, *limbs),
+        $self.scale,
+      ))
     } else {
       Err(DynamicDecimalError::Negative)
     }
-  };
-  (@abs signed, $int:ident, $limb:ident, $mod:ident, $n:literal, $self:ident) => {{
-    let limbs = $self.coefficient.as_limbs();
+  }};
+  (@abs signed, $kind:ident, $repr:ty, $mod:ident, $self:ident) => {{
+    let limbs = row_op!(@as_limbs $kind, $repr, &$self.coefficient);
     let mag = if int::signed::$mod::is_negative(limbs) {
       int::signed::$mod::unsigned_abs(limbs)
     } else {
       *limbs
     };
-    Self::from_valid_parts($int::<B, [$limb; $n]>::from_limbs(mag), $self.scale)
+    Self::from_valid_parts(row_op!(@from_limbs $kind, $repr, mag), $self.scale)
   }};
-  (@abs unsigned, $_int:ident, $_limb:ident, $_mod:ident, $_n:literal, $self:ident) => {
-    *$self
-  };
-  (@is_signed signed) => {
-    true
-  };
-  (@is_signed unsigned) => {
-    false
-  };
+  (@abs unsigned, $kind:ident, $repr:ty, $_mod:ident, $self:ident) => {{
+    let limbs = row_op!(@as_limbs $kind, $repr, &$self.coefficient);
+    Self::from_valid_parts(row_op!(@from_limbs $kind, $repr, *limbs), $self.scale)
+  }};
+}
+
+macro_rules! impl_array_add {
+  ($($sign:ident, $int:ident, $limb:ident, $mod:ident;)+) => {$(
+    impl_fixed_add!(
+      [const], inline, $int<B, [$limb; N]>, $int<B, [$limb; N]>, $sign, $limb, $mod
+    );
+  )+};
 }
 
 #[cfg(any(
@@ -938,7 +894,7 @@ macro_rules! impl_heap_add {
     pub fn try_add(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
       let a = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
       let b = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
-      let (out, scale) = impl_array_add!(
+      let (out, scale) = impl_heap_add!(
         @combine $tier, $sign, $limb, $bits, $n,
         a, self.scale, b, rhs.scale, false, Self::DIGITS, Self::MAX_MAG
       )?;
@@ -966,7 +922,7 @@ macro_rules! impl_heap_add {
     pub fn try_sub(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
       let a = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
       let b = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
-      let (out, scale) = impl_array_add!(
+      let (out, scale) = impl_heap_add!(
         @combine $tier, $sign, $limb, $bits, $n,
         a, self.scale, b, rhs.scale, true, Self::DIGITS, Self::MAX_MAG
       )?;
@@ -1006,6 +962,76 @@ macro_rules! impl_heap_add {
     pub fn abs(&self) -> Self {
       impl_heap_add!(@abs $sign, $pointer, $int, $limb, $mod, $n, self)
     }
+  };
+  (
+    @combine small, signed, u32, $bits:literal, $n:literal,
+    $a:expr, $as:expr, $b:expr, $bs:expr, $sub:expr, $digits:expr, $max_mag:expr
+  ) => {{
+    let (a_neg, a_mag) = load_signed_u32_small($a, $bits);
+    let (b_neg, b_mag) = load_signed_u32_small($b, $bits);
+    match combine_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), $sub, true, $digits, $max_mag) {
+      Ok((neg, mag, scale)) => Ok((pack_u32_small::<$n>(neg, mag), scale)),
+      Err(err) => Err(err),
+    }
+  }};
+  (
+    @combine small, unsigned, u32, $_bits:literal, $n:literal,
+    $a:expr, $as:expr, $b:expr, $bs:expr, $sub:expr, $digits:expr, $max_mag:expr
+  ) => {{
+    let (a_neg, a_mag) = load_unsigned_u32_small($a);
+    let (b_neg, b_mag) = load_unsigned_u32_small($b);
+    match combine_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), $sub, false, $digits, $max_mag) {
+      Ok((neg, mag, scale)) => Ok((pack_u32_small::<$n>(neg, mag), scale)),
+      Err(err) => Err(err),
+    }
+  }};
+  (
+    @combine small, signed, u64, $bits:literal, $n:literal,
+    $a:expr, $as:expr, $b:expr, $bs:expr, $sub:expr, $digits:expr, $max_mag:expr
+  ) => {{
+    let (a_neg, a_mag) = load_signed_u64_small($a, $bits);
+    let (b_neg, b_mag) = load_signed_u64_small($b, $bits);
+    match combine_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), $sub, true, $digits, $max_mag) {
+      Ok((neg, mag, scale)) => Ok((pack_u64_small::<$n>(neg, mag), scale)),
+      Err(err) => Err(err),
+    }
+  }};
+  (
+    @combine small, unsigned, u64, $_bits:literal, $n:literal,
+    $a:expr, $as:expr, $b:expr, $bs:expr, $sub:expr, $digits:expr, $max_mag:expr
+  ) => {{
+    let (a_neg, a_mag) = load_unsigned_u64_small($a);
+    let (b_neg, b_mag) = load_unsigned_u64_small($b);
+    match combine_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), $sub, false, $digits, $max_mag) {
+      Ok((neg, mag, scale)) => Ok((pack_u64_small::<$n>(neg, mag), scale)),
+      Err(err) => Err(err),
+    }
+  }};
+  (
+    @combine wide, $sign:ident, u32, $_bits:literal, $n:literal,
+    $a:expr, $as:expr, $b:expr, $bs:expr, $sub:expr, $digits:expr, $max_mag:expr
+  ) => {
+    combine_b32::<$n>(
+      row_op!(@is_signed $sign),
+      ($a, $as),
+      ($b, $bs),
+      $sub,
+      $digits,
+      &$max_mag,
+    )
+  };
+  (
+    @combine wide, $sign:ident, u64, $_bits:literal, $n:literal,
+    $a:expr, $as:expr, $b:expr, $bs:expr, $sub:expr, $digits:expr, $max_mag:expr
+  ) => {
+    combine_b64::<$n>(
+      row_op!(@is_signed $sign),
+      ($a, $as),
+      ($b, $bs),
+      $sub,
+      $digits,
+      &$max_mag,
+    )
   };
   (@try_neg signed, $pointer:ident, $int:ident, $limb:ident, $mod:ident, $n:literal, $self:ident) => {{
     let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&$self.coefficient);
@@ -1047,7 +1073,7 @@ macro_rules! impl_heap_add {
 }
 
 dynamic_rows!(@natives impl_native_add);
-dynamic_rows!(@arrays impl_array_add);
+dynamic_array_shapes!(impl_array_add);
 
 #[cfg(any(feature = "std", feature = "alloc"))]
 dynamic_rows!(@arrays_with impl_heap_add, Box, [any(feature = "std", feature = "alloc")];);

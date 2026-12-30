@@ -14,10 +14,11 @@ use super::{
   DynamicDecimal, DynamicDecimalError,
   div::{low_half_u32, low_half_u64, widen2_u32, widen2_u64},
   lens::with_lens,
-  rows::dynamic_rows,
+  rows::{RowDigits, dynamic_array_shapes, dynamic_rows, row_op},
   storage::{
-    load_signed_u32_small, load_signed_u64_small, load_unsigned_u32_small, load_unsigned_u64_small,
-    pack_b32, pack_b64, pack_u32_small, pack_u64_small, unit_u32, unit_u64,
+    load_signed_u32_small, load_signed_u64_small, load_small_u32, load_small_u64,
+    load_unsigned_u32_small, load_unsigned_u64_small, pack_b32, pack_b64, pack_u32_small,
+    pack_u64_small, unit_u32, unit_u64,
   },
 };
 #[cfg(any(
@@ -532,143 +533,80 @@ macro_rules! impl_native_rem {
   }};
 }
 
-macro_rules! impl_array_rem {
-  ($(
-    $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
-    $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
-  )+) => {$(
-    impl_array_rem!(@row $bound, $sign, $int, $bits, $limb, $tier, $n, $cap);
-  )+};
+macro_rules! impl_fixed_rem {
   (
-    @row layout, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $cap:ident
+    $(#[$doc_cfg:meta])* [$($c:tt)*], $kind:ident, $repr:ty, $inline:ty,
+    $limb:ident, $mod:ident
   ) => {
-    impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
+    $(#[$doc_cfg])*
+    impl<D, B, const N: usize> DynamicDecimal<D, $repr>
     where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, [$limb; $n]>>,
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$repr, $inline>,
     {
-      impl_array_rem!(@body $sign, $int, $bits, $limb, $tier, $n);
-    }
-  };
-  (
-    @row cap, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $cap:ident
-  ) => {
-    impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      impl_array_rem!(@body $sign, $int, $bits, $limb, $tier, $n);
-    }
-  };
-  (
-    @body $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident, $n:literal
-  ) => {
-    /// Computes the exact truncating remainder `self % rhs` at `max(self.scale(), rhs.scale())`,
-    /// carrying the sign of `self` when nonzero.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::DivisionByZero`] if `rhs` is zero.
-    #[inline]
-    pub const fn try_rem(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
-      match impl_array_rem!(
-        @rem $tier, $sign, $limb, $bits, $n,
-        self.coefficient.as_limbs(), self.scale, rhs.coefficient.as_limbs(), rhs.scale,
-        Self::DIGITS
-      ) {
-        Ok((limbs, out_scale)) => Ok(Self::from_valid_parts(
-          $int::<B, [$limb; $n]>::from_limbs(limbs),
-          out_scale,
-        )),
-        Err(err) => Err(err),
+      /// Computes the exact truncating remainder `self % rhs` at `max(self.scale(), rhs.scale())`,
+      /// carrying the sign of `self` when nonzero.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError::DivisionByZero`] if `rhs` is zero.
+      #[inline]
+      pub $($c)* fn try_rem(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
+        let a = row_op!(@as_limbs $kind, $repr, &self.coefficient);
+        let b = row_op!(@as_limbs $kind, $repr, &rhs.coefficient);
+        let (limbs, out_scale) = if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (a_neg, a_mag) = impl_fixed_rem!(@load_small $limb, Self::SIGNED, a, B::U32);
+          let (b_neg, b_mag) = impl_fixed_rem!(@load_small $limb, Self::SIGNED, b, B::U32);
+          let (neg, mag, out_scale) = row_op!(
+            @try [$($c)*],
+            try_rem_u128((a_neg, a_mag, self.scale), (b_neg, b_mag, rhs.scale), Self::DIGITS)
+          );
+          (impl_fixed_rem!(@pack_small $limb, neg, mag), out_scale)
+        } else {
+          row_op!(
+            @try [$($c)*],
+            impl_fixed_rem!(
+              @rem_wide $mod, Self::SIGNED, (a, self.scale), (b, rhs.scale), Self::DIGITS
+            )
+          )
+        };
+        Ok(Self::from_valid_parts(row_op!(@from_limbs $kind, $repr, limbs), out_scale))
       }
-    }
 
-    /// Returns `Some(self % rhs)` or `None` if `rhs` is zero.
-    #[must_use]
-    #[inline]
-    pub const fn checked_rem(&self, rhs: &Self) -> Option<Self> {
-      match self.try_rem(rhs) {
-        Ok(value) => Some(value),
-        Err(_) => None,
+      /// Returns `Some(self % rhs)` or `None` if `rhs` is zero.
+      #[must_use]
+      #[inline]
+      pub $($c)* fn checked_rem(&self, rhs: &Self) -> Option<Self> {
+        row_op!(@ok [$($c)*], self.try_rem(rhs))
       }
     }
   };
-  (
-    @rem small, signed, u32, $bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
-  ) => {{
-    let (a_neg, a_mag) = load_signed_u32_small($a, $bits);
-    let (b_neg, b_mag) = load_signed_u32_small($b, $bits);
-    match try_rem_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), $digits) {
-      Ok((neg, mag, out_scale)) => Ok((pack_u32_small::<$n>(neg, mag), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @rem small, unsigned, u32, $_bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
-  ) => {{
-    let (a_neg, a_mag) = load_unsigned_u32_small($a);
-    let (b_neg, b_mag) = load_unsigned_u32_small($b);
-    match try_rem_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), $digits) {
-      Ok((neg, mag, out_scale)) => Ok((pack_u32_small::<$n>(neg, mag), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @rem small, signed, u64, $bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
-  ) => {{
-    let (a_neg, a_mag) = load_signed_u64_small($a, $bits);
-    let (b_neg, b_mag) = load_signed_u64_small($b, $bits);
-    match try_rem_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), $digits) {
-      Ok((neg, mag, out_scale)) => Ok((pack_u64_small::<$n>(neg, mag), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @rem small, unsigned, u64, $_bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
-  ) => {{
-    let (a_neg, a_mag) = load_unsigned_u64_small($a);
-    let (b_neg, b_mag) = load_unsigned_u64_small($b);
-    match try_rem_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), $digits) {
-      Ok((neg, mag, out_scale)) => Ok((pack_u64_small::<$n>(neg, mag), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @rem wide, $sign:ident, u32, $_bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
-  ) => {
-    try_rem_b32::<$n>(
-      impl_array_rem!(@is_signed $sign),
-      ($a, $as),
-      ($b, $bs),
-      $digits,
-    )
+  (@load_small u32, $signed:expr, $limbs:expr, $bits:expr) => {
+    load_small_u32($signed, $limbs, $bits)
   };
-  (
-    @rem wide, $sign:ident, u64, $_bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
-  ) => {
-    try_rem_b64::<$n>(
-      impl_array_rem!(@is_signed $sign),
-      ($a, $as),
-      ($b, $bs),
-      $digits,
-    )
+  (@load_small u64, $signed:expr, $limbs:expr, $bits:expr) => {
+    load_small_u64($signed, $limbs, $bits)
   };
-  (@is_signed signed) => {
-    true
+  (@pack_small u32, $neg:expr, $mag:expr) => {
+    pack_u32_small::<N>($neg, $mag)
   };
-  (@is_signed unsigned) => {
-    false
+  (@pack_small u64, $neg:expr, $mag:expr) => {
+    pack_u64_small::<N>($neg, $mag)
   };
+  (@rem_wide b32, $signed:expr, $lhs:expr, $rhs:expr, $digits:expr) => {
+    try_rem_b32::<N>($signed, $lhs, $rhs, $digits)
+  };
+  (@rem_wide b64, $signed:expr, $lhs:expr, $rhs:expr, $digits:expr) => {
+    try_rem_b64::<N>($signed, $lhs, $rhs, $digits)
+  };
+}
+
+macro_rules! impl_array_rem {
+  ($($_sign:ident, $int:ident, $limb:ident, $mod:ident;)+) => {$(
+    impl_fixed_rem!(
+      [const], inline, $int<B, [$limb; N]>, $int<B, [$limb; N]>, $limb, $mod
+    );
+  )+};
 }
 
 #[cfg(any(
@@ -726,7 +664,7 @@ macro_rules! impl_heap_rem {
     pub fn try_rem(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
       let a = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
       let b = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
-      let (out, out_scale) = impl_array_rem!(
+      let (out, out_scale) = impl_heap_rem!(
         @rem $tier, $sign, $limb, $bits, $n,
         a, self.scale, b, rhs.scale, Self::DIGITS
       )?;
@@ -743,10 +681,66 @@ macro_rules! impl_heap_rem {
       self.try_rem(rhs).ok()
     }
   };
+  (
+    @rem small, signed, u32, $bits:literal, $n:literal,
+    $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
+  ) => {{
+    let (a_neg, a_mag) = load_signed_u32_small($a, $bits);
+    let (b_neg, b_mag) = load_signed_u32_small($b, $bits);
+    match try_rem_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), $digits) {
+      Ok((neg, mag, out_scale)) => Ok((pack_u32_small::<$n>(neg, mag), out_scale)),
+      Err(err) => Err(err),
+    }
+  }};
+  (
+    @rem small, unsigned, u32, $_bits:literal, $n:literal,
+    $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
+  ) => {{
+    let (a_neg, a_mag) = load_unsigned_u32_small($a);
+    let (b_neg, b_mag) = load_unsigned_u32_small($b);
+    match try_rem_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), $digits) {
+      Ok((neg, mag, out_scale)) => Ok((pack_u32_small::<$n>(neg, mag), out_scale)),
+      Err(err) => Err(err),
+    }
+  }};
+  (
+    @rem small, signed, u64, $bits:literal, $n:literal,
+    $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
+  ) => {{
+    let (a_neg, a_mag) = load_signed_u64_small($a, $bits);
+    let (b_neg, b_mag) = load_signed_u64_small($b, $bits);
+    match try_rem_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), $digits) {
+      Ok((neg, mag, out_scale)) => Ok((pack_u64_small::<$n>(neg, mag), out_scale)),
+      Err(err) => Err(err),
+    }
+  }};
+  (
+    @rem small, unsigned, u64, $_bits:literal, $n:literal,
+    $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
+  ) => {{
+    let (a_neg, a_mag) = load_unsigned_u64_small($a);
+    let (b_neg, b_mag) = load_unsigned_u64_small($b);
+    match try_rem_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), $digits) {
+      Ok((neg, mag, out_scale)) => Ok((pack_u64_small::<$n>(neg, mag), out_scale)),
+      Err(err) => Err(err),
+    }
+  }};
+  (
+    @rem wide, $sign:ident, u32, $_bits:literal, $n:literal,
+    $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
+  ) => {
+    try_rem_b32::<$n>(row_op!(@is_signed $sign), ($a, $as), ($b, $bs), $digits)
+  };
+  (
+    @rem wide, $sign:ident, u64, $_bits:literal, $n:literal,
+    $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
+  ) => {
+    try_rem_b64::<$n>(row_op!(@is_signed $sign), ($a, $as), ($b, $bs), $digits)
+  };
 }
 
 dynamic_rows!(@natives impl_native_rem);
-dynamic_rows!(@arrays impl_array_rem);
+dynamic_array_shapes!(impl_array_rem);
 
 #[cfg(any(feature = "std", feature = "alloc"))]
 dynamic_rows!(@arrays_with impl_heap_rem, Box, [any(feature = "std", feature = "alloc")];);

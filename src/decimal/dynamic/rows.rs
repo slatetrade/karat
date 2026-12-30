@@ -177,4 +177,67 @@ macro_rules! impl_row_digits {
 
 dynamic_rows!(@arrays impl_row_digits);
 
+/// Lists the four disjoint full-width limb-array storage shapes (`Int`/`Uint` over `u32`/`u64`).
+macro_rules! dynamic_array_shapes {
+  ($callback:ident) => {
+    $callback! {
+      signed, Int, u32, b32;
+      unsigned, Uint, u32, b32;
+      signed, Int, u64, b64;
+      unsigned, Uint, u64, b64;
+    }
+  };
+  ($callback:ident, $($prefix:tt)+) => {
+    $callback! {
+      $($prefix)+
+      signed, Int, u32, b32;
+      unsigned, Uint, u32, b32;
+      signed, Int, u64, b64;
+      unsigned, Uint, u64, b64;
+    }
+  };
+}
+
+/// Shared inline-vs-heap limb access, construction, error propagation, and sign tokens.
+macro_rules! row_op {
+  (@as_limbs inline, $_repr:ty, $coeff:expr) => {
+    $coeff.as_limbs()
+  };
+  (@as_limbs heap, $repr:ty, $coeff:expr) => {
+    <$repr as $crate::integer::ArrayInteger>::as_limbs($coeff)
+  };
+  (@from_limbs inline, $repr:ty, $limbs:expr) => {
+    <$repr>::from_limbs($limbs)
+  };
+  (@from_limbs heap, $repr:ty, $limbs:expr) => {
+    <$repr as $crate::integer::FromLimbs>::from_limbs($limbs)
+  };
+  (@try [const], $expr:expr) => {
+    match $expr {
+      Ok(value) => value,
+      Err(err) => return Err(err),
+    }
+  };
+  (@try [], $expr:expr) => {
+    $expr?
+  };
+  (@ok [const], $expr:expr) => {
+    match $expr {
+      Ok(value) => Some(value),
+      Err(_) => None,
+    }
+  };
+  (@ok [], $expr:expr) => {
+    $expr.ok()
+  };
+  (@is_signed signed) => {
+    true
+  };
+  (@is_signed unsigned) => {
+    false
+  };
+}
+
+pub(super) use dynamic_array_shapes;
 pub(crate) use dynamic_rows;
+pub(super) use row_op;

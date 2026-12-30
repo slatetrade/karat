@@ -20,7 +20,10 @@ use std::{boxed::Box, rc::Rc};
 use triomphe::Arc as TriompheArc;
 use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
 
-use super::{DynamicDecimal, DynamicDecimalError, rows::dynamic_rows};
+use super::{
+  DynamicDecimal, DynamicDecimalError,
+  rows::{RowDigits, dynamic_array_shapes, dynamic_rows},
+};
 #[cfg(any(
   feature = "std",
   feature = "alloc",
@@ -359,27 +362,12 @@ macro_rules! impl_native_ops {
 }
 
 macro_rules! impl_array_ops {
-  ($(
-    $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
-    $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
-  )+) => {$(
-    impl_array_ops!(@row $bound, $sign, $int, $limb, $n, $cap);
+  ($($sign:ident, $int:ident, $limb:ident, $_mod:ident;)+) => {$(
+    impl_inline_ops_body!(
+      [D, B, const N: usize] DynamicDecimal<D, $int<B, [$limb; N]>>, $sign,
+      [B: FillsRepr<[$limb; N]>, D: RowDigits<$int<B, [$limb; N]>, $int<B, [$limb; N]>>]
+    );
   )+};
-  (@row layout, $sign:ident, $int:ident, $limb:ident, $n:literal, $cap:ident) => {
-    impl_inline_ops_body!(
-      [D, B] DynamicDecimal<D, $int<B, [$limb; $n]>>, $sign,
-      [B: FillsRepr<[$limb; $n]>, (D, U0): Layout<$int<B, [$limb; $n]>>]
-    );
-  };
-  (@row cap, $sign:ident, $int:ident, $limb:ident, $n:literal, $cap:ident) => {
-    impl_inline_ops_body!(
-      [D, B] DynamicDecimal<D, $int<B, [$limb; $n]>>, $sign,
-      [
-        B: FillsRepr<[$limb; $n]>,
-        D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>
-      ]
-    );
-  };
 }
 
 /// Computes binary parts and folds for heap storages without allocating intermediate results.
@@ -1255,7 +1243,7 @@ macro_rules! impl_shared_ops {
 }
 
 dynamic_rows!(@natives impl_native_ops);
-dynamic_rows!(@arrays impl_array_ops);
+dynamic_array_shapes!(impl_array_ops);
 
 #[cfg(any(feature = "std", feature = "alloc"))]
 dynamic_rows!(@arrays_with impl_box_ops, Box, [any(feature = "std", feature = "alloc")];);

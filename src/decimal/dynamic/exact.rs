@@ -17,11 +17,11 @@ use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
 
 use super::{
   DynamicDecimal, DynamicDecimalError,
-  rows::dynamic_rows,
+  rows::{RowDigits, dynamic_array_shapes, dynamic_rows, row_op},
   storage::{
     finish_b32, finish_b64, finish_u128, load_signed_u32_small, load_signed_u64_small,
-    load_unsigned_u32_small, load_unsigned_u64_small, pack_b32, pack_b64, pack_u32_small,
-    pack_u64_small, unit_u32, unit_u64,
+    load_small_u32, load_small_u64, load_unsigned_u32_small, load_unsigned_u64_small, pack_b32,
+    pack_b64, pack_u32_small, pack_u64_small, unit_u32, unit_u64,
   },
 };
 #[cfg(any(
@@ -611,144 +611,86 @@ macro_rules! impl_native_exact {
   }};
 }
 
-macro_rules! impl_array_exact {
-  ($(
-    $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
-    $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
-  )+) => {$(
-    impl_array_exact!(@row $bound, $sign, $int, $bits, $limb, $tier, $n, $cap);
-  )+};
+macro_rules! impl_fixed_exact {
   (
-    @row layout, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident, $n:literal,
-    $cap:ident
+    $(#[$doc_cfg:meta])* [$($c:tt)*], $kind:ident, $repr:ty, $inline:ty,
+    $limb:ident, $mod:ident
   ) => {
-    impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
+    $(#[$doc_cfg])*
+    impl<D, B, const N: usize> DynamicDecimal<D, $repr>
     where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, [$limb; $n]>>,
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$repr, $inline>,
     {
-      impl_array_exact!(@body $sign, $int, $bits, $limb, $tier, $n);
-    }
-  };
-  (
-    @row cap, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident, $n:literal,
-    $cap:ident
-  ) => {
-    impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      impl_array_exact!(@body $sign, $int, $bits, $limb, $tier, $n);
-    }
-  };
-  (
-    @body $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident, $n:literal
-  ) => {
-    /// Computes the exact terminating decimal quotient `self / rhs`, adding only the minimal
-    /// fractional places beyond `self.scale() - rhs.scale()` required for termination.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::DivisionByZero`], [`DynamicDecimalError::NonTerminating`],
-    /// [`DynamicDecimalError::ScaleOutOfRange`], or [`DynamicDecimalError::OutOfRange`].
-    #[inline]
-    pub const fn div_exact(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
-      match impl_array_exact!(
-        @div_exact $tier, $sign, $limb, $bits, $n,
-        self.coefficient.as_limbs(), self.scale, rhs.coefficient.as_limbs(), rhs.scale,
-        Self::MAX_MAG
-      ) {
-        Ok((limbs, out_scale)) => Ok(Self::from_valid_parts(
-          $int::<B, [$limb; $n]>::from_limbs(limbs),
-          out_scale,
-        )),
-        Err(err) => Err(err),
+      /// Computes the exact terminating decimal quotient `self / rhs`, adding only the minimal
+      /// fractional places beyond `self.scale() - rhs.scale()` required for termination.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError::DivisionByZero`], [`DynamicDecimalError::NonTerminating`],
+      /// [`DynamicDecimalError::ScaleOutOfRange`], or [`DynamicDecimalError::OutOfRange`].
+      #[inline]
+      pub $($c)* fn div_exact(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
+        let a = row_op!(@as_limbs $kind, $repr, &self.coefficient);
+        let b = row_op!(@as_limbs $kind, $repr, &rhs.coefficient);
+        let (limbs, out_scale) = if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (a_neg, a_mag) = impl_fixed_exact!(@load_small $limb, Self::SIGNED, a, B::U32);
+          let (b_neg, b_mag) = impl_fixed_exact!(@load_small $limb, Self::SIGNED, b, B::U32);
+          let (neg, mag, out_scale) = row_op!(
+            @try [$($c)*],
+            div_exact_u128(
+              (a_neg, a_mag, self.scale),
+              (b_neg, b_mag, rhs.scale),
+              Self::SIGNED,
+              Self::MAX_SMALL,
+            )
+          );
+          (impl_fixed_exact!(@pack_small $limb, neg, mag), out_scale)
+        } else {
+          row_op!(
+            @try [$($c)*],
+            impl_fixed_exact!(
+              @div_exact_wide $mod, Self::SIGNED, (a, self.scale), (b, rhs.scale), &Self::MAX_WIDE
+            )
+          )
+        };
+        Ok(Self::from_valid_parts(row_op!(@from_limbs $kind, $repr, limbs), out_scale))
       }
-    }
 
-    /// Returns `Some(self / rhs)` when the exact terminating quotient fits, or `None` otherwise.
-    #[must_use]
-    #[inline]
-    pub const fn checked_div_exact(&self, rhs: &Self) -> Option<Self> {
-      match self.div_exact(rhs) {
-        Ok(value) => Some(value),
-        Err(_) => None,
+      /// Returns `Some(self / rhs)` when the exact terminating quotient fits, or `None` otherwise.
+      #[must_use]
+      #[inline]
+      pub $($c)* fn checked_div_exact(&self, rhs: &Self) -> Option<Self> {
+        row_op!(@ok [$($c)*], self.div_exact(rhs))
       }
     }
   };
-  (
-    @div_exact small, signed, u32, $bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $max_mag:expr
-  ) => {{
-    let (a_neg, a_mag) = load_signed_u32_small($a, $bits);
-    let (b_neg, b_mag) = load_signed_u32_small($b, $bits);
-    match div_exact_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), true, $max_mag) {
-      Ok((neg, mag, out_scale)) => Ok((pack_u32_small::<$n>(neg, mag), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @div_exact small, unsigned, u32, $_bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $max_mag:expr
-  ) => {{
-    let (a_neg, a_mag) = load_unsigned_u32_small($a);
-    let (b_neg, b_mag) = load_unsigned_u32_small($b);
-    match div_exact_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), false, $max_mag) {
-      Ok((neg, mag, out_scale)) => Ok((pack_u32_small::<$n>(neg, mag), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @div_exact small, signed, u64, $bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $max_mag:expr
-  ) => {{
-    let (a_neg, a_mag) = load_signed_u64_small($a, $bits);
-    let (b_neg, b_mag) = load_signed_u64_small($b, $bits);
-    match div_exact_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), true, $max_mag) {
-      Ok((neg, mag, out_scale)) => Ok((pack_u64_small::<$n>(neg, mag), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @div_exact small, unsigned, u64, $_bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $max_mag:expr
-  ) => {{
-    let (a_neg, a_mag) = load_unsigned_u64_small($a);
-    let (b_neg, b_mag) = load_unsigned_u64_small($b);
-    match div_exact_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), false, $max_mag) {
-      Ok((neg, mag, out_scale)) => Ok((pack_u64_small::<$n>(neg, mag), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @div_exact wide, $sign:ident, u32, $_bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $max_mag:expr
-  ) => {
-    div_exact_b32::<$n>(
-      impl_array_exact!(@is_signed $sign),
-      ($a, $as),
-      ($b, $bs),
-      &$max_mag,
-    )
+  (@load_small u32, $signed:expr, $limbs:expr, $bits:expr) => {
+    load_small_u32($signed, $limbs, $bits)
   };
-  (
-    @div_exact wide, $sign:ident, u64, $_bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $max_mag:expr
-  ) => {
-    div_exact_b64::<$n>(
-      impl_array_exact!(@is_signed $sign),
-      ($a, $as),
-      ($b, $bs),
-      &$max_mag,
-    )
+  (@load_small u64, $signed:expr, $limbs:expr, $bits:expr) => {
+    load_small_u64($signed, $limbs, $bits)
   };
-  (@is_signed signed) => {
-    true
+  (@pack_small u32, $neg:expr, $mag:expr) => {
+    pack_u32_small::<N>($neg, $mag)
   };
-  (@is_signed unsigned) => {
-    false
+  (@pack_small u64, $neg:expr, $mag:expr) => {
+    pack_u64_small::<N>($neg, $mag)
   };
+  (@div_exact_wide b32, $signed:expr, $lhs:expr, $rhs:expr, $max:expr) => {
+    div_exact_b32::<N>($signed, $lhs, $rhs, $max)
+  };
+  (@div_exact_wide b64, $signed:expr, $lhs:expr, $rhs:expr, $max:expr) => {
+    div_exact_b64::<N>($signed, $lhs, $rhs, $max)
+  };
+}
+
+macro_rules! impl_array_exact {
+  ($($_sign:ident, $int:ident, $limb:ident, $mod:ident;)+) => {$(
+    impl_fixed_exact!(
+      [const], inline, $int<B, [$limb; N]>, $int<B, [$limb; N]>, $limb, $mod
+    );
+  )+};
 }
 
 #[cfg(any(
@@ -807,7 +749,7 @@ macro_rules! impl_heap_exact {
     pub fn div_exact(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
       let a = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
       let b = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
-      let (out, out_scale) = impl_array_exact!(
+      let (out, out_scale) = impl_heap_exact!(
         @div_exact $tier, $sign, $limb, $bits, $n,
         a, self.scale, b, rhs.scale, Self::MAX_MAG
       )?;
@@ -824,10 +766,66 @@ macro_rules! impl_heap_exact {
       self.div_exact(rhs).ok()
     }
   };
+  (
+    @div_exact small, signed, u32, $bits:literal, $n:literal,
+    $a:expr, $as:expr, $b:expr, $bs:expr, $max_mag:expr
+  ) => {{
+    let (a_neg, a_mag) = load_signed_u32_small($a, $bits);
+    let (b_neg, b_mag) = load_signed_u32_small($b, $bits);
+    match div_exact_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), true, $max_mag) {
+      Ok((neg, mag, out_scale)) => Ok((pack_u32_small::<$n>(neg, mag), out_scale)),
+      Err(err) => Err(err),
+    }
+  }};
+  (
+    @div_exact small, unsigned, u32, $_bits:literal, $n:literal,
+    $a:expr, $as:expr, $b:expr, $bs:expr, $max_mag:expr
+  ) => {{
+    let (a_neg, a_mag) = load_unsigned_u32_small($a);
+    let (b_neg, b_mag) = load_unsigned_u32_small($b);
+    match div_exact_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), false, $max_mag) {
+      Ok((neg, mag, out_scale)) => Ok((pack_u32_small::<$n>(neg, mag), out_scale)),
+      Err(err) => Err(err),
+    }
+  }};
+  (
+    @div_exact small, signed, u64, $bits:literal, $n:literal,
+    $a:expr, $as:expr, $b:expr, $bs:expr, $max_mag:expr
+  ) => {{
+    let (a_neg, a_mag) = load_signed_u64_small($a, $bits);
+    let (b_neg, b_mag) = load_signed_u64_small($b, $bits);
+    match div_exact_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), true, $max_mag) {
+      Ok((neg, mag, out_scale)) => Ok((pack_u64_small::<$n>(neg, mag), out_scale)),
+      Err(err) => Err(err),
+    }
+  }};
+  (
+    @div_exact small, unsigned, u64, $_bits:literal, $n:literal,
+    $a:expr, $as:expr, $b:expr, $bs:expr, $max_mag:expr
+  ) => {{
+    let (a_neg, a_mag) = load_unsigned_u64_small($a);
+    let (b_neg, b_mag) = load_unsigned_u64_small($b);
+    match div_exact_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), false, $max_mag) {
+      Ok((neg, mag, out_scale)) => Ok((pack_u64_small::<$n>(neg, mag), out_scale)),
+      Err(err) => Err(err),
+    }
+  }};
+  (
+    @div_exact wide, $sign:ident, u32, $_bits:literal, $n:literal,
+    $a:expr, $as:expr, $b:expr, $bs:expr, $max_mag:expr
+  ) => {
+    div_exact_b32::<$n>(row_op!(@is_signed $sign), ($a, $as), ($b, $bs), &$max_mag)
+  };
+  (
+    @div_exact wide, $sign:ident, u64, $_bits:literal, $n:literal,
+    $a:expr, $as:expr, $b:expr, $bs:expr, $max_mag:expr
+  ) => {
+    div_exact_b64::<$n>(row_op!(@is_signed $sign), ($a, $as), ($b, $bs), &$max_mag)
+  };
 }
 
 dynamic_rows!(@natives impl_native_exact);
-dynamic_rows!(@arrays impl_array_exact);
+dynamic_array_shapes!(impl_array_exact);
 
 #[cfg(any(feature = "std", feature = "alloc"))]
 dynamic_rows!(@arrays_with impl_heap_exact, Box, [any(feature = "std", feature = "alloc")];);

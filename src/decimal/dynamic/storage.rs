@@ -3,17 +3,18 @@
 
 use core::{borrow::Borrow, cmp::Ordering, num::NonZeroU32};
 
-use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
+use typenum::{U0, Unsigned};
 
 use super::{
   ConstVariableScale, DecimalLimits, DynamicDecimal, DynamicDecimalError, VariableScale,
-  rows::dynamic_rows, traits::sealed,
+  rows::{RowDigits, dynamic_array_shapes, dynamic_rows, row_op},
+  traits::sealed,
 };
 use crate::{
   BinaryFloat, Decimal, Int, RoundingMode, Scaled, Uint, int,
   integer::DecimalInteger,
   layout::{Layout, LayoutDigits, Storage},
-  width::{Canonical, FillsRepr},
+  width::FillsRepr,
 };
 
 /// Packs `N` little-endian `u32` limbs (with `N <= 4`) into a `u128` using shifts strictly below
@@ -91,6 +92,34 @@ pub(super) const fn load_signed_u64_small<const N: usize>(
 #[inline]
 pub(super) const fn load_unsigned_u64_small<const N: usize>(limbs: &[u64; N]) -> (bool, u128) {
   (false, pack_u64_le(limbs))
+}
+
+/// Loads `(negative, magnitude)` from a full-width `u32` limb array of at most 128 bits.
+#[inline]
+pub(super) const fn load_small_u32<const N: usize>(
+  signed: bool,
+  limbs: &[u32; N],
+  bits: u32,
+) -> (bool, u128) {
+  if signed {
+    load_signed_u32_small(limbs, bits)
+  } else {
+    load_unsigned_u32_small(limbs)
+  }
+}
+
+/// Loads `(negative, magnitude)` from a full-width `u64` limb array of at most 128 bits.
+#[inline]
+pub(super) const fn load_small_u64<const N: usize>(
+  signed: bool,
+  limbs: &[u64; N],
+  bits: u32,
+) -> (bool, u128) {
+  if signed {
+    load_signed_u64_small(limbs, bits)
+  } else {
+    load_unsigned_u64_small(limbs)
+  }
 }
 
 /// Validates a widened scale, clears negative zero, checks unsigned sign, and checks the `u128`
@@ -237,6 +266,36 @@ pub(super) const fn validate_unsigned_b64<const N: usize>(
   match finish_b64(false, limbs, scale as i64, false, max_magnitude) {
     Ok((_, checked_scale)) => Ok(checked_scale),
     Err(err) => Err(err),
+  }
+}
+
+/// Validates a wide `u32` limb array against `max_magnitude` by borrowing its limbs.
+#[inline]
+pub(super) const fn validate_b32<const N: usize>(
+  signed: bool,
+  limbs: &[u32; N],
+  scale: i32,
+  max_magnitude: &[u32; N],
+) -> Result<i32, DynamicDecimalError> {
+  if signed {
+    validate_signed_b32(limbs, scale, max_magnitude)
+  } else {
+    validate_unsigned_b32(limbs, scale, max_magnitude)
+  }
+}
+
+/// Validates a wide `u64` limb array against `max_magnitude` by borrowing its limbs.
+#[inline]
+pub(super) const fn validate_b64<const N: usize>(
+  signed: bool,
+  limbs: &[u64; N],
+  scale: i32,
+  max_magnitude: &[u64; N],
+) -> Result<i32, DynamicDecimalError> {
+  if signed {
+    validate_signed_b64(limbs, scale, max_magnitude)
+  } else {
+    validate_unsigned_b64(limbs, scale, max_magnitude)
   }
 }
 
@@ -871,208 +930,9 @@ macro_rules! impl_native_dynamic {
   };
 }
 
-macro_rules! impl_array_dynamic {
-  ($(
-    $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
-    $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
-  )+) => {$(
-    impl_array_dynamic!(
-      @row $bound, $sign, $int, $bits, $limb, $mod, $tier, $n, $cap
-    );
-  )+};
-  (@row layout, $sign:ident, $int:ident, $bits:literal, $limb:ident, $mod:ident, $tier:ident, $n:literal, $cap:ident) => {
-    impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, [$limb; $n]>>,
-    {
-      /// Maximum number of decimal coefficient digits, including trailing zeros.
-      pub const DIGITS: u32 = <(D, U0) as LayoutDigits<$int<B, [$limb; $n]>>>::DIGITS;
-
-      impl_array_dynamic!(@body $sign, $int, $bits, $limb, $mod, $tier, $n);
-    }
-
-    impl<D, B> Default for DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, [$limb; $n]>>,
-    {
-      /// Returns `0` at scale `0`.
-      #[inline]
-      fn default() -> Self {
-        Self::ZERO
-      }
-    }
-
-    impl<D, B> sealed::Sealed for DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, [$limb; $n]>>,
-    {
-    }
-
-    #[cfg(feature = "postgres-types")]
-    impl<D, B> sealed::FixedRow for DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, [$limb; $n]>>,
-    {
-    }
-
-    impl<D, B> VariableScale for DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, [$limb; $n]>>,
-    {
-      impl_array_dynamic!(@variable_scale_body $int<B, [$limb; $n]>);
-    }
-
-    impl<D, B> ConstVariableScale for DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, [$limb; $n]>>,
-    {
-      const ZERO: Self = Self::ZERO;
-      const ONE: Self = Self::ONE;
-    }
-  };
-  (@row cap, $sign:ident, $int:ident, $bits:literal, $limb:ident, $mod:ident, $tier:ident, $n:literal, $cap:ident) => {
-    impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      /// Maximum number of decimal coefficient digits, including trailing zeros.
-      pub const DIGITS: u32 = D::U32;
-
-      impl_array_dynamic!(@body $sign, $int, $bits, $limb, $mod, $tier, $n);
-    }
-
-    impl<D, B> Default for DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      /// Returns `0` at scale `0`.
-      #[inline]
-      fn default() -> Self {
-        Self::ZERO
-      }
-    }
-
-    impl<D, B> sealed::Sealed for DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-    }
-
-    #[cfg(feature = "postgres-types")]
-    impl<D, B> sealed::FixedRow for DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-    }
-
-    impl<D, B> VariableScale for DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      impl_array_dynamic!(@variable_scale_body $int<B, [$limb; $n]>);
-    }
-
-    impl<D, B> ConstVariableScale for DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      const ZERO: Self = Self::ZERO;
-      const ONE: Self = Self::ONE;
-    }
-  };
-  (@body $sign:ident, $int:ident, $bits:literal, $limb:ident, $mod:ident, $tier:ident, $n:literal) => {
-    /// Whether negative numbers are representable in this storage.
-    pub const SIGNED: bool = impl_array_dynamic!(@is_signed $sign);
-
-    impl_array_dynamic!(@max_mag $tier, $limb, $mod, $n);
-
-    /// Inline zero at scale zero.
-    pub const ZERO: Self = Self::from_valid_parts(
-      $int::<B, [$limb; $n]>::from_limbs(impl_array_dynamic!(@zero_limbs $tier, $limb, $n)),
-      0,
-    );
-
-    /// Inline one at scale zero.
-    pub const ONE: Self = Self::from_valid_parts(
-      $int::<B, [$limb; $n]>::from_limbs(impl_array_dynamic!(@one_limbs $tier, $limb, $n)),
-      0,
-    );
-
-    /// Returns `0` at scale `0`.
-    #[must_use]
-    #[inline]
-    pub const fn zero() -> Self {
-      Self::ZERO
-    }
-
-    /// Returns `1` at scale `0`.
-    #[must_use]
-    #[inline]
-    pub const fn one() -> Self {
-      Self::ONE
-    }
-
-    /// Checks that `|coefficient| <= 10^DIGITS - 1` and pairs it with `scale`.
-    ///
-    /// Zero retains `scale` and has no sign.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::OutOfRange`] if `|coefficient|` exceeds `10^DIGITS - 1`,
-    /// even when `coefficient` fits in the underlying binary storage.
-    #[inline]
-    pub const fn from_parts(
-      coefficient: $int<B, [$limb; $n]>,
-      scale: i32,
-    ) -> Result<Self, DynamicDecimalError> {
-      let limbs = coefficient.as_limbs();
-      match impl_array_dynamic!(@validate $tier, $sign, $limb, $bits, limbs, scale) {
-        Ok(checked_scale) => Ok(Self::from_valid_parts(coefficient, checked_scale)),
-        Err(err) => Err(err),
-      }
-    }
-
-    /// Consumes `self` and returns `(coefficient, scale)`.
-    #[must_use]
-    #[inline]
-    pub const fn into_parts(self) -> ($int<B, [$limb; $n]>, i32) {
-      (self.coefficient, self.scale)
-    }
-
-    /// Returns `true` if the value is zero at any scale.
-    #[must_use]
-    #[inline]
-    pub const fn is_zero(&self) -> bool {
-      int::unsigned::$mod::is_zero(self.coefficient.as_limbs())
-    }
-
-    /// Returns `true` if the value is strictly less than zero.
-    #[must_use]
-    #[inline]
-    pub const fn is_negative(&self) -> bool {
-      impl_array_dynamic!(@is_negative $sign, $mod, self.coefficient.as_limbs())
-    }
-
-    /// Returns `true` if the value is strictly greater than zero.
-    #[must_use]
-    #[inline]
-    pub const fn is_positive(&self) -> bool {
-      impl_array_dynamic!(@is_positive $sign, $mod, self.coefficient.as_limbs())
-    }
-  };
-  (@variable_scale_body $repr:ty) => {
+/// Emits the forwarding body of [`VariableScale`] for any validated [`DynamicDecimal`] row.
+macro_rules! variable_scale_body {
+  ($repr:ty) => {
     const DIGITS: u32 = Self::DIGITS;
     const SIGNED: bool = Self::SIGNED;
 
@@ -1443,11 +1303,7 @@ macro_rules! impl_array_dynamic {
     }
 
     #[inline]
-    fn round_from_f64(
-      x: f64,
-      scale: i32,
-      mode: RoundingMode,
-    ) -> Result<Self, DynamicDecimalError> {
+    fn round_from_f64(x: f64, scale: i32, mode: RoundingMode) -> Result<Self, DynamicDecimalError> {
       Self::round_from_f64(x, scale, mode)
     }
 
@@ -1462,10 +1318,7 @@ macro_rules! impl_array_dynamic {
     }
 
     #[inline]
-    fn round_to_float<F: BinaryFloat>(
-      &self,
-      mode: RoundingMode,
-    ) -> Result<F, DynamicDecimalError> {
+    fn round_to_float<F: BinaryFloat>(&self, mode: RoundingMode) -> Result<F, DynamicDecimalError> {
       Self::round_to_float(self, mode)
     }
 
@@ -1484,83 +1337,180 @@ macro_rules! impl_array_dynamic {
       Self::round_to_f64(self, mode)
     }
   };
-  (@is_signed signed) => {
-    true
-  };
-  (@is_signed unsigned) => {
-    false
-  };
-  (@max_mag small, $limb:ident, $mod:ident, $n:literal) => {
-    /// Largest representable coefficient magnitude, `10^DIGITS - 1`.
-    pub(super) const MAX_MAG: u128 = int::u128::max_magnitude(Self::DIGITS);
-  };
-  (@max_mag wide, $limb:ident, $mod:ident, $n:literal) => {
-    /// Largest representable coefficient magnitude, `10^DIGITS - 1`.
-    pub(super) const MAX_MAG: [$limb; $n] = int::unsigned::$mod::max_magnitude(Self::DIGITS);
-  };
-  (@zero_limbs small, u32, $n:literal) => {
-    pack_u32_small::<$n>(false, 0)
-  };
-  (@zero_limbs small, u64, $n:literal) => {
-    pack_u64_small::<$n>(false, 0)
-  };
-  (@zero_limbs wide, u32, $n:literal) => {
-    pack_b32::<$n>(false, &[0; $n])
-  };
-  (@zero_limbs wide, u64, $n:literal) => {
-    pack_b64::<$n>(false, &[0; $n])
-  };
-  (@one_limbs small, u32, $n:literal) => {
-    pack_u32_small::<$n>(false, 1)
-  };
-  (@one_limbs small, u64, $n:literal) => {
-    pack_u64_small::<$n>(false, 1)
-  };
-  (@one_limbs wide, u32, $n:literal) => {
-    pack_b32::<$n>(false, &unit_u32::<$n>())
-  };
-  (@one_limbs wide, u64, $n:literal) => {
-    pack_b64::<$n>(false, &unit_u64::<$n>())
-  };
-  (@validate small, signed, u32, $bits:literal, $limbs:ident, $scale:ident) => {{
-    let (negative, magnitude) = load_signed_u32_small($limbs, $bits);
-    match finish_u128(negative, magnitude, $scale as i64, true, Self::MAX_MAG) {
-      Ok((_, _, checked_scale)) => Ok(checked_scale),
-      Err(err) => Err(err),
+}
+
+pub(super) use variable_scale_body;
+
+macro_rules! impl_array_dynamic {
+  ($($sign:ident, $int:ident, $limb:ident, $mod:ident;)+) => {$(
+    impl<D, B, const N: usize> DynamicDecimal<D, $int<B, [$limb; N]>>
+    where
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, [$limb; N]>, $int<B, [$limb; N]>>,
+    {
+      /// Maximum number of decimal coefficient digits, including trailing zeros.
+      pub const DIGITS: u32 = <D as RowDigits<$int<B, [$limb; N]>, $int<B, [$limb; N]>>>::DIGITS;
+
+      /// Whether negative numbers are representable in this storage.
+      pub const SIGNED: bool = row_op!(@is_signed $sign);
+
+      /// Largest representable coefficient magnitude for 128-bit and narrower storages.
+      pub(super) const MAX_SMALL: u128 = if core::mem::size_of::<[$limb; N]>() <= 16 {
+        int::u128::max_magnitude(Self::DIGITS)
+      } else {
+        0
+      };
+
+      /// Largest representable coefficient magnitude for storages wider than 128 bits.
+      pub(super) const MAX_WIDE: [$limb; N] = if core::mem::size_of::<[$limb; N]>() > 16 {
+        int::unsigned::$mod::max_magnitude(Self::DIGITS)
+      } else {
+        [0; N]
+      };
+
+      /// Inline zero at scale zero.
+      pub const ZERO: Self = Self::from_valid_parts($int::<B, [$limb; N]>::from_limbs([0; N]), 0);
+
+      /// Inline one at scale zero.
+      pub const ONE: Self = Self::from_valid_parts(
+        $int::<B, [$limb; N]>::from_limbs(impl_array_dynamic!(@unit $limb)),
+        0,
+      );
+
+      /// Returns `0` at scale `0`.
+      #[must_use]
+      #[inline]
+      pub const fn zero() -> Self {
+        Self::ZERO
+      }
+
+      /// Returns `1` at scale `0`.
+      #[must_use]
+      #[inline]
+      pub const fn one() -> Self {
+        Self::ONE
+      }
+
+      /// Checks that `|coefficient| <= 10^DIGITS - 1` and pairs it with `scale`.
+      ///
+      /// Zero retains `scale` and has no sign.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError::OutOfRange`] if `|coefficient|` exceeds `10^DIGITS - 1`,
+      /// even when `coefficient` fits in the underlying binary storage.
+      #[inline]
+      pub const fn from_parts(
+        coefficient: $int<B, [$limb; N]>,
+        scale: i32,
+      ) -> Result<Self, DynamicDecimalError> {
+        let limbs = coefficient.as_limbs();
+        let checked_scale = if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (negative, magnitude) =
+            impl_array_dynamic!(@load_small $limb, Self::SIGNED, limbs, B::U32);
+          match finish_u128(negative, magnitude, scale as i64, Self::SIGNED, Self::MAX_SMALL) {
+            Ok((_, _, checked_scale)) => checked_scale,
+            Err(err) => return Err(err),
+          }
+        } else {
+          match impl_array_dynamic!(@validate_wide $mod, Self::SIGNED, limbs, scale, &Self::MAX_WIDE) {
+            Ok(checked_scale) => checked_scale,
+            Err(err) => return Err(err),
+          }
+        };
+        Ok(Self::from_valid_parts(coefficient, checked_scale))
+      }
+
+      /// Consumes `self` and returns `(coefficient, scale)`.
+      #[must_use]
+      #[inline]
+      pub const fn into_parts(self) -> ($int<B, [$limb; N]>, i32) {
+        (self.coefficient, self.scale)
+      }
+
+      /// Returns `true` if the value is zero at any scale.
+      #[must_use]
+      #[inline]
+      pub const fn is_zero(&self) -> bool {
+        int::unsigned::$mod::is_zero(self.coefficient.as_limbs())
+      }
+
+      /// Returns `true` if the value is strictly less than zero.
+      #[must_use]
+      #[inline]
+      pub const fn is_negative(&self) -> bool {
+        impl_array_dynamic!(@is_negative $sign, $mod, self.coefficient.as_limbs())
+      }
+
+      /// Returns `true` if the value is strictly greater than zero.
+      #[must_use]
+      #[inline]
+      pub const fn is_positive(&self) -> bool {
+        impl_array_dynamic!(@is_positive $sign, $mod, self.coefficient.as_limbs())
+      }
     }
-  }};
-  (@validate small, unsigned, u32, $_bits:literal, $limbs:ident, $scale:ident) => {{
-    let (negative, magnitude) = load_unsigned_u32_small($limbs);
-    match finish_u128(negative, magnitude, $scale as i64, false, Self::MAX_MAG) {
-      Ok((_, _, checked_scale)) => Ok(checked_scale),
-      Err(err) => Err(err),
+
+    impl<D, B, const N: usize> Default for DynamicDecimal<D, $int<B, [$limb; N]>>
+    where
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, [$limb; N]>, $int<B, [$limb; N]>>,
+    {
+      /// Returns `0` at scale `0`.
+      #[inline]
+      fn default() -> Self {
+        Self::ZERO
+      }
     }
-  }};
-  (@validate small, signed, u64, $bits:literal, $limbs:ident, $scale:ident) => {{
-    let (negative, magnitude) = load_signed_u64_small($limbs, $bits);
-    match finish_u128(negative, magnitude, $scale as i64, true, Self::MAX_MAG) {
-      Ok((_, _, checked_scale)) => Ok(checked_scale),
-      Err(err) => Err(err),
+
+    impl<D, B, const N: usize> sealed::Sealed for DynamicDecimal<D, $int<B, [$limb; N]>>
+    where
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, [$limb; N]>, $int<B, [$limb; N]>>,
+    {
     }
-  }};
-  (@validate small, unsigned, u64, $_bits:literal, $limbs:ident, $scale:ident) => {{
-    let (negative, magnitude) = load_unsigned_u64_small($limbs);
-    match finish_u128(negative, magnitude, $scale as i64, false, Self::MAX_MAG) {
-      Ok((_, _, checked_scale)) => Ok(checked_scale),
-      Err(err) => Err(err),
+
+    #[cfg(feature = "postgres-types")]
+    impl<D, B, const N: usize> sealed::FixedRow for DynamicDecimal<D, $int<B, [$limb; N]>>
+    where
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, [$limb; N]>, $int<B, [$limb; N]>>,
+    {
     }
-  }};
-  (@validate wide, signed, u32, $_bits:literal, $limbs:ident, $scale:ident) => {
-    validate_signed_b32($limbs, $scale, &Self::MAX_MAG)
+
+    impl<D, B, const N: usize> VariableScale for DynamicDecimal<D, $int<B, [$limb; N]>>
+    where
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, [$limb; N]>, $int<B, [$limb; N]>>,
+    {
+      variable_scale_body!($int<B, [$limb; N]>);
+    }
+
+    impl<D, B, const N: usize> ConstVariableScale for DynamicDecimal<D, $int<B, [$limb; N]>>
+    where
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, [$limb; N]>, $int<B, [$limb; N]>>,
+    {
+      const ZERO: Self = Self::ZERO;
+      const ONE: Self = Self::ONE;
+    }
+  )+};
+  (@unit u32) => {
+    unit_u32::<N>()
   };
-  (@validate wide, unsigned, u32, $_bits:literal, $limbs:ident, $scale:ident) => {
-    validate_unsigned_b32($limbs, $scale, &Self::MAX_MAG)
+  (@unit u64) => {
+    unit_u64::<N>()
   };
-  (@validate wide, signed, u64, $_bits:literal, $limbs:ident, $scale:ident) => {
-    validate_signed_b64($limbs, $scale, &Self::MAX_MAG)
+  (@load_small u32, $signed:expr, $limbs:expr, $bits:expr) => {
+    load_small_u32($signed, $limbs, $bits)
   };
-  (@validate wide, unsigned, u64, $_bits:literal, $limbs:ident, $scale:ident) => {
-    validate_unsigned_b64($limbs, $scale, &Self::MAX_MAG)
+  (@load_small u64, $signed:expr, $limbs:expr, $bits:expr) => {
+    load_small_u64($signed, $limbs, $bits)
+  };
+  (@validate_wide b32, $signed:expr, $limbs:expr, $scale:expr, $max:expr) => {
+    validate_b32($signed, $limbs, $scale, $max)
+  };
+  (@validate_wide b64, $signed:expr, $limbs:expr, $scale:expr, $max:expr) => {
+    validate_b64($signed, $limbs, $scale, $max)
   };
   (@is_negative signed, $mod:ident, $limbs:expr) => {
     int::signed::$mod::is_negative($limbs)
@@ -1577,4 +1527,4 @@ macro_rules! impl_array_dynamic {
 }
 
 dynamic_rows!(@natives impl_native_dynamic);
-dynamic_rows!(@arrays impl_array_dynamic);
+dynamic_array_shapes!(impl_array_dynamic);

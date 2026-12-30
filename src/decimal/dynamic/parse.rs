@@ -17,7 +17,7 @@ use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
 
 use super::{
   DynamicDecimal, DynamicDecimalError,
-  rows::dynamic_rows,
+  rows::{RowDigits, dynamic_array_shapes, dynamic_rows, row_op},
   storage::{
     finish_b32, finish_b64, finish_u128, pack_b32, pack_b64, pack_u32_small, pack_u64_small,
   },
@@ -360,146 +360,94 @@ macro_rules! impl_native_parse {
   }};
 }
 
+macro_rules! impl_fixed_parse {
+  (
+    $(#[$doc_cfg:meta])* [$($c:tt)*], $kind:ident, $repr:ty, $inline:ty,
+    $limb:ident, $mod:ident
+  ) => {
+    $(#[$doc_cfg])*
+    impl<D, B, const N: usize> DynamicDecimal<D, $repr>
+    where
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$repr, $inline>,
+    {
+      /// Parses a finite decimal string under the type's default byte ceiling, preserving the
+      /// exact coefficient and scale without normalizing or rounding.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError`] if the input exceeds the byte ceiling, is empty, has
+      /// invalid syntax, is non-finite, has a leading `-` for an unsigned type, has a scale
+      /// outside `i32`, or has more than `DIGITS` coefficient digits.
+      #[inline]
+      pub $($c)* fn parse(text: &str) -> Result<Self, DynamicDecimalError> {
+        Self::parse_with_limits(text, UNRESTRICTED)
+      }
+
+      /// Parses a finite decimal string with explicit [`DecimalLimits`], preserving the exact
+      /// coefficient and scale without normalizing or rounding.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError`] on byte-limit, syntax, sign, scale, custom-limit, or
+      /// type-capacity failure.
+      #[inline]
+      pub $($c)* fn parse_with_limits(
+        text: &str,
+        limits: DecimalLimits,
+      ) -> Result<Self, DynamicDecimalError> {
+        let (limbs, scale) = if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (negative, magnitude, scale) = row_op!(
+            @try [$($c)*],
+            read_pair_u128(text.as_bytes(), Self::DIGITS, Self::SIGNED, limits, Self::MAX_SMALL)
+          );
+          (impl_fixed_parse!(@pack_small $limb, negative, magnitude), scale)
+        } else {
+          row_op!(
+            @try [$($c)*],
+            impl_fixed_parse!(
+              @read_wide $mod, text.as_bytes(), Self::DIGITS, Self::SIGNED, limits, &Self::MAX_WIDE
+            )
+          )
+        };
+        Ok(Self::from_valid_parts(row_op!(@from_limbs $kind, $repr, limbs), scale))
+      }
+    }
+
+    $(#[$doc_cfg])*
+    impl<D, B, const N: usize> FromStr for DynamicDecimal<D, $repr>
+    where
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$repr, $inline>,
+    {
+      type Err = DynamicDecimalError;
+
+      #[inline]
+      fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s)
+      }
+    }
+  };
+  (@pack_small u32, $neg:expr, $mag:expr) => {
+    pack_u32_small::<N>($neg, $mag)
+  };
+  (@pack_small u64, $neg:expr, $mag:expr) => {
+    pack_u64_small::<N>($neg, $mag)
+  };
+  (@read_wide b32, $bytes:expr, $digits:expr, $signed:expr, $limits:expr, $max:expr) => {
+    read_pair_b32::<N>($bytes, $digits, $signed, $limits, $max)
+  };
+  (@read_wide b64, $bytes:expr, $digits:expr, $signed:expr, $limits:expr, $max:expr) => {
+    read_pair_b64::<N>($bytes, $digits, $signed, $limits, $max)
+  };
+}
+
 macro_rules! impl_array_parse {
-  ($(
-    $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
-    $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
-  )+) => {$(
-    impl_array_parse!(@row $bound, $int, $limb, $tier, $n, $cap);
+  ($($_sign:ident, $int:ident, $limb:ident, $mod:ident;)+) => {$(
+    impl_fixed_parse!(
+      [const], inline, $int<B, [$limb; N]>, $int<B, [$limb; N]>, $limb, $mod
+    );
   )+};
-  (@row layout, $int:ident, $limb:ident, $tier:ident, $n:literal, $cap:ident) => {
-    impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, [$limb; $n]>>,
-    {
-      impl_array_parse!(@body $int, $limb, $tier, $n);
-    }
-
-    impl<D, B> FromStr for DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, [$limb; $n]>>,
-    {
-      type Err = DynamicDecimalError;
-
-      #[inline]
-      fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::parse(s)
-      }
-    }
-  };
-  (@row cap, $int:ident, $limb:ident, $tier:ident, $n:literal, $cap:ident) => {
-    impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      impl_array_parse!(@body $int, $limb, $tier, $n);
-    }
-
-    impl<D, B> FromStr for DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      type Err = DynamicDecimalError;
-
-      #[inline]
-      fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::parse(s)
-      }
-    }
-  };
-  (@body $int:ident, $limb:ident, $tier:ident, $n:literal) => {
-    /// Parses a finite decimal string under the type's default byte ceiling, preserving the
-    /// exact coefficient and scale without normalizing or rounding.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError`] if the input exceeds the byte ceiling, is empty, has
-    /// invalid syntax, is non-finite, has a leading `-` for an unsigned type, has a scale
-    /// outside `i32`, or has more than `DIGITS` coefficient digits.
-    #[inline]
-    pub const fn parse(text: &str) -> Result<Self, DynamicDecimalError> {
-      Self::parse_with_limits(text, UNRESTRICTED)
-    }
-
-    /// Parses a finite decimal string with explicit [`DecimalLimits`], preserving the exact
-    /// coefficient and scale without normalizing or rounding.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError`] on byte-limit, syntax, sign, scale, custom-limit, or
-    /// type-capacity failure.
-    #[inline]
-    pub const fn parse_with_limits(
-      text: &str,
-      limits: DecimalLimits,
-    ) -> Result<Self, DynamicDecimalError> {
-      impl_array_parse!(@parse $tier, $int, $limb, $n, text, limits)
-    }
-  };
-  (@parse small, $int:ident, u32, $n:literal, $text:ident, $limits:ident) => {
-    match read_pair_u128(
-      $text.as_bytes(),
-      Self::DIGITS,
-      Self::SIGNED,
-      $limits,
-      Self::MAX_MAG,
-    ) {
-      Ok((negative, magnitude, scale)) => Ok(Self::from_valid_parts(
-        $int::<B, [u32; $n]>::from_limbs(pack_u32_small::<$n>(negative, magnitude)),
-        scale,
-      )),
-      Err(err) => Err(err),
-    }
-  };
-  (@parse small, $int:ident, u64, $n:literal, $text:ident, $limits:ident) => {
-    match read_pair_u128(
-      $text.as_bytes(),
-      Self::DIGITS,
-      Self::SIGNED,
-      $limits,
-      Self::MAX_MAG,
-    ) {
-      Ok((negative, magnitude, scale)) => Ok(Self::from_valid_parts(
-        $int::<B, [u64; $n]>::from_limbs(pack_u64_small::<$n>(negative, magnitude)),
-        scale,
-      )),
-      Err(err) => Err(err),
-    }
-  };
-  (@parse wide, $int:ident, u32, $n:literal, $text:ident, $limits:ident) => {
-    match read_pair_b32::<$n>(
-      $text.as_bytes(),
-      Self::DIGITS,
-      Self::SIGNED,
-      $limits,
-      &Self::MAX_MAG,
-    ) {
-      Ok((limbs, scale)) => Ok(Self::from_valid_parts(
-        $int::<B, [u32; $n]>::from_limbs(limbs),
-        scale,
-      )),
-      Err(err) => Err(err),
-    }
-  };
-  (@parse wide, $int:ident, u64, $n:literal, $text:ident, $limits:ident) => {
-    match read_pair_b64::<$n>(
-      $text.as_bytes(),
-      Self::DIGITS,
-      Self::SIGNED,
-      $limits,
-      &Self::MAX_MAG,
-    ) {
-      Ok((limbs, scale)) => Ok(Self::from_valid_parts(
-        $int::<B, [u64; $n]>::from_limbs(limbs),
-        scale,
-      )),
-      Err(err) => Err(err),
-    }
-  };
 }
 
 #[cfg(any(
@@ -642,7 +590,7 @@ macro_rules! impl_heap_parse {
 }
 
 dynamic_rows!(@natives impl_native_parse);
-dynamic_rows!(@arrays impl_array_parse);
+dynamic_array_shapes!(impl_array_parse);
 
 #[cfg(any(feature = "std", feature = "alloc"))]
 dynamic_rows!(@arrays_with impl_heap_parse, Box, [any(feature = "std", feature = "alloc")];);
