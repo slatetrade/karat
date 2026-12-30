@@ -1257,8 +1257,8 @@
 //!
 //! The `maths` feature is pure `no_std` with zero external dependencies and turns on neither `std`
 //! nor `alloc`. It adds `sqrt`, `powi`, `powu`, `powd`, `powf`, `exp`, `exp_m1`, `ln`, `log10`,
-//! `log2`, `sin`, `cos`, `tan`, `sin_cos`, and mathematical constants (`try_pi`, `try_tau`,
-//! `try_e`, `try_ln2`, `try_ln10`, `try_sqrt2`) across all 1–308 digits and every storage on
+//! `log2`, `sin`, `cos`, `tan`, `sin_cos`, and mathematical constants (`checked_pi`, `checked_tau`,
+//! `checked_e`, `checked_ln2`, `checked_ln10`, `checked_sqrt2`) across all 1–308 digits and every storage on
 //! [`Decimal`], [`Scaled`], [`Rounded`], and via the sealed `DecimalMaths` trait. Those of
 //! [`Float`] are described [there](Float#mathematical-functions), with the sealed trait
 //! `FloatMaths`, which has them for `f32` and `f64` too.

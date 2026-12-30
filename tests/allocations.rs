@@ -6215,12 +6215,12 @@ mod decimal_maths {
     assert!(allocates!(0, 0; x.try_cos(m)).is_ok());
     assert!(allocates!(0, 0; x.try_tan(m)).is_ok());
     assert!(allocates!(0, 0; x.try_sin_cos(m)).is_ok());
-    assert!(allocates!(0, 0; Big::try_pi(m)).is_some());
-    assert!(allocates!(0, 0; Big::try_tau(m)).is_some());
-    assert!(allocates!(0, 0; Big::try_e(m)).is_some());
-    assert!(allocates!(0, 0; Big::try_ln2(m)).is_some());
-    assert!(allocates!(0, 0; Big::try_ln10(m)).is_some());
-    assert!(allocates!(0, 0; Big::try_sqrt2(m)).is_some());
+    assert!(allocates!(0, 0; Big::checked_pi(m)).is_some());
+    assert!(allocates!(0, 0; Big::checked_tau(m)).is_some());
+    assert!(allocates!(0, 0; Big::checked_e(m)).is_some());
+    assert!(allocates!(0, 0; Big::checked_ln2(m)).is_some());
+    assert!(allocates!(0, 0; Big::checked_ln10(m)).is_some());
+    assert!(allocates!(0, 0; Big::checked_sqrt2(m)).is_some());
   }
 
   macro_rules! heap_maths {
@@ -6256,7 +6256,7 @@ mod decimal_maths {
           assert!(allocates!(1, 0; pos.try_cos(m)).is_ok());
           assert!(allocates!(1, 0; pos.try_tan(m)).is_ok());
           assert!(allocates!(2, 0; pos.try_sin_cos(m)).is_ok());
-          assert!(allocates!(1, 0; HeapD::try_pi(m)).is_some());
+          assert!(allocates!(1, 0; HeapD::checked_pi(m)).is_some());
 
           // Error / None paths: 0 allocations, 0 frees.
           assert!(allocates!(0, 0; neg.try_sqrt(m)).is_err());
@@ -6270,7 +6270,7 @@ mod decimal_maths {
           assert!(allocates!(0, 0; huge.try_exp_m1(m)).is_err());
           assert!(allocates!(0, 0; z_frac.try_cos(m)).is_err());
           assert!(allocates!(0, 0; z_frac.try_sin_cos(m)).is_err());
-          assert!(allocates!(0, 0; ZeroIntD::try_pi(m)).is_none());
+          assert!(allocates!(0, 0; ZeroIntD::checked_pi(m)).is_none());
         }
       }
     };
