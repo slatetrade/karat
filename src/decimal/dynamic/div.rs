@@ -9,7 +9,7 @@ use std::{boxed::Box, rc::Rc};
 
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
-use typenum::{U0, Unsigned};
+use typenum::U0;
 
 use super::{
   DynamicDecimal, DynamicDecimalError,

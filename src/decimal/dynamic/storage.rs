@@ -1,7 +1,7 @@
 //! Inline storage rows (`i8..=i128`, `u8..=u128`, full `u32` and `u64` limb arrays) and shared
 //! borrowed-input `load`, `finish`, and `pack` kernels for [`DynamicDecimal`].
 
-use typenum::{U0, Unsigned};
+use typenum::U0;
 
 use super::{
   ConstVariableScale, DynamicDecimal, DynamicDecimalError, VariableScale,
@@ -746,6 +746,11 @@ macro_rules! variable_scale_body {
   };
 }
 
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
 pub(super) use variable_scale_body;
 
 macro_rules! impl_native_dynamic {

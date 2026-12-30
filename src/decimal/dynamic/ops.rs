@@ -19,12 +19,6 @@ use std::{boxed::Box, rc::Rc};
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
 use typenum::U0;
-#[cfg(any(
-  feature = "std",
-  feature = "alloc",
-  all(feature = "triomphe", target_has_atomic = "ptr")
-))]
-use typenum::Unsigned;
 
 use super::{
   DynamicDecimal, DynamicDecimalError,

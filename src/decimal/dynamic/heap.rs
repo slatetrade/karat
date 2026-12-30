@@ -11,7 +11,6 @@ use std::{boxed::Box, rc::Rc};
 
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
-use typenum::Unsigned;
 
 use super::{
   DynamicDecimal, DynamicDecimalError, VariableScale,
