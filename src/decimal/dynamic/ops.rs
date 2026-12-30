@@ -28,18 +28,15 @@ use super::{
   rows::{RowDigits, dynamic_array_shapes, dynamic_rows},
   storage::{load_small_u32, load_small_u64, pack_u32_small, pack_u64_small},
 };
+use crate::{Int, Uint, decimal::ops::overflow, layout::Layout, width::FillsRepr};
 #[cfg(any(
   feature = "std",
   feature = "alloc",
   all(feature = "triomphe", target_has_atomic = "ptr")
 ))]
-use crate::int;
 use crate::{
-  Int, Uint,
-  decimal::ops::overflow,
+  int,
   integer::{ArrayInteger, FromLimbs},
-  layout::Layout,
-  width::FillsRepr,
 };
 
 /// Identifies which binary operator panicked.
