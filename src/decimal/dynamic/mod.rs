@@ -120,9 +120,9 @@ mod words;
 /// # Arithmetic and scales
 ///
 /// Every exact operation keeps its promised scale or fails; it never silently strips trailing
-/// zeros or rounds to fit. Even a scaled zero participates in the output scale: adding `0` at
-/// scale `5` to `1` at scale `2` produces `1.00000` (`100000 @ 5`), and adding `0` at scale `0`
-/// to `1e2` (`1 @ -2`) requires `100 @ 0` and fails when `DIGITS == 2`.
+/// zeros or rounds to fit. Even a scaled zero participates in the output scale: adding `0 @ 5`
+/// to `100 @ 2` (`1.00`) gives `100000 @ 5` (`1.00000`), and adding `0` at scale `0` to `1e2`
+/// (`1 @ -2`) requires `100 @ 0` and fails when `DIGITS == 2`.
 ///
 /// | Operation | Result scale (`self` at `s`, `rhs` at `t`) |
 /// |---|---|
@@ -203,8 +203,8 @@ mod words;
 /// - [`DynamicDecimalError::NonTerminating`]: exact division has a repeating decimal expansion.
 /// - [`DynamicDecimalError::Inexact`]: requested exact rescaling, exact fixed-scale division,
 ///   exact integer conversion, or exact/shortest float export would discard nonzero information.
-/// - [`DynamicDecimalError::InvalidStep`]: non-positive tick step passed to `quantize` or
-///   `is_multiple_of`.
+/// - [`DynamicDecimalError::InvalidStep`]: non-positive tick step passed to `quantize`
+///   (`is_multiple_of` returns `false` for every step that is zero or negative).
 /// - [`DynamicDecimalError::BufferTooSmall`]: output slice passed to
 ///   [`copy_magnitude_to`](VariableScale::copy_magnitude_to) is shorter than
 ///   [`magnitude_len`](VariableScale::magnitude_len).
@@ -219,12 +219,15 @@ mod words;
 /// # Parsing
 ///
 /// `parse` and `FromStr` accept the same finite decimal grammar as
-/// [`Decimal::parse`](crate::Decimal::parse): optional leading `+` or `-`, ASCII digits with `_`
-/// separators permitted only between digits (not leading, trailing, or adjacent to a sign, `.`, or
-/// exponent marker), optional `.` with at least one digit overall, and optional `e`/`E` followed
-/// by an optional sign and decimal exponent digits. Non-finite spellings (`NaN`, `inf`, `Infinity`)
-/// fail with [`DynamicDecimalError::NotFinite`], and unsigned types reject any leading `-`,
-/// including `"-0"`.
+/// [`Decimal::parse`](crate::Decimal::parse): optional leading `+` or `-`, an optional `.` with
+/// at least one ASCII digit overall, and an optional `e`/`E` followed by an optional `+`/`-` sign
+/// and at least one exponent digit. The integral and fraction digit runs each must start with a
+/// digit, after which `_` may appear anywhere in that run, including repeated or trailing (so
+/// `5_.5` is accepted, while `_1`, `._5`, and `1._5` are rejected). In the exponent, `_` may
+/// appear anywhere after the optional sign as long as at least one digit follows (so `1e+_5` is
+/// accepted, while `1e_` and `1e_+5` are rejected). Non-finite spellings (`NaN`, `inf`,
+/// `Infinity`) fail with [`DynamicDecimalError::NotFinite`], and unsigned types reject any leading
+/// `-`, including `"-0"`.
 ///
 /// Every parse enforces a default input length ceiling of `max(4096, DIGITS + 32)` bytes.
 /// [`parse_with_limits`](VariableScale::parse_with_limits) accepts [`DecimalLimits`] with three
@@ -265,6 +268,12 @@ mod words;
 ///   D18::parse_with_limits("0.00000", limits),
 ///   Err(DynamicDecimalError::LimitExceeded)
 /// );
+///
+/// // Underscore separator rules follow the decimal scanner verbatim.
+/// assert_eq!(D18::parse("5_.5")?.into_parts(), (55, 1));
+/// assert_eq!(D18::parse("1e+_5")?.into_parts(), (1, -5));
+/// assert_eq!(D18::parse("1._5"), Err(DynamicDecimalError::InvalidSyntax));
+/// assert_eq!(D18::parse("1e_"), Err(DynamicDecimalError::InvalidSyntax));
 ///
 /// // `{:.2}` only pads; use `round_dp` or `rescale` to round.
 /// let fine = D18::parse("1.236")?;

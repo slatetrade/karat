@@ -68,7 +68,9 @@ pub type GrowingDecimal<D = typenum::U4096> = DynamicDecimal<D, Growing>;
 ///
 /// `Growing` has no public constructor; construct values through
 /// [`DynamicDecimal<D, Growing>`](DynamicDecimal) methods such as `from_words_le`, `zero`, `one`,
-/// or `parse`.
+/// or `parse`. On machines with 16-bit pointers one block holds at most 32,767 bytes, so an
+/// operation on tens of thousands of digits can be refused there, or panic where it has no way to
+/// refuse.
 ///
 /// Invalid budgets, `Copy`, and direct construction are rejected at compile time:
 ///
