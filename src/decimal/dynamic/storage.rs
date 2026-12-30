@@ -1,19 +1,16 @@
 //! Inline storage rows (`i8..=i128`, `u8..=u128`, full `u32` and `u64` limb arrays) and shared
 //! borrowed-input `load`, `finish`, and `pack` kernels for [`DynamicDecimal`].
 
-use core::{borrow::Borrow, cmp::Ordering, num::NonZeroU32};
-
 use typenum::{U0, Unsigned};
 
 use super::{
-  ConstVariableScale, DecimalLimits, DynamicDecimal, DynamicDecimalError, VariableScale,
+  ConstVariableScale, DynamicDecimal, DynamicDecimalError, VariableScale,
   rows::{RowDigits, dynamic_array_shapes, dynamic_rows, row_op},
   traits::sealed,
 };
 use crate::{
-  BinaryFloat, Decimal, Int, RoundingMode, Scaled, Uint, int,
-  integer::DecimalInteger,
-  layout::{Layout, LayoutDigits, Storage},
+  Int, Uint, int,
+  layout::{Layout, LayoutDigits},
   width::FillsRepr,
 };
 
@@ -322,17 +319,20 @@ macro_rules! variable_scale_body {
     }
 
     #[inline]
-    fn from_parts(coefficient: $repr, scale: i32) -> Result<Self, DynamicDecimalError> {
+    fn from_parts(coefficient: $repr, scale: i32) -> Result<Self, $crate::DynamicDecimalError> {
       Self::from_parts(coefficient, scale)
     }
 
     #[inline]
-    fn parse(text: &str) -> Result<Self, DynamicDecimalError> {
+    fn parse(text: &str) -> Result<Self, $crate::DynamicDecimalError> {
       Self::parse(text)
     }
 
     #[inline]
-    fn parse_with_limits(text: &str, limits: DecimalLimits) -> Result<Self, DynamicDecimalError> {
+    fn parse_with_limits(
+      text: &str,
+      limits: $crate::DecimalLimits,
+    ) -> Result<Self, $crate::DynamicDecimalError> {
       Self::parse_with_limits(text, limits)
     }
 
@@ -392,7 +392,7 @@ macro_rules! variable_scale_body {
     }
 
     #[inline]
-    fn compare(&self, rhs: &Self) -> Ordering {
+    fn compare(&self, rhs: &Self) -> core::cmp::Ordering {
       Self::compare(self, rhs)
     }
 
@@ -407,36 +407,47 @@ macro_rules! variable_scale_body {
     }
 
     #[inline]
-    fn rescale_exact(&self, scale: i32) -> Result<Self, DynamicDecimalError> {
+    fn rescale_exact(&self, scale: i32) -> Result<Self, $crate::DynamicDecimalError> {
       Self::rescale_exact(self, scale)
     }
 
     #[inline]
-    fn rescale(&self, scale: i32, mode: RoundingMode) -> Result<Self, DynamicDecimalError> {
+    fn rescale(
+      &self,
+      scale: i32,
+      mode: $crate::RoundingMode,
+    ) -> Result<Self, $crate::DynamicDecimalError> {
       Self::rescale(self, scale, mode)
     }
 
     #[inline]
-    fn round_integer(&self, mode: RoundingMode) -> Result<Self, DynamicDecimalError> {
+    fn round_integer(
+      &self,
+      mode: $crate::RoundingMode,
+    ) -> Result<Self, $crate::DynamicDecimalError> {
       Self::round_integer(self, mode)
     }
 
     #[inline]
-    fn round_dp(&self, places: u32, mode: RoundingMode) -> Result<Self, DynamicDecimalError> {
+    fn round_dp(
+      &self,
+      places: u32,
+      mode: $crate::RoundingMode,
+    ) -> Result<Self, $crate::DynamicDecimalError> {
       Self::round_dp(self, places, mode)
     }
 
     #[inline]
     fn round_significant(
       &self,
-      digits: NonZeroU32,
-      mode: RoundingMode,
-    ) -> Result<Self, DynamicDecimalError> {
+      digits: core::num::NonZeroU32,
+      mode: $crate::RoundingMode,
+    ) -> Result<Self, $crate::DynamicDecimalError> {
       Self::round_significant(self, digits, mode)
     }
 
     #[inline]
-    fn try_add(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
+    fn try_add(&self, rhs: &Self) -> Result<Self, $crate::DynamicDecimalError> {
       Self::try_add(self, rhs)
     }
 
@@ -446,7 +457,7 @@ macro_rules! variable_scale_body {
     }
 
     #[inline]
-    fn try_sub(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
+    fn try_sub(&self, rhs: &Self) -> Result<Self, $crate::DynamicDecimalError> {
       Self::try_sub(self, rhs)
     }
 
@@ -456,7 +467,7 @@ macro_rules! variable_scale_body {
     }
 
     #[inline]
-    fn try_neg(&self) -> Result<Self, DynamicDecimalError> {
+    fn try_neg(&self) -> Result<Self, $crate::DynamicDecimalError> {
       Self::try_neg(self)
     }
 
@@ -471,9 +482,9 @@ macro_rules! variable_scale_body {
     }
 
     #[inline]
-    fn try_sum<I: IntoIterator>(iter: I) -> Result<Self, DynamicDecimalError>
+    fn try_sum<I: IntoIterator>(iter: I) -> Result<Self, $crate::DynamicDecimalError>
     where
-      I::Item: Borrow<Self>,
+      I::Item: core::borrow::Borrow<Self>,
     {
       Self::try_sum(iter)
     }
@@ -481,13 +492,13 @@ macro_rules! variable_scale_body {
     #[inline]
     fn checked_sum<I: IntoIterator>(iter: I) -> Option<Self>
     where
-      I::Item: Borrow<Self>,
+      I::Item: core::borrow::Borrow<Self>,
     {
       Self::checked_sum(iter)
     }
 
     #[inline]
-    fn try_mul(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
+    fn try_mul(&self, rhs: &Self) -> Result<Self, $crate::DynamicDecimalError> {
       Self::try_mul(self, rhs)
     }
 
@@ -501,13 +512,13 @@ macro_rules! variable_scale_body {
       &self,
       rhs: &Self,
       scale: i32,
-      mode: RoundingMode,
-    ) -> Result<Self, DynamicDecimalError> {
+      mode: $crate::RoundingMode,
+    ) -> Result<Self, $crate::DynamicDecimalError> {
       Self::mul_round(self, rhs, scale, mode)
     }
 
     #[inline]
-    fn try_pow(&self, exponent: u32) -> Result<Self, DynamicDecimalError> {
+    fn try_pow(&self, exponent: u32) -> Result<Self, $crate::DynamicDecimalError> {
       Self::try_pow(self, exponent)
     }
 
@@ -521,23 +532,23 @@ macro_rules! variable_scale_body {
       &self,
       rhs: &Self,
       scale: i32,
-      mode: RoundingMode,
-    ) -> Result<Self, DynamicDecimalError> {
+      mode: $crate::RoundingMode,
+    ) -> Result<Self, $crate::DynamicDecimalError> {
       Self::div_round(self, rhs, scale, mode)
     }
 
     #[inline]
-    fn checked_div(&self, rhs: &Self, scale: i32, mode: RoundingMode) -> Option<Self> {
+    fn checked_div(&self, rhs: &Self, scale: i32, mode: $crate::RoundingMode) -> Option<Self> {
       Self::checked_div(self, rhs, scale, mode)
     }
 
     #[inline]
-    fn div_exact_at(&self, rhs: &Self, scale: i32) -> Result<Self, DynamicDecimalError> {
+    fn div_exact_at(&self, rhs: &Self, scale: i32) -> Result<Self, $crate::DynamicDecimalError> {
       Self::div_exact_at(self, rhs, scale)
     }
 
     #[inline]
-    fn div_exact(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
+    fn div_exact(&self, rhs: &Self) -> Result<Self, $crate::DynamicDecimalError> {
       Self::div_exact(self, rhs)
     }
 
@@ -550,14 +561,14 @@ macro_rules! variable_scale_body {
     fn div_significant(
       &self,
       rhs: &Self,
-      digits: NonZeroU32,
-      mode: RoundingMode,
-    ) -> Result<Self, DynamicDecimalError> {
+      digits: core::num::NonZeroU32,
+      mode: $crate::RoundingMode,
+    ) -> Result<Self, $crate::DynamicDecimalError> {
       Self::div_significant(self, rhs, digits, mode)
     }
 
     #[inline]
-    fn try_rem(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
+    fn try_rem(&self, rhs: &Self) -> Result<Self, $crate::DynamicDecimalError> {
       Self::try_rem(self, rhs)
     }
 
@@ -567,7 +578,11 @@ macro_rules! variable_scale_body {
     }
 
     #[inline]
-    fn quantize(&self, step: &Self, mode: RoundingMode) -> Result<Self, DynamicDecimalError> {
+    fn quantize(
+      &self,
+      step: &Self,
+      mode: $crate::RoundingMode,
+    ) -> Result<Self, $crate::DynamicDecimalError> {
       Self::quantize(self, step, mode)
     }
 
@@ -581,7 +596,7 @@ macro_rules! variable_scale_body {
       negative: bool,
       magnitude: &[u64],
       scale: i32,
-    ) -> Result<Self, DynamicDecimalError> {
+    ) -> Result<Self, $crate::DynamicDecimalError> {
       Self::from_words_le(negative, magnitude, scale)
     }
 
@@ -591,122 +606,141 @@ macro_rules! variable_scale_body {
     }
 
     #[inline]
-    fn copy_magnitude_to(&self, words: &mut [u64]) -> Result<usize, DynamicDecimalError> {
+    fn copy_magnitude_to(&self, words: &mut [u64]) -> Result<usize, $crate::DynamicDecimalError> {
       Self::copy_magnitude_to(self, words)
     }
 
     #[inline]
-    fn to_precision<U: VariableScale>(&self) -> Result<U, DynamicDecimalError> {
+    fn to_precision<U: $crate::VariableScale>(&self) -> Result<U, $crate::DynamicDecimalError> {
       Self::to_precision(self)
     }
 
     #[inline]
-    fn from_decimal<I, F, S>(x: &Decimal<I, F, S>) -> Result<Self, DynamicDecimalError>
+    fn from_decimal<I, F, S>(
+      x: &$crate::Decimal<I, F, S>,
+    ) -> Result<Self, $crate::DynamicDecimalError>
     where
-      S: Storage,
-      (I, F): Layout<S>,
+      S: $crate::layout::Storage,
+      (I, F): $crate::layout::Layout<S>,
     {
       Self::from_decimal(x)
     }
 
     #[inline]
-    fn to_decimal<I, F, S>(&self) -> Result<Decimal<I, F, S>, DynamicDecimalError>
+    fn to_decimal<I, F, S>(&self) -> Result<$crate::Decimal<I, F, S>, $crate::DynamicDecimalError>
     where
-      S: Storage,
-      (I, F): Layout<S>,
+      S: $crate::layout::Storage,
+      (I, F): $crate::layout::Layout<S>,
     {
       Self::to_decimal(self)
     }
 
     #[inline]
-    fn from_scaled<I, F, S>(x: &Scaled<Decimal<I, F, S>>) -> Result<Self, DynamicDecimalError>
+    fn from_scaled<I, F, S>(
+      x: &$crate::Scaled<$crate::Decimal<I, F, S>>,
+    ) -> Result<Self, $crate::DynamicDecimalError>
     where
-      S: Storage,
-      (I, F): Layout<S>,
+      S: $crate::layout::Storage,
+      (I, F): $crate::layout::Layout<S>,
     {
       Self::from_scaled(x)
     }
 
     #[inline]
-    fn to_scaled<I, F, S>(&self) -> Result<Scaled<Decimal<I, F, S>>, DynamicDecimalError>
+    fn to_scaled<I, F, S>(
+      &self,
+    ) -> Result<$crate::Scaled<$crate::Decimal<I, F, S>>, $crate::DynamicDecimalError>
     where
-      S: Storage,
-      (I, F): Layout<S>,
+      S: $crate::layout::Storage,
+      (I, F): $crate::layout::Layout<S>,
     {
       Self::to_scaled(self)
     }
 
     #[inline]
-    fn from_integer<U: DecimalInteger>(x: &U) -> Result<Self, DynamicDecimalError> {
+    fn from_integer<U: $crate::integer::DecimalInteger>(
+      x: &U,
+    ) -> Result<Self, $crate::DynamicDecimalError> {
       Self::from_integer(x)
     }
 
     #[inline]
-    fn to_integer<U: DecimalInteger>(&self) -> Result<U, DynamicDecimalError> {
+    fn to_integer<U: $crate::integer::DecimalInteger>(
+      &self,
+    ) -> Result<U, $crate::DynamicDecimalError> {
       Self::to_integer(self)
     }
 
     #[inline]
-    fn from_float_exact<F: BinaryFloat>(x: F) -> Result<Self, DynamicDecimalError> {
+    fn from_float_exact<F: $crate::BinaryFloat>(x: F) -> Result<Self, $crate::DynamicDecimalError> {
       Self::from_float_exact(x)
     }
 
     #[inline]
-    fn from_float_shortest<F: BinaryFloat>(x: F) -> Result<Self, DynamicDecimalError> {
+    fn from_float_shortest<F: $crate::BinaryFloat>(
+      x: F,
+    ) -> Result<Self, $crate::DynamicDecimalError> {
       Self::from_float_shortest(x)
     }
 
     #[inline]
-    fn round_from_float<F: BinaryFloat>(
+    fn round_from_float<F: $crate::BinaryFloat>(
       x: F,
       scale: i32,
-      mode: RoundingMode,
-    ) -> Result<Self, DynamicDecimalError> {
+      mode: $crate::RoundingMode,
+    ) -> Result<Self, $crate::DynamicDecimalError> {
       Self::round_from_float(x, scale, mode)
     }
 
     #[inline]
-    fn from_f64_exact(x: f64) -> Result<Self, DynamicDecimalError> {
+    fn from_f64_exact(x: f64) -> Result<Self, $crate::DynamicDecimalError> {
       Self::from_f64_exact(x)
     }
 
     #[inline]
-    fn from_f64_shortest(x: f64) -> Result<Self, DynamicDecimalError> {
+    fn from_f64_shortest(x: f64) -> Result<Self, $crate::DynamicDecimalError> {
       Self::from_f64_shortest(x)
     }
 
     #[inline]
-    fn round_from_f64(x: f64, scale: i32, mode: RoundingMode) -> Result<Self, DynamicDecimalError> {
+    fn round_from_f64(
+      x: f64,
+      scale: i32,
+      mode: $crate::RoundingMode,
+    ) -> Result<Self, $crate::DynamicDecimalError> {
       Self::round_from_f64(x, scale, mode)
     }
 
     #[inline]
-    fn to_float_exact<F: BinaryFloat>(&self) -> Result<F, DynamicDecimalError> {
+    fn to_float_exact<F: $crate::BinaryFloat>(&self) -> Result<F, $crate::DynamicDecimalError> {
       Self::to_float_exact(self)
     }
 
     #[inline]
-    fn to_float_shortest<F: BinaryFloat>(&self) -> Result<F, DynamicDecimalError> {
+    fn to_float_shortest<F: $crate::BinaryFloat>(&self) -> Result<F, $crate::DynamicDecimalError> {
       Self::to_float_shortest(self)
     }
 
     #[inline]
-    fn round_to_float<F: BinaryFloat>(&self, mode: RoundingMode) -> Result<F, DynamicDecimalError> {
+    fn round_to_float<F: $crate::BinaryFloat>(
+      &self,
+      mode: $crate::RoundingMode,
+    ) -> Result<F, $crate::DynamicDecimalError> {
       Self::round_to_float(self, mode)
     }
 
     #[inline]
-    fn to_f64_exact(&self) -> Result<f64, DynamicDecimalError> {
+    fn to_f64_exact(&self) -> Result<f64, $crate::DynamicDecimalError> {
       Self::to_f64_exact(self)
     }
 
     #[inline]
-    fn to_f64_shortest(&self) -> Result<f64, DynamicDecimalError> {
+    fn to_f64_shortest(&self) -> Result<f64, $crate::DynamicDecimalError> {
       Self::to_f64_shortest(self)
     }
 
     #[inline]
-    fn round_to_f64(&self, mode: RoundingMode) -> Result<f64, DynamicDecimalError> {
+    fn round_to_f64(&self, mode: $crate::RoundingMode) -> Result<f64, $crate::DynamicDecimalError> {
       Self::round_to_f64(self, mode)
     }
   };

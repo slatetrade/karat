@@ -4,7 +4,6 @@
 //! Validation runs on borrowed limbs via [`ArrayInteger::as_limbs`] before any allocation is
 //! constructed, and [`VariableScale::from_parts`] retains the caller's allocation on success.
 
-use core::{borrow::Borrow, cmp::Ordering, num::NonZeroU32};
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
 use std::sync::Arc;
 #[cfg(any(feature = "std", feature = "alloc"))]
@@ -15,7 +14,7 @@ use triomphe::Arc as TriompheArc;
 use typenum::Unsigned;
 
 use super::{
-  DecimalLimits, DynamicDecimal, DynamicDecimalError, VariableScale,
+  DynamicDecimal, DynamicDecimalError, VariableScale,
   rows::{RowDigits, dynamic_array_shapes, row_op},
   storage::{
     finish_u128, load_small_u32, load_small_u64, unit_u32, unit_u64, validate_b32, validate_b64,
@@ -26,9 +25,8 @@ use super::{
 #[cfg(any(feature = "std", feature = "alloc"))]
 use crate::width::{ArrayLimb, ArrayRepr};
 use crate::{
-  BinaryFloat, Decimal, Int, RoundingMode, Scaled, Uint, int,
-  integer::{ArrayInteger, DecimalInteger, FromLimbs},
-  layout::{Layout, Storage},
+  Int, Uint, int,
+  integer::{ArrayInteger, FromLimbs},
   width::FillsRepr,
 };
 
