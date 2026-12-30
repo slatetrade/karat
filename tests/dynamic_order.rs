@@ -163,8 +163,8 @@ fn const_digits_normalize_and_compare() {
   assert_eq!(CMP_AB, Ordering::Equal);
   assert_eq!(COEFF_DIGITS, 6);
   assert_eq!(SIG_DIGITS, 4);
-  assert!(!INT_A);
-  assert!(INT_HUNDRED);
+  const { assert!(!INT_A) };
+  const { assert!(INT_HUNDRED) };
 
   // Const min_ref / max_ref tie rules: min returns first, max returns last.
   const MIN_AB: &D18 = A.min_ref(&B);

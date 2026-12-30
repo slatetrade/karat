@@ -137,8 +137,8 @@ fn const_div_round_and_exact_at() {
   assert_eq!(THIRD.into_parts(), (333_333, 6));
   assert_eq!(CHECKED.unwrap().into_parts(), (333_333, 6));
   assert_eq!(QUARTER.into_parts(), (25, 2));
-  assert!(INEXACT);
-  assert!(DIV_ZERO);
+  const { assert!(INEXACT) };
+  const { assert!(DIV_ZERO) };
 }
 
 #[test]

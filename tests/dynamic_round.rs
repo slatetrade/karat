@@ -96,7 +96,7 @@ fn const_rescale_and_rounding() {
   };
 
   assert_eq!(EXACT_UP.into_parts(), (1_234_500, 5));
-  assert!(EXACT_DOWN_ERR);
+  const { assert!(EXACT_DOWN_ERR) };
   assert_eq!(RESCALED.into_parts(), (1234, 2));
   assert_eq!(INT_ROUNDED.into_parts(), (13, 0));
   assert_eq!(DP_ROUNDED.into_parts(), (123, 1));

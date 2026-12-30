@@ -94,7 +94,7 @@ fn const_rem_quantize_and_is_multiple() {
   assert_eq!(REM.into_parts(), (-150, 2));
   assert_eq!(CHECKED_REM.unwrap().into_parts(), (-150, 2));
   assert_eq!(Q.into_parts(), (100, 2));
-  assert!(MULT);
+  const { assert!(MULT) };
 }
 
 #[test]
