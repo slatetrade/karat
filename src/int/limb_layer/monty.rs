@@ -70,7 +70,9 @@ macro_rules! monty_rows {
       if modulus.len() == 1 {
         return mul_mod_one_limb(r, r, modulus.limb(0));
       }
-      mul_mod::on_stack::<N>((r, r, modulus))
+      let mut out = [0; N];
+      mul_mod::on_stack_into::<N>(&mut out, (r, r, modulus));
+      out
     }
 
     /// Requires the modulus to fit in `bits`. Zero bits have no odd modulus.

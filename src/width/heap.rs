@@ -432,41 +432,41 @@ destinations!([u8 => b8, u16 => b16, u32 => b32, u64 => b64, u128 => b128] {
   fn inv_ring_ready(value: &Self, bits: u32) -> bool;
   fn inv_ring_row_into<const ZEROED: bool>(
     out: &mut Self, value: &Self, bits: u32, place: Work
-  );
+  ) -> bool;
   fn montgomery_ready(modulus: &Self, inv: u64, bits: u32) -> bool;
   fn mul_redc_row_into<const ZEROED: bool>(
-    out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, params: (u64, u32), place: Work
-  );
+    out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, inv: u64, bits: u32, place: Work
+  ) -> bool;
   fn square_redc_row_into<const ZEROED: bool>(
-    out: &mut Self, value: &Self, modulus: &Self, params: (u64, u32), place: Work
-  );
+    out: &mut Self, value: &Self, modulus: &Self, inv: u64, bits: u32, place: Work
+  ) -> bool;
   fn add_mod_row_into<const ZEROED: bool>(
     out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
-  );
+  ) -> bool;
   fn sub_mod_row_into<const ZEROED: bool>(
     out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
-  );
+  ) -> bool;
   fn neg_mod_row_into<const ZEROED: bool>(
     out: &mut Self, value: &Self, modulus: &Self, place: Work
-  );
+  ) -> bool;
   fn mul_mod_row_into<const ZEROED: bool>(
     out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
-  );
+  ) -> bool;
   fn pow_mod_row_into<const ZEROED: bool>(
     out: &mut Self, base: &Self, exp: &Self, modulus: &Self, place: Work
-  );
+  ) -> bool;
   [signed] fn signed_add_mod_row_into<const ZEROED: bool>(
     out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
-  );
+  ) -> bool;
   [signed] fn signed_sub_mod_row_into<const ZEROED: bool>(
     out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
-  );
+  ) -> bool;
   [signed] fn signed_neg_mod_row_into<const ZEROED: bool>(
     out: &mut Self, value: &Self, modulus: &Self, place: Work
-  );
+  ) -> bool;
   [signed] fn signed_mul_mod_row_into<const ZEROED: bool>(
     out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
-  );
+  ) -> bool;
   [signed] fn signed_pow_mod_nonneg_row_into<const ZEROED: bool>(
     out: &mut Self, base: &Self, exp: &Self, modulus: &Self, place: Work
   );
@@ -2583,7 +2583,8 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::inv_ring_row_into::<true>(out, self.borrow(), bits, token.place());
+          let done = <[L; N]>::inv_ring_row_into::<true>(out, self.borrow(), bits, token.place());
+          debug_assert!(done);
         })
         .0)
       }
@@ -2612,14 +2613,16 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::mul_redc_row_into::<true>(
+          let done = <[L; N]>::mul_redc_row_into::<true>(
             out,
             self.borrow(),
             rhs.borrow(),
             modulus.borrow(),
-            (inv, bits),
+            inv,
+            bits,
             token.place(),
           );
+          debug_assert!(done);
         })
         .0)
       }
@@ -2646,13 +2649,15 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::square_redc_row_into::<true>(
+          let done = <[L; N]>::square_redc_row_into::<true>(
             out,
             self.borrow(),
             modulus.borrow(),
-            (inv, bits),
+            inv,
+            bits,
             token.place(),
           );
+          debug_assert!(done);
         })
         .0)
       }
@@ -2672,13 +2677,14 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::add_mod_row_into::<true>(
+          let done = <[L; N]>::add_mod_row_into::<true>(
             out,
             self.borrow(),
             rhs.borrow(),
             modulus.borrow(),
             token.place(),
           );
+          debug_assert!(done);
         })
         .0)
       }
@@ -2698,13 +2704,14 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::sub_mod_row_into::<true>(
+          let done = <[L; N]>::sub_mod_row_into::<true>(
             out,
             self.borrow(),
             rhs.borrow(),
             modulus.borrow(),
             token.place(),
           );
+          debug_assert!(done);
         })
         .0)
       }
@@ -2724,13 +2731,14 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::mul_mod_row_into::<true>(
+          let done = <[L; N]>::mul_mod_row_into::<true>(
             out,
             self.borrow(),
             rhs.borrow(),
             modulus.borrow(),
             token.place(),
           );
+          debug_assert!(done);
         })
         .0)
       }
@@ -2745,7 +2753,9 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::neg_mod_row_into::<true>(out, self.borrow(), modulus.borrow(), token.place());
+          let done =
+            <[L; N]>::neg_mod_row_into::<true>(out, self.borrow(), modulus.borrow(), token.place());
+          debug_assert!(done);
         })
         .0)
       }
@@ -2765,13 +2775,14 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::pow_mod_row_into::<true>(
+          let done = <[L; N]>::pow_mod_row_into::<true>(
             out,
             self.borrow(),
             exp.borrow(),
             modulus.borrow(),
             token.place(),
           );
+          debug_assert!(done);
         })
         .0)
       }
@@ -3297,13 +3308,14 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::signed_add_mod_row_into::<true>(
+          let done = <[L; N]>::signed_add_mod_row_into::<true>(
             out,
             self.borrow(),
             rhs.borrow(),
             modulus.borrow(),
             token.place(),
           );
+          debug_assert!(done);
         })
         .0)
       }
@@ -3323,13 +3335,14 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::signed_sub_mod_row_into::<true>(
+          let done = <[L; N]>::signed_sub_mod_row_into::<true>(
             out,
             self.borrow(),
             rhs.borrow(),
             modulus.borrow(),
             token.place(),
           );
+          debug_assert!(done);
         })
         .0)
       }
@@ -3349,13 +3362,14 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::signed_mul_mod_row_into::<true>(
+          let done = <[L; N]>::signed_mul_mod_row_into::<true>(
             out,
             self.borrow(),
             rhs.borrow(),
             modulus.borrow(),
             token.place(),
           );
+          debug_assert!(done);
         })
         .0)
       }
@@ -3370,12 +3384,13 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::signed_neg_mod_row_into::<true>(
+          let done = <[L; N]>::signed_neg_mod_row_into::<true>(
             out,
             self.borrow(),
             modulus.borrow(),
             token.place(),
           );
+          debug_assert!(done);
         })
         .0)
       }
