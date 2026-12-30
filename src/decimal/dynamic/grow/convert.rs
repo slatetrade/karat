@@ -172,7 +172,7 @@ where
   #[inline]
   pub fn to_precision<U: VariableScale>(&self) -> Result<U, DynamicDecimalError> {
     transfer(self.coefficient.live(), |words| {
-      U::from_words_le(self.coefficient.is_negative(), words, self.scale)
+      U::from_le_words(words, self.coefficient.is_negative(), self.scale)
     })
   }
 
@@ -189,7 +189,7 @@ where
     (I, F): Layout<S>,
   {
     let (neg, mag16, scale) = fixed_parts(x);
-    Self::from_words_le(neg, &mag16, scale)
+    Self::from_le_words(&mag16, neg, scale)
   }
 
   /// Converts `self` into a fixed [`Decimal`] at scale `F` without rounding.
@@ -361,7 +361,7 @@ where
       return Ok(Self::zero());
     }
     let words = [digits as u64, (digits >> 64) as u64];
-    Self::from_words_le(neg, &words, scale)
+    Self::from_le_words(&words, neg, scale)
   }
 
   /// Rounds the exact binary value of a finite [`BinaryFloat`] once to `scale` under `mode`.
@@ -406,7 +406,7 @@ where
       return Ok(Self::zero());
     }
     let words = [digits as u64, (digits >> 64) as u64];
-    Self::from_words_le(neg, &words, scale)
+    Self::from_le_words(&words, neg, scale)
   }
 
   /// Rounds the exact binary value of a finite `f64` once to `scale` under `mode`.

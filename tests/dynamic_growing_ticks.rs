@@ -28,15 +28,15 @@ fn extreme_scale_remainder_and_wide_modular_reduction() {
   type G4096 = DynamicDecimal<U4096, Growing>;
 
   // -1 @ i32::MIN % 97 @ i32::MAX -> -52 @ i32::MAX via 32-step modular squaring.
-  let a = G4096::from_words_le(true, &[1], i32::MIN).unwrap();
-  let b = G4096::from_words_le(false, &[97], i32::MAX).unwrap();
+  let a = G4096::from_le_words(&[1], true, i32::MIN).unwrap();
+  let b = G4096::from_le_words(&[97], false, i32::MAX).unwrap();
   let r = a.try_rem(&b).unwrap();
   assert_eq!(r.scale(), i32::MAX);
   assert_eq!(r.to_string(), "-52e-2147483647");
   assert_eq!(a.checked_rem(&b), Some(r));
 
   // Remainder keeps dividend sign and max(s, t), even for zero dividend.
-  let z = G4096::from_words_le(false, &[], -10).unwrap();
+  let z = G4096::from_le_words(&[], false, -10).unwrap();
   let d = G4096::parse("0.25").unwrap();
   let zr = z.try_rem(&d).unwrap();
   assert!(zr.is_zero());
@@ -88,7 +88,7 @@ fn extreme_scale_remainder_and_wide_modular_reduction() {
   // Exact divisibility at extreme gap: 2^1000 @ i32::MIN is divisible by 5^0 * 2^1000 @ i32::MAX.
   let p2 = G309::parse("2").unwrap().try_pow(1000).unwrap();
   let p2_min = G309::from_parts(p2.into_parts().0, i32::MIN).unwrap();
-  let one_max = G309::from_words_le(false, &[1], i32::MAX).unwrap();
+  let one_max = G309::from_le_words(&[1], false, i32::MAX).unwrap();
   assert!(p2_min.is_multiple_of(&one_max));
   assert!(p2_min.try_rem(&one_max).unwrap().is_zero());
 
@@ -96,9 +96,9 @@ fn extreme_scale_remainder_and_wide_modular_reduction() {
   // 1 @ -100000 by 2 @ 0 -> 0 @ 0 and is_multiple_of == true; by 3 @ 0 -> same nonzero remainder.
   type GMax = DynamicDecimal<U1048576, Growing>;
 
-  let a_4096 = G4096::from_words_le(false, &[1], -100_000).unwrap();
-  let two_4096 = G4096::from_words_le(false, &[2], 0).unwrap();
-  let three_4096 = G4096::from_words_le(false, &[3], 0).unwrap();
+  let a_4096 = G4096::from_le_words(&[1], false, -100_000).unwrap();
+  let two_4096 = G4096::from_le_words(&[2], false, 0).unwrap();
+  let three_4096 = G4096::from_le_words(&[3], false, 0).unwrap();
   let r2_4096 = a_4096.try_rem(&two_4096).unwrap();
   assert!(r2_4096.is_zero());
   assert_eq!(r2_4096.scale(), 0);
@@ -109,9 +109,9 @@ fn extreme_scale_remainder_and_wide_modular_reduction() {
   assert_eq!(r3_4096.to_string(), "1");
   assert!(!a_4096.is_multiple_of(&three_4096));
 
-  let a_max = GMax::from_words_le(false, &[1], -100_000).unwrap();
-  let two_max = GMax::from_words_le(false, &[2], 0).unwrap();
-  let three_max = GMax::from_words_le(false, &[3], 0).unwrap();
+  let a_max = GMax::from_le_words(&[1], false, -100_000).unwrap();
+  let two_max = GMax::from_le_words(&[2], false, 0).unwrap();
+  let three_max = GMax::from_le_words(&[3], false, 0).unwrap();
   let r2_max = a_max.try_rem(&two_max).unwrap();
   assert!(r2_max.is_zero());
   assert_eq!(r2_max.scale(), 0);

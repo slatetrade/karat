@@ -391,7 +391,8 @@ pub trait VariableScale:
   #[must_use]
   fn is_multiple_of(&self, step: &Self) -> bool;
 
-  /// Builds a value from a sign flag, unsigned little-endian `u64` magnitude words, and `scale`.
+  /// Builds a value from unsigned little-endian `u64` `magnitude` words, a `negative` sign flag,
+  /// and `scale`.
   ///
   /// Trailing zero words are ignored, an empty or all-zero slice clears `negative` and yields zero
   /// at `scale`, and unsigned storages reject negative nonzero values before checking capacity.
@@ -400,9 +401,9 @@ pub trait VariableScale:
   ///
   /// Returns [`DynamicDecimalError::Negative`] for a negative nonzero magnitude on an unsigned
   /// storage, or [`DynamicDecimalError::OutOfRange`] if the magnitude exceeds `10^DIGITS - 1`.
-  fn from_words_le(
-    negative: bool,
+  fn from_le_words(
     magnitude: &[u64],
+    negative: bool,
     scale: i32,
   ) -> Result<Self, DynamicDecimalError>;
 

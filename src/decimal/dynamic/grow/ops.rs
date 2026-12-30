@@ -905,12 +905,12 @@ where
   }
 
   #[inline]
-  fn from_words_le(
-    negative: bool,
+  fn from_le_words(
     magnitude: &[u64],
+    negative: bool,
     scale: i32,
   ) -> Result<Self, DynamicDecimalError> {
-    Self::from_words_le(negative, magnitude, scale)
+    Self::from_le_words(magnitude, negative, scale)
   }
 
   #[inline]

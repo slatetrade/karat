@@ -26,7 +26,7 @@ use crate::{
 #[inline]
 fn import_integer<T: VariableScale, U: DecimalInteger>(x: &U) -> Result<T, DynamicDecimalError> {
   let (negative, words, used) = magnitude_words(x, T::SIGNED)?;
-  T::from_words_le(negative, &words[..used], 0)
+  T::from_le_words(&words[..used], negative, 0)
 }
 
 macro_rules! impl_native_integer_in {

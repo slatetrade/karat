@@ -301,8 +301,8 @@ macro_rules! impl_native_words {
     where
       (D, U0): Layout<$repr>,
     {
-      /// Builds a dynamic decimal from a sign flag, unsigned little-endian `u64` magnitude words,
-      /// and a decimal `scale`.
+      /// Builds a dynamic decimal from unsigned little-endian `u64` `magnitude` words, a
+      /// `negative` sign flag, and a decimal `scale`.
       ///
       /// Trailing zero words are ignored, an empty or all-zero slice clears `negative` and yields
       /// zero at `scale`, and unsigned storages reject negative nonzero values before checking
@@ -314,9 +314,9 @@ macro_rules! impl_native_words {
       /// an unsigned storage, or [`DynamicDecimalError::OutOfRange`] if the magnitude exceeds
       /// `10^DIGITS - 1`.
       #[inline]
-      pub const fn from_words_le(
-        negative: bool,
+      pub const fn from_le_words(
         magnitude: &[u64],
+        negative: bool,
         scale: i32,
       ) -> Result<Self, DynamicDecimalError> {
         match unpack_words_u128(negative, magnitude, scale, Self::SIGNED, Self::MAX_MAG) {
@@ -384,8 +384,8 @@ macro_rules! impl_fixed_words {
       B: FillsRepr<[$limb; N]>,
       D: RowDigits<$repr, $inline>,
     {
-      /// Builds a dynamic decimal from a sign flag, unsigned little-endian `u64` magnitude words,
-      /// and a decimal `scale`.
+      /// Builds a dynamic decimal from unsigned little-endian `u64` `magnitude` words, a
+      /// `negative` sign flag, and a decimal `scale`.
       ///
       /// Trailing zero words are ignored, an empty or all-zero slice clears `negative` and yields
       /// zero at `scale`, and unsigned storages reject negative nonzero values before checking
@@ -397,9 +397,9 @@ macro_rules! impl_fixed_words {
       /// an unsigned storage, or [`DynamicDecimalError::OutOfRange`] if the magnitude exceeds
       /// `10^DIGITS - 1`.
       #[inline]
-      pub $($c)* fn from_words_le(
-        negative: bool,
+      pub $($c)* fn from_le_words(
         magnitude: &[u64],
+        negative: bool,
         scale: i32,
       ) -> Result<Self, DynamicDecimalError> {
         let (limbs, checked_scale) = if const { core::mem::size_of::<[$limb; N]>() <= 16 } {

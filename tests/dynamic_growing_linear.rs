@@ -44,7 +44,7 @@ fn word_boundary_carry_and_d4096_gap_cancellation() {
   type G4096 = DynamicDecimal<U4096, Growing>;
 
   // Cross a 64-bit word boundary: (2^64 - 1) + 1 = 2^64.
-  let max_u64 = G4096::from_words_le(false, &[u64::MAX], 0).unwrap();
+  let max_u64 = G4096::from_le_words(&[u64::MAX], false, 0).unwrap();
   let one = G4096::one();
   let sum = max_u64.try_add(&one).unwrap();
   assert_eq!(sum.magnitude_len(), 2);
@@ -54,9 +54,9 @@ fn word_boundary_carry_and_d4096_gap_cancellation() {
   assert_eq!(sum.to_string(), "18446744073709551616");
 
   // Carry across multiple all-ones words.
-  let all_ones = G4096::from_words_le(false, &[u64::MAX; 5], 3).unwrap();
+  let all_ones = G4096::from_le_words(&[u64::MAX; 5], false, 3).unwrap();
   let carried = all_ones
-    .try_add(&G4096::from_words_le(false, &[1], 3).unwrap())
+    .try_add(&G4096::from_le_words(&[1], false, 3).unwrap())
     .unwrap();
   assert_eq!(carried.magnitude_len(), 6);
   let mut w6 = [0_u64; 6];
@@ -65,7 +65,7 @@ fn word_boundary_carry_and_d4096_gap_cancellation() {
 
   // Borrow back across all 5 words restores [u64::MAX; 5].
   let back = carried
-    .try_sub(&G4096::from_words_le(false, &[1], 3).unwrap())
+    .try_sub(&G4096::from_le_words(&[1], false, 3).unwrap())
     .unwrap();
   assert_eq!(back, all_ones);
   assert_eq!(back.magnitude_len(), 5);

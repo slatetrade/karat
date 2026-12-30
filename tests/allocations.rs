@@ -7365,19 +7365,19 @@ mod zeroize_allocations {
 
     // Replacement during clone_from and += growth wipes the superseded 1-word guarded block.
     let wider =
-      black_box(G4096::from_words_le(true, &[0x1111, 0x2222, 0x3333, 0x4444], 2).unwrap());
+      black_box(G4096::from_le_words(&[0x1111, 0x2222, 0x3333, 0x4444], true, 2).unwrap());
     assert_eq!(
       freed(|| {
-        let mut small = G4096::from_words_le(false, &[0xdead_beef_cafe_babe], 1).unwrap();
+        let mut small = G4096::from_le_words(&[0xdead_beef_cafe_babe], false, 1).unwrap();
         small.clone_from(&wider);
         small
       }),
       [1, 0]
     );
-    let big_add = black_box(G4096::from_words_le(false, &[1, 2, 3, 4], 1).unwrap());
+    let big_add = black_box(G4096::from_le_words(&[1, 2, 3, 4], false, 1).unwrap());
     assert_eq!(
       freed(|| {
-        let mut small = G4096::from_words_le(false, &[0xdead_beef_cafe_babe], 1).unwrap();
+        let mut small = G4096::from_le_words(&[0xdead_beef_cafe_babe], false, 1).unwrap();
         small += &big_add;
         small
       }),
@@ -7387,7 +7387,7 @@ mod zeroize_allocations {
     // Error path: moving an out-of-range Growing into a narrower budget drops and wipes it.
     assert_eq!(
       freed(|| {
-        let big = G4096::from_words_le(true, &[0x1111, 0x2222, 0x3333], 0).unwrap();
+        let big = G4096::from_le_words(&[0x1111, 0x2222, 0x3333], true, 0).unwrap();
         let (coeff, _) = big.into_parts();
         let err = G20::from_parts(coeff, 0).err();
         assert_eq!(err, Some(DynamicDecimalError::OutOfRange));
@@ -7417,7 +7417,7 @@ mod zeroize_allocations {
     let with_secret = freed(|| {
       let caught = catch_unwind(AssertUnwindSafe(|| {
         let secret =
-          G4096::from_words_le(true, &[0xdead_beef, 0xcafe_babe, 0x1357_9bdf], 4).unwrap();
+          G4096::from_le_words(&[0xdead_beef, 0xcafe_babe, 0x1357_9bdf], true, 4).unwrap();
         black_box(&secret);
         resume_unwind(payload);
       }));
@@ -7981,7 +7981,7 @@ fn dynamic_rust_decimal_adapter_allocations() {
   // Heap export allocates nothing on success or failure.
   let _ = allocates!(0, 0; Rd::try_from(&boxed)).unwrap();
   let _ = allocates!(0, 0; Rd::try_from(&shared)).unwrap();
-  let third_word = black_box(BoxWide::from_words_le(false, &[0, 0, 1], 0).unwrap());
+  let third_word = black_box(BoxWide::from_le_words(&[0, 0, 1], false, 0).unwrap());
   assert_eq!(
     allocates!(0, 0; Rd::try_from(&third_word)),
     Err(DynamicDecimalError::OutOfRange)
@@ -8416,11 +8416,11 @@ fn growing_decimal_storage_allocations_and_reuse() {
 
   // Zero allocates nothing, even at the maximum 1,048,576-digit budget.
   let z = allocates!(0, 0; GMax::zero());
-  let z_neg = allocates!(0, 0; GMax::from_words_le(true, &[0, 0, 0], -5)).unwrap();
+  let z_neg = allocates!(0, 0; GMax::from_le_words(&[0, 0, 0], true, -5)).unwrap();
   assert!(z.is_zero() && z_neg.is_zero());
 
   // Nonzero value allocates exactly one guarded block.
-  let mut val = allocates!(1, 0; GMax::from_words_le(false, &[42], 2)).unwrap();
+  let mut val = allocates!(1, 0; GMax::from_le_words(&[42], false, 2)).unwrap();
   let small_clone = allocates!(1, 0; val.clone());
   let zero_clone = allocates!(0, 0; z.clone());
   assert_eq!(small_clone.magnitude_len(), 1);
@@ -8429,14 +8429,14 @@ fn growing_decimal_storage_allocations_and_reuse() {
   // Huge out-of-range slice is rejected before any allocation.
   let huge = [u64::MAX; 64];
   assert_eq!(
-    allocates!(0, 0; G20::from_words_le(false, &huge, 0)).err(),
+    allocates!(0, 0; G20::from_le_words(&huge, false, 0)).err(),
     Some(DynamicDecimalError::OutOfRange)
   );
 
   // Growing via clone_from replaces the block (1 alloc, 1 free); shrinking and zeroing retain
   // reserve (0 allocs, 0 frees); re-growing within reserve reuses it (0 allocs, 0 frees).
-  let four = black_box(GMax::from_words_le(true, &[1, 2, 3, 4], 7).unwrap());
-  let two = black_box(GMax::from_words_le(false, &[5, 6], 3).unwrap());
+  let four = black_box(GMax::from_le_words(&[1, 2, 3, 4], true, 7).unwrap());
+  let two = black_box(GMax::from_le_words(&[5, 6], false, 3).unwrap());
   allocates!(1, 1; val.clone_from(&four));
   allocates!(0, 0; val.clone_from(&two));
   allocates!(0, 0; val.clone_from(&z));
@@ -8475,7 +8475,7 @@ fn growing_decimal_storage_allocations_and_reuse() {
   let lhs = black_box(G4096::parse("400001.1234").unwrap());
   let rhs = black_box(G4096::parse("500002.43").unwrap());
   let factor = black_box(G4096::parse("3").unwrap());
-  let mut dst = black_box(G4096::from_words_le(false, &[1, 2, 3, 4], 4).unwrap());
+  let mut dst = black_box(G4096::from_le_words(&[1, 2, 3, 4], false, 4).unwrap());
   for _ in 0..8 {
     allocates!(0, 0; {
       dst.clone_from(&lhs);

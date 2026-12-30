@@ -47,7 +47,7 @@ fn to_precision_fixed_decimal_and_scaled_refusal_order() {
   );
 
   // Refusal order on to_scaled: ScaleOutOfRange -> Negative -> OutOfRange -> Inexact.
-  let bad_scale = G4096::from_words_le(true, &[999_999], -1).unwrap();
+  let bad_scale = G4096::from_le_words(&[999_999], true, -1).unwrap();
   assert_eq!(
     bad_scale.to_scaled::<U4, U2, u32>(),
     Err(DynamicDecimalError::ScaleOutOfRange)

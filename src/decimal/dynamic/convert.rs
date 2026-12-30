@@ -34,7 +34,7 @@ macro_rules! impl_native_convert {
       pub fn to_precision<U: VariableScale>(&self) -> Result<U, DynamicDecimalError> {
         let (neg, mag) = impl_native_convert!(@load $sign self.coefficient);
         lend_words_u128(neg, mag, |sign, words| {
-          U::from_words_le(sign, words, self.scale)
+          U::from_le_words(words, sign, self.scale)
         })
       }
     }
@@ -70,7 +70,7 @@ macro_rules! impl_fixed_convert {
         if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
           let (neg, mag) = impl_fixed_convert!(@load_small $limb, Self::SIGNED, limbs, B::U32);
           lend_words_u128(neg, mag, |sign, words| {
-            U::from_words_le(sign, words, self.scale)
+            U::from_le_words(words, sign, self.scale)
           })
         } else {
           impl_fixed_convert!(@lend_wide $mod, Self::SIGNED, limbs, self.scale)
@@ -86,12 +86,12 @@ macro_rules! impl_fixed_convert {
   };
   (@lend_wide b32, $signed:expr, $limbs:expr, $scale:expr) => {
     lend_words_b32::<N, _>($signed, $limbs, |sign, words| {
-      U::from_words_le(sign, words, $scale)
+      U::from_le_words(words, sign, $scale)
     })
   };
   (@lend_wide b64, $signed:expr, $limbs:expr, $scale:expr) => {
     lend_words_b64::<N, _>($signed, $limbs, |sign, words| {
-      U::from_words_le(sign, words, $scale)
+      U::from_le_words(words, sign, $scale)
     })
   };
 }

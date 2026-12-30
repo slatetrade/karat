@@ -79,9 +79,9 @@ fn adversarial_add_back_equal_top_pair_and_shift_boundaries() {
   let u_addback_words = [1_u64, 0, 0, 1];
   let u_cap_words = [u64::MAX, 0, 0, 1_u64 << 63];
 
-  let v = G4096::from_words_le(false, &v_words, 0).unwrap();
-  let u_addback = G4096::from_words_le(false, &u_addback_words, 0).unwrap();
-  let u_cap = G4096::from_words_le(false, &u_cap_words, 0).unwrap();
+  let v = G4096::from_le_words(&v_words, false, 0).unwrap();
+  let u_addback = G4096::from_le_words(&u_addback_words, false, 0).unwrap();
+  let u_cap = G4096::from_le_words(&u_cap_words, false, 0).unwrap();
 
   let q_ab_down = u_addback.div_round(&v, 0, RoundingMode::Down).unwrap();
   let q_ab_up = u_addback.div_round(&v, 0, RoundingMode::Up).unwrap();
@@ -127,8 +127,8 @@ fn adversarial_add_back_equal_top_pair_and_shift_boundaries() {
     let bu = biguint_from_words(uw);
     let bv = biguint_from_words(vw);
     for (u_neg, v_neg) in [(false, false), (true, false), (false, true), (true, true)] {
-      let du = G4096::from_words_le(u_neg, uw, 0).unwrap();
-      let dv = G4096::from_words_le(v_neg, vw, 0).unwrap();
+      let du = G4096::from_le_words(uw, u_neg, 0).unwrap();
+      let dv = G4096::from_le_words(vw, v_neg, 0).unwrap();
       let q_neg = u_neg ^ v_neg;
       for mode in ALL_MODES {
         let got = du.div_round(&dv, 0, mode).unwrap();
@@ -179,8 +179,8 @@ fn wide_sparse_dense_above_16_words_against_bigint_and_fixed_parity() {
     (&dense_u, &dense_v, -30_i32),
     (&dense_u, &dense_v, 100_i32),
   ] {
-    let du = G4096::from_words_le(true, uw, 10).unwrap();
-    let dv = G4096::from_words_le(false, vw, 5).unwrap();
+    let du = G4096::from_le_words(uw, true, 10).unwrap();
+    let dv = G4096::from_le_words(vw, false, 5).unwrap();
     let bu = biguint_from_words(uw);
     let bv = biguint_from_words(vw);
     let shift = target + 5 - 10;
@@ -407,14 +407,14 @@ fn exact_terminating_and_significant_division_across_widths() {
   assert_eq!(z_sig.scale(), 0);
 
   // NonTerminating precedes ScaleOutOfRange in div_exact.
-  let one_max = G4096::from_words_le(false, &[1], i32::MAX).unwrap();
-  let three_min = G4096::from_words_le(false, &[3], i32::MIN).unwrap();
+  let one_max = G4096::from_le_words(&[1], false, i32::MAX).unwrap();
+  let three_min = G4096::from_le_words(&[3], false, i32::MIN).unwrap();
   assert_eq!(
     one_max.div_exact(&three_min),
     Err(DynamicDecimalError::NonTerminating)
   );
   // Zero dividend checks s - t in i32.
-  let z_max = G4096::from_words_le(false, &[], i32::MAX).unwrap();
+  let z_max = G4096::from_le_words(&[], false, i32::MAX).unwrap();
   assert_eq!(
     z_max.div_exact(&three_min),
     Err(DynamicDecimalError::ScaleOutOfRange)
@@ -450,7 +450,7 @@ fn exact_terminating_and_significant_division_across_widths() {
 
   // div_significant carry at p = 3: 9999 @ (MIN + 1) / 1 @ 0 -> Down succeeds at MIN, HalfEven
   // carries 999 -> 1000 -> 100 @ (MIN - 1) -> ScaleOutOfRange.
-  let c9999 = G4096::from_words_le(false, &[9999], i32::MIN + 1).unwrap();
+  let c9999 = G4096::from_le_words(&[9999], false, i32::MIN + 1).unwrap();
   let p3 = NonZeroU32::new(3).unwrap();
   assert_eq!(
     c9999
@@ -472,11 +472,11 @@ fn exact_terminating_and_significant_division_across_widths() {
   assert_eq!(carry_ok.to_string(), "100e1");
 
   // D = 1 scale boundary in div_significant.
-  let g1_min = G1::from_words_le(false, &[9], i32::MIN).unwrap();
+  let g1_min = G1::from_le_words(&[9], false, i32::MIN).unwrap();
   let g1_8 = G1::parse("8").unwrap();
   assert_eq!(
     g1_min.div_significant(&g1_8, NonZeroU32::new(1).unwrap(), RoundingMode::Up),
-    Ok(G1::from_words_le(false, &[2], i32::MIN).unwrap())
+    Ok(G1::from_le_words(&[2], false, i32::MIN).unwrap())
   );
   assert_eq!(
     g1_min.div_significant(

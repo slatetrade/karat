@@ -121,7 +121,7 @@ where
     U::DIGITS,
     &dst_max,
   )?;
-  U::from_words_le(neg, &mag, src_scale)
+  U::from_le_words(&mag, neg, src_scale)
 }
 
 /// Imports a [`Scaled`] fixed decimal into a [`VariableScale`] dynamic decimal at `x.scale()`.
@@ -143,7 +143,7 @@ where
     U::DIGITS,
     &dst_max,
   )?;
-  U::from_words_le(neg, &mag, dst_scale)
+  U::from_le_words(&mag, neg, dst_scale)
 }
 
 /// Exports validated dynamic parts `(src_neg, words, src_scale)` into a fixed [`Decimal`].

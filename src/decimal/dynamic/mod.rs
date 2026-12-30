@@ -189,7 +189,7 @@ mod words;
 ///
 /// Checked methods (`from_parts`, `parse`, `parse_with_limits`, `try_add`, `try_sub`, `try_mul`,
 /// `try_rem`, `try_neg`, `try_pow`, `try_sum`, `rescale`, `rescale_exact`, `round_*`, `div_*`,
-/// `quantize`, `to_precision`, `from_words_le`, and integer/float conversions) return
+/// `quantize`, `to_precision`, `from_le_words`, and integer/float conversions) return
 /// [`DynamicDecimalError`]:
 ///
 /// - [`DynamicDecimalError::Empty`], [`DynamicDecimalError::InvalidSyntax`],

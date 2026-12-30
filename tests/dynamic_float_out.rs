@@ -63,7 +63,7 @@ fn dyadic_to_d76(negative: bool, num: u128, shift_right: u32) -> D76 {
   let scale = shift_right - reduce;
   let mag = BigUint::from(odd) * BigUint::from(5_u32).pow(scale);
   let words = mag.to_u64_digits();
-  D76::from_words_le(negative, &words, scale as i32).unwrap()
+  D76::from_le_words(&words, negative, scale as i32).unwrap()
 }
 
 fn expected_rounded_neighbor(

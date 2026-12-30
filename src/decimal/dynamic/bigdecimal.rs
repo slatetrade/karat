@@ -158,7 +158,7 @@ where
     let magnitude = int_val.magnitude();
     let bits = magnitude.bits();
     if bits == 0 {
-      return <Self as VariableScale>::from_words_le(false, &[], scale);
+      return <Self as VariableScale>::from_le_words(&[], false, scale);
     }
     // 10^1000 < 2^3322, so every D-digit magnitude has at most ceil(3322 * D / 1000) bits.
     let max_bits = (u64::from(<Self as VariableScale>::DIGITS) * 3322).div_ceil(1000);
@@ -179,7 +179,7 @@ where
       if written != words.len() {
         return Err(DynamicDecimalError::OutOfRange);
       }
-      <Self as VariableScale>::from_words_le(negative, &words[..written], scale)
+      <Self as VariableScale>::from_le_words(&words[..written], negative, scale)
     })
   }
 }
