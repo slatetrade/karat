@@ -8,28 +8,14 @@ use std::{boxed::Box, rc::Rc};
 
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
-use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
+use typenum::{U0, Unsigned};
 
 use super::{
   DynamicDecimal,
   rows::{RowDigits, dynamic_array_shapes, dynamic_rows, row_op},
-  storage::{
-    load_signed_u32_small, load_signed_u64_small, load_small_u32, load_small_u64,
-    load_unsigned_u32_small, load_unsigned_u64_small, pack_b32, pack_b64, pack_u32_small,
-    pack_u64_small,
-  },
+  storage::{load_small_u32, load_small_u64, pack_b32, pack_b64, pack_u32_small, pack_u64_small},
 };
-#[cfg(any(
-  feature = "std",
-  feature = "alloc",
-  all(feature = "triomphe", target_has_atomic = "ptr")
-))]
-use crate::integer::{ArrayInteger, FromLimbs};
-use crate::{
-  Int, Uint, int,
-  layout::Layout,
-  width::{Canonical, FillsRepr},
-};
+use crate::{Int, Uint, int, layout::Layout, width::FillsRepr};
 
 /// Returns the maximum scale decrease `scale - i32::MIN` that still stays within `i32`.
 #[inline]
@@ -672,289 +658,30 @@ macro_rules! impl_array_digits {
 macro_rules! impl_heap_digits {
   (
     $pointer:ident, [$cfg:meta];
-    $(
-      $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
-      $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
-    )+
+    $($sign:ident, $int:ident, $limb:ident, $mod:ident;)+
   ) => {$(
-    impl_heap_digits!(@row $pointer, [$cfg], $bound, $sign, $int, $bits, $limb, $tier, $n, $cap);
+    impl_fixed_digits!(
+      #[cfg_attr(docsrs, doc(cfg($cfg)))]
+      [], heap, $int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>, $sign, $limb, $mod
+    );
   )+};
-  (
-    @row $pointer:ident, [$cfg:meta], layout, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $_cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
-    {
-      impl_heap_digits!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
-    }
-  };
-  (
-    @row $pointer:ident, [$cfg:meta], cap, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      impl_heap_digits!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
-    }
-  };
-  (
-    @body $pointer:ident, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal
-  ) => {
-    /// Returns the number of decimal digits in `|coefficient|`, including trailing zeros, without
-    /// allocating.
-    #[must_use]
-    #[inline]
-    pub fn coefficient_digits(&self) -> u32 {
-      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      impl_heap_digits!(@coeff_digits $tier, $sign, $limb, $bits, $n, limbs)
-    }
-
-    /// Returns the number of significant decimal digits in `|coefficient|`, excluding trailing
-    /// zeros, without allocating.
-    #[must_use]
-    #[inline]
-    pub fn significant_digits(&self) -> u32 {
-      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      impl_heap_digits!(@sig_digits $tier, $sign, $limb, $bits, $n, limbs, Self::DIGITS)
-    }
-
-    /// Returns `true` if the value has no nonzero fractional digits, without allocating.
-    #[must_use]
-    #[inline]
-    pub fn is_integer(&self) -> bool {
-      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      impl_heap_digits!(
-        @is_integer $tier, $sign, $limb, $bits, $n, limbs, self.scale, Self::DIGITS
-      )
-    }
-
-    /// Removes trailing factors of ten from the coefficient, decreasing the scale down to
-    /// `i32::MIN`, allocating the returned storage once.
-    ///
-    /// Any zero normalizes to `0` at scale `0`.
-    #[must_use]
-    #[inline]
-    pub fn normalize(&self) -> Self {
-      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      let (out, scale) = impl_heap_digits!(@normalize $tier, $sign, $limb, $bits, $n, limbs, self.scale);
-      Self::from_valid_parts(
-        <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(out),
-        scale,
-      )
-    }
-  };
-  (@coeff_digits small, signed, u32, $bits:literal, $_n:literal, $limbs:expr) => {{
-    let (_, mag) = load_signed_u32_small($limbs, $bits);
-    count_digits_u128(mag)
-  }};
-  (@coeff_digits small, unsigned, u32, $_bits:literal, $_n:literal, $limbs:expr) => {{
-    let (_, mag) = load_unsigned_u32_small($limbs);
-    count_digits_u128(mag)
-  }};
-  (@coeff_digits small, signed, u64, $bits:literal, $_n:literal, $limbs:expr) => {{
-    let (_, mag) = load_signed_u64_small($limbs, $bits);
-    count_digits_u128(mag)
-  }};
-  (@coeff_digits small, unsigned, u64, $_bits:literal, $_n:literal, $limbs:expr) => {{
-    let (_, mag) = load_unsigned_u64_small($limbs);
-    count_digits_u128(mag)
-  }};
-  (@coeff_digits wide, signed, u32, $_bits:literal, $n:literal, $limbs:expr) => {{
-    let limbs = $limbs;
-    if int::signed::b32::is_negative(limbs) {
-      let mag = int::signed::b32::unsigned_abs(limbs);
-      count_digits_b32::<$n>(&mag)
-    } else {
-      count_digits_b32::<$n>(limbs)
-    }
-  }};
-  (@coeff_digits wide, unsigned, u32, $_bits:literal, $n:literal, $limbs:expr) => {
-    count_digits_b32::<$n>($limbs)
-  };
-  (@coeff_digits wide, signed, u64, $_bits:literal, $n:literal, $limbs:expr) => {{
-    let limbs = $limbs;
-    if int::signed::b64::is_negative(limbs) {
-      let mag = int::signed::b64::unsigned_abs(limbs);
-      count_digits_b64::<$n>(&mag)
-    } else {
-      count_digits_b64::<$n>(limbs)
-    }
-  }};
-  (@coeff_digits wide, unsigned, u64, $_bits:literal, $n:literal, $limbs:expr) => {
-    count_digits_b64::<$n>($limbs)
-  };
-  (
-    @sig_digits small, signed, u32, $bits:literal, $_n:literal, $limbs:expr, $digits:expr
-  ) => {{
-    let (_, mag) = load_signed_u32_small($limbs, $bits);
-    significant_digits_u128(mag, $digits)
-  }};
-  (
-    @sig_digits small, unsigned, u32, $_bits:literal, $_n:literal, $limbs:expr, $digits:expr
-  ) => {{
-    let (_, mag) = load_unsigned_u32_small($limbs);
-    significant_digits_u128(mag, $digits)
-  }};
-  (
-    @sig_digits small, signed, u64, $bits:literal, $_n:literal, $limbs:expr, $digits:expr
-  ) => {{
-    let (_, mag) = load_signed_u64_small($limbs, $bits);
-    significant_digits_u128(mag, $digits)
-  }};
-  (
-    @sig_digits small, unsigned, u64, $_bits:literal, $_n:literal, $limbs:expr, $digits:expr
-  ) => {{
-    let (_, mag) = load_unsigned_u64_small($limbs);
-    significant_digits_u128(mag, $digits)
-  }};
-  (
-    @sig_digits wide, signed, u32, $_bits:literal, $n:literal, $limbs:expr, $digits:expr
-  ) => {{
-    let limbs = $limbs;
-    if int::signed::b32::is_negative(limbs) {
-      let mag = int::signed::b32::unsigned_abs(limbs);
-      significant_digits_b32::<$n>(&mag, $digits)
-    } else {
-      significant_digits_b32::<$n>(limbs, $digits)
-    }
-  }};
-  (
-    @sig_digits wide, unsigned, u32, $_bits:literal, $n:literal, $limbs:expr, $digits:expr
-  ) => {
-    significant_digits_b32::<$n>($limbs, $digits)
-  };
-  (
-    @sig_digits wide, signed, u64, $_bits:literal, $n:literal, $limbs:expr, $digits:expr
-  ) => {{
-    let limbs = $limbs;
-    if int::signed::b64::is_negative(limbs) {
-      let mag = int::signed::b64::unsigned_abs(limbs);
-      significant_digits_b64::<$n>(&mag, $digits)
-    } else {
-      significant_digits_b64::<$n>(limbs, $digits)
-    }
-  }};
-  (
-    @sig_digits wide, unsigned, u64, $_bits:literal, $n:literal, $limbs:expr, $digits:expr
-  ) => {
-    significant_digits_b64::<$n>($limbs, $digits)
-  };
-  (
-    @is_integer small, signed, u32, $bits:literal, $_n:literal, $limbs:expr, $scale:expr,
-    $digits:expr
-  ) => {{
-    let (_, mag) = load_signed_u32_small($limbs, $bits);
-    is_integer_u128(mag, $scale, $digits)
-  }};
-  (
-    @is_integer small, unsigned, u32, $_bits:literal, $_n:literal, $limbs:expr, $scale:expr,
-    $digits:expr
-  ) => {{
-    let (_, mag) = load_unsigned_u32_small($limbs);
-    is_integer_u128(mag, $scale, $digits)
-  }};
-  (
-    @is_integer small, signed, u64, $bits:literal, $_n:literal, $limbs:expr, $scale:expr,
-    $digits:expr
-  ) => {{
-    let (_, mag) = load_signed_u64_small($limbs, $bits);
-    is_integer_u128(mag, $scale, $digits)
-  }};
-  (
-    @is_integer small, unsigned, u64, $_bits:literal, $_n:literal, $limbs:expr, $scale:expr,
-    $digits:expr
-  ) => {{
-    let (_, mag) = load_unsigned_u64_small($limbs);
-    is_integer_u128(mag, $scale, $digits)
-  }};
-  (
-    @is_integer wide, signed, u32, $_bits:literal, $n:literal, $limbs:expr, $scale:expr,
-    $digits:expr
-  ) => {{
-    let limbs = $limbs;
-    if int::signed::b32::is_negative(limbs) {
-      let mag = int::signed::b32::unsigned_abs(limbs);
-      is_integer_b32::<$n>(&mag, $scale, $digits)
-    } else {
-      is_integer_b32::<$n>(limbs, $scale, $digits)
-    }
-  }};
-  (
-    @is_integer wide, unsigned, u32, $_bits:literal, $n:literal, $limbs:expr, $scale:expr,
-    $digits:expr
-  ) => {
-    is_integer_b32::<$n>($limbs, $scale, $digits)
-  };
-  (
-    @is_integer wide, signed, u64, $_bits:literal, $n:literal, $limbs:expr, $scale:expr,
-    $digits:expr
-  ) => {{
-    let limbs = $limbs;
-    if int::signed::b64::is_negative(limbs) {
-      let mag = int::signed::b64::unsigned_abs(limbs);
-      is_integer_b64::<$n>(&mag, $scale, $digits)
-    } else {
-      is_integer_b64::<$n>(limbs, $scale, $digits)
-    }
-  }};
-  (
-    @is_integer wide, unsigned, u64, $_bits:literal, $n:literal, $limbs:expr, $scale:expr,
-    $digits:expr
-  ) => {
-    is_integer_b64::<$n>($limbs, $scale, $digits)
-  };
-  (@normalize small, signed, u32, $bits:literal, $n:literal, $limbs:expr, $scale:expr) => {{
-    let (neg, mag) = load_signed_u32_small($limbs, $bits);
-    let (neg, mag, scale) = normalize_u128(neg, mag, $scale);
-    (pack_u32_small::<$n>(neg, mag), scale)
-  }};
-  (@normalize small, unsigned, u32, $_bits:literal, $n:literal, $limbs:expr, $scale:expr) => {{
-    let (neg, mag) = load_unsigned_u32_small($limbs);
-    let (neg, mag, scale) = normalize_u128(neg, mag, $scale);
-    (pack_u32_small::<$n>(neg, mag), scale)
-  }};
-  (@normalize small, signed, u64, $bits:literal, $n:literal, $limbs:expr, $scale:expr) => {{
-    let (neg, mag) = load_signed_u64_small($limbs, $bits);
-    let (neg, mag, scale) = normalize_u128(neg, mag, $scale);
-    (pack_u64_small::<$n>(neg, mag), scale)
-  }};
-  (@normalize small, unsigned, u64, $_bits:literal, $n:literal, $limbs:expr, $scale:expr) => {{
-    let (neg, mag) = load_unsigned_u64_small($limbs);
-    let (neg, mag, scale) = normalize_u128(neg, mag, $scale);
-    (pack_u64_small::<$n>(neg, mag), scale)
-  }};
-  (@normalize wide, $sign:ident, u32, $_bits:literal, $n:literal, $limbs:expr, $scale:expr) => {
-    normalize_b32::<$n>(row_op!(@is_signed $sign), $limbs, $scale)
-  };
-  (@normalize wide, $sign:ident, u64, $_bits:literal, $n:literal, $limbs:expr, $scale:expr) => {
-    normalize_b64::<$n>(row_op!(@is_signed $sign), $limbs, $scale)
-  };
 }
 
 dynamic_rows!(@natives impl_native_digits);
 dynamic_array_shapes!(impl_array_digits);
 
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_digits, Box, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_digits, Box, [any(feature = "std", feature = "alloc")];);
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_digits, Rc, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_digits, Rc, [any(feature = "std", feature = "alloc")];);
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_digits,
+dynamic_array_shapes!(
+  impl_heap_digits,
   Arc, [all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr")];
 );
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_digits,
+dynamic_array_shapes!(
+  impl_heap_digits,
   TriompheArc, [all(feature = "triomphe", target_has_atomic = "ptr")];
 );
 

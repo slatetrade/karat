@@ -7,24 +7,15 @@ use std::{boxed::Box, rc::Rc};
 
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
-use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
+use typenum::{U0, Unsigned};
 
 use super::super::{
   DynamicDecimal, DynamicDecimalError,
   digits::{strip_b32, strip_b64, strip_u128},
   rows::{RowDigits, dynamic_array_shapes, dynamic_rows, row_op},
-  storage::{
-    load_signed_u32_small, load_signed_u64_small, load_small_u32, load_small_u64,
-    load_unsigned_u32_small, load_unsigned_u64_small,
-  },
+  storage::{load_small_u32, load_small_u64},
   words::{unsigned_mag_b32, unsigned_mag_b64},
 };
-#[cfg(any(
-  feature = "std",
-  feature = "alloc",
-  all(feature = "triomphe", target_has_atomic = "ptr")
-))]
-use crate::integer::ArrayInteger;
 use crate::{
   BinaryFloat, Int, RoundingMode, Uint,
   float::dynamic::{
@@ -33,7 +24,7 @@ use crate::{
   },
   int,
   layout::Layout,
-  width::{Canonical, FillsRepr},
+  width::FillsRepr,
 };
 
 /// Writes optional `'-'`, decimal digits `digits[start..]`, `'e'`, and `-i64(scale)` (without
@@ -883,208 +874,29 @@ macro_rules! impl_array_float_out {
 macro_rules! impl_heap_float_out {
   (
     $pointer:ident, [$cfg:meta];
-    $(
-      $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
-      $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
-    )+
+    $($_sign:ident, $int:ident, $limb:ident, $mod:ident;)+
   ) => {$(
-    impl_heap_float_out!(@row $pointer, [$cfg], $bound, $sign, $int, $bits, $limb, $tier, $n, $cap);
+    impl_fixed_float_out!(
+      #[cfg_attr(docsrs, doc(cfg($cfg)))]
+      [], heap, $int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>, $limb, $mod
+    );
   )+};
-  (
-    @row $pointer:ident, [$cfg:meta], layout, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $_cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
-    {
-      impl_heap_float_out!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
-    }
-  };
-  (
-    @row $pointer:ident, [$cfg:meta], cap, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      impl_heap_float_out!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
-    }
-  };
-  (
-    @body $pointer:ident, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal
-  ) => {
-    /// Converts `self` directly into any [`BinaryFloat`] only when `F` represents the exact
-    /// numeric value without rounding, without allocating.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
-    #[inline]
-    pub fn to_float_exact<F: BinaryFloat>(&self) -> Result<F, DynamicDecimalError> {
-      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      impl_heap_float_out!(@exact $tier, $sign, $limb, $bits, $n, limbs, self.scale)
-    }
-
-    /// Converts `self` directly into any [`BinaryFloat`] when `self` equals the shortest decimal
-    /// of the nearest `HalfEven` candidate in `F`, without allocating.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
-    #[inline]
-    pub fn to_float_shortest<F: BinaryFloat>(&self) -> Result<F, DynamicDecimalError> {
-      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      impl_heap_float_out!(
-        @shortest $tier, $sign, $limb, $bits, $n, limbs, self.scale, Self::DIGITS
-      )
-    }
-
-    /// Rounds `self` once directly into any [`BinaryFloat`] under `mode`, without allocating.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::OutOfRange`] on overflow.
-    #[inline]
-    pub fn round_to_float<F: BinaryFloat>(
-      &self,
-      mode: RoundingMode,
-    ) -> Result<F, DynamicDecimalError> {
-      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      impl_heap_float_out!(@round $tier, $sign, $limb, $bits, $n, limbs, self.scale, mode)
-    }
-
-    /// Converts `self` directly into `f64` only when `f64` represents the exact numeric value.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
-    #[inline]
-    pub fn to_f64_exact(&self) -> Result<f64, DynamicDecimalError> {
-      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      impl_heap_float_out!(@f64_exact $tier, $sign, $limb, $bits, $n, limbs, self.scale)
-    }
-
-    /// Converts `self` directly into `f64` on shortest-decimal agreement, without allocating.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
-    #[inline]
-    pub fn to_f64_shortest(&self) -> Result<f64, DynamicDecimalError> {
-      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      impl_heap_float_out!(
-        @f64_shortest $tier, $sign, $limb, $bits, $n, limbs, self.scale, Self::DIGITS
-      )
-    }
-
-    /// Rounds `self` once directly into `f64` under `mode`, without allocating.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::OutOfRange`] on overflow.
-    #[inline]
-    pub fn round_to_f64(&self, mode: RoundingMode) -> Result<f64, DynamicDecimalError> {
-      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      impl_heap_float_out!(
-        @f64_round $tier, $sign, $limb, $bits, $n, limbs, self.scale, mode
-      )
-    }
-  };
-  (@load_small signed, u32, $bits:literal, $limbs:expr) => {
-    load_signed_u32_small($limbs, $bits)
-  };
-  (@load_small unsigned, u32, $_bits:literal, $limbs:expr) => {
-    load_unsigned_u32_small($limbs)
-  };
-  (@load_small signed, u64, $bits:literal, $limbs:expr) => {
-    load_signed_u64_small($limbs, $bits)
-  };
-  (@load_small unsigned, u64, $_bits:literal, $limbs:expr) => {
-    load_unsigned_u64_small($limbs)
-  };
-  (@exact small, $sign:ident, $limb:ident, $bits:literal, $_n:literal, $limbs:expr, $scale:expr) => {{
-    let (neg, mag) = impl_heap_float_out!(@load_small $sign, $limb, $bits, $limbs);
-    to_float_exact_u128(neg, mag, $scale)
-  }};
-  (@exact wide, $sign:ident, u32, $_bits:literal, $n:literal, $limbs:expr, $scale:expr) => {
-    to_float_exact_b32::<_, $n>(row_op!(@is_signed $sign), $limbs, $scale)
-  };
-  (@exact wide, $sign:ident, u64, $_bits:literal, $n:literal, $limbs:expr, $scale:expr) => {
-    to_float_exact_b64::<_, $n>(row_op!(@is_signed $sign), $limbs, $scale)
-  };
-  (@shortest small, $sign:ident, $limb:ident, $bits:literal, $_n:literal, $limbs:expr, $scale:expr, $digits:expr) => {{
-    let (neg, mag) = impl_heap_float_out!(@load_small $sign, $limb, $bits, $limbs);
-    to_float_shortest_u128(neg, mag, $scale, $digits)
-  }};
-  (@shortest wide, $sign:ident, u32, $_bits:literal, $n:literal, $limbs:expr, $scale:expr, $digits:expr) => {
-    to_float_shortest_b32::<_, $n>(row_op!(@is_signed $sign), $limbs, $scale, $digits)
-  };
-  (@shortest wide, $sign:ident, u64, $_bits:literal, $n:literal, $limbs:expr, $scale:expr, $digits:expr) => {
-    to_float_shortest_b64::<_, $n>(row_op!(@is_signed $sign), $limbs, $scale, $digits)
-  };
-  (@round small, $sign:ident, $limb:ident, $bits:literal, $_n:literal, $limbs:expr, $scale:expr, $mode:expr) => {{
-    let (neg, mag) = impl_heap_float_out!(@load_small $sign, $limb, $bits, $limbs);
-    round_to_float_u128(neg, mag, $scale, $mode)
-  }};
-  (@round wide, $sign:ident, u32, $_bits:literal, $n:literal, $limbs:expr, $scale:expr, $mode:expr) => {
-    round_to_float_b32::<_, $n>(row_op!(@is_signed $sign), $limbs, $scale, $mode)
-  };
-  (@round wide, $sign:ident, u64, $_bits:literal, $n:literal, $limbs:expr, $scale:expr, $mode:expr) => {
-    round_to_float_b64::<_, $n>(row_op!(@is_signed $sign), $limbs, $scale, $mode)
-  };
-  (@f64_exact small, $sign:ident, $limb:ident, $bits:literal, $_n:literal, $limbs:expr, $scale:expr) => {{
-    let (neg, mag) = impl_heap_float_out!(@load_small $sign, $limb, $bits, $limbs);
-    to_f64_exact_u128(neg, mag, $scale)
-  }};
-  (@f64_exact wide, $sign:ident, u32, $_bits:literal, $n:literal, $limbs:expr, $scale:expr) => {
-    to_f64_exact_b32::<$n>(row_op!(@is_signed $sign), $limbs, $scale)
-  };
-  (@f64_exact wide, $sign:ident, u64, $_bits:literal, $n:literal, $limbs:expr, $scale:expr) => {
-    to_f64_exact_b64::<$n>(row_op!(@is_signed $sign), $limbs, $scale)
-  };
-  (@f64_shortest small, $sign:ident, $limb:ident, $bits:literal, $_n:literal, $limbs:expr, $scale:expr, $digits:expr) => {{
-    let (neg, mag) = impl_heap_float_out!(@load_small $sign, $limb, $bits, $limbs);
-    to_f64_shortest_u128(neg, mag, $scale, $digits)
-  }};
-  (@f64_shortest wide, $sign:ident, u32, $_bits:literal, $n:literal, $limbs:expr, $scale:expr, $digits:expr) => {
-    to_f64_shortest_b32::<$n>(row_op!(@is_signed $sign), $limbs, $scale, $digits)
-  };
-  (@f64_shortest wide, $sign:ident, u64, $_bits:literal, $n:literal, $limbs:expr, $scale:expr, $digits:expr) => {
-    to_f64_shortest_b64::<$n>(row_op!(@is_signed $sign), $limbs, $scale, $digits)
-  };
-  (@f64_round small, $sign:ident, $limb:ident, $bits:literal, $_n:literal, $limbs:expr, $scale:expr, $mode:expr) => {{
-    let (neg, mag) = impl_heap_float_out!(@load_small $sign, $limb, $bits, $limbs);
-    round_to_f64_u128(neg, mag, $scale, $mode)
-  }};
-  (@f64_round wide, $sign:ident, u32, $_bits:literal, $n:literal, $limbs:expr, $scale:expr, $mode:expr) => {
-    round_to_f64_b32::<$n>(row_op!(@is_signed $sign), $limbs, $scale, $mode)
-  };
-  (@f64_round wide, $sign:ident, u64, $_bits:literal, $n:literal, $limbs:expr, $scale:expr, $mode:expr) => {
-    round_to_f64_b64::<$n>(row_op!(@is_signed $sign), $limbs, $scale, $mode)
-  };
 }
 
 dynamic_rows!(@natives impl_native_float_out);
 dynamic_array_shapes!(impl_array_float_out);
 
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_float_out, Box, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_float_out, Box, [any(feature = "std", feature = "alloc")];);
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_float_out, Rc, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_float_out, Rc, [any(feature = "std", feature = "alloc")];);
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_float_out,
+dynamic_array_shapes!(
+  impl_heap_float_out,
   Arc, [all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr")];
 );
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_float_out,
+dynamic_array_shapes!(
+  impl_heap_float_out,
   TriompheArc, [all(feature = "triomphe", target_has_atomic = "ptr")];
 );

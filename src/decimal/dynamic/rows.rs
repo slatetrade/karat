@@ -238,6 +238,6 @@ macro_rules! row_op {
   };
 }
 
-pub(super) use dynamic_array_shapes;
+pub(crate) use dynamic_array_shapes;
 pub(crate) use dynamic_rows;
 pub(super) use row_op;

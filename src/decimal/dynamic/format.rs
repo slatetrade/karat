@@ -12,30 +12,21 @@ use std::{boxed::Box, rc::Rc};
 
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
-use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
+use typenum::{U0, Unsigned};
 
 use super::{
   DynamicDecimal,
   rows::{RowDigits, dynamic_array_shapes, dynamic_rows, row_op},
-  storage::{
-    load_signed_u32_small, load_signed_u64_small, load_small_u32, load_small_u64,
-    load_unsigned_u32_small, load_unsigned_u64_small,
-  },
+  storage::{load_small_u32, load_small_u64},
   traits::sealed,
 };
-#[cfg(any(
-  feature = "std",
-  feature = "alloc",
-  all(feature = "triomphe", target_has_atomic = "ptr")
-))]
-use crate::integer::ArrayInteger;
 use crate::{
   Int, Uint,
   decimal::format::write as write_fixed_decimal,
   format::{Parts, ascii, signed_exponent_text, write_parts},
   int,
   layout::Layout,
-  width::{Canonical, FillsRepr},
+  width::FillsRepr,
 };
 
 /// Formats `marker` (`b'e'` or `b'E'`), optional `'-'`, and the unsigned decimal digits of a
@@ -366,127 +357,29 @@ macro_rules! impl_array_format {
 macro_rules! impl_heap_format {
   (
     $pointer:ident, [$cfg:meta];
-    $(
-      $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
-      $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
-    )+
+    $($_sign:ident, $int:ident, $limb:ident, $mod:ident;)+
   ) => {$(
-    impl_heap_format!(@row $pointer, [$cfg], $bound, $sign, $int, $bits, $limb, $tier, $n, $cap);
+    impl_fixed_format!(
+      #[cfg_attr(docsrs, doc(cfg($cfg)))]
+      heap, $int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>, $limb, $mod
+    );
   )+};
-  (
-    @row $pointer:ident, [$cfg:meta], layout, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $_cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> fmt::Display for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
-    {
-      fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-        impl_heap_format!(@write $tier, $sign, $limb, $bits, $n, f, limbs, self.scale, None)
-      }
-    }
-
-    impl<D, B> sealed::DynamicExp for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
-    {
-      fn fmt_exp(&self, f: &mut Formatter<'_>, marker: u8) -> fmt::Result {
-        let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-        impl_heap_format!(
-          @write $tier, $sign, $limb, $bits, $n, f, limbs, self.scale, Some(marker)
-        )
-      }
-    }
-  };
-  (
-    @row $pointer:ident, [$cfg:meta], cap, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> fmt::Display for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-        impl_heap_format!(@write $tier, $sign, $limb, $bits, $n, f, limbs, self.scale, None)
-      }
-    }
-
-    impl<D, B> sealed::DynamicExp for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      fn fmt_exp(&self, f: &mut Formatter<'_>, marker: u8) -> fmt::Result {
-        let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-        impl_heap_format!(
-          @write $tier, $sign, $limb, $bits, $n, f, limbs, self.scale, Some(marker)
-        )
-      }
-    }
-  };
-  (
-    @write small, signed, u32, $bits:literal, $_n:literal,
-    $f:expr, $limbs:expr, $scale:expr, $marker:expr
-  ) => {{
-    let (negative, magnitude) = load_signed_u32_small($limbs, $bits);
-    write_u128($f, negative, magnitude, $scale, $marker)
-  }};
-  (
-    @write small, unsigned, u32, $_bits:literal, $_n:literal,
-    $f:expr, $limbs:expr, $scale:expr, $marker:expr
-  ) => {{
-    let (negative, magnitude) = load_unsigned_u32_small($limbs);
-    write_u128($f, negative, magnitude, $scale, $marker)
-  }};
-  (
-    @write small, signed, u64, $bits:literal, $_n:literal,
-    $f:expr, $limbs:expr, $scale:expr, $marker:expr
-  ) => {{
-    let (negative, magnitude) = load_signed_u64_small($limbs, $bits);
-    write_u128($f, negative, magnitude, $scale, $marker)
-  }};
-  (
-    @write small, unsigned, u64, $_bits:literal, $_n:literal,
-    $f:expr, $limbs:expr, $scale:expr, $marker:expr
-  ) => {{
-    let (negative, magnitude) = load_unsigned_u64_small($limbs);
-    write_u128($f, negative, magnitude, $scale, $marker)
-  }};
-  (
-    @write wide, $sign:ident, u32, $_bits:literal, $n:literal,
-    $f:expr, $limbs:expr, $scale:expr, $marker:expr
-  ) => {
-    write_b32::<$n>($f, row_op!(@is_signed $sign), $limbs, $scale, $marker)
-  };
-  (
-    @write wide, $sign:ident, u64, $_bits:literal, $n:literal,
-    $f:expr, $limbs:expr, $scale:expr, $marker:expr
-  ) => {
-    write_b64::<$n>($f, row_op!(@is_signed $sign), $limbs, $scale, $marker)
-  };
 }
 
 dynamic_rows!(@natives impl_native_format);
 dynamic_array_shapes!(impl_array_format);
 
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_format, Box, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_format, Box, [any(feature = "std", feature = "alloc")];);
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_format, Rc, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_format, Rc, [any(feature = "std", feature = "alloc")];);
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_format,
+dynamic_array_shapes!(
+  impl_heap_format,
   Arc, [all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr")];
 );
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_format,
+dynamic_array_shapes!(
+  impl_heap_format,
   TriompheArc, [all(feature = "triomphe", target_has_atomic = "ptr")];
 );

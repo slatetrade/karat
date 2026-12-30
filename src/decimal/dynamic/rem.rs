@@ -8,7 +8,7 @@ use std::{boxed::Box, rc::Rc};
 
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
-use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
+use typenum::{U0, Unsigned};
 
 use super::{
   DynamicDecimal, DynamicDecimalError,
@@ -16,22 +16,11 @@ use super::{
   lens::with_lens,
   rows::{RowDigits, dynamic_array_shapes, dynamic_rows, row_op},
   storage::{
-    load_signed_u32_small, load_signed_u64_small, load_small_u32, load_small_u64,
-    load_unsigned_u32_small, load_unsigned_u64_small, pack_b32, pack_b64, pack_u32_small,
-    pack_u64_small, unit_u32, unit_u64,
+    load_small_u32, load_small_u64, pack_b32, pack_b64, pack_u32_small, pack_u64_small, unit_u32,
+    unit_u64,
   },
 };
-#[cfg(any(
-  feature = "std",
-  feature = "alloc",
-  all(feature = "triomphe", target_has_atomic = "ptr")
-))]
-use crate::integer::{ArrayInteger, FromLimbs};
-use crate::{
-  Int, Uint, int,
-  layout::Layout,
-  width::{Canonical, FillsRepr},
-};
+use crate::{Int, Uint, int, layout::Layout, width::FillsRepr};
 
 /// Isolated `[u64; 4]` remainder `(a * 10^gap) % b` when `a * 10^gap` exceeds `u128`.
 #[inline(never)]
@@ -617,142 +606,29 @@ macro_rules! impl_array_rem {
 macro_rules! impl_heap_rem {
   (
     $pointer:ident, [$cfg:meta];
-    $(
-      $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
-      $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
-    )+
+    $($_sign:ident, $int:ident, $limb:ident, $mod:ident;)+
   ) => {$(
-    impl_heap_rem!(@row $pointer, [$cfg], $bound, $sign, $int, $bits, $limb, $tier, $n, $cap);
+    impl_fixed_rem!(
+      #[cfg_attr(docsrs, doc(cfg($cfg)))]
+      [], heap, $int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>, $limb, $mod
+    );
   )+};
-  (
-    @row $pointer:ident, [$cfg:meta], layout, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
-    {
-      impl_heap_rem!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
-    }
-  };
-  (
-    @row $pointer:ident, [$cfg:meta], cap, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      impl_heap_rem!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
-    }
-  };
-  (
-    @body $pointer:ident, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal
-  ) => {
-    /// Computes the exact truncating remainder `self % rhs` at `max(self.scale(), rhs.scale())`,
-    /// allocating only on success.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::DivisionByZero`] without allocating if `rhs` is zero.
-    #[inline]
-    pub fn try_rem(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
-      let a = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      let b = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
-      let (out, out_scale) = impl_heap_rem!(
-        @rem $tier, $sign, $limb, $bits, $n,
-        a, self.scale, b, rhs.scale, Self::DIGITS
-      )?;
-      Ok(Self::from_valid_parts(
-        <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(out),
-        out_scale,
-      ))
-    }
-
-    /// Returns `Some(self % rhs)` or `None` if `rhs` is zero.
-    #[must_use]
-    #[inline]
-    pub fn checked_rem(&self, rhs: &Self) -> Option<Self> {
-      self.try_rem(rhs).ok()
-    }
-  };
-  (
-    @rem small, signed, u32, $bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
-  ) => {{
-    let (a_neg, a_mag) = load_signed_u32_small($a, $bits);
-    let (b_neg, b_mag) = load_signed_u32_small($b, $bits);
-    match try_rem_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), $digits) {
-      Ok((neg, mag, out_scale)) => Ok((pack_u32_small::<$n>(neg, mag), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @rem small, unsigned, u32, $_bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
-  ) => {{
-    let (a_neg, a_mag) = load_unsigned_u32_small($a);
-    let (b_neg, b_mag) = load_unsigned_u32_small($b);
-    match try_rem_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), $digits) {
-      Ok((neg, mag, out_scale)) => Ok((pack_u32_small::<$n>(neg, mag), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @rem small, signed, u64, $bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
-  ) => {{
-    let (a_neg, a_mag) = load_signed_u64_small($a, $bits);
-    let (b_neg, b_mag) = load_signed_u64_small($b, $bits);
-    match try_rem_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), $digits) {
-      Ok((neg, mag, out_scale)) => Ok((pack_u64_small::<$n>(neg, mag), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @rem small, unsigned, u64, $_bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
-  ) => {{
-    let (a_neg, a_mag) = load_unsigned_u64_small($a);
-    let (b_neg, b_mag) = load_unsigned_u64_small($b);
-    match try_rem_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), $digits) {
-      Ok((neg, mag, out_scale)) => Ok((pack_u64_small::<$n>(neg, mag), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @rem wide, $sign:ident, u32, $_bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
-  ) => {
-    try_rem_b32::<$n>(row_op!(@is_signed $sign), ($a, $as), ($b, $bs), $digits)
-  };
-  (
-    @rem wide, $sign:ident, u64, $_bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $digits:expr
-  ) => {
-    try_rem_b64::<$n>(row_op!(@is_signed $sign), ($a, $as), ($b, $bs), $digits)
-  };
 }
 
 dynamic_rows!(@natives impl_native_rem);
 dynamic_array_shapes!(impl_array_rem);
 
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_rem, Box, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_rem, Box, [any(feature = "std", feature = "alloc")];);
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_rem, Rc, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_rem, Rc, [any(feature = "std", feature = "alloc")];);
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_rem,
+dynamic_array_shapes!(
+  impl_heap_rem,
   Arc, [all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr")];
 );
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_rem,
+dynamic_array_shapes!(
+  impl_heap_rem,
   TriompheArc, [all(feature = "triomphe", target_has_atomic = "ptr")];
 );

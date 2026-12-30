@@ -12,28 +12,15 @@ use std::{boxed::Box, rc::Rc};
 
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
-use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
+use typenum::{U0, Unsigned};
 
 use super::{
   DynamicDecimal,
   digits::{divisible_by_5_b32, divisible_by_5_b64, room_to_min, strip_b32, strip_b64, strip_u128},
   rows::{RowDigits, dynamic_array_shapes, dynamic_rows, row_op},
-  storage::{
-    load_signed_u32_small, load_signed_u64_small, load_small_u32, load_small_u64,
-    load_unsigned_u32_small, load_unsigned_u64_small,
-  },
+  storage::{load_small_u32, load_small_u64},
 };
-#[cfg(any(
-  feature = "std",
-  feature = "alloc",
-  all(feature = "triomphe", target_has_atomic = "ptr")
-))]
-use crate::integer::ArrayInteger;
-use crate::{
-  Int, Uint, int,
-  layout::Layout,
-  width::{Canonical, FillsRepr},
-};
+use crate::{Int, Uint, int, layout::Layout, width::FillsRepr};
 
 /// Reverses an [`Ordering`] in `const` contexts without calling a trait method.
 #[inline]
@@ -707,273 +694,29 @@ macro_rules! impl_array_order {
 macro_rules! impl_heap_order {
   (
     $pointer:ident, [$cfg:meta];
-    $(
-      $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
-      $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
-    )+
+    $($_sign:ident, $int:ident, $limb:ident, $mod:ident;)+
   ) => {$(
-    impl_heap_order!(@row $pointer, [$cfg], $bound, $sign, $int, $bits, $limb, $tier, $n, $cap);
+    impl_fixed_order!(
+      #[cfg_attr(docsrs, doc(cfg($cfg)))]
+      [], heap, $int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>, $limb, $mod
+    );
   )+};
-  (
-    @row $pointer:ident, [$cfg:meta], layout, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
-    {
-      impl_heap_order!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
-    }
-
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> PartialEq for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
-    {
-      #[inline]
-      fn eq(&self, other: &Self) -> bool {
-        matches!(self.compare(other), Ordering::Equal)
-      }
-    }
-
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> Eq for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
-    {
-    }
-
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> PartialOrd for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
-    {
-      #[inline]
-      fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-      }
-    }
-
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> Ord for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
-    {
-      #[inline]
-      fn cmp(&self, other: &Self) -> Ordering {
-        self.compare(other)
-      }
-    }
-
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> Hash for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
-    {
-      #[inline]
-      fn hash<H: Hasher>(&self, state: &mut H) {
-        let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-        impl_heap_order!(@hash $tier, $sign, $limb, $bits, $n, limbs, self.scale, state);
-      }
-    }
-  };
-  (
-    @row $pointer:ident, [$cfg:meta], cap, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      impl_heap_order!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
-    }
-
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> PartialEq for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      #[inline]
-      fn eq(&self, other: &Self) -> bool {
-        matches!(self.compare(other), Ordering::Equal)
-      }
-    }
-
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> Eq for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-    }
-
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> PartialOrd for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      #[inline]
-      fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-      }
-    }
-
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> Ord for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      #[inline]
-      fn cmp(&self, other: &Self) -> Ordering {
-        self.compare(other)
-      }
-    }
-
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> Hash for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      #[inline]
-      fn hash<H: Hasher>(&self, state: &mut H) {
-        let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-        impl_heap_order!(@hash $tier, $sign, $limb, $bits, $n, limbs, self.scale, state);
-      }
-    }
-  };
-  (
-    @body $pointer:ident, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal
-  ) => {
-    /// Compares two dynamic decimals by exact numeric value without allocating.
-    #[must_use]
-    #[inline]
-    pub fn compare(&self, rhs: &Self) -> Ordering {
-      let lhs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      let other = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
-      impl_heap_order!(
-        @cmp $tier, $sign, $limb, $bits, $n,
-        lhs, self.scale,
-        other, rhs.scale,
-        Self::DIGITS
-      )
-    }
-
-    /// Returns a reference to the smaller value, choosing `self` when equal, without allocating.
-    #[must_use]
-    #[inline]
-    pub fn min_ref<'a>(&'a self, rhs: &'a Self) -> &'a Self {
-      match self.compare(rhs) {
-        Ordering::Greater => rhs,
-        Ordering::Less | Ordering::Equal => self,
-      }
-    }
-
-    /// Returns a reference to the larger value, choosing `rhs` when equal, without allocating.
-    #[must_use]
-    #[inline]
-    pub fn max_ref<'a>(&'a self, rhs: &'a Self) -> &'a Self {
-      match self.compare(rhs) {
-        Ordering::Greater => self,
-        Ordering::Less | Ordering::Equal => rhs,
-      }
-    }
-  };
-  (
-    @cmp small, signed, u32, $bits:literal, $_n:literal,
-    $lhs:expr, $ls:expr, $rhs:expr, $rs:expr, $digits:expr
-  ) => {{
-    let (a_neg, a_mag) = load_signed_u32_small($lhs, $bits);
-    let (b_neg, b_mag) = load_signed_u32_small($rhs, $bits);
-    cmp_u128(a_neg, a_mag, $ls, b_neg, b_mag, $rs, $digits)
-  }};
-  (
-    @cmp small, unsigned, u32, $_bits:literal, $_n:literal,
-    $lhs:expr, $ls:expr, $rhs:expr, $rs:expr, $digits:expr
-  ) => {{
-    let (a_neg, a_mag) = load_unsigned_u32_small($lhs);
-    let (b_neg, b_mag) = load_unsigned_u32_small($rhs);
-    cmp_u128(a_neg, a_mag, $ls, b_neg, b_mag, $rs, $digits)
-  }};
-  (
-    @cmp small, signed, u64, $bits:literal, $_n:literal,
-    $lhs:expr, $ls:expr, $rhs:expr, $rs:expr, $digits:expr
-  ) => {{
-    let (a_neg, a_mag) = load_signed_u64_small($lhs, $bits);
-    let (b_neg, b_mag) = load_signed_u64_small($rhs, $bits);
-    cmp_u128(a_neg, a_mag, $ls, b_neg, b_mag, $rs, $digits)
-  }};
-  (
-    @cmp small, unsigned, u64, $_bits:literal, $_n:literal,
-    $lhs:expr, $ls:expr, $rhs:expr, $rs:expr, $digits:expr
-  ) => {{
-    let (a_neg, a_mag) = load_unsigned_u64_small($lhs);
-    let (b_neg, b_mag) = load_unsigned_u64_small($rhs);
-    cmp_u128(a_neg, a_mag, $ls, b_neg, b_mag, $rs, $digits)
-  }};
-  (
-    @cmp wide, $sign:ident, u32, $_bits:literal, $n:literal,
-    $lhs:expr, $ls:expr, $rhs:expr, $rs:expr, $digits:expr
-  ) => {
-    cmp_b32::<$n>(row_op!(@is_signed $sign), $lhs, $ls, $rhs, $rs, $digits)
-  };
-  (
-    @cmp wide, $sign:ident, u64, $_bits:literal, $n:literal,
-    $lhs:expr, $ls:expr, $rhs:expr, $rs:expr, $digits:expr
-  ) => {
-    cmp_b64::<$n>(row_op!(@is_signed $sign), $lhs, $ls, $rhs, $rs, $digits)
-  };
-  (@hash small, signed, u32, $bits:literal, $_n:literal, $limbs:expr, $scale:expr, $state:expr) => {{
-    let (neg, mag) = load_signed_u32_small($limbs, $bits);
-    hash_key_u128(neg, mag, $scale, $state);
-  }};
-  (@hash small, unsigned, u32, $_bits:literal, $_n:literal, $limbs:expr, $scale:expr, $state:expr) => {{
-    let (neg, mag) = load_unsigned_u32_small($limbs);
-    hash_key_u128(neg, mag, $scale, $state);
-  }};
-  (@hash small, signed, u64, $bits:literal, $_n:literal, $limbs:expr, $scale:expr, $state:expr) => {{
-    let (neg, mag) = load_signed_u64_small($limbs, $bits);
-    hash_key_u128(neg, mag, $scale, $state);
-  }};
-  (@hash small, unsigned, u64, $_bits:literal, $_n:literal, $limbs:expr, $scale:expr, $state:expr) => {{
-    let (neg, mag) = load_unsigned_u64_small($limbs);
-    hash_key_u128(neg, mag, $scale, $state);
-  }};
-  (@hash wide, $sign:ident, u32, $_bits:literal, $n:literal, $limbs:expr, $scale:expr, $state:expr) => {
-    hash_key_b32::<$n, _>(row_op!(@is_signed $sign), $limbs, $scale, $state);
-  };
-  (@hash wide, $sign:ident, u64, $_bits:literal, $n:literal, $limbs:expr, $scale:expr, $state:expr) => {
-    hash_key_b64::<$n, _>(row_op!(@is_signed $sign), $limbs, $scale, $state);
-  };
 }
 
 dynamic_rows!(@natives impl_native_order);
 dynamic_array_shapes!(impl_array_order);
 
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_order, Box, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_order, Box, [any(feature = "std", feature = "alloc")];);
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_order, Rc, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_order, Rc, [any(feature = "std", feature = "alloc")];);
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_order,
+dynamic_array_shapes!(
+  impl_heap_order,
   Arc, [all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr")];
 );
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_order,
+dynamic_array_shapes!(
+  impl_heap_order,
   TriompheArc, [all(feature = "triomphe", target_has_atomic = "ptr")];
 );

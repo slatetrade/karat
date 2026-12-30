@@ -18,7 +18,13 @@ use std::{boxed::Box, rc::Rc};
 
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
-use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
+use typenum::U0;
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+use typenum::Unsigned;
 
 use super::{
   DynamicDecimal, DynamicDecimalError,
@@ -33,17 +39,9 @@ use super::{
   add::{combine_b32, combine_b64, combine_u128},
   mul::{product_b32, product_b64, product_u128},
   rem::{try_rem_b32, try_rem_b64, try_rem_u128},
-  storage::{
-    load_signed_u32_small, load_signed_u64_small, load_unsigned_u32_small, load_unsigned_u64_small,
-    pack_u32_small, pack_u64_small,
-  },
+  storage::{load_small_u32, load_small_u64, pack_u32_small, pack_u64_small},
 };
-use crate::{
-  Int, Uint,
-  decimal::ops::overflow,
-  layout::Layout,
-  width::{Canonical, FillsRepr},
-};
+use crate::{Int, Uint, decimal::ops::overflow, layout::Layout, width::FillsRepr};
 #[cfg(any(
   feature = "std",
   feature = "alloc",
@@ -378,242 +376,103 @@ macro_rules! impl_array_ops {
 ))]
 macro_rules! heap_parts {
   (
-    @binary small, signed, u32, $bits:literal, $n:literal,
-    $op:expr, $a:expr, $a_scale:expr, $b:expr, $b_scale:expr, $digits:expr, $max_mag:expr
-  ) => {{
-    let (a_neg, a_mag) = load_signed_u32_small($a, $bits);
-    let (b_neg, b_mag) = load_signed_u32_small($b, $bits);
-    binary_parts_u128($op, (a_neg, a_mag, $a_scale), (b_neg, b_mag, $b_scale), true, $digits, $max_mag)
-      .map(|(neg, mag, scale)| (pack_u32_small::<$n>(neg, mag), scale))
-  }};
-  (
-    @binary small, unsigned, u32, $_bits:literal, $n:literal,
-    $op:expr, $a:expr, $a_scale:expr, $b:expr, $b_scale:expr, $digits:expr, $max_mag:expr
-  ) => {{
-    let (a_neg, a_mag) = load_unsigned_u32_small($a);
-    let (b_neg, b_mag) = load_unsigned_u32_small($b);
-    binary_parts_u128($op, (a_neg, a_mag, $a_scale), (b_neg, b_mag, $b_scale), false, $digits, $max_mag)
-      .map(|(neg, mag, scale)| (pack_u32_small::<$n>(neg, mag), scale))
-  }};
-  (
-    @binary small, signed, u64, $bits:literal, $n:literal,
-    $op:expr, $a:expr, $a_scale:expr, $b:expr, $b_scale:expr, $digits:expr, $max_mag:expr
-  ) => {{
-    let (a_neg, a_mag) = load_signed_u64_small($a, $bits);
-    let (b_neg, b_mag) = load_signed_u64_small($b, $bits);
-    binary_parts_u128($op, (a_neg, a_mag, $a_scale), (b_neg, b_mag, $b_scale), true, $digits, $max_mag)
-      .map(|(neg, mag, scale)| (pack_u64_small::<$n>(neg, mag), scale))
-  }};
-  (
-    @binary small, unsigned, u64, $_bits:literal, $n:literal,
-    $op:expr, $a:expr, $a_scale:expr, $b:expr, $b_scale:expr, $digits:expr, $max_mag:expr
-  ) => {{
-    let (a_neg, a_mag) = load_unsigned_u64_small($a);
-    let (b_neg, b_mag) = load_unsigned_u64_small($b);
-    binary_parts_u128($op, (a_neg, a_mag, $a_scale), (b_neg, b_mag, $b_scale), false, $digits, $max_mag)
-      .map(|(neg, mag, scale)| (pack_u64_small::<$n>(neg, mag), scale))
-  }};
-  (
-    @binary wide, $sign:ident, u32, $_bits:literal, $n:literal,
-    $op:expr, $a:expr, $a_scale:expr, $b:expr, $b_scale:expr, $digits:expr, $max_mag:expr
+    @binary $limb:ident, $mod:ident, $op:expr, $signed:expr, $a:expr, $a_scale:expr,
+    $b:expr, $b_scale:expr, $digits:expr, $max_small:expr, $max_wide:expr
   ) => {
-    binary_parts_b32::<$n>(
-      $op,
-      heap_parts!(@is_signed $sign),
-      ($a, $a_scale),
-      ($b, $b_scale),
-      $digits,
-      &$max_mag,
-    )
+    if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+      let (a_neg, a_mag) = heap_parts!(@load_small $limb, $signed, $a, B::U32);
+      let (b_neg, b_mag) = heap_parts!(@load_small $limb, $signed, $b, B::U32);
+      binary_parts_u128(
+        $op,
+        (a_neg, a_mag, $a_scale),
+        (b_neg, b_mag, $b_scale),
+        $signed,
+        $digits,
+        $max_small,
+      )
+      .map(|(neg, mag, scale)| (heap_parts!(@pack_small $limb, neg, mag), scale))
+    } else {
+      heap_parts!(
+        @binary_wide $mod, $op, $signed, ($a, $a_scale), ($b, $b_scale), $digits, &$max_wide
+      )
+    }
   };
   (
-    @binary wide, $sign:ident, u64, $_bits:literal, $n:literal,
-    $op:expr, $a:expr, $a_scale:expr, $b:expr, $b_scale:expr, $digits:expr, $max_mag:expr
+    @fold $pointer:ident, $int:ident, $limb:ident, $mod:ident, $first:expr, $iter:ident
   ) => {
-    binary_parts_b64::<$n>(
-      $op,
-      heap_parts!(@is_signed $sign),
-      ($a, $a_scale),
-      ($b, $b_scale),
-      $digits,
-      &$max_mag,
-    )
+    if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+      let first_limbs =
+        <$int<B, $pointer<[$limb; N]>> as ArrayInteger>::as_limbs(&$first.coefficient);
+      let (mut acc_neg, mut acc_mag) =
+        heap_parts!(@load_small $limb, Self::SIGNED, first_limbs, B::U32);
+      let mut acc_scale = $first.scale;
+      for item in $iter {
+        let rhs = core::borrow::Borrow::<Self>::borrow(&item);
+        let rhs_limbs =
+          <$int<B, $pointer<[$limb; N]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
+        let (b_neg, b_mag) = heap_parts!(@load_small $limb, Self::SIGNED, rhs_limbs, B::U32);
+        match combine_u128(
+          (acc_neg, acc_mag, acc_scale),
+          (b_neg, b_mag, rhs.scale),
+          false,
+          Self::SIGNED,
+          Self::DIGITS,
+          Self::MAX_SMALL,
+        ) {
+          Ok((n, m, s)) => {
+            acc_neg = n;
+            acc_mag = m;
+            acc_scale = s;
+          }
+          Err(err) => panic_op(BinaryOp::Add, err),
+        }
+      }
+      (heap_parts!(@pack_small $limb, acc_neg, acc_mag), acc_scale)
+    } else {
+      let mut acc_limbs =
+        *<$int<B, $pointer<[$limb; N]>> as ArrayInteger>::as_limbs(&$first.coefficient);
+      let mut acc_scale = $first.scale;
+      for item in $iter {
+        let rhs = core::borrow::Borrow::<Self>::borrow(&item);
+        let rhs_limbs =
+          <$int<B, $pointer<[$limb; N]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
+        match heap_parts!(
+          @combine_wide $mod, Self::SIGNED, (&acc_limbs, acc_scale), (rhs_limbs, rhs.scale),
+          Self::DIGITS, &Self::MAX_WIDE
+        ) {
+          Ok((l, s)) => {
+            acc_limbs = l;
+            acc_scale = s;
+          }
+          Err(err) => panic_op(BinaryOp::Add, err),
+        }
+      }
+      (acc_limbs, acc_scale)
+    }
   };
-  (
-    @fold $pointer:ident, $int:ident, small, signed, u32, $bits:literal, $n:literal,
-    $first:expr, $iter:ident, $digits:expr, $max_mag:expr
-  ) => {{
-    let first_limbs = <$int<B, $pointer<[u32; $n]>> as ArrayInteger>::as_limbs(&$first.coefficient);
-    let (mut acc_neg, mut acc_mag) = load_signed_u32_small(first_limbs, $bits);
-    let mut acc_scale = $first.scale;
-    for item in $iter {
-      let rhs = core::borrow::Borrow::<Self>::borrow(&item);
-      let rhs_limbs = <$int<B, $pointer<[u32; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
-      let (b_neg, b_mag) = load_signed_u32_small(rhs_limbs, $bits);
-      match combine_u128(
-        (acc_neg, acc_mag, acc_scale),
-        (b_neg, b_mag, rhs.scale),
-        false,
-        true,
-        $digits,
-        $max_mag,
-      ) {
-        Ok((n, m, s)) => {
-          acc_neg = n;
-          acc_mag = m;
-          acc_scale = s;
-        }
-        Err(err) => panic_op(BinaryOp::Add, err),
-      }
-    }
-    (pack_u32_small::<$n>(acc_neg, acc_mag), acc_scale)
-  }};
-  (
-    @fold $pointer:ident, $int:ident, small, unsigned, u32, $_bits:literal, $n:literal,
-    $first:expr, $iter:ident, $digits:expr, $max_mag:expr
-  ) => {{
-    let first_limbs = <$int<B, $pointer<[u32; $n]>> as ArrayInteger>::as_limbs(&$first.coefficient);
-    let (mut acc_neg, mut acc_mag) = load_unsigned_u32_small(first_limbs);
-    let mut acc_scale = $first.scale;
-    for item in $iter {
-      let rhs = core::borrow::Borrow::<Self>::borrow(&item);
-      let rhs_limbs = <$int<B, $pointer<[u32; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
-      let (b_neg, b_mag) = load_unsigned_u32_small(rhs_limbs);
-      match combine_u128(
-        (acc_neg, acc_mag, acc_scale),
-        (b_neg, b_mag, rhs.scale),
-        false,
-        false,
-        $digits,
-        $max_mag,
-      ) {
-        Ok((n, m, s)) => {
-          acc_neg = n;
-          acc_mag = m;
-          acc_scale = s;
-        }
-        Err(err) => panic_op(BinaryOp::Add, err),
-      }
-    }
-    (pack_u32_small::<$n>(acc_neg, acc_mag), acc_scale)
-  }};
-  (
-    @fold $pointer:ident, $int:ident, small, signed, u64, $bits:literal, $n:literal,
-    $first:expr, $iter:ident, $digits:expr, $max_mag:expr
-  ) => {{
-    let first_limbs = <$int<B, $pointer<[u64; $n]>> as ArrayInteger>::as_limbs(&$first.coefficient);
-    let (mut acc_neg, mut acc_mag) = load_signed_u64_small(first_limbs, $bits);
-    let mut acc_scale = $first.scale;
-    for item in $iter {
-      let rhs = core::borrow::Borrow::<Self>::borrow(&item);
-      let rhs_limbs = <$int<B, $pointer<[u64; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
-      let (b_neg, b_mag) = load_signed_u64_small(rhs_limbs, $bits);
-      match combine_u128(
-        (acc_neg, acc_mag, acc_scale),
-        (b_neg, b_mag, rhs.scale),
-        false,
-        true,
-        $digits,
-        $max_mag,
-      ) {
-        Ok((n, m, s)) => {
-          acc_neg = n;
-          acc_mag = m;
-          acc_scale = s;
-        }
-        Err(err) => panic_op(BinaryOp::Add, err),
-      }
-    }
-    (pack_u64_small::<$n>(acc_neg, acc_mag), acc_scale)
-  }};
-  (
-    @fold $pointer:ident, $int:ident, small, unsigned, u64, $_bits:literal, $n:literal,
-    $first:expr, $iter:ident, $digits:expr, $max_mag:expr
-  ) => {{
-    let first_limbs = <$int<B, $pointer<[u64; $n]>> as ArrayInteger>::as_limbs(&$first.coefficient);
-    let (mut acc_neg, mut acc_mag) = load_unsigned_u64_small(first_limbs);
-    let mut acc_scale = $first.scale;
-    for item in $iter {
-      let rhs = core::borrow::Borrow::<Self>::borrow(&item);
-      let rhs_limbs = <$int<B, $pointer<[u64; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
-      let (b_neg, b_mag) = load_unsigned_u64_small(rhs_limbs);
-      match combine_u128(
-        (acc_neg, acc_mag, acc_scale),
-        (b_neg, b_mag, rhs.scale),
-        false,
-        false,
-        $digits,
-        $max_mag,
-      ) {
-        Ok((n, m, s)) => {
-          acc_neg = n;
-          acc_mag = m;
-          acc_scale = s;
-        }
-        Err(err) => panic_op(BinaryOp::Add, err),
-      }
-    }
-    (pack_u64_small::<$n>(acc_neg, acc_mag), acc_scale)
-  }};
-  (
-    @fold $pointer:ident, $int:ident, wide, $sign:ident, u32, $_bits:literal, $n:literal,
-    $first:expr, $iter:ident, $digits:expr, $max_mag:expr
-  ) => {{
-    let mut acc_limbs =
-      *<$int<B, $pointer<[u32; $n]>> as ArrayInteger>::as_limbs(&$first.coefficient);
-    let mut acc_scale = $first.scale;
-    for item in $iter {
-      let rhs = core::borrow::Borrow::<Self>::borrow(&item);
-      let rhs_limbs = <$int<B, $pointer<[u32; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
-      match combine_b32::<$n>(
-        heap_parts!(@is_signed $sign),
-        (&acc_limbs, acc_scale),
-        (rhs_limbs, rhs.scale),
-        false,
-        $digits,
-        &$max_mag,
-      ) {
-        Ok((l, s)) => {
-          acc_limbs = l;
-          acc_scale = s;
-        }
-        Err(err) => panic_op(BinaryOp::Add, err),
-      }
-    }
-    (acc_limbs, acc_scale)
-  }};
-  (
-    @fold $pointer:ident, $int:ident, wide, $sign:ident, u64, $_bits:literal, $n:literal,
-    $first:expr, $iter:ident, $digits:expr, $max_mag:expr
-  ) => {{
-    let mut acc_limbs =
-      *<$int<B, $pointer<[u64; $n]>> as ArrayInteger>::as_limbs(&$first.coefficient);
-    let mut acc_scale = $first.scale;
-    for item in $iter {
-      let rhs = core::borrow::Borrow::<Self>::borrow(&item);
-      let rhs_limbs = <$int<B, $pointer<[u64; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
-      match combine_b64::<$n>(
-        heap_parts!(@is_signed $sign),
-        (&acc_limbs, acc_scale),
-        (rhs_limbs, rhs.scale),
-        false,
-        $digits,
-        &$max_mag,
-      ) {
-        Ok((l, s)) => {
-          acc_limbs = l;
-          acc_scale = s;
-        }
-        Err(err) => panic_op(BinaryOp::Add, err),
-      }
-    }
-    (acc_limbs, acc_scale)
-  }};
-  (@is_signed signed) => {
-    true
+  (@load_small u32, $signed:expr, $limbs:expr, $bits:expr) => {
+    load_small_u32($signed, $limbs, $bits)
   };
-  (@is_signed unsigned) => {
-    false
+  (@load_small u64, $signed:expr, $limbs:expr, $bits:expr) => {
+    load_small_u64($signed, $limbs, $bits)
+  };
+  (@pack_small u32, $neg:expr, $mag:expr) => {
+    pack_u32_small::<N>($neg, $mag)
+  };
+  (@pack_small u64, $neg:expr, $mag:expr) => {
+    pack_u64_small::<N>($neg, $mag)
+  };
+  (@binary_wide b32, $op:expr, $signed:expr, $lhs:expr, $rhs:expr, $digits:expr, $max:expr) => {
+    binary_parts_b32::<N>($op, $signed, $lhs, $rhs, $digits, $max)
+  };
+  (@binary_wide b64, $op:expr, $signed:expr, $lhs:expr, $rhs:expr, $digits:expr, $max:expr) => {
+    binary_parts_b64::<N>($op, $signed, $lhs, $rhs, $digits, $max)
+  };
+  (@combine_wide b32, $signed:expr, $lhs:expr, $rhs:expr, $digits:expr, $max:expr) => {
+    combine_b32::<N>($signed, $lhs, $rhs, false, $digits, $max)
+  };
+  (@combine_wide b64, $signed:expr, $lhs:expr, $rhs:expr, $digits:expr, $max:expr) => {
+    combine_b64::<N>($signed, $lhs, $rhs, false, $digits, $max)
   };
 }
 
@@ -621,36 +480,34 @@ macro_rules! heap_parts {
 /// success and mutating targets in place only after validation succeeds.
 #[cfg(any(feature = "std", feature = "alloc"))]
 macro_rules! impl_box_ops_body {
-  (
-    [$cfg:meta], $sign:ident, $int:ident, $bits:literal, $limb:ident, $mod:ident, $tier:ident,
-    $n:literal, [$($where_clause:tt)*]
-  ) => {
+  ([$cfg:meta], $sign:ident, $int:ident, $limb:ident, $mod:ident) => {
     impl_box_ops_body!(
-      @binary [$cfg], $sign, $int, $bits, $limb, $tier, $n, [$($where_clause)*],
+      @binary [$cfg], $int, $limb, $mod,
       Add, add, AddAssign, add_assign, BinaryOp::Add,
       "Computes the exact sum `self + rhs` at `max(self.scale(), rhs.scale())`, reusing an owned `Box` when available.\n\n# Panics\n\nPanics in every build if the exact aligned sum exceeds `DIGITS` coefficient digits, without allocating or mutating."
     );
     impl_box_ops_body!(
-      @binary [$cfg], $sign, $int, $bits, $limb, $tier, $n, [$($where_clause)*],
+      @binary [$cfg], $int, $limb, $mod,
       Sub, sub, SubAssign, sub_assign, BinaryOp::Sub,
       "Computes the exact difference `self - rhs` at `max(self.scale(), rhs.scale())`, reusing an owned `Box` when available.\n\n# Panics\n\nPanics in every build if the exact aligned difference is negative on an unsigned storage or exceeds `DIGITS` coefficient digits, without allocating or mutating."
     );
     impl_box_ops_body!(
-      @binary [$cfg], $sign, $int, $bits, $limb, $tier, $n, [$($where_clause)*],
+      @binary [$cfg], $int, $limb, $mod,
       Mul, mul, MulAssign, mul_assign, BinaryOp::Mul,
       "Computes the exact product `self * rhs` at `self.scale() + rhs.scale()`, reusing an owned `Box` when available.\n\n# Panics\n\nPanics in every build if `self.scale() + rhs.scale()` overflows `i32` or the exact product exceeds `DIGITS` coefficient digits, without allocating or mutating."
     );
     impl_box_ops_body!(
-      @binary [$cfg], $sign, $int, $bits, $limb, $tier, $n, [$($where_clause)*],
+      @binary [$cfg], $int, $limb, $mod,
       Rem, rem, RemAssign, rem_assign, BinaryOp::Rem,
       "Computes the exact truncating remainder `self % rhs` at `max(self.scale(), rhs.scale())`, reusing an owned `Box` when available.\n\n# Panics\n\nPanics in every build if `rhs` is zero, without allocating or mutating."
     );
-    impl_box_ops_body!(@neg [$cfg], $sign, $int, $limb, $mod, $n, [$($where_clause)*]);
+    impl_box_ops_body!(@neg [$cfg], $sign, $int, $limb, $mod);
 
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> Sum for DynamicDecimal<D, $int<B, Box<[$limb; $n]>>>
+    impl<D, B, const N: usize> Sum for DynamicDecimal<D, $int<B, Box<[$limb; N]>>>
     where
-      $($where_clause)*
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, Box<[$limb; N]>>, $int<B, [$limb; N]>>,
     {
       /// Sums an iterator of owned values left to right, reusing the first item's `Box` on
       /// success and returning `0` at scale `0` for an empty iterator.
@@ -665,19 +522,17 @@ macro_rules! impl_box_ops_body {
         let Some(first) = iter.next() else {
           return Self::zero();
         };
-        let (limbs, scale) = heap_parts!(
-          @fold Box, $int, $tier, $sign, $limb, $bits, $n,
-          first, iter, Self::DIGITS, Self::MAX_MAG
-        );
+        let (limbs, scale) = heap_parts!(@fold Box, $int, $limb, $mod, first, iter);
         first.reuse_valid_parts(limbs, scale)
       }
     }
 
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<'a, D, B> Sum<&'a DynamicDecimal<D, $int<B, Box<[$limb; $n]>>>>
-      for DynamicDecimal<D, $int<B, Box<[$limb; $n]>>>
+    impl<'a, D, B, const N: usize> Sum<&'a DynamicDecimal<D, $int<B, Box<[$limb; N]>>>>
+      for DynamicDecimal<D, $int<B, Box<[$limb; N]>>>
     where
-      $($where_clause)*
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, Box<[$limb; N]>>, $int<B, [$limb; N]>>,
     {
       /// Sums an iterator of references left to right, allocating one `Box` only on success and
       /// returning `0` at scale `0` for an empty iterator.
@@ -692,26 +547,23 @@ macro_rules! impl_box_ops_body {
         let Some(first) = iter.next() else {
           return Self::zero();
         };
-        let (limbs, scale) = heap_parts!(
-          @fold Box, $int, $tier, $sign, $limb, $bits, $n,
-          first, iter, Self::DIGITS, Self::MAX_MAG
-        );
+        let (limbs, scale) = heap_parts!(@fold Box, $int, $limb, $mod, first, iter);
         Self::from_valid_parts(
-          <$int<B, Box<[$limb; $n]>> as FromLimbs>::from_limbs(limbs),
+          <$int<B, Box<[$limb; N]>> as FromLimbs>::from_limbs(limbs),
           scale,
         )
       }
     }
   };
   (
-    @binary [$cfg:meta], $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, [$($where_clause:tt)*],
+    @binary [$cfg:meta], $int:ident, $limb:ident, $mod:ident,
     $trait:ident, $method:ident, $assign_trait:ident, $assign_method:ident, $op:expr, $doc:literal
   ) => {
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> $trait for DynamicDecimal<D, $int<B, Box<[$limb; $n]>>>
+    impl<D, B, const N: usize> $trait for DynamicDecimal<D, $int<B, Box<[$limb; N]>>>
     where
-      $($where_clause)*
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, Box<[$limb; N]>>, $int<B, [$limb; N]>>,
     {
       type Output = Self;
 
@@ -719,11 +571,11 @@ macro_rules! impl_box_ops_body {
       #[inline]
       #[track_caller]
       fn $method(self, rhs: Self) -> Self {
-        let a = <$int<B, Box<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-        let b = <$int<B, Box<[$limb; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
+        let a = <$int<B, Box<[$limb; N]>> as ArrayInteger>::as_limbs(&self.coefficient);
+        let b = <$int<B, Box<[$limb; N]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
         let (limbs, scale) = match heap_parts!(
-          @binary $tier, $sign, $limb, $bits, $n,
-          $op, a, self.scale, b, rhs.scale, Self::DIGITS, Self::MAX_MAG
+          @binary $limb, $mod, $op, Self::SIGNED, a, self.scale, b, rhs.scale,
+          Self::DIGITS, Self::MAX_SMALL, Self::MAX_WIDE
         ) {
           Ok(parts) => parts,
           Err(err) => panic_op($op, err),
@@ -733,10 +585,11 @@ macro_rules! impl_box_ops_body {
     }
 
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> $trait<&DynamicDecimal<D, $int<B, Box<[$limb; $n]>>>>
-      for DynamicDecimal<D, $int<B, Box<[$limb; $n]>>>
+    impl<D, B, const N: usize> $trait<&DynamicDecimal<D, $int<B, Box<[$limb; N]>>>>
+      for DynamicDecimal<D, $int<B, Box<[$limb; N]>>>
     where
-      $($where_clause)*
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, Box<[$limb; N]>>, $int<B, [$limb; N]>>,
     {
       type Output = Self;
 
@@ -744,11 +597,11 @@ macro_rules! impl_box_ops_body {
       #[inline]
       #[track_caller]
       fn $method(self, rhs: &Self) -> Self {
-        let a = <$int<B, Box<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-        let b = <$int<B, Box<[$limb; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
+        let a = <$int<B, Box<[$limb; N]>> as ArrayInteger>::as_limbs(&self.coefficient);
+        let b = <$int<B, Box<[$limb; N]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
         let (limbs, scale) = match heap_parts!(
-          @binary $tier, $sign, $limb, $bits, $n,
-          $op, a, self.scale, b, rhs.scale, Self::DIGITS, Self::MAX_MAG
+          @binary $limb, $mod, $op, Self::SIGNED, a, self.scale, b, rhs.scale,
+          Self::DIGITS, Self::MAX_SMALL, Self::MAX_WIDE
         ) {
           Ok(parts) => parts,
           Err(err) => panic_op($op, err),
@@ -758,24 +611,27 @@ macro_rules! impl_box_ops_body {
     }
 
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> $trait<DynamicDecimal<D, $int<B, Box<[$limb; $n]>>>>
-      for &DynamicDecimal<D, $int<B, Box<[$limb; $n]>>>
+    impl<D, B, const N: usize> $trait<DynamicDecimal<D, $int<B, Box<[$limb; N]>>>>
+      for &DynamicDecimal<D, $int<B, Box<[$limb; N]>>>
     where
-      $($where_clause)*
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, Box<[$limb; N]>>, $int<B, [$limb; N]>>,
     {
-      type Output = DynamicDecimal<D, $int<B, Box<[$limb; $n]>>>;
+      type Output = DynamicDecimal<D, $int<B, Box<[$limb; N]>>>;
 
       #[doc = $doc]
       #[inline]
       #[track_caller]
-      fn $method(self, rhs: DynamicDecimal<D, $int<B, Box<[$limb; $n]>>>) -> Self::Output {
-        let a = <$int<B, Box<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-        let b = <$int<B, Box<[$limb; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
+      fn $method(self, rhs: DynamicDecimal<D, $int<B, Box<[$limb; N]>>>) -> Self::Output {
+        let a = <$int<B, Box<[$limb; N]>> as ArrayInteger>::as_limbs(&self.coefficient);
+        let b = <$int<B, Box<[$limb; N]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
         let (limbs, scale) = match heap_parts!(
-          @binary $tier, $sign, $limb, $bits, $n,
-          $op, a, self.scale, b, rhs.scale,
-          DynamicDecimal::<D, $int<B, Box<[$limb; $n]>>>::DIGITS,
-          DynamicDecimal::<D, $int<B, Box<[$limb; $n]>>>::MAX_MAG
+          @binary $limb, $mod, $op,
+          DynamicDecimal::<D, $int<B, Box<[$limb; N]>>>::SIGNED,
+          a, self.scale, b, rhs.scale,
+          DynamicDecimal::<D, $int<B, Box<[$limb; N]>>>::DIGITS,
+          DynamicDecimal::<D, $int<B, Box<[$limb; N]>>>::MAX_SMALL,
+          DynamicDecimal::<D, $int<B, Box<[$limb; N]>>>::MAX_WIDE
         ) {
           Ok(parts) => parts,
           Err(err) => panic_op($op, err),
@@ -785,49 +641,53 @@ macro_rules! impl_box_ops_body {
     }
 
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> $trait<&DynamicDecimal<D, $int<B, Box<[$limb; $n]>>>>
-      for &DynamicDecimal<D, $int<B, Box<[$limb; $n]>>>
+    impl<D, B, const N: usize> $trait<&DynamicDecimal<D, $int<B, Box<[$limb; N]>>>>
+      for &DynamicDecimal<D, $int<B, Box<[$limb; N]>>>
     where
-      $($where_clause)*
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, Box<[$limb; N]>>, $int<B, [$limb; N]>>,
     {
-      type Output = DynamicDecimal<D, $int<B, Box<[$limb; $n]>>>;
+      type Output = DynamicDecimal<D, $int<B, Box<[$limb; N]>>>;
 
       #[doc = $doc]
       #[inline]
       #[track_caller]
-      fn $method(self, rhs: &DynamicDecimal<D, $int<B, Box<[$limb; $n]>>>) -> Self::Output {
-        let a = <$int<B, Box<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-        let b = <$int<B, Box<[$limb; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
+      fn $method(self, rhs: &DynamicDecimal<D, $int<B, Box<[$limb; N]>>>) -> Self::Output {
+        let a = <$int<B, Box<[$limb; N]>> as ArrayInteger>::as_limbs(&self.coefficient);
+        let b = <$int<B, Box<[$limb; N]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
         let (limbs, scale) = match heap_parts!(
-          @binary $tier, $sign, $limb, $bits, $n,
-          $op, a, self.scale, b, rhs.scale,
-          DynamicDecimal::<D, $int<B, Box<[$limb; $n]>>>::DIGITS,
-          DynamicDecimal::<D, $int<B, Box<[$limb; $n]>>>::MAX_MAG
+          @binary $limb, $mod, $op,
+          DynamicDecimal::<D, $int<B, Box<[$limb; N]>>>::SIGNED,
+          a, self.scale, b, rhs.scale,
+          DynamicDecimal::<D, $int<B, Box<[$limb; N]>>>::DIGITS,
+          DynamicDecimal::<D, $int<B, Box<[$limb; N]>>>::MAX_SMALL,
+          DynamicDecimal::<D, $int<B, Box<[$limb; N]>>>::MAX_WIDE
         ) {
           Ok(parts) => parts,
           Err(err) => panic_op($op, err),
         };
         DynamicDecimal::from_valid_parts(
-          <$int<B, Box<[$limb; $n]>> as FromLimbs>::from_limbs(limbs),
+          <$int<B, Box<[$limb; N]>> as FromLimbs>::from_limbs(limbs),
           scale,
         )
       }
     }
 
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> $assign_trait for DynamicDecimal<D, $int<B, Box<[$limb; $n]>>>
+    impl<D, B, const N: usize> $assign_trait for DynamicDecimal<D, $int<B, Box<[$limb; N]>>>
     where
-      $($where_clause)*
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, Box<[$limb; N]>>, $int<B, [$limb; N]>>,
     {
       #[doc = $doc]
       #[inline]
       #[track_caller]
       fn $assign_method(&mut self, rhs: Self) {
-        let a = <$int<B, Box<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-        let b = <$int<B, Box<[$limb; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
+        let a = <$int<B, Box<[$limb; N]>> as ArrayInteger>::as_limbs(&self.coefficient);
+        let b = <$int<B, Box<[$limb; N]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
         let (limbs, scale) = match heap_parts!(
-          @binary $tier, $sign, $limb, $bits, $n,
-          $op, a, self.scale, b, rhs.scale, Self::DIGITS, Self::MAX_MAG
+          @binary $limb, $mod, $op, Self::SIGNED, a, self.scale, b, rhs.scale,
+          Self::DIGITS, Self::MAX_SMALL, Self::MAX_WIDE
         ) {
           Ok(parts) => parts,
           Err(err) => panic_op($op, err),
@@ -837,20 +697,21 @@ macro_rules! impl_box_ops_body {
     }
 
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> $assign_trait<&DynamicDecimal<D, $int<B, Box<[$limb; $n]>>>>
-      for DynamicDecimal<D, $int<B, Box<[$limb; $n]>>>
+    impl<D, B, const N: usize> $assign_trait<&DynamicDecimal<D, $int<B, Box<[$limb; N]>>>>
+      for DynamicDecimal<D, $int<B, Box<[$limb; N]>>>
     where
-      $($where_clause)*
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, Box<[$limb; N]>>, $int<B, [$limb; N]>>,
     {
       #[doc = $doc]
       #[inline]
       #[track_caller]
       fn $assign_method(&mut self, rhs: &Self) {
-        let a = <$int<B, Box<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-        let b = <$int<B, Box<[$limb; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
+        let a = <$int<B, Box<[$limb; N]>> as ArrayInteger>::as_limbs(&self.coefficient);
+        let b = <$int<B, Box<[$limb; N]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
         let (limbs, scale) = match heap_parts!(
-          @binary $tier, $sign, $limb, $bits, $n,
-          $op, a, self.scale, b, rhs.scale, Self::DIGITS, Self::MAX_MAG
+          @binary $limb, $mod, $op, Self::SIGNED, a, self.scale, b, rhs.scale,
+          Self::DIGITS, Self::MAX_SMALL, Self::MAX_WIDE
         ) {
           Ok(parts) => parts,
           Err(err) => panic_op($op, err),
@@ -859,21 +720,19 @@ macro_rules! impl_box_ops_body {
       }
     }
   };
-  (
-    @neg [$cfg:meta], signed, $int:ident, $limb:ident, $mod:ident, $n:literal,
-    [$($where_clause:tt)*]
-  ) => {
+  (@neg [$cfg:meta], signed, $int:ident, $limb:ident, $mod:ident) => {
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> Neg for DynamicDecimal<D, $int<B, Box<[$limb; $n]>>>
+    impl<D, B, const N: usize> Neg for DynamicDecimal<D, $int<B, Box<[$limb; N]>>>
     where
-      $($where_clause)*
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, Box<[$limb; N]>>, $int<B, [$limb; N]>>,
     {
       type Output = Self;
 
       /// Reverses the sign while preserving `self.scale()`, reusing `self`'s `Box`.
       #[inline]
       fn neg(self) -> Self {
-        let limbs = <$int<B, Box<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
+        let limbs = <$int<B, Box<[$limb; N]>> as ArrayInteger>::as_limbs(&self.coefficient);
         let out = int::signed::$mod::neg(limbs);
         let scale = self.scale;
         self.reuse_valid_parts(out, scale)
@@ -881,28 +740,26 @@ macro_rules! impl_box_ops_body {
     }
 
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> Neg for &DynamicDecimal<D, $int<B, Box<[$limb; $n]>>>
+    impl<D, B, const N: usize> Neg for &DynamicDecimal<D, $int<B, Box<[$limb; N]>>>
     where
-      $($where_clause)*
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, Box<[$limb; N]>>, $int<B, [$limb; N]>>,
     {
-      type Output = DynamicDecimal<D, $int<B, Box<[$limb; $n]>>>;
+      type Output = DynamicDecimal<D, $int<B, Box<[$limb; N]>>>;
 
       /// Reverses the sign while preserving `self.scale()`, allocating a new `Box`.
       #[inline]
       fn neg(self) -> Self::Output {
-        let limbs = <$int<B, Box<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
+        let limbs = <$int<B, Box<[$limb; N]>> as ArrayInteger>::as_limbs(&self.coefficient);
         let out = int::signed::$mod::neg(limbs);
         DynamicDecimal::from_valid_parts(
-          <$int<B, Box<[$limb; $n]>> as FromLimbs>::from_limbs(out),
+          <$int<B, Box<[$limb; N]>> as FromLimbs>::from_limbs(out),
           self.scale,
         )
       }
     }
   };
-  (
-    @neg [$cfg:meta], unsigned, $_int:ident, $_limb:ident, $_mod:ident, $_n:literal,
-    [$($where_clause:tt)*]
-  ) => {};
+  (@neg [$cfg:meta], unsigned, $_int:ident, $_limb:ident, $_mod:ident) => {};
 }
 
 /// Emits operators for shared heap storages (`Rc`, `Arc`, `triomphe::Arc`): no compound
@@ -913,36 +770,34 @@ macro_rules! impl_box_ops_body {
   all(feature = "triomphe", target_has_atomic = "ptr")
 ))]
 macro_rules! impl_shared_ops_body {
-  (
-    $pointer:ident, [$cfg:meta], $sign:ident, $int:ident, $bits:literal, $limb:ident, $mod:ident,
-    $tier:ident, $n:literal, [$($where_clause:tt)*]
-  ) => {
+  ($pointer:ident, [$cfg:meta], $sign:ident, $int:ident, $limb:ident, $mod:ident) => {
     impl_shared_ops_body!(
-      @binary $pointer, [$cfg], $sign, $int, $bits, $limb, $tier, $n, [$($where_clause)*],
+      @binary $pointer, [$cfg], $int, $limb, $mod,
       Add, add, BinaryOp::Add,
       "Computes the exact sum `self + rhs` at `max(self.scale(), rhs.scale())` in a fresh allocation.\n\n# Panics\n\nPanics in every build if the exact aligned sum exceeds `DIGITS` coefficient digits, without allocating."
     );
     impl_shared_ops_body!(
-      @binary $pointer, [$cfg], $sign, $int, $bits, $limb, $tier, $n, [$($where_clause)*],
+      @binary $pointer, [$cfg], $int, $limb, $mod,
       Sub, sub, BinaryOp::Sub,
       "Computes the exact difference `self - rhs` at `max(self.scale(), rhs.scale())` in a fresh allocation.\n\n# Panics\n\nPanics in every build if the exact aligned difference is negative on an unsigned storage or exceeds `DIGITS` coefficient digits, without allocating."
     );
     impl_shared_ops_body!(
-      @binary $pointer, [$cfg], $sign, $int, $bits, $limb, $tier, $n, [$($where_clause)*],
+      @binary $pointer, [$cfg], $int, $limb, $mod,
       Mul, mul, BinaryOp::Mul,
       "Computes the exact product `self * rhs` at `self.scale() + rhs.scale()` in a fresh allocation.\n\n# Panics\n\nPanics in every build if `self.scale() + rhs.scale()` overflows `i32` or the exact product exceeds `DIGITS` coefficient digits, without allocating."
     );
     impl_shared_ops_body!(
-      @binary $pointer, [$cfg], $sign, $int, $bits, $limb, $tier, $n, [$($where_clause)*],
+      @binary $pointer, [$cfg], $int, $limb, $mod,
       Rem, rem, BinaryOp::Rem,
       "Computes the exact truncating remainder `self % rhs` at `max(self.scale(), rhs.scale())` in a fresh allocation.\n\n# Panics\n\nPanics in every build if `rhs` is zero, without allocating."
     );
-    impl_shared_ops_body!(@neg $pointer, [$cfg], $sign, $int, $limb, $mod, $n, [$($where_clause)*]);
+    impl_shared_ops_body!(@neg $pointer, [$cfg], $sign, $int, $limb, $mod);
 
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> Sum for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
+    impl<D, B, const N: usize> Sum for DynamicDecimal<D, $int<B, $pointer<[$limb; N]>>>
     where
-      $($where_clause)*
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>>,
     {
       /// Sums an iterator of owned values left to right into a fresh allocation, returning `0` at
       /// scale `0` for an empty iterator.
@@ -957,22 +812,20 @@ macro_rules! impl_shared_ops_body {
         let Some(first) = iter.next() else {
           return Self::zero();
         };
-        let (limbs, scale) = heap_parts!(
-          @fold $pointer, $int, $tier, $sign, $limb, $bits, $n,
-          first, iter, Self::DIGITS, Self::MAX_MAG
-        );
+        let (limbs, scale) = heap_parts!(@fold $pointer, $int, $limb, $mod, first, iter);
         Self::from_valid_parts(
-          <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(limbs),
+          <$int<B, $pointer<[$limb; N]>> as FromLimbs>::from_limbs(limbs),
           scale,
         )
       }
     }
 
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<'a, D, B> Sum<&'a DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>>
-      for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
+    impl<'a, D, B, const N: usize> Sum<&'a DynamicDecimal<D, $int<B, $pointer<[$limb; N]>>>>
+      for DynamicDecimal<D, $int<B, $pointer<[$limb; N]>>>
     where
-      $($where_clause)*
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>>,
     {
       /// Sums an iterator of references left to right into a fresh allocation, returning `0` at
       /// scale `0` for an empty iterator.
@@ -987,26 +840,23 @@ macro_rules! impl_shared_ops_body {
         let Some(first) = iter.next() else {
           return Self::zero();
         };
-        let (limbs, scale) = heap_parts!(
-          @fold $pointer, $int, $tier, $sign, $limb, $bits, $n,
-          first, iter, Self::DIGITS, Self::MAX_MAG
-        );
+        let (limbs, scale) = heap_parts!(@fold $pointer, $int, $limb, $mod, first, iter);
         Self::from_valid_parts(
-          <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(limbs),
+          <$int<B, $pointer<[$limb; N]>> as FromLimbs>::from_limbs(limbs),
           scale,
         )
       }
     }
   };
   (
-    @binary $pointer:ident, [$cfg:meta], $sign:ident, $int:ident, $bits:literal, $limb:ident,
-    $tier:ident, $n:literal, [$($where_clause:tt)*],
+    @binary $pointer:ident, [$cfg:meta], $int:ident, $limb:ident, $mod:ident,
     $trait:ident, $method:ident, $op:expr, $doc:literal
   ) => {
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> $trait for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
+    impl<D, B, const N: usize> $trait for DynamicDecimal<D, $int<B, $pointer<[$limb; N]>>>
     where
-      $($where_clause)*
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>>,
     {
       type Output = Self;
 
@@ -1014,27 +864,28 @@ macro_rules! impl_shared_ops_body {
       #[inline]
       #[track_caller]
       fn $method(self, rhs: Self) -> Self {
-        let a = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-        let b = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
+        let a = <$int<B, $pointer<[$limb; N]>> as ArrayInteger>::as_limbs(&self.coefficient);
+        let b = <$int<B, $pointer<[$limb; N]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
         let (limbs, scale) = match heap_parts!(
-          @binary $tier, $sign, $limb, $bits, $n,
-          $op, a, self.scale, b, rhs.scale, Self::DIGITS, Self::MAX_MAG
+          @binary $limb, $mod, $op, Self::SIGNED, a, self.scale, b, rhs.scale,
+          Self::DIGITS, Self::MAX_SMALL, Self::MAX_WIDE
         ) {
           Ok(parts) => parts,
           Err(err) => panic_op($op, err),
         };
         Self::from_valid_parts(
-          <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(limbs),
+          <$int<B, $pointer<[$limb; N]>> as FromLimbs>::from_limbs(limbs),
           scale,
         )
       }
     }
 
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> $trait<&DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>>
-      for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
+    impl<D, B, const N: usize> $trait<&DynamicDecimal<D, $int<B, $pointer<[$limb; N]>>>>
+      for DynamicDecimal<D, $int<B, $pointer<[$limb; N]>>>
     where
-      $($where_clause)*
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>>,
     {
       type Output = Self;
 
@@ -1042,164 +893,140 @@ macro_rules! impl_shared_ops_body {
       #[inline]
       #[track_caller]
       fn $method(self, rhs: &Self) -> Self {
-        let a = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-        let b = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
+        let a = <$int<B, $pointer<[$limb; N]>> as ArrayInteger>::as_limbs(&self.coefficient);
+        let b = <$int<B, $pointer<[$limb; N]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
         let (limbs, scale) = match heap_parts!(
-          @binary $tier, $sign, $limb, $bits, $n,
-          $op, a, self.scale, b, rhs.scale, Self::DIGITS, Self::MAX_MAG
+          @binary $limb, $mod, $op, Self::SIGNED, a, self.scale, b, rhs.scale,
+          Self::DIGITS, Self::MAX_SMALL, Self::MAX_WIDE
         ) {
           Ok(parts) => parts,
           Err(err) => panic_op($op, err),
         };
         Self::from_valid_parts(
-          <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(limbs),
+          <$int<B, $pointer<[$limb; N]>> as FromLimbs>::from_limbs(limbs),
           scale,
         )
       }
     }
 
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> $trait<DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>>
-      for &DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
+    impl<D, B, const N: usize> $trait<DynamicDecimal<D, $int<B, $pointer<[$limb; N]>>>>
+      for &DynamicDecimal<D, $int<B, $pointer<[$limb; N]>>>
     where
-      $($where_clause)*
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>>,
     {
-      type Output = DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>;
+      type Output = DynamicDecimal<D, $int<B, $pointer<[$limb; N]>>>;
 
       #[doc = $doc]
       #[inline]
       #[track_caller]
-      fn $method(self, rhs: DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>) -> Self::Output {
-        let a = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-        let b = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
+      fn $method(self, rhs: DynamicDecimal<D, $int<B, $pointer<[$limb; N]>>>) -> Self::Output {
+        let a = <$int<B, $pointer<[$limb; N]>> as ArrayInteger>::as_limbs(&self.coefficient);
+        let b = <$int<B, $pointer<[$limb; N]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
         let (limbs, scale) = match heap_parts!(
-          @binary $tier, $sign, $limb, $bits, $n,
-          $op, a, self.scale, b, rhs.scale,
-          DynamicDecimal::<D, $int<B, $pointer<[$limb; $n]>>>::DIGITS,
-          DynamicDecimal::<D, $int<B, $pointer<[$limb; $n]>>>::MAX_MAG
+          @binary $limb, $mod, $op,
+          DynamicDecimal::<D, $int<B, $pointer<[$limb; N]>>>::SIGNED,
+          a, self.scale, b, rhs.scale,
+          DynamicDecimal::<D, $int<B, $pointer<[$limb; N]>>>::DIGITS,
+          DynamicDecimal::<D, $int<B, $pointer<[$limb; N]>>>::MAX_SMALL,
+          DynamicDecimal::<D, $int<B, $pointer<[$limb; N]>>>::MAX_WIDE
         ) {
           Ok(parts) => parts,
           Err(err) => panic_op($op, err),
         };
         DynamicDecimal::from_valid_parts(
-          <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(limbs),
+          <$int<B, $pointer<[$limb; N]>> as FromLimbs>::from_limbs(limbs),
           scale,
         )
       }
     }
 
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> $trait<&DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>>
-      for &DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
+    impl<D, B, const N: usize> $trait<&DynamicDecimal<D, $int<B, $pointer<[$limb; N]>>>>
+      for &DynamicDecimal<D, $int<B, $pointer<[$limb; N]>>>
     where
-      $($where_clause)*
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>>,
     {
-      type Output = DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>;
+      type Output = DynamicDecimal<D, $int<B, $pointer<[$limb; N]>>>;
 
       #[doc = $doc]
       #[inline]
       #[track_caller]
-      fn $method(self, rhs: &DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>) -> Self::Output {
-        let a = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-        let b = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
+      fn $method(self, rhs: &DynamicDecimal<D, $int<B, $pointer<[$limb; N]>>>) -> Self::Output {
+        let a = <$int<B, $pointer<[$limb; N]>> as ArrayInteger>::as_limbs(&self.coefficient);
+        let b = <$int<B, $pointer<[$limb; N]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
         let (limbs, scale) = match heap_parts!(
-          @binary $tier, $sign, $limb, $bits, $n,
-          $op, a, self.scale, b, rhs.scale,
-          DynamicDecimal::<D, $int<B, $pointer<[$limb; $n]>>>::DIGITS,
-          DynamicDecimal::<D, $int<B, $pointer<[$limb; $n]>>>::MAX_MAG
+          @binary $limb, $mod, $op,
+          DynamicDecimal::<D, $int<B, $pointer<[$limb; N]>>>::SIGNED,
+          a, self.scale, b, rhs.scale,
+          DynamicDecimal::<D, $int<B, $pointer<[$limb; N]>>>::DIGITS,
+          DynamicDecimal::<D, $int<B, $pointer<[$limb; N]>>>::MAX_SMALL,
+          DynamicDecimal::<D, $int<B, $pointer<[$limb; N]>>>::MAX_WIDE
         ) {
           Ok(parts) => parts,
           Err(err) => panic_op($op, err),
         };
         DynamicDecimal::from_valid_parts(
-          <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(limbs),
+          <$int<B, $pointer<[$limb; N]>> as FromLimbs>::from_limbs(limbs),
           scale,
         )
       }
     }
   };
-  (
-    @neg $pointer:ident, [$cfg:meta], signed, $int:ident, $limb:ident, $mod:ident, $n:literal,
-    [$($where_clause:tt)*]
-  ) => {
+  (@neg $pointer:ident, [$cfg:meta], signed, $int:ident, $limb:ident, $mod:ident) => {
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> Neg for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
+    impl<D, B, const N: usize> Neg for DynamicDecimal<D, $int<B, $pointer<[$limb; N]>>>
     where
-      $($where_clause)*
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>>,
     {
       type Output = Self;
 
       /// Reverses the sign while preserving `self.scale()` in a fresh allocation.
       #[inline]
       fn neg(self) -> Self {
-        let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
+        let limbs = <$int<B, $pointer<[$limb; N]>> as ArrayInteger>::as_limbs(&self.coefficient);
         let out = int::signed::$mod::neg(limbs);
         Self::from_valid_parts(
-          <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(out),
+          <$int<B, $pointer<[$limb; N]>> as FromLimbs>::from_limbs(out),
           self.scale,
         )
       }
     }
 
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> Neg for &DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
+    impl<D, B, const N: usize> Neg for &DynamicDecimal<D, $int<B, $pointer<[$limb; N]>>>
     where
-      $($where_clause)*
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>>,
     {
-      type Output = DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>;
+      type Output = DynamicDecimal<D, $int<B, $pointer<[$limb; N]>>>;
 
       /// Reverses the sign while preserving `self.scale()` in a fresh allocation.
       #[inline]
       fn neg(self) -> Self::Output {
-        let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
+        let limbs = <$int<B, $pointer<[$limb; N]>> as ArrayInteger>::as_limbs(&self.coefficient);
         let out = int::signed::$mod::neg(limbs);
         DynamicDecimal::from_valid_parts(
-          <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(out),
+          <$int<B, $pointer<[$limb; N]>> as FromLimbs>::from_limbs(out),
           self.scale,
         )
       }
     }
   };
-  (
-    @neg $_pointer:ident, [$cfg:meta], unsigned, $_int:ident, $_limb:ident, $_mod:ident, $_n:literal,
-    [$($where_clause:tt)*]
-  ) => {};
+  (@neg $_pointer:ident, [$cfg:meta], unsigned, $_int:ident, $_limb:ident, $_mod:ident) => {};
 }
 
 #[cfg(any(feature = "std", feature = "alloc"))]
 macro_rules! impl_box_ops {
   (
     $_pointer:ident, [$cfg:meta];
-    $(
-      $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
-      $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
-    )+
+    $($sign:ident, $int:ident, $limb:ident, $mod:ident;)+
   ) => {$(
-    impl_box_ops!(
-      @row [$cfg], $bound, $sign, $int, $bits, $limb, $mod, $tier, $n, $cap
-    );
+    impl_box_ops_body!([$cfg], $sign, $int, $limb, $mod);
   )+};
-  (
-    @row [$cfg:meta], layout, $sign:ident, $int:ident, $bits:literal, $limb:ident, $mod:ident,
-    $tier:ident, $n:literal, $cap:ident
-  ) => {
-    impl_box_ops_body!(
-      [$cfg], $sign, $int, $bits, $limb, $mod, $tier, $n,
-      [B: FillsRepr<[$limb; $n]>, (D, U0): Layout<$int<B, Box<[$limb; $n]>>>]
-    );
-  };
-  (
-    @row [$cfg:meta], cap, $sign:ident, $int:ident, $bits:literal, $limb:ident, $mod:ident,
-    $tier:ident, $n:literal, $cap:ident
-  ) => {
-    impl_box_ops_body!(
-      [$cfg], $sign, $int, $bits, $limb, $mod, $tier, $n,
-      [
-        B: FillsRepr<[$limb; $n]>,
-        D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>
-      ]
-    );
-  };
 }
 
 #[cfg(any(
@@ -1210,53 +1037,27 @@ macro_rules! impl_box_ops {
 macro_rules! impl_shared_ops {
   (
     $pointer:ident, [$cfg:meta];
-    $(
-      $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
-      $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
-    )+
+    $($sign:ident, $int:ident, $limb:ident, $mod:ident;)+
   ) => {$(
-    impl_shared_ops!(
-      @row $pointer, [$cfg], $bound, $sign, $int, $bits, $limb, $mod, $tier, $n, $cap
-    );
+    impl_shared_ops_body!($pointer, [$cfg], $sign, $int, $limb, $mod);
   )+};
-  (
-    @row $pointer:ident, [$cfg:meta], layout, $sign:ident, $int:ident, $bits:literal, $limb:ident,
-    $mod:ident, $tier:ident, $n:literal, $cap:ident
-  ) => {
-    impl_shared_ops_body!(
-      $pointer, [$cfg], $sign, $int, $bits, $limb, $mod, $tier, $n,
-      [B: FillsRepr<[$limb; $n]>, (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>]
-    );
-  };
-  (
-    @row $pointer:ident, [$cfg:meta], cap, $sign:ident, $int:ident, $bits:literal, $limb:ident,
-    $mod:ident, $tier:ident, $n:literal, $cap:ident
-  ) => {
-    impl_shared_ops_body!(
-      $pointer, [$cfg], $sign, $int, $bits, $limb, $mod, $tier, $n,
-      [
-        B: FillsRepr<[$limb; $n]>,
-        D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>
-      ]
-    );
-  };
 }
 
 dynamic_rows!(@natives impl_native_ops);
 dynamic_array_shapes!(impl_array_ops);
 
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_box_ops, Box, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_box_ops, Box, [any(feature = "std", feature = "alloc")];);
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_shared_ops, Rc, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_shared_ops, Rc, [any(feature = "std", feature = "alloc")];);
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_shared_ops,
+dynamic_array_shapes!(
+  impl_shared_ops,
   Arc, [all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr")];
 );
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_shared_ops,
+dynamic_array_shapes!(
+  impl_shared_ops,
   TriompheArc, [all(feature = "triomphe", target_has_atomic = "ptr")];
 );
 

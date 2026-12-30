@@ -7,31 +7,22 @@ use std::{boxed::Box, rc::Rc};
 
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
-use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
+use typenum::{U0, Unsigned};
 
 use super::{
   DynamicDecimal, DynamicDecimalError, VariableScale,
   digits::count_digits_b64,
   round::cut_b64,
   rows::{RowDigits, dynamic_array_shapes, dynamic_rows, row_op},
-  storage::{
-    load_signed_u32_small, load_signed_u64_small, load_small_u32, load_small_u64,
-    load_unsigned_u32_small, load_unsigned_u64_small,
-  },
+  storage::{load_small_u32, load_small_u64},
   words::{lend_words_b32, lend_words_b64, lend_words_u128},
 };
-#[cfg(any(
-  feature = "std",
-  feature = "alloc",
-  all(feature = "triomphe", target_has_atomic = "ptr")
-))]
-use crate::integer::ArrayInteger;
 use crate::{
   Decimal, Int, Scaled, Uint,
   decimal::rounded,
   int,
   layout::{InlineCore, Layout, LayoutDigits, Storage, StorageCore, Token},
-  width::{Canonical, FillsRepr},
+  width::FillsRepr,
 };
 
 /// Reads `(negative, magnitude_16, scale)` from a fixed [`Decimal`].
@@ -412,153 +403,29 @@ macro_rules! impl_array_fixed {
 macro_rules! impl_heap_fixed {
   (
     $pointer:ident, [$cfg:meta];
-    $(
-      $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
-      $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
-    )+
+    $($_sign:ident, $int:ident, $limb:ident, $mod:ident;)+
   ) => {$(
-    impl_heap_fixed!(@row $pointer, [$cfg], $bound, $sign, $int, $bits, $limb, $tier, $n, $cap);
+    impl_fixed_fixed!(
+      #[cfg_attr(docsrs, doc(cfg($cfg)))]
+      heap, $int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>, $limb, $mod
+    );
   )+};
-  (
-    @row $pointer:ident, [$cfg:meta], layout, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
-    {
-      impl_heap_fixed!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
-    }
-  };
-  (
-    @row $pointer:ident, [$cfg:meta], cap, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      impl_heap_fixed!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
-    }
-  };
-  (
-    @body $pointer:ident, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal
-  ) => {
-    /// Converts a fixed [`Decimal`] into `Self` without rounding, preserving scale `F`
-    /// (including for zeros).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::Negative`] or [`DynamicDecimalError::OutOfRange`] without
-    /// allocating.
-    #[inline]
-    pub fn from_decimal<I, F, S>(x: &Decimal<I, F, S>) -> Result<Self, DynamicDecimalError>
-    where
-      S: Storage,
-      (I, F): Layout<S>,
-    {
-      import_from_decimal(x)
-    }
-
-    /// Converts `self` into a fixed [`Decimal`] at scale `F` without rounding.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::Negative`], [`DynamicDecimalError::OutOfRange`], or
-    /// [`DynamicDecimalError::Inexact`].
-    #[inline]
-    pub fn to_decimal<I, F, S>(&self) -> Result<Decimal<I, F, S>, DynamicDecimalError>
-    where
-      S: Storage,
-      (I, F): Layout<S>,
-    {
-      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      impl_heap_fixed!(
-        @lend $tier, $sign, $limb, $bits, $n, limbs,
-        |sign, words| export_to_decimal(sign, words, self.scale)
-      )
-    }
-
-    /// Converts a [`Scaled`] fixed decimal into `Self` at `x.scale()` without rounding.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::Negative`], [`DynamicDecimalError::OutOfRange`], or
-    /// [`DynamicDecimalError::Inexact`] without allocating.
-    #[inline]
-    pub fn from_scaled<I, F, S>(
-      x: &Scaled<Decimal<I, F, S>>,
-    ) -> Result<Self, DynamicDecimalError>
-    where
-      S: Storage,
-      (I, F): Layout<S>,
-    {
-      import_from_scaled(x)
-    }
-
-    /// Converts `self` into a [`Scaled`] fixed decimal, preserving `self.scale()` as the
-    /// presentation scale and requiring exact representation at `F`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::ScaleOutOfRange`], [`DynamicDecimalError::Negative`],
-    /// [`DynamicDecimalError::OutOfRange`], or [`DynamicDecimalError::Inexact`].
-    #[inline]
-    pub fn to_scaled<I, F, S>(&self) -> Result<Scaled<Decimal<I, F, S>>, DynamicDecimalError>
-    where
-      S: Storage,
-      (I, F): Layout<S>,
-    {
-      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      impl_heap_fixed!(
-        @lend $tier, $sign, $limb, $bits, $n, limbs,
-        |sign, words| export_to_scaled(sign, words, self.scale)
-      )
-    }
-  };
-  (@lend small, signed, u32, $bits:literal, $_n:literal, $limbs:expr, $f:expr) => {{
-    let (neg, mag) = load_signed_u32_small($limbs, $bits);
-    lend_words_u128(neg, mag, $f)
-  }};
-  (@lend small, unsigned, u32, $_bits:literal, $_n:literal, $limbs:expr, $f:expr) => {{
-    let (neg, mag) = load_unsigned_u32_small($limbs);
-    lend_words_u128(neg, mag, $f)
-  }};
-  (@lend small, signed, u64, $bits:literal, $_n:literal, $limbs:expr, $f:expr) => {{
-    let (neg, mag) = load_signed_u64_small($limbs, $bits);
-    lend_words_u128(neg, mag, $f)
-  }};
-  (@lend small, unsigned, u64, $_bits:literal, $_n:literal, $limbs:expr, $f:expr) => {{
-    let (neg, mag) = load_unsigned_u64_small($limbs);
-    lend_words_u128(neg, mag, $f)
-  }};
-  (@lend wide, $sign:ident, u32, $_bits:literal, $n:literal, $limbs:expr, $f:expr) => {
-    lend_words_b32::<$n, _>(row_op!(@is_signed $sign), $limbs, $f)
-  };
-  (@lend wide, $sign:ident, u64, $_bits:literal, $n:literal, $limbs:expr, $f:expr) => {
-    lend_words_b64::<$n, _>(row_op!(@is_signed $sign), $limbs, $f)
-  };
 }
 
 dynamic_rows!(@natives impl_native_fixed);
 dynamic_array_shapes!(impl_array_fixed);
 
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_fixed, Box, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_fixed, Box, [any(feature = "std", feature = "alloc")];);
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_fixed, Rc, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_fixed, Rc, [any(feature = "std", feature = "alloc")];);
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_fixed,
+dynamic_array_shapes!(
+  impl_heap_fixed,
   Arc, [all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr")];
 );
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_fixed,
+dynamic_array_shapes!(
+  impl_heap_fixed,
   TriompheArc, [all(feature = "triomphe", target_has_atomic = "ptr")];
 );

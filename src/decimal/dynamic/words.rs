@@ -7,28 +7,17 @@ use std::{boxed::Box, rc::Rc};
 
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
-use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
+use typenum::{U0, Unsigned};
 
 use super::{
   DynamicDecimal, DynamicDecimalError,
   rows::{RowDigits, dynamic_array_shapes, dynamic_rows, row_op},
   storage::{
-    finish_b32, finish_b64, finish_u128, load_signed_u32_small, load_signed_u64_small,
-    load_small_u32, load_small_u64, load_unsigned_u32_small, load_unsigned_u64_small, pack_b32,
-    pack_b64, pack_u32_small, pack_u64_small,
+    finish_b32, finish_b64, finish_u128, load_small_u32, load_small_u64, pack_b32, pack_b64,
+    pack_u32_small, pack_u64_small,
   },
 };
-#[cfg(any(
-  feature = "std",
-  feature = "alloc",
-  all(feature = "triomphe", target_has_atomic = "ptr")
-))]
-use crate::integer::{ArrayInteger, FromLimbs};
-use crate::{
-  Int, Uint, int,
-  layout::Layout,
-  width::{Canonical, FillsRepr},
-};
+use crate::{Int, Uint, int, layout::Layout, width::FillsRepr};
 
 /// Returns the minimal prefix length of `magnitude` with all trailing zero words trimmed.
 #[inline]
@@ -521,174 +510,29 @@ macro_rules! impl_array_words {
 macro_rules! impl_heap_words {
   (
     $pointer:ident, [$cfg:meta];
-    $(
-      $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
-      $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
-    )+
+    $($_sign:ident, $int:ident, $limb:ident, $mod:ident;)+
   ) => {$(
-    impl_heap_words!(@row $pointer, [$cfg], $bound, $sign, $int, $bits, $limb, $tier, $n, $cap);
+    impl_fixed_words!(
+      #[cfg_attr(docsrs, doc(cfg($cfg)))]
+      [], heap, $int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>, $limb, $mod
+    );
   )+};
-  (
-    @row $pointer:ident, [$cfg:meta], layout, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
-    {
-      impl_heap_words!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
-    }
-  };
-  (
-    @row $pointer:ident, [$cfg:meta], cap, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      impl_heap_words!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
-    }
-  };
-  (
-    @body $pointer:ident, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal
-  ) => {
-    /// Builds a dynamic decimal from a sign flag, unsigned little-endian `u64` magnitude words,
-    /// and a decimal `scale`, allocating only on success.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::Negative`] or [`DynamicDecimalError::OutOfRange`] without
-    /// allocating.
-    #[inline]
-    pub fn from_words_le(
-      negative: bool,
-      magnitude: &[u64],
-      scale: i32,
-    ) -> Result<Self, DynamicDecimalError> {
-      let (limbs, checked_scale) = impl_heap_words!(
-        @unpack $tier, $sign, $limb, $n, negative, magnitude, scale, Self::MAX_MAG
-      )?;
-      Ok(Self::from_valid_parts(
-        <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(limbs),
-        checked_scale,
-      ))
-    }
-
-    /// Returns the minimal number of little-endian `u64` words needed to hold `|coefficient|`.
-    ///
-    /// Zero requires `0` words.
-    #[must_use]
-    #[inline]
-    pub fn magnitude_len(&self) -> usize {
-      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      impl_heap_words!(@mag_len $tier, $sign, $limb, $bits, $n, limbs)
-    }
-
-    /// Copies the minimal little-endian `u64` words of `|coefficient|` into `words`, returning
-    /// the number of words written without touching any trailing elements of `words`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::BufferTooSmall`] without modifying `words` if
-    /// `words.len() < self.magnitude_len()`.
-    #[inline]
-    pub fn copy_magnitude_to(&self, words: &mut [u64]) -> Result<usize, DynamicDecimalError> {
-      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      impl_heap_words!(@copy_mag $tier, $sign, $limb, $bits, $n, limbs, words)
-    }
-  };
-  (
-    @unpack small, $sign:ident, u32, $n:literal, $neg:expr, $mag:expr, $scale:expr, $max_mag:expr
-  ) => {
-    match unpack_words_u128($neg, $mag, $scale, row_op!(@is_signed $sign), $max_mag) {
-      Ok((neg, mag, checked_scale)) => Ok((pack_u32_small::<$n>(neg, mag), checked_scale)),
-      Err(err) => Err(err),
-    }
-  };
-  (
-    @unpack small, $sign:ident, u64, $n:literal, $neg:expr, $mag:expr, $scale:expr, $max_mag:expr
-  ) => {
-    match unpack_words_u128($neg, $mag, $scale, row_op!(@is_signed $sign), $max_mag) {
-      Ok((neg, mag, checked_scale)) => Ok((pack_u64_small::<$n>(neg, mag), checked_scale)),
-      Err(err) => Err(err),
-    }
-  };
-  (
-    @unpack wide, $sign:ident, u32, $n:literal, $neg:expr, $mag:expr, $scale:expr, $max_mag:expr
-  ) => {
-    unpack_words_b32::<$n>($neg, $mag, $scale, row_op!(@is_signed $sign), &$max_mag)
-  };
-  (
-    @unpack wide, $sign:ident, u64, $n:literal, $neg:expr, $mag:expr, $scale:expr, $max_mag:expr
-  ) => {
-    unpack_words_b64::<$n>($neg, $mag, $scale, row_op!(@is_signed $sign), &$max_mag)
-  };
-  (@mag_len small, signed, u32, $bits:literal, $_n:literal, $limbs:expr) => {{
-    let (_, mag) = load_signed_u32_small($limbs, $bits);
-    mag_len_u128(mag)
-  }};
-  (@mag_len small, unsigned, u32, $_bits:literal, $_n:literal, $limbs:expr) => {{
-    let (_, mag) = load_unsigned_u32_small($limbs);
-    mag_len_u128(mag)
-  }};
-  (@mag_len small, signed, u64, $bits:literal, $_n:literal, $limbs:expr) => {{
-    let (_, mag) = load_signed_u64_small($limbs, $bits);
-    mag_len_u128(mag)
-  }};
-  (@mag_len small, unsigned, u64, $_bits:literal, $_n:literal, $limbs:expr) => {{
-    let (_, mag) = load_unsigned_u64_small($limbs);
-    mag_len_u128(mag)
-  }};
-  (@mag_len wide, $sign:ident, u32, $_bits:literal, $n:literal, $limbs:expr) => {
-    mag_len_b32::<$n>(row_op!(@is_signed $sign), $limbs)
-  };
-  (@mag_len wide, $sign:ident, u64, $_bits:literal, $n:literal, $limbs:expr) => {
-    mag_len_b64::<$n>(row_op!(@is_signed $sign), $limbs)
-  };
-  (@copy_mag small, signed, u32, $bits:literal, $_n:literal, $limbs:expr, $words:expr) => {{
-    let (_, mag) = load_signed_u32_small($limbs, $bits);
-    copy_mag_u128(mag, $words)
-  }};
-  (@copy_mag small, unsigned, u32, $_bits:literal, $_n:literal, $limbs:expr, $words:expr) => {{
-    let (_, mag) = load_unsigned_u32_small($limbs);
-    copy_mag_u128(mag, $words)
-  }};
-  (@copy_mag small, signed, u64, $bits:literal, $_n:literal, $limbs:expr, $words:expr) => {{
-    let (_, mag) = load_signed_u64_small($limbs, $bits);
-    copy_mag_u128(mag, $words)
-  }};
-  (@copy_mag small, unsigned, u64, $_bits:literal, $_n:literal, $limbs:expr, $words:expr) => {{
-    let (_, mag) = load_unsigned_u64_small($limbs);
-    copy_mag_u128(mag, $words)
-  }};
-  (@copy_mag wide, $sign:ident, u32, $_bits:literal, $n:literal, $limbs:expr, $words:expr) => {
-    copy_mag_b32::<$n>(row_op!(@is_signed $sign), $limbs, $words)
-  };
-  (@copy_mag wide, $sign:ident, u64, $_bits:literal, $n:literal, $limbs:expr, $words:expr) => {
-    copy_mag_b64::<$n>(row_op!(@is_signed $sign), $limbs, $words)
-  };
 }
 
 dynamic_rows!(@natives impl_native_words);
 dynamic_array_shapes!(impl_array_words);
 
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_words, Box, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_words, Box, [any(feature = "std", feature = "alloc")];);
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_words, Rc, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_words, Rc, [any(feature = "std", feature = "alloc")];);
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_words,
+dynamic_array_shapes!(
+  impl_heap_words,
   Arc, [all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr")];
 );
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_words,
+dynamic_array_shapes!(
+  impl_heap_words,
   TriompheArc, [all(feature = "triomphe", target_has_atomic = "ptr")];
 );

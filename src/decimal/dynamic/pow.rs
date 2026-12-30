@@ -8,28 +8,17 @@ use std::{boxed::Box, rc::Rc};
 
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
-use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
+use typenum::{U0, Unsigned};
 
 use super::{
   DynamicDecimal, DynamicDecimalError,
   rows::{RowDigits, dynamic_array_shapes, dynamic_rows, row_op},
   storage::{
-    finish_b32, finish_b64, finish_u128, load_signed_u32_small, load_signed_u64_small,
-    load_small_u32, load_small_u64, load_unsigned_u32_small, load_unsigned_u64_small, pack_b32,
-    pack_b64, pack_u32_small, pack_u64_small, unit_u32, unit_u64,
+    finish_b32, finish_b64, finish_u128, load_small_u32, load_small_u64, pack_b32, pack_b64,
+    pack_u32_small, pack_u64_small, unit_u32, unit_u64,
   },
 };
-#[cfg(any(
-  feature = "std",
-  feature = "alloc",
-  all(feature = "triomphe", target_has_atomic = "ptr")
-))]
-use crate::integer::{ArrayInteger, FromLimbs};
-use crate::{
-  Int, Uint, int,
-  layout::Layout,
-  width::{Canonical, FillsRepr},
-};
+use crate::{Int, Uint, int, layout::Layout, width::FillsRepr};
 
 /// Exact nonnegative integer power for `u128`-backed storages.
 #[inline]
@@ -362,137 +351,29 @@ macro_rules! impl_array_pow {
 macro_rules! impl_heap_pow {
   (
     $pointer:ident, [$cfg:meta];
-    $(
-      $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
-      $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
-    )+
+    $($_sign:ident, $int:ident, $limb:ident, $mod:ident;)+
   ) => {$(
-    impl_heap_pow!(@row $pointer, [$cfg], $bound, $sign, $int, $bits, $limb, $tier, $n, $cap);
+    impl_fixed_pow!(
+      #[cfg_attr(docsrs, doc(cfg($cfg)))]
+      [], heap, $int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>, $limb, $mod
+    );
   )+};
-  (
-    @row $pointer:ident, [$cfg:meta], layout, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
-    {
-      impl_heap_pow!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
-    }
-  };
-  (
-    @row $pointer:ident, [$cfg:meta], cap, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      impl_heap_pow!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
-    }
-  };
-  (
-    @body $pointer:ident, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal
-  ) => {
-    /// Raises `self` to a nonnegative integer `exponent`, allocating only on success.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::ScaleOutOfRange`] or [`DynamicDecimalError::OutOfRange`]
-    /// without allocating.
-    #[inline]
-    pub fn try_pow(&self, exponent: u32) -> Result<Self, DynamicDecimalError> {
-      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      let (out, out_scale) = impl_heap_pow!(
-        @power $tier, $sign, $limb, $bits, $n,
-        limbs, self.scale, exponent, Self::MAX_MAG
-      )?;
-      Ok(Self::from_valid_parts(
-        <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(out),
-        out_scale,
-      ))
-    }
-
-    /// Returns `Some(self^exponent)` or `None` if exact exponentiation fails.
-    #[must_use]
-    #[inline]
-    pub fn checked_pow(&self, exponent: u32) -> Option<Self> {
-      self.try_pow(exponent).ok()
-    }
-  };
-  (
-    @power small, signed, u32, $bits:literal, $n:literal,
-    $limbs:expr, $scale:expr, $exp:expr, $max_mag:expr
-  ) => {{
-    let (neg, mag) = load_signed_u32_small($limbs, $bits);
-    match power_u128(neg, mag, $scale, $exp, true, $max_mag) {
-      Ok((out_neg, out_mag, out_scale)) => Ok((pack_u32_small::<$n>(out_neg, out_mag), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @power small, unsigned, u32, $_bits:literal, $n:literal,
-    $limbs:expr, $scale:expr, $exp:expr, $max_mag:expr
-  ) => {{
-    let (neg, mag) = load_unsigned_u32_small($limbs);
-    match power_u128(neg, mag, $scale, $exp, false, $max_mag) {
-      Ok((out_neg, out_mag, out_scale)) => Ok((pack_u32_small::<$n>(out_neg, out_mag), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @power small, signed, u64, $bits:literal, $n:literal,
-    $limbs:expr, $scale:expr, $exp:expr, $max_mag:expr
-  ) => {{
-    let (neg, mag) = load_signed_u64_small($limbs, $bits);
-    match power_u128(neg, mag, $scale, $exp, true, $max_mag) {
-      Ok((out_neg, out_mag, out_scale)) => Ok((pack_u64_small::<$n>(out_neg, out_mag), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @power small, unsigned, u64, $_bits:literal, $n:literal,
-    $limbs:expr, $scale:expr, $exp:expr, $max_mag:expr
-  ) => {{
-    let (neg, mag) = load_unsigned_u64_small($limbs);
-    match power_u128(neg, mag, $scale, $exp, false, $max_mag) {
-      Ok((out_neg, out_mag, out_scale)) => Ok((pack_u64_small::<$n>(out_neg, out_mag), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @power wide, $sign:ident, u32, $_bits:literal, $n:literal,
-    $limbs:expr, $scale:expr, $exp:expr, $max_mag:expr
-  ) => {
-    power_b32::<$n>(row_op!(@is_signed $sign), $limbs, $scale, $exp, &$max_mag)
-  };
-  (
-    @power wide, $sign:ident, u64, $_bits:literal, $n:literal,
-    $limbs:expr, $scale:expr, $exp:expr, $max_mag:expr
-  ) => {
-    power_b64::<$n>(row_op!(@is_signed $sign), $limbs, $scale, $exp, &$max_mag)
-  };
 }
 
 dynamic_rows!(@natives impl_native_pow);
 dynamic_array_shapes!(impl_array_pow);
 
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_pow, Box, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_pow, Box, [any(feature = "std", feature = "alloc")];);
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_pow, Rc, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_pow, Rc, [any(feature = "std", feature = "alloc")];);
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_pow,
+dynamic_array_shapes!(
+  impl_heap_pow,
   Arc, [all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr")];
 );
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_pow,
+dynamic_array_shapes!(
+  impl_heap_pow,
   TriompheArc, [all(feature = "triomphe", target_has_atomic = "ptr")];
 );

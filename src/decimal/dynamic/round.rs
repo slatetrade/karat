@@ -12,7 +12,7 @@ use std::{boxed::Box, rc::Rc};
 
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
-use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
+use typenum::{U0, Unsigned};
 
 use super::{
   DynamicDecimal, DynamicDecimalError,
@@ -21,23 +21,11 @@ use super::{
   },
   rows::{RowDigits, dynamic_array_shapes, dynamic_rows, row_op},
   storage::{
-    finish_b32, finish_b64, finish_u128, load_signed_u32_small, load_signed_u64_small,
-    load_small_u32, load_small_u64, load_unsigned_u32_small, load_unsigned_u64_small, pack_b32,
-    pack_b64, pack_u32_small, pack_u64_small, unit_u32, unit_u64,
+    finish_b32, finish_b64, finish_u128, load_small_u32, load_small_u64, pack_b32, pack_b64,
+    pack_u32_small, pack_u64_small, unit_u32, unit_u64,
   },
 };
-#[cfg(any(
-  feature = "std",
-  feature = "alloc",
-  all(feature = "triomphe", target_has_atomic = "ptr")
-))]
-use crate::integer::{ArrayInteger, FromLimbs};
-use crate::{
-  Int, RoundingMode, Uint, int,
-  layout::Layout,
-  rounding,
-  width::{Canonical, FillsRepr},
-};
+use crate::{Int, RoundingMode, Uint, int, layout::Layout, rounding, width::FillsRepr};
 
 /// Drops `drop > 0` trailing decimal places from a nonzero `u128` magnitude.
 ///
@@ -939,279 +927,29 @@ macro_rules! impl_array_round {
 macro_rules! impl_heap_round {
   (
     $pointer:ident, [$cfg:meta];
-    $(
-      $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
-      $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
-    )+
+    $($_sign:ident, $int:ident, $limb:ident, $mod:ident;)+
   ) => {$(
-    impl_heap_round!(@row $pointer, [$cfg], $bound, $sign, $int, $bits, $limb, $tier, $n, $cap);
+    impl_fixed_round!(
+      #[cfg_attr(docsrs, doc(cfg($cfg)))]
+      [], heap, $int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>, $limb, $mod
+    );
   )+};
-  (
-    @row $pointer:ident, [$cfg:meta], layout, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $_cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
-    {
-      impl_heap_round!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
-    }
-  };
-  (
-    @row $pointer:ident, [$cfg:meta], cap, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      impl_heap_round!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n);
-    }
-  };
-  (
-    @body $pointer:ident, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal
-  ) => {
-    /// Changes the scale to `scale` without rounding, allocating only on success.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::Inexact`] or [`DynamicDecimalError::OutOfRange`] without
-    /// allocating.
-    #[inline]
-    pub fn rescale_exact(&self, scale: i32) -> Result<Self, DynamicDecimalError> {
-      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      let (out, out_scale) = impl_heap_round!(
-        @shift $tier, $sign, $limb, $bits, $n,
-        limbs, self.scale, scale as i64, None, Self::DIGITS, Self::MAX_MAG
-      )?;
-      Ok(Self::from_valid_parts(
-        <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(out),
-        out_scale,
-      ))
-    }
-
-    /// Changes the scale to `scale`, rounding once under `mode` when reducing scale, allocating
-    /// only on success.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::OutOfRange`] without allocating if raising the scale
-    /// exceeds `DIGITS`.
-    #[inline]
-    pub fn rescale(&self, scale: i32, mode: RoundingMode) -> Result<Self, DynamicDecimalError> {
-      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      let (out, out_scale) = impl_heap_round!(
-        @shift $tier, $sign, $limb, $bits, $n,
-        limbs, self.scale, scale as i64, Some(mode), Self::DIGITS, Self::MAX_MAG
-      )?;
-      Ok(Self::from_valid_parts(
-        <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(out),
-        out_scale,
-      ))
-    }
-
-    /// Rounds to an integer at scale `0` under `mode`, allocating only on success.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::OutOfRange`] without allocating if expanding from a
-    /// negative scale exceeds `DIGITS`.
-    #[inline]
-    pub fn round_integer(&self, mode: RoundingMode) -> Result<Self, DynamicDecimalError> {
-      self.rescale(0, mode)
-    }
-
-    /// Rounds to at most `places` decimal places under `mode` without padding shorter scales.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError`] only on an internal scale check failure.
-    #[inline]
-    pub fn round_dp(&self, places: u32, mode: RoundingMode) -> Result<Self, DynamicDecimalError> {
-      self.rescale(dp_target(self.scale, places), mode)
-    }
-
-    /// Rounds a nonzero coefficient to at most `digits` total coefficient digits under `mode`,
-    /// allocating only on success.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::ScaleOutOfRange`] without allocating if reducing the scale
-    /// falls below `i32::MIN`.
-    #[inline]
-    pub fn round_significant(
-      &self,
-      digits: NonZeroU32,
-      mode: RoundingMode,
-    ) -> Result<Self, DynamicDecimalError> {
-      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      let (out, out_scale) = impl_heap_round!(
-        @round_sig $tier, $sign, $limb, $bits, $n,
-        limbs, self.scale, digits, mode, Self::DIGITS, Self::MAX_MAG
-      )?;
-      Ok(Self::from_valid_parts(
-        <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(out),
-        out_scale,
-      ))
-    }
-  };
-  (
-    @shift small, signed, u32, $bits:literal, $n:literal,
-    $limbs:expr, $src:expr, $target:expr, $mode:expr, $digits:expr, $max_mag:expr
-  ) => {{
-    let (neg, mag) = load_signed_u32_small($limbs, $bits);
-    match shift_u128((neg, mag, $src), $target, $mode, true, $digits, $max_mag) {
-      Ok((neg, coeff, out_scale)) => Ok((pack_u32_small::<$n>(neg, coeff), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @shift small, unsigned, u32, $_bits:literal, $n:literal,
-    $limbs:expr, $src:expr, $target:expr, $mode:expr, $digits:expr, $max_mag:expr
-  ) => {{
-    let (neg, mag) = load_unsigned_u32_small($limbs);
-    match shift_u128((neg, mag, $src), $target, $mode, false, $digits, $max_mag) {
-      Ok((neg, coeff, out_scale)) => Ok((pack_u32_small::<$n>(neg, coeff), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @shift small, signed, u64, $bits:literal, $n:literal,
-    $limbs:expr, $src:expr, $target:expr, $mode:expr, $digits:expr, $max_mag:expr
-  ) => {{
-    let (neg, mag) = load_signed_u64_small($limbs, $bits);
-    match shift_u128((neg, mag, $src), $target, $mode, true, $digits, $max_mag) {
-      Ok((neg, coeff, out_scale)) => Ok((pack_u64_small::<$n>(neg, coeff), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @shift small, unsigned, u64, $_bits:literal, $n:literal,
-    $limbs:expr, $src:expr, $target:expr, $mode:expr, $digits:expr, $max_mag:expr
-  ) => {{
-    let (neg, mag) = load_unsigned_u64_small($limbs);
-    match shift_u128((neg, mag, $src), $target, $mode, false, $digits, $max_mag) {
-      Ok((neg, coeff, out_scale)) => Ok((pack_u64_small::<$n>(neg, coeff), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @shift wide, $sign:ident, u32, $_bits:literal, $n:literal,
-    $limbs:expr, $src:expr, $target:expr, $mode:expr, $digits:expr, $max_mag:expr
-  ) => {
-    shift_b32::<$n>(
-      row_op!(@is_signed $sign),
-      $limbs,
-      $src,
-      $target,
-      $mode,
-      $digits,
-      &$max_mag,
-    )
-  };
-  (
-    @shift wide, $sign:ident, u64, $_bits:literal, $n:literal,
-    $limbs:expr, $src:expr, $target:expr, $mode:expr, $digits:expr, $max_mag:expr
-  ) => {
-    shift_b64::<$n>(
-      row_op!(@is_signed $sign),
-      $limbs,
-      $src,
-      $target,
-      $mode,
-      $digits,
-      &$max_mag,
-    )
-  };
-  (
-    @round_sig small, signed, u32, $bits:literal, $n:literal,
-    $limbs:expr, $src:expr, $p:expr, $mode:expr, $digits:expr, $max_mag:expr
-  ) => {{
-    let (neg, mag) = load_signed_u32_small($limbs, $bits);
-    match round_significant_u128((neg, mag, $src), $p, $mode, true, $digits, $max_mag) {
-      Ok((neg, coeff, out_scale)) => Ok((pack_u32_small::<$n>(neg, coeff), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @round_sig small, unsigned, u32, $_bits:literal, $n:literal,
-    $limbs:expr, $src:expr, $p:expr, $mode:expr, $digits:expr, $max_mag:expr
-  ) => {{
-    let (neg, mag) = load_unsigned_u32_small($limbs);
-    match round_significant_u128((neg, mag, $src), $p, $mode, false, $digits, $max_mag) {
-      Ok((neg, coeff, out_scale)) => Ok((pack_u32_small::<$n>(neg, coeff), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @round_sig small, signed, u64, $bits:literal, $n:literal,
-    $limbs:expr, $src:expr, $p:expr, $mode:expr, $digits:expr, $max_mag:expr
-  ) => {{
-    let (neg, mag) = load_signed_u64_small($limbs, $bits);
-    match round_significant_u128((neg, mag, $src), $p, $mode, true, $digits, $max_mag) {
-      Ok((neg, coeff, out_scale)) => Ok((pack_u64_small::<$n>(neg, coeff), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @round_sig small, unsigned, u64, $_bits:literal, $n:literal,
-    $limbs:expr, $src:expr, $p:expr, $mode:expr, $digits:expr, $max_mag:expr
-  ) => {{
-    let (neg, mag) = load_unsigned_u64_small($limbs);
-    match round_significant_u128((neg, mag, $src), $p, $mode, false, $digits, $max_mag) {
-      Ok((neg, coeff, out_scale)) => Ok((pack_u64_small::<$n>(neg, coeff), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @round_sig wide, $sign:ident, u32, $_bits:literal, $n:literal,
-    $limbs:expr, $src:expr, $p:expr, $mode:expr, $digits:expr, $max_mag:expr
-  ) => {
-    round_significant_b32::<$n>(
-      row_op!(@is_signed $sign),
-      $limbs,
-      $src,
-      $p,
-      $mode,
-      $digits,
-      &$max_mag,
-    )
-  };
-  (
-    @round_sig wide, $sign:ident, u64, $_bits:literal, $n:literal,
-    $limbs:expr, $src:expr, $p:expr, $mode:expr, $digits:expr, $max_mag:expr
-  ) => {
-    round_significant_b64::<$n>(
-      row_op!(@is_signed $sign),
-      $limbs,
-      $src,
-      $p,
-      $mode,
-      $digits,
-      &$max_mag,
-    )
-  };
 }
 
 dynamic_rows!(@natives impl_native_round);
 dynamic_array_shapes!(impl_array_round);
 
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_round, Box, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_round, Box, [any(feature = "std", feature = "alloc")];);
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_round, Rc, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_round, Rc, [any(feature = "std", feature = "alloc")];);
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_round,
+dynamic_array_shapes!(
+  impl_heap_round,
   Arc, [all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr")];
 );
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_round,
+dynamic_array_shapes!(
+  impl_heap_round,
   TriompheArc, [all(feature = "triomphe", target_has_atomic = "ptr")];
 );

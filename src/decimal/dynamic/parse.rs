@@ -13,7 +13,7 @@ use std::{boxed::Box, rc::Rc};
 
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
-use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
+use typenum::U0;
 
 use super::{
   DynamicDecimal, DynamicDecimalError,
@@ -22,18 +22,12 @@ use super::{
     finish_b32, finish_b64, finish_u128, pack_b32, pack_b64, pack_u32_small, pack_u64_small,
   },
 };
-#[cfg(any(
-  feature = "std",
-  feature = "alloc",
-  all(feature = "triomphe", target_has_atomic = "ptr")
-))]
-use crate::integer::FromLimbs;
 use crate::{
   Int, Uint,
   decimal::{ParseErrorKind, parse as fixed_parse},
   int,
   layout::Layout,
-  width::{Canonical, FillsRepr},
+  width::FillsRepr,
 };
 
 /// Explicit caller limits enforced by [`VariableScale::parse_with_limits`](crate::traits::VariableScale::parse_with_limits).
@@ -458,151 +452,29 @@ macro_rules! impl_array_parse {
 macro_rules! impl_heap_parse {
   (
     $pointer:ident, [$cfg:meta];
-    $(
-      $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
-      $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
-    )+
+    $($_sign:ident, $int:ident, $limb:ident, $mod:ident;)+
   ) => {$(
-    impl_heap_parse!(@row $pointer, [$cfg], $bound, $int, $limb, $tier, $n, $cap);
+    impl_fixed_parse!(
+      #[cfg_attr(docsrs, doc(cfg($cfg)))]
+      [], heap, $int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>, $limb, $mod
+    );
   )+};
-  (
-    @row $pointer:ident, [$cfg:meta], layout, $int:ident, $limb:ident, $tier:ident, $n:literal,
-    $cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
-    {
-      impl_heap_parse!(@body $pointer, $int, $limb, $tier, $n);
-    }
-
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> FromStr for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
-    {
-      type Err = DynamicDecimalError;
-
-      #[inline]
-      fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::parse(s)
-      }
-    }
-  };
-  (
-    @row $pointer:ident, [$cfg:meta], cap, $int:ident, $limb:ident, $tier:ident, $n:literal,
-    $cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      impl_heap_parse!(@body $pointer, $int, $limb, $tier, $n);
-    }
-
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> FromStr for DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      type Err = DynamicDecimalError;
-
-      #[inline]
-      fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::parse(s)
-      }
-    }
-  };
-  (@body $pointer:ident, $int:ident, $limb:ident, $tier:ident, $n:literal) => {
-    /// Parses a finite decimal string under the type's default byte ceiling, allocating the heap
-    /// coefficient only after every validation check succeeds.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError`] without allocating if parsing or validation fails.
-    #[inline]
-    pub fn parse(text: &str) -> Result<Self, DynamicDecimalError> {
-      Self::parse_with_limits(text, UNRESTRICTED)
-    }
-
-    /// Parses a finite decimal string with explicit [`DecimalLimits`], allocating the heap
-    /// coefficient only after every validation check succeeds.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError`] without allocating if parsing or validation fails.
-    #[inline]
-    pub fn parse_with_limits(
-      text: &str,
-      limits: DecimalLimits,
-    ) -> Result<Self, DynamicDecimalError> {
-      let (limbs, scale) = impl_heap_parse!(@read $tier, $limb, $n, text, limits)?;
-      Ok(Self::from_valid_parts(
-        <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(limbs),
-        scale,
-      ))
-    }
-  };
-  (@read small, u32, $n:literal, $text:ident, $limits:ident) => {
-    read_pair_u128(
-      $text.as_bytes(),
-      Self::DIGITS,
-      Self::SIGNED,
-      $limits,
-      Self::MAX_MAG,
-    )
-    .map(|(negative, magnitude, scale)| (pack_u32_small::<$n>(negative, magnitude), scale))
-  };
-  (@read small, u64, $n:literal, $text:ident, $limits:ident) => {
-    read_pair_u128(
-      $text.as_bytes(),
-      Self::DIGITS,
-      Self::SIGNED,
-      $limits,
-      Self::MAX_MAG,
-    )
-    .map(|(negative, magnitude, scale)| (pack_u64_small::<$n>(negative, magnitude), scale))
-  };
-  (@read wide, u32, $n:literal, $text:ident, $limits:ident) => {
-    read_pair_b32::<$n>(
-      $text.as_bytes(),
-      Self::DIGITS,
-      Self::SIGNED,
-      $limits,
-      &Self::MAX_MAG,
-    )
-  };
-  (@read wide, u64, $n:literal, $text:ident, $limits:ident) => {
-    read_pair_b64::<$n>(
-      $text.as_bytes(),
-      Self::DIGITS,
-      Self::SIGNED,
-      $limits,
-      &Self::MAX_MAG,
-    )
-  };
 }
 
 dynamic_rows!(@natives impl_native_parse);
 dynamic_array_shapes!(impl_array_parse);
 
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_parse, Box, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_parse, Box, [any(feature = "std", feature = "alloc")];);
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_parse, Rc, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_parse, Rc, [any(feature = "std", feature = "alloc")];);
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_parse,
+dynamic_array_shapes!(
+  impl_heap_parse,
   Arc, [all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr")];
 );
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_parse,
+dynamic_array_shapes!(
+  impl_heap_parse,
   TriompheArc, [all(feature = "triomphe", target_has_atomic = "ptr")];
 );
