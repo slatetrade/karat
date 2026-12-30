@@ -665,7 +665,7 @@
 //! multiples above 128 bits, and wire-order `[u8; ceil(Bits / 8)]` (`align = 1`, zero padding)
 //! backs non-64-bit multiples up to 8192 bits, with selectable native, array, and heap (`Box`,
 //! `Rc`, `Arc`, `triomphe::Arc`) storages. Bitwise operators, logical shifts, concatenation,
-//! splitting, zero-padding, branchless equality (`ct_eq`), `into_option`, Kademlia
+//! splitting, zero-padding, branchless equality (`ct_eq`), `into_nonzero`, Kademlia
 //! `xor_distance` and `common_prefix_len`, lossless `0x` fixed-width hex formatting, explicit
 //! zero-allocation abbreviated formatting ([`Abbr`]), strict `FromStr` parsing
 //! ([`ParseBytesError`]), `const fn try_from_hex_str` / `from_hex_str`, compile-time [`b!`] and

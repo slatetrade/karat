@@ -281,16 +281,16 @@ fn set_bit_out_of_range_panics() {
 }
 
 #[test]
-fn into_option_const_and_runtime_including_zero_bits() {
-  const OPT_H0: Option<FixedHash<U0>> = FixedHash::<U0>::ZERO.into_option();
-  const OPT_B0: Option<FixedBytes<U0>> = FixedBytes::<U0>::ZERO.into_option();
-  const OPT_H1_ZERO: Option<H1> = H1::ZERO.into_option();
-  const OPT_H1_ONE: Option<H1> = H1::from_hex_str("0x01").into_option();
-  const OPT_H160_ZERO: Option<H160> = H160::ZERO.into_option();
+fn into_nonzero_const_and_runtime_including_zero_bits() {
+  const OPT_H0: Option<FixedHash<U0>> = FixedHash::<U0>::ZERO.into_nonzero();
+  const OPT_B0: Option<FixedBytes<U0>> = FixedBytes::<U0>::ZERO.into_nonzero();
+  const OPT_H1_ZERO: Option<H1> = H1::ZERO.into_nonzero();
+  const OPT_H1_ONE: Option<H1> = H1::from_hex_str("0x01").into_nonzero();
+  const OPT_H160_ZERO: Option<H160> = H160::ZERO.into_nonzero();
   const OPT_H160_NONZERO: Option<H160> =
-    H160::from_hex_str("0x0000000000000000000000000000000000000001").into_option();
-  const OPT_H256_ZERO: Option<H256> = H256::ZERO.into_option();
-  const OPT_B256_NONZERO: Option<B256> = B256::repeat_byte(0x01).into_option();
+    H160::from_hex_str("0x0000000000000000000000000000000000000001").into_nonzero();
+  const OPT_H256_ZERO: Option<H256> = H256::ZERO.into_nonzero();
+  const OPT_B256_NONZERO: Option<B256> = B256::repeat_byte(0x01).into_nonzero();
 
   assert_eq!(OPT_H0, None);
   assert_eq!(OPT_B0, None);
@@ -304,12 +304,12 @@ fn into_option_const_and_runtime_including_zero_bits() {
   // Non-zero in only the last word / byte or only the first word / byte.
   let mut h256 = H256::ZERO;
   h256.set_bit(0, true);
-  assert_eq!(h256.into_option(), Some(h256));
+  assert_eq!(h256.into_nonzero(), Some(h256));
   let mut h256_msb = H256::ZERO;
   h256_msb.set_bit(255, true);
-  assert_eq!(h256_msb.into_option(), Some(h256_msb));
-  assert_eq!(H2048::ZERO.into_option(), None);
-  assert!(H2048::repeat_byte(0x01).into_option().is_some());
+  assert_eq!(h256_msb.into_nonzero(), Some(h256_msb));
+  assert_eq!(H2048::ZERO.into_nonzero(), None);
+  assert!(H2048::repeat_byte(0x01).into_nonzero().is_some());
 }
 
 #[test]
@@ -880,12 +880,12 @@ fn generic_fixed_byte_seq_on_fixed_hash_and_bytes() {
   fn exercise<T: FixedByteSeq>(hex: &str) {
     let z = T::zero();
     assert!(z.is_zero());
-    assert_eq!(z.clone().into_option(), None);
+    assert_eq!(z.clone().into_nonzero(), None);
     let parsed = T::try_from_hex_str(hex).unwrap();
     let parsed_unwrap = T::from_hex_str(hex);
     assert!(parsed.ct_eq(&parsed_unwrap));
     assert!(!parsed.ct_eq(&z));
-    assert_eq!(parsed.clone().into_option(), Some(parsed.clone()));
+    assert_eq!(parsed.clone().into_nonzero(), Some(parsed.clone()));
     assert_eq!(parsed.to_string().parse::<T>(), Ok(parsed.clone()));
     let mut buf = vec![0u8; T::BYTES];
     parsed.copy_be_bytes_to(&mut buf);
@@ -989,8 +989,8 @@ fn heap_fixed_hash_operations() {
   assert_eq!(a.xor_distance(&b_val), &a ^ &b_val);
   assert!(a.ct_eq(&a.clone()));
   assert!(!a.ct_eq(&b_val));
-  assert_eq!(BoxH256::zero().into_option(), None);
-  assert!(a.clone().into_option().is_some());
+  assert_eq!(BoxH256::zero().into_nonzero(), None);
+  assert!(a.clone().into_nonzero().is_some());
 
   // Abbr is Copy even on non-Copy Box<...>.
   let abbr = a.abbr();

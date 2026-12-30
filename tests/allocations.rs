@@ -5611,13 +5611,13 @@ mod fixed_hash {
       allocates!(0, 0; a.common_prefix_len(&b));
       allocates!(0, 0; a.ct_eq(&b));
 
-      // `into_option` moves without allocating (dropping on zero).
+      // `into_nonzero` moves without allocating (dropping on zero).
       let (nz, _) = pair();
       let addr_nz = std::ptr::from_ref(nz.as_words());
-      let kept = allocates!(0, 0; nz.into_option()).unwrap();
+      let kept = allocates!(0, 0; nz.into_nonzero()).unwrap();
       assert_eq!(std::ptr::from_ref(kept.as_words()), addr_nz);
       let z = BoxH256::zero();
-      assert!(allocates!(0, 1; z.into_option()).is_none());
+      assert!(allocates!(0, 1; z.into_nonzero()).is_none());
 
       // Owned operators reuse Box in place.
       let (a, b) = pair();
@@ -6030,9 +6030,9 @@ mod fixed_hash {
           allocates!(0, 0; a.ct_eq(&b));
 
           let z = SharedH256::zero();
-          assert!(allocates!(0, 1; z.into_option()).is_none());
+          assert!(allocates!(0, 1; z.into_nonzero()).is_none());
           let keep = a.clone();
-          let kept = allocates!(0, 0; keep.into_option()).unwrap();
+          let kept = allocates!(0, 0; keep.into_nonzero()).unwrap();
           assert_eq!(std::ptr::from_ref(kept.as_words()), addr_a);
 
           let ptr = black_box($pointer::new([1u64, 2, 3, 4]));
