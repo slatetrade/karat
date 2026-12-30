@@ -440,8 +440,11 @@ them, are type aliases at the root.
 | `triomphe::Arc<[L; N]>` | No (trait layer) | Pointer-sized, no weak count (`Send + Sync`) | Read-only (allocates result) | `triomphe` (+ atomic ptrs) |
 | `Growing` (`GrowingDecimal<D>`) | No (trait layer) | Guarded heap buffer (`0` allocates nothing; up to 1,048,576 digits) | Owned operators and compound assignments reuse reserve in place | `std` or `alloc` |
 
-Heap storages keep stored values off the stack. A refused operation allocates nothing — neither on
-`None`/`Err` nor before a panic. The boxed result builder can stage one array of up to
+Heap storages keep stored values off the stack. A refused operation builds no result: where a
+sum, product, or power is known not to fit before calculation, nothing is allocated at all, while
+an operation refused only after a calculation (a next multiple, an exact division, a least common
+multiple, an inverse, or a product or power at the border) can take working space from the heap
+for the length of the call. The boxed result builder can stage one array of up to
 `min(512, WORK_STACK)` bytes inline, including padding, and fills larger boxes directly in their
 allocation. The heap storage docs list the operations that use this builder for
 [integers][integer-heap] and for [`FixedBytes` and `FixedHash`][bytes-heap]. Division fills just

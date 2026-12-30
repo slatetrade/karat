@@ -1007,13 +1007,16 @@
 //! An operation on an inline wide integer keeps its result and copies of its operands on the
 //! stack, and its working space too wherever the build does not move it to the heap, so the stack
 //! that a thread or a task needs grows with the widths that it computes. In a heap storage (`Box`,
-//! `Rc`, `Arc`, `triomphe::Arc`), a refused operation allocates nothing, results above
-//! `min(512, WORK_STACK)` bytes are built directly in their allocation or inside working space
-//! without staging an extra result array on the stack, owned operands and compound assignments
-//! update a `Box` in place (leaving the target unchanged on a panic), and `Sum` and `Product`
-//! keep one accumulator (and products at most one working-space block) across all items. The
-//! tables below give, for the main operations at each width, the deepest stack that one call took
-//! as measured by CI on `2026-12-22` from the frame sizes that the compiler reports, on
+//! `Rc`, `Arc`, `triomphe::Arc`), a refused operation builds no result: sums, products, and
+//! powers known not to fit before calculation allocate nothing at all, while operations refused
+//! only after calculation (next multiple, exact division, least common multiple, inverse, or
+//! products and powers at the border) can take temporary working space from the heap for the call.
+//! Results above `min(512, WORK_STACK)` bytes are built directly in their allocation or inside
+//! working space without staging an extra result array on the stack, owned operands and compound
+//! assignments update a `Box` in place (leaving the target unchanged on a panic), and `Sum` and
+//! `Product` keep one accumulator (and products at most one working-space block) across all items.
+//! The tables below give, for the main operations at each width, the deepest stack that one call
+//! took as measured by CI on `2026-12-22` from the frame sizes that the compiler reports, on
 //! `thumbv6m-none-eabi`, `thumbv7em-none-eabihf` and
 //! `riscv32imc-unknown-none-elf` (the largest of the three) and on `x86_64-unknown-linux-gnu`. A
 //! cycle that halves its operands counts for `ceil(log2(limbs)) + 1` levels. For integer conversion
