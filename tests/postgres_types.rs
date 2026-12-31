@@ -1605,7 +1605,7 @@ fn numeric_matches_plain_word_division_in_both_directions() {
     check(words);
     if bits < 8192 {
       for (j, w) in words[..i].iter_mut().enumerate() {
-        *w = if j % 3 == 0 {
+        *w = if j.is_multiple_of(3) {
           u64::MAX
         } else {
           0x871c_2ade_b6a4_3f91
@@ -1656,7 +1656,7 @@ fn numeric_at_fixed_and_live_word_boundaries() {
   macro_rules! compare {
     ($width:ty, $n:literal) => {{
       let words = core::array::from_fn::<_, $n, _>(|i| {
-        if i % 3 == 0 {
+        if i.is_multiple_of(3) {
           0
         } else {
           0x1234_5678_9abc_def0u64
@@ -1760,4 +1760,245 @@ fn numeric_short_values_match_plain_writer() {
       signed
     );
   }
+}
+
+#[test]
+fn dynamic_decimal_postgres_types_matrix() {
+  use karat::{
+    DynamicDecimal,
+    aliases::{D18, D38},
+    typenum::{U28, U96},
+  };
+
+  type D2 = DynamicDecimal<U2, i8>;
+  type U4Dec = DynamicDecimal<U4, u16>;
+  type U18Dec = DynamicDecimal<U18, u64>;
+  type Compact28 = DynamicDecimal<U28, Int<U96, [u32; 3]>>;
+  type MaxU308 = DynamicDecimal<U308, u1024>;
+
+  // Core vectors: groups [12, 3400] weight 0 d=4 -> (123400, 4).
+  let w_123400 = build_pg_numeric(&[12, 3400], 0, NUMERIC_POS, 4);
+  assert_eq!(
+    w_123400,
+    [
+      0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x0c, 0x0d, 0x48
+    ]
+  );
+  let v_123400 = D18::from_sql(&Type::NUMERIC, &w_123400).unwrap();
+  assert_eq!(v_123400.into_parts(), (123_400, 4));
+  assert_eq!(round_trip(&v_123400, &Type::NUMERIC), w_123400);
+
+  // [1200] weight -1 d=2 -> (12, 2); [1201] there hides a nonzero digit -> Malformed.
+  let w_012 = build_pg_numeric(&[1200], -1, NUMERIC_POS, 2);
+  let v_012 = D18::from_sql(&Type::NUMERIC, &w_012).unwrap();
+  assert_eq!(v_012.into_parts(), (12, 2));
+  assert_eq!(round_trip(&v_012, &Type::NUMERIC), w_012);
+  assert_db_err::<D18>(
+    &Type::NUMERIC,
+    &build_pg_numeric(&[1201], -1, NUMERIC_POS, 2),
+    DbError::Malformed,
+  );
+
+  // [1] weight 1 d=2 -> (1_000_000, 2) (trailing zero groups preserved in weight).
+  let w_10000 = build_pg_numeric(&[1], 1, NUMERIC_POS, 2);
+  let v_10000 = D18::from_sql(&Type::NUMERIC, &w_10000).unwrap();
+  assert_eq!(v_10000.into_parts(), (1_000_000, 2));
+  assert_eq!(round_trip(&v_10000, &Type::NUMERIC), w_10000);
+
+  // Extra leading and trailing zero groups normalize cleanly while keeping dscale.
+  let padded = build_pg_numeric(&[0, 12, 3400, 0], 1, NUMERIC_POS, 4);
+  let from_padded = D18::from_sql(&Type::NUMERIC, &padded).unwrap();
+  assert_eq!(from_padded.into_parts(), (123_400, 4));
+  assert_eq!(encode(&from_padded, &Type::NUMERIC), w_123400);
+
+  // Signs of zero across empty and all-zero group payloads and scales 0, 2, 16383.
+  for dscale in [0_u16, 2, 0x3FFF] {
+    let canonical_zero = build_pg_numeric(&[], 0, NUMERIC_POS, dscale);
+    for wire in [
+      canonical_zero.clone(),
+      build_pg_numeric(&[], 0, NUMERIC_NEG, dscale),
+      build_pg_numeric(&[0, 0], 1, NUMERIC_POS, dscale),
+      build_pg_numeric(&[0, 0], -5, NUMERIC_NEG, dscale),
+      build_pg_numeric(&[0], i16::MIN, NUMERIC_POS, dscale),
+    ] {
+      let zs = D18::from_sql(&Type::NUMERIC, &wire).unwrap();
+      assert_eq!(zs.into_parts(), (0, i32::from(dscale)));
+      assert_eq!(encode(&zs, &Type::NUMERIC), canonical_zero);
+
+      let zu = U18Dec::from_sql(&Type::NUMERIC, &wire).unwrap();
+      assert_eq!(zu.into_parts(), (0, i32::from(dscale)));
+      assert_eq!(encode(&zu, &Type::NUMERIC), canonical_zero);
+    }
+  }
+
+  // All four remainders of s % 4 across positive, negative, trailing-zero, and sub-unit values.
+  for (coeff, scale, expected_groups, expected_weight, sign) in [
+    (123_456_i64, 0_i32, &[12_i16, 3456][..], 1_i16, NUMERIC_POS),
+    (-123_456, 1, &[1, 2345, 6000], 1, NUMERIC_NEG),
+    (123_456, 2, &[1234, 5600], 0, NUMERIC_POS),
+    (-123_456, 3, &[123, 4560], 0, NUMERIC_NEG),
+    (123_456, 4, &[12, 3456], 0, NUMERIC_POS),
+    (100_000, 1, &[1], 1, NUMERIC_POS),
+    (1_000_000, 2, &[1], 1, NUMERIC_POS),
+    (10_000_000, 3, &[1], 1, NUMERIC_POS),
+    (1, 1, &[1000], -1, NUMERIC_POS),
+    (-1, 2, &[100], -1, NUMERIC_NEG),
+    (1, 3, &[10], -1, NUMERIC_POS),
+    (-1, 4, &[1], -1, NUMERIC_NEG),
+    (1, 16_383, &[10], -4096, NUMERIC_POS),
+    (-12_345, 16_383, &[12, 3450], -4095, NUMERIC_NEG),
+  ] {
+    let val = D18::from_parts(coeff, scale).unwrap();
+    let expected_wire = build_pg_numeric(expected_groups, expected_weight, sign, scale as u16);
+    assert_eq!(
+      round_trip(&val, &Type::NUMERIC),
+      expected_wire,
+      "({coeff}, {scale})"
+    );
+    let back = D18::from_sql(&Type::NUMERIC, &expected_wire).unwrap();
+    assert_eq!(back.into_parts(), (coeff, scale));
+  }
+
+  // `10^308 - 1` at scales 0, 1, 2, 3, and 16383 on unsigned `u1024`.
+  let max308_coeff = "9".repeat(308);
+  let mut max308_s1_groups = [9999_i16; 78];
+  max308_s1_groups[0] = 999;
+  max308_s1_groups[77] = 9000;
+  let max308_s1_wire = build_pg_numeric(&max308_s1_groups, 76, NUMERIC_POS, 1);
+  let max308_s1 = MaxU308::from_sql(&Type::NUMERIC, &max308_s1_wire).unwrap();
+  assert_eq!(max308_s1.scale(), 1);
+  assert_eq!(round_trip(&max308_s1, &Type::NUMERIC), max308_s1_wire);
+
+  for scale in [0_i32, 1, 2, 3, 16_383] {
+    let text = format!("{max308_coeff}e-{scale}");
+    let val: MaxU308 = text.parse().unwrap();
+    let wire = round_trip(&val, &Type::NUMERIC);
+    let back = MaxU308::from_sql(&Type::NUMERIC, &wire).unwrap();
+    assert_eq!(back.scale(), scale);
+    assert_eq!(back, val);
+  }
+
+  // Boundary d=16384 fails decode (Malformed) and write (ScaleTooLarge).
+  assert_db_err::<D18>(
+    &Type::NUMERIC,
+    &build_pg_numeric(&[], 0, NUMERIC_POS, 16_384),
+    DbError::Malformed,
+  );
+  assert_db_err::<D18>(
+    &Type::NUMERIC,
+    &build_pg_numeric(&[1], 0, NUMERIC_POS, 0xFFFF),
+    DbError::Malformed,
+  );
+
+  // Framing and header errors: truncated, odd length, count mismatch, unknown sign, bad group.
+  assert_db_err::<D18>(&Type::NUMERIC, &[], DbError::Malformed);
+  assert_db_err::<D18>(&Type::NUMERIC, &[0; 7], DbError::Malformed);
+  assert_db_err::<D18>(&Type::NUMERIC, &[0; 9], DbError::Malformed);
+  assert_db_err::<D18>(
+    &Type::NUMERIC,
+    &[0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01],
+    DbError::Malformed,
+  );
+  let mut trailing = build_pg_numeric(&[1], 0, NUMERIC_POS, 0);
+  trailing.push(0);
+  assert_db_err::<D18>(&Type::NUMERIC, &trailing, DbError::Malformed);
+  assert_db_err::<D18>(
+    &Type::NUMERIC,
+    &build_pg_numeric(&[], 0, 0x8000, 0),
+    DbError::Malformed,
+  );
+  assert_db_err::<D18>(
+    &Type::NUMERIC,
+    &build_pg_numeric(&[], 0, 0x0001, 0),
+    DbError::Malformed,
+  );
+  assert_db_err::<D18>(
+    &Type::NUMERIC,
+    &build_pg_numeric(&[10_000], 0, NUMERIC_POS, 0),
+    DbError::Malformed,
+  );
+  assert_db_err::<D18>(
+    &Type::NUMERIC,
+    &build_pg_numeric(&[-1], 0, NUMERIC_POS, 0),
+    DbError::Malformed,
+  );
+
+  // Special nonfinite values.
+  assert_db_err::<D18>(
+    &Type::NUMERIC,
+    &build_pg_numeric(&[], 0, NUMERIC_NAN, 0),
+    DbError::NotANumber,
+  );
+  assert_db_err::<D18>(
+    &Type::NUMERIC,
+    &build_pg_numeric(&[], 0, NUMERIC_PINF, 32),
+    DbError::Infinity,
+  );
+  assert_db_err::<D18>(
+    &Type::NUMERIC,
+    &build_pg_numeric(&[], 0, NUMERIC_NINF, 32),
+    DbError::Infinity,
+  );
+
+  // Weight extremes and capacity overflow.
+  assert_db_err::<D2>(
+    &Type::NUMERIC,
+    &build_pg_numeric(&[100], 0, NUMERIC_POS, 0),
+    DbError::OutOfRange,
+  );
+  assert_db_err::<D2>(
+    &Type::NUMERIC,
+    &build_pg_numeric(&[1, 0], 0, NUMERIC_POS, 2),
+    DbError::OutOfRange,
+  );
+  assert_db_err::<MaxU308>(
+    &Type::NUMERIC,
+    &build_pg_numeric(&[1], i16::MAX, NUMERIC_POS, 0),
+    DbError::OutOfRange,
+  );
+  assert_db_err::<D38>(
+    &Type::NUMERIC,
+    &build_pg_numeric(&[1], i16::MIN, NUMERIC_POS, 0x3FFF),
+    DbError::Malformed,
+  );
+
+  // Unsigned rejects negative nonzero BEFORE capacity check (even at weight = i16::MAX).
+  assert_db_err::<U4Dec>(
+    &Type::NUMERIC,
+    &build_pg_numeric(&[1], 0, NUMERIC_NEG, 0),
+    DbError::Negative,
+  );
+  assert_db_err::<U4Dec>(
+    &Type::NUMERIC,
+    &build_pg_numeric(&[1], i16::MAX, NUMERIC_NEG, 0),
+    DbError::Negative,
+  );
+
+  // Negative and excessive write scales preserve prefixed output buffer.
+  for (val, expected) in [
+    (D18::from_parts(0, -1).unwrap(), DbError::Scale),
+    (D18::from_parts(42, -5).unwrap(), DbError::Scale),
+    (D18::from_parts(0, 16_384).unwrap(), DbError::ScaleTooLarge),
+    (
+      D18::from_parts(42, i32::MAX).unwrap(),
+      DbError::ScaleTooLarge,
+    ),
+  ] {
+    let mut buf = BytesMut::from(&b"head"[..]);
+    let Err(err) = val.to_sql_checked(&Type::NUMERIC, &mut buf) else {
+      panic!("expected {expected:?}");
+    };
+    assert_eq!(err.downcast_ref::<DbError>(), Some(&expected));
+    assert_eq!(buf.as_ref(), b"head");
+  }
+
+  // Wrong types rejected for both ToSql and FromSql.
+  for bad_ty in [Type::TEXT, Type::INT8, Type::FLOAT8, Type::BYTEA] {
+    assert_wrong_type_to_sql(&v_123400, &bad_ty);
+    assert_wrong_type_from_sql::<D18>(&bad_ty, &w_123400);
+  }
+
+  // Compact [u32; 3] row round-trip.
+  let c = Compact28::from_sql(&Type::NUMERIC, &w_123400).unwrap();
+  assert_eq!(round_trip(&c, &Type::NUMERIC), w_123400);
 }
