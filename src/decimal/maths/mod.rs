@@ -279,27 +279,27 @@ pub trait DecimalMaths: sealed::SealedMaths + FixedDecimal {
 
   /// Returns `pi` rounded under `mode`, or `None` if it does not fit in `Self`.
   #[must_use]
-  fn try_pi(mode: RoundingMode) -> Option<Self>;
+  fn checked_pi(mode: RoundingMode) -> Option<Self>;
 
   /// Returns `tau = 2 * pi` rounded under `mode`, or `None` if it does not fit in `Self`.
   #[must_use]
-  fn try_tau(mode: RoundingMode) -> Option<Self>;
+  fn checked_tau(mode: RoundingMode) -> Option<Self>;
 
   /// Returns Euler's number `e` rounded under `mode`, or `None` if it does not fit in `Self`.
   #[must_use]
-  fn try_e(mode: RoundingMode) -> Option<Self>;
+  fn checked_e(mode: RoundingMode) -> Option<Self>;
 
   /// Returns `ln(2)` rounded under `mode`, or `None` if it does not fit in `Self`.
   #[must_use]
-  fn try_ln2(mode: RoundingMode) -> Option<Self>;
+  fn checked_ln2(mode: RoundingMode) -> Option<Self>;
 
   /// Returns `ln(10)` rounded under `mode`, or `None` if it does not fit in `Self`.
   #[must_use]
-  fn try_ln10(mode: RoundingMode) -> Option<Self>;
+  fn checked_ln10(mode: RoundingMode) -> Option<Self>;
 
   /// Returns `sqrt(2)` rounded under `mode`, or `None` if it does not fit in `Self`.
   #[must_use]
-  fn try_sqrt2(mode: RoundingMode) -> Option<Self>;
+  fn checked_sqrt2(mode: RoundingMode) -> Option<Self>;
 }
 
 // ============================================================================
@@ -1497,42 +1497,42 @@ where
   /// Returns `pi` rounded under `mode`, or `None` if it does not fit in `Self`.
   #[must_use]
   #[inline]
-  pub fn try_pi(mode: RoundingMode) -> Option<Self> {
+  pub fn checked_pi(mode: RoundingMode) -> Option<Self> {
     constant_inline::<I, F, R>(&consts::PI, mode).map(Self::from_inline)
   }
 
   /// Returns `tau = 2 * pi` rounded under `mode`, or `None` if it does not fit in `Self`.
   #[must_use]
   #[inline]
-  pub fn try_tau(mode: RoundingMode) -> Option<Self> {
+  pub fn checked_tau(mode: RoundingMode) -> Option<Self> {
     constant_inline::<I, F, R>(&consts::TAU, mode).map(Self::from_inline)
   }
 
   /// Returns Euler's number `e` rounded under `mode`, or `None` if it does not fit in `Self`.
   #[must_use]
   #[inline]
-  pub fn try_e(mode: RoundingMode) -> Option<Self> {
+  pub fn checked_e(mode: RoundingMode) -> Option<Self> {
     constant_inline::<I, F, R>(&consts::E, mode).map(Self::from_inline)
   }
 
   /// Returns `ln(2)` rounded under `mode`, or `None` if it does not fit in `Self`.
   #[must_use]
   #[inline]
-  pub fn try_ln2(mode: RoundingMode) -> Option<Self> {
+  pub fn checked_ln2(mode: RoundingMode) -> Option<Self> {
     constant_inline::<I, F, R>(&consts::LN2, mode).map(Self::from_inline)
   }
 
   /// Returns `ln(10)` rounded under `mode`, or `None` if it does not fit in `Self`.
   #[must_use]
   #[inline]
-  pub fn try_ln10(mode: RoundingMode) -> Option<Self> {
+  pub fn checked_ln10(mode: RoundingMode) -> Option<Self> {
     constant_inline::<I, F, R>(&consts::LN10, mode).map(Self::from_inline)
   }
 
   /// Returns `sqrt(2)` rounded under `mode`, or `None` if it does not fit in `Self`.
   #[must_use]
   #[inline]
-  pub fn try_sqrt2(mode: RoundingMode) -> Option<Self> {
+  pub fn checked_sqrt2(mode: RoundingMode) -> Option<Self> {
     constant_inline::<I, F, R>(&consts::SQRT2, mode).map(Self::from_inline)
   }
 }
@@ -1566,7 +1566,7 @@ where
   #[inline]
   fn try_powd<E: FixedDecimal>(&self, exp: &E, mode: RoundingMode) -> Result<Self, MathsError> {
     let (neg_x, mag_x) = rounded::extract_mag_sign(self);
-    let repr = FixedDecimal::repr(exp.to_inline());
+    let repr = FixedDecimal::into_repr(exp.to_inline());
     let (neg_y, mag_y) = rounded::extract_coeff_mag_sign(StorageCore::twin(&repr, Token::new()));
     powd_parts_inline::<I, F, R>(neg_x, &mag_x, neg_y, &mag_y, E::FRACTION, E::DIGITS, mode)
       .map(Self::from_inline)
@@ -1623,33 +1623,33 @@ where
   }
 
   #[inline]
-  fn try_pi(mode: RoundingMode) -> Option<Self> {
-    Self::try_pi(mode)
+  fn checked_pi(mode: RoundingMode) -> Option<Self> {
+    Self::checked_pi(mode)
   }
 
   #[inline]
-  fn try_tau(mode: RoundingMode) -> Option<Self> {
-    Self::try_tau(mode)
+  fn checked_tau(mode: RoundingMode) -> Option<Self> {
+    Self::checked_tau(mode)
   }
 
   #[inline]
-  fn try_e(mode: RoundingMode) -> Option<Self> {
-    Self::try_e(mode)
+  fn checked_e(mode: RoundingMode) -> Option<Self> {
+    Self::checked_e(mode)
   }
 
   #[inline]
-  fn try_ln2(mode: RoundingMode) -> Option<Self> {
-    Self::try_ln2(mode)
+  fn checked_ln2(mode: RoundingMode) -> Option<Self> {
+    Self::checked_ln2(mode)
   }
 
   #[inline]
-  fn try_ln10(mode: RoundingMode) -> Option<Self> {
-    Self::try_ln10(mode)
+  fn checked_ln10(mode: RoundingMode) -> Option<Self> {
+    Self::checked_ln10(mode)
   }
 
   #[inline]
-  fn try_sqrt2(mode: RoundingMode) -> Option<Self> {
-    Self::try_sqrt2(mode)
+  fn checked_sqrt2(mode: RoundingMode) -> Option<Self> {
+    Self::checked_sqrt2(mode)
   }
 }
 
@@ -1745,46 +1745,49 @@ where
   }
 
   #[inline]
-  fn try_pi(mode: RoundingMode) -> Option<Self> {
+  fn checked_pi(mode: RoundingMode) -> Option<Self> {
     Some(Self::new(
-      D::try_pi(mode)?,
+      D::checked_pi(mode)?,
       scaled::fraction_scale::<Self>(),
     ))
   }
 
   #[inline]
-  fn try_tau(mode: RoundingMode) -> Option<Self> {
+  fn checked_tau(mode: RoundingMode) -> Option<Self> {
     Some(Self::new(
-      D::try_tau(mode)?,
+      D::checked_tau(mode)?,
       scaled::fraction_scale::<Self>(),
     ))
   }
 
   #[inline]
-  fn try_e(mode: RoundingMode) -> Option<Self> {
-    Some(Self::new(D::try_e(mode)?, scaled::fraction_scale::<Self>()))
-  }
-
-  #[inline]
-  fn try_ln2(mode: RoundingMode) -> Option<Self> {
+  fn checked_e(mode: RoundingMode) -> Option<Self> {
     Some(Self::new(
-      D::try_ln2(mode)?,
+      D::checked_e(mode)?,
       scaled::fraction_scale::<Self>(),
     ))
   }
 
   #[inline]
-  fn try_ln10(mode: RoundingMode) -> Option<Self> {
+  fn checked_ln2(mode: RoundingMode) -> Option<Self> {
     Some(Self::new(
-      D::try_ln10(mode)?,
+      D::checked_ln2(mode)?,
       scaled::fraction_scale::<Self>(),
     ))
   }
 
   #[inline]
-  fn try_sqrt2(mode: RoundingMode) -> Option<Self> {
+  fn checked_ln10(mode: RoundingMode) -> Option<Self> {
     Some(Self::new(
-      D::try_sqrt2(mode)?,
+      D::checked_ln10(mode)?,
+      scaled::fraction_scale::<Self>(),
+    ))
+  }
+
+  #[inline]
+  fn checked_sqrt2(mode: RoundingMode) -> Option<Self> {
+    Some(Self::new(
+      D::checked_sqrt2(mode)?,
       scaled::fraction_scale::<Self>(),
     ))
   }
@@ -2064,42 +2067,42 @@ where
   /// Returns `pi` rounded under `mode`, or `None` if it does not fit in `D`.
   #[must_use]
   #[inline]
-  pub fn try_pi(mode: RoundingMode) -> Option<Self> {
-    <Self as DecimalMaths>::try_pi(mode)
+  pub fn checked_pi(mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::checked_pi(mode)
   }
 
   /// Returns `tau = 2 * pi` rounded under `mode`, or `None` if it does not fit in `D`.
   #[must_use]
   #[inline]
-  pub fn try_tau(mode: RoundingMode) -> Option<Self> {
-    <Self as DecimalMaths>::try_tau(mode)
+  pub fn checked_tau(mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::checked_tau(mode)
   }
 
   /// Returns Euler's number `e` rounded under `mode`, or `None` if it does not fit in `D`.
   #[must_use]
   #[inline]
-  pub fn try_e(mode: RoundingMode) -> Option<Self> {
-    <Self as DecimalMaths>::try_e(mode)
+  pub fn checked_e(mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::checked_e(mode)
   }
 
   /// Returns `ln(2)` rounded under `mode`, or `None` if it does not fit in `D`.
   #[must_use]
   #[inline]
-  pub fn try_ln2(mode: RoundingMode) -> Option<Self> {
-    <Self as DecimalMaths>::try_ln2(mode)
+  pub fn checked_ln2(mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::checked_ln2(mode)
   }
 
   /// Returns `ln(10)` rounded under `mode`, or `None` if it does not fit in `D`.
   #[must_use]
   #[inline]
-  pub fn try_ln10(mode: RoundingMode) -> Option<Self> {
-    <Self as DecimalMaths>::try_ln10(mode)
+  pub fn checked_ln10(mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::checked_ln10(mode)
   }
 
   /// Returns `sqrt(2)` rounded under `mode`, or `None` if it does not fit in `D`.
   #[must_use]
   #[inline]
-  pub fn try_sqrt2(mode: RoundingMode) -> Option<Self> {
-    <Self as DecimalMaths>::try_sqrt2(mode)
+  pub fn checked_sqrt2(mode: RoundingMode) -> Option<Self> {
+    <Self as DecimalMaths>::checked_sqrt2(mode)
   }
 }
