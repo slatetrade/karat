@@ -336,7 +336,7 @@ impl IntEdge {
 
 /// Converts a positive magnitude `mag` (`mag <= 2^(bits - 1) - 1`, or `mag == 2^(bits - 1)` when
 /// `negate` is true) into inline signed storage `V`, negating when `negate` is true.
-fn int_from_magnitude<V: IntCore>(bits: u32, mag: V::Magnitude, negate: bool) -> V
+fn int_from_magnitude<V: IntCore>(bits: u32, mag: &V::Magnitude, negate: bool) -> V
 where
   V::Magnitude: UintCore,
 {
@@ -372,13 +372,13 @@ where
       let mag = uint_pow2::<V::Magnitude>(bits, k);
       // `2^(bits - 1)` fits only as negative (`MIN`); smaller powers fit with either sign.
       let neg = k == bits - 1 || source.below(2) == 1;
-      int_from_magnitude(bits, mag, neg)
+      int_from_magnitude(bits, &mag, neg)
     }
     IntEdge::Pow2Minus1 => {
       let k = choose_exponent(source, bits, 0, bits - 1);
       let mag = uint_low_ones::<V::Magnitude>(bits, k);
       let neg = k != 0 && source.below(2) == 1;
-      int_from_magnitude(bits, mag, neg)
+      int_from_magnitude(bits, &mag, neg)
     }
     IntEdge::Pow2Plus1 => {
       // `bits >= 3`: `2^k + 1 <= 2^(bits - 1) - 1` holds for `1 <= k <= bits - 2`, and fits both
@@ -386,7 +386,7 @@ where
       let k = choose_exponent(source, bits, 1, bits - 2);
       let mag = uint_pow2_plus_one::<V::Magnitude>(bits, k);
       let neg = source.below(2) == 1;
-      int_from_magnitude(bits, mag, neg)
+      int_from_magnitude(bits, &mag, neg)
     }
   }
 }
@@ -423,7 +423,7 @@ where
       let len = 1 + source.below_wide(bits - 1);
       let mag = draw_uint_len::<V::Magnitude>(source, bits, len);
       let neg = source.below(2) == 1;
-      int_from_magnitude(bits, mag, neg)
+      int_from_magnitude(bits, &mag, neg)
     }
   }
 }
@@ -809,7 +809,7 @@ pub(crate) struct IntChain<V: IntCore> {
 #[cfg(feature = "quickcheck")]
 impl<V: IntCore + Copy> IntChain<V>
 where
-  V::Magnitude: UintCore + Copy,
+  V::Magnitude: UintCore,
 {
   /// Returns the shrinking chain for `value` (`bits` bits). When `include_zero` is `false` (for
   /// non-zero signed integers), zero is omitted.
@@ -848,7 +848,7 @@ where
 #[cfg(feature = "quickcheck")]
 impl<V: IntCore + Copy> Iterator for IntChain<V>
 where
-  V::Magnitude: UintCore + Copy,
+  V::Magnitude: UintCore,
 {
   type Item = V;
 
@@ -881,10 +881,16 @@ where
   }
 }
 
+/// Rebuilds a copy of `value` in `V` without requiring `V: Copy`.
+#[cfg(feature = "proptest")]
+#[inline]
+fn copy_uint<V: UintCore>(value: &V, bits: u32) -> V {
+  V::from_words(|i| value.word(i, Token::new()), bits, Token::new())
+}
+
 /// Binary-search shrinking state for an unsigned inline value `V` (`lo <= curr <= hi`), matching
 /// `proptest::num::u*::BinarySearch`.
 #[cfg(feature = "proptest")]
-#[derive(Clone, Copy)]
 pub(crate) struct UintSearch<V> {
   pub(crate) lo: V,
   pub(crate) curr: V,
@@ -892,27 +898,29 @@ pub(crate) struct UintSearch<V> {
 }
 
 #[cfg(feature = "proptest")]
-impl<V: UintCore + Copy> UintSearch<V> {
+impl<V: UintCore> UintSearch<V> {
   /// Constructs a search from explicit `(lo, curr, hi)` endpoints (`lo <= curr <= hi`).
   pub(crate) fn from_parts(lo: V, curr: V, hi: V) -> Self {
     Self { lo, curr, hi }
   }
 
   /// Starts searching from `start` down to `0`.
-  pub(crate) fn new(start: V) -> Self {
+  pub(crate) fn new(start: V, bits: u32) -> Self {
+    let hi = copy_uint(&start, bits);
     Self {
       lo: V::zero(Token::new()),
       curr: start,
-      hi: start,
+      hi,
     }
   }
 
   /// Starts searching from `start` down to `lo` (`lo <= start`).
-  pub(crate) fn new_above(lo: V, start: V) -> Self {
+  pub(crate) fn new_above(lo: V, start: V, bits: u32) -> Self {
+    let hi = copy_uint(&start, bits);
     Self {
       lo,
       curr: start,
-      hi: start,
+      hi,
     }
   }
 
@@ -922,13 +930,13 @@ impl<V: UintCore + Copy> UintSearch<V> {
     if nonzero && bits >= 1 {
       let one = uint_one::<V>(bits);
       let start = if start.is_zero(Token::new()) {
-        one
+        copy_uint(&one, bits)
       } else {
         start
       };
-      Self::new_above(one, start)
+      Self::new_above(one, start, bits)
     } else {
-      Self::new(start)
+      Self::new(start, bits)
     }
   }
 
@@ -948,7 +956,7 @@ impl<V: UintCore + Copy> UintSearch<V> {
     if self.hi.compare(&self.lo, Token::new()) != Ordering::Greater {
       return false;
     }
-    self.hi = self.curr;
+    self.hi = copy_uint(&self.curr, bits);
     self.reposition(bits)
   }
 
@@ -970,7 +978,6 @@ impl<V: UintCore + Copy> UintSearch<V> {
 /// `|MIN| = 2^(bits - 1)` fits in `V::Magnitude`, and negating any `mag <= |start|` yields a
 /// canonical `V` (`-2^(bits - 1) == MIN` modulo `2^bits`).
 #[cfg(feature = "proptest")]
-#[derive(Clone, Copy)]
 pub(crate) struct IntSearch<V: IntCore> {
   pub(crate) mag: UintSearch<V::Magnitude>,
   pub(crate) negative: bool,
@@ -979,7 +986,7 @@ pub(crate) struct IntSearch<V: IntCore> {
 #[cfg(feature = "proptest")]
 impl<V: IntCore + Copy> IntSearch<V>
 where
-  V::Magnitude: UintCore + Copy,
+  V::Magnitude: UintCore,
 {
   /// Constructs a signed magnitude search from explicit `(lo, curr, hi)` values where `lo`,
   /// `curr`, and `hi` share the sign of `hi` (or are zero) and `|lo| <= |curr| <= |hi|`.
@@ -995,9 +1002,9 @@ where
   }
 
   /// Starts searching from `start` toward `0`, keeping `start`'s sign.
-  pub(crate) fn new(start: V) -> Self {
+  pub(crate) fn new(start: V, bits: u32) -> Self {
     Self {
-      mag: UintSearch::new(start.unsigned_abs(Token::new())),
+      mag: UintSearch::new(start.unsigned_abs(Token::new()), bits),
       negative: start.is_negative(Token::new()),
     }
   }
@@ -1017,24 +1024,24 @@ where
       };
       let one = uint_one::<V::Magnitude>(bits);
       Self {
-        mag: UintSearch::new_above(one, start.unsigned_abs(Token::new())),
+        mag: UintSearch::new_above(one, start.unsigned_abs(Token::new()), bits),
         negative: start.is_negative(Token::new()),
       }
     } else {
-      Self::new(start)
+      Self::new(start, bits)
     }
   }
 
   pub(crate) fn lo(&self, bits: u32) -> V {
-    int_from_magnitude(bits, self.mag.lo, self.negative)
+    int_from_magnitude(bits, &self.mag.lo, self.negative)
   }
 
   pub(crate) fn current(&self, bits: u32) -> V {
-    int_from_magnitude(bits, self.mag.curr, self.negative)
+    int_from_magnitude(bits, &self.mag.curr, self.negative)
   }
 
   pub(crate) fn hi(&self, bits: u32) -> V {
-    int_from_magnitude(bits, self.mag.hi, self.negative)
+    int_from_magnitude(bits, &self.mag.hi, self.negative)
   }
 
   pub(crate) fn simplify(&mut self, bits: u32) -> bool {

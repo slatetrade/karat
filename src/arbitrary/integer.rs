@@ -34,9 +34,9 @@ const fn integer_size_hint(bits: u32, signed: bool) -> (usize, Option<usize>) {
   } else {
     choice_bytes(bits.saturating_add(1))
   };
-  let edge_sign = usize::from(signed && bits >= 2);
+  let edge_sign = if signed && bits >= 2 { 1 } else { 0 };
   let edge_upper = 2usize
-    .saturating_add(usize::from(bits > 64))
+    .saturating_add(if bits > 64 { 1 } else { 0 })
     .saturating_add(edge_exp)
     .saturating_add(edge_sign);
 
@@ -72,7 +72,7 @@ const fn integer_size_hint(bits: u32, signed: bool) -> (usize, Option<usize>) {
       Some(body) => match 1usize.checked_add(len_choice) {
         Some(a) => match a.checked_add(body) {
           Some(b) => match b.checked_add(top_bytes) {
-            Some(c) => c.checked_add(usize::from(signed)),
+            Some(c) => c.checked_add(if signed { 1 } else { 0 }),
             None => None,
           },
           None => None,

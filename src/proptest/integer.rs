@@ -82,7 +82,7 @@ where
   /// Returns a tree that starts from canonical inline value `start` and searches down to zero.
   #[cfg(all(test, not(any(karat_test_integers, karat_test_storage))))]
   pub(crate) fn new(start: R::Inline) -> Self {
-    Self::from_search(UintSearch::new(start))
+    Self::from_search(UintSearch::new(start, B::U32))
   }
 
   /// Returns a tree that starts from `start` and searches down to zero, or down to one when
@@ -250,7 +250,7 @@ where
   /// Returns a tree that starts from canonical inline value `start` and searches toward zero.
   #[cfg(all(test, not(any(karat_test_integers, karat_test_storage))))]
   pub(crate) fn new(start: R::Inline) -> Self {
-    Self::from_search(IntSearch::new(start))
+    Self::from_search(IntSearch::new(start, B::U32))
   }
 
   /// Returns a tree that starts from `start` and searches toward zero, or toward `1`/`-1` when
