@@ -1,0 +1,635 @@
+//! Exact, shortest, and single-rounded binary floating-point conversions for [`DynamicDecimal`].
+
+pub(super) mod out;
+
+#[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
+use std::sync::Arc;
+#[cfg(any(feature = "std", feature = "alloc"))]
+use std::{boxed::Box, rc::Rc};
+
+#[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+use triomphe::Arc as TriompheArc;
+use typenum::U0;
+
+use super::{
+  DynamicDecimal, DynamicDecimalError,
+  round::{increment_b32, increment_b64, increment_u128},
+  rows::{RowDigits, dynamic_array_shapes, dynamic_rows, row_op},
+  storage::{
+    finish_b32, finish_b64, finish_u128, pack_b32, pack_b64, pack_u32_small, pack_u64_small,
+  },
+  words::{unpack_words_b32, unpack_words_b64},
+};
+use crate::{
+  BinaryFloat, Int, RoundingMode, Uint,
+  float::dynamic::{
+    BinaryDigits, exact_scale, finite_parts, finite_parts_f64, read_binary_digits, shortest_parts,
+    shortest_parts_f64,
+  },
+  int::{self, float::FloatParts},
+  layout::Layout,
+  width::FillsRepr,
+};
+
+/// Finishes a `u128`-backed binary float import from streamed decimal digits.
+const fn finish_binary_u128(
+  bd: BinaryDigits,
+  buf: &[u8],
+  scale: i32,
+  mode: Option<RoundingMode>,
+  signed: bool,
+  max_mag: u128,
+) -> Result<(bool, u128, i32), DynamicDecimalError> {
+  let mut mag = if bd.written == 0 {
+    0_u128
+  } else {
+    int::u128::push_digits(0, buf, 0, bd.written)
+  };
+  let trailing = bd.total_digits - bd.written;
+  if trailing > 0 && mag != 0 {
+    mag = match int::u128::checked_mul_pow10(mag, trailing as u32) {
+      Some(scaled) => scaled,
+      None => return Err(DynamicDecimalError::OutOfRange),
+    };
+  }
+  match mode {
+    None => {
+      if bd.lost {
+        return Err(DynamicDecimalError::Inexact);
+      }
+      finish_u128(bd.negative, mag, scale as i64, signed, max_mag)
+    }
+    Some(rounding_mode) => increment_u128(
+      bd.negative,
+      (mag, bd.lost, bd.half),
+      rounding_mode,
+      signed,
+      max_mag,
+      scale as i64,
+    ),
+  }
+}
+
+/// Converts finite `parts` into a validated `u128`-backed pair, either exact (`mode == None`) or
+/// rounded once to `scale` (`mode == Some(m)`).
+const fn read_float_u128(
+  parts: FloatParts<u128>,
+  scale: i32,
+  mode: Option<RoundingMode>,
+  max_digits: u32,
+  signed: bool,
+  max_mag: u128,
+) -> Result<(bool, u128, i32), DynamicDecimalError> {
+  if parts.significand == 0 {
+    return Ok((false, 0, scale));
+  }
+  let mut buf = [0_u8; 39];
+  let bd = match read_binary_digits(parts, scale, max_digits, signed, &mut buf) {
+    Ok(bd) => bd,
+    Err(err) => return Err(err),
+  };
+  finish_binary_u128(bd, &buf, scale, mode, signed, max_mag)
+}
+
+/// Wide digit scratch buffer capacity covering up to 308 decimal digits.
+const CAP: usize = 308;
+
+macro_rules! impl_wide_float_kernels {
+  (
+    $limb:ident, $mod:ident, $finish:ident, $pack:ident, $increment:ident, $unpack_words:ident,
+    $finish_binary:ident, $read_float:ident, $shortest:ident
+  ) => {
+    /// Finishes a wide limb-array binary float import from streamed decimal digits.
+    const fn $finish_binary<const N: usize>(
+      bd: BinaryDigits,
+      buf: &[u8],
+      scale: i32,
+      mode: Option<RoundingMode>,
+      signed: bool,
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      let mut mag: [$limb; N] = if bd.written == 0 {
+        [0; N]
+      } else {
+        int::unsigned::$mod::push_digits(&[0; N], buf, 0, bd.written)
+      };
+      let trailing = bd.total_digits - bd.written;
+      if trailing > 0 && !int::unsigned::$mod::is_zero(&mag) {
+        mag = match int::unsigned::$mod::checked_mul_pow10(&mag, trailing as u32) {
+          Some(scaled) => scaled,
+          None => return Err(DynamicDecimalError::OutOfRange),
+        };
+      }
+      match mode {
+        None => {
+          if bd.lost {
+            return Err(DynamicDecimalError::Inexact);
+          }
+          match $finish(bd.negative, &mag, scale as i64, signed, max_mag) {
+            Ok((neg, checked_scale)) => Ok(($pack(neg, &mag), checked_scale)),
+            Err(err) => Err(err),
+          }
+        }
+        Some(rounding_mode) => $increment(
+          bd.negative,
+          (mag, bd.lost, bd.half),
+          rounding_mode,
+          signed,
+          max_mag,
+          scale as i64,
+        ),
+      }
+    }
+
+    /// Converts finite `parts` into a validated wide limb-array pair, either exact or rounded.
+    const fn $read_float<const N: usize>(
+      parts: FloatParts<u128>,
+      scale: i32,
+      mode: Option<RoundingMode>,
+      max_digits: u32,
+      signed: bool,
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      if parts.significand == 0 {
+        return Ok(([0; N], scale));
+      }
+      let mut buf = [0_u8; CAP];
+      let bd = match read_binary_digits(parts, scale, max_digits, signed, &mut buf) {
+        Ok(bd) => bd,
+        Err(err) => return Err(err),
+      };
+      $finish_binary(bd, &buf, scale, mode, signed, max_mag)
+    }
+
+    /// Imports a shortest `(negative, digits, scale)` tuple into a validated wide limb array.
+    #[inline]
+    const fn $shortest<const N: usize>(
+      negative: bool,
+      digits: u128,
+      scale: i32,
+      signed: bool,
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      let words = [digits as u64, (digits >> 64) as u64];
+      $unpack_words(negative, &words, scale, signed, max_mag)
+    }
+  };
+}
+
+impl_wide_float_kernels!(
+  u32,
+  b32,
+  finish_b32,
+  pack_b32,
+  increment_b32,
+  unpack_words_b32,
+  finish_binary_b32,
+  read_float_b32,
+  shortest_b32
+);
+impl_wide_float_kernels!(
+  u64,
+  b64,
+  finish_b64,
+  pack_b64,
+  increment_b64,
+  unpack_words_b64,
+  finish_binary_b64,
+  read_float_b64,
+  shortest_b64
+);
+
+macro_rules! impl_native_float {
+  ($($sign:ident, $repr:ident, $bits:literal, $cap:ident;)+) => {$(
+    impl<D> DynamicDecimal<D, $repr>
+    where
+      (D, U0): Layout<$repr>,
+    {
+      /// Converts a finite [`BinaryFloat`] to its exact decimal value at the smallest nonnegative
+      /// scale that represents its binary bits without rounding.
+      ///
+      /// Either zero maps to `0` at scale `0`.
+      ///
+      /// # Errors
+      ///
+      /// - [`DynamicDecimalError::NotFinite`] if `x` is NaN, infinite, or an unsupported
+      ///   [`X87`](crate::X87) encoding.
+      /// - [`DynamicDecimalError::Negative`] if `x` is strictly negative and `Self` is unsigned.
+      /// - [`DynamicDecimalError::OutOfRange`] if the exact coefficient exceeds `10^DIGITS - 1`.
+      #[inline]
+      pub fn exact_from_float<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError> {
+        let parts = finite_parts(x)?;
+        let scale = if parts.significand == 0 {
+          0
+        } else {
+          exact_scale(parts)
+        };
+        let (_neg, mag, checked_scale) =
+          read_float_u128(parts, scale, None, Self::DIGITS, Self::SIGNED, Self::MAX_MAG)?;
+        Ok(Self::from_valid_parts(
+          impl_native_float!(@pack $sign $repr, _neg, mag),
+          checked_scale,
+        ))
+      }
+
+      /// Converts a finite [`BinaryFloat`] to the shortest decimal that uniquely identifies it in
+      /// its own format, without rounding or padding.
+      ///
+      /// Either zero maps to `0` at scale `0`. Negative scales are preserved (for example,
+      /// `1000.0_f64` becomes `1 @ -3`).
+      ///
+      /// # Errors
+      ///
+      /// - [`DynamicDecimalError::NotFinite`] if `x` is NaN, infinite, or an unsupported
+      ///   [`X87`](crate::X87) encoding.
+      /// - [`DynamicDecimalError::Negative`] if `x` is strictly negative and `Self` is unsigned.
+      /// - [`DynamicDecimalError::OutOfRange`] if the shortest decimal digits exceed `DIGITS`.
+      #[inline]
+      pub fn shortest_from_float<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError> {
+        let (neg, digits, scale) = shortest_parts(x)?;
+        let (_neg, mag, checked_scale) =
+          finish_u128(neg, digits, scale as i64, Self::SIGNED, Self::MAX_MAG)?;
+        Ok(Self::from_valid_parts(
+          impl_native_float!(@pack $sign $repr, _neg, mag),
+          checked_scale,
+        ))
+      }
+
+      /// Rounds the exact binary value of a finite [`BinaryFloat`] once to `scale` under `mode`.
+      ///
+      /// Either zero maps to positive `0` at `scale`.
+      ///
+      /// # Errors
+      ///
+      /// - [`DynamicDecimalError::NotFinite`] if `x` is NaN, infinite, or an unsupported
+      ///   [`X87`](crate::X87) encoding.
+      /// - [`DynamicDecimalError::Negative`] if the rounded value is strictly negative and `Self`
+      ///   is unsigned.
+      /// - [`DynamicDecimalError::OutOfRange`] if the rounded coefficient exceeds `10^DIGITS - 1`.
+      #[inline]
+      pub fn round_from_float<B: BinaryFloat>(
+        x: B,
+        scale: i32,
+        mode: RoundingMode,
+      ) -> Result<Self, DynamicDecimalError> {
+        let parts = finite_parts(x)?;
+        let (_neg, mag, checked_scale) = read_float_u128(
+          parts,
+          scale,
+          Some(mode),
+          Self::DIGITS,
+          Self::SIGNED,
+          Self::MAX_MAG,
+        )?;
+        Ok(Self::from_valid_parts(
+          impl_native_float!(@pack $sign $repr, _neg, mag),
+          checked_scale,
+        ))
+      }
+
+      /// `const` counterpart of [`exact_from_float`](Self::exact_from_float) for `f64`.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
+      /// [`DynamicDecimalError::OutOfRange`].
+      #[inline]
+      pub const fn exact_from_f64(x: f64) -> Result<Self, DynamicDecimalError> {
+        let parts = match finite_parts_f64(x) {
+          Ok(parts) => parts,
+          Err(err) => return Err(err),
+        };
+        let scale = if parts.significand == 0 {
+          0
+        } else {
+          exact_scale(parts)
+        };
+        match read_float_u128(parts, scale, None, Self::DIGITS, Self::SIGNED, Self::MAX_MAG) {
+          Ok((_neg, mag, checked_scale)) => Ok(Self::from_valid_parts(
+            impl_native_float!(@pack $sign $repr, _neg, mag),
+            checked_scale,
+          )),
+          Err(err) => Err(err),
+        }
+      }
+
+      /// `const` counterpart of [`shortest_from_float`](Self::shortest_from_float) for `f64`.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
+      /// [`DynamicDecimalError::OutOfRange`].
+      #[inline]
+      pub const fn shortest_from_f64(x: f64) -> Result<Self, DynamicDecimalError> {
+        let (neg, digits, scale) = match shortest_parts_f64(x) {
+          Ok(parts) => parts,
+          Err(err) => return Err(err),
+        };
+        match finish_u128(neg, digits, scale as i64, Self::SIGNED, Self::MAX_MAG) {
+          Ok((_neg, mag, checked_scale)) => Ok(Self::from_valid_parts(
+            impl_native_float!(@pack $sign $repr, _neg, mag),
+            checked_scale,
+          )),
+          Err(err) => Err(err),
+        }
+      }
+
+      /// `const` counterpart of [`round_from_float`](Self::round_from_float) for `f64`.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
+      /// [`DynamicDecimalError::OutOfRange`].
+      #[inline]
+      pub const fn round_from_f64(
+        x: f64,
+        scale: i32,
+        mode: RoundingMode,
+      ) -> Result<Self, DynamicDecimalError> {
+        let parts = match finite_parts_f64(x) {
+          Ok(parts) => parts,
+          Err(err) => return Err(err),
+        };
+        match read_float_u128(
+          parts,
+          scale,
+          Some(mode),
+          Self::DIGITS,
+          Self::SIGNED,
+          Self::MAX_MAG,
+        ) {
+          Ok((_neg, mag, checked_scale)) => Ok(Self::from_valid_parts(
+            impl_native_float!(@pack $sign $repr, _neg, mag),
+            checked_scale,
+          )),
+          Err(err) => Err(err),
+        }
+      }
+    }
+  )+};
+  (@pack signed $repr:ident, $neg:expr, $mag:expr) => {
+    if $neg {
+      (0 as $repr).wrapping_sub($mag as $repr)
+    } else {
+      $mag as $repr
+    }
+  };
+  (@pack unsigned $repr:ident, $_neg:expr, $mag:expr) => {
+    $mag as $repr
+  };
+}
+
+macro_rules! impl_fixed_float {
+  (
+    $(#[$doc_cfg:meta])* [$($c:tt)*], $kind:ident, $repr:ty, $inline:ty,
+    $limb:ident, $mod:ident
+  ) => {
+    $(#[$doc_cfg])*
+    impl<D, B, const N: usize> DynamicDecimal<D, $repr>
+    where
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$repr, $inline>,
+    {
+      /// Converts a finite [`BinaryFloat`] to its exact decimal value at the smallest nonnegative
+      /// scale that represents its binary bits without rounding.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
+      /// [`DynamicDecimalError::OutOfRange`].
+      #[inline]
+      pub fn exact_from_float<F: BinaryFloat>(x: F) -> Result<Self, DynamicDecimalError> {
+        let parts = finite_parts(x)?;
+        let scale = if parts.significand == 0 {
+          0
+        } else {
+          exact_scale(parts)
+        };
+        let (limbs, checked_scale) = if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (neg, mag, checked_scale) = read_float_u128(
+            parts,
+            scale,
+            None,
+            Self::DIGITS,
+            Self::SIGNED,
+            Self::MAX_SMALL,
+          )?;
+          (impl_fixed_float!(@pack_small $limb, neg, mag), checked_scale)
+        } else {
+          impl_fixed_float!(
+            @read_wide $mod, parts, scale, None, Self::DIGITS, Self::SIGNED, &Self::MAX_WIDE
+          )?
+        };
+        Ok(Self::from_valid_parts(row_op!(@from_limbs $kind, $repr, limbs), checked_scale))
+      }
+
+      /// Converts a finite [`BinaryFloat`] to the shortest decimal that uniquely identifies it in
+      /// its own format, without rounding or padding.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
+      /// [`DynamicDecimalError::OutOfRange`].
+      #[inline]
+      pub fn shortest_from_float<F: BinaryFloat>(x: F) -> Result<Self, DynamicDecimalError> {
+        let (neg, digits, scale) = shortest_parts(x)?;
+        let (limbs, checked_scale) = if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (neg, mag, checked_scale) =
+            finish_u128(neg, digits, scale as i64, Self::SIGNED, Self::MAX_SMALL)?;
+          (impl_fixed_float!(@pack_small $limb, neg, mag), checked_scale)
+        } else {
+          impl_fixed_float!(
+            @shortest_wide $mod, neg, digits, scale, Self::SIGNED, &Self::MAX_WIDE
+          )?
+        };
+        Ok(Self::from_valid_parts(row_op!(@from_limbs $kind, $repr, limbs), checked_scale))
+      }
+
+      /// Rounds the exact binary value of a finite [`BinaryFloat`] once to `scale` under `mode`.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
+      /// [`DynamicDecimalError::OutOfRange`].
+      #[inline]
+      pub fn round_from_float<F: BinaryFloat>(
+        x: F,
+        scale: i32,
+        mode: RoundingMode,
+      ) -> Result<Self, DynamicDecimalError> {
+        let parts = finite_parts(x)?;
+        let (limbs, checked_scale) = if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (neg, mag, checked_scale) = read_float_u128(
+            parts,
+            scale,
+            Some(mode),
+            Self::DIGITS,
+            Self::SIGNED,
+            Self::MAX_SMALL,
+          )?;
+          (impl_fixed_float!(@pack_small $limb, neg, mag), checked_scale)
+        } else {
+          impl_fixed_float!(
+            @read_wide $mod, parts, scale, Some(mode), Self::DIGITS, Self::SIGNED, &Self::MAX_WIDE
+          )?
+        };
+        Ok(Self::from_valid_parts(row_op!(@from_limbs $kind, $repr, limbs), checked_scale))
+      }
+
+      /// `const` counterpart of [`exact_from_float`](Self::exact_from_float) for `f64`.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
+      /// [`DynamicDecimalError::OutOfRange`].
+      #[inline]
+      pub $($c)* fn exact_from_f64(x: f64) -> Result<Self, DynamicDecimalError> {
+        let parts = row_op!(@try [$($c)*], finite_parts_f64(x));
+        let scale = if parts.significand == 0 {
+          0
+        } else {
+          exact_scale(parts)
+        };
+        let (limbs, checked_scale) = if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (neg, mag, checked_scale) = row_op!(
+            @try [$($c)*],
+            read_float_u128(parts, scale, None, Self::DIGITS, Self::SIGNED, Self::MAX_SMALL)
+          );
+          (impl_fixed_float!(@pack_small $limb, neg, mag), checked_scale)
+        } else {
+          row_op!(
+            @try [$($c)*],
+            impl_fixed_float!(
+              @read_wide $mod, parts, scale, None, Self::DIGITS, Self::SIGNED, &Self::MAX_WIDE
+            )
+          )
+        };
+        Ok(Self::from_valid_parts(row_op!(@from_limbs $kind, $repr, limbs), checked_scale))
+      }
+
+      /// `const` counterpart of [`shortest_from_float`](Self::shortest_from_float) for `f64`.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
+      /// [`DynamicDecimalError::OutOfRange`].
+      #[inline]
+      pub $($c)* fn shortest_from_f64(x: f64) -> Result<Self, DynamicDecimalError> {
+        let (neg, digits, scale) = row_op!(@try [$($c)*], shortest_parts_f64(x));
+        let (limbs, checked_scale) = if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (neg, mag, checked_scale) = row_op!(
+            @try [$($c)*],
+            finish_u128(neg, digits, scale as i64, Self::SIGNED, Self::MAX_SMALL)
+          );
+          (impl_fixed_float!(@pack_small $limb, neg, mag), checked_scale)
+        } else {
+          row_op!(
+            @try [$($c)*],
+            impl_fixed_float!(
+              @shortest_wide $mod, neg, digits, scale, Self::SIGNED, &Self::MAX_WIDE
+            )
+          )
+        };
+        Ok(Self::from_valid_parts(row_op!(@from_limbs $kind, $repr, limbs), checked_scale))
+      }
+
+      /// `const` counterpart of [`round_from_float`](Self::round_from_float) for `f64`.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError::NotFinite`], [`DynamicDecimalError::Negative`], or
+      /// [`DynamicDecimalError::OutOfRange`].
+      #[inline]
+      pub $($c)* fn round_from_f64(
+        x: f64,
+        scale: i32,
+        mode: RoundingMode,
+      ) -> Result<Self, DynamicDecimalError> {
+        let parts = row_op!(@try [$($c)*], finite_parts_f64(x));
+        let (limbs, checked_scale) = if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (neg, mag, checked_scale) = row_op!(
+            @try [$($c)*],
+            read_float_u128(
+              parts,
+              scale,
+              Some(mode),
+              Self::DIGITS,
+              Self::SIGNED,
+              Self::MAX_SMALL,
+            )
+          );
+          (impl_fixed_float!(@pack_small $limb, neg, mag), checked_scale)
+        } else {
+          row_op!(
+            @try [$($c)*],
+            impl_fixed_float!(
+              @read_wide $mod, parts, scale, Some(mode), Self::DIGITS, Self::SIGNED, &Self::MAX_WIDE
+            )
+          )
+        };
+        Ok(Self::from_valid_parts(row_op!(@from_limbs $kind, $repr, limbs), checked_scale))
+      }
+    }
+  };
+  (@pack_small u32, $neg:expr, $mag:expr) => {
+    pack_u32_small::<N>($neg, $mag)
+  };
+  (@pack_small u64, $neg:expr, $mag:expr) => {
+    pack_u64_small::<N>($neg, $mag)
+  };
+  (@read_wide b32, $parts:expr, $scale:expr, $mode:expr, $digits:expr, $signed:expr, $max:expr) => {
+    read_float_b32::<N>($parts, $scale, $mode, $digits, $signed, $max)
+  };
+  (@read_wide b64, $parts:expr, $scale:expr, $mode:expr, $digits:expr, $signed:expr, $max:expr) => {
+    read_float_b64::<N>($parts, $scale, $mode, $digits, $signed, $max)
+  };
+  (@shortest_wide b32, $neg:expr, $digits:expr, $scale:expr, $signed:expr, $max:expr) => {
+    shortest_b32::<N>($neg, $digits, $scale, $signed, $max)
+  };
+  (@shortest_wide b64, $neg:expr, $digits:expr, $scale:expr, $signed:expr, $max:expr) => {
+    shortest_b64::<N>($neg, $digits, $scale, $signed, $max)
+  };
+}
+
+macro_rules! impl_array_float {
+  ($($_sign:ident, $int:ident, $limb:ident, $mod:ident;)+) => {$(
+    impl_fixed_float!(
+      [const], inline, $int<B, [$limb; N]>, $int<B, [$limb; N]>, $limb, $mod
+    );
+  )+};
+}
+
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+macro_rules! impl_heap_float {
+  (
+    $pointer:ident, [$cfg:meta];
+    $($_sign:ident, $int:ident, $limb:ident, $mod:ident;)+
+  ) => {$(
+    impl_fixed_float!(
+      #[cfg_attr(docsrs, doc(cfg($cfg)))]
+      [], heap, $int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>, $limb, $mod
+    );
+  )+};
+}
+
+dynamic_rows!(@natives impl_native_float);
+dynamic_array_shapes!(impl_array_float);
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+dynamic_array_shapes!(impl_heap_float, Box, [any(feature = "std", feature = "alloc")];);
+#[cfg(any(feature = "std", feature = "alloc"))]
+dynamic_array_shapes!(impl_heap_float, Rc, [any(feature = "std", feature = "alloc")];);
+#[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
+dynamic_array_shapes!(
+  impl_heap_float,
+  Arc, [all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr")];
+);
+#[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+dynamic_array_shapes!(
+  impl_heap_float,
+  TriompheArc, [all(feature = "triomphe", target_has_atomic = "ptr")];
+);
