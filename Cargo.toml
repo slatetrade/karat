@@ -24,6 +24,47 @@ name = "integers"
 harness = false
 
 [[bench]]
+name = "linear"
+harness = false
+
+[[bench]]
+name = "fixed_bytes"
+harness = false
+
+[[bench]]
+name = "sources"
+harness = false
+
+[[bench]]
+name = "monty"
+harness = false
+
+[[bench]]
+name = "products"
+harness = false
+required-features = ["num-traits"]
+
+[[bench]]
+name = "gcd"
+harness = false
+
+[[bench]]
+name = "modular"
+harness = false
+
+[[bench]]
+name = "late"
+harness = false
+
+[[bench]]
+name = "assign"
+harness = false
+
+[[bench]]
+name = "folds"
+harness = false
+
+[[bench]]
 name = "callers"
 harness = false
 required-features = ["serde", "async-graphql", "postgres-types"]
@@ -49,6 +90,7 @@ std = [
   "rand?/std",
   "rkyv?/std",
   "borsh?/std",
+  "bigdecimal?/std",
   "schemars?/std",
   "zerocopy?/std",
   "zeroize?/std",
@@ -59,6 +101,7 @@ std = [
   "ndarray?/std",
   "num-bigint?/std",
   "parity-scale-codec?/std",
+  "rust_decimal?/std",
   "subtle?/std",
 ]
 # Moves working space above `WORK_STACK` for inline integers' operators and trait methods onto the
@@ -178,6 +221,12 @@ alloy-primitives = ["dep:alloy-primitives"]
 async-graphql = ["dep:async-graphql"]
 # Both bindings link alloc on the JavaScript target. Neither turns on a tier of karat.
 wasm = ["dep:wasm-bindgen", "dep:js-sys"]
+# `rust_decimal` (`1`) without its default features: exact borrowed `TryFrom` conversions with
+# `DynamicDecimal`. `std` forwards `rust_decimal?/std`.
+rust-decimal = ["dep:rust_decimal"]
+# `bigdecimal` (`0.4`) without its default features: exact borrowed `TryFrom` conversions with
+# `DynamicDecimal`. `std` forwards `bigdecimal?/std`.
+bigdecimal = ["dep:bigdecimal"]
 
 [dependencies]
 thiserror = { version = "2", default-features = false }
@@ -185,6 +234,7 @@ typenum = { version = "1", features = ["const-generics"] }
 
 arbitrary = { version = "1", optional = true }
 async-graphql = { version = "7", default-features = false, optional = true }
+bigdecimal = { version = "0.4", default-features = false, optional = true }
 borsh = { version = "1", default-features = false, optional = true }
 bs58 = { version = "0.5", default-features = false, optional = true }
 # `min_const_generics` gives the traits to an array of any length: without it they are on the
@@ -201,6 +251,7 @@ pyo3 = { version = "0.30", default-features = false, optional = true }
 quickcheck = { version = "1", default-features = false, optional = true }
 rand = { version = "0.10", default-features = false, optional = true }
 rkyv = { version = "0.8", default-features = false, features = ["bytecheck"], optional = true }
+rust_decimal = { version = "1", default-features = false, optional = true }
 serde_core = { version = "1", default-features = false, optional = true }
 sha3 = { version = "0.10", default-features = false, optional = true }
 sqlx = { version = "0.9", default-features = false, optional = true }
