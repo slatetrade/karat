@@ -16,7 +16,7 @@
 extern crate std;
 
 use core::iter;
-use std::boxed::Box;
+pub(super) use std::boxed::Box;
 
 use ::quickcheck::{Arbitrary, Gen};
 

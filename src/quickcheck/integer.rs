@@ -1,12 +1,10 @@
 //! `quickcheck` support for [`Uint`], [`Int`], [`NonZeroUint`], [`NonZeroInt`], [`FixedBits`],
 //! [`Wrapping`], and [`Saturating`].
 
-use std::boxed::Box;
-
 use ::quickcheck::{Arbitrary, Gen};
 use typenum::NonZero;
 
-use super::Choices;
+use super::{Box, Choices};
 use crate::{
   FitsBits, FixedBits, FixedNonZero, Int, IntRepr, NonZeroInt, NonZeroIntRepr, NonZeroUint,
   NonZeroUintRepr, Saturating, Uint, UintRepr, Wrapping,

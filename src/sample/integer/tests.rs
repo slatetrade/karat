@@ -18,7 +18,6 @@ use crate::{
     self, Source,
     tests::{SAMPLES, SplitMix},
   },
-  width::{IntCore, UintCore},
 };
 
 /// Number of samples drawn for integer distribution tests.
@@ -152,9 +151,7 @@ pub(crate) fn check_uint_values<B: FitsBits<R>, R: UintRepr + Clone>(
         saw_pow2_p1 = true;
       }
     }
-    if bits <= 256 {
-      seen.insert(big);
-    } else if v.is_zero() || big == BigInt::from(1u8) || big == max {
+    if bits <= 256 || v.is_zero() || big == BigInt::from(1u8) || big == max {
       seen.insert(big);
     }
   }
@@ -225,9 +222,8 @@ pub(crate) fn check_int_values<B: FitsBits<R>, R: IntRepr + Clone>(
         }
       }
     }
-    if bits <= 256 {
-      seen.insert(big);
-    } else if v.is_zero()
+    if bits <= 256
+      || v.is_zero()
       || big == BigInt::from(1i8)
       || big == BigInt::from(-1i8)
       || big == min
