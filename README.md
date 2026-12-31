@@ -17,10 +17,11 @@
 
 **A unified, compile-time-checked numeric and fixed-width primitive suite for Rust.**
 
-Exact fixed-point decimals up to 308 digits, arbitrary-width integers and non-zero types, selectable
-inline or off-stack storage, and an expanding family of fixed-width bit, byte, hash, floating-point,
-and atomic primitives — built on a zero-allocation `no_std` core for financial engines,
-cryptography, protocol codecs, and embedded systems.
+Exact fixed-point and run-time-scaled decimals (up to 308 fixed digits or 1,048,576 growing digits),
+arbitrary-width integers and non-zero types, selectable inline or off-stack storage, and an
+expanding family of fixed-width bit, byte, hash, floating-point, and atomic primitives — built on a
+zero-allocation `no_std` core for financial engines, cryptography, protocol codecs, and embedded
+systems.
 
 
 
@@ -39,7 +40,7 @@ and runtime width mismatches are unacceptable.
   and sign compatibility are checked at compile time — invalid layouts cannot be constructed.
 - **Exact by default:** Decimal operations never round silently. Addition and subtraction check
   against the decimal digit bound (not merely storage bits); multiplication widens the result type
-  automatically via `exact_mul`; rounding always names an explicit `RoundingMode` (or
+  automatically via `widening_mul`; rounding always names an explicit `RoundingMode` (or
   `trunc`/`floor`/`ceil`).
 - **Selectable storage:** Store values inline in native integers (`i8`–`i128`, `u8`–`u128`), fixed
   limb arrays (`[u8; N]`, `[u16; N]`, `[u32; N]`, `[u64; N]`, `[u128; N]`), or off-stack in `Box`,
@@ -56,14 +57,16 @@ and runtime width mismatches are unacceptable.
 |---|---|---|
 | `Decimal<Integral, Fraction, Repr>` | Exact fixed-point decimals up to 307 digits (308 with explicit `u1024`), signed or unsigned storage, `const` parsing & `dec!` literals | Available |
 | `Scaled<D>` | Presentation-scale wrapper over `Decimal` preserving input trailing fraction digits while comparing and hashing by value | Available |
-| `Uint<Bits, Repr>` / `Int<Bits, Repr>` | Arbitrary-width unsigned and two's-complement integers (0–65536 bits default storage, unlimited explicit storage), aliases `u0`–`u1024`, `i0`–`i1024`, `u2048`, `u4096`, `i2048`, `i4096` | Available |
-| `NonZeroUint<Bits, Repr>` / `NonZeroInt<Bits, Repr>` | Non-zero arbitrary-width integers with `Option` niche optimization on native and heap storages, panic-free `Uint / NonZeroUint` division | Available |
+| `DynamicDecimal<Digits, Repr>`, `GrowingDecimal<D>` | Run-time-scaled decimals (`c * 10^(-s)` for `i32` `s`) with compile-time digit capacity: inline/heap storage up to 307 digits (308 with explicit `u1024`), `aliases::{D18, D28, D38, D76, D100, D307}`, and guarded heap-backed `Growing` storage up to 1,048,576 digits (`GrowingDecimal<D = U4096>`) | Available |
+| `Uint<Bits, Repr>` / `Int<Bits, Repr>` | Arbitrary-width unsigned and two's-complement integers (0–65536 bits default storage, unlimited explicit storage), aliases `u0`–`u1024`, `i0`–`i1024`, `u2048`, `u4096`, `i2048`, `i4096`, `Limbs` | Available |
+| `NonZeroUint<Bits, Repr>` / `NonZeroInt<Bits, Repr>` | Non-zero arbitrary-width integers with `Option` niche optimization on native and heap storages, panic-free `Uint / NonZeroUint` division, aliases `NonZeroU1`–`NonZeroU1024`, `NonZeroI1`–`NonZeroI1024`, `NonZeroU2048`, `NonZeroU4096`, `NonZeroI2048`, `NonZeroI4096`, `NonZeroOf` | Available |
 | `db::OrderedBytes<T>`, `db::CanonicalText<T>`, `db::Coefficient<T>` | One form of a decimal or an integer for a column, a key or a file: bytes of a fixed length that sort as the values do, the one canonical text, or the coefficient of a decimal as an integer | Available |
-| `FixedBits`, `FixedBytes`, `FixedHash` | Fixed-width bit arrays, byte arrays, hashes, compile-time literals, and protocol/Web3 codecs (`eip55`, `bs58`, etc.) | Available |
+| `FixedBits`, `FixedBytes`, `FixedHash` | Fixed-width bit arrays (`b0`–`b4096`), byte arrays (`B8`–`B2048`, `ByteWidthOf`, `FixedBytesN`, `FixedBytesArray`), hashes (`H1`–`H2048`, `HashBytes`, `HashBytesArray`), compile-time literals, and protocol/Web3 codecs (`eip55`, `bs58`, etc.) | Available |
 | `ModularOps`, Montgomery products & GCD | Arithmetic modulo any nonzero modulus on `Uint` and `Int`, `mul_redc`/`square_redc` on `Uint`, and GCD, LCM & extended GCD, over subquadratic products, divisions, and half-GCD steps | Available |
+| `Monty`, `ConstMonty` | Chains of operations with one odd modulus, borrowed from `MontyParams` or named by `monty_modulus!` | Available |
 | `Rounded<D, P>`, `maths` | Policy-rounded decimals and `no_std` transcendental/elementary functions | Available |
-| `Float<Exponent, Significand, Encoding, Repr>` | Nine standard binary formats (`f16`, `bf16`, `f128`, `f80`, `f8e4m3`, `f8e5m2`, `f6e2m3`, `f6e3m2`, `f4e2m1`): bits, classes, order, arithmetic and square roots in every rounding mode, with `maths` the functions of IEEE 754 from `exp` to `atanh`, exact remainders, conversions with every float and integer that round once, text in both directions, the shortest or at a precision, and the mathematical constants | Available |
-| `Atomic<T>`, `AtomicDecimal`, `AtomicBits` | Atomic integers of 1 to 64 bits, to 128 bits with `portable-atomic`, and atomic decimals and sets of flags over native storages | Available |
+| `Float<Exponent, Significand, Encoding, Repr>` | Nine standard binary formats (`aliases::{f16, f128}`, root `bf16`, `f80`, `f8e4m3`, `f8e5m2`, `f6e2m3`, `f6e3m2`, `f4e2m1`): bits, classes, order, arithmetic and square roots in every rounding mode, with `maths` the functions of IEEE 754 from `exp` to `atanh`, exact remainders, conversions with every float and integer that round once, text in both directions, the shortest or at a precision, and the mathematical constants | Available |
+| `Atomic<T>`, `AtomicUint`, `AtomicInt`, `AtomicDecimal`, `AtomicFloat`, `AtomicBits` | Atomic integers of 1 to 64 bits (`AtomicU1`–`AtomicU63`, `AtomicI1`–`AtomicI63`), to 128 bits with `portable-atomic` (`AtomicU65`–`AtomicU127`, `AtomicI65`–`AtomicI127`), atomic decimals, sets of flags, and atomic floats (`AtomicF16`, `AtomicBf16`, `AtomicF32`, `AtomicF64`, `AtomicF80`, `AtomicF128`, `AtomicF8E4M3`, `AtomicF8E5M2`, `AtomicF6E2M3`, `AtomicF6E3M2`, `AtomicF4E2M1`) over native storages | Available |
 
 ---
 
@@ -111,7 +114,7 @@ fn main() -> Result<(), ParseError> {
   let quantity: Quantity = "0.0015".parse()?;
 
   // Product type `Decimal<U22, U16>` is computed at compile time — nothing is rounded.
-  let notional = price.exact_mul(&quantity);
+  let notional = price.widening_mul(&quantity);
   assert_eq!(notional.to_string(), "96.37575");
 
   // Checked against the decimal range, not only the backing integer range.
@@ -197,6 +200,48 @@ fn main() -> Result<(), ParseError> {
 
 ## Decimal & Scaled
 
+### Which Decimal?
+
+Choose the decimal family by where the scale lives:
+
+- **`Decimal<Integral, Fraction, Repr>`:** the unit `10^-Fraction` is fixed in the type; formatting
+  depends only on value and drops trailing zeros.
+- **`Scaled<D>`:** computes at a fixed `Decimal` unit while carrying a `u16` minimum display scale
+  so parsed trailing zeros round-trip verbatim.
+- **`DynamicDecimal<Digits, Repr>` / `GrowingDecimal<D>`:** fixes the coefficient digit capacity at
+  compile time and carries a signed `i32` scale with each value at run time; arithmetic keeps its
+  promised scale or fails rather than silently rounding or stripping zeros.
+
+```rust
+use karat::{
+  Decimal, GrowingDecimal, Scaled,
+  aliases::D18,
+  typenum::{U2, U4, U10},
+};
+
+fn main() -> Result<(), Box<dyn core::error::Error>> {
+  // Fixed `Decimal`: unit `10^-2` is in the type; `"1.50"` formats as `"1.5"`.
+  let fixed: Decimal<U10, U2> = "1.50".parse()?;
+  assert_eq!(fixed.to_string(), "1.5");
+
+  // `Scaled`: keeps a fixed `Decimal` unit and preserves parsed trailing zeros on display.
+  let scaled: Scaled<Decimal<U10, U4>> = "1.500".parse()?;
+  assert_eq!(scaled.to_string(), "1.500");
+  assert_eq!(scaled, "1.5".parse()?);
+
+  // `DynamicDecimal`: signed `i32` scale travels with each value; exact division keeps scale.
+  let dynamic = D18::parse("1.50")?;
+  assert_eq!(dynamic.into_parts(), (150, 2));
+  assert_eq!(dynamic.div_exact(&D18::parse("2")?)?.to_string(), "0.75");
+
+  // `GrowingDecimal` grows its guarded heap buffer on demand up to `1_048_576` digits.
+  let wide = <GrowingDecimal>::parse("1.25")?.try_pow(20)?;
+  assert_eq!(wide.scale(), 40);
+
+  Ok(())
+}
+```
+
 ### Value Model & Storage Capacities
 
 `Decimal<Integral, Fraction, Repr>` represents `c / 10^Fraction`, where the coefficient `c` is
@@ -220,24 +265,28 @@ digits (up to 307). Wider or unsigned storages can be specified explicitly:
 ### Arithmetic, Rounding & Conversions
 
 - **Exact operations:** `checked_add`, `checked_sub`, `checked_rem`, `saturating_add`,
-  `saturating_sub`, `exact_mul` (widens output type; products of two unsigned operands reach up to
+  `saturating_sub`, `widening_mul` (widens output type; products of two unsigned operands reach up to
   308 digits, others up to 307), `widen`, and `try_convert` (reports `OutOfRange` or `Inexact`).
 - **Operators:** `+`, `-`, `+=`, `-=`, and `Sum` are exact and panic on range overflow in every
   build regardless of `overflow-checks`. `*`, `/`, and `%` are intentionally omitted in favor of
-  `exact_mul`, `div_round`, and `checked_rem`.
+  `widening_mul`, `div_round`, and `checked_rem`.
 - **Explicit rounding (`RoundingMode`):** `Up`, `Down`, `Ceiling`, `Floor`, `HalfUp`, `HalfDown`,
   `HalfEven`, and `Up05` (`ROUND_05UP`), used by `round_to`, `quantize`, `div_round`,
-  `round_significant`, `round_from_f64`/`f32`, and `from_f64_shortest`/`f32`.
-- **Parts & queries:** `trunc`, `fract`, `floor`, `ceil`, `is_integer`, `is_multiple_of`,
-  `order_of_magnitude`, `significant_digits`, and `fraction_digits`.
+  `round_significant`, `round_from_f64`/`f32`, and `shortest_from_f64`/`f32`.
+- **Parts & queries:** `as_repr` (borrows the coefficient without copying), `trunc`, `fract`,
+  `floor`, `ceil`, `is_integer`, `is_multiple_of`, `order_of_magnitude`, `significant_digits`, and
+  `fraction_digits`.
+- **Coefficient bytes:** `FixedDecimal::checked_copy_coefficient_le` and
+  `checked_from_coefficient_le` move the coefficient over any storage to and from little-endian
+  bytes of any length.
 - **Parsing & formatting:** `const fn parse`, `FromStr`, and compile-time `dec!(...)` literals
   accept General Decimal Arithmetic strings and Rust `_` separators (`-1.5`, `+.5`, `5.`, `2.5E-3`,
   `1_000`), rejecting `NaN`/infinities as `NotFinite`. `Display` emits shortest exact notation;
   `{:e}`/`{:E}` emit scientific notation; `{:#e}`/`{:#E}` emit engineering notation. Format
   precision zero-pads without rounding.
 - **Float interchange:** `to_f64` and `to_f32` round once to nearest-even. `round_from_f64` reads
-  exact IEEE 754 binary value; `from_f64_shortest` reads shortest decimal representation (so
-  `0.1_f64` reads as `0.1`). The same for every `Float`: `round_from_float`, `from_float_shortest`,
+  exact IEEE 754 binary value; `shortest_from_f64` reads shortest decimal representation (so
+  `0.1_f64` reads as `0.1`). The same for every `Float`: `round_from_float`, `shortest_from_float`,
   `to_f128`, and `T::round_from(&decimal, mode)` in any rounding mode.
 
 ### `Scaled<D>`
@@ -245,9 +294,23 @@ digits (up to 307). Wider or unsigned storages can be specified explicitly:
 `Scaled<D>` pairs a decimal with a `u16` presentation scale (fraction digits shown in the parsed
 text or `dec!` literal). It writes at least `scale` fraction digits while comparing, ordering, and
 hashing strictly by numeric value. It implements the full decimal trait hierarchy (`FixedDecimal`,
-`ConstFixedDecimal`, `ExactMul`, `WidenTo`, `ConvertTo`, `DivRound`, `DecimalFloat`): sums take
+`ConstFixedDecimal`, `WideningMul`, `WidenTo`, `ConvertTo`, `DivRound`, `DecimalFloat`): sums take
 `max(lhs.scale, rhs.scale)`, exact products sum scales (saturating at `65535`), and rounded targets
 take the target's `FRACTION`.
+
+### `DynamicDecimal` & `GrowingDecimal`
+
+`DynamicDecimal<Digits, Repr>` stores `coefficient * 10^(-scale)` with a compile-time digit cap
+`Digits` and a run-time signed `i32` scale. Fixed storages cover native integers (`i8`–`i128`,
+`u8`–`u128`), limb arrays (`[u32; N]`, `[u64; N]` up to 307 signed or 308 explicit unsigned
+digits), and heap limb arrays (`Box`, `Rc`, `Arc`, `triomphe::Arc`), with short aliases `D18`,
+`D28`, `D38`, `D76`, `D100`, and `D307` in `karat::aliases`. With `std` or `alloc`, `Growing`
+(`GrowingDecimal<D = U4096>`) allocates a guarded heap buffer on demand up to `1,048,576` digits
+(zero allocates nothing). Generic code uses `traits::VariableScale` and
+`traits::ConstVariableScale`; exact `+`, `-`, `*`, `%`, unary `-`, `Sum`, and compound assignments
+panic on failure without mutating any operand, while division (`div_exact`, `div_exact_at`,
+`div_round`, `div_significant`), `rescale`, `quantize`, and binary-float conversions keep rounding
+explicit.
 
 ### Generic Trait Layers (Decimals)
 
@@ -257,7 +320,8 @@ Generic code reaches decimals through the traits of the module `karat::traits`.
 |---|---|---|
 | General (`Clone`, no `Copy`) | `FixedDecimal`, `SignedFixedDecimal`, `UnsignedFixedDecimal`, `DecimalOne`, `DecimalAssign` | All storages (inline and heap); provides `zero()`, `min_value()`, `max_value()`, `one()`, arithmetic, and `to_inline`/`from_inline` |
 | Const (`Copy` + constants) | `ConstFixedDecimal`, `ConstDecimalOne` | Inline storages only; exposes `ZERO`, `MIN`, `MAX`, `ONE` for generic `const fn` code |
-| Cross-type & float | `ExactMul`, `WidenTo`, `ConvertTo`, `DivRound`, `DecimalFloat` | One impl per valid pair; avoids repeating type-level layout bounds |
+| Cross-type & float | `WideningMul`, `WidenTo`, `ConvertTo`, `DivRound`, `DecimalFloat` | One impl per valid pair; avoids repeating type-level layout bounds |
+| Run-time scale | `VariableScale`, `ConstVariableScale`, `DecimalInteger` | All `DynamicDecimal` storages (inline, fixed heap, and `Growing`) |
 
 ---
 
@@ -270,8 +334,8 @@ holding at least `Bits` bits:
 
 - **Default storage (`BitWidth`, 0–65536 bits):** `[u64; 0]` for 0 bits (zero-sized), smallest
   native integer for 1–128 bits (`Uint<U7>` = `Uint<U7, u8>`), and `[u64; ceil(Bits / 64)]` for
-  129–65536 bits (`Uint<U200>` = `Uint<U200, [u64; 4]>`).
-  Wider widths name an explicit array storage.
+  129–65536 bits (`Uint<U200>` = `Uint<U200, [u64; 4]>`). Wider widths name an explicit array
+  storage.
 - **Aliases (`karat::aliases`, re-exported at root):** `u0`–`u1024`, `i0`–`i1024` (excluding native
   widths 8, 16, 32, 64, 128), plus `u2048`, `u4096`, `i2048`, and `i4096`. Non-zero aliases follow
   `NonZeroU1`–`NonZeroU1024`, `NonZeroI1`–`NonZeroI1024`, `NonZeroU2048`, `NonZeroU4096`,
@@ -281,6 +345,13 @@ holding at least `Bits` bits:
   `checked_*` form) takes any modulus but zero, a negative one by its magnitude. Montgomery's
   product and square for `Uint` (`mul_redc`, `square_redc`) take the `inv` that `inv_ring` gives.
   The time of both depends on the values, so neither is for secrets.
+- **Chains modulo one odd integer** can share `MontyParams`. Use `ModularOps` for a single sum or
+  product. For a chain, use `Monty` to borrow parameters, `ConstMonty` with `monty_modulus!` for
+  a named modulus, or `traits::MontyOps` for generic arithmetic. Call `to_uint()` once at the end.
+  For odd full-width moduli up to 1024 bits, `pow_mod` runs fixed-array Montgomery windows, and
+  `Monty::pow` and `ConstMonty::pow` also take sliding windows above 64-bit exponents. For one
+  long power with a wide modulus, prefer `pow_mod`. The crossover depends on the target and
+  exponent.
 - **Full native integer parity (`const fn` on inline storages):**
   - **Arithmetic:** `checked_*`, `wrapping_*`, `overflowing_*`, `saturating_*`, `strict_*`, and
     `unsafe unchecked_*` forms for add, sub, mul, neg, div, rem, pow; `carrying_add`,
@@ -299,15 +370,20 @@ holding at least `Bits` bits:
   - **Bit fields:** `extract_u8`–`extract_i128` into any width up to the source's, checked at
     compile time; `to_bits`, `from_bits` & `try_from_bits` on `Int` over native storages.
   - **Literals:** `n!(0xff)` or `n!(5 as u256)`, checked against `Bits` at compile time.
-  - **Text & formatting:** `const fn from_str_radix` (radixes 2–36) and `FromStr` returning
-    `core::num::ParseIntError`; integer `Display`, `Debug`, `{:e}` and `{:E}` with
-    divide-and-conquer conversion for wide values, and `{:b}`, `{:o}`, `{:x}` and `{:X}` directly
-    from the bits. `to_str_radix` requires `std` or `alloc`.
-  - **Bytes & arbitrary-base digits:** `to_{le,be,ne}_bytes` / `checked_from_*_bytes` (typed arrays
-    up to 8192 bits), `from_*_bytes` & `swap_bytes`/`to_be`/`to_le` for `WholeBytes`, slice
-    conversions (`checked`/`wrapping`/`overflowing`/`saturating`/`strict_from_*_slice`),
-    `copy_*_bytes_to`, `to_*_bytes[_trimmed]_vec` (`std`/`alloc`), and `UnsignedDigits`
-    (`checked_from_radix_{be,le}`, `checked_from_base_{be,le}`, `to_base_le`, `to_radix_{be,le}`).
+  - **Text parsing** uses `const fn from_str_radix` (radixes 2–36) and `FromStr` with
+    `core::num::ParseIntError`. Integer `Display`, `Debug`, `{:e}` and `{:E}` use divide-and-conquer
+    conversion for wide values. `{:b}`, `{:o}`, `{:x}` and `{:X}` read directly from the bits.
+    `to_str_radix` requires `std` or `alloc`.
+  - `QuantityText` and `FixedHexText` read and write `0x` quantities and fixed-width hex on byte
+    slices without `serde`. `QuantityText::from_prefixed` also reads binary, octal and decimal.
+    Writers use the caller's buffer. Reads can allocate a heap result, and wide decimal input
+    can use temporary space under `WORK_STACK`. `ParseNumberError` gives the rule and byte index.
+  - **Bytes & arbitrary-base digits:** `byte`, `word` (64-bit words, zero- or sign-extended without
+    index limit), `to_{le,be,ne}_bytes` / `checked_from_*_bytes` (typed arrays up to 8192 bits),
+    `from_*_bytes` & `swap_bytes`/`to_be`/`to_le` for `WholeBytes`, slice conversions
+    (`checked`/`wrapping`/`overflowing`/`saturating`/`strict_from_*_slice`), `copy_*_bytes_to`,
+    `to_*_bytes[_trimmed]_vec` (`std`/`alloc`), and `UnsignedDigits` (`checked_from_radix_{be,le}`,
+    `checked_from_base_{be,le}`, `to_base_le`, `to_radix_{be,le}`).
   - **Casts, native interop & floats:** `checked_cast`, `wrapping_cast`, `saturating_cast`,
     `strict_cast`, `unsafe unchecked_cast`, compile-time checked `widen` and `truncate`,
     `From`/`TryFrom` with native integers and `bool`, bidirectional cross-type
@@ -328,8 +404,8 @@ holding at least `Bits` bits:
 Non-zero counterparts backed by `core::num::NonZero<N>` for native storages (giving
 `Option<NonZeroOf<u7>>` the same size as `u8`), limb arrays, or heap pointers (keeping `Option`
 pointer-sized). Supports panic-free `Uint / NonZeroUint` and `Uint % NonZeroUint`, bitwise `|`,
-unary `-` on `NonZeroInt`, full native `NonZero` `const fn` methods,
-`TryFrom`, and checked/widening casts.
+unary `-` on `NonZeroInt`, borrowing the underlying integer via `FixedNonZero::as_integer`, full
+native `NonZero` `const fn` methods, `TryFrom`, and checked/widening casts.
 
 ### Generic Trait Layers (Integers)
 
@@ -338,17 +414,18 @@ them, are type aliases at the root.
 
 - **Core:** `FixedInteger`, `IntegerOne`, `IntegerAssign`, `ConstFixedInteger`, `ConstIntegerOne`,
   `UnsignedFixedInteger`, `SignedFixedInteger`, `BitWidth`, `WholeBytes`, `FitsBits`, `FillsRepr`
-- **Construction & limbs:** `NativeInteger`, `ArrayInteger`,
-  `FromLimbs`, `ArraySize`, `LimbArray`, `Limbs`
+- **Construction & limbs:** `NativeInteger`, `ArrayInteger`, `FromLimbs`, `ArraySize`, `LimbArray`,
+  `Limbs`
 - **Operations:** `OverflowingOps`, `CheckedOps`, `WrappingOps`, `SaturatingOps`, `StrictOps`,
   `UncheckedOps`, `IntegerMath`, `UnsignedMath`, `SignedMath`, `ExtendedGcd`, `ModularOps`,
   `IntegerBits`, `UnsignedBits`, `SignedBits`, `IntegerBytes`, `ByteArray`, `FromByteArray`,
-  `IntegerByteOrder`, `UnsignedDigits`
+  `IntegerByteOrder`, `UnsignedDigits`, `QuantityText`, `FixedHexText`
 - **Conversions & Non-Zero:** `CheckedCastFrom`, `BoundedCastFrom`, `WidenFrom`, `TruncateFrom`,
   `IntegerFloat`, `FixedNonZero`, `UnsignedNonZero`, `SignedNonZero`, `NonZeroLimits`,
   `ConstNonZeroLimits`, `IntegerNonZero`, `NonZeroOf`
 - **Native integers:** `u8`–`u128` & `i8`–`i128` implement these traits as the full-width `Uint` &
   `Int` do, and their `core::num::NonZero` the non-zero ones.
+- **Montgomery form** uses `MontyOps` for both element types and `MontyModulus` for a named modulus.
 
 ---
 
@@ -357,19 +434,42 @@ them, are type aliases at the root.
 | Storage | Copy / `const fn` | Layout | Mutation (`+=`, `-=`, etc.) | Requires Feature |
 |---|---|---|---|---|
 | Native (`u8`–`u128`, `i8`–`i128`) | Yes | Native integer | In place | None |
-| Limb array (`[u8/u16/u32/u64/u128; N]`) | Yes | Little-endian limbs (`[u8; N]` align 1; `[u128; N]` 128-bit ABI) | In place | None |
-| `Box<[L; N]>` | No (trait layer) | Pointer-sized (`usize`) | Reuses allocation on compound assign & owned ops | `std` or `alloc` |
+| Limb array (`[u8/u16/u32/u64/u128; N]`) | Yes | Least significant limb first for integers and decimals, most significant first for `FixedBytes` and `FixedHash` (`[u8; N]` align 1, `[u128; N]` 128-bit ABI) | In place | None |
+| `Box<[L; N]>` | No (trait layer) | Pointer-sized (`usize`) | In place for integer, `FixedBytes` and `FixedHash` compound assignments and owned boxes; decimal operators reuse an owned box | `std` or `alloc` |
 | `Rc<[L; N]>` / `Arc<[L; N]>` | No (trait layer) | Pointer-sized (`Arc` is `Send + Sync`) | Read-only (allocates result) | `std` or `alloc` |
 | `triomphe::Arc<[L; N]>` | No (trait layer) | Pointer-sized, no weak count (`Send + Sync`) | Read-only (allocates result) | `triomphe` (+ atomic ptrs) |
+| `Growing` (`GrowingDecimal<D>`) | No (trait layer) | Guarded heap buffer (`0` allocates nothing; up to 1,048,576 digits) | Owned operators and compound assignments reuse reserve in place | `std` or `alloc` |
 
-Heap storages keep stored values off the stack, and a `None` or `Err` return allocates nothing for a
-result. Results cross the stack by value, while multiplication, division, remainder, exponentiation,
-integer roots, `ilog10`, `ilog`, decimal formatting, collected digits, the GCD family, and modular
-and Montgomery arithmetic move working space larger than `WORK_STACK` (default `1024` bytes on
-`target_os = "none"` / `"espidf"`, `65_536` bytes elsewhere, overridable via `--cfg
-karat_work_stack="..."`) onto the heap when `std` or `alloc` is enabled, in one block that is freed
-before the return; the `small-stack` feature extends the same limit to inline array integers'
-operators and trait methods.
+Heap storages keep stored values off the stack. A refused operation builds no result: where a
+sum, product, or power is known not to fit before calculation, nothing is allocated at all, while
+an operation refused only after a calculation (a next multiple, an exact division, a least common
+multiple, an inverse, or a product or power at the border) can take working space from the heap
+for the length of the call. The boxed result builder can stage one array of up to
+`min(512, WORK_STACK)` bytes inline, including padding, and fills larger boxes directly in their
+allocation. The heap storage docs list the operations that use this builder for
+[integers][integer-heap] and for [`FixedBytes` and `FixedHash`][bytes-heap]. Division fills just
+the requested quotient or remainder. A carrying product or paired division can stage at most one
+result. Heap `gcd`, `extended_gcd`, modular (`add_mod`, `sub_mod`, `neg_mod`, `mul_mod`, `pow_mod`,
+`inv_mod`) and Montgomery (`inv_ring`, `mul_redc`, `square_redc`) operations write their results
+directly in place and read signed operands without full-width stack copies. Above
+`min(512, WORK_STACK)` bytes, checked, strict and borrowed `+`, `-`, `*`, `-x` and `pow`, exact
+division, the next multiple, `checked_lcm`, `inv_mod`, negative-exponent `pow_mod` and integer
+parsers decide before allocating or compute inside working space, and fallible byte fills guard an
+unpublished owner or buffer. Integer, `FixedBytes`, `FixedHash`, and `DynamicDecimal` operators
+that keep an owned box, and compound assignments, change the box in place, and a panic leaves the
+target unchanged. `Sum` and `Product` folds keep one accumulator across all items (reusing the
+first owned box in place), and products share at most one working-space block across all items. A
+widening product returns the inline integer of the combined width. Other results can cross the
+stack by value, such as fallible byte readers and fixed `Decimal` operators. `Monty` and
+`ConstMonty` compute on inline limbs and allocate a fresh boxed residue for a boxed result, even
+when an operator takes an owned operand.
+
+Multiplication, division, remainder, exponentiation, integer roots, `ilog10`, `ilog`, decimal
+formatting, collected digits, the GCD family, and modular and Montgomery arithmetic move working
+space larger than `WORK_STACK` onto the heap when `std` or `alloc` is enabled, in one block freed
+before return. The default is 1024 bytes on `target_os = "none"` or `"espidf"` and 65,536 bytes
+elsewhere, overridable via `--cfg karat_work_stack="..."`. The `small-stack` feature extends
+the same limit to inline array integers' operators and trait methods.
 
 For a one-limb base other than ten in storage up to 1024 bits, `ilog` and `checked_ilog` keep their
 two arrays on the stack at every limit, using at most 256 bytes together.
@@ -392,8 +492,8 @@ Implemented against `serde_core`, whose traits `serde` re-exports. The feature e
 of other crates. Integer text and byte helpers follow `WORK_STACK`. A borrowed byte string needs no
 temporary buffer.
 
-- **`Decimal` & `Scaled`:** Always serialized as strings and deserialized strictly from strings
-  (never binary floats) in both human-readable and binary formats.
+- **`Decimal`, `Scaled` & `DynamicDecimal`:** Always serialized as strings and deserialized
+  strictly from strings (never binary floats) in both human-readable and binary formats.
 - **Integers & `NonZero`:** Up to 128 bits as native integers; above 128 bits as decimal strings.
   Error messages never echo rejected input payloads.
 - **`karat::serde` field helpers**
@@ -424,7 +524,7 @@ few significant bits and one.
 | Feature | Default | Description |
 |---|---|---|
 | `std` | Yes | Links `std`, provides heap storages and `Vec`/`String` helpers, and turns on the `std` of `thiserror` and of each enabled dependency that has one, except `serde_core` |
-| `alloc` | No | Enables heap storages and `Vec`/`String` helpers in `no_std` builds via `alloc`, and the `alloc` of `bs58`, `rand` and `zeroize` where they are enabled |
+| `alloc` | No | Enables heap storages and `Vec`/`String` helpers in `no_std` builds and forwards `alloc` to `bs58`, `bytemuck` (`extern_crate_alloc`), `rand`, `rkyv`, `zerocopy` and `zeroize` when enabled |
 | `small-stack` | No | Moves working space above `WORK_STACK` for inline integers' operators and trait methods onto the heap when `std` or `alloc` is enabled |
 | `serde` | No | `Serialize` and `Deserialize` via `serde_core` plus `karat::serde` helpers; turns on no tier or dependency features |
 | `triomphe` | No | Enables `triomphe::Arc<[L; N]>` read-only heap storage on targets with atomic pointers (no-op elsewhere) |
@@ -433,11 +533,12 @@ few significant bits and one.
 | `proptest` | No | `proptest::arbitrary::Arbitrary` and `karat::proptest` strategies (uses `proptest/std`) |
 | `quickcheck` | No | `quickcheck::Arbitrary` for `Decimal`, `Float` and `RoundingMode` |
 | `maths` | No | Roots, powers, exponentials, logarithms and trigonometric functions of `Decimal`, `Scaled` and `Rounded`, and of `Float`, `f32` and `f64` these with their inverses and the hyperbolic functions, each rounded once from the exact result, in `no_std` without a dependency |
-| `num-traits` | No | The traits of `num-traits` 0.2 for the integers, their `Wrapping` and `Saturating` wrappers, the decimals and the floats; turns on no tier |
+| `num-traits` | No | The traits of `num-traits` 0.2 for the integers, their `Wrapping` and `Saturating` wrappers, the decimals (including `DynamicDecimal` exact ops and `One`), and the floats; turns on no tier |
 | `rand` | No | Uniform sampling with `rand` 0.10: over every value of an integer or a decimal and over ranges of them, without a bias, and of floats from 0 to 1 and over ranges; turns on no tier |
 | `eip55` | No | EIP-55 mixed-case checksum encoding and strict or lenient parsing of the 160-bit `FixedHash` |
 | `bs58` | No | Base58 encoding and exact-width parsing of `FixedBytes` and `FixedHash`, without the version and checksum of Base58Check |
 | `borsh` | No | `BorshSerialize` and `BorshDeserialize` of `borsh` 1 in fixed-size encodings, in `no_std` with `alloc` |
+| `rkyv` | No | Fixed-width archives (`ArchivedValue`) in `no_std`. After structural validation, use `checked()` to validate and borrow a value or `try_to_native()` to validate and copy it |
 | `alloy-rlp` | No | Canonical Ethereum unsigned scalars and fixed byte strings, bits and hashes, in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere) |
 | `subtle` | No | Equality for integers, bytes, bits and hashes without allocation. `Uint` also supports ordering. Selection requires `Copy` and excludes signed integers. Arithmetic, parsing and formatting remain variable-time |
 | `num-bigint` | No | Exact integer conversions with `BigUint` and `BigInt` 0.5, in `no_std` with `alloc` |
@@ -446,7 +547,7 @@ few significant bits and one.
 | `defmt` | No | `defmt::Format` on bare metal (`target_os = "none"`, no-op elsewhere). Integers through 128 bits use native formats. Wider integers, decimals, floats, bits, bytes, hashes, modes and errors send their `Display` text |
 | `pyo3` | No | Exact Python conversions for integers, decimals, bytes, hashes and floats. Links `std`. The extension chooses its ABI |
 | `schemars` | No | `JsonSchema` of `schemars` 1 for the forms that `serde` writes, in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere) |
-| `postgres-types` | No | PostgreSQL through `postgres` and `tokio-postgres`: decimals as `NUMERIC`, integers, floats of at most 16 bits, bytes, hashes, and the forms of `karat::db`; turns on no tier (requires a `std` target) |
+| `postgres-types` | No | PostgreSQL through `postgres` and `tokio-postgres`: decimals (including fixed-width `DynamicDecimal`) as `NUMERIC`, integers, floats of at most 16 bits, bytes, hashes, and the forms of `karat::db`; turns on no tier (requires a `std` target) |
 | `sqlx` | No | What is the same in every driver of `sqlx` 0.9: bytes, hashes, bits, and the forms of `karat::db` as bytes and as text; turns on no tier (requires a `std` target) |
 | `sqlx-postgres` | No | `sqlx`, and PostgreSQL through it: decimals as `NUMERIC`, integers, floats of at most 16 bits, and the coefficients of `karat::db` |
 | `sqlx-mysql` | No | `sqlx`, and MySQL and MariaDB through it: decimals as `DECIMAL`, integers, floats of at most 16 bits, and the coefficients of `karat::db`; turns on the feature `bigdecimal` of `sqlx-mysql` |
@@ -457,12 +558,14 @@ few significant bits and one.
 | `diesel-mysql` | No | `diesel`, and MySQL through it: decimals of at most 65 digits as `Numeric`, every integer type of the server, bytes, hashes, and the forms of `karat::db` (requires a `std` target) |
 | `diesel-mariadb` | No | The same for MariaDB, which has a backend of its own in `diesel` |
 | `diesel-sqlite` | No | `diesel`, and SQLite through it: integers to 64 bits, bytes, hashes, and decimals in the three forms of `karat::db`; links the library of SQLite (requires a `std` target) |
-| `zeroize` | No | `Zeroize` of `zeroize` 1 for mutable inline and `Box` storages, except the non-zero integers, and zeroing of the heap blocks that `karat` allocates for itself before it frees them |
+| `zeroize` | No | `Zeroize` of `zeroize` 1 for mutable inline, `Box`, and `Growing` storages, except the non-zero integers, and zeroing of the heap blocks that `karat` allocates for itself before it frees them |
 | `bytemuck` | No | The traits of `bytemuck` 1 for the inline storages: slices of values as slices of bytes and back, without a copy; turns on no tier |
 | `zerocopy` | No | `IntoBytes`, `Immutable`, `KnownLayout` and `Unaligned` of `zerocopy` 0.8 for the inline storages: the bytes of a value, without the way back; turns on no tier |
 | `alloy-primitives` | No | Lossless `From` conversions both ways between `Uint`, `Int`, `FixedBits`, `FixedBytes`, `FixedHash` and the `alloy-primitives` 1 types of the same width, in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere) |
 | `async-graphql` | No | GraphQL scalars of `async-graphql` 7, with names that do not collide, for the integers, decimals, bits, byte arrays and hashes in `Send + Sync` storages, on hosted targets |
 | `wasm` | No | Exact conversions through `traits::WasmValue` on `wasm32-unknown-unknown`. Integers use JavaScript bigints and prices use strings. The bindings link `alloc` without enabling a karat heap tier. |
+| `rust-decimal` | No | Exact borrowed `TryFrom` conversions between `DynamicDecimal` and `rust_decimal::Decimal` 1 without rounding, normalizing, or temporary allocation; turns on no tier |
+| `bigdecimal` | No | Exact borrowed `TryFrom` conversions between `DynamicDecimal` and `bigdecimal::BigDecimal` 0.4 without rounding, normalizing, or heap scratch on fixed storages; turns on no tier |
 
 `std` and `alloc` are independent tiers — neither enables the other, `small-stack` changes nothing
 without `std` or `alloc`, and no optional dependency feature enables `std` or `alloc`.
@@ -490,5 +593,7 @@ Copyright (c) 2026 SlateTrade Authors.
 [github-url]: https://github.com/slatetrade/karat
 [crates-url]: https://crates.io/crates/karat
 [docs-url]: https://docs.rs/karat
+[integer-heap]: https://docs.rs/karat/latest/karat/struct.Uint.html#heap-storages
+[bytes-heap]: https://docs.rs/karat/latest/karat/struct.FixedBytes.html#heap-storages
 [ci-url]: https://github.com/slatetrade/karat/actions/workflows/ci.yml
 [codecov-url]: https://app.codecov.io/gh/slatetrade/karat
