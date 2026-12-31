@@ -19,6 +19,10 @@ use crate::{
 pub trait RowDigits<R, A> {
   /// Maximum number of decimal digits in `|coefficient|`.
   const DIGITS: u32;
+
+  /// Type-level `rkyv` archive byte length (`size_of::<A>() + 4`).
+  #[cfg(feature = "rkyv")]
+  type WireLen: crate::archive::Pack<u8>;
 }
 
 /// Lists every native integer storage row (`i8..=i128`, `u8..=u128`).
@@ -49,6 +53,9 @@ macro_rules! impl_row_digits {
       (D, U0): Layout<R>,
     {
       const DIGITS: u32 = <(D, U0) as LayoutDigits<R>>::DIGITS;
+
+      #[cfg(feature = "rkyv")]
+      type WireLen = typenum::U<{ core::mem::size_of::<[$limb; $n]>() + 4 }>;
     }
   };
   (@row cap, $int:ident, $limb:ident, $n:literal, $cap:ident) => {
@@ -57,6 +64,9 @@ macro_rules! impl_row_digits {
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
     {
       const DIGITS: u32 = D::U32;
+
+      #[cfg(feature = "rkyv")]
+      type WireLen = typenum::U<{ core::mem::size_of::<[$limb; $n]>() + 4 }>;
     }
   };
 }

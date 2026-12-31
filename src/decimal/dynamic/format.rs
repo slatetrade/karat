@@ -153,7 +153,7 @@ pub(crate) fn format_exp(
 
 /// Formats a `u128`-backed magnitude with `Display` (`marker == None`) or exponent notation.
 #[inline]
-fn write_u128(
+pub(super) fn write_u128(
   f: &mut Formatter<'_>,
   negative: bool,
   magnitude: u128,
@@ -176,7 +176,7 @@ macro_rules! impl_wide_format_kernels {
   ($limb:ident, $mod:ident, $write:ident) => {
     /// Formats a wide limb array with `Display` (`marker == None`) or exponent notation.
     #[inline]
-    fn $write<const N: usize>(
+    pub(super) fn $write<const N: usize>(
       f: &mut Formatter<'_>,
       signed: bool,
       limbs: &[$limb; N],

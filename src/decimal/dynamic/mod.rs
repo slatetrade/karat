@@ -11,7 +11,8 @@ pub(crate) use rows::{RowDigits, dynamic_array_shapes, dynamic_rows};
 #[cfg(any(
   feature = "postgres-types",
   feature = "borsh",
-  feature = "parity-scale-codec"
+  feature = "parity-scale-codec",
+  feature = "rkyv"
 ))]
 pub(crate) use traits::sealed::FixedRow;
 #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]

@@ -13,7 +13,8 @@ use typenum::{And, Diff, Max, Maximum, Sum};
 #[cfg(any(
   feature = "postgres-types",
   feature = "borsh",
-  feature = "parity-scale-codec"
+  feature = "parity-scale-codec",
+  feature = "rkyv"
 ))]
 pub(crate) use dynamic::FixedRow;
 #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]

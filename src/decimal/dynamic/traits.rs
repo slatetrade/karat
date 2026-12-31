@@ -61,11 +61,12 @@ pub(super) mod sealed {
   #[cfg(any(
     feature = "postgres-types",
     feature = "borsh",
-    feature = "parity-scale-codec"
+    feature = "parity-scale-codec",
+    feature = "rkyv"
   ))]
   pub trait FixedRow: Sealed {
     /// Exact byte width of the full-width little-endian two's-complement coefficient (`<= 128`).
-    #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+    #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
     const COEFF_BYTES: usize;
 
     /// Bytes of the heap block holding the coefficient, including reference counts, or `None` if
@@ -73,21 +74,44 @@ pub(super) mod sealed {
     #[cfg(feature = "parity-scale-codec")]
     const HEAP_BYTES: Option<usize>;
 
+    /// Type-level archive byte length (`COEFF_BYTES + 4`).
+    #[cfg(feature = "rkyv")]
+    type ArchiveLen: crate::archive::Pack<u8>;
+
     /// Writes the full-width little-endian two's-complement coefficient into `dst`
     /// (`dst.len() == Self::COEFF_BYTES`).
-    #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+    #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
     fn write_coeff_le(&self, dst: &mut [u8]);
 
     /// Validates a full-width little-endian two's-complement coefficient against `10^DIGITS - 1`
     /// without allocating.
-    #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+    #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
     fn validate_coeff_le(bytes: &[u8]) -> Result<(), super::DynamicDecimalError>;
 
     /// Builds `Self` from an already-validated `COEFF_BYTES` little-endian coefficient and `scale`.
-    #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+    #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
     fn from_validated_coeff_le(bytes: &[u8], scale: i32) -> Self
     where
       Self: Sized;
+
+    /// Compares two validated archive byte slices (`COEFF_BYTES + 4` bytes) by exact numeric value
+    /// without allocating.
+    #[cfg(feature = "rkyv")]
+    fn cmp_archive_fields(a: &[u8], b: &[u8]) -> core::cmp::Ordering;
+
+    /// Compares a validated archive byte slice against a native value by exact numeric value
+    /// without allocating.
+    #[cfg(feature = "rkyv")]
+    fn cmp_archive_value(a: &[u8], b: &Self) -> core::cmp::Ordering;
+
+    /// Hashes a validated archive byte slice identically to `Self::hash` without allocating.
+    #[cfg(feature = "rkyv")]
+    fn hash_archive_field<H: core::hash::Hasher>(bytes: &[u8], state: &mut H);
+
+    /// Formats a validated archive byte slice identically to `Display` or `Debug` without
+    /// allocating heap storage.
+    #[cfg(feature = "rkyv")]
+    fn fmt_archive_field(bytes: &[u8], debug: bool, f: &mut Formatter<'_>) -> fmt::Result;
   }
 }
 

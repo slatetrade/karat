@@ -12,7 +12,7 @@ use std::{boxed::Box, rc::Rc};
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
 
-#[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+#[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
 use super::storage::{read_limbs_u32, read_limbs_u64, write_limbs_u32, write_limbs_u64};
 use super::{
   DynamicDecimal, DynamicDecimalError, VariableScale,
@@ -22,6 +22,12 @@ use super::{
     variable_scale_body,
   },
   traits::sealed,
+};
+#[cfg(feature = "rkyv")]
+use super::{
+  format::{write_b32, write_b64, write_u128},
+  order::{cmp_b32, cmp_b64, cmp_u128, hash_key_b32, hash_key_b64, hash_key_u128},
+  storage::read_archive_scale,
 };
 #[cfg(feature = "parity-scale-codec")]
 use crate::width::UintCore;
@@ -208,27 +214,31 @@ macro_rules! impl_heap_dynamic {
     #[cfg(any(
       feature = "postgres-types",
       feature = "borsh",
-      feature = "parity-scale-codec"
+      feature = "parity-scale-codec",
+      feature = "rkyv"
     ))]
     impl<D, B, const N: usize> sealed::FixedRow for DynamicDecimal<D, $int<B, $pointer<[$limb; N]>>>
     where
       B: FillsRepr<[$limb; N]>,
       D: RowDigits<$int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>>,
     {
-      #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+      #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
       const COEFF_BYTES: usize = core::mem::size_of::<[$limb; N]>();
 
       #[cfg(feature = "parity-scale-codec")]
       const HEAP_BYTES: Option<usize> = <$pointer<[$limb; N]> as UintCore>::HEAP_BYTES;
 
-      #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+      #[cfg(feature = "rkyv")]
+      type ArchiveLen = <D as RowDigits<$int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>>>::WireLen;
+
+      #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
       #[inline]
       fn write_coeff_le(&self, dst: &mut [u8]) {
         let limbs = <$int<B, $pointer<[$limb; N]>> as ArrayInteger>::as_limbs(&self.coefficient);
         impl_heap_dynamic!(@write_limbs $limb, limbs, dst);
       }
 
-      #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+      #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
       #[inline]
       fn validate_coeff_le(bytes: &[u8]) -> Result<(), DynamicDecimalError> {
         if bytes.len() != Self::COEFF_BYTES {
@@ -245,7 +255,7 @@ macro_rules! impl_heap_dynamic {
         }
       }
 
-      #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+      #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
       #[inline]
       fn from_validated_coeff_le(bytes: &[u8], scale: i32) -> Self {
         let limbs = impl_heap_dynamic!(@read_limbs $limb, bytes);
@@ -253,6 +263,74 @@ macro_rules! impl_heap_dynamic {
           <$int<B, $pointer<[$limb; N]>> as FromLimbs>::from_limbs(limbs),
           scale,
         )
+      }
+
+      #[cfg(feature = "rkyv")]
+      #[inline]
+      fn cmp_archive_fields(a: &[u8], b: &[u8]) -> core::cmp::Ordering {
+        let la = impl_heap_dynamic!(@read_limbs $limb, a);
+        let sa = read_archive_scale(a);
+        let lb = impl_heap_dynamic!(@read_limbs $limb, b);
+        let sb = read_archive_scale(b);
+        if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (an, am) = impl_heap_dynamic!(@load_small $limb, Self::SIGNED, &la, B::U32);
+          let (bn, bm) = impl_heap_dynamic!(@load_small $limb, Self::SIGNED, &lb, B::U32);
+          cmp_u128(an, am, sa, bn, bm, sb, Self::DIGITS)
+        } else {
+          impl_heap_dynamic!(@cmp_wide $mod, Self::SIGNED, &la, sa, &lb, sb, Self::DIGITS)
+        }
+      }
+
+      #[cfg(feature = "rkyv")]
+      #[inline]
+      fn cmp_archive_value(a: &[u8], b: &Self) -> core::cmp::Ordering {
+        let la = impl_heap_dynamic!(@read_limbs $limb, a);
+        let sa = read_archive_scale(a);
+        let lb = <$int<B, $pointer<[$limb; N]>> as ArrayInteger>::as_limbs(&b.coefficient);
+        let sb = b.scale;
+        if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (an, am) = impl_heap_dynamic!(@load_small $limb, Self::SIGNED, &la, B::U32);
+          let (bn, bm) = impl_heap_dynamic!(@load_small $limb, Self::SIGNED, lb, B::U32);
+          cmp_u128(an, am, sa, bn, bm, sb, Self::DIGITS)
+        } else {
+          impl_heap_dynamic!(@cmp_wide $mod, Self::SIGNED, &la, sa, lb, sb, Self::DIGITS)
+        }
+      }
+
+      #[cfg(feature = "rkyv")]
+      #[inline]
+      fn hash_archive_field<H: core::hash::Hasher>(bytes: &[u8], state: &mut H) {
+        let limbs = impl_heap_dynamic!(@read_limbs $limb, bytes);
+        let scale = read_archive_scale(bytes);
+        if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (neg, mag) = impl_heap_dynamic!(@load_small $limb, Self::SIGNED, &limbs, B::U32);
+          hash_key_u128(neg, mag, scale, state);
+        } else {
+          impl_heap_dynamic!(@hash_wide $mod, Self::SIGNED, &limbs, scale, state);
+        }
+      }
+
+      #[cfg(feature = "rkyv")]
+      #[inline]
+      fn fmt_archive_field(
+        bytes: &[u8],
+        debug: bool,
+        f: &mut core::fmt::Formatter<'_>,
+      ) -> core::fmt::Result {
+        let limbs = impl_heap_dynamic!(@read_limbs $limb, bytes);
+        let scale = read_archive_scale(bytes);
+        if debug {
+          let coeff = $int::<B, [$limb; N]>::from_limbs(limbs);
+          f.debug_struct("DynamicDecimal")
+            .field("coefficient", &coeff)
+            .field("scale", &scale)
+            .finish()
+        } else if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (neg, mag) = impl_heap_dynamic!(@load_small $limb, Self::SIGNED, &limbs, B::U32);
+          write_u128(f, neg, mag, scale, None)
+        } else {
+          impl_heap_dynamic!(@write_wide $mod, f, Self::SIGNED, &limbs, scale, None)
+        }
       }
     }
 
@@ -294,6 +372,24 @@ macro_rules! impl_heap_dynamic {
   };
   (@validate_wide b64, $signed:expr, $limbs:expr, $scale:expr, $max:expr) => {
     validate_b64($signed, $limbs, $scale, $max)
+  };
+  (@cmp_wide b32, $signed:expr, $lhs:expr, $ls:expr, $rhs:expr, $rs:expr, $digits:expr) => {
+    cmp_b32::<N>($signed, $lhs, $ls, $rhs, $rs, $digits)
+  };
+  (@cmp_wide b64, $signed:expr, $lhs:expr, $ls:expr, $rhs:expr, $rs:expr, $digits:expr) => {
+    cmp_b64::<N>($signed, $lhs, $ls, $rhs, $rs, $digits)
+  };
+  (@hash_wide b32, $signed:expr, $limbs:expr, $scale:expr, $state:expr) => {
+    hash_key_b32::<N, _>($signed, $limbs, $scale, $state)
+  };
+  (@hash_wide b64, $signed:expr, $limbs:expr, $scale:expr, $state:expr) => {
+    hash_key_b64::<N, _>($signed, $limbs, $scale, $state)
+  };
+  (@write_wide b32, $f:expr, $signed:expr, $limbs:expr, $scale:expr, $marker:expr) => {
+    write_b32::<N>($f, $signed, $limbs, $scale, $marker)
+  };
+  (@write_wide b64, $f:expr, $signed:expr, $limbs:expr, $scale:expr, $marker:expr) => {
+    write_b64::<N>($f, $signed, $limbs, $scale, $marker)
   };
   (@is_negative signed, $int:ident, $pointer:ident, $limb:ident, $mod:ident, $coeff:expr) => {
     int::signed::$mod::is_negative(

@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// Writes little-endian `u32` limbs into `dst` (`dst.len() == 4 * N`).
-#[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+#[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
 #[inline]
 pub(super) fn write_limbs_u32<const N: usize>(limbs: &[u32; N], dst: &mut [u8]) {
   for (part, &limb) in dst.chunks_exact_mut(4).zip(limbs.iter()) {
@@ -24,7 +24,7 @@ pub(super) fn write_limbs_u32<const N: usize>(limbs: &[u32; N], dst: &mut [u8]) 
 }
 
 /// Writes little-endian `u64` limbs into `dst` (`dst.len() == 8 * N`).
-#[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+#[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
 #[inline]
 pub(super) fn write_limbs_u64<const N: usize>(limbs: &[u64; N], dst: &mut [u8]) {
   for (part, &limb) in dst.chunks_exact_mut(8).zip(limbs.iter()) {
@@ -33,17 +33,25 @@ pub(super) fn write_limbs_u64<const N: usize>(limbs: &[u64; N], dst: &mut [u8]) 
 }
 
 /// Reads `N` little-endian `u32` limbs from the first `4 * N` bytes of `bytes`.
-#[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+#[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
 #[inline]
 pub(super) fn read_limbs_u32<const N: usize>(bytes: &[u8]) -> [u32; N] {
   core::array::from_fn(|i| u32::from_le_bytes(core::array::from_fn(|j| bytes[4 * i + j])))
 }
 
 /// Reads `N` little-endian `u64` limbs from the first `8 * N` bytes of `bytes`.
-#[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+#[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
 #[inline]
 pub(super) fn read_limbs_u64<const N: usize>(bytes: &[u8]) -> [u64; N] {
   core::array::from_fn(|i| u64::from_le_bytes(core::array::from_fn(|j| bytes[8 * i + j])))
+}
+
+/// Reads the trailing four-byte little-endian `i32` scale from a validated dynamic archive slice.
+#[cfg(feature = "rkyv")]
+#[inline]
+pub(super) const fn read_archive_scale(bytes: &[u8]) -> i32 {
+  let n = bytes.len();
+  i32::from_le_bytes([bytes[n - 4], bytes[n - 3], bytes[n - 2], bytes[n - 1]])
 }
 
 /// Packs `N` little-endian `u32` limbs (with `N <= 4`) into a `u128` using shifts strictly below
@@ -934,25 +942,29 @@ macro_rules! impl_native_dynamic {
     #[cfg(any(
       feature = "postgres-types",
       feature = "borsh",
-      feature = "parity-scale-codec"
+      feature = "parity-scale-codec",
+      feature = "rkyv"
     ))]
     impl<D> sealed::FixedRow for DynamicDecimal<D, $repr>
     where
       (D, U0): Layout<$repr>,
     {
-      #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+      #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
       const COEFF_BYTES: usize = core::mem::size_of::<$repr>();
 
       #[cfg(feature = "parity-scale-codec")]
       const HEAP_BYTES: Option<usize> = None;
 
-      #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+      #[cfg(feature = "rkyv")]
+      type ArchiveLen = typenum::U<{ core::mem::size_of::<$repr>() + 4 }>;
+
+      #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
       #[inline]
       fn write_coeff_le(&self, dst: &mut [u8]) {
         dst.copy_from_slice(&self.coefficient.to_le_bytes());
       }
 
-      #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+      #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
       #[inline]
       fn validate_coeff_le(bytes: &[u8]) -> Result<(), DynamicDecimalError> {
         if bytes.len() != Self::COEFF_BYTES {
@@ -963,11 +975,47 @@ macro_rules! impl_native_dynamic {
         finish_u128(negative, magnitude, 0, Self::SIGNED, Self::MAX_MAG).map(|_| ())
       }
 
-      #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+      #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
       #[inline]
       fn from_validated_coeff_le(bytes: &[u8], scale: i32) -> Self {
         let raw = <$repr>::from_le_bytes(core::array::from_fn(|i| bytes[i]));
         Self::from_valid_parts(raw, scale)
+      }
+
+      #[cfg(feature = "rkyv")]
+      #[inline]
+      fn cmp_archive_fields(a: &[u8], b: &[u8]) -> core::cmp::Ordering {
+        let va = Self::from_validated_coeff_le(a, read_archive_scale(a));
+        let vb = Self::from_validated_coeff_le(b, read_archive_scale(b));
+        va.compare(&vb)
+      }
+
+      #[cfg(feature = "rkyv")]
+      #[inline]
+      fn cmp_archive_value(a: &[u8], b: &Self) -> core::cmp::Ordering {
+        Self::from_validated_coeff_le(a, read_archive_scale(a)).compare(b)
+      }
+
+      #[cfg(feature = "rkyv")]
+      #[inline]
+      fn hash_archive_field<H: core::hash::Hasher>(bytes: &[u8], state: &mut H) {
+        let v = Self::from_validated_coeff_le(bytes, read_archive_scale(bytes));
+        core::hash::Hash::hash(&v, state);
+      }
+
+      #[cfg(feature = "rkyv")]
+      #[inline]
+      fn fmt_archive_field(
+        bytes: &[u8],
+        debug: bool,
+        f: &mut core::fmt::Formatter<'_>,
+      ) -> core::fmt::Result {
+        let v = Self::from_validated_coeff_le(bytes, read_archive_scale(bytes));
+        if debug {
+          core::fmt::Debug::fmt(&v, f)
+        } else {
+          core::fmt::Display::fmt(&v, f)
+        }
       }
     }
 
@@ -1196,26 +1244,30 @@ macro_rules! impl_array_dynamic {
     #[cfg(any(
       feature = "postgres-types",
       feature = "borsh",
-      feature = "parity-scale-codec"
+      feature = "parity-scale-codec",
+      feature = "rkyv"
     ))]
     impl<D, B, const N: usize> sealed::FixedRow for DynamicDecimal<D, $int<B, [$limb; N]>>
     where
       B: FillsRepr<[$limb; N]>,
       D: RowDigits<$int<B, [$limb; N]>, $int<B, [$limb; N]>>,
     {
-      #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+      #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
       const COEFF_BYTES: usize = core::mem::size_of::<[$limb; N]>();
 
       #[cfg(feature = "parity-scale-codec")]
       const HEAP_BYTES: Option<usize> = None;
 
-      #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+      #[cfg(feature = "rkyv")]
+      type ArchiveLen = <D as RowDigits<$int<B, [$limb; N]>, $int<B, [$limb; N]>>>::WireLen;
+
+      #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
       #[inline]
       fn write_coeff_le(&self, dst: &mut [u8]) {
         impl_array_dynamic!(@write_limbs $limb, self.coefficient.as_limbs(), dst);
       }
 
-      #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+      #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
       #[inline]
       fn validate_coeff_le(bytes: &[u8]) -> Result<(), DynamicDecimalError> {
         if bytes.len() != Self::COEFF_BYTES {
@@ -1232,11 +1284,47 @@ macro_rules! impl_array_dynamic {
         }
       }
 
-      #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+      #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
       #[inline]
       fn from_validated_coeff_le(bytes: &[u8], scale: i32) -> Self {
         let limbs = impl_array_dynamic!(@read_limbs $limb, bytes);
         Self::from_valid_parts($int::<B, [$limb; N]>::from_limbs(limbs), scale)
+      }
+
+      #[cfg(feature = "rkyv")]
+      #[inline]
+      fn cmp_archive_fields(a: &[u8], b: &[u8]) -> core::cmp::Ordering {
+        let va = Self::from_validated_coeff_le(a, read_archive_scale(a));
+        let vb = Self::from_validated_coeff_le(b, read_archive_scale(b));
+        va.compare(&vb)
+      }
+
+      #[cfg(feature = "rkyv")]
+      #[inline]
+      fn cmp_archive_value(a: &[u8], b: &Self) -> core::cmp::Ordering {
+        Self::from_validated_coeff_le(a, read_archive_scale(a)).compare(b)
+      }
+
+      #[cfg(feature = "rkyv")]
+      #[inline]
+      fn hash_archive_field<H: core::hash::Hasher>(bytes: &[u8], state: &mut H) {
+        let v = Self::from_validated_coeff_le(bytes, read_archive_scale(bytes));
+        core::hash::Hash::hash(&v, state);
+      }
+
+      #[cfg(feature = "rkyv")]
+      #[inline]
+      fn fmt_archive_field(
+        bytes: &[u8],
+        debug: bool,
+        f: &mut core::fmt::Formatter<'_>,
+      ) -> core::fmt::Result {
+        let v = Self::from_validated_coeff_le(bytes, read_archive_scale(bytes));
+        if debug {
+          core::fmt::Debug::fmt(&v, f)
+        } else {
+          core::fmt::Display::fmt(&v, f)
+        }
       }
     }
 
