@@ -17,6 +17,7 @@ FEATURES = {
     "maths": COMMON + ",maths,num-traits",
     "codecs": COMMON + (
         ",rkyv,ndarray,num-bigint,alloy-rlp,parity-scale-codec,subtle,borsh,wasm,bs58,eip55"
+        ",rust-decimal,bigdecimal"
     ),
 }
 

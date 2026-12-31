@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from typing import Any, NamedTuple
 
 # Canonical probe and canary symbol formats.
@@ -38,6 +39,9 @@ SECTION_HEADER_RE = re.compile(r"^Disassembly of section (?P<section>\S+):\s*$")
 LABEL_RE = re.compile(r"^(?P<address>[0-9a-f]+) <(?P<symbol>[^>]+)>:\s*$")
 RELOC_RE = re.compile(r"^\t+(?P<offset>[0-9a-f]+):\s+(?P<type>R_\S+)\t(?P<symbol>\S+)\s*$")
 SKIPPED_ZEROS_RE = re.compile(r"^\t+\.\.\.\s*$")
+# llvm-objdump writes a second comment of an instruction on a line of its own: with an immediate
+# and a PC-relative address, `# imm = ...` follows the operands and the address is below.
+SECOND_COMMENT_RE = re.compile(r"^\s+# 0x[0-9a-f]+ <[^>]+>\s*$")
 INSN_LINE_RE = re.compile(
     r"^\s*(?P<offset>[0-9a-f]+):(?P<raw>[^\t]*)\t(?P<mnemonic>[^\t]+)(?:\t(?P<operands>.*))?$"
 )
@@ -100,13 +104,108 @@ SHORT_CUBE_PROBE = ("uint", "inherent", "cube_root", 65536)
 INT_WIDTHS = [64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536]
 DEC_WIDTHS = [64, 128, 192, 256, 320, 384, 448, 512, 576, 640, 704, 768, 832, 896, 960, 1024]
 
-UINT_OPS = [
-    ("add", "+"),
-    ("mul", "*"),
+LINEAR_OPS = [
+    ("wrapping_add", "wrapping_add"),
+    ("saturating_sub", "saturating_sub"),
+    ("overflowing_neg", "overflowing_neg"),
+    ("mask", "isolate_highest_one"),
+    ("not", "!"),
+    ("xor", "^"),
+    ("shr", "unbounded_shr"),
+    ("rotate", "rotate_left"),
+    ("reverse", "reverse_bits"),
+    ("swap_bytes", "swap_bytes"),
+    ("midpoint", "midpoint"),
+    ("abs_diff", "abs_diff"),
+]
+UINT_LINEAR = LINEAR_OPS + [
+    ("carrying_add", "carrying_add"),
+    ("add_signed", "overflowing_add_signed"),
+]
+INT_LINEAR = LINEAR_OPS + [
+    ("borrowing_sub", "borrowing_sub"),
+    ("sub_unsigned", "checked_sub_unsigned"),
+    ("unsigned_abs", "unsigned_abs"),
+    ("signum", "signum"),
+    ("bound", "min_value"),
+]
+
+ASSIGN_OPS = [
+    ("add_assign", "+="),
+    ("sub_assign", "-="),
+    ("rsub_owned", "&a - b"),
+    ("xor_assign", "^="),
+    ("shl_assign", "<<="),
+    ("mul_assign", "*="),
+    ("div_assign", "/="),
+    ("rem_assign", "%="),
+]
+UINT_ASSIGN = ASSIGN_OPS
+INT_ASSIGN = ASSIGN_OPS + [("neg_owned", "-a")]
+
+FOLD_OPS = [
+    ("sum_owned", "sum(T)"),
+    ("sum_borrowed", "sum(&T)"),
+    ("product_owned", "product(T)"),
+    ("product_borrowed", "product(&T)"),
+    ("wrapping_sum", "Wrapping sum"),
+]
+
+PRODUCT_OPS = [
+    ("wrapping_mul", "wrapping_mul"),
+    ("saturating_mul", "saturating_mul"),
+    ("pow", "wrapping_pow"),
+]
+UINT_PRODUCTS = PRODUCT_OPS + [
+    ("carrying_mul", "carrying_mul"),
+    ("next_power", "checked_next_power_of_two"),
+]
+INT_PRODUCTS = PRODUCT_OPS + [
+    ("carrying_mul_add", "carrying_mul_add"),
+    ("saturating_pow", "saturating_pow"),
+]
+
+DIVISION_OPS = [
     ("div", "/"),
     ("rem", "%"),
-    ("pow", "wrapping_pow"),
+    ("div_pair", "div_rem_euclid"),
     ("div_exact", "checked_div_exact"),
+]
+UINT_DIVISIONS = DIVISION_OPS + [("multiple", "is_multiple_of")]
+INT_DIVISIONS = DIVISION_OPS + [
+    ("floor", "div_floor"),
+    ("ceil", "div_ceil"),
+    ("rem_euclid", "rem_euclid"),
+    ("next_multiple", "checked_next_multiple_of"),
+]
+GCD_OPS = [
+    ("gcd", "gcd"),
+    ("extended_gcd", "extended_gcd"),
+]
+INT_MODULAR = [
+    ("add_mod", "add_mod"),
+    ("sub_mod", "sub_mod"),
+    ("neg_mod", "neg_mod"),
+    ("mul_mod", "mul_mod"),
+    ("pow_mod", "pow_mod"),
+]
+UINT_MODULAR = [
+    ("inv_ring", "inv_ring"),
+    ("mul_redc", "mul_redc"),
+    ("square_redc", "square_redc"),
+    *INT_MODULAR,
+]
+
+UINT_OPS = [
+    *UINT_LINEAR,
+    *UINT_ASSIGN,
+    *FOLD_OPS,
+    ("add", "+"),
+    ("mul", "*"),
+    *UINT_DIVISIONS,
+    *GCD_OPS,
+    *UINT_MODULAR,
+    *UINT_PRODUCTS,
     ("widening_mul", "widening_mul"),
     ("isqrt", "isqrt"),
     ("nth_root", "nth_root"),
@@ -135,6 +234,11 @@ UINT_OPS = [
     ("from_radix_be", "checked_from_radix_be"),
 ]
 INT_OPS = [
+    *INT_LINEAR,
+    *INT_ASSIGN,
+    *FOLD_OPS,
+    *INT_PRODUCTS,
+    ("widening_mul", "widening_mul"),
     ("from_str_radix", "from_str_radix"),
     ("from_str", "FromStr"),
     ("parse_nonzero", "nonzero FromStr"),
@@ -144,8 +248,9 @@ INT_OPS = [
     ("text_3", "to_str_radix(3)"),
     ("text_16", "to_str_radix(16)"),
     ("mul", "*"),
-    ("div", "/"),
-    ("rem", "%"),
+    *INT_DIVISIONS,
+    *GCD_OPS,
+    *INT_MODULAR,
     ("isqrt", "isqrt"),
     ("nth_root", "nth_root"),
     ("cube_root", "nth_root(3)"),
@@ -157,13 +262,33 @@ DEC_OPS = [
     ("add", "checked_add"),
     ("parse", "parse"),
     ("to_f64", "to_f64"),
-    ("exact_mul", "exact_mul"),
+    ("widening_mul", "widening_mul"),
     ("div_round", "div_round"),
     ("round_to", "round_to"),
     ("sqrt", "try_sqrt"),
     ("powd", "try_powd"),
     ("display", "Display"),
 ]
+# The main integer operations, which `stack.md` lists in the crate docs; `stack-full.md` has them all.
+DOC_UINT_OPS = (
+    "add",
+    "mul",
+    "div",
+    "rem",
+    "pow",
+    "div_exact",
+    "widening_mul",
+    "isqrt",
+    "nth_root",
+    "gcd",
+    "mul_mod",
+    "pow_mod",
+    "display",
+    "from_str_radix",
+    "to_base_le",
+    "from_radix_be",
+)
+DOC_INT_OPS = ("mul", "div", "rem")
 FLOAT_WIDTHS = [16, 80, 128]
 FLOAT_OPS = [
     ("display", "Display"),
@@ -244,12 +369,24 @@ TEXT_OPS = TREE_OPS | {"lower_hex", "base_cursor", "to_base_le"}
 INPUT_LIMBS = {"parse_l16": 16, "parse_l32": 32, "parse_l128": 128}
 INPUT_TREE_OPS = {"from_str_radix", "from_str", "parse_radix", "parse_binary",
                   "parse_nonzero", "from_radix_be", "from_radix_le", *INPUT_LIMBS}
-STORAGE_LIMBS = {**TEXT_LIMBS, **INPUT_LIMBS}
+ADD_LIMBS = {"add_l16": 16, "add_l32": 32, "add_l128": 128}
+STORAGE_LIMBS = {**TEXT_LIMBS, **INPUT_LIMBS, **ADD_LIMBS}
+DIRECT_OPS = {
+    op for op, _ in (
+        UINT_LINEAR + INT_LINEAR + UINT_ASSIGN + INT_ASSIGN + FOLD_OPS + UINT_PRODUCTS + INT_PRODUCTS
+        + UINT_DIVISIONS + INT_DIVISIONS + GCD_OPS + UINT_MODULAR
+    )
+} | set(ADD_LIMBS) | INPUT_TREE_OPS | {
+    "add", "mul", "from_base_be", "from_base_le",
+    "isqrt", "nth_root", "cube_root", "large_degree",
+}
 
 
 def short_integer_chain(op: str, bits: int, results: int, chain: int) -> bool:
-    # A sink or a heap cursor can legitimately keep no whole array.
-    return bits >= 256 and chain < bits // 8 and (op not in TEXT_OPS or results > 0)
+    # A sink, a heap cursor or a direct heap result can keep no whole array.
+    if results == 0 and (op in TEXT_OPS or op in DIRECT_OPS):
+        return False
+    return bits >= 256 and chain < bits // 8
 
 
 def chunk_depth(slots: int, leaf: int = 16) -> int:
@@ -775,6 +912,12 @@ def parse_disassembly(
                         else:
                             current_label_lines.append(line)
                 continue
+
+            if SECOND_COMMENT_RE.match(line) and current_items:
+                # Below a call or a jump it could name a target that the analysis has to follow.
+                if not current_items[-1].mnemonic.startswith(("call", "j")):
+                    current_items[-1].raw_lines.append(line)
+                    continue
 
             m_ins = INSN_LINE_RE.match(line)
             if m_ins:
@@ -2106,7 +2249,7 @@ def generate_report(report_dir: Path) -> str:
         if p["op"] in STORAGE_LIMBS
     ]
     if supplemental:
-        summary.extend(["", "## Integer conversion by storage limb width", "",
+        summary.extend(["", "## Integer operations by storage limb width", "",
                         "| Build | Operation | Bits | Limb bits | Maximum chain (KiB) |",
                         "|---|---|---:|---:|---:|"])
         for build, op, bits, limb in sorted({(b, p["op"], p["bits"], p["limb_bits"]) for b, p in supplemental}):
@@ -2409,6 +2552,9 @@ def generate_report(report_dir: Path) -> str:
             return " (" + ", ".join(sorted(cs)) + ")"
         return ""
 
+    uint_labels = dict(UINT_OPS)
+    int_labels = dict(INT_OPS)
+
     def emit_doc_section(heading: str, sec_cells: list[dict[str, Any] | None]) -> None:
         doc_lines.append(f"## {heading}{section_compiler_note(sec_cells)}")
         doc_lines.append("")
@@ -2461,13 +2607,15 @@ def generate_report(report_dir: Path) -> str:
         doc_lines.append("")
         doc_lines.append("| Operation | " + " | ".join(str(w) for w in INT_WIDTHS) + " |")
         doc_lines.append("|---|" + "|".join("---:" for _ in INT_WIDTHS) + "|")
-        for op, label in UINT_OPS:
+        for op in DOC_UINT_OPS:
+            label = uint_labels[op]
             vals = [
                 cell_str_int(inline_lookups, missing_inline, "uint", ["inherent", "operators"], op, w)
                 for w in INT_WIDTHS
             ]
             doc_lines.append(f"| `Uint` `{label}` | " + " | ".join(vals) + " |")
-        for op, label in INT_OPS:
+        for op in DOC_INT_OPS:
+            label = int_labels[op]
             vals = [
                 cell_str_int(inline_lookups, missing_inline, "int", ["inherent", "operators"], op, w)
                 for w in INT_WIDTHS
@@ -2480,7 +2628,8 @@ def generate_report(report_dir: Path) -> str:
         doc_lines.append("")
         doc_lines.append("| Operation | " + " | ".join(str(w) for w in INT_WIDTHS) + " |")
         doc_lines.append("|---|" + "|".join("---:" for _ in INT_WIDTHS) + "|")
-        for op, label in UINT_OPS:
+        for op in DOC_UINT_OPS:
+            label = uint_labels[op]
             vals = []
             for w in INT_WIDTHS:
                 if w < 256 or (op == "widening_mul" and w == 65536):
@@ -2488,10 +2637,11 @@ def generate_report(report_dir: Path) -> str:
                 else:
                     vals.append(cell_str_int(heap_lookups, missing_heap, "uint", ["box"], op, w))
             doc_lines.append(f"| `Uint` `{label}` | " + " | ".join(vals) + " |")
-        for op, label in INT_OPS:
+        for op in DOC_INT_OPS:
+            label = int_labels[op]
             vals = []
             for w in INT_WIDTHS:
-                if w < 256:
+                if w < 256 or (op == "widening_mul" and w == 65536):
                     vals.append("—")
                 else:
                     vals.append(cell_str_int(heap_lookups, missing_heap, "int", ["box"], op, w))
@@ -2802,7 +2952,7 @@ class StackSelfTests(unittest.TestCase):
                 count = math.ceil(bits / (max(64, limb) - 8))
                 self.assertEqual(cycle_depth(["b64::read_chunks_in"], d), exact[count])
                 self.assertEqual(cycle_depth(["read_chunks_in", "multiply"], d), max(d.chunks, d.kernels))
-            self.assertIsNotNone(parse_probe_name(f"karat_probe__uint__box__{op}__65536__l1__p0"))
+            self.assertIsNotNone(parse_probe_name(f"karat_probe__uint__box__{op}__65536__l0__p0"))
         for op in ("from_base_be", "from_base_le"):
             self.assertEqual(probe_depths(65536, op), 1)
 
@@ -2827,7 +2977,16 @@ class StackSelfTests(unittest.TestCase):
         self.assertFalse(short_integer_chain("to_base_le", 65536, 0, 256))
         self.assertTrue(short_integer_chain("to_base_le", 65536, 1, 256))
         self.assertFalse(short_integer_chain("display", 65536, 0, 256))
-        self.assertTrue(short_integer_chain("mul", 65536, 0, 256))
+        self.assertFalse(short_integer_chain("mul", 65536, 0, 256))
+        self.assertTrue(short_integer_chain("mul", 65536, 1, 256))
+
+    def test_direct_results(self) -> None:
+        for op in DIRECT_OPS:
+            self.assertFalse(short_integer_chain(op, 65536, 0, 256))
+            self.assertTrue(short_integer_chain(op, 65536, 2, 256))
+        self.assertTrue(short_integer_chain("add", 65536, 1, 256))
+        for op, width in ADD_LIMBS.items():
+            self.assertEqual(STORAGE_LIMBS[op], width)
 
     def test_short_cube_root(self) -> None:
         local = "b64::root_local::<false>"
@@ -2888,6 +3047,34 @@ class StackSelfTests(unittest.TestCase):
         table.dem_members[0]["Symbols"] *= 2
         with self.assertRaises(MethodBrokenError):
             work_stack_location(table)
+
+    def test_second_comment_line(self) -> None:
+        key = ("G", "f")
+        loc = ("p.o", ".text.f", 0)
+        table = SymbolTable()
+        table.addr_to_canon[loc] = key
+        table.addr_names[loc] = {"f"}
+        table.nodes[key] = {"aliases": ["f"], "raw_name": "f", "demangled": "f"}
+        head = (
+            "p.o:\tfile format elf64-x86-64\nDisassembly of section .text.f:\n"
+            "0000000000000000 <f>:\n"
+        )
+        compare = "       0:      \tcmpq\t$0x0, (%rip)            # imm = 0x0"
+        call = "       0:      \tcallq\t0x5 <f+0x5>"
+        comment = "                                                # 0x742 <f+0x742>"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "disassembly.txt"
+            path.write_text(f"{head}{compare}\n{comment}\n       b:      \tretq\n")
+            module = sys.modules[__name__]
+            with unittest.mock.patch.object(module, "classify_block", wraps=classify_block) as spy:
+                parse_disassembly(path, "x86_64", table)
+            items = spy.call_args.kwargs["items"]
+            self.assertEqual([item.mnemonic for item in items], ["cmpq", "retq"])
+            self.assertEqual(items[0].raw_lines, [compare, comment])
+            for above in (call, call.replace("callq", "jmp"), ""):
+                path.write_text(f"{head}{above}\n{comment}\n")
+                with self.assertRaisesRegex(MethodBrokenError, "unrecognized disassembly line"):
+                    parse_disassembly(path, "x86_64", table)
 
     def test_small_stack_cell(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2967,6 +3154,24 @@ class StackSelfTests(unittest.TestCase):
             self.assertIn("No cell", text)
             self.assertTrue((p / "stack.md").is_file())
             self.assertTrue((p / "stack-full.md").is_file())
+
+    def test_documented_operations(self) -> None:
+        for op in DOC_UINT_OPS:
+            self.assertIn(op, dict(UINT_OPS))
+        for op in DOC_INT_OPS:
+            self.assertIn(op, dict(INT_OPS))
+        rows = [f"`Uint` `{dict(UINT_OPS)[op]}`" for op in DOC_UINT_OPS]
+        rows += [f"`Int` `{dict(INT_OPS)[op]}`" for op in DOC_INT_OPS]
+        with tempfile.TemporaryDirectory() as tmp:
+            # A cell without a measured build still gets every row of the documented tables.
+            (Path(tmp) / "stack-cell-x86_64-unknown-linux-gnu-3").mkdir()
+            generate_report(Path(tmp))
+            text = (Path(tmp) / "stack.md").read_text(encoding="utf-8")
+        tables = [t for t in text.split("\n### ")[1:] if t.startswith("`Uint` and `Int`")]
+        self.assertEqual(len(tables), 6)
+        for table in tables:
+            got = [line.split(" | ")[0][2:] for line in table.splitlines() if line.startswith("| `")]
+            self.assertEqual(got, rows)
 
     def test_canary_fixtures(self) -> None:
         base = Path(__file__).resolve().parent / "selftest"

@@ -200,7 +200,7 @@ fn sequences(module: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 fn quote(py: Python<'_>, x: Quote) -> PyResult<Py<PyAny>> {
-  (x.value().repr(), x.scale()).into_py_any(py)
+  (x.value().into_repr(), x.scale()).into_py_any(py)
 }
 
 fn from_quote(raw: &Bound<'_, PyAny>) -> PyResult<Quote> {
@@ -217,7 +217,7 @@ fn decimals(module: &Bound<'_, PyModule>) -> PyResult<()> {
       pair::<$ty>(
         module,
         $name,
-        |py, x| x.repr().into_py_any(py),
+        |py, x| x.into_repr().into_py_any(py),
         |raw| <$ty>::from_repr(raw.extract()?).ok_or_else(bad_sample),
       )?;
     };
@@ -236,7 +236,7 @@ fn decimals(module: &Bound<'_, PyModule>) -> PyResult<()> {
   pair::<Rounded<Price, HalfEven>>(
     module,
     "rounded",
-    |py, x| x.into_inner().repr().into_py_any(py),
+    |py, x| x.into_inner().into_repr().into_py_any(py),
     |raw| {
       Price::from_repr(raw.extract()?)
         .map(Rounded::new)
@@ -246,7 +246,7 @@ fn decimals(module: &Bound<'_, PyModule>) -> PyResult<()> {
   pair::<Scaled<Large>>(
     module,
     "large",
-    |py, x| (integer(py, x.value().repr())?, x.scale()).into_py_any(py),
+    |py, x| (integer(py, x.value().into_repr())?, x.scale()).into_py_any(py),
     |raw| {
       let (bytes, scale) = raw.extract::<(Bound<'_, PyBytes>, u16)>()?;
       let coeff = u1024::checked_from_be_slice(bytes.as_bytes()).ok_or_else(bad_sample)?;
@@ -263,7 +263,7 @@ fn decimals(module: &Bound<'_, PyModule>) -> PyResult<()> {
     pair::<Scaled<Boxed>>(
       module,
       "boxed_quote",
-      |py, x| (integer(py, x.value().to_inline().repr())?, x.scale()).into_py_any(py),
+      |py, x| (integer(py, x.value().to_inline().into_repr())?, x.scale()).into_py_any(py),
       |raw| {
         let (bytes, scale) = raw.extract::<(Bound<'_, PyBytes>, u16)>()?;
         let coeff = Int::<U256>::checked_from_be_slice(bytes.as_bytes()).ok_or_else(bad_sample)?;
