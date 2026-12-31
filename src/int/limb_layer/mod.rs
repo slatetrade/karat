@@ -1128,735 +1128,728 @@ macro_rules! limb_layer {
       true
     }
 
-    /// Interpolates a Karatsuba product in place in `rp[..2 * n + st]`, which holds `v0` in
-    /// `..2 * n` and `vinf` in `2 * n..2 * n + st`, with `vm1` of `2 * n` limbs and its sign
-    /// `negative` (GMP's `toom22`).
-    const fn interpolate_karatsuba(
-      rp: &mut [Limb],
-      vm1: &[Limb],
-      n: usize,
-      st: usize,
-      negative: bool,
-    ) {
-      let (rp_lo, rp_hi) = rp.split_at_mut(2 * n);
-      let mut cy = add_n(rp_hi.split_at_mut(n).0, part(rp_lo, n, n)) as i32;
-      let (r0, r1) = rp_lo.split_at_mut(n);
-      let (r2, r3) = rp_hi.split_at_mut(n);
-      let cy2 = cy + add_sum(r1, r2, r0) as i32;
-      cy += add_assign(r2, r3) as i32;
-      if negative {
-        cy += add_n(part_mut(rp, n, 2 * n), vm1) as i32;
-      } else {
-        cy -= sub_assign(part_mut(rp, n, 2 * n), vm1) as i32;
-        if cy < 0 {
-          let carried = increment(part_mut(rp, 2 * n, n), cy2 as Limb);
-          debug_assert!(cy2 == 1 && carried, "borrow mismatch in Karatsuba");
-          return;
+    /// Overflow at full storage width, or failure to extend from the logical width.
+    /// A missing left operand denotes negation, with no incoming borrow.
+    /// For signed operands an incoming carry cannot overflow a sum of unlike signs,
+    /// nor can an incoming borrow overflow a difference of like signs.
+    #[inline]
+    pub(crate) const fn add_sub_bits_into<const N: usize, const SUB: bool, const SIGNED: bool>(
+      out: &mut [Limb; N], lhs: Option<&[Limb; N]>, rhs: &[Limb; N], carry: bool, bits: u32,
+    ) -> bool {
+      let flag = match lhs {
+        Some(a) => add_sub_low::<N, SUB>(out, a, rhs, N, carry),
+        None => {
+          debug_assert!(SUB && !carry);
+          negate_into(out, rhs)
         }
-      }
-      increment(part_mut(rp, 2 * n, st), cy2 as Limb);
-      if st > n {
-        increment(part_mut(rp, 3 * n, st - n), cy as Limb);
-      } else {
-        debug_assert!(cy == 0, "unexpected carry in Karatsuba");
-      }
-    }
-
-    /// `rp = ap * bp` by Karatsuba's algorithm (GMP's `mpn_toom22_mul`). Requires
-    /// `ap.len() >= bp.len() > ap.len().div_ceil(2)`, `rp.len() == ap.len() + bp.len()`, and
-    /// `scratch` holding at least `multiply_need(ap.len(), bp.len(), t)` limbs.
-    const fn karatsuba(
-      rp: &mut [Limb],
-      ap: &[Limb],
-      bp: &[Limb],
-      scratch: &mut [Limb],
-      t: Thresholds,
-    ) {
-      let (an, bn) = (ap.len(), bp.len());
-      let n = an - an / 2;
-      let s = an / 2;
-      let tb = bn - n;
-      debug_assert!(tb > 0 && tb <= s, "Karatsuba requires bn > ceil(an / 2)");
-      let (a0, a1) = ap.split_at(n);
-      let (b0, b1) = bp.split_at(n);
-      let (r_low, r_high) = rp.split_at_mut(n);
-      let negative = diff_abs(r_low, a0, a1) != diff_abs(r_high.split_at_mut(n).0, b0, b1);
-      let (vm1, rest) = scratch.split_at_mut(2 * n);
-      multiply(vm1, part(rp, 0, n), part(rp, n, n), rest, t);
-      multiply(part_mut(rp, 2 * n, s + tb), a1, b1, rest, t);
-      multiply(part_mut(rp, 0, 2 * n), a0, b0, rest, t);
-      interpolate_karatsuba(rp, vm1, n, s + tb, negative);
-    }
-
-    /// `rp = ap * bp` for `bp.len() <= ap.len().div_ceil(2)` by multiplying `bp` by pieces of
-    /// `ap`. Requires `ap.len() >= bp.len() >= 1`, `rp.len() == ap.len() + bp.len()`, and
-    /// `scratch` holding at least `multiply_need(ap.len(), bp.len(), t)` limbs.
-    const fn multiply_pieces(
-      rp: &mut [Limb],
-      ap: &[Limb],
-      bp: &[Limb],
-      scratch: &mut [Limb],
-      t: Thresholds,
-    ) {
-      let (an, bn) = (ap.len(), bp.len());
-      multiply(rp.split_at_mut(2 * bn).0, ap.split_at(bn).0, bp, scratch, t);
-      let mut off = bn;
-      while off < an {
-        let ln = smaller(bn, an - off);
-        let (prod, rest) = scratch.split_at_mut(ln + bn);
-        multiply(prod, bp, part(ap, off, ln), rest, t);
-        let top = part_mut(rp, off + bn, ln);
-        let mut i = 0;
-        while i < ln {
-          top[i] = prod[bn + i];
-          i += 1;
-        }
-        let carry = add_assign(part_mut(rp, off, bn + ln), prod.split_at(bn).0);
-        debug_assert!(!carry, "piecewise multiplication overflowed");
-        off += bn;
-      }
-    }
-
-    /// `rp = ap * bp`. Requires `ap.len() >= 1`, `bp.len() >= 1`, `rp.len() == ap.len() + bp.len()`
-    /// and `scratch` holding at least `multiply_need(ap.len(), bp.len(), t)` limbs.
-    const fn multiply(
-      rp: &mut [Limb],
-      ap: &[Limb],
-      bp: &[Limb],
-      scratch: &mut [Limb],
-      t: Thresholds,
-    ) {
-      let (ap, bp) = if ap.len() < bp.len() {
-        (bp, ap)
-      } else {
-        (ap, bp)
       };
-      let (an, bn) = (ap.len(), bp.len());
-      debug_assert!(bn >= 1 && rp.len() == an + bn, "invalid multiply lengths");
-      if bn < t.karatsuba {
-        multiply_basecase(rp, ap, bp);
-      } else if an >= t.toom4 && bn > 3 * an.div_ceil(4) {
-        toom4(rp, ap, bp, scratch, t);
-      } else if an >= t.toom3 && bn > 2 * an.div_ceil(3) {
-        toom3(rp, ap, bp, scratch, t);
-      } else if bn > an.div_ceil(2) {
-        karatsuba(rp, ap, bp, scratch, t);
-      } else {
-        multiply_pieces(rp, ap, bp, scratch, t);
-      }
-    }
-
-    /// At least the scratch limbs that `multiply` touches for operands of `an` and `bn` limbs.
-    const fn multiply_need(an: usize, bn: usize, t: Thresholds) -> usize {
-      let (an, bn) = if an < bn { (bn, an) } else { (an, bn) };
-      if bn < t.karatsuba {
-        0
-      } else if an >= t.toom4 && bn > an.div_ceil(4).saturating_mul(3) {
-        let k = an.div_ceil(4);
-        let s = an - 3 * k;
-        let tb = bn - 3 * k;
-        let recursive = larger(
-          larger(k.saturating_add(1), multiply_need(k + 1, k + 1, t)),
-          larger(multiply_need(k, k, t), multiply_need(s, tb, t)),
-        );
-        k.saturating_mul(8)
-          .saturating_add(8)
-          .saturating_add(recursive)
-      } else if an >= t.toom3 && bn > an.div_ceil(3).saturating_mul(2) {
-        let k = an.div_ceil(3);
-        let s = an - 2 * k;
-        let tb = bn - 2 * k;
-        let recursive = larger(
-          multiply_need(k + 1, k + 1, t),
-          larger(multiply_need(k, k, t), multiply_need(s, tb, t)),
-        );
-        k.saturating_mul(6)
-          .saturating_add(6)
-          .saturating_add(recursive)
-      } else if bn > an.div_ceil(2) {
-        let n = an - an / 2;
-        let s = an / 2;
-        let tb = bn - n;
-        n.saturating_mul(2)
-          .saturating_add(larger(multiply_need(n, n, t), multiply_need(s, tb, t)))
-      } else {
-        let mut need = multiply_need(bn, bn, t);
-        if an >= bn.saturating_mul(2) {
-          need = larger(
-            need,
-            bn.saturating_mul(2)
-              .saturating_add(multiply_need(bn, bn, t)),
-          );
+      let overflow = if SIGNED {
+        if bits == 0 {
+          carry
+        } else {
+          let a = match lhs { Some(x) => limbs_fill(x, true), None => 0 };
+          ((a != limbs_fill(rhs, true)) == SUB && a != limbs_fill(out, true))
+            || !limbs_fit_bits(out, bits, true)
         }
-        let r = an % bn;
-        if r > 0 {
-          need = larger(
-            need,
-            r.saturating_add(bn).saturating_add(multiply_need(bn, r, t)),
-          );
-        }
-        need
-      }
-    }
-
-    /// Shifts `acc` left in place by `bits` bits, returning the bits shifted out of the top.
-    /// Requires `0 < bits < B`.
-    pub(crate) const fn shl_assign(acc: &mut [Limb], bits: u32) -> Limb {
-      debug_assert!(bits > 0 && bits < Limb::BITS, "invalid shift amount");
-      let mut carry: Limb = 0;
-      let mut i = 0;
-      while i < acc.len() {
-        let limb = acc[i];
-        acc[i] = (limb << bits) | carry;
-        carry = limb >> (Limb::BITS - bits);
-        i += 1;
-      }
-      carry
-    }
-
-    /// `rp = ap * ap` by schoolbook squaring over slices (GMP's `mpn_sqr_basecase`), writing
-    /// every limb of `rp`. Requires `ap.len() >= 1` and `rp.len() == 2 * ap.len()`.
-    const fn square_basecase(rp: &mut [Limb], ap: &[Limb]) {
-      let n = ap.len();
-      debug_assert!(n >= 1 && rp.len() == 2 * n, "invalid square basecase length");
-      if n == 1 {
-        (rp[0], rp[1]) = $carrying_mul_add(ap[0], ap[0], 0, 0);
-        return;
-      }
-      let carry = mul_limb(part_mut(rp, 1, n - 1), part(ap, 1, n - 1), ap[0]);
-      rp[n] = carry;
-      let mut i = 1;
-      while i < n - 1 {
-        let carry = mul_limb_add(
-          part_mut(rp, 2 * i + 1, n - 1 - i),
-          part(ap, i + 1, n - 1 - i),
-          ap[i],
-        );
-        rp[n + i] = carry;
-        i += 1;
-      }
-      rp[0] = 0;
-      let top = shl_assign(part_mut(rp, 1, 2 * n - 2), 1);
-      rp[2 * n - 1] = top;
-      let mut carry: Limb = 0;
-      i = 0;
-      while i < n {
-        // `(2^B - 1)^2 + (2^B - 1) + 1 = 2^(2B) - 2^B < 2^(2B)`, so `carry` fits in a limb.
-        let (low, high) = $carrying_mul_add(ap[i], ap[i], carry, rp[2 * i]);
-        rp[2 * i] = low;
-        let (sum, overflow) = rp[2 * i + 1].overflowing_add(high);
-        rp[2 * i + 1] = sum;
-        carry = overflow as Limb;
-        i += 1;
-      }
-      debug_assert!(carry == 0, "squaring basecase overflowed");
-    }
-
-    /// `rp = ap * ap` by Karatsuba's squaring (GMP's `mpn_toom2_sqr`). Requires
-    /// `ap.len() >= 2`, `rp.len() == 2 * ap.len()`, and `scratch` holding at least
-    /// `square_need(ap.len(), t)` limbs.
-    const fn square_karatsuba(rp: &mut [Limb], ap: &[Limb], scratch: &mut [Limb], t: Thresholds) {
-      let an = ap.len();
-      let n = an - an / 2;
-      let s = an / 2;
-      let (a0, a1) = ap.split_at(n);
-      diff_abs(rp.split_at_mut(n).0, a0, a1);
-      let (vm1, rest) = scratch.split_at_mut(2 * n);
-      square(vm1, rp.split_at(n).0, rest, t);
-      square(part_mut(rp, 2 * n, 2 * s), a1, rest, t);
-      square(rp.split_at_mut(2 * n).0, a0, rest, t);
-      interpolate_karatsuba(rp, vm1, n, 2 * s, false);
-    }
-
-    /// `rp = ap * ap`. Requires `ap.len() >= 1`, `rp.len() == 2 * ap.len()`, and `scratch` holding
-    /// at least `square_need(ap.len(), t)` limbs.
-    const fn square(rp: &mut [Limb], ap: &[Limb], scratch: &mut [Limb], t: Thresholds) {
-      let n = ap.len();
-      debug_assert!(n >= 1 && rp.len() == 2 * n, "invalid square lengths");
-      if n < t.square_karatsuba {
-        square_basecase(rp, ap);
-      } else if n >= t.square_toom4 {
-        square_toom4(rp, ap, scratch, t);
-      } else if n >= t.square_toom3 {
-        square_toom3(rp, ap, scratch, t);
       } else {
-        square_karatsuba(rp, ap, scratch, t);
-      }
-    }
-
-    /// At least the scratch limbs that `square` touches for an operand of `n` limbs.
-    const fn square_need(n: usize, t: Thresholds) -> usize {
-      if n < t.square_karatsuba {
-        0
-      } else if n >= t.square_toom4 {
-        let k = n.div_ceil(4);
-        let s = n - 3 * k;
-        let recursive = larger(
-          larger(k.saturating_add(1), square_need(k + 1, t)),
-          larger(square_need(k, t), square_need(s, t)),
-        );
-        k.saturating_mul(8)
-          .saturating_add(8)
-          .saturating_add(recursive)
-      } else if n >= t.square_toom3 {
-        let k = n.div_ceil(3);
-        let s = n - 2 * k;
-        let recursive = larger(
-          square_need(k + 1, t),
-          larger(square_need(k, t), square_need(s, t)),
-        );
-        k.saturating_mul(6)
-          .saturating_add(6)
-          .saturating_add(recursive)
-      } else {
-        let h = n - n / 2;
-        h.saturating_mul(2)
-          .saturating_add(larger(square_need(h, t), square_need(n / 2, t)))
-      }
-    }
-
-    /// The low `rp.len()` limbs of `ap * bp` by schoolbook rows. Requires
-    /// `ap.len() == rp.len()`, `bp.len() == rp.len()` and `rp.len() >= 1`.
-    const fn low_product_basecase(rp: &mut [Limb], ap: &[Limb], bp: &[Limb]) {
-      let n = rp.len();
-      debug_assert!(
-        n >= 1 && ap.len() == n && bp.len() == n,
-        "invalid low basecase lengths"
-      );
-      mul_limb(rp, ap, bp[0]);
-      let mut j = 1;
-      while j < n {
-        mul_limb_add(part_mut(rp, j, n - j), ap.split_at(n - j).0, bp[j]);
-        j += 1;
-      }
-    }
-
-    /// The high part's length in Mulders' low product of `n` limbs (GMP's `mpn_dc_mullo_n` split).
-    const fn low_product_split(n: usize, t: Thresholds) -> usize {
-      let n64 = n as u64;
-      let split = if n64 < (t.karatsuba as u64).saturating_mul(36) / 25 {
-        n / 2
-      } else if n64 < (t.toom3 as u64).saturating_mul(36) / 25 {
-        (n64 * 11 / 36) as usize
-      } else if n64 < (t.toom4 as u64).saturating_mul(40) / 31 {
-        (n64 * 9 / 40) as usize
-      } else {
-        (n64 * 7 / 39) as usize
+        flag || !fits_bits(out, bits)
       };
-      larger(1, split)
+      extend_assign(out, bits, SIGNED);
+      overflow
     }
 
-    /// The low `rp.len()` limbs of `ap * bp` by Mulders' short product (GMP's `mpn_dc_mullo_n`).
-    /// Requires `ap.len() == rp.len()`, `bp.len() == rp.len()`, `rp.len() >= 1`, and `scratch`
-    /// holding at least `low_product_need(rp.len(), t)` limbs.
-    const fn low_product(
-      rp: &mut [Limb],
-      ap: &[Limb],
-      bp: &[Limb],
-      scratch: &mut [Limb],
-      t: Thresholds,
-    ) {
-      let n = rp.len();
-      debug_assert!(
-        n >= 1 && ap.len() == n && bp.len() == n,
-        "invalid low product lengths"
-      );
-      if n < t.low_product {
-        low_product_basecase(rp, ap, bp);
-        return;
-      }
-      let n1 = low_product_split(n, t);
-      let n2 = n - n1;
-      let (full, rest) = scratch.split_at_mut(2 * n2);
-      multiply(full, ap.split_at(n2).0, bp.split_at(n2).0, rest, t);
-      let mut i = 0;
-      while i < n {
-        rp[i] = full[i];
-        i += 1;
-      }
-      let (low_part, rest) = scratch.split_at_mut(n1);
-      low_product(low_part, part(ap, n2, n1), bp.split_at(n1).0, rest, t);
-      add_n(part_mut(rp, n2, n1), low_part);
-      low_product(low_part, ap.split_at(n1).0, part(bp, n2, n1), rest, t);
-      add_n(part_mut(rp, n2, n1), low_part);
-    }
-
-    /// At least the scratch limbs that `low_product` touches for operands of `n` limbs.
-    const fn low_product_need(n: usize, t: Thresholds) -> usize {
-      if n < t.low_product {
-        0
-      } else {
-        let n1 = low_product_split(n, t);
-        let n2 = n - n1;
-        larger(
-          n2.saturating_mul(2)
-            .saturating_add(multiply_need(n2, n2, t)),
-          n1.saturating_add(low_product_need(n1, t)),
-        )
-      }
-    }
-
-    /// Adds the low `rp.len()` limbs of `a_full[..tail_len] * bp[..rp.len()]` into `rp`, choosing
-    /// zero-scratch schoolbook rows for short tails, rectangular `multiply` when its workspace is
-    /// smaller than `low_product`, and Mulders `low_product` otherwise. Requires
-    /// `1 <= tail_len <= rp.len()`, `a_full.len() == rp.len()`, `bp.len() == rp.len()`, and
-    /// `scratch` holding at least `add_low_tail_need(rp.len(), tail_len, t)` limbs.
-    const fn add_low_tail(
-      rp: &mut [Limb],
-      a_full: &[Limb],
-      tail_len: usize,
-      bp: &[Limb],
-      scratch: &mut [Limb],
-      t: Thresholds,
-    ) {
-      let len = rp.len();
-      debug_assert!(
-        tail_len >= 1 && tail_len <= len && a_full.len() == len && bp.len() == len,
-        "invalid low tail lengths"
-      );
-      if tail_len < t.karatsuba || len < t.low_product {
-        let mut i = 0;
-        while i < tail_len {
-          mul_limb_add(part_mut(rp, i, len - i), bp.split_at(len - i).0, a_full[i]);
-          i += 1;
+    /// A sum or difference, optionally just its range check. The low limbs and
+    /// the carry into the top limb suffice for both. With a signed left operand,
+    /// flipping its sign bit biases the signed range to the unsigned one. With a
+    /// signed right operand its unsigned pattern is one modulus too large if negative,
+    /// so a carry (borrow for subtraction) then means the result fits.
+    #[inline]
+    const fn add_sub_order<const N: usize, const SUB: bool, const SIGNED: bool>(
+      mut out: Option<&mut [Limb; N]>, lhs: &[Limb; N], rhs: &[Limb; N], bits: u32,
+      rhs_signed: bool,
+    ) -> Ordering {
+      if bits == 0 {
+        if let Some(out) = out {
+          clear(out);
         }
-        return;
+        return Ordering::Equal;
       }
-      let rect_need = tail_len
-        .saturating_add(len)
-        .saturating_add(multiply_need(len, tail_len, t));
-      let low_need = len.saturating_add(low_product_need(len, t));
-      if rect_need < low_need {
-        let (prod, rest) = scratch.split_at_mut(tail_len + len);
-        multiply(prod, bp, a_full.split_at(tail_len).0, rest, t);
-        add_n(rp, prod.split_at(len).0);
-      } else {
-        let (low, rest) = scratch.split_at_mut(len);
-        low_product(low, a_full, bp, rest, t);
-        add_n(rp, low);
-      }
-    }
-
-    /// At least the scratch limbs that `add_low_tail` touches for `len` result limbs and
-    /// `tail_len` significant limbs in the first operand (`1 <= tail_len <= len`).
-    const fn add_low_tail_need(len: usize, tail_len: usize, t: Thresholds) -> usize {
-      if tail_len < t.karatsuba || len < t.low_product {
-        0
-      } else {
-        let rect_need = tail_len
-          .saturating_add(len)
-          .saturating_add(multiply_need(len, tail_len, t));
-        let low_need = len.saturating_add(low_product_need(len, t));
-        smaller(rect_need, low_need)
-      }
-    }
-
-    /// The low `rp.len()` limbs of `a_full[..an] * bp` by multiplying `bp` by pieces of `a_full`,
-    /// where `a_full` has `rp.len()` limbs with zeros above `an`. Requires `bp.len() >= 1`,
-    /// `2 * bp.len() <= rp.len()`, `bp.len() <= an <= rp.len()`, `an + bp.len() >= rp.len() + 2`,
-    /// `rp` initially zeroed, and `scratch` holding at least
-    /// `low_product_pieces_need(rp.len(), an, bp.len(), t)` limbs.
-    const fn low_product_pieces(
-      rp: &mut [Limb],
-      a_full: &[Limb],
-      an: usize,
-      bp: &[Limb],
-      scratch: &mut [Limb],
-      t: Thresholds,
-    ) {
-      let (n, bn) = (rp.len(), bp.len());
-      debug_assert!(
-        bn >= 1
-          && bn.saturating_mul(2) <= n
-          && bn <= an
-          && an <= n
-          && a_full.len() == n
-          && an.saturating_add(bn) >= n.saturating_add(2),
-        "invalid piecewise low product lengths"
-      );
-      multiply(rp.split_at_mut(2 * bn).0, a_full.split_at(bn).0, bp, scratch, t);
-      let mut off = bn;
-      while n - off >= 2 * bn {
-        let (prod, rest) = scratch.split_at_mut(2 * bn);
-        multiply(prod, bp, part(a_full, off, bn), rest, t);
-        let top = part_mut(rp, off + bn, bn);
-        let mut i = 0;
-        while i < bn {
-          top[i] = prod[bn + i];
-          i += 1;
+      let top = ((bits - 1) / Limb::BITS) as usize;
+      let sign: Limb = 1 << ((bits - 1) % Limb::BITS);
+      let mask = sign | (sign - 1);
+      let bias = if SIGNED { sign } else { 0 };
+      let crossed = match out {
+        Some(ref mut dst) => {
+          let carry = add_sub_low::<N, SUB>(dst, lhs, rhs, top, false);
+          let (word, flag) = add_sub_word::<SUB>((lhs[top] & mask) ^ bias, rhs[top] & mask, carry);
+          dst[top] = word ^ bias;
+          extend_assign(dst, bits, SIGNED);
+          flag || word > mask
         }
-        let carry = add_assign(part_mut(rp, off, 2 * bn), prod.split_at(bn).0);
-        debug_assert!(!carry, "piecewise low product carried past chunk");
-        off += bn;
-      }
-      // `an + bn >= n + 2` ensures `an > n - bn >= off`, and `bn <= n - off < 2 * bn`.
-      let rem = n - off;
-      if rem == bn {
-        add_low_tail(
-          part_mut(rp, off, bn),
-          part(a_full, off, bn),
-          an - off,
-          bp,
-          scratch,
-          t,
-        );
-      } else {
-        let lo_len = smaller(bn, an - off);
-        debug_assert!(bn + lo_len > rem, "tail product shorter than remainder");
-        {
-          let (prod, rest) = scratch.split_at_mut(lo_len + bn);
-          multiply(prod, bp, part(a_full, off, lo_len), rest, t);
-          let top = part_mut(rp, off + bn, rem - bn);
-          let mut i = 0;
-          while i < rem - bn {
-            top[i] = prod[bn + i];
-            i += 1;
+        None => {
+          let a = (lhs[top] & mask) ^ bias;
+          let b = rhs[top] & mask;
+          let (word0, flag0) = add_sub_word::<SUB>(a, b, false);
+          let crossed0 = flag0 || word0 > mask;
+          let (word1, flag1) = add_sub_word::<SUB>(a, b, true);
+          let crossed1 = flag1 || word1 > mask;
+          if crossed0 == crossed1 {
+            crossed0
+          } else if carry_into::<N, SUB>(lhs, rhs, top) {
+            crossed1
+          } else {
+            crossed0
           }
-          add_assign(part_mut(rp, off, rem), prod.split_at(bn).0);
         }
-        if an > off + bn {
-          let hi_rem = rem - bn;
-          add_low_tail(
-            part_mut(rp, off + bn, hi_rem),
-            part(a_full, off + bn, hi_rem),
-            an - (off + bn),
-            bp.split_at(hi_rem).0,
-            scratch,
-            t,
-          );
-        }
-      }
-    }
-
-    /// At least the scratch limbs that `low_product_pieces` touches for a low product of `n`
-    /// limbs of operands with `an` and `bn` significant limbs (`an >= bn`, `2 * bn <= n`,
-    /// `an + bn >= n + 2`).
-    const fn low_product_pieces_need(n: usize, an: usize, bn: usize, t: Thresholds) -> usize {
-      let mut need = multiply_need(bn, bn, t);
-      if n >= bn.saturating_mul(3) {
-        need = larger(
-          need,
-          bn.saturating_mul(2)
-            .saturating_add(multiply_need(bn, bn, t)),
-        );
-      }
-      let r = n % bn;
-      if r == 0 {
-        let off = n - bn;
-        need = larger(need, add_low_tail_need(bn, an - off, t));
+      };
+      let negative = rhs_signed && rhs[top] & sign != 0;
+      if crossed == negative {
+        Ordering::Equal
+      } else if SUB != negative {
+        Ordering::Less
       } else {
-        let off = n - bn - r;
-        let lo_len = smaller(bn, an - off);
-        need = larger(
-          need,
-          lo_len
-            .saturating_add(bn)
-            .saturating_add(multiply_need(bn, lo_len, t)),
-        );
-        if an > off + bn {
-          need = larger(need, add_low_tail_need(r, an - (off + bn), t));
-        }
+        Ordering::Greater
       }
-      need
     }
 
-    /// The inverse of 3 modulo `2^B`, for exact division by 3 in Toom interpolation.
-    const INVERSE_OF_3: Limb = inverse_of_odd_limb(3);
-
-    /// The inverse of 5 modulo `2^B`, for exact division by 5 in Toom-4 interpolation.
-    const INVERSE_OF_5: Limb = inverse_of_odd_limb(5);
-
-    /// `acc = x - acc` over their common length, equal; the borrow out.
-    const fn rsub_assign(acc: &mut [Limb], x: &[Limb]) -> bool {
-      debug_assert!(acc.len() == x.len(), "operands differ in length");
-      let mut borrow = false;
-      let mut i = 0;
-      while i < x.len() {
-        let (partial, first) = x[i].overflowing_sub(acc[i]);
-        let (limb, second) = partial.overflowing_sub(borrow as Limb);
-        acc[i] = limb;
-        borrow = first || second;
-        i += 1;
-      }
-      borrow
+    #[inline]
+    pub(crate) const fn mixed_into<const N: usize, const SUB: bool, const SIGNED: bool>(
+      out: Option<&mut [Limb; N]>, lhs: &[Limb; N], rhs: &[Limb; N], bits: u32,
+    ) -> Ordering {
+      add_sub_order::<N, SUB, SIGNED>(out, lhs, rhs, bits, !SIGNED)
     }
 
-    /// Shifts `acc` right in place by `bits` bits, returning the bits shifted out of the bottom.
-    /// Requires `0 < bits < B`.
-    const fn shr_assign(acc: &mut [Limb], bits: u32) -> Limb {
-      debug_assert!(bits > 0 && bits < Limb::BITS, "invalid shift amount");
-      if acc.is_empty() {
-        return 0;
-      }
-      let out = acc[0] & (Limb::MAX >> (Limb::BITS - bits));
-      let mut i = 0;
-      while i < acc.len() {
-        let hi = if i + 1 < acc.len() { acc[i + 1] } else { 0 };
-        acc[i] = (acc[i] >> bits) | (hi << (Limb::BITS - bits));
-        i += 1;
-      }
-      out
+    /// Returns `true` if `lhs + rhs` (or `lhs - rhs` when `SUB`) fits in `bits` bits, with the
+    /// same predicate as the overflow flag of `add_sub_bits_into` for zero carry/borrow.
+    #[inline]
+    pub(crate) const fn add_sub_fits<const N: usize, const SUB: bool, const SIGNED: bool>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> bool {
+      add_sub_order::<N, SUB, SIGNED>(None, lhs, rhs, bits, SIGNED).is_eq()
     }
 
-    /// `acc /= d` in place for an odd `d` that divides `acc`, with `inverse` its inverse modulo
-    /// `2^B` (GMP's `mpn_divexact_1`).
-    const fn divexact_limb(acc: &mut [Limb], d: Limb, inverse: Limb) {
-      debug_assert!(
-        d & 1 == 1 && d.wrapping_mul(inverse) == 1,
-        "invalid exact divisor"
-      );
-      let mut borrow: Limb = 0;
-      let mut i = 0;
-      while i < acc.len() {
-        let (diff, underflow) = acc[i].overflowing_sub(borrow);
-        let q = diff.wrapping_mul(inverse);
-        acc[i] = q;
-        let (_, high) = $carrying_mul_add(q, d, 0, 0);
-        // `high(q * d)` is at most `2^B - 2`, so adding `underflow` stays within `Limb`.
-        borrow = high + underflow as Limb;
-        i += 1;
-      }
-      debug_assert!(borrow == 0, "exact division left a borrow");
-    }
-
-    /// `acc -= x * m`, the borrow through the rest of `acc`; the borrow out of `acc`. Requires
-    /// `x.len() <= acc.len()`.
-    const fn mul_limb_sub(acc: &mut [Limb], x: &[Limb], m: Limb) -> bool {
-      debug_assert!(x.len() <= acc.len(), "subtrahend longer than accumulator");
-      let mut carry: Limb = 0;
-      let mut i = 0;
-      while i < x.len() {
-        let (low, high) = $carrying_mul_add(x[i], m, carry, 0);
-        let (diff, borrow) = acc[i].overflowing_sub(low);
-        acc[i] = diff;
-        // `high == 2^B - 1` occurs only when `low == 0` (`borrow == false`), so `carry` fits.
-        carry = high + borrow as Limb;
-        i += 1;
-      }
-      let rest = acc.split_at_mut(x.len()).1;
-      if carry == 0 {
-        false
-      } else if rest.is_empty() {
+    /// Returns `true` if `-value` fits in `bits` bits, with the same predicate as the overflow
+    /// flag of `add_sub_bits_into` for negation.
+    #[inline]
+    pub(crate) const fn neg_fits<const N: usize, const SIGNED: bool>(
+      value: &[Limb; N],
+      bits: u32,
+    ) -> bool {
+      if !SIGNED {
+        is_zero(value)
+      } else if bits == 0 || limbs_fill(value, true) == 0 {
         true
       } else {
-        sub_assign(rest, &[carry])
+        let top = ((bits - 1) / Limb::BITS) as usize;
+        let sign: Limb = 1 << ((bits - 1) % Limb::BITS);
+        let mask = sign | (sign - 1);
+        if (value[top] & mask) != sign {
+          return true;
+        }
+        zero_limbs(value.split_at(top).0) != top
       }
     }
 
-    /// `acc *= m` in place over its limbs; the carry limb.
-    pub(crate) const fn scale_assign(acc: &mut [Limb], m: Limb) -> Limb {
-      let mut carry: Limb = 0;
+    /// Writes `lhs + rhs` (or `lhs - rhs` when `SUB`) over all `N` limbs without checking overflow
+    /// or extending padding bits; requires the caller to have verified that the result fits in
+    /// `bits` bits.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) const fn add_sub_fit_into<const N: usize, const SUB: bool>(
+      out: &mut [Limb; N],
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+    ) {
+      let _ = add_sub_low::<N, SUB>(out, lhs, rhs, N, false);
+    }
+
+    /// Writes `-value` over all `N` limbs without checking overflow or extending padding bits;
+    /// requires the caller to have verified that `-value` fits in `bits` bits.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) const fn neg_fit_into<const N: usize>(out: &mut [Limb; N], value: &[Limb; N]) {
+      let _ = negate_into(out, value);
+    }
+
+    /// Allocates `lhs + rhs` (or `lhs - rhs` when `SUB`) directly into a `Box<[Limb; N]>` without
+    /// pre-zeroing the buffer; requires the caller to have verified that the result fits in `bits`
+    /// bits.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline]
+    pub(crate) fn boxed_add_sub_fit<const N: usize, const SUB: bool>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+    ) -> $crate::std::boxed::Box<[Limb; N]> {
+      if const { usize::BITS == 64 && Limb::BITS == 64 && N >= 16 } {
+        let mut limbs = $crate::std::vec::Vec::with_capacity(N);
+        let mut carry = false;
+        let mut i = 0;
+        while i + 4 <= N {
+          let a0 = lhs[i] as u128 | ((lhs[i + 1] as u128) << 64);
+          let b0 = rhs[i] as u128 | ((rhs[i + 1] as u128) << 64);
+          let (p0, f0) = if SUB {
+            a0.overflowing_sub(b0)
+          } else {
+            a0.overflowing_add(b0)
+          };
+          let (p0, s0) = if SUB {
+            p0.overflowing_sub(carry as u128)
+          } else {
+            p0.overflowing_add(carry as u128)
+          };
+          carry = f0 | s0;
+          let a1 = lhs[i + 2] as u128 | ((lhs[i + 3] as u128) << 64);
+          let b1 = rhs[i + 2] as u128 | ((rhs[i + 3] as u128) << 64);
+          let (p1, f1) = if SUB {
+            a1.overflowing_sub(b1)
+          } else {
+            a1.overflowing_add(b1)
+          };
+          let (p1, s1) = if SUB {
+            p1.overflowing_sub(carry as u128)
+          } else {
+            p1.overflowing_add(carry as u128)
+          };
+          carry = f1 | s1;
+          limbs.extend_from_slice(&[
+            p0 as Limb,
+            (p0 >> 64) as Limb,
+            p1 as Limb,
+            (p1 >> 64) as Limb,
+          ]);
+          i += 4;
+        }
+        while i < N {
+          let (word, next) = add_sub_word::<SUB>(lhs[i], rhs[i], carry);
+          limbs.push(word);
+          carry = next;
+          i += 1;
+        }
+        match limbs.into_boxed_slice().try_into() {
+          Ok(value) => value,
+          Err(_) => panic!("a slice of limbs does not have the length of its array"),
+        }
+      } else {
+        let mut carry = false;
+        match lhs
+          .iter()
+          .zip(rhs.iter())
+          .map(move |(&x, &y)| {
+            let (word, next) = add_sub_word::<SUB>(x, y, carry);
+            carry = next;
+            word
+          })
+          .collect::<$crate::std::boxed::Box<[Limb]>>()
+          .try_into()
+        {
+          Ok(value) => value,
+          Err(_) => panic!("a slice of limbs does not have the length of its array"),
+        }
+      }
+    }
+
+    /// Allocates `-value` directly into a `Box<[Limb; N]>` without pre-zeroing the nonzero tail;
+    /// requires the caller to have verified that `-value` fits in `bits` bits.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline]
+    pub(crate) fn boxed_neg_fit<const N: usize>(
+      value: &[Limb; N],
+    ) -> $crate::std::boxed::Box<[Limb; N]> {
       let mut i = 0;
-      while i < acc.len() {
-        (acc[i], carry) = $carrying_mul_add(acc[i], m, carry, 0);
+      while i < N && value[i] == 0 {
+        i += 1;
+      }
+      if i == N {
+        return match $crate::std::vec![0; N].into_boxed_slice().try_into() {
+          Ok(value) => value,
+          Err(_) => panic!("a slice of limbs does not have the length of its array"),
+        };
+      }
+      let mut limbs = $crate::std::vec::Vec::with_capacity(N);
+      limbs.resize(i, 0);
+      limbs.push(value[i].wrapping_neg());
+      limbs.extend(value[i + 1..].iter().map(|&x| !x));
+      match limbs.into_boxed_slice().try_into() {
+        Ok(value) => value,
+        Err(_) => panic!("a slice of limbs does not have the length of its array"),
+      }
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    const BOX_INLINE_BYTES: usize = if $crate::WORK_STACK < 512 {
+      $crate::WORK_STACK
+    } else {
+      512
+    };
+
+    const LINEAR_INLINE_BYTES: usize = if $crate::WORK_STACK < 64 {
+      $crate::WORK_STACK
+    } else {
+      64
+    };
+
+    /// Adds or subtracts `other` into `acc` in place over all `N` limbs, pairing 64-bit limbs into
+    /// `u128` on 64-bit targets. When `RSUB` is true (`SUB` must also be true), computes
+    /// `other - acc` into `acc`.
+    #[inline]
+    const fn add_sub_low_assign<const N: usize, const SUB: bool, const RSUB: bool>(
+      acc: &mut [Limb; N],
+      other: &[Limb; N],
+    ) -> bool {
+      debug_assert!(!RSUB || SUB);
+      let mut carry = false;
+      let mut i = 0;
+      if const { usize::BITS == 64 && Limb::BITS == 64 && N >= 16 } {
+        while i + 1 < N {
+          let x = acc[i] as u128 | ((acc[i + 1] as u128) << 64);
+          let y = other[i] as u128 | ((other[i + 1] as u128) << 64);
+          let (a, b) = if RSUB { (y, x) } else { (x, y) };
+          let (pair, first) = if SUB {
+            a.overflowing_sub(b)
+          } else {
+            a.overflowing_add(b)
+          };
+          let (pair, second) = if SUB {
+            pair.overflowing_sub(carry as u128)
+          } else {
+            pair.overflowing_add(carry as u128)
+          };
+          acc[i] = pair as Limb;
+          acc[i + 1] = (pair >> 64) as Limb;
+          carry = first | second;
+          i += 2;
+        }
+      }
+      while i < N {
+        let (a, b) = if RSUB { (other[i], acc[i]) } else { (acc[i], other[i]) };
+        let (word, next) = add_sub_word::<SUB>(a, b, carry);
+        acc[i] = word;
+        carry = next;
         i += 1;
       }
       carry
     }
 
-    /// Adds `coefficient` into `rp` starting at index `at`. Requires `at <= rp.len()`, any limbs
-    /// of `coefficient` past `rp` to be zero, and the addition not to carry out of `rp`.
-    const fn add_coefficient(rp: &mut [Limb], coefficient: &[Limb], at: usize) {
-      debug_assert!(at <= rp.len(), "coefficient offset past product");
-      let room = rp.len() - at;
-      let used = smaller(coefficient.len(), room);
-      let mut i = used;
-      while i < coefficient.len() {
-        debug_assert!(coefficient[i] == 0, "nonzero coefficient past product");
-        i += 1;
+    /// Computes `acc + other`, `acc - other` (`SUB && !RSUB`), or `other - acc` (`SUB && RSUB`) in
+    /// place, forwarding overflow before any destructive write so a panic leaves `acc` unchanged.
+    #[inline]
+    #[track_caller]
+    pub(crate) fn forward_add_sub_assign<
+      const N: usize,
+      const SUB: bool,
+      const RSUB: bool,
+      const SIGNED: bool,
+    >(
+      acc: &mut [Limb; N],
+      other: &[Limb; N],
+      bits: u32,
+    ) {
+      if const { N.saturating_mul(LIMB_BYTES) <= LINEAR_INLINE_BYTES } {
+        let mut out = [0; N];
+        let (lhs, rhs) = if RSUB { (other, &*acc) } else { (&*acc, other) };
+        let overflow = add_sub_bits_into::<N, SUB, SIGNED>(&mut out, Some(lhs), rhs, false, bits);
+        if overflow {
+          if SUB {
+            $crate::integer::arithmetic::overflow::forward_sub();
+          } else {
+            $crate::integer::arithmetic::overflow::forward_add();
+          }
+        }
+        *acc = out;
+        return;
       }
-      let carry = add_assign(part_mut(rp, at, room), coefficient.split_at(used).0);
-      debug_assert!(!carry, "coefficient addition overflowed");
-    }
-
-    /// Evaluates a four-part operand `x` of `3 * k + sx` limbs (`1 <= sx <= k`) at `point` (1 or 2)
-    /// into `ep` and `|x(-point)|` into `em`, returning whether `x(-point) < 0`. `ep`, `em` and
-    /// `tmp` each hold `k + 1` limbs.
-    const fn toom4_evaluate_pm(
-      ep: &mut [Limb],
-      em: &mut [Limb],
-      tmp: &mut [Limb],
-      x: &[Limb],
-      k: usize,
-      point: u8,
-    ) -> bool {
-      let sx = x.len() - 3 * k;
-      debug_assert!(
-        ep.len() == k + 1 && em.len() == k + 1 && tmp.len() == k + 1 && sx >= 1 && sx <= k,
-        "invalid Toom-4 evaluation lengths"
-      );
-      let (x0, x1, x2, x3) = (
-        part(x, 0, k),
-        part(x, k, k),
-        part(x, 2 * k, k),
-        part(x, 3 * k, sx),
-      );
-      if point == 1 {
-        ep[k] = add_sum(ep.split_at_mut(k).0, x0, x2) as Limb;
-        tmp[k] = add_sum(tmp.split_at_mut(k).0, x1, x3) as Limb;
+      let fits = if RSUB {
+        add_sub_fits::<N, SUB, SIGNED>(other, acc, bits)
       } else {
-        let mut i = 0;
-        while i < k {
-          ep[i] = x2[i];
-          i += 1;
+        add_sub_fits::<N, SUB, SIGNED>(acc, other, bits)
+      };
+      if !fits {
+        if SUB {
+          $crate::integer::arithmetic::overflow::forward_sub();
+        } else {
+          $crate::integer::arithmetic::overflow::forward_add();
         }
-        ep[k] = 0;
-        let shifted = shl_assign(ep, 2);
-        debug_assert!(shifted == 0, "Toom-4 evaluation shift overflowed");
-        let carried = add_assign(ep, x0);
-        debug_assert!(!carried, "Toom-4 evaluation sum overflowed");
-        i = 0;
-        while i < sx {
-          tmp[i] = x3[i];
-          i += 1;
-        }
-        while i <= k {
-          tmp[i] = 0;
-          i += 1;
-        }
-        let shifted = shl_assign(tmp, 2);
-        debug_assert!(shifted == 0, "Toom-4 evaluation shift overflowed");
-        let carried = add_assign(tmp, x1);
-        debug_assert!(!carried, "Toom-4 evaluation sum overflowed");
-        let shifted = shl_assign(tmp, 1);
-        debug_assert!(shifted == 0, "Toom-4 evaluation shift overflowed");
       }
-      let negative = diff_abs(em, ep, tmp);
-      let carried = add_assign(ep, tmp);
-      debug_assert!(!carried, "Toom-4 evaluation sum overflowed");
-      negative
+      let _ = add_sub_low_assign::<N, SUB, RSUB>(acc, other);
+      if !fits {
+        extend_assign(acc, bits, SIGNED);
+      }
     }
 
-    /// Evaluates `2^3 * a(1/2) = 8 * x0 + 4 * x1 + 2 * x2 + x3` into `e` of `k + 1` limbs for a
-    /// four-part operand `x` of `3 * k + sx` limbs.
-    const fn toom4_evaluate_half(e: &mut [Limb], x: &[Limb], k: usize) {
-      let sx = x.len() - 3 * k;
-      debug_assert!(
-        e.len() == k + 1 && sx >= 1 && sx <= k,
-        "invalid Toom-4 half evaluation lengths"
-      );
-      let (x0, x1, x2, x3) = (
-        part(x, 0, k),
-        part(x, k, k),
-        part(x, 2 * k, k),
-        part(x, 3 * k, sx),
-      );
+    /// Wrapping `acc + other`, `acc - other`, or `other - acc` in place.
+    #[inline]
+    pub(crate) const fn wrapping_add_sub_assign<
+      const N: usize,
+      const SUB: bool,
+      const RSUB: bool,
+      const SIGNED: bool,
+    >(
+      acc: &mut [Limb; N],
+      other: &[Limb; N],
+      bits: u32,
+    ) {
+      let _ = add_sub_low_assign::<N, SUB, RSUB>(acc, other);
+      extend_assign(acc, bits, SIGNED);
+    }
+
+    /// Saturating `acc + other`, `acc - other`, or `other - acc` in place.
+    #[inline]
+    pub(crate) const fn saturating_add_sub_assign<
+      const N: usize,
+      const SUB: bool,
+      const RSUB: bool,
+      const SIGNED: bool,
+    >(
+      acc: &mut [Limb; N],
+      other: &[Limb; N],
+      bits: u32,
+    ) {
+      if const { N.saturating_mul(LIMB_BYTES) <= LINEAR_INLINE_BYTES } {
+        let mut out = [0; N];
+        let (lhs, rhs) = if RSUB { (other, &*acc) } else { (&*acc, other) };
+        saturating_into::<N, SUB, SIGNED>(&mut out, lhs, rhs, bits);
+        *acc = out;
+        return;
+      }
+      let order = if RSUB {
+        add_sub_order::<N, SUB, SIGNED>(None, other, acc, bits, SIGNED)
+      } else {
+        add_sub_order::<N, SUB, SIGNED>(None, acc, other, bits, SIGNED)
+      };
+      if order.is_eq() {
+        let _ = add_sub_low_assign::<N, SUB, RSUB>(acc, other);
+      } else {
+        bound_into(acc, bits, SIGNED, order.is_gt());
+      }
+    }
+
+    /// Adds `rhs` into `acc` in place at `bits` bits under `mode`.
+    #[inline]
+    #[track_caller]
+    pub(crate) fn sum_assign_step<const N: usize, const SIGNED: bool>(
+      acc: &mut [Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      mode: $crate::int::AssignMode,
+    ) {
+      match mode {
+        $crate::int::AssignMode::Forward => {
+          forward_add_sub_assign::<N, false, false, SIGNED>(acc, rhs, bits);
+        }
+        $crate::int::AssignMode::Wrapping => {
+          wrapping_add_sub_assign::<N, false, false, SIGNED>(acc, rhs, bits);
+        }
+        $crate::int::AssignMode::Saturating => {
+          saturating_add_sub_assign::<N, false, false, SIGNED>(acc, rhs, bits);
+        }
+      }
+    }
+
+    /// Negates `acc` in place, forwarding overflow before any write so a panic leaves `acc`
+    /// unchanged.
+    #[inline]
+    #[track_caller]
+    pub(crate) fn forward_neg_assign<const N: usize, const SIGNED: bool>(
+      acc: &mut [Limb; N],
+      bits: u32,
+    ) {
+      if !neg_fits::<N, SIGNED>(acc, bits) {
+        $crate::integer::arithmetic::overflow::forward_neg();
+        if !SIGNED {
+          negate_array_in_place(acc);
+          extend_assign(acc, bits, false);
+        }
+        return;
+      }
+      if SIGNED {
+        negate_array_in_place(acc);
+      }
+    }
+
+    /// Wrapping negation of `acc` in place.
+    #[inline]
+    pub(crate) const fn wrapping_neg_assign<const N: usize, const SIGNED: bool>(
+      acc: &mut [Limb; N],
+      bits: u32,
+    ) {
+      negate_array_in_place(acc);
+      extend_assign(acc, bits, SIGNED);
+    }
+
+    /// Saturating signed negation of `acc` in place (`-MIN` becomes `MAX`).
+    #[inline]
+    pub(crate) const fn saturating_neg_assign<const N: usize>(acc: &mut [Limb; N], bits: u32) {
+      if !neg_fits::<N, true>(acc, bits) {
+        bound_into(acc, bits, true, true);
+      } else {
+        negate_array_in_place(acc);
+      }
+    }
+
+    /// For long carry chains check the range from the high end before writing.
+    /// A fitting sum or difference already has the correct extension in all N limbs.
+    #[inline]
+    pub(crate) const fn saturating_into<const N: usize, const SUB: bool, const SIGNED: bool>(
+      out: &mut [Limb; N], lhs: &[Limb; N], rhs: &[Limb; N], bits: u32,
+    ) {
+      // For a few words the carry can select the unsigned maximum without a
+      // second result path. Include overflow into padding before clearing it.
+      if const { !SIGNED && !SUB && N <= 4 } {
+        let carry = add_sub_low::<N, false>(out, lhs, rhs, N, false);
+        let mask = ((carry | !fits_bits(out, bits)) as Limb).wrapping_neg();
+        let mut i = 0;
+        while i < N {
+          out[i] |= mask;
+          i += 1;
+        }
+        extend_assign(out, bits, false);
+        return;
+      }
+      if const { N < 16 } {
+        if add_sub_bits_into::<N, SUB, SIGNED>(out, Some(lhs), rhs, false, bits) {
+          let max = if SIGNED { limbs_fill(lhs, true) == 0 } else { !SUB };
+          bound_into(out, bits, SIGNED, max);
+        }
+        return;
+      }
+      let order = add_sub_order::<N, SUB, SIGNED>(None, lhs, rhs, bits, SIGNED);
+      if order.is_eq() {
+        add_sub_low::<N, SUB>(out, lhs, rhs, N, false);
+      } else {
+        bound_into(out, bits, SIGNED, order.is_gt());
+      }
+    }
+
+    /// A difference of unsigned operands fits the signed range exactly when
+    /// the borrow agrees with the sign bit of the wrapped difference.
+    #[inline]
+    pub(crate) const fn signed_diff_into<const N: usize>(
+      mut out: Option<&mut [Limb; N]>, lhs: &[Limb; N], rhs: &[Limb; N], bits: u32,
+    ) -> bool {
+      if bits == 0 {
+        if let Some(dst) = out {
+          clear(dst);
+        }
+        return true;
+      }
+      let top = ((bits - 1) / Limb::BITS) as usize;
+      let low = match out {
+        Some(ref mut dst) => add_sub_low::<N, true>(dst, lhs, rhs, top, false),
+        None => carry_into::<N, true>(lhs, rhs, top),
+      };
+      let (word, borrow) = add_sub_word::<true>(lhs[top], rhs[top], low);
+      if let Some(dst) = out {
+        dst[top] = word;
+        extend_assign(dst, bits, true);
+      }
+      let negative = word >> ((bits - 1) % Limb::BITS) & 1 != 0;
+      borrow == negative
+    }
+
+    /// Only a sign change needs to propagate into padding. The index is below the width.
+    #[inline]
+    pub(crate) const fn set_bit_assign<const N: usize>(
+      out: &mut [Limb; N], index: u32, set: bool, bits: u32, signed: bool,
+    ) {
+      debug_assert!(index < bits);
+      let word = (index / Limb::BITS) as usize;
+      let mask = 1 << (index % Limb::BITS);
+      if set {
+        out[word] |= mask;
+      } else {
+        out[word] &= !mask;
+      }
+      if signed && index == bits - 1 {
+        extend_assign(out, bits, true);
+      }
+    }
+
+    #[inline]
+    pub(crate) const fn isolate_into<const N: usize>(
+      out: &mut [Limb; N], index: Option<u32>, bits: u32, signed: bool,
+    ) {
+      clear(out);
+      if let Some(index) = index {
+        set_bit_assign(out, index, true, bits, signed);
+      }
+    }
+
+    #[inline]
+    pub(crate) const fn extract_into<const N: usize>(
+      out: &mut [Limb; N], source: u128, start: u32, bits: u32, signed: bool,
+    ) {
+      let mut field = source.unbounded_shr(start);
       let mut i = 0;
-      while i < k {
-        e[i] = x0[i];
+      while i < N {
+        out[i] = field as Limb;
+        field = field.unbounded_shr(Limb::BITS);
         i += 1;
       }
-      e[k] = 0;
-      let s1 = shl_assign(e, 1);
-      let c1 = add_assign(e, x1);
-      let s2 = shl_assign(e, 1);
-      let c2 = add_assign(e, x2);
-      let s3 = shl_assign(e, 1);
-      let c3 = add_assign(e, x3);
-      debug_assert!(
-        s1 == 0 && !c1 && s2 == 0 && !c2 && s3 == 0 && !c3,
-        "Toom-4 half evaluation overflowed"
-      );
+      extend_assign(out, bits, signed);
+    }
+
+    /// Writes the low width of the complement. Padding is already correct for a signed
+    /// nonempty value because the sign bit flips too.
+    #[inline]
+    pub(crate) const fn not_into<const N: usize>(
+      out: &mut [Limb; N], value: &[Limb; N], bits: u32, signed: bool,
+    ) {
+      let mut i = 0;
+      while i < N {
+        out[i] = !value[i];
+        i += 1;
+      }
+      if !signed || bits == 0 {
+        extend_assign(out, bits, false);
+      }
+    }
+
+    /// Both reversals discard the padding of the last live word by shifting the
+    /// reversed sequence right by the gap. Byte reversal requires a whole byte width.
+    #[inline]
+    pub(crate) const fn reverse_into<const N: usize, const BYTES: bool>(
+      out: &mut [Limb; N], value: &[Limb; N], bits: u32, signed: bool,
+    ) {
+      let len = bits.div_ceil(Limb::BITS) as usize;
+      let gap = bits.wrapping_neg() % Limb::BITS;
+      let mut carry = 0;
+      let mut i = len;
+      while i != 0 {
+        i -= 1;
+        let word = value[len - 1 - i];
+        let reversed = if BYTES { word.swap_bytes() } else { word.reverse_bits() };
+        out[i] = (reversed >> gap) | carry;
+        if gap != 0 {
+          carry = reversed << (Limb::BITS - gap);
+        }
+      }
+      extend_assign(out, bits, signed);
+    }
+
+    /// Logical shifts read at most two neighbouring words. For an arithmetic
+    /// right shift the source already includes sign padding up to its last limb.
+    #[inline]
+    pub(crate) const fn shift_into<const N: usize, const LEFT: bool>(
+      out: &mut [Limb; N], value: &[Limb; N], amount: u32, bits: u32, signed: bool,
+    ) {
+      let shift = amount % Limb::BITS;
+      let words = amount / Limb::BITS;
+      // In a short logical right shift the initial zeros already cover the
+      // vacated high limbs. Keep the loop bound constant for unrolling.
+      if const { !LEFT && N <= 4 } && !signed {
+        clear(out);
+        if words as u64 >= N as u64 {
+          return;
+        }
+        let offset = words as usize;
+        let mut i = 0;
+        while i + offset < N {
+          let source = i + offset;
+          out[i] = value[source] >> shift;
+          if shift != 0 && source + 1 < N {
+            out[i] |= value[source + 1] << (Limb::BITS - shift);
+          }
+          i += 1;
+        }
+        return;
+      }
+      if const { LEFT && N <= 4 } {
+        clear(out);
+        if words as u64 >= N as u64 {
+          return;
+        }
+        let offset = words as usize;
+        let mut i = offset;
+        while i < N {
+          let source = i - offset;
+          out[i] = value[source] << shift;
+          if shift != 0 && source > 0 {
+            out[i] |= value[source - 1] >> (Limb::BITS - shift);
+          }
+          i += 1;
+        }
+        extend_assign(out, bits, signed);
+        return;
+      }
+      let whole = if words as u64 >= N as u64 { N } else { words as usize };
+      if LEFT {
+        let mut i = 0;
+        while i < whole {
+          out[i] = 0;
+          i += 1;
+        }
+        shift_left_into(out.split_at_mut(whole).1, value, N - whole, shift);
+        extend_assign(out, bits, signed);
+      } else {
+        let fill = limbs_fill(value, signed);
+        let mut i = N - whole;
+        if i != 0 {
+          right_shift_run(out.split_at_mut(i).0, value.split_at(whole).1, fill, shift);
+        }
+        while i < N {
+          out[i] = fill;
+          i += 1;
+        }
+      }
+    }
+
+    /// A signed left shift must leave one copy of the original sign. A right
+    /// shift, even an arithmetic one, may discard only zeros.
+    #[inline]
+    pub(crate) const fn shift_is_exact<const N: usize, const LEFT: bool>(
+      value: &[Limb; N], rhs: u32, bits: u32, signed: bool,
+    ) -> bool {
+      if rhs >= bits {
+        return false;
+      }
+      if !LEFT {
+        return rhs <= trailing_zeros_bits(value, bits);
+      }
+      if signed && limbs_fill(value, true) != 0 {
+        return rhs < high_ones(value, bits);
+      }
+      let zeros = leading_zeros_bits(value, bits);
+      if signed { rhs < zeros } else { rhs <= zeros }
+    }
+
+    #[inline]
+    pub(crate) const fn wrapping_shift_into<const N: usize, const LEFT: bool>(
+      out: &mut [Limb; N], value: &[Limb; N], rhs: u32, bits: u32, signed: bool,
+    ) -> bool {
+      if bits == 0 {
+        clear(out);
+        return true;
+      }
+      let amount = if rhs < bits { rhs } else { rhs % bits };
+      shift_into::<N, LEFT>(out, value, amount, bits, signed);
+      rhs >= bits
+    }
+
+    /// A nonempty run of consecutive limbs followed by the sign fill or a wrapped limb.
+    /// Separating the last word keeps the inner loop independent of the boundary.
+    #[inline]
+    const fn right_shift_run(out: &mut [Limb], src: &[Limb], next: Limb, shift: u32) {
+      debug_assert!(out.len() == src.len() && !src.is_empty());
+      if shift == 0 {
+        copy_limbs(out, src);
+        return;
+      }
+      let mut i = 0;
+      while i + 1 < src.len() {
+        out[i] = (src[i] >> shift) | (src[i + 1] << (Limb::BITS - shift));
+        i += 1;
+      }
+      out[i] = (src[i] >> shift) | (next << (Limb::BITS - shift));
     }
 
     /// Interpolates a Toom-4 product in place in `rp[..6 * k + st]`, where `rp[..2 * k]` holds
