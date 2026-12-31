@@ -9,7 +9,10 @@ use typenum::{
   U8191, U8192, U10000, U16383, U16384, U32767, U32768, U65535, U65536, U131072, Unsigned,
 };
 
-use super::{BitWidth, FitsBits, LimbArray, Limbs, limbs_of_words};
+use super::{
+  BitWidth, FitsBits, LimbArray, Limbs, limbs_of_words, limbs_of_words_filled,
+  limbs_of_words_filled_into, limbs_of_words_into,
+};
 use crate::{
   Int, Uint, i192, i256, i320, i384, i448, i512, i768, i1024, i2048, i4096, u192, u256, u320, u384,
   u448, u512, u768, u1024, u2048, u4096,
@@ -185,7 +188,8 @@ fn aliases_are_defaults() {
 }
 
 /// The limbs of four words whose bytes count from 0 up, for each limb type, with the last limb of
-/// the last word left out where a word holds several; and each word is read once.
+/// the last word left out where a word holds several; and each word is read once in ascending
+/// order by both `limbs_of_words` and `limbs_of_words_into`.
 #[test]
 fn limbs_of_words_read_each_word_once() {
   let words: [u64; 4] =
@@ -193,9 +197,17 @@ fn limbs_of_words_read_each_word_once() {
   macro_rules! check {
     ($($limb:ident: $count:literal),+ $(,)?) => {$({
       const BYTES: usize = size_of::<$limb>();
+      let expected: [$limb; $count] =
+        array::from_fn(|i| $limb::from_le_bytes(array::from_fn(|k| (BYTES * i + k) as u8)));
+
       let reads = Cell::new([0; 4]);
-      let limbs: [$limb; $count] = limbs_of_words(
+      let next = Cell::new(0usize);
+      let mut limbs = [0 as $limb; $count];
+      limbs_of_words_into(
+        &mut limbs,
         |index| {
+          assert_eq!(index, next.get(), "ascending order for {}", stringify!($limb));
+          next.set(index + 1);
           let mut counts = reads.get();
           counts[index] += 1;
           reads.set(counts);
@@ -203,11 +215,306 @@ fn limbs_of_words_read_each_word_once() {
         },
         |low| low as $limb,
       );
-      let expected: [$limb; $count] =
-        array::from_fn(|i| $limb::from_le_bytes(array::from_fn(|k| (BYTES * i + k) as u8)));
-      assert_eq!(limbs, expected, "limbs of {}", stringify!($limb));
+      assert_eq!(limbs, expected, "limbs_into of {}", stringify!($limb));
+      assert_eq!(reads.get(), [1; 4], "reads_into for {}", stringify!($limb));
+
+      let reads = Cell::new([0; 4]);
+      let next = Cell::new(0usize);
+      let ret = limbs_of_words::<$limb, $count>(
+        |index| {
+          assert_eq!(index, next.get(), "ascending ret order for {}", stringify!($limb));
+          next.set(index + 1);
+          let mut counts = reads.get();
+          counts[index] += 1;
+          reads.set(counts);
+          words[index]
+        },
+        |low| low as $limb,
+      );
+      assert_eq!(ret, expected, "limbs of {}", stringify!($limb));
       assert_eq!(reads.get(), [1; 4], "reads for {}", stringify!($limb));
     })+};
   }
   check!(u8: 31, u16: 15, u32: 7, u64: 4, u128: 2);
+}
+
+/// `limbs_of_words_into` overwrites every limb regardless of dirty prior contents and matches
+/// `limbs_of_words`, reading each required 64-bit word once in ascending order across all limb
+/// types, lengths, and widening/narrowing word sources.
+#[test]
+fn limbs_of_words_dirty_destinations() {
+  let words: [u64; 4] =
+    array::from_fn(|i| u64::from_le_bytes(array::from_fn(|k| (8 * i + k + 1) as u8)));
+  macro_rules! check_dirty {
+    ($limb:ident, $count:literal, $expected_reads:literal) => {{
+      const BYTES: usize = size_of::<$limb>();
+      let alt: [$limb; $count] = array::from_fn(|i| {
+        let byte = if i.is_multiple_of(2) { 0x55 } else { 0xaa };
+        $limb::from_le_bytes([byte; BYTES])
+      });
+      let expected: [$limb; $count] =
+        array::from_fn(|i| $limb::from_le_bytes(array::from_fn(|k| (BYTES * i + k + 1) as u8)));
+      let ret_next = Cell::new(0usize);
+      let ret = limbs_of_words::<$limb, $count>(
+        |index| {
+          assert_eq!(
+            index,
+            ret_next.get(),
+            "ret order for [{}; {}]",
+            stringify!($limb),
+            $count
+          );
+          ret_next.set(index + 1);
+          words[index]
+        },
+        |low| low as $limb,
+      );
+      assert_eq!(ret, expected, "ret [{}; {}]", stringify!($limb), $count);
+      assert_eq!(
+        ret_next.get(),
+        $expected_reads,
+        "ret reads for [{}; {}]",
+        stringify!($limb),
+        $count
+      );
+      for dirty in [[0 as $limb; $count], [$limb::MAX; $count], alt] {
+        let next = Cell::new(0usize);
+        let mut out = dirty;
+        limbs_of_words_into(
+          &mut out,
+          |index| {
+            assert_eq!(
+              index,
+              next.get(),
+              "order for [{}; {}]",
+              stringify!($limb),
+              $count
+            );
+            next.set(index + 1);
+            words[index]
+          },
+          |low| low as $limb,
+        );
+        assert_eq!(out, ret, "dirty [{}; {}]", stringify!($limb), $count);
+        assert_eq!(
+          next.get(),
+          $expected_reads,
+          "reads for [{}; {}]",
+          stringify!($limb),
+          $count
+        );
+      }
+    }};
+  }
+  check_dirty!(u8, 0, 0);
+  check_dirty!(u8, 1, 1);
+  check_dirty!(u8, 7, 1);
+  check_dirty!(u8, 8, 1);
+  check_dirty!(u8, 9, 2);
+  check_dirty!(u8, 31, 4);
+  check_dirty!(u16, 0, 0);
+  check_dirty!(u16, 1, 1);
+  check_dirty!(u16, 4, 1);
+  check_dirty!(u16, 5, 2);
+  check_dirty!(u16, 15, 4);
+  check_dirty!(u32, 0, 0);
+  check_dirty!(u32, 1, 1);
+  check_dirty!(u32, 2, 1);
+  check_dirty!(u32, 3, 2);
+  check_dirty!(u32, 7, 4);
+  check_dirty!(u64, 0, 0);
+  check_dirty!(u64, 1, 1);
+  check_dirty!(u64, 4, 4);
+  check_dirty!(u128, 0, 0);
+  check_dirty!(u128, 1, 2);
+  check_dirty!(u128, 2, 4);
+
+  // Widening (`32 -> 64` limbs, zero- and sign-extended) and narrowing (`128 -> 64` limbs) casts
+  // on 4096-bit `u64` arrays: returning `limbs_of_words` matches `limbs_of_words_into` on dirty
+  // destinations.
+  let half: [u64; 32] = array::from_fn(|i| 0xb579_ae53_69bd_7200u64 + i as u64);
+  let double: [u64; 128] = array::from_fn(|i| 0x1122_3344_5566_7700u64 + i as u64);
+  let alt64: [u64; 64] = array::from_fn(|i| {
+    if i.is_multiple_of(2) {
+      0x5555_5555_5555_5555
+    } else {
+      0xaaaa_aaaa_aaaa_aaaa
+    }
+  });
+  for fill in [0u64, u64::MAX] {
+    let ret = limbs_of_words::<u64, 64>(
+      |index| half.get(index).copied().unwrap_or(fill),
+      |low| low as u64,
+    );
+    for dirty in [[0u64; 64], [u64::MAX; 64], alt64] {
+      let mut out = dirty;
+      limbs_of_words_into(
+        &mut out,
+        |index| half.get(index).copied().unwrap_or(fill),
+        |low| low as u64,
+      );
+      assert_eq!(out, ret);
+    }
+  }
+  let ret_narrow = limbs_of_words::<u64, 64>(|index| double[index], |low| low as u64);
+  for dirty in [[0u64; 64], [u64::MAX; 64], alt64] {
+    let mut out = dirty;
+    limbs_of_words_into(&mut out, |index| double[index], |low| low as u64);
+    assert_eq!(out, ret_narrow);
+  }
+
+  // Filled word readers across every limb width, zero/partial/exact/truncating word counts, and
+  // both zero and ones fills: returning `limbs_of_words_filled` matches `limbs_of_words_filled_into`
+  // on dirty destinations and matches `limbs_of_words` on the extended word source without reading
+  // past `count`.
+  macro_rules! check_filled {
+    ($limb:ident, $n:literal, $counts:expr) => {{
+      const BYTES: usize = size_of::<$limb>();
+      let alt: [$limb; $n] = array::from_fn(|i| {
+        let byte = if i.is_multiple_of(2) { 0x55 } else { 0xaa };
+        $limb::from_le_bytes([byte; BYTES])
+      });
+      for count in $counts {
+        for fill_ones in [false, true] {
+          let fill_word = if fill_ones { u64::MAX } else { 0 };
+          let expected = limbs_of_words::<$limb, $n>(
+            |index| {
+              if index < count {
+                words[index]
+              } else {
+                fill_word
+              }
+            },
+            |low| low as $limb,
+          );
+          let ret_next = Cell::new(0usize);
+          let ret = limbs_of_words_filled::<$limb, $n>(
+            |index| {
+              assert!(
+                index < count,
+                "ret read past count {} for [{}; {}]",
+                count,
+                stringify!($limb),
+                $n
+              );
+              assert_eq!(
+                index,
+                ret_next.get(),
+                "ret filled order for [{}; {}]",
+                stringify!($limb),
+                $n
+              );
+              ret_next.set(index + 1);
+              words[index]
+            },
+            count,
+            fill_ones,
+            |low| low as $limb,
+          );
+          assert_eq!(
+            ret,
+            expected,
+            "filled ret [{}; {}] count={} fill_ones={}",
+            stringify!($limb),
+            $n,
+            count,
+            fill_ones
+          );
+          for dirty in [[0 as $limb; $n], [$limb::MAX; $n], alt] {
+            let next = Cell::new(0usize);
+            let mut out = dirty;
+            limbs_of_words_filled_into(
+              &mut out,
+              |index| {
+                assert!(
+                  index < count,
+                  "into read past count {} for [{}; {}]",
+                  count,
+                  stringify!($limb),
+                  $n
+                );
+                assert_eq!(
+                  index,
+                  next.get(),
+                  "into filled order for [{}; {}]",
+                  stringify!($limb),
+                  $n
+                );
+                next.set(index + 1);
+                words[index]
+              },
+              count,
+              fill_ones,
+              |low| low as $limb,
+            );
+            assert_eq!(
+              out,
+              ret,
+              "filled dirty [{}; {}] count={} fill_ones={}",
+              stringify!($limb),
+              $n,
+              count,
+              fill_ones
+            );
+            assert_eq!(
+              next.get(),
+              ret_next.get(),
+              "filled reads [{}; {}] count={}",
+              stringify!($limb),
+              $n,
+              count
+            );
+          }
+        }
+      }
+    }};
+  }
+  check_filled!(u8, 0, [0, 1]);
+  check_filled!(u8, 3, [0, 1, 2]);
+  check_filled!(u8, 10, [0, 1, 2, 4]);
+  check_filled!(u16, 0, [0, 1]);
+  check_filled!(u16, 5, [0, 1, 2, 4]);
+  check_filled!(u32, 0, [0, 1]);
+  check_filled!(u32, 5, [0, 1, 2, 3, 4]);
+  check_filled!(u64, 0, [0, 1]);
+  check_filled!(u64, 3, [0, 1, 2, 3, 4]);
+  check_filled!(u128, 0, [0, 1]);
+  check_filled!(u128, 2, [0, 1, 2, 3, 4]);
+  check_filled!(u128, 3, [0, 1, 2, 3, 4]);
+
+  for fill_ones in [false, true] {
+    let fill_word = if fill_ones { u64::MAX } else { 0 };
+    let expected = limbs_of_words::<u64, 64>(
+      |index| half.get(index).copied().unwrap_or(fill_word),
+      |low| low as u64,
+    );
+    let ret =
+      limbs_of_words_filled::<u64, 64>(|index| half[index], 32, fill_ones, |low| low as u64);
+    assert_eq!(ret, expected);
+    for dirty in [[0u64; 64], [u64::MAX; 64], alt64] {
+      let mut out = dirty;
+      limbs_of_words_filled_into(
+        &mut out,
+        |index| half[index],
+        32,
+        fill_ones,
+        |low| low as u64,
+      );
+      assert_eq!(out, ret);
+    }
+  }
+  let ret_narrow_filled =
+    limbs_of_words_filled::<u64, 64>(|index| double[index], 128, false, |low| low as u64);
+  assert_eq!(ret_narrow_filled, ret_narrow);
+  for dirty in [[0u64; 64], [u64::MAX; 64], alt64] {
+    let mut out = dirty;
+    limbs_of_words_filled_into(
+      &mut out,
+      |index| double[index],
+      128,
+      false,
+      |low| low as u64,
+    );
+    assert_eq!(out, ret_narrow_filled);
+  }
 }
