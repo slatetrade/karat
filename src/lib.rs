@@ -735,8 +735,9 @@
 //! heap, with the same exception for the fixed logarithm arrays.
 //! Libraries should leave `small-stack` off and let the binary choose it. Code that must
 //! never allocate can call the inherent `const fn` methods or set `karat_work_stack = "max"`. Under
-//! either target default, integers whose storage holds at most 256 bits and all decimals never
-//! allocate working space. A power computes at the width of its storage, so a power of an integer
+//! either target default, integers whose storage holds at most 256 bits and decimals of a fixed
+//! width never allocate working space. A `GrowingDecimal` allocates what an operation needs beside
+//! its result. A power computes at the width of its storage, so a power of an integer
 //! in a wider storage can take the working space of that width.
 //!
 //! Results returned by value can cross the stack. The boxed result builder can stage one array
@@ -1110,8 +1111,9 @@
 //! # `arbitrary`, `proptest` and `quickcheck`
 //!
 //! The `arbitrary`, `proptest` and `quickcheck` features implement the `Arbitrary` trait of each
-//! crate for [`Decimal`], [`Float`], [`RoundingMode`], [`FixedBytes`], and [`FixedHash`], for
-//! fuzzing and property tests. All three draw a decimal the same way. With probability 1/8 it is an
+//! crate for [`Decimal`], [`Rounded`], [`Float`], [`RoundingMode`], [`FixedBytes`], and
+//! [`FixedHash`], for fuzzing and property tests. All three draw a decimal the same way. With
+//! probability 1/8 it is an
 //! edge value: zero, one unit in the last place, one when `Integral` is nonzero, `MAX`, or a
 //! coefficient of `10^k`, `10^k - 1`, `5 * 10^k` or `15 * 10^k` for a uniform `k`, the last two
 //! being rounding ties. Otherwise the number of
@@ -1164,7 +1166,7 @@
 //! flags, `0x55..`/`0xaa..`, and leading/trailing zero-byte prefixes) with probability 1/8 and
 //! uniform canonical bytes with probability 7/8, shrinking by clearing trailing non-zero bytes and
 //! bits toward zero. The `proptest` feature enables the `std` feature of `proptest` and adds the
-//! module `karat::proptest`, with the strategies and value trees for decimals, floats,
+//! module `karat::proptest`, with the strategies and value trees for decimals, [`Rounded`], floats,
 //! `FixedBytes`, and `FixedHash`.
 //!
 //! They shrink a failing float toward zero, and a number toward few significant bits and toward
