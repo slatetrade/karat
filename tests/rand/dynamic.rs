@@ -234,16 +234,16 @@ fn dynamic_single_value_and_errors() {
   );
   assert_eq!(
     Uniform::new_inclusive(
-      D2::from_parts(1, -2).unwrap(),
-      D2::from_parts(1, 2).unwrap()
+      D2::from_parts(1, 2).unwrap(),
+      D2::from_parts(1, -2).unwrap()
     )
     .unwrap_err(),
     Error::NonFinite
   );
   assert_eq!(
     Uniform::new_inclusive(
-      D18::from_parts(1, i32::MIN).unwrap(),
-      D18::from_parts(1, i32::MAX).unwrap()
+      D18::from_parts(1, i32::MAX).unwrap(),
+      D18::from_parts(1, i32::MIN).unwrap()
     )
     .unwrap_err(),
     Error::NonFinite
@@ -461,8 +461,8 @@ fn dynamic_heap_and_growing_ranges() {
   // Growing errors (`EmptyRange` and `NonFinite`).
   assert_eq!(
     Uniform::new(
-      GrowingDecimal::<U2>::parse("1.5").unwrap(),
-      GrowingDecimal::<U2>::parse("1.50").unwrap()
+      GrowingDecimal::<U9>::parse("1.5").unwrap(),
+      GrowingDecimal::<U9>::parse("1.50").unwrap()
     )
     .unwrap_err(),
     Error::EmptyRange
