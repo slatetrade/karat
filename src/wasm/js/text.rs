@@ -1,5 +1,10 @@
 //! Exact strings for amounts, hashes and checksummed addresses.
 
+#[cfg(any(feature = "std", feature = "alloc"))]
+extern crate alloc;
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+use alloc::string::ToString;
 use core::str::FromStr;
 
 use js_sys::{JsString, Object};
@@ -9,7 +14,8 @@ use wasm_bindgen::{JsCast, JsValue};
 
 use super::{WasmError, WasmValue, buffer::render, codec, field, sealed};
 use crate::{
-  BytesRepr, Decimal, FitsBytes, FixedDecimal, FixedHash, Layout, ParseError, Scaled, Storage,
+  BytesRepr, Decimal, DynamicDecimal, FitsBytes, FixedDecimal, FixedHash, Layout, ParseError,
+  Scaled, Storage, VariableScale,
 };
 #[cfg(feature = "bs58")]
 use crate::{FixedBytes, wasm::base58};
@@ -97,6 +103,34 @@ where
 
   fn to_js(&self) -> Result<JsValue, WasmError> {
     codec::scaled(self, |s| Ok(JsValue::from_str(s)))
+  }
+}
+
+impl<D, R> sealed::Sealed for DynamicDecimal<D, R> where Self: VariableScale {}
+
+impl<D, R> WasmValue for DynamicDecimal<D, R>
+where
+  Self: VariableScale,
+{
+  fn from_js(value: &JsValue) -> Result<Self, WasmError> {
+    let limit = Self::DIGITS.saturating_add(32).max(4096);
+    read(value, limit, false, codec::dynamic_decimal)
+  }
+
+  fn to_js(&self) -> Result<JsValue, WasmError> {
+    // Fixed-width storages (<= 308 digits) always format in at most 321 bytes.
+    if Self::DIGITS <= 308 {
+      render(512, format_args!("{self}"), |s| Ok(JsValue::from_str(s)))
+    } else {
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      {
+        Ok(JsValue::from_str(&self.to_string()))
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      {
+        Err(WasmError::TooLong)
+      }
+    }
   }
 }
 
