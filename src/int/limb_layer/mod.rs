@@ -23639,37 +23639,39 @@ macro_rules! limb_layer {
       }
     }
 
-    /// Writes the integer of `rounded` (a 64-bit significand) into `out`, in two's complement if
-    /// `signed`, overwriting every limb. Requires the value to be in the range of `B * N` bits.
-    #[cfg(any(
-      all(test, not(any(karat_test_integers, karat_test_floats))),
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
+    /// Writes the integer of `rounded` (a 64-bit significand) into `out` (already zeroed when
+    /// `ZEROED` holds), in two's complement if `signed`. Requires the value to be in the range of
+    /// `B * N` bits.
     #[inline]
-    pub(crate) const fn place_u64_into<const N: usize>(
+    pub(crate) const fn place_u64_into<const N: usize, const ZEROED: bool>(
       out: &mut [Limb; N],
       rounded: Rounded,
       signed: bool,
     ) {
       if rounded.significand == 0 {
-        clear(out);
+        if !ZEROED {
+          clear(out);
+        }
         return;
       }
       let whole = rounded.shift / Limb::BITS;
       if whole as u64 >= N as u64 {
-        clear(out);
+        if !ZEROED {
+          clear(out);
+        }
         debug_assert!(false, "the integer passes the limbs");
         return;
       }
-      let start = whole as usize;
-      let offset = rounded.shift % Limb::BITS;
-      let neg = signed && rounded.negative;
-      // For arrays up to 1024 bits, zero-fill, place the 64-bit significand directly (at most two
-      // limbs when `Limb` is 64 or 128 bits), then negate in place if signed and negative.
+      // For arrays up to 1024 bits, zero-fill when needed, place the 64-bit significand directly
+      // (at most two limbs when `Limb` is 64 or 128 bits), then negate in place if signed and
+      // negative.
       if const { N <= (1024 / Limb::BITS) as usize } {
-        clear(out);
+        let start = whole as usize;
+        let offset = rounded.shift % Limb::BITS;
+        let neg = signed && rounded.negative;
+        if !ZEROED {
+          clear(out);
+        }
         if const { Limb::BITS >= 64 } {
           let sig = rounded.significand as Limb;
           out[start] = sig << offset;
@@ -23698,179 +23700,48 @@ macro_rules! limb_layer {
         }
         return;
       }
-      let mut i = 0;
-      while i < start {
-        out[i] = 0;
-        i += 1;
-      }
-      let mut carry = true;
-      if const { Limb::BITS >= 64 } {
-        let sig = rounded.significand as Limb;
-        let low = sig << offset;
-        if neg {
-          let (negated, overflow) = (!low).overflowing_add(carry as Limb);
-          out[i] = negated;
-          carry = overflow;
-        } else {
-          out[i] = low;
-        }
-        i += 1;
-        if offset != 0 {
-          let high = sig >> (Limb::BITS - offset);
-          if i < N {
-            if neg {
-              let (negated, overflow) = (!high).overflowing_add(carry as Limb);
-              out[i] = negated;
-              carry = overflow;
-            } else {
-              out[i] = high;
-            }
-            i += 1;
-          } else {
-            debug_assert!(high == 0, "the integer passes the limbs");
-          }
-        }
-      } else {
-        let mut rest = rounded.significand;
-        let mut off = offset;
-        while rest != 0 && i < N {
-          let word = (rest as Limb) << off;
-          if neg {
-            let (negated, overflow) = (!word).overflowing_add(carry as Limb);
-            out[i] = negated;
-            carry = overflow;
-          } else {
-            out[i] = word;
-          }
-          rest >>= Limb::BITS - off;
-          off = 0;
-          i += 1;
-        }
-        debug_assert!(rest == 0, "the integer passes the limbs");
-      }
-      let tail = if neg && !carry { Limb::MAX } else { 0 };
-      while i < N {
-        out[i] = tail;
-        i += 1;
-      }
+      place_wide_into::<N, ZEROED>(
+        out,
+        Rounded {
+          negative: rounded.negative,
+          significand: rounded.significand as u128,
+          shift: rounded.shift,
+        },
+        signed,
+      );
     }
 
-    /// The integer of `rounded` (a 64-bit significand), in two's complement if `signed`. Requires
-    /// the value to be in the range of `B * N` bits.
+    /// Writes the integer of `rounded` into `out` (already zeroed when `ZEROED` holds), in two's
+    /// complement if `signed`. Requires the value to be in the range of `B * N` bits.
     #[inline]
-    const fn place_u64<const N: usize>(rounded: Rounded, signed: bool) -> [Limb; N] {
-      let mut out = [0; N];
-      if rounded.significand != 0 {
-        let whole = rounded.shift / Limb::BITS;
-        if whole as u64 >= N as u64 {
-          debug_assert!(false, "the integer passes the limbs");
-        } else {
-          let start = whole as usize;
-          let offset = rounded.shift % Limb::BITS;
-          let neg = signed && rounded.negative;
-          if !neg || const { N <= (1024 / Limb::BITS) as usize } {
-            if const { Limb::BITS >= 64 } {
-              let sig = rounded.significand as Limb;
-              out[start] = sig << offset;
-              if offset != 0 {
-                let high = sig >> (Limb::BITS - offset);
-                if start + 1 < N {
-                  out[start + 1] = high;
-                } else {
-                  debug_assert!(high == 0, "the integer passes the limbs");
-                }
-              }
-            } else {
-              let mut i = start;
-              let mut rest = rounded.significand;
-              let mut off = offset;
-              while rest != 0 && i < N {
-                out[i] = (rest as Limb) << off;
-                rest >>= Limb::BITS - off;
-                off = 0;
-                i += 1;
-              }
-              debug_assert!(rest == 0, "the integer passes the limbs");
-            }
-            if neg {
-              neg_assign(&mut out);
-            }
-          } else {
-            let mut i = start;
-            let mut carry = true;
-            if const { Limb::BITS >= 64 } {
-              let sig = rounded.significand as Limb;
-              let (negated, overflow) = (!(sig << offset)).overflowing_add(carry as Limb);
-              out[i] = negated;
-              carry = overflow;
-              i += 1;
-              if offset != 0 {
-                let high = sig >> (Limb::BITS - offset);
-                if i < N {
-                  let (negated, overflow) = (!high).overflowing_add(carry as Limb);
-                  out[i] = negated;
-                  carry = overflow;
-                  i += 1;
-                } else {
-                  debug_assert!(high == 0, "the integer passes the limbs");
-                }
-              }
-            } else {
-              let mut rest = rounded.significand;
-              let mut off = offset;
-              while rest != 0 && i < N {
-                let word = (rest as Limb) << off;
-                let (negated, overflow) = (!word).overflowing_add(carry as Limb);
-                out[i] = negated;
-                carry = overflow;
-                rest >>= Limb::BITS - off;
-                off = 0;
-                i += 1;
-              }
-              debug_assert!(rest == 0, "the integer passes the limbs");
-            }
-            if !carry {
-              while i < N {
-                out[i] = Limb::MAX;
-                i += 1;
-              }
-            }
-          }
-        }
-      }
-      out
-    }
-
-    /// Writes the integer of `rounded` into `out`, in two's complement if `signed`, overwriting
-    /// every limb. Requires the value to be in the range of `B * N` bits.
-    #[cfg(any(
-      all(test, not(any(karat_test_integers, karat_test_floats))),
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
-    #[inline]
-    pub(crate) const fn place_wide_into<const N: usize>(
+    pub(crate) const fn place_wide_into<const N: usize, const ZEROED: bool>(
       out: &mut [Limb; N],
       rounded: Rounded<u128>,
       signed: bool,
     ) {
       if rounded.significand == 0 {
-        clear(out);
+        if !ZEROED {
+          clear(out);
+        }
         return;
       }
       let whole = rounded.shift / Limb::BITS;
       if whole as u64 >= N as u64 {
-        clear(out);
+        if !ZEROED {
+          clear(out);
+        }
         debug_assert!(false, "the integer passes the limbs");
         return;
       }
       let start = whole as usize;
-      let mut i = 0;
-      while i < start {
-        out[i] = 0;
-        i += 1;
+      if !ZEROED {
+        let mut i = 0;
+        while i < start {
+          out[i] = 0;
+          i += 1;
+        }
       }
+      let mut i = start;
       let neg = signed && rounded.negative;
       let mut carry = true;
       let mut rest = rounded.significand;
@@ -23893,10 +23764,16 @@ macro_rules! limb_layer {
         i += 1;
       }
       debug_assert!(rest == 0, "the integer passes the limbs");
-      let tail = if neg && !carry { Limb::MAX } else { 0 };
-      while i < N {
-        out[i] = tail;
-        i += 1;
+      if neg && !carry {
+        while i < N {
+          out[i] = Limb::MAX;
+          i += 1;
+        }
+      } else if !ZEROED {
+        while i < N {
+          out[i] = 0;
+          i += 1;
+        }
       }
     }
 
@@ -23909,7 +23786,11 @@ macro_rules! limb_layer {
       bits: u32,
     ) -> Result<[Limb; N], FromFloatError> {
       match float::check_range(rounded, bits, false) {
-        Ok(()) => Ok(place_u64(rounded, false)),
+        Ok(()) => {
+          let mut out = [0; N];
+          place_u64_into::<N, true>(&mut out, rounded, false);
+          Ok(out)
+        }
         Err(error) => Err(error),
       }
     }
@@ -23922,76 +23803,13 @@ macro_rules! limb_layer {
       bits: u32,
     ) -> Result<[Limb; N], FromFloatError> {
       match float::check_range(rounded, bits, true) {
-        Ok(()) => Ok(place_u64(rounded, true)),
+        Ok(()) => {
+          let mut out = [0; N];
+          place_u64_into::<N, true>(&mut out, rounded, true);
+          Ok(out)
+        }
         Err(error) => Err(error),
       }
-    }
-
-    /// The integer of `rounded`. Requires it to be zero or positive, and below `2^(B * N)`.
-    #[inline]
-    pub(crate) const fn place_wide<const N: usize>(rounded: Rounded<u128>) -> [Limb; N] {
-      let mut limbs = [0; N];
-      if rounded.significand != 0 {
-        let whole = rounded.shift / Limb::BITS;
-        if whole as u64 >= N as u64 {
-          debug_assert!(false, "the integer passes the limbs");
-        } else {
-          let mut rest = rounded.significand;
-          let mut offset = rounded.shift % Limb::BITS;
-          let mut i = whole as usize;
-          while rest != 0 && i < N {
-            limbs[i] = (rest as Limb) << offset;
-            // The limb took the low `B - offset` bits, which can be all 128.
-            rest = match rest.checked_shr(Limb::BITS - offset) {
-              Some(rest) => rest,
-              None => 0,
-            };
-            offset = 0;
-            i += 1;
-          }
-          debug_assert!(rest == 0, "the integer passes the limbs");
-        }
-      }
-      limbs
-    }
-
-    /// The negative two's complement integer of `rounded`. Requires `rounded.negative` and the
-    /// value to be in the range of `B * N` bits.
-    #[inline]
-    pub(crate) const fn place_wide_negative<const N: usize>(rounded: Rounded<u128>) -> [Limb; N] {
-      let mut out = [0; N];
-      if rounded.significand != 0 {
-        let whole = rounded.shift / Limb::BITS;
-        if whole as u64 >= N as u64 {
-          debug_assert!(false, "the integer passes the limbs");
-        } else {
-          let mut i = whole as usize;
-          let mut carry = true;
-          let mut rest = rounded.significand;
-          let mut offset = rounded.shift % Limb::BITS;
-          while rest != 0 && i < N {
-            let word = (rest as Limb) << offset;
-            let (negated, overflow) = (!word).overflowing_add(carry as Limb);
-            out[i] = negated;
-            carry = overflow;
-            // The limb took the low `B - offset` bits, which can be all 128.
-            rest = match rest.checked_shr(Limb::BITS - offset) {
-              Some(rest) => rest,
-              None => 0,
-            };
-            offset = 0;
-            i += 1;
-          }
-          debug_assert!(rest == 0, "the integer passes the limbs");
-          if !carry {
-            while i < N {
-              out[i] = Limb::MAX;
-              i += 1;
-            }
-          }
-        }
-      }
-      out
     }
 
     /// Writes the low `out.len()` bytes of `value` to `out`, least significant first, or most
@@ -26533,15 +26351,9 @@ macro_rules! limb_layer {
     /// Requires it to be in the range of `B * N` bits.
     #[inline]
     pub(crate) const fn place_wide<const N: usize>(rounded: Rounded<u128>) -> [Limb; N] {
-      if !rounded.negative || const { N <= (1024 / Limb::BITS) as usize } {
-        let mut out = $unsigned::place_wide(rounded);
-        if rounded.negative && rounded.significand != 0 {
-          $unsigned::neg_assign(&mut out);
-        }
-        out
-      } else {
-        $unsigned::place_wide_negative(rounded)
-      }
+      let mut out = [0; N];
+      $unsigned::place_wide_into::<N, true>(&mut out, rounded, true);
+      out
     }
 
     /// The integer in `bytes`, least significant byte first, or most significant first if

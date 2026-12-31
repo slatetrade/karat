@@ -13677,7 +13677,7 @@ macro_rules! limb_layer_tests {
   // `@bits`: `$signed` is whether the layer reads the limbs in two's complement. Each `N` checks in
   // a function of its own, which is never inlined: an optimized build would inline a function that
   // has one call site, and the frame of the test would hold those of every `N`.
-  (@float $signed:literal) => {
+  (@float $signed:tt) => {
     use crate::{
       bigint::floats::{self, TestFloat},
       int::float::FloatFormat,
@@ -13872,7 +13872,7 @@ macro_rules! limb_layer_tests {
           )
           .expect("wide sample is in range");
           assert_eq!(
-            place_wide::<N>(rounded),
+            limb_layer_tests!(@place_wide $signed, N, rounded),
             bigint::limbs_of_pattern::<Limb, N>(&pattern, $signed),
             "place_wide {rounded:?} at {bits} bits"
           );
@@ -13896,6 +13896,14 @@ macro_rules! limb_layer_tests {
         place_wide_against_the_model::<WIDE_FAR>();
       }
     }
+  };
+  (@place_wide false, $n:ident, $rounded:expr) => {{
+    let mut out = [0; $n];
+    place_wide_into::<$n, true>(&mut out, $rounded, false);
+    out
+  }};
+  (@place_wide true, $n:ident, $rounded:expr) => {
+    place_wide::<$n>($rounded)
   };
 }
 

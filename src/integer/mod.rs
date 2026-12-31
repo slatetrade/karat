@@ -2310,7 +2310,7 @@ macro_rules! array_integers {
       bitwise_table!(inherent_items![unsigned, $lower, &]);
       byte_methods!([unsigned, $lower, &]);
       digit_methods!([unsigned, $lower, &]);
-      float_methods!([unsigned, $lower, &]);
+      float_methods!([unsigned, $lower, &, N]);
 
       /// Unchecked addition: `self + rhs`, assuming it cannot overflow.
       ///

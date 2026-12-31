@@ -399,8 +399,8 @@ destinations!([u8 => b8, u16 => b16, u32 => b32, u64 => b64, u128 => b128] {
   fn abs_diff_into(out: &mut Self, lhs: &Self, rhs: &Self, signed: bool);
   fn magnitude_into(out: &mut Self, value: &Self);
   fn read_bytes_into(out: &mut Self, bytes: &[u8], big_endian: bool, fill: u8);
-  fn place_wide_into(out: &mut Self, rounded: Rounded<u128>, signed: bool);
-  fn place_u64_into(out: &mut Self, rounded: Rounded, signed: bool);
+  fn place_wide_into<const ZEROED: bool>(out: &mut Self, rounded: Rounded<u128>, signed: bool);
+  fn place_u64_into<const ZEROED: bool>(out: &mut Self, rounded: Rounded, signed: bool);
   fn product_into_at<const SIGNED: bool>(
     out: &mut Self, lhs: &Self, rhs: &Self, bits: u32, saturate: bool, place: Work
   ) -> bool;
@@ -2251,7 +2251,7 @@ macro_rules! heap_rows {
       crate::int::float::check_range(rounded, bits, $signed)?;
       Ok(
         $build(L::ZERO, |out| {
-          <[L; N]>::place_u64_into(out, rounded, $signed)
+          <[L; N]>::place_u64_into::<true>(out, rounded, $signed)
         })
         .0,
       )
@@ -2265,7 +2265,7 @@ macro_rules! heap_rows {
     #[inline]
     fn place_wide(rounded: Rounded<u128>, _: Token) -> Self {
       $build(L::ZERO, |out| {
-        <[L; N]>::place_wide_into(out, rounded, $signed)
+        <[L; N]>::place_wide_into::<true>(out, rounded, $signed)
       })
       .0
     }
