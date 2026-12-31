@@ -42,7 +42,7 @@ macro_rules! heap_integers {
       fn checked_from_limbs(limbs: [L; N]) -> Option<Self> {
         if <[L; N] as $core>::fits_bits(&limbs, B::U32, Token::new()) {
           Some(Self::wrap(<$pointer<[L; N]> as $core>::from_inline(
-            limbs,
+            &limbs,
             Token::new(),
           )))
         } else {
@@ -120,7 +120,7 @@ macro_rules! heap_integers {
       #[inline]
       fn from_limbs(limbs: [L; N]) -> Self {
         Self::wrap(<$pointer<[L; N]> as $core>::from_inline(
-          limbs,
+          &limbs,
           Token::new(),
         ))
       }

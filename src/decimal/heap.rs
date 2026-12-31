@@ -11,8 +11,8 @@
 //! right takes the type of the left operand, as in `price + dec!(0.5)`; with these, a heap decimal
 //! has two forms of `+` with an owned left operand.
 //!
-//! Every item computes in the twin, the decimal over the inline storage of the same width and sign,
-//! through the trait of the twin, which each call names. In an impl of a trait, `Self::` names an
+//! Arithmetic uses the twin, the decimal over the inline storage of the same width and sign.
+//! `as_repr` borrows the stored coefficient directly. In an impl of a trait, `Self::` names an
 //! inherent item first, which a heap decimal has only where the item is generic over the storage,
 //! as `to_inline` and `from_inline` are, and otherwise the item of that trait itself. A value is
 //! stored once, by `from_inline`, after the twin returned it: nothing is built for `None` or an
@@ -179,8 +179,13 @@ macro_rules! heap_decimals {
       }
 
       #[inline]
-      fn repr(self) -> Self::Repr {
+      fn into_repr(self) -> Self::Repr {
         self.repr
+      }
+
+      #[inline]
+      fn as_repr(&self) -> &Self::Repr {
+        Self::as_repr(self)
       }
 
       // The `Repr` of the twin decimal, and so its `from_repr`, is not known here, so the twin of
@@ -197,6 +202,17 @@ macro_rules! heap_decimals {
         } else {
           None
         }
+      }
+
+      #[inline]
+      fn checked_copy_coefficient_le(&self, buf: &mut [u8]) -> Option<()> {
+        super::traits::checked_copy_coefficient_le(self, buf)
+      }
+
+      #[inline]
+      fn checked_from_coefficient_le(bytes: &[u8]) -> Option<Self> {
+        <Decimal<I, F, $integer<B, [u64; N]>> as FixedDecimal>::checked_from_coefficient_le(bytes)
+          .map(Self::from_inline)
       }
 
       #[inline]
@@ -387,23 +403,23 @@ macro_rules! heap_decimals {
       }
 
       #[inline]
-      fn from_f64_shortest(value: f64, mode: RoundingMode) -> Result<Self, FromFloatError> {
-        <Decimal<I, F, $integer<B, [u64; N]>> as DecimalFloat>::from_f64_shortest(value, mode)
+      fn shortest_from_f64(value: f64, mode: RoundingMode) -> Result<Self, FromFloatError> {
+        <Decimal<I, F, $integer<B, [u64; N]>> as DecimalFloat>::shortest_from_f64(value, mode)
           .map(Self::from_inline)
       }
 
       #[inline]
-      fn from_f32_shortest(value: f32, mode: RoundingMode) -> Result<Self, FromFloatError> {
-        <Decimal<I, F, $integer<B, [u64; N]>> as DecimalFloat>::from_f32_shortest(value, mode)
+      fn shortest_from_f32(value: f32, mode: RoundingMode) -> Result<Self, FromFloatError> {
+        <Decimal<I, F, $integer<B, [u64; N]>> as DecimalFloat>::shortest_from_f32(value, mode)
           .map(Self::from_inline)
       }
 
       #[inline]
-      fn from_float_shortest<S: BinaryFloat>(
+      fn shortest_from_float<S: BinaryFloat>(
         value: S,
         mode: RoundingMode,
       ) -> Result<Self, FromFloatError> {
-        Self::from_float_shortest(value, mode)
+        Self::shortest_from_float(value, mode)
       }
     }
 
