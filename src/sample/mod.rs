@@ -542,5 +542,7 @@ where
   }
 }
 
+pub(crate) mod dynamic;
+
 #[cfg(all(test, not(any(karat_test_integers, karat_test_storage))))]
 pub(crate) mod tests;
