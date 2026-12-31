@@ -13,6 +13,10 @@
 //! - [`Decimal`]: exact little-endian bytes of the canonical `R::Inline` coefficient;
 //!   deserialization checks `|c| <= 10^(Integral + Fraction) - 1`.
 //! - [`Scaled`]: inner decimal bytes followed by `scale: u16` in little-endian (`0..=65535`).
+//! - [`DynamicDecimal`](crate::DynamicDecimal): fixed storages write the full-width little-endian
+//!   two's-complement coefficient followed by `scale: i32` little-endian (constant size);
+//!   `Growing` writes `sign: u8` (`0` or `1`), `len: u32` LE, `len` little-endian magnitude bytes
+//!   (non-zero last byte; zero is `sign = 0, len = 0`), then `scale: i32` LE.
 //! - [`Float`]: the `ceil(BITS / 8)` bytes of its encoding, **little-endian**. A NaN is refused in
 //!   both directions, and a pseudo-denormal, which is written as the normal number of its value,
 //!   when it is read.
@@ -30,6 +34,8 @@ use crate::{
   layout::{InlineCore, Token},
   width::{IntCore, UintCore},
 };
+
+pub(crate) mod dynamic;
 
 /// The bytes of the buffer on the stack through which an integer is written.
 const STACK_BUF: usize = 256;

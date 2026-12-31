@@ -12,6 +12,8 @@ use std::{boxed::Box, rc::Rc};
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
 
+#[cfg(feature = "borsh")]
+use super::storage::{read_limbs_u32, read_limbs_u64, write_limbs_u32, write_limbs_u64};
 use super::{
   DynamicDecimal, DynamicDecimalError, VariableScale,
   rows::{RowDigits, dynamic_array_shapes, row_op},
@@ -156,14 +158,61 @@ macro_rules! impl_heap_dynamic {
       B: FillsRepr<[$limb; N]>,
       D: RowDigits<$int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>>,
     {
+      #[cfg(feature = "borsh")]
+      #[inline]
+      fn borsh_serialize_row<W: ::borsh::io::Write>(&self, writer: &mut W) -> ::borsh::io::Result<()> {
+        crate::borsh::dynamic::serialize_fixed(self, writer)
+      }
+
+      #[cfg(feature = "borsh")]
+      #[inline]
+      fn borsh_deserialize_row<Rd: ::borsh::io::Read>(reader: &mut Rd) -> ::borsh::io::Result<Self> {
+        crate::borsh::dynamic::deserialize_fixed(reader)
+      }
     }
 
-    #[cfg(feature = "postgres-types")]
+    #[cfg(any(feature = "postgres-types", feature = "borsh"))]
     impl<D, B, const N: usize> sealed::FixedRow for DynamicDecimal<D, $int<B, $pointer<[$limb; N]>>>
     where
       B: FillsRepr<[$limb; N]>,
       D: RowDigits<$int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>>,
     {
+      #[cfg(feature = "borsh")]
+      const COEFF_BYTES: usize = core::mem::size_of::<[$limb; N]>();
+
+      #[cfg(feature = "borsh")]
+      #[inline]
+      fn write_coeff_le(&self, dst: &mut [u8]) {
+        let limbs = <$int<B, $pointer<[$limb; N]>> as ArrayInteger>::as_limbs(&self.coefficient);
+        impl_heap_dynamic!(@write_limbs $limb, limbs, dst);
+      }
+
+      #[cfg(feature = "borsh")]
+      #[inline]
+      fn validate_coeff_le(bytes: &[u8]) -> Result<(), DynamicDecimalError> {
+        if bytes.len() != Self::COEFF_BYTES {
+          return Err(DynamicDecimalError::OutOfRange);
+        }
+        let limbs = impl_heap_dynamic!(@read_limbs $limb, bytes);
+        if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (negative, magnitude) =
+            impl_heap_dynamic!(@load_small $limb, Self::SIGNED, &limbs, B::U32);
+          finish_u128(negative, magnitude, 0, Self::SIGNED, Self::MAX_SMALL).map(|_| ())
+        } else {
+          impl_heap_dynamic!(@validate_wide $mod, Self::SIGNED, &limbs, 0, &Self::MAX_WIDE)
+            .map(|_| ())
+        }
+      }
+
+      #[cfg(feature = "borsh")]
+      #[inline]
+      fn from_validated_coeff_le(bytes: &[u8], scale: i32) -> Self {
+        let limbs = impl_heap_dynamic!(@read_limbs $limb, bytes);
+        Self::from_valid_parts(
+          <$int<B, $pointer<[$limb; N]>> as FromLimbs>::from_limbs(limbs),
+          scale,
+        )
+      }
     }
 
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
@@ -180,6 +229,18 @@ macro_rules! impl_heap_dynamic {
   };
   (@unit u64) => {
     unit_u64::<N>()
+  };
+  (@write_limbs u32, $limbs:expr, $dst:expr) => {
+    write_limbs_u32($limbs, $dst)
+  };
+  (@write_limbs u64, $limbs:expr, $dst:expr) => {
+    write_limbs_u64($limbs, $dst)
+  };
+  (@read_limbs u32, $bytes:expr) => {
+    read_limbs_u32::<N>($bytes)
+  };
+  (@read_limbs u64, $bytes:expr) => {
+    read_limbs_u64::<N>($bytes)
   };
   (@load_small u32, $signed:expr, $limbs:expr, $bits:expr) => {
     load_small_u32($signed, $limbs, $bits)

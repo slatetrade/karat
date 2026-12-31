@@ -10,8 +10,10 @@ use core::{
 
 use typenum::{And, Diff, Max, Maximum, Sum};
 
-#[cfg(feature = "postgres-types")]
+#[cfg(any(feature = "postgres-types", feature = "borsh"))]
 pub(crate) use dynamic::FixedRow;
+#[cfg(feature = "borsh")]
+pub(crate) use dynamic::Sealed as DynamicSealed;
 pub use dynamic::{
   ConstVariableScale, DecimalLimits, DynamicDecimal, DynamicDecimalError, VariableScale,
 };

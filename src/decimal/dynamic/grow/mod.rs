@@ -266,6 +266,31 @@ impl Growing {
     ::zeroize::Zeroize::zeroize(&mut self.used);
     ::zeroize::Zeroize::zeroize(&mut self.negative);
   }
+
+  /// Allocates `n` zeroed `u64` words wrapped in a guarded [`WorkBuf`].
+  #[cfg(feature = "borsh")]
+  #[inline]
+  pub(crate) fn alloc_words(n: usize) -> Result<WorkBuf<u64>, DynamicDecimalError> {
+    space(n)
+  }
+
+  /// Ensures `buf` holds at least `need` guarded `u64` words, preserving `buf[..used]`.
+  #[cfg(feature = "borsh")]
+  #[inline]
+  pub(crate) fn ensure_words(
+    buf: &mut WorkBuf<u64>,
+    used: usize,
+    need: usize,
+  ) -> Result<(), DynamicDecimalError> {
+    words::ensure(buf, used, need)
+  }
+
+  /// Tests whether unsigned little-endian `words` satisfies `words < 10^max_digits`.
+  #[cfg(feature = "borsh")]
+  #[inline]
+  pub(crate) fn fits_digits(words: &[u64], max_digits: u32) -> Result<bool, DynamicDecimalError> {
+    fits_decimal(words, max_digits)
+  }
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
@@ -396,6 +421,13 @@ where
       return Err(DynamicDecimalError::OutOfRange);
     }
     Ok(Self::from_valid_parts(coefficient, scale))
+  }
+
+  /// Builds a growing decimal from already-validated `(coefficient, scale)` parts.
+  #[cfg(feature = "borsh")]
+  #[inline]
+  pub(crate) fn from_validated_growing(coefficient: Growing, scale: i32) -> Self {
+    Self::from_valid_parts(coefficient, scale)
   }
 
   /// Moves both the growing coefficient and the scale out of `self`.

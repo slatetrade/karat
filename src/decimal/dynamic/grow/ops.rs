@@ -637,9 +637,21 @@ where
   }
 }
 
-impl<D> sealed::Sealed for DynamicDecimal<D, Growing> where
-  D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>
+impl<D> sealed::Sealed for DynamicDecimal<D, Growing>
+where
+  D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
+  #[cfg(feature = "borsh")]
+  #[inline]
+  fn borsh_serialize_row<W: ::borsh::io::Write>(&self, writer: &mut W) -> ::borsh::io::Result<()> {
+    crate::borsh::dynamic::serialize_growing(self, writer)
+  }
+
+  #[cfg(feature = "borsh")]
+  #[inline]
+  fn borsh_deserialize_row<Rd: ::borsh::io::Read>(reader: &mut Rd) -> ::borsh::io::Result<Self> {
+    crate::borsh::dynamic::deserialize_growing(reader)
+  }
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]

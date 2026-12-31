@@ -18,12 +18,43 @@ pub(super) mod sealed {
 
   /// Seals [`VariableScale`](super::VariableScale) and
   /// [`ConstVariableScale`](super::ConstVariableScale) to validated dynamic decimal rows.
-  pub trait Sealed: DynamicExp {}
+  pub trait Sealed: DynamicExp {
+    /// Writes this dynamic decimal in Borsh wire format.
+    #[cfg(feature = "borsh")]
+    fn borsh_serialize_row<W: ::borsh::io::Write>(&self, writer: &mut W)
+    -> ::borsh::io::Result<()>;
+
+    /// Reads and validates a dynamic decimal in Borsh wire format.
+    #[cfg(feature = "borsh")]
+    fn borsh_deserialize_row<Rd: ::borsh::io::Read>(reader: &mut Rd) -> ::borsh::io::Result<Self>
+    where
+      Self: Sized;
+  }
 
   /// Marks validated fixed-width [`DynamicDecimal`](crate::DynamicDecimal) rows (inline and heap,
   /// up to 308 digits), keeping dynamically growing storages out of fixed-buffer codecs.
-  #[cfg(feature = "postgres-types")]
-  pub trait FixedRow: Sealed {}
+  #[cfg(any(feature = "postgres-types", feature = "borsh"))]
+  pub trait FixedRow: Sealed {
+    /// Exact byte width of the full-width little-endian two's-complement coefficient (`<= 128`).
+    #[cfg(feature = "borsh")]
+    const COEFF_BYTES: usize;
+
+    /// Writes the full-width little-endian two's-complement coefficient into `dst`
+    /// (`dst.len() == Self::COEFF_BYTES`).
+    #[cfg(feature = "borsh")]
+    fn write_coeff_le(&self, dst: &mut [u8]);
+
+    /// Validates a full-width little-endian two's-complement coefficient against `10^DIGITS - 1`
+    /// without allocating.
+    #[cfg(feature = "borsh")]
+    fn validate_coeff_le(bytes: &[u8]) -> Result<(), super::DynamicDecimalError>;
+
+    /// Builds `Self` from an already-validated `COEFF_BYTES` little-endian coefficient and `scale`.
+    #[cfg(feature = "borsh")]
+    fn from_validated_coeff_le(bytes: &[u8], scale: i32) -> Self
+    where
+      Self: Sized;
+  }
 }
 
 /// A finite decimal number whose scale is carried at run time alongside a bounded integer

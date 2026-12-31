@@ -14,6 +14,38 @@ use crate::{
   width::FillsRepr,
 };
 
+/// Writes little-endian `u32` limbs into `dst` (`dst.len() == 4 * N`).
+#[cfg(feature = "borsh")]
+#[inline]
+pub(super) fn write_limbs_u32<const N: usize>(limbs: &[u32; N], dst: &mut [u8]) {
+  for (part, &limb) in dst.chunks_exact_mut(4).zip(limbs.iter()) {
+    part.copy_from_slice(&limb.to_le_bytes());
+  }
+}
+
+/// Writes little-endian `u64` limbs into `dst` (`dst.len() == 8 * N`).
+#[cfg(feature = "borsh")]
+#[inline]
+pub(super) fn write_limbs_u64<const N: usize>(limbs: &[u64; N], dst: &mut [u8]) {
+  for (part, &limb) in dst.chunks_exact_mut(8).zip(limbs.iter()) {
+    part.copy_from_slice(&limb.to_le_bytes());
+  }
+}
+
+/// Reads `N` little-endian `u32` limbs from the first `4 * N` bytes of `bytes`.
+#[cfg(feature = "borsh")]
+#[inline]
+pub(super) fn read_limbs_u32<const N: usize>(bytes: &[u8]) -> [u32; N] {
+  core::array::from_fn(|i| u32::from_le_bytes(core::array::from_fn(|j| bytes[4 * i + j])))
+}
+
+/// Reads `N` little-endian `u64` limbs from the first `8 * N` bytes of `bytes`.
+#[cfg(feature = "borsh")]
+#[inline]
+pub(super) fn read_limbs_u64<const N: usize>(bytes: &[u8]) -> [u64; N] {
+  core::array::from_fn(|i| u64::from_le_bytes(core::array::from_fn(|j| bytes[8 * i + j])))
+}
+
 /// Packs `N` little-endian `u32` limbs (with `N <= 4`) into a `u128` using shifts strictly below
 /// 128.
 #[inline]
@@ -850,10 +882,55 @@ macro_rules! impl_native_dynamic {
       }
     }
 
-    impl<D> sealed::Sealed for DynamicDecimal<D, $repr> where (D, U0): Layout<$repr> {}
+    impl<D> sealed::Sealed for DynamicDecimal<D, $repr>
+    where
+      (D, U0): Layout<$repr>,
+    {
+      #[cfg(feature = "borsh")]
+      #[inline]
+      fn borsh_serialize_row<W: ::borsh::io::Write>(&self, writer: &mut W) -> ::borsh::io::Result<()> {
+        crate::borsh::dynamic::serialize_fixed(self, writer)
+      }
 
-    #[cfg(feature = "postgres-types")]
-    impl<D> sealed::FixedRow for DynamicDecimal<D, $repr> where (D, U0): Layout<$repr> {}
+      #[cfg(feature = "borsh")]
+      #[inline]
+      fn borsh_deserialize_row<Rd: ::borsh::io::Read>(reader: &mut Rd) -> ::borsh::io::Result<Self> {
+        crate::borsh::dynamic::deserialize_fixed(reader)
+      }
+    }
+
+    #[cfg(any(feature = "postgres-types", feature = "borsh"))]
+    impl<D> sealed::FixedRow for DynamicDecimal<D, $repr>
+    where
+      (D, U0): Layout<$repr>,
+    {
+      #[cfg(feature = "borsh")]
+      const COEFF_BYTES: usize = core::mem::size_of::<$repr>();
+
+      #[cfg(feature = "borsh")]
+      #[inline]
+      fn write_coeff_le(&self, dst: &mut [u8]) {
+        dst.copy_from_slice(&self.coefficient.to_le_bytes());
+      }
+
+      #[cfg(feature = "borsh")]
+      #[inline]
+      fn validate_coeff_le(bytes: &[u8]) -> Result<(), DynamicDecimalError> {
+        if bytes.len() != Self::COEFF_BYTES {
+          return Err(DynamicDecimalError::OutOfRange);
+        }
+        let raw = <$repr>::from_le_bytes(core::array::from_fn(|i| bytes[i]));
+        let (negative, magnitude) = impl_native_dynamic!(@load $sign raw);
+        finish_u128(negative, magnitude, 0, Self::SIGNED, Self::MAX_MAG).map(|_| ())
+      }
+
+      #[cfg(feature = "borsh")]
+      #[inline]
+      fn from_validated_coeff_le(bytes: &[u8], scale: i32) -> Self {
+        let raw = <$repr>::from_le_bytes(core::array::from_fn(|i| bytes[i]));
+        Self::from_valid_parts(raw, scale)
+      }
+    }
 
     impl<D> VariableScale for DynamicDecimal<D, $repr>
     where
@@ -1032,14 +1109,57 @@ macro_rules! impl_array_dynamic {
       B: FillsRepr<[$limb; N]>,
       D: RowDigits<$int<B, [$limb; N]>, $int<B, [$limb; N]>>,
     {
+      #[cfg(feature = "borsh")]
+      #[inline]
+      fn borsh_serialize_row<W: ::borsh::io::Write>(&self, writer: &mut W) -> ::borsh::io::Result<()> {
+        crate::borsh::dynamic::serialize_fixed(self, writer)
+      }
+
+      #[cfg(feature = "borsh")]
+      #[inline]
+      fn borsh_deserialize_row<Rd: ::borsh::io::Read>(reader: &mut Rd) -> ::borsh::io::Result<Self> {
+        crate::borsh::dynamic::deserialize_fixed(reader)
+      }
     }
 
-    #[cfg(feature = "postgres-types")]
+    #[cfg(any(feature = "postgres-types", feature = "borsh"))]
     impl<D, B, const N: usize> sealed::FixedRow for DynamicDecimal<D, $int<B, [$limb; N]>>
     where
       B: FillsRepr<[$limb; N]>,
       D: RowDigits<$int<B, [$limb; N]>, $int<B, [$limb; N]>>,
     {
+      #[cfg(feature = "borsh")]
+      const COEFF_BYTES: usize = core::mem::size_of::<[$limb; N]>();
+
+      #[cfg(feature = "borsh")]
+      #[inline]
+      fn write_coeff_le(&self, dst: &mut [u8]) {
+        impl_array_dynamic!(@write_limbs $limb, self.coefficient.as_limbs(), dst);
+      }
+
+      #[cfg(feature = "borsh")]
+      #[inline]
+      fn validate_coeff_le(bytes: &[u8]) -> Result<(), DynamicDecimalError> {
+        if bytes.len() != Self::COEFF_BYTES {
+          return Err(DynamicDecimalError::OutOfRange);
+        }
+        let limbs = impl_array_dynamic!(@read_limbs $limb, bytes);
+        if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (negative, magnitude) =
+            impl_array_dynamic!(@load_small $limb, Self::SIGNED, &limbs, B::U32);
+          finish_u128(negative, magnitude, 0, Self::SIGNED, Self::MAX_SMALL).map(|_| ())
+        } else {
+          impl_array_dynamic!(@validate_wide $mod, Self::SIGNED, &limbs, 0, &Self::MAX_WIDE)
+            .map(|_| ())
+        }
+      }
+
+      #[cfg(feature = "borsh")]
+      #[inline]
+      fn from_validated_coeff_le(bytes: &[u8], scale: i32) -> Self {
+        let limbs = impl_array_dynamic!(@read_limbs $limb, bytes);
+        Self::from_valid_parts($int::<B, [$limb; N]>::from_limbs(limbs), scale)
+      }
     }
 
     impl<D, B, const N: usize> VariableScale for DynamicDecimal<D, $int<B, [$limb; N]>>
@@ -1064,6 +1184,18 @@ macro_rules! impl_array_dynamic {
   };
   (@unit u64) => {
     unit_u64::<N>()
+  };
+  (@write_limbs u32, $limbs:expr, $dst:expr) => {
+    write_limbs_u32($limbs, $dst)
+  };
+  (@write_limbs u64, $limbs:expr, $dst:expr) => {
+    write_limbs_u64($limbs, $dst)
+  };
+  (@read_limbs u32, $bytes:expr) => {
+    read_limbs_u32::<N>($bytes)
+  };
+  (@read_limbs u64, $bytes:expr) => {
+    read_limbs_u64::<N>($bytes)
   };
   (@load_small u32, $signed:expr, $limbs:expr, $bits:expr) => {
     load_small_u32($signed, $limbs, $bits)

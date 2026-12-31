@@ -8,8 +8,10 @@ pub use grow::{Growing, GrowingDecimal};
 pub use parse::DecimalLimits;
 #[cfg(feature = "zeroize")]
 pub(crate) use rows::{RowDigits, dynamic_array_shapes, dynamic_rows};
-#[cfg(feature = "postgres-types")]
+#[cfg(any(feature = "postgres-types", feature = "borsh"))]
 pub(crate) use traits::sealed::FixedRow;
+#[cfg(feature = "borsh")]
+pub(crate) use traits::sealed::Sealed;
 pub use traits::{ConstVariableScale, VariableScale};
 
 use crate::layout::DigitCount;
