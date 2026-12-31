@@ -12,6 +12,9 @@
 
 use core::cmp::Ordering;
 
+#[cfg(feature = "postgres-types")]
+pub(super) mod dynamic;
+
 use super::DbError;
 use crate::{
   Decimal, Int, IntRepr, Layout, RoundingMode, Storage, Uint, UintRepr,
@@ -355,7 +358,7 @@ where
     return Err(DbError::Negative);
   }
   let inline = read_integer::<R::Inline>(&parsed, B::U32)?;
-  Ok(Uint::wrap(R::from_inline(inline, Token::new())))
+  Ok(Uint::wrap(R::from_inline(&inline, Token::new())))
 }
 
 /// Decodes a PostgreSQL binary `NUMERIC` payload into [`Int<B, R>`], rejecting non-zero fractional
@@ -373,7 +376,7 @@ where
     return Ok(Int::wrap(R::zero(Token::new())));
   }
   let bits = B::U32;
-  let inline = if parsed.negative {
+  let repr = if parsed.negative {
     let mag = read_integer::<<R::Inline as IntCore>::Magnitude>(&parsed, bits)?;
     if mag.bit(bits - 1, bits, Token::new())
       && mag.trailing_zeros_bits(bits, Token::new()) != bits - 1
@@ -381,11 +384,11 @@ where
       return Err(DbError::OutOfRange);
     }
     let (twos, _) = mag.overflowing_neg_bits(bits, Token::new());
-    <R::Inline as IntCore>::from_words(|i| twos.word(i, Token::new()), bits, Token::new())
+    R::from_words(|i| twos.word(i, Token::new()), bits, Token::new())
   } else {
     let mag = read_integer::<<R::Inline as IntCore>::Magnitude>(&parsed, bits.saturating_sub(1))?;
-    <R::Inline as IntCore>::from_words(|i| mag.word(i, Token::new()), bits, Token::new())
+    R::from_words(|i| mag.word(i, Token::new()), bits, Token::new())
   };
 
-  Ok(Int::wrap(R::from_inline(inline, Token::new())))
+  Ok(Int::wrap(repr))
 }
