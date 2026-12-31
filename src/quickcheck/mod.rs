@@ -1,5 +1,9 @@
-//! `quickcheck` support: generation and shrinking for [`Decimal`], [`Float`], [`RoundingMode`],
-//! [`FixedBytes`], and [`FixedHash`].
+//! `quickcheck` support: generation and shrinking for [`Decimal`], [`Scaled`](crate::Scaled),
+//! [`DynamicDecimal`](crate::DynamicDecimal) (including `GrowingDecimal`), [`Rounded`], [`Float`],
+//! [`RoundingMode`], [`Uint`](crate::Uint), [`Int`](crate::Int),
+//! [`NonZeroUint`](crate::NonZeroUint), [`NonZeroInt`](crate::NonZeroInt),
+//! [`FixedBits`](crate::FixedBits), [`FixedBytes`], [`FixedHash`], [`Wrapping`](crate::Wrapping),
+//! and [`Saturating`](crate::Saturating).
 //!
 //! The choices come from `Gen::choose` over an identity table, which is uniform and stable across
 //! `quickcheck` 1.x, not from the `Arbitrary` impls of the integers, which return extreme values a
@@ -24,6 +28,8 @@ use crate::{
   sample::{self, BytesChain, Chain, MODES, Source},
 };
 
+mod integer;
+
 /// `0..=511` in order, so that `Gen::choose` picks a uniform value below `n` from `INDEX[..n]`.
 const INDEX: [u16; 512] = {
   let mut index = [0; 512];
@@ -36,7 +42,7 @@ const INDEX: [u16; 512] = {
 };
 
 /// A source that draws from a `quickcheck` generator.
-struct Choices<'g>(&'g mut Gen);
+pub(super) struct Choices<'g>(pub(super) &'g mut Gen);
 
 impl Source for Choices<'_> {
   fn below(&mut self, n: u32) -> u32 {
