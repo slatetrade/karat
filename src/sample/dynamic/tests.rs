@@ -102,7 +102,7 @@ where
       saw_neg = true;
     } else {
       saw_pos = true;
-      if val.as_repr() == one_value.as_repr() {
+      if VariableScale::as_repr(&val) == VariableScale::as_repr(&one_value) {
         saw_one = true;
       }
     }

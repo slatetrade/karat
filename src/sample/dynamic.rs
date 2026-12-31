@@ -307,7 +307,7 @@ where
       match slot {
         0 => {
           if !(self.value.is_zero() && self.value.scale() == 0) {
-            return Some((0, DynamicDecimal::zero()));
+            return Some((0, <DynamicDecimal<D, R> as VariableScale>::zero()));
           }
         }
         1 => {
@@ -320,7 +320,9 @@ where
         }
         2 => {
           if !self.value.is_zero() && self.value.scale() != 0 {
-            if let Ok(cand) = DynamicDecimal::from_parts(self.value.as_repr().clone(), 0) {
+            if let Ok(cand) =
+              <DynamicDecimal<D, R> as VariableScale>::from_parts(self.value.as_repr().clone(), 0)
+            {
               if is_simpler(&cand, &self.value) {
                 return Some((2, cand));
               }
