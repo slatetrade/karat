@@ -56,8 +56,8 @@ where
 {
   let zero = dynamic_decimal::<D, R>(&mut ZeroSource);
   assert_eq!(
-    zero.into_parts(),
-    DynamicDecimal::<D, R>::zero().into_parts()
+    VariableScale::into_parts(zero),
+    VariableScale::into_parts(DynamicDecimal::<D, R>::zero())
   );
 
   let digits_cap = if is_growing::<DynamicDecimal<D, R>>() {
@@ -91,7 +91,10 @@ where
 
     let text = val.to_string();
     let reparsed = DynamicDecimal::<D, R>::parse(&text).expect("round-trip parse succeeds");
-    assert_eq!(reparsed.into_parts(), val.clone().into_parts());
+    assert_eq!(
+      VariableScale::into_parts(reparsed),
+      VariableScale::into_parts(val.clone())
+    );
 
     if !DynamicDecimal::<D, R>::SIGNED {
       assert!(!val.is_negative());
