@@ -627,6 +627,62 @@ fn decimal_scaled_and_wrappers_roundtrip_and_errors() {
   );
 }
 
+#[test]
+fn dynamic_decimal_graphql_names_strings_and_rejections() {
+  use karat::{
+    DynamicDecimal,
+    traits::VariableScale,
+    typenum::{U18, U76},
+  };
+
+  type SignedDyn = DynamicDecimal<U18, i64>;
+  type UnsignedDyn = DynamicDecimal<U18, u64>;
+  type WideDyn = DynamicDecimal<U76, i256>;
+
+  assert_scalar_name::<SignedDyn>("DynamicDecimal_18");
+  assert_scalar_name::<UnsignedDyn>("UnsignedDynamicDecimal_18");
+  assert_scalar_name::<WideDyn>("DynamicDecimal_76");
+
+  // String round-trips preserve scale and trailing zeros.
+  let v = <SignedDyn as ScalarType>::parse(Value::String("1.50".into())).unwrap();
+  assert_eq!(v.into_parts(), (150, 2));
+  assert_eq!(
+    <SignedDyn as ScalarType>::to_value(&v),
+    Value::String("1.50".into())
+  );
+
+  let exp = <SignedDyn as ScalarType>::parse(Value::String("1e3".into())).unwrap();
+  assert_eq!(exp.into_parts(), (1, -3));
+  assert_eq!(
+    <SignedDyn as ScalarType>::to_value(&exp),
+    Value::String("1e3".into())
+  );
+
+  // Numbers (both integer and float) are rejected; only strings are accepted.
+  assert!(<SignedDyn as ScalarType>::parse(Value::Number(Number::from(1))).is_err());
+  assert!(<SignedDyn as ScalarType>::parse(float_val(1.5)).is_err());
+  assert!(!<SignedDyn as ScalarType>::is_valid(&Value::Number(
+    Number::from(1)
+  )));
+  assert!(<UnsignedDyn as ScalarType>::parse(Value::String("-1.0".into())).is_err());
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    use karat::{GrowingDecimal, typenum::U4096};
+    type BoxDyn = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
+    assert_scalar_name::<BoxDyn>("DynamicDecimal_76");
+    assert_scalar_name::<GrowingDecimal<U4096>>("GrowingDecimal_4096");
+
+    let g = <GrowingDecimal<U4096> as ScalarType>::parse(Value::String("42.500".into())).unwrap();
+    assert_eq!(g.scale(), 3);
+    assert_eq!(
+      <GrowingDecimal<U4096> as ScalarType>::to_value(&g),
+      Value::String("42.500".into())
+    );
+    assert!(<GrowingDecimal<U4096> as ScalarType>::parse(Value::Number(Number::from(42))).is_err());
+  }
+}
+
 /// A schema keeps the description of the type that it registers first under a name, so a wrapper
 /// gives the one that its inner scalar gives, as an input and as an output.
 #[test]

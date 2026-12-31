@@ -6,11 +6,12 @@
 use core::fmt::Debug;
 
 use karat::{
-  Decimal, DynamicDecimal, HalfEven, Rounded, Scaled, Uint,
+  Decimal, DynamicDecimal, GrowingDecimal, HalfEven, Int, Rounded, Scaled, Uint,
   aliases::{D18, f16, f128},
   db::{CanonicalText, Coefficient, DbError, OrderedBytes},
   f80,
-  typenum::{U2, U8, U11, U18, U64},
+  traits::VariableScale,
+  typenum::{U2, U8, U11, U18, U64, U76, U256, U4096},
   u63,
 };
 use karat_db_tests::{Form, Price, Small, numbered, postgres_column, tables};
@@ -279,6 +280,45 @@ fn dynamic_decimal_round_trip_and_errors() {
     unread(client.execute(
       "INSERT INTO dyn_num (v) VALUES ($1)",
       &[&D18::from_parts(1, 16_384).unwrap()],
+    )),
+    DbError::ScaleTooLarge
+  );
+
+  // Box-backed and GrowingDecimal round-trips, including > 308 digits and arrays.
+  type DynBoxed = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
+  type DynGrow = GrowingDecimal<U4096>;
+  let boxed: DynBoxed = DynBoxed::parse("-12.3400").unwrap();
+  let boxed_back: DynBoxed = one(client, "SELECT $1::numeric", &[&boxed]).unwrap();
+  assert_eq!(boxed_back.to_string(), "-12.3400");
+  assert_eq!(boxed_back.scale(), 4);
+
+  let wide_text = format!("{}.{}", "9".repeat(350), "0".repeat(50));
+  let wide = DynGrow::parse(&wide_text).unwrap();
+  let wide_back: DynGrow = one(client, "SELECT $1::numeric", &[&wide]).unwrap();
+  assert_eq!(wide_back.to_string(), wide_text);
+  assert_eq!(wide_back.scale(), 50);
+
+  let grow_list = vec![Some(wide.clone()), None, Some(DynGrow::parse("0.00").unwrap())];
+  let grow_list_back: Vec<Option<DynGrow>> =
+    one(client, "SELECT $1::numeric[]", &[&grow_list]).unwrap();
+  assert_eq!(grow_list_back.len(), 3);
+  assert_eq!(grow_list_back[0].as_ref().unwrap().to_string(), wide_text);
+  assert_eq!(grow_list_back[1], None);
+  assert_eq!(grow_list_back[2].as_ref().unwrap().to_string(), "0.00");
+
+  assert_eq!(
+    unread(one::<DynGrow>(
+      client,
+      "SELECT $1::numeric",
+      &[&DynGrow::parse("1e3").unwrap()]
+    )),
+    DbError::Scale
+  );
+  assert_eq!(
+    unread(one::<DynGrow>(
+      client,
+      "SELECT $1::numeric",
+      &[&DynGrow::parse("1e-16384").unwrap()]
     )),
     DbError::ScaleTooLarge
   );

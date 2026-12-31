@@ -3,12 +3,13 @@
 use core::hint::black_box;
 
 use karat::{
-  B256, Decimal, FixedBits, FixedBytes, FixedHash, Float, H160, H256, HalfEven, Int, NonZeroInt,
-  NonZeroUint, Rounded, Saturating, Scaled, Uint, Wrapping, X87, aliases, bf16, f4e2m1, f6e2m3,
-  f6e3m2, f8e4m3, f8e5m2, f80, i256,
+  B256, Decimal, DynamicDecimal, FixedBits, FixedBytes, FixedHash, Float, H160, H256, HalfEven,
+  Int, NonZeroInt, NonZeroUint, Rounded, Saturating, Scaled, Uint, Wrapping, X87, aliases, bf16,
+  f4e2m1, f6e2m3, f6e3m2, f8e4m3, f8e5m2, f80, i256,
   traits::WasmValue,
   typenum::{
-    Diff, Sum, U, U0, U1, U2, U7, U8, U10, U12, U15, U64, U128, U256, U308, U65536, U131072,
+    Diff, Sum, U, U0, U1, U2, U7, U8, U10, U12, U15, U18, U64, U76, U128, U256, U308, U4096,
+    U65536, U131072,
   },
   u256, u1024,
   wasm::WasmError,
@@ -108,6 +109,9 @@ echo! {
   fraction: Decimal<U0, U2>;
   whole: Decimal<U2, U0>;
   large_quote: Scaled<Decimal<U308, U0, u1024>>;
+  dyn_i64: DynamicDecimal<U18, i64>;
+  dyn_u64: DynamicDecimal<U18, u64>;
+  dyn_i256: DynamicDecimal<U76, Int<U256>>;
   digest: B256;
   flags: FixedBits<U12>;
   flag_bytes: FixedBytes<U12>;
@@ -137,6 +141,8 @@ mod heap {
     boxed: Uint<U65536, Box<[u64; 1024]>>;
     shared: NonZeroInt<U256, Rc<[u64; 4]>>;
     boxed_quote: Scaled<Decimal<U60, U18, Uint<U320, Box<[u64; 5]>>>>;
+    dyn_boxed: DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
+    dyn_growing: karat::GrowingDecimal<U4096>;
     rc_flags: FixedBits<U12, Rc<[u32; 2]>>;
     boxed_address: FixedHash<karat::typenum::U160, Box<[u8; 20]>>;
   }

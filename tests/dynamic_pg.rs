@@ -245,3 +245,107 @@ fn heap_triomphe_arc_postgres_types() {
   t.to_sql_checked(&Type::NUMERIC, &mut out).unwrap();
   assert_eq!(out.as_ref(), &wire);
 }
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn growing_decimal_postgres_types_roundtrip_and_refusals() {
+  use karat::{
+    GrowingDecimal,
+    db::DbError,
+    typenum::{U18, U4096, U1048576},
+  };
+
+  // Golden wire bytes for `12.3400` (`ndigits=2, weight=0, sign=0, dscale=4, groups=[12, 3400]`).
+  let wire = [
+    0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x0c, 0x0d, 0x48,
+  ];
+  let g = GrowingDecimal::<U4096>::from_sql(&Type::NUMERIC, &wire).unwrap();
+  assert_eq!(g.scale(), 4);
+  assert_eq!(g.to_string(), "12.3400");
+
+  let mut out = BytesMut::new();
+  g.to_sql_checked(&Type::NUMERIC, &mut out).unwrap();
+  assert_eq!(out.as_ref(), &wire);
+
+  // Value exceeding fixed 308-digit capacity (`400` digits with scale `7`).
+  let wide_text = format!("{}.1234500", "9".repeat(393));
+  let wide = GrowingDecimal::<U4096>::parse(&wide_text).unwrap();
+  out.clear();
+  wide.to_sql_checked(&Type::NUMERIC, &mut out).unwrap();
+  let back = GrowingDecimal::<U4096>::from_sql(&Type::NUMERIC, &out).unwrap();
+  assert_eq!(back.into_parts(), wide.into_parts());
+
+  // Negative scale -> DbError::Scale; scale > 16383 -> DbError::ScaleTooLarge.
+  let neg_scale = GrowingDecimal::<U4096>::parse("1e3").unwrap();
+  out.clear();
+  let err = neg_scale
+    .to_sql_checked(&Type::NUMERIC, &mut out)
+    .unwrap_err();
+  assert_eq!(DbError::find(err.as_ref()), Some(DbError::Scale));
+  assert!(out.is_empty());
+
+  let huge_scale = GrowingDecimal::<U4096>::from_le_words(&[1], false, 16_384).unwrap();
+  out.clear();
+  let err = huge_scale
+    .to_sql_checked(&Type::NUMERIC, &mut out)
+    .unwrap_err();
+  assert_eq!(DbError::find(err.as_ref()), Some(DbError::ScaleTooLarge));
+  assert!(out.is_empty());
+
+  // More than 131,072 integral digits refused before writing.
+  let huge_int_text = format!("1{}", "0".repeat(131_072));
+  let huge_int = GrowingDecimal::<U1048576>::parse(&huge_int_text).unwrap();
+  out.clear();
+  let err = huge_int
+    .to_sql_checked(&Type::NUMERIC, &mut out)
+    .unwrap_err();
+  assert_eq!(DbError::find(err.as_ref()), Some(DbError::OutOfRange));
+  assert!(out.is_empty());
+
+  // NaN and Infinity refused on read.
+  let nan_wire = [0x00, 0x00, 0x00, 0x00, 0xc0, 0x00, 0x00, 0x00];
+  let inf_wire = [0x00, 0x00, 0x00, 0x00, 0xd0, 0x00, 0x00, 0x00];
+  assert_eq!(
+    DbError::find(
+      GrowingDecimal::<U4096>::from_sql(&Type::NUMERIC, &nan_wire)
+        .unwrap_err()
+        .as_ref()
+    ),
+    Some(DbError::NotANumber)
+  );
+  assert_eq!(
+    DbError::find(
+      GrowingDecimal::<U4096>::from_sql(&Type::NUMERIC, &inf_wire)
+        .unwrap_err()
+        .as_ref()
+    ),
+    Some(DbError::Infinity)
+  );
+
+  // Oversized group count for `GrowingDecimal<U18>` rejected before allocating.
+  let mut too_many = Vec::with_capacity(8 + 20);
+  too_many.extend_from_slice(&[0x00, 0x0a, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00]);
+  for _ in 0..10 {
+    too_many.extend_from_slice(&1u16.to_be_bytes());
+  }
+  assert_eq!(
+    DbError::find(
+      GrowingDecimal::<U18>::from_sql(&Type::NUMERIC, &too_many)
+        .unwrap_err()
+        .as_ref()
+    ),
+    Some(DbError::OutOfRange)
+  );
+
+  // Array of Option<GrowingDecimal>.
+  let arr = vec![Some(g.clone()), None];
+  out.clear();
+  arr.to_sql_checked(&Type::NUMERIC_ARRAY, &mut out).unwrap();
+  let decoded = Vec::<Option<GrowingDecimal<U4096>>>::from_sql(&Type::NUMERIC_ARRAY, &out).unwrap();
+  assert_eq!(decoded.len(), 2);
+  assert_eq!(
+    decoded[0].as_ref().unwrap().clone().into_parts(),
+    g.into_parts()
+  );
+  assert!(decoded[1].is_none());
+}

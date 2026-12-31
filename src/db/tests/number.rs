@@ -662,3 +662,86 @@ fn fraction_syntax_precedes_exactness_and_integer_range() {
   text.push('x');
   assert_reads::<Int<U8>>(Number::Text(&text), Err(DbError::Malformed));
 }
+
+#[test]
+fn dynamic_decimal_from_number_and_mysql_format() {
+  use crate::{DynamicDecimal, VariableScale, typenum::U18};
+
+  type D18 = DynamicDecimal<U18, i64>;
+  type U18Dec = DynamicDecimal<U18, u64>;
+
+  // Binary NUMERIC golden bytes for `12.3400` preserve trailing zeros and scale.
+  let wire = hex("0002 0000 0000 0004 000c 0d48");
+  let v = D18::from_number(Number::Numeric(&wire)).unwrap();
+  assert_eq!(v.into_parts(), (123_400, 4));
+
+  // Text form preserves trailing zeros and scale; NaN/Inf/Int/Real/Double refused.
+  assert_eq!(
+    D18::from_number(Number::Text("1.50")).unwrap().into_parts(),
+    (150, 2)
+  );
+  assert_eq!(
+    D18::from_number(Number::Text("NaN")),
+    Err(DbError::NotANumber)
+  );
+  assert_eq!(
+    D18::from_number(Number::Text("-Infinity")),
+    Err(DbError::Infinity)
+  );
+  assert_eq!(
+    D18::from_number(Number::Int(1)),
+    Err(DbError::UnexpectedType)
+  );
+  assert_eq!(
+    D18::from_number(Number::Real(1.5)),
+    Err(DbError::UnexpectedType)
+  );
+  assert_eq!(
+    D18::from_number(Number::Double(1.5)),
+    Err(DbError::UnexpectedType)
+  );
+  assert_eq!(
+    U18Dec::from_number(Number::Text("-1.5")),
+    Err(DbError::Negative)
+  );
+
+  #[cfg(any(
+    feature = "diesel-mariadb",
+    feature = "diesel-mysql",
+    feature = "sqlx-mysql"
+  ))]
+  {
+    use crate::db::pg_numeric::dynamic::format_mysql_dynamic;
+
+    let mut buf = [0_u8; 68];
+    assert_eq!(
+      format_mysql_dynamic(&D18::parse("1.50").unwrap(), &mut buf),
+      Ok("1.50")
+    );
+    assert_eq!(
+      format_mysql_dynamic(&D18::parse("-0.005").unwrap(), &mut buf),
+      Ok("-0.005")
+    );
+    assert_eq!(
+      format_mysql_dynamic(&D18::from_parts(0, 2).unwrap(), &mut buf),
+      Ok("0.00")
+    );
+    assert_eq!(
+      format_mysql_dynamic(&D18::parse("1e3").unwrap(), &mut buf),
+      Err(DbError::Scale)
+    );
+    assert_eq!(
+      format_mysql_dynamic(&D18::from_parts(1, 31).unwrap(), &mut buf),
+      Err(DbError::ScaleTooLarge)
+    );
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    {
+      use crate::{GrowingDecimal, typenum::U4096};
+      let big = GrowingDecimal::<U4096>::parse(&"9".repeat(66)).unwrap();
+      assert_eq!(
+        format_mysql_dynamic(&big, &mut buf),
+        Err(DbError::OutOfRange)
+      );
+    }
+  }
+}

@@ -5,10 +5,11 @@
 use core::fmt::Debug;
 
 use karat::{
-  B256, Decimal, Down, FixedBits, H256, HalfEven, Int, NonZeroInt, NonZeroUint, Rounded,
-  Saturating, Scaled, Uint, Up, Wrapping,
+  B256, Decimal, Down, DynamicDecimal, FixedBits, GrowingDecimal, H256, HalfEven, Int, NonZeroInt,
+  NonZeroUint, Rounded, Saturating, Scaled, Uint, Up, Wrapping,
   db::{CanonicalText, Coefficient, DbError, OrderedBytes},
-  typenum::{U8, U10, U11, U12, U16, U32, U63, U64, U65, U256},
+  traits::VariableScale,
+  typenum::{U2, U8, U10, U11, U12, U16, U18, U32, U63, U64, U65, U76, U256, U4096},
   u15, u31, u63, u256,
 };
 use karat_db_tests::{
@@ -77,6 +78,82 @@ fn every_type_and_its_array_come_back() {
   check(client, "-2.5".parse::<Boxed>().unwrap());
   let largest = u256::MAX.to_string();
   check(client, largest.parse::<BoxedUint>().unwrap());
+}
+
+#[test]
+fn dynamic_decimal_round_trip_and_errors() {
+  type D18 = DynamicDecimal<U18, i64>;
+  type D2 = DynamicDecimal<U2, i8>;
+  type U18Dec = DynamicDecimal<U18, u64>;
+  type DynBoxed = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
+  type DynGrow = GrowingDecimal<U4096>;
+
+  let client = &mut connect();
+  client
+    .batch_execute(
+      "CREATE TEMPORARY TABLE dyn_num (v numeric, fixed_col numeric(10, 2))",
+    )
+    .unwrap();
+
+  let p1234 = D18::from_parts(123_400, 4).unwrap();
+  let z00 = D18::from_parts(0, 2).unwrap();
+  client
+    .execute("INSERT INTO dyn_num VALUES (?, ?)", &[&p1234, &p1234])
+    .unwrap();
+  let read_v: D18 = one(client, "SELECT v FROM dyn_num", &[]).unwrap();
+  let read_fixed: D18 = one(client, "SELECT fixed_col FROM dyn_num", &[]).unwrap();
+  assert_eq!(read_v.into_parts(), (123_400, 4));
+  assert_eq!(read_fixed.into_parts(), (1234, 2));
+
+  let list = vec![Some(p1234), None, Some(z00)];
+  let list_back: Vec<Option<D18>> = one(client, "SELECT ?", &[&list]).unwrap();
+  assert_eq!(list_back[0].unwrap().into_parts(), (123_400, 4));
+  assert_eq!(list_back[1], None);
+  assert_eq!(list_back[2].unwrap().into_parts(), (0, 2));
+
+  assert_eq!(
+    one::<Option<D18>>(client, "SELECT NULL::numeric", &[]).unwrap(),
+    None
+  );
+
+  // Box-backed and GrowingDecimal (including > 308 digits).
+  let boxed = DynBoxed::parse("-12.3400").unwrap();
+  let boxed_back: DynBoxed = one(client, "SELECT ?", &[&boxed]).unwrap();
+  assert_eq!(boxed_back.to_string(), "-12.3400");
+  assert_eq!(boxed_back.scale(), 4);
+
+  let wide_text = format!("{}.{}", "9".repeat(350), "0".repeat(50));
+  let wide = DynGrow::parse(&wide_text).unwrap();
+  let wide_back: DynGrow = one(client, "SELECT ?", &[&wide]).unwrap();
+  assert_eq!(wide_back.to_string(), wide_text);
+  assert_eq!(wide_back.scale(), 50);
+
+  let raw_val: D18 = raw(client, "SELECT 12.3400::numeric").unwrap();
+  assert_eq!(raw_val.into_parts(), (123_400, 4));
+
+  // Refusals.
+  assert_eq!(
+    unread(one::<D18>(client, "SELECT 'NaN'::numeric", &[])),
+    DbError::NotANumber
+  );
+  assert_eq!(
+    unread(one::<D18>(client, "SELECT 'Infinity'::numeric", &[])),
+    DbError::Infinity
+  );
+  assert_eq!(
+    unread(one::<D2>(client, "SELECT 100::numeric", &[])),
+    DbError::OutOfRange
+  );
+  assert_eq!(
+    unread(one::<U18Dec>(client, "SELECT -1.25::numeric", &[])),
+    DbError::Negative
+  );
+  let mut q = sqlx::query::<Postgres>("SELECT $1");
+  let err = q.try_bind(D18::from_parts(1, -1).unwrap()).unwrap_err();
+  assert_eq!(DbError::find(&*err), Some(DbError::Scale));
+  let mut q = sqlx::query::<Postgres>("SELECT $1");
+  let err = q.try_bind(D18::from_parts(1, 16_384).unwrap()).unwrap_err();
+  assert_eq!(DbError::find(&*err), Some(DbError::ScaleTooLarge));
 }
 
 /// `sqlx` says which type a parameter has: for an integer the narrowest that holds the whole type.

@@ -2,6 +2,7 @@
 //! what the client library of the database makes of a column that the schema calls by another type.
 
 use diesel::{
+  deserialize::FromSql,
   dsl::sql,
   expression::AsExpression,
   prelude::*,
@@ -12,9 +13,11 @@ use diesel::{
   },
 };
 use karat::{
-  Decimal, H256, HalfEven, Int, NonZeroUint, Rounded, Scaled, Uint, Up,
+  Decimal, DynamicDecimal, GrowingDecimal, H256, HalfEven, Int, NonZeroUint, Rounded, Scaled,
+  Uint, Up,
   db::{CanonicalText, Coefficient, DbError, OrderedBytes},
-  typenum::{U7, U8, U16, U26, U30, U31, U32, U40, U63, U64, U215, U216},
+  traits::VariableScale,
+  typenum::{U7, U8, U16, U18, U26, U30, U31, U32, U40, U63, U64, U65, U66, U215, U216, U256, U4096},
   u256,
 };
 use karat_db_tests::{Cents, Form, Price, Small, mysql_column};
@@ -268,7 +271,72 @@ fn a_text_is_read_as_bytes() {
   );
 }
 
+#[test]
+fn dynamic_decimal_round_trip_and_errors() {
+  type D18 = DynamicDecimal<U18, i64>;
+  type U18Dec = DynamicDecimal<U18, u64>;
+  type D65 = DynamicDecimal<U65, Int<U256>>;
+  type DynGrow = GrowingDecimal<U4096>;
+
+  let client = &mut connect();
+  client
+    .batch_execute(
+      "CREATE TEMPORARY TABLE dyn_num (v DECIMAL(20, 4), wide DECIMAL(65, 10))",
+    )
+    .unwrap();
+
+  let p1234 = D18::from_parts(123_400, 4).unwrap();
+  let big_text = format!("{}.{}", "9".repeat(55), "0".repeat(10));
+  let big = D65::parse(&big_text).unwrap();
+  client
+    .execute("INSERT INTO dyn_num VALUES (?, ?)", &[&p1234, &big])
+    .unwrap();
+
+  let read_v: D18 = one(client, "SELECT v FROM dyn_num", &[]).unwrap();
+  let read_wide: D65 = one(client, "SELECT wide FROM dyn_num", &[]).unwrap();
+  let read_grow: DynGrow = one(client, "SELECT wide FROM dyn_num", &[]).unwrap();
+  assert_eq!(read_v.into_parts(), (123_400, 4));
+  assert_eq!(read_wide.to_string(), big_text);
+  assert_eq!(read_grow.to_string(), big_text);
+
+  let null_back: Option<D18> = sql::<Nullable<Numeric>>("SELECT CAST(NULL AS DECIMAL(10, 2))")
+    .get_result(&mut client.connection)
+    .unwrap();
+  assert_eq!(null_back, None);
+
+  assert_eq!(
+    unread(one::<U18Dec>(client, "SELECT CAST(-1.25 AS DECIMAL(10, 2))", &[])),
+    DbError::Negative
+  );
+  assert_eq!(
+    unread(one::<D18>(
+      client,
+      "SELECT ?",
+      &[&D18::from_parts(1, -1).unwrap()]
+    )),
+    DbError::Scale
+  );
+  assert_eq!(
+    unread(one::<D18>(
+      client,
+      "SELECT ?",
+      &[&D18::from_parts(1, 31).unwrap()]
+    )),
+    DbError::ScaleTooLarge
+  );
+  assert_eq!(
+    unread(one::<DynGrow>(
+      client,
+      "SELECT ?",
+      &[&DynGrow::parse(&"9".repeat(66)).unwrap()]
+    )),
+    DbError::OutOfRange
+  );
+}
+
 // The type of a column holds every value of the integer, or the query does not compile.
+assert_not_impl_any!(DynamicDecimal<U66, Int<U256>>: ToSql<Numeric, Db>);
+assert_impl_all!(GrowingDecimal<U4096>: ToSql<Numeric, Db>, FromSql<Numeric, Db>);
 assert_impl_all!(Uint<U7>: ToSql<TinyInt, Db>, ToSql<Unsigned<TinyInt>, Db>);
 assert_not_impl_any!(Uint<U8>: ToSql<TinyInt, Db>);
 assert_not_impl_any!(Uint<U16>: ToSql<SmallInt, Db>, ToSql<Unsigned<TinyInt>, Db>);
