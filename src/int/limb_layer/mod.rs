@@ -10524,6 +10524,1069 @@ macro_rules! limb_layer {
       Ok((out, flags))
     }
 
+    pub(crate) const fn division_pair<const N: usize, const SIGNED: bool>(
+      lhs: &[Limb; N], rhs: &[Limb; N], bits: u32, mode: DivMode,
+    ) -> Result<([Limb; N], [Limb; N], bool), DivError> {
+      if const { N * LIMB_BYTES <= 64 } {
+        let mut pair = ([0; N], [0; N]);
+        return match small_into::<N, SIGNED, true, true>(
+          &mut pair.0,
+          &mut pair.1,
+          lhs,
+          rhs,
+          bits,
+          mode,
+        ) {
+          Ok(flags) => Ok((pair.0, pair.1, flags.away)),
+          Err(error) => Err(error),
+        };
+      }
+      let plan = match division_plan::<N, SIGNED>(lhs, rhs, bits) {
+        Ok(plan) => plan,
+        Err(error) => return Err(error),
+      };
+      let mut pair = ([0; N], [0; N]);
+      let flags = division_into::<N, SIGNED, true>(
+        Some(&mut pair.0), Some(&mut pair.1), lhs, rhs, plan, mode,
+      );
+      Ok((pair.0, pair.1, flags.away))
+    }
+
+    /// The caller supplies a nonzero divisor and a representable result.
+    pub(crate) const fn rounded_pair<const N: usize, const SIGNED: bool>(
+      lhs: &[Limb; N], rhs: &[Limb; N], mode: DivMode,
+    ) -> ([Limb; N], [Limb; N], bool) {
+      match division_pair::<N, SIGNED>(lhs, rhs, 0, mode) {
+        Ok(pair) => pair,
+        Err(_) => panic!("attempt to divide by zero"),
+      }
+    }
+
+    /// Quotient and remainder of unsigned division, with a nonzero divisor.
+    pub(crate) const fn div_rem<const N: usize>(
+      lhs: &[Limb; N], rhs: &[Limb; N],
+    ) -> ([Limb; N], [Limb; N]) {
+      let (q, r, _) = rounded_pair::<N, false>(lhs, rhs, DivMode::Truncate);
+      (q, r)
+    }
+
+    /// Rounded quotient, truncating remainder and whether rounding increased
+    /// the quotient magnitude. Requires a nonzero divisor.
+    #[cfg(test)]
+    pub(crate) const fn round_div<const N: usize>(
+      value: &[Limb; N], divisor: &[Limb; N], mode: RoundingMode,
+    ) -> ([Limb; N], [Limb; N], bool) {
+      rounded_pair::<N, false>(value, divisor, DivMode::Round(mode))
+    }
+
+    /// Writes the decimal digits of `value` to the end of `buf`, without leading zeros (zero is a
+    /// single `0`), and returns the index of the first digit. Requires `buf` to hold every digit
+    /// of `value`, which `DIGITS_PER_LIMB * N` bytes do.
+    pub(crate) const fn write_digits_into<const N: usize>(
+      value: &[Limb; N],
+      buf: &mut [u8],
+    ) -> usize {
+      write_digits_owned(*value, buf)
+    }
+
+    const fn write_digits_owned<const N: usize>(mut value: [Limb; N], buf: &mut [u8]) -> usize {
+      let mut start = buf.len();
+      let (d, shift, v) = POW10_RECIPROCALS[MAX_STEP as usize - 1];
+      let mut len = significant_limbs(&value);
+      // Two significant limbs exceed TEN_POW, so every remainder here
+      // has a nonzero quotient above it and needs all MAX_STEP places.
+      while len > 1 {
+        let (quotient, chunk) = div_rem_limb_by(&value, len, d, shift, v);
+        value = quotient;
+        len = significant_limbs(&value);
+        let mut first = $crate::int::$limb::write_digits(chunk, buf.split_at_mut(start).0);
+        start -= MAX_STEP as usize;
+        while first > start {
+          first -= 1;
+          buf[first] = b'0';
+        }
+      }
+      let top = if len == 0 { 0 } else { value[0] };
+      $crate::int::$limb::write_digits(top, buf.split_at_mut(start).0)
+    }
+
+    /// `value * scale + chunk`. Requires a representable result.
+    const fn append<const N: usize>(value: &[Limb; N], scale: Limb, chunk: Limb) -> [Limb; N] {
+      let (appended, carry) = mul_add_limb(value, scale, chunk);
+      debug_assert!(carry == 0, "appending digits overflowed");
+      appended
+    }
+
+    /// Appends the ASCII digits in `bytes[start..end]` to `value`, computing `value * 10 + d` for
+    /// each digit `d` and skipping every other byte, such as the separators `_` and `.`. Requires a
+    /// representable result.
+    pub(crate) const fn push_digits<const N: usize>(
+      value: &[Limb; N],
+      bytes: &[u8],
+      start: usize,
+      end: usize,
+    ) -> [Limb; N] {
+      let mut value = *value;
+      // Gathers up to `MAX_STEP` digits in a limb and appends them with one multi-limb
+      // multiplication. Each intermediate value is a prefix of the result, so it is representable
+      // as well.
+      let mut chunk: Limb = 0;
+      let mut scale: Limb = 1;
+      let mut i = start;
+      while i < end {
+        if const { Limb::BITS >= 64 }
+          && scale <= const { (TEN_POW as u128 / 100_000_000) as Limb }
+          && end - i >= 8
+          && let Some(group) = input::decimal_eight_at(bytes, i)
+        {
+          chunk = chunk * (100_000_000u32 as Limb) + group as Limb;
+          scale *= 100_000_000u32 as Limb;
+          i += 8;
+        } else {
+          let byte = bytes[i];
+          i += 1;
+          if !byte.is_ascii_digit() {
+            continue;
+          }
+          chunk = chunk * 10 + (byte - b'0') as Limb;
+          scale *= 10;
+        }
+        if scale == TEN_POW {
+          value = append(&value, scale, chunk);
+          chunk = 0;
+          scale = 1;
+        }
+      }
+      append(&value, scale, chunk)
+    }
+
+    /// `value * scale + add` modulo `2^(B * N)`, and what carried out of the top limb, which is
+    /// below `2^64`.
+    const fn mul_add_chunk<const N: usize>(
+      value: &[Limb; N],
+      scale: u64,
+      add: u64,
+    ) -> ([Limb; N], u64) {
+      // A limb of 128 bits holds the factor and the addend.
+      if Limb::BITS > 64 {
+        let (product, carry) = mul_add_limb(value, scale as Limb, add as Limb);
+        return (product, carry as u64);
+      }
+      let mut product = [0; N];
+      let mut carry = add;
+      let mut i = 0;
+      while i < N {
+        // At most `(2^B - 1) * (2^64 - 1) + 2^64 - 1 < 2^B * 2^64`, so it fits in a `u128`, and
+        // the bits above the limb fit in a `u64`.
+        let wide = value[i] as u128 * scale as u128 + carry as u128;
+        product[i] = wide as Limb;
+        // The shift by the 128 bits of the widest limb would overflow; that limb returned above.
+        carry = match wide.checked_shr(Limb::BITS) {
+          Some(high) => high as u64,
+          None => 0,
+        };
+        i += 1;
+      }
+      (product, carry)
+    }
+
+    /// `value * scale + chunk` if it is at most `2^limit - 1`, or `2^limit` if `power`, and `None`
+    /// otherwise. Requires `limit <= B * N`, and `limit < B * N` if `power`.
+    pub(crate) const fn append_chunk<const N: usize>(
+      value: &[Limb; N],
+      scale: u64,
+      chunk: u64,
+      limit: u32,
+      power: bool,
+    ) -> Option<[Limb; N]> {
+      match mul_add_chunk(value, scale, chunk) {
+        (next, 0) if fits_bits(&next, limit) || (power && eq(&next, &pow2(limit))) => Some(next),
+        _ => None,
+      }
+    }
+
+    /// Parses `digits`, the digits of `radix` without a sign, and `_` separators if `UNDERSCORES`,
+    /// as a magnitude of at most `2^limit - 1`, or of at most `2^limit` if `power`, with the errors
+    /// of the native `from_str_radix` from the left: a byte that is not a digit of `radix` is
+    /// `InvalidDigit`, unless the digits before it already exceed the limit, which is
+    /// `PosOverflow`, or `NegOverflow` if `negative`. No digits are zero. Requires
+    /// `2 <= radix <= 36` and `limit <= B * N`, and `limit < B * N` if `power`.
+    #[inline]
+    pub(crate) const fn parse_magnitude<const N: usize, const UNDERSCORES: bool>(
+      digits: &[u8],
+      radix: u32,
+      limit: u32,
+      power: bool,
+      negative: bool,
+    ) -> Result<[Limb; N], ParseIntError> {
+      let src = input::Input::text(digits, radix, UNDERSCORES);
+      let bound = input::Limit {
+        exponent: limit,
+        inclusive: power,
+        negative,
+      };
+      read_inline(src, bound, None)
+    }
+
+    /// Parses `src`, an optional `+` and the digits of `radix`, as a value of `bits` bits, with the
+    /// errors of the native `from_str_radix`: `Empty` for no bytes, `InvalidDigit` for a lone sign,
+    /// and those of [`parse_magnitude`] for the digits. A `-` is a byte that is not a digit, as for
+    /// the native unsigned integers. Requires `2 <= radix <= 36` and `bits <= B * N`.
+    #[inline]
+    pub(crate) const fn from_str_radix_bits<const N: usize>(
+      src: &[u8],
+      radix: u32,
+      bits: u32,
+    ) -> Result<[Limb; N], ParseIntError> {
+      let (input, _) = match input::Input::string(src, radix, bits, false) {
+        Ok(parts) => parts,
+        Err(e) => return Err(e),
+      };
+      parse_magnitude::<N, false>(input.bytes, radix, bits, false, false)
+    }
+
+    /// The integer whose digits in `radix`, a byte each, are `digits`, most significant first if
+    /// `big_endian` and least significant first otherwise, as a value of `bits` bits, or `None` if
+    /// a digit is not below `radix` or the value is `2^bits` or more. No digits are zero. Requires
+    /// `2 <= radix <= 256` and `bits <= B * N`.
+    #[inline]
+    pub(crate) const fn checked_read_digits<const N: usize>(
+      digits: &[u8],
+      big_endian: bool,
+      radix: u32,
+      bits: u32,
+    ) -> Option<[Limb; N]> {
+      if const { N <= (1024 / Limb::BITS) as usize } && big_endian && radix == 10 {
+        return fixed_decimal_be(digits, bits);
+      }
+      let src = input::Input::raw(digits, radix, big_endian);
+      match read_inline(src, input::Limit::new(bits, false, false), None) {
+        Ok(x) => Some(x),
+        Err(_) => None,
+      }
+    }
+
+    /// Returns `true` if `value < 2^bits`: every bit at index `bits` or above is zero.
+    pub(crate) const fn fits_bits<const N: usize>(value: &[Limb; N], bits: u32) -> bool {
+      let mut i = (bits / Limb::BITS) as usize;
+      if i >= N {
+        return true;
+      }
+      // In the limb at index `bits / B`, only the bits below index `bits` may be set, and in the
+      // limbs above it, none.
+      if value[i] >> (bits % Limb::BITS) != 0 {
+        return false;
+      }
+      i += 1;
+      while i < N {
+        if value[i] != 0 {
+          return false;
+        }
+        i += 1;
+      }
+      true
+    }
+
+    /// `2^bits - 1`, the largest value of `bits` bits. Requires `bits <= B * N`.
+    #[inline]
+    pub(crate) const fn max_of_bits<const N: usize>(bits: u32) -> [Limb; N] {
+      bound_of_bits(bits, false, true)
+    }
+
+    /// `value` modulo `2^bits`: every bit at index `bits` or above cleared. Requires
+    /// `bits <= B * N`.
+    pub(crate) const fn zero_extend<const N: usize>(value: &[Limb; N], bits: u32) -> [Limb; N] {
+      let mut out = *value;
+      extend_assign(&mut out, bits, false);
+      out
+    }
+
+    /// `lhs + rhs` modulo `2^bits`, and whether the sum is `2^bits` or more. Requires
+    /// `bits <= B * N` and both values below `2^bits`.
+    pub(crate) const fn overflowing_add_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> ([Limb; N], bool) {
+      let mut out = [0; N];
+      let flag = add_sub_bits_into::<N, false, false>(&mut out, Some(lhs), rhs, false, bits);
+      (out, flag)
+    }
+
+    /// `lhs - rhs` modulo `2^bits`, and whether `rhs > lhs`. Requires `bits <= B * N` and both
+    /// values below `2^bits`.
+    pub(crate) const fn overflowing_sub_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> ([Limb; N], bool) {
+      let mut out = [0; N];
+      let flag = add_sub_bits_into::<N, true, false>(&mut out, Some(lhs), rhs, false, bits);
+      (out, flag)
+    }
+
+    /// `lhs * rhs` modulo `2^bits`, and whether the product is `2^bits` or more. Requires
+    /// `bits <= B * N` and both values below `2^bits`.
+    pub(crate) const fn overflowing_mul_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> ([Limb; N], bool) {
+      let (raw, overflow) = overflowing_mul(lhs, rhs);
+      (zero_extend(&raw, bits), overflow || !fits_bits(&raw, bits))
+    }
+
+    /// `lhs * rhs` modulo `2^bits`, and whether the product is `2^bits` or more, placing working
+    /// space according to `place`. Requires `bits <= B * N` and both values below `2^bits`.
+    #[inline]
+    pub(crate) fn overflowing_mul_bits_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      place: Work,
+    ) -> ([Limb; N], bool) {
+      let (mut raw, overflow) = overflowing_mul_at(lhs, rhs, place);
+      let overflow = overflow || !fits_bits(&raw, bits);
+      extend_assign(&mut raw, bits, false);
+      (raw, overflow)
+    }
+
+    /// The limbs of a storage from which the checked products and powers of both layers ask the bit
+    /// lengths of their operands before they multiply: in a shorter storage the product costs less
+    /// than the question.
+    pub(crate) const LENGTHS_FROM: usize = 9;
+
+    /// Returns `true` if the bit lengths of `lhs` and `rhs` prove their product to be `2^bits` or
+    /// more, as they do for nearly every product that is: the product of values of `a` and `b` bits
+    /// is `2^(a + b - 2)` or more. Below `LENGTHS_FROM` limbs, `false`. Requires both values below
+    /// `2^bits`, so that a zero operand proves nothing, and `la` and `lb` to be their significant
+    /// limbs.
+    const fn mul_overflows_by_length<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+      bits: u32,
+    ) -> bool {
+      N >= LENGTHS_FROM && significant_bits(lhs, la) + significant_bits(rhs, lb) >= bits as u64 + 2
+    }
+
+    /// `lhs * rhs` if it is below `2^bits`, or `None` otherwise, without a product where the bit
+    /// lengths of the operands prove the overflow. Requires `bits <= B * N` and both values below
+    /// `2^bits`.
+    pub(crate) const fn checked_mul_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> Option<[Limb; N]> {
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+      if mul_overflows_by_length(lhs, rhs, la, lb, bits) {
+        return None;
+      }
+      let mut product = [0; N];
+      let overflow = overflowing_mul_into::<N, true>(&mut product, lhs, rhs, la, lb);
+      if overflow || !fits_bits(&product, bits) {
+        None
+      } else {
+        Some(product)
+      }
+    }
+
+    /// `lhs * rhs` if it is below `2^bits`, or `None` otherwise, placing working space according to
+    /// `place`: none where the bit lengths of the operands prove the overflow. Requires
+    /// `bits <= B * N` and both values below `2^bits`.
+    pub(crate) fn checked_mul_bits_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      place: Work,
+    ) -> Option<[Limb; N]> {
+      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
+      if mul_overflows_by_length(lhs, rhs, la, lb, bits) {
+        return None;
+      }
+      let (product, overflow) = overflowing_mul_sized_at(lhs, rhs, la, lb, place);
+      if overflow || !fits_bits(&product, bits) {
+        None
+      } else {
+        Some(product)
+      }
+    }
+
+    /// `-value` modulo `2^bits`, and whether `value` is not zero. Requires `bits <= B * N` and
+    /// `value` below `2^bits`.
+    pub(crate) const fn overflowing_neg_bits<const N: usize>(
+      value: &[Limb; N],
+      bits: u32,
+    ) -> ([Limb; N], bool) {
+      let mut out = [0; N];
+      let flag = add_sub_bits_into::<N, true, false>(&mut out, None, value, false, bits);
+      (out, flag)
+    }
+
+    /// `lhs + rhs + carry` modulo `2^bits`, and whether the sum is `2^bits` or more. Requires
+    /// `bits <= B * N` and both values below `2^bits`.
+    pub(crate) const fn carrying_add_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      carry: bool,
+      bits: u32,
+    ) -> ([Limb; N], bool) {
+      let mut out = [0; N];
+      let flag = add_sub_bits_into::<N, false, false>(&mut out, Some(lhs), rhs, carry, bits);
+      (out, flag)
+    }
+
+    /// `lhs - rhs - borrow` modulo `2^bits`, and whether the difference is negative. Requires
+    /// `bits <= B * N` and both values below `2^bits`.
+    pub(crate) const fn borrowing_sub_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      borrow: bool,
+      bits: u32,
+    ) -> ([Limb; N], bool) {
+      let mut out = [0; N];
+      let flag = add_sub_bits_into::<N, true, false>(&mut out, Some(lhs), rhs, borrow, bits);
+      (out, flag)
+    }
+
+    /// `lhs + rhs` modulo `2^bits`, with `rhs` read in two's complement, and where the exact sum
+    /// lies relative to `0..2^bits`: `Less` if negative, `Equal` if below `2^bits`, and `Greater`
+    /// if `2^bits` or more. Requires `bits <= B * N`, `lhs < 2^bits`, and `rhs` within the signed
+    /// range of `bits` bits.
+    pub(crate) const fn add_signed_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> ([Limb; N], Ordering) {
+      let mut out = [0; N];
+      let order = mixed_into::<N, false, false>(Some(&mut out), lhs, rhs, bits);
+      (out, order)
+    }
+
+    /// `lhs - rhs` modulo `2^bits`, with `rhs` read in two's complement, and where the exact
+    /// difference lies relative to `0..2^bits`, as [`add_signed_bits`] reports the sum. Requires
+    /// `bits <= B * N`, `lhs < 2^bits`, and `rhs` within the signed range of `bits` bits.
+    pub(crate) const fn sub_signed_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> ([Limb; N], Ordering) {
+      let mut out = [0; N];
+      let order = mixed_into::<N, true, false>(Some(&mut out), lhs, rhs, bits);
+      (out, order)
+    }
+
+    /// `lhs - rhs` as a two's complement integer of `bits` bits, sign-extended to `N` limbs, or
+    /// `None` if it is outside the signed range of `bits` bits. Requires `bits <= B * N` and both
+    /// values below `2^bits`.
+    pub(crate) const fn checked_signed_diff_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> Option<[Limb; N]> {
+      let mut out = [0; N];
+      if signed_diff_into(Some(&mut out), lhs, rhs, bits) { Some(out) } else { None }
+    }
+
+    /// The limb at `index` of the `2 * N` limbs `low` and `high`, the low ones first, or zero
+    /// beyond them.
+    #[inline]
+    const fn pair_limb<const N: usize>(low: &[Limb; N], high: &[Limb; N], index: usize) -> Limb {
+      if index < N {
+        low[index]
+      } else if index - N < N {
+        high[index - N]
+      } else {
+        0
+      }
+    }
+
+    /// The bits of the `2 * N` limbs `low` and `high`, the low ones first, from index `shift` up,
+    /// in `N` limbs. Requires `shift <= B * N`.
+    const fn shift_right_pair<const N: usize>(
+      low: &[Limb; N],
+      high: &[Limb; N],
+      shift: u32,
+    ) -> [Limb; N] {
+      // `shift / B` is at most `N`, which a `usize` holds.
+      let limbs = (shift / Limb::BITS) as usize;
+      let bits = shift % Limb::BITS;
+      let mut shifted = [0; N];
+      let mut i = 0;
+      while i < N {
+        shifted[i] = pair_limb(low, high, i + limbs) >> bits;
+        // The low bits of the limb above, as in `shift_right`.
+        if bits > 0 {
+          shifted[i] |= pair_limb(low, high, i + limbs + 1) << (Limb::BITS - bits);
+        }
+        i += 1;
+      }
+      shifted
+    }
+
+    /// The value of the `2 * N` limbs `low` and `high`, the low ones first, split at bit `bits`:
+    /// the value modulo `2^bits`, and the value divided by `2^bits`, rounded down, each in `N`
+    /// limbs. Requires `bits <= B * N` and the value to be below `2^(2 * bits)`, or to have
+    /// `2 * bits` bits in two's complement, whose quotient the second array then holds in two's
+    /// complement. At the full width the limbs are returned as they are, and at zero bits the only
+    /// such value, zero, is split into two zeros.
+    pub(crate) const fn split_bits<const N: usize>(
+      low: &[Limb; N],
+      high: &[Limb; N],
+      bits: u32,
+    ) -> ([Limb; N], [Limb; N]) {
+      // The quotient is read from the pair limb by limb, rather than as `low >> bits` and
+      // `high << (B * N - bits)`: `B * N` can be more than a `u32` holds.
+      (zero_extend(low, bits), shift_right_pair(low, high, bits))
+    }
+
+    /// The `2 * N` limbs `low` and `high`, the low ones first, with `addend` added to them: the
+    /// carry out of `low` goes into `high`. Requires the sum to be below `2^(2 * B * N)`.
+    const fn add_to_pair<const N: usize>(
+      low: &[Limb; N],
+      high: &[Limb; N],
+      addend: &[Limb; N],
+    ) -> ([Limb; N], [Limb; N]) {
+      let (low, carry) = overflowing_add(low, addend);
+      if carry {
+        // One more is the array of all ones less: that array is `-1` modulo `2^(B * N)`, and it
+        // needs no limb 0 to be written, which no limbs have.
+        (low, overflowing_sub(high, &[Limb::MAX; N]).0)
+      } else {
+        (low, *high)
+      }
+    }
+
+    /// `lhs * rhs + carry` as two values of `bits` bits, the low one first: the sum modulo
+    /// `2^bits`, and the sum divided by `2^bits`. Requires `bits <= B * N` and the three values
+    /// below `2^bits`, so that the sum is below `2^(2 * bits)`.
+    pub(crate) const fn carrying_mul_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      carry: &[Limb; N],
+      bits: u32,
+    ) -> ([Limb; N], [Limb; N]) {
+      let (low, high) = widening_mul(lhs, rhs);
+      let (low, high) = add_to_pair(&low, &high, carry);
+      split_bits(&low, &high, bits)
+    }
+
+    /// `lhs * rhs + carry + add` as two values of `bits` bits, as [`carrying_mul_bits`] gives
+    /// `lhs * rhs + carry`. Requires `bits <= B * N` and the four values below `2^bits`, so that
+    /// the sum is below `2^(2 * bits)`.
+    pub(crate) const fn carrying_mul_add_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      carry: &[Limb; N],
+      add: &[Limb; N],
+      bits: u32,
+    ) -> ([Limb; N], [Limb; N]) {
+      let (low, high) = widening_mul(lhs, rhs);
+      let (low, high) = add_to_pair(&low, &high, carry);
+      let (low, high) = add_to_pair(&low, &high, add);
+      split_bits(&low, &high, bits)
+    }
+
+    /// `lhs * rhs + carry` as two values of `bits` bits, the low one first, placing working space
+    /// according to `place`. Requires `bits <= B * N` and the three values below `2^bits`.
+    pub(crate) fn carrying_mul_bits_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      carry: &[Limb; N],
+      bits: u32,
+      place: Work,
+    ) -> ([Limb; N], [Limb; N]) {
+      let (low, high) = widening_mul_at(lhs, rhs, place);
+      let (low, high) = add_to_pair(&low, &high, carry);
+      split_bits(&low, &high, bits)
+    }
+
+    /// `lhs * rhs + carry + add` as two values of `bits` bits, placing working space according to
+    /// `place`. Requires `bits <= B * N` and the four values below `2^bits`.
+    pub(crate) fn carrying_mul_add_bits_at<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      carry: &[Limb; N],
+      add: &[Limb; N],
+      bits: u32,
+      place: Work,
+    ) -> ([Limb; N], [Limb; N]) {
+      let (low, high) = widening_mul_at(lhs, rhs, place);
+      let (low, high) = add_to_pair(&low, &high, carry);
+      let (low, high) = add_to_pair(&low, &high, add);
+      split_bits(&low, &high, bits)
+    }
+
+    /// `lhs & rhs`.
+    pub(crate) const fn and<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> [Limb; N] {
+      let mut out = [0; N];
+      and_into(&mut out, lhs, rhs);
+      out
+    }
+
+    /// `lhs ^ rhs`.
+    pub(crate) const fn xor<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> [Limb; N] {
+      let mut out = [0; N];
+      xor_into(&mut out, lhs, rhs);
+      out
+    }
+
+    /// `lhs | rhs`.
+    pub(crate) const fn or<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> [Limb; N] {
+      let mut out = [0; N];
+      or_into(&mut out, lhs, rhs);
+      out
+    }
+
+    /// `!value` modulo `2^bits`: every bit below index `bits` flipped. Requires `bits <= B * N` and
+    /// `value < 2^bits`.
+    #[inline]
+    pub(crate) const fn not_bits<const N: usize>(value: &[Limb; N], bits: u32) -> [Limb; N] {
+      let mut out = [0; N];
+      not_into(&mut out, value, bits, false);
+      out
+    }
+
+    /// `value << shift` modulo `2^(B * N)`, zero for `shift >= B * N`.
+    pub(crate) const fn shift_left<const N: usize>(value: &[Limb; N], shift: u32) -> [Limb; N] {
+      let whole = shift / Limb::BITS;
+      // The offset is compared before it is narrowed to `usize`, which can have fewer bits than
+      // `u32`.
+      if whole as u64 >= N as u64 {
+        return [0; N];
+      }
+      let limbs = whole as usize;
+      let bits = shift % Limb::BITS;
+      let mut shifted = [0; N];
+      let mut i = N;
+      while i > limbs {
+        i -= 1;
+        let source = i - limbs;
+        shifted[i] = value[source] << bits;
+        // The top `bits` bits of the limb below: a shift by zero bits takes none, and the shift by
+        // `B - bits` would overflow there.
+        if bits > 0 && source > 0 {
+          shifted[i] |= value[source - 1] >> (Limb::BITS - bits);
+        }
+      }
+      shifted
+    }
+
+    /// `value >> shift`, zero for `shift >= B * N`.
+    pub(crate) const fn shift_right<const N: usize>(value: &[Limb; N], shift: u32) -> [Limb; N] {
+      let mut out = [0; N];
+      shift_into::<N, false>(&mut out, value, shift, 0, false);
+      out
+    }
+
+    /// The number of ones in `value`. Requires it to be below `2^32`, as it is in every value of a
+    /// width.
+    pub(crate) const fn count_ones<const N: usize>(value: &[Limb; N]) -> u32 {
+      let mut count = 0;
+      let mut i = 0;
+      while i < N {
+        count += value[i].count_ones();
+        i += 1;
+      }
+      count
+    }
+
+    /// The number of ones in `value`, a value of `bits` bits, which has none above them.
+    #[inline]
+    pub(crate) const fn count_ones_bits<const N: usize>(value: &[Limb; N], _bits: u32) -> u32 {
+      count_ones(value)
+    }
+
+    /// The index of the lowest one of `value`, or `None` for zero. Requires that index to be below
+    /// `2^32`, as it is in every value of a width.
+    pub(crate) const fn lowest_one<const N: usize>(value: &[Limb; N]) -> Option<u32> {
+      let mut i = 0;
+      while i < N {
+        if value[i] != 0 {
+          return Some(i as u32 * Limb::BITS + value[i].trailing_zeros());
+        }
+        i += 1;
+      }
+      None
+    }
+
+    /// The index of the highest one of `value`, or `None` for zero: a value of `bits` bits has none
+    /// above them, so the width does not change it.
+    #[inline]
+    pub(crate) const fn highest_one_bits<const N: usize>(
+      value: &[Limb; N],
+      _bits: u32,
+    ) -> Option<u32> {
+      checked_ilog2(value)
+    }
+
+    /// The number of zeros of `value` from bit `bits - 1` down to its highest one, or `bits` for
+    /// zero. Requires `bits <= B * N` and `value < 2^bits`.
+    pub(crate) const fn leading_zeros_bits<const N: usize>(value: &[Limb; N], bits: u32) -> u32 {
+      match checked_ilog2(value) {
+        Some(log) => bits - 1 - log,
+        None => bits,
+      }
+    }
+
+    /// The number of zeros of `value` below its lowest one, or `bits` for zero. Requires
+    /// `value < 2^bits`.
+    pub(crate) const fn trailing_zeros_bits<const N: usize>(value: &[Limb; N], bits: u32) -> u32 {
+      match lowest_one(value) {
+        Some(index) => index,
+        None => bits,
+      }
+    }
+
+    /// The number of ones of `value` from bit `bits - 1` down, the leading zeros of its complement
+    /// in `bits` bits. Requires `bits <= B * N` and `value < 2^bits`.
+    #[inline]
+    pub(crate) const fn leading_ones_bits<const N: usize>(value: &[Limb; N], bits: u32) -> u32 {
+      high_ones(value, bits)
+    }
+
+    /// The number of ones of `value` from bit 0 up, the trailing zeros of its complement in `bits`
+    /// bits. Requires `bits <= B * N` and `value < 2^bits`.
+    #[inline]
+    pub(crate) const fn trailing_ones_bits<const N: usize>(value: &[Limb; N], bits: u32) -> u32 {
+      low_ones(value, bits)
+    }
+
+    /// `value` with only its highest one, or zero for zero.
+    pub(crate) const fn isolate_highest_one_bits<const N: usize>(
+      value: &[Limb; N],
+      bits: u32,
+    ) -> [Limb; N] {
+      match highest_one_bits(value, bits) {
+        Some(index) => pow2(index),
+        None => [0; N],
+      }
+    }
+
+    /// `value` with only its lowest one, or zero for zero.
+    pub(crate) const fn isolate_lowest_one_bits<const N: usize>(
+      value: &[Limb; N],
+      bits: u32,
+    ) -> [Limb; N] {
+      let mut out = [0; N];
+      isolate_into(&mut out, lowest_one(value), bits, false);
+      out
+    }
+
+    /// The bits of `value` below index `bits` in reverse order: bit `i` moves to bit
+    /// `bits - 1 - i`. Requires `bits <= B * N` and `value < 2^bits`.
+    pub(crate) const fn reverse_bits_bits<const N: usize>(
+      value: &[Limb; N],
+      bits: u32,
+    ) -> [Limb; N] {
+      let mut out = [0; N];
+      reverse_into::<N, false>(&mut out, value, bits, false);
+      out
+    }
+
+    /// `value` rotated left by `n` places within `bits` bits: the bits shifted out past bit
+    /// `bits - 1` come back at bit 0. Requires `bits <= B * N` and `value < 2^bits`.
+    pub(crate) const fn rotate_left_bits<const N: usize>(
+      value: &[Limb; N],
+      n: u32,
+      bits: u32,
+    ) -> [Limb; N] {
+      let mut out = [0; N];
+      rotate_into::<N, true>(&mut out, value, n, bits, false);
+      out
+    }
+
+    /// `value` rotated right by `n` places within `bits` bits, the left rotation by the rest of the
+    /// width. Requires `bits <= B * N` and `value < 2^bits`.
+    pub(crate) const fn rotate_right_bits<const N: usize>(
+      value: &[Limb; N],
+      n: u32,
+      bits: u32,
+    ) -> [Limb; N] {
+      let mut out = [0; N];
+      rotate_into::<N, false>(&mut out, value, n, bits, false);
+      out
+    }
+
+    /// `value << (rhs % bits)` modulo `2^bits`, and whether `rhs >= bits`, as the native
+    /// `overflowing_shl` gives them for its width; zero bits overflow on every amount. Requires
+    /// `bits <= B * N` and `value < 2^bits`.
+    pub(crate) const fn overflowing_shl_bits<const N: usize>(
+      value: &[Limb; N],
+      rhs: u32,
+      bits: u32,
+    ) -> ([Limb; N], bool) {
+      let mut out = [0; N];
+      let flag = wrapping_shift_into::<N, true>(&mut out, value, rhs, bits, false);
+      (out, flag)
+    }
+
+    /// `value >> (rhs % bits)`, and whether `rhs >= bits`, as [`overflowing_shl_bits`] gives them.
+    /// Requires `bits <= B * N` and `value < 2^bits`.
+    pub(crate) const fn overflowing_shr_bits<const N: usize>(
+      value: &[Limb; N],
+      rhs: u32,
+      bits: u32,
+    ) -> ([Limb; N], bool) {
+      let mut out = [0; N];
+      let flag = wrapping_shift_into::<N, false>(&mut out, value, rhs, bits, false);
+      (out, flag)
+    }
+
+    /// `value << rhs` modulo `2^bits`, which is zero for `rhs >= bits`. Requires `bits <= B * N`.
+    #[inline]
+    pub(crate) const fn unbounded_shl_bits<const N: usize>(
+      value: &[Limb; N],
+      rhs: u32,
+      bits: u32,
+    ) -> [Limb; N] {
+      let mut out = [0; N];
+      shift_into::<N, true>(&mut out, value, rhs, bits, false);
+      out
+    }
+
+    /// `value >> rhs`, which is zero for `rhs >= bits`: a value of `bits` bits has no one above
+    /// them, so the width does not change it.
+    #[inline]
+    pub(crate) const fn unbounded_shr_bits<const N: usize>(
+      value: &[Limb; N],
+      rhs: u32,
+      _bits: u32,
+    ) -> [Limb; N] {
+      shift_right(value, rhs)
+    }
+
+    /// `value << rhs` if `rhs < bits` and the shift moves no one out of `bits` bits, so that
+    /// `>> rhs` gives `value` back, or `None` otherwise. Requires `bits <= B * N` and
+    /// `value < 2^bits`.
+    pub(crate) const fn shl_exact_bits<const N: usize>(
+      value: &[Limb; N],
+      rhs: u32,
+      bits: u32,
+    ) -> Option<[Limb; N]> {
+      if shift_is_exact::<N, true>(value, rhs, bits, false) {
+        Some(unbounded_shl_bits(value, rhs, bits))
+      } else {
+        None
+      }
+    }
+
+    /// `value >> rhs` if `rhs < bits` and the shift moves no one out, so that `<< rhs` gives
+    /// `value` back, or `None` otherwise. Requires `value < 2^bits`.
+    pub(crate) const fn shr_exact_bits<const N: usize>(
+      value: &[Limb; N],
+      rhs: u32,
+      bits: u32,
+    ) -> Option<[Limb; N]> {
+      if shift_is_exact::<N, false>(value, rhs, bits, false) {
+        Some(unbounded_shr_bits(value, rhs, bits))
+      } else {
+        None
+      }
+    }
+
+    /// `value`, a pattern of `bits` bits, read in two's complement: every bit at index `bits` or
+    /// above set to bit `bits - 1`, or zero for zero bits. Requires `bits <= B * N` and
+    /// `value < 2^bits`.
+    pub(crate) const fn cast_signed_bits<const N: usize>(
+      value: &[Limb; N],
+      bits: u32,
+    ) -> [Limb; N] {
+      if bits == 0 {
+        return [0; N];
+      }
+      let top = bits - 1;
+      if (value[(top / Limb::BITS) as usize] >> (top % Limb::BITS)) & 1 == 1 {
+        // The bits from index `bits` up, every bit that `max_of_bits` leaves clear.
+        or(value, &xor(&max_of_bits(bits), &[Limb::MAX; N]))
+      } else {
+        *value
+      }
+    }
+
+    /// `value` as the two's complement integer of `bits` bits, or the largest one,
+    /// `2^(bits - 1) - 1`, if `value` is above it, which is when bit `bits - 1` is set; zero bits
+    /// hold only zero. Requires `bits <= B * N` and `value < 2^bits`.
+    pub(crate) const fn saturating_cast_signed_bits<const N: usize>(
+      value: &[Limb; N],
+      bits: u32,
+    ) -> [Limb; N] {
+      if bit(value, bits.wrapping_sub(1), bits) {
+        // The largest value in two's complement has every bit below the sign bit: the complement
+        // of the sign bit alone, which is the highest one of `value`.
+        cast_signed_bits(&not_bits(&isolate_highest_one_bits(value, bits), bits), bits)
+      } else {
+        cast_signed_bits(value, bits)
+      }
+    }
+
+    /// The bit at `index` of `value`, or `false` for `index >= bits`. Requires `bits <= B * N`.
+    pub(crate) const fn bit<const N: usize>(value: &[Limb; N], index: u32, bits: u32) -> bool {
+      index < bits && (value[(index / Limb::BITS) as usize] >> (index % Limb::BITS)) & 1 == 1
+    }
+
+    /// `value` with the bit at `index` set if `set`, and cleared otherwise, or `None` for
+    /// `index >= bits`. Requires `bits <= B * N`.
+    pub(crate) const fn with_bit<const N: usize>(
+      value: &[Limb; N],
+      index: u32,
+      set: bool,
+      bits: u32,
+    ) -> Option<[Limb; N]> {
+      if index >= bits {
+        return None;
+      }
+      let mut out = *value;
+      set_bit_assign(&mut out, index, set, bits, false);
+      Some(out)
+    }
+
+    /// `2^exp`. Requires `exp < B * N`.
+    pub(crate) const fn pow2<const N: usize>(exp: u32) -> [Limb; N] {
+      let mut power = [0; N];
+      power[(exp / Limb::BITS) as usize] = 1 << (exp % Limb::BITS);
+      power
+    }
+
+    /// `value` in limbs. Requires `value < 2^(B * N)`.
+    #[cfg(test)]
+    const fn from_u32<const N: usize>(value: u32) -> [Limb; N] {
+      let mut limbs = [0; N];
+      let mut rest = value;
+      let mut i = 0;
+      while rest != 0 {
+        limbs[i] = rest as Limb;
+        // A limb of 32 bits or more takes all of `value`, which a shift by the width of the limb
+        // would overflow.
+        rest = match rest.checked_shr(Limb::BITS) {
+          Some(rest) => rest,
+          None => 0,
+        };
+        i += 1;
+      }
+      limbs
+    }
+
+    /// The base-2 logarithm of `value` rounded down, the index of its highest set bit, or `None`
+    /// for zero. Requires that index to be below `2^32`, as it is in every value of a width.
+    pub(crate) const fn checked_ilog2<const N: usize>(value: &[Limb; N]) -> Option<u32> {
+      match top_limb(value) {
+        Some(i) => Some(i as u32 * Limb::BITS + value[i].ilog2()),
+        None => None,
+      }
+    }
+
+    /// `floor(log10(2) * 2^64)`.
+    const LOG10_2: u128 = 0x4d10_4d42_7de7_fbcc;
+
+    /// If e is the top bit, the value lies in `[2^e, 2^(e+1))`. The upper bound
+    /// is strict, so subtract one before discarding the fractional bits. The
+    /// interval has length less than log10(2) + 2^-31, hence at most one boundary.
+    const fn decimal_interval(e: u32) -> (u32, u32) {
+      let e = e as u128;
+      let low = e * LOG10_2;
+      let high = (e + 1) * (LOG10_2 + 1);
+      ((low >> 64) as u32, ((high - 1) >> 64) as u32)
+    }
+
+    /// The least s with `2^s f² >= 64(e + 2f)`. With a one-limb base, f is
+    /// in 1..=127. The largest s is 38, at f = 1 and e = u32::MAX - 1.
+    const fn log_steps(e: u32, f: u32) -> u32 {
+      debug_assert!(f > 0 && f < Limb::BITS && f <= e && e < u32::MAX);
+      let f = f as u64;
+      let below = (64 * (e as u64 + 2 * f) - 1) / (f * f);
+      u64::BITS - below.leading_zeros()
+    }
+
+    /// A lower bound on 2^s log2(x), less than two units below it. The high
+    /// 64 bits of x, padded on the right, represent a mantissa in `[1, 2)`.
+    /// Truncating it loses less than 2^-62 in log2. Each squaring extracts
+    /// one bit and the rounding losses, discounted by 2^(-step), total less
+    /// than 2^-61 including the initial truncation. The tail is below 2^-s.
+    const fn log2_lower(mut h: u64, e: u32, s: u32) -> u128 {
+      debug_assert!(h.leading_zeros() == 0 && s <= 48);
+      let mut v = e as u128;
+      let mut i = 0;
+      while i < s {
+        let p = h as u128 * h as u128;
+        let bit = p >> 127;
+        v = (v << 1) | bit;
+        h = (p >> (63 + bit as u32)) as u64;
+        i += 1;
+      }
+      v
+    }
+
+    /// Scaled logarithm of a positive magnitude with top bit e.
+    const fn scaled_log(value: &[Limb], e: u32, s: u32) -> u128 {
+      let high = window(value, e.saturating_sub(63)) as u64;
+      log2_lower(high << 63u32.saturating_sub(e), e, s)
+    }
+
+    /// Bounds for the integer logarithm when `value >= base >= 2`. From the top
+    /// bits alone, `base^k <= value` implies `fk <= e`, and `base^k < 2^((f+1)k)`.
+    /// Both bit counts fit in u32, so their top indices are below u32::MAX.
+    const fn log_interval(
+      value: &[Limb],
+      base: &[Limb],
+      e: u32,
+      f: u32,
+      refine: bool,
+    ) -> (u32, u32) {
+      debug_assert!(f > 0 && f <= e && e < u32::MAX);
+      if e / 2 < f {
+        return (1, 1);
+      }
+      // When the base occupies half the bits, avoid both divisions.
+      // For f > 1, 2f <= e <= 2f+1 gives e/(f+1) = 1 and e/f = 2.
+      let (mut low, mut high) = if e / 2 == f && f > 1 {
+        (1, 2)
+      } else {
+        (e / (f + 1), e / f)
+      };
+      if refine && low != high {
+        let s = if base.len() == 1 { log_steps(e, f) } else { 48 };
+        let v = scaled_log(value, e, s);
+        let b = scaled_log(base, f, s);
+        // v/(b+2) <= log_base(value) < (v+2)/b. Since b >= f·2^s and
+        // v < (e+1)·2^s, the width 2(1 + v/(b+2))/b is less than
+        // 2(2 + e/f)/(f·2^s) <= 1/32. The upper endpoint is strict.
+        let lower = v / (b + 2);
+        let upper = (v + 1) / b;
+        if lower > low as u128 {
+          low = lower as u32;
+        }
+        if upper < high as u128 {
+          high = upper as u32;
+        }
+        debug_assert!(low <= high && high - low <= 1);
+      }
+      (low, high)
+    }
+
+    /// Decides between `exp - 1` and `exp` by growing 10^exp from its first
+    /// partial chunk. For a non-singleton decimal interval this power fits in
+    /// the input's whole limbs. At a byte boundary rounding up log10(2)
+    /// cannot cross an integer. The interval for 8 log10(2) contains no
+    /// rational with denominator at most 2^29 (the maximum byte count).
+    const fn decimal_log_plain(value: &[Limb], exp: u32, power: &mut [Limb]) -> u32 {
+      let first = 1 + (exp - 1) % MAX_STEP;
+      power[0] = Limb::pow(10, first);
+      let mut len = 1;
+      let mut done = first;
+      while done < exp {
+        let carry = scale_assign(power.split_at_mut(len).0, TEN_POW);
+        if carry != 0 {
+          debug_assert!(len < value.len());
+          power[len] = carry;
+          len += 1;
+        }
+        done += MAX_STEP;
+      }
+      exp - matches!(cmp_slices(power.split_at(len).0, value), Ordering::Greater) as u32
+    }
+
     /// The number of zero limbs at the low end of `limbs`, all of them for zero.
     const fn zero_limbs(limbs: &[Limb]) -> usize {
       let mut n = 0;
