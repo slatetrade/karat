@@ -4,11 +4,11 @@
 
 use core::{cmp::Ordering, mem::align_of};
 use karat::{
-  ArchiveError, ArchivedValue, CheckedValue, Decimal, FixedBits, FixedBytes, FixedHash, Float,
-  HalfEven, Int, NonZeroInt, NonZeroUint, Rounded, RoundingMode, Saturating, Scaled, Uint,
-  Wrapping, X87,
+  ArchiveError, ArchivedValue, CheckedValue, Decimal, DynamicDecimal, FixedBits, FixedBytes,
+  FixedHash, Float, HalfEven, Int, NonZeroInt, NonZeroUint, Rounded, RoundingMode, Saturating,
+  Scaled, Uint, Wrapping, X87,
   traits::ArchiveValue,
-  typenum::{U0, U1, U2, U7, U9, U12, U15, U64, U101},
+  typenum::{U0, U1, U2, U7, U9, U12, U15, U64, U76, U101, U256},
 };
 use rkyv::{
   Archive, Archived, Deserialize, Serialize,
@@ -394,4 +394,98 @@ fn archive_leaf_bytes_at_odd_addresses() {
   check(Wrapping(Saturating(x)), &[0xbc, 0x0a]);
   check(RoundingMode::HalfEven, &[6]);
   check(Uint::<U0, [u64; 2]>::ZERO, &[]);
+  check(
+    DynamicDecimal::<U9, i32>::from_parts(-12_345, 2).unwrap(),
+    &[0xc7, 0xcf, 0xff, 0xff, 0x02, 0x00, 0x00, 0x00],
+  );
+}
+
+#[test]
+fn archive_dynamic_decimal_access_and_scale() {
+  #[derive(Archive, Serialize, Deserialize, Debug, PartialEq, PartialOrd)]
+  #[rkyv(compare(PartialEq, PartialOrd), derive(Debug))]
+  struct Quote {
+    kind: u8,
+    price: DynamicDecimal<U9, i32>,
+  }
+
+  let quote = Quote {
+    kind: 5,
+    price: DynamicDecimal::<U9, i32>::from_parts(-12_345, 2).unwrap(),
+  };
+  let mut storage = [0u8; 9];
+  let mut bytes = write(&quote, &mut storage);
+  assert_eq!(
+    &*bytes,
+    &[5, 0xc7, 0xcf, 0xff, 0xff, 0x02, 0x00, 0x00, 0x00]
+  );
+  let raw = low::access::<ArchivedQuote, Failure>(&bytes).unwrap();
+  assert_eq!(quote, *raw);
+  let checked = raw.price.checked().unwrap();
+  assert_eq!(checked.scale(), 2);
+  assert_eq!(format!("{checked}"), "-123.45");
+  assert_eq!(checked.try_to_native().unwrap().into_parts(), (-12_345, 2));
+  assert_eq!(
+    low::from_bytes::<Quote, Failure>(&bytes)
+      .unwrap()
+      .price
+      .into_parts(),
+    (-12_345, 2)
+  );
+
+  // `1.5 == 1.50` across archive views while retaining distinct scales.
+  let a = write(
+    &DynamicDecimal::<U9, i32>::from_parts(15, 1).unwrap(),
+    &mut [0u8; 8],
+  );
+  let b = write(
+    &DynamicDecimal::<U9, i32>::from_parts(150, 2).unwrap(),
+    &mut [0u8; 8],
+  );
+  let ca = read::<DynamicDecimal<U9, i32>>(&a).checked().unwrap();
+  let cb = read::<DynamicDecimal<U9, i32>>(&b).checked().unwrap();
+  assert_eq!(ca, cb);
+  assert_eq!(ca.cmp(&cb), Ordering::Equal);
+  assert_eq!(ca.scale(), 1);
+  assert_eq!(cb.scale(), 2);
+
+  // Out-of-range coefficients (`10^9`, `-10^9`, `i32::MIN`): `access` succeeds, `checked()` and
+  // `try_to_native()` fail with `ArchiveError::Coefficient`, ordering returns `None`.
+  for bad_coeff in [1_000_000_000i32, -1_000_000_000i32, i32::MIN] {
+    bytes[1..5].copy_from_slice(&bad_coeff.to_le_bytes());
+    let bad = low::access::<ArchivedQuote, Failure>(&bytes).unwrap();
+    assert_eq!(bad.price.checked().unwrap_err(), ArchiveError::Coefficient);
+    assert_eq!(bad.price.try_to_native(), Err(ArchiveError::Coefficient));
+    assert_eq!(bad.partial_cmp(&quote), None);
+    assert_ne!(*bad, quote);
+    assert_eq!(format!("{:?}", bad.price), "<invalid karat value>");
+    assert!(low::from_bytes::<Quote, Failure>(&bytes).is_err());
+  }
+
+  // Wide inline and boxed dynamic decimals with out-of-range coefficients fail under `access`.
+  let mut wide_bad = [0x7fu8; 36];
+  wide_bad[32..].copy_from_slice(&2i32.to_le_bytes());
+  let wide_raw = read::<DynamicDecimal<U76, Int<U256, [u64; 4]>>>(&wide_bad);
+  assert_eq!(wide_raw.checked().unwrap_err(), ArchiveError::Coefficient);
+  assert_eq!(wide_raw.try_to_native(), Err(ArchiveError::Coefficient));
+  assert!(low::from_bytes::<DynamicDecimal<U76, Int<U256, [u64; 4]>>, Failure>(&wide_bad).is_err());
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    type DynBox = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
+    let box_raw = read::<DynBox>(&wide_bad);
+    assert_eq!(box_raw.checked().unwrap_err(), ArchiveError::Coefficient);
+    assert_eq!(box_raw.try_to_native(), Err(ArchiveError::Coefficient));
+    assert!(low::from_bytes::<DynBox, Failure>(&wide_bad).is_err());
+
+    let valid_box = DynBox::parse("-123456.7800").unwrap();
+    let stored = rkyv::to_bytes::<Failure>(&valid_box).unwrap();
+    let checked_box = read::<DynBox>(&stored).checked().unwrap();
+    assert_eq!(checked_box.scale(), 4);
+    assert_eq!(format!("{checked_box}"), "-123456.7800");
+    assert_eq!(
+      checked_box.try_to_native().unwrap().into_parts(),
+      valid_box.into_parts()
+    );
+  }
 }

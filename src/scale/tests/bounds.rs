@@ -4,8 +4,8 @@ use parity_scale_codec::{Decode, DecodeWithMemTracking, Encode, EncodeLike, MaxE
 use typenum::{U2, U9};
 
 use crate::{
-  Decimal, FixedBits, FixedBytes, FixedHash, HalfEven, Int, NonZeroInt, NonZeroUint, Rounded,
-  RoundingMode, Saturating, Scaled, Uint, Wrapping,
+  Decimal, DynamicDecimal, FixedBits, FixedBytes, FixedHash, HalfEven, Int, NonZeroInt,
+  NonZeroUint, Rounded, RoundingMode, Saturating, Scaled, Uint, VariableScale, Wrapping,
   traits::{
     BytesRepr, FitsBits, FitsBytes, IntRepr, Layout, NonZeroIntRepr, NonZeroUintRepr, Storage,
     UintRepr,
@@ -52,6 +52,19 @@ where
   codec(&Scaled::new(value, 17));
 }
 
+fn dynamic<D, R>(value: &DynamicDecimal<D, R>)
+where
+  DynamicDecimal<D, R>: VariableScale,
+{
+  fn check_bounds<T: EncodeLike + DecodeWithMemTracking>() {}
+  check_bounds::<DynamicDecimal<D, R>>();
+  let bytes = value.encode();
+  let mut input = bytes.as_slice();
+  let back = DynamicDecimal::<D, R>::decode(&mut input).unwrap();
+  assert!(input.is_empty());
+  assert_eq!(back.encode(), bytes);
+}
+
 #[test]
 fn public_storage_bounds_suffice() {
   unsigned(Uint::<U9>::MAX);
@@ -61,6 +74,9 @@ fn public_storage_bounds_suffice() {
   bytes(FixedBytes::<U9>::try_from_slice(&[1, 2]).unwrap());
   decimal(Decimal::<U2, U2>::MIN);
   decimal(Decimal::<U2, U2, crate::u256>::MAX);
+  dynamic(&DynamicDecimal::<U9, i32>::from_parts(-42, 2).unwrap());
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  dynamic(&crate::GrowingDecimal::<U9>::parse("-42.50").unwrap());
   codec(&RoundingMode::HalfEven);
 }
 

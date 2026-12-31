@@ -16,6 +16,7 @@ use crate::{
 type Small = Decimal<U2, U2, i16>;
 
 mod bounds;
+mod dynamic;
 
 fn check<T: EncodeLike + MaxEncodedLen + DecodeWithMemTracking>(bytes: &[u8]) -> Option<T> {
   let mut rest = bytes;
@@ -266,6 +267,7 @@ fn memory_limits() {
   charge::<Int<U16>>(&[0, 0], None);
   charge::<FixedBytes<U9>>(&[0, 1], None);
   charge::<Small>(&[0; 2], None);
+  charge::<crate::DynamicDecimal<U9, i32>>(&[0; 8], None);
   #[cfg(any(feature = "std", feature = "alloc"))]
   {
     use std::{boxed::Box, rc::Rc};
@@ -284,6 +286,7 @@ fn memory_limits() {
     charge::<NonZeroInt<U9, R>>(&[0xff, 0xff], Some(32));
     charge::<FixedBytes<U256, R>>(&[1; 32], Some(32));
     charge::<Scaled<Decimal<U2, U2, Int<U256, R>>>>(&[0; 34], Some(32));
+    charge::<crate::DynamicDecimal<typenum::U76, Int<U256, R>>>(&[0; 36], Some(32));
     charge::<Decimal<U2, U2, Uint<U256, Rc<[u64; 4]>>>>(
       &[0; 32],
       Some(size_of::<(usize, usize, [u64; 4])>()),
@@ -365,4 +368,15 @@ fn failed_heap_reads_obey_input_hooks() {
   input.deny_depth = false;
   assert!(Number::decode(&mut input).is_err());
   assert_eq!((input.depth, input.charged), (0, 32));
+
+  type DynBox = crate::DynamicDecimal<typenum::U76, Int<U256, Box<[u64; 4]>>>;
+  let mut dyn_in = Reader {
+    deny_depth: true,
+    ..Reader::default()
+  };
+  assert!(DynBox::decode(&mut dyn_in).is_err());
+  assert_eq!((dyn_in.depth, dyn_in.charged), (0, 0));
+  dyn_in.deny_depth = false;
+  assert!(DynBox::decode(&mut dyn_in).is_err());
+  assert_eq!((dyn_in.depth, dyn_in.charged), (0, 32));
 }

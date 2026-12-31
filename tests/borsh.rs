@@ -20,6 +20,8 @@ use karat::{
   web3::{Address, Pubkey},
 };
 
+#[path = "borsh/dynamic.rs"]
+mod dynamic;
 #[path = "borsh/floats.rs"]
 mod floats;
 
