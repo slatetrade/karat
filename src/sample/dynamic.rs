@@ -319,28 +319,26 @@ where
           }
         }
         2 => {
-          if !self.value.is_zero() && self.value.scale() != 0 {
-            if let Ok(cand) = <DynamicDecimal<D, R> as VariableScale>::from_parts(
+          if !self.value.is_zero()
+            && self.value.scale() != 0
+            && let Ok(cand) = <DynamicDecimal<D, R> as VariableScale>::from_parts(
               <DynamicDecimal<D, R> as VariableScale>::as_repr(&self.value).clone(),
               0,
-            ) {
-              if is_simpler(&cand, &self.value) {
-                return Some((2, cand));
-              }
-            }
+            )
+            && is_simpler(&cand, &self.value)
+          {
+            return Some((2, cand));
           }
         }
         _ => {
           let keep = slot - 2;
           let cut = self.digits - keep;
-          if let Ok(cut_i32) = i32::try_from(cut) {
-            if let Some(target_scale) = self.value.scale().checked_sub(cut_i32) {
-              if let Ok(cand) = self.value.rescale(target_scale, RoundingMode::Down) {
-                if is_simpler(&cand, &self.value) {
-                  return Some((slot, cand));
-                }
-              }
-            }
+          if let Ok(cut_i32) = i32::try_from(cut)
+            && let Some(target_scale) = self.value.scale().checked_sub(cut_i32)
+            && let Ok(cand) = self.value.rescale(target_scale, RoundingMode::Down)
+            && is_simpler(&cand, &self.value)
+          {
+            return Some((slot, cand));
           }
         }
       }

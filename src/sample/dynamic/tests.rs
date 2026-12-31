@@ -105,9 +105,9 @@ where
       saw_neg = true;
     } else {
       saw_pos = true;
-      if VariableScale::as_repr(&val) == VariableScale::as_repr(&one_value) {
-        saw_one = true;
-      }
+    }
+    if VariableScale::as_repr(&val.abs()) == VariableScale::as_repr(&one_value) {
+      saw_one = true;
     }
     if val.significant_digits() < val.coefficient_digits() {
       saw_trailing_zero = true;
@@ -159,7 +159,7 @@ fn dynamic_generator_covers_types_and_roundtrips() {
   #[cfg(any(feature = "std", feature = "alloc"))]
   {
     check_dynamic_type::<U76, Int<U256, Box<[u64; 4]>>>(draws, dist);
-    check_dynamic_type::<U4096, crate::Growing>(if cfg!(miri) { 8 } else { 256 }, dist);
+    check_dynamic_type::<U4096, crate::Growing>(if cfg!(miri) { 8 } else { 768 }, dist);
     let _g: GrowingDecimal<U4096> = dynamic_decimal(&mut ZeroSource);
   }
 }
@@ -173,6 +173,7 @@ fn scaled_scale_bounds_and_zero_source() {
   let mut rng = SplitMix(0x55aa_55aa_1122_3344);
   let mut saw_base = false;
   let mut saw_ext = false;
+  let mut saw_capped_nonzero = false;
   let n = if cfg!(miri) { 32 } else { 512 };
   for _ in 0..n {
     let s = scaled_scale(4, &mut rng);
@@ -182,11 +183,12 @@ fn scaled_scale_bounds_and_zero_source() {
     } else {
       saw_ext = true;
     }
-    let capped = scaled_scale(u16::MAX as u32 - 2, &mut rng);
-    assert!(capped <= u16::MAX);
+    if scaled_scale(u16::MAX as u32 - 2, &mut rng) > 0 {
+      saw_capped_nonzero = true;
+    }
   }
   if !cfg!(miri) {
-    assert!(saw_base && saw_ext);
+    assert!(saw_base && saw_ext && saw_capped_nonzero);
   }
 }
 
