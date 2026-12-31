@@ -1,5 +1,9 @@
-//! `proptest` support: [`Arbitrary`] for [`Decimal`], [`Float`], [`RoundingMode`], [`FixedBytes`],
-//! and [`FixedHash`], together with their strategies and value trees.
+//! `proptest` support: [`Arbitrary`] for [`Decimal`], [`Scaled`](crate::Scaled),
+//! [`DynamicDecimal`](crate::DynamicDecimal) (including `GrowingDecimal`), [`Rounded`], [`Float`],
+//! [`RoundingMode`], [`Uint`](crate::Uint), [`Int`](crate::Int),
+//! [`NonZeroUint`](crate::NonZeroUint), [`NonZeroInt`](crate::NonZeroInt),
+//! [`FixedBits`](crate::FixedBits), [`FixedBytes`], [`FixedHash`], [`Wrapping`](crate::Wrapping),
+//! and [`Saturating`](crate::Saturating), together with their strategies and value trees.
 //!
 //! `any::<Decimal<I, F, R>>()` returns a [`DecimalStrategy`], which draws values from the runner's
 //! random number generator as the [crate documentation](crate#arbitrary-proptest-and-quickcheck)
@@ -7,17 +11,30 @@
 //! zero, then the magnitude of a negative value, then the value truncated toward zero to its first
 //! digit, its first two digits, and so on, and continues from the first candidate that fails.
 //! Shrinking stops at a failing value none of whose candidates fail, which is not necessarily the
-//! smallest failing value. `any::<RoundingMode>()` chooses a mode uniformly and shrinks toward
-//! [`Down`](RoundingMode::Down).
+//! smallest failing value. `Scaled` shrinks its inner decimal first and then its displayed scale
+//! toward zero; `DynamicDecimal` and `GrowingDecimal` draw digits and scales as the crate
+//! documentation describes and shrink toward zero at scale 0, positive magnitude, scale 0, and
+//! shorter prefixes with lowered scales. `any::<RoundingMode>()` chooses a mode uniformly and
+//! shrinks toward [`Down`](RoundingMode::Down).
+//!
+//! `any::<Uint<B, R>>()` and `any::<Int<B, R>>()` return [`UintStrategy`] and [`IntStrategy`],
+//! drawing edge values (1/8), word-patterned values above 64 bits (1/8), and uniform bit-length
+//! values otherwise. [`UintValueTree`] and [`IntValueTree`] shrink by binary search toward zero
+//! (by magnitude for `Int`, preserving sign, without overflowing at `MIN`, `MAX`, or one bit).
+//! [`NonZeroUint`](crate::NonZeroUint) and [`NonZeroInt`](crate::NonZeroInt) draw the same values
+//! with zero mapped to `1` (`-1` at one signed bit) and binary-search toward `1` (or `-1`), while
+//! [`Wrapping`](crate::Wrapping) and [`Saturating`](crate::Saturating) delegate to their inner
+//! type.
 //!
 //! `any::<Float<E, M, C, R>>()` returns a [`FloatStrategy`], whose [`FloatValueTree`] shrinks a
 //! failing float toward zero, and a number toward few significant bits and toward one, and does not
 //! try a value again that has passed.
 //!
-//! `any::<FixedBytes<B, R>>()` and `any::<FixedHash<B, R>>()` return [`FixedBytesStrategy`] and
-//! [`FixedHashStrategy`], drawing structured boundary values with probability 1/8 and uniform
-//! canonical bytes with probability 7/8. [`FixedBytesValueTree`] and [`FixedHashValueTree`] shrink
-//! failing values by clearing trailing non-zero bytes and bits toward zero.
+//! `any::<FixedBits<B, R>>()`, `any::<FixedBytes<B, R>>()`, and `any::<FixedHash<B, R>>()` return
+//! [`FixedBitsStrategy`], [`FixedBytesStrategy`], and [`FixedHashStrategy`], drawing structured
+//! boundary values with probability 1/8 and uniform canonical bits/bytes with probability 7/8.
+//! [`FixedBitsValueTree`], [`FixedBytesValueTree`], and [`FixedHashValueTree`] shrink failing
+//! values by clearing trailing non-zero bytes and bits toward zero.
 //!
 //! The feature enables the `std` feature of `proptest`.
 
@@ -36,6 +53,12 @@ use crate::{
   float::{self, sample::Search},
   layout::{Layout, Storage, Token},
   sample::{self, BytesMarker, Chain, DecimalMarker, MODES, Source, bytes_shrink_candidate},
+};
+
+mod integer;
+
+pub use integer::{
+  FixedBitsStrategy, FixedBitsValueTree, IntStrategy, IntValueTree, UintStrategy, UintValueTree,
 };
 
 /// The strategy of [`Decimal<I, F, R>`](Decimal), which `any::<Decimal<I, F, R>>()` returns.
@@ -85,9 +108,9 @@ where
 /// A source that draws from a runner through integer range strategies, whose interface is stable
 /// across `proptest` 1.x, unlike the random number generator traits beneath them. It keeps the
 /// first reason that drawing reports, which the strategy returns instead of a tree.
-struct Runner<'a> {
-  runner: &'a mut TestRunner,
-  reason: Option<Reason>,
+pub(super) struct Runner<'a> {
+  pub(super) runner: &'a mut TestRunner,
+  pub(super) reason: Option<Reason>,
 }
 
 impl Source for Runner<'_> {
