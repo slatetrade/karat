@@ -3883,596 +3883,803 @@ macro_rules! limb_layer {
       overflow
     }
 
-    /// Returns `true` if `mode` rounds a quotient one step away from zero, given the magnitudes of
-    /// the quotient and the remainder of a division rounded toward zero and of the divisor, and
-    /// whether the dividend is negative. Requires `remainder < divisor`.
-    pub(crate) const fn rounds_away<const N: usize>(
-      quotient: &[Limb; N],
-      remainder: &[Limb; N],
-      divisor: &[Limb; N],
-      negative: bool,
-      mode: RoundingMode,
-    ) -> bool {
-      // `remainder < divisor`, so nothing borrows.
-      let (rest, _) = overflowing_sub(divisor, remainder);
-      rounding::increments(
-        mode,
-        negative,
-        is_zero(remainder),
-        cmp(remainder, &rest),
-        quotient[0] % 2 == 1,
-        matches!(mode, RoundingMode::Up05) && div_rem_limb(quotient, 5).1 == 0,
-      )
-    }
-
-    /// `value / divisor` rounded to an integer with `mode`, the remainder of the division rounded
-    /// toward zero, and whether `mode` rounded the quotient away from zero. Requires
-    /// `divisor != 0`.
-    pub(crate) const fn round_div<const N: usize>(
-      value: &[Limb; N],
-      divisor: &[Limb; N],
-      mode: RoundingMode,
-    ) -> ([Limb; N], [Limb; N], bool) {
-      let (quotient, remainder) = div_rem(value, divisor);
-      let away = rounds_away(&quotient, &remainder, divisor, false, mode);
-      // Rounding away needs a nonzero remainder, so the divisor is at least 2 and the quotient at
-      // most half of `value`: adding one does not overflow.
-      let rounded = if away {
-        overflowing_add(&quotient, &one()).0
+    /// For a truncated product the kernel needs at most 4N limbs. A split
+    /// result needs at most 2N for a contiguous product and 3N scratch.
+    /// Each negative input adds at most N to either layout.
+    const fn direct_mul_bound(n: usize, wide: bool, signed: bool) -> usize {
+      if n < THRESHOLDS.karatsuba {
+        return 0;
+      }
+      let product = if wide {
+        n.saturating_mul(2).saturating_add(product_bound(n, THRESHOLDS))
       } else {
-        quotient
+        overflowing_mul_bound(n, THRESHOLDS)
       };
-      (rounded, remainder, away)
+      product.saturating_add(if signed { n.saturating_mul(2) } else { 0 })
     }
 
-    /// Writes the decimal digits of `value` to the end of `buf`, without leading zeros (zero is a
-    /// single `0`), and returns the index of the first digit. Requires `buf` to hold every digit
-    /// of `value`, which `DIGITS_PER_LIMB * N` bytes do.
-    pub(crate) const fn write_digits_into<const N: usize>(
-      value: &[Limb; N],
-      buf: &mut [u8],
+    const fn direct_mul_arrays(n: usize, wide: bool, signed: bool) -> usize {
+      if n < THRESHOLDS.karatsuba { 0 } else { 4 + wide as usize + 2 * signed as usize }
+    }
+
+    const fn direct_mul_need(
+      a: MagSlice<'_, true>, b: MagSlice<'_, true>, n: usize, wide: bool,
     ) -> usize {
-      write_digits_owned(*value, buf)
-    }
-
-    const fn write_digits_owned<const N: usize>(mut value: [Limb; N], buf: &mut [u8]) -> usize {
-      let mut start = buf.len();
-      let (d, shift, v) = POW10_RECIPROCALS[MAX_STEP as usize - 1];
-      let mut len = significant_limbs(&value);
-      // Two significant limbs exceed TEN_POW, so every remainder here
-      // has a nonzero quotient above it and needs all MAX_STEP places.
-      while len > 1 {
-        let (quotient, chunk) = div_rem_limb_by(&value, len, d, shift, v);
-        value = quotient;
-        len = significant_limbs(&value);
-        let mut first = $crate::int::$limb::write_digits(chunk, buf.split_at_mut(start).0);
-        start -= MAX_STEP as usize;
-        while first > start {
-          first -= 1;
-          buf[first] = b'0';
-        }
+      let (la, lb) = (a.len(), b.len());
+      if smaller(la, lb) < THRESHOLDS.karatsuba {
+        return 0;
       }
-      let top = if len == 0 { 0 } else { value[0] };
-      $crate::int::$limb::write_digits(top, buf.split_at_mut(start).0)
+      let sum = la.saturating_add(lb);
+      let full = !wide && sum > n.saturating_add(1);
+      let kernel = if wide {
+        let extra = if sum > n { sum } else { 0 };
+        extra.saturating_add(multiply_need(la, lb, THRESHOLDS))
+      } else {
+        overflowing_mul_need(la, lb, n, THRESHOLDS)
+      };
+      kernel.saturating_add(product_copy_len(a, full, n))
+        .saturating_add(product_copy_len(b, full, n))
     }
 
-    /// `value * scale + chunk`. Requires a representable result.
-    const fn append<const N: usize>(value: &[Limb; N], scale: Limb, chunk: Limb) -> [Limb; N] {
-      let (appended, carry) = mul_add_limb(value, scale, chunk);
-      debug_assert!(carry == 0, "appending digits overflowed");
-      appended
-    }
-
-    /// Appends the ASCII digits in `bytes[start..end]` to `value`, computing `value * 10 + d` for
-    /// each digit `d` and skipping every other byte, such as the separators `_` and `.`. Requires a
-    /// representable result.
-    pub(crate) const fn push_digits<const N: usize>(
-      value: &[Limb; N],
-      bytes: &[u8],
-      start: usize,
-      end: usize,
-    ) -> [Limb; N] {
-      let mut value = *value;
-      // Gathers up to `MAX_STEP` digits in a limb and appends them with one multi-limb
-      // multiplication. Each intermediate value is a prefix of the result, so it is representable
-      // as well.
-      let mut chunk: Limb = 0;
-      let mut scale: Limb = 1;
-      let mut i = start;
-      while i < end {
-        if const { Limb::BITS >= 64 }
-          && scale <= const { (TEN_POW as u128 / 100_000_000) as Limb }
-          && end - i >= 8
-          && let Some(group) = input::decimal_eight_at(bytes, i)
-        {
-          chunk = chunk * (100_000_000u32 as Limb) + group as Limb;
-          scale *= 100_000_000u32 as Limb;
-          i += 8;
+    /// Both outputs must be zeroed. Recursive calls overwrite only their live prefixes.
+    const fn direct_mul_in<const N: usize>(
+      low: &mut [Limb; N], high: Option<&mut [Limb; N]>,
+      raw: (&[Limb; N], &[Limb; N]), a: MagSlice<'_, true>, b: MagSlice<'_, true>,
+      work: &mut [Limb],
+    ) -> bool {
+      debug_assert!(work.len() >= direct_mul_need(a, b, N, high.is_some()));
+      let (la, lb) = (a.len(), b.len());
+      let sum = la + lb;
+      let full = high.is_none() && sum > N + 1;
+      let (ac, rest) = work.split_at_mut(product_copy_len(a, full, N));
+      let (bc, rest) = rest.split_at_mut(product_copy_len(b, full, N));
+      let ap = product_operand(raw.0, a, ac);
+      let bp = product_operand(raw.1, b, bc);
+      if let Some(hi) = high {
+        let (x, y) = (ap.split_at(la).0, bp.split_at(lb).0);
+        if sum <= N {
+          multiply(low.split_at_mut(sum).0, x, y, rest, THRESHOLDS);
         } else {
-          let byte = bytes[i];
-          i += 1;
-          if !byte.is_ascii_digit() {
-            continue;
-          }
-          chunk = chunk * 10 + (byte - b'0') as Limb;
-          scale *= 10;
+          let (product, scratch) = rest.split_at_mut(sum);
+          multiply(product, x, y, scratch, THRESHOLDS);
+          copy_limbs(low, product.split_at(N).0);
+          copy_limbs(hi.split_at_mut(sum - N).0, product.split_at(N).1);
         }
-        if scale == TEN_POW {
-          value = append(&value, scale, chunk);
-          chunk = 0;
-          scale = 1;
+        false
+      } else {
+        overflowing_mul_in_into(low, ap, bp, la, lb, rest, THRESHOLDS)
+      }
+    }
+
+    #[cfg(not(target_pointer_width = "16"))]
+    #[inline(never)]
+    const fn mul_arrays_into<const N: usize, const K: usize>(
+      low: &mut [Limb; N], high: Option<&mut [Limb; N]>,
+      raw: (&[Limb; N], &[Limb; N]), a: MagSlice<'_, true>, b: MagSlice<'_, true>,
+    ) -> bool {
+      let mut buf = [[0; N]; K];
+      direct_mul_in(low, high, raw, a, b, buf.as_flattened_mut())
+    }
+
+    #[inline(never)]
+    const fn mul_local_into<const N: usize>(
+      low: &mut [Limb; N], high: Option<&mut [Limb; N]>,
+      raw: (&[Limb; N], &[Limb; N]), a: MagSlice<'_, true>, b: MagSlice<'_, true>,
+    ) -> bool {
+      direct_mul_in(low, high, raw, a, b, &mut [0; PRODUCT_LIMBS])
+    }
+
+    /// The caller zeroes the destinations before either the rows or the recursive kernel.
+    #[inline]
+    const fn mul_on_stack<const N: usize, const K: usize>(
+      low: &mut [Limb; N], high: Option<&mut [Limb; N]>,
+      raw: (&[Limb; N], &[Limb; N]), a: MagSlice<'_, true>, b: MagSlice<'_, true>,
+    ) -> bool {
+      if const { N < THRESHOLDS.karatsuba } || smaller(a.len(), b.len()) < THRESHOLDS.karatsuba {
+        return magnitude_rows(low, high, a, b);
+      }
+      if const { cfg!(target_pointer_width = "16") || K.saturating_mul(N) > PRODUCT_LIMBS } {
+        let need = direct_mul_need(a, b, N, high.is_some());
+        if need <= PRODUCT_LIMBS {
+          return mul_local_into(low, high, raw, a, b);
         }
       }
-      append(&value, scale, chunk)
+      #[cfg(not(target_pointer_width = "16"))]
+      if const {
+        arrays_fit_object(K, N)
+          && K.saturating_mul(N).saturating_mul(LIMB_BYTES) <= $crate::TABLE_BUDGET
+      } {
+        return mul_arrays_into::<N, K>(low, high, raw, a, b);
+      }
+      magnitude_rows(low, high, a, b)
     }
 
-    /// `value * scale + add` modulo `2^(B * N)`, and what carried out of the top limb, which is
-    /// below `2^64`.
-    const fn mul_add_chunk<const N: usize>(
-      value: &[Limb; N],
-      scale: u64,
-      add: u64,
-    ) -> ([Limb; N], u64) {
-      // A limb of 128 bits holds the factor and the addend.
-      if Limb::BITS > 64 {
-        let (product, carry) = mul_add_limb(value, scale as Limb, add as Limb);
-        return (product, carry as u64);
-      }
-      let mut product = [0; N];
-      let mut carry = add;
-      let mut i = 0;
-      while i < N {
-        // At most `(2^B - 1) * (2^64 - 1) + 2^64 - 1 < 2^B * 2^64`, so it fits in a `u128`, and
-        // the bits above the limb fit in a `u64`.
-        let wide = value[i] as u128 * scale as u128 + carry as u128;
-        product[i] = wide as Limb;
-        // The shift by the 128 bits of the widest limb would overflow; that limb returned above.
-        carry = match wide.checked_shr(Limb::BITS) {
-          Some(high) => high as u64,
-          None => 0,
-        };
-        i += 1;
-      }
-      (product, carry)
-    }
-
-    /// `value * scale + chunk` if it is at most `2^limit - 1`, or `2^limit` if `power`, and `None`
-    /// otherwise. Requires `limit <= B * N`, and `limit < B * N` if `power`.
-    pub(crate) const fn append_chunk<const N: usize>(
-      value: &[Limb; N],
-      scale: u64,
-      chunk: u64,
-      limit: u32,
-      power: bool,
-    ) -> Option<[Limb; N]> {
-      match mul_add_chunk(value, scale, chunk) {
-        (next, 0) if fits_bits(&next, limit) || (power && eq(&next, &pow2(limit))) => Some(next),
-        _ => None,
-      }
-    }
-
-    /// Parses `digits`, the digits of `radix` without a sign, and `_` separators if `UNDERSCORES`,
-    /// as a magnitude of at most `2^limit - 1`, or of at most `2^limit` if `power`, with the errors
-    /// of the native `from_str_radix` from the left: a byte that is not a digit of `radix` is
-    /// `InvalidDigit`, unless the digits before it already exceed the limit, which is
-    /// `PosOverflow`, or `NegOverflow` if `negative`. No digits are zero. Requires
-    /// `2 <= radix <= 36` and `limit <= B * N`, and `limit < B * N` if `power`.
     #[inline]
-    pub(crate) const fn parse_magnitude<const N: usize, const UNDERSCORES: bool>(
-      digits: &[u8],
-      radix: u32,
-      limit: u32,
-      power: bool,
-      negative: bool,
-    ) -> Result<[Limb; N], ParseIntError> {
-      let src = input::Input::text(digits, radix, UNDERSCORES);
-      let bound = input::Limit {
-        exponent: limit,
-        inclusive: power,
-        negative,
-      };
-      read_inline(src, bound, None)
-    }
-
-    /// Parses `src`, an optional `+` and the digits of `radix`, as a value of `bits` bits, with the
-    /// errors of the native `from_str_radix`: `Empty` for no bytes, `InvalidDigit` for a lone sign,
-    /// and those of [`parse_magnitude`] for the digits. A `-` is a byte that is not a digit, as for
-    /// the native unsigned integers. Requires `2 <= radix <= 36` and `bits <= B * N`.
-    #[inline]
-    pub(crate) const fn from_str_radix_bits<const N: usize>(
-      src: &[u8],
-      radix: u32,
-      bits: u32,
-    ) -> Result<[Limb; N], ParseIntError> {
-      let (input, _) = match input::Input::string(src, radix, bits, false) {
-        Ok(parts) => parts,
-        Err(e) => return Err(e),
-      };
-      parse_magnitude::<N, false>(input.bytes, radix, bits, false, false)
-    }
-
-    /// The integer whose digits in `radix`, a byte each, are `digits`, most significant first if
-    /// `big_endian` and least significant first otherwise, as a value of `bits` bits, or `None` if
-    /// a digit is not below `radix` or the value is `2^bits` or more. No digits are zero. Requires
-    /// `2 <= radix <= 256` and `bits <= B * N`.
-    #[inline]
-    pub(crate) const fn checked_read_digits<const N: usize>(
-      digits: &[u8],
-      big_endian: bool,
-      radix: u32,
-      bits: u32,
-    ) -> Option<[Limb; N]> {
-      if const { N <= (1024 / Limb::BITS) as usize } && big_endian && radix == 10 {
-        return fixed_decimal_be(digits, bits);
+    fn direct_mul<const N: usize, const WIDE: bool, const SIGNED: bool>(
+      low: &mut [Limb; N], mut high: Option<&mut [Limb; N]>,
+      raw: (&[Limb; N], &[Limb; N]), a: MagSlice<'_, true>, b: MagSlice<'_, true>, place: Work,
+    ) -> bool {
+      const {
+        let capacity = direct_mul_arrays(N, WIDE, SIGNED).saturating_mul(N);
+        assert!(direct_mul_bound(N, WIDE, SIGNED) <= capacity);
       }
-      let src = input::Input::raw(digits, radix, big_endian);
-      match read_inline(src, input::Limit::new(bits, false, false), None) {
-        Ok(x) => Some(x),
-        Err(_) => None,
+      debug_assert!(WIDE == high.is_some());
+      clear(low);
+      if let Some(ref mut hi) = high {
+        clear(&mut hi[..]);
       }
-    }
-
-    /// Returns `true` if `value < 2^bits`: every bit at index `bits` or above is zero.
-    pub(crate) const fn fits_bits<const N: usize>(value: &[Limb; N], bits: u32) -> bool {
-      let mut i = (bits / Limb::BITS) as usize;
-      if i >= N {
-        return true;
-      }
-      // In the limb at index `bits / B`, only the bits below index `bits` may be set, and in the
-      // limbs above it, none.
-      if value[i] >> (bits % Limb::BITS) != 0 {
+      if a.is_zero() || b.is_zero() {
         return false;
       }
-      i += 1;
-      while i < N {
-        if value[i] != 0 {
-          return false;
-        }
-        i += 1;
-      }
-      true
-    }
-
-    /// `2^bits - 1`, the largest value of `bits` bits. Requires `bits <= B * N`.
-    pub(crate) const fn max_of_bits<const N: usize>(bits: u32) -> [Limb; N] {
-      let mut max = [0; N];
-      let full = (bits / Limb::BITS) as usize;
-      let mut i = 0;
-      while i < full {
-        max[i] = Limb::MAX;
-        i += 1;
-      }
-      if full < N {
-        // The shift is below `B`, so it does not overflow, and a shift of zero leaves the
-        // limb zero.
-        max[full] = (1 << (bits % Limb::BITS)) - 1;
-      }
-      max
-    }
-
-    /// `value` modulo `2^bits`: every bit at index `bits` or above cleared. Requires
-    /// `bits <= B * N`.
-    pub(crate) const fn zero_extend<const N: usize>(value: &[Limb; N], bits: u32) -> [Limb; N] {
-      let mut extended = *value;
-      let mut i = (bits / Limb::BITS) as usize;
-      if i < N {
-        // The shift is below `B`, so it does not overflow, and a shift of zero clears the limb.
-        extended[i] &= (1 << (bits % Limb::BITS)) - 1;
-        i += 1;
-        while i < N {
-          extended[i] = 0;
-          i += 1;
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if place.is_heap() && const { spills(direct_mul_arrays(N, WIDE, SIGNED), N) }
+        && smaller(a.len(), b.len()) >= THRESHOLDS.karatsuba
+      {
+        let need = direct_mul_need(a, b, N, WIDE);
+        if fits_allocation(need, isize::MAX as usize) {
+          return with_work(need, |work| direct_mul_in(low, high, raw, a, b, work));
         }
       }
-      extended
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = place;
+      if WIDE {
+        if SIGNED {
+          mul_on_stack::<N, 7>(low, high, raw, a, b)
+        } else {
+          mul_on_stack::<N, 5>(low, high, raw, a, b)
+        }
+      } else {
+        debug_assert!(SIGNED);
+        mul_on_stack::<N, 6>(low, high, raw, a, b)
+      }
     }
 
-    /// `lhs + rhs` modulo `2^bits`, and whether the sum is `2^bits` or more. Requires
-    /// `bits <= B * N` and both values below `2^bits`.
-    pub(crate) const fn overflowing_add_bits<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-    ) -> ([Limb; N], bool) {
-      let (raw, carry) = overflowing_add(lhs, rhs);
-      (zero_extend(&raw, bits), carry || !fits_bits(&raw, bits))
-    }
-
-    /// `lhs - rhs` modulo `2^bits`, and whether `rhs > lhs`. Requires `bits <= B * N` and both
-    /// values below `2^bits`.
-    pub(crate) const fn overflowing_sub_bits<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-    ) -> ([Limb; N], bool) {
-      let (raw, borrow) = overflowing_sub(lhs, rhs);
-      (zero_extend(&raw, bits), borrow || !fits_bits(&raw, bits))
-    }
-
-    /// `lhs * rhs` modulo `2^bits`, and whether the product is `2^bits` or more. Requires
-    /// `bits <= B * N` and both values below `2^bits`.
-    pub(crate) const fn overflowing_mul_bits<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-    ) -> ([Limb; N], bool) {
-      let (raw, overflow) = overflowing_mul(lhs, rhs);
-      (zero_extend(&raw, bits), overflow || !fits_bits(&raw, bits))
-    }
-
-    /// `lhs * rhs` modulo `2^bits`, and whether the product is `2^bits` or more, placing working
-    /// space according to `place`. Requires `bits <= B * N` and both values below `2^bits`.
-    pub(crate) fn overflowing_mul_bits_at<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-      place: Work,
-    ) -> ([Limb; N], bool) {
-      let (raw, overflow) = overflowing_mul_at(lhs, rhs, place);
-      (zero_extend(&raw, bits), overflow || !fits_bits(&raw, bits))
-    }
-
-    /// `lhs * rhs` modulo `2^bits`, and whether the product is `2^bits` or more, as a step of a
-    /// fold of products whose steps share `work`, as `overflowing_mul_in_fold` computes it.
-    /// Requires `bits <= B * N` and both values below `2^bits`.
-    pub(crate) fn overflowing_mul_bits_in_fold<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-      place: Work,
-      work: &mut ProductWork,
-    ) -> ([Limb; N], bool) {
-      let (raw, overflow) = overflowing_mul_in_fold(lhs, rhs, place, work);
-      (zero_extend(&raw, bits), overflow || !fits_bits(&raw, bits))
-    }
-
-    /// The limbs of a storage from which the checked products and powers of both layers ask the bit
-    /// lengths of their operands before they multiply: in a shorter storage the product costs less
-    /// than the question.
-    pub(crate) const LENGTHS_FROM: usize = 9;
-
-    /// Returns `true` if the bit lengths of `lhs` and `rhs` prove their product to be `2^bits` or
-    /// more, as they do for nearly every product that is: the product of values of `a` and `b` bits
-    /// is `2^(a + b - 2)` or more. Below `LENGTHS_FROM` limbs, `false`. Requires both values below
-    /// `2^bits`, so that a zero operand proves nothing, and `la` and `lb` to be their significant
-    /// limbs.
-    const fn mul_overflows_by_length<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      la: usize,
-      lb: usize,
-      bits: u32,
+    /// Convert a truncated magnitude in place. A nonzero signed result must
+    /// keep the requested sign, including the one representable negative minimum.
+    const fn finish_product<const N: usize, const SIGNED: bool>(
+      out: &mut [Limb; N], carried: bool, negative: bool, bits: u32, saturate: bool,
     ) -> bool {
-      N >= LENGTHS_FROM && significant_bits(lhs, la) + significant_bits(rhs, lb) >= bits as u64 + 2
-    }
-
-    /// `lhs * rhs` if it is below `2^bits`, or `None` otherwise, without a product where the bit
-    /// lengths of the operands prove the overflow. Requires `bits <= B * N` and both values below
-    /// `2^bits`.
-    pub(crate) const fn checked_mul_bits<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-    ) -> Option<[Limb; N]> {
-      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
-      if mul_overflows_by_length(lhs, rhs, la, lb, bits) {
-        return None;
+      if negative {
+        negate_in_place(out);
       }
-      let mut product = [0; N];
-      let overflow = overflowing_mul_into(&mut product, lhs, rhs, la, lb);
-      if overflow || !fits_bits(&product, bits) {
-        None
+      let overflow = carried || if SIGNED {
+        !limbs_fit_bits(out, bits, true)
+          || (limbs_fill(out, true) != 0) != negative && !is_zero(out)
       } else {
-        Some(product)
-      }
-    }
-
-    /// `lhs * rhs` if it is below `2^bits`, or `None` otherwise, placing working space according to
-    /// `place`: none where the bit lengths of the operands prove the overflow. Requires
-    /// `bits <= B * N` and both values below `2^bits`.
-    pub(crate) fn checked_mul_bits_at<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-      place: Work,
-    ) -> Option<[Limb; N]> {
-      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
-      if mul_overflows_by_length(lhs, rhs, la, lb, bits) {
-        return None;
-      }
-      let (product, overflow) = overflowing_mul_sized_at(lhs, rhs, la, lb, place);
-      if overflow || !fits_bits(&product, bits) {
-        None
-      } else {
-        Some(product)
-      }
-    }
-
-    /// `lhs * rhs` if it is below `2^bits`, or `None` otherwise, as a step of a fold of products
-    /// whose steps share `work`, as `overflowing_mul_in_fold` computes it: a step takes no block
-    /// where the bit lengths of the operands prove its overflow. Requires `bits <= B * N` and both
-    /// values below `2^bits`.
-    pub(crate) fn checked_mul_bits_in_fold<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-      place: Work,
-      work: &mut ProductWork,
-    ) -> Option<[Limb; N]> {
-      let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
-      if mul_overflows_by_length(lhs, rhs, la, lb, bits) {
-        return None;
-      }
-      let (product, overflow) = overflowing_mul_sized_in_fold(lhs, rhs, la, lb, place, work);
-      if overflow || !fits_bits(&product, bits) {
-        None
-      } else {
-        Some(product)
-      }
-    }
-
-    /// `-value` modulo `2^bits`, and whether `value` is not zero. Requires `bits <= B * N` and
-    /// `value` below `2^bits`.
-    pub(crate) const fn overflowing_neg_bits<const N: usize>(
-      value: &[Limb; N],
-      bits: u32,
-    ) -> ([Limb; N], bool) {
-      let (raw, borrow) = overflowing_sub(&[0; N], value);
-      (zero_extend(&raw, bits), borrow || !fits_bits(&raw, bits))
-    }
-
-    /// `lhs + rhs + carry` modulo `2^bits`, and whether the sum is `2^bits` or more. Requires
-    /// `bits <= B * N` and both values below `2^bits`.
-    pub(crate) const fn carrying_add_bits<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      carry: bool,
-      bits: u32,
-    ) -> ([Limb; N], bool) {
-      let (sum, overflow) = overflowing_add_bits(lhs, rhs, bits);
-      if carry {
-        // Adding one subtracts `2^bits - 1`, which is `-1` modulo `2^bits`, and overflows exactly
-        // when the sum is `2^bits - 1`, which is when the subtraction does not borrow. At zero
-        // bits, which hold no one, a carry always overflows.
-        let (sum, borrow) = overflowing_sub_bits(&sum, &max_of_bits(bits), bits);
-        (sum, overflow || !borrow)
-      } else {
-        (sum, overflow)
-      }
-    }
-
-    /// `lhs - rhs - borrow` modulo `2^bits`, and whether the difference is negative. Requires
-    /// `bits <= B * N` and both values below `2^bits`.
-    pub(crate) const fn borrowing_sub_bits<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      borrow: bool,
-      bits: u32,
-    ) -> ([Limb; N], bool) {
-      let (difference, overflow) = overflowing_sub_bits(lhs, rhs, bits);
-      if borrow {
-        // Subtracting one adds `2^bits - 1`, which is `-1` modulo `2^bits`, and overflows exactly
-        // when the difference is zero, which is when the addition does not carry. At zero bits,
-        // which hold no one, a borrow always overflows.
-        let (difference, carry) = overflowing_add_bits(&difference, &max_of_bits(bits), bits);
-        (difference, overflow || !carry)
-      } else {
-        (difference, overflow)
-      }
-    }
-
-    /// `lhs + rhs` modulo `2^bits`, with `rhs` read in two's complement, and where the exact sum
-    /// lies relative to `0..2^bits`: `Less` if negative, `Equal` if below `2^bits`, and `Greater`
-    /// if `2^bits` or more. Requires `bits <= B * N`, `lhs < 2^bits`, and `rhs` within the signed
-    /// range of `bits` bits.
-    pub(crate) const fn add_signed_bits<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-    ) -> ([Limb; N], Ordering) {
-      let (raw, carry) = overflowing_add(lhs, rhs);
-      // The limbs of a negative `rhs` read as `2^(B * N)` more than it, and a carry leaves as much
-      // out of `raw`: with one of the two alone the exact sum is not `raw`, but `2^(B * N)` less or
-      // more.
-      let order = match (limbs_fill(rhs, true) != 0, carry) {
-        (true, false) => Ordering::Less,
-        (false, true) => Ordering::Greater,
-        _ if fits_bits(&raw, bits) => Ordering::Equal,
-        _ => Ordering::Greater,
+        !fits_bits(out, bits)
       };
-      (zero_extend(&raw, bits), order)
-    }
-
-    /// `lhs - rhs` modulo `2^bits`, with `rhs` read in two's complement, and where the exact
-    /// difference lies relative to `0..2^bits`, as [`add_signed_bits`] reports the sum. Requires
-    /// `bits <= B * N`, `lhs < 2^bits`, and `rhs` within the signed range of `bits` bits.
-    pub(crate) const fn sub_signed_bits<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-    ) -> ([Limb; N], Ordering) {
-      let (raw, borrow) = overflowing_sub(lhs, rhs);
-      // As in `add_signed_bits`, the other way around: `raw` is `2^(B * N)` more than the exact
-      // difference where the subtraction borrows, and as much less where `rhs` is negative.
-      let order = match (limbs_fill(rhs, true) != 0, borrow) {
-        (false, true) => Ordering::Less,
-        (true, false) => Ordering::Greater,
-        _ if fits_bits(&raw, bits) => Ordering::Equal,
-        _ => Ordering::Greater,
-      };
-      (zero_extend(&raw, bits), order)
-    }
-
-    /// `lhs - rhs` as a two's complement integer of `bits` bits, sign-extended to `N` limbs, or
-    /// `None` if it is outside the signed range of `bits` bits. Requires `bits <= B * N` and both
-    /// values below `2^bits`.
-    pub(crate) const fn checked_signed_diff_bits<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-    ) -> Option<[Limb; N]> {
-      let (difference, borrow) = overflowing_sub(lhs, rhs);
-      // The exact difference is above `-2^bits`, below `2^bits`, and negative if it borrows. It is
-      // within the signed range exactly when bit `bits - 1` is its sign, and the limbs then hold it
-      // sign-extended.
-      if bit(&difference, bits.wrapping_sub(1), bits) == borrow {
-        Some(difference)
+      if saturate && overflow {
+        bound_into(out, bits, SIGNED, !negative);
       } else {
-        None
+        extend_assign(out, bits, SIGNED);
       }
+      overflow
     }
 
-    /// The limb at `index` of the `2 * N` limbs `low` and `high`, the low ones first, or zero
-    /// beyond them.
+    /// Total products only. A saturation proved by the lengths takes no scratch.
     #[inline]
-    const fn pair_limb<const N: usize>(low: &[Limb; N], high: &[Limb; N], index: usize) -> Limb {
-      if index < N {
-        low[index]
-      } else if index - N < N {
-        high[index - N]
+    pub(crate) fn product_into_at<const N: usize, const SIGNED: bool>(
+      out: &mut [Limb; N], lhs: &[Limb; N], rhs: &[Limb; N], bits: u32,
+      saturate: bool, place: Work,
+    ) -> bool {
+      let a = operand_view(lhs, SIGNED);
+      let b = operand_view(rhs, SIGNED);
+      let negative = a.neg != b.neg;
+      if saturate && N >= LENGTHS_FROM && !a.is_zero() && !b.is_zero() {
+        let sum = a.bit_length() as u64 + b.bit_length() as u64;
+        // At the negative limit equality is possible only for two powers of two.
+        if sum >= bits as u64 + 2 || (SIGNED && sum > bits as u64
+          && (!negative || a.exponent_of_two().is_none() || b.exponent_of_two().is_none())) {
+          bound_into(out, bits, SIGNED, !negative);
+          return true;
+        }
+      }
+      let carried = if SIGNED {
+        direct_mul::<N, false, true>(out, None, (lhs, rhs), a, b, place)
       } else {
-        0
+        overflowing_mul_sized_into_at::<N, false>(out, lhs, rhs, a.len(), b.len(), place)
+      };
+      finish_product::<N, SIGNED>(out, carried, negative, bits, saturate)
+    }
+
+    /// Copies a computed magnitude region into zeroed `out`, restores sign if `negative`,
+    /// and extends to `bits` bits.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) const fn finish_region_into<const N: usize, const SIGNED: bool>(
+      out: &mut [Limb; N],
+      src: &[Limb],
+      negative: bool,
+      bits: u32,
+    ) {
+      copy_limbs(out.split_at_mut(src.len()).0, src);
+      if negative {
+        negate_in_place(out);
+      }
+      extend_assign(out, bits, SIGNED);
+    }
+
+    /// Decides a checked or forwarded product by operand bit lengths before any result allocation.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) const fn decide_product<const N: usize, const SIGNED: bool>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> $crate::int::ProductDecision {
+      use $crate::int::ProductDecision;
+      let a = operand_view(lhs, SIGNED);
+      let b = operand_view(rhs, SIGNED);
+      if a.is_zero() || b.is_zero() {
+        return ProductDecision::Zero;
+      }
+      let s = a.bit_length() as u64 + b.bit_length() as u64;
+      if !SIGNED {
+        if s <= bits as u64 {
+          ProductDecision::Fits
+        } else if s >= bits as u64 + 2 {
+          ProductDecision::Overflows
+        } else {
+          ProductDecision::Open
+        }
+      } else if s < bits as u64 {
+        ProductDecision::Fits
+      } else if s >= bits as u64 + 2 {
+        ProductDecision::Overflows
+      } else if s == bits as u64 + 1 {
+        if a.neg != b.neg && a.exponent_of_two().is_some() && b.exponent_of_two().is_some() {
+          ProductDecision::Min
+        } else {
+          ProductDecision::Overflows
+        }
+      } else {
+        ProductDecision::Open
       }
     }
 
-    /// The bits of the `2 * N` limbs `low` and `high`, the low ones first, from index `shift` up,
-    /// in `N` limbs. Requires `shift <= B * N`.
-    const fn shift_right_pair<const N: usize>(
-      low: &[Limb; N],
-      high: &[Limb; N],
-      shift: u32,
-    ) -> [Limb; N] {
-      // `shift / B` is at most `N`, which a `usize` holds.
-      let limbs = (shift / Limb::BITS) as usize;
-      let bits = shift % Limb::BITS;
-      let mut shifted = [0; N];
+    const fn magnitude_rows_slice(
+      out: &mut [Limb],
+      a: MagSlice<'_, true>,
+      b: MagSlice<'_, true>,
+    ) -> bool {
+      let n = out.len();
+      let mut overflow = a.len().saturating_add(b.len()) >= n.saturating_add(2);
       let mut i = 0;
-      while i < N {
-        shifted[i] = pair_limb(low, high, i + limbs) >> bits;
-        // The low bits of the limb above, as in `shift_right`.
-        if bits > 0 {
-          shifted[i] |= pair_limb(low, high, i + limbs + 1) << (Limb::BITS - bits);
+      while i < a.len() {
+        let x = a.limb(i);
+        let mut carry = 0;
+        let mut j = 0;
+        while j < b.len() && i + j < n {
+          (out[i + j], carry) = $carrying_mul_add(x, b.limb(j), carry, out[i + j]);
+          j += 1;
+        }
+        if i + j < n {
+          out[i + j] = carry;
+        } else {
+          overflow |= carry != 0;
         }
         i += 1;
       }
-      shifted
+      overflow
     }
 
-    /// The value of the `2 * N` limbs `low` and `high`, the low ones first, split at bit `bits`:
-    /// the value modulo `2^bits`, and the value divided by `2^bits`, rounded down, each in `N`
-    /// limbs. Requires `bits <= B * N` and the value to be below `2^(2 * bits)`, or to have
-    /// `2 * bits` bits in two's complement, whose quotient the second array then holds in two's
-    /// complement. At the full width the limbs are returned as they are, and at zero bits the only
-    /// such value, zero, is split into two zeros.
-    pub(crate) const fn split_bits<const N: usize>(
-      low: &[Limb; N],
-      high: &[Limb; N],
-      bits: u32,
-    ) -> ([Limb; N], [Limb; N]) {
-      // The quotient is read from the pair limb by limb, rather than as `low >> bits` and
-      // `high << (B * N - bits)`: `B * N` can be more than a `u32` holds.
-      (zero_extend(low, bits), shift_right_pair(low, high, bits))
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    const fn open_product_bound(n: usize, signed: bool) -> usize {
+      n.saturating_add(direct_mul_bound(n, false, signed))
     }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    const fn open_product_arrays(n: usize, signed: bool) -> usize {
+      1 + direct_mul_arrays(n, false, signed)
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    const fn open_product_need(a: MagSlice<'_, true>, b: MagSlice<'_, true>, n: usize) -> usize {
+      let (la, lb) = (a.len(), b.len());
+      let rn = smaller(n, la.saturating_add(lb));
+      let kernel = if smaller(la, lb) < THRESHOLDS.karatsuba {
+        0
+      } else if la.saturating_add(lb) <= n {
+        multiply_need(la, lb, THRESHOLDS)
+          .saturating_add(product_copy_len(a, false, n))
+          .saturating_add(product_copy_len(b, false, n))
+      } else {
+        direct_mul_need(a, b, n, false)
+      };
+      rn.saturating_add(kernel)
+    }
+
+    /// Computes an open product in `work` and passes it to `publish`. Requires nonzero operands.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[track_caller]
+    fn open_product_in<const N: usize, const SIGNED: bool, R>(
+      body: OpenProductBody<'_, N, SIGNED>,
+      work: &mut [Limb],
+      publish: impl FnOnce(&[Limb], bool, bool) -> R,
+    ) -> Option<R> {
+      let OpenProductBody {
+        lhs,
+        rhs,
+        a,
+        b,
+        bits,
+        checked,
+      } = body;
+      debug_assert!(
+        !a.is_zero() && !b.is_zero(),
+        "open_product_in requires nonzero operands"
+      );
+      let (la, lb) = (a.len(), b.len());
+      let rn = smaller(N, la + lb);
+      let negative = a.neg != b.neg;
+      let (prod, rest) = work.split_at_mut(rn);
+      let carried = if smaller(la, lb) < THRESHOLDS.karatsuba {
+        magnitude_rows_slice(prod, a, b)
+      } else if la + lb <= N {
+        let (ac, rest) = rest.split_at_mut(product_copy_len(a, false, N));
+        let (bc, scratch) = rest.split_at_mut(product_copy_len(b, false, N));
+        let ap = product_operand(lhs, a, ac);
+        let bp = product_operand(rhs, b, bc);
+        multiply(
+          prod,
+          ap.split_at(la).0,
+          bp.split_at(lb).0,
+          scratch,
+          THRESHOLDS,
+        );
+        false
+      } else {
+        let Some(prod_arr) = prod.first_chunk_mut::<N>() else {
+          unreachable!();
+        };
+        direct_mul_in(prod_arr, None, (lhs, rhs), a, b, rest)
+      };
+      let (overflow, needs_finish) = if let Some(prod_arr) = prod.first_chunk_mut::<N>() {
+        (
+          finish_product::<N, SIGNED>(prod_arr, carried, negative, bits, false),
+          false,
+        )
+      } else {
+        debug_assert!(!carried);
+        let over = if SIGNED {
+          let len = slice_significant(prod);
+          let trimmed = prod.split_at(len).0;
+          let p_bits = slice_bits(trimmed);
+          if negative {
+            p_bits > bits
+              || (p_bits == bits && MagSlice::<false>::plain(trimmed).exponent_of_two().is_none())
+          } else {
+            p_bits >= bits
+          }
+        } else {
+          slice_bits(prod) > bits
+        };
+        (over, negative || over)
+      };
+      if overflow {
+        if checked {
+          return None;
+        }
+        $crate::integer::arithmetic::overflow::forward_mul();
+      }
+      Some(publish(prod, needs_finish, negative))
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    struct OpenProductRegion<const SIGNED: bool>;
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    impl<const N: usize, const SIGNED: bool> Region<N> for OpenProductRegion<SIGNED> {
+      const ARRAYS: usize = open_product_arrays(N, SIGNED);
+      const BOUND: usize = open_product_bound(N, SIGNED);
+      const BUDGETED: bool = <Self as Region<N>>::ARRAYS > 1;
+      const BUDGET_LIMBS: usize = <Self as Region<N>>::ARRAYS.saturating_mul(N);
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline(never)]
+    #[track_caller]
+    fn open_product_single<const N: usize, const SIGNED: bool, R>(
+      a: MagSlice<'_, true>,
+      b: MagSlice<'_, true>,
+      bits: u32,
+      checked: bool,
+      publish: impl FnOnce(&[Limb], bool, bool) -> R,
+    ) -> Option<R> {
+      let mut out = [0; N];
+      let carried = magnitude_rows(&mut out, None, a, b);
+      let negative = a.neg != b.neg;
+      let overflow = finish_product::<N, SIGNED>(&mut out, carried, negative, bits, false);
+      if overflow {
+        if checked {
+          return None;
+        }
+        $crate::integer::arithmetic::overflow::forward_mul();
+      }
+      Some(publish(&out, false, negative))
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    struct OpenProductBody<'a, const N: usize, const SIGNED: bool> {
+      lhs: &'a [Limb; N],
+      rhs: &'a [Limb; N],
+      a: MagSlice<'a, true>,
+      b: MagSlice<'a, true>,
+      bits: u32,
+      checked: bool,
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    impl<const N: usize, const SIGNED: bool, R, P: FnOnce(&[Limb], bool, bool) -> R>
+      RegionBody<P, Option<R>> for OpenProductBody<'_, N, SIGNED>
+    {
+      #[inline]
+      #[track_caller]
+      fn run(self, work: &mut [Limb], _: Thresholds, _: usize, publish: P) -> Option<R> {
+        open_product_in::<N, SIGNED, R>(self, work, publish)
+      }
+    }
+
+    /// Computes an open product (where bit lengths did not decide overflow) inside working space,
+    /// lending the region to `publish` only when accepted or after overflow forwarding returns.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    #[track_caller]
+    pub(crate) fn open_product_at_with<const N: usize, const SIGNED: bool, R>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      checked: bool,
+      place: Work,
+      publish: impl FnOnce(&[Limb], bool, bool) -> R,
+    ) -> Option<R> {
+      let a = operand_view(lhs, SIGNED);
+      let b = operand_view(rhs, SIGNED);
+      match with_region::<N, OpenProductRegion<SIGNED>, _, _, _>(
+        place,
+        publish,
+        |_, _| open_product_need(a, b, N),
+        OpenProductBody::<N, SIGNED> {
+          lhs,
+          rhs,
+          a,
+          b,
+          bits,
+          checked,
+        },
+      ) {
+        Ok(out) => out,
+        Err(publish) => open_product_single::<N, SIGNED, R>(a, b, bits, checked, publish),
+      }
+    }
+
+    /// Multiplies `acc` by `rhs` in place using `work`. Requires nonzero operands.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[track_caller]
+    fn mul_assign_in_work<const N: usize, const SIGNED: bool>(
+      acc: &mut [Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      mode: $crate::int::AssignMode,
+      work: &mut [Limb],
+    ) {
+      let (overflow, rn, needs_finish, negative) = {
+        let a = operand_view(&*acc, SIGNED);
+        let b = operand_view(rhs, SIGNED);
+        debug_assert!(
+          !a.is_zero() && !b.is_zero(),
+          "mul_assign_in_work requires nonzero operands"
+        );
+        let (la, lb) = (a.len(), b.len());
+        let rn = smaller(N, la + lb);
+        let negative = a.neg != b.neg;
+        let (prod, rest) = work.split_at_mut(rn);
+        let carried = if smaller(la, lb) < THRESHOLDS.karatsuba {
+          magnitude_rows_slice(prod, a, b)
+        } else if la + lb <= N {
+          let (ac, rest) = rest.split_at_mut(product_copy_len(a, false, N));
+          let (bc, scratch) = rest.split_at_mut(product_copy_len(b, false, N));
+          let ap = product_operand(&*acc, a, ac);
+          let bp = product_operand(rhs, b, bc);
+          multiply(
+            prod,
+            ap.split_at(la).0,
+            bp.split_at(lb).0,
+            scratch,
+            THRESHOLDS,
+          );
+          false
+        } else {
+          let Some(prod_arr) = prod.first_chunk_mut::<N>() else {
+            unreachable!();
+          };
+          direct_mul_in(prod_arr, None, (&*acc, rhs), a, b, rest)
+        };
+        let (overflow, needs_finish) = if let Some(prod_arr) = prod.first_chunk_mut::<N>() {
+          (
+            finish_product::<N, SIGNED>(prod_arr, carried, negative, bits, false),
+            false,
+          )
+        } else {
+          debug_assert!(!carried);
+          let over = if SIGNED {
+            let len = slice_significant(prod);
+            let trimmed = prod.split_at(len).0;
+            let p_bits = slice_bits(trimmed);
+            if negative {
+              p_bits > bits
+                || (p_bits == bits
+                  && MagSlice::<false>::plain(trimmed).exponent_of_two().is_none())
+            } else {
+              p_bits >= bits
+            }
+          } else {
+            slice_bits(prod) > bits
+          };
+          (over, negative || over)
+        };
+        (overflow, rn, needs_finish, negative)
+      };
+      if overflow {
+        match mode {
+          $crate::int::AssignMode::Forward => {
+            $crate::integer::arithmetic::overflow::forward_mul();
+          }
+          $crate::int::AssignMode::Saturating => {
+            bound_into(acc, bits, SIGNED, !negative);
+            return;
+          }
+          $crate::int::AssignMode::Wrapping => {}
+        }
+      }
+      let prod = work.split_at(rn).0;
+      copy_limbs(acc.split_at_mut(rn).0, prod);
+      clear(acc.split_at_mut(rn).1);
+      if needs_finish {
+        if negative {
+          negate_in_place(acc);
+        }
+        extend_assign(acc, bits, SIGNED);
+      }
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline(never)]
+    #[track_caller]
+    fn mul_assign_single<const N: usize, const SIGNED: bool>(
+      acc: &mut [Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      mode: $crate::int::AssignMode,
+    ) {
+      let mut out = [0; N];
+      let overflow = {
+        let a = operand_view(&*acc, SIGNED);
+        let b = operand_view(rhs, SIGNED);
+        let carried = magnitude_rows(&mut out, None, a, b);
+        let negative = a.neg != b.neg;
+        finish_product::<N, SIGNED>(
+          &mut out,
+          carried,
+          negative,
+          bits,
+          matches!(mode, $crate::int::AssignMode::Saturating),
+        )
+      };
+      if overflow && matches!(mode, $crate::int::AssignMode::Forward) {
+        $crate::integer::arithmetic::overflow::forward_mul();
+      }
+      *acc = out;
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    struct MulAssignBody<'a, const N: usize, const SIGNED: bool> {
+      rhs: &'a [Limb; N],
+      bits: u32,
+      mode: $crate::int::AssignMode,
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    impl<const N: usize, const SIGNED: bool> RegionBody<&mut [Limb; N], ()>
+      for MulAssignBody<'_, N, SIGNED>
+    {
+      #[inline]
+      #[track_caller]
+      fn run(self, work: &mut [Limb], _: Thresholds, _: usize, acc: &mut [Limb; N]) {
+        mul_assign_in_work::<N, SIGNED>(acc, self.rhs, self.bits, self.mode, work);
+      }
+    }
+
+    /// Multiplies `acc` by `rhs` in place under `mode`, computing in a working-space region for
+    /// wide heap operands so a panicking overflow leaves `acc` unchanged and no width array is
+    /// placed on the stack.
+    #[inline]
+    #[track_caller]
+    pub(crate) fn mul_assign_at<const N: usize, const SIGNED: bool>(
+      acc: &mut [Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      mode: $crate::int::AssignMode,
+      place: Work,
+    ) {
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if place.is_heap() && const { N.saturating_mul(LIMB_BYTES) > BOX_INLINE_BYTES } {
+        use $crate::int::{AssignMode, ProductDecision};
+        match mode {
+          AssignMode::Forward => match decide_product::<N, SIGNED>(acc, rhs, bits) {
+            ProductDecision::Zero => {
+              clear(acc);
+              return;
+            }
+            ProductDecision::Min => {
+              bound_into(acc, bits, SIGNED, false);
+              return;
+            }
+            ProductDecision::Overflows => {
+              $crate::integer::arithmetic::overflow::forward_mul();
+            }
+            ProductDecision::Fits | ProductDecision::Open => {}
+          },
+          AssignMode::Saturating => match decide_product::<N, SIGNED>(acc, rhs, bits) {
+            ProductDecision::Zero => {
+              clear(acc);
+              return;
+            }
+            ProductDecision::Min => {
+              bound_into(acc, bits, SIGNED, false);
+              return;
+            }
+            ProductDecision::Overflows => {
+              let negative = SIGNED && (limbs_fill(acc, true) != limbs_fill(rhs, true));
+              bound_into(acc, bits, SIGNED, !negative);
+              return;
+            }
+            ProductDecision::Fits | ProductDecision::Open => {}
+          },
+          AssignMode::Wrapping => {
+            if is_zero(acc) || is_zero(rhs) {
+              clear(acc);
+              return;
+            }
+          }
+        }
+        let (a_len, a_neg, a0, b_len, b_neg, b0, need) = {
+          let a = operand_view(&*acc, SIGNED);
+          let b = operand_view(rhs, SIGNED);
+          (
+            a.len(),
+            a.neg,
+            if a.len() > 0 { a.limb(0) } else { 0 },
+            b.len(),
+            b.neg,
+            if b.len() > 0 { b.limb(0) } else { 0 },
+            open_product_need(a, b, N),
+          )
+        };
+        if a_len == 1 && b_len == 1 {
+          let (lo, hi) = $carrying_mul_add(a0, b0, 0, 0);
+          let negative = a_neg != b_neg;
+          let mag_bits = if hi != 0 {
+            Limb::BITS + (Limb::BITS - hi.leading_zeros())
+          } else {
+            Limb::BITS - lo.leading_zeros()
+          };
+          let fits = if !SIGNED {
+            mag_bits <= bits
+          } else if bits == 0 {
+            false
+          } else if !negative {
+            mag_bits < bits
+          } else if mag_bits < bits {
+            true
+          } else if mag_bits > bits {
+            false
+          } else {
+            let bit = bits - 1;
+            if bit < Limb::BITS {
+              hi == 0 && lo == (1 as Limb) << bit
+            } else {
+              lo == 0 && hi == (1 as Limb) << (bit - Limb::BITS)
+            }
+          };
+          if !fits {
+            match mode {
+              AssignMode::Forward => $crate::integer::arithmetic::overflow::forward_mul(),
+              AssignMode::Saturating => {
+                bound_into(acc, bits, SIGNED, !negative);
+                return;
+              }
+              AssignMode::Wrapping => {}
+            }
+          }
+          clear(acc);
+          if N > 0 {
+            acc[0] = lo;
+          }
+          if N > 1 {
+            acc[1] = hi;
+          }
+          if negative {
+            negate_array_in_place(acc);
+          }
+          extend_assign(acc, bits, SIGNED);
+          return;
+        }
+        if let Err(acc) = with_region::<N, OpenProductRegion<SIGNED>, _, _, _>(
+          place,
+          acc,
+          |_, _| need,
+          MulAssignBody::<N, SIGNED> { rhs, bits, mode },
+        ) {
+          mul_assign_single::<N, SIGNED>(acc, rhs, bits, mode);
+        }
+        return;
+      }
+      let mut out = [0; N];
+      let overflow = product_into_at::<N, SIGNED>(
+        &mut out,
+        acc,
+        rhs,
+        bits,
+        matches!(mode, $crate::int::AssignMode::Saturating),
+        place,
+      );
+      if overflow && matches!(mode, $crate::int::AssignMode::Forward) {
+        $crate::integer::arithmetic::overflow::forward_mul();
+      }
+      *acc = out;
+    }
+
+    /// Fixed short buffer capacity for product folds (64 bytes, independent of `N`).
+    const FOLD_SHORT_LIMBS: usize = 64 / LIMB_BYTES;
 
     /// The `2 * N` limbs `low` and `high`, the low ones first, with `addend` added to them: the
     /// carry out of `low` goes into `high`. Requires the sum to be below `2^(2 * B * N)`.
@@ -4931,27 +5138,123 @@ macro_rules! limb_layer {
       Some(changed)
     }
 
-    /// `2^exp`. Requires `exp < B * N`.
-    pub(crate) const fn pow2<const N: usize>(exp: u32) -> [Limb; N] {
-      let mut power = [0; N];
-      power[(exp / Limb::BITS) as usize] = 1 << (exp % Limb::BITS);
-      power
+    pub(crate) const fn signed_low<const N: usize>(
+      lhs: &[Limb; N], rhs: &[Limb; N], bits: u32,
+    ) -> ([Limb; N], bool) {
+      let (a, b) = (operand_view(lhs, true), operand_view(rhs, true));
+      let mut low = [0; N];
+      let carried = mul_on_stack::<N, 6>(&mut low, None, (lhs, rhs), a, b);
+      let overflow = finish_product::<N, true>(&mut low, carried, a.neg != b.neg, bits, false);
+      (low, overflow)
     }
 
-    /// `value` in limbs. Requires `value < 2^(B * N)`.
-    #[cfg(test)]
-    const fn from_u32<const N: usize>(value: u32) -> [Limb; N] {
-      let mut limbs = [0; N];
-      let mut rest = value;
+    pub(crate) const fn signed_pair<const N: usize>(
+      lhs: &[Limb; N], rhs: &[Limb; N],
+    ) -> ([Limb; N], [Limb; N]) {
+      let (a, b) = (operand_view(lhs, true), operand_view(rhs, true));
+      let (mut low, mut high) = ([0; N], [0; N]);
+      mul_on_stack::<N, 7>(&mut low, Some(&mut high), (lhs, rhs), a, b);
+      if a.neg != b.neg {
+        negate_pair(&mut low, &mut high);
+      }
+      (low, high)
+    }
+
+    /// `-(low, high)` as one value of `2 * N` limbs. A carry reaches the high half exactly when the
+    /// low half is zero, and otherwise the high half is only complemented. As two chains of carries
+    /// one after the other, 16 limbs each, LLVM does not compile it for `thumbv6m` at its highest
+    /// level.
+    const fn negate_pair<const N: usize>(low: &mut [Limb; N], high: &mut [Limb; N]) {
+      if is_zero(low) {
+        negate_in_place(high);
+        return;
+      }
+      negate_in_place(low);
       let mut i = 0;
-      while rest != 0 {
-        limbs[i] = rest as Limb;
-        // A limb of 32 bits or more takes all of `value`, which a shift by the width of the limb
-        // would overflow.
-        rest = match rest.checked_shr(Limb::BITS) {
-          Some(rest) => rest,
-          None => 0,
-        };
+      while i < N {
+        high[i] = !high[i];
+        i += 1;
+      }
+    }
+
+    #[inline]
+    pub(crate) const fn add_and_split<const N: usize, const SIGNED: bool>(
+      low: &mut [Limb; N], high: &mut [Limb; N],
+      extra: (&[Limb; N], Option<&[Limb; N]>), bits: u32,
+    ) {
+      accumulate_pair::<N, SIGNED>(low, high, extra.0);
+      if let Some(add) = extra.1 {
+        accumulate_pair::<N, SIGNED>(low, high, add);
+      }
+      split_pair_assign(low, high, bits);
+    }
+
+    #[inline]
+    pub(crate) fn carry_into_at<const N: usize, const SIGNED: bool>(
+      low: &mut [Limb; N], high: &mut [Limb; N], lhs: &[Limb; N], rhs: &[Limb; N],
+      extra: (&[Limb; N], Option<&[Limb; N]>), bits: u32, place: Work,
+    ) {
+      let a = operand_view(lhs, SIGNED);
+      let b = operand_view(rhs, SIGNED);
+      direct_mul::<N, true, SIGNED>(low, Some(high), (lhs, rhs), a, b, place);
+      if a.neg != b.neg {
+        negate_pair(low, high);
+      }
+      add_and_split::<N, SIGNED>(low, high, extra, bits);
+    }
+
+    /// `lhs * rhs` modulo `2^(B * N)` written into zeroed `product`, returning whether the
+    /// product is `2^(B * N)` or more, by one row of limb products for each of the `la`
+    /// significant limbs of `lhs` over the `lb` of `rhs`, each row stopping at the top limb.
+    /// Requires `product` to be zeroed and `la` and `lb` to be the significant limbs.
+    const fn overflowing_mul_rows_into<const N: usize>(
+      product: &mut [Limb; N],
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      la: usize,
+      lb: usize,
+    ) -> bool {
+      // The top limbs' product lands at `la + lb - 2`, past the top limb from `la + lb >= N + 2`.
+      // A zero operand never gets there: neither length passes `N`.
+      let mut overflow = la.saturating_add(lb) >= N.saturating_add(2);
+      if const { N <= 4 } {
+        let mut i = 0;
+        while i < la {
+          let mut carry: Limb = 0;
+          let mut j = 0;
+          while j < lb && i + j < N {
+            (product[i + j], carry) = $carrying_mul_add(lhs[i], rhs[j], carry, product[i + j]);
+            j += 1;
+          }
+          if i + lb < N {
+            product[i + lb] = carry;
+          } else {
+            overflow |= carry != 0;
+          }
+          i += 1;
+        }
+        return overflow;
+      }
+      if la == 0 || lb == 0 {
+        return false;
+      }
+      let carry0 = mul_limb(product.split_at_mut(lb).0, rhs.split_at(lb).0, lhs[0]);
+      if lb < N {
+        product[lb] = carry0;
+      } else {
+        overflow |= carry0 != 0;
+      }
+      let mut i = 1;
+      while i < la {
+        let len = smaller(lb, N - i);
+        let carry = mul_limb_add(part_mut(product, i, len), rhs.split_at(len).0, lhs[i]);
+        // The carry of row `i` is limb `i + lb`, which no row before it has reached, or, past the
+        // top limb, the overflow: a product of `N + 1` limbs carries into limb `N` only there.
+        if i + lb < N {
+          product[i + lb] = carry;
+        } else {
+          overflow |= carry != 0;
+        }
         i += 1;
       }
       limbs
