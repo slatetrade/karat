@@ -8,9 +8,14 @@ pub use grow::{Growing, GrowingDecimal};
 pub use parse::DecimalLimits;
 #[cfg(feature = "zeroize")]
 pub(crate) use rows::{RowDigits, dynamic_array_shapes, dynamic_rows};
-#[cfg(feature = "postgres-types")]
-pub(crate) use traits::sealed::FixedRow;
 pub use traits::{ConstVariableScale, VariableScale};
+
+/// Returns `true` when `T` uses the dynamically growing `Growing` storage.
+#[cfg(feature = "async-graphql")]
+#[inline]
+pub(crate) const fn is_growing<T: VariableScale>() -> bool {
+  T::IS_GROWING
+}
 
 use crate::layout::DigitCount;
 
@@ -321,22 +326,32 @@ mod words;
 ///
 /// # Database and `serde`
 ///
-/// - With `postgres-types`, fixed-width `DynamicDecimal` implements `ToSql` and `FromSql` for
-///   PostgreSQL binary `NUMERIC` (and `NUMERIC[]` / `Option`) for scales `0..=16383`. Negative
-///   scales fail with [`DbError::Scale`](crate::db::DbError::Scale), scales above `16383` fail
-///   with [`DbError::ScaleTooLarge`](crate::db::DbError::ScaleTooLarge), and `NaN`/`Infinity` are
-///   rejected on read. An unscaled `NUMERIC` column preserves `(coefficient, scale)` verbatim; a
-///   column declared with a scale such as `NUMERIC(10, 2)` enforces that scale inside PostgreSQL
-///   and may round finer values on write without error.
+/// - With `postgres-types`, `sqlx-postgres`, or `diesel-postgres`, both fixed-width
+///   `DynamicDecimal` and `GrowingDecimal` implement PostgreSQL binary `NUMERIC` (and `NUMERIC[]`
+///   / `Option`) codecs for scales `0..=16383`. Negative scales fail with
+///   [`DbError::Scale`](crate::db::DbError::Scale), scales above `16383` fail with
+///   [`DbError::ScaleTooLarge`](crate::db::DbError::ScaleTooLarge), values with more than 131,072
+///   integral digits fail with [`DbError::OutOfRange`](crate::db::DbError::OutOfRange), and
+///   `NaN`/`Infinity` are rejected on read. An unscaled `NUMERIC` column preserves
+///   `(coefficient, scale)` verbatim; a column declared with a scale such as `NUMERIC(10, 2)`
+///   enforces that scale inside PostgreSQL and may round finer values on write without error.
+/// - With `sqlx-mysql`, `diesel-mysql`, or `diesel-mariadb`, fixed-width `DynamicDecimal` of at
+///   most 65 digits (checked at compile time) and `GrowingDecimal` (checked at run time up to 65
+///   digits) encode plain fixed-point MySQL `DECIMAL` text for scales `0..=30` (negative scales
+///   fail with [`DbError::Scale`](crate::db::DbError::Scale), scales above `30` with
+///   [`DbError::ScaleTooLarge`](crate::db::DbError::ScaleTooLarge)). SQLite (`sqlx-sqlite`,
+///   `diesel-sqlite`) and `sqlx-any` are intentionally omitted because SQLite has no decimal type;
+///   store values in a text column with `to_string()` and read them back with `parse`.
 /// - With `serde`, `DynamicDecimal` serializes as its exact `Display` string through
 ///   `collect_str` and deserializes from a string only under its default parser limits in both
 ///   human-readable and binary formats. Any non-string input is rejected with the fixed message
 ///   `"expected a decimal value as a string"`, and invalid strings report [`DynamicDecimalError`]
 ///   without echoing the rejected input.
 ///
-/// Of the optional features, `DynamicDecimal` has `serde`, `num-traits`, `postgres-types`,
-/// `zeroize`, `rust-decimal` and `bigdecimal`; every other one that names decimals takes the fixed
-/// decimals only.
+/// Of the optional decimal features, `DynamicDecimal` intentionally omits `sqlx-sqlite`,
+/// `diesel-sqlite`, and `sqlx-any`, `StandardUniform` of `rand`, and `Zero` / `Bounded` of
+/// `num-traits`. `GrowingDecimal` additionally omits the fixed-layout traits `rkyv`, `bytemuck`,
+/// and `zerocopy`.
 ///
 /// # Compile-time rejections
 ///
@@ -392,6 +407,11 @@ mod words;
 ///   digits: PhantomData,
 /// };
 /// ```
+#[cfg_attr(
+  feature = "diesel",
+  derive(::diesel::expression::AsExpression, ::diesel::deserialize::FromSqlRow),
+  diesel(sql_type = ::diesel::sql_types::Numeric)
+)]
 #[repr(C)]
 pub struct DynamicDecimal<Digits = typenum::U38, Repr = <Digits as DigitCount>::Signed> {
   coefficient: Repr,

@@ -12,7 +12,6 @@
 
 use core::cmp::Ordering;
 
-#[cfg(feature = "postgres-types")]
 pub(super) mod dynamic;
 
 use super::DbError;

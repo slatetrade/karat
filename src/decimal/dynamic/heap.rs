@@ -158,14 +158,6 @@ macro_rules! impl_heap_dynamic {
     {
     }
 
-    #[cfg(feature = "postgres-types")]
-    impl<D, B, const N: usize> sealed::FixedRow for DynamicDecimal<D, $int<B, $pointer<[$limb; N]>>>
-    where
-      B: FillsRepr<[$limb; N]>,
-      D: RowDigits<$int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>>,
-    {
-    }
-
     #[cfg_attr(docsrs, doc(cfg($cfg)))]
     impl<D, B, const N: usize> VariableScale for DynamicDecimal<D, $int<B, $pointer<[$limb; N]>>>
     where

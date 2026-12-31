@@ -24,12 +24,15 @@ use typenum::{Sum, U64, U128, U1024};
 
 use super::{
   Coefficient, CoefficientValue, DbError,
-  pg_numeric::{self, decode_decimal, decode_int_numeric, decode_uint_numeric},
+  pg_numeric::{
+    self, decode_decimal, decode_int_numeric, decode_uint_numeric,
+    dynamic::{decode_dynamic, map_dynamic_text_err},
+  },
   text::{check_integer, decimal_error},
 };
 use crate::{
-  CheckedCastFrom, Decimal, Float, FloatLayout, FloatRepr, FromFloatError, Int, NonZeroInt,
-  NonZeroUint, Rounded, RoundingMode, RoundingPolicy, Scaled, Uint,
+  CheckedCastFrom, Decimal, DynamicDecimal, Float, FloatLayout, FloatRepr, FromFloatError, Int,
+  NonZeroInt, NonZeroUint, Rounded, RoundingMode, RoundingPolicy, Scaled, Uint, VariableScale,
   decimal::parse::{self, Reading},
   integer::Parts,
   layout::{Layout, Storage, Token},
@@ -158,6 +161,24 @@ where
   fn from_number(number: Number<'_>) -> Result<Self, DbError> {
     let (value, scale, _) = read_decimal(number, None)?;
     Ok(Self::new(value, scale.ok_or(DbError::ScaleTooLarge)?))
+  }
+}
+
+impl<D, R> FromNumber for DynamicDecimal<D, R>
+where
+  Self: VariableScale,
+{
+  /// Preserves both coefficient and scale from binary `NUMERIC` or text; refuses integers and
+  /// binary floats.
+  #[inline]
+  fn from_number(number: Number<'_>) -> Result<Self, DbError> {
+    match number {
+      Number::Numeric(raw) => decode_dynamic(raw),
+      Number::Text(text) => Self::parse(text).map_err(|err| map_dynamic_text_err(err, text)),
+      Number::Int(_) | Number::Uint(_) | Number::Real(_) | Number::Double(_) => {
+        Err(DbError::UnexpectedType)
+      }
+    }
   }
 }
 
