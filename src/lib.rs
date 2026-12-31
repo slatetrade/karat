@@ -1784,17 +1784,18 @@
 //!   - [`Scaled`] (zeroizing both its inner decimal and its `scale`), [`DynamicDecimal`] (over
 //!     mutable inline, `Box`, and `Growing` storages, zeroizing both coefficient and `scale` in
 //!     place to `0 @ 0`, with `Growing` wiping its guarded buffer on replacement, error, unwind,
-//!     and drop), [`Rounded`], [`Wrapping`], and [`Saturating`] (whenever their inner type
-//!     implements `zeroize::Zeroize`).
+//!     and drop), [`Rounded`], [`Wrapping`], [`Saturating`], [`db::OrderedBytes`],
+//!     [`db::CanonicalText`], and [`db::Coefficient`] (whenever their inner type implements
+//!     `zeroize::Zeroize`).
 //!   - [`Float`] in every storage, which becomes `+0`, and a slice of floats: `weights.zeroize()`.
 //!   - [`Atomic`], through an exclusive reference. The write is not atomic, and need not be: the
 //!     reference proves that no other thread has the atomic.
 //!   - Every implementing type automatically works with `zeroize::Zeroizing<T>` for automatic
 //!     zeroization on drop (`ZeroizeOnDrop`).
-//! - [`NonZeroUint`], [`NonZeroInt`], and shared immutable heap storages (`Rc`, `Arc`, and
-//!   `triomphe::Arc`) intentionally do not implement `zeroize::Zeroize`: zero is no value of a
-//!   non-zero integer, and a shared block can be written only by its sole owner, which a value of
-//!   the type cannot promise to be.
+//! - [`NonZeroUint`], [`NonZeroInt`], shared immutable heap storages (`Rc`, `Arc`, and
+//!   `triomphe::Arc`), [`MontyParams`], and [`RoundingMode`] intentionally do not implement
+//!   `zeroize::Zeroize`: zero is no value of a non-zero integer or a modulus, a shared block can
+//!   be written only by its sole owner, and `RoundingMode` holds no secret data.
 //! - A heap block that karat allocates for itself is zeroed before it is freed, on return and on
 //!   unwinding, without another allocation: the working space of wide arithmetic, where it is on
 //!   the heap (see [Working space](#working-space)), temporary integer byte buffers in serde,
@@ -1920,6 +1921,10 @@
 //!   [`Rounded`], [`Wrapping`] and [`Saturating`] have `IntoBytes`, `Immutable` and `KnownLayout`
 //!   over every inline storage and at every width, and `Unaligned` over `u8`, `i8` and `[u8; N]`.
 //!   So a `#[repr(C)]` struct with such fields can derive them.
+//! - [`DynamicDecimal`] (over inline storages) and [`Scaled`] derive `Immutable` and `KnownLayout`,
+//!   and do **not** implement `IntoBytes`: `zerocopy`'s derive refuses a generic struct that may
+//!   have padding. For byte-slice access over padding-free `DynamicDecimal` storages, use
+//!   [`bytemuck`](#optional-bytemuck-integration).
 //! - **No type of this crate has `FromBytes`, `FromZeros` or `TryFromBytes`.** `zerocopy` has its
 //!   traits implemented by its derives alone, and a derive cannot ask that the width fill the
 //!   storage: it would read the byte `0x80` as a [`u7`] of 128. Read the storage, and make the

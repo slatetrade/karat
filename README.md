@@ -559,9 +559,9 @@ uniform bits otherwise, and shrinks toward zero, few significant bits and one.
 | `diesel-mysql` | No | `diesel`, and MySQL through it: decimals of at most 65 digits as `Numeric`, every integer type of the server, bytes, hashes, and the forms of `karat::db` (requires a `std` target) |
 | `diesel-mariadb` | No | The same for MariaDB, which has a backend of its own in `diesel` |
 | `diesel-sqlite` | No | `diesel`, and SQLite through it: integers to 64 bits, bytes, hashes, and decimals in the three forms of `karat::db`; links the library of SQLite (requires a `std` target) |
-| `zeroize` | No | `Zeroize` of `zeroize` 1 for mutable inline, `Box`, and `Growing` storages, except the non-zero integers, and zeroing of the heap blocks that `karat` allocates for itself before it frees them |
+| `zeroize` | No | `Zeroize` of `zeroize` 1 for mutable inline, `Box`, and `Growing` storages (and `karat::db` wrappers), except non-zero integers, `MontyParams`, and `RoundingMode`, plus zeroing of internal heap working space before freeing |
 | `bytemuck` | No | The traits of `bytemuck` 1 for the inline storages: slices of values as slices of bytes and back, without a copy; turns on no tier |
-| `zerocopy` | No | `IntoBytes`, `Immutable`, `KnownLayout` and `Unaligned` of `zerocopy` 0.8 for the inline storages: the bytes of a value, without the way back; turns on no tier |
+| `zerocopy` | No | `IntoBytes`, `Immutable`, `KnownLayout` and `Unaligned` of `zerocopy` 0.8 for inline storages (`Immutable` and `KnownLayout` only for `DynamicDecimal` and `Scaled`, which may have padding); turns on no tier |
 | `alloy-primitives` | No | Lossless `From` conversions both ways between `Uint`, `Int`, `FixedBits`, `FixedBytes`, `FixedHash` and the `alloy-primitives` 1 types of the same width, in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere) |
 | `async-graphql` | No | GraphQL scalars of `async-graphql` 7, with names that do not collide, for the integers, decimals, bits, byte arrays and hashes in `Send + Sync` storages, on hosted targets |
 | `wasm` | No | Exact conversions through `traits::WasmValue` on `wasm32-unknown-unknown`. Integers use JavaScript bigints and prices use strings. The bindings link `alloc` without enabling a karat heap tier. |
