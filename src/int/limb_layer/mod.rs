@@ -25615,13 +25615,50 @@ macro_rules! limb_layer {
       write(
         value: $unsigned::MagSlice<'_, true>,
         modulus: $unsigned::MagSlice<'_, true>,
-      ) -> [Limb; N] {
-        |work, t| $unsigned::neg_mod_in(value, modulus, work, t)
+      ) {
+        |out, work, t| $unsigned::neg_mod_into(
+          out.split_at_mut(modulus.len()).0,
+          value,
+          modulus,
+          work,
+          t,
+        )
       }
       need: |t| $unsigned::residue_need(value, modulus, t),
       bound: $unsigned::neg_mod_bound,
       arrays: $unsigned::neg_mod_arrays => 3, 4;
       single: $unsigned::neg_mod_single_arrays(value, modulus),
+    }
+
+    /// Writes `-value` modulo nonzero `|modulus|` into `out` (already zeroed when `ZEROED` holds).
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) fn signed_neg_mod_row_into<const N: usize, const ZEROED: bool>(
+      out: &mut [Limb; N],
+      value: &[Limb; N],
+      modulus: &[Limb; N],
+      place: Work,
+    ) {
+      if !ZEROED {
+        $unsigned::clear(out);
+      }
+      let modulus = mag_slice(modulus);
+      let value = mag_slice(value);
+      if !$unsigned::rem_takes_work(value, modulus) {
+        $unsigned::neg_mod_into(
+          out.split_at_mut(modulus.len()).0,
+          value,
+          modulus,
+          &mut [],
+          $unsigned::THRESHOLDS,
+        );
+        return;
+      }
+      neg_mod_into_at(out, (value, modulus), place);
     }
 
     $crate::int::limb_layer::work_shells! {
@@ -25632,6 +25669,9 @@ macro_rules! limb_layer {
 
       /// `lhs * rhs` modulo `|modulus|`, placing working space according to `place`.
       fn mul_mod_at;
+
+      /// Writes `lhs * rhs` modulo `|modulus|` into the zeroed `out`.
+      fn mul_mod_into_at;
 
       entry<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N], modulus: &[Limb; N]) {
         let modulus = mag_slice(modulus);
@@ -25649,17 +25689,59 @@ macro_rules! limb_layer {
           return Some($unsigned::mul_mod_one_limb(lhs, rhs, modulus.limb(0)));
         }
       }
-      body(
+      write(
         lhs: $unsigned::MagSlice<'_, true>,
         rhs: $unsigned::MagSlice<'_, true>,
         modulus: $unsigned::MagSlice<'_, true>,
-      ) -> [Limb; N] {
-        |work, t| $unsigned::mul_mod_in(lhs, rhs, modulus, work, t)
+      ) {
+        |out, work, t| $unsigned::mul_mod_into(
+          out.split_at_mut(modulus.len()).0,
+          lhs,
+          rhs,
+          modulus,
+          work,
+          t,
+        )
       }
       need: |t| $unsigned::mul_mod_need(lhs.len(), rhs.len(), modulus.len(), t),
       bound: $unsigned::mul_mod_bound,
       arrays: $unsigned::mul_mod_arrays => 2, 4, 5, 7;
       single: $unsigned::mul_mod_single_arrays(lhs, rhs, modulus),
+    }
+
+    /// Writes `lhs * rhs` modulo nonzero `|modulus|` into `out` (already zeroed when `ZEROED`
+    /// holds).
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) fn signed_mul_mod_row_into<const N: usize, const ZEROED: bool>(
+      out: &mut [Limb; N],
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      place: Work,
+    ) {
+      if !ZEROED {
+        $unsigned::clear(out);
+      }
+      let modulus = mag_slice(modulus);
+      if modulus.is_one() {
+        return;
+      }
+      let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
+      if lhs.is_zero() || rhs.is_zero() {
+        return;
+      }
+      if modulus.len() == 1 {
+        if let [low, ..] = out as &mut [Limb] {
+          *low = $unsigned::mul_mod_one_limb_val(lhs, rhs, modulus.limb(0));
+        }
+        return;
+      }
+      mul_mod_into_at(out, (lhs, rhs, modulus), place);
     }
 
     $crate::int::limb_layer::work_shells! {
@@ -25829,6 +25911,37 @@ macro_rules! limb_layer {
       Some(power)
     }
 
+    /// Fixed-array modular exponentiation for a signed base, non-negative exponent, and odd
+    /// full-width modulus (`|modulus|` filling all `N` limbs, `N * LIMB_BYTES <= 128`).
+    #[cfg(not(target_pointer_width = "16"))]
+    const fn signed_power_fixed<const N: usize>(
+      base_raw: &[Limb; N],
+      base: $unsigned::MagSlice<'_, true>,
+      exp: $unsigned::MagSlice<'_, true>,
+      mod_raw: &[Limb; N],
+      modulus: $unsigned::MagSlice<'_, true>,
+    ) -> [Limb; N] {
+      let mut base_buf = [0; N];
+      let base_mag = if base.is_negative() {
+        base.write_into(&mut base_buf);
+        &base_buf
+      } else {
+        base_raw
+      };
+      let mut mod_buf = [0; N];
+      let mod_mag = if modulus.is_negative() {
+        modulus.write_into(&mut mod_buf);
+        &mod_buf
+      } else {
+        mod_raw
+      };
+      let mut out = $unsigned::power_fixed(base_mag, exp, mod_mag);
+      if negates_power(base, exp) {
+        $unsigned::negate_residue(&mut out, modulus);
+      }
+      out
+    }
+
     $crate::int::limb_layer::work_shells! {
       in $unsigned;
 
@@ -25842,7 +25955,9 @@ macro_rules! limb_layer {
       /// window table capped at `16 * TABLE_BUDGET` bytes).
       fn pow_mod_at;
 
+      place: pow_place,
       entry<const N: usize>(base: &[Limb; N], exp: &[Limb; N], modulus: &[Limb; N]) {
+        let (base_raw, mod_raw) = (base, modulus);
         let t_bits = match lowest_one(modulus) {
           Some(t_bits) => t_bits,
           None => return None,
@@ -25886,6 +26001,18 @@ macro_rules! limb_layer {
             return Some($unsigned::inv_mod_u128(b, base.is_negative(), m));
           }
         }
+        #[cfg(not(target_pointer_width = "16"))]
+        if const { N > 0 && N * $unsigned::LIMB_BYTES <= 128 }
+          && !exp.is_negative()
+          && t_bits == 0
+          && modulus.len() == N
+          && $unsigned::uses_fixed_power::<N>(pow_place)
+          && exp.bit_length() >= $unsigned::FIXED_POWER_MIN_BITS
+        {
+          return Some(Some(signed_power_fixed(base_raw, base, exp, mod_raw, modulus)));
+        }
+        #[cfg(target_pointer_width = "16")]
+        let _ = (base_raw, mod_raw, pow_place);
         // The power of an inverse, which an even base has only for an odd modulus.
         if exp.is_negative() && base.is_even() && modulus.is_even() {
           return Some(None);
@@ -25910,6 +26037,302 @@ macro_rules! limb_layer {
       heap: { let cap = const { $unsigned::heap_table_limbs($crate::TABLE_BUDGET) }; },
     }
 
+    $crate::int::limb_layer::work_shells! {
+      in $unsigned;
+
+      #[cfg(any(
+        feature = "std",
+        feature = "alloc",
+        all(feature = "triomphe", target_has_atomic = "ptr")
+      ))]
+      mod pow_mod_nonneg;
+
+      /// Writes `base^exp` modulo `|modulus|` for a non-negative `exp` into the zeroed `out`.
+      fn pow_mod_nonneg_into_at;
+
+      write<const N: usize>(
+        base: $unsigned::MagSlice<'_, true>,
+        exp: $unsigned::MagSlice<'_, true>,
+        modulus: $unsigned::MagSlice<'_, true>,
+        t_bits: u32,
+        cap: usize,
+      ) {
+        |out, work, t| {
+          let out_mn = out.split_at_mut(modulus.len()).0;
+          $unsigned::power_into(out_mn, base, exp, modulus, (t_bits, cap), work, t);
+          if negates_power(base, exp) {
+            $unsigned::negate_residue(out_mn, modulus);
+          }
+        }
+      }
+      need: |t| $unsigned::pow_mod_need(base, exp, modulus, (t_bits, cap), t),
+      bound: $unsigned::pow_mod_bound,
+      arrays: $unsigned::pow_mod_arrays => 11, 12, 14, 18, 26, 42, 74;
+      single: match pow_mod_single_arrays(base, exp, modulus) {
+        Some(power) => power,
+        None => [0; N],
+      },
+      table: cap,
+      heap: { let cap = const { $unsigned::heap_table_limbs($crate::TABLE_BUDGET) }; },
+    }
+
+    /// Writes `|modulus| - 1` into zeroed `out`.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) const fn mag_minus_one_into<const N: usize>(
+      out: &mut [Limb; N],
+      modulus: &[Limb; N],
+    ) {
+      let modulus = mag_slice(modulus);
+      let out_mn = out.split_at_mut(modulus.len()).0;
+      out_mn[0] = 1;
+      $unsigned::rsub_mag_assign(out_mn, modulus);
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    const fn pow_mod_neg_bound(n: usize, t: $unsigned::Thresholds) -> usize {
+      if n == 0 {
+        0
+      } else {
+        n.saturating_add($unsigned::pow_mod_bound(n, t))
+      }
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    const fn pow_mod_neg_arrays(n: usize) -> usize {
+      if n == 0 {
+        0
+      } else {
+        1 + $unsigned::pow_mod_arrays(n)
+      }
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    struct PowModNegRegion;
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    impl<const N: usize> $unsigned::Region<N> for PowModNegRegion {
+      const ARRAYS: usize = pow_mod_neg_arrays(N);
+      const BOUND: usize = pow_mod_neg_bound(N, $unsigned::THRESHOLDS);
+      const HAS_PLAIN: bool = true;
+      const TABLE: bool = true;
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    fn pow_mod_neg_region_in<const N: usize, R>(
+      base: $unsigned::MagSlice<'_, true>,
+      exp: $unsigned::MagSlice<'_, true>,
+      modulus: $unsigned::MagSlice<'_, true>,
+      table: (u32, usize),
+      work: &mut [Limb],
+      t: $unsigned::Thresholds,
+      publish: impl FnOnce(&[Limb]) -> R,
+    ) -> Option<R> {
+      let lm = modulus.len();
+      let (out_mn, rest) = work.split_at_mut(lm);
+      if base.fits_u128() && modulus.fits_u128() {
+        let inv =
+          $unsigned::inv_mod_u128_scalar(base.to_u128(), base.is_negative(), modulus.to_u128())?;
+        $unsigned::place_group(out_mn, 0, inv as u64);
+        $unsigned::place_group(out_mn, 64, (inv >> 64) as u64);
+      } else {
+        let positive = if const { N >= $unsigned::THRESHOLDS.gcdext_long } {
+          $unsigned::invert_into::<true, true>(out_mn, base, modulus, rest, t)
+        } else {
+          $unsigned::invert_into::<true, false>(out_mn, base, modulus, rest, t)
+        }?;
+        if positive == base.is_negative() {
+          $unsigned::rsub_mag_assign(out_mn, modulus);
+        }
+      }
+      let len = $unsigned::slice_significant(out_mn);
+      if len == 1 && out_mn[0] == 1 {
+        return Some(publish(out_mn));
+      }
+      $unsigned::power_into(out_mn, base, exp, modulus, table, rest, t);
+      Some(publish(out_mn))
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline(never)]
+    fn pow_mod_neg_single<const N: usize, R>(
+      base: $unsigned::MagSlice<'_, true>,
+      exp: $unsigned::MagSlice<'_, true>,
+      modulus: $unsigned::MagSlice<'_, true>,
+      publish: impl FnOnce(&[Limb]) -> R,
+    ) -> Option<R> {
+      let power = pow_mod_single_arrays::<N>(base, exp, modulus)?;
+      Some(publish(power.split_at(modulus.len()).0))
+    }
+
+    /// `base^exp` modulo `|modulus|` for a negative `exp`, computing inside working space and
+    /// lending the residue region to `publish` only when `gcd(base, |modulus|) == 1`.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[allow(
+      clippy::too_many_arguments,
+      reason = "unboxed result-builder callbacks avoid allocating on failure"
+    )]
+    #[inline]
+    pub(crate) fn pow_mod_neg_at_with<const N: usize, R>(
+      base: &[Limb; N],
+      exp: &[Limb; N],
+      modulus: &[Limb; N],
+      place: Work,
+      zero: impl FnOnce() -> R,
+      one: impl FnOnce() -> R,
+      minus_one: impl FnOnce() -> R,
+      from_u128_cb: impl FnOnce(u128) -> R,
+      publish: impl FnOnce(&[Limb]) -> R,
+    ) -> Option<Option<R>> {
+      let t_bits = lowest_one(modulus)?;
+      let modulus = mag_slice(modulus);
+      if modulus.is_one() {
+        return Some(Some(zero()));
+      }
+      let exp = mag_slice(exp);
+      debug_assert!(exp.is_negative());
+      let base = mag_slice(base);
+      if base.is_zero() {
+        return Some(None);
+      }
+      if base.is_one() {
+        return if !base.is_negative() || exp.is_even() {
+          Some(Some(one()))
+        } else {
+          Some(Some(minus_one()))
+        };
+      }
+      if exp.is_one() && base.fits_u128() && modulus.fits_u128() {
+        return Some(
+          $unsigned::inv_mod_u128_scalar(base.to_u128(), base.is_negative(), modulus.to_u128())
+            .map(from_u128_cb),
+        );
+      }
+      if base.is_even() && modulus.is_even() {
+        return Some(None);
+      }
+      let lm = modulus.len();
+      Some(
+        match $unsigned::with_region::<N, PowModNegRegion, _, _, _>(
+          place,
+          publish,
+          |t, cap| lm.saturating_add(pow_mod_need(base, exp, modulus, (t_bits, cap), t)),
+          $unsigned::PlainBody(|work: &mut [Limb], t, cap, publish| {
+            pow_mod_neg_region_in::<N, R>(base, exp, modulus, (t_bits, cap), work, t, publish)
+          }),
+        ) {
+          Ok(out) => out,
+          Err(publish) => pow_mod_neg_single::<N, R>(base, exp, modulus, publish),
+        },
+      )
+    }
+
+    /// Writes `base^exp` modulo nonzero `|modulus|` for a non-negative `exp` into `out` (already
+    /// zeroed when `ZEROED` holds).
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) fn signed_pow_mod_nonneg_row_into<const N: usize, const ZEROED: bool>(
+      out: &mut [Limb; N],
+      base: &[Limb; N],
+      exp: &[Limb; N],
+      modulus: &[Limb; N],
+      place: Work,
+    ) {
+      if !ZEROED {
+        $unsigned::clear(out);
+      }
+      let (base_raw, mod_raw) = (base, modulus);
+      let t_bits = match lowest_one(modulus) {
+        Some(t_bits) => t_bits,
+        None => return,
+      };
+      let modulus = mag_slice(modulus);
+      if modulus.is_one() {
+        return;
+      }
+      let exp = mag_slice(exp);
+      if exp.is_zero() {
+        if let [low, ..] = out as &mut [Limb] {
+          *low = 1;
+        }
+        return;
+      }
+      let base = mag_slice(base);
+      if base.is_zero() {
+        return;
+      }
+      if base.is_one() {
+        if !base.is_negative() || exp.is_even() {
+          if let [low, ..] = out as &mut [Limb] {
+            *low = 1;
+          }
+        } else {
+          let out_mn = out.split_at_mut(modulus.len()).0;
+          out_mn[0] = 1;
+          $unsigned::rsub_mag_assign(out_mn, modulus);
+        }
+        return;
+      }
+      if exp.is_one() && !$unsigned::rem_takes_work(base, modulus) {
+        let out_mn = out.split_at_mut(modulus.len()).0;
+        $unsigned::residue_into(out_mn, base, modulus, &mut [], $unsigned::THRESHOLDS);
+        if base.is_negative() {
+          $unsigned::negate_residue(out_mn, modulus);
+        }
+        return;
+      }
+      #[cfg(not(target_pointer_width = "16"))]
+      if const { N > 0 && N * $unsigned::LIMB_BYTES <= 128 }
+        && t_bits == 0
+        && modulus.len() == N
+        && $unsigned::uses_fixed_power::<N>(place)
+        && exp.bit_length() >= $unsigned::FIXED_POWER_MIN_BITS
+      {
+        *out = signed_power_fixed(base_raw, base, exp, mod_raw, modulus);
+        return;
+      }
+      #[cfg(target_pointer_width = "16")]
+      let _ = (base_raw, mod_raw);
+      let cap = const { $unsigned::table_arrays(N).saturating_mul(N) };
+      pow_mod_nonneg_into_at(out, (base, exp, modulus, t_bits, cap), place);
+    }
+
     /// `base^exp` wrapped to `bits` bits, and whether it is outside the range of `bits` bits.
     /// Requires `bits <= B * N` and `base` within that range.
     pub(crate) const fn overflowing_pow_bits<const N: usize>(
@@ -25917,33 +26340,38 @@ macro_rules! limb_layer {
       exp: u32,
       bits: u32,
     ) -> ([Limb; N], bool) {
-      // No limbs hold zero bits, where `base^0 = 1` overflows.
-      if N == 0 {
-        return ([0; N], exp == 0);
+      if const { N * $unsigned::LIMB_BYTES <= 128 } {
+        if N == 0 {
+          return ([0; N], exp == 0);
+        }
+        let negative = is_negative(base) && exp % 2 == 1;
+        let (magnitude, carried) = $unsigned::overflowing_pow(&unsigned_abs(base), exp);
+        return finish_bits(magnitude, carried, negative, bits);
       }
-      // The full width holds one, so a base of magnitude one never overflows on its own square,
-      // and the width decides at the end, as for the native integers: one bit, which holds no one,
-      // overflows on `(-1)^0` and `(-1)^2` but not on `(-1)^3`.
-      let negative = is_negative(base) && exp % 2 == 1;
-      let (magnitude, carried) = $unsigned::overflowing_pow(&unsigned_abs(base), exp);
-      finish_bits(magnitude, carried, negative, bits)
+      $unsigned::signed_power(base, exp, bits)
     }
 
     /// `base^exp` wrapped to `bits` bits, and whether it is outside the range of `bits` bits,
     /// placing working space according to `place`. Requires `bits <= B * N` and `base` within that
     /// range.
+    #[inline]
     pub(crate) fn overflowing_pow_bits_at<const N: usize>(
       base: &[Limb; N],
       exp: u32,
       bits: u32,
       place: Work,
     ) -> ([Limb; N], bool) {
-      if N == 0 {
-        return ([0; N], exp == 0);
+      if $unsigned::uses_small_power::<N>(place) {
+        if N == 0 {
+          return ([0; N], exp == 0);
+        }
+        let negative = is_negative(base) && exp % 2 == 1;
+        let (magnitude, carried) = $unsigned::overflowing_pow_at(&unsigned_abs(base), exp, place);
+        return finish_bits(magnitude, carried, negative, bits);
       }
-      let negative = is_negative(base) && exp % 2 == 1;
-      let (magnitude, carried) = $unsigned::overflowing_pow_at(&unsigned_abs(base), exp, place);
-      finish_bits(magnitude, carried, negative, bits)
+      let mut out = [0; N];
+      let flag = $unsigned::power_into_at::<N, true>(&mut out, base, exp, bits, false, place);
+      (out, flag)
     }
 
     /// `base^exp` if it is within the range of `bits` bits, or `None` otherwise, without a product
@@ -25954,17 +26382,11 @@ macro_rules! limb_layer {
       exp: u32,
       bits: u32,
     ) -> Option<[Limb; N]> {
-      // No limbs hold zero bits, where `base^0 = 1` overflows.
-      if N == 0 {
-        return if exp == 0 { None } else { Some([0; N]) };
-      }
-      let base_magnitude = unsigned_abs(base);
-      if $unsigned::pow_overflows_by_length(&base_magnitude, exp, bits) {
+      if N >= $unsigned::LENGTHS_FROM && bits > 0
+        && mag_slice(base).bit_length().saturating_sub(1) as u64 * exp as u64 >= bits as u64 {
         return None;
       }
-      let negative = is_negative(base) && exp % 2 == 1;
-      let (magnitude, carried) = $unsigned::overflowing_pow(&base_magnitude, exp);
-      match finish_bits(magnitude, carried, negative, bits) {
+      match overflowing_pow_bits(base, exp, bits) {
         (power, false) => Some(power),
         (_, true) => None,
       }
@@ -25979,16 +26401,11 @@ macro_rules! limb_layer {
       bits: u32,
       place: Work,
     ) -> Option<[Limb; N]> {
-      if N == 0 {
-        return if exp == 0 { None } else { Some([0; N]) };
-      }
-      let base_magnitude = unsigned_abs(base);
-      if $unsigned::pow_overflows_by_length(&base_magnitude, exp, bits) {
+      if N >= $unsigned::LENGTHS_FROM && bits > 0
+        && mag_slice(base).bit_length().saturating_sub(1) as u64 * exp as u64 >= bits as u64 {
         return None;
       }
-      let negative = is_negative(base) && exp % 2 == 1;
-      let (magnitude, carried) = $unsigned::overflowing_pow_at(&base_magnitude, exp, place);
-      match finish_bits(magnitude, carried, negative, bits) {
+      match overflowing_pow_bits_at(base, exp, bits, place) {
         (power, false) => Some(power),
         (_, true) => None,
       }
@@ -26184,47 +26601,34 @@ macro_rules! limb_layer {
     /// `!value`: every bit flipped, which keeps the copies of the sign, or zero for zero bits.
     /// Requires `bits <= B * N` and `value` within the range of `bits` bits.
     pub(crate) const fn not_bits<const N: usize>(value: &[Limb; N], bits: u32) -> [Limb; N] {
-      // Zero bits hold only zero, whose flipped limbs would read as -1.
-      if bits == 0 {
-        return [0; N];
-      }
-      $unsigned::xor(value, &[Limb::MAX; N])
+      let mut out = [0; N];
+      $unsigned::not_into(&mut out, value, bits, true);
+      out
     }
 
     /// `value >> shift`, an arithmetic shift: the bits shifted in copy the sign, and a shift of
     /// `B * N` bits or more leaves the sign alone, 0 or -1.
     pub(crate) const fn sar<const N: usize>(value: &[Limb; N], shift: u32) -> [Limb; N] {
-      let fill = if is_negative(value) { Limb::MAX } else { 0 };
-      let whole = shift / Limb::BITS;
-      // The offset is compared before it is narrowed to `usize`, which can have fewer bits than
-      // `u32`.
-      if whole as u64 >= N as u64 {
-        return [fill; N];
-      }
-      let limbs = whole as usize;
-      let bits = shift % Limb::BITS;
-      let mut shifted = [fill; N];
-      let mut i = 0;
-      while i + limbs < N {
-        let source = i + limbs;
-        // The limb above the top one reads as a copy of the sign.
-        let next = if source + 1 < N { value[source + 1] } else { fill };
-        // The shift by `B - bits` would overflow at zero bits, which take nothing from `next`.
-        shifted[i] = if bits == 0 {
-          value[source]
-        } else {
-          (value[source] >> bits) | (next << (Limb::BITS - bits))
-        };
-        i += 1;
-      }
-      shifted
+      let mut out = [0; N];
+      $unsigned::shift_into::<N, false>(&mut out, value, shift, 0, true);
+      out
     }
 
     /// The number of ones of `value` in `bits` bits, without the copies of the sign above them.
     /// Requires `bits <= B * N`.
     #[inline]
     pub(crate) const fn count_ones_bits<const N: usize>(value: &[Limb; N], bits: u32) -> u32 {
-      $unsigned::count_ones(&$unsigned::zero_extend(value, bits))
+      let len = (bits / Limb::BITS) as usize;
+      let mut count = 0;
+      let mut i = 0;
+      while i < len {
+        count += value[i].count_ones();
+        i += 1;
+      }
+      if len < N {
+        count += (value[len] & ((1 << (bits % Limb::BITS)) - 1)).count_ones();
+      }
+      count
     }
 
     /// The number of zeros of `value` from bit `bits - 1` down to its highest one: none for a
@@ -26249,18 +26653,14 @@ macro_rules! limb_layer {
     /// for a negative value, and none for a value at least zero. Requires `bits <= B * N` and
     /// `value` within the range of `bits` bits.
     pub(crate) const fn leading_ones_bits<const N: usize>(value: &[Limb; N], bits: u32) -> u32 {
-      if is_negative(value) {
-        $unsigned::leading_zeros_bits(&not_bits(value, bits), bits)
-      } else {
-        0
-      }
+      $unsigned::high_ones(value, bits)
     }
 
     /// The number of ones of `value` from bit 0 up, the trailing zeros of its complement: `bits`
     /// for -1. Requires `bits <= B * N` and `value` within the range of `bits` bits.
     #[inline]
     pub(crate) const fn trailing_ones_bits<const N: usize>(value: &[Limb; N], bits: u32) -> u32 {
-      $unsigned::trailing_zeros_bits(&not_bits(value, bits), bits)
+      $unsigned::low_ones(value, bits)
     }
 
     /// The index of the highest one of `value` in `bits` bits: the sign bit, `bits - 1`, for a
@@ -26290,11 +26690,9 @@ macro_rules! limb_layer {
       value: &[Limb; N],
       bits: u32,
     ) -> [Limb; N] {
-      if is_negative(value) {
-        min_of_bits(bits)
-      } else {
-        $unsigned::isolate_highest_one_bits(value, bits)
-      }
+      let mut out = [0; N];
+      $unsigned::isolate_into(&mut out, highest_one_bits(value, bits), bits, true);
+      out
     }
 
     /// `value` with only its lowest one, sign-extended from `bits` bits: `MIN` for `MIN`, whose
@@ -26304,10 +26702,9 @@ macro_rules! limb_layer {
       value: &[Limb; N],
       bits: u32,
     ) -> [Limb; N] {
-      match $unsigned::lowest_one(value) {
-        Some(index) => sign_extend(&$unsigned::pow2(index), bits),
-        None => [0; N],
-      }
+      let mut out = [0; N];
+      $unsigned::isolate_into(&mut out, lowest_one(value), bits, true);
+      out
     }
 
     /// The `bits` bits of `value` in reverse order, read in two's complement: old bit 0 is the new
@@ -26316,8 +26713,9 @@ macro_rules! limb_layer {
       value: &[Limb; N],
       bits: u32,
     ) -> [Limb; N] {
-      let pattern = $unsigned::zero_extend(value, bits);
-      sign_extend(&$unsigned::reverse_bits_bits(&pattern, bits), bits)
+      let mut out = [0; N];
+      $unsigned::reverse_into::<N, false>(&mut out, value, bits, true);
+      out
     }
 
     /// The `bits` bits of `value` rotated left by `n` places, read in two's complement, so that
@@ -26328,8 +26726,9 @@ macro_rules! limb_layer {
       n: u32,
       bits: u32,
     ) -> [Limb; N] {
-      let pattern = $unsigned::zero_extend(value, bits);
-      sign_extend(&$unsigned::rotate_left_bits(&pattern, n, bits), bits)
+      let mut out = [0; N];
+      $unsigned::rotate_into::<N, true>(&mut out, value, n, bits, true);
+      out
     }
 
     /// The `bits` bits of `value` rotated right by `n` places, read in two's complement, as
@@ -26339,8 +26738,9 @@ macro_rules! limb_layer {
       n: u32,
       bits: u32,
     ) -> [Limb; N] {
-      let pattern = $unsigned::zero_extend(value, bits);
-      sign_extend(&$unsigned::rotate_right_bits(&pattern, n, bits), bits)
+      let mut out = [0; N];
+      $unsigned::rotate_into::<N, false>(&mut out, value, n, bits, true);
+      out
     }
 
     /// `value << (rhs % bits)` wrapped to `bits` bits, whose bit `bits - 1` is the new sign, and
@@ -26351,12 +26751,9 @@ macro_rules! limb_layer {
       rhs: u32,
       bits: u32,
     ) -> ([Limb; N], bool) {
-      // Zero bits hold only zero, and take no remainder by zero.
-      if bits == 0 {
-        return ([0; N], true);
-      }
-      let amount = if rhs < bits { rhs } else { rhs % bits };
-      (sign_extend(&$unsigned::shift_left(value, amount), bits), rhs >= bits)
+      let mut out = [0; N];
+      let flag = $unsigned::wrapping_shift_into::<N, true>(&mut out, value, rhs, bits, true);
+      (out, flag)
     }
 
     /// `value >> (rhs % bits)`, an arithmetic shift, and whether `rhs >= bits`, as
@@ -26366,11 +26763,9 @@ macro_rules! limb_layer {
       rhs: u32,
       bits: u32,
     ) -> ([Limb; N], bool) {
-      if bits == 0 {
-        return ([0; N], true);
-      }
-      let amount = if rhs < bits { rhs } else { rhs % bits };
-      (sar(value, amount), rhs >= bits)
+      let mut out = [0; N];
+      let flag = $unsigned::wrapping_shift_into::<N, false>(&mut out, value, rhs, bits, true);
+      (out, flag)
     }
 
     /// `value << rhs` wrapped to `bits` bits, which is zero for `rhs >= bits`. Requires
@@ -26381,7 +26776,9 @@ macro_rules! limb_layer {
       rhs: u32,
       bits: u32,
     ) -> [Limb; N] {
-      sign_extend(&$unsigned::shift_left(value, rhs), bits)
+      let mut out = [0; N];
+      $unsigned::shift_into::<N, true>(&mut out, value, rhs, bits, true);
+      out
     }
 
     /// `value >> rhs`, an arithmetic shift, which is 0 or -1 for `rhs >= bits`: the bits of
@@ -26403,10 +26800,8 @@ macro_rules! limb_layer {
       rhs: u32,
       bits: u32,
     ) -> Option<[Limb; N]> {
-      // `rhs` below the leading zeros or ones keeps the sign and every bit above it, so the shifted
-      // limbs hold the copies of the sign above the width; and `rhs < bits`.
-      if rhs < leading_zeros_bits(value, bits) || rhs < leading_ones_bits(value, bits) {
-        Some($unsigned::shift_left(value, rhs))
+      if $unsigned::shift_is_exact::<N, true>(value, rhs, bits, true) {
+        Some(unbounded_shl_bits(value, rhs, bits))
       } else {
         None
       }
@@ -26420,8 +26815,8 @@ macro_rules! limb_layer {
       rhs: u32,
       bits: u32,
     ) -> Option<[Limb; N]> {
-      if rhs < bits && rhs <= trailing_zeros_bits(value, bits) {
-        Some(sar(value, rhs))
+      if $unsigned::shift_is_exact::<N, false>(value, rhs, bits, true) {
+        Some(unbounded_shr_bits(value, rhs, bits))
       } else {
         None
       }
@@ -26468,10 +26863,12 @@ macro_rules! limb_layer {
       set: bool,
       bits: u32,
     ) -> Option<[Limb; N]> {
-      match $unsigned::with_bit(value, index, set, bits) {
-        Some(changed) => Some(sign_extend(&changed, bits)),
-        None => None,
+      if index >= bits {
+        return None;
       }
+      let mut out = *value;
+      $unsigned::set_bit_assign(&mut out, index, set, bits, true);
+      Some(out)
     }
 
     /// The 64-bit word at `index` of `value` in two's complement, its bits from `64 * index` to
@@ -26528,35 +26925,26 @@ macro_rules! limb_layer {
     /// `rounded`, a float rounded to an integer, as a value of `bits` bits in two's complement, or
     /// the error of a value outside their range: `NegOverflow` below `-2^(bits - 1)`, and
     /// `PosOverflow` above `2^(bits - 1) - 1`. Requires `bits <= B * N`.
+    #[inline]
     pub(crate) const fn place_magnitude<const N: usize>(
       rounded: Rounded,
       bits: u32,
     ) -> Result<[Limb; N], FromFloatError> {
-      match float::check_range(rounded, bits, true) {
-        Ok(()) => {
-          // The magnitude is at most `2^(bits - 1)`, so its negation holds copies of its sign from
-          // bit `bits - 1` up, as a value of `bits` bits does.
-          let magnitude =
-            $unsigned::shift_left(&$unsigned::from_u64(rounded.significand), rounded.shift);
-          Ok(if rounded.negative {
-            wrapping_neg(&magnitude)
-          } else {
-            magnitude
-          })
-        }
-        Err(error) => Err(error),
-      }
+      $unsigned::place_magnitude_signed(rounded, bits)
     }
 
     /// The integer of `rounded` in two's complement.
     /// Requires it to be in the range of `B * N` bits.
+    #[inline]
     pub(crate) const fn place_wide<const N: usize>(rounded: Rounded<u128>) -> [Limb; N] {
-      // The magnitude is at most `2^(B * N - 1)`, whose limbs negate to themselves.
-      let magnitude = $unsigned::place_wide(rounded);
-      if rounded.negative {
-        wrapping_neg(&magnitude)
+      if !rounded.negative || const { N <= (1024 / Limb::BITS) as usize } {
+        let mut out = $unsigned::place_wide(rounded);
+        if rounded.negative && rounded.significand != 0 {
+          $unsigned::neg_assign(&mut out);
+        }
+        out
       } else {
-        magnitude
+        $unsigned::place_wide_negative(rounded)
       }
     }
 
@@ -26564,6 +26952,7 @@ macro_rules! limb_layer {
     /// `big_endian`, in two's complement of `8 * bytes.len()` bits, as a value of `bits` bits, or
     /// `None` if it is outside their range, whatever the number of bytes. No bytes are zero, and
     /// zero bits hold only zero. Requires `bits <= B * N`.
+    #[inline]
     pub(crate) const fn checked_read_bytes<const N: usize>(
       bytes: &[u8],
       big_endian: bool,
@@ -26586,21 +26975,25 @@ macro_rules! limb_layer {
       bits: u32,
     ) -> [Limb; N] {
       let fill = slice::fill(bytes, big_endian, true);
-      sign_extend(&$unsigned::read_bytes(bytes, big_endian, fill), bits)
+      let mut out = $unsigned::read_bytes(bytes, big_endian, fill);
+      $unsigned::extend_assign(&mut out, bits, true);
+      out
     }
 
     /// The integer in `bytes`, read as [`checked_read_bytes`] reads it, or the bound of the range
     /// of `bits` bits that it passes: the smallest value below the range, which only a negative
     /// integer is, and the largest above it. Requires `bits <= B * N`.
+    #[inline]
     pub(crate) const fn saturating_read_bytes<const N: usize>(
       bytes: &[u8],
       big_endian: bool,
       bits: u32,
     ) -> [Limb; N] {
-      match checked_read_bytes(bytes, big_endian, bits) {
-        Some(value) => value,
-        None if slice::fill(bytes, big_endian, true) != 0 => min_of_bits(bits),
-        None => max_of_bits(bits),
+      let fill = slice::fill(bytes, big_endian, true);
+      if slice::fits_bits(bytes, big_endian, bits, true) {
+        $unsigned::read_bytes(bytes, big_endian, fill)
+      } else {
+        $unsigned::bound_of_bits(bits, true, fill == 0)
       }
     }
 
@@ -26613,7 +27006,9 @@ macro_rules! limb_layer {
       start: u32,
       bits: u32,
     ) -> [Limb; N] {
-      wrapping_read_bytes(&source.unbounded_shr(start).to_le_bytes(), false, bits)
+      let mut out = [0; N];
+      $unsigned::extract_into(&mut out, source, start, bits, true);
+      out
     }
 
     /// The low `bits / 8` bytes of `value` in reverse order, read in two's complement: the old
@@ -26621,13 +27016,15 @@ macro_rules! limb_layer {
     /// `value` within the range of `bits` bits.
     #[inline]
     pub(crate) const fn swap_bytes_bits<const N: usize>(value: &[Limb; N], bits: u32) -> [Limb; N] {
-      let pattern = $unsigned::zero_extend(value, bits);
-      sign_extend(&$unsigned::swap_bytes_bits(&pattern, bits), bits)
+      let mut out = [0; N];
+      $unsigned::reverse_into::<N, true>(&mut out, value, bits, true);
+      out
     }
 
     /// The integer in `limbs`, least significant limb first, in two's complement of the bits of
     /// its limbs, as a value of `bits` bits, or `None` if it is outside their range, whatever the
     /// number of limbs. No limbs are zero, and zero bits hold only zero. Requires `bits <= B * N`.
+    #[inline]
     pub(crate) const fn checked_read_limbs<const N: usize>(
       limbs: &[Limb],
       bits: u32,
@@ -26647,25 +27044,30 @@ macro_rules! limb_layer {
       bits: u32,
     ) -> [Limb; N] {
       let fill = $unsigned::limbs_fill(limbs, true);
-      sign_extend(&$unsigned::read_limbs(limbs, fill), bits)
+      let mut out = $unsigned::read_limbs(limbs, fill);
+      $unsigned::extend_assign(&mut out, bits, true);
+      out
     }
 
     /// The integer in `limbs`, read as [`checked_read_limbs`] reads it, or the bound of the range
     /// of `bits` bits that it passes: the smallest value below the range, which only a negative
     /// integer is, and the largest above it. Requires `bits <= B * N`.
+    #[inline]
     pub(crate) const fn saturating_read_limbs<const N: usize>(
       limbs: &[Limb],
       bits: u32,
     ) -> [Limb; N] {
-      match checked_read_limbs(limbs, bits) {
-        Some(value) => value,
-        None if $unsigned::limbs_fill(limbs, true) != 0 => min_of_bits(bits),
-        None => max_of_bits(bits),
+      let fill = $unsigned::limbs_fill(limbs, true);
+      if $unsigned::limbs_fit_bits(limbs, bits, true) {
+        $unsigned::read_limbs(limbs, fill)
+      } else {
+        $unsigned::bound_of_bits(bits, true, fill == 0)
       }
     }
   };
 }
 
+pub(crate) use division_rows;
 pub(crate) use limb_layer;
 pub(crate) use work_shells;
 
