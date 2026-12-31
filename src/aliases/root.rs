@@ -1,5 +1,5 @@
-//! The aliases of [`super`] that the crate root re-exports: every alias of the module but `f16`
-//! and `f128`.
+//! The aliases of [`super`] that the crate root re-exports: every alias of the module but `f16`,
+//! `f128`, and `D18` through `D307`.
 
 use typenum::{
   U, U0, U1, U2, U3, U4, U5, U7, U8, U15, U16, U20, U24, U32, U40, U48, U56, U64, U72, U80, U88,
