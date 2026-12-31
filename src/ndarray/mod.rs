@@ -2,7 +2,7 @@
 
 use ::ndarray::ScalarOperand;
 
-use crate::{Decimal, Float, Int, Rounded, Saturating, Scaled, Uint, Wrapping};
+use crate::{Decimal, DynamicDecimal, Float, Int, Rounded, Saturating, Scaled, Uint, Wrapping};
 
 macro_rules! scalar {
   ($($name:ident<$($t:ident),+>),+ $(,)?) => {$(
@@ -12,7 +12,7 @@ macro_rules! scalar {
 }
 
 scalar!(
-  Uint<B, R>, Int<B, R>, Decimal<I, F, R>, Scaled<D>, Rounded<D, P>,
+  Uint<B, R>, Int<B, R>, Decimal<I, F, R>, Scaled<D>, DynamicDecimal<D, R>, Rounded<D, P>,
   Wrapping<T>, Saturating<T>, Float<E, M, C, R>,
 );
 
