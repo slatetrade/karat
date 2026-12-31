@@ -1017,6 +1017,70 @@ jobs:
       if: ${{ always() && matrix.part != 'tests' }}
       run: ci/test-parts.sh peaks
 
+  docs:
+    name: docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install database client libraries
+      run: sudo apt-get update && sudo apt-get install -y libpq-dev libmysqlclient-dev
+    - name: Install stable and nightly Rust
+      run: |
+        rustup update stable --no-self-update && rustup default stable
+        rustup toolchain install nightly --profile minimal --no-self-update
+    # docs.rs builds on nightly with every feature and gives up after 15 minutes.
+    - name: Build docs as docs.rs does
+      env:
+        RUSTDOCFLAGS: --cfg docsrs -Dwarnings
+        CARGO_BUILD_JOBS: 2
+      run: timeout 15m cargo +nightly doc --lib --no-deps --all-features
+    - name: Build default docs on stable
+      env:
+        RUSTDOCFLAGS: -Dwarnings
+      run: cargo doc --lib --no-deps
+
+  package:
+    name: package
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install Rust
+      run: rustup update stable --no-self-update && rustup default stable
+    - name: Package the crate and check its contents and builds
+      shell: bash
+      run: |
+        set -euo pipefail
+        features=$(ci/features.sh)
+        cargo package
+        list=$(cargo package --list)
+        if printf '%s\n' "$list" | grep -Eq '^(\.github|art|ci)/'; then
+          echo "Unexpected excluded path in package:" >&2
+          printf '%s\n' "$list" | grep -E '^(\.github|art|ci)/' >&2
+          exit 1
+        fi
+        crates=(target/package/karat-*.crate)
+        if [ "${#crates[@]}" -ne 1 ] || [ ! -f "${crates[0]}" ]; then
+          echo "Expected one .crate archive, got ${crates[*]}" >&2
+          exit 1
+        fi
+        size=$(wc -c < "${crates[0]}")
+        echo "Packed crate size: $size bytes (${crates[0]})"
+        if [ "$size" -ge 10000000 ]; then
+          echo "Packed crate reaches or exceeds the 10,000,000 byte limit: $size" >&2
+          exit 1
+        fi
+        dirs=(target/package/karat-*/)
+        if [ "${#dirs[@]}" -ne 1 ] || [ ! -d "${dirs[0]}" ]; then
+          echo "Expected one unpacked crate directory, got ${dirs[*]}" >&2
+          exit 1
+        fi
+        cd "${dirs[0]}"
+        export CARGO_TARGET_DIR="$RUNNER_TEMP/karat-package-target"
+        cargo check --lib --no-default-features
+        cargo check --lib --no-default-features --features alloc
+        cargo check --lib --features "$features"
+
   # The compile-fail suite, which `cargo test` leaves out: a new Rust release changes the messages
   # that it compares. No other job has this one in its `needs`, so that a changed message holds up
   # no other check. The cases differ between the feature sets, so each set runs.
