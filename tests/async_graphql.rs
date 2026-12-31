@@ -670,7 +670,7 @@ fn dynamic_decimal_graphql_names_strings_and_rejections() {
     use karat::{GrowingDecimal, typenum::U4096};
     type BoxDyn = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
     assert_scalar_name::<BoxDyn>("DynamicDecimal_76");
-    assert_scalar_name::<GrowingDecimal<U4096>>("GrowingDecimal_4096");
+    assert_scalar_name::<GrowingDecimal<U4096>>("GrowableDecimal_4096");
 
     let g = <GrowingDecimal<U4096> as ScalarType>::parse(Value::String("42.500".into())).unwrap();
     assert_eq!(g.scale(), 3);

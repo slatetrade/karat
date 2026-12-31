@@ -694,7 +694,7 @@ where
   #[inline]
   fn type_name() -> Cow<'static, str> {
     let prefix = if is_growing::<Self>() {
-      "GrowingDecimal"
+      "GrowableDecimal"
     } else if Self::SIGNED {
       "DynamicDecimal"
     } else {
