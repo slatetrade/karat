@@ -39,6 +39,7 @@ pub(crate) const fn fill(bytes: &[u8], big_endian: bool, signed: bool) -> u8 {
 /// otherwise, is within the range of `bits` bits: every bit from index `bits` up is zero for an
 /// unsigned integer, and every bit from index `bits - 1` up copies the sign for a signed one,
 /// whose zero bits hold only zero, as for an unsigned one.
+#[inline]
 pub(crate) const fn fits_bits(bytes: &[u8], big_endian: bool, bits: u32, signed: bool) -> bool {
   // The lowest bit that must equal the bits of `fill`, and `fill`.
   let (low, fill) = if signed && bits > 0 {
@@ -56,7 +57,7 @@ pub(crate) const fn fits_bits(bytes: &[u8], big_endian: bool, bits: u32, signed:
     len
   };
   while k < len {
-    let differ = byte(bytes, k, big_endian, fill) ^ fill;
+    let differ = bytes[index(len, k, big_endian)] ^ fill;
     let excess = if k as u64 == first {
       differ >> below
     } else {
